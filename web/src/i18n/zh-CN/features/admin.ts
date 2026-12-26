@@ -536,7 +536,6 @@ export const admin = {
     tabs: {
       storage: '对象存储',
       registry: '镜像仓库',
-      delivery: '交付存储',
       upstreams: '上游服务',
       sso: '单点登录',
       security: '安全策略',
@@ -545,23 +544,10 @@ export const admin = {
     storage: {
       defaultTitle: '平台默认对象存储',
       defaultDesc: '未单独覆盖对象存储的环境，默认使用此连接保存制品、配置文件与交付附件。',
-      softwareTitle: '软件仓库对象存储',
-      softwareDesc: '当软件仓库需要独立于默认对象存储时配置。',
-      sources: '允许来源名称（每行一个）',
     },
     registry: {
       title: '平台默认镜像仓库',
       desc: '未单独配置镜像仓库的环境，默认使用此仓库推送与拉取齐套容器镜像。',
-    },
-    delivery: {
-      title: '交付存储与导入扫描设置',
-      desc: '配置齐套来源桶、模板导出目录及导入工程时的路径扫描规则。',
-      sourceBucket: '齐套来源桶',
-      templateTargetBucket: '模板目标桶',
-      templateTargetDir: '模板目标目录',
-      parameterSourceId: '工程参数来源标识',
-      importPathKeyword: '导入工程路径关键字',
-      importDayCount: '导入工程扫描天数',
     },
     upstreams: {
       title: '平台默认上游服务模板',
@@ -647,10 +633,6 @@ export const admin = {
       runtimeTitle: '平台运行设置',
       externalUrl: '平台对外访问地址',
       externalUrlPlaceholder: '如 https://ops.example.com',
-      manualUpload: '允许软件仓库手工上传制品包',
-      paramArchive: '工程参数归档月数（0 为不自动归档）',
-      timezone: '维护窗口时区',
-      opLogDays: '历史操作日志保留天数',
       retentionTitle: '业务数据保留策略',
       auditDays: '审计日志保留天数（不少于 180 天）',
       execDays: '执行日志保留天数',
@@ -658,8 +640,6 @@ export const admin = {
       checkDays: '服务检查运行记录保留天数',
       webhookDays: 'Webhook 投递记录保留天数',
       snapshotDays: '资产快照保留天数',
-      notifDays: '站内通知保留天数',
-      uploadTimeout: '未完成分片上传清理超时（小时）',
     },
   },
   upgrade: {

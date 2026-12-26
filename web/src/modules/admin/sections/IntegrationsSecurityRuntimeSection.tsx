@@ -231,10 +231,6 @@ export function IntegrationsRuntimeSection() {
     (v: RuntimeSettings) =>
       adminApi.saveRuntimeSettings({
         externalUrl: (v.externalUrl ?? '').trim(),
-        parameterArchiveMonths: v.parameterArchiveMonths ?? 0,
-        manualUpload: !!v.manualUpload,
-        maintenanceTimezone: v.maintenanceTimezone || 'Asia/Shanghai',
-        operationLogDays: v.operationLogDays ?? 90,
       }),
     {
       invalidate: [adminKeys.settingsAll, adminKeys.integrationsStatus],
@@ -290,21 +286,6 @@ export function IntegrationsRuntimeSection() {
           <Form.Item name="externalUrl" label={I.runtime.externalUrl}>
             <Input placeholder={I.runtime.externalUrlPlaceholder} />
           </Form.Item>
-          <Form.Item name="manualUpload" label={I.runtime.manualUpload} valuePropName="checked">
-            <Switch />
-          </Form.Item>
-          <Form.Item name="parameterArchiveMonths" label={I.runtime.paramArchive}>
-            <NumberInput min={0} max={1200} />
-          </Form.Item>
-          <Form.Item name="maintenanceTimezone" label={I.runtime.timezone}>
-            <Select
-              searchable
-              options={TIMEZONE_OPTIONS.map((tz) => ({ value: tz, label: tzLabel(tz) }))}
-            />
-          </Form.Item>
-          <Form.Item name="operationLogDays" label={I.runtime.opLogDays}>
-            <NumberInput min={0} max={36500} />
-          </Form.Item>
           {canWrite && (
             <FormActions>
               <Button type="submit" loading={saveRt.isPending}>
@@ -338,12 +319,6 @@ export function IntegrationsRuntimeSection() {
           </Form.Item>
           <Form.Item name="inventorySnapshotDays" label={I.runtime.snapshotDays}>
             <NumberInput min={1} max={36500} />
-          </Form.Item>
-          <Form.Item name="notificationDays" label={I.runtime.notifDays}>
-            <NumberInput min={1} max={36500} />
-          </Form.Item>
-          <Form.Item name="manualUploadTimeoutHours" label={I.runtime.uploadTimeout}>
-            <NumberInput min={1} max={8760} />
           </Form.Item>
           {canWrite && (
             <FormActions>

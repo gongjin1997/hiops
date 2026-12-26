@@ -308,10 +308,6 @@ export interface SecuritySettings {
 
 export interface RuntimeSettings {
   externalUrl: string
-  parameterArchiveMonths: number
-  manualUpload: boolean
-  maintenanceTimezone: string
-  operationLogDays: number
   updatedBy?: string
   updatedAt?: string | null
 }
@@ -323,8 +319,6 @@ export interface RetentionPolicy {
   checkRunDays: number
   webhookDeliveryDays: number
   inventorySnapshotDays: number
-  manualUploadTimeoutHours: number
-  notificationDays: number
   updatedBy?: string
   updatedAt?: string | null
 }
@@ -924,13 +918,8 @@ export const adminApi = {
     sensitiveWords: string[]
     auditRetentionDays: number
   }) => api.put<SecuritySettings>('/system/settings/security', body),
-  saveRuntimeSettings: (body: {
-    externalUrl: string
-    parameterArchiveMonths: number
-    manualUpload: boolean
-    maintenanceTimezone: string
-    operationLogDays: number
-  }) => api.put<RuntimeSettings>('/system/settings/runtime', body),
+  saveRuntimeSettings: (body: { externalUrl: string }) =>
+    api.put<RuntimeSettings>('/system/settings/runtime', body),
   saveRetentionPolicy: (body: Partial<RetentionPolicy>) =>
     api.put<RetentionPolicy>('/system/settings/retention', body),
   saveAuthPolicy: (body: AuthPolicySettings) =>

@@ -39,7 +39,6 @@ import {
   NameLink,
   Notice,
   Person,
-  RadioGroup,
   RowActions,
   StatusDot,
   Tag,
@@ -304,7 +303,6 @@ function ImportDialog({
   onClose: () => void
 }) {
   const check = useRegistrationCheck(env, 'scriptRegistration')
-  const [source, setSource] = useState<'store' | 'upload'>('store')
   const [dirty, setDirty] = useState(false)
   const [form] = Form.useForm<ImportRequest>()
 
@@ -344,7 +342,6 @@ function ImportDialog({
       title={V.importTitle}
       submitText={V.startImport}
       submitting={doImport.isPending}
-      readOnly={source === 'upload'}
       dirty={dirty}
       onClose={() => {
         if (!doImport.isPending) onClose()
@@ -361,49 +358,33 @@ function ImportDialog({
           doImport.reset()
         }}
         onFinish={(v) => {
-          if (source === 'store' && !doImport.isPending) doImport.mutate(v)
+          if (!doImport.isPending) doImport.mutate(v)
         }}
       >
-        <Form.Item label={V.importSource}>
-          <RadioGroup
-            value={source}
-            onChange={(next) => setSource(next as 'store' | 'upload')}
-            options={[
-              { value: 'store', label: V.importFromStore },
-              { value: 'upload', label: V.importUpload },
-            ]}
-          />
-        </Form.Item>
-        {source === 'upload' ? (
-          <Notice type="info">{V.importUploadUnavailable}</Notice>
-        ) : (
-          <>
-            <div className="grid grid-cols-12 gap-x-6">
-              <div className="col-span-12 min-w-0 lg:col-span-6">
-                <Form.Item
-                  name="manifestRelPath"
-                  label={V.manifestPath}
-                  extra={V.manifestPathHelp}
-                  rules={[{ required: true, whitespace: true, message: V.manifestRequired }]}
-                >
-                  <Input />
-                </Form.Item>
-              </div>
-              <div className="col-span-12 min-w-0 lg:col-span-6">
-                <Form.Item name="publicKeyBase64" label={V.publicKey} extra={V.publicKeyHelp}>
-                  <Input />
-                </Form.Item>
-              </div>
-            </div>
-            <Form.Item name="requireSignature" valuePropName="checked">
-              <Checkbox>{V.requireSignature}</Checkbox>
+        <div className="grid grid-cols-12 gap-x-6">
+          <div className="col-span-12 min-w-0 lg:col-span-6">
+            <Form.Item
+              name="manifestRelPath"
+              label={V.manifestPath}
+              extra={V.manifestPathHelp}
+              rules={[{ required: true, whitespace: true, message: V.manifestRequired }]}
+            >
+              <Input />
             </Form.Item>
-            {canBind ? (
-              <RegistrationAccount env={env} field="scriptRegistration" />
-            ) : (
-              <Notice type="info">{R.importDefaultHelp}</Notice>
-            )}
-          </>
+          </div>
+          <div className="col-span-12 min-w-0 lg:col-span-6">
+            <Form.Item name="publicKeyBase64" label={V.publicKey} extra={V.publicKeyHelp}>
+              <Input />
+            </Form.Item>
+          </div>
+        </div>
+        <Form.Item name="requireSignature" valuePropName="checked">
+          <Checkbox>{V.requireSignature}</Checkbox>
+        </Form.Item>
+        {canBind ? (
+          <RegistrationAccount env={env} field="scriptRegistration" />
+        ) : (
+          <Notice type="info">{R.importDefaultHelp}</Notice>
         )}
       </Form>
     </FormModal>

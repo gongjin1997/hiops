@@ -71,7 +71,6 @@ function mount(
           content: '# sample',
           grade: 'ordinary',
           paramRules: {},
-          outputs: [],
         })),
       )
     if (init.method === 'POST') {

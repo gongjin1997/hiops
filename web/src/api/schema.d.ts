@@ -97,6 +97,12 @@ export interface AccountCandidateListResponse {
   nextCursor: string;
 }
 
+export interface AccountCredential {
+  account: NativeAccount;
+  expiresAt: string;
+  temporaryPassword: string;
+}
+
 export interface AccountResult {
   ok: boolean;
 }
@@ -146,15 +152,6 @@ export interface AgentRuntimeReport {
   revision?: string;
   status: "reported" | "unknown" | "stale" | "disabled";
   version?: string;
-}
-
-export interface ArchiveImagePublication {
-  artifactId?: string;
-  envId: string;
-  itemId: string;
-  projectId: string;
-  status: "ready" | "queued" | "running" | "succeeded" | "failed" | "unknown";
-  versionId: string;
 }
 
 export interface ArtifactEntry {
@@ -551,8 +548,18 @@ export interface CatalogArtifactList {
   items?: catalogArtifact[];
 }
 
+export interface CatalogConfig {
+  application?: string;
+  content: string;
+  environment: string;
+  id: string;
+  name: string;
+  version: number;
+  versionId: string;
+}
+
 export interface CatalogConfigList {
-  items?: catalogConfig[];
+  items?: CatalogConfig[];
 }
 
 export interface CatalogNode {
@@ -584,6 +591,38 @@ export interface CatalogNodeList {
   items?: CatalogNode[];
 }
 
+export interface ChangeBatch {
+  index: number;
+  releaseId: string;
+  state: string;
+}
+
+export interface ChangeDecision {
+  action: string;
+  actor: string;
+  at: string;
+  reason: string;
+  revision: number;
+}
+
+export interface ChangePlan {
+  activeRelease?: string;
+  activeStatus?: string;
+  approvedDigest?: string;
+  createdAt: string;
+  id: string;
+  nextBatch: number;
+  planDigest?: string;
+  planKind: string;
+  planRef?: string;
+  planSummary?: Record<string, unknown>;
+  requester: string;
+  requesterName: string;
+  revision: number;
+  spec: ChangeSpec;
+  state: string;
+}
+
 export interface ChangePlanEnvelope {
   approvedDigest?: string;
   id?: string;
@@ -592,6 +631,22 @@ export interface ChangePlanEnvelope {
   planRef?: string;
   revision?: number;
   state?: string;
+}
+
+export interface ChangeSpec {
+  acceptance: string;
+  application: string;
+  artifactId: string;
+  batches?: string[][];
+  configVersionId: string;
+  environment: string;
+  name: string;
+  packageFormat?: string;
+  planDigest?: string;
+  planKind?: string;
+  planRef?: string;
+  planSummary?: Record<string, unknown>;
+  rationale: string;
 }
 
 export interface Channel {
@@ -737,18 +792,6 @@ export interface CommandResult {
 export interface CommandTarget {
   hostName: string;
   memberId: string;
-}
-
-export interface CompatibilityCounter {
-  family: string;
-  lastAt?: string;
-  requests: number;
-}
-
-export interface CompatibilityTraffic {
-  items?: CompatibilityCounter[];
-  observedAt: string;
-  since: string;
 }
 
 export interface ComponentArchive {
@@ -1110,6 +1153,14 @@ export interface DeliveryAcceptanceReport {
   reportDigest?: string;
   signedBy?: string;
   version?: string;
+}
+
+export interface DeliveryFileEntry {
+  folder: boolean;
+  key: string;
+  modified?: string;
+  sha256?: string;
+  size: number;
 }
 
 export interface DeliveryLedgerPage {
@@ -1493,8 +1544,6 @@ export interface EnvRetentionSettingsInput {
   executionLogDays?: number;
   gatewayCallDays?: number;
   inventorySnapshotDays?: number;
-  manualUploadTimeoutHours?: number;
-  notificationDays?: number;
   webhookDeliveryDays?: number;
 }
 
@@ -1559,6 +1608,26 @@ export interface EnvironmentIntegrationView {
   statusLabel: string;
   updatedAt?: string;
   updatedBy?: string;
+}
+
+export interface EnvironmentMember {
+  id: string;
+  level?: string;
+  name: string;
+  role?: string;
+  status: string;
+  username: string;
+}
+
+export interface EnvironmentView {
+  appId: string;
+  class: string;
+  defaultTarget: string;
+  id: string;
+  legacyDelivery: boolean;
+  name: string;
+  role: string;
+  selected: boolean;
 }
 
 export interface ErrorBody {
@@ -2121,6 +2190,33 @@ export interface Info {
   version: string;
 }
 
+export interface InstalledService {
+  application: string;
+  environment: string;
+  lastOperation?: InstalledServiceOperation;
+  nodeId: string;
+  nodeName: string;
+  packageFormat: string;
+  releaseId: string;
+  taskId: string;
+  version: string;
+}
+
+export interface InstalledServiceOperation {
+  action: string;
+  application: string;
+  createdAt: string;
+  finishedAt?: string;
+  health: string;
+  id: string;
+  nodeId: string;
+  reason: string;
+  releaseId: string;
+  state: string;
+  status: string;
+  taskId: string;
+}
+
 export interface IntegrationCredentialInput {
   /** @writeOnly */
   accessKey?: string;
@@ -2417,6 +2513,15 @@ export interface MeResponse {
   user: HttpxActor;
 }
 
+export interface NativeAccount {
+  credentialType: string;
+  id: string;
+  isAdmin: boolean;
+  name: string;
+  status: string;
+  username: string;
+}
+
 export interface NativeRuleInput {
   appId?: string;
   appKey?: string;
@@ -2648,7 +2753,6 @@ export interface OpsLegacyScriptEntry {
   environment?: string;
   executeUser?: string;
   file?: string;
-  outputs?: string[];
   parameters?: Record<string, unknown>;
   scriptName?: string;
   scriptType: "shell" | "python";
@@ -2683,7 +2787,6 @@ export interface OpsScriptMutationRequest {
   content: string;
   executeUser?: string;
   grade?: "ordinary" | "danger" | "update";
-  outputs?: string[];
   paramRules?: Record<string, unknown>;
   scriptDesc?: string;
   scriptName: string;
@@ -3118,12 +3221,6 @@ export interface ReclassifyReport {
   updatedHosts: number;
 }
 
-export interface ReconcileServiceRequest {
-  abandon?: boolean;
-  action?: "check" | "abandon";
-  reason?: string;
-}
-
 export interface RedactedParamEntry {
   key: string;
   scope: string;
@@ -3475,10 +3572,6 @@ export interface RunPrecheckRequest {
 
 export interface RuntimeSettingsInput {
   externalUrl?: string;
-  maintenanceTimezone?: string;
-  manualUpload?: boolean;
-  operationLogDays?: number;
-  parameterArchiveMonths?: number;
 }
 
 export interface SQLFileCandidate {
@@ -3523,6 +3616,21 @@ export interface ScenarioDefinition {
   label: string;
   stageCount: number;
   steps?: StepTemplate[];
+}
+
+export interface ScheduleOccurrence {
+  blockedReason?: string;
+  createdAt: string;
+  id: string;
+  reason: string;
+  requestedBy: string;
+  scheduleId: string;
+  scheduledAt?: string;
+  skippedThrough?: string;
+  state: string;
+  trigger: string;
+  updatedAt: string;
+  workflowRunId?: string;
 }
 
 export interface ScheduleRecord {
@@ -3620,7 +3728,6 @@ export interface ScriptRecord {
   executeUser?: string;
   grade: string;
   id: string;
-  outputs?: string[];
   paramRules?: Record<string, unknown>;
   revision: number;
   revokedAt?: string;
@@ -4148,6 +4255,25 @@ export interface StepWaiver {
   stepKey: string;
 }
 
+export interface SystemEnvironmentView {
+  appId: string;
+  builtin: boolean;
+  changeApprovalRequired: boolean;
+  class: string;
+  defaultTarget: string;
+  description: string;
+  id: string;
+  legacyDelivery: boolean;
+  localDeploymentParameters: boolean;
+  maintenanceReadOnly: boolean;
+  name: string;
+  protected: boolean;
+  revision: number;
+  role: string;
+  selected: boolean;
+  stageRoot: string;
+}
+
 export interface SystemMenuSettingView {
   defaultName: string;
   displayName: string;
@@ -4380,13 +4506,6 @@ export interface UpdateProjectConfigRequest {
   selectedServices?: string[];
 }
 
-export interface UpdateServiceDeployModeRequest {
-  changePlanId?: string;
-  deployMode: "template" | "release";
-  goRelease?: Record<string, unknown>;
-  targetEnvironment?: string;
-}
-
 export interface UpgradeLeftoverItem {
   category: string;
   environmentId?: string;
@@ -4597,12 +4716,6 @@ export interface WorkflowRunID {
   id: string;
 }
 
-export interface accountCredential {
-  account: nativeAccount;
-  expiresAt: string;
-  temporaryPassword: string;
-}
-
 export interface accountListView {
   createdAt?: string;
   credentialType: string;
@@ -4630,101 +4743,15 @@ export interface catalogArtifact {
   version: string;
 }
 
-export interface catalogConfig {
-  application?: string;
-  content: string;
-  environment: string;
-  id: string;
-  name: string;
-  version: number;
-  versionId: string;
-}
-
-export interface changeBatch {
-  index: number;
-  releaseId: string;
-  state: string;
-}
-
-export interface changeDecision {
-  action: string;
-  actor: string;
-  at: string;
-  reason: string;
-  revision: number;
-}
-
-export interface changePlan {
-  activeRelease?: string;
-  activeStatus?: string;
-  approvedDigest?: string;
-  createdAt: string;
-  id: string;
-  nextBatch: number;
-  planDigest?: string;
-  planKind: string;
-  planRef?: string;
-  planSummary?: Record<string, unknown>;
-  requester: string;
-  requesterName: string;
-  revision: number;
-  spec: changeSpec;
-  state: string;
-}
-
-export interface changeSpec {
-  acceptance: string;
-  application: string;
-  artifactId: string;
-  batches?: string[][];
-  configVersionId: string;
-  environment: string;
-  name: string;
-  packageFormat?: string;
-  planDigest?: string;
-  planKind?: string;
-  planRef?: string;
-  planSummary?: Record<string, unknown>;
-  rationale: string;
-}
-
-export interface deliveryFileEntry {
-  folder: boolean;
-  key: string;
-  modified?: string;
-  sha256?: string;
-  size: number;
-}
-
 export interface deliveryFilePage {
   canWrite: boolean;
-  entries?: deliveryFileEntry[];
+  entries?: DeliveryFileEntry[];
   hasMore?: boolean;
   maxBytes?: number;
   mode: string;
   page?: number;
   prefix?: string;
   source: string;
-}
-
-export interface environmentMember {
-  id: string;
-  level?: string;
-  name: string;
-  role?: string;
-  status: string;
-  username: string;
-}
-
-export interface environmentView {
-  appId: string;
-  class: string;
-  defaultTarget: string;
-  id: string;
-  legacyDelivery: boolean;
-  name: string;
-  role: string;
-  selected: boolean;
 }
 
 export interface fetchedFile {
@@ -4740,42 +4767,6 @@ export interface groupReference {
   version?: string;
 }
 
-export interface installedService {
-  application: string;
-  environment: string;
-  lastOperation?: installedServiceOperation;
-  nodeId: string;
-  nodeName: string;
-  packageFormat: string;
-  releaseId: string;
-  taskId: string;
-  version: string;
-}
-
-export interface installedServiceOperation {
-  action: string;
-  application: string;
-  createdAt: string;
-  finishedAt?: string;
-  health: string;
-  id: string;
-  nodeId: string;
-  reason: string;
-  releaseId: string;
-  state: string;
-  status: string;
-  taskId: string;
-}
-
-export interface nativeAccount {
-  credentialType: string;
-  id: string;
-  isAdmin: boolean;
-  name: string;
-  status: string;
-  username: string;
-}
-
 export interface opsItem {
   at: string;
   id: string;
@@ -4787,40 +4778,6 @@ export interface opsItem {
 export interface releasePage {
   items?: ReleaseRecord[];
   next: string;
-}
-
-export interface scheduleOccurrence {
-  blockedReason?: string;
-  createdAt: string;
-  id: string;
-  reason: string;
-  requestedBy: string;
-  scheduleId: string;
-  scheduledAt?: string;
-  skippedThrough?: string;
-  state: string;
-  trigger: string;
-  updatedAt: string;
-  workflowRunId?: string;
-}
-
-export interface systemEnvironmentView {
-  appId: string;
-  builtin: boolean;
-  changeApprovalRequired: boolean;
-  class: string;
-  defaultTarget: string;
-  description: string;
-  id: string;
-  legacyDelivery: boolean;
-  localDeploymentParameters: boolean;
-  maintenanceReadOnly: boolean;
-  name: string;
-  protected: boolean;
-  revision: number;
-  role: string;
-  selected: boolean;
-  stageRoot: string;
 }
 
 export interface templateVersionRow {
@@ -5044,10 +5001,6 @@ export interface APIPaths {
   "/environments/{project}/database-connections/{id}/test": {
     post: { operationId: "testDatabaseConnection"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/archive-projects/{archive}/versions/{version}/images/{item}/publication": {
-    get: { operationId: "getArchiveImagePublication"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "publishArchiveImage"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/environments/{project}/delivery/ledger": {
     get: { operationId: "listEnvDeliveryLedger"; scope: "environment"; error: ErrorEnvelope };
   };
@@ -5113,12 +5066,6 @@ export interface APIPaths {
   "/environments/{project}/delivery/projects/{id}/plan": {
     get: { operationId: "getDeliveryPlan"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "generateDeliveryPlan"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/delivery/projects/{projectId}/services/{serviceId}/deploy-mode": {
-    put: { operationId: "putEnvironmentsProjectDeliveryProjectsProjectIdServicesServiceIdDeployMode"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/delivery/projects/{projectId}/services/{serviceId}/reconcile": {
-    post: { operationId: "postEnvironmentsProjectDeliveryProjectsProjectIdServicesServiceIdReconcile"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/delivery/scenarios": {
     get: { operationId: "listDeliveryScenarios"; scope: "environment"; error: ErrorEnvelope };
@@ -5877,9 +5824,6 @@ export interface APIPaths {
   };
   "/system/metrics/business": {
     get: { operationId: "getPlatformBusinessMetrics"; scope: "platform"; error: ErrorEnvelope };
-  };
-  "/system/metrics/compatibility": {
-    get: { operationId: "getCompatibilityTraffic"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/notification-channels": {
     get: { operationId: "listNotificationChannels"; scope: "platform"; error: ErrorEnvelope };

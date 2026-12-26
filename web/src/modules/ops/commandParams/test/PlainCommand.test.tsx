@@ -23,7 +23,6 @@ const scripts = ['a', 'b'].map((id) => ({
   scriptDesc: '',
   content: '#',
   status: 'approved',
-  outputs: [],
   paramRules: {},
   sha256: id.repeat(64),
 }))

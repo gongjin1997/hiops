@@ -59,10 +59,9 @@ async function openImportDialog() {
   trigger.focus()
   fireEvent.click(trigger)
   const dialog = await screen.findByRole('dialog', { name: V.importTitle })
-  await waitFor(() => {
-    const radio = within(dialog).getByLabelText(V.importFromStore)
-    expect(document.activeElement).toBe(radio)
-  })
+  await waitFor(() =>
+    expect(document.activeElement).toBe(within(dialog).getByLabelText(V.manifestPath)),
+  )
   return { trigger, dialog }
 }
 
@@ -185,7 +184,7 @@ it('有未保存草稿时按 Esc 触发离开确认：继续编辑保稿、确�
   )
 })
 
-it('清空草稿恢复初态后不误弹离开确认；仅切换上传说明关闭也回焦并重置来源', async () => {
+it('清空草稿恢复初态后不误弹离开确认，关闭后焦点回到按钮', async () => {
   mount()
   const { trigger, dialog } = await openImportDialog()
   const input = within(dialog).getByLabelText(V.manifestPath)
@@ -195,16 +194,6 @@ it('清空草稿恢复初态后不误弹离开确认；仅切换上传说明关�
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(screen.queryByText(C.leaveTitle)).toBeNull()
   await waitFor(() => expect(document.activeElement).toBe(trigger))
-
-  const { dialog: d2 } = await openImportDialog()
-  fireEvent.click(within(d2).getByLabelText(V.importUpload))
-  expect(within(d2).getByText(V.importUploadUnavailable)).toBeTruthy()
-  fireEvent.click(within(d2).getByRole('button', { name: C.close }))
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  await waitFor(() => expect(document.activeElement).toBe(trigger))
-
-  const { dialog: d3 } = await openImportDialog()
-  expect((within(d3).getByLabelText(V.importFromStore) as HTMLInputElement).checked).toBe(true)
 })
 
 it('保留 G05 字段 422 标红与首错聚焦、草稿不丢，以及提交成功关闭回焦', async () => {

@@ -25,7 +25,6 @@ const original: OpsScript = {
   content: '# fixture',
   status: 'approved',
   statusLabel: '',
-  outputs: [],
   executeUser: 'runner',
   sha256: '03d711dc10d15aa8ff5f5de1c47ec2e69a73a518b816df6258b6ac9779cea09d',
   paramRules: { zone: 'east|west', enabled: 'true|false', HIOPS_HOST: '.+' },

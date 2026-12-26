@@ -367,7 +367,7 @@ async function menuDelete() {
 }
 
 describe('按环境登记多个存储', () => {
-  it('新登记明确选择环境，切换环境清除凭据，保存和显式测试分离，保留原来两种配置', async () => {
+  it('新登记明确选择环境，切换环境清除凭据，保存和显式测试分离，保留平台默认连接', async () => {
     const { writes, reads, client } = mount({
       ...registry,
       respond: () =>
@@ -384,7 +384,6 @@ describe('按环境登记多个存储', () => {
     })
     await screen.findByText(first.name, {}, { timeout: 3500 })
     expect(screen.getByText(msg.admin.integrations.storage.defaultTitle)).toBeTruthy()
-    expect(screen.getByText(msg.admin.integrations.storage.softwareTitle)).toBeTruthy()
     click(L.add)
     await screen.findByRole('dialog')
     await envChoice('Lab · lab')

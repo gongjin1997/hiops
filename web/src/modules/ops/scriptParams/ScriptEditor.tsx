@@ -86,7 +86,6 @@ export function ScriptEditor({ env, app, initial, latest, close }: Props) {
           executeUser: account?.id ?? '',
           paramRules,
           grade: initial?.grade ?? 'ordinary',
-          outputs: initial?.outputs ?? [],
         },
         signal,
       )

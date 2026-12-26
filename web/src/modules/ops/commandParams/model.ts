@@ -84,7 +84,6 @@ export function identity(s?: Registered) {
       s.executeUser,
       s.paramRules,
       s.grade,
-      s.outputs,
     ])
   )
 }
