@@ -21,6 +21,7 @@ import (
 
 type objStoreEnvTestClient struct {
 	t      *testing.T
+	db     *sql.DB
 	http   *httptest.Server
 	cookie *http.Cookie
 	csrf   *http.Cookie
@@ -55,7 +56,7 @@ func newObjStoreAppInstance(t *testing.T) *objStoreEnvTestClient {
 	ts := httptest.NewServer(srv.Handler(nil))
 	t.Cleanup(ts.Close)
 
-	c := &objStoreEnvTestClient{t: t, http: ts}
+	c := &objStoreEnvTestClient{t: t, db: db, http: ts}
 	raw, _ := json.Marshal(map[string]string{"username": "admin", "password": "ObjStoreTest!2026"})
 	resp, err := ts.Client().Post(ts.URL+"/api/v1/login", "application/json", bytes.NewReader(raw))
 	if err != nil {

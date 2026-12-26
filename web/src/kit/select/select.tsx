@@ -207,7 +207,6 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
       }
     }
     return out
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options, q])
   const matches = groups.flatMap((g) => g.items)
   const fresh =

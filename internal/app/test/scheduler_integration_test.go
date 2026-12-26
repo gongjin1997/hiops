@@ -206,9 +206,18 @@ func TestCrashReconcileMaintenancePartitionsAndStatusAPIPostgres(t *testing.T) {
 		}
 	}
 
-	// Verify maintenance worker pre-creates upcoming monthly audit partitions (current + next 2+ months).
+	// Verify maintenance worker drops expired request keys and pre-creates upcoming monthly audit
+	// partitions (current + next 2+ months).
+	if _, err := db.ExecContext(ctx, `INSERT INTO api_idempotency_keys(scope_key,idem_key,method,path,request_sha256,status_code,expires_at)
+VALUES('sweep','old','POST','/x','',200,now()-interval '1 minute'),('sweep','live','POST','/x','',200,now()+interval '1 hour')`); err != nil {
+		t.Fatal(err)
+	}
 	if worked, err := s.SchedulerRunner().ProcessKindOnceForTest(ctx, "system.maintenance"); err != nil || !worked {
 		t.Fatalf("ProcessMaintenanceOnce: worked=%v err=%v", worked, err)
+	}
+	var keys string
+	if err := db.QueryRowContext(ctx, `SELECT string_agg(idem_key,',') FROM api_idempotency_keys WHERE scope_key='sweep'`).Scan(&keys); err != nil || keys != "live" {
+		t.Fatalf("request keys left after maintenance: %q %v", keys, err)
 	}
 	nowUTC := time.Now().UTC()
 	for offset := 0; offset <= 2; offset++ {
