@@ -100,7 +100,7 @@ func insertRunTx(ctx context.Context, tx *sql.Tx, runID string, req CreateRunReq
 		return Run{}, err
 	}
 	if len(run.Steps) != len(prepared) {
-		return Run{}, fmt.Errorf("execution admission: wrote %d of %d steps", len(run.Steps), len(prepared))
+		return Run{}, fmt.Errorf("执行受理时写入了 %d 个步骤，应为 %d 个", len(run.Steps), len(prepared))
 	}
 
 	// RETURNING has no ordering guarantee. Restore the same per-step order
@@ -108,7 +108,7 @@ func insertRunTx(ctx context.Context, tx *sql.Tx, runID string, req CreateRunReq
 	slices.SortFunc(run.Steps, func(a, b Step) int { return cmp.Compare(a.Position, b.Position) })
 	for i, st := range run.Steps {
 		if st.ID != prepared[i].id || st.Position != i {
-			return Run{}, fmt.Errorf("execution admission: unexpected step at position %d", i)
+			return Run{}, fmt.Errorf("执行受理时第 %d 步的编号或顺序不匹配", i+1)
 		}
 		run.Steps[i].Targets = make([]Target, 0, len(prepared[i].targets))
 	}
@@ -121,7 +121,7 @@ func insertRunTx(ctx context.Context, tx *sql.Tx, runID string, req CreateRunReq
 	}
 	for i, st := range run.Steps {
 		if len(st.Targets) != len(prepared[i].targets) {
-			return Run{}, fmt.Errorf("execution admission: wrote %d of %d targets for step %d", len(st.Targets), len(prepared[i].targets), i)
+			return Run{}, fmt.Errorf("执行受理时第 %d 步写入了 %d 个目标，应为 %d 个", i+1, len(st.Targets), len(prepared[i].targets))
 		}
 		slices.SortFunc(st.Targets, func(a, b Target) int { return cmp.Compare(a.Ordinal, b.Ordinal) })
 	}

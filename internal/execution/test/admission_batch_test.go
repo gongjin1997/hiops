@@ -338,21 +338,28 @@ func TestSingleTargetAdmissionPostgres(t *testing.T) {
 }
 
 func TestAdmissionRequiresCompleteLedgerPostgres(t *testing.T) {
-	for _, table := range []string{"exec_runs", "exec_steps", "exec_targets"} {
-		t.Run(table, func(t *testing.T) {
+	for _, tc := range []struct{ name, table, trigger, want string }{
+		{"exec_runs", "exec_runs", "RETURN NULL;", ""},
+		{"exec_steps", "exec_steps", "RETURN NULL;", "执行受理时写入了 0 个步骤，应为 1 个"},
+		{"position", "exec_steps", "NEW.position := NEW.position+1; RETURN NEW;", "执行受理时第 1 步的编号或顺序不匹配"},
+		{"exec_targets", "exec_targets", "RETURN NULL;", "执行受理时第 1 步写入了 0 个目标，应为 2 个"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			s := admissionService(t)
-			// Simulate an insert that PostgreSQL accepts but omits from the ledger.
+			// Simulate an insert that PostgreSQL accepts but omits or changes.
 			if _, err := s.DB.ExecContext(ctx, `CREATE FUNCTION omit_admission_row() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
- RETURN NULL;
+ `+tc.trigger+`
 END $$;
-CREATE TRIGGER omit_row BEFORE INSERT ON `+table+` FOR EACH ROW EXECUTE FUNCTION omit_admission_row()`); err != nil {
+CREATE TRIGGER omit_row BEFORE INSERT ON `+tc.table+` FOR EACH ROW EXECUTE FUNCTION omit_admission_row()`); err != nil {
 				t.Fatal(err)
 			}
 			req := admissionRequest(t, []string{"first", "second"})
 			if _, err := s.CreateRun(ctx, req); err == nil {
-				t.Fatalf("accepted a run missing rows from %s", table)
+				t.Fatalf("accepted incomplete rows from %s", tc.table)
+			} else if tc.want != "" && err.Error() != tc.want {
+				t.Fatalf("admission error=%q, want %q", err, tc.want)
 			}
 			var count int
 			if err := s.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM exec_runs)
