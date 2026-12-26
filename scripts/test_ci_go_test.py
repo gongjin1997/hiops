@@ -44,7 +44,7 @@ class SummaryTest(unittest.TestCase):
 
     def test_empty_packages_are_not_failures(self):
         msg, summary = self.run_case("ok\thiops/tools/layoutcheck/layout/test\t0.009s\n"
-                                     "?   \thiops/ui/node_modules/flatted/golang/pkg/flatted\t[no test files]\n", 0)
+                                     "?   \thiops/web/node_modules/flatted/golang/pkg/flatted\t[no test files]\n", 0)
         self.assertEqual(msg, "")
         self.assertEqual(summary, "existing\n")
 

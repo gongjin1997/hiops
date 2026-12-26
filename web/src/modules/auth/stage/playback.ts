@@ -25,17 +25,6 @@ export function attachPlayer(
     else scene.pause()
     notify(run ? 'playing' : ended ? 'ended' : 'paused')
   }
-  // 给截图脚本用（docs/design/mockups/login-shots.cjs）：停在指定的时刻
-  if (import.meta.env.DEV)
-    Object.assign(host, {
-      hiopsStage: {
-        seek(t: number) {
-          wanted = false
-          scene.seek(t)
-          apply()
-        },
-      },
-    })
   document.addEventListener('visibilitychange', apply)
   apply()
   return {

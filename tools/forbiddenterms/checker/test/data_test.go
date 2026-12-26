@@ -17,7 +17,7 @@ func TestDataIsLocalToTheMatchedBytes(t *testing.T) {
 	rules, samples := loadSamplesFromRuleFile(t)
 	root := filepath.Join("..", "..", "..", "..")
 	for _, tc := range []struct{ pattern, kind, anchor string }{
-		{"ui/package-lock.json", "SRI", `"integrity":`},
+		{"web/package-lock.json", "SRI", `"integrity":`},
 		{"licenses/*/*COPYRIGHT*", "attribution", "Portions Copyright"},
 		{"internal/web/dist/assets/*.js", "LR", "stateData:"},
 		{"internal/web/dist/assets/*.js", "math", "uniform "},

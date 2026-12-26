@@ -50,7 +50,6 @@ alias internal/iam/token 1
 alias internal/objectstore 1
 alias internal/store 1
 forwarder cmd/hiops/cli 1
-forwarder examples/scheduler 1
 forwarder internal/agent 1
 forwarder internal/agent/enroll 2
 forwarder internal/agentproto 8

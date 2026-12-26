@@ -3,11 +3,6 @@
   "seconds": {
     "hiops/cmd/hiops-agent/cli/test": 2,
     "hiops/cmd/hiops/cli/test": 17,
-    "hiops/examples/migration/test": 0,
-    "hiops/examples/outbound/test": 0,
-    "hiops/examples/protectedtarget/test": 0,
-    "hiops/examples/retention/test": 0,
-    "hiops/examples/scheduler/test": 3,
     "hiops/internal/agent/enroll/test": 0,
     "hiops/internal/agent/operation/internal/listener/test": 0,
     "hiops/internal/agent/operation/test": 1,
