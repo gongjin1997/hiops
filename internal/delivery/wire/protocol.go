@@ -2,7 +2,6 @@ package wire
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"hiops/internal/recordformat"
 	"regexp"
 
@@ -17,17 +16,6 @@ const (
 var RuleVariable = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 type Object = map[string]any
-
-func Str(v any) string {
-	if v == nil {
-		return ""
-	}
-	if s, ok := v.(string); ok {
-		return s
-	}
-	raw, _ := json.Marshal(v)
-	return string(raw)
-}
 
 func ParameterValueSensitive(value, tag string) bool {
 	return tag == "1" || tag == "true" || recordformat.Protected(value)
