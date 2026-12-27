@@ -25,6 +25,26 @@ func validVersionID(id string) bool {
 	return id != "" && utf8.ValidString(id) && !strings.ContainsRune(id, 0)
 }
 
+// ProjectVersion is the part of the imported version needed to bind a
+// project or seal a report. It excludes scripts, defaults and file paths.
+type ProjectVersion struct {
+	Product, Version, ManifestSHA256 string
+	Disabled                         bool
+}
+
+// LockProjectVersion shares the picker scope and keeps it stable through
+// the caller's write. Disabling a version affects only new projects.
+func LockProjectVersion(ctx context.Context, tx *sql.Tx, envID, id string) (ProjectVersion, error) {
+	if envID == "" || !validVersionID(id) {
+		return ProjectVersion{}, sql.ErrNoRows
+	}
+	var v ProjectVersion
+	err := tx.QueryRowContext(ctx, `SELECT product, version, manifest_sha256, disabled_at IS NOT NULL
+ FROM delivery_product_versions WHERE id=$2 AND `+environmentVersionFilter+` FOR SHARE`, envID, id).Scan(
+		&v.Product, &v.Version, &v.ManifestSHA256, &v.Disabled)
+	return v, err
+}
+
 type versionReader struct {
 	// Supply the authenticated user on system routes or the authorized path
 	// environment on environment routes. An empty scope grants no access.

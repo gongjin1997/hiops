@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -102,6 +103,12 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		targetPV, err = s.VersionService.GetVersionForEnv(ctx, proj.EnvID, proj.TargetVersionID)
 		if err != nil {
 			return nil, version.ProductVersion{}, fmt.Errorf("目标产品版本不存在: %w", err)
+		}
+		if targetPV.Product != proj.Product || targetPV.Version != proj.TargetVersion {
+			return nil, version.ProductVersion{}, &GateError{
+				Status:  http.StatusConflict,
+				Message: "工程产品或版本与目标版本不一致，请重新核对工程",
+			}
 		}
 	}
 

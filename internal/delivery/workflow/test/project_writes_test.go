@@ -123,3 +123,72 @@ func TestDeliveryProjectLockedEditPostgres(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectVersionIdentityPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,scope,env_id,format_version,status) VALUES
+ ('p-ready','orders','1.0','orders-1','platform','',2,'ready'),
+ ('p-pending','orders','2.0','orders-2','platform','',2,'importing'),
+ ('p-local','orders','3.0','orders-3','env_local',$1,1,'ready'),
+ ('p-other','orders','4.0','orders-4','env_local','another',1,'ready')`, h.EnvID)
+	for _, tc := range []struct{ target, product string }{
+		{"p-ready", "catalog"}, {"p-pending", "orders"}, {"p-other", "orders"}, {"missing", "orders"},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			before := countProjectAudit(t, h.DB, h.EnvID, "delivery.project.create")
+			body := map[string]any{"name": "拒绝创建-" + tc.target, "scenario": "deploy", "targetVersionId": tc.target, "product": tc.product}
+			resp := h.DoRaw(http.MethodPost, base, body, nil)
+			defer resp.Body.Close()
+			var count int
+			if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_v2_projects WHERE env_id=$1 AND name=$2`, h.EnvID, body["name"]).Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			if resp.StatusCode != 422 || count != 0 || countProjectAudit(t, h.DB, h.EnvID, "delivery.project.create") != before {
+				t.Fatalf("status=%d projects=%d", resp.StatusCode, count)
+			}
+		})
+	}
+	for _, tc := range []struct{ target, ver string }{{"p-ready", "1.0"}, {"p-local", "3.0"}} {
+		var project workflow.Project
+		h.API(http.MethodPost, base, map[string]any{"name": "自动选择-" + tc.target, "scenario": "deploy", "targetVersionId": tc.target}, 201, &project)
+		if project.Product != "orders" || project.TargetVersionID != tc.target || project.TargetVersion != tc.ver {
+			t.Fatal("missing product or version")
+		}
+		planExec(t, h.DB, `UPDATE delivery_v2_projects SET product='different' WHERE id=$1`, project.ID)
+		resp := h.DoRaw(http.MethodPost, base+"/"+project.ID+"/actions/plan", map[string]any{}, nil)
+		resp.Body.Close()
+		if resp.StatusCode != 409 {
+			t.Errorf("stale project plan status=%d", resp.StatusCode)
+		}
+	}
+}
+
+func TestProjectCreateConcurrentDisablePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256) VALUES('before-disable','orders','1.0','orders-1')`)
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_product_versions SET disabled_at=now() WHERE id='before-disable'`); err != nil {
+		t.Fatal(err)
+	}
+	svc := h.Server.WorkflowService()
+	created := make(chan error, 1)
+	go func() {
+		_, err := svc.CreateProject(ctx, h.EnvID, workflow.CreateProjectRequest{Name: "停用前创建", Scenario: workflow.ScenarioDeploy, TargetVersionID: "before-disable"}, "operator", "operator", "user")
+		created <- err
+	}()
+	waitForLockWaiterOnTable(t, h.DB, "delivery_product_versions", 8*time.Second)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	err = <-created
+	if err == nil || countProjectAudit(t, h.DB, h.EnvID, "delivery.project.create") != 0 {
+		t.Fatal("concurrently disabled version admitted")
+	}
+}

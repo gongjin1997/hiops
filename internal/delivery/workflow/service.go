@@ -97,28 +97,10 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 	targetVerID := strings.TrimSpace(req.TargetVersionID)
 	targetVer := ""
 	var fe httpx.FieldErrors
-	if targetVerID != "" && s.VersionService != nil {
-		pv, err := s.VersionService.GetVersionForEnv(ctx, envID, targetVerID)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				fe.Add("targetVersionId", "目标产品版本不存在")
-			} else {
-				return Project{}, fmt.Errorf("目标产品版本不存在: %w", err)
-			}
-		} else {
-			if pv.DisabledAt != nil {
-				fe.Add("targetVersionId", "目标产品版本 "+pv.Version+" 已停用，请选择其他版本，或先在版本库里恢复")
-			}
-			if product == "" {
-				product = pv.Product
-			}
-			targetVer = pv.Version
-		}
-	}
 	needsVersion := req.Scenario != ScenarioDialingTest && req.Scenario != ScenarioRollback
 	if needsVersion && targetVerID == "" {
 		fe.Add("targetVersionId", "该交付场景必须指定目标产品版本")
-	} else if product == "" && !fe.Any() {
+	} else if product == "" && targetVerID == "" {
 		fe.Add("product", "请填写产品标识或选择目标产品版本")
 	}
 	if fe.Any() {
@@ -135,6 +117,23 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 		return Project{}, planWriteError()
 	}
 	defer tx.Rollback()
+	if targetVerID != "" {
+		pv, err := version.LockProjectVersion(ctx, tx, envID, targetVerID)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			fe.Add("targetVersionId", "目标产品版本不存在")
+		case err != nil:
+			return Project{}, planWriteError()
+		case pv.Disabled:
+			fe.Add("targetVersionId", "目标产品版本 "+pv.Version+" 已停用，请选择其他版本，或先在版本库里恢复")
+		case product != "" && product != pv.Product:
+			fe.Add("targetVersionId", "所选版本与产品不一致，请重新选择版本")
+		}
+		if fe.Any() {
+			return Project{}, fe.Err()
+		}
+		product, targetVer = pv.Product, pv.Version
+	}
 	if err := writePlanRows(ctx, tx, 1, `INSERT INTO delivery_v2_projects(
  id, env_id, name, product, scenario, target_version_id, target_version, status, current_step,
  selected_services, force_reinstall_services, description, created_by, created_at, updated_at
