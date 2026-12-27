@@ -14,7 +14,6 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment"
-	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 	"hiops/internal/outbound"
 	"hiops/internal/store"
@@ -209,24 +208,18 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 			break
 		}
 	}
-	// Remember which revisions we actually tested. Never sign off an edit
-	// made between a successful ping and construction of the final digest.
-	var probed []dbconn.Connection
 	if len(pv.Connections) > 0 {
 		for _, conn := range pv.Connections {
 			if name := conn.RegisteredName(); name != "" {
 				label := fmt.Sprintf("数据库连接检查（%s）", name)
 				details := map[string]any{"connection": name}
-				c, lookupErr := dbconn.Lookup(ctx, s.DB, s.CredentialKey, envID, "", name)
+				c, found := plan.databases[name]
 				switch {
-				case errors.Is(lookupErr, sql.ErrNoRows):
+				case !found:
 					addItem("database_registration", "", "", label, PrecheckFailed, fmt.Sprintf("本环境未登记数据库连接「%s」", name), details)
-				case lookupErr != nil:
-					return PrecheckRun{}, dbconn.ErrUnavailable
 				case c.Ping(ctx) != nil:
 					addItem("connectivity_db", "", "", label, PrecheckFailed, "已登记的数据库连接测试失败", details)
 				default:
-					probed = append(probed, dbconn.Connection{ID: c.ID, Name: c.Name, Revision: c.Revision})
 					addItem("connectivity_db", "", "", label, PrecheckPassed, "已登记的数据库连接测试通过", details)
 				}
 				continue
@@ -278,16 +271,6 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		}
 	}
 
-	for _, c := range probed {
-		var unchanged bool
-		err := s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM env_database_connections WHERE env_id=$1 AND id=$2 AND revision=$3)", envID, c.ID, c.Revision).Scan(&unchanged)
-		if err != nil {
-			return PrecheckRun{}, err
-		}
-		if !unchanged {
-			return PrecheckRun{}, httpx.Rejection("数据库连接已更新，请重新执行部署前检查")
-		}
-	}
 	// Compute summary counters & gate satisfaction.
 	run := PrecheckRun{
 		ID:          runID,
@@ -309,6 +292,9 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	}
 	defer tx.Rollback()
 
+	if err := lockPrecheckConnections(ctx, tx, envID, pv.Connections, plan.databases); err != nil {
+		return PrecheckRun{}, err
+	}
 	scopeJSON, _ := json.Marshal(scopeOrEmpty(run.Services))
 	if err := requireSiteWrite(tx.ExecContext(ctx, `INSERT INTO delivery_precheck_runs(
  id, env_id, product, version_id, input_digest, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,

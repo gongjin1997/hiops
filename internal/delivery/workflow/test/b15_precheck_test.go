@@ -375,26 +375,11 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 		}
 		return check
 	}
-	register := func(env, name string) (dbconn.DatabaseConnectionInput, string, string) {
-		t.Helper()
-		jdbc, user, pw, schema := h.PGTargetSchema()
-		u, err := url.Parse(strings.TrimPrefix(jdbc, "jdbc:"))
-		if err != nil || u.Hostname() != "127.0.0.1" {
-			t.Fatal("private PostgreSQL required")
-		}
-		port, _ := strconv.Atoi(u.Port())
-		in := dbconn.DatabaseConnectionInput{Name: name, DBName: strings.TrimPrefix(u.Path, "/"), Password: pw, Config: dbconn.Config{
-			Host: u.Hostname(), Port: port, Username: user, Settings: []dbconn.Setting{{Key: "sslmode", Value: "disable"}, {Key: "currentSchema", Value: schema}},
-		}}
-		var d dbconn.DatabaseConnectionDetail
-		h.API("POST", "/api/v1/environments/"+env+"/database-connections", in, 201, &d)
-		return in, d.ID, schema
-	}
-	register("main", "业务库")
+	registerProductConnection(t, h, "main", "业务库")
 	probe(2)
-	in, id, schema := register(h.EnvID, "业务库")
+	in, id, schema := registerProductConnection(t, h, h.EnvID, "业务库")
 	probe(1)
-	_, _, other := register(h.EnvID, "报表库")
+	_, _, other := registerProductConnection(t, h, h.EnvID, "报表库")
 	ok := probe(0)
 	single := base + "/database-connections/" + id
 	h.API("POST", single+"/test", map[string]int{"revision": 1}, 200, nil)
@@ -583,4 +568,106 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 			t.Fatalf("abandoned frozen project historical step %q expected done, got %+v", n.Key, n)
 		}
 	})
+}
+
+func registerProductConnection(t *testing.T, h *sampleproduct.ClusterHarness, env, name string) (dbconn.DatabaseConnectionInput, string, string) {
+	t.Helper()
+	jdbc, user, pw, schema := h.PGTargetSchema()
+	u, err := url.Parse(strings.TrimPrefix(jdbc, "jdbc:"))
+	if err != nil || u.Hostname() != "127.0.0.1" {
+		t.Fatal("private PostgreSQL required")
+	}
+	port, _ := strconv.Atoi(u.Port())
+	in := dbconn.DatabaseConnectionInput{Name: name, DBName: strings.TrimPrefix(u.Path, "/"), Password: pw, Config: dbconn.Config{
+		Host: u.Hostname(), Port: port, Username: user, Settings: []dbconn.Setting{{Key: "sslmode", Value: "disable"}, {Key: "currentSchema", Value: schema}},
+	}}
+	var d dbconn.DatabaseConnectionDetail
+	h.API("POST", "/api/v1/environments/"+env+"/database-connections", in, 201, &d)
+	return in, d.ID, schema
+}
+
+func TestD26PrecheckConnectionSnapshotPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	h.AllowLocalOutbound()
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	s := h.Server.SiteService()
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256,connections)
+ VALUES('v','shop','1','ready',repeat('a',64),'[{"name":"sales"},{"name":"backup"}]')`); err != nil {
+		t.Fatal(err)
+	}
+	_, primary, _ := registerProductConnection(t, h, h.EnvID, "sales")
+	_, backup, _ := registerProductConnection(t, h, h.EnvID, "backup")
+	_, unused, _ := registerProductConnection(t, h, h.EnvID, "admin")
+	_, other, _ := registerProductConnection(t, h, "main", "sales")
+
+	type outcome struct {
+		run site.PrecheckRun
+		err error
+	}
+	start := func() <-chan outcome {
+		done := make(chan outcome, 1)
+		go func() {
+			run, err := s.RunProjectPrecheck(ctx, h.EnvID, "v", "", "actor", "operator", "user")
+			done <- outcome{run, err}
+		}()
+		return done
+	}
+	// Delay the final insert after all network calls. Only the two referenced
+	// rows should now block writers, until the report is safely persisted.
+	barrier, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer barrier.Rollback()
+	if _, err := barrier.ExecContext(ctx, "LOCK TABLE delivery_precheck_runs IN SHARE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	done := start()
+	waitForLockWaiterOnTable(t, h.DB, "delivery_precheck_runs", 15*time.Second)
+	for _, test := range []struct {
+		id        string
+		available bool
+	}{{primary, false}, {backup, false}, {unused, true}, {other, true}} {
+		var available bool
+		if err := barrier.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_database_connections WHERE id=$1 FOR NO KEY UPDATE SKIP LOCKED)`, test.id).Scan(&available); err != nil {
+			t.Fatal(err)
+		}
+		if available != test.available {
+			t.Errorf("row writable=%t want=%t while saving report", available, test.available)
+		}
+	}
+	if err := barrier.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	result := <-done
+	if result.err != nil || !result.run.GateSatisfied {
+		t.Fatalf("valid report: gate=%t err=%v", result.run.GateSatisfied, result.err)
+	}
+	if t.Failed() {
+		return
+	}
+
+	// An uncommitted edit is invisible to the initial read. The final
+	// comparison must wait and reject the change without saving a result.
+	editor, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer editor.Rollback()
+	if _, err := editor.ExecContext(ctx, "UPDATE env_database_connections SET revision=revision+1 WHERE id=$1", primary); err != nil {
+		t.Fatal(err)
+	}
+	done = start()
+	waitForLockWaiterOnTable(t, h.DB, "env_database_connections", 15*time.Second)
+	if err := editor.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if result := <-done; result.err == nil || !strings.Contains(result.err.Error(), "数据库连接已更新") {
+		t.Fatalf("concurrent edit accepted: %v", result.err)
+	}
+	var runs int
+	if err := h.DB.QueryRowContext(ctx, "SELECT count(*) FROM delivery_precheck_runs WHERE env_id=$1 AND version_id='v'", h.EnvID).Scan(&runs); err != nil || runs != 1 {
+		t.Fatalf("reports=%d err=%v", runs, err)
+	}
 }

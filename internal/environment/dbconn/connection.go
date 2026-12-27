@@ -202,18 +202,48 @@ type Querier interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
+const connectionColumns = "id,name,dbname,revision,sealed,last_test"
+
 // Lookup uses an exact name for runtime references or an opaque ID for management.
 func Lookup(ctx context.Context, db Querier, key, env, id, name string) (Connection, error) {
-	var c Connection
-	var sealed, last []byte
-	c.Env = env
 	if env == "" || (id == "") == (name == "") {
-		return c, sql.ErrNoRows
+		return Connection{Env: env}, sql.ErrNoRows
 	}
-	err := db.QueryRowContext(ctx, `SELECT id,name,dbname,revision,sealed,last_test FROM env_database_connections
- WHERE env_id=$1 AND (($2<>'' AND id=$2) OR ($3<>'' AND name=$3))`, env, id, name).
-		Scan(&c.ID, &c.Name, &c.DBName, &c.Revision, &sealed, &last)
+	row := db.QueryRowContext(ctx, `SELECT `+connectionColumns+` FROM env_database_connections
+ WHERE env_id=$1 AND (($2<>'' AND id=$2) OR ($3<>'' AND name=$3))`, env, id, name)
+	return scanConnection(row, key, env)
+}
+
+// LookupNames resolves only the registrations requested by a precheck in
+// its input snapshot. Absent names are missing entries, not query failures.
+func LookupNames(ctx context.Context, tx *sql.Tx, key, env string, names []string) (map[string]Connection, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	if env == "" {
+		return nil, ErrUnavailable
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT `+connectionColumns+` FROM env_database_connections
+ WHERE env_id=$1 AND name=ANY($2::text[])`, env, pq.Array(names))
 	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	connections := make(map[string]Connection, len(names))
+	for rows.Next() {
+		c, err := scanConnection(rows, key, env)
+		if err != nil {
+			return nil, err
+		}
+		connections[c.Name] = c
+	}
+	return connections, rows.Err()
+}
+
+func scanConnection(row interface{ Scan(...any) error }, key, env string) (Connection, error) {
+	c := Connection{Env: env}
+	var sealed, last []byte
+	if err := row.Scan(&c.ID, &c.Name, &c.DBName, &c.Revision, &sealed, &last); err != nil {
 		return c, err
 	}
 	if last != nil && json.Unmarshal(last, &c.LastTest) != nil {

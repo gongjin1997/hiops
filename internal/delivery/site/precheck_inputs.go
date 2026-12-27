@@ -8,12 +8,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/environment"
+	"hiops/internal/environment/dbconn"
+	"hiops/internal/httpx"
+
+	"github.com/lib/pq"
 )
 
 // PrecheckInputDigestForTest computes a deterministic SHA-256 digest of all inputs that affect
@@ -38,6 +43,7 @@ type precheckPlan struct {
 	bindings     []ServiceBinding
 	params       map[string]string
 	certificates []SiteCertificate
+	databases    map[string]dbconn.Connection
 }
 
 type manifestCheck struct {
@@ -105,6 +111,10 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 	if in.hasContainers {
 		in.cluster, in.configured, in.clusterErr = environment.ResolveK8sCluster(ctx, tx, s.CredentialKey, envID)
 	}
+	in.plan.databases, err = dbconn.LookupNames(ctx, tx, s.CredentialKey, envID, registeredNames(pv.Connections))
+	if err != nil {
+		return precheckInputs{}, dbconn.ErrUnavailable
+	}
 	in.digest, in.manifests, err = precheckDigest(ctx, tx, envID, pv.ID, pv.Connections, in.plan, in.scope, in.hosts)
 	if err != nil {
 		return precheckInputs{}, fmt.Errorf("计算预检输入摘要失败: %w", err)
@@ -146,6 +156,10 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 		return "", "", err
 	}
 	hosts, err := readPrecheckHosts(ctx, tx, envID, plan.bindings, scope)
+	if err != nil {
+		return "", "", err
+	}
+	plan.databases, err = databaseRevisions(ctx, tx, envID, registeredNames(connections), false)
 	if err != nil {
 		return "", "", err
 	}
@@ -221,13 +235,8 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string,
 	// without changing the revision or invalidating an otherwise fresh check.
 	for _, conn := range connections {
 		if name := conn.RegisteredName(); name != "" {
-			var id string
-			var rev int64
-			err := q.QueryRowContext(ctx, "SELECT id,revision FROM env_database_connections WHERE env_id=$1 AND name=$2", envID, name).Scan(&id, &rev)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return "", nil, err
-			}
-			_, _ = fmt.Fprintf(h, "database:%q|%s|%d\n", name, id, rev)
+			c := plan.databases[name]
+			_, _ = fmt.Fprintf(h, "database:%q|%s|%d\n", name, c.ID, c.Revision)
 		}
 	}
 	// K8s cluster integration revision (environment scope only per Decision D1 / P5-20 #4).
@@ -288,4 +297,53 @@ ORDER BY service_name, revision`, envID)
 	}
 
 	return hex.EncodeToString(h.Sum(nil)), manifests, nil
+}
+
+func registeredNames(connections []version.ConnectionSpec) []string {
+	var names []string
+	for _, conn := range connections {
+		if name := conn.RegisteredName(); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// Gate reads need only identities and revisions. On report persistence,
+// recheck and lock the referenced registrations in a deterministic order.
+func databaseRevisions(ctx context.Context, tx *sql.Tx, envID string, names []string, lock bool) (map[string]dbconn.Connection, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	query := `SELECT name,id,revision FROM env_database_connections WHERE env_id=$1 AND name=ANY($2::text[])`
+	if lock {
+		query += " ORDER BY id FOR SHARE"
+	}
+	rows, err := tx.QueryContext(ctx, query, envID, pq.Array(names))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	refs := make(map[string]dbconn.Connection, len(names))
+	for rows.Next() {
+		var c dbconn.Connection
+		if err := rows.Scan(&c.Name, &c.ID, &c.Revision); err != nil {
+			return nil, err
+		}
+		refs[c.Name] = c
+	}
+	return refs, rows.Err()
+}
+
+func lockPrecheckConnections(ctx context.Context, tx *sql.Tx, envID string, connections []version.ConnectionSpec, checked map[string]dbconn.Connection) error {
+	current, err := databaseRevisions(ctx, tx, envID, registeredNames(connections), true)
+	if err != nil {
+		return err
+	}
+	if !maps.EqualFunc(checked, current, func(a, b dbconn.Connection) bool {
+		return a.ID == b.ID && a.Revision == b.Revision
+	}) {
+		return httpx.Rejection("数据库连接已更新，请重新执行部署前检查")
+	}
+	return nil
 }
