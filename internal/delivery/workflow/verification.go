@@ -18,6 +18,7 @@ import (
 
 type verificationChanges struct {
 	removed, unconfigured, running, previousCheckWaivers pq.StringArray
+	expected                                             pq.Int64Array
 }
 
 // The project lock serializes verification with other commands and receipts.
@@ -43,9 +44,10 @@ func (v verificationChanges) applyTx(ctx context.Context, tx *sql.Tx, envID, pro
    UNION ALL
    SELECT unnest($4::text[]), 'unconfigured', '{"message":"服务未配置检查项，按规则不判失败"}'::jsonb
    UNION ALL
-   SELECT unnest($5::text[]), 'running', '{"checks":[]}'::jsonb
+   SELECT id, 'running', jsonb_build_object('totalChecks',expected,'checks','[]'::jsonb)
+   FROM unnest($5::text[],$6::bigint[]) AS planned(id,expected)
  ) AS q
- WHERE i.env_id=$1 AND i.project_id=$2 AND i.id=q.id`, envID, projectID, v.removed, v.unconfigured, v.running)
+ WHERE i.env_id=$1 AND i.project_id=$2 AND i.id=q.id`, envID, projectID, v.removed, v.unconfigured, v.running, v.expected)
 }
 
 // Count one outcome per plan item. Only actual successful checks contribute
@@ -260,6 +262,9 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 			continue
 		}
 		writes.running = append(writes.running, g.itemIDs...)
+		for range g.itemIDs {
+			writes.expected = append(writes.expected, int64(len(def.Checks)))
+		}
 
 		conn, declaredConn := def.Connection, def.Declared
 		for ckIdx, ck := range def.Checks {

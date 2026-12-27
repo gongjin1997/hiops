@@ -14,24 +14,25 @@ func checkFixture(t *testing.T) (*sampleproduct.ClusterHarness, execution.Run) {
 	t.Helper()
 	h, run, _ := callbackFixture(t)
 	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='verifying',current_step='verify' WHERE id='p';
- UPDATE delivery_v2_plan_items SET check_status='running',check_details='{"checks":[]}' WHERE id='i';
- INSERT INTO delivery_live_inventory(env_id,service_name,target_key,version)
- SELECT env_id,service_name,target_key,'1.0' FROM delivery_v2_plan_items WHERE id='i'`)
+ UPDATE delivery_v2_plan_items SET check_status='running',check_details='{"totalChecks":1,"checks":[]}',to_version='v1',to_version_id='one' WHERE id='i';
+ INSERT INTO delivery_live_inventory(env_id,service_name,target_key,version,version_id)
+ SELECT env_id,service_name,target_key,to_version,to_version_id FROM delivery_v2_plan_items WHERE id='i'`)
 	run.ID, run.Kind = "v", execution.KindDeliveryVerify
 	return h, run
 }
 
-func checkReceipt(index, total int, status string) execution.TerminalTarget {
+func checkReceipt(env string, index, total int, status string) execution.TerminalTarget {
 	id := fmt.Sprintf("check-%d", index)
 	step := &execution.Step{ID: id, RunID: "v", ExecutorType: "serviceCheck",
-		Input: json.RawMessage(fmt.Sprintf(`{"serviceName":"svc","checkIndex":%d,"totalChecks":%d,
- "check":{"name":"存活","kind":"tcp","target":"port-%d","execution":"platform"}}`, index, total, index))}
+		Input: json.RawMessage(fmt.Sprintf(`{"envId":%q,"projectId":"p","serviceName":"svc","versionId":"one","version":"v1","checkIndex":%d,"totalChecks":%d,
+ "check":{"name":"存活","kind":"tcp","target":"port-%d","execution":"platform"}}`, env, index, total, index))}
 	target := &execution.Target{ID: "result-" + id, StepID: id, RunID: "v", TargetKind: execution.TargetHost, TargetKey: "host:h", ServiceName: "svc", Status: status}
 	return execution.TerminalTarget{Step: step, Target: target}
 }
 
 func TestDeliveryCheckSlotsPostgres(t *testing.T) {
 	h, run := checkFixture(t)
+	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET check_details='{"totalChecks":2,"checks":[]}' WHERE id='i'`)
 	svc, ctx := h.Server.WorkflowService(), t.Context()
 	tx, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -52,7 +53,8 @@ func TestDeliveryCheckSlotsPostgres(t *testing.T) {
 		if err := tx.QueryRowContext(ctx, `SELECT check_status,check_details,
  (SELECT last_check_status FROM delivery_live_inventory WHERE env_id=$1 AND service_name='svc' AND target_key='host:h'),
  (SELECT count(*) FROM delivery_v2_events WHERE project_id='p' AND event_type='item.updated')
- FROM delivery_v2_plan_items WHERE id='i'`, run.EnvID).Scan(&state, &raw, &inventory, &n); err != nil {
+ FROM delivery_v2_plan_items WHERE id='i' AND check_details->>'totalChecks'='2'
+ AND check_details#>>'{checks,0,checkIndex}'='0' AND check_details#>>'{checks,1,checkIndex}'='1'`, run.EnvID).Scan(&state, &raw, &inventory, &n); err != nil {
 			t.Fatal(err)
 		}
 		var result struct {
@@ -69,13 +71,13 @@ func TestDeliveryCheckSlotsPostgres(t *testing.T) {
 	}
 	// Identical labels and kinds, distinct checks. Deliver the failure
 	// first, then replay in the reverse order before the retry succeeds.
-	failed := checkReceipt(1, 2, execution.StatusFailed)
-	passed := checkReceipt(0, 2, execution.StatusSucceeded)
+	failed := checkReceipt(h.EnvID, 1, 2, execution.StatusFailed)
+	passed := checkReceipt(h.EnvID, 0, 2, execution.StatusSucceeded)
 	apply(failed, passed)
 	read("failed", 2)
 	apply(passed, failed)
 	read("failed", 2)
-	retry := checkReceipt(1, 2, execution.StatusSucceededWithWarnings)
+	retry := checkReceipt(h.EnvID, 1, 2, execution.StatusSucceededWithWarnings)
 	retry.Target.AttemptCount = 2
 	apply(retry)
 	read("passed", 3)
@@ -84,29 +86,40 @@ func TestDeliveryCheckSlotsPostgres(t *testing.T) {
 	read("passed", 3)
 }
 
-func TestDeliveryCheckLegacyPostgres(t *testing.T) {
+func TestDeliveryCheckFrozenCountPostgres(t *testing.T) {
 	h, run := checkFixture(t)
 	svc, ctx := h.Server.WorkflowService(), t.Context()
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET check_details='{"checks":[{"name":"存活","kind":"tcp","target":"port-1","passed":false}]}' WHERE id='i'`)
-	tx, err := h.DB.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	for _, item := range []execution.TerminalTarget{
-		checkReceipt(0, 2, execution.StatusSucceeded),
-		checkReceipt(1, 2, execution.StatusSucceeded),
-		checkReceipt(1, 2, execution.StatusSucceeded),
+	for _, tc := range []struct {
+		name, stored string
+		count        int
+	}{
+		{"missing count", `{"checks":[]}`, 2},
+		{"different count", `{"totalChecks":2,"checks":[]}`, 1},
+		{"missing index", `{"totalChecks":2,"checks":[{"name":"存活","kind":"tcp","target":"port-1","passed":true}]}`, 2},
+		{"out of range", `{"totalChecks":2,"checks":[{"checkIndex":2,"passed":true}]}`, 2},
+		{"duplicate index", `{"totalChecks":3,"checks":[{"checkIndex":1,"passed":true},{"checkIndex":1,"passed":true}]}`, 3},
 	} {
-		if err := svc.ApplyTargetResultsTx(ctx, tx, run, []execution.TerminalTarget{item}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var ok bool
-	if err := tx.QueryRowContext(ctx, `SELECT check_status='passed' AND jsonb_array_length(check_details->'checks')=2
- AND check_details#>>'{checks,0,target}'='port-0' AND check_details#>>'{checks,1,target}'='port-1'
- AND (SELECT count(*) FROM delivery_v2_events WHERE project_id='p')=2 FROM delivery_v2_plan_items WHERE id='i'`).Scan(&ok); err != nil || !ok {
-		t.Fatalf("legacy checks matched=%v err=%v", ok, err)
+		t.Run(tc.name, func(t *testing.T) {
+			tx, err := h.DB.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET check_details=$1::jsonb WHERE id='i'`, tc.stored); err != nil {
+				t.Fatal(err)
+			}
+			item := checkReceipt(h.EnvID, 0, tc.count, execution.StatusSucceeded)
+			if err := svc.ApplyTargetResultsTx(ctx, tx, run, []execution.TerminalTarget{item}); err != nil {
+				t.Fatal(err)
+			}
+			var intact bool
+			if err := tx.QueryRowContext(ctx, `SELECT check_status='running' AND check_details=$1::jsonb
+ AND NOT EXISTS (SELECT FROM delivery_v2_events WHERE project_id='p')
+ AND NOT EXISTS (SELECT FROM delivery_live_inventory WHERE service_name='svc' AND last_check_at IS NOT NULL)
+ FROM delivery_v2_plan_items WHERE id='i'`, tc.stored).Scan(&intact); err != nil || !intact {
+				t.Errorf("inconsistent receipts changed plan, inventory or events: intact=%t err=%v", intact, err)
+			}
+		})
 	}
 }
 
@@ -118,7 +131,7 @@ func TestDeliveryCheckReplayPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	item := checkReceipt(0, 1, execution.StatusSucceeded)
+	item := checkReceipt(h.EnvID, 0, 1, execution.StatusSucceeded)
 	apply := func() string {
 		t.Helper()
 		if err := svc.ApplyTargetResultsTx(ctx, tx, run, []execution.TerminalTarget{item}); err != nil {

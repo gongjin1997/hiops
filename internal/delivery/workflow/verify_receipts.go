@@ -21,19 +21,15 @@ type verifyStepInputMeta struct {
 	Version     string            `json:"version"`
 	ServiceName string            `json:"serviceName"`
 	Check       version.CheckSpec `json:"check"`
-	CheckIndex  int               `json:"checkIndex"`
+	CheckIndex  *int              `json:"checkIndex"`
 	TotalChecks int               `json:"totalChecks"`
 }
 
 func verifyStepMeta(step *execution.Step) *verifyStepInputMeta {
 	var meta verifyStepInputMeta
-	if len(step.Input) > 0 && json.Unmarshal(step.Input, &meta) != nil {
-		return nil
-	}
-	if meta.TotalChecks == 0 {
-		meta.TotalChecks = 1
-	}
-	if meta.CheckIndex < 0 || meta.CheckIndex >= meta.TotalChecks {
+	if json.Unmarshal(step.Input, &meta) != nil || meta.CheckIndex == nil ||
+		*meta.CheckIndex < 0 || *meta.CheckIndex >= meta.TotalChecks ||
+		meta.VersionID == "" || meta.Version == "" || meta.ServiceName == "" {
 		return nil
 	}
 	return &meta
@@ -75,66 +71,66 @@ func (meta *verifyStepInputMeta) outcome(target *execution.Target) CheckOutcome 
 
 type recordedCheck struct {
 	CheckOutcome
-	CheckIndex *int `json:"checkIndex,omitempty"`
+	CheckIndex *int `json:"checkIndex"`
 	Attempt    int  `json:"attempt,omitempty"`
 }
 
 type verificationDetails struct {
-	Checks    []recordedCheck `json:"checks"`
-	CheckedAt time.Time       `json:"checkedAt"`
+	TotalChecks int             `json:"totalChecks"`
+	Checks      []recordedCheck `json:"checks"`
+	failed      int
+	CheckedAt   time.Time `json:"checkedAt"`
 }
 
-// Check labels need not be unique. Use the frozen index within this
-// target's check list. Only old receipts without an index need a label
-// lookup, and even then two endpoints must not overwrite each other.
-func (d *verificationDetails) record(meta *verifyStepInputMeta, out CheckOutcome, attempt int) bool {
-	idx := -1
-	for i, c := range d.Checks {
-		if c.CheckIndex != nil {
-			if *c.CheckIndex == meta.CheckIndex {
-				idx = i
-				break
-			}
-		} else if c.Name == out.Name && c.Kind == out.Kind && (c.Target == out.Target || meta.TotalChecks == 1) {
-			idx = i
+// Only a complete set of distinct, ordered positions can satisfy a check.
+// Never infer a position from a display name or an endpoint.
+func (d *verificationDetails) prepare() bool {
+	if d.TotalChecks <= 0 || d.Checks == nil {
+		return false
+	}
+	d.failed = 0
+	prev := -1
+	for _, c := range d.Checks {
+		if c.CheckIndex == nil || *c.CheckIndex <= prev || *c.CheckIndex >= d.TotalChecks {
+			return false
+		}
+		prev = *c.CheckIndex
+		if !c.Passed {
+			d.failed++
 		}
 	}
-	position := meta.CheckIndex
-	record := recordedCheck{CheckOutcome: out, CheckIndex: &position, Attempt: attempt}
-	if idx >= 0 {
+	return true
+}
+
+func (d *verificationDetails) record(meta *verifyStepInputMeta, out CheckOutcome, attempt int) bool {
+	idx, found := slices.BinarySearchFunc(d.Checks, *meta.CheckIndex, func(c recordedCheck, position int) int {
+		return *c.CheckIndex - position
+	})
+	record := recordedCheck{CheckOutcome: out, CheckIndex: meta.CheckIndex, Attempt: attempt}
+	if found {
 		old := d.Checks[idx]
-		if old.Attempt > attempt || old.CheckIndex != nil && old.Attempt == attempt && old.CheckOutcome == out {
+		if old.Attempt > attempt || old.Attempt == attempt && old.CheckOutcome == out {
 			return false
+		}
+		if !old.Passed {
+			d.failed--
 		}
 		d.Checks[idx] = record
 	} else {
-		d.Checks = append(d.Checks, record)
+		d.Checks = slices.Insert(d.Checks, idx, record)
 	}
-	// Keep partial results in manifest order even when checks finish in
-	// the reverse order. Unmatched older records keep their relative order.
-	slices.SortStableFunc(d.Checks, func(a, b recordedCheck) int {
-		switch {
-		case a.CheckIndex != nil && b.CheckIndex != nil:
-			return *a.CheckIndex - *b.CheckIndex
-		case a.CheckIndex != nil:
-			return -1
-		case b.CheckIndex != nil:
-			return 1
-		default:
-			return 0
-		}
-	})
+	if !out.Passed {
+		d.failed++
+	}
 	d.CheckedAt = time.Now().UTC()
 	return true
 }
 
-func (d verificationDetails) status(expected int) string {
-	for _, c := range d.Checks {
-		if !c.Passed {
-			return "failed"
-		}
+func (d verificationDetails) status() string {
+	if d.failed > 0 {
+		return "failed"
 	}
-	if len(d.Checks) == expected {
+	if len(d.Checks) == d.TotalChecks {
 		return "passed"
 	}
 	return "running"
@@ -178,20 +174,13 @@ func verificationInputs(proj Project, run *execution.Run, items []execution.Term
 			meta = verifyStepMeta(step)
 			metas[step] = meta
 		}
-		if meta == nil || meta.EnvID != "" && meta.EnvID != proj.EnvID || meta.ProjectID != "" && meta.ProjectID != proj.ID {
+		if meta == nil || meta.EnvID != proj.EnvID || meta.ProjectID != proj.ID {
 			continue
 		}
-		// Older kernel targets may carry the product label. A different
-		// concrete service cannot confirm a check for this plan item.
-		label := strings.TrimSpace(tgt.ServiceName)
-		service := strings.TrimSpace(meta.ServiceName)
-		if service == "" {
-			service = label
-		}
-		if service == "" || label != "" && label != proj.Product && label != service {
+		if tgt.ServiceName != meta.ServiceName {
 			continue
 		}
-		key := instanceKey{service, tgt.TargetKey}
+		key := instanceKey{meta.ServiceName, tgt.TargetKey}
 		item := plans[key]
 		if item == nil {
 			item = &verifyItem{instanceKey: key}
@@ -235,6 +224,9 @@ func lockVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, plans map[
 		if err := json.Unmarshal(raw, &v.details); err != nil {
 			return planWriteError()
 		}
+		if !v.details.prepare() {
+			continue
+		}
 		if v.kind == "database" {
 			v.kind = execution.TargetExternal
 		}
@@ -247,13 +239,9 @@ func lockVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, plans map[
 }
 
 func (v *verifyItem) matches(meta *verifyStepInputMeta, tgt *execution.Target) bool {
-	if v.id == "" || v.kind != tgt.TargetKind {
-		return false
-	}
-	if v.versionID != "" && meta.VersionID != "" {
-		return v.versionID == meta.VersionID
-	}
-	return v.version == "" || meta.Version == "" || v.version == meta.Version
+	return v.id != "" && v.kind == tgt.TargetKind && v.details.TotalChecks == meta.TotalChecks &&
+		(v.versionID != "" || v.version != "") && (v.versionID == "" || v.versionID == meta.VersionID) &&
+		(v.version == "" || v.version == meta.Version)
 }
 
 func verifyTargetResultsTx(ctx context.Context, tx *sql.Tx, proj Project, run execution.Run, items []execution.TerminalTarget) error {
@@ -281,7 +269,7 @@ func verifyTargetResultsTx(ctx context.Context, tx *sql.Tx, proj Project, run ex
 		if item.status == "" {
 			changed = append(changed, item)
 		}
-		item.status = item.details.status(r.meta.TotalChecks)
+		item.status = item.details.status()
 		events = append(events, verifyEvent{item.id, item.service, item.target, item.status, out.Name, out.Message})
 	}
 	if len(changed) == 0 {

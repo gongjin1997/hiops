@@ -68,6 +68,8 @@ func TestDeliveryCallbacksPostgres(t *testing.T) {
 				phase = workflow.StatusVerifying
 				st.RunID, tgt.RunID = run.ID, run.ID
 				st.ExecutorType = "serviceCheck"
+				st.Input = checkReceipt(h.EnvID, 0, 1, execution.StatusSucceeded).Step.Input
+				planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET to_version='v1',to_version_id='one',check_status='running',check_details='{"totalChecks":1,"checks":[]}' WHERE id='i'`)
 				st.Targets = []execution.Target{tgt}
 			}
 			planExec(t, h.DB, `UPDATE delivery_v2_projects SET status=$1 WHERE id='p'`, phase)

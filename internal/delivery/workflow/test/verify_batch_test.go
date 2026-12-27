@@ -1,6 +1,7 @@
 package workflow_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
@@ -24,16 +25,16 @@ func verificationReceipts(t testing.TB, h *sampleproduct.ClusterHarness, n, chec
 	exec(`INSERT INTO exec_runs(id,env_id,kind,source_ref,status) VALUES($1,$2,'delivery_verify',$1,'succeeded')`, id, h.EnvID)
 	exec(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,verify_run_id)
  VALUES($1,$2,$1,'sample','deploy','verifying','verify',$1)`, id, h.EnvID)
-	exec(`INSERT INTO delivery_v2_plan_items(id,project_id,env_id,seq,service_name,target_key,action,to_version,to_version_id,execution_status,check_status)
- SELECT $1||'-'||n,$1,$2,n,'svc',$1||'-'||n,'check','v1','one','succeeded','running' FROM generate_series(1,$3::int)n`, id, h.EnvID, n)
+	exec(`INSERT INTO delivery_v2_plan_items(id,project_id,env_id,seq,service_name,target_key,action,to_version,to_version_id,execution_status,check_status,check_details)
+ SELECT $1||'-'||n,$1,$2,n,'svc',$1||'-'||n,'check','v1','one','succeeded','running',jsonb_build_object('totalChecks',$4::int,'checks','[]'::jsonb) FROM generate_series(1,$3::int)n`, id, h.EnvID, n, checks)
 	exec(`INSERT INTO delivery_live_inventory(env_id,service_name,target_key,product,version,version_id)
  SELECT env_id,service_name,target_key,'sample',to_version,to_version_id FROM delivery_v2_plan_items WHERE project_id=$1`, id)
 	exec(`INSERT INTO exec_steps(id,run_id,step_key,executor_type,position,status,input_json)
  SELECT $1||'-s'||j,$1,'verify:svc:'||j,'serviceCheck',j,'succeeded',jsonb_build_object(
- 'serviceName','svc','targets',(SELECT jsonb_agg(target_key ORDER BY seq) FROM delivery_v2_plan_items WHERE project_id=$1),
+ 'envId',$3::text,'projectId',$1::text,'serviceName','svc','targets',(SELECT jsonb_agg(target_key ORDER BY seq) FROM delivery_v2_plan_items WHERE project_id=$1),
  'check',jsonb_build_object('name','存活','kind','tcp','target','port-'||j),
  'checkIndex',j,'totalChecks',$2::int,'versionId','one','version','v1')
- FROM generate_series(0,$2::int-1)j`, id, checks)
+ FROM generate_series(0,$2::int-1)j`, id, checks, h.EnvID)
 	exec(`INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,service_name,ordinal,status,attempt_count)
  SELECT s.id||'-'||p.seq,$1,s.id,p.target_kind,p.target_key,p.service_name,p.seq,'succeeded',1
  FROM exec_steps s JOIN delivery_v2_plan_items p ON p.project_id=s.run_id WHERE s.run_id=$1`, id)
@@ -198,17 +199,32 @@ func TestDeliveryVerifyReceiptWritesPostgres(t *testing.T) {
 func TestDeliveryVerifyReceiptBindingsPostgres(t *testing.T) {
 	h, run := checkFixture(t)
 	svc, ctx := h.Server.WorkflowService(), t.Context()
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET to_version='v1',to_version_id='one' WHERE id='i';
- UPDATE delivery_live_inventory SET version='v1',version_id='one' WHERE service_name='svc'`)
-	for _, name := range []string{"empty", "wrong step", "wrong executor", "wrong run", "wrong service", "wrong kind", "wrong project", "wrong environment", "wrong version", "wrong version label", "skip", "remove", "out of bounds", "running", "legacy", "product label", "database", "container", "external"} {
+	for _, name := range []string{"empty", "wrong step", "wrong executor", "wrong run", "wrong service", "wrong kind", "wrong project", "wrong environment", "wrong version", "wrong version label", "skip", "remove", "out of bounds", "running", "missing input", "product label", "no service", "no environment", "no project", "no version", "no index", "null index", "no total", "zero total", "negative index", "no target service", "matching", "database", "container", "external"} {
 		t.Run(name, func(t *testing.T) {
 			tx, err := h.DB.BeginTx(ctx, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			r := checkReceipt(0, 1, execution.StatusSucceeded)
+			r := checkReceipt(h.EnvID, 0, 1, execution.StatusSucceeded)
 			var setup string
+			modify := func(key string, value any) {
+				t.Helper()
+				var fields map[string]any
+				if err := json.Unmarshal(r.Step.Input, &fields); err != nil {
+					t.Fatal(err)
+				}
+				if value == nil {
+					delete(fields, key)
+				} else {
+					fields[key] = value
+				}
+				raw, err := json.Marshal(fields)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.Step.Input = raw
+			}
 			valid := false
 			switch name {
 			case "empty":
@@ -224,26 +240,46 @@ func TestDeliveryVerifyReceiptBindingsPostgres(t *testing.T) {
 			case "wrong kind":
 				r.Target.TargetKind = execution.TargetContainer
 			case "wrong project":
-				r.Step.Input = []byte(`{"projectId":"other"}`)
+				modify("projectId", "other")
 			case "wrong environment":
-				r.Step.Input = []byte(`{"envId":"other"}`)
+				modify("envId", "other")
 			case "wrong version":
-				r.Step.Input = []byte(`{"versionId":"other","version":"v1"}`)
+				modify("versionId", "other")
 			case "wrong version label":
-				r.Step.Input = []byte(`{"version":"v2"}`)
+				modify("version", "v2")
 			case "skip":
 				setup = "UPDATE delivery_v2_plan_items SET action='skip' WHERE id='i'"
 			case "remove":
 				setup = "UPDATE delivery_v2_plan_items SET action='remove' WHERE id='i'"
 			case "out of bounds":
-				r = checkReceipt(2, 1, execution.StatusSucceeded)
+				r = checkReceipt(h.EnvID, 2, 1, execution.StatusSucceeded)
 			case "running":
 				r.Target.Status = execution.StatusRunning
-			case "legacy":
+			case "missing input":
 				r.Step.Input = nil
-				valid = true
 			case "product label":
 				r.Target.ServiceName = "sample"
+			case "no target service":
+				r.Target.ServiceName = ""
+			case "no service":
+				modify("serviceName", nil)
+			case "no environment":
+				modify("envId", nil)
+			case "no project":
+				modify("projectId", nil)
+			case "no version":
+				modify("versionId", nil)
+			case "no index":
+				modify("checkIndex", nil)
+			case "null index":
+				modify("checkIndex", json.RawMessage("null"))
+			case "no total":
+				modify("totalChecks", nil)
+			case "zero total":
+				modify("totalChecks", 0)
+			case "negative index":
+				modify("checkIndex", -1)
+			case "matching":
 				valid = true
 			case "database", "container", "external":
 				r.Target.TargetKind = execution.TargetExternal

@@ -99,12 +99,12 @@ func TestDeliveryCheckSettledDecisionPostgres(t *testing.T) {
 	}
 	defer tx.Rollback()
 	for _, status := range []string{execution.StatusFailed, execution.StatusSucceeded} {
-		if err := h.Server.WorkflowService().ApplyTargetResultsTx(ctx, tx, run, []execution.TerminalTarget{checkReceipt(0, 1, status)}); err != nil {
+		if err := h.Server.WorkflowService().ApplyTargetResultsTx(ctx, tx, run, []execution.TerminalTarget{checkReceipt(h.EnvID, 0, 1, status)}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var intact bool
-	if err := tx.QueryRowContext(ctx, `SELECT check_status='waived' AND check_details='{"checks":[]}' AND waived
+	if err := tx.QueryRowContext(ctx, `SELECT check_status='waived' AND check_details='{"checks":[],"totalChecks":1}' AND waived
  AND NOT EXISTS (SELECT FROM delivery_v2_events WHERE project_id='p' AND event_type='item.updated')
  AND NOT EXISTS (SELECT FROM delivery_live_inventory WHERE service_name='svc' AND last_check_at IS NOT NULL)
  FROM delivery_v2_plan_items WHERE id='i'`).Scan(&intact); err != nil || !intact {

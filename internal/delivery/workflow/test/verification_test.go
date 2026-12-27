@@ -127,7 +127,7 @@ func TestDeliveryVerifyBatchPostgres(t *testing.T) {
  count(*) FILTER (WHERE action='remove' AND check_status='skipped'),
  count(*) FILTER (WHERE action='skip' AND check_status='pending'),
  count(*) FILTER (WHERE check_status='unconfigured' AND check_details->>'message'<>''),
- count(*) FILTER (WHERE check_status='running' AND check_details='{"checks":[]}'::jsonb),
+ count(*) FILTER (WHERE check_status='running' AND check_details='{"totalChecks":1,"checks":[]}'::jsonb),
  (SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND
    ((event_type='verify.started' AND payload->>'verifyRunId'=$2 AND payload->>'stepCount'='1') OR
     (event_type='verify.completed' AND payload->>'passed'='0' AND payload->>'skipped'='2'
@@ -265,7 +265,10 @@ func TestDeliveryVerifyGroupsPostgres(t *testing.T) {
  AND input_json->'check'->>'name'=CASE WHEN input_json->>'checkIndex'='0' THEN '新版存活' ELSE '新版备用' END),
  count(*) FILTER (WHERE t.target_key='container:group' AND input_json->>'versionId'='checks' AND input_json->>'expectedReplicas'='4'),
  (SELECT count(*) FROM delivery_v2_plan_items WHERE project_id=$2 AND service_name='worker' AND check_status='unconfigured')
- FROM exec_steps s JOIN exec_targets t ON s.id=t.step_id AND t.run_id=s.run_id WHERE s.run_id=$1`, p.VerifyRunID, id).Scan(&steps, &total, &first, &second, &container, &idle); err != nil {
+ FROM exec_steps s JOIN exec_targets t ON s.id=t.step_id AND t.run_id=s.run_id
+ JOIN delivery_v2_plan_items i ON i.project_id=$2 AND i.target_key=t.target_key AND i.service_name=t.service_name
+ AND i.check_details->>'totalChecks'=s.input_json->>'totalChecks'
+ WHERE s.run_id=$1`, p.VerifyRunID, id).Scan(&steps, &total, &first, &second, &container, &idle); err != nil {
 		t.Fatal(err)
 	}
 	if steps != 4 || total != 6 || first != 1 || second != 4 || container != 1 || idle != 1 {
