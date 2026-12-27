@@ -230,16 +230,19 @@ export const delivery = {
         : '存在待核对计划项，请先完成核对、确认成功或放弃后再重试。',
     retryUseLatestParams: '使用最新现场参数重新生成快照',
     retryUseLatestParamsHelp: '默认沿用首次执行时冻结的参数快照；仅在已修正现场参数时勾选此项。',
-    skipTitle: (svc: string) => `跳过服务“${svc}”？`,
+    skipTitle: (svc: string, target: string) => `跳过 ${svc}（${target}）？`,
     skipBody: '跳过后该计划项不再执行，理由记入审计记录。',
     skipDownstreamWarn: (svcs: string[]) =>
       `以下下游服务依赖该服务，跳过后将被标记警告“依赖的服务已跳过”：${svcs.join('、')}`,
-    waiveTitle: (svc: string) => `豁免服务“${svc}”？`,
+    waiveTitle: (svc: string, target: string) => `豁免 ${svc}（${target}）的执行失败？`,
+    waiveCheckTitle: (svc: string, target: string) => `豁免 ${svc}（${target}）的本次调测失败？`,
     confirmRemovedTitle: (svc: string, host: string) => `确认 ${svc}（${host}）已在主机手工下线？`,
     confirmRemovedBody: '确认后将从现网台账中移除该实例，操作理由写入台账历史与审计记录。',
     reinstallNotice: (n: number, list: string[]) =>
       `将重装 ${n} 个已在运行的实例：${list.join('、')}`,
-    waiveBody: '豁免后这一项按通过计入验收，理由记入审计和验收报告。',
+    waiveBody: '只豁免该实例的执行失败，后续调测失败仍需处理。理由记入审计和验收报告。',
+    waiveCheckBody:
+      '只豁免本次调测中该实例的检查失败。重新调测后需要按新结果处理。理由记入审计和验收报告。',
   },
   scene: {
     intro: '确认后按所选服务生成后面的步骤；之后回来修改，已加载的制品和参数需要重新确认。',
@@ -455,6 +458,7 @@ export const delivery = {
     intro:
       '检查项在服务目录里配置（HTTP、TCP、进程、登记脚本）；没有配置检查项的服务显示“待配置”，不判失败。',
     passRate: '通过率',
+    failedCheck: (name: string) => `${name}未通过`,
     details: '检查明细',
   },
   accept: {

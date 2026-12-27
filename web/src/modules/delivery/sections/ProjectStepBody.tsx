@@ -12,6 +12,7 @@ import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
 import { outsideDependencies, type ProjectScope } from '../projectScope'
 import L from '../planMessages.json'
+import { executionWaived, usePlanItemActions } from './PlanItemActions'
 import { useProjectAction } from '../projectActions'
 import {
   acceptanceSignoffItems,
@@ -40,7 +41,6 @@ import {
 import {
   acceptanceVersion,
   awaitingManualRemoval,
-  findDownstreamServices,
   findStepNode,
   projectAllows,
   projectPrechecks,
@@ -72,7 +72,6 @@ import {
   Mono,
   Notice,
   Person,
-  ReasonModal,
   RowActions,
   SearchInput,
   SectionTitle,
@@ -828,20 +827,7 @@ function DeployRunStep({
   const [tier, setTier] = useState('ALL')
   const [view, setView] = useState<'table' | 'hex'>('table')
   const [hidden, setHidden] = useState<string[]>([])
-  type ItemAction =
-    'skip' | 'waive' | 'confirm-removed' | 'reconcile' | 'confirm-succeeded' | 'abandon-item'
-  const [requested, setReasonModal] = useState<{ action: ItemAction; item: PlanItem } | null>(null)
   const [attemptsItem, setAttemptsItem] = useState<PlanItem | null>(null)
-
-  const act = useProjectAction(
-    env,
-    project.id,
-    ({ action, planItemId, text }: { action: string; planItemId?: string; text?: string }) =>
-      executeProjectAction(env, project.id, action, { planItemId, reason: text }),
-    {
-      onSuccess: () => setReasonModal(null),
-    },
-  )
 
   const items = useMemo(() => planRows(project), [project])
   const filtered = useMemo(
@@ -873,42 +859,13 @@ function DeployRunStep({
     target?.focus({ preventScroll: true })
     target?.scrollIntoView?.({ block: 'center', inline: 'nearest' })
   }, [visible, marker, requestedItem])
-  const canAct = (item: PlanItem, action: ItemAction) => {
-    if (
-      !canExec ||
-      projectReadOnly(project) ||
-      item.waived ||
-      item.envId !== env ||
-      item.projectId !== project.id
-    )
-      return false
-    switch (action) {
-      case 'skip':
-        return (
-          projectAllows(project, action) &&
-          item.action !== 'skip' &&
-          ['pending', 'failed', 'cancelled', 'canceled'].includes(item.executionStatus)
-        )
-      case 'waive':
-        return (
-          projectAllows(project, action) &&
-          (item.executionStatus === 'failed' || item.checkStatus === 'failed')
-        )
-      // 下线确认与核对状态是计划项命令，工程级 allowedActions 不枚举它们。
-      case 'confirm-removed':
-        return manual(item) && (requestedItem !== item.id || !!selected)
-      default:
-        return (
-          item.executionStatus === 'unconfirmed' || item.executionStatus === 'manual_intervention'
-        )
-    }
-  }
-  // 事件刷新可能改变权限、计划或处理状态，提交理由前复核当前行。
-  const reasonModal =
-    requested &&
-    items.some((item) => item.id === requested.item.id && canAct(item, requested.action))
-      ? requested
-      : null
+  const { actionFor, dialog } = usePlanItemActions(
+    env,
+    project,
+    canExec,
+    items,
+    (item) => manual(item) && (requestedItem !== item.id || !!selected),
+  )
 
   const hexGroups = useMemo<HexGroup[]>(() => {
     const map = new Map<string, HexGroup>()
@@ -1110,7 +1067,7 @@ function DeployRunStep({
                   },
                 ]
               : []),
-            planNote,
+            checking ? checkNote : planNote,
             {
               key: 'ops',
               title: D.run.cols.actions,
@@ -1139,49 +1096,12 @@ function DeployRunStep({
                           onClick: () => setAttemptsItem(r),
                         }
                       : false,
-                    canAct(r, 'reconcile')
-                      ? {
-                          key: 'reconcile',
-                          label: D.detail.actions.reconcile,
-                          onClick: () => setReasonModal({ action: 'reconcile', item: r }),
-                        }
-                      : false,
-                    canAct(r, 'confirm-succeeded')
-                      ? {
-                          key: 'confirmSucceeded',
-                          label: D.detail.actions['confirm-succeeded'],
-                          onClick: () => setReasonModal({ action: 'confirm-succeeded', item: r }),
-                        }
-                      : false,
-                    canAct(r, 'abandon-item')
-                      ? {
-                          key: 'abandonItem',
-                          label: D.detail.actions['abandon-item'],
-                          danger: true,
-                          onClick: () => setReasonModal({ action: 'abandon-item', item: r }),
-                        }
-                      : false,
-                    canAct(r, 'confirm-removed')
-                      ? {
-                          key: 'confirmRemoved',
-                          label: D.detail.actions['confirm-removed'],
-                          onClick: () => setReasonModal({ action: 'confirm-removed', item: r }),
-                        }
-                      : false,
-                    canAct(r, 'skip')
-                      ? {
-                          key: 'skip',
-                          label: D.detail.actions.skip,
-                          onClick: () => setReasonModal({ action: 'skip', item: r }),
-                        }
-                      : false,
-                    canAct(r, 'waive')
-                      ? {
-                          key: 'waive',
-                          label: D.detail.actions.waive,
-                          onClick: () => setReasonModal({ action: 'waive', item: r }),
-                        }
-                      : false,
+                    actionFor(r, 'reconcile'),
+                    actionFor(r, 'confirm-succeeded'),
+                    actionFor(r, 'abandon-item'),
+                    actionFor(r, 'confirm-removed'),
+                    actionFor(r, 'skip'),
+                    actionFor(r, 'waive'),
                   ]}
                 />
               ),
@@ -1198,64 +1118,7 @@ function DeployRunStep({
         />
       )}
 
-      <ReasonModal
-        open={reasonModal !== null}
-        title={
-          reasonModal
-            ? reasonModal.action === 'skip'
-              ? D.detail.skipTitle(reasonModal.item.serviceName)
-              : reasonModal.action === 'confirm-removed'
-                ? D.detail.confirmRemovedTitle(
-                    reasonModal.item.serviceName,
-                    reasonModal.item.targetKey,
-                  )
-                : reasonModal.action === 'reconcile'
-                  ? D.detail.reconcileTitle(
-                      reasonModal.item.serviceName,
-                      reasonModal.item.targetKey,
-                    )
-                  : reasonModal.action === 'confirm-succeeded'
-                    ? D.detail.confirmSucceededTitle(
-                        reasonModal.item.serviceName,
-                        reasonModal.item.targetKey,
-                      )
-                    : reasonModal.action === 'abandon-item'
-                      ? D.detail.abandonItemTitle(
-                          reasonModal.item.serviceName,
-                          reasonModal.item.targetKey,
-                        )
-                      : D.detail.waiveTitle(reasonModal.item.serviceName)
-            : ''
-        }
-        optional
-        submitText={reasonModal ? D.detail.actions[reasonModal.action] : msg.common.ok}
-        danger={reasonModal?.action === 'abandon-item'}
-        submitting={act.isPending}
-        onClose={() => setReasonModal(null)}
-        onSubmit={(text) =>
-          reasonModal &&
-          !act.isPending &&
-          act.mutate({ action: reasonModal.action, planItemId: reasonModal.item.id, text })
-        }
-      >
-        {reasonModal?.action === 'skip' &&
-          (() => {
-            const downstream = findDownstreamServices(items, reasonModal.item.serviceName)
-            return (
-              <div className="flex flex-col gap-2">
-                <p>{D.detail.skipBody}</p>
-                {downstream.length > 0 && (
-                  <Notice type="warning">{D.detail.skipDownstreamWarn(downstream)}</Notice>
-                )}
-              </div>
-            )
-          })()}
-        {reasonModal?.action === 'waive' && <p>{D.detail.waiveBody}</p>}
-        {reasonModal?.action === 'confirm-removed' && <p>{D.detail.confirmRemovedBody}</p>}
-        {reasonModal?.action === 'reconcile' && <p>{D.detail.reconcileBody}</p>}
-        {reasonModal?.action === 'confirm-succeeded' && <p>{D.detail.confirmSucceededBody}</p>}
-        {reasonModal?.action === 'abandon-item' && <p>{D.detail.abandonItemBody}</p>}
-      </ReasonModal>
+      {dialog}
 
       <FormDrawer
         open={attemptsItem !== null}
@@ -1323,8 +1186,9 @@ const checkLabels = {
 }
 
 function checkState(row: PlanRow) {
-  // 跳过、下线及豁免都不能凭内核的占位 passed 推断本次检查通过。
-  if (row.action === 'skip' || row.action === 'remove' || row.waived) return 'idle'
+  // 跳过、下线与检查豁免不凭占位状态算通过。执行豁免后仍会产生真实检查结果。
+  if (row.action === 'skip' || row.action === 'remove' || (row.waived && !executionWaived(row)))
+    return 'idle'
   switch (row.checkStatus) {
     case 'passed':
       return 'ok'
@@ -1337,12 +1201,43 @@ function checkState(row: PlanRow) {
   }
 }
 
-function CheckDetail({ item, close }: { item?: PlanRow; close: () => void }) {
+type CheckEntry = { name: string; passed: boolean; latencyMs?: unknown }
+
+function checkEntries(item?: PlanRow) {
   const value = item?.checkDetails
   const checks: unknown[] =
     value && typeof value === 'object' && 'checks' in value && Array.isArray(value.checks)
       ? value.checks
       : []
+  return checks.filter(
+    (c): c is CheckEntry =>
+      !!c &&
+      typeof c === 'object' &&
+      'name' in c &&
+      typeof c.name === 'string' &&
+      'passed' in c &&
+      typeof c.passed === 'boolean',
+  )
+}
+
+// 只显示结构化的检查名称与结论，不展示执行端的原始消息或地址。
+function checkRemark(item: PlanRow) {
+  if (item.action === 'skip' || item.action === 'remove') return remarkText(item)
+  if (item.checkStatus === 'failed' && (!item.waived || executionWaived(item))) {
+    const check = checkEntries(item).find((c) => !c.passed && c.name.trim())
+    return check ? D.verify.failedCheck(check.name.trim()) : D.accept.summary.checksFailed
+  }
+  if (item.checkStatus === 'waived' && item.waiveReason) return item.waiveReason
+  return item.remark
+}
+
+const checkNote: Column<PlanRow> = {
+  ...planNote,
+  render: (_, item) => <OneLine value={checkRemark(item)} />,
+}
+
+function CheckDetail({ item, close }: { item?: PlanRow; close: () => void }) {
+  const checks = checkEntries(item)
   return (
     <FormDrawer
       title={D.verify.details}
@@ -1360,21 +1255,12 @@ function CheckDetail({ item, close }: { item?: PlanRow; close: () => void }) {
               { label: D.run.cols.service, value: item.serviceName },
               { label: D.run.cols.target, value: <Mono>{item.target}</Mono> },
               { label: D.run.cols.check, value: checkResult(item) },
-              { label: D.run.cols.remark, value: item.remark || msg.common.empty },
+              { label: D.run.cols.remark, value: checkRemark(item) || msg.common.empty },
             ]}
           />
           {item.action !== 'skip' &&
             item.action !== 'remove' &&
             checks.map((c, index) => {
-              if (
-                !c ||
-                typeof c !== 'object' ||
-                !('name' in c) ||
-                typeof c.name !== 'string' ||
-                !('passed' in c) ||
-                typeof c.passed !== 'boolean'
-              )
-                return null
               const ms =
                 'latencyMs' in c &&
                 typeof c.latencyMs === 'number' &&
@@ -1545,6 +1431,7 @@ function VerifyStep({
 
   const items = useMemo(() => planRows(project), [project])
   const checks = useCheckView(items)
+  const { actionFor, dialog } = usePlanItemActions(env, project, canExec, items)
   const rate = verifyPassRate(project.summary) ?? msg.common.empty
 
   return (
@@ -1597,26 +1484,24 @@ function VerifyStep({
         {D.verify.details}
       </SectionTitle>
       {checks.drawer}
+      {dialog}
       {checks.grid || (
         <DataTable<PlanRow>
           variant="inset"
           columns={[
             { key: 'svc', title: D.run.cols.service, dataIndex: 'serviceName' },
-            targetColumn,
-            { key: 'ck', title: D.run.cols.check, width: 104, render: (_, r) => checkResult(r) },
-            {
-              key: 'err',
-              title: D.run.cols.remark,
-              render: (_, r) => <OneLine value={r.remark} />,
-            },
+            { ...targetColumn, width: 128 },
+            { key: 'ck', title: D.run.cols.check, width: 96, render: (_, r) => checkResult(r) },
+            checkNote,
             {
               key: 'ops',
               title: D.run.cols.actions,
-              width: 72,
+              width: canExec && projectAllows(project, 'waive') ? 96 : 72,
               render: (_, r) => (
                 <RowActions
                   actions={[
                     { key: 'detail', label: msg.common.detail, onClick: () => checks.open(r.id) },
+                    r.checkStatus === 'failed' && actionFor(r, 'waive'),
                   ]}
                 />
               ),

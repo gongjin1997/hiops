@@ -117,10 +117,15 @@ it('按检查状态着色，跳过、下线、待配置、豁免和未知均不�
     { checkStatus: 'warning' },
     { checkStatus: 'failed' },
     { checkStatus: 'running' },
+    { action: 'install', executionStatus: 'failed', waived: true, checkStatus: 'failed' },
+    { action: 'upgrade', executionStatus: 'failed', waived: true, checkStatus: 'passed' },
+    { action: 'upgrade', executionStatus: 'failed', waived: true, checkStatus: 'waived' },
   ])
-  expect(screen.getAllByRole('gridcell', { name: /未检查/ })).toHaveLength(6)
+  expect(screen.getAllByRole('gridcell', { name: /未检查/ })).toHaveLength(7)
   expect(screen.getByRole('gridcell', { name: /node-5，警告/ })).toBeTruthy()
   expect(screen.getByRole('gridcell', { name: /node-6，不通过/ })).toBeTruthy()
+  expect(screen.getByRole('gridcell', { name: /node-8，不通过/ })).toBeTruthy()
+  expect(screen.getByRole('gridcell', { name: /node-9，通过/ })).toBeTruthy()
   expect(screen.queryByText('执行调测')).toBeNull()
 })
 
@@ -155,6 +160,7 @@ it.each(['verify', 'execute'])('%s 的调测条目按服务聚合，保留原目
   fireEvent.keyDown(grid, { key: 'Enter' })
   const drawer = within(await screen.findByRole('dialog'))
   expect(drawer.getByText('进程样例')).toBeTruthy()
+  expect(drawer.getByText('进程样例未通过')).toBeTruthy()
   expect(drawer.getByText('12 ms')).toBeTruthy()
   expect(drawer.queryByText('not-for-display')).toBeNull()
   fireEvent.click(drawer.getByText('关闭'))

@@ -177,6 +177,7 @@ export interface DeliveryProject {
   planFrozen: boolean
   precheckRunId?: string
   executionRunId?: string
+  verifyRunId?: string
   paramSnapshotId?: string
   description?: string
   readOnly: boolean

@@ -193,6 +193,25 @@ describe('delivery/util', () => {
     ])
   })
 
+  it('倒序依赖、多目标和旧环按计划顺序展示一次，跳过的服务自身不计入', () => {
+    let reads = 0
+    const chain = Array.from({ length: 240 }, (_, i) => ({
+      serviceName: String(240 - i),
+      get dependsOn() {
+        reads++
+        return [String(239 - i)]
+      },
+    }))
+    const all = [
+      { serviceName: '0', dependsOn: ['240'] },
+      ...chain,
+      ...chain,
+      { serviceName: 'isolated' },
+    ]
+    expect(findDownstreamServices(all, '0')).toEqual(chain.map((i) => i.serviceName))
+    expect(reads).toBe(480)
+  })
+
   it('finds direct and transitive downstream services when skipping a service (B21)', () => {
     const items = [
       { serviceName: 'svc-a', dependsOn: [] },

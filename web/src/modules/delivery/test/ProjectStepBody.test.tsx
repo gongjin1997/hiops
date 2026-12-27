@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from '@/lib/router'
 
@@ -117,6 +117,7 @@ function renderProject(data: DeliveryProject, step = 'deploy_run', canExec = tru
       </QueryClientProvider>
     </TestShell>,
   )
+  return client
 }
 
 let events: EventTarget
@@ -442,6 +443,153 @@ describe('交付工程计划项', () => {
     expect(confirmButton()).toBeNull()
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(fetch).toHaveBeenCalledWith(url, expect.objectContaining({ method: 'GET' }))
+  })
+})
+
+describe('交付工程调测豁免', () => {
+  const failed = item('api', {
+    executionStatus: 'failed',
+    checkStatus: 'failed',
+    waived: true,
+    attemptCount: 2,
+    waiveReason: '上次仅豁免执行',
+    checkDetails: {
+      checks: [
+        null,
+        { name: '端口', passed: true },
+        { name: '订单进程', passed: false, message: 'not-for-display' },
+      ],
+    },
+  })
+  const state = project([failed], {
+    status: 'verify_failed',
+    currentStep: 'verify',
+    executionRunId: 'exe-1',
+    verifyRunId: 'verify-1',
+    allowedActions: ['waive', 'verify'],
+  })
+  const button = () => within(row(/node-api/)).queryByRole('button', { name: '豁免' })
+
+  it.each(['verify', 'deploy_run'])('%s 的新检查失败可以单独豁免并重读最新结果', async (step) => {
+    const updated = { ...state, planItems: [{ ...failed, checkStatus: 'waived' }] }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json(updated))
+      .mockResolvedValueOnce(Response.json(updated))
+    renderProject(state, step)
+    if (step === 'verify') {
+      const line = row(/node-api/).textContent
+      expect(line).toContain('不通过')
+      expect(line).toContain('订单进程未通过')
+      expect(line).not.toMatch(/上次仅豁免执行|not-for-display/)
+    }
+    fireEvent.click(button()!)
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText(/api（node-api）/)).toBeTruthy()
+    expect(dialog.getByText(/只豁免本次调测/)).toBeTruthy()
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: ' 已人工复核 ' } })
+    fireEvent.click(dialog.getByRole('button', { name: '豁免' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      url + '/actions/waive',
+      expect.objectContaining({ method: 'POST' }),
+    )
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toEqual({
+      planItemId: 'api',
+      reason: '已人工复核',
+      expectedExecutionRunId: 'exe-1',
+      expectedVerifyRunId: 'verify-1',
+      expectedAttemptCount: 2,
+    })
+    expect(fetch).toHaveBeenNthCalledWith(2, url, expect.objectContaining({ method: 'GET' }))
+    expect(button()).toBeNull()
+  })
+
+  it.each<[boolean, DeliveryProject]>([
+    [false, state],
+    [true, { ...state, readOnly: true }],
+    [true, { ...state, allowedActions: ['verify'] }],
+    [true, { ...state, planItems: [{ ...failed, executionStatus: 'succeeded' }] }],
+    [true, { ...state, planItems: [{ ...failed, action: 'check' }] }],
+    [true, { ...state, planItems: [{ ...failed, checkStatus: 'waived' }] }],
+  ])('只读或当前检查已豁免不允许重复操作 %#', (canExec, data) => {
+    renderProject(data, 'verify', canExec)
+    expect(button()).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('跳过时确认具体目标和依赖，未开始执行也提交最初的编号与次数', async () => {
+    const plans = [item('api', {}), item('worker', { dependsOn: ['api'] })]
+    const data = project(plans, { allowedActions: ['skip'] })
+    const updated = {
+      ...data,
+      planItems: [{ ...plans[0], executionStatus: 'skipped', waived: true }, plans[1]],
+    }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json(updated))
+      .mockResolvedValueOnce(Response.json(updated))
+    renderProject(data)
+    fireEvent.click(within(row(/node-api/)).getByRole('button', { name: '跳过' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText(/跳过 api（node-api）/)).toBeTruthy()
+    expect(dialog.getByText(/下游服务.*worker/)).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: '跳过' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      url + '/actions/skip',
+      expect.objectContaining({ method: 'POST' }),
+    )
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toEqual({
+      planItemId: 'api',
+      reason: '',
+      expectedExecutionRunId: '',
+      expectedVerifyRunId: '',
+      expectedAttemptCount: 0,
+    })
+    expect(within(row(/node-api/)).queryByRole('button', { name: '跳过' })).toBeNull()
+  })
+
+  it('只在确认期间重读工程，另一位操作员已豁免时自动收起', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        Response.json({ ...state, planItems: [{ ...failed, checkStatus: 'waived' }] }),
+      )
+      renderProject(state, 'verify')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10000)
+      })
+      expect(fetch).not.toHaveBeenCalled()
+      fireEvent.click(button()!)
+      await screen.findByRole('dialog')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10000)
+      })
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(fetch).toHaveBeenCalledWith(url, expect.objectContaining({ method: 'GET' }))
+      expect(button()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    { verifyRunId: 'verify-2' },
+    { executionRunId: 'exe-2' },
+    { planItems: [{ ...failed, attemptCount: 3 }] },
+    { planItems: [{ ...failed, checkStatus: 'waived' }] },
+  ])('重读发现其他人已重试或处理，关闭未提交的对话框 %#', async (change) => {
+    const client = renderProject(state, 'verify')
+    fireEvent.click(button()!)
+    await screen.findByRole('dialog')
+    client.setQueryData(deliveryKeys.project('lab', 'p1'), { ...state, ...change })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(fetch).not.toHaveBeenCalled()
   })
 })
 

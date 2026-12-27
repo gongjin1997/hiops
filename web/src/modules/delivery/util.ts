@@ -450,26 +450,27 @@ export function findDownstreamServices(
   items: { serviceName: string; dependsOn?: string[] }[],
   serviceName: string,
 ): string[] {
-  const skipped = new Set<string>([serviceName])
-  let changed = true
-  while (changed) {
-    changed = false
-    for (const it of items) {
-      if (skipped.has(it.serviceName)) continue
-      if ((it.dependsOn ?? []).some((dep) => skipped.has(dep))) {
-        skipped.add(it.serviceName)
-        changed = true
-      }
+  const followers = new Map<string, string[]>()
+  for (const item of items) {
+    for (const parent of item.dependsOn ?? []) {
+      const group = followers.get(parent)
+      if (group) group.push(item.serviceName)
+      else followers.set(parent, [item.serviceName])
     }
   }
-  skipped.delete(serviceName)
-  const out: string[] = []
-  const seen = new Set<string>()
-  for (const it of items) {
-    if (skipped.has(it.serviceName) && !seen.has(it.serviceName)) {
-      seen.add(it.serviceName)
-      out.push(it.serviceName)
+  const queue = [serviceName]
+  const reachable = new Set(queue)
+  for (let i = 0; i < queue.length; i++) {
+    for (const next of followers.get(queue[i]) ?? []) {
+      if (reachable.has(next)) continue
+      reachable.add(next)
+      queue.push(next)
     }
+  }
+  reachable.delete(serviceName)
+  const out: string[] = []
+  for (const item of items) {
+    if (reachable.delete(item.serviceName)) out.push(item.serviceName)
   }
   return out
 }
