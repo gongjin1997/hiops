@@ -166,3 +166,10 @@ const PrecheckScopeSchema = `
 ALTER TABLE delivery_precheck_runs ADD COLUMN IF NOT EXISTS project_id text NOT NULL DEFAULT '';
 ALTER TABLE delivery_precheck_runs ADD COLUMN IF NOT EXISTS services jsonb NOT NULL DEFAULT '[]'::jsonb;
 `
+
+// InventoryTargetIndex supports host membership checks without the service
+// name, which separates environment and target in the inventory primary key.
+const InventoryTargetIndex = `
+CREATE INDEX IF NOT EXISTS delivery_live_inventory_target_idx
+ ON delivery_live_inventory(env_id, target_key);
+`
