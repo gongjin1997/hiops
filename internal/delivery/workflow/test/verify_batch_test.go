@@ -1,0 +1,288 @@
+package workflow_test
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+
+	"github.com/lib/pq"
+
+	"hiops/internal/execution"
+	"hiops/internal/testkit/sampleproduct"
+)
+
+func verificationReceipts(t testing.TB, h *sampleproduct.ClusterHarness, n, checks int) (execution.Run, []execution.TerminalTarget) {
+	t.Helper()
+	ctx := t.Context()
+	id := fmt.Sprintf("checks-%d", n)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := h.DB.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO exec_runs(id,env_id,kind,source_ref,status) VALUES($1,$2,'delivery_verify',$1,'succeeded')`, id, h.EnvID)
+	exec(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,verify_run_id)
+ VALUES($1,$2,$1,'sample','deploy','verifying','verify',$1)`, id, h.EnvID)
+	exec(`INSERT INTO delivery_v2_plan_items(id,project_id,env_id,seq,service_name,target_key,action,to_version,to_version_id,execution_status,check_status)
+ SELECT $1||'-'||n,$1,$2,n,'svc',$1||'-'||n,'check','v1','one','succeeded','running' FROM generate_series(1,$3::int)n`, id, h.EnvID, n)
+	exec(`INSERT INTO delivery_live_inventory(env_id,service_name,target_key,product,version,version_id)
+ SELECT env_id,service_name,target_key,'sample',to_version,to_version_id FROM delivery_v2_plan_items WHERE project_id=$1`, id)
+	exec(`INSERT INTO exec_steps(id,run_id,step_key,executor_type,position,status,input_json)
+ SELECT $1||'-s'||j,$1,'verify:svc:'||j,'serviceCheck',j,'succeeded',jsonb_build_object(
+ 'serviceName','svc','targets',(SELECT jsonb_agg(target_key ORDER BY seq) FROM delivery_v2_plan_items WHERE project_id=$1),
+ 'check',jsonb_build_object('name','存活','kind','tcp','target','port-'||j),
+ 'checkIndex',j,'totalChecks',$2::int,'versionId','one','version','v1')
+ FROM generate_series(0,$2::int-1)j`, id, checks)
+	exec(`INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,service_name,ordinal,status,attempt_count)
+ SELECT s.id||'-'||p.seq,$1,s.id,p.target_kind,p.target_key,p.service_name,p.seq,'succeeded',1
+ FROM exec_steps s JOIN delivery_v2_plan_items p ON p.project_id=s.run_id WHERE s.run_id=$1`, id)
+	run, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, id)
+	if err != nil || len(run.Steps) != checks {
+		t.Fatalf("fixture %s: %v", id, err)
+	}
+	items := make([]execution.TerminalTarget, 0, n*checks)
+	for i := range run.Steps {
+		step := &run.Steps[i]
+		if len(step.Targets) != n {
+			t.Fatalf("fixture %s: %d targets", id, len(step.Targets))
+		}
+		for j := range step.Targets {
+			items = append(items, execution.TerminalTarget{Step: step, Target: &step.Targets[j]})
+		}
+	}
+	return run, items
+}
+
+func BenchmarkDeliveryVerifyReceiptsPostgres(b *testing.B) {
+	h := sampleproduct.NewClusterHarness(b, 0)
+	svc, ctx := h.Server.WorkflowService(), b.Context()
+	for _, n := range []int{1, 100, 1000} {
+		run, items := verificationReceipts(b, h, n, 1)
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				b.StopTimer()
+				tx, err := h.DB.BeginTx(ctx, nil)
+				if err != nil {
+					b.Fatal(err)
+				}
+				b.StartTimer()
+				err = svc.ApplyTargetResultsTx(ctx, tx, run, items)
+				b.StopTimer()
+				if err != nil {
+					_ = tx.Rollback()
+					b.Fatal(err)
+				}
+				var got int
+				if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_plan_items i
+ JOIN delivery_live_inventory l USING (env_id,service_name,target_key)
+ WHERE i.project_id=$1 AND check_status='passed' AND last_check_status='passed'
+ AND (SELECT count(*) FROM delivery_v2_events WHERE project_id=$1)=$2`, run.ID, n).Scan(&got); err != nil || got != n {
+					_ = tx.Rollback()
+					b.Fatalf("receipt count=%d err=%v", got, err)
+				}
+				if err := tx.Rollback(); err != nil {
+					b.Fatal(err)
+				}
+				b.StartTimer()
+			}
+		})
+	}
+}
+
+func TestDeliveryVerifyReceiptBatchPostgres(t *testing.T) {
+	const n = 90
+	h := sampleproduct.NewClusterHarness(t, 0)
+	svc, ctx := h.Server.WorkflowService(), t.Context()
+	run, items := verificationReceipts(t, h, n, 2)
+	// The inventory can be missing for a probe. A concurrent upgrade or a
+	// different product in the same slot must not inherit these results.
+	planExec(t, h.DB, `DELETE FROM delivery_live_inventory WHERE target_key='checks-90-1';
+ UPDATE delivery_live_inventory SET version_id='new' WHERE target_key='checks-90-2';
+ UPDATE delivery_live_inventory SET product='other' WHERE target_key='checks-90-3';
+ UPDATE delivery_live_inventory SET version_id='',version='v2' WHERE target_key='checks-90-4';
+ UPDATE delivery_live_inventory SET version_id='' WHERE target_key='checks-90-5'`)
+	trackReceiptWrites(t, h.DB)
+	slices.Reverse(items)
+	items[0].Target.Status, items[0].Target.ErrorMessage = execution.StatusFailed, "端口异常，\"重试\""
+	var order []string
+	for _, it := range items {
+		order = append(order, it.Target.TargetKey)
+	}
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for range 2 {
+		if err := svc.ApplyTargetResultsTx(ctx, tx, run, items); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var statements, writes, plans, inventory, failures int
+	var events pq.StringArray
+	if err := tx.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM receipt_writes),
+ (SELECT coalesce(sum(n),0) FROM receipt_writes),
+ (SELECT count(*) FROM delivery_v2_plan_items WHERE project_id=$1
+  AND check_status=CASE WHEN seq=90 THEN 'failed' ELSE 'passed' END
+  AND jsonb_array_length(check_details->'checks')=2 AND check_details#>>'{checks,0,target}'='port-0'
+  AND check_details#>>'{checks,1,target}'='port-1'),
+ (SELECT count(*) FROM delivery_live_inventory WHERE last_check_at IS NOT NULL
+  AND last_check_status=CASE WHEN target_key='checks-90-90' THEN 'failed' ELSE 'passed' END),
+ (SELECT count(*) FROM delivery_v2_events WHERE payload->>'message'='端口异常，"重试"' AND status='failed'
+  AND message='svc [checks-90-90] 检查 存活：端口异常，"重试"'),
+ (SELECT array_agg(payload->>'targetKey' ORDER BY seq) FROM delivery_v2_events WHERE project_id=$1 AND event_type='item.updated'
+  AND step_key='verify' AND status=payload->>'checkStatus' AND payload->>'planItemId'=payload->>'targetKey'
+  AND payload->>'serviceName'='svc' AND payload->>'checkName'='存活')`, run.ID).Scan(&statements, &writes, &plans, &inventory, &failures, &events); err != nil {
+		t.Fatal(err)
+	}
+	if statements != 3 || writes != 4*n-4 || plans != n || inventory != n-4 || failures != 1 || !slices.Equal(events, order) {
+		t.Fatalf("statements=%d writes=%d plans=%d inventory=%d failures=%d events=%d ordered=%v", statements, writes, plans, inventory, failures, len(events), slices.Equal(events, order))
+	}
+}
+
+func TestDeliveryVerifyReceiptWritesPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	svc, ctx := h.Server.WorkflowService(), t.Context()
+	run, items := verificationReceipts(t, h, 6, 1)
+	for _, tc := range []struct{ table, op string }{
+		{"delivery_v2_plan_items", "UPDATE"}, {"delivery_live_inventory", "UPDATE"}, {"delivery_v2_events", "INSERT"},
+	} {
+		t.Run(tc.table, func(t *testing.T) {
+			defer omitProjectWrite(t, h.DB, tc.op, tc.table)()
+			for _, n := range []int{1, len(items)} {
+				tx, err := h.DB.BeginTx(ctx, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = svc.ApplyTargetResultsTx(ctx, tx, run, items[:n])
+				if err == nil {
+					t.Errorf("accepted %d receipts despite suppressed write", n)
+				}
+				if err := tx.Rollback(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := svc.SyncExecution(ctx, h.EnvID, run.ID); err == nil {
+				t.Error("reconciliation ignored missing write")
+			}
+			var unchanged bool
+			if err := h.DB.QueryRowContext(ctx, `SELECT status='verifying'
+ AND NOT EXISTS (SELECT FROM delivery_v2_events WHERE project_id=$1)
+ AND NOT EXISTS (SELECT FROM delivery_v2_plan_items WHERE project_id=$1 AND check_status<>'running')
+ AND NOT EXISTS (SELECT FROM delivery_live_inventory WHERE last_check_at IS NOT NULL)
+ FROM delivery_v2_projects WHERE id=$1`, run.ID).Scan(&unchanged); err != nil || !unchanged {
+				t.Fatalf("unchanged=%v err=%v", unchanged, err)
+			}
+		})
+	}
+	trackReceiptWrites(t, h.DB)
+	for range 2 {
+		if err := svc.SyncExecution(ctx, h.EnvID, run.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var complete bool
+	if err := h.DB.QueryRowContext(ctx, `SELECT status='pending_acceptance'
+ AND (SELECT count(*)=4 FROM receipt_writes)
+ AND (SELECT count(*)=7 FROM delivery_v2_events WHERE project_id=$1)
+ AND (SELECT count(*)=6 FROM delivery_v2_plan_items WHERE project_id=$1 AND check_status='passed')
+ AND (SELECT count(*)=6 FROM delivery_live_inventory WHERE last_check_status='passed')
+ FROM delivery_v2_projects WHERE id=$1`, run.ID).Scan(&complete); err != nil || !complete {
+		t.Fatalf("reconciled=%v err=%v", complete, err)
+	}
+}
+
+func TestDeliveryVerifyReceiptBindingsPostgres(t *testing.T) {
+	h, run := checkFixture(t)
+	svc, ctx := h.Server.WorkflowService(), t.Context()
+	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET to_version='v1',to_version_id='one' WHERE id='i';
+ UPDATE delivery_live_inventory SET version='v1',version_id='one' WHERE service_name='svc'`)
+	for _, name := range []string{"empty", "wrong step", "wrong executor", "wrong run", "wrong service", "wrong kind", "wrong project", "wrong environment", "wrong version", "wrong version label", "skip", "remove", "out of bounds", "running", "legacy", "product label", "database", "container", "external"} {
+		t.Run(name, func(t *testing.T) {
+			tx, err := h.DB.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			r := checkReceipt(0, 1, execution.StatusSucceeded)
+			var setup string
+			valid := false
+			switch name {
+			case "empty":
+				r = execution.TerminalTarget{}
+			case "wrong step":
+				r.Target.StepID = "other"
+			case "wrong executor":
+				r.Step.ExecutorType = "script"
+			case "wrong run":
+				r.Target.RunID = "other"
+			case "wrong service":
+				r.Target.ServiceName = "other"
+			case "wrong kind":
+				r.Target.TargetKind = execution.TargetContainer
+			case "wrong project":
+				r.Step.Input = []byte(`{"projectId":"other"}`)
+			case "wrong environment":
+				r.Step.Input = []byte(`{"envId":"other"}`)
+			case "wrong version":
+				r.Step.Input = []byte(`{"versionId":"other","version":"v1"}`)
+			case "wrong version label":
+				r.Step.Input = []byte(`{"version":"v2"}`)
+			case "skip":
+				setup = "UPDATE delivery_v2_plan_items SET action='skip' WHERE id='i'"
+			case "remove":
+				setup = "UPDATE delivery_v2_plan_items SET action='remove' WHERE id='i'"
+			case "out of bounds":
+				r = checkReceipt(2, 1, execution.StatusSucceeded)
+			case "running":
+				r.Target.Status = execution.StatusRunning
+			case "legacy":
+				r.Step.Input = nil
+				valid = true
+			case "product label":
+				r.Target.ServiceName = "sample"
+				valid = true
+			case "database", "container", "external":
+				r.Target.TargetKind = execution.TargetExternal
+				if name == "database" {
+					r.Target.TargetKey = "database:svc"
+				} else if name == "container" {
+					r.Target.TargetKey = "container:svc"
+					r.Target.TargetKind = execution.TargetContainer
+				} else {
+					r.Target.TargetKey = "none:svc"
+				}
+				if _, err := tx.ExecContext(ctx, "UPDATE delivery_v2_plan_items SET target_kind=$1,target_key=$2 WHERE id='i'", name, r.Target.TargetKey); err != nil {
+					t.Fatal(err)
+				}
+				// Site inventory represents all non-container entries as hosts.
+				if _, err := tx.ExecContext(ctx, `UPDATE delivery_live_inventory SET
+ target_kind=CASE WHEN $1='container' THEN 'container' ELSE 'host' END,target_key=$2 WHERE service_name='svc'`, name, r.Target.TargetKey); err != nil {
+					t.Fatal(err)
+				}
+				valid = true
+			}
+			if setup != "" {
+				if _, err := tx.ExecContext(ctx, setup); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := svc.ApplyTargetResultsTx(ctx, tx, run, []execution.TerminalTarget{r}); err != nil {
+				t.Fatal(err)
+			}
+			var updated, stamped bool
+			var events int
+			if err := tx.QueryRowContext(ctx, `SELECT check_status='passed',
+ (SELECT last_check_status='passed' FROM delivery_live_inventory WHERE service_name='svc'),
+ (SELECT count(*) FROM delivery_v2_events WHERE project_id='p') FROM delivery_v2_plan_items WHERE id='i'`).Scan(&updated, &stamped, &events); err != nil {
+				t.Fatal(err)
+			}
+			if updated != valid || stamped != valid || valid && events != 1 || !valid && events != 0 {
+				t.Fatalf("updated=%t stamped=%t events=%d want=%t", updated, stamped, events, valid)
+			}
+		})
+	}
+}

@@ -65,6 +65,7 @@ func TestDeliveryCallbacksPostgres(t *testing.T) {
 			if run.Kind == execution.KindDeliveryVerify {
 				phase = workflow.StatusVerifying
 				st.RunID, tgt.RunID = run.ID, run.ID
+				st.ExecutorType = "serviceCheck"
 				st.Targets = []execution.Target{tgt}
 			}
 			planExec(t, h.DB, `UPDATE delivery_v2_projects SET status=$1 WHERE id='p'`, phase)

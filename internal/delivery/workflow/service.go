@@ -1550,6 +1550,12 @@ func (s *Service) applyVerifyRunTerminalTx(ctx context.Context, tx *sql.Tx, run 
 		}
 		return err
 	}
+	return s.finishVerifyRunTx(ctx, tx, proj, run)
+}
+
+// The caller holds the project lock for both receipt and status updates.
+func (s *Service) finishVerifyRunTx(ctx context.Context, tx *sql.Tx, proj Project, run execution.Run) error {
+	projectID := proj.ID
 	if proj.VerifyRunID != run.ID || (proj.Status != StatusVerifying && proj.Status != StatusVerifyFailed) {
 		return nil
 	}
@@ -1607,16 +1613,20 @@ func (s *Service) syncVerifyRunTx(ctx context.Context, tx *sql.Tx, envID string,
 	if !execution.IsTerminalStatus(run.Status) && run.Status != execution.StatusManualIntervention {
 		return nil
 	}
-	for _, st := range run.Steps {
-		for _, tgt := range st.Targets {
+	var items []execution.TerminalTarget
+	for i := range run.Steps {
+		st := &run.Steps[i]
+		for j := range st.Targets {
+			tgt := &st.Targets[j]
 			if execution.IsTerminalStatus(tgt.Status) {
-				if err := s.applyVerifyTargetResultTx(ctx, tx, run, st, tgt); err != nil {
-					return err
-				}
+				items = append(items, execution.TerminalTarget{Step: st, Target: tgt})
 			}
 		}
 	}
-	if err := s.applyVerifyRunTerminalTx(ctx, tx, run); err != nil {
+	if err := verifyTargetResultsTx(ctx, tx, proj, run, items); err != nil {
+		return err
+	}
+	if err := s.finishVerifyRunTx(ctx, tx, proj, run); err != nil {
 		return err
 	}
 	return tx.Commit()

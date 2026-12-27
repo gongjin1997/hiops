@@ -16,7 +16,7 @@ import (
 // One receipt belongs to one run, step and concrete target. The execution
 // kernel's service name may be the product, not the plan item's service.
 func ownsTarget(run *execution.Run, st *execution.Step, target *execution.Target) bool {
-	return run.ID != "" && run.EnvID != "" && st.ID != "" && st.RunID == run.ID &&
+	return st != nil && target != nil && run.ID != "" && run.EnvID != "" && st.ID != "" && st.RunID == run.ID &&
 		target.RunID == run.ID && target.StepID == st.ID && target.TargetKey != ""
 }
 

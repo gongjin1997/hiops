@@ -18,23 +18,18 @@ func (s *Service) ApplyTargetResultsTx(ctx context.Context, tx *sql.Tx, run exec
 	if len(items) == 0 || strings.TrimSpace(run.SourceRef) == "" {
 		return nil
 	}
-	if run.Kind == execution.KindDeliveryVerify {
-		for _, it := range items {
-			if err := s.applyVerifyTargetResultTx(ctx, tx, run, *it.Step, *it.Target); err != nil {
-				return err
-			}
-		}
+	if run.Kind != execution.KindDeliveryVerify && run.Kind != execution.KindDeliveryPlan {
 		return nil
 	}
-	if run.Kind != execution.KindDeliveryPlan {
-		return nil
-	}
-	proj, err := s.lockProjectRowTx(ctx, tx, run.EnvID, run.SourceRef)
+	proj, err := s.lockProjectRowTx(ctx, tx, run.EnvID, strings.TrimSpace(run.SourceRef))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if run.Kind == execution.KindDeliveryVerify {
+		return verifyTargetResultsTx(ctx, tx, proj, run, items)
 	}
 	if proj.ExecutionRunID != run.ID || (proj.Status != StatusRunning && proj.Status != StatusFailed && proj.Status != StatusStopped) {
 		return nil

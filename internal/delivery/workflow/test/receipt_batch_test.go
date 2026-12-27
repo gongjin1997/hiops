@@ -16,14 +16,9 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-func TestDeliveryReceiptBatchPostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
-	ctx := t.Context()
-	svc := h.Server.WorkflowService()
-	run, all := completedReceipts(t, h, 100)
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='cancelled' WHERE seq=100;
- UPDATE delivery_v2_plan_items SET action='check' WHERE seq=7;
- CREATE TABLE receipt_writes(name text, n int, issued timestamptz DEFAULT statement_timestamp());
+func trackReceiptWrites(t *testing.T, db *sql.DB) {
+	t.Helper()
+	planExec(t, db, `CREATE TABLE receipt_writes(name text, n int, issued timestamptz DEFAULT statement_timestamp());
  CREATE FUNCTION count_receipt_writes() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN INSERT INTO receipt_writes(name,n) SELECT TG_TABLE_NAME,count(*) FROM changed; RETURN NULL; END $$;
  CREATE TRIGGER plan_update AFTER UPDATE ON delivery_v2_plan_items REFERENCING NEW TABLE AS changed
@@ -32,6 +27,16 @@ func TestDeliveryReceiptBatchPostgres(t *testing.T) {
  FOR EACH STATEMENT EXECUTE FUNCTION count_receipt_writes();
  CREATE TRIGGER item_event AFTER INSERT ON delivery_v2_events REFERENCING NEW TABLE AS changed
  FOR EACH STATEMENT EXECUTE FUNCTION count_receipt_writes()`)
+}
+
+func TestDeliveryReceiptBatchPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx := t.Context()
+	svc := h.Server.WorkflowService()
+	run, all := completedReceipts(t, h, 100)
+	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='cancelled' WHERE seq=100;
+ UPDATE delivery_v2_plan_items SET action='check' WHERE seq=7;`)
+	trackReceiptWrites(t, h.DB)
 	var items []execution.TerminalTarget
 	var order []string
 	// Exercise dispatch ordering independently of plan sequence.
