@@ -741,7 +741,13 @@ func TestStackLogsHandlesReadFailureAndEmptyEvents(t *testing.T) {
 		t.Fatalf("expected same-env events in stack logs, got %s", string(sameEnvRaw))
 	}
 
-	// 6. ListEventsAfter DB failure returns 500 without leaking raw error text.
+	f.run.Status = execution.StatusUnconfirmed
+	invokeAPI(t, mux, "GET", "deploy/stacks/stack/logs", nil, 200)
+	if f.detailReads != 0 {
+		t.Fatalf("log polling read steps, targets or attempts %d times", f.detailReads)
+	}
+
+	// 6. Event query failure returns 500 without leaking raw error text.
 	f.docs["ev-err"] = []byte(`{"id":"ev-err","appId":"` + apiApp + `","executionRunId":"events-read-error","status":"running"}`)
 	f.run = execution.Run{ID: "events-read-error", EnvID: apiEnv, Kind: execution.KindTemplate, Status: "running"}
 	evErrRaw := invokeAPI(t, mux, "GET", "deploy/stacks/ev-err/logs", nil, 500)

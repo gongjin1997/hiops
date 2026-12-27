@@ -5,6 +5,12 @@ import (
 	"database/sql"
 )
 
+// GetRunHeader reads only the scoped execution row for callers that need
+// its origin and inputs, without materializing steps, targets or attempts.
+func (s *Service) GetRunHeader(ctx context.Context, envID, runID string) (Run, error) {
+	return scanRun(s.DB.QueryRowContext(ctx, `SELECT `+runColumns+` FROM exec_runs WHERE id=$1 AND env_id=$2`, runID, envID))
+}
+
 // GetRun loads a complete execution run with steps, targets, and attempts.
 func (s *Service) GetRun(ctx context.Context, envID, runID string) (Run, error) {
 	// The header, steps, targets and attempts are separate queries. A

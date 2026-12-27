@@ -438,7 +438,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		StackId        string            `json:"stackId"`
 		ExecutionRunId string            `json:"executionRunId"`
 		Events         []execution.Event `json:"events"`
-	}{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployStackLogs", Summary: "查询部署堆栈事件与步骤日志"}, s.handleGetStackLogs)
+	}{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployStackLogs", Summary: "按发生顺序查询部署堆栈最近 200 条事件与步骤日志"}, s.handleGetStackLogs)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks/{id}/actions/{action}", Response: StackRecord{}, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "executeDeployStackAction", Summary: "执行部署堆栈命令（终止 cancel、重试失败或带警告步骤 retry、续跑 resume、核对 reconcile、确认成功 confirm-succeeded、确认失败 abandon）", Request: DeployStackActionRequest{}}, s.handleStackAction)
 }
 
@@ -1656,7 +1656,7 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusConflict, "堆栈关联的执行记录归属不一致，请核对执行记录")
 			return
 		}
-		run, rerr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID)
+		run, rerr := s.ExecutionService.GetRunHeader(r.Context(), envID, st.ExecutionRunID)
 		if rerr != nil {
 			if errors.Is(rerr, sql.ErrNoRows) {
 				httpx.WriteJSON(w, http.StatusOK, map[string]any{"stackId": id, "executionRunId": st.ExecutionRunID, "events": events})
@@ -1670,7 +1670,7 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var lerr error
-		events, lerr = s.ExecutionService.ListEventsAfter(r.Context(), envID, st.ExecutionRunID, 0, 200)
+		events, lerr = s.ExecutionService.ListRecentEvents(r.Context(), envID, st.ExecutionRunID, 200)
 		if lerr != nil {
 			httpx.ReadError(w, r, lerr)
 			return

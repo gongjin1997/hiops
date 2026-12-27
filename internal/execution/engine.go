@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1048,13 +1049,34 @@ func (s *Service) recomputeLoadedRunTx(ctx context.Context, tx *sql.Tx, run Run,
 	return nil
 }
 
-// ListEventsAfter reads append-only execution events strictly after afterSeq (for SSE & Last-Event-ID resume).
-func (s *Service) ListEventsAfter(ctx context.Context, envID, runID string, afterSeq int64, limit int) ([]Event, error) {
+const eventColumns = `seq, run_id, env_id, step_id, target_id, event_type, status, message, payload_json, created_at`
+
+func eventLimit(limit int) int {
 	if limit <= 0 || limit > 500 {
-		limit = 200
+		return 200
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT seq, run_id, env_id, step_id, target_id, event_type, status, message, payload_json, created_at
-FROM exec_events WHERE run_id=$1 AND env_id=$2 AND seq>$3 ORDER BY seq ASC LIMIT $4`, runID, envID, afterSeq, limit)
+	return limit
+}
+
+// ListEventsAfter returns the first page after a cursor for lossless SSE resume.
+func (s *Service) ListEventsAfter(ctx context.Context, envID, runID string, afterSeq int64, limit int) ([]Event, error) {
+	return scanEvents(s.DB.QueryContext(ctx, `SELECT `+eventColumns+`
+FROM exec_events WHERE run_id=$1 AND env_id=$2 AND seq>$3 ORDER BY seq ASC LIMIT $4`, runID, envID, afterSeq, eventLimit(limit)))
+}
+
+// ListRecentEvents returns the latest page in display order. PostgreSQL
+// can walk the (run_id, seq) index backwards and stop at the page size.
+func (s *Service) ListRecentEvents(ctx context.Context, envID, runID string, limit int) ([]Event, error) {
+	events, err := scanEvents(s.DB.QueryContext(ctx, `SELECT `+eventColumns+`
+FROM exec_events WHERE run_id=$1 AND env_id=$2 ORDER BY seq DESC LIMIT $3`, runID, envID, eventLimit(limit)))
+	if err != nil {
+		return nil, err
+	}
+	slices.Reverse(events)
+	return events, nil
+}
+
+func scanEvents(rows *sql.Rows, err error) ([]Event, error) {
 	if err != nil {
 		return nil, err
 	}

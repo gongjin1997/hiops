@@ -38,7 +38,7 @@ type apiFixture struct {
 	envName, envClass, ns, level, prefix, ruleApp, ruleID, auth, encrypted, version string
 	missing, locked, disabled, revoked, noPolicy, broken, loseCommit                bool
 	failCompletedRead                                                               bool
-	reserveCount, authReads                                                         int
+	reserveCount, authReads, detailReads                                            int
 	sends                                                                           atomic.Int32
 	docs                                                                            map[string][]byte
 	run                                                                             execution.Run
@@ -289,7 +289,7 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		if arg(1) == "read-error" || c.failCompletedRead && r.Status == execution.StatusSucceeded {
 			return nil, errors.New(testMarker)
 		}
-		if arg(1) != r.ID {
+		if arg(1) != r.ID || has("AND env_id=$2") && arg(2) != r.EnvID {
 			return none, nil
 		}
 		inputs := []byte(r.Inputs)
@@ -311,6 +311,7 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		}
 		fallthrough
 	case has("FROM exec_steps WHERE run_id="):
+		c.detailReads++
 		rows := &apiRows{}
 		for _, s := range r.Steps {
 			policy, _ := json.Marshal(s.Policy)
@@ -320,6 +321,7 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		return rows, nil
 	// Match history before its nested target lookup.
 	case has("FROM exec_attempts WHERE run_id="):
+		c.detailReads++
 		return none, nil
 	case has("INSERT INTO exec_targets(") && has("RETURNING "):
 		runID, status, cols := c.insertColumns(args, has("unnest("))
@@ -343,6 +345,7 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		}
 		fallthrough
 	case has("FROM exec_targets WHERE run_id="):
+		c.detailReads++
 		rows := &apiRows{}
 		for _, s := range r.Steps {
 			for _, t := range s.Targets {
