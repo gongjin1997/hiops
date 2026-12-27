@@ -46,6 +46,7 @@ import (
 	"hiops/internal/outbound"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
+	"hiops/internal/upgrade"
 	"hiops/internal/web"
 )
 
@@ -1001,17 +1002,18 @@ func TestInstalledBinaryHistoryPostgres(t *testing.T) {
 		t.Fatal(e)
 	}
 	const upgrades = "/api/v1/system/upgrades"
-	var current portalInput
+	var current upgrade.PlatformUpgradeStatus
 	identityRequest(t, h, "GET", upgrades, nil, viewer, 403, nil)
 	identityRequest(t, h, "GET", upgrades, nil, admin, 200, &current)
-	history := current["history"].([]any)
-	if len(history) != 3 || history[0].(map[string]any)["binaryDigest"] != actual || history[1].(map[string]any)["binaryDigest"] != other {
+	history := current.History
+	if len(history) != 3 || history[0].BinaryDigest != actual || history[1].BinaryDigest != other {
 		t.Fatal("current installation ordering")
 	}
-	id := history[1].(map[string]any)["id"].(string)
-	var detail, deleted portalInput
+	id := history[1].ID
+	var detail upgrade.PlatformUpgradeDetail
+	var deleted portalInput
 	identityRequest(t, h, "GET", upgrades+"/"+id, nil, admin, 200, &detail)
-	if logs := detail["logs"].([]any); len(logs) != 1 || !strings.Contains(logs[0].(map[string]any)["logText"].(string), other) {
+	if detail.Info.ID != id || detail.Info.BinaryDigest != other || len(detail.Logs) != 1 || !strings.Contains(detail.Logs[0].Message, other) {
 		t.Fatal("installation log did not preserve digest")
 	}
 	identityRequest(t, h, "DELETE", upgrades+"/"+id, nil, viewer, 403, nil)
@@ -1021,7 +1023,7 @@ func TestInstalledBinaryHistoryPostgres(t *testing.T) {
 	}
 	identityRequest(t, h, "GET", upgrades+"/"+id, nil, admin, 404, nil)
 	identityRequest(t, h, "GET", upgrades, nil, admin, 200, &current)
-	if len(current["history"].([]any)) != 2 {
+	if len(current.History) != 2 || current.History[0].ID == id || current.History[1].ID == id {
 		t.Fatal("hidden record in current list")
 	}
 }
