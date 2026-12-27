@@ -23,6 +23,14 @@ describe('statusOf 与 labelOf（W08 / DESIGN.md「状态与进度」）', () =>
     expect(warn).not.toHaveBeenCalled()
   })
 
+  it('交付调测区分未调测、待配置、已跳过和已豁免，只有通过标绿', () => {
+    expect(statusOf('check', 'pending')).toEqual({ tone: 'neutral', label: '未调测' })
+    expect(statusOf('check', 'unconfigured')).toEqual({ tone: 'warning', label: '待配置' })
+    expect(statusOf('check', 'skipped')).toEqual({ tone: 'neutral', label: '已跳过' })
+    expect(statusOf('check', 'waived')).toEqual({ tone: 'neutral', label: '已豁免' })
+    expect(statusOf('check', 'passed')).toEqual({ tone: 'success', label: '通过' })
+  })
+
   it('状态字典缺值时按中性显示原值，并在开发环境控制台提示缺失域与编码', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     expect(statusOf('execution', 'brand_new_state')).toEqual({

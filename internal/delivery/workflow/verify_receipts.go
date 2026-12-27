@@ -205,7 +205,7 @@ func verificationInputs(proj Project, run *execution.Run, items []execution.Term
 func lockVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, plans map[instanceKey]*verifyItem) error {
 	const base = `SELECT i.service_name,i.target_key,i.id,i.target_kind,i.to_version_id,i.to_version,i.check_details
  FROM delivery_v2_plan_items i WHERE i.env_id=$1 AND i.project_id=$2 AND i.action NOT IN ('skip','remove')
- AND i.check_status<>'waived' AND NOT (i.waived AND i.execution_status='skipped') AND `
+ AND i.check_status NOT IN ('waived','skipped') AND `
 	const single = base + `i.service_name=$3 AND i.target_key=$4 FOR UPDATE`
 	const batch = base + `(i.service_name,i.target_key) IN (SELECT * FROM unnest($3::text[], $4::text[])) ORDER BY i.id FOR UPDATE`
 	var rows *sql.Rows

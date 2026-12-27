@@ -161,6 +161,8 @@ type ProjectSummary struct {
 	ChecksFailed     int    `json:"checksFailed"`
 	ChecksPending    int    `json:"checksPending"`
 	ChecksUnconfig   int    `json:"checksUnconfigured"`
+	ChecksSkipped    int    `json:"checksSkipped"`
+	ChecksWaived     int    `json:"checksWaived"`
 	CanAccept        bool   `json:"canAccept"`
 	AcceptBlocker    string `json:"acceptBlocker,omitempty"`
 }

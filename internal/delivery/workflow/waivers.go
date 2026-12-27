@@ -21,10 +21,18 @@ func (it PlanItem) executionWaived() bool {
 	return it.Waived && (it.ExecutionStatus == execution.StatusFailed || it.ExecutionStatus == execution.StatusSkipped)
 }
 
-// Only undecided items in a skippable kernel state can be skipped.
-func canSkipItem(action, status string, waived bool) bool {
+// A check-only plan starts with a skipped deployment and a pending check.
+// Only a plan exclusion or an explicit skip decision omits the check.
+func skipsCheck(action, status, check string, waived bool) bool {
+	return action == ActionSkip || waived && status == execution.StatusSkipped && check == "skipped"
+}
+
+func canSkipItem(action, status, check string, waived bool) bool {
 	if action == ActionSkip || waived {
 		return false
+	}
+	if action == ActionCheck {
+		return check == "pending" && (status == execution.StatusSkipped || status == execution.StatusPending)
 	}
 	switch status {
 	case execution.StatusPending, execution.StatusFailed, execution.StatusCancelled:
@@ -172,7 +180,7 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 	if err := ValidateProjectCommandState(mode, proj.Status, proj.PlanFrozen); err != nil {
 		return Project{}, err
 	}
-	allItems, target, err := lockWaiverItemsTx(ctx, tx, envID, projectID, planItemID, mode == "skip")
+	allItems, target, err := lockWaiverItemsTx(ctx, tx, envID, projectID, planItemID, mode == "skip" && proj.Scenario != ScenarioDialingTest)
 	if err != nil {
 		return Project{}, err
 	}
@@ -190,9 +198,9 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 		}
 	}
 
-	skipped := target.action == ActionSkip || target.execStatus == execution.StatusSkipped
+	skipped := skipsCheck(target.action, target.execStatus, target.chkStatus, target.waived)
 	waivable := canWaiveItem(target.action, target.execStatus, target.chkStatus, target.waived)
-	alreadyWaived := target.waived && (!skipped || target.action == ActionCheck) && !waivable
+	alreadyWaived := target.waived && !skipped && !waivable
 	if mode == "skip" && skipped || mode == "waive" && alreadyWaived {
 		// A replay must not rewrite the original actor or reason.
 		if err := tx.Rollback(); err != nil {
@@ -206,10 +214,10 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 		if target.waived {
 			return Project{}, &GateError{Status: http.StatusConflict, Message: "该计划项已豁免，请刷新工程后核对"}
 		}
-		if !canSkipItem(target.action, target.execStatus, target.waived) {
+		if !canSkipItem(target.action, target.execStatus, target.chkStatus, target.waived) {
 			return Project{}, &GateError{
 				Status:  http.StatusConflict,
-				Message: fmt.Sprintf("只能跳过待执行、失败或已取消的计划项（当前状态：%s）", target.execStatus),
+				Message: fmt.Sprintf("只能跳过待调测项或待执行、失败、已取消的部署项（当前执行状态：%s，检查状态：%s）", target.execStatus, target.chkStatus),
 				Violations: []httpx.GateViolation{{
 					Code:    "skip_status_disallowed",
 					Message: fmt.Sprintf("计划项 %s 当前状态为 %s，不允许跳过", target.service, target.execStatus),
@@ -218,14 +226,16 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 		}
 
 		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_plan_items
- SET execution_status='skipped', check_status='waived', waived=true, waive_reason=$3, waived_by=$4, waived_at=now()
+ SET execution_status='skipped', check_status='skipped', waived=true, waive_reason=$3, waived_by=$4, waived_at=now()
  WHERE id=$1 AND project_id=$2 AND env_id=$5`, planItemID, projectID, reason, actorID, envID); err != nil {
 			return Project{}, err
 		}
 
-		affectedDownstream, err = markSkippedDependenciesTx(ctx, tx, proj, allItems, target.service)
-		if err != nil {
-			return Project{}, err
+		if target.action != ActionCheck {
+			affectedDownstream, err = markSkippedDependenciesTx(ctx, tx, proj, allItems, target.service)
+			if err != nil {
+				return Project{}, err
+			}
 		}
 	} else {
 		// B21: waive is ONLY allowed when execution_status == 'failed' or check_status == 'failed'.

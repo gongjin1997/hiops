@@ -39,7 +39,7 @@ func (v verificationChanges) applyTx(ctx context.Context, tx *sql.Tx, envID, pro
 	return writePlanRows(ctx, tx, n, `UPDATE delivery_v2_plan_items AS i
  SET check_status=q.state, check_details=q.details
  FROM (
-   SELECT unnest($3::text[]) AS id, 'passed' AS state, '{"message":"已下线实例无需健康检查"}'::jsonb AS details
+   SELECT unnest($3::text[]) AS id, 'skipped' AS state, '{"message":"已下线实例无需健康检查"}'::jsonb AS details
    UNION ALL
    SELECT unnest($4::text[]), 'unconfigured', '{"message":"服务未配置检查项，按规则不判失败"}'::jsonb
    UNION ALL
@@ -48,39 +48,56 @@ func (v verificationChanges) applyTx(ctx context.Context, tx *sql.Tx, envID, pro
  WHERE i.env_id=$1 AND i.project_id=$2 AND i.id=q.id`, envID, projectID, v.removed, v.unconfigured, v.running)
 }
 
-// A dialing-test item starts with execution_status=skipped: it has no
-// deployment step. A later check waiver looks just like a manual skip.
-// Consult the latest decision only for those ambiguous items, in one
-// query. Without evidence of a manual skip, run the check again.
-func skippedChecksTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem) (map[string]bool, error) {
-	var ambiguous pq.StringArray
-	for i := range items {
-		it := &items[i]
-		if it.Action == ActionCheck && it.Waived && it.ExecutionStatus == execution.StatusSkipped {
-			ambiguous = append(ambiguous, it.ID)
-		}
+// Count one outcome per plan item. Only actual successful checks contribute
+// to the pass rate. A waiver or exclusion can settle a gate on its own.
+func (s *ProjectSummary) countChecks(action, status, check string, waived bool, n int) {
+	switch {
+	case skipsCheck(action, status, check, waived) || action == ActionRemove && check == "skipped":
+		s.ChecksSkipped += n
+	case check == "failed":
+		s.ChecksFailed += n
+	case check == "waived" && waived:
+		s.ChecksWaived += n
+	case check == "unconfigured":
+		s.ChecksUnconfig += n
+	case check == "passed" && action != ActionRemove:
+		s.ChecksPassed += n
+	default:
+		s.ChecksPending += n
 	}
-	if len(ambiguous) == 0 {
-		return nil, nil
+}
+
+func (s ProjectSummary) verificationResult() (string, map[string]any) {
+	message := fmt.Sprintf("服务调测完成：通过 %d，失败 %d，待调测 %d，跳过 %d，豁免 %d，待配置 %d",
+		s.ChecksPassed, s.ChecksFailed, s.ChecksPending, s.ChecksSkipped, s.ChecksWaived, s.ChecksUnconfig)
+	return message, map[string]any{
+		"passed": s.ChecksPassed, "failed": s.ChecksFailed, "pending": s.ChecksPending,
+		"skipped": s.ChecksSkipped, "waived": s.ChecksWaived, "unconfigured": s.ChecksUnconfig,
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT ON (payload->>'planItemId')
- payload->>'planItemId', event_type
- FROM delivery_v2_events WHERE env_id=$1 AND project_id=$2
- AND event_type IN ('item.skip','item.waive') AND payload->>'planItemId'=ANY($3::text[])
- ORDER BY payload->>'planItemId', seq DESC`, proj.EnvID, proj.ID, ambiguous)
+}
+
+// Read a bounded number of groups instead of loading full items and check
+// details in a terminal callback. Use the same rules as project detail.
+func verificationSummaryTx(ctx context.Context, tx *sql.Tx, envID, projectID string) (ProjectSummary, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT action,execution_status,check_status,waived,count(*)
+ FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2
+ GROUP BY action,execution_status,check_status,waived`, envID, projectID)
 	if err != nil {
-		return nil, err
+		return ProjectSummary{}, err
 	}
 	defer rows.Close()
-	skipped := make(map[string]bool)
+	var sum ProjectSummary
 	for rows.Next() {
-		var id, decision string
-		if err := rows.Scan(&id, &decision); err != nil {
-			return nil, err
+		var action, status, check string
+		var waived bool
+		var n int
+		if err := rows.Scan(&action, &status, &check, &waived, &n); err != nil {
+			return ProjectSummary{}, err
 		}
-		skipped[id] = decision == "item.skip"
+		sum.TotalItems += n
+		sum.countChecks(action, status, check, waived, n)
 	}
-	return skipped, rows.Err()
+	return sum, rows.Err()
 }
 
 const missingVerificationSnapshot = "未找到执行时的参数快照，不能调测"
@@ -130,13 +147,10 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 	// B17 #1: Precondition — execution must have ended AND every executable item must be succeeded or waived!
 	if proj.Scenario != ScenarioDialingTest {
 		for _, it := range items {
-			if it.Action == ActionSkip {
+			if it.Action == ActionSkip || it.Action == ActionCheck || it.executionWaived() {
 				continue
 			}
-			if it.Waived {
-				continue
-			}
-			if it.ExecutionStatus != execution.StatusSucceeded && it.ExecutionStatus != execution.StatusSucceededWithWarnings {
+			if !execution.IsSuccessLikeStatus(it.ExecutionStatus) {
 				return Project{}, &GateError{
 					Status:  http.StatusConflict,
 					Message: "执行未完成或有失败项，先处理执行结果",
@@ -173,10 +187,7 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 		groupKey
 		itemIDs, targets []string
 	}
-	skippedChecks, err := skippedChecksTx(ctx, tx, proj, items)
-	if err != nil {
-		return Project{}, err
-	}
+	skipped := 0
 	var writes verificationChanges
 	var groups []*verifyGroup
 	var refs []version.CheckRef
@@ -185,8 +196,8 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 	groupCount := make(map[string]int)
 	for i := range items {
 		it := &items[i]
-		if it.Action == ActionSkip || skippedChecks[it.ID] ||
-			(it.Action != ActionCheck && it.Waived && it.ExecutionStatus == execution.StatusSkipped) {
+		if skipsCheck(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived) {
+			skipped++
 			continue
 		}
 		if it.Waived && (it.Action == ActionCheck || execution.IsSuccessLikeStatus(it.ExecutionStatus)) {
@@ -296,8 +307,10 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 	}
 	runID, status, next := "", StatusPendingAcceptance, "accept"
 	event := "verify.completed"
-	message := fmt.Sprintf("服务调测完成：通过 %d，失败 0，待配置 %d", len(writes.removed), len(writes.unconfigured))
-	detail := map[string]any{"passed": len(writes.removed), "failed": 0, "unconfigured": len(writes.unconfigured)}
+	message, detail := ProjectSummary{
+		ChecksSkipped:  skipped + len(writes.removed),
+		ChecksUnconfig: len(writes.unconfigured),
+	}.verificationResult()
 	if len(verifySteps) > 0 {
 		if s.ExecutionService == nil {
 			return Project{}, httpx.Rejection("未挂载统一执行内核，无法执行异步服务验证")

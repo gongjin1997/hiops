@@ -23,7 +23,7 @@ function title({ action, item }: Selection) {
   if (item.pendingTransfer) return D.transferTitle(D.actions[action], name, target)
   switch (action) {
     case 'skip':
-      return D.skipTitle(name, target)
+      return item.action === 'check' ? D.skipCheckTitle(name, target) : D.skipTitle(name, target)
     case 'waive':
       return item.checkStatus === 'failed'
         ? D.waiveCheckTitle(name, target)
@@ -53,6 +53,7 @@ function Explanation({ selection, items }: { selection: Selection; items: PlanIt
     )
   }
   if (action === 'skip') {
+    if (item.action === 'check') return <p>{D.skipCheckBody}</p>
     const downstream = findDownstreamServices(items, item.serviceName)
     return (
       <div className="flex flex-col gap-2">
@@ -128,11 +129,12 @@ export function usePlanItemActions(
     if (item.waived) return false
     switch (action) {
       case 'skip':
-        return (
-          projectAllows(project, action) &&
-          item.action !== 'skip' &&
-          ['pending', 'failed', 'cancelled'].includes(item.executionStatus)
-        )
+        if (!projectAllows(project, action) || item.action === 'skip') return false
+        if (item.action === 'check')
+          return (
+            item.checkStatus === 'pending' && ['pending', 'skipped'].includes(item.executionStatus)
+          )
+        return ['pending', 'failed', 'cancelled'].includes(item.executionStatus)
       // 下线确认与核对状态是计划项命令，工程级 allowedActions 不枚举它们。
       case 'confirm-removed':
         return !!canConfirmRemoval?.(item)

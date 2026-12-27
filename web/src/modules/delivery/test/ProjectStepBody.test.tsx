@@ -37,7 +37,7 @@ function item(id: string, overrides: Partial<PlanItem>): PlanItem {
   }
 }
 
-const skip = { action: 'skip', executionStatus: 'skipped', checkStatus: 'passed' }
+const skip = { action: 'skip', executionStatus: 'skipped', checkStatus: 'skipped' }
 const remove = { serviceName: 'web', action: 'remove', toVersion: '9.9.9' }
 const manual = item('manual', {
   ...remove,
@@ -48,7 +48,7 @@ const manual = item('manual', {
 const removed = {
   ...manual,
   executionStatus: 'succeeded',
-  checkStatus: 'passed',
+  checkStatus: 'skipped',
   waiveReason: '已核实服务停止',
 }
 const deletedService = item('legacy', {
@@ -391,6 +391,8 @@ describe('交付工程计划项', () => {
             checksFailed: 0,
             checksPending: 4,
             checksUnconfigured: 0,
+            checksSkipped: 0,
+            checksWaived: 0,
             canAccept: false,
           },
         },
@@ -691,6 +693,115 @@ describe('交付工程调测豁免', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  const check = { action: 'check', executionStatus: 'skipped' }
+  const checks = [
+    item('api', check),
+    item('logs', { ...check, dependsOn: ['api'], checkStatus: 'passed' }),
+    item('dns', { ...check, checkStatus: 'waived', waived: true }),
+    item('worker', { ...check, checkStatus: 'skipped', waived: true }),
+    item('queue', { ...check, checkStatus: 'unconfigured' }),
+  ]
+  const dialing = project(checks, {
+    scenario: 'dialingTest',
+    currentStep: 'execute',
+    allowedActions: ['skip', 'verify'],
+    stepTree: project([]).stepTree?.map((node) =>
+      node.key === 'deploy_run' ? { ...node, key: 'execute' } : node,
+    ),
+    summary: {
+      totalItems: 5,
+      executableItems: 0,
+      skippedItems: 0,
+      succeededItems: 0,
+      failedItems: 0,
+      cancelledItems: 0,
+      runningItems: 0,
+      unconfirmedItems: 0,
+      waivedItems: 0,
+      checksPassed: 1,
+      checksFailed: 0,
+      checksPending: 1,
+      checksUnconfigured: 1,
+      checksSkipped: 1,
+      checksWaived: 1,
+      canAccept: false,
+    },
+  })
+
+  it('只调测时可以跳过待调测目标，不影响依赖服务，重读后按实际检查数计算通过率', async () => {
+    const updated = {
+      ...dialing,
+      planItems: [
+        { ...checks[0], checkStatus: 'skipped', waived: true, waiveReason: '临时维护' },
+        ...checks.slice(1),
+      ],
+      summary: { ...dialing.summary, checksPending: 0, checksSkipped: 2, canAccept: true },
+      allowedActions: ['verify'],
+    }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json(updated))
+      .mockResolvedValueOnce(Response.json(updated))
+    renderProject(dialing, 'execute')
+    expect(descValue('通过率')).toBe('50%')
+    expect(descValue('调测豁免')).toBe('1')
+    expect(descValue('调测跳过')).toBe('1')
+    expect(descValue('待调测')).toBe('1')
+    expect(row(/node-api/).textContent).toContain('未调测')
+    expect(row(/node-queue/).textContent).toContain('待配置')
+    expect(row(/node-dns/).textContent).toContain('已豁免')
+    expect(row(/node-worker/).textContent).toContain('已跳过')
+    expect(screen.getAllByRole('button', { name: '跳过' })).toHaveLength(1)
+    fireEvent.click(within(row(/node-api/)).getByRole('button', { name: '跳过' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText(/跳过 api（node-api）的调测/)).toBeTruthy()
+    expect(dialog.getByText(/不再向这个目标派发检查/)).toBeTruthy()
+    expect(dialog.queryByText(/下游服务/)).toBeNull()
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: ' 临时维护 ' } })
+    fireEvent.click(dialog.getByRole('button', { name: '跳过' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      url + '/actions/skip',
+      expect.objectContaining({ method: 'POST' }),
+    )
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toEqual({
+      planItemId: 'api',
+      reason: '临时维护',
+      stepKey: 'execute',
+      expectedExecutionRunId: '',
+      expectedVerifyRunId: '',
+      expectedAttemptCount: 0,
+    })
+    expect(row(/node-api/).textContent).toContain('临时维护')
+    expect(screen.queryByRole('button', { name: '跳过' })).toBeNull()
+    expect(descValue('通过率')).toBe('100%')
+    expect(descValue('调测通过')).toBe('1')
+    expect(descValue('调测跳过')).toBe('2')
+  })
+
+  it('全部豁免时只展示豁免数量，通过率没有分母', () => {
+    renderProject(
+      {
+        ...dialing,
+        planItems: [checks[2]],
+        currentStep: 'verify',
+        summary: {
+          ...dialing.summary!,
+          totalItems: 1,
+          checksPassed: 0,
+          checksPending: 0,
+          checksSkipped: 0,
+          checksUnconfigured: 0,
+        },
+      },
+      'verify',
+    )
+    expect(descValue('通过率')).toBe('—')
+    expect(descValue('调测通过')).toBe('0')
+    expect(descValue('调测豁免')).toBe('1')
+    expect(screen.queryByRole('button', { name: '跳过' })).toBeNull()
+  })
+
   it('跳过时确认具体目标和依赖，未开始执行也提交最初的编号与次数', async () => {
     const plans = [item('api', {}), item('worker', { dependsOn: ['api'] })]
     const data = project(plans, { allowedActions: ['skip'] })
@@ -904,6 +1015,8 @@ describe('验收步骤报告同版本关联回读', () => {
         checksFailed: 0,
         checksPending: 1,
         checksUnconfigured: 0,
+        checksSkipped: 0,
+        checksWaived: 0,
         canAccept: false,
         acceptBlocker: '存在 1 项已取消，请重试或核实后跳过',
       },

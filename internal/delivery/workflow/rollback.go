@@ -245,7 +245,7 @@ func (s *Service) planDatabaseRollback(ctx context.Context, it *PlanItem, live s
 	it.TargetKind = "database"
 	chain, err := s.rollbackChain(ctx, live, it.ToVersionID)
 	if err != nil {
-		it.Action, it.ExecutionStatus, it.CheckStatus = ActionSkip, execution.StatusSkipped, "passed"
+		it.Action, it.ExecutionStatus, it.CheckStatus = ActionSkip, execution.StatusSkipped, "skipped"
 		it.ArtifactRef, it.ArtifactDigest = "", ""
 		it.Reason = databaseSkipPrefix + err.Error()
 		return

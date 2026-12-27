@@ -121,24 +121,26 @@ func TestDeliveryVerifyBatchPostgres(t *testing.T) {
 			}
 			var proj workflow.Project
 			h.API("POST", path, map[string]any{}, wantCode, &proj)
-			var commands, affected, passed, skipped, missing, checking, events, audits int
+			var commands, affected, removed, skipped, missing, checking, events, audits int
 			if err := h.DB.QueryRowContext(t.Context(), `SELECT
  (SELECT count(*) FROM verify_updates),(SELECT sum(n) FROM verify_updates),
- count(*) FILTER (WHERE action='remove' AND check_status='passed'),
+ count(*) FILTER (WHERE action='remove' AND check_status='skipped'),
  count(*) FILTER (WHERE action='skip' AND check_status='pending'),
  count(*) FILTER (WHERE check_status='unconfigured' AND check_details->>'message'<>''),
  count(*) FILTER (WHERE check_status='running' AND check_details='{"checks":[]}'::jsonb),
  (SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND
    ((event_type='verify.started' AND payload->>'verifyRunId'=$2 AND payload->>'stepCount'='1') OR
-    (event_type='verify.completed' AND payload->>'passed'='1' AND payload->>'unconfigured'='95'))),
+    (event_type='verify.completed' AND payload->>'passed'='0' AND payload->>'skipped'='2'
+     AND payload->>'waived'='0' AND payload->>'pending'='0' AND payload->>'unconfigured'='95'))),
  (SELECT count(*) FROM audit_env_events WHERE resource_id=$1 AND action='delivery.project.verify' AND outcome='success')
- FROM delivery_v2_plan_items WHERE project_id=$1`, id, proj.VerifyRunID).Scan(&commands, &affected, &passed, &skipped, &missing, &checking, &events, &audits); err != nil {
+ FROM delivery_v2_plan_items WHERE project_id=$1`, id, proj.VerifyRunID).Scan(&commands, &affected, &removed, &skipped, &missing, &checking, &events, &audits); err != nil {
 				t.Fatal(err)
 			}
 			planExec(t, h.DB, "DELETE FROM verify_updates")
 			if proj.Status != wantStatus || (proj.VerifyRunID != "") != configured || proj.VerifyRunID == id || proj.ParamSnapshotID != first.ParamSnapshotID ||
-				commands != 1 || affected != 96 || passed != 1 || skipped != 1 || missing != unconfigured || checking != running || events != 1 || audits != 2 {
-				t.Fatalf("status=%s commands=%d items=%d removed=%d skipped=%d unconfigured=%d running=%d events=%d audits=%d", proj.Status, commands, affected, passed, skipped, missing, checking, events, audits)
+				proj.Summary.ChecksSkipped != 2 || proj.Summary.ChecksPassed != 0 || proj.Summary.ChecksPending != running ||
+				commands != 1 || affected != 96 || removed != 1 || skipped != 1 || missing != unconfigured || checking != running || events != 1 || audits != 2 {
+				t.Fatalf("status=%s commands=%d items=%d removed=%d skipped=%d unconfigured=%d running=%d events=%d audits=%d", proj.Status, commands, affected, removed, skipped, missing, checking, events, audits)
 			}
 		})
 	}
@@ -271,6 +273,39 @@ func TestDeliveryVerifyGroupsPostgres(t *testing.T) {
 	}
 }
 
+func TestDeliveryDialingSkipPostgres(t *testing.T) {
+	f := newPlanRegistry(t, false)
+	h := f.h
+	plan := makeRegressionPlan(t, h, f.versions[2], "调测时跳过一个目标", workflow.ScenarioDialingTest, "lab")
+	first := findPlanItem(t, plan.Items, "lab", "lab-a")
+	if first.Action != workflow.ActionCheck || first.ExecutionStatus != "skipped" || first.CheckStatus != "pending" {
+		t.Fatalf("bad check-only plan: %+v", first)
+	}
+	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + plan.ProjectID
+	var p workflow.Project
+	h.API("GET", base, nil, 200, &p)
+	if !slices.Contains(p.AllowedActions, "skip") {
+		t.Errorf("pending check absent from allowed actions: %v", p.AllowedActions)
+	}
+	for _, reason := range []string{"仅本次计划免检", "重复提交"} {
+		h.API("POST", base+"/actions/skip", map[string]string{"planItemId": first.ID, "reason": reason}, 200, &p)
+		it := findPlanItem(t, p.PlanItems, "lab", "lab-a")
+		if !it.Waived || it.WaiveReason != "仅本次计划免检" || it.CheckStatus != "skipped" || len(p.Waivers) != 1 ||
+			p.Summary.ChecksPending != 1 || p.Summary.ChecksPassed != 0 || p.Summary.ChecksSkipped != 1 || p.Summary.ChecksWaived != 0 {
+			t.Errorf("skip did not settle just the requested check: status=%s waived=%t decisions=%d summary=%+v", it.CheckStatus, it.Waived, len(p.Waivers), p.Summary)
+		}
+	}
+	out, err := h.Server.WorkflowService().VerifyProject(t.Context(), h.EnvID, p.ID, "tester", "核对人", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Status != workflow.StatusPendingAcceptance || !out.Summary.CanAccept || out.Summary.ChecksPassed != 0 || out.Summary.ChecksUnconfig != 1 ||
+		out.Summary.ChecksSkipped != 1 || out.Summary.ChecksWaived != 0 || slices.Contains(out.AllowedActions, "skip") ||
+		findPlanItem(t, out.PlanItems, "lab", "lab-a").CheckStatus != "skipped" || findPlanItem(t, out.PlanItems, "lab", "lab-b").CheckStatus != "unconfigured" {
+		t.Fatalf("wrong check results: status=%s summary=%+v", out.Status, out.Summary)
+	}
+}
+
 func TestDeliveryVerifyManualSkipPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedCheckVersion(t, h)
@@ -278,14 +313,12 @@ func TestDeliveryVerifyManualSkipPostgres(t *testing.T) {
 	svc, ctx := h.Server.WorkflowService(), t.Context()
 	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,seq,action,to_version_id,to_version,execution_status,check_status,waived)
  VALUES('second',$1,$2,'web','node-b',2,'check','checks','1.0','skipped','pending',false),
- ('legacy',$1,$2,'web','node-c',3,'check','checks','1.0','skipped','waived',true),
+ ('waived',$1,$2,'web','node-c',3,'check','checks','1.0','skipped','waived',true),
  ('reviewed',$1,$2,'web','node-d',4,'check','checks','1.0','skipped','waived',true)`, id, h.EnvID)
-	// A decision from a different environment, and one superseded in this
-	// project, cannot suppress a new check.
+	// The plan row is authoritative. Neither a stale skip event nor an
+	// absent event can turn a check waiver into a permanent exclusion.
 	planExec(t, h.DB, `INSERT INTO delivery_v2_events(project_id,env_id,event_type,payload) VALUES
- ($1,'other','item.skip','{"planItemId":"legacy"}'),
- ($1,$2,'item.skip','{"planItemId":"reviewed"}'),
- ($1,$2,'item.waive','{"planItemId":"reviewed"}')`, id, h.EnvID)
+ ($1,$2,'item.skip','{"planItemId":"reviewed"}')`, id, h.EnvID)
 	if _, err := svc.SkipOrWaiveItem(ctx, h.EnvID, id, "skip", workflow.ActionRequest{PlanItemID: id, Reason: "本次跳过"}, "tester", "核对人", "user"); err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +339,7 @@ func TestDeliveryVerifyManualSkipPostgres(t *testing.T) {
 		t.Fatalf("active targets %v", targets)
 	}
 	var preserved bool
-	if err := h.DB.QueryRowContext(ctx, `SELECT execution_status='skipped' AND check_status='waived' AND waived AND waive_reason='本次跳过'
+	if err := h.DB.QueryRowContext(ctx, `SELECT execution_status='skipped' AND check_status='skipped' AND waived AND waive_reason='本次跳过'
  FROM delivery_v2_plan_items WHERE id=$1`, id).Scan(&preserved); err != nil || !preserved {
 		t.Fatalf("skip preserved=%t err=%v", preserved, err)
 	}
@@ -402,7 +435,8 @@ func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 			if project.Status != workflow.StatusPendingAcceptance || project.CurrentStep != "accept" {
 				t.Errorf("all checks accounted for, got %s/%s", project.Status, project.CurrentStep)
 			}
-			if !project.Summary.CanAccept || project.PlanItems[0].CheckStatus != "waived" || len(project.Waivers) != 2 || project.Waivers[0].Reason != "已有决定" || project.Waivers[1].Reason != "本次调测单独确认" {
+			if !project.Summary.CanAccept || project.Summary.ChecksPassed != 0 || project.Summary.ChecksWaived != 1 ||
+				project.PlanItems[0].CheckStatus != "waived" || len(project.Waivers) != 2 || project.Waivers[0].Reason != "已有决定" || project.Waivers[1].Reason != "本次调测单独确认" {
 				t.Fatalf("missing separate decisions: summary=%+v waivers=%+v", project.Summary, project.Waivers)
 			}
 		})
@@ -428,7 +462,8 @@ func TestDeliveryCheckWaiverDecisionPostgres(t *testing.T) {
 		return out
 	}
 	p = decide(id, 200)
-	if p.Status != workflow.StatusVerifyFailed || p.Summary.CanAccept || p.Summary.ChecksFailed != 1 || len(p.Waivers) != 1 {
+	if p.Status != workflow.StatusVerifyFailed || p.Summary.CanAccept || p.Summary.ChecksFailed != 1 ||
+		p.Summary.ChecksWaived != 1 || p.Summary.ChecksPassed != 0 || len(p.Waivers) != 1 {
 		t.Errorf("partial decision closed verification: status=%s summary=%+v", p.Status, p.Summary)
 	}
 	before := planState(t, h)
@@ -439,7 +474,8 @@ func TestDeliveryCheckWaiverDecisionPostgres(t *testing.T) {
 		t.Fatal("failed final transition partially committed the decision")
 	}
 	p = decide("second", 200)
-	if p.Status != workflow.StatusPendingAcceptance || p.CurrentStep != "accept" || !p.Summary.CanAccept || p.Summary.ChecksFailed != 0 || len(p.Waivers) != 2 {
+	if p.Status != workflow.StatusPendingAcceptance || p.CurrentStep != "accept" || !p.Summary.CanAccept || p.Summary.ChecksFailed != 0 ||
+		p.Summary.ChecksWaived != 2 || p.Summary.ChecksPassed != 0 || len(p.Waivers) != 2 {
 		t.Fatalf("incomplete final decision: status=%s summary=%+v", p.Status, p.Summary)
 	}
 	if step := findNode(p.StepTree, "execute"); step == nil || !step.GateSatisfied || step.GateReason != "" {
@@ -457,7 +493,7 @@ func TestDeliveryStartNoDeployPostgres(t *testing.T) {
 				id, _ := prepareVerification(t, h, t.Name(), mode == "configured")
 				if mode == "skip-all" {
 					planExec(t, h.DB, "UPDATE delivery_v2_projects SET scenario='rollback' WHERE id=$1", id)
-					planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='skip',execution_status='skipped',check_status='passed' WHERE project_id=$1", id)
+					planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='skip',execution_status='skipped',check_status='skipped' WHERE project_id=$1", id)
 				}
 				return id, "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id + "/actions/start"
 			}

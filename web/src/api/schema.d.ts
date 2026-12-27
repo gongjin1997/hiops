@@ -2995,7 +2995,9 @@ export interface ProjectSummary {
   checksFailed: number;
   checksPassed: number;
   checksPending: number;
+  checksSkipped: number;
   checksUnconfigured: number;
+  checksWaived: number;
   executableItems: number;
   failedItems: number;
   runningItems: number;

@@ -25,7 +25,7 @@ func TestDeliveryCheckGateCompleteness(t *testing.T) {
 					t.Fatalf("%s incomplete check: %+v", key, node)
 				}
 			}
-			ec.Summary = workflow.ProjectSummary{ChecksPassed: 1}
+			ec.Summary = workflow.ProjectSummary{ChecksWaived: 1}
 			ec.PlanItems[0].CheckStatus = "waived"
 			ec.PlanItems[0].Waived = true
 			for _, key := range keys {
@@ -63,7 +63,8 @@ func TestDeliveryCheckIncompletePostgres(t *testing.T) {
 	if err := tx.QueryRowContext(ctx, `SELECT status,current_step,
  (SELECT count(*) FROM delivery_v2_events WHERE project_id='p'),
  (SELECT count(*) FROM delivery_v2_events WHERE project_id='p' AND event_type='verify.completed'
- AND payload->>'passed'='2' AND payload->>'failed'='3' AND payload->>'unconfigured'='1')
+ AND payload->>'passed'='1' AND payload->>'failed'='1' AND payload->>'unconfigured'='1'
+ AND payload->>'pending'='2' AND payload->>'skipped'='1' AND payload->>'waived'='1')
  FROM delivery_v2_projects WHERE id='p'`).Scan(&state, &step, &events, &matched); err != nil {
 		t.Fatal(err)
 	}

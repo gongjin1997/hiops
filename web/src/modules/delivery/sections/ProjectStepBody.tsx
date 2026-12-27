@@ -7,6 +7,7 @@ import { isApiError } from '@/lib/request/errors'
 import { Link, useNavigate, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
+import { statusOf } from '@/lib/status'
 import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from '@/domain/Hex/HexGrid'
 import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
@@ -566,8 +567,25 @@ function PlanWarnings({ project }: { project: DeliveryProject }) {
   )
 }
 
+// 只把实际通过的检查计入通过率。调测与验收按同一份工程汇总展示。
+function checkFacts(summary: DeliveryProject['summary'], compact = false) {
+  const labels = D.accept.summary
+  const failed = summary?.checksFailed ?? 0
+  const pending = summary?.checksPending ?? 0
+  const unconfigured = summary?.checksUnconfigured ?? 0
+  const skipped = summary?.checksSkipped ?? 0
+  const waived = summary?.checksWaived ?? 0
+  return [
+    { label: labels.checksPassed, value: summary?.checksPassed ?? 0 },
+    (!compact || failed > 0) && { label: labels.checksFailed, value: failed },
+    (!compact || unconfigured > 0) && { label: labels.checksUnconfigured, value: unconfigured },
+    pending > 0 && { label: labels.checksPending, value: pending },
+    skipped > 0 && { label: labels.checksSkipped, value: skipped },
+    waived > 0 && { label: labels.checksWaived, value: waived },
+  ]
+}
+
 function checkResult(item: PlanItem) {
-  // 跳过项和已下线实例由后端直接置 passed，没有实际调测。
   if (item.action === 'skip' || item.action === 'remove') return msg.common.empty
   return <Status domain="check" value={item.checkStatus} />
 }
@@ -972,6 +990,7 @@ function DeployRunStep({
             label: D.run.facts.attempts,
             value: filtered.reduce((a, i) => a + (i.attemptCount ?? 0), 0),
           },
+          ...(checking ? checkFacts(project.summary) : []),
         ]}
       />
       {!checking && progress.length > 0 && (
@@ -1073,10 +1092,10 @@ function DeployRunStep({
             {
               key: 'ops',
               title: D.run.cols.actions,
-              width: checking ? 96 : 136,
+              width: checking ? 112 : 136,
               render: (_, r) => (
                 <RowActions
-                  max={checking ? 1 : 2}
+                  max={2}
                   actions={[
                     checking && {
                       key: 'check',
@@ -1228,7 +1247,7 @@ function checkRemark(item: PlanRow) {
     const check = checkEntries(item).find((c) => !c.passed && c.name.trim())
     return check ? D.verify.failedCheck(check.name.trim()) : D.accept.summary.checksFailed
   }
-  if (item.checkStatus === 'waived' && item.waiveReason) return item.waiveReason
+  if (['waived', 'skipped'].includes(item.checkStatus) && item.waiveReason) return item.waiveReason
   return item.remark
 }
 
@@ -1332,7 +1351,7 @@ function useCheckView(items: PlanRow[]) {
       const why =
         row.action === 'skip' || row.action === 'remove'
           ? row.actionLabel
-          : D.run.check[row.checkStatus]
+          : statusOf('check', row.checkStatus).label
       group.items.push({ id: row.id, state, name: row.target || row.serviceName, why })
       map.set(key, group)
     }
@@ -1446,21 +1465,7 @@ function VerifyStep({
 
       <DescriptionList
         columns={4}
-        items={[
-          { label: D.verify.passRate, value: rate },
-          {
-            label: D.accept.summary.checksPassed,
-            value: String(project.summary?.checksPassed ?? 0),
-          },
-          {
-            label: D.accept.summary.checksFailed,
-            value: String(project.summary?.checksFailed ?? 0),
-          },
-          {
-            label: D.accept.summary.checksUnconfigured,
-            value: String(project.summary?.checksUnconfigured ?? 0),
-          },
-        ]}
+        items={[{ label: D.verify.passRate, value: rate }, ...checkFacts(project.summary)]}
       />
 
       <SectionTitle
@@ -1497,11 +1502,15 @@ function VerifyStep({
             {
               key: 'ops',
               title: D.run.cols.actions,
-              width: canExec && projectAllows(project, 'waive') ? 96 : 72,
+              width:
+                canExec && (projectAllows(project, 'waive') || projectAllows(project, 'skip'))
+                  ? 96
+                  : 72,
               render: (_, r) => (
                 <RowActions
                   actions={[
                     { key: 'detail', label: msg.common.detail, onClick: () => checks.open(r.id) },
+                    r.action === 'check' && actionFor(r, 'skip'),
                     r.checkStatus === 'failed' && actionFor(r, 'waive'),
                   ]}
                 />
@@ -1589,7 +1598,7 @@ function AcceptStep({
               value: sum.unconfirmedItems,
             },
             { label: D.accept.summary.waived, value: sum.waivedItems },
-            { label: D.accept.summary.checksPassed, value: sum.checksPassed },
+            ...checkFacts(sum, true),
           ]}
         />
       )}

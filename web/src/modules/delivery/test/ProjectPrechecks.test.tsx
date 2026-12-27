@@ -69,6 +69,8 @@ const summary = {
   checksFailed: 0,
   checksPending: 3,
   checksUnconfigured: 0,
+  checksSkipped: 0,
+  checksWaived: 0,
   canAccept: false,
 }
 function project(options: Partial<DeliveryProject> = {}): DeliveryProject {

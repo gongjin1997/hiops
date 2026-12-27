@@ -357,7 +357,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			if svc.DeployMode == "none" {
 				item.Action = ActionSkip
 				item.ExecutionStatus = "skipped"
-				item.CheckStatus = "passed"
+				item.CheckStatus = "skipped"
 				item.ToVersion = targetPV.Version
 				item.ToVersionID = targetPV.ID
 				item.Reason = "版本声明无需部署"
@@ -423,7 +423,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					} else {
 						item.Action = ActionSkip
 						item.ExecutionStatus = "skipped"
-						item.CheckStatus = "passed"
+						item.CheckStatus = "skipped"
 						item.Reason = "版本制品、脚本、SQL 及清单内容均无变化，跳过升级"
 					}
 				}
@@ -434,7 +434,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					if hasLive && live.RunningReplicas == replicas && specMatchesPlanned(live.RunningSpec, spec) && !forceSet[svc.Name] {
 						item.Action = ActionSkip
 						item.ExecutionStatus = "skipped"
-						item.CheckStatus = "passed"
+						item.CheckStatus = "skipped"
 						item.Reason = "容器服务副本与规格与现网一致，跳过"
 					} else {
 						item.Action = ActionScaleOut
@@ -444,7 +444,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					if hasLive && !forceSet[svc.Name] {
 						item.Action = ActionSkip
 						item.ExecutionStatus = "skipped"
-						item.CheckStatus = "passed"
+						item.CheckStatus = "skipped"
 						item.Reason = "主机已在现网台账中运行，扩容跳过存量主机"
 					} else {
 						item.Action = ActionScaleOut
@@ -470,7 +470,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					if !hasLive {
 						item.Action = ActionSkip
 						item.ExecutionStatus = "skipped"
-						item.CheckStatus = "passed"
+						item.CheckStatus = "skipped"
 						item.ToVersion = targetPV.Version
 						item.ToVersionID = targetPV.ID
 						item.Reason = "现网台账无该实例，无需回滚"
@@ -479,7 +479,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					if proj.matchesTargetVersion(live.VersionID, live.Version) {
 						item.Action = ActionSkip
 						item.ExecutionStatus = "skipped"
-						item.CheckStatus = "passed"
+						item.CheckStatus = "skipped"
 						item.ToVersion = live.Version
 						item.ToVersionID = live.VersionID
 						item.Reason = "当前已是目标版本，无需回滚"
@@ -493,7 +493,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					if !hasLive || (live.PreviousVersionID == "" && live.PreviousVersion == "") {
 						item.Action = ActionSkip
 						item.ExecutionStatus = "skipped"
-						item.CheckStatus = "passed"
+						item.CheckStatus = "skipped"
 						item.ToVersion = live.Version
 						item.ToVersionID = live.VersionID
 						item.Reason = "无可回滚的版本"
@@ -503,7 +503,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					if !ok {
 						if isDatabaseSvc(svc, tgt.kind, live.VersionID, prevPV.ID) {
 							item.TargetKind = "database"
-							item.Action, item.ExecutionStatus, item.CheckStatus = ActionSkip, "skipped", "passed"
+							item.Action, item.ExecutionStatus, item.CheckStatus = ActionSkip, "skipped", "skipped"
 							item.Reason = databaseSkipPrefix + "上一版本不存在或无法唯一确定"
 							break
 						}
@@ -578,7 +578,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 						Replicas:        replicas,
 						Spec:            spec,
 						ExecutionStatus: "skipped",
-						CheckStatus:     "passed",
+						CheckStatus:     "skipped",
 						Reason:          fmt.Sprintf("警告：规划中已移除的实例（%s@%s），请用全量部署或单独下线", svc.Name, le.TargetKey),
 					})
 					continue
@@ -621,7 +621,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				ID: store.UID(), ProjectID: proj.ID, EnvID: proj.EnvID, Seq: seq, ServiceName: le.ServiceName,
 				TargetKey: "service:" + le.ServiceName, TargetKind: "external", Action: ActionSkip,
 				ToVersion: targetPV.Version, ToVersionID: targetPV.ID, Tier: "M3",
-				ExecutionStatus: "skipped", CheckStatus: "passed", Reason: missingServiceWarning(le.ServiceName),
+				ExecutionStatus: "skipped", CheckStatus: "skipped", Reason: missingServiceWarning(le.ServiceName),
 			})
 		}
 	}

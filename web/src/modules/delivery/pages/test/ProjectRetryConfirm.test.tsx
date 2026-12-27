@@ -54,6 +54,8 @@ function makeSummary(overrides: Partial<ProjectSummary> = {}): ProjectSummary {
     checksFailed: 0,
     checksPending: 6,
     checksUnconfigured: 0,
+    checksSkipped: 0,
+    checksWaived: 0,
     canAccept: false,
     ...overrides,
   }

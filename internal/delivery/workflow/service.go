@@ -1129,18 +1129,13 @@ func (s *Service) finishVerifyRunTx(ctx context.Context, tx *sql.Tx, proj Projec
 	}
 	// Once the run ends, an unfinished check is a missing result, even if
 	// the kernel reports success. Match computeProjectSummary for exemptions.
-	var total, passedChecks, unconfigChecks int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*),
- count(*) FILTER (WHERE check_status IN ('passed','waived')),
- count(*) FILTER (WHERE check_status='unconfigured')
- FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 AND action<>'skip'`,
-		run.EnvID, projectID).Scan(&total, &passedChecks, &unconfigChecks); err != nil {
+	summary, err := verificationSummaryTx(ctx, tx, run.EnvID, projectID)
+	if err != nil {
 		return err
 	}
-	failedChecks := total - passedChecks - unconfigChecks
 	nextStatus := StatusPendingAcceptance
 	nextStep := "accept"
-	if total == 0 || failedChecks > 0 || !execution.IsSuccessLikeStatus(run.Status) {
+	if summary.TotalItems == summary.ChecksSkipped || summary.ChecksFailed > 0 || summary.ChecksPending > 0 || !execution.IsSuccessLikeStatus(run.Status) {
 		nextStatus = StatusVerifyFailed
 		nextStep = "verify"
 	}
@@ -1155,16 +1150,9 @@ func (s *Service) finishVerifyRunTx(ctx context.Context, tx *sql.Tx, proj Projec
 		run.EnvID, projectID, nextStatus, nextStep, run.ID, proj.Status); err != nil {
 		return err
 	}
-	return s.appendEventTx(ctx, tx, projectID, run.EnvID, "verify.completed", nextStep, nextStatus,
-		fmt.Sprintf("服务调测完成：通过 %d，失败 %d，待配置 %d", passedChecks, failedChecks, unconfigChecks), "",
-		map[string]any{
-			"runId":         run.ID,
-			"runStatus":     run.Status,
-			"projectStatus": nextStatus,
-			"passed":        passedChecks,
-			"failed":        failedChecks,
-			"unconfigured":  unconfigChecks,
-		})
+	message, detail := summary.verificationResult()
+	detail["runId"], detail["runStatus"], detail["projectStatus"] = run.ID, run.Status, nextStatus
+	return s.appendEventTx(ctx, tx, projectID, run.EnvID, "verify.completed", nextStep, nextStatus, message, "", detail)
 }
 
 func (s *Service) syncVerifyRunTx(ctx context.Context, tx *sql.Tx, envID string, proj Project) error {
@@ -1202,7 +1190,7 @@ func (s *Service) syncVerifyRunTx(ctx context.Context, tx *sql.Tx, envID string,
 
 // The retry command and the displayed action must select the same items.
 func retryableItem(it PlanItem) bool {
-	return it.Action != ActionCheck && canSkipItem(it.Action, it.ExecutionStatus, it.Waived)
+	return it.Action != ActionCheck && canSkipItem(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived)
 }
 
 // RetryFailed re-dispatches failed, cancelled and pending items,
@@ -1529,7 +1517,7 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID strin
 	}
 	svcName, targetKey := it.ServiceName, it.TargetKey
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_plan_items
- SET execution_status='succeeded', check_status='passed', reason='已人工确认下线', waive_reason=$3, waived_by=$4, waived_at=now(), finished_at=now()
+ SET execution_status='succeeded', check_status='skipped', reason='已人工确认下线', waive_reason=$3, waived_by=$4, waived_at=now(), finished_at=now()
  WHERE id=$1 AND project_id=$2 AND env_id=$5 AND execution_status=$6`, planItemID, projectID, reason, actorID, envID, ExecStatusPendingManualConfirm); err != nil {
 		return Project{}, err
 	}
@@ -1852,7 +1840,9 @@ FROM delivery_v2_events WHERE env_id=$1 AND project_id=$2 AND seq>$3 ORDER BY se
 
 func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 	sum := ProjectSummary{TotalItems: len(items)}
-	for _, it := range items {
+	for i := range items {
+		it := &items[i]
+		sum.countChecks(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived, 1)
 		if it.Action == ActionSkip {
 			sum.SkippedItems++
 			continue
@@ -1875,16 +1865,6 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 					sum.CancelledItems++
 				}
 			}
-		}
-		switch it.CheckStatus {
-		case "passed", "waived":
-			sum.ChecksPassed++
-		case "unconfigured":
-			sum.ChecksUnconfig++
-		case "failed":
-			sum.ChecksFailed++
-		default:
-			sum.ChecksPending++
 		}
 	}
 
@@ -1944,7 +1924,7 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 	if commandAllowedStatuses["skip"][proj.Status] {
 		for i := range proj.PlanItems {
 			it := &proj.PlanItems[i]
-			if canSkipItem(it.Action, it.ExecutionStatus, it.Waived) {
+			if canSkipItem(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived) {
 				actions = append(actions, "skip")
 				break
 			}

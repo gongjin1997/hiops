@@ -488,7 +488,9 @@ func (ec EvalContext) evaluateChecks(node *StepNode, hasPlan, checksDone bool) {
 		node.GateReason = withDetail(fmt.Sprintf(failure, ec.Summary.ChecksFailed), firstCheckFailure(ec.PlanItems))
 	case ec.Project.Status == StatusVerifyFailed && !checksDone:
 		node.Status, node.GateReason = StepStatusFailed, incompleteChecks
-	case checksDone && hasPlan && (ec.Summary.ChecksPassed > 0 || ec.Summary.ChecksUnconfig > 0):
+	case checksDone && hasPlan && ec.Summary.ChecksSkipped == len(ec.PlanItems):
+		node.Status, node.GateSatisfied = StepStatusSkipped, true
+	case checksDone && hasPlan && (ec.Summary.ChecksPassed > 0 || ec.Summary.ChecksUnconfig > 0 || ec.Summary.ChecksWaived > 0):
 		node.Status, node.GateSatisfied = StepStatusDone, true
 	default:
 		node.Status, node.GateReason = StepStatusPending, waiting

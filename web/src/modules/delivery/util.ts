@@ -463,7 +463,7 @@ export function planProgress(rows: PlanRow[]) {
   return [...counts.values()]
 }
 
-/** 从后端 summary 直接计算调测通过率（仅计入有检查项的项，避免将未配置或无需部署项计入分母）。 */
+/** 只统计通过、不通过和仍待调测的目标，排除待配置、跳过和豁免。 */
 export function verifyPassRate(summary?: {
   checksPassed: number
   checksFailed: number
