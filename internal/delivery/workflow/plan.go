@@ -218,8 +218,12 @@ func insertPlanItems(ctx context.Context, tx *sql.Tx, p Project, items []PlanIte
 
 func (s *Service) planView(ctx context.Context, p Project, items []PlanItem, cache map[string]version.ProductVersion) DeliveryPlan {
 	execCount, skipCount := countPlanActions(items)
-	svcSpecs := s.loadServiceSpecsForPlan(ctx, p, items, cache)
+	svcSpecs := s.rolloutInputs(ctx, p, items, cache)
 	skippedDBs, planWarnings, reinstallItems := SummarizePlanNotices(p.Scenario, items)
+	timeout, policies := ComputeRollout(p.Scenario, items, svcSpecs, ExecutionOverrides{})
+	if timeout == 0 {
+		planWarnings = append(planWarnings, missingRollout)
+	}
 	return DeliveryPlan{
 		ProjectID:                p.ID,
 		EnvID:                    p.EnvID,
@@ -231,8 +235,8 @@ func (s *Service) planView(ctx context.Context, p Project, items []PlanItem, cac
 		Frozen:                   p.PlanFrozen,
 		ExecutableCount:          execCount,
 		SkippedCount:             skipCount,
-		SuggestedTimeoutSeconds:  ComputeOverallTimeoutSeconds(p.Scenario, items, svcSpecs, 0),
-		RolloutPolicies:          ComputeRolloutPolicies(p.Scenario, items, svcSpecs, ExecutionOverrides{}),
+		SuggestedTimeoutSeconds:  timeout,
+		RolloutPolicies:          policies,
 		SkippedRollbackDatabases: skippedDBs,
 		ReinstallItems:           reinstallItems,
 		Warnings:                 planWarnings,

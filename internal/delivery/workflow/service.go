@@ -292,7 +292,7 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 		return Project{}, err
 	}
 	ec := s.projectEvaluation(ctx, proj, stopReason)
-	return projectView(ec, s.loadServiceSpecsForPlan(ctx, proj, proj.PlanItems, nil)), nil
+	return projectView(ec, s.rolloutInputs(ctx, proj, proj.PlanItems, nil)), nil
 }
 
 func (s *Service) projectEvaluation(ctx context.Context, proj Project, stopReason string) EvalContext {
@@ -377,7 +377,7 @@ func loadProjectDetails(ctx context.Context, q queryRunner, proj *Project) error
 	return err
 }
 
-func projectView(ec EvalContext, specs map[string]version.ServiceSpec) Project {
+func projectView(ec EvalContext, specs map[version.ServiceKey]version.RolloutInput) Project {
 	decorateProjectMeta(&ec.Project)
 	ec.PlanItems = ec.Project.PlanItems
 	summary := computeProjectSummary(ec.Project, ec.PlanItems)
@@ -386,9 +386,11 @@ func projectView(ec EvalContext, specs map[string]version.ServiceSpec) Project {
 	proj := ec.Project
 	proj.StepTree = EvaluateStepTree(ec)
 	proj.AllowedActions = computeAllowedActions(proj, summary, ec.PrecheckOK && ec.ParamsValid)
-	proj.SuggestedTimeoutSeconds = ComputeOverallTimeoutSeconds(proj.Scenario, proj.PlanItems, specs, 0)
-	proj.RolloutPolicies = ComputeRolloutPolicies(proj.Scenario, proj.PlanItems, specs, ExecutionOverrides{})
+	proj.SuggestedTimeoutSeconds, proj.RolloutPolicies = ComputeRollout(proj.Scenario, proj.PlanItems, specs, ExecutionOverrides{})
 	proj.SkippedRollbackDatabases, proj.Warnings, proj.ReinstallItems = SummarizePlanNotices(proj.Scenario, proj.PlanItems)
+	if proj.SuggestedTimeoutSeconds == 0 {
+		proj.Warnings = append(proj.Warnings, missingRollout)
+	}
 	return proj
 }
 
@@ -602,7 +604,7 @@ func (s *Service) commitDispatchTx(ctx context.Context, tx *sql.Tx, proj Project
 	if err != nil {
 		return Project{}, err
 	}
-	specs := s.loadServiceSpecsForPlan(ctx, admitted, admitted.PlanItems, versions)
+	specs := s.rolloutInputs(ctx, admitted, admitted.PlanItems, versions)
 	return projectView(EvalContext{Project: admitted, ParamsValid: true, PrecheckOK: true}, specs), nil
 }
 
@@ -622,40 +624,6 @@ func commitProjectSnapshot(ctx context.Context, tx *sql.Tx, envID, projectID str
 	return p, nil
 }
 
-func (s *Service) loadServiceSpecsForPlan(ctx context.Context, proj Project, items []PlanItem, pvCache map[string]version.ProductVersion) map[string]version.ServiceSpec {
-	specs := map[string]version.ServiceSpec{}
-	seenVer := map[string]bool{}
-	loadVer := func(verID string) {
-		if verID == "" || seenVer[verID] {
-			return
-		}
-		seenVer[verID] = true
-		var pv version.ProductVersion
-		var ok bool
-		if pvCache != nil {
-			pv, ok = pvCache[verID]
-		}
-		if !ok && s.VersionService != nil {
-			if loaded, err := s.VersionService.GetReadyVersion(ctx, verID); err == nil {
-				pv = loaded
-				ok = true
-			}
-		}
-		if ok {
-			for _, sv := range pv.Services {
-				if _, exists := specs[sv.Name]; !exists {
-					specs[sv.Name] = sv
-				}
-			}
-		}
-	}
-	for _, it := range items {
-		loadVer(it.ToVersionID)
-	}
-	loadVer(proj.TargetVersionID)
-	return specs
-}
-
 func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Project, execItems []PlanItem, pvCache map[string]version.ProductVersion, chains map[string][]SQLRollbackStep, paramSnapshotID, actorID string, ov ExecutionOverrides) (execution.Run, int, error) {
 	if s.ExecutionService == nil {
 		return execution.Run{}, 0, errors.New("未挂载统一执行内核服务")
@@ -673,11 +641,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		stageRoot = strings.TrimRight(strings.TrimSpace(envStageRoot), "/")
 	}
 
-	ovBatch := 0
-	if ov.BatchSize != nil && *ov.BatchSize > 0 {
-		ovBatch = *ov.BatchSize
-	}
-
+	budget := rolloutBudget{}
 	steps := make([]execution.StepSpec, 0, len(groups)*2)
 
 	for _, g := range groups {
@@ -798,15 +762,8 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		if stepType == "script" {
 			stepTimeout = timeoutSec + 60
 		}
-		batchSize := EffectiveBatchSize(proj.Scenario, len(groupHosts), svcSpec.FailurePolicy.BatchSize, ovBatch)
-		maxConc := svcSpec.FailurePolicy.MaxConcurrency
-		if ov.MaxConcurrency != nil && *ov.MaxConcurrency > 0 {
-			maxConc = *ov.MaxConcurrency
-		}
-		failTol := svcSpec.FailurePolicy.FailureTolerancePercent
-		if ov.FailureTolerancePercent != nil && *ov.FailureTolerancePercent >= 0 {
-			failTol = *ov.FailureTolerancePercent
-		}
+		fp := effectivePolicy(proj.Scenario, len(groupHosts), svcSpec.FailurePolicy, ov)
+		budget.add(g.Tier, timeoutSec, len(groupHosts), fp.BatchSize)
 		// Within a single merged step, exceeding failure tolerance stops subsequent batches by default (B11).
 		cancelOthers := true
 		if svcSpec.FailurePolicy.CancelOthersOnFailure != nil {
@@ -816,9 +773,9 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 			RetryCount:              svcSpec.FailurePolicy.RetryCount,
 			RetryIntervalSeconds:    svcSpec.FailurePolicy.RetryIntervalSeconds,
 			OnFailure:               svcSpec.FailurePolicy.OnFailure,
-			BatchSize:               batchSize,
-			MaxConcurrency:          maxConc,
-			FailureTolerancePercent: failTol,
+			BatchSize:               fp.BatchSize,
+			MaxConcurrency:          fp.MaxConcurrency,
+			FailureTolerancePercent: fp.FailureTolerancePercent,
 			CancelOthersOnFailure:   &cancelOthers,
 			TimeoutSeconds:          stepTimeout,
 		}
@@ -842,15 +799,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 
 	overallTimeout := ov.OverallTimeoutSeconds
 	if overallTimeout <= 0 {
-		svcSpecs := map[string]version.ServiceSpec{}
-		for _, pv := range pvCache {
-			for _, sv := range pv.Services {
-				if _, exists := svcSpecs[sv.Name]; !exists {
-					svcSpecs[sv.Name] = sv
-				}
-			}
-		}
-		overallTimeout = ComputeOverallTimeoutSeconds(proj.Scenario, execItems, svcSpecs, ovBatch)
+		overallTimeout = budget.seconds()
 	}
 	run, err := s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
 		EnvID:       proj.EnvID,
@@ -1673,7 +1622,7 @@ func (s *Service) AdvanceNextStep(ctx context.Context, envID, projectID, expecte
 		return Project{}, err
 	}
 	ec.Project = current
-	return projectView(ec, s.loadServiceSpecsForPlan(ctx, current, current.PlanItems, nil)), nil
+	return projectView(ec, s.rolloutInputs(ctx, current, current.PlanItems, nil)), nil
 }
 
 // CancelProject abandons a Track-2 project under FOR UPDATE lock, ALWAYS rejecting
@@ -1732,7 +1681,7 @@ func (s *Service) CancelProject(ctx context.Context, envID, projectID, reason, a
 		return Project{}, err
 	}
 	return projectView(EvalContext{Project: abandoned, ParamsValid: true, PrecheckOK: true},
-		s.loadServiceSpecsForPlan(ctx, abandoned, abandoned.PlanItems, nil)), nil
+		s.rolloutInputs(ctx, abandoned, abandoned.PlanItems, nil)), nil
 }
 
 // AcceptProject verifies ALL evidence gates under a FOR UPDATE project row lock and atomically seals

@@ -3596,6 +3596,7 @@ export interface ServiceParamView {
 }
 
 export interface ServiceRolloutSummary {
+  action: string;
   batchSize: number;
   failureTolerancePercent: number;
   instanceCount: number;
@@ -3603,6 +3604,7 @@ export interface ServiceRolloutSummary {
   serviceName: string;
   summary: string;
   tier: string;
+  toVersionId: string;
 }
 
 export interface ServiceSpec {

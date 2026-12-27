@@ -132,8 +132,10 @@ type Project struct {
 	Summary                    *ProjectSummary         `json:"summary,omitempty"`
 }
 
-// ServiceRolloutSummary describes one service's effective rolling batch policy for plan preview (B11).
+// ServiceRolloutSummary describes one kernel step in the plan preview (B11).
 type ServiceRolloutSummary struct {
+	ToVersionID             string `json:"toVersionId"`
+	Action                  string `json:"action"`
 	ServiceName             string `json:"serviceName"`
 	Tier                    string `json:"tier"`
 	InstanceCount           int    `json:"instanceCount"`

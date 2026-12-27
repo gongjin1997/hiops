@@ -1481,6 +1481,14 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// One kernel step for two 1.0 targets and one for the 1.1 target.
+	// The slower version must set the budget, independent of map order.
+	update(`UPDATE delivery_version_services SET deploy_timeout_seconds=1800,
+ failure_policy='{"batchSize":2,"maxConcurrency":2,"failureTolerancePercent":10}'
+ WHERE version_id=$1 AND service_name='web'`, pv[0].ID)
+	update(`UPDATE delivery_version_services SET deploy_timeout_seconds=3900,
+ failure_policy='{"batchSize":1,"maxConcurrency":1,"failureTolerancePercent":20}'
+ WHERE version_id=$1 AND service_name='web'`, pv[1].ID)
 	record(hosts[0], pv[0])
 	for _, host := range hosts {
 		record(host, pv[2])
@@ -1494,6 +1502,22 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 			t.Fatalf("unexpected rollback item %d: %+v", i, it)
 		}
 	}
+	checkPolicies := func(source string, timeout int, policies []workflow.ServiceRolloutSummary) {
+		t.Helper()
+		if timeout != 5850 || len(policies) != 2 {
+			t.Errorf("%s: timeout=%d separate version policies required: %+v", source, timeout, policies)
+			return
+		}
+		for i, p := range policies {
+			if p.ServiceName != "web" || p.Action != workflow.ActionRollback || p.ToVersionID != pv[i].ID || p.InstanceCount != 2-i || p.BatchSize != 2-i || p.MaxConcurrency != 2-i || p.FailureTolerancePercent != 10*(i+1) {
+				t.Errorf("%s: wrong policy for version %d: %+v", source, i, p)
+			}
+		}
+	}
+	checkPolicies("plan", plan.SuggestedTimeoutSeconds, plan.RolloutPolicies)
+	var detail workflow.Project
+	h.API(http.MethodGet, base+"/delivery/projects/"+plan.ProjectID, nil, http.StatusOK, &detail)
+	checkPolicies("detail", detail.SuggestedTimeoutSeconds, detail.RolloutPolicies)
 	path := base + "/delivery/projects/" + plan.ProjectID + "/actions/start"
 	reject := func(code string, versions ...version.ProductVersion) {
 		t.Helper()
@@ -1609,6 +1633,25 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	started := runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
 	if started.ExecutionRunID == "" || started.ParamSnapshotID == "" {
 		t.Fatal("all targets passed but no execution or parameter snapshot was created")
+	}
+	checkPolicies("start", started.SuggestedTimeoutSeconds, started.RolloutPolicies)
+	run, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, started.ExecutionRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Policy.OverallTimeoutSeconds != 5850 {
+		t.Errorf("kernel timeout=%d want=5850", run.Policy.OverallTimeoutSeconds)
+	}
+	for i, v := range pv[:2] {
+		idx := slices.IndexFunc(run.Steps, func(st execution.Step) bool { return st.StepKey == "svc:web:rollback:"+v.ID })
+		if idx < 0 {
+			t.Errorf("no script step for version %s", v.Version)
+			continue
+		}
+		policy := run.Steps[idx].Policy
+		if policy.BatchSize != 2-i || policy.MaxConcurrency != 2-i || policy.FailureTolerancePercent != 10*(i+1) {
+			t.Errorf("kernel step for version %s used wrong policy: %+v", v.Version, policy)
+		}
 	}
 	if p := waitProjectSettled(t, h, plan.ProjectID, 30*time.Second); p.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("multi-version rollback failed: %s", p.Status)

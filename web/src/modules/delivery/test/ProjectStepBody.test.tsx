@@ -223,6 +223,44 @@ describe('交付工程计划项', () => {
     expect(screen.queryByText('host-c') !== null).toBe(!!target)
   })
 
+  it('同一服务按动作和版本编号展示分批策略，跳过的行不借用其他组', async () => {
+    const variants = [
+      { action: 'rollback', toVersionId: 'v1', summary: '一版回滚策略' },
+      { action: 'rollback', toVersionId: 'v2', summary: '二版回滚策略' },
+      { action: 'remove', toVersionId: 'v1', summary: '一版下线策略' },
+    ]
+    const rolloutPolicies = variants.map((v) => ({
+      ...v,
+      serviceName: 'web',
+      tier: 'M2',
+      instanceCount: 1,
+      batchSize: 1,
+      maxConcurrency: 1,
+      failureTolerancePercent: 0,
+    }))
+    const items = variants.map(({ action, toVersionId }, i) =>
+      item('h' + i, {
+        seq: i + 1,
+        serviceName: 'web',
+        action,
+        toVersionId,
+        scriptName: 'run',
+      }),
+    )
+    items.push(item('h3', { ...skip, seq: 4, serviceName: 'web', toVersionId: 'v1' }))
+    renderProject(project(items, { scenario: 'rollback', rolloutPolicies }), 'prepare')
+    for (let i = 0; i < items.length; i++) {
+      fireEvent.click(
+        within(row(new RegExp('node-h' + i))).getByRole('button', { name: /展开计划明细/ }),
+      )
+      const shown = screen.queryAllByText(/版(回滚|下线)策略/)
+      expect(shown.map((el) => el.textContent)).toEqual(
+        i < variants.length ? [variants[i].summary] : [],
+      )
+      fireEvent.click(screen.getByRole('button', { name: /收起计划明细/ }))
+    }
+  })
+
   it('逐项说明当前版本或跨版本链缺脚本，普通不变、取消和未开始各自计数', async () => {
     const db = { ...skip, targetKind: 'database', fromVersion: '1.2.0', toVersion: '1.0.0' }
     renderProject(

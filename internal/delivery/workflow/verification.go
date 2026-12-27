@@ -336,5 +336,5 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 	if err != nil {
 		return Project{}, err
 	}
-	return projectView(s.projectEvaluation(ctx, admitted, ""), s.loadServiceSpecsForPlan(ctx, admitted, admitted.PlanItems, nil)), nil
+	return projectView(s.projectEvaluation(ctx, admitted, ""), s.rolloutInputs(ctx, admitted, admitted.PlanItems, nil)), nil
 }

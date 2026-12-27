@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,35 +23,39 @@ import (
 // per-tier max(deployTimeoutSeconds * batchCount), summed across tiers, multiplied by 1.5,
 // clamped to [3600, 86400].
 func TestB10ComputeOverallTimeoutSeconds(t *testing.T) {
+	estimate := func(scenario string, items []workflow.PlanItem, specs map[version.ServiceKey]version.RolloutInput, batchSize int) int {
+		timeout, _ := workflow.ComputeRollout(scenario, items, specs, workflow.ExecutionOverrides{BatchSize: &batchSize})
+		return timeout
+	}
 	// 3 tiers x 1800s each -> (1800 + 1800 + 1800) * 1.5 = 8100s.
 	items3 := []workflow.PlanItem{
 		{ServiceName: "svc-m1", Tier: "M1", Action: workflow.ActionInstall, TargetKey: "n1"},
 		{ServiceName: "svc-m2", Tier: "M2", Action: workflow.ActionInstall, TargetKey: "n1"},
 		{ServiceName: "svc-m3", Tier: "M3", Action: workflow.ActionInstall, TargetKey: "n1"},
 	}
-	specs3 := map[string]version.ServiceSpec{
-		"svc-m1": {Name: "svc-m1", Tier: "M1", DeployTimeoutSeconds: 1800},
-		"svc-m2": {Name: "svc-m2", Tier: "M2", DeployTimeoutSeconds: 1800},
-		"svc-m3": {Name: "svc-m3", Tier: "M3", DeployTimeoutSeconds: 1800},
+	specs3 := map[version.ServiceKey]version.RolloutInput{
+		{Name: "svc-m1"}: {DeployTimeoutSeconds: 1800},
+		{Name: "svc-m2"}: {DeployTimeoutSeconds: 1800},
+		{Name: "svc-m3"}: {DeployTimeoutSeconds: 1800},
 	}
-	if got := workflow.ComputeOverallTimeoutSeconds(workflow.ScenarioDeploy, items3, specs3, 0); got != 8100 {
+	if got := estimate(workflow.ScenarioDeploy, items3, specs3, 0); got != 8100 {
 		t.Fatalf("B10: expected 3 tiers x 1800s => 8100s, got %d", got)
 	}
 
 	// Floor clamp: small services -> 3600s.
-	smallSpecs := map[string]version.ServiceSpec{
-		"svc-m1": {Name: "svc-m1", Tier: "M1", DeployTimeoutSeconds: 300},
+	smallSpecs := map[version.ServiceKey]version.RolloutInput{
+		{Name: "svc-m1"}: {DeployTimeoutSeconds: 300},
 	}
-	if got := workflow.ComputeOverallTimeoutSeconds(workflow.ScenarioDeploy, items3[:1], smallSpecs, 0); got != 3600 {
+	if got := estimate(workflow.ScenarioDeploy, items3[:1], smallSpecs, 0); got != 3600 {
 		t.Fatalf("B10: expected floor 3600s, got %d", got)
 	}
 
 	// Ceiling clamp: huge timeout -> 86400s.
-	hugeSpecs := map[string]version.ServiceSpec{
-		"svc-m1": {Name: "svc-m1", Tier: "M1", DeployTimeoutSeconds: 40000},
-		"svc-m2": {Name: "svc-m2", Tier: "M2", DeployTimeoutSeconds: 40000},
+	hugeSpecs := map[version.ServiceKey]version.RolloutInput{
+		{Name: "svc-m1"}: {DeployTimeoutSeconds: 40000},
+		{Name: "svc-m2"}: {DeployTimeoutSeconds: 40000},
 	}
-	if got := workflow.ComputeOverallTimeoutSeconds(workflow.ScenarioDeploy, items3[:2], hugeSpecs, 0); got != 86400 {
+	if got := estimate(workflow.ScenarioDeploy, items3[:2], hugeSpecs, 0); got != 86400 {
 		t.Fatalf("B10: expected ceiling 86400s, got %d", got)
 	}
 
@@ -61,14 +66,28 @@ func TestB10ComputeOverallTimeoutSeconds(t *testing.T) {
 		{ServiceName: "api", Tier: "M3", Action: workflow.ActionUpgrade, TargetKey: "h3"},
 		{ServiceName: "api", Tier: "M3", Action: workflow.ActionUpgrade, TargetKey: "h4"},
 	}
-	rollingSpecs := map[string]version.ServiceSpec{
-		"api": {Name: "api", Tier: "M3", DeployTimeoutSeconds: 1000},
+	rollingSpecs := map[version.ServiceKey]version.RolloutInput{
+		{Name: "api"}: {DeployTimeoutSeconds: 1000},
 	}
-	if got := workflow.ComputeOverallTimeoutSeconds(workflow.ScenarioUpgrade, rollingItems, rollingSpecs, 0); got != 6000 {
+	if got := estimate(workflow.ScenarioUpgrade, rollingItems, rollingSpecs, 0); got != 6000 {
 		t.Fatalf("B10: expected 4 batches x 1000s x 1.5 = 6000s, got %d", got)
 	}
-	if got := workflow.ComputeOverallTimeoutSeconds(workflow.ScenarioUpgrade, rollingItems, rollingSpecs, 2); got != 3600 {
+	if got := estimate(workflow.ScenarioUpgrade, rollingItems, rollingSpecs, 2); got != 3600 {
 		t.Fatalf("B10: expected 2 batches x 1000s x 1.5 = 3000s clamped to 3600s, got %d", got)
+	}
+
+	// Different actions of the same version are separate execution steps.
+	mixed := slices.Clone(rollingItems)
+	mixed[0].Action = workflow.ActionRemove
+	mixed[0].ScriptName = "remove"
+	mixed[1].Action = workflow.ActionRemove // manual removal creates no kernel step
+	timeout, policies := workflow.ComputeRollout(workflow.ScenarioUpgrade, mixed, rollingSpecs, workflow.ExecutionOverrides{})
+	if timeout != 3600 || len(policies) != 2 || policies[0].Action != workflow.ActionRemove || policies[0].InstanceCount != 1 || policies[1].Action != workflow.ActionUpgrade || policies[1].InstanceCount != 2 {
+		t.Fatalf("mixed actions timeout=%d policies=%+v", timeout, policies)
+	}
+	mixed[0].ToVersionID = "other-version"
+	if timeout, policies := workflow.ComputeRollout(workflow.ScenarioUpgrade, mixed, rollingSpecs, workflow.ExecutionOverrides{}); timeout != 0 || len(policies) != 0 {
+		t.Fatalf("missing version borrowed policy: %d %+v", timeout, policies)
 	}
 }
 

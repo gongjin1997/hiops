@@ -10,6 +10,7 @@ import type {
   ParamDefinition,
   ParamSuggestion,
   ProjectSummary,
+  ServiceRolloutSummary,
 } from '@/api/schema'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useProjectIndex } from '@/lib/overview/projects'
@@ -134,16 +135,6 @@ export interface StepWaiver {
   actorId: string
   actorName?: string
   createdAt: string
-}
-
-export interface ServiceRolloutSummary {
-  serviceName: string
-  tier: string
-  instanceCount: number
-  batchSize: number
-  maxConcurrency: number
-  failureTolerancePercent: number
-  summary: string
 }
 
 export interface DeliveryProject {

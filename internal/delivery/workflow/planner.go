@@ -1027,53 +1027,6 @@ func EffectiveBatchSize(scenario string, instanceCount, manifestBatchSize, overr
 	return 0
 }
 
-// ComputeOverallTimeoutSeconds calculates the plan-driven overall timeout in seconds (B10):
-// for each tier (M1/M2/M3), take the longest service wait budget (deployTimeoutSeconds * batchCount),
-// sum across all active tiers, multiply by 1.5, and clamp to [3600, 86400].
-func ComputeOverallTimeoutSeconds(scenario string, items []PlanItem, svcSpecs map[string]version.ServiceSpec, batchSizeOverride int) int {
-	type tierSvcKey struct {
-		tier string
-		svc  string
-	}
-	instCount := map[tierSvcKey]int{}
-	for _, it := range items {
-		if it.Action == ActionSkip || it.Action == ActionCheck {
-			continue
-		}
-		k := tierSvcKey{tier: normalizeTier(it.Tier), svc: it.ServiceName}
-		instCount[k]++
-	}
-	tierMax := map[string]int{}
-	for k, count := range instCount {
-		spec := svcSpecs[k.svc]
-		svcTimeout := spec.DeployTimeoutSeconds
-		if svcTimeout <= 0 {
-			svcTimeout = 300
-		}
-		batchSize := EffectiveBatchSize(scenario, count, spec.FailurePolicy.BatchSize, batchSizeOverride)
-		batches := 1
-		if batchSize > 0 && batchSize < count {
-			batches = (count + batchSize - 1) / batchSize
-		}
-		budget := svcTimeout * batches
-		if budget > tierMax[k.tier] {
-			tierMax[k.tier] = budget
-		}
-	}
-	sum := 0
-	for _, v := range tierMax {
-		sum += v
-	}
-	total := (sum*3 + 1) / 2 // ceil(sum * 1.5)
-	if total < MinOverallTimeoutSeconds {
-		return MinOverallTimeoutSeconds
-	}
-	if total > MaxOverallTimeoutSeconds {
-		return MaxOverallTimeoutSeconds
-	}
-	return total
-}
-
 // ServiceStepGroup represents one merged execution kernel step grouping all plan items
 // sharing the same (serviceName, action, toVersionID) (B11).
 type ServiceStepGroup struct {
@@ -1190,58 +1143,4 @@ func BuildMergedStepDAGDeps(groups []ServiceStepGroup, reverse bool) map[string]
 		prevTierKeys = append(prevTierKeys, thisTierKeys...)
 	}
 	return stepDeps
-}
-
-// ComputeRolloutPolicies builds per-service human-readable rollout summaries for plan preview (B11).
-func ComputeRolloutPolicies(scenario string, items []PlanItem, svcSpecs map[string]version.ServiceSpec, ov ExecutionOverrides) []ServiceRolloutSummary {
-	type svcAgg struct {
-		tier  string
-		count int
-	}
-	order := []string{}
-	bySvc := map[string]*svcAgg{}
-	for _, it := range items {
-		if it.Action == ActionSkip || it.Action == ActionCheck {
-			continue
-		}
-		a, ok := bySvc[it.ServiceName]
-		if !ok {
-			a = &svcAgg{tier: normalizeTier(it.Tier)}
-			bySvc[it.ServiceName] = a
-			order = append(order, it.ServiceName)
-		}
-		a.count++
-	}
-	ovBatch := 0
-	if ov.BatchSize != nil && *ov.BatchSize > 0 {
-		ovBatch = *ov.BatchSize
-	}
-	out := make([]ServiceRolloutSummary, 0, len(order))
-	for _, svcName := range order {
-		a := bySvc[svcName]
-		spec := svcSpecs[svcName]
-		batchSize := EffectiveBatchSize(scenario, a.count, spec.FailurePolicy.BatchSize, ovBatch)
-		displayBatch := batchSize
-		if displayBatch <= 0 || displayBatch > a.count {
-			displayBatch = a.count
-		}
-		maxConc := spec.FailurePolicy.MaxConcurrency
-		if ov.MaxConcurrency != nil && *ov.MaxConcurrency > 0 {
-			maxConc = *ov.MaxConcurrency
-		}
-		tol := spec.FailurePolicy.FailureTolerancePercent
-		if ov.FailureTolerancePercent != nil && *ov.FailureTolerancePercent >= 0 {
-			tol = *ov.FailureTolerancePercent
-		}
-		out = append(out, ServiceRolloutSummary{
-			ServiceName:             svcName,
-			Tier:                    a.tier,
-			InstanceCount:           a.count,
-			BatchSize:               displayBatch,
-			MaxConcurrency:          maxConc,
-			FailureTolerancePercent: tol,
-			Summary:                 fmt.Sprintf("共 %d 台，每批 %d 台，失败超过 %d%% 停止", a.count, displayBatch, tol),
-		})
-	}
-	return out
 }

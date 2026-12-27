@@ -133,3 +133,49 @@ func SitePlanManifests(ctx context.Context, db *sql.DB, product, versionID strin
 	}
 	return files, rows.Err()
 }
+
+// ServiceKey identifies a service in an imported version. One project
+// can roll the same service back to several different versions.
+type ServiceKey struct {
+	VersionID, Name string
+}
+
+type RolloutInput struct {
+	DeployTimeoutSeconds int
+	FailurePolicy        FailurePolicySpec
+}
+
+// RolloutInputs reads only the settings needed for a plan preview, in
+// one snapshot. Pair the two columns to avoid a cross product.
+func (s *Service) RolloutInputs(ctx context.Context, product string, keys []ServiceKey) (map[ServiceKey]RolloutInput, error) {
+	inputs := make(map[ServiceKey]RolloutInput, len(keys))
+	if len(keys) == 0 {
+		return inputs, nil
+	}
+	ids, names := make([]string, len(keys)), make([]string, len(keys))
+	for i, k := range keys {
+		ids[i], names[i] = k.VersionID, k.Name
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT s.version_id,s.service_name,s.deploy_timeout_seconds,s.failure_policy
+ FROM unnest($1::text[], $2::text[]) AS wanted(version_id,service_name)
+ JOIN delivery_version_services s USING (version_id,service_name)
+ JOIN delivery_product_versions v ON v.id=s.version_id
+ WHERE v.product=$3 AND `+readyVersion, pq.Array(ids), pq.Array(names), product)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k ServiceKey
+		var settings RolloutInput
+		var policy []byte
+		if err := rows.Scan(&k.VersionID, &k.Name, &settings.DeployTimeoutSeconds, &policy); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(policy, &settings.FailurePolicy); err != nil {
+			return nil, err
+		}
+		inputs[k] = settings
+	}
+	return inputs, rows.Err()
+}

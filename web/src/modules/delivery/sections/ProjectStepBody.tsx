@@ -635,6 +635,9 @@ const planNote: Column<PlanRow> = {
   render: (_, r) => <OneLine value={remarkText(r)} />,
 }
 
+const rolloutKey = (row: Pick<PlanRow, 'serviceName' | 'action' | 'toVersionId'>) =>
+  JSON.stringify([row.serviceName, row.action, row.toVersionId])
+
 function PrecheckStep({
   env,
   project,
@@ -663,15 +666,15 @@ function PrecheckStep({
     !project.selectedServices?.length &&
     scope.draft === null &&
     project.scenario !== 'rollback'
-  // 分批策略按服务给出：放进计划行的展开内容，不在表格上方另排一片文字
+  // 分批策略与执行步骤共用服务、动作和版本编号。同名服务可以回滚到不同版本。
   const policies = useMemo(
-    () => new Map((project.rolloutPolicies ?? []).map((rp) => [rp.serviceName, rp.summary])),
+    () => new Map((project.rolloutPolicies ?? []).map((rp) => [rolloutKey(rp), rp.summary])),
     [project.rolloutPolicies],
   )
   const expansion = useMemo(
     () =>
       planItemExpansion((row) => {
-        const policy = policies.get(row.serviceName)
+        const policy = policies.get(rolloutKey(row))
         return [
           {
             label: L.dependency,
