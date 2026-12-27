@@ -435,3 +435,55 @@ it('手机长侧栏只滚动列表，搜索和新建都在滚动区外', async (
     expect(scroll?.contains(control)).toBe(false)
   }
 })
+
+it.each([
+  { mobile: true, paged: false },
+  { mobile: true, paged: true },
+  { mobile: false, paged: false },
+  { mobile: false, paged: true },
+])('手动翻页回到表头，后台刷新保留位置（手机 $mobile，页码 $paged）', ({ mobile, paged }) => {
+  phone = mobile
+  const newer = vi.fn()
+  const older = vi.fn()
+  const change = vi.fn()
+  const table = (fetching = false) => (
+    <DataTable<Row>
+      columns={COLUMNS}
+      rowKey={(r) => r.id}
+      data={[{ id: '1', name: 'web-01', ip: '10.0.0.1' }]}
+      query={{ ...LOADED, isFetching: fetching }}
+      empty={{ title: '没有主机' }}
+      total={61}
+      pageSize={20}
+      page={2}
+      onPageChange={paged ? change : undefined}
+      cursor={paged ? undefined : { hasNext: true, hasPrev: true, onNext: older, onPrev: newer }}
+    />
+  )
+  const view = render(table())
+  const body = view.container.querySelector<HTMLElement>('[data-table-scroll]')!
+  const reset = vi.fn()
+  const reveal = vi.fn()
+  body.scrollTo = reset
+  body.scrollIntoView = reveal
+  view.rerender(table(true))
+  view.rerender(table())
+  expect(reset).not.toHaveBeenCalled()
+  expect(reveal).not.toHaveBeenCalled()
+  for (const name of [msg.common.nextPage, msg.common.prevPage]) {
+    fireEvent.click(screen.getByRole('button', { name }))
+  }
+  if (paged) {
+    expect(change.mock.calls).toEqual([
+      [3, 20],
+      [1, 20],
+    ])
+  } else {
+    expect(older).toHaveBeenCalledTimes(1)
+    expect(newer).toHaveBeenCalledTimes(1)
+  }
+  expect(reset).toHaveBeenCalledTimes(2)
+  expect(reset).toHaveBeenLastCalledWith({ top: 0 })
+  expect(reveal).toHaveBeenCalledTimes(mobile ? 2 : 0)
+  if (mobile) expect(reveal).toHaveBeenLastCalledWith({ block: 'start', inline: 'nearest' })
+})

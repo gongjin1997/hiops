@@ -522,6 +522,15 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       />
     ) : null
 
+  // 页码和游标共用同一行为。手机卡片随页面滚动，表体本身可能没有滚动条。
+  // 只响应用户翻页，保留轮询和刷新时的阅读位置。
+  function changePage(change: () => void) {
+    change()
+    const body = wrap.current
+    body?.scrollTo?.({ top: 0 })
+    if (phone) body?.scrollIntoView?.({ block: 'start', inline: 'nearest' })
+  }
+
   const foot = noFoot ? null : (
     <div
       data-table-foot=""
@@ -539,11 +548,21 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       {cursor ? (
         (cursor.hasPrev || cursor.hasNext) && (
           <span className="ml-auto flex gap-2">
-            <Button variant="outline" size="sm" disabled={!cursor.hasPrev} onClick={cursor.onPrev}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!cursor.hasPrev}
+              onClick={() => changePage(cursor.onPrev)}
+            >
               <ChevronLeft aria-hidden />
               {msg.common.prevPage}
             </Button>
-            <Button variant="outline" size="sm" disabled={!cursor.hasNext} onClick={cursor.onNext}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!cursor.hasNext}
+              onClick={() => changePage(cursor.onNext)}
+            >
               {msg.common.nextPage}
               <ChevronRight aria-hidden />
             </Button>
@@ -557,10 +576,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
           total={total ?? rows.length}
           sizes={phone ? null : undefined}
           simple={phone}
-          onChange={(p, size) => {
-            onPageChange(p, size)
-            wrap.current?.scrollTo?.({ top: 0 })
-          }}
+          onChange={(p, size) => changePage(() => onPageChange(p, size))}
         />
       ) : null}
     </div>

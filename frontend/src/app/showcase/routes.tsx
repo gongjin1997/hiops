@@ -79,6 +79,11 @@ const ROWS: Row[] = TONES.map(([tone], i) => ({
   owner: i % 2 ? T.table.owner2 : T.table.owner1,
 }))
 
+const OLDER_ROWS = ROWS.map((row, i) => ({
+  ...row,
+  id: `web-${String(ROWS.length + i + 1).padStart(2, '0')}`,
+}))
+
 const CRUMBS: never[] = []
 
 const HOURS = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, '0')}:00`)
@@ -227,6 +232,7 @@ export function Component() {
   const [count, setCount] = useState<number | null>(3)
   const [at, setAt] = useState<string | undefined>('2026-12-24 09:30:00')
   const [refreshing, setRefreshing] = useState(false)
+  const [older, setOlder] = useState(false)
   const [blocked, setBlocked] = useState(true)
   const [brief, setBrief] = useState(false)
   const [on, setOn] = useState(true)
@@ -477,9 +483,14 @@ export function Component() {
       >
         <DataTable<Row>
           variant="inset"
-          noFoot
+          cursor={{
+            hasPrev: older,
+            hasNext: !older,
+            onPrev: () => setOlder(false),
+            onNext: () => setOlder(true),
+          }}
           columns={columns}
-          data={ROWS}
+          data={older ? OLDER_ROWS : ROWS}
           rowKey={(r) => r.id}
           query={{ ...LOADED, isFetching: refreshing }}
           empty={{ title: T.table.empty }}
