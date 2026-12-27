@@ -29,6 +29,15 @@ const inventoryVersionChanged = `(CASE WHEN delivery_live_inventory.version_id<>
         THEN delivery_live_inventory.version_id<>EXCLUDED.version_id
         ELSE delivery_live_inventory.version<>'' AND delivery_live_inventory.version<>EXCLUDED.version END)`
 
+// A check and its time describe one deployment. A new install, including
+// a reinstall of the same version, starts without the previous result.
+// Replaying the original receipt must preserve a later health check.
+const replaceInventoryCheck = `(EXCLUDED.last_check_status<>'' OR EXCLUDED.last_check_at IS NOT NULL
+ OR EXCLUDED.target_kind<>delivery_live_inventory.target_kind
+ OR (EXCLUDED.product<>'' AND EXCLUDED.product<>delivery_live_inventory.product)
+ OR (EXCLUDED.last_execution_id<>'' AND EXCLUDED.last_execution_id<>delivery_live_inventory.last_execution_id)
+ OR ` + inventoryVersionChanged + `)`
+
 const inventoryConflict = `
 ON CONFLICT(env_id, service_name, target_key) DO UPDATE SET
  target_kind=EXCLUDED.target_kind,
@@ -46,8 +55,8 @@ ON CONFLICT(env_id, service_name, target_key) DO UPDATE SET
  managed_files=CASE WHEN EXCLUDED.managed_files<>'{}'::jsonb THEN EXCLUDED.managed_files ELSE delivery_live_inventory.managed_files END,
  expected_process=CASE WHEN EXCLUDED.expected_process<>'' THEN EXCLUDED.expected_process ELSE delivery_live_inventory.expected_process END,
  last_execution_id=EXCLUDED.last_execution_id,
- last_check_status=CASE WHEN EXCLUDED.last_check_status<>'' THEN EXCLUDED.last_check_status ELSE delivery_live_inventory.last_check_status END,
- last_check_at=COALESCE(EXCLUDED.last_check_at, delivery_live_inventory.last_check_at),
+ last_check_status=CASE WHEN ` + replaceInventoryCheck + ` THEN EXCLUDED.last_check_status ELSE delivery_live_inventory.last_check_status END,
+ last_check_at=CASE WHEN ` + replaceInventoryCheck + ` THEN EXCLUDED.last_check_at ELSE delivery_live_inventory.last_check_at END,
  source_status=EXCLUDED.source_status,
  updated_at=now()`
 

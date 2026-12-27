@@ -163,3 +163,68 @@ func TestInventorySingleBatchParityPostgres(t *testing.T) {
 		t.Fatal("write changed caller's input")
 	}
 }
+
+func TestInventoryCheckGenerationPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	svc, ctx := h.Server.SiteService(), t.Context()
+	checked := time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC)
+	first := site.LiveInventoryEntry{EnvID: h.EnvID, ServiceName: "api", TargetKey: "node", Product: "sample",
+		Version: "v1", VersionID: "one", LastExecutionID: "r1", LastCheckStatus: "passed", LastCheckAt: &checked}
+	if err := svc.RecordExecutionSuccess(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"replay", "new release", "same label", "legacy", "reinstall", "different product", "fresh result", "partial result", "batch"} {
+		t.Run(name, func(t *testing.T) {
+			tx, err := h.DB.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			next := first
+			next.LastCheckStatus, next.LastCheckAt = "", nil
+			wantStatus := ""
+			var wantAt *time.Time
+			switch name {
+			case "replay":
+				wantStatus, wantAt = first.LastCheckStatus, first.LastCheckAt
+			case "new release":
+				next.Version, next.VersionID = "v2", "two"
+			case "same label":
+				next.VersionID = "two"
+			case "legacy":
+				next.Version, next.VersionID = "v2", ""
+			case "reinstall", "batch":
+				next.LastExecutionID = "r2"
+			case "different product":
+				next.Product = "other"
+			case "fresh result", "partial result":
+				next.Version, next.VersionID = "v2", "two"
+				next.LastCheckStatus = "failed"
+				wantStatus = "failed"
+				if name == "fresh result" {
+					later := checked.Add(time.Minute)
+					next.LastCheckAt = &later
+					wantAt = &later
+				}
+			}
+			if name == "batch" {
+				other := first
+				other.TargetKey = "other"
+				err = svc.RecordExecutionSuccessBatchTx(ctx, tx, []site.LiveInventoryEntry{next, other})
+			} else {
+				err = svc.RecordExecutionSuccessTx(ctx, tx, next)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var status string
+			var at *time.Time
+			if err := tx.QueryRowContext(ctx, `SELECT last_check_status,last_check_at FROM delivery_live_inventory WHERE env_id=$1 AND service_name='api' AND target_key='node'`, h.EnvID).Scan(&status, &at); err != nil {
+				t.Fatal(err)
+			}
+			if status != wantStatus || (at == nil) != (wantAt == nil) || at != nil && !at.Equal(*wantAt) {
+				t.Fatalf("last check=(%q,%v), want (%q,%v)", status, at, wantStatus, wantAt)
+			}
+		})
+	}
+}

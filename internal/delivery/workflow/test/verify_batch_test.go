@@ -286,3 +286,35 @@ func TestDeliveryVerifyReceiptBindingsPostgres(t *testing.T) {
 		})
 	}
 }
+
+// Reinstalling the same version creates a new live deployment. A late
+// check belongs in the first project's history, not the second run's ledger.
+func TestDeliveryVerifyReceiptReinstallPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	svc, ctx := h.Server.WorkflowService(), t.Context()
+	run, items := verificationReceipts(t, h, 4, 1)
+	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET action='install',execution_id='deploy-1' WHERE seq<=3;
+ UPDATE delivery_live_inventory SET last_execution_id=CASE target_key
+ WHEN 'checks-4-1' THEN 'deploy-1' WHEN 'checks-4-2' THEN 'deploy-2'
+ WHEN 'checks-4-3' THEN '' ELSE 'other' END`)
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := svc.ApplyTargetResultsTx(ctx, tx, run, items); err != nil {
+		t.Fatal(err)
+	}
+	var plans, events, matching int
+	if err := tx.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM delivery_v2_plan_items WHERE check_status='passed'),
+ (SELECT count(*) FROM delivery_v2_events WHERE event_type='item.updated'),
+ (SELECT count(*) FROM delivery_live_inventory WHERE
+ CASE WHEN target_key='checks-4-2' THEN last_check_status='' AND last_check_at IS NULL
+ ELSE last_check_status='passed' AND last_check_at IS NOT NULL END)`).Scan(&plans, &events, &matching); err != nil {
+		t.Fatal(err)
+	}
+	if plans != 4 || events != 4 || matching != 4 {
+		t.Fatalf("plans=%d events=%d matching=%d", plans, events, matching)
+	}
+}

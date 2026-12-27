@@ -309,13 +309,14 @@ func writeVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, items []*
  UPDATE delivery_v2_plan_items i SET check_status=q.state, check_details=q.details FROM `
 	const finish = ` AS q(id,state,details,version_id,version)
  WHERE i.env_id=$1 AND i.project_id=$2 AND i.id=q.id
- RETURNING i.env_id,i.service_name,i.target_key,i.check_status,q.version_id,q.version,
+ RETURNING i.env_id,i.service_name,i.target_key,i.execution_id,i.check_status,q.version_id,q.version,
  -- Keep the two inventory kinds used by site.prepareInventoryEntryTx.
  CASE WHEN i.target_kind='container' THEN 'container' ELSE 'host' END AS target_kind
  ), tracked AS MATERIALIZED (
  SELECT l.env_id,l.service_name,l.target_key,c.check_status FROM changed c
  JOIN delivery_live_inventory l USING (env_id,service_name,target_key,target_kind)
  WHERE c.check_status IN ('passed','failed') AND (l.product='' OR $3='' OR l.product=$3)
+ AND (c.execution_id='' OR l.last_execution_id='' OR c.execution_id=l.last_execution_id)
  AND CASE WHEN l.version_id<>'' AND c.version_id<>'' THEN l.version_id=c.version_id
  ELSE l.version='' OR c.version='' OR l.version=c.version END
  ORDER BY l.service_name,l.target_key FOR UPDATE OF l
