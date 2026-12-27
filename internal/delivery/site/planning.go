@@ -275,7 +275,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	}
 	defer tx.Rollback()
 
-	if len(req.Bindings) > 0 {
+	if len(req.Bindings) > 0 || len(req.Parameters) > 0 {
 		// Serialize first inserts as well as updates for the same product.
 		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(json_build_array('site-plan', $1::text, $2::text)::text,0))`, envID, req.Product); err != nil {
 			return SitePlanView{}, err
@@ -322,7 +322,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 		if len(b.Spec) == 0 {
 			specJSON = []byte("{}")
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_site_service_bindings(
+		if err := requireSiteWrite(tx.ExecContext(ctx, `INSERT INTO delivery_site_service_bindings(
  id, env_id, product, service_name, target_environment, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now())
 ON CONFLICT(env_id, product, service_name) DO UPDATE SET
@@ -331,14 +331,14 @@ ON CONFLICT(env_id, product, service_name) DO UPDATE SET
  updated_by=EXCLUDED.updated_by, updated_at=now()`,
 			store.UID(), envID, req.Product, b.ServiceName, b.TargetEnvironment, hostsJSON, strings.TrimSpace(b.DynamicGroupID),
 			b.Replicas, specJSON, b.Port, strings.TrimSpace(b.WorkPath), actorID,
-		); err != nil {
+		)); err != nil {
 			return SitePlanView{}, err
 		}
 		if next := resourceRevision(b.Replicas, b.Spec); next != "" && next != previous {
-			_, err = tx.ExecContext(ctx, `INSERT INTO delivery_param_history(
+			err = requireSiteWrite(tx.ExecContext(ctx, `INSERT INTO delivery_param_history(
  id,env_id,category,scope,service_name,param_key,action,old_value,new_value,description,actor_id,actor_name,created_at)
  VALUES($1,$2,'spec',$3,$4,'工程规格与容量',$5,$6,$7,$8,$9,$10,clock_timestamp())`,
-				store.UID(), envID, req.Product, b.ServiceName, action, previous, next, req.VersionID, actorID, actorName)
+				store.UID(), envID, req.Product, b.ServiceName, action, previous, next, req.VersionID, actorID, actorName))
 			if err != nil {
 				return SitePlanView{}, err
 			}
@@ -363,6 +363,9 @@ ON CONFLICT(env_id, product, service_name) DO UPDATE SET
 		priorErr := tx.QueryRowContext(ctx, `SELECT value_text, sensitive FROM delivery_site_param_values
  WHERE env_id=$1 AND product=$2 AND scope=$3 AND service_name=$4 AND param_key=$5`,
 			envID, req.Product, scope, p.Service, p.Key).Scan(&priorRaw, &priorSens)
+		if priorErr != nil && !errors.Is(priorErr, sql.ErrNoRows) {
+			return SitePlanView{}, priorErr
+		}
 		existed := priorErr == nil
 		storedVal := p.Value
 		if isSens && storedVal != "" {
@@ -372,67 +375,60 @@ ON CONFLICT(env_id, product, service_name) DO UPDATE SET
 			}
 			storedVal = enc
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_site_param_values(
+		if err := requireSiteWrite(tx.ExecContext(ctx, `INSERT INTO delivery_site_param_values(
  id, env_id, product, scope, service_name, param_key, value_text, sensitive, updated_by, updated_at
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
 ON CONFLICT(env_id, product, scope, service_name, param_key) DO UPDATE SET
  value_text=EXCLUDED.value_text, sensitive=EXCLUDED.sensitive, updated_by=EXCLUDED.updated_by, updated_at=now()`,
 			store.UID(), envID, req.Product, scope, p.Service, p.Key, storedVal, isSens, actorID,
-		); err != nil {
+		)); err != nil {
 			return SitePlanView{}, err
 		}
-		// Record into unified delivery_param_history when available (P5-24 G04).
-		var hasHistTable bool
-		if err := tx.QueryRowContext(ctx, `SELECT to_regclass('delivery_param_history') IS NOT NULL`).Scan(&hasHistTable); err == nil && hasHistTable {
-			histAction := "create"
-			if existed {
-				histAction = "update"
-			}
-			oldDisp := priorRaw
-			if (priorSens || isSens) && oldDisp != "" {
-				oldDisp = "已设置"
-			}
-			newDisp := p.Value
-			if isSens && newDisp != "" {
-				newDisp = "已设置"
-			}
-			histActor := strings.TrimSpace(actorName)
-			if histActor == "" {
-				histActor = actorID
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_param_history(
+		histAction := "create"
+		if existed {
+			histAction = "update"
+		}
+		oldDisp := priorRaw
+		if (priorSens || isSens) && oldDisp != "" {
+			oldDisp = "已设置"
+		}
+		newDisp := p.Value
+		if isSens && newDisp != "" {
+			newDisp = "已设置"
+		}
+		histActor := strings.TrimSpace(actorName)
+		if histActor == "" {
+			histActor = actorID
+		}
+		if err := requireSiteWrite(tx.ExecContext(ctx, `INSERT INTO delivery_param_history(
  id, env_id, category, scope, service_name, param_key, action, old_value, new_value, sensitive, description, actor_id, actor_name, created_at
 ) VALUES($1,$2,'site_plan',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now())`,
-				store.UID(), envID, scope, p.Service, p.Key, histAction, oldDisp, newDisp, isSens, req.Product, actorID, histActor); err != nil {
-				return SitePlanView{}, err
-			}
+			store.UID(), envID, scope, p.Service, p.Key, histAction, oldDisp, newDisp, isSens, req.Product, actorID, histActor)); err != nil {
+			return SitePlanView{}, err
 		}
 	}
-
-	// Validate combined stored parameters against Manifest v2 parameter definitions inside tx so invalid values roll back cleanly!
-	if pv != nil {
-		plainMap, _, perr := s.loadPlainParamMapTx(ctx, tx, envID, req.Product)
-		if perr != nil {
-			return SitePlanView{}, perr
-		}
-		if paramFE := validateParamValuesFields(pv.Parameters, plainMap, submittedParamIdx); paramFE.Any() {
-			return SitePlanView{}, paramFE.Err()
-		}
+	view, err := s.readSitePlanTx(ctx, tx, envID, req.Product, req.VersionID, pv, submittedParamIdx)
+	if err != nil {
+		return SitePlanView{}, err
 	}
-
+	if err := recordSiteAudit(ctx, tx, envID, actorID, actorName, actorType, "site.plan.save", req.Product, map[string]any{
+		"product":   req.Product,
+		"versionId": req.VersionID,
+		"bindings":  len(req.Bindings),
+		"params":    len(req.Parameters),
+	}); err != nil {
+		return SitePlanView{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return SitePlanView{}, err
 	}
 	if s.OnSitePlanSaved != nil {
 		s.OnSitePlanSaved(ctx, envID, req.Product, req.VersionID, req.Bindings, actorID)
 	}
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.plan.save", req.Product, map[string]any{
-		"product":   req.Product,
-		"versionId": req.VersionID,
-		"bindings":  len(req.Bindings),
-		"params":    len(req.Parameters),
-	})
-	return s.GetSitePlan(ctx, envID, req.Product, req.VersionID)
+	if pv != nil {
+		view.Suggestions = s.environmentParamSuggestions(ctx, envID, req.Product, pv.Parameters, view.Parameters)
+	}
+	return view, nil
 }
 
 // ParamSnapshotEntry describes one redacted parameter entry captured in a delivery parameter snapshot (B05).
@@ -537,14 +533,6 @@ func (s *Service) expandGroups(ctx context.Context, tx *sql.Tx, envID string, bi
 	if s.GroupHosts == nil || !slices.ContainsFunc(bindings, func(b ServiceBinding) bool { return b.DynamicGroupID != "" }) {
 		return nil
 	}
-	if tx == nil {
-		var err error
-		tx, err = s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-	}
 	groups, err := s.GroupHosts(ctx, tx, envID)
 	if err != nil {
 		return err
@@ -595,6 +583,30 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 			}
 		}
 	}
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return SitePlanView{}, err
+	}
+	defer tx.Rollback()
+	view, err := s.readSitePlanTx(ctx, tx, envID, product, versionID, pv, nil)
+	if err != nil {
+		return SitePlanView{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return SitePlanView{}, err
+	}
+	// Optional suggestions use the environment pool. Release the control
+	// connection first, including when both pools are the same.
+	if pv != nil {
+		view.Suggestions = s.environmentParamSuggestions(ctx, envID, product, pv.Parameters, view.Parameters)
+	}
+	return view, nil
+}
+
+// A non-nil submitted index marks a save. Validate its merged values before
+// committing and build the response from the same rows. A read-only view
+// instead reports validation errors so the operator can correct them.
+func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product, versionID string, pv *version.ProductVersion, submitted map[string]int) (SitePlanView, error) {
 	view := SitePlanView{
 		EnvID:              envID,
 		Product:            product,
@@ -604,12 +616,12 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 		Certificates:       []SiteCertificate{},
 	}
 
-	bindings, err := loadSiteBindings(ctx, s.DB, envID, product)
+	bindings, err := loadSiteBindings(ctx, tx, envID, product)
 	if err != nil {
 		return SitePlanView{}, err
 	}
 	view.Bindings = bindings
-	if err := s.expandGroups(ctx, nil, envID, view.Bindings); err != nil {
+	if err := s.expandGroups(ctx, tx, envID, view.Bindings); err != nil {
 		return SitePlanView{}, err
 	}
 	for _, b := range view.Bindings {
@@ -618,7 +630,7 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 		view.GeneratedHostParam[paramName] = b.TargetHosts()
 	}
 
-	pRows, err := s.DB.QueryContext(ctx, `SELECT scope, service_name, param_key, value_text, sensitive, updated_at
+	pRows, err := tx.QueryContext(ctx, `SELECT product, scope, service_name, param_key, value_text, sensitive, updated_at
 FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER BY scope, service_name, param_key`, envID, product)
 	if err != nil {
 		return SitePlanView{}, &paramReadError{err}
@@ -626,10 +638,10 @@ FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER 
 	plainForVal := map[string]string{}
 	var decryptErrs []string
 	for pRows.Next() {
-		var sc, svc, key, val string
+		var owner, sc, svc, key, val string
 		var sens bool
 		var uAt time.Time
-		if err := pRows.Scan(&sc, &svc, &key, &val, &sens, &uAt); err != nil {
+		if err := pRows.Scan(&owner, &sc, &svc, &key, &val, &sens, &uAt); err != nil {
 			pRows.Close()
 			return SitePlanView{}, &paramReadError{err}
 		}
@@ -645,8 +657,11 @@ FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER 
 			pvItem.Value = val
 			plainForVal[paramLookupKey(sc, svc, key)] = val
 		} else if val != "" {
-			if dec, derr := s.decryptSecret(envID+":"+product+":"+key, val); derr == nil {
+			if dec, derr := s.decryptSecret(envID+":"+owner+":"+key, val); derr == nil {
 				plainForVal[paramLookupKey(sc, svc, key)] = dec
+			} else if submitted != nil && pv != nil {
+				pRows.Close()
+				return SitePlanView{}, &paramReadError{derr}
 			} else {
 				decryptErrs = append(decryptErrs, fmt.Sprintf("敏感参数 %s 无法解密，请检查凭据密钥或重新填写", key))
 			}
@@ -661,14 +676,17 @@ FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER 
 	}
 
 	if pv != nil {
-		view.ValidationErrors = ValidateParamValues(pv.Parameters, plainForVal)
-		view.Suggestions = s.environmentParamSuggestions(ctx, envID, product, pv.Parameters, plainForVal)
+		if submitted == nil {
+			view.ValidationErrors = ValidateParamValues(pv.Parameters, plainForVal)
+		} else if fe := validateParamValuesFields(pv.Parameters, plainForVal, submitted); fe.Any() {
+			return SitePlanView{}, fe.Err()
+		}
 	}
 	if len(decryptErrs) > 0 {
 		view.ValidationErrors = append(view.ValidationErrors, decryptErrs...)
 	}
 
-	certs, err := listCertificates(ctx, s.DB, envID)
+	certs, err := listCertificates(ctx, tx, envID)
 	if err != nil {
 		return SitePlanView{}, err
 	}
@@ -682,33 +700,53 @@ func (s *Service) UpsertCertificate(ctx context.Context, envID string, in SiteCe
 	if in.Name == "" || in.ExpiresAt.IsZero() {
 		return SiteCertificate{}, httpx.Rejection("证书名称与到期时间（expiresAt）必填")
 	}
-	id := store.UID()
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO delivery_site_certificates(id, env_id, name, service_name, subject, expires_at, updated_by, updated_at)
-VALUES($1,$2,$3,$4,$5,$6,$7,now())
-ON CONFLICT(env_id, name) DO UPDATE SET
- service_name=EXCLUDED.service_name, subject=EXCLUDED.subject, expires_at=EXCLUDED.expires_at, updated_by=EXCLUDED.updated_by, updated_at=now()`,
-		id, envID, in.Name, strings.TrimSpace(in.ServiceName), strings.TrimSpace(in.Subject), in.ExpiresAt.UTC(), actorID,
-	); err != nil {
-		return SiteCertificate{}, err
-	}
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.certificate.upsert", in.Name, map[string]any{
-		"expiresAt": in.ExpiresAt.UTC().Format(time.RFC3339),
-	})
-	certs, err := listCertificates(ctx, s.DB, envID)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return SiteCertificate{}, err
 	}
-	for _, c := range certs {
-		if c.Name == in.Name {
-			return c, nil
-		}
+	defer tx.Rollback()
+	saved, err := scanCertificate(tx.QueryRowContext(ctx, `INSERT INTO delivery_site_certificates(id, env_id, name, service_name, subject, expires_at, updated_by, updated_at)
+VALUES($1,$2,$3,$4,$5,$6,$7,now())
+ON CONFLICT(env_id, name) DO UPDATE SET
+ service_name=EXCLUDED.service_name, subject=EXCLUDED.subject, expires_at=EXCLUDED.expires_at, updated_by=EXCLUDED.updated_by, updated_at=now()
+RETURNING `+certificateColumns, store.UID(), envID, in.Name, strings.TrimSpace(in.ServiceName), strings.TrimSpace(in.Subject), in.ExpiresAt.UTC(), actorID), time.Now().UTC())
+	if err != nil {
+		return SiteCertificate{}, err
 	}
-	return in, nil
+	if err := recordSiteAudit(ctx, tx, envID, actorID, actorName, actorType, "site.certificate.upsert", saved.Name, map[string]any{
+		"expiresAt": saved.ExpiresAt.UTC().Format(time.RFC3339),
+	}); err != nil {
+		return SiteCertificate{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return SiteCertificate{}, err
+	}
+	return saved, nil
+}
+
+const certificateColumns = "id, env_id, name, service_name, subject, expires_at, updated_by, updated_at"
+
+func scanCertificate(row interface{ Scan(...any) error }, now time.Time) (SiteCertificate, error) {
+	var c SiteCertificate
+	if err := row.Scan(&c.ID, &c.EnvID, &c.Name, &c.ServiceName, &c.Subject, &c.ExpiresAt, &c.UpdatedBy, &c.UpdatedAt); err != nil {
+		return SiteCertificate{}, err
+	}
+	remaining := c.ExpiresAt.Sub(now)
+	c.DaysRemaining = int(math.Ceil(remaining.Hours() / 24))
+	switch {
+	case remaining <= 0:
+		c.ExpiryStatus = "expired"
+	case remaining <= 30*24*time.Hour:
+		c.ExpiryStatus = "expiring_soon"
+	default:
+		c.ExpiryStatus = "ok"
+	}
+	return c, nil
 }
 
 // Use the caller’s connection so expiry checks can share a precheck snapshot.
 func listCertificates(ctx context.Context, q siteQueryer, envID string) ([]SiteCertificate, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, env_id, name, service_name, subject, expires_at, updated_by, updated_at
+	rows, err := q.QueryContext(ctx, `SELECT `+certificateColumns+`
 FROM delivery_site_certificates WHERE env_id=$1 ORDER BY expires_at ASC, name ASC`, envID)
 	if err != nil {
 		return nil, err
@@ -717,19 +755,9 @@ FROM delivery_site_certificates WHERE env_id=$1 ORDER BY expires_at ASC, name AS
 	now := time.Now().UTC()
 	out := []SiteCertificate{}
 	for rows.Next() {
-		var c SiteCertificate
-		if err := rows.Scan(&c.ID, &c.EnvID, &c.Name, &c.ServiceName, &c.Subject, &c.ExpiresAt, &c.UpdatedBy, &c.UpdatedAt); err != nil {
+		c, err := scanCertificate(rows, now)
+		if err != nil {
 			return nil, err
-		}
-		remaining := c.ExpiresAt.Sub(now)
-		c.DaysRemaining = int(math.Ceil(remaining.Hours() / 24))
-		switch {
-		case remaining <= 0:
-			c.ExpiryStatus = "expired"
-		case remaining <= 30*24*time.Hour:
-			c.ExpiryStatus = "expiring_soon"
-		default:
-			c.ExpiryStatus = "ok"
 		}
 		out = append(out, c)
 	}
@@ -749,16 +777,20 @@ func (s *Service) recordEnvAudit(ctx context.Context, envID, actorID, actorName,
 // form; nothing is saved until the user saves the plan. Sensitive definitions
 // and protected values are never suggested, and a failed read only means no
 // suggestions.
-func (s *Service) environmentParamSuggestions(ctx context.Context, envID, product string, defs []version.ParamDefinition, saved map[string]string) []ParamSuggestion {
+func (s *Service) environmentParamSuggestions(ctx context.Context, envID, product string, defs []version.ParamDefinition, params []ParamValueView) []ParamSuggestion {
 	if s.OpenEnvDB == nil {
 		return nil
+	}
+	saved := make(map[string]bool, len(params))
+	for _, p := range params {
+		saved[paramLookupKey(p.Scope, p.Service, p.Key)] = true
 	}
 	var globalKeys, serviceKeys []string
 	for _, d := range defs {
 		if d.Sensitive || strings.EqualFold(d.Type, "secret") {
 			continue
 		}
-		if _, ok := saved[paramLookupKey(d.Scope, d.Service, d.Key)]; ok {
+		if saved[paramLookupKey(d.Scope, d.Service, d.Key)] {
 			continue
 		}
 		if d.Scope == "service" {
