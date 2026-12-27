@@ -358,6 +358,10 @@ it.each(['common', 'unknownType', ''])(
     mount(edit, undefined, access, { ...current, steps: [step] })
     await field(current.name)
     await screen.findByText('模板含不支持的步骤，无法保存、复制或创建堆栈。')
+    await tab(/部署步骤/)
+    await screen.findByText('不支持的步骤类型')
+    await screen.findByText('当前版本无法执行此步骤，原值仅供查看。')
+    if (type) expect(screen.queryByText(type)).toBeNull()
     expect(screen.queryByRole('button', { name: /^保存模板|另存/ })).toBeNull()
     expect(writes()).toEqual([])
   },

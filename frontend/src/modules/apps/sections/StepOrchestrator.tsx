@@ -499,19 +499,15 @@ export function StepOrchestrator({
                       <span className="text-13 text-destructive">
                         {W.title} · {W.read}
                       </span>
+                    ) : !editableType(st.type) ? (
+                      <span className="text-13 text-destructive">{M.unsupportedLabel}</span>
                     ) : (
                       <span className="text-13 text-muted-foreground">
                         {typeLabelMap.get(st.type) ?? st.type}
                       </span>
                     )}
-                    {!editableType(st.type) ? (
-                      <span className="text-13 text-destructive">{O.retired}</span>
-                    ) : (
-                      hostAction(st.type) &&
-                      registry &&
-                      !unique(registry, st.type) && (
-                        <span className="text-13 text-destructive">{O.missing}</span>
-                      )
+                    {hostAction(st.type) && registry && !unique(registry, st.type) && (
+                      <span className="text-13 text-destructive">{O.missing}</span>
                     )}
                     {!custom(st) && unmet.has(st.type) && (
                       <span className={s.stepWarn}>
@@ -603,7 +599,11 @@ export function StepOrchestrator({
           ) : (
             <div ref={panel} className={s.stepPanel}>
               <SectionTitle
-                extra={<Tag>{typeLabelMap.get(activeStep.type) ?? activeStep.type}</Tag>}
+                extra={
+                  editableType(activeStep.type) && (
+                    <Tag>{typeLabelMap.get(activeStep.type) ?? activeStep.type}</Tag>
+                  )
+                }
               >
                 {activeStep.name}
               </SectionTitle>
@@ -708,7 +708,7 @@ export function StepOrchestrator({
                 <Notice type="warning">{O.missing}</Notice>
               ) : !fields ? (
                 <Notice type="warning">
-                  {descriptor || editableType(activeStep.type) ? M.missing : M.unsupported}
+                  {editableType(activeStep.type) ? M.missing : M.unsupported}
                 </Notice>
               ) : (
                 fields.length > 0 && (
