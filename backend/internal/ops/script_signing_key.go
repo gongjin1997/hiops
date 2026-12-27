@@ -16,25 +16,6 @@ import (
 	"hiops/internal/keyring"
 )
 
-// NodeScriptSigningKeySchema adds per-node encrypted random signing keys (protected by
-// platform CredentialKey outside the database), key rotation metadata, and post-import
-// legacy file disablement state (P3-07 audit fix, 方案 3.7).
-const NodeScriptSigningKeySchema = `
-ALTER TABLE nodes ADD COLUMN IF NOT EXISTS script_signing_key_enc bytea;
-ALTER TABLE nodes ADD COLUMN IF NOT EXISTS script_signing_key_prev_enc bytea;
-ALTER TABLE nodes ADD COLUMN IF NOT EXISTS script_signing_key_version integer NOT NULL DEFAULT 0;
-ALTER TABLE nodes ADD COLUMN IF NOT EXISTS script_signing_key_delivered_at timestamptz;
-ALTER TABLE nodes ADD COLUMN IF NOT EXISTS script_signing_key_rotated_at timestamptz;
-ALTER TABLE nodes ADD COLUMN IF NOT EXISTS script_signing_key_rotate_sig text NOT NULL DEFAULT '';
-ALTER TABLE nodes ADD COLUMN IF NOT EXISTS script_legacy_imported boolean NOT NULL DEFAULT false;
-
-CREATE TABLE IF NOT EXISTS ops_env_script_registry_state(
- project_id text PRIMARY KEY,
- legacy_imported boolean NOT NULL DEFAULT false,
- legacy_imported_at timestamptz
-);
-`
-
 // effectiveScriptCredentialKey requires an explicitly configured 32-byte hex CredentialKey.
 // Ephemeral/random fallback master keys are forbidden because they make persisted per-node
 // signing keys permanently unreadable across restarts (Audit Issue 11).

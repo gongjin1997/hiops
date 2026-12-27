@@ -576,22 +576,6 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM ops_basic_targets`).Scan(&targets); err != nil || targets != 0 {
 		t.Fatalf("a refused target must queue nothing, got %d %v", targets, err)
 	}
-
-	// A target left by the retired Salt channel has no node and ends as failed once its job is overdue.
-	execSQL(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by)
- VALUES('old-salt-job','old','main','runscript','running','{}',300,0,'initial-admin','initial-admin')`)
-	execSQL(`INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second) VALUES('old-salt-task','old-salt-job','running','runscript',1,300)`)
-	execSQL(`INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
- VALUES('old-salt-job','runscript','{}','initial-admin','old-salt',now()-interval '1 minute')`)
-	execSQL(`INSERT INTO ops_basic_targets(id,job,task,node_name,address,environment,ordinal,status)
- VALUES('old-salt-target','old-salt-job','old-salt-task',$1,$2,'staging',1,'running')`, bareHost, bareIP)
-	if _, err := s.SchedulerRunner().DrainKindForTest(ctx, ops.KindExpireJobs, 5); err != nil {
-		t.Fatal(err)
-	}
-	var oldJob, oldTarget string
-	if err := envDB.QueryRowContext(ctx, `SELECT j.status,t.status FROM ops_jobs j JOIN ops_basic_targets t ON t.job=j.job_oid WHERE j.job_oid='old-salt-job'`).Scan(&oldJob, &oldTarget); err != nil || oldTarget != "fail" || oldJob == "running" {
-		t.Fatalf("an overdue Salt target must be closed, got job=%s target=%s %v", oldJob, oldTarget, err)
-	}
 }
 
 func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {

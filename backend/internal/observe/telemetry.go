@@ -26,24 +26,6 @@ import (
 	"hiops/internal/store"
 )
 
-const TelemetrySchema = `
-CREATE TABLE IF NOT EXISTS api_minute_stats(
- project_id text NOT NULL REFERENCES projects(id),minute timestamptz NOT NULL,route text NOT NULL,
- calls bigint NOT NULL,client_errors bigint NOT NULL,server_errors bigint NOT NULL,elapsed_us bigint NOT NULL,max_us bigint NOT NULL,
- PRIMARY KEY(project_id,minute,route));
-CREATE INDEX IF NOT EXISTS api_stats_retention ON api_minute_stats(minute);
-CREATE TABLE IF NOT EXISTS ops_incidents(
- id bigserial PRIMARY KEY, project_id text NOT NULL REFERENCES projects(id),kind text NOT NULL,source_id text NOT NULL,name text NOT NULL,
- state text NOT NULL DEFAULT 'open' CHECK(state IN('open','acknowledged','closed','resolved')),
- first_seen timestamptz NOT NULL DEFAULT now(),last_seen timestamptz NOT NULL DEFAULT now(),source_resolved_at timestamptz,
- revision int NOT NULL DEFAULT 1);
-CREATE UNIQUE INDEX IF NOT EXISTS incident_episode ON ops_incidents(project_id,kind,source_id) WHERE source_resolved_at IS NULL;
-CREATE INDEX IF NOT EXISTS incidents_recent ON ops_incidents(project_id,first_seen DESC,id DESC);
-CREATE TABLE IF NOT EXISTS incident_history(
- incident bigint NOT NULL REFERENCES ops_incidents(id),revision int NOT NULL,actor text NOT NULL,action text NOT NULL,
- reason text NOT NULL,at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(incident,revision));
-`
-
 // Service owns telemetry, incident tracking, service checks, and environment overview handlers.
 type Service struct {
 	PrecheckMaxAge func() time.Duration
@@ -294,27 +276,15 @@ func (s *Service) SweepIncidents(ctx context.Context) error {
 				return err
 			}
 			if envDB != nil {
-				var hasCounters bool
-				if err := envDB.QueryRowContext(ctx, `SELECT to_regclass('gateway_rate_counters') IS NOT NULL`).Scan(&hasCounters); err != nil {
+				if _, err := envDB.ExecContext(ctx, "DELETE FROM gateway_rate_counters WHERE updated_at<now()-interval '2 days'"); err != nil {
 					return err
-				}
-				if hasCounters {
-					if _, err := envDB.ExecContext(ctx, "DELETE FROM gateway_rate_counters WHERE updated_at<now()-interval '2 days'"); err != nil {
-						return err
-					}
 				}
 			}
 		}
 	}
 	if s.OpenEnvDB == nil {
-		var hasCounters bool
-		if e = s.DB.QueryRowContext(ctx, `SELECT to_regclass('gateway_rate_counters') IS NOT NULL`).Scan(&hasCounters); e != nil {
+		if _, e = s.DB.ExecContext(ctx, "DELETE FROM gateway_rate_counters WHERE updated_at<now()-interval '2 days'"); e != nil {
 			return e
-		}
-		if hasCounters {
-			if _, e = s.DB.ExecContext(ctx, "DELETE FROM gateway_rate_counters WHERE updated_at<now()-interval '2 days'"); e != nil {
-				return e
-			}
 		}
 	}
 	_, e = s.DB.ExecContext(ctx, "DELETE FROM observe_api_minute_stats WHERE minute<now()-interval '8 days'")

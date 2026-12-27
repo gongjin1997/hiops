@@ -70,36 +70,6 @@ func init() {
 	})
 }
 
-// Schema defines Migration v151: environment-scoped execution accounts table (encrypted secret_enc, writeOnly).
-const Schema = `
-CREATE TABLE IF NOT EXISTS ops_execution_accounts (
- id text PRIMARY KEY,
- env_id text NOT NULL,
- name text NOT NULL,
- username text NOT NULL,
- auth_kind text NOT NULL DEFAULT 'os_user' CHECK (auth_kind IN ('os_user','password','ssh_key')),
- secret_enc text NOT NULL DEFAULT '',
- description text NOT NULL DEFAULT '',
- created_by text NOT NULL DEFAULT '',
- created_at timestamptz NOT NULL DEFAULT now(),
- updated_at timestamptz NOT NULL DEFAULT now(),
- UNIQUE (env_id, name)
-);
-CREATE INDEX IF NOT EXISTS ops_execution_accounts_env_idx ON ops_execution_accounts(env_id, created_at DESC);
-`
-
-// SoftDeleteSchema (Migration v194, D61) keeps a deleted execution account's
-// row: deleted_at and deleted_by mark it, its sealed secret is cleared, and the
-// list, the candidates and the job admission check skip it. The name is only
-// unique among live accounts, so it can be used again.
-const SoftDeleteSchema = `
-ALTER TABLE ops_execution_accounts
- ADD COLUMN IF NOT EXISTS deleted_at timestamptz,
- ADD COLUMN IF NOT EXISTS deleted_by text NOT NULL DEFAULT '';
-ALTER TABLE ops_execution_accounts DROP CONSTRAINT IF EXISTS ops_execution_accounts_env_id_name_key;
-CREATE UNIQUE INDEX IF NOT EXISTS ops_execution_accounts_env_id_name_key ON ops_execution_accounts(env_id, name) WHERE deleted_at IS NULL;
-`
-
 // Options configures the canonical P5-09 Ops Jobs service.
 type Options struct {
 	OpenEnvDB        func(context.Context, string) (*sql.DB, string, error)

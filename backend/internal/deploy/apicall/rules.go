@@ -22,13 +22,12 @@ import (
 )
 
 var (
-	ErrAPICallRulesNotInitialized = errors.New("接口调用规则表尚未初始化")
-	ErrAPICallRuleNotFound        = errors.New("接口调用规则不存在")
-	ErrAPICallRuleDeleted         = errors.New("接口调用规则不存在或已被删除")
-	ErrCredentialSealFailed       = errors.New("凭据加密失败：请确认已配置有效的 64 位十六进制凭据加密密钥")
-	ErrCredentialCiphertext       = errors.New("接口调用规则凭据密文损坏")
-	ErrCredentialDecryptFailed    = errors.New("无法解密接口调用规则凭据，请核对凭据加密密钥")
-	ErrCredentialInvalid          = errors.New("接口调用规则凭据结构无效")
+	ErrAPICallRuleNotFound     = errors.New("接口调用规则不存在")
+	ErrAPICallRuleDeleted      = errors.New("接口调用规则不存在或已被删除")
+	ErrCredentialSealFailed    = errors.New("凭据加密失败：请确认已配置有效的 64 位十六进制凭据加密密钥")
+	ErrCredentialCiphertext    = errors.New("接口调用规则凭据密文损坏")
+	ErrCredentialDecryptFailed = errors.New("无法解密接口调用规则凭据，请核对凭据加密密钥")
+	ErrCredentialInvalid       = errors.New("接口调用规则凭据结构无效")
 )
 
 const (
@@ -42,40 +41,6 @@ const (
 
 	SendAPIAuthMigrationRequired = "需重新配置认证"
 )
-
-// APICallRuleSchema defines the per-environment deploy_api_call_rules table (P3-09, 方案 5.7).
-const APICallRuleSchema = `
-CREATE TABLE IF NOT EXISTS deploy_api_call_rules (
- id text PRIMARY KEY,
- app_id text NOT NULL,
- name text NOT NULL,
- https_prefix text NOT NULL,
- auth_type text NOT NULL CHECK (auth_type IN ('none','bearer','basic','hmac_sha256')),
- credentials_encrypted text NOT NULL DEFAULT '',
- created_by text NOT NULL DEFAULT '',
- created_at timestamptz NOT NULL DEFAULT now(),
- updated_by text NOT NULL DEFAULT '',
- updated_at timestamptz NOT NULL DEFAULT now(),
- UNIQUE (app_id, name)
-);
-CREATE INDEX IF NOT EXISTS deploy_api_call_rules_app_prefix ON deploy_api_call_rules(app_id, https_prefix);
-`
-
-// APICallRuleSoftDeleteSchema (migration 193, D61): deleting a rule only marks
-// it. The row keeps its name, prefix and auth type with who removed it when;
-// the sealed credentials are cleared because nothing can use or restore them.
-// Names stay unique among rules that are not deleted.
-const APICallRuleSoftDeleteSchema = `
-DO $$
-BEGIN
-  IF to_regclass('env_api_call_rules') IS NOT NULL THEN
-    ALTER TABLE env_api_call_rules ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
-    ALTER TABLE env_api_call_rules ADD COLUMN IF NOT EXISTS deleted_by text NOT NULL DEFAULT '';
-    ALTER TABLE env_api_call_rules DROP CONSTRAINT IF EXISTS env_api_call_rules_app_id_name_key;
-    CREATE UNIQUE INDEX IF NOT EXISTS env_api_call_rules_app_id_name_key ON env_api_call_rules(app_id, name) WHERE deleted_at IS NULL;
-  END IF;
-END $$;
-`
 
 // APICallCredentials holds secret auth material for an API call rule.
 // Credentials are encrypted at rest and never returned in API responses or written to logs.
@@ -106,14 +71,6 @@ type APICallRuleInput struct {
 	HTTPSPrefix string             `json:"httpsPrefix" label:"HTTPS 地址前缀" required:"true"`
 	AuthType    string             `json:"authType" label:"认证方式" enum:"none,bearer,basic,hmac_sha256" desc:"留空默认 none"`
 	Credentials APICallCredentials `json:"credentials" label:"认证凭据"`
-}
-
-func apiCallRulesTableExists(ctx context.Context, tx *sql.Tx) bool {
-	var ok bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('env_api_call_rules') IS NOT NULL`).Scan(&ok); err != nil {
-		return false
-	}
-	return ok
 }
 
 func apiCallRuleAAD(app, ruleID string) string {
@@ -222,9 +179,6 @@ func OpenCredentials(credentialKey, app, ruleID, authType, encoded string) (APIC
 }
 
 func ListAPICallRulesTx(ctx context.Context, tx *sql.Tx, app string) ([]APICallRule, error) {
-	if !apiCallRulesTableExists(ctx, tx) {
-		return []APICallRule{}, nil
-	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, app_id, name, https_prefix, auth_type, credentials_encrypted<>'', created_by, created_at, updated_by, updated_at
  FROM env_api_call_rules WHERE app_id=$1 AND deleted_at IS NULL ORDER BY name, id`, app)
 	if err != nil {
@@ -263,9 +217,6 @@ func GetAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID string) (APIC
 }
 
 func CreateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, actor, credentialKey string, in APICallRuleInput) (APICallRule, error) {
-	if !apiCallRulesTableExists(ctx, tx) {
-		return APICallRule{}, ErrAPICallRulesNotInitialized
-	}
 	if err := NormalizeInput(&in, true); err != nil {
 		return APICallRule{}, err
 	}
@@ -298,9 +249,6 @@ func CreateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, actor, credential
 }
 
 func UpdateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor, credentialKey string, in APICallRuleInput) (APICallRule, error) {
-	if !apiCallRulesTableExists(ctx, tx) {
-		return APICallRule{}, ErrAPICallRulesNotInitialized
-	}
 	var existingAuth, existingEnc string
 	err := tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted FROM env_api_call_rules WHERE app_id=$1 AND id=$2 AND deleted_at IS NULL`, app, ruleID).
 		Scan(&existingAuth, &existingEnc)
@@ -350,9 +298,6 @@ func UpdateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor, cr
 // DeleteAPICallRuleTx marks a rule deleted (D61): readers skip it, its name
 // can be reused, and the sealed credentials are cleared.
 func DeleteAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor string) error {
-	if !apiCallRulesTableExists(ctx, tx) {
-		return ErrAPICallRulesNotInitialized
-	}
 	res, err := tx.ExecContext(ctx, `UPDATE env_api_call_rules SET deleted_at=now(), deleted_by=$3, credentials_encrypted=''
  WHERE app_id=$1 AND id=$2 AND deleted_at IS NULL`, app, ruleID, actor)
 	if err != nil {

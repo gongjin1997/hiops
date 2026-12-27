@@ -13,11 +13,6 @@ import (
 	"time"
 )
 
-// DispatchSchema retains Migration v51 DDL for checksum compatibility;
-// Migration v119 consolidates rate counters into gateway_rate_counters.
-const DispatchSchema = `CREATE TABLE legacy_runtime_rate(app_id text NOT NULL,api_id text NOT NULL,unit text NOT NULL,period bigint NOT NULL,hits integer NOT NULL,
- PRIMARY KEY(app_id,api_id,unit));`
-
 type dispatchError struct {
 	status  int
 	message string

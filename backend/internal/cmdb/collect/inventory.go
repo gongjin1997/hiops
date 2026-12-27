@@ -18,28 +18,6 @@ import (
 
 const NodeInventoryKind = "node_asset_inventory"
 
-// InventoryRetentionSchema creates the deduplicated node asset snapshot history table
-// and the host-lookup expression index for fast inventory projection (Migration v130, PerEnvironment: true).
-const InventoryRetentionSchema = `
-CREATE TABLE IF NOT EXISTS cmdb_inventory_snapshots (
- id bigserial PRIMARY KEY,
- node_id text NOT NULL,
- app_id text NOT NULL DEFAULT '',
- registered_name text NOT NULL DEFAULT '',
- registered_address text NOT NULL DEFAULT '',
- content_digest text NOT NULL,
- snapshot jsonb NOT NULL,
- observed_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS cmdb_inventory_snapshots_node_time_idx
- ON cmdb_inventory_snapshots (node_id, observed_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS cmdb_inventory_snapshots_time_idx
- ON cmdb_inventory_snapshots (observed_at, id);
-CREATE INDEX IF NOT EXISTS legacy_cmdb_host_lookup_idx
- ON legacy_cmdb_documents (kind, (payload->>'appid'), (payload->>'host_name'), (payload->>'host_innerip'))
- WHERE kind = 'cmdb_host_t';
-`
-
 func RecordNodeInventory(ctx context.Context, tx *sql.Tx, scope, id, name, address string, snapshot agentproto.InventorySnapshot) error {
 	if scope == "" || id == "" || !InventoryText(snapshot.Hostname, 253) ||
 		!InventoryText(snapshot.OS, 32) || !InventoryText(snapshot.Arch, 32) ||

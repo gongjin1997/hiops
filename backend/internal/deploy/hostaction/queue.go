@@ -145,7 +145,7 @@ const boundJob = ` FROM ops_basic_jobs j JOIN ops_basic_targets b ON b.job=j.job
  AND j.parameters->>'scriptDigest'=s.input_json->>'Digest' AND j.parameters->>'user'=s.input_json->>'User'
  AND j.parameters->>'scriptType'='shell' AND j.parameters->>'timeout'=s.input_json->>'Timeout'
  AND j.request_key=$4||a.idempotency_key AND b.node_name=t.target_key AND t.target_kind='host'
- AND b.node_id IS NOT NULL AND b.ordinal=1
+ AND b.ordinal=1
  AND NOT EXISTS(SELECT 1 FROM ops_basic_targets x WHERE x.job=j.job AND x.id<>b.id)`
 
 // Claim is called only after BasicAgentTx has authenticated the exact node

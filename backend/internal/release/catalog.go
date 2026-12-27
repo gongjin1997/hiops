@@ -28,56 +28,6 @@ import (
 	"unicode/utf8"
 )
 
-const CatalogSchema = `
-CREATE TABLE IF NOT EXISTS nodes (
-	id text PRIMARY KEY,
-	project_id text NOT NULL REFERENCES projects(id),
-	name text NOT NULL,
-	environment text NOT NULL,
-	address text NOT NULL,
-	token_hash text NOT NULL,
-	last_seen timestamptz
-);
-ALTER TABLE nodes ADD COLUMN IF NOT EXISTS disabled_at timestamptz;
-CREATE UNIQUE INDEX IF NOT EXISTS catalog_nodes_project_environment_name
-	ON nodes (project_id, environment, name);
-CREATE INDEX IF NOT EXISTS catalog_nodes_project_id ON nodes (project_id, id);
-
-CREATE TABLE IF NOT EXISTS artifacts (
-	id text PRIMARY KEY,
-	project_id text NOT NULL REFERENCES projects(id),
-	name text NOT NULL,
-	version text NOT NULL,
-	filename text NOT NULL,
-	sha256 text NOT NULL,
-	body bytea NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS catalog_artifacts_project_name_version
-	ON artifacts (project_id, name, version);
-
-CREATE TABLE IF NOT EXISTS config_sets (
-	id text PRIMARY KEY,
-	project_id text NOT NULL REFERENCES projects(id),
-	name text NOT NULL,
-	environment text NOT NULL,
-	current_version integer NOT NULL CHECK (current_version > 0),
-	UNIQUE (project_id, environment, name)
-);
-CREATE TABLE IF NOT EXISTS config_versions (
-	id text PRIMARY KEY,
-	project_id text NOT NULL REFERENCES projects(id),
-	config_id text NOT NULL,
-	name text NOT NULL,
-	version integer NOT NULL CHECK (version > 0),
-	content text NOT NULL,
-	environment text NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS catalog_config_versions_project_config_version
-	ON config_versions (project_id, config_id, version DESC);
-CREATE INDEX IF NOT EXISTS catalog_config_versions_project_environment_name
-	ON config_versions (project_id, environment, name);
-`
-
 const maxArtifactBytes = 128 << 20
 const MaxConfigurationBytes = 1 << 20
 
@@ -98,11 +48,6 @@ type CatalogNodeCredential struct {
 	CatalogNode
 	Token string `json:"token" readOnly:"true"`
 }
-
-// ReleaseApplicationSchema binds only the native release file. Old files
-// keep an empty binding and existing revisions are never rewritten.
-const ReleaseApplicationSchema = `ALTER TABLE config_files
- ADD COLUMN IF NOT EXISTS release_application text NOT NULL DEFAULT '';`
 
 type CatalogConfig struct {
 	Application string `json:"application,omitempty"`

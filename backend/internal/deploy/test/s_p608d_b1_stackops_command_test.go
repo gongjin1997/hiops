@@ -949,8 +949,8 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 		t.Fatalf("revoked operator PAT GET job4 got HTTP %d body=%s", code, string(raw))
 	}
 
-	// 6. The last deployment of one member has no node (rows from before Salt was retired): the whole group is refused.
-	b1ExecSQL(t, envDB, `UPDATE ops_basic_targets b SET node_id=NULL, credential_hash=NULL, lease_hash=NULL
+	// 6. The node of one member is no longer registered here: the whole group is refused.
+	b1ExecSQL(t, envDB, `UPDATE ops_basic_targets b SET node_id='gone'
 		FROM exec_targets t WHERE t.run_id=$1 AND t.target_key='node-b' AND t.external_ref='basic:'||$2||':'||b.id`,
 		stack2.ExecutionRunID, h.EnvID)
 	var opsMixed b1OpsView

@@ -120,9 +120,6 @@ func writeTemplateStackOpsError(w http.ResponseWriter, r *http.Request, op, fall
 	case errors.Is(err, stack.ErrCheckConfig):
 		httpx.Fail(w, http.StatusUnprocessableEntity, stack.ErrCheckConfig.Error())
 		return
-	case errors.Is(err, stack.ErrStackOpsNotInitialized):
-		httpx.Fail(w, http.StatusUnprocessableEntity, stack.ErrStackOpsNotInitialized.Error())
-		return
 	case errors.Is(err, stack.ErrInvalidTemplateID):
 		httpx.Fail(w, http.StatusUnprocessableEntity, stack.ErrInvalidTemplateID.Error())
 		return

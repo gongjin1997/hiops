@@ -1,4 +1,4 @@
-// 平台升级（页面设计「平台升级」，对象详情模式、执行详情模式）：升级遗留卡片、当前版本与候选包检测、输入版本号确认后启动升级、详情确认与日志、升级历史。
+// 平台升级（页面设计「平台升级」，对象详情模式、执行详情模式）：当前版本与候选包检测、输入版本号确认后启动升级、详情确认与日志、升级历史。
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
@@ -16,7 +16,6 @@ import {
   type UpgradeDetailResponse,
   type UpgradeListResponse,
 } from '../api'
-import { UpgradeLeftovers } from '../UpgradeLeftovers'
 import L from '../upgradeMessages.json'
 import {
   Button,
@@ -164,9 +163,9 @@ function startBlock(data: UpgradeListResponse) {
       return L.recheck
     if (
       data.candidateSchemaVersion !== undefined &&
-      data.candidateSchemaVersion < data.schemaVersion
+      data.candidateSchemaVersion !== data.schemaVersion
     )
-      return L.olderSchema
+      return L.otherSchema
     if (data.candidateBinaryDigest === data.currentDigest) return L.alreadyInstalled
   }
   if (data.history.some((r) => ['waiting', 'queued', 'running'].includes(r.status))) return L.busy
@@ -627,9 +626,6 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
 
   return (
     <>
-      {data && (
-        <UpgradeLeftovers actorId={actorId} canWrite={canWrite} stillAuthorized={stillAuthorized} />
-      )}
       <Panel
         height="fit"
         title={UP.currentTitle}

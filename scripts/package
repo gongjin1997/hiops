@@ -20,13 +20,6 @@ fi
 part='(0|[1-9][0-9]{0,2})'
 [[ "$version" =~ ^$part(\.$part){2,3}$ && "$version" != 0.0.0 && "$version" != 0.0.0.0 ]] ||
   { echo '请指定发行版本，须为非零三段或四段数字，每段 0 至 999，不含前导零' >&2; exit 2; }
-candidate="$version"
-[[ "$candidate" == *.*.*.* ]] || candidate+=.0
-IFS=. read -r major minor patch rev <<<"$candidate"
-if ((major == 0 && (minor < 9 || (minor == 9 && patch == 0 && rev == 0)))); then
-  echo '不得重建已发布的过渡版或更早的版本，请明确指定更新的版本号' >&2
-  exit 2
-fi
 dir=$(dirname "$target")
 archive=$(basename "$target")
 [[ "$archive" =~ ^[[:alnum:]_.-]+\.tar\.gz$ ]] || { echo '归档文件名无效' >&2; exit 2; }
@@ -54,8 +47,6 @@ mkdir -p "$bundle/bin"
 # Export only the committed runtime files. Do not copy tests, private build files or audit material.
 inputs=(scripts/local scripts/backup scripts/restore scripts/restore-host-content scripts/content-queries.sh)
 inputs+=(docs/用户手册.md docs/运维手册.md docs/接口文档.md docs/开发指南.md docs/配置说明.md docs/架构.md docs/architecture)
-notes="docs/releases/$version.md"
-if git cat-file -e "$commit:$notes" 2>/dev/null; then inputs+=("$notes"); fi
 git archive "$commit" -- "${inputs[@]}" | tar -xf - -C "$bundle"
 # The package readme moves up one directory. Keep same-directory links
 # usable both in the source tree and in the extracted archive.
@@ -99,7 +90,7 @@ grep -aFq "$built" "$arm"
 clean
 schema=$("$bundle/bin/hiops" version | sed -n 's/^数据库结构版本: v\([0-9]*\)$/\1/p')
 [[ "$schema" =~ ^[1-9][0-9]*$ && "$schema" -le 100000 ]]
-"$bundle/bin/hiops" migrate --help | grep -Eq '^  --config[[:space:]]'
+"$bundle/bin/hiops" serve --help | grep -Eq '^  --config[[:space:]]'
 (
   cd "$bundle"
   find . -type f ! -path ./MANIFEST.sha256 -print0 | LC_ALL=C sort -z | xargs -0 sha256sum >MANIFEST.sha256

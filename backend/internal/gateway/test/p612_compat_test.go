@@ -20,6 +20,7 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
 
@@ -46,27 +47,13 @@ type p612Harness struct {
 
 func newP612Harness(t *testing.T) *p612Harness {
 	t.Helper()
-	db := testkit.Postgres(t)
-	bootstrapDDL := `
-CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
- RAISE EXCEPTION 'immutable';
-END $$;
-CREATE TABLE env_environments (id text PRIMARY KEY);
-CREATE TABLE iam_users (id text PRIMARY KEY, is_admin boolean NOT NULL DEFAULT false, account_status text NOT NULL DEFAULT 'active');
-CREATE TABLE iam_memberships (project_id text NOT NULL, user_id text NOT NULL, role text NOT NULL, PRIMARY KEY(project_id, user_id));
-INSERT INTO env_environments (id) VALUES ('main');
-INSERT INTO iam_users (id, is_admin, account_status) VALUES
- ('admin', true, 'active'),
- ('viewer', false, 'active'),
- ('outsider', false, 'active');
-INSERT INTO iam_memberships (project_id, user_id, role) VALUES ('main', 'viewer', 'viewer');
-` + audit.UnifiedAuditSchema + "\n" + audit.PartitionRetentionSchema + "\n" + audit.SignKeyIDSchema + "\n" +
-		gateway.Schema + gateway.ManageSchema + gateway.DispatchSchema + gateway.RequestInfoSchema + gateway.UnifiedGatewayEnvSchema +
-		gateway.RuleTagsSchema
-	if _, err := db.Exec(bootstrapDDL); err != nil {
-		t.Fatalf("bootstrap p612 PG16 schema: %v", err)
+	db := testkit.Environment(t)
+	testkit.AddAdmin(t, db, "admin")
+	testkit.AddUser(t, db, "viewer", "main", perm.LevelRead)
+	if _, err := db.Exec(`INSERT INTO iam_users(id,username,name,password_hash) VALUES ('outsider','outsider','outsider','unused')`); err != nil {
+		t.Fatal(err)
 	}
-	if err := audit.InitAuditStorage(t.Context(), db); err != nil {
+	if err := audit.EnsureUpcomingAuditPartitions(t.Context(), db, time.Now()); err != nil {
 		t.Fatalf("init audit storage: %v", err)
 	}
 

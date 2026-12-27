@@ -26,22 +26,6 @@ import (
 	"github.com/lib/pq"
 )
 
-const Schema = `
-CREATE TABLE IF NOT EXISTS env_database_connections (
- id text PRIMARY KEY,
- env_id text NOT NULL REFERENCES env_environments(id) ON DELETE CASCADE,
- name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 128 AND btrim(name)=name),
- dbname text NOT NULL,
- sealed bytea NOT NULL CHECK(octet_length(sealed)>0),
- revision bigint NOT NULL CHECK(revision>0),
- last_test jsonb,
- updated_at timestamptz NOT NULL DEFAULT now(),
- updated_by text NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS env_database_connections_name_idx
- ON env_database_connections(env_id,lower(name));
-`
-
 type Setting struct {
 	Key   string `json:"key" label:"连接参数" required:"true"`
 	Value string `json:"value" label:"参数值" required:"true"`

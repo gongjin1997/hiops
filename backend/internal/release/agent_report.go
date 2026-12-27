@@ -11,15 +11,6 @@ import (
 	"hiops/internal/httpx"
 )
 
-// No backfill: a prior heartbeat, enrollment binary or release installation
-// cannot establish which Agent build actually sent a request.
-const AgentReportSchema = `ALTER TABLE node_agents
- ADD COLUMN IF NOT EXISTS reported_version text,
- ADD COLUMN IF NOT EXISTS reported_revision text,
- ADD COLUMN IF NOT EXISTS poll_protocol text,
- ADD COLUMN IF NOT EXISTS poll_observed_at timestamptz,
- ADD COLUMN IF NOT EXISTS last_legacy_poll_at timestamptz;`
-
 type AgentRuntimeReport struct {
 	EnvID      string     `json:"envId" label:"环境编号"`
 	NodeID     string     `json:"nodeId" label:"节点编号"`

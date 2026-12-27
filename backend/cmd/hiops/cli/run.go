@@ -21,8 +21,8 @@ import (
 	"hiops/internal/conf"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
+	"hiops/internal/schema"
 	"hiops/internal/software"
-	"hiops/internal/store"
 	"hiops/internal/web"
 
 	_ "github.com/lib/pq"
@@ -42,15 +42,13 @@ func writeRootHelp(w io.Writer) error {
   serve     启动一体化服务（HTTP 接口 + 新控制台 + 后台调度器，默认）
   api       仅启动 HTTP 接口与控制台（不运行后台调度器）
   worker    仅启动后台调度与任务执行进程
-  migrate   新装或从 0.9 及以后版本更新数据库结构
   admin     平台管理命令（配置检查、初始化管理员、重置口令、密钥轮换、数据校验）
   version   显示产品版本、构建时间与数据库结构版本
   help      显示本帮助信息
 
 首次安装常用示例:
-  1. 数据库迁移:   hiops migrate --config /etc/hiops/hiops.yaml
-  2. 初始化管理员: hiops admin init --config /etc/hiops/hiops.yaml --password-file /etc/hiops/initial-admin.pass
-  3. 启动服务:     hiops serve --config /etc/hiops/hiops.yaml
+  1. 建库和管理员: hiops admin init --config /etc/hiops/hiops.yaml --password-file /etc/hiops/initial-admin.pass
+  2. 启动服务:     hiops serve --config /etc/hiops/hiops.yaml
 
 查看子命令参数说明:
   hiops <子命令> --help
@@ -88,17 +86,12 @@ func writeVersionInfo(w io.Writer) error {
 	if builtAt == "" {
 		builtAt = "未记录"
 	}
-	migs := app.SchemaMigrations()
-	schemaHead := 0
-	if len(migs) > 0 {
-		schemaHead = migs[len(migs)-1].Version
-	}
-	_, err := fmt.Fprintf(w, "Hand Infra OPS\n产品版本: %s\n构建时间: %s\n数据库结构版本: v%d\n", ver, builtAt, schemaHead)
+	_, err := fmt.Fprintf(w, "Hand Infra OPS\n产品版本: %s\n构建时间: %s\n数据库结构版本: v%d\n", ver, builtAt, schema.Version)
 	return err
 }
 
-// StartupTimeout bounds schema migration and server initialisation at start.
-var StartupTimeout = 30 * time.Minute
+// startupTimeout bounds database initialisation at start.
+const startupTimeout = 5 * time.Minute
 
 func Run(args []string, stdout io.Writer) error {
 	if len(args) > 0 && isHelpArg(args[0]) {
@@ -116,8 +109,8 @@ func Run(args []string, stdout io.Writer) error {
 	if mode == "admin" {
 		return runAdmin(rest, stdout)
 	}
-	if mode != "serve" && mode != "api" && mode != "worker" && mode != "migrate" {
-		return errors.New("用法: hiops [serve|api|worker|migrate|admin|version|help] [--config <配置文件>]")
+	if mode != "serve" && mode != "api" && mode != "worker" {
+		return errors.New("用法: hiops [serve|api|worker|admin|version|help] [--config <配置文件>]")
 	}
 
 	fs := flag.NewFlagSet("hiops "+mode, flag.ContinueOnError)
@@ -127,32 +120,19 @@ func Run(args []string, stdout io.Writer) error {
 	if err := fs.Parse(rest); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			descMap := map[string]string{
-				"serve":   "启动一体化服务（HTTP 接口、新控制台与后台调度器）",
-				"api":     "仅启动 HTTP 接口与控制台进程",
-				"worker":  "仅启动后台调度与异步任务执行进程",
-				"migrate": "新装或从 0.9 及以后的版本更新数据库结构",
+				"serve":  "启动一体化服务（HTTP 接口、新控制台与后台调度器）",
+				"api":    "仅启动 HTTP 接口与控制台进程",
+				"worker": "仅启动后台调度与异步任务执行进程",
 			}
 			return writeSubcommandHelp(stdout, "hiops "+mode+" [参数]", descMap[mode], fs, "")
-		}
-		if mode == "migrate" {
-			return errors.New("迁移参数无效，运行 hiops migrate --help 查看用法。早于 0.9 的实例请先使用 0.9 过渡版升级")
 		}
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("用法: hiops [serve|api|worker|migrate|admin] [--config <配置文件>]")
+		return errors.New("用法: hiops [serve|api|worker|admin] [--config <配置文件>]")
 	}
 
-	var (
-		cfg conf.Config
-		sec conf.Secrets
-		err error
-	)
-	if mode == "migrate" {
-		cfg, sec, err = conf.LoadForInit(configPath)
-	} else {
-		cfg, sec, err = conf.LoadDefault(configPath)
-	}
+	cfg, sec, err := conf.LoadDefault(configPath)
 	if err != nil {
 		return err
 	}
@@ -176,14 +156,8 @@ func Run(args []string, stdout io.Writer) error {
 		defer os.Unsetenv("TMPDIR")
 	}
 
-	if mode == "migrate" {
-		if sec.DatabaseURL == "" {
-			return errors.New("请配置 database.url_file / HIOPS_DATABASE_URL_FILE（或不含密码的 database.url / HIOPS_DATABASE_URL）")
-		}
-	} else {
-		if err := conf.ValidateRequiredForRun(sec); err != nil {
-			return err
-		}
+	if err := conf.ValidateRequiredForRun(sec); err != nil {
+		return err
 	}
 	options, err := configuredPlatform(cfg, sec)
 	if err != nil {
@@ -201,20 +175,8 @@ func Run(args []string, stdout io.Writer) error {
 
 	log.Print(cfg.Summary(sec))
 
-	// Startup applies schema migrations and backfills before serving, so its
-	// deadline has to fit a large database rather than a quick connect.
-	startCtx, cancel := context.WithTimeout(ctx, StartupTimeout)
+	startCtx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
-	if err = store.CheckUpgradeSource(startCtx, db); err != nil {
-		return err
-	}
-	if mode == "migrate" {
-		if err := app.MigrateSchema(startCtx, db, options.LegacyProject); err != nil {
-			return err
-		}
-		_, _ = fmt.Fprintln(stdout, "数据库迁移已完成")
-		return nil
-	}
 	options.StrictCSRF = true
 	srv, err := app.New(startCtx, db, options)
 	if err != nil {

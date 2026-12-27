@@ -144,8 +144,7 @@ func TestScheduleCancelPostgres(t *testing.T) {
 
 func TestCancelledScheduleRowsPostgres(t *testing.T) {
 	ctx := t.Context()
-	db := testkit.Postgres(t)
-	migrateSchedules(t, db)
+	db := testkit.Platform(t)
 	seedScheduleTemplate(t, db)
 	insert := func(id, name, state string, next any) error {
 		_, err := db.ExecContext(ctx, `
@@ -159,8 +158,8 @@ VALUES('weekly-test',$1,$2,'owner','review',1,'{}',
 	if err := insert("active", "active", "active", "2032-01-04 15:15Z"); err != nil {
 		t.Fatal(err)
 	}
-	requireScheduleViolation(t, insert("future", "future", "cancelled", "2032-01-04 15:15Z"), "project_schedules_check")
-	requireScheduleViolation(t, insert("unknown", "unknown", "deleted", "2032-01-04 15:15Z"), "project_schedules_state_check")
+	requireScheduleViolation(t, insert("future", "future", "cancelled", "2032-01-04 15:15Z"), "flow_schedules_check")
+	requireScheduleViolation(t, insert("unknown", "unknown", "deleted", "2032-01-04 15:15Z"), "flow_schedules_state_check")
 	var pg *pq.Error
 	if err := insert("again", "active", "active", "2032-01-04 15:15Z"); !errors.As(err, &pg) || pg.Code != "23505" || pg.Constraint != "flow_schedules_live_name" {
 		t.Fatalf("want live name conflict, got %v", err)

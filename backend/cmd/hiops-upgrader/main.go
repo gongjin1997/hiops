@@ -137,10 +137,10 @@ func (s *supervisor) start(ctx context.Context) error {
 	return err
 }
 
-// readyWait is how long a running Go process may take to become ready. The
-// process migrates the schema before /readyz answers, so the wait follows the
-// server's own startup deadline; an exit is detected separately and at once.
-const readyWait = 30 * time.Minute
+// readyWait is how long a running Go process may take to become ready. It is
+// a little longer than the server's own startup deadline; an exit is detected
+// separately and at once.
+const readyWait = 6 * time.Minute
 
 func (s *supervisor) waitReady(ctx context.Context) error {
 	probe, cancel := context.WithTimeout(ctx, readyWait)
@@ -190,23 +190,17 @@ func (s *supervisor) stop() {
 	}
 }
 
-func (s *supervisor) schema(ctx context.Context) (int, error) {
-	var version int
-	err := s.db.QueryRowContext(ctx, "SELECT max(version) FROM store_schema_versions").Scan(&version)
-	return version, err
-}
-
 func (s *supervisor) install(ctx context.Context, expected upgrade.Release) error {
 	found, err := s.source.Candidate()
 	if err != nil || found != expected {
 		return errors.New("人工确认的发行与本地可信包不匹配")
 	}
-	from, err := s.schema(ctx)
-	if err != nil {
+	var current int
+	if err := s.db.QueryRowContext(ctx, "SELECT version FROM schema_version").Scan(&current); err != nil {
 		return err
 	}
-	if expected.SchemaVersion < from {
-		return errors.New("发行包的数据库版本已落后")
+	if expected.SchemaVersion != current {
+		return errors.New("发行包的数据库结构和现在的库不一致，不能直接换程序")
 	}
 	tmp, err := os.CreateTemp(s.state, ".candidate-")
 	if err != nil {
@@ -224,13 +218,13 @@ func (s *supervisor) install(ctx context.Context, expected upgrade.Release) erro
 		return err
 	}
 
-	current := filepath.Join(s.state, "hiops")
+	program := filepath.Join(s.state, "hiops")
 	backup := filepath.Join(s.state, "hiops.previous")
 	nextBackup := filepath.Join(s.state, ".previous-next")
 	if err = os.Remove(nextBackup); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err = os.Link(current, nextBackup); err != nil {
+	if err = os.Link(program, nextBackup); err != nil {
 		return err
 	}
 	defer os.Remove(nextBackup)
@@ -238,7 +232,7 @@ func (s *supervisor) install(ctx context.Context, expected upgrade.Release) erro
 		return err
 	}
 	s.stop()
-	if err = os.Rename(tmp.Name(), current); err == nil {
+	if err = os.Rename(tmp.Name(), program); err == nil {
 		err = s.start(ctx)
 	}
 	if err == nil {
@@ -256,11 +250,7 @@ func (s *supervisor) install(ctx context.Context, expected upgrade.Release) erro
 	detail := strings.TrimSpace(err.Error())
 	recoverCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
 	defer cancel()
-	now, schemaErr := s.schema(recoverCtx)
-	if schemaErr != nil || now != from {
-		return fmt.Errorf("新进程未就绪且数据库状态需核对，保留上一发行文件：%s", detail)
-	}
-	if restoreErr := os.Rename(backup, current); restoreErr != nil {
+	if restoreErr := os.Rename(backup, program); restoreErr != nil {
 		return fmt.Errorf("新进程未就绪且旧可执行文件无法恢复：%w", restoreErr)
 	}
 	if restoreErr := s.start(recoverCtx); restoreErr != nil {

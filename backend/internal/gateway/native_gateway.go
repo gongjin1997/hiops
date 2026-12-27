@@ -87,25 +87,6 @@ func validGatewayPathID(id string) bool {
 	return id != "" && utf8.ValidString(id) && !strings.ContainsRune(id, 0)
 }
 
-// NativeSchema retains Migration v13 DDL for checksum compatibility;
-// Migrations v118-v120 consolidate all gateway tables per environment.
-const NativeSchema = `
-CREATE TABLE gateway_rules(project_id text NOT NULL REFERENCES projects(id),id text NOT NULL,name text NOT NULL,service text NOT NULL,
- method text NOT NULL CHECK(method IN('GET','POST')),fixed_path text NOT NULL,query_keys jsonb NOT NULL,per_minute int NOT NULL CHECK(per_minute BETWEEN 1 AND 6000),
- enabled boolean NOT NULL,revision int NOT NULL DEFAULT 1,PRIMARY KEY(project_id,id),UNIQUE(project_id,name));
-CREATE TABLE gateway_defaults(project_id text PRIMARY KEY,rule_id text NOT NULL,FOREIGN KEY(project_id,rule_id) REFERENCES gateway_rules(project_id,id));
-CREATE TABLE gateway_counts(project_id text NOT NULL,rule_id text NOT NULL,principal text NOT NULL,minute timestamptz NOT NULL,n integer NOT NULL,
- PRIMARY KEY(project_id,rule_id,principal,minute),FOREIGN KEY(project_id,rule_id) REFERENCES gateway_rules(project_id,id));
-CREATE INDEX gateway_counts_by_time ON gateway_counts(minute);
-CREATE TABLE gateway_calls(id text PRIMARY KEY,project_id text NOT NULL,rule_id text NOT NULL,principal text NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),
- ended_at timestamptz,status integer,upstream_status integer,elapsed_ms bigint,FOREIGN KEY(project_id,rule_id) REFERENCES gateway_rules(project_id,id));
-CREATE INDEX gateway_calls_recent ON gateway_calls(project_id,created_at DESC);
-`
-
-// RuleTagsSchema stores explicit display labels independently of forwarding.
-const RuleTagsSchema = `ALTER TABLE gateway_rules
- ADD COLUMN IF NOT EXISTS tags text[] NOT NULL DEFAULT '{}'::text[];`
-
 // NativeRuleInput is the request payload for creating/updating a unified gateway rule (P5-24 G01/G05).
 type NativeRuleInput struct {
 	Tags            []string             `json:"tags,omitzero" label:"接口标签" desc:"文本标签，省略保留原值，空数组清空。首尾空白去除后按首次出现顺序去重。"`

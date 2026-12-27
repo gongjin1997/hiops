@@ -169,7 +169,7 @@ func (t *Transfer) Finalize(r *http.Request, tx *sql.Tx, complete func(agentprot
 	if _, err = b.location(ctx, tx, t.key); err != nil {
 		return err
 	}
-	return b.publish(ctx, tx, t.file.Digest, t.file.Length, nil, complete)
+	return b.publish(ctx, tx, t.file.Digest, t.file.Length, complete)
 }
 
 func (l location) verifyStream(ctx context.Context, key string, file frames.Identity, copyTo io.Writer) error {

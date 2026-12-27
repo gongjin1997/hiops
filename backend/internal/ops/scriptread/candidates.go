@@ -174,11 +174,7 @@ func authorizeScriptCandidates(w http.ResponseWriter, ctx context.Context, tx *s
 	}
 	// Ensure ops_scripts is bound inside the authorized environment schema.
 	var bound bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(
-  SELECT FROM env_storages e JOIN pg_namespace n ON n.nspname=e.namespace
-  WHERE e.environment_id=$1 AND e.namespace=current_schema()
-    AND (SELECT count(*) FROM pg_class WHERE relnamespace=n.oid AND oid = to_regclass('ops_scripts'))=1
-)`, envID).Scan(&bound)
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, envID).Scan(&bound)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return false

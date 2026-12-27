@@ -254,7 +254,7 @@ func TestE06FirstInstallDedupAndNoExecutableActionsPostgres(t *testing.T) {
 		t.Fatalf("expected 1 deduplicated installation row, got %d", installCount)
 	}
 	var schemaHead int
-	if err := db.QueryRowContext(ctx, `SELECT max(version) FROM store_schema_versions`).Scan(&schemaHead); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT version FROM schema_version`).Scan(&schemaHead); err != nil {
 		t.Fatal(err)
 	}
 	wantBuild := upgrade.FormatBuildIdentifier(schemaHead, digest1)
@@ -339,7 +339,7 @@ func TestE06UpgradeSuccessFailureCandidateAndRollbackPostgres(t *testing.T) {
 	adminCookies := e06LoginUser(t, appHandler, "admin", e06TestPassword)
 
 	var schemaHead int
-	if err := db.QueryRowContext(ctx, `SELECT max(version) FROM store_schema_versions`).Scan(&schemaHead); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT version FROM schema_version`).Scan(&schemaHead); err != nil {
 		t.Fatal(err)
 	}
 
@@ -542,7 +542,7 @@ func TestE06HistoricalUnrecoverableRowsNeverBackfilledPostgres(t *testing.T) {
 	adminCookies := e06LoginUser(t, appHandler, "admin", e06TestPassword)
 
 	var schemaHead int
-	if err := db.QueryRowContext(ctx, `SELECT max(version) FROM store_schema_versions`).Scan(&schemaHead); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT version FROM schema_version`).Scan(&schemaHead); err != nil {
 		t.Fatal(err)
 	}
 	var adminID string

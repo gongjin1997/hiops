@@ -22,54 +22,24 @@ import (
 	"github.com/lib/pq"
 )
 
-// TestExecutionAccountSoftDeleteMigrationPostgres: migration 194 (D61) on a
-// table that already holds accounts keeps every row live, replaces the name
-// constraint with a unique index over accounts that are not deleted, and can
-// run again.
-func TestExecutionAccountSoftDeleteMigrationPostgres(t *testing.T) {
-	db := testkit.Postgres(t)
-	if _, err := db.Exec(jobsapi.Schema); err != nil {
-		t.Fatal(err)
-	}
-	var named int
-	if err := db.QueryRow(`SELECT count(*) FROM pg_constraint WHERE conrelid='ops_execution_accounts'::regclass AND conname='ops_execution_accounts_env_id_name_key'`).Scan(&named); err != nil || named != 1 {
-		t.Fatalf("name constraint before upgrade=%d err=%v", named, err)
-	}
+// A deleted account gives its name back; two live accounts never share one.
+func TestDeletedExecutionAccountFreesItsNamePostgres(t *testing.T) {
+	db := testkit.Platform(t)
 	insert := func(id, name string) error {
 		_, err := db.Exec(`INSERT INTO ops_execution_accounts(id,env_id,name,username) VALUES($1,'main',$2,'runner')`, id, name)
 		return err
 	}
-	for _, id := range []string{"a1", "a2"} {
-		if err := insert(id, "account-"+id); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for range 2 {
-		if _, err := db.Exec(jobsapi.SoftDeleteSchema); err != nil {
-			t.Fatalf("migration 194: %v", err)
-		}
-	}
-	var live int
-	if err := db.QueryRow(`SELECT count(*) FROM ops_execution_accounts WHERE deleted_at IS NULL AND deleted_by=''`).Scan(&live); err != nil || live != 2 {
-		t.Fatalf("existing accounts after upgrade=%d err=%v", live, err)
-	}
-	var constraints int
-	if err := db.QueryRow(`SELECT count(*) FROM pg_constraint WHERE conrelid='ops_execution_accounts'::regclass AND contype='u'`).Scan(&constraints); err != nil || constraints != 0 {
-		t.Fatalf("name constraint still there: %d err=%v", constraints, err)
-	}
-	var partial string
-	if err := db.QueryRow(`SELECT indexdef FROM pg_indexes WHERE schemaname=current_schema() AND tablename='ops_execution_accounts' AND indexname='ops_execution_accounts_env_id_name_key'`).Scan(&partial); err != nil ||
-		!strings.Contains(partial, "UNIQUE") || !strings.Contains(partial, "deleted_at IS NULL") {
-		t.Fatalf("partial unique index=%q err=%v", partial, err)
+	if err := insert("a1", "account"); err != nil {
+		t.Fatal(err)
 	}
 	var pqErr *pq.Error
-	if err := insert("a3", "account-a1"); !errors.As(err, &pqErr) || pqErr.Code != "23505" {
+	if err := insert("a2", "account"); !errors.As(err, &pqErr) || pqErr.Code != "23505" {
 		t.Fatalf("two live accounts share a name: %v", err)
 	}
 	if _, err := db.Exec(`UPDATE ops_execution_accounts SET deleted_at=now(), deleted_by='admin' WHERE id='a1'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := insert("a3", "account-a1"); err != nil {
+	if err := insert("a2", "account"); err != nil {
 		t.Fatalf("deleted account still holds its name: %v", err)
 	}
 }

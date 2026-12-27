@@ -370,18 +370,3 @@ func TestDBIntegrationUpstreamsGatewayForwardLiveWithoutFileSettings(t *testing.
 		t.Fatalf("expected updated platform upstream hit, hitsB=%d resp=%+v", hitsB.Load(), invOut2)
 	}
 }
-
-func TestMigrateOnlyOffersRegularSchemaUpdates(t *testing.T) {
-	var out bytes.Buffer
-	if err := run([]string{"migrate", "--help"}, &out); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out.String(), "0.9") || !strings.Contains(out.String(), "--config") || strings.Count(out.String(), "\n  --") != 1 {
-		t.Fatalf("unexpected migration help: %s", out.String())
-	}
-	out.Reset()
-	err := run([]string{"migrate", "--config", "/missing.yaml", "--obsolete=private-value"}, &out)
-	if err == nil || !strings.Contains(err.Error(), "0.9") || strings.Contains(err.Error(), "private-value") || out.Len() != 0 {
-		t.Fatalf("invalid arguments must fail before config is loaded: %v", err)
-	}
-}

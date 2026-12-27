@@ -79,29 +79,6 @@ type Service struct {
 	Releases    *release.Service
 }
 
-const FlowSchema = `
-CREATE TABLE IF NOT EXISTS flow_templates(
- project_id text NOT NULL REFERENCES projects(id),id text NOT NULL,name text NOT NULL,revision integer NOT NULL,
- PRIMARY KEY(project_id,id), UNIQUE(project_id,name));
-CREATE TABLE IF NOT EXISTS flow_versions(
- project_id text NOT NULL,template text NOT NULL,revision integer NOT NULL,spec jsonb NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY(project_id,template,revision), FOREIGN KEY(project_id,template) REFERENCES flow_templates(project_id,id));
-CREATE TABLE IF NOT EXISTS flow_runs(
- project_id text NOT NULL,id text NOT NULL,template text NOT NULL,revision integer NOT NULL,owner_id text NOT NULL REFERENCES users(id),
- state text NOT NULL CHECK(state IN('running','cancelling','succeeded','cancelled','failed')),intent_key text NOT NULL,fingerprint text NOT NULL,
- created_at timestamptz NOT NULL DEFAULT now(),ended_at timestamptz,
- PRIMARY KEY(project_id,id),UNIQUE(project_id,owner_id,intent_key),FOREIGN KEY(project_id,template,revision) REFERENCES flow_versions(project_id,template,revision));
-CREATE INDEX IF NOT EXISTS flow_active_runs ON flow_runs(project_id,id) WHERE state IN('running','cancelling');
-CREATE TABLE IF NOT EXISTS flow_steps(
- project_id text NOT NULL,run_id text NOT NULL,key text NOT NULL,kind text NOT NULL,
- state text NOT NULL CHECK(state IN('pending','waiting','running','succeeded','failed','skipped')),
- release_id text UNIQUE REFERENCES relay_releases(id),change_id text REFERENCES change_plans(id),reason text NOT NULL DEFAULT '',
- PRIMARY KEY(project_id,run_id,key),FOREIGN KEY(project_id,run_id) REFERENCES flow_runs(project_id,id));
-CREATE TABLE IF NOT EXISTS flow_events(seq bigserial PRIMARY KEY,project_id text NOT NULL,run_id text NOT NULL,step text NOT NULL,action text NOT NULL,
- actor text NOT NULL,reason text NOT NULL,at timestamptz NOT NULL DEFAULT now(),FOREIGN KEY(project_id,run_id) REFERENCES flow_runs(project_id,id));
-CREATE INDEX IF NOT EXISTS flow_events_run ON flow_events(project_id,run_id,seq);
-`
-
 // FlowStepSpec defines one DAG step inside a workflow template (G01).
 type FlowStepSpec struct {
 	Key               string                `json:"key" label:"步骤标识" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`

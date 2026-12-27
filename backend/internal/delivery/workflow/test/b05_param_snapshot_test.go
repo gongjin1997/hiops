@@ -388,23 +388,4 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		projRetry.ID, oldDig, newDig, oldSnapID, retried.ParamSnapshotID).Scan(&evCount); err != nil || evCount != 1 {
 		t.Fatalf("Case 4: expected retry event containing both old (%s) and new (%s) snapshot digests, got count=%d err=%v", oldDig, newDig, evCount, err)
 	}
-
-	// Verify v154 migration replay cleanly scrubs any legacy plaintext params/password from exec_steps.input_json.
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO exec_runs(id,env_id,kind,name,status) VALUES('b05-legacy-run','main','delivery_plan','legacy','succeeded')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO exec_steps(id,run_id,step_key,name,executor_type,input_json)
- VALUES('b05-legacy-step','b05-legacy-run','s1','legacy','sqlTool','{"sqlFile":"/a.sql","password":"leaked","params":{"k":"v"}}'::jsonb)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.DB.ExecContext(ctx, workflow.ParamSnapshotSchema); err != nil {
-		t.Fatalf("replay v154 ParamSnapshotSchema failed: %v", err)
-	}
-	var scrubbed string
-	if err := h.DB.QueryRowContext(ctx, `SELECT input_json::text FROM exec_steps WHERE id='b05-legacy-step'`).Scan(&scrubbed); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(scrubbed, "leaked") || strings.Contains(scrubbed, `"password"`) || strings.Contains(scrubbed, `"params"`) {
-		t.Fatalf("v154 migration failed to scrub legacy exec_steps.input_json: %s", scrubbed)
-	}
 }

@@ -664,18 +664,14 @@ spec:
 	}, http.StatusCreated, &tCopyTpl)
 	var tStack deployapi.StackRecord
 	hTamper.API(http.MethodPost, tBase+"/stacks", stepMap{"templateId": tCopyTpl.ID}, http.StatusAccepted, &tStack)
-	// Layer 1: the table refuses a target that lost its node but kept the credential.
-	if _, err := tDB.Exec(`UPDATE ops_basic_targets SET node_id=NULL WHERE node_name='t-node-1'`); err == nil {
-		t.Fatal("expected basic_target_node_identity to reject a target without a node")
-	}
-	// Layer 2: a row the table accepts, marked successful without any node, is still
+	// A row marked successful for a node that is not the one it was given to is
 	// refused by hostaction.Query and never counts as success.
-	writeFixture(t, tDB, `UPDATE ops_basic_targets SET node_id=NULL, credential_hash=NULL, lease_hash=NULL, status='success', finished_at=now(), receipt='{"success":true,"message":"spoofed"}' WHERE node_name='t-node-1'`)
+	writeFixture(t, tDB, `UPDATE ops_basic_targets SET node_id='other', status='success', finished_at=now(), receipt='{"success":true,"message":"spoofed"}' WHERE node_name='t-node-1'`)
 	tFinal := w05WaitStack(t, hTamper, tBase, tStack.ID, 10*time.Second)
 	if tFinal.Status != execution.StatusFailed {
 		t.Fatalf("tampered host-action expected failed, got %s", tFinal.Status)
 	}
-	t.Log("W05 Part 3B passed: a host without an agent is refused; DB CHECK constraint + hostaction.Query both reject a target without its node")
+	t.Log("W05 Part 3B passed: a host without an agent is refused; hostaction.Query rejects a target moved to another node")
 
 	// =========================================================================
 	// PART 3C: Unified execution_adapter guards (CMDB retired, duplicate active

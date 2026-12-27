@@ -14,13 +14,7 @@ import (
 
 func TestAuditReadResolvesDisplayNamePreservingRawIdentityAndSignaturePostgres(t *testing.T) {
 	ctx := context.Background()
-	db := testkit.Postgres(t)
-	if _, err := db.Exec(`CREATE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'immutable'; END $$;` + audit.UnifiedAuditSchema + audit.SignKeyIDSchema); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TABLE iam_users(id text PRIMARY KEY, name text NOT NULL DEFAULT '', username text NOT NULL DEFAULT '')`); err != nil {
-		t.Fatal(err)
-	}
+	db := testkit.Platform(t)
 
 	signer, err := audit.ParseAuditSigner("fixture-audit-hmac-key-0123456789abcdef", false, "")
 	if err != nil {
@@ -32,9 +26,9 @@ func TestAuditReadResolvesDisplayNamePreservingRawIdentityAndSignaturePostgres(t
 	uidFull := "117b8d0f406e3f0e7bdc9087388adc3b"
 	uidUserOnly := "228c9e1a517f401f8ceda198499bed4c"
 	uidDeleted := "339daf2b628051209dfeb2a95aacfe5d"
-	if _, err := db.Exec(`INSERT INTO iam_users(id, name, username) VALUES
-		($1, '运维管理员', 'ops-admin'),
-		($2, '', 'fallback-user')`, uidFull, uidUserOnly); err != nil {
+	if _, err := db.Exec(`INSERT INTO iam_users(id, name, username, password_hash) VALUES
+		($1, '运维管理员', 'ops-admin', 'x'),
+		($2, '', 'fallback-user', 'x')`, uidFull, uidUserOnly); err != nil {
 		t.Fatal(err)
 	}
 

@@ -19,41 +19,6 @@ import (
 	"time"
 )
 
-const ScheduleSchema = `
-ALTER TABLE flow_runs ADD COLUMN IF NOT EXISTS execution_spec jsonb;
-CREATE TABLE IF NOT EXISTS project_schedules (
- project_id text NOT NULL REFERENCES projects(id), id text NOT NULL, name text NOT NULL, owner_id text NOT NULL REFERENCES users(id),
- template_id text NOT NULL, revision integer NOT NULL, bindings jsonb NOT NULL, execution_spec jsonb NOT NULL,
- kind text NOT NULL CHECK(kind IN('once','daily')), timezone text NOT NULL, local_start text NOT NULL,
- missed_policy text NOT NULL CHECK(missed_policy IN('skip','latest')),
- state text NOT NULL CHECK(state IN('active','paused','completed')), next_run_at timestamptz,
- request_key text, fingerprint text NOT NULL,
- created_at timestamptz NOT NULL DEFAULT clock_timestamp(), updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- PRIMARY KEY(project_id,id), UNIQUE(project_id,name), UNIQUE(project_id,owner_id,request_key),
- FOREIGN KEY(project_id,template_id,revision) REFERENCES flow_versions(project_id,template,revision),
- CHECK((state='completed') = (next_run_at IS NULL))
-);
-CREATE INDEX IF NOT EXISTS project_schedules_due ON project_schedules(next_run_at,project_id,id) WHERE state='active';
-CREATE TRIGGER project_schedule_definition_frozen BEFORE UPDATE OF project_id,id,name,owner_id,template_id,revision,bindings,execution_spec,kind,timezone,local_start,missed_policy,request_key,fingerprint
- ON project_schedules FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();
-CREATE TRIGGER workflow_run_snapshot_frozen BEFORE UPDATE OF template,revision,owner_id,execution_spec
- ON flow_runs FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();
-CREATE TABLE IF NOT EXISTS schedule_occurrences (
- project_id text NOT NULL, id text NOT NULL, schedule_id text NOT NULL, requested_by text NOT NULL REFERENCES users(id),
- trigger_kind text NOT NULL CHECK(trigger_kind IN('scheduled','manual')), scheduled_at timestamptz, skipped_through timestamptz,
- request_key text, state text NOT NULL CHECK(state IN('started','skipped','blocked')), workflow_run_id text,
- reason text NOT NULL, blocked_reason text NOT NULL DEFAULT '',
- created_at timestamptz NOT NULL DEFAULT clock_timestamp(), updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- PRIMARY KEY(project_id,id), UNIQUE(project_id,schedule_id,scheduled_at), UNIQUE(project_id,workflow_run_id),
- UNIQUE(project_id,schedule_id,requested_by,request_key), FOREIGN KEY(project_id,schedule_id) REFERENCES project_schedules(project_id,id),
- FOREIGN KEY(project_id,workflow_run_id) REFERENCES flow_runs(project_id,id),
- CHECK((trigger_kind='scheduled') = (scheduled_at IS NOT NULL)), CHECK((trigger_kind='manual') = (request_key IS NOT NULL)),
- CHECK((state='started') = (workflow_run_id IS NOT NULL)),
- CHECK(skipped_through IS NULL OR (state='skipped' AND scheduled_at IS NOT NULL AND skipped_through>=scheduled_at))
-);
-CREATE INDEX IF NOT EXISTS schedule_occurrences_history ON schedule_occurrences(project_id,schedule_id,created_at DESC,id DESC);
-`
-
 // FlowScheduleCreateRequest is the request payload for POST /environments/{project}/schedules (G01).
 type FlowScheduleCreateRequest struct {
 	Name         string                         `json:"name" label:"定时任务名称" required:"true" minLength:"1" maxLength:"150"`

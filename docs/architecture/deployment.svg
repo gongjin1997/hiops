@@ -69,7 +69,7 @@
 <path class="l" d="M764 204 L764 300" marker-end="url(#g)"/>
 <path class="l" d="M944 300 L944 252 L844 252 L844 204" marker-end="url(#g)"/>
 <text class="t" x="644" y="418">启动顺序</text>
-<text class="m" x="644" y="440">config check → migrate → admin init → admin verify → serve</text>
+<text class="m" x="644" y="440">config check → admin init → admin verify → serve</text>
 <text class="s" x="644" y="457">配置在 hiops.yaml，密钥一律用 *_FILE 指向文件</text>
 <rect class="grp" x="32" y="560" width="1136" height="190" rx="14"/>
 <text class="h" x="50" y="587">目标主机</text>

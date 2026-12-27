@@ -23,22 +23,6 @@ import (
 	"hiops/internal/store"
 )
 
-var EnvironmentRegistrySchema = `
-CREATE TABLE ` + store.BootstrapTablePrefix + `environment_registry (
- environment_id text PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
- registry_url text NOT NULL, registry_namespace text NOT NULL, token_realm text NOT NULL,
- auth_mode text NOT NULL CHECK (auth_mode IN ('anonymous','basic','bearer','` + recordformat.V1().Reference.RegistryMode + `')),
- sealed_credentials bytea,
- revision integer NOT NULL CHECK (revision>0),
- CHECK ((auth_mode='anonymous' AND sealed_credentials IS NULL) OR (auth_mode<>'anonymous' AND sealed_credentials IS NOT NULL))
-);
-`
-
-const EnvironmentRegistryPrivateTLSSchema = `
-ALTER TABLE ` + store.BootstrapTablePrefix + `environment_registry ADD COLUMN IF NOT EXISTS ca_cert_pem text NOT NULL DEFAULT '';
-ALTER TABLE ` + store.BootstrapTablePrefix + `environment_registry ADD COLUMN IF NOT EXISTS allow_insecure_http boolean NOT NULL DEFAULT false;
-`
-
 type EnvRegistryConfiguration struct {
 	URL               string `json:"url" label:"镜像仓库地址" required:"true" maxLength:"1024"`
 	Namespace         string `json:"namespace" label:"镜像命名空间" required:"true" maxLength:"255"`

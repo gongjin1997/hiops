@@ -38,11 +38,6 @@ const (
 	testSystemEnvironments  = testNativeAPI + "/system/environments"
 	testEnvironmentPassword = "Isolated-Env-Test-Pass-01"
 	sessionCookieName       = httpx.SessionCookieName
-	baseSchema              = store.BaseSchema
-	catalogSchema           = release.CatalogSchema
-	releaseSchema           = release.ReleaseSchema
-	environmentSchema       = environment.EnvironmentSchema
-	systemEnvironmentSchema = environment.SystemEnvironmentSchema
 
 	scheduleLocalLayout = flow.ScheduleLocalLayout
 )
@@ -110,9 +105,6 @@ func mainEnvServer(t *testing.T, s *Server) *Server {
 	}
 	return envSrv
 }
-func applySchema(ctx context.Context, tx *sql.Tx) error {
-	return app.ApplySchema(ctx, tx)
-}
 func nodeLifecycleInFlight(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
 	return node.NodeLifecycleInFlight(ctx, tx, nodeID)
 }
@@ -172,9 +164,7 @@ func environmentTestDB(t *testing.T) *sql.DB {
 	return testkit.FreshDB(t, dsn)
 }
 
-func environmentNamespace(base, id string) string {
-	return store.EnvSchemaPrefix + store.TokenDigest(base + "\x00" + id)[:32]
-}
+func environmentNamespace(base, id string) string { return store.EnvironmentNamespace(base, id) }
 
 func closeProjectionScopes(s *Server) { _ = s.Close() }
 

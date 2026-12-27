@@ -26,110 +26,6 @@ const (
 	ScriptStatusRevoked         = "revoked"
 )
 
-// ScriptApprovalGuardSchema (Migration v126, PerEnvironment: true) enforces database-level
-// script approval integrity (Issue 7c/d): any UPDATE modifying execution-relevant fields of an
-// approved script automatically resets script_status to 'draft' and clears approval metadata,
-// and a CHECK constraint forbids storing an 'approved' row without a valid 64-hex SHA-256 digest.
-const ScriptApprovalGuardSchema = `
-UPDATE ops_script_t
-SET script_status = 'draft', approved_by = '', approved_at = NULL
-WHERE lower(coalesce(script_status, '')) = 'approved'
-  AND lower(coalesce(sha256, '')) !~ '^[0-9a-f]{64}$';
-
-DO $$
-BEGIN
- IF NOT EXISTS (
-  SELECT 1 FROM pg_constraint
-  WHERE conrelid = 'ops_script_t'::regclass
-    AND conname = 'ops_script_approved_digest_chk'
- ) THEN
-  ALTER TABLE ops_script_t
-   ADD CONSTRAINT ops_script_approved_digest_chk
-   CHECK (lower(coalesce(script_status, '')) <> 'approved' OR lower(coalesce(sha256, '')) ~ '^[0-9a-f]{64}$');
- END IF;
-END $$;
-
-CREATE OR REPLACE FUNCTION ops_script_reset_approval() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
- IF lower(coalesce(OLD.script_status, '')) = 'approved'
-    AND (
-      coalesce(NEW.content, ''),
-      lower(coalesce(NEW.type, '')),
-      coalesce(NEW.execute_user, ''),
-      coalesce(NEW.param_rules, '{}'::jsonb),
-      coalesce(NEW.outputs, '[]'::jsonb),
-      coalesce(NEW.parameters, ''),
-      lower(coalesce(NEW.sha256, ''))
-    ) IS DISTINCT FROM (
-      coalesce(OLD.content, ''),
-      lower(coalesce(OLD.type, '')),
-      coalesce(OLD.execute_user, ''),
-      coalesce(OLD.param_rules, '{}'::jsonb),
-      coalesce(OLD.outputs, '[]'::jsonb),
-      coalesce(OLD.parameters, ''),
-      lower(coalesce(OLD.sha256, ''))
-    ) THEN
-  NEW.script_status := 'draft';
-  NEW.approved_by := '';
-  NEW.approved_at := NULL;
- END IF;
- RETURN NEW;
-END $$;
-
-DROP TRIGGER IF EXISTS ops_script_reset_approval ON ops_script_t;
-CREATE TRIGGER ops_script_reset_approval BEFORE UPDATE ON ops_script_t
- FOR EACH ROW EXECUTE FUNCTION ops_script_reset_approval();
-`
-
-// DropScriptResetApprovalTriggerSchema (Migration v158, PerEnvironment: true, 任务书 Z5) drops
-// the legacy trigger that reset approved scripts back to draft on edit, while keeping the
-// ops_script_approved_digest_chk 64-hex SHA-256 CHECK constraint so Agent digest integrity stays enforced.
-const DropScriptResetApprovalTriggerSchema = `
-DO $$
-BEGIN
-  IF to_regclass('ops_script_t') IS NOT NULL THEN
-    EXECUTE 'DROP TRIGGER IF EXISTS ops_script_reset_approval ON ops_script_t';
-  END IF;
-  IF to_regclass('ops_scripts') IS NOT NULL THEN
-    EXECUTE 'DROP TRIGGER IF EXISTS ops_script_reset_approval ON ops_scripts';
-  END IF;
-END $$;
-DROP FUNCTION IF EXISTS ops_script_reset_approval();
-`
-
-// ScriptRegistrySchema extends ops_script_t with approval lifecycle metadata,
-// parameter validation rules, and tracks per-node signed registry sync state (P3-07, 方案 3.7).
-const ScriptRegistrySchema = `
-ALTER TABLE ops_script_t ADD COLUMN IF NOT EXISTS sha256 text NOT NULL DEFAULT '';
-ALTER TABLE ops_script_t ADD COLUMN IF NOT EXISTS execute_user text NOT NULL DEFAULT '';
-ALTER TABLE ops_script_t ADD COLUMN IF NOT EXISTS param_rules jsonb NOT NULL DEFAULT '{}'::jsonb;
-ALTER TABLE ops_script_t ADD COLUMN IF NOT EXISTS outputs jsonb NOT NULL DEFAULT '[]'::jsonb;
-ALTER TABLE ops_script_t ADD COLUMN IF NOT EXISTS submitted_by text NOT NULL DEFAULT '';
-ALTER TABLE ops_script_t ADD COLUMN IF NOT EXISTS submitted_at timestamptz;
-ALTER TABLE ops_script_t ADD COLUMN IF NOT EXISTS approved_by text NOT NULL DEFAULT '';
-ALTER TABLE ops_script_t ADD COLUMN IF NOT EXISTS approved_at timestamptz;
-ALTER TABLE ops_script_t ADD COLUMN IF NOT EXISTS revoked_by text NOT NULL DEFAULT '';
-ALTER TABLE ops_script_t ADD COLUMN IF NOT EXISTS revoked_at timestamptz;
-ALTER TABLE ops_script_t ADD COLUMN IF NOT EXISTS approval_comment text NOT NULL DEFAULT '';
-ALTER TABLE ops_script_t ADD COLUMN IF NOT EXISTS registry_revision bigint NOT NULL DEFAULT 1;
-
-CREATE TABLE IF NOT EXISTS ops_script_registry_meta(
- app_id text PRIMARY KEY,
- revision bigint NOT NULL DEFAULT 1,
- updated_at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS ops_node_script_sync(
- node_id text PRIMARY KEY,
- project_id text NOT NULL DEFAULT '',
- node_name text NOT NULL DEFAULT '',
- synced_revision bigint NOT NULL DEFAULT 0,
- synced_digests jsonb NOT NULL DEFAULT '[]'::jsonb,
- synced_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS ops_node_script_sync_project ON ops_node_script_sync(project_id, node_name);
-`
-
 type ScriptRecord struct {
 	ID              string            `json:"id"`
 	AppID           string            `json:"appId"`
@@ -224,17 +120,6 @@ func ScriptStatusLabel(status string) string {
 	default:
 		return "待确认（升级前登记）"
 	}
-}
-
-func scriptRegistryColumnsExist(ctx context.Context, tx *sql.Tx) bool {
-	var ok bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM information_schema.columns
- WHERE table_schema = ANY(current_schemas(false)) AND table_name='ops_scripts' AND column_name='param_rules'
-)`).Scan(&ok); err != nil {
-		return false
-	}
-	return ok
 }
 
 func bumpScriptRegistryRevisionTx(ctx context.Context, tx *sql.Tx, app string) (int64, error) {
@@ -729,8 +614,6 @@ func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, project, app, scri
 		return res, nil
 	}
 
-	hasSyncTable := false
-	_ = tx.QueryRowContext(ctx, `SELECT to_regclass('ops_node_script_sync') IS NOT NULL`).Scan(&hasSyncTable)
 	for _, rawHost := range targetHosts {
 		host := strings.TrimSpace(rawHost)
 		if host == "" {
@@ -741,24 +624,20 @@ func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, project, app, scri
 		if err == nil {
 			synced := false
 			reason := ""
-			if hasSyncTable {
-				var rawDigests []byte
-				serr := tx.QueryRowContext(ctx, `SELECT synced_digests FROM ops_node_script_sync WHERE node_id=$1`, nodeID).Scan(&rawDigests)
-				if errors.Is(serr, sql.ErrNoRows) {
-					reason = "节点尚未同步签名脚本登记缓存"
-				} else if serr != nil {
-					return res, serr
-				} else {
-					var digests []string
-					_ = json.Unmarshal(rawDigests, &digests)
-					if slices.Contains(digests, rec.Digest) {
-						synced = true
-					} else {
-						reason = "节点本地签名缓存未包含当前脚本摘要"
-					}
-				}
+			var rawDigests []byte
+			serr := tx.QueryRowContext(ctx, `SELECT synced_digests FROM ops_node_script_sync WHERE node_id=$1`, nodeID).Scan(&rawDigests)
+			if errors.Is(serr, sql.ErrNoRows) {
+				reason = "节点尚未同步签名脚本登记缓存"
+			} else if serr != nil {
+				return res, serr
 			} else {
-				reason = "节点脚本同步表尚未初始化"
+				var digests []string
+				_ = json.Unmarshal(rawDigests, &digests)
+				if slices.Contains(digests, rec.Digest) {
+					synced = true
+				} else {
+					reason = "节点本地签名缓存未包含当前脚本摘要"
+				}
 			}
 			res.Nodes = append(res.Nodes, ScriptNodeSyncStatus{
 				HostName:   host,
@@ -853,10 +732,6 @@ func verifyAgentTargetsScriptSyncedTx(ctx context.Context, tx *sql.Tx, app, dige
 	}
 	if digestMismatch {
 		return BasicInvalid(fmt.Sprintf("脚本「%s」内容与登记摘要不一致，已禁止执行，请前往「运维作业 › 脚本仓库」重新保存登记后再试", scriptName))
-	}
-	var hasSyncTable bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('ops_node_script_sync') IS NOT NULL`).Scan(&hasSyncTable); err != nil || !hasSyncTable {
-		return nil
 	}
 	var missing []string
 	for _, tgt := range targets {

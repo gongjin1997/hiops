@@ -64,16 +64,11 @@ LIMIT 1`, envID, ref).Scan(&nodeID, &disabled, &retired)
 
 		// Fallback to environment-scoped CMDB host instances when envQ is provided.
 		if envScoped != nil {
-			var hasTable, known, usable bool
-			if err := envScoped.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasTable); err != nil {
-				return err
-			}
-			if hasTable {
-				if err := envScoped.QueryRowContext(ctx, `
+			var known, usable bool
+			if err := envScoped.QueryRowContext(ctx, `
 SELECT count(*)>0, coalesce(bool_or(`+hostref.InUse("h")+`),false) FROM cmdb_instances h
 WHERE kind='cmdb_host_t' AND (id=$1 OR payload->>'host_name'=$1 OR payload->>'host_innerip'=$1)`, ref).Scan(&known, &usable); err != nil {
-					return err
-				}
+				return err
 			}
 			if known && !usable {
 				problems = append(problems, fmt.Sprintf("%s（已退服）", ref))

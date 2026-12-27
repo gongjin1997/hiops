@@ -75,8 +75,6 @@ type AgentConfig struct {
 	SupervisorTrust    string `yaml:"supervisor_trust"`
 
 	// 已停用。旧节点的配置里可能还写着它，认得它才不会在升级后启动失败。
-	OperationsFile  any `yaml:"operations_file"`
-	StackStatusFile any `yaml:"stack_status_file"`
 }
 
 type DeliveryConfig struct {
@@ -139,50 +137,6 @@ var secretDirectHints = map[string]string{
 	"HIOPS_AGENT_TOKEN":                      "HIOPS_AGENT_TOKEN_FILE",
 }
 
-// movedSystemSettingHints names the settings that left the file: some are now
-// managed on a page, the others no longer exist. A value for one of them stops
-// the start with this hint, so nobody relies on a setting that has no effect.
-var movedSystemSettingHints = map[string]map[string]string{
-	"server": {
-		"external_url": "已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
-	},
-	"security": {
-		"outbound_allowlist": "已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
-		"outbound_strict":    "已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
-		"sensitive_words":    "已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
-		"session_ttl":        "已移除，会话策略请前往“系统管理 › 集成配置 › 安全”（认证策略）维护",
-		"encrypt_algorithm":  "已移除：配置密钥固定用 AES 加密，请删掉这一项",
-		"sm4_work_key_file":  "已移除：配置密钥固定用 AES 加密，请删掉这一项",
-	},
-	"exec": {
-		"salt_error_keywords": "已移除：平台不再使用 Salt，请删掉这一项",
-	},
-	"delivery": {
-		"parameter_archive_months": "已移除：这一项不起作用，请删掉",
-	},
-	"software": {
-		"manual_upload": "已移除：这一项不起作用，请删掉",
-	},
-	"maintenance": {
-		"timezone": "已移除：这一项不起作用，请删掉",
-	},
-	"audit": {
-		"operation_log_days": "已移除：操作记录随审计一起保留，天数请前往“系统管理 › 集成配置 › 安全”维护（下限 180 天）",
-	},
-}
-
-// movedSettingEnvHint reports whether an environment variable sets one of them.
-func movedSettingEnvHint(env string) (string, bool) {
-	for section, keys := range movedSystemSettingHints {
-		for key, hint := range keys {
-			if env == "HIOPS_"+strings.ToUpper(section+"_"+key) {
-				return fmt.Sprintf("配置项 %s.%s（%s）%s", section, key, env, hint), true
-			}
-		}
-	}
-	return "", false
-}
-
 var knownEnvVars = map[string]bool{
 	"HIOPS_CONFIG_FILE": true,
 
@@ -213,7 +167,6 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_AGENT_EXCHANGE_PREFIX":      true,
 	"HIOPS_AGENT_EXCHANGE_ROOT":        true,
 	"HIOPS_AGENT_NODE_ID":              true,
-	"HIOPS_AGENT_OPERATIONS_FILE":      true, // 已停用，只为旧节点能启动
 	"HIOPS_AGENT_PEER_CHECKS_FILE":     true,
 	"HIOPS_AGENT_PROVISION_BOOT_DIR":   true,
 	"HIOPS_AGENT_PROVISION_BOOT_NONCE": true,
@@ -222,7 +175,6 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_AGENT_ROOT":                 true,
 	"HIOPS_AGENT_SERVER":               true,
 	"HIOPS_AGENT_SERVICES_FILE":        true,
-	"HIOPS_AGENT_STACK_STATUS_FILE":    true, // 已停用，只为旧节点能启动
 	"HIOPS_AGENT_SUPERVISOR_RELEASES":  true,
 	"HIOPS_AGENT_SUPERVISOR_STATE":     true,
 	"HIOPS_AGENT_SUPERVISOR_TRUST":     true,
@@ -344,8 +296,6 @@ func LoadWithOptions(configPath string, environ []string, opts LoadOptions) (Con
 	return cfg, secrets, nil
 }
 
-const removedSettingsHint = "过渡配置已停止支持。早于 0.9 的实例请先使用 0.9 过渡版升级，已升级实例请移除旧配置并在平台内管理设置"
-
 func parseEnv(environ []string) (map[string]string, error) {
 	out := make(map[string]string, len(environ))
 	for _, entry := range environ {
@@ -353,19 +303,10 @@ func parseEnv(environ []string) (map[string]string, error) {
 		if !ok {
 			continue
 		}
-		if strings.HasPrefix(key, "HIOPS_TRANSITION_") {
-			return nil, errors.New(removedSettingsHint)
-		}
 		if strings.HasPrefix(key, "HIOPS_") {
 			if replacement, isDirectSecret := secretDirectHints[key]; isDirectSecret {
 				if strings.TrimSpace(value) != "" {
 					return nil, fmt.Errorf("密钥配置项 %s 不能直接通过环境变量传入，请改用 %s 指定密钥文件", key, replacement)
-				}
-				continue
-			}
-			if hint, isMoved := movedSettingEnvHint(key); isMoved {
-				if strings.TrimSpace(value) != "" {
-					return nil, errors.New(hint)
 				}
 				continue
 			}
@@ -388,9 +329,6 @@ func loadYAML(cfg *Config, path string, explicit bool) error {
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil
-	}
-	if err := checkMovedYAMLKeys(raw); err != nil {
-		return fmt.Errorf("配置文件 %s 包含已迁出的配置项: %w", path, err)
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
@@ -778,26 +716,4 @@ func (c Config) Warnings(s Secrets) []string {
 		warnings = append(warnings, "未配置版本制品库目录（software.package_root / HIOPS_SOFTWARE_PACKAGE_ROOT），将无法引入产品版本")
 	}
 	return warnings
-}
-
-func checkMovedYAMLKeys(raw []byte) error {
-	var top map[string]any
-	if err := yaml.Unmarshal(raw, &top); err != nil {
-		return nil
-	}
-	if _, present := top["transition"]; present {
-		return errors.New(removedSettingsHint)
-	}
-	for section, keys := range movedSystemSettingHints {
-		sub, ok := top[section].(map[string]any)
-		if !ok {
-			continue
-		}
-		for key, hint := range keys {
-			if _, present := sub[key]; present {
-				return fmt.Errorf("配置项 %s.%s %s", section, key, hint)
-			}
-		}
-	}
-	return nil
 }

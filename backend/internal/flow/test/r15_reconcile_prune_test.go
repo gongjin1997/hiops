@@ -14,10 +14,14 @@ import (
 // its latest finished reconcile row stays, so the table no longer grows by one
 // row per flow per second.
 func TestFlowReconcileKeepsOnlyLatestDoneRowPostgres(t *testing.T) {
-	db := testkit.Postgres(t)
-	if _, err := db.Exec(scheduler.Schema + `
-CREATE TABLE flow_runs (project_id text NOT NULL, id text NOT NULL, state text NOT NULL);
-INSERT INTO flow_runs VALUES ('main', 'run-1', 'running'), ('main', 'run-2', 'cancelling'), ('main', 'run-3', 'succeeded');`); err != nil {
+	db := testkit.Platform(t)
+	if _, err := db.Exec(`
+INSERT INTO iam_users(id,username,name,password_hash) VALUES ('owner','owner','owner','x');
+INSERT INTO env_environments(id,name) VALUES ('main','main') ON CONFLICT DO NOTHING;
+INSERT INTO flow_templates(project_id,id,name,revision) VALUES ('main','template','template',1);
+INSERT INTO flow_versions(project_id,template,revision,spec) VALUES ('main','template',1,'{}');
+INSERT INTO flow_runs(project_id,id,template,revision,owner_id,state,intent_key,fingerprint)
+SELECT 'main', id, 'template', 1, 'owner', state, id, id FROM (VALUES ('run-1','running'),('run-2','cancelling'),('run-3','succeeded')) v(id,state)`); err != nil {
 		t.Fatal(err)
 	}
 	var advanced atomic.Int32

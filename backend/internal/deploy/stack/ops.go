@@ -15,57 +15,6 @@ import (
 	"hiops/internal/observe"
 )
 
-// StackOpsSchema defines per-environment database tables for deployment template
-// "堆栈运维" configurations: commands (commandName -> approved script -> params)
-// and status checks (reusing observe service check types).
-const StackOpsSchema = `
-CREATE TABLE IF NOT EXISTS deploy_template_stack_commands (
- id text PRIMARY KEY,
- app_id text NOT NULL,
- template_id text NOT NULL,
- template_version text NOT NULL DEFAULT '',
- command_name text NOT NULL,
- script_id text NOT NULL,
- script_name text NOT NULL DEFAULT '',
- param_mappings jsonb NOT NULL DEFAULT '{}'::jsonb,
- timeout_seconds integer NOT NULL DEFAULT 300 CHECK (timeout_seconds > 0 AND timeout_seconds <= 86400),
- exec_user text NOT NULL DEFAULT '',
- created_by text NOT NULL DEFAULT '',
- created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- updated_by text NOT NULL DEFAULT '',
- updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- UNIQUE(app_id, template_id, template_version, command_name)
-);
-CREATE INDEX IF NOT EXISTS deploy_template_stack_commands_tpl_idx
- ON deploy_template_stack_commands(app_id, template_id, template_version);
-
-CREATE TABLE IF NOT EXISTS deploy_template_stack_checks (
- id text PRIMARY KEY,
- app_id text NOT NULL,
- template_id text NOT NULL,
- template_version text NOT NULL DEFAULT '',
- name text NOT NULL,
- check_type text NOT NULL CHECK (check_type IN ('http','tcp','process','script')),
- config jsonb NOT NULL DEFAULT '{}'::jsonb,
- timeout_seconds integer NOT NULL DEFAULT 15 CHECK (timeout_seconds > 0 AND timeout_seconds <= 300),
- created_by text NOT NULL DEFAULT '',
- created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- updated_by text NOT NULL DEFAULT '',
- updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- UNIQUE(app_id, template_id, template_version, name)
-);
-CREATE INDEX IF NOT EXISTS deploy_template_stack_checks_tpl_idx
- ON deploy_template_stack_checks(app_id, template_id, template_version);
-`
-
-func stackOpsTablesExist(ctx context.Context, tx *sql.Tx) bool {
-	var ok bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('deploy_template_stack_commands') IS NOT NULL AND to_regclass('deploy_template_stack_checks') IS NOT NULL`).Scan(&ok); err != nil {
-		return false
-	}
-	return ok
-}
-
 // GetTemplateStackOpsTx reads the "堆栈运维" commands and status checks for a
 // deployment template version, annotating each command with its script status.
 func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, templateVersion string) (contract.StackOpsConfig, error) {
@@ -75,10 +24,6 @@ func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, tem
 		Commands:        []contract.StackOpsCommand{},
 		StatusChecks:    []contract.StackOpsCheck{},
 	}
-	if !stackOpsTablesExist(ctx, tx) {
-		return cfg, nil
-	}
-	hasScripts := contract.ScriptTableExists(ctx, tx)
 	cmdRows, err := tx.QueryContext(ctx, `SELECT id, command_name, script_id, script_name, param_mappings, timeout_seconds, exec_user, updated_at
  FROM deploy_template_stack_commands
  WHERE app_id=$1 AND template_id=$2 AND template_version=$3
@@ -109,16 +54,14 @@ func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, tem
 	}
 	cmdRows.Close()
 
-	if hasScripts {
-		for i := range cfg.Commands {
-			status, name, err := lookupStackScriptStatusTx(ctx, tx, app, cfg.Commands[i].ScriptID)
-			if err != nil {
-				return cfg, err
-			}
-			cfg.Commands[i].ScriptStatus = status
-			if name != "" {
-				cfg.Commands[i].ScriptName = name
-			}
+	for i := range cfg.Commands {
+		status, name, err := lookupStackScriptStatusTx(ctx, tx, app, cfg.Commands[i].ScriptID)
+		if err != nil {
+			return cfg, err
+		}
+		cfg.Commands[i].ScriptStatus = status
+		if name != "" {
+			cfg.Commands[i].ScriptName = name
 		}
 	}
 
@@ -173,17 +116,11 @@ func lookupStackScriptStatusTx(ctx context.Context, tx *sql.Tx, app, scriptID st
 	return normalizeStackScriptStatus(rawStatus.String), name, nil
 }
 
-var (
-	ErrStackOpsNotInitialized = contract.ModelError("当前环境尚未初始化堆栈运维配置表")
-	ErrInvalidTemplateID      = contract.ModelError("部署模板标识无效")
-)
+var ErrInvalidTemplateID = contract.ModelError("部署模板标识无效")
 
 // SaveTemplateStackOpsTx validates and atomically replaces the "堆栈运维"
 // commands and status checks for a deployment template version.
 func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, templateVersion, actor string, commands []contract.StackOpsCommand, checks []contract.StackOpsCheck) (contract.StackOpsConfig, error) {
-	if !stackOpsTablesExist(ctx, tx) {
-		return contract.StackOpsConfig{}, ErrStackOpsNotInitialized
-	}
 	if strings.TrimSpace(templateID) == "" || !contract.ValidCloudComputeID(templateID) {
 		return contract.StackOpsConfig{}, ErrInvalidTemplateID
 	}
@@ -200,11 +137,8 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 	if err := contract.LockModelWrites(ctx, tx); err != nil {
 		return contract.StackOpsConfig{}, err
 	}
-	hasScripts := contract.ScriptTableExists(ctx, tx)
-	if hasScripts {
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+app); err != nil {
-			return contract.StackOpsConfig{}, err
-		}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+app); err != nil {
+		return contract.StackOpsConfig{}, err
 	}
 	seenCmd := map[string]bool{}
 	cleanCmds := make([]contract.StackOpsCommand, 0, len(commands))
@@ -229,24 +163,22 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 			return contract.StackOpsConfig{}, fe.Err()
 		}
 		scriptName := strings.TrimSpace(cmd.ScriptName)
-		if hasScripts {
-			status, foundName, err := lookupStackScriptStatusTx(ctx, tx, app, scriptID)
-			if err != nil {
-				return contract.StackOpsConfig{}, err
-			}
-			if status == "missing" {
-				var fe httpx.FieldErrors
-				fe.Add(prefix+".scriptId", "命令["+name+"]绑定的脚本不存在，请前往「运维作业 › 脚本仓库」新建并保存登记")
-				return contract.StackOpsConfig{}, fe.Err()
-			}
-			if status != "approved" {
-				var fe httpx.FieldErrors
-				fe.Add(prefix+".scriptId", "命令["+name+"]绑定的脚本未处于已登记状态("+status+")，请前往「运维作业 › 脚本仓库」保存登记")
-				return contract.StackOpsConfig{}, fe.Err()
-			}
-			if foundName != "" {
-				scriptName = foundName
-			}
+		status, foundName, err := lookupStackScriptStatusTx(ctx, tx, app, scriptID)
+		if err != nil {
+			return contract.StackOpsConfig{}, err
+		}
+		if status == "missing" {
+			var fe httpx.FieldErrors
+			fe.Add(prefix+".scriptId", "命令["+name+"]绑定的脚本不存在，请前往「运维作业 › 脚本仓库」新建并保存登记")
+			return contract.StackOpsConfig{}, fe.Err()
+		}
+		if status != "approved" {
+			var fe httpx.FieldErrors
+			fe.Add(prefix+".scriptId", "命令["+name+"]绑定的脚本未处于已登记状态("+status+")，请前往「运维作业 › 脚本仓库」保存登记")
+			return contract.StackOpsConfig{}, fe.Err()
+		}
+		if foundName != "" {
+			scriptName = foundName
 		}
 		timeout := cmd.TimeoutSeconds
 		if timeout <= 0 {

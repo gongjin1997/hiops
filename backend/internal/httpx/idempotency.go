@@ -22,25 +22,6 @@ const (
 	maxIdempotencyBodyBytes   = 2 << 20
 )
 
-// IdempotencySchema creates the control-plane idempotency key store (Migration v145, P5-01).
-const IdempotencySchema = `
-CREATE TABLE IF NOT EXISTS api_idempotency_keys (
- scope_key text NOT NULL,
- idem_key text NOT NULL,
- actor_id text NOT NULL DEFAULT '',
- method text NOT NULL,
- path text NOT NULL,
- request_sha256 text NOT NULL,
- status_code integer NOT NULL,
- content_type text NOT NULL DEFAULT 'application/json; charset=utf-8',
- response_body bytea NOT NULL DEFAULT ''::bytea,
- created_at timestamptz NOT NULL DEFAULT now(),
- expires_at timestamptz NOT NULL,
- PRIMARY KEY (scope_key, idem_key)
-);
-CREATE INDEX IF NOT EXISTS api_idempotency_keys_expires_idx ON api_idempotency_keys(expires_at);
-`
-
 func validIdempotencyKey(key string) bool {
 	if len(key) == 0 || len(key) > maxIdempotencyKeyLen {
 		return false

@@ -265,9 +265,6 @@ func count(ctx context.Context, scope catalog.Scope) (t tally, err error) {
 // loadModelGroups 读旧版的模型分组名称，环境自己改过名的优先。
 func loadModelGroups(ctx context.Context, scope catalog.Scope) (map[string]string, error) {
 	names := map[string]string{}
-	if exists, err := catalog.TableExists(ctx, scope.DB, "cmdb_model_groups"); err != nil || !exists {
-		return names, err
-	}
 	rows, err := scope.DB.QueryContext(ctx, `SELECT COALESCE(NULLIF(payload->>'uniqueId',''),payload->>'code',''),COALESCE(NULLIF(payload->>'groupName',''),payload->>'name','')
  FROM cmdb_model_groups WHERE COALESCE(payload->>'appid','') IN ('','`+catalog.SystemApp+`',$1) ORDER BY (payload->>'appid'=$1) NULLS FIRST,seq`, scope.App)
 	if err != nil {

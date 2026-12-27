@@ -9,9 +9,6 @@ import (
 	"hiops/internal/execution"
 )
 
-//go:embed dashboard.sql
-var DashboardSchema string
-
 // VisitStandaloneJobsTx reads the scoped environment, where appid identifies
 // an application, not the environment. Transport jobs belong to their parent
 // execution. Direct stack commands and stack configuration pushes are jobs.

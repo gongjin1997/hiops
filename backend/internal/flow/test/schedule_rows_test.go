@@ -7,7 +7,6 @@ import (
 
 	"github.com/lib/pq"
 
-	"hiops/internal/app"
 	"hiops/internal/testkit"
 )
 
@@ -43,17 +42,9 @@ func requireScheduleViolation(t *testing.T, err error, constraint string) {
 	}
 }
 
-func migrateSchedules(t *testing.T, db *sql.DB) {
-	t.Helper()
-	if err := app.MigrateSchema(t.Context(), db, "main"); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestScheduleRowsPostgres(t *testing.T) {
 	ctx := t.Context()
-	db := testkit.Postgres(t)
-	migrateSchedules(t, db)
+	db := testkit.Platform(t)
 	seedScheduleTemplate(t, db)
 	for _, kind := range []string{"once", "daily", "weekly"} {
 		if err := insertSchedule(t, db, kind); err != nil {
@@ -61,7 +52,7 @@ func TestScheduleRowsPostgres(t *testing.T) {
 		}
 	}
 	for _, kind := range []string{"monthly", "WEEKLY", ""} {
-		requireScheduleViolation(t, insertSchedule(t, db, kind), "project_schedules_kind_check")
+		requireScheduleViolation(t, insertSchedule(t, db, kind), "flow_schedules_kind_check")
 	}
 	// UPDATE OF blocks even a write of the existing value. Exercise every
 	// frozen column separately so a missing column cannot hide behind another.

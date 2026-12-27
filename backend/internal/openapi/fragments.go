@@ -137,22 +137,6 @@ func baseSchemas() map[string]any {
 				"config":          map[string]any{"type": "object", "additionalProperties": true},
 			},
 		},
-		"UpgradeLeftoverItem": map[string]any{
-			"type":     "object",
-			"required": []string{"id", "migration", "category", "source", "itemKey", "reason"},
-			"properties": map[string]any{
-				"id":             map[string]any{"type": "integer"},
-				"migration":      map[string]any{"type": "integer"},
-				"category":       map[string]any{"type": "string"},
-				"environmentId":  map[string]any{"type": "string"},
-				"source":         map[string]any{"type": "string"},
-				"itemKey":        map[string]any{"type": "string"},
-				"reason":         map[string]any{"type": "string"},
-				"resolvedBy":     map[string]any{"type": "string"},
-				"resolutionNote": map[string]any{"type": "string"},
-				"payload":        map[string]any{"type": "object", "additionalProperties": true},
-			},
-		},
 		"NavigationItem": map[string]any{
 			"type":     "object",
 			"required": []string{"id", "code", "name", "path"},

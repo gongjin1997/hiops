@@ -74,47 +74,6 @@ func init() {
 	})
 }
 
-// PlanApprovalSchema defines Migration v150:
-//   - Change plans become immutable plan-digest approval envelopes (Issue 38 / P5-05)
-//   - DB trigger forbids modifying spec/plan_digest once approved
-//   - Release records gain max_concurrent_downloads, max_concurrent_installs (Issue 28b),
-//     execution_run_id linkage, and generic-tar package format support.
-const PlanApprovalSchema = `
-ALTER TABLE release_change_plans ADD COLUMN IF NOT EXISTS plan_kind text NOT NULL DEFAULT 'release';
-ALTER TABLE release_change_plans ADD COLUMN IF NOT EXISTS plan_ref text NOT NULL DEFAULT '';
-ALTER TABLE release_change_plans ADD COLUMN IF NOT EXISTS plan_digest text NOT NULL DEFAULT '';
-ALTER TABLE release_change_plans ADD COLUMN IF NOT EXISTS plan_summary jsonb NOT NULL DEFAULT '{}'::jsonb;
-ALTER TABLE release_change_plans ADD COLUMN IF NOT EXISTS approved_digest text NOT NULL DEFAULT '';
-CREATE INDEX IF NOT EXISTS release_change_plans_digest_idx ON release_change_plans(project_id, plan_kind, approved_digest);
-
-ALTER TABLE release_records ADD COLUMN IF NOT EXISTS max_concurrent_downloads integer NOT NULL DEFAULT 0 CHECK (max_concurrent_downloads >= 0);
-ALTER TABLE release_records ADD COLUMN IF NOT EXISTS max_concurrent_installs integer NOT NULL DEFAULT 0 CHECK (max_concurrent_installs >= 0);
-ALTER TABLE release_records ADD COLUMN IF NOT EXISTS execution_run_id text NOT NULL DEFAULT '';
-ALTER TABLE release_records DROP CONSTRAINT IF EXISTS relay_releases_package_format_check;
-ALTER TABLE release_records DROP CONSTRAINT IF EXISTS release_records_package_format_check;
-ALTER TABLE release_records ADD CONSTRAINT release_records_package_format_check CHECK (package_format IN ('','executable','elasticsearch-tar','generic-tar'));
-
-CREATE OR REPLACE FUNCTION hiops_change_plan_approved_immutable() RETURNS trigger AS $$
-BEGIN
- IF OLD.state <> 'submitted' THEN
-  IF NEW.spec IS DISTINCT FROM OLD.spec
-   OR NEW.plan_kind IS DISTINCT FROM OLD.plan_kind
-   OR NEW.plan_ref IS DISTINCT FROM OLD.plan_ref
-   OR NEW.plan_digest IS DISTINCT FROM OLD.plan_digest
-   OR (OLD.approved_digest <> '' AND NEW.approved_digest IS DISTINCT FROM OLD.approved_digest) THEN
-   RAISE EXCEPTION '变更单批准后计划内容与摘要不可修改（问题 38）';
-  END IF;
- END IF;
- RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS release_change_plans_approved_immutable_trg ON release_change_plans;
-CREATE TRIGGER release_change_plans_approved_immutable_trg
- BEFORE UPDATE ON release_change_plans
- FOR EACH ROW EXECUTE FUNCTION hiops_change_plan_approved_immutable();
-`
-
 type downloadConcurrencyTracker struct {
 	mu     sync.Mutex
 	active map[string]int

@@ -736,7 +736,7 @@ FROM upgrade_events WHERE upgrade_id = $1 ORDER BY seq`, rec.ID)
 
 func currentSchemaVersionTx(ctx context.Context, tx *sql.Tx) (int, error) {
 	var schemaVer int
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM store_schema_versions`).Scan(&schemaVer)
+	err := tx.QueryRowContext(ctx, `SELECT version FROM schema_version`).Scan(&schemaVer)
 	return schemaVer, err
 }
 

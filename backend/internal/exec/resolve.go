@@ -12,15 +12,13 @@ import (
 // with ErrHostRetired (方案 6.1); a retired machine whose name was given to a new
 // one does not count. A host without exactly one active node is ErrHostUnregistered.
 func ResolveTargetsTx(ctx context.Context, tx *sql.Tx, project string, targets []Target) ([]Target, error) {
-	var hasCMDB bool
-	_ = tx.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasCMDB)
 	out := make([]Target, len(targets))
 	for i, target := range targets {
 		resolved := target
 		if resolved.Environment == "" {
 			resolved.Environment = project
 		}
-		if hasCMDB && resolved.HostName != "" {
+		if resolved.HostName != "" {
 			var cmdbRetired bool
 			if err := tx.QueryRowContext(ctx, `SELECT `+hostref.OnlyRetired("$1::text", "$2::text"), resolved.HostName, resolved.Address).Scan(&cmdbRetired); err != nil {
 				return nil, err

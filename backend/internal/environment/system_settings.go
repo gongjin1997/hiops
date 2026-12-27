@@ -20,19 +20,6 @@ import (
 	"hiops/internal/retention"
 )
 
-// SystemSettingsSchema (Migration v121, PerEnvironment: false) persists platform-level
-// runtime settings maintained inside "系统管理 › 集成配置" (方案 3.9, P4-15).
-const SystemSettingsSchema = `
-CREATE TABLE IF NOT EXISTS system_settings (
- key text PRIMARY KEY,
- category text NOT NULL,
- value jsonb NOT NULL,
- updated_by text NOT NULL DEFAULT '',
- updated_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS system_settings_category_idx ON system_settings(category, key);
-`
-
 const (
 	SettingOutboundStrict     = "security.outbound_strict"
 	SettingOutboundAllowlist  = "security.outbound_allowlist"

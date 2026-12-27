@@ -316,7 +316,7 @@ base=pathlib.Path(sys.argv[1]);src=base/'source';dst=base/'restored'
 def read(d,sql):
  n='hiops-db-'+hashlib.sha256(str(d).encode()).hexdigest()[:12]
  return subprocess.check_output(['docker','exec',n,'psql','-X','-U','hiops','-d','hiops','-Atqc',sql],text=True).strip()
-for table in ['env_environments','env_targets','iam_memberships','env_storages','env_registries','approval_resource_requests','delivery_product_versions','delivery_version_artifacts','flow_runs','flow_steps','flow_events','release_records','release_tasks','audit_env_events','store_schema_versions']:
+for table in ['env_environments','env_targets','iam_memberships','env_storages','env_registries','approval_resource_requests','delivery_product_versions','delivery_version_artifacts','flow_runs','flow_steps','flow_events','release_records','release_tasks','audit_env_events','schema_version']:
  q='select count(*) from '+table
  assert read(src,q)==read(dst,q), table
 # The restored-version check logs in/out against restored, appending auth.login/auth.logout platform audit rows.

@@ -76,13 +76,10 @@ func (s *Service) openJobSource(w http.ResponseWriter, r *http.Request, permissi
 	return src, true
 }
 
-// An environment pool resolves environment tables first, then platform
-// tables. Never let a missing local table fall through to a control copy.
-func (src jobSource) bound(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, table string) bool {
+// bound reports whether the transaction runs on the tables of this environment.
+func (src jobSource) bound(w http.ResponseWriter, ctx context.Context, tx *sql.Tx) bool {
 	var ok bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages e JOIN pg_namespace n ON n.nspname=e.namespace
-        JOIN pg_class c ON c.relnamespace=n.oid AND c.oid=to_regclass($2)
-        WHERE e.environment_id=$1 AND e.namespace=current_schema())`, src.env, table).Scan(&ok)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, src.env).Scan(&ok)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return false

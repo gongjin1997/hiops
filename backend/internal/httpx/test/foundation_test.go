@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 	"hiops/internal/testkit"
 )
 
@@ -142,47 +141,10 @@ func TestRouteRegistrationRequiresDeclaredPermission(t *testing.T) {
 
 func TestIdempotencyMigrationThreeWayAndMiddlewarePostgres(t *testing.T) {
 	// 1. Fresh install + idempotent replay + step upgrade with existing row (3-way migration test).
-	db := testkit.Postgres(t)
+	db := testkit.Platform(t)
 	ctx := context.Background()
 
-	apply := func(version int) {
-		t.Helper()
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer tx.Rollback()
-		err = store.ApplyMigrations(ctx, tx, []store.Migration{
-			{Version: 144, Name: "pre", DDL: "CREATE TABLE IF NOT EXISTS dummy_pre(id text PRIMARY KEY);"},
-			{Version: version, Name: "接口幂等键存储表", DDL: httpx.IdempotencySchema},
-		})
-		if err != nil {
-			t.Fatalf("ApplyMigrations: %v", err)
-		}
-		if err := tx.Commit(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// Step upgrade from 144 -> 145
-	tx0, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(ctx, tx0, []store.Migration{
-		{Version: 144, Name: "pre", DDL: "CREATE TABLE IF NOT EXISTS dummy_pre(id text PRIMARY KEY);"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx0.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	apply(145)
-	// Idempotent DDL replay directly on migrated DB
-	if _, err := db.ExecContext(ctx, httpx.IdempotencySchema); err != nil {
-		t.Fatalf("idempotent replay failed: %v", err)
-	}
-
-	// 2. Middleware replay, conflict, missing key, and 5xx non-caching behavior.
+	// Middleware replay, conflict, missing key, and 5xx non-caching behavior.
 	var calls atomic.Int32
 	failNext := atomic.Bool{}
 	handler := httpx.IdempotencyMiddleware(db, time.Hour, func(r *http.Request) string {

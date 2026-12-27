@@ -110,9 +110,6 @@ func writeAPICallRuleError(w http.ResponseWriter, r *http.Request, op, fallback 
 	case errors.Is(err, ErrAPICallRuleNotFound):
 		httpx.Fail(w, http.StatusUnprocessableEntity, ErrAPICallRuleNotFound.Error())
 		return
-	case errors.Is(err, ErrAPICallRulesNotInitialized):
-		httpx.Fail(w, http.StatusUnprocessableEntity, ErrAPICallRulesNotInitialized.Error())
-		return
 	case errors.Is(err, ErrCredentialSealFailed):
 		httpx.Fail(w, http.StatusUnprocessableEntity, ErrCredentialSealFailed.Error())
 		return

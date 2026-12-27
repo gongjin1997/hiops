@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"testing"
+	"time"
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
@@ -14,12 +15,11 @@ import (
 )
 
 func TestEnvironmentAuditContinuationPostgres(t *testing.T) {
-	db := testkit.Postgres(t)
-	if _, err := db.Exec(`CREATE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'immutable'; END $$;` + audit.UnifiedAuditSchema + audit.SignKeyIDSchema); err != nil {
+	db := testkit.Platform(t)
+	if err := audit.EnsureAuditMonthPartition(t.Context(), db, "audit_env_events", time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`CREATE TABLE iam_users(id text PRIMARY KEY,name text,username text);
- INSERT INTO audit_env_events(project_id,occurred_at,action)
+	if _, err := db.Exec(`INSERT INTO audit_env_events(project_id,occurred_at,action)
  VALUES ('one','2025-01-02','test'), ('one','2025-01-03','test'), ('one','2025-01-02','test'), ('two','2025-01-02','test'), ('one','2025-01-01','test')`); err != nil {
 		t.Fatal(err)
 	}

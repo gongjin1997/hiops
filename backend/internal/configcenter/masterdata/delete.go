@@ -19,7 +19,6 @@ import (
 // DeleteDeps wires the environment/control DB handles and audit callback for
 // DELETE /api/v1/environments/{project}/master-data/{id}.
 type DeleteDeps struct {
-	ControlDB   *sql.DB
 	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 	OpenEnvDB   func(context.Context, string) (*sql.DB, string, error)
 	RecordAudit func(ctx context.Context, envID string, actor httpx.Actor, action, resourceID string, detail map[string]any)
@@ -97,21 +96,9 @@ type sqlQueryRower interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-func regclassExists(ctx context.Context, q sqlQueryRower, name string) bool {
-	if q == nil {
-		return false
-	}
-	var ok bool
-	if err := q.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, name).Scan(&ok); err != nil {
-		return false
-	}
-	return ok
-}
-
 func batchCountReferences(
 	ctx context.Context,
 	envQ sqlQueryRower,
-	controlDB *sql.DB,
 	envID, appID string,
 	targets []nodeLookupKey,
 ) ([]ReferenceCounts, error) {
@@ -162,8 +149,7 @@ func batchCountReferences(
 	}
 
 	// 2. CMDB hosts referencing any target node across the full environment table.
-	if regclassExists(ctx, envQ, "cmdb_instances") {
-		hostSQL := `WITH targets AS (
+	hostSQL := `WITH targets AS (
 			SELECT
 				idx,
 				ARRAY(SELECT jsonb_array_elements_text(id_keys)) AS id_keys,
@@ -195,37 +181,29 @@ func batchCountReferences(
 		   )
 		 )
 		GROUP BY t.idx`
-		hrows, err := envQ.QueryContext(ctx, hostSQL, appID, envID, payload)
-		if err != nil {
+	hrows, err := envQ.QueryContext(ctx, hostSQL, appID, envID, payload)
+	if err != nil {
+		return nil, err
+	}
+	for hrows.Next() {
+		var idx, n int
+		if err := hrows.Scan(&idx, &n); err != nil {
+			_ = hrows.Close()
 			return nil, err
 		}
-		for hrows.Next() {
-			var idx, n int
-			if err := hrows.Scan(&idx, &n); err != nil {
-				_ = hrows.Close()
-				return nil, err
-			}
-			if idx >= 0 && idx < len(counts) {
-				counts[idx].Hosts = n
-			}
+		if idx >= 0 && idx < len(counts) {
+			counts[idx].Hosts = n
 		}
-		if err := hrows.Close(); err != nil {
-			return nil, err
-		}
-		if err := hrows.Err(); err != nil {
-			return nil, err
-		}
+	}
+	if err := hrows.Close(); err != nil {
+		return nil, err
+	}
+	if err := hrows.Err(); err != nil {
+		return nil, err
 	}
 
 	// 3. Region rules referencing any target node by ID, sourceId, or code.
-	var ruleQ sqlQueryRower
-	if regclassExists(ctx, envQ, "cmdb_region_rules") {
-		ruleQ = envQ
-	} else if controlDB != nil && regclassExists(ctx, controlDB, "cmdb_region_rules") {
-		ruleQ = controlDB
-	}
-	if ruleQ != nil {
-		ruleSQL := `WITH targets AS (
+	ruleSQL := `WITH targets AS (
 			SELECT idx, ARRAY(SELECT jsonb_array_elements_text(match_vals)) AS match_vals
 			FROM jsonb_to_recordset($2::jsonb) AS t(idx int, match_vals jsonb)
 		)
@@ -238,26 +216,25 @@ func batchCountReferences(
 		   OR btrim(r.target_security_zone) = ANY(t.match_vals)
 		 )
 		GROUP BY t.idx`
-		rrows, err := ruleQ.QueryContext(ctx, ruleSQL, envID, payload)
-		if err != nil {
+	rrows, err := envQ.QueryContext(ctx, ruleSQL, envID, payload)
+	if err != nil {
+		return nil, err
+	}
+	for rrows.Next() {
+		var idx, n int
+		if err := rrows.Scan(&idx, &n); err != nil {
+			_ = rrows.Close()
 			return nil, err
 		}
-		for rrows.Next() {
-			var idx, n int
-			if err := rrows.Scan(&idx, &n); err != nil {
-				_ = rrows.Close()
-				return nil, err
-			}
-			if idx >= 0 && idx < len(counts) {
-				counts[idx].Rules = n
-			}
+		if idx >= 0 && idx < len(counts) {
+			counts[idx].Rules = n
 		}
-		if err := rrows.Close(); err != nil {
-			return nil, err
-		}
-		if err := rrows.Err(); err != nil {
-			return nil, err
-		}
+	}
+	if err := rrows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rrows.Err(); err != nil {
+		return nil, err
 	}
 
 	return counts, nil
@@ -286,36 +263,19 @@ func verifyDeleteCredential(r *http.Request, tx *sql.Tx, actorID string) error {
 	return nil
 }
 
-func recheckDeleteAuthority(r *http.Request, envTx *sql.Tx, controlDB *sql.DB, envID string, actor httpx.Actor) error {
+func recheckDeleteAuthority(r *http.Request, envTx *sql.Tx, envID string, actor httpx.Actor) error {
 	if actor.ID == "" {
 		return nil
 	}
 	ctx := r.Context()
 	denied := &httpx.ReleaseError{Status: http.StatusForbidden, Message: "无权删除基础数据节点"}
-	if regclassExists(ctx, envTx, "projects") && regclassExists(ctx, envTx, "iam_users") {
-		if err := store.AuthorizeChange(ctx, envTx, envID, actor.ID, "operator", denied); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return denied
-			}
-			return err
+	if err := store.AuthorizeChange(ctx, envTx, envID, actor.ID, "operator", denied); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return denied
 		}
-		return verifyDeleteCredential(r, envTx, actor.ID)
+		return err
 	}
-	if controlDB != nil && regclassExists(ctx, controlDB, "projects") && regclassExists(ctx, controlDB, "iam_users") {
-		ctxTx, err := controlDB.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer ctxTx.Rollback()
-		if err := store.AuthorizeChange(ctx, ctxTx, envID, actor.ID, "operator", denied); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return denied
-			}
-			return err
-		}
-		return verifyDeleteCredential(r, ctxTx, actor.ID)
-	}
-	return nil
+	return verifyDeleteCredential(r, envTx, actor.ID)
 }
 
 // ServeDelete enforces ownership, built-in protection, live authorization,
@@ -338,10 +298,6 @@ func ServeDelete(w http.ResponseWriter, r *http.Request, deps DeleteDeps) {
 		httpx.InternalError(w, err)
 		return
 	}
-	if !tableExists(ctx, envDB) {
-		httpx.Fail(w, http.StatusNotFound, "基础数据节点不存在")
-		return
-	}
 	tx, err := envDB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -349,7 +305,7 @@ func ServeDelete(w http.ResponseWriter, r *http.Request, deps DeleteDeps) {
 	}
 	defer tx.Rollback()
 
-	if err := recheckDeleteAuthority(r, tx, deps.ControlDB, envID, actor); err != nil {
+	if err := recheckDeleteAuthority(r, tx, envID, actor); err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
@@ -380,13 +336,11 @@ func ServeDelete(w http.ResponseWriter, r *http.Request, deps DeleteDeps) {
 	idKeys, matchVals := extractNodeKeys(id, doc)
 	// Lock matching region-rule rows in share mode when visible on tx to guard against
 	// concurrent writes referencing this node.
-	if regclassExists(ctx, tx, "cmdb_region_rules") {
-		if _, err := tx.ExecContext(ctx, `SELECT 1 FROM cmdb_region_rules WHERE project_id=$1 AND (btrim(target_region)=ANY($2::text[]) OR btrim(target_security_zone)=ANY($2::text[])) FOR SHARE`, envID, pq.Array(matchVals)); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM cmdb_region_rules WHERE project_id=$1 AND (btrim(target_region)=ANY($2::text[]) OR btrim(target_security_zone)=ANY($2::text[])) FOR SHARE`, envID, pq.Array(matchVals)); err != nil {
+		httpx.InternalError(w, err)
+		return
 	}
-	allCounts, err := batchCountReferences(ctx, tx, deps.ControlDB, envID, appID, []nodeLookupKey{{
+	allCounts, err := batchCountReferences(ctx, tx, envID, appID, []nodeLookupKey{{
 		Idx:       0,
 		ID:        id,
 		IDKeys:    idKeys,

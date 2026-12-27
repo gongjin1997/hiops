@@ -58,90 +58,6 @@ func (s *Service) withEnvTables(ctx context.Context, tx *sql.Tx, project string,
 	return store.WithEnvironmentTablesIfScoped(ctx, tx, project, fn)
 }
 
-const ReleaseSchema = `
-CREATE TABLE IF NOT EXISTS relay_releases (
-    id text PRIMARY KEY,
-    project_id text NOT NULL REFERENCES projects(id),
-    name text NOT NULL,
-    application text NOT NULL,
-    environment text NOT NULL,
-    artifact_id text NOT NULL REFERENCES artifacts(id),
-    artifact_name text NOT NULL,
-    artifact_version text NOT NULL,
-    artifact_filename text NOT NULL,
-    artifact_sha256 text NOT NULL,
-    artifact_size bigint NOT NULL CHECK (artifact_size > 0),
-    config_version_id text NOT NULL REFERENCES config_versions(id),
-    config_content text NOT NULL,
-    config_sha256 text NOT NULL,
-    status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','succeeded','failed','cancelled')),
-    operation text NOT NULL DEFAULT 'deploy' CHECK (operation IN ('deploy','retry','rollback')),
-    source_release_id text REFERENCES relay_releases(id),
-    requested_by text NOT NULL,
-    idempotency_key text,
-    request_hash text NOT NULL DEFAULT '',
-    cancel_requested boolean NOT NULL DEFAULT false,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
-);
-CREATE INDEX IF NOT EXISTS relay_releases_project_recent ON relay_releases (project_id, created_at DESC, id DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS relay_releases_request_key ON relay_releases (project_id, requested_by, idempotency_key)
-    WHERE idempotency_key IS NOT NULL;
-CREATE TABLE IF NOT EXISTS relay_release_tasks (
-    id text PRIMARY KEY,
-    release_id text NOT NULL REFERENCES relay_releases(id),
-    node_id text NOT NULL REFERENCES nodes(id),
-    node_name text NOT NULL,
-    queue_seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
-    status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','succeeded','failed','cancelled')),
-    attempt integer NOT NULL DEFAULT 0 CHECK (attempt >= 0),
-    progress integer NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 100),
-    message text NOT NULL DEFAULT '',
-    lease_hash text,
-    lease_until timestamptz,
-    attempt_deadline timestamptz,
-    expires_at timestamptz NOT NULL DEFAULT clock_timestamp() + interval '45 minutes',
-    available_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    previous_release_id text REFERENCES relay_releases(id),
-    expected_task_id text REFERENCES relay_release_tasks(id),
-    result_uncertain boolean NOT NULL DEFAULT false,
-    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    UNIQUE (release_id, node_id)
-);
-CREATE INDEX IF NOT EXISTS relay_tasks_node_queue ON relay_release_tasks (node_id, queue_seq)
-    WHERE status IN ('queued','running');
-CREATE UNIQUE INDEX IF NOT EXISTS relay_tasks_one_active_node ON relay_release_tasks (node_id) WHERE status = 'running';
-CREATE INDEX IF NOT EXISTS relay_tasks_lease ON relay_release_tasks (lease_until) WHERE status = 'running';
-CREATE INDEX IF NOT EXISTS relay_tasks_queue_expiry ON relay_release_tasks (expires_at) WHERE status = 'queued';
-CREATE TABLE IF NOT EXISTS relay_release_events (
-    seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    release_id text NOT NULL REFERENCES relay_releases(id),
-    task_id text REFERENCES relay_release_tasks(id),
-    node_id text,
-    kind text NOT NULL,
-    status text NOT NULL,
-    progress integer NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 100),
-    message text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
-);
-CREATE INDEX IF NOT EXISTS relay_events_release ON relay_release_events (release_id, seq DESC);
-CREATE TABLE IF NOT EXISTS relay_release_receipts (
-    task_id text NOT NULL REFERENCES relay_release_tasks(id),
-    attempt integer NOT NULL,
-    receipt_hash text NOT NULL,
-    PRIMARY KEY (task_id, attempt, receipt_hash)
-);
-CREATE TABLE IF NOT EXISTS relay_release_installations (
-    node_id text NOT NULL REFERENCES nodes(id),
-    application text NOT NULL,
-    environment text NOT NULL,
-    release_id text NOT NULL REFERENCES relay_releases(id),
-    task_id text NOT NULL REFERENCES relay_release_tasks(id),
-    queue_seq bigint NOT NULL,
-    PRIMARY KEY (node_id, application, environment)
-);
-`
-
 const (
 	MaxReleaseNodes    = 1000
 	maxReleasePayload  = 10 << 30 // 10 GiB configurable ceiling for streamed unified artifacts (问题 28)
@@ -751,10 +667,6 @@ func markMaintenanceTargets[T any](ctx context.Context, tx *sql.Tx, project stri
 		assets = append(assets, a)
 	}
 	return store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
-		var ok bool
-		if err := tx.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&ok); err != nil || !ok {
-			return err
-		}
 		rows, err := tx.QueryContext(ctx, `SELECT id, coalesce(payload->>'go_node_id','') FROM cmdb_instances
  WHERE kind='cmdb_host_t' AND lower(coalesce(payload->>'lifecycle_status',''))='maintenance'
    AND (id=ANY($1) OR payload->>'go_node_id'=ANY($2))`, pq.Array(assets), pq.Array(nodeIDs))

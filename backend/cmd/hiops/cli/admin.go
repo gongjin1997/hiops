@@ -20,6 +20,7 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/keyring"
 	"hiops/internal/keyring/rotate"
+	"hiops/internal/schema"
 )
 
 const adminUsage = "用法: hiops admin <config check|init|reset-password|key rotate|verify> [--config <配置文件>]"
@@ -151,29 +152,6 @@ func writeProtectedPasswordFile(path, password string) error {
 	return nil
 }
 
-func checkSchemaUpToDate(ctx context.Context, db *sql.DB) error {
-	migs := app.SchemaMigrations()
-	want := migs[len(migs)-1].Version
-	var hasTable bool
-	if err := db.QueryRowContext(ctx, `SELECT to_regclass('store_schema_versions') IS NOT NULL`).Scan(&hasTable); err != nil {
-		return fmt.Errorf("检查数据库迁移版本失败: %w", err)
-	}
-	if !hasTable {
-		return fmt.Errorf("数据库尚未初始化（缺少 store_schema_versions，需要迁移至 v%d），请先执行迁移后再轮换凭据密钥", want)
-	}
-	var current int
-	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM store_schema_versions`).Scan(&current); err != nil {
-		return fmt.Errorf("读取当前数据库迁移版本失败: %w", err)
-	}
-	if current < want {
-		return fmt.Errorf("当前数据库架构版本为 v%d，低于当前程序要求的 v%d，请先完成数据库迁移后再轮换凭据密钥", current, want)
-	}
-	if current > want {
-		return fmt.Errorf("当前数据库架构版本为 v%d，高于当前程序支持的版本 v%d，请使用匹配版本的程序执行轮换", current, want)
-	}
-	return nil
-}
-
 func runAdminInit(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("hiops admin init", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -213,7 +191,7 @@ func runAdminInit(args []string, stdout io.Writer) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if err := app.MigrateSchema(ctx, db, ""); err != nil {
+	if err := app.CreateSchema(ctx, db); err != nil {
 		return err
 	}
 	audit.SetActiveAuditSigner(auditSigner)
@@ -268,7 +246,10 @@ func runAdminResetPassword(args []string, stdout io.Writer) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if err := audit.InitAuditStorage(ctx, db); err != nil {
+	if err := schema.Check(ctx, db); err != nil {
+		return err
+	}
+	if err := audit.EnsureUpcomingAuditPartitions(ctx, db, time.Now()); err != nil {
 		return err
 	}
 	audit.SetActiveAuditSigner(auditSigner)
@@ -333,10 +314,10 @@ func runAdminKeyRotate(args []string, stdout io.Writer) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	if err := checkSchemaUpToDate(ctx, db); err != nil {
+	if err := schema.Check(ctx, db); err != nil {
 		return err
 	}
-	if err := audit.InitAuditStorage(ctx, db); err != nil {
+	if err := audit.EnsureUpcomingAuditPartitions(ctx, db, time.Now()); err != nil {
 		return err
 	}
 	audit.SetActiveAuditSigner(auditSigner)
@@ -421,6 +402,9 @@ func runAdminVerify(args []string, stdout io.Writer) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
+	if err := schema.Check(ctx, db); err != nil {
+		return err
+	}
 
 	credReport, err := rotate.VerifyAll(ctx, db, kr)
 	if err != nil {

@@ -8,7 +8,6 @@ import (
 	"hiops/internal/recordformat"
 
 	"hiops/internal/delivery/wire"
-	"hiops/internal/environment"
 	"hiops/internal/flow"
 	"hiops/internal/store"
 	"net/http"
@@ -21,51 +20,6 @@ import (
 	"testing"
 	"time"
 )
-
-func TestSystemEnvironmentMigrationPreservesScopes(t *testing.T) {
-	db := environmentTestDB(t)
-	if _, err := db.Exec(baseSchema + catalogSchema + releaseSchema + environmentSchema); err != nil {
-		t.Fatal(err)
-	}
-	const seed = `
-INSERT INTO projects(id,name) VALUES
- ('main','默认项目'),('demo','演示项目'),('custom-1','已有环境 1'),('custom-2','已有环境 2'),
- ('custom-3','已有环境 3'),('custom-4','已有环境 4'),('custom-5','已有环境 5'),('custom-6','已有环境 6');
-INSERT INTO users(id,username,name,password_hash) VALUES ('fixture','fixture','迁移验收','fixture');
-INSERT INTO memberships(project_id,user_id,role) SELECT id,'fixture','operator' FROM projects;
-INSERT INTO nodes(id,project_id,name,environment,address,token_hash)
- SELECT id || '-node',id,'各环境同名主机','staging','验收地址','fixture' FROM projects;
-INSERT INTO artifacts(id,project_id,name,version,filename,sha256,body)
- SELECT id || '-artifact',id,'交付件','1.0','payload','hash','a'::bytea FROM projects;
-INSERT INTO config_versions(id,project_id,config_id,name,version,content,environment)
- SELECT id || '-version',id,id || '-config','应用参数',1,'{}','staging' FROM projects;
-INSERT INTO relay_releases(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,
- artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,requested_by)
- SELECT id || '-release',id,'同名上线','example','staging',id || '-artifact','交付件','1.0',
- 'payload','hash',1,id || '-version','{}','hash','succeeded','fixture' FROM projects;
-INSERT INTO audit_events(project_id,actor,action,target) SELECT id,'fixture','release.create','各环境同名发布' FROM projects;
-INSERT INTO sessions(token_hash,user_id,expires_at) VALUES('fixture-session','fixture',now()+interval '1 hour');`
-	if _, err := db.Exec(seed); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(systemEnvironmentSchema); err != nil {
-		t.Fatal(err)
-	}
-	var intact bool
-	err := db.QueryRow(`SELECT (SELECT count(*) FROM projects WHERE environment_class='custom')=8
- AND EXISTS(SELECT 1 FROM projects WHERE id='main' AND name='默认环境')
- AND EXISTS(SELECT 1 FROM projects WHERE id='demo' AND name='演示环境')
- AND (SELECT count(*) FROM project_environments)=24
- AND (SELECT count(*) FROM project_environments WHERE slug='production' AND protected)=8
- AND (SELECT count(*) FROM memberships WHERE role='operator')=8
- AND (SELECT count(*) FROM nodes WHERE environment='staging')=8
- AND (SELECT count(*) FROM relay_releases WHERE environment='staging' AND status='succeeded')=8
- AND (SELECT count(*) FROM audit_events WHERE action='release.create')=8
- AND EXISTS(SELECT 1 FROM sessions WHERE token_hash='fixture-session' AND environment_id IS NULL)`).Scan(&intact)
-	if err != nil || !intact {
-		t.Fatalf("migration changed historical scopes, deployment targets, sessions or grants: %v", err)
-	}
-}
 
 func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	db := environmentTestDB(t)
@@ -304,11 +258,9 @@ FROM flow_versions v CROSS JOIN slot WHERE v.project_id=$1 AND v.template='revie
 	}
 	exec(`UPDATE env_environments SET deleted_at=clock_timestamp() WHERE id=$1`, env.ID)
 
-	// The name is free again; replaying the migration keeps the partial unique index.
+	// The name is free again.
 	var again systemEnvironmentView
 	request("POST", testSystemEnvironments, map[string]string{"name": "待删环境", "class": "staging"}, admin, 201, &again)
-	request("POST", testSystemEnvironments, map[string]string{"name": "待删环境", "class": "staging"}, admin, 409, nil)
-	exec(environment.SoftDeleteSchema)
 	request("POST", testSystemEnvironments, map[string]string{"name": "待删环境", "class": "staging"}, admin, 409, nil)
 }
 

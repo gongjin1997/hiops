@@ -44,9 +44,10 @@ func repoFixture(t *testing.T) *jobFixture {
 	t.Helper()
 	f := newJobFixture(t)
 	jobSQL(t, f.db, `INSERT INTO ops_execution_accounts(id,env_id,name,username) VALUES ('c','main','runner','runner')`)
-	jobSQL(t, f.env, `CREATE TABLE software_artifacts(id text PRIMARY KEY,project_id text,artifact_type text,name text,version text,
-        filename text,digest text,size_bytes bigint,storage_kind text,storage_location text NOT NULL DEFAULT '',body bytea)`)
 	addRepositoryText(t, f.env)
+	// A stored release never changes. The tests below change one, to see that
+	// admission still compares the digest it was shown.
+	jobSQL(t, f.env, "ALTER TABLE software_artifacts DISABLE TRIGGER immutable_release_software_artifacts")
 	return f
 }
 
@@ -67,7 +68,7 @@ func repoPage(t *testing.T, f *jobFixture, url string) jobsapi.OpsRepositoryFile
 func TestOpsRepositoryPagesPostgres(t *testing.T) {
 	f := repoFixture(t)
 	jobSQL(t, f.env, `INSERT INTO software_artifacts(id,project_id,artifact_type,name,version,filename,storage_kind,body,size_bytes,digest)
-    SELECT 'bad-'||i,'main','release','demo','v'||i,'PRIVATE_MARK','inline','\x0001',2,encode(sha256('\x0001'),'hex') FROM generate_series(1,225) i`)
+    SELECT 'bad-'||i,'main','release','binary','v'||i,'PRIVATE_MARK','inline','\x0001',2,encode(sha256('\x0001'),'hex') FROM generate_series(1,225) i`)
 	jobSQL(t, f.env, "SET default_transaction_read_only=on")
 	path := repoFiles
 	n := 0
@@ -145,7 +146,7 @@ func TestOpsRepositoryAdmissionPostgres(t *testing.T) {
 	jobSQL(t, f.db, `UPDATE env_environments SET environment_class='production'`)
 	f.expect(t, repoPost, "key", req, 422, "")
 	f.counts(t, 0)
-	req = `{"confirmEnvironment":"Demo",` + req[1:]
+	req = `{"confirmEnvironment":"main",` + req[1:]
 	w := f.expect(t, repoPost, "key", req, 202, "")
 	step := f.inspect(t, w)
 	var in struct {

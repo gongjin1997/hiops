@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Hand Infra OPS 端到端与迁移验证脚本（每日或每阶段结束时执行）。
+# Hand Infra OPS 端到端验证脚本（每日或每阶段结束时执行）。
 # 用法：
-#   ./scripts/ci-e2e              完整执行：CI 门禁 + 空库初始化与迁移重放 + 完整端到端验收（含浏览器）
-#   ./scripts/ci-e2e --no-browser 不启动浏览器检查，仅运行后端端到端与迁移检查
+#   ./scripts/ci-e2e              完整执行：静态检查 + 样例产品全场景 + 完整端到端验收（含浏览器）
+#   ./scripts/ci-e2e --no-browser 不启动浏览器检查，只跑后端端到端
 set -euo pipefail
 umask 077
 
@@ -25,14 +25,11 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ $EUID != 0 ]] || { echo '请换普通账号运行：有的用例靠目录权限制造失败，对 root 不起作用' >&2; exit 2; }
-echo "==> [CI-E2E] 1/4 空库初始化与同库重复迁移"
-"$root/scripts/check-migration"
-
-echo "==> [CI-E2E] 2/4 执行禁用词与编译静态检查"
+echo "==> [CI-E2E] 1/3 执行禁用词与编译静态检查"
 go -C backend run ./tools/forbiddenterms
 go -C backend vet ./...
 
-echo "==> [CI-E2E] 3/4 执行样例产品全场景验收（含 1 GiB 大制品流式内存校验）"
+echo "==> [CI-E2E] 2/3 执行样例产品全场景验收（含 1 GiB 大制品流式内存校验）"
 sp_pg="hiops-sp-pg-$$"
 cleanup_sp() {
   docker rm -f "$sp_pg" >/dev/null 2>&1 || true
@@ -66,7 +63,7 @@ HIOPS_TEST_DATABASE_URL="$sp_dsn" \
 cleanup_sp
 trap - EXIT
 
-echo "==> [CI-E2E] 4/4 执行完整端到端验收"
+echo "==> [CI-E2E] 3/3 执行完整端到端验收"
 if [[ "$with_browser" == 1 ]]; then
   "$root/scripts/verify" --browser
 else

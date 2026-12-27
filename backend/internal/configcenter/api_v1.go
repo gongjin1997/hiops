@@ -199,7 +199,6 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 	register(http.MethodPut, "/master-data/{id}", perm.PermConfigMasterdataWrite, "更新基础数据节点", a.handleUpsertMasterData, MasterDataWriteRequest{}, MasterDataWriteResponse{})
 	reg(http.MethodDelete, "/master-data/{id}", perm.PermConfigMasterdataWrite, "删除基础数据节点", func(w http.ResponseWriter, r *http.Request) {
 		masterdata.ServeDelete(w, r, masterdata.DeleteDeps{
-			ControlDB:   a.ControlDB,
 			ProjectAuth: a.ProjectAuth,
 			OpenEnvDB:   a.OpenEnvDB,
 			RecordAudit: a.recordAudit,

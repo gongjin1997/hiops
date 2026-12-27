@@ -2848,7 +2848,6 @@ export interface PlatformUpgradeStatus {
   currentVersionSource?: "release" | "installation" | "runtime" | "unrecorded";
   history?: PlatformUpgradeHistoryItem[];
   schemaVersion?: number;
-  unresolvedLeftovers?: number;
 }
 
 export interface PrecheckItem {
@@ -4175,23 +4174,6 @@ export interface UpdateProjectConfigRequest {
   selectedServices?: string[];
 }
 
-export interface UpgradeLeftoverItem {
-  category: string;
-  environmentId?: string;
-  id: number;
-  itemKey: string;
-  migration: number;
-  payload?: Record<string, unknown>;
-  reason: string;
-  resolutionNote?: string;
-  resolvedBy?: string;
-  source: string;
-}
-
-export interface UpgradeLeftoverResolveRequest {
-  note?: string;
-}
-
 export interface UpsertCertificateRequest {
   expiresAt: string;
   id?: string;
@@ -5452,12 +5434,6 @@ export interface APIPaths {
   };
   "/system/tokens/{token}": {
     delete: { operationId: "deleteSystemTokensToken"; scope: "platform"; error: ErrorEnvelope };
-  };
-  "/system/upgrade-leftovers": {
-    get: { operationId: "getSystemUpgradeLeftovers"; scope: "platform"; error: ErrorEnvelope };
-  };
-  "/system/upgrade-leftovers/{id}/resolve": {
-    post: { operationId: "postSystemUpgradeLeftoversIdResolve"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/upgrades": {
     get: { operationId: "getSystemUpgrades"; scope: "platform"; error: ErrorEnvelope };

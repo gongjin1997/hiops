@@ -19,33 +19,6 @@ import (
 	"hiops/internal/store"
 )
 
-const InstalledServicesSchema = `
-ALTER TABLE relay_node_lifecycle
- DROP CONSTRAINT relay_node_lifecycle_action_check,
- ADD COLUMN installed_task_id text REFERENCES relay_release_tasks(id),
- ADD COLUMN installed_release_id text REFERENCES relay_releases(id),
- ADD COLUMN installed_artifact_sha256 text CHECK (installed_artifact_sha256 ~ '^[0-9a-f]{64}$'),
- ADD COLUMN installed_config_sha256 text CHECK (installed_config_sha256 ~ '^[0-9a-f]{64}$'),
- ADD COLUMN installed_package_format text CHECK (installed_package_format IN ('executable','elasticsearch-tar')),
- ADD COLUMN installed_authority text,
- ADD COLUMN request_key text,
- ADD COLUMN observed_health text CHECK (observed_health IN ('healthy','unhealthy','not-running','unknown')),
- ADD COLUMN result_reason text CHECK (result_reason IN ('installation-changed','policy-unavailable','service-unavailable','health-check-failed','action-unconfirmed')),
- ADD COLUMN receipt_hash text,
- ADD CONSTRAINT relay_node_lifecycle_work_kind CHECK (
-   (installed_task_id IS NULL AND action IN ('start','stop','reload','status')
-    AND num_nonnulls(installed_release_id,installed_artifact_sha256,installed_config_sha256,installed_package_format,installed_authority,
-      request_key,observed_health,result_reason,receipt_hash)=0)
-   OR
-   (installed_task_id IS NOT NULL AND action IN ('start','stop','restart','status')
-    AND num_nonnulls(installed_release_id,installed_artifact_sha256,installed_config_sha256,installed_package_format,installed_authority,request_key)=6)
- );
-CREATE UNIQUE INDEX relay_installed_service_request ON relay_node_lifecycle(project_id,actor,request_key)
- WHERE installed_task_id IS NOT NULL;
-CREATE INDEX relay_installed_service_history ON relay_node_lifecycle(project_id,node_id,application,created_at DESC,id DESC)
- WHERE installed_task_id IS NOT NULL;
-`
-
 // The local policy allows 30 seconds each for systemd and the health probe.
 // Leave time for state reads, installation verification and the report.
 const installedServiceLeaseSeconds = 120

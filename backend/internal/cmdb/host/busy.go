@@ -12,7 +12,6 @@ import (
 
 // inFlight 是会挡住退役和删除的事。每一条按顺序查，message 后面接“退役”或“删除”。
 // 条件里 $1 是环境编号，$2 主机编号，$3 主机的全部节点，$4 主机名，$5 IP。
-// 环境库里没有的表说明这个环境没用过那项功能，跳过；查不了要报错，不能当成没有。
 var inFlight = []struct{ table, where, message string }{
 	{"approval_resource_requests", `project_id=$1 AND asset_id=ANY($2) AND state IN ('requested','assigned')`, "主机仍有未结或已分配的资源申请，无法"},
 	{"release_tasks", `node_id=ANY($3) AND status IN ('queued','running')`, "主机仍有在途发布任务或节点操作，无法"},
@@ -28,11 +27,6 @@ func busyReason(ctx context.Context, tx *sql.Tx, env string, host catalog.Doc, v
 		return "", err
 	}
 	for _, check := range inFlight {
-		if exists, err := catalog.TableExists(ctx, tx, check.table); err != nil {
-			return "", err
-		} else if !exists {
-			continue
-		}
 		var busy bool
 		// 每条条件只用到一部分参数，先在 WITH 里写明类型，数据库才肯接受没用到的那些。
 		if err = tx.QueryRowContext(ctx, `WITH typed AS (SELECT $1::text,$2::text[],$3::text[],$4::text,$5::text)

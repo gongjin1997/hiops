@@ -10,7 +10,6 @@ import (
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/observe"
-	"hiops/internal/store"
 
 	delivwire "hiops/internal/delivery/wire"
 	"net"
@@ -351,22 +350,5 @@ func TestAPICallRuleAddressIsNormalized(t *testing.T) {
 	}, admin, http.StatusCreated, &rule)
 	if rule.HTTPSPrefix != "https://api.example.com" {
 		t.Fatalf("expected normalized prefix https://api.example.com, got %q", rule.HTTPSPrefix)
-	}
-}
-
-func TestFreshInstallHasNoOldObjectNamesPostgres(t *testing.T) {
-	s, _ := projectionServer(t, Options{})
-	var retired int
-	err := s.DB.QueryRowContext(t.Context(), `WITH scopes AS (
- SELECT oid FROM pg_namespace WHERE nspname=current_schema() OR nspname IN (SELECT namespace FROM env_storages)
-), objects AS (
- SELECT relname AS name FROM pg_class WHERE relnamespace IN (SELECT oid FROM scopes)
- UNION ALL SELECT proname FROM pg_proc WHERE pronamespace IN (SELECT oid FROM scopes)
- UNION ALL SELECT tgname FROM pg_trigger JOIN pg_class ON tgrelid=pg_class.oid
- WHERE NOT tgisinternal AND relnamespace IN (SELECT oid FROM scopes)
-)
-SELECT count(*) FROM objects WHERE name ~ $1`, "^("+store.BootstrapTablePrefix+"|legacy_|relay_)").Scan(&retired)
-	if err != nil || retired != 0 {
-		t.Fatalf("objects with old prefixes=%d err=%v", retired, err)
 	}
 }

@@ -197,10 +197,7 @@ func TestE02ConcurrentIsolation(t *testing.T) {
 }
 
 func TestE02BufferedResponsePostgres(t *testing.T) {
-	db := testkit.Postgres(t)
-	if _, err := db.Exec(httpx.IdempotencySchema); err != nil {
-		t.Fatal("cannot initialize test schema")
-	}
+	db := testkit.Platform(t)
 	for _, atomic := range []bool{false, true} {
 		t.Run(fmt.Sprintf("atomic-%t", atomic), func(t *testing.T) {
 			records := captureFailures(t)

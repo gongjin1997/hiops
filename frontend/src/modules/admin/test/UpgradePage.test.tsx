@@ -20,7 +20,6 @@ import { descCell, descValue } from '@/testing/descriptions'
 const UP = msg.admin.upgrade
 const C = msg.admin.common
 const base = '/api/v1/system/upgrades'
-const leftovers = '/api/v1/system/upgrade-leftovers'
 const permission = 'system.upgrade:execute'
 const digest = '0123456789abcdef'.repeat(4)
 const build = 'Go 177+0123456789ab'
@@ -88,7 +87,6 @@ const listing: UpgradeListResponse = {
   candidateAvailable: true,
   candidateVersion: '2.5.0.1',
   candidateMessage: '可用升级包',
-  unresolvedLeftovers: 0,
 }
 
 function details(row: UpgradeHistoryItem): UpgradeDetailResponse {
@@ -125,7 +123,6 @@ function mount(
     rows?: UpgradeHistoryItem[]
     grant?: boolean
     admin?: boolean
-    left?: boolean
     read?: (path: string, n: number, url: string) => Response | undefined
     write?: (r: Request) => Response | Promise<Response>
   } = {},
@@ -140,14 +137,6 @@ function mount(
     ...listing,
     history: options.rows ?? listing.history,
     ...options.list,
-  }
-  const leftover = {
-    id: 7,
-    category: 'general',
-    source: 'upgrade',
-    itemKey: 'item',
-    reason: '合成迁移遗留',
-    recordedAt: timestamp,
   }
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const path = url.split('?')[0]
@@ -174,11 +163,6 @@ function mount(
       return Response.json({ user: { id: 'test', isAdmin: options.admin !== false } })
     if (path === '/api/v1/environments') return Response.json([])
     if (path === base) return Response.json(data)
-    if (path === leftovers)
-      return Response.json({
-        items: options.left ? [leftover] : [],
-        unresolvedCount: options.left ? 1 : 0,
-      })
     const record = data.history.find((r) => base + '/' + r.id === path)
     if (record) return Response.json(details(record))
     return Response.json({}, { status: 404 })
@@ -336,24 +320,17 @@ describe('版本来源与历史', () => {
 })
 
 describe('升级操作与服务端约束', () => {
-  it('无执行权限不读取历史或遗留项', async () => {
+  it('无执行权限不读取历史', async () => {
     const { reads, writes } = mount({ grant: false })
     await screen.findByText(/没有权限/)
     expect(reads.filter((p) => p.startsWith('/api/v1/system/'))).toEqual([])
     expect(writes).toHaveLength(0)
   })
 
-  it('只读不显示启动、确认、清理和遗留处理，可看日志', async () => {
-    const { writes } = mount({ admin: false, rows: [waiting, upgraded], left: true })
+  it('只读不显示启动、确认、清理，可看日志', async () => {
+    const { writes } = mount({ admin: false, rows: [waiting, upgraded] })
     await open(waiting.id)
-    expect(screen.getByText('合成迁移遗留')).toBeTruthy()
-    for (const name of [
-      UP.start,
-      UP.confirmInstall,
-      UP.clear,
-      UP.leftovers.resolve,
-      msg.common.more,
-    ]) {
+    for (const name of [UP.start, UP.confirmInstall, UP.clear, msg.common.more]) {
       expect(screen.queryByRole('button', { name })).toBeNull()
     }
     expect(writes).toHaveLength(0)
@@ -750,15 +727,6 @@ describe('升级操作与服务端约束', () => {
     expect(writes.length).toBe(0)
   })
 
-  it('保留遗留卡片和标记入口，关闭不发请求', async () => {
-    const { writes } = mount({ left: true })
-    await screen.findByText('合成迁移遗留')
-    click(UP.leftovers.resolve)
-    await screen.findByText(UP.leftovers.resolveTitle)
-    fireEvent.click(inDialog(C.cancel))
-    expect(writes.length).toBe(0)
-  })
-
   it('列表刷新失败不继续显示旧数据或启动操作', async () => {
     const { client, writes } = mount({
       read: (path, n) => (path === base && n > 1 ? Response.json({}, { status: 403 }) : undefined),
@@ -774,154 +742,18 @@ describe('升级操作与服务端约束', () => {
   })
 })
 
-describe('升级遗留按实际迁移分类复核', () => {
-  const cat = 'sendapi_reauth'
-  const counts = {
-    [cat]: 101,
-    referenced_legacy_builtin: 1,
-    unsupported_kitting_format: 1,
-    pending_account: 1,
-  }
-  const label = UP.leftovers.categories.api_call_auth + ' 101'
-
-  it('使用分类计数和服务端游标，已处理开关重置游标，链接只定位原环境', async () => {
-    const seen: URLSearchParams[] = []
-    const { writes } = mount({
-      read: (path, _n, url) => {
-        if (path !== leftovers) return
-        const q = new URL(url, 'https://fixture.invalid').searchParams
-        seen.push(q)
-        const tail = q.has('before')
-        return Response.json({
-          unresolvedCount: 104,
-          categoryCounts: counts,
-          hasMore: !tail,
-          nextCursor: tail ? undefined : 87,
-          items: [
-            {
-              id: tail ? 12 : 87,
-              category: cat,
-              environmentId: 'sample',
-              source: 'private-source',
-              itemKey: 'private-key',
-              reason: tail ? '末项认证' : '首项认证',
-              recordedAt: timestamp,
-            },
-          ],
-        })
-      },
-    })
-    await screen.findByText(label)
-    expect(screen.getByText(UP.leftovers.categories.legacy_builtin + ' 1')).toBeTruthy()
-    expect(screen.getByText(UP.leftovers.categories.kitting_format + ' 1')).toBeTruthy()
-    click(label)
-    await screen.findByText('首项认证')
-    expect(box().getByRole('link').getAttribute('href')).toBe('/console/env/sample/apps/templates')
-    expect(seen.at(-1)?.get('category')).toBe(cat)
-    fireEvent.click(inDialog(msg.common.nextPage))
-    await screen.findByText('末项认证')
-    expect(seen.at(-1)?.get('before')).toBe('87')
-    expect(inDialog(msg.common.nextPage).disabled).toBe(true)
-    expect(screen.queryByText('private-key')).toBeNull()
-    fireEvent.click(box().getByRole('switch'))
-    await screen.findByText('首项认证')
-    expect(seen.at(-1)?.get('includeResolved')).toBe('true')
-    expect(seen.at(-1)?.has('before')).toBe(false)
-    expect(writes).toHaveLength(0)
-  })
-
-  it('待激活账号只指向原用户，不能跳过临时密码处理', async () => {
-    mount({
-      read: (path) =>
-        path === leftovers
-          ? Response.json({
-              unresolvedCount: 1,
-              categoryCounts: { pending_account: 1 },
-              items: [
-                {
-                  id: 10,
-                  category: 'pending_account',
-                  source: 'iam_users',
-                  itemKey: 'acct-a',
-                  reason: '待重设',
-                  recordedAt: timestamp,
-                },
-              ],
-            })
-          : undefined,
-    })
-    await screen.findByText('待重设')
-    expect(screen.getByRole('link', { name: L.process }).getAttribute('href')).toBe(
-      '/console/admin/users/acct-a/profile',
-    )
-    expect(screen.queryByText(UP.leftovers.resolve)).toBeNull()
-  })
-
-  it('处理按原号确认并重读，最后一项消失后收起遗留卡片', async () => {
-    let done = false
-    const { writes } = mount({
-      left: true,
-      read: (path) =>
-        path === leftovers && done
-          ? Response.json({ items: [], unresolvedCount: 0, categoryCounts: {} })
-          : undefined,
-      write: () => {
-        done = true
-        return Response.json({ id: 7, resolvedAt: timestamp })
-      },
-    })
-    await screen.findByText('合成迁移遗留')
-    click(UP.leftovers.resolve)
-    fireEvent.change(box().getByLabelText(UP.leftovers.noteLabel), {
-      target: { value: ' 已核对 ' },
-    })
-    fireEvent.click(inDialog(UP.leftovers.resolve))
-    await waitFor(() => expect(screen.queryByText(UP.leftovers.title(1))).toBeNull())
-    expect(writes).toHaveLength(1)
-    expect(writes[0]).toMatchObject({
-      method: 'POST',
-      path: leftovers + '/7/resolve',
-      body: '{"note":"已核对"}',
-    })
-    expect(writes[0].key).toBeTruthy()
-  })
-
-  it('续页撤权立即清除原行及操作', async () => {
-    const { writes } = mount({
-      read: (path, _n, url) => {
-        if (path !== leftovers) return
-        if (url.includes('before=')) return Response.json({}, { status: 403 })
-        return Response.json({
-          unresolvedCount: 2,
-          hasMore: true,
-          nextCursor: 10,
-          items: [{ id: 10, category: cat, reason: '遗留项一', recordedAt: timestamp }],
-        })
-      },
-    })
-    await screen.findByText(L.leftoverAll)
-    click(L.leftoverAll)
-    await screen.findByText('遗留项一')
-    fireEvent.click(inDialog(msg.common.nextPage))
-    await screen.findByText(L.denied)
-    expect(screen.queryByText('遗留项一')).toBeNull()
-    expect(screen.queryByText(UP.leftovers.resolve)).toBeNull()
-    expect(writes).toHaveLength(0)
-  })
-})
-
 describe('候选发行包与人工决定', () => {
   const manifest = {
-    candidateSchemaVersion: 199,
+    candidateSchemaVersion: 177,
     candidateBinaryDigest: 'c'.repeat(64),
     candidateBundleDigest: 'b'.repeat(64),
     candidateETag: '"' + 'a'.repeat(64) + '"',
   }
   it.each([
-    [{ candidateSchemaVersion: 170 }, L.olderSchema],
+    [{ candidateSchemaVersion: 178 }, L.otherSchema],
     [{ candidateBinaryDigest: digest }, L.alreadyInstalled],
     [{ candidateBundleDigest: undefined }, L.recheck],
-  ] as const)('结构落后、已安装和不完整的候选不可启动 %#', async (extra, expected) => {
+  ] as const)('结构不同、已安装和不完整的候选不可启动 %#', async (extra, expected) => {
     mount({ list: { ...manifest, ...extra } })
     await ready()
     expect(field(L.candidate)).toContain(expected)

@@ -17,6 +17,7 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/node/enroll"
 	"hiops/internal/release"
+	"hiops/internal/testkit"
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -1172,23 +1173,12 @@ func TestEnrollmentKeepsExistingNodeCredentialsAndCandidatePostgres(t *testing.T
 }
 
 func TestNodeLifecycleLeasesPostgres(t *testing.T) {
-	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("HIOPS_TEST_DATABASE_URL is unset")
-	}
-	db := freshIntegrationDB(t, dsn)
+	db := testkit.Platform(t)
 	tx, err := db.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err := applySchema(t.Context(), tx); err != nil {
-		t.Fatal(err)
-	}
-	var installed bool
-	if err := tx.QueryRow("SELECT to_regclass('node_service_operations') IS NOT NULL").Scan(&installed); err != nil || !installed {
-		t.Fatalf("migration 61 did not create the lifecycle queue: installed=%t, error=%v", installed, err)
-	}
 	if _, err := tx.Exec(`INSERT INTO env_environments(id,name) VALUES('managed','Managed'),('outside','Outside');
 INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','lifecycle-test','Lifecycle test','fixture',false);`); err != nil {
 		t.Fatal(err)
@@ -1414,48 +1404,6 @@ func TestCatalogRouteRegistration(t *testing.T) {
 		if _, pattern := mux.Handler(request); pattern == "" {
 			t.Errorf("missing handler for %s %s", route.method, route.suffix)
 		}
-	}
-}
-
-func TestCatalogPostgresConstraints(t *testing.T) {
-	dsn := os.Getenv("HIOPS_TEST_CATALOG_DSN")
-	if dsn == "" {
-		t.Skip("HIOPS_TEST_CATALOG_DSN is not set")
-	}
-	db := freshIntegrationDB(t, dsn)
-	ctx := context.Background()
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	for _, statement := range []string{"CREATE TABLE projects (id text PRIMARY KEY, name text)", "CREATE TABLE nodes (id text PRIMARY KEY, project_id text, name text, environment text, address text, token_hash text, last_seen timestamptz)", "CREATE TABLE artifacts (id text PRIMARY KEY, project_id text, name text, version text, filename text, sha256 text, body bytea)",
-		"CREATE TABLE config_sets (id text PRIMARY KEY, project_id text, name text, environment text, current_version integer, UNIQUE(project_id,environment,name))",
-		"CREATE TABLE config_versions (id text PRIMARY KEY, project_id text, config_id text, name text, version integer, content text, environment text)",
-	} {
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for range 2 {
-		for _, statement := range strings.Split(catalogSchema, ";") {
-			if strings.TrimSpace(statement) == "" {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, statement); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO artifacts VALUES ('a','x','same','v1','a.bin','digest',decode('0001ff','hex')),('b','y','same','v1','b.bin','digest',decode('0001ff','hex'))"); err != nil {
-		t.Fatal(err)
-	}
-	var body []byte
-	if err := tx.QueryRowContext(ctx, "SELECT body FROM artifacts WHERE project_id=$1 AND id=$2", "x", "a").Scan(&body); err != nil || hex.EncodeToString(body) != "0001ff" {
-		t.Fatalf("unexpected artifact bytes %x: %v", body, err)
-	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO artifacts VALUES ('c','x','same','v1','c.bin','digest',decode('00','hex'))"); !catalogConflict(err) {
-		t.Fatalf("expected same-project artifact conflict, got %v", err)
 	}
 }
 

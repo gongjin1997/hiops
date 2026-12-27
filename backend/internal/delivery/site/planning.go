@@ -382,31 +382,28 @@ ON CONFLICT(env_id, product, scope, service_name, param_key) DO UPDATE SET
 		); err != nil {
 			return SitePlanView{}, err
 		}
-		// Record into unified delivery_param_history when available (P5-24 G04).
-		var hasHistTable bool
-		if err := tx.QueryRowContext(ctx, `SELECT to_regclass('delivery_param_history') IS NOT NULL`).Scan(&hasHistTable); err == nil && hasHistTable {
-			histAction := "create"
-			if existed {
-				histAction = "update"
-			}
-			oldDisp := priorRaw
-			if (priorSens || isSens) && oldDisp != "" {
-				oldDisp = "已设置"
-			}
-			newDisp := p.Value
-			if isSens && newDisp != "" {
-				newDisp = "已设置"
-			}
-			histActor := strings.TrimSpace(actorName)
-			if histActor == "" {
-				histActor = actorID
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_param_history(
+		// 参数变更历史。
+		histAction := "create"
+		if existed {
+			histAction = "update"
+		}
+		oldDisp := priorRaw
+		if (priorSens || isSens) && oldDisp != "" {
+			oldDisp = "已设置"
+		}
+		newDisp := p.Value
+		if isSens && newDisp != "" {
+			newDisp = "已设置"
+		}
+		histActor := strings.TrimSpace(actorName)
+		if histActor == "" {
+			histActor = actorID
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_param_history(
  id, env_id, category, scope, service_name, param_key, action, old_value, new_value, sensitive, description, actor_id, actor_name, created_at
 ) VALUES($1,$2,'site_plan',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now())`,
-				store.UID(), envID, scope, p.Service, p.Key, histAction, oldDisp, newDisp, isSens, req.Product, actorID, histActor); err != nil {
-				return SitePlanView{}, err
-			}
+			store.UID(), envID, scope, p.Service, p.Key, histAction, oldDisp, newDisp, isSens, req.Product, actorID, histActor); err != nil {
+			return SitePlanView{}, err
 		}
 	}
 
@@ -774,10 +771,6 @@ func (s *Service) environmentParamSuggestions(ctx context.Context, envID, produc
 	}
 	envDB, appID, err := s.OpenEnvDB(ctx, envID)
 	if err != nil || envDB == nil {
-		return nil
-	}
-	var exists bool
-	if err := envDB.QueryRowContext(ctx, `SELECT to_regclass('delivery_parameter_versions') IS NOT NULL`).Scan(&exists); err != nil || !exists {
 		return nil
 	}
 	usable := func(value, tag string) bool {

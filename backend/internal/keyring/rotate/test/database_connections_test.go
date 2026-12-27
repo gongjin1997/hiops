@@ -37,7 +37,7 @@ func randomKey(t *testing.T) string {
 }
 
 func TestDatabaseConnectionsBefore177Postgres(t *testing.T) {
-	db := testkit.Postgres(t)
+	db := testkit.Platform(t)
 	_, ring := connectionRing(t, "new", map[string]string{"new": randomKey(t)})
 	if r, err := rotate.RotateAll(t.Context(), db, ring, 1); err != nil || r.TotalRotated != 0 {
 		t.Fatal("missing optional table broke rotation")
@@ -49,15 +49,14 @@ func TestDatabaseConnectionsBefore177Postgres(t *testing.T) {
 
 func TestDatabaseConnectionsResumeAndBindingPostgres(t *testing.T) {
 	ctx := t.Context()
-	db := testkit.Postgres(t)
+	db := testkit.Platform(t)
 	exec := func(q string, args ...any) {
 		t.Helper()
 		if _, err := db.ExecContext(ctx, q, args...); err != nil {
 			t.Fatal("fixture write failed")
 		}
 	}
-	exec(`CREATE TABLE env_environments(id text PRIMARY KEY);
- INSERT INTO env_environments VALUES ('east'),('west');` + dbconn.Schema)
+	exec(`INSERT INTO env_environments(id,name) VALUES ('east','east'),('west','west')`)
 	old, newKey := randomKey(t), randomKey(t)
 	before, _ := connectionRing(t, "old", map[string]string{"old": old})
 	_, both := connectionRing(t, "new", map[string]string{"old": old, "new": newKey})

@@ -3,7 +3,6 @@ package observe
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -82,19 +81,11 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e = store.WithEnvironmentTablesIfScoped(ctx, tx, p, func() error {
-		var hasConfigTable, hasArtifactsTable bool
-		if err := tx.QueryRowContext(ctx, `SELECT to_regclass('config_files') IS NOT NULL, to_regclass('software_artifacts') IS NOT NULL`).Scan(&hasConfigTable, &hasArtifactsTable); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM config_files WHERE project_id=$1 OR (project_id='' AND appid=$1)`, p).Scan(&configs); err != nil {
 			return err
 		}
-		if hasConfigTable {
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM config_files WHERE project_id=$1 OR (project_id='' AND appid=$1)`, p).Scan(&configs); err != nil {
-				return err
-			}
-		}
-		if hasArtifactsTable {
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM software_artifacts WHERE (project_id=$1 OR (project_id='' AND app_id=$1))`, p).Scan(&artifacts); err != nil {
-				return err
-			}
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM software_artifacts WHERE (project_id=$1 OR (project_id='' AND app_id=$1))`, p).Scan(&artifacts); err != nil {
+			return err
 		}
 		return nil
 	})
@@ -112,12 +103,10 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
-	recentDeliveries := []json.RawMessage{}
-	var hasDeliveryV2 bool
-	if tx.QueryRowContext(ctx, `SELECT to_regclass('delivery_v2_projects') IS NOT NULL`).Scan(&hasDeliveryV2) == nil && hasDeliveryV2 {
-		if rows, derr := store.ProjectRows(ctx, tx, `SELECT id, name, product, scenario, target_version AS "targetVersion", status, updated_at AS "updatedAt" FROM delivery_v2_projects WHERE env_id=$1 ORDER BY updated_at DESC LIMIT 10`, p); derr == nil {
-			recentDeliveries = rows
-		}
+	recentDeliveries, e := store.ProjectRows(ctx, tx, `SELECT id, name, product, scenario, target_version AS "targetVersion", status, updated_at AS "updatedAt" FROM delivery_v2_projects WHERE env_id=$1 ORDER BY updated_at DESC LIMIT 10`, p)
+	if e != nil {
+		httpx.InternalError(w, e)
+		return
 	}
 	if e = tx.Commit(); e != nil {
 		httpx.InternalError(w, e)

@@ -68,23 +68,6 @@ func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Reque
 	if keyState.PendingDelivery {
 		w.Header().Set(agentproto.ScriptKeyPendingHeader, "1")
 	}
-	if !scriptRegistryColumnsExist(r.Context(), tx) {
-		bundle := agentproto.SignedScriptRegistry{
-			Version:    agentproto.ScriptRegistryVersion,
-			NodeID:     a.id,
-			ProjectID:  a.project,
-			KeyVersion: keyState.KeyVersion,
-			Revision:   1,
-			IssuedAt:   time.Now().UTC(),
-			Scripts:    []agentproto.SignedScriptEntry{},
-		}
-		if err := agentproto.SignScriptRegistry(&bundle, keyState.Key); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		writeScriptRegistry(w, r, &bundle, keyState.PendingDelivery)
-		return
-	}
 	bundle, err := BuildSignedScriptRegistryTx(r.Context(), tx, a.project, a.app, a.id, a.env, keyState.Key, keyState.KeyVersion)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -120,15 +103,13 @@ func (s *Service) ackSignedScriptRegistry(w http.ResponseWriter, r *http.Request
 		httpx.WriteJSON(w, http.StatusBadRequest, map[string]any{"error": "脚本同步回执格式无效"})
 		return
 	}
-	if scriptRegistryColumnsExist(r.Context(), tx) {
-		if err := RecordNodeScriptSyncTx(r.Context(), tx, a.project, a.id, a.name, ack); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		if err := tx.Commit(); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
+	if err := RecordNodeScriptSyncTx(r.Context(), tx, a.project, a.id, a.name, ack); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		httpx.InternalError(w, err)
+		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

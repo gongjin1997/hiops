@@ -138,7 +138,7 @@ func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.T
 		httpx.InternalError(w, err)
 		return
 	}
-	if !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) || !src.bound(w, ctx, tx, "ops_scripts") {
+	if !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) || !src.bound(w, ctx, tx) {
 		return
 	}
 	digest := strings.ToLower(req.ScriptDigest)

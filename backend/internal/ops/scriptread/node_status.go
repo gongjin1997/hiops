@@ -130,10 +130,7 @@ func (q nodeQuery) authorize(w http.ResponseWriter, ctx context.Context, tx *sql
 	}
 	// A missing environment table must not resolve to a control-plane copy.
 	var bound bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages e JOIN pg_namespace n ON n.nspname=e.namespace
-      WHERE e.environment_id=$1 AND e.namespace=current_schema() AND
-      (SELECT count(*) FROM pg_class WHERE relnamespace=n.oid AND oid IN
-       (to_regclass('ops_scripts'),to_regclass('ops_script_registry_meta'),to_regclass('ops_node_script_sync')))=3)`, q.env).Scan(&bound)
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, q.env).Scan(&bound)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return false

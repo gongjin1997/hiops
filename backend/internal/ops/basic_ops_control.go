@@ -3,7 +3,6 @@ package ops
 import (
 	"context"
 	"database/sql"
-	_ "embed"
 	"errors"
 	"regexp"
 
@@ -12,9 +11,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
-
-//go:embed basic_operations.sql
-var basicNodeOperationsSchema string
 
 type BasicServer struct {
 	HostName string `json:"hostName"`
@@ -153,7 +149,7 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 	if err != nil {
 		return nil, err
 	}
-	if kind == "runscript" && work.ScriptDigest != "" && scriptRegistryColumnsExist(ctx, tx) {
+	if kind == "runscript" && work.ScriptDigest != "" {
 		if err := verifyAgentTargetsScriptSyncedTx(ctx, tx, app, work.ScriptDigest, targets); err != nil {
 			return nil, err
 		}

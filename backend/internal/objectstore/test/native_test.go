@@ -3,23 +3,18 @@ package objectstore_test
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
 	"hiops/internal/objectstore"
-	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"io"
-	"net/url"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
-
-	"hiops/internal/software"
 
 	_ "github.com/lib/pq"
 )
@@ -28,48 +23,8 @@ const nativeChunk = 512 << 10
 
 func nativeTestDB(t *testing.T) *sql.DB {
 	t.Helper()
-	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("set HIOPS_TEST_DATABASE_URL")
-	}
-	admin, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = admin.Close() })
-	var random [8]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		t.Fatal(err)
-	}
-	schema := "native_objects_" + hex.EncodeToString(random[:])
-	if _, err := admin.Exec("CREATE SCHEMA " + schema); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := admin.Exec("DROP SCHEMA " + schema + " CASCADE"); err != nil {
-			t.Error(err)
-		}
-	})
-	scopedDSN := dsn + " search_path=" + schema
-	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
-		u, err := url.Parse(dsn)
-		if err != nil {
-			t.Fatal(err)
-		}
-		q := u.Query()
-		q.Set("search_path", schema)
-		u.RawQuery = q.Encode()
-		scopedDSN = u.String()
-	}
-	db, err := sql.Open("postgres", scopedDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := testkit.Environment(t)
 	db.SetMaxOpenConns(4)
-	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.Exec(software.TransferSchema + store.EnvTableRenamesDDL); err != nil {
-		t.Fatal(err)
-	}
 	return db
 }
 

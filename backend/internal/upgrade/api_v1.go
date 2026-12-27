@@ -98,7 +98,6 @@ func init() {
 					"candidateBinaryDigest":  map[string]any{"type": "string"},
 					"candidateBundleDigest":  map[string]any{"type": "string"},
 					"candidateETag":          map[string]any{"type": "string"},
-					"unresolvedLeftovers":    map[string]any{"type": "integer"},
 					"history":                map[string]any{"type": "array", "items": map[string]any{"$ref": "#/components/schemas/PlatformUpgradeHistoryItem"}},
 				},
 			},
@@ -153,11 +152,6 @@ func (s *Service) handleV1UpgradeList(w http.ResponseWriter, r *http.Request) {
 
 	schemaVer, err := currentSchemaVersionTx(ctx, tx)
 	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	var unresolvedLeftovers int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM upgrade_leftovers WHERE resolved_at IS NULL`).Scan(&unresolvedLeftovers); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
@@ -230,7 +224,6 @@ func (s *Service) handleV1UpgradeList(w http.ResponseWriter, r *http.Request) {
 		"candidateAvailable":     candAvail,
 		"candidateVersion":       candVer,
 		"candidateMessage":       candMsg,
-		"unresolvedLeftovers":    unresolvedLeftovers,
 		"history":                history,
 	}
 	if candAvail {

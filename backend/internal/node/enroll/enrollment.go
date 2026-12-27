@@ -341,10 +341,6 @@ func ensureEnrollmentNodeIdle(ctx context.Context, tx *sql.Tx, project string, n
 	}
 	if !blocked {
 		err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
-			var hasBasic bool
-			if err := tx.QueryRowContext(ctx, `SELECT to_regclass('ops_basic_targets') IS NOT NULL`).Scan(&hasBasic); err != nil || !hasBasic {
-				return err
-			}
 			return tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM ops_basic_targets WHERE node_id=$1 AND status IN ('queued','running'))`, node.id).Scan(&blocked)
 		})
 		if err != nil {

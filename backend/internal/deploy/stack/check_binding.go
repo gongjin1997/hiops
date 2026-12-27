@@ -79,11 +79,7 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 		return nil, sql.ErrNoRows
 	}
 	var local bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages e JOIN pg_namespace n ON n.nspname=e.namespace
-       WHERE e.environment_id=$1 AND e.namespace=current_schema() AND
-         (SELECT count(*) FROM pg_class WHERE relnamespace=n.oid AND oid IN
-          (to_regclass('deploy_stacks'),to_regclass('deploy_template_stack_checks'),
-           to_regclass('deploy_template_stack_commands'),to_regclass('deploy_templates'),to_regclass('deploy_template_versions')))=5)`, s.Env).Scan(&local); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, s.Env).Scan(&local); err != nil {
 		return nil, err
 	}
 	if !local {
@@ -123,10 +119,8 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 	}
 	b.Config = contract.StackOpsConfig{TemplateID: template, TemplateVersion: version, Commands: []contract.StackOpsCommand{}, StatusChecks: []contract.StackOpsCheck{}}
 	if lock {
-		if contract.ScriptTableExists(ctx, tx) {
-			if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+s.App); err != nil {
-				return nil, err
-			}
+		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+s.App); err != nil {
+			return nil, err
 		}
 		if _, err = tx.ExecContext(ctx, `SELECT id FROM deploy_template_stack_checks
                WHERE app_id=$1 AND template_id=$2 AND template_version=$3 ORDER BY id FOR SHARE`, s.App, template, version); err != nil {
@@ -164,8 +158,7 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 				NodeID:   m.NodeID,
 				Address:  m.Address,
 			}
-			// 末尾的 "agent" 是摘要格式的一部分，去掉会让页面已经拿到的绑定摘要全部失效。
-			cmdIDs = append(cmdIDs, m.MemberID, m.NodeID, m.HostName, m.Address, "agent")
+			cmdIDs = append(cmdIDs, m.MemberID, m.NodeID, m.HostName, m.Address)
 		}
 		cmdSpecs, err := buildCommandBindingSnapshotTx(ctx, tx, s.App, b.Config.Commands, lock)
 		if err != nil {
@@ -358,45 +351,43 @@ func buildCommandBindingSnapshotTx(ctx context.Context, tx *sql.Tx, app string, 
 	slices.Sort(uniqueScripts)
 
 	scripts := make(map[string]commandScriptSnapshot, len(uniqueScripts))
-	if contract.ScriptTableExists(ctx, tx) {
-		suffix := ""
-		if lock {
-			suffix = " FOR SHARE"
-		}
-		q := `SELECT coalesce(script_status,''), coalesce(registry_revision,0),
+	suffix := ""
+	if lock {
+		suffix = " FOR SHARE"
+	}
+	q := `SELECT coalesce(script_status,''), coalesce(registry_revision,0),
 			lower(trim(coalesce(type,'shell'))), lower(trim(coalesce(sha256,''))),
 			coalesce(content,''), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
 			FROM ops_scripts WHERE appid=$1 AND id=$2` + suffix
-		for _, sid := range uniqueScripts {
-			var (
-				rawStatus, scriptType, storedDigest, content, execUser string
-				rev                                                    int64
-				paramRulesRaw                                          []byte
-			)
-			err := tx.QueryRowContext(ctx, q, app, sid).Scan(
-				&rawStatus, &rev, &scriptType, &storedDigest, &content, &execUser, &paramRulesRaw,
-			)
-			if errors.Is(err, sql.ErrNoRows) {
-				scripts[sid] = commandScriptSnapshot{exists: false, status: "missing"}
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			if scriptType == "" {
-				scriptType = "shell"
-			}
-			sum := sha256.Sum256([]byte(content))
-			scripts[sid] = commandScriptSnapshot{
-				exists:       true,
-				status:       normalizeStackScriptStatus(rawStatus),
-				revision:     rev,
-				scriptType:   scriptType,
-				storedDigest: storedDigest,
-				actualDigest: hex.EncodeToString(sum[:]),
-				execUser:     strings.TrimSpace(execUser),
-				paramRules:   canonicalParamRules(paramRulesRaw),
-			}
+	for _, sid := range uniqueScripts {
+		var (
+			rawStatus, scriptType, storedDigest, content, execUser string
+			rev                                                    int64
+			paramRulesRaw                                          []byte
+		)
+		err := tx.QueryRowContext(ctx, q, app, sid).Scan(
+			&rawStatus, &rev, &scriptType, &storedDigest, &content, &execUser, &paramRulesRaw,
+		)
+		if errors.Is(err, sql.ErrNoRows) {
+			scripts[sid] = commandScriptSnapshot{exists: false, status: "missing"}
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if scriptType == "" {
+			scriptType = "shell"
+		}
+		sum := sha256.Sum256([]byte(content))
+		scripts[sid] = commandScriptSnapshot{
+			exists:       true,
+			status:       normalizeStackScriptStatus(rawStatus),
+			revision:     rev,
+			scriptType:   scriptType,
+			storedDigest: storedDigest,
+			actualDigest: hex.EncodeToString(sum[:]),
+			execUser:     strings.TrimSpace(execUser),
+			paramRules:   canonicalParamRules(paramRulesRaw),
 		}
 	}
 

@@ -54,15 +54,10 @@ func (s *Service) ResolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, proje
 		return nil, errCheckTargetsPendingConfig
 	}
 
-	var hasCMDB bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasCMDB); err != nil {
-		return nil, err
-	}
-
 	resolved := make([]execpkg.Target, 0, len(candidates))
 	seen := make(map[string]bool, len(candidates))
 	for _, cand := range candidates {
-		tgt, err := resolveCheckHostAssetTx(ctx, tx, project, cand, hasCMDB)
+		tgt, err := resolveCheckHostAssetTx(ctx, tx, project, cand)
 		if err != nil {
 			return nil, err
 		}
@@ -78,7 +73,7 @@ func (s *Service) ResolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, proje
 	return resolved, nil
 }
 
-func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand string, hasCMDB bool) (execpkg.Target, error) {
+func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand string) (execpkg.Target, error) {
 	// 1. Hosts with hiops-agent
 	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,'') FROM node_agents
  WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND (id=$2 OR name=$2 OR address=$2)
@@ -109,36 +104,34 @@ func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand stri
 	}
 
 	// 2. CMDB host assets (cmdb_host_t)
-	if hasCMDB {
-		cmdbRows, err := tx.QueryContext(ctx, `SELECT id, coalesce(payload->>'host_name',''), coalesce(payload->>'host_innerip','')
+	cmdbRows, err := tx.QueryContext(ctx, `SELECT id, coalesce(payload->>'host_name',''), coalesce(payload->>'host_innerip','')
  FROM cmdb_instances
  WHERE `+hostref.InUse("cmdb_instances")+`
    AND (id=$1 OR payload->>'host_name'=$1 OR payload->>'host_innerip'=$1)
  ORDER BY id ASC LIMIT 2`, cand)
-		if err != nil {
-			return execpkg.Target{}, err
-		}
-		var cmdbMatches []execpkg.Target
-		for cmdbRows.Next() {
-			var t execpkg.Target
-			if err = cmdbRows.Scan(&t.HostID, &t.HostName, &t.Address); err != nil {
-				cmdbRows.Close()
-				return execpkg.Target{}, err
-			}
-			t.Environment = project
-			cmdbMatches = append(cmdbMatches, t)
-		}
-		if err = cmdbRows.Err(); err != nil {
+	if err != nil {
+		return execpkg.Target{}, err
+	}
+	var cmdbMatches []execpkg.Target
+	for cmdbRows.Next() {
+		var t execpkg.Target
+		if err = cmdbRows.Scan(&t.HostID, &t.HostName, &t.Address); err != nil {
 			cmdbRows.Close()
 			return execpkg.Target{}, err
 		}
+		t.Environment = project
+		cmdbMatches = append(cmdbMatches, t)
+	}
+	if err = cmdbRows.Err(); err != nil {
 		cmdbRows.Close()
-		if len(cmdbMatches) > 1 {
-			return execpkg.Target{}, fmt.Errorf("目标主机标识 %s 匹配到多个 CMDB 主机资产，请使用唯一主机名或编号", cand)
-		}
-		if len(cmdbMatches) == 1 {
-			return cmdbMatches[0], nil
-		}
+		return execpkg.Target{}, err
+	}
+	cmdbRows.Close()
+	if len(cmdbMatches) > 1 {
+		return execpkg.Target{}, fmt.Errorf("目标主机标识 %s 匹配到多个 CMDB 主机资产，请使用唯一主机名或编号", cand)
+	}
+	if len(cmdbMatches) == 1 {
+		return cmdbMatches[0], nil
 	}
 
 	return execpkg.Target{}, fmt.Errorf("未找到已登记的目标主机资产：%s", cand)

@@ -38,14 +38,8 @@ func (f *gatewayFixture) RoundTrip(*http.Request) (*http.Response, error) {
 
 func newGatewayFixture(t *testing.T) *gatewayFixture {
 	t.Helper()
-	f := &gatewayFixture{db: testkit.Postgres(t), mux: http.NewServeMux()}
-	if _, err := f.db.Exec(gateway.Schema + gateway.ManageSchema + gateway.DispatchSchema + gateway.RequestInfoSchema + gateway.UnifiedGatewayEnvSchema + `CREATE TABLE env_environments(id text PRIMARY KEY);
- CREATE TABLE iam_users(id text PRIMARY KEY,is_admin boolean,account_status text);
- CREATE TABLE iam_memberships(project_id text,user_id text,role text);
- INSERT INTO env_environments VALUES ('main');
- INSERT INTO iam_users VALUES ('admin',true,'active')`); err != nil {
-		t.Fatal(err)
-	}
+	f := &gatewayFixture{db: testkit.Environment(t), mux: http.NewServeMux()}
+	testkit.AddAdmin(t, f.db, "admin")
 	svc := gateway.NativeService{
 		DB: f.db, Client: &http.Client{Transport: f},
 		DefaultUpstreams: func(context.Context, string) map[string]*url.URL {

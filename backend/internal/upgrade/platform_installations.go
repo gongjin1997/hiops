@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 )
 
 // Service owns platform installation recording and offline platform upgrade orchestration.
@@ -21,10 +20,6 @@ type Service struct {
 	// RunningDigest optionally overrides the running executable SHA-256 digest lookup.
 	RunningDigest func() string
 }
-
-const InstallationSchema = `CREATE TABLE ` + store.BootstrapTablePrefix + `platform_installs(
- seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,id text NOT NULL UNIQUE,digest text NOT NULL CHECK(length(digest)=64),schema_version integer NOT NULL,
- build_version text NOT NULL,registered timestamptz NOT NULL DEFAULT clock_timestamp(),hidden boolean NOT NULL DEFAULT false);`
 
 // Record the executable that actually bound the HTTP listener and opened the
 // migrated database. Repeated starts of the same image do not add entries.
@@ -64,7 +59,7 @@ func (s *Service) RecordInstallDigestWithVersion(ctx context.Context, digest, pr
 	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(785821901672)"); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `WITH schema_head AS (SELECT max(version) AS version FROM store_schema_versions),
+	_, err = tx.ExecContext(ctx, `WITH schema_head AS (SELECT version FROM schema_version),
  last_install AS (SELECT digest,schema_version FROM upgrade_platform_installs ORDER BY seq DESC LIMIT 1)
  INSERT INTO upgrade_platform_installs(id,digest,schema_version,build_version)
  SELECT replace(gen_random_uuid()::text,'-',''),$1,version,

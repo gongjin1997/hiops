@@ -366,12 +366,6 @@ VALUES ('main', 'c-ret', date_trunc('minute', now() - interval '20 days'), 1, 1,
 		t.Fatal(err)
 	}
 
-	// Verify cmdb_instances_host_lookup_idx exists .
-	var hostIdxExists bool
-	if err := envDB.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances_host_lookup_idx') IS NOT NULL`).Scan(&hostIdxExists); err != nil || !hostIdxExists {
-		t.Fatalf("cmdb_instances_host_lookup_idx missing: exists=%v err=%v", hostIdxExists, err)
-	}
-
 	// 5. Execute retention purge with small batchSize=2 to exercise non-blocking batched loops.
 	report, err := s.RunRetentionPurgeOnceForTest(ctx, now, 2)
 	if err != nil {

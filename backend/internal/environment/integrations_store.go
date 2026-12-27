@@ -50,26 +50,6 @@ const (
 	IntegrationKindUpstreamDefaults = "upstream_defaults"
 )
 
-// EnvIntegrationsSchema creates the control-plane connection configuration table
-// storing platform-wide defaults (scope='platform') and per-environment overrides
-// (scope='<project_id>') with encrypted credentials and live test results (Migration v133, P4-13).
-const EnvIntegrationsSchema = `
-CREATE TABLE IF NOT EXISTS env_integrations (
- scope text NOT NULL,
- kind text NOT NULL CHECK (kind IN ('object_store','software_object_store','oci_registry','delivery_storage','upstream_defaults')),
- enabled boolean NOT NULL DEFAULT true,
- config jsonb NOT NULL DEFAULT '{}'::jsonb,
- secret_enc bytea,
- last_test_status text NOT NULL DEFAULT 'untested' CHECK (last_test_status IN ('untested','passed','failed')),
- last_test_message text NOT NULL DEFAULT '',
- last_tested_at timestamptz,
- updated_by text NOT NULL DEFAULT '',
- updated_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY (scope, kind)
-);
-CREATE INDEX IF NOT EXISTS env_integrations_kind_idx ON env_integrations(kind, scope);
-`
-
 var (
 	integrationKindsOrdered = []string{
 		IntegrationKindObjectStore,
@@ -321,14 +301,6 @@ func isNilIntegrationQuerier(q IntegrationQuerier) bool {
 func loadIntegrationRow(ctx context.Context, q IntegrationQuerier, scope, kind string) (integrationRow, bool, error) {
 	if isNilIntegrationQuerier(q) {
 		return integrationRow{}, false, nil
-	}
-	// When running inside a transaction, check table existence with to_regclass first
-	// so minimal unit-test schemas without v133 never abort the caller's transaction.
-	if _, inTx := q.(*sql.Tx); inTx {
-		var reg sql.NullString
-		if err := q.QueryRowContext(ctx, `SELECT to_regclass('env_integrations')`).Scan(&reg); err != nil || !reg.Valid {
-			return integrationRow{}, false, nil
-		}
 	}
 	var row integrationRow
 	err := q.QueryRowContext(ctx, `SELECT scope, kind, enabled, config, secret_enc, last_test_status, last_test_message, last_tested_at, updated_by, updated_at

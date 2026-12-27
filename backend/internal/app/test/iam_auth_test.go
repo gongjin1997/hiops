@@ -41,6 +41,7 @@ import (
 	"hiops/internal/keyring"
 	"hiops/internal/openapi"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 
 	// --- from auth_security_test.go ---
 	"hiops/internal/delivery/wire"
@@ -2419,18 +2420,7 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	identityRequest(t, h, "GET", "/api/v1/accounts", nil, u4Cookie, http.StatusForbidden, nil)
 
 	// iam.AdminInitAccount creates a platform admin who also manages the default environment.
-	initDB := openTestDB(t)
-	txInit, err := initDB.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := applySchema(t.Context(), txInit); err != nil {
-		txInit.Rollback()
-		t.Fatal(err)
-	}
-	if err := txInit.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	initDB := testkit.Platform(t)
 	initRes, err := iam.AdminInitAccount(t.Context(), initDB, "bootadmin", "初始平台管理员")
 	if err != nil {
 		t.Fatalf("AdminInitAccount: %v", err)
@@ -3047,35 +3037,6 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 	}
 }
 
-// Accounts that waited for activation in an old release have no usable password. They stay on
-// the list of upgrade leftovers until an administrator issues a temporary password (P5-20 item 2).
-func TestPendingAccountLeavesUpgradeListOnTemporaryPassword(t *testing.T) {
-	db := openTestDB(t)
-	s, err := New(context.Background(), db, Options{AdminPassword: "TempMigAdmin-Pass!2026"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := s.Handler(nil)
-	if _, err := db.Exec(`INSERT INTO iam_users(id,username,name,password_hash,is_admin,account_status,must_change_password)
-VALUES ('legacy-pending','legacy-pending','待激活历史账号','pending-activation',false,'pending',true);
-INSERT INTO upgrade_leftovers(migration,source,item_key,reason,payload,category) VALUES (172,'iam_users','legacy-pending','没有可用的密码','{}','pending_account')`); err != nil {
-		t.Fatal(err)
-	}
-	admin := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
-		"username": "admin", "password": "TempMigAdmin-Pass!2026",
-	}, nil, 200, nil))
-	var issued struct{ TemporaryPassword string }
-	identityRequest(t, h, "POST", "/api/v1/accounts/legacy-pending/credential", nil, admin, 200, &issued)
-	var resolved bool
-	if err := db.QueryRow(`SELECT resolved_at IS NOT NULL FROM upgrade_leftovers WHERE category='pending_account' AND item_key='legacy-pending'`).Scan(&resolved); err != nil || !resolved {
-		t.Fatalf("issuing a temporary password must resolve the leftover: %v %v", resolved, err)
-	}
-	setFirstPassword(t, h, "legacy-pending", issued.TemporaryPassword, "LegacyPending-Pass!2026")
-	identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
-		"username": "legacy-pending", "password": "LegacyPending-Pass!2026",
-	}, nil, 200, nil)
-}
-
 // TestP520Item2PasswordStatusReadFailureFailClosedPostgres verifies P5-20 #2 fail-closed protection
 // across auth_policy.passwordStatus, authz.AuthorizeMiddleware, identity.login, and rbac_api.handleMeProfile
 // in an isolated PostgreSQL schema:
@@ -3376,8 +3337,8 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 	t.Log("evidence: fail-closed 500 on FaultA(password_updated_at)/FaultB(iam_mfa)/FaultC(iam_auth_settings) across AuthorizeMiddleware, /session, /me, /login (0 cookies, 0 sessions, 0 success audits); logout works; necessary exemptions & post-change recovery verified")
 }
 
-// /readyz reports not ready while the database schema version differs from this build's.
-func TestReadyzChecksSchemaVersion(t *testing.T) {
+// /readyz reports not ready while the database structure differs from the one this build creates.
+func TestReadyzChecksSchema(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{AdminPassword: "ReadyAdmin-Pass!2026"})
 	if err != nil {
@@ -3392,14 +3353,13 @@ func TestReadyzChecksSchemaVersion(t *testing.T) {
 	if code, body := ready(); code != 200 {
 		t.Fatalf("readyz on a current schema = %d %s", code, body)
 	}
-	// A newer schema than this build knows, as after an upgrade with an old build still serving.
-	if _, err := db.Exec(`INSERT INTO store_schema_versions(version,name,checksum) VALUES (999999,'future','x')`); err != nil {
+	if _, err := db.Exec(`UPDATE schema_version SET checksum='x'||checksum`); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := ready(); code != 503 || !strings.Contains(body, "999999") {
-		t.Fatalf("readyz on a newer schema = %d %s, want 503 naming the version", code, body)
+	if code, body := ready(); code != 503 || !strings.Contains(body, "数据库结构") {
+		t.Fatalf("readyz on another structure = %d %s", code, body)
 	}
-	if _, err := db.Exec(`DELETE FROM store_schema_versions WHERE version=999999`); err != nil {
+	if _, err := db.Exec(`UPDATE schema_version SET checksum=substr(checksum,2)`); err != nil {
 		t.Fatal(err)
 	}
 	if code, body := ready(); code != 200 {

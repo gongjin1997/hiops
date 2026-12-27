@@ -17,8 +17,8 @@ import (
 
 func setupSchedulerDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db := testkit.Postgres(t)
-	if _, err := db.Exec(scheduler.Schema + `CREATE TABLE test_results (task bigint NOT NULL, worker text NOT NULL);`); err != nil {
+	db := testkit.Platform(t)
+	if _, err := db.Exec(`CREATE TABLE test_results (task bigint NOT NULL, worker text NOT NULL);`); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -490,15 +490,7 @@ func TestEnvPollerPrunesOlderDoneRows(t *testing.T) {
 }
 
 func TestIdleWorkersWakeOnNewWorkNotice(t *testing.T) {
-	dsn := testkit.PostgresDSN(t)
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.Exec(scheduler.Schema); err != nil {
-		t.Fatal(err)
-	}
+	db, dsn := testkit.PlatformDSN(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 

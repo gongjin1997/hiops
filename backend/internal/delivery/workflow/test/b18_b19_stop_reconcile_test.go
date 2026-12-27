@@ -196,31 +196,6 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 	if finalProj.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("B18: expected project to succeed into pending_acceptance after retry from stopped, got %q", finalProj.Status)
 	}
-
-	// 4. Data migration v171: paused project WITH active exec_runs -> running; WITHOUT -> stopped.
-	if _, err := h.DB.ExecContext(ctx, `ALTER TABLE delivery_v2_projects DROP CONSTRAINT IF EXISTS delivery_v2_projects_status_chk`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO exec_runs(id, env_id, kind, name, status, actor)
- VALUES('run-b18-active', $1, 'delivery_plan', 'active-run', 'running', 'admin'),
-       ('run-b18-done',   $1, 'delivery_plan', 'done-run',   'failed',  'admin')`, h.EnvID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id, env_id, name, product, scenario, status, execution_run_id, created_by)
- VALUES('proj-b18-p-active', $1, 'p-active', 'b18-prod', 'deploy', 'paused', 'run-b18-active', 'admin'),
-       ('proj-b18-p-idle',   $1, 'p-idle',   'b18-prod', 'deploy', 'paused', 'run-b18-done',   'admin')`, h.EnvID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.DB.ExecContext(ctx, workflow.StopExecutionSchema); err != nil {
-		t.Fatalf("replay StopExecutionSchema: %v", err)
-	}
-	var stActive, stIdle string
-	if err := h.DB.QueryRowContext(ctx, `SELECT status FROM delivery_v2_projects WHERE id='proj-b18-p-active'`).Scan(&stActive); err != nil || stActive != workflow.StatusRunning {
-		t.Fatalf("B18 migration: paused with active run should become running, got %q err=%v", stActive, err)
-	}
-	if err := h.DB.QueryRowContext(ctx, `SELECT status FROM delivery_v2_projects WHERE id='proj-b18-p-idle'`).Scan(&stIdle); err != nil || stIdle != workflow.StatusStopped {
-		t.Fatalf("B18 migration: paused without active run should become stopped, got %q err=%v", stIdle, err)
-	}
 }
 
 // TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres verifies all B19 requirements:

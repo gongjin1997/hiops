@@ -35,7 +35,6 @@ type apiCallFaultConn struct {
 	queryErr  error
 	execErr   error
 	missing   bool
-	noTable   bool
 	hits      int
 }
 
@@ -80,9 +79,6 @@ func (c *apiCallFaultConn) Commit() error {
 func (c *apiCallFaultConn) Rollback() error { return nil }
 
 func (c *apiCallFaultConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
-	if strings.Contains(q, "to_regclass('env_api_call_rules')") {
-		return &apiCallStubRows{cols: []string{"ok"}, values: [][]driver.Value{{!c.noTable}}}, nil
-	}
 	if strings.Contains(q, "SELECT EXISTS(") {
 		if c.queryErr != nil {
 			c.hits++
@@ -249,17 +245,6 @@ func TestAPICallSafeErrorsOffline(t *testing.T) {
 			wantSubstr: "凭据加密失败",
 		},
 		{
-			name:       "createTableNotInitializedPreservesBusinessMessage",
-			method:     http.MethodPost,
-			path:       "/api/v1/environments/main/api-call-rules",
-			body:       validCreateBody,
-			credKey:    validKey,
-			conn:       apiCallFaultConn{noTable: true},
-			wantStatus: http.StatusUnprocessableEntity,
-			wantCode:   httpx.ErrCodeValidationFailed,
-			wantSubstr: "尚未初始化",
-		},
-		{
 			name:       "updateDBErrorSanitized",
 			method:     http.MethodPut,
 			path:       "/api/v1/environments/main/api-call-rules/rule-1",
@@ -408,13 +393,31 @@ func TestAPICallSafeErrorsOffline(t *testing.T) {
 	})
 }
 
-func TestAPICallCRUDAndErrorsPostgres(t *testing.T) {
-	db := testkit.Postgres(t)
-	logBuf := captureAPICallLogs(t)
-	schema := strings.ReplaceAll(apicall.APICallRuleSchema, "deploy_api_call_rules", "env_api_call_rules") + apicall.APICallRuleSoftDeleteSchema
-	if _, err := db.Exec(schema); err != nil {
-		t.Fatalf("create env_api_call_rules: %v", err)
+// A deleted rule gives its name back; two live rules never share one.
+func TestDeletedAPICallRuleFreesItsNamePostgres(t *testing.T) {
+	db := testkit.Environment(t)
+	insert := func(id string) error {
+		_, err := db.Exec(`INSERT INTO env_api_call_rules(id,app_id,name,https_prefix,auth_type) VALUES($1,'app','rule','https://a.example.invalid/','none')`, id)
+		return err
 	}
+	if err := insert("r1"); err != nil {
+		t.Fatal(err)
+	}
+	var pqErr *pq.Error
+	if err := insert("r2"); !errors.As(err, &pqErr) || pqErr.Code != "23505" {
+		t.Fatalf("two live rules share a name: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE env_api_call_rules SET deleted_at=now(), deleted_by='admin' WHERE id='r1'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert("r2"); err != nil {
+		t.Fatalf("deleted rule still holds its name: %v", err)
+	}
+}
+
+func TestAPICallCRUDAndErrorsPostgres(t *testing.T) {
+	db := testkit.Environment(t)
+	logBuf := captureAPICallLogs(t)
 	credKey := strings.Repeat("5a", 32)
 	mux := http.NewServeMux()
 	svc := apicall.APIService{

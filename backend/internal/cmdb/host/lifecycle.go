@@ -42,7 +42,6 @@ func admit(r *http.Request, tx *sql.Tx, scope catalog.Scope) error {
 	err := tx.QueryRowContext(ctx, `SELECT u.is_admin FROM iam_users u JOIN env_environments e ON e.id=$1
  JOIN env_storages s ON s.environment_id=e.id AND s.namespace=current_schema()
  WHERE u.id=$2 AND u.account_status='active' AND e.deleted_at IS NULL AND NOT e.maintenance_readonly
- AND to_regclass('cmdb_instances')=to_regclass(quote_ident(s.namespace)||'.cmdb_instances')
  FOR SHARE OF u,e,s`, scope.Env, actor.ID).Scan(&admin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &httpx.ReleaseError{Status: 403, Message: "当前环境或账号不可用"}

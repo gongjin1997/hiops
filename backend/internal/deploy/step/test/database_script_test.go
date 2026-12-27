@@ -11,8 +11,6 @@ import (
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/deploy/step"
 	"hiops/internal/objectstore"
-	"hiops/internal/software"
-	"hiops/internal/store"
 	"hiops/internal/testkit"
 )
 
@@ -66,8 +64,8 @@ INSERT INTO notes SELECT plus(2), $$dollar; 'quoted'$$, "odd;name" FROM notes WH
 }
 
 func TestScriptFileSourcesPostgres(t *testing.T) {
-	db := testkit.Postgres(t)
-	if _, err := db.Exec(software.TransferSchema + store.EnvTableRenamesDDL + `; CREATE TABLE loaded(source text)`); err != nil {
+	db := testkit.Environment(t)
+	if _, err := db.Exec(`CREATE TABLE loaded(source text)`); err != nil {
 		t.Fatal(err)
 	}
 	kit := t.TempDir()

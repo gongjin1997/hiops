@@ -11,26 +11,6 @@ import (
 	"hiops/internal/httpx"
 )
 
-// CheckMetricsSchema defines minute-level service check metrics rolled up from
-// periodic, manual, delivery, and stack check runs (方案 5.1, P4-16).
-const CheckMetricsSchema = `
-CREATE TABLE IF NOT EXISTS observe_check_minute_stats (
- project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
- minute timestamptz NOT NULL,
- check_id text NOT NULL,
- check_name text NOT NULL DEFAULT '',
- runs bigint NOT NULL DEFAULT 0,
- passed bigint NOT NULL DEFAULT 0,
- failed bigint NOT NULL DEFAULT 0,
- timed_out bigint NOT NULL DEFAULT 0,
- total_duration_ms bigint NOT NULL DEFAULT 0,
- max_duration_ms bigint NOT NULL DEFAULT 0,
- PRIMARY KEY (project_id, minute, check_id)
-);
-CREATE INDEX IF NOT EXISTS observe_check_minute_stats_retention
- ON observe_check_minute_stats (minute);
-`
-
 // CheckMetricSummary summarizes one check's execution metrics over the query window.
 type CheckMetricSummary struct {
 	CheckID       string  `json:"checkId"`

@@ -9,29 +9,6 @@ import (
 	"hiops/internal/cmdb/catalog"
 )
 
-// Schema defines the cmdb_region_rules table for automated host classification (方案 5.2).
-const Schema = `
-CREATE TABLE IF NOT EXISTS cmdb_region_rules(
- id text PRIMARY KEY,
- project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
- name text NOT NULL,
- priority int NOT NULL DEFAULT 100 CHECK(priority BETWEEN 1 AND 100000),
- enabled boolean NOT NULL DEFAULT true,
- cidrs jsonb NOT NULL DEFAULT '[]'::jsonb,
- hostname_patterns jsonb NOT NULL DEFAULT '[]'::jsonb,
- labels jsonb NOT NULL DEFAULT '{}'::jsonb,
- target_region text NOT NULL DEFAULT '',
- target_security_zone text NOT NULL DEFAULT '',
- target_topology_node text NOT NULL DEFAULT '',
- description text NOT NULL DEFAULT '',
- created_by text NOT NULL DEFAULT '',
- created_at timestamptz NOT NULL DEFAULT now(),
- updated_by text NOT NULL DEFAULT '',
- updated_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS cmdb_region_rules_project_order ON cmdb_region_rules(project_id, enabled, priority ASC, created_at ASC, id ASC);
-`
-
 // RegionRuleInput is the request payload for creating or updating an environment region classification rule (P5-24 G01/G05).
 type RegionRuleInput struct {
 	ID                 string            `json:"id,omitempty" label:"规则编号" desc:"可选规则编号；新建时省略、为 null 或为空串由服务端自动生成（不超过 128 个字符，不含换行或空字符，不可仅为空白），更新时以路径参数 {ruleId} 为准" maxLength:"128"`

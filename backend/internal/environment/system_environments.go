@@ -18,39 +18,6 @@ import (
 	"github.com/lib/pq"
 )
 
-const SystemEnvironmentSchema = `
-ALTER TABLE projects
- ADD COLUMN environment_class text NOT NULL DEFAULT 'custom' CHECK (environment_class IN ('development','staging','production','custom')),
- ADD COLUMN environment_description text NOT NULL DEFAULT '',
- ADD COLUMN environment_settings jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(environment_settings)='object'),
- ADD COLUMN environment_revision integer NOT NULL DEFAULT 1 CHECK (environment_revision>0),
- ADD COLUMN environment_default_target text CHECK (environment_default_target IN ('development','staging','production','default'));
-
-UPDATE projects p SET name = labels.new_name
-FROM (VALUES ('main','默认项目','默认环境'), ('demo','演示项目','演示环境')) labels(id, old_name, new_name)
-WHERE p.id=labels.id AND p.name=labels.old_name
- AND NOT EXISTS (SELECT 1 FROM projects existing WHERE existing.name=labels.new_name);
-
-ALTER TABLE sessions ADD COLUMN environment_id text;
-ALTER TABLE sessions ADD CONSTRAINT session_environment_membership
- FOREIGN KEY(environment_id,user_id) REFERENCES memberships(project_id,user_id)
- ON DELETE SET NULL (environment_id);
-CREATE INDEX sessions_by_environment_member ON sessions(environment_id,user_id) WHERE environment_id IS NOT NULL;
-
-CREATE OR REPLACE FUNCTION initialize_project_environments() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
- IF NEW.environment_default_target IS NOT NULL THEN
-  INSERT INTO project_environments(project_id,slug,name,protected)
-  VALUES(NEW.id,NEW.environment_default_target,NEW.name,NEW.environment_class='production');
- ELSE
-  INSERT INTO project_environments(project_id,slug,name,protected)
-  VALUES(NEW.id,'production','生产环境',true),(NEW.id,'staging','预发布',false),(NEW.id,'development','开发环境',false)
-  ON CONFLICT DO NOTHING;
- END IF;
- RETURN NEW;
-END $$;
-`
-
 type EnvironmentView struct {
 	AppID         string `json:"appId"`
 	ID            string `json:"id"`
@@ -62,26 +29,6 @@ type EnvironmentView struct {
 }
 
 const DefaultStageRoot = "/var/lib/hiops/stage"
-
-// StageRootSchema (Migration v161, B02 Step 2) adds the per-environment artifact
-// staging root directory (HIOPS_STAGE_ROOT) on env_environments.
-const StageRootSchema = `
-ALTER TABLE env_environments
- ADD COLUMN IF NOT EXISTS stage_root text NOT NULL DEFAULT '/var/lib/hiops/stage';
-`
-
-// SoftDeleteSchema (Migration v190, P6-15) lets an administrator delete an
-// environment without removing its rows: deleted_at marks it gone, the entry
-// points (environment lists, the route authorizer, schedulers) skip it, and its
-// members, projects, runs and audit stay for later reference. The name is only
-// unique among live environments, so it can be used again.
-const SoftDeleteSchema = `
-ALTER TABLE env_environments
- ADD COLUMN IF NOT EXISTS deleted_at timestamptz,
- ADD COLUMN IF NOT EXISTS deleted_by text NOT NULL DEFAULT '';
-ALTER TABLE env_environments DROP CONSTRAINT IF EXISTS projects_name_key;
-CREATE UNIQUE INDEX IF NOT EXISTS projects_name_key ON env_environments(name) WHERE deleted_at IS NULL;
-`
 
 type SystemEnvironmentView struct {
 	EnvironmentView

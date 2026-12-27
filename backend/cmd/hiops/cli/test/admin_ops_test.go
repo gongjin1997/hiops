@@ -130,18 +130,10 @@ func TestAdminInitAndResetPasswordEndToEndPostgres(t *testing.T) {
 			"security:\n  credential_key_file: "+credFile+"\n"+
 			"audit:\n  hmac_key_file: "+auditKeyFile+"\n")
 
-	// 1. Fresh install step 1: hiops migrate creates schema without requiring initial admin password.
+	// On an empty database, hiops admin init creates the tables and the
+	// administrator, whose random password goes to a 0600 file.
 	var out bytes.Buffer
-	if err := cli.Run([]string{"migrate", "--config", cfgPath}, &out); err != nil {
-		t.Fatalf("hiops migrate failed: %v", err)
-	}
-	if !strings.Contains(out.String(), "数据库迁移已完成") {
-		t.Fatalf("unexpected migrate output: %q", out.String())
-	}
-
-	// 2. Fresh install step 2: hiops admin init creates admin with strong random password written to 0600 file.
 	initPwFile := filepath.Join(dir, "initial-admin.pass")
-	out.Reset()
 	if err := cli.Run([]string{"admin", "init", "--config", cfgPath, "--password-file", initPwFile}, &out); err != nil {
 		t.Fatalf("hiops admin init failed: %v", err)
 	}
@@ -269,18 +261,9 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	k2File := writeTestSecretFile(t, dir, "cred.k2", k2)
 	ak1File := writeTestSecretFile(t, dir, "audit.k1", ak1)
 	ak2File := writeTestSecretFile(t, dir, "audit.k2", ak2)
-	initPwFile := writeTestSecretFile(t, dir, "admin.pass", "Init-Rotate-Pass-2026!")
 
-	cfgK1 := writeTestSecretFile(t, dir, "hiops-k1.yaml",
-		"database:\n  url_file: "+dsnFile+"\n"+
-			"security:\n  credential_key_file: "+k1File+"\n  initial_admin_password_file: "+initPwFile+"\n"+
-			"audit:\n  hmac_key_file: "+ak1File+"\n")
-
-	// Migrate & initialize platform using k1 + ak1.
+	// Initialize the platform using k1 + ak1.
 	var out bytes.Buffer
-	if err := cli.Run([]string{"migrate", "--config", cfgK1}, &out); err != nil {
-		t.Fatalf("migrate failed: %v", err)
-	}
 	signerK1, err := audit.ParseAuditSigner(ak1, false, "")
 	if err != nil {
 		t.Fatal(err)
@@ -388,8 +371,8 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	// Also simulate a pre-v127 signed row with blank sign_key_id (valid signature under ak1).
 	legacyAt := time.Now().UTC().Truncate(time.Microsecond)
 	legacyCanon := audit.CanonicalAuditPayload("platform", "", legacyAt, "user", "initial-admin", "auth.login", "auth", "initial-admin", "success", "", "", []byte(`{}`))
-	if _, err := db.Exec(`INSERT INTO audit_platform_logs(occurred_at,actor_type,actor_id,actor_name,action,resource_type,resource_id,outcome,source_ip,request_id,detail,signature,sign_algorithm,sign_key_id,legacy_ref)
- VALUES($1,'user','initial-admin','initial-admin','auth.login','auth','initial-admin','success','','','{}'::jsonb,$2,'HmacSHA256','','')`,
+	if _, err := db.Exec(`INSERT INTO audit_platform_logs(occurred_at,actor_type,actor_id,actor_name,action,resource_type,resource_id,outcome,source_ip,request_id,detail,signature,sign_algorithm,sign_key_id)
+ VALUES($1,'user','initial-admin','initial-admin','auth.login','auth','initial-admin','success','','','{}'::jsonb,$2,'HmacSHA256','')`,
 		legacyAt, signerK1.Sign(legacyCanon)); err != nil {
 		t.Fatalf("seed legacy-keyid audit row: %v", err)
 	}

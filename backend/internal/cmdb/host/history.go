@@ -37,19 +37,12 @@ type HistoryChange struct {
 	To   string `json:"to" label:"改动后"`
 }
 
-// 操作人编号：从旧资产日志迁来的记在明细里，其他的记在 actor_id 上，没有时再看明细。
-const historySQL = `WITH entry AS (
- SELECT e.*,COALESCE(NULLIF(btrim(e.detail->>'w3Account'),''),NULLIF(btrim(e.detail->>'w3_account'),''),
-  NULLIF(btrim(e.detail->>'createdBy'),''),NULLIF(btrim(e.detail->>'created_by'),'')) AS noted,NULLIF(btrim(e.actor_id),'') AS recorded
- FROM audit_env_events e WHERE e.project_id=$1 AND e.resource_id=$2),
-person AS (
- SELECT *,CASE WHEN legacy_ref LIKE 'cmdb_log:%' THEN COALESCE(noted,recorded,'') ELSE COALESCE(recorded,noted,'') END AS who FROM entry)
-SELECT p.id,p.action,COALESCE(p.detail->>'reason',''),
+const historySQL = `SELECT p.id,p.action,COALESCE(p.detail->>'reason',''),
  CASE WHEN p.detail->>'revision' ~ '^-?[0-9]{1,9}$' THEN (p.detail->>'revision')::int ELSE 1 END,p.occurred_at,COALESCE(p.detail->'changes','null'),
- p.who,COALESCE(btrim(u.name),''),COALESCE(btrim(u.username),''),
- CASE WHEN u.id IS NULL AND p.recorded=p.who AND lower(btrim(p.actor_name))<>lower(p.who) THEN btrim(p.actor_name) ELSE '' END,
- (p.actor_type='system' AND COALESCE(p.recorded,p.who)=p.who) OR lower(p.who) IN ('system','scheduler','system-migration','installation')
-FROM person p LEFT JOIN iam_users u ON u.id=p.who ORDER BY p.id`
+ p.actor_id,COALESCE(btrim(u.name),''),COALESCE(btrim(u.username),''),
+ CASE WHEN u.id IS NULL AND lower(btrim(p.actor_name))<>lower(p.actor_id) THEN btrim(p.actor_name) ELSE '' END,
+ p.actor_type='system' OR lower(p.actor_id) IN ('system','scheduler','installation')
+FROM audit_env_events p LEFT JOIN iam_users u ON u.id=p.actor_id WHERE p.project_id=$1 AND p.resource_id=$2 ORDER BY p.id`
 
 func (a API) history(w http.ResponseWriter, r *http.Request) {
 	scope, ok := a.Read(w, r)

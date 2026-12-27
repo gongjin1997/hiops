@@ -104,25 +104,6 @@ func init() {
 	})
 }
 
-const EnvironmentSchema = `
-CREATE TABLE IF NOT EXISTS project_environments(project_id text NOT NULL REFERENCES projects(id),slug text NOT NULL,name text NOT NULL,
- protected boolean NOT NULL,revision int NOT NULL DEFAULT 1,PRIMARY KEY(project_id,slug));
-CREATE OR REPLACE FUNCTION initialize_project_environments() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN INSERT INTO project_environments(project_id,slug,name,protected) VALUES(NEW.id,'production','生产环境',true),(NEW.id,'staging','预发布',false),(NEW.id,'development','开发环境',false) ON CONFLICT DO NOTHING;RETURN NEW;END $$;
-DROP TRIGGER IF EXISTS initialize_relay_environments ON projects;
-CREATE TRIGGER initialize_relay_environments AFTER INSERT ON projects FOR EACH ROW EXECUTE FUNCTION initialize_project_environments();
-INSERT INTO project_environments(project_id,slug,name,protected) SELECT p.id,v.slug,v.name,v.protected FROM projects p CROSS JOIN (VALUES('production','生产环境',true),('staging','预发布',false),('development','开发环境',false))v(slug,name,protected) ON CONFLICT DO NOTHING;
-INSERT INTO project_environments(project_id,slug,name,protected) SELECT DISTINCT project_id,environment,environment,lower(environment)='production' FROM (SELECT project_id,environment FROM nodes UNION SELECT project_id,environment FROM config_versions) v ON CONFLICT DO NOTHING;
-CREATE TABLE IF NOT EXISTS project_apps(project_id text NOT NULL REFERENCES projects(id),slug text NOT NULL,name text NOT NULL,description text NOT NULL DEFAULT '',
- archived boolean NOT NULL DEFAULT false,revision int NOT NULL DEFAULT 1,PRIMARY KEY(project_id,slug));
-INSERT INTO project_apps(project_id,slug,name) SELECT DISTINCT project_id,application,application FROM relay_releases ON CONFLICT DO NOTHING;
-CREATE TABLE IF NOT EXISTS parameter_sets(project_id text NOT NULL,environment text NOT NULL,tag text NOT NULL,revision int NOT NULL,body jsonb NOT NULL,
- PRIMARY KEY(project_id,environment,tag),FOREIGN KEY(project_id,environment) REFERENCES project_environments(project_id,slug));
-CREATE TABLE IF NOT EXISTS parameter_history(project_id text NOT NULL,environment text NOT NULL,tag text NOT NULL,revision int NOT NULL,body jsonb NOT NULL,
- actor text NOT NULL,at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(project_id,environment,tag,revision),FOREIGN KEY(project_id,environment,tag) REFERENCES parameter_sets(project_id,environment,tag));
-CREATE TABLE IF NOT EXISTS config_origins(version_id text PRIMARY KEY REFERENCES config_versions(id),project_id text NOT NULL,source_kind text NOT NULL,source_ref text NOT NULL);
-`
-
 func (s *Service) RegisterEnvironment(m *http.ServeMux) {
 	s.registerDatabaseConnections(m)
 	p := "/environments/{project}/settings"

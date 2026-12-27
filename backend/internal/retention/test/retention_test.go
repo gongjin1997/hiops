@@ -4,8 +4,6 @@ import (
 	"testing"
 	"time"
 
-	auditpkg "hiops/internal/audit"
-	"hiops/internal/environment"
 	"hiops/internal/retention"
 	"hiops/internal/testkit"
 )
@@ -30,17 +28,8 @@ func TestValidateRejectsAuditBelow180AndInvalidBounds(t *testing.T) {
 }
 
 func TestSaveAndLoadPolicyRoundTripPostgres(t *testing.T) {
-	db := testkit.Postgres(t)
+	db := testkit.Platform(t)
 	ctx := t.Context()
-	const frozenFn = `CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'frozen'; END $$;`
-	for _, ddl := range []string{frozenFn, auditpkg.UnifiedAuditSchema, environment.SystemSettingsSchema} {
-		if _, err := db.ExecContext(ctx, ddl); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := auditpkg.RefreshPartitionState(ctx, db); err != nil {
-		t.Fatal(err)
-	}
 
 	def, err := retention.LoadPolicy(ctx, db)
 	if err != nil {
@@ -88,17 +77,10 @@ func TestSaveAndLoadPolicyRoundTripPostgres(t *testing.T) {
 }
 
 func TestSplitDBEnvPurgeWritesStartAuditBeforeEnvCommit(t *testing.T) {
-	controlDB := testkit.Postgres(t)
+	controlDB := testkit.Platform(t)
 	envDB := testkit.Postgres(t)
 	ctx := t.Context()
 
-	const frozenFn = `CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'frozen'; END $$;`
-	if _, err := controlDB.ExecContext(ctx, frozenFn+"\n"+auditpkg.UnifiedAuditSchema); err != nil {
-		t.Fatal(err)
-	}
-	if err := auditpkg.RefreshPartitionState(ctx, controlDB); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := envDB.ExecContext(ctx, `
 CREATE TABLE ops_job_logs (id text PRIMARY KEY, created_date timestamp);
 CREATE TABLE gateway_calls (id text PRIMARY KEY, created_at timestamptz NOT NULL);

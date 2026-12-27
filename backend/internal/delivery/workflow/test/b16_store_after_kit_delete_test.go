@@ -544,27 +544,6 @@ func TestPlanSnapshotOldRowAndAccessPostgres(t *testing.T) {
 	if len(plan.Items) != 1 || plan.Items[0].TemplateVersion != "saved" {
 		t.Fatal("expected explicit template version")
 	}
-	// Apply the additive DDL to a private fixture representing a pre-181 table.
-	tx, err := h.DB.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if _, err = tx.Exec(`CREATE TEMP TABLE delivery_v2_plan_items(id text PRIMARY KEY); INSERT INTO delivery_v2_plan_items VALUES ('old')`); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if _, err = tx.Exec(workflow.PlanTemplateVersionSchema); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var old string
-	if err = tx.QueryRow(`SELECT template_version FROM delivery_v2_plan_items WHERE id='old'`).Scan(&old); err != nil || old != "" {
-		t.Fatal("unexpected old-row backfill")
-	}
-	if err = tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
 	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET template_version='',artifact_digest='',render_digest='' WHERE project_id=$1`, plan.ProjectID)
 	member, uid := loginWorkflowUser(t, h, "snapshot-read")
 	role := "/api/v1/system/environments/" + h.EnvID + "/members/" + uid

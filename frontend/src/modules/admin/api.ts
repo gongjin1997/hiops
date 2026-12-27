@@ -6,7 +6,6 @@ import type {
   IntegrationStates,
   PermissionCatalog,
   StatusReport,
-  UpgradeLeftoverItem as Leftover,
 } from '@/api/schema'
 import { api, apiUrl, enc, request, type Query } from '@/lib/request/client'
 import { directory } from './deliveryFiles/model'
@@ -343,7 +342,6 @@ export interface UpgradeListResponse {
   candidateBundleDigest?: string
   candidateETag?: string
   candidateMessage: string
-  unresolvedLeftovers: number
   history: UpgradeHistoryItem[]
 }
 
@@ -376,19 +374,6 @@ export interface UpgradeDetailResponse {
   }[]
 }
 
-export interface UpgradeLeftoverItem extends Leftover {
-  recordedAt: string
-  resolvedAt?: string | null
-}
-
-export interface UpgradeLeftoverListResponse {
-  items: UpgradeLeftoverItem[]
-  nextCursor?: number
-  hasMore: boolean
-  unresolvedCount: number
-  categoryCounts: Record<string, number>
-}
-
 export const adminKeys = {
   opLogs: (q: Query) => ['platform', 'audit-logs', q] as const,
   envs: ['platform', 'environments'] as const,
@@ -415,7 +400,6 @@ export const adminKeys = {
   sso: ['platform', 'sso'] as const,
   upgrades: ['platform', 'upgrades'] as const,
   upgradeDetail: (id: string) => ['platform', 'upgrades', id] as const,
-  leftovers: (actorId: string) => ['platform', 'upgrade-leftovers', actorId] as const,
 }
 
 /**
@@ -690,23 +674,6 @@ export function useUpgradeDetail(id: string | null) {
   })
 }
 
-export function useUpgradeLeftovers(
-  actorId: string,
-  includeResolved: boolean,
-  category?: string,
-  before?: number,
-) {
-  return useQuery({
-    queryKey: [...adminKeys.leftovers(actorId), includeResolved, category, before],
-    queryFn: ({ signal }) =>
-      api.get<UpgradeLeftoverListResponse>('/system/upgrade-leftovers', {
-        query: { includeResolved: String(includeResolved), limit: 10, category, before },
-        signal,
-      }),
-    retry: false,
-  })
-}
-
 export const deliveryFileDownloadUrl = (envId: string, key: string) =>
   apiUrl(`/system/environments/${enc(envId)}/delivery-files/content`, { key })
 
@@ -896,10 +863,4 @@ export const adminApi = {
       },
     ),
   clearUpgrade: (id: string) => api.delete<unknown>(`/system/upgrades/${enc(id)}`),
-  resolveLeftover: (id: number, note: string) =>
-    api.post<UpgradeLeftoverItem>(
-      `/system/upgrade-leftovers/${id}/resolve`,
-      { note },
-      { idempotent: true },
-    ),
 }

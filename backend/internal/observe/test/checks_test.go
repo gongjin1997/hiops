@@ -3,23 +3,20 @@ package observe_test
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"hiops/internal/observe"
+	"hiops/internal/testkit"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/outbound"
-	"hiops/internal/store"
 
 	_ "github.com/lib/pq"
 )
@@ -406,36 +403,7 @@ func TestPlatformRunnerLocalHTTPAndTCP(t *testing.T) {
 }
 
 func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
-	dsn := strings.TrimSpace(os.Getenv("HIOPS_TEST_DATABASE_URL"))
-	if dsn == "" {
-		t.Skip("HIOPS_TEST_DATABASE_URL not set")
-	}
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-
-	schema := "chk_test_" + store.UID()[:12]
-	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _, _ = db.Exec("DROP SCHEMA IF EXISTS " + schema + " CASCADE") }()
-
-	// Use dedicated connection pinned to the temp schema.
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec("SET search_path TO " + schema + ", public"); err != nil {
-		t.Fatal(err)
-	}
-	const frozenFn = `CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'frozen'; END $$;`
-	for _, ddl := range []string{store.BaseSchema, frozenFn, auditpkg.UnifiedAuditSchema, observe.TelemetrySchema, observe.ServiceCheckSchema, observe.CheckMetricsSchema, store.ControlTableRenamesDDL} {
-		if _, err := db.Exec(ddl); err != nil {
-			t.Fatalf("apply schema: %v", err)
-		}
-	}
-	if err := auditpkg.RefreshPartitionState(t.Context(), db); err != nil {
-		t.Fatal(err)
-	}
+	db := testkit.Platform(t)
 	if _, err := db.Exec(`INSERT INTO env_environments(id,name) VALUES('env-check','检查测试环境')`); err != nil {
 		t.Fatal(err)
 	}

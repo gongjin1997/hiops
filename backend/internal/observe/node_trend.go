@@ -9,18 +9,6 @@ import (
 	"hiops/internal/store"
 )
 
-// NodeTrendSchema stores aggregate observations, never individual heartbeats.
-const NodeTrendSchema = `
-CREATE TABLE IF NOT EXISTS observe_node_minute_stats (
- project_id text NOT NULL REFERENCES env_environments(id) ON DELETE CASCADE,
- minute timestamptz NOT NULL,
- online bigint NOT NULL,
- nodes bigint NOT NULL,
- PRIMARY KEY (project_id, minute)
-);
-CREATE INDEX IF NOT EXISTS observe_node_minute_retention ON observe_node_minute_stats(minute);
-`
-
 // The scheduler can tick twice in one minute. The last sample is authoritative.
 // Use the same denominator and heartbeat boundary as ProjectOverview.
 func (s *Service) sampleOnlineNodes(ctx context.Context) error {

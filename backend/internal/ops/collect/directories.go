@@ -10,35 +10,6 @@ import (
 	"hiops/internal/store"
 )
 
-// Grants are immutable. Re-registering a revoked path issues another ID;
-// a new grant can never revive an old job.
-const DirectorySchema = `
-CREATE TABLE IF NOT EXISTS ops_collection_directories(
- id text PRIMARY KEY,
- env_id text NOT NULL REFERENCES env_environments(id) ON DELETE CASCADE,
- name text NOT NULL CHECK(name=btrim(name) AND char_length(name) BETWEEN 1 AND 128),
- root_path text NOT NULL CHECK(root_path LIKE '/%/%' AND char_length(root_path)<=1024),
- revision bigint NOT NULL DEFAULT 1 CHECK(revision>0),
- created_by text NOT NULL,
- created_at timestamptz NOT NULL DEFAULT now(),
- revoked_by text,
- revoked_at timestamptz,
- CHECK((revoked_by IS NULL)=(revoked_at IS NULL))
-);
-CREATE UNIQUE INDEX IF NOT EXISTS ops_collection_directories_name
- ON ops_collection_directories(env_id,lower(name)) WHERE revoked_at IS NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS ops_collection_directories_path
- ON ops_collection_directories(env_id,root_path) WHERE revoked_at IS NULL;
-`
-
-// DirectoryAnywhereSchema drops the two-level rule of v179: any absolute
-// directory, "/" included, can be registered (2026-12-15).
-const DirectoryAnywhereSchema = `
-ALTER TABLE ops_collection_directories DROP CONSTRAINT IF EXISTS ops_collection_directories_root_path_check;
-ALTER TABLE ops_collection_directories ADD CONSTRAINT ops_collection_directories_root_path_check
- CHECK(root_path LIKE '/%' AND char_length(root_path)<=1024);
-`
-
 var ErrDirectory = errors.New("本环境没有该目录授权")
 var ErrDirectoryRevision = errors.New("目录授权已变化，请刷新后重新选择")
 var ErrOptions = errors.New("节点不支持授权目录或末尾片段，请先升级节点")

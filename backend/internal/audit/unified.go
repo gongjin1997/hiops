@@ -16,73 +16,6 @@ import (
 	"hiops/internal/store"
 )
 
-// UnifiedAuditSchema creates the two unified, cryptographically signed audit tables:
-// audit_platform_logs (control-plane/platform events) and audit_env_events (environment business writes) (方案 6.3).
-const UnifiedAuditSchema = `
-CREATE TABLE IF NOT EXISTS audit_platform_logs (
- id bigserial PRIMARY KEY,
- occurred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- actor_type text NOT NULL DEFAULT 'user' CHECK (actor_type IN ('user','service_account','system','node')),
- actor_id text NOT NULL DEFAULT '',
- actor_name text NOT NULL DEFAULT '',
- action text NOT NULL,
- resource_type text NOT NULL DEFAULT '',
- resource_id text NOT NULL DEFAULT '',
- outcome text NOT NULL DEFAULT 'success' CHECK (outcome IN ('success','failure','denied')),
- source_ip text NOT NULL DEFAULT '',
- request_id text NOT NULL DEFAULT '',
- detail jsonb NOT NULL DEFAULT '{}'::jsonb,
- signature text NOT NULL DEFAULT '',
- sign_algorithm text NOT NULL DEFAULT '',
- legacy_ref text NOT NULL DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS audit_platform_logs_time ON audit_platform_logs(occurred_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS audit_platform_logs_actor ON audit_platform_logs(actor_id, occurred_at DESC);
-CREATE INDEX IF NOT EXISTS audit_platform_logs_action ON audit_platform_logs(action, occurred_at DESC);
-CREATE INDEX IF NOT EXISTS audit_platform_logs_resource ON audit_platform_logs(resource_type, resource_id, occurred_at DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS audit_platform_logs_legacy_ref ON audit_platform_logs(legacy_ref) WHERE legacy_ref <> '';
-
-CREATE TABLE IF NOT EXISTS audit_env_events (
- id bigserial PRIMARY KEY,
- project_id text NOT NULL,
- occurred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- actor_type text NOT NULL DEFAULT 'user' CHECK (actor_type IN ('user','service_account','system','node')),
- actor_id text NOT NULL DEFAULT '',
- actor_name text NOT NULL DEFAULT '',
- action text NOT NULL,
- resource_type text NOT NULL DEFAULT '',
- resource_id text NOT NULL DEFAULT '',
- outcome text NOT NULL DEFAULT 'success' CHECK (outcome IN ('success','failure','denied')),
- source_ip text NOT NULL DEFAULT '',
- request_id text NOT NULL DEFAULT '',
- detail jsonb NOT NULL DEFAULT '{}'::jsonb,
- signature text NOT NULL DEFAULT '',
- sign_algorithm text NOT NULL DEFAULT '',
- legacy_ref text NOT NULL DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS audit_env_events_project_time ON audit_env_events(project_id, occurred_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS audit_env_events_project_actor ON audit_env_events(project_id, actor_id, occurred_at DESC);
-CREATE INDEX IF NOT EXISTS audit_env_events_project_action ON audit_env_events(project_id, action, occurred_at DESC);
-CREATE INDEX IF NOT EXISTS audit_env_events_project_resource ON audit_env_events(project_id, resource_type, resource_id, occurred_at DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS audit_env_events_legacy_ref ON audit_env_events(project_id, legacy_ref) WHERE legacy_ref <> '';
-
-DO $$ BEGIN
- IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='audit_platform_logs_frozen') THEN
-  CREATE TRIGGER audit_platform_logs_frozen BEFORE UPDATE OR DELETE ON audit_platform_logs FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();
- END IF;
- IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='audit_env_events_frozen') THEN
-  CREATE TRIGGER audit_env_events_frozen BEFORE UPDATE OR DELETE ON audit_env_events FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();
- END IF;
-END $$;
-`
-
-// SignKeyIDSchema adds sign_key_id to both unified partitioned audit tables so
-// rotated HMAC signing keys verify both historical and newly signed records by key ID (P4-18, Migration v127).
-const SignKeyIDSchema = `
-ALTER TABLE audit_platform_logs ADD COLUMN IF NOT EXISTS sign_key_id text NOT NULL DEFAULT '';
-ALTER TABLE audit_env_events ADD COLUMN IF NOT EXISTS sign_key_id text NOT NULL DEFAULT '';
-`
-
 // DBExec is satisfied by both *sql.DB and *sql.Tx.
 type DBExec interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
@@ -150,7 +83,6 @@ type Event struct {
 	SourceIP     string         `json:"sourceIp"`
 	RequestID    string         `json:"requestId"`
 	Detail       map[string]any `json:"detail,omitempty"`
-	LegacyRef    string         `json:"-"`
 }
 
 const (
@@ -188,7 +120,7 @@ func normalizeActorType(actorType, actorID string) string {
 	}
 	id := strings.TrimSpace(actorID)
 	switch {
-	case id == "", id == "system", id == "scheduler", id == "system-migration", id == "installation":
+	case id == "", id == "system", id == "scheduler", id == "installation":
 		return "system"
 	case strings.HasPrefix(id, "node:"):
 		return "node"
@@ -443,66 +375,16 @@ func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []byte, s
 	return ev, detailRaw, sig, alg, keyID
 }
 
-func auditTableExists(ctx context.Context, db DBExec, table string) bool {
-	if db == nil {
-		return false
-	}
-	var ok bool
-	if err := db.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&ok); err != nil {
-		return false
-	}
-	return ok
-}
-
 // RecordPlatform writes a signed event to audit_platform_logs.
-// Unlike the previous silent-skip behavior, if audit_platform_logs is missing the INSERT
-// returns an explicit database error. Live writes in the pre-created partition window perform
-// zero catalog lookups (partition status is cached once at startup by InitAuditStorage).
 func RecordPlatform(ctx context.Context, db DBExec, ev Event) error {
 	if db == nil {
 		return nil
 	}
 	ev.ProjectID = ""
-	ev, detailRaw, sig, alg, keyID := prepareEvent(ctx, "platform", ev)
-	if !withinPrecreatedMonthWindow(ev.OccurredAt, time.Now().UTC()) {
-		if err := EnsureAuditMonthPartition(ctx, db, "audit_platform_logs", ev.OccurredAt); err != nil {
-			return err
-		}
-	}
-	conflictClause := ""
-	if ev.LegacyRef != "" {
-		if isAuditTablePartitioned("audit_platform_logs") {
-			conflictClause = ` ON CONFLICT (legacy_ref, occurred_at) WHERE legacy_ref <> '' DO NOTHING`
-		} else {
-			conflictClause = ` ON CONFLICT (legacy_ref) WHERE legacy_ref <> '' DO NOTHING`
-		}
-	}
-	var err error
-	if auditSignKeyIDColumnPresent.Load() {
-		_, err = db.ExecContext(ctx, `INSERT INTO audit_platform_logs(
- occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
- outcome, source_ip, request_id, detail, signature, sign_algorithm, sign_key_id, legacy_ref
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14,$15)`+conflictClause,
-			ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
-			ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, keyID, ev.LegacyRef)
-	} else {
-		_, err = db.ExecContext(ctx, `INSERT INTO audit_platform_logs(
- occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
- outcome, source_ip, request_id, detail, signature, sign_algorithm, legacy_ref
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14)`+conflictClause,
-			ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
-			ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, ev.LegacyRef)
-	}
-	if err == nil {
-		if signer := activeSigner(); signer != nil {
-			log.Printf("security_audit %s", signer.FormatSignedAuditRecord(ev.OccurredAt, "platform", ev.ActorID, ev.Action, ev.ResourceID))
-		}
-	}
-	return err
+	return record(ctx, db, "audit_platform_logs", "platform", ev)
 }
 
 // RecordEnv writes a signed event to audit_env_events (or routes platform-only actions to audit_platform_logs).
-// Missing audit tables return an error instead of silently skipping.
 func RecordEnv(ctx context.Context, db DBExec, ev Event) error {
 	if db == nil {
 		return nil
@@ -518,42 +400,33 @@ func RecordEnv(ctx context.Context, db DBExec, ev Event) error {
 		}
 		return RecordPlatform(ctx, db, ev)
 	}
-	ev, detailRaw, sig, alg, keyID := prepareEvent(ctx, "environment", ev)
+	return record(ctx, db, "audit_env_events", "environment", ev)
+}
+
+func record(ctx context.Context, db DBExec, table, scope string, ev Event) error {
+	ev, detail, sig, alg, keyID := prepareEvent(ctx, scope, ev)
 	if !withinPrecreatedMonthWindow(ev.OccurredAt, time.Now().UTC()) {
-		if err := EnsureAuditMonthPartition(ctx, db, "audit_env_events", ev.OccurredAt); err != nil {
+		if err := EnsureAuditMonthPartition(ctx, db, table, ev.OccurredAt); err != nil {
 			return err
 		}
 	}
-	conflictClause := ""
-	if ev.LegacyRef != "" {
-		if isAuditTablePartitioned("audit_env_events") {
-			conflictClause = ` ON CONFLICT (project_id, legacy_ref, occurred_at) WHERE legacy_ref <> '' DO NOTHING`
-		} else {
-			conflictClause = ` ON CONFLICT (project_id, legacy_ref) WHERE legacy_ref <> '' DO NOTHING`
-		}
+	columns, project, args := "", "", []any{ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
+		ev.Outcome, ev.SourceIP, ev.RequestID, string(detail), sig, alg, keyID}
+	owner := "platform"
+	if ev.ProjectID != "" {
+		columns, project, owner = ",project_id", ",$15", ev.ProjectID
+		args = append(args, ev.ProjectID)
 	}
-	var err error
-	if auditSignKeyIDColumnPresent.Load() {
-		_, err = db.ExecContext(ctx, `INSERT INTO audit_env_events(
- project_id, occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
- outcome, source_ip, request_id, detail, signature, sign_algorithm, sign_key_id, legacy_ref
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,$16)`+conflictClause,
-			ev.ProjectID, ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
-			ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, keyID, ev.LegacyRef)
-	} else {
-		_, err = db.ExecContext(ctx, `INSERT INTO audit_env_events(
- project_id, occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
- outcome, source_ip, request_id, detail, signature, sign_algorithm, legacy_ref
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15)`+conflictClause,
-			ev.ProjectID, ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
-			ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, ev.LegacyRef)
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+table+`(
+ occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
+ outcome, source_ip, request_id, detail, signature, sign_algorithm, sign_key_id`+columns+`
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14`+project+`)`, args...); err != nil {
+		return err
 	}
-	if err == nil {
-		if signer := activeSigner(); signer != nil {
-			log.Printf("security_audit %s", signer.FormatSignedAuditRecord(ev.OccurredAt, ev.ProjectID, ev.ActorID, ev.Action, ev.ResourceID))
-		}
+	if signer := activeSigner(); signer != nil {
+		log.Printf("security_audit %s", signer.FormatSignedAuditRecord(ev.OccurredAt, owner, ev.ActorID, ev.Action, ev.ResourceID))
 	}
-	return err
+	return nil
 }
 
 // RecordEnvSimple records a business write in the unified signed audit_env_events
