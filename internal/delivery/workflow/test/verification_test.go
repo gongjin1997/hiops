@@ -56,12 +56,54 @@ func TestDeliveryVerifyAtomicPostgres(t *testing.T) {
 	}
 }
 
+func TestDeliveryVerifySnapshotBindingPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	for _, binding := range []string{"frozen", "verify", "step"} {
+		t.Run(binding, func(t *testing.T) {
+			id, path := prepareVerification(t, h, binding, false)
+			switch binding {
+			case "frozen":
+				planExec(t, h.DB, "UPDATE delivery_v2_projects SET plan_frozen=true WHERE id=$1", id)
+			case "verify":
+				planExec(t, h.DB, "INSERT INTO exec_runs(id,env_id,kind,source_ref,status) VALUES($1,$2,'delivery_verify',$1,'succeeded')", id, h.EnvID)
+				planExec(t, h.DB, "UPDATE delivery_v2_projects SET verify_run_id=id WHERE id=$1", id)
+			case "step":
+				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_step_id='step' WHERE project_id=$1", id)
+			}
+			p, err := h.Server.WorkflowService().GetProject(t.Context(), h.EnvID, id)
+			if err != nil || slices.Contains(p.AllowedActions, "verify") || slices.Contains(p.AllowedActions, "start") {
+				t.Errorf("missing snapshot should block verification: %v %v", p.AllowedActions, err)
+			}
+			step := findNode(p.StepTree, "execute")
+			if step == nil || step.Status != workflow.StepStatusBlocked || step.GateReason == "" {
+				t.Errorf("missing explanation for an unavailable check: %+v", step)
+			}
+			before := planState(t, h)
+			for _, url := range []string{path, "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id + "/actions/start"} {
+				resp := h.DoRaw("POST", url, map[string]any{}, nil)
+				resp.Body.Close()
+				if resp.StatusCode != 422 || before != planState(t, h) {
+					t.Errorf("replaced original execution parameters during verification: %d", resp.StatusCode)
+				}
+			}
+		})
+	}
+}
+
 func TestDeliveryVerifyBatchPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedCheckVersion(t, h)
 	for _, configured := range []bool{false, true} {
 		t.Run(fmt.Sprintf("configured-%t", configured), func(t *testing.T) {
-			id, path := prepareVerification(t, h, t.Name(), configured)
+			id, path := prepareVerification(t, h, t.Name(), false)
+			var first workflow.Project
+			h.API("POST", path, map[string]any{}, 200, &first)
+			if first.ParamSnapshotID == "" {
+				t.Fatal("first verification did not freeze parameters")
+			}
+			if configured {
+				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET to_version_id='checks',to_version='1.0' WHERE project_id=$1", id)
+			}
 			planExec(t, h.DB, `INSERT INTO exec_runs(id,env_id,kind,source_ref,status) VALUES($1,$2,'delivery_verify',$1,'succeeded')`, id, h.EnvID)
 			planExec(t, h.DB, `UPDATE delivery_v2_projects SET verify_run_id=id WHERE id=$1`, id)
 			planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,seq,action,to_version_id,to_version)
@@ -94,8 +136,8 @@ func TestDeliveryVerifyBatchPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			planExec(t, h.DB, "DELETE FROM verify_updates")
-			if proj.Status != wantStatus || (proj.VerifyRunID != "") != configured || proj.VerifyRunID == id || proj.ParamSnapshotID == "" ||
-				commands != 1 || affected != 96 || passed != 1 || skipped != 1 || missing != unconfigured || checking != running || events != 1 || audits != 1 {
+			if proj.Status != wantStatus || (proj.VerifyRunID != "") != configured || proj.VerifyRunID == id || proj.ParamSnapshotID != first.ParamSnapshotID ||
+				commands != 1 || affected != 96 || passed != 1 || skipped != 1 || missing != unconfigured || checking != running || events != 1 || audits != 2 {
 				t.Fatalf("status=%s commands=%d items=%d removed=%d skipped=%d unconfigured=%d running=%d events=%d audits=%d", proj.Status, commands, affected, passed, skipped, missing, checking, events, audits)
 			}
 		})

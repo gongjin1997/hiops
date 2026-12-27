@@ -1437,6 +1437,39 @@ func TestPlanRegistrationReusePostgres(t *testing.T) {
 	})
 }
 
+func TestPlanSnapshotRebindPostgres(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		t.Run(fmt.Sprintf("keep=%t", keep), func(t *testing.T) {
+			f := newPlanRegistry(t, false)
+			runID := f.failedRun(t)
+			var original workflow.Project
+			f.h.API("GET", f.path, nil, 200, &original)
+			if !original.PlanFrozen || original.ParamSnapshotID == "" {
+				t.Fatal("missing original snapshot")
+			}
+			if keep {
+				planExec(t, f.h.DB, "UPDATE delivery_v2_plan_items SET execution_status='succeeded' WHERE id=$1", original.PlanItems[0].ID)
+			}
+			f.plan(t, "/actions/replan")
+			var current workflow.Project
+			f.h.API("GET", f.path, nil, 200, &current)
+			want := ""
+			if keep {
+				want = original.ParamSnapshotID
+				if current.PlanItems[0].ExecutionID != runID {
+					t.Error("replan lost successful execution")
+				}
+			}
+			if current.ParamSnapshotID != want || current.PlanFrozen || current.ExecutionRunID != "" || current.VerifyRunID != "" {
+				t.Error("new draft did not match its retained history")
+			}
+			if _, err := workflow.LoadParamSnapshotByID(t.Context(), f.h.DB, f.h.Server.WorkflowService().CredentialKey, original.ParamSnapshotID); err != nil {
+				t.Fatal("replan lost original receipt parameters", err)
+			}
+		})
+	}
+}
+
 func TestPlanRegistrationHistoryPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	plan := f.plan(t, "/plan")

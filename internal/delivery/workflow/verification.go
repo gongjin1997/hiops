@@ -83,6 +83,8 @@ func skippedChecksTx(ctx context.Context, tx *sql.Tx, proj Project, items []Plan
 	return skipped, rows.Err()
 }
 
+const missingVerificationSnapshot = "未找到执行时的参数快照，不能调测"
+
 // VerifyProject executes configured service health checks asynchronously on the unified execution
 // kernel (kind=delivery_verify), enforcing execution preconditions and per-check retry/startup policies (B17).
 func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, actorName, actorType string) (Project, error) {
@@ -110,6 +112,9 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 	items, err := loadPlanItemsWith(ctx, tx, envID, projectID)
 	if err != nil {
 		return Project{}, err
+	}
+	if missingExecutionSnapshot(proj, items) {
+		return Project{}, paramsUnavailableError(sql.ErrNoRows)
 	}
 	return s.verifyProjectTx(ctx, tx, proj, items, actorID, actorName, actorType)
 }

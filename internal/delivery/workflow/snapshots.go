@@ -229,7 +229,7 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 }
 
 func missingExecutionSnapshot(proj Project, items []PlanItem) bool {
-	return proj.ParamSnapshotID == "" && (proj.PlanFrozen || proj.ExecutionRunID != "" || proj.VerifyRunID != "" ||
+	return strings.TrimSpace(proj.ParamSnapshotID) == "" && (proj.PlanFrozen || proj.ExecutionRunID != "" || proj.VerifyRunID != "" ||
 		slices.ContainsFunc(items, func(it PlanItem) bool { return it.ExecutionID != "" || it.ExecutionStepID != "" }))
 }
 

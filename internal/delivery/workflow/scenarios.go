@@ -593,6 +593,9 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 		case ec.Project.Status == StatusVerifying:
 			node.Status = StepStatusActive
 			node.GateReason = "服务健康检查正在内核中异步执行"
+		case missingExecutionSnapshot(ec.Project, ec.PlanItems):
+			node.Status = StepStatusBlocked
+			node.GateReason = missingVerificationSnapshot
 		case ec.Summary.ChecksFailed > 0 || ec.Project.Status == StatusVerifyFailed:
 			node.Status = StepStatusFailed
 			node.GateReason = withDetail(fmt.Sprintf("存在 %d 项服务检查失败", ec.Summary.ChecksFailed), firstCheckFailure(ec.PlanItems))
@@ -609,6 +612,9 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			case ec.Project.Status == StatusVerifying:
 				node.Status = StepStatusActive
 				node.GateReason = "服务调测正在内核中执行"
+			case missingExecutionSnapshot(ec.Project, ec.PlanItems):
+				node.Status = StepStatusBlocked
+				node.GateReason = missingVerificationSnapshot
 			case ec.Summary.ChecksFailed > 0 || ec.Project.Status == StatusVerifyFailed:
 				node.Status = StepStatusFailed
 				node.GateReason = withDetail(fmt.Sprintf("存在 %d 项调测失败", ec.Summary.ChecksFailed), firstCheckFailure(ec.PlanItems))

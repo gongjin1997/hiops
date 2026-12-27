@@ -420,6 +420,9 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 		}
 	}
 
+	if preProj.Scenario == ScenarioDialingTest && missingExecutionSnapshot(preProj, preItems) {
+		return Project{}, paramsUnavailableError(sql.ErrNoRows)
+	}
 	gate := s.projectPrechecks(ctx, nil, preProj, preItems, false)
 	if len(gate.issues) > 0 {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "启动执行前门控校验未通过", Violations: gate.issues}
@@ -1928,10 +1931,13 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 	if proj.PlanDigest != "" && (proj.Status == StatusPlanned || proj.Status == StatusFailed || proj.Status == StatusStopped) {
 		actions = append(actions, "replan")
 	}
-	if proj.PlanDigest != "" && precheckOK && commandAllowedStatuses["start"][proj.Status] && sum.UnconfirmedItems == 0 && !pendingRemoval(proj.PlanItems) {
+	missingSnapshot := missingExecutionSnapshot(proj, proj.PlanItems)
+	if proj.PlanDigest != "" && precheckOK && commandAllowedStatuses["start"][proj.Status] && sum.UnconfirmedItems == 0 &&
+		!pendingRemoval(proj.PlanItems) && !(proj.Scenario == ScenarioDialingTest && missingSnapshot) {
 		actions = append(actions, "start")
 	}
-	if proj.PlanDigest != "" && commandAllowedStatuses["verify"][proj.Status] && sum.SucceededItems+sum.WaivedItems >= sum.ExecutableItems {
+	if proj.PlanDigest != "" && commandAllowedStatuses["verify"][proj.Status] &&
+		sum.SucceededItems+sum.WaivedItems >= sum.ExecutableItems && !missingSnapshot {
 		actions = append(actions, "verify")
 	}
 	if proj.Status == StatusRunning || proj.Status == StatusVerifying {

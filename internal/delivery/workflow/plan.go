@@ -146,6 +146,10 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 		p.CurrentStep = "execute"
 	}
 	p.PlanFrozen = false
+	// Keep the parameters of retained successes, never those of a discarded run.
+	if len(kept) == 0 {
+		p.ParamSnapshotID = ""
+	}
 	p.PlanDigest = ComputePlanDigest(p.Product, p.Scenario, p.TargetVersionID, items)
 	forceJSON, _ := json.Marshal(nonNilSlice(p.ForceReinstall))
 
@@ -169,8 +173,8 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 	}
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, plan_frozen=false, current_step=$4, target_version_id=$5, target_version=$6,
-     plan_digest=$7, force_reinstall_services=$8, execution_run_id='', verify_run_id='', updated_at=now()
- WHERE env_id=$1 AND id=$2`, envID, projectID, StatusPlanned, p.CurrentStep, p.TargetVersionID, p.TargetVersion, p.PlanDigest, forceJSON); err != nil {
+     plan_digest=$7, force_reinstall_services=$8, execution_run_id='', verify_run_id='', param_snapshot_id=$9, updated_at=now()
+ WHERE env_id=$1 AND id=$2`, envID, projectID, StatusPlanned, p.CurrentStep, p.TargetVersionID, p.TargetVersion, p.PlanDigest, forceJSON, p.ParamSnapshotID); err != nil {
 		return DeliveryPlan{}, planWriteError()
 	}
 	execCount, skipCount := countPlanActions(items)
