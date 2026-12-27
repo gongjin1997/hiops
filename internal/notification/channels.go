@@ -290,18 +290,14 @@ func (s *Service) testResult(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, t)
 }
 
-// IntegrationState reports the worst current test of all enabled channels.
-// A pending or uncertain test never inherits a previous green status.
-func IntegrationState(ctx context.Context, db *sql.DB) (int, string, string, *time.Time, error) {
-	var count int
-	var status, message string
-	var at *time.Time
-	err := db.QueryRowContext(ctx, `SELECT count(*) OVER (),coalesce(t.status,''),coalesce(t.message,''),coalesce(t.finished_at,t.created_at)
+// IntegrationState 返回有没有启用的渠道，以及这些渠道里最差的测试结果。
+func IntegrationState(ctx context.Context, db *sql.DB) (bool, string, error) {
+	var status string
+	err := db.QueryRowContext(ctx, `SELECT coalesce(t.status,'')
  FROM notification_channels c`+currentTest+` WHERE c.enabled
- ORDER BY CASE t.status WHEN 'failed' THEN 0 WHEN 'succeeded' THEN 2 ELSE 1 END,
- t.created_at DESC NULLS LAST,c.id LIMIT 1`).Scan(&count, &status, &message, &at)
+ ORDER BY CASE t.status WHEN 'failed' THEN 0 WHEN 'succeeded' THEN 2 ELSE 1 END LIMIT 1`).Scan(&status)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, "untested", "", nil, nil
+		return false, "untested", nil
 	}
 	switch status {
 	case "succeeded":
@@ -310,5 +306,5 @@ func IntegrationState(ctx context.Context, db *sql.DB) (int, string, string, *ti
 	default:
 		status = "untested"
 	}
-	return count, status, message, at, err
+	return err == nil, status, err
 }

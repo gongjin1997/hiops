@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 
 	"hiops/internal/app"
 	auditpkg "hiops/internal/audit"
@@ -103,11 +104,6 @@ func TestOutboundSecuritySettingsLiveToggleWithoutRestart(t *testing.T) {
 	if verdict, msg := runCheck(); verdict != "failed" || !strings.Contains(msg, "出站地址防护") {
 		t.Fatalf("expected user-supplied loopback check blocked by default (even when global strictMode=false), got %s (%s)", verdict, msg)
 	}
-	var statusResp map[string]any
-	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &statusResp)
-	if sec, _ := statusResp["outboundSecurity"].(map[string]any); sec["strictMode"] != false {
-		t.Fatalf("expected integrations status strictMode=false, got %v", sec)
-	}
 
 	// Invalid allowlist entry (cloud metadata IP or bad CIDR) is rejected with 422.
 	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
@@ -127,11 +123,6 @@ func TestOutboundSecuritySettingsLiveToggleWithoutRestart(t *testing.T) {
 
 	if verdict, msg := runCheck(); verdict != "passed" {
 		t.Fatalf("expected loopback check immediately allowed after adding 127.0.0.1 to allowlist, got %s (%s)", verdict, msg)
-	}
-	statusResp = nil
-	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &statusResp)
-	if sec, _ := statusResp["outboundSecurity"].(map[string]any); sec["strictMode"] != true {
-		t.Fatalf("expected integrations status strictMode=true, got %v", sec)
 	}
 
 	// Platform audit log must record the security settings update.
@@ -194,7 +185,7 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 		"outboundStrict":    true,
 		"outboundAllowlist": []string{},
 	}, admin, 200, nil)
-	if !outbound.CurrentOutboundPolicy(t.Context()).Strict {
+	if !outbound.CurrentOutboundPolicyForTest(t.Context()).Strict {
 		t.Fatal("expected strict mode enabled after PUT /system/settings/security")
 	}
 
@@ -1091,24 +1082,7 @@ func TestSystemSettingsAllMovedKeysLiveEffectAndSingleSourceStatusPostgres(t *te
 		t.Fatalf("ReadExternalURL mismatch: got %q", ext)
 	}
 
-	// 5. Integrations status page returns live DB settings from the exact same source of truth.
-	var integStatus struct {
-		OutboundSecurity struct {
-			StrictMode bool     `json:"strictMode"`
-			GuardWired []string `json:"guardWired"`
-		} `json:"outboundSecurity"`
-		SystemSettings struct {
-			Security environment.SecuritySettingsView `json:"security"`
-			Runtime  environment.RuntimeSettingsView  `json:"runtime"`
-		} `json:"systemSettings"`
-	}
-	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &integStatus)
-	if !integStatus.OutboundSecurity.StrictMode ||
-		integStatus.SystemSettings.Runtime.ExternalURL != "https://ops.company.internal" {
-		t.Fatalf("integrations/status did not match live DB settings: %+v", integStatus)
-	}
-
-	// 6. Platform audit records both setting updates.
+	// 5. Platform audit records both setting updates.
 	var secAud, rtAud int
 	if err := s.DB.QueryRow(`SELECT
   count(*) FILTER (WHERE action='system.settings.security.update'),
@@ -1267,12 +1241,12 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	}
 
 	// 3. Single-source status parity: /system/integrations/status and /system/environments/main/registry match DB.
-	var statusResp map[string]any
-	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &statusResp)
-	ints := statusResp["integrations"].(map[string]any)
-	if ints["storage"].(map[string]any)["status"] != "configured_tested" ||
-		ints["registry"].(map[string]any)["status"] != "configured_tested" {
-		t.Fatalf("status parity mismatch: %+v", ints)
+	var states environment.IntegrationStates
+	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &states)
+	want := map[string]environment.IntegrationState{"storage": {Status: "configured_tested"}, "registry": {Status: "configured_tested"},
+		"upstreams": {Status: "unconfigured"}, "sso": {Status: "unconfigured"}, "notify": {Status: "unconfigured"}}
+	if !maps.Equal(states.Integrations, want) || !states.CredentialKeyReady {
+		t.Fatalf("integration states = %+v", states)
 	}
 	var envRegView environment.RegistrySettingsView
 	identityRequest(t, h, "GET", testNativeAPI+"/system/environments/main/registry", nil, admin, 200, &envRegView)

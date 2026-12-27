@@ -9,6 +9,7 @@ import { authKeys } from '@/lib/auth'
 import { ApiError } from '@/lib/request/errors'
 import { adminApi, adminKeys } from '../api'
 import { EnvTargetsSection } from '../sections/EnvTargetsAppsSection'
+import { msg } from '@/i18n'
 import { IntegrationsSecuritySection } from '../sections/IntegrationsSecurityRuntimeSection'
 import { ConfirmProvider } from '@/kit'
 
@@ -45,7 +46,7 @@ describe('P5-24 G05 非重叠业务表单 422 字段绑定与聚焦', () => {
     ]
     qc.setQueryData(authKeys.me, { user: { id: 'u1', isAdmin: true } })
     qc.setQueryData(authKeys.navigation(''), { permissions: perms, platformPermissions: perms })
-    qc.setQueryData(adminKeys.integrationsStatus, { integrations: {} })
+    qc.setQueryData(adminKeys.integrationsStatus, { integrations: {}, credentialKeyReady: false })
     qc.setQueryData(adminKeys.settingsAll, {
       security: {
         outboundStrict: true,
@@ -70,6 +71,8 @@ describe('P5-24 G05 非重叠业务表单 422 字段绑定与聚焦', () => {
     )
 
     renderWithProviders(<IntegrationsSecuritySection />, qc)
+    // 启动时没给加密密钥，要在这里提醒
+    expect(screen.getByText(msg.admin.integrations.security.keyMissing)).toBeTruthy()
 
     const allowlist = fieldEl('allowlistText') as HTMLTextAreaElement
     expect(allowlist).not.toBeNull()

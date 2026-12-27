@@ -29,7 +29,6 @@ import {
   Select,
   SettingsForm,
   Switch,
-  Tag,
   Textarea,
 } from '@/kit'
 
@@ -47,7 +46,7 @@ interface SecurityFormVals {
 }
 
 export function IntegrationsSecuritySection() {
-  const posture = useIntegrationsStatus().data?.securityPosture
+  const keyMissing = useIntegrationsStatus().data?.credentialKeyReady === false
   const perms = usePermissions(undefined)
   const canWriteSec = perms.has('system.integration:write')
   const canReadAuth = perms.has('system.user:read')
@@ -100,20 +99,7 @@ export function IntegrationsSecuritySection() {
 
   return (
     <div className={s.section}>
-      {posture && (
-        <div className="flex flex-col gap-4">
-          <SectionTitle>{I.security.baseline}</SectionTitle>
-          <span className="text-13 text-muted-foreground">{I.security.baselineDesc}</span>
-          <div className="flex flex-wrap items-center gap-2">
-            {posture.sshPasswordExecDisabled && <Tag>{I.security.sshDisabled}</Tag>}
-            {posture.operationLogParamsRedacted && <Tag>{I.security.logRedacted}</Tag>}
-            <Tag>
-              {posture.operationLogAESGCMEnabled ? I.security.aesEnabled : I.security.aesMissing}
-            </Tag>
-          </div>
-        </div>
-      )}
-      {posture && <div className="mx-0 my-2 h-px bg-border" />}
+      {keyMissing && <Notice type="warning">{I.security.keyMissing}</Notice>}
       <div className="flex flex-col gap-4">
         <SectionTitle>{I.security.outboundTitle}</SectionTitle>
         <SettingsForm form={secForm} disabled={!canWriteSec} onFinish={(v) => saveSec.mutate(v)}>

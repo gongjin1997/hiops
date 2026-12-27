@@ -1,11 +1,12 @@
 // 系统管理分组的接口（只调用 /api/v1；类型逐项对照后端 Go 处理函数编写）。
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type {
-  UpgradeLeftoverItem as Leftover,
   BusinessMetricsReport,
   EnvQueueBreakdown,
+  IntegrationStates,
   PermissionCatalog,
   StatusReport,
+  UpgradeLeftoverItem as Leftover,
 } from '@/api/schema'
 import { api, apiUrl, enc, request, type Query } from '@/lib/request/client'
 import { directory } from './deliveryFiles/model'
@@ -242,36 +243,6 @@ export interface SystemMenuSetting {
   path: string
   enabled: boolean
   showOrder: number
-}
-
-export interface IntegrationStatusOverview {
-  schemaVersion: number
-  integrations: Record<
-    string,
-    {
-      key: string
-      name: string
-      category: string
-      configured: boolean
-      enabled: boolean
-      status: string
-      statusLabel: string
-      hasCredentials?: boolean
-      lastTestStatus?: string
-      lastTestMessage?: string
-      lastTestedAt?: string | null
-    }
-  >
-  outboundSecurity: {
-    strictMode: boolean
-    allowlist: string[]
-    metadataBlocked: boolean
-  }
-  securityPosture: {
-    sshPasswordExecDisabled: boolean
-    operationLogParamsRedacted: boolean
-    operationLogAESGCMEnabled: boolean
-  }
 }
 
 export interface SecuritySettings {
@@ -656,7 +627,7 @@ export function useSystemMenus() {
 export function useIntegrationsStatus() {
   return useQuery({
     queryKey: adminKeys.integrationsStatus,
-    queryFn: () => api.get<IntegrationStatusOverview>('/system/integrations/status'),
+    queryFn: () => api.get<IntegrationStates>('/system/integrations/status'),
   })
 }
 

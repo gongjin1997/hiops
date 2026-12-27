@@ -82,9 +82,9 @@ func SetStaticOutboundPolicyForTest(policy OutboundPolicy) {
 	})
 }
 
-// CurrentOutboundPolicy returns the currently active outbound SSRF policy.
+// CurrentOutboundPolicyForTest returns the currently active outbound SSRF policy.
 // Defaults to non-strict (metadata & unspecified always blocked) when unconfigured.
-func CurrentOutboundPolicy(ctx context.Context) OutboundPolicy {
+func CurrentOutboundPolicyForTest(ctx context.Context) OutboundPolicy {
 	outboundPolicyMu.RLock()
 	fn := outboundPolicyProvider
 	outboundPolicyMu.RUnlock()

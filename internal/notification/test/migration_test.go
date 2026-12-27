@@ -32,9 +32,9 @@ func require176(t *testing.T, db *sql.DB) {
 func TestNotificationMigrationFreshPostgres(t *testing.T) {
 	db := testkit.Postgres(t)
 	require176(t, db)
-	enabled, status, _, at, err := notification.IntegrationState(t.Context(), db)
-	if err != nil || enabled != 0 || status != "untested" || at != nil {
-		t.Fatalf("empty state %d %s err=%v", enabled, status, err)
+	enabled, status, err := notification.IntegrationState(t.Context(), db)
+	if err != nil || enabled || status != "untested" {
+		t.Fatalf("empty state %t %s err=%v", enabled, status, err)
 	}
 }
 

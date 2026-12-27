@@ -18,7 +18,6 @@ type Service struct {
 
 	EnvironmentDSN      string
 	Delivery            wire.Options
-	ConfigWorkKeyLen    int
 	LegacyProject       func() string
 	LegacyAppID         func() string
 	RootDeliveryOptions func() wire.Options
