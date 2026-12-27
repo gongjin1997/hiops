@@ -2505,7 +2505,7 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 		case "unconfigured":
 			sum.ChecksUnconfig++
 		case "failed":
-			if it.checkFailed() {
+			if checkNeedsDecision(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived) {
 				sum.ChecksFailed++
 			} else {
 				sum.ChecksPassed++

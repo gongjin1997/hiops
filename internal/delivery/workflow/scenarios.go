@@ -309,7 +309,7 @@ func firstCheckFailure(items []PlanItem) string {
 	var first *PlanItem
 	for i := range items {
 		it := &items[i]
-		if !it.checkFailed() {
+		if !checkNeedsDecision(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived) {
 			continue
 		}
 		if first == nil || it.Seq < first.Seq {

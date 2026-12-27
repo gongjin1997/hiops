@@ -18,10 +18,6 @@ import (
 // A failure waived on an older check-only item can still carry the
 // legacy "failed" status. A waiver of a failed deployment never approves
 // its later health check. Only that check's own "waived" status does.
-func (it *PlanItem) checkFailed() bool {
-	return checkNeedsDecision(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived)
-}
-
 func checkNeedsDecision(action, status, check string, waived bool) bool {
 	return check == "failed" && (!waived || action != ActionCheck && status == execution.StatusFailed)
 }
