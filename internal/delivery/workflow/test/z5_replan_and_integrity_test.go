@@ -1657,3 +1657,87 @@ func TestPlanRegistrationRemovalPostgres(t *testing.T) {
 	}
 	f.assertAccounts(t, map[int]string{0: "", 2: ""})
 }
+
+// A stopped project can still own a live execution or verification. Replan
+// must keep its only binding until the last outstanding result is known.
+func TestDeliveryNewPlanInFlightPostgres(t *testing.T) {
+	for _, action := range []string{"replan", "start"} {
+		t.Run(action, func(t *testing.T) {
+			f := newPlanRegistry(t, false)
+			h := f.h
+			id := f.failedRun(t)
+			planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='stopped' WHERE id=$1`, f.project.ID)
+			planExec(t, h.DB, `UPDATE exec_runs SET status='unconfirmed' WHERE id=$1`, id)
+			f.expectRollback(t, "/actions/"+action, nil, 409)
+			planExec(t, h.DB, `UPDATE exec_runs SET status='failed' WHERE id=$1`, id)
+			planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='unconfirmed' WHERE project_id=$1`, f.project.ID)
+			f.expectRollback(t, "/actions/"+action, nil, 409)
+			planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE project_id=$1`, f.project.ID)
+			planExec(t, h.DB, `INSERT INTO exec_runs(id,env_id,source_ref,kind,status) VALUES ('prior-verify',$1,$2,'delivery_verify','unconfirmed')`, h.EnvID, f.project.ID)
+			planExec(t, h.DB, `UPDATE delivery_v2_projects SET verify_run_id='prior-verify' WHERE id=$1`, f.project.ID)
+			f.expectRollback(t, "/actions/"+action, nil, 409)
+			planExec(t, h.DB, `UPDATE exec_runs SET status='cancelled' WHERE id='prior-verify'`)
+			switch action {
+			case "start":
+				h.API("POST", f.path+"/actions/start", map[string]any{}, 202, nil)
+			case "replan":
+				f.plan(t, "/actions/replan")
+			}
+			var v, r string
+			if err := h.DB.QueryRowContext(t.Context(), "SELECT execution_run_id,verify_run_id FROM delivery_v2_projects WHERE id=$1", f.project.ID).Scan(&r, &v); err != nil || v != "" || r == id || action == "start" && r == "" {
+				t.Errorf("old run still bound: run=%s verify=%s err=%v", r, v, err)
+			}
+		})
+	}
+}
+
+func TestDeliveryRestartProbePostgres(t *testing.T) {
+	f := newPlanRegistry(t, false)
+	h := f.h
+	id := f.failedRun(t)
+	reg := h.Server.ExecutionService().Registry
+	original, ok := reg.Get("script")
+	if !ok {
+		t.Fatal("missing executor")
+	}
+	probe := &planQueryProbe{StepExecutor: original}
+	reg.MustRegister(probe)
+	defer reg.MustRegister(original)
+	planExec(t, h.DB, `UPDATE exec_targets SET external_ref='running' WHERE run_id=$1 AND step_id IN
+ (SELECT id FROM exec_steps WHERE run_id=$1 AND executor_type='script')`, id)
+	f.expectRollback(t, "/actions/start", nil, 409)
+	if !probe.seen {
+		t.Error("restart did not probe previous jobs")
+	}
+}
+
+func TestDeliveryRetryHostGatePostgres(t *testing.T) {
+	f, first := failedRollingGroup(t)
+	h := f.h
+	h.API("POST", f.path+"/actions/waive", map[string]string{"planItemId": first.PlanItems[1].ID, "reason": "排除此项"}, 200, nil)
+	service := *h.Server.WorkflowService()
+	var checked []string
+	service.VerifyProtectedTargets = func(_ context.Context, env, project, digest string, hosts []string) error {
+		if env != h.EnvID || project != first.ID || digest != first.PlanDigest {
+			t.Error("wrong target scope")
+		}
+		checked = hosts
+		return errors.New("主机所在环境已经改变")
+	}
+	for _, cmd := range []string{"start", "retry", "latest"} {
+		t.Run(cmd, func(t *testing.T) {
+			checked = nil
+			before := planState(t, h)
+			var err error
+			if cmd == "start" {
+				_, err = service.StartExecution(t.Context(), h.EnvID, first.ID, first.CreatedBy, "admin", "user")
+			} else {
+				_, err = service.RetryFailed(t.Context(), h.EnvID, first.ID, cmd == "latest", first.CreatedBy, "admin", "user")
+			}
+			var gate *workflow.GateError
+			if !errors.As(err, &gate) || gate.Status != 422 || len(checked) != 1 || checked[0] != first.PlanItems[0].TargetKey || before != planState(t, h) {
+				t.Errorf("target gate: checked=%v err=%v changed=%t", checked, err, before != planState(t, h))
+			}
+		})
+	}
+}

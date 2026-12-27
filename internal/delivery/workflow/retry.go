@@ -10,6 +10,19 @@ import (
 )
 
 func (s *Service) preparePreviousRetry(ctx context.Context, p Project, items []PlanItem, versions map[string]version.ProductVersion, actorID, actorName, actorType string) (*execution.PreparedRetry, error) {
+	hasBindings := false
+	for _, it := range items {
+		if it.ExecutionID == "" {
+			continue
+		}
+		if it.ExecutionID != p.ExecutionRunID || s.ExecutionService == nil {
+			return nil, retryUncertain(it.ExecutionID)
+		}
+		hasBindings = true
+	}
+	if !hasBindings {
+		return nil, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	run, err := s.ExecutionService.GetRun(ctx, p.EnvID, p.ExecutionRunID)
@@ -39,6 +52,9 @@ func retryTargets(run *execution.Run, p Project, items []PlanItem, versions map[
 	checked := make(map[string]scriptBinding)
 	for i := range items {
 		it := &items[i]
+		if it.ExecutionID == "" {
+			continue
+		}
 		r := receipts.steps[receiptKey{it.ExecutionStepID, it.TargetKind, it.TargetKey}]
 		if it.ExecutionID != run.ID || r.target == nil || r.target.ID == "" || targets[r.target.ID] {
 			return nil, retryUncertain(p.ExecutionRunID)

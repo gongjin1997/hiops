@@ -556,6 +556,9 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 	if err != nil {
 		return DeliveryPlan{}, err
 	}
+	if err := checkUnconfirmedItems(existingItems); err != nil {
+		return DeliveryPlan{}, err
+	}
 	if len(forceReinstall) > 0 {
 		preProj.ForceReinstall = forceReinstall
 	}
@@ -575,7 +578,11 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		return DeliveryPlan{}, err
 	}
 	defer tx.Rollback()
-	// Preserve already-succeeded items as immutable history; discard pending/failed/unconfirmed items.
+	if err := lockTerminalProjectRuns(ctx, tx, before, false); err != nil {
+		return DeliveryPlan{}, err
+	}
+	// Keep successful items and their original receipts. A previous run may
+	// be detached only after it can no longer post a pending result.
 	var keptItems []PlanItem
 	succeededKey := map[string]bool{}
 	for _, it := range existingItems {
@@ -632,7 +639,7 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
  SET status=$3, plan_frozen=false, current_step=$4, target_version_id=$5, target_version=$6,
-     plan_digest=$7, force_reinstall_services=$8, execution_run_id='', updated_at=now()
+     plan_digest=$7, force_reinstall_services=$8, execution_run_id='', verify_run_id='', updated_at=now()
  WHERE env_id=$1 AND id=$2`,
 		envID, projectID, StatusPlanned, nextStep, targetVerID, targetVer, digest, forceJSON,
 	); err != nil {
@@ -724,38 +731,26 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	if pendingRemoval(preItems) {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: manualRemovalReason}
 	}
-	toStart := preItems
-	if preProj.Scenario == ScenarioRollback {
-		toStart = slices.DeleteFunc(slices.Clone(preItems), func(it PlanItem) bool { return !needsExecution(it) })
+	var execItems []PlanItem
+	for _, it := range preItems {
+		if needsExecution(it) {
+			execItems = append(execItems, it)
+		}
 	}
-	pvCache, err := s.loadPlanVersions(ctx, preProj, toStart)
+	if err := s.validateExecutionHosts(ctx, preProj, execItems); err != nil {
+		return Project{}, err
+	}
+	pvCache, err := s.loadPlanVersions(ctx, preProj, execItems)
 	if err != nil {
 		return Project{}, err
 	}
-	chains, err := s.prepareSources(ctx, preProj, toStart, pvCache)
+	chains, err := s.prepareSources(ctx, preProj, execItems, pvCache)
 	if err != nil {
 		return Project{}, err
 	}
-
-	// Read-only backend gate enforcement for deploy / upgrade / scaleOut / rollback:
-	if preProj.Scenario != ScenarioDialingTest {
-		var violations []httpx.GateViolation
-		if s.VerifyProtectedTargets != nil {
-			hosts := extractPlanHosts(toStart)
-			if verr := s.VerifyProtectedTargets(ctx, envID, projectID, preProj.PlanDigest, hosts); verr != nil {
-				violations = append(violations, httpx.GateViolation{
-					Code:    "protected_target_approval_required",
-					Message: verr.Error(),
-				})
-			}
-		}
-		if len(violations) > 0 {
-			return Project{}, &GateError{
-				Status:     http.StatusUnprocessableEntity,
-				Message:    "启动执行前门控校验未通过",
-				Violations: violations,
-			}
-		}
+	prior, err := s.preparePreviousRetry(ctx, preProj, execItems, pvCache, actorID, actorName, actorType)
+	if err != nil {
+		return Project{}, err
 	}
 
 	// All preloaded inputs are compared again under the registry and project locks.
@@ -764,6 +759,14 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 		return Project{}, err
 	}
 	defer tx.Rollback()
+	if err := lockTerminalProjectRuns(ctx, tx, preProj, false); err != nil {
+		return Project{}, err
+	}
+	if prior != nil {
+		if _, err := prior.RecheckTx(ctx, tx); err != nil {
+			return Project{}, retryUncertain(preProj.ExecutionRunID)
+		}
+	}
 	proj, items := preProj, preItems
 	liveDigest := ComputePlanDigest(proj.Product, proj.Scenario, proj.TargetVersionID, items)
 	if proj.PlanFrozen && liveDigest != proj.PlanDigest {
@@ -786,14 +789,6 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 			return Project{}, err
 		}
 		return s.VerifyProject(ctx, envID, projectID, actorID, actorName, actorType)
-	}
-
-	var execItems []PlanItem
-	for _, it := range items {
-		if !needsExecution(it) {
-			continue
-		}
-		execItems = append(execItems, it)
 	}
 
 	snap, err := s.createParamSnapshotTx(ctx, tx, proj)
@@ -927,7 +922,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	var overallTimeout int
 	if len(kernelItems) == 0 && len(manualRemoveIDs) > 0 {
 		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
- SET status=$3, plan_digest=$4, plan_frozen=true, current_step='deploy_run', param_snapshot_id=$5, updated_at=now()
+ SET status=$3, plan_digest=$4, plan_frozen=true, current_step='deploy_run', param_snapshot_id=$5, verify_run_id='', updated_at=now()
  WHERE env_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, proj.PlanDigest, snap.ID); err != nil {
 			return Project{}, err
 		}
@@ -1271,7 +1266,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		}
 	}
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
- SET status=$3, plan_digest=$4, plan_frozen=true, current_step='deploy_run', execution_run_id=$5, param_snapshot_id=$6, updated_at=now()
+ SET status=$3, plan_digest=$4, plan_frozen=true, current_step='deploy_run', execution_run_id=$5, param_snapshot_id=$6, verify_run_id='', updated_at=now()
  WHERE env_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, proj.PlanDigest, run.ID, paramSnapshotID); err != nil {
 		return execution.Run{}, 0, err
 	}
@@ -1676,7 +1671,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	// A new snapshot or rollout policy changes how we submit the retry,
 	// not whether the previous external jobs must be checked.
 	hasOverrides := ov.OverallTimeoutSeconds != 0 || ov.BatchSize != nil || ov.MaxConcurrency != nil || ov.FailureTolerancePercent != nil
-	var preToRetry, previouslyBound []PlanItem
+	var preToRetry []PlanItem
 	for _, it := range preItems {
 		if it.Action == ActionSkip || it.Action == ActionCheck || it.Waived {
 			continue
@@ -1684,16 +1679,13 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		switch it.ExecutionStatus {
 		case execution.StatusFailed, execution.StatusCancelled, execution.StatusPending:
 			preToRetry = append(preToRetry, it)
-			if it.ExecutionID != "" {
-				if it.ExecutionID != preProj.ExecutionRunID || s.ExecutionService == nil {
-					return Project{}, retryUncertain(it.ExecutionID)
-				}
-				previouslyBound = append(previouslyBound, it)
-			}
 		}
 	}
 	if len(preToRetry) == 0 {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "当前没有可重试的失败或已取消计划项"}
+	}
+	if err := s.validateExecutionHosts(ctx, preProj, preToRetry); err != nil {
+		return Project{}, err
 	}
 	// D-06: a retry dispatches to hosts again, so it passes the same precheck
 	// gate as a start, scoped to the items being retried; waivers still apply.
@@ -1719,14 +1711,11 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	}
 	// No project, registry or run lock may be held during external queries.
 	// The kernel verifies the observed attempts again before resetting them.
-	var prior *execution.PreparedRetry
-	canReuseRun := !useLatestParams && !hasOverrides && len(previouslyBound) == len(preToRetry)
-	if len(previouslyBound) > 0 {
-		prior, err = s.preparePreviousRetry(ctx, preProj, previouslyBound, pvCache, actorID, actorName, actorType)
-		if err != nil {
-			return Project{}, err
-		}
+	prior, err := s.preparePreviousRetry(ctx, preProj, preToRetry, pvCache, actorID, actorName, actorType)
+	if err != nil {
+		return Project{}, err
 	}
+	canReuseRun := prior != nil && !useLatestParams && !hasOverrides && !slices.ContainsFunc(preToRetry, func(it PlanItem) bool { return it.ExecutionID == "" })
 	tx, batch, err := s.beginPlanChange(ctx, preProj, preItems, "retry", actorID, actorName, actorType)
 	if err != nil {
 		return Project{}, err
@@ -1758,7 +1747,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		// Keep the run, its instance locks, the exact item bindings and
 		// both audit records in this transaction. Never fall back on error.
 		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
- SET status=$3,current_step='deploy_run',updated_at=now()
+ SET status=$3,current_step='deploy_run',verify_run_id='',updated_at=now()
  WHERE env_id=$1 AND id=$2 AND execution_run_id=$4`, envID, projectID, StatusRunning, run.ID); err != nil {
 			return Project{}, retryUncertain(run.ID)
 		}
@@ -2647,16 +2636,28 @@ func countPlanActions(items []PlanItem) (execCount, skipCount int) {
 	return execCount, skipCount
 }
 
-func extractPlanHosts(items []PlanItem) []string {
-	seen := map[string]bool{}
-	var out []string
+// Start and retry contact only executable hosts. Neither an exemption nor
+// a completed instance should add a target to the current admission check.
+func (s *Service) validateExecutionHosts(ctx context.Context, p Project, items []PlanItem) error {
+	if s.VerifyProtectedTargets == nil || p.Scenario == ScenarioDialingTest {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var hosts []string
 	for _, it := range items {
-		if it.TargetKind == "host" && it.Action != ActionSkip && !seen[it.TargetKey] {
+		if it.TargetKind == "host" && !seen[it.TargetKey] {
 			seen[it.TargetKey] = true
-			out = append(out, it.TargetKey)
+			hosts = append(hosts, it.TargetKey)
 		}
 	}
-	return out
+	if len(hosts) == 0 {
+		return nil
+	}
+	if err := s.VerifyProtectedTargets(ctx, p.EnvID, p.ID, p.PlanDigest, hosts); err != nil {
+		return &GateError{Status: http.StatusUnprocessableEntity, Message: "执行前目标主机校验未通过",
+			Violations: []httpx.GateViolation{{Code: "protected_target_approval_required", Message: err.Error()}}}
+	}
+	return nil
 }
 
 func nonNilSlice(s []string) []string {
