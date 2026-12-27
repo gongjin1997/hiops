@@ -784,7 +784,7 @@ func TestPlanHostInputProjectionPostgres(t *testing.T) {
 		err  error
 	}
 	makePlan := func(ctx context.Context) result {
-		plan, err := h.Server.WorkflowService().GeneratePlan(ctx, h.EnvID, p.ID, nil, p.CreatedBy, "admin", "user")
+		plan, err := h.Server.WorkflowService().GeneratePlan(ctx, h.EnvID, p.ID, workflow.ActionRequest{}, p.CreatedBy, "admin", "user")
 		return result{plan, err}
 	}
 	// Block the second read. The transaction reading the bindings must

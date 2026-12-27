@@ -180,6 +180,9 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 	if err != nil {
 		return Project{}, err
 	}
+	if err := proj.checkUpdatedAt(req.ExpectedProjectUpdatedAt); err != nil {
+		return Project{}, err
+	}
 	if !proj.editablePlan() {
 		return Project{}, &GateError{
 			Status:  http.StatusConflict,
@@ -1690,8 +1693,8 @@ func (s *Service) AbandonProject(ctx context.Context, envID, projectID string, r
 	if err := ValidateProjectCommandState("abandon", proj.Status, proj.PlanFrozen); err != nil {
 		return Project{}, err
 	}
-	if expected := req.ExpectedProjectUpdatedAt; expected != nil && !proj.UpdatedAt.Equal(*expected) {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已更新，请核对最新状态再放弃"}
+	if err := proj.checkUpdatedAt(req.ExpectedProjectUpdatedAt); err != nil {
+		return Project{}, err
 	}
 	if err := lockTerminalProjectRuns(ctx, tx, proj, false); err != nil {
 		return Project{}, err

@@ -384,11 +384,12 @@ type CreateProjectRequest struct {
 	ForceReinstallServices []string `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
 }
 
-// UpdateProjectConfigRequest updates editable configuration ONLY while draft and unfrozen.
+// UpdateProjectConfigRequest edits an unfrozen proposal before execution.
 type UpdateProjectConfigRequest struct {
-	Description            *string  `json:"description,omitempty" label:"说明" maxLength:"500"`
-	SelectedServices       []string `json:"selectedServices,omitempty" label:"选择的服务"`
-	ForceReinstallServices []string `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
+	ExpectedProjectUpdatedAt *time.Time `json:"expectedProjectUpdatedAt,omitempty" label:"已核对的工程更新时间"`
+	Description              *string    `json:"description,omitempty" label:"说明" maxLength:"500"`
+	SelectedServices         []string   `json:"selectedServices,omitempty" label:"选择的服务"`
+	ForceReinstallServices   []string   `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
 }
 
 // ActionRequest carries optional parameters for imperative project commands.

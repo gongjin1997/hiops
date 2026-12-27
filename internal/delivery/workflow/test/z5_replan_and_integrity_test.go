@@ -1572,7 +1572,7 @@ func TestPlanRegistrationScopePostgres(t *testing.T) {
 	doWFRequest(t, op, "POST", f.path+"/actions/plan", map[string]any{}, 403)
 	svc := h.Server.WorkflowService()
 	for _, kind := range []string{"service_account", "user"} {
-		if _, err := svc.GeneratePlan(t.Context(), h.EnvID, f.project.ID, nil, uid, "scope-op", kind); err == nil {
+		if _, err := svc.GeneratePlan(t.Context(), h.EnvID, f.project.ID, workflow.ActionRequest{}, uid, "scope-op", kind); err == nil {
 			t.Fatal("insufficient authority accepted")
 		}
 	}
@@ -1580,7 +1580,7 @@ func TestPlanRegistrationScopePostgres(t *testing.T) {
 		t.Fatal("unauthorized call wrote data")
 	}
 	h.API("PUT", "/api/v1/system/environments/"+h.EnvID+"/members/"+uid, map[string]string{"level": "operate"}, 200, nil)
-	if _, err := svc.GeneratePlan(t.Context(), h.EnvID, f.project.ID, nil, uid, "scope-op", "service_account"); err == nil {
+	if _, err := svc.GeneratePlan(t.Context(), h.EnvID, f.project.ID, workflow.ActionRequest{}, uid, "scope-op", "service_account"); err == nil {
 		t.Fatal("service account gained member access")
 	}
 	planExec(t, h.DB, `UPDATE delivery_product_versions SET status='importing' WHERE id=$1`, f.versions[2].ID)

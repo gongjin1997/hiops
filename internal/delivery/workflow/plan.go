@@ -100,19 +100,22 @@ func checkedPlanDigest(proj Project, items []PlanItem) (string, error) {
 }
 
 // GeneratePlan replaces the draft before execution begins.
-func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, forceReinstall []string, actorID, actorName, actorType string) (DeliveryPlan, error) {
-	return s.changePlan(ctx, envID, projectID, "plan", forceReinstall, actorID, actorName, actorType)
+func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, req ActionRequest, actorID, actorName, actorType string) (DeliveryPlan, error) {
+	return s.changePlan(ctx, envID, projectID, "plan", req, actorID, actorName, actorType)
 }
 
 // ReplanProject retains successful instances and their original receipts,
 // then appends new work derived from live inventory and site planning.
-func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, forceReinstall []string, actorID, actorName, actorType string) (DeliveryPlan, error) {
-	return s.changePlan(ctx, envID, projectID, "replan", forceReinstall, actorID, actorName, actorType)
+func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, req ActionRequest, actorID, actorName, actorType string) (DeliveryPlan, error) {
+	return s.changePlan(ctx, envID, projectID, "replan", req, actorID, actorName, actorType)
 }
 
-func (s *Service) changePlan(ctx context.Context, envID, projectID, command string, forceReinstall []string, actorID, actorName, actorType string) (DeliveryPlan, error) {
+func (s *Service) changePlan(ctx context.Context, envID, projectID, command string, req ActionRequest, actorID, actorName, actorType string) (DeliveryPlan, error) {
 	before, old, err := s.planSnapshot(ctx, envID, projectID, command)
 	if err != nil {
+		return DeliveryPlan{}, err
+	}
+	if err := before.checkUpdatedAt(req.ExpectedProjectUpdatedAt); err != nil {
 		return DeliveryPlan{}, err
 	}
 	if err := checkUnconfirmedItems(old); err != nil {
@@ -128,7 +131,7 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 		}
 	}
 	p := before
-	if forceReinstall != nil {
+	if forceReinstall := req.ForceReinstall; forceReinstall != nil {
 		p.ForceReinstall, err = reinstallSelection(forceReinstall, p.SelectedServices)
 		if err != nil {
 			return DeliveryPlan{}, err

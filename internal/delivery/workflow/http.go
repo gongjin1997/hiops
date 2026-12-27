@@ -43,8 +43,8 @@ func init() {
 			"GET /environments/{project}/delivery/projects/{id}/events": {QueryParameters: []map[string]any{
 				textParam("after", "上次收到的事件编号"), textParam("lastEventId", "续读编号，优先于 after"), textParam("once", "传 1 读取一批后关闭连接"),
 			}},
-			"POST /environments/{project}/delivery/projects/{id}/plan":             {Description: "仅接受可选的 forceReinstallServices，逐项指定要强制重装的服务。"},
-			"POST /environments/{project}/delivery/projects/{id}/actions/{action}": {AdditionalSuccess: []string{"202"}, ResponseTypes: []any{Project{}, DeliveryPlan{}, AcceptanceReport{}}, Description: "生成或重做计划返回计划，验收返回报告，其他动作返回工程。202 表示已受理，需继续查询工程状态。按命令校验参数。plan、replan 只接受强制重装服务，start、retry 可指定运行参数，只有 retry 可选最新现场参数。verify、accept 不接受参数。计划项命令须提供 planItemId。未知命令返回 404，多余参数返回 422。"},
+			"POST /environments/{project}/delivery/projects/{id}/plan":             {Description: "可用 forceReinstallServices 指定强制重装服务，用 expectedProjectUpdatedAt 核对生成计划时的工程版本。"},
+			"POST /environments/{project}/delivery/projects/{id}/actions/{action}": {AdditionalSuccess: []string{"202"}, ResponseTypes: []any{Project{}, DeliveryPlan{}, AcceptanceReport{}}, Description: "生成或重做计划返回计划，验收返回报告，其他动作返回工程。202 表示已受理，需继续查询工程状态。按命令校验参数。plan、replan 可传强制重装服务和工程更新时间。abandon 需填写原因，可传工程更新时间。start、retry 可指定运行参数，只有 retry 可选最新现场参数。verify、accept 不接受参数。计划项命令须提供 planItemId。未知命令返回 404，多余参数返回 422。"},
 			"POST /environments/{project}/delivery/projects":                       {SuccessStatus: "201"},
 			"GET " + projectsPath: {ResponseSchema: "DeliveryProjectPage", QueryParameters: []map[string]any{
 				textParam("q", "按工程编号、名称、产品或目标版本匹配字面子串，忽略大小写"),
@@ -369,8 +369,15 @@ func (s *Service) handleUpdateProjectConfig(w http.ResponseWriter, r *http.Reque
 		}
 		delete(raw, "selectedServices")
 	}
-	b, _ := json.Marshal(raw)
 	var req UpdateProjectConfigRequest
+	if value, exists := raw["expectedProjectUpdatedAt"]; exists {
+		if json.Unmarshal(value, &req.ExpectedProjectUpdatedAt) != nil || req.ExpectedProjectUpdatedAt == nil {
+			httpx.FailField(w, "expectedProjectUpdatedAt", "请原样传回工程更新时间")
+			return
+		}
+		delete(raw, "expectedProjectUpdatedAt")
+	}
+	b, _ := json.Marshal(raw)
 	if err := json.Unmarshal(b, &req); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
 		return
@@ -419,14 +426,14 @@ func (s *Service) projectAction(w http.ResponseWriter, r *http.Request, action s
 	envID, projectID := r.PathValue("project"), r.PathValue("id")
 	switch action {
 	case "plan":
-		plan, err := s.GeneratePlan(r.Context(), envID, projectID, req.ForceReinstall, actor.ID, actor.Username, actor.SubjectType)
+		plan, err := s.GeneratePlan(r.Context(), envID, projectID, req, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, plan)
 	case "replan":
-		plan, err := s.ReplanProject(r.Context(), envID, projectID, req.ForceReinstall, actor.ID, actor.Username, actor.SubjectType)
+		plan, err := s.ReplanProject(r.Context(), envID, projectID, req, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return

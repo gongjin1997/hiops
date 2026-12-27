@@ -4207,6 +4207,7 @@ export interface UpdateHostRequest {
 
 export interface UpdateProjectConfigRequest {
   description?: string;
+  expectedProjectUpdatedAt?: string;
   forceReinstallServices?: string[];
   selectedServices?: string[];
 }

@@ -1109,3 +1109,61 @@ func TestDeliveryReinstallValidationPostgres(t *testing.T) {
 		}
 	}
 }
+
+func TestDeliveryScopeRevisionPostgres(t *testing.T) {
+	f := newPlanRegistry(t, false)
+	h := f.h
+	f.plan(t, "/plan")
+	read := func() workflow.Project {
+		t.Helper()
+		var p workflow.Project
+		h.API("GET", f.path, nil, 200, &p)
+		return p
+	}
+	old := read()
+	h.API("PATCH", f.path, map[string]any{
+		"expectedProjectUpdatedAt": old.UpdatedAt,
+		"description":              "另一人已核对",
+	}, 200, nil)
+	current := read()
+	if current.UpdatedAt.Equal(old.UpdatedAt) || current.PlanDigest != old.PlanDigest || current.Description != "另一人已核对" {
+		t.Fatal("editing description lost plan or retained stale revision")
+	}
+	before := planState(t, h)
+	for _, tc := range []struct{ suffix, method string }{
+		{"", "PATCH"}, {"/plan", "POST"}, {"/actions/plan", "POST"}, {"/actions/replan", "POST"},
+	} {
+		t.Run(tc.method+tc.suffix, func(t *testing.T) {
+			body := map[string]any{"expectedProjectUpdatedAt": old.UpdatedAt, "forceReinstallServices": []string{"lab"}}
+			resp := h.DoRaw(tc.method, f.path+tc.suffix, body, nil)
+			resp.Body.Close()
+			if resp.StatusCode != 409 || before != planState(t, h) {
+				t.Fatalf("stale edit accepted or wrote data: status=%d", resp.StatusCode)
+			}
+			for _, raw := range []string{
+				`{"expectedProjectUpdatedAt":null}`,
+				`{"expectedProjectUpdatedAt":false}`,
+				`{"expectedProjectUpdatedAt":"not-a-time"}`,
+				`{"expectedProjectUpdatedAt":"2026-12-27T11:10:30Z","expectedProjectUpdatedAt":"2026-12-27T11:10:30Z"}`,
+			} {
+				data := doWFRequest(t, h, tc.method, f.path+tc.suffix, json.RawMessage(raw), 422)
+				assertWFFieldErrors(t, data, "", "expectedProjectUpdatedAt")
+				if planState(t, h) != before {
+					t.Fatal("malformed revision caused side effects")
+				}
+			}
+		})
+	}
+	if t.Failed() {
+		return
+	}
+	for _, suffix := range []string{"/plan", "/actions/replan"} {
+		var q workflow.DeliveryPlan
+		h.API("POST", f.path+suffix, map[string]any{"expectedProjectUpdatedAt": current.UpdatedAt}, 200, &q)
+		next := read()
+		if q.PlanDigest == "" || q.PlanDigest != next.PlanDigest || next.UpdatedAt.Equal(current.UpdatedAt) {
+			t.Fatal("fresh edit did not advance revision")
+		}
+		current = next
+	}
+}

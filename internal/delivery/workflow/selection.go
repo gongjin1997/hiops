@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"hiops/internal/httpx"
@@ -161,9 +162,11 @@ func readProjectFields(w http.ResponseWriter, r *http.Request) (map[string]json.
 			key = "selectedServices"
 		case strings.EqualFold(key, "forceReinstallServices"):
 			key = "forceReinstallServices"
+		case strings.EqualFold(key, "expectedProjectUpdatedAt"):
+			key = "expectedProjectUpdatedAt"
 		}
-		if _, exists := raw[key]; exists && (key == "selectedServices" || key == "forceReinstallServices") {
-			httpx.FailField(w, key, "服务列表不能重复提交")
+		if _, exists := raw[key]; exists && (key == "selectedServices" || key == "forceReinstallServices" || key == "expectedProjectUpdatedAt") {
+			httpx.FailField(w, key, "字段不能重复提交")
 			return nil, false
 		}
 		var value json.RawMessage
@@ -186,6 +189,14 @@ func readProjectFields(w http.ResponseWriter, r *http.Request) (map[string]json.
 		return invalid()
 	}
 	return raw, true
+}
+
+// Keep the exact timestamp, including PostgreSQL's sub-millisecond precision.
+func (p Project) checkUpdatedAt(expected *time.Time) error {
+	if expected != nil && !p.UpdatedAt.Equal(*expected) {
+		return &GateError{Status: http.StatusConflict, Message: "工程已更新，请核对最新状态后再操作"}
+	}
+	return nil
 }
 
 // A replan can be unfrozen and still carry successful work from a previous
