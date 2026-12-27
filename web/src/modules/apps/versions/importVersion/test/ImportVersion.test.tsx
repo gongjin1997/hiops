@@ -145,8 +145,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 const versionTab = async () => {
-  await screen.findByDisplayValue(target.name)
+  // 冷启动时先等编辑器读取详情和版本列表。判断没有导入按钮前也要确认表格已呈现。
+  await screen.findByDisplayValue(target.name, {}, { timeout: 5_000 })
   fireEvent.click(await screen.findByRole('tab', { name: /^版本/ }))
+  await within(await screen.findByRole('table')).findByText(target.version)
 }
 const panel = () => within(screen.getByRole('dialog'))
 const submit = () => fireEvent.click(panel().getByRole('button', { name: L.submit }))
