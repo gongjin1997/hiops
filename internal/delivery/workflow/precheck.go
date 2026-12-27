@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -16,20 +17,24 @@ func needsExecution(it PlanItem) bool {
 	return it.Action != ActionSkip && it.Action != ActionCheck && !it.Waived && !execution.IsSuccessLikeStatus(it.ExecutionStatus)
 }
 
-// precheckServices lists the services this plan deploys from versionID, the
-// same set used by the site precheck (D-05).
-func precheckServices(items []PlanItem, versionID string) []string {
-	var out []string
-	seen := map[string]bool{}
+// Group once by version, using the same services as the site precheck
+// (D-05). Each rollback version can cover a different set of instances.
+func precheckServices(items []PlanItem) map[string]map[string]struct{} {
+	scopes := make(map[string]map[string]struct{})
 	for _, it := range items {
-		if it.ToVersionID != versionID || it.Action == ActionSkip || it.Action == ActionCheck || seen[it.ServiceName] {
+		if it.Action == ActionSkip || it.Action == ActionCheck {
 			continue
 		}
-		seen[it.ServiceName] = true
-		out = append(out, it.ServiceName)
+		if scopes[it.ToVersionID] == nil {
+			scopes[it.ToVersionID] = make(map[string]struct{})
+		}
+		scopes[it.ToVersionID][it.ServiceName] = struct{}{}
 	}
-	slices.Sort(out)
-	return out
+	return scopes
+}
+
+func precheckReadError() []httpx.GateViolation {
+	return []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_ERROR", Message: "读取部署前预检结果失败，请检查预检记录"}}
 }
 
 // Use exactly the same gate for the project view and the start command. The
@@ -42,10 +47,11 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 		var err error
 		tx, err = s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 		if err != nil {
-			return "", []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_ERROR", Message: "读取部署前预检结果失败，请检查预检记录"}}
+			return "", precheckReadError()
 		}
 		defer tx.Rollback()
 	}
+	scopes := precheckServices(items)
 	var approved string
 	var violations []httpx.GateViolation
 	check := func(id, label string) {
@@ -53,7 +59,7 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 		if s.SiteService == nil {
 			issues = []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_ERROR", Message: "现场预检服务不可用"}}
 		} else {
-			digest, details := s.SiteService.ApprovedPrecheckParams(ctx, tx, p.EnvID, id, precheckServices(items, id))
+			digest, details := s.SiteService.ApprovedPrecheckParams(ctx, tx, p.EnvID, id, slices.Sorted(maps.Keys(scopes[id])))
 			if digest != "" && len(details) == 0 {
 				if approved == "" || approved == digest {
 					approved = digest
@@ -85,6 +91,15 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 		check(p.TargetVersionID, p.TargetVersion)
 		return approved, violations
 	}
+	// One failed PostgreSQL statement aborts the transaction until a
+	// rollback. Keep precheck reads isolated from earlier workflow writes
+	// and never report a spurious failure for the next version.
+	isolate := len(scopes) > 1
+	if isolate {
+		if _, err := tx.ExecContext(ctx, "SAVEPOINT rollback_prechecks"); err != nil {
+			return "", precheckReadError()
+		}
+	}
 	// The query orders items by sequence. Check the first occurrence of each
 	// pending rollback ID, even if two distinct IDs have the same display name.
 	seen := make(map[string]bool)
@@ -103,12 +118,23 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 			continue
 		}
 		seen[id] = true
+		prior := len(violations)
 		if _, err := instanceVersionID(ctx, tx, p.EnvID, p.Product, id, ""); err != nil {
 			violations = append(violations, httpx.GateViolation{Gate: "precheck", Code: "PRECHECK_DIGEST_ERROR",
 				Target: id, Message: fmt.Sprintf("无法核实当前环境的回滚版本 %s（%s），请重新规划", it.ToVersion, id)})
-			continue
+		} else {
+			check(id, it.ToVersion)
 		}
-		check(id, it.ToVersion)
+		if isolate && len(violations) != prior {
+			if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT rollback_prechecks"); err != nil {
+				return "", violations
+			}
+		}
+	}
+	if isolate {
+		if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT rollback_prechecks"); err != nil {
+			return "", precheckReadError()
+		}
 	}
 	return approved, violations
 }

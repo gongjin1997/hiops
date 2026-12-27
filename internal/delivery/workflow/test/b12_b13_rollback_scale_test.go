@@ -1571,6 +1571,14 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	update(`ALTER TABLE delivery_precheck_runs RENAME TO b12_broken_prechecks`)
 	reject("PRECHECK_ERROR", pv[0], pv[1])
 	update(`ALTER TABLE b12_broken_prechecks RENAME TO delivery_precheck_runs`)
+	// Only the failed version needs the item table. A SQL error on the
+	// first read must not turn the other valid version into a second error.
+	update(`UPDATE delivery_precheck_runs SET gate_satisfied=false,status='failed',failed_count=1 WHERE env_id=$1 AND version_id=$2`, h.EnvID, pv[0].ID)
+	update(`ALTER TABLE delivery_precheck_items RENAME TO b12_broken_items`)
+	reject("PRECHECK_ERROR", pv[0])
+	update(`ALTER TABLE b12_broken_items RENAME TO delivery_precheck_items`)
+	precheck(pv[0])
+	checkStartGate(t, h, plan.ProjectID, true)
 	update(`UPDATE delivery_v2_plan_items SET to_version_id='' WHERE id=$1`, lastID)
 	if step := checkStartGate(t, h, plan.ProjectID, false); !strings.Contains(step.GateReason, "重新规划") {
 		t.Error("missing target ID must require replanning")
