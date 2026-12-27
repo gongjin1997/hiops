@@ -7,17 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/openapi"
-	"hiops/internal/recordformat"
 	"log"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"hiops/internal/audit"
-	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/specification"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
@@ -54,7 +51,7 @@ type GlobalParamInput struct {
 	Key         string `json:"key" label:"参数名" required:"true" minLength:"1" maxLength:"64"`
 	Value       string `json:"value" label:"参数值" maxLength:"8192"`
 	Description string `json:"description,omitempty" label:"说明" maxLength:"255"`
-	Sensitive   bool   `json:"sensitive,omitempty" label:"是否敏感"`
+	Sensitive   *bool  `json:"sensitive,omitempty" label:"是否敏感"`
 }
 
 // GlobalParamImportRequest batch-imports environment parameters (G04).
@@ -82,7 +79,7 @@ type ServiceParamInput struct {
 	Key         string `json:"key" label:"参数名" required:"true" minLength:"1" maxLength:"64"`
 	Value       string `json:"value" label:"参数值" maxLength:"8192"`
 	Description string `json:"description,omitempty" label:"说明" maxLength:"255"`
-	Sensitive   bool   `json:"sensitive,omitempty" label:"是否敏感"`
+	Sensitive   *bool  `json:"sensitive,omitempty" label:"是否敏感"`
 }
 
 // ServiceParamImportRequest batch-imports service parameters (G04).
@@ -199,13 +196,13 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Idempotent: true, Tag: "delivery", OperationID: "createDeliveryGlobalParam", Summary: "新增或更新工程环境参数",
 		Request: GlobalParamInput{}, Response: GlobalParamView{},
-	}, a.handleCreateGlobal)
+	}, a.parameterWrite("global", false))
 	reg(httpx.RouteSpec{
 		Method: http.MethodPut, Pattern: "/environments/{project}/delivery/params/global/{id}",
 		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "updateDeliveryGlobalParam", Summary: "修改工程环境参数",
 		Request: GlobalParamInput{}, Response: GlobalParamView{},
-	}, a.handleUpdateGlobal)
+	}, a.parameterWrite("global", false))
 	reg(httpx.RouteSpec{
 		Method: http.MethodDelete, Pattern: "/environments/{project}/delivery/params/global/{id}", Response: struct {
 			Deleted bool   `json:"deleted"`
@@ -221,7 +218,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Idempotent: true, Tag: "delivery", OperationID: "importDeliveryGlobalParams", Summary: "批量导入工程环境参数",
 		Request: GlobalParamImportRequest{},
-	}, a.handleImportGlobal)
+	}, a.parameterWrite("global", true))
 	reg(httpx.RouteSpec{
 		Method: http.MethodPost, Pattern: "/environments/{project}/delivery/params/global/{id}/reveal",
 		Permission: perm.PermDeliveryParamReveal, Scope: httpx.ScopeEnvironment, EnvParam: "project",
@@ -244,13 +241,13 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Idempotent: true, Tag: "delivery", OperationID: "createDeliveryServiceParam", Summary: "新增工程服务参数",
 		Request: ServiceParamInput{}, Response: ServiceParamView{},
-	}, a.handleCreateService)
+	}, a.parameterWrite("service", false))
 	reg(httpx.RouteSpec{
 		Method: http.MethodPut, Pattern: "/environments/{project}/delivery/params/services/{id}",
 		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "updateDeliveryServiceParam", Summary: "修改工程服务参数",
 		Request: ServiceParamInput{}, Response: ServiceParamView{},
-	}, a.handleUpdateService)
+	}, a.parameterWrite("service", false))
 	reg(httpx.RouteSpec{
 		Method: http.MethodDelete, Pattern: "/environments/{project}/delivery/params/services/{id}", Response: struct {
 			Deleted bool   `json:"deleted"`
@@ -266,7 +263,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Idempotent: true, Tag: "delivery", OperationID: "importDeliveryServiceParams", Summary: "批量导入工程服务参数",
 		Request: ServiceParamImportRequest{},
-	}, a.handleImportService)
+	}, a.parameterWrite("service", true))
 	reg(httpx.RouteSpec{
 		Method: http.MethodPost, Pattern: "/environments/{project}/delivery/params/services/{id}/reveal",
 		Permission: perm.PermDeliveryParamReveal, Scope: httpx.ScopeEnvironment, EnvParam: "project",
@@ -419,10 +416,6 @@ func (a API) openValue(owner, stored, encryptTag string) (string, error) {
 	return clear, nil
 }
 
-func isSensitiveStored(stored, encryptTag string) bool {
-	return encryptTag == "1" || encryptTag == "true" || recordformat.Protected(stored)
-}
-
 func (a API) handleListGlobal(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
 		return
@@ -465,7 +458,7 @@ func (a API) handleListGlobal(w http.ResponseWriter, r *http.Request) {
 			httpx.InternalError(w, err)
 			return
 		}
-		it.Sensitive = isSensitiveStored(rawVal, encTag)
+		it.Sensitive = wire.ParameterValueSensitive(rawVal, encTag)
 		it.HasValue = rawVal != ""
 		if !it.Sensitive {
 			it.Value = rawVal
@@ -478,208 +471,6 @@ func (a API) handleListGlobal(w http.ResponseWriter, r *http.Request) {
 	}
 	items, truncated := capParamList(items)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "truncated": truncated})
-}
-
-func validateGlobalInput(project string, in *GlobalParamInput) *httpx.FieldErrors {
-	var fe httpx.FieldErrors
-	in.Key = strings.TrimSpace(in.Key)
-	in.Description = strings.TrimSpace(in.Description)
-	if strings.TrimSpace(in.AppID) == "" {
-		in.AppID = project
-	}
-	normApp, ok := ValidateAppScope(project, in.AppID)
-	if !ok {
-		fe.Add("appid", "应用不属于本环境")
-	} else {
-		in.AppID = normApp
-	}
-	if in.Key == "" {
-		fe.Add("key", "参数名不能为空")
-	} else if !wire.RuleVariable.MatchString(in.Key) {
-		fe.Add("key", "参数名须为 1 到 64 位英文、数字、点、下划线或短横线")
-	}
-	if utf8.RuneCountInString(in.Description) > 255 {
-		fe.Add("description", "说明长度不能超过 255 个字符")
-	}
-	return &fe
-}
-
-func (a API) upsertGlobalTx(ctx context.Context, tx *sql.Tx, actor httpx.Actor, targetID string, in GlobalParamInput) (GlobalParamView, string, string, error) {
-	if err := preparation.LockParameters(ctx, tx); err != nil {
-		return GlobalParamView{}, "", "", err
-	}
-	var existingID, priorVal, priorTag string
-	var err error
-	if targetID != "" {
-		err = tx.QueryRowContext(ctx, `SELECT id, coalesce(key_value,''), coalesce(encrypt_tag,'')
- FROM delivery_parameter_versions WHERE id=$1 AND parameter_type='global' AND version_tag='last'`, targetID).Scan(&existingID, &priorVal, &priorTag)
-		if errors.Is(err, sql.ErrNoRows) {
-			return GlobalParamView{}, "", "", sql.ErrNoRows
-		}
-		if err != nil {
-			return GlobalParamView{}, "", "", err
-		}
-	} else {
-		err = tx.QueryRowContext(ctx, `SELECT id, coalesce(key_value,''), coalesce(encrypt_tag,'')
- FROM delivery_parameter_versions WHERE parameter_type='global' AND version_tag='last' AND appid=$1 AND key_name=$2
- ORDER BY last_updated_time DESC NULLS LAST, id LIMIT 1`, in.AppID, in.Key).Scan(&existingID, &priorVal, &priorTag)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return GlobalParamView{}, "", "", err
-		}
-	}
-	exists := existingID != ""
-	wasSens := isSensitiveStored(priorVal, priorTag)
-	storedVal := in.Value
-	if in.Sensitive {
-		if storedVal == "" && exists && wasSens {
-			storedVal = priorVal
-		} else if storedVal != "" {
-			sealed, err := a.sealValue(in.AppID+"/"+in.Key, storedVal)
-			if err != nil {
-				return GlobalParamView{}, "", "", err
-			}
-			storedVal = sealed
-		}
-	}
-	id := existingID
-	if !exists {
-		id, err = wire.NewID()
-		if err != nil {
-			return GlobalParamView{}, "", "", err
-		}
-	}
-	params := wire.Object{"appid": in.AppID, "keyName": in.Key, "keyValue": storedVal, "description": in.Description}
-	if err := putParameter(ctx, tx, "global", id, params, actor.ID, exists); err != nil {
-		return GlobalParamView{}, "", "", err
-	}
-	tag := "0"
-	if in.Sensitive {
-		tag = "1"
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_parameter_versions SET encrypt_tag=$2 WHERE id=$1`, id, tag); err != nil {
-		return GlobalParamView{}, "", "", err
-	}
-	action := "create"
-	if exists {
-		action = "update"
-	}
-	oldHist := priorVal
-	if wasSens && priorVal != "" {
-		oldHist = redactedSecretLabel
-	}
-	view := GlobalParamView{
-		ID:          id,
-		AppID:       in.AppID,
-		Key:         in.Key,
-		Sensitive:   in.Sensitive,
-		HasValue:    storedVal != "",
-		Description: in.Description,
-		UpdatedBy:   actor.ID,
-		UpdatedAt:   time.Now().UTC(),
-	}
-	if !in.Sensitive {
-		view.Value = storedVal
-	}
-	return view, action, oldHist, nil
-}
-
-func (a API) handleCreateGlobal(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	project := r.PathValue("project")
-	var in GlobalParamInput
-	if !httpx.DecodeLimit(w, r, &in, 256<<10) {
-		return
-	}
-	if fe := validateGlobalInput(project, &in); fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	db, cleanup, ok := a.openEnv(w, r, project)
-	if !ok {
-		return
-	}
-	defer cleanup()
-	tx, err := db.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	view, action, oldHist, err := a.upsertGlobalTx(r.Context(), tx, actor, "", in)
-	if err != nil {
-		httpx.FailField(w, "value", httpx.PublicMessage(w, err, "保存环境参数失败，请检查参数值"))
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	newHist := in.Value
-	if in.Sensitive && view.HasValue {
-		newHist = redactedSecretLabel
-	}
-	a.recordHistory(r.Context(), ParamHistoryItem{
-		EnvID: project, Category: "global", Scope: in.AppID, ParamKey: in.Key,
-		Action: action, OldValue: oldHist, NewValue: newHist, Sensitive: in.Sensitive,
-		Description: in.Description, ActorID: actor.ID, ActorName: actorDisplayName(actor),
-	})
-	a.recordAudit(r.Context(), project, actor, "delivery.param.global."+action, in.AppID+"/"+in.Key, map[string]any{"sensitive": in.Sensitive})
-	httpx.WriteJSON(w, http.StatusCreated, view)
-}
-
-func (a API) handleUpdateGlobal(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	project := r.PathValue("project")
-	id := strings.TrimSpace(r.PathValue("id"))
-	var in GlobalParamInput
-	if !httpx.DecodeLimit(w, r, &in, 256<<10) {
-		return
-	}
-	if fe := validateGlobalInput(project, &in); fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	db, cleanup, ok := a.openEnv(w, r, project)
-	if !ok {
-		return
-	}
-	defer cleanup()
-	tx, err := db.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	view, action, oldHist, err := a.upsertGlobalTx(r.Context(), tx, actor, id, in)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "环境参数不存在")
-		return
-	}
-	if err != nil {
-		httpx.FailField(w, "value", httpx.PublicMessage(w, err, "更新环境参数失败，请检查参数值"))
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	newHist := in.Value
-	if in.Sensitive && view.HasValue {
-		newHist = redactedSecretLabel
-	}
-	a.recordHistory(r.Context(), ParamHistoryItem{
-		EnvID: project, Category: "global", Scope: in.AppID, ParamKey: in.Key,
-		Action: action, OldValue: oldHist, NewValue: newHist, Sensitive: in.Sensitive,
-		Description: in.Description, ActorID: actor.ID, ActorName: actorDisplayName(actor),
-	})
-	a.recordAudit(r.Context(), project, actor, "delivery.param.global.update", in.AppID+"/"+in.Key, map[string]any{"id": id})
-	httpx.WriteJSON(w, http.StatusOK, view)
 }
 
 func (a API) handleDeleteGlobal(w http.ResponseWriter, r *http.Request) {
@@ -706,7 +497,7 @@ func (a API) handleDeleteGlobal(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	sens := isSensitiveStored(rawVal, encTag)
+	sens := wire.ParameterValueSensitive(rawVal, encTag)
 	oldHist := rawVal
 	if sens && rawVal != "" {
 		oldHist = redactedSecretLabel
@@ -718,72 +509,6 @@ func (a API) handleDeleteGlobal(w http.ResponseWriter, r *http.Request) {
 	})
 	a.recordAudit(r.Context(), project, actor, "delivery.param.global.delete", appID+"/"+key, map[string]any{"id": id})
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
-}
-
-func (a API) handleImportGlobal(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	project := r.PathValue("project")
-	var req GlobalParamImportRequest
-	if !httpx.DecodeLimit(w, r, &req, 4<<20) {
-		return
-	}
-	var fe httpx.FieldErrors
-	if len(req.Items) == 0 {
-		fe.Add("items", "导入参数列表不能为空")
-	}
-	for i := range req.Items {
-		sub := validateGlobalInput(project, &req.Items[i])
-		if recordformat.Protected(req.Items[i].Value) {
-			sub.Add("value", "参数值不能以系统保留的加密前缀开头，请填写原始值")
-		}
-		for _, itemErr := range sub.List() {
-			fe.Add(fmt.Sprintf("items[%d].%s", i, itemErr.Field), itemErr.Message)
-		}
-	}
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	db, cleanup, ok := a.openEnv(w, r, project)
-	if !ok {
-		return
-	}
-	defer cleanup()
-	tx, err := db.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	histRows := make([]ParamHistoryItem, 0, len(req.Items))
-	for _, item := range req.Items {
-		view, _, oldHist, err := a.upsertGlobalTx(r.Context(), tx, actor, "", item)
-		if err != nil {
-			httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "环境参数导入失败，请检查参数及重复项"))
-			return
-		}
-		newHist := item.Value
-		if item.Sensitive && view.HasValue {
-			newHist = redactedSecretLabel
-		}
-		histRows = append(histRows, ParamHistoryItem{
-			EnvID: project, Category: "global", Scope: item.AppID, ParamKey: item.Key,
-			Action: "import", OldValue: oldHist, NewValue: newHist, Sensitive: item.Sensitive,
-			Description: item.Description, ActorID: actor.ID, ActorName: actorDisplayName(actor),
-		})
-	}
-	if err := tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	for _, h := range histRows {
-		a.recordHistory(r.Context(), h)
-	}
-	a.recordAudit(r.Context(), project, actor, "delivery.param.global.import", project, map[string]any{"count": len(req.Items)})
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"imported": len(req.Items)})
 }
 
 func (a API) handleRevealGlobal(w http.ResponseWriter, r *http.Request) {
@@ -861,7 +586,7 @@ func (a API) handleListService(w http.ResponseWriter, r *http.Request) {
 			httpx.InternalError(w, err)
 			return
 		}
-		it.Sensitive = isSensitiveStored(rawVal, encTag)
+		it.Sensitive = wire.ParameterValueSensitive(rawVal, encTag)
 		it.HasValue = rawVal != ""
 		if !it.Sensitive {
 			it.Value = rawVal
@@ -874,215 +599,6 @@ func (a API) handleListService(w http.ResponseWriter, r *http.Request) {
 	}
 	items, truncated := capParamList(items)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "truncated": truncated})
-}
-
-func validateServiceInput(project string, in *ServiceParamInput) *httpx.FieldErrors {
-	var fe httpx.FieldErrors
-	in.Mapping = strings.TrimSpace(in.Mapping)
-	in.Key = strings.TrimSpace(in.Key)
-	in.Description = strings.TrimSpace(in.Description)
-	if strings.TrimSpace(in.AppID) == "" {
-		in.AppID = project
-	}
-	normApp, ok := ValidateAppScope(project, in.AppID)
-	if !ok {
-		fe.Add("appid", "应用不属于本环境")
-	} else {
-		in.AppID = normApp
-	}
-	if in.Mapping == "" {
-		fe.Add("mapping", "所属服务或资源栈不能为空")
-	} else if !wire.CJKIdentifier.MatchString(in.Mapping) {
-		fe.Add("mapping", "所属服务格式不正确")
-	}
-	if in.Key == "" {
-		fe.Add("key", "参数名不能为空")
-	} else if !wire.CJKIdentifier.MatchString(in.Key) {
-		fe.Add("key", "参数名格式不正确")
-	}
-	if utf8.RuneCountInString(in.Description) > 255 {
-		fe.Add("description", "说明长度不能超过 255 个字符")
-	}
-	return &fe
-}
-
-func (a API) upsertServiceTx(ctx context.Context, tx *sql.Tx, actor httpx.Actor, targetID string, in ServiceParamInput) (ServiceParamView, string, string, error) {
-	if err := preparation.LockParameters(ctx, tx); err != nil {
-		return ServiceParamView{}, "", "", err
-	}
-	var existingID, priorVal, priorTag string
-	var err error
-	if targetID != "" {
-		err = tx.QueryRowContext(ctx, `SELECT id, coalesce(key_value,''), coalesce(encrypt_tag,'')
- FROM delivery_parameter_versions WHERE id=$1 AND parameter_type='service' AND version_tag='last'`, targetID).Scan(&existingID, &priorVal, &priorTag)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ServiceParamView{}, "", "", sql.ErrNoRows
-		}
-		if err != nil {
-			return ServiceParamView{}, "", "", err
-		}
-	} else {
-		err = tx.QueryRowContext(ctx, `SELECT id, coalesce(key_value,''), coalesce(encrypt_tag,'')
- FROM delivery_parameter_versions WHERE parameter_type='service' AND version_tag='last' AND mapping=$1 AND key_name=$2
- ORDER BY last_updated_time DESC NULLS LAST, id LIMIT 1`, in.Mapping, in.Key).Scan(&existingID, &priorVal, &priorTag)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return ServiceParamView{}, "", "", err
-		}
-	}
-	exists := existingID != ""
-	wasSens := isSensitiveStored(priorVal, priorTag)
-	storedVal := in.Value
-	if in.Sensitive {
-		if storedVal == "" && exists && wasSens {
-			storedVal = priorVal
-		} else if storedVal != "" {
-			sealed, err := a.sealValue(in.Mapping+"/"+in.Key, storedVal)
-			if err != nil {
-				return ServiceParamView{}, "", "", err
-			}
-			storedVal = sealed
-		}
-	}
-	id := existingID
-	if !exists {
-		id, err = wire.NewID()
-		if err != nil {
-			return ServiceParamView{}, "", "", err
-		}
-	}
-	params := wire.Object{"appid": in.AppID, "mapping": in.Mapping, "keyName": in.Key, "keyValue": storedVal, "description": in.Description}
-	if err := putParameter(ctx, tx, "service", id, params, actor.ID, exists); err != nil {
-		return ServiceParamView{}, "", "", err
-	}
-	tag := "0"
-	if in.Sensitive {
-		tag = "1"
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_parameter_versions SET encrypt_tag=$2 WHERE id=$1`, id, tag); err != nil {
-		return ServiceParamView{}, "", "", err
-	}
-	action := "create"
-	if exists {
-		action = "update"
-	}
-	oldHist := priorVal
-	if wasSens && priorVal != "" {
-		oldHist = redactedSecretLabel
-	}
-	view := ServiceParamView{
-		ID:          id,
-		AppID:       in.AppID,
-		Mapping:     in.Mapping,
-		Key:         in.Key,
-		Sensitive:   in.Sensitive,
-		HasValue:    storedVal != "",
-		Description: in.Description,
-		UpdatedBy:   actor.ID,
-		UpdatedAt:   time.Now().UTC(),
-	}
-	if !in.Sensitive {
-		view.Value = storedVal
-	}
-	return view, action, oldHist, nil
-}
-
-func (a API) handleCreateService(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	project := r.PathValue("project")
-	var in ServiceParamInput
-	if !httpx.DecodeLimit(w, r, &in, 256<<10) {
-		return
-	}
-	if fe := validateServiceInput(project, &in); fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	db, cleanup, ok := a.openEnv(w, r, project)
-	if !ok {
-		return
-	}
-	defer cleanup()
-	tx, err := db.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	view, action, oldHist, err := a.upsertServiceTx(r.Context(), tx, actor, "", in)
-	if err != nil {
-		httpx.FailField(w, "value", httpx.PublicMessage(w, err, "保存服务参数失败，请检查参数值"))
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	newHist := in.Value
-	if in.Sensitive && view.HasValue {
-		newHist = redactedSecretLabel
-	}
-	a.recordHistory(r.Context(), ParamHistoryItem{
-		EnvID: project, Category: "service", Scope: in.AppID, ServiceName: in.Mapping, ParamKey: in.Key,
-		Action: action, OldValue: oldHist, NewValue: newHist, Sensitive: in.Sensitive,
-		Description: in.Description, ActorID: actor.ID, ActorName: actorDisplayName(actor),
-	})
-	a.recordAudit(r.Context(), project, actor, "delivery.param.service."+action, in.Mapping+"/"+in.Key, map[string]any{"sensitive": in.Sensitive})
-	httpx.WriteJSON(w, http.StatusCreated, view)
-}
-
-func (a API) handleUpdateService(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	project := r.PathValue("project")
-	id := strings.TrimSpace(r.PathValue("id"))
-	var in ServiceParamInput
-	if !httpx.DecodeLimit(w, r, &in, 256<<10) {
-		return
-	}
-	if fe := validateServiceInput(project, &in); fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	db, cleanup, ok := a.openEnv(w, r, project)
-	if !ok {
-		return
-	}
-	defer cleanup()
-	tx, err := db.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	view, action, oldHist, err := a.upsertServiceTx(r.Context(), tx, actor, id, in)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "服务参数不存在")
-		return
-	}
-	if err != nil {
-		httpx.FailField(w, "value", httpx.PublicMessage(w, err, "更新服务参数失败，请检查参数值"))
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	newHist := in.Value
-	if in.Sensitive && view.HasValue {
-		newHist = redactedSecretLabel
-	}
-	a.recordHistory(r.Context(), ParamHistoryItem{
-		EnvID: project, Category: "service", Scope: in.AppID, ServiceName: in.Mapping, ParamKey: in.Key,
-		Action: action, OldValue: oldHist, NewValue: newHist, Sensitive: in.Sensitive,
-		Description: in.Description, ActorID: actor.ID, ActorName: actorDisplayName(actor),
-	})
-	a.recordAudit(r.Context(), project, actor, "delivery.param.service.update", in.Mapping+"/"+in.Key, map[string]any{"id": id})
-	httpx.WriteJSON(w, http.StatusOK, view)
 }
 
 func (a API) handleDeleteService(w http.ResponseWriter, r *http.Request) {
@@ -1109,7 +625,7 @@ func (a API) handleDeleteService(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	sens := isSensitiveStored(rawVal, encTag)
+	sens := wire.ParameterValueSensitive(rawVal, encTag)
 	oldHist := rawVal
 	if sens && rawVal != "" {
 		oldHist = redactedSecretLabel
@@ -1121,72 +637,6 @@ func (a API) handleDeleteService(w http.ResponseWriter, r *http.Request) {
 	})
 	a.recordAudit(r.Context(), project, actor, "delivery.param.service.delete", mapping+"/"+key, map[string]any{"id": id})
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
-}
-
-func (a API) handleImportService(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	project := r.PathValue("project")
-	var req ServiceParamImportRequest
-	if !httpx.DecodeLimit(w, r, &req, 4<<20) {
-		return
-	}
-	var fe httpx.FieldErrors
-	if len(req.Items) == 0 {
-		fe.Add("items", "导入参数列表不能为空")
-	}
-	for i := range req.Items {
-		sub := validateServiceInput(project, &req.Items[i])
-		if recordformat.Protected(req.Items[i].Value) {
-			sub.Add("value", "参数值不能以系统保留的加密前缀开头，请填写原始值")
-		}
-		for _, itemErr := range sub.List() {
-			fe.Add(fmt.Sprintf("items[%d].%s", i, itemErr.Field), itemErr.Message)
-		}
-	}
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	db, cleanup, ok := a.openEnv(w, r, project)
-	if !ok {
-		return
-	}
-	defer cleanup()
-	tx, err := db.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	histRows := make([]ParamHistoryItem, 0, len(req.Items))
-	for _, item := range req.Items {
-		view, _, oldHist, err := a.upsertServiceTx(r.Context(), tx, actor, "", item)
-		if err != nil {
-			httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "服务参数导入失败，请检查参数及重复项"))
-			return
-		}
-		newHist := item.Value
-		if item.Sensitive && view.HasValue {
-			newHist = redactedSecretLabel
-		}
-		histRows = append(histRows, ParamHistoryItem{
-			EnvID: project, Category: "service", Scope: item.AppID, ServiceName: item.Mapping, ParamKey: item.Key,
-			Action: "import", OldValue: oldHist, NewValue: newHist, Sensitive: item.Sensitive,
-			Description: item.Description, ActorID: actor.ID, ActorName: actorDisplayName(actor),
-		})
-	}
-	if err := tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	for _, h := range histRows {
-		a.recordHistory(r.Context(), h)
-	}
-	a.recordAudit(r.Context(), project, actor, "delivery.param.service.import", project, map[string]any{"count": len(req.Items)})
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"imported": len(req.Items)})
 }
 
 func (a API) handleRevealService(w http.ResponseWriter, r *http.Request) {

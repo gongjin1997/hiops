@@ -96,6 +96,15 @@ func TestParamImportBeforeOpeningEnvironment(t *testing.T) {
 					reject([]importItem{paramRow(kind, "DEMO", wire.ProtectedGlobalPrefix+suffix, sensitive)}, "items[0].value")
 				}
 			}
+			reject([]importItem{paramRow(kind, "LARGE", strings.Repeat("大", 8193), true)}, "items[0].value")
+			reject([]importItem{paramRow(kind, "NUL", "text\x00end", false)}, "items[0].value")
+			duplicate := paramRow(kind, " DUP ", "second", false)
+			duplicate["appid"] = "sample"
+			if kind == "services" {
+				duplicate["appid"] = "ALL"
+				duplicate["mapping"] = " sample-api "
+			}
+			reject([]importItem{paramRow(kind, "DUP", "first", true), duplicate}, "items[1].key")
 			bad := paramRow(kind, "", wire.ProtectedGlobalPrefix+"private-marker", true)
 			bad["appid"] = "other"
 			want := []string{"items[0].appid"}
@@ -208,6 +217,67 @@ func TestParamImportReservedValuePostgres(t *testing.T) {
 				t.Fatalf("history=%d masked=%d audits=%d err=%v", history, masked, audits, err)
 			}
 			t.Log("ordinary values unchanged, sensitive sealed and retained, mixed batch and replay both 422 with unchanged parameters, history and import audits")
+		})
+	}
+}
+
+func TestParamImportExistingPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	for _, kind := range []string{"global", "services"} {
+		t.Run(kind, func(t *testing.T) {
+			category := strings.TrimSuffix(kind, "s")
+			if _, err := h.EnvDB().ExecContext(t.Context(), `INSERT INTO delivery_parameter_versions
+ (id,key_name,key_value,parameter_type,appid,mapping,version_tag,version_time,encrypt_tag)
+ SELECT $1||i::text,'BASE_'||i::text,'old',$1,$2,'sample-api','last',1,'0' FROM generate_series(1,5001) i`, category, h.EnvID); err != nil {
+				t.Fatal(err)
+			}
+			importBatch(t, h, kind, kind+"-initial", []importItem{
+				paramRow(kind, "ZZZ_PRIVATE", "private-marker", true),
+				paramRow(kind, "ZZZ_OTHER", "private-marker", true),
+			}, 200)
+			var list struct {
+				Items     []struct{ Key string }
+				Truncated bool
+			}
+			h.API(http.MethodGet, strings.TrimSuffix(importPath(h.EnvID, kind), "/import"), nil, http.StatusOK, &list)
+			if !list.Truncated || len(list.Items) != 5000 {
+				t.Fatalf("expected partial parameter list, got %d entries truncated=%t", len(list.Items), list.Truncated)
+			}
+			for _, item := range list.Items {
+				if strings.HasPrefix(item.Key, "ZZZ_") {
+					t.Fatal("the protected entries should not be part of the client preview")
+				}
+			}
+			before := importState(t, h)
+			rows := []importItem{
+				paramRow(kind, "BASE_1", "new", false),
+				paramRow(kind, "ZZZ_PRIVATE", "private-marker-next", false),
+				paramRow(kind, "NEW", "start", false),
+				paramRow(kind, "ZZZ_OTHER", "", false),
+			}
+			delete(rows[3], "sensitive")
+			want := []string{"items[1].sensitive", "items[3].sensitive"}
+			if kind == "services" {
+				rows[0]["appid"] = "ALL"
+				want = append([]string{"items[0].appid"}, want...)
+			}
+			checkImportErrors(t, importBatch(t, h, kind, kind+"-changed", rows, 422), want...)
+			if importState(t, h) != before {
+				t.Fatal("conflicted batch changed parameters, history or audit")
+			}
+			first, second := paramRow(kind, "SAME", "first", false), paramRow(kind, "SAME", "second", false)
+			if kind == "services" {
+				second["mapping"] = "other"
+			} else {
+				second["appid"] = "ALL"
+			}
+			importBatch(t, h, kind, kind+"-scoped", []importItem{first, second}, 200)
+			var count int
+			err := h.EnvDB().QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_parameter_versions
+ WHERE parameter_type=$1 AND key_name='SAME' AND version_tag='last'`, category).Scan(&count)
+			if err != nil || count != 2 {
+				t.Errorf("independent definitions=%d err=%v", count, err)
+			}
 		})
 	}
 }

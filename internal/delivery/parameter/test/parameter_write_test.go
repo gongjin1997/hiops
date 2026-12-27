@@ -1,0 +1,217 @@
+package parameter_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"hiops/internal/delivery/preparation"
+	"hiops/internal/delivery/wire"
+	"hiops/internal/testkit/sampleproduct"
+)
+
+func TestParameterProtectedEditPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	for _, kind := range []string{"global", "services"} {
+		t.Run(kind, func(t *testing.T) {
+			base := strings.TrimSuffix(importPath(h.EnvID, kind), "/import")
+			type result struct {
+				ID, Value           string
+				Sensitive, HasValue bool
+			}
+			save := func(id string, row importItem, field string) result {
+				t.Helper()
+				method, path, status := http.MethodPost, base, 201
+				if id != "" {
+					method, path, status = http.MethodPut, base+"/"+id, 200
+				}
+				if field != "" {
+					status = 422
+				}
+				res := h.DoRaw(method, path, row, nil)
+				defer res.Body.Close()
+				raw, err := io.ReadAll(res.Body)
+				if err != nil || res.StatusCode != status {
+					t.Fatalf("%s status=%d want %d", kind, res.StatusCode, status)
+				}
+				if bytes.Contains(raw, []byte("private-marker")) || bytes.Contains(raw, []byte(wire.ProtectedGlobalPrefix)) {
+					t.Fatal("protected value in response")
+				}
+				if field != "" {
+					checkImportErrors(t, raw, field)
+					return result{}
+				}
+				var out result
+				if err := json.Unmarshal(raw, &out); err != nil || out.ID == "" || (id != "" && out.ID != id) {
+					t.Fatal("wrong write result")
+				}
+				return out
+			}
+			checkValue := func(id, expect string) {
+				t.Helper()
+				var value result
+				h.API("POST", base+"/"+id+"/reveal", map[string]string{"reason": "参数回归"}, 200, &value)
+				if value.Value != expect {
+					t.Fatal("saved value changed")
+				}
+			}
+			start := paramRow(kind, "PROTECTED", "private-marker-a", true)
+			first := save("", start, "")
+			if !first.Sensitive || !first.HasValue || first.Value != "" {
+				t.Fatal("missing protected flags")
+			}
+			edit := paramRow(kind, "PROTECTED", "", true)
+			edit["description"] = "edited"
+			save(first.ID, edit, "")
+			checkValue(first.ID, "private-marker-a")
+			before := importState(t, h)
+			save("", paramRow(kind, "PROTECTED", "unprotected", false), "sensitive")
+			omitted := paramRow(kind, "PROTECTED", "unprotected", false)
+			delete(omitted, "sensitive")
+			save(first.ID, omitted, "sensitive")
+			save(first.ID, paramRow(kind, "PROTECTED", "", false), "value")
+			save(first.ID, paramRow(kind, "PROTECTED", wire.ProtectedGlobalPrefix+"private-marker", false), "value")
+			if kind == "global" {
+				edit["appid"] = "ALL"
+			} else {
+				edit["mapping"] = "second"
+			}
+			save(first.ID, edit, "value")
+			if importState(t, h) != before {
+				t.Fatal("invalid edit changed storage or history")
+			}
+			checkValue(first.ID, "private-marker-a")
+			edit["value"] = "private-marker-b"
+			save(first.ID, edit, "")
+			checkValue(first.ID, "private-marker-b")
+			other := save("", paramRow(kind, "OTHER", "existing", false), "")
+			collision := paramRow(kind, "OTHER", "private-marker-c", true)
+			save(first.ID, collision, "key")
+			checkValue(first.ID, "private-marker-b")
+			save(other.ID, paramRow(kind, "OTHER", "", true), "")
+			checkValue(other.ID, "existing")
+			// An explicit change with replacement text is independent of the old protected value.
+			edit["sensitive"], edit["value"] = false, "replacement"
+			if got := save(first.ID, edit, ""); got.Sensitive || got.Value != "replacement" {
+				t.Fatal("ordinary replacement not returned")
+			}
+			var count int
+			if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_param_history WHERE env_id=$1
+ AND (old_value LIKE '%private-marker%' OR new_value LIKE '%private-marker%')`, h.EnvID).Scan(&count); err != nil || count != 0 {
+				t.Errorf("invalid history entries=%d err=%v", count, err)
+			}
+		})
+	}
+}
+
+func TestParameterWriteAtomicPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	if _, err := h.EnvDB().ExecContext(t.Context(), `
+ CREATE FUNCTION omit_parameter_change() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+   IF NEW.key_name='OMIT' AND NEW.description='blocked' THEN RETURN NULL; END IF;
+   RETURN NEW;
+ END $$;
+ CREATE TRIGGER omit_parameter_change BEFORE UPDATE OR INSERT ON delivery_parameter_versions
+ FOR EACH ROW EXECUTE FUNCTION omit_parameter_change()`); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"global", "services"} {
+		t.Run(kind, func(t *testing.T) {
+			importBatch(t, h, kind, kind+"-base", []importItem{paramRow(kind, "OLD", "old", false)}, 200)
+			rows := []importItem{
+				paramRow(kind, "OLD", "updated", false),
+				paramRow(kind, "NEW", "private-marker", true),
+				paramRow(kind, "OMIT", "other", false),
+			}
+			rows[2]["description"] = "blocked"
+			for _, phase := range []string{"insert", "update"} {
+				if phase == "update" {
+					importBatch(t, h, kind, kind+"-add", []importItem{paramRow(kind, "OMIT", "prior", false)}, 200)
+				}
+				before := importState(t, h)
+				importBatch(t, h, kind, kind+"-blocked-"+phase, rows, 500)
+				if importState(t, h) != before {
+					t.Errorf("%s wrote partial batch or emitted history", phase)
+				}
+			}
+			rows[2]["description"] = "ok"
+			importBatch(t, h, kind, kind+"-final", rows, 200)
+			var stored int
+			category := strings.TrimSuffix(kind, "s")
+			if err := h.EnvDB().QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_parameter_versions
+ WHERE version_tag='last' AND parameter_type=$1 AND
+ ((key_name='OLD' AND key_value='updated') OR (key_name='NEW' AND encrypt_tag='1') OR (key_name='OMIT' AND key_value='other'))`, category).Scan(&stored); err != nil || stored != 3 {
+				t.Fatalf("mixed batch writes=%d err=%v", stored, err)
+			}
+		})
+	}
+}
+
+func TestParameterWriteWaitPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx := t.Context()
+	for _, kind := range []string{"global", "services"} {
+		t.Run(kind, func(t *testing.T) {
+			// A writer commits a protected row while an earlier preview is being submitted.
+			tx, err := h.EnvDB().BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if err := preparation.LockParameters(ctx, tx); err != nil {
+				t.Fatal(err)
+			}
+			category := strings.TrimSuffix(kind, "s")
+			if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_parameter_versions
+ (id,key_name,key_value,parameter_type,appid,mapping,version_tag,version_time,encrypt_tag)
+ VALUES($1,'CHANGED','opaque',$1,$2,'sample-api','last',1,'1')`, category, h.EnvID); err != nil {
+				t.Fatal(err)
+			}
+			reply := make(chan *http.Response, 1)
+			go func() {
+				reply <- h.DoRaw(http.MethodPost, importPath(h.EnvID, kind), map[string]any{"items": []importItem{
+					paramRow(kind, "NEW", "fresh", false), paramRow(kind, "CHANGED", "private-marker", false),
+				}}, nil)
+			}()
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				var waiting bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM pg_locks l WHERE l.locktype='advisory' AND NOT l.granted AND pg_backend_pid()=ANY(pg_blocking_pids(l.pid)))`).Scan(&waiting); err != nil {
+					t.Fatal(err)
+				}
+				if waiting {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("no concurrent write waited on the parameter lock")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case res := <-reply:
+				defer res.Body.Close()
+				raw, err := io.ReadAll(res.Body)
+				if err != nil || res.StatusCode != 422 {
+					t.Fatalf("stale preview status=%d err=%v", res.StatusCode, err)
+				}
+				checkImportErrors(t, raw, "items[1].sensitive")
+			case <-time.After(10 * time.Second):
+				t.Fatal("parameter request did not resume after commit")
+			}
+			var n int
+			if err := h.EnvDB().QueryRowContext(ctx, `SELECT count(*) FROM delivery_parameter_versions
+ WHERE parameter_type=$1 AND (key_name='NEW' OR (key_name='CHANGED' AND (encrypt_tag<>'1' OR key_value<>'opaque')))`, category).Scan(&n); err != nil || n != 0 {
+				t.Fatalf("stale preview changed rows=%d err=%v", n, err)
+			}
+		})
+	}
+}
