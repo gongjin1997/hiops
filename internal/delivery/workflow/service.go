@@ -404,7 +404,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	}
 	// Pre-load read-only context (immutable product versions & gate checks) outside FOR UPDATE tx
 	// so concurrent callers never exhaust the connection pool while waiting on row locks.
-	preProj, err := s.loadProjectRow(ctx, envID, projectID)
+	preProj, err := readProjectRow(ctx, s.DB, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
@@ -1356,7 +1356,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	if err != nil {
 		return Project{}, err
 	}
-	preProj, err := s.loadProjectRow(ctx, envID, projectID)
+	preProj, err := readProjectRow(ctx, s.DB, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
@@ -1364,7 +1364,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		if err := s.SyncExecution(ctx, envID, projectID); err != nil {
 			return Project{}, retryUncertain(preProj.ExecutionRunID)
 		}
-		preProj, err = s.loadProjectRow(ctx, envID, projectID)
+		preProj, err = readProjectRow(ctx, s.DB, envID, projectID)
 		if err != nil {
 			return Project{}, err
 		}
@@ -1829,7 +1829,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 	if err := s.SyncExecution(ctx, envID, projectID); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return AcceptanceReport{}, planWriteError()
 	}
-	preProj, err := s.loadProjectRow(ctx, envID, projectID)
+	preProj, err := readProjectRow(ctx, s.DB, envID, projectID)
 	if err != nil {
 		return AcceptanceReport{}, err
 	}
@@ -2134,10 +2134,6 @@ func (s *Service) lockProjectRowTx(ctx context.Context, tx *sql.Tx, envID, proje
 	row := tx.QueryRowContext(ctx, `SELECT `+projectColumns+`
 FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 FOR UPDATE`, envID, projectID)
 	return scanProjectRow(row)
-}
-
-func (s *Service) loadProjectRow(ctx context.Context, envID, projectID string) (Project, error) {
-	return readProjectRow(ctx, s.DB, envID, projectID)
 }
 
 func readProjectRow(ctx context.Context, q queryRunner, envID, projectID string) (Project, error) {
