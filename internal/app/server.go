@@ -401,10 +401,7 @@ func (s *Server) EnvironmentService() *environment.Service {
 
 func (s *Server) seedEnvironmentAssetCatalogTx(ctx context.Context, tx *sql.Tx, envID string) (bool, error) {
 	root := s.platformServer()
-	appID := envID
-	if envID == root.LegacyProject() {
-		appID = root.LegacyAppID()
-	}
+	appID := root.environmentAppID(envID)
 	var seeded bool
 	err := root.withEnvTablesTx(ctx, tx, envID, true, func() error {
 		var seedErr error
@@ -574,10 +571,7 @@ func (s *Server) GatewayService() *gateway.NativeService {
 			if environment == "" {
 				environment = root.LegacyProject()
 			}
-			appID := environment
-			if environment == root.LegacyProject() {
-				appID = root.LegacyAppID()
-			}
+			appID := root.environmentAppID(environment)
 			var namespace string
 			err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", environment).Scan(&namespace)
 			if errors.Is(err, sql.ErrNoRows) {
@@ -714,12 +708,17 @@ func (s *Server) SiteService() *site.Service {
 				}
 				return target.DB, target.LegacyAppID(), nil
 			},
-			GroupHosts: func(ctx context.Context, envID string) (map[string][]string, error) {
-				target, err := root.OpenEnvironment(ctx, envID)
-				if err != nil {
-					return nil, err
+			GroupHosts: func(ctx context.Context, tx *sql.Tx, envID string) (map[string][]string, error) {
+				var hosts map[string][]string
+				err := root.withEnvTablesTx(ctx, tx, envID, false, func() error {
+					var err error
+					hosts, err = definition.GroupHosts(ctx, tx, catalog.Scope{Env: envID, App: root.environmentAppID(envID)})
+					return err
+				})
+				if err == nil && hosts == nil {
+					return nil, sql.ErrNoRows
 				}
-				return definition.GroupHosts(ctx, catalog.Scope{Env: envID, App: target.LegacyAppID(), DB: target.DB})
+				return hosts, err
 			},
 		})
 		root.siteSvc.OnSitePlanSaved = func(ctx context.Context, envID, product, versionID string, bindings []site.ServiceBinding, actorID string) {

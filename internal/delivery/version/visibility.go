@@ -3,6 +3,7 @@ package version
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"unicode/utf8"
 
@@ -23,6 +24,26 @@ const (
 
 func validVersionID(id string) bool {
 	return id != "" && utf8.ValidString(id) && !strings.ContainsRune(id, 0)
+}
+
+// PrecheckInputsTx reads only the version metadata used by the gate. Do
+// not load script bodies, artifacts or default values on a project read.
+func PrecheckInputsTx(ctx context.Context, tx *sql.Tx, envID, id string) (string, []ConnectionSpec, error) {
+	if envID == "" || !validVersionID(id) {
+		return "", nil, sql.ErrNoRows
+	}
+	var product string
+	var raw []byte
+	err := tx.QueryRowContext(ctx, `SELECT product,coalesce(connections,'[]'::jsonb)
+ FROM delivery_product_versions WHERE id=$2 AND `+environmentVersionFilter, envID, id).Scan(&product, &raw)
+	if err != nil {
+		return "", nil, err
+	}
+	var connections []ConnectionSpec
+	if err := json.Unmarshal(raw, &connections); err != nil {
+		return "", nil, err
+	}
+	return product, connections, nil
 }
 
 // ProjectVersion is the part of the imported version needed to bind a

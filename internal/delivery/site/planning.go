@@ -39,7 +39,7 @@ type Options struct {
 	ProjectAuth func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, string, error)
 	// GroupHosts 查出环境里每个动态分组现在匹配到的主机名。
-	GroupHosts func(ctx context.Context, envID string) (map[string][]string, error)
+	GroupHosts func(ctx context.Context, tx *sql.Tx, envID string) (map[string][]string, error)
 }
 
 // Service owns environment deployment planning, prechecks, certificates, and live inventory ledger.
@@ -52,7 +52,7 @@ type Service struct {
 
 	ProjectAuth               func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvDB                 func(ctx context.Context, envID string) (*sql.DB, string, error)
-	GroupHosts                func(ctx context.Context, envID string) (map[string][]string, error)
+	GroupHosts                func(ctx context.Context, tx *sql.Tx, envID string) (map[string][]string, error)
 	OnBeforeRecordInventoryTx func(ctx context.Context, tx *sql.Tx, entry LiveInventoryEntry) error
 	OnSitePlanSaved           func(ctx context.Context, envID, product, versionID string, bindings []ServiceBinding, actorID string)
 }
@@ -534,11 +534,19 @@ func (s *Service) LoadParamSnapshotDataTx(ctx context.Context, tx *sql.Tx, envID
 }
 
 // expandGroups 给选了动态分组的绑定填上分组现在匹配到的主机。
-func (s *Service) expandGroups(ctx context.Context, envID string, bindings []ServiceBinding) error {
+func (s *Service) expandGroups(ctx context.Context, tx *sql.Tx, envID string, bindings []ServiceBinding) error {
 	if s.GroupHosts == nil || !slices.ContainsFunc(bindings, func(b ServiceBinding) bool { return b.DynamicGroupID != "" }) {
 		return nil
 	}
-	groups, err := s.GroupHosts(ctx, envID)
+	if tx == nil {
+		var err error
+		tx, err = s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+	}
+	groups, err := s.GroupHosts(ctx, tx, envID)
 	if err != nil {
 		return err
 	}
@@ -552,6 +560,7 @@ func (s *Service) expandGroups(ctx context.Context, envID string, bindings []Ser
 }
 
 type siteQueryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
@@ -601,7 +610,7 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 		return SitePlanView{}, err
 	}
 	view.Bindings = bindings
-	if err := s.expandGroups(ctx, envID, view.Bindings); err != nil {
+	if err := s.expandGroups(ctx, nil, envID, view.Bindings); err != nil {
 		return SitePlanView{}, err
 	}
 	for _, b := range view.Bindings {

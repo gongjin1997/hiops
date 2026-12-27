@@ -579,3 +579,123 @@ func TestDeliveryRetryReplacementPostgres(t *testing.T) {
 		t.Fatalf("retry event did not identify both executions: %v", err)
 	}
 }
+
+// A retry must not hold the last database connection while asking the pool
+// for a second one. Both the in-place and replacement paths check prechecks.
+func TestDeliveryRetrySingleConnectionPostgres(t *testing.T) {
+	for _, latest := range []bool{false, true} {
+		t.Run(fmt.Sprintf("latest=%t", latest), func(t *testing.T) {
+			f, first := failedRollingGroup(t)
+			h := f.h
+			before := h.DB.Stats().MaxOpenConnections
+			h.DB.SetMaxOpenConns(1)
+			defer h.DB.SetMaxOpenConns(before)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			got, err := h.Server.WorkflowService().RetryFailed(ctx, h.EnvID, first.ID, latest, first.CreatedBy, "admin", "user")
+			if err != nil || got.Status != workflow.StatusRunning || len(got.PlanItems) != 2 {
+				t.Fatalf("retry with one connection: %v (context=%v) status=%q items=%d", err, ctx.Err(), got.Status, len(got.PlanItems))
+			}
+			if got.ExecutionRunID == "" || got.ParamSnapshotID == "" || (first.ExecutionRunID != got.ExecutionRunID) != latest || (first.ParamSnapshotID != got.ParamSnapshotID) != latest {
+				t.Fatalf("unexpected run or snapshot reuse for latest=%t", latest)
+			}
+			for _, it := range got.PlanItems {
+				if it.AttemptCount != 2 || it.ExecutionID != got.ExecutionRunID || it.ExecutionStatus != "pending" {
+					t.Fatalf("retry snapshot is missing admitted attempt: status=%q attempt=%d", it.ExecutionStatus, it.AttemptCount)
+				}
+			}
+		})
+	}
+}
+
+// A successful preflight is not a permanent admission. While the registry
+// is busy, another operator may run a newer precheck or change its inputs.
+func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
+	for _, action := range []string{"start", "retry"} {
+		t.Run(action, func(t *testing.T) {
+			var f planRegistryFixture
+			if action == "start" {
+				f = newPlanRegistry(t, false)
+				f.plan(t, "/plan")
+				f.stageAdmission(t)
+			} else {
+				f, _ = failedRollingGroup(t)
+			}
+			h := f.h
+			path := "/actions/" + action
+			for _, change := range []string{"newlyFailed", "expired", "bindingChanged"} {
+				t.Run(change, func(t *testing.T) {
+					before := planState(t, h)
+					pv := f.versions[0]
+					codes := f.behindWriter(t, h, path, 1, func() {
+						switch change {
+						case "newlyFailed":
+							planExec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,env_id,product,version_id,input_digest,status,gate_satisfied,created_at)
+ SELECT 'new-failure',env_id,product,version_id,input_digest,'failed',false,now() FROM delivery_precheck_runs WHERE env_id=$1 AND version_id=$2`, h.EnvID, pv.ID)
+						case "expired":
+							planExec(t, h.DB, "UPDATE delivery_precheck_runs SET created_at=now()-interval '2 days' WHERE env_id=$1 AND version_id=$2", h.EnvID, pv.ID)
+						case "bindingChanged":
+							planExec(t, h.DB, `INSERT INTO delivery_site_service_bindings(id,env_id,product,service_name,hosts) VALUES('changed',$1,$2,'unrelated','["lab-b"]')`, h.EnvID, pv.Product)
+						}
+					})
+					if len(codes) != 1 || codes[0] != http.StatusUnprocessableEntity || before != planState(t, h) {
+						t.Fatalf("%s passed stale admission or left writes: codes=%v", action, codes)
+					}
+					switch change {
+					case "newlyFailed":
+						planExec(t, h.DB, "DELETE FROM delivery_precheck_runs WHERE id='new-failure'")
+					case "expired":
+						planExec(t, h.DB, "UPDATE delivery_precheck_runs SET created_at=now() WHERE env_id=$1 AND version_id=$2", h.EnvID, pv.ID)
+					case "bindingChanged":
+						planExec(t, h.DB, "DELETE FROM delivery_site_service_bindings WHERE id='changed'")
+					}
+				})
+				if t.Failed() {
+					return
+				}
+			}
+			// Group membership lives in the environment's CMDB. The binding
+			// itself stays untouched while a matching host is added.
+			base := "/api/v1/environments/" + h.EnvID
+			add := func(name, address string) {
+				t.Helper()
+				h.API("POST", base+"/hosts", map[string]string{"hostName": name, "address": address}, 201, nil)
+			}
+			add("aux-group-1", "192.0.2.40")
+			var group struct{ ID string }
+			h.API("POST", base+"/cmdb/dynamic-groups", map[string]any{
+				"name": "分组变化", "conditions": []map[string]string{{"field": "hostName", "op": "contains", "value": "aux-group-"}},
+			}, 201, &group)
+			if group.ID == "" {
+				t.Fatal("missing group ID")
+			}
+			planExec(t, h.DB, `INSERT INTO delivery_site_service_bindings(id,env_id,product,service_name,dynamic_group_id)
+ VALUES('dynamic',$1,$2,'aux',$3)`, h.EnvID, f.versions[0].Product, group.ID)
+			refresh := func() string {
+				t.Helper()
+				var last string
+				for _, pv := range f.versions[:2] {
+					digest, err := h.Server.SiteService().PrecheckInputDigestForTest(t.Context(), h.EnvID, pv.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					planExec(t, h.DB, "UPDATE delivery_precheck_runs SET input_digest=$1 WHERE env_id=$2 AND version_id=$3", digest, h.EnvID, pv.ID)
+					last = digest
+				}
+				return last
+			}
+			original := refresh()
+			before := planState(t, h)
+			codes := f.behindWriter(t, h, path, 1, func() {
+				add("aux-group-2", "192.0.2.41")
+			})
+			if refresh() == original {
+				t.Fatal("CMDB membership change did not affect the precheck input")
+			}
+			if len(codes) != 1 || codes[0] != 422 || before != planState(t, h) {
+				t.Fatalf("dynamic group changed while waiting: codes=%v", codes)
+			}
+			h.API("POST", f.path+path, map[string]any{}, http.StatusAccepted, nil)
+		})
+	}
+}

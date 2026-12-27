@@ -304,12 +304,12 @@ func (a API) previewGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 // GroupHosts 查出环境里每个动态分组现在匹配到的主机名，键是分组编号。部署规划按它决定装到哪些主机。
-func GroupHosts(ctx context.Context, scope catalog.Scope) (map[string][]string, error) {
-	docs, _, err := groups.rows(ctx, scope.DB, scope, catalog.Visible("payload", "$1"), 0, 0)
+func GroupHosts(ctx context.Context, tx *sql.Tx, scope catalog.Scope) (map[string][]string, error) {
+	docs, _, err := groups.rows(ctx, tx, scope, catalog.Visible("payload", "$1"), 0, 0)
 	if err != nil {
 		return nil, err
 	}
-	m, err := loadMembers(ctx, scope.DB, scope)
+	m, err := loadMembers(ctx, tx, scope)
 	if err != nil {
 		return nil, err
 	}

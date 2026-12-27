@@ -312,3 +312,44 @@ func TestPrecheckReadSnapshotPostgres(t *testing.T) {
 		t.Errorf("committed waiver not visible: %v", err)
 	}
 }
+
+// A passing gate needs its summary, connection definitions and current
+// inputs. It must not read the entire report or imported script bodies.
+func TestPrecheckGateProjectionPostgres(t *testing.T) {
+	h, pv, _ := scopedPrecheckPlan(t)
+	svc, ctx := h.Server.SiteService(), t.Context()
+	run, err := svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "u", "操作员", "user")
+	if err != nil || !run.GateSatisfied {
+		t.Fatalf("need a passing scoped run: failed=%d err=%v", run.FailedCount, err)
+	}
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "LOCK TABLE delivery_precheck_items,delivery_version_scripts IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	scope := []string{"cfg-core"}
+	if ok, issues := svc.CheckServicesPrecheckGate(short, h.EnvID, pv.ID, scope); !ok || short.Err() != nil {
+		t.Fatalf("gate blocked on unrelated rows: context=%v issues=%v", short.Err(), issues)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	// Both gate reads and new prechecks must use a ready version visible
+	// to this environment. The old success cannot outlive that eligibility.
+	for _, state := range []string{"status='importing'", "status='ready',scope='env_local',format_version=1,env_id='other'"} {
+		if _, err := h.DB.ExecContext(ctx, "UPDATE delivery_product_versions SET "+state+" WHERE id=$1", pv.ID); err != nil {
+			t.Fatal(err)
+		}
+		if ok, issues := svc.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, scope); ok || len(issues) != 1 || issues[0].Code != "PRECHECK_DIGEST_ERROR" {
+			t.Errorf("old precheck approved unavailable version after %s", state)
+		}
+		if _, err := svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "u", "操作员", "user"); err == nil {
+			t.Errorf("new precheck accepted unavailable version after %s", state)
+		}
+	}
+}

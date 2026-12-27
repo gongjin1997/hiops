@@ -55,7 +55,12 @@ func (s *Service) EffectivePrecheckMaxAge() time.Duration {
 //   - deployment targets and checked nodes’ identities, registration and lifecycle state
 //   - Kubernetes cluster integration revision
 func (s *Service) PrecheckInputDigestForTest(ctx context.Context, envID, versionID string) (string, error) {
-	input, _, err := s.computePrecheckInputDigest(ctx, envID, versionID, nil)
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	input, _, err := s.computePrecheckInputDigest(ctx, tx, envID, versionID, nil)
 	return input, err
 }
 
@@ -66,16 +71,23 @@ type precheckPlan struct {
 	certificates []SiteCertificate
 }
 
-// Read the saved inputs in one short snapshot. Close it before looking up
-// dynamic groups or probing connections, which can need another connection.
+// Bindings, group membership, saved parameters and certificates come
+// from the same snapshot. Close it before any connection probe.
 func (s *Service) readPrecheckPlan(ctx context.Context, envID, product string) (precheckPlan, error) {
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return precheckPlan{}, err
 	}
 	defer tx.Rollback()
+	return s.readPrecheckPlanTx(ctx, tx, envID, product)
+}
+
+func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, product string) (precheckPlan, error) {
 	bindings, err := loadSiteBindings(ctx, tx, envID, product)
 	if err != nil {
+		return precheckPlan{}, err
+	}
+	if err := s.expandGroups(ctx, tx, envID, bindings); err != nil {
 		return precheckPlan{}, err
 	}
 	params, _, err := s.loadPlainParamMapTx(ctx, tx, envID, product)
@@ -86,34 +98,28 @@ func (s *Service) readPrecheckPlan(ctx context.Context, envID, product string) (
 	if err != nil {
 		return precheckPlan{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return precheckPlan{}, err
-	}
-	if err := s.expandGroups(ctx, envID, bindings); err != nil {
-		return precheckPlan{}, err
-	}
 	return precheckPlan{bindings: bindings, params: params, certificates: certs}, nil
 }
 
-// computePrecheckInputDigest adds the checked service scope (D-05). An empty
-// scope covers the whole version.
-func (s *Service) computePrecheckInputDigest(ctx context.Context, envID, versionID string, scope []string) (input, params string, err error) {
+// All reads use the caller's connection. A waiting workflow must see
+// changes to the group members, not just the saved group ID.
+func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, envID, versionID string, scope []string) (string, string, error) {
 	if s.VersionService == nil {
 		return "", "", errors.New("未挂载产品版本服务")
 	}
-	pv, err := s.VersionService.GetVersion(ctx, versionID)
+	product, connections, err := version.PrecheckInputsTx(ctx, tx, envID, versionID)
 	if err != nil {
 		return "", "", err
 	}
-	plan, err := s.readPrecheckPlan(ctx, envID, pv.Product)
+	plan, err := s.readPrecheckPlanTx(ctx, tx, envID, product)
 	if err != nil {
 		return "", "", err
 	}
-	hosts, err := s.readPrecheckHosts(ctx, envID, plan.bindings, scope, false)
+	hosts, err := readPrecheckHosts(ctx, tx, envID, plan.bindings, scope)
 	if err != nil {
 		return "", "", err
 	}
-	input, err = s.precheckDigest(ctx, envID, pv, plan, scope, hosts)
+	input, err := precheckDigest(ctx, tx, envID, versionID, connections, plan, scope, hosts)
 	if err != nil {
 		return "", "", err
 	}
@@ -122,8 +128,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, envID, version
 
 // Use the same planning and certificate snapshot for checks and for the
 // stored digest. A later edit must invalidate, not bless, an older result.
-func (s *Service) precheckDigest(ctx context.Context, envID string, pv version.ProductVersion, plan precheckPlan, scope []string, targets precheckHosts) (string, error) {
-	versionID := pv.ID
+func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string, connections []version.ConnectionSpec, plan precheckPlan, scope []string, targets precheckHosts) (string, error) {
 	plainParams := plan.params
 
 	h := sha256.New()
@@ -184,11 +189,11 @@ func (s *Service) precheckDigest(ctx context.Context, envID string, pv version.P
 
 	// Only referenced registrations affect a gate. Tests update last_test
 	// without changing the revision or invalidating an otherwise fresh check.
-	for _, conn := range pv.Connections {
+	for _, conn := range connections {
 		if name := conn.RegisteredName(); name != "" {
 			var id string
 			var rev int64
-			err := s.DB.QueryRowContext(ctx, "SELECT id,revision FROM env_database_connections WHERE env_id=$1 AND name=$2", envID, name).Scan(&id, &rev)
+			err := q.QueryRowContext(ctx, "SELECT id,revision FROM env_database_connections WHERE env_id=$1 AND name=$2", envID, name).Scan(&id, &rev)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return "", err
 			}
@@ -197,7 +202,7 @@ func (s *Service) precheckDigest(ctx context.Context, envID string, pv version.P
 	}
 	// K8s cluster integration revision (environment scope only per Decision D1 / P5-20 #4).
 	// Hash enabled/config/credentials only — never timestamps — so TestConnection does not invalidate prechecks (B15).
-	kRows, kerr := s.DB.QueryContext(ctx, `SELECT scope, enabled, coalesce(config::text,'{}'), secret_enc
+	kRows, kerr := q.QueryContext(ctx, `SELECT scope, enabled, coalesce(config::text,'{}'), secret_enc
 FROM env_integrations
 WHERE kind='k8s_cluster' AND scope IN ($1, $2)
 ORDER BY scope`, envID, "env:"+envID)
@@ -222,7 +227,7 @@ ORDER BY scope`, envID, "env:"+envID)
 	kRows.Close()
 
 	// Container manifest revisions (active / pending proposals) affect precheck validity (P5-20 #4)
-	mRows, err := s.DB.QueryContext(ctx, `SELECT service_name, revision, status, content_sha256
+	mRows, err := q.QueryContext(ctx, `SELECT service_name, revision, status, content_sha256
 FROM delivery_k8s_manifest_revisions
 WHERE env_id=$1 AND status IN ('active','pending')
 ORDER BY service_name, revision`, envID)
@@ -252,7 +257,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	if s.VersionService == nil {
 		return PrecheckRun{}, httpx.Rejection("未挂载产品版本服务")
 	}
-	pv, err := s.VersionService.GetVersion(ctx, versionID)
+	pv, err := s.VersionService.GetVersionForEnv(ctx, envID, versionID)
 	if err != nil {
 		return PrecheckRun{}, fmt.Errorf("产品版本不存在: %w", err)
 	}
@@ -378,7 +383,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		}
 	}
 
-	targets, err := s.readPrecheckHosts(ctx, envID, plan.bindings, scope, true)
+	targets, err := s.reportPrecheckHosts(ctx, envID, plan.bindings, scope)
 	if err != nil {
 		return PrecheckRun{}, fmt.Errorf("查询环境节点失败: %w", err)
 	}
@@ -507,7 +512,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		}
 	}
 
-	inputDigest, err := s.precheckDigest(ctx, envID, pv, plan, scope, targets)
+	inputDigest, err := precheckDigest(ctx, s.DB, envID, pv.ID, pv.Connections, plan, scope, targets)
 	if err != nil {
 		return PrecheckRun{}, fmt.Errorf("计算预检输入摘要失败: %w", err)
 	}
@@ -641,7 +646,7 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 	if n == 0 {
 		return PrecheckRun{}, httpx.Rejection("未找到可豁免的失败预检项")
 	}
-	run, err := s.loadPrecheckRunTx(ctx, tx, runID)
+	run, err := readPrecheckRun(ctx, tx, tx.QueryRowContext(ctx, precheckSelect+" WHERE id=$1", runID), false)
 	if err != nil {
 		return PrecheckRun{}, err
 	}
@@ -668,12 +673,9 @@ func (s *Service) GetLatestPrecheck(ctx context.Context, envID, versionID string
 		return PrecheckRun{}, err
 	}
 	defer tx.Rollback()
-	var id string
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM delivery_precheck_runs
- WHERE env_id=$1 AND ($2='' OR version_id=$2) ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID).Scan(&id); err != nil {
-		return PrecheckRun{}, err
-	}
-	return s.loadPrecheckRunTx(ctx, tx, id)
+	row := tx.QueryRowContext(ctx, precheckSelect+`
+ WHERE env_id=$1 AND ($2='' OR version_id=$2) ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID)
+	return readPrecheckRun(ctx, tx, row, false)
 }
 
 // projectPrecheckServices lists the services that projectID deploys from
@@ -712,49 +714,46 @@ func (s *Service) GetLatestProjectPrecheck(ctx context.Context, envID, versionID
 	if projectID == "" {
 		return s.GetLatestPrecheck(ctx, envID, versionID)
 	}
-	return s.latestCoveringPrecheck(ctx, envID, versionID, projectID, nil)
-}
-
-// Read the selection, summary and waiver details from one snapshot. A run
-// with [] covers the whole version. For a whole-version request it is the
-// only acceptable scope. Newer runs for other services do not hide it.
-func (s *Service) latestCoveringPrecheck(ctx context.Context, envID, versionID, projectID string, need []string) (PrecheckRun, error) {
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return PrecheckRun{}, err
 	}
 	defer tx.Rollback()
-	if projectID != "" {
-		need, err = projectPrecheckServices(ctx, tx, envID, projectID, versionID)
-		if err != nil {
-			return PrecheckRun{}, err
-		}
-	}
-	scope, _ := json.Marshal(scopeOrEmpty(need))
-	var id string
-	err = tx.QueryRowContext(ctx, `SELECT id FROM delivery_precheck_runs
- WHERE env_id=$1 AND version_id=$2
- AND (services='[]'::jsonb OR ($3::jsonb<>'[]'::jsonb AND services @> $3::jsonb))
- ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID, scope).Scan(&id)
+	need, err := projectPrecheckServices(ctx, tx, envID, projectID, versionID)
 	if err != nil {
 		return PrecheckRun{}, err
 	}
-	return s.loadPrecheckRunTx(ctx, tx, id)
+	return coveringPrecheckTx(ctx, tx, envID, versionID, need, false)
+}
+
+// [] covers the whole version. It is the only acceptable scope for a
+// whole-version check. A narrower, unrelated run does not supersede it.
+func coveringPrecheckTx(ctx context.Context, tx *sql.Tx, envID, versionID string, need []string, gate bool) (PrecheckRun, error) {
+	scope, _ := json.Marshal(scopeOrEmpty(need))
+	row := tx.QueryRowContext(ctx, precheckSelect+`
+ WHERE env_id=$1 AND version_id=$2
+ AND (services='[]'::jsonb OR ($3::jsonb<>'[]'::jsonb AND services @> $3::jsonb))
+ ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID, scope)
+	return readPrecheckRun(ctx, tx, row, gate)
 }
 
 // CheckServicesPrecheckGate accepts the newest run that checked at least the
 // given services (D-05): a delivery that touches two services is not held by
 // an offline host of a third. Empty services means the whole version.
 func (s *Service) CheckServicesPrecheckGate(ctx context.Context, envID, versionID string, services []string) (bool, []httpx.GateViolation) {
-	approved, issues := s.ApprovedPrecheckParams(ctx, envID, versionID, services)
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return false, []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_ERROR", Message: "读取部署前预检结果失败，请检查预检记录"}}
+	}
+	defer tx.Rollback()
+	approved, issues := s.ApprovedPrecheckParams(ctx, tx, envID, versionID, services)
 	return approved != "" && len(issues) == 0, issues
 }
 
-// ApprovedPrecheckParams returns the parameter digest from the input snapshot
-// matched against the stored precheck. Admission compares it with the frozen
-// execution snapshot, even when the project lock had to wait.
-func (s *Service) ApprovedPrecheckParams(ctx context.Context, envID, versionID string, services []string) (string, []httpx.GateViolation) {
-	run, err := s.latestCoveringPrecheck(ctx, envID, versionID, "", services)
+// ApprovedPrecheckParams matches the parameter digest, latest covering
+// precheck and all current inputs on the caller's connection.
+func (s *Service) ApprovedPrecheckParams(ctx context.Context, tx *sql.Tx, envID, versionID string, services []string) (string, []httpx.GateViolation) {
+	run, err := coveringPrecheckTx(ctx, tx, envID, versionID, services, true)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", []httpx.GateViolation{{
 			Gate:    "precheck",
@@ -779,7 +778,7 @@ func (s *Service) ApprovedPrecheckParams(ctx context.Context, envID, versionID s
 	}
 	// B15 #1: Verify precheck input_digest matches current version/plan/params/nodes/cluster state.
 	// Fail closed if the current digest cannot be computed.
-	curDigest, paramDigest, derr := s.computePrecheckInputDigest(ctx, envID, versionID, run.Services)
+	curDigest, paramDigest, derr := s.computePrecheckInputDigest(ctx, tx, envID, versionID, run.Services)
 	if perr, ok := errors.AsType[*paramReadError](derr); ok {
 		return "", []httpx.GateViolation{{
 			Gate:    "params",
@@ -830,12 +829,14 @@ func (s *Service) ApprovedPrecheckParams(ctx context.Context, envID, versionID s
 	return paramDigest, nil
 }
 
-func (s *Service) loadPrecheckRunTx(ctx context.Context, tx *sql.Tx, runID string) (PrecheckRun, error) {
+const precheckSelect = `SELECT id, env_id, product, version_id, coalesce(input_digest,''), status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
+ project_id, services
+FROM delivery_precheck_runs`
+
+func readPrecheckRun(ctx context.Context, tx *sql.Tx, row *sql.Row, gate bool) (PrecheckRun, error) {
 	var run PrecheckRun
 	var scopeRaw []byte
-	err := tx.QueryRowContext(ctx, `SELECT id, env_id, product, version_id, coalesce(input_digest,''), status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
- project_id, services
-FROM delivery_precheck_runs WHERE id=$1`, runID).Scan(
+	err := row.Scan(
 		&run.ID, &run.EnvID, &run.Product, &run.VersionID, &run.InputDigest, &run.Status, &run.GateSatisfied,
 		&run.PassedCount, &run.WarningCount, &run.FailedCount, &run.WaivedCount, &run.Actor, &run.CreatedAt,
 		&run.ProjectID, &scopeRaw,
@@ -846,8 +847,11 @@ FROM delivery_precheck_runs WHERE id=$1`, runID).Scan(
 	if err := json.Unmarshal(scopeRaw, &run.Services); err != nil {
 		return PrecheckRun{}, err
 	}
+	if gate && run.GateSatisfied {
+		return run, nil
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, run_id, category, target_host, service_name, check_name, status, message, details, waived_by, waive_reason, waived_at, checked_at
-FROM delivery_precheck_items WHERE run_id=$1 ORDER BY checked_at ASC, id ASC`, runID)
+FROM delivery_precheck_items WHERE run_id=$1 ORDER BY checked_at ASC, id ASC`, run.ID)
 	if err != nil {
 		return PrecheckRun{}, err
 	}

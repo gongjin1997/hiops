@@ -29,7 +29,7 @@ type precheckHosts struct {
 	maintenance  map[string]bool
 }
 
-func (s *Service) readPrecheckHosts(ctx context.Context, envID string, bindings []ServiceBinding, scope []string, includeMaintenance bool) (precheckHosts, error) {
+func readPrecheckHosts(ctx context.Context, q siteQueryer, envID string, bindings []ServiceBinding, scope []string) (precheckHosts, error) {
 	h := precheckHosts{services: map[string][]string{}, environments: map[string]string{}, nodes: map[string][]precheckNode{}}
 	for _, b := range bindings {
 		if len(scope) > 0 && !slices.Contains(scope, b.ServiceName) {
@@ -44,27 +44,13 @@ func (s *Service) readPrecheckHosts(ctx context.Context, envID string, bindings 
 	if len(h.names) == 0 {
 		return h, nil
 	}
-	// Read lifecycle advisories only when producing a report. They share a
-	// snapshot with the node identities but never invalidate a valid gate.
-	query := s.DB.QueryContext
-	var tx *sql.Tx
-	if includeMaintenance {
-		var err error
-		tx, err = s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-		if err != nil {
-			return h, err
-		}
-		defer tx.Rollback()
-		query = tx.QueryContext
-	}
-	rows, err := query(ctx, `SELECT n.name,n.id,coalesce(n.address,''),coalesce(n.environment,''),
+	rows, err := q.QueryContext(ctx, `SELECT n.name,n.id,coalesce(n.address,''),coalesce(n.environment,''),
  n.disabled_at IS NOT NULL,`+hostref.NodeRetired("n")+`,coalesce(n.token_hash,'')<>'',`+hostref.AgentResponding("n")+`
  FROM node_agents n WHERE n.project_id=$1 AND n.name=ANY($2) ORDER BY n.name,n.id`, envID, pq.Array(h.names))
 	if err != nil {
 		return h, err
 	}
 	defer rows.Close()
-	var ids []string
 	for rows.Next() {
 		var name string
 		var n precheckNode
@@ -72,12 +58,32 @@ func (s *Service) readPrecheckHosts(ctx context.Context, envID string, bindings 
 			return h, err
 		}
 		h.nodes[name] = append(h.nodes[name], n)
-		if includeMaintenance && !n.retired && !n.disabled && n.registered {
-			ids = append(ids, n.id)
+	}
+	return h, rows.Err()
+}
+
+// Only a report needs lifecycle advisories. Read them and the identities
+// together, without invalidating gates when maintenance starts or ends.
+func (s *Service) reportPrecheckHosts(ctx context.Context, envID string, bindings []ServiceBinding, scope []string) (precheckHosts, error) {
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return precheckHosts{}, err
+	}
+	defer tx.Rollback()
+	h, err := readPrecheckHosts(ctx, tx, envID, bindings, scope)
+	if err != nil {
+		return h, err
+	}
+	var ids []string
+	for _, name := range h.names {
+		for _, n := range h.nodes[name] {
+			if !n.retired && !n.disabled && n.registered {
+				ids = append(ids, n.id)
+			}
 		}
 	}
-	if err = rows.Err(); err != nil || len(ids) == 0 {
-		return h, err
+	if len(ids) == 0 {
+		return h, nil
 	}
 	maintenance, err := hostref.MaintenanceNodes(ctx, tx, envID, ids)
 	if err != nil {

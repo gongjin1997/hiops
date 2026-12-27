@@ -182,7 +182,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		return e.VersionID == "" && e.Version == proj.TargetVersion
 	})
 	if explicitTarget && (proj.Scenario == ScenarioRollback || legacyDeploy) {
-		id, lookupErr := s.instanceVersionID(ctx, proj.EnvID, proj.Product, "", proj.TargetVersion)
+		id, lookupErr := instanceVersionID(ctx, s.DB, proj.EnvID, proj.Product, "", proj.TargetVersion)
 		allowLegacy = lookupErr == nil && id == proj.TargetVersionID
 	}
 	if explicitTarget && proj.Scenario == ScenarioRollback {
@@ -254,7 +254,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			id, ok = legacyPrevious[live.PreviousVersion]
 			if !ok {
 				var err error
-				id, err = s.instanceVersionID(ctx, proj.EnvID, proj.Product, "", live.PreviousVersion)
+				id, err = instanceVersionID(ctx, s.DB, proj.EnvID, proj.Product, "", live.PreviousVersion)
 				if err != nil {
 					return version.ProductVersion{}, false
 				}

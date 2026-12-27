@@ -14,3 +14,11 @@ func (s *Server) LegacyAppID() string {
 	}
 	return s.LegacyProject()
 }
+
+// Only the installed environment may use a configured legacy application ID.
+func (s *Server) environmentAppID(env string) string {
+	if env == s.LegacyProject() {
+		return s.LegacyAppID()
+	}
+	return env
+}

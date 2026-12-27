@@ -47,13 +47,13 @@ func rollbackDigest(chain []SQLRollbackStep) string {
 
 // Resolve legacy version strings only when they identify one ready version
 // visible to this environment. Never fall back from a stale ID to a name.
-func (s *Service) instanceVersionID(ctx context.Context, envID, product, id, name string) (string, error) {
+func instanceVersionID(ctx context.Context, q queryRunner, envID, product, id, name string) (string, error) {
 	if id == "" && name == "" {
 		return "", errors.New("缺少上一版本信息")
 	}
 	var matched string
 	var count int
-	err := s.DB.QueryRowContext(ctx, `SELECT coalesce(min(id),''),count(*) FROM delivery_product_versions
+	err := q.QueryRowContext(ctx, `SELECT coalesce(min(id),''),count(*) FROM delivery_product_versions
  WHERE product=$1 AND (scope='platform' OR env_id=$2) AND status='ready'
  AND ($3='' OR id=$3) AND ($4='' OR version=$4)`, product, envID, id, name).Scan(&matched, &count)
 	if err != nil {
@@ -154,7 +154,7 @@ func (s *Service) rollbackChain(ctx context.Context, live site.LiveInventoryEntr
 	if live.VersionID == "" || live.Version == "" || live.SourceStatus == site.LedgerSourceInferred {
 		return nil, errors.New("现网版本未经核实")
 	}
-	id, err := s.instanceVersionID(ctx, live.EnvID, live.Product, live.VersionID, live.Version)
+	id, err := instanceVersionID(ctx, s.DB, live.EnvID, live.Product, live.VersionID, live.Version)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +204,7 @@ func (s *Service) rollbackChain(ctx context.Context, live site.LiveInventoryEntr
 				return nil, fmt.Errorf("缺少版本 %s 的成功变更历史", cur.pv.Version)
 			}
 		}
-		prevID, err = s.instanceVersionID(ctx, live.EnvID, live.Product, prevID, prevName)
+		prevID, err = instanceVersionID(ctx, s.DB, live.EnvID, live.Product, prevID, prevName)
 		if err != nil {
 			return nil, err
 		}

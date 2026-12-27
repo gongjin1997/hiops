@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"reflect"
 	"slices"
@@ -33,9 +34,17 @@ func precheckServices(items []PlanItem, versionID string) []string {
 
 // Use exactly the same gate for the project view and the start command. The
 // version on a removal is its source, never a deployment precheck target.
-func (s *Service) projectPrechecks(ctx context.Context, p Project, items []PlanItem) (string, []httpx.GateViolation) {
+func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, items []PlanItem) (string, []httpx.GateViolation) {
 	if p.Scenario == ScenarioDialingTest || p.Scenario == ScenarioRollback && p.Status == StatusAccepted {
 		return "", nil
+	}
+	if tx == nil {
+		var err error
+		tx, err = s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+		if err != nil {
+			return "", []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_ERROR", Message: "读取部署前预检结果失败，请检查预检记录"}}
+		}
+		defer tx.Rollback()
 	}
 	var approved string
 	var violations []httpx.GateViolation
@@ -44,7 +53,7 @@ func (s *Service) projectPrechecks(ctx context.Context, p Project, items []PlanI
 		if s.SiteService == nil {
 			issues = []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_ERROR", Message: "现场预检服务不可用"}}
 		} else {
-			digest, details := s.SiteService.ApprovedPrecheckParams(ctx, p.EnvID, id, precheckServices(items, id))
+			digest, details := s.SiteService.ApprovedPrecheckParams(ctx, tx, p.EnvID, id, precheckServices(items, id))
 			if digest != "" && len(details) == 0 {
 				if approved == "" || approved == digest {
 					approved = digest
@@ -94,7 +103,7 @@ func (s *Service) projectPrechecks(ctx context.Context, p Project, items []PlanI
 			continue
 		}
 		seen[id] = true
-		if _, err := s.instanceVersionID(ctx, p.EnvID, p.Product, id, ""); err != nil {
+		if _, err := instanceVersionID(ctx, tx, p.EnvID, p.Product, id, ""); err != nil {
 			violations = append(violations, httpx.GateViolation{Gate: "precheck", Code: "PRECHECK_DIGEST_ERROR",
 				Target: id, Message: fmt.Sprintf("无法核实当前环境的回滚版本 %s（%s），请重新规划", it.ToVersion, id)})
 			continue
@@ -102,6 +111,17 @@ func (s *Service) projectPrechecks(ctx context.Context, p Project, items []PlanI
 		check(id, it.ToVersion)
 	}
 	return approved, violations
+}
+
+// A command can wait for registry, project or run locks. Repeat the gate
+// on that same connection and bind any new snapshot to the checked inputs.
+// A retry with the original frozen parameters retains its original values.
+func (s *Service) admissionPrechecksTx(ctx context.Context, tx *sql.Tx, p Project, items []PlanItem, newDigest string) []httpx.GateViolation {
+	approved, issues := s.projectPrechecks(ctx, tx, p, items)
+	if len(issues) == 0 && newDigest != "" && approved != "" && newDigest != approved {
+		return []httpx.GateViolation{changedParamsViolation()}
+	}
+	return issues
 }
 
 func changedParamsViolation() httpx.GateViolation {

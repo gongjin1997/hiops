@@ -302,7 +302,7 @@ func (s *Service) projectEvaluation(ctx context.Context, proj Project, stopReaso
 	var reasons []string
 	paramsValid := true
 	if proj.Status != StatusAccepted && proj.Status != StatusAbandoned {
-		_, violations = s.projectPrechecks(ctx, proj, proj.PlanItems)
+		_, violations = s.projectPrechecks(ctx, nil, proj, proj.PlanItems)
 		for _, v := range violations {
 			reasons = append(reasons, v.Message)
 		}
@@ -419,7 +419,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 		}
 	}
 
-	approvedParams, precheckIssues := s.projectPrechecks(ctx, preProj, preItems)
+	approvedParams, precheckIssues := s.projectPrechecks(ctx, nil, preProj, preItems)
 	if len(precheckIssues) > 0 {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "启动执行前门控校验未通过", Violations: precheckIssues}
 	}
@@ -499,6 +499,10 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	if approvedParams != "" && approvedParams != snap.Digest {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "启动执行前门控校验未通过",
 			Violations: []httpx.GateViolation{changedParamsViolation()}}
+	}
+
+	if issues := s.admissionPrechecksTx(ctx, tx, proj, items, snap.Digest); len(issues) != 0 {
+		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "启动执行前门控校验未通过", Violations: issues}
 	}
 
 	// P5-20 #4 / B24: Re-verify every container plan item's active manifest revision & re-rendered digest
@@ -1402,20 +1406,6 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	if err := s.validateExecutionHosts(ctx, preProj, preToRetry); err != nil {
 		return Project{}, err
 	}
-	// D-06: a retry dispatches to hosts again, so it passes the same precheck
-	// gate as a start, scoped to the items being retried; waivers still apply.
-	// It runs after the parameter checks, just before anything is dispatched.
-	precheckGate := func(newDigest string) error {
-		approved, violations := s.projectPrechecks(ctx, preProj, preToRetry)
-		if len(violations) == 0 && newDigest != "" && approved != "" && newDigest != approved {
-			violations = append(violations, changedParamsViolation())
-		}
-		if len(violations) > 0 {
-			return &GateError{Status: http.StatusUnprocessableEntity, Message: "重试前门控校验未通过", Violations: violations}
-		}
-		return nil
-	}
-
 	pvCache, err := s.loadPlanVersions(ctx, preProj, preToRetry)
 	if err != nil {
 		return Project{}, err
@@ -1447,6 +1437,14 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		if err := lockTerminalProjectRuns(ctx, tx, proj, false); err != nil {
 			return Project{}, retryUncertain(proj.ExecutionRunID)
 		}
+	}
+	// D-06: scope admission to the items retried, after snapshot validation.
+	precheckGate := func(newDigest string) error {
+		issues := s.admissionPrechecksTx(ctx, tx, proj, toRetry, newDigest)
+		if len(issues) > 0 {
+			return &GateError{Status: http.StatusUnprocessableEntity, Message: "重试前门控校验未通过", Violations: issues}
+		}
+		return nil
 	}
 	if canReuseRun && !prior.RequiresNewRun() {
 		if err := s.validateFrozenParams(ctx, tx, proj); err != nil {
