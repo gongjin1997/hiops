@@ -280,10 +280,17 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		return singleAPI(arg(1) == r.ID)
 	case has("SELECT env_id FROM exec_runs"):
 		return singleAPI(r.EnvID)
-	// A fresh insert returns the same columns as a later read.
-	case has("INSERT INTO exec_runs(") && has("RETURNING "):
-		*r = execution.Run{ID: str(1), EnvID: str(2), Kind: str(3), Name: str(4), ServiceName: str(5), SourceRef: str(6), Actor: str(8), ActorType: str(9), Status: str(10),
-			Inputs: arg(12).([]byte), IdempotencyKey: str(13), CreatedAt: now, UpdatedAt: now}
+	// Both admission and retry return the same columns as a later read.
+	case has("RETURNING ") && (has("INSERT INTO exec_runs(") || has("UPDATE exec_runs SET status=$2,error_count=0")):
+		if has("INSERT INTO exec_runs(") {
+			*r = execution.Run{ID: str(1), EnvID: str(2), Kind: str(3), Name: str(4), ServiceName: str(5), SourceRef: str(6), Actor: str(8), ActorType: str(9), Status: str(10),
+				Inputs: arg(12).([]byte), IdempotencyKey: str(13), CreatedAt: now, UpdatedAt: now}
+		} else {
+			if r.ID != str(1) || r.EnvID != str(4) || r.Status != str(5) {
+				return none, nil
+			}
+			r.Status, r.UpdatedAt = str(2), arg(3).(time.Time)
+		}
 		fallthrough
 	case has("FROM exec_runs WHERE id="):
 		if arg(1) == "read-error" || c.failCompletedRead && r.Status == execution.StatusSucceeded {
@@ -377,7 +384,7 @@ func (c *apiConn) ExecContext(_ context.Context, q string, args []driver.NamedVa
 		}
 		r.Status = str(4)
 		c.events = append(c.events, str(7))
-	case has("UPDATE exec_runs SET status=$2,due="), has("UPDATE exec_runs SET status=$2,error_count=0"):
+	case has("UPDATE exec_runs SET status=$2,due="):
 		if r.ID != str(1) || r.Status != str(5) {
 			return driver.RowsAffected(0), nil
 		}
