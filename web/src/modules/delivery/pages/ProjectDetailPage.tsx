@@ -404,7 +404,9 @@ function ProjectWorkspace({
             readOnly ? (
               DT.readOnlyNote
             ) : activeNode?.gateReason && !activeNode.gateSatisfied ? (
-              <StatusDot tone="warning">{DT.gate(activeNode.gateReason)}</StatusDot>
+              <StatusDot tone="warning">
+                <span title={activeNode.gateReason}>{activeNode.gateReason}</span>
+              </StatusDot>
             ) : undefined
           }
           footer={

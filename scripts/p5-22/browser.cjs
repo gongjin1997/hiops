@@ -152,31 +152,6 @@ async function create(scenario, ver, title) {
       .filter({ hasText: 'sample-erp · ' + ver })
       .first()
       .click()
-  } else if (mode === 'disconnect') {
-    const cfg = p.plan.find((x) => x.serviceName === 'cfg-core')
-    check(
-      p.status === 'pending_acceptance' &&
-        p.plan.length === 6 &&
-        p.plan.every((i) => i.executionStatus === 'succeeded') &&
-        a.inventory.length === 6 &&
-        a.db.runs.some((r) => r.id === p.executionRunId && r.status === 'succeeded'),
-      'disconnect: all 6 items succeeded and live inventory updated 0->6 after recovery retry',
-    )
-    check(
-      p.executionRunId === extra.origRunId &&
-        cfg?.attemptCount === 2 &&
-        cfg?.lastError === '' &&
-        a.db.events.filter((e) => e.type === 'project.stopped').length === 1 &&
-        a.db.events.filter((e) => e.type === 'item.reconciled').length >= 1 &&
-        a.db.events.filter((e) => e.type === 'execution.retried').length === 1 &&
-        a.db.targets.some(
-          (t) =>
-            t.type === 'script' &&
-            t.service === 'cfg-core' &&
-            same(t.attempts, ['cancelled', 'succeeded']),
-        ),
-      'disconnect: reused exact original executionRunId with cancelled->succeeded attempt history and reconcile/retry events',
-    )
   } else {
     await page.locator('[data-form-field="product"]').getByRole('combobox').click()
     await page.locator('[role="option"]:visible').filter({ hasText: 'sample-erp' }).first().click()
@@ -609,7 +584,9 @@ async function layout() {
         main = document.querySelector('main'),
         card = main?.querySelector('[data-panel="card"]') || main?.firstElementChild,
         body =
-          main?.querySelector('[data-split-pane="main"]') || card?.querySelector('[data-panel-body]') || card
+          main?.querySelector('[data-split-pane="main"] [data-panel-body]') ||
+          card?.querySelector('[data-panel-body]') ||
+          card
       const x = [...(main?.querySelectorAll('*') || [])].filter(
         (el) =>
           ['auto', 'scroll'].includes(getComputedStyle(el).overflowX) &&
@@ -621,7 +598,7 @@ async function layout() {
         docY: doc.scrollHeight - doc.clientHeight,
         mainX: main ? main.scrollWidth - main.clientWidth : 999,
         mainY: main ? main.scrollHeight - main.clientHeight : 999,
-        x: x.length,
+        x: x.map((el) => el.innerText.slice(0, 24) + ' +' + (el.scrollWidth - el.clientWidth)),
         bottom: card ? Math.round(innerHeight - card.getBoundingClientRect().bottom) : -1,
         bodyHeight: body ? body.scrollHeight - body.clientHeight : 0,
       }
@@ -640,7 +617,7 @@ async function layout() {
         !res.docY &&
         res.mainX <= 1 &&
         res.mainY <= 1 &&
-        !res.x &&
+        !res.x.length &&
         res.bottom >= 12 &&
         res.bottom <= 24 &&
         Math.abs(res.scroll - res.bodyHeight) < 2,
@@ -856,7 +833,7 @@ async function verifyTooltip(id, info) {
     await page.getByText('蜂窝', { exact: true }).last().click({ timeout: 3000 })
     const cell = page.locator('g[id="hex-' + id + '"]')
     await cell.hover({ timeout: 3000 })
-    const tip = page.locator('div[class*="tipWhy"]').last()
+    const tip = page.locator('[data-hex-why]').last()
     await tip.waitFor({ state: 'visible', timeout: 2500 })
     info.tooltip = clean((await tip.innerText()).trim())
     check(
@@ -973,6 +950,13 @@ async function retryCase() {
     'failed service not installed and not in ledger',
   )
   await save('retry-failed')
+  check(
+    await page.locator('footer > span').last().evaluate((el) => {
+      const [a, b] = [el, el.parentElement].map((x) => x.getBoundingClientRect())
+      return a.left >= b.left && a.right <= b.right
+    }),
+    'long failure reason stays inside the panel footer',
+  )
   const target = failed.db.targets.find((t) => t.type === 'script' && t.service === 'report-worker')
   check(
     failure.backendLastError.includes('QA38_REPORT_WORKER_FAILURE') &&

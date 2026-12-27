@@ -741,8 +741,7 @@ function PrecheckStep({
         variant="inset"
         expansion={expansion}
         columns={[
-          // 顺序列放得下列头两个字；状态列在这张表里收窄 8，总宽仍在右栏里放得下
-          { key: 'seq', title: D.precheck.planCols.seq, width: 56, dataIndex: 'seq' },
+          // 行按执行顺序排，序号在展开行里；状态列收窄 8，总宽在 1280 宽的右栏里放得下
           planColumns[0],
           planColumns[1],
           {

@@ -225,7 +225,11 @@ export function Panel({
       </PanelHeight.Provider>
       {footer && (
         <footer className="flex min-h-14 shrink-0 flex-wrap items-center justify-end gap-2 border-t px-5 py-2.5 max-md:px-4">
-          {status && <span className="mr-auto text-13 text-muted-foreground">{status}</span>}
+          {status && (
+            <span className="mr-auto min-w-0 max-w-full text-13 text-muted-foreground">
+              {status}
+            </span>
+          )}
           {footer}
         </footer>
       )}

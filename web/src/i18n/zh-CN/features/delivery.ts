@@ -157,7 +157,6 @@ export const delivery = {
       paramSnapshot: '参数快照',
     },
     paramSnapshotFrozen: '已冻结',
-    gate: (reason: string) => reason,
     actions: {
       plan: '生成计划',
       replan: '重新规划',
@@ -360,7 +359,6 @@ export const delivery = {
     waiveTitle: (name: string) => `豁免检查项“${name}”？`,
     waiveBody: '只豁免本次检查的这一项。理由将写入审计记录。',
     planCols: {
-      seq: '顺序',
       diff: '版本差异',
       script: '执行脚本',
       artifact: '制品摘要',
