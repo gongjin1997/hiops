@@ -619,7 +619,7 @@ func fileCandidateOperation(description string) openapi.OperationOverride {
 	return openapi.OperationOverride{
 		Description: description,
 		QueryParameters: []map[string]any{
-			{"name": "q", "in": "query", "description": "按文件名、软件名称或编号搜索，按字面匹配", "schema": map[string]any{"type": "string"}},
+			{"name": "q", "in": "query", "description": "按文件名、软件名称、版本或编号搜索，按字面匹配", "schema": map[string]any{"type": "string"}},
 			{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
 			{"name": "cursor", "in": "query", "description": "同一来源、用户、环境、应用和搜索条件的上一页游标", "schema": map[string]any{"type": "string"}},
 		},

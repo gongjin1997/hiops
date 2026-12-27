@@ -1,12 +1,13 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import type { DistributionFile } from '@/api/schema'
 import { msg } from '@/i18n'
 import { envApi } from '@/lib/env'
 import { validRunId } from '@/lib/executions/links'
 import { api, newIdempotencyKey } from '@/lib/request/client'
 import { ApiError, isApiError } from '@/lib/request/errors'
 import type { dispatchOpsFile, KernelRun } from '../api'
-import { currentScope, type FileChoice } from './repository'
+import { currentScope } from './repository'
 import L from './messages.json'
 
 type Target = Omit<Parameters<typeof dispatchOpsFile>[1], 'content'>
@@ -46,7 +47,7 @@ export function rejection(error: unknown): Errors {
 
 export function useRepository(env: string, scope?: string) {
   const client = useQueryClient()
-  const [file, setFile] = useState<FileChoice>()
+  const [file, setFile] = useState<DistributionFile>()
   const [open, setOpen] = useState(false)
   const [issues, setIssues] = useState<Errors>({})
   const active = useRef<AbortController | null>(null)
@@ -62,7 +63,7 @@ export function useRepository(env: string, scope?: string) {
   const denied = useCallback(() => {
     if (file) setIssues({ source: L.denied })
   }, [file])
-  const choose = (next?: FileChoice) => {
+  const choose = (next?: DistributionFile) => {
     if (next && (!scope || currentScope(client, env) !== scope)) return
     setFile(next)
     setIssues({})

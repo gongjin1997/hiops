@@ -55,7 +55,7 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "ops_repository_dispatch", Schemas: schemas, Operations: map[string]openapi.OperationOverride{
 		"GET " + repositoryFilesPath: {ResponseSchema: "OpsRepositoryFilePage", Description: "只返回本环境软件仓库里的文本制品，不返回内容，需同时具备作业记录读取和分发权限。",
 			QueryParameters: []map[string]any{
-				{"name": "q", "in": "query", "description": "按文件名、软件名称或编号检索，按字面匹配", "schema": map[string]any{"type": "string"}},
+				{"name": "q", "in": "query", "description": "按文件名、软件名称、版本或编号检索，按字面匹配", "schema": map[string]any{"type": "string"}},
 				{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "default": httpx.DefaultPageSize, "minimum": 1, "maximum": httpx.MaxPageSize}},
 				{"name": "cursor", "in": "query", "description": "同主体、环境、应用和查询的上一页游标", "schema": map[string]any{"type": "string"}},
 			}},

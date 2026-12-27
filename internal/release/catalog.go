@@ -888,11 +888,11 @@ func (s *Service) catalogStoreArtifact(w http.ResponseWriter, r *http.Request, a
 		}
 		body = data
 	}
-	s.insertCatalogArtifact(w, r, actor, &item, kind, location, body, u.header, &saved)
+	s.insertCatalogArtifact(w, r, actor, &item, kind, location, body, u, &saved)
 }
 
 // insertCatalogArtifact records an uploaded artifact and reports whether the row was committed.
-func (s *Service) insertCatalogArtifact(w http.ResponseWriter, r *http.Request, actor httpx.Actor, item *catalogArtifact, kind, location string, body any, header []byte, saved *bool) {
+func (s *Service) insertCatalogArtifact(w http.ResponseWriter, r *http.Request, actor httpx.Actor, item *catalogArtifact, kind, location string, body any, upload *releaseUpload, saved *bool) {
 	ctx, projectID := r.Context(), r.PathValue("project")
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -908,11 +908,12 @@ func (s *Service) insertCatalogArtifact(w http.ResponseWriter, r *http.Request, 
 		var created time.Time
 		err := tx.QueryRowContext(ctx, `INSERT INTO software_artifacts (
 			id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,
-			storage_kind,storage_location,source,body,created_by,updated_by
-		) VALUES ($1,$2,$2,'release',$3,$4,$5,$6,$7,$8,$9,'Release',$10,$11,$11) RETURNING created_at`,
-			item.ID, projectID, item.Name, item.Version, item.Filename, item.SHA256, item.Size, kind, location, body, actor.ID).Scan(&created)
+			storage_kind,storage_location,source,body,created_by,updated_by,metadata
+		) VALUES ($1,$2,$2,'release',$3,$4,$5,$6,$7,$8,$9,'Release',$10,$11,$11,
+			jsonb_build_object('distributionText',$12::boolean,'distributionMtime',$13::bigint)) RETURNING created_at`,
+			item.ID, projectID, item.Name, item.Version, item.Filename, item.SHA256, item.Size, kind, location, body, actor.ID, upload.text, upload.modified).Scan(&created)
 		if err == nil {
-			item.describe(header, actor.ID, created)
+			item.describe(upload.header, actor.ID, created)
 		}
 		return err
 	})

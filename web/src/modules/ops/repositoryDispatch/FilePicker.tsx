@@ -1,15 +1,16 @@
 import { useLayoutEffect, useState } from 'react'
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { DistributionFile } from '@/api/schema'
 import { msg } from '@/i18n'
 import { formatNumber } from '@/lib/format'
-import { candidates, currentScope, type FileChoice } from './repository'
+import { candidates, currentScope } from './repository'
 import L from './messages.json'
 import { Button, FormDrawer, Hint, Input, Notice, OptionCards } from '@/kit'
 
 const C = msg.common
 
-export function FileSummary({ file }: { file: FileChoice }) {
+export function FileSummary({ file }: { file: DistributionFile }) {
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-1 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -43,13 +44,13 @@ export function FilePicker({
   env: string
   scope: string
   close: () => void
-  apply: (file: FileChoice) => void
+  apply: (file: DistributionFile) => void
   denied: () => void
 }) {
   const client = useQueryClient()
   const [term, setTerm] = useState('')
   const [history, setHistory] = useState<string[]>([])
-  const [picked, setPicked] = useState<FileChoice>()
+  const [picked, setPicked] = useState<DistributionFile>()
   const q = term.trim()
   const cursor = history.at(-1) ?? ''
   const list = useQuery({

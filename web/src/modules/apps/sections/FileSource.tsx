@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
+import { validChoice, type RepositoryChoice } from '@/domain/RepositoryFiles/candidates'
 import { msg } from '@/i18n'
 import {
   fieldError,
@@ -11,11 +12,7 @@ import {
   type Config,
   type Issue,
 } from '../stepInputs'
-import {
-  RepositoryPicker,
-  validChoice,
-  type RepositoryChoice,
-} from '../softwareFiles/RepositoryPicker'
+import { RepositoryPicker } from '../softwareFiles/RepositoryPicker'
 import { currentRepositoryScope, useRepositoryScope } from '../softwareFiles/scope'
 import W from '../softwareFiles/messages.json'
 import M from '../stepMessages.json'

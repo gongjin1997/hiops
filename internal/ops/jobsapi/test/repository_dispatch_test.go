@@ -45,7 +45,7 @@ func repoFixture(t *testing.T) *jobFixture {
 	f := newJobFixture(t)
 	jobSQL(t, f.db, `INSERT INTO ops_execution_accounts(id,env_id,name,username) VALUES ('c','main','runner','runner')`)
 	jobSQL(t, f.env, `CREATE TABLE software_artifacts(id text PRIMARY KEY,project_id text,artifact_type text,name text,version text,
-        filename text,digest text,size_bytes bigint,storage_kind text,storage_location text NOT NULL DEFAULT '',body bytea)`)
+        filename text,digest text,size_bytes bigint,storage_kind text,storage_location text NOT NULL DEFAULT '',body bytea,metadata jsonb NOT NULL DEFAULT '{}')`)
 	addRepositoryText(t, f.env)
 	return f
 }
@@ -91,7 +91,7 @@ func TestOpsRepositoryPagesPostgres(t *testing.T) {
 	if n != 221 {
 		t.Fatal(n)
 	}
-	for _, path := range []string{repoSearch, repoFiles + "?q=REPO-221", repoFiles + "?q=demo%20settings"} {
+	for _, path := range []string{repoSearch, repoFiles + "?q=REPO-221", repoFiles + "?q=demo%20settings", repoFiles + "?q=V221"} {
 		p := repoPage(t, f, path)
 		if len(p.Items) != 1 || p.Items[0].ID != "repo-221" || p.NextCursor != "" {
 			t.Fatal("search")
@@ -183,7 +183,7 @@ func TestOpsRepositoryInvalidationPostgres(t *testing.T) {
 	const restore = `UPDATE software_artifacts SET project_id='main',artifact_type='release',storage_kind='inline',filename='End %_demo.conf',
         body=x,size_bytes=octet_length(x),digest=encode(sha256(x),'hex') FROM (SELECT convert_to(E'demo=ready\n','UTF8') x) d WHERE id='repo-221'`
 	for _, change := range []string{"project_id='other'", "artifact_type='kitting'", "storage_kind='object_store'", "storage_kind='local'",
-		"body=NULL", "body=''", "filename='../bad'"} {
+		"body=NULL", "body=''", "size_bytes=91", "filename='../bad'"} {
 		jobSQL(t, f.env, "UPDATE software_artifacts SET "+change+" WHERE id='repo-221'")
 		f.expect(t, repoPost, "bad", repoRequest, 409, "")
 		if len(repoPage(t, f, repoSearch).Items) != 0 {
@@ -191,7 +191,7 @@ func TestOpsRepositoryInvalidationPostgres(t *testing.T) {
 		}
 		jobSQL(t, f.env, restore)
 	}
-	// 登记的摘要和内容对不上，列得出来也不能分发。
+	// 登记的摘要和内容不匹配时拒绝分发。
 	jobSQL(t, f.env, "UPDATE software_artifacts SET digest='"+strings.Repeat("a", 64)+"' WHERE id='repo-221'")
 	f.expect(t, repoPost, "bad", repoRequest, 409, "")
 	f.expect(t, repoPost, "bad", strings.Replace(repoRequest, sampleSHA, strings.Repeat("a", 64), 1), 409, "")

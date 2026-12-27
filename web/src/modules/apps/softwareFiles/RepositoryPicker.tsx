@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 
+import type { SoftwareFileCandidates } from '@/api/schema'
+import { filePage, filePageSize, type RepositoryChoice } from '@/domain/RepositoryFiles/candidates'
 import { msg } from '@/i18n'
 import { envApi } from '@/lib/env'
 import { formatNumber } from '@/lib/format'
@@ -10,52 +12,22 @@ import M from '../stepMessages.json'
 import L from './messages.json'
 import { Hint, Input, PickList } from '@/kit'
 
-export type RepositoryChoice = { id: string; sha256: string }
-type Candidate = RepositoryChoice & {
-  name: string
-  software: string
-  version: string
-  sizeBytes: number
-}
-type Page = { items: Candidate[]; nextCursor?: string }
-
-export function validChoice(item: RepositoryChoice | undefined): item is RepositoryChoice {
-  return (
-    typeof item?.id === 'string' &&
-    !!item.id &&
-    item.id === item.id.trim() &&
-    !item.id.includes('\0') &&
-    typeof item.sha256 === 'string' &&
-    /^[a-f\d]{64}$/.test(item.sha256)
-  )
-}
-
 async function candidates(env: string, q: string, cursor: string, signal: AbortSignal) {
-  const page = await api.get<Page>(envApi(env, '/deploy/software-files/candidates'), {
-    query: { q, limit: 20, cursor },
-    signal,
-  })
-  if (
-    !Array.isArray(page?.items) ||
-    (page.nextCursor !== undefined && typeof page.nextCursor !== 'string')
+  const page = await api.get<SoftwareFileCandidates>(
+    envApi(env, '/deploy/software-files/candidates'),
+    {
+      query: { q, limit: filePageSize, cursor },
+      signal,
+      expectedStatus: 200,
+      headers: { 'Cache-Control': 'no-store' },
+      get skipAuthRedirect() {
+        return signal.aborted
+      },
+    },
   )
-    throw new Error(L.bad)
-  const items = page.items.map((item) => {
-    if (
-      !validChoice(item) ||
-      typeof item.name !== 'string' ||
-      !item.name.trim() ||
-      typeof item.software !== 'string' ||
-      typeof item.version !== 'string' ||
-      !Number.isSafeInteger(item.sizeBytes) ||
-      item.sizeBytes < 0 ||
-      item.sizeBytes > 32 * 1024 * 1024
-    )
-      throw new Error(L.bad)
-    const { id, name, software, version, sha256, sizeBytes } = item
-    return { id, name, software, version, sha256, sizeBytes }
-  })
-  return { items, nextCursor: page.nextCursor }
+  const result = filePage(page, cursor, 'template')
+  if (!result) throw new Error(L.bad)
+  return result
 }
 
 export function RepositoryPicker({

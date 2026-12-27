@@ -69,6 +69,8 @@ type releaseUpload struct {
 	size            int64
 	sha256          string
 	header          []byte
+	text            bool
+	modified        int64
 }
 
 func (u *releaseUpload) cleanup() {
@@ -130,9 +132,16 @@ func (u *releaseUpload) receive(part *multipart.Part, dir string, limit int64) e
 	u.temp = f.Name()
 	sum := sha256.New()
 	head := &headerWriter{}
-	n, err := io.Copy(io.MultiWriter(f, sum, head), io.LimitReader(part, limit+1))
+	var text software.TextInspector
+	n, err := io.Copy(io.MultiWriter(f, sum, head, &text), io.LimitReader(part, limit+1))
 	if err == nil {
 		err = f.Sync()
+	}
+	if err == nil && text.Finish() {
+		u.text = true
+		if info, statErr := f.Stat(); statErr == nil {
+			u.modified = info.ModTime().UnixNano()
+		}
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr

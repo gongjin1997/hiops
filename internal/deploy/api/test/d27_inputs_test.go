@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
+	"net/http"
 	"net/url"
 	"os"
 	"os/user"
@@ -610,6 +612,135 @@ func repositoryTemplate(cfg stepMap) stepMap {
 	return stepMap{"name": "repo-demo", "version": "one", "steps": []stepMap{{"type": "sendFile", "name": "note", "config": cfg}}}
 }
 
+func uploadRepositoryText(t *testing.T, h *sampleproduct.ClusterHarness, version, content string) string {
+	t.Helper()
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	if err := w.WriteField("name", "工具 Demo"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteField("version", version); err != nil {
+		t.Fatal(err)
+	}
+	part, err := w.CreateFormFile("file", "settings.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = part.Write([]byte(content)); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), "POST", h.HTTP.URL+"/api/v1/environments/"+h.EnvID+"/artifacts", &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	req.AddCookie(h.AdminCookie)
+	req.AddCookie(h.CSRFCookie)
+	req.Header.Set("X-CSRF-Token", h.CSRFCookie.Value)
+	resp, err := h.HTTP.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var item struct{ ID, SHA256 string }
+	if resp.StatusCode != 201 || json.NewDecoder(resp.Body).Decode(&item) != nil || item.ID == "" || item.SHA256 != agentproto.ScriptContentDigest(content) {
+		t.Fatalf("upload status=%d or incorrect artifact receipt", resp.StatusCode)
+	}
+	return item.ID
+}
+
+func TestRepositoryUploadedTextPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := configURL(h)
+	path := base + "/software-files/candidates"
+	small := "private-marker=on\n"
+	large := "ab" + strings.Repeat("字", 40000)
+	a := uploadRepositoryText(t, h, "v1", small)
+	b := uploadRepositoryText(t, h, "v2", large)
+	uploadRepositoryText(t, h, "v3", strings.Repeat("a", 70000)+"\x00binary")
+	uploadRepositoryText(t, h, "v5", strings.Repeat("b", 70000)+"\xf0\x9f")
+	type candidate struct {
+		ID, Name, SHA256, Software, Version string
+		SizeBytes                           int
+	}
+	list := func(suffix string) ([]candidate, string) {
+		t.Helper()
+		var page struct {
+			Items      []candidate
+			NextCursor string
+		}
+		raw := configHTTP(t, h, "GET", path+suffix, nil, 200, &page, nil)
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&page); err != nil || strings.Contains(string(raw), "private-marker") {
+			t.Fatal("unexpected repository candidate fields or content", err)
+		}
+		return page.Items, page.NextCursor
+	}
+	ids := []string{a, b}
+	slices.Sort(ids)
+	var got []string
+	cursor := ""
+	for i := 0; i < 4; i++ {
+		items, next := list("?limit=1&cursor=" + url.QueryEscape(cursor))
+		if len(items) != 1 {
+			t.Fatalf("page %d returned %d files", i, len(items))
+		}
+		got = append(got, items[0].ID)
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	if !slices.Equal(got, ids) {
+		t.Fatalf("expected only 2 text uploads, got %d entries", len(got))
+	}
+	matches, _ := list("?q=" + url.QueryEscape("工具 demo"))
+	if len(matches) != 2 {
+		t.Fatalf("software name found %d entries", len(matches))
+	}
+	for _, item := range matches {
+		content, ver := small, "v1"
+		if item.ID == b {
+			content, ver = large, "v2"
+		}
+		if item.Software != "工具 Demo" || item.Version != ver || item.Name != "settings.conf" || item.SizeBytes != len(content) || item.SHA256 != agentproto.ScriptContentDigest(content) {
+			t.Error("incorrect uploaded metadata")
+		}
+		tpl := repositoryTemplate(repositoryConfig(item.ID, item.SHA256))
+		tpl["name"] = "site-file-" + ver
+		var saved deployapi.TemplateRecord
+		raw := configHTTP(t, h, "POST", base+"/templates", tpl, 201, &saved, nil)
+		if len(saved.Steps) != 1 || len(saved.Steps[0].Config) != 5 || saved.Steps[0].Config["repositoryFileId"] != item.ID || saved.Steps[0].Config["repositoryFileSha256"] != item.SHA256 || bytes.Contains(raw, []byte("private-marker")) {
+			t.Error("template did not preserve the pinned upload")
+		}
+	}
+	if byVersion, _ := list("?q=V2"); len(byVersion) != 1 || byVersion[0].ID != b {
+		t.Error("version search failed")
+	}
+	var location string
+	db := h.EnvDB()
+	if err := db.QueryRowContext(t.Context(), `SELECT storage_location FROM software_artifacts WHERE id=$1 AND storage_kind='local'`, b).Scan(&location); err != nil {
+		t.Fatal(err)
+	}
+	// Same length as the original, but no longer the same bytes.
+	if err := os.WriteFile(location, bytes.Repeat([]byte{'x'}, len(large)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Real inline records are immutable. Seed a mismatched imported row alongside the valid one.
+	writeFixture(t, db, `INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body)
+ SELECT 'stale-upload',project_id,app_id,artifact_type,name,'v4',filename,digest,size_bytes,storage_kind,'inline://stale-upload',convert_to('private-marker=no'||chr(10),'UTF8') FROM software_artifacts WHERE id=$1 AND storage_kind='inline'`, a)
+	if changed, _ := list("?q=settings.conf"); len(changed) != 1 || changed[0].ID != a {
+		t.Fatal("stale or binary content in picker")
+	}
+	for id, content := range map[string]string{"stale-upload": small, b: large} {
+		badStep(t, h, "POST", base+"/templates", repositoryTemplate(repositoryConfig(id, agentproto.ScriptContentDigest(content))), "steps[0].config.repositoryFileId")
+	}
+}
+
 func TestRepositoryCandidatesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	path := configURL(h) + "/software-files/candidates"
@@ -620,7 +751,7 @@ func TestRepositoryCandidatesPostgres(t *testing.T) {
 	body := []byte("内容\nprivate-marker")
 	sum := seedRepositoryFile(t, h, "repo-1", body, "")
 	seedRepositoryFile(t, h, "repo-2", body, dir)
-	// The probe reads the first 64 KiB: a character cut there does not make a file binary.
+	// A multibyte character split across read buffers must remain selectable.
 	long := seedRepositoryFile(t, h, "repo-3", []byte("a"+strings.Repeat("字", 40000)), dir)
 	seedRepositoryFile(t, h, "nul", []byte{1, 0}, "")
 	seedRepositoryFile(t, h, "package", append([]byte("PK\x03\x04\x00"), body...), dir)

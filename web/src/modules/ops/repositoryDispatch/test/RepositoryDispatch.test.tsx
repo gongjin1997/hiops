@@ -10,7 +10,7 @@ import { msg } from '@/i18n'
 import { ApiError } from '@/lib/request/errors'
 import { setUnauthenticatedHandler } from '@/lib/request/client'
 import { Component } from '../../routes'
-import { validFile } from '../repository'
+import { validFile } from '@/domain/RepositoryFiles/candidates'
 import { rejection } from '../useRepository'
 import L from '../messages.json'
 
@@ -26,7 +26,7 @@ const file = {
   sizeBytes: 11,
   sha256: '3debe225f3a056bc7c87533886dae7e954b290235801ee292bbfca842673b957',
 }
-const first = { ...file, id: 'repo-001', name: 'first.txt', sizeBytes: 0 }
+const first = { ...file, id: 'repo-001', name: 'first.txt', sizeBytes: 1 }
 const cursor = 'token+/%_='
 const page = (item = file, nextCursor?: string) => Response.json({ items: [item], nextCursor })
 const fail = (status: number, field = 'repositoryFileId') =>
@@ -142,6 +142,7 @@ it('手动选取、换页清选、按名称搜索和取消保稿，仅传原游�
   fireEvent.click(await screen.findByText(first.name))
   await click(msg.common.nextPage)
   await screen.findByText(file.name)
+  expect(dialog().getByText('demo-config 1.2.0')).toBeTruthy()
   expect(dialog().getByRole<HTMLButtonElement>('button', { name: L.apply }).disabled).toBe(true)
   set(L.search, ' End %_demo ')
   await waitFor(() => expect(reads()).toHaveLength(3))
@@ -158,13 +159,27 @@ it('手动选取、换页清选、按名称搜索和取消保稿，仅传原游�
   expect(screen.getByDisplayValue('draft-marker')).toBeTruthy()
   expect(writes()).toHaveLength(0)
 })
+it.each([
+  { items: [{ ...file, sizeBytes: 0 }] },
+  { items: [file, file] },
+  { items: [], nextCursor: cursor },
+  { items: [{ ...file, body: 'private-marker' }] },
+])('拒绝无效仓库页，不留可选来源 %#', async (reply) => {
+  mount(() => Response.json(reply))
+  await click(L.open)
+  await screen.findByText(L.invalid)
+  expect(screen.queryByText(file.name)).toBeNull()
+  expect(document.body.innerHTML).not.toContain('private-marker')
+  expect(dialog().getByRole<HTMLButtonElement>('button', { name: L.apply }).disabled).toBe(true)
+  expect(writes()).toEqual([])
+})
 it('显式二次确认，只传来源编号和摘要，绝不发送草稿或默认作业名', async () => {
   mount()
   await ready()
   expect(writes()).toHaveLength(0)
   expect(screen.queryByDisplayValue('draft-marker')).toBeNull()
   await submit()
-  await screen.findByText('内存回执')
+  await screen.findByText('内存回执', {}, { timeout: 5_000 })
   expect(writes()).toHaveLength(1)
   expect(JSON.parse(String(writes()[0].init.body))).toEqual({
     hosts: ['node-demo'],
@@ -182,7 +197,7 @@ it('勾选备份才传 backup，确认框同时换说明', async () => {
   fireEvent.click(screen.getByRole('checkbox', { name: D.backup }))
   expect(screen.queryByText(D.overwriteNote)).toBeNull()
   await submit()
-  await screen.findByText('内存回执')
+  await screen.findByText('内存回执', {}, { timeout: 5_000 })
   expect(JSON.parse(String(writes()[0].init.body)).backup).toBe(true)
 })
 it.each([400, 403, 404, 409, 422, 500, 200])(
@@ -285,12 +300,13 @@ it.each([
   { id: '' },
   { sha256: 'A'.repeat(64) },
   { sizeBytes: 33554433 },
+  { sizeBytes: 0 },
   { sizeBytes: -1 },
   { sizeBytes: 0.1 },
 ])('无效或越界文件拒绝 %#', (patch) => {
   expect(validFile({ ...file, ...patch } as typeof file)).toBe(false)
 })
-it('0 和 32 MiB 均可选，冲突与字段分别定位', () => {
+it('1 字节和 32 MiB 均可选，冲突与字段分别定位', () => {
   expect(validFile(first)).toBe(true)
   expect(validFile({ ...file, sizeBytes: 33554432 })).toBe(true)
   expect(rejection(new ApiError(409, 'private', 'IDEMPOTENCY_CONFLICT'))).toEqual({

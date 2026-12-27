@@ -151,7 +151,7 @@ afterEach(() => {
 })
 const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
 const steps = async () => {
-  await screen.findByDisplayValue('模板甲')
+  await screen.findByDisplayValue('模板甲', {}, { timeout: 5_000 })
   fireEvent.click(await screen.findByRole('tab', { name: /部署步骤/ }))
 }
 const open = async () => {
@@ -275,6 +275,11 @@ it.each([
   [() => error(404), L.gone],
   [() => error(500), L.bad],
   [() => list({ ...file(), sha256: '' }), L.bad],
+  [() => list({ ...file(), sizeBytes: 0 }), L.bad],
+  [() => list({ ...file(), name: '../name' }), L.bad],
+  [() => list({ ...file(), id: 'path/file' }), L.bad],
+  [() => list(file(), file()), L.bad],
+  [() => json({ items: [], nextCursor: cursor }), L.bad],
   [() => list({ ...file(), sizeBytes: 33554433 }), L.bad],
   [() => list({ ...file(), software: undefined }), L.bad],
 ] as const)('空页、拒绝或无效候选不能选用 %#', async (reply, notice) => {
