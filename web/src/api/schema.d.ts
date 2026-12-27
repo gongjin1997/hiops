@@ -2185,6 +2185,15 @@ export interface IntegrationList {
   scope: string;
 }
 
+export interface IntegrationState {
+  status: string;
+}
+
+export interface IntegrationStates {
+  credentialKeyReady: boolean;
+  integrations?: { [key: string]: IntegrationState };
+}
+
 export interface IntegrationTestResult {
   kind: string;
   latencyMs: number;

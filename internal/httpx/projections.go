@@ -19,8 +19,7 @@ const (
 	LegacyExternalArtifactSource = "external"
 	LegacyStoreTypeUpper         = "OBJECT"
 
-	LegacyStoreMinIOKey = "object-minio"
-	LegacyStoreScheme   = "object://"
+	LegacyStoreScheme = "object://"
 
 	LegacyStorageTypeMountUpper = "MOUNT"
 

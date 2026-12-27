@@ -1,4 +1,4 @@
-// 集成配置（页面设计「集成配置」，对象详情模式）：左栏分组导航承载常驻配置分区和已开放的通知渠道，每项右侧一个状态点（未配置、已配置未测试、测试通过、测试失败）。
+// 集成配置（页面设计「集成配置」，对象详情模式）只在有外部连接的分区显示状态点。
 // 不另设“状态总览”：状态直接挂在导航上，测试连接和结果在各分区里；旧地址 overview 转到对象存储。
 import { Navigate, useLocation, useParams } from '@/lib/router'
 
@@ -45,7 +45,8 @@ export function IntegrationsPage() {
   const { section = 'storage' } = useParams()
   const status = useIntegrationsStatus()
   const { state } = useLocation()
-  const model = useNotificationChannels(isApiError(status.error) && status.error.status === 403)
+  const statusDenied = isApiError(status.error) && status.error.status === 403
+  const model = useNotificationChannels(statusDenied)
   const notify = section === 'notify'
   const denied = model.denied
   const visible = !denied && !!model.list
@@ -60,6 +61,7 @@ export function IntegrationsPage() {
   if (!known && !notify) return <NotFound />
 
   const statusOf = (key: IntegrationSection) => {
+    if (status.error || key === 'security' || key === 'runtime') return
     const value = status.data?.integrations?.[key]?.status
     return value ? libStatusOf('integration', value) : undefined
   }
@@ -88,12 +90,16 @@ export function IntegrationsPage() {
         },
       ]
     : []
+  const statusFailed = !notify && !!status.error && !statusDenied
   const retry = (
     <Button
       variant="outline"
       size="sm"
-      onClick={() => void model.refresh()}
-      loading={model.refreshing}
+      onClick={() => {
+        if (statusFailed && !model.error) void status.refetch()
+        else void model.refresh()
+      }}
+      loading={model.refreshing || status.isFetching}
     >
       {msg.common.retry}
     </Button>
@@ -113,9 +119,9 @@ export function IntegrationsPage() {
               { items: [item('sso'), ...notificationItems, item('security'), item('runtime')] },
             ]}
           />
-          {!notify && !denied && !!model.error && (
+          {(statusFailed || (!notify && !denied && !!model.error)) && (
             <Notice type="error" action={retry}>
-              {N.unavailable}
+              {statusFailed ? msg.admin.integrations.statusUnavailable : N.unavailable}
             </Notice>
           )}
         </>

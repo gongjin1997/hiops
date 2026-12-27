@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 
@@ -7,6 +7,8 @@ import { TestShell } from '@/testing/shell'
 import { api } from '@/lib/request/client'
 import { ApiError } from '@/lib/request/errors'
 import { Component } from '../routes'
+import { adminKeys } from '../api'
+import { msg } from '@/i18n'
 import { notifications } from '../notifications'
 import { notify as N } from '../integrationMessages.json'
 import { ConfirmProvider } from '@/kit'
@@ -48,6 +50,9 @@ function mount(
     read = true,
     admin = true,
     channels = async (): Promise<unknown> => data,
+    states = async (): Promise<unknown> => ({
+      integrations: { notify: { status: 'configured_tested' } },
+    }),
   } = {},
 ) {
   const permissions = [
@@ -72,8 +77,7 @@ function mount(
     if (url === '/me/navigation') return { permissions, platformPermissions: permissions }
     if (url === '/environments') return []
     if (url === '/openapi.json') return { paths: routes ? paths : {} }
-    if (url === '/system/integrations/status')
-      return { integrations: { notify: { status: 'configured_tested' } } }
+    if (url === '/system/integrations/status') return states()
     if (url === '/system/integrations') return { items: [] }
     if (url === '/system/notification-channels') return channels()
     if (url.startsWith('/system/environments/')) return { id: url.split('/').pop(), name: '环境' }
@@ -110,7 +114,7 @@ function mount(
       </QueryClientProvider>
     </TestShell>,
   )
-  return { get, router }
+  return { get, router, client }
 }
 
 afterEach(() => {
@@ -186,11 +190,15 @@ describe('环境集群按环境隔离', () => {
     await screen.findByText('连接测试通过')
     expect(document.querySelector('form')).toBeNull()
     expect(document.body.textContent).not.toContain('hidden')
-    await router.navigate(cluster('b'))
+    await act(async () => {
+      await router.navigate(cluster('b'))
+    })
     await screen.findByText(/尚未登记容器集群/)
     expect(screen.queryByText('连接测试通过')).toBeNull()
     expect(screen.queryByText('已设置')).toBeNull()
-    await router.navigate(cluster('denied'))
+    await act(async () => {
+      await router.navigate(cluster('denied'))
+    })
     await screen.findByText(/无法访问本环境的集群/)
     expect(screen.queryByText('连接测试通过')).toBeNull()
     expect(get.mock.calls.filter(([url]) => url.endsWith('k8s_cluster'))).toHaveLength(3)
@@ -221,5 +229,39 @@ describe('环境集群按环境隔离', () => {
     fireEvent.click(screen.getByText('保存'))
     await screen.findByText(/更换集群地址后/)
     expect(put).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('平台连接状态', () => {
+  it('刷新失败时隐藏旧结果并允许重新读取，设置分区忽略旧版状态', async () => {
+    const storage = base + 'integrations/storage'
+    const tested = { status: 'configured_tested' }
+    const states = vi
+      .fn()
+      .mockResolvedValueOnce({
+        integrations: { storage: tested, runtime: tested, security: tested },
+      })
+      .mockRejectedValueOnce(new ApiError(503, 'hidden-probe'))
+      .mockResolvedValue({ integrations: { storage: { status: 'test_failed' } } })
+    const { client } = mount(storage, { states })
+    const dot = (key: string) =>
+      document.querySelector(
+        'a[href="' + base + 'integrations/' + key + '"] [role="img"][data-tone]',
+      )
+    await waitFor(
+      () => expect(dot('storage')?.getAttribute('aria-label')).toBe('已配置并测试通过'),
+      { timeout: 3500 },
+    )
+    expect(dot('runtime')).toBeNull()
+    expect(dot('security')).toBeNull()
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: adminKeys.integrationsStatus })
+    })
+    await screen.findByText(msg.admin.integrations.statusUnavailable)
+    expect(dot('storage')).toBeNull()
+    expect(document.body.textContent).not.toContain('hidden-probe')
+    fireEvent.click(screen.getByRole('button', { name: msg.common.retry }))
+    await waitFor(() => expect(dot('storage')?.getAttribute('aria-label')).toBe('测试失败'))
+    expect(screen.queryByText(msg.admin.integrations.statusUnavailable)).toBeNull()
   })
 })

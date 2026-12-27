@@ -483,6 +483,7 @@ export const admin = {
     saved: '菜单设置已保存并立即生效',
   },
   integrations: {
+    statusUnavailable: '暂时无法读取平台连接状态。',
     tabs: {
       storage: '对象存储',
       registry: '镜像仓库',
@@ -552,12 +553,7 @@ export const admin = {
       saved: '单点登录配置已保存',
     },
     security: {
-      baseline: '平台安全基线',
-      baselineDesc: '下面几项由平台内置，不能在这里关闭。',
-      sshDisabled: 'SSH 密码直连已禁用',
-      logRedacted: '操作日志敏感字段自动脱敏',
-      aesEnabled: '凭据加密密钥已就绪',
-      aesMissing: '凭据加密密钥未配置',
+      keyMissing: '服务启动时没有配置凭据加密密钥，密码和令牌都存不了。请按运维手册配置后重启。',
       outboundTitle: '出站安全与日志脱敏',
       outboundStrict: '启用严格出站模式',
       outboundStrictHelp: '开启后，除已登记集成和下方白名单外的内网与外网目标一律拦截。',

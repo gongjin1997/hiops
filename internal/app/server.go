@@ -368,15 +368,14 @@ func (s *Server) ExpireBasicJobs(ctx context.Context) (bool, error) {
 func (s *Server) EnvironmentService() *environment.Service {
 	root := s.platformServer()
 	return &environment.Service{
-		DB:               s.DB,
-		RootDB:           root.DB,
-		IAM:              s.IAMService(),
-		Routes:           s.routes,
-		EnvironmentDSN:   s.options.EnvironmentDSN,
-		Delivery:         s.options.Delivery,
-		ConfigWorkKeyLen: len(s.options.ConfigCenter.WorkKey),
-		LegacyProject:    s.LegacyProject,
-		LegacyAppID:      s.LegacyAppID,
+		DB:             s.DB,
+		RootDB:         root.DB,
+		IAM:            s.IAMService(),
+		Routes:         s.routes,
+		EnvironmentDSN: s.options.EnvironmentDSN,
+		Delivery:       s.options.Delivery,
+		LegacyProject:  s.LegacyProject,
+		LegacyAppID:    s.LegacyAppID,
 		RootDeliveryOptions: func() wire.Options {
 			return root.options.Delivery
 		},

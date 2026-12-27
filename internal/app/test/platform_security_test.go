@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 
 	"hiops/internal/app"
 	auditpkg "hiops/internal/audit"
@@ -104,11 +105,6 @@ func TestOutboundSecuritySettingsLiveToggleWithoutRestart(t *testing.T) {
 	if verdict, msg := runCheck(); verdict != "failed" || !strings.Contains(msg, "出站地址防护") {
 		t.Fatalf("expected user-supplied loopback check blocked by default (even when global strictMode=false), got %s (%s)", verdict, msg)
 	}
-	var statusResp map[string]any
-	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &statusResp)
-	if sec, _ := statusResp["outboundSecurity"].(map[string]any); sec["strictMode"] != false {
-		t.Fatalf("expected integrations status strictMode=false, got %v", sec)
-	}
 
 	// Invalid allowlist entry (cloud metadata IP or bad CIDR) is rejected with 422.
 	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
@@ -128,11 +124,6 @@ func TestOutboundSecuritySettingsLiveToggleWithoutRestart(t *testing.T) {
 
 	if verdict, msg := runCheck(); verdict != "passed" {
 		t.Fatalf("expected loopback check immediately allowed after adding 127.0.0.1 to allowlist, got %s (%s)", verdict, msg)
-	}
-	statusResp = nil
-	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &statusResp)
-	if sec, _ := statusResp["outboundSecurity"].(map[string]any); sec["strictMode"] != true {
-		t.Fatalf("expected integrations status strictMode=true, got %v", sec)
 	}
 
 	// Platform audit log must record the security settings update.
@@ -195,7 +186,7 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 		"outboundStrict":    true,
 		"outboundAllowlist": []string{},
 	}, admin, 200, nil)
-	if !outbound.CurrentOutboundPolicy(t.Context()).Strict {
+	if !outbound.CurrentOutboundPolicyForTest(t.Context()).Strict {
 		t.Fatal("expected strict mode enabled after PUT /system/settings/security")
 	}
 
@@ -1186,24 +1177,7 @@ func TestSystemSettingsAllMovedKeysLiveEffectAndSingleSourceStatusPostgres(t *te
 		t.Fatalf("ReadExternalURL mismatch: got %q", ext)
 	}
 
-	// 5. Integrations status page returns live DB settings from the exact same source of truth.
-	var integStatus struct {
-		OutboundSecurity struct {
-			StrictMode bool     `json:"strictMode"`
-			GuardWired []string `json:"guardWired"`
-		} `json:"outboundSecurity"`
-		SystemSettings struct {
-			Security environment.SecuritySettingsView `json:"security"`
-			Runtime  environment.RuntimeSettingsView  `json:"runtime"`
-		} `json:"systemSettings"`
-	}
-	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &integStatus)
-	if !integStatus.OutboundSecurity.StrictMode ||
-		integStatus.SystemSettings.Runtime.ExternalURL != "https://ops.company.internal" {
-		t.Fatalf("integrations/status did not match live DB settings: %+v", integStatus)
-	}
-
-	// 6. Platform audit records both setting updates.
+	// 5. Platform audit records both setting updates.
 	var secAud, rtAud int
 	if err := s.DB.QueryRow(`SELECT
   count(*) FILTER (WHERE action='system.settings.security.update'),
@@ -1362,12 +1336,12 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	}
 
 	// 3. Single-source status parity: /system/integrations/status and /system/environments/main/registry match DB.
-	var statusResp map[string]any
-	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &statusResp)
-	ints := statusResp["integrations"].(map[string]any)
-	if ints["storage"].(map[string]any)["status"] != "configured_tested" ||
-		ints["registry"].(map[string]any)["status"] != "configured_tested" {
-		t.Fatalf("status parity mismatch: %+v", ints)
+	var states environment.IntegrationStates
+	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &states)
+	want := map[string]environment.IntegrationState{"storage": {Status: "configured_tested"}, "registry": {Status: "configured_tested"},
+		"upstreams": {Status: "unconfigured"}, "sso": {Status: "unconfigured"}, "notify": {Status: "unconfigured"}}
+	if !maps.Equal(states.Integrations, want) || !states.CredentialKeyReady {
+		t.Fatalf("integration states = %+v", states)
 	}
 	var envRegView environment.RegistrySettingsView
 	identityRequest(t, h, "GET", testNativeAPI+"/system/environments/main/registry", nil, admin, 200, &envRegView)
@@ -2218,5 +2192,53 @@ func TestRetentionPurgesOldExecutionAndDeliveryEventsPostgres(t *testing.T) {
 	}
 	if n := count(`SELECT count(*) FROM exec_runs WHERE id LIKE 'f12-%'`) + count(`SELECT count(*) FROM delivery_v2_projects WHERE id LIKE 'f12-%'`); n != 5 {
 		t.Fatalf("runs or projects were removed: %d left", n)
+	}
+}
+
+// The dashboard needs neither a secret nor the previous probe message.
+// Restrict the view to the columns it can legitimately read.
+func TestPlatformIntegrationStatesPostgres(t *testing.T) {
+	s, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+	exec := func(q string) {
+		t.Helper()
+		if _, err := s.DB.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO env_integrations(scope,kind,enabled,config,last_test_status,last_test_message)
+ VALUES ('platform','upstream_defaults',true,'{"items":[{"baseUrl":"https://example.invalid","alias":"one","enabled":true}]}','failed','hidden-probe'),
+ ('main','upstream_defaults',true,'{"items":[{"baseUrl":"https://example.invalid","alias":"two","enabled":true}]}','passed','hidden-environment'),
+ ('platform','object_store',false,'{"endpoint":"example.invalid","bucket":"archive"}','passed','hidden-disabled'),
+ ('platform','oci_registry',true,'{}','passed','hidden-incomplete')
+ ON CONFLICT (scope,kind) DO UPDATE SET enabled=excluded.enabled,config=excluded.config,last_test_status=excluded.last_test_status,last_test_message=excluded.last_test_message;
+ ALTER TABLE env_integrations RENAME TO platform_status_fixture;
+ CREATE VIEW env_integrations AS SELECT scope,kind,enabled,config,last_test_status FROM platform_status_fixture`)
+	s.DB.SetMaxOpenConns(1)
+	const path = testNativeAPI + "/system/integrations/status"
+	read := func(upstreams string) {
+		t.Helper()
+		var state environment.IntegrationStates
+		rec := identityRequest(t, h, "GET", path, nil, admin, 200, &state)
+		expected := map[string]environment.IntegrationState{
+			"storage": {Status: "unconfigured"}, "registry": {Status: "unconfigured"}, "upstreams": {Status: upstreams}, "sso": {Status: "unconfigured"}, "notify": {Status: "unconfigured"},
+		}
+		if !maps.Equal(state.Integrations, expected) || !state.CredentialKeyReady || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("unexpected platform states %+v", state)
+		}
+		dec := json.NewDecoder(rec.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&state); err != nil {
+			t.Fatal("unexpected integration fields", err)
+		}
+	}
+	read("test_failed")
+	exec(`UPDATE platform_status_fixture SET last_test_status='passed' WHERE scope='platform' AND kind='upstream_defaults'`)
+	read("configured_tested")
+	exec(`UPDATE platform_status_fixture SET enabled=false WHERE scope='platform' AND kind='upstream_defaults'`)
+	read("unconfigured")
+	exec(`ALTER VIEW env_integrations RENAME TO unavailable_status_fixture`)
+	if rec := identityRequest(t, h, "GET", path, nil, admin, 500, nil); strings.Contains(rec.Body.String(), "env_integrations") || strings.Contains(rec.Body.String(), "hidden-") {
+		t.Error("integration failure returned internal details")
 	}
 }
