@@ -112,7 +112,7 @@ it('按检查状态着色，跳过、下线、待配置、豁免和未知均不�
     { action: 'skip' },
     { action: 'remove' },
     { checkStatus: 'unconfigured' },
-    { waived: true },
+    { waived: true, checkStatus: 'waived' },
     { checkStatus: 'new' },
     { checkStatus: 'warning' },
     { checkStatus: 'failed' },
@@ -120,12 +120,16 @@ it('按检查状态着色，跳过、下线、待配置、豁免和未知均不�
     { action: 'install', executionStatus: 'failed', waived: true, checkStatus: 'failed' },
     { action: 'upgrade', executionStatus: 'failed', waived: true, checkStatus: 'passed' },
     { action: 'upgrade', executionStatus: 'failed', waived: true, checkStatus: 'waived' },
+    { waived: true, checkStatus: 'failed' },
+    { waived: true, checkStatus: 'passed' },
   ])
   expect(screen.getAllByRole('gridcell', { name: /未检查/ })).toHaveLength(7)
   expect(screen.getByRole('gridcell', { name: /node-5，警告/ })).toBeTruthy()
   expect(screen.getByRole('gridcell', { name: /node-6，不通过/ })).toBeTruthy()
   expect(screen.getByRole('gridcell', { name: /node-8，不通过/ })).toBeTruthy()
   expect(screen.getByRole('gridcell', { name: /node-9，通过/ })).toBeTruthy()
+  expect(screen.getByRole('gridcell', { name: /node-11，不通过/ })).toBeTruthy()
+  expect(screen.getByRole('gridcell', { name: /node-12，通过/ })).toBeTruthy()
   expect(screen.queryByText('执行调测')).toBeNull()
 })
 
