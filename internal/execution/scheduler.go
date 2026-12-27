@@ -156,8 +156,8 @@ var errRunNotClaimed = errors.New("执行正忙或已不在本轮调度范围")
 // Recheck due time and take the row lock in that same transaction so a
 // reschedule or a concurrent business write cannot stall another run.
 func claimDueRunTx(ctx context.Context, tx *sql.Tx, envID, runID string) (Run, error) {
-	var locked bool
-	if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))`, runLockName(envID, runID)).Scan(&locked); err != nil {
+	locked, err := tryLockRunTx(ctx, tx, envID, runID)
+	if err != nil {
 		return Run{}, err
 	}
 	if !locked {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -1294,7 +1295,17 @@ func TestPlanRegistrationReusePostgres(t *testing.T) {
 		if !ok {
 			t.Fatal("script executor unavailable")
 		}
-		query := &planQueryProbe{StepExecutor: original}
+		query := &planQueryProbe{StepExecutor: original, before: func(ctx context.Context) {
+			tx, err := f.h.DB.BeginTx(ctx, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer tx.Rollback()
+			if _, err := tx.ExecContext(ctx, "SELECT id FROM delivery_v2_projects WHERE id=$1 FOR UPDATE NOWAIT", f.project.ID); err != nil {
+				t.Errorf("external query held the project lock: %v", err)
+			}
+		}}
 		registry.MustRegister(query)
 		defer registry.MustRegister(original)
 		planExec(t, f.h.DB, `UPDATE exec_targets SET external_ref='synthetic' WHERE run_id=$1 AND step_id IN (SELECT id FROM exec_steps WHERE run_id=$1 AND executor_type='script')`, id)
@@ -1332,7 +1343,11 @@ func TestPlanRegistrationReusePostgres(t *testing.T) {
 			id := f.failedRun(t)
 			planExec(t, f.h.DB, `CREATE FUNCTION omit_retry() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RETURN NULL; END $$;`+tc.trigger)
-			f.checkReuse(t, id, 409, "running", "failed")
+			before := planState(t, f.h)
+			f.checkReuse(t, id, 409, "failed", "failed")
+			if before != planState(t, f.h) {
+				t.Fatal("missing project binding committed part of the retry")
+			}
 			var changed int
 			if err := f.h.DB.QueryRow(`SELECT count(*) FROM delivery_v2_plan_items WHERE execution_id=$1 AND
  (execution_status<>'failed' OR attempt_count<>1)`, id).Scan(&changed); err != nil || changed != 0 {
@@ -1343,21 +1358,54 @@ func TestPlanRegistrationReusePostgres(t *testing.T) {
 			}
 		})
 	}
-	t.Run("postCommitFailureNamesOriginalRun", func(t *testing.T) {
+	t.Run("auditAndEventFailuresRollbackBoth", func(t *testing.T) {
 		f := newPlanRegistry(t, false)
 		id := f.failedRun(t)
-		restore := f.failWrites(t, "audit_env_events", "delivery.project.retry")
-		f.checkReuse(t, id, 409, "running", "failed")
-		restore()
-		if countProjectAudit(t, f.h.DB, f.h.EnvID, "delivery.project.retry") != 0 {
-			t.Fatal("false success audit")
+		for _, fault := range []struct{ table, action string }{
+			{"audit_env_events", "delivery.project.retry"},
+			{"audit_env_events", "execution.retry"},
+			{"delivery_v2_events", "execution.retried"},
+		} {
+			restore := f.failWrites(t, fault.table, fault.action)
+			before := planState(t, f.h)
+			f.checkReuse(t, id, 409, "failed", "failed")
+			restore()
+			if before != planState(t, f.h) || countProjectAudit(t, f.h.DB, f.h.EnvID, "execution.retry") != 0 {
+				t.Fatalf("retry evidence %s was lost without rolling back the run", fault.action)
+			}
+		}
+		f.checkReuse(t, id, 202, "running", "running")
+		if countProjectAudit(t, f.h.DB, f.h.EnvID, "delivery.project.retry") != 1 ||
+			countProjectAudit(t, f.h.DB, f.h.EnvID, "execution.retry") != 1 {
+			t.Fatal("missing or repeated retry audit")
+		}
+		// Recovery must not submit the same still-running task again.
+		before := planState(t, f.h)
+		f.expectRollback(t, "/actions/retry", map[string]any{"useLatestParams": true}, 409)
+		if before != planState(t, f.h) {
+			t.Fatal("second submission left changes")
+		}
+	})
+	t.Run("runLockConflict", func(t *testing.T) {
+		f := newPlanRegistry(t, false)
+		id := f.failedRun(t)
+		lock, err := f.h.DB.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Rollback()
+		if err := execution.LockRunTx(t.Context(), lock, f.h.EnvID, id); err != nil {
+			t.Fatal(err)
 		}
 		before := planState(t, f.h)
-		f.checkReuse(t, id, 409, "running", "failed")
-		if planState(t, f.h) != before {
-			t.Fatal("ambiguous retry was submitted twice")
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		_, err = f.h.Server.WorkflowService().RetryFailed(ctx, f.h.EnvID, f.project.ID, false, f.project.CreatedBy, "admin", "user")
+		var gate *workflow.GateError
+		if !errors.As(err, &gate) || gate.Status != 409 || len(gate.Violations) != 1 ||
+			gate.Violations[0].Code != "retry_requires_reconciliation" || ctx.Err() != nil || before != planState(t, f.h) {
+			t.Errorf("retry waited while holding project locks: context=%v err=%v", ctx.Err(), err)
 		}
-		f.expectRollback(t, "/actions/retry", map[string]any{"useLatestParams": true}, 409)
 	})
 	t.Run("unreadableFrozenParameters", func(t *testing.T) {
 		f := newPlanRegistry(t, false)
@@ -1573,11 +1621,15 @@ func TestPlanRegistrationConcurrentPostgres(t *testing.T) {
 
 type planQueryProbe struct {
 	execution.StepExecutor
-	seen bool
+	seen   bool
+	before func(context.Context)
 }
 
-func (p *planQueryProbe) Query(context.Context, execution.QueryRequest) (execution.QueryResult, error) {
+func (p *planQueryProbe) Query(ctx context.Context, _ execution.QueryRequest) (execution.QueryResult, error) {
 	p.seen = true
+	if p.before != nil {
+		p.before(ctx)
+	}
 	return execution.QueryResult{Status: execution.StatusRunning, Done: false}, nil
 }
 

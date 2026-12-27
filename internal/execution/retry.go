@@ -175,15 +175,49 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 // never a request body. Probe external jobs outside the run lock, then
 // revalidate the same selection, inputs and attempts under the lock.
 func (s *Service) RetryObservedRun(ctx context.Context, cur Run, in ResolutionInput) (Run, error) {
+	retry, err := s.PrepareRetry(ctx, cur, in)
+	if err != nil {
+		return Run{}, err
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Run{}, err
+	}
+	defer tx.Rollback()
+	if err := LockRunTx(ctx, tx, cur.EnvID, cur.ID); err != nil {
+		return Run{}, err
+	}
+	updated, err := retry.applyLockedTx(ctx, tx)
+	if err != nil {
+		return Run{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Run{}, err
+	}
+	return updated, nil
+}
+
+// PreparedRetry binds a single server-side observation to its live probes.
+// The caller must keep the supplied run immutable until the write completes.
+type PreparedRetry struct {
+	service  *Service
+	observed Run
+	input    ResolutionInput
+	selected map[string]bool
+}
+
+// PrepareRetry queries the previous jobs before taking any database locks.
+// Always use an observed run from GetRun, never client-supplied state.
+func (s *Service) PrepareRetry(ctx context.Context, cur Run, in ResolutionInput) (*PreparedRetry, error) {
 	if in.TargetID != "" {
-		return Run{}, httpx.Rejection("重试时只能指定步骤，不能指定单个目标")
+		return nil, httpx.Rejection("重试时只能指定步骤，不能指定单个目标")
 	}
 	envID, runID := cur.EnvID, cur.ID
 	if cur.Kind == KindOpsJob && isFileCollection(cur) {
-		return Run{}, httpx.Rejection("文件收集请重新选择目标并确认授权后新建作业")
+		return nil, httpx.Rejection("文件收集请重新选择目标并确认授权后新建作业")
 	}
 	if cur.Status == StatusRunning || cur.Status == StatusPending {
-		return Run{}, httpx.Rejection("执行尚在运行中，不能重复重试")
+		return nil, httpx.Rejection("执行尚在运行中，不能重复重试")
 	}
 	selected := RetryStepIDs(cur, in.StepID)
 	for _, st := range cur.Steps {
@@ -193,17 +227,17 @@ func (s *Service) RetryObservedRun(ctx context.Context, cur Run, in ResolutionIn
 		exec, ok := s.Registry.Get(st.ExecutorType)
 		for _, tgt := range st.Targets {
 			if tgt.Status == StatusUnconfirmed || tgt.Status == StatusManualIntervention {
-				return Run{}, httpx.Rejection(fmt.Sprintf("目标 %s 处于待核对状态，先对待核对项做核对、确认成功或放弃", tgt.TargetKey))
+				return nil, httpx.Rejection(fmt.Sprintf("目标 %s 处于待核对状态，先对待核对项做核对、确认成功或放弃", tgt.TargetKey))
 			}
 			if !selected[st.ID] || !retryableState(tgt.Status, true) {
 				continue
 			}
 			if st.ExecutorType == APICallType && tgt.ExternalRef != "" {
-				return Run{}, httpx.Rejection("接口请求已有发送记录，不能重发，请先核对上游结果")
+				return nil, httpx.Rejection("接口请求已有发送记录，不能重发，请先核对上游结果")
 			}
 			if tgt.ExternalRef != "" {
 				if !ok {
-					return Run{}, ErrRetryExecutorMissing
+					return nil, ErrRetryExecutorMissing
 				}
 				qRes, qErr := exec.Query(ctx, QueryRequest{
 					EnvID:       envID,
@@ -219,27 +253,37 @@ func (s *Service) RetryObservedRun(ctx context.Context, cur Run, in ResolutionIn
 					StepInput:   st.Input,
 				})
 				if hoststep.Fields(st.ExecutorType) != nil && (qErr != nil || qRes.Status == StatusSucceeded) {
-					return Run{}, httpx.Rejection("请核对主机操作原回执，不能重复执行")
+					return nil, httpx.Rejection("请核对主机操作原回执，不能重复执行")
 				}
 				if qErr != nil || (qRes.Done && !IsTerminalStatus(qRes.Status)) {
-					return Run{}, ErrRetryProbeFailed
+					return nil, ErrRetryProbeFailed
 				}
 				if !qRes.Done {
-					return Run{}, httpx.Rejection(fmt.Sprintf("目标 %s 上一次关联作业（%s）仍在运行中，拒绝重复重试", tgt.TargetKey, tgt.ExternalRef))
+					return nil, httpx.Rejection(fmt.Sprintf("目标 %s 上一次关联作业（%s）仍在运行中，拒绝重复重试", tgt.TargetKey, tgt.ExternalRef))
 				}
 			}
 		}
 	}
 
-	tx, err := s.DB.BeginTx(ctx, nil)
+	return &PreparedRetry{service: s, observed: cur, input: in, selected: selected}, nil
+}
+
+// ApplyTx joins a business transaction that already holds its project lock.
+// No external executor I/O or commit. On any error roll back the transaction.
+func (retry *PreparedRetry) ApplyTx(ctx context.Context, tx *sql.Tx) (Run, error) {
+	locked, err := tryLockRunTx(ctx, tx, retry.observed.EnvID, retry.observed.ID)
 	if err != nil {
 		return Run{}, err
 	}
-	defer tx.Rollback()
-
-	if err := LockRunTx(ctx, tx, envID, runID); err != nil {
-		return Run{}, err
+	if !locked {
+		return Run{}, ErrRetryStateChanged
 	}
+	return retry.applyLockedTx(ctx, tx)
+}
+
+func (retry *PreparedRetry) applyLockedTx(ctx context.Context, tx *sql.Tx) (Run, error) {
+	s, cur, in, selected := retry.service, retry.observed, retry.input, retry.selected
+	envID, runID := cur.EnvID, cur.ID
 	run, err := s.loadRunTx(ctx, tx, runID, runWithHistory)
 	if err != nil {
 		return Run{}, err
@@ -318,7 +362,7 @@ func (s *Service) RetryObservedRun(ctx context.Context, cur Run, in ResolutionIn
 		return Run{}, err
 	}
 	detail := map[string]any{"stepId": in.StepID}
-	if err := in.commitAction(ctx, tx, updated, "execution.retry", detail); err != nil {
+	if err := in.recordActionTx(ctx, tx, updated, "execution.retry", detail); err != nil {
 		return Run{}, err
 	}
 	return updated, nil

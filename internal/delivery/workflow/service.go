@@ -1641,7 +1641,7 @@ func (s *Service) syncVerifyRunTx(ctx context.Context, tx *sql.Tx, envID string,
 }
 
 // RetryFailed re-dispatches ONLY failed/cancelled items (NEVER unconfirmed items!),
-// preferring ExecutionService.RetryRun on the original kernel run to preserve attempt history,
+// preferring the original kernel run to preserve attempt history,
 // and falling back to a new kernel run when latest params or overrides are requested (B05/B06/B19).
 func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useLatestParams bool, actorID, actorName, actorType string, opts ...ExecutionOverrides) (Project, error) {
 	ov, err := executionOverrides(opts)
@@ -1673,7 +1673,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		return Project{}, err
 	}
 
-	// Check if we can reuse the original kernel run via ExecutionService.RetryRun (B19 #3).
+	// Check if we can reuse the original kernel run (B19 #3).
 	hasOverrides := ov.OverallTimeoutSeconds != 0 || ov.BatchSize != nil || ov.MaxConcurrency != nil || ov.FailureTolerancePercent != nil
 	canReuseRun := !useLatestParams && !hasOverrides && preProj.ExecutionRunID != "" && s.ExecutionService != nil
 	var preToRetry []PlanItem
@@ -1713,9 +1713,15 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	if err != nil {
 		return Project{}, err
 	}
-	// The original run lives in a separate kernel transaction. Keep the
-	// registration and project locks through its decision, but never register
-	// on its behalf or turn an ambiguous result into a new execution.
+	// No project, registry or run lock may be held during external queries.
+	// The kernel verifies the observed attempts again before resetting them.
+	var reuse *execution.PreparedRetry
+	if canReuseRun {
+		reuse, err = s.prepareReusedRun(ctx, preProj, actorID, actorName, actorType)
+		if err != nil {
+			return Project{}, err
+		}
+	}
 	tx, batch, err := s.beginPlanChange(ctx, preProj, preItems, "retry", actorID, actorName, actorType)
 	if err != nil {
 		return Project{}, err
@@ -1728,14 +1734,12 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	if err := resolvePlanScripts(ctx, tx, batch, proj, toRetry, canReuseRun, pvCache); err != nil {
 		return Project{}, err
 	}
-	if proj.ExecutionRunID != "" {
-		var kind, source, status string
-		if err := tx.QueryRowContext(ctx, `SELECT kind,source_ref,status FROM exec_runs WHERE env_id=$1 AND id=$2`, envID, proj.ExecutionRunID).Scan(&kind, &source, &status); err != nil ||
-			kind != execution.KindDeliveryPlan || source != projectID || !execution.IsTerminalStatus(status) {
+	if proj.ExecutionRunID != "" || proj.VerifyRunID != "" {
+		if err := lockTerminalProjectRuns(ctx, tx, proj, false); err != nil {
 			return Project{}, retryUncertain(proj.ExecutionRunID)
 		}
 	}
-	if canReuseRun {
+	if reuse != nil {
 		if err := checkOriginalScripts(ctx, tx, proj, toRetry, pvCache); err != nil {
 			return Project{}, err
 		}
@@ -1745,18 +1749,12 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		if err := precheckGate(""); err != nil {
 			return Project{}, err
 		}
-		// RetryRun checks the live external target state and commits on its
-		// own connection. Bound waits even on a saturated connection pool.
-		retryCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		run, err := s.ExecutionService.RetryRun(retryCtx, envID, proj.ExecutionRunID, execution.ResolutionInput{
-			ActorID: actorID, ActorName: actorName, ActorType: actorType,
-		})
+		run, err := reuse.ApplyTx(ctx, tx)
 		if err != nil || run.ID != proj.ExecutionRunID {
 			return Project{}, retryUncertain(proj.ExecutionRunID)
 		}
-		// The kernel already committed the retry on its own connection.
-		// If any local binding is missing, never claim success or start over.
+		// Keep the run, its instance locks, the exact item bindings and
+		// both audit records in this transaction. Never fall back on error.
 		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3,current_step='deploy_run',updated_at=now()
  WHERE env_id=$1 AND id=$2 AND execution_run_id=$4`, envID, projectID, StatusRunning, run.ID); err != nil {
@@ -1842,6 +1840,22 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		return Project{}, planWriteError()
 	}
 	return s.GetProject(ctx, envID, projectID)
+}
+
+func (s *Service) prepareReusedRun(ctx context.Context, p Project, actorID, actorName, actorType string) (*execution.PreparedRetry, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	run, err := s.ExecutionService.GetRun(ctx, p.EnvID, p.ExecutionRunID)
+	if err != nil || run.Kind != execution.KindDeliveryPlan || run.SourceRef != p.ID || !execution.IsTerminalStatus(run.Status) {
+		return nil, retryUncertain(p.ExecutionRunID)
+	}
+	retry, err := s.ExecutionService.PrepareRetry(ctx, run, execution.ResolutionInput{
+		ActorID: actorID, ActorName: actorName, ActorType: actorType,
+	})
+	if err != nil {
+		return nil, retryUncertain(p.ExecutionRunID)
+	}
+	return retry, nil
 }
 
 func retryUncertain(runID string) error {

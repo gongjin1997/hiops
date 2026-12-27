@@ -62,6 +62,14 @@ func LockRunTx(ctx context.Context, tx *sql.Tx, envID, runID string) error {
 	return err
 }
 
+// A scheduler or a caller already holding project locks must never queue
+// behind a run whose terminal callbacks may need the same project.
+func tryLockRunTx(ctx context.Context, tx *sql.Tx, envID, runID string) (bool, error) {
+	var locked bool
+	err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))`, runLockName(envID, runID)).Scan(&locked)
+	return locked, err
+}
+
 // NormalizeTargetLocks deduplicates and sorts TargetLockKeys deterministically
 // so multi-target admission transactions never deadlock on exec_target_locks.
 func NormalizeTargetLocks(keys []TargetLockKey) []TargetLockKey {
