@@ -449,28 +449,28 @@ export const executeRunGroup = (
 
 // ───────────── 堆栈与堆栈运维 ─────────────
 
-/** 部署堆栈按创建倒序分页；q 和类型在服务端过滤，before 取更早的一页。 */
+/** 部署堆栈按创建倒序分页；名称、类型和执行状态在服务端过滤，before 取更早的一页。 */
 export const useStacks = (
   env: string,
-  filter: { q?: string; kind?: string; before?: string } = {},
+  filter: { q?: string; kind?: string; status?: string; before?: string; pageSize: number },
 ) => {
   const scope = useAppKey(env, appsKeys.stacks(env))
+  const { q = '', kind = '', status = '', before = '', pageSize } = filter
   return useQuery({
-    queryKey: [...scope, filter.q ?? '', filter.kind ?? '', filter.before ?? ''],
+    queryKey: [...scope, q, kind, status, before, pageSize],
     queryFn: ({ signal }) =>
       api.get<{ items: DeployStack[] | null; nextCursor?: string }>(envApi(env, '/deploy/stacks'), {
         signal,
         query: {
-          q: filter.q || undefined,
-          kind: filter.kind || undefined,
-          before: filter.before || undefined,
+          q: q || undefined,
+          kind: kind || undefined,
+          limit: pageSize,
+          status: status || undefined,
+          before: before || undefined,
         },
       }),
     select: (d) => ({ items: itemsOf(d), nextCursor: d.nextCursor }),
     refetchInterval: (q) => (q.state.error ? false : listInterval(q.state.data?.items)),
-    // 搜索和翻页可以沿用上一页，切换环境或绑定应用时先清空旧对象和操作。
-    placeholderData: (prev, prior) =>
-      prior && scope.every((key, idx) => prior.queryKey[idx] === key) ? prev : undefined,
   })
 }
 

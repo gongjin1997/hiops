@@ -102,10 +102,17 @@ func init() {
 			"DELETE /environments/{environment}/deploy/templates/{id}/versions/{version}": {QueryParameters: []map[string]any{
 				{"name": "revision", "in": "query", "description": "版本列表里这一行的修订，指定时拒绝删除已变更的版本", "schema": map[string]any{"type": "string"}},
 			}},
-			"POST /environments/{environment}/deploy/templates/{id}/save-as":       {RequestSchema: "DeployTemplateSaveAsRequest", SuccessStatus: "201", RequestBodyOptional: true},
-			"POST /environments/{environment}/deploy/templates/import":             {RequestSchema: "DeployTemplateImportRequest", SuccessStatus: "201"},
-			"POST /environments/{environment}/deploy/run-groups":                   {RequestSchema: "DeployRunGroupCreateRequest", SuccessStatus: "201"},
-			"POST /environments/{environment}/deploy/run-groups/{id}/execute":      {RequestSchema: "DeployRunGroupExecuteRequest", SuccessStatus: "202", RequestBodyOptional: true},
+			"POST /environments/{environment}/deploy/templates/{id}/save-as":  {RequestSchema: "DeployTemplateSaveAsRequest", SuccessStatus: "201", RequestBodyOptional: true},
+			"POST /environments/{environment}/deploy/templates/import":        {RequestSchema: "DeployTemplateImportRequest", SuccessStatus: "201"},
+			"POST /environments/{environment}/deploy/run-groups":              {RequestSchema: "DeployRunGroupCreateRequest", SuccessStatus: "201"},
+			"POST /environments/{environment}/deploy/run-groups/{id}/execute": {RequestSchema: "DeployRunGroupExecuteRequest", SuccessStatus: "202", RequestBodyOptional: true},
+			"GET /environments/{environment}/deploy/stacks": {QueryParameters: []map[string]any{
+				openapi.StringParameter("query", "q", "按名称或服务名称查找", false),
+				openapi.StringParameter("query", "before", "上一页返回的 nextCursor", false),
+				{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": 100}},
+				{"name": "kind", "in": "query", "schema": map[string]any{"type": "string", "enum": []string{"template", "run-group"}}},
+				{"name": "status", "in": "query", "description": "按当前执行状态筛选，筛选后分页", "schema": map[string]any{"type": "string", "enum": []string{execution.StatusPending, execution.StatusRunning, execution.StatusSucceeded, execution.StatusSucceededWithWarnings, execution.StatusFailed, execution.StatusUnconfirmed, execution.StatusManualIntervention, execution.StatusSkipped, execution.StatusCancelled}}},
+			}},
 			"POST /environments/{environment}/deploy/stacks":                       {RequestSchema: "DeployStackCreateRequest", SuccessStatus: "202", Description: "可选来源核对需同时提交模板版本和修订、configLabelIds 与 parameterSourceRevision。parameters 只传手填键值。来源变化时 409，请刷新后重新确认。"},
 			"POST /environments/{environment}/deploy/stacks/{id}/actions/{action}": {RequestSchema: "DeployStackActionRequest", RequestBodyOptional: true},
 			"GET " + sqlfiles.KittingRoute:                                         sqlfiles.KittingOperation(),
@@ -422,7 +429,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleStackParameterPreview)
 
 	// Stacks (backed by Execution Kernel with retry failed steps & logs)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks", Response: StackPage{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "listDeployStacks", Summary: "查询部署堆栈列表（按创建倒序分页，q 按名称或服务查找，kind 为 run-group 或 template）"}, s.handleListStacks)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks", Response: StackPage{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "listDeployStacks", Summary: "查询部署堆栈列表（按创建倒序分页，q 按名称或服务查找，kind 为 run-group 或 template，status 按当前执行状态筛选）"}, s.handleListStacks)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks", Response: StackRecord{}, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "createDeployStack", Summary: "创建并经统一执行内核启动部署堆栈", Request: stackparams.CreateInput{}}, s.handleCreateStack)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}", Response: StackRecord{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getDeployStack", Summary: "获取部署堆栈详情与内核运行状态"}, s.handleGetStack)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}/logs", Response: struct {
@@ -1061,83 +1068,6 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 	s.admitStack(w, r, envDB, scope, actor, plan)
 }
 
-func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	envID := r.PathValue("environment")
-	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
-	if err != nil {
-		httpx.ReadError(w, r, err)
-		return
-	}
-	// P-16: page by seq so older stacks stay reachable; the search and the
-	// run-group filter apply to the whole list, not just the current page.
-	qv := r.URL.Query()
-	limit, _ := strconv.Atoi(qv.Get("limit"))
-	if limit <= 0 || limit > 200 {
-		limit = 100
-	}
-	before, _ := strconv.ParseInt(qv.Get("before"), 10, 64)
-	needle := strings.ToLower(strings.TrimSpace(qv.Get("q")))
-	kind := qv.Get("kind")
-	if kind == "app" {
-		kind = "template"
-	}
-	if kind != "run-group" && kind != "template" {
-		kind = ""
-	}
-	rows, err := envDB.QueryContext(r.Context(), `SELECT id, seq, payload FROM deploy_stacks WHERE family='dp_stack_v1'
- AND ($1::bigint<=0 OR seq<$1)
- AND ($2='' OR strpos(lower(coalesce(payload->>'name','')),$2)>0 OR strpos(lower(coalesce(payload->>'serviceName','')),$2)>0)
- AND ($3='' OR ($3='run-group')=(coalesce(payload->>'runGroupId','')<>''))
- ORDER BY seq DESC LIMIT $4`, before, needle, kind, limit+1)
-	if err != nil {
-		httpx.ReadError(w, r, err)
-		return
-	}
-	defer rows.Close()
-	items := make([]StackRecord, 0)
-	var lastSeq int64
-	var more bool
-	for rows.Next() {
-		var id string
-		var seq int64
-		var raw []byte
-		if err := rows.Scan(&id, &seq, &raw); err != nil {
-			httpx.ReadError(w, r, err)
-			return
-		}
-		if len(items) == limit {
-			more = true
-			break
-		}
-		lastSeq = seq
-		var st StackRecord
-		if !(templateScope{envID, appID}).boundRecord(id, raw, &st) {
-			continue
-		}
-		st.ID = id
-		items = append(items, st)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.ReadError(w, r, err)
-		return
-	}
-	_ = rows.Close()
-	histories := make(map[string]*templateHistory)
-	scope := templateScope{envID, appID}
-	for i := range items {
-		s.resolveStackRun(r.Context(), envDB, envID, &items[i])
-		scope.filterStackParameters(r.Context(), envDB, &items[i], histories)
-	}
-	page := StackPage{Items: items}
-	if more {
-		page.NextCursor = strconv.FormatInt(lastSeq, 10)
-	}
-	httpx.WriteJSON(w, http.StatusOK, page)
-}
-
 // StackPage is one page of deploy stacks, newest first.
 type StackPage struct {
 	Items      []StackRecord `json:"items" label:"部署堆栈" required:"true"`
@@ -1352,7 +1282,10 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st.ID = id
-	s.resolveStackRun(r.Context(), envDB, envID, &st)
+	if err := s.resolveStackRun(r.Context(), envDB, envID, &st); err != nil {
+		httpx.ReadError(w, r, err)
+		return
+	}
 	(templateScope{envID, appID}).filterStackParameters(r.Context(), envDB, &st, nil)
 	httpx.WriteJSON(w, http.StatusOK, st)
 }
@@ -1423,24 +1356,13 @@ func stackRunSharedWithOther(ctx context.Context, envDB *sql.DB, stackID, runID 
 	return shared, err
 }
 
-// stackRunMatches checks whether a live execution run (or legacy embedded snapshot)
-// provably belongs to this stack's environment, kind, source template/run-group,
-// pinned version/revision, members, and creator.
-func stackRunMatches(envID string, st StackRecord, run *execution.Run, live bool) bool {
+// Validate ownership, template version and run group members against the execution.
+func stackRunMatches(envID string, st StackRecord, run *execution.Run) bool {
 	if st.ExecutionRunID == "" || run == nil || run.ID == "" || run.ID != st.ExecutionRunID {
 		return false
 	}
-	if live {
-		if run.EnvID != envID || run.Kind != execution.KindTemplate {
-			return false
-		}
-	} else {
-		if run.EnvID != "" && run.EnvID != envID {
-			return false
-		}
-		if run.Kind != "" && run.Kind != execution.KindTemplate {
-			return false
-		}
+	if run.EnvID != envID || run.Kind != execution.KindTemplate {
+		return false
 	}
 	if st.CreatedBy != "" && run.Actor != "" && run.Actor != st.CreatedBy {
 		return false
@@ -1453,14 +1375,8 @@ func stackRunMatches(envID string, st StackRecord, run *execution.Run, live bool
 	if isRunGroup {
 		expectedRef = st.RunGroupID
 	}
-	if expectedRef != "" {
-		if live {
-			if run.SourceRef != expectedRef {
-				return false
-			}
-		} else if run.SourceRef != "" && run.SourceRef != expectedRef {
-			return false
-		}
+	if expectedRef != "" && run.SourceRef != expectedRef {
+		return false
 	}
 	rawInputs := bytes.TrimSpace(run.Inputs)
 	var inputs map[string]any
@@ -1470,10 +1386,7 @@ func stackRunMatches(envID string, st StackRecord, run *execution.Run, live bool
 		}
 	}
 	if len(inputs) == 0 {
-		if live && (st.TemplateRevision != "" || st.RunGroupVersion != "" || len(st.Members) > 0) {
-			return false
-		}
-		return true
+		return st.TemplateRevision == "" && st.RunGroupVersion == "" && len(st.Members) == 0
 	}
 	strField := func(k string) (string, bool) {
 		v, ok := inputs[k]
@@ -1487,9 +1400,7 @@ func stackRunMatches(envID string, st StackRecord, run *execution.Run, live bool
 		if tid, ok := strField("templateId"); ok && tid != "" {
 			return false
 		}
-		if rgID, ok := strField("runGroupId"); ok && rgID != "" && rgID != st.RunGroupID {
-			return false
-		} else if !ok && live {
+		if rgID, ok := strField("runGroupId"); !ok || rgID != st.RunGroupID {
 			return false
 		}
 		if st.RunGroupVersion != "" {
@@ -1524,7 +1435,7 @@ func stackRunMatches(envID string, st StackRecord, run *execution.Run, live bool
 	if hasTplID && tplID != "" && st.TemplateID != "" && tplID != st.TemplateID {
 		return false
 	}
-	if live && st.TemplateRevision != "" && (!hasTplID || tplID != st.TemplateID) {
+	if st.TemplateRevision != "" && (!hasTplID || tplID != st.TemplateID) {
 		return false
 	}
 	if st.TemplateVersion != "" {
@@ -1542,31 +1453,33 @@ func stackRunMatches(envID string, st StackRecord, run *execution.Run, live bool
 	return true
 }
 
-func (s *Service) resolveStackRun(ctx context.Context, envDB *sql.DB, envID string, st *StackRecord) {
-	if !stackRunMatches(envID, *st, st.Run, false) {
-		st.Run = nil
+// Stack documents record admission, while steps and attempts belong to the
+// live execution. Never return an embedded copy when a run cannot be verified.
+func (st *StackRecord) attachRun(envID string, run *execution.Run) {
+	if stackRunMatches(envID, *st, run) {
+		st.Status = run.Status
+		st.Run = run
 	}
+}
+
+func (s *Service) resolveStackRun(ctx context.Context, envDB *sql.DB, envID string, st *StackRecord) error {
+	st.Run = nil
 	if st.ExecutionRunID == "" || s.ExecutionService == nil {
-		return
+		return nil
 	}
 	shared, err := stackRunSharedWithOther(ctx, envDB, st.ID, st.ExecutionRunID)
+	if err != nil || shared {
+		return err
+	}
+	run, err := s.ExecutionService.GetRun(ctx, envID, st.ExecutionRunID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
-		return
+		return err
 	}
-	if shared {
-		st.Run = nil
-		return
-	}
-	run, rerr := s.ExecutionService.GetRun(ctx, envID, st.ExecutionRunID)
-	if rerr != nil {
-		return
-	}
-	if !stackRunMatches(envID, *st, &run, true) {
-		st.Run = nil
-		return
-	}
-	st.Status = run.Status
-	st.Run = &run
+	st.attachRun(envID, &run)
+	return nil
 }
 
 func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
@@ -1618,7 +1531,7 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 			httpx.ReadError(w, r, rerr)
 			return
 		}
-		if !stackRunMatches(envID, st, &run, true) {
+		if !stackRunMatches(envID, st, &run) {
 			httpx.Fail(w, http.StatusConflict, "堆栈关联的执行记录归属不一致，请核对执行记录")
 			return
 		}
@@ -1787,7 +1700,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, "无法读取当前环境的堆栈执行记录")
 		return
 	}
-	if !stackRunMatches(envID, st, &current, true) {
+	if !stackRunMatches(envID, st, &current) {
 		httpx.Fail(w, http.StatusConflict, "堆栈关联的执行记录归属不一致，拒绝执行控制操作")
 		return
 	}

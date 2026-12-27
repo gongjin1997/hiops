@@ -1,13 +1,14 @@
 // 部署堆栈列表（页面设计「部署堆栈」，列表模式）：应用堆栈与运行组堆栈在一张表里，按“类型”筛选（D51）；支持终止、重试失败步骤与再次部署。
-import { useEffect, useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import { useNavigate } from '@/lib/router'
 
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
+import { statusOptions } from '@/lib/status'
 import { usePermissions } from '@/lib/auth'
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { formatActorName } from '@/lib/format'
-import { useListState } from '@/lib/list'
+import { useCursorPager, useDisplayedPage, useListState } from '@/lib/list'
 import { canRetryRun, isRunning } from '@/lib/executions/state'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
@@ -29,7 +30,17 @@ import {
 } from '@/kit'
 
 const S = msg.apps.stacks
-const ST = msg.apps.status
+const stackStatuses = statusOptions('execution', [
+  'pending',
+  'running',
+  'succeeded',
+  'succeeded_with_warnings',
+  'failed',
+  'unconfirmed',
+  'manual_intervention',
+  'skipped',
+  'cancelled',
+])
 
 export function StacksPage() {
   const env = useRequiredEnvId()
@@ -38,23 +49,77 @@ export function StacksPage() {
   const navigate = useNavigate()
   const perms = usePermissions(env)
   const confirm = useConfirm()
-  const canExec = perms.has('deploy.stack:execute')
+  const canExec = !perms.error && perms.has('deploy.stack:execute')
   const list = useListState({ filterKeys: ['kind', 'status'] })
 
-  // P-16：搜索和类型交给服务端，覆盖全部堆栈；游标翻到更早的一页
-  const [cursors, setCursors] = useState<string[]>([])
-  const before = cursors[cursors.length - 1]
   const search = list.q.trim()
-  const stacks = useStacks(env, { q: search, kind: list.filters.kind, before })
-  useEffect(() => setCursors([]), [search, list.filters.kind, env])
+  const { kind, status } = list.filters
+  const stacks = useStacks(env, {
+    q: search,
+    kind,
+    status,
+    before: list.before,
+    pageSize: list.pageSize,
+  })
   const canRead = !perms.error && perms.has('deploy.template:read')
-  const allStacks = useMemo(() => stacks.data?.items ?? [], [stacks.data])
-  const nextCursor = stacks.data?.nextCursor
-  const runGroups = useRunGroups(env, canRead && allStacks.some((x) => !!x.runGroupId))
+  const scope = JSON.stringify([
+    env,
+    envObj?.appId,
+    canExec,
+    canRead,
+    kind,
+    status,
+    search,
+    list.pageSize,
+  ])
+  const current = stacks.isFetching || stacks.error ? undefined : stacks.data
+  const page = useDisplayedPage(scope, current, stacks.isFetching && !stacks.error)
+  const rows = page?.items ?? []
+  const nextCursor = current?.nextCursor
+  const pager = useCursorPager(list, nextCursor)
+  const stale = !current
+  const runGroups = useRunGroups(env, canRead && rows.some((x) => !!x.runGroupId))
   const rgNameMap = useMemo(
     () => new Map((runGroups.data ?? []).map((g) => [g.id, g.name])),
     [runGroups.data],
   )
+
+  const pending = useRef<{ row: DeployStack; controller: AbortController } | null>(null)
+  // 翻页、撤权或执行记录变化时，不允许旧对话框继续提交。
+  useLayoutEffect(
+    () => () => {
+      pending.current?.controller.abort()
+      pending.current = null
+    },
+    [scope, list.before, prod.confirmEnvironment, prod.isProd],
+  )
+  useLayoutEffect(() => {
+    const active = pending.current
+    if (!active) return
+    const fresh = stacks.data?.items.find((row) => row.id === active.row.id)
+    if (
+      stacks.error ||
+      !fresh ||
+      fresh.executionRunId !== active.row.executionRunId ||
+      fresh.name !== active.row.name ||
+      fresh.status !== active.row.status ||
+      canRetryRun(fresh.status, fresh.run?.steps) !==
+        canRetryRun(active.row.status, active.row.run?.steps)
+    ) {
+      active.controller.abort()
+      pending.current = null
+    }
+  }, [stacks.data, stacks.error])
+  async function confirmAction(row: DeployStack, options: Parameters<typeof confirm>[0]) {
+    pending.current?.controller.abort()
+    const controller = new AbortController()
+    pending.current = { row, controller }
+    try {
+      await confirm({ ...options, signal: controller.signal })
+    } finally {
+      if (pending.current?.controller === controller) pending.current = null
+    }
+  }
 
   const act = useAction(
     ({
@@ -75,12 +140,6 @@ export function StacksPage() {
     },
   )
 
-  // 状态由内核运行算出，只能在本页过滤
-  const rows = useMemo(
-    () => allStacks.filter((r) => !list.filters.status || r.status === list.filters.status),
-    [allStacks, list.filters.status],
-  )
-
   // 历史失败/取消且无 templateVersion 的行直显“选择版本后部署”与“重试失败步骤”（约 219px）；按权限收窄或隐藏操作列，1280 默认列宽 884px 无横向溢出（DESIGN.md「表格」）
   const opsColumn: Column<DeployStack> = {
     key: 'ops',
@@ -93,6 +152,8 @@ export function StacksPage() {
           canExec && canRead && r.templateId && r.templateVersion
             ? {
                 key: 'again',
+                disabled: stale,
+                disabledReason: msg.common.loading,
                 label: S.deployAgain,
                 onClick: () =>
                   navigate(deployHref(env, r.templateId ?? '', r.templateVersion ?? '')),
@@ -101,6 +162,8 @@ export function StacksPage() {
           canExec && canRead && r.templateId && !r.templateVersion
             ? {
                 key: 'choose',
+                disabled: stale,
+                disabledReason: msg.common.loading,
                 label: L.chooseNew,
                 onClick: () =>
                   navigate(
@@ -114,10 +177,12 @@ export function StacksPage() {
           canExec && canRetryRun(r.status, r.run?.steps)
             ? {
                 key: 'retry',
+                disabled: stale || act.isPending,
+                disabledReason: act.isPending ? S.submitting : msg.common.loading,
                 label: r.status === 'succeeded_with_warnings' ? S.retryWarned : S.retry,
                 onClick: () => {
                   if (prod.isProd) {
-                    void confirm({
+                    void confirmAction(r, {
                       title: S.prodRetryTitle(r.name),
                       content: S.prodRetryBody,
                       okText: r.status === 'succeeded_with_warnings' ? S.retryWarned : S.retry,
@@ -138,10 +203,12 @@ export function StacksPage() {
           canExec && isRunning(r.status)
             ? {
                 key: 'cancel',
+                disabled: stale || act.isPending,
+                disabledReason: act.isPending ? S.submitting : msg.common.loading,
                 label: S.cancel,
                 danger: true,
                 onClick: () =>
-                  void confirm({
+                  void confirmAction(r, {
                     title: S.cancelTitle(r.name),
                     content: S.cancelBody,
                     okText: S.cancel,
@@ -159,7 +226,11 @@ export function StacksPage() {
     {
       key: 'name',
       title: S.cols.name,
-      render: (_, r) => <NameLink to={envHref(env, `apps/stacks/${enc(r.id)}`)}>{r.name}</NameLink>,
+      render: (_, r) => (
+        <NameLink disabled={stale} to={envHref(env, `apps/stacks/${enc(r.id)}`)}>
+          {r.name}
+        </NameLink>
+      ),
     },
     {
       key: 'tpl',
@@ -209,12 +280,11 @@ export function StacksPage() {
       rowKey={(r) => r.id}
       query={stacks}
       cursor={
-        cursors.length > 0 || nextCursor
+        list.before || page?.nextCursor
           ? {
-              hasPrev: cursors.length > 0 && !stacks.isFetching,
-              hasNext: !!nextCursor && !stacks.isFetching,
-              onPrev: () => setCursors((c) => c.slice(0, -1)),
-              onNext: () => nextCursor && setCursors((c) => [...c, nextCursor]),
+              ...pager,
+              hasPrev: !stale && pager.hasPrev,
+              hasNext: !stale && pager.hasNext,
             }
           : undefined
       }
@@ -235,7 +305,7 @@ export function StacksPage() {
             label: S.cols.status,
             value: list.filters.status,
             onChange: (v) => list.setFilter('status', v),
-            options: Object.entries(ST).map(([value, label]) => ({ value, label })),
+            options: stackStatuses,
           },
         ],
         filtered: list.filtered,

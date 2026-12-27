@@ -168,7 +168,7 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 		}
 	}
 	var found deployapi.StackPage
-	h.API(http.MethodGet, base+"?q=order-SVC&kind=app", nil, http.StatusOK, &found)
+	h.API(http.MethodGet, base+"?q=order-SVC&kind=template", nil, http.StatusOK, &found)
 	if len(found.Items) != 1 || found.Items[0].ID != st.ID || found.NextCursor != "" {
 		t.Fatalf("search by service %+v", found)
 	}

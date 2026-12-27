@@ -19,7 +19,7 @@ const (
  error_message, next_retry_at, deadline, started_at, finished_at, updated_at`
 )
 
-func scanRun(row *sql.Row) (Run, error) {
+func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var run Run
 	var policyRaw, inputsRaw, summaryRaw []byte
 	var deadline, startedAt, finishedAt sql.NullTime
@@ -120,7 +120,7 @@ func scanTargets(rows *sql.Rows, steps []Step, attemptIndex map[string][2]int) e
 			t := fAt.Time
 			tgt.FinishedAt = &t
 		}
-		if sIdx, ok := stepIndex[tgt.StepID]; ok {
+		if sIdx, ok := stepIndex[tgt.StepID]; ok && steps[sIdx].RunID == tgt.RunID {
 			tIdx := len(steps[sIdx].Targets)
 			steps[sIdx].Targets = append(steps[sIdx].Targets, tgt)
 			if attemptIndex != nil && tgt.AttemptCount > 0 {

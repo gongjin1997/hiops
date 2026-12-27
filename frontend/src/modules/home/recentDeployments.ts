@@ -58,7 +58,7 @@ export function recentDeployments(env: string, data: { items: Stack[] }) {
       /^(?:\.{1,2}|new|app|run-groups)$/i.test(id)
     )
       return []
-    // 列表会刷新堆栈状态，嵌套的 run 可能仍为此前快照。
+    // 列表按同一执行快照返回，优先使用堆栈行的状态。
     const status = present(stack.status)
       ? stack.status.trim()
       : present(run.status)
@@ -73,7 +73,7 @@ export function recentDeployments(env: string, data: { items: Stack[] }) {
         key: id,
         at: run.startedAt,
         title: present(stack.name) ? stack.name : id,
-        kind: msg.apps.stacks.kinds[stack.runGroupId ? 'run-group' : 'app'],
+        kind: msg.apps.stacks.kinds[stack.runGroupId ? 'run-group' : 'template'],
         service: present(stack.serviceName) ? stack.serviceName : msg.common.empty,
         label: info.label,
         tone: info.tone,

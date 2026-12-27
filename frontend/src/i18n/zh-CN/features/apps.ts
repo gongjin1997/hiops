@@ -1,17 +1,5 @@
 // 应用部署分组文案（页面设计「应用部署」）。
 export const apps = {
-  status: {
-    pending: '等待中',
-    running: '执行中',
-    succeeded: '成功',
-    succeeded_with_warnings: '成功（有警告）',
-    failed: '失败',
-    unconfirmed: '待核对',
-    manual_intervention: '待人工处理',
-    skipped: '已跳过',
-    cancelled: '已终止',
-  } as Record<string, string>,
-
   templates: {
     search: '搜索模板名称或版本',
     searchGroup: '搜索运行组名称',
@@ -333,7 +321,8 @@ export const apps = {
   stacks: {
     kind: '类型',
     memberCount: (n: number) => `${n} 个成员`,
-    kinds: { app: '应用堆栈', 'run-group': '运行组堆栈' } as Record<string, string>,
+    submitting: '正在提交堆栈操作…',
+    kinds: { template: '应用堆栈', 'run-group': '运行组堆栈' } as Record<string, string>,
     search: '搜索堆栈名称或服务名',
     create: '新建堆栈',
     cols: {

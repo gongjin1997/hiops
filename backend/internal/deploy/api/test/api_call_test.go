@@ -633,8 +633,8 @@ func TestPlatformAPIUnconfirmedCancellation(t *testing.T) {
 
 func TestStackListRefreshesEmbeddedRun(t *testing.T) {
 	f := newAPIFixture(t)
-	// List holds its result set while GetRun performs a separate read.
-	f.db.SetMaxOpenConns(2)
+	// A page and its execution details must share one read transaction.
+	f.db.SetMaxOpenConns(1)
 	mux, _ := f.routes()
 	list := func() []api.StackRecord {
 		t.Helper()
@@ -667,8 +667,8 @@ func TestStackListRefreshesEmbeddedRun(t *testing.T) {
 		for _, missing := range []execution.Run{{ID: "run", EnvID: "other", Status: "succeeded"}, {ID: "different", EnvID: apiEnv, Status: "failed"}} {
 			f.run = missing
 			got := list()
-			if len(got) != 1 || got[0].Status != "running" || (got[0].Run != nil) != embedded || embedded && got[0].Run.Status != "running" {
-				t.Fatal("unavailable reference must retain stored projection")
+			if len(got) != 1 || got[0].Status != "running" || got[0].Run != nil {
+				t.Fatal("a missing execution must not expose an embedded run")
 			}
 		}
 	}
@@ -683,8 +683,10 @@ func TestStackListRefreshesEmbeddedRun(t *testing.T) {
 		t.Fatal("invented run")
 	}
 	f.docs["stack"] = []byte(`{"id":"stack","executionRunId":"read-error","status":"pending","run":{"id":"read-error","status":"pending"}}`)
-	if got := list(); len(got) != 1 || got[0].Run == nil || got[0].Run.Status != "pending" || got[0].Status != "pending" {
-		t.Fatal("read error must preserve snapshot")
+	for _, path := range []string{"deploy/stacks", "deploy/stacks/stack"} {
+		if raw := invokeAPI(t, mux, "GET", path, nil, 500); bytes.Contains(raw, []byte("read-error")) {
+			t.Fatal("read error returned stored snapshot")
+		}
 	}
 	denied := httptest.NewRecorder()
 	mux.ServeHTTP(denied, httptest.NewRequest("GET", "/api/v1/environments/other/deploy/stacks", nil))
@@ -920,6 +922,13 @@ func TestStackRunOwnershipAndCrossReferenceBinding(t *testing.T) {
 
 			// List & detail projection checks.
 			for _, path := range []string{"deploy/stacks", "deploy/stacks/stack"} {
+				if tc.st.ExecutionRunID == "read-error" {
+					raw := invokeAPI(t, mux, "GET", path, nil, 500)
+					if bytes.Contains(raw, []byte("other-run")) {
+						t.Fatal("read error returned unrelated steps")
+					}
+					continue
+				}
 				raw := invokeAPI(t, mux, "GET", path, nil, 200)
 				var got api.StackRecord
 				if path == "deploy/stacks" {

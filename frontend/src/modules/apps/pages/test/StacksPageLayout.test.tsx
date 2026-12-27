@@ -181,6 +181,7 @@ describe('StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
       )
 
       return {
+        client,
         router,
         ...render(
           <TestShell>
@@ -285,6 +286,22 @@ describe('StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
     expect(screen.queryByRole('columnheader', { name: msg.apps.stacks.cols.actions })).toBeNull()
     expect(within(roRow).queryByRole('button', { name: '选择版本后部署' })).toBeNull()
     expect(within(roRow).queryByRole('button', { name: msg.common.more })).toBeNull()
+
+    cleanup()
+    const shifted = mountStacks({ envClass: 'production' })
+    const row = (await screen.findByRole('link', { name: '历史失败无版本样例堆栈' })).closest('tr')!
+    const posted = () => requests.filter((r) => r.method === 'POST').length
+    const initial = posted()
+    fireEvent.click(within(row).getByRole('button', { name: msg.apps.stacks.retry }))
+    await screen.findByRole('dialog')
+    await act(async () => {
+      shifted.client.setQueryData(authKeys.navigation('prod'), {
+        environmentId: 'prod',
+        permissions: ['deploy.stack:read'],
+      })
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(posted()).toBe(initial)
     expect(within(roRow).queryByRole('button', { name: msg.apps.stacks.retry })).toBeNull()
   })
 
@@ -431,4 +448,79 @@ it('待核对的堆栈列表每十五秒刷新，切换绑定或环境时立即�
   expect(calls).toHaveLength(4)
   expect(screen.queryByText('迟到堆栈')).toBeNull()
   expect(screen.getByText('乙区新堆栈')).toBeTruthy()
+})
+
+it('堆栈状态和类型传给服务端，翻页沿用筛选，重置后从首页重新取数', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  })
+  client.setQueryData(authKeys.me, { user: { id: 'u1', name: '执行人' } })
+  client.setQueryData(envKeys.list, [{ id: 'lab', appId: 'a', name: '甲区', class: 'staging' }])
+  client.setQueryData(authKeys.navigation('lab'), {
+    environmentId: 'lab',
+    permissions: ['deploy.stack:read', 'deploy.stack:execute'],
+  })
+  const requests: Record<string, string>[] = []
+  let reply!: (r: Response) => void
+  const row = (name: string, status: string) => ({
+    id: name,
+    name,
+    status,
+    templateId: 'tpl',
+    templateVersion: 'v1',
+  })
+  vi.stubGlobal('fetch', async (input: string) => {
+    const url = new URL(input, 'http://local')
+    if (!url.pathname.endsWith('/deploy/stacks')) return Response.json({ items: [] })
+    const q = Object.fromEntries(url.searchParams)
+    requests.push(q)
+    if (q.before)
+      return new Promise<Response>((done) => {
+        reply = done
+      })
+    return Response.json(
+      q.status === 'failed'
+        ? { items: [row('失败记录甲', 'failed')], nextCursor: '42' }
+        : { items: [row('最新部署', 'succeeded')] },
+    )
+  })
+  const router = createMemoryRouter(
+    [{ path: '/console/env/:env/apps/stacks', element: <StacksPage /> }],
+    { initialEntries: ['/console/env/lab/apps/stacks?q=orders&kind=template&status=failed'] },
+  )
+  render(
+    <TestShell>
+      <QueryClientProvider client={client}>
+        <ConfirmProvider>
+          <RouterProvider router={router} />
+        </ConfirmProvider>
+      </QueryClientProvider>
+    </TestShell>,
+  )
+  await waitFor(() => expect(requests).toHaveLength(1))
+  const filters = { q: 'orders', kind: 'template', status: 'failed', limit: '20' }
+  expect(requests[0]).toEqual(filters)
+  await screen.findByText('失败记录甲')
+  fireEvent.click(screen.getByRole('button', { name: msg.common.nextPage }))
+  await waitFor(() => expect(requests).toHaveLength(2))
+  expect(requests[1]).toEqual({ ...filters, before: '42' })
+  expect(new URLSearchParams(router.state.location.search).get('before')).toBe('42')
+  expect(screen.getByText('失败记录甲')).toBeTruthy()
+  expect(
+    screen.getByRole<HTMLButtonElement>('button', { name: msg.apps.stacks.retry }).disabled,
+  ).toBe(true)
+  await act(async () => {
+    reply(Response.json({ items: [row('失败记录乙', 'failed')] }))
+  })
+  await screen.findByText('失败记录乙')
+  expect(screen.queryByText('失败记录甲')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: msg.common.reset }))
+  await screen.findByText('最新部署')
+  expect(requests).toEqual([filters, { ...filters, before: '42' }, { limit: '20' }])
+  expect(router.state.location.search).toBe('')
+  expect(screen.queryByText('失败记录乙')).toBeNull()
+  await act(() =>
+    router.navigate('/console/env/lab/apps/stacks?kind=template&q=orders&status=succeeded'),
+  )
+  await waitFor(() => expect(requests.at(-1)).toEqual({ ...filters, status: 'succeeded' }))
 })

@@ -90,7 +90,9 @@ export function Component() {
       {/* 原来的页签地址（D51）：堆栈列表按类型筛选 */}
       <Route
         path="stacks/app"
-        element={<Navigate replace to={{ pathname: '..', search: '?kind=app' }} relative="path" />}
+        element={
+          <Navigate replace to={{ pathname: '..', search: '?kind=template' }} relative="path" />
+        }
       />
       <Route
         path="stacks/run-groups"

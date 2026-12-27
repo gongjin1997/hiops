@@ -110,6 +110,22 @@ func (c *apiConn) insertColumns(args []driver.NamedValue, batch bool) (string, s
 	return args[0].Value.(string), args[1].Value.(string), columns
 }
 
+type apiStackRef struct {
+	ExecutionRunID string `json:"executionRunId"`
+}
+
+func (c *apiConn) sharedRun(selfID, wantRun string) bool {
+	if wantRun == "" {
+		return false
+	}
+	for id, raw := range c.docs {
+		var doc apiStackRef
+		if id != selfID && json.Unmarshal(raw, &doc) == nil && doc.ExecutionRunID == wantRun {
+			return true
+		}
+	}
+	return false
+}
 func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
 	arg := func(i int) any { return args[i-1].Value }
 	has := func(s string) bool { return strings.Contains(q, s) }
@@ -198,23 +214,14 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		id := arg(1).(string)
 		return singleAPI(c.docs["versions/"+id], c.docs[id])
 	case has("SELECT EXISTS(SELECT 1 FROM deploy_stacks WHERE family='dp_stack_v1' AND id<>$1 AND payload->>'executionRunId'=$2)"):
-		selfID, wantRun := arg(1).(string), arg(2).(string)
-		shared := false
-		for docID, raw := range c.docs {
-			if docID == selfID || len(raw) == 0 {
-				continue
-			}
-			var doc struct {
-				ExecutionRunID string `json:"executionRunId"`
-			}
-			if json.Unmarshal(raw, &doc) == nil && doc.ExecutionRunID != "" && doc.ExecutionRunID == wantRun {
-				shared = true
-				break
-			}
+		return singleAPI(c.sharedRun(str(1), str(2)))
+	case has("SELECT d.id,d.seq,d.payload,"):
+		if arg(1).(int64) > 0 {
+			return none, nil
 		}
-		return singleAPI(shared)
-	case has("SELECT id, seq, payload FROM deploy_stacks WHERE family='dp_stack_v1'"):
-		return singleAPI("stack", int64(1), c.docs["stack"])
+		var doc apiStackRef
+		_ = json.Unmarshal(c.docs["stack"], &doc)
+		return singleAPI("stack", int64(1), c.docs["stack"], c.sharedRun("stack", doc.ExecutionRunID))
 	case has("SELECT payload FROM deploy_"):
 		if arg(1) == "stack-read-error" {
 			return nil, errors.New(testMarker)
@@ -293,10 +300,18 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		}
 		fallthrough
 	case has("FROM exec_runs WHERE id="):
-		if arg(1) == "read-error" || c.failCompletedRead && r.Status == execution.StatusSucceeded {
+		id := arg(1)
+		if has("WHERE id=ANY($1)") {
+			var ids pq.StringArray
+			if err := ids.Scan(id); err != nil || len(ids) != 1 {
+				c.t.Fatal("unexpected run ID page")
+			}
+			id = ids[0]
+		}
+		if id == "read-error" || c.failCompletedRead && r.Status == execution.StatusSucceeded {
 			return nil, errors.New(testMarker)
 		}
-		if arg(1) != r.ID || has("AND environment_id=$2") && arg(2) != r.EnvID {
+		if id != r.ID || has("AND environment_id=$2") && arg(2) != r.EnvID {
 			return none, nil
 		}
 		inputs := []byte(r.Inputs)
