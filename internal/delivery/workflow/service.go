@@ -598,7 +598,9 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	}
 	if len(manualRemoveIDs) > 0 {
 		if err := writePlanRows(ctx, tx, len(manualRemoveIDs), `UPDATE delivery_v2_plan_items
- SET execution_status=$4, reason=$5 WHERE env_id=$1 AND project_id=$2 AND id=ANY($3)`,
+ SET execution_status=$4, reason=$5, check_status='pending', check_details='{}', duration_ms=0,
+     started_at=NULL, finished_at=NULL, last_error=''
+ WHERE env_id=$1 AND project_id=$2 AND id=ANY($3)`,
 			envID, projectID, pq.Array(manualRemoveIDs), ExecStatusPendingManualConfirm,
 			"版本未提供卸载脚本，请在主机手工处理后点击“确认已下线”"); err != nil {
 			return Project{}, err
@@ -980,6 +982,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	}
 	if err := writePlanRows(ctx, tx, len(execItems), `UPDATE delivery_v2_plan_items AS item
  SET execution_id=$3, execution_step_id=link.step_id, execution_status='pending',
+     check_status='pending', check_details='{}', duration_ms=0,
      attempt_count=item.attempt_count+1, started_at=NULL, finished_at=NULL, last_error=''
  FROM unnest($4::text[], $5::text[]) AS link(item_id, step_id)
  WHERE item.env_id=$1 AND item.project_id=$2 AND item.id=link.item_id`,
@@ -1468,7 +1471,8 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 			itemIDs[i] = it.ID
 		}
 		if err := writePlanRows(ctx, tx, len(itemIDs), `UPDATE delivery_v2_plan_items
- SET execution_status='pending',attempt_count=attempt_count+1,started_at=NULL,finished_at=NULL,last_error=''
+ SET execution_status='pending',check_status='pending',check_details='{}',duration_ms=0,
+     attempt_count=attempt_count+1,started_at=NULL,finished_at=NULL,last_error=''
  WHERE env_id=$1 AND project_id=$2 AND execution_id=$3 AND id=ANY($4)`,
 			envID, projectID, run.ID, pq.Array(itemIDs)); err != nil {
 			return Project{}, retryUncertain(run.ID)

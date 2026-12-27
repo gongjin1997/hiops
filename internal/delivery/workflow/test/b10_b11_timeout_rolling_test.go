@@ -476,6 +476,11 @@ func TestDeliveryRetryScopePostgres(t *testing.T) {
 				planExec(t, h.DB, "UPDATE exec_targets SET status='succeeded_with_warnings' WHERE run_id=$1 AND target_key=$2", first.ExecutionRunID, keep.TargetKey)
 				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_status='succeeded_with_warnings' WHERE id=$1", keep.ID)
 			}
+			// The previous attempt may have health-check evidence, including
+			// a pass. Only a new attempt invalidates it for that instance.
+			planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET duration_ms=321,
+ check_status=CASE WHEN waived THEN check_status ELSE 'passed' END,
+ check_details='{"previous":true}' WHERE execution_id=$1`, first.ExecutionRunID)
 			var retry workflow.Project
 			h.API("POST", f.path+"/actions/retry", map[string]any{}, 202, &retry)
 			if retry.ParamSnapshotID != first.ParamSnapshotID || retry.ExecutionRunID == "" || len(retry.PlanItems) != 2 {
@@ -493,8 +498,13 @@ func TestDeliveryRetryScopePostgres(t *testing.T) {
 					if it.ExecutionID != first.ExecutionRunID || it.AttemptCount != 1 || it.ExecutionStatus == "pending" || (mode != "warnings" && !it.Waived) {
 						t.Errorf("changed excluded host: status=%s attempt=%d", it.ExecutionStatus, it.AttemptCount)
 					}
+					if it.DurationMS != 321 || !strings.Contains(string(it.CheckDetails), "previous") || mode == "warnings" && it.CheckStatus != "passed" {
+						t.Error("excluded host lost its own check or duration")
+					}
 				} else if it.ExecutionID != retry.ExecutionRunID || it.ExecutionStatus != "pending" || it.AttemptCount != 2 {
 					t.Errorf("unbound retry: status=%s attempt=%d", it.ExecutionStatus, it.AttemptCount)
+				} else if it.CheckStatus != "pending" || string(it.CheckDetails) != "{}" || it.DurationMS != 0 {
+					t.Errorf("new attempt inherited check=%s details=%s duration=%d", it.CheckStatus, it.CheckDetails, it.DurationMS)
 				}
 			}
 			var pending, excluded, locks int
