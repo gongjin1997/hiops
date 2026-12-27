@@ -2886,19 +2886,27 @@ func (s *Service) CancelProject(ctx context.Context, envID, projectID, reason, a
 			}
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, finished_at=now(), updated_at=now() WHERE env_id=$1 AND id=$2`,
-		envID, projectID, StatusAbandoned); err != nil {
+	abandoned, err := scanProjectRow(tx.QueryRowContext(ctx, `UPDATE delivery_v2_projects
+ SET status=$3, finished_at=now(), updated_at=now() WHERE env_id=$1 AND id=$2 RETURNING `+projectColumns,
+		envID, projectID, StatusAbandoned))
+	if err != nil || abandoned.Status != StatusAbandoned {
+		return Project{}, planWriteError()
+	}
+	if err := loadProjectDetails(ctx, tx, &abandoned); err != nil || abandoned.AcceptanceReportID != "" {
+		return Project{}, planWriteError()
+	}
+	reason = strings.TrimSpace(reason)
+	if err := s.appendEventTx(ctx, tx, projectID, envID, "project.abandoned", proj.CurrentStep, StatusAbandoned,
+		"已放弃交付工程："+reason, actorID, nil); err != nil {
+		return Project{}, planWriteError()
+	}
+	if err := commitProjectAction(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.abandon", projectID, map[string]any{
+		"reason": reason,
+	}); err != nil {
 		return Project{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return Project{}, err
-	}
-	s.appendEvent(ctx, projectID, envID, "project.abandoned", proj.CurrentStep, StatusAbandoned,
-		"已放弃交付工程："+strings.TrimSpace(reason), actorID, nil)
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.project.abandon", projectID, map[string]any{
-		"reason": strings.TrimSpace(reason),
-	})
-	return s.GetProject(ctx, envID, projectID)
+	return projectView(EvalContext{Project: abandoned, ParamsValid: true, PrecheckOK: true},
+		s.loadServiceSpecsForPlan(ctx, abandoned, abandoned.PlanItems, nil)), nil
 }
 
 // AcceptProject verifies ALL evidence gates under a FOR UPDATE project row lock and atomically seals
@@ -3069,40 +3077,40 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 	reportDigest := hex.EncodeToString(sum[:])
 	reportID := store.UID()
 
-	res, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
+	// Concurrent accepts have already returned the original report under
+	// the row lock above. A missing write here is a failure, not a replay.
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, current_step='accept', finished_at=$4, updated_at=$4
- WHERE env_id=$1 AND id=$2 AND status <> 'accepted'`, envID, proj.ID, StatusAccepted, acceptedAt)
-	if err != nil {
-		return AcceptanceReport{}, err
+ WHERE env_id=$1 AND id=$2 AND status <> 'accepted'`, envID, proj.ID, StatusAccepted, acceptedAt); err != nil {
+		return AcceptanceReport{}, planWriteError()
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		_ = tx.Rollback()
-		return s.GetAcceptanceReport(ctx, envID, projectID)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_acceptance_reports(
+	report, err := scanAcceptanceReport(tx.QueryRowContext(ctx, `INSERT INTO delivery_acceptance_reports(
  id, project_id, env_id, product, scenario, version_id, version,
  manifest_digest, plan_digest, report_digest, snapshot_json,
  executor, approver, accepted_by, accepted_at
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING `+reportColumns,
 		reportID, proj.ID, envID, proj.Product, proj.Scenario, snapshot.VersionID, snapshot.Version,
 		snapshot.ManifestDigest, proj.PlanDigest, reportDigest, snapBytes,
 		proj.CreatedBy, "", actorID, acceptedAt,
-	); err != nil {
-		return AcceptanceReport{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return AcceptanceReport{}, err
+	))
+	if err != nil || report.ID != reportID || report.ProjectID != projectID || report.EnvID != envID ||
+		report.ReportDigest != reportDigest || report.Snapshot.ProjectID != projectID {
+		return AcceptanceReport{}, planWriteError()
 	}
 
-	s.appendEvent(ctx, proj.ID, envID, "project.accepted", "accept", StatusAccepted,
+	if err := s.appendEventTx(ctx, tx, proj.ID, envID, "project.accepted", "accept", StatusAccepted,
 		fmt.Sprintf("交付工程已验收并固化不可变报告（摘要 %s）", shortDigest(reportDigest)), actorID,
-		map[string]any{"reportId": reportID, "reportDigest": reportDigest})
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.project.accept", proj.ID, map[string]any{
+		map[string]any{"reportId": reportID, "reportDigest": reportDigest}); err != nil {
+		return AcceptanceReport{}, planWriteError()
+	}
+	if err := commitProjectAction(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.accept", proj.ID, map[string]any{
 		"reportId":     reportID,
 		"reportDigest": reportDigest,
 		"planDigest":   proj.PlanDigest,
-	})
-	return s.GetAcceptanceReport(ctx, envID, proj.ID)
+	}); err != nil {
+		return AcceptanceReport{}, err
+	}
+	return report, nil
 }
 
 // ListEventsAfter loads append-only project events after afterSeq for SSE resume.
