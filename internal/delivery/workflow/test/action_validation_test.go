@@ -62,6 +62,9 @@ func TestDeliveryActionInputPostgres(t *testing.T) {
 		{"unused-false", "/actions/abandon", `{"forceStop":false}`, 422, []string{"forceStop"}},
 		{"stop-parameters", "/actions/stop", `{"useLatestParams":true,"maxConcurrency":2}`, 422, []string{"maxConcurrency", "useLatestParams"}},
 		{"plan-parameters", "/plan", `{"batchSize":2}`, 422, []string{"batchSize"}},
+		{"start-empty-revision", "/actions/start", `{"expectedExecutionRevision":""}`, 422, []string{"expectedExecutionRevision"}},
+		{"retry-null-revision", "/actions/retry", `{"expectedExecutionRevision":null}`, 422, []string{"expectedExecutionRevision"}},
+		{"stop-irrelevant-revision", "/actions/stop", `{"expectedExecutionRevision":"bad"}`, 422, []string{"expectedExecutionRevision"}},
 		{"start-latest", "/actions/start", `{"useLatestParams":true}`, 422, []string{"useLatestParams"}},
 		{"retry-reinstall", "/actions/retry", `{"forceReinstallServices":["lab"]}`, 422, []string{"forceReinstallServices"}},
 		{"verify-command", "/actions/verify", `{"reason":"TEST_VALUE"}`, 422, []string{"reason"}},
@@ -104,4 +107,64 @@ func TestDeliveryActionInputPostgres(t *testing.T) {
 	if accepted.ProjectID != id {
 		t.Fatal("empty body did not accept the intended project")
 	}
+}
+
+func TestDeliveryExecutionRevisionPostgres(t *testing.T) {
+	read := func(t *testing.T, f planRegistryFixture) string {
+		t.Helper()
+		var p struct {
+			ExecutionRevision string `json:"executionRevision"`
+		}
+		f.h.API("GET", f.path, nil, http.StatusOK, &p)
+		if p.ExecutionRevision == "" {
+			t.Fatalf("project detail omitted executionRevision")
+		}
+		return p.ExecutionRevision
+	}
+	t.Run("identical replan", func(t *testing.T) {
+		f := newPlanRegistry(t, false)
+		first := f.plan(t, "/plan")
+		f.stageAdmission(t)
+		previous := read(t, f)
+		if previous != read(t, f) {
+			t.Fatal("unchanged detail replaced the revision")
+		}
+		second := f.plan(t, "/actions/replan")
+		if first.PlanDigest != second.PlanDigest || first.Items[0].ID == second.Items[0].ID {
+			t.Fatal("expected same plan digest with new item identities")
+		}
+		next := read(t, f)
+		if previous == next {
+			t.Fatal("replan reused old execution revision")
+		}
+		f.expectRollback(t, "/actions/start", map[string]any{"expectedExecutionRevision": previous}, 409)
+		f.h.API("POST", f.path+"/actions/start", map[string]any{"expectedExecutionRevision": next}, 202, nil)
+	})
+	t.Run("retry same run", func(t *testing.T) {
+		f, first := failedRollingGroup(t)
+		before := read(t, f)
+		var next workflow.Project
+		f.h.API("POST", f.path+"/actions/retry", map[string]any{"expectedExecutionRevision": before}, 202, &next)
+		if next.ExecutionRunID != first.ExecutionRunID || next.PlanItems[0].AttemptCount != 2 {
+			t.Fatal("expected in-place retry")
+		}
+		if next.ExecutionRevision != "" {
+			t.Fatal("an active run cannot be started or retried")
+		}
+		failRollingAttempt(t, f.h, next)
+		retried := read(t, f)
+		if retried == before {
+			t.Fatal("attempt count not covered")
+		}
+		for _, action := range []string{"start", "retry"} {
+			f.expectRollback(t, "/actions/"+action, map[string]any{"expectedExecutionRevision": before}, 409)
+		}
+		f.h.API("POST", f.path+"/actions/waive", map[string]string{"planItemId": next.PlanItems[1].ID, "reason": "缩小范围"}, 200, nil)
+		reduced := read(t, f)
+		if reduced == retried {
+			t.Fatal("waiver did not update the execution revision")
+		}
+		f.expectRollback(t, "/actions/retry", map[string]any{"expectedExecutionRevision": retried, "useLatestParams": true}, 409)
+		f.h.API("POST", f.path+"/actions/retry", map[string]any{"expectedExecutionRevision": reduced, "useLatestParams": true}, 202, nil)
+	})
 }

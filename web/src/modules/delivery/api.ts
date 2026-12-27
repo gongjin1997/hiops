@@ -153,6 +153,7 @@ export interface DeliveryProject {
   selectedServices?: string[]
   forceReinstallServices?: string[]
   planDigest?: string
+  executionRevision?: string
   planFrozen: boolean
   precheckRunId?: string
   executionRunId?: string

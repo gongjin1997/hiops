@@ -617,8 +617,61 @@ describe('工程命令拒绝与服务端状态', () => {
     },
   )
 
+  it.each([
+    { name: '开始执行', action: 'start' },
+    { name: '重试失败项', action: 'retry' },
+  ])('$action 带上工程详情的执行版本，重读变化后须重新确认', async ({ name, action }) => {
+    const data = project({ allowedActions: [action], executionRevision: 'revision-a' })
+    const client = mount(data, 'deploy_run')
+    fireEvent.click(button(name))
+    await screen.findByRole('dialog')
+    client.setQueryData(deliveryKeys.project('lab', 'p1'), {
+      ...data,
+      executionRevision: 'revision-b',
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await screen.findByText(/计划或执行结果已更新/)
+    expect(calls('POST')).toEqual([])
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(
+        Response.json({ ...data, status: 'running', allowedActions: ['stop'] }),
+      )
+    fireEvent.click(button(name))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name }))
+    await waitFor(() => expect(calls('POST')).toEqual([detail + '/actions/' + action]))
+    const call = vi.mocked(fetch).mock.calls.find(([, req]) => req?.method === 'POST')!
+    expect(JSON.parse(String(call[1]?.body))).toEqual({
+      expectedExecutionRevision: 'revision-b',
+      ...(action === 'retry' && { useLatestParams: false }),
+    })
+  })
+
+  it('生产二次确认期间同一执行重试并失败，旧弹窗失效且不能自动重开', async () => {
+    const data = project({
+      status: 'failed',
+      allowedActions: ['retry'],
+      executionRunId: 'same-run',
+      executionRevision: 'revision-a',
+    })
+    const client = mount(data, 'deploy_run', permissions, true)
+    const name = '重试失败项'
+    fireEvent.click(button(name))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name }))
+    await screen.findByText('生产 · 演示环境')
+    client.setQueryData(deliveryKeys.project('lab', 'p1'), {
+      ...data,
+      executionRevision: 'revision-b',
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    client.setQueryData(deliveryKeys.project('lab', 'p1'), data)
+    await screen.findByText(/计划或执行结果已更新/)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(calls('POST')).toEqual([])
+  })
+
   it('生产确认的 422 留在二次确认框，切工程时彻底清除旧操作', async () => {
-    const data = project({ allowedActions: ['start'] })
+    const data = project({ allowedActions: ['start'], executionRevision: 'revision-a' })
     vi.mocked(fetch)
       .mockResolvedValueOnce(error(422, '环境名称已变化', 'production_confirm_required'))
       .mockResolvedValueOnce(Response.json({ ...data, name: '已刷新' }))
@@ -646,6 +699,7 @@ describe('工程命令拒绝与服务端状态', () => {
     expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toEqual({
       batchSize: 3,
       failureTolerancePercent: 0,
+      expectedExecutionRevision: 'revision-a',
       confirmEnvironment: '演示环境',
     })
     fireEvent.click(screen.getByText('切工程'))

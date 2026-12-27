@@ -115,6 +115,7 @@ export interface ActionRequest {
   batchSize?: number;
   confirmEnvironment?: string;
   expectedAttemptCount?: number;
+  expectedExecutionRevision?: string;
   expectedExecutionRunId?: string;
   expectedVerifyRunId?: string;
   failureTolerancePercent?: number;
@@ -2944,6 +2945,7 @@ export interface Project {
   currentStep: string;
   description?: string;
   envId: string;
+  executionRevision?: string;
   executionRunId?: string;
   finishedAt?: string;
   forceReinstallServices?: string[];

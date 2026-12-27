@@ -56,6 +56,10 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 			}
 		}
 	case "start", "retry":
+		req.ExpectedExecutionRevision = text("expectedExecutionRevision", "执行范围版本")
+		if body.Has("expectedExecutionRevision") && !body.Bad("expectedExecutionRevision") && !validSHA256(req.ExpectedExecutionRevision) {
+			body.Reject("expectedExecutionRevision", "请原样传回工程详情中的执行范围版本")
+		}
 		req.ConfirmEnvironment = text("confirmEnvironment", "生产环境名称")
 		read("overallTimeoutSeconds", "整体超时秒数须为整数", &req.OverallTimeoutSeconds)
 		read("batchSize", "每批主机数须为整数", &req.BatchSize)
@@ -120,10 +124,11 @@ func (req ActionRequest) checkItemAttempt(attempt int) error {
 
 func (req ActionRequest) overrides() ExecutionOverrides {
 	return ExecutionOverrides{
-		OverallTimeoutSeconds:   req.OverallTimeoutSeconds,
-		BatchSize:               req.BatchSize,
-		MaxConcurrency:          req.MaxConcurrency,
-		FailureTolerancePercent: req.FailureTolerancePercent,
+		ExpectedExecutionRevision: req.ExpectedExecutionRevision,
+		OverallTimeoutSeconds:     req.OverallTimeoutSeconds,
+		BatchSize:                 req.BatchSize,
+		MaxConcurrency:            req.MaxConcurrency,
+		FailureTolerancePercent:   req.FailureTolerancePercent,
 	}
 }
 

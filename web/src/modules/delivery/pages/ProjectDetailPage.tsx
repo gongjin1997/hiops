@@ -15,7 +15,7 @@ import {
   useCurrentEnvironment,
   useRequiredEnvId,
 } from '@/lib/env'
-import { formatDuration } from '@/lib/format'
+import { ProjectExecutionDialog, type ExecutionChoice } from '../sections/ProjectExecutionDialog'
 import { errorText } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { openStream } from '@/lib/request/stream'
@@ -34,21 +34,15 @@ import {
   projectAllows,
   projectPrechecks,
   projectReadOnly,
-  retryConfirmMessage,
-  startConfirmMessage,
 } from '../util'
 import s from '../delivery.module.css'
 import {
   Button,
-  Checkbox,
   ConfirmProvider,
   ErrorState,
-  Form,
-  FormModal,
   Loading,
   Mono,
   Notice,
-  NumberInput,
   ObjectSummary,
   PageLoading,
   Panel,
@@ -64,11 +58,6 @@ import {
 
 const D = msg.delivery
 const DT = D.detail
-type StartSettings = Pick<
-  ActionRequest,
-  'overallTimeoutSeconds' | 'batchSize' | 'maxConcurrency' | 'failureTolerancePercent'
->
-
 export function ProjectDetailPage() {
   const env = useRequiredEnvId()
   const { id = '', step } = useParams<{ id: string; step?: string }>()
@@ -127,16 +116,7 @@ function ProjectWorkspace({
   const project = query.data
   usePageCrumbs([project && { label: project.name }])
   const qc = useQueryClient()
-  const [startOpen, setStartOpen] = useState(false)
-  const [startSettings, setStartSettings] = useState<StartSettings>({})
-  const startInput = (field: keyof StartSettings) => ({
-    precision: 0,
-    value: startSettings[field],
-    onChange: (value: number | null) =>
-      setStartSettings((prev) => ({ ...prev, [field]: value ?? undefined })),
-  })
-  const [retryOpen, setRetryOpen] = useState(false)
-  const [retryUseLatest, setRetryUseLatest] = useState(false)
+  const [choice, setChoice] = useState<ExecutionChoice | 'expired' | null>(null)
 
   const streaming =
     project?.status === 'running' ||
@@ -184,12 +164,7 @@ function ProjectWorkspace({
     {
       invalidate: [deliveryKeys.projects(env), deliveryKeys.prechecks(env, id)],
       errorToast: false,
-      onSuccess: () => {
-        setStartOpen(false)
-        setStartSettings({})
-        setRetryOpen(false)
-        setRetryUseLatest(false)
-      },
+      onSuccess: () => setChoice(null),
     },
   )
 
@@ -244,10 +219,17 @@ function ProjectWorkspace({
     !awaitingManualRemoval(project)
   const canStart = canRun && projectAllows(project, 'start')
   const canRetry = canRun && projectAllows(project, 'retry')
+  const requestedExecution = choice === 'expired' ? null : choice
+  const changed =
+    !!requestedExecution &&
+    (requestedExecution.revision !== project?.executionRevision ||
+      requestedExecution.confirmEnvironment !== prod.confirmEnvironment)
+  const permitted = requestedExecution?.action === 'start' ? canStart : canRetry
+  const active = !changed && permitted ? requestedExecution : null
   useEffect(() => {
-    if (!canStart) setStartOpen(false)
-    if (!canRetry) setRetryOpen(false)
-  }, [canStart, canRetry])
+    if (changed) setChoice('expired')
+    else if (requestedExecution && !permitted) setChoice(null)
+  }, [changed, requestedExecution, permitted])
 
   if (query.isLoading) {
     return (
@@ -270,17 +252,16 @@ function ProjectWorkspace({
 
   const readOnly = projectReadOnly(project)
   const { missing } = checks
-  const retryBody = retryConfirmMessage(project)
-  const startBody = startConfirmMessage(project)
-  // The server estimates again with the operator's batch size. Never
-  // submit an untouched suggestion as a manual timeout override.
-  const suggested =
-    startSettings.batchSize === undefined ? project.suggestedTimeoutSeconds : undefined
+  function openExecution(action: ExecutionChoice['action']) {
+    act.reset()
+    setChoice({
+      action,
+      revision: project?.executionRevision,
+      confirmEnvironment: prod.confirmEnvironment,
+    })
+  }
   const formError =
-    !prod.isProd &&
-    act.isError &&
-    typeof act.variables !== 'string' &&
-    (act.variables.action === 'start' ? startOpen || !canStart : retryOpen || !canRetry)
+    act.isError && typeof act.variables !== 'string' && (!prod.isProd || !active)
       ? errorText(act.error)
       : undefined
   const primaryActions = (
@@ -321,14 +302,7 @@ function ProjectWorkspace({
         </Button>
       )}
       {canRetry && (
-        <Button
-          loading={act.isPending}
-          onClick={() => {
-            act.reset()
-            setRetryUseLatest(false)
-            setRetryOpen(true)
-          }}
-        >
+        <Button loading={act.isPending} onClick={() => openExecution('retry')}>
           {DT.actions.retry}
         </Button>
       )}
@@ -336,11 +310,7 @@ function ProjectWorkspace({
         <Button
           variant={canRetry ? 'outline' : 'default'}
           loading={act.isPending}
-          onClick={() => {
-            act.reset()
-            setStartSettings({})
-            setStartOpen(true)
-          }}
+          onClick={() => openExecution('start')}
         >
           {DT.actions.start}
         </Button>
@@ -428,9 +398,10 @@ function ProjectWorkspace({
           }
         >
           <div className="flex flex-col gap-4">
-            {formError && !(startOpen && canStart) && !(retryOpen && canRetry) && (
-              <Notice type="error">{formError}</Notice>
+            {choice === 'expired' && !act.isPending && !formError && (
+              <Notice type="warning">{DT.executionChanged}</Notice>
             )}
+            {formError && !active && <Notice type="error">{formError}</Notice>}
             {!readOnly && missing.length > 0 && (
               <Notice type="error">
                 {D.precheck.missingVersion(
@@ -477,121 +448,22 @@ function ProjectWorkspace({
           </div>
         </Panel>
       </SplitPanel>
-      <FormModal
-        open={startOpen && canStart}
-        title={DT.startTitle(project.name)}
-        submitText={DT.actions.start}
-        submitting={act.isPending}
-        error={formError}
-        onClose={() => {
-          setStartOpen(false)
-          act.reset()
-        }}
-        onSubmit={() => {
-          if (!canStart || act.isPending) return
-          const payload = {
-            action: 'start',
-            ...startSettings,
-            confirmEnvironment: prod.confirmEnvironment,
-          }
-          if (prod.isProd) {
-            void confirm({
-              title: DT.startTitle(project.name),
-              content:
-                startBody +
-                DT.startOptions(
-                  startSettings.overallTimeoutSeconds,
-                  startSettings.batchSize,
-                  startSettings.maxConcurrency,
-                  startSettings.failureTolerancePercent,
-                ),
-              okText: DT.actions.start,
-              ...prod.confirmProps,
-              onOk: () => act.mutateAsync(payload),
-            })
-            return
-          }
-          act.mutate(payload)
-        }}
-      >
-        <div className="flex flex-col gap-3">
-          <p>{startBody}</p>
-          {(project.reinstallItems ?? []).length > 0 && (
-            <Notice type="warning">
-              {DT.reinstallNotice(
-                (project.reinstallItems ?? []).length,
-                project.reinstallItems ?? [],
-              )}
-            </Notice>
-          )}
-          <Form>
-            <Form.Item
-              label={DT.overallTimeoutLabel}
-              extra={
-                suggested
-                  ? DT.overallTimeoutHelp(suggested, formatDuration(suggested))
-                  : DT.batchTimeoutHelp
-              }
-            >
-              <NumberInput
-                min={60}
-                max={86400}
-                step={300}
-                placeholder={suggested ? String(suggested) : DT.autoTimeout}
-                {...startInput('overallTimeoutSeconds')}
-              />
-            </Form.Item>
-            <Form.Item label={DT.batchSizeLabel}>
-              <NumberInput min={1} max={1000} {...startInput('batchSize')} />
-            </Form.Item>
-            <Form.Item label={DT.maxConcurrencyLabel}>
-              <NumberInput min={1} max={1000} {...startInput('maxConcurrency')} />
-            </Form.Item>
-            <Form.Item label={DT.failureToleranceLabel}>
-              <NumberInput min={0} max={100} {...startInput('failureTolerancePercent')} />
-            </Form.Item>
-          </Form>
-        </div>
-      </FormModal>
-      <FormModal
-        open={retryOpen && canRetry}
-        title={DT.retryTitle}
-        submitText={DT.actions.retry}
-        submitting={act.isPending}
-        error={formError}
-        onClose={() => {
-          act.reset()
-          setRetryOpen(false)
-          setRetryUseLatest(false)
-        }}
-        onSubmit={() => {
-          if (!canRetry || act.isPending) return
-          if (prod.isProd) {
-            void confirm({
-              title: DT.retryTitle,
-              content: retryBody,
-              okText: DT.actions.retry,
-              ...prod.confirmProps,
-              onOk: () =>
-                act.mutateAsync({
-                  action: 'retry',
-                  useLatestParams: retryUseLatest,
-                  confirmEnvironment: prod.confirmEnvironment,
-                }),
-            })
-            return
-          }
-          act.mutate({ action: 'retry', useLatestParams: retryUseLatest })
-        }}
-      >
-        <div className="flex flex-col gap-3">
-          <p>{retryBody}</p>
-          <Checkbox checked={retryUseLatest} onChange={(next) => setRetryUseLatest(next)}>
-            {DT.retryUseLatestParams}
-          </Checkbox>
-          <span className="text-13 text-muted-foreground">{DT.retryUseLatestParamsHelp}</span>
-        </div>
-      </FormModal>
+      {active && (
+        <ConfirmProvider>
+          <ProjectExecutionDialog
+            project={project}
+            choice={active}
+            prod={prod}
+            error={formError}
+            submitting={act.isPending}
+            onExecute={(payload) => (prod.isProd ? act.mutateAsync(payload) : act.mutate(payload))}
+            onClose={() => {
+              setChoice(null)
+              act.reset()
+            }}
+          />
+        </ConfirmProvider>
+      )}
     </>
   )
 }

@@ -380,6 +380,9 @@ func projectView(ec EvalContext, specs map[version.ServiceKey]version.RolloutInp
 	proj := ec.Project
 	proj.StepTree = EvaluateStepTree(ec)
 	proj.AllowedActions = computeAllowedActions(proj, summary, ec.PrecheckOK && ec.ParamsValid)
+	if slices.Contains(proj.AllowedActions, "start") || slices.Contains(proj.AllowedActions, "retry") {
+		proj.ExecutionRevision = executionRevision(proj, proj.PlanItems)
+	}
 	proj.SuggestedTimeoutSeconds, proj.RolloutPolicies = ComputeRollout(proj.Scenario, proj.PlanItems, specs, ExecutionOverrides{})
 	proj.SkippedRollbackDatabases, proj.Warnings, proj.ReinstallItems = SummarizePlanNotices(proj.Scenario, proj.PlanItems)
 	if proj.SuggestedTimeoutSeconds == 0 {
@@ -401,6 +404,9 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	// so concurrent callers never exhaust the connection pool while waiting on row locks.
 	preProj, preItems, err := s.planSnapshot(ctx, envID, projectID, "start")
 	if err != nil {
+		return Project{}, err
+	}
+	if err := ov.checkRevision(preProj, preItems); err != nil {
 		return Project{}, err
 	}
 	if len(preItems) == 0 || preProj.PlanDigest == "" {
@@ -1228,6 +1234,9 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	}
 	if preProj.ExecutionRunID != before.ExecutionRunID {
 		return Project{}, retryUncertain(before.ExecutionRunID)
+	}
+	if err := ov.checkRevision(preProj, preItems); err != nil {
+		return Project{}, err
 	}
 	// B19 #1: Block retry with HTTP 409 listing ALL unconfirmed items before attempting any re-dispatch.
 	if err := checkUnconfirmedItems(preItems); err != nil {

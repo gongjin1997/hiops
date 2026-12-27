@@ -204,6 +204,7 @@ export const delivery = {
     replanTitle: (name: string) => `重新规划工程“${name}”？`,
     replanBody:
       '将保留已成功项作为历史，丢弃未成功项，并按最新现网台账与现场规划重新生成待执行计划。',
+    executionChanged: '计划或执行结果已更新，请重新核对本次范围后再确认。',
     startTitle: (name: string) => `开始执行“${name}”？`,
     startBody: (n?: number) =>
       n === 0

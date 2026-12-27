@@ -2,7 +2,9 @@ package workflow
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,6 +15,39 @@ import (
 
 	"github.com/lib/pq"
 )
+
+// The plan digest deliberately survives a replan with equivalent inputs.
+// A confirmation must also distinguish replacement rows, waivers, and new
+// attempts on a reused run. Exclude volatile durations and display metadata.
+func executionRevision(p Project, items []PlanItem) string {
+	h := sha256.New()
+	out := json.NewEncoder(h)
+	_ = out.Encode([]string{p.EnvID, p.ID, p.Product, p.Scenario, p.Status, p.CurrentStep, p.TargetVersionID,
+		p.PlanDigest, p.ExecutionRunID, p.VerifyRunID, p.ParamSnapshotID})
+	_ = out.Encode(p.PlanFrozen)
+	type itemState struct {
+		ID, Service, Target, Version, Action, Run, Step, Status, Check, Issue string
+		Attempt                                                               int
+		Waived                                                                bool
+	}
+	var state itemState
+	for i := range items {
+		it := &items[i]
+		state = itemState{
+			it.ID, it.ServiceName, it.TargetKey, it.ToVersionID, it.Action, it.ExecutionID, it.ExecutionStepID,
+			it.ExecutionStatus, it.CheckStatus, it.PlanIssue, it.AttemptCount, it.Waived,
+		}
+		_ = out.Encode(&state)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (ov ExecutionOverrides) checkRevision(p Project, items []PlanItem) error {
+	if ov.ExpectedExecutionRevision != "" && ov.ExpectedExecutionRevision != executionRevision(p, items) {
+		return &GateError{Status: http.StatusConflict, Message: "计划或执行结果已更新，请重新核对本次范围后再确认"}
+	}
+	return nil
+}
 
 // GetPlan returns the persisted plan preview and canonical digest for a project.
 func (s *Service) GetPlan(ctx context.Context, envID, projectID string) (DeliveryPlan, error) {
