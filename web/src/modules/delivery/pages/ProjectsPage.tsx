@@ -1,5 +1,6 @@
 // 交付工程（页面设计「交付工程」，列表模式）：一张填满的列表卡片。已验收的交付在“交付台账”菜单里。
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@/lib/router'
 
 import { Plus } from 'lucide-react'
@@ -8,6 +9,7 @@ import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { useListState } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
+import { isApiError } from '@/lib/request/errors'
 import { enc } from '@/lib/request/client'
 import {
   acceptanceReportUrl,
@@ -20,7 +22,7 @@ import {
 import { inProgress } from '@/lib/overview/projects'
 import summary from '@/lib/overview/summary.json'
 import { labelOf } from '@/lib/status'
-import { projectStageLabel, projectStageProgress } from '../util'
+import { projectAllows, projectStageLabel, projectStageProgress } from '../util'
 import {
   Button,
   type Column,
@@ -36,6 +38,7 @@ import {
   Tag,
   Time,
   TIME_WIDTH,
+  toast,
 } from '@/kit'
 
 // 1280 宽下默认的列放得下（DESIGN.md「表格」）：名称列不写宽度，拿余下的宽度；创建人默认隐藏，需要时在列设置里打开
@@ -56,15 +59,39 @@ export function ProjectsPage() {
   const projects = useProjects(env)
   const scenarios = useScenarios(env)
 
+  const client = useQueryClient()
   const abandon = useAction(
-    ({ id, reason }: { id: string; reason: string }) =>
-      executeProjectAction(env, id, 'abandon', { reason }),
+    ({ project, reason }: { project: DeliveryProject; reason: string }) =>
+      executeProjectAction(project.envId, project.id, 'abandon', {
+        reason,
+        expectedProjectUpdatedAt: project.updatedAt,
+      }),
     {
-      invalidate: [deliveryKeys.projects(env)],
+      invalidate: (_, { project }) => [
+        deliveryKeys.projects(project.envId),
+        deliveryKeys.project(project.envId, project.id),
+      ],
       success: L.abandoned,
       onSuccess: () => setAbandonTarget(null),
     },
   )
+
+  const current = abandonTarget && projects.data?.find((p) => p.id === abandonTarget.id)
+  const canConfirm = !!(
+    abandonTarget &&
+    current &&
+    !projects.error &&
+    canExec &&
+    env === abandonTarget.envId &&
+    current.updatedAt === abandonTarget.updatedAt &&
+    projectAllows(current, 'abandon')
+  )
+  useEffect(() => {
+    if (abandonTarget && !canConfirm && !abandon.isPending) {
+      setAbandonTarget(null)
+      void toast.info(L.abandonExpired)
+    }
+  }, [abandonTarget, canConfirm, abandon.isPending])
 
   const filteredProjects = useMemo(() => {
     const kw = list.q.trim().toLowerCase()
@@ -180,7 +207,7 @@ export function ProjectsPage() {
                     ),
                 }
               : false,
-            canExec && !r.readOnly && r.status !== 'accepted' && r.status !== 'abandoned'
+            canExec && projectAllows(r, 'abandon')
               ? {
                   key: 'abandon',
                   label: L.abandon,
@@ -236,10 +263,9 @@ export function ProjectsPage() {
         empty={list.filtered ? { title: L.noMatch } : { title: L.empty, description: L.emptyDesc }}
       />
       <ReasonModal
-        open={abandonTarget !== null}
+        open={canConfirm || (abandon.isPending && abandonTarget !== null)}
         title={abandonTarget ? L.abandonTitle(abandonTarget.name) : ''}
         label={L.abandonReason}
-        optional
         submitText={L.abandon}
         danger
         submitting={abandon.isPending}
@@ -247,7 +273,20 @@ export function ProjectsPage() {
           if (!abandon.isPending) setAbandonTarget(null)
         }}
         onSubmit={(reason) => {
-          if (abandonTarget) abandon.mutate({ id: abandonTarget.id, reason })
+          if (!canConfirm || !abandonTarget || abandon.isPending) return
+          abandon.mutate(
+            { project: abandonTarget, reason },
+            {
+              onError: (error) => {
+                if (!isApiError(error) || error.status !== 409) return
+                setAbandonTarget(null)
+                void client.invalidateQueries({ queryKey: deliveryKeys.projects(env) })
+                void client.invalidateQueries({
+                  queryKey: deliveryKeys.project(env, abandonTarget.id),
+                })
+              },
+            },
+          )
         }}
       >
         <p>{L.abandonBody}</p>

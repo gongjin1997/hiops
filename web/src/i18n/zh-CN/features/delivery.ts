@@ -49,6 +49,7 @@ export const delivery = {
     abandonBody: '放弃后工程只读，不能再发起执行；已经执行的结果保留在现网台账里。',
     abandonReason: '放弃原因',
     abandoned: '工程已放弃',
+    abandonExpired: '工程状态或权限已变更，请重新核对后再放弃。',
     empty: '还没有交付工程',
     emptyDesc: '交付工程把一个产品版本部署、升级或回滚到本环境，按步骤完成准备、执行和验收。',
     noMatch: '未找到匹配的工程',
@@ -171,8 +172,6 @@ export const delivery = {
       'confirm-succeeded': '确认成功',
       'abandon-item': '放弃处理',
       stop: '停止执行',
-      cancel: '放弃工程',
-      abandon: '放弃工程',
       accept: '验收',
     } as Record<string, string>,
     actionDone: {
