@@ -1,0 +1,273 @@
+package workflow
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/lib/pq"
+
+	"hiops/internal/delivery/version"
+	"hiops/internal/execution"
+	"hiops/internal/httpx"
+)
+
+type verificationChanges struct {
+	removed, unconfigured, running pq.StringArray
+}
+
+// The project lock serializes verification with other commands and receipts.
+// Each non-skipped item must be accounted for exactly once.
+func (v verificationChanges) applyTx(ctx context.Context, tx *sql.Tx, envID, projectID string) error {
+	n := len(v.removed) + len(v.unconfigured) + len(v.running)
+	if n == 0 {
+		return nil
+	}
+	return writePlanRows(ctx, tx, n, `UPDATE delivery_v2_plan_items AS i
+ SET check_status=q.state, check_details=q.details
+ FROM (
+   SELECT unnest($3::text[]) AS id, 'passed' AS state, '{"message":"已下线实例无需健康检查"}'::jsonb AS details
+   UNION ALL
+   SELECT unnest($4::text[]), 'unconfigured', '{"message":"服务未配置检查项，按规则不判失败"}'::jsonb
+   UNION ALL
+   SELECT unnest($5::text[]), 'running', '{"checks":[]}'::jsonb
+ ) AS q
+ WHERE i.env_id=$1 AND i.project_id=$2 AND i.id=q.id`, envID, projectID, v.removed, v.unconfigured, v.running)
+}
+
+// VerifyProject executes configured service health checks asynchronously on the unified execution
+// kernel (kind=delivery_verify), enforcing execution preconditions and per-check retry/startup policies (B17).
+func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, actorName, actorType string) (Project, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Project{}, err
+	}
+	defer tx.Rollback()
+
+	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	if err != nil {
+		return Project{}, err
+	}
+	if proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束，不可重新调测"}
+	}
+	if proj.Status == StatusRunning || proj.Status == StatusVerifying {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "执行未完成或有失败项，先处理执行结果"}
+	}
+	items, err := loadPlanItemsWith(ctx, tx, envID, projectID)
+	if err != nil {
+		return Project{}, err
+	}
+	if len(items) == 0 {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "尚未生成交付计划，无法执行验证"}
+	}
+
+	// B17 #1: Precondition — execution must have ended AND every executable item must be succeeded or waived!
+	if proj.Scenario != ScenarioDialingTest {
+		for _, it := range items {
+			if it.Action == ActionSkip {
+				continue
+			}
+			if it.Waived {
+				continue
+			}
+			if it.ExecutionStatus != execution.StatusSucceeded && it.ExecutionStatus != execution.StatusSucceededWithWarnings {
+				return Project{}, &GateError{
+					Status:  http.StatusConflict,
+					Message: "执行未完成或有失败项，先处理执行结果",
+					Violations: []httpx.GateViolation{{
+						Gate:    "verify_precondition",
+						Code:    "EXECUTION_NOT_READY",
+						Message: fmt.Sprintf("服务 %s（%s）执行状态为 %s，未成功且未豁免", it.ServiceName, it.TargetKey, it.ExecutionStatus),
+						Target:  it.TargetKey,
+					}},
+				}
+			}
+		}
+	}
+
+	// B17 #8: Reuse frozen B05 parameter snapshot (or capture one for dialingTest) so secrets never enter exec_steps.
+	snapshotID := strings.TrimSpace(proj.ParamSnapshotID)
+	if snapshotID == "" {
+		snap, serr := s.createParamSnapshotTx(ctx, tx, proj)
+		if serr != nil {
+			return Project{}, serr
+		}
+		snapshotID = snap.ID
+	} else if err := s.validateFrozenParams(ctx, tx, proj); err != nil {
+		return Project{}, err
+	}
+
+	pvCache := map[string]version.ProductVersion{}
+	getPV := func(verID string) (version.ProductVersion, bool) {
+		if verID == "" {
+			verID = proj.TargetVersionID
+		}
+		if verID == "" || s.VersionService == nil {
+			return version.ProductVersion{}, false
+		}
+		if pv, ok := pvCache[verID]; ok {
+			return pv, true
+		}
+		if pv, gerr := s.VersionService.GetVersion(ctx, verID); gerr == nil {
+			pvCache[verID] = pv
+			return pv, true
+		}
+		return version.ProductVersion{}, false
+	}
+
+	// Group active items by service in deterministic plan order.
+	type svcVerifyGroup struct {
+		serviceName string
+		versionID   string
+		versionStr  string
+		replicas    int
+		itemIDs     []string
+		targets     []string
+	}
+	var writes verificationChanges
+	var groups []*svcVerifyGroup
+	groupIdx := map[string]*svcVerifyGroup{}
+	for _, it := range items {
+		if it.Action == ActionSkip {
+			continue
+		}
+		if it.Action == ActionRemove {
+			writes.removed = append(writes.removed, it.ID)
+			continue
+		}
+		g, ok := groupIdx[it.ServiceName]
+		if !ok {
+			g = &svcVerifyGroup{
+				serviceName: it.ServiceName,
+				versionID:   it.ToVersionID,
+				versionStr:  it.ToVersion,
+				replicas:    it.Replicas,
+			}
+			groupIdx[it.ServiceName] = g
+			groups = append(groups, g)
+		}
+		// The plan has a unique (project, service, target) constraint.
+		g.itemIDs = append(g.itemIDs, it.ID)
+		g.targets = append(g.targets, it.TargetKey)
+	}
+
+	cancelFalse := false
+	var verifySteps []execution.StepSpec
+	for _, g := range groups {
+		var sv version.ServiceSpec
+		var pv version.ProductVersion
+		if loadedPV, ok := getPV(g.versionID); ok {
+			pv = loadedPV
+			for _, cand := range pv.Services {
+				if cand.Name == g.serviceName {
+					sv = cand
+					break
+				}
+			}
+		}
+		if len(sv.Checks) == 0 {
+			writes.unconfigured = append(writes.unconfigured, g.itemIDs...)
+			continue
+		}
+		writes.running = append(writes.running, g.itemIDs...)
+
+		conn, declaredConn := version.ResolveServiceConnection(pv, sv)
+		for ckIdx, ck := range sv.Checks {
+			stepKey := "verify:" + g.serviceName
+			if len(sv.Checks) > 1 {
+				stepKey = fmt.Sprintf("verify:%s:%d", g.serviceName, ckIdx)
+			}
+			inputObj := map[string]any{
+				"envId":            envID,
+				"projectId":        projectID,
+				"serviceName":      g.serviceName,
+				"versionId":        pv.ID,
+				"version":          g.versionStr,
+				"paramSnapshotId":  snapshotID,
+				"targets":          g.targets,
+				"check":            ck,
+				"checkIndex":       ckIdx,
+				"totalChecks":      len(sv.Checks),
+				"expectedReplicas": g.replicas,
+			}
+			if declaredConn {
+				inputObj["connectionRef"] = conn.RegisteredName()
+				inputObj["connectionUrlParam"] = conn.URLParam
+				inputObj["connectionUserParam"] = conn.UserParam
+				inputObj["connectionPasswordParam"] = conn.PasswordParam
+			}
+			rawIn, _ := json.Marshal(inputObj)
+			stepTimeout := ck.TimeoutSeconds + 30
+			if stepTimeout < 30 {
+				stepTimeout = 30
+			}
+			verifySteps = append(verifySteps, execution.StepSpec{
+				Key:          stepKey,
+				Name:         fmt.Sprintf("验证 %s · %s", g.serviceName, ck.Name),
+				ExecutorType: "serviceCheck",
+				Input:        rawIn,
+				Policy: execution.StepPolicy{
+					RetryCount:              ck.Retries,
+					RetryIntervalSeconds:    ck.IntervalSeconds,
+					StartAfterSeconds:       ck.StartupWaitSec,
+					TimeoutSeconds:          stepTimeout,
+					OnFailure:               execution.OnFailureContinue,
+					FailureTolerancePercent: 100,
+					CancelOthersOnFailure:   &cancelFalse,
+				},
+			})
+		}
+	}
+
+	if err := writes.applyTx(ctx, tx, envID, projectID); err != nil {
+		return Project{}, planWriteError()
+	}
+	runID, status, next := "", StatusPendingAcceptance, "accept"
+	event := "verify.completed"
+	message := fmt.Sprintf("服务调测完成：通过 %d，失败 0，待配置 %d", len(writes.removed), len(writes.unconfigured))
+	detail := map[string]any{"passed": len(writes.removed), "failed": 0, "unconfigured": len(writes.unconfigured)}
+	if len(verifySteps) > 0 {
+		if s.ExecutionService == nil {
+			return Project{}, httpx.Rejection("未挂载统一执行内核，无法执行异步服务验证")
+		}
+		run, err := s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
+			EnvID:       envID,
+			Kind:        execution.KindDeliveryVerify,
+			Name:        fmt.Sprintf("服务验证 · %s", proj.Name),
+			ServiceName: proj.Product,
+			SourceRef:   projectID,
+			Actor:       actorID,
+			ActorType:   actorType,
+			Steps:       verifySteps,
+			Policy: execution.RunPolicy{
+				OverallTimeoutSeconds: 1800,
+			},
+		})
+		if err != nil {
+			return Project{}, fmt.Errorf("创建验证内核执行失败: %w", err)
+		}
+		runID, status, next = run.ID, StatusVerifying, "verify"
+		event = "verify.started"
+		message = fmt.Sprintf("已启动内核异步服务验证（%d 个检查步骤）", len(verifySteps))
+		detail = map[string]any{"verifyRunId": run.ID, "stepCount": len(verifySteps)}
+	}
+
+	// Bind the snapshot and run together. A synchronous verification has
+	// no active run, even when the project has been checked before.
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
+ SET status=$3, current_step=$4, verify_run_id=$5, param_snapshot_id=$6, updated_at=now()
+ WHERE env_id=$1 AND id=$2`, envID, projectID, status, next, runID, snapshotID); err != nil {
+		return Project{}, planWriteError()
+	}
+	if err := s.appendEventTx(ctx, tx, projectID, envID, event, next, status, message, actorID, detail); err != nil {
+		return Project{}, planWriteError()
+	}
+	if err := commitProjectAction(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.verify", projectID, detail); err != nil {
+		return Project{}, err
+	}
+	return s.GetProject(ctx, envID, projectID)
+}
