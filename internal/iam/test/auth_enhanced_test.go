@@ -173,6 +173,31 @@ func TestLDAPLoopbackAuth(t *testing.T) {
 	}
 }
 
+// With a DN template the account name goes straight into the bind, escaped so
+// that it cannot add parts to the DN.
+func TestLDAPDirectBindTemplate(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go serveMockLDAP(ln, map[string]mockLDAPUser{
+		"alice":   {DN: "uid=alice,ou=people,dc=hiops,dc=local", Password: "DirectPass!2026"},
+		"a,b+c=d": {DN: `uid=a\,b\+c\=d,ou=people,dc=hiops,dc=local`, Password: "EscapedPass!2026"},
+	}, "", "")
+	cfg := ldap.LDAPConfig{URL: "ldap://" + ln.Addr().String(), UserDNTemplate: "uid=%s,ou=people,dc=hiops,dc=local"}
+	for name, pass := range map[string]string{"alice": "DirectPass!2026", "a,b+c=d": "EscapedPass!2026"} {
+		if ident, err := ldap.AuthenticateLDAP(t.Context(), cfg, name, pass); err != nil || ident.Username != name || ident.Name != name {
+			t.Fatalf("%s: %+v %v", name, ident, err)
+		}
+	}
+	for name, pass := range map[string]string{"alice": "EscapedPass!2026", "alice,ou=people,dc=hiops,dc=local": "DirectPass!2026"} {
+		if _, err := ldap.AuthenticateLDAP(t.Context(), cfg, name, pass); err == nil {
+			t.Fatalf("%s logged in", name)
+		}
+	}
+}
+
 func TestLDAPCompoundFilterSpecialCharsAndValidation(t *testing.T) {
 	// 1. ValidateLDAPUserFilter accepts simple & compound filters and rejects malformed ones.
 	for _, valid := range []string{
