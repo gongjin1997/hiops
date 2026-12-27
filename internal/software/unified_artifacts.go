@@ -555,6 +555,10 @@ func (s UnifiedArtifactService) Create(w http.ResponseWriter, r *http.Request) {
 		writeUnifiedError(w, http.StatusBadRequest, "制品名称与存储位置不能为空")
 		return
 	}
+	if in.SizeBytes < 0 {
+		writeUnifiedError(w, http.StatusBadRequest, "制品大小不能为负数")
+		return
+	}
 	if in.Filename == "" {
 		in.Filename = in.Name
 	}
@@ -598,6 +602,22 @@ func (s UnifiedArtifactService) Create(w http.ResponseWriter, r *http.Request) {
 	if in.AppID == "" {
 		in.AppID = project
 	}
+	var linkedID string
+	if raw := in.Metadata["linkedArtifactId"]; in.ArtifactType == ArtifactTypeSoftwareVersion && raw != nil {
+		id, ok := raw.(string)
+		if !ok || strings.TrimSpace(id) == "" {
+			writeUnifiedError(w, http.StatusBadRequest, "关联制品编号无效")
+			return
+		}
+		linkedID = strings.TrimSpace(id)
+		in.Metadata["linkedArtifactId"] = linkedID
+	}
+	if refs := in.Metadata["externalRefs"]; refs != nil {
+		if _, ok := refs.([]any); !ok {
+			writeUnifiedError(w, http.StatusBadRequest, "外部引用须为数组")
+			return
+		}
+	}
 	metaRaw := []byte("{}")
 	if len(in.Metadata) > 0 {
 		var err error
@@ -621,6 +641,19 @@ func (s UnifiedArtifactService) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	if linkedID != "" {
+		// A linked version and deletion of its package serialize on the
+		// package row. Other versions may still link it concurrently.
+		err = tx.QueryRowContext(ctx, `SELECT id FROM software_artifacts WHERE id=$1 FOR KEY SHARE`, linkedID).Scan(&linkedID)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeUnifiedError(w, http.StatusConflict, "关联制品不存在")
+			return
+		}
+		if err != nil {
+			writeUnifiedError(w, http.StatusInternalServerError, "查询关联制品失败")
+			return
+		}
+	}
 	id := store.UID()
 	var it UnifiedArtifactRecord
 	err = tx.QueryRowContext(ctx, `INSERT INTO software_artifacts(
@@ -678,18 +711,17 @@ func (s UnifiedArtifactService) Delete(w http.ResponseWriter, r *http.Request) {
 	defer cleanup()
 
 	ctx := r.Context()
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		writeUnifiedError(w, http.StatusInternalServerError, "删除制品失败")
 		return
 	}
 	defer tx.Rollback()
 	var artifactType string
-	var referenced bool
+	var externalRefs bool
 	err = tx.QueryRowContext(ctx, `SELECT artifact_type,
- EXISTS(SELECT 1 FROM software_artifacts v WHERE v.artifact_type='software_version' AND v.metadata->>'linkedArtifactId'=software_artifacts.id)
-  OR jsonb_array_length(coalesce(metadata->'externalRefs','[]'::jsonb))>0
- FROM software_artifacts WHERE id=$1 FOR UPDATE`, id).Scan(&artifactType, &referenced)
+ coalesce(metadata->'externalRefs','[]'::jsonb) NOT IN ('[]'::jsonb,'null'::jsonb)
+ FROM software_artifacts WHERE id=$1 FOR UPDATE`, id).Scan(&artifactType, &externalRefs)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeUnifiedError(w, http.StatusNotFound, "制品不存在")
 		return
@@ -702,7 +734,15 @@ func (s UnifiedArtifactService) Delete(w http.ResponseWriter, r *http.Request) {
 		writeUnifiedError(w, http.StatusConflict, "已发布的制品不可删除")
 		return
 	}
-	if referenced {
+	// Read references in a new statement after taking the row lock. A
+	// version may have committed while the SELECT FOR UPDATE was waiting.
+	var referenced bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM software_artifacts
+ WHERE artifact_type='software_version' AND metadata->>'linkedArtifactId'=$1)`, id).Scan(&referenced); err != nil {
+		writeUnifiedError(w, http.StatusInternalServerError, "查询制品失败")
+		return
+	}
+	if externalRefs || referenced {
 		writeUnifiedError(w, http.StatusConflict, "该制品已被版本记录引用，无法删除")
 		return
 	}

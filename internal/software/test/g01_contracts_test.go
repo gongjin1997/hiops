@@ -121,6 +121,14 @@ func TestSoftwareArtifactCreateValidationCompatSynthetic(t *testing.T) {
 			},
 		},
 		{
+			name: "negative_size_rejected",
+			body: software.SoftwareArtifactCreateRequest{
+				Name:            "demo.tgz",
+				StorageLocation: "env-synth/demo.tgz",
+				SizeBytes:       -1,
+			},
+		},
+		{
 			name: "release_artifact_type_rejected",
 			body: software.SoftwareArtifactCreateRequest{
 				ArtifactType:    software.ArtifactTypeRelease,
