@@ -52,7 +52,7 @@ func (a API) open(w http.ResponseWriter, r *http.Request, role string) (Scope, b
 	env := strings.TrimSpace(r.PathValue("project"))
 	db, app, err := a.OpenEnvDB(r.Context(), env)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return Scope{}, false
 	}
 	return Scope{Env: env, App: app, DB: db, Actor: actor}, true

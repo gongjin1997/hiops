@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -124,7 +125,13 @@ func TestReadErrorCanceledRequest(t *testing.T) {
 	}{
 		{"left page", "GET", canceled, fmt.Errorf("rows: %w", context.Canceled), true},
 		{"query canceled during navigation", "GET", canceled, queryCanceled, true},
+		{"transaction rolled back during navigation", "GET", canceled, sql.ErrTxDone, true},
+		{"pq discarded connection during navigation", "GET", canceled, driver.ErrBadConn, true},
 		{"live request", "GET", t.Context(), context.Canceled, false},
+		{"lost connection", "GET", t.Context(), driver.ErrBadConn, false},
+		{"completed transaction", "GET", t.Context(), sql.ErrTxDone, false},
+		{"timed out transaction", "GET", expired, sql.ErrTxDone, false},
+		{"lost write connection", "POST", canceled, driver.ErrBadConn, false},
 		{"database timeout", "GET", t.Context(), queryCanceled, false},
 		{"request deadline", "GET", expired, queryCanceled, false},
 		{"storage failure", "GET", canceled, &pq.Error{Code: "58030", Message: "SYNTHETIC_PRIVATE"}, false},

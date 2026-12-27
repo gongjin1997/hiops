@@ -264,11 +264,23 @@ func (s *Service) SyncIncidents(ctx context.Context, p string) error {
 	if err != nil {
 		return err
 	}
-	if _, e = tx.ExecContext(ctx, incidentSources, p, pq.Array(ids), pq.Array(names), jobsRead, pq.Array(maintenance)); e != nil {
-		return e
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return tx.Commit()
+	if _, e = tx.ExecContext(ctx, incidentSources, p, pq.Array(ids), pq.Array(names), jobsRead, pq.Array(maintenance)); e != nil {
+		return incidentWriteFailure{e}
+	}
+	if e = tx.Commit(); e != nil {
+		return incidentWriteFailure{e}
+	}
+	return nil
 }
+
+// A client may cancel while the incident list is still gathering inputs.
+// Once synchronization starts writing, retain the failure and its request ID.
+type incidentWriteFailure struct{ error }
+
+func (f incidentWriteFailure) Unwrap() error { return f.error }
 
 func (s *Service) SweepIncidents(ctx context.Context) error {
 	if err := s.sampleOnlineNodes(ctx); err != nil {
@@ -414,12 +426,16 @@ func (s *Service) readIncidents(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, p := r.Context(), r.PathValue("project")
 	if e := s.SyncIncidents(ctx, p); e != nil {
-		httpx.InternalError(w, e)
+		if _, writing := errors.AsType[incidentWriteFailure](e); writing {
+			httpx.InternalError(w, e)
+		} else {
+			httpx.ReadError(w, r, e)
+		}
 		return
 	}
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if e != nil {
-		httpx.InternalError(w, e)
+		httpx.ReadError(w, r, e)
 		return
 	}
 	defer tx.Rollback()
@@ -431,7 +447,7 @@ func (s *Service) readIncidents(w http.ResponseWriter, r *http.Request) {
  AND ($4='' OR i.kind=$4)
  ORDER BY i.id DESC LIMIT $5`, p, state, checkID, kind, limit)
 	if e != nil {
-		httpx.InternalError(w, e)
+		httpx.ReadError(w, r, e)
 		return
 	}
 	httpx.WriteJSON(w, 200, out)

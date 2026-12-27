@@ -321,7 +321,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			httpx.InternalError(w, err)
+			httpx.ReadError(w, r, err)
 			return
 		}
 		dateLoc = loc
@@ -382,7 +382,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	}
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	defer tx.Rollback()
@@ -391,7 +391,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	if host != "" {
 		var found bool
 		if onHost, found, err = s.Trends.hostRuns(ctx, tx, project, host); err != nil {
-			httpx.InternalError(w, err)
+			httpx.ReadError(w, r, err)
 			return
 		} else if !found {
 			httpx.Fail(w, http.StatusNotFound, "主机不存在或已被删除")
@@ -449,11 +449,11 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 
@@ -513,7 +513,7 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if err != nil {
-			httpx.InternalError(w, err)
+			httpx.ReadError(w, r, err)
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
@@ -527,7 +527,7 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	defer tx.Rollback()
@@ -554,11 +554,11 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	out := map[string]any{"type": execType, "id": id, "status": NormalizeExecutionStatus(detail.Status), "rawStatus": detail.Status, "detail": detail.Fields}

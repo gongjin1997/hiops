@@ -3,7 +3,6 @@ package app_test
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -63,7 +62,7 @@ func TestArtifactReferenceRacePostgres(t *testing.T) {
 				cancel()
 				<-done
 			}()
-			if err := waitArtifactWriter(ctx, tx, done); err != nil {
+			if err := waitBlockedWriter(ctx, tx, done); err != nil {
 				t.Fatalf("competing request did not wait for the artifact: %v", err)
 			}
 			if err = tx.Commit(); err != nil {
@@ -80,25 +79,6 @@ func TestArtifactReferenceRacePostgres(t *testing.T) {
 				t.Fatalf("dangling=%d events=%d: %v", dangling, events, err)
 			}
 		})
-	}
-}
-
-func waitArtifactWriter(ctx context.Context, tx *sql.Tx, done <-chan struct{}) error {
-	for {
-		var waiting bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
-			return err
-		}
-		if waiting {
-			return nil
-		}
-		select {
-		case <-done:
-			return sql.ErrNoRows
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(10 * time.Millisecond):
-		}
 	}
 }
 

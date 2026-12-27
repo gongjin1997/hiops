@@ -271,7 +271,7 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 	}
 	views, err := All(r.Context(), scope.DB, scope.Env, scope.App)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	param := func(name string) string { return strings.TrimSpace(r.URL.Query().Get(name)) }
@@ -295,7 +295,7 @@ func (a API) get(w http.ResponseWriter, r *http.Request) {
 	}
 	host, err := HostRecord(r.Context(), scope.DB, scope.App, r.PathValue("hostId"))
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	if host == nil {
@@ -309,7 +309,7 @@ func (a API) get(w http.ResponseWriter, r *http.Request) {
 func respond(w http.ResponseWriter, r *http.Request, scope catalog.Scope, status int, host catalog.Doc) {
 	f, err := loadFacts(r.Context(), scope.DB, scope.Env, scope.App)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, status, f.detail(host))

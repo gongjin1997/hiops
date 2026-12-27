@@ -1077,7 +1077,7 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
 	envID := r.PathValue("project")
 	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	// P-16: page by seq so older stacks stay reachable; the search and the
@@ -1102,7 +1102,7 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
  AND ($3='' OR ($3='run-group')=(coalesce(payload->>'runGroupId','')<>''))
  ORDER BY seq DESC LIMIT $4`, before, needle, kind, limit+1)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	defer rows.Close()
@@ -1114,7 +1114,7 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
 		var seq int64
 		var raw []byte
 		if err := rows.Scan(&id, &seq, &raw); err != nil {
-			httpx.InternalError(w, err)
+			httpx.ReadError(w, r, err)
 			return
 		}
 		if len(items) == limit {
@@ -1130,7 +1130,7 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
 		items = append(items, st)
 	}
 	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	_ = rows.Close()
@@ -1344,7 +1344,7 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 	envID, id := r.PathValue("project"), r.PathValue("id")
 	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	var raw []byte
@@ -1352,7 +1352,7 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, sql.ErrNoRows) {
 			readLegacyStackDetail(w, r, envDB, stack.CheckScope{Request: r, Env: envID, App: appID, ID: id, Actor: actor.ID})
 		} else {
-			httpx.InternalError(w, err)
+			httpx.ReadError(w, r, err)
 		}
 		return
 	}
@@ -1586,7 +1586,7 @@ func readLegacyStackDetail(w http.ResponseWriter, r *http.Request, db *sql.DB, s
 	ctx := r.Context()
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	defer tx.Rollback()
@@ -1594,13 +1594,13 @@ func readLegacyStackDetail(w http.ResponseWriter, r *http.Request, db *sql.DB, s
 		if errors.Is(err, stack.ErrCheckDenied) {
 			httpx.Fail(w, http.StatusForbidden, stack.ErrCheckDenied.Error())
 		} else {
-			httpx.InternalError(w, err)
+			httpx.ReadError(w, r, err)
 		}
 		return
 	}
 	b, err := scope.Read(ctx, tx, false)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, stack.ErrCheckChanged) && !errors.Is(err, stack.ErrCheckConfig) {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	member := err == nil && b.Legacy && b.Binding != "" && len(b.Members) == 1 && b.Members[0].MemberID == scope.ID
@@ -1623,7 +1623,7 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 	envID, id := r.PathValue("project"), r.PathValue("id")
 	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	var raw []byte
@@ -1631,7 +1631,7 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, sql.ErrNoRows) {
 			httpx.Fail(w, http.StatusNotFound, "部署堆栈不存在")
 		} else {
-			httpx.InternalError(w, err)
+			httpx.ReadError(w, r, err)
 		}
 		return
 	}
@@ -1649,7 +1649,7 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 		}
 		shared, serr := stackRunSharedWithOther(r.Context(), envDB, st.ID, st.ExecutionRunID)
 		if serr != nil {
-			httpx.InternalError(w, serr)
+			httpx.ReadError(w, r, serr)
 			return
 		}
 		if shared {
@@ -1662,7 +1662,7 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 				httpx.WriteJSON(w, http.StatusOK, map[string]any{"stackId": id, "executionRunId": st.ExecutionRunID, "events": events})
 				return
 			}
-			httpx.InternalError(w, rerr)
+			httpx.ReadError(w, r, rerr)
 			return
 		}
 		if !stackRunMatches(envID, st, &run, true) {
@@ -1672,7 +1672,7 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 		var lerr error
 		events, lerr = s.ExecutionService.ListEventsAfter(r.Context(), envID, st.ExecutionRunID, 0, 200)
 		if lerr != nil {
-			httpx.InternalError(w, lerr)
+			httpx.ReadError(w, r, lerr)
 			return
 		}
 		if events == nil {

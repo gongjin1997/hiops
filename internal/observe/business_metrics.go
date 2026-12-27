@@ -317,7 +317,7 @@ func (s *Service) handleEnvBusinessMetrics(w http.ResponseWriter, r *http.Reques
 	}
 	rep, err := s.QueryBusinessMetrics(r.Context(), r.PathValue("project"))
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, rep)
@@ -331,7 +331,7 @@ func (s *Service) handlePlatformBusinessMetrics(w http.ResponseWriter, r *http.R
 	}
 	rep, err := s.QueryBusinessMetrics(r.Context(), "")
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, rep)

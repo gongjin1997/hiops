@@ -196,7 +196,7 @@ func (s *Service) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, run)

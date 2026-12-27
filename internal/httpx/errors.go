@@ -3,6 +3,8 @@ package httpx
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -287,13 +289,14 @@ func InternalError(w http.ResponseWriter, err error) {
 }
 
 // ReadError handles failed reads for an HTTP request. Leaving a page can
-// cancel both the GET and its database query. lib/pq reports SQLSTATE 57014
-// if PostgreSQL sees that cancellation first. A live request, a deadline,
-// a failed write or an unrelated database error still needs a failure ID.
+// cancel the query (57014), roll back the transaction (database/sql) or
+// invalidate the connection (lib/pq watchCancel). Only accept these signals
+// after the client has canceled its GET. Keep live failures and deadlines.
 func ReadError(w http.ResponseWriter, r *http.Request, err error) {
 	if r.Method == http.MethodGet && r.Context().Err() == context.Canceled {
 		var pg *pq.Error
-		if errors.Is(err, context.Canceled) || errors.As(err, &pg) && pg.Code == "57014" {
+		if errors.Is(err, context.Canceled) || errors.Is(err, sql.ErrTxDone) ||
+			errors.Is(err, driver.ErrBadConn) || errors.As(err, &pg) && pg.Code == "57014" {
 			return
 		}
 	}

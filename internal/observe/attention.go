@@ -106,7 +106,7 @@ func (s *Service) overviewAttention(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := s.readAttention(r.Context(), env, actor.ID, pg.Limit, cursor)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, 200, out)

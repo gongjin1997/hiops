@@ -65,12 +65,12 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e != nil {
-		httpx.InternalError(w, e)
+		httpx.ReadError(w, r, e)
 		return
 	}
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
-		httpx.InternalError(w, e)
+		httpx.ReadError(w, r, e)
 		return
 	}
 	defer tx.Rollback()
@@ -78,7 +78,7 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 	e = tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE `+hostref.AgentResponding("n")+`),count(*)
  FROM node_agents n WHERE n.project_id=$1 AND NOT `+hostref.NodeRetired("n"), p).Scan(&online, &nodes)
 	if e != nil {
-		httpx.InternalError(w, e)
+		httpx.ReadError(w, r, e)
 		return
 	}
 	e = store.WithEnvironmentTablesIfScoped(ctx, tx, p, func() error {
@@ -99,28 +99,35 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if e != nil {
-		httpx.InternalError(w, e)
+		httpx.ReadError(w, r, e)
 		return
 	}
 	trend, e := s.Trends.OverviewTx(ctx, tx, p, days, loc)
 	if e != nil {
-		httpx.InternalError(w, e)
+		httpx.ReadError(w, r, e)
 		return
 	}
 	business, e := queryBusinessMetricsTx(ctx, tx, p)
 	if e != nil {
-		httpx.InternalError(w, e)
+		httpx.ReadError(w, r, e)
 		return
 	}
 	recentDeliveries := []json.RawMessage{}
 	var hasDeliveryV2 bool
-	if tx.QueryRowContext(ctx, `SELECT to_regclass('delivery_v2_projects') IS NOT NULL`).Scan(&hasDeliveryV2) == nil && hasDeliveryV2 {
-		if rows, derr := store.ProjectRows(ctx, tx, `SELECT id, name, product, scenario, target_version AS "targetVersion", status, updated_at AS "updatedAt" FROM delivery_v2_projects WHERE env_id=$1 ORDER BY updated_at DESC LIMIT 10`, p); derr == nil {
-			recentDeliveries = rows
+	if e = tx.QueryRowContext(ctx, `SELECT to_regclass('delivery_v2_projects') IS NOT NULL`).Scan(&hasDeliveryV2); e != nil {
+		httpx.ReadError(w, r, e)
+		return
+	}
+	if hasDeliveryV2 {
+		rows, err := store.ProjectRows(ctx, tx, `SELECT id, name, product, scenario, target_version AS "targetVersion", status, updated_at AS "updatedAt" FROM delivery_v2_projects WHERE env_id=$1 ORDER BY updated_at DESC LIMIT 10`, p)
+		if err != nil {
+			httpx.ReadError(w, r, err)
+			return
 		}
+		recentDeliveries = rows
 	}
 	if e = tx.Commit(); e != nil {
-		httpx.InternalError(w, e)
+		httpx.ReadError(w, r, e)
 		return
 	}
 	httpx.WriteJSON(w, 200, map[string]any{
