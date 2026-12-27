@@ -113,10 +113,15 @@ it('旧修订的来源不在首屏，版本与名称字面搜索和加载更多�
   expect(screen.getByTitle('sample · release-221')).toBeTruthy()
   expect(screen.queryByRole('button', { name: msg.common.select.more })).toBeNull()
   search(' End %_Note ')
-  await waitFor(() => expect(pages()).toHaveLength(3))
+  // 翻到的旧页与新搜索结果同名。先确认过滤后的列表，再清空并等无游标的首页请求。
+  await waitFor(() => expect(pages()).toHaveLength(3), { timeout: 3000 })
   await screen.findByTitle('sample · Build.Tail · End %_Note')
+  expect(screen.queryByTitle('sample · release-221')).toBeNull()
   search('')
+  await waitFor(() => expect(pages()).toHaveLength(4), { timeout: 3000 })
   await screen.findByTitle('sample · release-221')
+  expect(screen.queryByTitle('sample · Build.Tail · End %_Note')).toBeNull()
+  expect(screen.getByRole('button', { name: msg.common.select.more })).toBeTruthy()
   const base = { revisionId: target.revisionId, limit: '20' }
   expect(pages().map(({ uri }) => Object.fromEntries(uri.searchParams))).toEqual([
     base,
