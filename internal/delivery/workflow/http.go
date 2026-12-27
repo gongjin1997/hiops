@@ -305,6 +305,10 @@ func (s *Service) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			httpx.FailFields(w, fErr.List())
 			return
 		}
+		if _, ok := errors.AsType[*GateError](err); ok {
+			writeWorkflowErr(w, err)
+			return
+		}
 		if isUniqueViolation(err) {
 			httpx.Fail(w, http.StatusConflict, "创建交付工程失败（名称可能已存在）")
 			return

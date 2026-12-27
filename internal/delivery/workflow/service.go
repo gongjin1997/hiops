@@ -130,29 +130,48 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 
 	id := store.UID()
 	now := time.Now().UTC()
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Project{}, planWriteError()
+	}
+	defer tx.Rollback()
+	if err := writePlanRows(ctx, tx, 1, `INSERT INTO delivery_v2_projects(
  id, env_id, name, product, scenario, target_version_id, target_version, status, current_step,
  selected_services, force_reinstall_services, description, created_by, created_at, updated_at
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'scene_confirm',$9,$10,$11,$12,$13,$13)`,
 		id, envID, name, product, req.Scenario, targetVerID, targetVer, StatusDraft,
 		selJSON, forceJSON, strings.TrimSpace(req.Description), actorID, now,
 	); err != nil {
-		return Project{}, fmt.Errorf("创建交付工程失败（名称可能已存在）: %w", err)
+		if isUniqueViolation(err) {
+			return Project{}, fmt.Errorf("创建交付工程失败（名称可能已存在）: %w", err)
+		}
+		return Project{}, planWriteError()
 	}
-	s.appendEvent(ctx, id, envID, "project.created", "scene_confirm", StatusDraft,
-		fmt.Sprintf("已创建 %s 交付工程 %s", scenarioLabel(req.Scenario), name), actorID, nil)
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.project.create", id, map[string]any{
+	if err := s.appendEventTx(ctx, tx, id, envID, "project.created", "scene_confirm", StatusDraft,
+		fmt.Sprintf("已创建 %s 交付工程 %s", scenarioLabel(req.Scenario), name), actorID, nil); err != nil {
+		return Project{}, planWriteError()
+	}
+	if err := commitProjectAction(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.create", id, map[string]any{
 		"name":            name,
 		"product":         product,
 		"scenario":        req.Scenario,
 		"targetVersionId": targetVerID,
-	})
+	}); err != nil {
+		return Project{}, err
+	}
 	return s.GetProject(ctx, envID, id)
 }
 
 // UpdateProjectConfig updates the description and service selection of an editable project.
 func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID string, req UpdateProjectConfigRequest, actorID, actorName, actorType string) (Project, error) {
-	proj, err := s.loadProjectRow(ctx, envID, projectID)
+	// Merge an omitted field with the latest committed project. Check the
+	// editable state under the same lock as start, freeze and abandonment.
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Project{}, planWriteError()
+	}
+	defer tx.Rollback()
+	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
@@ -181,16 +200,18 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 	}
 	selJSON, _ := json.Marshal(nonNilSlice(proj.SelectedServices))
 	forceJSON, _ := json.Marshal(nonNilSlice(proj.ForceReinstall))
-	if _, err := s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET description=$3, selected_services=$4, force_reinstall_services=$5, updated_at=now()
  WHERE env_id=$1 AND id=$2 AND plan_frozen=false`,
 		envID, projectID, proj.Description, selJSON, forceJSON,
 	); err != nil {
+		return Project{}, planWriteError()
+	}
+	if err := commitProjectAction(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.update", projectID, map[string]any{
+		"selectedCount": len(proj.SelectedServices),
+	}); err != nil {
 		return Project{}, err
 	}
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.project.update", projectID, map[string]any{
-		"selectedCount": len(proj.SelectedServices),
-	})
 	return s.GetProject(ctx, envID, projectID)
 }
 
@@ -3371,6 +3392,18 @@ func (s *Service) appendEventTx(ctx context.Context, tx *sql.Tx, projectID, envI
 	}
 	return writePlanRows(ctx, tx, 1, `INSERT INTO delivery_v2_events(project_id, env_id, event_type, step_key, status, message, payload, actor_id)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, projectID, envID, eventType, stepKey, status, message, raw, actorID)
+}
+
+// The project transition and its audit are one write. Call only after
+// checking the number of changed rows and recording all project events.
+func commitProjectAction(ctx context.Context, tx *sql.Tx, envID, actorID, actorName, actorType, action, resourceID string, detail map[string]any) error {
+	if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, action, resourceID, detail); err != nil {
+		return planWriteError()
+	}
+	if err := tx.Commit(); err != nil {
+		return planWriteError()
+	}
+	return nil
 }
 
 func (s *Service) recordEnvAudit(ctx context.Context, envID, actorID, actorName, actorType, action, resourceID string, detail map[string]any) {
