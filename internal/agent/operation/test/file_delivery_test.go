@@ -97,9 +97,17 @@ func TestAbsoluteFileDispatch(t *testing.T) {
 	if result, _ := a.ApplyBasicOperation(t.Context(), &work); result.Success || result.Message != "目标路径里的链接指向不存在的位置" {
 		t.Fatalf("link to nowhere: %v %s", result.Success, result.Message)
 	}
+	// The file goes to the requested account and group; an unknown one fails.
 	work.Path = file
-	work.Kind = "pushfile"
-	run(false)
+	for _, own := range []struct {
+		user, group string
+		ok          bool
+	}{{"0", "0", true}, {"root", "root", true}, {"no-such-user", "", false}, {"", "no-such-group", false}, {"4000000000", "", false}} {
+		work.User, work.Group = own.user, own.group
+		reset()
+		run(own.ok && os.Geteuid() == 0)
+	}
+	work.User, work.Group = "", ""
 	if os.Geteuid() != 0 {
 		locked := filepath.Join(dir, "locked")
 		if err := os.Mkdir(locked, 0500); err != nil {

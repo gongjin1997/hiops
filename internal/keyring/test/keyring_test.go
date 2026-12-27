@@ -112,3 +112,17 @@ func TestKeyringValidationNeverEchoesSecretMaterial(t *testing.T) {
 		t.Fatalf("ValidateRequiredCredentialKey empty: %v", err)
 	}
 }
+
+func TestRejectedCredentialKeyIsNotEchoed(t *testing.T) {
+	for _, key := range []string{"", " ", strings.Repeat("ab", 32)} {
+		if err := keyring.ValidateCredentialKey(key); err != nil {
+			t.Errorf("%q: %v", key, err)
+		}
+	}
+	for _, key := range []string{"SECRET-CANARY", strings.Repeat("ab", 31), `{"keys":"SECRET-CANARY"}`} {
+		err := keyring.ValidateCredentialKey(key)
+		if err == nil || strings.Contains(err.Error(), key) || strings.Contains(err.Error(), "CANARY") {
+			t.Errorf("%q: %v", key, err)
+		}
+	}
+}

@@ -160,9 +160,6 @@ func (o ObjectStore) nativePut(ctx context.Context, bucket, key string, input io
 }
 
 func (o ObjectStore) nativeGet(ctx context.Context, bucket, key string, limit int64) ([]byte, error) {
-	if limit <= 0 || limit > NativeMaxSize {
-		limit = NativeMaxSize
-	}
 	reader, _, err := o.nativeOpen(ctx, bucket, key, limit)
 	if err != nil {
 		return nil, err
@@ -171,18 +168,15 @@ func (o ObjectStore) nativeGet(ctx context.Context, bucket, key string, limit in
 	return io.ReadAll(reader)
 }
 
-func (o ObjectStore) nativeBuckets(ctx context.Context) ([]string, error) {
+// nativeProbe reads the library once.
+func (o ObjectStore) nativeProbe(ctx context.Context) error {
 	pathname, err := o.nativePath("", "", true)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var hasFiles bool
-	err = o.native.queries().QueryRowContext(ctx, `SELECT EXISTS(
+	return o.native.queries().QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM software_transfer_files WHERE appid=$1 AND starts_with(pathname,$2))`, o.native.app, pathname).Scan(&hasFiles)
-	if err != nil {
-		return nil, err
-	}
-	return []string{NativeBucket}, nil
 }
 
 // DeleteObject removes exactly one object. Native storage returns false when no
