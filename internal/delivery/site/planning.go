@@ -245,11 +245,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	if req.Product == "" && !fe.Any() {
 		fe.Add("product", "请填写产品标识或选择目标产品版本")
 	}
-	for i, b := range req.Bindings {
-		if strings.TrimSpace(b.ServiceName) == "" {
-			fe.Add(fmt.Sprintf("bindings[%d].serviceName", i), "服务绑定缺少服务名称")
-		}
-	}
+	submittedParamIdx := normalizePlanInputs(envID, &req, &fe)
 	if err := ValidateBindingsSpec(req.Bindings); err != nil {
 		if specFE, ok := httpx.AsFieldErrors(err); ok {
 			for _, item := range specFE.List() {
@@ -258,22 +254,6 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 		} else {
 			return SitePlanView{}, err
 		}
-	}
-	submittedParamIdx := make(map[string]int, len(req.Parameters))
-	for i, p := range req.Parameters {
-		key := strings.TrimSpace(p.Key)
-		if key == "" {
-			fe.Add(fmt.Sprintf("parameters[%d].key", i), "参数取值缺少参数键")
-			continue
-		}
-		scope := p.Scope
-		svc := ""
-		if scope == "service" {
-			svc = strings.TrimSpace(p.Service)
-		} else {
-			scope = "environment"
-		}
-		submittedParamIdx[paramLookupKey(scope, svc, key)] = i
 	}
 	if fe.Any() {
 		return SitePlanView{}, fe.Err()
@@ -288,20 +268,6 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 		}
 	}
 	for _, b := range req.Bindings {
-		b.ServiceName = strings.TrimSpace(b.ServiceName)
-		if b.ServiceName == "" {
-			return SitePlanView{}, httpx.Rejection("服务绑定缺少 serviceName")
-		}
-		if b.TargetEnvironment == "" {
-			b.TargetEnvironment = "staging"
-		}
-		if b.Replicas <= 0 {
-			if len(b.Hosts) > 0 {
-				b.Replicas = len(b.Hosts)
-			} else {
-				b.Replicas = 1
-			}
-		}
 		var prior ServiceBinding
 		var oldSpec []byte
 		err := tx.QueryRowContext(ctx, `SELECT id,updated_at,replicas,spec FROM delivery_site_service_bindings
@@ -335,8 +301,8 @@ ON CONFLICT(env_id, product, service_name) DO UPDATE SET
  target_environment=EXCLUDED.target_environment, hosts=EXCLUDED.hosts, dynamic_group_id=EXCLUDED.dynamic_group_id,
  replicas=EXCLUDED.replicas, spec=EXCLUDED.spec, port=EXCLUDED.port, work_path=EXCLUDED.work_path,
  updated_by=EXCLUDED.updated_by, updated_at=now()`,
-			store.UID(), envID, req.Product, b.ServiceName, b.TargetEnvironment, hostsJSON, strings.TrimSpace(b.DynamicGroupID),
-			b.Replicas, specJSON, b.Port, strings.TrimSpace(b.WorkPath), actorID,
+			store.UID(), envID, req.Product, b.ServiceName, b.TargetEnvironment, hostsJSON, b.DynamicGroupID,
+			b.Replicas, specJSON, b.Port, b.WorkPath, actorID,
 		)); err != nil {
 			return SitePlanView{}, err
 		}
@@ -352,17 +318,7 @@ ON CONFLICT(env_id, product, service_name) DO UPDATE SET
 	}
 
 	for _, p := range req.Parameters {
-		p.Key = strings.TrimSpace(p.Key)
-		if p.Key == "" {
-			return SitePlanView{}, httpx.Rejection("参数取值缺少 key")
-		}
 		scope := p.Scope
-		if scope != "service" {
-			scope = "environment"
-			p.Service = ""
-		} else {
-			p.Service = strings.TrimSpace(p.Service)
-		}
 		var priorRaw string
 		var priorSens bool
 		priorErr := tx.QueryRowContext(ctx, `SELECT value_text, sensitive FROM delivery_site_param_values
