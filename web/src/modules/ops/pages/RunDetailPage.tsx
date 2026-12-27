@@ -456,7 +456,7 @@ function TargetList({
     {
       key: 'name',
       title: D.targetCols.target,
-      width: 128,
+      width: 112,
       ellipsis: true,
       render: (_, r) => (
         <NameLink pressed={active === r.id} onClick={() => choose(r.id)}>
@@ -467,7 +467,7 @@ function TargetList({
     {
       key: 'st',
       title: D.targetCols.status,
-      width: 96,
+      width: 144,
       render: (_, r) => <Status domain="execution" value={r.status} />,
     },
   ]

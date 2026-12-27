@@ -150,6 +150,20 @@ it.each(['manual_intervention', 'failed', 'cancelled'])(
   },
 )
 
+it.each([
+  ['manual_intervention', '需人工处理'],
+  ['dependency_failed', '因依赖失败跳过'],
+  ['succeeded_with_warnings', '有告警的成功'],
+])('目标栏为完整状态 %s 留出文字、圆点和两侧间距', async (status, label) => {
+  mount(run('failed', status))
+  const link = await screen.findByRole('button', { name: 'node-1' })
+  const table = link.closest('table')!
+  const cell = within(table).getByRole('cell', { name: label })
+  const column = table.querySelectorAll('col')[cell.closest('td')!.cellIndex]!
+  // 14px 的中文、圆点和间隔各 8px，末列左右各有 12px 和 20px 内边距。
+  expect(parseFloat(column.style.width)).toBeGreaterThanOrEqual(14 * label.length + 16 + 32)
+})
+
 it('主机操作需要真实回执，保留核对和放弃，不能人工确认成功', async () => {
   const detail = run('manual_intervention')
   detail.steps![0]!.executorType = 'copyFile'
