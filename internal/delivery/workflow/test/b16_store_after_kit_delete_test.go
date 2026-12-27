@@ -390,7 +390,7 @@ func snapshotVersion(t *testing.T, h *sampleproduct.ClusterHarness, productVersi
 		})
 	}
 	if container {
-		services = append(services, map[string]any{"name": "worker", "app": "snap", "tier": "M3", "deployMode": "container", "containerManifest": "/worker.yaml", "defaultReplicas": 1, "deployTimeoutSeconds": 120})
+		services = append(services, map[string]any{"name": "worker", "app": "snap", "tier": "M3", "deployMode": "container", "containerManifest": "/worker.yaml", "artifactRefs": []string{"img-worker"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120})
 		files["/worker.yaml"] = `apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -406,6 +406,11 @@ spec:
         - name: worker
           image: registry.invalid/worker:1.0.0
 `
+		manifest := files["/worker.yaml"]
+		artifacts = append(artifacts, map[string]any{
+			"id": "img-worker", "type": "image", "name": "worker", "service_name": "worker",
+			"version": "1.0.0", "path": "/worker.yaml", "checksum_sha256": sha256Hex(manifest), "size": len(manifest),
+		})
 	}
 	path := writeManifestFixture(t, h.KitRoot, "snap/"+productVersion, map[string]any{
 		"formatVersion": 2, "product": "snap", "version": productVersion, "name": "逐项快照",
@@ -589,7 +594,8 @@ func TestPlanSnapshotOldRowAndAccessPostgres(t *testing.T) {
 	t.Log("evidence old rows empty, no lookup fallback, read-only 200, write 403, cross-env and revoked 404")
 }
 
-func TestPlanSnapshotContainerPostgres(t *testing.T) {
+func containerPlanHarness(t *testing.T) (*sampleproduct.ClusterHarness, string) {
+	t.Helper()
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
 	cluster := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -600,10 +606,20 @@ func TestPlanSnapshotContainerPostgres(t *testing.T) {
 		}
 		_, _ = w.Write([]byte(`{"major":"1","minor":"30"}`))
 	}))
-	defer cluster.Close()
+	t.Cleanup(cluster.Close)
+	configureContainerCluster(t, h, cluster.URL, "snap")
+	return h, cluster.URL
+}
+
+func configureContainerCluster(t *testing.T, h *sampleproduct.ClusterHarness, server, namespace string) {
+	t.Helper()
 	base := snapshotPath(h)
-	h.API("PUT", base+"/integrations/k8s_cluster", map[string]any{"enabled": true, "config": map[string]any{"apiServer": cluster.URL, "namespace": "snap"}, "credentials": map[string]any{"bearerToken": "synthetic-fixture"}}, 200, nil)
+	h.API("PUT", base+"/integrations/k8s_cluster", map[string]any{"enabled": true, "config": map[string]any{"apiServer": server, "namespace": namespace}, "credentials": map[string]any{"bearerToken": "synthetic-fixture"}}, 200, nil)
 	h.API("POST", base+"/integrations/k8s_cluster/test", map[string]any{}, 200, nil)
+}
+
+func TestPlanSnapshotContainerPostgres(t *testing.T) {
+	h, _ := containerPlanHarness(t)
 	pv := snapshotVersion(t, h, "2.0.0", map[string]string{"web": `{"amVersion":"v1"}`}, true)
 	path, plan := snapshotPlan(t, h, pv)
 	it := findPlanItem(t, plan.Items, "worker", "container:worker")
@@ -653,4 +669,98 @@ func TestPlanSnapshotPerItemVersionPostgres(t *testing.T) {
 	}
 	snapshotReopen(t, h, path, plan)
 	t.Log("evidence same service and reference, two source versions, removal kept its own source")
+}
+
+// Exercise admission only. No scheduler is running and the local stand-in
+// for Kubernetes accepts only a read of /version.
+func admittedContainerPlan(t *testing.T) (*sampleproduct.ClusterHarness, string, string, workflow.Project) {
+	t.Helper()
+	h, server := containerPlanHarness(t)
+	pv := snapshotVersion(t, h, "2.1.0", nil, true)
+	path, plan := snapshotPlan(t, h, pv)
+	recheckContainer(t, h, pv.ID, plan.ProjectID)
+	var project workflow.Project
+	h.API("GET", path, nil, 200, &project)
+	if project.CreatedBy == "" || len(project.PlanItems) != 1 || project.PlanItems[0].ManifestRevisionID == "" {
+		t.Fatal("expected one planned container with an adopted manifest")
+	}
+	return h, server, path, project
+}
+
+func recheckContainer(t *testing.T, h *sampleproduct.ClusterHarness, version, project string) {
+	t.Helper()
+	var run site.PrecheckRun
+	h.API("POST", snapshotPath(h)+"/site/prechecks", map[string]any{"versionId": version, "projectId": project}, 201, &run)
+	if !run.GateSatisfied {
+		for _, it := range run.Items {
+			if it.Status == site.PrecheckFailed {
+				t.Errorf("container prerequisite missing: %s", it.Category)
+			}
+		}
+		t.Fatal("failed precheck")
+	}
+}
+
+func TestDeliveryContainerSingleConnectionPostgres(t *testing.T) {
+	for _, mode := range []string{"reuse", "latest"} {
+		t.Run(mode, func(t *testing.T) {
+			latest := mode == "latest"
+			h, _, _, p := admittedContainerPlan(t)
+			before := h.DB.Stats().MaxOpenConnections
+			h.DB.SetMaxOpenConns(1)
+			defer h.DB.SetMaxOpenConns(before)
+			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+			defer cancel()
+			svc := h.Server.WorkflowService()
+			got, err := svc.StartExecution(ctx, h.EnvID, p.ID, p.CreatedBy, "admin", "user")
+			if err != nil || got.Status != workflow.StatusRunning || got.ExecutionRunID == "" || len(got.PlanItems) != 1 {
+				t.Fatalf("start with one connection: status=%q err=%v context=%v", got.Status, err, ctx.Err())
+			}
+			failRollingAttempt(t, h, got)
+			retry, err := svc.RetryFailed(ctx, h.EnvID, p.ID, latest, p.CreatedBy, "admin", "user")
+			if err != nil || retry.ExecutionRunID == "" || (retry.ExecutionRunID != got.ExecutionRunID) != latest ||
+				(retry.ParamSnapshotID != got.ParamSnapshotID) != latest || retry.Status != workflow.StatusRunning || len(retry.PlanItems) != 1 ||
+				retry.PlanItems[0].AttemptCount != 2 || retry.PlanItems[0].ManifestRevisionID != p.PlanItems[0].ManifestRevisionID {
+				t.Fatalf("retry with one connection: status=%q err=%v context=%v", retry.Status, err, ctx.Err())
+			}
+		})
+	}
+}
+
+func TestDeliveryContainerRetryBindingPostgres(t *testing.T) {
+	h, server, path, p := admittedContainerPlan(t)
+	var first workflow.Project
+	h.API("POST", path+"/actions/start", map[string]any{}, 202, &first)
+	failRollingAttempt(t, h, first)
+	reject := func(status int, code string) {
+		t.Helper()
+		before := planState(t, h)
+		for _, latest := range []bool{false, true} {
+			var result workflowGateResponse
+			h.API("POST", path+"/actions/retry", map[string]any{"useLatestParams": latest}, status, &result)
+			if len(result.Error.Details.Violations) != 1 || result.Error.Details.Violations[0].Code != code || before != planState(t, h) {
+				t.Fatalf("latest=%t: expected %s with unchanged plan, run and audit", latest, code)
+			}
+		}
+	}
+	// A valid newer precheck doesn't rebind the original plan.
+	configureContainerCluster(t, h, server, "different")
+	reject(422, "precheck_stale")
+	recheckContainer(t, h, p.TargetVersionID, p.ID)
+	reject(409, "K8S_RENDER_DIGEST_MISMATCH")
+	configureContainerCluster(t, h, server, "snap")
+	old, ok, err := k8s.GetActiveRevision(t.Context(), h.DB, h.EnvID, "worker")
+	if err != nil || !ok {
+		t.Fatal("missing adopted manifest", err)
+	}
+	changed := strings.Replace(old.Content, "worker:1.0.0", "worker:1.0.1", 1)
+	if changed == old.Content {
+		t.Fatal("worker image not found")
+	}
+	if _, err := k8s.CreateManualRevision(t.Context(), h.DB, h.EnvID, "worker", changed, "新修订", p.CreatedBy); err != nil {
+		t.Fatal(err)
+	}
+	reject(422, "precheck_stale")
+	recheckContainer(t, h, p.TargetVersionID, p.ID)
+	reject(409, "K8S_MANIFEST_REVISION_CHANGED")
 }

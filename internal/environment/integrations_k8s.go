@@ -279,9 +279,9 @@ func resolveK8sFromRow(row integrationRow, credKey string) (ResolvedK8sCluster, 
 
 // ResolveK8sCluster resolves the environment-scoped Kubernetes cluster integration
 // for envID. Platform-level fallback is disallowed by Decision D1 / P5-20 #4.
-func ResolveK8sCluster(ctx context.Context, db *sql.DB, credKey, envID string) (ResolvedK8sCluster, bool, error) {
+func ResolveK8sCluster(ctx context.Context, db IntegrationQuerier, credKey, envID string) (ResolvedK8sCluster, bool, error) {
 	env := strings.TrimSpace(envID)
-	if db == nil || env == "" || env == IntegrationScopePlatform {
+	if isNilIntegrationQuerier(db) || env == "" || env == IntegrationScopePlatform {
 		return ResolvedK8sCluster{}, false, nil
 	}
 	row, ok, err := loadIntegrationRow(ctx, db, env, IntegrationKindK8sCluster)
@@ -308,7 +308,7 @@ func ResolveK8sCluster(ctx context.Context, db *sql.DB, credKey, envID string) (
 
 // environmentRegistryHost is where a cluster without an image address of its own pulls from:
 // the registry of the environment, else the default registry of the integrations.
-func environmentRegistryHost(ctx context.Context, db *sql.DB, env string) (string, error) {
+func environmentRegistryHost(ctx context.Context, db IntegrationQuerier, env string) (string, error) {
 	row, err := readRegisteredRegistry(db.QueryRowContext(ctx, selectEnvironmentRegistry, env))
 	if err == nil {
 		return normalizeRegistryHost(row.URL, row.Namespace), nil

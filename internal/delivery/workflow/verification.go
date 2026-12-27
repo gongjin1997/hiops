@@ -154,7 +154,7 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 			return Project{}, serr
 		}
 		snapshotID = snap.ID
-	} else if err := s.validateFrozenParams(ctx, tx, proj); err != nil {
+	} else if _, err := s.readFrozenParamsTx(ctx, tx, proj); err != nil {
 		return Project{}, err
 	}
 

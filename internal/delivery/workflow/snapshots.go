@@ -54,21 +54,22 @@ func paramsUnavailableError(err error) error {
 	}
 }
 
-func (s *Service) validateFrozenParams(ctx context.Context, db interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, proj Project) error {
+// The same decrypted values are used to validate the frozen snapshot and
+// to re-render any container plans. Only the snapshot ID enters the run.
+func (s *Service) readFrozenParamsTx(ctx context.Context, tx *sql.Tx, proj Project) (map[string]string, error) {
 	var enc string
-	if err := db.QueryRowContext(ctx, `SELECT values_enc FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2`,
+	if err := tx.QueryRowContext(ctx, `SELECT values_enc FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2 FOR SHARE`,
 		proj.ParamSnapshotID, proj.ID).Scan(&enc); err != nil {
-		return paramsUnavailableError(err)
+		return nil, paramsUnavailableError(err)
 	}
 	if enc == "" {
-		return paramsUnavailableError(sql.ErrNoRows)
+		return nil, paramsUnavailableError(sql.ErrNoRows)
 	}
-	if _, err := openSnapshotValues(s.effectiveCredentialKey(), proj.ParamSnapshotID, enc); err != nil {
-		return paramsUnavailableError(err)
+	plain, err := openSnapshotValues(s.effectiveCredentialKey(), proj.ParamSnapshotID, enc)
+	if err != nil {
+		return nil, paramsUnavailableError(err)
 	}
-	return nil
+	return plain, nil
 }
 
 func sealSnapshotValues(credKey, snapshotID string, plain map[string]string) (string, error) {

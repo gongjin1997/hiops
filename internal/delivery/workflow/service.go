@@ -19,7 +19,6 @@ import (
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
-	"hiops/internal/environment"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -498,90 +497,13 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "启动执行前门控校验未通过", Violations: issues}
 	}
 
-	// P5-20 #4 / B24: Re-verify every container plan item's active manifest revision & re-rendered digest
-	// against the frozen plan before dispatching (rejects post-plan manifest edits or unhandled proposals).
-	for _, it := range execItems {
-		if it.TargetKind != "container" || it.Action == ActionRemove {
-			continue
-		}
-		if strings.TrimSpace(it.ManifestRevisionID) == "" || strings.TrimSpace(it.RenderDigest) == "" {
-			return Project{}, &GateError{
-				Status:  http.StatusConflict,
-				Message: fmt.Sprintf("容器服务 %s 的计划项缺少清单修订绑定，请重新生成计划", it.ServiceName),
-				Violations: []httpx.GateViolation{{
-					Gate:    "k8s_manifest",
-					Code:    "K8S_MANIFEST_UNBOUND",
-					Message: fmt.Sprintf("服务 %s 未绑定容器清单修订摘要", it.ServiceName),
-					Target:  it.ServiceName,
-				}},
-			}
-		}
-		activeRev, hasActive, aerr := k8s.GetActiveRevision(ctx, s.DB, envID, it.ServiceName)
-		if aerr != nil || !hasActive || activeRev.ID != it.ManifestRevisionID {
-			return Project{}, &GateError{
-				Status:  http.StatusConflict,
-				Message: fmt.Sprintf("容器服务 %s 的生效清单修订在计划生成后已变更，请重新规划后再执行", it.ServiceName),
-				Violations: []httpx.GateViolation{{
-					Gate:    "k8s_manifest",
-					Code:    "K8S_MANIFEST_REVISION_CHANGED",
-					Message: "计划绑定的容器清单修订已不是当前生效修订",
-					Target:  it.ServiceName,
-				}},
-			}
-		}
-		cluster, hasCluster, cerr := environment.ResolveK8sCluster(ctx, s.DB, s.CredentialKey, envID)
-		if cerr != nil || !hasCluster {
-			return Project{}, &GateError{
-				Status:  http.StatusUnprocessableEntity,
-				Message: "当前环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）",
-				Violations: []httpx.GateViolation{{
-					Gate:    "k8s_cluster",
-					Code:    "K8S_CLUSTER_UNCONFIGURED",
-					Message: "当前环境尚未配置容器集群",
-					Target:  it.ServiceName,
-				}},
-			}
-		}
-		verID := it.ToVersionID
-		if verID == "" {
-			verID = proj.TargetVersionID
-		}
-		pv := pvCache[verID]
-		if pv.ID == "" && verID != "" && s.VersionService != nil {
-			if loaded, lerr := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, verID); lerr == nil {
-				pv = loaded
-				pvCache[verID] = loaded
-			}
-		}
-		bundle, rerr := k8s.RenderManifests([]byte(activeRev.Content), k8s.RenderOptions{
-			EnvID:            envID,
-			ServiceName:      it.ServiceName,
-			RevisionID:       activeRev.ID,
-			Namespace:        cluster.Namespace,
-			Replicas:         it.Replicas,
-			Spec:             it.Spec,
-			RegistryHost:     cluster.ImageRegistryHost,
-			Params:           FlattenSnapshotParams(snap.Plain, it.ServiceName),
-			VersionArtifacts: pv.Artifacts,
-		})
-		if rerr != nil || !strings.EqualFold(bundle.RenderDigest, it.RenderDigest) {
-			return Project{}, &GateError{
-				Status:  http.StatusConflict,
-				Message: fmt.Sprintf("容器服务 %s 的容器清单重新渲染摘要与冻结计划不一致，请重新规划后再执行", it.ServiceName),
-				Violations: []httpx.GateViolation{{
-					Gate:    "k8s_manifest",
-					Code:    "K8S_RENDER_DIGEST_MISMATCH",
-					Message: "容器清单或参数在计划生成后已变更，拒绝执行",
-					Target:  it.ServiceName,
-				}},
-			}
-		}
-	}
-
 	if err := resolvePlanScripts(ctx, tx, batch, proj, execItems, false, pvCache); err != nil {
 		return Project{}, err
 	}
 	if err := lockPlanSourcesTx(ctx, tx, proj, execItems, chains); err != nil {
+		return Project{}, err
+	}
+	if err := s.validateContainersTx(ctx, tx, proj, execItems, pvCache, snap.Plain); err != nil {
 		return Project{}, err
 	}
 	var kernelItems []PlanItem
@@ -738,24 +660,6 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	if s.ExecutionService == nil {
 		return execution.Run{}, 0, errors.New("未挂载统一执行内核服务")
 	}
-	if pvCache == nil {
-		pvCache = map[string]version.ProductVersion{}
-	}
-	getPV := func(verID string) (version.ProductVersion, error) {
-		if verID == "" {
-			verID = proj.TargetVersionID
-		}
-		if pv, ok := pvCache[verID]; ok {
-			return pv, nil
-		}
-		pv, err := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, verID)
-		if err != nil {
-			return version.ProductVersion{}, err
-		}
-		pvCache[verID] = pv
-		return pv, nil
-	}
-
 	// B11: Group executable items sharing (serviceName, action, toVersionID) into ONE kernel step
 	// so failurePolicy (batchSize / maxConcurrency / failureTolerancePercent) governs rolling batches!
 	groups := GroupPlanItemsForExecution(execItems)
@@ -779,9 +683,11 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	for _, g := range groups {
 		first := g.Items[0]
 
-		pv, err := getPV(g.ToVersionID)
-		if err != nil {
-			return execution.Run{}, 0, err
+		// resolvePlanScripts already read and locked all executable versions.
+		// Do not borrow another connection while holding the project lock.
+		pv, ok := pvCache[g.ToVersionID]
+		if !ok {
+			return execution.Run{}, 0, planChanged()
 		}
 		var svcSpec version.ServiceSpec
 		for _, sv := range pv.Services {
@@ -1445,21 +1351,39 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 			return Project{}, retryUncertain(proj.ExecutionRunID)
 		}
 	}
-	// D-06: scope admission to the items retried, after snapshot validation.
-	precheckGate := func(newDigest string) error {
-		issues := s.admissionPrechecksTx(ctx, tx, proj, toRetry, newDigest)
-		if len(issues) > 0 {
-			return &GateError{Status: http.StatusUnprocessableEntity, Message: "重试前门控校验未通过", Violations: issues}
+	// Both paths must validate the snapshot and the container rendering
+	// before creating a run or resetting any previous attempt.
+	snapID := proj.ParamSnapshotID
+	var oldSnapID, oldDigest, newDigest string
+	var plain map[string]string
+	if useLatestParams || snapID == "" && !canReuseRun {
+		oldSnapID = proj.ParamSnapshotID
+		if oldSnapID != "" {
+			err := tx.QueryRowContext(ctx, `SELECT digest FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2`, oldSnapID, proj.ID).Scan(&oldDigest)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return Project{}, paramsUnavailableError(err)
+			}
 		}
-		return nil
+		snap, err := s.createParamSnapshotTx(ctx, tx, proj)
+		if err != nil {
+			return Project{}, err
+		}
+		snapID, newDigest, plain = snap.ID, snap.Digest, snap.Plain
+		proj.ParamSnapshotID = snapID
+	} else {
+		plain, err = s.readFrozenParamsTx(ctx, tx, proj)
+		if err != nil {
+			return Project{}, err
+		}
+	}
+	// D-06: scope admission to the items retried, after snapshot validation.
+	if issues := s.admissionPrechecksTx(ctx, tx, proj, toRetry, newDigest); len(issues) != 0 {
+		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "重试前门控校验未通过", Violations: issues}
+	}
+	if err := s.validateContainersTx(ctx, tx, proj, toRetry, pvCache, plain); err != nil {
+		return Project{}, err
 	}
 	if canReuseRun && !prior.RequiresNewRun() {
-		if err := s.validateFrozenParams(ctx, tx, proj); err != nil {
-			return Project{}, err
-		}
-		if err := precheckGate(""); err != nil {
-			return Project{}, err
-		}
 		run, err := prior.ApplyTx(ctx, tx)
 		if err != nil || run.ID != proj.ExecutionRunID {
 			return Project{}, retryUncertain(proj.ExecutionRunID)
@@ -1496,27 +1420,6 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		}
 		return retried, nil
 	}
-	snapID := proj.ParamSnapshotID
-	var oldSnapID, oldDigest, newDigest string
-	if useLatestParams || snapID == "" && !canReuseRun {
-		oldSnapID = proj.ParamSnapshotID
-		if oldSnapID != "" {
-			_ = tx.QueryRowContext(ctx, `SELECT digest FROM delivery_v2_param_snapshots WHERE id=$1`, oldSnapID).Scan(&oldDigest)
-		}
-		snap, serr := s.createParamSnapshotTx(ctx, tx, proj)
-		if serr != nil {
-			return Project{}, serr
-		}
-		snapID = snap.ID
-		newDigest = snap.Digest
-		proj.ParamSnapshotID = snapID
-	} else if err := s.validateFrozenParams(ctx, tx, proj); err != nil {
-		return Project{}, err
-	}
-	if err := precheckGate(newDigest); err != nil {
-		return Project{}, err
-	}
-
 	if prior != nil {
 		// A new run must also use the same attempts that passed the live
 		// probe. Leave the original results and attempt history intact.
