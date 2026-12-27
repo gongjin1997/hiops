@@ -446,6 +446,27 @@ func (s *Service) CheckServicesPrecheckGate(ctx context.Context, envID, versionI
 // ApprovedPrecheckParams matches the parameter digest, latest covering
 // precheck and all current inputs on the caller's connection.
 func (s *Service) ApprovedPrecheckParams(ctx context.Context, tx *sql.Tx, envID, versionID string, services []string) (string, []httpx.GateViolation) {
+	return s.approvedPrecheckParams(ctx, tx, envID, versionID, services, nil)
+}
+
+// ReviewProjectInputs checks the two independent preparation steps on
+// one snapshot. Optional form suggestions never affect project readiness.
+func (s *Service) ReviewProjectInputs(ctx context.Context, tx *sql.Tx, envID, product, versionID string, services []string) (bool, string, []httpx.GateViolation) {
+	v, err := version.SitePlanVersionTx(ctx, tx, versionID, false)
+	if err != nil || v.Product != product {
+		return false, "", []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_DIGEST_ERROR", Message: "无法核实工程目标版本，请重新规划"}}
+	}
+	values, err := s.LoadPlainParamValuesTx(ctx, tx, envID, product)
+	if err != nil {
+		return false, "", []httpx.GateViolation{{Gate: "params", Code: "params_unavailable", Message: err.Error()}}
+	}
+	fields := validateParamValuesFields(v.Parameters, values, nil)
+	valid := !fields.Any()
+	digest, issues := s.approvedPrecheckParams(ctx, tx, envID, versionID, services, values)
+	return valid, digest, issues
+}
+
+func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID, versionID string, services []string, params map[string]string) (string, []httpx.GateViolation) {
 	run, err := coveringPrecheckTx(ctx, tx, envID, versionID, services, true)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", []httpx.GateViolation{{
@@ -471,7 +492,7 @@ func (s *Service) ApprovedPrecheckParams(ctx context.Context, tx *sql.Tx, envID,
 	}
 	// B15 #1: Verify precheck input_digest matches current version/plan/params/nodes/cluster state.
 	// Fail closed if the current digest cannot be computed.
-	curDigest, paramDigest, derr := s.computePrecheckInputDigest(ctx, tx, envID, versionID, run.Services)
+	curDigest, paramDigest, derr := s.computePrecheckInputDigest(ctx, tx, envID, versionID, run.Services, params)
 	if perr, ok := errors.AsType[*paramReadError](derr); ok {
 		return "", []httpx.GateViolation{{
 			Gate:    "params",

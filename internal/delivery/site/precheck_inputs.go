@@ -34,7 +34,7 @@ func (s *Service) PrecheckInputDigestForTest(ctx context.Context, envID, version
 		return "", err
 	}
 	defer tx.Rollback()
-	input, _, err := s.computePrecheckInputDigest(ctx, tx, envID, versionID, nil)
+	input, _, err := s.computePrecheckInputDigest(ctx, tx, envID, versionID, nil, nil)
 	return input, err
 }
 
@@ -78,7 +78,7 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 	defer tx.Rollback()
 
 	var in precheckInputs
-	in.plan, err = s.readPrecheckPlanTx(ctx, tx, envID, pv.Product)
+	in.plan, err = s.readPrecheckPlanTx(ctx, tx, envID, pv.Product, nil)
 	if err != nil {
 		return precheckInputs{}, err
 	}
@@ -123,14 +123,18 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 	return in, nil
 }
 
-func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, product string) (precheckPlan, error) {
+// A project review already read these values on the same snapshot. A
+// standalone check reads them here, after selecting its version.
+func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, product string, params map[string]string) (precheckPlan, error) {
 	bindings, err := s.loadSiteBindingsTx(ctx, tx, envID, product)
 	if err != nil {
 		return precheckPlan{}, err
 	}
-	params, err := s.LoadPlainParamValuesTx(ctx, tx, envID, product)
-	if err != nil {
-		return precheckPlan{}, err
+	if params == nil {
+		params, err = s.LoadPlainParamValuesTx(ctx, tx, envID, product)
+		if err != nil {
+			return precheckPlan{}, err
+		}
 	}
 	certs, err := listCertificates(ctx, tx, envID)
 	if err != nil {
@@ -141,7 +145,7 @@ func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, pro
 
 // All reads use the caller's connection. A waiting workflow must see
 // changes to the group members, not just the saved group ID.
-func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, envID, versionID string, scope []string) (string, string, error) {
+func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, envID, versionID string, scope []string, params map[string]string) (string, string, error) {
 	if s.VersionService == nil {
 		return "", "", errors.New("未挂载产品版本服务")
 	}
@@ -149,7 +153,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 	if err != nil {
 		return "", "", err
 	}
-	plan, err := s.readPrecheckPlanTx(ctx, tx, envID, v.Product)
+	plan, err := s.readPrecheckPlanTx(ctx, tx, envID, v.Product, params)
 	if err != nil {
 		return "", "", err
 	}

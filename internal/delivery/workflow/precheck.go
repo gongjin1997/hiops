@@ -37,32 +37,44 @@ func precheckReadError() []httpx.GateViolation {
 	return []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_ERROR", Message: "读取部署前预检结果失败，请检查预检记录"}}
 }
 
+type projectGate struct {
+	digest      string
+	issues      []httpx.GateViolation
+	paramsValid bool
+}
+
 // Use exactly the same gate for the project view and the start command. The
 // version on a removal is its source, never a deployment precheck target.
-func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, items []PlanItem) (string, []httpx.GateViolation) {
+func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, items []PlanItem, reviewParams bool) projectGate {
 	if p.Scenario == ScenarioDialingTest || p.Scenario == ScenarioRollback && p.Status == StatusAccepted {
-		return "", nil
+		return projectGate{paramsValid: true}
 	}
 	if tx == nil {
 		var err error
 		tx, err = s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 		if err != nil {
-			return "", precheckReadError()
+			return projectGate{issues: precheckReadError()}
 		}
 		defer tx.Rollback()
 	}
 	scopes := precheckServices(items)
-	var approved string
-	var violations []httpx.GateViolation
+	result := projectGate{paramsValid: p.Scenario == ScenarioRollback}
 	check := func(id, label string) {
 		var issues []httpx.GateViolation
 		if s.SiteService == nil {
 			issues = []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_ERROR", Message: "现场预检服务不可用"}}
 		} else {
-			digest, details := s.SiteService.ApprovedPrecheckParams(ctx, tx, p.EnvID, id, slices.Sorted(maps.Keys(scopes[id])))
+			services := slices.Sorted(maps.Keys(scopes[id]))
+			var digest string
+			var details []httpx.GateViolation
+			if reviewParams && p.Scenario != ScenarioRollback {
+				result.paramsValid, digest, details = s.SiteService.ReviewProjectInputs(ctx, tx, p.EnvID, p.Product, id, services)
+			} else {
+				digest, details = s.SiteService.ApprovedPrecheckParams(ctx, tx, p.EnvID, id, services)
+			}
 			if digest != "" && len(details) == 0 {
-				if approved == "" || approved == digest {
-					approved = digest
+				if result.digest == "" || result.digest == digest {
+					result.digest = digest
 					return
 				}
 				// All versions of a rollback use the same product parameters.
@@ -81,15 +93,15 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 				v.Target = id
 				v.Message = fmt.Sprintf("回滚版本 %s（%s）：%s", label, id, v.Message)
 			}
-			violations = append(violations, v)
+			result.issues = append(result.issues, v)
 		}
 	}
 	if p.Scenario != ScenarioRollback {
 		if strings.TrimSpace(p.TargetVersionID) == "" {
-			return "", []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_REQUIRED", Message: "缺少工程目标版本，请重新规划"}}
+			return projectGate{issues: []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_REQUIRED", Message: "缺少工程目标版本，请重新规划"}}}
 		}
 		check(p.TargetVersionID, p.TargetVersion)
-		return approved, violations
+		return result
 	}
 	// One failed PostgreSQL statement aborts the transaction until a
 	// rollback. Keep precheck reads isolated from earlier workflow writes
@@ -97,7 +109,7 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 	isolate := len(scopes) > 1
 	if isolate {
 		if _, err := tx.ExecContext(ctx, "SAVEPOINT rollback_prechecks"); err != nil {
-			return "", precheckReadError()
+			return projectGate{issues: precheckReadError()}
 		}
 	}
 	// The query orders items by sequence. Check the first occurrence of each
@@ -110,7 +122,7 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 		id := it.ToVersionID
 		if it.Action != ActionRollback || it.EnvID != p.EnvID || it.ProjectID != p.ID ||
 			strings.TrimSpace(id) == "" || p.TargetVersionID != "" && p.TargetVersionID != id {
-			violations = append(violations, httpx.GateViolation{Gate: "precheck", Code: "ROLLBACK_TARGET_INVALID",
+			result.issues = append(result.issues, httpx.GateViolation{Gate: "precheck", Code: "ROLLBACK_TARGET_INVALID",
 				Target: it.TargetKey, Message: it.ServiceName + " 缺少有效的回滚目标版本编号，请重新规划"})
 			continue
 		}
@@ -118,36 +130,36 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 			continue
 		}
 		seen[id] = true
-		prior := len(violations)
+		prior := len(result.issues)
 		if _, err := instanceVersionID(ctx, tx, p.Product, id, ""); err != nil {
-			violations = append(violations, httpx.GateViolation{Gate: "precheck", Code: "PRECHECK_DIGEST_ERROR",
+			result.issues = append(result.issues, httpx.GateViolation{Gate: "precheck", Code: "PRECHECK_DIGEST_ERROR",
 				Target: id, Message: fmt.Sprintf("无法核实当前环境的回滚版本 %s（%s），请重新规划", it.ToVersion, id)})
 		} else {
 			check(id, it.ToVersion)
 		}
-		if isolate && len(violations) != prior {
+		if isolate && len(result.issues) != prior {
 			if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT rollback_prechecks"); err != nil {
-				return "", violations
+				return projectGate{issues: result.issues}
 			}
 		}
 	}
 	if isolate {
 		if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT rollback_prechecks"); err != nil {
-			return "", precheckReadError()
+			return projectGate{issues: precheckReadError()}
 		}
 	}
-	return approved, violations
+	return result
 }
 
 // A command can wait for registry, project or run locks. Repeat the gate
 // on that same connection and bind any new snapshot to the checked inputs.
 // A retry with the original frozen parameters retains its original values.
 func (s *Service) admissionPrechecksTx(ctx context.Context, tx *sql.Tx, p Project, items []PlanItem, newDigest string) []httpx.GateViolation {
-	approved, issues := s.projectPrechecks(ctx, tx, p, items)
-	if len(issues) == 0 && newDigest != "" && approved != "" && newDigest != approved {
+	gate := s.projectPrechecks(ctx, tx, p, items, false)
+	if len(gate.issues) == 0 && newDigest != "" && gate.digest != "" && newDigest != gate.digest {
 		return []httpx.GateViolation{changedParamsViolation()}
 	}
-	return issues
+	return gate.issues
 }
 
 func changedParamsViolation() httpx.GateViolation {

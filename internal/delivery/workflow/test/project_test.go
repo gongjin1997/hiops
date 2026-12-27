@@ -771,3 +771,59 @@ func TestDeliveryPlanReadSnapshotPostgres(t *testing.T) {
 	after, err := svc.GetPlan(ctx, h.EnvID, "p")
 	check(after, err, "new", "replacement", true)
 }
+
+// The parameter gate in a project only depends on declared and saved values.
+// In particular, it must never open a second environment connection to look
+// for optional form suggestions during a detail read or step transition.
+func TestDeliveryProjectParameterReadinessPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx := t.Context()
+	svc := *h.Server.WorkflowService()
+	siteSvc := *svc.SiteService
+	svc.SiteService = &siteSvc
+	id, _ := readyAcceptance(t, h, "参数只读")
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
+ VALUES ('readiness','sample','1.0.0','fixture'), ('another','other','1.0','fixture')`)
+	planExec(t, h.DB, `INSERT INTO delivery_version_params(id,version_id,param_key,param_type,required,default_value)
+ VALUES ('count','readiness','COUNT','integer',true,'2'),('optional','readiness','REGION','string',false,'')`)
+	planExec(t, h.DB, `UPDATE delivery_v2_projects SET scenario='deploy',status='planned',current_step='prepare',
+ target_version_id='readiness', target_version='1.0.0' WHERE id=$1`, id)
+	opens := 0
+	siteSvc.OpenEnvDB = func(context.Context, string) (*sql.DB, string, error) {
+		opens++
+		return nil, "", errors.New("unexpected environment lookup")
+	}
+	h.DB.SetMaxOpenConns(1)
+	check := func(valid bool) {
+		t.Helper()
+		p, err := svc.GetProject(ctx, h.EnvID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		step := findNode(p.StepTree, "site_plan_params")
+		if step == nil || step.GateSatisfied != valid || slices.Contains(p.AllowedActions, "start") {
+			t.Fatalf("valid=%v step=%+v actions=%v", valid, step, p.AllowedActions)
+		}
+	}
+	check(true)
+	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,env_id,product,scope,service_name,param_key,value_text)
+ VALUES('invalid',$1,'sample','environment','','COUNT','not an integer')`, h.EnvID)
+	check(false)
+	planExec(t, h.DB, `UPDATE delivery_site_param_values SET value_text='8' WHERE id='invalid'`)
+	check(true)
+	planExec(t, h.DB, `UPDATE delivery_site_param_values SET sensitive=true,value_text='sealed:invalid!' WHERE id='invalid'`)
+	check(false)
+	planExec(t, h.DB, `UPDATE delivery_site_param_values SET sensitive=false,value_text='8' WHERE id='invalid'`)
+	planExec(t, h.DB, `UPDATE delivery_v2_projects SET target_version_id='another' WHERE id=$1`, id)
+	check(false)
+	if opens != 0 {
+		t.Errorf("project gate queried form suggestions %d times", opens)
+	}
+	// The actual planning form still asks for suggestions.
+	if _, err := siteSvc.GetSitePlan(ctx, h.EnvID, "sample", "readiness"); err != nil {
+		t.Fatal(err)
+	}
+	if opens != 1 {
+		t.Errorf("expected one lookup for the planning form, got %d", opens)
+	}
+}

@@ -296,23 +296,17 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 }
 
 func (s *Service) projectEvaluation(ctx context.Context, proj Project, stopReason string) EvalContext {
-	envID := proj.EnvID
-	var violations []httpx.GateViolation
-	var reasons []string
-	paramsValid := true
+	gate := projectGate{paramsValid: true}
 	if proj.Status != StatusAccepted && proj.Status != StatusAbandoned {
-		_, violations = s.projectPrechecks(ctx, nil, proj, proj.PlanItems)
-		for _, v := range violations {
-			reasons = append(reasons, v.Message)
-		}
-		if proj.Scenario != ScenarioRollback && proj.Scenario != ScenarioDialingTest && s.SiteService != nil {
-			sp, err := s.SiteService.GetSitePlan(ctx, envID, proj.Product, proj.TargetVersionID)
-			paramsValid = err == nil && len(sp.ValidationErrors) == 0
-		}
+		gate = s.projectPrechecks(ctx, nil, proj, proj.PlanItems, true)
+	}
+	var reasons []string
+	for _, v := range gate.issues {
+		reasons = append(reasons, v.Message)
 	}
 	return EvalContext{
-		Project: proj, ParamsValid: paramsValid, PrecheckOK: len(violations) == 0,
-		PrecheckReason: strings.Join(reasons, "；"), StopReason: stopReason,
+		Project: proj, ParamsValid: gate.paramsValid, PrecheckOK: len(gate.issues) == 0,
+		PrecheckReason: strings.Join(reasons, "。"), StopReason: stopReason,
 	}
 }
 
@@ -420,9 +414,9 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 		}
 	}
 
-	approvedParams, precheckIssues := s.projectPrechecks(ctx, nil, preProj, preItems)
-	if len(precheckIssues) > 0 {
-		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "启动执行前门控校验未通过", Violations: precheckIssues}
+	gate := s.projectPrechecks(ctx, nil, preProj, preItems, false)
+	if len(gate.issues) > 0 {
+		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "启动执行前门控校验未通过", Violations: gate.issues}
 	}
 
 	if err := checkUnconfirmedItems(preItems); err != nil {
@@ -490,7 +484,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	}
 	proj.ParamSnapshotID = snap.ID
 
-	if approvedParams != "" && approvedParams != snap.sourceDigest {
+	if gate.digest != "" && gate.digest != snap.sourceDigest {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "启动执行前门控校验未通过",
 			Violations: []httpx.GateViolation{changedParamsViolation()}}
 	}
