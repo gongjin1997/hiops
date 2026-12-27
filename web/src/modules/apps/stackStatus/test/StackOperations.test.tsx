@@ -120,6 +120,7 @@ function mount(options: Setup = {}) {
     const u = new URL(url, 'http://localhost'),
       path = u.pathname.replace('/api/v1/environments/main/deploy/', '')
     if (path === 'stacks/s') return json(options.stack ?? record)
+    if (path === 'stacks/group') return json({ ...record, id: 'group', runGroupId: 'g' })
     if (path === 'stacks/other') return json({ ...record, id: 'other' })
     if (path === 'stacks/other/ops')
       return json({
@@ -285,6 +286,23 @@ it('切换期间迟回的检查不能写入新堆栈', async () => {
   expect(reads()).toBe(1)
   expect(screen.queryByText('target-1')).toBeNull()
   expect(screen.queryByText(statusOf('stackCheck', 'passed').label)).toBeNull()
+})
+it('从应用运维切到运行组时回到执行，再打开另一应用时只保留运维页签', async () => {
+  const { router, calls } = mount()
+  await enter()
+  await screen.findByText('host-1')
+  await act(async () => {
+    await router.navigate(root + 'stacks/group')
+  })
+  const execution = await screen.findByRole('tab', { name: D.tabs.execution })
+  expect(execution.getAttribute('aria-selected')).toBe('true')
+  expect(screen.queryByRole('tab', { name: D.tabs.ops })).toBeNull()
+  expect(calls.some((c) => c.includes('/stacks/group/ops'))).toBe(false)
+  await act(async () => {
+    await router.navigate(root + 'stacks/other')
+  })
+  await screen.findByText('other-host')
+  expect(screen.queryByText('host-1')).toBeNull()
 })
 it('撤权后旧列表不得覆盖只读的新回读', async () => {
   const d = delayed()

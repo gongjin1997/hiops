@@ -64,10 +64,31 @@ export function StackDetailPage() {
   const env = useRequiredEnvId()
   const { env: envObj } = useCurrentEnvironment()
   const { id } = useParams<{ id: string }>()
-  return <StackDetail key={JSON.stringify([env, envObj?.appId, id])} env={env} id={id} />
+  // 在同一应用中切换时只保留页签。每个堆栈单独持有步骤选择、确认框和进行中的操作。
+  const app = envObj?.appId
+  const [tab, setTab] = useState({ env, app, key: 'execution' })
+  return (
+    <StackDetail
+      key={JSON.stringify([env, app, id])}
+      env={env}
+      id={id}
+      selectedTab={tab.env === env && tab.app === app ? tab.key : 'execution'}
+      setTab={(key) => setTab({ env, app, key })}
+    />
+  )
 }
 
-function StackDetail({ env, id }: { env: string; id?: string }) {
+function StackDetail({
+  env,
+  id,
+  selectedTab,
+  setTab,
+}: {
+  env: string
+  id?: string
+  selectedTab: string
+  setTab: (key: string) => void
+}) {
   const { env: envObj } = useCurrentEnvironment()
   const prod = productionConfirmMeta(envObj, env)
   const perms = usePermissions(env)
@@ -75,7 +96,6 @@ function StackDetail({ env, id }: { env: string; id?: string }) {
 
   const canExec = perms.has('deploy.stack:execute')
 
-  const [selectedTab, setTab] = useState('execution')
   const [selectedStepId, setSelectedStepId] = useState('')
 
   const stackQuery = useStack(env, id)
@@ -169,7 +189,11 @@ function StackDetail({ env, id }: { env: string; id?: string }) {
     stack.status === 'unknown' &&
     !!stack.templateId &&
     !!stack.templateVersion
-  const tab = opsOnly ? 'ops' : selectedTab
+  const tab = opsOnly
+    ? 'ops'
+    : stack.runGroupId && selectedTab === 'ops'
+      ? 'execution'
+      : selectedTab
   const formatTargetSummary = (target: ExecTarget): string => {
     const rb = readTargetReadback(target, activeStep?.executorType)
     if (target.errorMessage) {
