@@ -167,7 +167,8 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 	}
 
 	skipped := target.action == ActionSkip || target.execStatus == execution.StatusSkipped
-	alreadyWaived := target.waived && !skipped && target.chkStatus != "failed" && (target.execStatus == execution.StatusFailed || target.chkStatus == "waived")
+	alreadyWaived := target.waived && (target.action == ActionCheck ||
+		!skipped && target.chkStatus != "failed" && (target.execStatus == execution.StatusFailed || target.chkStatus == "waived"))
 	if mode == "skip" && skipped || mode == "waive" && alreadyWaived {
 		// A replay must not rewrite the original actor or reason.
 		if err := tx.Rollback(); err != nil {

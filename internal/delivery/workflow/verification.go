@@ -48,6 +48,41 @@ func (v verificationChanges) applyTx(ctx context.Context, tx *sql.Tx, envID, pro
  WHERE i.env_id=$1 AND i.project_id=$2 AND i.id=q.id`, envID, projectID, v.removed, v.unconfigured, v.running)
 }
 
+// A dialing-test item starts with execution_status=skipped: it has no
+// deployment step. A later check waiver looks just like a manual skip.
+// Consult the latest decision only for those ambiguous items, in one
+// query. Without evidence of a manual skip, run the check again.
+func skippedChecksTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem) (map[string]bool, error) {
+	var ambiguous pq.StringArray
+	for i := range items {
+		it := &items[i]
+		if it.Action == ActionCheck && it.Waived && it.ExecutionStatus == execution.StatusSkipped {
+			ambiguous = append(ambiguous, it.ID)
+		}
+	}
+	if len(ambiguous) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT ON (payload->>'planItemId')
+ payload->>'planItemId', event_type
+ FROM delivery_v2_events WHERE env_id=$1 AND project_id=$2
+ AND event_type IN ('item.skip','item.waive') AND payload->>'planItemId'=ANY($3::text[])
+ ORDER BY payload->>'planItemId', seq DESC`, proj.EnvID, proj.ID, ambiguous)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	skipped := make(map[string]bool)
+	for rows.Next() {
+		var id, decision string
+		if err := rows.Scan(&id, &decision); err != nil {
+			return nil, err
+		}
+		skipped[id] = decision == "item.skip"
+	}
+	return skipped, rows.Err()
+}
+
 // VerifyProject executes configured service health checks asynchronously on the unified execution
 // kernel (kind=delivery_verify), enforcing execution preconditions and per-check retry/startup policies (B17).
 func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, actorName, actorType string) (Project, error) {
@@ -126,6 +161,10 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 		groupKey
 		itemIDs, targets []string
 	}
+	skippedChecks, err := skippedChecksTx(ctx, tx, proj, items)
+	if err != nil {
+		return Project{}, err
+	}
 	var writes verificationChanges
 	var groups []*verifyGroup
 	var refs []version.CheckRef
@@ -134,7 +173,8 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 	groupCount := make(map[string]int)
 	for i := range items {
 		it := &items[i]
-		if it.Action == ActionSkip || it.Waived && it.ExecutionStatus == execution.StatusSkipped {
+		if it.Action == ActionSkip || skippedChecks[it.ID] ||
+			(it.Action != ActionCheck && it.Waived && it.ExecutionStatus == execution.StatusSkipped) {
 			continue
 		}
 		if it.Waived && (it.Action == ActionCheck || execution.IsSuccessLikeStatus(it.ExecutionStatus)) {

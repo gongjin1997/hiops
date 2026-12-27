@@ -233,8 +233,16 @@ func TestDeliveryVerifyManualSkipPostgres(t *testing.T) {
 	seedCheckVersion(t, h)
 	id, _ := prepareVerification(t, h, "手工跳过", true)
 	svc, ctx := h.Server.WorkflowService(), t.Context()
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,seq,action,to_version_id,to_version)
- VALUES('second',$1,$2,'web','node-b',2,'check','checks','1.0')`, id, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,seq,action,to_version_id,to_version,execution_status,check_status,waived)
+ VALUES('second',$1,$2,'web','node-b',2,'check','checks','1.0','skipped','pending',false),
+ ('legacy',$1,$2,'web','node-c',3,'check','checks','1.0','skipped','waived',true),
+ ('reviewed',$1,$2,'web','node-d',4,'check','checks','1.0','skipped','waived',true)`, id, h.EnvID)
+	// A decision from a different environment, and one superseded in this
+	// project, cannot suppress a new check.
+	planExec(t, h.DB, `INSERT INTO delivery_v2_events(project_id,env_id,event_type,payload) VALUES
+ ($1,'other','item.skip','{"planItemId":"legacy"}'),
+ ($1,$2,'item.skip','{"planItemId":"reviewed"}'),
+ ($1,$2,'item.waive','{"planItemId":"reviewed"}')`, id, h.EnvID)
 	if _, err := svc.SkipOrWaiveItem(ctx, h.EnvID, id, "skip", workflow.ActionRequest{PlanItemID: id, Reason: "本次跳过"}, "tester", "核对人", "user"); err != nil {
 		t.Fatal(err)
 	}
@@ -243,8 +251,16 @@ func TestDeliveryVerifyManualSkipPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, project.VerifyRunID)
-	if err != nil || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 || run.Steps[0].Targets[0].TargetKey != "node-b" {
-		t.Fatalf("wanted one active target, got %+v err=%v", project.Summary, err)
+	if err != nil || len(run.Steps) != 1 {
+		t.Fatalf("wanted one active step, got %+v err=%v", project.Summary, err)
+	}
+	var targets []string
+	for _, target := range run.Steps[0].Targets {
+		targets = append(targets, target.TargetKey)
+	}
+	slices.Sort(targets)
+	if !slices.Equal(targets, []string{"node-b", "node-c", "node-d"}) {
+		t.Fatalf("active targets %v", targets)
 	}
 	var preserved bool
 	if err := h.DB.QueryRowContext(ctx, `SELECT execution_status='skipped' AND check_status='waived' AND waived AND waive_reason='本次跳过'
@@ -259,7 +275,7 @@ func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedCheckVersion(t, h)
 	svc, ctx := h.Server.WorkflowService(), t.Context()
-	for _, mode := range []string{"execution", "check"} {
+	for _, mode := range []string{"execution", "check", "dialing"} {
 		t.Run(mode, func(t *testing.T) {
 			id, _ := prepareVerification(t, h, mode, true)
 			if mode == "execution" {
@@ -267,6 +283,10 @@ func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install',execution_status='failed' WHERE id=$1", id)
 			} else {
 				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET check_status='failed' WHERE id=$1", id)
+				if mode == "dialing" {
+					// ScenarioDialingTest omits deployment, not the following checks.
+					planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_status='skipped' WHERE id=$1", id)
+				}
 			}
 			waive := func(reason string) workflow.Project {
 				t.Helper()
@@ -277,6 +297,9 @@ func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 				return project
 			}
 			waive("已有决定")
+			if replay, err := svc.SkipOrWaiveItem(ctx, h.EnvID, id, "waive", workflow.ActionRequest{PlanItemID: id, Reason: "重复确认"}, "tester", "核对人", "user"); err != nil || len(replay.Waivers) != 1 {
+				t.Errorf("replayed decision has %d records, err=%v", len(replay.Waivers), err)
+			}
 			project, err := svc.VerifyProject(ctx, h.EnvID, id, "tester", "核对人", "user")
 			if err != nil {
 				t.Fatal(err)
