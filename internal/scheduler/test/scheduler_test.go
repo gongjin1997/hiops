@@ -187,8 +187,9 @@ func TestLeaseRenewalExpiredTakeoverFencingAndExternalReconcile(t *testing.T) {
 	db := setupSchedulerDB(t)
 	ctx := t.Context()
 
-	// 1. Work renews lease across multiple lease intervals.
-	longKind := scheduler.Kind{Name: "long.job", PollInterval: time.Second, Lease: 300 * time.Millisecond, PerEnv: 1}
+	// Use the PostgreSQL clock and a confirmed extension past the original
+	// deadline. A short sleep relative to a lease cannot prove a renewal.
+	longKind := scheduler.Kind{Name: "long.job", PollInterval: time.Second, Lease: 1500 * time.Millisecond, PerEnv: 1}
 	if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: longKind.Name, Env: "prod"}); err != nil {
 		t.Fatal(err)
 	}
@@ -196,22 +197,53 @@ func TestLeaseRenewalExpiredTakeoverFencingAndExternalReconcile(t *testing.T) {
 	if err != nil || task == nil {
 		t.Fatalf("claim long task: %+v %v", task, err)
 	}
-	var stolen atomic.Bool
+	var initial time.Time
+	if err = db.QueryRowContext(ctx, "SELECT lease_until FROM scheduler_tasks WHERE id=$1", task.ID).Scan(&initial); err != nil {
+		t.Fatal(err)
+	}
 	if err := scheduler.Work(ctx, db, task, func(ctx context.Context, tk *scheduler.Task) error {
-		for range 4 {
-			time.Sleep(180 * time.Millisecond)
-			other, err := scheduler.Claim(ctx, db, longKind, "w2")
-			if err != nil || other != nil {
-				stolen.Store(true)
+		limit, stop := context.WithTimeout(ctx, 10*time.Second)
+		defer stop()
+		for {
+			var extended bool
+			err := db.QueryRowContext(limit, `SELECT clock_timestamp()>$2 AND lease_until>$2+interval '1 second'
+			 AND lease_until>clock_timestamp() AND attempts=1
+			 FROM scheduler_tasks WHERE id=$1`, tk.ID, initial).Scan(&extended)
+			if err != nil {
+				return fmt.Errorf("waiting for lease extension: %w", err)
+			}
+			if extended {
+				break
+			}
+			select {
+			case <-limit.Done():
+				return fmt.Errorf("waiting for lease extension: %w", limit.Err())
+			case <-time.After(50 * time.Millisecond):
 			}
 		}
+		other, err := scheduler.Claim(ctx, db, longKind, "w2")
+		if err != nil || other != nil {
+			return fmt.Errorf("claim after original lease: %+v %v", other, err)
+		}
 		return finishTask(ctx, db, tk, "w1")
-	}); err != nil || stolen.Load() {
-		t.Fatalf("Work failed or lease stolen: err=%v stolen=%v", err, stolen.Load())
+	}); err != nil {
+		t.Fatalf("work with renewed lease: %v", err)
+	}
+
+	expire := func(tk *scheduler.Task) {
+		t.Helper()
+		res, err := db.ExecContext(ctx, `UPDATE scheduler_tasks SET lease_until=clock_timestamp()-interval '1 second'
+WHERE id=$1 AND state='running' AND attempts=$2`, tk.ID, tk.Attempt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			t.Fatalf("expire task %d: %d %v", tk.ID, n, err)
+		}
 	}
 
 	// 2. Crash after StartExternal -> lease expires -> next worker reconciles WITHOUT resending.
-	extKind := scheduler.Kind{Name: "ext.notify", PollInterval: time.Second, Lease: 250 * time.Millisecond, PerEnv: 1}
+	extKind := scheduler.Kind{Name: "ext.notify", PollInterval: time.Second, Lease: 30 * time.Second, PerEnv: 1}
 	extID, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: extKind.Name, Env: "prod"})
 	if err != nil {
 		t.Fatal(err)
@@ -239,7 +271,7 @@ func TestLeaseRenewalExpiredTakeoverFencingAndExternalReconcile(t *testing.T) {
 	if err := runExt(stalled, true); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(350 * time.Millisecond)
+	expire(stalled)
 
 	// Takeover sees ExternalRef and parks as reconcile without second external call.
 	takeover, err := scheduler.Claim(ctx, db, extKind, "live-worker")
@@ -277,7 +309,7 @@ func TestLeaseRenewalExpiredTakeoverFencingAndExternalReconcile(t *testing.T) {
 	if err != nil || firstQuiet == nil || firstQuiet.ID != quietID {
 		t.Fatalf("claim quiet: %+v %v", firstQuiet, err)
 	}
-	time.Sleep(350 * time.Millisecond)
+	expire(firstQuiet)
 	retryQuiet, err := scheduler.Claim(ctx, db, extKind, "live-worker")
 	if err != nil || retryQuiet == nil || retryQuiet.ID != quietID || retryQuiet.ExternalRef != "" {
 		t.Fatalf("retry quiet: %+v %v", retryQuiet, err)
@@ -504,12 +536,25 @@ func TestIdleWorkersWakeOnNewWorkNotice(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	handled := make(chan time.Time, 4)
-	r := scheduler.NewRunner(db)
+	// A slow poll makes the test discriminate between an actual notice and
+	// a lucky timer tick without tying success to host scheduling latency.
+	const kind = "sample.notify"
+	handled := make(chan int64, 4)
+	worker, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.Close()
+	worker.SetMaxOpenConns(1)
+	var pid int
+	if err = worker.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	r := scheduler.NewRunner(worker)
 	if err := r.Register(scheduler.Registration{
-		Kind: scheduler.Kind{Name: "sample.notify", PollInterval: 20 * time.Millisecond, Lease: 5 * time.Second, Workers: 1},
-		Handle: func(context.Context, *scheduler.Task) error {
-			handled <- time.Now()
+		Kind: scheduler.Kind{Name: kind, PollInterval: time.Minute, Lease: 30 * time.Second, Workers: 1},
+		Handle: func(_ context.Context, task *scheduler.Task) error {
+			handled <- task.ID
 			return nil
 		},
 	}); err != nil {
@@ -520,60 +565,65 @@ func TestIdleWorkersWakeOnNewWorkNotice(t *testing.T) {
 	go func() { r.Run(ctx); close(done) }()
 	defer func() { cancel(); <-done }()
 
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		var listening int
-		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'LISTEN%' || $1 || '%'`, scheduler.NotifyChannel).Scan(&listening); err != nil {
-			t.Fatal(err)
+	// An empty Claim rolls back its transaction. Wait for that boundary
+	// before each write so a startup or drain attempt cannot mask a lost wake.
+	idle := func() {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			var ready bool
+			if err := db.QueryRowContext(ctx, `SELECT
+	      EXISTS (SELECT FROM pg_stat_activity WHERE datname=current_database() AND state='idle'
+	        AND query LIKE 'LISTEN%' || $1 || '%')
+	      AND EXISTS (SELECT FROM pg_stat_activity WHERE pid=$2 AND state='idle' AND query ILIKE 'rollback%')`,
+				scheduler.NotifyChannel, pid).Scan(&ready); err != nil {
+				t.Fatal(err)
+			}
+			if ready {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("listener or worker never became idle")
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
-		if listening > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("listener never connected")
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
-	// Idle long enough that the worker's wait has grown well past 500ms.
-	time.Sleep(2 * time.Second)
-
-	start := time.Now()
-	if _, created, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: "sample.notify"}); err != nil || !created {
+	expect := func(id int64) {
+		t.Helper()
+		select {
+		case got := <-handled:
+			if got != id {
+				t.Fatalf("handled task %d, want %d", got, id)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("notice for task %d did not wake the worker before its next poll", id)
+		}
+	}
+	idle()
+	id, created, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: kind})
+	if err != nil || !created {
 		t.Fatalf("enqueue: created=%v err=%v", created, err)
 	}
-	select {
-	case at := <-handled:
-		if lag := at.Sub(start); lag > 500*time.Millisecond {
-			t.Fatalf("idle worker took %v to pick up notified work", lag)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("notified task was never handled")
-	}
+	expect(id)
 
-	// A queued task made due early is announced with Notify.
-	time.Sleep(2 * time.Second)
-	if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: "sample.later"}); err != nil {
+	// Simulate a queued job that has been rescheduled for immediate execution.
+	idle()
+	id, _, err = scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: "sample.later"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE scheduler_tasks SET kind='sample.notify', run_after=clock_timestamp()+interval '1 hour' WHERE kind='sample.later'`); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(100 * time.Millisecond)
-	start = time.Now()
-	if _, err := db.ExecContext(ctx, `UPDATE scheduler_tasks SET run_after=clock_timestamp() WHERE kind='sample.notify' AND state='queued'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `SELECT pg_notify($1, $2)`, scheduler.NotifyChannel, "sample.notify"); err != nil {
+	if _, err = db.ExecContext(ctx, `UPDATE scheduler_tasks SET kind=$1,run_after=clock_timestamp() WHERE id=$2`, kind, id); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case at := <-handled:
-		if lag := at.Sub(start); lag > 500*time.Millisecond {
-			t.Fatalf("idle worker took %v to pick up work after Notify", lag)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("task made due early was never handled")
+	case got := <-handled:
+		t.Fatalf("worker ran unannounced task %d", got)
+	case <-time.After(150 * time.Millisecond):
 	}
+	if _, err = db.ExecContext(ctx, `SELECT pg_notify($1,$2)`, scheduler.NotifyChannel, kind); err != nil {
+		t.Fatal(err)
+	}
+	expect(id)
 }
 
 func TestDedupedEnqueueStillReportsExisting(t *testing.T) {
@@ -689,5 +739,39 @@ func TestEnvPollerReadyQueryPostgres(t *testing.T) {
 	}
 	if err = db.QueryRowContext(ctx, "SELECT count(*) FROM scheduler_tasks").Scan(&count); err != nil || count != 4 {
 		t.Fatalf("tasks=%d err=%v", count, err)
+	}
+}
+
+// The task database remains available when the independent LISTEN connection
+// cannot be opened. Polling and shutdown must both work in this state.
+func TestRunnerStopsWhenNotifyUnavailable(t *testing.T) {
+	db := setupSchedulerDB(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	handled := make(chan struct{}, 1)
+	r := scheduler.NewRunner(db)
+	if err := r.Register(scheduler.Registration{
+		Kind:   scheduler.Kind{Name: "sample.offline", PollInterval: 25 * time.Millisecond, Lease: 10 * time.Second, Workers: 1},
+		Handle: func(context.Context, *scheduler.Task) error { handled <- struct{}{}; return nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A private empty directory has no PostgreSQL socket.
+	r.EnableNotify("host=" + t.TempDir() + " sslmode=disable connect_timeout=1")
+	done := make(chan struct{})
+	go func() { defer close(done); r.Run(ctx) }()
+	if _, created, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: "sample.offline"}); err != nil || !created {
+		t.Fatalf("enqueue: %v %v", created, err)
+	}
+	select {
+	case <-handled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("listener outage disabled polling")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("runner blocked waiting for initial LISTEN after shutdown")
 	}
 }

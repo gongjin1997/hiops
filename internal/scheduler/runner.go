@@ -222,25 +222,35 @@ func (r *Runner) runListener(ctx context.Context, wakes map[string]chan struct{}
 			fill(w)
 		}
 	}
+	// lib/pq may report Connected before LISTEN is acknowledged. Keep wake
+	// events queued until then, so producers continue to signal workers.
+	var connected atomic.Bool
+	changes := make(chan struct{}, 1)
 	l := pq.NewListener(r.notifyDSN, time.Second, 30*time.Second, func(ev pq.ListenerEventType, err error) {
-		switch ev {
-		case pq.ListenerEventConnected, pq.ListenerEventReconnected:
-			r.listenerUp.Store(true)
-			// Notices sent while disconnected are lost, so look now.
-			wakeAll()
-		case pq.ListenerEventDisconnected, pq.ListenerEventConnectionAttemptFailed:
-			r.listenerUp.Store(false)
-			if err != nil && ctx.Err() == nil {
-				log.Printf("scheduler listener: %v", err)
+		up := ev == pq.ListenerEventConnected || ev == pq.ListenerEventReconnected
+		if !up && err != nil && ctx.Err() == nil {
+			log.Printf("scheduler listener: %v", err)
+		}
+		if connected.Swap(up) != up {
+			select {
+			case changes <- struct{}{}:
+			default:
 			}
 		}
 	})
+	// Listen can block indefinitely on the first connection. Close releases
+	// that wait even when the worker pool is already shutting down.
+	stop := context.AfterFunc(ctx, func() { _ = l.Close() })
 	defer func() {
+		if stop() {
+			_ = l.Close()
+		}
 		r.listenerUp.Store(false)
-		_ = l.Close()
 	}()
 	if err := l.Listen(NotifyChannel); err != nil {
-		log.Printf("scheduler listener: %v", err)
+		if ctx.Err() == nil {
+			log.Printf("scheduler listener: %v", err)
+		}
 		return
 	}
 	ping := time.NewTicker(90 * time.Second)
@@ -249,10 +259,17 @@ func (r *Runner) runListener(ctx context.Context, wakes map[string]chan struct{}
 		select {
 		case <-ctx.Done():
 			return
-		case n := <-l.Notify:
+		case <-changes:
+			r.listenerUp.Store(connected.Load())
+			// On connection, drain work missed during the gap. On disconnect,
+			// interrupt backoff so workers return to their normal poll interval.
+			wakeAll()
+		case n, ok := <-l.Notify:
+			if !ok {
+				return
+			}
 			if n == nil {
-				wakeAll()
-				continue
+				continue // A reconnect also arrives as ListenerEventReconnected.
 			}
 			if w, ok := wakes[n.Extra]; ok {
 				fill(w)
