@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -109,68 +108,66 @@ const RuleTagsSchema = `ALTER TABLE gateway_rules
 
 // NativeRuleInput is the request payload for creating/updating a unified gateway rule (P5-24 G01/G05).
 type NativeRuleInput struct {
-	Tags                []string             `json:"tags,omitzero" label:"接口标签" desc:"文本标签，省略保留原值，空数组清空。首尾空白去除后按首次出现顺序去重。"`
-	ID                  string               `json:"id" label:"规则编号" desc:"可选规则编号；POST 省略时新建规则，传入已有编号时按 revision 乐观锁更新；PUT 时以路径参数 {id} 为准"`
-	Name                string               `json:"name" label:"接口名称" desc:"环境内唯一接口规则名称，长度 1 至 150 字节" required:"true" minLength:"1" maxLength:"150"`
-	Service             string               `json:"service" label:"上游服务" desc:"已登记且启用的上游服务别名（与 upstreamAlias 等价）；与 routerId 须至少填写一项" maxLength:"64"`
-	UpstreamAlias       string               `json:"upstreamAlias" label:"上游别名" desc:"上游服务别名，在 service 留空时作为上游服务标识使用" maxLength:"64"`
-	RouterID            string               `json:"routerId" label:"关联路由" desc:"当前环境已登记接口路由编号；与上游服务须至少填写一项" maxLength:"64"`
-	RouterURL           string               `json:"routerUrl" label:"路由地址" desc:"可选兼容路由前缀地址" maxLength:"512"`
-	AppID               string               `json:"appId" label:"所属应用" desc:"所属应用标识，留空时默认归属当前环境默认应用" maxLength:"64"`
-	AppKey              string               `json:"appKey" label:"外部接口键" desc:"可选唯一外部调用标识，更新留空时保留原值" maxLength:"128"`
-	Method              string               `json:"method" label:"请求方法" desc:"允许转发的 HTTP 方法" required:"true" enum:"GET,POST,PUT,DELETE,PATCH,HEAD"`
-	Path                string               `json:"path" label:"固定请求路径" desc:"以 / 开头的固定转发路径，不允许 //、.、..、查询参数或非法字符；指定上游服务时必填" maxLength:"400"`
-	TargetURL           string               `json:"targetUrl" label:"目标地址" desc:"可选 svc://<alias>/<path> 兼容目标地址，在 path 为空时用于推导上游别名与固定路径" maxLength:"512"`
-	QueryKeys           []string             `json:"queryKeys" label:"允许透传的查询键" desc:"允许透传的查询参数名白名单，最多 32 项，每项须为合法标识且不重复"`
-	StrictQueryKeys     *bool                `json:"strictQueryKeys" label:"严格校验查询键" desc:"是否拒绝未在 queryKeys 中声明的查询参数，省略时默认开启"`
-	URIVariables        map[string]any       `json:"uriVariables" label:"路径变量模板" desc:"可选路径变量元数据键值映射"`
-	Parameters          []Parameter          `json:"parameters" label:"参数映射" desc:"查询参数、请求头或静态参数映射列表，受保护请求头会被安全拒绝"`
-	Description         string               `json:"description" label:"说明" desc:"接口规则说明，留空时默认使用接口名称，长度不超过 512 字符" maxLength:"512"`
-	IsLimit             *bool                `json:"isLimit" label:"启用流控" desc:"是否开启频次限流，省略时默认开启"`
-	PerMinute           int                  `json:"perMinute" label:"每分钟限额" desc:"启用流控时每分钟允许调用次数，范围 1 至 6000" minimum:"0" maximum:"6000"`
-	PerHour             int                  `json:"perHour" label:"每小时限额" desc:"每小时允许调用次数上限，0 表示不单独限制" minimum:"0"`
-	PerDay              int                  `json:"perDay" label:"每天限额" desc:"每天允许调用次数上限，0 表示不单独限制" minimum:"0"`
-	NeedAuthorize       bool                 `json:"needAuthorize" label:"需要授权" desc:"开启后仅已授权应用或服务账号可调用该接口"`
-	AuthAppIDs          []map[string]*string `json:"authAppIds" label:"已授权应用列表" desc:"旧版兼容的应用授权条目列表（每项含 appid 等字段）"`
-	AuthServiceAccounts []string             `json:"authServiceAccounts" label:"已授权服务账号" desc:"允许调用该接口的服务账号标识列表"`
-	Enabled             bool                 `json:"enabled" label:"启用接口" desc:"当前接口规则是否启用；设为默认规则时必须处于启用状态"`
-	Default             bool                 `json:"default" label:"默认规则" desc:"是否设为当前环境默认接口规则，仅启用状态可设为默认"`
-	Revision            int                  `json:"revision" label:"修订版本" desc:"乐观锁修订号；POST 新建时须为 0，POST 更新或 PUT 显式传入非零值时须与当前版本一致" minimum:"0"`
+	Tags            []string             `json:"tags,omitzero" label:"接口标签" desc:"文本标签，省略保留原值，空数组清空。首尾空白去除后按首次出现顺序去重。"`
+	ID              string               `json:"id" label:"规则编号" desc:"可选规则编号；POST 省略时新建规则，传入已有编号时按 revision 乐观锁更新；PUT 时以路径参数 {id} 为准"`
+	Name            string               `json:"name" label:"接口名称" desc:"环境内唯一接口规则名称，长度 1 至 150 字节" required:"true" minLength:"1" maxLength:"150"`
+	Service         string               `json:"service" label:"上游服务" desc:"已登记且启用的上游服务别名（与 upstreamAlias 等价）；与 routerId 须至少填写一项" maxLength:"64"`
+	UpstreamAlias   string               `json:"upstreamAlias" label:"上游别名" desc:"上游服务别名，在 service 留空时作为上游服务标识使用" maxLength:"64"`
+	RouterID        string               `json:"routerId" label:"关联路由" desc:"当前环境已登记接口路由编号；与上游服务须至少填写一项" maxLength:"64"`
+	RouterURL       string               `json:"routerUrl" label:"路由地址" desc:"可选兼容路由前缀地址" maxLength:"512"`
+	AppID           string               `json:"appId" label:"所属应用" desc:"所属应用标识，留空时默认归属当前环境默认应用" maxLength:"64"`
+	AppKey          string               `json:"appKey" label:"外部接口键" desc:"可选唯一外部调用标识，更新留空时保留原值" maxLength:"128"`
+	Method          string               `json:"method" label:"请求方法" desc:"允许转发的 HTTP 方法" required:"true" enum:"GET,POST,PUT,DELETE,PATCH,HEAD"`
+	Path            string               `json:"path" label:"固定请求路径" desc:"以 / 开头的固定转发路径，不允许 //、.、..、查询参数或非法字符；指定上游服务时必填" maxLength:"400"`
+	TargetURL       string               `json:"targetUrl" label:"目标地址" desc:"可选 svc://<alias>/<path> 兼容目标地址，在 path 为空时用于推导上游别名与固定路径" maxLength:"512"`
+	QueryKeys       []string             `json:"queryKeys" label:"允许透传的查询键" desc:"允许透传的查询参数名白名单，最多 32 项，每项须为合法标识且不重复"`
+	StrictQueryKeys *bool                `json:"strictQueryKeys" label:"严格校验查询键" desc:"是否拒绝未在 queryKeys 中声明的查询参数，省略时默认开启"`
+	URIVariables    map[string]any       `json:"uriVariables" label:"路径变量模板" desc:"可选路径变量元数据键值映射"`
+	Parameters      []Parameter          `json:"parameters" label:"参数映射" desc:"查询参数、请求头或静态参数映射列表，受保护请求头会被安全拒绝"`
+	Description     string               `json:"description" label:"说明" desc:"接口规则说明，留空时默认使用接口名称，长度不超过 512 字符" maxLength:"512"`
+	IsLimit         *bool                `json:"isLimit" label:"启用流控" desc:"是否开启频次限流，省略时默认开启"`
+	PerMinute       int                  `json:"perMinute" label:"每分钟限额" desc:"启用流控时每分钟允许调用次数，范围 1 至 6000" minimum:"0" maximum:"6000"`
+	PerHour         int                  `json:"perHour" label:"每小时限额" desc:"每小时允许调用次数上限，0 表示不单独限制" minimum:"0"`
+	PerDay          int                  `json:"perDay" label:"每天限额" desc:"每天允许调用次数上限，0 表示不单独限制" minimum:"0"`
+	NeedAuthorize   bool                 `json:"needAuthorize" label:"需要授权" desc:"开启后仅已授权应用或服务账号可调用该接口"`
+	AuthAppIDs      []map[string]*string `json:"authAppIds" label:"已授权应用列表" desc:"旧版兼容的应用授权条目列表（每项含 appid 等字段）"`
+	Enabled         bool                 `json:"enabled" label:"启用接口" desc:"当前接口规则是否启用；设为默认规则时必须处于启用状态"`
+	Default         bool                 `json:"default" label:"默认规则" desc:"是否设为当前环境默认接口规则，仅启用状态可设为默认"`
+	Revision        int                  `json:"revision" label:"修订版本" desc:"乐观锁修订号；POST 新建时须为 0，POST 更新或 PUT 显式传入非零值时须与当前版本一致" minimum:"0"`
 }
 
 // UnifiedRuleView is the unified JSON representation of a gateway API rule.
 type UnifiedRuleView struct {
-	Tags                []string             `json:"tags"`
-	ID                  string               `json:"id"`
-	Name                string               `json:"name"`
-	AppID               string               `json:"appId,omitempty"`
-	AppKey              string               `json:"appKey,omitempty"`
-	Service             string               `json:"service,omitempty"`
-	UpstreamAlias       string               `json:"upstreamAlias,omitempty"`
-	RouterID            string               `json:"routerId,omitempty"`
-	RouterURL           string               `json:"routerUrl,omitempty"`
-	Method              string               `json:"method"`
-	Path                string               `json:"path,omitempty"`
-	TargetURL           string               `json:"targetUrl,omitempty"`
-	QueryKeys           []string             `json:"queryKeys"`
-	StrictQueryKeys     bool                 `json:"strictQueryKeys"`
-	URIVariables        map[string]any       `json:"uriVariables,omitempty"`
-	Parameters          []Parameter          `json:"parameters,omitempty"`
-	Description         string               `json:"description,omitempty"`
-	IsLimit             bool                 `json:"isLimit"`
-	PerMinute           int                  `json:"perMinute"`
-	PerHour             int                  `json:"perHour"`
-	PerDay              int                  `json:"perDay"`
-	NeedAuthorize       bool                 `json:"needAuthorize"`
-	AuthAppIDs          []map[string]*string `json:"authAppIds"`
-	AuthServiceAccounts []string             `json:"authServiceAccounts"`
-	Enabled             bool                 `json:"enabled"`
-	Default             bool                 `json:"default"`
-	Revision            int                  `json:"revision"`
-	CreatedBy           string               `json:"createdBy,omitempty"`
-	UpdatedBy           string               `json:"updatedBy,omitempty"`
-	CreatedAt           time.Time            `json:"createdAt"`
-	UpdatedAt           time.Time            `json:"updatedAt"`
+	Tags            []string             `json:"tags"`
+	ID              string               `json:"id"`
+	Name            string               `json:"name"`
+	AppID           string               `json:"appId,omitempty"`
+	AppKey          string               `json:"appKey,omitempty"`
+	Service         string               `json:"service,omitempty"`
+	UpstreamAlias   string               `json:"upstreamAlias,omitempty"`
+	RouterID        string               `json:"routerId,omitempty"`
+	RouterURL       string               `json:"routerUrl,omitempty"`
+	Method          string               `json:"method"`
+	Path            string               `json:"path,omitempty"`
+	TargetURL       string               `json:"targetUrl,omitempty"`
+	QueryKeys       []string             `json:"queryKeys"`
+	StrictQueryKeys bool                 `json:"strictQueryKeys"`
+	URIVariables    map[string]any       `json:"uriVariables,omitempty"`
+	Parameters      []Parameter          `json:"parameters,omitempty"`
+	Description     string               `json:"description,omitempty"`
+	IsLimit         bool                 `json:"isLimit"`
+	PerMinute       int                  `json:"perMinute"`
+	PerHour         int                  `json:"perHour"`
+	PerDay          int                  `json:"perDay"`
+	NeedAuthorize   bool                 `json:"needAuthorize"`
+	AuthAppIDs      []map[string]*string `json:"authAppIds"`
+	Enabled         bool                 `json:"enabled"`
+	Default         bool                 `json:"default"`
+	Revision        int                  `json:"revision"`
+	CreatedBy       string               `json:"createdBy,omitempty"`
+	UpdatedBy       string               `json:"updatedBy,omitempty"`
+	CreatedAt       time.Time            `json:"createdAt"`
+	UpdatedAt       time.Time            `json:"updatedAt"`
 }
 
 // UnifiedRouterView represents a gateway router entry stored in gateway_rules (rule_kind='router').
@@ -209,9 +206,8 @@ type UnifiedCallView struct {
 
 // RuleAuthInput updates external API caller authorization (applications & service accounts) (P5-24 G01/G05).
 type RuleAuthInput struct {
-	NeedAuthorize       bool     `json:"needAuthorize" label:"开启调用授权" desc:"开启后仅下方已授权应用或服务账号可调用该接口；关闭时本环境成员可直接调用"`
-	AuthAppIDs          []string `json:"authAppIds" label:"已授权应用" desc:"允许调用该接口的应用标识列表，最多 200 项，重复项会自动去重"`
-	AuthServiceAccounts []string `json:"authServiceAccounts" label:"已授权服务账号" desc:"允许调用该接口的服务账号标识列表，最多 200 项，重复项会自动去重"`
+	NeedAuthorize bool     `json:"needAuthorize" label:"开启调用授权" desc:"开启后仅下方已授权应用或服务账号可调用该接口；关闭时本环境成员可直接调用"`
+	AuthAppIDs    []string `json:"authAppIds" label:"已授权应用" desc:"允许调用该接口的应用标识列表，最多 200 项，重复项会自动去重"`
 }
 
 // validEnvUpstreamURL restricts environment-level gateway upstreams strictly to HTTPS (问题 24c).
@@ -247,7 +243,6 @@ func (s *NativeService) runEnvTx(ctx context.Context, tx *sql.Tx, env string, cr
 
 func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	p := "/environments/{project}/gateway"
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "查看环境接口网关概况"}, s.gatewayRead)
 
 	// Upstreams CRUD
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/upstreams", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "查询环境上游服务列表"}, s.listUpstreams)
@@ -284,7 +279,7 @@ func scanUnifiedRules(ctx context.Context, db database, where string, args ...an
 	rows, err := db.QueryContext(ctx, `
 SELECT id, name, app_id, app_key, upstream_alias, router_id, router_url, method, target_url, fixed_path,
  query_keys, strict_query_keys, uri_variables, parameters, description, is_limit, per_minute, per_hour, per_day,
- need_authorize, auth_app_ids, auth_service_accounts, enabled, is_default, revision,
+ need_authorize, auth_app_ids, enabled, is_default, revision,
  created_by, updated_by, created_at, updated_at,tags
 FROM gateway_rules
 WHERE rule_kind = 'api'`+where+`
@@ -296,13 +291,13 @@ ORDER BY COALESCE(NULLIF(name,''), id), id`, args...)
 	out := make([]UnifiedRuleView, 0)
 	for rows.Next() {
 		var r UnifiedRuleView
-		var qkRaw, uvRaw, pRaw, aaRaw, saRaw []byte
+		var qkRaw, uvRaw, pRaw, aaRaw []byte
 		if err := rows.Scan(
 			&r.ID, &r.Name, &r.AppID, &r.AppKey, &r.UpstreamAlias, &r.RouterID, &r.RouterURL,
 			&r.Method, &r.TargetURL, &r.Path,
 			&qkRaw, &r.StrictQueryKeys, &uvRaw, &pRaw, &r.Description,
 			&r.IsLimit, &r.PerMinute, &r.PerHour, &r.PerDay,
-			&r.NeedAuthorize, &aaRaw, &saRaw, &r.Enabled, &r.Default, &r.Revision,
+			&r.NeedAuthorize, &aaRaw, &r.Enabled, &r.Default, &r.Revision,
 			&r.CreatedBy, &r.UpdatedBy, &r.CreatedAt, &r.UpdatedAt, pq.Array(&r.Tags),
 		); err != nil {
 			return nil, err
@@ -317,8 +312,6 @@ ORDER BY COALESCE(NULLIF(name,''), id), id`, args...)
 		_ = json.Unmarshal(pRaw, &r.Parameters)
 		r.AuthAppIDs = []map[string]*string{}
 		_ = json.Unmarshal(aaRaw, &r.AuthAppIDs)
-		r.AuthServiceAccounts = []string{}
-		_ = json.Unmarshal(saRaw, &r.AuthServiceAccounts)
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -352,75 +345,6 @@ WHERE true`+where, args...)
 		out = append(out, c)
 	}
 	return out, rows.Err()
-}
-
-func (s *NativeService) gatewayRead(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	ctx, p := r.Context(), r.PathValue("project")
-	fallback := s.fallbackUpstreams(ctx, p)
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defer tx.Rollback()
-
-	rules := []UnifiedRuleView{}
-	routersList := []UnifiedRouterView{}
-	upstreamsList := []Upstream{}
-	calls := []UnifiedCallView{}
-	aliases := []string{}
-
-	e = s.runEnvTx(ctx, tx, p, false, func(_ string) error {
-		var err error
-		if rules, err = scanUnifiedRules(ctx, tx, ""); err != nil {
-			return err
-		}
-		if routersList, err = listUnifiedRoutersTx(ctx, tx); err != nil {
-			return err
-		}
-		if upstreamsList, err = WithTx(tx).ListUpstreams(ctx, fallback); err != nil {
-			return err
-		}
-		if calls, err = scanUnifiedCalls(ctx, tx, " ORDER BY c.created_at DESC, c.id DESC LIMIT 100"); err != nil {
-			return err
-		}
-		resolved, err := ResolveUpstreams(ctx, tx, fallback)
-		if err != nil {
-			return err
-		}
-		for k := range resolved {
-			aliases = append(aliases, k)
-		}
-		sort.Strings(aliases)
-		return nil
-	})
-	if errors.Is(e, ErrEnvNotInitialized) {
-		for k, u := range fallback {
-			if u != nil {
-				aliases = append(aliases, k)
-				upstreamsList = append(upstreamsList, Upstream{
-					ID: "platform:" + k, Alias: k, Name: k, BaseURL: u.String(),
-					TimeoutMs: defaultUpstreamTimeoutMs, Enabled: true, Source: "platform",
-				})
-			}
-		}
-		sort.Strings(aliases)
-		e = nil
-	}
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	httpx.WriteJSON(w, 200, map[string]any{
-		"rules":     rules,
-		"routers":   routersList,
-		"upstreams": upstreamsList,
-		"calls":     calls,
-		"services":  aliases,
-	})
 }
 
 func (s *NativeService) listUpstreams(w http.ResponseWriter, r *http.Request) {
@@ -766,9 +690,6 @@ func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, 
 	if in.AuthAppIDs == nil {
 		in.AuthAppIDs = []map[string]*string{}
 	}
-	if in.AuthServiceAccounts == nil {
-		in.AuthServiceAccounts = []string{}
-	}
 	if in.URIVariables == nil {
 		in.URIVariables = map[string]any{}
 	}
@@ -783,7 +704,6 @@ func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, 
 	uvJSON, _ := json.Marshal(in.URIVariables)
 	paramsJSON, _ := json.Marshal(in.Parameters)
 	authAppsJSON, _ := json.Marshal(in.AuthAppIDs)
-	authSAsJSON, _ := json.Marshal(in.AuthServiceAccounts)
 
 	ctx, p := r.Context(), r.PathValue("project")
 	fallback := s.fallbackUpstreams(ctx, p)
@@ -894,19 +814,19 @@ INSERT INTO gateway_rules (
  id, project_id, rule_kind, name, app_id, app_key, upstream_alias, router_id, router_url,
  method, target_url, fixed_path, query_keys, strict_query_keys, uri_variables, parameters,
  description, is_limit, per_minute, per_hour, per_day, need_authorize, auth_app_ids,
- auth_service_accounts, enabled, is_default, revision, legacy_payload,
+ enabled, is_default, revision, legacy_payload,
  created_by, updated_by, created_date_text, updated_date_text,tags
 ) VALUES (
  $1,$2,'api',$3,$4,$5,$6,$7,$8,
  $9,$10,$11,$12::jsonb,$13,$14::jsonb,$15::jsonb,
  $16,$17,$18,$19,$20,$21,$22::jsonb,
- $23::jsonb,$24,$25,1,$26::jsonb,
- $27,$27,$28,$28,COALESCE($29::text[],'{}'::text[])
+ $23,$24,1,$25::jsonb,
+ $26,$26,$27,$27,COALESCE($28::text[],'{}'::text[])
 )`,
 				in.ID, p, in.Name, ruleAppID, strings.TrimSpace(in.AppKey), in.Service, in.RouterID, in.RouterURL,
 				in.Method, targetURL, in.Path, string(keysJSON), strictQuery, string(uvJSON), string(paramsJSON),
 				desc, isLimit, in.PerMinute, in.PerHour, in.PerDay, in.NeedAuthorize, string(authAppsJSON),
-				string(authSAsJSON), in.Enabled, in.Default, legRaw, a.ID, nowStr, pq.Array(in.Tags))
+				in.Enabled, in.Default, legRaw, a.ID, nowStr, pq.Array(in.Tags))
 			return err
 		}
 		var priorPayload []byte
@@ -961,15 +881,15 @@ UPDATE gateway_rules SET
  method=$8, target_url=$9, fixed_path=$10, query_keys=$11::jsonb, strict_query_keys=$12,
  uri_variables=$13::jsonb, parameters=$14::jsonb, description=$15, is_limit=$16,
  per_minute=$17, per_hour=$18, per_day=$19, need_authorize=$20, auth_app_ids=$21::jsonb,
- auth_service_accounts=$22::jsonb, enabled=$23, is_default=$24, revision=revision+1,
- legacy_payload=$25::jsonb, updated_by=$26, updated_date_text=$27, updated_at=now(), tags=COALESCE($28::text[],tags)
+ enabled=$22, is_default=$23, revision=revision+1,
+ legacy_payload=$24::jsonb, updated_by=$25, updated_date_text=$26, updated_at=now(), tags=COALESCE($27::text[],tags)
 WHERE rule_kind='api' AND id=$1
 RETURNING revision`,
 			in.ID, in.Name, ruleAppID, strings.TrimSpace(in.AppKey), in.Service, in.RouterID, in.RouterURL,
 			in.Method, targetURL, in.Path, string(keysJSON), strictQuery,
 			string(uvJSON), string(paramsJSON), desc, isLimit,
 			in.PerMinute, in.PerHour, in.PerDay, in.NeedAuthorize, string(authAppsJSON),
-			string(authSAsJSON), in.Enabled, in.Default, legRaw, a.ID, nowStr, pq.Array(in.Tags)).Scan(&rev)
+			in.Enabled, in.Default, legRaw, a.ID, nowStr, pq.Array(in.Tags)).Scan(&rev)
 	})
 	if refFields.Any() {
 		httpx.FailFields(w, refFields.List())
@@ -1065,18 +985,7 @@ func (s *NativeService) updateRuleAuthAPI(w http.ResponseWriter, r *http.Request
 		seenApp[app] = true
 		authApps = append(authApps, map[string]*string{"appid": &app, "createdTime": &nowStr})
 	}
-	authSAs := make([]string, 0, len(in.AuthServiceAccounts))
-	seenSA := map[string]bool{}
-	for _, sa := range in.AuthServiceAccounts {
-		sa = strings.TrimSpace(sa)
-		if sa == "" || seenSA[sa] {
-			continue
-		}
-		seenSA[sa] = true
-		authSAs = append(authSAs, sa)
-	}
 	authAppsJSON, _ := json.Marshal(authApps)
-	authSAsJSON, _ := json.Marshal(authSAs)
 
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
@@ -1111,10 +1020,10 @@ func (s *NativeService) updateRuleAuthAPI(w http.ResponseWriter, r *http.Request
 		encoded, _ := json.Marshal(doc)
 		_, err = tx.ExecContext(ctx, `
 UPDATE gateway_rules
-SET need_authorize=$2, auth_app_ids=$3::jsonb, auth_service_accounts=$4::jsonb,
-    legacy_payload=$5::jsonb, updated_by=$6, updated_date_text=$7, revision=revision+1, updated_at=now()
+SET need_authorize=$2, auth_app_ids=$3::jsonb,
+    legacy_payload=$4::jsonb, updated_by=$5, updated_date_text=$6, revision=revision+1, updated_at=now()
 WHERE rule_kind='api' AND id=$1`,
-			id, in.NeedAuthorize, authAppsJSON, authSAsJSON, encoded, a.ID, nowStr)
+			id, in.NeedAuthorize, authAppsJSON, encoded, a.ID, nowStr)
 		return err
 	})
 	if notFound {
@@ -1134,10 +1043,9 @@ WHERE rule_kind='api' AND id=$1`,
 		return
 	}
 	httpx.WriteJSON(w, 200, RuleAuthResult{
-		ID:                  id,
-		NeedAuthorize:       in.NeedAuthorize,
-		AuthAppIDs:          authApps,
-		AuthServiceAccounts: authSAs,
+		ID:            id,
+		NeedAuthorize: in.NeedAuthorize,
+		AuthAppIDs:    authApps,
 	})
 }
 
@@ -1540,7 +1448,7 @@ func (s *NativeService) getCallAPI(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, item)
 }
 
-func authorizeExternalCaller(rule resolvedRule, subjectType string, actor httpx.Actor, envAppID string, claims []string) error {
+func authorizeExternalCaller(rule resolvedRule, envAppID string, claims []string) error {
 	// A caller header is only a consistency check. Do not let the first of
 	// multiple claims hide a conflicting value in either dispatcher.
 	if len(claims) > 1 {
@@ -1549,21 +1457,6 @@ func authorizeExternalCaller(rule resolvedRule, subjectType string, actor httpx.
 	var claimedCallerApp string
 	if len(claims) == 1 {
 		claimedCallerApp = strings.TrimSpace(claims[0])
-	}
-	if subjectType == perm.SubjectServiceAccount {
-		// Service accounts do not have a platform-registered app binding; never accept
-		// client-supplied X-Caller-App to grant or spoof app identity (方案 6.9 / 问题 18).
-		if claimedCallerApp != "" {
-			return &httpx.ReleaseError{Status: 403, Message: "服务账号调用不允许通过请求头声明应用"}
-		}
-		if !rule.NeedAuthorize {
-			return nil
-		}
-		saName := strings.TrimPrefix(actor.Username, "sa:")
-		if slices.Contains(rule.AuthServiceAccounts, actor.ID) || (saName != "" && slices.Contains(rule.AuthServiceAccounts, saName)) {
-			return nil
-		}
-		return &httpx.ReleaseError{Status: 403, Message: "当前服务账号未获该对外接口调用授权"}
 	}
 	// User session caller app is ALWAYS the platform-determined environment app.
 	// If X-Caller-App is supplied for compatibility, it must match the platform-determined app.
@@ -1630,25 +1523,25 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 	var allowHeader string
 
 	e = s.runEnvTx(ctx, tx, p, true, func(envAppID string) error {
-		var queryKeysRaw, uriVarsRaw, paramsRaw, authAppsRaw, authSAsRaw []byte
+		var queryKeysRaw, uriVarsRaw, paramsRaw, authAppsRaw []byte
 		var err error
 		if ruleRef == "default" {
 			err = tx.QueryRowContext(ctx, `
 SELECT id, name, app_id, upstream_alias, router_id, router_url, method, target_url, fixed_path,
  query_keys, strict_query_keys, uri_variables, parameters, is_limit, per_minute, per_hour, per_day,
- need_authorize, auth_app_ids, auth_service_accounts, enabled
+ need_authorize, auth_app_ids, enabled
 FROM gateway_rules WHERE rule_kind='api' AND is_default=true LIMIT 1`).Scan(
 				&rule.ID, &rule.Name, &rule.AppID, &rule.UpstreamAlias, &rule.RouterID, &rule.RouterURL,
 				&rule.Method, &rule.TargetURL, &rule.FixedPath,
 				&queryKeysRaw, &rule.StrictQueryKeys, &uriVarsRaw, &paramsRaw,
 				&rule.IsLimit, &rule.PerMinute, &rule.PerHour, &rule.PerDay,
-				&rule.NeedAuthorize, &authAppsRaw, &authSAsRaw, &rule.Enabled,
+				&rule.NeedAuthorize, &authAppsRaw, &rule.Enabled,
 			)
 		} else {
 			err = tx.QueryRowContext(ctx, `
 SELECT id, name, app_id, upstream_alias, router_id, router_url, method, target_url, fixed_path,
  query_keys, strict_query_keys, uri_variables, parameters, is_limit, per_minute, per_hour, per_day,
- need_authorize, auth_app_ids, auth_service_accounts, enabled
+ need_authorize, auth_app_ids, enabled
 FROM gateway_rules
 WHERE rule_kind='api' AND (id=$1 OR app_key=$1 OR (name=$1 AND name<>''))
 ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
@@ -1656,7 +1549,7 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 				&rule.Method, &rule.TargetURL, &rule.FixedPath,
 				&queryKeysRaw, &rule.StrictQueryKeys, &uriVarsRaw, &paramsRaw,
 				&rule.IsLimit, &rule.PerMinute, &rule.PerHour, &rule.PerDay,
-				&rule.NeedAuthorize, &authAppsRaw, &authSAsRaw, &rule.Enabled,
+				&rule.NeedAuthorize, &authAppsRaw, &rule.Enabled,
 			)
 		}
 		if err != nil {
@@ -1667,13 +1560,12 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 		_ = json.Unmarshal(uriVarsRaw, &rule.URIVariables)
 		_ = json.Unmarshal(paramsRaw, &rule.Parameters)
 		_ = json.Unmarshal(authAppsRaw, &rule.AuthAppIDs)
-		_ = json.Unmarshal(authSAsRaw, &rule.AuthServiceAccounts)
 
 		if !rule.Enabled {
 			httpErr = &httpx.ReleaseError{Status: 409, Message: "接口规则已停用"}
 			return nil
 		}
-		if err := authorizeExternalCaller(rule, callerType, a, envAppID, r.Header.Values("X-Caller-App")); err != nil {
+		if err := authorizeExternalCaller(rule, envAppID, r.Header.Values("X-Caller-App")); err != nil {
 			httpErr = err
 			return nil
 		}
@@ -1772,11 +1664,7 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 			}
 		}
 		callID = store.UID()
-		appToRecord := envAppID
-		if callerType == perm.SubjectServiceAccount {
-			appToRecord = ""
-		}
-		return WithTx(tx).beginRequestInfo(ctx, callID, p, appToRecord, callerType, a.ID, rule.ID, rule.Name, r.Method, dest.EscapedPath(), time.Now())
+		return WithTx(tx).beginRequestInfo(ctx, callID, p, envAppID, callerType, a.ID, rule.ID, rule.Name, r.Method, dest.EscapedPath(), time.Now())
 	})
 	if e != nil {
 		httpx.InternalError(w, e)

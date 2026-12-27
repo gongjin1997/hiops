@@ -7,17 +7,13 @@ type Source = Pick<Context, 'env' | 'app' | 'id' | 'stack'>
 export type Status = keyof typeof L.statuses
 export type TargetSpec = { memberId: string; host: string }
 export type Job = {
-  mode: 'legacy' | 'modern'
   jobId: string
   name: string
   commandId: string
   templateId: string
   version: string
-  host?: string
-  memberId?: string
-  targetId?: string
-  commandBinding?: string
-  targets?: TargetSpec[]
+  commandBinding: string
+  targets: TargetSpec[]
   targetIds?: Record<string, string>
 }
 export type TargetResult = {
@@ -29,21 +25,12 @@ export type TargetResult = {
   exitCode?: number
   diagnostic?: string
 }
-export type JobResult =
-  | {
-      mode: 'legacy'
-      status: Status
-      finishedAt?: string
-      targetId: string
-      exitCode?: number
-    }
-  | {
-      mode: 'modern'
-      status: Status
-      finishedAt?: string
-      targets: TargetResult[]
-      targetIds: Record<string, string>
-    }
+export type JobResult = {
+  status: Status
+  finishedAt?: string
+  targets: TargetResult[]
+  targetIds: Record<string, string>
+}
 
 const INVALID_EXIT = Symbol('invalid-exit')
 const ALLOWED_DIAGNOSTICS = new Set<string>(L.diagnostics)
@@ -51,7 +38,6 @@ const object = (v: unknown): v is Fields => !!v && typeof v === 'object' && !Arr
 const identifier = (v: unknown): v is string =>
   typeof v === 'string' && v !== '' && v.trim() === v && !/[\p{Cc}\p{Cs}]/u.test(v)
 const same = (value: unknown, want: unknown) => value === undefined || value === want
-const validBinding = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)
 const validTime = (v: unknown): v is string =>
   typeof v === 'string' &&
   /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/.test(v) &&
@@ -125,36 +111,18 @@ export function identify(ctx: Source, view: View, name: string, id: unknown): Jo
     ctx.stack.templateVersion !== view.version
   )
     return
-  if (view.commandMode === 'legacy') {
-    const member = view.commandTarget
-    if (!member) return
-    return {
-      mode: 'legacy',
-      jobId: id,
-      name,
-      commandId: cmd.id,
-      host: member.host,
-      memberId: member.key,
-      templateId: ctx.stack.templateId,
-      version: view.version,
-    }
-  }
-  if (view.commandMode === 'modern') {
-    if (!validBinding(view.commandBinding) || view.commandTargets.length === 0) return
-    return {
-      mode: 'modern',
-      jobId: id,
-      name,
-      commandId: cmd.id,
-      commandBinding: view.commandBinding,
-      targets: view.commandTargets.map((t) => ({ memberId: t.key, host: t.host })),
-      templateId: ctx.stack.templateId,
-      version: view.version,
-    }
+  return {
+    jobId: id,
+    name,
+    commandId: cmd.id,
+    commandBinding: view.commandBinding,
+    targets: view.commandTargets.map((t) => ({ memberId: t.key, host: t.host })),
+    templateId: ctx.stack.templateId,
+    version: view.version,
   }
 }
 
-function matchesCommon(v: Fields, ctx: Source, job: Job) {
+function matches(v: Fields, ctx: Source, job: Job) {
   return (
     same(v.environmentId, ctx.env) &&
     same(v.envId, ctx.env) &&
@@ -169,38 +137,12 @@ function matchesCommon(v: Fields, ctx: Source, job: Job) {
   )
 }
 
-function matchesLegacy(v: Fields, ctx: Source, job: Job) {
-  return matchesCommon(v, ctx, job) && same(v.hostName, job.host) && same(v.memberId, job.memberId)
-}
-
 // 仅保留可核对的作业标识，不能将传输回执当作执行结果或运行链接。
 export function accepted(v: unknown, ctx: Source, view: View, name: string): Job | undefined {
   if (!object(v) || v.stackId !== ctx.id || v.commandName !== name) return
   const job = identify(ctx, view, name, v.jobId)
-  if (!job || !matchesCommon(v, ctx, job)) return
-  if (job.mode === 'legacy') {
-    if (
-      !object(v.receipt) ||
-      v.receipts !== undefined ||
-      v.commandBinding !== undefined ||
-      !job.host
-    )
-      return
-    if (
-      !matchesLegacy(v, ctx, job) ||
-      !matchesLegacy(v.receipt, ctx, job) ||
-      v.receipt.status !== 'queued' ||
-      v.receipt.jobId !== job.jobId ||
-      v.receipt.hostName !== job.host ||
-      !identifier(v.receipt.targetId)
-    )
-      return
-    return { ...job, targetId: v.receipt.targetId }
-  }
+  if (!job || !matches(v, ctx, job)) return
   if (
-    v.receipt !== undefined ||
-    !job.commandBinding ||
-    !job.targets ||
     v.commandBinding !== job.commandBinding ||
     !Array.isArray(v.receipts) ||
     v.receipts.length !== job.targets.length
@@ -213,7 +155,7 @@ export function accepted(v: unknown, ctx: Source, view: View, name: string): Job
   for (const r of v.receipts) {
     if (
       !object(r) ||
-      !matchesCommon(r, ctx, job) ||
+      !matches(r, ctx, job) ||
       !identifier(r.memberId) ||
       seenMembers.has(r.memberId)
     )
@@ -240,21 +182,12 @@ export function stillBound(job: Job, ctx: Source, view: View) {
   const current = identify(ctx, view, job.name, job.jobId)
   if (
     !current ||
-    current.mode !== job.mode ||
     current.commandId !== job.commandId ||
     current.templateId !== job.templateId ||
     current.version !== job.version
   )
     return false
-  if (job.mode === 'legacy') {
-    return (
-      !!job.memberId && !!job.host && current.memberId === job.memberId && current.host === job.host
-    )
-  }
   if (
-    !job.commandBinding ||
-    !job.targets ||
-    !current.targets ||
     current.commandBinding !== job.commandBinding ||
     current.targets.length !== job.targets.length
   )
@@ -270,7 +203,7 @@ export function stillBound(job: Job, ctx: Source, view: View) {
 export function projectJob(v: unknown, ctx: Source, job: Job): JobResult | undefined {
   if (
     !object(v) ||
-    !matchesCommon(v, ctx, job) ||
+    !matches(v, ctx, job) ||
     v.stackId !== ctx.id ||
     v.jobId !== job.jobId ||
     v.commandName !== job.name ||
@@ -286,36 +219,7 @@ export function projectJob(v: unknown, ctx: Source, job: Job): JobResult | undef
   if (finishedAt !== undefined && !validTime(finishedAt)) return
   if (isTerminal(status) !== (finishedAt !== undefined)) return
 
-  if (job.mode === 'legacy') {
-    if (
-      v.targets !== undefined ||
-      !job.host ||
-      !matchesLegacy(v, ctx, job) ||
-      v.hostName !== job.host ||
-      !identifier(v.targetId) ||
-      !same(job.targetId, v.targetId)
-    )
-      return
-    const exitCode = parseExitCode(status, v.exitCode)
-    if (exitCode === INVALID_EXIT) return
-    return {
-      mode: 'legacy',
-      status,
-      finishedAt,
-      targetId: v.targetId,
-      ...(exitCode !== undefined ? { exitCode } : {}),
-    }
-  }
-
-  if (
-    !job.targets ||
-    v.targetId !== undefined ||
-    v.hostName !== undefined ||
-    v.exitCode !== undefined ||
-    !Array.isArray(v.targets) ||
-    v.targets.length !== job.targets.length
-  )
-    return
+  if (!Array.isArray(v.targets) || v.targets.length !== job.targets.length) return
   const expected = new Map(job.targets.map((t) => [t.memberId, t]))
   const seenMembers = new Set<string>()
   const seenTargets = new Set<string>()
@@ -324,7 +228,7 @@ export function projectJob(v: unknown, ctx: Source, job: Job): JobResult | undef
   for (const raw of v.targets) {
     if (
       !object(raw) ||
-      !matchesCommon(raw, ctx, job) ||
+      !matches(raw, ctx, job) ||
       !identifier(raw.memberId) ||
       seenMembers.has(raw.memberId)
     )
@@ -363,5 +267,5 @@ export function projectJob(v: unknown, ctx: Source, job: Job): JobResult | undef
   if (seenMembers.size !== job.targets.length) return
   const targets = job.targets.map((spec) => byMember.get(spec.memberId)!)
   if (status !== aggregateStatus(targets)) return
-  return { mode: 'modern', status, finishedAt, targets, targetIds }
+  return { status, finishedAt, targets, targetIds }
 }

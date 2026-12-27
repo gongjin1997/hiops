@@ -57,7 +57,7 @@ func newRolloutHarness(t *testing.T, serverURL string) *sampleproduct.ClusterHar
 	t.Helper()
 	h := sampleproduct.NewClusterHarness(t, 0)
 	// Manual revisions require an existing container service in this environment.
-	seedCatalogService(t, h, "rollout", "web-a", "container", h.EnvID)
+	seedCatalogService(t, h, "rollout", "web-a", "container")
 	h.AllowLocalOutbound()
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/integrations/k8s_cluster", map[string]any{
 		"enabled": true, "config": map[string]any{"apiServer": serverURL, "namespace": "b24-ns"},

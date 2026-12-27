@@ -37,7 +37,6 @@ func TestE02RequestContext(t *testing.T) {
 		{"aliases", http.Header{header: {"one"}, "X-Request-ID": {"two"}}, ""},
 		{"comma", http.Header{header: {"one,two"}}, ""},
 		{"pat", http.Header{header: {"hiops_pat_SYNTHETIC_PRIVATE"}}, ""},
-		{"service", http.Header{header: {"hiops_sa_SYNTHETIC_PRIVATE"}}, ""},
 		{"jwt", http.Header{header: {"eyJheader.SYNTHETIC_PRIVATE.example"}}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

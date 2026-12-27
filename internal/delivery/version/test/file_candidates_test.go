@@ -74,12 +74,12 @@ func filePage(t *testing.T, h *sampleproduct.ClusterHarness, endpoint string, wa
 
 func seedVisibleVersions(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,format_version,scope,env_id,status,manifest_sha256,source_dir)
- VALUES ('platform','sample','v2',2,'platform','','ready','sample','private-fixture'),
- ('local','sample','v1',1,'env_local',$1,'ready','sample','private-fixture'),
- ('other','sample','v1',1,'env_local','main','ready','sample','private-fixture'),
- ('busy','sample','v3',2,'platform','','importing','sample','private-fixture'),
- ('empty','sample','v4',2,'platform','','ready','sample','private-fixture')`, h.EnvID)
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256,source_dir)
+ VALUES ('platform','sample','v2','ready','sample','private-fixture'),
+ ('local','sample','v1','ready','sample','private-fixture'),
+ ('other','sample','v0','ready','sample','private-fixture'),
+ ('busy','sample','v3','importing','sample','private-fixture'),
+ ('empty','sample','v4','ready','sample','private-fixture')`)
 }
 
 func TestD26VersionFilesMetadataOnlyPostgres(t *testing.T) {
@@ -87,11 +87,11 @@ func TestD26VersionFilesMetadataOnlyPostgres(t *testing.T) {
 	// storage-location, or signing columns, even in a read-only SQL session.
 	db := testkit.Postgres(t)
 	db.SetMaxOpenConns(1)
-	execFilesFixture(t, db, `CREATE TABLE delivery_product_versions(id text,scope text,env_id text,status text,format_version integer);
+	execFilesFixture(t, db, `CREATE TABLE delivery_product_versions(id text,status text);
  CREATE TABLE delivery_version_artifacts(version_id text,rel_path text,sha256 text,size_bytes bigint,transferred bool);
  CREATE TABLE delivery_version_scripts(version_id text,script_path text,sha256 text);
  CREATE TABLE delivery_version_files(version_id text,kind text,rel_path text,sha256 text);
- INSERT INTO delivery_product_versions VALUES ('v','platform','','ready',2);
+ INSERT INTO delivery_product_versions VALUES ('v','ready');
  INSERT INTO delivery_version_artifacts VALUES ('v','/pkg/bundle.zip',repeat('A',64),15,true),('v','/db/init.sql',repeat('b',64),10,true);
  INSERT INTO delivery_version_scripts VALUES ('v','scripts/start.sh',repeat('C',64));
  INSERT INTO delivery_version_files VALUES ('v','sql','db/init.sql',repeat('B',64)),('v','sql_rollback','/db/undo.sql',repeat('d',64)),('v','container_manifest','cfg/web.yaml',repeat('e',64));
@@ -149,7 +149,7 @@ func TestD26VersionFilesVisibilityPostgres(t *testing.T) {
 		for _, v := range list.Items {
 			visible[v.ID] = true
 		}
-		if len(visible) != 3 || !visible["platform"] || !visible["empty"] || visible["local"] != (env == h.EnvID) {
+		if len(visible) != 4 || visible["busy"] {
 			t.Fatal("unexpected original list")
 		}
 		for _, id := range []string{"local", "other", "platform", "busy", "empty", "absent"} {
@@ -198,8 +198,7 @@ func TestD26VersionFilesVisibilityPostgres(t *testing.T) {
 	reader.API("POST", "/api/v1/me/password", map[string]string{"current": account.TemporaryPassword, "new": password}, 200, nil)
 	login(password)
 	filePage(t, &reader, filesURL(h.EnvID, "platform"), 200)
-	filePage(t, &reader, filesURL(h.EnvID, "local"), 200)
-	filePage(t, &reader, filesURL(h.EnvID, "other"), 404)
+	filePage(t, &reader, filesURL(h.EnvID, "busy"), 404)
 	filePage(t, &reader, filesURL("main", "platform"), 404)
 	filePage(t, &reader, filesURL("absent", "platform"), 404)
 	// A cursor must not be enough to keep access after membership is removed.
@@ -213,7 +212,7 @@ func TestD26VersionFilesVisibilityPostgres(t *testing.T) {
 	filePage(t, h, next, 400)
 	h.API("DELETE", "/api/v1/system/environments/"+h.EnvID+"/members/"+account.Account.ID, nil, 200, nil)
 	filePage(t, &reader, next, 404)
-	t.Log("matched authorized listing for two environments, local V1 confined, shared V2, hidden importing version, empty 200, anonymous 401, changed user cursor 400, nonmember and revoked cursor 404")
+	t.Log("matched authorized listing for two environments, hidden importing version, empty 200, anonymous 401, changed user cursor 400, nonmember and revoked cursor 404")
 }
 
 func TestD26VersionFilesSearchAndCursorPostgres(t *testing.T) {
@@ -311,11 +310,11 @@ func TestD26VersionFilesRegisteredPathsAndDigestsPostgres(t *testing.T) {
 			t.Fatal("unexpected path")
 		}
 	}
-	legacy := filePage(t, h, filesURL(h.EnvID, "local"), 200)
-	if len(legacy.Items) != 1 || legacy.Items[0].Disabled || legacy.Items[0].SizeBytes != nil {
-		t.Fatal("unknown legacy size was treated as zero")
+	unsized := filePage(t, h, filesURL(h.EnvID, "local"), 200)
+	if len(unsized.Items) != 1 || unsized.Items[0].Disabled || unsized.Items[0].SizeBytes != nil {
+		t.Fatal("unknown size was treated as zero")
 	}
-	t.Logf("skipped %d invalid paths; disabled missing, partial, malformed and conflicting SHA-256; verified zero and unknown V1 size distinguished", len(invalid))
+	t.Logf("skipped %d invalid paths; disabled missing, partial, malformed and conflicting SHA-256; verified zero and unknown size distinguished", len(invalid))
 }
 
 func TestD26VersionFilesOpenAPIPostgres(t *testing.T) {

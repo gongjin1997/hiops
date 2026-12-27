@@ -28,11 +28,10 @@ func validSHA256(value string) bool {
 func rollbackArtifacts(ctx context.Context, tx *sql.Tx, p Project, it PlanItem) (RollbackVersion, error) {
 	v := RollbackVersion{VersionID: it.ToVersionID}
 	var refsJSON, manifestJSON []byte
-	var format int
-	err := tx.QueryRowContext(ctx, `SELECT v.version, v.manifest_sha256, v.format_version, v.manifest_json, s.artifact_refs
+	err := tx.QueryRowContext(ctx, `SELECT v.version, v.manifest_sha256, v.manifest_json, s.artifact_refs
  FROM delivery_product_versions v JOIN delivery_version_services s ON s.version_id=v.id
- WHERE v.id=$1 AND v.product=$2 AND (v.scope='platform' OR v.env_id=$3) AND v.status='ready' AND s.service_name=$4
- FOR SHARE OF v,s`, v.VersionID, p.Product, p.EnvID, it.ServiceName).Scan(&v.Version, &v.ManifestDigest, &format, &manifestJSON, &refsJSON)
+ WHERE v.id=$1 AND v.product=$2 AND v.status='ready' AND s.service_name=$3
+ FOR SHARE OF v,s`, v.VersionID, p.Product, it.ServiceName).Scan(&v.Version, &v.ManifestDigest, &manifestJSON, &refsJSON)
 	var refs []string
 	if err != nil || v.Version == "" || v.Version != it.ToVersion || !validSHA256(v.ManifestDigest) || json.Unmarshal(refsJSON, &refs) != nil {
 		return RollbackVersion{}, rollbackEvidenceError()
@@ -40,25 +39,23 @@ func rollbackArtifacts(ctx context.Context, tx *sql.Tx, p Project, it PlanItem) 
 	// Verify referenced artifacts against both the imported manifest and the
 	// stored version rows. An unrelated artifact from the same product is not evidence.
 	expected := make(map[string]string)
-	if format == 2 {
-		var m version.ManifestV2
-		if json.Unmarshal(manifestJSON, &m) != nil || strings.TrimSpace(m.Product) != p.Product || strings.TrimSpace(m.Version) != v.Version {
-			return RollbackVersion{}, rollbackEvidenceError()
-		}
-		idx := slices.IndexFunc(m.Services, func(s version.ServiceSpec) bool { return strings.TrimSpace(s.Name) == it.ServiceName })
-		if idx < 0 || !slices.Equal(m.Services[idx].ArtifactRefs, refs) {
-			return RollbackVersion{}, rollbackEvidenceError()
-		}
-		for _, a := range m.Artifactory {
-			expected[strings.TrimSpace(a.ID)] = strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))
-		}
+	var m version.ManifestV2
+	if json.Unmarshal(manifestJSON, &m) != nil || strings.TrimSpace(m.Product) != p.Product || strings.TrimSpace(m.Version) != v.Version {
+		return RollbackVersion{}, rollbackEvidenceError()
+	}
+	idx := slices.IndexFunc(m.Services, func(s version.ServiceSpec) bool { return strings.TrimSpace(s.Name) == it.ServiceName })
+	if idx < 0 || !slices.Equal(m.Services[idx].ArtifactRefs, refs) {
+		return RollbackVersion{}, rollbackEvidenceError()
+	}
+	for _, a := range m.Artifactory {
+		expected[strings.TrimSpace(a.ID)] = strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))
 	}
 	for _, ref := range refs {
 		a := RollbackArtifact{ArtifactID: ref}
 		a.ServiceName = it.ServiceName
 		err := tx.QueryRowContext(ctx, `SELECT name, artifact_version, sha256, size_bytes FROM delivery_version_artifacts
  WHERE version_id=$1 AND artifact_id=$2 FOR SHARE`, v.VersionID, ref).Scan(&a.Name, &a.Version, &a.SHA256, &a.Size)
-		if err != nil || !validSHA256(a.SHA256) || format == 2 && a.SHA256 != expected[ref] {
+		if err != nil || !validSHA256(a.SHA256) || a.SHA256 != expected[ref] {
 			return RollbackVersion{}, rollbackEvidenceError()
 		}
 		v.Artifacts = append(v.Artifacts, a)

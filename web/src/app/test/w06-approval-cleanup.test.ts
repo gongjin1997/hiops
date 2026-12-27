@@ -25,23 +25,19 @@ function collectTsFiles(dir: string): string[] {
   )
 }
 
-describe('W06 & Z6 前端审批清理、只读变更与生产执行确认', () => {
+describe('W06 & Z6 前端审批清理与生产执行确认', () => {
   const featuresRoot = resolve(process.cwd(), 'src/modules')
   const featureFiles = collectTsFiles(featuresRoot)
 
-  it('业务代码不再调用任何 approve、脚本 submit 或变更写接口', () => {
+  it('业务代码不再调用任何 approve 或脚本 submit', () => {
     const hits: string[] = []
     const forbidden = [
       /\/actions\/approve\b/,
       /\/scripts\/approve\b/,
       /\/actions\/submit\b/,
-      /\/changes\/[^"'`]+\/actions\b/,
       /\bapproveOpsScript\b/,
       /\bsubmitOpsScript\b/,
       /\bapproveVersionScripts\b/,
-      /\bcreateChange\b/,
-      /\bexecuteChangeAction\b/,
-      /\bexecuteChangeNamedAction\b/,
     ]
     for (const f of featureFiles) {
       const rel = relative(featuresRoot, f).split(sep).join('/')
@@ -84,7 +80,6 @@ describe('W06 & Z6 前端审批清理、只读变更与生产执行确认', () =
         role: 'operator',
         appId: 'env-prod',
         defaultTarget: 'production',
-        legacyDelivery: false,
         selected: true,
       },
       'env-prod',
@@ -104,7 +99,6 @@ describe('W06 & Z6 前端审批清理、只读变更与生产执行确认', () =
         role: 'operator',
         appId: 'env-stg',
         defaultTarget: 'staging',
-        legacyDelivery: false,
         selected: false,
       },
       'env-stg',

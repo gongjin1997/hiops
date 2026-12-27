@@ -147,7 +147,7 @@ it('无检查时只链接已证同版，缺权限或归属时保留提示', () =
     project(noChecks, { ...ctx, stack: { ...stack, templateVersion: undefined } }),
   ).toBeUndefined()
 })
-it('现代堆栈只采信独立 commandBinding 与整组 hiops-agent commandTargets，绝不借用检查成员', () => {
+it('运维命令只采信独立 commandBinding 与整组 hiops-agent commandTargets，绝不借用检查成员', () => {
   const command = { id: 'cmd', commandName: 'demo', scriptStatus: 'approved' }
   const cmdBinding = 'b'.repeat(64)
   const cmdTargets = members
@@ -155,7 +155,7 @@ it('现代堆栈只采信独立 commandBinding 与整组 hiops-agent commandTarg
   expect(project(one, ctx)?.commandReady).toBe(false)
   // 即使 commandExecutionAvailable=true 且 members 只有 1 个，缺独立 commandBinding/commandTargets 也不能借用检查成员
   expect(project({ ...one, commandExecutionAvailable: true }, ctx)?.commandReady).toBe(false)
-  const modernReady = project(
+  const ready = project(
     {
       ...one,
       commandExecutionAvailable: true,
@@ -164,12 +164,9 @@ it('现代堆栈只采信独立 commandBinding 与整组 hiops-agent commandTarg
     },
     ctx,
   )!
-  expect(modernReady.commandReady).toBe(true)
-  expect(modernReady.commandMode).toBe('modern')
-  expect(modernReady.commandBinding).toBe(cmdBinding)
-  expect(modernReady.commandTargets).toEqual(
-    members.map((m) => ({ key: m.memberId, host: m.hostName })),
-  )
+  expect(ready.commandReady).toBe(true)
+  expect(ready.commandBinding).toBe(cmdBinding)
+  expect(ready.commandTargets).toEqual(members.map((m) => ({ key: m.memberId, host: m.hostName })))
   // 有成员没有接入 hiops-agent 时整组不可用，并保留闭集原因
   const reason = L.unavailableReasons[0]
   const mixed = project(

@@ -3,9 +3,7 @@ package version_test
 import (
 	"bytes"
 	"crypto/rand"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -118,236 +116,96 @@ func n06Account(t *testing.T, h *sampleproduct.ClusterHarness, name, env, level 
 	return versionClient{h: &user}, account.Account.ID
 }
 
-func TestN06VersionReadersPostgres(t *testing.T) {
+// Versions are shared by the whole platform. Environment routes still need membership.
+func TestVersionReadersPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	a, b := h.EnvID, "main"
 	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{}); err != nil {
 		t.Fatal("build local manifest")
 	}
-	kit := "1.0.0/" + sampleproduct.ProductCode + "/"
-	var shared version.ProductVersion
-	h.API("POST", n06System+"/import", map[string]string{"manifestRelPath": kit + "manifest-v2.json"}, 201, &shared)
-	local := func(env string) string {
-		var pv version.ProductVersion
-		h.API("POST", n06List(env)+"/import-v1", map[string]string{"manifestRelPath": kit + "package.json", "product": "local-sample"}, 201, &pv)
-		if pv.ID == "" || pv.EnvID != env || pv.FormatVersion != 1 || len(pv.Artifacts) == 0 || len(pv.Scripts) != 0 {
-			t.Fatal("invalid V1 fixture")
-		}
-		return pv.ID
-	}
-	left, right := local(a), local(b)
-	if left == right || shared.ID == "" || shared.FormatVersion != 2 {
-		t.Fatal("independent import IDs required")
-	}
-	reader, uid := n06Account(t, h, "n06-viewer", a, "read")
-	operator, _ := n06Account(t, h, "n06-operator", b, "operate")
+	var pv version.ProductVersion
+	h.API("POST", n06System+"/import", map[string]string{"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json"}, 201, &pv)
+	reader, _ := n06Account(t, h, "n06-viewer", a, "read")
 	outsider, _ := n06Account(t, h, "n06-unbound", "", "")
-	admin := versionClient{h: h}
 	guest := *h
 	guest.AdminCookie, guest.CSRFCookie = nil, nil
 	anon := versionClient{h: &guest}
-	const missing = "missing-n06"
-	t.Run("anonymous", func(t *testing.T) {
-		for _, path := range []string{n06Detail(shared.ID), n06Detail(left), n06Diff(left, right), n06Scripts(a, left), filesURL(a, left)} {
-			anon.get(t, path, 401, nil)
+	shared := []string{n06System, n06Detail(pv.ID), n06Diff(pv.ID, pv.ID)}
+	inEnv := func(env string) []string { return []string{n06List(env), n06Scripts(env, pv.ID), filesURL(env, pv.ID)} }
+	for _, path := range append(shared, inEnv(a)...) {
+		anon.get(t, path, 401, nil)
+		res := reader.h.DoRaw("GET", path, nil, nil)
+		res.Body.Close()
+		if res.StatusCode != 200 || res.Header.Get("Cache-Control") != "no-store" {
+			t.Error("version response requires no-store", path)
 		}
-	})
-	t.Run("shared", func(t *testing.T) {
-		for _, client := range []versionClient{admin, reader, operator, outsider} {
-			client.visible(t, n06System, shared.ID)
-			var pv version.ProductVersion
-			client.get(t, n06Detail(shared.ID), 200, &pv)
-			if pv.ID != shared.ID || pv.Scope != version.ScopePlatform || len(pv.Services) == 0 {
-				t.Error("shared version changed")
-			}
-			client.get(t, n06Diff(shared.ID, shared.ID), 200, nil)
-		}
-		outsider.get(t, n06List(a), 404, nil)
-		outsider.get(t, n06Scripts(a, shared.ID), 404, nil)
-	})
-	for _, tc := range []struct {
-		name              string
-		client            versionClient
-		env, own, foreign string
-	}{
-		{"reader-A", reader, a, left, right}, {"operator-B", operator, b, right, left},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c := tc.client
-			c.visible(t, n06List(tc.env), tc.own, shared.ID)
-			var pv version.ProductVersion
-			c.get(t, n06Detail(tc.own), 200, &pv)
-			if pv.ID != tc.own || pv.EnvID != tc.env || len(pv.Artifacts) == 0 {
-				t.Error("local detail lost")
-			}
-			var view version.VersionScriptsView
-			c.get(t, n06Scripts(tc.env, tc.own), 200, &view)
-			if view.VersionID != tc.own || view.Items == nil || len(view.Items) != 0 {
-				t.Error("visible empty script list lost")
-			}
-			c.get(t, n06Scripts(tc.env, shared.ID), 200, nil)
-			c.get(t, filesURL(tc.env, tc.own), 200, nil)
-			c.hidden(t, filesURL(tc.env, tc.foreign), filesURL(tc.env, missing))
-			c.hidden(t, n06Detail(tc.foreign), n06Detail(missing))
-			c.hidden(t, n06Scripts(tc.env, tc.foreign), n06Scripts(tc.env, missing))
-			for _, other := range []string{tc.own, shared.ID} {
-				c.hidden(t, n06Diff(tc.foreign, other), n06Diff(missing, other))
-				c.hidden(t, n06Diff(other, tc.foreign), n06Diff(other, missing))
-				var diff version.VersionDiff
-				c.get(t, n06Diff(other, tc.own), 200, &diff)
-				if diff.FromVersionID != other || diff.ToVersionID != tc.own {
-					t.Error("visible diff changed")
-				}
-			}
-			c.hidden(t, n06Diff(tc.foreign, tc.foreign), n06Diff(missing, missing))
-		})
 	}
-	t.Run("unbound", func(t *testing.T) {
-		outsider.hidden(t, n06Detail(right), n06Detail(missing))
-		outsider.hidden(t, n06Diff(left, shared.ID), n06Diff(missing, shared.ID))
-		outsider.hidden(t, n06Diff(shared.ID, right), n06Diff(shared.ID, missing))
-	})
-	t.Run("uncached", func(t *testing.T) {
-		for _, path := range []string{n06System, n06List(a), n06Detail(left), n06Diff(left, shared.ID), n06Scripts(a, left), filesURL(a, left)} {
-			res := reader.h.DoRaw("GET", path, nil, nil)
-			res.Body.Close()
-			if res.StatusCode != 200 || res.Header.Get("Cache-Control") != "no-store" {
-				t.Error("version response requires no-store")
-			}
-		}
-	})
-	t.Run("path", func(t *testing.T) {
-		admin.hidden(t, n06Scripts(a, right), n06Scripts(a, missing))
-		admin.hidden(t, n06Scripts(b, left), n06Scripts(b, missing))
-		admin.get(t, n06Detail(right), 200, nil)
-		admin.get(t, n06Diff(left, right), 200, nil)
-		spoof := versionClient{h: reader.h, headers: map[string]string{"X-HiOPS-Environment": b}}
-		spoof.hidden(t, n06Detail(right)+"?project="+a, n06Detail(missing)+"?project="+a)
-	})
-	t.Run("dualMembershipAndRevocation", func(t *testing.T) {
-		var pat struct {
-			Token string
-			Item  struct{ ID string }
-		}
-		res := reader.h.DoRaw("POST", "/api/v1/me/tokens", map[string]any{"name": "n06-personal", "expiresInDays": 1}, nil)
-		defer res.Body.Close()
-		if res.StatusCode != 201 || json.NewDecoder(res.Body).Decode(&pat) != nil || pat.Token == "" || pat.Item.ID == "" {
-			t.Fatal("token creation failed")
-		}
-		bearer := versionClient{h: &guest, headers: map[string]string{"Authorization": "Bearer " + pat.Token}}
-		membership := "/api/v1/system/environments/" + b + "/members/" + uid
-		bearer.hidden(t, n06Detail(right), n06Detail(missing))
-		h.API("PUT", membership, map[string]string{"level": "manage"}, 200, nil)
-		for _, client := range []versionClient{reader, bearer} {
-			client.get(t, n06Detail(right), 200, nil)
-			client.get(t, n06Diff(left, right), 200, nil)
-			client.get(t, n06Scripts(b, right), 200, nil)
-			client.hidden(t, n06Scripts(a, right), n06Scripts(a, missing))
-		}
-		h.API("DELETE", membership, nil, 200, nil)
-		for _, client := range []versionClient{reader, bearer} {
-			client.hidden(t, n06Detail(right), n06Detail(missing))
-			client.hidden(t, n06Diff(left, right), n06Diff(left, missing))
-			client.hidden(t, n06Diff(right, left), n06Diff(missing, left))
-			client.get(t, n06Scripts(b, right), 404, nil)
-			client.hidden(t, n06Scripts(a, right), n06Scripts(a, missing))
-			client.get(t, n06Detail(left), 200, nil)
-			client.get(t, n06Detail(shared.ID), 200, nil)
-			client.get(t, filesURL(b, right), 404, nil)
-		}
-		reader.h.API("DELETE", "/api/v1/me/tokens/"+pat.Item.ID, nil, 200, nil)
-		bearer.get(t, n06Detail(shared.ID), 401, nil)
-		bearer.get(t, n06Detail(left), 401, nil)
-	})
+	for _, path := range shared {
+		outsider.get(t, path, 200, nil)
+	}
+	for _, path := range inEnv(a) {
+		outsider.get(t, path, 404, nil)
+	}
+	for _, path := range inEnv(b) {
+		reader.get(t, path, 404, nil)
+	}
+	var token struct {
+		Token string
+		Item  struct{ ID string }
+	}
+	reader.h.API("POST", "/api/v1/me/tokens", map[string]any{"name": "n06-personal", "expiresInDays": 1}, 201, &token)
+	bearer := versionClient{h: &guest, headers: map[string]string{"Authorization": "Bearer " + token.Token}}
+	bearer.get(t, n06Detail(pv.ID), 200, nil)
+	reader.h.API("DELETE", "/api/v1/me/tokens/"+token.Item.ID, nil, 200, nil)
+	bearer.get(t, n06Detail(pv.ID), 401, nil)
 }
 
-// The V1 importer creates no script rows. Inject synthetic children separately
-// to cover old or externally populated data and preview of previous versions.
-func TestN06VersionScriptScopePostgres(t *testing.T) {
+// An unfinished import looks exactly like a version that does not exist.
+func TestUnfinishedVersionHiddenPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedVisibleVersions(t, h)
 	admin := versionClient{h: h}
-	a, b := h.EnvID, "main"
+	env := h.EnvID
 	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id,version_id,script_name,script_path,content,sha256)
  SELECT 'n06-'||id,id,'check','bin/test','sample-'||id,repeat('a',64)
- FROM delivery_product_versions WHERE id IN ('other','busy','platform');
- UPDATE delivery_product_versions SET upgrade_from='["v3"]' WHERE id='platform';
- INSERT INTO delivery_product_versions(id,product,version,scope,env_id,format_version,status,manifest_sha256)
- VALUES ('orphan','sample','orphan','env_local','missing-env',1,'ready','sample'),
- ('no-owner','sample','empty','env_local','',1,'ready','sample'),
- ('bad-shared','sample','bad1','platform','',1,'ready','sample'),
- ('bound-shared','sample','bad2','platform','main',2,'ready','sample'),
- ('bad-local','sample','bad3','env_local','main',2,'ready','sample'),
- ('pending-local','sample','waiting','env_local','main',1,'importing','sample')`)
-	t.Run("wrongEnvironment", func(t *testing.T) {
-		admin.hidden(t, n06Scripts(a, "other"), n06Scripts(a, "absent"))
-		svc := h.Server.ProductVersionService()
-		for _, pair := range [][2]string{{a, "other"}, {b, "local"}, {a, "busy"}, {b, "pending-local"}, {"", "no-owner"}, {"", "platform"}} {
-			if _, err := svc.GetVersionScriptsForEnv(t.Context(), pair[0], pair[1]); !errors.Is(err, sql.ErrNoRows) {
-				t.Errorf("script service case %s did not return absent", pair[1])
-			}
-		}
-	})
-	t.Run("owner", func(t *testing.T) {
+ FROM delivery_product_versions WHERE id IN ('busy','platform');
+ UPDATE delivery_product_versions SET upgrade_from='["v3"]' WHERE id='platform'`)
+	for _, path := range []string{n06System, n06List(env)} {
+		admin.visible(t, path, "platform", "local", "other", "empty")
+	}
+	for _, id := range []string{"busy", "\x00"} {
+		admin.hidden(t, n06Detail(id), n06Detail("absent"))
+		admin.hidden(t, n06Diff(id, "platform"), n06Diff("absent", "platform"))
+		admin.hidden(t, n06Diff("platform", id), n06Diff("platform", "absent"))
+		admin.hidden(t, n06Scripts(env, id), n06Scripts(env, "absent"))
+	}
+	admin.hidden(t, filesURL(env, "busy"), filesURL(env, "absent"))
+	admin.get(t, n06System+"/diff?from=platform", 400, nil)
+	// The preview compares with the previous version only once that import is done.
+	check := func(want string) {
+		t.Helper()
 		var view version.VersionScriptsView
-		admin.get(t, n06Scripts(b, "other"), 200, &view)
-		if view.VersionID != "other" || len(view.Items) != 1 || view.Items[0].ContentPreview != "sample-other" {
-			t.Fatal("local preview lost")
+		admin.get(t, n06Scripts(env, "platform"), 200, &view)
+		if len(view.Items) != 1 || view.Items[0].ContentPreview != "sample-platform" {
+			t.Fatal("current preview lost")
 		}
-	})
-	t.Run("notReadyOrOrphan", func(t *testing.T) {
-		admin.visible(t, n06System, "platform", "empty")
-		admin.visible(t, n06List(b), "platform", "empty", "other")
-		for _, id := range []string{"busy", "orphan", "no-owner", "pending-local", "bad-shared", "bound-shared", "bad-local"} {
-			admin.hidden(t, n06Detail(id), n06Detail("absent"))
-			admin.hidden(t, n06Diff(id, "platform"), n06Diff("absent", "platform"))
-			admin.hidden(t, n06Diff("platform", id), n06Diff("platform", "absent"))
-			admin.hidden(t, n06Scripts(b, id), n06Scripts(b, "absent"))
-			admin.hidden(t, filesURL(b, id), filesURL(b, "absent"))
+		sc := view.Items[0]
+		if sc.PrevContentSample != want || (sc.PreviousSHA256 != "") != (want != "") {
+			t.Error("unexpected previous script")
 		}
-	})
-	t.Run("previousOnlyReadyPlatform", func(t *testing.T) {
-		check := func(want string) {
-			t.Helper()
-			var view version.VersionScriptsView
-			admin.get(t, n06Scripts(a, "platform"), 200, &view)
-			if len(view.Items) != 1 || view.Items[0].ContentPreview != "sample-platform" {
-				t.Fatal("current preview lost")
-			}
-			sc := view.Items[0]
-			if sc.PrevContentSample != want || (sc.PreviousSHA256 != "") != (want != "") {
-				t.Error("previous script did not respect visibility")
-			}
-		}
-		check("")
-		execFilesFixture(t, h.DB, `UPDATE delivery_product_versions SET status='ready' WHERE id='busy'`)
-		check("sample-busy")
-		execFilesFixture(t, h.DB, `UPDATE delivery_product_versions SET upgrade_from='["v1"]' WHERE id='platform'`)
-		check("")
-	})
-	t.Run("invalidIDs", func(t *testing.T) {
-		admin.hidden(t, n06Detail("\x00"), n06Detail("absent"))
-		admin.hidden(t, n06Diff("platform", "\x00"), n06Diff("platform", "absent"))
-		admin.hidden(t, n06Scripts(b, "\x00"), n06Scripts(b, "absent"))
-		admin.get(t, n06System+"/diff?from=platform", 400, nil)
-	})
+	}
+	check("")
+	execFilesFixture(t, h.DB, `UPDATE delivery_product_versions SET status='ready' WHERE id='busy'`)
+	check("sample-busy")
 }
 
-// No version child tables exist. An inaccessible second endpoint must be
-// rejected even when the first endpoint would fail while loading its body.
-func TestN06BeforeVersionExpansionPostgres(t *testing.T) {
+// No version child tables exist. An absent second endpoint must be rejected
+// even when the first endpoint would fail while loading its body.
+func TestVersionCheckedBeforeExpansionPostgres(t *testing.T) {
 	db := testkit.Postgres(t)
 	db.SetMaxOpenConns(1)
-	execFilesFixture(t, db, `CREATE TABLE delivery_product_versions
- (id text, scope text, env_id text, format_version integer, status text);
- CREATE TABLE iam_users(id text, account_status text, is_admin boolean);
- INSERT INTO iam_users VALUES ('reader','active',false);
- CREATE TABLE iam_memberships(project_id text,user_id text,level text);
- CREATE TABLE env_environments(id text);
- INSERT INTO env_environments VALUES ('a'),('b');
- INSERT INTO iam_memberships VALUES ('a','reader','read');
- INSERT INTO delivery_product_versions VALUES
- ('left','env_local','a',1,'ready'),('right','env_local','b',1,'ready');
+	execFilesFixture(t, db, `CREATE TABLE delivery_product_versions(id text,status text);
+ INSERT INTO delivery_product_versions VALUES ('ready','ready'),('busy','importing');
  SET default_transaction_read_only = on`)
 	mux := http.NewServeMux()
 	version.NewService(version.Options{DB: db, ActorAuth: func(http.ResponseWriter, *http.Request) (httpx.Actor, bool) { return httpx.Actor{ID: "reader"}, true }}).RegisterRoutes(mux)
@@ -355,8 +213,7 @@ func TestN06BeforeVersionExpansionPostgres(t *testing.T) {
 		path   string
 		status int
 	}{
-		{n06Detail("right"), 404}, {n06Diff("left", "right"), 404}, {n06Diff("right", "left"), 404},
-		{n06Detail("left"), 500}, {n06Diff("left", "left"), 500},
+		{n06Detail("busy"), 404}, {n06Diff("busy", "ready"), 404}, {n06Detail("ready"), 500}, {n06Diff("ready", "ready"), 500},
 	} {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("GET", tc.path, nil))

@@ -2,7 +2,6 @@ package stackops
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -14,15 +13,13 @@ import (
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
-	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
-	"hiops/internal/store"
 )
 
-// StackCommandJobTarget is a safe per-member execution projection for a modern
-// whole-stack command job. Raw node messages, parameters, scripts, credentials
+// StackCommandJobTarget is a safe per-member execution projection of a stack
+// command job. Raw node messages, parameters, scripts, credentials
 // and unverified stdout/stderr are never exposed.
 type StackCommandJobTarget struct {
 	MemberID   string `json:"memberId" label:"成员编号"`
@@ -35,9 +32,8 @@ type StackCommandJobTarget struct {
 }
 
 // StackCommandJob is the job readback projection for stack ops commands.
-// Legacy single-member jobs retain the flat 11-field contract; modern whole-stack
-// jobs populate targets[] with per-member status, optional trusted exitCode, and
-// closed-set diagnostics without exposing raw node output.
+// targets[] carries the per-member status, an optional trusted exitCode and
+// closed-set diagnostics, without exposing raw node output.
 type StackCommandJob struct {
 	JobID           string                  `json:"jobId" label:"作业编号"`
 	StackID         string                  `json:"stackId" label:"堆栈编号"`
@@ -45,12 +41,9 @@ type StackCommandJob struct {
 	TemplateVersion string                  `json:"templateVersion" label:"模板版本"`
 	CommandID       string                  `json:"commandId" label:"命令编号"`
 	CommandName     string                  `json:"commandName" label:"运维命令名称"`
-	TargetID        string                  `json:"targetId,omitempty" label:"目标作业编号"`
-	HostName        string                  `json:"hostName,omitempty" label:"主机名"`
 	Status          string                  `json:"status" label:"执行状态"`
 	FinishedAt      string                  `json:"finishedAt,omitempty" label:"完成时间"`
-	ExitCode        *int                    `json:"exitCode,omitempty" label:"退出码"`
-	Targets         []StackCommandJobTarget `json:"targets,omitempty" label:"逐机执行结果"`
+	Targets         []StackCommandJobTarget `json:"targets" label:"逐机执行结果"`
 }
 
 func (s *Service) getStackCommandJob(w http.ResponseWriter, r *http.Request) {
@@ -101,15 +94,7 @@ func (s *Service) getStackCommandJob(w http.ResponseWriter, r *http.Request) {
 		commandReadError(w, sql.ErrNoRows)
 		return
 	}
-	var (
-		jobView      StackCommandJob
-		fp, expected string
-	)
-	if b.Legacy {
-		jobView, fp, expected, err = readCommandJob(ctx, tx, b, *cmd, job, "")
-	} else {
-		jobView, fp, expected, err = s.readModernCommandJob(ctx, tx, b, *cmd, job)
-	}
+	jobView, fp, expected, err := s.readCommandJob(ctx, tx, b, *cmd, job)
 	if err != nil {
 		commandReadError(w, err)
 		return
@@ -133,16 +118,8 @@ func stackCommand(b *stack.OpsBinding, name string) *contract.StackOpsCommand {
 	if b.Config.TemplateVersion == "" || b.Config.TemplateID == "" {
 		return nil
 	}
-	if b.Legacy {
-		for key, want := range map[string]string{"id": b.ID, "templateId": b.Config.TemplateID, "templateVersion": b.Config.TemplateVersion} {
-			if v := b.Doc[key]; v != nil && v != "" && v != want {
-				return nil
-			}
-		}
-	} else {
-		if b.Doc.String("id") != b.ID || b.Doc.String("templateId") != b.Config.TemplateID || b.Doc.String("templateVersion") != b.Config.TemplateVersion {
-			return nil
-		}
+	if b.Doc.String("id") != b.ID || b.Doc.String("templateId") != b.Config.TemplateID || b.Doc.String("templateVersion") != b.Config.TemplateVersion {
+		return nil
 	}
 	for i := range b.Config.Commands {
 		c := &b.Config.Commands[i]
@@ -151,63 +128,6 @@ func stackCommand(b *stack.OpsBinding, name string) *contract.StackOpsCommand {
 		}
 	}
 	return nil
-}
-
-// Both the admission and the read path use the same ownership proof. Include
-// immutable node identity and configuration, never mutable job status.
-// Only a digest of private input leaves PostgreSQL. The five trailing nulls and
-// the "agent" item below are part of the fingerprint format: dropping them would
-// make every earlier job unreadable.
-const commandJobSQL = `SELECT j.fingerprint,t.id,t.node_name,t.status,t.finished_at,t.receipt,j.deadline<=clock_timestamp(),
- encode(sha256(convert_to(jsonb_build_array(j.requester,j.digest,j.parameters,extract(epoch from j.deadline),
-    x.registry_revision,x.execute_user,x.type,t.task,t.node_id,t.address,t.environment,t.credential_hash,
-    null::text,null::text,null::text,null::text,null::text)::text,'UTF8')),'hex')
- FROM ops_jobs o JOIN ops_basic_jobs j ON j.job=o.job_oid AND j.kind='runscript' AND j.requester=o.created_by
- JOIN ops_basic_targets t ON t.job=j.job AND t.node_name=$4 AND t.address=$5
- JOIN ops_tasks k ON k.id=t.task AND k.job_oid=j.job AND k.task_type='runscript'
- JOIN ops_scripts x ON x.appid=o.appid AND x.id=$6 AND x.script_status='approved' AND lower(x.sha256)=j.digest
- WHERE o.job_oid=$1 AND o.appid=$2 AND o.job_group='runscript' AND o.job_name=$3
-   AND j.parameters->>'scriptDigest'=j.digest AND ($9='' OR t.node_id=$9)
-   AND (SELECT count(*) FROM ops_basic_targets WHERE job=j.job)=1
-   AND (SELECT count(*)=1 AND bool_and(host_name=t.node_name) FROM ops_task_hosts WHERE task_oid=t.task)
-   AND t.node_id=$7 AND EXISTS (
-       SELECT FROM node_agents n WHERE n.project_id=$8 AND n.id=t.node_id AND n.name=t.node_name AND n.address=t.address
-       AND n.environment=t.environment AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL)`
-
-func readCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, cmd contract.StackOpsCommand, job, hostID string) (StackCommandJob, string, string, error) {
-	view := StackCommandJob{JobID: job, StackID: b.ID, TemplateID: b.Config.TemplateID, TemplateVersion: b.Config.TemplateVersion, CommandID: cmd.ID, CommandName: cmd.CommandName}
-	var node, fp, proof string
-	if len(b.Members) == 1 && b.Members[0].MemberID == b.ID {
-		node = b.Members[0].NodeID
-	}
-	host, addr := b.Doc.String("hostName"), b.Doc.String("hostIp")
-	if !b.Legacy || host == "" || addr == "" || cmd.ScriptStatus != "approved" {
-		return view, "", "", sql.ErrNoRows
-	}
-	var finished sql.NullTime
-	var receiptRaw []byte
-	var expired bool
-	err := tx.QueryRowContext(ctx, commandJobSQL, job, b.App, "堆栈运维:"+cmd.CommandName, host, addr, cmd.ScriptID, node, b.Env, hostID).
-		Scan(&fp, &view.TargetID, &view.HostName, &view.Status, &finished, &receiptRaw, &expired, &proof)
-	if err != nil {
-		return view, "", "", err
-	}
-	if view.TargetID == "" || node == "" {
-		return view, "", "", sql.ErrNoRows
-	}
-	// Do not link command jobs to the independently editable status checks.
-	stamp, err := json.Marshal([]any{b.Env, b.App, b.ID, b.Doc.String("groupId"), b.Doc.String("runUser"), b.Doc.String("port"),
-		cmd.ID, cmd.CommandName, cmd.TemplateID, cmd.TemplateVersion, cmd.ScriptID, cmd.TimeoutSeconds, cmd.ExecUser,
-		cmd.ParamMappings, stack.ResolveStackParamMappings(b.Doc, cmd.ParamMappings), job, view.TargetID, view.HostName, "agent", proof})
-	if err != nil {
-		return view, "", "", err
-	}
-	expected := stackCommandFingerprintPrefix + b.ID + "/" + job + "/" + store.TokenDigest(string(stamp))
-	projStatus, projFinished, projExitCode, _ := ProjectCommandReceipt(view.Status, receiptRaw, finished, expired)
-	view.Status = projStatus
-	view.FinishedAt = projFinished
-	view.ExitCode = projExitCode
-	return view, fp, expected, nil
 }
 
 // receiptEnvelope checks explicit presence of boolean fields so NULL, {},
@@ -322,25 +242,4 @@ func closedSetFailureDiagnostic(msg string) string {
 	default:
 		return "目标节点执行失败（未回报进程退出码）"
 	}
-}
-
-// The new v1 job is still private to this transaction. A mismatch rolls back
-// admission, including target rows. Pre-existing fingerprints stay untouched.
-func bindCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, c contract.StackOpsCommand, job string, ack exec.Receipt) (exec.Receipt, error) {
-	v, fp, expected, err := readCommandJob(ctx, tx, b, c, job, ack.HostID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return exec.Receipt{}, err
-	}
-	if err != nil || fp != stackCommandFingerprintPrefix+b.ID+"/"+job || v.Status != "queued" ||
-		ack.HostID == "" || ack.Status != "queued" || ack.JobID != job || ack.TargetID != v.TargetID || ack.HostName != v.HostName || ack.Address != b.Doc.String("hostIp") {
-		return exec.Receipt{}, stack.ErrCheckChanged
-	}
-	r, err := tx.ExecContext(ctx, "UPDATE ops_basic_jobs SET fingerprint=$3 WHERE job=$1 AND fingerprint=$2", job, fp, expected)
-	if err != nil {
-		return exec.Receipt{}, err
-	}
-	if n, e := r.RowsAffected(); e != nil || n != 1 {
-		return exec.Receipt{}, stack.ErrCheckChanged
-	}
-	return exec.Receipt{JobID: job, TargetID: v.TargetID, HostName: v.HostName, Status: v.Status}, nil
 }

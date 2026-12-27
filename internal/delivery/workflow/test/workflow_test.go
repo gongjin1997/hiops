@@ -166,42 +166,11 @@ func TestD29ProjectIgnoresPauseAfterServicesPostgres(t *testing.T) {
 	}
 }
 
-// TestMigrationV149ThreeWayAndImmutabilityTriggerPostgres verifies v149 fresh install,
-// idempotent replay, step upgrade from v148 with existing data, and PostgreSQL trigger
-// enforcement that acceptance report snapshots cannot be mutated or deleted.
-func TestMigrationV149ThreeWayAndImmutabilityTriggerPostgres(t *testing.T) {
+// The database itself refuses to change or delete a stored acceptance report.
+// The customer signs once.
+func TestAcceptanceReportImmutablePostgres(t *testing.T) {
 	ctx := context.Background()
-
-	// 1) Fresh install + idempotent replay (v160 drops delivery_return_packages per D2).
 	h := sampleproduct.NewClusterHarness(t, 0)
-	var rpExistsBefore bool
-	if err := h.DB.QueryRowContext(ctx, `SELECT to_regclass('delivery_return_packages') IS NOT NULL`).Scan(&rpExistsBefore); err != nil || rpExistsBefore {
-		t.Fatalf("expected delivery_return_packages dropped after v160 migration (exists=%v err=%v)", rpExistsBefore, err)
-	}
-	if _, err := h.DB.ExecContext(ctx, workflow.Schema); err != nil {
-		t.Fatalf("replay v149 workflow.Schema: %v", err)
-	}
-	if _, err := h.DB.ExecContext(ctx, workflow.DropReturnPackagesSchema); err != nil {
-		t.Fatalf("replay v160 workflow.DropReturnPackagesSchema: %v", err)
-	}
-	for _, tbl := range []string{
-		"delivery_v2_projects",
-		"delivery_v2_plan_items",
-		"delivery_v2_step_waivers",
-		"delivery_v2_events",
-		"delivery_acceptance_reports",
-	} {
-		var exists bool
-		if err := h.DB.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, tbl).Scan(&exists); err != nil || !exists {
-			t.Fatalf("expected table %s after migration (exists=%v err=%v)", tbl, exists, err)
-		}
-	}
-	var rpExistsAfter bool
-	if err := h.DB.QueryRowContext(ctx, `SELECT to_regclass('delivery_return_packages') IS NOT NULL`).Scan(&rpExistsAfter); err != nil || rpExistsAfter {
-		t.Fatalf("expected delivery_return_packages dropped after v160 replay (exists=%v err=%v)", rpExistsAfter, err)
-	}
-
-	// Verify DB-level immutability trigger on delivery_acceptance_reports.
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id, env_id, name, product, scenario, status)
  VALUES('p-imm','main','imm-proj','sample-erp','deploy','accepted')`); err != nil {
 		t.Fatal(err)
@@ -226,43 +195,6 @@ func TestMigrationV149ThreeWayAndImmutabilityTriggerPostgres(t *testing.T) {
 	legacy, err := h.Server.WorkflowService().GetAcceptanceReport(ctx, "main", "p-imm")
 	if err != nil || legacy.Snapshot.Version != "1.0.0" || len(legacy.Snapshot.RollbackVersions) != 0 || legacy.ReportDigest != "abc123" {
 		t.Fatal("existing snapshots must still be readable without rollback details")
-	}
-
-	// 2) Step upgrade from v148 with existing site data preserved.
-	upDSN := testkit.PostgresDSN(t)
-	upDB, err := sql.Open("postgres", upDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer upDB.Close()
-
-	var upTo148 []store.Migration
-	for _, m := range app.SchemaMigrations() {
-		if m.Version <= 148 {
-			upTo148 = append(upTo148, m)
-		}
-	}
-	tx, err := upDB.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(ctx, tx, upTo148); err != nil {
-		_ = tx.Rollback()
-		t.Fatalf("apply up to v148: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := upDB.ExecContext(ctx, `INSERT INTO delivery_live_inventory(env_id, service_name, target_key, target_kind, product, version, source_status)
- VALUES('main','cfg-core','node-1','host','sample-erp','1.0.0','verified')`); err != nil {
-		t.Fatal(err)
-	}
-	if err := app.MigrateSchema(ctx, upDB, "main"); err != nil {
-		t.Fatalf("step upgrade v148->v149: %v", err)
-	}
-	var kept string
-	if err := upDB.QueryRowContext(ctx, `SELECT version FROM delivery_live_inventory WHERE env_id='main' AND service_name='cfg-core'`).Scan(&kept); err != nil || kept != "1.0.0" {
-		t.Fatalf("expected v148 live inventory data preserved, got %q err=%v", kept, err)
 	}
 }
 

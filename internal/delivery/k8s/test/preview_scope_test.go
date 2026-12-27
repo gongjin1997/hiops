@@ -42,7 +42,7 @@ func TestPreviewVersionsAccessPostgres(t *testing.T) {
 	catalogExec(t, h.DB, `INSERT INTO iam_memberships(project_id,user_id,level,role) SELECT $1,id,'manage','admin' FROM iam_users WHERE username='admin'`, h.EnvID)
 	catalogGET(t, admin, path, 200, nil)
 	catalogGET(t, admin, next, 400, nil)
-	for _, source := range []string{"foreign-1", "busy", "wrong", "bad", "gone", " "} {
+	for _, source := range []string{"busy-1", "busy", "gone", " "} {
 		catalogExec(t, h.DB, `UPDATE delivery_k8s_manifest_revisions SET source_version_id=$1 WHERE id='rev-old'`, source)
 		catalogGET(t, h, next, 404, nil)
 	}
@@ -104,13 +104,13 @@ func minimalPreviewCatalog(t *testing.T) (*sql.DB, *http.ServeMux) {
  CREATE TABLE iam_memberships(user_id text,project_id text,level text);
  CREATE TABLE env_environments(id text);
  CREATE TABLE delivery_k8s_manifest_revisions(id text,env_id text,service_name text,status text,source_version_id text);
- CREATE TABLE delivery_product_versions(id text,env_id text,product text,version text,name text,scope text,format_version int,status text,created_at timestamptz);
+ CREATE TABLE delivery_product_versions(id text,product text,version text,name text,status text,created_at timestamptz);
  CREATE TABLE delivery_version_services(version_id text,service_name text,deploy_mode text);
  INSERT INTO env_environments VALUES ('one'),('two');
  INSERT INTO iam_users VALUES ('reader',false,'active');
  INSERT INTO iam_memberships VALUES ('reader','one','read'),('reader','two','read');
  INSERT INTO delivery_k8s_manifest_revisions VALUES ('r','one','web','active','v1'),('r','two','web','active','v1');
- INSERT INTO delivery_product_versions VALUES ('v1','','sample','1','','platform',2,'ready',now()),('v2','','sample','2','','platform',2,'ready',now());
+ INSERT INTO delivery_product_versions VALUES ('v1','sample','1','','ready',now()),('v2','sample','2','','ready',now());
  INSERT INTO delivery_version_services VALUES ('v1','web','container'),('v2','web','container')`)
 	mux := http.NewServeMux()
 	a := k8s.API{DB: db, Routes: httpx.NewRouteRegistry(nil), ProjectAuth: func(_ http.ResponseWriter, _ *http.Request, role string) (httpx.Actor, bool) {
@@ -189,6 +189,6 @@ func checkCatalogContract(t *testing.T, path, response, item string, keys, param
 }
 
 func TestPreviewVersionsContractPostgres(t *testing.T) {
-	checkCatalogContract(t, "/environments/{project}/k8s/manifests/{service}/preview/versions", "ManifestPreviewVersions", "ManifestPreviewVersion", []string{"id", "product", "version", "name", "scope", "envId"}, []string{"revisionId"})
+	checkCatalogContract(t, "/environments/{project}/k8s/manifests/{service}/preview/versions", "ManifestPreviewVersions", "ManifestPreviewVersion", []string{"id", "product", "version", "name"}, []string{"revisionId"})
 	t.Log("evidence live and offline version candidates contract and three read grants")
 }

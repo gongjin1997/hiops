@@ -315,27 +315,26 @@ func resolveTargetURL(ctx context.Context, db database, fallback map[string]*url
 }
 
 type resolvedRule struct {
-	ID                  string
-	Name                string
-	AppID               string
-	UpstreamAlias       string
-	RouterID            string
-	RouterURL           string
-	Method              string
-	TargetURL           string
-	FixedPath           string
-	QueryKeys           []string
-	StrictQueryKeys     bool
-	URIVariables        map[string]any
-	Parameters          []Parameter
-	IsLimit             bool
-	PerMinute           int
-	PerHour             int
-	PerDay              int
-	NeedAuthorize       bool
-	AuthAppIDs          []map[string]*string
-	AuthServiceAccounts []string
-	Enabled             bool
+	ID              string
+	Name            string
+	AppID           string
+	UpstreamAlias   string
+	RouterID        string
+	RouterURL       string
+	Method          string
+	TargetURL       string
+	FixedPath       string
+	QueryKeys       []string
+	StrictQueryKeys bool
+	URIVariables    map[string]any
+	Parameters      []Parameter
+	IsLimit         bool
+	PerMinute       int
+	PerHour         int
+	PerDay          int
+	NeedAuthorize   bool
+	AuthAppIDs      []map[string]*string
+	Enabled         bool
 }
 
 // Keep dynamic default references distinct from pinned router IDs at save and dispatch.

@@ -191,7 +191,7 @@ describe('P5-24 G05 应用部署 TemplateEditorPage 基础字段 422 回跳聚�
                 deprecated: false,
                 requires: ['host_channel'],
                 inputFields: [
-                  { key: 'filePath', type: 'string', choice: 'source', required: false },
+                  { key: 'repositoryFileId', type: 'string', choice: 'source', required: false },
                   { key: 'targetPath', type: 'string', required: true },
                   { key: 'hosts', type: 'hosts', required: true },
                   { key: 'execUser', type: 'string', required: true },

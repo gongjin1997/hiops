@@ -108,37 +108,7 @@ func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand stri
 		return nodeMatches[0], nil
 	}
 
-	// 2. Native host assets (inventory_assets, covering hosts without hiops-agent)
-	assetRows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(attrs->>'ip', attrs->>'address', '') FROM cmdb_inventory_assets
- WHERE project_id=$1 AND retired_at IS NULL
-   AND (id=$2 OR name=$2 OR external_key=$2 OR coalesce(attrs->>'ip','')=$2 OR coalesce(attrs->>'address','')=$2)
- ORDER BY id ASC LIMIT 2`, project, cand)
-	if err != nil {
-		return execpkg.Target{}, err
-	}
-	var assetMatches []execpkg.Target
-	for assetRows.Next() {
-		var t execpkg.Target
-		if err = assetRows.Scan(&t.HostID, &t.HostName, &t.Address); err != nil {
-			assetRows.Close()
-			return execpkg.Target{}, err
-		}
-		t.Environment = project
-		assetMatches = append(assetMatches, t)
-	}
-	if err = assetRows.Err(); err != nil {
-		assetRows.Close()
-		return execpkg.Target{}, err
-	}
-	assetRows.Close()
-	if len(assetMatches) > 1 {
-		return execpkg.Target{}, fmt.Errorf("目标主机标识 %s 匹配到多个主机资产，请使用唯一主机名或编号", cand)
-	}
-	if len(assetMatches) == 1 {
-		return assetMatches[0], nil
-	}
-
-	// 3. CMDB host assets (cmdb_host_t)
+	// 2. CMDB host assets (cmdb_host_t)
 	if hasCMDB {
 		cmdbRows, err := tx.QueryContext(ctx, `SELECT id, coalesce(payload->>'host_name',''), coalesce(payload->>'host_innerip','')
  FROM cmdb_instances

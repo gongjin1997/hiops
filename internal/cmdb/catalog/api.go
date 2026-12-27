@@ -169,7 +169,7 @@ func (s Scope) fail(w http.ResponseWriter, err error, missing string) {
 	case errors.Is(err, sql.ErrNoRows):
 		httpx.Fail(w, http.StatusNotFound, missing)
 	default:
-		InventoryError(w, err)
+		StoreError(w, err)
 	}
 }
 

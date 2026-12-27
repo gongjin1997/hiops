@@ -247,60 +247,6 @@ ORDER BY id`)
 			record("platform", "notification_channels", c, a, l, fails)
 		}
 
-		// Historical channels and queued copies retain their original credential owner.
-		if ok, err := tableExists(ctx, tx, "approval_notification_channels"); err != nil {
-			return report, err
-		} else if ok {
-			var c, a, l int64
-			var fails []VerifyFailure
-			rows, err := tx.QueryContext(ctx, `SELECT id, secret_enc FROM approval_notification_channels
-WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0 ORDER BY id`)
-			if err != nil {
-				return report, err
-			}
-			for rows.Next() {
-				var id string
-				var sealed []byte
-				if err := rows.Scan(&id, &sealed); err != nil {
-					rows.Close()
-					return report, err
-				}
-				checkOne("platform", "approval_notification_channels", id, "approval-webhook-channel:"+id, sealed, false, &c, &a, &l, &fails)
-			}
-			rows.Close()
-			if err := rows.Err(); err != nil {
-				return report, err
-			}
-			record("platform", "approval_notification_channels", c, a, l, fails)
-		}
-
-		// Each delivery is bound to the channel ID, even after the channel is removed.
-		if ok, err := tableExists(ctx, tx, "approval_webhook_deliveries"); err != nil {
-			return report, err
-		} else if ok {
-			var c, a, l int64
-			var fails []VerifyFailure
-			rows, err := tx.QueryContext(ctx, `SELECT id, channel_id, secret_enc FROM approval_webhook_deliveries
-WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0 ORDER BY id`)
-			if err != nil {
-				return report, err
-			}
-			for rows.Next() {
-				var id, channelID string
-				var sealed []byte
-				if err := rows.Scan(&id, &channelID, &sealed); err != nil {
-					rows.Close()
-					return report, err
-				}
-				checkOne("platform", "approval_webhook_deliveries", id, "approval-webhook-channel:"+channelID, sealed, false, &c, &a, &l, &fails)
-			}
-			rows.Close()
-			if err := rows.Err(); err != nil {
-				return report, err
-			}
-			record("platform", "approval_webhook_deliveries", c, a, l, fails)
-		}
-
 		// 6b. env_integrations
 		if ok, err := tableExists(ctx, tx, "env_integrations"); err != nil {
 			return report, err
@@ -350,41 +296,6 @@ WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0 ORDER BY scope, ki
 			return report, err
 		}
 
-		// 7. delivery_object_stores
-		if ok, err := tableExists(ctx, tx, "delivery_object_stores"); err != nil {
-			_ = tx.Rollback()
-			return report, err
-		} else if ok {
-			var c, a, l int64
-			var fails []VerifyFailure
-			rows, err := tx.QueryContext(ctx, `SELECT id, access_keyid, secret_accesskey FROM delivery_object_stores ORDER BY id`)
-			if err != nil {
-				_ = tx.Rollback()
-				return report, err
-			}
-			for rows.Next() {
-				var id string
-				var ak, sk []byte
-				if err := rows.Scan(&id, &ak, &sk); err != nil {
-					rows.Close()
-					_ = tx.Rollback()
-					return report, err
-				}
-				if len(ak) > 0 {
-					checkOne(scopeName, "delivery_object_stores", id+":ak", id+"/accessKeyId", ak, false, &c, &a, &l, &fails)
-				}
-				if len(sk) > 0 {
-					checkOne(scopeName, "delivery_object_stores", id+":sk", id+"/secretAccesskey", sk, false, &c, &a, &l, &fails)
-				}
-			}
-			rows.Close()
-			if err := rows.Err(); err != nil {
-				_ = tx.Rollback()
-				return report, err
-			}
-			record(scopeName, "delivery_object_stores", c, a, l, fails)
-		}
-
 		// 8. deploy_api_call_rules
 		if ok, err := tableExists(ctx, tx, "env_api_call_rules"); err != nil {
 			_ = tx.Rollback()
@@ -419,36 +330,6 @@ WHERE auth_type <> 'none' AND credentials_encrypted <> '' ORDER BY id`)
 				return report, err
 			}
 			record(scopeName, "env_api_call_rules", c, a, l, fails)
-		}
-
-		// 9. deploy_cert_parameter
-		if ok, err := tableExists(ctx, tx, "delivery_cert_parameters"); err != nil {
-			_ = tx.Rollback()
-			return report, err
-		} else if ok {
-			var c, a, l int64
-			var fails []VerifyFailure
-			rows, err := tx.QueryContext(ctx, `SELECT id, cert_value FROM delivery_cert_parameters WHERE octet_length(cert_value) > 0 ORDER BY id`)
-			if err != nil {
-				_ = tx.Rollback()
-				return report, err
-			}
-			for rows.Next() {
-				var id string
-				var sealed []byte
-				if err := rows.Scan(&id, &sealed); err != nil {
-					rows.Close()
-					_ = tx.Rollback()
-					return report, err
-				}
-				checkOne(scopeName, "delivery_cert_parameters", id, "certificate/"+id, sealed, false, &c, &a, &l, &fails)
-			}
-			rows.Close()
-			if err := rows.Err(); err != nil {
-				_ = tx.Rollback()
-				return report, err
-			}
-			record(scopeName, "delivery_cert_parameters", c, a, l, fails)
 		}
 
 		// 10. legacy_deploy_parameter_version
@@ -536,38 +417,7 @@ WHERE key_value IS NOT NULL AND key_value ~ $1 ORDER BY id`, recordformat.Protec
 			record(scopeName, "config_revision", c, a, l, fails)
 		}
 
-		// 13. config_client
-		clientTable := "config_client_keys"
-		if ok, err := tableExists(ctx, tx, clientTable); err != nil {
-			_ = tx.Rollback()
-			return report, err
-		} else if ok {
-			var c, a, l int64
-			var fails []VerifyFailure
-			rows, err := tx.QueryContext(ctx, `SELECT user_id, api_secret FROM `+clientTable+` WHERE octet_length(api_secret) > 0 ORDER BY user_id`)
-			if err != nil {
-				_ = tx.Rollback()
-				return report, err
-			}
-			for rows.Next() {
-				var userID string
-				var sealed []byte
-				if err := rows.Scan(&userID, &sealed); err != nil {
-					rows.Close()
-					_ = tx.Rollback()
-					return report, err
-				}
-				checkOne(scopeName, "config_client", userID, "config-client/"+userID, sealed, false, &c, &a, &l, &fails)
-			}
-			rows.Close()
-			if err := rows.Err(); err != nil {
-				_ = tx.Rollback()
-				return report, err
-			}
-			record(scopeName, "config_client", c, a, l, fails)
-		}
-
-		// 14. Report counts of in-flight encrypted work-input rows (P4-18 suggestion 1a).
+		// 13. Report counts of in-flight encrypted work-input rows (P4-18 suggestion 1a).
 		countInFlight := func(label, table, query string) error {
 			ok, err := tableExists(ctx, tx, table)
 			if err != nil || !ok {
@@ -585,18 +435,8 @@ WHERE key_value IS NOT NULL AND key_value ~ $1 ORDER BY id`, recordformat.Protec
 			}
 			return nil
 		}
-		if err := countInFlight("delivery_template_works", "delivery_template_works",
-			`SELECT count(*) FROM delivery_template_works WHERE state IN ('queued','snapshot_queued','running','snapshot_running')`); err != nil {
-			_ = tx.Rollback()
-			return report, err
-		}
 		if err := countInFlight("deploy_runtime_work", "deploy_stacks",
 			`SELECT count(*) FROM deploy_stacks WHERE payload ? 'pending_request' OR (coalesce(payload->>'runtimeGlobalWork','')='true' AND lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','dispatching','unconfirmed'))`); err != nil {
-			_ = tx.Rollback()
-			return report, err
-		}
-		if err := countInFlight("deploy_stack_config_works", "deploy_stack_config_works",
-			`SELECT count(*) FROM deploy_stack_config_works WHERE lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','dispatching','unconfirmed')`); err != nil {
 			_ = tx.Rollback()
 			return report, err
 		}

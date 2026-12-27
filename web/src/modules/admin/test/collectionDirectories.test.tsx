@@ -169,7 +169,6 @@ afterEach(() => {
 
 it.each([
   { subject: 'personal_token' },
-  { subject: 'service_account' },
   { subject: 'unknown' },
   { permissions: read },
   { permissions: [...read, 'ops.collect:execute'] },

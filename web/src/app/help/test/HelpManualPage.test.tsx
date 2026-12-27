@@ -54,14 +54,14 @@ describe('用户手册同源一致性与全菜单覆盖', () => {
     expect(MANUAL_DOC.groups.length).toBeGreaterThanOrEqual(14)
   })
 
-  it('逐一覆盖后端 navigation.go 与前端 nav.ts 的全部 11 个一级菜单和 44 个二级菜单（含上游服务）', () => {
+  it('逐一覆盖后端 navigation.go 与前端 nav.ts 的全部 11 个一级菜单和 43 个二级菜单（含上游服务）', () => {
     const backendDefs = Array.from(
       navGo.matchAll(
         /Key:\s*"([^"]+)",(?:\s*ParentKey:\s*"([^"]+)",)?\s*DefaultName:\s*"([^"]+)"/g,
       ),
       (m) => ({ key: m[1], parent: m[2] ?? '', name: m[3] }),
     )
-    expect(backendDefs).toHaveLength(55)
+    expect(backendDefs).toHaveLength(54)
 
     const groupTitles = new Set(MANUAL_DOC.groups.map((g) => g.title))
     const sectionTitles = new Set(MANUAL_DOC.sections.map((s) => s.title))

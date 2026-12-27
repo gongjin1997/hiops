@@ -3,13 +3,11 @@ package flow_test
 import (
 	"database/sql"
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
 	"github.com/lib/pq"
 
-	"hiops/internal/app"
 	"hiops/internal/flow"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
@@ -30,7 +28,7 @@ func addScheduleOperator(t *testing.T, db *sql.DB, user string) {
 	if _, err := tx.ExecContext(ctx, "INSERT INTO iam_users(id,username,name,password_hash) VALUES($1,$1,$1,'fixture')", user); err != nil {
 		t.Fatal(err)
 	}
-	if err := iam.SetUserEnvLevelTx(ctx, tx, "main", user, perm.LevelOperate, "test"); err != nil {
+	if err := iam.SetUserEnvLevelTx(ctx, tx, "main", user, perm.LevelOperate); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_sessions(token_hash,user_id,expires_at)
@@ -144,25 +142,10 @@ func TestScheduleCancelPostgres(t *testing.T) {
 	t.Logf("cancelled %s kept 1 trigger record and run %s; name reused by %s", plan.ID, manual.WorkflowRunID, reused.ID)
 }
 
-func TestMigrationV188UpgradeFrom187Postgres(t *testing.T) {
+func TestCancelledScheduleRowsPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := testkit.Postgres(t)
-	migrations := app.SchemaMigrations()
-	last := slices.IndexFunc(migrations, func(m store.Migration) bool { return m.Version == 187 })
-	if last < 0 || last+1 >= len(migrations) || migrations[last+1].Version != 188 || migrations[last+1].PerEnvironment {
-		t.Fatal("expected control-plane migration 188 after 187")
-	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if err := store.ApplyMigrations(ctx, tx, migrations[:last+1]); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	migrateSchedules(t, db)
 	seedScheduleTemplate(t, db)
 	insert := func(id, name, state string, next any) error {
 		_, err := db.ExecContext(ctx, `
@@ -173,22 +156,8 @@ VALUES('weekly-test',$1,$2,'owner','review',1,'{}',
  'daily','Asia/Tokyo','2032-01-05T00:15','skip',$3,$4,'key-'||$1,'hash-'||$1)`, id, name, state, next)
 		return err
 	}
-	for _, row := range [][3]any{{"active", "active", "2032-01-04 15:15Z"}, {"paused", "paused", "2032-01-04 15:15Z"}, {"done", "completed", nil}} {
-		if err := insert(row[0].(string), row[0].(string), row[1].(string), row[2]); err != nil {
-			t.Fatal(err)
-		}
-	}
-	requireScheduleViolation(t, insert("early", "early", "cancelled", "2032-01-04 15:15Z"), "project_schedules_state_check")
-	before := scheduleSnapshot(t, db, 187)
-	if err := app.MigrateSchema(ctx, db, "main"); err != nil {
+	if err := insert("active", "active", "active", "2032-01-04 15:15Z"); err != nil {
 		t.Fatal(err)
-	}
-	if scheduleSnapshot(t, db, 187) != before {
-		t.Fatal("upgrade changed existing schedules, history or migration records")
-	}
-	var sum string
-	if err := db.QueryRowContext(ctx, "SELECT checksum FROM store_schema_versions WHERE version=188").Scan(&sum); err != nil || sum != store.TokenDigest(flow.ScheduleCancelSchema) {
-		t.Fatalf("v188 checksum=%q err=%v", sum, err)
 	}
 	requireScheduleViolation(t, insert("future", "future", "cancelled", "2032-01-04 15:15Z"), "project_schedules_check")
 	requireScheduleViolation(t, insert("unknown", "unknown", "deleted", "2032-01-04 15:15Z"), "project_schedules_state_check")
@@ -201,9 +170,5 @@ VALUES('weekly-test',$1,$2,'owner','review',1,'{}',
 	}
 	if err := insert("again", "active", "active", "2032-01-04 15:15Z"); err != nil {
 		t.Fatalf("cancelled schedule still holds its name: %v", err)
-	}
-	// Replay the DDL by hand as well: the runner skips recorded migrations.
-	if _, err := db.ExecContext(ctx, flow.ScheduleCancelSchema); err != nil {
-		t.Fatal(err)
 	}
 }

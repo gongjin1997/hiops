@@ -293,7 +293,7 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 		})
 	}
 
-	// 4. Same-file usage register & return DB constraint/driver errors via catalog.InventoryError.
+	// 4. Same-file usage register & return DB constraint/driver errors via catalog.StoreError.
 	t.Run("usage-register-and-return-db-faults", func(t *testing.T) {
 		conn.usageInsertErr = &pq.Error{Code: "23505", Message: "pq: duplicate key approval_resource_requests " + e03HostCanary + " /private/host_fixture.sql"}
 		rec := doReq(http.MethodPost, "/hosts/host-1/requests", `{"purpose":"测试登记冲突"}`, "host-usage-23505")

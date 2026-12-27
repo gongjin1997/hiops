@@ -13,22 +13,20 @@ import (
 
 const (
 	// System setting keys stored in system_settings.
-	SettingAuditRetentionDays    = "security.audit_retention_days"
-	SettingExecutionLogDays      = "retention.execution_log_days"
-	SettingGatewayCallDays       = "retention.gateway_call_days"
-	SettingCheckRunDays          = "retention.check_run_days"
-	SettingWebhookDeliveryDays   = "retention.webhook_delivery_days"
-	SettingInventorySnapshotDays = "retention.inventory_snapshot_days"
-	SettingCategoryRetention     = "retention"
-	SettingCategorySecurity      = "security"
-	DefaultExecutionLogDays      = 90
-	DefaultGatewayCallDays       = 30
-	DefaultCheckRunDays          = 30
-	DefaultWebhookDeliveryDays   = 30
-	DefaultInventorySnapshotDays = 30
-	MinRetentionDays             = 1
-	MaxRetentionDays             = 36500
-	DefaultPurgeBatchSize        = 500
+	SettingAuditRetentionDays  = "security.audit_retention_days"
+	SettingExecutionLogDays    = "retention.execution_log_days"
+	SettingGatewayCallDays     = "retention.gateway_call_days"
+	SettingCheckRunDays        = "retention.check_run_days"
+	SettingWebhookDeliveryDays = "retention.webhook_delivery_days"
+	SettingCategoryRetention   = "retention"
+	SettingCategorySecurity    = "security"
+	DefaultExecutionLogDays    = 90
+	DefaultGatewayCallDays     = 30
+	DefaultCheckRunDays        = 30
+	DefaultWebhookDeliveryDays = 30
+	MinRetentionDays           = 1
+	MaxRetentionDays           = 36500
+	DefaultPurgeBatchSize      = 500
 )
 
 // ValidationError signals an invalid retention setting value (HTTP 422).
@@ -40,35 +38,32 @@ func (e *ValidationError) Error() string { return e.Message }
 
 // Policy holds the configured retention windows across all growing tables.
 type Policy struct {
-	AuditRetentionDays    int        `json:"auditRetentionDays"`
-	ExecutionLogDays      int        `json:"executionLogDays"`
-	GatewayCallDays       int        `json:"gatewayCallDays"`
-	CheckRunDays          int        `json:"checkRunDays"`
-	WebhookDeliveryDays   int        `json:"webhookDeliveryDays"`
-	InventorySnapshotDays int        `json:"inventorySnapshotDays"`
-	UpdatedBy             string     `json:"updatedBy,omitempty"`
-	UpdatedAt             *time.Time `json:"updatedAt,omitempty"`
+	AuditRetentionDays  int        `json:"auditRetentionDays"`
+	ExecutionLogDays    int        `json:"executionLogDays"`
+	GatewayCallDays     int        `json:"gatewayCallDays"`
+	CheckRunDays        int        `json:"checkRunDays"`
+	WebhookDeliveryDays int        `json:"webhookDeliveryDays"`
+	UpdatedBy           string     `json:"updatedBy,omitempty"`
+	UpdatedAt           *time.Time `json:"updatedAt,omitempty"`
 }
 
 // PolicyPatch holds optional partial updates for PUT /api/v1/system/settings/retention.
 type PolicyPatch struct {
-	AuditRetentionDays    *int `json:"auditRetentionDays,omitempty"`
-	ExecutionLogDays      *int `json:"executionLogDays,omitempty"`
-	GatewayCallDays       *int `json:"gatewayCallDays,omitempty"`
-	CheckRunDays          *int `json:"checkRunDays,omitempty"`
-	WebhookDeliveryDays   *int `json:"webhookDeliveryDays,omitempty"`
-	InventorySnapshotDays *int `json:"inventorySnapshotDays,omitempty"`
+	AuditRetentionDays  *int `json:"auditRetentionDays,omitempty"`
+	ExecutionLogDays    *int `json:"executionLogDays,omitempty"`
+	GatewayCallDays     *int `json:"gatewayCallDays,omitempty"`
+	CheckRunDays        *int `json:"checkRunDays,omitempty"`
+	WebhookDeliveryDays *int `json:"webhookDeliveryDays,omitempty"`
 }
 
 // DefaultPolicy returns the built-in compliance-safe retention defaults.
 func DefaultPolicy() Policy {
 	return Policy{
-		AuditRetentionDays:    auditpkg.DefaultAuditRetentionDays,
-		ExecutionLogDays:      DefaultExecutionLogDays,
-		GatewayCallDays:       DefaultGatewayCallDays,
-		CheckRunDays:          DefaultCheckRunDays,
-		WebhookDeliveryDays:   DefaultWebhookDeliveryDays,
-		InventorySnapshotDays: DefaultInventorySnapshotDays,
+		AuditRetentionDays:  auditpkg.DefaultAuditRetentionDays,
+		ExecutionLogDays:    DefaultExecutionLogDays,
+		GatewayCallDays:     DefaultGatewayCallDays,
+		CheckRunDays:        DefaultCheckRunDays,
+		WebhookDeliveryDays: DefaultWebhookDeliveryDays,
 	}
 }
 
@@ -95,9 +90,6 @@ func Validate(p Policy) error {
 	if err := checkDays("通知投递记录保留天数", p.WebhookDeliveryDays); err != nil {
 		return err
 	}
-	if err := checkDays("资产采集快照保留天数", p.InventorySnapshotDays); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -119,9 +111,6 @@ func ApplyPatch(base Policy, patch PolicyPatch) (Policy, error) {
 	if patch.WebhookDeliveryDays != nil {
 		out.WebhookDeliveryDays = *patch.WebhookDeliveryDays
 	}
-	if patch.InventorySnapshotDays != nil {
-		out.InventorySnapshotDays = *patch.InventorySnapshotDays
-	}
 	if err := Validate(out); err != nil {
 		return Policy{}, err
 	}
@@ -137,14 +126,13 @@ func LoadPolicy(ctx context.Context, db *sql.DB) (Policy, error) {
 	}
 	rows, err := db.QueryContext(ctx, `SELECT key, value, updated_by, updated_at
 FROM system_settings
-WHERE key IN ($1,$2,$3,$4,$5,$6)
+WHERE key IN ($1,$2,$3,$4,$5)
 ORDER BY key`,
 		SettingAuditRetentionDays,
 		SettingExecutionLogDays,
 		SettingGatewayCallDays,
 		SettingCheckRunDays,
-		SettingWebhookDeliveryDays,
-		SettingInventorySnapshotDays)
+		SettingWebhookDeliveryDays)
 	if err != nil {
 		return p, err
 	}
@@ -181,10 +169,6 @@ ORDER BY key`,
 			if val >= MinRetentionDays && val <= MaxRetentionDays {
 				p.WebhookDeliveryDays = val
 			}
-		case SettingInventorySnapshotDays:
-			if val >= MinRetentionDays && val <= MaxRetentionDays {
-				p.InventorySnapshotDays = val
-			}
 		}
 		if p.UpdatedAt == nil || at.After(*p.UpdatedAt) {
 			t := at
@@ -211,7 +195,6 @@ func SavePolicyTx(ctx context.Context, tx *sql.Tx, actorID, actorName string, p 
 		{SettingGatewayCallDays, SettingCategoryRetention, p.GatewayCallDays},
 		{SettingCheckRunDays, SettingCategoryRetention, p.CheckRunDays},
 		{SettingWebhookDeliveryDays, SettingCategoryRetention, p.WebhookDeliveryDays},
-		{SettingInventorySnapshotDays, SettingCategoryRetention, p.InventorySnapshotDays},
 	}
 	for _, e := range entries {
 		raw, _ := json.Marshal(e.val)
@@ -231,12 +214,11 @@ ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.update
 		ResourceID:   "retention",
 		Outcome:      "success",
 		Detail: map[string]any{
-			"auditRetentionDays":    p.AuditRetentionDays,
-			"executionLogDays":      p.ExecutionLogDays,
-			"gatewayCallDays":       p.GatewayCallDays,
-			"checkRunDays":          p.CheckRunDays,
-			"webhookDeliveryDays":   p.WebhookDeliveryDays,
-			"inventorySnapshotDays": p.InventorySnapshotDays,
+			"auditRetentionDays":  p.AuditRetentionDays,
+			"executionLogDays":    p.ExecutionLogDays,
+			"gatewayCallDays":     p.GatewayCallDays,
+			"checkRunDays":        p.CheckRunDays,
+			"webhookDeliveryDays": p.WebhookDeliveryDays,
 		},
 	})
 }

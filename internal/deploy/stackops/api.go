@@ -2,7 +2,6 @@ package stackops
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -10,26 +9,17 @@ import (
 	"log"
 	"net/http"
 	"strings"
-	"time"
 
-	"hiops/internal/agentproto"
 	deploy "hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
-	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
-	"hiops/internal/ops"
-	"hiops/internal/release"
-	"hiops/internal/store"
 
 	"github.com/lib/pq"
 )
 
-const (
-	stackCommandFingerprintPrefix      = "stack-cmd-v1/"
-	stackMultiCommandFingerprintPrefix = "stack-cmd-v2/"
-)
+const stackCommandFingerprintPrefix = "stack-cmd-v2/"
 
 // DeployStackOpsSaveRequest is the request payload for PUT /environments/{project}/deploy/templates/{templateId}/stack-ops (G01).
 type DeployStackOpsSaveRequest struct {
@@ -41,7 +31,7 @@ type DeployStackOpsSaveRequest struct {
 // DeployStackOpsCommandRunRequest is the request payload for POST /environments/{project}/deploy/stacks/{stackId}/ops/commands/{commandName}/run (G01).
 type DeployStackOpsCommandRunRequest struct {
 	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行堆栈运维命令时须填写当前环境名称"`
-	ExpectedBinding    string `json:"expectedBinding,omitempty" label:"期望命令绑定摘要" minLength:"64" maxLength:"64" desc:"现代应用堆栈执行整栈命令时必填，须与运维视图返回的 64 位 commandBinding 一致"`
+	ExpectedBinding    string `json:"expectedBinding,omitempty" label:"期望命令绑定摘要" minLength:"64" maxLength:"64" desc:"必填，须与运维视图返回的 64 位 commandBinding 一致"`
 }
 
 // StackCommandReceipt is the safe per-target admission receipt returned on command run.
@@ -59,8 +49,7 @@ type DeployStackOpsCommandRunResponse struct {
 	StackID        string                `json:"stackId" label:"堆栈编号"`
 	CommandName    string                `json:"commandName" label:"运维命令名称"`
 	CommandBinding string                `json:"commandBinding,omitempty" label:"命令绑定摘要"`
-	Receipt        *StackCommandReceipt  `json:"receipt,omitempty" label:"单成员受理回执"`
-	Receipts       []StackCommandReceipt `json:"receipts,omitempty" label:"整栈逐机受理回执"`
+	Receipts       []StackCommandReceipt `json:"receipts" label:"逐机受理回执"`
 }
 
 func init() {
@@ -315,171 +304,5 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		statusError(w, err)
 		return
 	}
-	if !bound.Legacy {
-		s.runModernStackOpsCommand(w, r, tx, scoped, actor, project, stackID, commandName, body, bound)
-		return
-	}
-	if body.ExpectedBinding != "" || bound.Config.TemplateVersion == "" {
-		httpx.Fail(w, 409, "原运维命令需要单个已绑定版本的成员")
-		return
-	}
-	chosen := stackCommand(bound, commandName)
-	if chosen == nil {
-		httpx.Fail(w, http.StatusNotFound, "模板堆栈运维配置中不存在命令: "+commandName)
-		return
-	}
-	if err = stack.LockStackCommand(r.Context(), tx, app, *chosen); err != nil {
-		statusError(w, err)
-		return
-	}
-	if chosen.ScriptStatus != "approved" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本未处于已登记状态("+chosen.ScriptStatus+")，无法执行")
-		return
-	}
-	var scriptType, scriptContent, scriptStatus, storedDigest string
-	err = tx.QueryRowContext(r.Context(), `SELECT lower(coalesce(type,'shell')), coalesce(content,''), coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND id=$2 FOR SHARE`, app, chosen.ScriptID).
-		Scan(&scriptType, &scriptContent, &scriptStatus, &storedDigest)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本不存在")
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if ops.NormalizeScriptStatus(scriptStatus) != ops.ScriptStatusApproved {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本尚未登记，无法执行")
-		return
-	}
-	actualDigest := release.ReleaseHash([]byte(scriptContent))
-	if !strings.EqualFold(strings.TrimSpace(storedDigest), actualDigest) {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本内容与登记时不一致，无法执行")
-		return
-	}
-	user, _ := bound.Doc["runUser"].(string)
-	if strings.TrimSpace(chosen.ExecUser) != "" {
-		user = strings.TrimSpace(chosen.ExecUser)
-	}
-	hostName, _ := bound.Doc["hostName"].(string)
-	hostIP, _ := bound.Doc["hostIp"].(string)
-	jobID := store.UID()
-	timeout := chosen.TimeoutSeconds
-	if timeout <= 0 {
-		timeout = 300
-	}
-	req := deploy.StackCommandRequest{
-		JobID:       jobID,
-		App:         app,
-		Actor:       actor.ID,
-		StackID:     stackID,
-		CommandName: commandName,
-		HostName:    hostName,
-		Address:     hostIP,
-		ExecUser:    user,
-		ScriptType:  scriptType,
-		Script:      scriptContent,
-		Digest:      release.ReleaseHash([]byte(scriptContent)),
-		Parameters:  s.ResolveStackParamMapping(bound.Doc, chosen.ParamMappings),
-		TimeoutSec:  timeout,
-	}
-	receipt, err := scoped.Service.queueCommandTx(r.Context(), tx, req)
-	if err != nil {
-		var rejected deploy.IACScriptRejection
-		if errors.As(err, &rejected) {
-			httpx.Fail(w, http.StatusUnprocessableEntity, rejected.Error())
-			return
-		}
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	receipt, err = bindCommandJob(r.Context(), tx, bound, *chosen, jobID, receipt)
-	if err != nil {
-		statusError(w, err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if s.RecordExternalChange != nil && strings.TrimSpace(hostName) != "" {
-		actorLabel := strings.TrimSpace(actor.Name)
-		if actorLabel == "" {
-			actorLabel = actor.ID
-		}
-		_ = s.RecordExternalChange(r.Context(), project, hostName, "stack_ops", jobID, "堆栈命令 "+commandName, actorLabel)
-	}
-	_ = s.AuditPlatformEvent(r.Context(), project, actor.ID, "deploy.stack.command.run", stackID+":"+commandName)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"jobId":       jobID,
-		"stackId":     stackID,
-		"commandName": commandName,
-		"receipt":     receipt,
-	})
-}
-
-func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req deploy.StackCommandRequest) (exec.Receipt, error) {
-	if err := ops.CheckBasicScriptRules(ctx, tx, req.Script); err != nil {
-		var rejected *httpx.ReleaseError
-		if errors.As(err, &rejected) {
-			return exec.Receipt{}, deploy.IACScriptRejection(rejected.Message)
-		}
-		return exec.Receipt{}, err
-	}
-	env := s.LegacyProject()
-	timeout := req.TimeoutSec
-	if timeout <= 0 {
-		timeout = 300
-	}
-	scriptType := strings.ToLower(strings.TrimSpace(req.ScriptType))
-	if scriptType == "" {
-		scriptType = "shell"
-	}
-	work := agentproto.OperationWork{
-		User:         req.ExecUser,
-		ScriptType:   scriptType,
-		ScriptDigest: req.Digest,
-		Parameters:   req.Parameters,
-		Timeout:      timeout,
-	}
-	wire, err := json.Marshal(work)
-	if err != nil {
-		return exec.Receipt{}, err
-	}
-	fp := stackCommandFingerprintPrefix + req.StackID + "/" + req.JobID
-	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,$2,$3,'runscript','running','{}',$4,0,$5,$5,clock_timestamp(),clock_timestamp(),clock_timestamp())`, req.JobID, "堆栈运维:"+req.CommandName, req.App, timeout, req.Actor); err != nil {
-		return exec.Receipt{}, err
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
- VALUES($1,'runscript',$2,$3,$4,$5,$6,$7,$8)`, req.JobID, string(wire), []byte(req.Script), len(req.Script), req.Digest, req.Actor, fp, deadline); err != nil {
-		return exec.Receipt{}, err
-	}
-	mode := 0
-	in := ops.BasicJobInput{
-		Type:    "runscript",
-		Timeout: timeout,
-		Mode:    &mode,
-		Servers: []ops.BasicServer{{HostName: req.HostName, Address: req.Address}},
-	}
-	dispatch := s.DispatchStackTargets
-	if dispatch == nil {
-		dispatch = s.OpsService().DispatchBasicJobTx
-	}
-	receipts, err := dispatch(ctx, tx, env, req.App, req.Actor, req.JobID, "runscript", in, work)
-	if err != nil {
-		var rejected *httpx.ReleaseError
-		if errors.As(err, &rejected) {
-			return exec.Receipt{}, deploy.IACScriptRejection(rejected.Message)
-		}
-		return exec.Receipt{}, err
-	}
-	if len(receipts) != 1 {
-		return exec.Receipt{}, deploy.IACScriptRejection("堆栈运维命令未返回有效主机回执")
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_logs(id,job_oid,running_log,created_date,created_by)
- VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message','已登记堆栈运维命令，等待 hiops-agent 执行'))::text,clock_timestamp(),$2)`, req.JobID, req.Actor); err != nil {
-		return exec.Receipt{}, err
-	}
-	return receipts[0], nil
+	s.runStackCommand(w, r, tx, scoped, actor, project, stackID, commandName, body, bound)
 }

@@ -6,13 +6,10 @@ import (
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/httpx"
 	"hiops/internal/recordformat"
-	"path/filepath"
 	"strings"
-
-	"hiops/internal/deploy/contract"
 )
 
-func (s Service) loadSQLToolSource(ctx context.Context, tx contract.AttachmentQueryer, app, sqlFile string) (string, error) {
+func (s Service) loadSQLToolSource(ctx context.Context, sqlFile string) (string, error) {
 	if sqlstep.HasParentPathSegment(sqlFile) {
 		return "", errors.New("sqlFile 路径包含非法目录跳转")
 	}
@@ -39,20 +36,7 @@ func (s Service) loadSQLToolSource(ctx context.Context, tx contract.AttachmentQu
 		}
 		return string(data), nil
 	}
-	// 2. Check registered template attachment in unified software_artifacts.
-	if data, pathStr, err := contract.FindTemplateAttachment(ctx, tx, sqlFile, app); err == nil {
-		if len(data) > 0 {
-			return string(data), nil
-		}
-		if pathStr != "" && s.KittingKitRoot != "" {
-			if rel, relErr := filepath.Rel(filepath.Clean(s.KittingKitRoot), filepath.Clean(pathStr)); relErr == nil && !strings.HasPrefix(rel, "..") {
-				if rawData, readErr := sqlstep.ReadKitFile(s.KittingKitRoot, rel, 4<<20); readErr == nil {
-					return string(rawData), nil
-				}
-			}
-		}
-	}
-	// 3. Local kit mount file (strictly confined under s.kittingKitRoot via os.OpenRoot)
+	// 2. Local kit mount file (strictly confined under s.kittingKitRoot via os.OpenRoot)
 	if s.KittingKitRoot != "" {
 		data, err := sqlstep.ReadKitFile(s.KittingKitRoot, sqlFile, 4<<20)
 		if err != nil {

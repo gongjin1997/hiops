@@ -172,7 +172,6 @@ interface RecordDetail {
     endedAt?: string
     revision?: number
     steps?: { key: string; status: string; reason: string }[]
-    items?: { serviceId: string; status: string; position: number }[]
   }
 }
 

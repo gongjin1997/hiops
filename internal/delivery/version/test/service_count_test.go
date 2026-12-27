@@ -24,14 +24,13 @@ func TestProductVersionServiceCountPostgres(t *testing.T) {
 	h.API(http.MethodGet, "/api/v1/openapi.json", nil, 200, &runtime)
 	checkServiceCountContract(t, runtime)
 	seedVisibleVersions(t, h)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,format_version,scope,env_id,status,manifest_sha256)
- VALUES ('another','different','v2',2,'platform','','ready','sample'),
- ('pending-local','sample','v5',1,'env_local',$1,'importing','sample')`, h.EnvID)
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256)
+ VALUES ('another','different','v2','ready','sample')`)
 	execFilesFixture(t, h.DB, `UPDATE delivery_product_versions SET created_at='2026-01-01 00:00:00+00',
   upgrade_from='["v0"]',description='kept',signature_alg='test',signed_verified=true;
  INSERT INTO delivery_version_services(id,version_id,service_name,position,template_ref)
  SELECT v.id||n, v.id, 'service-'||n,n,'private-service-marker'
- FROM (VALUES ('platform',2),('local',5),('other',3),('busy',4),('pending-local',6),('another',1)) v(id,num)
+ FROM (VALUES ('platform',2),('local',5),('other',3),('busy',4),('another',1)) v(id,num)
  CROSS JOIN LATERAL generate_series(1,v.num) n`)
 	counts := map[string]int{"empty": 0, "platform": 2, "local": 5, "other": 3, "another": 1}
 	reader, uid := n06Account(t, h, "count-reader", h.EnvID, "read")
@@ -77,17 +76,16 @@ func TestProductVersionServiceCountPostgres(t *testing.T) {
 			t.Fatal("empty response changed")
 		}
 	}
-	check(reader, n06System, "platform", "empty", "another")
-	check(reader, n06List(h.EnvID), "platform", "local", "empty", "another")
-	check(admin, n06List("main"), "platform", "other", "empty", "another")
-	check(reader, n06System+"?product=%20sample%20", "platform", "empty")
-	check(reader, n06List(h.EnvID)+"?product=sample&limit=2", "platform", "local")
+	all := []string{"platform", "other", "local", "empty", "another"}
+	check(reader, n06System, all...)
+	check(reader, n06List(h.EnvID), all...)
+	check(admin, n06List("main"), all...)
+	check(reader, n06System+"?product=%20sample%20", all[:4]...)
+	check(reader, n06List(h.EnvID)+"?product=sample&limit=2", "platform", "other")
 	check(reader, n06System+"?product=different", "another")
 	check(reader, n06List(h.EnvID)+"?product=absent")
 	reader.get(t, n06List("main"), 404, nil)
-	reader.get(t, n06Detail("other"), 404, nil)
 	reader.get(t, n06Detail("busy"), 404, nil)
-	reader.get(t, n06Detail("pending-local"), 404, nil)
 	guest := *h
 	guest.AdminCookie, guest.CSRFCookie = nil, nil
 	anon := versionClient{h: &guest}
@@ -97,19 +95,19 @@ func TestProductVersionServiceCountPostgres(t *testing.T) {
 	h.API("DELETE", "/api/v1/system/environments/"+h.EnvID+"/members/"+uid, nil, 200, nil)
 	reader.get(t, n06List(h.EnvID), 404, nil)
 	check(reader, n06System+"?product=sample&limit=1", "platform")
-	t.Log("shared=2 empty=0 local=5 other=3 different=1, matched details, hidden imports, scope and revocation")
+	t.Log("2, 3, 5, 0 and 1 services, matched details, hidden imports and revocation")
 }
 
 func TestProductVersionServiceCountLimitAndErrorPostgres(t *testing.T) {
 	db := testkit.Postgres(t)
 	// Only the service foreign key is available. List queries must not load definitions.
 	execFilesFixture(t, db, `CREATE TABLE delivery_product_versions(
- id text PRIMARY KEY,product text,name text,version text,format_version integer,scope text,env_id text,
+ id text PRIMARY KEY,product text,name text,version text,
  description text,manifest_sha256 text,upgrade_from jsonb,signed_verified boolean,signature_alg text,
  created_by text,created_at timestamptz,status text,disabled_at timestamptz);
  CREATE TABLE delivery_version_services(version_id text);
  INSERT INTO delivery_product_versions
- SELECT 'p'||lpad(n::text,3,'0'),'same','product',n::text,2,'platform','','','digest','[]',false,'','',
+ SELECT 'p'||lpad(n::text,3,'0'),'same','product',n::text,'','digest','[]',false,'','',
   '2026-01-01'::timestamptz + (206-n)*interval '1 second','ready' FROM generate_series(1,205) n;
  INSERT INTO delivery_version_services SELECT id FROM delivery_product_versions;
  INSERT INTO delivery_version_services VALUES ('p001')`)

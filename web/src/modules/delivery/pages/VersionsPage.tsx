@@ -7,7 +7,6 @@ import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { formatNumber } from '@/lib/format'
 import { useListState } from '@/lib/list'
-import { labelOf } from '@/lib/status'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import {
@@ -49,24 +48,6 @@ import {
 } from '@/kit'
 
 const V = msg.delivery.versions
-
-function versionServiceCount({
-  serviceCount,
-  services,
-}: ProductVersionListItem): number | undefined {
-  if (serviceCount !== undefined) {
-    return Number.isSafeInteger(serviceCount) && serviceCount >= 0 ? serviceCount : undefined
-  }
-  // 旧版只有实际返回服务清单时才能计数。同一版本的服务名唯一。
-  if (!Array.isArray(services)) return undefined
-  const names = new Set<string>()
-  for (const service of services) {
-    if (typeof service?.name !== 'string' || !service.name.trim() || names.has(service.name))
-      return undefined
-    names.add(service.name)
-  }
-  return services.length
-}
 
 function hasImportDraft(values: Partial<ImportRequest>): boolean {
   return Boolean(
@@ -167,17 +148,13 @@ function VersionList({
       title: V.cols.services,
       width: 80,
       align: 'right',
-      render: (_, r) => (
-        <span className="tabular-nums">{formatNumber(versionServiceCount(r))}</span>
-      ),
+      render: (_, r) => <span className="tabular-nums">{formatNumber(r.serviceCount)}</span>,
     },
     {
       key: 'deployment',
       title: L.title,
       width: 160,
-      render: (_, row) => (
-        <VersionDeployment env={env} row={row} total={versionServiceCount(row)} />
-      ),
+      render: (_, row) => <VersionDeployment row={row} />,
     },
     {
       key: 'up',
@@ -190,14 +167,6 @@ function VersionList({
         ) : (
           msg.common.empty
         ),
-    },
-    {
-      key: 'scope',
-      title: V.cols.scope,
-      width: 104,
-      // 管理员多一列“操作”，来源默认收进列设置，1280 宽（内容区 1028）下放得下
-      defaultHidden: isAdmin,
-      render: (_, r) => <Tag>{labelOf(V.scope, r.scope, 'delivery.versionScope')}</Tag>,
     },
     {
       key: 'by',

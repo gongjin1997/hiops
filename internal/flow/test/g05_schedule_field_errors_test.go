@@ -260,11 +260,11 @@ func TestFlowScheduleG05DatabaseFieldValidationPostgres(t *testing.T) {
 			"steps": []map[string]any{{"key": "chg", "kind": "change", "after": []string{}}},
 		},
 	}, admin)
-	// R-06: change plans are read-only history, so a new change step is refused.
-	if chgCode, chgFields := decodeFlowG05(t, chgRec, http.StatusUnprocessableEntity); chgCode != httpx.ErrCodeValidationFailed || !strings.Contains(chgFields["spec.steps[0].kind"], "复核点") {
+	// Change steps are retired: a new template cannot contain one.
+	if chgCode, chgFields := decodeFlowG05(t, chgRec, http.StatusUnprocessableEntity); chgCode != httpx.ErrCodeValidationFailed || chgFields["spec.steps[0].kind"] != "步骤类型不受支持" {
 		t.Fatalf("change step template: code=%q fields=%v", chgCode, chgFields)
 	}
-	// A template saved before the change keeps its revision; schedules still refuse it.
+	// A template saved earlier keeps its step; schedules still refuse it.
 	chgTpl := struct {
 		ID       string
 		Revision int

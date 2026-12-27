@@ -23,7 +23,6 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 )
 
 type Definition struct {
@@ -45,7 +44,7 @@ var (
 )
 
 func (b Binding) allow(ctx context.Context, tx *sql.Tx, grant string) error {
-	if b.Actor == "" || b.App == "" || b.Env == "" || b.Subject == store.SubjectTypeServiceAccount || store.SubjectTypeFromContext(ctx) == store.SubjectTypeServiceAccount {
+	if b.Actor == "" || b.App == "" || b.Env == "" {
 		return errPermission
 	}
 	d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: b.Actor, EnvID: b.Env, Permission: grant, ScopeType: perm.ScopeEnvironment})

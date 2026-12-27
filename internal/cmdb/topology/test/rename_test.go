@@ -23,7 +23,7 @@ import (
 )
 
 func renameURL(h *sampleproduct.ClusterHarness, id string) string {
-	return topoURL(h) + "/" + url.PathEscape(id) + "/name"
+	return topoURL(h) + "/" + url.PathEscape(id)
 }
 
 func renameState(t *testing.T, h *sampleproduct.ClusterHarness) string {
@@ -32,7 +32,7 @@ func renameState(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	err := h.EnvDB().QueryRowContext(t.Context(), `SELECT jsonb_build_array(
  (SELECT jsonb_agg(to_jsonb(n) ORDER BY id) FROM cmdb_topology_nodes n),
  (SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM audit_env_events a
- WHERE project_id=$1 AND action='cmdb.topology.rename'))::text`, h.EnvID).Scan(&state)
+ WHERE project_id=$1 AND action='cmdb.topology.update'))::text`, h.EnvID).Scan(&state)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestTopologyRenameRoundTripPostgres(t *testing.T) {
 	req, _ := json.Marshal(body)
 	status, raw := assettest.Raw(t, member, "PUT", renameURL(h, id), req, map[string]string{"X-Project-Id": "main", "X-User-Id": "forged"})
 	var got map[string]string
-	if status != 200 || json.Unmarshal(raw, &got) != nil || len(got) != 5 || got["name"] != "新名称" || got["appid"] != h.EnvServer().LegacyAppID() || got["updatedBy"] != uid || got["id"] != id {
+	if status != 200 || json.Unmarshal(raw, &got) != nil || len(got) != 8 || got["name"] != "新名称" || got["appid"] != h.EnvServer().LegacyAppID() || got["updatedBy"] != uid || got["id"] != id {
 		t.Fatalf("wrong rename response %d", status)
 	}
 	if _, err := time.Parse(time.RFC3339, got["updatedAt"]); err != nil {
@@ -116,12 +116,12 @@ func TestTopologyRenameRoundTripPostgres(t *testing.T) {
 	}
 	var audits int
 	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND actor_id=$2
- AND action='cmdb.topology.rename' AND resource_type='cmdb' AND resource_id=$3 AND outcome='success'
- AND detail->>'oldName'='old' AND detail->>'name'='新名称'`, h.EnvID, uid, id).Scan(&audits); err != nil || audits != 1 {
+ AND action='cmdb.topology.update' AND resource_type='cmdb' AND resource_id=$3 AND outcome='success'
+ AND detail->'changes'->'名称'->>'from'='old' AND detail->>'name'='新名称'`, h.EnvID, uid, id).Scan(&audits); err != nil || audits != 1 {
 		t.Fatal("missing rename audit")
 	}
 	renameReject(t, h, id, body, 409, "topology_name_changed")
-	t.Log("evidence trimmed 200, 5 fields, same-ID isolation, preserved order, child, host IDs and large JSON number, audit once, stale 409")
+	t.Log("evidence trimmed 200, 8 fields, same-ID isolation, preserved order, child, host IDs and large JSON number, audit once, stale 409")
 }
 
 func TestTopologyRenameScopePostgres(t *testing.T) {
@@ -173,7 +173,7 @@ func TestTopologyRenameAssociationsPostgres(t *testing.T) {
 	var linked bool
 	if err := db.QueryRow(`SELECT payload->'conditions'->0->>'value'='named' AND payload->'conditions'->1->>'value'=$1
  AND (SELECT target_topology_node FROM cmdb_region_rules WHERE id='by-name')=$1
- AND (SELECT detail->>'relinked'='2' FROM audit_env_events WHERE resource_id=$1 AND action='cmdb.topology.rename')
+ AND (SELECT detail->>'relinked'='2' FROM audit_env_events WHERE resource_id=$1 AND action='cmdb.topology.update')
  FROM cmdb_dynamic_groups WHERE id='by-name'`, named).Scan(&linked); err != nil || !linked {
 		t.Fatal("group or rule lost its node", err)
 	}
@@ -206,7 +206,7 @@ func TestTopologyRenameValidationPostgres(t *testing.T) {
 		{`{"name":"private-marker\u0000","expectedName":[] }`, "name expectedName"},
 		{`{"name":1,"expectedName":false}`, "name expectedName"},
 		{`{"name":"private-marker","name":"a","expectedName":"old","expectedName":"old"}`, "name expectedName"},
-		{`{"name":"private-marker","expectedName":"old","appid":"x","parentId":"y","not safe":true}`, "appid parentId body"},
+		{`{"name":"private-marker","expectedName":"old","appid":"x","parentId":"y","not safe":true}`, "appid body"},
 		{`[]`, "body"},
 	} {
 		code, raw := assettest.Raw(t, h, "PUT", renameURL(h, id), []byte(tc.body), nil)
@@ -273,7 +273,7 @@ func TestTopologyRenameConcurrencyPostgres(t *testing.T) {
 	var ok bool
 	if err = h.EnvDB().QueryRow(`SELECT count(*)=1 AND bool_and(a.detail->>'name'=n.payload->>'name')
  FROM audit_env_events a JOIN cmdb_topology_nodes n ON n.id=a.resource_id
- WHERE a.project_id=$1 AND a.resource_id=$2 AND a.action='cmdb.topology.rename'`, h.EnvID, id).Scan(&ok); err != nil || !ok || !slices.Equal(codes, []int{200, 409}) {
+ WHERE a.project_id=$1 AND a.resource_id=$2 AND a.action='cmdb.topology.update'`, h.EnvID, id).Scan(&ok); err != nil || !ok || !slices.Equal(codes, []int{200, 409}) {
 		t.Fatalf("unexpected queued results %v", codes)
 	}
 	t.Log("evidence two observed lock waiters with one expectedName, one 200 and one 409, one matching audit")
@@ -326,7 +326,7 @@ func TestTopologyRenameAfterWaitPostgres(t *testing.T) {
 			}
 			var ok bool
 			if err = h.EnvDB().QueryRow(`SELECT payload->>'name'=$2 AND NOT EXISTS (SELECT 1 FROM audit_env_events
- WHERE project_id=$3 AND action='cmdb.topology.rename' AND resource_id=$1) FROM cmdb_topology_nodes WHERE id=$1`, id, want, h.EnvID).Scan(&ok); err != nil || !ok {
+ WHERE project_id=$3 AND action='cmdb.topology.update' AND resource_id=$1) FROM cmdb_topology_nodes WHERE id=$1`, id, want, h.EnvID).Scan(&ok); err != nil || !ok {
 				t.Fatal("rejected queued write mutated row or audit")
 			}
 		})
@@ -349,7 +349,7 @@ func TestTopologyRenamePermissionsAndRollbackPostgres(t *testing.T) {
 	h.API("DELETE", path, nil, 200, nil)
 	topoCall(t, user, "PUT", renameURL(h, id), req, 404)
 	topoExec(t, h.DB, `CREATE FUNCTION reject_rename() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN IF NEW.action='cmdb.topology.rename' THEN RAISE EXCEPTION 'private-marker'; END IF; RETURN NEW; END $$;
+ BEGIN IF NEW.action='cmdb.topology.update' THEN RAISE EXCEPTION 'private-marker'; END IF; RETURN NEW; END $$;
  CREATE TRIGGER reject_rename BEFORE INSERT ON audit_env_events FOR EACH ROW EXECUTE FUNCTION reject_rename()`)
 	raw := renameReject(t, h, id, req, 500, "")
 	if !bytes.Contains(raw, []byte("INTERNAL_ERROR")) || bytes.Contains(raw, []byte("pq:")) || before != renameState(t, h) {
@@ -359,7 +359,7 @@ func TestTopologyRenamePermissionsAndRollbackPostgres(t *testing.T) {
 }
 
 func TestTopologyRenameContractPostgres(t *testing.T) {
-	const path = topologyCreatePath + "/{id}/name"
+	const path = topologyCreatePath + "/{id}"
 	h := sampleproduct.NewClusterHarness(t, 0)
 	var runtime openapi.Document
 	h.API("GET", "/api/v1/openapi.json", nil, 200, &runtime)
@@ -386,7 +386,7 @@ func TestTopologyRenameContractPostgres(t *testing.T) {
 		ref := func(x any) any {
 			return x.(definitionDoc)["content"].(definitionDoc)["application/json"].(definitionDoc)["schema"].(definitionDoc)["$ref"]
 		}
-		if ref(op["requestBody"]) != "#/components/schemas/CMDBTopologyRenameRequest" || ref(responses["200"]) != "#/components/schemas/CMDBTopologyRenameResult" {
+		if ref(op["requestBody"]) != "#/components/schemas/CMDBTopologyUpdateRequest" || ref(responses["200"]) != "#/components/schemas/CMDBTopologyUpdateResult" {
 			t.Fatal("unexpected schema refs")
 		}
 		for _, code := range []string{"400", "401", "403", "404", "409", "422", "500"} {
@@ -394,9 +394,9 @@ func TestTopologyRenameContractPostgres(t *testing.T) {
 				t.Fatal("missing error schema")
 			}
 		}
-		for k, want := range map[string][]string{"Request": {"expectedName", "name"}, "Result": {"appid", "id", "name", "updatedAt", "updatedBy"}} {
-			o := d.Components.Schemas["CMDBTopologyRename"+k].(definitionDoc)
-			if len(o["properties"].(definitionDoc)) != len(want) || o["additionalProperties"] != false || !reflect.DeepEqual(assettest.SchemaTypes(o["required"]), want) {
+		for k, want := range map[string][]string{"Request": {"expectedName", "name"}, "Result": {"appid", "description", "id", "level", "name", "parentId", "updatedAt", "updatedBy"}} {
+			o := d.Components.Schemas["CMDBTopologyUpdate"+k].(definitionDoc)
+			if len(o["properties"].(definitionDoc)) != map[string]int{"Request": 5, "Result": 8}[k] || o["additionalProperties"] != false || !reflect.DeepEqual(assettest.SchemaTypes(o["required"]), want) {
 				t.Fatal("unexpected rename fields")
 			}
 		}

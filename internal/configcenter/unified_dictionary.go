@@ -720,7 +720,7 @@ func workbookFailure(w http.ResponseWriter, err error) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	httpx.InventoryError(w, err)
+	httpx.StoreError(w, err)
 }
 
 func (s UnifiedDictionaryService) Export(w http.ResponseWriter, r *http.Request) {

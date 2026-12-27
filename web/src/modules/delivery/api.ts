@@ -576,9 +576,6 @@ export interface ProductVersion {
   product: string
   name: string
   version: string
-  formatVersion: number
-  scope: 'platform' | 'env_local' | string
-  envId?: string
   description?: string
   manifestSha256: string
   upgradeFrom?: string[]
@@ -598,8 +595,7 @@ export interface ProductVersion {
 }
 
 export interface ProductVersionListItem extends ProductVersion {
-  /** 当前列表必返，兼容旧版省略计数的响应。 */
-  serviceCount?: number
+  serviceCount: number
 }
 
 export interface VersionScriptStatus {
@@ -843,7 +839,6 @@ export interface LiveInventoryEntry {
   lastExecutionId?: string
   lastCheckStatus?: string
   lastCheckAt?: string | null
-  sourceStatus: string
   updatedAt: string
   externalChanges?: number
   recentExternalEvents?: InventoryExternalEvent[]
@@ -1092,20 +1087,6 @@ export const useRunningSpecs = (env: string, product: string, enabled = true) =>
     select: (d) => itemsOf(d),
     enabled: enabled && !!product,
   })
-
-export const bootstrapInferredInventory = (env: string, product: string) =>
-  api.post<{ inserted: number; skipped: number }>(
-    envApi(env, '/site/inventory/bootstrap-inferred'),
-    { product },
-    { idempotent: true },
-  )
-
-export const confirmInferredInventory = (env: string, serviceName: string, targetKey: string) =>
-  api.post<unknown>(
-    envApi(env, '/site/inventory/confirm'),
-    { serviceName, targetKey },
-    { idempotent: true },
-  )
 
 export const acknowledgeInventoryExternalEvents = (env: string, targetKey: string) =>
   api.post<{ acknowledged: number }>(

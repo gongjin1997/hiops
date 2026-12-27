@@ -17,7 +17,6 @@ const item = (id: string, fields: object = {}) => ({
   product: 'demo',
   name: '',
   version: id,
-  scope: 'platform',
   createdBy: 'test',
   createdAt: '2026-12-01T00:00:00Z',
   ...fields,
@@ -69,7 +68,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('使用列表服务数，真零与非零均优先于明细，过滤和清除不读取详情', async () => {
+it('使用列表服务数，过滤和清除不读取详情', async () => {
   const { requests, router } = mount(() =>
     result(
       item('two', { serviceCount: 2 }),
@@ -85,35 +84,6 @@ it('使用列表服务数，真零与非零均优先于明细，过滤和清除�
   expect(screen.queryByText('two')).toBeNull()
   await act(() => router.navigate(page('a')))
   expect(count('two')).toBe('2')
-  expect(requests).toEqual([list('a')])
-})
-
-it('旧版仅按实际服务数组计数，缺失、不完整或异常值显示一字线', async () => {
-  const broken = [
-    {},
-    { services: null },
-    { services: { length: 0 } },
-    { services: 'ab' },
-    { services: [null] },
-    { services: [{ name: ' ' }] },
-    { services: [{}, ...services] },
-    { services: [services[0], services[0]] },
-    ...[null, -1, 0.5, '', '0', false, [], {}, Number.MAX_SAFE_INTEGER + 1].map((serviceCount) => ({
-      serviceCount,
-      services: [],
-    })),
-  ]
-  const { requests } = mount(() =>
-    result(
-      item('old', { services }),
-      item('none', { services: [] }),
-      ...broken.map((fields, i) => item('bad-' + i, fields)),
-    ),
-  )
-  await screen.findByText('old')
-  expect(count('old')).toBe('2')
-  expect(count('none')).toBe('0')
-  broken.forEach((_, i) => expect(count('bad-' + i)).toBe('—'))
   expect(requests).toEqual([list('a')])
 })
 

@@ -42,15 +42,15 @@ type Service struct {
 	DB     *sql.DB
 	Routes *httpx.RouteRegistry
 
-	SecureCookie                  bool
-	ExternalURL                   func(context.Context) string
-	LegacyProject                 func() string
-	ActorAuth                     func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	AllowPasswordAttempt          func(r *http.Request) bool
-	SealSecret                    func(owner string, plain []byte) ([]byte, error)
-	OpenSecret                    func(owner string, ciphertext []byte) ([]byte, error)
-	IssueSession                  func(w http.ResponseWriter, r *http.Request, userID, passHash string) (httpx.Actor, error)
-	SyncLegacyMembershipBindingTx func(ctx context.Context, tx *sql.Tx, projectID, userID, role, actor string) error
+	SecureCookie         bool
+	ExternalURL          func(context.Context) string
+	LegacyProject        func() string
+	ActorAuth            func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	AllowPasswordAttempt func(r *http.Request) bool
+	SealSecret           func(owner string, plain []byte) ([]byte, error)
+	OpenSecret           func(owner string, ciphertext []byte) ([]byte, error)
+	IssueSession         func(w http.ResponseWriter, r *http.Request, userID, passHash string) (httpx.Actor, error)
+	SetUserEnvLevelTx    func(ctx context.Context, tx *sql.Tx, envID, userID string, level perm.Level) error
 }
 
 func (s Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
@@ -88,15 +88,14 @@ const ssoBindCookieName = "hiops_sso_bind"
 
 // SSOProviderView is the sanitized API view of a configured OIDC or LDAP provider (方案 7.2/7.9).
 type SSOProviderView struct {
-	ID            string            `json:"id"`
-	Kind          string            `json:"kind"`
-	Name          string            `json:"name"`
-	Enabled       bool              `json:"enabled"`
-	AutoProvision bool              `json:"autoProvision"`
-	Config        map[string]any    `json:"config"`
-	HasSecret     bool              `json:"hasSecret"`
-	GroupMapping  map[string]string `json:"groupMapping"`
-	UpdatedAt     *time.Time        `json:"updatedAt,omitempty"`
+	ID            string         `json:"id"`
+	Kind          string         `json:"kind"`
+	Name          string         `json:"name"`
+	Enabled       bool           `json:"enabled"`
+	AutoProvision bool           `json:"autoProvision"`
+	Config        map[string]any `json:"config"`
+	HasSecret     bool           `json:"hasSecret"`
+	UpdatedAt     *time.Time     `json:"updatedAt,omitempty"`
 }
 
 type ssoProviderRecord struct {
@@ -107,18 +106,16 @@ type ssoProviderRecord struct {
 	AutoProvision bool
 	Config        map[string]any
 	Secret        string
-	GroupMapping  map[string]string
 	UpdatedAt     time.Time
 }
 
 // IAMSSOProviderUpsertRequest is the request payload for PUT /api/v1/system/sso/{kind}.
 type IAMSSOProviderUpsertRequest struct {
-	Name          string            `json:"name,omitempty" label:"提供商名称"`
-	Enabled       bool              `json:"enabled" label:"是否启用"`
-	AutoProvision bool              `json:"autoProvision" label:"自动开通本地账号"`
-	Config        map[string]any    `json:"config,omitempty" label:"提供商连接配置"`
-	Secret        *string           `json:"secret,omitempty" label:"客户端密钥或绑定密码" writeOnly:"true"`
-	GroupMapping  map[string]string `json:"groupMapping,omitempty" label:"外部用户组映射"`
+	Name          string         `json:"name,omitempty" label:"提供商名称"`
+	Enabled       bool           `json:"enabled" label:"是否启用"`
+	AutoProvision bool           `json:"autoProvision" label:"自动开通本地账号"`
+	Config        map[string]any `json:"config,omitempty" label:"提供商连接配置"`
+	Secret        *string        `json:"secret,omitempty" label:"客户端密钥或绑定密码" writeOnly:"true"`
 }
 
 // IAMLDAPLoginRequest is the request payload for POST /api/v1/sso/ldap/login.
@@ -148,11 +145,11 @@ func (s Service) registerSSORoutes(m *http.ServeMux) {
 
 func (s Service) loadSSOProvider(ctx context.Context, kind string) (*ssoProviderRecord, error) {
 	var rec ssoProviderRecord
-	var cfgRaw, mapRaw, secretCipher []byte
+	var cfgRaw, secretCipher []byte
 	err := s.DB.QueryRowContext(ctx, `
-SELECT id, kind, name, enabled, auto_provision, config_json, secret_ciphertext, group_mapping, updated_at
+SELECT id, kind, name, enabled, auto_provision, config_json, secret_ciphertext, updated_at
 FROM iam_sso_providers WHERE kind=$1`, kind).
-		Scan(&rec.ID, &rec.Kind, &rec.Name, &rec.Enabled, &rec.AutoProvision, &cfgRaw, &secretCipher, &mapRaw, &rec.UpdatedAt)
+		Scan(&rec.ID, &rec.Kind, &rec.Name, &rec.Enabled, &rec.AutoProvision, &cfgRaw, &secretCipher, &rec.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -161,8 +158,6 @@ FROM iam_sso_providers WHERE kind=$1`, kind).
 	}
 	rec.Config = map[string]any{}
 	_ = json.Unmarshal(cfgRaw, &rec.Config)
-	rec.GroupMapping = map[string]string{}
-	_ = json.Unmarshal(mapRaw, &rec.GroupMapping)
 	if len(secretCipher) > 0 {
 		plain, err := s.OpenSecret(ssoSecretOwner(kind), secretCipher)
 		if err != nil {
@@ -184,7 +179,7 @@ func (s Service) handleListSSOProviders(w http.ResponseWriter, r *http.Request) 
 		if rec == nil {
 			out = append(out, SSOProviderView{
 				ID: "sso-" + kind, Kind: kind, Name: strings.ToUpper(kind),
-				Enabled: false, AutoProvision: false, Config: map[string]any{}, GroupMapping: map[string]string{},
+				Enabled: false, AutoProvision: false, Config: map[string]any{},
 			})
 			continue
 		}
@@ -192,7 +187,7 @@ func (s Service) handleListSSOProviders(w http.ResponseWriter, r *http.Request) 
 		out = append(out, SSOProviderView{
 			ID: rec.ID, Kind: rec.Kind, Name: rec.Name, Enabled: rec.Enabled,
 			AutoProvision: rec.AutoProvision, Config: rec.Config, HasSecret: rec.Secret != "",
-			GroupMapping: rec.GroupMapping, UpdatedAt: &ts,
+			UpdatedAt: &ts,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
@@ -214,9 +209,6 @@ func (s Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request)
 	}
 	if in.Config == nil {
 		in.Config = map[string]any{}
-	}
-	if in.GroupMapping == nil {
-		in.GroupMapping = map[string]string{}
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
@@ -264,7 +256,6 @@ func (s Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	cfgJSON, _ := json.Marshal(in.Config)
-	mapJSON, _ := json.Marshal(in.GroupMapping)
 
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
@@ -286,19 +277,18 @@ func (s Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request)
 	id := "sso-" + kind
 	var updatedAt time.Time
 	err = tx.QueryRowContext(r.Context(), `
-INSERT INTO iam_sso_providers(id,kind,name,enabled,auto_provision,config_json,secret_ciphertext,group_mapping,updated_by,updated_at)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
+INSERT INTO iam_sso_providers(id,kind,name,enabled,auto_provision,config_json,secret_ciphertext,updated_by,updated_at)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,now())
 ON CONFLICT(kind) DO UPDATE SET
  name=EXCLUDED.name,
  enabled=EXCLUDED.enabled,
  auto_provision=EXCLUDED.auto_provision,
  config_json=EXCLUDED.config_json,
  secret_ciphertext=EXCLUDED.secret_ciphertext,
- group_mapping=EXCLUDED.group_mapping,
  updated_by=EXCLUDED.updated_by,
  updated_at=now()
 RETURNING updated_at`,
-		id, kind, name, in.Enabled, in.AutoProvision, cfgJSON, secretCipher, mapJSON, actor.ID).Scan(&updatedAt)
+		id, kind, name, in.Enabled, in.AutoProvision, cfgJSON, secretCipher, actor.ID).Scan(&updatedAt)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -314,7 +304,7 @@ RETURNING updated_at`,
 	writeJSON(w, http.StatusOK, SSOProviderView{
 		ID: id, Kind: kind, Name: name, Enabled: in.Enabled,
 		AutoProvision: in.AutoProvision, Config: in.Config, HasSecret: len(secretCipher) > 0,
-		GroupMapping: in.GroupMapping, UpdatedAt: &updatedAt,
+		UpdatedAt: &updatedAt,
 	})
 }
 
@@ -682,7 +672,7 @@ VALUES($1,$2,$3,$4,clock_timestamp()+interval '5 minutes')`, tokenDigest(state),
 	q.Set("response_type", "code")
 	q.Set("client_id", cfgString(rec.Config, "clientId", ""))
 	q.Set("redirect_uri", redirectURI)
-	q.Set("scope", cfgString(rec.Config, "scopes", "openid profile email groups"))
+	q.Set("scope", cfgString(rec.Config, "scopes", "openid profile email"))
 	q.Set("state", state)
 	q.Set("nonce", nonce)
 	q.Set("code_challenge", challenge)
@@ -859,7 +849,6 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 	if displayName == "" {
 		displayName = username
 	}
-	extGroups := claimStringSlice(claims, cfgString(rec.Config, "groupsClaim", "groups"))
 
 	actor, err := s.completeSSOLogin(w, r, rec, ssoIdentity{
 		Subject:          subject,
@@ -868,7 +857,6 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 		Name:             displayName,
 		Email:            email,
 		EmailVerified:    emailVerified,
-		Groups:           extGroups,
 	})
 	if err != nil {
 		var re *releaseError
@@ -978,7 +966,7 @@ INSERT INTO iam_users(id,username,name,email,password_hash,is_admin,account_stat
 VALUES($1,$2,$3,$4,$5,false,'active')`, userID, username, displayName, ext.Email, passHash); err != nil {
 				return Actor{}, err
 			}
-			// Default read-only binding in installed environment (iam_bindings is the sole source of truth).
+			// A new account may read the installed environment.
 			defEnv := s.LegacyProject()
 			if defEnv != "" {
 				var envExists bool
@@ -986,7 +974,7 @@ VALUES($1,$2,$3,$4,$5,false,'active')`, userID, username, displayName, ext.Email
 					return Actor{}, err
 				}
 				if envExists {
-					if err := s.SyncLegacyMembershipBindingTx(ctx, tx, defEnv, userID, "viewer", "sso:"+rec.Kind); err != nil {
+					if err := s.SetUserEnvLevelTx(ctx, tx, defEnv, userID, perm.LevelRead); err != nil {
 						return Actor{}, err
 					}
 				}
@@ -1075,10 +1063,6 @@ VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
 		return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorAccountDisabled, Message: "账号当前不可用"}
 	}
 
-	// Sync mapped external groups into iam_group_members (方案 7.2).
-	if err := syncSSOGroupsTx(ctx, tx, rec, userID, ext.Groups); err != nil {
-		return Actor{}, err
-	}
 	if err := accountEvent(ctx, tx, userID, userID, "sso.login."+rec.Kind); err != nil {
 		return Actor{}, err
 	}
@@ -1086,50 +1070,6 @@ VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
 		return Actor{}, err
 	}
 	return s.IssueSession(w, r, userID, passHash)
-}
-
-func syncSSOGroupsTx(ctx context.Context, tx *sql.Tx, rec *ssoProviderRecord, userID string, extGroups []string) error {
-	if len(rec.GroupMapping) == 0 {
-		return nil
-	}
-	extSet := map[string]bool{}
-	for _, g := range extGroups {
-		extSet[strings.TrimSpace(g)] = true
-	}
-	mappedGroupIDs := map[string]bool{}
-	desiredGroupIDs := map[string]bool{}
-	for extName, target := range rec.GroupMapping {
-		target = strings.TrimSpace(target)
-		if target == "" {
-			continue
-		}
-		var groupID string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM iam_groups WHERE id=$1 OR name=$1 LIMIT 1`, target).Scan(&groupID)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		mappedGroupIDs[groupID] = true
-		if extSet[strings.TrimSpace(extName)] {
-			desiredGroupIDs[groupID] = true
-		}
-	}
-	for gid := range mappedGroupIDs {
-		if desiredGroupIDs[gid] {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO iam_group_members(group_id,user_id,created_by) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,
-				gid, userID, "sso:"+rec.Kind); err != nil {
-				return err
-			}
-		} else {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM iam_group_members WHERE group_id=$1 AND user_id=$2 AND created_by=$3`,
-				gid, userID, "sso:"+rec.Kind); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 func sanitizeSSOUsername(raw string) string {
@@ -1152,30 +1092,6 @@ func sanitizeSSOUsername(raw string) string {
 func claimString(claims map[string]any, key string) string {
 	v, _ := claims[key].(string)
 	return strings.TrimSpace(v)
-}
-
-func claimStringSlice(claims map[string]any, key string) []string {
-	raw, ok := claims[key]
-	if !ok || raw == nil {
-		return nil
-	}
-	switch v := raw.(type) {
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, item := range v {
-			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
-				out = append(out, strings.TrimSpace(s))
-			}
-		}
-		return out
-	case string:
-		if strings.TrimSpace(v) == "" {
-			return nil
-		}
-		return []string{strings.TrimSpace(v)}
-	default:
-		return nil
-	}
 }
 
 // verifyOIDCIDToken verifies JWT signature against the provider-pinned algorithm
@@ -1442,7 +1358,6 @@ func (s Service) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {
 		UsernameAttr:   cfgString(rec.Config, "usernameAttr", "uid"),
 		NameAttr:       cfgString(rec.Config, "nameAttr", "cn"),
 		EmailAttr:      cfgString(rec.Config, "emailAttr", "mail"),
-		GroupAttr:      cfgString(rec.Config, "groupAttr", "memberOf"),
 		InsecureTLS:    insecureTLS,
 	}
 	ext, err := ldap.AuthenticateLDAP(r.Context(), cfg, in.Username, in.Password)

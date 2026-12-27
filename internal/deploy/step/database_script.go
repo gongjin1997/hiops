@@ -104,16 +104,16 @@ func ParseDatabaseScript(raw json.RawMessage, path, label string, fields *httpx.
 	return c
 }
 
-// ExecuteDatabaseScript uses the existing attachment/kit reader and SQL
+// ExecuteDatabaseScript uses the SQL kit reader and the SQL
 // version transaction. The connection is resolved after admission, at dispatch.
-func (s Service) ExecuteDatabaseScript(ctx context.Context, db *sql.DB, app string, c DatabaseScript) (message string, skipped bool, err error) {
+func (s Service) ExecuteDatabaseScript(ctx context.Context, db *sql.DB, c DatabaseScript) (message string, skipped bool, err error) {
 	file := c.SQLFile
 	if file == "" {
 		file = c.KittingFile
 	}
 	script := c.SQLContent
 	if file != "" {
-		data, err := s.loadSQLToolSource(ctx, s.DB, app, file)
+		data, err := s.loadSQLToolSource(ctx, file)
 		if err != nil {
 			return "", false, errors.New("无法读取本环境的 SQL 文件，请核对来源、文件和权限")
 		}

@@ -567,7 +567,7 @@ func TestReleaseEventsAuthMatrixJSONAndSSEPostgres(t *testing.T) {
 	}{
 		{"missing-auth", evPathA, nil, nil, http.StatusUnauthorized},
 		{"forged-pat", evPathA, nil, map[string]string{"Authorization": "Bearer " + iamtoken.PATTokenPrefix + "forged0123456789abcdef0123456789"}, http.StatusUnauthorized},
-		{"forged-service-account-token", evPathA, nil, map[string]string{"Authorization": "Bearer " + iamtoken.ServiceAccountTokenPrefix + "retired0123456789abcdef"}, http.StatusUnauthorized},
+		{"forged-service-account-token", evPathA, nil, map[string]string{"Authorization": "Bearer " + "hiops_sa_retired0123456789abcdef"}, http.StatusUnauthorized},
 		{"forged-unknown-bearer", evPathA, nil, map[string]string{"Authorization": "Bearer unknown-forged-token"}, http.StatusUnauthorized},
 		{"forged-basic-auth", evPathA, nil, map[string]string{"Authorization": "Basic dXNlcjpwYXNz"}, http.StatusUnauthorized},
 		{"forged-cookie", evPathA, &http.Cookie{Name: httpx.SessionCookieName, Value: "forged-" + store.UID()}, nil, http.StatusUnauthorized},
@@ -585,7 +585,7 @@ func TestReleaseEventsAuthMatrixJSONAndSSEPostgres(t *testing.T) {
 		{"mixed-revoked-pat-plus-admin-cookie", evPathA, adminCookie, map[string]string{"Authorization": "Bearer " + revokedPAT}, http.StatusUnauthorized},
 		{"mixed-expired-pat-plus-admin-cookie", evPathA, adminCookie, map[string]string{"Authorization": "Bearer " + expiredPAT}, http.StatusUnauthorized},
 		{"mixed-forged-pat-plus-admin-cookie", evPathA, adminCookie, map[string]string{"Authorization": "Bearer " + iamtoken.PATTokenPrefix + "forged99999999999999999999999999"}, http.StatusUnauthorized},
-		{"mixed-sa-token-plus-admin-cookie", evPathA, adminCookie, map[string]string{"Authorization": "Bearer " + iamtoken.ServiceAccountTokenPrefix + "retired999999999999"}, http.StatusUnauthorized},
+		{"mixed-sa-token-plus-admin-cookie", evPathA, adminCookie, map[string]string{"Authorization": "Bearer " + "hiops_sa_retired999999999999"}, http.StatusUnauthorized},
 		{"mixed-unknown-bearer-plus-admin-cookie", evPathA, adminCookie, map[string]string{"Authorization": "Bearer random-forged-bearer"}, http.StatusUnauthorized},
 		{"mixed-lowercase-bearer-plus-admin-cookie", evPathA, adminCookie, map[string]string{"Authorization": "bearer " + revokedPAT}, http.StatusUnauthorized},
 		{"mixed-basic-plus-admin-cookie", evPathA, adminCookie, map[string]string{"Authorization": "Basic dXNlcjpwYXNz"}, http.StatusUnauthorized},

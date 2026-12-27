@@ -334,7 +334,6 @@ function OIDCForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
           idTokenSigningAlg: v.idTokenSigningAlg || 'RS256',
         },
         secret: v.secret ? v.secret : undefined,
-        groupMapping: item?.groupMapping ?? {},
       }),
     {
       invalidate: [adminKeys.sso, adminKeys.integrationsStatus],
@@ -448,7 +447,6 @@ function LDAPForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
           userFilter: v.userFilter.trim(),
         },
         secret: v.secret ? v.secret : undefined,
-        groupMapping: item?.groupMapping ?? {},
       }),
     {
       invalidate: [adminKeys.sso, adminKeys.integrationsStatus],

@@ -609,7 +609,7 @@ func TestAuthSessionPolicyAndStrictCSRF(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	checkSession := func(sc *http.Cookie) int {
-		req, _ := http.NewRequest("GET", srv.URL+"/api/v1/session", nil)
+		req, _ := http.NewRequest("GET", srv.URL+"/api/v1/me", nil)
 		req.AddCookie(sc)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -815,10 +815,6 @@ func TestAuthOIDCSSOWithLocalMockIdP(t *testing.T) {
 		return out
 	}
 	doAdmin("POST", "/api/v1/login", map[string]string{"username": "admin", "password": "SSOAdmin-Pass!2026"}, 200)
-	doAdmin("POST", "/api/v1/system/groups", map[string]any{"name": "运维操作组"}, 404)
-	doAdmin("POST", "/api/v1/environments/main/bindings", map[string]any{
-		"subjectType": "group", "subjectId": "grp-retired", "role": perm.RoleEnvOperator, "scopeType": "environment",
-	}, 404)
 
 	configureOIDC := func(autoProvision bool) {
 		doAdmin("PUT", "/api/v1/system/sso/oidc", map[string]any{
@@ -830,8 +826,7 @@ func TestAuthOIDCSSOWithLocalMockIdP(t *testing.T) {
 				"clientId":    "hiops-web",
 				"redirectUri": appSrv.URL + "/api/v1/sso/oidc/callback",
 			},
-			"secret":       "oidc-client-secret-01",
-			"groupMapping": map[string]string{"corp-sre-ops": "运维操作组"},
+			"secret": "oidc-client-secret-01",
 		}, 200)
 	}
 
@@ -848,7 +843,7 @@ func TestAuthOIDCSSOWithLocalMockIdP(t *testing.T) {
 		t.Fatalf("expected 403 when autoProvision=false for unknown user, got %d", resp1.StatusCode)
 	}
 
-	// 2. autoProvision=true creates account, maps external group -> env_operator, issues session + CSRF!
+	// 2. autoProvision=true creates the account and issues session + CSRF.
 	configureOIDC(true)
 	resp2, err := browser.Get(appSrv.URL + "/api/v1/sso/oidc/start")
 	if err != nil {
@@ -859,7 +854,7 @@ func TestAuthOIDCSSOWithLocalMockIdP(t *testing.T) {
 		b, _ := io.ReadAll(resp2.Body)
 		t.Fatalf("expected OIDC login 200, got %d %s", resp2.StatusCode, b)
 	}
-	// Verify JIT auto-provisioned user has default read level in main (group bindings no longer escalate under Z3).
+	// Verify JIT auto-provisioned user has default read level in main (groups of the identity provider grant nothing).
 	readResp, err := browser.Get(appSrv.URL + "/api/v1/environments/main/configs")
 	if err != nil {
 		t.Fatal(err)
@@ -921,12 +916,6 @@ func TestAuthLDAPSSOWithLocalMockServer(t *testing.T) {
 		return out
 	}
 	doAdmin("POST", "/api/v1/login", map[string]string{"username": "admin", "password": "LDAPAdmin-Pass!2026"}, 200)
-	// Z7: group and binding endpoints are retired (404); LDAP JIT grants default read level in main.
-	doAdmin("POST", "/api/v1/system/groups", map[string]any{"name": "LDAP审计组"}, 404)
-	doAdmin("POST", "/api/v1/environments/main/bindings", map[string]any{
-		"subjectType": "group", "subjectId": "grp-retired", "role": perm.RoleEnvAuditor, "scopeType": "environment",
-	}, 404)
-
 	doAdmin("PUT", "/api/v1/system/sso/ldap", map[string]any{
 		"name":          "本地测试 LDAP",
 		"enabled":       true,
@@ -939,10 +928,8 @@ func TestAuthLDAPSSOWithLocalMockServer(t *testing.T) {
 			"usernameAttr": "uid",
 			"nameAttr":     "cn",
 			"emailAttr":    "mail",
-			"groupAttr":    "memberOf",
 		},
-		"secret":       "SvcBindPass!2026",
-		"groupMapping": map[string]string{"cn=auditors,ou=groups,dc=hiops,dc=local": "LDAP审计组"},
+		"secret": "SvcBindPass!2026",
 	}, 200)
 
 	// Verify /api/v1/sso/providers advertises LDAP.
@@ -967,7 +954,7 @@ func TestAuthLDAPSSOWithLocalMockServer(t *testing.T) {
 		t.Fatalf("expected 401 for bad LDAP credentials, got %d", badResp.StatusCode)
 	}
 
-	// Valid LDAP login auto-provisions read-only user + maps memberOf -> LDAP审计组 (env_auditor -> audit.log:read!).
+	// Valid LDAP login creates a read-only user. Its memberOf groups grant nothing.
 	userJar, _ := cookiejar.New(nil)
 	userClient := &http.Client{Jar: userJar}
 	okResp, err := userClient.Post(appSrv.URL+"/api/v1/sso/ldap/login", "application/json", strings.NewReader(`{"username":"ldap-bob","password":"BobLdapPass!2026"}`))
@@ -978,7 +965,7 @@ func TestAuthLDAPSSOWithLocalMockServer(t *testing.T) {
 	if okResp.StatusCode != 200 {
 		t.Fatalf("expected 200 for valid LDAP login, got %d", okResp.StatusCode)
 	}
-	// Z3: auto-provisioned LDAP user gets default read level in main; group bindings/env_auditor no longer grant audit.log:read.
+	// The new user gets the default read level in main and may not read the audit log.
 	relResp, err := userClient.Get(appSrv.URL + "/api/v1/environments/main/releases")
 	if err != nil {
 		t.Fatal(err)
@@ -1156,122 +1143,28 @@ func TestSampleProjectRequiresLocalAccount(t *testing.T) {
 	}
 }
 
-func TestLegacyIdentityMigration(t *testing.T) {
-	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("set HIOPS_TEST_DATABASE_URL to run PostgreSQL integration")
-	}
-	db := freshIntegrationDB(t, dsn)
-	ctx := context.Background()
-	const adminPass = "long-legacy-admin-password"
-	// Build a genuine pre-v33 schema (v1..v32) with retired identity & legacy audit tables,
-	// then upgrade via New() to verify both v33 identity migration and v134 audit migration/cleanup.
-	tx32, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var upTo32 []schemaMigration
-	for _, m := range schemaMigrations() {
-		if m.Version <= 32 {
-			upTo32 = append(upTo32, m)
-		}
-	}
-	if err := store.ApplyMigrations(ctx, tx32, upTo32); err != nil {
-		_ = tx32.Rollback()
-		t.Fatal(err)
-	}
-	if err := tx32.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	exec := func(query string, args ...any) {
+func TestSecureLoginCookies(t *testing.T) {
+	db := openTestDB(t)
+	const adminPass = "secure-cookie-admin-password"
+	start := func() http.Handler {
 		t.Helper()
-		if _, err := db.Exec(query, args...); err != nil {
+		s, err := New(t.Context(), db, Options{AdminPassword: adminPass, SecureCookie: true})
+		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { s.Close() })
+		return s.Handler(http.NotFoundHandler())
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(adminPass), bcrypt.MinCost)
-	if err != nil {
-		t.Fatal(err)
+	h := start()
+	r := identityRequest(t, h, "POST", httpx.APIV1Prefix+"/login", map[string]string{"username": "admin", "password": adminPass}, nil, 200, nil)
+	cookies := r.Result().Cookies()
+	if len(cookies) != 2 || cookies[0].Name != sessionCookieName || !cookies[0].Secure || !cookies[0].HttpOnly ||
+		cookies[1].Name != httpx.CSRFCookieName || !cookies[1].Secure || cookies[1].HttpOnly {
+		t.Fatalf("missing local secure session+csrf cookies: %+v", cookies)
 	}
-	exec(`INSERT INTO projects(id,name) VALUES('main','默认环境')`)
-	exec(`INSERT INTO users(id,username,name,password_hash,is_admin,account_status) VALUES
-		  ('initial-admin','admin','初始管理员',$1,true,'active'),
-		  ('demo-user','demo','历史样例账号','disabled',false,'active'),
-		  ('external-actor','sso-old-account','历史操作员','external-only',false,'active'),
-		  ('external-disabled','sso-disabled-account','历史停用账号','external-only',false,'disabled'),
-		  ('local-pending','local-pending','待激活账号','pending-activation',false,'pending')`, string(hash))
-	exec(`
-		INSERT INTO memberships VALUES ('main','initial-admin','admin'),('main','demo-user','operator'),('main','external-actor','operator');
-		INSERT INTO external_identities VALUES ('https://retired.invalid','old-subject','external-actor');
-		INSERT INTO oidc_pending VALUES ('state','nonce','verifier','browser', now() + interval '1 hour');
-		INSERT INTO legacy_portal_identity_key(private_key) VALUES ('retired-key');
-		INSERT INTO account_credentials VALUES ('local-pending','old-code','activate', now() + interval '1 hour');
-		INSERT INTO account_events(actor,subject,action) VALUES('initial-admin','external-actor','account.import');
-		INSERT INTO audit_events(project_id,actor,action,target) VALUES ('main','demo-user','fixture.old','历史样例');`)
-	for _, session := range []struct{ token, actor string }{{"old-admin-token", "initial-admin"}, {"old-external-token", "external-actor"}, {"old-demo-token", "demo-user"}} {
-		exec("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now() + interval '1 hour')", tokenDigest(session.token), session.actor)
-	}
-	s, err := New(ctx, db, Options{SecureCookie: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := s.Handler(http.NotFoundHandler())
-	for _, token := range []string{"old-admin-token", "old-external-token", "old-demo-token"} {
-		identityRequest(t, h, "GET", httpx.APIV1Prefix+"/session", nil, &http.Cookie{Name: sessionCookieName, Value: token}, 401, nil)
-	}
-	for _, table := range []string{"iam_sessions", "iam_oidc_states", "iam_account_credentials"} {
-		var count int
-		if err = db.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
-			t.Fatalf("retired records in %s: %d, %v", table, count, err)
-		}
-	}
-	var preserved bool
-	err = db.QueryRow(`SELECT
-		to_regclass('legacy_portal_identity_key') IS NULL
-		AND to_regclass('external_identities') IS NULL
-		AND to_regclass('audit_events') IS NULL
-		AND to_regclass('account_events') IS NULL
-		AND EXISTS(SELECT 1 FROM audit_env_events WHERE actor_id='demo-user' AND action='fixture.old')
-		AND EXISTS(SELECT 1 FROM iam_users WHERE id='demo-user' AND account_status='disabled')
-		AND NOT EXISTS(SELECT 1 FROM iam_memberships WHERE user_id='demo-user')
-		AND EXISTS(SELECT 1 FROM audit_platform_logs WHERE resource_id='external-actor' AND action='account.import')
-		AND EXISTS(SELECT 1 FROM iam_users WHERE id='external-disabled' AND account_status='disabled')
-		AND EXISTS(SELECT 1 FROM iam_users WHERE id='external-actor' AND account_status='pending')
-		AND EXISTS(SELECT 1 FROM iam_users WHERE id='local-pending' AND account_status='pending')`).Scan(&preserved)
-	if err != nil || !preserved {
-		t.Fatalf("formerly registered accounts and history were not preserved: %v", err)
-	}
-	login := func(username, password string) *http.Cookie {
-		t.Helper()
-		r := identityRequest(t, h, "POST", httpx.APIV1Prefix+"/login", map[string]string{"username": username, "password": password}, nil, 200, nil)
-		cookies := r.Result().Cookies()
-		if len(cookies) != 2 || cookies[0].Name != sessionCookieName || !cookies[0].Secure || !cookies[0].HttpOnly ||
-			cookies[1].Name != httpx.CSRFCookieName || !cookies[1].Secure || cookies[1].HttpOnly {
-			t.Fatalf("missing local secure session+csrf cookies: %+v", cookies)
-		}
-		return cookies[0]
-	}
-	admin := login("admin", adminPass)
-	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/session", nil, &http.Cookie{Name: "relay_session", Value: admin.Value}, 401, nil)
-	var credential accountCredential
-	identityRequest(t, h, "POST", httpx.APIV1Prefix+"/accounts/external-actor/credential", nil, admin, 200, &credential)
-	if credential.Account.ID != "external-actor" || credential.Account.CredentialType != "local" || credential.Account.Status != "active" || credential.TemporaryPassword == "" {
-		t.Fatalf("unexpected recovery account: %+v", credential.Account)
-	}
-	const password = "Former-External-Actor-01"
-	setFirstPassword(t, h, "sso-old-account", credential.TemporaryPassword, password)
-	local := login("sso-old-account", password)
-	var projects []environmentView
-	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/environments", nil, local, 200, &projects)
-	if len(projects) != 1 || projects[0].ID != "main" || projects[0].Role != "operator" {
-		t.Fatalf("recovered account lost its project role: %+v", projects)
-	}
-	s, err = New(ctx, db, Options{SecureCookie: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	h = s.Handler(http.NotFoundHandler())
-	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/session", nil, local, 200, nil)
+	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/me", nil, &http.Cookie{Name: "relay_session", Value: cookies[0].Value}, 401, nil)
+	// A restart keeps the session.
+	identityRequest(t, start(), "GET", httpx.APIV1Prefix+"/me", nil, cookies[0], 200, nil)
 }
 
 func TestSystemMemberLevelRecoveryPostgres(t *testing.T) {
@@ -1443,9 +1336,6 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 	do(b, "GET", "/environments/main/configs", nil, 401)
 	do(c, "GET", "/environments/main/configs", nil, 200)
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
-	do(b, "POST", "/account/revoke", nil, 200)
-	do(c, "GET", "/environments/main/configs", nil, 401)
-	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
 	do(c, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
 	do(b, "POST", "/me/password", map[string]string{"current": "reader-test-1298374", "new": "Reader-Next-Pass-01"}, 200)
 	do(c, "GET", "/environments/main/configs", nil, 401)
@@ -1542,11 +1432,6 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	if next.TemporaryPassword == "" || next.TemporaryPassword == first.TemporaryPassword || !password.ValidPolicy(next.TemporaryPassword) {
 		t.Fatal("new credential")
 	}
-	// Activation codes are gone (P5-20 item 2): nothing is kept besides the password hash.
-	var codes int
-	if e := db.QueryRow("SELECT count(*) FROM iam_account_credentials WHERE user_id=$1", first.Account.ID).Scan(&codes); e != nil || codes != 0 {
-		t.Fatal("activation code stored", codes, e)
-	}
 	read(login("deployer", first.TemporaryPassword), 401, nil)
 	password := "DeployEnv-92!" + strings.Repeat("部署环境", 19)
 	// Two first sign-ins with the same temporary password race to set the new one: exactly one wins.
@@ -1590,7 +1475,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	}
 	read(do("GET", httpx.APIV1Prefix+"/accounts", nil, user), 403, nil)
 	read(do("PATCH", path, map[string]bool{"enabled": false}, admin), 200, nil)
-	read(do("GET", httpx.APIV1Prefix+"/session", nil, user), 401, nil)
+	read(do("GET", httpx.APIV1Prefix+"/me", nil, user), 401, nil)
 	read(login("deployer", password), 401, nil)
 	read(do("POST", path+"/credential", nil, admin), 409, nil)
 	read(do("PATCH", path, map[string]bool{"enabled": true}, admin), 200, nil)
@@ -1598,7 +1483,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	read(l, 200, nil)
 	var reset credentialResult
 	read(do("POST", path+"/credential", nil, admin), 200, &reset)
-	read(do("GET", httpx.APIV1Prefix+"/session", nil, cookieOf(l)), 401, nil)
+	read(do("GET", httpx.APIV1Prefix+"/me", nil, cookieOf(l)), 401, nil)
 	read(login("deployer", password), 401, nil)
 	l = login("deployer", reset.TemporaryPassword)
 	read(l, 200, nil)
@@ -2064,7 +1949,7 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 	checkedRoutes := 0
 	for _, spec := range specs {
 		key := spec.Method + " " + spec.Pattern
-		if seen[key] || spec.Pattern == "/logout" || spec.Pattern == "/account/revoke" {
+		if seen[key] || spec.Pattern == "/logout" {
 			continue
 		}
 		seen[key] = true
@@ -2138,7 +2023,6 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 	for _, envRoute := range []string{
 		"/api/v1/environments/main/overview",
 		"/api/v1/environments/main/releases",
-		"/api/v1/environments/main/inventory",
 		"/api/v1/environments/main/audit-logs",
 	} {
 		identityRequest(t, h, "GET", envRoute, nil, pAdmin.cookie, http.StatusOK, nil)
@@ -2157,7 +2041,7 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 	seenRevoked := map[string]bool{}
 	for _, spec := range specs {
 		key := spec.Method + " " + spec.Pattern
-		if seenRevoked[key] || spec.Pattern == "/logout" || spec.Pattern == "/account/revoke" {
+		if seenRevoked[key] || spec.Pattern == "/logout" {
 			continue
 		}
 		seenRevoked[key] = true
@@ -2297,13 +2181,13 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 		"username": "admin", "password": "menu-iam-password-01",
 	}, nil, 200, nil))
 
-	// 2. GET /api/v1/system/menus returns 55 canonical items (11 top-level + 44 second-level, including delivery.versions), no visibility field.
+	// 2. GET /api/v1/system/menus returns 54 canonical items (11 top-level + 43 second-level, including delivery.versions), no visibility field.
 	var menuResp struct {
 		Items []menu.SystemMenuSettingView `json:"items"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/menus", nil, adminCookie, 200, &menuResp)
-	if len(menuResp.Items) != 55 {
-		t.Fatalf("expected 55 canonical menu items (11+44), got %d", len(menuResp.Items))
+	if len(menuResp.Items) != 54 {
+		t.Fatalf("expected 54 canonical menu items (11+43), got %d", len(menuResp.Items))
 	}
 	hasVersionsMenu := false
 	for _, it := range menuResp.Items {
@@ -2475,40 +2359,8 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 		"scriptName": "ss-s1-revoked", "type": "shell", "content": "echo no",
 	}, u1Cookie, http.StatusNotFound, nil)
 
-	// Scenario 2 (Z7): Custom roles CRUD, groups CRUD, bindings CRUD, and narrowing policies return 404;
-	// read-only GET /system/roles returns builtin roles only; DELETE /members removes membership & mirrors cleanly.
+	// Scenario 2: operate level writes, and removing the member takes everything back.
 	u2ID, u2Pass := provisionUser("ss-user2", false)
-	identityRequest(t, h, "POST", "/api/v1/system/roles", map[string]any{
-		"code":        "custom_script_writer",
-		"name":        "脚本维护自定义角色",
-		"scopeType":   perm.ScopeEnvironment,
-		"permissions": []string{perm.PermOpsRecordRead, perm.PermOpsScriptWrite},
-	}, adminCookie, 404, nil)
-	identityRequest(t, h, "PUT", "/api/v1/system/roles/custom-role", map[string]any{"name": "x"}, adminCookie, 404, nil)
-	identityRequest(t, h, "DELETE", "/api/v1/system/roles/custom-role", nil, adminCookie, 404, nil)
-	identityRequest(t, h, "GET", "/api/v1/system/groups", nil, adminCookie, 404, nil)
-	identityRequest(t, h, "POST", "/api/v1/environments/main/bindings", map[string]any{
-		"subjectType": "user", "subjectId": u2ID, "role": perm.RoleEnvOperator, "scopeType": perm.ScopeEnvironment,
-	}, adminCookie, 404, nil)
-	identityRequest(t, h, "GET", "/api/v1/environments/main/policies", nil, adminCookie, 404, nil)
-	identityRequest(t, h, "POST", "/api/v1/environments/main/policies", map[string]any{"name": "deny-all"}, adminCookie, 404, nil)
-
-	var builtinRolesResp struct {
-		Items []struct {
-			Code    string `json:"code"`
-			Builtin bool   `json:"builtin"`
-		} `json:"items"`
-	}
-	identityRequest(t, h, "GET", "/api/v1/system/roles", nil, adminCookie, 200, &builtinRolesResp)
-	if len(builtinRolesResp.Items) == 0 {
-		t.Fatal("expected read-only GET /api/v1/system/roles to return builtin roles")
-	}
-	for _, r := range builtinRolesResp.Items {
-		if !r.Builtin {
-			t.Fatalf("expected GET /api/v1/system/roles to return builtin roles only, got %+v", r)
-		}
-	}
-
 	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+u2ID, map[string]string{
 		"level": "operate",
 	}, adminCookie, 200, nil)
@@ -2521,16 +2373,11 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	}, u2Cookie, 201, nil)
 
 	var removeResp struct {
-		OK              bool                 `json:"ok"`
-		DeletedBindings []iam.RemovedBinding `json:"deletedBindings"`
+		OK bool `json:"ok"`
 	}
 	identityRequest(t, h, "DELETE", "/api/v1/system/environments/main/members/"+u2ID, nil, adminCookie, 200, &removeResp)
 	if !removeResp.OK {
 		t.Fatalf("expected ok=true on DELETE /members, got %+v", removeResp)
-	}
-	var remainingBindings int
-	if err := db.QueryRow(`SELECT count(*) FROM iam_bindings WHERE subject_type='user' AND subject_id=$1 AND scope_env_id='main'`, u2ID).Scan(&remainingBindings); err != nil || remainingBindings != 0 {
-		t.Fatalf("expected 0 remaining bindings for u2, got %d (err=%v)", remainingBindings, err)
 	}
 	u2Cookie = loginAs("ss-user2", u2Pass)
 	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, u2Cookie, http.StatusNotFound, nil)
@@ -2555,8 +2402,7 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 		"scriptName": "ss-s3-member-operate", "type": "shell", "content": "echo ok",
 	}, u3Cookie, 201, nil)
 
-	// Scenario 4 (Z7): Verify initial-admin, env creator, platform_admin revocation via PATCH /accounts/{id}
-	// (while retired DELETE /system/bindings/{id} returns 404), and AdminInitAccount.
+	// Scenario 4: initial-admin, env creator, platform admin revocation via PATCH /accounts/{id}, and AdminInitAccount.
 	var createdEnv environmentView
 	identityRequest(t, h, "POST", "/api/v1/system/environments", map[string]string{
 		"name": "新业务环境", "class": "staging",
@@ -2567,29 +2413,12 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	}
 	u4ID, u4Pass := provisionUser("ss-padmin", true)
 	u4Cookie := loginAs("ss-padmin", u4Pass)
-	identityRequest(t, h, "GET", "/api/v1/system/roles", nil, u4Cookie, 200, nil)
-	var pAdminBindingID string
-	if err := db.QueryRow(`SELECT b.id FROM iam_bindings b JOIN iam_roles r ON r.id=b.role_id WHERE b.subject_type='user' AND b.subject_id=$1 AND r.code='platform_admin'`, u4ID).Scan(&pAdminBindingID); err != nil {
-		t.Fatalf("expected platform_admin binding for isAdmin=true user: %v", err)
-	}
-	identityRequest(t, h, "DELETE", "/api/v1/system/bindings/"+pAdminBindingID, nil, adminCookie, 404, nil)
+	identityRequest(t, h, "GET", "/api/v1/accounts", nil, u4Cookie, 200, nil)
 	identityRequest(t, h, "PATCH", "/api/v1/accounts/"+u4ID, map[string]bool{"isAdmin": false}, adminCookie, 200, nil)
-	// Even after SeedBuiltinRolesTx runs again (simulating server restart), revocation MUST persist.
-	txSeed, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := iam.SeedBuiltinRolesTx(t.Context(), txSeed); err != nil {
-		txSeed.Rollback()
-		t.Fatal(err)
-	}
-	if err := txSeed.Commit(); err != nil {
-		t.Fatal(err)
-	}
 	u4Cookie = loginAs("ss-padmin", u4Pass)
-	identityRequest(t, h, "GET", "/api/v1/system/roles", nil, u4Cookie, http.StatusForbidden, nil)
+	identityRequest(t, h, "GET", "/api/v1/accounts", nil, u4Cookie, http.StatusForbidden, nil)
 
-	// Verify iam.AdminInitAccount creates platform_admin + env_admin bindings on a fresh schema.
+	// iam.AdminInitAccount creates a platform admin who also manages the default environment.
 	initDB := openTestDB(t)
 	txInit, err := initDB.BeginTx(t.Context(), nil)
 	if err != nil {
@@ -2606,9 +2435,9 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AdminInitAccount: %v", err)
 	}
-	var initBindings int
-	if err := initDB.QueryRow(`SELECT count(*) FROM iam_bindings WHERE subject_type='user' AND subject_id=$1`, initRes.UserID).Scan(&initBindings); err != nil || initBindings != 2 {
-		t.Fatalf("expected 2 iam_bindings (platform_admin + env_admin) from AdminInitAccount, got %d (err=%v)", initBindings, err)
+	var initLevel string
+	if err := initDB.QueryRow(`SELECT m.level FROM iam_users u JOIN iam_memberships m ON m.user_id=u.id AND m.project_id='main' WHERE u.id=$1 AND u.is_admin`, initRes.UserID).Scan(&initLevel); err != nil || initLevel != perm.MemberLevelManage {
+		t.Fatalf("AdminInitAccount: level %q in the default environment (err=%v)", initLevel, err)
 	}
 
 	// Issue 21a / Z3: DB read failure when querying iam_memberships MUST fail closed.
@@ -2646,117 +2475,6 @@ FOR EACH ROW EXECUTE FUNCTION fail_login_attempt_insert();`); err != nil {
 		"username": "admin", "password": "SingleSource-Admin!01",
 	}, nil, http.StatusOK, nil)) == nil {
 		t.Fatal("expected login to succeed after removing trigger")
-	}
-}
-
-func TestMigrationV143SingleSourceAuthzThreeWayPostgres(t *testing.T) {
-	// 1. Fresh install up to v143: iam_memberships must be a read-only view, upgrade_leftovers must exist.
-	freshDB := openTestDB(t)
-	var upTo143 []schemaMigration
-	for _, m := range schemaMigrations() {
-		if m.Version <= 143 {
-			upTo143 = append(upTo143, m)
-		}
-	}
-	txFresh, err := freshDB.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(t.Context(), txFresh, upTo143); err != nil {
-		txFresh.Rollback()
-		t.Fatal(err)
-	}
-	if err := txFresh.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	var relKind string
-	if err := freshDB.QueryRow(`SELECT c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='iam_memberships'`).Scan(&relKind); err != nil || relKind != "v" {
-		t.Fatalf("expected iam_memberships to be view (v) on fresh install, got %q (err=%v)", relKind, err)
-	}
-	if _, err := freshDB.Exec(`INSERT INTO iam_memberships(project_id,user_id,role) VALUES('main','x','admin')`); err == nil {
-		t.Fatal("expected INSERT into read-only iam_memberships view to fail")
-	}
-
-	// 2. Idempotent replay: applying SingleSourceAuthzSchema again must succeed cleanly.
-	if _, err := freshDB.Exec(iam.SingleSourceAuthzSchema); err != nil {
-		t.Fatalf("idempotent replay of v143 failed: %v", err)
-	}
-
-	// 3. Step upgrade from v142 with legacy memberships (missing + conflicting) and is_admin user.
-	stepDB := openTestDB(t)
-	var pre143 []schemaMigration
-	for _, m := range schemaMigrations() {
-		if m.Version <= 142 {
-			pre143 = append(pre143, m)
-		}
-	}
-	txPre, err := stepDB.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(t.Context(), txPre, pre143); err != nil {
-		txPre.Rollback()
-		t.Fatal(err)
-	}
-	if err := iam.SeedBuiltinRolesTx(t.Context(), txPre); err != nil {
-		txPre.Rollback()
-		t.Fatal(err)
-	}
-	if _, err := txPre.Exec(`
-INSERT INTO env_environments(id,name) VALUES('main','默认环境') ON CONFLICT DO NOTHING;
-INSERT INTO iam_users(id,username,name,password_hash,is_admin,account_status) VALUES
-  ('u-missing','u-missing','缺失绑定成员','x',false,'active'),
-  ('u-conflict','u-conflict','冲突角色成员','x',false,'active'),
-  ('u-padmin','u-padmin','旧平台管理员','x',true,'active');
-INSERT INTO iam_memberships(project_id,user_id,role) VALUES
-  ('main','u-missing','operator'),
-  ('main','u-conflict','admin');
-INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by)
-  SELECT 'bind-conflict-viewer','user','u-conflict',id,'environment','main','','test' FROM iam_roles WHERE code='env_viewer';
-`); err != nil {
-		txPre.Rollback()
-		t.Fatal(err)
-	}
-	if err := txPre.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	// Upgrade to v143.
-	txUp, err := stepDB.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(t.Context(), txUp, upTo143); err != nil {
-		txUp.Rollback()
-		t.Fatalf("upgrade v142 -> v143 failed: %v", err)
-	}
-	if err := txUp.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	// Verify iam_memberships is now a view, u-missing was backfilled, u-conflict kept binding (viewer) + logged leftover, u-padmin backfilled.
-	if err := stepDB.QueryRow(`SELECT c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='iam_memberships'`).Scan(&relKind); err != nil || relKind != "v" {
-		t.Fatalf("expected iam_memberships to become view after upgrade, got %q (err=%v)", relKind, err)
-	}
-	var missingRole, conflictRole string
-	if err := stepDB.QueryRow(`SELECT role FROM iam_memberships WHERE project_id='main' AND user_id='u-missing'`).Scan(&missingRole); err != nil || missingRole != "operator" {
-		t.Fatalf("expected u-missing backfilled as operator, got %q (err=%v)", missingRole, err)
-	}
-	if err := stepDB.QueryRow(`SELECT role FROM iam_memberships WHERE project_id='main' AND user_id='u-conflict'`).Scan(&conflictRole); err != nil || conflictRole != "viewer" {
-		t.Fatalf("expected u-conflict to keep binding role=viewer, got %q (err=%v)", conflictRole, err)
-	}
-	var leftoverCount int
-	var payload string
-	if err := stepDB.QueryRow(`SELECT count(*), coalesce(min(payload::text),'') FROM upgrade_leftovers WHERE migration=143 AND source='iam_memberships' AND item_key='main:u-conflict'`).Scan(&leftoverCount, &payload); err != nil || leftoverCount != 1 || !strings.Contains(payload, `"membershipRole": "admin"`) {
-		t.Fatalf("expected 1 conflict row in upgrade_leftovers for u-conflict, got count=%d payload=%s err=%v", leftoverCount, payload, err)
-	}
-	var pAdminCount int
-	if err := stepDB.QueryRow(`SELECT count(*) FROM iam_bindings b JOIN iam_roles r ON r.id=b.role_id WHERE b.subject_type='user' AND b.subject_id='u-padmin' AND r.code='platform_admin'`).Scan(&pAdminCount); err != nil || pAdminCount != 1 {
-		t.Fatalf("expected u-padmin to be backfilled with platform_admin binding, got %d (err=%v)", pAdminCount, err)
-	}
-	// Replay on upgraded DB must also be idempotent.
-	if _, err := stepDB.Exec(iam.SingleSourceAuthzSchema); err != nil {
-		t.Fatalf("replay v143 on upgraded DB failed: %v", err)
 	}
 }
 
@@ -3009,7 +2727,7 @@ func TestOpenAPIContractISS24AndTypeScriptSyncPostgres(t *testing.T) {
 	}
 	// Compare the actual top-level fields, including fields promoted by
 	// anonymous structs and the bare array returned by /environments.
-	for _, path := range []string{"/bootstrap", "/session", "/me", "/me/navigation", "/environments", "/system/environments"} {
+	for _, path := range []string{"/bootstrap", "/me", "/me/navigation", "/environments", "/system/environments"} {
 		var sample any
 		identityRequest(t, h, "GET", "/api/v1"+path, nil, adminCookie, 200, &sample)
 		op := doc.Paths[path]["get"].(map[string]any)
@@ -3093,34 +2811,21 @@ func TestWritesByMembersAndTokensPostgres(t *testing.T) {
 		"scopePermissions": []string{perm.PermDeliveryProjectWrite, perm.PermOpsRecordRead, perm.PermConfigFileWrite},
 	}, opCookie, 201, &patWrite)
 
-	const retiredSAID = "sa-retired-probe"
-	const retiredSAToken = iamtoken.ServiceAccountTokenPrefix + "retired-disabled-token"
-
-	// 1. Verify store.AuthorizeChange strictly isolates service_account from user memberships.
+	// 1. store.AuthorizeChange looks only at the membership of an active user.
 	tx, err := db.BeginTx(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	// Operator user ID evaluated with service_account subjectType MUST fail!
-	if err := store.AuthorizeChange(store.WithSubjectType(context.Background(), store.SubjectTypeServiceAccount), tx, "main", opID, "viewer", httpx.ReleaseConflict("denied")); err == nil {
-		t.Fatal("AuthorizeChange must reject a user ID when context subjectType is service_account")
-	}
-	// Retired service account ID evaluated with user subjectType MUST fail!
-	if err := store.AuthorizeChange(store.WithSubjectType(context.Background(), store.SubjectTypeUser), tx, "main", retiredSAID, "viewer", httpx.ReleaseConflict("denied")); err == nil {
-		t.Fatal("AuthorizeChange must reject a service_account ID when context subjectType is user")
-	}
-	// Z3/Z7: service_account is disabled, so AuthorizeChange must reject service_account,
-	// while active user operator succeeds!
-	if err := store.AuthorizeChange(store.WithSubjectType(context.Background(), store.SubjectTypeServiceAccount), tx, "main", retiredSAID, "operator", httpx.ReleaseConflict("denied")); err == nil {
-		t.Fatal("AuthorizeChange must reject disabled service_account subjectType under Z3/Z7")
+	if err := store.AuthorizeChange(context.Background(), tx, "main", "nobody", "viewer", httpx.ReleaseConflict("denied")); err == nil {
+		t.Fatal("AuthorizeChange must reject an unknown user")
 	}
 	if err := store.AuthorizeChange(store.WithSubjectType(context.Background(), store.SubjectTypeUser), tx, "main", opID, "operator", httpx.ReleaseConflict("denied")); err != nil {
 		t.Fatalf("AuthorizeChange must allow active user with operate level: %v", err)
 	}
 	_ = tx.Rollback()
 
-	// 2. Test representative write routes across user cookie, personal_token, and retired SA token.
+	// 2. Test representative write routes across user cookie and personal_token.
 	callWrite := func(method, target, body string, cookie *http.Cookie, bearer string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, target, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -3135,15 +2840,15 @@ func TestWritesByMembersAndTokensPostgres(t *testing.T) {
 		return rec
 	}
 
-	// Viewer denied on current delivery project write; operator PAT allowed past IAM; SA token rejected (401).
+	// Viewer denied on current delivery project write; operator PAT allowed past IAM; an unknown token rejected (401).
 	if rec := callWrite("POST", "/api/v1/environments/main/delivery/projects", `{}`, viewerCookie, ""); rec.Code != http.StatusForbidden {
 		t.Fatalf("viewer expected 403 on current project create, got %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := callWrite("POST", "/api/v1/environments/main/delivery/projects", `{}`, nil, patWrite.Token); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("operator PAT must pass IAM on current project create, got %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := callWrite("POST", "/api/v1/environments/main/delivery/projects", `{}`, nil, retiredSAToken); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("service account token expected 401 on current project create, got %d %s", rec.Code, rec.Body.String())
+	if rec := callWrite("POST", "/api/v1/environments/main/delivery/projects", `{}`, nil, "hiops_sa_retired-disabled-token"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unknown token expected 401 on current project create, got %d %s", rec.Code, rec.Body.String())
 	}
 
 	// Operator (cookie or PAT) MUST be denied on current platform upgrade write (requires system.upgrade:execute).
@@ -3189,7 +2894,7 @@ ORDER BY id DESC LIMIT 1`, opID).Scan(&patAuditActorType, &patAuditAction, &patA
 	seen := map[string]bool{}
 	for _, spec := range specs {
 		key := spec.Method + " " + spec.Pattern
-		if seen[key] || spec.Pattern == "/logout" || spec.Pattern == "/account/revoke" || spec.Scope == httpx.ScopePublic || spec.Scope == httpx.ScopeAuthenticated {
+		if seen[key] || spec.Pattern == "/logout" || spec.Scope == httpx.ScopePublic || spec.Scope == httpx.ScopeAuthenticated {
 			continue
 		}
 		seen[key] = true
@@ -3228,189 +2933,8 @@ ORDER BY id DESC LIMIT 1`, opID).Scan(&patAuditActorType, &patAuditAction, &patA
 	}
 }
 
-func TestZ2SimplifyMembershipsMigrationPostgres(t *testing.T) {
-	db := openTestDB(t)
-	var pre156 []schemaMigration
-	for _, m := range schemaMigrations() {
-		if m.Version <= 155 {
-			pre156 = append(pre156, m)
-		}
-	}
-	txPre, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(t.Context(), txPre, pre156); err != nil {
-		txPre.Rollback()
-		t.Fatal(err)
-	}
-	if err := iam.SeedBuiltinRolesTx(t.Context(), txPre); err != nil {
-		txPre.Rollback()
-		t.Fatal(err)
-	}
-	if _, err := txPre.Exec(`
-INSERT INTO env_environments(id, name) VALUES('env-z2', '迁移测试环境') ON CONFLICT DO NOTHING;
-INSERT INTO iam_users(id, username, name, password_hash, is_admin, account_status) VALUES
-  ('u-admin', 'u-admin', '旧管理员', 'x', false, 'active'),
-  ('u-op', 'u-op', '旧操作员', 'x', false, 'active'),
-  ('u-aud', 'u-aud', '旧审计员', 'x', false, 'active'),
-  ('u-view', 'u-view', '旧只读', 'x', false, 'active'),
-  ('u-custom-mgr', 'u-custom-mgr', '自定义管理', 'x', false, 'active'),
-  ('u-custom-op', 'u-custom-op', '自定义实施', 'x', false, 'active'),
-  ('u-custom-rd', 'u-custom-rd', '自定义只读', 'x', false, 'active'),
-  ('u-grp-only', 'u-grp-only', '仅组绑定', 'x', false, 'active'),
-  ('u-multi', 'u-multi', '多重绑定', 'x', false, 'active'),
-  ('u-res-only', 'u-res-only', '仅资源绑定', 'x', false, 'active'),
-  ('u-app-only', 'u-app-only', '仅应用绑定', 'x', false, 'active');
-
-INSERT INTO iam_roles(id, code, name, scope_type, builtin, description) VALUES
-  ('role-c-mgr', 'custom_mgr', '自定义审计查看', 'environment', false, '含审计日志读取'),
-  ('role-c-op', 'custom_op', '自定义交付写', 'environment', false, '含交付写'),
-  ('role-c-rd', 'custom_rd', '自定义资产只读', 'environment', false, '仅资产只读');
-INSERT INTO iam_role_permissions(role_id, permission) VALUES
-  ('role-c-mgr', 'delivery.project:read'),
-  ('role-c-mgr', 'audit.log:read'),
-  ('role-c-op', 'delivery.project:read'),
-  ('role-c-op', 'delivery.project:write'),
-  ('role-c-rd', 'cmdb.asset:read');
-
-INSERT INTO iam_groups(id, name, description) VALUES('grp-ops', '实施组', '测试用户组');
-INSERT INTO iam_group_members(group_id, user_id, created_by) VALUES
-  ('grp-ops', 'u-grp-only', 'test'),
-  ('grp-ops', 'u-multi', 'test');
-
-INSERT INTO iam_bindings(id, subject_type, subject_id, role_id, scope_type, scope_env_id, scope_id, created_by)
-SELECT 'b-admin', 'user', 'u-admin', id, 'environment', 'env-z2', '', 'test' FROM iam_roles WHERE code='env_admin'
-UNION ALL
-SELECT 'b-op', 'user', 'u-op', id, 'environment', 'env-z2', '', 'test' FROM iam_roles WHERE code='env_operator'
-UNION ALL
-SELECT 'b-aud', 'user', 'u-aud', id, 'environment', 'env-z2', '', 'test' FROM iam_roles WHERE code='env_auditor'
-UNION ALL
-SELECT 'b-view', 'user', 'u-view', id, 'environment', 'env-z2', '', 'test' FROM iam_roles WHERE code='env_viewer'
-UNION ALL
-SELECT 'b-multi-v', 'user', 'u-multi', id, 'environment', 'env-z2', '', 'test' FROM iam_roles WHERE code='env_viewer'
-UNION ALL
-SELECT 'b-grp-op', 'group', 'grp-ops', id, 'environment', 'env-z2', '', 'test' FROM iam_roles WHERE code='env_operator'
-UNION ALL
-SELECT 'b-res', 'user', 'u-res-only', id, 'resource', 'env-z2', 'host-1', 'test' FROM iam_roles WHERE code='env_operator'
-UNION ALL
-SELECT 'b-app', 'user', 'u-app-only', id, 'application', 'env-z2', 'app-1', 'test' FROM iam_roles WHERE code='env_operator';
-
-INSERT INTO iam_bindings(id, subject_type, subject_id, role_id, scope_type, scope_env_id, scope_id, created_by) VALUES
-  ('b-cmgr', 'user', 'u-custom-mgr', 'role-c-mgr', 'environment', 'env-z2', '', 'test'),
-  ('b-cop', 'user', 'u-custom-op', 'role-c-op', 'environment', 'env-z2', '', 'test'),
-  ('b-crd', 'user', 'u-custom-rd', 'role-c-rd', 'environment', 'env-z2', '', 'test');
-
-INSERT INTO iam_policies(id, name, scope_env_id, subject_type, subject_id, deny_permissions, enabled, description) VALUES
-  ('pol-deny-1', '拒绝策略样本', 'env-z2', 'user', 'u-op', '["delivery.project:execute"]'::jsonb, true, '测试拒绝策略');
-`); err != nil {
-		txPre.Rollback()
-		t.Fatal(err)
-	}
-	if err := txPre.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	// Apply v156 via full applySchema.
-	txUp, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := applySchema(t.Context(), txUp); err != nil {
-		txUp.Rollback()
-		t.Fatalf("applySchema v156 failed: %v", err)
-	}
-	if err := txUp.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	// 1. iam_memberships must now be a base table with non-null level.
-	var relKind string
-	if err := db.QueryRow(`SELECT c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='iam_memberships'`).Scan(&relKind); err != nil || relKind != "r" {
-		t.Fatalf("expected iam_memberships to be base table (r) after v156, got %q (err=%v)", relKind, err)
-	}
-
-	// 2. Assert exact migrated levels per user.
-	wantLevels := map[string]string{
-		"u-admin":      "manage",
-		"u-op":         "operate",
-		"u-aud":        "read",
-		"u-view":       "read",
-		"u-custom-mgr": "manage",
-		"u-custom-op":  "operate",
-		"u-custom-rd":  "read",
-		"u-grp-only":   "operate",
-		"u-multi":      "operate",
-	}
-	gotLevels := map[string]string{}
-	rows, err := db.Query(`SELECT user_id, level FROM iam_memberships WHERE project_id='env-z2'`)
-	if err != nil {
-		t.Fatalf("query iam_memberships.level failed: %v", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var uid, lv string
-		if err := rows.Scan(&uid, &lv); err != nil {
-			t.Fatal(err)
-		}
-		gotLevels[uid] = lv
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if len(gotLevels) != len(wantLevels) {
-		t.Fatalf("migrated memberships mismatch: got=%v want=%v", gotLevels, wantLevels)
-	}
-	for uid, wantLv := range wantLevels {
-		if gotLevels[uid] != wantLv {
-			t.Fatalf("user %s level = %q, want %q", uid, gotLevels[uid], wantLv)
-		}
-	}
-
-	// 3. Assert platform audit iam.simplify.migrate records conversions and dropped items.
-	var auditCount int
-	var detailRaw []byte
-	if err := db.QueryRow(`SELECT count(*), COALESCE(max(detail::text), '')::bytea FROM audit_platform_logs WHERE action='iam.simplify.migrate'`).Scan(&auditCount, &detailRaw); err != nil {
-		t.Fatalf("query audit_platform_logs failed: %v", err)
-	}
-	if auditCount != 1 {
-		t.Fatalf("expected exactly 1 iam.simplify.migrate audit entry, got %d", auditCount)
-	}
-	var detail struct {
-		MigratedCount                  int              `json:"migratedCount"`
-		DroppedCount                   int              `json:"droppedCount"`
-		DroppedDenyPolicyCount         int              `json:"droppedDenyPolicyCount"`
-		DroppedResourceBindingCount    int              `json:"droppedResourceBindingCount"`
-		DroppedApplicationBindingCount int              `json:"droppedApplicationBindingCount"`
-		Conversions                    []map[string]any `json:"conversions"`
-		DroppedItems                   []map[string]any `json:"droppedItems"`
-	}
-	if err := json.Unmarshal(detailRaw, &detail); err != nil {
-		t.Fatalf("unmarshal audit detail failed: %v raw=%s", err, string(detailRaw))
-	}
-	if detail.MigratedCount != len(wantLevels) || len(detail.Conversions) != len(wantLevels) {
-		t.Fatalf("unexpected migration conversion count: %+v", detail)
-	}
-	if detail.DroppedCount != 3 || detail.DroppedDenyPolicyCount != 1 || detail.DroppedResourceBindingCount != 1 || detail.DroppedApplicationBindingCount != 1 || len(detail.DroppedItems) != 3 {
-		t.Fatalf("expected 3 dropped items (1 deny + 1 resource + 1 application), got %+v", detail)
-	}
-
-	// 4. Replaying SimplifyMembershipsSchema a second time must be strictly idempotent.
-	if _, err := db.Exec(iam.SimplifyMembershipsSchema); err != nil {
-		t.Fatalf("second run of SimplifyMembershipsSchema failed: %v", err)
-	}
-	var auditCount2 int
-	if err := db.QueryRow(`SELECT count(*) FROM audit_platform_logs WHERE action='iam.simplify.migrate'`).Scan(&auditCount2); err != nil || auditCount2 != 1 {
-		t.Fatalf("expected idempotent replay to keep 1 audit entry, got %d (err=%v)", auditCount2, err)
-	}
-	var rowCount2 int
-	if err := db.QueryRow(`SELECT count(*) FROM iam_memberships WHERE project_id='env-z2'`).Scan(&rowCount2); err != nil || rowCount2 != len(wantLevels) {
-		t.Fatalf("expected idempotent replay to keep %d memberships, got %d (err=%v)", len(wantLevels), rowCount2, err)
-	}
-}
-
 func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
-	// 1. OpenAPI contract (G07): zero approval/group/service-account/policy/binding/role-write/change-write paths.
+	// 1. OpenAPI contract (G07): zero approval/group/service-account/policy/binding/role/change paths.
 	doc := app.CollectOpenAPIDocument()
 	forbiddenPathSubstrings := []string{
 		"/approvals",
@@ -3427,26 +2951,19 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		"/scripts/approve",
 		"/actions/approve",
 		"/actions/submit",
+		"/changes",
+		"/system/roles",
+		"/account/revoke",
+		"/software-artifacts",
+		"/scripts/import-legacy",
+		"/template-attachments",
+		"/environments/{project}/inventory",
+		"/environments/{project}/operations",
 	}
-	for path, methods := range doc.Paths {
+	for path := range doc.Paths {
 		for _, sub := range forbiddenPathSubstrings {
 			if strings.Contains(path, sub) {
 				t.Errorf("G07/Z7: OpenAPI path %q must be removed (matched %q)", path, sub)
-			}
-		}
-		if path == "/system/roles" {
-			if _, hasPost := methods["post"]; hasPost {
-				t.Errorf("Z7: POST /system/roles must be removed from OpenAPI")
-			}
-		}
-		if strings.HasPrefix(path, "/system/roles/") {
-			t.Errorf("Z7: %q must be removed from OpenAPI (only read-only GET /system/roles allowed)", path)
-		}
-		if strings.Contains(path, "/changes") {
-			for m := range methods {
-				if m != "get" {
-					t.Errorf("Z7: %s %s must be removed from OpenAPI (changes are read-only)", strings.ToUpper(m), path)
-				}
 			}
 		}
 	}
@@ -3466,9 +2983,7 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		{"GET", "/api/v1/environments/main/approval-policies"},
 		{"PUT", "/api/v1/environments/main/approval-policies/file.dispatch"},
 		{"GET", "/api/v1/environments/main/operation-risk/policies"},
-		{"POST", "/api/v1/system/roles"},
-		{"PUT", "/api/v1/system/roles/r1"},
-		{"DELETE", "/api/v1/system/roles/r1"},
+		{"GET", "/api/v1/system/roles"},
 		{"GET", "/api/v1/system/groups"},
 		{"POST", "/api/v1/system/groups"},
 		{"GET", "/api/v1/system/service-accounts"},
@@ -3480,11 +2995,13 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		{"GET", "/api/v1/system/environments/main/apps/demo/access"},
 		{"PUT", "/api/v1/system/environments/main/apps/demo/access"},
 		{"GET", "/api/v1/system/environments/main/policies/rolesmanager"},
-		{"POST", "/api/v1/environments/main/changes"},
-		{"PATCH", "/api/v1/environments/main/changes/c1"},
-		{"POST", "/api/v1/environments/main/changes/c1/actions"},
-		{"POST", "/api/v1/environments/main/changes/c1/actions/retry-batch"},
-		{"POST", "/api/v1/environments/main/changes/c1/actions/abandon-remaining"},
+		{"GET", "/api/v1/environments/main/changes"},
+		{"GET", "/api/v1/environments/main/changes/c1"},
+		{"GET", "/api/v1/session"},
+		{"POST", "/api/v1/account/revoke"},
+		{"GET", "/api/v1/environments/main/inventory"},
+		{"GET", "/api/v1/environments/main/software-artifacts"},
+		{"GET", "/api/v1/environments/main/ops/jobs"},
 	}
 	for _, tc := range retiredRequests {
 		req := httptest.NewRequest(tc.method, tc.path, nil)
@@ -3512,7 +3029,7 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		}
 	}
 
-	// 4. Navigation catalog matches DESIGN.md「导航」 (11 top-level + 44 second-level = 55 items).
+	// 4. Navigation catalog matches DESIGN.md「导航」 (11 top-level + 43 second-level = 54 items).
 	defs := iammenu.CanonicalNavigationDefs()
 	topCount, childCount := 0, 0
 	for _, d := range defs {
@@ -3525,15 +3042,14 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 			childCount++
 		}
 	}
-	if topCount != 11 || childCount != 44 {
-		t.Errorf("Z7: expected 11 top-level + 44 second-level menus, got %d + %d", topCount, childCount)
+	if topCount != 11 || childCount != 43 {
+		t.Errorf("Z7: expected 11 top-level + 43 second-level menus, got %d + %d", topCount, childCount)
 	}
 }
 
-// TestTemporaryPasswordMigrationListsPendingAccounts covers migration 172 (P5-20 item 2): accounts
-// still waiting for activation before the upgrade have no usable password, so they must change it
-// and are listed as upgrade leftovers until an administrator issues a temporary password.
-func TestTemporaryPasswordMigrationListsPendingAccounts(t *testing.T) {
+// Accounts that waited for activation in an old release have no usable password. They stay on
+// the list of upgrade leftovers until an administrator issues a temporary password (P5-20 item 2).
+func TestPendingAccountLeavesUpgradeListOnTemporaryPassword(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{AdminPassword: "TempMigAdmin-Pass!2026"})
 	if err != nil {
@@ -3541,23 +3057,9 @@ func TestTemporaryPasswordMigrationListsPendingAccounts(t *testing.T) {
 	}
 	h := s.Handler(nil)
 	if _, err := db.Exec(`INSERT INTO iam_users(id,username,name,password_hash,is_admin,account_status,must_change_password)
-VALUES ('legacy-pending','legacy-pending','待激活历史账号','pending-activation',false,'pending',false)`); err != nil {
+VALUES ('legacy-pending','legacy-pending','待激活历史账号','pending-activation',false,'pending',true);
+INSERT INTO upgrade_leftovers(migration,source,item_key,reason,payload,category) VALUES (172,'iam_users','legacy-pending','没有可用的密码','{}','pending_account')`); err != nil {
 		t.Fatal(err)
-	}
-	for i := 0; i < 2; i++ { // the migration is idempotent
-		if _, err := db.Exec(iam.TempPasswordSchema); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var mustChange bool
-	var leftovers int
-	if err := db.QueryRow(`SELECT must_change_password,
- (SELECT count(*) FROM upgrade_leftovers WHERE category='pending_account' AND item_key=u.id AND resolved_at IS NULL)
- FROM iam_users u WHERE id='legacy-pending'`).Scan(&mustChange, &leftovers); err != nil {
-		t.Fatal(err)
-	}
-	if !mustChange || leftovers != 1 {
-		t.Fatalf("pending account after migration: mustChange=%v leftovers=%d", mustChange, leftovers)
 	}
 	admin := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
 		"username": "admin", "password": "TempMigAdmin-Pass!2026",
@@ -3575,12 +3077,12 @@ VALUES ('legacy-pending','legacy-pending','待激活历史账号','pending-activ
 }
 
 // TestP520Item2PasswordStatusReadFailureFailClosedPostgres verifies P5-20 #2 fail-closed protection
-// across auth_policy.passwordStatus, authz.AuthorizeMiddleware, identity.login / /session, and rbac_api.handleMeProfile
+// across auth_policy.passwordStatus, authz.AuthorizeMiddleware, identity.login, and rbac_api.handleMeProfile
 // in an isolated PostgreSQL schema:
-//   - Necessary forced-change exemptions (/bootstrap, /me, /session, /me/password, /logout, /account/revoke) work,
+//   - Necessary forced-change exemptions (/bootstrap, /me, /me/password, /logout) work,
 //     while non-exempt routes (/environments/main/overview, /me/navigation, /me/permissions, /ui/header/*, /me/tokens, /me/mfa/setup, /me/sessions) return 403;
 //   - On any passwordStatus read error (iam_users.password_updated_at fault, iam_mfa fault, or iam_auth_settings fault),
-//     protected routes, /session, /me, and /login all fail closed (HTTP 500, sanitized, never fake healthy 200);
+//     protected routes, /me, and /login all fail closed (HTTP 500, sanitized, never fake healthy 200);
 //   - A failed login leaves ZERO Set-Cookie headers, ZERO rows in iam_sessions, and ZERO auth.login success audits;
 //   - Logout remains functional during read faults, and normal login + forced password change + post-change business access recover cleanly.
 func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
@@ -3708,13 +3210,6 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 	if err := json.Unmarshal(reqFrom("198.51.100.10", "GET", "/api/v1/me", nil, &firstAuth, 200).Body.Bytes(), &meResp); err != nil || !meResp.Security.MustChangePassword {
 		t.Fatalf("expected /me security.mustChangePassword=true, got %+v (%v)", meResp, err)
 	}
-	var sessResp struct {
-		MustChangePassword bool `json:"mustChangePassword"`
-	}
-	if err := json.Unmarshal(reqFrom("198.51.100.10", "GET", "/api/v1/session", nil, &firstAuth, 200).Body.Bytes(), &sessResp); err != nil || !sessResp.MustChangePassword {
-		t.Fatalf("expected /session mustChangePassword=true, got %+v (%v)", sessResp, err)
-	}
-
 	for _, path := range []string{"/api/v1/ui/header/user", "/api/v1/ui/header/apps"} {
 		reqFrom("198.51.100.10", "GET", path, nil, &firstAuth, 404)
 	}
@@ -3747,10 +3242,10 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 		t.Fatalf("/me/password expected changePassword handler response, got: %s", changeResp.Body.String())
 	}
 
-	// Sign-out exemptions (/account/revoke and /logout) succeed and invalidate sessions.
-	reqFrom("198.51.100.10", "POST", "/api/v1/account/revoke", nil, &firstAuth, 200)
+	// Signing out works during a forced change and ends the session.
+	reqFrom("198.51.100.10", "POST", "/api/v1/logout", nil, &firstAuth, 200)
 	if sessionCount() != 0 {
-		t.Fatalf("expected 0 sessions after /account/revoke, got %d", sessionCount())
+		t.Fatalf("expected 0 sessions after /logout, got %d", sessionCount())
 	}
 	reqFrom("198.51.100.10", "GET", "/api/v1/me", nil, &firstAuth, 401)
 
@@ -3768,7 +3263,6 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertSanitized500("FaultA AuthorizeMiddleware", reqFrom("198.51.100.12", "GET", "/api/v1/environments/main/overview", nil, &authA, 500))
-	assertSanitized500("FaultA GET /session", reqFrom("198.51.100.12", "GET", "/api/v1/session", nil, &authA, 500))
 	assertSanitized500("FaultA GET /me", reqFrom("198.51.100.12", "GET", "/api/v1/me", nil, &authA, 500))
 	// Logout MUST still work and clear existing session even during read fault.
 	reqFrom("198.51.100.12", "POST", "/api/v1/logout", nil, &authA, 200)
@@ -3807,7 +3301,6 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertSanitized500("FaultB AuthorizeMiddleware", reqFrom("198.51.100.15", "GET", "/api/v1/environments/main/overview", nil, &authB, 500))
-	assertSanitized500("FaultB GET /session", reqFrom("198.51.100.15", "GET", "/api/v1/session", nil, &authB, 500))
 	assertSanitized500("FaultB GET /me", reqFrom("198.51.100.15", "GET", "/api/v1/me", nil, &authB, 500))
 	reqFrom("198.51.100.15", "POST", "/api/v1/logout", nil, &authB, 200)
 	if sessionCount() != 0 {
@@ -3832,7 +3325,6 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertSanitized500("FaultC AuthorizeMiddleware", reqFrom("198.51.100.18", "GET", "/api/v1/environments/main/overview", nil, &authC, 500))
-	assertSanitized500("FaultC GET /session", reqFrom("198.51.100.18", "GET", "/api/v1/session", nil, &authC, 500))
 	assertSanitized500("FaultC GET /me", reqFrom("198.51.100.18", "GET", "/api/v1/me", nil, &authC, 500))
 	reqFrom("198.51.100.18", "POST", "/api/v1/logout", nil, &authC, 200)
 	if sessionCount() != 0 {
@@ -3872,7 +3364,6 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 	okAuth := extractAuth(okLoginRec)
 	for _, p := range []string{
 		"/api/v1/me",
-		"/api/v1/session",
 		"/api/v1/environments/main/overview",
 		"/api/v1/me/navigation?environment=main",
 		"/api/v1/me/permissions?environment=main",

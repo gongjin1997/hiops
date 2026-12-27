@@ -38,40 +38,38 @@ type RuleSaveResult struct {
 
 // RuleAuthResult is returned by PUT /gateway/rules/{id}/auth (P5-24 G01).
 type RuleAuthResult struct {
-	ID                  string               `json:"id" label:"规则编号" desc:"接口规则唯一标识"`
-	NeedAuthorize       bool                 `json:"needAuthorize" label:"开启调用授权" desc:"更新后的调用授权开关状态"`
-	AuthAppIDs          []map[string]*string `json:"authAppIds" label:"已授权应用列表" desc:"归一化去重后的已授权应用条目（含 appid 与 createdTime）"`
-	AuthServiceAccounts []string             `json:"authServiceAccounts" label:"已授权服务账号" desc:"归一化去重后的已授权服务账号列表"`
+	ID            string               `json:"id" label:"规则编号" desc:"接口规则唯一标识"`
+	NeedAuthorize bool                 `json:"needAuthorize" label:"开启调用授权" desc:"更新后的调用授权开关状态"`
+	AuthAppIDs    []map[string]*string `json:"authAppIds" label:"已授权应用列表" desc:"归一化去重后的已授权应用条目（含 appid 与 createdTime）"`
 }
 
 var allowedRuleFields = map[string]bool{
-	"tags":                true,
-	"id":                  true,
-	"name":                true,
-	"service":             true,
-	"upstreamAlias":       true,
-	"routerId":            true,
-	"routerUrl":           true,
-	"appId":               true,
-	"appKey":              true,
-	"method":              true,
-	"path":                true,
-	"targetUrl":           true,
-	"queryKeys":           true,
-	"strictQueryKeys":     true,
-	"uriVariables":        true,
-	"parameters":          true,
-	"description":         true,
-	"isLimit":             true,
-	"perMinute":           true,
-	"perHour":             true,
-	"perDay":              true,
-	"needAuthorize":       true,
-	"authAppIds":          true,
-	"authServiceAccounts": true,
-	"enabled":             true,
-	"default":             true,
-	"revision":            true,
+	"tags":            true,
+	"id":              true,
+	"name":            true,
+	"service":         true,
+	"upstreamAlias":   true,
+	"routerId":        true,
+	"routerUrl":       true,
+	"appId":           true,
+	"appKey":          true,
+	"method":          true,
+	"path":            true,
+	"targetUrl":       true,
+	"queryKeys":       true,
+	"strictQueryKeys": true,
+	"uriVariables":    true,
+	"parameters":      true,
+	"description":     true,
+	"isLimit":         true,
+	"perMinute":       true,
+	"perHour":         true,
+	"perDay":          true,
+	"needAuthorize":   true,
+	"authAppIds":      true,
+	"enabled":         true,
+	"default":         true,
+	"revision":        true,
 }
 
 var allowedParameterFields = map[string]bool{
@@ -84,9 +82,8 @@ var allowedParameterFields = map[string]bool{
 }
 
 var allowedRuleAuthFields = map[string]bool{
-	"needAuthorize":       true,
-	"authAppIds":          true,
-	"authServiceAccounts": true,
+	"needAuthorize": true,
+	"authAppIds":    true,
 }
 
 type ruleDecodeMeta struct {
@@ -368,7 +365,6 @@ func decodeNativeRuleInput(w http.ResponseWriter, r *http.Request) (NativeRuleIn
 	decodeOptionalIntField(raw, dups, "perDay", "每天限额必须为整数", &in.PerDay, &fe, meta.skip)
 	decodeOptionalBoolField(raw, dups, "needAuthorize", "需要授权必须为布尔值", &in.NeedAuthorize, &fe, meta.skip)
 	decodeRuleAuthAppEntriesField(raw, dups, &in.AuthAppIDs, &fe, meta.skip)
-	decodeOptionalStringArrayField(raw, dups, "authServiceAccounts", "已授权服务账号必须为字符串数组", "服务账号标识必须为字符串", &in.AuthServiceAccounts, &fe, meta.skip, meta.arrayBadElem)
 	decodeOptionalBoolField(raw, dups, "enabled", "启用接口必须为布尔值", &in.Enabled, &fe, meta.skip)
 	decodeOptionalBoolField(raw, dups, "default", "默认规则必须为布尔值", &in.Default, &fe, meta.skip)
 	decodeOptionalIntField(raw, dups, "revision", "修订版本必须为整数", &in.Revision, &fe, meta.skip)
@@ -561,24 +557,6 @@ func validateNativeRuleFields(fe *httpx.FieldErrors, in *NativeRuleInput, pathID
 		}
 	}
 
-	if !meta.skip["authServiceAccounts"] {
-		if len(in.AuthServiceAccounts) > maxRuleAuthPrincipals {
-			fe.Add("authServiceAccounts", "已授权服务账号数量不能超过 200 个")
-		}
-		badSA := meta.arrayBadElem["authServiceAccounts"]
-		for i, sa := range in.AuthServiceAccounts {
-			if badSA[i] {
-				continue
-			}
-			trimmed := strings.TrimSpace(sa)
-			if strings.ContainsAny(trimmed, "\r\n\x00") {
-				fe.Add(fmt.Sprintf("authServiceAccounts[%d]", i), "服务账号标识包含无效控制字符")
-			} else if len(trimmed) > maxRulePrincipalLen {
-				fe.Add(fmt.Sprintf("authServiceAccounts[%d]", i), "服务账号标识长度不能超过 128 字符")
-			}
-		}
-	}
-
 	var forbiddenErr *dispatchError
 	if !meta.skip["parameters"] {
 		for i, p := range in.Parameters {
@@ -706,7 +684,6 @@ func decodeRuleAuthInput(w http.ResponseWriter, r *http.Request) (RuleAuthInput,
 	badElems := make(map[string]map[int]bool)
 	decodeOptionalBoolField(raw, dups, "needAuthorize", "开启调用授权必须为布尔值", &in.NeedAuthorize, &fe, skip)
 	decodeOptionalStringArrayField(raw, dups, "authAppIds", "已授权应用必须为字符串数组", "已授权应用标识必须为字符串", &in.AuthAppIDs, &fe, skip, badElems)
-	decodeOptionalStringArrayField(raw, dups, "authServiceAccounts", "已授权服务账号必须为字符串数组", "服务账号标识必须为字符串", &in.AuthServiceAccounts, &fe, skip, badElems)
 	rejectUnknownObjectFields(raw, allowedRuleAuthFields, &fe)
 	return in, fe, skip, badElems, true
 }
@@ -735,25 +712,6 @@ func validateRulePrincipals(fe *httpx.FieldErrors, in RuleAuthInput, skip map[st
 				fe.Add(fmt.Sprintf("authAppIds[%d]", i), "已授权应用标识包含无效控制字符")
 			} else if len(trimmed) > maxRulePrincipalLen {
 				fe.Add(fmt.Sprintf("authAppIds[%d]", i), "已授权应用标识长度不能超过 128 字符")
-			}
-		}
-	}
-	if !skip["authServiceAccounts"] {
-		if len(in.AuthServiceAccounts) > maxRuleAuthPrincipals {
-			fe.Add("authServiceAccounts", "已授权服务账号数量不能超过 200 个")
-		}
-		badSA := badElems["authServiceAccounts"]
-		for i, sa := range in.AuthServiceAccounts {
-			if badSA[i] {
-				continue
-			}
-			trimmed := strings.TrimSpace(sa)
-			if trimmed == "" {
-				fe.Add(fmt.Sprintf("authServiceAccounts[%d]", i), "服务账号标识不能为空")
-			} else if strings.ContainsAny(trimmed, "\r\n\x00") {
-				fe.Add(fmt.Sprintf("authServiceAccounts[%d]", i), "服务账号标识包含无效控制字符")
-			} else if len(trimmed) > maxRulePrincipalLen {
-				fe.Add(fmt.Sprintf("authServiceAccounts[%d]", i), "服务账号标识长度不能超过 128 字符")
 			}
 		}
 	}

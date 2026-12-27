@@ -317,9 +317,6 @@ export function IntegrationsRuntimeSection() {
           <Form.Item name="webhookDeliveryDays" label={I.runtime.webhookDays}>
             <NumberInput min={1} max={36500} />
           </Form.Item>
-          <Form.Item name="inventorySnapshotDays" label={I.runtime.snapshotDays}>
-            <NumberInput min={1} max={36500} />
-          </Form.Item>
           {canWrite && (
             <FormActions>
               <Button type="submit" loading={saveRet.isPending}>

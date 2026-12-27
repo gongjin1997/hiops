@@ -1,11 +1,11 @@
 package release
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"hiops/internal/software"
 	"io"
 	"io/fs"
 	"mime/multipart"
@@ -173,34 +173,16 @@ func readArtifactHeader(location string) []byte {
 	return buf[:n]
 }
 
-type inlineContent struct{ *bytes.Reader }
-
-func (inlineContent) Close() error { return nil }
-
 // openCatalogArtifact opens an artifact body wherever it is stored. Inline and
 // local content can seek, so downloads of them support ranges.
 func (s *Service) openCatalogArtifact(ctx context.Context, project, kind, location string, size int64, body []byte) (io.ReadCloser, error) {
-	switch {
-	case kind == "local" && location != "":
-		f, err := os.Open(location)
-		if err != nil {
-			return nil, err
-		}
-		info, err := f.Stat()
-		if err != nil || !info.Mode().IsRegular() || info.Size() != size {
-			_ = f.Close()
-			return nil, errors.Join(errArtifactStorage, err)
-		}
-		return f, nil
-	case kind == "object_store" && location != "":
+	if kind == "object_store" && location != "" {
 		if s.OpenObjectStoreArtifact == nil {
 			return nil, errArtifactStorage
 		}
 		return s.OpenObjectStoreArtifact(ctx, project, location)
-	case body != nil:
-		return inlineContent{bytes.NewReader(body)}, nil
 	}
-	return nil, errArtifactStorage
+	return software.OpenStored(kind, location, size, body)
 }
 
 // storeArtifactFile moves a finished upload to its final place and returns that path.

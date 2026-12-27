@@ -2,7 +2,6 @@ package version_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/base64"
 	"net/http"
 	"os"
@@ -12,88 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/app"
 	"hiops/internal/delivery/version"
-	delivwire "hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
-	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
-
-// TestMigrationV147ThreeWayPostgres verifies Migration v147 across fresh install,
-// idempotent replay, and step upgrade from v146 with existing rows (开发指南「加一张表或改表」).
-func TestMigrationV147ThreeWayPostgres(t *testing.T) {
-	ctx := context.Background()
-
-	// 1. Fresh install + 2. Idempotent replay.
-	h := sampleproduct.NewClusterHarness(t, 0)
-	if _, err := h.DB.ExecContext(ctx, version.Schema); err != nil {
-		t.Fatalf("idempotent replay of v147 version.Schema failed: %v", err)
-	}
-	for _, tbl := range []string{
-		"delivery_product_versions",
-		"delivery_version_services",
-		"delivery_version_params",
-		"delivery_version_scripts",
-		"delivery_version_artifacts",
-		"delivery_version_script_approvals",
-	} {
-		var exists bool
-		if err := h.DB.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, tbl).Scan(&exists); err != nil || !exists {
-			t.Fatalf("expected table %s after v147 migration, exists=%v err=%v", tbl, exists, err)
-		}
-	}
-
-	// 3. Step upgrade from v146 with pre-existing rows via real app.New().
-	upDSN := testkit.PostgresDSN(t)
-	upDB, err := sql.Open("postgres", upDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer upDB.Close()
-
-	var upTo146 []store.Migration
-	for _, m := range app.SchemaMigrations() {
-		if m.Version <= 146 {
-			upTo146 = append(upTo146, m)
-		}
-	}
-	tx, err := upDB.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(ctx, tx, upTo146); err != nil {
-		tx.Rollback()
-		t.Fatalf("apply migrations 1..146: %v", err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO exec_runs(id,env_id,kind,name,status) VALUES('pre-v147-run','main','template','pre','succeeded')`); err != nil {
-		tx.Rollback()
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	upSrv, err := app.New(ctx, upDB, app.Options{
-		AdminPassword:  "UpgradeV147!2026",
-		EnvironmentDSN: upDSN,
-		Delivery:       delivwire.Options{CredentialKey: strings.Repeat("6b", 32)},
-	})
-	if err != nil {
-		t.Fatalf("step upgrade to v147 via app.New failed: %v", err)
-	}
-	defer upSrv.Close()
-
-	var maxVer int
-	if err := upDB.QueryRowContext(ctx, `SELECT max(version) FROM store_schema_versions`).Scan(&maxVer); err != nil || maxVer < 147 {
-		t.Fatalf("expected store_schema_versions >= 147 after upgrade, got %d err=%v", maxVer, err)
-	}
-	var preRun int
-	if err := upDB.QueryRowContext(ctx, `SELECT count(*) FROM exec_runs WHERE id='pre-v147-run'`).Scan(&preRun); err != nil || preRun != 1 {
-		t.Fatalf("expected pre-v147 exec_runs row preserved across upgrade, got %d err=%v", preRun, err)
-	}
-}
 
 // TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres verifies P5-16:
 //   - Importing sample-erp 1.0.0 & 1.1.0 with Ed25519 signatures (Decision D3)
@@ -102,7 +23,6 @@ func TestMigrationV147ThreeWayPostgres(t *testing.T) {
 //   - Version diff identifies exact 2 changed services, 1 changed script, 1 added param
 //   - Import succeeds even when scripts are unapproved; upgrading 1.0.0 -> 1.1.0 reuses 3 unchanged
 //     scripts automatically and only requires approving the 1 changed script (问题 36)
-//   - Manifest v1 + env delivery_services imports cleanly as read-only env_local version
 func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -251,21 +171,6 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts/register", map[string]any{}, http.StatusOK, &sc110Reg)
 	if !sc110Reg.AllApproved || sc110Reg.ApprovedCount != 4 {
 		t.Fatalf("Z5: expected idempotent /scripts/register to return 4 registered scripts, got %+v", sc110Reg)
-	}
-
-	// 6. Manifest v1 (package.json) + env delivery_services imports as read-only env_local version!
-	envDB := h.EnvDB()
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO delivery_services(id,service_name,service_level,app_id,template_match,deploy_timeout)
- VALUES('v1-svc-1','legacy-order','2',$1,'tpl-legacy',900)`, h.EnvServer().LegacyAppID()); err != nil {
-		t.Fatal(err)
-	}
-	var envLocal version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/import-v1", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/package.json",
-		"product":         "legacy-erp",
-	}, http.StatusCreated, &envLocal)
-	if envLocal.FormatVersion != 1 || envLocal.Scope != version.ScopeEnvLocal || envLocal.EnvID != h.EnvID || len(envLocal.Services) == 0 {
-		t.Fatalf("unexpected env_local v1 import: %+v", envLocal)
 	}
 }
 

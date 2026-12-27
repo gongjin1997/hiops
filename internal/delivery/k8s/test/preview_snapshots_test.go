@@ -130,7 +130,7 @@ func TestPreviewSnapshotsEligibilityPostgres(t *testing.T) {
 	_, h, _ := snapshotFixture(t)
 	base := catalogURL(h, "web", "snapshots")
 	path := base + "?revisionId=rev-old&versionId="
-	for _, version := range []string{"other", "source", "busy", "foreign-1", "unknown", "host", "another", "bad", "wrong"} {
+	for _, version := range []string{"other", "source", "busy", "busy-1", "unknown", "host", "another"} {
 		catalogGET(t, h, path+version, 404, nil)
 	}
 	for _, rev := range []string{"rev-ignored", "rev-pending", "rev-else", "rev-api", "unknown"} {

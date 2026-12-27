@@ -20,8 +20,7 @@ type hostScopeQuerier interface {
 // RequireHostsInEnvironment verifies that every host reference in hosts exists in envID
 // and is neither disabled nor retired (任务书 Z4 第 2 条). When envQ is supplied (the
 // environment-scoped DB/Tx), CMDB host records in envQ are also recognized as valid
-// hosts of envID (after checking node_agents and cmdb_inventory_assets in q for
-// disabled/retired state). Any offending hosts are returned
+// hosts of envID (after checking node_agents in q for disabled/retired state). Any offending hosts are returned
 // together in a 422 ReleaseError so callers reject cross-environment, missing, disabled,
 // or retired targets without any approval workflow.
 func RequireHostsInEnvironment(ctx context.Context, q hostScopeQuerier, envID string, hosts []string, envQ ...hostScopeQuerier) error {
@@ -56,25 +55,6 @@ LIMIT 1`, envID, ref).Scan(&nodeID, &disabled, &retired)
 				problems = append(problems, fmt.Sprintf("%s（已退服）", ref))
 			case disabled:
 				problems = append(problems, fmt.Sprintf("%s（已停用）", ref))
-			}
-			continue
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-
-		// Fallback to CMDB inventory assets scoped to envID (hosts without hiops-agent yet).
-		var assetRetired bool
-		err = q.QueryRowContext(ctx, `
-SELECT (retired_at IS NOT NULL)
-FROM cmdb_inventory_assets
-WHERE project_id=$1
-  AND (id=$2 OR name=$2 OR external_key=$2 OR node_id=$2 OR coalesce(attrs->>'ip','')=$2 OR coalesce(attrs->>'address','')=$2)
-ORDER BY CASE WHEN id=$2 THEN 0 WHEN name=$2 THEN 1 ELSE 2 END, retired_at IS NOT NULL, id
-LIMIT 1`, envID, ref).Scan(&assetRetired)
-		if err == nil {
-			if assetRetired {
-				problems = append(problems, fmt.Sprintf("%s（已退服）", ref))
 			}
 			continue
 		}

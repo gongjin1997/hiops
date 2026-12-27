@@ -208,8 +208,7 @@ func TestDeployPagingTiesAndHistoryPostgres(t *testing.T) {
  INSERT INTO deploy_run_groups(family,id,payload,seq) SELECT 'dp_appgroup_t',key,jsonb_build_object('name','Group '||key),20 FROM unnest(array['c','b','a']) AS key;
  INSERT INTO deploy_run_groups(family,id,payload) VALUES
  ('dp_appgroup_t','wrong','{"groupId":"other","name":"private-marker"}'),
- ('dp_appgroup_t','outside','{"projectId":"other","name":"private-marker"}'),
- ('dp_appmodelgroup_t','legacy','{"name":"private-marker"}')`)
+ ('dp_appgroup_t','outside','{"projectId":"other","name":"private-marker"}')`)
 	for _, tc := range []struct {
 		base string
 		n    int

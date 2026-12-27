@@ -107,7 +107,7 @@ func (i inspection) nodesOf(ctx context.Context, hosts []*host) error {
 	}
 	// 在线与否按读到心跳那一刻的数据库时间算，不按巡检开始时间。
 	rows, err := i.ControlDB.QueryContext(ctx, `SELECT statement_timestamp(),a.asset,a.node,n.id,n.host_asset_id,n.last_seen,n.disabled_at,
- n.retired_at IS NOT NULL OR EXISTS(SELECT 1 FROM cmdb_inventory_assets x WHERE x.project_id=$1 AND x.node_id=n.id AND x.retired_at IS NOT NULL)
+ n.retired_at IS NOT NULL
  FROM unnest($2::text[],$3::text[]) a(asset,node)
  JOIN node_agents n ON n.project_id=$1 AND ((a.node<>'' AND n.id=a.node) OR n.host_asset_id=a.asset)`, i.env, pq.Array(assets), pq.Array(nodes))
 	if err != nil {

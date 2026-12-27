@@ -213,7 +213,7 @@ func b1AckSignedRegistry(t *testing.T, h *sampleproduct.ClusterHarness, host str
 	if err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, h.EnvID, host, "staging", key, 1, false)
+	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, h.EnvID, host, "staging", key, 1)
 	_ = tx.Rollback()
 	if err != nil {
 		t.Fatalf("BuildSignedScriptRegistryTx(%s): %v", host, err)
@@ -513,7 +513,7 @@ esac
 	var runResp stackops.DeployStackOpsCommandRunResponse
 	h.API(http.MethodPost, runPath, b1Map{"expectedBinding": ops2.CommandBinding}, http.StatusOK, &runResp)
 	if len(runResp.JobID) != 32 || runResp.StackID != st.ID || runResp.CommandName != "dual-diff" ||
-		runResp.CommandBinding != ops2.CommandBinding || runResp.Receipt != nil || len(runResp.Receipts) != 2 {
+		runResp.CommandBinding != ops2.CommandBinding || len(runResp.Receipts) != 2 {
 		t.Fatalf("unexpected run response: %+v", runResp)
 	}
 	receiptByHost := map[string]stackops.StackCommandReceipt{}
@@ -968,57 +968,7 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 	if b1OpsJobCounts(t, envDB) != beforeMixed {
 		t.Fatal("a refused group must not create jobs")
 	}
-
-	// 7. Legacy single-host stack backward compatibility (flat receipt + flat GET job, rejects expectedBinding with 409).
-	legacyID := "b1legacy" + store.UID()[:20]
-	legacyDoc, _ := json.Marshal(b1Map{
-		"stackId":    legacyID,
-		"appId":      h.EnvID,
-		"envId":      h.EnvID,
-		"appModelId": tpl.ID,
-		"amVersion":  tpl.Version,
-		"hostName":   "node-a",
-		"hostIp":     "192.0.2.41",
-		"status":     "running",
-	})
-	b1ExecSQL(t, envDB, `INSERT INTO deploy_stack_entries(id, payload) VALUES($1, $2::jsonb)`, legacyID, string(legacyDoc))
-
-	var legacyOps b1OpsView
-	h.API(http.MethodGet, envBase+"/stacks/"+legacyID+"/ops", nil, http.StatusOK, &legacyOps)
-	if !legacyOps.CommandExecutionAvailable || legacyOps.CommandBinding != "" || len(legacyOps.CommandTargets) != 0 {
-		t.Fatalf("legacy single-host ops view mismatch: %+v", legacyOps)
-	}
-	legacyRunPath := envBase + "/stacks/" + legacyID + "/ops/commands/cmd-main/run"
-	if code, _, _ := b1ReadRaw(t, h.DoRaw(http.MethodPost, legacyRunPath, b1Map{"expectedBinding": opsView.CommandBinding}, nil)); code != http.StatusConflict {
-		t.Fatalf("legacy POST run with expectedBinding got HTTP %d, want 409", code)
-	}
-	var legacyRun stackops.DeployStackOpsCommandRunResponse
-	h.API(http.MethodPost, legacyRunPath, b1Map{}, http.StatusOK, &legacyRun)
-	if len(legacyRun.JobID) != 32 || legacyRun.Receipt == nil || len(legacyRun.Receipts) != 0 || legacyRun.CommandBinding != "" ||
-		legacyRun.Receipt.HostName != "node-a" || legacyRun.Receipt.Status != "queued" {
-		t.Fatalf("legacy POST run response mismatch: %+v", legacyRun)
-	}
-	wLeg := b1ClaimAgentWork(t, h, "node-a")
-	if wLeg == nil {
-		t.Fatal("expected node-a to claim legacy job")
-	}
-	b1ReportAgentResult(t, h, "node-a", wLeg, b1Map{"success": true, "exitCode": 0, "message": "legacy-ok"}, http.StatusOK)
-
-	var legacyJob stackops.StackCommandJob
-	h.API(http.MethodGet, envBase+"/stacks/"+legacyID+"/ops/commands/cmd-main/jobs/"+legacyRun.JobID, nil, http.StatusOK, &legacyJob)
-	if legacyJob.Status != "success" || legacyJob.HostName != "node-a" ||
-		legacyJob.TargetID != legacyRun.Receipt.TargetID || legacyJob.FinishedAt == "" ||
-		legacyJob.ExitCode == nil || *legacyJob.ExitCode != 0 || len(legacyJob.Targets) != 0 {
-		t.Fatalf("legacy GET job readback mismatch: %+v", legacyJob)
-	}
-	// Cross-type isolation: querying legacy jobId on modern stack1 -> 404, and modern job1 on legacy stack -> 404!
-	if code, _, _ := b1ReadRaw(t, h.DoRaw(http.MethodGet, envBase+"/stacks/"+stack1.ID+"/ops/commands/cmd-main/jobs/"+legacyRun.JobID, nil, nil)); code != http.StatusNotFound {
-		t.Fatalf("legacy job read on modern stack got HTTP %d, want 404", code)
-	}
-	if code, _, _ := b1ReadRaw(t, h.DoRaw(http.MethodGet, envBase+"/stacks/"+legacyID+"/ops/commands/cmd-main/jobs/"+run1.JobID, nil, nil)); code != http.StatusNotFound {
-		t.Fatalf("modern job read on legacy stack got HTTP %d, want 404", code)
-	}
-	t.Log("S-P608D-B1 adversarial guards, unknown exitCode, partial atomicity, old member rejection, dual authz, revocation & legacy compat verified")
+	t.Log("S-P608D-B1 adversarial guards, unknown exitCode, partial atomicity, old member rejection, dual authz and revocation verified")
 }
 
 func b1ReadRawNoHdr(t *testing.T, resp *http.Response) (int, []byte) {

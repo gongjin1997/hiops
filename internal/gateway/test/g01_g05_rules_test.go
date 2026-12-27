@@ -112,7 +112,7 @@ func assertGatewayRulesDocContracts(t *testing.T, label string, doc openapi.Docu
 		"id", "name", "service", "upstreamAlias", "routerId", "routerUrl", "appId", "appKey",
 		"method", "path", "targetUrl", "queryKeys", "strictQueryKeys", "uriVariables", "parameters",
 		"description", "isLimit", "perMinute", "perHour", "perDay", "needAuthorize",
-		"authAppIds", "authServiceAccounts", "enabled", "default", "revision",
+		"authAppIds", "enabled", "default", "revision",
 	}, []string{"name", "method"})
 	if fmt.Sprint(ruleProps["method"].(map[string]any)["enum"]) != "[GET POST PUT DELETE PATCH HEAD]" {
 		t.Fatalf("%s: NativeRuleInput.method enum = %v", label, ruleProps["method"].(map[string]any)["enum"])
@@ -122,8 +122,8 @@ func assertGatewayRulesDocContracts(t *testing.T, label string, doc openapi.Docu
 		t.Fatalf("%s: Parameter.type enum = %v", label, paramProps["type"].(map[string]any)["enum"])
 	}
 	checkSchema("RuleSaveResult", []string{"id", "revision"}, nil)
-	checkSchema("RuleAuthInput", []string{"needAuthorize", "authAppIds", "authServiceAccounts"}, nil)
-	checkSchema("RuleAuthResult", []string{"id", "needAuthorize", "authAppIds", "authServiceAccounts"}, nil)
+	checkSchema("RuleAuthInput", []string{"needAuthorize", "authAppIds"}, nil)
+	checkSchema("RuleAuthResult", []string{"id", "needAuthorize", "authAppIds"}, nil)
 
 	// Confirm zero duplicate Gateway*-prefixed schemas across all 7 management write routes.
 	for _, dup := range []string{
@@ -224,7 +224,7 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 	assertG05Fields(t, status, raw, nil, "name", "method", "service", "perMinute")
 
 	// Multi-field + nested parameters + queryKeys + secret non-echo.
-	ruleSecrets := []string{"RuleSecretName99", "RuleSecretPath88", "RuleSecretQK77", "RuleSecretParam66", "RuleSecretSA55"}
+	ruleSecrets := []string{"RuleSecretName99", "RuleSecretPath88", "RuleSecretQK77", "RuleSecretParam66"}
 	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
 		"name":        strings.Repeat("x", 151) + "RuleSecretName99",
 		"service":     "orders-api",
@@ -244,7 +244,6 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 			{"type": "magic", "source": "a", "target": "b"},
 			{"type": "static", "target": "invalidLoc", "name": ""},
 		},
-		"authServiceAccounts": []string{"sa\r\nRuleSecretSA55"},
 	})
 	assertG05Fields(t, status, raw, ruleSecrets,
 		"name", "method", "path", "description", "perMinute", "perHour", "perDay", "default", "revision",
@@ -252,7 +251,6 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 		"parameters[0].source", "parameters[0].target", "parameters[0].value",
 		"parameters[1].type",
 		"parameters[2].target", "parameters[2].name",
-		"authServiceAccounts[0]",
 	)
 
 	// Nested wrong types, unknown nested & top-level fields, duplicate keys, secret non-echo.
@@ -438,15 +436,14 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 	}
 
 	// 4. PUT /rules/{id}/auth G05 validation + valid update + read-back + 404 missing id.
-	authSecrets := []string{"AuthSecretApp1", "AuthSecretSA2", "AuthSecretExtra3"}
+	authSecrets := []string{"AuthSecretApp1", "AuthSecretExtra3"}
 	status, raw = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+saved1.ID+"/auth", `{
 		"needAuthorize": "yes",
 		"authAppIds": ["valid-app", "   ", {"nested": "AuthSecretApp1"}],
-		"authServiceAccounts": [123, "sa\r\nAuthSecretSA2"],
 		"extraAuth": {"token": "AuthSecretExtra3"}
 	}`)
 	assertG05Fields(t, status, raw, authSecrets,
-		"needAuthorize", "authAppIds[1]", "authAppIds[2]", "authServiceAccounts[0]", "authServiceAccounts[1]", "extraAuth",
+		"needAuthorize", "authAppIds[1]", "authAppIds[2]", "extraAuth",
 	)
 	status, raw = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+saved1.ID+"/auth", `[]`)
 	assertG05Fields(t, status, raw, nil, "body")
@@ -462,15 +459,14 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 
 	// Valid PUT /rules/{id}/auth with deduplication -> 200 & revision bumped to 3.
 	status, raw = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+saved1.ID+"/auth", map[string]any{
-		"needAuthorize":       true,
-		"authAppIds":          []string{"app-alpha", "app-alpha", "app-beta"},
-		"authServiceAccounts": []string{"sa-one", "sa-one"},
+		"needAuthorize": true,
+		"authAppIds":    []string{"app-alpha", "app-alpha", "app-beta"},
 	})
 	if status != http.StatusOK {
 		t.Fatalf("PUT valid rule auth HTTP %d: %s", status, string(raw))
 	}
 	var authRes gateway.RuleAuthResult
-	if err := json.Unmarshal(raw, &authRes); err != nil || authRes.ID != saved1.ID || !authRes.NeedAuthorize || len(authRes.AuthAppIDs) != 2 || !slices.Equal(authRes.AuthServiceAccounts, []string{"sa-one"}) {
+	if err := json.Unmarshal(raw, &authRes); err != nil || authRes.ID != saved1.ID || !authRes.NeedAuthorize || len(authRes.AuthAppIDs) != 2 {
 		t.Fatalf("unexpected PUT /auth result: %s (err=%v)", string(raw), err)
 	}
 
@@ -480,13 +476,13 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 		t.Fatalf("GET rule detail after auth HTTP %d: %s", status, string(raw))
 	}
 	_ = json.Unmarshal(raw, &detail)
-	if !detail.Rule.NeedAuthorize || detail.Rule.Revision != 3 || len(detail.Rule.AuthAppIDs) != 2 || !slices.Equal(detail.Rule.AuthServiceAccounts, []string{"sa-one"}) {
+	if !detail.Rule.NeedAuthorize || detail.Rule.Revision != 3 || len(detail.Rule.AuthAppIDs) != 2 {
 		t.Fatalf("GET rule detail after auth mismatch: %+v", detail.Rule)
 	}
 
 	// PUT /rules/{id}/auth on nonexistent rule -> 404.
 	status, _ = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/no-such-rule-id/auth", map[string]any{
-		"needAuthorize": true, "authAppIds": []string{"app-alpha"}, "authServiceAccounts": []string{},
+		"needAuthorize": true, "authAppIds": []string{"app-alpha"},
 	})
 	if status != http.StatusNotFound {
 		t.Fatalf("PUT auth on missing rule HTTP %d, want 404", status)
@@ -628,7 +624,7 @@ func TestGatewayRulesConcurrentRevisionAndConflictsPG16(t *testing.T) {
 
 	// Auth update increments revision to 5; stale revision=4 on POST/PUT must fail with 409.
 	h.API(http.MethodPut, rulesPath+"/"+r1.ID+"/auth", map[string]any{
-		"needAuthorize": true, "authAppIds": []string{"app-x"}, "authServiceAccounts": []string{},
+		"needAuthorize": true, "authAppIds": []string{"app-x"},
 	}, http.StatusOK, nil)
 	status, _ = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+r1.ID, map[string]any{
 		"name": "过期修订", "service": "conc-svc", "method": "GET", "path": "/v1/c1", "perMinute": 30, "enabled": true, "revision": 4,
@@ -675,7 +671,7 @@ func TestGatewayRulesPermissionsAndEnvIsolationPG16(t *testing.T) {
 	unauth.AdminCookie, unauth.CSRFCookie = nil, nil
 
 	validRule := map[string]any{"name": "越权规则", "service": "iso-svc", "method": "GET", "path": "/v1/unauth", "perMinute": 10, "enabled": true}
-	validAuth := map[string]any{"needAuthorize": true, "authAppIds": []string{"app-1"}, "authServiceAccounts": []string{}}
+	validAuth := map[string]any{"needAuthorize": true, "authAppIds": []string{"app-1"}}
 
 	for _, tc := range []struct {
 		method string

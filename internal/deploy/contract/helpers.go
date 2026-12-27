@@ -1,18 +1,11 @@
 package contract
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"strings"
 )
 
 func ValidCloudComputeID(id string) bool {
 	return len(id) <= 255 && GroupKey.MatchString(id)
-}
-
-func ResourceNetworkID(parts ...string) string {
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-	return hex.EncodeToString(sum[:])
 }
 
 func ReadIACHosts(raw any) ([]string, error) {

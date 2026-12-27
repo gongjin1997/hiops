@@ -20,8 +20,6 @@ const version = {
   product: 'sample',
   version: 'Build.Tail',
   name: 'End %_Note',
-  scope: 'platform',
-  envId: '',
 }
 const first = {
   envId: 'main',

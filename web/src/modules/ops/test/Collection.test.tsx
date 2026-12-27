@@ -343,12 +343,11 @@ it('非生产不传确认名，能力不足不跳转、不清空、不重复提�
   expect(screen.getByDisplayValue(path)).toBeTruthy()
 })
 
-it('服务端多字段拒绝后保留输入并逐项定位，旧版账号字段的拒绝不再显示', async () => {
+it('服务端多字段拒绝后保留输入并逐项定位', async () => {
   const { posts } = mount({
     post: () =>
       failure(422, {
         fields: [
-          { field: 'executeUser', message: '重复登记' },
           { field: 'hosts', message: '已离线' },
           { field: 'path', message: '路径失效' },
         ],
@@ -358,7 +357,6 @@ it('服务端多字段拒绝后保留输入并逐项定位，旧版账号字段�
   fireEvent.click(submit())
   await screen.findByText('已离线')
   expect(screen.getByText('路径失效')).toBeTruthy()
-  expect(screen.queryByText('重复登记')).toBeNull()
   expect(screen.getByDisplayValue(path)).toBeTruthy()
   expect(posts).toHaveLength(1)
 })
@@ -388,8 +386,8 @@ it('响应归属异常时停止重发并提示核对', async () => {
   expect(posts).toHaveLength(1)
 })
 
-it.each(['personal_token', 'service_account'])('%s 不能发起收集', async (subject) => {
-  const { posts } = mount({ subject })
+it('用访问令牌时不能发起收集', async () => {
+  const { posts } = mount({ subject: 'personal_token' })
   await screen.findByText(T.session)
   expect(screen.queryByText('发起收集')).toBeNull()
   expect(posts).toEqual([])
@@ -421,16 +419,14 @@ it.each(['failed', 'unconfirmed', 'manual_intervention'])(
   },
 )
 
-it.each([
-  { actor: 'another' },
-  { permissions: [read] },
-  { subject: 'personal_token' },
-  { subject: 'service_account' },
-])('下载可见性遵守 $actor $permissions $subject 的限制', async (opts) => {
-  mount({ detail: run(), ...opts })
-  await screen.findByText(T.verified)
-  expect(download()).toBeNull()
-})
+it.each([{ actor: 'another' }, { permissions: [read] }, { subject: 'personal_token' }])(
+  '下载可见性遵守 $actor $permissions $subject 的限制',
+  async (opts) => {
+    mount({ detail: run(), ...opts })
+    await screen.findByText(T.verified)
+    expect(download()).toBeNull()
+  },
+)
 
 it('回执过期没有下载动作', async () => {
   mount({ detail: run('succeeded', { ...file, expiresAt: '2020-02-02T00:00:00Z' }) })

@@ -53,9 +53,9 @@ func init() {
 	// The template picker already publishes this same software projection.
 	delete(schemas, "DistributionFile")
 	openapi.RegisterFragment(openapi.Fragment{Name: "ops_repository_dispatch", Schemas: schemas, Operations: map[string]openapi.OperationOverride{
-		"GET " + repositoryFilesPath: {ResponseSchema: "OpsRepositoryFilePage", Description: "仅返回本环境同应用可分发文本的元数据，需同时具备作业记录读取和分发权限。",
+		"GET " + repositoryFilesPath: {ResponseSchema: "OpsRepositoryFilePage", Description: "只返回本环境软件仓库里的文本制品，不返回内容，需同时具备作业记录读取和分发权限。",
 			QueryParameters: []map[string]any{
-				{"name": "q", "in": "query", "description": "按名称或编号字面检索", "schema": map[string]any{"type": "string"}},
+				{"name": "q", "in": "query", "description": "按文件名、软件名称或编号检索，按字面匹配", "schema": map[string]any{"type": "string"}},
 				{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "default": httpx.DefaultPageSize, "minimum": 1, "maximum": httpx.MaxPageSize}},
 				{"name": "cursor", "in": "query", "description": "同主体、环境、应用和查询的上一页游标", "schema": map[string]any{"type": "string"}},
 			}},
@@ -85,7 +85,7 @@ func (src jobSource) fileCursor(q, id string) string {
 }
 
 func (src jobSource) repositoryBound(w http.ResponseWriter, ctx context.Context, tx *sql.Tx) bool {
-	return src.bound(w, ctx, tx, "software_artifacts") && src.bound(w, ctx, tx, "software_transfer_files")
+	return src.bound(w, ctx, tx, "software_artifacts")
 }
 
 func (s *Service) listRepositoryFiles(w http.ResponseWriter, r *http.Request) {
@@ -136,7 +136,7 @@ func (s *Service) listRepositoryFiles(w http.ResponseWriter, r *http.Request) {
 	if !src.allowed(w, r, tx) || !src.repositoryBound(w, ctx, tx) {
 		return
 	}
-	items, err := software.ListDistributionFiles(ctx, tx, src.app, pg.Query, c.ID, pg.Limit+1, contract.MaxArchive)
+	items, err := software.ListDistributionFiles(ctx, tx, src.env, pg.Query, c.ID, pg.Limit+1, contract.MaxArchive)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -196,17 +196,13 @@ func (s *Service) admitRepositoryFile(w http.ResponseWriter, r *http.Request, tx
 	if !src.allowed(w, r, tx) || !src.repositoryBound(w, ctx, tx) {
 		return
 	}
-	// Stabilize the exact catalog and transfer rows until the acceptance
-	// commits. Never open a location. ResolveDistributionText remains the
-	// authority for ownership, type, path, size, actual bytes and digest.
+	// 锁住这一行直到作业受理。是不是文本、摘要对不对，由 ResolveDistributionText 核对。
 	var present int
-	err := tx.QueryRowContext(ctx, `SELECT 1 FROM software_artifacts a JOIN software_transfer_files f
-        ON f.appid=a.app_id AND f.pathname=CASE WHEN left(a.storage_location,1)='/' THEN a.storage_location ELSE '/'||a.storage_location END
-        WHERE a.app_id=$1 AND a.project_id=$1 AND a.id=$2 FOR SHARE OF a,f`, src.app, req.RepositoryFileID).Scan(&present)
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM software_artifacts WHERE project_id=$1 AND id=$2 FOR SHARE`, src.env, req.RepositoryFileID).Scan(&present)
 	if !fileAvailable(w, err) || !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) || !src.checkAccount(w, ctx, tx, req.ExecuteUser) {
 		return
 	}
-	body, err := software.ResolveDistributionText(ctx, tx, src.app, req.RepositoryFileID, req.RepositoryFileSHA256, contract.MaxArchive)
+	body, err := software.ResolveDistributionText(ctx, tx, src.env, req.RepositoryFileID, req.RepositoryFileSHA256, contract.MaxArchive)
 	if !fileAvailable(w, err) {
 		return
 	}

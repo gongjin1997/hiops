@@ -1,5 +1,4 @@
 {
-  "attachment": "模板附件",
   "sqlObject": "对象文件",
   "forceExecute": "强制执行",
   "missingSource": "尚未选择来源",
@@ -17,7 +16,6 @@
   "mismatch": "登记摘要已改变，请核对并重新选择。",
   "rules": "旧参数不在新脚本的登记范围内，请核对后调整。",
   "inline": "执行前仍需匹配有效的脚本登记。",
-  "filePath": "模板附件路径",
   "sqlFile": "SQL 文件",
   "sqlContent": "SQL 正文",
   "kittingFile": "齐套文件",

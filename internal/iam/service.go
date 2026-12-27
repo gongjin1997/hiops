@@ -108,17 +108,17 @@ func (s *Service) tokenService() token.Service {
 
 func (s *Service) ssoService() sso.Service {
 	return sso.Service{
-		DB:                            s.DB,
-		Routes:                        s.Routes,
-		SecureCookie:                  s.SecureCookie,
-		ExternalURL:                   s.ExternalURL,
-		LegacyProject:                 s.LegacyProject,
-		ActorAuth:                     s.Actor,
-		AllowPasswordAttempt:          s.allowPasswordAttempt,
-		SealSecret:                    s.sealSecret,
-		OpenSecret:                    s.openSecret,
-		IssueSession:                  s.issueSession,
-		SyncLegacyMembershipBindingTx: SyncLegacyMembershipBindingTx,
+		DB:                   s.DB,
+		Routes:               s.Routes,
+		SecureCookie:         s.SecureCookie,
+		ExternalURL:          s.ExternalURL,
+		LegacyProject:        s.LegacyProject,
+		ActorAuth:            s.Actor,
+		AllowPasswordAttempt: s.allowPasswordAttempt,
+		SealSecret:           s.sealSecret,
+		OpenSecret:           s.openSecret,
+		IssueSession:         s.issueSession,
+		SetUserEnvLevelTx:    SetUserEnvLevelTx,
 	}
 }
 

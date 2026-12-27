@@ -14,9 +14,9 @@ import (
 	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 	"hiops/internal/app"
+	"hiops/internal/iam/perm"
 	"hiops/internal/node/enroll"
 	"hiops/internal/release"
-	"hiops/internal/store"
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -1137,12 +1137,6 @@ func TestHostEnrollmentRejectsChangedAuthorityAndTargetPostgres(t *testing.T) {
 	claim(identityChanged, 200)
 	exec("UPDATE node_agents SET address='192.0.2.89' WHERE id=$1", identityChanged.NodeID)
 	observe(identityChanged, 409)
-	paused := issue("paused-node", "192.0.2.91", admin)
-	claim(paused, 200)
-	exec(`INSERT INTO iam_policy_env_bindings(env,source,source_name,name,enabled,creator,updater)
- VALUES('main','fixture','fixture','fixture',false,'fixture','fixture')`)
-	observe(paused, 403)
-	assertEnrollmentNodeState(t, s.DB, paused.NodeID, "", false)
 }
 
 func TestEnrollmentKeepsExistingNodeCredentialsAndCandidatePostgres(t *testing.T) {
@@ -1199,7 +1193,7 @@ func TestNodeLifecycleLeasesPostgres(t *testing.T) {
 INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','lifecycle-test','Lifecycle test','fixture',false);`); err != nil {
 		t.Fatal(err)
 	}
-	if err := iam.SyncLegacyMembershipBindingTx(t.Context(), tx, "managed", "actor", "admin", "test"); err != nil {
+	if err := iam.SetUserEnvLevelTx(t.Context(), tx, "managed", "actor", perm.LevelManage); err != nil {
 		t.Fatal(err)
 	}
 	for _, node := range []struct{ id, project, name, address string }{
@@ -1555,43 +1549,6 @@ func TestNodeRuntimeReportPostgres(t *testing.T) {
 	}
 	poll(agentproto.HeartbeatPath, reg.Token, "2.0.0", 401)
 	read("disabled")
-}
-
-func TestAgentReportUpgradeFrom196Postgres(t *testing.T) {
-	db := environmentTestDB(t)
-	ctx := t.Context()
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	migrations := app.SchemaMigrations()
-	i := 0
-	for i < len(migrations) && migrations[i].Version < 197 {
-		i++
-	}
-	if i == len(migrations) || migrations[i].Version != 197 || migrations[i-1].Version != 196 {
-		t.Fatal("missing report migration")
-	}
-	if err := store.ApplyMigrations(ctx, tx, migrations[:i]); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO env_environments(id,name) VALUES('main','默认环境') ON CONFLICT DO NOTHING;
- INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen)
- VALUES ('existing','main','existing','staging','192.0.2.20','fixture',now())`); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if err := store.ApplyMigrations(ctx, tx, migrations[:i+1]); err != nil {
-			t.Fatal(err)
-		}
-		var preserved bool
-		if err := tx.QueryRowContext(ctx, `SELECT last_seen=now() AND token_hash='fixture' AND project_id='main' AND
-    reported_version IS NULL AND reported_revision IS NULL AND poll_observed_at IS NULL AND poll_protocol IS NULL AND last_legacy_poll_at IS NULL
-    FROM node_agents WHERE id='existing'`).Scan(&preserved); err != nil || !preserved {
-			t.Fatal("changed historical node", preserved, err)
-		}
-	}
 }
 
 // elfHeader 只有程序文件头，足够平台认出 CPU 架构。

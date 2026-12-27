@@ -1614,12 +1614,10 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 			t.Fatalf("invalid rollback accepted: %v", err)
 		}
 	}
-	update(`UPDATE delivery_product_versions SET scope='env_local', env_id='other' WHERE id=$1`, pv[1].ID)
-	rejectAcceptance()
-	update(`UPDATE delivery_product_versions SET scope='platform', env_id='', product='other' WHERE id=$1`, pv[1].ID)
+	update(`UPDATE delivery_product_versions SET product='other' WHERE id=$1`, pv[1].ID)
 	rejectAcceptance()
 	update(`UPDATE delivery_product_versions SET product=$2 WHERE id=$1`, pv[1].ID, auto.Product)
-	update(`UPDATE delivery_product_versions SET scope='platform', env_id='', manifest_sha256='' WHERE id=$1`, pv[1].ID)
+	update(`UPDATE delivery_product_versions SET manifest_sha256='' WHERE id=$1`, pv[1].ID)
 	rejectAcceptance()
 	update(`UPDATE delivery_product_versions SET manifest_sha256=$2 WHERE id=$1`, pv[1].ID, pv[1].ManifestSHA256)
 	update(`UPDATE delivery_version_artifacts SET artifact_id='wrong' WHERE version_id=$1`, pv[1].ID)

@@ -18,6 +18,7 @@ import (
 	osexec "os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -64,101 +65,6 @@ func isolateP608TLSChild(t *testing.T, testName string) bool {
 		t.Fatalf("isolated P6-08 TLS child failed: %v\n%s", err, string(out))
 	}
 	return true
-}
-
-type p608DiskReadback struct {
-	HostName   string `json:"hostName"`
-	TargetPath string `json:"targetPath"`
-	SizeBytes  int    `json:"sizeBytes"`
-	SHA256     string `json:"sha256"`
-	Matched    bool   `json:"matched"`
-}
-
-type p608SharedSnapshot struct {
-	SchemaVersion string `json:"schemaVersion"`
-	GeneratedAt   string `json:"generatedAt"`
-	Environment   string `json:"environment"`
-	PeerEnv       string `json:"peerEnvironment"`
-	Template      struct {
-		ID               string   `json:"id"`
-		Name             string   `json:"name"`
-		PinnedVersion    string   `json:"pinnedVersion"`
-		PinnedRevision   string   `json:"pinnedRevision"`
-		NewerVersion     string   `json:"newerVersion"`
-		NewerRevision    string   `json:"newerRevision"`
-		AttachmentID     string   `json:"attachmentId"`
-		AttachmentName   string   `json:"attachmentName"`
-		AttachmentSHA256 string   `json:"attachmentSha256"`
-		Hosts            []string `json:"hosts"`
-		StepKeys         []string `json:"stepKeys"`
-		Scripts          struct {
-			DeployApplyID string `json:"deployApplyScriptId"`
-			ReloadOKID    string `json:"opsReloadScriptId"`
-			Fail42ID      string `json:"opsFail42ScriptId"`
-			StatusProbeID string `json:"statusProbeScriptId"`
-		} `json:"scripts"`
-		APICallRule struct {
-			ID             string `json:"id"`
-			Name           string `json:"name"`
-			AuthType       string `json:"authType"`
-			HasCredentials bool   `json:"hasCredentials"`
-		} `json:"apiCallRule"`
-		StepTypes    json.RawMessage `json:"stepTypes"`
-		DetailV1     json.RawMessage `json:"detailV1"`
-		VersionsList json.RawMessage `json:"versionsList"`
-	} `json:"template"`
-	PrimaryStack struct {
-		StackID        string             `json:"stackId"`
-		ExecutionRunID string             `json:"executionRunId"`
-		Status         string             `json:"status"`
-		DiskReadbacks  []p608DiskReadback `json:"diskReadbacks"`
-		StackDetail    json.RawMessage    `json:"stackDetail"`
-		StackListItem  json.RawMessage    `json:"stackListItem"`
-		ExecutionRun   json.RawMessage    `json:"executionRun"`
-		StackLogs      json.RawMessage    `json:"stackLogs"`
-	} `json:"primaryStack"`
-	StackOps struct {
-		ViewBeforeCheck    json.RawMessage `json:"viewBeforeCheck"`
-		StatusCheckResult  json.RawMessage `json:"statusCheckResult"`
-		ViewAfterCheck     json.RawMessage `json:"viewAfterCheck"`
-		ReloadRunResponse  json.RawMessage `json:"reloadRunResponse"`
-		ReloadJobFinal     json.RawMessage `json:"reloadJobFinal"`
-		Fail42RunResponse  json.RawMessage `json:"fail42RunResponse"`
-		Fail42JobFinal     json.RawMessage `json:"fail42JobFinal"`
-		UnprovenJobSample  json.RawMessage `json:"unprovenJobSample"`
-		StaleBindingStatus int             `json:"staleBindingHttpStatus"`
-	} `json:"stackOps"`
-	ControlledAPI struct {
-		AllowedHits             int             `json:"allowedReceiverHits"`
-		AllowedMethod           string          `json:"allowedMethod"`
-		AllowedPath             string          `json:"allowedPath"`
-		AllowedHMACVerified     bool            `json:"allowedHmacVerified"`
-		AllowedIdempotencyFound bool            `json:"allowedIdempotencyHeaderFound"`
-		AllowedBodyKeys         []string        `json:"allowedBodyKeys"`
-		DisallowedRuleStatus    int             `json:"disallowedRuleHttpStatus"`
-		UnmatchedURLStatus      int             `json:"unmatchedTemplateUrlHttpStatus"`
-		MismatchStackID         string          `json:"mismatchStackId"`
-		MismatchRunID           string          `json:"mismatchRunId"`
-		MismatchHits            int             `json:"mismatchReceiverHits"`
-		MismatchRetryStatus     int             `json:"mismatchRetryHttpStatus"`
-		MismatchStackDetail     json.RawMessage `json:"mismatchStackDetail"`
-		DeletedRuleCreateStatus int             `json:"deletedRuleStackCreateHttpStatus"`
-		DeletedRuleHitsAfter    int             `json:"deletedRuleHitsAfter"`
-	} `json:"controlledApi"`
-	NegativeChecks struct {
-		MissingStackDetailStatus int `json:"missingStackDetailHttpStatus"`
-		MissingStackLogsStatus   int `json:"missingStackLogsHttpStatus"`
-		MissingStackOpsStatus    int `json:"missingStackOpsHttpStatus"`
-		MissingRunStatus         int `json:"missingExecutionRunHttpStatus"`
-		CrossEnvStackStatus      int `json:"crossEnvStackHttpStatus"`
-		CrossEnvLogsStatus       int `json:"crossEnvLogsHttpStatus"`
-		CrossEnvOpsStatus        int `json:"crossEnvOpsHttpStatus"`
-		CrossEnvRunStatus        int `json:"crossEnvRunHttpStatus"`
-		NonMemberStackStatus     int `json:"nonMemberStackHttpStatus"`
-		NonMemberOpsStatus       int `json:"nonMemberOpsHttpStatus"`
-		ViewerExecCommandStatus  int `json:"viewerExecCommandHttpStatus"`
-		ViewerStatusCheckStatus  int `json:"viewerStatusCheckHttpStatus"`
-	} `json:"negativeChecks"`
 }
 
 // TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres verifies all three P6-08 backend gaps
@@ -503,32 +409,21 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		agentWG.Wait()
 	})
 
-	// Seed a template attachment inside main environment DB and verify candidate API readback.
 	mainEnvSrv, err := srv.OpenEnvironment(t.Context(), "main")
 	if err != nil {
 		t.Fatal(err)
 	}
 	mainAppID := mainEnvSrv.LegacyAppID()
-	attachmentID := "p608-app-config-v1"
-	attachmentName := "app-config.conf"
-	attachmentBody := []byte("service=p608-demo\nmode=dual-agent-verified\nversion=1.0.0\n")
-	attachmentSum := sha256.Sum256(attachmentBody)
-	attachmentSHA := hex.EncodeToString(attachmentSum[:])
-	attTx, err := mainEnvSrv.DB.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
+
+	// Upload the config file to the software repository, then pick it from the template editor's candidates.
+	configBody := []byte("service=p608-demo\nmode=dual-agent-verified\nversion=1.0.0\n")
+	configID := uploadArtifact(t, ts, adminClient, "main", "p608-app-config", "1.0.0", "app-config.conf", configBody)
+	candResp, candRaw := doJSON(adminClient, http.MethodGet, "/api/v1/environments/main/deploy/software-files/candidates?q=app-config", nil, nil)
+	var candidates deployapi.SoftwareFileCandidates
+	if err := json.Unmarshal(candRaw, &candidates); err != nil || candResp.StatusCode != http.StatusOK || len(candidates.Items) != 1 || candidates.Items[0].ID != configID {
+		t.Fatalf("uploaded file is not offered: status=%d %+v", candResp.StatusCode, candidates)
 	}
-	if err := testkit.SeedTemplateAttachment(t.Context(), attTx, mainAppID, attachmentID, attachmentName, attachmentBody, "admin"); err != nil {
-		_ = attTx.Rollback()
-		t.Fatal(err)
-	}
-	if err := attTx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	candResp, candRaw := doJSON(adminClient, http.MethodGet, "/api/v1/environments/main/deploy/template-attachments/candidates?q=app-config", nil, nil)
-	if candResp.StatusCode != http.StatusOK || !bytes.Contains(candRaw, []byte(attachmentID)) || !bytes.Contains(candRaw, []byte(attachmentSHA)) {
-		t.Fatalf("template-attachments candidate readback failed: status=%d", candResp.StatusCode)
-	}
+	configSHA := candidates.Items[0].SHA256
 
 	// Register 4 scripts via real /ops/scripts API (auto-registered as approved; hiops-agent nodes auto-sync signed cache).
 	registerScript := func(name, desc, content string, rules map[string]string) ops.ScriptRecord {
@@ -637,8 +532,8 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 			{
 				"key": "distribute-cfg", "type": "sendFile", "name": "分发配置文件",
 				"config": map[string]any{
-					"hosts":      "${targetHosts}",
-					"filePath":   attachmentID,
+					"hosts":            "${targetHosts}",
+					"repositoryFileId": configID, "repositoryFileSha256": configSHA,
 					"targetPath": "/opt/hiops/files/p608/app-config.conf",
 					"execUser":   currentUser.Username,
 					"mode":       0600,
@@ -795,7 +690,6 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	}
 
 	// Verify physical disk files written by BOTH real hiops-agent nodes and SHA-256 digests!
-	diskReadbacks := make([]p608DiskReadback, 0, len(hostNames))
 	for _, host := range hostNames {
 		physPath := filepath.Join(agentExchangeRoots[host], mainAppID, "staging", "p608", "app-config.conf")
 		data, rerr := os.ReadFile(physPath)
@@ -804,17 +698,9 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		}
 		sum := sha256.Sum256(data)
 		gotSHA := hex.EncodeToString(sum[:])
-		matched := gotSHA == attachmentSHA && bytes.Equal(data, attachmentBody)
-		if !matched {
-			t.Fatalf("disk SHA-256 mismatch on %s: got=%s want=%s", host, gotSHA, attachmentSHA)
+		if gotSHA != configSHA || !bytes.Equal(data, configBody) {
+			t.Fatalf("disk SHA-256 mismatch on %s: got=%s want=%s", host, gotSHA, configSHA)
 		}
-		diskReadbacks = append(diskReadbacks, p608DiskReadback{
-			HostName:   host,
-			TargetPath: "/opt/hiops/files/p608/app-config.conf",
-			SizeBytes:  len(data),
-			SHA256:     gotSHA,
-			Matched:    matched,
-		})
 	}
 
 	// Reconcile SAME run across 4 endpoints: /executions/{runId}, /deploy/stacks, /deploy/stacks/{id}, /deploy/stacks/{id}/logs.
@@ -862,7 +748,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		t.Fatalf("unexpected step target layout: file=%d script=%d api=%d", len(sendFileStep.Targets), len(scriptStep.Targets), len(apiStep.Targets))
 	}
 	for _, tgt := range sendFileStep.Targets {
-		if tgt.Status != execution.StatusSucceeded || !bytes.Contains(tgt.Output, []byte(attachmentSHA)) {
+		if tgt.Status != execution.StatusSucceeded || !bytes.Contains(tgt.Output, []byte(configSHA)) {
 			t.Fatalf("sendFile target %s missing SHA-256 receipt", tgt.TargetKey)
 		}
 	}
@@ -1210,9 +1096,10 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	gotAllowedIdem := allowedIdemFound
 	gotAllowedKeys := append([]string(nil), allowedBodyKeys...)
 	apiMu.Unlock()
-	if gotAllowedHits != 1 || gotAllowedMethod != http.MethodPost || gotAllowedPath != "/v1/p608/release-hook" || !gotAllowedHMAC || !gotAllowedIdem {
-		t.Fatalf("controlled HTTPS sendAPI receiver proof failed: hits=%d method=%s path=%s hmac=%v idem=%v",
-			gotAllowedHits, gotAllowedMethod, gotAllowedPath, gotAllowedHMAC, gotAllowedIdem)
+	if gotAllowedHits != 1 || gotAllowedMethod != http.MethodPost || gotAllowedPath != "/v1/p608/release-hook" || !gotAllowedHMAC || !gotAllowedIdem ||
+		!slices.Equal(gotAllowedKeys, []string{"dryRun", "note", "schemaRev"}) {
+		t.Fatalf("controlled HTTPS sendAPI receiver proof failed: hits=%d method=%s path=%s hmac=%v idem=%v keys=%v",
+			gotAllowedHits, gotAllowedMethod, gotAllowedPath, gotAllowedHMAC, gotAllowedIdem, gotAllowedKeys)
 	}
 
 	// Global zero-leak verification across ALL captured payloads!
@@ -1251,92 +1138,6 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		checkNoLeak(label, payload)
 	}
 
-	// Optional export of reusable desensitized shared snapshot for frontend & Home alignment.
-	if exportPath := strings.TrimSpace(os.Getenv("HIOPS_P608_EXPORT_SHARED_JSON")); exportPath != "" {
-		listItemRaw, _ := json.Marshal(matchedListItem)
-		var snap p608SharedSnapshot
-		snap.SchemaVersion = "p6-08-backend-real-agent-v1"
-		snap.GeneratedAt = time.Now().UTC().Format(time.RFC3339)
-		snap.Environment = "main"
-		snap.PeerEnv = peerEnv.ID
-		snap.Template.ID = tplV1.ID
-		snap.Template.Name = tplV1.Name
-		snap.Template.PinnedVersion = tplV1.Version
-		snap.Template.PinnedRevision = tplV1.Revision
-		snap.Template.NewerVersion = tplV2.Version
-		snap.Template.NewerRevision = tplV2.Revision
-		snap.Template.AttachmentID = attachmentID
-		snap.Template.AttachmentName = attachmentName
-		snap.Template.AttachmentSHA256 = attachmentSHA
-		snap.Template.Hosts = hostNames
-		snap.Template.StepKeys = []string{"distribute-cfg", "apply-svc", "notify-upstream"}
-		snap.Template.Scripts.DeployApplyID = deployScript.ID
-		snap.Template.Scripts.ReloadOKID = reloadScript.ID
-		snap.Template.Scripts.Fail42ID = fail42Script.ID
-		snap.Template.Scripts.StatusProbeID = probeScript.ID
-		snap.Template.APICallRule.ID = createdRule.ID
-		snap.Template.APICallRule.Name = createdRule.Name
-		snap.Template.APICallRule.AuthType = createdRule.AuthType
-		snap.Template.APICallRule.HasCredentials = createdRule.HasCredentials
-		snap.Template.StepTypes = stepTypesRaw
-		snap.Template.DetailV1 = tplDetailRaw
-		snap.Template.VersionsList = versionsRaw
-		snap.PrimaryStack.StackID = primaryStack.ID
-		snap.PrimaryStack.ExecutionRunID = primaryStack.ExecutionRunID
-		snap.PrimaryStack.Status = stackDetail.Status
-		snap.PrimaryStack.DiskReadbacks = diskReadbacks
-		snap.PrimaryStack.StackDetail = stackRaw
-		snap.PrimaryStack.StackListItem = listItemRaw
-		snap.PrimaryStack.ExecutionRun = execRaw
-		snap.PrimaryStack.StackLogs = logsRaw
-		snap.StackOps.ViewBeforeCheck = opsViewRaw1
-		snap.StackOps.StatusCheckResult = chkRaw
-		snap.StackOps.ViewAfterCheck = opsViewRaw2
-		snap.StackOps.ReloadRunResponse = reloadRunRaw
-		snap.StackOps.ReloadJobFinal = reloadJobRaw
-		snap.StackOps.Fail42RunResponse = failRunRaw
-		snap.StackOps.Fail42JobFinal = failJobRaw
-		snap.StackOps.UnprovenJobSample = unprovenRaw
-		snap.StackOps.StaleBindingStatus = staleResp.StatusCode
-		snap.ControlledAPI.AllowedHits = gotAllowedHits
-		snap.ControlledAPI.AllowedMethod = gotAllowedMethod
-		snap.ControlledAPI.AllowedPath = gotAllowedPath
-		snap.ControlledAPI.AllowedHMACVerified = gotAllowedHMAC
-		snap.ControlledAPI.AllowedIdempotencyFound = gotAllowedIdem
-		snap.ControlledAPI.AllowedBodyKeys = gotAllowedKeys
-		snap.ControlledAPI.DisallowedRuleStatus = disallowedRuleResp.StatusCode
-		snap.ControlledAPI.UnmatchedURLStatus = unmatchedResp.StatusCode
-		snap.ControlledAPI.MismatchStackID = mmStack.ID
-		snap.ControlledAPI.MismatchRunID = mmStack.ExecutionRunID
-		snap.ControlledAPI.MismatchHits = int(mismatchHits.Load())
-		snap.ControlledAPI.MismatchRetryStatus = mmRetryResp.StatusCode
-		snap.ControlledAPI.MismatchStackDetail = mmDetailRaw
-		snap.ControlledAPI.DeletedRuleCreateStatus = deletedRuleStackResp.StatusCode
-		snap.ControlledAPI.DeletedRuleHitsAfter = int(mismatchHits.Load())
-		snap.NegativeChecks.MissingStackDetailStatus = missingStackResp.StatusCode
-		snap.NegativeChecks.MissingStackLogsStatus = missingLogsResp.StatusCode
-		snap.NegativeChecks.MissingStackOpsStatus = missingOpsResp.StatusCode
-		snap.NegativeChecks.MissingRunStatus = missingRunResp.StatusCode
-		snap.NegativeChecks.CrossEnvStackStatus = crossStackResp.StatusCode
-		snap.NegativeChecks.CrossEnvLogsStatus = crossLogsResp.StatusCode
-		snap.NegativeChecks.CrossEnvOpsStatus = crossOpsResp.StatusCode
-		snap.NegativeChecks.CrossEnvRunStatus = crossRunResp.StatusCode
-		snap.NegativeChecks.NonMemberStackStatus = nonMemberStackResp.StatusCode
-		snap.NegativeChecks.NonMemberOpsStatus = nonMemberOpsResp.StatusCode
-		snap.NegativeChecks.ViewerExecCommandStatus = viewerCmdResp.StatusCode
-		snap.NegativeChecks.ViewerStatusCheckStatus = viewerChkResp.StatusCode
-		encoded, merr := json.MarshalIndent(snap, "", "  ")
-		if merr != nil {
-			t.Fatal(merr)
-		}
-		checkNoLeak("exportedSharedSnapshot", encoded)
-		if err := os.WriteFile(exportPath, append(encoded, '\n'), 0644); err != nil {
-			t.Fatalf("write exported shared snapshot failed: %v", err)
-		}
-		if err := os.Chmod(exportPath, 0644); err != nil {
-			t.Fatal(err)
-		}
-	}
 	fmt.Printf("P6-08 real-agent E2E PASS: stack=%s run=%s reloadJob=%s fail42Job=%s mismatchStack=%s\n",
 		primaryStack.ID, primaryStack.ExecutionRunID, reloadAck.JobID, failAck.JobID, mmStack.ID)
 }

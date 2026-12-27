@@ -210,8 +210,7 @@ export interface StackOpsView {
   checkSequence?: number
   commandExecutionAvailable?: boolean
   commandBinding?: string
-  commandTarget?: { memberId: string; hostName: string; channel: string }
-  commandTargets?: { memberId: string; hostName: string; channel: string }[]
+  commandTargets?: { memberId: string; hostName: string }[]
   commandUnavailableReason?: string
   members?: { memberId: string; hostName: string }[]
   statusCheckResults?: unknown[]

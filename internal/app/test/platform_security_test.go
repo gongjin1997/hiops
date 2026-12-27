@@ -37,7 +37,6 @@ import (
 	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/execution"
 	"hiops/internal/iam/ldap"
-	iampassword "hiops/internal/iam/password"
 	"hiops/internal/keyring"
 	"hiops/internal/keyring/rotate"
 	"hiops/internal/objectstore"
@@ -331,7 +330,7 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 	cookie := loginRes.Result().Cookies()[0]
 
 	canonicalAPIGets := []string{
-		"/api/v1/session",
+		"/api/v1/me",
 		"/api/v1/accounts",
 		"/api/v1/environments",
 		"/api/v1/system/environments",
@@ -343,15 +342,12 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		"/api/v1/environments/main/configs",
 		"/api/v1/environments/main/artifacts",
 		"/api/v1/environments/main/releases",
-		"/api/v1/environments/main/changes",
-		"/api/v1/environments/main/inventory",
-		"/api/v1/environments/main/operations",
 		"/api/v1/environments/main/settings",
 		"/api/v1/environments/main/workflows",
 		"/api/v1/environments/main/schedules",
 		"/api/v1/environments/main/telemetry",
 		"/api/v1/environments/main/incidents",
-		"/api/v1/environments/main/gateway",
+		"/api/v1/environments/main/gateway/rules",
 		"/api/v1/environments/main/node-enrollments",
 		"/api/v1/environments/main/host-services",
 	}
@@ -490,23 +486,22 @@ func TestMigrationsReplayAndFrozenRows(t *testing.T) {
 	}
 }
 
-func TestFreshInstallExcludesDemoAndRetiredMenus(t *testing.T) {
+func TestFreshInstallExcludesDemoRecords(t *testing.T) {
 	db := environmentTestDB(t)
 	if _, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword}); err != nil {
 		t.Fatal(err)
 	}
-	var demoProjects, demoNodes, retiredMenus int
+	var demoProjects, demoNodes int
 	var hasBootstrapKeys bool
 	if err := db.QueryRow(`SELECT
  (SELECT count(*) FROM env_environments WHERE id='demo' OR name='演示环境'),
  (SELECT count(*) FROM node_agents WHERE id='demo-local'),
- (SELECT count(*) FROM iam_menu_overrides WHERE menu_item_id IN (103,220,291,349) OR url LIKE '%workspace%'),
- to_regclass('bootstrap_keys') IS NOT NULL`).Scan(&demoProjects, &demoNodes, &retiredMenus, &hasBootstrapKeys); err != nil {
+ to_regclass('bootstrap_keys') IS NOT NULL`).Scan(&demoProjects, &demoNodes, &hasBootstrapKeys); err != nil {
 		t.Fatal(err)
 	}
-	if demoProjects != 0 || demoNodes != 0 || retiredMenus != 0 || hasBootstrapKeys {
-		t.Fatalf("fresh install leaked retired artifacts: demoProjects=%d demoNodes=%d retiredMenus=%d bootstrapKeys=%t",
-			demoProjects, demoNodes, retiredMenus, hasBootstrapKeys)
+	if demoProjects != 0 || demoNodes != 0 || hasBootstrapKeys {
+		t.Fatalf("fresh install leaked retired artifacts: demoProjects=%d demoNodes=%d bootstrapKeys=%t",
+			demoProjects, demoNodes, hasBootstrapKeys)
 	}
 }
 
@@ -518,16 +513,6 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-
-	// 1. Built-in menu overrides start empty and retired menu_i18n table is dropped.
-	var menuRows int
-	var hasMenuI18n bool
-	if err := db.QueryRow(`SELECT (SELECT count(*) FROM iam_menu_overrides), to_regclass($1) IS NOT NULL`, store.BootstrapTablePrefix+"menu_i18n").Scan(&menuRows, &hasMenuI18n); err != nil {
-		t.Fatal(err)
-	}
-	if menuRows != 0 || hasMenuI18n {
-		t.Fatalf("fresh install must not seed menu tables or keep menu_i18n: items=%d hasMenuI18n=%t", menuRows, hasMenuI18n)
-	}
 
 	// 2. Built-in dictionary: single config_dictionaries table only (legacy tables dropped), exact row count, unique codes, referential integrity, neutral labels, no retired product catalog.
 	var oldPlatExists, oldDelivExists bool
@@ -593,86 +578,6 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 	}
 	if e := entries["0104"]; e.name != "执行超时" || e.desc != "执行通道超时" || e.ext1 != "timeOutJob" {
 		t.Fatalf("serviceType 0104 not neutralized: %+v", e)
-	}
-
-	// 3. Built-in artifact path rules: single unified delivery_artifact_rulesets / delivery_artifact_rules tables
-	// (legacy path_ruleset / path_rule tables dropped), one neutral example ruleset "通用交付" with 6 valid rules.
-	var hasLegacySets, hasLegacyRules bool
-	if err := envDB.QueryRow(`SELECT to_regclass('`+store.BootstrapTablePrefix+`path_ruleset') IS NOT NULL, to_regclass('`+store.BootstrapTablePrefix+`path_rule') IS NOT NULL`).Scan(&hasLegacySets, &hasLegacyRules); err != nil || hasLegacySets || hasLegacyRules {
-		t.Fatalf("legacy artifact rule tables still exist: sets=%t rules=%t err=%v", hasLegacySets, hasLegacyRules, err)
-	}
-	setRows, err := envDB.Query(`SELECT id, name FROM delivery_artifact_rulesets ORDER BY id`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer setRows.Close()
-	sets := map[string]string{}
-	for setRows.Next() {
-		var id, name string
-		if err := setRows.Scan(&id, &name); err != nil {
-			t.Fatal(err)
-		}
-		if _, dup := sets[id]; dup {
-			t.Fatalf("duplicate path ruleset key %q", id)
-		}
-		sets[id] = name
-	}
-	if err := setRows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if len(sets) != 1 || sets["general-delivery-default"] != "通用交付" {
-		t.Fatalf("expected single neutral example ruleset, got %v", sets)
-	}
-
-	ruleRows, err := envDB.Query(`SELECT id, ruleset_id, name, coalesce(name_cn,''), coalesce(storage_rule,''), variables::text FROM delivery_artifact_rules ORDER BY id`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ruleRows.Close()
-	ruleIDs := map[string]bool{}
-	ruleNames := map[string]bool{}
-	gotCN := map[string]bool{}
-	for ruleRows.Next() {
-		var id, rulesetID, name, nameCN, storeRule, varsRaw string
-		if err := ruleRows.Scan(&id, &rulesetID, &name, &nameCN, &storeRule, &varsRaw); err != nil {
-			t.Fatal(err)
-		}
-		if ruleIDs[id] {
-			t.Fatalf("duplicate path rule id %q", id)
-		}
-		ruleIDs[id] = true
-		if ruleNames[name] {
-			t.Fatalf("duplicate path rule name %q", name)
-		}
-		ruleNames[name] = true
-		if _, ok := sets[rulesetID]; !ok {
-			t.Fatalf("path rule %q references missing ruleset %s", id, rulesetID)
-		}
-		if storeRule == "" {
-			t.Fatalf("path rule %q has empty object store rule", id)
-		}
-		var vars []map[string]string
-		if err := json.Unmarshal([]byte(varsRaw), &vars); err != nil || len(vars) == 0 {
-			t.Fatalf("path rule %q has invalid variables %s: %v", id, varsRaw, err)
-		}
-		for _, v := range vars {
-			if v["varname"] == "" || v["scope"] == "" || v["mapfield"] == "" {
-				t.Fatalf("path rule %q variable incomplete: %v", id, v)
-			}
-		}
-		gotCN[nameCN] = true
-	}
-	if err := ruleRows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	wantCN := []string{"镜像", "基础镜像", "交付清单", "部署模板", "部署包", "环境参数"}
-	if len(ruleIDs) != len(wantCN) {
-		t.Fatalf("expected %d built-in path rules, got %d (%v)", len(wantCN), len(ruleIDs), gotCN)
-	}
-	for _, label := range wantCN {
-		if !gotCN[label] {
-			t.Fatalf("missing built-in path rule %q in %v", label, gotCN)
-		}
 	}
 }
 
@@ -1418,106 +1323,6 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	}
 }
 
-func TestP413MigrationsV132AndV133ReplayAndUpgradePostgres(t *testing.T) {
-	ctx := context.Background()
-	db := environmentTestDB(t)
-	all := app.SchemaMigrations()
-	if len(all) == 0 || all[len(all)-1].Version < 133 {
-		t.Fatalf("expected schema migrations >= 133")
-	}
-
-	// 1. Step-upgrade from v131 with historical empty signature_version in legacy object store table.
-	var pre132, upTo133, v132And133 []store.Migration
-	for _, m := range all {
-		if m.Version <= 131 {
-			pre132 = append(pre132, m)
-		}
-		if m.Version <= 133 {
-			upTo133 = append(upTo133, m)
-		}
-		if m.Version == 132 || m.Version == 133 {
-			v132And133 = append(v132And133, m)
-		}
-	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(ctx, tx, pre132); err != nil {
-		_ = tx.Rollback()
-		t.Fatalf("apply migrations up to v131: %v", err)
-	}
-	adminHash, err := iampassword.Hash(testEnvironmentPassword)
-	if err != nil {
-		_ = tx.Rollback()
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO projects(id,name) VALUES('main','默认环境') ON CONFLICT DO NOTHING`); err != nil {
-		_ = tx.Rollback()
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO users(id,username,name,password_hash,is_admin) VALUES('initial-admin','admin','平台管理员',$1,true) ON CONFLICT DO NOTHING`, adminHash); err != nil {
-		_ = tx.Rollback()
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO memberships(project_id,user_id,role) VALUES('main','initial-admin','admin') ON CONFLICT DO NOTHING`); err != nil {
-		_ = tx.Rollback()
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO `+store.BootstrapObjectStoreTable+`(id,name,host,access_keyid,secret_accesskey,cache_path,created_by,signature_version)
-VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::bytea,'\x02'::bytea,'/tmp','tester','')`); err != nil {
-		_ = tx.Rollback()
-		t.Fatalf("seed legacy empty signature_version row: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	// Apply v132 and v133.
-	tx2, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(ctx, tx2, upTo133); err != nil {
-		_ = tx2.Rollback()
-		t.Fatalf("upgrade to v132/v133 failed: %v", err)
-	}
-	if err := tx2.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	var sigVer string
-	if err := db.QueryRowContext(ctx, `SELECT signature_version FROM `+store.BootstrapObjectStoreTable+` WHERE id='store-legacy-v2'`).Scan(&sigVer); err != nil || sigVer != "v2" {
-		t.Fatalf("expected v132 backfill signature_version='v2', got %q err=%v", sigVer, err)
-	}
-
-	// 2. Replay v132 and v133 directly on v133 schema (idempotency check), then upgrade all the way to latest.
-	tx3, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range v132And133 {
-		if _, err := tx3.ExecContext(ctx, m.DDL); err != nil {
-			_ = tx3.Rollback()
-			t.Fatalf("replay migration v%d failed: %v", m.Version, err)
-		}
-	}
-	if err := tx3.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	// 3. The program upgrades to the latest version and keeps the store.
-	srv, err := New(ctx, db, Options{AdminPassword: testEnvironmentPassword, Delivery: wire.Options{CredentialKey: strings.Repeat("7c", 32)}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = srv.Close() })
-	envDB := mainEnvDB(t, srv)
-	if err := envDB.QueryRowContext(ctx, `SELECT signature_version FROM delivery_object_stores WHERE id='store-legacy-v2'`).Scan(&sigVer); err != nil || sigVer != "v2" {
-		t.Fatalf("expected store-legacy-v2 preserved in env schema with signature_version='v2', got %q err=%v", sigVer, err)
-	}
-}
-
 func TestIssue24PlatformOnlyRegisteredOutboundAndCredentialReentryPostgres(t *testing.T) {
 	t.Cleanup(func() {
 		outbound.SetOutboundPolicyProvider(nil)
@@ -1885,12 +1690,11 @@ func TestDeliveryDomainFieldErrorsPostgres(t *testing.T) {
 	assertFieldErr("POST", "/api/v1/environments/main/delivery/projects", map[string]any{"name": "", "scenario": "invalid"}, "scenario")
 	assertFieldErr("POST", "/api/v1/environments/main/site/certificates", map[string]any{"name": ""}, "name")
 	assertFieldErr("POST", "/api/v1/environments/main/site/prechecks", map[string]any{"versionId": ""}, "versionId")
-	assertFieldErr("POST", "/api/v1/environments/main/site/inventory/confirm", map[string]any{"serviceName": ""}, "serviceName")
 	assertFieldErr("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": ""}, "manifestRelPath")
 }
 
 // TestDeliveryParamsG04AndK02Postgres verifies P5-24 G04 & K02 end-to-end:
-// - global/service/spec param CRUD, batch import, secret masking, audited reveal;
+// - global/service param CRUD, batch import, secret masking, audited reveal;
 // - K02 rejects foreign appid with 422 VALIDATION_FAILED (details.fields.appid);
 // - unified parameter history records mutations from both /delivery/params/* and /site/plan with secrets redacted.
 func TestDeliveryParamsG04AndK02Postgres(t *testing.T) {
@@ -1958,20 +1762,7 @@ func TestDeliveryParamsG04AndK02Postgres(t *testing.T) {
 		"appid": "main", "mapping": "order-api", "key": "RATE_LIMIT", "value": "350", "description": "扩容调大",
 	}, admin, http.StatusOK, nil)
 
-	// 4. Spec param create + invalid unit rejected with 422 field error.
-	identityRequest(t, h, "POST", "/api/v1/environments/main/delivery/params/specs", map[string]any{
-		"serviceName": "order-api", "appId": "main", "templateMatch": "order-api", "parameterName": "default",
-		"cpuApply": "bad-cpu", "cpuLimit": "1", "memoryApply": "512Mi", "memoryLimit": "1Gi", "nodeApply": 2,
-	}, admin, http.StatusUnprocessableEntity, nil)
-	var createdSpec struct {
-		ID string `json:"id"`
-	}
-	identityRequest(t, h, "POST", "/api/v1/environments/main/delivery/params/specs", map[string]any{
-		"serviceName": "order-api", "appId": "main", "templateMatch": "order-api", "parameterName": "default",
-		"cpuApply": "500m", "cpuLimit": "2", "memoryApply": "512Mi", "memoryLimit": "2Gi", "nodeApply": 2,
-	}, admin, http.StatusCreated, &createdSpec)
-
-	// 5. Site plan parameter save also writes to unified delivery_param_history.
+	// 4. Site plan parameter save also writes to unified delivery_param_history.
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/site/plan", map[string]any{
 		"product": "sample-erp",
 		"parameters": []map[string]any{
@@ -1979,7 +1770,7 @@ func TestDeliveryParamsG04AndK02Postgres(t *testing.T) {
 		},
 	}, admin, http.StatusOK, nil)
 
-	// 6. History contains all categories and never exposes raw secret value!
+	// 5. History contains all categories and never exposes raw secret value!
 	var hist struct {
 		Items []struct {
 			Category  string `json:"category"`
@@ -1991,8 +1782,8 @@ func TestDeliveryParamsG04AndK02Postgres(t *testing.T) {
 		} `json:"items"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/environments/main/delivery/params/history?limit=50", nil, admin, http.StatusOK, &hist)
-	if len(hist.Items) < 5 {
-		t.Fatalf("expected >=5 parameter history entries, got %d: %+v", len(hist.Items), hist.Items)
+	if len(hist.Items) < 4 {
+		t.Fatalf("expected >=4 parameter history entries, got %d: %+v", len(hist.Items), hist.Items)
 	}
 	cats := map[string]bool{}
 	for _, it := range hist.Items {
@@ -2001,7 +1792,7 @@ func TestDeliveryParamsG04AndK02Postgres(t *testing.T) {
 			t.Fatalf("secret leaked or unredacted in param history: %+v", it)
 		}
 	}
-	for _, wantCat := range []string{"global", "service", "spec", "site_plan"} {
+	for _, wantCat := range []string{"global", "service", "site_plan"} {
 		if !cats[wantCat] {
 			t.Fatalf("expected history category %q in %+v", wantCat, cats)
 		}

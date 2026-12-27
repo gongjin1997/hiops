@@ -287,6 +287,8 @@ func SchemaMigrations() []store.Migration {
 		{Version: 199, Name: "交付版本可以停用，停用后不出现在新建交付工程里", DDL: version.VersionDisableSchema, PerEnvironment: false},
 		{Version: 200, Name: "删掉已下线的 Salt 留下的表和列", DDL: saltschema.Drop, PerEnvironment: true},
 		{Version: 201, Name: "去掉 Salt 的权限和升级待办", DDL: saltschema.DropShared, PerEnvironment: false},
+		{Version: 202, Name: "删掉控制库里没有程序在用的表和列，旧资产清单的退役状态记到节点上", DDL: store.DropUnusedControl, PerEnvironment: false},
+		{Version: 203, Name: "删掉环境库里没有程序在用的表和列", DDL: store.DropUnusedEnvironment, PerEnvironment: true},
 	}
 }
 

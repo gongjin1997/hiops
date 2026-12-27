@@ -173,9 +173,6 @@ func RotateAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, batchSize i
 		{"iam_mfa", rotateIAMMFA},
 		{"nodes.script_signing_keys", rotateNodeScriptKeys},
 		{"notification_channels", rotateNotificationChannels},
-		// Retired approval data still needs re-encryption before the old key is removed.
-		{"approval_notification_channels", rotateApprovalChannels},
-		{"approval_webhook_deliveries", rotateApprovalDeliveries},
 		{"env_integrations", rotateEnvIntegrations},
 		{databaseConnectionStore, rotateDatabaseConnections},
 	}
@@ -204,12 +201,9 @@ func RotateAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, batchSize i
 			name string
 			fn   func(context.Context, *sql.DB, envScope, *keyring.Keyring, int) (int64, error)
 		}{
-			{"delivery_object_stores", rotateObjectStores},
 			{"env_api_call_rules", rotateAPICallRules},
-			{"delivery_cert_parameters", rotateCertificates},
 			{"delivery_parameter_versions", rotateDeployParameters},
 			{"config_revision", rotateConfigRevisions},
-			{"config_client", rotateConfigClients},
 		}
 		for _, task := range envTasks {
 			n, err := task.fn(ctx, db, sc, kr, batchSize)
@@ -523,104 +517,6 @@ func rotateNotificationChannels(ctx context.Context, db *sql.DB, schema string, 
 	})
 }
 
-func rotateApprovalChannels(ctx context.Context, db *sql.DB, schema string, kr *keyring.Keyring, batch int) (int64, error) {
-	hdr := keyring.Header(kr.Active())
-	return runBatches(ctx, func() (int, error) {
-		tx, err := beginScopedTx(ctx, db, schema, false)
-		if err != nil {
-			return 0, err
-		}
-		defer tx.Rollback()
-		if ok, err := tableExists(ctx, tx, "approval_notification_channels"); err != nil || !ok {
-			return 0, err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, secret_enc FROM approval_notification_channels
-WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0
-  AND substring(secret_enc FROM 1 FOR $1) IS DISTINCT FROM $2
-ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
-		if err != nil {
-			return 0, err
-		}
-		type item struct {
-			id     string
-			sealed []byte
-		}
-		var todo []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.id, &it.sealed); err != nil {
-				rows.Close()
-				return 0, err
-			}
-			todo = append(todo, it)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return 0, err
-		}
-		for _, it := range todo {
-			owner := "approval-webhook-channel:" + it.id
-			plain, err := kr.Open(owner, it.sealed)
-			if err != nil {
-				return 0, fmt.Errorf("表 %s.approval_notification_channels 记录 id=%s（%s）无法解开，轮换已停止: %w", schema, it.id, owner, err)
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE approval_notification_channels SET secret_enc=$2 WHERE id=$1`, it.id, kr.Seal(owner, plain)); err != nil {
-				return 0, err
-			}
-		}
-		return len(todo), tx.Commit()
-	})
-}
-
-func rotateApprovalDeliveries(ctx context.Context, db *sql.DB, schema string, kr *keyring.Keyring, batch int) (int64, error) {
-	hdr := keyring.Header(kr.Active())
-	return runBatches(ctx, func() (int, error) {
-		tx, err := beginScopedTx(ctx, db, schema, false)
-		if err != nil {
-			return 0, err
-		}
-		defer tx.Rollback()
-		if ok, err := tableExists(ctx, tx, "approval_webhook_deliveries"); err != nil || !ok {
-			return 0, err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, channel_id, secret_enc FROM approval_webhook_deliveries
-WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0
-  AND substring(secret_enc FROM 1 FOR $1) IS DISTINCT FROM $2
-ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
-		if err != nil {
-			return 0, err
-		}
-		type item struct {
-			id, channelID string
-			sealed        []byte
-		}
-		var todo []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.id, &it.channelID, &it.sealed); err != nil {
-				rows.Close()
-				return 0, err
-			}
-			todo = append(todo, it)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return 0, err
-		}
-		for _, it := range todo {
-			owner := "approval-webhook-channel:" + it.channelID
-			plain, err := kr.Open(owner, it.sealed)
-			if err != nil {
-				return 0, fmt.Errorf("表 %s.approval_webhook_deliveries 记录 id=%s（%s）无法解开，轮换已停止: %w", schema, it.id, owner, err)
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE approval_webhook_deliveries SET secret_enc=$2 WHERE id=$1`, it.id, kr.Seal(owner, plain)); err != nil {
-				return 0, err
-			}
-		}
-		return len(todo), tx.Commit()
-	})
-}
-
 func rotateEnvIntegrations(ctx context.Context, db *sql.DB, schema string, kr *keyring.Keyring, batch int) (int64, error) {
 	hdr := keyring.Header(kr.Active())
 	return runBatches(ctx, func() (int, error) {
@@ -663,68 +559,6 @@ ORDER BY scope, kind LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
 				return 0, fmt.Errorf("表 %s.env_integrations 记录 %s/%s（%s）无法解开，轮换已停止: %w", schema, it.scope, it.kind, owner, err)
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE env_integrations SET secret_enc=$3 WHERE scope=$1 AND kind=$2`, it.scope, it.kind, kr.Seal(owner, plain)); err != nil {
-				return 0, err
-			}
-		}
-		return len(todo), tx.Commit()
-	})
-}
-
-func rotateObjectStores(ctx context.Context, db *sql.DB, sc envScope, kr *keyring.Keyring, batch int) (int64, error) {
-	hdr := keyring.Header(kr.Active())
-	return runBatches(ctx, func() (int, error) {
-		tx, err := beginScopedTx(ctx, db, sc.schema, false)
-		if err != nil {
-			return 0, err
-		}
-		defer tx.Rollback()
-		if ok, err := tableExists(ctx, tx, "delivery_object_stores"); err != nil || !ok {
-			return 0, err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, access_keyid, secret_accesskey FROM delivery_object_stores
-WHERE (octet_length(access_keyid) > 0 AND substring(access_keyid FROM 1 FOR $1) IS DISTINCT FROM $2)
-   OR (octet_length(secret_accesskey) > 0 AND substring(secret_accesskey FROM 1 FOR $1) IS DISTINCT FROM $2)
-ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
-		if err != nil {
-			return 0, err
-		}
-		type item struct {
-			id     string
-			ak, sk []byte
-		}
-		var todo []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.id, &it.ak, &it.sk); err != nil {
-				rows.Close()
-				return 0, err
-			}
-			todo = append(todo, it)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return 0, err
-		}
-		for _, it := range todo {
-			nextAK := it.ak
-			if len(it.ak) > 0 && !kr.HasActiveHeader(it.ak) {
-				owner := it.id + "/accessKeyId"
-				plain, err := kr.Open(owner, it.ak)
-				if err != nil {
-					return 0, fmt.Errorf("表 %s.delivery_object_stores 记录 id=%s（%s）无法解开，轮换已停止: %w", sc.schema, it.id, owner, err)
-				}
-				nextAK = kr.Seal(owner, plain)
-			}
-			nextSK := it.sk
-			if len(it.sk) > 0 && !kr.HasActiveHeader(it.sk) {
-				owner := it.id + "/secretAccesskey"
-				plain, err := kr.Open(owner, it.sk)
-				if err != nil {
-					return 0, fmt.Errorf("表 %s.delivery_object_stores 记录 id=%s（%s）无法解开，轮换已停止: %w", sc.schema, it.id, owner, err)
-				}
-				nextSK = kr.Seal(owner, plain)
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE delivery_object_stores SET access_keyid=$2, secret_accesskey=$3 WHERE id=$1`, it.id, nextAK, nextSK); err != nil {
 				return 0, err
 			}
 		}
@@ -807,54 +641,6 @@ ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED`, cursor, batch)
 			return total, nil
 		}
 	}
-}
-
-func rotateCertificates(ctx context.Context, db *sql.DB, sc envScope, kr *keyring.Keyring, batch int) (int64, error) {
-	hdr := keyring.Header(kr.Active())
-	return runBatches(ctx, func() (int, error) {
-		tx, err := beginScopedTx(ctx, db, sc.schema, false)
-		if err != nil {
-			return 0, err
-		}
-		defer tx.Rollback()
-		if ok, err := tableExists(ctx, tx, "delivery_cert_parameters"); err != nil || !ok {
-			return 0, err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, cert_value FROM delivery_cert_parameters
-WHERE octet_length(cert_value) > 0 AND substring(cert_value FROM 1 FOR $1) IS DISTINCT FROM $2
-ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
-		if err != nil {
-			return 0, err
-		}
-		type item struct {
-			id     string
-			sealed []byte
-		}
-		var todo []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.id, &it.sealed); err != nil {
-				rows.Close()
-				return 0, err
-			}
-			todo = append(todo, it)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return 0, err
-		}
-		for _, it := range todo {
-			owner := "certificate/" + it.id
-			plain, err := kr.Open(owner, it.sealed)
-			if err != nil {
-				return 0, fmt.Errorf("表 %s.delivery_cert_parameters 记录 id=%s（%s）无法解开，轮换已停止: %w", sc.schema, it.id, owner, err)
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE delivery_cert_parameters SET cert_value=$2 WHERE id=$1`, it.id, kr.Seal(owner, plain)); err != nil {
-				return 0, err
-			}
-		}
-		return len(todo), tx.Commit()
-	})
 }
 
 func rotateDeployParameters(ctx context.Context, db *sql.DB, sc envScope, kr *keyring.Keyring, batch int) (int64, error) {
@@ -998,55 +784,6 @@ ORDER BY file_id, revision LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batc
 				return 0, fmt.Errorf("表 %s.%s 记录 file_id=%s revision=%d（%s）无法解开，轮换已停止: %w", sc.schema, table, it.fileID, it.revision, owner, err)
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET contents=$3 WHERE file_id=$1 AND revision=$2`, it.fileID, it.revision, kr.Seal(owner, plain)); err != nil {
-				return 0, err
-			}
-		}
-		return len(todo), tx.Commit()
-	})
-}
-
-func rotateConfigClients(ctx context.Context, db *sql.DB, sc envScope, kr *keyring.Keyring, batch int) (int64, error) {
-	table := "config_client_keys"
-	hdr := keyring.Header(kr.Active())
-	return runBatches(ctx, func() (int, error) {
-		tx, err := beginScopedTx(ctx, db, sc.schema, false)
-		if err != nil {
-			return 0, err
-		}
-		defer tx.Rollback()
-		if ok, err := tableExists(ctx, tx, table); err != nil || !ok {
-			return 0, err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT user_id, api_secret FROM `+table+`
-WHERE octet_length(api_secret) > 0 AND substring(api_secret FROM 1 FOR $1) IS DISTINCT FROM $2
-ORDER BY user_id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
-		if err != nil {
-			return 0, err
-		}
-		type item struct {
-			userID string
-			sealed []byte
-		}
-		var todo []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.userID, &it.sealed); err != nil {
-				rows.Close()
-				return 0, err
-			}
-			todo = append(todo, it)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return 0, err
-		}
-		for _, it := range todo {
-			owner := "config-client/" + it.userID
-			plain, err := kr.Open(owner, it.sealed)
-			if err != nil {
-				return 0, fmt.Errorf("表 %s.%s 记录 user_id=%s（%s）无法解开，轮换已停止: %w", sc.schema, table, it.userID, owner, err)
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET api_secret=$2 WHERE user_id=$1`, it.userID, kr.Seal(owner, plain)); err != nil {
 				return 0, err
 			}
 		}

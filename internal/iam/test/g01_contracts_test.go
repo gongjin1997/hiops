@@ -94,7 +94,6 @@ func TestIAMOpenAPIContractsAndTitlesG01(t *testing.T) {
 	}
 	bodylessPostRoutes := map[string]bool{
 		"POST /logout":                        true,
-		"POST /account/revoke":                true,
 		"POST /accounts/{account}/credential": true,
 		"POST /me/mfa/setup":                  true,
 		"POST /accounts/{account}/unlock":     true,
@@ -102,14 +101,12 @@ func TestIAMOpenAPIContractsAndTitlesG01(t *testing.T) {
 	}
 	allTitledRoutes := []string{
 		"GET /bootstrap",
-		"GET /session",
 		"GET /environments/{project}/members",
 		"GET /accounts",
 		"GET /me",
 		"GET /me/navigation",
 		"GET /me/permissions",
 		"GET /system/permissions",
-		"GET /system/roles",
 		"GET /system/menus",
 		"GET /me/sessions",
 		"DELETE /me/sessions/{session}",
@@ -208,7 +205,7 @@ func TestIAMOpenAPIContractsAndTitlesG01(t *testing.T) {
 			case "PUT /system/sso/{kind}":
 				assertSchemaFields(t, doc, ref, wantSchema,
 					nil,
-					[]string{"name", "enabled", "autoProvision", "config", "secret", "groupMapping"},
+					[]string{"name", "enabled", "autoProvision", "config", "secret"},
 					[]string{"secret"})
 			case "POST /sso/ldap/login":
 				assertSchemaFields(t, doc, ref, wantSchema,

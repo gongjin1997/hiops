@@ -100,7 +100,7 @@ func (s *Service) handleListVersionFiles(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	out, err := s.listVersionFiles(r.Context(), env, id, pg.Query, cursor.After, pg.Limit)
+	out, err := s.listVersionFiles(r.Context(), id, pg.Query, cursor.After, pg.Limit)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "当前环境没有该可用产品版本")
 		return
@@ -124,9 +124,9 @@ func (s *Service) handleListVersionFiles(w http.ResponseWriter, r *http.Request)
 //
 // The delivery format allows a single leading slash relative to the manifest.
 // Reject unsafe paths instead of cleaning them into different selectable files.
-// A V1 size of zero can mean absent; only a verified transfer proves zero bytes.
+// A size of zero can mean absent; only a verified transfer proves zero bytes.
 const versionFilePageSQL = `WITH visible AS MATERIALIZED (
- SELECT id FROM delivery_product_versions WHERE id=$2 AND ` + environmentVersionFilter + `
+ SELECT id FROM delivery_product_versions WHERE id=$1 AND ` + readyVersion + `
 ), registered AS (
  SELECT a.rel_path AS raw_path,a.sha256,
         CASE WHEN a.size_bytes>0 OR (a.size_bytes=0 AND a.transferred) THEN a.size_bytes END AS bytes,
@@ -151,18 +151,18 @@ const versionFilePageSQL = `WITH visible AS MATERIALIZED (
         min(digest) IS DISTINCT FROM max(digest) AS conflicting,
         CASE WHEN min(bytes)=max(bytes) THEN min(bytes) END AS size_bytes
  FROM normalized
- WHERE rel COLLATE "C">$3 AND strpos(lower(rel),lower($4))>0
+ WHERE rel COLLATE "C">$2 AND strpos(lower(rel),lower($3))>0
    AND rel=btrim(rel) AND rel !~ '(^|/)([.]{1,2})?(/|$)|[[:cntrl:]:\\?#]'
    AND rel !~* '%(00|25|2e|2f|5c)'
  GROUP BY rel COLLATE "C"
- ORDER BY file_path LIMIT $5
+ ORDER BY file_path LIMIT $4
 )
 SELECT p.file_path,p.sources,p.digest,p.conflicting,p.size_bytes
 FROM visible LEFT JOIN page p ON true ORDER BY p.file_path`
 
-func (s *Service) listVersionFiles(ctx context.Context, env, id, q, after string, limit int) (VersionFileCandidates, error) {
+func (s *Service) listVersionFiles(ctx context.Context, id, q, after string, limit int) (VersionFileCandidates, error) {
 	out := VersionFileCandidates{Items: []VersionFileCandidate{}}
-	rows, err := s.DB.QueryContext(ctx, versionFilePageSQL, env, id, after, q, limit+1)
+	rows, err := s.DB.QueryContext(ctx, versionFilePageSQL, id, after, q, limit+1)
 	if err != nil {
 		return out, err
 	}

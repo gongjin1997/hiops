@@ -3,9 +3,6 @@ package operation
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,16 +17,6 @@ import (
 
 	"hiops/internal/agentproto"
 )
-
-type RegisteredOperation struct {
-	Application string            `json:"application"`
-	Environment string            `json:"environment"`
-	User        string            `json:"executeUser"`
-	Digest      string            `json:"sha256"`
-	Type        string            `json:"scriptType"`
-	File        string            `json:"file"`
-	Parameters  map[string]string `json:"parameters"`
-}
 
 func readLocalOperationFile(name string, limit int64) ([]byte, error) {
 	if !filepath.IsAbs(name) {
@@ -69,84 +56,33 @@ func (a *Runner) RunRegisteredOperationForTest(ctx context.Context, w *agentprot
 }
 
 func (a *Runner) runRegisteredOperation(ctx context.Context, w *agentproto.OperationWork) (string, *int, error) {
-	var (
-		execUser    string
-		scriptType  string
-		paramRules  map[string]string
-		workDirFile string
-		source      []byte
-	)
-	// Always consult the platform-signed script registry first (enforcing revocations
-	// and post-import legacy file disablement). OperationsFile fallback is retained
-	// solely as a pre-import compatibility switch scheduled for removal in P8-01.
-	signed, signedSrc, allowLegacy, e := a.resolveSignedScriptPolicy(ctx, w.Application, w.Environment, w.User, w.ScriptType, w.ScriptDigest, a.Opts.OperationsFile != "")
+	signed, source, e := a.resolveSignedScript(ctx, w.Application, w.Environment, w.User, w.ScriptType, w.ScriptDigest)
 	if e != nil {
 		return "", nil, e
 	}
-	if signed != nil {
-		// B01: If a newer product version bumped param_rules on the same script SHA-256,
-		// refresh the signed script registry once before rejecting on parameter-key mismatch.
-		if !paramKeysMatch(w.Parameters, signed.Parameters) && a.Base != "" && a.HTTP != nil && a.signedScriptCachePath() != "" {
-			if syncErr := a.SyncScriptRegistry(ctx); syncErr == nil && a.HasSignedScriptCache() {
-				if reg, lerr := a.loadSignedScriptRegistry(); lerr == nil {
-					if slices.Contains(reg.RevokedDigests, w.ScriptDigest) {
-						return "", nil, basicFileError("该脚本已在平台撤销，节点拒绝执行")
-					}
-					if refreshed, refreshedSrc, ferr := findSignedScriptInBundle(reg, w.Application, w.Environment, w.User, w.ScriptType, w.ScriptDigest); ferr == nil && refreshed != nil {
-						signed = refreshed
-						signedSrc = refreshedSrc
-					}
+	// B01: If a newer product version bumped param_rules on the same script SHA-256,
+	// refresh the signed script registry once before rejecting on parameter-key mismatch.
+	if !paramKeysMatch(w.Parameters, signed.Parameters) && a.Base != "" && a.HTTP != nil && a.signedScriptCachePath() != "" {
+		if syncErr := a.SyncScriptRegistry(ctx); syncErr == nil && a.HasSignedScriptCache() {
+			if reg, lerr := a.loadSignedScriptRegistry(); lerr == nil {
+				if slices.Contains(reg.RevokedDigests, w.ScriptDigest) {
+					return "", nil, basicFileError("该脚本已在平台撤销，节点拒绝执行")
+				}
+				if refreshed, refreshedSrc, ferr := findSignedScriptInBundle(reg, w.Application, w.Environment, w.User, w.ScriptType, w.ScriptDigest); ferr == nil && refreshed != nil {
+					signed, source = refreshed, refreshedSrc
 				}
 			}
 		}
-		execUser = signed.ExecuteUser
-		if execUser == "" {
-			execUser = w.User
-		}
-		scriptType = signed.ScriptType
-		paramRules = signed.Parameters
-		workDirFile = filepath.Join(a.Opts.Root, "script")
-		source = signedSrc
-	} else if allowLegacy && a.Opts.OperationsFile != "" {
-		file, e := readLocalOperationFile(a.Opts.OperationsFile, 512<<10)
-		if e != nil {
-			return "", nil, e
-		}
-		var entries []RegisteredOperation
-		decoder := json.NewDecoder(bytes.NewReader(file))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&entries) != nil || decoder.Decode(new(any)) != io.EOF || len(entries) > 256 {
-			return "", nil, basicFileError("节点运维命令登记格式错误")
-		}
-		var entry *RegisteredOperation
-		for i := range entries {
-			row := &entries[i]
-			if row.Application == w.Application && row.Environment == w.Environment && row.User == w.User && row.Type == w.ScriptType && row.Digest == w.ScriptDigest {
-				if entry != nil {
-					return "", nil, basicFileError("节点存在重复的运维命令登记")
-				}
-				entry = row
-			}
-		}
-		if entry == nil {
-			return "", nil, basicFileError("节点未登记对应环境、执行账号与脚本摘要")
-		}
-		execUser = entry.User
-		src, e := verifiedOperationSource(entry)
-		if e != nil {
-			return "", nil, e
-		}
-		scriptType = entry.Type
-		paramRules = entry.Parameters
-		workDirFile = entry.File
-		source = src
 	}
-	if source == nil {
-		return "", nil, basicFileError("节点未登记对应环境、执行账号与脚本摘要")
+	execUser := signed.ExecuteUser
+	if execUser == "" {
+		execUser = w.User
 	}
+	paramRules := signed.Parameters
+	workDirFile := filepath.Join(a.Opts.Root, "script")
 	var interpreter string
 	var arguments []string
-	switch scriptType {
+	switch signed.ScriptType {
 	case "shell", "sh":
 		interpreter, arguments = "/bin/sh", []string{"-s"}
 	case "python", "python3":
@@ -217,18 +153,6 @@ func (a *Runner) runRegisteredOperation(ctx context.Context, w *agentproto.Opera
 		}
 	}
 	return strings.TrimSpace(strings.ToValidUTF8(output.data.String(), "")), exitCode, nil
-}
-
-func verifiedOperationSource(entry *RegisteredOperation) ([]byte, error) {
-	source, err := readLocalOperationFile(entry.File, 64<<10)
-	if err != nil {
-		return nil, err
-	}
-	digest := sha256.Sum256(source)
-	if hex.EncodeToString(digest[:]) != entry.Digest {
-		return nil, basicFileError("本地运维文件与登记摘要不符")
-	}
-	return source, nil
 }
 
 func registeredOperationCommand(ctx context.Context, file string, source []byte, env []string, interpreter string, arguments ...string) *exec.Cmd {

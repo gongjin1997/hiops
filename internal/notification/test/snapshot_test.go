@@ -6,62 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/app"
 	"hiops/internal/notification"
 	"hiops/internal/notification/message"
-	"hiops/internal/store"
-	"hiops/internal/testkit"
 )
-
-func TestSnapshotUpgradeReplayPostgres(t *testing.T) {
-	db := testkit.Postgres(t)
-	all := app.SchemaMigrations()
-	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	var i int
-	for i < len(all) && all[i].Version < 180 {
-		i++
-	}
-	if i == len(all) || all[i].Version != 180 || all[i-1].Version != 179 || all[i].PerEnvironment {
-		t.Fatal("missing upgrade path")
-	}
-	if err = store.ApplyMigrations(t.Context(), tx, all[:i]); err != nil {
-		t.Fatal(err)
-	}
-	_, err = tx.Exec(`INSERT INTO notification_channels(id,name,name_key,kind,enabled,purposes)
- VALUES ('old','旧渠道','old','webhook',false,'{}');
- INSERT INTO notification_deliveries(id,purpose,source_id,event,event_version,channel_id,channel_revision)
- VALUES ('d','test','old','test','d','old',1)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = store.ApplyMigrations(t.Context(), tx, all[:i+1]); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tx.Exec(notification.SnapshotSchema); err != nil {
-		t.Fatal(err)
-	}
-	var n int
-	if err = tx.QueryRow(`SELECT count(*) FROM notification_deliveries WHERE id='d' AND snapshot IS NULL AND status='pending' AND NOT enqueued AND attempts=0`).Scan(&n); err != nil || n != 1 {
-		t.Fatal("prior queue changed")
-	}
-	if err = store.ApplyMigrations(t.Context(), tx, all); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tx.Exec(`INSERT INTO notification_deliveries(id,purpose,source_id,event,event_version,channel_id,channel_revision)
- VALUES('new','test','old','test','new','old',1)`); err != nil {
-		t.Fatal(err)
-	}
-	if err = tx.QueryRow(`SELECT count(*) FROM notification_deliveries WHERE id='new' AND snapshot->>'channel'='旧渠道'`).Scan(&n); err != nil || n != 1 {
-		t.Fatal("capture missing")
-	}
-	if _, err = tx.Exec(`UPDATE notification_deliveries SET snapshot='{}' WHERE id='new'`); err == nil {
-		t.Fatal("mutable snapshot")
-	}
-}
 
 func TestSnapshotReplayAfterEditsPostgres(t *testing.T) {
 	f := newFixture(t)

@@ -391,13 +391,11 @@ func (s *Service) writePermVersionHeader(w http.ResponseWriter, r *http.Request,
 
 // isSecurityGateExemptRoute lists only the routes strictly required during
 // forced password change (P5-20 #2 / 页面设计「首次改密」):
-// login/logout bootstrap, reading forced-change state (/me, /session),
-// changing password (/me/password), and signing out (/logout, /account/revoke).
+// login/logout bootstrap, reading forced-change state (/me),
+// changing password (/me/password), and signing out (/logout).
 func isSecurityGateExemptRoute(pattern string) bool {
 	switch pattern {
-	case "/bootstrap", "/login", "/logout", "/session",
-		"/account/revoke",
-		"/me", "/me/password":
+	case "/bootstrap", "/login", "/logout", "/me", "/me/password":
 		return true
 	}
 	return false

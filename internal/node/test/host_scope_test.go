@@ -28,24 +28,11 @@ CREATE TABLE node_agents (
   disabled_at timestamptz,
   retired_at timestamptz
 );
-CREATE TABLE cmdb_inventory_assets (
-  project_id text NOT NULL,
-  id text NOT NULL,
-  name text NOT NULL,
-  external_key text NOT NULL DEFAULT '',
-  node_id text,
-  attrs jsonb NOT NULL DEFAULT '{}'::jsonb,
-  retired_at timestamptz,
-  PRIMARY KEY (project_id, id)
-);
 INSERT INTO node_agents(id, project_id, name, address, disabled_at, retired_at) VALUES
   ('n-ok', 'env-a', 'host-ok', '10.0.0.1', NULL, NULL),
   ('n-dis', 'env-a', 'host-disabled', '10.0.0.2', now(), NULL),
   ('n-ret', 'env-a', 'host-retired', '10.0.0.3', NULL, now()),
   ('n-other', 'env-b', 'host-foreign', '10.0.0.9', NULL, NULL);
-INSERT INTO cmdb_inventory_assets(project_id, id, name, external_key, node_id, attrs, retired_at) VALUES
-  ('env-a', 'asset-ok', 'asset-host-ok', 'asset-host-ok', NULL, '{"ip":"10.0.0.10"}'::jsonb, NULL),
-  ('env-a', 'asset-ret', 'asset-host-ret', 'asset-host-ret', NULL, '{"ip":"10.0.0.11"}'::jsonb, now());
 CREATE TABLE cmdb_instances (kind text NOT NULL, id text NOT NULL, payload jsonb NOT NULL, PRIMARY KEY (kind, id));
 INSERT INTO cmdb_instances(kind, id, payload) VALUES
   ('cmdb_host_t', 'env-asset', '{"host_name":"env-asset-host","host_innerip":"10.0.0.20","lifecycle_status":"active"}'),
@@ -60,8 +47,8 @@ INSERT INTO node_agents(id, project_id, name, address, retired_at) VALUES
 	}
 
 	ctx := context.Background()
-	// 1. Active hosts in env-a (by ID, name, IP, inventory asset or host asset) pass.
-	if err := node.RequireHostsInEnvironment(ctx, db, "env-a", []string{"n-ok", "host-ok", "10.0.0.1", "asset-host-ok", "10.0.0.10", "env-asset-host", "replaced", "reinstalled"}, db); err != nil {
+	// 1. Active hosts in env-a (by ID, name, IP or host asset) pass.
+	if err := node.RequireHostsInEnvironment(ctx, db, "env-a", []string{"n-ok", "host-ok", "10.0.0.1", "env-asset-host", "replaced", "reinstalled"}, db); err != nil {
 		t.Fatalf("expected active hosts in env-a to pass, got %v", err)
 	}
 
@@ -76,7 +63,7 @@ INSERT INTO node_agents(id, project_id, name, address, retired_at) VALUES
 	}
 
 	// 3. Disabled, retired, foreign-env, and unknown hosts all rejected with 422 listing every offending host.
-	err = node.RequireHostsInEnvironment(ctx, db, "env-a", []string{"host-ok", "host-disabled", "host-retired", "host-foreign", "ghost-host", "asset-host-ret"})
+	err = node.RequireHostsInEnvironment(ctx, db, "env-a", []string{"host-ok", "host-disabled", "host-retired", "host-foreign", "ghost-host"})
 	if err == nil {
 		t.Fatal("expected 422 error for invalid hosts")
 	}
@@ -84,7 +71,7 @@ INSERT INTO node_agents(id, project_id, name, address, retired_at) VALUES
 	if !errors.As(err, &relErr) || relErr.Status != http.StatusUnprocessableEntity {
 		t.Fatalf("expected 422 ReleaseError, got %T %v", err, err)
 	}
-	for _, want := range []string{"host-disabled", "host-retired", "host-foreign", "ghost-host", "asset-host-ret", "已停用", "已退服", "不属于当前环境"} {
+	for _, want := range []string{"host-disabled", "host-retired", "host-foreign", "ghost-host", "已停用", "已退服", "不属于当前环境"} {
 		if !strings.Contains(relErr.Message, want) {
 			t.Fatalf("expected error message to mention %q, got %q", want, relErr.Message)
 		}

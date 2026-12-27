@@ -12,12 +12,8 @@ const (
 	LegacyUpgradeAppValue      = "hiops"
 	LegacyUpgradeStageCheck    = "checkPlatform"
 	LegacyUpgradeStageStart    = "startPlatform"
-	LegacyWatchProvider        = "release"
 
-	LegacyProbeType = "PROBE"
-
-	LegacyExternalArtifactSource = "external"
-	LegacyStoreTypeUpper         = "OBJECT"
+	LegacyStoreTypeUpper = "OBJECT"
 
 	LegacyStoreMinIOKey = "object-minio"
 	LegacyStoreScheme   = "object://"

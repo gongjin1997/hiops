@@ -2,8 +2,6 @@
 import { Navigate, Route, Routes } from '@/lib/router'
 import { ReleasesPage } from './pages/ReleasesPage'
 import { ReleaseDetailPage } from './pages/ReleaseDetailPage'
-import { ChangesPage } from './pages/ChangesPage'
-import { ChangeDetailPage } from './pages/ChangeDetailPage'
 import { WorkflowsPage } from './pages/WorkflowsPage'
 import { WorkflowRunDetailPage } from './pages/WorkflowRunDetailPage'
 import { SchedulesPage } from './pages/SchedulesPage'
@@ -28,22 +26,6 @@ export function Component() {
         element={
           <RequirePerm any={READ_REL}>
             <ReleaseDetailPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="changes"
-        element={
-          <RequirePerm any={READ_REL}>
-            <ChangesPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="changes/:id"
-        element={
-          <RequirePerm any={READ_REL}>
-            <ChangeDetailPage />
           </RequirePerm>
         }
       />

@@ -21,7 +21,6 @@ const ENV_PROD: Environment = {
   role: 'admin',
   appId: 'main',
   defaultTarget: 'production',
-  legacyDelivery: true,
   selected: true,
 }
 const ENV_DEV: Environment = {
@@ -31,7 +30,6 @@ const ENV_DEV: Environment = {
   role: 'operator',
   appId: 'dev',
   defaultTarget: 'development',
-  legacyDelivery: false,
   selected: false,
 }
 

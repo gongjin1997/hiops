@@ -38,8 +38,7 @@ const nodeInstallationQuery = `WITH history AS (
  GROUP BY t.node_id,r.environment
 )
 SELECT n.id,n.project_id,n.name,n.environment,n.address,n.last_seen,n.disabled_at,coalesce(n.reported_version,''),
- n.retired_at IS NOT NULL OR n.token_hash='' OR EXISTS (
-   SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=n.project_id AND a.node_id=n.id AND a.retired_at IS NOT NULL),
+ n.retired_at IS NOT NULL OR n.token_hash='',
  i.node_id IS NOT NULL OR h.node_id IS NOT NULL,
  coalesce(r.id,''),coalesce(t.id,''),coalesce(r.operation,''),
  coalesce(r.artifact_id,''),coalesce(r.artifact_name,''),coalesce(r.artifact_version,''),

@@ -402,12 +402,9 @@ type templateVersionRow struct {
 func (s templateScope) versionUsage(ctx context.Context, tx *sql.Tx, id, current string) (map[string]int64, map[string][]groupReference, error) {
 	counts := map[string]int64{}
 	groups := map[string][]groupReference{}
-	rows, err := tx.QueryContext(ctx, `SELECT family,id,payload FROM deploy_run_groups WHERE family IN ('dp_appgroup_t','dp_appmodelgroup_t')
+	rows, err := tx.QueryContext(ctx, `SELECT family,id,payload FROM deploy_run_groups WHERE family='dp_appgroup_t'
  AND (payload->'members' @> jsonb_build_array(jsonb_build_object('templateId',$1::text))
- OR payload->'versions' @> jsonb_build_array(jsonb_build_object('members',jsonb_build_array(jsonb_build_object('templateId',$1::text))))
- OR payload->'amMembers' @> jsonb_build_array(jsonb_build_object('amId',$1::text)))
- UNION ALL SELECT 'group_versions',id,payload FROM deploy_run_group_versions
- WHERE payload->'versions' @> jsonb_build_array(jsonb_build_object('amMembers',jsonb_build_array(jsonb_build_object('amId',$1::text))))
+ OR payload->'versions' @> jsonb_build_array(jsonb_build_object('members',jsonb_build_array(jsonb_build_object('templateId',$1::text)))))
  UNION ALL SELECT family,id,payload - 'run' - 'parameters' FROM deploy_stacks WHERE family='dp_stack_v1'
  AND (payload->>'templateId'=$1 OR payload->'members' @> jsonb_build_array(jsonb_build_object('templateId',$1::text)))
  ORDER BY 1,2`, id)
@@ -440,12 +437,7 @@ func (s templateScope) versionUsage(ctx context.Context, tx *sql.Tx, id, current
 			continue
 		}
 		versions := []templateDoc{d}
-		if family == "group_versions" {
-			if !d.matches(groupID, "groupId") {
-				continue
-			}
-			versions = d.children("versions")
-		} else if family == "dp_appgroup_t" && len(d.children("versions")) > 0 {
+		if len(d.children("versions")) > 0 {
 			// Every saved run group version can still be started.
 			versions = d.children("versions")
 		}
@@ -457,7 +449,7 @@ func (s templateScope) versionUsage(ctx context.Context, tx *sql.Tx, id, current
 			if ref.Name == "" {
 				ref.Name = d.text("name", "groupName")
 			}
-			for _, m := range append(g.children("members"), g.children("amMembers")...) {
+			for _, m := range g.children("members") {
 				if m.text("templateId", "amId") != id || !s.owns(m) || !m.matches(id, "amId", "templateId") {
 					continue
 				}
@@ -664,9 +656,6 @@ func (s templateScope) begin(w http.ResponseWriter, r *http.Request, db *sql.DB,
 
 func (s templateScope) authorized(r *http.Request, tx *sql.Tx, actor httpx.Actor, permission string, confirm *string) bool {
 	ctx := r.Context()
-	if actor.SubjectType == store.SubjectTypeServiceAccount || store.SubjectTypeFromContext(ctx) == store.SubjectTypeServiceAccount {
-		return false
-	}
 	var admin bool
 	if tx.QueryRowContext(ctx, `SELECT is_admin FROM iam_users WHERE id=$1 AND account_status='active' FOR SHARE`, actor.ID).Scan(&admin) != nil {
 		return false

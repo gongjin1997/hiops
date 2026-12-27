@@ -8,11 +8,6 @@ import (
 	"time"
 )
 
-const (
-	ScopePlatform = "platform"
-	ScopeEnvLocal = "env_local"
-)
-
 // ParamDefinition defines a typed parameter shipped with a product version.
 type ParamDefinition struct {
 	Key          string `json:"key"`
@@ -148,9 +143,6 @@ type ProductVersionListItem struct {
 	Product        string     `json:"product" label:"产品编码" required:"true"`
 	Name           string     `json:"name" label:"产品名称" required:"true"`
 	Version        string     `json:"version" label:"版本号" required:"true"`
-	FormatVersion  int        `json:"formatVersion" label:"清单格式版本" required:"true"`
-	Scope          string     `json:"scope" label:"作用域" enum:"platform,env_local" required:"true"`
-	EnvID          string     `json:"envId,omitempty" label:"所属环境"`
 	Description    string     `json:"description,omitempty" label:"版本说明"`
 	ManifestSHA256 string     `json:"manifestSha256" label:"清单摘要" required:"true"`
 	UpgradeFrom    []string   `json:"upgradeFrom,omitempty" label:"可升级来源"`
@@ -182,9 +174,6 @@ type ProductVersion struct {
 	Product        string            `json:"product"`
 	Name           string            `json:"name"`
 	Version        string            `json:"version"`
-	FormatVersion  int               `json:"formatVersion"`
-	Scope          string            `json:"scope"` // "platform" or "env_local"
-	EnvID          string            `json:"envId,omitempty"`
 	Description    string            `json:"description,omitempty"`
 	ManifestSHA256 string            `json:"manifestSha256"`
 	UpgradeFrom    []string          `json:"upgradeFrom,omitempty"`
@@ -217,13 +206,6 @@ type ImportRequest struct {
 	ManifestRelPath    string                    `json:"manifestRelPath,omitempty" label:"清单相对路径" required:"true" maxLength:"512"` // Relative to KitRoot, e.g. "1.0.0/sample-erp/manifest-v2.json"
 	PublicKeyBase64    string                    `json:"publicKeyBase64,omitempty" label:"签名公钥" maxLength:"256"`                   // Optional Ed25519 public key (Decision D3)
 	RequireSignature   bool                      `json:"requireSignature,omitempty" label:"强制校验签名"`
-}
-
-// ImportV1Request imports a Manifest v1 (package.json) combined with an environment's delivery_services
-// as a read-only environment-local version ("环境本地版本").
-type ImportV1Request struct {
-	ManifestRelPath string `json:"manifestRelPath" label:"清单相对路径" required:"true" maxLength:"512"`
-	Product         string `json:"product,omitempty" label:"产品名称" maxLength:"128"`
 }
 
 // VersionScriptStatus describes environment script registration state for one script in a version.

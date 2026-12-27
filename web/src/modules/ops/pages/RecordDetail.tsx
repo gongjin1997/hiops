@@ -82,7 +82,6 @@ export function RecordDetail({ env, type, id }: Props & { type: RecordType }) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
   const d = data.detail
   const steps = type === 'workflow_run' ? d.steps : undefined
-  const items = type === 'engineering_run' ? d.items : undefined
   return (
     <Panel>
       <div className="flex flex-col gap-5">
@@ -97,10 +96,9 @@ export function RecordDetail({ env, type, id }: Props & { type: RecordType }) {
             { label: R.cols.finishedAt, value: <Time value={d.endedAt} /> },
           ]}
         />
-        {(steps || items) && (
+        {steps && (
           <SectionTitle
             extra={
-              steps &&
               has('flow.workflow:read') && (
                 <Link
                   className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
@@ -121,15 +119,6 @@ export function RecordDetail({ env, type, id }: Props & { type: RecordType }) {
               { label: W.detailPage.stepCols.key, value: step.key },
               { label: R.cols.status, value: <Status domain="execution" value={step.status} /> },
               { label: W.detailPage.stepCols.reason, value: step.reason, span: 2 },
-            ]}
-          />
-        ))}
-        {items?.map((item) => (
-          <DescriptionList
-            key={item.position}
-            items={[
-              { label: R.cols.object, value: <CopyText value={item.serviceId} /> },
-              { label: R.cols.status, value: <Status domain="execution" value={item.status} /> },
             ]}
           />
         ))}

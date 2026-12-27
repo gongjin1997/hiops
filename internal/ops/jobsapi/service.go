@@ -13,7 +13,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -155,9 +154,6 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-dispatch", Permission: perm.PermOpsDispatchExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "dispatchOpsFile", Summary: "经统一执行内核向目标主机分发文件", Request: FileDispatchRequest{}}, s.handleFileDispatch)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/commands", Permission: perm.PermOpsCommandExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "executeOpsCommand", Request: OpsCommandRequest{}, Summary: "经统一执行内核在目标主机执行已登记脚本命令"}, s.handleExecuteCommand)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-collect", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "collectOpsFile", Summary: "发起目标主机文件反向收集作业", Request: FileCollectRequest{}}, s.handleFileCollect)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/jobs", Response: struct {
-		Items []JobSummary `json:"items"`
-	}{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "listOpsJobs", Summary: "查询统一执行内核的运维作业记录"}, s.handleListOpsJobs)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/accounts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "listOpsAccounts", Response: ExecutionAccountPage{}, Summary: "查询执行账号列表（凭据脱敏）"}, s.handleListAccounts)
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: base + "/accounts/candidates", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "listOpsAccountCandidates", Summary: "查询本环境执行账号候选列表", Response: AccountCandidateListResponse{}}, s.handleListAccountCandidates)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/accounts", Response: ExecutionAccountView{}, Permission: perm.PermOpsAccountWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "createOpsAccount", Summary: "新建执行账号（凭据加密存储）", Request: CreateOpsAccountRequest{}}, s.handleCreateAccount)
@@ -399,55 +395,8 @@ func (s *Service) handleFileCollect(w http.ResponseWriter, r *http.Request) {
 	s.startCollection(w, r, actor, req)
 }
 
-func (s *Service) handleListOpsJobs(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
-	rows, err := s.ControlDB.QueryContext(r.Context(), `SELECT id, name, status, actor, created_at, finished_at
-FROM exec_runs WHERE env_id=$1 AND kind=$2 ORDER BY created_at DESC, id DESC LIMIT $3`,
-		r.PathValue("project"), execution.KindOpsJob, limit)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	items := make([]map[string]any, 0)
-	for rows.Next() {
-		var id, name, status, actor string
-		var createdAt time.Time
-		var finishedAt sql.NullTime
-		if err := rows.Scan(&id, &name, &status, &actor, &createdAt, &finishedAt); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		item := map[string]any{"id": id, "name": name, "status": status, "actor": actor, "createdAt": createdAt}
-		if finishedAt.Valid {
-			item["finishedAt"] = finishedAt.Time
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
-}
-
 // ExecutionAccountPage retains the unpaged items-only envelope. A pointer
 // distinguishes a real zero after filtering from an absent legacy total.
-type JobSummary struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	Status     string     `json:"status"`
-	Actor      string     `json:"actor"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	FinishedAt *time.Time `json:"finishedAt,omitempty"`
-}
-
 type ExecutionAccountPage struct {
 	Items    []ExecutionAccountView `json:"items" required:"true" label:"执行账号记录"`
 	Total    *int64                 `json:"total,omitempty" label:"筛选后的记录总数"`

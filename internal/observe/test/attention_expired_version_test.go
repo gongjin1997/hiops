@@ -24,36 +24,29 @@ func TestOverviewAttentionExpiredPrecheckTitleAndOwnershipPostgres(t *testing.T)
 	}
 
 	const (
-		platVerID        = "abed81fa2483431f622813063940702a"
-		localVerID       = "da3b0a03303fa115d61f52cb0c14a90d"
-		foreignEnvVerID  = "ef94f3012be9f7026d181d239dcbbb8b"
-		wrongProdVerID   = "8b1ed51ff26904164d75d45579afac5e"
-		importingVerID   = "4c81c15438e4750e03e34df5e6051f32"
-		corruptScopeID   = "afc0e7679bf817d43b78a6a714d3251b"
-		missingVerID     = "20c2c4f8cd9c6f71721b7a4bf133a465"
-		foreignEnvOnlyID = "8bf399ea65d1f0869329c42c9303b2c8"
+		platVerID      = "abed81fa2483431f622813063940702a"
+		secondVerID    = "da3b0a03303fa115d61f52cb0c14a90d"
+		wrongProdVerID = "8b1ed51ff26904164d75d45579afac5e"
+		importingVerID = "4c81c15438e4750e03e34df5e6051f32"
+		missingVerID   = "20c2c4f8cd9c6f71721b7a4bf133a465"
+		otherEnvVerID  = "8bf399ea65d1f0869329c42c9303b2c8"
 	)
 
 	const (
-		canaryForeignVer  = "FOREIGN_ENV_SECRET_VER_9_9"
-		canaryWrongProd   = "WRONG_PROD_SECRET_VER_8_8"
-		canaryImporting   = "IMPORTING_SECRET_VER_7_7"
-		canaryCorrupt     = "CORRUPT_SCOPE_SECRET_VER_6_6"
-		canaryForeignOnly = "FOREIGN_ONLY_SECRET_VER_5_5"
+		canaryWrongProd = "WRONG_PROD_SECRET_VER_8_8"
+		canaryImporting = "IMPORTING_SECRET_VER_7_7"
+		canaryOtherEnv  = "OTHER_ENV_VER_5_5"
 	)
 
 	digest := strings.Repeat("a", 64)
-	u01Exec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,name,version,format_version,scope,env_id,status,manifest_sha256) VALUES
-		($1,'redis-cluster-native','Redis 集群','2.0.5',2,'platform','','ready',$8),
-		($2,'legacy-erp','旧版 ERP','1.0.2',1,'env_local',$9,'ready',$8),
-		($3,'legacy-erp','他环境旧版',$11,1,'env_local',$10,'ready',$8),
-		($4,'other-secret-product','其他产品',$12,2,'platform','','ready',$8),
-		($5,'redis-sentinel','导入中版本',$13,2,'platform','','importing',$8),
-		($6,'redis-corrupt','异常作用域',$14,2,'platform',$10,'ready',$8),
-		($7,'foreign-only-product','他环境产品',$15,1,'env_local',$10,'ready',$8)`,
-		platVerID, localVerID, foreignEnvVerID, wrongProdVerID, importingVerID, corruptScopeID, foreignEnvOnlyID,
-		digest, env, otherEnv,
-		canaryForeignVer, canaryWrongProd, canaryImporting, canaryCorrupt, canaryForeignOnly)
+	u01Exec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,name,version,status,manifest_sha256) VALUES
+		($1,'redis-cluster-native','Redis 集群','2.0.5','ready',$6),
+		($2,'sample-erp','ERP','1.0.2','ready',$6),
+		($3,'other-secret-product','其他产品',$7,'ready',$6),
+		($4,'redis-sentinel','导入中版本',$8,'importing',$6),
+		($5,'other-env-product','他环境产品',$9,'ready',$6)`,
+		platVerID, secondVerID, wrongProdVerID, importingVerID, otherEnvVerID,
+		digest, canaryWrongProd, canaryImporting, canaryOtherEnv)
 
 	// Attach a unique delivery project to platVerID so projectId jump target is preserved.
 	const projID = "proj-redis-cluster-205"
@@ -64,23 +57,20 @@ func TestOverviewAttentionExpiredPrecheckTitleAndOwnershipPostgres(t *testing.T)
 	// Seed expired prechecks (> 24h default PrecheckMaxAge; backdate by 48h).
 	baseAt := time.Now().UTC().Add(-48 * time.Hour)
 	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,env_id,product,version_id,status,gate_satisfied,created_at) VALUES
-		('pre-plat',$1,'redis-cluster-native',$3,'passed',true,$11),
-		('pre-local',$1,'legacy-erp',$4,'passed',true,$12),
-		('pre-foreign-ver',$1,'legacy-erp',$5,'passed',true,$13),
-		('pre-wrong-prod',$1,'redis-wrong-ref',$6,'passed',true,$14),
-		('pre-importing',$1,'redis-sentinel',$7,'passed',true,$15),
-		('pre-corrupt',$1,'redis-corrupt',$8,'passed',true,$16),
-		('pre-missing',$1,'redis-missing',$9,'passed',true,$17),
-		('pre-other-env',$2,'foreign-only-product',$10,'passed',true,$11)`,
+		('pre-plat',$1,'redis-cluster-native',$3,'passed',true,$8),
+		('pre-second',$1,'sample-erp',$4,'passed',true,$9),
+		('pre-wrong-prod',$1,'redis-wrong-ref',$5,'passed',true,$10),
+		('pre-importing',$1,'redis-sentinel',$6,'passed',true,$11),
+		('pre-missing',$1,'redis-missing',$12,'passed',true,$13),
+		('pre-other-env',$2,'other-env-product',$7,'passed',true,$8)`,
 		env, otherEnv,
-		platVerID, localVerID, foreignEnvVerID, wrongProdVerID, importingVerID, corruptScopeID, missingVerID, foreignEnvOnlyID,
+		platVerID, secondVerID, wrongProdVerID, importingVerID, otherEnvVerID,
 		baseAt,
 		baseAt.Add(-time.Minute),
 		baseAt.Add(-2*time.Minute),
 		baseAt.Add(-3*time.Minute),
-		baseAt.Add(-4*time.Minute),
-		baseAt.Add(-5*time.Minute),
-		baseAt.Add(-6*time.Minute))
+		missingVerID,
+		baseAt.Add(-4*time.Minute))
 
 	route := "/api/v1/environments/" + env + attentionSuffix
 	resp, raw := doReq(t, h, http.MethodGet, route+"?limit=20", nil)
@@ -91,18 +81,18 @@ func TestOverviewAttentionExpiredPrecheckTitleAndOwnershipPostgres(t *testing.T)
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatalf("decode attention: %v", err)
 	}
-	if out.Total != 7 || out.CountsByType.PrecheckExpired != 7 || len(out.Items) != 7 {
+	if out.Total != 5 || out.CountsByType.PrecheckExpired != 5 || len(out.Items) != 5 {
 		t.Fatalf("unexpected counts/items: total=%d counts=%+v len=%d", out.Total, out.CountsByType, len(out.Items))
 	}
 
-	// Never leak foreign-env, wrong-product, importing, corrupt-scope, or foreign-only version strings.
+	// Never leak wrong-product, importing or other-environment version strings.
 	bodyStr := string(raw)
 	for _, secret := range []string{
-		canaryForeignVer, canaryWrongProd, canaryImporting, canaryCorrupt, canaryForeignOnly,
-		"other-secret-product", "foreign-only-product", "pre-other-env",
+		canaryWrongProd, canaryImporting, canaryOtherEnv,
+		"other-secret-product", "other-env-product", "pre-other-env",
 	} {
 		if strings.Contains(bodyStr, secret) {
-			t.Fatalf("response leaked untrusted/foreign version string %q: %s", secret, bodyStr)
+			t.Fatalf("response leaked version string %q: %s", secret, bodyStr)
 		}
 	}
 
@@ -118,7 +108,7 @@ func TestOverviewAttentionExpiredPrecheckTitleAndOwnershipPostgres(t *testing.T)
 		}
 	}
 
-	// 1. Trusted platform v2 version displays business version AND preserves jump IDs.
+	// 1. A ready version displays its business version AND preserves jump IDs.
 	plat := byPrecheck["pre-plat"]
 	if plat.Title != "「redis-cluster-native」版本「2.0.5」的预检已过期" {
 		t.Fatalf("platform title = %q", plat.Title)
@@ -127,16 +117,12 @@ func TestOverviewAttentionExpiredPrecheckTitleAndOwnershipPostgres(t *testing.T)
 		t.Fatalf("platform jump references altered: %+v", plat)
 	}
 
-	// 2. Trusted current-env env_local v1 version displays business version AND preserves jump IDs.
-	loc := byPrecheck["pre-local"]
-	if loc.Title != "「legacy-erp」版本「1.0.2」的预检已过期" {
-		t.Fatalf("env_local title = %q", loc.Title)
-	}
-	if loc.VersionID != localVerID || loc.PrecheckID != "pre-local" || loc.Product != "legacy-erp" {
-		t.Fatalf("env_local jump references altered: %+v", loc)
+	second := byPrecheck["pre-second"]
+	if second.Title != "「sample-erp」版本「1.0.2」的预检已过期" || second.VersionID != secondVerID || second.Product != "sample-erp" {
+		t.Fatalf("second version altered: %+v", second)
 	}
 
-	// 3. Untrusted / foreign / wrong-product / importing / corrupt / missing fall back safely
+	// 2. Wrong-product / importing / missing versions fall back safely
 	//    while retaining original versionId & precheckId references.
 	for _, tc := range []struct {
 		id      string
@@ -144,10 +130,8 @@ func TestOverviewAttentionExpiredPrecheckTitleAndOwnershipPostgres(t *testing.T)
 		product string
 		want    string
 	}{
-		{"pre-foreign-ver", foreignEnvVerID, "legacy-erp", "「legacy-erp」的目标版本预检已过期"},
 		{"pre-wrong-prod", wrongProdVerID, "redis-wrong-ref", "「redis-wrong-ref」的目标版本预检已过期"},
 		{"pre-importing", importingVerID, "redis-sentinel", "「redis-sentinel」的目标版本预检已过期"},
-		{"pre-corrupt", corruptScopeID, "redis-corrupt", "「redis-corrupt」的目标版本预检已过期"},
 		{"pre-missing", missingVerID, "redis-missing", "「redis-missing」的目标版本预检已过期"},
 	} {
 		it, ok := byPrecheck[tc.id]
@@ -162,8 +146,8 @@ func TestOverviewAttentionExpiredPrecheckTitleAndOwnershipPostgres(t *testing.T)
 		}
 	}
 
-	// 4. Permissions & revocation: create dedicated user, check unauth (401), non-member (404),
-	//    read-only (0 expired items, zero version leak), operate (sees 7 with cursor paging),
+	// 3. Permissions & revocation: create dedicated user, check unauth (401), non-member (404),
+	//    read-only (0 expired items, zero version leak), operate (sees 5 with cursor paging),
 	//    and downgrade back to read with stale cursor (0 items, zero leak).
 	var created struct {
 		Account           struct{ ID string }
@@ -224,10 +208,10 @@ func TestOverviewAttentionExpiredPrecheckTitleAndOwnershipPostgres(t *testing.T)
 	setLevel("operate")
 	var page1 observe.OverviewAttention
 	member.API(http.MethodGet, route+"?limit=3", nil, http.StatusOK, &page1)
-	if page1.Total != 7 || len(page1.Items) != 3 || page1.NextCursor == "" {
+	if page1.Total != 5 || len(page1.Items) != 3 || page1.NextCursor == "" {
 		t.Fatalf("operator page1 unexpected: total=%d len=%d cursor=%q", page1.Total, len(page1.Items), page1.NextCursor)
 	}
-	if page1.Items[0].Title != "「redis-cluster-native」版本「2.0.5」的预检已过期" || page1.Items[1].Title != "「legacy-erp」版本「1.0.2」的预检已过期" {
+	if page1.Items[0].Title != "「redis-cluster-native」版本「2.0.5」的预检已过期" || page1.Items[1].Title != "「sample-erp」版本「1.0.2」的预检已过期" {
 		t.Fatalf("operator page1 titles unexpected: %+v", page1.Items)
 	}
 

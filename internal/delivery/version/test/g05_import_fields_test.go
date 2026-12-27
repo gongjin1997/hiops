@@ -38,9 +38,7 @@ func TestVersionImportG05FieldErrorsZeroWriteAndNormalImportPostgres(t *testing.
 	}
 
 	validV2Path := "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json"
-	validV1Path := "1.0.0/" + sampleproduct.ProductCode + "/package.json"
 	platformImportPath := "/api/v1/system/product-versions/import"
-	envImportV1Path := "/api/v1/environments/" + h.EnvID + "/product-versions/import-v1"
 
 	assert422Fields := func(t *testing.T, label, path string, body any, wantFields ...string) {
 		t.Helper()
@@ -107,16 +105,10 @@ func TestVersionImportG05FieldErrorsZeroWriteAndNormalImportPostgres(t *testing.
 		return resp.StatusCode
 	}
 
-	countVersions := func(t *testing.T, scope string) int {
+	countVersions := func(t *testing.T) int {
 		t.Helper()
 		var n int
-		var err error
-		if scope == "" {
-			err = h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions`).Scan(&n)
-		} else {
-			err = h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions WHERE scope = $1`, scope).Scan(&n)
-		}
-		if err != nil {
+		if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -210,39 +202,7 @@ func TestVersionImportG05FieldErrorsZeroWriteAndNormalImportPostgres(t *testing.
 		_ = resp.Body.Close()
 	}
 
-	// 6. Env local v1 import: empty & invalid manifestRelPath -> 422 details.fields[manifestRelPath].
-	for _, tc := range []struct {
-		name string
-		path string
-	}{
-		{"empty", ""},
-		{"spaces", "  "},
-		{"root-slash", "/"},
-		{"double-slash", "//etc/passwd"},
-		{"parent-traversal", "../escape/package.json"},
-		{"backslash", `1.0.0\sample-erp\package.json`},
-		{"nul-byte", "1.0.0/\x00package.json"},
-	} {
-		assert422Fields(t, "env-v1-path-"+tc.name, envImportV1Path, map[string]any{
-			"manifestRelPath": tc.path,
-		}, "manifestRelPath")
-	}
-	if got := sendRawWithAuth(t, envImportV1Path, `{"manifestRelPath":`, true); got != http.StatusBadRequest {
-		t.Fatalf("env v1 malformed JSON status=%d want 400", got)
-	}
-	if got := sendRawWithAuth(t, envImportV1Path, `{"manifestRelPath":"`+validV1Path+`"}`, false); got != http.StatusUnauthorized {
-		t.Fatalf("env v1 unauthenticated status=%d want 401", got)
-	}
-	if resp := viewer.h.DoRaw(http.MethodPost, envImportV1Path, map[string]any{
-		"manifestRelPath": "../escape/package.json",
-	}, nil); resp.StatusCode != http.StatusForbidden {
-		_ = resp.Body.Close()
-		t.Fatalf("env v1 viewer status=%d want 403", resp.StatusCode)
-	} else {
-		_ = resp.Body.Close()
-	}
-
-	// 7. Direct Go service calls also return typed httpx.FieldErrors (no string matching).
+	// 6. Direct Go service calls also return typed httpx.FieldErrors (no string matching).
 	svc := h.Server.ProductVersionService()
 	_, directV2Err := svc.ImportManifestV2(ctx, version.ImportRequest{
 		ManifestRelPath: "../bad/manifest-v2.json",
@@ -252,43 +212,23 @@ func TestVersionImportG05FieldErrorsZeroWriteAndNormalImportPostgres(t *testing.
 	if !ok || len(v2FE.List()) != 2 {
 		t.Fatalf("direct ImportManifestV2 want typed FieldErrors(2), got ok=%v err=%v", ok, directV2Err)
 	}
-	_, directV1Err := svc.ImportEnvLocalV1(ctx, h.EnvID, version.ImportV1Request{
-		ManifestRelPath: "../bad/package.json",
-	}, "u1", "admin", "user")
-	v1FE, ok := httpx.AsFieldErrors(directV1Err)
-	if !ok || len(v1FE.List()) != 1 || v1FE.List()[0].Field != "manifestRelPath" {
-		t.Fatalf("direct ImportEnvLocalV1 want typed FieldErrors[manifestRelPath], got ok=%v err=%v", ok, directV1Err)
-	}
 
-	// 8. Verify ZERO database rows written after all invalid requests.
-	if n := countVersions(t, ""); n != 0 {
+	// 7. Verify ZERO database rows written after all invalid requests.
+	if n := countVersions(t); n != 0 {
 		t.Fatalf("expected 0 delivery_product_versions rows after rejected imports, got %d", n)
 	}
 
-	// 9. Normal platform import with valid manifestRelPath + valid Ed25519 publicKeyBase64 -> 201 Created.
+	// 8. Normal platform import with valid manifestRelPath + valid Ed25519 publicKeyBase64 -> 201 Created.
 	var importedV2 version.ProductVersion
 	h.API(http.MethodPost, platformImportPath, map[string]any{
 		"manifestRelPath":  validV2Path,
 		"publicKeyBase64":  pubB64,
 		"requireSignature": true,
 	}, http.StatusCreated, &importedV2)
-	if importedV2.ID == "" || !importedV2.SignedVerified || importedV2.Scope != version.ScopePlatform {
+	if importedV2.ID == "" || !importedV2.SignedVerified {
 		t.Fatalf("unexpected normal platform import result: %+v", importedV2)
 	}
-	if n := countVersions(t, version.ScopePlatform); n != 1 {
+	if n := countVersions(t); n != 1 {
 		t.Fatalf("expected 1 platform product version after normal import, got %d", n)
-	}
-
-	// 10. Normal env local v1 import with valid manifestRelPath -> 201 Created.
-	var importedV1 version.ProductVersion
-	h.API(http.MethodPost, envImportV1Path, map[string]any{
-		"manifestRelPath": validV1Path,
-		"product":         "g05-local-sample",
-	}, http.StatusCreated, &importedV1)
-	if importedV1.ID == "" || importedV1.Scope != version.ScopeEnvLocal {
-		t.Fatalf("unexpected normal env local v1 import result: %+v", importedV1)
-	}
-	if n := countVersions(t, version.ScopeEnvLocal); n != 1 {
-		t.Fatalf("expected 1 env_local product version after normal import, got %d", n)
 	}
 }

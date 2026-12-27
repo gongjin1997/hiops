@@ -114,12 +114,7 @@ func TestSignAndVerifyScriptRegistry(t *testing.T) {
 	if err := agentproto.VerifyScriptRegistry(&tamperedParam, "node-1", keyV1, 1); err == nil {
 		t.Fatal("expected tampered param rule to fail")
 	}
-	// Reject tampered LegacyImported or RevokedDigests.
-	tamperedImported := *reg
-	tamperedImported.LegacyImported = true
-	if err := agentproto.VerifyScriptRegistry(&tamperedImported, "node-1", keyV1, 1); err == nil {
-		t.Fatal("expected tampered legacyImported flag to fail")
-	}
+	// Reject stripped RevokedDigests.
 	tamperedRevoked := *reg
 	tamperedRevoked.RevokedDigests = nil
 	if err := agentproto.VerifyScriptRegistry(&tamperedRevoked, "node-1", keyV1, 1); err == nil {

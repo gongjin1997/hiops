@@ -19,7 +19,6 @@ import (
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
-	"hiops/internal/store"
 )
 
 // Read only names. Both the deployment group and stack use one environment
@@ -80,7 +79,7 @@ func (s *Service) handleSQLFileCandidates(w http.ResponseWriter, r *http.Request
 		return
 	}
 	source := sqlfiles.Source{Env: scope.env, App: scope.app, DB: scope.db, Actor: scope.actor.ID, Native: s.NativeSQLFiles}
-	source.List(w, r, scope.actor.SubjectType)
+	source.List(w, r)
 }
 
 type templateWriter struct {
@@ -162,10 +161,6 @@ func (s *Service) handleKittingSQL(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if scope.actor.SubjectType == store.SubjectTypeServiceAccount {
-		sqlfiles.Fail(w, sqlfiles.ErrDenied, "")
-		return
-	}
 	invalid := func(field string) {
 		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "请选择有效的齐套 SQL 文件", map[string]any{"field": field})
 	}
@@ -206,12 +201,10 @@ func (s *Service) handleKittingSQL(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ReadKittingSQL is called only for an authorized registration, with the
-// current instance's mount. A matching attachment shadows the mount. If its
-// identity or path cannot be proven, never retry the same name on disk.
-func ReadKittingSQL(ctx context.Context, tx *sql.Tx, app, root, rel string) (int64, string, error) {
-	if app == "" || !validKittingSQLPath(rel) {
+// ReadKittingSQL 读当前实例齐套目录里登记过的 SQL 文件。
+func ReadKittingSQL(root, rel string) (int64, string, error) {
+	if !validKittingSQLPath(rel) {
 		return 0, "", sqlfiles.ErrUnavailable
 	}
-	return sqlfiles.ReadKitting(ctx, tx, app, root, rel)
+	return sqlfiles.ReadKitting(root, rel)
 }

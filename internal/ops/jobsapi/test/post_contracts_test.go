@@ -204,10 +204,9 @@ func assertOpsPostDocContracts(t *testing.T, doc openapi.Document) {
 			t.Fatalf("missing collection option %s", field)
 		}
 	}
-	if len(collectProps) != 8 {
-		t.Fatalf("FileCollectRequest expected 8 properties, got %d: %#v", len(collectProps), collectProps)
+	if len(collectProps) != 7 {
+		t.Fatalf("FileCollectRequest expected 7 properties, got %d: %#v", len(collectProps), collectProps)
 	}
-	// executeUser stays accepted for old clients but is ignored (2026-12-15).
 	if req := asStrings(collectSchema["required"]); !slices.Equal(req, []string{"hosts", "path"}) {
 		t.Fatalf("FileCollectRequest required = %v, want [hosts path]", req)
 	}

@@ -3,7 +3,7 @@ import { ArrowRight } from 'lucide-react'
 import { msg } from '@/i18n'
 import { type Column, DataTable, Hint, Time, TIME_WIDTH } from '@/kit'
 import { formatAuditAction, formatAuditActor } from '@/lib/audit/format'
-import { type HistoryEntry, useObjectHistory } from '../../api'
+import { type HistoryEntry, useHostHistory } from '../../api'
 
 const H = msg.assets.hostDetail.history
 
@@ -28,7 +28,7 @@ function Changes({ entry }: { entry: HistoryEntry }) {
 }
 
 export function History({ env, id }: { env: string; id: string }) {
-  const history = useObjectHistory(env, id)
+  const history = useHostHistory(env, id)
   // 动作按审计字典翻译（与审计日志同一份），悬停看原始动作码
   const columns: Column<HistoryEntry>[] = [
     { key: 'time', title: H.cols.time, width: TIME_WIDTH, render: (_, r) => <Time value={r.at} /> },

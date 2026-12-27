@@ -143,17 +143,14 @@ const precheckProjectSQL = `(SELECT CASE WHEN count(*)=1 THEN min(p.id) END
  ))`
 
 // Resolve the business version label only from a trusted, ready product version
-// belonging to the same product and visible to this environment (platform v2 or
-// env_local v1 owned by latest.env_id). Mismatched, foreign-env, importing or
-// missing records yield empty string so foreign names or raw IDs never leak.
+// belonging to the same product. Mismatched, importing or missing records yield
+// an empty string so raw IDs never leak.
 const precheckVersionLabelSQL = `coalesce((SELECT btrim(v.version)
  FROM delivery_product_versions v
  WHERE v.id=latest.version_id
    AND v.product=latest.product
    AND v.product<>''
-   AND coalesce(v.status,'ready')='ready'
-   AND ((v.scope='platform' AND v.format_version=2 AND v.env_id='')
-     OR (v.scope='env_local' AND v.format_version=1 AND v.env_id=latest.env_id AND v.env_id<>''))
+   AND v.status='ready'
    AND btrim(v.version)<>''
    AND v.version !~ '[[:cntrl:]]'), '')`
 
@@ -195,7 +192,7 @@ const attentionSQL = `WITH precheck_runs AS (
    AND i.action='remove' AND i.target_kind='host' AND NOT i.waived
    AND i.execution_status='pending_manual_confirm' AND i.script_name=''
    -- Match workflow.ConfirmItemRemoved and lockSourceTx without taking locks.
-   AND live.target_kind='host' AND live.source_status<>'inferred'
+   AND live.target_kind='host'
    AND i.to_version_id<>'' AND live.version_id=i.to_version_id
    AND live.version=i.from_version AND live.version=i.to_version
    AND (live.artifact_digest='' OR live.artifact_digest=i.artifact_digest)

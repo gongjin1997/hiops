@@ -9,6 +9,7 @@ import (
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/iam/password"
+	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 )
 
@@ -75,14 +76,8 @@ VALUES($1, $2, $3, $4, true, 'active', true, now())`, adminID, username, display
 	if _, err := tx.ExecContext(ctx, `INSERT INTO env_environments(id, name) VALUES($1, '默认环境') ON CONFLICT(id) DO NOTHING`, store.InstalledEnvironment); err != nil {
 		return AdminInitResult{}, err
 	}
-	if err := SeedBuiltinRolesTx(ctx, tx); err != nil {
-		return AdminInitResult{}, fmt.Errorf("初始化内置身份角色失败：%w", err)
-	}
-	if err := SyncLegacyPlatformAdminBindingTx(ctx, tx, adminID, true, "cli-admin"); err != nil {
-		return AdminInitResult{}, fmt.Errorf("绑定平台管理角色失败：%w", err)
-	}
-	if err := SyncLegacyMembershipBindingTx(ctx, tx, store.InstalledEnvironment, adminID, "admin", "cli-admin"); err != nil {
-		return AdminInitResult{}, fmt.Errorf("绑定环境管理角色失败：%w", err)
+	if err := SetUserEnvLevelTx(ctx, tx, store.InstalledEnvironment, adminID, perm.LevelManage); err != nil {
+		return AdminInitResult{}, fmt.Errorf("授予环境管理级别失败：%w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_password_history(id, user_id, password_hash) VALUES($1, $2, $3)`, store.UID(), adminID, hash); err != nil {
 		return AdminInitResult{}, err

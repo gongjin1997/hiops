@@ -64,8 +64,8 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 		}
 		e.common()
 		if repositorySource(st.Config) {
-			if st.Type != "sendFile" || c.component || st.SourceComponent != nil || (st.flat && !st.fromStore) {
-				e.config("repositoryFileId", "仓库文件仅适用于普通模板文件分发步骤的 config")
+			if st.Type != "sendFile" || (st.flat && !st.fromStore) {
+				e.config("repositoryFileId", "仓库文件只能写在文件分发步骤的 config 里")
 				continue
 			}
 			if !validRepositoryPair(e) {
@@ -256,16 +256,16 @@ type boundVersionSQL struct {
 	SHA256    string `json:"sha256"`
 }
 
-func loadVersionSQLDigest(ctx context.Context, controlDB *sql.DB, envID, versionID, sqlFile string) (string, string, error) {
+func loadVersionSQLDigest(ctx context.Context, controlDB *sql.DB, versionID, sqlFile string) (string, string, error) {
 	if controlDB == nil || strings.TrimSpace(versionID) == "" || strings.TrimSpace(sqlFile) == "" {
 		return "", "来源产品版本中找不到有效的已登记 SQL 文件", nil
 	}
 	rows, err := controlDB.QueryContext(ctx, `SELECT lower(f.sha256), f.content
 FROM delivery_version_files f
 JOIN delivery_product_versions v ON v.id = f.version_id
-WHERE f.version_id=$1 AND v.status='ready' AND (v.scope='platform' OR v.env_id=$2)
-  AND f.kind='sql' AND ltrim(f.rel_path, '/')=ltrim($3, '/')
-LIMIT 2`, versionID, envID, sqlFile)
+WHERE f.version_id=$1 AND v.status='ready'
+  AND f.kind='sql' AND ltrim(f.rel_path, '/')=ltrim($2, '/')
+LIMIT 2`, versionID, sqlFile)
 	if err != nil {
 		return "", "", err
 	}
@@ -300,7 +300,7 @@ func (c stepContext) verifyVersionSQLFile(e stepErrors, cfg map[string]any) {
 	if strings.TrimSpace(sqlFile) == "" || c.sourceVersionID == "" || c.controlDB == nil {
 		return
 	}
-	_, msg, err := loadVersionSQLDigest(c.ctx, c.controlDB, c.env, c.sourceVersionID, sqlFile)
+	_, msg, err := loadVersionSQLDigest(c.ctx, c.controlDB, c.sourceVersionID, sqlFile)
 	if err != nil {
 		e.config("sqlFile", "无法核实来源产品版本中的已登记 SQL 文件")
 		return

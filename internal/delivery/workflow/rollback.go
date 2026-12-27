@@ -45,17 +45,16 @@ func rollbackDigest(chain []SQLRollbackStep) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// Resolve legacy version strings only when they identify one ready version
-// visible to this environment. Never fall back from a stale ID to a name.
-func (s *Service) instanceVersionID(ctx context.Context, envID, product, id, name string) (string, error) {
+// Resolve a version string only when it identifies one ready version. Never fall back from a stale ID to a name.
+func (s *Service) instanceVersionID(ctx context.Context, product, id, name string) (string, error) {
 	if id == "" && name == "" {
 		return "", errors.New("缺少上一版本信息")
 	}
 	var matched string
 	var count int
 	err := s.DB.QueryRowContext(ctx, `SELECT coalesce(min(id),''),count(*) FROM delivery_product_versions
- WHERE product=$1 AND (scope='platform' OR env_id=$2) AND status='ready'
- AND ($3='' OR id=$3) AND ($4='' OR version=$4)`, product, envID, id, name).Scan(&matched, &count)
+ WHERE product=$1 AND status='ready'
+ AND ($2='' OR id=$2) AND ($3='' OR version=$3)`, product, id, name).Scan(&matched, &count)
 	if err != nil {
 		return "", err
 	}
@@ -151,10 +150,10 @@ func (s *Service) databaseVersion(ctx context.Context, id, service string) (data
 }
 
 func (s *Service) rollbackChain(ctx context.Context, live site.LiveInventoryEntry, targetID string) ([]SQLRollbackStep, error) {
-	if live.VersionID == "" || live.Version == "" || live.SourceStatus == site.LedgerSourceInferred {
+	if live.VersionID == "" || live.Version == "" {
 		return nil, errors.New("现网版本未经核实")
 	}
-	id, err := s.instanceVersionID(ctx, live.EnvID, live.Product, live.VersionID, live.Version)
+	id, err := s.instanceVersionID(ctx, live.Product, live.VersionID, live.Version)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +203,7 @@ func (s *Service) rollbackChain(ctx context.Context, live site.LiveInventoryEntr
 				return nil, fmt.Errorf("缺少版本 %s 的成功变更历史", cur.pv.Version)
 			}
 		}
-		prevID, err = s.instanceVersionID(ctx, live.EnvID, live.Product, prevID, prevName)
+		prevID, err = s.instanceVersionID(ctx, live.Product, prevID, prevName)
 		if err != nil {
 			return nil, err
 		}

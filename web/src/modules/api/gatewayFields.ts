@@ -135,13 +135,6 @@ export function gatewayErrors(
     } else if (field === 'alias' && lockedAlias) {
       notice = M.lockedAlias
       continue
-    } else if (controls.has('needAuthorize') && /^authServiceAccounts(?:\[\d+\])?$/.test(field)) {
-      target = controls.get('authServiceAccounts')
-      text = M.account
-      if (!target) {
-        notice = M.account
-        continue
-      }
     } else if (/^[a-zA-Z]+$/.test(field)) {
       target = controls.get(field === 'upstreamAlias' ? 'service' : field)
     }

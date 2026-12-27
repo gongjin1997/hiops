@@ -98,7 +98,7 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 	targetVer := ""
 	var fe httpx.FieldErrors
 	if targetVerID != "" && s.VersionService != nil {
-		pv, err := s.VersionService.GetVersionForEnv(ctx, envID, targetVerID)
+		pv, err := s.VersionService.GetReadyVersion(ctx, targetVerID)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				fe.Add("targetVersionId", "目标产品版本不存在")
@@ -782,7 +782,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 		}
 		pv := pvCache[verID]
 		if pv.ID == "" && verID != "" && s.VersionService != nil {
-			if loaded, lerr := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, verID); lerr == nil {
+			if loaded, lerr := s.VersionService.GetReadyVersion(ctx, verID); lerr == nil {
 				pv = loaded
 				pvCache[verID] = loaded
 			}
@@ -917,7 +917,7 @@ func (s *Service) loadServiceSpecsForPlan(ctx context.Context, proj Project, ite
 			pv, ok = pvCache[verID]
 		}
 		if !ok && s.VersionService != nil {
-			if loaded, err := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, verID); err == nil {
+			if loaded, err := s.VersionService.GetReadyVersion(ctx, verID); err == nil {
 				pv = loaded
 				ok = true
 			}
@@ -951,7 +951,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		if pv, ok := pvCache[verID]; ok {
 			return pv, nil
 		}
-		pv, err := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, verID)
+		pv, err := s.VersionService.GetReadyVersion(ctx, verID)
 		if err != nil {
 			return version.ProductVersion{}, err
 		}

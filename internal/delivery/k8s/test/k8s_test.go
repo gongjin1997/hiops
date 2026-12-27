@@ -3,7 +3,6 @@ package k8s_test
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,9 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/app"
 	"hiops/internal/delivery/k8s"
-	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 
 	_ "github.com/lib/pq"
@@ -306,105 +303,6 @@ func (f *fakeK8sServer) serve(w http.ResponseWriter, r *http.Request) {
 
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-	}
-}
-
-func openIsolatedTestDB(t *testing.T) *sql.DB {
-	t.Helper()
-	dsn := strings.TrimSpace(os.Getenv("HIOPS_TEST_DATABASE_URL"))
-	if dsn == "" {
-		t.Skip("HIOPS_TEST_DATABASE_URL 未设置")
-	}
-	adminDB, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatalf("open admin db: %v", err)
-	}
-	t.Cleanup(func() { _ = adminDB.Close() })
-	schema := "k8s_mig_" + strings.ToLower(store.UID()[:10])
-	if _, err := adminDB.Exec("CREATE SCHEMA " + schema); err != nil {
-		t.Fatalf("create schema: %v", err)
-	}
-	t.Cleanup(func() { _, _ = adminDB.Exec("DROP SCHEMA IF EXISTS " + schema + " CASCADE") })
-	sep := "?"
-	if strings.Contains(dsn, "?") {
-		sep = "&"
-	}
-	db, err := sql.Open("postgres", dsn+sep+"search_path="+schema)
-	if err != nil {
-		t.Fatalf("open isolated db: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return db
-}
-
-func TestK8sClusterMigrationV152AndV173ThreeWayPostgres(t *testing.T) {
-	ctx := context.Background()
-	migs := app.SchemaMigrations()
-
-	// 1. Fresh install + idempotent replay
-	db1 := openIsolatedTestDB(t)
-	tx, err := db1.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(ctx, tx, migs); err != nil {
-		t.Fatalf("fresh ApplyMigrations: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	tx2, err := db1.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(ctx, tx2, migs); err != nil {
-		t.Fatalf("replay ApplyMigrations: %v", err)
-	}
-	if err := tx2.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db1.ExecContext(ctx, `INSERT INTO env_integrations(scope,kind,enabled,config) VALUES('env1','k8s_cluster',true,'{"apiServer":"https://k8s.local"}'::jsonb)`); err != nil {
-		t.Fatalf("insert k8s_cluster after fresh install: %v", err)
-	}
-	if _, err := db1.ExecContext(ctx, `INSERT INTO delivery_k8s_manifest_revisions(id,env_id,service_name,revision,status,content,content_sha256) VALUES('r1','env1','svc1',1,'active','kind: ConfigMap','abc')`); err != nil {
-		t.Fatalf("insert manifest revision after v173: %v", err)
-	}
-
-	// 2. Step upgrade from pre-v173 -> v173 preserving pre-existing data
-	db2 := openIsolatedTestDB(t)
-	var before173 []store.Migration
-	for _, m := range migs {
-		if m.Version < 173 {
-			before173 = append(before173, m)
-		}
-	}
-	tx3, err := db2.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(ctx, tx3, before173); err != nil {
-		t.Fatalf("apply <173: %v", err)
-	}
-	if _, err := tx3.ExecContext(ctx, `INSERT INTO env_integrations(scope,kind,enabled,config) VALUES('main','k8s_cluster',true,'{"apiServer":"https://k8s.site.local"}'::jsonb)`); err != nil {
-		t.Fatalf("seed k8s_cluster before v173: %v", err)
-	}
-	if err := tx3.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	tx4, err := db2.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(ctx, tx4, migs); err != nil {
-		t.Fatalf("upgrade to v173: %v", err)
-	}
-	if err := tx4.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	var cnt int
-	if err := db2.QueryRowContext(ctx, `SELECT count(*) FROM env_integrations WHERE scope='main' AND kind='k8s_cluster'`).Scan(&cnt); err != nil || cnt != 1 {
-		t.Fatalf("existing k8s_cluster row not preserved: cnt=%d err=%v", cnt, err)
 	}
 }
 

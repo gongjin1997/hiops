@@ -13,8 +13,6 @@ import (
 	"mime/quotedprintable"
 	"net"
 	"net/mail"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,14 +21,12 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/app"
 	"hiops/internal/keyring"
 	"hiops/internal/keyring/rotate"
 	"hiops/internal/notification"
 	"hiops/internal/notification/channelinput"
 	"hiops/internal/notification/message"
 	"hiops/internal/store"
-	"hiops/internal/testkit"
 )
 
 const (
@@ -355,58 +351,6 @@ func parseReceivedSMTP(mode string, tlsUsed bool, authMech, authUser string, aut
 	return rec
 }
 
-func TestNotificationSMTPMigration185UpgradeAndReplayPostgres(t *testing.T) {
-	db := testkit.Postgres(t)
-	ctx := t.Context()
-	all := app.SchemaMigrations()
-	idx := slices.IndexFunc(all, func(m store.Migration) bool { return m.Version == 185 })
-	if idx < 1 || all[idx].PerEnvironment || all[idx-1].Version != 184 {
-		t.Fatalf("unexpected migration 185 position idx=%d", idx)
-	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if err = store.ApplyMigrations(ctx, tx, all[:idx]); err != nil {
-		t.Fatal(err)
-	}
-	var beforeChecksumDigest string
-	if err = tx.QueryRowContext(ctx, `SELECT md5(string_agg(version::text||':'||checksum,',' ORDER BY version)) FROM store_schema_versions WHERE version<185`).Scan(&beforeChecksumDigest); err != nil {
-		t.Fatal(err)
-	}
-	// Before 185, kind='smtp' must be rejected by the migration-180 CHECK constraint.
-	if _, err = tx.ExecContext(ctx, `SAVEPOINT sp_pre185`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO notification_channels(id,name,name_key,kind,enabled,purposes) VALUES('pre','旧邮件','pre','smtp',false,'{}')`); err == nil {
-		t.Fatal("expected smtp rejected prior to migration 185")
-	}
-	if _, err = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_pre185`); err != nil {
-		t.Fatal(err)
-	}
-	// Apply 185 and replay DDL idempotently.
-	if err = store.ApplyMigrations(ctx, tx, all); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tx.ExecContext(ctx, notification.SMTPSchema); err != nil {
-		t.Fatal(err)
-	}
-	var afterChecksumDigest string
-	if err = tx.QueryRowContext(ctx, `SELECT md5(string_agg(version::text||':'||checksum,',' ORDER BY version)) FROM store_schema_versions WHERE version<185`).Scan(&afterChecksumDigest); err != nil {
-		t.Fatal(err)
-	}
-	if beforeChecksumDigest != afterChecksumDigest {
-		t.Fatal("migration 185 altered earlier migration checksums")
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO notification_channels(id,name,name_key,kind,enabled,purposes) VALUES('post','邮件渠道','post','smtp',false,'{}')`); err != nil {
-		t.Fatalf("expected smtp insert allowed after migration 185: %v", err)
-	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestNotificationU03OwnershipBindingAndLocalRealReceiptsPostgres(t *testing.T) {
 	f := newFixture(t)
 	smtpSrv := startLocalSMTPServer(t, f.receiver.TLS.Certificates[0], channelinput.SMTPTLSModeStartTLS, smtpFixtureUser, smtpFixturePass, "PLAIN")
@@ -423,9 +367,7 @@ func TestNotificationU03OwnershipBindingAndLocalRealReceiptsPostgres(t *testing.
  ('server.external_url','runtime','"https://ops.hiops.local"')
  ON CONFLICT(key) DO UPDATE SET value=excluded.value`)
 
-	// 1. Ownership check: legacy approval tables do not affect platform notify status; k8sCluster stays per-environment.
-	f.exec(`INSERT INTO approval_notification_channels(id,project_id,kind,name,enabled,secret_enc) VALUES('legacy-ch','main','webhook','旧审批渠道',true,decode('aa','hex'));
- INSERT INTO approval_webhook_deliveries(id,project_id,channel_id,approval_type,approval_id,event,target_url,status) VALUES('legacy-del','main','legacy-ch','change','a','created','redacted','failed')`)
+	// 1. k8sCluster stays per-environment.
 	f.status("unconfigured")
 	f.call("GET", system+"/integrations/k8s_cluster", admin, "", nil, 404, nil)
 
@@ -619,14 +561,6 @@ func TestNotificationU03OwnershipBindingAndLocalRealReceiptsPostgres(t *testing.
 	if !slices.Equal(whEvents, wantEvents) || len(whDeliveries) != 5 {
 		t.Fatalf("webhook events=%v deliveries=%v", whEvents, whDeliveries)
 	}
-	type sanitizedWebhookRec struct {
-		DeliveryID string           `json:"deliveryId"`
-		Event      string           `json:"event"`
-		Purpose    string           `json:"purpose"`
-		Envelope   message.Envelope `json:"envelope"`
-		DBRow      dbDeliveryRow    `json:"dbRow"`
-	}
-	whEvidence := make([]sanitizedWebhookRec, 0, len(whDeliveries))
 	for i, did := range whDeliveries {
 		row := loadDelivery(did)
 		var env message.Envelope
@@ -635,91 +569,6 @@ func TestNotificationU03OwnershipBindingAndLocalRealReceiptsPostgres(t *testing.
 		}
 		if row.ChannelID != whChannel.ID || row.Event != env.Event || row.Status != "succeeded" || env.DeliveryID != did {
 			t.Fatalf("webhook delivery %s DB/body mismatch: db=%+v env=%+v", did, row, env)
-		}
-		whEvidence = append(whEvidence, sanitizedWebhookRec{
-			DeliveryID: did,
-			Event:      env.Event,
-			Purpose:    env.Purpose,
-			Envelope:   env,
-			DBRow:      row,
-		})
-	}
-
-	// Optional sanitized evidence export when HIOPS_U03_EVIDENCE_DIR is set during acceptance capture.
-	if dir := strings.TrimSpace(os.Getenv("HIOPS_U03_EVIDENCE_DIR")); dir != "" {
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		type sanitizedSMTPRec struct {
-			Mode          string        `json:"mode"`
-			TLSUsed       bool          `json:"tlsUsed"`
-			AuthMechanism string        `json:"authMechanism"`
-			AuthAccepted  bool          `json:"authAccepted"`
-			RecipientCnt  int           `json:"recipientCount"`
-			DeliveryID    string        `json:"deliveryId"`
-			MessageID     string        `json:"messageId"`
-			Event         string        `json:"event"`
-			Purpose       string        `json:"purpose"`
-			Subject       string        `json:"subject"`
-			Body          string        `json:"body"`
-			DBRow         dbDeliveryRow `json:"dbRow"`
-		}
-		smtpEvidence := make([]sanitizedSMTPRec, 0, len(allSMTP))
-		for _, m := range allSMTP {
-			smtpEvidence = append(smtpEvidence, sanitizedSMTPRec{
-				Mode:          m.Mode,
-				TLSUsed:       m.TLSUsed,
-				AuthMechanism: m.AuthMechanism,
-				AuthAccepted:  m.AuthAccepted,
-				RecipientCnt:  len(m.RcptTo),
-				DeliveryID:    m.DeliveryID,
-				MessageID:     m.MessageID,
-				Event:         m.Event,
-				Purpose:       m.Purpose,
-				Subject:       m.Subject,
-				Body:          m.Body,
-				DBRow:         loadDelivery(m.DeliveryID),
-			})
-		}
-		bundle := map[string]any{
-			"verifiedAt":  time.Now().UTC().Format(time.RFC3339),
-			"environment": "isolated-postgres-16.16 + local-loopback-smtp-starttls + local-loopback-https-webhook",
-			"ownership": map[string]any{
-				"legacyApprovalTablesIgnored": true,
-				"platformK8sClusterStatus":    404,
-				"finalNotifyIntegrationState": "configured_tested",
-			},
-			"permissions": map[string]any{
-				"platformChannelsAnon":      401,
-				"platformChannelsRead":      403,
-				"platformChannelsOperator":  403,
-				"platformChannelsEnvAdmin":  403,
-				"checkBindingRead":          403,
-				"checkBindingCrossEnv":      404,
-				"checkBindingOperator":      200,
-				"scheduleBindingNonOwnerOp": 403,
-				"scheduleBindingRead":       403,
-				"scheduleBindingCrossEnv":   404,
-				"scheduleBindingEnvAdmin":   200,
-			},
-			"testReceipts": map[string]any{
-				"webhook": whReceipt,
-				"smtp":    smtpReceipt,
-			},
-			"webhookDeliveries": whEvidence,
-			"smtpDeliveries":    smtpEvidence,
-		}
-		rawEvidence, err := json.MarshalIndent(bundle, "", "  ")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, secret := range []string{smtpFixturePass, smtpFixtureUser, signing, "fixture-hook-marker", "fixture-query-marker"} {
-			if bytes.Contains(rawEvidence, []byte(secret)) {
-				t.Fatalf("evidence bundle leaked sensitive value %q", secret)
-			}
-		}
-		if err := os.WriteFile(filepath.Join(dir, "u03-live-receipt-evidence.json"), rawEvidence, 0600); err != nil {
-			t.Fatal(err)
 		}
 	}
 }

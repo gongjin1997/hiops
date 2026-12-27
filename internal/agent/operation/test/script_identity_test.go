@@ -1,10 +1,8 @@
 package operation_test
 
 import (
-	"encoding/json"
 	"os"
 	"os/user"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,25 +14,11 @@ func TestRegisteredScriptAccountEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	file := filepath.Join(dir, "identity.sh")
 	src := `printf '%s\n' "$USER" "$LOGNAME" "$HOME" "$PWD"`
-	if err := os.WriteFile(file, []byte(src), 0600); err != nil {
-		t.Fatal(err)
-	}
 	run := func(name string) (string, error) {
 		t.Helper()
-		record := registeredOperation{Application: "demo", Environment: "stage", User: name, Type: "shell", Digest: agentproto.ScriptContentDigest(src), File: file}
-		b, err := json.Marshal([]registeredOperation{record})
-		if err != nil {
-			t.Fatal(err)
-		}
-		config := filepath.Join(dir, "registration.json")
-		if err = os.WriteFile(config, b, 0600); err != nil {
-			t.Fatal(err)
-		}
-		a := newTestAgent(Options{Root: dir, OperationsFile: config}, "", nil)
-		return a.RunRegisteredOperationForTest(t.Context(), &agentproto.OperationWork{Kind: "runscript", Application: "demo", Environment: "stage", User: name, ScriptType: "shell", ScriptDigest: record.Digest, Timeout: 10})
+		a := registeredScripts(t, agentproto.SignedScriptEntry{ScriptID: "identity", ScriptName: "identity", Application: "demo", Environment: "stage", ExecuteUser: name, ScriptType: "shell", Content: src})
+		return a.RunRegisteredOperationForTest(t.Context(), &agentproto.OperationWork{Kind: "runscript", Application: "demo", Environment: "stage", User: name, ScriptType: "shell", ScriptDigest: agentproto.ScriptContentDigest(src), Timeout: 10})
 	}
 	cwd := current.HomeDir
 	if info, err := os.Stat(cwd); err != nil || !info.IsDir() {

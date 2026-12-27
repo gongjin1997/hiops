@@ -7,7 +7,6 @@ type RecordValue = Record<string, unknown>
 type Binding = Pick<Context, 'env' | 'id' | 'app' | 'stack' | 'canLink'> & { execute?: boolean }
 type Check = { id: string; name: string; type: string }
 type Member = { key: string; host: string }
-export type CommandMode = 'legacy' | 'modern' | 'none'
 export type Row = {
   key: string
   member: string
@@ -24,7 +23,6 @@ export type View = Sequence & {
   link?: string
   ready: boolean
   commandReady: boolean
-  commandMode: CommandMode
   commandBinding: string
   commandTargets: Member[]
   commandUnavailableReason?: string
@@ -32,7 +30,6 @@ export type View = Sequence & {
   verified: boolean
   hasChecks: boolean
   rows: Row[]
-  commandTarget?: Member
   commands: { id?: string; name: string; approved: boolean }[]
 }
 const UNAVAILABLE_REASONS = new Set<string>(L.unavailableReasons)
@@ -42,7 +39,6 @@ const text = (v: unknown): v is string =>
 const segment = (v: unknown): v is string =>
   text(v) && v === v.trim() && v !== '.' && v !== '..' && !/[\\/?#]/.test(v)
 const strictBinding = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)
-const isModernStack = (stack: Binding['stack']) => stack.executionRunId !== '' || !!stack.run
 const time = (v: unknown): v is string =>
   text(v) &&
   /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/.test(v) &&
@@ -94,55 +90,32 @@ function members(data: RecordValue, ctx: Binding): Member[] {
     hosts.add(m.hostName)
     targets.push({ key: m.memberId, host: m.hostName })
   }
-  // 原持久单成员的 memberId 就是堆栈编号，不能借用其他堆栈或多成员的运维结果。
-  if (
-    ctx.stack.executionRunId === '' &&
-    !ctx.stack.run &&
-    (targets.length !== 1 || targets[0].key !== ctx.id || !matches(data.hostName, targets[0].host))
-  )
-    return []
   return targets
 }
 
-// 原单成员堆栈沿用已验证成员，服务端没有单独给目标。
-function commandTarget(data: RecordValue, targets: Member[]): Member | undefined {
-  if (
-    data.commandExecutionAvailable !== true ||
-    data.commandBinding !== undefined ||
-    data.commandTarget !== undefined ||
-    data.commandTargets !== undefined ||
-    targets.length !== 1
-  )
-    return
-  return targets[0]
-}
-
-// 现代堆栈运维命令只采信服务端独立证明的整组 hiops-agent 目标与 commandBinding，绝不借用检查成员或污染 checkBinding。
-function modernCommand(
+// 运维命令只采信服务端证明过的整组 hiops-agent 目标与 commandBinding，不借用检查成员。
+function commandScope(
   data: RecordValue,
   ctx: Binding,
   bound: boolean,
-): {
-  mode: CommandMode
-  binding: string
-  targets: Member[]
-  reason?: string
-} {
-  const reason =
-    typeof data.commandUnavailableReason === 'string' &&
-    UNAVAILABLE_REASONS.has(data.commandUnavailableReason)
-      ? data.commandUnavailableReason
-      : undefined
+): { binding: string; targets: Member[]; reason?: string } {
+  const none = {
+    binding: '',
+    targets: [],
+    reason:
+      typeof data.commandUnavailableReason === 'string' &&
+      UNAVAILABLE_REASONS.has(data.commandUnavailableReason)
+        ? data.commandUnavailableReason
+        : undefined,
+  }
   if (
     !bound ||
     data.commandExecutionAvailable !== true ||
-    data.commandTarget !== undefined ||
     !strictBinding(data.commandBinding) ||
     !Array.isArray(data.commandTargets) ||
     data.commandTargets.length === 0
-  ) {
-    return { mode: 'none', binding: '', targets: [], reason }
-  }
+  )
+    return none
   const seen = new Set<string>()
   const hosts = new Set<string>()
   const targets: Member[] = []
@@ -154,14 +127,13 @@ function modernCommand(
       !text(item.hostName) ||
       seen.has(item.memberId) ||
       hosts.has(item.hostName)
-    ) {
-      return { mode: 'none', binding: '', targets: [], reason }
-    }
+    )
+      return none
     seen.add(item.memberId)
     hosts.add(item.hostName)
     targets.push({ key: item.memberId, host: item.hostName })
   }
-  return { mode: 'modern', binding: data.commandBinding, targets, reason: undefined }
+  return { binding: data.commandBinding, targets }
 }
 
 const rowKey = (member: string, id: string) => JSON.stringify([member, id])
@@ -325,28 +297,16 @@ export function project(data: unknown, ctx: Binding): View | undefined {
         matches(data.runningStatus, 'unknown')))
   const stamp = { binding, sequence, state, terminal }
   const summary = results(items, expectedRows(checks, ready ? targets : []), ctx, stamp, finishedAt)
-  const modern = isModernStack(ctx.stack)
-  const modernState = modern ? modernCommand(data, ctx, bound) : undefined
-  const target = !modern && bound ? commandTarget(data, targets) : undefined
-  const commandMode: CommandMode = modern
-    ? (modernState?.mode ?? 'none')
-    : target
-      ? 'legacy'
-      : 'none'
-  const commandBinding = modernState?.binding ?? ''
-  const commandTargets = modern ? (modernState?.targets ?? []) : target ? [target] : []
-  const commandUnavailableReason = modern ? modernState?.reason : undefined
+  const command = commandScope(data, ctx, bound)
   return {
     ...summary,
     ...stamp,
     ready,
     verified,
-    commandReady: commandMode !== 'none',
-    commandMode,
-    commandBinding,
-    commandTargets,
-    commandUnavailableReason,
-    commandTarget: target,
+    commandReady: !!command.binding,
+    commandBinding: command.binding,
+    commandTargets: command.targets,
+    commandUnavailableReason: command.reason,
     commands,
     hasChecks: !!checks.length,
     newer: data.hasNewerOpsConfig === true,

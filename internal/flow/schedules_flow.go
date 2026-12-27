@@ -16,28 +16,12 @@ import (
 
 // insertFlowRun requires the caller to hold the project's write lock and authorize
 // the owner. The caller owns idempotency and commits the enclosing operation.
-func insertFlowRun(ctx context.Context, tx *sql.Tx, p, owner, template string, revision int, key, fingerprint string, spec FlowTemplateSpec, changes map[string]string, executionSpec []byte, reason string) (string, error) {
-	used := map[string]bool{}
+func insertFlowRun(ctx context.Context, tx *sql.Tx, p, owner, template string, revision int, key, fingerprint string, spec FlowTemplateSpec, executionSpec []byte, reason string) (string, error) {
+	// Versions are frozen, so one saved before a step kind was removed can still name it.
 	for _, n := range spec.Steps {
-		if n.Kind != "change" {
-			continue
+		if n.Kind != "deploy" && n.Kind != "delivery_plan" && n.Kind != "checkpoint" {
+			return "", httpx.ChangeBad("模板里有已经下线的步骤类型，请先改用人工确认点并保存新版本")
 		}
-		id := changes[n.Key]
-		if id == "" || used[id] {
-			return "", httpx.ChangeBad("变更步骤须关联本环境中独立的有效变更单")
-		}
-		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM release_change_plans
-WHERE project_id=$1 AND id=$2 AND state NOT IN ('cancelled','failed','rejected'))`, p, id).Scan(&exists); err != nil {
-			return "", err
-		}
-		if !exists {
-			return "", httpx.ChangeBad("变更单无效")
-		}
-		used[id] = true
-	}
-	if len(used) != len(changes) {
-		return "", httpx.ChangeBad("包含未声明的变更引用")
 	}
 	id := store.UID()
 	var override any
@@ -49,8 +33,8 @@ VALUES($1,$2,$3,$4,$5,'running',$6,$7,$8)`, p, id, template, revision, owner, ke
 		return "", err
 	}
 	for _, n := range spec.Steps {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO flow_steps(project_id,run_id,key,kind,state,change_id)
-VALUES($1,$2,$3,$4,'pending',NULLIF($5,''))`, p, id, n.Key, n.Kind, changes[n.Key]); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO flow_steps(project_id,run_id,key,kind,state)
+VALUES($1,$2,$3,$4,'pending')`, p, id, n.Key, n.Kind); err != nil {
 			return "", err
 		}
 	}
@@ -87,7 +71,7 @@ func bindScheduledTemplate(raw []byte, bindings map[string]FlowScheduleBinding) 
 	for i := range spec.Steps {
 		node := &spec.Steps[i]
 		if node.Kind != "deploy" && node.Kind != "checkpoint" {
-			return spec, scheduleFieldError("templateId", "计划只支持节点部署与人工检查点，变更工作流需要单独审批")
+			return spec, scheduleFieldError("templateId", "定时任务只支持部署步骤和人工确认点")
 		}
 		binding, exists := bindings[node.Key]
 		if !exists || node.Kind != "deploy" || node.Release == nil {
@@ -212,5 +196,5 @@ func (s *Service) startScheduledTemplate(ctx context.Context, tx *sql.Tx, schedu
 		return "", err
 	}
 	return insertFlowRun(ctx, tx, schedule.ProjectID, schedule.OwnerID, schedule.TemplateID, schedule.Revision,
-		"schedule:"+occurrence, release.ReleaseHash(schedule.executionSpec), spec, nil, schedule.executionSpec, "计划已固定模板修订及执行输入")
+		"schedule:"+occurrence, release.ReleaseHash(schedule.executionSpec), spec, schedule.executionSpec, "计划已固定模板修订及执行输入")
 }

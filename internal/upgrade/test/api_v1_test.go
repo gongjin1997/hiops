@@ -39,7 +39,6 @@ func TestSystemUpgradesAndMeEndpointsP502Postgres(t *testing.T) {
 		"/api/v1/me/sessions",
 		"/api/v1/me/tokens",
 		"/api/v1/system/environments",
-		"/api/v1/system/roles",
 		"/api/v1/system/menus",
 		"/api/v1/system/integrations",
 		"/api/v1/system/integrations/status",
@@ -57,6 +56,7 @@ func TestSystemUpgradesAndMeEndpointsP502Postgres(t *testing.T) {
 		"/api/v1/system/groups",
 		"/api/v1/system/bindings",
 		"/api/v1/system/service-accounts",
+		"/api/v1/system/roles",
 	} {
 		resp := h.DoRaw(http.MethodGet, retired, nil, nil)
 		_ = resp.Body.Close()

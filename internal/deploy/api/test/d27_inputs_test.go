@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/user"
@@ -63,7 +64,7 @@ func TestD27StepLibraryPostgres(t *testing.T) {
 	h.API("GET", "/api/v1/environments/"+h.EnvID+"/deploy/step-types", nil, 200, &lib)
 	expected := map[string]string{
 		"script":   "scriptId scriptContent scriptType scriptDigest scriptName execUser hosts params",
-		"sendFile": "filePath kittingFile repositoryFileId repositoryFileSha256 targetPath execUser hosts user group mode",
+		"sendFile": "repositoryFileId repositoryFileSha256 targetPath execUser hosts user group mode",
 		"sqlTool":  "connectionRef sqlContent sqlFile kittingFile sqlVersion forceExecute replace lockTimeoutSeconds statementTimeoutSeconds",
 	}
 	remaining := map[string]string{
@@ -110,9 +111,6 @@ func TestD27StepLibraryPostgres(t *testing.T) {
 			}
 			if d.Type == "sendFile" && strings.HasPrefix(f.Key, "repositoryFile") && (f.Type != "string" || f.Choice != "source" || f.Required) {
 				t.Fatal("repository selectors must be optional source strings")
-			}
-			if d.Type == "sendFile" && f.Key == "kittingFile" && f.UnavailableReason == "" {
-				t.Fatal("missing kit boundary")
 			}
 			if f.Key == "sqlVersion" && !slices.Equal(f.RequiredFor, []string{"sqlFile", "kittingFile"}) {
 				t.Fatal("missing file version requirement")
@@ -170,7 +168,7 @@ func TestD27StepWriteGatesPostgres(t *testing.T) {
 		{"POST", "/templates", broken}, {"PUT", "/templates/" + saved.ID, broken}, {"POST", "/templates/import", stepMap{"template": broken}},
 		{"POST", "/templates/" + original + "/save-as", stepMap{"name": "copy"}}, {"POST", "/components", broken},
 	} {
-		badStep(t, h, tc.method, base+tc.url, tc.body, "steps[0].config.scriptType", "steps[0].config.execUser", "steps[1].config.targetPath", "steps[1].config.filePath", "steps[2].config.sqlVersion", "steps[2].config.replace[1].key", "steps[2].config.connectionRef", "steps[3].type", "steps[4].type")
+		badStep(t, h, tc.method, base+tc.url, tc.body, "steps[0].config.scriptType", "steps[0].config.execUser", "steps[1].config.targetPath", "steps[1].config.repositoryFileId", "steps[2].config.sqlVersion", "steps[2].config.replace[1].key", "steps[2].config.connectionRef", "steps[3].type", "steps[4].type")
 		if snapshot() != before {
 			t.Fatal("rejected write changed a row", tc.url)
 		}
@@ -184,12 +182,11 @@ func TestD27StepWriteGatesPostgres(t *testing.T) {
 		{"script", stepMap{"scriptContent": "echo node", "hosts": "${noSuchHost}"}, "hosts"},
 		{"script", stepMap{"scriptContent": "echo node", "scriptDigest": strings.Repeat("f", 64)}, "scriptDigest"},
 		{"script", stepMap{"scriptContent": "hello", "scriptParams": []stepMap{{"key": "ARG", "value": "a"}, {"key": "ARG", "value": "b"}}}, "scriptParams[1].key"},
-		{"sendFile", stepMap{"filePath": "file", "kittingFile": "kit", "targetPath": "/tmp/x"}, "filePath"},
+		{"sendFile", stepMap{"targetPath": "/tmp/x"}, "repositoryFileId"},
 		{"sendFile", stepMap{"content": "private-fixture", "targetPath": "/tmp/x"}, "content"},
-		{"sendFile", stepMap{"filePath": "file", "targetPath": "relative"}, "targetPath"},
-		{"sendFile", stepMap{"filePath": "file", "targetPath": "/"}, "targetPath"},
-		{"sendFile", stepMap{"kittingFile": "../file", "targetPath": "/tmp/x"}, "kittingFile"},
-		{"sendFile", stepMap{"filePath": "file", "targetPath": "/tmp/x", "mode": 777}, "mode"},
+		{"sendFile", stepMap{"content": "text", "path": "relative"}, "path"},
+		{"sendFile", stepMap{"content": "text", "path": "/"}, "path"},
+		{"sendFile", stepMap{"content": "text", "path": "/tmp/x", "mode": 777}, "mode"},
 		{"sqlTool", stepMap{"connectionRef": "n", "sqlContent": "SELECT 1", "forceExecute": "false"}, "forceExecute"},
 		{"sqlTool", stepMap{"connectionRef": "n", "sqlContent": "SELECT 1", "forceExecute": true}, "forceExecute"},
 		{"sqlTool", stepMap{"connectionRef": "n", "sqlContent": "SELECT 1", "lockTimeoutSeconds": -1}, "lockTimeoutSeconds"},
@@ -234,23 +231,12 @@ func TestD27LegacyTemplateAndExecutionInputsPostgres(t *testing.T) {
 	const source = "echo sample"
 	const contents = "local fixture only"
 	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "local", "type": "shell", "content": source, "executeUser": "service", "paramRules": map[string]string{"FLAVOR": "^[a-z]+$"}}, 201, nil)
-	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if err := testkit.SeedTemplateAttachment(t.Context(), tx, h.EnvID, "approved.txt", "approved.txt", []byte(contents), "sample"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
 	legacy := stepMap{"amName": "legacy", "amVersion": "3", "stepParams": []stepMap{
 		{"name": "nodes", "type": "hosts"}, {"name": "feature", "type": "boolean", "value": false},
 	}, "steps": []stepMap{
 		{"stepName": "delay", "stepType": "startStep", "key": "before", "policy": stepMap{"startAfterSeconds": 600}},
 		{"stepName": "ignore", "stepType": "script", "key": "off", "disable": true, "script": "old", "ext": stepMap{"enabled": false, "id": json.Number("9007199254740993")}},
-		{"stepName": "publish settings", "stepType": "sendFile", "key": "file", "filePath": "approved.txt", "targetPath": "/config/[appid].txt", "execUser": "service", "hostInfos": "${nodes[1,0]}", "kittingFile": "metadata", "timeOut": "120", "user": "owner", "group": "ops", "mode": 416, "dependsOn": []string{"off"}},
+		{"stepName": "publish settings", "stepType": "sendFile", "key": "file", "content": contents, "targetPath": "/config/[appid].txt", "execUser": "service", "hostInfos": "${nodes[1,0]}", "timeOut": "120", "user": "owner", "group": "ops", "mode": 416, "dependsOn": []string{"off"}},
 		{"stepName": "run", "stepType": "script", "key": "script", "script": source, "scriptType": "sh", "execUser": "service", "hostInfos": "${nodes}", "scriptParams": []stepMap{{"key": "FLAVOR", "value": "blue"}}, "timeOut": "60", "policy": stepMap{"onFailure": "continue"}},
 		{"stepName": "db", "stepType": "sqlTool", "key": "db", "hostInfos": `[{"hostName":"default","ip":"default"}]`, "connectionRef": "本地测试库", "sqlContent": "SELECT N", "replace": []stepMap{{"key": "N", "value": "1"}}, "forceExecute": false},
 	}}
@@ -284,11 +270,11 @@ func TestD27LegacyTemplateAndExecutionInputsPostgres(t *testing.T) {
 	var ok bool
 	err = db.QueryRow(`SELECT
  payload->'steps'->2->>'stepType'='sendFile' AND NOT (payload->'steps'->2 ?| ARRAY['config','type'])
- AND payload->'steps'->2->>'filePath'='approved.txt' AND payload->'steps'->2->>'kittingFile'='metadata'
+ AND payload->'steps'->2->>'content'=$3
  AND payload->'steps'->2->>'hostInfos'='${nodes[1,0]}' AND payload->'steps'->2->>'timeOut'='120'
  AND payload->'steps'->3->'scriptParams'->0->>'key'='FLAVOR' AND payload->'steps'->3->>'script'=$2
  AND payload->'steps'->4 ? 'hostInfos' AND payload->'steps'->1->'ext'->'enabled'='false'::jsonb AND payload->'steps'->4->'forceExecute'='false'::jsonb
- FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, imported.ID, source).Scan(&ok)
+ FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, imported.ID, source, contents).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("single flat shape or attributes lost: %v", err)
 	}
@@ -406,34 +392,31 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 	if deploymentState(t, db) != before {
 		t.Fatal("stale script started execution")
 	}
-	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if err = testkit.SeedTemplateAttachment(t.Context(), tx, h.EnvID, "text-asset", "sample.txt", []byte("sample text"), "fixture"); err != nil {
-		t.Fatal(err)
-	}
-	if err = testkit.SeedTemplateAttachment(t.Context(), tx, "foreign", "foreign-asset", "other.txt", []byte("other"), "fixture"); err != nil {
-		t.Fatal(err)
-	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	file := stepMap{"sourcePath": "text-asset", "targetPath": "/tmp/d27.txt", "execUser": "service", "user": "fileowner", "group": "filegroup", "mode": 416, "hosts": []string{"node-1"}}
+	digest := seedRepositoryFile(t, h, "text-asset", []byte("sample text"), "")
+	file := stepMap{"repositoryFileId": "text-asset", "repositoryFileSha256": digest, "targetPath": "/tmp/d27.txt", "execUser": "service", "user": "fileowner", "group": "filegroup", "mode": 416, "hosts": []string{"node-1"}}
 	fileTpl := create("sendFile", file)
 	job, payload := dispatch(fileTpl.ID, "sendfile")
 	if job.Path != "/tmp/d27.txt" || payload != "sample text" || job.User != "fileowner" || job.Group != "filegroup" || job.Mode != 416 {
 		t.Fatal("file adapter values changed")
 	}
-	file["sourcePath"] = "foreign-asset"
-	foreignTpl := create("sendFile", file)
-	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": foreignTpl.ID}, "steps[0].filePath")
-	delete(file, "sourcePath")
-	file["kittingFile"] = "db/fixture.sql"
-	kit := create("sendFile", file)
-	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": kit.ID}, "steps[0].kittingFile")
-	t.Log("actual local queue readback: script ID -> registered digest, account and params; scoped text attachment -> payload, target, owner/group and mode; stale script, foreign source and missing kit context blocked")
+	// A component keeps the same choice, and its steps still run after they are
+	// copied into a template.
+	part := stepMap{"name": "part", "code": "part", "steps": []stepMap{{"key": "send", "type": "sendFile", "name": "send", "config": file, "policy": stepMap{"timeoutSeconds": 37}}}}
+	var comp deployapi.ComponentRecord
+	h.API("POST", base+"/components", part, 201, &comp)
+	var expanded deployapi.ComponentExpansion
+	h.API("POST", base+"/components/"+comp.ID+"/expand", stepMap{"revision": comp.Revision}, 200, &expanded)
+	var fromPart deployapi.TemplateRecord
+	h.API("POST", base+"/templates", stepMap{"name": "from-part", "steps": expanded.Steps}, 201, &fromPart)
+	if fromPart.Steps[0].SourceComponent == nil {
+		t.Fatal("component origin lost")
+	}
+	if job, payload = dispatch(fromPart.ID, "sendfile"); job.Path != "/tmp/d27.txt" || payload != "sample text" {
+		t.Fatal("component file step changed")
+	}
+	file["repositoryFileSha256"] = strings.Repeat("0", 64)
+	part["code"], part["name"] = "stale", "stale"
+	badStep(t, h, "POST", base+"/components", part, "steps[0].config.repositoryFileId")
 }
 
 func TestD27ComponentDisabledAndRoundTripPostgres(t *testing.T) {
@@ -584,21 +567,39 @@ func TestD27DefaultStepKeysPostgres(t *testing.T) {
 	t.Log("stored and historical graph [step-1 step-2 s1], disabled step-2 bridged, stack [step-1 s1], group [a:step-1 a:s1 b:step-1 b:s1], duplicate and missing dependency rejected at original indices")
 }
 
-// Synthetic rows only. SaveFile legitimately leaves size and digest unset.
-func seedRepositoryFile(t *testing.T, h *sampleproduct.ClusterHarness, id, source string, body []byte) string {
+// With a directory the content is stored on disk, as large uploads are.
+func seedRepositoryFile(t *testing.T, h *sampleproduct.ClusterHarness, id string, body []byte, dir string) string {
 	t.Helper()
-	db := h.EnvDB()
-	app := h.EnvServer().LegacyAppID()
-	key := "private-marker/" + id
-	if source == "ManualUpload" {
-		key = "/" + key
-	}
-	if err := testkit.SeedRepositoryFile(t.Context(), db, app, id, id+".txt", source, key); err != nil {
+	digest, err := testkit.SeedRepositoryFile(t.Context(), h.EnvDB(), h.EnvID, id, id+".txt", body, dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	writeFixture(t, db, `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
- VALUES($1,$2,$3::bytea,sha256($3::bytea),'fixture')`, app, "/"+strings.TrimPrefix(key, "/"), body)
-	return agentproto.ScriptContentDigest(string(body))
+	return digest
+}
+
+func candidatePage(t *testing.T, h *sampleproduct.ClusterHarness, path string) deployapi.SoftwareFileCandidates {
+	t.Helper()
+	r := h.DoRaw("GET", path, nil, nil)
+	defer r.Body.Close()
+	raw, err := io.ReadAll(r.Body)
+	if r.StatusCode != 200 || err != nil || r.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("list status %d", r.StatusCode)
+	}
+	for _, marker := range []string{"private-marker", "storageLocation", "inline://", "metadata", "createdBy", "body", "projectId", "appId"} {
+		if bytes.Contains(raw, []byte(marker)) {
+			t.Fatal("unexpected file data", marker)
+		}
+	}
+	var out deployapi.SoftwareFileCandidates
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if d.Decode(&out) != nil || out.Items == nil {
+		t.Fatal("missing items or unexpected response fields")
+	}
+	if out.NextCursor == "" && bytes.Contains(raw, []byte("nextCursor")) {
+		t.Fatal("dangling last cursor")
+	}
+	return out
 }
 
 func repositoryConfig(id, digest string) stepMap {
@@ -615,44 +616,33 @@ func TestRepositoryCandidatesPostgres(t *testing.T) {
 	if len(candidatePage(t, h, path).Items) != 0 {
 		t.Fatal("unexpected repository rows")
 	}
-	db := h.EnvDB()
+	db, dir := h.EnvDB(), t.TempDir()
 	body := []byte("内容\nprivate-marker")
-	sum := seedRepositoryFile(t, h, "repo-1", "local", body)
-	seedRepositoryFile(t, h, "repo-2", "ManualUpload", body)
-	seedRepositoryFile(t, h, "repo-3", "local", body)
-	seedRepositoryFile(t, h, "nul", "local", []byte{1, 0})
-	seedRepositoryFile(t, h, "bin", "local", []byte{0xff})
-	for _, id := range []string{"wrong-app", "wrong-project", "other-transfer", "wrong-type", "wrong-size", "negative", "no-transfer", "stale", "bad-sha", "inline", "bad-name", "delivery", "unnormalized", "source-unknown", "bad id"} {
-		seedRepositoryFile(t, h, id, "local", body)
-	}
-	writeFixture(t, db, `UPDATE software_artifacts SET digest=upper(md5(convert_to('内容'||chr(10)||'private-marker','UTF8'))),size_bytes=length(convert_to('内容'||chr(10)||'private-marker','UTF8')) WHERE id='repo-2';
- UPDATE software_artifacts SET digest=upper(encode(sha256(convert_to('内容'||chr(10)||'private-marker','UTF8')),'hex')) WHERE id='repo-3';
- UPDATE software_artifacts SET app_id='other' WHERE id='wrong-app';
- UPDATE software_artifacts SET project_id='other' WHERE id='wrong-project';
- UPDATE software_transfer_files SET appid='other' WHERE pathname='/private-marker/other-transfer';
- UPDATE software_artifacts SET artifact_type='kitting' WHERE id='wrong-type';
- UPDATE software_artifacts SET size_bytes=1 WHERE id='wrong-size';
- UPDATE software_artifacts SET size_bytes=-1 WHERE id='negative';
- UPDATE software_artifacts SET storage_location='missing' WHERE id='no-transfer';
- UPDATE software_artifacts SET digest=repeat('a',64) WHERE id='stale';
- UPDATE software_transfer_files SET sha256=sha256('other'::bytea) WHERE pathname='/private-marker/bad-sha';
- UPDATE software_artifacts SET storage_kind='inline' WHERE id='inline';
- UPDATE software_artifacts SET filename='/private-marker/hidden' WHERE id='bad-name';
- UPDATE software_artifacts SET storage_location='/delivery/hidden' WHERE id='delivery';
- UPDATE software_transfer_files SET pathname='/delivery/hidden' WHERE pathname='/private-marker/delivery';
- UPDATE software_artifacts SET storage_location='dir/../key' WHERE id='unnormalized';
- UPDATE software_transfer_files SET pathname='/dir/../key' WHERE pathname='/private-marker/unnormalized';
- UPDATE software_artifacts SET project_id='' WHERE id='source-unknown'`)
-	for _, id := range []string{"repo-1", "repo-2"} {
-		seedCandidate(t, h, "att-"+id, "legacy.txt", []byte("fixture"))
-	}
+	sum := seedRepositoryFile(t, h, "repo-1", body, "")
+	seedRepositoryFile(t, h, "repo-2", body, dir)
+	// The probe reads the first 64 KiB: a character cut there does not make a file binary.
+	long := seedRepositoryFile(t, h, "repo-3", []byte("a"+strings.Repeat("字", 40000)), dir)
+	seedRepositoryFile(t, h, "nul", []byte{1, 0}, "")
+	seedRepositoryFile(t, h, "package", append([]byte("PK\x03\x04\x00"), body...), dir)
+	seedRepositoryFile(t, h, "latin", []byte{0xff}, "")
+	seedRepositoryFile(t, h, "bad id", body, "")
+	seedRepositoryFile(t, h, "empty", nil, dir)
+	writeFixture(t, db, `INSERT INTO software_artifacts(id,project_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body)
+ SELECT x.id,coalesce(x.env,a.project_id),coalesce(x.type,'release'),x.id,'1.0',coalesce(x.file,a.filename),a.digest,a.size_bytes+x.more,x.kind,x.location,CASE WHEN x.kind='inline' THEN a.body END
+ FROM software_artifacts a, (VALUES ('other-env','other',null,null,0,'inline','inline://x'),
+  ('kitting',null,'kitting',null,0,'inline','inline://x'),
+  ('bad-name',null,null,'/private-marker/hidden',0,'inline','inline://x'),
+  ('remote',null,null,null,0,'object_store','private-marker/x'),
+  ('gone',null,null,null,0,'local',$1||'/gone'),
+  ('cut-short',null,null,null,1,'local',$1||'/'||$2)) x(id,env,type,file,more,kind,location) WHERE a.id='repo-1'`, dir, sum)
 	first := candidatePage(t, h, path+"?limit=1")
-	if len(first.Items) != 1 || first.Items[0].ID != "repo-1" || first.Items[0].SHA256 != sum || first.Items[0].SizeBytes != int64(len(body)) || first.NextCursor == "" {
-		t.Fatal("first page or actual digest/size")
+	if len(first.Items) != 1 || first.Items[0].ID != "repo-1" || first.Items[0].Software != "repo-1" || first.Items[0].Version != "1.0" ||
+		first.Items[0].SHA256 != sum || first.Items[0].SizeBytes != int64(len(body)) || first.NextCursor == "" {
+		t.Fatal("first page, digest or size")
 	}
 	cursor := url.QueryEscape(first.NextCursor)
 	next := candidatePage(t, h, path+"?limit=2&cursor="+cursor)
-	if len(next.Items) != 2 || next.NextCursor != "" || next.Items[0].ID != "repo-2" || next.Items[1].ID != "repo-3" || next.Items[0].SHA256 != sum || next.Items[1].SHA256 != sum {
+	if len(next.Items) != 2 || next.NextCursor != "" || next.Items[0].ID != "repo-2" || next.Items[1].ID != "repo-3" || next.Items[0].SHA256 != sum || next.Items[1].SHA256 != long {
 		t.Fatal("invalid row, digest or incomplete page")
 	}
 	if got := candidatePage(t, h, path+"?q=REPO-2.TXT").Items; len(got) != 1 || got[0].Name != "repo-2.txt" {
@@ -661,21 +651,21 @@ func TestRepositoryCandidatesPostgres(t *testing.T) {
 	if len(candidatePage(t, h, path+"?q=%25").Items) != 0 {
 		t.Fatal("wildcard search")
 	}
-	att := candidatePage(t, h, candidatePath(h)+"?limit=1")
-	for _, bad := range []string{path + "?cursor=" + url.QueryEscape(att.NextCursor), candidatePath(h) + "?cursor=" + cursor, path + "?q=other&cursor=" + cursor, path + "?limit=201", path + "?q=%00", path + "?cursor=bad"} {
+	for _, bad := range []string{"?q=other&cursor=" + cursor, "?limit=201", "?q=%00", "?cursor=bad"} {
 		var e httpx.ErrorEnvelope
-		configHTTP(t, h, "GET", bad, nil, 400, &e, nil)
+		configHTTP(t, h, "GET", path+bad, nil, 400, &e, nil)
 		if e.Error.Code != httpx.ErrCodeBadRequest || e.Error.Details["field"] == nil {
 			t.Fatal("query field missing")
 		}
 	}
-	t.Log("evidence valid pages 1+2, actual SHA-256, missing catalog metadata, registered MD5 and SHA-256, malformed rows skipped, four safe fields and cross-source cursor 400")
+	t.Log("evidence text uploads from the database and from disk on two pages; binary, empty, foreign, unnamed, missing and truncated files left out")
 }
 
 func TestRepositorySaveReopenPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := configURL(h) + "/templates"
-	sum := seedRepositoryFile(t, h, "repo-1", "ManualUpload", []byte("private-marker"))
+	dir := t.TempDir()
+	sum := seedRepositoryFile(t, h, "repo-1", []byte("private-marker"), dir)
 	tpl := repositoryTemplate(repositoryConfig("repo-1", sum))
 	var saved deployapi.TemplateRecord
 	headers := map[string]string{httpx.IdempotencyKeyHeader: "repo-template-001"}
@@ -726,8 +716,9 @@ func TestRepositorySaveReopenPostgres(t *testing.T) {
 	configHTTP(t, h, "PUT", path, stepMap{"expectedRevision": saved.Revision}, 409, nil, nil)
 	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "two"}, 409, nil, nil)
 	unchangedVersions(t, h, before)
-	db := h.EnvDB()
-	writeFixture(t, db, `UPDATE software_transfer_files SET contents='replacement'::bytea,sha256=sha256('replacement'::bytea) WHERE pathname='/private-marker/repo-1'`)
+	if err := os.WriteFile(filepath.Join(dir, sum), []byte("replaced-value"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		method, url string
 		body        any
@@ -739,7 +730,7 @@ func TestRepositorySaveReopenPostgres(t *testing.T) {
 		unchangedVersions(t, h, before)
 	}
 	var stored bool
-	if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM deploy_templates WHERE payload::text LIKE '%private-marker%' UNION ALL SELECT 1 FROM deploy_template_versions WHERE payload::text LIKE '%private-marker%')`).Scan(&stored); err != nil || stored {
+	if err := h.EnvDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM deploy_templates WHERE payload::text LIKE '%private-marker%' UNION ALL SELECT 1 FROM deploy_template_versions WHERE payload::text LIKE '%private-marker%')`).Scan(&stored); err != nil || stored {
 		t.Fatal("unexpected storage data in template", err)
 	}
 	t.Log("evidence create, replay, edit, new version, reopen both, save-as and import, conflicts 409, replaced file rejected on five write paths without writes or success audit")
@@ -748,10 +739,10 @@ func TestRepositorySaveReopenPostgres(t *testing.T) {
 func TestRepositorySourceFieldsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := configURL(h)
-	sum := seedRepositoryFile(t, h, "saved", "local", []byte("private-marker"))
+	sum := seedRepositoryFile(t, h, "saved", []byte("private-marker"), "")
 	before := versionState(t, h)
 	const field = "steps[0].config.repositoryFileId"
-	for _, k := range []string{"filePath", "sourcePath", "kittingFile", "content", "storageLocation", "repositoryFileContent"} {
+	for _, k := range []string{"filePath", "kittingFile", "content", "storageLocation", "repositoryFileContent"} {
 		t.Run(k, func(t *testing.T) {
 			cfg := repositoryConfig("saved", sum)
 			cfg[k] = ""
@@ -778,11 +769,9 @@ func TestRepositorySourceFieldsPostgres(t *testing.T) {
 	}
 	good := repositoryConfig("saved", sum)
 	tpl := repositoryTemplate(good)
-	badStep(t, h, "POST", base+"/components", tpl, field)
 	for _, step := range []stepMap{
 		{"type": "sendFile", "name": "wrong", "disable": true, "config": repositoryConfig("absent", sum)},
 		{"type": "sendFile", "name": "wrong", "disable": true, "config": stepMap{"repositoryFileId": nil, "repositoryFileSha256": sum}},
-		{"type": "sendFile", "name": "wrong", "config": good, "sourceComponent": stepMap{"id": "other"}},
 		{"type": "sqlTool", "name": "wrong", "disable": true, "config": good},
 		{"type": "sendFile", "name": "wrong", "config": repositoryConfig("saved", strings.Repeat("0", 64))},
 	} {
@@ -805,9 +794,9 @@ func TestRepositoryScopePostgres(t *testing.T) {
 	base := configURL(h)
 	path := base + "/software-files/candidates"
 	otherPath := configURL(&other) + "/software-files/candidates"
-	sum := seedRepositoryFile(t, h, "double", "local", []byte("private-marker"))
-	seedRepositoryFile(t, h, "extra", "local", []byte("ok"))
-	otherSum := seedRepositoryFile(t, &other, "double", "local", []byte("not the first file"))
+	sum := seedRepositoryFile(t, h, "double", []byte("private-marker"), "")
+	seedRepositoryFile(t, h, "extra", []byte("ok"), "")
+	otherSum := seedRepositoryFile(t, &other, "double", []byte("not the first file"), "")
 	tpl := repositoryTemplate(repositoryConfig("double", sum))
 	first := candidatePage(t, member, path+"?limit=1")
 	if len(first.Items) != 1 || first.Items[0].SHA256 != sum || first.NextCursor == "" {
@@ -844,14 +833,14 @@ func TestRepositoryScopePostgres(t *testing.T) {
 	guest := *h
 	guest.AdminCookie, guest.CSRFCookie = nil, nil
 	configHTTP(t, &guest, "GET", path, nil, 401, nil, nil)
-	writeFixture(t, h.EnvDB(), `ALTER TABLE software_transfer_files RENAME TO unavailable_repo_fixture`)
+	writeFixture(t, h.EnvDB(), `ALTER TABLE software_artifacts RENAME TO unavailable_repo_fixture`)
 	for _, method := range []string{"GET", "POST"} {
 		endpoint, body := path, stepMap(nil)
 		if method == "POST" {
 			endpoint, body = base+"/templates", tpl
 		}
 		raw := configHTTP(t, h, method, endpoint, body, 500, nil, nil)
-		if !bytes.Contains(raw, []byte("INTERNAL_ERROR")) || bytes.Contains(raw, []byte("software_transfer_files")) || bytes.Contains(raw, []byte("private-marker")) {
+		if !bytes.Contains(raw, []byte("INTERNAL_ERROR")) || bytes.Contains(raw, []byte("software_artifacts")) || bytes.Contains(raw, []byte("private-marker")) {
 			t.Fatal("database error exposed")
 		}
 	}
@@ -861,19 +850,16 @@ func TestRepositoryScopePostgres(t *testing.T) {
 
 func TestRepositoryByteLimitPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	app := h.EnvServer().LegacyAppID()
-	db := h.EnvDB()
-	writeFixture(t, db, `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
- SELECT $1,'/private-marker/'||id,body,sha256(body),'fixture' FROM
- (SELECT id,convert_to(repeat('a',n),'UTF8') body FROM (VALUES ('allowed',$2::int),('over',$2::int+1),('zero',0)) x(id,n)) data`, app, contract.MaxArchive)
-	writeFixture(t, db, `INSERT INTO software_artifacts(id,app_id,project_id,artifact_type,filename,storage_location)
- SELECT ref,$1,$1,'repository',ref||'.txt','private-marker/'||ref FROM unnest(array['allowed','over','zero']) ref`, app)
+	dir := t.TempDir()
+	body := bytes.Repeat([]byte("a"), contract.MaxArchive+1)
+	sum := seedRepositoryFile(t, h, "allowed", body[1:], dir)
+	seedRepositoryFile(t, h, "over", body, dir)
 	page := candidatePage(t, h, configURL(h)+"/software-files/candidates")
-	if len(page.Items) != 2 || page.Items[0].ID != "allowed" || page.Items[0].SizeBytes != contract.MaxArchive || page.Items[1].ID != "zero" || page.Items[1].SizeBytes != 0 || page.Items[1].SHA256 != agentproto.ScriptContentDigest("") {
-		t.Fatal("wrong actual size boundary")
+	if len(page.Items) != 1 || page.Items[0].ID != "allowed" || page.Items[0].SizeBytes != contract.MaxArchive {
+		t.Fatal("wrong size boundary")
 	}
-	configSave(t, h, repositoryTemplate(repositoryConfig("zero", page.Items[1].SHA256)))
-	t.Log("evidence verified 0 and 33554432 bytes, 33554433 excluded by actual length")
+	configSave(t, h, repositoryTemplate(repositoryConfig("allowed", sum)))
+	t.Log("evidence 33554432 bytes accepted, 33554433 excluded")
 }
 
 func TestRepositoryCandidatesContractPostgres(t *testing.T) {
@@ -910,16 +896,17 @@ func TestRepositoryCandidatesContractPostgres(t *testing.T) {
 		}
 	}
 	props := live.Components.Schemas["DistributionFile"].(stepMap)["properties"].(stepMap)
-	if len(props) != 4 || props["sizeBytes"].(stepMap)["type"] != "integer" {
+	if len(props) != 6 || props["sizeBytes"].(stepMap)["type"] != "integer" {
 		t.Fatal("unexpected projection")
 	}
-	t.Log("evidence runtime and offline candidates contract, dual permission description, four-field item")
+	t.Log("evidence runtime and offline candidates contract, dual permission description, six-field item")
 }
 
-// The source can change while a version edit is queued behind another writer.
+// The stored file can change while a version edit is queued behind another writer.
 func TestRepositoryRechecksAfterLockPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	sum := seedRepositoryFile(t, h, "queued", "local", []byte("original"))
+	dir := t.TempDir()
+	sum := seedRepositoryFile(t, h, "queued", []byte("original"), dir)
 	id := configSave(t, h, repositoryTemplate(repositoryConfig("queued", sum)))
 	before := versionState(t, h)
 	db := h.EnvDB()
@@ -951,7 +938,7 @@ func TestRepositoryRechecksAfterLockPostgres(t *testing.T) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if _, err = tx.ExecContext(t.Context(), `UPDATE software_transfer_files SET contents='replacement'::bytea,sha256=sha256('replacement'::bytea) WHERE pathname='/private-marker/queued'`); err != nil {
+	if err = os.WriteFile(filepath.Join(dir, sum), []byte("replaced"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {
@@ -961,7 +948,7 @@ func TestRepositoryRechecksAfterLockPostgres(t *testing.T) {
 		t.Fatalf("stale edit returned %d", code)
 	}
 	unchangedVersions(t, h, before)
-	t.Log("evidence transfer replaced while version creation blocked on model write lock, stale inherited pin 422, unchanged versions, audit and runs")
+	t.Log("evidence stored file replaced while version creation blocked on model write lock, stale inherited pin 422, unchanged versions, audit and runs")
 }
 
 // TestP608F1ScriptParamsAndLegacyScriptParamsDualNodePostgres verifies F1:

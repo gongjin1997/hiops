@@ -119,7 +119,6 @@ const targetExpansion = rowExpansion<TargetResult>({
 export function CommandJobs({ access, view, pending, run, job, error, lookup }: Props) {
   const [open, setOpen] = useState(false)
   const canQuery = access.canReadJobs && view.commandReady
-  const acceptedReceipt = job ? (job.mode === 'legacy' ? !!job.targetId : !!job.targetIds) : false
   return (
     <div className="flex flex-col gap-3">
       <SectionTitle
@@ -134,7 +133,7 @@ export function CommandJobs({ access, view, pending, run, job, error, lookup }: 
         {D.opsCommandsTitle}
       </SectionTitle>
       {!view.commandReady && <Hint>{view.commandUnavailableReason || S.notSingle}</Hint>}
-      {view.commandReady && view.commandMode === 'modern' && (
+      {view.commandReady && (
         <Hint>
           {L.targetScope
             .replace('{count}', String(view.commandTargets.length))
@@ -166,7 +165,7 @@ export function CommandJobs({ access, view, pending, run, job, error, lookup }: 
       {job && (
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <strong>{acceptedReceipt ? L.accepted : L.title}</strong>
+            <strong>{job.targetIds ? L.accepted : L.title}</strong>
             <span>{job.name}</span>
             <Hint>{L.job}</Hint>
             <CopyText value={job.jobId} head={32} />
@@ -239,8 +238,7 @@ function Lookup({
 function Result({ access, job }: { access: Context; job: Job }) {
   const { env, id, scope, current } = access
   // 手动输入编号时以首次专读确证目标，后续刷新不能切换到其他目标。
-  const legacyTarget = useRef(job.mode === 'legacy' ? job.targetId : undefined)
-  const modernTargets = useRef(job.mode === 'modern' ? job.targetIds : undefined)
+  const pinned = useRef(job.targetIds)
   const read = useQuery({
     queryKey: [...appsKeys.stackOps(env, id), 'job', scope, job],
     gcTime: 0,
@@ -260,14 +258,9 @@ function Result({ access, job }: { access: Context; job: Job }) {
         )
       }
       if (signal.aborted || !current()) throw new Error(L.denied)
-      const pinned: Job =
-        job.mode === 'legacy'
-          ? { ...job, targetId: legacyTarget.current }
-          : { ...job, targetIds: modernTargets.current }
-      const parsed = projectJob(data, access, pinned)
+      const parsed = projectJob(data, access, { ...job, targetIds: pinned.current })
       if (!parsed) throw new Error(L.invalidResult)
-      if (parsed.mode === 'legacy') legacyTarget.current = parsed.targetId
-      else modernTargets.current = parsed.targetIds
+      pinned.current = parsed.targetIds
       return parsed
     },
   })
@@ -294,65 +287,37 @@ function Result({ access, job }: { access: Context; job: Job }) {
       </Notice>
     )
   const { tone } = statusOf('stackCommandJob', result.status)
-  if (result.mode === 'legacy' && job.mode === 'legacy') {
-    return (
-      <div className="flex flex-col gap-3">
-        <DescriptionList
-          items={[
-            { label: S.host, value: job.host },
-            {
-              label: S.state,
-              value: <StatusDot tone={tone}>{L.statuses[result.status]}</StatusDot>,
-            },
-            {
-              label: L.finished,
-              value: result.finishedAt ? <Time value={result.finishedAt} /> : msg.common.empty,
-            },
-            {
-              label: L.exit,
-              value: result.exitCode !== undefined ? String(result.exitCode) : msg.common.empty,
-            },
-            { label: L.output, value: <Hint>{L.noOutput}</Hint>, span: 'all' },
-          ]}
-        />
-        <div className="flex flex-wrap items-center justify-end gap-2">{refresh}</div>
-      </div>
-    )
-  }
-  if (result.mode === 'modern') {
-    return (
-      <div className="flex flex-col gap-3">
-        <DescriptionList
-          columns={3}
-          items={[
-            {
-              label: S.state,
-              value: <StatusDot tone={tone}>{L.statuses[result.status]}</StatusDot>,
-            },
-            {
-              label: L.targetsTitle,
-              value: L.targetCount.replace('{count}', String(result.targets.length)),
-            },
-            {
-              label: L.finished,
-              value: result.finishedAt ? <Time value={result.finishedAt} /> : msg.common.empty,
-            },
-            { label: L.output, value: <Hint>{L.noOutputModern}</Hint>, span: 'all' },
-          ]}
-        />
-        <DataTable
-          variant="inset"
-          noFoot
-          columns={targetColumns}
-          expansion={targetExpansion}
-          data={result.targets}
-          rowKey={(r) => r.memberId}
-          query={LOADED}
-          empty={{ title: S.missing }}
-        />
-        <div className="flex flex-wrap items-center justify-end gap-2">{refresh}</div>
-      </div>
-    )
-  }
-  return null
+  return (
+    <div className="flex flex-col gap-3">
+      <DescriptionList
+        columns={3}
+        items={[
+          {
+            label: S.state,
+            value: <StatusDot tone={tone}>{L.statuses[result.status]}</StatusDot>,
+          },
+          {
+            label: L.targetsTitle,
+            value: L.targetCount.replace('{count}', String(result.targets.length)),
+          },
+          {
+            label: L.finished,
+            value: result.finishedAt ? <Time value={result.finishedAt} /> : msg.common.empty,
+          },
+          { label: L.output, value: <Hint>{L.noOutput}</Hint>, span: 'all' },
+        ]}
+      />
+      <DataTable
+        variant="inset"
+        noFoot
+        columns={targetColumns}
+        expansion={targetExpansion}
+        data={result.targets}
+        rowKey={(r) => r.memberId}
+        query={LOADED}
+        empty={{ title: S.missing }}
+      />
+      <div className="flex flex-wrap items-center justify-end gap-2">{refresh}</div>
+    </div>
+  )
 }

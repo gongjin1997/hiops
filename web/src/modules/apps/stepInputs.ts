@@ -17,20 +17,8 @@ export const text = (value: unknown) => (typeof value === 'string' ? value : '')
 
 export const repositoryId = 'repositoryFileId'
 export const repositoryDigest = 'repositoryFileSha256'
-const repositoryFields = [repositoryId, repositoryDigest]
-const fileSources = ['filePath', 'sourcePath', 'content', 'kittingFile', ...repositoryFields]
-
-export function repositoryDeclared(fields: StepInputField[]) {
-  return repositoryFields.every((key) => {
-    const found = fields.filter((f) => f.key === key)
-    return (
-      found.length === 1 &&
-      found[0].type === 'string' &&
-      found[0].choice === 'source' &&
-      !found[0].unavailableReason
-    )
-  })
-}
+// 文件分发的来源：仓库文件编号和摘要，或早期模板里的内联正文
+const fileSources = ['content', repositoryId, repositoryDigest]
 
 // 服务端已实现且可供模板编排的类型。环境条件不足可先保存，不开放内部或未实现执行器。
 const known = new Set([
@@ -51,10 +39,6 @@ export function declaredFields(d?: StepTypeDescriptor) {
   // #100 的 startStep 只有公共字段。#120 会显式返回空数组。
   if (d.type === 'startStep') return d.inputFields ?? []
   if (!Array.isArray(d.inputFields) || !d.inputFields.length) return
-  // 声明不全时保留原配置，不把编号或摘要降级成普通文本输入框。
-  if (d.type === 'sendFile' && !repositoryDeclared(d.inputFields)) {
-    return d.inputFields.filter((field) => !repositoryFields.includes(field.key))
-  }
   return d.inputFields
 }
 
@@ -66,24 +50,18 @@ export function required(field: StepInputField, config: Config) {
 const aliases: Record<string, string> = {
   hostInfos: 'hosts',
   executeUser: 'execUser',
-  sourcePath: 'filePath',
   path: 'targetPath',
-  content: 'filePath',
   script: 'scriptContent',
   scriptParams: 'params',
   sleepSecond: 'seconds',
 }
 export function configKey(key: string, config: Config) {
   if (key in config) return key
-  return (
-    Object.keys(aliases).find(
-      (name) => name !== 'content' && aliases[name] === key && name in config,
-    ) ?? key
-  )
+  return Object.keys(aliases).find((name) => aliases[name] === key && name in config) ?? key
 }
 
 export function fieldPath(path: string) {
-  if (repositoryFields.includes(path.replace(/^config\./, ''))) return 'file-source'
+  if (fileSources.includes(path.replace(/^config\./, ''))) return 'file-source'
   return path
     .replace(/^config\./, '')
     .replace(/^[^.[\]]+/, (k) => (Object.hasOwn(aliases, k) ? aliases[k] : k))
@@ -138,17 +116,21 @@ export function scriptConfig(config: Config, script?: RegisteredScriptOption) {
   return next
 }
 
-export function replaceSource(config: Config, sql: boolean, key: string, value: string) {
+export function replaceSql(config: Config, key: string, value: string) {
   const next = { ...config }
-  if (sql) {
-    for (const k of ['sqlContent', 'sqlFile', 'kittingFile', 'sqlVersion', 'forceExecute'])
-      delete next[k]
-    if (key !== 'sqlContent') next.forceExecute = false
-  } else {
-    if ('path' in next && !('targetPath' in next)) next.targetPath = next.path
-    for (const k of ['path', ...fileSources]) delete next[k]
-  }
+  for (const k of ['sqlContent', 'sqlFile', 'kittingFile', 'sqlVersion', 'forceExecute'])
+    delete next[k]
+  if (key !== 'sqlContent') next.forceExecute = false
   next[key] = value
+  return next
+}
+
+export function replaceFile(config: Config, file: { id: string; sha256: string }) {
+  const next = { ...config }
+  if ('path' in next && !('targetPath' in next)) next.targetPath = next.path
+  for (const k of ['path', ...fileSources]) delete next[k]
+  next[repositoryId] = file.id
+  next[repositoryDigest] = file.sha256
   return next
 }
 
@@ -229,8 +211,10 @@ export function remainingIssues(errors: FieldError[], old: TemplateStep[], next:
     )
       return []
     if (
-      ['file-source', 'filePath', 'sqlFile', 'sqlContent', 'kittingFile'].includes(key) &&
-      [...fileSources, 'sqlFile', 'sqlContent'].some((k) => step.config?.[k] !== edited.config?.[k])
+      ['file-source', 'sqlFile', 'sqlContent', 'kittingFile'].includes(key) &&
+      [...fileSources, 'sqlFile', 'sqlContent', 'kittingFile'].some(
+        (k) => step.config?.[k] !== edited.config?.[k],
+      )
     )
       return []
     return before === after ? [issue] : []

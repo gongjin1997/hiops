@@ -1,13 +1,10 @@
 import { envApi, envHref } from '@/lib/env'
 import { apiUrl, enc } from '@/lib/request/client'
 
-export const recordTypes = [
-  'ops_job',
-  'workflow_run',
-  'engineering_run',
-  'deploy_stack',
-  'release',
-] as const
+const executionTypes = ['ops_job', 'workflow_run', 'delivery_plan', 'deploy_stack', 'release']
+
+/** 有单独记录页的两类，其余由执行内核或发布页显示。 */
+const recordTypes = ['ops_job', 'workflow_run'] as const
 export type RecordType = (typeof recordTypes)[number]
 
 export function isRecordType(value: string): value is RecordType {
@@ -25,7 +22,7 @@ export function executionHref(
   { type, id, detailPath }: { type: string; id: string; detailPath: string },
   has: (permission: string) => boolean,
 ): string | undefined {
-  if (!has('ops.record:read') || !validRunId(id) || !isRecordType(type)) return
+  if (!has('ops.record:read') || !validRunId(id) || !executionTypes.includes(type)) return
   const matches = (path: string) => detailPath === apiUrl(envApi(env, `/${path}/${enc(id)}`))
   const link = envHref(env, `ops/runs/${enc(id)}`)
   if (matches('executions')) return link
@@ -33,6 +30,5 @@ export function executionHref(
     return has('observe.metric:read') ? link + '?source=check' : undefined
   if (type === 'release' && matches('releases'))
     return has('release.release:read') ? envHref(env, `release/releases/${enc(id)}`) : undefined
-  if (matches(`executions/${type}`) || (type === 'workflow_run' && matches('flows/runs')))
-    return link + '?source=' + type
+  if (isRecordType(type) && matches(`executions/${type}`)) return link + '?source=' + type
 }

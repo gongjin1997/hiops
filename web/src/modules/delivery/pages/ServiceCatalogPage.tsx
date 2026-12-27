@@ -12,8 +12,6 @@ import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import {
   acknowledgeInventoryExternalEvents,
-  bootstrapInferredInventory,
-  confirmInferredInventory,
   deliveryKeys,
   runK8sDriftCheck,
   useEnvVersions,
@@ -60,7 +58,6 @@ export function ServiceCatalogPage() {
   const env = useRequiredEnvId()
   const navigate = useNavigate()
   const perms = usePermissions(env)
-  const canWrite = perms.has('delivery.project:write')
   const canExec = perms.has('delivery.project:execute')
   const confirm = useConfirm()
 
@@ -109,18 +106,6 @@ export function ServiceCatalogPage() {
     [inventory.data, activeSpec],
   )
 
-  const bootstrap = useAction(() => bootstrapInferredInventory(env, product), {
-    invalidate: [deliveryKeys.inventory(env, product, '')],
-    onSuccess: (res) => void toast.success(C.bootstrapped(res.inserted, res.skipped ?? 0)),
-  })
-  const confirmEntry = useAction(
-    ({ serviceName, targetKey }: { serviceName: string; targetKey: string }) =>
-      confirmInferredInventory(env, serviceName, targetKey),
-    {
-      invalidate: [deliveryKeys.inventory(env, product, '')],
-      success: C.confirmed,
-    },
-  )
   const ackExternal = useAction(
     (targetKey: string) => acknowledgeInventoryExternalEvents(env, targetKey),
     {
@@ -285,35 +270,33 @@ export function ServiceCatalogPage() {
       render: (_, r) => <Time value={r.lastCheckAt} />,
     },
     {
-      key: 'src',
-      title: C.instanceCols.source,
-      width: 92,
-      render: (_, r) => (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Status domain="sourceVerification" value={r.sourceStatus} />
-          {(r.externalChanges ?? 0) > 0 && (
-            <Tooltip
-              content={
-                <div className="flex flex-col gap-1">
-                  {(r.recentExternalEvents ?? []).slice(0, 3).map((ev) => (
-                    <span key={ev.id}>
-                      {C.externalEventLine(
-                        labelOf(C.externalSource, ev.sourceKind, 'delivery.externalSource'),
-                        formatTime(ev.at),
-                        ev.actor || msg.common.empty,
-                      )}
-                    </span>
-                  ))}
-                </div>
-              }
-            >
-              <span>
-                <StatusTag tone="warning">{C.externalChangesBadge}</StatusTag>
-              </span>
-            </Tooltip>
-          )}
-        </div>
-      ),
+      key: 'external',
+      title: C.instanceCols.external,
+      width: 116,
+      render: (_, r) =>
+        (r.externalChanges ?? 0) > 0 ? (
+          <Tooltip
+            content={
+              <div className="flex flex-col gap-1">
+                {(r.recentExternalEvents ?? []).slice(0, 3).map((ev) => (
+                  <span key={ev.id}>
+                    {C.externalEventLine(
+                      labelOf(C.externalSource, ev.sourceKind, 'delivery.externalSource'),
+                      formatTime(ev.at),
+                      ev.actor || msg.common.empty,
+                    )}
+                  </span>
+                ))}
+              </div>
+            }
+          >
+            <span>
+              <StatusTag tone="warning">{C.externalChangesBadge}</StatusTag>
+            </span>
+          </Tooltip>
+        ) : (
+          msg.common.empty
+        ),
     },
     {
       key: 'ops',
@@ -325,22 +308,6 @@ export function ServiceCatalogPage() {
           actions={[
             showContainer && (r.targetKind === 'container' || r.targetKind === 'k8s')
               ? { key: 'live', label: C.live.action, onClick: () => setLiveEntry(r) }
-              : false,
-            canWrite && r.sourceStatus === 'inferred'
-              ? {
-                  key: 'confirm',
-                  label: C.confirm,
-                  onClick: () =>
-                    void confirm({
-                      title: C.confirmTitle(r.serviceName, r.targetKey),
-                      okText: C.confirm,
-                      onOk: () =>
-                        confirmEntry.mutateAsync({
-                          serviceName: r.serviceName,
-                          targetKey: r.targetKey,
-                        }),
-                    }),
-                }
               : false,
             canExec && (r.externalChanges ?? 0) > 0
               ? {
@@ -482,28 +449,14 @@ export function ServiceCatalogPage() {
                 onRefresh: () => void inventory.refetch(),
                 refreshing: inventory.isFetching,
                 actions:
-                  canWrite || (canExec && showContainer) ? (
-                    <>
-                      {canWrite && (
-                        <Button
-                          variant="outline"
-                          loading={bootstrap.isPending}
-                          disabled={!product}
-                          onClick={() => void bootstrap.mutateAsync()}
-                        >
-                          {C.bootstrap}
-                        </Button>
-                      )}
-                      {canExec && showContainer && (
-                        <Button
-                          variant="outline"
-                          loading={k8sDrift.isPending}
-                          onClick={() => void k8sDrift.mutateAsync(activeSpec.name)}
-                        >
-                          {C.k8sDriftCheck}
-                        </Button>
-                      )}
-                    </>
+                  canExec && showContainer ? (
+                    <Button
+                      variant="outline"
+                      loading={k8sDrift.isPending}
+                      onClick={() => void k8sDrift.mutateAsync(activeSpec.name)}
+                    >
+                      {C.k8sDriftCheck}
+                    </Button>
                   ) : undefined,
               }}
               columns={instCols}

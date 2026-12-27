@@ -5,12 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/recordformat"
-	"strings"
 	"time"
 
 	"hiops/internal/audit"
-	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
 
@@ -19,30 +16,6 @@ import (
 func LockNotificationCheck(ctx context.Context, tx *sql.Tx, project, id string) error {
 	var found bool
 	return tx.QueryRowContext(ctx, `SELECT true FROM observe_checks WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).Scan(&found)
-}
-
-// insertServiceChecks stores the first checks of a service.
-func insertServiceChecks(ctx context.Context, tx *sql.Tx, actor string, defs []CheckDefinition) error {
-	for _, def := range defs {
-		if err := NormalizeAndValidateCheck(&def, true); err != nil {
-			return err
-		}
-		cfgRaw, err := marshalCheckConfig(def.Config)
-		if err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO observe_checks(
- id,project_id,scope_type,scope_id,stage,name,check_type,executor,status,config,
- startup_delay_seconds,attempts,interval_seconds,timeout_seconds,pass_threshold_percent,
- period_seconds,alert_after_failures,created_by,updated_by)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$18)`,
-			"chk_"+store.UID()[:16], def.ProjectID, def.ScopeType, def.ScopeID, def.Stage, def.Name, def.CheckType, def.Executor, def.Status, cfgRaw,
-			def.StartupDelaySeconds, def.Attempts, def.IntervalSeconds, def.TimeoutSeconds, def.PassThresholdPercent,
-			def.PeriodSeconds, def.AlertAfterFailures, actor); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // CreateRunningCheckRunTx creates an in-progress observe_check_runs row.
@@ -255,128 +228,6 @@ RETURNING consecutive_failures`,
 			return err
 		}
 		if err := syncCheckIncident(ctx, tx, def, verdict, failures); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// MigrateLegacyServiceChecksTx migrates legacy external probe and script test configurations
-// on legacy_deploy_service_list into observe_checks rows idempotently (方案 5.1).
-// External probe rows become platform HTTP checks with empty URL and status='pending_config';
-// SCRIPT rows become node script checks referencing test_script_id.
-func MigrateLegacyServiceChecksTx(ctx context.Context, tx *sql.Tx, project, actor string) error {
-	var hasCatalog, hasChecks bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('delivery_services') IS NOT NULL, to_regclass('observe_checks') IS NOT NULL`).Scan(&hasCatalog, &hasChecks); err != nil {
-		return err
-	}
-	if !hasCatalog || !hasChecks {
-		return nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT id, service_name, coalesce(test_type,''), coalesce(test_script_id,''),
- coalesce(start_delay,0), coalesce(start_interval,5), coalesce(start_timeout,10),
- coalesce(test_delay,0), coalesce(test_interval,5), coalesce(test_maxtime,1)
- FROM delivery_services WHERE coalesce(test_type,'') <> '' ORDER BY id ASC`)
-	if err != nil {
-		return err
-	}
-	type legacyRow struct {
-		id, name, testType, scriptID     string
-		startDelay, startInt, startTO    int
-		testDelay, testInt, testAttempts int
-	}
-	var pending []legacyRow
-	for rows.Next() {
-		var r legacyRow
-		if err = rows.Scan(&r.id, &r.name, &r.testType, &r.scriptID, &r.startDelay, &r.startInt, &r.startTO, &r.testDelay, &r.testInt, &r.testAttempts); err != nil {
-			rows.Close()
-			return err
-		}
-		pending = append(pending, r)
-	}
-	if err = rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-
-	clamp := func(v, lo, hi int) int {
-		if v < lo {
-			return lo
-		}
-		if v > hi {
-			return hi
-		}
-		return v
-	}
-
-	for _, r := range pending {
-		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM observe_checks WHERE project_id=$1 AND scope_type=$2 AND scope_id=$3)`,
-			project, ScopeService, r.id).Scan(&exists); err != nil {
-			return err
-		}
-		if exists {
-			continue
-		}
-		var defs []CheckDefinition
-		upper := strings.ToUpper(r.testType)
-		if strings.Contains(upper, httpx.LegacyProbeType) || strings.Contains(upper, recordformat.V1().Execution.Probe) {
-			defs = append(defs, CheckDefinition{
-				ProjectID:            project,
-				ScopeType:            ScopeService,
-				ScopeID:              r.id,
-				Stage:                "start",
-				Name:                 r.name + "启动检查",
-				CheckType:            CheckTypeHTTP,
-				Executor:             ExecutorPlatform,
-				Status:               CheckStatusPendingConfig,
-				Config:               CheckConfig{Method: "GET", URL: ""},
-				StartupDelaySeconds:  clamp(r.startDelay, 0, 3600),
-				Attempts:             1,
-				IntervalSeconds:      clamp(r.startInt, 0, 300),
-				TimeoutSeconds:       clamp(r.startTO, 1, 120),
-				PassThresholdPercent: 100,
-			}, CheckDefinition{
-				ProjectID:            project,
-				ScopeType:            ScopeService,
-				ScopeID:              r.id,
-				Stage:                "test",
-				Name:                 r.name + "调测检查",
-				CheckType:            CheckTypeHTTP,
-				Executor:             ExecutorPlatform,
-				Status:               CheckStatusPendingConfig,
-				Config:               CheckConfig{Method: "GET", URL: ""},
-				StartupDelaySeconds:  clamp(r.testDelay, 0, 3600),
-				Attempts:             clamp(r.testAttempts, 1, 20),
-				IntervalSeconds:      clamp(r.testInt, 0, 300),
-				TimeoutSeconds:       10,
-				PassThresholdPercent: 100,
-			})
-		}
-		if strings.Contains(upper, "SCRIPT") {
-			status := CheckStatusActive
-			if strings.TrimSpace(r.scriptID) == "" {
-				status = CheckStatusPendingConfig
-			}
-			defs = append(defs, CheckDefinition{
-				ProjectID:            project,
-				ScopeType:            ScopeService,
-				ScopeID:              r.id,
-				Stage:                "test",
-				Name:                 r.name + "脚本检查",
-				CheckType:            CheckTypeScript,
-				Executor:             ExecutorNode,
-				Status:               status,
-				Config:               CheckConfig{ScriptID: strings.TrimSpace(r.scriptID)},
-				StartupDelaySeconds:  clamp(r.testDelay, 0, 3600),
-				Attempts:             clamp(r.testAttempts, 1, 20),
-				IntervalSeconds:      clamp(r.testInt, 0, 300),
-				TimeoutSeconds:       30,
-				PassThresholdPercent: 100,
-			})
-		}
-		if err := insertServiceChecks(ctx, tx, actor, defs); err != nil {
 			return err
 		}
 	}

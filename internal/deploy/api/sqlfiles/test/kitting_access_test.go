@@ -17,10 +17,10 @@ import (
 )
 
 func TestKittingSQLAccessPostgres(t *testing.T) {
-	f := newFixture(t, "native")
+	f := newFixture(t, "mount")
 	h := f.member
 	versionFile(t, h, kitID, kitPath, "sql", sampleBody)
-	inline(t, h, kitPath, sampleBody)
+	mount(t, kitRoot(t, h), kitPath, sampleBody)
 	endpoint := kitURL(h, kitID, kitPath, digest(sampleBody))
 	before := state(t, h)
 	anon := *h
@@ -36,14 +36,7 @@ func TestKittingSQLAccessPostgres(t *testing.T) {
 	otherURL := kitURL(&b, kitID, kitPath, digest(sampleBody))
 	checkKit(t, &b, otherURL, 404)
 	request(t, f.admin, "PUT", strings.Replace(f.role, "/main/", "/"+b.EnvID+"/", 1), document{"level": "operate"}, 200, nil, nil)
-	checkKit(t, &b, otherURL, 409)
-	inline(t, &b, kitPath, "-- distinct")
-	checkKit(t, &b, otherURL, 409)
-	inline(t, &b, kitPath, sampleBody)
 	verifyKit(t, &b, kitID, kitPath, sampleBody)
-	execFixture(t, h.DB, `UPDATE delivery_product_versions SET scope='env_local',env_id='main',format_version=1 WHERE id=$1`, kitID)
-	checkKit(t, &b, otherURL, 404)
-	verifyKit(t, h, kitID, kitPath, sampleBody)
 	execFixture(t, h.DB, `UPDATE delivery_product_versions SET status='importing' WHERE id=$1`, kitID)
 	checkKit(t, h, endpoint, 404)
 	execFixture(t, h.DB, `UPDATE delivery_product_versions SET status='ready' WHERE id=$1`, kitID)
@@ -56,7 +49,7 @@ func TestKittingSQLAccessPostgres(t *testing.T) {
 	if state(t, h) != before {
 		t.Fatal("read mutated template state")
 	}
-	t.Log("evidence unauthenticated 401, non-member admin and read-only member 403, revoked or invisible 404, shared v2 and owner-only v1, identical paths in two distinct databases")
+	t.Log("evidence unauthenticated 401, non-member admin and read-only member 403, revoked or unfinished 404, shared by environments")
 }
 
 func TestKittingSQLParametersPostgres(t *testing.T) {
@@ -84,9 +77,9 @@ func TestKittingSQLParametersPostgres(t *testing.T) {
 		invalid(kitURL(h, kitID, rel, sha), "relPath")
 	}
 	versionFile(t, h, kitID, kitPath, "sql", sampleBody)
-	execFixture(t, h.EnvDB(), `ALTER TABLE software_artifacts RENAME TO missing_attachments`)
 	checkKit(t, h, kitURL(h, kitID, "unregistered.sql", sha), 404)
 	checkKit(t, h, kitURL(h, kitID, kitPath, strings.Repeat("a", 64)), 409)
+	execFixture(t, h.DB, `ALTER TABLE delivery_version_files RENAME TO missing_files`)
 	checkKit(t, h, good, 500)
 	t.Log("evidence malformed or duplicate inputs 400 by field, unregistered path 404, stale digest 409 before lookup, unexpected read error sanitized 500")
 }
@@ -120,12 +113,8 @@ func TestKittingSQLReadGatePostgres(t *testing.T) {
 	}
 	versionFile(t, h, kitID, kitPath, "sql", sampleBody)
 	check(409, 0)
-	svc.CheckKittingSQL = func(ctx context.Context, env string, source *sql.DB, tx *sql.Tx, app, rel string) (int64, string, error) {
+	svc.CheckKittingSQL = func(env string, source *sql.DB, app, rel string) (int64, string, error) {
 		calls++
-		var ro, iso string
-		if err := tx.QueryRowContext(ctx, `SELECT current_setting('transaction_read_only'),current_setting('transaction_isolation')`).Scan(&ro, &iso); err != nil || ro != "on" || iso != "repeatable read" {
-			t.Fatal("read snapshot")
-		}
 		if source != db || app != appID || env != h.EnvID || rel != kitPath {
 			t.Fatal("wrong binding")
 		}
@@ -138,7 +127,7 @@ func TestKittingSQLReadGatePostgres(t *testing.T) {
 	check(404, 1)
 	request(t, f.admin, "PUT", f.role, document{"level": "read"}, 200, nil, nil)
 	check(403, 1)
-	t.Log("evidence no callback fails closed, one verified read on read-only repeatable snapshot, zero new reads on conflict hidden version or permission loss")
+	t.Log("evidence no callback fails closed, one verified read, zero new reads on conflict hidden version or permission loss")
 }
 
 func TestKittingSQLContractPostgres(t *testing.T) {

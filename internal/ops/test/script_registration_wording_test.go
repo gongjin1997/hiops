@@ -68,19 +68,14 @@ func TestScriptRegistrationWordingOffline(t *testing.T) {
 		t.Fatal("executeOpsCommand route not registered")
 	}
 
-	// 5. hiops-agent CLI help updates script file flags to "已登记" while preserving release trust list wording.
+	// 5. hiops-agent CLI help keeps the release trust list wording.
 	var helpBuf bytes.Buffer
 	if err := cli.Run(context.Background(), []string{"--help"}, strings.NewReader(""), &helpBuf); err != nil {
 		t.Fatalf("cli --help failed: %v", err)
 	}
 	helpText := helpBuf.String()
-	for _, want := range []string{
-		"--operations-file <文件>      本地已登记的运维脚本与参数定义文件",
-		"--supervisor-trust <文件>     本地版本号到 SHA-256 摘要的批准清单文件",
-	} {
-		if !strings.Contains(helpText, want) {
-			t.Fatalf("cli --help missing expected line %q", want)
-		}
+	if want := "--supervisor-trust <文件>     本地版本号到 SHA-256 摘要的批准清单文件"; !strings.Contains(helpText, want) {
+		t.Fatalf("cli --help missing expected line %q", want)
 	}
 }
 
@@ -100,7 +95,6 @@ CREATE TABLE IF NOT EXISTS ops_scripts (
 	execute_user text NOT NULL DEFAULT '',
 	parameters text NOT NULL DEFAULT '[]',
 	param_rules jsonb NOT NULL DEFAULT '{}'::jsonb,
-	outputs jsonb NOT NULL DEFAULT '[]'::jsonb,
 	grade text NOT NULL DEFAULT 'ordinary',
 	script_status text NOT NULL DEFAULT '',
 	submitted_by text NOT NULL DEFAULT '',
@@ -135,11 +129,6 @@ CREATE TABLE IF NOT EXISTS node_agents (
 	name text NOT NULL,
 	address text NOT NULL DEFAULT '192.0.2.10',
 	disabled_at timestamptz,
-	retired_at timestamptz
-);
-CREATE TABLE IF NOT EXISTS cmdb_inventory_assets (
-	project_id text NOT NULL,
-	node_id text NOT NULL,
 	retired_at timestamptz
 );
 INSERT INTO env_storages(environment_id,namespace) VALUES('main',current_schema());

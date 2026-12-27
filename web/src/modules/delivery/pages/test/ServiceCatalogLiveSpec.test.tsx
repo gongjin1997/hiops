@@ -38,7 +38,6 @@ const ledger = {
   envId: 'lab',
   product: 'erp',
   version: '1.0.0',
-  sourceStatus: 'verified',
   updatedAt: '2026-12-19T01:00:00Z',
   serviceName: 'gateway',
   targetKey: 'container:gateway',

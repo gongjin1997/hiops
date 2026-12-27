@@ -52,10 +52,10 @@ VALUES('pc-old',$1,'sample-erp','ver-1','failed',false,2,now()-interval '2 hours
 	}
 
 	// Seed live inventory across host + container services & versions.
-	if _, err := h.DB.Exec(`INSERT INTO delivery_live_inventory(env_id, service_name, target_key, target_kind, product, version, running_replicas, source_status)
-VALUES($1,'order-api','node-1','host','sample-erp','1.0.0',1,'verified'),
-      ($1,'order-api','node-2','host','sample-erp','1.1.0',1,'verified'),
-      ($1,'gateway-k8s','container:gateway-k8s','container','sample-erp','1.1.0',4,'verified')`, envID); err != nil {
+	if _, err := h.DB.Exec(`INSERT INTO delivery_live_inventory(env_id, service_name, target_key, target_kind, product, version, running_replicas)
+VALUES($1,'order-api','node-1','host','sample-erp','1.0.0',1),
+      ($1,'order-api','node-2','host','sample-erp','1.1.0',1),
+      ($1,'gateway-k8s','container:gateway-k8s','container','sample-erp','1.1.0',4)`, envID); err != nil {
 		t.Fatalf("seed delivery_live_inventory: %v", err)
 	}
 

@@ -141,21 +141,6 @@ export const status = {
     skipped: '已跳过',
     uncertain: '结果待确认',
   },
-  /** 变更与批次（历史只读记录，按 DESIGN.md「状态与进度」、页面设计「发布记录」显示原历史状态） */
-  change: {
-    submitted: '待审批',
-    approved: '已批准',
-    paused: '等待下一批',
-    review: '待验收',
-    running: '执行中',
-    accepted: '已验收',
-    rejected: '已驳回',
-    failed: '失败',
-    cancelled: '已取消',
-    ready: '待执行',
-    pending: '未开始',
-    succeeded: '成功',
-  },
   /** 编排运行与步骤 */
   workflowRun: {
     pending: '未开始',
@@ -385,7 +370,6 @@ export const status = {
     ignored: '已忽略',
   },
   /** 现网台账来源核实状态 */
-  sourceVerification: { verified: '已核实', inferred: '推断', reconciled: '已核对' },
   /** 通用的启停 */
   toggle: { enabled: '已启用', disabled: '已停用' },
   /** 在线与连通 */

@@ -6,13 +6,9 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"errors"
-	"path/filepath"
-	"strings"
 	"unicode/utf8"
 
 	"hiops/internal/delivery/version"
-	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/openapi"
 )
@@ -27,7 +23,7 @@ type KittingSQLFile struct {
 	SizeBytes int64  `json:"sizeBytes" label:"实读字节数" required:"true" minimum:"1" maximum:"4194304"`
 }
 
-type KittingReader func(ctx context.Context, env string, db *sql.DB, tx *sql.Tx, app, rel string) (int64, string, error)
+type KittingReader func(env string, db *sql.DB, app, rel string) (int64, string, error)
 
 func KittingOperation() openapi.OperationOverride {
 	param := func(name, label string, schema map[string]any) map[string]any {
@@ -62,14 +58,14 @@ func (s Source) VerifyKitting(ctx context.Context, item *KittingSQLFile, read Ki
 	if !bound {
 		return ErrUnavailable
 	}
-	size, ok, err := version.RegisteredSQLFile(ctx, tx, s.Env, item.VersionID, item.RelPath, item.SHA256)
+	size, ok, err := version.RegisteredSQLFile(ctx, tx, item.VersionID, item.RelPath, item.SHA256)
 	if err != nil {
 		return err
 	}
 	if !ok || read == nil || size != nil && (*size <= 0 || *size > maxBytes) {
 		return ErrUnavailable
 	}
-	n, digest, err := read(ctx, s.Env, s.DB, tx, s.App, item.RelPath)
+	n, digest, err := read(s.Env, s.DB, s.App, item.RelPath)
 	if err != nil {
 		return err
 	}
@@ -80,54 +76,12 @@ func (s Source) VerifyKitting(ctx context.Context, item *KittingSQLFile, read Ki
 	return nil
 }
 
-var errKitMetadata = errors.New("无法核验齐套 SQL 附件")
-
-// ReadKitting returns only the size and digest of the actual input to the
-// existing SQL reader. It never takes the mount from a request parameter.
-func ReadKitting(ctx context.Context, tx *sql.Tx, app, root, rel string) (int64, string, error) {
-	// Bound the body before using the original attachment reader. Keep both
-	// lookups in the same snapshot. Do not load another application's data.
-	var owned bool
-	var length, declared int64
-	var digest string
-	err := tx.QueryRowContext(ctx, `SELECT owned,CASE WHEN owned THEN coalesce(octet_length(body),0) ELSE 0 END,
- CASE WHEN owned THEN size_bytes ELSE 0 END, CASE WHEN owned THEN digest ELSE '' END
- FROM (SELECT project_id=$2 AND app_id=$2 AS owned,body,size_bytes,digest
- FROM software_artifacts WHERE artifact_type='template_attachment' AND id=$1) a`, rel, app).Scan(&owned, &length, &declared, &digest)
-	var data []byte
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		data, err = sqlstep.ReadKitFile(root, rel, maxBytes)
-	case err != nil:
-		return 0, "", errKitMetadata
-	default:
-		if !owned || length > maxBytes || declared < 0 || declared > maxBytes {
-			return 0, "", ErrUnavailable
-		}
-		body, file, lookupErr := contract.FindTemplateAttachment(ctx, tx, rel, app)
-		if lookupErr != nil {
-			return 0, "", errKitMetadata
-		}
-		if len(body) > 0 {
-			data = body
-		} else {
-			if root == "" || file == "" || !filepath.IsAbs(file) || filepath.Clean(file) != file {
-				return 0, "", ErrUnavailable
-			}
-			local, e := filepath.Rel(filepath.Clean(root), file)
-			if e != nil || !filepath.IsLocal(local) || strings.HasPrefix(local, "..") || strings.TrimSpace(local) != local {
-				return 0, "", ErrUnavailable
-			}
-			data, err = sqlstep.ReadKitFile(root, local, maxBytes)
-		}
-	}
+// ReadKitting 返回数据库脚本步骤实际会读到的内容的大小和摘要。目录由平台配置决定，不从请求里取。
+func ReadKitting(root, rel string) (int64, string, error) {
+	data, err := sqlstep.ReadKitFile(root, rel, maxBytes)
 	if err != nil || len(data) == 0 || len(data) > maxBytes || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return 0, "", ErrUnavailable
 	}
 	sum := sha256.Sum256(data)
-	actual := hex.EncodeToString(sum[:])
-	if digest != "" && !strings.EqualFold(digest, actual) || declared != 0 && declared != int64(len(data)) {
-		return 0, "", ErrUnavailable
-	}
-	return int64(len(data)), actual, nil
+	return int64(len(data)), hex.EncodeToString(sum[:]), nil
 }

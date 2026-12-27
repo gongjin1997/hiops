@@ -40,19 +40,3 @@ type StackOpsConfig struct {
 	StatusChecks      []StackOpsCheck   `json:"statusChecks"`
 	HasNewerOpsConfig bool              `json:"hasNewerOpsConfig,omitempty"`
 }
-
-type StackCommandRequest struct {
-	JobID       string
-	App         string
-	Actor       string
-	StackID     string
-	CommandName string
-	HostName    string
-	Address     string
-	ExecUser    string
-	ScriptType  string
-	Script      string
-	Digest      string
-	Parameters  map[string]string
-	TimeoutSec  int
-}

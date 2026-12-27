@@ -33,13 +33,12 @@ func TestBoundStackScopePostgres(t *testing.T) {
 		{"revision", "UPDATE exec_runs SET inputs_json=inputs_json-'templateRevision'", 404},
 		{"other-kind", "UPDATE exec_runs SET kind='ops_job'", 404},
 		{"group", `UPDATE deploy_stacks SET payload=payload||'{"runGroupId":"bad"}'`, 404},
-		{"collision", `INSERT INTO deploy_stack_entries VALUES ('stack-new','{"appId":"app-demo"}')`, 404},
 		{"partial", `DELETE FROM exec_targets WHERE id='target-2'`, 409},
 		{"attempt", `UPDATE exec_attempts SET status='failed' WHERE target_id='target-2'`, 409},
 		{"foreign-receipt", `UPDATE ops_jobs SET four_name='another' WHERE job_oid='job-1'`, 409},
 		{"node-replaced", `UPDATE node_agents SET id='replacement' WHERE id='node-2'`, 409},
 		{"inactive", `UPDATE node_agents SET disabled_at=now() WHERE id='node-2'`, 409},
-		{"asset-retired", `INSERT INTO cmdb_inventory_assets VALUES ('node-1','main',now())`, 409},
+		{"asset-retired", `UPDATE node_agents SET retired_at=now() WHERE id='node-1'`, 409},
 		{"digest-drift", `UPDATE ops_basic_jobs SET parameters='{}' WHERE job='job-2'`, 409},
 		{"pending", `UPDATE exec_runs SET status='pending'`, 409},
 		{"side-only", `UPDATE exec_steps SET step_key='missing' WHERE step_key='install'`, 409},
@@ -60,7 +59,7 @@ func TestBoundStackScopePostgres(t *testing.T) {
 			}
 		})
 	}
-	t.Log("evidence wrong scope, run, group, collision, partial attempts, missing or wrong job or node, inactive and retired refused before checks")
+	t.Log("evidence wrong scope, run, group, partial attempts, missing or wrong job or node, inactive and retired refused before checks")
 }
 
 func TestBoundStackVersionPostgres(t *testing.T) {
@@ -114,13 +113,11 @@ func TestBoundStackAccessPostgres(t *testing.T) {
 	f.read(t, newURL)
 	f.expect(t, "POST", newURL+checkSuffix, "{}", 403)
 	f.actor = "operator"
-	for _, url := range []string{newURL, oldURL} {
-		view := f.read(t, url)
-		if view["templateId"] != "tpl-demo" || view["templateVersion"] != "v1" || view["checkState"] != "none" || view["checkSequence"] != float64(0) || view["checkBinding"] != nil {
-			t.Fatal("empty view")
-		}
-		f.expect(t, "POST", url+checkSuffix, "{}", 422)
+	view := f.read(t, newURL)
+	if view["templateId"] != "tpl-demo" || view["templateVersion"] != "v1" || view["checkState"] != "none" || view["checkSequence"] != float64(0) || view["checkBinding"] != nil {
+		t.Fatal("empty view")
 	}
+	f.expect(t, "POST", newURL+checkSuffix, "{}", 422)
 	f.expect(t, "PUT", cfgURL, commandOnly, 200)
 	job := f.read(t, newURL)
 	targets, _ := job["commandTargets"].([]any)
@@ -136,15 +133,15 @@ func TestBoundStackAccessPostgres(t *testing.T) {
 	}
 	seed(t, f.db, "UPDATE env_environments SET environment_class='production'")
 	f.expect(t, "POST", newURL+checkSuffix, "{}", 422)
-	f.expect(t, "POST", oldURL+checkSuffix, `{"confirmEnvironment":"other"}`, 422)
+	f.expect(t, "POST", newURL+checkSuffix, `{"confirmEnvironment":"other"}`, 422)
 	if f.calls.Load() != 0 {
 		t.Fatal("unauthorized call")
 	}
-	f.expect(t, "POST", oldURL+checkSuffix, `{"confirmEnvironment":"Main"}`, 200)
+	f.expect(t, "POST", newURL+checkSuffix, `{"confirmEnvironment":"Main"}`, 200)
 	seed(t, f.db, "DELETE FROM iam_memberships")
-	f.expect(t, "GET", oldURL, "", 403)
+	f.expect(t, "GET", newURL, "", 403)
 	f.expect(t, "POST", newURL+checkSuffix, `{"confirmEnvironment":"Main"}`, 403)
-	t.Log("evidence no config, only commands, reader, production confirmation, client target override, revoked permission and old empty request")
+	t.Log("evidence no config, only commands, reader, production confirmation, client target override and revoked permission")
 }
 
 func TestBoundStackDriftPostgres(t *testing.T) {
@@ -183,41 +180,39 @@ func TestBoundStackDriftPostgres(t *testing.T) {
 }
 
 func TestBoundStackOutOfOrderPostgres(t *testing.T) {
-	for _, url := range []string{newURL, oldURL} {
-		f := setup(t)
-		f.expect(t, "PUT", cfgURL, one, 200)
-		ready, release := make(chan struct{}), make(chan struct{})
-		f.result = func(b *stack.OpsBinding, r *observe.CheckRun) error {
-			if b.State.Sequence == 1 {
-				close(ready)
-				<-release
-			} else {
-				r.Results[0].Verdict = "failed"
-			}
-			return nil
+	f := setup(t)
+	f.expect(t, "PUT", cfgURL, one, 200)
+	ready, release := make(chan struct{}), make(chan struct{})
+	f.result = func(b *stack.OpsBinding, r *observe.CheckRun) error {
+		if b.State.Sequence == 1 {
+			close(ready)
+			<-release
+		} else {
+			r.Results[0].Verdict = "failed"
 		}
-		done := make(chan *httptest.ResponseRecorder, 1)
-		go func() { done <- f.send("POST", url+checkSuffix, "{}") }()
-		select {
-		case <-ready:
-		case <-time.After(5 * time.Second):
-			t.Fatal("first submission not intercepted")
-		}
-		mid := f.read(t, url)
-		if mid["checkState"] != "running" || mid["checkSequence"] != float64(1) {
-			t.Fatal("pending")
-		}
-		newer := f.expect(t, "POST", url+checkSuffix, request(mid), 200)
-		close(release)
-		if (<-done).Code != 409 {
-			t.Fatal("late response")
-		}
-		last := f.read(t, url)
-		if newer["verdict"] != "failed" || last["checkSequence"] != float64(2) || last["serviceStatus"] != "abnormal" {
-			t.Fatal("overwritten")
-		}
+		return nil
 	}
-	t.Log("evidence both stores: hold first passed result, accept second failed, first returns 409, refresh retains sequence 2 failed")
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- f.send("POST", newURL+checkSuffix, "{}") }()
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first submission not intercepted")
+	}
+	mid := f.read(t, newURL)
+	if mid["checkState"] != "running" || mid["checkSequence"] != float64(1) {
+		t.Fatal("pending")
+	}
+	newer := f.expect(t, "POST", newURL+checkSuffix, request(mid), 200)
+	close(release)
+	if (<-done).Code != 409 {
+		t.Fatal("late response")
+	}
+	last := f.read(t, newURL)
+	if newer["verdict"] != "failed" || last["checkSequence"] != float64(2) || last["serviceStatus"] != "abnormal" {
+		t.Fatal("overwritten")
+	}
+	t.Log("evidence hold first passed result, accept second failed, first returns 409, refresh retains sequence 2 failed")
 }
 
 func TestBoundStackResultPostgres(t *testing.T) {

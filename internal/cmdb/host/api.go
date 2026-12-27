@@ -35,6 +35,7 @@ func (a API) Register(m *http.ServeMux) {
 	one(http.MethodGet, "", read, "查询环境主机资产详情", a.get, nil, HostAssetView{})
 	one(http.MethodPut, "", write, "修改主机资产", a.update, UpdateHostRequest{}, HostAssetView{})
 	one(http.MethodPut, "/lifecycle", write, "变更主机生命周期状态", a.lifecycle, UpdateHostLifecycleRequest{}, HostAssetView{})
+	one(http.MethodGet, "/history", read, "查询主机资产变更历史", a.history, nil, HistoryList{})
 	one(http.MethodGet, "/requests", read, "查询主机使用登记记录", a.listUsage, nil, HostUsageList{})
 	one(http.MethodPost, "/requests", use, "登记主机使用", a.startUsage, CreateHostUsageRequest{}, HostReqView{})
 	one(http.MethodPost, "/requests/{requestId}/return", use, "归还主机使用登记", a.endUsage, ReturnHostUsageRequest{}, HostReqView{})

@@ -53,7 +53,7 @@ func newWeeklyAPI(t *testing.T) weeklyAPI {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO iam_users(id,username,name,password_hash) VALUES($1,$1,$1,'fixture')", user); err != nil {
 			t.Fatal(err)
 		}
-		if err := iam.SetUserEnvLevelTx(ctx, tx, "main", user, level, "test"); err != nil {
+		if err := iam.SetUserEnvLevelTx(ctx, tx, "main", user, level); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO iam_sessions(token_hash,user_id,expires_at)

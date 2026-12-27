@@ -7,33 +7,30 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"hiops/internal/httpx"
 )
 
-// SeedTemplateAttachment stores a template attachment the way installed data holds it, replacing an earlier one.
-func SeedTemplateAttachment(ctx context.Context, tx *sql.Tx, app, ref, name string, content []byte, actor string) error {
+// SeedRepositoryFile stores an uploaded file of the software repository and returns its digest.
+// Without a directory the content lives in the database, as small uploads do; otherwise it is a file in that directory.
+func SeedRepositoryFile(ctx context.Context, db *sql.DB, env, id, filename string, content []byte, dir string) (string, error) {
 	sum := sha256.Sum256(content)
-	_, err := tx.ExecContext(ctx, `INSERT INTO software_artifacts(
- id, project_id, app_id, artifact_type, name, filename, digest, size_bytes,
- storage_kind, storage_location, source, body, created_by, updated_by
-) VALUES($1,$2,$2,'template_attachment',$3,$3,$4,$5,'inline',$1,'TemplateAttachment',$6,$7,$7)
- ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id, app_id=excluded.app_id, digest=excluded.digest, size_bytes=excluded.size_bytes, body=excluded.body`,
-		ref, app, name, hex.EncodeToString(sum[:]), int64(len(content)), content, actor)
-	return err
-}
-
-// SeedRepositoryFile registers a file of the software repository; source is "local" or an object store name.
-func SeedRepositoryFile(ctx context.Context, db *sql.DB, app, id, name, source, key string) error {
-	kind := "object_store"
-	if strings.EqualFold(source, "local") {
-		kind = "local"
+	digest := hex.EncodeToString(sum[:])
+	kind, location := "inline", "inline://"+id
+	var body any = content
+	if dir != "" {
+		kind, location, body = "local", filepath.Join(dir, digest), nil
+		if err := os.WriteFile(location, content, 0600); err != nil {
+			return "", err
+		}
 	}
 	_, err := db.ExecContext(ctx, `INSERT INTO software_artifacts(
- id, project_id, app_id, artifact_type, name, version, filename, storage_kind, storage_location, source
-) VALUES($1,$2,$2,'repository',$3,'',$3,$4,$5,$6)`, id, app, name, kind, key, source)
-	return err
+ id, project_id, artifact_type, name, version, filename, digest, size_bytes, storage_kind, storage_location, source, body
+) VALUES($1,$2,'release',$1,'1.0',$3,$4,$5,$6,$7,'Release',$8)`, id, env, filename, digest, len(content), kind, location, body)
+	return digest, err
 }
 
 // SignedByHiops reports whether a received webhook request carries a valid platform signature.

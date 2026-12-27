@@ -99,7 +99,6 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 	allTitledRoutes := []string{
 		"GET /environments",
 		"GET /environments/{project}/settings",
-		"GET /environments/{project}/settings/parameters/{environment}/{tag}",
 		"GET /environments/{project}/applications",
 		"GET /environments/{project}/deployment-targets",
 		"GET /system/environments",
@@ -154,7 +153,7 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 			case "POST /environments/{project}/settings/commands":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
 					[]string{"action"},
-					[]string{"action", "slug", "name", "description", "environment", "tag", "sourceVersion", "revision", "sourceRevision", "protected", "archived", "body"},
+					[]string{"action", "slug", "name", "description", "revision", "protected", "archived"},
 					nil)
 			case "POST /session/environment":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
@@ -164,12 +163,12 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 			case "POST /system/environments":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
 					[]string{"name"},
-					[]string{"localDeploymentParameters", "protected", "maintenanceReadOnly", "changeApprovalRequired", "defaultTarget", "name", "class", "description", "stageRoot", "revision"},
+					[]string{"localDeploymentParameters", "protected", "maintenanceReadOnly", "defaultTarget", "name", "class", "description", "stageRoot", "revision"},
 					nil)
 			case "PATCH /system/environments/{env}":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
 					nil,
-					[]string{"localDeploymentParameters", "protected", "maintenanceReadOnly", "changeApprovalRequired", "defaultTarget", "name", "class", "description", "stageRoot", "revision"},
+					[]string{"localDeploymentParameters", "protected", "maintenanceReadOnly", "defaultTarget", "name", "class", "description", "stageRoot", "revision"},
 					nil)
 			case "PUT /system/environments/{env}/members/{user}":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
@@ -204,7 +203,7 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 			case "PUT /system/settings/retention":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
 					nil,
-					[]string{"auditRetentionDays", "executionLogDays", "gatewayCallDays", "checkRunDays", "webhookDeliveryDays", "inventorySnapshotDays"},
+					[]string{"auditRetentionDays", "executionLogDays", "gatewayCallDays", "checkRunDays", "webhookDeliveryDays"},
 					nil)
 			case "PUT /system/settings/site":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
@@ -433,6 +432,6 @@ func TestEnvironmentHandlerDecodeAndValidationG05(t *testing.T) {
 	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/settings/runtime", `{"externalUrl":"ftp://invalid.local"}`), "externalUrl")
 
 	// 10. PUT /system/settings/retention validates audit floor and every retention range.
-	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/settings/retention", `{"auditRetentionDays":179,"executionLogDays":0,"gatewayCallDays":0,"checkRunDays":0,"webhookDeliveryDays":0,"inventorySnapshotDays":0}`),
-		"auditRetentionDays", "executionLogDays", "gatewayCallDays", "checkRunDays", "webhookDeliveryDays", "inventorySnapshotDays")
+	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/settings/retention", `{"auditRetentionDays":179,"executionLogDays":0,"gatewayCallDays":0,"checkRunDays":0,"webhookDeliveryDays":0}`),
+		"auditRetentionDays", "executionLogDays", "gatewayCallDays", "checkRunDays", "webhookDeliveryDays")
 }

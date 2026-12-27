@@ -12,7 +12,6 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/configcenter/dictionarybook"
 	"hiops/internal/keyring"
-	"hiops/internal/testkit"
 
 	"hiops/internal/delivery/wire"
 
@@ -29,11 +28,9 @@ import (
 	"hiops/internal/exec"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
-	"hiops/internal/software"
-	"hiops/internal/store"
 )
 
-func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
+func TestReleaseArtifactImmutableAndIsolatedPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{
 		Delivery: wire.Options{CredentialKey: strings.Repeat("48", 32)},
 	})
@@ -42,33 +39,6 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	viewer := grantProjectionUser(t, h, admin, "main", "p408-viewer", "viewer")
 	viewerCookie := loginProjectionUser(t, h, viewer.Username)
 
-	// 1. Verify single unified tables exist and all legacy tables are dropped.
-	var hasUnifiedArtifacts, hasUnifiedSets, hasUnifiedRules bool
-	var hasOldArt, hasOldFile, hasOldVer, hasOldRel, hasOldSets, hasOldRules bool
-	if err := envDB.QueryRow(`SELECT
- to_regclass('software_artifacts') IS NOT NULL,
- to_regclass('delivery_artifact_rulesets') IS NOT NULL,
- to_regclass('delivery_artifact_rules') IS NOT NULL,
- to_regclass('artifacts') IS NOT NULL,
- to_regclass('ops_file_t') IS NOT NULL,
- to_regclass('ops_soft_version_manager_t') IS NOT NULL,
- to_regclass('ops_softversion_package_relations_t') IS NOT NULL,
- to_regclass('`+store.BootstrapTablePrefix+`path_ruleset') IS NOT NULL,
- to_regclass('`+store.BootstrapTablePrefix+`path_rule') IS NOT NULL`).Scan(
-		&hasUnifiedArtifacts, &hasUnifiedSets, &hasUnifiedRules,
-		&hasOldArt, &hasOldFile, &hasOldVer, &hasOldRel, &hasOldSets, &hasOldRules,
-	); err != nil {
-		t.Fatal(err)
-	}
-	if !hasUnifiedArtifacts || !hasUnifiedSets || !hasUnifiedRules {
-		t.Fatalf("missing unified tables: artifacts=%t sets=%t rules=%t", hasUnifiedArtifacts, hasUnifiedSets, hasUnifiedRules)
-	}
-	if hasOldArt || hasOldFile || hasOldVer || hasOldRel || hasOldSets || hasOldRules {
-		t.Fatalf("legacy tables not dropped: artifacts=%t file=%t ver=%t rel=%t sets=%t rules=%t",
-			hasOldArt, hasOldFile, hasOldVer, hasOldRel, hasOldSets, hasOldRules)
-	}
-
-	// 3. Producer 1: Release artifact uploaded via /api/v1/environments/main/artifacts -> lands in software_artifacts.
 	uploadReleaseArtifact := func(envID, name, version, fileName string, content []byte) map[string]any {
 		t.Helper()
 		var buf bytes.Buffer
@@ -113,7 +83,6 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	if _, err := envDB.Exec(`DELETE FROM software_artifacts WHERE id=$1`, relArtID); err == nil {
 		t.Fatal("expected DELETE on published release artifact to be rejected by immutability trigger")
 	}
-	identityRequest(t, h, "DELETE", "/api/v1/environments/main/software-artifacts/"+relArtID, nil, admin, 409, nil)
 
 	// Sibling environment isolation: release artifact in sibling env lives in its own schema.
 	otherEnv := createProjectionEnvironment(t, h, admin, "制品隔离测试环境")
@@ -123,85 +92,11 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	if err := envDB.QueryRow(`SELECT count(*) FROM software_artifacts WHERE id=$1`, otherArtID).Scan(&mainSeesOther); err != nil || mainSeesOther != 0 {
 		t.Fatalf("sibling env artifact leaked into main schema: count=%d err=%v", mainSeesOther, err)
 	}
+	identityRequest(t, h, "GET", "/api/v1/environments/"+otherEnv+"/artifacts/"+otherArtID+"/download", nil, viewerCookie, 404, nil)
 	otherDL := identityRequest(t, h, "GET", "/api/v1/environments/"+otherEnv+"/artifacts/"+otherArtID+"/download", nil, admin, 200, nil)
 	if otherDL.Body.String() != "sibling-bytes" {
 		t.Fatalf("sibling artifact download mismatch: %q", otherDL.Body.String())
 	}
-
-	// 4. Attachments of a deployment template are rows of the same catalog.
-	attTx, err := envDB.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer attTx.Rollback()
-	if err := testkit.SeedTemplateAttachment(t.Context(), attTx, "main", "p408att", "init.sql", []byte("SELECT 1;"), "initial-admin"); err != nil {
-		t.Fatal(err)
-	}
-	if err := attTx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	// 5. A repository artifact registered through /api/v1; a version record that refers to it protects it from deletion.
-	// Legacy external repo source must be rejected.
-	identityRequest(t, h, "POST", "/api/v1/environments/main/software-artifacts", map[string]any{
-		"artifactType": "repository", "name": "ext.tgz", "storageLocation": "main/ext.tgz", "source": httpx.LegacyExternalArtifactSource,
-	}, admin, 400, nil)
-	identityRequest(t, h, "POST", "/api/v1/environments/main/software-artifacts", map[string]any{
-		"artifactType": "kitting", "name": "kit-pkg.tgz", "version": "3.0.0", "storageLocation": "main/kitting/3.0.0/kit-pkg.tgz", "source": "KittingImport",
-	}, viewerCookie, 403, nil)
-
-	var kitArt software.UnifiedArtifactRecord
-	identityRequest(t, h, "POST", "/api/v1/environments/main/software-artifacts", map[string]any{
-		"artifactType": "kitting", "name": "kit-pkg.tgz", "version": "3.0.0",
-		"storageKind": "object_store", "storageLocation": "main/kitting/3.0.0/kit-pkg.tgz",
-		"source": "KittingImport", "sizeBytes": 4096, "digest": "abc123",
-	}, admin, 201, &kitArt)
-
-	if _, err := envDB.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_location,version,source,metadata)
- VALUES('kit-note','main','main','software_version','kit-svc','kit-pkg.tgz','main/kitting/3.0.0/kit-pkg.tgz','3.0.0','KittingImport',jsonb_build_object('linkedArtifactId',$1::text))`, kitArt.ID); err != nil {
-		t.Fatal(err)
-	}
-	identityRequest(t, h, "DELETE", "/api/v1/environments/main/software-artifacts/"+kitArt.ID, nil, admin, 409, nil)
-
-	// Registering and deleting a record both leave an audit entry with the operator.
-	var spare software.UnifiedArtifactRecord
-	identityRequest(t, h, "POST", "/api/v1/environments/main/software-artifacts", map[string]any{
-		"name": "spare.tgz", "version": "1.0.0", "storageLocation": "main/spare.tgz",
-	}, admin, 201, &spare)
-	identityRequest(t, h, "DELETE", "/api/v1/environments/main/software-artifacts/"+spare.ID, nil, admin, 200, nil)
-	var audited string
-	if err := envDB.QueryRow(`SELECT string_agg(action||'/'||actor_id||'/'||(detail->>'artifactType'),' ' ORDER BY action) FROM audit_env_events
- WHERE project_id='main' AND resource_type='software.artifact' AND resource_id=$1 AND outcome='success'`, spare.ID).Scan(&audited); err != nil ||
-		audited != "software.artifact.create/initial-admin/repository software.artifact.delete/initial-admin/repository" {
-		t.Fatalf("software artifact audit = %q (%v)", audited, err)
-	}
-
-	// Every artifact category appears in the single /api/v1/environments/main/software-artifacts endpoint!
-	var allArts struct {
-		Items []software.UnifiedArtifactRecord `json:"items"`
-	}
-	identityRequest(t, h, "GET", "/api/v1/environments/main/software-artifacts", nil, viewerCookie, 200, &allArts)
-	gotIDs := map[string]string{}
-	for _, it := range allArts.Items {
-		gotIDs[it.ID] = it.ArtifactType
-	}
-	for id, wantType := range map[string]string{
-		relArtID:  software.ArtifactTypeRelease,
-		"p408att": software.ArtifactTypeTemplateAttachment,
-		kitArt.ID: software.ArtifactTypeKitting,
-	} {
-		if gotIDs[id] != wantType {
-			t.Fatalf("unified software_artifacts missing %s (want %s, got %q) in %+v", id, wantType, gotIDs[id], gotIDs)
-		}
-	}
-
-	// Overview reads artifact count from unified software_artifacts cleanly.
-	var ov map[string]any
-	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, admin, 200, &ov)
-	if ov["artifacts"].(float64) < 3 {
-		t.Fatalf("expected overview artifacts >= 3, got %+v", ov)
-	}
-
 }
 
 func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
@@ -248,103 +143,27 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		t.Fatal("projects.environment_settings free-form JSON column must be dropped after P4-07")
 	}
 
-	// 2. Parameter sets converge into Config Center labels + items + immutable config_item_histories.
-	sendSettingsCmd := func(key string, payload map[string]any, wantStatus int) map[string]any {
-		t.Helper()
-		b, _ := json.Marshal(payload)
-		req, _ := http.NewRequest("POST", "/api/v1/environments/main/settings/commands", bytes.NewReader(b))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Idempotency-Key", key)
-		req.AddCookie(admin)
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, req)
-		if w.Code != wantStatus {
-			t.Fatalf("POST settings/commands %v got HTTP %d want %d: %s", payload["action"], w.Code, wantStatus, w.Body.String())
-		}
-		var out map[string]any
-		_ = json.Unmarshal(w.Body.Bytes(), &out)
-		return out
+	// 2. 配置文件每次保存都是新修订，写进去就不能改。
+	var cfg map[string]any
+	identityRequest(t, h, "POST", "/api/v1/environments/main/configs", map[string]any{
+		"name": "payments-config", "environment": "staging", "content": "db_pool=32\n",
+	}, admin, 201, &cfg)
+	cfgVersionID, _ := cfg["versionId"].(string)
+	if cfgVersionID == "" {
+		t.Fatalf("expected config version id, got %+v", cfg)
 	}
-
-	sendSettingsCmd("p407-param-v1", map[string]any{
-		"action":      "parameters",
-		"environment": "staging",
-		"tag":         "payments",
-		"revision":    0,
-		"body":        map[string]any{"db_pool": 16, "feature_flag": true, "endpoint": "https://pay.internal"},
-	}, 200)
-	sendSettingsCmd("p407-param-v2", map[string]any{
-		"action":      "parameters",
-		"environment": "staging",
-		"tag":         "payments",
-		"revision":    1,
-		"body":        map[string]any{"db_pool": 32, "feature_flag": true, "endpoint": "https://pay-v2.internal"},
-	}, 200)
-
-	// Confirm Config Center label & items exist directly in split tables config_labels & config_items.
-	confID := configcenter.ParameterSetLabelID("main", "staging", "payments")
-	var labelCount, itemCount int
-	if err := envDB.QueryRow(`SELECT
- (SELECT count(*) FROM config_labels WHERE id=$1),
- (SELECT count(*) FROM config_items WHERE payload->>'confId'=$1)`, confID).Scan(&labelCount, &itemCount); err != nil {
-		t.Fatal(err)
-	}
-	if labelCount != 1 || itemCount != 3 {
-		t.Fatalf("expected 1 Config Center label + 3 child items, got label=%d items=%d", labelCount, itemCount)
-	}
-
-	// Confirm settingsRead & settingsHistory read back from Config Center + config_item_histories.
-	var settingsView struct {
-		Parameters []configcenter.ParameterSetEntry `json:"parameters"`
-	}
-	identityRequest(t, h, "GET", "/api/v1/environments/main/settings", nil, admin, 200, &settingsView)
-	if len(settingsView.Parameters) != 1 || settingsView.Parameters[0].Tag != "payments" || settingsView.Parameters[0].Revision != 2 {
-		t.Fatalf("unexpected converged settings parameters: %+v", settingsView.Parameters)
-	}
-	var history []configcenter.ParameterHistoryEntry
-	identityRequest(t, h, "GET", "/api/v1/environments/main/settings/parameters/staging/payments", nil, admin, 200, &history)
-	if len(history) != 2 || history[0].Revision != 2 || history[1].Revision != 1 {
-		t.Fatalf("unexpected parameter history: %+v", history)
-	}
-	// History must be immutable.
-	if _, err := envDB.Exec(`DELETE FROM config_item_histories WHERE conf_id=$1`, confID); err == nil {
-		t.Fatal("expected config_item_histories DELETE to be blocked by immutability trigger")
-	}
-
-	// Materialize parameter revision -> unified config_file + config_revision with source provenance, then promote.
-	matRes := sendSettingsCmd("p407-materialize", map[string]any{
-		"action":         "materialize",
-		"environment":    "staging",
-		"tag":            "payments",
-		"sourceRevision": 2,
-		"name":           "payments-config",
-		"revision":       0,
-	}, 200)
-	matVersionID, _ := matRes["id"].(string)
-	if matVersionID == "" {
-		t.Fatalf("expected materialized version id, got %+v", matRes)
-	}
-	var srcKind, srcRef string
-	if err := envDB.QueryRow(`SELECT source_kind, source_ref FROM config_file_revisions WHERE version_id=$1`, matVersionID).Scan(&srcKind, &srcRef); err != nil {
-		t.Fatal(err)
-	}
-	if srcKind != "materialize" || srcRef != "staging/payments@2" {
-		t.Fatalf("expected materialize provenance, got kind=%q ref=%q", srcKind, srcRef)
-	}
-	promRes := sendSettingsCmd("p407-promote", map[string]any{
-		"action":        "promote",
-		"environment":   "production",
-		"sourceVersion": matVersionID,
-		"name":          "payments-config",
-		"revision":      0,
-	}, 200)
-	promVersionID, _ := promRes["id"].(string)
-	if promVersionID == "" {
-		t.Fatalf("expected promoted version id, got %+v", promRes)
-	}
-	// Config revision must be immutable against UPDATE.
-	if _, err := envDB.Exec(`UPDATE config_file_revisions SET contents='tampered'::bytea WHERE version_id=$1`, matVersionID); err == nil {
+	if _, err := envDB.Exec(`UPDATE config_file_revisions SET contents='tampered'::bytea WHERE version_id=$1`, cfgVersionID); err == nil {
 		t.Fatal("expected config_file_revisions UPDATE to be blocked by immutability trigger")
+	}
+	// 部署目标和应用之外的动作已经没有了。
+	raw, _ := json.Marshal(map[string]any{"action": "parameters", "slug": "payments", "name": "payments"})
+	req, _ := http.NewRequest("POST", "/api/v1/environments/main/settings/commands", bytes.NewReader(raw))
+	req.Header.Set("Idempotency-Key", "retired-action")
+	req.AddCookie(admin)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("retired settings action got HTTP %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// 3. Releases reference unified config file versions (BOTH release configs AND encrypted appcfg config files!).
@@ -357,11 +176,11 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 3a. Create release referencing materialized config_revision.
+	// 3a. Create release referencing the release config revision.
 	var rel1 map[string]any
 	identityRequest(t, h, "POST", "/api/v1/environments/main/releases", map[string]any{
-		"name": "release-from-materialized", "application": "pay-app", "environment": "staging",
-		"artifactId": "p407-art", "configVersionId": matVersionID, "nodeIds": []string{"p407-node"},
+		"name": "release-from-config", "application": "pay-app", "environment": "staging",
+		"artifactId": "p407-art", "configVersionId": cfgVersionID, "nodeIds": []string{"p407-node"},
 	}, admin, 201, &rel1)
 	if rel1["id"] == "" {
 		t.Fatalf("expected created release 1, got %+v", rel1)
@@ -407,12 +226,10 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		"description":               "仅显式设置项",
 		"protected":                 true,
 		"maintenanceReadOnly":       true,
-		"changeApprovalRequired":    true,
 		"localDeploymentParameters": true,
 	}, admin, 201, &envView)
-	// Z7: changeApprovalRequired switch is retired and always stays false.
-	if !envView.Protected || !envView.MaintenanceReadOnly || envView.ChangeApprovalRequired || !envView.LocalDeploymentParameters {
-		t.Fatalf("explicit environment settings mismatch (changeApprovalRequired must stay false under Z7): %+v", envView)
+	if !envView.Protected || !envView.MaintenanceReadOnly || !envView.LocalDeploymentParameters {
+		t.Fatalf("explicit environment settings mismatch: %+v", envView)
 	}
 	identityRequest(t, h, "PATCH", testSystemEnvironments+"/"+envView.ID, map[string]any{
 		"settings": map[string]any{"forbidden": true},
@@ -634,12 +451,6 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 	}, admin, 201, &createdUp)
 	if createdUp.ID == "" || createdUp.Alias != "orders" || createdUp.Source != "database" || !createdUp.Enabled {
 		t.Fatalf("unexpected created upstream: %+v", createdUp)
-	}
-
-	var overview map[string]any
-	identityRequest(t, h, "GET", gwBase, nil, admin, 200, &overview)
-	if services, _ := overview["services"].([]any); len(services) != 1 || services[0] != "orders" {
-		t.Fatalf("expected services=[orders], got %v", overview["services"])
 	}
 
 	// Create a native rule bound to the DB-registered upstream.
@@ -1066,7 +877,7 @@ func TestGatewayExternalCallerAuthPostgres(t *testing.T) {
 	identityRequest(t, h, "DELETE", testNativeAPI+"/me/tokens/"+revokedPAT.Item.ID, nil, opCookie, 200, nil)
 	const saRetiredTok = "hiops_sa_retired_0123456789abcdef0123456789abcdef"
 
-	saveRule := func(id, appKey, ownerApp string, needAuth bool, authApps, authSAs []string) {
+	saveRule := func(id, appKey, ownerApp string, needAuth bool, authApps []string) {
 		t.Helper()
 		authAppObjs := make([]map[string]*string, 0, len(authApps))
 		for _, a := range authApps {
@@ -1074,23 +885,21 @@ func TestGatewayExternalCallerAuthPostgres(t *testing.T) {
 			authAppObjs = append(authAppObjs, map[string]*string{"appid": &v})
 		}
 		authAppsJSON, _ := json.Marshal(authAppObjs)
-		authSAsJSON, _ := json.Marshal(authSAs)
 		if _, err := envDB.Exec(`
 INSERT INTO gateway_rules(
  id, rule_kind, app_id, app_key, name, upstream_alias, method, target_url, fixed_path,
- need_authorize, auth_app_ids, auth_service_accounts, enabled
-) VALUES($1,'api',$2,$3,$1,'billing-svc','GET','svc://billing-svc/v1/echo','/v1/echo',$4,$5::jsonb,$6::jsonb,true)`,
-			id, ownerApp, appKey, needAuth, string(authAppsJSON), string(authSAsJSON)); err != nil {
+ need_authorize, auth_app_ids, enabled
+) VALUES($1,'api',$2,$3,$1,'billing-svc','GET','svc://billing-svc/v1/echo','/v1/echo',$4,$5::jsonb,true)`,
+			id, ownerApp, appKey, needAuth, string(authAppsJSON)); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	// 5 rules covering open, owner-app match, foreign owner-app without/with authApp/legacy authSA.
-	saveRule("r-open", "k-open", "billing", false, nil, nil)
-	saveRule("r-main-owner", "k-main-owner", "main", true, nil, nil)
-	saveRule("r-billing-only", "k-billing-only", "billing", true, []string{"partner"}, nil)
-	saveRule("r-billing-auth-main", "k-billing-auth-main", "billing", true, []string{"main"}, nil)
-	saveRule("r-billing-auth-sa", "k-billing-auth-sa", "billing", true, []string{"partner"}, []string{"sa-retired"})
+	// 4 rules covering open, owner-app match, foreign owner-app without/with authApp.
+	saveRule("r-open", "k-open", "billing", false, nil)
+	saveRule("r-main-owner", "k-main-owner", "main", true, nil)
+	saveRule("r-billing-only", "k-billing-only", "billing", true, []string{"partner"})
+	saveRule("r-billing-auth-main", "k-billing-auth-main", "billing", true, []string{"main"})
 
 	invoke := func(ruleID string, cookie *http.Cookie, token, callerHeader string) int {
 		req := httptest.NewRequest("GET", gwBase+"/invoke/"+ruleID, nil)
@@ -1149,12 +958,6 @@ INSERT INTO gateway_rules(
 		{"billing-auth-main/pat/no-header", "r-billing-auth-main", nil, opPAT.Token, "", 200},
 		{"billing-auth-main/pat/spoof-billing", "r-billing-auth-main", nil, opPAT.Token, "billing", 403},
 		{"billing-auth-main/sa-retired/no-header", "r-billing-auth-main", nil, saRetiredTok, "", 401},
-
-		// 5. needAuthorize=true, owner=billing, authSAs=[sa-retired]: user & PAT denied (403), retired SA token rejected (401).
-		{"billing-auth-sa/user/no-header", "r-billing-auth-sa", admin, "", "", 403},
-		{"billing-auth-sa/pat/no-header", "r-billing-auth-sa", nil, opPAT.Token, "", 403},
-		{"billing-auth-sa/sa-retired/no-header", "r-billing-auth-sa", nil, saRetiredTok, "", 401},
-		{"billing-auth-sa/sa-retired/spoof-billing", "r-billing-auth-sa", nil, saRetiredTok, "billing", 401},
 	}
 
 	for _, tc := range cases {
@@ -1285,7 +1088,7 @@ func TestGatewayBoundCallerPostgres(t *testing.T) {
 	identityRequest(t, h, "POST", base+"/rules", map[string]any{"appId": slug, "name": "测试授权", "service": "loop", "method": "GET", "path": "/echo", "enabled": true, "isLimit": false, "needAuthorize": true, "queryKeys": []string{"q"}}, admin, 200, &rule)
 	permit := func(apps ...string) {
 		t.Helper()
-		identityRequest(t, h, "PUT", base+"/rules/"+rule.ID+"/auth", map[string]any{"needAuthorize": true, "authAppIds": apps, "authServiceAccounts": []string{}}, admin, 200, nil)
+		identityRequest(t, h, "PUT", base+"/rules/"+rule.ID+"/auth", map[string]any{"needAuthorize": true, "authAppIds": apps}, admin, 200, nil)
 	}
 	permit(slug)
 	var detail struct {

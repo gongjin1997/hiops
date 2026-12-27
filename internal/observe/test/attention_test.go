@@ -317,7 +317,7 @@ func TestOverviewAttentionAccessPostgres(t *testing.T) {
 func TestOverviewAttentionFiltersPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	env := h.EnvID
-	for _, id := range []string{"take", "waived", "accepted", "abandoned", "wrong-env", "other-action", "automatic", "not-yet", "gone", "stale-id", "stale-version", "stale-digest", "unconfirmed", "inferred", "container", "other-product", "moved", "other-kind"} {
+	for _, id := range []string{"take", "waived", "accepted", "abandoned", "wrong-env", "other-action", "automatic", "not-yet", "gone", "stale-id", "stale-version", "stale-digest", "unconfirmed", "container", "other-product", "moved", "other-kind"} {
 		seedRemoval(t, h, env, "p-"+id, id, id)
 	}
 	u01Exec(t, h.DB, `UPDATE delivery_v2_projects SET status='accepted' WHERE id='p-accepted';
@@ -333,7 +333,6 @@ func TestOverviewAttentionFiltersPostgres(t *testing.T) {
  UPDATE delivery_live_inventory SET target_kind='container' WHERE target_key='container';
  UPDATE delivery_live_inventory SET version_id='v2' WHERE target_key='stale-id';
  UPDATE delivery_live_inventory SET artifact_digest='other' WHERE target_key='stale-digest';
- UPDATE delivery_live_inventory SET source_status='inferred' WHERE target_key='inferred';
  UPDATE delivery_live_inventory SET product='other' WHERE target_key='other-product';
  UPDATE delivery_live_inventory SET env_id='main' WHERE target_key='moved';
  DELETE FROM delivery_live_inventory WHERE target_key='gone'`)

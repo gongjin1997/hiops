@@ -21,7 +21,6 @@ import (
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
-	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -321,7 +320,7 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 		"startStep":         {"control", false, "", nil},
 		"sleepStep":         {"control", false, "seconds millis", nil},
 		"script":            {"host", true, "scriptId scriptContent scriptType scriptDigest scriptName execUser hosts params", []string{"host_channel", "registered_script"}},
-		"sendFile":          {"host", true, "filePath kittingFile repositoryFileId repositoryFileSha256 targetPath execUser hosts user group mode", []string{"host_channel"}},
+		"sendFile":          {"host", true, "repositoryFileId repositoryFileSha256 targetPath execUser hosts user group mode", []string{"host_channel"}},
 		"sqlTool":           {"database", false, "connectionRef sqlContent sqlFile kittingFile sqlVersion forceExecute replace lockTimeoutSeconds statementTimeoutSeconds", []string{"database_connection"}},
 		"containerDeploy":   {"container", false, "serviceName manifestRevisionId namespace replicas spec registryHost rolloutTimeoutSeconds", []string{"k8s_cluster"}},
 		"updateConfig":      {"config", false, "configs", []string{"configuration_item"}},
@@ -392,8 +391,8 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 	// PART 2: containerDeploy E2E execution & same-run-ID read-back
 	//         (completes 18/18 step types with executor + readback proof)
 	// =========================================================================
-	writeFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,scope,env_id,manifest_sha256)
-		VALUES('w05-pv-1','w05-prod','1.0.0','env_local',$1,'w05-manifest-sha')`, h.EnvID)
+	writeFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
+		VALUES('w05-pv-1','w05-prod','1.0.0','w05-manifest-sha')`)
 	writeFixture(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode,default_replicas,default_spec)
 		VALUES('w05-svc-1','w05-pv-1','w05-web','container',2,'{"cpu":"100m"}')`)
 	const w05Manifest = `apiVersion: v1
@@ -515,17 +514,7 @@ spec:
 		"content":     "#!/bin/sh\necho SHOULD_NOT_RUN\n",
 		"executeUser": execUser,
 	}, http.StatusCreated, &bareScript)
-	txS, err := bareDB.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := testkit.SeedTemplateAttachment(ctx, txS, bareAppID, "bare-att.conf", "bare-att.conf", []byte("SAMPLE=NO\n"), "w05"); err != nil {
-		txS.Rollback()
-		t.Fatal(err)
-	}
-	if err := txS.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	bareFile := seedRepositoryFile(t, hBare, "bare-att.conf", []byte("SAMPLE=NO\n"), "")
 
 	// 1. Every step that needs a host is unavailable.
 	var bareLib struct {
@@ -547,7 +536,7 @@ spec:
 	for i, config := range []stepMap{
 		{"type": "copyFile", "config": stepMap{"hosts": []string{"bare-node"}, "execUser": execUser, "fileParams": []stepMap{{"srcPath": "/srv/a", "destPath": "/srv/b"}}}},
 		{"type": "script", "config": stepMap{"scriptId": bareScript.ID, "execUser": execUser, "hosts": []string{"bare-node"}}},
-		{"type": "sendFile", "config": stepMap{"filePath": "bare-att.conf", "targetPath": "/opt/hiops/files/bare-att.conf", "execUser": execUser, "hosts": []string{"bare-node"}}},
+		{"type": "sendFile", "config": stepMap{"repositoryFileId": "bare-att.conf", "repositoryFileSha256": bareFile, "targetPath": "/opt/hiops/files/bare-att.conf", "execUser": execUser, "hosts": []string{"bare-node"}}},
 	} {
 		config["key"], config["name"] = "k-1", "步骤"
 		var tpl deployapi.TemplateRecord
@@ -692,18 +681,7 @@ spec:
 	// PART 3C: Unified execution_adapter guards (CMDB retired, duplicate active
 	//          node_agents, script_risk_patterns, ops_scripts digest tamper)
 	// =========================================================================
-	// Seed a template attachment for sendFile tests on h.
-	txA, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := testkit.SeedTemplateAttachment(ctx, txA, appID, "w05-guard.conf", "w05-guard.conf", []byte("GUARD=1\n"), "w05"); err != nil {
-		txA.Rollback()
-		t.Fatal(err)
-	}
-	if err := txA.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	guardFile := seedRepositoryFile(t, h, "w05-guard.conf", []byte("GUARD=1\n"), "")
 
 	var n2ScriptTpl, n2FileTpl, n2CopyTpl deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", stepMap{
@@ -717,7 +695,7 @@ spec:
 		"name": "w05-n2-file",
 		"steps": []stepMap{{
 			"key": "k-sf", "name": "分发", "type": "sendFile",
-			"config": stepMap{"filePath": "w05-guard.conf", "targetPath": "/opt/hiops/files/w05-guard.conf", "execUser": execUser, "hosts": []string{node2}},
+			"config": stepMap{"repositoryFileId": "w05-guard.conf", "repositoryFileSha256": guardFile, "targetPath": "/opt/hiops/files/w05-guard.conf", "execUser": execUser, "hosts": []string{node2}},
 		}},
 	}, http.StatusCreated, &n2FileTpl)
 	h.API(http.MethodPost, base+"/templates", stepMap{

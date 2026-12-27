@@ -1,4 +1,4 @@
-// 发布与编排分组 API 与 React Query 封装（直连后端 /api/v1/environments/{env}/{releases,changes,workflows,schedules}）。
+// 发布与编排分组 API 与 React Query 封装（直连后端 /api/v1/environments/{env}/{releases,workflows,schedules}）。
 import type { ReleaseEvent, ReleaseNode, ReleaseRecord } from '@/api/schema'
 import { useQuery } from '@tanstack/react-query'
 import { api, enc, itemsOf, newIdempotencyKey } from '@/lib/request/client'
@@ -11,8 +11,6 @@ export type ReleaseNodeTask = ReleaseNode
 export const releaseKeys = {
   releases: (env: string) => [env, 'release', 'releases'] as const,
   release: (env: string, id: string) => [env, 'release', 'release', id] as const,
-  changes: (env: string) => [env, 'release', 'changes'] as const,
-  change: (env: string, id: string) => [env, 'release', 'change', id] as const,
   workflows: (env: string) => [env, 'release', 'workflows'] as const,
   workflowRun: (env: string, id: string) => [env, 'release', 'workflow-run', id] as const,
   schedules: (env: string) => [env, 'release', 'schedules'] as const,
@@ -93,58 +91,11 @@ export const releaseAction = (
 ) =>
   api.post<ReleaseRecord>(envApi(env, `/releases/${enc(id)}/${action}`), body, { idempotent: true })
 
-// ───────────── 分批变更管理 ─────────────
-
-export interface ChangeSpec {
-  name: string
-  application: string
-  environment: string
-  artifactId: string
-  configVersionId: string
-  rationale: string
-  acceptance: string
-  batches: string[][]
-}
-
-export interface ChangePlan {
-  id: string
-  requester: string
-  requesterName: string
-  state: string
-  revision: number
-  nextBatch: number
-  activeRelease?: string
-  activeStatus?: string
-  planKind: string
-  spec: ChangeSpec
-  createdAt: string
-}
-
-export interface ChangeDecision {
-  action: string
-  actor: string
-  reason: string
-  revision: number
-  at: string
-}
-
-export interface ChangeBatch {
-  index: number
-  releaseId: string
-  state: string
-}
-
-export interface ChangeDetail {
-  plan: ChangePlan
-  history: ChangeDecision[]
-  batches: ChangeBatch[]
-}
-
 // ───────────── 编排流程 ─────────────
 
 export interface FlowNode {
   key: string
-  kind: 'deploy' | 'delivery_plan' | 'checkpoint' | 'change' | string
+  kind: 'deploy' | 'delivery_plan' | 'checkpoint' | string
   after: string[]
   release?: ReleaseInput
   deliveryProjectId?: string
@@ -179,7 +130,6 @@ export interface FlowStepRow {
   kind: string
   state: string
   releaseId?: string | null
-  changeId?: string | null
   reason: string
 }
 
@@ -259,7 +209,6 @@ export const startWorkflowRun = (
   body: {
     template: string
     revision: number
-    changes?: Record<string, string>
     bindings?: ScheduleInput['bindings']
     confirmEnvironment?: string
   },

@@ -33,14 +33,10 @@ type cursor struct {
 	After string `json:"after"`
 }
 
-func (s Source) List(w http.ResponseWriter, r *http.Request, subject string) {
+func (s Source) List(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	invalid := func(k string) {
 		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "文件查询参数无效", map[string]any{"field": k})
-	}
-	if subject == store.SubjectTypeServiceAccount {
-		Fail(w, ErrDenied, "")
-		return
 	}
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
@@ -61,7 +57,7 @@ func (s Source) List(w http.ResponseWriter, r *http.Request, subject string) {
 		invalid("q")
 		return
 	}
-	binding := store.TokenDigest(strings.Join([]string{Route, s.Env, s.App, subject, s.Actor, params.Query}, "\x00"))
+	binding := store.TokenDigest(strings.Join([]string{Route, s.Env, s.App, s.Actor, params.Query}, "\x00"))
 	var after cursor
 	if raw := strings.TrimSpace(values.Get("cursor")); raw != "" {
 		if len(raw) > 32768 || httpx.DecodeCursor(raw, &after) != nil || after.Scope != binding || !validKey(after.After) || httpx.EncodeCursor(after) != raw {

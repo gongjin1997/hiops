@@ -611,7 +611,7 @@ function CreateManifestDrawer({ env, existing, onClose, onCreated, scope, curren
     let sent = false
     try {
       const service = values.serviceName
-      const names = await readServices(env, version, controller.signal)
+      const names = await readServices(version, controller.signal)
       if (!active()) return
       if (!names.includes(service) || existing.some((row) => row.serviceName === service)) {
         rejectFields([{ name: 'serviceName', errors: [M.invalidService] }])

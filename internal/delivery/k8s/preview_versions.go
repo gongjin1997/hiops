@@ -13,8 +13,6 @@ type ManifestPreviewVersion struct {
 	Product string `json:"product" required:"true" label:"产品编码"`
 	Version string `json:"version" required:"true" label:"版本号"`
 	Name    string `json:"name" required:"true" label:"名称"`
-	Scope   string `json:"scope" required:"true" label:"版本范围" enum:"platform,env_local"`
-	EnvID   string `json:"envId" required:"true" label:"所属环境，平台版本为空"`
 }
 
 type ManifestPreviewVersions struct {
@@ -29,7 +27,7 @@ const selectableVersions = containerCatalog + ` AND ` + previewVersionScope + `
  AND v.id NOT IN ('','.','..') AND v.id=btrim(v.id) AND v.id !~ '[[:cntrl:]/]'
  AND v.version<>'' AND v.version=btrim(v.version) AND v.version !~ '[[:cntrl:]]'`
 
-const previewVersionsSQL = `SELECT v.id,v.product,v.version,v.name,v.scope,v.env_id,v.created_at ` + selectableVersions + `
+const previewVersionsSQL = `SELECT v.id,v.product,v.version,v.name,v.created_at ` + selectableVersions + `
  AND ($4='' OR strpos(lower(v.product),lower($4))>0 OR strpos(lower(v.version),lower($4))>0 OR strpos(lower(v.name),lower($4))>0)
  AND ($5::timestamptz IS NULL OR (v.created_at,v.id COLLATE "C")<($5,$6::text COLLATE "C"))
  ORDER BY v.created_at DESC,v.id COLLATE "C" DESC LIMIT $7`
@@ -48,7 +46,7 @@ func previewVersions(ctx context.Context, tx *sql.Tx, q previewQuery) (any, erro
 			break
 		}
 		var v ManifestPreviewVersion
-		if err := rows.Scan(&v.ID, &v.Product, &v.Version, &v.Name, &v.Scope, &v.EnvID, &at); err != nil {
+		if err := rows.Scan(&v.ID, &v.Product, &v.Version, &v.Name, &at); err != nil {
 			return nil, err
 		}
 		page.Items = append(page.Items, v)

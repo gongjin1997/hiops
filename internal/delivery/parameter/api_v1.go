@@ -10,7 +10,6 @@ import (
 	"hiops/internal/recordformat"
 	"log"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +17,6 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/delivery/preparation"
-	"hiops/internal/delivery/specification"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -27,11 +25,6 @@ import (
 )
 
 const redactedSecretLabel = "已设置"
-
-var (
-	specCPUPattern    = regexp.MustCompile(`^([1-9][0-9]*m|[1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$`)
-	specMemoryPattern = regexp.MustCompile(`^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)(Mi|Gi)$`)
-)
 
 // ValidateAppScope enforces K02: parameter appid must match the current environment or "ALL".
 func ValidateAppScope(env, app string) (string, bool) {
@@ -102,37 +95,6 @@ type ServiceParamView struct {
 	Description string    `json:"description,omitempty" label:"说明"`
 	UpdatedBy   string    `json:"updatedBy,omitempty" label:"更新人"`
 	UpdatedAt   time.Time `json:"updatedAt" label:"更新时间"`
-}
-
-// SpecParamInput creates or updates a service specification parameter (G04/K02).
-type SpecParamInput struct {
-	ServiceName   string `json:"serviceName" label:"服务名称" required:"true" minLength:"1" maxLength:"64"`
-	AppID         string `json:"appId,omitempty" label:"适用范围" maxLength:"64"`
-	TemplateMatch string `json:"templateMatch" label:"模板匹配" required:"true" minLength:"1" maxLength:"64"`
-	ParameterName string `json:"parameterName" label:"规格参数名" required:"true" minLength:"1" maxLength:"64"`
-	CPUApply      string `json:"cpuApply" label:"CPU 申请" required:"true" maxLength:"64"`
-	CPULimit      string `json:"cpuLimit" label:"CPU 限制" required:"true" maxLength:"64"`
-	MemoryApply   string `json:"memoryApply" label:"内存申请" required:"true" maxLength:"64"`
-	MemoryLimit   string `json:"memoryLimit" label:"内存限制" required:"true" maxLength:"64"`
-	NodeApply     int64  `json:"nodeApply" label:"实例数" required:"true" minimum:"1"`
-	Description   string `json:"description,omitempty" label:"说明" maxLength:"255"`
-}
-
-// SpecParamView is one service specification record returned by /delivery/params/specs.
-type SpecParamView struct {
-	ID            string    `json:"id" label:"规格编号"`
-	ServiceName   string    `json:"serviceName" label:"服务名称"`
-	AppID         string    `json:"appId" label:"适用范围"`
-	TemplateMatch string    `json:"templateMatch" label:"模板匹配"`
-	ParameterName string    `json:"parameterName" label:"规格参数名"`
-	CPUApply      string    `json:"cpuApply" label:"CPU 申请"`
-	CPULimit      string    `json:"cpuLimit" label:"CPU 限制"`
-	MemoryApply   string    `json:"memoryApply" label:"内存申请"`
-	MemoryLimit   string    `json:"memoryLimit" label:"内存限制"`
-	NodeApply     int64     `json:"nodeApply" label:"实例数"`
-	Description   string    `json:"description,omitempty" label:"说明"`
-	UpdatedBy     string    `json:"updatedBy,omitempty" label:"更新人"`
-	UpdatedAt     time.Time `json:"updatedAt" label:"更新时间"`
 }
 
 // RevealParamRequest requests audited plaintext reveal of a sensitive parameter (G04).
@@ -273,37 +235,6 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Tag: "delivery", OperationID: "revealDeliveryServiceParam", Summary: "查看加密服务参数明文并记录审计",
 		Request: RevealParamRequest{}, Response: RevealParamResponse{},
 	}, a.handleRevealService)
-
-	// Specification parameters
-	reg(httpx.RouteSpec{
-		Method: http.MethodGet, Pattern: "/environments/{project}/delivery/params/specs", Response: struct {
-			Items     []SpecParamView `json:"items"`
-			Total     int             `json:"total"`
-			Truncated bool            `json:"truncated"`
-		}{},
-		Permission: perm.PermDeliveryParamRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "listDeliverySpecParams", Summary: "查询工程规格参数列表",
-	}, a.handleListSpecs)
-	reg(httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/environments/{project}/delivery/params/specs",
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "delivery", OperationID: "createDeliverySpecParam", Summary: "新增工程规格参数",
-		Request: SpecParamInput{}, Response: SpecParamView{},
-	}, a.handleCreateSpec)
-	reg(httpx.RouteSpec{
-		Method: http.MethodPut, Pattern: "/environments/{project}/delivery/params/specs/{id}",
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "updateDeliverySpecParam", Summary: "修改工程规格参数",
-		Request: SpecParamInput{}, Response: SpecParamView{},
-	}, a.handleUpdateSpec)
-	reg(httpx.RouteSpec{
-		Method: http.MethodDelete, Pattern: "/environments/{project}/delivery/params/specs/{id}", Response: struct {
-			Deleted bool   `json:"deleted"`
-			Id      string `json:"id"`
-		}{},
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "deleteDeliverySpecParam", Summary: "删除工程规格参数",
-	}, a.handleDeleteSpec)
 
 	// Unified parameter history
 	reg(httpx.RouteSpec{
@@ -1225,245 +1156,6 @@ func (a API) handleRevealService(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, RevealParamResponse{ID: id, Key: key, Value: plain})
 }
 
-func validateSpecInput(project string, in *SpecParamInput) *httpx.FieldErrors {
-	var fe httpx.FieldErrors
-	in.ServiceName = strings.TrimSpace(in.ServiceName)
-	in.TemplateMatch = strings.TrimSpace(in.TemplateMatch)
-	in.ParameterName = strings.TrimSpace(in.ParameterName)
-	in.CPUApply = strings.TrimSpace(in.CPUApply)
-	in.CPULimit = strings.TrimSpace(in.CPULimit)
-	in.MemoryApply = strings.TrimSpace(in.MemoryApply)
-	in.MemoryLimit = strings.TrimSpace(in.MemoryLimit)
-	in.Description = strings.TrimSpace(in.Description)
-	if strings.TrimSpace(in.AppID) == "" {
-		in.AppID = project
-	}
-	normApp, ok := ValidateAppScope(project, in.AppID)
-	if !ok {
-		fe.Add("appId", "应用不属于本环境")
-	} else {
-		in.AppID = normApp
-	}
-	if in.ServiceName == "" {
-		fe.Add("serviceName", "服务名称不能为空")
-	}
-	if in.TemplateMatch == "" {
-		fe.Add("templateMatch", "模板匹配不能为空")
-	}
-	if in.ParameterName == "" {
-		fe.Add("parameterName", "规格参数名不能为空")
-	}
-	if !specCPUPattern.MatchString(in.CPUApply) {
-		fe.Add("cpuApply", "CPU 申请值格式不正确（须为核数或带单位 m 的毫核整数）")
-	}
-	if !specCPUPattern.MatchString(in.CPULimit) {
-		fe.Add("cpuLimit", "CPU 限制值格式不正确（须为核数或带单位 m 的毫核整数）")
-	}
-	if !specMemoryPattern.MatchString(in.MemoryApply) {
-		fe.Add("memoryApply", "内存申请值格式不正确（须为数字加单位 Mi 或 Gi）")
-	}
-	if !specMemoryPattern.MatchString(in.MemoryLimit) {
-		fe.Add("memoryLimit", "内存限制值格式不正确（须为数字加单位 Mi 或 Gi）")
-	}
-	if in.NodeApply < 1 {
-		fe.Add("nodeApply", "实例数必须大于等于 1")
-	}
-	return &fe
-}
-
-func (a API) handleListSpecs(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	project := r.PathValue("project")
-	db, cleanup, ok := a.openEnv(w, r, project)
-	if !ok {
-		return
-	}
-	defer cleanup()
-
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	svc := strings.TrimSpace(r.URL.Query().Get("serviceName"))
-	where := "WHERE 1=1"
-	var args []any
-	if svc != "" {
-		args = append(args, svc)
-		where += fmt.Sprintf(" AND service_name=$%d", len(args))
-	}
-	if q != "" {
-		args = append(args, "%"+q+"%")
-		where += fmt.Sprintf(" AND (service_name ILIKE $%d OR template_match ILIKE $%d OR parameter_name ILIKE $%d)", len(args), len(args), len(args))
-	}
-	rows, err := db.QueryContext(r.Context(), `SELECT id, service_name, coalesce(app_id,''), coalesce(template_match,''), coalesce(parameter_name,''),
- coalesce(cpu_apply,''), coalesce(cpu_limit,''), coalesce(memory_apply,''), coalesce(memory_limit,''), coalesce(node_apply,1),
- coalesce(description,''), coalesce(last_updated_by,''), coalesce(last_updated_time, created_time, now())
- FROM `+specification.Table+` `+where+` ORDER BY service_name, parameter_name, id LIMIT `+paramListFetch, args...)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	items := make([]SpecParamView, 0)
-	for rows.Next() {
-		var it SpecParamView
-		if err := rows.Scan(&it.ID, &it.ServiceName, &it.AppID, &it.TemplateMatch, &it.ParameterName,
-			&it.CPUApply, &it.CPULimit, &it.MemoryApply, &it.MemoryLimit, &it.NodeApply,
-			&it.Description, &it.UpdatedBy, &it.UpdatedAt); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		items = append(items, it)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	items, truncated := capParamList(items)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "truncated": truncated})
-}
-
-func (a API) handleCreateSpec(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	project := r.PathValue("project")
-	var in SpecParamInput
-	if !httpx.DecodeLimit(w, r, &in, 256<<10) {
-		return
-	}
-	if fe := validateSpecInput(project, &in); fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	db, cleanup, ok := a.openEnv(w, r, project)
-	if !ok {
-		return
-	}
-	defer cleanup()
-	id, err := wire.NewID()
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	var view SpecParamView
-	err = db.QueryRowContext(r.Context(), `INSERT INTO `+specification.Table+`(
- id, service_name, app_id, template_match, parameter_name, cpu_apply, cpu_limit, memory_apply, memory_limit, node_apply,
- description, created_by, created_time, last_updated_by, last_updated_time
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,clock_timestamp(),$12,clock_timestamp())
-RETURNING id, service_name, coalesce(app_id,''), coalesce(template_match,''), coalesce(parameter_name,''),
- coalesce(cpu_apply,''), coalesce(cpu_limit,''), coalesce(memory_apply,''), coalesce(memory_limit,''), coalesce(node_apply,1),
- coalesce(description,''), coalesce(last_updated_by,''), coalesce(last_updated_time, now())`,
-		id, in.ServiceName, in.AppID, in.TemplateMatch, in.ParameterName,
-		in.CPUApply, in.CPULimit, in.MemoryApply, in.MemoryLimit, in.NodeApply,
-		in.Description, actor.ID).
-		Scan(&view.ID, &view.ServiceName, &view.AppID, &view.TemplateMatch, &view.ParameterName,
-			&view.CPUApply, &view.CPULimit, &view.MemoryApply, &view.MemoryLimit, &view.NodeApply,
-			&view.Description, &view.UpdatedBy, &view.UpdatedAt)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	summary := fmt.Sprintf("CPU %s/%s · 内存 %s/%s · 实例 %d", in.CPUApply, in.CPULimit, in.MemoryApply, in.MemoryLimit, in.NodeApply)
-	a.recordHistory(r.Context(), ParamHistoryItem{
-		EnvID: project, Category: "spec", Scope: in.AppID, ServiceName: in.ServiceName, ParamKey: in.ParameterName,
-		Action: "create", NewValue: summary, Description: in.Description,
-		ActorID: actor.ID, ActorName: actorDisplayName(actor),
-	})
-	a.recordAudit(r.Context(), project, actor, "delivery.param.spec.create", in.ServiceName+"/"+in.ParameterName, map[string]any{"id": view.ID})
-	httpx.WriteJSON(w, http.StatusCreated, view)
-}
-
-func (a API) handleUpdateSpec(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	project := r.PathValue("project")
-	id := strings.TrimSpace(r.PathValue("id"))
-	var in SpecParamInput
-	if !httpx.DecodeLimit(w, r, &in, 256<<10) {
-		return
-	}
-	if fe := validateSpecInput(project, &in); fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	db, cleanup, ok := a.openEnv(w, r, project)
-	if !ok {
-		return
-	}
-	defer cleanup()
-	var oldCPU, oldCPULim, oldMem, oldMemLim string
-	var oldNodes int64
-	if err := db.QueryRowContext(r.Context(), `SELECT coalesce(cpu_apply,''), coalesce(cpu_limit,''), coalesce(memory_apply,''), coalesce(memory_limit,''), coalesce(node_apply,1)
- FROM `+specification.Table+` WHERE id=$1`, id).Scan(&oldCPU, &oldCPULim, &oldMem, &oldMemLim, &oldNodes); errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "规格参数不存在")
-		return
-	} else if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	var view SpecParamView
-	err := db.QueryRowContext(r.Context(), `UPDATE `+specification.Table+`
- SET service_name=$2, app_id=$3, template_match=$4, parameter_name=$5, cpu_apply=$6, cpu_limit=$7,
-     memory_apply=$8, memory_limit=$9, node_apply=$10, description=$11, last_updated_by=$12, last_updated_time=clock_timestamp()
- WHERE id=$1
- RETURNING id, service_name, coalesce(app_id,''), coalesce(template_match,''), coalesce(parameter_name,''),
-  coalesce(cpu_apply,''), coalesce(cpu_limit,''), coalesce(memory_apply,''), coalesce(memory_limit,''), coalesce(node_apply,1),
-  coalesce(description,''), coalesce(last_updated_by,''), coalesce(last_updated_time, now())`,
-		id, in.ServiceName, in.AppID, in.TemplateMatch, in.ParameterName,
-		in.CPUApply, in.CPULimit, in.MemoryApply, in.MemoryLimit, in.NodeApply,
-		in.Description, actor.ID).
-		Scan(&view.ID, &view.ServiceName, &view.AppID, &view.TemplateMatch, &view.ParameterName,
-			&view.CPUApply, &view.CPULimit, &view.MemoryApply, &view.MemoryLimit, &view.NodeApply,
-			&view.Description, &view.UpdatedBy, &view.UpdatedAt)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	oldSummary := fmt.Sprintf("CPU %s/%s · 内存 %s/%s · 实例 %d", oldCPU, oldCPULim, oldMem, oldMemLim, oldNodes)
-	newSummary := fmt.Sprintf("CPU %s/%s · 内存 %s/%s · 实例 %d", in.CPUApply, in.CPULimit, in.MemoryApply, in.MemoryLimit, in.NodeApply)
-	a.recordHistory(r.Context(), ParamHistoryItem{
-		EnvID: project, Category: "spec", Scope: in.AppID, ServiceName: in.ServiceName, ParamKey: in.ParameterName,
-		Action: "update", OldValue: oldSummary, NewValue: newSummary, Description: in.Description,
-		ActorID: actor.ID, ActorName: actorDisplayName(actor),
-	})
-	a.recordAudit(r.Context(), project, actor, "delivery.param.spec.update", in.ServiceName+"/"+in.ParameterName, map[string]any{"id": view.ID})
-	httpx.WriteJSON(w, http.StatusOK, view)
-}
-
-func (a API) handleDeleteSpec(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	project := r.PathValue("project")
-	id := strings.TrimSpace(r.PathValue("id"))
-	db, cleanup, ok := a.openEnv(w, r, project)
-	if !ok {
-		return
-	}
-	defer cleanup()
-	var svcName, appID, paramName string
-	err := db.QueryRowContext(r.Context(), `DELETE FROM `+specification.Table+` WHERE id=$1
- RETURNING service_name, coalesce(app_id,''), coalesce(parameter_name,'')`, id).Scan(&svcName, &appID, &paramName)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "规格参数不存在")
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	a.recordHistory(r.Context(), ParamHistoryItem{
-		EnvID: project, Category: "spec", Scope: appID, ServiceName: svcName, ParamKey: paramName,
-		Action: "delete", ActorID: actor.ID, ActorName: actorDisplayName(actor),
-	})
-	a.recordAudit(r.Context(), project, actor, "delivery.param.spec.delete", svcName+"/"+paramName, map[string]any{"id": id})
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
-}
-
 func (a API) handleListHistory(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
 		return
@@ -1555,6 +1247,5 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "delivery_parameter_status", Operations: map[string]openapi.OperationOverride{
 		"POST /environments/{project}/delivery/params/global":   {SuccessStatus: "201"},
 		"POST /environments/{project}/delivery/params/services": {SuccessStatus: "201"},
-		"POST /environments/{project}/delivery/params/specs":    {SuccessStatus: "201"},
 	}})
 }

@@ -9,7 +9,7 @@ import { envKeys } from '@/lib/env'
 import { msg } from '@/i18n'
 import { Component } from '../../routes'
 import M from '../../stepMessages.json'
-import { declaredFields, fieldError, remainingIssues, replaceSource } from '../../stepInputs'
+import { fieldError, remainingIssues } from '../../stepInputs'
 import L from '../messages.json'
 import { ConfirmProvider } from '@/kit'
 
@@ -23,14 +23,22 @@ const candidates = '/deploy/software-files/candidates'
 const headers = ['repositoryFileId', 'repositoryFileSha256']
 const cursor = 'files+/%'
 const digest = 'b'.repeat(64)
-const file = (id = 'one') => ({ id, name: id + '.txt', sha256: 'a'.repeat(64), sizeBytes: 0 })
+const file = (id = 'one') => ({
+  id,
+  name: id + '.txt',
+  software: 'demo',
+  version: '1.2.0',
+  sha256: 'a'.repeat(64),
+  sizeBytes: 1,
+})
 const json = (value: unknown) => Response.json(value)
 const list = (...items: unknown[]) => json({ items })
 const error = (status: number) =>
   Response.json({ error: { message: 'private-marker' } }, { status })
 const source = (key: string) => ({ key, type: 'string', choice: 'source', required: false })
 const original = {
-  filePath: 'old',
+  repositoryFileId: 'old',
+  repositoryFileSha256: 'd'.repeat(64),
   targetPath: '/srv/demo.txt',
   hosts: ['alpha'],
   execUser: 'svc',
@@ -83,7 +91,6 @@ function mount(
       head = { ...head, ...body, revision: 'rev-2' }
       return json(head)
     }
-    if (path === '/deploy/template-attachments/candidates') return list(file('attachment'))
     if (path === candidates) {
       calls.push(u)
       return reply(u)
@@ -111,12 +118,7 @@ function mount(
         type: 'sendFile',
         displayName: '文件分发',
         available: true,
-        inputFields: [
-          source('filePath'),
-          source('kittingFile'),
-          ...headers.map(source),
-          { key: 'targetPath', type: 'string' },
-        ],
+        inputFields: [...headers.map(source), { key: 'targetPath', type: 'string' }],
       })
     return list()
   })
@@ -179,19 +181,16 @@ function jsonFailure(status: number) {
     { status },
   )
 }
-const chooseSource = async (name = L.title) =>
-  fireEvent.click(await screen.findByRole('radio', { name }))
 const pair = { repositoryFileId: 'second', repositoryFileSha256: digest }
 const choose = async () => {
   await open()
-  await chooseSource()
   await click(M.select)
   await replace()
   await screen.findByText('second')
 }
 const second = { ...file('second'), sha256: digest }
 
-it('两字段只出一个选项。选择后取消不改旧值，翻页改选并保存，重开保留编号与摘要', async () => {
+it('选择后取消不改旧值，翻页改选并保存，重开保留编号与摘要', async () => {
   const { calls, writes, router } = mount((u) =>
     u.searchParams.has('cursor')
       ? list(second)
@@ -201,17 +200,14 @@ it('两字段只出一个选项。选择后取消不改旧值，翻页改选并�
         }),
   )
   await open()
-  expect(calls).toEqual([])
-  await chooseSource()
   await screen.findByText('one.txt')
-  expect(screen.getAllByRole('radio', { name: L.title })).toHaveLength(1)
+  expect(screen.getByText('demo 1.2.0')).toBeTruthy()
   expect(document.body.innerHTML).not.toContain('private-marker')
   await click(M.select)
   await click(msg.common.cancel)
   await screen.findByText('old')
   expect(writes).toEqual([])
   await click(C.replaceFile)
-  await chooseSource()
   await screen.findByText('one.txt')
   search('q+ %')
   await screen.findByText('one.txt')
@@ -245,37 +241,9 @@ it('两字段只出一个选项。选择后取消不改旧值，翻页改选并�
   expect(calls).toHaveLength(count)
 }, 12000)
 
-it('改回模板附件时清除两个仓库字段，不混存齐套、内联和别名', async () => {
-  const { writes } = mount(() => list(second), undefined, {
-    ...pair,
-    targetPath: original.targetPath,
-  })
-  await open()
-  await chooseSource(M.attachment)
-  await screen.findByText('attachment.txt')
-  await click(M.select)
-  await replace()
-  await save()
-  expect(writes[0].body.steps[0].config).toEqual({
-    filePath: 'attachment',
-    targetPath: original.targetPath,
-  })
-  expect(
-    replaceSource(
-      { ...pair, sourcePath: 'f', content: 'inline', path: '/old' },
-      false,
-      'kittingFile',
-      'kit',
-    ),
-  ).toEqual({ targetPath: '/old', kittingFile: 'kit' })
-})
-
 it('从旧内联切到仓库不残留旧来源', async () => {
   const { writes } = mount(() => list(second), undefined, {
-    sourcePath: 'f',
-    filePath: 'f',
     content: 'old',
-    kittingFile: 'kit',
     path: '/target',
     hostInfos: 'node',
     execUser: 'svc',
@@ -294,11 +262,9 @@ it.each([[read], [read, record], [read, write]])('权限不全不读仓库 %#', 
   const { calls, writes } = mount(() => list(file()), permissions)
   await steps()
   await screen.findByText('old')
-  if (permissions.includes(write)) {
-    await click(C.replaceFile)
-    await screen.findByText('attachment.txt')
-    expect(screen.queryByRole('radio', { name: L.title })).toBeNull()
-  } else expect(screen.queryByText(C.replaceFile)).toBeNull()
+  expect(screen.queryByText(C.replaceFile)).toBeNull()
+  // 只能看模板的人不需要提示
+  expect(!!screen.queryByText(L.denied)).toBe(permissions.includes(write))
   expect(calls).toEqual([])
   expect(writes).toEqual([])
 })
@@ -310,10 +276,10 @@ it.each([
   [() => error(500), L.bad],
   [() => list({ ...file(), sha256: '' }), L.bad],
   [() => list({ ...file(), sizeBytes: 33554433 }), L.bad],
+  [() => list({ ...file(), software: undefined }), L.bad],
 ] as const)('空页、拒绝或无效候选不能选用 %#', async (reply, notice) => {
   const { calls, writes } = mount(reply)
   await open()
-  await chooseSource()
   await screen.findByText(notice)
   expect(screen.queryByText(M.select)).toBeNull()
   expect(document.body.textContent).not.toContain('private-marker')
@@ -333,21 +299,10 @@ it.each([422, 409, 403])('保存返回 %i 时保留成对字段，不回退不�
     await waitFor(() => expect(screen.getAllByText(/来源已失效/).length).toBeGreaterThan(0))
   expect(screen.getByText('second')).toBeTruthy()
   expect(screen.getByText(digest)).toBeTruthy()
-  expect(writes[0].body.steps[0].config).not.toHaveProperty('filePath')
   expect(writes).toHaveLength(1)
 })
 
-it('只有两个来源字段均有效时才开放，失效错误跟随成对字段清除', () => {
-  const fields = [source('filePath'), ...headers.map(source)]
-  const descriptor = {
-    type: 'sendFile',
-    displayName: '文件分发',
-    targetsHosts: true,
-    category: 'file',
-  }
-  for (const f of [fields.slice(0, 2), [...fields.slice(0, 2), { ...fields[2], choice: '' }]]) {
-    expect(declaredFields({ ...descriptor, inputFields: f })).toEqual([fields[0]])
-  }
+it('编号或摘要失效的提示指到来源，换文件后清除', () => {
   expect(fieldError([{ path: 'config.repositoryFileId', message: '失效' }], 'file-source')).toBe(
     '失效',
   )
@@ -365,7 +320,6 @@ it('只有两个来源字段均有效时才开放，失效错误跟随成对字�
 it('确认同轮撤销仓库权限不回填', async () => {
   const { client, writes } = mount(() => list(second))
   await open()
-  await chooseSource()
   await click(M.select)
   const ok = screen.getByRole('button', { name: C.replace })
   act(() => {
@@ -377,25 +331,21 @@ it('确认同轮撤销仓库权限不回填', async () => {
   expect(writes).toEqual([])
 })
 
-it('切环境后旧搜索迟回不显示，切来源后游标与选择清空', async () => {
+it('切环境后旧搜索迟回不显示，改搜索后选择清空', async () => {
   let release!: (value: Response) => void
   const pending = new Promise<Response>((resolve) => {
     release = resolve
   })
   const { calls, router } = mount((u) => (u.pathname.includes('/a/') ? pending : list(second)))
   await open()
-  await chooseSource()
   await waitFor(() => expect(calls).toHaveLength(1))
   await act(() => router.navigate(page('b')))
   await open()
-  await chooseSource()
   await screen.findByText('second.txt')
   await act(async () => release(list(file('stale'))))
   expect(screen.queryByText('stale.txt')).toBeNull()
   await click(M.select)
-  await chooseSource(M.attachment)
-  await screen.findByText('attachment.txt')
-  await chooseSource()
+  search('sec')
   await screen.findByText('second.txt')
   await replace()
   await screen.findByText(L.pick)

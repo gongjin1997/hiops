@@ -88,7 +88,6 @@ func TestSQLObjectCandidatesPostgres(t *testing.T) {
 			t.Fatal("query field", tc.field)
 		}
 	}
-	request(t, h, "GET", base(h)+"/template-attachments/candidates?cursor="+first.NextCursor, nil, 400, nil, nil)
 	for _, key := range []string{"missing.sql", "bad.sql", "empty.sql", "binary.sql", "larger.sql", "foreign.sql", "different.sql"} {
 		request(t, h, "POST", base(h)+"/templates", template(sourcePrefix+key), 409, nil, nil)
 	}

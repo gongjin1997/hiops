@@ -23,7 +23,6 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/agentproto"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/contract"
@@ -411,29 +410,17 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 		"credentials": doc{"token": apiTokenSecret},
 	}, http.StatusCreated, &createdRule)
 
-	// 4. Seed template attachment & software repository file for sendFile.
-	const attachContent = "W04_ATTACH_KEY=alpha-dual-host\n"
-	const repoContent = "W04_REPO_KEY=beta-dual-host\n"
-	tx, err := db.BeginTx(ctx, nil)
+	// 4. Two uploads of the software repository: one stored in the database, one on disk.
+	const inlineContent = "W04_INLINE_KEY=alpha-dual-host\n"
+	const storedContent = "W04_STORED_KEY=beta-dual-host\n"
+	inlineSHA, err := testkit.SeedRepositoryFile(ctx, db, h.EnvID, "w04-inline-file", "w04-inline.conf", []byte(inlineContent), "")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("seed inline repository file: %v", err)
 	}
-	if err := testkit.SeedTemplateAttachment(ctx, tx, appID, "w04-attach.conf", "w04-attach.conf", []byte(attachContent), "w04-test"); err != nil {
-		tx.Rollback()
-		t.Fatalf("SaveTemplateAttachment: %v", err)
+	storedSHA, err := testkit.SeedRepositoryFile(ctx, db, h.EnvID, "w04-stored-file", "w04-stored.conf", []byte(storedContent), t.TempDir())
+	if err != nil {
+		t.Fatalf("seed stored repository file: %v", err)
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	const repoFileID = "w04-repo-file"
-	if err := testkit.SeedRepositoryFile(ctx, db, appID, repoFileID, "w04-repo.conf", "local", "w04/w04-repo.conf"); err != nil {
-		t.Fatalf("SaveFile: %v", err)
-	}
-	if _, err := db.Exec(`INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id) VALUES($1,$2,$3::bytea,sha256($3::bytea),'w04-test')`,
-		appID, "/w04/w04-repo.conf", []byte(repoContent)); err != nil {
-		t.Fatalf("insert software_transfer_files: %v", err)
-	}
-	repoSHA := agentproto.ScriptContentDigest(repoContent)
 
 	// 5. Register workflow script and sync to BOTH real hiops-agent subprocesses.
 	scriptOutDir := t.TempDir()
@@ -461,7 +448,7 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 
 	// =========================================================================
 	// SUITE A: Full 8-step core workflow on TWO REAL hiops-agent subprocesses
-	//          (startStep, sleepStep, sendFile[attachment], sendFile[repo],
+	//          (startStep, sleepStep, sendFile[inline], sendFile[stored],
 	//           script, sqlTool, updateConfig, sendAPI)
 	// =========================================================================
 	sqlText := fmt.Sprintf(
@@ -481,17 +468,18 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 			{"key": "k-start", "name": "流程起点", "type": "startStep"},
 			{"key": "k-sleep", "name": "短延时", "type": "sleepStep", "config": doc{"millis": 50}},
 			{
-				"key": "k-file-attach", "name": "附件分发", "type": "sendFile",
+				"key": "k-file-inline", "name": "小文件分发", "type": "sendFile",
 				"config": doc{
-					"filePath": "w04-attach.conf", "targetPath": "/opt/hiops/files/w04/attach.conf",
-					"execUser": execUser, "user": execUser, "group": primaryGroup, "mode": 0o640, "hosts": "${TARGET_HOSTS}",
+					"repositoryFileId": "w04-inline-file", "repositoryFileSha256": inlineSHA,
+					"targetPath": "/opt/hiops/files/w04/inline.conf",
+					"execUser":   execUser, "user": execUser, "group": primaryGroup, "mode": 0o640, "hosts": "${TARGET_HOSTS}",
 				},
 			},
 			{
-				"key": "k-file-repo", "name": "仓库文件分发", "type": "sendFile",
+				"key": "k-file-stored", "name": "磁盘文件分发", "type": "sendFile",
 				"config": doc{
-					"repositoryFileId": repoFileID, "repositoryFileSha256": repoSHA,
-					"targetPath": "/opt/hiops/files/w04/repo.conf",
+					"repositoryFileId": "w04-stored-file", "repositoryFileSha256": storedSHA,
+					"targetPath": "/opt/hiops/files/w04/stored.conf",
 					"execUser":   execUser, "mode": 0o600, "hosts": "${TARGET_HOSTS}",
 				},
 			},
@@ -544,8 +532,8 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 	// Re-read saved template and cross-check saved attributes.
 	var wfReopen deployapi.TemplateRecord
 	h.API(http.MethodGet, base+"/templates/"+wfTpl.ID, nil, http.StatusOK, &wfReopen)
-	if len(wfReopen.Steps) != 8 || wfReopen.Steps[2].Config["targetPath"] != "/opt/hiops/files/w04/attach.conf" ||
-		wfReopen.Steps[3].Config["repositoryFileId"] != repoFileID || wfReopen.Steps[4].Config["scriptDigest"] != wfScript.Digest ||
+	if len(wfReopen.Steps) != 8 || wfReopen.Steps[2].Config["targetPath"] != "/opt/hiops/files/w04/inline.conf" ||
+		wfReopen.Steps[3].Config["repositoryFileId"] != "w04-stored-file" || wfReopen.Steps[4].Config["scriptDigest"] != wfScript.Digest ||
 		wfReopen.Steps[5].Config["connectionRef"] != "w04-target-pg" || wfReopen.Steps[7].Config["ruleId"] != createdRule.ID {
 		t.Fatalf("Suite A reopened template attributes mismatch: %+v", wfReopen.Steps)
 	}
@@ -562,7 +550,7 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 		t.Fatalf("Suite A dual-host stack failed: status=%s run=%+v", wfFinal.Status, wfFinal.Run)
 	}
 	wfDetail, wfEvents := verifySameRunReadback(t, h, envBase, wfStack.ID, wfStack.ExecutionRunID, execution.StatusSucceeded, 8)
-	// Cross-check dual-host targets on sendFile[attach], sendFile[repo], and script steps.
+	// Cross-check dual-host targets on sendFile[inline], sendFile[stored], and script steps.
 	for _, stepIdx := range []int{2, 3, 4} {
 		st := wfDetail.Run.Steps[stepIdx]
 		if len(st.Targets) != 2 {
@@ -578,21 +566,21 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 	}
 	// Verify ACTUAL files written on BOTH real hiops-agent ExchangeDirs (bytes + octal permissions!).
 	for _, ma := range h.Agents {
-		attachPath := filepath.Join(ma.ExchangeDir, appID, ma.Environment, "w04", "attach.conf")
-		b, err := os.ReadFile(attachPath)
-		if err != nil || string(b) != attachContent {
-			t.Fatalf("agent %s attach file mismatch: content=%q err=%v", ma.Name, string(b), err)
+		inlinePath := filepath.Join(ma.ExchangeDir, appID, ma.Environment, "w04", "inline.conf")
+		b, err := os.ReadFile(inlinePath)
+		if err != nil || string(b) != inlineContent {
+			t.Fatalf("agent %s inline file mismatch: content=%q err=%v", ma.Name, string(b), err)
 		}
-		if fi, err := os.Stat(attachPath); err != nil || fi.Mode().Perm() != 0o640 {
-			t.Fatalf("agent %s attach mode=%o want 0640 err=%v", ma.Name, fi.Mode().Perm(), err)
+		if fi, err := os.Stat(inlinePath); err != nil || fi.Mode().Perm() != 0o640 {
+			t.Fatalf("agent %s inline mode=%o want 0640 err=%v", ma.Name, fi.Mode().Perm(), err)
 		}
-		repoPath := filepath.Join(ma.ExchangeDir, appID, ma.Environment, "w04", "repo.conf")
-		b, err = os.ReadFile(repoPath)
-		if err != nil || string(b) != repoContent {
-			t.Fatalf("agent %s repo file mismatch: content=%q err=%v", ma.Name, string(b), err)
+		storedPath := filepath.Join(ma.ExchangeDir, appID, ma.Environment, "w04", "stored.conf")
+		b, err = os.ReadFile(storedPath)
+		if err != nil || string(b) != storedContent {
+			t.Fatalf("agent %s stored file mismatch: content=%q err=%v", ma.Name, string(b), err)
 		}
-		if fi, err := os.Stat(repoPath); err != nil || fi.Mode().Perm() != 0o600 {
-			t.Fatalf("agent %s repo mode=%o want 0600 err=%v", ma.Name, fi.Mode().Perm(), err)
+		if fi, err := os.Stat(storedPath); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("agent %s stored mode=%o want 0600 err=%v", ma.Name, fi.Mode().Perm(), err)
 		}
 		// Verify ACTUAL script execution outputs on BOTH hosts.
 		scriptOut, err := os.ReadFile(filepath.Join(scriptOutDir, ma.Name+".out"))
@@ -621,7 +609,7 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 	if rawEvents, _ := json.Marshal(wfEvents); bytes.Contains(rawEvents, []byte(apiTokenSecret)) {
 		t.Fatal("Suite A stack logs leaked Bearer token")
 	}
-	t.Logf("W04 Suite A passed: 8 steps (startStep, sleepStep, sendFile[attach+repo], script, sqlTool, updateConfig, sendAPI) executed on 2 real hiops-agents, runId=%s events=%d", wfStack.ExecutionRunID, len(wfEvents))
+	t.Logf("W04 Suite A passed: 8 steps (startStep, sleepStep, sendFile[inline+stored], script, sqlTool, updateConfig, sendAPI) executed on 2 real hiops-agents, runId=%s events=%d", wfStack.ExecutionRunID, len(wfEvents))
 
 	// =========================================================================
 	// SUITE B: ALL 5 File-Op Host Actions on TWO REAL hiops-agent subprocesses
@@ -944,7 +932,7 @@ WHERE o.four_name=$1 AND o.content='{}' AND t.status='success' AND coalesce(t.le
 	}
 
 	// Global zero-secret audit across all 9 DB tables, stack responses, stack logs, and agent stderrs.
-	for _, table := range []string{"deploy_templates", "exec_steps", "exec_runs", "exec_targets", "exec_attempts", "ops_jobs", "ops_basic_jobs", "ops_basic_targets", "ops_task_logs"} {
+	for _, table := range []string{"deploy_templates", "exec_steps", "exec_runs", "exec_targets", "exec_attempts", "ops_jobs", "ops_basic_jobs", "ops_basic_targets"} {
 		var leakCount int
 		if err := db.QueryRow("SELECT count(*) FROM "+table+" m WHERE strpos(to_jsonb(m)::text,$1)>0 OR strpos(to_jsonb(m)::text,$2)>0 OR strpos(to_jsonb(m)::text,$3)>0",
 			userSecret1, userSecret2, apiTokenSecret).Scan(&leakCount); err != nil || leakCount != 0 {

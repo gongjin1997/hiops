@@ -20,7 +20,6 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/objectstore"
-	"hiops/internal/store"
 )
 
 const (
@@ -81,7 +80,7 @@ func (s Source) authorize(ctx context.Context, tx *sql.Tx, write bool) error {
 // checkMember is shared by the two SQL file selectors. Each verifies
 // its own storage binding only after this membership and permission gate.
 func (s Source) checkMember(ctx context.Context, tx *sql.Tx, write bool) error {
-	if store.SubjectTypeFromContext(ctx) == store.SubjectTypeServiceAccount || s.Env == "" || s.App == "" || s.Actor == "" {
+	if s.Env == "" || s.App == "" || s.Actor == "" {
 		return ErrDenied
 	}
 	for _, grant := range []string{perm.PermDeployTemplateWrite, perm.PermDeliveryProjectRead} {

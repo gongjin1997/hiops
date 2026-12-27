@@ -573,7 +573,7 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 		if err := tx.QueryRowContext(ctx, `SELECT name,version::text,filename,digest,
  CASE WHEN storage_kind='inline' AND body IS NOT NULL THEN octet_length(body) ELSE size_bytes END,
  coalesce(storage_kind,'inline'), coalesce(storage_location,'')
- FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type IN ('release','kitting','repository','manual_upload')`, project, input.ArtifactID).
+ FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type IN ('release','kitting')`, project, input.ArtifactID).
 			Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &storageKind, &storageLocation); err != nil {
 			return err
 		}
@@ -592,7 +592,7 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 				header = buf[:n]
 			} else if storageKind == "inline" {
 				if err := tx.QueryRowContext(ctx, `SELECT substring(body from 1 for 4097)
- FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type IN ('release','kitting','repository','manual_upload')`, project, x.ArtifactID).Scan(&header); err != nil {
+ FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type IN ('release','kitting')`, project, x.ArtifactID).Scan(&header); err != nil {
 					return err
 				}
 			}
@@ -667,7 +667,6 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 // names each of them with the reason instead of a single generic rejection.
 func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment string, ids []string) ([]ReleaseTarget, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,n.environment,n.disabled_at IS NOT NULL,n.retired_at IS NOT NULL,
- EXISTS(SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=$1 AND a.node_id=n.id AND a.retired_at IS NOT NULL),
  COALESCE(n.host_asset_id,'')
  FROM node_agents n WHERE n.project_id=$1 AND n.id=ANY($2)`, project, pq.Array(ids))
 	if err != nil {
@@ -675,15 +674,14 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment st
 	}
 	defer rows.Close()
 	type nodeState struct {
-		name, environment, hostAsset    string
-		disabled, retired, assetRetired bool
-		maintenance                     bool
+		name, environment, hostAsset   string
+		disabled, retired, maintenance bool
 	}
 	found := make(map[string]nodeState, len(ids))
 	for rows.Next() {
 		var id string
 		var st nodeState
-		if err := rows.Scan(&id, &st.name, &st.environment, &st.disabled, &st.retired, &st.assetRetired, &st.hostAsset); err != nil {
+		if err := rows.Scan(&id, &st.name, &st.environment, &st.disabled, &st.retired, &st.hostAsset); err != nil {
 			return nil, err
 		}
 		found[id] = st
@@ -712,7 +710,7 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment st
 			reason = "属于 " + st.environment + " 环境"
 		case st.disabled:
 			reason = "已停用"
-		case st.retired || st.assetRetired:
+		case st.retired:
 			reason = "已退役"
 		case st.maintenance:
 			reason = "主机维护中"

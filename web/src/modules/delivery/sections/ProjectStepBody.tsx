@@ -1542,7 +1542,7 @@ function VerifyStep({
     <div className="flex flex-col gap-4">
       <Notice
         type="info"
-        action={<Link to={envHref(env, 'delivery/service-catalog')}>{D.run.configureChecks}</Link>}
+        action={<Link to={envHref(env, 'delivery/service-catalog')}>{D.run.viewChecks}</Link>}
       >
         {D.verify.intro}
       </Notice>

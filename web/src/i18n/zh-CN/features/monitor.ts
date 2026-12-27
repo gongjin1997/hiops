@@ -246,10 +246,7 @@ export const monitor = {
       passRate: '通过率',
       summary: '摘要',
     },
-    triggers: { manual: '手动', periodic: '定时', engineering: '交付工程' } as Record<
-      string,
-      string
-    >,
+    triggers: { manual: '手动', periodic: '定时', stack: '堆栈检查' } as Record<string, string>,
     noRuns: '还没有运行记录',
   },
 }

@@ -10,9 +10,8 @@ import (
 )
 
 // TestApprovalCenterPlanSummaryDigestAndImmutabilityP513Postgres verifies Z7:
-// all approval-center, approval-policy, approval-channel, binding, and change-write
-// routes are retired (404), while read-only GET /changes stays available and delivery
-// plans generate and execute directly without any approval envelope.
+// all approval-center, approval-policy, approval-channel, binding, and change-plan
+// routes are retired (404), while delivery plans generate and execute directly without any approval envelope.
 func TestApprovalCenterPlanSummaryDigestAndImmutabilityP513Postgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
 	h.AllowLocalOutbound()
@@ -66,6 +65,7 @@ func TestApprovalCenterPlanSummaryDigestAndImmutabilityP513Postgres(t *testing.T
 		{http.MethodGet, "/api/v1/environments/" + envID + "/approval-policies", nil},
 		{http.MethodGet, "/api/v1/environments/" + envID + "/approval-channels", nil},
 		{http.MethodPost, "/api/v1/system/bindings", map[string]any{"subjectType": "user"}},
+		{http.MethodGet, "/api/v1/environments/" + envID + "/changes", nil},
 		{http.MethodPost, "/api/v1/environments/" + envID + "/changes", map[string]any{"name": "retired"}},
 		{http.MethodPatch, "/api/v1/environments/" + envID + "/changes/chg-1", map[string]any{}},
 		{http.MethodPost, "/api/v1/environments/" + envID + "/changes/chg-1/actions", map[string]any{}},
@@ -76,8 +76,4 @@ func TestApprovalCenterPlanSummaryDigestAndImmutabilityP513Postgres(t *testing.T
 			t.Fatalf("Z7 retired route %s %s returned %d, want 404", tc.method, tc.path, resp.StatusCode)
 		}
 	}
-
-	// Read-only GET /changes remains available.
-	var changes []any
-	h.API(http.MethodGet, "/api/v1/environments/"+envID+"/changes", nil, http.StatusOK, &changes)
 }

@@ -22,24 +22,22 @@ export interface AuditPage {
 
 /** 系统环境视图（internal/environment/system_environments.go）。 */
 export interface SystemEnvironment {
-  /** 旧服务可能未返回目标节点的制品暂存根目录。 */
-  stageRoot?: string
+  /** 目标节点上制品的暂存根目录。 */
+  stageRoot: string
   id: string
   appId: string
   name: string
   role: string
   class: 'production' | 'staging' | 'development' | 'custom' | string
   defaultTarget: string
-  legacyDelivery: boolean
   selected: boolean
   localDeploymentParameters: boolean
   protected: boolean
   maintenanceReadOnly: boolean
-  changeApprovalRequired: boolean
   description: string
   revision: number
-  /** 安装时创建的环境，不能删除（P6-15）。旧服务不返回。 */
-  builtin?: boolean
+  /** 安装时创建的环境，不能删除（P6-15）。 */
+  builtin: boolean
 }
 
 export interface SystemEnvironmentInput {
@@ -297,7 +295,6 @@ export interface RetentionPolicy {
   gatewayCallDays: number
   checkRunDays: number
   webhookDeliveryDays: number
-  inventorySnapshotDays: number
   updatedBy?: string
   updatedAt?: string | null
 }
@@ -329,7 +326,6 @@ export interface SSOProviderView {
   autoProvision: boolean
   config: Record<string, unknown>
   hasSecret: boolean
-  groupMapping: Record<string, string>
   updatedAt?: string | null
 }
 
@@ -337,15 +333,15 @@ export interface SSOProviderView {
 type UpgradeVersionSource = 'release' | 'installation' | 'runtime' | 'unrecorded'
 
 interface UpgradeMetadata {
-  canceled?: boolean
-  recordKind?: 'installation' | 'upgrade'
-  eventType?: 'first_install' | 'install' | 'upgrade' | 'rollback'
-  productVersion?: string
-  versionRecorded?: boolean
-  versionSource?: UpgradeVersionSource
-  buildVersion?: string
-  canConfirm?: boolean
-  canClear?: boolean
+  canceled: boolean
+  recordKind: 'installation' | 'upgrade'
+  eventType: 'first_install' | 'install' | 'upgrade' | 'rollback'
+  productVersion: string
+  versionRecorded: boolean
+  versionSource: UpgradeVersionSource
+  buildVersion: string
+  canConfirm: boolean
+  canClear: boolean
 }
 
 export interface UpgradeHistoryItem extends UpgradeMetadata {
@@ -363,9 +359,9 @@ export interface UpgradeHistoryItem extends UpgradeMetadata {
 }
 
 export interface UpgradeListResponse {
-  currentVersion?: string
-  currentVersionRecorded?: boolean
-  currentVersionSource?: UpgradeVersionSource
+  currentVersion: string
+  currentVersionRecorded: boolean
+  currentVersionSource: UpgradeVersionSource
   schemaVersion: number
   currentBuild: string
   currentDigest: string
@@ -904,7 +900,6 @@ export const adminApi = {
       autoProvision: boolean
       config: Record<string, unknown>
       secret?: string
-      groupMapping: Record<string, string>
     },
   ) => api.put<SSOProviderView>(`/system/sso/${enc(kind)}`, body),
   startUpgrade: (ifMatch?: string, retryId?: string) =>

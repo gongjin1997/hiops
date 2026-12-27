@@ -26,7 +26,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/keyring/rotate"
-	"hiops/internal/store"
 	"hiops/internal/testkit"
 )
 
@@ -300,16 +299,8 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 		t.Fatalf("OpenEnvironmentDB(main) failed: %v", err)
 	}
 
-	// Seed ALL 7+ encrypted credential stores using k1 (mixing legacy pre-envelope and hk1 k1 rows!):
-	// 1. Object store (delivery_object_stores) — legacy headerless ciphertext
-	storeAK := legacySealWithAAD(t, k1, "repo-1/accessKeyId", []byte("ak-store-secret"))
-	storeSK := legacySealWithAAD(t, k1, "repo-1/secretAccesskey", []byte("sk-store-secret"))
-	if _, err := envDB.Exec(`INSERT INTO delivery_object_stores(id,name,host,access_keyid,secret_accesskey,cache_path,created_by)
- VALUES('repo-1','minio-main','https://minio.invalid',$1,$2,'/tmp','initial-admin')`, storeAK, storeSK); err != nil {
-		t.Fatalf("seed repo: %v", err)
-	}
-
-	// 2. Environment OCI registry — hk1 k1 ciphertext
+	// Seed every encrypted credential store using k1 (mixing legacy pre-envelope and hk1 k1 rows!):
+	// 1. Environment OCI registry — hk1 k1 ciphertext
 	regOwner := strings.Join([]string{recordformat.V1().Envelope.Registry, "main", "https://reg.invalid", "hiops", "", "basic"}, "\x00")
 	regSealed, err := keyring.SealCredential(k1, regOwner, `{"username":"u","password":"reg-password"}`)
 	if err != nil {
@@ -320,7 +311,7 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 		t.Fatalf("seed registry: %v", err)
 	}
 
-	// 3. API call rules (env_api_call_rules) — legacy headerless base64 ciphertext
+	// 2. API call rules (env_api_call_rules) — legacy headerless base64 ciphertext
 	apiRuleOwner := "hiops-api-call-rule-v1:main:rule-1"
 	apiRuleSealed := base64.StdEncoding.EncodeToString(legacySealWithAAD(t, k1, apiRuleOwner, []byte(`{"token":"api-bearer-secret"}`)))
 	if _, err := envDB.Exec(`INSERT INTO env_api_call_rules(id,app_id,name,https_prefix,auth_type,credentials_encrypted,created_by,updated_by)
@@ -328,26 +319,21 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 		t.Fatalf("seed api call rule: %v", err)
 	}
 
-	// 4. SSO provider (iam_sso_providers) — legacy pre-P4-18 no-AAD ciphertext!
+	// 3. SSO provider (iam_sso_providers) — legacy pre-P4-18 no-AAD ciphertext!
 	ssoLegacy := legacySealNoAAD(t, k1, []byte("oidc-client-secret-v1"))
-	if _, err := db.Exec(`INSERT INTO iam_sso_providers(id,kind,name,enabled,auto_provision,config_json,secret_ciphertext,group_mapping)
- VALUES('sso-oidc','oidc','Corp OIDC',true,false,'{}'::jsonb,$1,'{}'::jsonb)`, ssoLegacy); err != nil {
+	if _, err := db.Exec(`INSERT INTO iam_sso_providers(id,kind,name,enabled,auto_provision,config_json,secret_ciphertext)
+ VALUES('sso-oidc','oidc','Corp OIDC',true,false,'{}'::jsonb,$1)`, ssoLegacy); err != nil {
 		t.Fatalf("seed sso: %v", err)
 	}
 
-	// 5. TOTP MFA (iam_mfa) — legacy pre-P4-18 no-AAD ciphertext!
+	// 4. TOTP MFA (iam_mfa) — legacy pre-P4-18 no-AAD ciphertext!
 	mfaLegacy := legacySealNoAAD(t, k1, []byte("JBSWY3DPEHPK3PXP"))
 	if _, err := db.Exec(`INSERT INTO iam_mfa(user_id,secret_ciphertext,enabled,recovery_hashes,last_used_step)
  VALUES('initial-admin',$1,true,'[]'::jsonb,0)`, mfaLegacy); err != nil {
 		t.Fatalf("seed mfa: %v", err)
 	}
 
-	// 6. Certificates, sensitive parameters (global & service), and sealed config revision
-	certSealed := legacySealWithAAD(t, k1, "certificate/cert-1", []byte("-----BEGIN PRIVATE KEY-----\nSECRET\n-----END PRIVATE KEY-----"))
-	if _, err := envDB.Exec(`INSERT INTO delivery_cert_parameters(id,cert_name,cert_value,created_by,last_updated_by)
- VALUES('cert-1','tls-key',$1,'initial-admin','initial-admin')`, certSealed); err != nil {
-		t.Fatalf("seed cert: %v", err)
-	}
+	// 5. Sensitive parameters (global & service) and sealed config revision
 	gParamSealed := recordformat.V1().Envelope.Parameter + base64.RawStdEncoding.EncodeToString(legacySealWithAAD(t, k1, "main/db.pass", []byte("global-db-pass")))
 	sParamSealed := httpx.LegacySecretPrefix + base64.RawStdEncoding.EncodeToString(legacySealWithAAD(t, k1, "service/orders/api.key", []byte("svc-api-key")))
 	if _, err := envDB.Exec(`INSERT INTO delivery_parameter_versions(id,key_name,key_value,encrypt_tag,parameter_type,appid,mapping,version_tag,version_time)
@@ -369,7 +355,7 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 		t.Fatal("expected normal UPDATE on sealed config_revision to be blocked by immutability trigger")
 	}
 
-	// 7. Node script signing keys (current + previous)
+	// 6. Node script signing keys (current + previous)
 	nodeCurKey, _ := keyring.SealCredential(k1, "node-script-signing-key:node-rot-1", strings.Repeat("9a", 32))
 	nodePrevKey := legacySealWithAAD(t, k1, "node-script-signing-key-prev:node-rot-1", []byte(strings.Repeat("8b", 32)))
 	if _, err := db.Exec(`INSERT INTO env_targets(project_id,slug,name,protected,revision) VALUES('main','staging','预发',false,1) ON CONFLICT DO NOTHING`); err != nil {
@@ -380,18 +366,7 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 		t.Fatalf("seed node script keys: %v", err)
 	}
 
-	// 8. Approval webhook channel & queued delivery secrets
-	whSealed := legacySealWithAAD(t, k1, "approval-webhook-channel:wh-1", []byte("webhook-hmac-secret-1"))
-	if _, err := db.Exec(`INSERT INTO approval_notification_channels(id,project_id,kind,name,target,enabled,secret_enc,updated_by)
- VALUES('wh-1','main','webhook','ops-hook','https://hook.invalid/cb',true,$1,'initial-admin')`, whSealed); err != nil {
-		t.Fatalf("seed webhook channel: %v", err)
-	}
-	if _, err := db.Exec(`INSERT INTO approval_webhook_deliveries(id,project_id,channel_id,approval_type,approval_id,event,target_url,secret_enc,payload,status)
- VALUES('awhd-1','main','wh-1','change','chg-1','approved','https://hook.invalid/cb',$1,'{}'::jsonb,'pending')`, whSealed); err != nil {
-		t.Fatalf("seed webhook delivery: %v", err)
-	}
-
-	// Archived approval data and current webhook credentials coexist after v176.
+	// 7. Notification webhook credentials
 	notifyURL := legacySealWithAAD(t, k1, "notification-url:notify-1", []byte("https://notify.invalid/events"))
 	notifySigning := legacySealWithAAD(t, k1, "notification-signing:notify-1", []byte("fixture-signing-value"))
 	if _, err := db.Exec(`INSERT INTO notification_channels(id,name,name_key,kind,enabled,purposes,url_enc,signing_enc)
@@ -399,7 +374,7 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 		t.Fatalf("seed notification channel: %v", err)
 	}
 
-	// 10. Seed signed platform & env audit records with ak1 (including one pre-key-id row with sign_key_id='').
+	// 8. Seed signed platform & env audit records with ak1 (including one pre-key-id row with sign_key_id='').
 	if err := audit.RecordPlatform(t.Context(), db, audit.Event{
 		ActorID: "initial-admin", Action: "system.settings.update", ResourceType: "settings", ResourceID: "security", Outcome: "success",
 	}); err != nil {
@@ -419,12 +394,13 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 		t.Fatalf("seed legacy-keyid audit row: %v", err)
 	}
 
-	// Simulate an interrupted partial rotation: manually rewrap ONLY ops_obsconfig_t to k2, leaving all other stores on k1.
+	// Simulate an interrupted partial rotation: manually rewrap ONLY the API call rule to k2, leaving all other stores on k1.
 	krDual, err := keyring.New("k2", map[string]string{"k1": k1, "k2": k2}, "k1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`UPDATE delivery_object_stores SET access_keyid=$2 WHERE id=$1`, "repo-1", krDual.Seal("repo-1/accessKeyId", []byte("ak-store-secret"))); err != nil {
+	if _, err := envDB.Exec(`UPDATE env_api_call_rules SET credentials_encrypted=$2 WHERE id=$1`, "rule-1",
+		base64.StdEncoding.EncodeToString(krDual.Seal(apiRuleOwner, []byte(`{"token":"api-bearer-secret"}`)))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -488,9 +464,7 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 		t.Fatal(err)
 	}
 	expectedStores := map[string]int64{
-		"approval_notification_channels": 1,
-		"approval_webhook_deliveries":    1,
-		"notification_channels":          2,
+		"notification_channels": 2,
 	}
 	for _, store := range credentials.Stores {
 		if want, ok := expectedStores[store.Store]; ok && store.Scope == "platform" {
@@ -506,11 +480,9 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	if err := db.QueryRow(`SELECT url_enc,signing_enc FROM notification_channels WHERE id='notify-1' AND NOT enabled AND revision=1`).Scan(&notifyURL, &notifySigning); err != nil {
 		t.Fatal(err)
 	}
-	var akB, skB, regB, ssoB, mfaB, certB, nCurB, nPrevB, whB, awhdB, revB []byte
+	var regB, ssoB, mfaB, nCurB, nPrevB, revB []byte
 	var apiRuleEnc, gpVal, spVal string
-	if err := envDB.QueryRow(`SELECT access_keyid, secret_accesskey FROM delivery_object_stores WHERE id='repo-1'`).Scan(&akB, &skB); err != nil {
-		t.Fatal(err)
-	}
+
 	if err := db.QueryRow(`SELECT sealed_credentials FROM env_registries WHERE environment_id='main'`).Scan(&regB); err != nil {
 		t.Fatal(err)
 	}
@@ -523,9 +495,7 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	if err := db.QueryRow(`SELECT secret_ciphertext FROM iam_mfa WHERE user_id='initial-admin'`).Scan(&mfaB); err != nil {
 		t.Fatal(err)
 	}
-	if err := envDB.QueryRow(`SELECT cert_value FROM delivery_cert_parameters WHERE id='cert-1'`).Scan(&certB); err != nil {
-		t.Fatal(err)
-	}
+
 	if err := envDB.QueryRow(`SELECT key_value FROM delivery_parameter_versions WHERE id='gp-1'`).Scan(&gpVal); err != nil {
 		t.Fatal(err)
 	}
@@ -538,12 +508,6 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	if err := db.QueryRow(`SELECT script_signing_key_enc, script_signing_key_prev_enc FROM node_agents WHERE id='node-rot-1'`).Scan(&nCurB, &nPrevB); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT secret_enc FROM approval_notification_channels WHERE id='wh-1'`).Scan(&whB); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.QueryRow(`SELECT secret_enc FROM approval_webhook_deliveries WHERE id='awhd-1'`).Scan(&awhdB); err != nil {
-		t.Fatal(err)
-	}
 
 	assertOpen := func(label, owner string, raw []byte, want string) {
 		t.Helper()
@@ -552,8 +516,6 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 			t.Fatalf("%s failed to decrypt with k2-only: got=%q want=%q err=%v", label, got, want, err)
 		}
 	}
-	assertOpen("repo.ak", "repo-1/accessKeyId", akB, "ak-store-secret")
-	assertOpen("repo.sk", "repo-1/secretAccesskey", skB, "sk-store-secret")
 	assertOpen("registry", regOwner, regB, `{"username":"u","password":"reg-password"}`)
 	creds, err := apicall.OpenCredentials(k2OnlySpec, "main", "rule-1", apicall.AuthTypeBearer, apiRuleEnc)
 	if err != nil || creds.Token != "api-bearer-secret" {
@@ -561,7 +523,6 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	}
 	assertOpen("sso", "iam-sso-provider:oidc", ssoB, "oidc-client-secret-v1")
 	assertOpen("mfa", "iam-mfa-totp:initial-admin", mfaB, "JBSWY3DPEHPK3PXP")
-	assertOpen("cert", "certificate/cert-1", certB, "-----BEGIN PRIVATE KEY-----\nSECRET\n-----END PRIVATE KEY-----")
 	gpRaw, _ := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(gpVal, httpx.LegacySecretPrefix))
 	spRaw, _ := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(spVal, httpx.LegacySecretPrefix))
 	assertOpen("global_param", "main/db.pass", gpRaw, "global-db-pass")
@@ -571,80 +532,21 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	assertOpen("node_prev_key", "node-script-signing-key-prev:node-rot-1", nPrevB, strings.Repeat("8b", 32))
 	assertOpen("notification_url", "notification-url:notify-1", notifyURL, "https://notify.invalid/events")
 	assertOpen("notification_signing", "notification-signing:notify-1", notifySigning, "fixture-signing-value")
-	assertOpen("webhook_channel", "approval-webhook-channel:wh-1", whB, "webhook-hmac-secret-1")
-	assertOpen("webhook_delivery", "approval-webhook-channel:wh-1", awhdB, "webhook-hmac-secret-1")
 
 	// Verify stopping on unopenable row: corrupt one row and confirm RotateAll stops and names it.
-	if _, err := envDB.Exec(`UPDATE delivery_object_stores SET secret_accesskey=$1 WHERE id='repo-1'`, []byte("corrupted-bytes")); err != nil {
+	if _, err := envDB.Exec(`UPDATE env_api_call_rules SET credentials_encrypted=$1 WHERE id='rule-1'`, base64.StdEncoding.EncodeToString([]byte("corrupted-bytes"))); err != nil {
 		t.Fatal(err)
 	}
 	krK3, err := keyring.New("k3", map[string]string{"k2": k2, "k3": strings.Repeat("33", 32)}, "k2")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rotate.RotateAll(t.Context(), db, krK3, 2); err == nil || !strings.Contains(err.Error(), "delivery_object_stores") || !strings.Contains(err.Error(), "repo-1") {
-		t.Fatalf("expected rotate to fail naming ops_obsconfig_t/repo-1, got %v", err)
+	if _, err := rotate.RotateAll(t.Context(), db, krK3, 2); err == nil || !strings.Contains(err.Error(), "env_api_call_rules") || !strings.Contains(err.Error(), "rule-1") {
+		t.Fatalf("expected rotate to fail naming env_api_call_rules/rule-1, got %v", err)
 	}
 	// Verify admin verify also returns non-zero when a row cannot be opened.
 	out.Reset()
 	if err := cli.Run([]string{"admin", "verify", "--config", cfgK2Only}, &out); err == nil {
 		t.Fatalf("expected hiops admin verify to fail on corrupted credential, output:\n%s", out.String())
-	}
-}
-
-func TestMigrationV127AndV128FreshReplayAndUpgradePostgres(t *testing.T) {
-	_, db, _ := isolatedSchemaDSN(t)
-	all := app.SchemaMigrations()
-	var upTo126 []store.Migration
-	for _, m := range all {
-		if m.Version <= 126 {
-			upTo126 = append(upTo126, m)
-		}
-	}
-	// 1. Apply migrations up to v126 and seed pre-upgrade audit + sealed config revision.
-	tx1, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(t.Context(), tx1, upTo126); err != nil {
-		_ = tx1.Rollback()
-		t.Fatalf("apply <=126: %v", err)
-	}
-	if err := tx1.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if err := audit.RefreshPartitionState(t.Context(), db); err != nil {
-		t.Fatal(err)
-	}
-	signer, _ := audit.ParseAuditSigner("upgrade-test-hmac", false, "")
-	audit.SetActiveAuditSigner(signer)
-	if err := audit.RecordPlatform(t.Context(), db, audit.Event{
-		ActorID: "initial-admin", Action: "auth.login", ResourceType: "auth", ResourceID: "initial-admin", Outcome: "success",
-	}); err != nil {
-		t.Fatalf("seed v126 audit: %v", err)
-	}
-	k1 := strings.Repeat("55", 32)
-	revSealed, _ := keyring.SealCredential(k1, "config/up-1", "v126-body")
-	if _, err := db.Exec(`INSERT INTO ` + store.BootstrapTablePrefix + `config_file(id,appid,group_name,file_name,current_version,created_by,updated_by)
- VALUES('up-1','main','default','app.yml',1,'initial-admin','initial-admin')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO `+store.BootstrapTablePrefix+`config_revision(file_id,revision,version_id,contents,content_encoding,created_by)
- VALUES('up-1',1,'up-1:v1',$1,'sealed','initial-admin')`, revSealed); err != nil {
-		t.Fatal(err)
-	}
-
-	// 2. Step-upgrade from v126 to latest (v127+v128).
-	if err := app.MigrateSchema(t.Context(), db, "main"); err != nil {
-		t.Fatalf("upgrade 126->latest: %v", err)
-	}
-	// Verify pre-upgrade audit row still verifies cleanly!
-	rep, err := audit.VerifyAllAuditTables(t.Context(), db, signer)
-	if err != nil || rep.Platform.Verified != 1 || rep.HasInvalid() {
-		t.Fatalf("post-upgrade audit verify failed: %+v err=%v", rep, err)
-	}
-	// Verify idempotent replay on upgraded schema!
-	if err := app.MigrateSchema(t.Context(), db, "main"); err != nil {
-		t.Fatalf("idempotent replay failed: %v", err)
 	}
 }

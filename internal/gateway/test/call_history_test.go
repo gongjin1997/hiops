@@ -8,6 +8,7 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
 	"hiops/internal/iam/token"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
@@ -309,23 +310,23 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
  INSERT INTO iam_users(id,username,name,password_hash,is_admin,account_status,must_change_password) VALUES
   ('reader-a','reader-a','审计读甲','unused',false,'active',false),
   ('reader-b','reader-b','审计读乙','unused',false,'active',false)`)
-	grant := func(env, user, role string) {
+	grant := func(env, user string, level perm.Level) {
 		t.Helper()
 		tx, err := db.BeginTx(t.Context(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		if err := iam.SyncLegacyMembershipBindingTx(t.Context(), tx, env, user, role, "test"); err != nil {
+		if err := iam.SetUserEnvLevelTx(t.Context(), tx, env, user, level); err != nil {
 			t.Fatal(err)
 		}
 		if err := tx.Commit(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	grant("main", "reader-a", "viewer")
-	grant("other", "reader-a", "viewer")
-	grant("main", "reader-b", "viewer")
+	grant("main", "reader-a", perm.LevelRead)
+	grant("other", "reader-a", perm.LevelRead)
+	grant("main", "reader-b", perm.LevelRead)
 
 	adminSess, adminCSRF := rand.Text(), rand.Text()
 	sessA, sessB := rand.Text(), rand.Text()
@@ -358,7 +359,7 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
  ('c-out','orders','u1','GET','/v1/old',200,'success','HTTP 200','2025-01-31T15:59:59Z',5),
  ('c-1','orders','u1','GET','https://user:secret@example.invalid/v1/orders/1?token=qsec#frag',200,'success','HTTP 200','2025-01-31T16:00:00Z',10),
  ('c-2','orders','u1','GET','/v1/tokens/hiops_pat_leak123',500,'fail','{"token":"resp-secret"}','2025-01-31T16:00:01Z',20),
- ('c-3','orders','u1','GET','/v1/sa/hiops_sa_leak123',403,'denied','raw stack password=resp-pw','2025-01-31T16:00:01Z',30),
+ ('c-3','orders','u1','GET','/v1/tokens/hiops_pat_leak456',403,'denied','raw stack password=resp-pw','2025-01-31T16:00:01Z',30),
  ('c-4','orders','u1','GET','/v1/auth/password=path-secret',200,'success','HTTP 200','2025-01-31T16:00:02Z',0)`); err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +467,7 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
 		"c-4": {ID: "c-4", RequestPath: "", ResponseInfo: "HTTP 200"},
 	}
 	listBody := w1.Body.String() + w2.Body.String()
-	for _, secret := range []string{"user:secret", "qsec", "hiops_pat_leak123", "hiops_sa_leak123", "path-secret", "resp-secret", "resp-pw"} {
+	for _, secret := range []string{"user:secret", "qsec", "hiops_pat_leak123", "hiops_pat_leak456", "path-secret", "resp-secret", "resp-pw"} {
 		if strings.Contains(listBody, secret) {
 			t.Fatalf("calls list leaked %q", secret)
 		}
@@ -477,7 +478,7 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
 		if err := json.Unmarshal(wd.Body.Bytes(), &got); err != nil || got != want {
 			t.Fatalf("call %s got %+v want %+v err=%v", id, got, want, err)
 		}
-		for _, secret := range []string{"user:secret", "qsec", "hiops_pat_leak123", "hiops_sa_leak123", "path-secret", "resp-secret", "resp-pw"} {
+		for _, secret := range []string{"user:secret", "qsec", "hiops_pat_leak123", "hiops_pat_leak456", "path-secret", "resp-secret", "resp-pw"} {
 			if strings.Contains(wd.Body.String(), secret) {
 				t.Fatalf("call %s detail leaked %q", id, secret)
 			}
@@ -502,12 +503,12 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
 		req(http.MethodGet, u, "", "", patA, nil, http.StatusUnauthorized)
 	}
 	// Revoke environment membership -> 404 across list, cursor resume, detail, and monitor.
-	grant("main", "reader-a", "")
+	grant("main", "reader-a", perm.LevelNone)
 	for _, u := range []string{envBase + "calls?" + windowPlus8, envBase + "calls?" + windowPlus8 + validBefore, envBase + "calls/c-1", envBase + "rules/orders/monitor"} {
 		req(http.MethodGet, u, sessA, "", "", nil, http.StatusNotFound)
 	}
 	// Restore membership then disable account -> 401 across all 4 endpoints.
-	grant("main", "reader-a", "viewer")
+	grant("main", "reader-a", perm.LevelRead)
 	exec(`UPDATE iam_users SET account_status='disabled' WHERE id='reader-a'`)
 	for _, u := range []string{envBase + "calls?" + windowPlus8, envBase + "calls?" + windowPlus8 + validBefore, envBase + "calls/c-1", envBase + "rules/orders/monitor"} {
 		req(http.MethodGet, u, sessA, "", "", nil, http.StatusUnauthorized)
@@ -541,7 +542,7 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
 	}
 	wrl := req(http.MethodPost, envBase+"rules", adminSess, adminCSRF, "", []byte(`{"name":"审计接口","service":"audit-svc","routerId":"`+rtResp.ID+`","method":"GET","path":"/v1/audit","perMinute":60,"enabled":true}`), http.StatusOK)
 	_ = json.Unmarshal(wrl.Body.Bytes(), &rlResp)
-	req(http.MethodPut, envBase+"rules/"+rlResp.ID+"/auth", adminSess, adminCSRF, "", []byte(`{"needAuthorize":true,"authAppIds":["app-a"],"authServiceAccounts":[]}`), http.StatusOK)
+	req(http.MethodPut, envBase+"rules/"+rlResp.ID+"/auth", adminSess, adminCSRF, "", []byte(`{"needAuthorize":true,"authAppIds":["app-a"]}`), http.StatusOK)
 	req(http.MethodPost, envBase+"rules/batch", adminSess, adminCSRF, "", []byte(`{"action":"grant","items":[{"id":"`+rlResp.ID+`","revision":2}],"needAuthorize":true,"authAppIds":["app-b"]}`), http.StatusOK)
 	req(http.MethodPost, envBase+"rules/batch", adminSess, adminCSRF, "", []byte(`{"action":"delete","items":[{"id":"`+rlResp.ID+`","revision":3}]}`), http.StatusOK)
 	req(http.MethodDelete, envBase+"routers/"+rtResp.ID, adminSess, adminCSRF, "", nil, http.StatusOK)

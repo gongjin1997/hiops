@@ -152,7 +152,6 @@ func (st *TemplateStep) normalizeKeys() {
 		alias("executeUser", "execUser")
 		alias("hostInfos", "hosts")
 	case "sendFile":
-		alias("sourcePath", "filePath")
 		alias("path", "targetPath")
 		alias("hostInfos", "hosts")
 	case "sleepStep":
@@ -393,12 +392,6 @@ func (st TemplateStep) MarshalJSON() ([]byte, error) {
 		st.Config = maps.Clone(st.Config)
 		st.Config["path"] = st.Config["targetPath"]
 		delete(st.Config, "targetPath")
-	}
-	// Keep the old imported file pair distinguishable on GET -> PUT.
-	if st.Type == "sendFile" && st.Config["filePath"] != nil && st.Config["kittingFile"] != nil && (st.flat || st.aliases["hosts"] == "hostInfos") {
-		st.Config = maps.Clone(st.Config)
-		st.Config["hostInfos"] = st.Config["hosts"]
-		delete(st.Config, "hosts")
 	}
 	type wire TemplateStep
 	if len(st.extra) == 0 {

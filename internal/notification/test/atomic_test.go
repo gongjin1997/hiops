@@ -166,7 +166,6 @@ func TestNotificationKeyringAndRedactionPostgres(t *testing.T) {
 	if sensitive(logs.String()) {
 		t.Fatal("sensitive server log")
 	}
-	f.exec(`ALTER TABLE approval_notification_channels RENAME TO archived_channels; ALTER TABLE approval_webhook_deliveries RENAME TO archived_deliveries`)
 	k1, k2 := strings.Repeat("38", 32), strings.Repeat("4c", 32)
 	both, err := keyring.New("k2", map[string]string{"k1": k1, "k2": k2}, "k1")
 	if err != nil {

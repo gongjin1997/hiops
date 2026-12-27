@@ -95,7 +95,7 @@ function valuesOf(env: SystemEnvironment | null): Values {
     class: env?.class || 'custom',
     description: env?.description ?? '',
     localDeploymentParameters: env?.localDeploymentParameters ?? false,
-    stageRoot: typeof env?.stageRoot === 'string' ? env.stageRoot : '',
+    stageRoot: env?.stageRoot ?? '',
   }
 }
 function draft(values: Values, env: SystemEnvironment | null) {
@@ -128,7 +128,7 @@ function permission(me?: Me, nav?: Navigation) {
   return JSON.stringify([me.user.id, me.user.subjectType, nav.environmentId])
 }
 
-// POST 和 PATCH 返回系统环境完整投影。不得把未返回的 stageRoot 当作默认目录。
+// POST 和 PATCH 返回系统环境完整投影。
 function complete(row: SystemEnvironment | undefined): row is SystemEnvironment {
   if (!row || !validId(row.id) || !validId(row.appId) || !revision(row.revision)) return false
   if (
@@ -143,14 +143,9 @@ function complete(row: SystemEnvironment | undefined): row is SystemEnvironment 
   )
     return false
   if (
-    ![
-      row.localDeploymentParameters,
-      row.protected,
-      row.maintenanceReadOnly,
-      row.changeApprovalRequired,
-      row.legacyDelivery,
-      row.selected,
-    ].every((v) => typeof v === 'boolean')
+    ![row.localDeploymentParameters, row.protected, row.maintenanceReadOnly, row.selected].every(
+      (v) => typeof v === 'boolean',
+    )
   )
     return false
   return (
@@ -180,7 +175,7 @@ function matches(
     row.description === (body.description ?? previous?.description) &&
     row.localDeploymentParameters ===
       (body.localDeploymentParameters ?? previous?.localDeploymentParameters) &&
-    (root === undefined || row.stageRoot === root)
+    row.stageRoot === root
   )
 }
 
@@ -258,16 +253,13 @@ function Editor({
   const controller = useRef<AbortController | null>(null)
   const errorRef = useRef<HTMLDivElement>(null)
   const root = Form.useWatch('stageRoot', form) ?? valuesOf(original).stageRoot
-  const missing = !!original && original.stageRoot === undefined
   const reset = !!original?.stageRoot && !trim(root)
   const malformed =
     !!original &&
     (!validId(original.id) ||
       !revision(original.revision) ||
-      (original.stageRoot !== undefined &&
-        (typeof original.stageRoot !== 'string' ||
-          !original.stageRoot ||
-          !!rootError(original.stageRoot))))
+      !original.stageRoot ||
+      !!rootError(original.stageRoot))
   const locked = malformed || !!problem?.mode
   const target = original?.id ?? receipt?.id
   const latestRevision = useRef(editing?.revision)
@@ -361,7 +353,7 @@ function Editor({
       ) {
         report({
           mode: conflict ? 'conflict' : 'uncertain',
-          notice: latest?.stageRoot === undefined ? M.oldResponse : M.uncertain,
+          notice: M.uncertain,
         })
         return
       }
@@ -449,7 +441,7 @@ function Editor({
       }
       if (!matches(result, original, body)) {
         report({
-          notice: result.stageRoot === undefined ? M.oldResponse : M.uncertain,
+          notice: M.uncertain,
           mode: 'uncertain',
         })
         return
@@ -466,7 +458,7 @@ function Editor({
         latest.stageRoot !== result.stageRoot
       ) {
         report({
-          notice: latest?.stageRoot === undefined ? M.oldResponse : M.uncertain,
+          notice: M.uncertain,
           mode: 'uncertain',
         })
         return
@@ -571,13 +563,7 @@ function Editor({
           extra={
             <>
               {M.usage}
-              {missing ? (
-                M.legacy
-              ) : (
-                <>
-                  {original ? M.preserve : M.empty} <code>{defaultRoot}</code>
-                </>
-              )}
+              {original ? M.preserve : M.empty} <code>{defaultRoot}</code>
             </>
           }
         >
@@ -585,7 +571,7 @@ function Editor({
             clearable
             spellCheck={false}
             autoComplete="off"
-            placeholder={missing ? M.unknown : defaultRoot}
+            placeholder={defaultRoot}
             onEnter={enter}
           />
         </Form.Item>

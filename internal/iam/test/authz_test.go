@@ -10,7 +10,7 @@ import (
 	"hiops/internal/iam/perm"
 )
 
-func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
+func TestPermissionCatalogAndMemberLevels(t *testing.T) {
 	perms := perm.AllPermissions()
 	if len(perms) != 64 {
 		t.Fatalf("expected 64 code-defined permissions, got %d", len(perms))
@@ -45,63 +45,41 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 		t.Fatal("unknown permission must not validate")
 	}
 
-	roles := perm.BuiltinRoles()
-	if len(roles) != 6 {
-		t.Fatalf("expected 6 built-in roles, got %d", len(roles))
+	// The platform administrator's own list holds the 10 system permissions only.
+	platform := perm.PlatformPermissions()
+	if len(platform) != 10 {
+		t.Fatalf("unexpected platform permissions: %v", platform)
 	}
-
-	// platform_admin: all 10 system.*, ZERO environment permissions
-	pa, ok := builtinRole(perm.RolePlatformAdmin)
-	if !ok || pa.ScopeType != perm.ScopePlatform || len(pa.Permissions) != 10 {
-		t.Fatalf("unexpected platform_admin definition: %+v", pa)
-	}
-	for _, p := range pa.Permissions {
+	for _, p := range platform {
 		if !strings.HasPrefix(p, "system.") {
-			t.Fatalf("platform_admin must not hold non-system permission %s", p)
+			t.Fatalf("platform permissions must not include %s", p)
 		}
 	}
 
-	// platform_auditor: read-only system permissions + oplog
-	paud, ok := builtinRole(perm.RolePlatformAuditor)
-	if !ok || paud.ScopeType != perm.ScopePlatform {
-		t.Fatalf("unexpected platform_auditor definition: %+v", paud)
+	read, operate, manage := perm.EnvPermissionsForLevel(perm.LevelRead), perm.EnvPermissionsForLevel(perm.LevelOperate), perm.EnvPermissionsForLevel(perm.LevelManage)
+	if len(manage) != 54 {
+		t.Fatalf("manage must hold every environment permission, got %d", len(manage))
 	}
-	for _, p := range paud.Permissions {
-		if !strings.HasSuffix(p, ":read") {
-			t.Fatalf("platform_auditor must only hold :read permissions, got %s", p)
-		}
-	}
-	if !slices.Contains(paud.Permissions, perm.PermSystemOpLogRead) || slices.Contains(paud.Permissions, perm.PermSystemUserWrite) {
-		t.Fatalf("unexpected platform_auditor permissions: %v", paud.Permissions)
-	}
-
-	// env_admin: all 54 environment permissions, ZERO platform permissions
-	ea, ok := builtinRole(perm.RoleEnvAdmin)
-	if !ok || ea.ScopeType != perm.ScopeEnvironment || len(ea.Permissions) != 54 {
-		t.Fatalf("unexpected env_admin definition: %+v", ea)
-	}
-	for _, p := range ea.Permissions {
+	for _, p := range manage {
 		if strings.HasPrefix(p, "system.") {
-			t.Fatalf("env_admin must not hold platform permission %s", p)
+			t.Fatalf("manage must not hold platform permission %s", p)
 		}
 	}
-
-	// env_operator: verify exact exclusions per 方案 7.3
-	eo, ok := builtinRole(perm.RoleEnvOperator)
-	if !ok || eo.ScopeType != perm.ScopeEnvironment {
-		t.Fatalf("unexpected env_operator definition: %+v", eo)
+	for _, p := range read {
+		if !strings.HasSuffix(p, ":read") {
+			t.Fatalf("read must only hold :read permissions, got %s", p)
+		}
 	}
-	operatorExcluded := []string{
+	for _, ex := range []string{
 		perm.PermEnvSettingsWrite,
 		perm.PermEnvMemberWrite,
 		perm.PermDeliveryParamReveal,
 		perm.PermConfigItemReveal,
 		perm.PermNodeAgentWrite,
 		perm.PermAuditLogRead,
-	}
-	for _, ex := range operatorExcluded {
-		if roleAllows(perm.RoleEnvOperator, ex) {
-			t.Fatalf("env_operator must NOT hold %s", ex)
+	} {
+		if slices.Contains(operate, ex) || slices.Contains(read, ex) {
+			t.Fatalf("operate and read must NOT hold %s", ex)
 		}
 	}
 	for _, inc := range []string{
@@ -113,20 +91,9 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 		perm.PermGatewayRuleWrite,
 		perm.PermObserveAlertHandle,
 	} {
-		if !roleAllows(perm.RoleEnvOperator, inc) {
-			t.Fatalf("env_operator must hold %s", inc)
+		if !slices.Contains(operate, inc) {
+			t.Fatalf("operate must hold %s", inc)
 		}
-	}
-
-	// env_viewer vs env_auditor: audit.log:read separation
-	if roleAllows(perm.RoleEnvViewer, perm.PermAuditLogRead) {
-		t.Fatal("env_viewer must NOT hold audit.log:read")
-	}
-	if !roleAllows(perm.RoleEnvAuditor, perm.PermAuditLogRead) {
-		t.Fatal("env_auditor MUST hold audit.log:read")
-	}
-	if roleAllows(perm.RoleEnvAuditor, perm.PermReleaseExecute) || roleAllows(perm.RoleEnvViewer, perm.PermOpsDispatchExecute) {
-		t.Fatal("viewer/auditor roles must not hold write/execute permissions")
 	}
 }
 
@@ -143,8 +110,8 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 			childCount++
 		}
 	}
-	if topCount != 11 || childCount != 44 {
-		t.Fatalf("expected 11 top-level and 44 second-level menus, got %d and %d", topCount, childCount)
+	if topCount != 11 || childCount != 43 {
+		t.Fatalf("expected 11 top-level and 43 second-level menus, got %d and %d", topCount, childCount)
 	}
 
 	keySet := func(nodes []menu.NavigationNode) map[string]bool {
@@ -158,56 +125,42 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 		return out
 	}
 
-	// 1. platform_admin with zero environment permissions sees ONLY system management.
-	paDef, _ := builtinRole(perm.RolePlatformAdmin)
-	paNav := keySet(menu.ComputeNavigation(paDef.Permissions, nil, "main", nil))
-	if !paNav["system"] || !paNav["system.menus"] || !paNav["system.upgrade"] {
-		t.Fatalf("platform_admin should see full system menu, got %v", paNav)
+	// 1. The platform permissions alone open ONLY system management.
+	platform := keySet(menu.ComputeNavigation(perm.PlatformPermissions(), nil, "main", nil))
+	if !platform["system"] || !platform["system.menus"] || !platform["system.upgrade"] {
+		t.Fatalf("platform administrator should see the full system menu, got %v", platform)
 	}
-	if paNav["overview"] || paNav["delivery"] || paNav["ops"] || paNav["audit"] {
-		t.Fatalf("platform_admin without env bindings must not see env menus: %v", paNav)
+	if platform["overview"] || platform["delivery"] || platform["ops"] || platform["audit"] {
+		t.Fatalf("platform permissions must not open env menus: %v", platform)
 	}
-
-	// 2. platform_auditor sees read-only system submenus, not menus/upgrade.
-	paudDef, _ := builtinRole(perm.RolePlatformAuditor)
-	paudNav := keySet(menu.ComputeNavigation(paudDef.Permissions, nil, "main", nil))
-	if !paudNav["system"] || !paudNav["system.oplogs"] || paudNav["system.menus"] || paudNav["system.upgrade"] {
-		t.Fatalf("unexpected platform_auditor nav: %v", paudNav)
+	levelNav := func(level perm.Level) map[string]bool {
+		return keySet(menu.ComputeNavigation(nil, perm.EnvPermissionsForLevel(level), "main", nil))
 	}
 
-	// 3. env_viewer sees env read menus, NOT audit, NOT approvals, NOT ops execute items, NOT system.
-	evDef, _ := builtinRole(perm.RoleEnvViewer)
-	evNav := keySet(menu.ComputeNavigation(nil, evDef.Permissions, "main", nil))
-	if !evNav["overview"] || !evNav["delivery.projects"] || !evNav["delivery.versions"] || !evNav["ops.records"] {
-		t.Fatalf("env_viewer missing read menus: %v", evNav)
+	// 2. read sees env read menus, NOT audit, NOT approvals, NOT ops execute items, NOT system.
+	read := levelNav(perm.LevelRead)
+	if !read["overview"] || !read["delivery.projects"] || !read["delivery.versions"] || !read["ops.records"] {
+		t.Fatalf("read is missing read menus: %v", read)
 	}
-	if evNav["audit"] || evNav["approvals"] || evNav["ops.command"] || evNav["system"] {
-		t.Fatalf("env_viewer saw forbidden menus: %v", evNav)
-	}
-
-	// 4. env_auditor adds audit menu over env_viewer.
-	eaudDef, _ := builtinRole(perm.RoleEnvAuditor)
-	eaudNav := keySet(menu.ComputeNavigation(nil, eaudDef.Permissions, "main", nil))
-	if !eaudNav["audit"] || eaudNav["ops.command"] || eaudNav["system"] {
-		t.Fatalf("unexpected env_auditor nav: %v", eaudNav)
+	if read["audit"] || read["approvals"] || read["ops.command"] || read["system"] {
+		t.Fatalf("read saw forbidden menus: %v", read)
 	}
 
-	// 5. env_operator sees ops execute items, still NOT approvals, audit or system.
-	eoDef, _ := builtinRole(perm.RoleEnvOperator)
-	eoNav := keySet(menu.ComputeNavigation(nil, eoDef.Permissions, "main", nil))
-	if eoNav["approvals"] || !eoNav["ops.dispatch"] || !eoNav["ops.command"] || eoNav["audit"] || eoNav["system"] {
-		t.Fatalf("unexpected env_operator nav: %v", eoNav)
+	// 3. operate sees ops execute items, still NOT approvals, audit or system.
+	operate := levelNav(perm.LevelOperate)
+	if operate["approvals"] || !operate["ops.dispatch"] || !operate["ops.command"] || operate["audit"] || operate["system"] {
+		t.Fatalf("unexpected operate nav: %v", operate)
 	}
 
-	// 6. env_admin sees all 10 env menus including audit, still NOT approvals or system.
-	eaDef, _ := builtinRole(perm.RoleEnvAdmin)
-	eaTree := menu.ComputeNavigation(nil, eaDef.Permissions, "main", nil)
-	if len(eaTree) != 10 {
-		t.Fatalf("expected 10 env top-level menus for env_admin, got %d", len(eaTree))
+	// 4. manage sees all 10 env menus including audit, still NOT approvals or system.
+	manage := perm.EnvPermissionsForLevel(perm.LevelManage)
+	tree := menu.ComputeNavigation(nil, manage, "main", nil)
+	if len(tree) != 10 || !keySet(tree)["audit"] {
+		t.Fatalf("expected 10 env top-level menus for manage, got %d", len(tree))
 	}
 
-	// 7. Overrides control displayName, enabled, showOrder only.
-	overridden := menu.ComputeNavigation(nil, eaDef.Permissions, "main", map[string]menu.MenuOverride{
+	// 5. Overrides control displayName, enabled, showOrder only.
+	overridden := menu.ComputeNavigation(nil, manage, "main", map[string]menu.MenuOverride{
 		"audit":    {DisplayName: "安全审计", Enabled: true, ShowOrder: 1},
 		"overview": {DisplayName: "总览", Enabled: false, ShowOrder: 10},
 	})
@@ -218,7 +171,7 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 		t.Fatalf("expected audit sorted first with renamed display name, got %+v", overridden[0])
 	}
 
-	// 8. Verify canonical route prefixes match DESIGN.md「地址」 (home/apps/api/monitor and /console/admin).
+	// 6. Verify canonical route prefixes match DESIGN.md「地址」 (home/apps/api/monitor and /console/admin).
 	wantPaths := map[string]string{
 		"overview":            "/console/env/{env}/home",
 		"deploy":              "/console/env/{env}/apps",
@@ -243,18 +196,4 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 			t.Fatalf("menu %s path = %q, want %q", k, byKey[k], want)
 		}
 	}
-}
-
-func builtinRole(code string) (perm.BuiltinRoleDefinition, bool) {
-	for _, r := range perm.BuiltinRoles() {
-		if r.Code == code {
-			return r, true
-		}
-	}
-	return perm.BuiltinRoleDefinition{}, false
-}
-
-func roleAllows(code, permission string) bool {
-	r, _ := builtinRole(code)
-	return slices.Contains(r.Permissions, permission)
 }

@@ -119,7 +119,7 @@ func assertNoAgentLeaks(t *testing.T, label, body, logs, headers string) {
 		"INSERT ",
 		"/private/",
 		"agent_fixture.sql",
-		"cmdb_inventory_snapshots",
+		"cmdb_instances",
 	} {
 		if strings.Contains(combined, marker) {
 			t.Fatalf("%s: leaked marker %q\nbody=%s\nlogs=%s", label, marker, body, logs)
@@ -246,7 +246,7 @@ func TestRecordReleaseAgentInventorySafeErrorsSynthetic(t *testing.T) {
 		name string
 		err  error
 	}{
-		{"pq-23505", &pq.Error{Code: "23505", Message: "pq: duplicate key cmdb_inventory_snapshots " + e03AgentCanary + " /private/agent_fixture.sql"}},
+		{"pq-23505", &pq.Error{Code: "23505", Message: "pq: duplicate key cmdb_instances " + e03AgentCanary + " /private/agent_fixture.sql"}},
 		{"pq-xx000", &pq.Error{Code: "XX000", Message: "pq: INSERT " + e03AgentCanary + " /private/agent_fixture.sql"}},
 		{"plain-driver", errors.New("pq: SELECT " + e03AgentCanary + " FROM /private/agent_fixture.sql")},
 	} {
@@ -334,13 +334,13 @@ VALUES($1, $2, 'e03-host-1', '192.0.2.55', 'staging', $3, now())`, nodeID, h.Env
 		t.Fatalf("invalid inventory got %d hdr=%q body=%s", st, hdr, body)
 	}
 
-	// Valid inventory succeeds (200) and persists snapshot.
+	// Valid inventory succeeds (200) and persists the report.
 	st, body, hdr = send(`{"hostname":"e03-host-1","os":"linux","arch":"amd64","cpuCount":4,"memoryBytes":8192,"diskBytes":16384}`, token, "pg-inv-ok")
 	if st != http.StatusOK || hdr != "pg-inv-ok" || !strings.Contains(body, `"accepted":true`) {
 		t.Fatalf("valid inventory got %d hdr=%q body=%s", st, hdr, body)
 	}
 	var count int
-	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM cmdb_inventory_snapshots WHERE node_id=$1`, nodeID).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("expected 1 persisted inventory snapshot, count=%d err=%v", count, err)
+	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM cmdb_instances WHERE kind=$1 AND id=$2 AND payload->'snapshot'->>'cpuCount'='4'`, collect.NodeInventoryKind, nodeID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected 1 persisted inventory report, count=%d err=%v", count, err)
 	}
 }

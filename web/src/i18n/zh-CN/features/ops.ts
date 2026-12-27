@@ -4,7 +4,7 @@ export const ops = {
     ops_job: '运维作业',
     deploy_stack: '部署堆栈',
     release: '发布记录',
-    engineering_run: '交付工程执行',
+    delivery_plan: '交付工程执行',
     workflow_run: '编排运行',
   } as Record<string, string>,
 
@@ -237,7 +237,7 @@ export const ops = {
     uploaded: '软件包已上传',
     download: '下载',
     empty: '软件仓库里还没有软件包',
-    emptyDesc: '上传后的发布软件包不可覆盖，可直接用于应用发布与分批变更。',
+    emptyDesc: '上传后的发布软件包不可覆盖，可直接用于应用发布。',
     noMatch: '未找到匹配的软件包',
   },
 

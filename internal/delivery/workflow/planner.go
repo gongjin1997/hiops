@@ -99,7 +99,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	var targetPV version.ProductVersion
 	var err error
 	if explicitTarget {
-		targetPV, err = s.VersionService.GetVersionForEnv(ctx, proj.EnvID, proj.TargetVersionID)
+		targetPV, err = s.VersionService.GetReadyVersion(ctx, proj.TargetVersionID)
 		if err != nil {
 			return nil, version.ProductVersion{}, fmt.Errorf("目标产品版本不存在: %w", err)
 		}
@@ -130,7 +130,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		if pv, ok := verCache[verID]; ok {
 			return pv, true
 		}
-		pv, gerr := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, verID)
+		pv, gerr := s.VersionService.GetReadyVersion(ctx, verID)
 		if gerr != nil {
 			return version.ProductVersion{}, false
 		}
@@ -461,7 +461,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 						item.Reason = "无可回滚的版本"
 						break
 					}
-					prevID, perr := s.instanceVersionID(ctx, proj.EnvID, proj.Product, live.PreviousVersionID, live.PreviousVersion)
+					prevID, perr := s.instanceVersionID(ctx, proj.Product, live.PreviousVersionID, live.PreviousVersion)
 					prevPV, ok := loadVersionCached(prevID)
 					if perr != nil || !ok {
 						if isDatabaseSvc(svc, tgt.kind, live.VersionID, prevID) {
@@ -600,7 +600,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		if it.ToVersionID != "" && it.ToVersionID != targetPV.ID {
 			if loaded, ok := verCache[it.ToVersionID]; ok {
 				itemPV = loaded
-			} else if loaded, gerr := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, it.ToVersionID); gerr == nil {
+			} else if loaded, gerr := s.VersionService.GetReadyVersion(ctx, it.ToVersionID); gerr == nil {
 				itemPV = loaded
 			}
 		}
@@ -733,7 +733,7 @@ func snapshotPlanTemplates(proj Project, items []PlanItem, versions map[string]v
 		rows[k] = append(rows[k], i)
 	}
 	for _, pv := range versions {
-		if pv.Product != proj.Product || (pv.Scope != version.ScopePlatform && pv.EnvID != proj.EnvID) {
+		if pv.Product != proj.Product {
 			continue
 		}
 		for _, sv := range pv.Services {

@@ -129,7 +129,7 @@ export interface Actor {
   isAdmin: boolean;
   name: string;
   role?: string;
-  subjectType?: "user" | "personal_token" | "service_account";
+  subjectType?: "user" | "personal_token";
   username: string;
 }
 
@@ -249,10 +249,6 @@ export interface BindingRequest {
   revision: number;
 }
 
-export interface BootstrapInferredRequest {
-  product?: string;
-}
-
 export interface BootstrapResponse {
   buildTime: string;
   site: Record<string, unknown>;
@@ -315,31 +311,6 @@ export interface CMDBGroupCondition {
   key?: string;
   op: "contains" | "equals" | "notEquals";
   value?: string;
-}
-
-export interface CMDBInventoryCommandRequest {
-  action: "group.create" | "group.move" | "model.create" | "asset.create" | "asset.update" | "asset.retire" | "request.create" | "request.assign" | "request.reject" | "request.return" | "request.withdraw";
-  asset?: string;
-  attrs?: Record<string, unknown>;
-  business?: string;
-  environment?: string;
-  fields?: CMDBInventoryField[];
-  id?: string;
-  key?: string;
-  model?: string;
-  name?: string;
-  node?: string;
-  parent?: string;
-  reason?: string;
-  resource?: string;
-  revision?: number;
-  tree?: "business" | "resource";
-}
-
-export interface CMDBInventoryField {
-  key: string;
-  required?: boolean;
-  type: "text" | "number" | "boolean";
 }
 
 export interface CMDBModelField {
@@ -454,19 +425,6 @@ export interface CMDBTopologyNodeResult {
   updatedBy: string;
 }
 
-export interface CMDBTopologyRenameRequest {
-  expectedName: string;
-  name: string;
-}
-
-export interface CMDBTopologyRenameResult {
-  appid: string;
-  id: string;
-  name: string;
-  updatedAt: string;
-  updatedBy: string;
-}
-
 export interface CMDBTopologyUpdateRequest {
   description?: string;
   expectedName: string;
@@ -549,64 +507,6 @@ export interface CatalogNodeCredential {
 
 export interface CatalogNodeList {
   items?: CatalogNode[];
-}
-
-export interface ChangeBatch {
-  index: number;
-  releaseId: string;
-  state: string;
-}
-
-export interface ChangeDecision {
-  action: string;
-  actor: string;
-  at: string;
-  reason: string;
-  revision: number;
-}
-
-export interface ChangePlan {
-  activeRelease?: string;
-  activeStatus?: string;
-  approvedDigest?: string;
-  createdAt: string;
-  id: string;
-  nextBatch: number;
-  planDigest?: string;
-  planKind: string;
-  planRef?: string;
-  planSummary?: Record<string, unknown>;
-  requester: string;
-  requesterName: string;
-  revision: number;
-  spec: ChangeSpec;
-  state: string;
-}
-
-export interface ChangePlanEnvelope {
-  approvedDigest?: string;
-  id?: string;
-  planDigest?: string;
-  planKind?: "release" | "delivery_plan" | "workflow_run" | "ops_job";
-  planRef?: string;
-  revision?: number;
-  state?: string;
-}
-
-export interface ChangeSpec {
-  acceptance: string;
-  application: string;
-  artifactId: string;
-  batches?: string[][];
-  configVersionId: string;
-  environment: string;
-  name: string;
-  packageFormat?: string;
-  planDigest?: string;
-  planKind?: string;
-  planRef?: string;
-  planSummary?: Record<string, unknown>;
-  rationale: string;
 }
 
 export interface Channel {
@@ -964,11 +864,6 @@ export interface ConfigLabelCreateResponse {
   name: string;
 }
 
-export interface ConfirmInferredRequest {
-  serviceName: string;
-  targetKey: string;
-}
-
 export interface ConnectionSpec {
   name: string;
   /** @writeOnly */
@@ -1272,7 +1167,6 @@ export interface DeployStackOpsCommandRunResponse {
   commandBinding?: string;
   commandName: string;
   jobId: string;
-  receipt?: StackCommandReceipt;
   receipts?: StackCommandReceipt[];
   stackId: string;
 }
@@ -1404,6 +1298,8 @@ export interface DistributionFile {
   name: string;
   sha256: string;
   sizeBytes: number;
+  software: string;
+  version: string;
 }
 
 export interface Document {
@@ -1480,7 +1376,6 @@ export interface EnvRetentionSettingsInput {
   checkRunDays?: number;
   executionLogDays?: number;
   gatewayCallDays?: number;
-  inventorySnapshotDays?: number;
   webhookDeliveryDays?: number;
 }
 
@@ -1489,22 +1384,16 @@ export interface EnvSessionSelectRequest {
 }
 
 export interface EnvSettingsCommandRequest {
-  action: "environment" | "app" | "parameters" | "materialize" | "promote";
+  action: "environment" | "app";
   archived?: boolean;
-  body?: Record<string, unknown>;
   description?: string;
-  environment?: string;
   name?: string;
   protected?: boolean;
   revision?: number;
   slug?: string;
-  sourceRevision?: number;
-  sourceVersion?: string;
-  tag?: string;
 }
 
 export interface EnvSystemCreateRequest {
-  changeApprovalRequired?: boolean;
   class?: "development" | "staging" | "production" | "custom";
   defaultTarget?: "development" | "staging" | "production" | "default";
   description?: string;
@@ -1517,7 +1406,6 @@ export interface EnvSystemCreateRequest {
 }
 
 export interface EnvSystemUpdateRequest {
-  changeApprovalRequired?: boolean;
   class?: "development" | "staging" | "production" | "custom";
   defaultTarget?: "development" | "staging" | "production" | "default";
   description?: string;
@@ -1561,7 +1449,6 @@ export interface EnvironmentView {
   class: string;
   defaultTarget: string;
   id: string;
-  legacyDelivery: boolean;
   name: string;
   role: string;
   selected: boolean;
@@ -1733,7 +1620,6 @@ export interface FileCollectRequest {
   confirmEnvironment?: string;
   directoryId?: string;
   directoryRevision?: number;
-  executeUser?: string;
   hosts: string[];
   name?: string;
   path: string;
@@ -1823,7 +1709,6 @@ export interface FlowRunNamedActionRequest {
 
 export interface FlowRunStartRequest {
   bindings?: { [key: string]: FlowScheduleBinding };
-  changes?: Record<string, unknown>;
   confirmEnvironment?: string;
   revision: number;
   template: string;
@@ -1850,7 +1735,7 @@ export interface FlowStepSpec {
   after?: string[];
   deliveryProjectId?: string;
   key: string;
-  kind: "deploy" | "delivery_plan" | "checkpoint" | "change";
+  kind: "deploy" | "delivery_plan" | "checkpoint";
   release?: ReleaseInput;
 }
 
@@ -1901,6 +1786,24 @@ export interface GlobalParamView {
 export interface HistoryChange {
   from: string;
   to: string;
+}
+
+export interface HistoryEntry {
+  action: string;
+  actor: string;
+  actorDisplayName: string;
+  actorId: string;
+  actorName: string;
+  actorUsername: string;
+  at: string;
+  changes?: { [key: string]: HistoryChange };
+  reason: string;
+  revision: number;
+  seq: number;
+}
+
+export interface HistoryList {
+  items?: HistoryEntry[];
 }
 
 export interface HostAssetView {
@@ -2064,7 +1967,6 @@ export interface IAMSSOProviderUpsertRequest {
   autoProvision?: boolean;
   config?: Record<string, unknown>;
   enabled?: boolean;
-  groupMapping?: Record<string, unknown>;
   name?: string;
   /** @writeOnly */
   secret?: string;
@@ -2088,11 +1990,6 @@ export interface ImportRequest {
 export interface ImportScriptRegistration {
   environmentId: string;
   executeUser: string;
-}
-
-export interface ImportV1Request {
-  manifestRelPath: string;
-  product?: string;
 }
 
 export interface IncidentActionRequest {
@@ -2213,29 +2110,6 @@ export interface InventoryExternalEvent {
   targetKey: string;
 }
 
-export interface InventoryHistoryEntry {
-  action: string;
-  actor: string;
-  actorDisplayName: string;
-  actorId: string;
-  actorName: string;
-  actorUsername: string;
-  at: string;
-  changes?: { [key: string]: HistoryChange };
-  reason: string;
-  revision: number;
-  seq: number;
-}
-
-export interface JobSummary {
-  actor: string;
-  createdAt: string;
-  finishedAt?: string;
-  id: string;
-  name: string;
-  status: string;
-}
-
 export interface K8sDriftCheckRequest {
   serviceName?: string;
 }
@@ -2299,19 +2173,12 @@ export interface LedgerEntry {
   version: string;
 }
 
-export interface LegacyImportResult {
-  imported: number;
-  scripts?: ScriptRecord[];
-  skipped: number;
-}
-
 export interface LiveInventoryEntry {
   envId: string;
   externalChanges?: number;
   previousVersion?: string;
   runningReplicas?: number;
   serviceName: string;
-  sourceStatus: "verified" | "inferred" | "reconciled";
   targetKey: string;
   targetKind?: "host" | "container";
   version: string;
@@ -2372,11 +2239,9 @@ export interface ManifestPreviewSnapshots {
 }
 
 export interface ManifestPreviewVersion {
-  envId: string;
   id: string;
   name: string;
   product: string;
-  scope: "platform" | "env_local";
   version: string;
 }
 
@@ -2463,7 +2328,6 @@ export interface NativeRuleInput {
   appId?: string;
   appKey?: string;
   authAppIds?: Record<string, unknown>[];
-  authServiceAccounts?: string[];
   default?: boolean;
   description?: string;
   enabled?: boolean;
@@ -2684,21 +2548,6 @@ export interface OpsExecutionAccount {
   username?: string;
 }
 
-export interface OpsLegacyScriptEntry {
-  application?: string;
-  content?: string;
-  environment?: string;
-  executeUser?: string;
-  parameters?: Record<string, unknown>;
-  scriptName?: string;
-  scriptType: "shell" | "python";
-  sha256?: string;
-}
-
-export interface OpsLegacyScriptImportRequest {
-  entries: OpsLegacyScriptEntry[];
-}
-
 export interface OpsRepositoryDispatchRequest {
   backup?: boolean;
   confirmEnvironment?: string;
@@ -2822,13 +2671,6 @@ export interface Parameter {
   target?: string;
   type?: "query" | "header" | "static" | "mapping" | "config";
   value?: string;
-}
-
-export interface ParameterHistoryEntry {
-  actor: string;
-  at: string;
-  body?: Record<string, unknown>;
-  revision: number;
 }
 
 export interface PasswordChangeRequest {
@@ -3030,13 +2872,10 @@ export interface PrecheckRun {
 export interface ProductVersion {
   createdAt: string;
   createdBy?: string;
-  envId?: string;
-  formatVersion: number;
   id: string;
   manifestSha256: string;
   name?: string;
   product: string;
-  scope: "platform" | "env_local";
   signedVerified?: boolean;
   version: string;
 }
@@ -3064,13 +2903,10 @@ export interface ProductVersionListItem {
   deployment?: VersionDeployment;
   description?: string;
   disabledAt?: string;
-  envId?: string;
-  formatVersion: number;
   id: string;
   manifestSha256: string;
   name: string;
   product: string;
-  scope: "platform" | "env_local";
   serviceCount: number;
   signatureAlgorithm?: string;
   signedVerified: boolean;
@@ -3296,16 +3132,6 @@ export interface ReleaseRecord {
   updatedAt: string;
 }
 
-export interface RemovedBinding {
-  builtin: boolean;
-  id: string;
-  roleCode: string;
-  roleId: string;
-  roleName: string;
-  scopeId?: string;
-  scopeType: string;
-}
-
 export interface ReportArtifact {
   name: string;
   serviceName: string;
@@ -3346,18 +3172,6 @@ export interface RevocationResult {
   revoked: boolean;
 }
 
-export interface RoleView {
-  builtin: boolean;
-  code: string;
-  createdAt: string;
-  description: string;
-  id: string;
-  name: string;
-  permissions?: string[];
-  scopeType: string;
-  updatedAt: string;
-}
-
 export interface RollbackArtifact {
   artifactId: string;
   name: string;
@@ -3384,13 +3198,11 @@ export interface RouterInput {
 
 export interface RuleAuthInput {
   authAppIds?: string[];
-  authServiceAccounts?: string[];
   needAuthorize?: boolean;
 }
 
 export interface RuleAuthResult {
   authAppIds?: Record<string, unknown>[];
-  authServiceAccounts?: string[];
   id: string;
   needAuthorize: boolean;
 }
@@ -3526,7 +3338,6 @@ export interface SSOProviderView {
   autoProvision: boolean;
   config?: Record<string, unknown>;
   enabled: boolean;
-  groupMapping?: Record<string, unknown>;
   hasSecret: boolean;
   id: string;
   kind: string;
@@ -3877,8 +3688,6 @@ export interface SiteCertificate {
 
 export interface SiteLiveInventoryEntry {
   artifactDigest?: string;
-  confirmedAt?: string;
-  confirmedBy?: string;
   envId: string;
   expectedProcess?: string;
   externalChanges: number;
@@ -3894,7 +3703,6 @@ export interface SiteLiveInventoryEntry {
   runningReplicas: number;
   runningSpec?: Record<string, unknown>;
   serviceName: string;
-  sourceStatus: string;
   targetKey: string;
   targetKind: string;
   templateRef?: string;
@@ -3953,66 +3761,18 @@ export interface SiteSitePlanView {
   versionId?: string;
 }
 
-export interface SoftwareArtifactCreateRequest {
-  appId?: string;
-  artifactType?: "repository" | "manual_upload" | "kitting" | "template_attachment" | "software_version";
-  digest?: string;
-  fileType?: string;
-  filename?: string;
-  metadata?: Record<string, unknown>;
-  name: string;
-  releaseNotes?: string;
-  sizeBytes?: number;
-  source?: string;
-  storageKind?: "object_store" | "local" | "inline" | "registry";
-  storageLocation: string;
-  version?: string;
-}
-
 export interface SoftwareFileCandidates {
   items: DistributionFile[];
   nextCursor?: string;
 }
 
-export interface SpecParamInput {
-  appId?: string;
-  cpuApply: string;
-  cpuLimit: string;
-  description?: string;
-  memoryApply: string;
-  memoryLimit: string;
-  nodeApply: number;
-  parameterName: string;
-  serviceName: string;
-  templateMatch: string;
-}
-
-export interface SpecParamView {
-  appId: string;
-  cpuApply: string;
-  cpuLimit: string;
-  description?: string;
-  id: string;
-  memoryApply: string;
-  memoryLimit: string;
-  nodeApply: number;
-  parameterName: string;
-  serviceName: string;
-  templateMatch: string;
-  updatedAt: string;
-  updatedBy?: string;
-}
-
 export interface StackCommandJob {
   commandId: string;
   commandName: string;
-  exitCode?: number;
   finishedAt?: string;
-  hostName?: string;
   jobId: string;
   stackId: string;
   status: string;
-  targetId?: string;
   targets?: StackCommandJobTarget[];
   templateId: string;
   templateVersion: string;
@@ -4194,12 +3954,10 @@ export interface StepWaiver {
 export interface SystemEnvironmentView {
   appId: string;
   builtin: boolean;
-  changeApprovalRequired: boolean;
   class: string;
   defaultTarget: string;
   description: string;
   id: string;
-  legacyDelivery: boolean;
   localDeploymentParameters: boolean;
   maintenanceReadOnly: boolean;
   name: string;
@@ -4248,18 +4006,6 @@ export interface Target {
   targetKey: string;
   targetKind: string;
   updatedAt: string;
-}
-
-export interface TemplateAttachmentCandidate {
-  id: string;
-  name: string;
-  sha256: string;
-  sizeBytes: number;
-}
-
-export interface TemplateAttachmentCandidates {
-  items: TemplateAttachmentCandidate[];
-  nextCursor?: string;
 }
 
 export interface TemplateParam {
@@ -4336,28 +4082,6 @@ export interface TokenView {
   scopeEnvs?: string[];
   scopePermissions?: string[];
   tokenPrefix: string;
-}
-
-export interface UnifiedArtifactRecord {
-  appId: string;
-  artifactType: string;
-  createdAt: string;
-  createdBy: string;
-  digest: string;
-  fileType?: string;
-  filename: string;
-  id: string;
-  metadata?: Record<string, unknown>;
-  name: string;
-  projectId: string;
-  releaseNotes?: string;
-  sizeBytes: number;
-  source: string;
-  storageKind: string;
-  storageLocation: string;
-  updatedAt: string;
-  updatedBy: string;
-  version: string;
 }
 
 export interface UnifiedDictionaryItem {
@@ -4564,16 +4288,13 @@ export interface VersionProductVersion {
   description?: string;
   disabledAt?: string;
   disabledBy?: string;
-  envId?: string;
   files?: VersionFile[];
-  formatVersion: number;
   id: string;
   manifestSha256: string;
   name: string;
   notice?: string;
   parameters?: ParamDefinition[];
   product: string;
-  scope: string;
   scripts?: ScriptEntry[];
   services?: ServiceSpec[];
   signatureAlgorithm?: string;
@@ -4589,13 +4310,10 @@ export interface VersionProductVersionListItem {
   deployment?: VersionVersionDeployment;
   description?: string;
   disabledAt?: string;
-  envId?: string;
-  formatVersion: number;
   id: string;
   manifestSha256: string;
   name: string;
   product: string;
-  scope: "platform" | "env_local";
   serviceCount: number;
   signatureAlgorithm?: string;
   signedVerified: boolean;
@@ -4703,14 +4421,6 @@ export interface groupReference {
   version?: string;
 }
 
-export interface opsItem {
-  at: string;
-  id: string;
-  kind: string;
-  name: string;
-  state: string;
-}
-
 export interface releasePage {
   items?: ReleaseRecord[];
   next: string;
@@ -4731,9 +4441,6 @@ export interface templateVersionRow {
 }
 
 export interface APIPaths {
-  "/account/revoke": {
-    post: { operationId: "postAccountRevoke"; scope: "authenticated"; error: ErrorEnvelope };
-  };
   "/accounts": {
     get: { operationId: "getAccounts"; scope: "platform"; error: ErrorEnvelope };
     post: { operationId: "postAccounts"; scope: "platform"; error: ErrorEnvelope };
@@ -4783,12 +4490,6 @@ export interface APIPaths {
   };
   "/environments/{project}/audit-logs": {
     get: { operationId: "getEnvironmentsProjectAuditLogs"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/changes": {
-    get: { operationId: "getEnvironmentsProjectChanges"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/changes/{change}": {
-    get: { operationId: "getEnvironmentsProjectChangesChange"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/check-metrics": {
     get: { operationId: "getEnvironmentsProjectCheckMetrics"; scope: "environment"; error: ErrorEnvelope };
@@ -4857,9 +4558,6 @@ export interface APIPaths {
   "/environments/{project}/cmdb/topology/{id}": {
     delete: { operationId: "deleteEnvironmentsProjectCmdbTopologyId"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsProjectCmdbTopologyId"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/cmdb/topology/{id}/name": {
-    put: { operationId: "putEnvironmentsProjectCmdbTopologyIdName"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/config-center/items": {
     get: { operationId: "getEnvironmentsProjectConfigCenterItems"; scope: "environment"; error: ErrorEnvelope };
@@ -4948,14 +4646,6 @@ export interface APIPaths {
   };
   "/environments/{project}/delivery/params/services/{id}/reveal": {
     post: { operationId: "revealDeliveryServiceParam"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/delivery/params/specs": {
-    get: { operationId: "listDeliverySpecParams"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "createDeliverySpecParam"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/delivery/params/specs/{id}": {
-    delete: { operationId: "deleteDeliverySpecParam"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "updateDeliverySpecParam"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/delivery/projects": {
     get: { operationId: "listDeliveryProjectsV2"; scope: "environment"; error: ErrorEnvelope };
@@ -5061,9 +4751,6 @@ export interface APIPaths {
   "/environments/{project}/deploy/step-types": {
     get: { operationId: "listDeployStepTypes"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/template-attachments/candidates": {
-    get: { operationId: "listDeployTemplateAttachmentCandidates"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/environments/{project}/deploy/templates": {
     get: { operationId: "listDeployTemplates"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
@@ -5125,9 +4812,6 @@ export interface APIPaths {
   };
   "/environments/{project}/executions/{type}/{id}": {
     get: { operationId: "getEnvironmentsProjectExecutionsTypeId"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/gateway": {
-    get: { operationId: "getEnvironmentsProjectGateway"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/gateway/calls": {
     get: { operationId: "getEnvironmentsProjectGatewayCalls"; scope: "environment"; error: ErrorEnvelope };
@@ -5206,6 +4890,9 @@ export interface APIPaths {
     get: { operationId: "getEnvironmentsProjectHostsHostId"; scope: "resource"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsProjectHostsHostId"; scope: "resource"; error: ErrorEnvelope };
   };
+  "/environments/{project}/hosts/{hostId}/history": {
+    get: { operationId: "getEnvironmentsProjectHostsHostIdHistory"; scope: "resource"; error: ErrorEnvelope };
+  };
   "/environments/{project}/hosts/{hostId}/lifecycle": {
     put: { operationId: "putEnvironmentsProjectHostsHostIdLifecycle"; scope: "resource"; error: ErrorEnvelope };
   };
@@ -5239,15 +4926,6 @@ export interface APIPaths {
   };
   "/environments/{project}/integrations/{kind}/test": {
     post: { operationId: "postEnvironmentsProjectIntegrationsKindTest"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/inventory": {
-    get: { operationId: "getEnvironmentsProjectInventory"; scope: "resource"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/inventory/commands": {
-    post: { operationId: "postEnvironmentsProjectInventoryCommands"; scope: "resource"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/inventory/{object}/history": {
-    get: { operationId: "getEnvironmentsProjectInventoryObjectHistory"; scope: "resource"; error: ErrorEnvelope };
   };
   "/environments/{project}/k8s/drift-check": {
     post: { operationId: "runK8sDriftCheck"; scope: "environment"; error: ErrorEnvelope };
@@ -5353,9 +5031,6 @@ export interface APIPaths {
   "/environments/{project}/notification-options": {
     get: { operationId: "listNotificationOptions"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/operations": {
-    get: { operationId: "getEnvironmentsProjectOperations"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/environments/{project}/ops/accounts": {
     get: { operationId: "listOpsAccounts"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createOpsAccount"; scope: "environment"; error: ErrorEnvelope };
@@ -5398,18 +5073,12 @@ export interface APIPaths {
   "/environments/{project}/ops/file-dispatch/repository-files": {
     get: { operationId: "listOpsRepositoryFiles"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/jobs": {
-    get: { operationId: "listOpsJobs"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/environments/{project}/ops/scripts": {
     get: { operationId: "getEnvironmentsProjectOpsScripts"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectOpsScripts"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/ops/scripts/candidates": {
     get: { operationId: "listOpsScriptCandidates"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/ops/scripts/import-legacy": {
-    post: { operationId: "postEnvironmentsProjectOpsScriptsImportLegacy"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/ops/scripts/nodes/{nodeId}/rotate-key": {
     post: { operationId: "postEnvironmentsProjectOpsScriptsNodesNodeIdRotateKey"; scope: "environment"; error: ErrorEnvelope };
@@ -5444,9 +5113,6 @@ export interface APIPaths {
   };
   "/environments/{project}/product-versions/candidates": {
     get: { operationId: "listEnvironmentProductVersionCandidates"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/product-versions/import-v1": {
-    post: { operationId: "postEnvironmentsProjectProductVersionsImportV1"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/product-versions/{id}/files": {
     get: { operationId: "listEnvironmentProductVersionFiles"; scope: "environment"; error: ErrorEnvelope };
@@ -5526,9 +5192,6 @@ export interface APIPaths {
   "/environments/{project}/settings/commands": {
     post: { operationId: "postEnvironmentsProjectSettingsCommands"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/settings/parameters/{environment}/{tag}": {
-    get: { operationId: "getEnvironmentsProjectSettingsParametersEnvironmentTag"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/environments/{project}/site/certificates": {
     get: { operationId: "getEnvironmentsProjectSiteCertificates"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectSiteCertificates"; scope: "environment"; error: ErrorEnvelope };
@@ -5538,12 +5201,6 @@ export interface APIPaths {
   };
   "/environments/{project}/site/inventory/acknowledge": {
     post: { operationId: "postEnvironmentsProjectSiteInventoryAcknowledge"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/site/inventory/bootstrap-inferred": {
-    post: { operationId: "postEnvironmentsProjectSiteInventoryBootstrapInferred"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/site/inventory/confirm": {
-    post: { operationId: "postEnvironmentsProjectSiteInventoryConfirm"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/site/inventory/running-specs": {
     get: { operationId: "getEnvironmentsProjectSiteInventoryRunningSpecs"; scope: "environment"; error: ErrorEnvelope };
@@ -5560,14 +5217,6 @@ export interface APIPaths {
   };
   "/environments/{project}/site/prechecks/{runId}/items/{itemId}/waive": {
     post: { operationId: "postEnvironmentsProjectSitePrechecksRunIdItemsItemIdWaive"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/software-artifacts": {
-    get: { operationId: "getEnvironmentsProjectSoftwareArtifacts"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectSoftwareArtifacts"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/software-artifacts/{id}": {
-    delete: { operationId: "deleteEnvironmentsProjectSoftwareArtifactsId"; scope: "environment"; error: ErrorEnvelope };
-    get: { operationId: "getEnvironmentsProjectSoftwareArtifactsId"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/software-packages/{sha512}": {
     put: { operationId: "putEnvironmentsProjectSoftwarePackagesSha512"; scope: "environment"; error: ErrorEnvelope };
@@ -5641,9 +5290,6 @@ export interface APIPaths {
   };
   "/openapi.json": {
     get: { operationId: "getOpenAPISpec"; scope: "authenticated"; error: ErrorEnvelope };
-  };
-  "/session": {
-    get: { operationId: "getSession"; scope: "authenticated"; error: ErrorEnvelope };
   };
   "/session/environment": {
     post: { operationId: "postSessionEnvironment"; scope: "authenticated"; error: ErrorEnvelope };
@@ -5763,9 +5409,6 @@ export interface APIPaths {
   };
   "/system/product-versions/{id}/disabled": {
     put: { operationId: "putSystemProductVersionsIdDisabled"; scope: "platform"; error: ErrorEnvelope };
-  };
-  "/system/roles": {
-    get: { operationId: "getSystemRoles"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/scheduler/status": {
     get: { operationId: "getSystemSchedulerStatus"; scope: "platform"; error: ErrorEnvelope };

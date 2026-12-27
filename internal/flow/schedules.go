@@ -144,7 +144,7 @@ func (s *Service) listSchedules(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+scheduleFields+scheduleJoin+` WHERE s.project_id=$1 AND s.state<>'cancelled' ORDER BY s.created_at DESC,s.id LIMIT 300`, r.PathValue("project"))
 	if err != nil {
-		httpx.InventoryError(w, err)
+		httpx.StoreError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -152,13 +152,13 @@ func (s *Service) listSchedules(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		x, err := scanScheduleRecord(rows)
 		if err != nil {
-			httpx.InventoryError(w, err)
+			httpx.StoreError(w, err)
 			return
 		}
 		items = append(items, x)
 	}
 	if err := rows.Err(); err != nil {
-		httpx.InventoryError(w, err)
+		httpx.StoreError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, items)
@@ -171,13 +171,13 @@ func (s *Service) getSchedule(w http.ResponseWriter, r *http.Request) {
 	ctx, project, id := r.Context(), r.PathValue("project"), r.PathValue("schedule")
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		httpx.InventoryError(w, err)
+		httpx.StoreError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	schedule, err := scanScheduleRecord(tx.QueryRowContext(ctx, `SELECT `+scheduleFields+scheduleJoin+` WHERE s.project_id=$1 AND s.id=$2`, project, id))
 	if err != nil {
-		httpx.InventoryError(w, err)
+		httpx.StoreError(w, err)
 		return
 	}
 	occurrences, err := listScheduleOccurrences(ctx, tx, project, id)
@@ -185,7 +185,7 @@ func (s *Service) getSchedule(w http.ResponseWriter, r *http.Request) {
 		err = tx.Commit()
 	}
 	if err != nil {
-		httpx.InventoryError(w, err)
+		httpx.StoreError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"schedule": schedule, "occurrences": occurrences})
@@ -342,17 +342,17 @@ func (s *Service) createSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	calendar, err := normalizeSchedule(&in)
 	if err != nil {
-		httpx.InventoryError(w, err)
+		httpx.StoreError(w, err)
 		return
 	}
 	key, err := release.ReleaseRequestKey(r)
 	if err != nil {
-		httpx.InventoryError(w, err)
+		httpx.StoreError(w, err)
 		return
 	}
 	schedule, created, err := s.CreateScheduleInProject(r.Context(), r.PathValue("project"), actor.ID, key, in, calendar)
 	if err != nil {
-		httpx.InventoryError(w, err)
+		httpx.StoreError(w, err)
 		return
 	}
 	status := http.StatusOK
@@ -466,12 +466,12 @@ func (s *Service) updateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	calendar, err := normalizeSchedule(&in)
 	if err != nil {
-		httpx.InventoryError(w, err)
+		httpx.StoreError(w, err)
 		return
 	}
 	updated, err := s.ReplaceSchedule(r.Context(), r.PathValue("project"), r.PathValue("schedule"), actor.ID, in, calendar)
 	if err != nil {
-		httpx.InventoryError(w, err)
+		httpx.StoreError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, updated)

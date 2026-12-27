@@ -100,12 +100,11 @@ export function useOperations(access: Context) {
     )
       return
     if (name || prod.isProd) {
-      const content =
-        name && view.commandMode === 'modern'
-          ? J.confirmTargets
-              .replace('{count}', String(view.commandTargets.length))
-              .replace('{hosts}', view.commandTargets.map((t) => t.host).join(J.sep))
-          : undefined
+      const content = name
+        ? J.confirmTargets
+            .replace('{count}', String(view.commandTargets.length))
+            .replace('{hosts}', view.commandTargets.map((t) => t.host).join(J.sep))
+        : undefined
       const ok = await confirm({
         title: name ? D.opsCmdConfirm(name) : L.confirm,
         content,
@@ -124,13 +123,10 @@ export function useOperations(access: Context) {
       if (name) {
         setJob(undefined)
         setCommandError('')
-        const body =
-          view.commandMode === 'modern'
-            ? {
-                expectedBinding: view.commandBinding,
-                ...(prod.confirmEnvironment ? { confirmEnvironment: prod.confirmEnvironment } : {}),
-              }
-            : { confirmEnvironment: prod.confirmEnvironment }
+        const body = {
+          expectedBinding: view.commandBinding,
+          confirmEnvironment: prod.confirmEnvironment,
+        }
         const response = await runStackOpsCommand(env, id, name, body, token.signal)
         if (!active()) return
         const target = accepted(response, access, view, name)

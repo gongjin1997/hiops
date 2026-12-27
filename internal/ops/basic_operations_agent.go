@@ -70,14 +70,13 @@ func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Reque
 	}
 	if !scriptRegistryColumnsExist(r.Context(), tx) {
 		bundle := agentproto.SignedScriptRegistry{
-			Version:        agentproto.ScriptRegistryVersion,
-			NodeID:         a.id,
-			ProjectID:      a.project,
-			KeyVersion:     keyState.KeyVersion,
-			Revision:       1,
-			IssuedAt:       time.Now().UTC(),
-			LegacyImported: keyState.LegacyImported,
-			Scripts:        []agentproto.SignedScriptEntry{},
+			Version:    agentproto.ScriptRegistryVersion,
+			NodeID:     a.id,
+			ProjectID:  a.project,
+			KeyVersion: keyState.KeyVersion,
+			Revision:   1,
+			IssuedAt:   time.Now().UTC(),
+			Scripts:    []agentproto.SignedScriptEntry{},
 		}
 		if err := agentproto.SignScriptRegistry(&bundle, keyState.Key); err != nil {
 			httpx.InternalError(w, err)
@@ -86,7 +85,7 @@ func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Reque
 		writeScriptRegistry(w, r, &bundle, keyState.PendingDelivery)
 		return
 	}
-	bundle, err := BuildSignedScriptRegistryTx(r.Context(), tx, a.project, a.app, a.id, a.env, keyState.Key, keyState.KeyVersion, keyState.LegacyImported)
+	bundle, err := BuildSignedScriptRegistryTx(r.Context(), tx, a.project, a.app, a.id, a.env, keyState.Key, keyState.KeyVersion)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -219,7 +218,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		work, allowed = hostaction.Claim(ctx, tx, s.CredentialKey, a.project, a.app, a.id, a.name, id, job, fingerprint)
 		if !allowed {
 			out := hostaction.Project(agentproto.OperationResult{})
-			if err := completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, task: task, kind: kind}, a.name, out); err != nil || tx.Commit() != nil {
+			if err := completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, task: task, kind: kind}, out); err != nil || tx.Commit() != nil {
 				httpx.Fail(w, 503, "主机操作待核对")
 				return
 			}
@@ -230,7 +229,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(fingerprint, collect.Prefix) {
 		options, err := collect.ClaimOptions(r, tx, a.project, a.app, id)
 		if err != nil {
-			err = completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, task: task, kind: kind}, a.name, agentproto.OperationResult{Message: "文件收集授权已失效"})
+			err = completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, task: task, kind: kind}, agentproto.OperationResult{Message: "文件收集授权已失效"})
 			if err == nil {
 				err = tx.Commit()
 			}
@@ -258,7 +257,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 			refused = "节点程序版本过旧，升级后才能核对文件"
 		}
 		if refused != "" {
-			if err := completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, task: task, kind: kind}, a.name,
+			if err := completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, task: task, kind: kind},
 				agentproto.OperationResult{Message: refused}); err != nil {
 				httpx.InternalError(w, err)
 				return
@@ -411,7 +410,7 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 	var out agentproto.OperationResult
 	err := collect.Receive(r, tx, s.CredentialKey, a.project, a.app, c.id, digest, func(result agentproto.OperationResult) error {
 		out = result
-		return completeBasicTarget(ctx, tx, c, a.name, result)
+		return completeBasicTarget(ctx, tx, c, result)
 	})
 	if err != nil {
 		httpx.Fail(w, 422, "授权已失效或文件未通过核验")
@@ -551,7 +550,7 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		out = agentproto.OperationResult{Canceled: out.Canceled, Message: message}
 	}
 	published := PublicStackConfigResult(c.fingerprint, out)
-	if e = completeBasicTarget(r.Context(), tx, c, a.name, published); e != nil {
+	if e = completeBasicTarget(r.Context(), tx, c, published); e != nil {
 		httpx.InternalError(w, e)
 		return
 	}
@@ -562,7 +561,7 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, out)
 }
 
-func completeBasicTarget(ctx context.Context, tx *sql.Tx, c BasicClaim, host string, out agentproto.OperationResult) error {
+func completeBasicTarget(ctx context.Context, tx *sql.Tx, c BasicClaim, out agentproto.OperationResult) error {
 	state := "fail"
 	if out.Success {
 		state = "success"
@@ -574,11 +573,6 @@ func completeBasicTarget(ctx context.Context, tx *sql.Tx, c BasicClaim, host str
 		return e
 	}
 	if _, e = tx.ExecContext(ctx, "UPDATE ops_basic_targets SET status=$2,receipt=$3,finished_at=clock_timestamp() WHERE id=$1", c.id, state, string(raw)); e != nil {
-		return e
-	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO ops_task_logs(task_oid,source,type,status,server_name,executed_result,created_date)
- VALUES($1,'hiops-agent',$2,$3,$4,
- jsonb_build_array($5::jsonb||jsonb_build_object('time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS'),'logtype',$3::text))::text,clock_timestamp())`, c.task, c.kind, state, host, string(raw)); e != nil {
 		return e
 	}
 	if !out.Success {
@@ -632,8 +626,7 @@ func (s *Service) ExpireBasicJob(ctx context.Context) (bool, error) {
 	if e != nil {
 		return false, e
 	}
-	_, e = tx.ExecContext(ctx, `WITH expired AS (UPDATE ops_basic_targets SET status='fail',finished_at=clock_timestamp(),receipt='{"success":false,"message":"作业超时，节点结果未确认"}' WHERE job=$1 AND status IN ('queued','running') RETURNING task,node_name,receipt)
- INSERT INTO ops_task_logs(task_oid,type,source,status,server_name,executed_result,created_date) SELECT task,'timeout','Go','fail',node_name,jsonb_build_array(receipt||jsonb_build_object('logtype','fail','time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS')))::text,clock_timestamp() FROM expired`, job)
+	_, e = tx.ExecContext(ctx, `UPDATE ops_basic_targets SET status='fail',finished_at=clock_timestamp(),receipt='{"success":false,"message":"作业超时，节点结果未确认"}' WHERE job=$1 AND status IN ('queued','running')`, job)
 	if e != nil {
 		return false, e
 	}
@@ -678,7 +671,7 @@ func (s *Service) receiveStream(w http.ResponseWriter, r *http.Request, tx *sql.
 	var out agentproto.OperationResult
 	err = transfer.Finalize(r, finish, func(result agentproto.OperationResult) error {
 		out = result
-		return completeBasicTarget(r.Context(), finish, latest, node.name, result)
+		return completeBasicTarget(r.Context(), finish, latest, result)
 	})
 	if errors.Is(err, collect.ErrDenied) {
 		httpx.Fail(w, 409, "收集任务已取消或授权已失效")

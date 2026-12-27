@@ -180,16 +180,16 @@ func ChangeHTTP(w http.ResponseWriter, err error) {
 	InternalError(w, err)
 }
 
-// InventoryError maps PostgreSQL unique/FK/check errors to 409/422 before falling back to ChangeHTTP.
-func InventoryError(w http.ResponseWriter, err error) {
+// StoreError maps PostgreSQL unique/FK/check errors to 409/422 before falling back to ChangeHTTP.
+func StoreError(w http.ResponseWriter, err error) {
 	var p *pq.Error
 	if errors.As(err, &p) {
 		switch p.Code {
 		case "23505":
-			Fail(w, http.StatusConflict, "名称、资产标识或独占分配发生冲突")
+			Fail(w, http.StatusConflict, "和已有的记录冲突，名称或标识可能重复")
 			return
 		case "23503", "23514":
-			Fail(w, http.StatusUnprocessableEntity, "引用的对象、拓扑树或输入无效")
+			Fail(w, http.StatusUnprocessableEntity, "输入无效：引用的对象不存在，或内容不符合要求")
 			return
 		}
 	}

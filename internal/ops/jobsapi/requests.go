@@ -75,6 +75,5 @@ type FileCollectRequest struct {
 	Name               string   `json:"name,omitempty" label:"作业名称"`
 	Hosts              []string `json:"hosts" label:"当前环境受管节点" required:"true"`
 	Path               string   `json:"path" label:"待收集的单个文件" required:"true" minLength:"1" desc:"默认使用 /opt/hiops/files/ 内路径，选目录后传目录内的相对路径"`
-	ExecuteUser        string   `json:"executeUser,omitempty" label:"执行账号（已停用）" desc:"不再使用，传了也忽略：每台节点用节点程序自己的运行账号读文件，root 也可以"`
 	ConfirmEnvironment string   `json:"confirmEnvironment,omitempty" label:"生产环境确认名称"`
 }

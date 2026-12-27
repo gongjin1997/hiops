@@ -24,9 +24,8 @@ const env: SystemEnvironment = {
   localDeploymentParameters: false,
   protected: false,
   maintenanceReadOnly: false,
-  changeApprovalRequired: false,
-  legacyDelivery: false,
   stageRoot: '/srv/stage',
+  builtin: false,
   revision: 8,
 }
 const write = 'system.environment:write'
@@ -275,20 +274,6 @@ it.each(['', ' /opt/stage// '])('新建路径 %s 按 POST 201 和详情 GET 200 
   })
   expect(calls[1]).toMatchObject({ target: path + '/env%2F42', method: 'GET' })
 })
-it('老服务未返回字段，不把默认目录当作已知值，不写入未改路径或提示成功', async () => {
-  const { calls } = mount([ok({ description: '更新', stageRoot: undefined })], {
-    ...env,
-    stageRoot: undefined,
-  })
-  expect(field('stageRoot').value).toBe('')
-  expect(screen.getByText(M.legacy, { exact: false })).toBeTruthy()
-  change('description', '更新')
-  click('保存')
-  await screen.findByText(M.oldResponse)
-  expect(calls[0].body).toEqual({ description: '更新', revision: 8 })
-  expect(calls).toHaveLength(1)
-  expect(screen.queryByText('环境信息已更新')).toBeNull()
-})
 it.each(['环境已更新，请刷新后重试', '冲突'])(
   '409 保留修改，明确选择后重新读取最新版本 %s',
   async (text) => {
@@ -378,7 +363,7 @@ it.each([
   const { calls, onClose } = mount([reply])
   root('/new')
   click('保存')
-  await screen.findByText(mode === 'missing' ? M.oldResponse : M.uncertain)
+  await screen.findByText(mode === 'missing' ? M.uncertain : M.uncertain)
   expect(calls).toHaveLength(1)
   expect(onClose).not.toHaveBeenCalled()
   expect(field('stageRoot').disabled).toBe(true)
@@ -492,7 +477,7 @@ it('确认清空时同环境修订已前进，保留输入不写旧号', async (
   await screen.findByText(M.conflict)
   expect(calls).toHaveLength(0)
 })
-it('新建旧版回执缺目录时不能以返回的编号自动读取或重试', async () => {
+it('新建回执缺目录时不能以返回的编号自动读取或重试', async () => {
   const { calls, onClose } = mount(
     [ok({ stageRoot: undefined, revision: 1, name: '新环境' }, 201)],
     null,
@@ -500,7 +485,7 @@ it('新建旧版回执缺目录时不能以返回的编号自动读取或重试'
   change('name', '新环境')
   root('/srv/unit')
   click('新建')
-  await screen.findByText(M.oldResponse)
+  await screen.findByText(M.uncertain)
   expect(screen.queryByText(M.inspect)).toBeNull()
   expect(calls.map((c) => c.method)).toEqual(['POST'])
   expect(onClose).not.toHaveBeenCalled()

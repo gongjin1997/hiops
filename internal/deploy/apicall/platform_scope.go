@@ -114,7 +114,7 @@ func (p *Platform) Available(ctx context.Context, env, app string) bool {
 // Resolve a PAT only at admission. Only its database ID is sealed. The
 // current account, grant, expiry and revocation are authoritative afterwards.
 func TokenID(r *http.Request, db *sql.DB, actor string, raw string) (string, error) {
-	if db == nil || actor == "" || store.SubjectTypeFromContext(r.Context()) == store.SubjectTypeServiceAccount {
+	if db == nil || actor == "" {
 		return "", unavailable
 	}
 	if raw == "" {

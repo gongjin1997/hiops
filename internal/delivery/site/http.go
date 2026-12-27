@@ -52,10 +52,9 @@ func init() {
 					"version":         map[string]any{"type": "string"},
 					"previousVersion": map[string]any{"type": "string"},
 					"runningReplicas": map[string]any{"type": "integer"},
-					"sourceStatus":    map[string]any{"type": "string", "enum": []string{LedgerSourceVerified, LedgerSourceInferred, LedgerSourceReconciled}},
 					"externalChanges": map[string]any{"type": "integer"},
 				},
-				"required": []string{"envId", "serviceName", "targetKey", "version", "sourceStatus"},
+				"required": []string{"envId", "serviceName", "targetKey", "version"},
 			},
 		},
 	})
@@ -169,30 +168,6 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		EnvParam:   "project",
 		Summary:    "从现网台账读取各服务运行中的副本数与资源规格",
 	}, s.handleGetRunningSpecs)
-
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method:     http.MethodPost,
-		Pattern:    "/environments/{project}/site/inventory/bootstrap-inferred",
-		Permission: perm.PermDeliveryProjectWrite,
-		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
-		Idempotent: true,
-		Summary:    "从历史成功工程和堆栈记录推断生成存量台账（标为推断待确认）",
-		Request:    BootstrapInferredRequest{},
-	}, s.handleBootstrapInferred)
-
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method:  http.MethodPost,
-		Pattern: "/environments/{project}/site/inventory/confirm", Response: struct {
-			Confirmed bool `json:"confirmed"`
-		}{},
-		Permission: perm.PermDeliveryProjectWrite,
-		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
-		Idempotent: true,
-		Summary:    "人工核对确认推断的现网台账记录",
-		Request:    ConfirmInferredRequest{},
-	}, s.handleConfirmInferred)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodPost,
@@ -378,58 +353,6 @@ func (s *Service) handleGetRunningSpecs(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
-}
-
-func (s *Service) handleBootstrapInferred(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	var req BootstrapInferredRequest
-	if !httpx.DecodeLimit(w, r, &req, 64<<10) {
-		return
-	}
-	res, err := s.BootstrapInferredInventory(r.Context(), r.PathValue("project"), req.Product, actor.ID, actor.Name, actorSubj(r))
-	if errors.Is(err, ErrBootstrapNeedsProduct) {
-		httpx.FailField(w, "product", "请先选择产品版本再推断存量")
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, res)
-}
-
-func (s *Service) handleConfirmInferred(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	var req ConfirmInferredRequest
-	if !httpx.DecodeLimit(w, r, &req, 64<<10) {
-		return
-	}
-	var fe httpx.FieldErrors
-	if strings.TrimSpace(req.ServiceName) == "" {
-		fe.Add("serviceName", "服务名称不能为空")
-	}
-	if strings.TrimSpace(req.TargetKey) == "" {
-		fe.Add("targetKey", "目标标识不能为空")
-	}
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	if err := s.ConfirmInferredEntry(r.Context(), r.PathValue("project"), strings.TrimSpace(req.ServiceName), strings.TrimSpace(req.TargetKey), actor.ID, actor.Name, actorSubj(r)); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "现网台账条目不存在", nil)
-			return
-		}
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"confirmed": true})
 }
 
 func (s *Service) handleAcknowledgeExternalEvents(w http.ResponseWriter, r *http.Request) {

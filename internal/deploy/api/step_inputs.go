@@ -31,8 +31,6 @@ type scriptInput struct {
 }
 
 type fileInput struct {
-	FilePath             string `json:"filePath" choice:"source"`
-	KittingFile          string `json:"kittingFile" choice:"source"`
 	RepositoryFileID     string `json:"repositoryFileId" choice:"source" requiredFor:"repositoryFileSha256"`
 	RepositoryFileSHA256 string `json:"repositoryFileSha256" choice:"source" requiredFor:"repositoryFileId"`
 	TargetPath           string `json:"targetPath" required:"true"`
@@ -128,9 +126,6 @@ func stepFields(typ string) []inputField {
 		item := inputField{Key: key, Type: kind, Required: f.Tag.Get("required") == "true", Choice: f.Tag.Get("choice")}
 		if raw := f.Tag.Get("requiredFor"); raw != "" {
 			item.RequiredFor = strings.Split(raw, ",")
-		}
-		if typ == "sendFile" && key == "kittingFile" {
-			item.UnavailableReason = missingKitContext
 		}
 		out = append(out, item)
 	}

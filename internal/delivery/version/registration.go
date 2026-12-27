@@ -34,7 +34,7 @@ func registrationError(err error) error {
 type registrationActor struct{ id, name, kind string }
 
 func (a registrationActor) allow(ctx context.Context, db iam.AuthzQueryer, env, permission string) error {
-	if (a.kind != "" && a.kind != store.SubjectTypeUser && a.kind != store.SubjectTypePersonalToken) || store.SubjectTypeFromContext(ctx) == store.SubjectTypeServiceAccount {
+	if a.kind != "" && a.kind != store.SubjectTypeUser && a.kind != store.SubjectTypePersonalToken {
 		return errRegistrationDenied
 	}
 	scope := perm.ScopeEnvironment
@@ -150,8 +150,8 @@ func (t registrationTarget) visibleVersion(ctx context.Context, tx *sql.Tx, id s
 	if !validVersionID(id) {
 		return ProductVersion{}, sql.ErrNoRows
 	}
-	var visible bool
-	if err := tx.QueryRowContext(ctx, `SELECT true FROM delivery_product_versions WHERE id=$2 AND `+environmentVersionFilter+` FOR SHARE`, t.env, id).Scan(&visible); err != nil {
+	var ready bool
+	if err := tx.QueryRowContext(ctx, `SELECT true FROM delivery_product_versions WHERE id=$1 AND `+readyVersion+` FOR SHARE`, id).Scan(&ready); err != nil {
 		return ProductVersion{}, err
 	}
 	return loadVersion(ctx, tx, id)

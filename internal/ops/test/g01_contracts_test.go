@@ -103,7 +103,6 @@ func TestOpsDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		{"PUT", "/environments/{project}/ops/scripts/{scriptId}"},
 		{"POST", "/environments/{project}/ops/scripts/{scriptId}/actions/revoke"},
 		{"POST", "/environments/{project}/ops/scripts/precheck"},
-		{"POST", "/environments/{project}/ops/scripts/import-legacy"},
 		{"POST", "/environments/{project}/ops/scripts/nodes/{nodeId}/rotate-key"},
 	}
 
@@ -132,21 +131,6 @@ func TestOpsDomainG01ContractsAndTitlesOffline(t *testing.T) {
 					t.Fatalf("schema %s missing required field %q (got %v)", want.schema, field, gotReq)
 				}
 			}
-		}
-	}
-
-	// Verify nested OpsLegacyScriptEntry is reflected with Chinese titles on all fields.
-	importSchema := doc.Components.Schemas["OpsLegacyScriptImportRequest"].(map[string]any)
-	entriesProp := importSchema["properties"].(map[string]any)["entries"].(map[string]any)
-	itemsRef := entriesProp["items"].(map[string]any)["$ref"]
-	if itemsRef != "#/components/schemas/OpsLegacyScriptEntry" {
-		t.Fatalf("entries items $ref = %v, want OpsLegacyScriptEntry", itemsRef)
-	}
-	entryProps := doc.Components.Schemas["OpsLegacyScriptEntry"].(map[string]any)["properties"].(map[string]any)
-	for name, rawProp := range entryProps {
-		title, _ := rawProp.(map[string]any)["title"].(string)
-		if !hasHanOps(title) {
-			t.Fatalf("OpsLegacyScriptEntry.%s missing Chinese title: %q", name, title)
 		}
 	}
 

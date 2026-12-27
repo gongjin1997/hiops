@@ -402,7 +402,7 @@ func (s *Supervisor) Launch(ctx context.Context) (string, string, error) {
 	opts := s.opts.Agent
 	args := []string{"-server", opts.ServerURL, "-node", opts.NodeID, "-root", opts.Root,
 		"-services-file", opts.ServicesFile, "-exchange-root", opts.ExchangeRoot, "-exchange-prefix", opts.ExchangePrefix,
-		"-operations-file", opts.OperationsFile, "-peer-checks-file", opts.PeerChecksFile}
+		"-peer-checks-file", opts.PeerChecksFile}
 	if opts.AllowInsecureHTTP {
 		args = append(args, "-allow-http")
 	}

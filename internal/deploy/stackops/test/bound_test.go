@@ -25,7 +25,6 @@ import (
 const (
 	stackBase   = "/api/v1/environments/main/deploy/"
 	newURL      = stackBase + "stacks/stack-new/ops"
-	oldURL      = stackBase + "stacks/stack-old/ops"
 	cfgURL      = stackBase + "templates/tpl-demo/stack-ops?version=v1"
 	checkSuffix = "/status/check"
 	four        = `{"templateVersion":"v1","commands":[],"statusChecks":[
@@ -71,13 +70,8 @@ func setup(t *testing.T) *fixture {
     CREATE TABLE deploy_templates(id text,family text,payload jsonb);
     INSERT INTO deploy_templates VALUES ('tpl-demo','dp_appmodel_t','{"appId":"app-demo","version":"v1","name":"demo","parameters":[{"key":"nodes","type":"host","label":"nodes"}],"steps":[{"key":"install","type":"script","config":{"hosts":"${nodes}","scriptId":"script-demo"}},{"key":"side","type":"script","config":{"hosts":["aux"],"scriptId":"script-demo"}}]}');
     CREATE TABLE deploy_stacks(id text PRIMARY KEY,family text,payload jsonb);
-    CREATE TABLE deploy_stack_entries(id text PRIMARY KEY,payload jsonb);
-    CREATE TABLE deploy_stack_groups(id text PRIMARY KEY,payload jsonb);
-    INSERT INTO deploy_stack_entries VALUES ('stack-old','{"stackId":"stack-old","appId":"app-demo","groupId":"legacy","hostName":"host-1","hostIp":"192.0.2.1"}');
-    INSERT INTO deploy_stack_groups VALUES ('legacy','{"groupId":"legacy","appId":"app-demo","appModelId":"tpl-demo","amVersion":"v1","appStackId":["stack-old"]}');
     CREATE TABLE node_agents(id text,project_id text,name text,address text,environment text,token_hash text,disabled_at timestamptz,retired_at timestamptz);
     INSERT INTO node_agents SELECT 'node-'||i,'main','host-'||i,'192.0.2.'||i,'site','fixture',null,null FROM generate_series(1,3)i;
-    CREATE TABLE cmdb_inventory_assets(node_id text,project_id text,retired_at timestamptz);
     CREATE TABLE ops_scripts(id text,appid text,script_name text,type text,content text,sha256 text,script_status text,execute_user text,param_rules jsonb,registry_revision bigint);
     INSERT INTO ops_scripts VALUES ('script-demo','app-demo','demo','shell','SYNTHETIC',encode(sha256('SYNTHETIC'::bytea),'hex'),'approved','runner','{"zone":".*"}',7);
     CREATE TABLE exec_runs(id text,env_id text,kind text,source_ref text,actor text,status text,inputs_json jsonb);
@@ -197,26 +191,20 @@ func request(view map[string]any) string {
 func TestBoundStackFourKindsPostgres(t *testing.T) {
 	f := setup(t)
 	f.save(t)
-	for _, url := range []string{newURL, oldURL} {
-		before := f.read(t, url)
-		n := 2
-		if url == oldURL {
-			n = 1
-		}
-		if before["bindingState"] != "verified" || len(before["members"].([]any)) != n || before["checkState"] != "none" {
-			t.Fatal("members", url, before["bindingState"])
-		}
-		ack := f.expect(t, "POST", url+checkSuffix, request(before), 200)
-		after := f.read(t, url)
-		a, _ := json.Marshal(ack["results"])
-		got, _ := json.Marshal(after["statusCheckResults"])
-		if len(ack["results"].([]any)) != 4*n || string(a) != string(got) || ack["verdict"] != "passed" || after["checkSequence"] != float64(1) || after["serviceStatus"] != "normal" {
-			t.Fatal("readback")
-		}
-		f.expect(t, "POST", url+checkSuffix, request(before), 409)
+	before := f.read(t, newURL)
+	if before["bindingState"] != "verified" || len(before["members"].([]any)) != 2 || before["checkState"] != "none" {
+		t.Fatal("members", before["bindingState"])
 	}
-	if f.calls.Load() != 8 {
+	ack := f.expect(t, "POST", newURL+checkSuffix, request(before), 200)
+	after := f.read(t, newURL)
+	a, _ := json.Marshal(ack["results"])
+	got, _ := json.Marshal(after["statusCheckResults"])
+	if len(ack["results"].([]any)) != 8 || string(a) != string(got) || ack["verdict"] != "passed" || after["checkSequence"] != float64(1) || after["serviceStatus"] != "normal" {
+		t.Fatal("readback")
+	}
+	f.expect(t, "POST", newURL+checkSuffix, request(before), 409)
+	if f.calls.Load() != 4 {
 		t.Fatal("unexpected calls")
 	}
-	t.Log("evidence PUT same version and reopen four checks, v1 two members plus auxiliary excluded, legacy group one, 8 and 4 projected results match refresh, stale sequence denied")
+	t.Log("evidence PUT same version and reopen four checks, two members plus auxiliary excluded, 8 projected results match refresh, stale sequence denied")
 }

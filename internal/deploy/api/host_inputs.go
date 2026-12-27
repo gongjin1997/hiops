@@ -1,15 +1,12 @@
 package api
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hiops/internal/recordformat"
 	"maps"
 	"net/http"
 	"net/url"
@@ -23,7 +20,6 @@ import (
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/modelfile"
 	"hiops/internal/deploy/runconfig"
-	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
@@ -265,8 +261,8 @@ func (c stepContext) resolveVersionScriptExecUser(digest string) (string, error)
 	if err := c.controlDB.QueryRowContext(c.ctx, `SELECT EXISTS(
  SELECT 1 FROM delivery_version_scripts s
  JOIN delivery_product_versions v ON v.id = s.version_id
- WHERE s.version_id=$1 AND v.status='ready' AND (v.scope='platform' OR v.env_id=$2)
-   AND lower(s.sha256)=$3)`, c.sourceVersionID, c.env, digest).Scan(&inVersion); err != nil {
+ WHERE s.version_id=$1 AND v.status='ready'
+   AND lower(s.sha256)=$2)`, c.sourceVersionID, digest).Scan(&inVersion); err != nil {
 		return "", err
 	}
 	if !inVersion {
@@ -494,8 +490,6 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 	return map[string]any{"hosts": hosts, "scriptName": in.Name, "scriptType": typ, "scriptDigest": digest, "executeUser": in.User, "params": in.Params, "timeout": timeout}, nil
 }
 
-const missingKitContext = "当前模板执行入口没有工程齐套目录，不能解析此文件"
-
 func (c stepContext) file(e stepErrors) (map[string]any, error) {
 	var in fileInput
 	if !e.decode(&in) {
@@ -505,7 +499,6 @@ func (c stepContext) file(e stepErrors) (map[string]any, error) {
 	timeout := hostOptions(e, in.ExecUser)
 	if c.run {
 		in.TargetPath = modelfile.ModelFileContextField(in.TargetPath, c.actor, c.app)
-		in.FilePath = modelfile.ModelFileContextField(in.FilePath, c.actor, c.app)
 	}
 	if !agentproto.ValidOperationPath(in.TargetPath) || utf8.RuneCountInString(in.TargetPath) > 512 || strings.TrimSpace(in.TargetPath) != in.TargetPath {
 		e.config("targetPath", "请填写规范的绝对文件路径，不能包含上级目录或超过 512 字")
@@ -523,10 +516,6 @@ func (c stepContext) file(e stepErrors) (map[string]any, error) {
 		if !c.run {
 			return nil, nil
 		}
-		if c.component || e.st.SourceComponent != nil {
-			e.config("repositoryFileId", "组件步骤不支持仓库来源")
-			return nil, nil
-		}
 		if !validRepositoryPair(e) {
 			return nil, nil
 		}
@@ -541,58 +530,16 @@ func (c stepContext) file(e stepErrors) (map[string]any, error) {
 		return fileStepInput(in, hosts, timeout, string(text)), nil
 	}
 	raw, inline := e.st.Config["content"]
-	content, isString := raw.(string)
-	if inline && !e.st.flat && e.st.aliases["targetPath"] != "path" {
+	if !inline {
+		e.config("repositoryFileId", "请从软件仓库选择要分发的文件")
+		return nil, nil
+	}
+	if !e.st.flat && e.st.aliases["targetPath"] != "path" {
 		e.config("content", "请选择文件来源，不要把正文写进表单")
 	}
-	if inline && (!isString || content == "" || len(content) > contract.MaxArchive || strings.ContainsRune(content, 0)) {
+	content, isString := raw.(string)
+	if !isString || content == "" || len(content) > contract.MaxArchive || strings.ContainsRune(content, 0) {
 		e.config("content", "旧版分发内容须为有界文本")
-	}
-	choices := 0
-	for _, present := range []bool{in.FilePath != "", in.KittingFile != "", inline} {
-		if present {
-			choices++
-		}
-	}
-	// An imported kit can keep the original kittingFile alongside the
-	// materialized filePath. Never reinterpret that metadata as a second file.
-	materialized := in.FilePath != "" && in.KittingFile != "" && (e.st.flat || e.st.aliases["hosts"] == "hostInfos")
-	if materialized {
-		choices--
-	}
-	if choices != 1 {
-		e.config("filePath", "请选择唯一的分发文件来源")
-		return nil, nil
-	}
-	if in.FilePath != "" && (strings.TrimSpace(in.FilePath) != in.FilePath || len(in.FilePath) > 4096 || strings.ContainsAny(in.FilePath, "\r\n\x00\\") || sqlstep.HasParentPathSegment(in.FilePath)) {
-		e.config("filePath", "文件来源标识无效")
-		return nil, nil
-	}
-	if in.KittingFile != "" && !materialized {
-		if !validKitPath(in.KittingFile) {
-			e.config("kittingFile", "请选择齐套目录内的相对文件路径")
-		} else if c.run {
-			e.config("kittingFile", missingKitContext)
-		}
-		return nil, nil
-	}
-	if c.run && in.FilePath != "" {
-		var data []byte
-		var digest string
-		err := c.db.QueryRowContext(c.ctx, `SELECT body,digest FROM software_artifacts WHERE id=$1 AND app_id=$2 AND project_id=$2
- AND artifact_type='template_attachment' AND storage_kind='inline' AND body IS NOT NULL AND octet_length(body)<=$3`, in.FilePath, c.app, contract.MaxArchive).Scan(&data, &digest)
-		if errors.Is(err, sql.ErrNoRows) {
-			e.config("filePath", "当前环境未找到可分发的模板附件")
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		content = string(data)
-		if !utf8.Valid(data) || strings.ContainsRune(content, 0) || agentproto.ScriptContentDigest(content) != strings.ToLower(digest) {
-			e.config("filePath", "当前通道只能分发摘要一致的文本附件")
-			return nil, nil
-		}
 	}
 	return fileStepInput(in, hosts, timeout, content), nil
 }
@@ -605,34 +552,12 @@ func validKitPath(p string) bool {
 	return strings.TrimSpace(p) == p && !strings.ContainsAny(p, "\\:\r\n\x00?#") && utf8.RuneCountInString(p) <= 512 && agentproto.ValidOperationPath("/"+p)
 }
 
-const attachmentCandidatesPath = "/environments/{project}/deploy/template-attachments/candidates"
-
-type TemplateAttachmentCandidate struct {
-	ID        string `json:"id" label:"附件编号" required:"true" desc:"分发步骤保存为 filePath"`
-	Name      string `json:"name" label:"文件名" required:"true"`
-	SHA256    string `json:"sha256" label:"文本内容摘要" required:"true" pattern:"^[a-f0-9]{64}$"`
-	SizeBytes int64  `json:"sizeBytes" label:"实际字节数" required:"true" minimum:"0" maximum:"33554432"`
-}
-
-type TemplateAttachmentCandidates struct {
-	Items      []TemplateAttachmentCandidate `json:"items" label:"可用模板附件" required:"true"`
-	NextCursor string                        `json:"nextCursor,omitempty" label:"下一页游标"`
-}
-
-type attachmentCursor struct {
+type repositoryCursor struct {
 	Scope string `json:"scope"`
 	After string `json:"after"`
 }
 
-func (s *Service) handleAttachmentCandidates(w http.ResponseWriter, r *http.Request) {
-	s.handleFileCandidates(w, r, false)
-}
-
 func (s *Service) handleRepositoryCandidates(w http.ResponseWriter, r *http.Request) {
-	s.handleFileCandidates(w, r, true)
-}
-
-func (s *Service) handleFileCandidates(w http.ResponseWriter, r *http.Request, repository bool) {
 	scope, ok := s.componentScope(w, r, "operator")
 	if !ok {
 		return
@@ -663,113 +588,24 @@ func (s *Service) handleFileCandidates(w http.ResponseWriter, r *http.Request, r
 		invalid("q")
 		return
 	}
-	source := "deploy-attachments"
-	validID := selectableAttachmentID
-	if repository {
-		source = "deploy-software-files"
-		validID = software.ValidDistributionID
-	}
-	binding := store.TokenDigest(strings.Join([]string{source, scope.env, scope.app, scope.actor.SubjectType, scope.actor.ID, pg.Query}, "\x00"))
-	var cursor attachmentCursor
+	binding := store.TokenDigest(strings.Join([]string{"deploy-software-files", scope.env, scope.app, scope.actor.SubjectType, scope.actor.ID, pg.Query}, "\x00"))
+	var cursor repositoryCursor
 	if token := strings.TrimSpace(values.Get("cursor")); token != "" {
-		if len(token) > 32768 || httpx.DecodeCursor(token, &cursor) != nil || cursor.Scope != binding || !validID(cursor.After) || httpx.EncodeCursor(cursor) != token {
+		if len(token) > 32768 || httpx.DecodeCursor(token, &cursor) != nil || cursor.Scope != binding || !software.ValidDistributionID(cursor.After) || httpx.EncodeCursor(cursor) != token {
 			invalid("cursor")
 			return
 		}
 	}
-	if repository {
-		page, err := scope.repositoryPage(r.Context(), pg.Query, cursor.After, pg.Limit)
-		if err != nil {
-			repositoryStepError(w, err)
-			return
-		}
-		if len(page.Items) > pg.Limit {
-			page.Items = page.Items[:pg.Limit]
-			page.NextCursor = httpx.EncodeCursor(attachmentCursor{Scope: binding, After: page.Items[pg.Limit-1].ID})
-		}
-		httpx.WriteJSON(w, http.StatusOK, page)
-		return
-	}
-	page, err := scope.attachmentPage(r.Context(), pg.Query, cursor.After, pg.Limit)
+	page, err := scope.repositoryPage(r.Context(), pg.Query, cursor.After, pg.Limit)
 	if err != nil {
-		httpx.InternalError(w, err)
+		repositoryStepError(w, err)
 		return
 	}
 	if len(page.Items) > pg.Limit {
 		page.Items = page.Items[:pg.Limit]
-		page.NextCursor = httpx.EncodeCursor(attachmentCursor{Scope: binding, After: page.Items[pg.Limit-1].ID})
+		page.NextCursor = httpx.EncodeCursor(repositoryCursor{Scope: binding, After: page.Items[pg.Limit-1].ID})
 	}
 	httpx.WriteJSON(w, http.StatusOK, page)
-}
-
-// New choices must be literal IDs. Keep the existing attachment scheme, but
-// never offer locations or expressions that resolve to a different ID at run time.
-func selectableAttachmentID(id string) bool {
-	if id == "" || len(id) > 4096 || strings.TrimSpace(id) != id || !utf8.ValidString(id) || sqlstep.HasParentPathSegment(id) {
-		return false
-	}
-	key, _ := recordformat.CutFile(id)
-	return key != "" && !strings.ContainsAny(key, "/\\:\x00\r\n?#") && !strings.Contains(key, "${") &&
-		!strings.Contains(key, "[userid]") && !strings.Contains(key, "[appid]")
-}
-
-// Scan a bounded batch at a time. Invalid binary or stale rows do not fill a
-// page and must not create a dangling cursor. Content stays local to validation.
-func (s componentScope) attachmentPage(ctx context.Context, q, after string, limit int) (TemplateAttachmentCandidates, error) {
-	page := TemplateAttachmentCandidates{Items: make([]TemplateAttachmentCandidate, 0, limit+1)}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return page, err
-	}
-	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `DECLARE attachment_page NO SCROLL CURSOR FOR
- SELECT id,display_name,lower(digest),body FROM (
-   SELECT id,regexp_replace(coalesce(nullif(filename,''),name),'^.*[/\\]','') AS display_name,digest,body
-   FROM software_artifacts WHERE project_id=$1 AND app_id=$1 AND artifact_type='template_attachment'
-    AND storage_kind='inline' AND body IS NOT NULL AND octet_length(body)<=$2
-    AND id COLLATE "C" > $3
- ) a
- WHERE $4='' OR strpos(lower(display_name),lower($4))>0 OR strpos(lower(id),lower($4))>0
- ORDER BY id COLLATE "C"`, s.app, contract.MaxArchive, after, q)
-	if err != nil {
-		return page, err
-	}
-	for len(page.Items) <= limit {
-		rows, err := tx.QueryContext(ctx, "FETCH FORWARD 8 FROM attachment_page")
-		if err != nil {
-			return page, err
-		}
-		n := 0
-		for len(page.Items) <= limit && rows.Next() {
-			n++
-			var it TemplateAttachmentCandidate
-			var body sql.RawBytes
-			if err := rows.Scan(&it.ID, &it.Name, &it.SHA256, &body); err != nil {
-				rows.Close()
-				return page, err
-			}
-			if !selectableAttachmentID(it.ID) || !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
-				continue
-			}
-			sum := sha256.Sum256(body)
-			if hex.EncodeToString(sum[:]) != it.SHA256 {
-				continue
-			}
-			it.Name = contract.ArchiveFilename(strings.TrimSpace(it.Name))
-			it.SizeBytes = int64(len(body))
-			page.Items = append(page.Items, it)
-		}
-		if err := rows.Close(); err != nil {
-			return page, err
-		}
-		if err := rows.Err(); err != nil {
-			return page, err
-		}
-		if n < 8 {
-			break
-		}
-	}
-	return page, nil
 }
 
 const repositoryCandidatesPath = "/environments/{project}/deploy/software-files/candidates"
@@ -783,7 +619,7 @@ func fileCandidateOperation(description string) openapi.OperationOverride {
 	return openapi.OperationOverride{
 		Description: description,
 		QueryParameters: []map[string]any{
-			{"name": "q", "in": "query", "description": "按文件名或文件编号搜索，按字面匹配", "schema": map[string]any{"type": "string"}},
+			{"name": "q", "in": "query", "description": "按文件名、软件名称或编号搜索，按字面匹配", "schema": map[string]any{"type": "string"}},
 			{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
 			{"name": "cursor", "in": "query", "description": "同一来源、用户、环境、应用和搜索条件的上一页游标", "schema": map[string]any{"type": "string"}},
 		},
@@ -840,7 +676,7 @@ func (s componentScope) repositoryPage(ctx context.Context, q, after string, lim
 	if err = scope.repositoryAccess(ctx, tx, s.actor.ID, true); err != nil {
 		return page, err
 	}
-	page.Items, err = software.ListDistributionFiles(ctx, tx, s.app, q, after, limit+1, contract.MaxArchive)
+	page.Items, err = software.ListDistributionFiles(ctx, tx, s.env, q, after, limit+1, contract.MaxArchive)
 	return page, err
 }
 
@@ -868,8 +704,8 @@ func validRepositoryPair(e stepErrors) bool {
 	for key := range cfg {
 		switch key {
 		case "repositoryFileId", "repositoryFileSha256", "targetPath", "execUser", "hosts", "user", "group", "mode", "timeout":
-		case "filePath", "sourcePath", "kittingFile", "content":
-			e.config("repositoryFileId", "仓库文件不能与其他文件来源混用")
+		case "content":
+			e.config("repositoryFileId", "仓库文件不能与内联正文混用")
 			return false
 		default:
 			e.config("repositoryFileId", "仓库文件仅接受编号、摘要和标准分发选项")
@@ -882,23 +718,33 @@ func validRepositoryPair(e stepErrors) bool {
 const invalidRepositoryFile = "仓库文件不可用或内容已变化，请重新选择"
 
 // All template write paths, including inherited and disabled steps, converge
-// here under the existing model lock. Persist only the identifier and pin.
+// here under the existing model lock.
 func (s templateScope) checkRepositoryWrites(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor, base templateSnapshot, req TemplateRecord) bool {
+	i := slices.IndexFunc(req.Steps, func(st TemplateStep) bool { return repositorySource(st.Config) })
+	if i < 0 {
+		return true
+	}
+	if req.ReadOnly || req.SourceVersionID != "" || base.ReadOnly {
+		httpx.FailField(w, fmt.Sprintf("steps[%d].config.repositoryFileId", i), "仅普通环境模板可以选择仓库文件")
+		return false
+	}
+	if base.ID != "" && base.storedApp != s.app {
+		versionFailure(w, errScope)
+		return false
+	}
+	return s.checkRepositoryFiles(w, r, tx, actor, req.Steps)
+}
+
+// checkRepositoryFiles reads every chosen file again before a template or a
+// component is saved. Only the identifier and the pinned digest are stored.
+func (s templateScope) checkRepositoryFiles(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor, steps []TemplateStep) bool {
 	ctx := r.Context()
 	checked := false
-	for i, st := range req.Steps {
+	for i, st := range steps {
 		if !repositorySource(st.Config) {
 			continue
 		}
 		if !checked {
-			if req.ReadOnly || req.SourceVersionID != "" || base.ReadOnly {
-				httpx.FailField(w, fmt.Sprintf("steps[%d].config.repositoryFileId", i), "仅普通环境模板可以选择仓库文件")
-				return false
-			}
-			if base.ID != "" && base.storedApp != s.app {
-				versionFailure(w, errScope)
-				return false
-			}
 			if err := s.repositoryAccess(ctx, tx, actor.ID, true); err != nil {
 				repositoryStepError(w, err)
 				return false
@@ -907,7 +753,7 @@ func (s templateScope) checkRepositoryWrites(w http.ResponseWriter, r *http.Requ
 		}
 		id, _ := st.Config["repositoryFileId"].(string)
 		digest, _ := st.Config["repositoryFileSha256"].(string)
-		_, err := software.ResolveDistributionText(ctx, tx, s.app, id, digest, contract.MaxArchive)
+		_, err := software.ResolveDistributionText(ctx, tx, s.env, id, digest, contract.MaxArchive)
 		if errors.Is(err, sql.ErrNoRows) {
 			httpx.FailField(w, fmt.Sprintf("steps[%d].config.repositoryFileId", i), invalidRepositoryFile)
 			return false
@@ -930,5 +776,5 @@ func (c stepContext) repositoryText(in fileInput) ([]byte, error) {
 	if err = scope.repositoryAccess(c.ctx, tx, c.actor, false); err != nil {
 		return nil, err
 	}
-	return software.ResolveDistributionText(c.ctx, tx, c.app, in.RepositoryFileID, in.RepositoryFileSHA256, contract.MaxArchive)
+	return software.ResolveDistributionText(c.ctx, tx, c.env, in.RepositoryFileID, in.RepositoryFileSHA256, contract.MaxArchive)
 }

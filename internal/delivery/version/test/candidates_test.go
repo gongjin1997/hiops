@@ -21,25 +21,20 @@ import (
 
 func pickerURL(env string) string { return n06List(env) + "/candidates" }
 
-// Newer foreign or importing rows are deliberately placed before all valid
+// Newer importing rows are deliberately placed before all valid
 // rows. Tie timestamps inside each page, with a microsecond across groups.
 func seedPicker(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
 	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions
- (id,product,version,name,scope,env_id,format_version,status,created_at,manifest_sha256,source_dir,description,signature)
+ (id,product,version,name,status,created_at,manifest_sha256,source_dir,description,signature)
  SELECT 'v-'||lpad(n::text,3,'0'),'sample',CASE WHEN n=1 THEN 'Build.Tail' ELSE 'release-'||n END,
  CASE WHEN n=1 THEN 'End %_Note' WHEN n=2 THEN 'End XXXNote' WHEN n=3 THEN '测试版本' ELSE '' END,
- CASE WHEN n%2=0 THEN 'platform' ELSE 'env_local' END,
- CASE WHEN n%2=0 THEN '' ELSE $1 END,CASE WHEN n%2=0 THEN 2 ELSE 1 END,'ready',
+ 'ready',
  '2026-01-01 10:00:00+00'::timestamptz+(n/20)*interval '1 microsecond',
  'private-fixture','private-fixture','private-fixture','private-fixture'
- FROM generate_series(1,221) n`, h.EnvID)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,name,scope,env_id,format_version,status,created_at,manifest_sha256)
- SELECT 'foreign-'||n,'sample','invisible-'||n,'private-fixture','env_local','main',1,'ready','2026-05-01','x' FROM generate_series(1,225) n;
- INSERT INTO delivery_product_versions(id,product,version,name,scope,env_id,format_version,status,created_at,manifest_sha256)
- VALUES('import','sample','import','private-fixture','platform','',2,'importing','2026-05-01','x'),
- ('malformed','sample','bad','private-fixture','platform','main',2,'ready','2026-05-01','x'),
- ('malformed2','sample','bad2','private-fixture','env_local','',2,'ready','2026-05-01','x');
+ FROM generate_series(1,221) n`)
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,name,status,created_at,manifest_sha256)
+ SELECT 'busy-'||n,'sample','invisible-'||n,'private-fixture','importing','2026-05-01','x' FROM generate_series(1,225) n;
  INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
  VALUES('sql-one','v-001','sample','sql','/db/upgrade.sql',repeat('a',64),'private-fixture')`)
 }
@@ -89,7 +84,7 @@ func TestVersionCandidatesLimitPostgres(t *testing.T) {
 			t.Fatal("wrong visible sequence", i)
 		}
 	}
-	t.Log("evidence 225 newer foreign rows, importing and malformed rows excluded first, 200 plus 21 exact visible sequence")
+	t.Log("evidence 225 newer importing rows excluded first, 200 plus 21 exact visible sequence")
 }
 func TestVersionCandidatesSearchPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -137,8 +132,8 @@ func TestVersionCandidatesSearchPostgres(t *testing.T) {
 	if len(files.Items) != 1 || files.Items[0].RelPath != "db/upgrade.sql" {
 		t.Fatal("file selection")
 	}
-	filePage(t, h, filesURL("main", "v-001"), 404)
-	t.Log("evidence 12 default pages in stable order, old limit 200, row 221 selected by product, literal name or version, authorized files 200, wrong environment 404")
+	filePage(t, h, filesURL("absent", "v-001"), 404)
+	t.Log("evidence 12 default pages in stable order, old limit 200, row 221 selected by product, literal name or version, authorized files 200, unknown environment 404")
 }
 
 func TestVersionCandidatesScopePostgres(t *testing.T) {
@@ -209,12 +204,12 @@ func TestVersionCandidatesMetadataPostgres(t *testing.T) {
 	db := testkit.Postgres(t)
 	db.SetMaxOpenConns(1)
 	execFilesFixture(t, db, `CREATE TABLE delivery_product_versions(id text PRIMARY KEY,product text,version text,name text,
- created_at timestamptz,scope text,format_version integer,env_id text,status text,disabled_at timestamptz);
+ created_at timestamptz,status text,disabled_at timestamptz);
  CREATE TABLE iam_users(id text,is_admin boolean,account_status text);
  CREATE TABLE iam_memberships(user_id text,project_id text,level text);
  INSERT INTO iam_users VALUES('reader',false,'active');
  INSERT INTO iam_memberships VALUES('reader','env','read');
- INSERT INTO delivery_product_versions VALUES ('x','test','1','',now(),'platform',2,'','ready',NULL);
+ INSERT INTO delivery_product_versions VALUES ('x','test','1','',now(),'ready',NULL);
  SET default_transaction_read_only=on`)
 	mux := http.NewServeMux()
 	version.NewService(version.Options{DB: db, ProjectAuth: func(_ http.ResponseWriter, r *http.Request, role string) (httpx.Actor, bool) {

@@ -22,7 +22,7 @@ import (
 )
 
 func (s CheckScope) Authorize(ctx context.Context, tx *sql.Tx, write bool) error {
-	if s.Actor == "" || s.Env == "" || s.App == "" || store.SubjectTypeFromContext(ctx) == store.SubjectTypeServiceAccount {
+	if s.Actor == "" || s.Env == "" || s.App == "" {
 		return ErrCheckDenied
 	}
 	grants := []string{perm.PermDeployStackRead}

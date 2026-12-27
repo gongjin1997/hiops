@@ -14,10 +14,6 @@ const (
 	PrecheckWarning = "warning"
 	PrecheckFailed  = "failed"
 	PrecheckWaived  = "waived"
-
-	LedgerSourceVerified   = "verified"
-	LedgerSourceInferred   = "inferred"
-	LedgerSourceReconciled = "reconciled"
 )
 
 // ServiceBinding maps one service in an environment to hosts (or a dynamic CMDB group),
@@ -140,17 +136,6 @@ type WaivePrecheckRequest struct {
 	Reason string `json:"reason,omitempty" label:"豁免理由" desc:"选填，不填记为“操作员豁免”" maxLength:"500"`
 }
 
-// BootstrapInferredRequest triggers best-effort live inventory bootstrapping from historical runs.
-type BootstrapInferredRequest struct {
-	Product string `json:"product,omitempty" label:"产品名称" maxLength:"128"`
-}
-
-// ConfirmInferredRequest confirms an inferred live inventory entry as verified.
-type ConfirmInferredRequest struct {
-	ServiceName string `json:"serviceName" label:"服务名称" required:"true"`
-	TargetKey   string `json:"targetKey" label:"目标标识" required:"true"`
-}
-
 // AcknowledgeExternalEventsRequest marks all unacknowledged external change events on a tracked host as reviewed (B09).
 type AcknowledgeExternalEventsRequest struct {
 	TargetKey string `json:"targetKey" label:"目标主机" required:"true"`
@@ -230,9 +215,6 @@ type LiveInventoryEntry struct {
 	LastExecutionID      string                   `json:"lastExecutionId,omitempty"`
 	LastCheckStatus      string                   `json:"lastCheckStatus,omitempty"`
 	LastCheckAt          *time.Time               `json:"lastCheckAt,omitempty"`
-	SourceStatus         string                   `json:"sourceStatus"` // verified, inferred, reconciled
-	ConfirmedBy          string                   `json:"confirmedBy,omitempty"`
-	ConfirmedAt          *time.Time               `json:"confirmedAt,omitempty"`
 	UpdatedAt            time.Time                `json:"updatedAt"`
 	ExternalChanges      int                      `json:"externalChanges"`
 	RecentExternalEvents []InventoryExternalEvent `json:"recentExternalEvents,omitempty"`

@@ -88,11 +88,4 @@ func TestReleaseConfigApplicationPostgres(t *testing.T) {
 			}
 		}
 	}
-	call("POST", "settings/commands", obj{"action": "parameters", "environment": "staging", "tag": "params", "revision": 0, "body": obj{"pool": 4}}, 200)
-	mat := call("POST", "settings/commands", obj{"action": "materialize", "environment": "staging", "tag": "params", "sourceRevision": 1, "name": "materialized", "revision": 0}, 200)
-	call("POST", "settings/commands", obj{"action": "promote", "environment": "production", "sourceVersion": mat["id"], "name": "materialized", "revision": 0}, 200)
-	var n int
-	if err = env.QueryRow(`SELECT count(*) FROM config_files f JOIN config_file_revisions r ON r.file_id=f.id WHERE f.release_application='' AND r.source_kind IN('materialize','promote')`).Scan(&n); err != nil || n != 2 {
-		t.Fatal("provenance", n, err)
-	}
 }

@@ -3,10 +3,8 @@ package stackops_test
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"database/sql/driver"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -267,10 +265,7 @@ func TestStackOpsSafeErrorsOffline(t *testing.T) {
 }
 
 func TestStackOpsSaveReadAndCommandErrorsPostgres(t *testing.T) {
-	f := setup(t)
-	f.svc.ResolveStackParamMapping = func(doc map[string]any, m map[string]string) map[string]string {
-		return stack.ResolveStackParamMappings(doc, m)
-	}
+	f := commandFixture(t, 60)
 	logBuf := captureStackOpsLogs(t)
 	handler := audit.RequestContextMiddleware(f.mux)
 
@@ -283,7 +278,7 @@ func TestStackOpsSaveReadAndCommandErrorsPostgres(t *testing.T) {
 	}
 
 	// Normal save + read.
-	savePayload := `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-demo","timeoutSeconds":60,"execUser":"runner"}],"statusChecks":[{"name":"tcp-1","checkType":"tcp","timeoutSeconds":5,"config":{"host":"127.0.0.1","port":8080}}]}`
+	savePayload := `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-demo","timeoutSeconds":60,"execUser":"runner","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"}}],"statusChecks":[{"name":"tcp-1","checkType":"tcp","timeoutSeconds":5,"config":{"host":"127.0.0.1","port":8080}}]}`
 	wSave := send(http.MethodPut, cfgURL, savePayload, "pg-stackops-save")
 	if wSave.Code != http.StatusOK || !strings.Contains(wSave.Body.String(), `"commandName":"restart"`) {
 		t.Fatalf("save stack-ops failed: %d %s", wSave.Code, wSave.Body.String())
@@ -329,13 +324,13 @@ CREATE TRIGGER trg_fail_stackops_e03 BEFORE INSERT ON deploy_template_stack_comm
 
 	// runStackOpsCommand: DB error inside ops.CheckBasicScriptRules (corrupt config_dictionaries) MUST return 500, NOT leak DB error in 422!
 	// First verify script risk rule rejection returns 422 business error.
-	riskyScript := "rm -rf /var/tmp/demo"
-	sum := sha256.Sum256([]byte(riskyScript))
-	seed(t, f.db, `UPDATE ops_scripts SET content=$1, sha256=$2 WHERE id='script-demo'`, riskyScript, hex.EncodeToString(sum[:]))
-	seed(t, f.db, `CREATE TABLE config_dictionaries(dic_id text PRIMARY KEY, namespace text, parent_code text, code text, name text, value text, ext_value1 text, order_num int);
-INSERT INTO config_dictionaries(dic_id,namespace,parent_code,code,name,value,ext_value1,order_num) VALUES ('d1','platform','script_risk_patterns','rm_root','禁止删根目录','rm\s+-rf\s+/','rm\s+-rf\s+/',1);`)
+	seed(t, f.db, `INSERT INTO config_dictionaries(dic_id,namespace,parent_code,code,name,value,ext_value1,order_num) VALUES (1,'platform','script_risk_patterns','synthetic','禁止样例脚本','^SYNTHETIC$','^SYNTHETIC$',1)`)
+	run := func() string {
+		raw, _ := json.Marshal(map[string]any{"expectedBinding": f.read(t, newURL)["commandBinding"]})
+		return string(raw)
+	}
 
-	wRisk := send(http.MethodPost, stackBase+"stacks/stack-old/ops/commands/restart/run", `{}`, "pg-stackops-risk")
+	wRisk := send(http.MethodPost, runURL, run(), "pg-stackops-risk")
 	if wRisk.Code != http.StatusUnprocessableEntity || !strings.Contains(wRisk.Body.String(), "触发环境脚本风险规则") {
 		t.Fatalf("expected 422 script risk rule rejection, got %d %s", wRisk.Code, wRisk.Body.String())
 	}
@@ -344,7 +339,7 @@ INSERT INTO config_dictionaries(dic_id,namespace,parent_code,code,name,value,ext
 	// Previously queueCommandTx wrapped that pq.Error in IACScriptRejection and leaked it as 422.
 	logBuf.Reset()
 	seed(t, f.db, `ALTER TABLE config_dictionaries DROP COLUMN ext_value1`)
-	wRuleDBErr := send(http.MethodPost, stackBase+"stacks/stack-old/ops/commands/restart/run", `{}`, "pg-stackops-rule-dberr")
+	wRuleDBErr := send(http.MethodPost, runURL, run(), "pg-stackops-rule-dberr")
 	if wRuleDBErr.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 when ReadScriptRules hits PG error, got %d %s", wRuleDBErr.Code, wRuleDBErr.Body.String())
 	}

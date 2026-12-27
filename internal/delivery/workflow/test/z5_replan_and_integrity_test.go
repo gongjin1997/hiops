@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -1053,17 +1054,14 @@ func (f planRegistryFixture) assertAccounts(t *testing.T, expected map[int]strin
 	}
 }
 
-// Use synthetic inventory and a matching precheck snapshot only. No agents,
+// Only host rows and a matching precheck snapshot: no agents,
 // scheduler, external requests or script execution are involved.
 func (f planRegistryFixture) stageAdmission(t *testing.T) {
 	t.Helper()
 	h := f.h
-	planExec(t, h.DB, `INSERT INTO cmdb_inventory_groups(project_id,id,tree,parent_id,name) VALUES
- ($1,'test-b','business',NULL,'lab-b'),($1,'test-r','resource',NULL,'lab-r')`, h.EnvID)
-	planExec(t, h.DB, `INSERT INTO cmdb_inventory_models(project_id,id,name,fields) VALUES ($1,'lab-model','test-model','[]')`, h.EnvID)
 	for i, host := range []string{"lab-a", "lab-b"} {
-		planExec(t, h.DB, `INSERT INTO cmdb_inventory_assets(project_id,id,model_id,name,external_key,environment,business_group,resource_group,attrs) VALUES
- ($1,$2,'lab-model',$2,$2,'staging','test-b','test-r','{}')`, h.EnvID, host)
+		planExec(t, h.DB, `INSERT INTO node_agents(id,project_id,name,address,environment,token_hash) VALUES($1,$2,$1,$3,'staging',$1)`,
+			host, h.EnvID, fmt.Sprintf("192.0.2.%d", i+1))
 		pv := f.versions[i]
 		digest, err := h.Server.SiteService().PrecheckInputDigestForTest(t.Context(), h.EnvID, pv.ID)
 		if err != nil {
@@ -1406,9 +1404,9 @@ func TestPlanRegistrationScopePostgres(t *testing.T) {
 	if _, err := svc.GeneratePlan(t.Context(), h.EnvID, f.project.ID, nil, uid, "scope-op", "service_account"); err == nil {
 		t.Fatal("service account gained member access")
 	}
-	planExec(t, h.DB, `UPDATE delivery_product_versions SET scope='env_local',format_version=1,env_id='main' WHERE id=$1`, f.versions[2].ID)
+	planExec(t, h.DB, `UPDATE delivery_product_versions SET status='importing' WHERE id=$1`, f.versions[2].ID)
 	f.expectRollback(t, "/plan", nil, 404)
-	planExec(t, h.DB, `UPDATE delivery_product_versions SET scope='platform',format_version=2,env_id='' WHERE id=$1`, f.versions[2].ID)
+	planExec(t, h.DB, `UPDATE delivery_product_versions SET status='ready' WHERE id=$1`, f.versions[2].ID)
 	doWFRequest(t, op, "POST", f.path+"/plan", map[string]any{}, 200)
 	f.assertAccounts(t, map[int]string{0: "", 1: ""})
 	planExec(t, h.EnvDB(), `UPDATE ops_scripts SET script_status='revoked' WHERE sha256=$1`, f.versions[0].Scripts[0].SHA256)

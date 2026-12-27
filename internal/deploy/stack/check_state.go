@@ -21,7 +21,7 @@ type MemberResult struct {
 }
 
 // Internal state is merged into the original document while its row is
-// locked. Both HTTP entry points share the same sequence and ownership test.
+// locked.
 type CheckState struct {
 	Sequence int64          `json:"sequence"`
 	Token    string         `json:"token"`
@@ -35,33 +35,18 @@ type CheckState struct {
 }
 
 func (b *OpsBinding) current(cur *OpsBinding) bool {
-	return b.Legacy == cur.Legacy && b.Binding == cur.Binding && cur.State.Sequence == b.State.Sequence &&
+	return b.Binding == cur.Binding && cur.State.Sequence == b.State.Sequence &&
 		cur.State.Token == b.State.Token && cur.State.Status == "running" &&
 		cur.State.Binding == b.State.Binding && cur.State.Stamp == b.State.Stamp
 }
 
 func (b *OpsBinding) save(ctx context.Context, tx *sql.Tx, prior string) error {
-	out := map[string]any{"opsCheck": b.State}
-	if b.Legacy {
-		service, running := "unknown", "unknown"
-		switch b.State.Verdict {
-		case "passed":
-			service, running = "normal", "running"
-		case "failed", "timeout":
-			service, running = "abnormal", "abnormal"
-		}
-		out["serviceStatus"], out["runningStatus"] = service, running
-		out["lastStatusCheckAt"], out["statusCheckResults"] = b.State.Finished, b.State.Results
-	}
-	raw, err := json.Marshal(out)
+	raw, err := json.Marshal(map[string]any{"opsCheck": b.State})
 	if err != nil {
 		return err
 	}
-	query := "UPDATE deploy_stacks SET payload=payload||$3::jsonb WHERE family='dp_stack_v1' AND "
-	if b.Legacy {
-		query = "UPDATE deploy_stack_entries SET payload=payload||$3::jsonb WHERE "
-	}
-	r, err := tx.ExecContext(ctx, query+`id=$1 AND payload->>'appId'=$2 AND coalesce(payload#>>'{opsCheck,token}','')=$4`, b.ID, b.App, string(raw), prior)
+	r, err := tx.ExecContext(ctx, `UPDATE deploy_stacks SET payload=payload||$3::jsonb WHERE family='dp_stack_v1' AND id=$1 AND payload->>'appId'=$2
+ AND coalesce(payload#>>'{opsCheck,token}','')=$4`, b.ID, b.App, string(raw), prior)
 	if err != nil {
 		return err
 	}
@@ -198,26 +183,6 @@ func (b *OpsBinding) Finish(ctx context.Context, db *sql.DB, results []observe.C
 
 func (b *OpsBinding) VisibleState() CheckState {
 	state := b.State
-	if state.Binding == "" && b.Legacy && b.Binding != "" && b.Doc["statusCheckResults"] != nil && len(b.Config.StatusChecks) > 0 {
-		// Pre-sequence legacy rows may only establish results that still
-		// match the current member, check ID and check metadata.
-		var prior []observe.CheckResult
-		raw, _ := json.Marshal(b.Doc["statusCheckResults"])
-		if json.Unmarshal(raw, &prior) == nil && len(prior) > 0 {
-			copy := *b
-			copy.project(prior, false)
-			// Only show a timestamp attributable to a projected check.
-			copy.State.Finished = ""
-			var last time.Time
-			for _, r := range copy.State.Results {
-				if at, e := time.Parse(time.RFC3339Nano, r.CheckedAt); e == nil && at.After(last) {
-					copy.State.Finished = r.CheckedAt
-					last = at
-				}
-			}
-			return copy.State
-		}
-	}
 	if state.Binding == "" || state.Binding != b.Binding {
 		return CheckState{Sequence: state.Sequence, Status: "none", Results: []MemberResult{}}
 	}

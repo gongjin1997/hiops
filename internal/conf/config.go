@@ -67,7 +67,6 @@ type AgentConfig struct {
 	ExchangeRoot       string `yaml:"exchange_root"`
 	ExchangePrefix     string `yaml:"exchange_prefix"`
 	ServicesFile       string `yaml:"services_file"`
-	OperationsFile     string `yaml:"operations_file"`
 	PeerChecksFile     string `yaml:"peer_checks_file"`
 	ReportInventory    bool   `yaml:"report_inventory"`
 	SystemdScope       string `yaml:"systemd_scope"`
@@ -76,6 +75,7 @@ type AgentConfig struct {
 	SupervisorTrust    string `yaml:"supervisor_trust"`
 
 	// 已停用。旧节点的配置里可能还写着它，认得它才不会在升级后启动失败。
+	OperationsFile  any `yaml:"operations_file"`
 	StackStatusFile any `yaml:"stack_status_file"`
 }
 
@@ -213,7 +213,7 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_AGENT_EXCHANGE_PREFIX":      true,
 	"HIOPS_AGENT_EXCHANGE_ROOT":        true,
 	"HIOPS_AGENT_NODE_ID":              true,
-	"HIOPS_AGENT_OPERATIONS_FILE":      true,
+	"HIOPS_AGENT_OPERATIONS_FILE":      true, // 已停用，只为旧节点能启动
 	"HIOPS_AGENT_PEER_CHECKS_FILE":     true,
 	"HIOPS_AGENT_PROVISION_BOOT_DIR":   true,
 	"HIOPS_AGENT_PROVISION_BOOT_NONCE": true,
@@ -490,7 +490,6 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 	setString("HIOPS_AGENT_EXCHANGE_ROOT", &cfg.Agent.ExchangeRoot)
 	setString("HIOPS_AGENT_EXCHANGE_PREFIX", &cfg.Agent.ExchangePrefix)
 	setString("HIOPS_AGENT_SERVICES_FILE", &cfg.Agent.ServicesFile)
-	setString("HIOPS_AGENT_OPERATIONS_FILE", &cfg.Agent.OperationsFile)
 	setString("HIOPS_AGENT_PEER_CHECKS_FILE", &cfg.Agent.PeerChecksFile)
 	if err := setBool("HIOPS_AGENT_REPORT_INVENTORY", &cfg.Agent.ReportInventory); err != nil {
 		return err

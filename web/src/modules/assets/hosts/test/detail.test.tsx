@@ -84,3 +84,24 @@ it('主机不存在、分区写错时说明，不显示空页面', async () => {
   await go('assets/hosts/h1/other')
   expect(await screen.findByText(msg.shell.states.notFoundTitle)).toBeTruthy()
 })
+
+it('变更历史按主机读取，新的在前，写明谁改了什么', async () => {
+  const entry = (seq: number, from: string, to: string) => ({
+    seq,
+    at: '2026-10-01T08:00:00Z',
+    actorDisplayName: '管理员',
+    action: 'cmdb.host.update',
+    changes: { 地址: { from, to } },
+  })
+  const { calls } = mount('history', READ, {
+    '/hosts/h1/history': {
+      items: [entry(1, '192.0.2.9', '192.0.2.10'), entry(2, '', '192.0.2.11')],
+    },
+  })
+  const rows = await screen.findAllByRole('row', { name: /管理员/ })
+  expect(rows.map((r) => r.textContent)).toEqual([
+    expect.stringContaining('192.0.2.11'),
+    expect.stringContaining('192.0.2.10'),
+  ])
+  expect(calls.some((c) => c.path === '/hosts/h1/history')).toBe(true)
+})

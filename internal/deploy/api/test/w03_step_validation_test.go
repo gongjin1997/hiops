@@ -1238,7 +1238,7 @@ func TestW03VersionSQLSourceFailClosedAndOrdinaryCompatPostgres(t *testing.T) {
 }
 
 // TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres verifies e4504 Finding 2:
-//   - OnVersionImported errors in both ImportManifestV2 and ImportEnvLocalV1 are NEVER silently ignored:
+//   - OnVersionImported errors in ImportManifestV2 are NEVER silently ignored:
 //     caller gets explicit Chinese failure feedback in Notice + audit event (no raw SQL/driver leak).
 //   - Interrupted mid-way sync recovers idempotently via environment script registration API & SyncBundledVersionTemplates.
 //   - Pre-upgrade already-imported versions recover automatically across existing environments on startup (app.New).
@@ -1303,26 +1303,6 @@ func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(
 	var auditCount int
 	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='product_version.post_import_sync_failed' AND resource_id=$1`, imported.ID).Scan(&auditCount); err != nil || auditCount != 1 {
 		t.Fatalf("expected platform audit event for post_import_sync_failed, got count=%d err=%v", auditCount, err)
-	}
-
-	// Also verify ImportEnvLocalV1 surfaces OnVersionImported failure notice explicitly (second call site in service.go).
-	v1Dir := filepath.Join(h.KitRoot, "v1-sync-check")
-	if err := os.MkdirAll(v1Dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(v1Dir, "package.json"), []byte(`{"name":"v1-check","version":"1.0.0","artifactory":[{"id":"a1","type":"file","name":"demo.txt","path":"demo.txt"}]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	verSvc.OnVersionImported = func(context.Context, version.ProductVersion, string) error {
-		return errors.New("simulated-v1-sync-failure")
-	}
-	var v1Imported version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/environments/"+env1+"/product-versions/import-v1", stepMap{
-		"manifestRelPath": "v1-sync-check/package.json",
-	}, http.StatusCreated, &v1Imported)
-	verSvc.OnVersionImported = origHook
-	if !strings.Contains(v1Imported.Notice, "同步失败") || strings.Contains(v1Imported.Notice, "simulated-v1-sync-failure") {
-		t.Fatalf("expected clean sync failure notice on ImportEnvLocalV1, got %q", v1Imported.Notice)
 	}
 
 	// Confirm env2 currently has 0 bundled templates (mid-way failure left env2 unsynced).
@@ -1426,5 +1406,5 @@ func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(
 	if bundledBefore != bundledAfter {
 		t.Fatalf("bundled templates in env2 were rewritten on idempotent retry")
 	}
-	t.Logf("evidence e4504 Finding 2: ImportManifestV2 & ImportEnvLocalV1 surfaced explicit Notice without leak; mid-way failure recovered via scripts/register; pre-upgrade ready version recovered via app.New startup backfill (4/4 templates); same-name/same-id/version-table user templates preserved with unchanged xmin across retries")
+	t.Logf("evidence e4504 Finding 2: ImportManifestV2 surfaced explicit Notice without leak; mid-way failure recovered via scripts/register; pre-upgrade ready version recovered via app.New startup backfill (4/4 templates); same-name/same-id/version-table user templates preserved with unchanged xmin across retries")
 }

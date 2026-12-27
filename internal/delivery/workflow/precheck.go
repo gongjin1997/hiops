@@ -86,7 +86,7 @@ func (s *Service) projectPrechecks(ctx context.Context, p Project, items []PlanI
 			continue
 		}
 		seen[id] = true
-		if _, err := s.instanceVersionID(ctx, p.EnvID, p.Product, id, ""); err != nil {
+		if _, err := s.instanceVersionID(ctx, p.Product, id, ""); err != nil {
 			violations = append(violations, httpx.GateViolation{Gate: "precheck", Code: "PRECHECK_DIGEST_ERROR",
 				Target: id, Message: fmt.Sprintf("无法核实当前环境的回滚版本 %s（%s），请重新规划", it.ToVersion, id)})
 			continue

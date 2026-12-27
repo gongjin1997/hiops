@@ -2,7 +2,6 @@ package environment
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"hiops/internal/httpx"
 
@@ -20,15 +19,6 @@ func (s *Service) registerSystemIntegrations(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations/status", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "查询平台全部集成配置的运行状态总览"}, s.readSystemIntegrationsStatus)
 	s.registerIntegrationCRUD(m)
 	s.registerSystemSettings(m)
-}
-
-type objectStoreRepoSummary struct {
-	ID               string `json:"id"`
-	Name             string `json:"name"`
-	Host             string `json:"host"`
-	SignatureVersion string `json:"signatureVersion"`
-	Region           string `json:"region"`
-	CachePath        string `json:"cachePath"`
 }
 
 type externalProviderSummary struct {
@@ -74,7 +64,6 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	schemaVersion := 0
 	_ = s.DB.QueryRowContext(ctx, `SELECT coalesce(max(version),0) FROM store_schema_versions`).Scan(&schemaVersion)
 
-	repos := s.listSanitizedObjectStoreRepos(ctx)
 	envRegistries := s.listSanitizedEnvRegistries(ctx)
 
 	// Load platform-level DB connections from env_integrations.
@@ -135,7 +124,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 
 	// Effective storage status (platform default object_store OR per-env ops_obsconfig_t).
 	storageStatus, storageLabel := objView.Status, objView.StatusLabel
-	storageConfigured := defaultConfigured || len(repos) > 0
+	storageConfigured := defaultConfigured
 	if !objView.Configured && storageConfigured {
 		storageStatus, storageLabel = "configured_untested", "已配置未测试"
 	}
@@ -168,10 +157,10 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 			Name:            "对象存储",
 			Category:        "storage",
 			Configured:      storageConfigured,
-			Enabled:         objView.Enabled || len(repos) > 0,
+			Enabled:         objView.Enabled,
 			Status:          storageStatus,
 			StatusLabel:     storageLabel,
-			HasCredentials:  objView.HasCredentials || len(repos) > 0,
+			HasCredentials:  objView.HasCredentials,
 			LastTestStatus:  objView.LastTestStatus,
 			LastTestMessage: objView.LastTestMessage,
 			LastTestedAt:    objView.LastTestedAt,
@@ -181,7 +170,6 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 				"defaultBucket":           defaultBucket,
 				"defaultSignatureVersion": defaultSig,
 				"defaultRegion":           defaultRegion,
-				"repositoryCount":         len(repos),
 			},
 		},
 		"registry": {
@@ -327,7 +315,6 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 			"defaultStatusLabel":      objView.StatusLabel,
 			"defaultLastTestMessage":  objView.LastTestMessage,
 			"defaultLastTestedAt":     objView.LastTestedAt,
-			"repositories":            repos,
 		},
 		"registries": envRegistries,
 		"securityPosture": map[string]any{
@@ -351,39 +338,6 @@ func (s *Service) readSSOIntegrationState(ctx context.Context) (int, string) {
 	var kind string
 	_ = s.DB.QueryRowContext(ctx, `SELECT count(*), coalesce(min(kind), '') FROM iam_sso_providers WHERE enabled = true`).Scan(&count, &kind)
 	return count, kind
-}
-
-func (s *Service) listSanitizedObjectStoreRepos(ctx context.Context) []objectStoreRepoSummary {
-	out := []objectStoreRepoSummary{}
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return out
-	}
-	defer tx.Rollback()
-	_ = s.withEnvTables(ctx, tx, s.LegacyProject(), false, func() error {
-		var hasProto bool
-		_ = tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM information_schema.columns
- WHERE table_schema=current_schema() AND table_name='delivery_object_stores' AND column_name='signature_version'
-)`).Scan(&hasProto)
-		query := `SELECT id,name,host,cache_path,'v2','' FROM delivery_object_stores ORDER BY created_date,id LIMIT 100`
-		if hasProto {
-			query = `SELECT id,name,host,cache_path,coalesce(nullif(trim(signature_version),''),'v2'),coalesce(region,'') FROM delivery_object_stores ORDER BY created_date,id LIMIT 100`
-		}
-		rows, qErr := tx.QueryContext(ctx, query)
-		if qErr != nil {
-			return qErr
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var item objectStoreRepoSummary
-			if rows.Scan(&item.ID, &item.Name, &item.Host, &item.CachePath, &item.SignatureVersion, &item.Region) == nil {
-				out = append(out, item)
-			}
-		}
-		return rows.Err()
-	})
-	return out
 }
 
 func (s *Service) listSanitizedEnvRegistries(ctx context.Context) []map[string]any {

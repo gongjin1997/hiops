@@ -6,6 +6,7 @@ import { TestShell } from '@/testing/shell'
 import { MemoryRouter } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
+import { envKeys } from '@/lib/env'
 import type {
   RegisteredScriptOption,
   StepInputField,
@@ -20,7 +21,8 @@ import {
   fieldPath,
   isApproved,
   remainingIssues,
-  replaceSource,
+  replaceFile,
+  replaceSql,
   required,
   scriptConfig,
   type Config,
@@ -77,6 +79,7 @@ function mount(
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   })
+  client.setQueryData(envKeys.list, [{ id: 'main', appId: 'app' }])
   client.setQueryData(authKeys.navigation('main'), {
     permissions: ['deploy.template:read', ...(permitted ? ['delivery.project:read'] : [])],
   })
@@ -200,12 +203,9 @@ it('改选脚本只写一份账号、保留参数与扩展，改正文解绑原�
   expect(old.scriptId).toBe('a')
 })
 
-it('换附件原子清除别名和齐套来源，未碰字段逐项保留', () => {
+it('换仓库文件时清掉旧路径别名和内联正文，未碰字段逐项保留', () => {
   const old = {
-    filePath: 'a',
-    sourcePath: 'x',
     path: '/tmp/old',
-    kittingFile: 'kit',
     content: 'old',
     hosts: ['b', 'a'],
     execUser: 'svc',
@@ -214,8 +214,9 @@ it('换附件原子清除别名和齐套来源，未碰字段逐项保留', () =
     mode: 416,
     extra: false,
   }
-  expect(replaceSource(old, false, 'filePath', 'new')).toEqual({
-    filePath: 'new',
+  expect(replaceFile(old, { id: 'new', sha256: 'a'.repeat(64) })).toEqual({
+    repositoryFileId: 'new',
+    repositoryFileSha256: 'a'.repeat(64),
     targetPath: old.path,
     hosts: old.hosts,
     execUser: 'svc',
@@ -230,11 +231,11 @@ it('换附件原子清除别名和齐套来源，未碰字段逐项保留', () =
 })
 
 it('SQL 文件改选重置版本及强制执行，正文移除两类文件与选项', () => {
-  const f = replaceSource(sql, true, 'kittingFile', 'new')
+  const f = replaceSql(sql, 'kittingFile', 'new')
   expect(f).not.toHaveProperty('sqlVersion')
   expect(f).not.toHaveProperty('sqlFile')
   expect(f.forceExecute).toBe(false)
-  expect(replaceSource(f, true, 'sqlContent', 'select 1')).toEqual({
+  expect(replaceSql(f, 'sqlContent', 'select 1')).toEqual({
     connectionRef: 'prior',
     sqlContent: 'select 1',
     replace: sql.replace,
@@ -244,7 +245,7 @@ it('SQL 文件改选重置版本及强制执行，正文移除两类文件与选
 })
 
 it('错误识别平铺、嵌套及行号，改单元格不清另一格，移位不串行', () => {
-  expect(fieldPath('config.sourcePath')).toBe('filePath')
+  expect(fieldPath('config.repositoryFileId')).toBe('file-source')
   expect(fieldPath('hostInfos')).toBe('hosts')
   expect(fieldPath('config.scriptParams[1].value')).toBe('params[1].value')
   const prior = step(sql)
@@ -307,7 +308,7 @@ it('选择齐套候选只保存相对路径，缺摘要禁选，0 字节可见',
   fireEvent.click(buttons[1])
   expect(get().config).toEqual(sql)
   await click('确认更换')
-  expect(get().config).toEqual(replaceSource(sql, true, 'kittingFile', 'qa/ok'))
+  expect(get().config).toEqual(replaceSql(sql, 'kittingFile', 'qa/ok'))
 })
 
 it('无产品读取权限时不发候选请求，取消保留原值', async () => {
@@ -376,7 +377,13 @@ it('原版的延时没有 inputFields 时不注入占位命令或主机，原数
 it('普通分发把八进制转为整数，旧内联目标不增加第二个路径', async () => {
   const get = mount(
     step({ path: '/tmp/old', content: 'old', execUser: 'svc', user: 'app', mode: 416 }, 'sendFile'),
-    [descriptor('sendFile', [source('filePath'), field('targetPath'), field('mode', 'integer')])],
+    [
+      descriptor('sendFile', [
+        source('repositoryFileId'),
+        field('targetPath'),
+        field('mode', 'integer'),
+      ]),
+    ],
   )
   await screen.findByDisplayValue('0640')
   change('目标路径', '/tmp/new')
@@ -405,7 +412,7 @@ it('普通 SQL 文件换直接正文只提交正文和连接配置，取消不�
   fireEvent.click(dialog.getByText('直接编写'))
   change('SQL 正文', 'SELECT 2')
   await click('确认更换')
-  expect(get().config).toEqual(replaceSource(sql, true, 'sqlContent', 'SELECT 2'))
+  expect(get().config).toEqual(replaceSql(sql, 'sqlContent', 'SELECT 2'))
   expect(screen.queryByText('脚本版本号')).toBeNull()
   expect(screen.queryByText('强制执行')).toBeNull()
 })

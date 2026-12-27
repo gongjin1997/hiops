@@ -9,7 +9,7 @@ import (
 func RunSchema() string                  { return engineeringRunSchema }
 func TemplateQueueIndexesSchema() string { return engineeringTemplateQueueIndexesSchema }
 
-// Service serves the node service checks and the records of the retired delivery engineering runs.
+// Service runs service checks on nodes.
 type Service struct {
 	DB             *sql.DB
 	LegacyAppID    func() string

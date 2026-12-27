@@ -62,7 +62,7 @@ func ReadExecutionDetailTx(ctx context.Context, tx *sql.Tx, env, id string, norm
  FROM flow_runs WHERE project_id=$1 AND id=$2`, env, id).Scan(&tpl, &revision, &result.Status, &owner, &start, &end); err != nil {
 		return result, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT key,kind,state,COALESCE(release_id,''),COALESCE(change_id,''),reason
+	rows, err := tx.QueryContext(ctx, `SELECT key,kind,state,COALESCE(release_id,''),reason
  FROM flow_steps WHERE project_id=$1 AND run_id=$2 ORDER BY key`, env, id)
 	if err != nil {
 		return result, err
@@ -70,11 +70,11 @@ func ReadExecutionDetailTx(ctx context.Context, tx *sql.Tx, env, id string, norm
 	defer rows.Close()
 	steps := []map[string]any{}
 	for rows.Next() {
-		var key, kind, status, rel, change, reason string
-		if err := rows.Scan(&key, &kind, &status, &rel, &change, &reason); err != nil {
+		var key, kind, status, rel, reason string
+		if err := rows.Scan(&key, &kind, &status, &rel, &reason); err != nil {
 			return result, err
 		}
-		steps = append(steps, map[string]any{"key": key, "kind": kind, "status": normalize(status), "rawStatus": status, "releaseId": rel, "changeId": change, "reason": reason})
+		steps = append(steps, map[string]any{"key": key, "kind": kind, "status": normalize(status), "rawStatus": status, "releaseId": rel, "reason": reason})
 	}
 	result.Fields = map[string]any{"template": tpl, "revision": revision, "owner": owner, "startedAt": start, "endedAt": end.Time, "steps": steps}
 	return result, rows.Err()

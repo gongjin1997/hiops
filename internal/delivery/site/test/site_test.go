@@ -3,97 +3,18 @@ package site_test
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
-	"hiops/internal/app"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
-	delivwire "hiops/internal/delivery/wire"
 	"hiops/internal/execution"
-	"hiops/internal/store"
-	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
-
-// TestMigrationV148ThreeWayPostgres verifies Migration v148 across fresh install,
-// idempotent replay, and step upgrade from v147 preserving pre-existing data (开发指南「加一张表或改表」).
-func TestMigrationV148ThreeWayPostgres(t *testing.T) {
-	ctx := context.Background()
-
-	// 1. Fresh install + 2. Idempotent replay.
-	h := sampleproduct.NewClusterHarness(t, 0)
-	if _, err := h.DB.ExecContext(ctx, site.Schema); err != nil {
-		t.Fatalf("idempotent replay of v148 site.Schema failed: %v", err)
-	}
-	for _, tbl := range []string{
-		"delivery_site_service_bindings",
-		"delivery_site_param_values",
-		"delivery_site_certificates",
-		"delivery_precheck_runs",
-		"delivery_precheck_items",
-		"delivery_live_inventory",
-	} {
-		var exists bool
-		if err := h.DB.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, tbl).Scan(&exists); err != nil || !exists {
-			t.Fatalf("expected table %s after v148 migration, exists=%v err=%v", tbl, exists, err)
-		}
-	}
-
-	// 3. Step upgrade from v147 with pre-existing data.
-	upDSN := testkit.PostgresDSN(t)
-	upDB, err := sql.Open("postgres", upDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer upDB.Close()
-
-	var upTo147 []store.Migration
-	for _, m := range app.SchemaMigrations() {
-		if m.Version <= 147 {
-			upTo147 = append(upTo147, m)
-		}
-	}
-	tx, err := upDB.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(ctx, tx, upTo147); err != nil {
-		tx.Rollback()
-		t.Fatalf("apply migrations 1..147: %v", err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256) VALUES('pre-v148-pv','demo','1.0.0','`+strings.Repeat("a", 64)+`')`); err != nil {
-		tx.Rollback()
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	upSrv, err := app.New(ctx, upDB, app.Options{
-		AdminPassword:  "UpgradeV148!2026",
-		EnvironmentDSN: upDSN,
-		Delivery:       delivwire.Options{CredentialKey: strings.Repeat("7c", 32)},
-	})
-	if err != nil {
-		t.Fatalf("step upgrade to v148 via app.New failed: %v", err)
-	}
-	defer upSrv.Close()
-
-	var maxVer, preCnt int
-	if err := upDB.QueryRowContext(ctx, `SELECT max(version) FROM store_schema_versions`).Scan(&maxVer); err != nil || maxVer < 148 {
-		t.Fatalf("expected store_schema_versions >= 148, got %d err=%v", maxVer, err)
-	}
-	if err := upDB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions WHERE id='pre-v148-pv'`).Scan(&preCnt); err != nil || preCnt != 1 {
-		t.Fatalf("expected pre-v148 row preserved across upgrade, got %d err=%v", preCnt, err)
-	}
-}
 
 // TestSitePlanningValidationAutoHostParamsAndCertificatesPostgres verifies P5-17 planning:
 //   - Required params & type checks (int, jdbc) reject invalid input
@@ -329,69 +250,6 @@ func TestPrecheckGateWaiverAndLiveInventoryPostgres(t *testing.T) {
 	if len(specs.Items) != 1 || specs.Items[0]["serviceName"] != "cfg-core" || specs.Items[0]["runningVersion"] != "1.0.0" {
 		t.Fatalf("unexpected running specs from ledger: %+v", specs)
 	}
-
-	// Bootstrap inferred ledger from historical succeeded delivery_service_logs + confirm!
-	// D-03: only services of the chosen product, on the hosts their deploy stack ran on,
-	// with the product version id, so a confirmed entry can feed later plans.
-	var svcName string
-	for _, sv := range pv.Services {
-		if sv.Name != "cfg-core" {
-			svcName = sv.Name
-			break
-		}
-	}
-	if svcName == "" {
-		t.Fatalf("sample version needs a second service, got %+v", pv.Services)
-	}
-	envDB := h.EnvDB()
-	appID := h.EnvServer().LegacyAppID()
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO delivery_projects(id,name,version) VALUES('hist-proj','历史成功工程','1.0.0')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO deploy_stacks(family,id,payload) VALUES('dp_appmodel_job_t','hist-job','{"targetHosts":["hist-a","hist-b"]}')`); err != nil {
-		t.Fatal(err)
-	}
-	for _, row := range [][]string{
-		{"hist-log-1", svcName, `{"jobId":"hist-job"}`},
-		{"hist-log-2", "other-product-svc", `{"jobId":"hist-job"}`},
-		{"hist-log-3", "cfg-core", `{}`},
-	} {
-		if _, err := envDB.ExecContext(ctx, `INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,callback_parameter)
- VALUES($1,'hist-proj','tpl-legacy',$2,'tpl-legacy',$3,'appDeploy','M1',1,'success',$4)`, row[0], row[1], appID, row[2]); err != nil {
-			t.Fatal(err)
-		}
-	}
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/inventory/bootstrap-inferred", map[string]any{}, http.StatusUnprocessableEntity, nil)
-	var bootOut site.BootstrapResult
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/inventory/bootstrap-inferred", map[string]any{"product": sampleproduct.ProductCode}, http.StatusOK, &bootOut)
-	if bootOut.Inserted != 2 || bootOut.Skipped != 1 {
-		t.Fatalf("expected 2 inferred hosts and 1 service without hosts, got %+v", bootOut)
-	}
-	var inv struct {
-		Items []site.LiveInventoryEntry `json:"items"`
-	}
-	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?product="+sampleproduct.ProductCode+"&serviceName="+svcName, nil, http.StatusOK, &inv)
-	if len(inv.Items) != 2 {
-		t.Fatalf("expected inferred entries on both stack hosts, got %+v", inv.Items)
-	}
-	for _, it := range inv.Items {
-		if it.Product != sampleproduct.ProductCode || it.Version != "1.0.0" || it.VersionID != pv.ID || it.SourceStatus != site.LedgerSourceInferred ||
-			(it.TargetKey != "hist-a" && it.TargetKey != "hist-b") {
-			t.Fatalf("inferred entry lacks product, version or host: %+v", it)
-		}
-	}
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/inventory/confirm", map[string]any{
-		"serviceName": svcName,
-		"targetKey":   "hist-a",
-	}, http.StatusOK, nil)
-	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?product="+sampleproduct.ProductCode+"&serviceName="+svcName, nil, http.StatusOK, &inv)
-	if len(inv.Items) != 2 || inv.Items[0].TargetKey != "hist-a" || inv.Items[0].SourceStatus != site.LedgerSourceReconciled || inv.Items[0].ConfirmedBy == "" {
-		t.Fatalf("expected confirmed inferred entry -> reconciled, got %+v", inv.Items)
-	}
-	var stray int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_live_inventory WHERE env_id=$1 AND service_name='other-product-svc'`, h.EnvID).Scan(&stray); err != nil || stray != 0 {
-		t.Fatalf("services outside the product must not be inferred: n=%d err=%v", stray, err)
-	}
 }
 
 // TestB09ExternalOpsJobMarksLiveInventoryAndAcknowledgePostgres verifies B09:
@@ -479,45 +337,5 @@ func TestB09ExternalOpsJobMarksLiveInventoryAndAcknowledgePostgres(t *testing.T)
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?serviceName=auth-svc", nil, http.StatusOK, &invAfter)
 	if len(invAfter.Items) != 1 || invAfter.Items[0].ExternalChanges != 0 || len(invAfter.Items[0].RecentExternalEvents) != 0 {
 		t.Fatalf("B09: expected externalChanges=0 after acknowledge, got %+v", invAfter.Items)
-	}
-}
-
-// D-03: migration v189 drops only unconfirmed inferred rows that carried no
-// product or the placeholder host; verified and confirmed rows stay.
-func TestMigrationV189DropsUnusableInferredInventoryPostgres(t *testing.T) {
-	ctx := context.Background()
-	h := sampleproduct.NewClusterHarness(t, 0)
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_live_inventory(env_id,service_name,target_key,product,source_status) VALUES
- ('e','a','inferred-host','','inferred'),
- ('e','b','host-1','','inferred'),
- ('e','c','inferred-host','p','inferred'),
- ('e','d','host-1','p','inferred'),
- ('e','f','inferred-host','','reconciled'),
- ('e','g','host-1','','verified')`); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 2; i++ {
-		if _, err := h.DB.ExecContext(ctx, site.InferredCleanupSchema); err != nil {
-			t.Fatal(err)
-		}
-	}
-	rows, err := h.DB.QueryContext(ctx, `SELECT service_name FROM delivery_live_inventory WHERE env_id='e' ORDER BY service_name`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var left []string
-	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
-			t.Fatal(err)
-		}
-		left = append(left, s)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(left, ",") != "d,f,g" {
-		t.Fatalf("rows left after v189 = %v, want d,f,g", left)
 	}
 }

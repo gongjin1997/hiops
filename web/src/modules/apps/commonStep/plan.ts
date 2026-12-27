@@ -23,7 +23,7 @@ const validKey = (key: unknown): key is string =>
 const keyAt = (step: TemplateStep, i: number) => step.key || 'step-' + (i + 1)
 const aliases: Record<string, Record<string, string>> = {
   script: { script: 'scriptContent', executeUser: 'execUser', hostInfos: 'hosts' },
-  sendFile: { sourcePath: 'filePath', path: 'targetPath', hostInfos: 'hosts' },
+  sendFile: { path: 'targetPath', hostInfos: 'hosts' },
   sleepStep: { sleepSecond: 'seconds' },
 }
 

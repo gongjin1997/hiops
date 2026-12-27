@@ -59,7 +59,8 @@ const error = (status: number) =>
   Response.json({ error: { message: 'private-marker' } }, { status })
 const source = (key: string) => ({ key, type: 'string', choice: 'source', required: false })
 const original = {
-  filePath: 'old',
+  repositoryFileId: 'old',
+  repositoryFileSha256: 'a'.repeat(64),
   targetPath: '/srv/demo.txt',
   hosts: ['alpha'],
   execUser: 'svc',
@@ -142,7 +143,11 @@ function mount(
         inputFields: [
           ...(type === 'script'
             ? scriptInputs
-            : [source('filePath'), source('kittingFile'), { key: 'targetPath', type: 'string' }]),
+            : [
+                source('repositoryFileId'),
+                source('repositoryFileSha256'),
+                { key: 'targetPath', type: 'string' },
+              ]),
           { key: 'execUser', type: 'string', required: true },
         ],
       })

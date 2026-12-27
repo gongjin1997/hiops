@@ -252,7 +252,7 @@ func requestID(h http.Header) string {
 		id = values[0]
 	}
 	lower := strings.ToLower(id)
-	if strings.HasPrefix(lower, "hiops_pat_") || strings.HasPrefix(lower, "hiops_sa_") ||
+	if strings.HasPrefix(lower, "hiops_pat_") ||
 		(strings.HasPrefix(lower, "eyj") && strings.Contains(id, ".")) {
 		return ""
 	}

@@ -19,12 +19,10 @@ import (
 	"hiops/internal/keyring"
 )
 
-// The environment catalog shows ready platform versions plus this
-// environment's local versions. A binding alone is not a catalog entry.
+// The environment catalog shows ready versions. A binding alone is not a catalog entry.
 const containerCatalog = `FROM delivery_version_services s
  JOIN delivery_product_versions v ON v.id=s.version_id
- WHERE (v.scope='platform' OR (v.scope='env_local' AND v.env_id=$1))
- AND v.status='ready' AND s.service_name=$2 AND s.deploy_mode='container'
+ WHERE v.status='ready' AND s.service_name=$2 AND s.deploy_mode='container'
  AND EXISTS (SELECT 1 FROM env_environments WHERE id=$1)`
 
 var (
@@ -218,7 +216,7 @@ func (a API) previewInputs(ctx context.Context, env, svc string, in ManifestPrev
 	if rev.SourceVersionID != "" {
 		var sameProduct bool
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_product_versions
-  WHERE id=$1 AND product=$2 AND (scope='platform' OR env_id=$3))`, rev.SourceVersionID, product, env).Scan(&sameProduct)
+  WHERE id=$1 AND product=$2)`, rev.SourceVersionID, product).Scan(&sameProduct)
 		if err != nil {
 			return rev, opts, nil, err
 		}

@@ -172,6 +172,6 @@ it('待配置可回看实际状态，只有检查结果可计为通过', async (
   expect(drawer.getByText('待配置')).toBeTruthy()
   expect(drawer.queryByText('通过')).toBeNull()
   expect(
-    screen.getByRole('link', { name: '去服务目录配置', hidden: true }).getAttribute('href'),
+    screen.getByRole('link', { name: '查看检查项', hidden: true }).getAttribute('href'),
   ).toContain('/lab/delivery/service-catalog')
 })

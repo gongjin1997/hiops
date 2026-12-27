@@ -350,71 +350,35 @@ func findSignedScriptInBundle(reg *agentproto.SignedScriptRegistry, app, env, ex
 	return matched, src, nil
 }
 
-// resolveSignedScriptPolicy resolves a script execution request against the platform-signed
-// registry FIRST, enforcing platform revocations and post-import legacy file disablement.
-//
-// Legacy local OperationsFile / IACOperationsFile compatibility (allowLegacy=true) is ONLY
-// permitted when the script is NOT revoked by the platform AND the environment has NOT
-// completed import-legacy. Compatibility fallback is scheduled for removal in P8-01.
-func (a *Runner) resolveSignedScriptPolicy(ctx context.Context, app, env, execUser, scriptType, digest string, hasLegacyFile bool) (*agentproto.SignedScriptEntry, []byte, bool, error) {
-	var reg *agentproto.SignedScriptRegistry
-	if a.HasSignedScriptCache() {
-		loaded, err := a.loadSignedScriptRegistry()
+// resolveSignedScript finds a script in the platform-signed registry. Revoked and
+// unregistered scripts are refused; a miss first asks the platform for a newer registry,
+// so a script approved or revoked a moment ago takes effect at once.
+func (a *Runner) resolveSignedScript(ctx context.Context, app, env, execUser, scriptType, digest string) (*agentproto.SignedScriptEntry, []byte, error) {
+	find := func() (*agentproto.SignedScriptEntry, []byte, error) {
+		if !a.HasSignedScriptCache() {
+			return nil, nil, nil
+		}
+		// A cache that fails signature, key version or integrity checks is refused, never skipped.
+		reg, err := a.loadSignedScriptRegistry()
 		if err != nil {
-			// Cache exists on disk but failed signature/key-version/integrity verification — reject immediately!
-			return nil, nil, false, err
+			return nil, nil, err
 		}
-		reg = loaded
-	}
-
-	if reg != nil {
 		if slices.Contains(reg.RevokedDigests, digest) {
-			return nil, nil, false, basicFileError("该脚本已在平台撤销，节点拒绝执行")
+			return nil, nil, basicFileError("该脚本已在平台撤销，节点拒绝执行")
 		}
-		entry, src, findErr := findSignedScriptInBundle(reg, app, env, execUser, scriptType, digest)
-		if findErr != nil {
-			return nil, nil, false, findErr
-		}
-		if entry != nil {
-			return entry, src, false, nil
-		}
+		return findSignedScriptInBundle(reg, app, env, execUser, scriptType, digest)
 	}
-
-	// If server is configured, perform a live signed sync so newly approved scripts,
-	// newly revoked scripts, key rotations, and import-legacy flags take immediate effect.
+	entry, src, err := find()
+	if entry != nil || err != nil {
+		return entry, src, err
+	}
 	if a.Base != "" && a.HTTP != nil && a.signedScriptCachePath() != "" {
-		if syncErr := a.SyncScriptRegistry(ctx); syncErr != nil {
-			if reg != nil && reg.LegacyImported {
-				return nil, nil, false, basicFileError("节点已完成历史脚本导入，不再读取本地旧登记文件；请先在平台脚本仓库登记该脚本")
-			}
-			return nil, nil, false, syncErr
+		if err := a.SyncScriptRegistry(ctx); err != nil {
+			return nil, nil, err
 		}
-		if a.HasSignedScriptCache() {
-			loaded, err := a.loadSignedScriptRegistry()
-			if err != nil {
-				return nil, nil, false, err
-			}
-			reg = loaded
-			if slices.Contains(reg.RevokedDigests, digest) {
-				return nil, nil, false, basicFileError("该脚本已在平台撤销，节点拒绝执行")
-			}
-			entry, src, findErr := findSignedScriptInBundle(reg, app, env, execUser, scriptType, digest)
-			if findErr != nil {
-				return nil, nil, false, findErr
-			}
-			if entry != nil {
-				return entry, src, false, nil
-			}
+		if entry, src, err = find(); entry != nil || err != nil {
+			return entry, src, err
 		}
 	}
-
-	if reg != nil && reg.LegacyImported {
-		return nil, nil, false, basicFileError("节点已完成历史脚本导入，不再读取本地旧登记文件；请先在平台脚本仓库登记该脚本")
-	}
-	if hasLegacyFile {
-		// 兼容旧节点本地登记文件（OperationsFile / IACOperationsFile），仅在平台未撤销且未完成
-		// import-legacy 导入时允许回退；该兼容开关计划在 P8-01 删除。
-		return nil, nil, true, nil
-	}
-	return nil, nil, false, basicFileError("节点未登记对应环境、执行账号与脚本摘要")
+	return nil, nil, basicFileError("节点未登记对应环境、执行账号与脚本摘要")
 }

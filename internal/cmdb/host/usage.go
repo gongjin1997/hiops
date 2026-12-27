@@ -211,7 +211,7 @@ func (a API) changeUsage(w http.ResponseWriter, r *http.Request, status int, rea
 			err = commit()
 		}
 		if err != nil {
-			catalog.InventoryError(w, err)
+			catalog.StoreError(w, err)
 			return
 		}
 		httpx.WriteJSON(w, status, record)

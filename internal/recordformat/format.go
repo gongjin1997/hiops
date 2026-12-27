@@ -90,14 +90,6 @@ func Decode(data []byte) (Descriptor, bool) {
 	return x, true
 }
 
-// CutFile returns the id for a typed file reference only.
-func CutFile(value string) (string, bool) {
-	if rest, ok := strings.CutPrefix(value, "HiopsFile:"); ok {
-		return rest, true
-	}
-	return strings.CutPrefix(value, immutable.Reference.File)
-}
-
 const ParameterPrefix = "hiops:v1:"
 
 // The pattern is shared by filters in Go and PostgreSQL. Unknown

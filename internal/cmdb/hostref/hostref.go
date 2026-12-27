@@ -21,8 +21,5 @@ func OnlyRetired(name, address string) string {
  AND h.payload->>'host_name'=` + name + ` AND (` + address + `='' OR h.payload->>'host_innerip'=` + address + `))`
 }
 
-// NodeRetired 是“这个执行节点已退役”的条件，alias 是 node_agents 的别名。旧台账单独记过退役，一起认。
-func NodeRetired(alias string) string {
-	return `(` + alias + `.retired_at IS NOT NULL OR EXISTS(SELECT 1 FROM cmdb_inventory_assets a
- WHERE a.project_id=` + alias + `.project_id AND a.node_id=` + alias + `.id AND a.retired_at IS NOT NULL))`
-}
+// NodeRetired 是“这个执行节点已退役”的条件，alias 是 node_agents 的别名。
+func NodeRetired(alias string) string { return alias + `.retired_at IS NOT NULL` }
