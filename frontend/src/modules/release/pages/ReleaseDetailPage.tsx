@@ -7,7 +7,7 @@ import { usePageCrumbs } from '@/lib/page/meta'
 import { LogViewer } from '@/domain/Log/LogViewer'
 import { usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
-import { isTerminal, labelOf } from '@/lib/status'
+import { isTerminal, labelOf, statusOf } from '@/lib/status'
 import { useReleaseActions } from '../records/Actions'
 import { releaseEventsToLogLines } from '../util'
 import { useAccess, type Access } from '../catalog/access'
@@ -15,12 +15,13 @@ import { useDetail, useProgressRefresh } from '../records/read'
 import { latestSeq, merge, useEarlierEvents, useProgress } from '../records/events'
 import L from '../catalog/messages.json'
 import { NodeProgress, TaskFacts } from '../nodeSelection/Progress'
-import { eventsFor, nodeName } from '../nodeSelection/tasks'
+import { eventsFor, nodeName, taskProgress } from '../nodeSelection/tasks'
 import {
   Button,
   ConfirmProvider,
   CopyText,
   ErrorState,
+  FailureNotice,
   ForbiddenState,
   Hint,
   Loading,
@@ -39,7 +40,6 @@ import {
 
 const R = msg.release.releases
 const D = R.detailPage
-const ST = msg.status.release
 
 export function ReleaseDetailPage() {
   const env = useRequiredEnvId()
@@ -84,7 +84,8 @@ function Detail({ access, id }: { access: Access; id: string }) {
   useEffect(() => {
     if (stream.status === L.denied) clearEarlier()
   }, [stream.status, clearEarlier])
-  const [node, setNode] = useState('')
+  // undefined 表示尚未选择，空串是操作人明确选中的“全部节点”。
+  const [selectedNode, setNode] = useState<string>()
   usePageCrumbs([rel && { label: rel.name }])
 
   const nodes = useMemo(
@@ -95,6 +96,8 @@ function Detail({ access, id }: { access: Access; id: string }) {
     [rel?.nodes],
   )
   const nodeNameMap = useMemo(() => new Map(nodes.map((n) => [n.nodeId, nodeName(n)])), [nodes])
+  const progress = useMemo(() => taskProgress(nodes), [nodes])
+  const node = selectedNode ?? (rel?.status === 'failed' ? (progress.initialNode ?? '') : '')
   const active = nodes.find((row) => row.id === node)
   const logLines = useMemo(() => {
     const events = merge(earlier.items, snapshotEvents, stream.items)
@@ -140,14 +143,14 @@ function Detail({ access, id }: { access: Access; id: string }) {
   }
 
   const running = rel.status === 'queued' || rel.status === 'running'
-  const okCount = nodes.filter((n) => n.status === 'succeeded').length
-  const runCount = nodes.filter((n) => n.status === 'running').length
-  const failCount = nodes.filter((n) => n.status === 'failed').length
-  const waitCount = nodes.filter((n) => n.status === 'queued').length
-  const cancelled = nodes.filter((n) => n.status === 'cancelled').length
+  const parts = [...progress.totals].map(([state, count]) => ({
+    ...statusOf('release', state),
+    count,
+  }))
 
   return (
     <SplitPanel
+      phoneSideLabel={D.phoneNodes + msg.common.titleSep + statusOf('release', rel.status).label}
       side={
         <>
           <ObjectSummary
@@ -205,16 +208,16 @@ function Detail({ access, id }: { access: Access; id: string }) {
       >
         <LogPane>
           <PaneSection>
-            <SegmentBar
-              total={nodes.length}
-              parts={[
-                { tone: 'success', label: ST.succeeded, count: okCount },
-                { tone: 'processing', label: ST.running, count: runCount },
-                { tone: 'error', label: ST.failed, count: failCount },
-                { tone: 'neutral', label: ST.queued, count: waitCount },
-                { tone: 'neutral', label: ST.cancelled, count: cancelled },
-              ]}
+            <FailureNotice
+              total={progress.totals.get('failed')}
+              items={progress.failures.map((task) => ({
+                id: task.id,
+                name: nodeName(task),
+                reason: task.message,
+              }))}
+              onSelect={setNode}
             />
+            <SegmentBar total={nodes.length} parts={parts} />
             {active && <TaskFacts task={active} />}
             {earlier.error === 'error' && (
               <Notice

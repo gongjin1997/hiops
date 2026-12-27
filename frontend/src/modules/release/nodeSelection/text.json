@@ -41,9 +41,8 @@
   "show": "点击查看此节点事件",
   "progressLabel": "发布节点进度",
   "task": "任务编号",
-  "onlyBad": "只看失败",
-  "badFirst": "失败优先",
-  "uncertain": "结果待核实",
+  "onlyBad": "只看异常",
+  "badFirst": "异常优先",
   "refetch": "重新读取节点",
   "invalid": "无法核对发布节点和任务编号，请重新读取。"
 }

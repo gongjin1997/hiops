@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
+import { stubPhone } from '@/testing/phone'
 import { TestShell } from '@/testing/shell'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -120,6 +121,41 @@ it('失败的作业：重试在卡片头，默认选中失败目标，右栏写�
   expect(screen.getByRole('button', { name: 'node-1' }).getAttribute('aria-pressed')).toBe('true')
   expect(screen.getByText('目标路径里的链接指向不存在的位置')).toBeTruthy()
   expect(screen.queryByText('重新核对结果')).toBeNull()
+})
+
+it('手机执行详情先显示失败提示，目标列表可展开', async () => {
+  stubPhone()
+  const { posts } = mount(run('failed'))
+  const toggle = await screen.findByRole('button', {
+    name: '执行信息与目标 · 失败',
+    expanded: false,
+  })
+  expect(screen.getByRole('alert').textContent).toContain('node-1')
+  expect(screen.queryByRole('button', { name: 'node-1' })).toBeNull()
+  fireEvent.click(toggle)
+  expect(screen.getByRole('button', { name: 'node-1' })).toBeTruthy()
+  expect(posts).toEqual([])
+})
+
+it('失败提示按全部目标统计，只列三项；选择失败项不会发起重试', async () => {
+  const detail = run('failed')
+  const row = detail.steps![0]!.targets![0]!
+  detail.steps![0]!.targets = Array.from({ length: 5 }, (_, i) => ({
+    ...row,
+    id: 'target-' + i,
+    targetKey: 'worker-' + i,
+    status: i === 0 ? 'succeeded' : 'failed',
+    errorMessage: i === 0 ? undefined : '数据目录无效 ' + i,
+  }))
+  const { posts } = mount(detail)
+  const notice = await screen.findByRole('alert')
+  expect(notice.textContent).toContain('失败 4 项，显示前 3 项')
+  expect(notice.textContent).not.toContain('worker-0')
+  expect(notice.textContent).not.toContain('worker-4')
+  fireEvent.click(screen.getByRole('button', { name: /查看 worker-2 · 数据目录无效 2/ }))
+  expect(screen.getByRole('button', { name: 'worker-2' }).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByText('数据目录无效 2')).toBeTruthy()
+  expect(posts).toHaveLength(0)
 })
 
 it('待核对的目标：处理按钮在右栏的提示条里', async () => {

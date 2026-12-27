@@ -5,7 +5,7 @@ import { HexGrid, HexLegend } from '@/domain/Hex/HexGrid'
 import { statusOf } from '@/lib/status'
 import type { ReleaseNodeTask } from '../api'
 import { useGridView } from './view'
-import { counts, nodeName, progressGrid, progressState } from './tasks'
+import { counts, nodeName, progressGrid, progressState, taskStatus } from './tasks'
 import T from './text.json'
 import {
   Checkbox,
@@ -21,6 +21,7 @@ import {
 } from '@/kit'
 
 const D = msg.release.releases.detailPage
+const progressLabels = { ...T.progress, warn: msg.status.release.uncertain }
 export function NodeProgress({
   nodes,
   active,
@@ -32,20 +33,15 @@ export function NodeProgress({
   group: string
   choose: (id: string) => void
 }) {
-  const view = useGridView(progressGrid(nodes.length), T.progress)
+  const view = useGridView(progressGrid(nodes.length), progressLabels)
   const [onlyBad, setOnlyBad] = useState(false)
   const [badFirst, setBadFirst] = useState(false)
   const selected = new Set(active ? [active.id] : [])
   const items = nodes.map((n) => ({
     id: n.id,
-    name: nodeName(n) + (n.resultUncertain ? ' · ' + D.uncertain : ''),
-    state: progressState(n.status),
-    why: [
-      n.resultUncertain && T.uncertain,
-      statusOf('release', n.resultUncertain ? 'uncertain' : n.status).label,
-      n.progress + '%',
-      n.message,
-    ]
+    name: nodeName(n),
+    state: progressState(taskStatus(n)),
+    why: [statusOf('release', taskStatus(n)).label, n.progress + '%', n.message]
       .filter(Boolean)
       .join(' · '),
   }))
@@ -68,9 +64,7 @@ export function NodeProgress({
       key: 'state',
       title: D.nodeCols.status,
       width: 124,
-      render: (_, n) => (
-        <Status domain="release" value={n.resultUncertain ? 'uncertain' : n.status} />
-      ),
+      render: (_, n) => <Status domain="release" value={taskStatus(n)} />,
     },
   ]
   return (
@@ -87,7 +81,7 @@ export function NodeProgress({
             mode="run"
             counts={counts(items)}
             hidden={view.hidden}
-            labels={T.progress}
+            labels={progressLabels}
             onToggle={view.toggle}
           />
           <div className="flex flex-wrap items-center gap-2">
@@ -102,7 +96,7 @@ export function NodeProgress({
             mode="run"
             ariaLabel={T.progressLabel}
             groups={[{ key: 'release', name: group, items }]}
-            labels={T.progress}
+            labels={progressLabels}
             hint={T.show}
             badLabel={T.progress.err}
             onlyBad={onlyBad}
@@ -146,9 +140,7 @@ export function TaskFacts({ task }: { task: ReleaseNodeTask }) {
       items={[
         {
           label: D.nodeCols.status,
-          value: (
-            <Status domain="release" value={task.resultUncertain ? 'uncertain' : task.status} />
-          ),
+          value: <Status domain="release" value={taskStatus(task)} />,
         },
         { label: D.nodeCols.progress, value: task.progress + '%' },
         { label: D.nodeCols.attempt, value: task.attempt },

@@ -12,7 +12,15 @@ import {
   toggleSelection,
   type Option,
 } from '../installation'
-import { eventsFor, progressGrid, progressState, validTasks, versionGrid } from '../tasks'
+import {
+  eventsFor,
+  progressGrid,
+  progressState,
+  taskProgress,
+  taskStatus,
+  validTasks,
+  versionGrid,
+} from '../tasks'
 
 const application = 'orders'
 const make = (id: string, artifactId: string, previous?: string): Option => ({
@@ -128,11 +136,40 @@ it.each([
   ['running', 'run'],
   ['succeeded', 'ok'],
   ['failed', 'err'],
+  ['uncertain', 'warn'],
   ['cancelled', 'skip'],
   ['other', 'unknown'],
 ])('keeps backend state %s', (value, expected) => {
   expect(progressState(value)).toBe(expected)
 })
+it.each(['succeeded', 'failed', 'running'])('待确认回执不按原始 %s 计为成功或失败', (status) => {
+  const node = { status, resultUncertain: true } as ReleaseNodeTask
+  expect(taskStatus(node)).toBe('uncertain')
+  expect(progressState(taskStatus(node))).toBe('warn')
+  expect(taskStatus({ ...node, resultUncertain: false })).toBe(status)
+})
+
+it('同一任务只计一次，优先打开明确失败的任务，预览有限但总数不截断', () => {
+  const rows = Array.from(
+    { length: 100 },
+    (_, i) =>
+      ({
+        id: 't-' + i,
+        status: 'failed',
+        resultUncertain: i < 2,
+      }) as ReleaseNodeTask,
+  )
+  const stats = taskProgress(rows)
+  expect([...stats.totals]).toEqual([
+    ['uncertain', 2],
+    ['failed', 98],
+  ])
+  expect(stats.initialNode).toBe('t-2')
+  expect(stats.failures.map((task) => task.id)).toEqual(['t-2', 't-3', 't-4'])
+  expect(taskProgress(rows.slice(0, 2)).initialNode).toBe('t-0')
+  expect(taskProgress([]).initialNode).toBeUndefined()
+})
+
 it('requires the same task and node, not names or array offsets', () => {
   const task = { id: 't', nodeId: 'n', nodeName: 'same' } as ReleaseNodeTask
   const otherTask = { ...task, id: 't2', nodeId: 'n2' }

@@ -49,6 +49,8 @@ import {
   RowActions,
   SectionTitle,
   SegmentBar,
+  FailureNotice,
+  type FailureItem,
   type SegmentPart,
   SplitPanel,
   Status,
@@ -182,7 +184,10 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
     collecting &&
     ['succeeded', 'succeeded_with_warnings'].includes(run.status) &&
     (!rows.length || rows.some((row) => !row.file))
-  const { active, unresolved, parts } = targetProgress(collecting ? [] : steps, picked)
+  const { active, unresolved, parts, failureCount, failures } = targetProgress(
+    collecting ? [] : steps,
+    picked,
+  )
   const settle = (r: KernelRunTarget, stepId: string | undefined, allowSuccess: boolean) => {
     const options: { key: string; label: string; onClick: () => void; danger?: boolean }[] = []
     if (!canControl || !needsResolution(r.status)) return options
@@ -261,13 +266,25 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
   const notices = (
     <>
       {unresolved && !decisions.length && <Notice type="warning">{D.unconfirmedHint}</Notice>}
-      {run.errorMessage && <Notice type="error">{run.errorMessage}</Notice>}
+      <FailureNotice
+        message={run.errorMessage}
+        total={failureCount}
+        items={failures}
+        onSelect={setPicked}
+      />
     </>
   )
 
   return (
     <>
       <SplitPanel
+        phoneSideLabel={
+          collecting
+            ? undefined
+            : D.phoneTargets +
+              msg.common.titleSep +
+              (missing ? T.incomplete : statusOf('execution', run.status).label)
+        }
         side={
           <>
             <ObjectSummary
@@ -402,6 +419,8 @@ const legendOrder: Tone[] = ['success', 'processing', 'warning', 'error', 'neutr
 
 function targetProgress(steps: KernelRunStep[], picked?: string) {
   const groups = new Map<string, SegmentPart>()
+  let failureCount = 0
+  const failures: FailureItem[] = []
   let unresolved = false
   let active: Located | undefined
   let best = Infinity
@@ -411,6 +430,17 @@ function targetProgress(steps: KernelRunStep[], picked?: string) {
       const group = groups.get(label)
       if (group) group.count++
       else groups.set(label, { tone, label, count: 1 })
+
+      if (tone === 'error') {
+        failureCount++
+        if (failures.length < 3) {
+          failures.push({
+            id: target.id,
+            name: steps.length > 1 ? `${step.name} · ${target.targetKey}` : target.targetKey,
+            reason: target.errorMessage,
+          })
+        }
+      }
 
       const pending = needsResolution(target.status)
       if (pending) unresolved = true
@@ -424,7 +454,7 @@ function targetProgress(steps: KernelRunStep[], picked?: string) {
   const parts = [...groups.values()].sort(
     (a, b) => legendOrder.indexOf(a.tone) - legendOrder.indexOf(b.tone),
   )
-  return { active, unresolved, parts }
+  return { active, unresolved, parts, failureCount, failures }
 }
 
 /** 类型：运维作业按步骤的执行器写成命令执行、文件分发、文件收集；其他按内核记下的来源。 */

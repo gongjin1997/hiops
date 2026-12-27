@@ -1,6 +1,7 @@
 import { CircleAlert, CircleCheck, Info, TriangleAlert } from 'lucide-react'
 import * as React from 'react'
-import { ButtonSizeContext } from '@/components/ui/button'
+import { Button, ButtonSizeContext } from '@/components/ui/button'
+import { msg } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { renderErrorText } from './request-error'
 
@@ -51,5 +52,45 @@ export function Notice({ type = 'info', title, children, action }: NoticeProps) 
         </div>
       )}
     </div>
+  )
+}
+
+export type FailureItem = { id: string; name: string; reason?: string }
+
+/** 失败数按全部目标算。只在顶部列前三项，完整说明在选中目标的详情里。 */
+export function FailureNotice({
+  message,
+  items,
+  total = items.length,
+  onSelect,
+}: {
+  message?: string
+  items: readonly FailureItem[]
+  total?: number
+  onSelect: (id: string) => void
+}) {
+  if (!items.length) return message ? <Notice type="error">{message}</Notice> : null
+  const sample = items.slice(0, 3)
+  return (
+    <Notice type="error" title={msg.common.failureCount(total, sample.length)}>
+      {message && !sample.some((item) => item.reason === message) && renderErrorText(message)}
+      <div className="mt-1 flex min-w-0 flex-col items-start">
+        {sample.map(({ id, name, reason }) => (
+          <Button
+            key={id}
+            type="button"
+            variant="link"
+            size="sm"
+            className="h-auto max-w-full justify-start px-0 py-1 text-left"
+            aria-label={`${msg.common.view} ${name} · ${reason?.trim() || msg.common.failureNoReason}`}
+            onClick={() => onSelect(id)}
+          >
+            <span className="truncate">
+              {name} · {reason?.trim() || msg.common.failureNoReason}
+            </span>
+          </Button>
+        ))}
+      </div>
+    </Notice>
   )
 }

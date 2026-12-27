@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { HexGrid, hexSizeFor, type HexGroup, type HexMode } from '../HexGrid'
+import { HexGrid, HexLegend, hexSizeFor, type HexGroup, type HexMode } from '../HexGrid'
 import { summarize } from '../aggregate'
 
 afterEach(() => {
@@ -30,6 +30,33 @@ const active = () => document.getElementById(grid().getAttribute('aria-activedes
 const path = (element: Element) => element.querySelector('path')!
 const fill = (element: Element) => path(element).getAttribute('fill')
 const large = () => [make('甲', 4998), make('乙', 3, ['ok', 'warn', 'err'])]
+
+it('运行图中待确认与失败独立计数，有待确认项才显示对应图例', () => {
+  const labels = {
+    ok: '成功',
+    run: '运行',
+    warn: '结果待确认',
+    err: '失败',
+    wait: '等待',
+    skip: '终止',
+  }
+  const props = { mode: 'run' as const, labels, hidden: [], onToggle: vi.fn() }
+  const { rerender } = render(<HexLegend {...props} counts={{ ok: 1 }} />)
+  expect(screen.queryByRole('button', { name: /结果待确认/ })).toBeNull()
+  rerender(<HexLegend {...props} counts={{ ok: 1, warn: 2 }} />)
+  fireEvent.click(screen.getByRole('button', { name: /结果待确认/ }))
+  expect(props.onToggle).toHaveBeenCalledWith('warn')
+  const groups = [make('a', 4999, ['ok', 'warn']), make('b', 2, ['warn', 'err'])]
+  const totals = summarize('run', groups)
+  expect(totals.warnings).toBe(2)
+  expect(totals.errors).toBe(1)
+  expect(totals.summaries.get('a')?.state).toBe('warn')
+  expect(totals.summaries.get('b')?.state).toBe('err')
+  rerender(<HexGrid mode="run" labels={labels} ariaLabel="运行" groups={groups} unit="台" />)
+  expect(cells()).toHaveLength(2)
+  expect(fill(cells()[0])).toBe('hsl(var(--hex-warn))')
+  expect(fill(cells()[1])).toBe('hsl(var(--hex-err))')
+})
 
 it('保留原格宽和 500 / 501 可访问性边界', () => {
   expect([200, 201, 1000, 1001, 5000].map(hexSizeFor)).toEqual([28, 16, 16, 10, 10])

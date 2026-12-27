@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 
+import { stubPhone } from '@/testing/phone'
 import { msg } from '@/i18n'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
@@ -172,6 +173,19 @@ afterEach(() => {
 })
 
 describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与日志本地化', () => {
+  it('手机发布详情默认收起节点，保留总状态与日志入口', async () => {
+    stubPhone()
+    mount('succeeded')
+    const toggle = await screen.findByRole('button', {
+      name: '发布信息与节点 · 成功',
+      expanded: false,
+    })
+    expect(screen.queryByRole('button', { name: 'impl-ecs-02' })).toBeNull()
+    expect(screen.getByText('发布事件日志')).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(screen.getByRole('button', { name: 'impl-ecs-02' })).toBeTruthy()
+  })
+
   it('终态发布不建立 SSE 连接，保留历史日志本地化展示、节点筛选与去框套框', async () => {
     const openSpy = vi.spyOn(streamMod, 'openStream').mockImplementation(() => () => {})
     const { container } = mount('succeeded')
@@ -643,6 +657,7 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
           nodeId: NODE_2,
           nodeName: 'app-fail-02',
           status: 'failed',
+          message: '应用目录无法写入',
           progress: 40,
           attempt: 1,
           updatedAt: '2026-12-17T08:01:00Z',
@@ -728,11 +743,21 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     )
 
     expect(await screen.findByText('订单局部失败发布')).toBeTruthy()
+    // 默认定位到失败节点；发布级跳过事件在切回“全部节点”后出现。
+    const node = screen.getByRole('button', { name: 'app-fail-02', pressed: true })
+    expect(screen.getByRole('alert').textContent).toContain('app-fail-02 · 应用目录无法写入')
+    expect(screen.getByRole('log').textContent).not.toContain('跳过节点 · 排队中')
+    fireEvent.click(node)
+    await waitFor(() => expect(screen.getByRole('log').textContent).toContain('跳过节点 · 排队中'))
+    expect(node.getAttribute('aria-pressed')).toBe('false')
     // 跳过节点事件本地化为中文，不露出 release.targets_skipped 原码
     const log = screen.getByRole('log')
     expect(log.textContent).toContain('跳过节点 · 排队中')
     expect(log.textContent).not.toContain('release.targets_skipped')
 
+    fireEvent.click(screen.getByRole('button', { name: /查看 app-fail-02 · 应用目录无法写入/ }))
+    expect(screen.getByRole('button', { name: 'app-fail-02', pressed: true })).toBeTruthy()
+    expect(posts).toHaveLength(0)
     // 局部失败发布存在已成功节点 app-ok-01，应提供回滚入口且保持重试为唯一主按钮
     expect(screen.getByRole('button', { name: '回滚' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '重试' }))

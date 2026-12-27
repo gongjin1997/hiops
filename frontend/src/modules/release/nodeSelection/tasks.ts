@@ -1,12 +1,17 @@
 import type { ReleaseEvent, ReleaseNodeTask } from '../api'
 import type T from './text.json'
 
-export const progressState = (status: string): keyof typeof T.progress => {
+/** 节点的原始状态保留给业务动作，页面上的显示和计数统一以回执是否确定为准。 */
+export const taskStatus = (row: ReleaseNodeTask) => (row.resultUncertain ? 'uncertain' : row.status)
+
+export const progressState = (status: string): keyof typeof T.progress | 'warn' => {
   switch (status) {
     case 'succeeded':
       return 'ok'
     case 'running':
       return 'run'
+    case 'uncertain':
+      return 'warn'
     case 'failed':
       return 'err'
     case 'queued':
@@ -17,6 +22,20 @@ export const progressState = (status: string): keyof typeof T.progress => {
       return 'unknown'
   }
 }
+/** 已确认失败和待核对分开统计，未提供说明的节点仍计入。 */
+export function taskProgress(nodes: ReleaseNodeTask[]) {
+  const totals = new Map<string, number>()
+  const failures: ReleaseNodeTask[] = []
+  let firstUncertain: string | undefined
+  for (const task of nodes) {
+    const state = taskStatus(task)
+    totals.set(state, (totals.get(state) ?? 0) + 1)
+    if (state === 'failed' && failures.length < 3) failures.push(task)
+    if (state === 'uncertain' && task.status === 'failed') firstUncertain ??= task.id
+  }
+  return { totals, failures, initialNode: failures[0]?.id ?? firstUncertain }
+}
+
 export const nodeName = (row: ReleaseNodeTask) => row.nodeName || row.nodeId
 export const versionGrid = (count: number) => count >= 20
 export const progressGrid = (count: number) => count > 20

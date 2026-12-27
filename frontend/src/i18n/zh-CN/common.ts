@@ -31,6 +31,9 @@ export const common = {
   export: '导出',
   import: '导入',
   view: '查看',
+  failureCount: (total: number, shown: number) =>
+    total > shown ? `失败 ${total} 项，显示前 ${shown} 项` : `失败 ${total} 项`,
+  failureNoReason: '未提供失败原因',
   detail: '详情',
   back: '返回',
   disable: '停用',

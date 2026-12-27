@@ -29,6 +29,7 @@ import {
   Modal,
   NoMatchState,
   Notice,
+  FailureNotice,
   NumberInput,
   Panel,
   PanelReason,
@@ -250,6 +251,7 @@ export function Component() {
   const [blocked, setBlocked] = useState(true)
   const [brief, setBrief] = useState(false)
   const [on, setOn] = useState(true)
+  const [failure, setFailure] = useState<string>()
   if (!import.meta.env.DEV && !me.data?.user.isAdmin)
     return <Panel>{me.isLoading ? <Loading /> : <ForbiddenState />}</Panel>
 
@@ -443,6 +445,11 @@ export function Component() {
         <Notice type="error" title={T.states.error}>
           {T.overlay.confirmBody}
         </Notice>
+        <FailureNotice
+          items={ROWS.slice(0, 2).map(({ id }) => ({ id, name: id, reason: T.states.error }))}
+          onSelect={setFailure}
+        />
+        {failure && <span role="status">{failure}</span>}
       </Section>
 
       <Section title={T.sections.navigation}>

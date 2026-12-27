@@ -74,6 +74,7 @@ export const release = {
     detailPage: {
       nodesTitle: '节点执行明细',
       progressTitle: '发布进度',
+      phoneNodes: '发布信息与节点',
       logsTitle: '发布事件日志',
       facts: {
         app: '应用',

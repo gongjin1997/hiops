@@ -105,6 +105,13 @@ describe('组件总览', () => {
     expect(nav.getByRole('link', { name: tabs.security }).querySelector('[role=img]')).toBeNull()
   })
 
+  it('失败提示点名称可以查看对应目标', async () => {
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: /查看 web-02/ }))
+    expect(screen.getByText('web-02', { selector: '[role=status]' })).toBeTruthy()
+    await screen.findByRole('img', { name: T.charts.cpu })
+  })
+
   it('标志有四档尺寸，每个输入都有名称，没有空链接', () => {
     const { container } = mount()
     expect(

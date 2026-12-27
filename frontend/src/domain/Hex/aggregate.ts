@@ -7,7 +7,7 @@ export const KEYBOARD_LIMIT = 500
 const priority: Record<HexMode, readonly string[]> = {
   node: ['err', 'warn', 'unknown', 'idle', 'ok'],
   check: ['err', 'warn', 'unknown', 'idle', 'ok'],
-  run: ['err', 'run', 'unknown', 'wait', 'skip', 'ok'],
+  run: ['err', 'warn', 'run', 'unknown', 'wait', 'skip', 'ok'],
   version: ['unknown', 'idle', 'v3', 'v2', 'v1'],
 }
 

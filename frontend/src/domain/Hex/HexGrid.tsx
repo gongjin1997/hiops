@@ -32,6 +32,7 @@ const MODES: Record<HexMode, [string, Kind, Tone][]> = {
   run: [
     ['ok', 'ok', 'success'],
     ['run', 'run', 'processing'],
+    ['warn', 'warn', 'warning'],
     ['err', 'err', 'error'],
     ['wait', 'idle', 'neutral'],
     ['skip', 'skip', 'neutral'],
@@ -215,7 +216,11 @@ export function HexLegend({
   return (
     <div className={s.legend} role="group" aria-label={msg.common.legend}>
       {MODES[mode]
-        .filter(([key]) => (states ? states.includes(key) : key !== 'unknown' || !!counts[key]))
+        .filter(([key]) => {
+          if (states) return states.includes(key)
+          if (key === 'unknown' || (mode === 'run' && key === 'warn')) return !!counts[key]
+          return true
+        })
         .map(([key, kind]) => {
           const off = hidden.includes(key)
           return (
@@ -282,7 +287,11 @@ function GroupedGrid(props: HexGridProps) {
   const { mode, labels, groups, selected, unit = msg.common.unitHost } = props
   const data = useMemo(() => summarize(mode, groups, selected), [mode, groups, selected])
   const list = Array.from(data.summaries.values())
-  const names = new Map(MODES[mode].map(([key]) => [key, labelOf(labels, key, `hex.${mode}`)]))
+  const names = new Map(
+    MODES[mode]
+      .filter(([key]) => mode !== 'run' || key !== 'warn' || data.warnings > 0)
+      .map(([key]) => [key, labelOf(labels, key, `hex.${mode}`)]),
+  )
   if (list.some((item) => item.counts.has('unknown'))) names.set('unknown', t.unknown)
   const [opened, setOpened] = useState<string | null>(null)
   const [last, setLast] = useState<string | null>(null)

@@ -118,6 +118,7 @@ export const ops = {
     noMatch: '未找到匹配的执行记录',
     detailPage: {
       progressTitle: '执行进度',
+      phoneTargets: '执行信息与目标',
       targetsTitle: '目标',
       facts: {
         kind: '类型',

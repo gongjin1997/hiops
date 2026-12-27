@@ -98,7 +98,7 @@ export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/compon
 
 // 反馈
 export { toast } from './feedback/toast'
-export { Notice } from './feedback/notice'
+export { FailureNotice, Notice, type FailureItem } from './feedback/notice'
 export { errorContent, internalError } from './feedback/request-error'
 export {
   BlockState,
