@@ -384,7 +384,7 @@ func itemWriteError(w http.ResponseWriter, err error) {
 	var sqlErr interface{ SQLState() string }
 	switch {
 	case errors.Is(err, errConfigBusy):
-		httpx.Fail(w, http.StatusConflict, "正在调整环境配置，请刷新后重试")
+		httpx.Fail(w, http.StatusConflict, errConfigBusy.Error())
 	case errors.Is(err, sql.ErrNoRows):
 		httpx.Fail(w, http.StatusNotFound, "配置项不存在")
 	case errors.As(err, &sqlErr) && sqlErr.SQLState() == "40001":

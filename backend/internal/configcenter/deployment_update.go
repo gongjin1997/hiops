@@ -16,7 +16,7 @@ func TryLockDeploymentConfigs(ctx context.Context, tx *sql.Tx) (bool, error) {
 	return acquired, err
 }
 
-var errConfigBusy = errors.New("configuration is being updated")
+var errConfigBusy = errors.New("正在调整环境配置，请刷新后重试")
 
 func beginConfigWrite(ctx context.Context, db *sql.DB, opts *sql.TxOptions, exclusive bool) (*sql.Tx, error) {
 	tx, err := db.BeginTx(ctx, opts)
