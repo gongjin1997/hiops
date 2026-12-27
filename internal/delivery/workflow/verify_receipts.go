@@ -295,9 +295,9 @@ func verifyTargetResultsTx(ctx context.Context, tx *sql.Tx, proj Project, run ex
 		return planWriteError()
 	}
 	return writePlanRows(ctx, tx, len(events), `INSERT INTO delivery_v2_events(project_id,env_id,event_type,step_key,status,message,payload)
- SELECT $2,$1,'item.updated','verify',e->>'checkStatus',
+ SELECT $2,$1,'item.updated',$4,e->>'checkStatus',
  (e->>'serviceName')||' ['||(e->>'targetKey')||'] 检查 '||(e->>'checkName')||'：'||(e->>'message'),e
- FROM jsonb_array_elements($3) WITH ORDINALITY AS events(e,ord) ORDER BY ord`, proj.EnvID, proj.ID, raw)
+ FROM jsonb_array_elements($3) WITH ORDINALITY AS events(e,ord) ORDER BY ord`, proj.EnvID, proj.ID, raw, proj.verificationStep())
 }
 
 // A probe does not require a ledger entry. Lock and count just the

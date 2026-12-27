@@ -728,6 +728,62 @@ describe('交付工程调测豁免', () => {
     },
   })
 
+  it('只调测的首次执行保留启动确认，不同时提供直接重测', () => {
+    renderProject({ ...dialing, allowedActions: ['start', 'verify'] }, 'execute')
+    expect(screen.getByRole('button', { name: '开始执行' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '执行调测' })).toBeNull()
+  })
+
+  it('独立调测失败后可以重测，按层筛选只影响明细', async () => {
+    const data = {
+      ...dialing,
+      status: 'verify_failed',
+      allowedActions: ['verify', 'waive'],
+      planItems: [
+        item('api', { ...check, tier: 'M1', checkStatus: 'failed' }),
+        item('worker', { ...check, tier: 'M3', checkStatus: 'passed' }),
+      ],
+      summary: {
+        ...dialing.summary!,
+        totalItems: 2,
+        checksFailed: 1,
+        checksPending: 0,
+        checksSkipped: 0,
+        checksWaived: 0,
+        checksUnconfigured: 0,
+      },
+    }
+    const active = { ...data, status: 'verifying', allowedActions: ['stop'] }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json(active))
+      .mockResolvedValueOnce(Response.json(active))
+    renderProject(data, 'execute')
+    expect(row(/node-api/).textContent).toContain('不通过')
+    expect(descValue('通过率')).toBe('50%')
+    fireEvent.click(screen.getByText('M3'))
+    expect(screen.queryByText('node-api')).toBeNull()
+    expect(row(/node-worker/).textContent).toContain('通过')
+    expect(descValue('通过率')).toBe('50%')
+    fireEvent.click(screen.getByRole('button', { name: '执行调测' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: '执行调测' })).toBeNull())
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      url + '/actions/verify',
+      expect.objectContaining({ method: 'POST' }),
+    )
+    expect(screen.getByRole('button', { name: '停止执行' })).toBeTruthy()
+  })
+
+  it('可启动又可调测的部署工程只突出工程级主操作', () => {
+    renderProject(project([item('demo', {})], { allowedActions: ['start', 'verify'] }), 'verify')
+    expect(screen.getByRole('button', { name: '开始执行' }).classList.contains('bg-primary')).toBe(
+      true,
+    )
+    expect(screen.getByRole('button', { name: '执行调测' }).classList.contains('bg-primary')).toBe(
+      false,
+    )
+  })
+
   it('只调测时可以跳过待调测目标，不影响依赖服务，重读后按实际检查数计算通过率', async () => {
     const updated = {
       ...dialing,

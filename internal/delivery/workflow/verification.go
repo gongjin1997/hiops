@@ -100,6 +100,15 @@ func verificationSummaryTx(ctx context.Context, tx *sql.Tx, envID, projectID str
 	return sum, rows.Err()
 }
 
+// A dialing test has a single execution step. Other scenarios place
+// health checks on a child step below deployment and verification.
+func (p *Project) verificationStep() string {
+	if p.Scenario == ScenarioDialingTest {
+		return "execute"
+	}
+	return "verify"
+}
+
 const missingVerificationSnapshot = "未找到执行时的参数快照，不能调测"
 
 // VerifyProject executes configured service health checks asynchronously on the unified execution
@@ -331,7 +340,7 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 		if err != nil {
 			return Project{}, fmt.Errorf("创建验证内核执行失败: %w", err)
 		}
-		runID, status, next = run.ID, StatusVerifying, "verify"
+		runID, status, next = run.ID, StatusVerifying, proj.verificationStep()
 		event = "verify.started"
 		message = fmt.Sprintf("已启动内核异步服务验证（%d 个检查步骤）", len(verifySteps))
 		detail = map[string]any{"verifyRunId": run.ID, "stepCount": len(verifySteps)}

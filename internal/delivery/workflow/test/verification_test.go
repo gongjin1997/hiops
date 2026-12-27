@@ -380,6 +380,13 @@ func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			verifyStep := "execute"
+			if mode == "execution" {
+				verifyStep = "verify"
+			}
+			if project.CurrentStep != verifyStep || findNode(project.StepTree, project.CurrentStep) == nil {
+				t.Errorf("active verification not on step tree: got %q want %q", project.CurrentStep, verifyStep)
+			}
 			run, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, project.VerifyRunID)
 			if err != nil || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 {
 				t.Fatalf("no verification: %v", err)
@@ -412,6 +419,15 @@ func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 			if project.Status != workflow.StatusVerifyFailed || project.Summary.CanAccept || project.Summary.ChecksFailed != 1 || !slices.Contains(project.AllowedActions, "waive") || len(project.Waivers) != 1 || project.PlanItems[0].Waived != (mode == "execution") {
 				t.Fatalf("old %s decision covered new failure: status=%s summary=%+v actions=%v", mode, project.Status, project.Summary, project.AllowedActions)
 			}
+			if project.CurrentStep != verifyStep || !slices.Contains(project.AllowedActions, "verify") {
+				t.Errorf("failed check cannot reopen: step=%q actions=%v", project.CurrentStep, project.AllowedActions)
+			}
+			var matching int
+			if err := h.DB.QueryRowContext(ctx, `SELECT count(DISTINCT event_type) FROM delivery_v2_events
+ WHERE env_id=$1 AND project_id=$2 AND event_type IN ('verify.started','item.updated','verify.completed') AND step_key=$3`,
+				h.EnvID, id, verifyStep).Scan(&matching); err != nil || matching != 3 {
+				t.Errorf("expected three event types on %s: got %d err=%v", verifyStep, matching, err)
+			}
 			path := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id + "/actions/waive"
 			for _, old := range []map[string]string{
 				{"expectedVerifyRunId": ""},
@@ -430,7 +446,7 @@ func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 			project = workflow.Project{}
 			h.API(http.MethodPost, path, map[string]string{
 				"expectedVerifyRunId": run.ID, "expectedExecutionRunId": executionRunID,
-				"planItemId": id, "reason": "本次调测单独确认",
+				"planItemId": id, "stepKey": verifyStep, "reason": "本次调测单独确认",
 			}, http.StatusOK, &project)
 			if project.Status != workflow.StatusPendingAcceptance || project.CurrentStep != "accept" {
 				t.Errorf("all checks accounted for, got %s/%s", project.Status, project.CurrentStep)

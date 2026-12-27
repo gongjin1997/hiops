@@ -1137,7 +1137,7 @@ func (s *Service) finishVerifyRunTx(ctx context.Context, tx *sql.Tx, proj Projec
 	nextStep := "accept"
 	if summary.TotalItems == summary.ChecksSkipped || summary.ChecksFailed > 0 || summary.ChecksPending > 0 || !execution.IsSuccessLikeStatus(run.Status) {
 		nextStatus = StatusVerifyFailed
-		nextStep = "verify"
+		nextStep = proj.verificationStep()
 	}
 	// Reconciliation may replay the same terminal callback. Keep the
 	// previous failure, but allow a late completed check to resolve it.

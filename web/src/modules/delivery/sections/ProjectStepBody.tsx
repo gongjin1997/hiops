@@ -111,10 +111,9 @@ export function ProjectStepBody({
   canWrite,
   canExec,
   canRegisterScript,
-  primaryFree = true,
+  primaryFree: main = true,
 }: StepBodyProps) {
   const writable = !projectReadOnly(project)
-  const main = primaryFree ? 'primary' : 'default'
   if (stepKey === 'scene_confirm') {
     return (
       <SceneConfirmStep
@@ -151,26 +150,18 @@ export function ProjectStepBody({
       />
     )
   }
-  if (stepKey === 'verify') {
+  if (stepKey === 'verify' || (stepKey === 'execute' && project.scenario === 'dialingTest')) {
     return <VerifyStep env={env} project={project} canExec={canExec} main={main} />
   }
   if (stepKey === 'accept') {
     return <AcceptStep env={env} project={project} canExec={canExec} main={main} />
   }
   return (
-    <DeployRunStep
-      checking={stepKey === 'execute' && project.scenario === 'dialingTest'}
-      env={env}
-      project={project}
-      canExec={canExec}
-      requestedItem={requestedItem}
-    />
+    <DeployRunStep env={env} project={project} canExec={canExec} requestedItem={requestedItem} />
   )
 }
 
 // ───────────── 1. 场景确认 ─────────────
-
-type MainType = 'primary' | 'default'
 
 function SceneConfirmStep({
   env,
@@ -178,7 +169,7 @@ function SceneConfirmStep({
   canWrite,
   scope,
   main,
-}: Pick<StepBodyProps, 'env' | 'project' | 'canWrite' | 'scope'> & { main: MainType }) {
+}: Pick<StepBodyProps, 'env' | 'project' | 'canWrite' | 'scope'> & { main: boolean }) {
   const rollback = project.scenario === 'rollback'
   const version = useProductVersion(
     rollback && project.targetVersion ? undefined : project.targetVersionId || undefined,
@@ -439,7 +430,7 @@ function VersionScriptsStep({
 }: {
   env: string
   project: DeliveryProject
-  main: MainType
+  main: boolean
   canRegister: boolean
   canWrite: boolean
 }) {
@@ -461,7 +452,7 @@ function VersionScriptsStep({
       versionId={versionId}
       projectId={project.id}
       canRegister={canRegister}
-      primary={main === 'primary'}
+      primary={main}
       artifacts={
         canWrite &&
         canRegister &&
@@ -834,27 +825,44 @@ function PrecheckStep({
 
 // ───────────── 5. 分层服务部署 ─────────────
 
+// 分层只筛选明细。调测总数和通过率始终来自整个工程。
+function usePlanTier(items: PlanRow[]) {
+  const [tier, setTier] = useState('ALL')
+  const filtered = useMemo(
+    () => (tier === 'ALL' ? items : items.filter((i) => i.tier === tier)),
+    [items, tier],
+  )
+  const tierControl = (
+    <Segmented
+      size="sm"
+      value={tier}
+      onChange={(v) => setTier(String(v))}
+      options={[
+        { value: 'ALL', label: D.run.allTiers },
+        { value: 'M1', label: 'M1' },
+        { value: 'M2', label: 'M2' },
+        { value: 'M3', label: 'M3' },
+      ]}
+    />
+  )
+  return { tier, filtered, tierControl }
+}
+
 function DeployRunStep({
   env,
   project,
   canExec,
   requestedItem,
-  checking,
-}: Pick<StepBodyProps, 'env' | 'project' | 'canExec' | 'requestedItem'> & { checking: boolean }) {
+}: Pick<StepBodyProps, 'env' | 'project' | 'canExec' | 'requestedItem'>) {
   const [, setParams] = useSearchParams()
   const marker = useId()
   const navigate = useNavigate()
-  const [tier, setTier] = useState('ALL')
   const [view, setView] = useState<'table' | 'hex'>('table')
   const [hidden, setHidden] = useState<string[]>([])
   const [attemptsItem, setAttemptsItem] = useState<PlanItem | null>(null)
 
   const items = useMemo(() => planRows(project), [project])
-  const filtered = useMemo(
-    () => (tier === 'ALL' ? items : items.filter((i) => i.tier === tier)),
-    [items, tier],
-  )
-  const checks = useCheckView(checking ? filtered : noChecks)
+  const { tier, filtered, tierControl } = usePlanTier(items)
   const progress = useMemo(() => planProgress(filtered), [filtered])
   const manualOnly = awaitingManualRemoval(project)
   const manual = (r: PlanItem) =>
@@ -971,63 +979,38 @@ function DeployRunStep({
       <DescriptionList
         columns={4}
         items={[
-          checking
-            ? {
-                label: D.verify.passRate,
-                value: verifyPassRate(project.summary) ?? msg.common.empty,
-              }
-            : {
-                label: D.run.facts.mode,
-                value: manualOnly
-                  ? msg.status.execution.pending_manual_confirm
-                  : tier === 'M3'
-                    ? D.run.mode.parallel
-                    : D.run.mode.serial,
-              },
+          {
+            label: D.run.facts.mode,
+            value: manualOnly
+              ? msg.status.execution.pending_manual_confirm
+              : tier === 'M3'
+                ? D.run.mode.parallel
+                : D.run.mode.serial,
+          },
           { label: D.run.facts.digest, value: <CopyText value={project.planDigest} /> },
           { label: D.run.facts.items, value: filtered.length },
           {
             label: D.run.facts.attempts,
             value: filtered.reduce((a, i) => a + (i.attemptCount ?? 0), 0),
           },
-          ...(checking ? checkFacts(project.summary) : []),
         ]}
       />
-      {!checking && progress.length > 0 && (
-        <SegmentBar parts={progress} legend={view === 'table'} />
-      )}
+      {progress.length > 0 && <SegmentBar parts={progress} legend={view === 'table'} />}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
+        {tierControl}
         <Segmented
           size="sm"
-          value={tier}
-          onChange={(v) => setTier(String(v))}
+          value={view}
+          onChange={(v) => setView(v as 'table' | 'hex')}
           options={[
-            { value: 'ALL', label: D.run.allTiers },
-            { value: 'M1', label: 'M1' },
-            { value: 'M2', label: 'M2' },
-            { value: 'M3', label: 'M3' },
+            { value: 'table', label: D.precheck.viewTable },
+            { value: 'hex', label: D.precheck.viewHex },
           ]}
         />
-        {checking ? (
-          checks.switcher
-        ) : (
-          <Segmented
-            size="sm"
-            value={view}
-            onChange={(v) => setView(v as 'table' | 'hex')}
-            options={[
-              { value: 'table', label: D.precheck.viewTable },
-              { value: 'hex', label: D.precheck.viewHex },
-            ]}
-          />
-        )}
       </div>
 
-      {checking && checks.drawer}
-      {checking && checks.grid ? (
-        checks.grid
-      ) : !checking && view === 'hex' ? (
+      {view === 'hex' ? (
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-1">
             {!manualOnly && (
@@ -1070,38 +1053,18 @@ function DeployRunStep({
       ) : (
         <DataTable<PlanRow>
           variant="inset"
-          expansion={checking ? undefined : expansion}
+          expansion={expansion}
           columns={[
-            ...(checking
-              ? [
-                  { key: 'svc', title: D.run.cols.service, dataIndex: 'serviceName' as const },
-                  targetColumn,
-                ]
-              : planColumns),
-            ...(checking
-              ? [
-                  {
-                    key: 'ck',
-                    title: D.run.cols.check,
-                    width: 96,
-                    render: (_: unknown, r: PlanRow) => checkResult(r),
-                  },
-                ]
-              : []),
-            checking ? checkNote : planNote,
+            ...planColumns,
+            planNote,
             {
               key: 'ops',
               title: D.run.cols.actions,
-              width: checking ? 112 : 136,
+              width: 136,
               render: (_, r) => (
                 <RowActions
                   max={2}
                   actions={[
-                    checking && {
-                      key: 'check',
-                      label: D.verify.details,
-                      onClick: () => checks.open(r.id),
-                    },
                     r.executionId
                       ? {
                           key: 'log',
@@ -1128,7 +1091,7 @@ function DeployRunStep({
               ),
             },
           ]}
-          {...(checking ? checks.table : { data: filtered })}
+          data={filtered}
           rowKey={(r) => r.id}
           rowClassName={(r) => (r.id === selected?.id ? s.locatedItem : '')}
           onRow={(r) =>
@@ -1198,7 +1161,6 @@ function DeployRunStep({
 
 // ───────────── 6. 服务调测 ─────────────
 
-const noChecks: PlanRow[] = []
 const checkLabels = {
   ok: D.precheck.status.passed,
   warn: D.precheck.status.warning,
@@ -1438,7 +1400,7 @@ function VerifyStep({
   env: string
   project: DeliveryProject
   canExec: boolean
-  main: MainType
+  main: boolean
 }) {
   const verify = useProjectAction(
     env,
@@ -1450,7 +1412,12 @@ function VerifyStep({
   )
 
   const items = useMemo(() => planRows(project), [project])
-  const checks = useCheckView(items)
+  const dialing = project.scenario === 'dialingTest'
+  const { filtered, tierControl } = usePlanTier(items)
+  const checks = useCheckView(dialing ? filtered : items)
+  // 保留首次启动的执行确认。调测失败或待验收时在原步骤重测。
+  const canVerify =
+    canExec && projectAllows(project, 'verify') && !(dialing && projectAllows(project, 'start'))
   const { actionFor, dialog } = usePlanItemActions(env, project, canExec, items)
   const rate = verifyPassRate(project.summary) ?? msg.common.empty
 
@@ -1465,15 +1432,25 @@ function VerifyStep({
 
       <DescriptionList
         columns={4}
-        items={[{ label: D.verify.passRate, value: rate }, ...checkFacts(project.summary)]}
+        items={[
+          { label: D.verify.passRate, value: rate },
+          ...checkFacts(project.summary),
+          dialing && { label: D.run.facts.digest, value: <CopyText value={project.planDigest} /> },
+          dialing && { label: D.run.facts.items, value: items.length },
+          dialing && {
+            label: D.run.facts.attempts,
+            value: items.reduce((a, i) => a + (i.attemptCount ?? 0), 0),
+          },
+        ]}
       />
 
+      {dialing && <PlanWarnings project={project} />}
       <SectionTitle
         extra={
-          (checks.switcher || (canExec && projectAllows(project, 'verify'))) && (
-            <div className="flex items-center gap-2">
+          (checks.switcher || canVerify) && (
+            <div className="flex flex-wrap items-center gap-2">
               {checks.switcher}
-              {canExec && projectAllows(project, 'verify') && (
+              {canVerify && (
                 <Button
                   variant={main ? 'default' : 'outline'}
                   size="sm"
@@ -1489,6 +1466,7 @@ function VerifyStep({
       >
         {D.verify.details}
       </SectionTitle>
+      {dialing && <div>{tierControl}</div>}
       {checks.drawer}
       {dialog}
       {checks.grid || (
@@ -1538,7 +1516,7 @@ function AcceptStep({
   env: string
   project: DeliveryProject
   canExec: boolean
-  main: MainType
+  main: boolean
 }) {
   const confirm = useConfirm()
   const [signOpen, setSignOpen] = useState(false)
