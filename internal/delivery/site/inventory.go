@@ -166,7 +166,11 @@ func (s *Service) RecordExecutionSuccess(ctx context.Context, entry LiveInventor
 // ListInventoryInstances reads deployment state without fetching unrelated
 // event history. Planning and running-spec summaries need only these rows.
 func (s *Service) ListInventoryInstances(ctx context.Context, envID, product, serviceName string) ([]LiveInventoryEntry, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT
+	return listInventoryInstances(ctx, s.DB, envID, product, serviceName)
+}
+
+func listInventoryInstances(ctx context.Context, q siteQueryer, envID, product, serviceName string) ([]LiveInventoryEntry, error) {
+	rows, err := q.QueryContext(ctx, `SELECT
  env_id, service_name, target_key, target_kind, product, version, version_id,
  previous_version, previous_version_id, template_ref, template_version, artifact_digest,
  param_snapshot_digest, running_replicas, running_spec, managed_files, expected_process,

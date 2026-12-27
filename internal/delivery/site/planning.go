@@ -402,8 +402,28 @@ type siteQueryer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-func loadSiteBindings(ctx context.Context, q siteQueryer, envID, product string) ([]ServiceBinding, error) {
-	bRows, err := q.QueryContext(ctx, `SELECT id, env_id, product, service_name, target_environment, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
+// LoadPlanningTargets reads inventory and expanded service bindings at one
+// point in time. Host planning needs neither the editor's suggestions nor
+// its certificates or plaintext parameter values.
+func (s *Service) LoadPlanningTargets(ctx context.Context, envID, product string) ([]LiveInventoryEntry, []ServiceBinding, error) {
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+	live, err := listInventoryInstances(ctx, tx, envID, product, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	bindings, err := s.loadSiteBindingsTx(ctx, tx, envID, product)
+	if err != nil {
+		return nil, nil, err
+	}
+	return live, bindings, tx.Commit()
+}
+
+func (s *Service) loadSiteBindingsTx(ctx context.Context, tx *sql.Tx, envID, product string) ([]ServiceBinding, error) {
+	bRows, err := tx.QueryContext(ctx, `SELECT id, env_id, product, service_name, target_environment, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
 FROM delivery_site_service_bindings WHERE env_id=$1 AND ($2='' OR product=$2) ORDER BY service_name`, envID, product)
 	if err != nil {
 		return nil, err
@@ -420,7 +440,13 @@ FROM delivery_site_service_bindings WHERE env_id=$1 AND ($2='' OR product=$2) OR
 		_ = json.Unmarshal(specRaw, &b.Spec)
 		bindings = append(bindings, b)
 	}
-	return bindings, bRows.Err()
+	if err := bRows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.expandGroups(ctx, tx, envID, bindings); err != nil {
+		return nil, err
+	}
+	return bindings, nil
 }
 
 // GetSitePlan reads the current deployment plan (bindings, redacted parameters, auto-generated host params, certificates).
@@ -474,14 +500,11 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product
 		Certificates:       []SiteCertificate{},
 	}
 
-	bindings, err := loadSiteBindings(ctx, tx, envID, product)
+	bindings, err := s.loadSiteBindingsTx(ctx, tx, envID, product)
 	if err != nil {
 		return SitePlanView{}, err
 	}
 	view.Bindings = bindings
-	if err := s.expandGroups(ctx, tx, envID, view.Bindings); err != nil {
-		return SitePlanView{}, err
-	}
 	for _, b := range view.Bindings {
 		// Auto-generate structured host parameters from planning (方案 6.14 / P5-17).
 		paramName := strings.ToUpper(strings.ReplaceAll(b.ServiceName, "-", "_")) + "_HOSTS"

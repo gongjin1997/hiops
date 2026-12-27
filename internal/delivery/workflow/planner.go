@@ -117,8 +117,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		}
 	}
 
-	// Load live inventory for this env & product.
-	liveEntries, err := s.SiteService.ListInventoryInstances(ctx, proj.EnvID, proj.Product, "")
+	liveEntries, bindings, err := s.SiteService.LoadPlanningTargets(ctx, proj.EnvID, proj.Product)
 	if err != nil {
 		return nil, version.ProductVersion{}, err
 	}
@@ -158,12 +157,8 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		_, _ = loadVersionCached(e.PreviousVersionID)
 	}
 
-	sitePlan, err := s.SiteService.GetSitePlan(ctx, proj.EnvID, proj.Product, targetPV.ID)
-	if err != nil {
-		return nil, version.ProductVersion{}, err
-	}
-	bindingBySvc := make(map[string]site.ServiceBinding, len(sitePlan.Bindings))
-	for _, b := range sitePlan.Bindings {
+	bindingBySvc := make(map[string]site.ServiceBinding, len(bindings))
+	for _, b := range bindings {
 		bindingBySvc[b.ServiceName] = b
 	}
 

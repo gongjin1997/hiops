@@ -124,11 +124,8 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 }
 
 func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, product string) (precheckPlan, error) {
-	bindings, err := loadSiteBindings(ctx, tx, envID, product)
+	bindings, err := s.loadSiteBindingsTx(ctx, tx, envID, product)
 	if err != nil {
-		return precheckPlan{}, err
-	}
-	if err := s.expandGroups(ctx, tx, envID, bindings); err != nil {
 		return precheckPlan{}, err
 	}
 	params, _, err := s.loadPlainParamMapTx(ctx, tx, envID, product)
