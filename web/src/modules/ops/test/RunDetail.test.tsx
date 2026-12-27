@@ -164,6 +164,42 @@ it.each([
   expect(parseFloat(column.style.width)).toBeGreaterThanOrEqual(14 * label.length + 16 + 32)
 })
 
+it('进度逐状态计数，告警成功、人工处理和待核对各自显示', async () => {
+  const detail = run('unconfirmed')
+  const first = detail.steps![0]!.targets![0]!
+  detail.steps![0]!.targets = [
+    'succeeded_with_warnings',
+    'manual_intervention',
+    'succeeded_with_warnings',
+    'unconfirmed',
+    'skipped',
+    'cancelled',
+    'pending',
+    'failed',
+    'succeeded',
+    'running',
+  ].map((status, index) => ({ ...first, id: String(index), targetKey: 'node-' + index, status }))
+  mount(detail)
+  const progress = await screen.findByRole('img', { name: /待核对/ })
+  const parts = progress.getAttribute('aria-label')!.split('、')
+  expect(parts.sort()).toEqual(
+    [
+      '成功 1',
+      '执行中 1',
+      '有告警的成功 2',
+      '需人工处理 1',
+      '待核对 1',
+      '失败 1',
+      '已跳过 1',
+      '已取消 1',
+      '待执行 1',
+    ].sort(),
+  )
+  expect(screen.getByRole('button', { name: 'node-1' }).getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(screen.getByRole('button', { name: 'node-7' }))
+  expect(screen.getByRole('button', { name: 'node-7' }).getAttribute('aria-pressed')).toBe('true')
+})
+
 it('主机操作需要真实回执，保留核对和放弃，不能人工确认成功', async () => {
   const detail = run('manual_intervention')
   detail.steps![0]!.executorType = 'copyFile'

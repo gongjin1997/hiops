@@ -25,7 +25,7 @@ import { collectionRows, isCollection } from '../collection'
 import { CollectionResults } from '../CollectionResults'
 import T from '../i18n/zh-CN/collect.json'
 import { LogViewer, toLogLines } from '@/domain/Log/LogViewer'
-import { labelOf, statusTone, type Tone } from '@/lib/status'
+import { labelOf, statusOf, statusTone, type Tone } from '@/lib/status'
 import {
   Button,
   type Column,
@@ -181,11 +181,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
     collecting &&
     ['succeeded', 'succeeded_with_warnings'].includes(run.status) &&
     (!rows.length || rows.some((row) => !row.file))
-  const targets = collecting
-    ? []
-    : steps.flatMap((step) => (step.targets ?? []).map((target) => ({ target, step })))
-  const unresolved = targets.find(({ target }) => needsResolution(target.status))
-  const active = targets.find((t) => t.target.id === picked) ?? unresolved ?? firstToLook(targets)
+  const { active, unresolved, parts } = targetProgress(collecting ? [] : steps, picked)
   const settle = (r: KernelRunTarget, stepId: string | undefined, allowSuccess: boolean) => {
     const options: { key: string; label: string; onClick: () => void; danger?: boolean }[] = []
     if (!canControl || !needsResolution(r.status)) return options
@@ -327,12 +323,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
             <LogPane>
               <PaneSection>
                 {notices}
-                {targets.length > 0 && (
-                  <SegmentBar
-                    total={targets.length}
-                    parts={segments(targets.map((t) => t.target))}
-                  />
-                )}
+                {parts.length > 0 && <SegmentBar parts={parts} />}
                 {active && (
                   <TargetFacts
                     target={active.target}
@@ -398,22 +389,41 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
 
 type Located = { target: KernelRunTarget; step: KernelRunStep }
 
-function firstToLook(targets: Located[]): Located | undefined {
-  const rank = (t: Located) =>
-    (({ error: 0, warning: 1, processing: 2 }) as Partial<Record<Tone, number>>)[
-      statusTone('execution', t.target.status)
-    ] ?? 3
-  let best: Located | undefined
-  let bestRank = Infinity
-  for (const item of targets) {
-    const priority = rank(item)
-    if (priority < bestRank) {
-      best = item
-      bestRank = priority
-      if (!priority) break
+// 目标的颜色只能表达类别。图例按具体状态计数，以免把带告警的成功显示成待核对。
+const targetPriority: Record<Tone, number> = {
+  error: 1,
+  warning: 2,
+  processing: 3,
+  success: 4,
+  neutral: 4,
+}
+const legendOrder: Tone[] = ['success', 'processing', 'warning', 'error', 'neutral']
+
+function targetProgress(steps: KernelRunStep[], picked?: string) {
+  const groups = new Map<string, SegmentPart>()
+  let unresolved = false
+  let active: Located | undefined
+  let best = Infinity
+  for (const step of steps) {
+    for (const target of step.targets ?? []) {
+      const { tone, label } = statusOf('execution', target.status)
+      const group = groups.get(label)
+      if (group) group.count++
+      else groups.set(label, { tone, label, count: 1 })
+
+      const pending = needsResolution(target.status)
+      if (pending) unresolved = true
+      const rank = target.id === picked ? -1 : pending ? 0 : targetPriority[tone]
+      if (rank < best) {
+        active = { step, target }
+        best = rank
+      }
     }
   }
-  return best
+  const parts = [...groups.values()].sort(
+    (a, b) => legendOrder.indexOf(a.tone) - legendOrder.indexOf(b.tone),
+  )
+  return { active, unresolved, parts }
 }
 
 /** 类型：运维作业按步骤的执行器写成命令执行、文件分发、文件收集；其他按内核记下的来源。 */
@@ -421,15 +431,6 @@ function kindOf(run: KernelRun) {
   const job = run.kind === 'ops_job' ? run.steps?.[0]?.executorType : undefined
   if (job && Object.hasOwn(D.jobKinds, job)) return D.jobKinds[job]!
   return labelOf(D.kinds, run.kind, 'ops.kernelKind')
-}
-
-const SEGMENT_TONES = ['success', 'processing', 'warning', 'error', 'neutral'] as const
-function segments(targets: KernelRunTarget[]): SegmentPart[] {
-  return SEGMENT_TONES.map((tone) => ({
-    tone,
-    label: D.segments[tone],
-    count: targets.filter((t) => statusTone('execution', t.status) === tone).length,
-  })).filter((p) => p.count > 0)
 }
 
 function outputOf(target: KernelRunTarget | undefined) {

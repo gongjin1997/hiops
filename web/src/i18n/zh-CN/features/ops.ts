@@ -156,14 +156,6 @@ export const ops = {
         database: '数据库',
         external: '外部服务',
       } as Record<string, string>,
-      // 进度条按状态类别计数
-      segments: {
-        success: '成功',
-        processing: '执行中',
-        warning: '待核对',
-        error: '失败',
-        neutral: '未开始或已取消',
-      },
       outputTitle: '输出',
       outputRunning: '执行中，还没有输出',
       noOutput: '这个目标没有输出',
