@@ -58,6 +58,8 @@ ON CONFLICT(env_id, service_name, target_key) DO UPDATE SET
  last_check_status=CASE WHEN ` + replaceInventoryCheck + ` THEN EXCLUDED.last_check_status ELSE delivery_live_inventory.last_check_status END,
  last_check_at=CASE WHEN ` + replaceInventoryCheck + ` THEN EXCLUDED.last_check_at ELSE delivery_live_inventory.last_check_at END,
  source_status=EXCLUDED.source_status,
+ confirmed_by=CASE WHEN EXCLUDED.source_status='reconciled' THEN delivery_live_inventory.confirmed_by ELSE '' END,
+ confirmed_at=CASE WHEN EXCLUDED.source_status='reconciled' THEN delivery_live_inventory.confirmed_at ELSE NULL END,
  updated_at=now()`
 
 func (s *Service) prepareInventoryEntryTx(ctx context.Context, tx *sql.Tx, entry *LiveInventoryEntry) error {
@@ -391,17 +393,35 @@ func (s *Service) AcknowledgeExternalEvents(ctx context.Context, envID, targetKe
 	if who == "" {
 		who = strings.TrimSpace(actorID)
 	}
-	res, err := s.DB.ExecContext(ctx, `UPDATE delivery_live_inventory_events
-SET acknowledged_by=$3, acknowledged_at=now()
-WHERE env_id=$1 AND target_key=$2 AND acknowledged_at IS NULL`, envID, targetKey, who)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.inventory.acknowledge_external", targetKey, map[string]any{
+	defer tx.Rollback()
+	// Lock and count the exact set this reviewer is acknowledging. Changes
+	// arriving after the statement snapshot remain for the next review.
+	var pending, n int64
+	if err := tx.QueryRowContext(ctx, `WITH pending AS MATERIALIZED (
+ SELECT id FROM delivery_live_inventory_events
+ WHERE env_id=$1 AND target_key=$2 AND acknowledged_at IS NULL ORDER BY id FOR UPDATE
+), reviewed AS (
+ UPDATE delivery_live_inventory_events e SET acknowledged_by=$3, acknowledged_at=now()
+ FROM pending p WHERE e.id=p.id RETURNING e.id
+) SELECT (SELECT count(*) FROM pending),count(*) FROM reviewed`, envID, targetKey, who).Scan(&pending, &n); err != nil {
+		return 0, err
+	}
+	if pending != n {
+		return 0, errors.New("未能完整确认台账外部变更")
+	}
+	if err := recordSiteAudit(ctx, tx, envID, actorID, actorName, actorType, "site.inventory.acknowledge_external", targetKey, map[string]any{
 		"targetKey":         targetKey,
 		"acknowledgedCount": n,
-	})
+	}); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
 	return n, nil
 }
 
@@ -615,15 +635,21 @@ ON CONFLICT(env_id, service_name, target_key) DO NOTHING`,
 			if err != nil {
 				return BootstrapResult{}, err
 			}
-			if n, _ := res.RowsAffected(); n > 0 {
+			if n, err := res.RowsAffected(); err != nil {
+				return BootstrapResult{}, err
+			} else if n > 0 {
 				out.Inserted++
 			}
 		}
 	}
+	if err := recordSiteAudit(ctx, tx, envID, actorID, actorName, actorType, "site.inventory.bootstrap_inferred", envID, map[string]any{
+		"product": product, "inserted": out.Inserted, "skipped": out.Skipped,
+	}); err != nil {
+		return BootstrapResult{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return BootstrapResult{}, err
 	}
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.inventory.bootstrap_inferred", envID, map[string]any{"product": product, "inserted": out.Inserted, "skipped": out.Skipped})
 	return out, nil
 }
 
@@ -657,18 +683,39 @@ func installedReleaseHosts(ctx context.Context, tx *sql.Tx, envID, versionID, se
 	return hosts, rows.Err()
 }
 
-// ConfirmInferredEntry transitions an 'inferred' live inventory row to 'reconciled' with human attribution.
+var errInventoryChanged = errors.New("台账已由执行更新，请刷新后查看")
+
+// ConfirmInferredEntry records the first confirmation of a historical
+// inference. Repeating it must not replace the reviewer or downgrade a live
+// entry that another execution has already verified.
 func (s *Service) ConfirmInferredEntry(ctx context.Context, envID, serviceName, targetKey, actorID, actorName, actorType string) error {
-	res, err := s.DB.ExecContext(ctx, `UPDATE delivery_live_inventory
- SET source_status=$4, confirmed_by=$5, confirmed_at=now(), updated_at=now()
- WHERE env_id=$1 AND service_name=$2 AND target_key=$3`, envID, serviceName, targetKey, LedgerSourceReconciled, actorID)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return sql.ErrNoRows
+	defer tx.Rollback()
+	var source, product, versionID, executionID string
+	if err := tx.QueryRowContext(ctx, `SELECT source_status,product,version_id,last_execution_id FROM delivery_live_inventory
+ WHERE env_id=$1 AND service_name=$2 AND target_key=$3 FOR UPDATE`, envID, serviceName, targetKey).Scan(
+		&source, &product, &versionID, &executionID); err != nil {
+		return err
 	}
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.inventory.confirm", serviceName+"@"+targetKey, nil)
-	return nil
+	if source == LedgerSourceReconciled {
+		return tx.Commit()
+	}
+	if source != LedgerSourceInferred {
+		return errInventoryChanged
+	}
+	if err := requireSiteWrite(tx.ExecContext(ctx, `UPDATE delivery_live_inventory
+ SET source_status=$4, confirmed_by=$5, confirmed_at=now(), updated_at=now()
+ WHERE env_id=$1 AND service_name=$2 AND target_key=$3 AND source_status=$6`,
+		envID, serviceName, targetKey, LedgerSourceReconciled, actorID, LedgerSourceInferred)); err != nil {
+		return err
+	}
+	if err := recordSiteAudit(ctx, tx, envID, actorID, actorName, actorType, "site.inventory.confirm", serviceName+"@"+targetKey, map[string]any{
+		"product": product, "versionId": versionID, "executionId": executionID,
+	}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

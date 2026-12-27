@@ -764,13 +764,6 @@ FROM delivery_site_certificates WHERE env_id=$1 ORDER BY expires_at ASC, name AS
 	return out, rows.Err()
 }
 
-func (s *Service) recordEnvAudit(ctx context.Context, envID, actorID, actorName, actorType, action, resID string, detail map[string]any) {
-	if s.DB == nil {
-		return
-	}
-	_ = recordSiteAudit(ctx, s.DB, envID, actorID, actorName, actorType, action, resID, detail)
-}
-
 // D-02: environmentParamSuggestions offers values from the parameter page's
 // environment and service tabs (the store deploy templates read) for planned
 // parameters that have no saved value yet. They only prefill the planning

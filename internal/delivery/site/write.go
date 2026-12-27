@@ -27,7 +27,7 @@ func requireSiteWrites(result sql.Result, err error, expected int) error {
 	return nil
 }
 
-func recordSiteAudit(ctx context.Context, db audit.DBExec, envID, actorID, actorName, actorType, action, resID string, detail map[string]any) error {
+func recordSiteAudit(ctx context.Context, tx *sql.Tx, envID, actorID, actorName, actorType, action, resID string, detail map[string]any) error {
 	if actorType == "" || actorType == store.SubjectTypePersonalToken {
 		if actorType == store.SubjectTypePersonalToken {
 			if detail == nil {
@@ -37,7 +37,7 @@ func recordSiteAudit(ctx context.Context, db audit.DBExec, envID, actorID, actor
 		}
 		actorType = "user"
 	}
-	return audit.RecordEnv(ctx, db, audit.Event{
+	return audit.RecordEnv(ctx, tx, audit.Event{
 		ProjectID:    envID,
 		ActorType:    actorType,
 		ActorID:      actorID,

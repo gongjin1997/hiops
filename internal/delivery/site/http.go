@@ -422,6 +422,10 @@ func (s *Service) handleConfirmInferred(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := s.ConfirmInferredEntry(r.Context(), r.PathValue("project"), strings.TrimSpace(req.ServiceName), strings.TrimSpace(req.TargetKey), actor.ID, actor.Name, actorSubj(r)); err != nil {
+		if errors.Is(err, errInventoryChanged) {
+			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, errInventoryChanged.Error(), nil)
+			return
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "现网台账条目不存在", nil)
 			return
