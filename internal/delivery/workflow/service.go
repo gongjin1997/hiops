@@ -1463,10 +1463,18 @@ FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 `+lock, envID, projectID))
 	return tx.Commit()
 }
 
-// ApplyTargetResultTx is invoked by the execution kernel's OnTargetTerminal callback inside
-// the kernel's own commit transaction (B08). It atomically updates delivery_v2_plan_items
-// and records delivery_live_inventory via SiteService.RecordExecutionSuccessTx in the SAME tx.
-// Returning an error rolls back the entire kernel target transition cleanly.
+// ApplyTargetResultsTx applies the kernel's terminal transitions in order.
+// The project, plan items and live inventory share the kernel transaction (B08).
+func (s *Service) ApplyTargetResultsTx(ctx context.Context, tx *sql.Tx, run execution.Run, items []execution.TerminalTarget) error {
+	for _, it := range items {
+		if err := s.ApplyTargetResultTx(ctx, tx, run, *it.Step, *it.Target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ApplyTargetResultTx applies one receipt inside the caller's transaction.
 func (s *Service) ApplyTargetResultTx(ctx context.Context, tx *sql.Tx, run execution.Run, step execution.Step, target execution.Target) error {
 	if run.Kind == execution.KindDeliveryVerify {
 		return s.applyVerifyTargetResultTx(ctx, tx, run, step, target)

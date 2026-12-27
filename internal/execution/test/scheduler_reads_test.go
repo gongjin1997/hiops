@@ -12,6 +12,17 @@ import (
 	"hiops/internal/scheduler"
 )
 
+func eachTerminalTarget(f func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error) execution.TargetsTerminalFunc {
+	return func(ctx context.Context, tx *sql.Tx, run execution.Run, items []execution.TerminalTarget) error {
+		for _, it := range items {
+			if err := f(ctx, tx, run, *it.Step, *it.Target); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
 func TestRunTerminalCallbackSnapshotPostgres(t *testing.T) {
 	for _, mode := range []string{"completed", "failed prerequisite"} {
 		t.Run(mode, func(t *testing.T) {
@@ -32,13 +43,13 @@ func TestRunTerminalCallbackSnapshotPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			finished, targets := 0, 0
-			s.OnTargetTerminal = func(_ context.Context, _ *sql.Tx, _ execution.Run, _ execution.Step, tgt execution.Target) error {
+			s.OnTargetsTerminal = eachTerminalTarget(func(_ context.Context, _ *sql.Tx, _ execution.Run, _ execution.Step, tgt execution.Target) error {
 				targets++
 				if len(tgt.Attempts) != tgt.AttemptCount || tgt.FinishedAt == nil {
 					t.Errorf("target history missing for %s", tgt.TargetKey)
 				}
 				return nil
-			}
+			})
 			s.OnRunTerminal = func(ctx context.Context, tx *sql.Tx, final execution.Run) error {
 				finished++
 				current, err := s.GetRunTx(ctx, tx, run.EnvID, run.ID)
@@ -62,12 +73,12 @@ func TestRunTerminalCallbackSnapshotPostgres(t *testing.T) {
 
 func benchmarkAdvance(b *testing.B, req execution.CreateRunRequest) {
 	s := admissionService(b)
-	s.OnTargetTerminal = func(_ context.Context, _ *sql.Tx, _ execution.Run, _ execution.Step, tgt execution.Target) error {
+	s.OnTargetsTerminal = eachTerminalTarget(func(_ context.Context, _ *sql.Tx, _ execution.Run, _ execution.Step, tgt execution.Target) error {
 		if tgt.Status != execution.StatusSucceeded || len(tgt.Attempts) != 1 {
 			return fmt.Errorf("incorrect history: status=%s attempts=%d", tgt.Status, len(tgt.Attempts))
 		}
 		return nil
-	}
+	})
 	s.OnRunTerminal = func(context.Context, *sql.Tx, execution.Run) error { return nil }
 	b.ReportAllocs()
 	for b.Loop() {

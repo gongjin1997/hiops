@@ -214,12 +214,38 @@ func (s *Service) ListLiveInventory(ctx context.Context, envID, product, service
 	return items, nil
 }
 
-// RecordExternalChangeIfTrackedTx inserts an external change event inside tx when targetKey
-// has at least one tracked service instance in delivery_live_inventory (B09).
+// ExternalChange describes one host target reported by an external run.
+type ExternalChange struct {
+	TargetKey string
+	Summary   string
+}
+
+// RecordExternalChangeIfTrackedTx records a single host report (B09).
 func (s *Service) RecordExternalChangeIfTrackedTx(ctx context.Context, tx *sql.Tx, envID, targetKey, sourceKind, runID, summary, actor string) error {
+	return s.RecordExternalChangesIfTrackedTx(ctx, tx, envID, sourceKind, runID, actor, []ExternalChange{{TargetKey: targetKey, Summary: summary}})
+}
+
+// RecordExternalChangesIfTrackedTx emits one event per reported change, even
+// when multiple service instances are tracked on the same host. A later step
+// on that host is a separate change and keeps its own summary.
+func (s *Service) RecordExternalChangesIfTrackedTx(ctx context.Context, tx *sql.Tx, envID, sourceKind, runID, actor string, changes []ExternalChange) error {
 	envID = strings.TrimSpace(envID)
-	targetKey = strings.TrimSpace(targetKey)
-	if envID == "" || targetKey == "" {
+	if envID == "" || len(changes) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(changes))
+	keys := make([]string, 0, len(changes))
+	summaries := make([]string, 0, len(changes))
+	for _, change := range changes {
+		key := strings.TrimSpace(change.TargetKey)
+		if key == "" {
+			continue
+		}
+		ids = append(ids, store.UID())
+		keys = append(keys, key)
+		summaries = append(summaries, strings.TrimSpace(change.Summary))
+	}
+	if len(ids) == 0 {
 		return nil
 	}
 	switch sourceKind {
@@ -231,13 +257,14 @@ func (s *Service) RecordExternalChangeIfTrackedTx(ctx context.Context, tx *sql.T
 	// while a missing event for a tracked instance must abort the caller.
 	var complete bool
 	err := tx.QueryRowContext(ctx, `WITH tracked AS (
- SELECT 1 FROM delivery_live_inventory WHERE env_id=$2 AND target_key=$3 LIMIT 1
+ SELECT c.* FROM unnest($1::text[], $2::text[], $3::text[]) WITH ORDINALITY AS c(id, target_key, summary, ord)
+ WHERE EXISTS (SELECT FROM delivery_live_inventory i WHERE i.env_id=$4 AND i.target_key=c.target_key)
 ), recorded AS (
  INSERT INTO delivery_live_inventory_events(id,env_id,target_key,source_kind,run_id,summary,actor,at)
- SELECT $1,$2,$3,$4,$5,$6,$7,now() FROM tracked RETURNING 1
+ SELECT id,$4,target_key,$5,$6,summary,$7,now() FROM tracked ORDER BY ord RETURNING 1
 )
-SELECT EXISTS(SELECT 1 FROM tracked)=EXISTS(SELECT 1 FROM recorded)`,
-		store.UID(), envID, targetKey, sourceKind, strings.TrimSpace(runID), strings.TrimSpace(summary), strings.TrimSpace(actor)).Scan(&complete)
+SELECT (SELECT count(*) FROM tracked)=(SELECT count(*) FROM recorded)`,
+		pq.Array(ids), pq.Array(keys), pq.Array(summaries), envID, sourceKind, strings.TrimSpace(runID), strings.TrimSpace(actor)).Scan(&complete)
 	if err != nil {
 		return err
 	}

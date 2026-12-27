@@ -85,10 +85,10 @@ func TestDispatchOutcomeAtomicPostgres(t *testing.T) {
 					t.Fatal(err)
 				}
 				omitTransition(t, s, tc.when)
-				s.OnTargetTerminal = func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error {
+				s.OnTargetsTerminal = eachTerminalTarget(func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error {
 					closed++
 					return nil
-				}
+				})
 				if _, err := s.AdvanceRun(t.Context(), run.ID); err == nil {
 					t.Fatal("accepted a partial dispatch outcome")
 				}

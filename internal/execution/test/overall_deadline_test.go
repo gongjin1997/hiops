@@ -32,10 +32,10 @@ func TestOverallDeadlinePostgres(t *testing.T) {
 				req.Steps[0].Policy.RetryIntervalSeconds = 600
 			}
 			terminal := map[string]int{}
-			s.OnTargetTerminal = func(_ context.Context, _ *sql.Tx, _ execution.Run, _ execution.Step, tgt execution.Target) error {
+			s.OnTargetsTerminal = eachTerminalTarget(func(_ context.Context, _ *sql.Tx, _ execution.Run, _ execution.Step, tgt execution.Target) error {
 				terminal[tgt.TargetKey]++
 				return nil
-			}
+			})
 			calls, queries := 0, 0
 			s.Registry.MustRegister(&customProbeExecutor{typ: "admissionProbe", hosts: true, hook: func(d execution.DispatchRequest) (execution.DispatchResult, error) {
 				calls++
@@ -123,7 +123,7 @@ func TestDeadlineClosureAtomicPostgres(t *testing.T) {
 	}
 	retrySQL(t, s, `UPDATE exec_runs SET deadline=now()-interval '1 second' WHERE id=$1`, run.ID)
 	blocked := errors.New("simulated ledger error")
-	s.OnTargetTerminal = func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error { return blocked }
+	s.OnTargetsTerminal = eachTerminalTarget(func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error { return blocked })
 	if _, err := s.AdvanceRun(ctx, run.ID); !errors.Is(err, blocked) {
 		t.Fatalf("expected callback rollback, got %v", err)
 	}
@@ -139,7 +139,7 @@ func TestDeadlineClosureAtomicPostgres(t *testing.T) {
 			t.Fatalf("partial expiry of %s", target.TargetKey)
 		}
 	}
-	s.OnTargetTerminal = nil
+	s.OnTargetsTerminal = nil
 	if got = advanceProbe(t, s, got); got.Status != execution.StatusCancelled || got.StartedAt != nil {
 		t.Fatalf("recovery failed: %s started=%v", got.Status, got.StartedAt)
 	}

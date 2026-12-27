@@ -23,7 +23,7 @@ func TestLocalControlAtomicPostgres(t *testing.T) {
 			}
 			failed := errors.New("injected local callback failure")
 			if event == "target" {
-				s.OnTargetTerminal = func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error { return failed }
+				s.OnTargetsTerminal = eachTerminalTarget(func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error { return failed })
 			} else {
 				s.OnRunTerminal = func(context.Context, *sql.Tx, execution.Run) error { return failed }
 			}
@@ -34,7 +34,7 @@ func TestLocalControlAtomicPostgres(t *testing.T) {
 			if err != nil || after.Status != execution.StatusPending || after.Steps[0].Status != execution.StatusPending || after.Steps[0].Targets[0].AttemptCount != 0 {
 				t.Fatalf("control stuck without an external job: status=%s err=%v", after.Status, err)
 			}
-			s.OnTargetTerminal = nil
+			s.OnTargetsTerminal = nil
 			s.OnRunTerminal = nil
 			retrySQL(t, s, "UPDATE exec_runs SET error_count=2,error_message='internal' WHERE id=$1", run.ID)
 			counter.calls.Store(0)
@@ -89,10 +89,10 @@ func TestLocalControlLegacyCollectionPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	closed := 0
-	s.OnTargetTerminal = func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error {
+	s.OnTargetsTerminal = eachTerminalTarget(func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error {
 		closed++
 		return nil
-	}
+	})
 	run = advanceProbe(t, s, run)
 	tgt := run.Steps[0].Targets[0]
 	if run.Status != execution.StatusRunning || tgt.Status != execution.StatusFailed || tgt.FinishedAt != nil || tgt.NextRetryAt == nil || closed != 0 {

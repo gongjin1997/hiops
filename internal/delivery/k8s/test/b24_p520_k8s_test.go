@@ -276,10 +276,10 @@ spec:
 		},
 	})
 	freshExecSvc := execution.NewService(execution.Options{
-		DB:               h.DB,
-		Registry:         freshReg,
-		OnTargetTerminal: h.Server.WorkflowService().ApplyTargetResultTx,
-		OnRunTerminal:    h.Server.WorkflowService().ApplyRunTerminalTx,
+		DB:                h.DB,
+		Registry:          freshReg,
+		OnTargetsTerminal: h.Server.WorkflowService().ApplyTargetResultsTx,
+		OnRunTerminal:     h.Server.WorkflowService().ApplyRunTerminalTx,
 	})
 	// While STILL stalled, freshExecSvc MUST keep project running (NOT fake-succeed)!
 	_, _ = freshExecSvc.AdvanceWithBurst(ctx, envID)

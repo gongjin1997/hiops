@@ -622,25 +622,30 @@ func (s *Server) ExecutionService() *execution.Service {
 			Registry:    reg,
 			Routes:      root.routes,
 			ProjectAuth: root.IAMService().Project,
-			OnTargetTerminal: func(ctx context.Context, tx *sql.Tx, run execution.Run, step execution.Step, target execution.Target) error {
+			OnTargetsTerminal: func(ctx context.Context, tx *sql.Tx, run execution.Run, items []execution.TerminalTarget) error {
 				if run.Kind == execution.KindDeliveryPlan || run.Kind == execution.KindDeliveryVerify {
-					return root.WorkflowService().ApplyTargetResultTx(ctx, tx, run, step, target)
+					return root.WorkflowService().ApplyTargetResultsTx(ctx, tx, run, items)
 				}
-				// B09: record out-of-band host changes (deploy_stack / ops_job) against hosts tracked in delivery_live_inventory.
-				// Releases record theirs when the node reports, through the same site entry point.
-				if target.TargetKind == execution.TargetHost &&
-					target.Status != execution.StatusSkipped && target.Status != execution.StatusCancelled {
-					sourceKind := "ops_job"
-					if run.Kind == execution.KindTemplate {
-						sourceKind = "deploy_stack"
+				// B09: one external event per changed, tracked host target.
+				// Releases record theirs when the node reports.
+				sourceKind := "ops_job"
+				if run.Kind == execution.KindTemplate {
+					sourceKind = "deploy_stack"
+				}
+				name := strings.TrimSpace(run.Name)
+				changes := make([]site.ExternalChange, 0, len(items))
+				for _, it := range items {
+					target := it.Target
+					if target.TargetKind != execution.TargetHost || target.Status == execution.StatusSkipped || target.Status == execution.StatusCancelled {
+						continue
 					}
-					summary := strings.TrimSpace(run.Name)
+					summary := name
 					if summary == "" {
-						summary = strings.TrimSpace(step.Name)
+						summary = it.Step.Name
 					}
-					return siteSvc.RecordExternalChangeIfTrackedTx(ctx, tx, run.EnvID, target.TargetKey, sourceKind, run.ID, summary, run.Actor)
+					changes = append(changes, site.ExternalChange{TargetKey: target.TargetKey, Summary: summary})
 				}
-				return nil
+				return siteSvc.RecordExternalChangesIfTrackedTx(ctx, tx, run.EnvID, sourceKind, run.ID, run.Actor, changes)
 			},
 			OnRunTerminal: func(ctx context.Context, tx *sql.Tx, run execution.Run) error {
 				if run.Kind == execution.KindDeliveryPlan || run.Kind == execution.KindDeliveryVerify {

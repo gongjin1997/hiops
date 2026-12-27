@@ -30,10 +30,10 @@ func TestStoppedRetryBudgetPostgres(t *testing.T) {
 		t.Fatalf("manual retry reopened %d attempts", max)
 	}
 	closed := 0
-	s.OnTargetTerminal = func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error {
+	s.OnTargetsTerminal = eachTerminalTarget(func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error {
 		closed++
 		return nil
-	}
+	})
 	s.Registry.MustRegister(&customProbeExecutor{typ: "admissionProbe", hosts: true, hook: func(d execution.DispatchRequest) (execution.DispatchResult, error) {
 		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: "failed after stop"}, nil
 	}})
@@ -67,10 +67,10 @@ func TestToleranceStopsQueuedRetriesPostgres(t *testing.T) {
 			req.Steps[0].Policy = execution.StepPolicy{BatchSize: 2, RetryCount: 1, RetryIntervalSeconds: 600, CancelOthersOnFailure: &failFast}
 			sent := map[string]int{}
 			closed := map[string]int{}
-			s.OnTargetTerminal = func(_ context.Context, _ *sql.Tx, _ execution.Run, _ execution.Step, tgt execution.Target) error {
+			s.OnTargetsTerminal = eachTerminalTarget(func(_ context.Context, _ *sql.Tx, _ execution.Run, _ execution.Step, tgt execution.Target) error {
 				closed[tgt.TargetKey]++
 				return nil
-			}
+			})
 			s.Registry.MustRegister(&customProbeExecutor{typ: "admissionProbe", hosts: true, hook: func(d execution.DispatchRequest) (execution.DispatchResult, error) {
 				sent[d.TargetKey]++
 				switch d.TargetKey {

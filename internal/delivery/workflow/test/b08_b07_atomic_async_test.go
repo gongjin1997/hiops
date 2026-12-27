@@ -291,7 +291,7 @@ WHERE datname = current_database()
 // reproduces the d4d23bd5 retry.json race on real PostgreSQL 16 + real agent:
 //  1. First execution: cfg-core succeeds, report-worker fails (attempt 1).
 //  2. Operator fixes the injected fault and retries on the SAME kernel run (attempt 2).
-//  3. During kernel terminal commit (OnTargetTerminal -> ApplyTargetResultTx), we hold
+//  3. During kernel terminal commit (OnTargetsTerminal -> ApplyTargetResultTx), we hold
 //     the uncommitted kernel transaction right before commit and launch a concurrent
 //     GET /delivery/projects/{id} (which calls SyncExecution) until PG16 confirms it is
 //     blocked on the lock, then release the kernel commit.

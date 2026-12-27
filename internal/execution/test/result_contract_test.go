@@ -88,10 +88,10 @@ func TestReconcileRetryBudgetPostgres(t *testing.T) {
 				retrySQL(t, s, "UPDATE exec_runs SET status='manual_intervention',error_count=5 WHERE id=$1", run.ID)
 			}
 			closed := 0
-			s.OnTargetTerminal = func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error {
+			s.OnTargetsTerminal = eachTerminalTarget(func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error {
 				closed++
 				return nil
-			}
+			})
 			run, err = s.ReconcileTarget(ctx, run.EnvID, run.ID, execution.ResolutionInput{})
 			if err != nil {
 				t.Fatal(err)
@@ -128,10 +128,10 @@ func TestExecutorResultAtomicPostgres(t *testing.T) {
 			retrySQL(t, s, `CREATE FUNCTION omit_result() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
   CREATE TRIGGER omit BEFORE `+op+` ON `+table+` FOR EACH ROW EXECUTE FUNCTION omit_result()`)
 			called := 0
-			s.OnTargetTerminal = func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error {
+			s.OnTargetsTerminal = eachTerminalTarget(func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error {
 				called++
 				return nil
-			}
+			})
 			if _, err := s.ReconcileTarget(ctx, run.EnvID, run.ID, execution.ResolutionInput{}); err == nil {
 				t.Fatal("accepted incomplete result")
 			}

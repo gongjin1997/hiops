@@ -522,10 +522,10 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 		SiteService:   h.Server.SiteService(),
 	})
 	freshSvc := execution.NewService(execution.Options{
-		DB:               h.DB,
-		Registry:         freshReg,
-		OnTargetTerminal: h.Server.WorkflowService().ApplyTargetResultTx,
-		OnRunTerminal:    h.Server.WorkflowService().ApplyRunTerminalTx,
+		DB:                h.DB,
+		Registry:          freshReg,
+		OnTargetsTerminal: h.Server.WorkflowService().ApplyTargetResultsTx,
+		OnRunTerminal:     h.Server.WorkflowService().ApplyRunTerminalTx,
 	})
 	if _, err := freshSvc.AdvanceRun(ctx, run.ID); err != nil {
 		t.Fatalf("restarted AdvanceRun failed: %v", err)

@@ -69,14 +69,14 @@ func TestCancelBatchPostgres(t *testing.T) {
 				run = advanceProbe(t, s, run)
 			}
 			closed := map[string]string{}
-			s.OnTargetTerminal = func(_ context.Context, _ *sql.Tx, _ execution.Run, st execution.Step, tgt execution.Target) error {
+			s.OnTargetsTerminal = eachTerminalTarget(func(_ context.Context, _ *sql.Tx, _ execution.Run, st execution.Step, tgt execution.Target) error {
 				key := st.StepKey + "/" + tgt.TargetKey
 				if _, exists := closed[key]; exists {
 					t.Errorf("duplicate callback for %s", key)
 				}
 				closed[key] = tgt.Status
 				return nil
-			}
+			})
 			retrySQL(t, s, `CREATE TABLE cancel_writes(name text);
  CREATE FUNCTION record_cancel() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN INSERT INTO cancel_writes VALUES(TG_TABLE_NAME); RETURN NULL; END $$;

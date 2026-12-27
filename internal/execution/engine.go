@@ -16,15 +16,26 @@ import (
 	"hiops/internal/store"
 )
 
+// TerminalTarget points into the read-only run snapshot for one transition.
+// The step and target include the same attempt history as the run.
+type TerminalTarget struct {
+	Step   *Step
+	Target *Target
+}
+
+// TargetsTerminalFunc receives newly terminal targets in step and target order.
+// The callback must use tx. An error aborts the entire transition.
+type TargetsTerminalFunc func(ctx context.Context, tx *sql.Tx, run Run, targets []TerminalTarget) error
+
 // Options configures the unified execution kernel Service.
 type Options struct {
 	DB       *sql.DB
 	Registry *Registry
 	Routes   *httpx.RouteRegistry
 
-	ProjectAuth      func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OnTargetTerminal func(ctx context.Context, tx *sql.Tx, run Run, step Step, target Target) error
-	OnRunTerminal    func(ctx context.Context, tx *sql.Tx, run Run) error
+	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	OnTargetsTerminal TargetsTerminalFunc
+	OnRunTerminal     func(ctx context.Context, tx *sql.Tx, run Run) error
 }
 
 // Service owns the execution kernel state machine, scheduler advancement, manual
@@ -36,7 +47,7 @@ type Service struct {
 
 	ProjectAuth        func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	AdvanceCfg         AdvanceConfig
-	OnTargetTerminal   func(ctx context.Context, tx *sql.Tx, run Run, step Step, target Target) error
+	OnTargetsTerminal  TargetsTerminalFunc
 	OnRunTerminal      func(ctx context.Context, tx *sql.Tx, run Run) error
 	inflightDispatches sync.Map
 }
@@ -49,20 +60,19 @@ func NewService(opts Options) *Service {
 		RegisterBuiltins(reg, TemplateStepAdapter{})
 	}
 	return &Service{
-		DB:               opts.DB,
-		Registry:         reg,
-		Routes:           opts.Routes,
-		ProjectAuth:      opts.ProjectAuth,
-		AdvanceCfg:       AdvanceConfig{}.Normalized(),
-		OnTargetTerminal: opts.OnTargetTerminal,
-		OnRunTerminal:    opts.OnRunTerminal,
+		DB:                opts.DB,
+		Registry:          reg,
+		Routes:            opts.Routes,
+		ProjectAuth:       opts.ProjectAuth,
+		AdvanceCfg:        AdvanceConfig{}.Normalized(),
+		OnTargetsTerminal: opts.OnTargetsTerminal,
+		OnRunTerminal:     opts.OnRunTerminal,
 	}
 }
 
-// notifyTargetsTerminalTx invokes OnTargetTerminal for each target ID that is now in a terminal
-// status inside the caller's transaction (B08). Any error rolls back the entire transaction.
+// notifyTargetsTerminalTx notifies the caller once per set of transitions (B08).
 func (s *Service) notifyTargetsTerminalTx(ctx context.Context, tx *sql.Tx, runID string, targetIDs []string) error {
-	if s.OnTargetTerminal == nil || len(targetIDs) == 0 {
+	if s.OnTargetsTerminal == nil || len(targetIDs) == 0 {
 		return nil
 	}
 	run, err := s.loadRunTx(ctx, tx, runID, runWithHistory)
@@ -73,7 +83,7 @@ func (s *Service) notifyTargetsTerminalTx(ctx context.Context, tx *sql.Tx, runID
 }
 
 func (s *Service) notifyLoadedTargetsTx(ctx context.Context, tx *sql.Tx, run Run, targetIDs []string) error {
-	if s.OnTargetTerminal == nil || len(targetIDs) == 0 {
+	if s.OnTargetsTerminal == nil || len(targetIDs) == 0 {
 		return nil
 	}
 	want := make(map[string]bool, len(targetIDs))
@@ -85,16 +95,20 @@ func (s *Service) notifyLoadedTargetsTx(ctx context.Context, tx *sql.Tx, run Run
 	if len(want) == 0 {
 		return nil
 	}
-	for _, st := range run.Steps {
-		for _, tgt := range st.Targets {
+	items := make([]TerminalTarget, 0, len(want))
+	for i := range run.Steps {
+		st := &run.Steps[i]
+		for j := range st.Targets {
+			tgt := &st.Targets[j]
 			if want[tgt.ID] && IsTerminalStatus(tgt.Status) {
-				if err := s.OnTargetTerminal(ctx, tx, run, st, tgt); err != nil {
-					return err
-				}
+				items = append(items, TerminalTarget{Step: st, Target: tgt})
 			}
 		}
 	}
-	return nil
+	if len(items) == 0 {
+		return nil
+	}
+	return s.OnTargetsTerminal(ctx, tx, run, items)
 }
 
 func validateDAG(steps []StepSpec) error {
@@ -877,7 +891,7 @@ func (s *Service) recordRunInternalErrorTx(ctx context.Context, tx *sql.Tx, run 
 // from all steps, releasing exec_target_locks atomically upon reaching any terminal status.
 func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, runID string, now time.Time, terminal []string) error {
 	depth := runWithTargets
-	if s.OnTargetTerminal != nil && len(terminal) > 0 {
+	if s.OnTargetsTerminal != nil && len(terminal) > 0 {
 		depth = runWithHistory
 	}
 	run, err := s.loadRunTx(ctx, tx, runID, depth)

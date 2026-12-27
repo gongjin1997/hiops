@@ -89,13 +89,13 @@ func TestResolutionScopeAndAttemptsPostgres(t *testing.T) {
 				var queried, closed []string
 				s, run := resolutionRun(t, status, &queried)
 				finished := 0
-				s.OnTargetTerminal = func(_ context.Context, _ *sql.Tx, _ execution.Run, _ execution.Step, tgt execution.Target) error {
+				s.OnTargetsTerminal = eachTerminalTarget(func(_ context.Context, _ *sql.Tx, _ execution.Run, _ execution.Step, tgt execution.Target) error {
 					closed = append(closed, tgt.TargetKey)
 					if len(tgt.Attempts) != 1 || tgt.Attempts[0].Status != tgt.Status || tgt.Attempts[0].FinishedAt == nil || tgt.FinishedAt == nil || !tgt.FinishedAt.Equal(*tgt.Attempts[0].FinishedAt) || string(tgt.Attempts[0].Output) != string(tgt.Output) || tgt.Attempts[0].ExternalRef != "job-"+tgt.TargetKey {
 						t.Errorf("callback received incomplete attempt for %s", tgt.TargetKey)
 					}
 					return nil
-				}
+				})
 				s.OnRunTerminal = func(_ context.Context, _ *sql.Tx, _ execution.Run) error { finished++; return nil }
 				resolve := s.ConfirmSucceeded
 				want := execution.StatusSucceeded

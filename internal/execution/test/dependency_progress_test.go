@@ -136,13 +136,13 @@ func TestDependencyCascadePostgres(t *testing.T) {
 				return execution.DispatchResult{Done: true, Status: execution.StatusFailed}, nil
 			}})
 			closed := make(map[string]int)
-			s.OnTargetTerminal = func(_ context.Context, _ *sql.Tx, _ execution.Run, st execution.Step, tgt execution.Target) error {
+			s.OnTargetsTerminal = eachTerminalTarget(func(_ context.Context, _ *sql.Tx, _ execution.Run, st execution.Step, tgt execution.Target) error {
 				closed[st.StepKey]++
 				if tgt.FinishedAt == nil || st.StepKey != "base" && (tgt.AttemptCount != 0 || st.Status != execution.StatusCancelled || tgt.Status != execution.StatusCancelled) {
 					t.Errorf("callback for %s: step=%s target=%s", st.StepKey, st.Status, tgt.Status)
 				}
 				return nil
-			}
+			})
 			run, err := s.CreateRun(t.Context(), req)
 			if err != nil {
 				t.Fatal(err)

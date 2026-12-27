@@ -44,10 +44,10 @@ func TestFractionalFailureTolerancePostgres(t *testing.T) {
 				return execution.DispatchResult{Done: true, Status: state}, nil
 			}})
 			closed := map[string]int{}
-			s.OnTargetTerminal = func(_ context.Context, _ *sql.Tx, _ execution.Run, _ execution.Step, target execution.Target) error {
+			s.OnTargetsTerminal = eachTerminalTarget(func(_ context.Context, _ *sql.Tx, _ execution.Run, _ execution.Step, target execution.Target) error {
 				closed[target.TargetKey]++
 				return nil
-			}
+			})
 			run, err := s.CreateRun(t.Context(), req)
 			if err != nil {
 				t.Fatal(err)

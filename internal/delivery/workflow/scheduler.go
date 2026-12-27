@@ -8,7 +8,7 @@ import (
 )
 
 // KindDeliverySync is the unified scheduler task kind that reconciles active delivery
-// projects as a safety net alongside the execution kernel's OnTargetTerminal / OnRunTerminal
+// projects as a safety net alongside the execution kernel's OnTargetsTerminal / OnRunTerminal
 // transactional callbacks (B07 / B08).
 const KindDeliverySync = "delivery.sync"
 

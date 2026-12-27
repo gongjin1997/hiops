@@ -42,10 +42,27 @@ func TestResultBatchPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			closed := map[string]int{}
-			s.OnTargetTerminal = func(_ context.Context, _ *sql.Tx, _ execution.Run, _ execution.Step, tgt execution.Target) error {
-				closed[tgt.ID]++
-				if tgt.FinishedAt == nil || len(tgt.Attempts) != 1 || tgt.Attempts[0].FinishedAt == nil || !tgt.FinishedAt.Equal(*tgt.Attempts[0].FinishedAt) {
-					t.Errorf("missing final timestamps: %s", tgt.TargetKey)
+			batches := 0
+			s.OnTargetsTerminal = func(_ context.Context, _ *sql.Tx, snapshot execution.Run, items []execution.TerminalTarget) error {
+				batches++
+				expected := n
+				if mode == "mixed" {
+					expected = n / 2
+				}
+				if len(items) != expected {
+					t.Fatalf("callback batch=%d want=%d", len(items), expected)
+				}
+				var prev string
+				for _, item := range items {
+					tgt := item.Target
+					if item.Step != &snapshot.Steps[0] || tgt.StepID != item.Step.ID || tgt.TargetKey <= prev {
+						t.Fatalf("invalid callback order or step: %s after %s", tgt.TargetKey, prev)
+					}
+					prev = tgt.TargetKey
+					closed[tgt.ID]++
+					if tgt.FinishedAt == nil || len(tgt.Attempts) != 1 || tgt.Attempts[0].FinishedAt == nil || !tgt.FinishedAt.Equal(*tgt.Attempts[0].FinishedAt) {
+						t.Errorf("missing final timestamps: %s", tgt.TargetKey)
+					}
 				}
 				return nil
 			}
@@ -73,8 +90,8 @@ func TestResultBatchPostgres(t *testing.T) {
 					t.Errorf("per-target query writeback: %d calls", calls)
 				}
 			}
-			if run.Status != execution.StatusSucceeded || len(closed) != n || resolutionLocks(t, s, run.ID) != 0 {
-				t.Fatalf("run=%s closed=%d", run.Status, len(closed))
+			if run.Status != execution.StatusSucceeded || len(closed) != n || resolutionLocks(t, s, run.ID) != 0 || batches != map[string]int{"completed": 1, "async": 1, "mixed": 2}[mode] {
+				t.Fatalf("run=%s closed=%d batches=%d", run.Status, len(closed), batches)
 			}
 			for i, tgt := range run.Steps[0].Targets {
 				key := fmt.Sprintf("node-%03d", i)
@@ -117,10 +134,10 @@ func TestResultBatchAtomicPostgres(t *testing.T) {
      THEN RETURN NULL; END IF; RETURN NEW; END $$;
     CREATE TRIGGER omit BEFORE `+op+` ON `+table+` FOR EACH ROW WHEN (NEW.status='succeeded') EXECUTE FUNCTION omit_batch_result()`)
 			closed := 0
-			s.OnTargetTerminal = func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error {
+			s.OnTargetsTerminal = eachTerminalTarget(func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error {
 				closed++
 				return nil
-			}
+			})
 			if _, err := s.AdvanceRun(ctx, run.ID); err == nil {
 				t.Fatal("accepted incomplete result")
 			}
