@@ -17,7 +17,7 @@ import {
 } from '../collection'
 import { Component } from '../routes'
 import T from '../i18n/zh-CN/collect.json'
-import { ConfirmProvider } from '@/kit'
+import { FormNavigation } from '@/kit'
 
 const base = '/api/v1/environments/lab'
 const page = '/console/env/lab/ops/'
@@ -261,15 +261,25 @@ function mount(opts: Options = {}) {
     }
     throw new Error(input)
   })
-  const router = createMemoryRouter([{ path: '/console/env/:env/ops/*', element: <Component /> }], {
-    initialEntries: [page + (opts.detail ? 'runs/r' : 'collect')],
-  })
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/console/env/:env/ops/*',
+        element: (
+          <FormNavigation>
+            <Component />
+          </FormNavigation>
+        ),
+      },
+    ],
+    {
+      initialEntries: [page + (opts.detail ? 'runs/r' : 'collect')],
+    },
+  )
   render(
     <TestShell>
       <QueryClientProvider client={client}>
-        <ConfirmProvider>
-          <RouterProvider router={router} />
-        </ConfirmProvider>
+        <RouterProvider router={router} />
       </QueryClientProvider>
     </TestShell>,
   )

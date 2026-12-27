@@ -37,11 +37,9 @@ export {
   NumberedSteps,
   ReasonModal,
   SettingsForm,
-  useCloseGuard,
-  useDraftChanges,
   useErrorFocus,
-  useUnsavedGuard,
 } from './form/containers'
+export { FormNavigation, useCloseGuard, useDraftChanges, useUnsavedGuard } from './form/navigation'
 export { FormEditor } from './form/editor'
 export { OptionCards } from './form/choice'
 export { FileButton, FileDrop, FileField } from './form/file'

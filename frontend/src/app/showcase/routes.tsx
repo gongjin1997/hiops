@@ -167,7 +167,7 @@ function Overlays() {
           toast.success(O.saved)
         }}
       >
-        <Field label={T.fields.name}>
+        <Field label={T.fields.name} help={O.draftHelp}>
           <Input aria-label={T.fields.name} onChange={draft.markDirty} />
         </Field>
       </FormDrawer>

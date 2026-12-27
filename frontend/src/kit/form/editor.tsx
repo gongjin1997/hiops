@@ -4,7 +4,8 @@ import { msg } from '@/i18n'
 import { useAction } from '@/lib/query/action'
 import { isApiError, type FieldNameMapper } from '@/lib/request/errors'
 import { errorContent } from '../feedback/request-error'
-import { FormDrawer, FormModal, useDraftChanges } from './containers'
+import { FormDrawer, FormModal } from './containers'
+import { useDraftChanges } from './navigation'
 import { Form, type FormInstance } from './form'
 
 /** 服务端说的字段在表单里有的，已经标在输入框下面；这里只留表单里找不到位置的那些。 */

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { Component } from '../routes'
-import { ConfirmProvider } from '@/kit'
+import { FormNavigation } from '@/kit'
 
 const endpoint = '/ops/accounts/candidates'
 const original = { id: 'appsvc', name: '应用维护', description: '值班', disabled: false }
@@ -81,7 +81,14 @@ function mount(
   })
   const router = createMemoryRouter(
     [
-      { path: '/console/env/:env/ops/*', element: <Component /> },
+      {
+        path: '/console/env/:env/ops/*',
+        element: (
+          <FormNavigation>
+            <Component />
+          </FormNavigation>
+        ),
+      },
       { path: '/console/env/:env/ops/runs/:id', element: <span>执行详情</span> },
     ],
     { initialEntries: ['/console/env/a/ops/' + path] },
@@ -89,9 +96,7 @@ function mount(
   render(
     <TestShell>
       <QueryClientProvider client={client}>
-        <ConfirmProvider>
-          <RouterProvider router={router} />
-        </ConfirmProvider>
+        <RouterProvider router={router} />
       </QueryClientProvider>
     </TestShell>,
   )

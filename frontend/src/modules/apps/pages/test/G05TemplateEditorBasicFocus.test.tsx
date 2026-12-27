@@ -7,7 +7,7 @@ import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { Component as AppsRoutes } from '../../routes'
-import { ConfirmProvider } from '@/kit'
+import { FormNavigation } from '@/kit'
 
 const PERMS = ['deploy.template:read', 'deploy.template:write']
 
@@ -82,15 +82,22 @@ describe('P5-24 G05 应用部署 TemplateEditorPage 基础字段 422 回跳聚�
     )
 
     const router = createMemoryRouter(
-      [{ path: '/console/env/:env/apps/*', element: <AppsRoutes /> }],
+      [
+        {
+          path: '/console/env/:env/apps/*',
+          element: (
+            <FormNavigation>
+              <AppsRoutes />
+            </FormNavigation>
+          ),
+        },
+      ],
       { initialEntries: ['/console/env/lab/apps/templates/new'] },
     )
     render(
       <TestShell>
         <QueryClientProvider client={client}>
-          <ConfirmProvider>
-            <RouterProvider router={router} />
-          </ConfirmProvider>
+          <RouterProvider router={router} />
         </QueryClientProvider>
       </TestShell>,
     )
@@ -207,7 +214,14 @@ describe('P5-24 G05 应用部署 TemplateEditorPage 基础字段 422 回跳聚�
 
     const router = createMemoryRouter(
       [
-        { path: '/console/env/:env/apps/*', element: <AppsRoutes /> },
+        {
+          path: '/console/env/:env/apps/*',
+          element: (
+            <FormNavigation>
+              <AppsRoutes />
+            </FormNavigation>
+          ),
+        },
         { path: '/console/env/:env/assets/nodes', element: <div>执行节点配置页</div> },
       ],
       { initialEntries: ['/console/env/lab/apps/templates/new'] },
@@ -215,9 +229,7 @@ describe('P5-24 G05 应用部署 TemplateEditorPage 基础字段 422 回跳聚�
     render(
       <TestShell>
         <QueryClientProvider client={client}>
-          <ConfirmProvider>
-            <RouterProvider router={router} />
-          </ConfirmProvider>
+          <RouterProvider router={router} />
         </QueryClientProvider>
       </TestShell>,
     )

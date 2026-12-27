@@ -183,6 +183,7 @@ it('抽屉记录用户输入，继续编辑保留草稿，确认放弃后重新�
   fireEvent.click(open)
   const box = within(await screen.findByRole('dialog'))
   expect(box.getByRole('button', { name: msg.common.save })).toBeTruthy()
+  expect(box.getByText(T.overlay.draftHelp)).toBeTruthy()
   const name = box.getByRole('textbox', { name: T.fields.name })
   fireEvent.change(name, { target: { value: '保留工程' } })
   fireEvent.click(box.getByRole('button', { name: msg.common.cancel }))

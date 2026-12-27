@@ -4,20 +4,19 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { msg } from '@/i18n'
 import { useElementWidth } from '@/lib/compat/useElementWidth'
-import { useBlocker } from '@/lib/router'
 import { cn } from '@/lib/utils'
 import { DateTimePicker } from '../controls/date-time'
 import { DisabledContext, useDisabled } from '../controls/disabled'
 import { NumberInput } from '../controls/number-input'
 import { PasswordInput } from '../controls/password-input'
 import { GROUP_CONTROL, Switch } from '../controls/toggles'
-import { useConfirm } from '../feedback/confirm'
 import { Notice } from '../feedback/notice'
 import { Panel, type PanelProps } from '../layout/panel'
 import { Drawer, Modal } from '../overlay/modal'
 import { RemoteSelect } from '../select/remote-select'
 import { ComboInput, Select } from '../select/select'
 import { Form, focusInside, ItemShell, type FormProps } from './form'
+import { useCloseGuard, useUnsavedGuard } from './navigation'
 
 /* 表单放在哪里：整页、抽屉、对话框、卡片里；以及没保存就离开时的确认。 */
 
@@ -25,57 +24,6 @@ import { Form, focusInside, ItemShell, type FormProps } from './form'
 export function FormLock({ locked, children }: { locked: boolean; children: React.ReactNode }) {
   const outer = useDisabled(undefined)
   return <DisabledContext.Provider value={!!outer || locked}>{children}</DisabledContext.Provider>
-}
-
-const leaveQuestion = {
-  title: msg.common.leaveTitle,
-  content: msg.common.leaveBody,
-  okText: msg.common.leave,
-  cancelText: msg.common.continueEditing,
-  warning: true,
-}
-
-/** 有没保存的修改时，点导航、后退、刷新都要先确认。 */
-export function useUnsavedGuard(dirty: boolean, onLeave?: () => void) {
-  const confirm = useConfirm()
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      dirty && currentLocation.pathname !== nextLocation.pathname,
-  )
-  // 确认离开时先让页面取消在途的请求：地址切换到页面卸载之间还有一次渲染
-  const leave = React.useRef(onLeave)
-  leave.current = onLeave
-  React.useEffect(() => {
-    if (blocker.state !== 'blocked') return
-    void confirm(leaveQuestion).then((ok) => {
-      if (!ok) return blocker.reset()
-      leave.current?.()
-      blocker.proceed()
-    })
-  }, [blocker, confirm])
-  React.useEffect(() => {
-    if (!dirty) return
-    const onBefore = (e: BeforeUnloadEvent) => e.preventDefault()
-    window.addEventListener('beforeunload', onBefore)
-    return () => window.removeEventListener('beforeunload', onBefore)
-  }, [dirty])
-}
-
-/** 只在用户输入或确认选择时标记，避免把初值和异步回填算作未保存的修改。 */
-export function useDraftChanges(open = true) {
-  const [dirty, setDirty] = React.useState(false)
-  if (!open && dirty) setDirty(false)
-  const markDirty = React.useCallback(() => setDirty(true), [])
-  return { dirty, markDirty }
-}
-
-/** 关闭抽屉或对话框前：有修改时先确认。 */
-export function useCloseGuard(dirty: boolean, onClose: () => void) {
-  const confirm = useConfirm()
-  return async () => {
-    if (dirty && !(await confirm(leaveQuestion))) return
-    onClose()
-  }
 }
 
 /** 卡片里内联表单的操作行：靠右，主操作在最右。 */
@@ -413,7 +361,9 @@ export function FormDrawer({
   size = 720,
   ...buttons
 }: OverlayFormProps & { size?: 480 | 720 | 960 } & ({ dirty: boolean } | { readOnly: true })) {
-  const close = useCloseGuard(!!dirty && !buttons.submitting, onClose)
+  const changed = open && !!dirty && !buttons.submitting
+  useUnsavedGuard(changed)
+  const close = useCloseGuard(changed, onClose)
   return (
     <Drawer
       open={open}
@@ -448,7 +398,9 @@ export function FormModal({
   width = 520,
   ...buttons
 }: OverlayFormProps & { width?: 520 | 800 }) {
-  const close = useCloseGuard(!!dirty && !buttons.submitting, onClose)
+  const changed = open && !!dirty && !buttons.submitting
+  useUnsavedGuard(changed)
+  const close = useCloseGuard(changed, onClose)
   return (
     <Modal
       open={open}

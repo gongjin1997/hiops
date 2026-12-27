@@ -9,7 +9,7 @@ import { isApiError } from '@/lib/request/errors'
 import { enc } from '@/lib/request/client'
 import { PixelLoader } from '@/components/common/pixel-mark'
 import { copyText } from '@/lib/compat/clipboard'
-import { Button, NotFound, PageState } from '@/kit'
+import { Button, FormNavigation, NotFound, PageState } from '@/kit'
 
 /** 未登录跳登录页并带返回地址。 */
 export function RequireSession() {
@@ -48,7 +48,11 @@ export function RequireSession() {
   if (me.data && (me.data.security?.mustChangePassword || me.data.security?.passwordExpired)) {
     return <Navigate to="/login" replace />
   }
-  return <Outlet />
+  return (
+    <FormNavigation>
+      <Outlet />
+    </FormNavigation>
+  )
 }
 
 /** /console：进入会话默认环境的运维总览；没有任何环境时显示“尚未分配环境”。 */
