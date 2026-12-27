@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import signal
 import subprocess
 import sys
@@ -823,23 +824,7 @@ sys.exit(0)
             state = root / "state"
             state.mkdir()
             self._write_fake_docker(root, state)
-            go_bin = root / "go"
-            go_bin.write_text(
-                f'''#!{sys.executable}
-import os, subprocess, sys, time
-from pathlib import Path
-state = Path({str(state)!r})
-if sys.argv[1] == "list":
-    print("hiops/internal/stuck_pkg")
-    sys.exit(0)
-if sys.argv[1] == "test":
-    grand = subprocess.Popen(["sleep", "30"])
-    (state / "stuck_pids.txt").write_text(f"{{os.getpid()}} {{grand.pid}}\\n", encoding="utf-8")
-    time.sleep(30)
-''',
-                encoding="utf-8",
-            )
-            go_bin.chmod(0o700)
+            marker = self._write_waiting_go(root, state, "test")
             audit_path = root / "audit.json"
             res = subprocess.run(
                 self._base_cmd(1, audit_path=audit_path, extra_wrapper_args=["--pkg-hard-timeout", "0.6"]),
@@ -850,7 +835,7 @@ if sys.argv[1] == "test":
                 timeout=15,
             )
             self.assertEqual(res.returncode, 124, res.stderr)
-            pids = [int(x) for x in (state / "stuck_pids.txt").read_text().split()]
+            pids = [int(x) for x in marker.read_text().split()]
             self.assertEqual(len(set(pids)), 2)
             for pid in pids:
                 alive = True
@@ -982,28 +967,28 @@ cleanup
         self.assertEqual(rc, 0)
         self.assertEqual(rms, [pg_cid])
 
-    def _write_stubborn_go(self, root, state, command):
-        """Publish the descendant PID only after both signal dispositions are set."""
+    def _write_waiting_go(self, root, state, command, *, ignore_term=False):
+        """Start the process group before the short deadline, even on a busy worker."""
+        # Keep Python imports out of the timed process. The child inherits
+        # SIG_IGN across exec, before its parent sets an immediate-exit trap.
+        marker = state / "group.pids"
         go_bin = root / "go"
-        marker = state / "desc.pid"
         go_bin.write_text(
-            f'''#!{sys.executable}
-import os, signal, subprocess, sys, time
-from pathlib import Path
-if sys.argv[1] == {command!r}:
-    # Ignored signals survive exec. The child is already ignoring TERM
-    # before the leader installs its own immediate-exit handler.
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    desc = subprocess.Popen(["sleep", "25"])
-    signal.signal(signal.SIGTERM, lambda s, f: os._exit(143))
-    marker = Path({str(marker)!r})
-    tmp = marker.with_suffix(".tmp")
-    tmp.write_text(str(desc.pid), encoding="utf-8")
-    tmp.replace(marker)
-    time.sleep(25)
-elif sys.argv[1] == "list":
-    print("hiops/internal/stubborn_desc")
-''',
+            f"""#!/bin/sh
+set -eu
+if [ "$1" = {command} ]; then
+    marker={shlex.quote(str(marker))}
+    {'trap "" TERM' if ignore_term else ':'}
+    sleep 30 &
+    child=$!
+    {"trap 'exit 143' TERM" if ignore_term else ':'}
+    echo "$$ $child" > "$marker.tmp"
+    mv "$marker.tmp" "$marker"
+    wait "$child"
+elif [ "$1" = list ]; then
+    echo hiops/internal/stuck_pkg
+fi
+""",
             encoding="utf-8",
         )
         go_bin.chmod(0o700)
@@ -1035,12 +1020,12 @@ elif sys.argv[1] == "list":
                 state = root / "state"
                 state.mkdir()
                 self._write_fake_docker(root, state)
-                marker = self._write_stubborn_go(root, state, "test")
+                marker = self._write_waiting_go(root, state, "test", ignore_term=True)
                 audit_path = root / "audit.json"
                 extra = ["--pkg-hard-timeout", "0.6"] if mode == "timeout" else None
                 cmd = self._base_cmd(1, audit_path=audit_path, extra_wrapper_args=extra)
                 rc, stderr = self._run_until_ready(root, cmd, [marker], send_term=mode == "sigterm")
-                desc_pid = int(marker.read_text())
+                desc_pid = int(marker.read_text().split()[1])
                 expected_rc = 143 if mode == "sigterm" else 124
                 self.assertEqual(rc, expected_rc, f"mode={mode} stderr={stderr}")
 
@@ -1060,11 +1045,11 @@ elif sys.argv[1] == "list":
             state = root / "state"
             state.mkdir()
             self._write_fake_docker(root, state)
-            marker = self._write_stubborn_go(root, state, "list")
+            marker = self._write_waiting_go(root, state, "list", ignore_term=True)
             audit_path = root / "audit.json"
             rc, stderr = self._run_until_ready(root, self._base_cmd(1, audit_path=audit_path), [marker])
             self.assertEqual(rc, 143, stderr)
-            desc_pid = int(marker.read_text())
+            desc_pid = int(marker.read_text().split()[1])
             alive = True
             try:
                 os.kill(desc_pid, 0)
