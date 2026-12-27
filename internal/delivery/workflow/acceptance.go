@@ -66,6 +66,42 @@ func validSHA256(value string) bool {
 	return len(value) == sha256.Size*2 && err == nil
 }
 
+// Seal the exact target of this project in the acceptance transaction.
+// A version disabled for new projects remains valid historical evidence.
+func sealReportVersion(ctx context.Context, tx *sql.Tx, p Project, snapshot *AcceptanceSnapshot) error {
+	if p.Scenario == ScenarioRollback {
+		return sealRollbackVersions(ctx, tx, p, snapshot)
+	}
+	if p.TargetVersionID == "" {
+		return nil
+	}
+	v, err := version.LockProjectVersion(ctx, tx, p.EnvID, p.TargetVersionID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return planWriteError()
+	}
+	if err != nil || v.Product != p.Product || v.Version != p.TargetVersion || !validSHA256(v.ManifestSHA256) {
+		return &GateError{Status: http.StatusUnprocessableEntity, Message: "目标产品版本、清单摘要与工程记录缺失或不一致，不能验收"}
+	}
+	snapshot.ManifestDigest = v.ManifestSHA256
+	rows, err := tx.QueryContext(ctx, `SELECT service_name, name, artifact_version, sha256, size_bytes
+ FROM delivery_version_artifacts WHERE version_id=$1 ORDER BY service_name, artifact_id FOR SHARE`, p.TargetVersionID)
+	if err != nil {
+		return planWriteError()
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var artifact ReportArtifact
+		if err := rows.Scan(&artifact.ServiceName, &artifact.Name, &artifact.Version, &artifact.SHA256, &artifact.Size); err != nil {
+			return planWriteError()
+		}
+		snapshot.Artifacts = append(snapshot.Artifacts, artifact)
+	}
+	if err := rows.Err(); err != nil {
+		return planWriteError()
+	}
+	return nil
+}
+
 // Read the delivered version under the acceptance transaction. The rollback
 // script and SQL chain belong to the source, but the report describes the target.
 func rollbackArtifacts(ctx context.Context, tx *sql.Tx, p Project, it PlanItem) (RollbackVersion, error) {

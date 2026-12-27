@@ -2914,23 +2914,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		return AcceptanceReport{}, err
 	}
 
-	// Pre-load immutable product version artifacts and fallback redacted params outside FOR UPDATE tx.
-	var manifestDigest string
-	var artifacts []ReportArtifact
-	if preProj.Scenario != ScenarioRollback && s.VersionService != nil && preProj.TargetVersionID != "" {
-		if pv, gerr := s.VersionService.GetVersion(ctx, preProj.TargetVersionID); gerr == nil {
-			manifestDigest = pv.ManifestSHA256
-			for _, a := range pv.Artifacts {
-				artifacts = append(artifacts, ReportArtifact{
-					ServiceName: a.ServiceName,
-					Name:        a.Name,
-					Version:     a.Version,
-					SHA256:      a.ChecksumSHA256,
-					Size:        a.Size,
-				})
-			}
-		}
-	}
+	// Only projects without a frozen snapshot need the site plan.
 	var fallbackRedacted []RedactedParamEntry
 	if preProj.Scenario != ScenarioRollback && preProj.ParamSnapshotID == "" && s.SiteService != nil {
 		if sp, perr := s.SiteService.GetSitePlan(ctx, envID, preProj.Product, preProj.TargetVersionID); perr == nil {
@@ -2968,7 +2952,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		return AcceptanceReport{}, err
 	}
 	if proj.Scenario != preProj.Scenario || proj.Product != preProj.Product || proj.PlanDigest != preProj.PlanDigest ||
-		proj.TargetVersionID != preProj.TargetVersionID || proj.ParamSnapshotID != preProj.ParamSnapshotID {
+		proj.TargetVersionID != preProj.TargetVersionID || proj.TargetVersion != preProj.TargetVersion || proj.ParamSnapshotID != preProj.ParamSnapshotID {
 		return AcceptanceReport{}, &GateError{Status: http.StatusConflict, Message: "验收期间工程计划已变更，请重新核对"}
 	}
 	decorateProjectMeta(&proj)
@@ -3015,20 +2999,16 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		ScenarioLabel:  proj.ScenarioLabel,
 		VersionID:      proj.TargetVersionID,
 		Version:        proj.TargetVersion,
-		ManifestDigest: manifestDigest,
 		PlanDigest:     proj.PlanDigest,
 		Items:          items,
 		Waivers:        waivers,
 		RedactedParams: redactedParams,
-		Artifacts:      artifacts,
 		Executor:       proj.CreatedBy,
 		AcceptedBy:     actorID,
 		AcceptedAt:     acceptedAt,
 	}
-	if proj.Scenario == ScenarioRollback {
-		if err := sealRollbackVersions(ctx, tx, proj, &snapshot); err != nil {
-			return AcceptanceReport{}, err
-		}
+	if err := sealReportVersion(ctx, tx, proj, &snapshot); err != nil {
+		return AcceptanceReport{}, err
 	}
 	snapBytes, err := json.Marshal(snapshot)
 	if err != nil {
