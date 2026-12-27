@@ -116,6 +116,16 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 	if err != nil {
 		return Run{}, err
 	}
+	// The owning project must already be stopped inside this transaction
+	// when terminal callbacks run. Otherwise a queued cancellation could
+	// briefly become a failed project with a spurious terminal event.
+	detail := map[string]any{"rationale": reason}
+	if len(active) > 0 {
+		detail["inFlightTargets"] = len(active)
+	}
+	if err := in.recordActionTx(ctx, tx, updated, "execution.cancel", detail); err != nil {
+		return Run{}, err
+	}
 	if err := s.notifyLoadedTargetsTx(ctx, tx, updated, append(closed, immediate...)); err != nil {
 		return Run{}, err
 	}
@@ -124,11 +134,7 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 			return Run{}, err
 		}
 	}
-	detail := map[string]any{"rationale": reason}
-	if len(active) > 0 {
-		detail["inFlightTargets"] = len(active)
-	}
-	if err := in.commitAction(ctx, tx, updated, "execution.cancel", detail); err != nil {
+	if err := tx.Commit(); err != nil {
 		return Run{}, err
 	}
 	for _, signal := range signals {

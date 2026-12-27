@@ -142,7 +142,7 @@ func (s *Service) finishResolutionTx(ctx context.Context, tx *sql.Tx, proj *Proj
 	if err != nil {
 		return err
 	}
-	if _, err = s.syncPlanReceipts(ctx, tx, *proj, run, items); err != nil {
+	if _, err = s.syncPlanReceipts(ctx, tx, *proj, run, items, true); err != nil {
 		return err
 	}
 	if (proj.Status != StatusStopped && proj.Status != StatusFailed && proj.Status != StatusRunning) ||

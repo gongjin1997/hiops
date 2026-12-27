@@ -672,3 +672,214 @@ func TestGateReasonNamesTheFailingServiceAndStop(t *testing.T) {
 		t.Fatalf("verify gateReason should name the failing check: %+v", v)
 	}
 }
+
+type stopProbe struct {
+	d4RecordingExecutor
+	inspect func(context.Context, execution.CancelRequest)
+}
+
+func (p *stopProbe) Cancel(ctx context.Context, req execution.CancelRequest) error {
+	p.inspect(ctx, req)
+	return nil
+}
+
+func seedStop(t *testing.T, h *sampleproduct.ClusterHarness, id string) {
+	t.Helper()
+	seedResolution(t, h, id)
+	planExec(t, h.DB, "UPDATE delivery_v2_projects SET status='running' WHERE id=$1", id)
+	planExec(t, h.DB, "UPDATE exec_runs SET status='running' WHERE id=$1", id)
+	planExec(t, h.DB, "UPDATE exec_steps SET executor_type='d4Probe',status='running' WHERE id=$1", id)
+	planExec(t, h.DB, "UPDATE exec_targets SET external_ref='job',status='running' WHERE id=$1", id)
+	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_status='running' WHERE id=$1", id)
+}
+
+func assertStop(t *testing.T, h *sampleproduct.ClusterHarness, id, wantProject, wantRun string, successes int) {
+	t.Helper()
+	var status, run string
+	var events, audit, kernel int
+	err := h.DB.QueryRowContext(t.Context(), `SELECT p.status,r.status,
+ (SELECT count(*) FROM delivery_v2_events WHERE env_id=$1 AND project_id=$2 AND event_type='project.stopped'
+ AND status='stopped' AND payload->>'runId'=$2 AND payload->>'reason'='停止测试'),
+ (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='delivery.project.stop'),
+ (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='execution.cancel')
+ FROM delivery_v2_projects p JOIN exec_runs r ON r.id=p.id WHERE p.env_id=$1 AND p.id=$2`,
+		h.EnvID, id).Scan(&status, &run, &events, &audit, &kernel)
+	if err != nil || status != wantProject || run != wantRun || events != successes || audit != successes || kernel != successes {
+		t.Errorf("%s project=%s run=%s events=%d audit=%d kernel=%d want=%s/%s/%d err=%v",
+			id, status, run, events, audit, kernel, wantProject, wantRun, successes, err)
+	}
+}
+
+func TestDeliveryStopAtomicPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx, svc := t.Context(), h.Server.WorkflowService()
+	planExec(t, h.DB, `CREATE FUNCTION omit_stop() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RETURN NULL; END $$`)
+	var sent int
+	probe := &stopProbe{inspect: func(_ context.Context, req execution.CancelRequest) {
+		sent++
+		// Read using a separate connection at the exact moment of external I/O.
+		assertStop(t, h, req.RunID, "stopped", "unconfirmed", 1)
+	}}
+	h.Server.ExecutionService().Registry.MustRegister(probe)
+	for _, tc := range []struct{ id, trigger string }{
+		{"state", "UPDATE ON delivery_v2_projects FOR EACH ROW WHEN (NEW.status='stopped')"},
+		{"event", "INSERT ON delivery_v2_events FOR EACH ROW WHEN (NEW.event_type='project.stopped')"},
+		{"item", "INSERT ON delivery_v2_events FOR EACH ROW WHEN (NEW.event_type='item.updated')"},
+		{"audit", "INSERT ON audit_env_events FOR EACH ROW WHEN (NEW.action='delivery.project.stop')"},
+		{"kernel", "INSERT ON audit_env_events FOR EACH ROW WHEN (NEW.action='execution.cancel')"},
+		{"foreign", ""},
+		{"wrong-kind", ""},
+		{"active", ""},
+		{"verify", ""},
+		{"queued", ""},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			id := tc.id
+			seedStop(t, h, id)
+			switch id {
+			case "foreign":
+				planExec(t, h.DB, "UPDATE exec_runs SET source_ref='another-project' WHERE id=$1", id)
+			case "wrong-kind":
+				planExec(t, h.DB, "UPDATE exec_runs SET kind='delivery_verify' WHERE id=$1", id)
+			case "verify":
+				planExec(t, h.DB, "UPDATE delivery_v2_projects SET status='verifying',verify_run_id=$1,execution_run_id='',current_step='verify' WHERE id=$1", id)
+				planExec(t, h.DB, "UPDATE exec_runs SET kind='delivery_verify' WHERE id=$1", id)
+			case "queued":
+				planExec(t, h.DB, "UPDATE exec_targets SET status='pending',attempt_count=0,external_ref='' WHERE id=$1", id)
+			}
+			if tc.trigger != "" {
+				planExec(t, h.DB, "CREATE TRIGGER omit_stop BEFORE "+tc.trigger+" EXECUTE FUNCTION omit_stop()")
+				defer planExec(t, h.DB, "DROP TRIGGER omit_stop ON "+strings.Fields(tc.trigger)[2])
+			}
+			sent = 0
+			out, err := svc.StopExecution(ctx, h.EnvID, id, " 停止测试 ", "user", "operator", "user")
+			if tc.trigger != "" || id == "foreign" || id == "wrong-kind" {
+				var gate *workflow.GateError
+				if !errors.As(err, &gate) || (gate.Status != 409 && gate.Status != 500) || sent != 0 {
+					t.Errorf("failed stop sent=%d err=%v", sent, err)
+				}
+				assertStop(t, h, id, "running", "running", 0)
+				return
+			}
+			wantRun, count := "unconfirmed", 1
+			if id == "queued" {
+				wantRun, count = "cancelled", 0
+			}
+			if err != nil || out.Status != workflow.StatusStopped || sent != count {
+				t.Errorf("stop project=%s sent=%d err=%v", out.Status, sent, err)
+			}
+			assertStop(t, h, id, "stopped", wantRun, 1)
+			if id != "verify" {
+				if len(out.PlanItems) != 1 || out.PlanItems[0].ExecutionStatus != wantRun {
+					t.Errorf("stop lost plan target status, expected %s", wantRun)
+				}
+				var updated, terminal int
+				err := h.DB.QueryRowContext(ctx, `SELECT
+ count(*) FILTER (WHERE event_type='item.updated' AND status=$3 AND payload->>'planItemId'=$2),
+ count(*) FILTER (WHERE event_type='execution.terminal') FROM delivery_v2_events
+ WHERE env_id=$1 AND project_id=$2`, h.EnvID, id, wantRun).Scan(&updated, &terminal)
+				if err != nil || updated != 1 || terminal != 0 {
+					t.Errorf("wrong stop notifications item=%d terminal=%d err=%v", updated, terminal, err)
+				}
+			}
+		})
+	}
+}
+
+func TestDeliveryStopInterleavePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx, svc := t.Context(), h.Server.WorkflowService()
+	for _, tc := range []struct{ name, update string }{
+		{"new-run", "UPDATE delivery_v2_projects SET execution_run_id='next' WHERE id=$1"},
+		{"same-run-retry", `INSERT INTO exec_events(run_id,env_id,event_type)
+ SELECT id,env_id,'run.retried' FROM exec_runs WHERE id=$1`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := tc.name
+			seedStop(t, h, id)
+			lock, err := h.DB.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Rollback()
+			if err := execution.LockRunTx(ctx, lock, h.EnvID, id); err != nil {
+				t.Fatal(err)
+			}
+			result := make(chan error, 1)
+			go func() {
+				_, err := svc.StopExecution(ctx, h.EnvID, id, "停止测试", "user", "operator", "user")
+				result <- err
+			}()
+			waitForLockWaiterOnTable(t, h.DB, "pg_advisory_xact_lock", 10*time.Second)
+			assertStop(t, h, id, "running", "running", 0)
+			if _, err := lock.ExecContext(ctx, tc.update, id); err != nil {
+				t.Fatal(err)
+			}
+			if err := lock.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-result:
+				var gate *workflow.GateError
+				if !errors.As(err, &gate) || gate.Status != http.StatusConflict {
+					t.Errorf("stale stop err=%v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("stop did not finish after run lock released")
+			}
+			assertStop(t, h, id, "running", "running", 0)
+		})
+	}
+}
+
+func TestDeliveryStopIdlePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx, svc := t.Context(), h.Server.WorkflowService()
+	for _, id := range []string{"manual", "missing", "terminal", "verify-empty", "other-owner", "stale-plan", "kernel-missing"} {
+		t.Run(id, func(t *testing.T) {
+			seedStop(t, h, id)
+			service := *svc
+			switch id {
+			case "missing", "manual":
+				planExec(t, h.DB, "DELETE FROM exec_runs WHERE id=$1", id)
+				if id == "manual" {
+					planExec(t, h.DB, "UPDATE delivery_v2_projects SET execution_run_id='' WHERE id=$1", id)
+				}
+			case "terminal", "other-owner":
+				planExec(t, h.DB, "UPDATE exec_runs SET status='failed' WHERE id=$1", id)
+				planExec(t, h.DB, "UPDATE exec_targets SET status='failed' WHERE id=$1", id)
+				if id == "other-owner" {
+					planExec(t, h.DB, "UPDATE exec_runs SET source_ref='other' WHERE id=$1", id)
+				}
+			case "verify-empty":
+				planExec(t, h.DB, "UPDATE delivery_v2_projects SET status='verifying' WHERE id=$1", id)
+			case "stale-plan":
+				planExec(t, h.DB, "UPDATE delivery_v2_projects SET execution_run_id='missing-run' WHERE id=$1", id)
+			case "kernel-missing":
+				service.ExecutionService = nil
+			}
+			before := planState(t, h)
+			out, err := service.StopExecution(ctx, h.EnvID, id, "", "user", "operator", "user")
+			if id == "verify-empty" || id == "other-owner" || id == "stale-plan" || id == "kernel-missing" {
+				var gate *workflow.GateError
+				if !errors.As(err, &gate) || gate.Status != 409 || before != planState(t, h) {
+					t.Errorf("wrong or unreachable run: error=%v changed=%t", err, before != planState(t, h))
+				}
+				return
+			}
+			var stopped, business, cancelled int
+			if err != nil || out.Status != "stopped" {
+				t.Fatalf("idle stop: project=%s err=%v", out.Status, err)
+			}
+			if err := h.DB.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM delivery_v2_events WHERE env_id=$1 AND project_id=$2
+    AND event_type='project.stopped' AND payload->>'reason'='操作员停止执行'),
+ (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='delivery.project.stop'),
+ (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='execution.cancel')`,
+				h.EnvID, id).Scan(&stopped, &business, &cancelled); err != nil || stopped != 1 || business != 1 || cancelled != 0 {
+				t.Errorf("idle stop evidence=%d/%d/%d err=%v", stopped, business, cancelled, err)
+			}
+		})
+	}
+}

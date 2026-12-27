@@ -182,7 +182,9 @@ func (r planReceipt) change(it *PlanItem, status, message string) planChange {
 	return c
 }
 
-func (s *Service) syncPlanReceipts(ctx context.Context, tx *sql.Tx, proj Project, run *execution.Run, items []PlanItem) (bool, error) {
+// Commands publish the receipts they settle before the commit. A later
+// kernel callback skips settled items. Background polling stays silent.
+func (s *Service) syncPlanReceipts(ctx context.Context, tx *sql.Tx, proj Project, run *execution.Run, items []PlanItem, publish bool) (bool, error) {
 	if len(items) == 0 {
 		return false, nil
 	}
@@ -212,7 +214,7 @@ func (s *Service) syncPlanReceipts(ctx context.Context, tx *sql.Tx, proj Project
 	if len(changes) == 0 {
 		return false, nil
 	}
-	if err := s.writePlanChangesTx(ctx, tx, proj, changes, false); err != nil {
+	if err := s.writePlanChangesTx(ctx, tx, proj, changes, publish); err != nil {
 		return false, err
 	}
 	return true, nil

@@ -1434,7 +1434,7 @@ FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 `+lock, envID, projectID))
 		return nil
 	}
 
-	itemsChanged, err := s.syncPlanReceipts(ctx, tx, proj, &run, items)
+	itemsChanged, err := s.syncPlanReceipts(ctx, tx, proj, &run, items, false)
 	if err != nil {
 		return err
 	}
@@ -1995,77 +1995,6 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, plan
 	}); err != nil {
 		return Project{}, err
 	}
-	return s.GetProject(ctx, envID, projectID)
-}
-
-// StopExecution cancels the active execution/verify kernel run (with B20 semantics)
-// under a FOR UPDATE project row lock and marks the project stopped while keeping it
-// available for retry, replan, or abandon (B18).
-func (s *Service) StopExecution(ctx context.Context, envID, projectID, reason, actorID, actorName, actorType string) (Project, error) {
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return Project{}, err
-	}
-	defer tx.Rollback()
-
-	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
-	if err := ValidateProjectCommandState("stop", proj.Status, proj.PlanFrozen); err != nil {
-		return Project{}, err
-	}
-	runID := proj.ExecutionRunID
-	if proj.Status == StatusVerifying && proj.VerifyRunID != "" {
-		runID = proj.VerifyRunID
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, updated_at=now() WHERE env_id=$1 AND id=$2`,
-		envID, projectID, StatusStopped); err != nil {
-		return Project{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return Project{}, err
-	}
-	stopReason := strings.TrimSpace(reason)
-	if stopReason == "" {
-		stopReason = "操作员停止执行"
-	}
-	if runID != "" && s.ExecutionService != nil {
-		_, cerr := s.ExecutionService.CancelRun(ctx, envID, runID, execution.ResolutionInput{
-			ActorID:   actorID,
-			ActorName: actorName,
-			ActorType: actorType,
-			Rationale: stopReason,
-		})
-		// D-15: a run that already finished or no longer exists needs no cancel.
-		// Any other failure means the kernel may still be running, so the project
-		// goes back to its previous status and the operator is told.
-		if cerr != nil && !errors.Is(cerr, execution.ErrTerminalCancel) && !errors.Is(cerr, sql.ErrNoRows) {
-			// The restore must land even when the request context has ended.
-			ctx := context.WithoutCancel(ctx)
-			if _, rerr := s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, updated_at=now() WHERE env_id=$1 AND id=$2 AND status=$4`,
-				envID, projectID, proj.Status, StatusStopped); rerr != nil {
-				return Project{}, rerr
-			}
-			s.appendEvent(ctx, projectID, envID, "project.stop_failed", proj.CurrentStep, proj.Status,
-				"停止请求没有送达执行内核，工程保持原状态", actorID, map[string]any{"runId": runID, "reason": stopReason})
-			return Project{}, &GateError{
-				Status:  http.StatusConflict,
-				Message: "停止请求没有送达执行内核，执行可能仍在进行，工程保持原状态，请稍后重试",
-				Violations: []httpx.GateViolation{{
-					Code:    "stop_not_delivered",
-					Message: "执行内核没有接受取消请求",
-				}},
-			}
-		}
-	}
-	_ = s.SyncExecution(ctx, envID, projectID)
-	s.appendEvent(ctx, projectID, envID, "project.stopped", proj.CurrentStep, StatusStopped,
-		"已请求停止执行："+stopReason, actorID, map[string]any{"runId": runID, "reason": stopReason})
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.project.stop", projectID, map[string]any{
-		"runId":  runID,
-		"reason": stopReason,
-	})
 	return s.GetProject(ctx, envID, projectID)
 }
 
@@ -2652,12 +2581,6 @@ func commitProjectAction(ctx context.Context, tx *sql.Tx, envID, actorID, actorN
 	return nil
 }
 
-func (s *Service) recordEnvAudit(ctx context.Context, envID, actorID, actorName, actorType, action, resourceID string, detail map[string]any) {
-	if s.DB == nil {
-		return
-	}
-	_ = recordPlanAudit(ctx, s.DB, envID, actorID, actorName, actorType, action, resourceID, detail)
-}
 func planWriteError() error {
 	return &GateError{Status: http.StatusInternalServerError, Message: "交付工程状态未能确认，请重新读取工程记录"}
 }

@@ -33,14 +33,21 @@ type ActionOrigin struct {
 	ResourceType string
 	ResourceID   string
 	Detail       map[string]any
-	// ApplyTx records the owning business transition after execution callbacks
-	// and before either audit becomes visible. Do not commit or do external I/O.
+	// ApplyTx records the owning business transition from the updated run,
+	// before either audit becomes visible. Do not commit or do external I/O.
 	ApplyTx func(context.Context, *sql.Tx, Run) error
 }
 
 // commitAction makes the decision, target locks, events and environment
 // audit visible together. External cancellation waits until this succeeds.
 func (in ResolutionInput) commitAction(ctx context.Context, tx *sql.Tx, run Run, action string, detail map[string]any) error {
+	if err := in.recordActionTx(ctx, tx, run, action, detail); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (in ResolutionInput) recordActionTx(ctx context.Context, tx *sql.Tx, run Run, action string, detail map[string]any) error {
 	actorType := in.ActorType
 	if actorType == "" {
 		actorType = "user"
@@ -81,7 +88,7 @@ func (in ResolutionInput) commitAction(ctx context.Context, tx *sql.Tx, run Run,
 			return fmt.Errorf("未能登记关联业务审计: %w", err)
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // ReconcileTarget queries the live external state for unconfirmed/manual_intervention targets
