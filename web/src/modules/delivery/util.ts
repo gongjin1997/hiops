@@ -206,6 +206,14 @@ function unfinished(item: PlanItem): boolean {
   )
 }
 
+export function startConfirmMessage(project: DeliveryProject): string {
+  const scoped = scopedItems(project)
+  const complete =
+    scoped.length === project.planItems?.length &&
+    (!project.summary || scoped.length === project.summary.totalItems)
+  return msg.delivery.detail.startBody(complete ? scoped.filter(unfinished).length : undefined)
+}
+
 export function awaitingManualRemoval(project: DeliveryProject): boolean {
   const summary = project.summary
   if (

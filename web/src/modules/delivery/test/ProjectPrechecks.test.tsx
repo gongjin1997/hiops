@@ -279,8 +279,47 @@ describe('工作台按版本检查', () => {
     expect(calls('GET').slice(4).sort()).toEqual([detail, latest(versionA)].sort())
   })
 
+  it.each([
+    { label: '未调整', batch: '', timeout: '', expected: {} },
+    { label: '改批次', batch: '1', timeout: '', expected: { batchSize: 1 } },
+    {
+      label: '明确覆盖',
+      batch: '2',
+      timeout: '6600',
+      expected: { overallTimeoutSeconds: 6600, batchSize: 2 },
+    },
+    { label: '清空还原自动计算', batch: '3', timeout: 'clear', expected: { batchSize: 3 } },
+  ])('启动超时只提交用户指定的上限，$label', async ({ batch, timeout, expected }) => {
+    const data = project({ allowedActions: ['start'], suggestedTimeoutSeconds: 5850 })
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(
+        Response.json({ ...data, status: 'running', allowedActions: ['stop'] }),
+      )
+    mount(data, 'deploy_run')
+    fireEvent.click(button('开始执行'))
+    const dialog = within(await screen.findByRole('dialog'))
+    const [seconds, hosts] = dialog.getAllByRole('spinbutton') as HTMLInputElement[]
+    expect(seconds.value).toBe('')
+    expect(seconds.placeholder).toContain('5850')
+    if (batch) {
+      fireEvent.change(hosts, { target: { value: batch } })
+      expect(seconds.placeholder).not.toContain('5850')
+      expect(dialog.getByText(/按本次分批重新估算/)).toBeTruthy()
+    }
+    if (timeout) {
+      fireEvent.change(seconds, { target: { value: timeout === 'clear' ? '7200' : timeout } })
+      if (timeout === 'clear') fireEvent.change(seconds, { target: { value: '' } })
+    }
+    fireEvent.click(dialog.getByRole('button', { name: '开始执行' }))
+    await waitFor(() => expect(calls('POST')).toEqual([detail + '/actions/start']))
+    const call = vi.mocked(fetch).mock.calls.find(([, req]) => req?.method === 'POST')!
+    expect(JSON.parse(String(call[1]?.body))).toEqual(expected)
+  })
+
   it('全跳过没有空预检，按服务端许可保留原启动路径', async () => {
     const data = project({
+      summary: { ...summary, totalItems: 1, executableItems: 0, skippedItems: 1, checksPending: 0 },
       planItems: [planItem(1, '', { action: 'skip', executionStatus: 'skipped' })],
       allowedActions: ['start'],
     })
@@ -297,9 +336,9 @@ describe('工作台按版本检查', () => {
     ).toEqual([])
     expect(fetch).not.toHaveBeenCalled()
     fireEvent.click(button('开始执行'))
-    fireEvent.click(
-      within(await screen.findByRole('dialog')).getByRole('button', { name: '开始执行' }),
-    )
+    const confirm = within(await screen.findByRole('dialog'))
+    expect(confirm.getByText(/本次没有需要执行的计划项/)).toBeTruthy()
+    fireEvent.click(confirm.getByRole('button', { name: '开始执行' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(calls('POST')).toEqual([detail + '/actions/start'])
     expect(calls('GET')).toEqual([detail])
@@ -589,20 +628,26 @@ describe('工程命令拒绝与服务端状态', () => {
       project({ id: 'p2', name: '新工程', planItems: [] }),
     )
     fireEvent.click(button('开始执行'))
+    const fields = within(await screen.findByRole('dialog')).getAllByRole('spinbutton')
+    fireEvent.change(fields[1], { target: { value: '3' } })
+    fireEvent.change(fields[3], { target: { value: '0' } })
     fireEvent.click(
       within(await screen.findByRole('dialog')).getByRole('button', { name: '开始执行' }),
     )
     const confirm = within(
       (await screen.findByText('生产 · 演示环境')).closest<HTMLElement>('[role="dialog"]')!,
     )
+    expect(confirm.getByText(/整体超时自动估算，每批 3 台，失败容忍比例 0%/)).toBeTruthy()
     expect(confirm.getByRole('button', { name: '开始执行' }).hasAttribute('disabled')).toBe(true)
     fireEvent.change(confirm.getByRole('textbox'), { target: { value: '演示环境' } })
     fireEvent.click(confirm.getByRole('button', { name: '开始执行' }))
     await confirm.findByText('环境名称已变化')
     await screen.findByText('已刷新')
-    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body)).confirmEnvironment).toBe(
-      '演示环境',
-    )
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toEqual({
+      batchSize: 3,
+      failureTolerancePercent: 0,
+      confirmEnvironment: '演示环境',
+    })
     fireEvent.click(screen.getByText('切工程'))
     await screen.findByText('新工程')
     expect(screen.queryByRole('dialog')).toBeNull()

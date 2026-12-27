@@ -35,6 +35,7 @@ import {
   projectPrechecks,
   projectReadOnly,
   retryConfirmMessage,
+  startConfirmMessage,
 } from '../util'
 import s from '../delivery.module.css'
 import {
@@ -63,6 +64,10 @@ import {
 
 const D = msg.delivery
 const DT = D.detail
+type StartSettings = Pick<
+  ActionRequest,
+  'overallTimeoutSeconds' | 'batchSize' | 'maxConcurrency' | 'failureTolerancePercent'
+>
 
 export function ProjectDetailPage() {
   const env = useRequiredEnvId()
@@ -123,10 +128,13 @@ function ProjectWorkspace({
   usePageCrumbs([project && { label: project.name }])
   const qc = useQueryClient()
   const [startOpen, setStartOpen] = useState(false)
-  const [startTimeoutSec, setStartTimeoutSec] = useState<number>(3600)
-  const [startBatchSize, setStartBatchSize] = useState<number | undefined>(undefined)
-  const [startMaxConc, setStartMaxConc] = useState<number | undefined>(undefined)
-  const [startFailTol, setStartFailTol] = useState<number | undefined>(undefined)
+  const [startSettings, setStartSettings] = useState<StartSettings>({})
+  const startInput = (field: keyof StartSettings) => ({
+    precision: 0,
+    value: startSettings[field],
+    onChange: (value: number | null) =>
+      setStartSettings((prev) => ({ ...prev, [field]: value ?? undefined })),
+  })
   const [retryOpen, setRetryOpen] = useState(false)
   const [retryUseLatest, setRetryUseLatest] = useState(false)
 
@@ -178,9 +186,7 @@ function ProjectWorkspace({
       errorToast: false,
       onSuccess: () => {
         setStartOpen(false)
-        setStartBatchSize(undefined)
-        setStartMaxConc(undefined)
-        setStartFailTol(undefined)
+        setStartSettings({})
         setRetryOpen(false)
         setRetryUseLatest(false)
       },
@@ -265,6 +271,11 @@ function ProjectWorkspace({
   const readOnly = projectReadOnly(project)
   const { missing } = checks
   const retryBody = retryConfirmMessage(project)
+  const startBody = startConfirmMessage(project)
+  // The server estimates again with the operator's batch size. Never
+  // submit an untouched suggestion as a manual timeout override.
+  const suggested =
+    startSettings.batchSize === undefined ? project.suggestedTimeoutSeconds : undefined
   const formError =
     !prod.isProd &&
     act.isError &&
@@ -327,10 +338,7 @@ function ProjectWorkspace({
           loading={act.isPending}
           onClick={() => {
             act.reset()
-            setStartTimeoutSec(project.suggestedTimeoutSeconds ?? 3600)
-            setStartBatchSize(undefined)
-            setStartMaxConc(undefined)
-            setStartFailTol(undefined)
+            setStartSettings({})
             setStartOpen(true)
           }}
         >
@@ -481,25 +489,22 @@ function ProjectWorkspace({
         }}
         onSubmit={() => {
           if (!canStart || act.isPending) return
-          const suggested = project.suggestedTimeoutSeconds ?? 3600
-          const chosen =
-            Number.isFinite(startTimeoutSec) && startTimeoutSec >= 60
-              ? Math.round(startTimeoutSec)
-              : suggested
           const payload = {
             action: 'start',
-            overallTimeoutSeconds: chosen,
-            batchSize: startBatchSize,
-            maxConcurrency: startMaxConc,
-            failureTolerancePercent: startFailTol,
+            ...startSettings,
             confirmEnvironment: prod.confirmEnvironment,
           }
           if (prod.isProd) {
             void confirm({
               title: DT.startTitle(project.name),
-              content: DT.startBody(
-                project.summary?.executableItems ?? project.planItems?.length ?? 0,
-              ),
+              content:
+                startBody +
+                DT.startOptions(
+                  startSettings.overallTimeoutSeconds,
+                  startSettings.batchSize,
+                  startSettings.maxConcurrency,
+                  startSettings.failureTolerancePercent,
+                ),
               okText: DT.actions.start,
               ...prod.confirmProps,
               onOk: () => act.mutateAsync(payload),
@@ -510,7 +515,7 @@ function ProjectWorkspace({
         }}
       >
         <div className="flex flex-col gap-3">
-          <p>{DT.startBody(project.summary?.executableItems ?? project.planItems?.length ?? 0)}</p>
+          <p>{startBody}</p>
           {(project.reinstallItems ?? []).length > 0 && (
             <Notice type="warning">
               {DT.reinstallNotice(
@@ -522,46 +527,28 @@ function ProjectWorkspace({
           <Form>
             <Form.Item
               label={DT.overallTimeoutLabel}
-              extra={DT.overallTimeoutHelp(
-                project.suggestedTimeoutSeconds ?? 3600,
-                formatDuration(project.suggestedTimeoutSeconds ?? 3600),
-              )}
+              extra={
+                suggested
+                  ? DT.overallTimeoutHelp(suggested, formatDuration(suggested))
+                  : DT.batchTimeoutHelp
+              }
             >
               <NumberInput
                 min={60}
                 max={86400}
                 step={300}
-                value={startTimeoutSec}
-                onChange={(v) =>
-                  setStartTimeoutSec(
-                    typeof v === 'number' ? v : (project.suggestedTimeoutSeconds ?? 3600),
-                  )
-                }
+                placeholder={suggested ? String(suggested) : DT.autoTimeout}
+                {...startInput('overallTimeoutSeconds')}
               />
             </Form.Item>
             <Form.Item label={DT.batchSizeLabel}>
-              <NumberInput
-                min={1}
-                max={1000}
-                value={startBatchSize}
-                onChange={(v) => setStartBatchSize(typeof v === 'number' ? v : undefined)}
-              />
+              <NumberInput min={1} max={1000} {...startInput('batchSize')} />
             </Form.Item>
             <Form.Item label={DT.maxConcurrencyLabel}>
-              <NumberInput
-                min={1}
-                max={1000}
-                value={startMaxConc}
-                onChange={(v) => setStartMaxConc(typeof v === 'number' ? v : undefined)}
-              />
+              <NumberInput min={1} max={1000} {...startInput('maxConcurrency')} />
             </Form.Item>
             <Form.Item label={DT.failureToleranceLabel}>
-              <NumberInput
-                min={0}
-                max={100}
-                value={startFailTol}
-                onChange={(v) => setStartFailTol(typeof v === 'number' ? v : undefined)}
-              />
+              <NumberInput min={0} max={100} {...startInput('failureTolerancePercent')} />
             </Form.Item>
           </Form>
         </div>

@@ -205,11 +205,24 @@ export const delivery = {
     replanBody:
       '将保留已成功项作为历史，丢弃未成功项，并按最新现网台账与现场规划重新生成待执行计划。',
     startTitle: (name: string) => `开始执行“${name}”？`,
-    startBody: (n: number) =>
-      `将按计划执行 ${n} 个服务。执行开始后计划冻结，同一服务同时只有一次执行。`,
+    startBody: (n?: number) =>
+      n === 0
+        ? '本次没有需要执行的计划项。确认后将冻结计划，可继续调测或验收。'
+        : `将执行${n === undefined ? '尚未完成的' : ` ${n} 个`}计划项。执行开始后计划冻结，同一服务同时只有一次执行。`,
+    startOptions: (seconds?: number, batch?: number, concurrency?: number, tolerance?: number) =>
+      [
+        seconds === undefined ? '整体超时自动估算' : `整体超时 ${seconds} 秒`,
+        batch !== undefined && `每批 ${batch} 台`,
+        concurrency !== undefined && `最大并发 ${concurrency}`,
+        tolerance !== undefined && `失败容忍比例 ${tolerance}%`,
+      ]
+        .filter(Boolean)
+        .join('，') + '。',
     overallTimeoutLabel: '整体超时上限（秒）',
     overallTimeoutHelp: (suggested: number, pretty: string) =>
-      `按当前计划层级与分批自动估算为 ${suggested} 秒（约 ${pretty}），允许调整（60 至 86400 秒），调整后的值会记入执行事件。`,
+      `留空自动估算。按当前计划预计为 ${suggested} 秒（约 ${pretty}）。指定上限时请填写 60 至 86400 秒。`,
+    autoTimeout: '自动估算',
+    batchTimeoutHelp: '留空时按本次分批重新估算。指定上限时请填写 60 至 86400 秒。',
     batchSizeLabel: '每批主机数（留空按服务策略）',
     maxConcurrencyLabel: '单步最大并发（留空按服务策略）',
     failureToleranceLabel: '失败容错百分比（留空按服务策略）',
