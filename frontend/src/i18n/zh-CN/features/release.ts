@@ -90,7 +90,6 @@ export const release = {
         message: '说明',
         updatedAt: '更新时间',
       },
-      uncertain: '结果待核对',
       noEvents: '暂无发布事件输出',
     },
   },
