@@ -94,6 +94,10 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 	if err != nil {
 		return Project{}, err
 	}
+	force, err := reinstallSelection(req.ForceReinstallServices, normSel)
+	if err != nil {
+		return Project{}, err
+	}
 	product := strings.TrimSpace(req.Product)
 	targetVerID := strings.TrimSpace(req.TargetVersionID)
 	targetVer := ""
@@ -109,7 +113,7 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 	}
 
 	selJSON, _ := json.Marshal(nonNilSlice(normSel))
-	forceJSON, _ := json.Marshal(nonNilSlice(req.ForceReinstallServices))
+	forceJSON, _ := json.Marshal(nonNilSlice(force))
 
 	id := store.UID()
 	now := time.Now().UTC()
@@ -198,8 +202,16 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 		proj.SelectedServices = normSel
 	}
 	if req.ForceReinstallServices != nil {
-		scopeChanged = scopeChanged || !maps.Equal(toStringSet(proj.ForceReinstall), toStringSet(req.ForceReinstallServices))
-		proj.ForceReinstall = req.ForceReinstallServices
+		force, err := reinstallSelection(req.ForceReinstallServices, proj.SelectedServices)
+		if err != nil {
+			return Project{}, err
+		}
+		scopeChanged = scopeChanged || !maps.Equal(toStringSet(proj.ForceReinstall), toStringSet(force))
+		proj.ForceReinstall = force
+	} else if scopeChanged && len(proj.ForceReinstall) > 0 {
+		// A later expansion must never revive a previously removed choice.
+		selected := toStringSet(proj.SelectedServices)
+		proj.ForceReinstall = slices.DeleteFunc(proj.ForceReinstall, func(name string) bool { return !selected[name] })
 	}
 	invalidate := scopeChanged && (proj.Status == StatusPlanned || proj.PlanDigest != "")
 	if invalidate {

@@ -80,6 +80,41 @@ func ValidateSelectedServices(raw []string, isUpdate bool) ([]string, error) {
 	return out, nil
 }
 
+const invalidReinstallName = "强制重装服务名称须为 1 到 256 个字符，且不能包含控制字符"
+
+func validReinstallName(raw string) bool {
+	name := strings.TrimSpace(raw)
+	return name != "" && !hasInvalidSelectionChars(raw) && utf8.RuneCountInString(name) <= maxSelectedServiceRunes
+}
+
+// Omitted choices keep their previous values. An explicit empty array
+// clears them. Preserve the first occurrence for display and audit.
+func reinstallSelection(raw, selected []string) ([]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	var fe httpx.FieldErrors
+	allowed := toStringSet(selected)
+	seen := make(map[string]bool, len(raw))
+	names := make([]string, 0, len(raw))
+	for _, v := range raw {
+		name := strings.TrimSpace(v)
+		if !validReinstallName(v) {
+			fe.Add("forceReinstallServices", invalidReinstallName)
+			return nil, fe.Err()
+		}
+		if len(selected) > 0 && !allowed[name] {
+			fe.Add("forceReinstallServices", "强制重装服务须在本次选择的服务范围内")
+			return nil, fe.Err()
+		}
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
+
 // extractRawSelectedServices inspects the optional "selectedServices" JSON entry
 // from a decoded raw object so HTTP handlers distinguish omitted (absent),
 // explicit null, wrong JSON type, and explicit array ([] or non-empty).
@@ -121,16 +156,26 @@ func readProjectFields(w http.ResponseWriter, r *http.Request) (map[string]json.
 		if err != nil || !ok {
 			return invalid()
 		}
-		if strings.EqualFold(key, "selectedServices") {
+		switch {
+		case strings.EqualFold(key, "selectedServices"):
 			key = "selectedServices"
-			if _, exists := raw[key]; exists {
-				httpx.FailField(w, key, "选择的服务不能重复提交")
-				return nil, false
-			}
+		case strings.EqualFold(key, "forceReinstallServices"):
+			key = "forceReinstallServices"
+		}
+		if _, exists := raw[key]; exists && (key == "selectedServices" || key == "forceReinstallServices") {
+			httpx.FailField(w, key, "服务列表不能重复提交")
+			return nil, false
 		}
 		var value json.RawMessage
 		if err := dec.Decode(&value); err != nil {
 			return invalid()
+		}
+		if key == "forceReinstallServices" {
+			var names []string
+			if json.Unmarshal(value, &names) != nil || names == nil {
+				httpx.FailField(w, key, "强制重装服务须为字符串数组")
+				return nil, false
+			}
 		}
 		raw[key] = value
 	}

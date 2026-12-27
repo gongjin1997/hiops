@@ -46,13 +46,11 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 	case "plan", "replan":
 		read("forceReinstallServices", "强制重装服务须为字符串数组", &req.ForceReinstall)
 		if !body.Bad("forceReinstallServices") {
-			for i, name := range req.ForceReinstall {
-				clean := strings.TrimSpace(name)
-				if clean == "" || hasInvalidSelectionChars(name) || utf8.RuneCountInString(clean) > maxSelectedServiceRunes {
-					body.Reject("forceReinstallServices", "强制重装服务名称须为 1 到 256 个字符，且不能包含控制字符")
+			for _, name := range req.ForceReinstall {
+				if !validReinstallName(name) {
+					body.Reject("forceReinstallServices", invalidReinstallName)
 					break
 				}
-				req.ForceReinstall[i] = clean
 			}
 		}
 	case "start", "retry":

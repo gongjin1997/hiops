@@ -128,8 +128,11 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 		}
 	}
 	p := before
-	if len(forceReinstall) > 0 {
-		p.ForceReinstall = forceReinstall
+	if forceReinstall != nil {
+		p.ForceReinstall, err = reinstallSelection(forceReinstall, p.SelectedServices)
+		if err != nil {
+			return DeliveryPlan{}, err
+		}
 	}
 	items, pv, err := s.buildPlanItems(ctx, p)
 	if err != nil {

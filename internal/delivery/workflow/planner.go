@@ -391,13 +391,13 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					}
 				}
 				switch {
-				case forceSet[svc.Name]:
-					changed = true
-					item.Reason = "已勾选强制重装"
 				case !hasLive:
-					changed = true
 					item.Action = ActionInstall
 					item.Reason = "现网台账中尚无该实例，按新增安装"
+				case forceSet[svc.Name]:
+					changed = true
+					item.Reinstall = true
+					item.Reason = "已勾选强制重装"
 				case live.VersionID == targetPV.ID && live.ArtifactDigest == svcDigest:
 					changed = false
 				case live.VersionID != "":
