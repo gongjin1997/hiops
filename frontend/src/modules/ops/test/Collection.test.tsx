@@ -32,7 +32,8 @@ const file = {
   size: 3,
   sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
   download: base + '/ops/file-collect/r/targets/t/download',
-  expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  // 有效回执不随整组用例的运行耗时过期。过期和下载途中到期的用例单独指定时间。
+  expiresAt: '2099-01-01T00:00:00Z',
 }
 function run(status = 'succeeded', output: unknown = file): KernelRun {
   return {
