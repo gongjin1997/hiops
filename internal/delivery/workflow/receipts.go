@@ -150,18 +150,43 @@ const planReceiptTargets = `
       AND t.target_key IN ('database:'||(s.input_json->>'serviceName'),'sqlTool:'||s.step_key)
       AND NOT EXISTS (SELECT 1 FROM exec_targets other WHERE other.step_id=s.id AND other.id<>t.id)))`
 
-// syncPlanReceipts uses the items already locked by syncExecution. Rewriting
-// a subset is an error: receipt, inventory and project changes share the
-// same transaction. Only newly successful items need inventory work.
+// Apply callbacks and background reconciliation to the same locked plan rows.
+// The SQL executor can report a tighter duration than wall time and a summary
+// to retain on the plan item. Both paths need that evidence.
+type planChange struct {
+	item                     *PlanItem
+	receipt                  planReceipt
+	status, message, summary string
+	duration                 int64
+}
+
+func (r planReceipt) change(it *PlanItem, status, message string) planChange {
+	c := planChange{item: it, receipt: r, status: status, message: message}
+	t := r.target
+	if t.StartedAt != nil && t.FinishedAt != nil {
+		c.duration = t.FinishedAt.Sub(*t.StartedAt).Milliseconds()
+	}
+	if r.step.ExecutorType == "sqlTool" && execution.IsSuccessLikeStatus(status) && len(t.Output) > 0 {
+		var out struct {
+			Summary    string `json:"summary"`
+			DurationMS int64  `json:"durationMs"`
+		}
+		if json.Unmarshal(t.Output, &out) == nil {
+			c.summary = strings.TrimSpace(out.Summary)
+			if out.DurationMS > 0 {
+				c.duration = out.DurationMS
+			}
+		}
+	}
+	return c
+}
+
 func (s *Service) syncPlanReceipts(ctx context.Context, tx *sql.Tx, proj Project, run *execution.Run, items []PlanItem) (bool, error) {
 	if len(items) == 0 {
 		return false, nil
 	}
 	receipts := indexPlanReceipts(run)
-	var ids, states, messages pq.StringArray
-	var durations pq.Int64Array
-	var starts, ends []*time.Time
-	var inventory []completedItem
+	var changes []planChange
 	for i := range items {
 		it := &items[i]
 		if it.ExecutionID != run.ID || it.ExecutionStepID == "" || execution.IsTerminalStatus(it.ExecutionStatus) {
@@ -172,45 +197,50 @@ func (s *Service) syncPlanReceipts(ctx context.Context, tx *sql.Tx, proj Project
 		if t == nil {
 			continue
 		}
-		var duration int64
-		if t.StartedAt != nil && t.FinishedAt != nil {
-			duration = t.FinishedAt.Sub(*t.StartedAt).Milliseconds()
-		}
+		c := matched.change(it, status, message)
 		// Preserve a known start when staging or cancellation has no
 		// timestamp, but repair missing evidence on an otherwise idle row.
 		sameStart := t.StartedAt == nil || it.StartedAt != nil && it.StartedAt.Equal(*t.StartedAt)
 		sameEnd := t.FinishedAt == nil && it.FinishedAt == nil ||
 			t.FinishedAt != nil && it.FinishedAt != nil && it.FinishedAt.Equal(*t.FinishedAt)
-		if it.ExecutionStatus == status && it.LastError == message && it.DurationMS == duration && sameStart && sameEnd {
+		if it.ExecutionStatus == status && it.LastError == message && it.DurationMS == c.duration && sameStart && sameEnd {
 			continue
 		}
-		ids = append(ids, it.ID)
-		states = append(states, status)
-		messages = append(messages, message)
-		durations = append(durations, duration)
-		starts = append(starts, t.StartedAt)
-		ends = append(ends, t.FinishedAt)
-		if (status == execution.StatusSucceeded || status == execution.StatusSucceededWithWarnings) && it.Action != ActionSkip && it.Action != ActionCheck {
-			inventory = append(inventory, completedItem{it, matched})
-		}
+		changes = append(changes, c)
 	}
-	if len(ids) == 0 {
+	if len(changes) == 0 {
 		return false, nil
 	}
-	if err := writePlanRows(ctx, tx, len(ids), `UPDATE delivery_v2_plan_items AS item
- SET execution_status=q.state,last_error=q.msg,duration_ms=q.duration,
-     started_at=coalesce(q.started,item.started_at),finished_at=q.finished
- FROM unnest($4::text[],$5::text[],$6::text[],$7::bigint[],$8::timestamptz[],$9::timestamptz[])
-   AS q(id,state,msg,duration,started,finished)
- WHERE item.env_id=$1 AND item.project_id=$2 AND item.execution_id=$3 AND item.id=q.id
-   AND item.execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`,
-		proj.EnvID, proj.ID, run.ID, ids, states, messages, durations, pq.Array(starts), pq.Array(ends)); err != nil {
-		return false, err
-	}
-	if err := s.recordPlanInventoryTx(ctx, tx, proj, run.ID, inventory); err != nil {
+	if err := s.writePlanChangesTx(ctx, tx, proj, changes); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// Rows have been matched by environment, project, run, step and target
+// under lock. A partial update must roll the receipt and inventory back.
+func (s *Service) writePlanChangesTx(ctx context.Context, tx *sql.Tx, proj Project, changes []planChange) error {
+	n := len(changes)
+	ids, states, messages := make(pq.StringArray, n), make(pq.StringArray, n), make(pq.StringArray, n)
+	durations, summaries := make(pq.Int64Array, n), make(pq.StringArray, n)
+	starts, ends := make([]*time.Time, n), make([]*time.Time, n)
+	for i, c := range changes {
+		ids[i], states[i], messages[i] = c.item.ID, c.status, c.message
+		durations[i], summaries[i] = c.duration, c.summary
+		starts[i], ends[i] = c.receipt.target.StartedAt, c.receipt.target.FinishedAt
+	}
+	if err := writePlanRows(ctx, tx, n, `UPDATE delivery_v2_plan_items AS item
+ SET execution_status=q.state,last_error=q.msg,duration_ms=q.duration,
+     started_at=coalesce(q.started,item.started_at),finished_at=q.finished,
+     reason=coalesce(nullif(q.summary,''),item.reason)
+ FROM unnest($4::text[],$5::text[],$6::text[],$7::bigint[],$8::timestamptz[],$9::timestamptz[],$10::text[])
+   AS q(id,state,msg,duration,started,finished,summary)
+ WHERE item.env_id=$1 AND item.project_id=$2 AND item.execution_id=$3 AND item.id=q.id
+   AND item.execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`,
+		proj.EnvID, proj.ID, proj.ExecutionRunID, ids, states, messages, durations, pq.Array(starts), pq.Array(ends), summaries); err != nil {
+		return err
+	}
+	return s.recordPlanInventoryTx(ctx, tx, proj, changes)
 }
 
 // Polling only needs the binding, progress and inventory inputs. Do not

@@ -211,6 +211,20 @@ func TestDeliverySyncTargetBindingPostgres(t *testing.T) {
 	check("running", 0)
 	planExec(t, h.DB, "UPDATE exec_targets SET status='succeeded' WHERE id='t2'")
 	check("succeeded", 1)
+	// A poll that beats the callback must retain the SQL summary and
+	// executor duration as well as the final status.
+	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='pending',execution_step_id='sql',
+     action='check',target_kind='database',target_key='database:svc' WHERE id='i';
+ INSERT INTO exec_steps(id,run_id,step_key,executor_type,input_json,status)
+ VALUES ('sql','r','setup','sqlTool','{"serviceName":"svc"}','succeeded');
+ INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status,output_json)
+ VALUES ('db','r','sql','external','sqlTool:setup','succeeded','{"summary":" applied ","durationMs":33}')`)
+	check("succeeded", 1)
+	var reason string
+	var duration int
+	if err := h.DB.QueryRowContext(ctx, "SELECT reason,duration_ms FROM delivery_v2_plan_items WHERE id='i'").Scan(&reason, &duration); err != nil || reason != "applied" || duration != 33 {
+		t.Fatalf("SQL summary=%q duration=%d err=%v", reason, duration, err)
+	}
 }
 
 func TestDeliveryAttemptBindingPostgres(t *testing.T) {

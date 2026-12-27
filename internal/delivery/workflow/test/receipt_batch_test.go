@@ -1,0 +1,169 @@
+package workflow_test
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/lib/pq"
+
+	"hiops/internal/execution"
+	"hiops/internal/testkit/sampleproduct"
+)
+
+func TestDeliveryReceiptBatchPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx := t.Context()
+	svc := h.Server.WorkflowService()
+	run, all := completedReceipts(t, h, 100)
+	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='cancelled' WHERE seq=100;
+ UPDATE delivery_v2_plan_items SET action='check' WHERE seq=7;
+ CREATE TABLE receipt_writes(name text, n int);
+ CREATE FUNCTION count_receipt_writes() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN INSERT INTO receipt_writes SELECT TG_TABLE_NAME,count(*) FROM changed; RETURN NULL; END $$;
+ CREATE TRIGGER plan_update AFTER UPDATE ON delivery_v2_plan_items REFERENCING NEW TABLE AS changed
+ FOR EACH STATEMENT EXECUTE FUNCTION count_receipt_writes();
+ CREATE TRIGGER inventory_update AFTER UPDATE ON delivery_live_inventory REFERENCING NEW TABLE AS changed
+ FOR EACH STATEMENT EXECUTE FUNCTION count_receipt_writes();
+ CREATE TRIGGER item_event AFTER INSERT ON delivery_v2_events REFERENCING NEW TABLE AS changed
+ FOR EACH STATEMENT EXECUTE FUNCTION count_receipt_writes()`)
+	var items []execution.TerminalTarget
+	var order []string
+	// Exercise dispatch ordering independently of plan sequence.
+	slices.Reverse(all)
+	for _, it := range all {
+		tgt := it.Target
+		switch tgt.TargetKey {
+		case "node-3":
+			tgt.Status, tgt.ErrorMessage = "failed", "错误，\"重试\""
+		case "node-4":
+			tgt.Status = "succeeded_with_warnings"
+		case "node-5":
+			tgt.Status = "cancelled"
+		case "node-6":
+			tgt.Status = "skipped"
+		case "node-96":
+			tgt.RunID = "stale"
+		case "node-97":
+			tgt.StepID = "another"
+		case "node-98":
+			tgt.TargetKey = "unknown"
+		case "node-99":
+			continue
+		}
+		items = append(items, it)
+		switch tgt.TargetKey {
+		case "node-96", "node-97", "unknown", "node-100":
+			continue
+		}
+		order = append(order, tgt.TargetKey)
+	}
+	items = append(items, items...)
+	// The omitted row must never be fetched FOR UPDATE by these receipts.
+	other, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Rollback()
+	if _, err := other.ExecContext(ctx, "SELECT id FROM delivery_v2_plan_items WHERE seq=99 FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+
+	apply := func(ctx context.Context, tx *sql.Tx) error {
+		return svc.ApplyTargetResultsTx(ctx, tx, run, items)
+	}
+	for _, tc := range []struct{ table, op, cond string }{
+		{"delivery_v2_plan_items", "UPDATE", "NEW.seq=41"},
+		{"delivery_live_inventory", "UPDATE", "NEW.target_key='node-41'"},
+		{"delivery_v2_events", "INSERT", "NEW.payload->>'targetKey'='node-41'"},
+	} {
+		t.Run(tc.table, func(t *testing.T) {
+			limit, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+			defer cancel()
+			tx, err := h.DB.BeginTx(limit, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err := tx.ExecContext(limit, `CREATE FUNCTION omit_receipt() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+ CREATE TRIGGER omit_receipt BEFORE `+tc.op+" ON "+tc.table+" FOR EACH ROW WHEN ("+tc.cond+") EXECUTE FUNCTION omit_receipt()"); err != nil {
+				t.Fatal(err)
+			}
+			if err := apply(limit, tx); err == nil || limit.Err() != nil {
+				t.Fatalf("missing %s write: %v", tc.table, err)
+			}
+			if err := tx.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			var changes int
+			if err := h.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM delivery_v2_plan_items WHERE execution_status NOT IN ('pending','cancelled'))+
+ (SELECT count(*) FROM delivery_live_inventory WHERE version='v2')+(SELECT count(*) FROM delivery_v2_events)`).Scan(&changes); err != nil || changes != 0 {
+				t.Fatalf("partial changes=%d err=%v", changes, err)
+			}
+		})
+	}
+	limit, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	tx, err := h.DB.BeginTx(limit, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for range 2 {
+		if err := apply(limit, tx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var statements, writes, plans, inventory, failures int
+	var events pq.StringArray
+	if err := tx.QueryRowContext(limit, `SELECT (SELECT count(*) FROM receipt_writes),(SELECT coalesce(sum(n),0) FROM receipt_writes),
+ (SELECT count(*) FROM delivery_v2_plan_items WHERE seq<=95 AND duration_ms=1234 AND execution_status<>'pending'),
+ (SELECT count(*) FROM delivery_live_inventory WHERE version='v2' AND version_id='two' AND previous_version='v1' AND previous_version_id='one'
+ AND running_spec='{"key":"value"}' AND template_ref='script' AND template_version='2' AND managed_files='{"a":"b"}'
+ AND expected_process='svc' AND param_snapshot_digest='frozen' AND last_execution_id=$1),
+ (SELECT count(*) FROM delivery_v2_events WHERE payload->>'error'='错误，"重试"' AND status='failed'),
+ (SELECT array_agg(payload->>'targetKey' ORDER BY seq) FROM delivery_v2_events WHERE project_id=$1 AND event_type='item.updated')`, run.ID).Scan(&statements, &writes, &plans, &inventory, &failures, &events); err != nil {
+		t.Fatal(err)
+	}
+	if statements != 3 || writes != 95+91+95 || plans != 95 || inventory != 91 || failures != 1 || !slices.Equal(events, order) {
+		t.Fatalf("statements=%d writes=%d plans=%d inventory=%d failed=%d events=%d ordered=%v", statements, writes, plans, inventory, failures, len(events), slices.Equal(events, order))
+	}
+}
+
+func BenchmarkDeliveryReceiptsPostgres(b *testing.B) {
+	h := sampleproduct.NewClusterHarness(b, 0)
+	svc := h.Server.WorkflowService()
+	ctx := b.Context()
+	for _, n := range []int{1, 100, 1000} {
+		run, items := completedReceipts(b, h, n)
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				b.StopTimer()
+				tx, err := h.DB.BeginTx(ctx, nil)
+				if err != nil {
+					b.Fatal(err)
+				}
+				b.StartTimer()
+				err = svc.ApplyTargetResultsTx(ctx, tx, run, items)
+				b.StopTimer()
+				if err != nil {
+					_ = tx.Rollback()
+					b.Fatal(err)
+				}
+				var got int
+				if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM delivery_live_inventory WHERE last_execution_id=$1 AND param_snapshot_digest='frozen'`, run.ID).Scan(&got); err != nil || got != n {
+					_ = tx.Rollback()
+					b.Fatalf("inventory=%d err=%v", got, err)
+				}
+				if err := tx.Rollback(); err != nil {
+					b.Fatal(err)
+				}
+				b.StartTimer()
+			}
+		})
+	}
+}

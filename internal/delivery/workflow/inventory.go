@@ -7,24 +7,23 @@ import (
 	"strings"
 
 	"hiops/internal/delivery/site"
+	"hiops/internal/execution"
 )
-
-type completedItem struct {
-	item    *PlanItem
-	receipt planReceipt
-}
 
 // A receipt transaction can finish a whole rolling step. All of its
 // successful installs share the project's frozen parameter snapshot.
 // A removal must observe the earlier writes and archive its own source.
-func (s *Service) recordPlanInventoryTx(ctx context.Context, tx *sql.Tx, proj Project, runID string, completed []completedItem) error {
-	if s.SiteService == nil || len(completed) == 0 {
+func (s *Service) recordPlanInventoryTx(ctx context.Context, tx *sql.Tx, proj Project, changes []planChange) error {
+	if s.SiteService == nil {
 		return nil
 	}
-	entries := make([]site.LiveInventoryEntry, 0, len(completed))
+	var entries []site.LiveInventoryEntry
 	var paramHash string
-	for _, c := range completed {
+	for _, c := range changes {
 		it := c.item
+		if (c.status != execution.StatusSucceeded && c.status != execution.StatusSucceededWithWarnings) || it.Action == ActionSkip || it.Action == ActionCheck {
+			continue
+		}
 		if it.Action == ActionRemove {
 			if err := s.SiteService.RecordExecutionSuccessBatchTx(ctx, tx, entries); err != nil {
 				return err
@@ -33,7 +32,7 @@ func (s *Service) recordPlanInventoryTx(ctx context.Context, tx *sql.Tx, proj Pr
 			if err := lockSourceTx(ctx, tx, proj, *it, it.ToVersionID, it.ArtifactDigest); err != nil {
 				return err
 			}
-			if err := s.SiteService.DeleteLiveInventoryWithAuditTx(ctx, tx, proj.EnvID, it.ServiceName, it.TargetKey, runID, "卸载脚本执行成功并下线实例", "system"); err != nil {
+			if err := s.SiteService.DeleteLiveInventoryWithAuditTx(ctx, tx, proj.EnvID, it.ServiceName, it.TargetKey, proj.ExecutionRunID, "卸载脚本执行成功并下线实例", "system"); err != nil {
 				return err
 			}
 			continue
@@ -45,16 +44,19 @@ func (s *Service) recordPlanInventoryTx(ctx context.Context, tx *sql.Tx, proj Pr
 				return err
 			}
 		}
-		entry, err := c.inventoryEntryTx(ctx, tx, proj, runID, paramHash)
+		entry, err := c.inventoryEntryTx(ctx, tx, proj, paramHash)
 		if err != nil {
 			return err
+		}
+		if entries == nil {
+			entries = make([]site.LiveInventoryEntry, 0, len(changes))
 		}
 		entries = append(entries, entry)
 	}
 	return s.SiteService.RecordExecutionSuccessBatchTx(ctx, tx, entries)
 }
 
-func (c completedItem) inventoryEntryTx(ctx context.Context, tx *sql.Tx, proj Project, runID, paramHash string) (site.LiveInventoryEntry, error) {
+func (c planChange) inventoryEntryTx(ctx context.Context, tx *sql.Tx, proj Project, paramHash string) (site.LiveInventoryEntry, error) {
 	it, step, target := *c.item, c.receipt.step, c.receipt.target
 	runningReplicas := it.Replicas
 	runningSpec := it.Spec
@@ -116,6 +118,6 @@ func (c completedItem) inventoryEntryTx(ctx context.Context, tx *sql.Tx, proj Pr
 		ParamSnapshotDigest: paramHash,
 		RunningReplicas:     runningReplicas,
 		RunningSpec:         runningSpec,
-		LastExecutionID:     runID,
+		LastExecutionID:     proj.ExecutionRunID,
 	}, nil
 }
