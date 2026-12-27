@@ -703,11 +703,13 @@ func createVersionProposal(ctx context.Context, db *sql.DB, envID, serviceName, 
 		return ManifestRevision{}, false, err
 	}
 	// The first-save check belongs under the same service lock as insertion.
-	// Later imports can propose new content alongside an existing revision.
+	// A retry of the same version also respects prior ignore/supersede
+	// decisions. A new version can still propose previously ignored content.
 	existing, err := scanManifestRevision(tx.QueryRowContext(ctx, `SELECT `+manifestRevisionCols+`
 FROM delivery_k8s_manifest_revisions
-WHERE env_id=$1 AND service_name=$2 AND ($4 OR (status IN ('active','pending') AND content_sha256=$3))
-ORDER BY revision DESC LIMIT 1`, envID, serviceName, digest, initial))
+WHERE env_id=$1 AND service_name=$2 AND ($4 OR (content_sha256=$3
+ AND (status IN ('active','pending') OR (source_version_id<>'' AND source_version_id=$5))))
+ORDER BY revision DESC LIMIT 1`, envID, serviceName, digest, initial, versionID))
 	if err == nil {
 		return existing, false, tx.Commit()
 	}
@@ -739,56 +741,90 @@ RETURNING `+manifestRevisionCols,
 // ProposeManifestsOnVersionImport creates 'pending' container manifest proposals for every
 // environment that has planned (or already manages) a container service contained in pv (P5-20 #4).
 func ProposeManifestsOnVersionImport(ctx context.Context, db *sql.DB, pv version.ProductVersion, actorID string) error {
+	return syncVersionProposals(ctx, db, "", pv, actorID)
+}
+
+// ProposeManifestsForEnv retries the post-import step for one authorized
+// environment. An empty target must never fan a retry out to other sites.
+func ProposeManifestsForEnv(ctx context.Context, db *sql.DB, envID string, pv version.ProductVersion, actorID string) error {
+	if strings.TrimSpace(envID) == "" {
+		return errors.New("重试清单同步需指定环境")
+	}
+	return syncVersionProposals(ctx, db, envID, pv, actorID)
+}
+
+func syncVersionProposals(ctx context.Context, db *sql.DB, envID string, pv version.ProductVersion, actorID string) error {
 	if db == nil {
 		return nil
 	}
-	var owner string
 	if pv.Scope == version.ScopeEnvLocal {
-		owner = pv.EnvID
-		if owner == "" {
-			return errors.New("环境版本缺少所属环境")
+		if pv.EnvID == "" || (envID != "" && envID != pv.EnvID) {
+			return errors.New("环境版本与目标环境不匹配")
+		}
+		envID = pv.EnvID
+	}
+	var services []string
+	for _, sv := range pv.Services {
+		if sv.DeployMode == "container" || strings.TrimSpace(sv.ContainerManifest) != "" {
+			services = append(services, sv.Name)
 		}
 	}
-	for _, sv := range pv.Services {
-		if sv.DeployMode != "container" && strings.TrimSpace(sv.ContainerManifest) == "" {
-			continue
-		}
-		_, content, _, err := version.LoadVersionFileContent(ctx, db, pv.ID, sv.Name, "container_manifest")
-		if err != nil || strings.TrimSpace(content) == "" {
-			continue
-		}
-		rows, qerr := db.QueryContext(ctx, `SELECT DISTINCT env_id FROM (
- SELECT env_id FROM delivery_site_service_bindings WHERE product=$1 AND service_name=$2
- UNION
- SELECT r.env_id FROM delivery_k8s_manifest_revisions r
-  LEFT JOIN delivery_product_versions v ON v.id=r.source_version_id
-  WHERE r.service_name=$2 AND (r.source_version_id='' OR v.product=$1)
-) t WHERE $3='' OR env_id=$3 ORDER BY env_id`, pv.Product, sv.Name, owner)
-		if qerr != nil {
-			return qerr
-		}
-		var envIDs []string
-		for rows.Next() {
-			var eid string
-			if err := rows.Scan(&eid); err != nil {
-				rows.Close()
-				return err
+	if len(services) == 0 {
+		return nil
+	}
+	if pv.ID == "" {
+		return errors.New("同步清单需指定产品版本")
+	}
+
+	targets, err := proposalTargets(ctx, db, envID, pv.Product, services)
+	if err != nil || len(targets) == 0 {
+		return err
+	}
+	planned := make([]string, 0, len(targets))
+	for name := range targets {
+		planned = append(planned, name)
+	}
+	files, err := version.SitePlanManifests(ctx, db, envID, pv.Product, pv.ID, planned)
+	if err != nil {
+		return err
+	}
+	// Missing/damaged baselines and individual write failures are recoverable.
+	// Finish the other sites and let the import hook report a partial sync.
+	failed := len(targets) - len(files)
+	for _, file := range files {
+		for _, target := range targets[file.ServiceName] {
+			if _, _, err := CreateVersionProposal(ctx, db, target, file.ServiceName, file.VersionID, file.Version, file.Content, actorID); err != nil {
+				failed++
 			}
-			if strings.TrimSpace(eid) != "" {
-				envIDs = append(envIDs, eid)
-			}
 		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		for _, eid := range envIDs {
-			_, _, _ = CreateVersionProposal(ctx, db, eid, sv.Name, pv.ID, pv.Version, content, actorID)
-		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("产品版本清单同步有 %d 项失败", failed)
 	}
 	return nil
+}
+
+func proposalTargets(ctx context.Context, db *sql.DB, envID, product string, services []string) (map[string][]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT service_name,env_id FROM (
+ SELECT service_name,env_id FROM delivery_site_service_bindings WHERE product=$1 AND service_name=ANY($2::text[])
+ UNION
+ SELECT r.service_name,r.env_id FROM delivery_k8s_manifest_revisions r
+  LEFT JOIN delivery_product_versions v ON v.id=r.source_version_id
+  WHERE r.service_name=ANY($2::text[]) AND (r.source_version_id='' OR v.product=$1)
+) t WHERE ($3='' OR env_id=$3) AND env_id<>'' ORDER BY service_name,env_id`, product, pq.Array(services), envID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	targets := make(map[string][]string)
+	for rows.Next() {
+		var service, target string
+		if err := rows.Scan(&service, &target); err != nil {
+			return nil, err
+		}
+		targets[service] = append(targets[service], target)
+	}
+	return targets, rows.Err()
 }
 
 // AdoptRevision activates a pending or historical container manifest revision for (envID, serviceName),

@@ -680,7 +680,9 @@ func (s *Server) ProductVersionService() *version.Service {
 				return errors.Join(k8sErr, tplErr)
 			},
 			OnVersionEnvSync: func(ctx context.Context, envID string, pv version.ProductVersion, actorID string) error {
-				return root.SyncVersionTemplatesForEnv(ctx, envID, pv, actorID)
+				k8sErr := k8s.ProposeManifestsForEnv(ctx, root.DB, envID, pv, actorID)
+				tplErr := root.SyncVersionTemplatesForEnv(ctx, envID, pv, actorID)
+				return errors.Join(k8sErr, tplErr)
 			},
 		})
 	}

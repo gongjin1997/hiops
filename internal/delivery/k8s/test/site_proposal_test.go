@@ -1,6 +1,9 @@
 package k8s_test
 
 import (
+	"net/http"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"hiops/internal/delivery/k8s"
@@ -79,6 +82,97 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 	if err := k8s.ProposeManifestsOnVersionImport(ctx, h.DB, foreign, "actor"); err != nil {
 		t.Fatal(err)
 	}
+	if err := k8s.ProposeManifestsForEnv(ctx, h.DB, h.EnvID, foreign, "actor"); err == nil {
+		t.Fatal("accepted retry of another environment's local version")
+	}
+	own, err := h.Server.ProductVersionService().GetVersionForEnv(ctx, h.EnvID, "own")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := k8s.ProposeManifestsForEnv(ctx, h.DB, h.EnvID, own, "actor"); err == nil || !strings.Contains(err.Error(), "同步") {
+		t.Fatalf("damaged planned file not reported: %v", err)
+	}
 	check("web", "own", 1)
-	check("api", "shared", 1)
+	check("corrupt", "", 0)
+	// The valid local api baseline can be proposed in addition to the shared one.
+	check("api", "own", 2)
+}
+
+func TestManifestProposalRecoveryPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx := t.Context()
+	var secondary struct {
+		ID string `json:"id"`
+	}
+	h.API(http.MethodPost, "/api/v1/system/environments", map[string]any{"name": "proposal-stage", "class": "staging", "stageRoot": filepath.Join(t.TempDir(), "stage")}, http.StatusCreated, &secondary)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := h.DB.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO delivery_site_service_bindings(id,env_id,product,service_name) VALUES
+ ('web-primary',$1,'proposal','web'), ('cache-primary',$1,'proposal','cache'),('web-secondary',$2,'proposal','web')`, h.EnvID, secondary.ID)
+	exec(`CREATE FUNCTION suppress_web_proposal() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+ CREATE TRIGGER suppress_web_proposal BEFORE INSERT ON delivery_k8s_manifest_revisions
+ FOR EACH ROW WHEN (NEW.service_name='web') EXECUTE FUNCTION suppress_web_proposal()`)
+	var artifacts, services []map[string]any
+	files := map[string]string{}
+	for _, name := range []string{"web", "cache", "unplanned"} {
+		path := "/" + name + ".yaml"
+		body := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: " + name + "}\ndata: {mode: local}\n"
+		files[path] = body
+		artifacts = append(artifacts, map[string]any{"id": name, "type": "image", "name": name, "service_name": name, "version": "1.0.0", "path": path, "checksum_sha256": shaHex(body), "size": len(body)})
+		services = append(services, map[string]any{"name": name, "app": "proposal", "tier": "M3", "deployMode": "container", "artifactRefs": []string{name}, "containerManifest": path})
+	}
+	rel := writeK8sManifestFixture(t, h.KitRoot, "proposal/1.0.0", map[string]any{
+		"formatVersion": 2, "product": "proposal", "version": "1.0.0", "artifactory": artifacts, "services": services,
+	}, files)
+	var pv version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+	if !strings.Contains(pv.Notice, "同步失败") || strings.Contains(pv.Notice, "sql:") || strings.Contains(pv.Notice, "重启") {
+		t.Errorf("missing safe partial sync notice: %q", pv.Notice)
+	}
+	var audits int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE resource_id=$1 AND action='product_version.post_import_sync_failed'`, pv.ID).Scan(&audits); err != nil || audits != 1 {
+		t.Errorf("partial sync audits=%d err=%v", audits, err)
+	}
+	check := func(env, name string, pending, total int) string {
+		t.Helper()
+		var got, n int
+		var id string
+		if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE status='pending'),count(*),coalesce(min(id),'')
+ FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2 AND source_version_id=$3`, env, name, pv.ID).Scan(&got, &n, &id); err != nil {
+			t.Fatal(err)
+		}
+		if got != pending || n != total {
+			t.Errorf("%s/%s got pending=%d total=%d want=%d/%d", env, name, got, n, pending, total)
+		}
+		return id
+	}
+	check(h.EnvID, "web", 0, 0)
+	cache := check(h.EnvID, "cache", 1, 1)
+	if _, err := k8s.IgnoreProposal(ctx, h.DB, h.EnvID, "cache", cache, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	exec("DROP TRIGGER suppress_web_proposal ON delivery_k8s_manifest_revisions")
+	if err := k8s.ProposeManifestsForEnv(ctx, h.DB, "", pv, "actor"); err == nil {
+		t.Fatal("accepted an unscoped retry")
+	}
+	check(h.EnvID, "web", 0, 0)
+	sync := func(env string) {
+		t.Helper()
+		h.API(http.MethodPost, "/api/v1/environments/"+env+"/product-versions/"+pv.ID+"/scripts/register", map[string]any{}, http.StatusOK, nil)
+	}
+	for range 2 {
+		sync(h.EnvID)
+		check(h.EnvID, "web", 1, 1)
+		check(h.EnvID, "cache", 0, 1)
+		check(h.EnvID, "unplanned", 0, 0)
+		check(secondary.ID, "web", 0, 0)
+	}
+	sync(secondary.ID)
+	check(secondary.ID, "web", 1, 1)
+	check(secondary.ID, "cache", 0, 0)
+	check(h.EnvID, "cache", 0, 1)
 }

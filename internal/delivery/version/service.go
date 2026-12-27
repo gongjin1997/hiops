@@ -519,7 +519,7 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 				"version": imported.Version,
 				"stage":   "post_import_sync",
 			})
-			imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，但部分环境自带模板或清单同步失败，请稍后在目标环境重试同步或重启服务恢复")
+			imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，但部分环境自带模板或清单同步失败，请在目标环境的版本详情中重试同步")
 		}
 	}
 	return imported, nil
@@ -674,7 +674,7 @@ FROM delivery_services ORDER BY service_level, service_name`)
 				"scope":   ScopeEnvLocal,
 				"stage":   "post_import_sync",
 			})
-			imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，但当前环境自带模板或清单同步失败，请稍后重试同步或重启服务恢复")
+			imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，但当前环境自带模板或清单同步失败，请在当前环境的版本详情中重试同步")
 		}
 	}
 	return imported, nil

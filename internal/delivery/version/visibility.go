@@ -201,9 +201,10 @@ type ManifestBaseline struct {
 
 // SitePlanManifests selects one visible version before filtering its services.
 // Omitting the version means the latest visible version of this product,
-// not an older release that happens to have a matching file.
+// not an older release that happens to have a matching file. Platform
+// imports pass an explicit shared version ID with no local environment.
 func SitePlanManifests(ctx context.Context, db *sql.DB, envID, product, versionID string, services []string) ([]ManifestBaseline, error) {
-	if envID == "" || product == "" || len(services) == 0 {
+	if (envID == "" && versionID == "") || product == "" || len(services) == 0 {
 		return nil, nil
 	}
 	rows, err := db.QueryContext(ctx, `WITH selected AS (

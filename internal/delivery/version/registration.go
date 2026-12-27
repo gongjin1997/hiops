@@ -220,7 +220,7 @@ func (s *Service) RegisterVersionScriptsForEnv(ctx context.Context, envID, versi
 	}
 	if s.OnVersionEnvSync != nil {
 		if err := s.OnVersionEnvSync(ctx, envID, pv, actorID); err != nil {
-			return VersionScriptsView{}, errors.New("版本脚本已核对，但同步当前环境自带模板失败，请稍后重试")
+			return VersionScriptsView{}, errors.New("版本脚本已核对，但当前环境自带模板或清单同步失败，请稍后重试")
 		}
 	}
 	return view, nil
