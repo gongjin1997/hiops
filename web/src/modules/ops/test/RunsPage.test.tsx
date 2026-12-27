@@ -32,7 +32,7 @@ const calls: URL[] = []
 function mount(
   suffix = '',
   items: object[] = [check, flow],
-  permissions = [read, observe, 'ops.command:execute'],
+  permissions = [read, observe, 'ops.command:execute', 'deploy.stack:execute'],
   zone = '',
   pending?: Promise<void>,
 ) {
@@ -73,7 +73,14 @@ function mount(
           detail: { steps: [{ key: 'wave', status: 'failed', reason: '步骤失败' }] },
         })
       }
-      return Response.json({ id: 'k1', name: '原执行', status: 'failed', steps: [] })
+      return Response.json({
+        id: 'k1',
+        name: '原执行',
+        status: 'failed',
+        steps: [
+          { id: 'step', stepKey: 'step', name: '写入', executorType: 'script', status: 'failed' },
+        ],
+      })
     }),
   )
   render(
@@ -96,6 +103,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -186,6 +194,21 @@ it('有效旧内核链接保留原详情和控制权限', async () => {
   mount('/k1', [], [read])
   await screen.findAllByText('原执行')
   expect(screen.queryByText('重试失败项')).toBeNull()
+})
+
+it('列表含待核对记录时每十五秒刷新，转为需人工处理后停止', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const item = { ...flow, status: 'unconfirmed' }
+  mount('', [item])
+  await screen.findByText(flow.name)
+  const listReads = () => calls.filter((url) => url.pathname === base + '/executions')
+  item.status = 'manual_intervention'
+  await act(() => vi.advanceTimersByTimeAsync(14_999))
+  expect(listReads()).toHaveLength(1)
+  await act(() => vi.advanceTimersByTimeAsync(1))
+  expect(listReads()).toHaveLength(2)
+  await act(() => vi.advanceTimersByTimeAsync(45_000))
+  expect(listReads()).toHaveLength(2)
 })
 
 it('未知详情来源不回退到内核', async () => {

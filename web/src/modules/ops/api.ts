@@ -6,9 +6,10 @@ import { msg } from '@/i18n'
 import { ApiError, isApiError } from '@/lib/request/errors'
 import { envApi } from '@/lib/env'
 import type { RecordType } from '@/lib/executions/links'
+import { detailInterval, listInterval } from '@/lib/executions/state'
 
 export const opsKeys = {
-  executions: (env: string, query: ExecutionQuery) => [env, 'ops', 'executions', query] as const,
+  executions: (env: string) => [env, 'ops', 'executions'] as const,
   execution: (env: string, id: string) => [env, 'ops', 'execution', id] as const,
   scripts: (env: string) => [env, 'ops', 'scripts'] as const,
   packages: (env: string) => [env, 'ops', 'packages'] as const,
@@ -125,20 +126,16 @@ type ExecutionQuery = {
   offset: number
 }
 
-// 列表里有进行中的执行时每 15 秒刷新一次，都到终态后停（DESIGN.md「页面模式」的列表、DESIGN.md「刷新与实时数据」）
-const ACTIVE_EXECUTION = new Set(['queued', 'pending', 'running', 'paused', 'cancelling'])
-
 export const useUnifiedExecutions = (env: string, query: ExecutionQuery, zone: string) =>
   useQuery({
-    queryKey: [...opsKeys.executions(env, query), zone],
+    queryKey: [...opsKeys.executions(env), query, zone],
     staleTime: 0,
     queryFn: ({ signal }) =>
       api.get<{ items: UnifiedExecutionRecord[]; total: number }>(envApi(env, '/executions'), {
         query,
         signal,
       }),
-    refetchInterval: (q) =>
-      q.state.data?.items?.some((r) => ACTIVE_EXECUTION.has(r.status)) ? 15_000 : false,
+    refetchInterval: (q) => (q.state.error ? false : listInterval(q.state.data?.items)),
   })
 
 interface CheckDetail {
@@ -187,17 +184,22 @@ export function useRecordDetail(env: string, type: RecordType, id: string) {
 export const useExecutionRun = (env: string, id: string | undefined) =>
   useQuery({
     queryKey: opsKeys.execution(env, id ?? ''),
-    queryFn: () => api.get<KernelRun>(envApi(env, `/executions/${enc(id ?? '')}`)),
+    queryFn: ({ signal }) =>
+      api.get<KernelRun>(envApi(env, `/executions/${enc(id ?? '')}`), { signal }),
     enabled: !!id,
-    refetchInterval: (q) =>
-      q.state.data?.status === 'running' || q.state.data?.status === 'pending' ? 3_000 : false,
+    refetchInterval: (q) => (q.state.error ? false : detailInterval(q.state.data?.status)),
   })
 
 export const executeKernelAction = (
   env: string,
   id: string,
   action: 'cancel' | 'retry' | 'reconcile' | 'confirm-succeeded' | 'abandon',
-  body: { targetId?: string; stepId?: string; rationale?: string } = {},
+  body: {
+    targetId?: string
+    stepId?: string
+    rationale?: string
+    confirmEnvironment?: string
+  } = {},
 ) =>
   api.post<unknown>(envApi(env, `/executions/${enc(id)}/actions/${action}`), body, {
     idempotent: true,

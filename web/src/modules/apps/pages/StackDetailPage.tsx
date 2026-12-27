@@ -1,5 +1,5 @@
 // 部署堆栈详情（页面设计「部署堆栈」，执行详情模式）：左栏对象面板与步骤列表，右栏执行目标与日志、堆栈运维（状态检查与运维命令）、执行参数。
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
@@ -8,6 +8,8 @@ import { LogViewer } from '@/domain/Log/LogViewer'
 import { usePermissions } from '@/lib/auth'
 import { productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { formatActorName, middleEllipsis } from '@/lib/format'
+import { canRetryRun, isRunning } from '@/lib/executions/state'
+import { stackResolution } from '../stackResolution'
 import { useAction } from '@/lib/query/action'
 import { labelOf } from '@/lib/status'
 import G from '../groupText.json'
@@ -61,8 +63,13 @@ const D = S.detailPage
 export function StackDetailPage() {
   const env = useRequiredEnvId()
   const { env: envObj } = useCurrentEnvironment()
-  const prod = productionConfirmMeta(envObj, env)
   const { id } = useParams<{ id: string }>()
+  return <StackDetail key={JSON.stringify([env, envObj?.appId, id])} env={env} id={id} />
+}
+
+function StackDetail({ env, id }: { env: string; id?: string }) {
+  const { env: envObj } = useCurrentEnvironment()
+  const prod = productionConfirmMeta(envObj, env)
   const perms = usePermissions(env)
   const confirm = useConfirm()
 
@@ -74,14 +81,14 @@ export function StackDetailPage() {
   const stackQuery = useStack(env, id)
   const stack = stackQuery.data
   usePageCrumbs([stack && { label: stack.name }])
-  const running = stack?.status === 'running' || stack?.status === 'pending'
+  const running = isRunning(stack?.status)
   const logId =
     !stackQuery.error &&
     stack?.id === id &&
     (stack?.executionRunId || stack?.run || stack?.runGroupId)
       ? id
       : undefined
-  const logsQuery = useStackLogs(env, logId, running)
+  const logsQuery = useStackLogs(env, logId, stack?.executionRunId, stack?.status)
 
   const act = useAction(
     (
@@ -104,7 +111,10 @@ export function StackDetailPage() {
       ],
     },
   )
-  const [settle, setSettle] = useState<'confirm-succeeded' | 'abandon' | null>(null)
+  const [decision, setDecision] = useState<{
+    action: 'confirm-succeeded' | 'abandon'
+    scope: string
+  } | null>(null)
 
   const steps = useMemo(() => stack?.run?.steps ?? [], [stack?.run?.steps])
   const runDiagram = useMemo(
@@ -114,17 +124,18 @@ export function StackDetailPage() {
   const activeStep = steps.find((st) => st.id === selectedStepId) ?? steps[0]
   const logLines = useMemo(() => eventsToLogLines(logsQuery.data?.events ?? []), [logsQuery.data])
   // 有待核对或需人工处理的目标时，在堆栈页直接给出核对、确认成功、确认失败（P-08）。
-  const pending =
-    steps.some(
-      (st) =>
-        st.status === 'unconfirmed' ||
-        st.status === 'manual_intervention' ||
-        (st.targets ?? []).some(
-          (t) => t.status === 'unconfirmed' || t.status === 'manual_intervention',
-        ),
-    ) ||
-    stack?.status === 'unconfirmed' ||
-    stack?.status === 'manual_intervention'
+  const resolution = useMemo(() => stackResolution(stack), [stack])
+  const settle =
+    decision &&
+    !stackQuery.error &&
+    canExec &&
+    decision.scope === resolution.scope &&
+    (decision.action === 'abandon' ? resolution.abandon : resolution.confirm)
+      ? decision.action
+      : null
+  useEffect(() => {
+    if (decision && !settle) setDecision(null)
+  }, [decision, settle])
   const paramEntries = useMemo(
     () => Object.entries(stack?.parameters ?? {}).map(([key, value]) => ({ key, value })),
     [stack?.parameters],
@@ -339,58 +350,61 @@ export function StackDetailPage() {
         }
         extra={
           <div className="flex flex-wrap items-center gap-2">
-            {canExec && pending && (
+            {canExec && resolution.reconcile && (
               <>
                 <Button
                   variant="outline"
                   loading={act.isPending}
-                  onClick={() => void act.mutateAsync('reconcile')}
+                  onClick={() => act.mutate('reconcile')}
                 >
                   {S.reconcile}
                 </Button>
-                <Button
-                  variant="outline"
-                  loading={act.isPending}
-                  onClick={() => setSettle('confirm-succeeded')}
-                >
-                  {S.confirmSucceeded}
-                </Button>
-                <Button
-                  variant="destructive-outline"
-                  loading={act.isPending}
-                  onClick={() => setSettle('abandon')}
-                >
-                  {S.confirmFailed}
-                </Button>
+                {resolution.confirm && (
+                  <Button
+                    variant="outline"
+                    loading={act.isPending}
+                    onClick={() =>
+                      setDecision({ action: 'confirm-succeeded', scope: resolution.scope })
+                    }
+                  >
+                    {S.confirmSucceeded}
+                  </Button>
+                )}
+                {resolution.abandon && (
+                  <Button
+                    variant="destructive-outline"
+                    loading={act.isPending}
+                    onClick={() => setDecision({ action: 'abandon', scope: resolution.scope })}
+                  >
+                    {S.confirmFailed}
+                  </Button>
+                )}
               </>
             )}
-            {canExec &&
-              (stack.status === 'failed' ||
-                stack.status === 'cancelled' ||
-                stack.status === 'succeeded_with_warnings') && (
-                <Button
-                  loading={act.isPending}
-                  onClick={() => {
-                    if (prod.isProd) {
-                      void confirm({
-                        title: S.prodRetryTitle(stack.name),
-                        content: S.prodRetryBody,
-                        okText: S.retry,
-                        ...prod.confirmProps,
-                        onOk: () =>
-                          act.mutateAsync({
-                            action: 'retry',
-                            confirmEnvironment: prod.confirmEnvironment,
-                          }),
-                      })
-                      return
-                    }
-                    void act.mutateAsync('retry')
-                  }}
-                >
-                  {stack.status === 'succeeded_with_warnings' ? S.retryWarned : S.retry}
-                </Button>
-              )}
+            {canExec && canRetryRun(stack.status, steps) && (
+              <Button
+                loading={act.isPending}
+                onClick={() => {
+                  if (prod.isProd) {
+                    void confirm({
+                      title: S.prodRetryTitle(stack.name),
+                      content: S.prodRetryBody,
+                      okText: S.retry,
+                      ...prod.confirmProps,
+                      onOk: () =>
+                        act.mutateAsync({
+                          action: 'retry',
+                          confirmEnvironment: prod.confirmEnvironment,
+                        }),
+                    })
+                    return
+                  }
+                  act.mutate('retry')
+                }}
+              >
+                {stack.status === 'succeeded_with_warnings' ? S.retryWarned : S.retry}
+              </Button>
+            )}
             {canExec && running && (
               <Button
                 variant="destructive-outline"
@@ -495,9 +509,9 @@ export function StackDetailPage() {
         }
         submitText={settle === 'abandon' ? S.confirmFailed : S.confirmSucceeded}
         submitting={act.isPending}
-        onClose={() => setSettle(null)}
+        onClose={() => setDecision(null)}
         onSubmit={(rationale) =>
-          settle && act.mutateAsync({ action: settle, rationale }).then(() => setSettle(null))
+          settle && act.mutateAsync({ action: settle, rationale }).then(() => setDecision(null))
         }
       >
         <p>{settle === 'abandon' ? S.confirmFailedBody : S.confirmSucceededBody}</p>

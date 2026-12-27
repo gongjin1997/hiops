@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import { TestShell } from '@/testing/shell'
@@ -13,6 +13,7 @@ import { StacksPage } from '../StacksPage'
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   window.localStorage.clear()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -357,4 +358,77 @@ describe('StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
       ).toBe(true),
     )
   })
+})
+
+it('待核对的堆栈列表每十五秒刷新，切换绑定或环境时立即移除旧堆栈并取消上次读取', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  })
+  const envs = (appId: string) => [
+    { id: 'lab', appId, name: '甲区', class: 'staging' },
+    { id: 'other', appId: 'b', name: '乙区', class: 'staging' },
+  ]
+  client.setQueryData(authKeys.me, { user: { id: 'u1', name: '执行人' } })
+  client.setQueryData(envKeys.list, envs('a'))
+  for (const env of ['lab', 'other']) {
+    client.setQueryData(authKeys.navigation(env), {
+      environmentId: env,
+      permissions: ['deploy.stack:read', 'deploy.stack:execute'],
+    })
+  }
+  const calls: RequestInit[] = []
+  let finish!: (r: Response) => void
+  const delayed = new Promise<Response>((resolve) => {
+    finish = resolve
+  })
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const path = new URL(url, 'http://local').pathname
+    if (!path.endsWith('/deploy/stacks')) return Response.json({ items: [] })
+    calls.push(init)
+    if (calls.length === 3) return delayed
+    const second = path.includes('/other/')
+    return Response.json({
+      items: [
+        {
+          id: 's',
+          name: second ? '乙区新堆栈' : '甲区原堆栈',
+          status: second ? 'succeeded' : 'unconfirmed',
+          templateId: 'tpl',
+          templateVersion: 'v1',
+        },
+      ],
+    })
+  })
+  const router = createMemoryRouter(
+    [{ path: '/console/env/:env/apps/stacks', element: <StacksPage /> }],
+    { initialEntries: ['/console/env/lab/apps/stacks'] },
+  )
+  render(
+    <TestShell>
+      <QueryClientProvider client={client}>
+        <ConfirmProvider>
+          <RouterProvider router={router} />
+        </ConfirmProvider>
+      </QueryClientProvider>
+    </TestShell>,
+  )
+  await screen.findByText('甲区原堆栈')
+  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  expect(calls).toHaveLength(2)
+  await act(async () => {
+    client.setQueryData(envKeys.list, envs('a2'))
+  })
+  await waitFor(() => expect(calls).toHaveLength(3))
+  expect(screen.queryByText('甲区原堆栈')).toBeNull()
+  await act(() => router.navigate('/console/env/other/apps/stacks'))
+  await screen.findByText('乙区新堆栈')
+  expect(calls[2]!.signal?.aborted).toBe(true)
+  await act(async () => {
+    finish(Response.json({ items: [{ id: 'old', name: '迟到堆栈', status: 'failed' }] }))
+  })
+  await act(() => vi.advanceTimersByTimeAsync(45_000))
+  expect(calls).toHaveLength(4)
+  expect(screen.queryByText('迟到堆栈')).toBeNull()
+  expect(screen.getByText('乙区新堆栈')).toBeTruthy()
 })

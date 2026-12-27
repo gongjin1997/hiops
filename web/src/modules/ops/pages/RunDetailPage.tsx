@@ -1,12 +1,12 @@
 // 执行记录详情（页面设计「执行记录」，执行详情模式）：左栏对象摘要和目标列表，右栏执行进度、所选目标的信息和输出；
 // 支持终止、重试，以及待核对目标的重新核对、人工确认成功和放弃。文件收集的右栏是逐机回执和下载。
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLocation, useParams, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { usePermissions } from '@/lib/auth'
-import { useRequiredEnvId } from '@/lib/env'
+import { productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { formatActorName } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
 import {
@@ -17,6 +17,8 @@ import {
   type KernelRunStep,
   type KernelRunTarget,
 } from '../api'
+import { hostAction } from '@/lib/executions/hostActions'
+import { canRetryRun, isRunning, needsResolution } from '@/lib/executions/state'
 import { isRecordType, validRunId } from '@/lib/executions/links'
 import { CheckDetail, RecordDetail } from './RecordDetail'
 import { collectionRows, isCollection } from '../collection'
@@ -53,6 +55,7 @@ import {
   StatusDot,
   Tag,
   Time,
+  useConfirm,
 } from '@/kit'
 
 const D = msg.ops.runs.detailPage
@@ -65,7 +68,7 @@ export function RunDetailPage() {
   const [params] = useSearchParams()
   const sources = params.getAll('source')
   if (!id || !validRunId(id) || sources.length > 1) return <NotFound />
-  if (!sources.length) return <KernelDetail key={id} env={env} id={id} />
+  if (!sources.length) return <KernelDetail key={JSON.stringify([env, id])} env={env} id={id} />
   const source = sources[0]
   if (source === 'check') {
     return (
@@ -80,6 +83,8 @@ export function RunDetailPage() {
 
 function KernelDetail({ env, id }: { env: string; id: string }) {
   const perms = usePermissions(env)
+  const prod = productionConfirmMeta(useCurrentEnvironment().env, env)
+  const confirm = useConfirm()
   const location = useLocation()
 
   const query = useExecutionRun(env, id)
@@ -87,10 +92,11 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
   usePageCrumbs([run && { label: run.name }])
 
   const [modal, setModal] = useState<{
-    action: KernelAction
+    action: 'cancel' | 'confirm-succeeded' | 'abandon'
     label: string
     targetId?: string
     stepId?: string
+    attempt?: number
   } | null>(null)
   const [picked, setPicked] = useState<string>()
 
@@ -100,18 +106,57 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
       targetId,
       stepId,
       text,
+      confirmEnvironment,
     }: {
       action: KernelAction
       targetId?: string
       stepId?: string
       text?: string
-    }) => executeKernelAction(env, id, action, { targetId, stepId, rationale: text }),
+      confirmEnvironment?: string
+    }) =>
+      executeKernelAction(env, id, action, {
+        targetId,
+        stepId,
+        rationale: text,
+        confirmEnvironment,
+      }),
     {
-      invalidate: [opsKeys.execution(env, id)],
+      invalidate: [opsKeys.execution(env, id), opsKeys.executions(env)],
       success: D.actionDone,
       onSuccess: () => setModal(null),
     },
   )
+
+  const collecting = !!run && (location.state?.collection === id || isCollection(run))
+  const rows = collecting && run ? collectionRows(env, id, run) : []
+  // 控制命令与作业发起是两条路由。这里与执行内核的 actions 权限一致。
+  const canControl = perms.has('deploy.stack:execute') && (!collecting || rows.length > 0)
+  const running = isRunning(run?.status)
+  const canResolve = run?.status === 'running' || needsResolution(run?.status)
+  const steps = run?.steps ?? []
+  // 回执可能在填写理由期间到达。依据只属于打开弹窗时的那一次尝试。
+  const modalValid =
+    !!modal &&
+    canControl &&
+    !query.error &&
+    (modal.action === 'cancel'
+      ? running
+      : canResolve &&
+        steps.some(
+          (st) =>
+            st.id === modal.stepId &&
+            (modal.action !== 'confirm-succeeded' ||
+              (!collecting && !hostAction(st.executorType))) &&
+            st.targets?.some(
+              (t) =>
+                t.id === modal.targetId &&
+                t.attemptCount === modal.attempt &&
+                needsResolution(t.status),
+            ),
+        ))
+  useEffect(() => {
+    if (modal && !modalValid) setModal(null)
+  }, [modal, modalValid])
 
   if (query.isLoading) {
     return (
@@ -132,55 +177,70 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
   }
 
-  const collecting = location.state?.collection === id || isCollection(run)
-  const rows = collecting ? collectionRows(env, id, run) : []
-  const canControl = collecting
-    ? rows.length > 0 && perms.has('deploy.stack:execute')
-    : perms.has('deploy.stack:execute') || perms.has('ops.command:execute')
-  const running = run.status === 'running' || run.status === 'pending'
   const missing =
     collecting &&
     ['succeeded', 'succeeded_with_warnings'].includes(run.status) &&
     (!rows.length || rows.some((row) => !row.file))
-  const needsHuman = run.status === 'unconfirmed' || run.status === 'manual_intervention'
-  const steps = run.steps ?? []
-  const targets = steps.flatMap((step) => (step.targets ?? []).map((target) => ({ target, step })))
-  // 没点过时打开最需要看的目标：先失败、待核对，再执行中，最后第一个
-  const active = targets.find((t) => t.target.id === picked) ?? firstToLook(targets)
-  const settle = (r: KernelRunTarget, step: KernelRunStep) =>
-    canControl && waitsForHuman(r)
-      ? [
-          {
-            key: 'rec',
-            label: D.actions.reconcile,
-            onClick: () =>
-              void act.mutateAsync({ action: 'reconcile', targetId: r.id, stepId: step.id }),
-          },
-          {
-            key: 'ok',
+  const targets = collecting
+    ? []
+    : steps.flatMap((step) => (step.targets ?? []).map((target) => ({ target, step })))
+  const unresolved = targets.find(({ target }) => needsResolution(target.status))
+  const active = targets.find((t) => t.target.id === picked) ?? unresolved ?? firstToLook(targets)
+  const settle = (r: KernelRunTarget, stepId: string | undefined, allowSuccess: boolean) => {
+    const options: { key: string; label: string; onClick: () => void; danger?: boolean }[] = []
+    if (!canControl || !needsResolution(r.status)) return options
+    const ids = { targetId: r.id, stepId }
+    options.push({
+      key: 'rec',
+      label: D.actions.reconcile,
+      onClick: () => act.mutate({ action: 'reconcile', ...ids }),
+    })
+    if (!canResolve) return options
+    if (allowSuccess) {
+      options.push({
+        key: 'ok',
+        label: D.actions.confirmSucceeded,
+        onClick: () =>
+          setModal({
+            action: 'confirm-succeeded',
             label: D.actions.confirmSucceeded,
-            onClick: () =>
-              setModal({
-                action: 'confirm-succeeded',
-                label: D.actions.confirmSucceeded,
-                targetId: r.id,
-                stepId: step.id,
-              }),
-          },
-          {
-            key: 'ab',
-            label: D.actions.abandon,
-            danger: true,
-            onClick: () =>
-              setModal({
-                action: 'abandon',
-                label: D.actions.abandon,
-                targetId: r.id,
-                stepId: step.id,
-              }),
-          },
-        ]
-      : []
+            ...ids,
+            attempt: r.attemptCount,
+          }),
+      })
+    }
+    options.push({
+      key: 'ab',
+      label: D.actions.abandon,
+      danger: true,
+      onClick: () =>
+        setModal({
+          action: 'abandon',
+          label: D.actions.abandon,
+          ...ids,
+          attempt: r.attemptCount,
+        }),
+    })
+    return options
+  }
+  const receiptRequired = !!active && hostAction(active.step.executorType)
+  const decisions = active ? settle(active.target, active.step.id, !receiptRequired) : []
+
+  const retryLabel =
+    run.status === 'succeeded_with_warnings' ? D.actions.retryWarned : D.actions.retry
+  const retry = () => {
+    if (!prod.isProd) {
+      act.mutate({ action: 'retry' })
+      return
+    }
+    void confirm({
+      title: D.prodRetryTitle(run.name),
+      content: D.prodRetryBody,
+      okText: retryLabel,
+      ...prod.confirmProps,
+      onOk: () => act.mutateAsync({ action: 'retry', confirmEnvironment: prod.confirmEnvironment }),
+    })
+  }
 
   const actions = canControl
     ? [
@@ -194,20 +254,16 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
             {D.actions.cancel}
           </Button>
         ),
-        !collecting && (run.status === 'failed' || run.status === 'cancelled' || needsHuman) && (
-          <Button
-            key="retry"
-            loading={act.isPending}
-            onClick={() => void act.mutateAsync({ action: 'retry' })}
-          >
-            {D.actions.retry}
+        !collecting && canRetryRun(run.status, steps) && (
+          <Button key="retry" loading={act.isPending} onClick={retry}>
+            {retryLabel}
           </Button>
         ),
       ].filter(Boolean)
     : []
   const notices = (
     <>
-      {!collecting && needsHuman && <Notice type="warning">{D.unconfirmedHint}</Notice>}
+      {unresolved && !decisions.length && <Notice type="warning">{D.unconfirmedHint}</Notice>}
       {run.errorMessage && <Notice type="error">{run.errorMessage}</Notice>}
     </>
   )
@@ -262,30 +318,8 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
                 run={run}
                 rows={rows}
                 controls={(r) => {
-                  if (
-                    !canControl ||
-                    (r.status !== 'unconfirmed' && r.status !== 'manual_intervention')
-                  )
-                    return msg.common.empty
-                  const ids = { targetId: r.id, stepId: r.stepId }
-                  return (
-                    <RowActions
-                      actions={[
-                        {
-                          key: 'rec',
-                          label: D.actions.reconcile,
-                          onClick: () => act.mutate({ action: 'reconcile', ...ids }),
-                        },
-                        {
-                          key: 'ab',
-                          label: D.actions.abandon,
-                          danger: true,
-                          onClick: () =>
-                            setModal({ action: 'abandon', label: D.actions.abandon, ...ids }),
-                        },
-                      ]}
-                    />
-                  )
+                  const actions = settle(r, r.stepId, false)
+                  return actions.length ? <RowActions actions={actions} /> : msg.common.empty
                 }}
               />
             </PaneSection>
@@ -305,17 +339,18 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
                     step={steps.length > 1 ? active.step : undefined}
                   />
                 )}
-                {active && settle(active.target, active.step).length > 0 && (
+                {decisions.length > 0 && (
                   <Notice
                     type="warning"
                     action={
                       <div className="flex flex-wrap gap-2">
-                        {settle(active.target, active.step).map((a) => (
+                        {decisions.map((a) => (
                           <Button
                             variant={a.danger ? 'destructive-outline' : 'outline'}
                             size="sm"
                             key={a.key}
                             loading={a.key === 'rec' && act.isPending}
+                            disabled={act.isPending}
                             onClick={a.onClick}
                           >
                             {a.label}
@@ -324,7 +359,11 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
                       </div>
                     }
                   >
-                    {D.targetUnconfirmed}
+                    {receiptRequired
+                      ? D.nodeReceiptRequired
+                      : canResolve
+                        ? D.targetUnconfirmed
+                        : D.unconfirmedHint}
                   </Notice>
                 )}
               </PaneSection>
@@ -334,7 +373,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
         </Panel>
       </SplitPanel>
       <ReasonModal
-        open={modal !== null}
+        open={modalValid}
         title={modal ? D.rationaleTitle(modal.label) : ''}
         label={D.rationaleLabel}
         submitText={modal?.label ?? msg.common.ok}
@@ -344,6 +383,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
         onClose={() => setModal(null)}
         onSubmit={(text) =>
           modal &&
+          modalValid &&
           act.mutateAsync({
             action: modal.action,
             targetId: modal.targetId,
@@ -358,15 +398,22 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
 
 type Located = { target: KernelRunTarget; step: KernelRunStep }
 
-const waitsForHuman = (r: KernelRunTarget) =>
-  r.status === 'unconfirmed' || r.status === 'manual_intervention'
-
 function firstToLook(targets: Located[]): Located | undefined {
   const rank = (t: Located) =>
     (({ error: 0, warning: 1, processing: 2 }) as Partial<Record<Tone, number>>)[
       statusTone('execution', t.target.status)
     ] ?? 3
-  return [...targets].sort((a, b) => rank(a) - rank(b))[0]
+  let best: Located | undefined
+  let bestRank = Infinity
+  for (const item of targets) {
+    const priority = rank(item)
+    if (priority < bestRank) {
+      best = item
+      bestRank = priority
+      if (!priority) break
+    }
+  }
+  return best
 }
 
 /** 类型：运维作业按步骤的执行器写成命令执行、文件分发、文件收集；其他按内核记下的来源。 */

@@ -169,10 +169,14 @@ export const ops = {
       noOutput: '这个目标没有输出',
       noTargets: '这次执行还没有目标',
       exitCode: (code: number) => `退出码 ${code}`,
-      targetUnconfirmed: '这个目标的结果不确定：先核对实际状态，再决定确认成功或放弃。',
+      prodRetryTitle: (name: string) => `在生产环境重试“${name}”？`,
+      prodRetryBody: '将在生产环境重新执行这次作业中需要重试的步骤。',
+      targetUnconfirmed: '请先核对实际结果。处理完所有待核对目标后才能重试失败项。',
+      nodeReceiptRequired: '这项主机操作必须有节点回执。请重新核对结果，或确认现场状态后放弃。',
       actions: {
         cancel: '终止',
         retry: '重试失败项',
+        retryWarned: '重新执行带警告的步骤',
         reconcile: '重新核对结果',
         confirmSucceeded: '人工确认为成功',
         abandon: '人工标记放弃',
@@ -180,8 +184,7 @@ export const ops = {
       rationaleTitle: (label: string) => `${label} · 填写核对依据`,
       rationaleLabel: '处理依据（将记入审计日志）',
       actionDone: '执行控制命令已生效',
-      unconfirmedHint:
-        '部分目标存在网络中断或结果不确定，请先核对实际状态再决定重试、确认成功或放弃。',
+      unconfirmedHint: '还有目标的结果不确定。请先核对所有待处理目标，再重试失败项。',
     },
   },
 

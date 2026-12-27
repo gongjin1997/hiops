@@ -8,6 +8,7 @@ import { usePermissions } from '@/lib/auth'
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { formatActorName } from '@/lib/format'
 import { useListState } from '@/lib/list'
+import { canRetryRun, isRunning } from '@/lib/executions/state'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { appsKeys, executeStackAction, useRunGroups, useStacks, type DeployStack } from '../api'
@@ -66,7 +67,11 @@ export function StacksPage() {
       confirmEnvironment?: string
     }) => executeStackAction(env, id, action, { confirmEnvironment }),
     {
-      invalidate: [appsKeys.stacks(env)],
+      invalidate: (_, { id }) => [
+        appsKeys.stacks(env),
+        appsKeys.stack(env, id),
+        appsKeys.stackLogs(env, id),
+      ],
     },
   )
 
@@ -106,10 +111,7 @@ export function StacksPage() {
                   ),
               }
             : false,
-          canExec &&
-          (r.status === 'failed' ||
-            r.status === 'cancelled' ||
-            r.status === 'succeeded_with_warnings')
+          canExec && canRetryRun(r.status, r.run?.steps)
             ? {
                 key: 'retry',
                 label: r.status === 'succeeded_with_warnings' ? S.retryWarned : S.retry,
@@ -129,11 +131,11 @@ export function StacksPage() {
                     })
                     return
                   }
-                  void act.mutateAsync({ id: r.id, action: 'retry' })
+                  act.mutate({ id: r.id, action: 'retry' })
                 },
               }
             : false,
-          canExec && (r.status === 'running' || r.status === 'pending')
+          canExec && isRunning(r.status)
             ? {
                 key: 'cancel',
                 label: S.cancel,

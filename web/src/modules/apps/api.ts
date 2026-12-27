@@ -14,6 +14,7 @@ import type {
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, enc, itemsOf, request } from '@/lib/request/client'
 import { envApi, envKeys, useCurrentEnvironment, type Environment } from '@/lib/env'
+import { detailInterval, listInterval } from '@/lib/executions/state'
 import { readHostSteps } from './hostOperations/accounts'
 import V from './versions/messages.json'
 import type { Draft } from './versions/requests'
@@ -453,16 +454,13 @@ export const executeRunGroup = (
 export const useStacks = (
   env: string,
   filter: { q?: string; kind?: string; before?: string } = {},
-) =>
-  useQuery({
-    queryKey: useAppKey(env, [
-      ...appsKeys.stacks(env),
-      filter.q ?? '',
-      filter.kind ?? '',
-      filter.before ?? '',
-    ]),
-    queryFn: () =>
+) => {
+  const scope = useAppKey(env, appsKeys.stacks(env))
+  return useQuery({
+    queryKey: [...scope, filter.q ?? '', filter.kind ?? '', filter.before ?? ''],
+    queryFn: ({ signal }) =>
       api.get<{ items: DeployStack[] | null; nextCursor?: string }>(envApi(env, '/deploy/stacks'), {
+        signal,
         query: {
           q: filter.q || undefined,
           kind: filter.kind || undefined,
@@ -470,27 +468,34 @@ export const useStacks = (
         },
       }),
     select: (d) => ({ items: itemsOf(d), nextCursor: d.nextCursor }),
-    placeholderData: (prev) => prev,
+    refetchInterval: (q) => (q.state.error ? false : listInterval(q.state.data?.items)),
+    // 搜索和翻页可以沿用上一页，切换环境或绑定应用时先清空旧对象和操作。
+    placeholderData: (prev, prior) =>
+      prior && scope.every((key, idx) => prior.queryKey[idx] === key) ? prev : undefined,
   })
+}
 
 export const useStack = (env: string, id: string | undefined) =>
   useQuery({
     queryKey: useAppKey(env, appsKeys.stack(env, id ?? '')),
-    queryFn: () => api.get<DeployStack>(envApi(env, `/deploy/stacks/${enc(id ?? '')}`)),
+    queryFn: ({ signal }) =>
+      api.get<DeployStack>(envApi(env, `/deploy/stacks/${enc(id ?? '')}`), { signal }),
     enabled: !!id,
-    refetchInterval: (q) =>
-      q.state.data?.status === 'running' || q.state.data?.status === 'pending' ? 3_000 : false,
+    refetchInterval: (q) => (q.state.error ? false : detailInterval(q.state.data?.status)),
   })
 
-export const useStackLogs = (env: string, id: string | undefined, running: boolean) =>
+export const useStackLogs = (env: string, id: string | undefined, run?: string, status?: string) =>
   useQuery({
-    queryKey: useAppKey(env, appsKeys.stackLogs(env, id ?? '')),
-    queryFn: () =>
+    // 状态切换后再取一次日志，避免最后一轮请求早于终态回执返回。
+    queryKey: [...useAppKey(env, appsKeys.stackLogs(env, id ?? '')), run, status],
+    queryFn: ({ signal }) =>
       api.get<{ stackId: string; executionRunId: string; events: RawRunEvent[] }>(
         envApi(env, `/deploy/stacks/${enc(id ?? '')}/logs`),
+        { signal },
       ),
     enabled: !!id,
-    refetchInterval: running ? 3_000 : false,
+    staleTime: 0,
+    refetchInterval: (q) => (q.state.error ? false : detailInterval(status)),
   })
 
 export const createStack = (

@@ -1,6 +1,6 @@
 // 执行记录详情（DESIGN.md「页面模式」的执行详情）：左栏是摘要和目标，右栏是进度、所选目标的事实和它的输出；类型显示中文名称。
 // 待核对的处理按钮在右栏的提示条里，左栏的目标表没有操作列。
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import { TestShell } from '@/testing/shell'
@@ -52,23 +52,34 @@ function run(status: string, targetStatus = status): KernelRun {
   }
 }
 
-function mount(detail: KernelRun) {
+function mount(detail: KernelRun, control = 'deploy.stack:execute', envClass = 'staging') {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  client.setQueryData(envKeys.list, [{ id: 'lab', name: '甲区', class: 'staging' }])
+  client.setQueryData(envKeys.list, [{ id: 'lab', name: '甲区', class: envClass }])
   client.setQueryData(authKeys.me, { user: { id: 'owner', subjectType: 'user' } })
   client.setQueryData(authKeys.navigation('lab'), {
-    permissions: ['ops.record:read', 'ops.command:execute'],
+    permissions: ['ops.record:read', control],
   })
-  vi.stubGlobal('fetch', async (input: string) => {
-    if (input === base + '/executions/r') return Response.json(detail)
+  const reads: RequestInit[] = []
+  const posts: string[] = []
+  const bodies: unknown[] = []
+  vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
+    if (input === base + '/executions/r') {
+      reads.push(init)
+      return Response.json(detail)
+    }
+    if (init.method === 'POST') {
+      posts.push(input)
+      bodies.push(JSON.parse(String(init.body)))
+      return Response.json({})
+    }
     throw new Error(input)
   })
   const router = createMemoryRouter([{ path: '/console/env/:env/ops/*', element: <Component /> }], {
     initialEntries: ['/console/env/lab/ops/runs/r'],
   })
-  return render(
+  const view = render(
     <TestShell>
       <QueryClientProvider client={client}>
         <ConfirmProvider>
@@ -77,10 +88,12 @@ function mount(detail: KernelRun) {
       </QueryClientProvider>
     </TestShell>,
   )
+  return { ...view, reads, posts, bodies, client }
 }
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -111,6 +124,76 @@ it('待核对的目标：处理按钮在右栏的提示条里', async () => {
   mount(run('unconfirmed'))
   expect(await screen.findByRole('button', { name: '重新核对结果' })).toBeTruthy()
   expect(screen.queryByRole('columnheader', { name: '操作' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '重试失败项' })).toBeNull()
+})
+
+it('仍有目标需核对时优先打开它，禁止夹带重试，用户选择优先', async () => {
+  const detail = run('running', 'failed')
+  const targets = detail.steps![0]!.targets!
+  targets.push({ ...targets[0]!, id: 't2', targetKey: 'node-2', status: 'manual_intervention' })
+  mount(detail)
+  expect((await screen.findByRole('button', { name: 'node-2' })).getAttribute('aria-pressed')).toBe(
+    'true',
+  )
+  expect(screen.getByRole('button', { name: '重新核对结果' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'node-1' }))
+  expect(screen.queryByRole('button', { name: '重新核对结果' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '重试失败项' })).toBeNull()
+})
+
+it.each(['manual_intervention', 'failed', 'cancelled'])(
+  '整体状态为 %s 且仍有待核对目标，不提供内核会拒绝的整次重试',
+  async (status) => {
+    mount(run(status, 'unconfirmed'))
+    await screen.findByRole('button', { name: 'node-1' })
+    expect(screen.queryByRole('button', { name: '重试失败项' })).toBeNull()
+  },
+)
+
+it('主机操作需要真实回执，保留核对和放弃，不能人工确认成功', async () => {
+  const detail = run('manual_intervention')
+  detail.steps![0]!.executorType = 'copyFile'
+  mount(detail)
+  expect(await screen.findByRole('button', { name: '重新核对结果' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '人工标记放弃' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '人工确认为成功' })).toBeNull()
+})
+
+it('有命令发起权限但未获执行控制权限时只能查看', async () => {
+  mount(run('failed'), 'ops.command:execute')
+  await screen.findByRole('button', { name: 'node-1' })
+  expect(screen.queryByRole('button', { name: '重试失败项' })).toBeNull()
+})
+
+it('重试同时刷新详情和当前环境各筛选下的执行列表', async () => {
+  const { posts, reads, bodies, client } = mount(run('failed'))
+  const list = (env: string) => [env, 'ops', 'executions', { q: 'a' }, 'Asia/Shanghai']
+  client.setQueryData(list('lab'), { items: [] })
+  client.setQueryData(list('other'), { items: [] })
+  fireEvent.click(await screen.findByRole('button', { name: '重试失败项' }))
+  await waitFor(() => expect(reads).toHaveLength(2))
+  expect(posts).toEqual([base + '/executions/r/actions/retry'])
+  expect(bodies).toEqual([{}])
+  expect(client.getQueryState(list('lab'))?.isInvalidated).toBe(true)
+  expect(client.getQueryState(list('other'))?.isInvalidated).toBe(false)
+})
+
+it('待核对时每三秒刷新，迟到回执撤下人工操作和已开的确认框，终态停止', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const detail = run('unconfirmed')
+  const { reads, posts } = mount(detail)
+  fireEvent.click(await screen.findByRole('button', { name: '人工确认为成功' }))
+  await screen.findByRole('dialog')
+  Object.assign(detail, run('succeeded'))
+  await act(() => vi.advanceTimersByTimeAsync(2999))
+  expect(reads).toHaveLength(1)
+  await act(() => vi.advanceTimersByTimeAsync(1))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.queryByRole('button', { name: '人工确认为成功' })).toBeNull()
+  await act(() => vi.advanceTimersByTimeAsync(12_000))
+  expect(reads).toHaveLength(2)
+  expect(reads.every((r) => r.signal)).toBe(true)
+  expect(posts).toEqual([])
 })
 
 it('点左栏的目标，右栏换成它的事实和输出；输出按终端颜色显示', async () => {
@@ -132,4 +215,69 @@ it('点左栏的目标，右栏换成它的事实和输出；输出按终端颜�
   expect(text.style.color).not.toBe('')
   expect(screen.queryByText('第一台')).toBeNull()
   expect(screen.getByText('3')).toBeTruthy()
+})
+
+it('生产重试先确认环境名称，空白或其他环境不能发送，仅提交一次', async () => {
+  const { posts, bodies } = mount(run('failed'), 'deploy.stack:execute', 'production')
+  fireEvent.click(await screen.findByRole('button', { name: '重试失败项' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const ok = dialog.getByRole<HTMLButtonElement>('button', { name: '重试失败项' })
+  expect(ok.disabled).toBe(true)
+  fireEvent.change(dialog.getByRole('textbox'), { target: { value: '乙区' } })
+  expect(ok.disabled).toBe(true)
+  expect(posts).toEqual([])
+  fireEvent.change(dialog.getByRole('textbox'), { target: { value: '甲区' } })
+  expect(ok.disabled).toBe(false)
+  fireEvent.click(ok)
+  await waitFor(() => expect(posts).toEqual([base + '/executions/r/actions/retry']))
+  expect(bodies).toEqual([{ confirmEnvironment: '甲区' }])
+})
+
+it('有警告的步骤保留内核支持的重试入口，未决目标仍需先核对', async () => {
+  mount(run('succeeded_with_warnings'))
+  expect(await screen.findByRole('button', { name: '重新执行带警告的步骤' })).toBeTruthy()
+  cleanup()
+  mount(run('succeeded_with_warnings', 'manual_intervention'))
+  await screen.findByRole('button', { name: 'node-1' })
+  expect(screen.queryByRole('button', { name: '重新执行带警告的步骤' })).toBeNull()
+})
+
+it('没有可重试步骤时不提供无效重试，隔离的失败步骤仍可重试', async () => {
+  const empty = run('failed')
+  empty.steps = []
+  mount(empty)
+  await screen.findByText('这次执行还没有目标')
+  expect(screen.queryByRole('button', { name: '重试失败项' })).toBeNull()
+  cleanup()
+  const isolated = run('manual_intervention', 'failed')
+  isolated.steps![0]!.status = 'failed'
+  mount(isolated)
+  expect(await screen.findByRole('button', { name: '重试失败项' })).toBeTruthy()
+})
+
+it('回执未变但目标已换成下一次尝试时，不能沿用上次的人工依据', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const detail = run('unconfirmed')
+  const { posts } = mount(detail)
+  fireEvent.click(await screen.findByRole('button', { name: '人工标记放弃' }))
+  await screen.findByRole('dialog')
+  detail.steps![0]!.targets![0]!.attemptCount++
+  await act(() => vi.advanceTimersByTimeAsync(3000))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.getByRole('button', { name: '人工标记放弃' })).toBeTruthy()
+  expect(posts).toEqual([])
+})
+
+it('刷新遇到权限错误后不再用旧状态轮询或保留执行按钮', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  mount(run('running'))
+  await screen.findByRole('button', { name: '终止' })
+  const refresh = vi.fn(async () =>
+    Response.json({ error: { message: '没有权限' } }, { status: 403 }),
+  )
+  vi.stubGlobal('fetch', refresh)
+  await act(() => vi.advanceTimersByTimeAsync(3000))
+  await waitFor(() => expect(screen.queryByRole('button', { name: '终止' })).toBeNull())
+  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  expect(refresh).toHaveBeenCalledTimes(1)
 })
