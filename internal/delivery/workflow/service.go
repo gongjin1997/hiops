@@ -404,14 +404,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	}
 	// Pre-load read-only context (immutable product versions & gate checks) outside FOR UPDATE tx
 	// so concurrent callers never exhaust the connection pool while waiting on row locks.
-	preProj, err := readProjectRow(ctx, s.DB, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
-	if err := ValidateProjectCommandState("start", preProj.Status, preProj.PlanFrozen); err != nil {
-		return Project{}, err
-	}
-	preItems, err := loadPlanItemsWith(ctx, s.DB, envID, projectID)
+	preProj, preItems, err := s.planSnapshot(ctx, envID, projectID, "start")
 	if err != nil {
 		return Project{}, err
 	}
@@ -491,13 +484,10 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	proj.PlanDigest = liveDigest
 
 	if proj.Scenario == ScenarioDialingTest {
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET plan_digest=$3, plan_frozen=true, current_step='execute', updated_at=now() WHERE env_id=$1 AND id=$2`, envID, projectID, liveDigest); err != nil {
-			return Project{}, err
-		}
-		if err := tx.Commit(); err != nil {
-			return Project{}, err
-		}
-		return s.VerifyProject(ctx, envID, projectID, actorID, actorName, actorType)
+		// Starting a check-only project must freeze the plan and admit
+		// the verification together. A rejected check leaves it editable.
+		proj.PlanFrozen = true
+		return s.verifyProjectTx(ctx, tx, proj, items, actorID, actorName, actorType)
 	}
 
 	snap, err := s.createParamSnapshotTx(ctx, tx, proj)
@@ -591,18 +581,6 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 		}
 	}
 
-	if len(execItems) == 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
- SET status=$3, plan_digest=$4, plan_frozen=true, param_snapshot_id=$5, current_step='verify', updated_at=now() WHERE env_id=$1 AND id=$2`,
-			envID, projectID, StatusPendingAcceptance, liveDigest, snap.ID); err != nil {
-			return Project{}, err
-		}
-		if err := tx.Commit(); err != nil {
-			return Project{}, err
-		}
-		return s.GetProject(ctx, envID, projectID)
-	}
-
 	if err := resolvePlanScripts(ctx, tx, batch, proj, execItems, false, pvCache); err != nil {
 		return Project{}, err
 	}
@@ -629,11 +607,15 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 
 	var run execution.Run
 	var overallTimeout int
-	if len(kernelItems) == 0 && len(manualRemoveIDs) > 0 {
+	event, step, status := "execution.started", "deploy_run", StatusRunning
+	if len(kernelItems) == 0 {
+		if len(manualRemoveIDs) == 0 {
+			event, step, status = "execution.terminal", "verify", StatusPendingAcceptance
+		}
 		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
- SET status=$3, plan_digest=$4, plan_frozen=true, current_step='deploy_run', param_snapshot_id=$5, verify_run_id='', updated_at=now()
- WHERE env_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, proj.PlanDigest, snap.ID); err != nil {
-			return Project{}, err
+ SET status=$3, plan_digest=$4, plan_frozen=true, current_step=$5, param_snapshot_id=$6, verify_run_id='', updated_at=now()
+ WHERE env_id=$1 AND id=$2`, envID, projectID, status, liveDigest, step, snap.ID); err != nil {
+			return Project{}, planWriteError()
 		}
 	} else {
 		run, overallTimeout, err = s.dispatchKernelRunTx(ctx, tx, proj, kernelItems, pvCache, chains, snap.ID, actorID, ov)
@@ -666,9 +648,19 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	if ov.FailureTolerancePercent != nil {
 		startPayload["failureTolerancePercentOverride"] = *ov.FailureTolerancePercent
 	}
-	if err := s.appendEventTx(ctx, tx, projectID, envID, "execution.started", "deploy_run", StatusRunning,
-		fmt.Sprintf("已通过统一执行内核启动 %d 个服务实例的%s执行（参数快照 %s，整体超时 %d 秒）", len(execItems), scenarioLabel(proj.Scenario), shortDigest(snap.Digest), overallTimeout), actorID,
-		startPayload); err != nil {
+	message := fmt.Sprintf("已通过统一执行内核启动 %d 个服务实例的%s执行（参数快照 %s，整体超时 %d 秒）", len(kernelItems), scenarioLabel(proj.Scenario), shortDigest(snap.Digest), overallTimeout)
+	if len(execItems) == 0 {
+		message = "没有待执行的服务实例，已冻结计划，可继续调测和验收"
+		startPayload["projectStatus"] = status
+	} else if len(manualRemoveIDs) > 0 {
+		manual := fmt.Sprintf("有 %d 个实例待人工确认下线", len(manualRemoveIDs))
+		if len(kernelItems) == 0 {
+			message = manual
+		} else {
+			message += "，" + manual
+		}
+	}
+	if err := s.appendEventTx(ctx, tx, projectID, envID, event, step, status, message, actorID, startPayload); err != nil {
 		return Project{}, planWriteError()
 	}
 	if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.start", projectID, map[string]any{
@@ -678,23 +670,30 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	}); err != nil {
 		return Project{}, planWriteError()
 	}
-	// Return the state admitted by this transaction. A new GetProject here
-	// would synchronously reconcile the run and repeat the prechecks, racing
-	// the scheduler and potentially reporting failure after a successful commit.
-	started, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	started, err := commitProjectSnapshot(ctx, tx, envID, projectID)
 	if err != nil {
-		return Project{}, planWriteError()
-	}
-	if err := loadProjectDetails(ctx, tx, &started); err != nil {
-		return Project{}, planWriteError()
-	}
-	if err := tx.Commit(); err != nil {
-		return Project{}, planWriteError()
+		return Project{}, err
 	}
 	// The start gate already checked the plan and non-waivable parameters.
 	// Later GETs evaluate the then-current inputs independently.
 	specs := s.loadServiceSpecsForPlan(ctx, started, started.PlanItems, pvCache)
 	return projectView(EvalContext{Project: started, ParamsValid: true, PrecheckOK: true}, specs), nil
+}
+
+// Return exactly what the command admitted. A subsequent GetProject
+// would poll the kernel and race the scheduler after the write committed.
+func commitProjectSnapshot(ctx context.Context, tx *sql.Tx, envID, projectID string) (Project, error) {
+	p, err := readProjectRow(ctx, tx, envID, projectID)
+	if err != nil {
+		return Project{}, planWriteError()
+	}
+	if err := loadProjectDetails(ctx, tx, &p); err != nil {
+		return Project{}, planWriteError()
+	}
+	if err := tx.Commit(); err != nil {
+		return Project{}, planWriteError()
+	}
+	return p, nil
 }
 
 func (s *Service) loadServiceSpecsForPlan(ctx context.Context, proj Project, items []PlanItem, pvCache map[string]version.ProductVersion) map[string]version.ServiceSpec {

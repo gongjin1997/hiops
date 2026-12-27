@@ -111,6 +111,13 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 	if err != nil {
 		return Project{}, err
 	}
+	return s.verifyProjectTx(ctx, tx, proj, items, actorID, actorName, actorType)
+}
+
+// The caller has locked the project and checked earlier runs. Both a
+// direct verification and a check-only start commit here, exactly once.
+func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem, actorID, actorName, actorType string) (Project, error) {
+	envID, projectID := proj.EnvID, proj.ID
 	if len(items) == 0 {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "尚未生成交付计划，无法执行验证"}
 	}
@@ -315,15 +322,19 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 	// Bind the snapshot and run together. A synchronous verification has
 	// no active run, even when the project has been checked before.
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
- SET status=$3, current_step=$4, verify_run_id=$5, param_snapshot_id=$6, updated_at=now()
- WHERE env_id=$1 AND id=$2`, envID, projectID, status, next, runID, snapshotID); err != nil {
+ SET status=$3, current_step=$4, verify_run_id=$5, param_snapshot_id=$6, plan_digest=$7, plan_frozen=$8, updated_at=now()
+ WHERE env_id=$1 AND id=$2`, envID, projectID, status, next, runID, snapshotID, proj.PlanDigest, proj.PlanFrozen); err != nil {
 		return Project{}, planWriteError()
 	}
 	if err := s.appendEventTx(ctx, tx, projectID, envID, event, next, status, message, actorID, detail); err != nil {
 		return Project{}, planWriteError()
 	}
-	if err := commitProjectAction(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.verify", projectID, detail); err != nil {
+	if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.verify", projectID, detail); err != nil {
+		return Project{}, planWriteError()
+	}
+	admitted, err := commitProjectSnapshot(ctx, tx, envID, projectID)
+	if err != nil {
 		return Project{}, err
 	}
-	return s.GetProject(ctx, envID, projectID)
+	return projectView(s.projectEvaluation(ctx, admitted, ""), s.loadServiceSpecsForPlan(ctx, admitted, admitted.PlanItems, nil)), nil
 }

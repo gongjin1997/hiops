@@ -362,3 +362,68 @@ func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 		})
 	}
 }
+
+func TestDeliveryStartNoDeployPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	seedCheckVersion(t, h)
+	for _, mode := range []string{"configured", "unconfigured", "skip-all"} {
+		t.Run(mode, func(t *testing.T) {
+			seed := func(t *testing.T) (string, string) {
+				t.Helper()
+				id, _ := prepareVerification(t, h, t.Name(), mode == "configured")
+				if mode == "skip-all" {
+					planExec(t, h.DB, "UPDATE delivery_v2_projects SET scenario='rollback' WHERE id=$1", id)
+					planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='skip',execution_status='skipped',check_status='passed' WHERE project_id=$1", id)
+				}
+				return id, "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id + "/actions/start"
+			}
+			for _, tc := range []struct{ op, table string }{
+				{"UPDATE", "delivery_v2_projects"},
+				{"INSERT", "delivery_v2_events"},
+				{"INSERT", "audit_env_events"},
+			} {
+				t.Run(tc.table, func(t *testing.T) {
+					_, path := seed(t)
+					before := planState(t, h)
+					defer omitProjectWrite(t, h.DB, tc.op, tc.table)()
+					resp := h.DoRaw(http.MethodPost, path, map[string]any{}, nil)
+					defer resp.Body.Close()
+					if resp.StatusCode != 500 || planState(t, h) != before {
+						t.Fatalf("start returned %d, unchanged=%v", resp.StatusCode, planState(t, h) == before)
+					}
+				})
+			}
+			if mode == "configured" {
+				t.Run("lost-check-definition", func(t *testing.T) {
+					id, path := seed(t)
+					planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET to_version_id='missing' WHERE project_id=$1", id)
+					before := planState(t, h)
+					h.API(http.MethodPost, path, map[string]any{}, 422, nil)
+					if planState(t, h) != before {
+						t.Fatal("failed validation froze the plan")
+					}
+				})
+			}
+			id, path := seed(t)
+			var started workflow.Project
+			h.API(http.MethodPost, path, map[string]any{}, 202, &started)
+			wantStatus, event, action := workflow.StatusPendingAcceptance, "verify.completed", "delivery.project.verify"
+			if mode == "configured" {
+				wantStatus, event = workflow.StatusVerifying, "verify.started"
+			} else if mode == "skip-all" {
+				event, action = "execution.terminal", "delivery.project.start"
+			}
+			if !started.PlanFrozen || started.Status != wantStatus || started.ParamSnapshotID == "" || (started.VerifyRunID != "") != (mode == "configured") || started.ExecutionRunID != "" || len(started.PlanItems) != 1 ||
+				workflow.ComputePlanDigest(started.Product, started.Scenario, started.TargetVersionID, started.PlanItems) != started.PlanDigest {
+				t.Fatalf("unexpected start status=%s frozen=%t items=%d", started.Status, started.PlanFrozen, len(started.PlanItems))
+			}
+			var events, audits, snapshots int
+			if err := h.DB.QueryRowContext(t.Context(), `SELECT
+ (SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND event_type=$2),
+ (SELECT count(*) FROM audit_env_events WHERE resource_id=$1 AND action=$3 AND outcome='success'),
+ (SELECT count(*) FROM delivery_v2_param_snapshots WHERE project_id=$1)`, id, event, action).Scan(&events, &audits, &snapshots); err != nil || events != 1 || audits != 1 || snapshots != 1 {
+				t.Errorf("events=%d audits=%d snapshots=%d err=%v", events, audits, snapshots, err)
+			}
+		})
+	}
+}
