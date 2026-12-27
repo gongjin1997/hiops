@@ -10,10 +10,10 @@ F / P5-25 W14 第 2 项，原群 #51。这个目录是独立专项，复用 #42 
 ./scripts/w14/run --repo "$(git rev-parse --show-toplevel)"
 ```
 
-默认固定在 `2b696a4b3ecec9450336bd4dfad8a6eec5a62bfd`。如需同版核验其他受信提交，使用完整提交号。下面的定向命令只巡检管理员的集成配置页，仍覆盖四档。
+默认验当前检出的提交，没提交的改动不在内。验别的可信提交时写完整提交号。下面的定向命令只巡检管理员的集成配置页，仍覆盖四档。
 
 ```bash
-./scripts/w14/run --repo "$(git rev-parse --show-toplevel)" --ref 2b696a4b3ecec9450336bd4dfad8a6eec5a62bfd --role admin --only system.integrations
+./scripts/w14/run --repo "$(git rev-parse --show-toplevel)" --role admin --only system.integrations
 ```
 
 - 终端首行打印输出路径。默认使用 /tmp 下的新目录。可用 `--out` 指定尚未存在的仓外目录，需有可写的父目录。使用 `--role admin`、`--role read` 或 `--only config.files,delivery.catalog` 时，为选定范围出具结果。完全没有匹配的菜单键会让巡检失败。

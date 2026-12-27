@@ -186,6 +186,10 @@ async function main() {
       'report scroll container owns bottom',
     )
     expect(
+      !(await probe(report, '.scroll{height:632px}')).includes('cardBottom'),
+      'report scroll container fits available height',
+    )
+    expect(
       (await probe(report, '.scroll{height:640px}')).includes('cardBottom'),
       'oversized report scroll container fails cardBottom',
     )

@@ -9,10 +9,6 @@ umask 077
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
-export HOME="${HOME:-/home/gongjin}"
-export PLAYWRIGHT_MODULE="${PLAYWRIGHT_MODULE:-/home/gongjin/.npm/_npx/e41f203b7505f1fb/node_modules/playwright}"
-export CHROME_BIN="${CHROME_BIN:-/usr/bin/google-chrome}"
-
 with_browser=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -28,6 +24,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+[[ $EUID != 0 ]] || { echo '请换普通账号运行：有的用例靠目录权限制造失败，对 root 不起作用' >&2; exit 2; }
 echo "==> [CI-E2E] 1/4 空库初始化与同库重复迁移"
 "$root/scripts/check-migration"
 

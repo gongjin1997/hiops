@@ -7,6 +7,7 @@ cd "$root"
 browser=0
 if [[ "${1:-}" == --browser ]];then browser=1;shift;fi
 if [[ $# != 0 ]];then echo '用法：scripts/verify [--browser]' >&2;exit 2;fi
+[[ $EUID != 0 ]] || { echo '请换普通账号运行：有的用例靠目录权限制造失败，对 root 不起作用' >&2; exit 2; }
 if [[ "$browser" == 1 ]];then node -e 'require(process.env.PLAYWRIGHT_MODULE || "playwright")';fi
 verify_dir="$(mktemp -d -t hiops-verify.XXXXXXXX)"
 cleanup(){
