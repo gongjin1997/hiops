@@ -809,22 +809,41 @@ async function normal(n, before) {
 // Match the backend's actual per-target error on the same visible row.
 // A static toast, translated status or the original planning reason is not proof.
 async function reason(service) {
-  const fromUI = latest?.planItems?.find((i) => i.serviceName === service)
-  const source = (fromUI?.lastError || '').trim()
+  // The response can arrive before React paints the rows or closes the modal.
+  // Match one visible row to the same plan item revision, even when the Agent
+  // confirms cancellation while the stop response is being rendered.
   const line = row(service)
-  if (await line.count()) await line.scrollIntoViewIfNeeded()
-  const actual = (await line.count()) ? await line.innerText() : ''
-  const cell = line.getByRole('cell').filter({ hasText: source }).last()
-  const title = source && (await cell.count()) ? (await cell.getAttribute('title')) || '' : ''
   const normal = (s) => s.replace(/\s+/g, ' ').trim()
-  return {
-    service,
-    status: fromUI?.executionStatus,
-    backendLastError: clean(source),
-    cellTitle: clean(title),
-    visible: clean(actual.slice(0, 650)),
-    matches: !!source && normal(actual).includes(normal(source)),
-  }
+  const until = Date.now() + 6000
+  const item = () => latest?.planItems?.find((i) => i.serviceName === service)
+  let result
+  do {
+    const fromUI = item()
+    const source = (fromUI?.lastError || '').trim()
+    const actual = (await line.isVisible()) ? await line.innerText({ timeout: 1000 }) : ''
+    const current = item()
+    const matches =
+      !!source &&
+      fromUI.id === current?.id &&
+      fromUI.executionStatus === current?.executionStatus &&
+      source === current?.lastError?.trim() &&
+      normal(actual).includes(normal(source))
+    result = {
+      service,
+      status: fromUI?.executionStatus,
+      backendLastError: clean(source),
+      visible: clean(actual.slice(0, 650)),
+      matches,
+    }
+    if (matches) {
+      await line.scrollIntoViewIfNeeded()
+      const cell = line.getByRole('cell').filter({ hasText: source }).last()
+      result.cellTitle = (await cell.count()) ? clean((await cell.getAttribute('title')) || '') : ''
+      return result
+    }
+    await delay(100)
+  } while (Date.now() < until)
+  return result
 }
 
 // Long reasons are elided in the table. Capture the actual product tooltip, too.
@@ -872,12 +891,19 @@ async function stopCase() {
   await button('停止执行').click()
   const t = Date.now()
   const reply = await pageAct('POST', /\/actions\/stop$/, () => button('停止执行', dlg()).click())
-  await wait(() => latest?.status === 'stopped')
-  const initial = await reason('cfg-core')
-  await save('stop-requested')
+  // Measure exit independently of the cost of browser rendering and screenshots.
+  const [elapsed, initial] = await Promise.all([
+    wait(() => !observe.attempts().some((x) => x.service === 'cfg-core' && x.running), 15000).then(
+      () => Date.now() - t,
+    ),
+    (async () => {
+      await wait(() => latest?.status === 'stopped')
+      const observed = await reason('cfg-core')
+      await save('stop-requested')
+      return observed
+    })(),
+  ])
   const immediate = reply.planItems?.find((i) => i.serviceName === 'cfg-core')
-  await wait(() => !observe.attempts().some((x) => x.service === 'cfg-core' && x.running), 15000)
-  const elapsed = Date.now() - t
   check(elapsed <= 10000, 'stop acknowledgement and observed process exit within 10s')
   await waitForDetail(
     (p) =>
@@ -901,7 +927,7 @@ async function stopCase() {
       !!immediate?.lastError &&
       (initial.status === 'unconfirmed'
         ? initial.matches && initial.backendLastError === clean(immediate.lastError)
-        : initial.status === 'cancelled' && cancelled.matches),
+        : initial.status === 'cancelled' && initial.matches && cancelled.matches),
     'stop response and page show corresponding backend reason',
   )
   await verifyTooltip(latest.planItems.find((i) => i.serviceName === 'auth-svc').id, cancelled)
