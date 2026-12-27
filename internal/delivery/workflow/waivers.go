@@ -21,14 +21,13 @@ func (it PlanItem) executionWaived() bool {
 	return it.Waived && (it.ExecutionStatus == execution.StatusFailed || it.ExecutionStatus == execution.StatusSkipped)
 }
 
-// B21 applies to each plan item, not the project's failure count. Old
-// plans can contain the single-l spelling of cancelled.
+// Only undecided items in a skippable kernel state can be skipped.
 func canSkipItem(action, status string, waived bool) bool {
 	if action == ActionSkip || waived {
 		return false
 	}
 	switch status {
-	case execution.StatusPending, execution.StatusFailed, execution.StatusCancelled, "canceled":
+	case execution.StatusPending, execution.StatusFailed, execution.StatusCancelled:
 		return true
 	}
 	return false

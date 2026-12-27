@@ -49,7 +49,7 @@ export function flattenStepTree(
         const done = children.filter((c) => c.status === 'done' || c.status === 'skipped').length
         meta = `${done} / ${children.length}`
       }
-      if (n.status === 'skipped') meta = msg.delivery.run.exec.skipped
+      if (n.status === 'skipped') meta = msg.status.execution.skipped
       const state = mapStepState(n.status)
       out.push({
         key: n.key,
@@ -200,9 +200,7 @@ function unfinished(item: PlanItem): boolean {
     !item.waived &&
     item.action !== 'skip' &&
     item.action !== 'check' &&
-    !['succeeded', 'succeeded_with_warnings', 'success', 'skipped', 'waived'].includes(
-      item.executionStatus,
-    )
+    !['succeeded', 'succeeded_with_warnings', 'skipped'].includes(item.executionStatus)
   )
 }
 
@@ -375,7 +373,7 @@ export function planItemRemark(item: Partial<PlanItem>): string {
   if (
     item.action === 'remove' &&
     !item.scriptName &&
-    ['succeeded', 'success', 'succeeded_with_warnings'].includes(item.executionStatus ?? '')
+    ['succeeded', 'succeeded_with_warnings'].includes(item.executionStatus ?? '')
   ) {
     return item.waiveReason?.trim() || item.lastError?.trim() || ''
   }
@@ -384,14 +382,25 @@ export function planItemRemark(item: Partial<PlanItem>): string {
 }
 
 const run = msg.delivery.run
-const executionHexStates: Record<string, string> = {
-  succeeded: 'ok',
-  success: 'ok',
-  running: 'run',
-  failed: 'err',
-  pending: 'wait',
-  skipped: 'skip',
-  canceled: 'cancelled',
+// 仅使用执行内核和人工下线的计划项状态。其他业务的同义词不能作交付结论。
+const executionHexStates = new Map([
+  ['succeeded', 'ok'],
+  ['succeeded_with_warnings', 'succeeded_with_warnings'],
+  ['running', 'run'],
+  ['failed', 'err'],
+  ['pending', 'wait'],
+  ['skipped', 'skip'],
+  ['cancelled', 'cancelled'],
+  ['manual_intervention', 'manual_intervention'],
+  ['unconfirmed', 'unconfirmed'],
+  ['pending_manual_confirm', 'pending_manual_confirm'],
+])
+
+function planItemStatus(status: string): { label: string; tone: Tone } {
+  if (status === 'unchanged') return { label: run.action.skip, tone: 'neutral' }
+  if (status === 'pending') return { label: run.legend.pending, tone: 'neutral' }
+  if (!executionHexStates.has(status)) return { label: status || msg.common.empty, tone: 'neutral' }
+  return statusOf('execution', status)
 }
 
 /** 计划预览、执行表和蜂窝共用逐项状态。普通不变与无法自动回退在接口里都是 skip/skipped。 */
@@ -409,10 +418,7 @@ export function planRows(project: DeliveryProject) {
       (item.targetKey === `service:${item.serviceName}` || notices.has(item.reason ?? ''))
     let status = item.executionStatus
     if (item.action === 'skip') status = skippedDB || missingService ? 'skipped' : 'unchanged'
-    const label =
-      status === 'unchanged'
-        ? run.action.skip
-        : (run.exec[status] ?? statusOf('execution', status).label)
+    const { label, tone } = planItemStatus(status)
     const actionLabel =
       item.action === 'skip' && status === 'skipped'
         ? msg.delivery.detail.actions.skip
@@ -428,7 +434,7 @@ export function planRows(project: DeliveryProject) {
         : ''
     const target = missingService ? undefined : item.targetKey
     const targetVersion = item.action === 'remove' || missingService ? undefined : item.toVersion
-    const hexState = executionHexStates[status] ?? status
+    const hexState = executionHexStates.get(status) ?? status
     return {
       ...item,
       actionLabel,
@@ -436,7 +442,7 @@ export function planRows(project: DeliveryProject) {
       targetVersion,
       status,
       label,
-      tone: status === 'unchanged' ? ('neutral' as const) : statusOf('execution', status).tone,
+      tone,
       hexState,
       source,
       remark,

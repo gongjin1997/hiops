@@ -732,7 +732,7 @@ function PrecheckStep({
                 rows.filter((r) => r.action !== 'skip' && r.action !== 'check').length,
             },
             { label: D.run.action.skip, value: unchanged },
-            { label: D.run.exec.skipped, value: skipped },
+            { label: msg.status.execution.skipped, value: skipped },
           ]}
         />
       )}
@@ -891,7 +891,7 @@ function DeployRunStep({
     run: D.run.legend.run,
     err: D.run.legend.fail,
     wait: D.run.legend.pending,
-    skip: D.run.exec.skipped,
+    skip: msg.status.execution.skipped,
     ...Object.fromEntries(progress.map((p) => [p.state, p.label])),
   }
   const toggle = (state: string) =>
@@ -961,7 +961,7 @@ function DeployRunStep({
             : {
                 label: D.run.facts.mode,
                 value: manualOnly
-                  ? D.run.exec.pending_manual_confirm
+                  ? msg.status.execution.pending_manual_confirm
                   : tier === 'M3'
                     ? D.run.mode.parallel
                     : D.run.mode.serial,
@@ -1581,11 +1581,11 @@ function AcceptStep({
               value: sum.failedItems,
             },
             sum.cancelledItems > 0 && {
-              label: D.run.exec.cancelled,
+              label: msg.status.execution.cancelled,
               value: sum.cancelledItems,
             },
             sum.unconfirmedItems > 0 && {
-              label: D.run.exec.unconfirmed,
+              label: msg.status.execution.unconfirmed,
               value: sum.unconfirmedItems,
             },
             { label: D.accept.summary.waived, value: sum.waivedItems },

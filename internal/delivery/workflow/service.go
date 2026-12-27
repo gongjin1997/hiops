@@ -2058,9 +2058,6 @@ FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 ORDER BY seq ASC, 
 		); err != nil {
 			return nil, err
 		}
-		if it.ExecutionStatus == "canceled" {
-			it.ExecutionStatus = execution.StatusCancelled
-		}
 		_ = json.Unmarshal(diffCatsRaw, &it.DiffCategories)
 		_ = json.Unmarshal(depsRaw, &it.DependsOn)
 		_ = json.Unmarshal(specRaw, &it.Spec)

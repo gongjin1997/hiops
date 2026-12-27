@@ -131,7 +131,7 @@ export function usePlanItemActions(
         return (
           projectAllows(project, action) &&
           item.action !== 'skip' &&
-          ['pending', 'failed', 'cancelled', 'canceled'].includes(item.executionStatus)
+          ['pending', 'failed', 'cancelled'].includes(item.executionStatus)
         )
       // 下线确认与核对状态是计划项命令，工程级 allowedActions 不枚举它们。
       case 'confirm-removed':

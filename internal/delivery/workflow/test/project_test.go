@@ -501,7 +501,8 @@ func TestDeliverySkipEligibilityPostgres(t *testing.T) {
 	}{
 		{"planned", "pending", false, true},
 		{"stopped", "cancelled", false, true},
-		{"stopped", "canceled", false, true},
+		{"stopped", "canceled", false, false},
+		{"stopped", "success", false, false},
 		{"stopped", "succeeded", false, false},
 		{"stopped", "pending", false, true},
 		{"failed", "pending", false, true},
@@ -531,7 +532,15 @@ func TestDeliverySkipEligibilityPostgres(t *testing.T) {
 			if slices.Contains(p.AllowedActions, "retry") != retry {
 				t.Errorf("retry want=%t got actions=%v", retry, p.AllowedActions)
 			}
-			if (tc.status == "cancelled" || tc.status == "canceled") && !tc.waived {
+			if p.PlanItems[0].ExecutionStatus != tc.status {
+				t.Errorf("unexpected status conversion: %q => %q", tc.status, p.PlanItems[0].ExecutionStatus)
+			}
+			if tc.status == "canceled" || tc.status == "success" {
+				if p.Summary.SucceededItems != 0 || p.Summary.CancelledItems != 0 || p.Summary.CanAccept {
+					t.Errorf("unknown status counted as a final result: %+v", p.Summary)
+				}
+			}
+			if tc.status == "cancelled" && !tc.waived {
 				if p.PlanItems[0].ExecutionStatus != "cancelled" || p.Summary.FailedItems != 0 || p.Summary.CancelledItems != 1 ||
 					p.Summary.CanAccept || !strings.Contains(p.Summary.AcceptBlocker, "已取消") || strings.Contains(p.Summary.AcceptBlocker, "豁免") {
 					t.Errorf("cancelled item cannot be treated as failed or waivable: %+v", p.Summary)

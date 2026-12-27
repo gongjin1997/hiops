@@ -370,7 +370,7 @@ describe('交付工程计划项', () => {
       project(
         [
           item('db', { ...skip, reason, targetKind: 'database' }),
-          item('aborted', { executionStatus: 'canceled' }),
+          item('aborted', { executionStatus: 'cancelled' }),
           item('failed', { executionStatus: 'failed', lastError: '执行异常' }),
           item('skipped', { executionStatus: 'skipped', waived: true, checkStatus: 'waived' }),
           item('unknown', { executionStatus: 'unconfirmed' }),
@@ -668,6 +668,27 @@ describe('交付工程调测豁免', () => {
     expect(line).not.toMatch(/上次仅豁免执行|not-for-display/)
     fireEvent.click(button()!)
     expect(within(await screen.findByRole('dialog')).getByText(/只豁免本次调测/)).toBeTruthy()
+  })
+
+  it('只有内核取消状态可按已取消显示和跳过，未知值不能被当成有效结果', () => {
+    renderProject(
+      project(
+        [
+          item('aborted', { executionStatus: 'cancelled' }),
+          item('old', { executionStatus: 'canceled' }),
+          item('foreign', { executionStatus: 'success' }),
+          item('warn', { executionStatus: 'succeeded_with_warnings' }),
+        ],
+        { allowedActions: ['skip'], status: 'stopped' },
+      ),
+    )
+    expect(row(/node-aborted/).textContent).toContain('已取消')
+    expect(within(row(/node-aborted/)).getByRole('button', { name: '跳过' })).toBeTruthy()
+    expect(row(/node-old/).textContent).toContain('canceled')
+    expect(row(/node-foreign/).textContent).toContain('success')
+    expect(row(/node-warn/).textContent).toContain('有告警的成功')
+    expect(screen.getAllByRole('button', { name: '跳过' })).toHaveLength(1)
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('跳过时确认具体目标和依赖，未开始执行也提交最初的编号与次数', async () => {
