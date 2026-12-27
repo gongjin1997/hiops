@@ -165,11 +165,7 @@ func (s *Service) RecordExecutionSuccess(ctx context.Context, entry LiveInventor
 
 // ListInventoryInstances reads deployment state without fetching unrelated
 // event history. Planning and running-spec summaries need only these rows.
-func (s *Service) ListInventoryInstances(ctx context.Context, envID, product, serviceName string) ([]LiveInventoryEntry, error) {
-	return listInventoryInstances(ctx, s.DB, envID, product, serviceName)
-}
-
-func listInventoryInstances(ctx context.Context, q siteQueryer, envID, product, serviceName string) ([]LiveInventoryEntry, error) {
+func ListInventoryInstances(ctx context.Context, q siteQueryer, envID, product, serviceName string) ([]LiveInventoryEntry, error) {
 	rows, err := q.QueryContext(ctx, `SELECT
  env_id, service_name, target_key, target_kind, product, version, version_id,
  previous_version, previous_version_id, template_ref, template_version, artifact_digest,
@@ -216,7 +212,7 @@ ORDER BY service_name ASC, target_key ASC`, envID, strings.TrimSpace(product), s
 // ListLiveInventory reports every unacknowledged change in the count, but
 // only needs to transfer three events per distinct target to the API.
 func (s *Service) ListLiveInventory(ctx context.Context, envID, product, serviceName string) ([]LiveInventoryEntry, error) {
-	items, err := s.ListInventoryInstances(ctx, envID, product, serviceName)
+	items, err := ListInventoryInstances(ctx, s.DB, envID, product, serviceName)
 	if err != nil || len(items) == 0 {
 		return items, err
 	}
@@ -431,7 +427,7 @@ func (s *Service) AcknowledgeExternalEvents(ctx context.Context, envID, targetKe
 // GetRunningSpecs summarizes running replica count & resource specs per service directly
 // from delivery_live_inventory (driving "规格确认" in P5-03 / P5-19 / P6-04!).
 func (s *Service) GetRunningSpecs(ctx context.Context, envID, product string) ([]map[string]any, error) {
-	items, err := s.ListInventoryInstances(ctx, envID, product, "")
+	items, err := ListInventoryInstances(ctx, s.DB, envID, product, "")
 	if err != nil {
 		return nil, err
 	}

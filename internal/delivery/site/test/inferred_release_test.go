@@ -78,7 +78,7 @@ func TestInventoryInferenceScopePostgres(t *testing.T) {
 	bootstrap := func(label string, inserted, skipped int) {
 		t.Helper()
 		got, err := svc.BootstrapInferredInventory(ctx, h.EnvID, "app", "actor", "actor", "user")
-		rows, readErr := svc.ListInventoryInstances(ctx, h.EnvID, "app", "")
+		rows, readErr := site.ListInventoryInstances(ctx, svc.DB, h.EnvID, "app", "")
 		if err != nil || got.Inserted != inserted || got.Skipped != skipped || len(rows) != inserted || readErr != nil {
 			t.Errorf("%s: got=%+v stored=%d err=%v read=%v want=%d/%d", label, got, len(rows), err, readErr, inserted, skipped)
 		}
@@ -137,7 +137,7 @@ func TestInventoryInferenceBatchPostgres(t *testing.T) {
 	t.Run("dropped instance", func(t *testing.T) {
 		suppressSiteWrite(t, h.DB, "INSERT", "delivery_live_inventory", "NEW.target_key='node-2'")
 		got, err := bootstrap()
-		rows, readErr := svc.ListInventoryInstances(ctx, h.EnvID, "app", "")
+		rows, readErr := site.ListInventoryInstances(ctx, svc.DB, h.EnvID, "app", "")
 		if err == nil || got.Inserted != 0 || readErr != nil || len(rows) != 1 {
 			t.Errorf("partial inference got=%+v err=%v rows=%d read=%v", got, err, len(rows), readErr)
 		}
@@ -148,7 +148,7 @@ func TestInventoryInferenceBatchPostgres(t *testing.T) {
 			t.Errorf("inference=%+v err=%v want=%d", got, err, want)
 		}
 	}
-	rows, err := svc.ListInventoryInstances(ctx, h.EnvID, "app", "")
+	rows, err := site.ListInventoryInstances(ctx, svc.DB, h.EnvID, "app", "")
 	if err != nil || len(rows) != 4 {
 		t.Fatalf("inventory=%d err=%v", len(rows), err)
 	}

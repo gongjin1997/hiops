@@ -17,7 +17,7 @@ func TestInventoryConfirmStatePostgres(t *testing.T) {
 	}
 	check := func(status, actor string) {
 		t.Helper()
-		rows, err := svc.ListInventoryInstances(ctx, h.EnvID, "app", "orders")
+		rows, err := site.ListInventoryInstances(ctx, svc.DB, h.EnvID, "app", "orders")
 		if err != nil || len(rows) != 1 || rows[0].SourceStatus != status || rows[0].ConfirmedBy != actor || (rows[0].ConfirmedAt == nil) != (actor == "") {
 			t.Errorf("want %s confirmed by %q: rows=%+v err=%v", status, actor, rows, err)
 		}
@@ -121,7 +121,7 @@ func TestInventoryBootstrapAuditPostgres(t *testing.T) {
 	t.Run("audit", func(t *testing.T) {
 		suppressSiteWrite(t, h.DB, "INSERT", "audit_env_events", "NEW.action='site.inventory.bootstrap_inferred'")
 		got, err := bootstrap()
-		rows, readErr := svc.ListInventoryInstances(ctx, h.EnvID, "app", "")
+		rows, readErr := site.ListInventoryInstances(ctx, svc.DB, h.EnvID, "app", "")
 		if err == nil || got.Inserted != 0 || readErr != nil || len(rows) != 0 {
 			t.Errorf("partial bootstrap: result=%+v err=%v rows=%d read=%v", got, err, len(rows), readErr)
 		}
