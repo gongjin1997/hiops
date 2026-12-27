@@ -6,16 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"slices"
 	"strings"
 	"time"
 
 	"hiops/internal/delivery/version"
-	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
-	"hiops/internal/outbound"
 	"hiops/internal/store"
 
 	"github.com/lib/pq"
@@ -181,79 +178,8 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 
 	targets.check(addItem)
 
-	// 4. Database connectivity check: probe manifest-declared connections (B15 #3),
-	// with legacy DB_JDBC_URL/DB_USERNAME/DB_PASSWORD compatibility and warning when undeclared.
-	plainParams := plan.params
-	lookupConnParam := func(connName, key string) string {
-		key = strings.TrimSpace(key)
-		if key == "" {
-			return ""
-		}
-		if v := plainParams[paramLookupKey("environment", "", key)]; strings.TrimSpace(v) != "" {
-			return v
-		}
-		for _, sv := range in.services {
-			if strings.TrimSpace(sv.Connection) == connName || connName == "" {
-				if v := plainParams[paramLookupKey("service", sv.Name, key)]; strings.TrimSpace(v) != "" {
-					return v
-				}
-			}
-		}
-		return ""
-	}
-	hasDBService := false
-	for _, sv := range in.services {
-		if strings.TrimSpace(sv.SQLFile) != "" {
-			hasDBService = true
-			break
-		}
-	}
-	if len(pv.Connections) > 0 {
-		for _, conn := range pv.Connections {
-			if name := conn.RegisteredName(); name != "" {
-				label := fmt.Sprintf("数据库连接检查（%s）", name)
-				details := map[string]any{"connection": name}
-				c, found := plan.databases[name]
-				switch {
-				case !found:
-					addItem("database_registration", "", "", label, PrecheckFailed, fmt.Sprintf("本环境未登记数据库连接「%s」", name), details)
-				case c.Ping(ctx) != nil:
-					addItem("connectivity_db", "", "", label, PrecheckFailed, "已登记的数据库连接测试失败", details)
-				default:
-					addItem("connectivity_db", "", "", label, PrecheckPassed, "已登记的数据库连接测试通过", details)
-				}
-				continue
-			}
-			jdbcURL := strings.TrimSpace(lookupConnParam(conn.Name, conn.URLParam))
-			if jdbcURL == "" {
-				addItem("connectivity_db", "", "", fmt.Sprintf("数据库连接检查（%s）", conn.Name), PrecheckFailed,
-					fmt.Sprintf("连接 %s 缺少参数 %s", conn.Name, conn.URLParam), map[string]any{"connection": conn.Name, "urlParam": conn.URLParam})
-				continue
-			}
-			dbUser := strings.TrimSpace(lookupConnParam(conn.Name, conn.UserParam))
-			dbPass := lookupConnParam(conn.Name, conn.PasswordParam)
-			if err := probePostgresConnectivity(ctx, jdbcURL, dbUser, dbPass); err != nil {
-				addItem("connectivity_db", "", "", fmt.Sprintf("数据库连接检查（%s）", conn.Name), PrecheckFailed,
-					fmt.Sprintf("数据库 %s 不可连通，请核对连接参数和网络", conn.Name), map[string]any{"connection": conn.Name})
-			} else {
-				addItem("connectivity_db", "", "", fmt.Sprintf("数据库连接检查（%s）", conn.Name), PrecheckPassed,
-					fmt.Sprintf("数据库 %s（PostgreSQL）连通性校验通过", conn.Name), map[string]any{"connection": conn.Name})
-			}
-		}
-	} else {
-		if hasDBService {
-			addItem("connectivity_db", "", "", "数据库连接声明检查", PrecheckWarning, "版本未声明数据库连接", nil)
-		}
-		if jdbcURL := strings.TrimSpace(plainParams[paramLookupKey("environment", "", "DB_JDBC_URL")]); jdbcURL != "" {
-			dbUser := strings.TrimSpace(plainParams[paramLookupKey("environment", "", "DB_USERNAME")])
-			dbPass := plainParams[paramLookupKey("environment", "", "DB_PASSWORD")]
-			if err := probePostgresConnectivity(ctx, jdbcURL, dbUser, dbPass); err != nil {
-				addItem("connectivity_db", "", "", "目标数据库连通性检查", PrecheckFailed, "目标数据库不可连通，请核对连接参数和网络", nil)
-			} else {
-				addItem("connectivity_db", "", "", "目标数据库连通性检查", PrecheckPassed, "目标 PostgreSQL 数据库连通性校验通过", nil)
-			}
-		}
-	}
+	// 4. Check database connections for the exact service inputs.
+	in.checkDatabases(ctx, pv, addItem)
 
 	// 5. Certificate expiry warning/failure check.
 	for _, cert := range plan.certificates {
@@ -638,46 +564,4 @@ FROM delivery_precheck_items WHERE run_id=$1 ORDER BY checked_at ASC, id ASC`, r
 		run.Items = append(run.Items, it)
 	}
 	return run, rows.Err()
-}
-
-type precheckDialer struct{ ctx context.Context }
-
-func (d precheckDialer) Dial(network, address string) (net.Conn, error) {
-	ctx := d.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return d.DialContext(ctx, network, address)
-}
-func (d precheckDialer) DialTimeout(network, address string, timeout time.Duration) (net.Conn, error) {
-	ctx, cancel := context.WithTimeout(d.ctx, timeout)
-	defer cancel()
-	return d.DialContext(ctx, network, address)
-}
-func (d precheckDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	if ctx == nil {
-		ctx = d.ctx
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	dialFn := outbound.DialContext(nil, outbound.Purpose{Name: "site-precheck-db"}, 5*time.Second)
-	return dialFn(ctx, network, address)
-}
-
-func probePostgresConnectivity(ctx context.Context, rawURL, user, pass string) error {
-	dsn, err := sqlstep.TargetDSN(rawURL, user, pass)
-	if err != nil {
-		return err
-	}
-	connector, err := pq.NewConnector(dsn)
-	if err != nil {
-		return err
-	}
-	connector.Dialer(precheckDialer{ctx: ctx})
-	db := sql.OpenDB(connector)
-	defer db.Close()
-	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	return db.PingContext(pingCtx)
 }

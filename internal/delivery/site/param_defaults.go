@@ -17,13 +17,26 @@ func parameterValue(saved string, def version.ParamDefinition) (string, bool) {
 	return saved, false
 }
 
-// ResolveParamSnapshot prepares a single version's execution and display
-// copies. Never apply new defaults to a snapshot that was already frozen.
-func ResolveParamSnapshot(saved map[string]string, entries []ParamSnapshotEntry, defs []version.ParamDefinition) (map[string]string, []ParamSnapshotEntry) {
+// ResolveParamDefaults returns the values available to one version before
+// service overrides are applied. The result may contain secrets.
+func ResolveParamDefaults(saved map[string]string, defs []version.ParamDefinition) map[string]string {
 	values := maps.Clone(saved)
 	if values == nil {
 		values = make(map[string]string)
 	}
+	for _, d := range defs {
+		key := paramLookupKey(d.Scope, d.Service, d.Key)
+		if value, used := parameterValue(saved[key], d); used {
+			values[key] = value
+		}
+	}
+	return values
+}
+
+// ResolveParamSnapshot prepares a single version's execution and display
+// copies. Never apply new defaults to a snapshot that was already frozen.
+func ResolveParamSnapshot(saved map[string]string, entries []ParamSnapshotEntry, defs []version.ParamDefinition) (map[string]string, []ParamSnapshotEntry) {
+	values := ResolveParamDefaults(saved, defs)
 	display := slices.Clone(entries)
 	byKey := make(map[string]int, len(entries))
 	for i, e := range display {
@@ -34,10 +47,8 @@ func ResolveParamSnapshot(saved map[string]string, entries []ParamSnapshotEntry,
 	}
 	for _, d := range defs {
 		key := paramLookupKey(d.Scope, d.Service, d.Key)
-		value, usedDefault := parameterValue(saved[key], d)
 		i, found := byKey[key]
-		if usedDefault {
-			values[key] = value
+		if value := values[key]; value != saved[key] {
 			if !found {
 				i = len(display)
 				byKey[key] = i
