@@ -46,6 +46,10 @@ if (typeof window !== 'undefined') {
   proto.scrollIntoView ??= () => undefined
   proto.scrollTo ??= () => undefined
 
+  // CodeMirror 会在脚本变化时测量光标。jsdom 没有排版，文本范围也使用元素的空几何结果。
+  Range.prototype.getClientRects ??= () => document.createElement('span').getClientRects()
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect()
+
   // Radix 的勾选框和单选项是按钮，状态写在 aria-checked 上；测试照原生控件的写法读 checked
   Object.defineProperty(HTMLButtonElement.prototype, 'checked', {
     configurable: true,
