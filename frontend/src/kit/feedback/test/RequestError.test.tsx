@@ -120,6 +120,7 @@ it.each([
     <Container
       open
       title="修改"
+      dirty
       error={errorText(failure({ requestId: id }))}
       onSubmit={submit}
       onClose={vi.fn()}

@@ -231,6 +231,8 @@ it('选择主机：跨页勾选，归属未确认的不能选，不露出资产�
   fireEvent.click((await row('pick-01')).getByRole('checkbox'))
   fireEvent.click(picker.getByRole('button', { name: /Next Page|下一页/ }))
   fireEvent.click((await row('pick-24')).getByRole('checkbox'))
+  fireEvent.click(picker.getByRole('button', { name: '取消' }))
+  fireEvent.click(await screen.findByRole('button', { name: '继续编辑' }))
   expect(picker.getByText(/已选 2 台/)).toBeTruthy()
   fireEvent.click(picker.getByRole('button', { name: '确定' }))
   await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1))

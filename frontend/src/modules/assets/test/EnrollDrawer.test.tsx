@@ -171,6 +171,18 @@ function mount(options: Options = {}) {
   return { result, change, unmount, clean, shown, refresh }
 }
 
+it('只回填主机时可以直接关闭，用户修改后需确认且保留输入', async () => {
+  const fixture = mount()
+  const name = await screen.findByDisplayValue(host.name)
+  fireEvent.click(screen.getByRole('button', { name: '取消' }))
+  expect(fixture.result.closed).toBe(1)
+  fireEvent.change(name, { target: { value: 'edited-host' } })
+  fireEvent.click(screen.getByRole('button', { name: '取消' }))
+  fireEvent.click(await screen.findByRole('button', { name: '继续编辑' }))
+  expect(screen.getByDisplayValue('edited-host')).toBeTruthy()
+  expect(fixture.result.closed).toBe(1)
+})
+
 async function issue() {
   fireEvent.click(await screen.findByText('生成接入凭证'))
 }

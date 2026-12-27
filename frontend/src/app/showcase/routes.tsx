@@ -159,6 +159,7 @@ function Overlays() {
       <FormDrawer
         open={open === 'drawer'}
         title={O.drawer}
+        size={480}
         dirty={draft.dirty}
         onClose={() => setOpen(undefined)}
         onSubmit={() => {

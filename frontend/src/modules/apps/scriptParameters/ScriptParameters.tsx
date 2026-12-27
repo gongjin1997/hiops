@@ -130,12 +130,12 @@ function Editor({
   current: () => boolean
   update: (next: Config) => void
 }) {
-  const [draft, setDraft] = useState<{ initial: Config; rows: Row[] }>()
+  const [draft, setDraft] = useState<{ initial: Config; rows: Row[]; dirty: boolean }>()
   const close = () => setDraft(undefined)
   const list = draft?.rows ?? []
   const problems = issues(list, names)
   const remaining = options(names, list, -1)
-  const change = (next: Row[]) => setDraft({ initial: config, rows: next })
+  const change = (next: Row[]) => setDraft({ initial: config, rows: next, dirty: true })
   const apply = () => {
     if (!draft || draft.initial !== config || !current()) return
     const next = applyParams(config, list, names)
@@ -150,13 +150,20 @@ function Editor({
         variant="outline"
         size="sm"
         onClick={() => {
-          if (current()) change(rows)
+          if (current()) setDraft({ initial: config, rows, dirty: false })
         }}
       >
         {L.choose}
       </Button>
       {draft?.initial === config && (
-        <FormDrawer open title={L.choose} submitText={L.apply} onSubmit={apply} onClose={close}>
+        <FormDrawer
+          open
+          dirty={draft.dirty}
+          title={L.choose}
+          submitText={L.apply}
+          onSubmit={apply}
+          onClose={close}
+        >
           <div className="flex flex-col gap-3">
             <Hint>{L.hint}</Hint>
             {list.length > 64 && <Notice type="error">{L.maximum}</Notice>}

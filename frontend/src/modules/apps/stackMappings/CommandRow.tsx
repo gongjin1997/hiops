@@ -60,6 +60,7 @@ export function CommandRow({
     script: Script
     rows: Mapping[]
     added: Mapping[]
+    dirty: boolean
     tried?: boolean
   }>()
   const rows = read(command)
@@ -80,7 +81,7 @@ export function CommandRow({
   })
   const switchTo = (script: Script) => {
     if (locked || unavailable || !rows || !current()) return
-    setEdit({ previous: command, script, rows, added: [] })
+    setEdit({ previous: command, script, rows, added: [], dirty: script.id !== command.scriptId })
   }
   const close = () => setEdit(undefined)
   function confirm() {
@@ -184,7 +185,14 @@ export function CommandRow({
       </Field>
       {error && <Notice type="warning">{error}</Notice>}
       {active && (
-        <FormDrawer open title={L.title} onClose={close} onSubmit={confirm} submitText={L.apply}>
+        <FormDrawer
+          open
+          dirty={active.dirty}
+          title={L.title}
+          onClose={close}
+          onSubmit={confirm}
+          submitText={L.apply}
+        >
           <div className="flex flex-col gap-3">
             <strong>{active.script.name}</strong>
             {active.script.id !== command.scriptId && <Notice>{L.changed}</Notice>}
@@ -198,6 +206,7 @@ export function CommandRow({
               change={(next, added) =>
                 setEdit({
                   ...active,
+                  dirty: true,
                   rows: next,
                   added: added ? [...active.added, added] : active.added,
                 })

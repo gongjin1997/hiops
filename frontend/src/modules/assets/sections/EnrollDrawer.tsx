@@ -30,6 +30,7 @@ import {
   DataTable,
   Form,
   FormDrawer,
+  useDraftChanges,
   Input,
   Mono,
   Notice,
@@ -128,6 +129,7 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
     ticket: string | null
   } | null>(null)
   const [expired, setExpired] = useState(false)
+  const draft = useDraftChanges(open && !issued)
   const enrollments = useEnrollments(env, open)
   const builds = useAgentBuilds(env, open)
   const missing = (arch: AgentArch) => !!builds.data && !builds.data.some((b) => b.arch === arch)
@@ -262,6 +264,7 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
       open={open}
       size={720}
       title={E.title}
+      dirty={draft.dirty && !issued}
       submitText={issued ? E.done : E.next}
       submitting={issue.isPending}
       error={issue.isError ? errorText(issue.error) : undefined}
@@ -274,6 +277,7 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
         {!issued ? (
           <Form
             form={form}
+            onValuesChange={draft.markDirty}
             clearOnDestroy
             initialValues={{ name: prefill?.name, address: prefill?.address, arch: 'amd64' }}
             disabled={issue.isPending}

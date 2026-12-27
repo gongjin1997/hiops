@@ -137,6 +137,7 @@ export function Workbook({ access, disabled, reload, locate, onExportError }: Pr
           onSubmit={() => void submit()}
           submitting={busy}
           readOnly={!!selected || blocked}
+          dirty={!!file && !receipt}
           size={480}
           submitText={receipt ? L.again : L.add}
         >

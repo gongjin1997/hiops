@@ -412,7 +412,7 @@ export function FormDrawer({
   children,
   size = 720,
   ...buttons
-}: OverlayFormProps & { size?: 480 | 720 | 960 }) {
+}: OverlayFormProps & { size?: 480 | 720 | 960 } & ({ dirty: boolean } | { readOnly: true })) {
   const close = useCloseGuard(!!dirty && !buttons.submitting, onClose)
   return (
     <Drawer

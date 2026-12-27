@@ -93,6 +93,7 @@ export function Picker({ hosts, value, onClose, onConfirm }: Props) {
     <FormDrawer
       open
       title={L.choose}
+      dirty={selected.size !== value.size || [...value].some((id) => !selected.has(id))}
       onClose={onClose}
       onSubmit={() => onConfirm(selected)}
       submitText={msg.common.ok}

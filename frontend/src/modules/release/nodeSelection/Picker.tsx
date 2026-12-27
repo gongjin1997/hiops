@@ -156,6 +156,7 @@ export function NodePicker({ rows, artifact, application, initial, cancel, confi
     <FormDrawer
       open
       title={T.choose + ' · ' + application}
+      dirty={selected.size !== initial.length || initial.some((id) => !selected.has(id))}
       size={720}
       onClose={cancel}
       submitText={msg.common.ok}

@@ -174,6 +174,21 @@ it.each(['-1', '256', '1.5', ''])('非法退出码 %# 不自动改写或应用',
   expect(screen.queryByText(L.apply)).toBeNull()
   expect(row().config).toEqual(prior)
 })
+it('脚本检查的退出码还没通过校验时也可继续编辑或明确放弃', async () => {
+  const { row } = mount()
+  await click(L.title)
+  await screen.findByLabelText(L.exit)
+  change(L.exit, '1000')
+  await screen.findByText(L.exitError)
+  await click(msg.common.cancel)
+  await click(msg.common.continueEditing)
+  expect(screen.getByDisplayValue('1000')).toBeTruthy()
+  await click(msg.common.cancel)
+  await click(msg.common.leave)
+  await waitFor(() => expect(screen.queryByLabelText(L.exit)).toBeNull())
+  expect(row().config).toEqual(prior)
+})
+
 it('旧声明不符不回显参数', async () => {
   const marker = crypto.randomUUID()
   const { row } = mount({ ...prior, scriptArgs: { other: marker } })

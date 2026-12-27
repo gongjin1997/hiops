@@ -141,6 +141,7 @@ export function CommonPanel({ steps, index, registry, params, apply }: Props) {
           open
           title={L.previewTitle}
           readOnly={!plan.next}
+          dirty={false}
           onClose={() => setOpened(undefined)}
           submitText={L.accept}
           onSubmit={() => {

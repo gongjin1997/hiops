@@ -168,6 +168,10 @@ it('空交付空间导入后回读失败保留回执，再次核对只读不重�
   const input = drawer.querySelector('input[type=file]')!
   fireEvent.change(input, { target: { files: [new File(['book'], 'sample.xlsx')] } })
   await screen.findByText('sample.xlsx')
+  fireEvent.click(within(drawer).getByRole('button', { name: '取消' }))
+  fireEvent.click(await screen.findByRole('button', { name: '继续编辑' }))
+  expect(writes).toBe(0)
+  expect(within(drawer).getByText('sample.xlsx')).toBeTruthy()
   fireEvent.click(within(drawer).getByRole('button', { name: L.add }))
   await screen.findByText(L.readback)
   fireEvent.click(screen.getByRole('button', { name: L.again }))

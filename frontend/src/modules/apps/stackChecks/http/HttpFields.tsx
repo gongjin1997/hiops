@@ -137,7 +137,7 @@ export function HttpFields({ config, locked, quiet, update }: Props) {
 }
 
 function Headers({ config, locked, update }: Props) {
-  const [draft, setDraft] = useState<{ initial: Config; rows: Header[] }>()
+  const [draft, setDraft] = useState<{ initial: Config; rows: Header[]; dirty: boolean }>()
   const [refused, setRefused] = useState('')
   const original = headers(config)
   if (!original) return <Notice type="error">{L.blocked}</Notice>
@@ -145,8 +145,8 @@ function Headers({ config, locked, update }: Props) {
     setDraft(undefined)
     setRefused('')
   }
-  const change = (rows: Header[]) => {
-    setDraft({ initial: config, rows })
+  const change = (rows: Header[], dirty = true) => {
+    setDraft({ initial: config, rows, dirty })
     setRefused('')
   }
   const rows = draft?.rows ?? []
@@ -161,7 +161,7 @@ function Headers({ config, locked, update }: Props) {
       <strong>{L.headers}</strong>
       <Hint>{original.length ? original.map((h) => h.name).join(', ') : L.empty}</Hint>
       {!locked && (
-        <Button variant="outline" size="sm" onClick={() => change(original)}>
+        <Button variant="outline" size="sm" onClick={() => change(original, false)}>
           {L.edit}
         </Button>
       )}
@@ -169,6 +169,7 @@ function Headers({ config, locked, update }: Props) {
         <FormDrawer
           open
           title={L.edit}
+          dirty={draft.dirty}
           onSubmit={save}
           onClose={close}
           submitText={L.apply}

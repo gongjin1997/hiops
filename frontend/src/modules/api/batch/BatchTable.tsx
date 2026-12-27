@@ -25,6 +25,7 @@ import {
   DataTable,
   Form,
   FormDrawer,
+  useDraftChanges,
   Notice,
   Select,
   useConfirm,
@@ -309,6 +310,7 @@ function Grant({
   children: React.ReactNode
 }) {
   const [form] = Form.useForm<{ apps: string[]; enable: boolean }>()
+  const draft = useDraftChanges()
   const options = useQuery({
     queryKey: [access.env, 'batch-apps', access.key],
     gcTime: 0,
@@ -319,6 +321,7 @@ function Grant({
     <FormDrawer
       open
       title={title}
+      dirty={draft.dirty}
       size={480}
       submitText={L.confirm}
       submitting={busy}
@@ -330,7 +333,12 @@ function Grant({
       <Notice type="warning">{L.explain}</Notice>
       {children}
       {options.error && <Notice type="error">{L.unavailable}</Notice>}
-      <Form form={form} disabled={busy} onFinish={(v) => apply(v.apps)}>
+      <Form
+        form={form}
+        onValuesChange={draft.markDirty}
+        disabled={busy}
+        onFinish={(v) => apply(v.apps)}
+      >
         <Form.Item
           name="apps"
           label={L.select}

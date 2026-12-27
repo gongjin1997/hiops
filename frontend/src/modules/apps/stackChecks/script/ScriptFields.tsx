@@ -17,7 +17,18 @@ import {
   type Script,
 } from './model'
 import L from './messages.json'
-import { Button, Field, FormDrawer, Hint, Input, Notice, Select, Textarea, useConfirm } from '@/kit'
+import {
+  Button,
+  Field,
+  FormDrawer,
+  Hint,
+  Input,
+  Notice,
+  Select,
+  Textarea,
+  useConfirm,
+  useDraftChanges,
+} from '@/kit'
 
 type Config = Draft['config']
 type Props = {
@@ -144,6 +155,7 @@ function Editor({
   apply: (next: Config) => void
 }) {
   const confirm = useConfirm()
+  const draft = useDraftChanges()
   const initial = list.scripts.find((s) => compatible(c, s))
   const [script, setScript] = useState(initial)
   const [rows, setRows] = useState<Argument[]>(() => (initial ? argumentsFor(c, initial) : []))
@@ -162,6 +174,7 @@ function Editor({
   const choose = (id: string) => {
     const selected = list.scripts.find((s) => s.id === id)
     if (!selected || selected === script) return
+    draft.markDirty()
     setScript(selected)
     setRefused(undefined)
     setRows(argumentsFor(c, selected))
@@ -181,6 +194,7 @@ function Editor({
       setRefused(key)
       return
     }
+    draft.markDirty()
     if (refused === key) setRefused(undefined)
     setRows((prev) => prev.map((a) => (a.key === key ? { key, value } : a)))
   }
@@ -192,6 +206,7 @@ function Editor({
       onSubmit={() => void submit()}
       submitText={L.apply}
       readOnly={!next || !!refused}
+      dirty={draft.dirty}
       cancelText={msg.common.cancel}
     >
       <div className="flex flex-col gap-4">
@@ -226,7 +241,10 @@ function Editor({
                 aria-label={L.exit}
                 inputMode="numeric"
                 value={code}
-                onChange={(e) => setCode(e.target.value)}
+                onChange={(e) => {
+                  draft.markDirty()
+                  setCode(e.target.value)
+                }}
               />
             </Field>
             <Hint>{rows.length ? L.hint : L.none}</Hint>
