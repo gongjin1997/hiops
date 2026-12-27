@@ -1135,7 +1135,7 @@ func (s *Service) finishVerifyRunTx(ctx context.Context, tx *sql.Tx, proj Projec
 	}
 	nextStatus := StatusPendingAcceptance
 	nextStep := "accept"
-	if summary.TotalItems == summary.ChecksSkipped || summary.ChecksFailed > 0 || summary.ChecksPending > 0 || !execution.IsSuccessLikeStatus(run.Status) {
+	if summary.TotalItems == summary.ChecksSkipped || summary.ChecksFailed > 0 || summary.ChecksPending > 0 || !verificationSucceeded(run.Status) {
 		nextStatus = StatusVerifyFailed
 		nextStep = proj.verificationStep()
 	}
@@ -1887,6 +1887,8 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 		sum.AcceptBlocker = withDetail(fmt.Sprintf("存在 %d 项服务健康检查未通过，请修复重测或带理由豁免", sum.ChecksFailed), firstCheckFailure(items))
 	case sum.ChecksPending > 0:
 		sum.AcceptBlocker = fmt.Sprintf("仍有 %d 项服务尚未执行健康检查（请先运行调测）", sum.ChecksPending)
+	case proj.Status == StatusVerifyFailed:
+		sum.AcceptBlocker = failedVerification
 	case missingExecutionSnapshot(proj, items):
 		sum.AcceptBlocker = "未找到执行时的参数快照，不能验收"
 	default:

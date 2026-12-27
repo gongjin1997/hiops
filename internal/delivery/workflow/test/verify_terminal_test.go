@@ -1,10 +1,13 @@
 package workflow_test
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
+	"hiops/internal/testkit/sampleproduct"
 )
 
 func TestDeliveryCheckGateCompleteness(t *testing.T) {
@@ -25,6 +28,15 @@ func TestDeliveryCheckGateCompleteness(t *testing.T) {
 					t.Fatalf("%s incomplete check: %+v", key, node)
 				}
 			}
+			ec.Summary = workflow.ProjectSummary{ChecksPassed: 1}
+			ec.PlanItems[0].CheckStatus = "passed"
+			for _, key := range keys {
+				node := findNode(workflow.EvaluateStepTree(ec), key)
+				if node == nil || node.Status != workflow.StepStatusFailed || node.GateSatisfied || node.GateReason != "本轮服务调测未成功结束，请重新调测" {
+					t.Fatalf("%s failed verification: %+v", key, node)
+				}
+			}
+			ec.Project.Status = workflow.StatusPendingAcceptance
 			ec.Summary = workflow.ProjectSummary{ChecksWaived: 1}
 			ec.PlanItems[0].CheckStatus = "waived"
 			ec.PlanItems[0].Waived = true
@@ -121,6 +133,7 @@ func TestDeliveryCheckTerminalScopePostgres(t *testing.T) {
 		{execution.StatusUnconfirmed, h.EnvID, workflow.StatusVerifying},
 		{execution.StatusSucceeded, "other", workflow.StatusVerifyFailed},
 		{execution.StatusFailed, h.EnvID, workflow.StatusVerifyFailed},
+		{execution.StatusSkipped, h.EnvID, workflow.StatusVerifyFailed},
 		{execution.StatusSucceededWithWarnings, h.EnvID, workflow.StatusPendingAcceptance},
 	} {
 		t.Run(tc.status, func(t *testing.T) {
@@ -139,6 +152,85 @@ func TestDeliveryCheckTerminalScopePostgres(t *testing.T) {
 			var state string
 			if err := tx.QueryRowContext(ctx, `SELECT status FROM delivery_v2_projects WHERE id='p'`).Scan(&state); err != nil || state != tc.want {
 				t.Fatalf("got %q want %q err=%v", state, tc.want, err)
+			}
+		})
+	}
+}
+
+func TestDeliveryCheckRunGatePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx := t.Context()
+	svc := h.Server.WorkflowService()
+	seedCheckVersion(t, h)
+	for _, tc := range []struct {
+		name, status, target string
+	}{
+		{"kernel failure", execution.StatusFailed, execution.StatusSucceeded},
+		{"cancelled", execution.StatusCancelled, execution.StatusSucceededWithWarnings},
+		{"skipped run", execution.StatusSkipped, execution.StatusSucceeded},
+		{"skipped target", execution.StatusSucceededWithWarnings, execution.StatusSkipped},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, path := prepareVerification(t, h, tc.name, true)
+			proj, err := svc.VerifyProject(ctx, h.EnvID, id, "tester", "核对人", "user")
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, proj.VerifyRunID)
+			if err != nil || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 {
+				t.Fatal("expected one check", err)
+			}
+			step := &run.Steps[0]
+			tgt := &step.Targets[0]
+			run.Status, tgt.Status = tc.status, tc.target
+			tx, err := h.DB.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err := tx.ExecContext(ctx, "UPDATE exec_runs SET status=$2,finished_at=now() WHERE id=$1", run.ID, run.Status); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.ApplyTargetResultsTx(ctx, tx, run, []execution.TerminalTarget{{Step: step, Target: tgt}}); err != nil {
+				t.Fatal(err)
+			}
+			// Model the kernel's terminal transaction, including the release
+			// required for a fresh verification of the same instance.
+			if err := execution.ReleaseTargetLocksTx(ctx, tx, run.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.ApplyRunTerminalTx(ctx, tx, run); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			p, err := svc.GetProject(ctx, h.EnvID, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Status != workflow.StatusVerifyFailed || p.Summary.CanAccept || p.Summary.AcceptBlocker == "" ||
+				slices.Contains(p.AllowedActions, "accept") || !slices.Contains(p.AllowedActions, "verify") {
+				t.Errorf("incorrect run gate: status=%s summary=%+v actions=%v", p.Status, p.Summary, p.AllowedActions)
+			}
+			if node := findNode(p.StepTree, "execute"); node == nil || node.Status != workflow.StepStatusFailed || node.GateSatisfied || node.GateReason == "" {
+				t.Errorf("run failure not visible: %+v", node)
+			}
+			if tc.target == execution.StatusSkipped && (p.Summary.ChecksFailed != 1 || p.Summary.ChecksPassed != 0 || p.Summary.ChecksSkipped != 0) {
+				t.Error("a check skipped by the kernel is neither successful nor an operator decision")
+			}
+			before := planState(t, h)
+			resp := h.DoRaw("POST", strings.TrimSuffix(path, "verify")+"accept", map[string]any{}, nil)
+			resp.Body.Close()
+			if resp.StatusCode != 409 {
+				t.Fatalf("accept after failed verification returned %d", resp.StatusCode)
+			}
+			if planState(t, h) != before {
+				t.Fatal("failed check changed during acceptance")
+			}
+			next, err := svc.VerifyProject(ctx, h.EnvID, id, "tester", "核对人", "user")
+			if err != nil || next.VerifyRunID == run.ID || next.Status != workflow.StatusVerifying || next.Summary.CanAccept {
+				t.Fatalf("cannot restart verification: status=%s err=%v", next.Status, err)
 			}
 		})
 	}

@@ -40,7 +40,7 @@ func TestB06StateMachineTransitionTable(t *testing.T) {
 		"waive":  {workflow.StatusPlanned: true, workflow.StatusStopped: true, workflow.StatusFailed: true, workflow.StatusVerifyFailed: true, workflow.StatusPendingAcceptance: true},
 		"verify": {workflow.StatusPlanned: true, workflow.StatusPendingAcceptance: true, workflow.StatusVerifyFailed: true, workflow.StatusFailed: true, workflow.StatusStopped: true},
 		"cancel": {workflow.StatusDraft: true, workflow.StatusPlanned: true, workflow.StatusStopped: true, workflow.StatusVerifyFailed: true, workflow.StatusPendingAcceptance: true, workflow.StatusFailed: true},
-		"accept": {workflow.StatusPendingAcceptance: true, workflow.StatusVerifyFailed: true, workflow.StatusPlanned: true, workflow.StatusFailed: true},
+		"accept": {workflow.StatusPendingAcceptance: true, workflow.StatusPlanned: true, workflow.StatusFailed: true},
 		"replan": {workflow.StatusPlanned: true, workflow.StatusFailed: true, workflow.StatusStopped: true},
 		"stop":   {workflow.StatusRunning: true, workflow.StatusVerifying: true},
 	}

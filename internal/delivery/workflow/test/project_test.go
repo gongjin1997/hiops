@@ -598,8 +598,10 @@ func TestDeliveryAdvancePostgres(t *testing.T) {
 	}{
 		{"deploy", workflow.ScenarioDeploy, "scene_confirm", "", "prepare", 200},
 		{"dial", workflow.ScenarioDialingTest, "scene_confirm", "scene_confirm", "execute", 200},
-		{"verify", workflow.ScenarioDialingTest, "verify", "execute", "accept", 200},
-		{"live", workflow.ScenarioDialingTest, "verify", "verify", "", 409},
+		{"verify", workflow.ScenarioDeploy, "verify", "execute", "accept", 200},
+		{"dialing", workflow.ScenarioDialingTest, "execute", "execute", "accept", 200},
+		{"missing", workflow.ScenarioDialingTest, "execute", "execute", "", 422},
+		{"live", workflow.ScenarioDialingTest, "execute", "execute", "", 409},
 		{"blocked", workflow.ScenarioDeploy, "prepare", "", "", 422},
 		{"stale", workflow.ScenarioDeploy, "scene_confirm", "prepare", "", 409},
 		{"unknown", workflow.ScenarioDeploy, "old-step", "", "", 409},
@@ -607,8 +609,15 @@ func TestDeliveryAdvancePostgres(t *testing.T) {
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			path := seedAdvance(t, h, tc.id, tc.scenario, tc.step)
-			if tc.id == "live" {
-				planExec(t, h.DB, "UPDATE delivery_v2_projects SET verify_run_id=$1 WHERE id=$1", tc.id)
+			if tc.id == "live" || tc.id == "missing" {
+				if tc.id == "live" {
+					// Satisfy the snapshot gate before exercising the terminal run lock.
+					p, err := h.Server.WorkflowService().VerifyProject(t.Context(), h.EnvID, tc.id, "tester", "核对人", "user")
+					if err != nil || p.ParamSnapshotID == "" {
+						t.Fatal("no frozen verification input", err)
+					}
+				}
+				planExec(t, h.DB, "UPDATE delivery_v2_projects SET current_step='execute',verify_run_id=$1 WHERE id=$1", tc.id)
 				planExec(t, h.DB, "INSERT INTO exec_runs(id,env_id,source_ref,kind,status) VALUES($1,$2,$1,'delivery_verify','running')", tc.id, h.EnvID)
 			}
 			before := planState(t, h)

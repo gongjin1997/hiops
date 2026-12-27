@@ -22,7 +22,7 @@ var commandAllowedStatuses = map[string]map[string]bool{
 	"waive":  {StatusPlanned: true, StatusStopped: true, StatusFailed: true, StatusVerifyFailed: true, StatusPendingAcceptance: true},
 	"verify": {StatusPlanned: true, StatusPendingAcceptance: true, StatusVerifyFailed: true, StatusFailed: true, StatusStopped: true},
 	"cancel": {StatusDraft: true, StatusPlanned: true, StatusStopped: true, StatusVerifyFailed: true, StatusPendingAcceptance: true, StatusFailed: true},
-	"accept": {StatusPendingAcceptance: true, StatusVerifyFailed: true, StatusPlanned: true, StatusFailed: true},
+	"accept": {StatusPendingAcceptance: true, StatusPlanned: true, StatusFailed: true},
 	"replan": {StatusPlanned: true, StatusFailed: true, StatusStopped: true},
 	"stop":   {StatusRunning: true, StatusVerifying: true},
 }
@@ -469,7 +469,14 @@ func evalStepTemplates(tpls []StepTemplate, ec EvalContext) []StepNode {
 	return nodes
 }
 
-const incompleteChecks = "服务检查结果不完整，请重新调测"
+const failedVerification = "本轮服务调测未成功结束，请重新调测"
+
+func (ec EvalContext) verificationFailure() string {
+	if ec.Summary.ChecksPending > 0 {
+		return "服务检查结果不完整，请重新调测"
+	}
+	return failedVerification
+}
 
 // Both a deployment's verification step and standalone dialing use the
 // current check results. A settled failure must not mask pending receipts.
@@ -486,8 +493,8 @@ func (ec EvalContext) evaluateChecks(node *StepNode, hasPlan, checksDone bool) {
 	case ec.Summary.ChecksFailed > 0:
 		node.Status = StepStatusFailed
 		node.GateReason = withDetail(fmt.Sprintf(failure, ec.Summary.ChecksFailed), firstCheckFailure(ec.PlanItems))
-	case ec.Project.Status == StatusVerifyFailed && !checksDone:
-		node.Status, node.GateReason = StepStatusFailed, incompleteChecks
+	case ec.Project.Status == StatusVerifyFailed:
+		node.Status, node.GateReason = StepStatusFailed, ec.verificationFailure()
 	case checksDone && hasPlan && ec.Summary.ChecksSkipped == len(ec.PlanItems):
 		node.Status, node.GateSatisfied = StepStatusSkipped, true
 	case checksDone && hasPlan && (ec.Summary.ChecksPassed > 0 || ec.Summary.ChecksUnconfig > 0 || ec.Summary.ChecksWaived > 0):
@@ -502,7 +509,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 	precheckOK := ec.Project.Scenario == ScenarioDialingTest || ec.PrecheckOK
 	execDone := ec.Summary.RunningItems == 0 && !ec.Summary.hasExecutionBlocker() &&
 		(ec.Summary.ExecutableItems == 0 || ec.Summary.SucceededItems+ec.Summary.WaivedItems >= ec.Summary.ExecutableItems)
-	checksDone := ec.Summary.ChecksFailed == 0 && ec.Summary.ChecksPending == 0
+	checksDone := ec.Summary.ChecksFailed == 0 && ec.Summary.ChecksPending == 0 && ec.Project.Status != StatusVerifyFailed
 	if ec.Project.Status == StatusAccepted {
 		node.Status, node.GateSatisfied = StepStatusDone, true
 		if ec.Project.Scenario == ScenarioRollback && ec.Summary.SucceededItems == 0 && node.Key != "scene_confirm" && node.Key != "accept" {
@@ -635,8 +642,8 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 		} else if ec.Summary.ChecksFailed > 0 {
 			node.Status = StepStatusFailed
 			node.GateReason = prefixStopped(ec, withDetail(fmt.Sprintf("存在 %d 项服务检查失败，请修复重测或带理由豁免", ec.Summary.ChecksFailed), firstCheckFailure(ec.PlanItems)))
-		} else if ec.Project.Status == StatusVerifyFailed && !checksDone {
-			node.Status, node.GateReason = StepStatusFailed, incompleteChecks
+		} else if ec.Project.Status == StatusVerifyFailed {
+			node.Status, node.GateReason = StepStatusFailed, ec.verificationFailure()
 		} else if pendingRemoval(ec.PlanItems) {
 			node.Status = StepStatusActive
 			node.GateReason = manualRemovalReason

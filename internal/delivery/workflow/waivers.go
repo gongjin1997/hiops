@@ -270,7 +270,11 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 		if err != nil {
 			return Project{}, err
 		}
-		if computeProjectSummary(proj, items).CanAccept {
+		// Assess the proposed state. While the project still reports a
+		// failed verification it must never expose the accept command.
+		candidate := proj
+		candidate.Status = StatusPendingAcceptance
+		if computeProjectSummary(candidate, items).CanAccept {
 			if err := lockTerminalProjectRuns(ctx, tx, proj, false); err != nil {
 				return Project{}, err
 			}
