@@ -325,7 +325,7 @@ func TestConfigItemOwnershipPostgres(t *testing.T) {
 		itemRequest(t, h, "PUT", itemPath(h.EnvID)+"/"+own, input, 404, nil)
 		checkHidden(t, own)
 	})
-	for _, field := range []string{"appId", "envId", "environmentId", "projectId", "id", "paramsId"} {
+	for _, field := range []string{"appId", "appid", "envId", "environmentId", "projectId", "id", "paramsId"} {
 		t.Run(field, func(t *testing.T) {
 			own := seed(t)
 			_, err := db.Exec(`UPDATE config_items SET payload=payload||jsonb_build_object($2::text,'other') WHERE id=$1`, own, field)

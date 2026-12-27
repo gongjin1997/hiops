@@ -64,12 +64,14 @@ func init() {
 const configItemScope = `(i.payload->>'appId'=$1 OR (
    coalesce(i.payload->>'appId','')='' AND NOT (i.payload ? 'secretEncB64')
    AND EXISTS (SELECT 1 FROM config_labels l WHERE l.id=i.payload->>'confId' AND l.payload->>'appId'=$1)))
+ AND coalesce(nullif(i.payload->>'appid',''),$1)=$1
  AND coalesce(i.payload->>'envId',$2)=$2 AND coalesce(i.payload->>'environmentId',$2)=$2
  AND coalesce(i.payload->>'projectId',$2)=$2
  AND coalesce(i.payload->>'id',i.id)=i.id AND coalesce(i.payload->>'paramsId',i.id)=i.id
  AND NOT EXISTS (SELECT 1 FROM config_labels l
    WHERE l.id IN (i.payload->>'confId',i.payload->>'labelId')
    AND (l.payload->>'appId' IS DISTINCT FROM $1
+     OR coalesce(nullif(l.payload->>'appid',''),$1)<>$1
      OR coalesce(nullif(l.payload->>'envId',''),$2)<>$2
      OR coalesce(nullif(l.payload->>'environmentId',''),$2)<>$2
      OR coalesce(nullif(l.payload->>'projectId',''),$2)<>$2))`
@@ -79,6 +81,12 @@ const configBucket = `coalesce(
    nullif(CASE WHEN jsonb_typeof(i.payload->'confId')='string' THEN btrim(i.payload->>'confId') ELSE '' END,''),
    'default'
  )`
+
+const configLabelScope = `l.payload->>'appId'=$1
+ AND coalesce(nullif(l.payload->>'appid',''),$1)=$1
+ AND coalesce(nullif(l.payload->>'envId',''),$2)=$2
+ AND coalesce(nullif(l.payload->>'environmentId',''),$2)=$2
+ AND coalesce(nullif(l.payload->>'projectId',''),$2)=$2`
 
 // Read a narrow projection for the whole sidebar. Counts include all pages
 // and are independent of the keyword and group selected on the right.
@@ -92,11 +100,7 @@ SELECT t.total, t.defaults, l.id,
  coalesce(nullif(l.payload->>'labelName',''),nullif(l.payload->>'name',''),l.id,''),
  coalesce(l.payload->>'description',l.payload->>'attribute',''), coalesce(c.n,0)
 FROM totals t LEFT JOIN config_labels l
- ON l.payload->>'appId'=$1
- AND coalesce(nullif(l.payload->>'appid',''),$1)=$1
- AND coalesce(nullif(l.payload->>'envId',''),$2)=$2
- AND coalesce(nullif(l.payload->>'environmentId',''),$2)=$2
- AND coalesce(nullif(l.payload->>'projectId',''),$2)=$2
+ ON ` + configLabelScope + `
 LEFT JOIN counts c ON c.bucket=l.id ORDER BY l.sequence DESC,l.id`
 
 func (a V1API) handleListLabels(w http.ResponseWriter, r *http.Request) {

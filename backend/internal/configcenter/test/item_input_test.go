@@ -174,6 +174,13 @@ func TestItemWriteRejectionsPostgres(t *testing.T) {
 func TestItemWriteNullAndRedactionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
+	env, err := h.Server.OpenEnvironment(t.Context(), h.EnvID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"team", strings.Repeat("域", 128)} {
+		seedRawConfigRow(t, db, "config_labels", id, document{"appId": env.LegacyAppID(), "name": "测试组"})
+	}
 	keys := []string{"labelId", "name", "type", "value", "secretValue", "sensitive", "description"}
 	for _, key := range keys {
 		out := itemResult(t, h, "", document{"key": " SAMPLE ", key: nil})
@@ -212,7 +219,7 @@ func TestItemWriteNullAndRedactionPostgres(t *testing.T) {
 	checkItemChanges(t, db, id, true, true, true, false, false)
 	checkItem(t, h, id, 6, true, true, "")
 	var masked, recorded bool
-	err := db.QueryRowContext(t.Context(), `SELECT
+	err = db.QueryRowContext(t.Context(), `SELECT
  (SELECT count(*)=6 AND count(DISTINCT revision)=6 AND bool_and(body->>'value'='已设置'
     AND NOT body ?| ARRAY['secretValue','secretEncB64']) FROM config_item_histories WHERE conf_id=$1 AND project_id=$2),
  (SELECT count(*)=6 AND bool_and(NOT detail ?| ARRAY['value','secretValue','secretEncB64'])

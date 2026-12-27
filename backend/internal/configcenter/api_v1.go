@@ -257,35 +257,6 @@ func (a V1API) handleCreateLabel(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, payload)
 }
 
-func (a V1API) handleDeleteLabel(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	envID, id := r.PathValue("project"), strings.TrimSpace(r.PathValue("id"))
-	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	res, err := envDB.ExecContext(r.Context(), `DELETE FROM config_labels WHERE id=$1
- AND coalesce(nullif(payload->>'appId',''),$2)=$2
- AND coalesce(nullif(payload->>'appid',''),$2)=$2
- AND coalesce(nullif(payload->>'envId',''),$3)=$3
- AND coalesce(nullif(payload->>'environmentId',''),$3)=$3
- AND coalesce(nullif(payload->>'projectId',''),$3)=$3`, id, appID, envID)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		httpx.Fail(w, http.StatusNotFound, "配置标签不存在")
-		return
-	}
-	a.recordAudit(r.Context(), envID, actor, "config.label.delete", id, nil)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
-}
-
 func isLegacyPasswordType(raw any) bool {
 	s, ok := raw.(string)
 	return ok && strings.EqualFold(strings.TrimSpace(s), "pwd")
@@ -448,6 +419,8 @@ func lockConfigItem(ctx context.Context, tx *sql.Tx, id, appID, envID string) (l
 func itemWriteError(w http.ResponseWriter, err error) {
 	var sqlErr interface{ SQLState() string }
 	switch {
+	case errors.Is(err, errConfigBusy):
+		httpx.Fail(w, http.StatusConflict, "正在调整环境配置，请刷新后重试")
 	case errors.Is(err, sql.ErrNoRows):
 		httpx.Fail(w, http.StatusNotFound, "配置项不存在")
 	case errors.As(err, &sqlErr) && sqlErr.SQLState() == "40001":
@@ -658,7 +631,7 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPut && (!blank || (in.Sensitive != nil && !*in.Sensitive)) {
 		opts.Isolation = sql.LevelRepeatableRead
 	}
-	tx, err := envDB.BeginTx(r.Context(), opts)
+	tx, err := beginConfigWrite(r.Context(), envDB, opts, false)
 	if err != nil {
 		itemWriteError(w, err)
 		return
@@ -743,21 +716,14 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 	if labelID == "" {
 		labelID = "default"
 	}
-	if labelID != "default" && in.LabelID != nil {
-		// Unregistered tags remain compatible. A registered label cannot
-		// transfer the item to another application or environment.
-		var owned bool
-		err = tx.QueryRowContext(r.Context(), `SELECT (payload->>'appId') IS NOT DISTINCT FROM $2
- AND coalesce(nullif(payload->>'envId',''),$3)=$3
- AND coalesce(nullif(payload->>'environmentId',''),$3)=$3
- AND coalesce(nullif(payload->>'projectId',''),$3)=$3
- FROM config_labels WHERE id=$1 FOR SHARE`, labelID, appID, envID).Scan(&owned)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			itemWriteError(w, err)
+	if labelID != "default" {
+		err = requireLabel(r.Context(), tx, appID, envID, labelID)
+		if errors.Is(err, sql.ErrNoRows) {
+			httpx.Fail(w, http.StatusNotFound, "配置标签不存在")
 			return
 		}
-		if err == nil && !owned {
-			httpx.Fail(w, http.StatusNotFound, "配置标签不存在")
+		if err != nil {
+			itemWriteError(w, err)
 			return
 		}
 	}
@@ -845,18 +811,12 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 		itemWriteError(w, err)
 		return
 	}
-	histBody := map[string]any{"key": in.Key, "name": itemName, "type": itemType, "sensitive": sensitive, "description": doc["description"]}
+	saved := sanitizeConfigItem(id, doc)
 	if sensitive {
-		histBody["value"] = "未设置"
-		if hasSecret {
-			histBody["value"] = "已设置"
-		}
-	} else {
-		histBody["value"] = in.Value
+		saved.HasValue = hasSecret
 	}
-	histRaw, _ := json.Marshal(histBody)
 	if _, err := tx.ExecContext(r.Context(), `INSERT INTO config_item_histories(project_id, conf_id, environment, tag, revision, body, actor)
-VALUES($1, $2, $3, $4, $5, $6::jsonb, $7)`, envID, id, envID, labelID, nextRev, string(histRaw), actor.ID); err != nil {
+VALUES($1, $2, $3, $4, $5, $6::jsonb, $7)`, envID, id, envID, labelID, nextRev, saved.historyBody(), actor.ID); err != nil {
 		itemWriteError(w, err)
 		return
 	}
@@ -869,10 +829,6 @@ VALUES($1, $2, $3, $4, $5, $6::jsonb, $7)`, envID, id, envID, labelID, nextRev, 
 		auditDetail["type"] = itemType
 	}
 	a.recordAudit(r.Context(), envID, actor, "config.item.save", id, auditDetail)
-	saved := sanitizeConfigItem(id, doc)
-	if sensitive {
-		saved.HasValue = hasSecret
-	}
 	httpx.WriteJSON(w, status, saved)
 }
 
@@ -887,18 +843,20 @@ func (a V1API) handleDeleteItem(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	res, err := envDB.ExecContext(r.Context(), `DELETE FROM config_items WHERE id=$1
- AND (payload->>'appId'=$2 OR (coalesce(payload->>'appId','')='' AND NOT (payload ? 'secretEncB64')))
- AND coalesce(nullif(payload->>'appid',''),$2)=$2
- AND coalesce(nullif(payload->>'envId',''),$3)=$3
- AND coalesce(nullif(payload->>'environmentId',''),$3)=$3
- AND coalesce(nullif(payload->>'projectId',''),$3)=$3`, id, appID, envID)
+	tx, err := beginConfigWrite(r.Context(), envDB, nil, false)
 	if err != nil {
-		httpx.InternalError(w, err)
+		itemWriteError(w, err)
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		httpx.Fail(w, http.StatusNotFound, "配置项不存在")
+	defer tx.Rollback()
+	var deleted string
+	err = tx.QueryRowContext(r.Context(), `DELETE FROM config_items i WHERE i.id=$3 AND `+configItemScope+` RETURNING i.id`, appID, envID, id).Scan(&deleted)
+	if err != nil {
+		itemWriteError(w, err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		itemWriteError(w, err)
 		return
 	}
 	a.recordAudit(r.Context(), envID, actor, "config.item.delete", id, nil)
