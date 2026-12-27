@@ -251,6 +251,7 @@ export function Component() {
   const [blocked, setBlocked] = useState(true)
   const [brief, setBrief] = useState(false)
   const [on, setOn] = useState(true)
+  const [openedAt] = useState(() => Date.now())
   const [failure, setFailure] = useState<string>()
   if (!import.meta.env.DEV && !me.data?.user.isAdmin)
     return <Panel>{me.isLoading ? <Loading /> : <ForbiddenState />}</Panel>
@@ -470,7 +471,8 @@ export function Component() {
               value: <CopyText value="b3f1c7e2-9d40-4a55-8d0a-6f0e4d2a9c11" />,
             },
             { label: F.count, value: <Bytes value={734003200} /> },
-            { label: F.start, value: <Duration seconds={3725} /> },
+            { label: msg.delivery.run.cols.duration, value: <Duration seconds={3725} /> },
+            { label: msg.status.execution.running, value: <Duration since={openedAt} /> },
             { label: F.remark, value: null },
           ]}
         />
@@ -512,6 +514,7 @@ export function Component() {
       >
         <DataTable<Row>
           variant="bare"
+          flexMinWidth={128}
           cursor={{
             hasPrev: older,
             hasNext: !older,

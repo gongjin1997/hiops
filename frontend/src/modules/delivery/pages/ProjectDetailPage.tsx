@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type { ActionRequest } from '@/api/schema'
 import { msg } from '@/i18n'
+import { statusOf } from '@/lib/status'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { StepTree } from '@/domain/StepTree/StepTree'
 import { authApi, authKeys, usePermissions } from '@/lib/auth'
@@ -325,6 +326,9 @@ function ProjectWorkspace({
   return (
     <>
       <SplitPanel
+        phoneSideLabel={
+          DT.stepsLabel + msg.common.titleSep + statusOf('project', project.status).label
+        }
         side={
           <>
             <ObjectSummary

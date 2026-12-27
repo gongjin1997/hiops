@@ -44,7 +44,8 @@ func (v verificationChanges) applyTx(ctx context.Context, tx *sql.Tx, envID, pro
    UNION ALL
    SELECT unnest($4::text[]), 'unconfigured', '{"message":"服务未配置检查项，按规则不判失败"}'::jsonb
    UNION ALL
-   SELECT id, 'running', jsonb_build_object('totalChecks',expected,'checks','[]'::jsonb)
+   SELECT id, 'running', jsonb_build_object('totalChecks',expected,'checks','[]'::jsonb,
+       'startedAt', statement_timestamp())
    FROM unnest($5::text[],$6::bigint[]) AS planned(id,expected)
  ) AS q
  WHERE i.environment_id=$1 AND i.project_id=$2 AND i.id=q.id`, envID, projectID, v.removed, v.unconfigured, v.running, v.expected)

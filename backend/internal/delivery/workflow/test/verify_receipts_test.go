@@ -32,7 +32,7 @@ func checkReceipt(env string, index, total int, status string) execution.Termina
 
 func TestDeliveryCheckSlotsPostgres(t *testing.T) {
 	h, run := checkFixture(t)
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET check_details='{"totalChecks":2,"checks":[]}' WHERE id='i'`)
+	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET check_details='{"startedAt":"2020-05-04T03:02:01.123456Z","totalChecks":2,"checks":[]}' WHERE id='i'`)
 	svc, ctx := h.Server.WorkflowService(), t.Context()
 	tx, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -45,6 +45,7 @@ func TestDeliveryCheckSlotsPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	checkedAt := map[int]string{}
 	read := func(want string, events int) {
 		t.Helper()
 		var state, inventory string
@@ -54,15 +55,22 @@ func TestDeliveryCheckSlotsPostgres(t *testing.T) {
  (SELECT last_check_status FROM delivery_live_inventory WHERE environment_id=$1 AND service_name='svc' AND target_key='host:h'),
  (SELECT count(*) FROM delivery_v2_events WHERE project_id='p' AND event_type='item.updated')
  FROM delivery_v2_plan_items WHERE id='i' AND check_details->>'totalChecks'='2'
+ AND (check_details->>'startedAt')::timestamptz='2020-05-04T03:02:01.123456Z'::timestamptz
+ AND (check_details->>'checkedAt')::timestamptz BETWEEN (check_details->>'startedAt')::timestamptz AND clock_timestamp()
  AND check_details#>>'{checks,0,checkIndex}'='0' AND check_details#>>'{checks,1,checkIndex}'='1'`, run.EnvID).Scan(&state, &raw, &inventory, &n); err != nil {
 			t.Fatal(err)
 		}
 		var result struct {
-			Checks []workflow.CheckOutcome `json:"checks"`
+			Checks    []workflow.CheckOutcome `json:"checks"`
+			CheckedAt string                  `json:"checkedAt"`
 		}
 		if err := json.Unmarshal(raw, &result); err != nil {
 			t.Fatal(err)
 		}
+		if prior, seen := checkedAt[events]; seen && result.CheckedAt != prior {
+			t.Fatalf("duplicate or stale receipt moved finish from %s to %s", prior, result.CheckedAt)
+		}
+		checkedAt[events] = result.CheckedAt
 		if state != want || inventory != want || n != events || len(result.Checks) != 2 ||
 			result.Checks[0].Target != "port-0" || result.Checks[1].Target != "port-1" ||
 			!result.Checks[0].Passed || result.Checks[1].Passed != (want == "passed") {

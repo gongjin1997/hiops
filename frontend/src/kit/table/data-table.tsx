@@ -45,6 +45,8 @@ export interface DataTableProps<T> {
   /** 写了 id 才有“行高”和“列设置”，偏好按它存在本机 */
   id?: string
   columns: Column<T>[]
+  /** 弹性列平分可用宽度，每列至少预留的像素。 */
+  flexMinWidth?: number
   rowKey: (row: T) => string
   data: T[] | undefined
   query: QueryLike
@@ -154,6 +156,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const {
     id,
     columns,
+    flexMinWidth = FALLBACK_WIDTH,
     rowKey,
     data,
     query,
@@ -229,7 +232,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     return c.width + (outer ? 8 : 0)
   })
   // 所有列都写了宽度时，给第一列让出伸缩的余地，免得每列被等比拉宽
-  const scrollWidth = widths.reduce<number>((sum, w) => sum + (w ?? FALLBACK_WIDTH), extraWidth)
+  const scrollWidth = widths.reduce<number>((sum, w) => sum + (w ?? flexMinWidth), extraWidth)
   const flexible = widths.some((w) => w === undefined)
   /** 首列、操作列钉在两侧 */
   const pin = (

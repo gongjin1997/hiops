@@ -52,6 +52,7 @@ import {
   verifyPassRate,
   type PlanRow,
 } from '../util'
+import { planDuration } from '../planDuration'
 import s from '../delivery.module.css'
 import {
   Button,
@@ -619,6 +620,16 @@ function OneLine({ value, mono }: { value?: string; mono?: boolean }) {
 }
 
 // 步骤内容里的结果表没有列设置：默认列要在 1280 宽的右栏（约 700）里放得下，其余信息放进展开行或详情
+function durationColumn(checking: boolean, status: string): Column<PlanRow> {
+  return {
+    key: 'duration',
+    title: D.run.cols.duration,
+    align: 'right',
+    width: 116,
+    render: (_, row) => <Duration {...planDuration(row, checking, status)} />,
+  }
+}
+
 const targetColumn: Column<PlanRow> = {
   key: 'tgt',
   title: D.run.cols.target,
@@ -633,13 +644,16 @@ const planColumns: Column<PlanRow>[] = [
     title: D.run.cols.serviceTarget,
     label: D.run.cols.serviceTarget,
     render: (_, r) => (
-      <span title={r.target ? `${r.serviceName} ${r.target}` : r.serviceName}>
-        {r.serviceName}
+      <span
+        className="flex min-w-0 items-baseline gap-1"
+        title={r.target ? `${r.serviceName} ${r.target}` : r.serviceName}
+      >
+        <span className="truncate">{r.serviceName}</span>
         {r.target && (
-          <>
-            {' '}
-            <Hint>{r.target}</Hint>
-          </>
+          // 同服务往往只在节点末几位有区别，超长时保留后缀。文本本身仍从左向右读。
+          <Hint className="max-w-[60%] shrink-0 truncate [direction:rtl]">
+            <bdi dir="ltr">{r.target}</bdi>
+          </Hint>
         )}
       </span>
     ),
@@ -653,7 +667,7 @@ const planColumns: Column<PlanRow>[] = [
   {
     key: 'ex',
     title: D.run.cols.exec,
-    width: 104,
+    width: 96,
     render: (_, r) => <StatusDot tone={r.tone}>{r.label}</StatusDot>,
   },
 ]
@@ -792,7 +806,7 @@ function PrecheckStep({
         variant="inset"
         expansion={expansion}
         columns={[
-          // 行按执行顺序排，序号在展开行里；状态列收窄 8，总宽在 1280 宽的右栏里放得下
+          // 行按执行顺序排，序号在展开行里。
           planColumns[0],
           planColumns[1],
           {
@@ -801,7 +815,7 @@ function PrecheckStep({
             width: 136,
             render: (_, r) => <OneLine mono value={versionChange(r)} />,
           },
-          { ...planColumns[2], width: 96 },
+          planColumns[2],
           // 计划预览要看得到每一项会执行哪个脚本：没有其他说明时写“执行脚本 …”
           {
             ...planNote,
@@ -953,16 +967,8 @@ function DeployRunStep({
   }
   const toggle = (state: string) =>
     setHidden((prev) => (prev.includes(state) ? prev.filter((x) => x !== state) : [...prev, state]))
-  // 顺序、模板和摘要在展开内容里；调测结果和耗时也放进去，表格只留放得下的列（说明一直可见：下线来源和跳过理由不能藏起来）
   const expansion = useMemo(
-    () =>
-      planItemExpansion((row) => [
-        { label: D.run.cols.check, value: checkResult(row) },
-        {
-          label: D.run.cols.duration,
-          value: <Duration seconds={row.durationMs ? Math.round(row.durationMs / 1000) : null} />,
-        },
-      ]),
+    () => planItemExpansion((row) => [{ label: D.run.cols.check, value: checkResult(row) }]),
     [],
   )
 
@@ -1085,8 +1091,10 @@ function DeployRunStep({
         <DataTable<PlanRow>
           variant="inset"
           expansion={expansion}
+          flexMinWidth={112}
           columns={[
             ...planColumns,
+            durationColumn(false, project.status),
             planNote,
             {
               key: 'ops',
@@ -1504,9 +1512,9 @@ function VerifyStep({
         <DataTable<PlanRow>
           variant="inset"
           columns={[
-            { key: 'svc', title: D.run.cols.service, dataIndex: 'serviceName' },
-            { ...targetColumn, width: 128 },
+            planColumns[0],
             { key: 'ck', title: D.run.cols.check, width: 96, render: (_, r) => checkResult(r) },
+            durationColumn(true, project.status),
             checkNote,
             {
               key: 'ops',

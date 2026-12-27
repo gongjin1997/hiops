@@ -84,10 +84,11 @@ type recordedCheck struct {
 }
 
 type verificationDetails struct {
+	// All entries in this batch start waiting for their checks in the same SQL statement.
+	StartedAt   *time.Time      `json:"startedAt,omitempty"`
 	TotalChecks int             `json:"totalChecks"`
 	Checks      []recordedCheck `json:"checks"`
 	failed      int
-	CheckedAt   time.Time `json:"checkedAt"`
 }
 
 // Only a complete set of distinct, ordered positions can satisfy a check.
@@ -130,7 +131,6 @@ func (d *verificationDetails) record(meta *verifyStepInputMeta, out CheckOutcome
 	if !out.Passed {
 		d.failed++
 	}
-	d.CheckedAt = time.Now().UTC()
 	return true
 }
 
@@ -300,8 +300,11 @@ func verifyTargetResultsTx(ctx context.Context, tx *sql.Tx, proj Project, run ex
 // matching live versions, in a consistent order across projects. If a
 // trigger suppresses any expected change, the kernel must also roll back.
 func writeVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, items []*verifyItem) error {
+	// 发起和回执时间都取数据库时钟。重复回执未进入 changed，不重置已记录的时间。
 	const start = `WITH changed AS (
- UPDATE delivery_v2_plan_items i SET check_status=q.state, check_details=q.details FROM `
+ UPDATE delivery_v2_plan_items i
+ SET check_status=q.state, check_details=q.details || jsonb_build_object('checkedAt',statement_timestamp())
+ FROM `
 	const finish = ` AS q(id,state,details,version_id,version)
  WHERE i.environment_id=$1 AND i.project_id=$2 AND i.id=q.id
  RETURNING i.environment_id,i.service_name,i.target_key,i.execution_id,i.check_status,q.version_id,q.version,

@@ -182,7 +182,9 @@ func TestDeliveryVerifyBatchPostgres(t *testing.T) {
  count(*) FILTER (WHERE action='remove' AND check_status='skipped'),
  count(*) FILTER (WHERE action='skip' AND check_status='pending'),
  count(*) FILTER (WHERE check_status='unconfigured' AND check_details->>'message'<>''),
- count(*) FILTER (WHERE check_status='running' AND check_details='{"totalChecks":1,"checks":[]}'::jsonb),
+ count(*) FILTER (WHERE check_status='running'
+   AND (check_details-'startedAt')='{"totalChecks":1,"checks":[]}'::jsonb
+   AND (check_details->>'startedAt')::timestamptz <= statement_timestamp()),
  (SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND
    ((event_type='verify.started' AND payload->>'verifyRunId'=$2 AND payload->>'stepCount'='1') OR
     (event_type='verify.completed' AND payload->>'passed'='0' AND payload->>'skipped'='2'

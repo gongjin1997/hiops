@@ -11,6 +11,7 @@ import {
   formatRelative,
   formatTime,
   middleEllipsis,
+  secondsBetween,
   timeHint,
 } from '@/lib/format'
 import { useDisplayTimezone } from '@/lib/format/site'
@@ -34,8 +35,52 @@ export function Time({ value, relative }: { value: TimeInput; relative?: boolean
   return hint ? <Tooltip content={hint}>{time}</Tooltip> : time
 }
 
-export function Duration({ seconds }: { seconds: number | null | undefined }) {
-  return <span className="tabular-nums">{formatDuration(seconds)}</span>
+// 可见的计时单元格共享一次时钟更新。界面切回前台时按实际时间恢复，不能累加秒数。
+const subscribers = new Set<() => void>()
+let clock = 0
+let ticker: number | undefined
+
+function updateClock() {
+  clock = Date.now()
+  subscribers.forEach((notify) => notify())
+}
+
+function restartClock() {
+  if (ticker !== undefined) window.clearInterval(ticker)
+  ticker = undefined
+  if (document.hidden || !subscribers.size) return
+  updateClock()
+  ticker = window.setInterval(updateClock, 1000)
+}
+
+function followClock(notify: () => void) {
+  subscribers.add(notify)
+  if (subscribers.size === 1) {
+    document.addEventListener('visibilitychange', restartClock)
+    restartClock()
+  }
+  return () => {
+    subscribers.delete(notify)
+    if (subscribers.size) return
+    document.removeEventListener('visibilitychange', restartClock)
+    restartClock()
+    clock = 0
+  }
+}
+
+const readClock = () => clock
+
+function RunningDuration({ since }: { since: TimeInput }) {
+  const now = React.useSyncExternalStore(followClock, readClock)
+  return <Duration seconds={secondsBetween(since, now)} />
+}
+
+export function Duration(props: { seconds: number | null | undefined } | { since: TimeInput }) {
+  return 'since' in props ? (
+    <RunningDuration since={props.since} />
+  ) : (
+    <span className="tabular-nums">{formatDuration(props.seconds)}</span>
+  )
 }
 
 export function Bytes({ value }: { value: number | null | undefined }) {

@@ -90,6 +90,7 @@ func (x planReceipts) lookup(it *PlanItem) (planReceipt, string, string) {
 	}
 	status, msg := r.target.Status, r.target.ErrorMessage
 	if r.step.ExecutorType == "script" && len(x.artifacts) > 0 {
+		var staging planReceipt
 		for _, dep := range r.step.DependsOn {
 			art := x.artifacts[receiptKey{dep, it.TargetKind, it.TargetKey}]
 			if art.target == nil {
@@ -99,8 +100,11 @@ func (x planReceipts) lookup(it *PlanItem) (planReceipt, string, string) {
 			// last unresolved transfer, otherwise any active transfer.
 			switch art.target.Status {
 			case execution.StatusRunning:
-				if status == execution.StatusPending {
+				if r.target.Status == execution.StatusPending {
 					status = execution.StatusRunning
+					if start := art.target.StartedAt; start != nil && (staging.target == nil || start.Before(*staging.target.StartedAt)) {
+						staging = art
+					}
 				}
 			case execution.StatusUnconfirmed, execution.StatusManualIntervention, execution.StatusFailed:
 				r, status, msg = art, art.target.Status, art.failureMessage()
@@ -108,6 +112,12 @@ func (x planReceipts) lookup(it *PlanItem) (planReceipt, string, string) {
 					return r, status, msg
 				}
 			}
+		}
+		// Until the script starts, use the first active transfer on this
+		// target. Finishing one file must not reset the clock for the next.
+		if status == execution.StatusRunning && staging.target != nil &&
+			(it.ExecutionStatus != execution.StatusRunning || it.StartedAt == nil || staging.target.StartedAt.Before(*it.StartedAt)) {
+			r = staging
 		}
 	}
 	if it.ExecutionStatus == execution.StatusRunning && status == execution.StatusPending {

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from '@/lib/router'
 
 import { TestShell } from '@/testing/shell'
+import { stubPhone } from '@/testing/phone'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { deliveryKeys, type DeliveryProject, type PlanItem } from '../api'
@@ -154,6 +155,99 @@ const row = (name: RegExp) => screen.getByRole('row', { name })
 const confirmButton = () => screen.queryByRole('button', { name: '确认已下线' })
 
 describe('交付工程计划项', () => {
+  it('手机先展示当前步骤与各行耗时，展开后可以选择其他步骤', () => {
+    stubPhone()
+    renderProject(
+      project([item('svc-phone', { executionStatus: 'succeeded', durationMs: 72000 })], {
+        status: 'running',
+      }),
+    )
+    const tree = screen.getByRole('button', { name: '工程步骤 · 执行中', expanded: false })
+    expect(screen.getByText('1 分 12 秒')).toBeTruthy()
+    expect(screen.queryByRole('navigation', { name: '工程步骤' })).toBeNull()
+    fireEvent.click(tree)
+    const nav = screen.getByRole('navigation', { name: '工程步骤' })
+    expect(within(nav).getByText('scene_confirm')).toBeTruthy()
+  })
+
+  it('部署行直接显示本次执行耗时，尚未开始的行不能带出上次耗时', () => {
+    renderProject(
+      project([
+        item('svc-visible', { executionStatus: 'succeeded', durationMs: 73200 }),
+        item('svc-retry', { executionStatus: 'pending', durationMs: 137000 }),
+        item('svc-fast', {
+          executionStatus: 'succeeded',
+          startedAt: '2026-05-04T04:01:00Z',
+          finishedAt: '2026-05-04T04:01:00.150Z',
+        }),
+      ]),
+    )
+    expect(
+      Number.parseInt(row(/svc-visible/).closest('table')!.style.minWidth, 10),
+    ).toBeLessThanOrEqual(676)
+    const host = within(row(/svc-visible/)).getByText('node-svc-visible')
+    expect(host.closest('[title]')?.getAttribute('title')).toBe('svc-visible node-svc-visible')
+    expect(host.dir).toBe('ltr')
+    expect(row(/svc-visible/).textContent).toContain('1 分 13 秒')
+    expect(row(/svc-retry/).textContent).not.toContain('2 分 17 秒')
+    expect(row(/svc-fast/).textContent).toContain('0 秒')
+  })
+
+  it('调测按本轮发起时间显示，部分回执不停止计时，重测和最终回执替换上一次结果', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-05-04T04:02:05Z'))
+    const source = item('svc-probe', {
+      executionStatus: 'succeeded',
+      durationMs: 23000,
+      startedAt: '2026-05-04T04:00:00Z',
+      finishedAt: '2026-05-04T04:00:23Z',
+      checkStatus: 'running',
+      checkDetails: {
+        startedAt: '2026-05-04T04:01:00Z',
+        checkedAt: '2026-05-04T04:01:02Z',
+        checks: [],
+      },
+    })
+    const state = project([source], { status: 'verifying', currentStep: 'verify' })
+    const client = renderProject(state, 'verify')
+    expect(
+      Number.parseInt(row(/svc-probe/).closest('table')!.style.minWidth, 10),
+    ).toBeLessThanOrEqual(676)
+    expect(row(/svc-probe/).textContent).toContain('1 分 5 秒')
+    expect(row(/svc-probe/).textContent).not.toContain('23 秒')
+    const refresh = (update: Partial<PlanItem>) =>
+      client.setQueryData(deliveryKeys.project('lab', 'p1'), {
+        ...state,
+        planItems: [{ ...source, ...update }],
+      })
+    const partial = {
+      startedAt: '2026-05-04T04:01:05Z',
+      checkedAt: '2026-05-04T04:01:20Z',
+      totalChecks: 2,
+      checks: [{ name: 'a', passed: false }],
+    }
+    refresh({ checkStatus: 'failed', checkDetails: partial })
+    await waitFor(() => expect(within(row(/svc-probe/)).getByText('1 分')).toBeTruthy())
+    refresh({
+      checkStatus: 'failed',
+      checkDetails: { ...partial, checks: [...partial.checks, { name: 'b', passed: true }] },
+    })
+    await waitFor(() => expect(within(row(/svc-probe/)).getByText('15 秒')).toBeTruthy())
+    refresh({ checkDetails: { startedAt: '2026-05-04T04:02:00Z', checks: [] } })
+    await waitFor(() => expect(within(row(/svc-probe/)).getByText('5 秒')).toBeTruthy())
+    refresh({
+      checkStatus: 'passed',
+      checkDetails: {
+        startedAt: '2026-05-04T04:02:00Z',
+        checkedAt: '2026-05-04T04:02:03Z',
+        checks: [],
+      },
+    })
+    await waitFor(() => expect(within(row(/svc-probe/)).getByText('3 秒')).toBeTruthy())
+    refresh({ checkStatus: 'failed', checkDetails: { checks: [] } })
+    await waitFor(() => expect(row(/svc-probe/).textContent).not.toContain('3 秒'))
+    expect(row(/svc-probe/).textContent).not.toContain('23 秒')
+  })
+
   it('工程展开行直接展示计划中保存的版本、单实例规格与总配额', async () => {
     renderProject(
       project([

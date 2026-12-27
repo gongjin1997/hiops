@@ -607,3 +607,45 @@ func TestDeliveryTransferResolutionPostgres(t *testing.T) {
 		t.Fatalf("confirmed=%d pending script=%d inventory=%d events=%d status=%q error=%v", checks, delivered, inventory, events, status, err)
 	}
 }
+
+// A transfer is visible as running before the installer has its own
+// timestamp. Keep the earliest observed start for this host until handoff.
+func TestDeliverySyncStagingTimingPostgres(t *testing.T) {
+	h, _, _ := callbackFixture(t)
+	svc := h.Server.WorkflowService()
+	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install' WHERE id='i'")
+	planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES ('r',$1,'delivery_plan','p','running')`, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO exec_steps(id,run_id,step_key,executor_type,status,depends_on) VALUES
+    ('a','r','artsvc:svc:svc:install:two:one','sendArtifact','running','[]'),
+    ('b','r','artsvc:svc:svc:install:two:two','sendArtifact','running','[]'),
+    ('s','r','svc:svc:install:two','script','pending','["artsvc:svc:svc:install:two:one","artsvc:svc:svc:install:two:two"]');
+    INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status,started_at) VALUES
+    ('other','r','a','host','host:other','running','2026-01-02 09:00Z'),
+    ('one','r','a','host','host:h','running','2026-01-02 10:01Z'),
+    ('two','r','b','host','host:h','running','2026-01-02 10:00Z'),
+    ('install','r','s','host','host:h','pending',NULL)`)
+	check := func(minute int) {
+		t.Helper()
+		if err := svc.SyncExecution(t.Context(), h.EnvID, "p"); err != nil {
+			t.Fatal(err)
+		}
+		var status, step string
+		var start, end *time.Time
+		var inventory int
+		if err := h.DB.QueryRowContext(t.Context(), `SELECT execution_status,execution_step_id,started_at,finished_at,
+            (SELECT count(*) FROM delivery_live_inventory WHERE last_execution_id='r')
+            FROM delivery_v2_plan_items WHERE id='i'`).Scan(&status, &step, &start, &end, &inventory); err != nil {
+			t.Fatal(err)
+		}
+		want := time.Date(2026, 1, 2, 10, minute, 0, 0, time.UTC)
+		if status != "running" || step != "s" || start == nil || !start.Equal(want) || end != nil || inventory != 0 {
+			t.Errorf("status=%s step=%s start=%v (want %v) end=%v inventory=%d", status, step, start, want, end, inventory)
+		}
+	}
+	check(0)
+	planExec(t, h.DB, "UPDATE exec_targets SET status='succeeded',finished_at='2026-01-02 10:01Z' WHERE id='two'")
+	check(0)
+	planExec(t, h.DB, `UPDATE exec_targets SET status='succeeded',finished_at='2026-01-02 10:02Z' WHERE id='one';
+    UPDATE exec_targets SET status='running',started_at='2026-01-02 10:02Z' WHERE id='install'`)
+	check(2)
+}

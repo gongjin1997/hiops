@@ -5,7 +5,15 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { appQueryClient } from '@/lib/query'
 import { calendarDay, executionBoundary, siteTimezone } from '../calendar'
-import { EMPTY, formatDate, formatRelative, formatTime, secondsBetween, timeHint } from '../index'
+import {
+  EMPTY,
+  formatDate,
+  formatRelative,
+  formatTime,
+  isInstant,
+  secondsBetween,
+  timeHint,
+} from '../index'
 import { Time, UpdatedAt } from '@/kit'
 
 afterEach(() => {
@@ -164,4 +172,26 @@ it('回拨重复的 01 点保留两个瞬时及本机时间差', () => {
   expect(formatTime(second, site)).toBe(formatTime(first, site))
   expect(timeHint(first, site, false, 'UTC')).toContain('05:30:00')
   expect(timeHint(second, site, false, 'UTC')).toContain('06:30:00')
+})
+
+it('回执计时只认带时区的有效时间点，支持数据库微秒和接口纳秒', () => {
+  for (const value of [
+    '2026-12-12T23:19:55.123456+08:00',
+    '2024-02-29T08:09:11.123456789Z',
+    '2026-01-04T10:12:14-04:00',
+  ])
+    expect(isInstant(value)).toBe(true)
+  for (const value of [
+    1,
+    null,
+    undefined,
+    '1',
+    '2026-01-01',
+    '0001-01-01T00:00:00Z',
+    '2026-02-29T00:00:00Z',
+    '2025-10-14T12:00:00',
+    '2025-10-14T24:00:00Z',
+    '2025-10-14T10:00:00+25:00',
+  ])
+    expect(isInstant(value)).toBe(false)
 })

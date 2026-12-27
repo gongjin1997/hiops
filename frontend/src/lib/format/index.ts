@@ -95,6 +95,17 @@ export function formatDuration(seconds: number | null | undefined): string {
   return h % 24 ? D.dh(d, h % 24) : D.d(d)
 }
 
+/** 回执中的时间点必须有时区。日期标签、无效日和 Go 的零值都不能用来计时。 */
+export function isInstant(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value) &&
+    value.slice(0, 4) > '1970' &&
+    !!calendarDay(value.slice(0, 10)) &&
+    Number.isFinite(Date.parse(value))
+  )
+}
+
 /** 两个时间点之间的时长（秒）；结束时间为空时算到现在。 */
 export function secondsBetween(start: TimeInput, end?: TimeInput): number | null {
   const a = toDayjs(start)

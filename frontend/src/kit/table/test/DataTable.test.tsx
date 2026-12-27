@@ -303,3 +303,24 @@ it('游标翻页：左边写本页条数；只有一页时不摆翻页按钮', (
     screen.getByRole<HTMLButtonElement>('button', { name: msg.common.nextPage }).disabled,
   ).toBe(false)
 })
+
+it('详情分栏按弹性列预留最小宽度，固定列和默认值不受影响', () => {
+  const table = (width?: number) => (
+    <DataTable<Host>
+      columns={[...COLUMNS, { key: 'state', title: '状态', width: 96 }]}
+      flexMinWidth={width}
+      data={HOSTS}
+      rowKey={(row) => row.id}
+      variant="inset"
+      query={LOADED}
+      empty={{ title: '暂无主机' }}
+    />
+  )
+  const { rerender } = render(table())
+  expect(screen.getByRole('table').style.minWidth).toBe('416px')
+  rerender(table(112))
+  expect(screen.getByRole('table').style.minWidth).toBe('320px')
+  expect(
+    screen.getByRole('table').querySelector('col:last-child')?.getAttribute('style'),
+  ).toContain('96px')
+})
