@@ -868,11 +868,7 @@ func resetRunErrorsTx(ctx context.Context, tx *sql.Tx, runID string, now time.Ti
 func (s *Service) recordRunInternalErrorTx(ctx context.Context, tx *sql.Tx, run *Run, cause error, now time.Time) error {
 	newCount := run.ErrorCount + 1
 	maxErr := run.Policy.EffectiveMaxErrors()
-	// Database text must be valid UTF-8, including after the byte limit.
-	msg := strings.ToValidUTF8(strings.ReplaceAll(cause.Error(), "\x00", "�"), "�")
-	if len(msg) > 1000 {
-		msg = strings.ToValidUTF8(msg[:997], "") + "..."
-	}
+	msg := store.ErrorText(cause.Error())
 	if newCount >= maxErr {
 		reason := fmt.Sprintf("连续内部异常 %d 次，已隔离转需人工处理：%s", newCount, msg)
 		if _, err := tx.ExecContext(ctx, `UPDATE exec_runs

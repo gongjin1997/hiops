@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/lib/pq"
 )
@@ -46,6 +47,18 @@ type Migration struct {
 	Version        int
 	Name, DDL      string
 	PerEnvironment bool
+}
+
+// ErrorText bounds an error for PostgreSQL text columns. External diagnostics
+// may include NULs or invalid bytes. Never truncate inside a UTF-8 character.
+func ErrorText(message string) string {
+	const limit = 1000
+	const suffix = "..."
+	message = strings.ToValidUTF8(strings.ReplaceAll(message, "\x00", "�"), "�")
+	if len(message) > limit {
+		return strings.ToValidUTF8(message[:limit-len(suffix)], "") + suffix
+	}
+	return message
 }
 
 // UID returns a cryptographically random 32-char lowercase hex identifier.

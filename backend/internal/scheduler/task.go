@@ -10,6 +10,8 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
+
+	"hiops/internal/store"
 )
 
 // ErrLeaseLost indicates that another worker took over the task after its lease
@@ -322,10 +324,7 @@ func (t *Task) CompleteDB(ctx context.Context, db *sql.DB) error {
 
 // Fail marks the task permanently failed with cause.
 func (t *Task) Fail(ctx context.Context, db Execer, cause error) error {
-	msg := ""
-	if cause != nil {
-		msg = truncateErr(cause.Error())
-	}
+	msg := taskError(cause)
 	if err := t.fenced(ctx, db, `state='failed', lease_owner=NULL, lease_until=NULL, last_error=$3, finished_at=clock_timestamp()`, msg); err != nil {
 		return err
 	}
@@ -335,10 +334,7 @@ func (t *Task) Fail(ctx context.Context, db Execer, cause error) error {
 
 // Retry returns the task to the queue after delay while preserving any external_ref.
 func (t *Task) Retry(ctx context.Context, db Execer, after time.Duration, cause error) error {
-	msg := ""
-	if cause != nil {
-		msg = truncateErr(cause.Error())
-	}
+	msg := taskError(cause)
 	if err := t.fenced(ctx, db, `state='queued', lease_owner=NULL, lease_until=NULL,
  run_after=clock_timestamp() + ($3::bigint * interval '1 millisecond'), last_error=$4`, millis(after), msg); err != nil {
 		return err
@@ -351,10 +347,7 @@ func (t *Task) Retry(ctx context.Context, db Execer, after time.Duration, cause 
 // external_ref. Use ONLY when the external peer returned an explicit failure
 // response confirming the previous attempt did not succeed, so retrying is safe.
 func (t *Task) RetryClearExternal(ctx context.Context, db Execer, after time.Duration, cause error) error {
-	msg := ""
-	if cause != nil {
-		msg = truncateErr(cause.Error())
-	}
+	msg := taskError(cause)
 	if err := t.fenced(ctx, db, `state='queued', lease_owner=NULL, lease_until=NULL,
  external_ref=NULL, run_after=clock_timestamp() + ($3::bigint * interval '1 millisecond'), last_error=$4`, millis(after), msg); err != nil {
 		return err
@@ -383,7 +376,7 @@ func (t *Task) StartExternal(ctx context.Context, db *sql.DB, ref string) error 
 // external_ref so operators or reconciliation flows can inspect the outcome
 // without ever sending a duplicate external request.
 func (t *Task) Reconcile(ctx context.Context, db Execer, reason string) error {
-	reason = truncateErr(strings.TrimSpace(reason))
+	reason = store.ErrorText(strings.TrimSpace(reason))
 	if reason == "" {
 		reason = "外部请求结果待核对，未重复发送"
 	}
@@ -501,10 +494,9 @@ WHERE id IN (
 	}
 }
 
-func truncateErr(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= 1000 {
-		return s
+func taskError(cause error) string {
+	if cause == nil {
+		return ""
 	}
-	return fmt.Sprintf("%s...", s[:997])
+	return store.ErrorText(strings.TrimSpace(cause.Error()))
 }
