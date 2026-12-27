@@ -161,11 +161,7 @@ func (s *Service) syncPlanReceipts(ctx context.Context, tx *sql.Tx, proj Project
 	var ids, states, messages pq.StringArray
 	var durations pq.Int64Array
 	var starts, ends []*time.Time
-	type success struct {
-		item    *PlanItem
-		receipt planReceipt
-	}
-	var inventory []success
+	var inventory []completedItem
 	for i := range items {
 		it := &items[i]
 		if it.ExecutionID != run.ID || it.ExecutionStepID == "" || execution.IsTerminalStatus(it.ExecutionStatus) {
@@ -195,7 +191,7 @@ func (s *Service) syncPlanReceipts(ctx context.Context, tx *sql.Tx, proj Project
 		starts = append(starts, t.StartedAt)
 		ends = append(ends, t.FinishedAt)
 		if (status == execution.StatusSucceeded || status == execution.StatusSucceededWithWarnings) && it.Action != ActionSkip && it.Action != ActionCheck {
-			inventory = append(inventory, success{it, matched})
+			inventory = append(inventory, completedItem{it, matched})
 		}
 	}
 	if len(ids) == 0 {
@@ -211,10 +207,8 @@ func (s *Service) syncPlanReceipts(ctx context.Context, tx *sql.Tx, proj Project
 		proj.EnvID, proj.ID, run.ID, ids, states, messages, durations, pq.Array(starts), pq.Array(ends)); err != nil {
 		return false, err
 	}
-	for _, completed := range inventory {
-		if err := s.recordPlanItemInventoryTx(ctx, tx, proj, run.ID, *completed.item, *completed.receipt.step, completed.receipt.target); err != nil {
-			return false, err
-		}
+	if err := s.recordPlanInventoryTx(ctx, tx, proj, run.ID, inventory); err != nil {
+		return false, err
 	}
 	return true, nil
 }

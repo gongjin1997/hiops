@@ -1576,7 +1576,7 @@ func (s *Service) ApplyTargetResultTx(ctx context.Context, tx *sql.Tx, run execu
 	}
 
 	if (target.Status == execution.StatusSucceeded || target.Status == execution.StatusSucceededWithWarnings) && it.Action != ActionSkip && it.Action != ActionCheck {
-		if err := s.recordPlanItemInventoryTx(ctx, tx, lockedProj, run.ID, it, step, &target); err != nil {
+		if err := s.recordPlanInventoryTx(ctx, tx, lockedProj, run.ID, []completedItem{{&it, planReceipt{&step, &target}}}); err != nil {
 			return err
 		}
 	}
@@ -1643,84 +1643,6 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 	return s.appendEventTx(ctx, tx, run.SourceRef, run.EnvID, "execution.terminal", nextStep, nextStatus,
 		fmt.Sprintf("交付执行已结束（内核状态 %s）", run.Status), "",
 		map[string]any{"runId": run.ID, "runStatus": run.Status, "projectStatus": nextStatus})
-}
-
-func (s *Service) recordPlanItemInventoryTx(ctx context.Context, tx *sql.Tx, proj Project, runID string, it PlanItem, step execution.Step, target *execution.Target) error {
-	if s.SiteService == nil {
-		return nil
-	}
-	if it.Action == ActionRemove {
-		if err := lockSourceTx(ctx, tx, proj, it, it.ToVersionID, it.ArtifactDigest); err != nil {
-			return err
-		}
-		return s.SiteService.DeleteLiveInventoryWithAuditTx(ctx, tx, proj.EnvID, it.ServiceName, it.TargetKey, runID, "卸载脚本执行成功并下线实例", "system")
-	}
-	paramHash, err := inventoryParamDigest(ctx, tx, proj)
-	if err != nil {
-		return err
-	}
-	runningReplicas := it.Replicas
-	runningSpec := it.Spec
-	artifactDigest := it.ArtifactDigest
-	if isDatabaseRollback(it) {
-		var input struct {
-			RollbackChain []SQLRollbackStep `json:"rollbackChain"`
-		}
-		if err := json.Unmarshal(step.Input, &input); err != nil {
-			return err
-		}
-		if len(input.RollbackChain) == 0 || rollbackDigest(input.RollbackChain) != it.ArtifactDigest {
-			return staleSource(it, "无法确认数据库回退结果")
-		}
-		first := input.RollbackChain[0]
-		if err := lockSourceTx(ctx, tx, proj, it, first.VersionID, first.ArtifactDigest); err != nil {
-			return err
-		}
-		artifactDigest = input.RollbackChain[len(input.RollbackChain)-1].TargetArtifactDigest
-	}
-	if it.TargetKind == "container" {
-		if strings.TrimSpace(it.RenderDigest) != "" {
-			artifactDigest = it.RenderDigest
-		}
-		if len(target.Output) > 0 {
-			var parsed struct {
-				RenderDigest string `json:"renderDigest"`
-				LiveWorkload *struct {
-					ReadyReplicas int               `json:"readyReplicas"`
-					RunningSpec   map[string]string `json:"runningSpec"`
-				} `json:"liveWorkload"`
-			}
-			if json.Unmarshal(target.Output, &parsed) == nil {
-				if strings.TrimSpace(parsed.RenderDigest) != "" {
-					artifactDigest = strings.TrimSpace(parsed.RenderDigest)
-				}
-				if parsed.LiveWorkload != nil {
-					if parsed.LiveWorkload.ReadyReplicas > 0 {
-						runningReplicas = parsed.LiveWorkload.ReadyReplicas
-					}
-					if len(parsed.LiveWorkload.RunningSpec) > 0 {
-						runningSpec = parsed.LiveWorkload.RunningSpec
-					}
-				}
-			}
-		}
-	}
-	return s.SiteService.RecordExecutionSuccessTx(ctx, tx, site.LiveInventoryEntry{
-		EnvID:               proj.EnvID,
-		ServiceName:         it.ServiceName,
-		TargetKey:           it.TargetKey,
-		TargetKind:          it.TargetKind,
-		Product:             proj.Product,
-		Version:             it.ToVersion,
-		VersionID:           it.ToVersionID,
-		TemplateRef:         it.TemplateRef,
-		TemplateVersion:     it.TemplateVersion,
-		ArtifactDigest:      artifactDigest,
-		ParamSnapshotDigest: paramHash,
-		RunningReplicas:     runningReplicas,
-		RunningSpec:         runningSpec,
-		LastExecutionID:     runID,
-	})
 }
 
 type verifyStepInputMeta struct {
