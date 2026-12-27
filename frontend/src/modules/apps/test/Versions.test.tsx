@@ -10,7 +10,7 @@ import { msg } from '@/i18n'
 import { Component } from '../routes'
 import { appsKeys } from '../api'
 import { executionGraph, groupPreview } from '../groupGraph'
-import { ConfirmProvider } from '@/kit'
+import { ConfirmProvider, FormNavigation } from '@/kit'
 
 const root = '/console/env/a/apps/'
 const tpl = '/templates/t'
@@ -133,7 +133,16 @@ function mount(
     return json({ items: [] })
   })
   const router = createMemoryRouter(
-    [{ path: '/console/env/:env/apps/*', element: <Component /> }],
+    [
+      {
+        path: '/console/env/:env/apps/*',
+        element: (
+          <FormNavigation>
+            <Component />
+          </FormNavigation>
+        ),
+      },
+    ],
     { initialEntries: [root + entry] },
   )
   render(
