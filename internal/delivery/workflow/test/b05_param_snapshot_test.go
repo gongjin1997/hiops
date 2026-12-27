@@ -551,3 +551,50 @@ func TestSnapshotMultiVersionDefaultsPostgres(t *testing.T) {
 		t.Error("defaults from a different version were applied")
 	}
 }
+
+// Execution and a later verification must read exactly the values frozen
+// by this project, including a legitimately empty set of parameters.
+func TestDeliveryFrozenValuesPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	svc := h.Server.WorkflowService()
+	id, path := prepareVerification(t, h, "空参数调测", false)
+	var p workflow.Project
+	h.API("POST", path, map[string]any{}, 200, &p)
+	ref := p.ParamSnapshotID
+	var sealed, digest string
+	if err := h.DB.QueryRowContext(t.Context(), "SELECT values_enc,digest FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2", ref, id).Scan(&sealed, &digest); err != nil {
+		t.Fatal(err)
+	}
+	load := func() (workflow.ParamSnapshot, error) {
+		return workflow.LoadParamSnapshotByID(t.Context(), h.DB, svc.CredentialKey, ref)
+	}
+	checkEmpty := func() {
+		t.Helper()
+		snap, err := load()
+		if err != nil || !strings.HasPrefix(sealed, "sealed:") || digest == "" || snap.ID != ref || snap.Digest != digest || snap.Plain == nil || len(snap.Plain) != 0 {
+			t.Fatal("could not read the original sealed empty snapshot")
+		}
+	}
+	checkEmpty()
+	for _, tc := range []struct{ name, values, digest string }{
+		{"plain", `{"environment||LABEL":"fixture-marker"}`, digest},
+		{"plain-empty", "{}", digest},
+		{"blank", "", digest},
+		{"missing-digest", sealed, ""},
+		{"different-digest", sealed, strings.Repeat("1", 64)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			planExec(t, h.DB, "UPDATE delivery_v2_param_snapshots SET values_enc=$2,digest=$3 WHERE id=$1", ref, tc.values, tc.digest)
+			if _, err := load(); err == nil || strings.Contains(err.Error(), "fixture-marker") {
+				t.Error("dispatch accepted or exposed invalid inputs")
+			}
+			checkB05Rejection(t, h, id, "verify", map[string]any{}, "params_unavailable", "fixture-marker", sealed)
+		})
+	}
+	planExec(t, h.DB, "UPDATE delivery_v2_param_snapshots SET values_enc=$2,digest=$3 WHERE id=$1", ref, sealed, digest)
+	checkEmpty()
+	h.API("POST", path, map[string]any{}, 200, &p)
+	if p.ParamSnapshotID != ref || !p.Summary.CanAccept {
+		t.Fatal("valid verification replaced the snapshot or failed the gate")
+	}
+}

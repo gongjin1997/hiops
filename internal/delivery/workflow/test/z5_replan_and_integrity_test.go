@@ -1432,8 +1432,17 @@ func TestPlanRegistrationReusePostgres(t *testing.T) {
 	t.Run("unreadableFrozenParameters", func(t *testing.T) {
 		f := newPlanRegistry(t, false)
 		f.failedRun(t)
-		planExec(t, f.h.DB, `UPDATE delivery_v2_param_snapshots SET values_enc='invalid' WHERE project_id=$1`, f.project.ID)
+		var digest string
+		if err := f.h.DB.QueryRowContext(t.Context(), `SELECT digest FROM delivery_v2_param_snapshots WHERE project_id=$1`, f.project.ID).Scan(&digest); err != nil || digest == "" {
+			t.Fatal("missing original digest", err)
+		}
+		planExec(t, f.h.DB, `UPDATE delivery_v2_param_snapshots SET digest='' WHERE project_id=$1`, f.project.ID)
 		f.expectRollback(t, "/actions/retry", nil, 422)
+		planExec(t, f.h.DB, `UPDATE delivery_v2_param_snapshots SET digest=$2 WHERE project_id=$1`, f.project.ID, digest)
+		for _, bad := range []string{"invalid", "{}", `{"environment||MODE":"private-marker"}`} {
+			planExec(t, f.h.DB, `UPDATE delivery_v2_param_snapshots SET values_enc=$2 WHERE project_id=$1`, f.project.ID, bad)
+			f.expectRollback(t, "/actions/retry", nil, 422)
+		}
 	})
 }
 

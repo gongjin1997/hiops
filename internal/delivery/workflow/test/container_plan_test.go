@@ -138,10 +138,15 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
 		site.ParamsForService(snap.Plain, p.TargetVersionID, "svc-2")["TITLE"] != "service-default" {
 		t.Fatal("execution lost the approved container parameters")
 	}
-	if len(snap.Redacted) != 2 {
+	var metadata []byte
+	if err := h.DB.QueryRowContext(t.Context(), "SELECT redacted_json FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2", queued.ParamSnapshotID, p.ID).Scan(&metadata); err != nil {
+		t.Fatal(err)
+	}
+	var entries []workflow.RedactedParamEntry
+	if json.Unmarshal(metadata, &entries) != nil || len(entries) != 2 {
 		t.Fatal("wrong frozen entry count")
 	}
-	for _, e := range snap.Redacted {
+	for _, e := range entries {
 		if !e.Sensitive || e.Value != "已设置" {
 			t.Error("a secret default was exposed")
 		}

@@ -3,11 +3,32 @@ package site_test
 import (
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 )
+
+func TestSnapshotValues(t *testing.T) {
+	key := strings.Repeat("8a", 32)
+	input := map[string]string{"service|lab|BANNER": "line 1\n欢迎使用", "environment||MODE": ""}
+	for _, want := range []map[string]string{input, nil} {
+		encoded, digest, err := site.SealSnapshotValues(key, "run-a", want)
+		if err != nil || digest == "" || !strings.HasPrefix(encoded, "sealed:") {
+			t.Fatal("missing frozen values or digest", err)
+		}
+		got, err := site.OpenSnapshotValues(key, "run-a", encoded, digest)
+		if err != nil || got == nil || !maps.Equal(got, want) {
+			t.Fatal("frozen values changed", err)
+		}
+		for _, ref := range []struct{ key, id string }{{key, "run-b"}, {key, ""}, {"", "run-a"}} {
+			if values, err := site.OpenSnapshotValues(ref.key, ref.id, encoded, digest); err == nil || values != nil {
+				t.Error("incorrect snapshot reference returned values")
+			}
+		}
+	}
+}
 
 func TestParameterDefaults(t *testing.T) {
 	saved := map[string]string{

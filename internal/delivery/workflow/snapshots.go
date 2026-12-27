@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,11 +14,8 @@ import (
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/httpx"
-	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
-
-const sealedSnapshotPrefix = "sealed:"
 
 // ParamSnapshot represents a frozen encrypted snapshot of site parameter values
 // bound to a delivery project execution (B05).
@@ -28,7 +24,6 @@ type ParamSnapshot struct {
 	Digest       string
 	sourceDigest string            // Shared saved inputs for admission, before version-specific defaults.
 	Plain        map[string]string `json:"-"`
-	Redacted     []RedactedParamEntry
 }
 
 func (s *Service) effectiveCredentialKey() string {
@@ -61,68 +56,16 @@ func paramsUnavailableError(err error) error {
 // The same decrypted values are used to validate the frozen snapshot and
 // to re-render any container plans. Only the snapshot ID enters the run.
 func (s *Service) readFrozenParamsTx(ctx context.Context, tx *sql.Tx, proj Project) (map[string]string, error) {
-	var enc string
-	if err := tx.QueryRowContext(ctx, `SELECT values_enc FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2 FOR SHARE`,
-		proj.ParamSnapshotID, proj.ID).Scan(&enc); err != nil {
+	var enc, digest string
+	if err := tx.QueryRowContext(ctx, `SELECT values_enc,digest FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2 FOR SHARE`,
+		proj.ParamSnapshotID, proj.ID).Scan(&enc, &digest); err != nil {
 		return nil, paramsUnavailableError(err)
 	}
-	if enc == "" {
-		return nil, paramsUnavailableError(sql.ErrNoRows)
-	}
-	plain, err := openSnapshotValues(s.effectiveCredentialKey(), proj.ParamSnapshotID, enc)
+	plain, err := site.OpenSnapshotValues(s.effectiveCredentialKey(), proj.ParamSnapshotID, enc, digest)
 	if err != nil {
 		return nil, paramsUnavailableError(err)
 	}
 	return plain, nil
-}
-
-func sealSnapshotValues(credKey, snapshotID string, plain map[string]string) (string, error) {
-	if plain == nil {
-		plain = map[string]string{}
-	}
-	raw, err := json.Marshal(plain)
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(credKey) == "" {
-		return "", errors.New("未配置凭据密钥，无法加密保存参数快照")
-	}
-	sealed, err := keyring.SealCredential(credKey, "delivery_param_snapshot:"+snapshotID, string(raw))
-	if err != nil {
-		return "", fmt.Errorf("加密参数快照失败: %w", err)
-	}
-	return sealedSnapshotPrefix + base64.StdEncoding.EncodeToString(sealed), nil
-}
-
-func openSnapshotValues(credKey, snapshotID, valuesEnc string) (map[string]string, error) {
-	if valuesEnc == "" {
-		return map[string]string{}, nil
-	}
-	var raw []byte
-	if strings.HasPrefix(valuesEnc, sealedSnapshotPrefix) {
-		if strings.TrimSpace(credKey) == "" {
-			return nil, errors.New("未配置凭据密钥，无法解密参数快照")
-		}
-		decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(valuesEnc, sealedSnapshotPrefix))
-		if err != nil {
-			return nil, fmt.Errorf("参数快照密文格式无效: %w", err)
-		}
-		plainStr, err := keyring.OpenCredential(credKey, "delivery_param_snapshot:"+snapshotID, decoded)
-		if err != nil {
-			return nil, fmt.Errorf("解密参数快照失败: %w", err)
-		}
-		raw = []byte(plainStr)
-	} else {
-		raw = []byte(valuesEnc)
-	}
-	var out map[string]string
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, fmt.Errorf("解析参数快照失败: %w", err)
-	}
-	if out == nil {
-		out = map[string]string{}
-	}
-	return out, nil
 }
 
 // LoadParamSnapshotByID loads and decrypts a delivery parameter snapshot by ID.
@@ -134,23 +77,18 @@ func LoadParamSnapshotByID(ctx context.Context, db *sql.DB, credKey, snapshotID 
 	}
 	var snap ParamSnapshot
 	var valuesEnc string
-	var redRaw []byte
-	err := db.QueryRowContext(ctx, `SELECT id, digest, values_enc, redacted_json
-FROM delivery_v2_param_snapshots WHERE id=$1`, snapshotID).Scan(
-		&snap.ID, &snap.Digest, &valuesEnc, &redRaw,
-	)
+	// Display metadata is only needed for acceptance and preview. Do not
+	// fetch it again for each execution target.
+	err := db.QueryRowContext(ctx, `SELECT id,digest,values_enc
+ FROM delivery_v2_param_snapshots WHERE id=$1`, snapshotID).Scan(&snap.ID, &snap.Digest, &valuesEnc)
 	if err != nil {
 		return ParamSnapshot{}, fmt.Errorf("读取参数快照 %s 失败: %w", snapshotID, err)
 	}
-	plain, err := openSnapshotValues(credKey, snap.ID, valuesEnc)
+	plain, err := site.OpenSnapshotValues(credKey, snap.ID, valuesEnc, snap.Digest)
 	if err != nil {
 		return ParamSnapshot{}, err
 	}
 	snap.Plain = plain
-	_ = json.Unmarshal(redRaw, &snap.Redacted)
-	if snap.Redacted == nil {
-		snap.Redacted = []RedactedParamEntry{}
-	}
 	return snap, nil
 }
 
@@ -204,7 +142,7 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 	}
 	snapID := store.UID()
 	now := time.Now().UTC()
-	valuesEnc, err := sealSnapshotValues(s.effectiveCredentialKey(), snapID, frozen.Plain)
+	valuesEnc, digest, err := site.SealSnapshotValues(s.effectiveCredentialKey(), snapID, frozen.Plain)
 	if err != nil {
 		return ParamSnapshot{}, paramsUnavailableError(err)
 	}
@@ -215,16 +153,15 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 	if err := writePlanRows(ctx, tx, 1, `INSERT INTO delivery_v2_param_snapshots(
  id, project_id, created_at, digest, values_enc, redacted_json
 ) VALUES($1,$2,$3,$4,$5,$6)`,
-		snapID, proj.ID, now, frozen.Digest, valuesEnc, redJSON,
+		snapID, proj.ID, now, digest, valuesEnc, redJSON,
 	); err != nil {
 		return ParamSnapshot{}, paramsUnavailableError(err)
 	}
 	return ParamSnapshot{
 		ID:           snapID,
-		Digest:       frozen.Digest,
+		Digest:       digest,
 		sourceDigest: frozen.SourceDigest,
 		Plain:        frozen.Plain,
-		Redacted:     redacted,
 	}, nil
 }
 

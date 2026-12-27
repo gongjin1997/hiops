@@ -2,7 +2,6 @@ package k8s_test
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +14,6 @@ import (
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
 	"hiops/internal/httpx"
-	"hiops/internal/keyring"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -332,30 +330,31 @@ func TestManifestPreviewPostgres(t *testing.T) {
 		{VersionID: "v1", Scope: "service", ServiceName: "local", Key: "BANNER", Value: "service-value"},
 		{VersionID: "v2", Scope: "service", ServiceName: "local", Key: "BANNER", Value: "other-default"},
 	}
-	values, err := json.Marshal(map[string]string{
+	values := map[string]string{
 		entries[0].SnapshotKey(): entries[0].Value,
 		entries[1].SnapshotKey(): entries[1].Value,
 		"environment||BANNER":    "global-value",
-	})
-	if err != nil {
-		t.Fatal(err)
+	}
+	saveSnapshot := func(id string, params map[string]string, metadata any) {
+		t.Helper()
+		encoded, digest, err := site.SealSnapshotValues(h.Server.SiteService().CredentialKey, id, params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(metadata)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json)
+ VALUES($1,'owner',$2,$3,$4)`, id, digest, encoded, string(raw)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, tc := range []struct {
 		id, display string
 		n           int
 	}{{"many", "service-value", 2}, {"incomplete", "已脱敏", 0}} {
-		data, err := keyring.SealCredential(h.Server.SiteService().CredentialKey, "delivery_param_snapshot:"+tc.id, string(values))
-		if err != nil {
-			t.Fatal(err)
-		}
-		metadata, err := json.Marshal(entries[:tc.n])
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json)
- VALUES($1,'owner','sample',$2,$3)`, tc.id, "sealed:"+base64.StdEncoding.EncodeToString(data), string(metadata)); err != nil {
-			t.Fatal(err)
-		}
+		saveSnapshot(tc.id, values, entries[:tc.n])
 		req := in
 		req.ParamsRef = tc.id
 		got := preview(req)
@@ -369,24 +368,23 @@ func TestManifestPreviewPostgres(t *testing.T) {
  (id,version_id,scope,service_name,param_key,param_type) VALUES ('protected','v1','service','local','BANNER','secret')`); err != nil {
 		t.Fatal(err)
 	}
-	encoded, err := keyring.SealCredential(h.Server.SiteService().CredentialKey, "delivery_param_snapshot:old-preview",
-		`{"service|local|BANNER":"service-value"}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json)
- VALUES('old-preview','owner','sample',$1,'[{"scope":"service","serviceName":"local","key":"BANNER","value":"service-value"}]')`,
-		"sealed:"+base64.StdEncoding.EncodeToString(encoded)); err != nil {
-		t.Fatal(err)
-	}
+	saved := site.ParamSnapshotEntry{Scope: "service", ServiceName: "local", Key: "BANNER", Value: "service-value"}
+	saveSnapshot("old-preview", map[string]string{saved.SnapshotKey(): saved.Value}, []site.ParamSnapshotEntry{saved})
 	// Today's defaults must not silently supply keys absent from an older run.
-	empty, err := keyring.SealCredential(h.Server.SiteService().CredentialKey, "delivery_param_snapshot:old-empty", "{}")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json)
- VALUES('old-empty','owner','sample',$1,'[]')`, "sealed:"+base64.StdEncoding.EncodeToString(empty)); err != nil {
-		t.Fatal(err)
+	saveSnapshot("old-empty", nil, []site.ParamSnapshotEntry{})
+	for _, cause := range []string{"empty-digest", "wrong-digest", "unsealed", "missing-metadata"} {
+		ref := "unavailable-" + cause
+		saveSnapshot(ref, values, entries)
+		if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_param_snapshots SET
+ digest=CASE $2::text WHEN 'empty-digest' THEN '' WHEN 'wrong-digest' THEN repeat('0',64) ELSE digest END,
+ values_enc=CASE WHEN $2='unsealed' THEN '{}' ELSE values_enc END,
+ redacted_json=CASE WHEN $2='missing-metadata' THEN 'null'::jsonb ELSE redacted_json END
+ WHERE id=$1`, ref, cause); err != nil {
+			t.Fatal(err)
+		}
+		req := in
+		req.ParamsRef = ref
+		ensureSafe(requirePreviewField(t, h, path, req, "paramsRef"))
 	}
 	frozen := in
 	frozen.ParamsRef = "old-empty"

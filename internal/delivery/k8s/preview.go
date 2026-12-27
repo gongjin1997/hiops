@@ -3,7 +3,6 @@ package k8s
 import (
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -17,7 +16,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
-	"hiops/internal/keyring"
 )
 
 // The environment catalog shows ready versions. A binding alone is not a catalog entry.
@@ -284,34 +282,20 @@ func (a API) previewParams(ctx context.Context, tx *sql.Tx, env, product, svc, v
 		}
 		values, entries = site.ResolveParamSnapshot(values, entries, plan.Parameters)
 	} else {
-		var sealed string
+		var sealed, digest string
 		var redacted []byte
-		err := tx.QueryRowContext(ctx, `SELECT s.values_enc,s.redacted_json FROM delivery_v2_param_snapshots s
+		err := tx.QueryRowContext(ctx, `SELECT s.values_enc,s.digest,s.redacted_json FROM delivery_v2_param_snapshots s
     JOIN delivery_v2_projects p ON p.id=s.project_id
-    WHERE s.id=$1 AND p.env_id=$2 AND p.product=$3`, ref, env, product).Scan(&sealed, &redacted)
+    WHERE s.id=$1 AND p.env_id=$2 AND p.product=$3`, ref, env, product).Scan(&sealed, &digest, &redacted)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil, previewError("paramsRef", "请选择本环境同产品的工程参数快照")
 		}
 		if err != nil {
 			return nil, nil, err
 		}
-		encoded, ok := strings.CutPrefix(sealed, "sealed:")
-		if !ok {
+		values, err = site.OpenSnapshotValues(a.CredentialKey, ref, sealed, digest)
+		if err != nil || json.Unmarshal(redacted, &entries) != nil || entries == nil {
 			return nil, nil, previewError("paramsRef", "参数快照不可用，请重新选择")
-		}
-		data, err := base64.StdEncoding.DecodeString(encoded)
-		if err != nil {
-			return nil, nil, err
-		}
-		raw, err := keyring.OpenCredential(a.CredentialKey, "delivery_param_snapshot:"+ref, data)
-		if err != nil {
-			return nil, nil, err
-		}
-		if err = json.Unmarshal([]byte(raw), &values); err != nil {
-			return nil, nil, err
-		}
-		if err = json.Unmarshal(redacted, &entries); err != nil {
-			return nil, nil, err
 		}
 		if err := site.MaskSnapshotParamsTx(ctx, tx, product, []string{versionID}, nil, entries); err != nil {
 			return nil, nil, err
