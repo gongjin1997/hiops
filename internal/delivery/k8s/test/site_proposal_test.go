@@ -160,18 +160,18 @@ func TestManifestProposalRecoveryPostgres(t *testing.T) {
 		t.Fatal("accepted an unscoped retry")
 	}
 	check(h.EnvID, "web", 0, 0)
-	sync := func(env string) {
+	sync := func(env string, syncOnly bool) {
 		t.Helper()
-		h.API(http.MethodPost, "/api/v1/environments/"+env+"/product-versions/"+pv.ID+"/scripts/register", map[string]any{}, http.StatusOK, nil)
+		h.API(http.MethodPost, "/api/v1/environments/"+env+"/product-versions/"+pv.ID+"/scripts/register", map[string]any{"syncOnly": syncOnly}, http.StatusOK, nil)
 	}
-	for range 2 {
-		sync(h.EnvID)
+	for i := range 2 {
+		sync(h.EnvID, i == 0)
 		check(h.EnvID, "web", 1, 1)
 		check(h.EnvID, "cache", 0, 1)
 		check(h.EnvID, "unplanned", 0, 0)
 		check(secondary.ID, "web", 0, 0)
 	}
-	sync(secondary.ID)
+	sync(secondary.ID, true)
 	check(secondary.ID, "web", 1, 1)
 	check(secondary.ID, "cache", 0, 0)
 	check(h.EnvID, "cache", 0, 1)

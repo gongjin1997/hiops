@@ -233,7 +233,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
 		Idempotent: true,
-		Summary:    "按版本一键登记本环境脚本（写入摘要与参数规则供节点同步）",
+		Summary:    "按版本登记本环境脚本或仅重试同步模板和清单",
 		Request:    RegisterVersionScriptsRequest{},
 		Response:   VersionScriptsView{},
 	}, s.handleRegisterEnvVersionScripts)
@@ -481,6 +481,10 @@ func registrationFailure(w http.ResponseWriter, err error, field string) bool {
 	switch err {
 	case errIdentity:
 		httpx.FailField(w, field, errIdentity.Error())
+	case errSyncOptions:
+		httpx.FailField(w, "syncOnly", errSyncOptions.Error())
+	case errSyncPending:
+		httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, errSyncPending.Error(), nil)
 	case errRegistrationDenied:
 		httpx.FailCode(w, http.StatusForbidden, httpx.ErrCodeForbidden, errRegistrationDenied.Error(), nil)
 	case errRegistrationConflict:
@@ -534,7 +538,7 @@ func uniqueRegistrationFields(raw json.RawMessage, top bool) bool {
 			if !top || !uniqueRegistrationFields(value, false) {
 				return false
 			}
-		case "executeuser", "environmentid":
+		case "executeuser", "environmentid", "synconly":
 			if bytes.Equal(value, []byte("null")) {
 				return false
 			}

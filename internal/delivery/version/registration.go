@@ -14,6 +14,8 @@ import (
 
 var (
 	errIdentity             = errors.New("请指定登记环境和有效的执行账号，账号限 1 至 32 位字母、数字、点、下划线或短横线")
+	errSyncOptions          = errors.New("仅重试同步时不能同时指定执行账号或登记备注")
+	errSyncPending          = errors.New("本环境仍有未登记脚本，请核对登记状态后再同步")
 	errRegistrationDenied   = errors.New("无权在目标环境登记脚本")
 	errRegistrationConflict = errors.New("脚本登记名称、状态、内容、规则或执行账号与已有登记冲突，未覆盖原登记")
 	errInvalidScript        = errors.New("脚本不符合环境脚本库的登记规则")
@@ -78,6 +80,9 @@ func (s *Service) registry(ctx context.Context, env string) (registrationTarget,
 func (s *Service) registrationTarget(ctx context.Context, env string, actor registrationActor, req RegisterVersionScriptsRequest) (registrationTarget, error) {
 	if err := actor.allow(ctx, s.DB, env, perm.PermOpsScriptWrite); err != nil {
 		return registrationTarget{}, err
+	}
+	if req.SyncOnly && (req.ExecuteUser != "" || req.Comment != "") {
+		return registrationTarget{}, errSyncOptions
 	}
 	if req.ExecuteUser != "" && !executionAccount.MatchString(req.ExecuteUser) {
 		return registrationTarget{}, errIdentity
@@ -205,7 +210,13 @@ func (s *Service) RegisterVersionScriptsForEnv(ctx context.Context, envID, versi
 	if err != nil {
 		return VersionScriptsView{}, err
 	}
-	if err := target.register(ctx, tx, pv, actor, false); err != nil {
+	// Recovery has the same authorization and live identity checks, but
+	// must not register a script, add approval links or change accounts.
+	if req.SyncOnly {
+		if err := target.lock(ctx, tx, actor, false); err != nil {
+			return VersionScriptsView{}, err
+		}
+	} else if err := target.register(ctx, tx, pv, actor, false); err != nil {
 		return VersionScriptsView{}, err
 	}
 	view, err := target.view(ctx, tx, pv)
@@ -213,6 +224,9 @@ func (s *Service) RegisterVersionScriptsForEnv(ctx context.Context, envID, versi
 		return VersionScriptsView{}, err
 	}
 	if !view.AllApproved {
+		if req.SyncOnly {
+			return VersionScriptsView{}, errSyncPending
+		}
 		return VersionScriptsView{}, errRegistrationConflict
 	}
 	if err := tx.Commit(); err != nil {

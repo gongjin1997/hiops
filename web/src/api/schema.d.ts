@@ -3216,6 +3216,7 @@ export interface RegisterArtifactsRequest {
 export interface RegisterVersionScriptsRequest {
   comment?: string;
   executeUser?: string;
+  syncOnly?: boolean;
 }
 
 export interface ReleaseActionConfirmRequest {
