@@ -27,6 +27,9 @@ const build = 'Go 177+0123456789ab'
 const timestamp = '2026-10-01T08:00:00Z'
 const ended = {
   canceled: false,
+  canCancel: false,
+  requestedBy: 'admin',
+  updatedAt: timestamp,
   stage: 'end',
   version: '2.3.0.1',
   binaryDigest: digest,
@@ -92,23 +95,18 @@ const listing: UpgradeListResponse = {
 }
 
 function details(row: UpgradeHistoryItem): UpgradeDetailResponse {
-  const active = row.status === 'waiting' || row.status === 'queued'
-  const status = active ? 'running' : row.status
-  const stageNum = row.stage === 'manualConfirm' ? 7 : row.stage === 'install' ? 8 : 15
   return {
-    info: {
-      ...row,
-      status,
-      stageStatus: status,
-      executionStatus: row.status,
-      stageNum,
-      stage: stageNum === 15 ? 'end' : 'compat',
-      description: row.message,
-      binarySha256: row.binaryDigest,
-      beginTime: row.createdAt,
-      endTime: row.finishedAt,
-    },
-    logs: [{ id: 1, stage: 'end', status: row.status, logText: '合成日志', createTime: timestamp }],
+    info: { ...row },
+    logs: [
+      {
+        id: 1,
+        stage: row.stage,
+        status: row.status,
+        message: '合成日志',
+        actor: 'admin',
+        createdAt: timestamp,
+      },
+    ],
   }
 }
 
@@ -458,22 +456,21 @@ describe('升级操作与服务端约束', () => {
     { id: 'other' },
     { recordKind: 'installation' },
     { version: '9.9.9.9' },
-    { stageNum: undefined },
-    { stageNum: '7' },
-    { stageNum: 8 },
-    { stageNum: 15 },
-    { stageNum: 77 },
+    { stage: undefined },
+    { stage: '7' },
     { stage: 'end' },
     { stage: 'install' },
     { stage: '' },
-    { status: 'waiting' },
-    { stageStatus: 'waiting' },
-    { stageStatus: undefined },
-    { executionStatus: undefined },
-    { executionStatus: 'running' },
+    { status: 'running' },
+    { status: 'queued' },
+    { status: undefined },
+    { productVersion: '9.1.0.1' },
+    { updatedAt: '2026-10-01T08:00:02Z' },
+    { createdAt: undefined },
+    { requestedBy: 'another' },
+    { canCancel: true },
     { binaryDigest: 'different' },
-    { binarySha256: undefined },
-    { binarySha256: 'different' },
+    { binaryDigest: undefined },
     { canClear: undefined },
     { canConfirm: undefined },
   ])('详情拒绝或记录错位禁止从列表确认 %#', async (mismatch) => {
@@ -492,7 +489,7 @@ describe('升级操作与服务端约束', () => {
     expect(writes).toHaveLength(0)
   })
 
-  it('排队中的安装阶段按编号 8 展示，不能确认或清理', async () => {
+  it('排队安装直接显示队列状态和安装阶段，不能确认或清理', async () => {
     const queued = { ...waiting, stage: 'install', status: 'queued', canConfirm: false }
     const { writes } = mount({ rows: [queued] })
     await open(queued.id)
@@ -503,13 +500,13 @@ describe('升级操作与服务端约束', () => {
     expect(writes).toHaveLength(0)
   })
 
-  it('末次读取丢失阶段编号时禁止写入', async () => {
+  it('末次读取丢失阶段时禁止写入', async () => {
     const value = details(waiting)
     const { writes } = mount({
       rows: [waiting],
       read: (path, n) =>
         path === base + '/' + waiting.id && n > 1
-          ? Response.json({ ...value, info: { ...value.info, stageNum: undefined } })
+          ? Response.json({ ...value, info: { ...value.info, stage: undefined } })
           : undefined,
     })
     await ready()
@@ -521,9 +518,9 @@ describe('升级操作与服务端约束', () => {
   })
 
   it.each([
-    { stageNum: 7 },
-    { executionStatus: 'fail' },
-    { stageStatus: undefined },
+    { stage: 'manualConfirm' },
+    { status: 'fail' },
+    { status: undefined },
     { canClear: false },
     { canConfirm: undefined },
   ])('已结束记录清理前也复读两侧阶段及权限 %#', async (changes) => {

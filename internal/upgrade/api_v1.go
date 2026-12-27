@@ -17,12 +17,6 @@ import (
 )
 
 func init() {
-	versionSources := []string{
-		VersionSourceRelease,
-		VersionSourceInstallation,
-		VersionSourceRuntime,
-		VersionSourceUnrecorded,
-	}
 	prepare := openapi.OperationOverride{
 		SuccessStatus: "202", QueryParameters: []map[string]any{openapi.StringParameter("header", "If-Match", "候选的 candidateETag，保留引号", false)},
 		ErrorStatuses: map[string]string{"412": "候选已变更"},
@@ -41,11 +35,8 @@ func init() {
 	}{}}
 	openapi.RegisterFragment(openapi.Fragment{
 		Operations: map[string]openapi.OperationOverride{
-			"GET /system/upgrades": {ResponseSchema: "PlatformUpgradeStatus"},
-			"GET /system/upgrades/{id}": {ResponseTypes: []any{struct {
-				Info map[string]any   `json:"info"`
-				Logs []map[string]any `json:"logs"`
-			}{}}},
+			"GET /system/upgrades":                       {ResponseTypes: []any{PlatformUpgradeStatus{}}},
+			"GET /system/upgrades/{id}":                  {ResponseTypes: []any{PlatformUpgradeDetail{}}},
 			"POST /system/upgrades/actions/start":        prepare,
 			"POST /system/upgrades/{id}/actions/retry":   prepare,
 			"POST /system/upgrades/{id}/actions/confirm": {SuccessStatus: "202", ResponseTypes: progress},
@@ -56,53 +47,6 @@ func init() {
 			}{}}},
 		},
 		Name: "system_upgrades",
-		Schemas: map[string]any{
-			"PlatformUpgradeHistoryItem": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id":              map[string]any{"type": "string"},
-					"recordKind":      map[string]any{"type": "string", "enum": []string{RecordKindInstallation, RecordKindUpgrade}},
-					"eventType":       map[string]any{"type": "string", "enum": []string{EventTypeFirstInstall, EventTypeUpgrade, EventTypeRollback, EventTypeInstall}},
-					"version":         map[string]any{"type": "string"},
-					"productVersion":  map[string]any{"type": "string"},
-					"versionRecorded": map[string]any{"type": "boolean"},
-					"versionSource":   map[string]any{"type": "string", "enum": versionSources},
-					"buildVersion":    map[string]any{"type": "string"},
-					"status":          map[string]any{"type": "string"},
-					"stage":           map[string]any{"type": "string"},
-					"schemaVersion":   map[string]any{"type": "integer"},
-					"binaryDigest":    map[string]any{"type": "string"},
-					"message":         map[string]any{"type": "string"},
-					"canConfirm":      map[string]any{"type": "boolean"},
-					"canceled":        map[string]any{"type": "boolean"},
-					"canCancel":       map[string]any{"type": "boolean"},
-					"canRetry":        map[string]any{"type": "boolean"},
-					"canClear":        map[string]any{"type": "boolean"},
-					"createdAt":       map[string]any{"type": "string", "format": "date-time"},
-					"finishedAt":      map[string]any{"type": "string", "format": "date-time"},
-				},
-			},
-			"PlatformUpgradeStatus": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"schemaVersion":          map[string]any{"type": "integer"},
-					"currentVersion":         map[string]any{"type": "string"},
-					"currentVersionRecorded": map[string]any{"type": "boolean"},
-					"currentVersionSource":   map[string]any{"type": "string", "enum": versionSources},
-					"currentBuild":           map[string]any{"type": "string"},
-					"currentDigest":          map[string]any{"type": "string"},
-					"candidateAvailable":     map[string]any{"type": "boolean"},
-					"candidateVersion":       map[string]any{"type": "string"},
-					"candidateMessage":       map[string]any{"type": "string"},
-					"candidateSchemaVersion": map[string]any{"type": "integer"},
-					"candidateBinaryDigest":  map[string]any{"type": "string"},
-					"candidateBundleDigest":  map[string]any{"type": "string"},
-					"candidateETag":          map[string]any{"type": "string"},
-					"unresolvedLeftovers":    map[string]any{"type": "integer"},
-					"history":                map[string]any{"type": "array", "items": map[string]any{"$ref": "#/components/schemas/PlatformUpgradeHistoryItem"}},
-				},
-			},
-		},
 	})
 }
 
@@ -165,28 +109,26 @@ func (s *Service) handleV1UpgradeList(w http.ResponseWriter, r *http.Request) {
 	runningVersion := s.evidencedRunningVersion()
 	runningDigest := s.evidencedRunningDigest()
 
-	curVersion := ""
-	curVersionRecorded := false
-	curVersionSource := VersionSourceUnrecorded
-	curBuild := ""
-	curDigest := ""
+	result := PlatformUpgradeStatus{
+		SchemaVersion: schemaVer, CurrentVersionSource: VersionSourceUnrecorded,
+		UnresolvedLeftovers: unresolvedLeftovers, CandidateMessage: "未检测到离线升级包",
+	}
 	latestInstall, hasInstall, err := loadLatestPlatformInstall(ctx, tx, schemaVer, runningVersion, runningDigest)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	if hasInstall {
-		curVersion = latestInstall.ProductVersion
-		curVersionRecorded = latestInstall.VersionRecorded
-		curVersionSource = latestInstall.VersionSource
-		curBuild = latestInstall.BuildVersion
-		curDigest = latestInstall.BinaryDigest
+		result.CurrentVersion = latestInstall.ProductVersion
+		result.CurrentVersionRecorded = latestInstall.VersionRecorded
+		result.CurrentVersionSource = latestInstall.VersionSource
+		result.CurrentBuild = latestInstall.BuildVersion
+		result.CurrentDigest = latestInstall.BinaryDigest
 	} else if runningVersion != "" {
-		curVersion = runningVersion
-		curVersionRecorded = true
-		curVersionSource = VersionSourceRuntime
+		result.CurrentVersion = runningVersion
+		result.CurrentVersionRecorded = true
+		result.CurrentVersionSource = VersionSourceRuntime
 	}
-
 	records, err := queryUnifiedHistory(ctx, tx, schemaVer, runningVersion, runningDigest)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -198,46 +140,25 @@ func (s *Service) handleV1UpgradeList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Cache-Control", "private, no-store")
-	candAvail := false
-	candVer := ""
-	candMsg := "未检测到离线升级包"
 	rel, err := s.Source.Candidate()
 	if err == nil {
-		candAvail = true
-		candVer = rel.Version
-		candMsg = "检测到可用离线升级包 " + rel.Version
+		result.CandidateAvailable = true
+		result.CandidateVersion = rel.Version
+		result.CandidateMessage = "检测到可用离线升级包 " + rel.Version
+		result.CandidateSchemaVersion = rel.SchemaVersion
+		result.CandidateBinaryDigest = rel.BinaryDigest
+		result.CandidateBundleDigest = rel.BundleDigest
+		result.CandidateETag = candidateTag(rel)
 	} else if s.Source.Directory == "" && s.Source.TrustedDigest == "" {
-		candMsg = "此实例不由升级器托管，请按运行手册升级"
+		result.CandidateMessage = "此实例不由升级器托管，请按运行手册升级"
 	} else if !errors.Is(err, os.ErrNotExist) {
-		candMsg = "离线升级包校验失败，请核对发行信息及文件摘要"
+		result.CandidateMessage = "离线升级包校验失败，请核对发行信息及文件摘要"
 	}
-
-	history := make([]map[string]any, 0, len(records))
-	for _, rec := range records {
-		item := rec.toV1HistoryItem()
-		item["canCancel"] = rec.CanConfirm
-		item["canRetry"] = candAvail && rec.V1Status == "fail" && rec.Attempt == rel
-		history = append(history, item)
-	}
-
-	result := map[string]any{
-		"schemaVersion":          schemaVer,
-		"currentVersion":         curVersion,
-		"currentVersionRecorded": curVersionRecorded,
-		"currentVersionSource":   curVersionSource,
-		"currentBuild":           curBuild,
-		"currentDigest":          curDigest,
-		"candidateAvailable":     candAvail,
-		"candidateVersion":       candVer,
-		"candidateMessage":       candMsg,
-		"unresolvedLeftovers":    unresolvedLeftovers,
-		"history":                history,
-	}
-	if candAvail {
-		result["candidateSchemaVersion"] = rel.SchemaVersion
-		result["candidateBinaryDigest"] = rel.BinaryDigest
-		result["candidateBundleDigest"] = rel.BundleDigest
-		result["candidateETag"] = candidateTag(rel)
+	result.History = make([]PlatformUpgradeHistoryItem, len(records))
+	for i, rec := range records {
+		retry := result.CandidateAvailable && rec.Status == "fail" && rec.Attempt == rel
+		result.History[i] = rec.PlatformUpgradeHistoryItem
+		result.History[i].CanRetry = &retry
 	}
 	httpx.WriteJSON(w, http.StatusOK, result)
 }
@@ -270,10 +191,7 @@ func (s *Service) handleV1UpgradeDetail(w http.ResponseWriter, r *http.Request) 
 			httpx.InternalError(w, installErr)
 			return
 		}
-		detail = httpx.PortalInput{
-			"info": rec.toDetailOrLegacyInfo(),
-			"logs": rec.installDetailLogs(),
-		}
+		detail = rec.installationDetail()
 		err = nil
 	}
 	if err != nil {

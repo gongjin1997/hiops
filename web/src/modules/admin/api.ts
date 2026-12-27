@@ -5,6 +5,9 @@ import type {
   EnvQueueBreakdown,
   IntegrationStates,
   PermissionCatalog,
+  PlatformUpgradeDetail,
+  PlatformUpgradeHistoryItem,
+  PlatformUpgradeStatus,
   StatusReport,
   UpgradeLeftoverItem as Leftover,
 } from '@/api/schema'
@@ -300,81 +303,9 @@ export interface SSOProviderView {
   updatedAt?: string | null
 }
 
-// E06 metadata is absent on older /system/upgrades responses. Never infer permission from a partially updated response.
-type UpgradeVersionSource = 'release' | 'installation' | 'runtime' | 'unrecorded'
-
-interface UpgradeMetadata {
-  canceled: boolean
-  recordKind: 'installation' | 'upgrade'
-  eventType: 'first_install' | 'install' | 'upgrade' | 'rollback'
-  productVersion: string
-  versionRecorded: boolean
-  versionSource: UpgradeVersionSource
-  buildVersion: string
-  canConfirm: boolean
-  canClear: boolean
-}
-
-export interface UpgradeHistoryItem extends UpgradeMetadata {
-  canCancel?: boolean
-  canRetry?: boolean
-  id: string
-  version: string
-  status: string
-  stage: string
-  schemaVersion: number
-  binaryDigest: string
-  message: string
-  createdAt?: string
-  finishedAt?: string
-}
-
-export interface UpgradeListResponse {
-  currentVersion: string
-  currentVersionRecorded: boolean
-  currentVersionSource: UpgradeVersionSource
-  schemaVersion: number
-  currentBuild: string
-  currentDigest: string
-  candidateAvailable: boolean
-  candidateVersion: string
-  candidateSchemaVersion?: number
-  candidateBinaryDigest?: string
-  candidateBundleDigest?: string
-  candidateETag?: string
-  candidateMessage: string
-  unresolvedLeftovers: number
-  history: UpgradeHistoryItem[]
-}
-
-export interface UpgradeDetailResponse {
-  info: UpgradeMetadata & {
-    binaryDigest?: string
-    message?: string
-    createdAt?: string
-    finishedAt?: string
-    id: string
-    version: string
-    status: string
-    executionStatus: string
-    stageNum: number
-    stageStatus: string
-    stage: string
-    description?: string
-    schemaVersion?: number
-    binarySha256?: string
-    beginTime?: string
-    endTime?: string
-  }
-  logs: {
-    id: number
-    stage: string
-    status: string
-    logText: string
-    userid?: string
-    createTime?: string
-  }[]
-}
+export type UpgradeHistoryItem = PlatformUpgradeHistoryItem
+export type UpgradeListResponse = PlatformUpgradeStatus
+export type UpgradeDetailResponse = PlatformUpgradeDetail
 
 export interface UpgradeLeftoverItem extends Leftover {
   recordedAt: string

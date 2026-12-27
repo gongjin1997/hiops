@@ -2835,45 +2835,61 @@ export interface PlanItemAttempt {
   status: string;
 }
 
+export interface PlatformUpgradeDetail {
+  info: PlatformUpgradeHistoryItem;
+  logs: PlatformUpgradeEvent[];
+}
+
+export interface PlatformUpgradeEvent {
+  actor: string;
+  createdAt: string;
+  id: number;
+  message: string;
+  stage: string;
+  status: string;
+}
+
 export interface PlatformUpgradeHistoryItem {
-  binaryDigest?: string;
-  buildVersion?: string;
-  canCancel?: boolean;
-  canClear?: boolean;
-  canConfirm?: boolean;
+  binaryDigest: string;
+  buildVersion: string;
+  canCancel: boolean;
+  canClear: boolean;
+  canConfirm: boolean;
   canRetry?: boolean;
-  canceled?: boolean;
-  createdAt?: string;
-  eventType?: "first_install" | "upgrade" | "rollback" | "install";
+  canceled: boolean;
+  createdAt: string;
+  eventType: "first_install" | "upgrade" | "rollback" | "install";
   finishedAt?: string;
-  id?: string;
-  message?: string;
-  productVersion?: string;
-  recordKind?: "installation" | "upgrade";
-  schemaVersion?: number;
-  stage?: string;
-  status?: string;
-  version?: string;
-  versionRecorded?: boolean;
-  versionSource?: "release" | "installation" | "runtime" | "unrecorded";
+  id: string;
+  message: string;
+  productVersion: string;
+  recordKind: "installation" | "upgrade";
+  requestedBy: string;
+  schemaVersion: number;
+  stage: string;
+  status: string;
+  updatedAt: string;
+  version: string;
+  versionRecorded: boolean;
+  versionSource: "release" | "installation" | "runtime" | "unrecorded";
 }
 
 export interface PlatformUpgradeStatus {
-  candidateAvailable?: boolean;
+  candidateAvailable: boolean;
   candidateBinaryDigest?: string;
   candidateBundleDigest?: string;
   candidateETag?: string;
-  candidateMessage?: string;
+  candidateMessage: string;
   candidateSchemaVersion?: number;
-  candidateVersion?: string;
-  currentBuild?: string;
-  currentDigest?: string;
-  currentVersion?: string;
-  currentVersionRecorded?: boolean;
-  currentVersionSource?: "release" | "installation" | "runtime" | "unrecorded";
-  history?: PlatformUpgradeHistoryItem[];
-  schemaVersion?: number;
-  unresolvedLeftovers?: number;
+  candidateVersion: string;
+  currentBuild: string;
+  currentDigest: string;
+  currentVersion: string;
+  currentVersionRecorded: boolean;
+  currentVersionSource: "release" | "installation" | "runtime" | "unrecorded";
+  history: PlatformUpgradeHistoryItem[];
+  schemaVersion: number;
+  unresolvedLeftovers: number;
 }
 
 export interface PrecheckItem {

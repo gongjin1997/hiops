@@ -3,22 +3,20 @@ package upgrade
 import (
 	"database/sql"
 	"net/http"
-
-	"hiops/internal/httpx"
 )
 
 const visibleUpgrade = `NOT EXISTS(SELECT 1 FROM upgrade_events e WHERE e.upgrade_id=u.id AND e.status='hidden')`
 
-func platformUpgradeDetail(tx *sql.Tx, r *http.Request, id string) (any, error) {
+func platformUpgradeDetail(tx *sql.Tx, r *http.Request, id string) (PlatformUpgradeDetail, error) {
 	rec, err := loadVisibleUpgradeByID(r.Context(), tx, id)
 	if err != nil {
-		return nil, err
+		return PlatformUpgradeDetail{}, err
 	}
 	logs, err := loadUpgradeEventLogs(r.Context(), tx, rec)
 	if err != nil {
-		return nil, err
+		return PlatformUpgradeDetail{}, err
 	}
-	return httpx.PortalInput{"info": rec.toDetailOrLegacyInfo(), "logs": logs}, nil
+	return PlatformUpgradeDetail{Info: rec.PlatformUpgradeHistoryItem, Logs: logs}, nil
 }
 
 func clearUpgradeHistory(tx *sql.Tx, r *http.Request, id, actor string) error {

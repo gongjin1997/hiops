@@ -46,8 +46,6 @@ import {
 const UP = msg.admin.upgrade
 const C = msg.admin.common
 
-type Info = UpgradeDetailResponse['info']
-type RecordData = UpgradeHistoryItem | Info
 type Action = 'confirm' | 'cancel' | 'clear'
 type Review = { row: UpgradeHistoryItem; action: Action }
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
@@ -70,31 +68,13 @@ function evidence(value: unknown, recorded: unknown, source: unknown) {
   return { version: L.unknown, source: L.unknown }
 }
 
-function recordVersion(row: RecordData) {
+function recordVersion(row: UpgradeHistoryItem) {
   return evidence(row.productVersion, row.versionRecorded, row.versionSource)
 }
 
-function statusOf(row: RecordData) {
-  return ('executionStatus' in row && row.executionStatus) || row.status
-}
-
-// V1 lists carry native stage names. Both detail contracts use numeric stages.
-function detailStage(info: Info) {
-  switch (info.stageNum) {
-    case 7:
-      return 'manualConfirm'
-    case 8:
-      return 'install'
-    case 15:
-      return 'end'
-    default:
-      return ''
-  }
-}
-
-function eventLabel(row: RecordData) {
+function eventLabel(row: UpgradeHistoryItem) {
   if (row.recordKind === 'upgrade') {
-    return statusOf(row) === 'fail' && !row.canceled ? L.failed : L.upgrade
+    return row.status === 'fail' && !row.canceled ? L.failed : L.upgrade
   }
   if (row.recordKind !== 'installation') return L.unknown
   switch (row.eventType) {
@@ -111,10 +91,10 @@ function eventLabel(row: RecordData) {
   }
 }
 
-function description(row: RecordData) {
-  const supplied = text(row.message) || ('description' in row && text(row.description))
+function description(row: UpgradeHistoryItem) {
+  const supplied = text(row.message)
   const { version } = recordVersion(row)
-  const status = statusOf(row)
+  const status = row.status
   if (status === 'fail') return supplied || L.failed
   if (status !== 'success') return supplied || UP.statuses[status] || L.unknown
   if (row.recordKind === 'installation') {
@@ -232,40 +212,30 @@ function permitted(row: UpgradeHistoryItem, action: Action) {
   )
 }
 
-function sameRecord(row: UpgradeHistoryItem, info: Info) {
-  // In the detail only, waiting and queued are projected to running.
-  const visible = row.status === 'waiting' || row.status === 'queued' ? 'running' : row.status
-  const stage = detailStage(info)
-  if (
-    !stage ||
-    row.stage !== stage ||
-    !text(info.stage) ||
-    info.executionStatus !== row.status ||
-    info.status !== visible ||
-    info.stageStatus !== visible
-  )
-    return false
-  // Never infer a stage from the compatibility label. Reject contradictory native labels.
-  if (
-    stage === 'end'
-      ? info.stage !== 'end'
-      : ['manualConfirm', 'install', 'end'].includes(info.stage) && info.stage !== stage
-  )
-    return false
+// canRetry depends on the candidate in the list. Only compare the
+// record itself when checking that the open review is still current.
+function sameRecord(row: UpgradeHistoryItem, info: UpgradeHistoryItem) {
   return (
     row.id === info.id &&
+    row.status === info.status &&
+    row.stage === info.stage &&
     row.canceled === info.canceled &&
     row.recordKind === info.recordKind &&
     row.eventType === info.eventType &&
     row.canConfirm === info.canConfirm &&
+    row.canCancel === info.canCancel &&
     row.canClear === info.canClear &&
     row.version === info.version &&
     row.schemaVersion === info.schemaVersion &&
     row.productVersion === info.productVersion &&
     row.versionRecorded === info.versionRecorded &&
     row.versionSource === info.versionSource &&
-    row.binaryDigest === info.binarySha256 &&
-    row.binaryDigest === info.binaryDigest
+    row.buildVersion === info.buildVersion &&
+    row.binaryDigest === info.binaryDigest &&
+    row.requestedBy === info.requestedBy &&
+    row.createdAt === info.createdAt &&
+    row.updatedAt === info.updatedAt &&
+    row.finishedAt === info.finishedAt
   )
 }
 
@@ -275,8 +245,8 @@ function readError(error: unknown) {
   return L.read
 }
 
-function Status({ row }: { row: RecordData }) {
-  const status = statusOf(row)
+function Status({ row }: { row: UpgradeHistoryItem }) {
+  const status = row.status
   if (row.canceled && status === 'fail') return <StatusDot tone="neutral">{L.abandoned}</StatusDot>
   return (
     <StatusDot tone={libStatusOf('upgrade', status).tone}>
@@ -560,7 +530,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
           )}
           <Hint>
             {eventLabel(row)}
-            {statusOf(row) !== 'success' && ' · ' + L.target}
+            {row.status !== 'success' && ' · ' + L.target}
           </Hint>
         </div>
       ),
@@ -854,8 +824,8 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
 
 function RecordDetails({ info, logs, mismatch }: UpgradeDetailResponse & { mismatch: boolean }) {
   const { version, source } = recordVersion(info)
-  const status = statusOf(info)
-  const digest = text(info.binaryDigest) || text(info.binarySha256)
+  const status = info.status
+  const digest = text(info.binaryDigest)
   return (
     <div className="flex flex-col gap-4">
       {mismatch && <Notice type="warning">{L.incomplete}</Notice>}
@@ -880,9 +850,9 @@ function RecordDetails({ info, logs, mismatch }: UpgradeDetailResponse & { misma
             span: 2,
           },
           { label: L.id, value: <Mono>{info.id}</Mono> },
-          { label: UP.cols.stage, value: stageLabel(detailStage(info)) },
-          { label: UP.cols.createdAt, value: <Time value={info.createdAt || info.beginTime} /> },
-          { label: UP.cols.finishedAt, value: <Time value={info.finishedAt || info.endTime} /> },
+          { label: UP.cols.stage, value: stageLabel(info.stage) },
+          { label: UP.cols.createdAt, value: <Time value={info.createdAt} /> },
+          { label: UP.cols.finishedAt, value: <Time value={info.finishedAt} /> },
           { label: UP.cols.message, value: description(info), span: 2 },
         ]}
       />
@@ -903,9 +873,9 @@ function RecordDetails({ info, logs, mismatch }: UpgradeDetailResponse & { misma
                     {Object.hasOwn(UP.statuses, lg.status) ? UP.statuses[lg.status] : L.unknown}
                   </StatusDot>
                 )}
-                <Time value={lg.createTime} />
+                <Time value={lg.createdAt} />
               </div>
-              <div className="[overflow-wrap:anywhere]">{lg.logText}</div>
+              <div className="[overflow-wrap:anywhere]">{lg.message}</div>
             </div>
           ))}
         </div>

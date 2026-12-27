@@ -71,6 +71,15 @@ func TestSystemUpgradeCandidateCancelRetryPostgres(t *testing.T) {
 	do("/"+canceled+"/actions/retry", 409)
 	failed := do("/actions/start", 202)["id"].(string)
 	do("/"+failed+"/actions/confirm", 202)
+	queued := e06DoJSON(t, api, "GET", base+"/"+failed, nil, admin, 200)
+	assertHistoryDetail(t, queued, "install", "queued")
+	queuedRow := list()["history"].([]any)[0].(map[string]any)
+	info := queued["info"].(map[string]any)
+	for _, key := range []string{"id", "recordKind", "version", "schemaVersion", "stage", "status", "message", "binaryDigest", "canConfirm", "canClear", "canCancel", "createdAt", "updatedAt", "requestedBy"} {
+		if info[key] == nil || info[key] != queuedRow[key] {
+			t.Errorf("inconsistent %s in queued record", key)
+		}
+	}
 	do("/"+failed+"/actions/cancel", 409)
 	ran, err := upgrade.RunQueuedPlatformUpgrade(ctx, db, func(context.Context, upgrade.Release) error {
 		return fmt.Errorf("%w: private diagnostic", upgrade.ErrPreviousRestored)

@@ -161,8 +161,9 @@ def wait(project, target):
         except (ConnectionError, OSError):
             time.sleep(.3)
             continue
-        actual = detail["info"]["executionStatus"]
+        actual = detail["info"]["status"]
         if actual == target:
+            assert detail["info"]["stage"] == "end"
             return detail
         assert actual not in ("success", "fail"), (project, actual)
         time.sleep(.3)

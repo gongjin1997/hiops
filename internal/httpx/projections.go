@@ -5,13 +5,7 @@ package httpx
 const (
 	LegacySecretPrefix = "hiops:v1:"
 
-	LegacyComponentType        = "native"
-	LegacyUpgradeFieldUpdate   = "updatePlatform"
-	LegacyUpgradeFieldExternal = "updateExternal"
-	LegacyUpgradeFieldApps     = "platformApps"
-	LegacyUpgradeAppValue      = "hiops"
-	LegacyUpgradeStageCheck    = "checkPlatform"
-	LegacyUpgradeStageStart    = "startPlatform"
+	LegacyComponentType = "native"
 
 	LegacyStoreTypeUpper = "OBJECT"
 

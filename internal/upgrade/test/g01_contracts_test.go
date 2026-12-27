@@ -101,6 +101,26 @@ func TestUpgradeOpenAPIContractsAndTitlesG01(t *testing.T) {
 		}
 	}
 
+	// The same typed history item describes both the list and the detail.
+	for _, field := range []struct {
+		schema, key, ref string
+		list             bool
+	}{
+		{"PlatformUpgradeStatus", "history", "PlatformUpgradeHistoryItem", true},
+		{"PlatformUpgradeDetail", "info", "PlatformUpgradeHistoryItem", false},
+		{"PlatformUpgradeDetail", "logs", "PlatformUpgradeEvent", true},
+	} {
+		model, _ := doc.Components.Schemas[field.schema].(map[string]any)
+		props, _ := model["properties"].(map[string]any)
+		node, _ := props[field.key].(map[string]any)
+		if field.list {
+			node, _ = node["items"].(map[string]any)
+		}
+		if node["$ref"] != "#/components/schemas/"+field.ref {
+			t.Errorf("%s.%s ref=%v", field.schema, field.key, node["$ref"])
+		}
+	}
+
 	// 4. Exhaustively verify EVERY route registered by upgrade.Service and upgrade.LeftoverAPI.
 	localRoutes := httpx.NewRouteRegistry(nil)
 	localMux := http.NewServeMux()

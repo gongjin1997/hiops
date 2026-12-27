@@ -211,6 +211,34 @@ func e06MountCustomService(s *app.Server, db *sql.DB, src upgrade.Source, runVer
 	return svc, mux
 }
 
+// The list, detail and final event expose the native state. No secondary
+// version of a field should require a consumer to decide which one to trust.
+func assertHistoryDetail(t *testing.T, detail map[string]any, stage, status string) {
+	t.Helper()
+	info := detail["info"].(map[string]any)
+	if info["stage"] != stage || info["status"] != status || info["message"] == nil || info["binaryDigest"] == nil || info["createdAt"] == nil {
+		t.Errorf("detail state=%v/%v want=%s/%s", info["stage"], info["status"], stage, status)
+	}
+	for _, key := range []string{"kittingVersion", "executionStatus", "stageStatus", "stageNum", "binarySha256", "description", "beginTime", "endTime", "userid", "updateTime"} {
+		if _, present := info[key]; present {
+			t.Errorf("duplicate detail field %s", key)
+		}
+	}
+	logs := detail["logs"].([]any)
+	if len(logs) == 0 {
+		t.Fatal("missing history events")
+	}
+	last := logs[len(logs)-1].(map[string]any)
+	if last["status"] != status || last["stage"] != stage || last["message"] == nil || last["createdAt"] == nil || last["actor"] == nil {
+		t.Errorf("event state=%v/%v want=%s/%s", last["stage"], last["status"], stage, status)
+	}
+	for _, key := range []string{"stageNum", "updateTime", "createTime", "logText", "userid", "projectId"} {
+		if _, present := last[key]; present {
+			t.Errorf("duplicate event field %s", key)
+		}
+	}
+}
+
 func TestE06FirstInstallDedupAndNoExecutableActionsPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := testkit.Postgres(t)
@@ -294,6 +322,7 @@ func TestE06FirstInstallDedupAndNoExecutableActionsPostgres(t *testing.T) {
 	detail := e06DoJSON(t, h, http.MethodGet, "/api/v1/system/upgrades/"+installID, nil, adminCookies, http.StatusOK)
 	info := detail["info"].(map[string]any)
 	logs := detail["logs"].([]any)
+	assertHistoryDetail(t, detail, "end", "success")
 	if info["id"] != installID ||
 		info["recordKind"] != upgrade.RecordKindInstallation ||
 		info["eventType"] != upgrade.EventTypeFirstInstall ||
@@ -303,11 +332,9 @@ func TestE06FirstInstallDedupAndNoExecutableActionsPostgres(t *testing.T) {
 		info["versionSource"] != upgrade.VersionSourceInstallation ||
 		info["buildVersion"] != wantBuild ||
 		info["binaryDigest"] != digest1 ||
-		info["binarySha256"] != digest1 ||
 		info["schemaVersion"] != float64(schemaHead) ||
-		info["description"] != upgrade.DescFirstInstall ||
 		info["message"] != upgrade.DescFirstInstall ||
-		info["executionStatus"] != "success" ||
+		info["status"] != "success" ||
 		info["stage"] != "end" ||
 		info["canConfirm"] != false {
 		t.Fatalf("v1 detail mismatch with list: %+v", info)
@@ -315,7 +342,7 @@ func TestE06FirstInstallDedupAndNoExecutableActionsPostgres(t *testing.T) {
 	if len(logs) != 1 {
 		t.Fatalf("expected 1 log entry for installation detail, got %d", len(logs))
 	}
-	logText := logs[0].(map[string]any)["logText"].(string)
+	logText := logs[0].(map[string]any)["message"].(string)
 	if !strings.Contains(logText, upgrade.DescFirstInstall) || !strings.Contains(logText, "2.4.0") || !strings.Contains(logText, wantBuild) || !strings.Contains(logText, digest1) {
 		t.Fatalf("unexpected install logText: %q", logText)
 	}
@@ -367,7 +394,7 @@ func TestE06UpgradeSuccessFailureCandidateAndRollbackPostgres(t *testing.T) {
 	startedFail := e06DoJSON(t, h, http.MethodPost, "/api/v1/system/upgrades/actions/start", map[string]any{}, adminCookies, http.StatusAccepted)
 	failID := startedFail["id"].(string)
 
-	// While waiting, list item & detail expose canConfirm=true, canClear=false, executionStatus=waiting, and DELETE is rejected with 404.
+	// While waiting, list item & detail expose canConfirm=true, canClear=false, status=waiting, and DELETE is rejected with 404.
 	waitingList := e06DoJSON(t, h, http.MethodGet, "/api/v1/system/upgrades", nil, adminCookies, http.StatusOK)
 	waitingItem := waitingList["history"].([]any)[0].(map[string]any)
 	if waitingItem["id"] != failID || waitingItem["canConfirm"] != true || waitingItem["canClear"] != false || waitingItem["buildVersion"] != "" {
@@ -377,8 +404,9 @@ func TestE06UpgradeSuccessFailureCandidateAndRollbackPostgres(t *testing.T) {
 		t.Fatalf("waiting upgrade item must not set finishedAt: %+v", waitingItem)
 	}
 	waitingDetail := e06DoJSON(t, h, http.MethodGet, "/api/v1/system/upgrades/"+failID, nil, adminCookies, http.StatusOK)
+	assertHistoryDetail(t, waitingDetail, "manualConfirm", "waiting")
 	waitingInfo := waitingDetail["info"].(map[string]any)
-	if waitingInfo["executionStatus"] != "waiting" || waitingInfo["canConfirm"] != true || waitingInfo["canClear"] != false || waitingInfo["buildVersion"] != "" {
+	if waitingInfo["status"] != "waiting" || waitingInfo["stage"] != "manualConfirm" || waitingInfo["canConfirm"] != true || waitingInfo["canClear"] != false || waitingInfo["buildVersion"] != "" {
 		t.Fatalf("unexpected waiting upgrade detail info: %+v", waitingInfo)
 	}
 	e06DoJSON(t, h, http.MethodDelete, "/api/v1/system/upgrades/"+failID, nil, adminCookies, http.StatusNotFound)
@@ -448,29 +476,30 @@ func TestE06UpgradeSuccessFailureCandidateAndRollbackPostgres(t *testing.T) {
 	}
 	// Detail must match list and carry "升级到 2.5.0.1" in both info and final event log.
 	okDetail := e06DoJSON(t, h, http.MethodGet, "/api/v1/system/upgrades/"+okID, nil, adminCookies, http.StatusOK)
+	assertHistoryDetail(t, okDetail, "end", "success")
 	okInfo := okDetail["info"].(map[string]any)
 	okLogs := okDetail["logs"].([]any)
-	if okInfo["description"] != "升级到 2.5.0.1" || okInfo["buildVersion"] != wantUpgradeBuild || okInfo["productVersion"] != "2.5.0.1" {
+	if okInfo["message"] != "升级到 2.5.0.1" || okInfo["buildVersion"] != wantUpgradeBuild || okInfo["productVersion"] != "2.5.0.1" {
 		t.Fatalf("unexpected successful upgrade detail info: %+v", okInfo)
 	}
-	if len(okLogs) == 0 || okLogs[len(okLogs)-1].(map[string]any)["logText"] != "升级到 2.5.0.1" {
+	if len(okLogs) == 0 || okLogs[len(okLogs)-1].(map[string]any)["message"] != "升级到 2.5.0.1" {
 		t.Fatalf("unexpected successful upgrade final log: %+v", okLogs)
 	}
 
-	// Verify legacy pre-E06 message "新 Go 进程已就绪并登记实际安装" also normalizes cleanly on read.
-	if _, err := db.ExecContext(ctx, `UPDATE upgrade_records SET message = '新 Go 进程已就绪并登记实际安装' WHERE id = $1`, okID); err != nil {
+	// Only a successful receipt with a recorded version can supply a missing message.
+	if _, err := db.ExecContext(ctx, `UPDATE upgrade_records SET message = '' WHERE id = $1`, okID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE upgrade_events SET message = '新 Go 进程已就绪并登记实际安装' WHERE upgrade_id = $1 AND status = 'success'`, okID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE upgrade_events SET message = '' WHERE upgrade_id = $1 AND status = 'success'`, okID); err != nil {
 		t.Fatal(err)
 	}
 	normDetail := e06DoJSON(t, h, http.MethodGet, "/api/v1/system/upgrades/"+okID, nil, adminCookies, http.StatusOK)
-	if normDetail["info"].(map[string]any)["description"] != "升级到 2.5.0.1" {
-		t.Fatalf("legacy success record message did not normalize: %+v", normDetail["info"])
+	if normDetail["info"].(map[string]any)["message"] != "升级到 2.5.0.1" {
+		t.Fatalf("missing success record message was not filled: %+v", normDetail["info"])
 	}
 	normLogs := normDetail["logs"].([]any)
-	if normLogs[len(normLogs)-1].(map[string]any)["logText"] != "升级到 2.5.0.1" {
-		t.Fatalf("legacy success event logText did not normalize: %+v", normLogs)
+	if normLogs[len(normLogs)-1].(map[string]any)["message"] != "升级到 2.5.0.1" {
+		t.Fatalf("missing success event message was not filled: %+v", normLogs)
 	}
 
 	// 4. Rollback to digest1 (2.1.0) records a distinct event and updates currentVersion back to 2.1.0 (not stuck at 2.5.0.1).
@@ -615,7 +644,7 @@ VALUES ('hist-cur-runtime', $1, $2, $3, $4)`, dCur, schemaHead, upgrade.FormatBu
 	old1Detail := e06DoJSON(t, h, http.MethodGet, "/api/v1/system/upgrades/hist-old-1", nil, adminCookies, http.StatusOK)
 	if old1Detail["info"].(map[string]any)["versionRecorded"] != false ||
 		old1Detail["info"].(map[string]any)["buildVersion"] != "Go 152+a0b9b3413eec" ||
-		old1Detail["info"].(map[string]any)["description"] != upgrade.DescFirstInstall {
+		old1Detail["info"].(map[string]any)["message"] != upgrade.DescFirstInstall {
 		t.Fatalf("historical first install detail mismatch: %+v", old1Detail)
 	}
 

@@ -37,9 +37,6 @@ const (
 	EventTypeUpgrade      = "upgrade"
 	EventTypeRollback     = "rollback"
 	EventTypeInstall      = "install"
-
-	legacyInstallDescription = "Go 服务已启动并连接业务库"
-	legacyUpgradeSuccessMsg  = "新 Go 进程已就绪并登记实际安装"
 )
 
 var (
@@ -175,34 +172,70 @@ type rawHistoryRow struct {
 	MatchedReleaseVersion string
 }
 
+// The candidate is read after the database snapshot. Only list rows can
+// report whether that exact candidate can be retried.
+type PlatformUpgradeStatus struct {
+	SchemaVersion          int                          `json:"schemaVersion"`
+	CurrentVersion         string                       `json:"currentVersion"`
+	CurrentVersionRecorded bool                         `json:"currentVersionRecorded"`
+	CurrentVersionSource   string                       `json:"currentVersionSource" enum:"release,installation,runtime,unrecorded"`
+	CurrentBuild           string                       `json:"currentBuild"`
+	CurrentDigest          string                       `json:"currentDigest"`
+	CandidateAvailable     bool                         `json:"candidateAvailable"`
+	CandidateVersion       string                       `json:"candidateVersion"`
+	CandidateMessage       string                       `json:"candidateMessage"`
+	CandidateSchemaVersion int                          `json:"candidateSchemaVersion,omitempty"`
+	CandidateBinaryDigest  string                       `json:"candidateBinaryDigest,omitempty"`
+	CandidateBundleDigest  string                       `json:"candidateBundleDigest,omitempty"`
+	CandidateETag          string                       `json:"candidateETag,omitempty"`
+	UnresolvedLeftovers    int                          `json:"unresolvedLeftovers"`
+	History                []PlatformUpgradeHistoryItem `json:"history" present:"true"`
+}
+
+type PlatformUpgradeHistoryItem struct {
+	ID              string     `json:"id"`
+	RecordKind      string     `json:"recordKind" enum:"installation,upgrade"`
+	EventType       string     `json:"eventType" enum:"first_install,upgrade,rollback,install"`
+	Version         string     `json:"version"`
+	ProductVersion  string     `json:"productVersion"`
+	VersionRecorded bool       `json:"versionRecorded"`
+	VersionSource   string     `json:"versionSource" enum:"release,installation,runtime,unrecorded"`
+	BuildVersion    string     `json:"buildVersion"`
+	Status          string     `json:"status"`
+	Stage           string     `json:"stage"`
+	SchemaVersion   int        `json:"schemaVersion"`
+	BinaryDigest    string     `json:"binaryDigest"`
+	Message         string     `json:"message"`
+	RequestedBy     string     `json:"requestedBy"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	UpdatedAt       time.Time  `json:"updatedAt"`
+	FinishedAt      *time.Time `json:"finishedAt,omitempty"`
+	Canceled        bool       `json:"canceled"`
+	CanConfirm      bool       `json:"canConfirm"`
+	CanCancel       bool       `json:"canCancel"`
+	CanRetry        *bool      `json:"canRetry,omitempty"`
+	CanClear        bool       `json:"canClear"`
+}
+
+type PlatformUpgradeEvent struct {
+	ID        int64     `json:"id"`
+	Stage     string    `json:"stage"`
+	Status    string    `json:"status"`
+	Message   string    `json:"message"`
+	Actor     string    `json:"actor"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+type PlatformUpgradeDetail struct {
+	Info PlatformUpgradeHistoryItem `json:"info"`
+	Logs []PlatformUpgradeEvent     `json:"logs" present:"true"`
+}
+
 type resolvedHistoryRecord struct {
-	Canceled        bool
-	Attempt         Release
-	ID              string
-	Sort            int64
-	RecordKind      string
-	EventType       string
-	Version         string
-	ProductVersion  string
-	VersionRecorded bool
-	VersionSource   string
-	BuildVersion    string
-	BinaryDigest    string
-	SchemaVersion   int
-	V1Status        string
-	V1Stage         string
-	LegacyStatus    string
-	LegacyStage     string
-	StageNum        int
-	ExecutionStatus string
-	Description     string
-	UserID          string
-	BeginTime       time.Time
-	EndTime         sql.NullTime
-	UpdateTime      time.Time
-	CanConfirm      bool
-	CanClear        bool
-	InstallLogText  string
+	PlatformUpgradeHistoryItem
+	Attempt        Release
+	Sort           int64
+	InstallLogText string
 }
 
 func resolveHistoryRow(raw rawHistoryRow, currentSchema int, runningVersion, runningDigest string) resolvedHistoryRecord {
@@ -275,32 +308,17 @@ func resolveInstallRow(raw rawHistoryRow, currentSchema int, runningVersion, run
 		logText = fmt.Sprintf("%s（产品版本未记录，构建号 %s，数据库结构版本 V%d，程序摘要 %s）", desc, buildVer, raw.SchemaVersion, raw.BinaryDigest)
 	}
 
+	at := raw.BeginTime.UTC()
 	return resolvedHistoryRecord{
-		ID:              raw.ID,
-		Sort:            raw.Sort,
-		RecordKind:      RecordKindInstallation,
-		EventType:       eventType,
-		Version:         displayVer,
-		ProductVersion:  productVer,
-		VersionRecorded: recorded,
-		VersionSource:   versionSource,
-		BuildVersion:    buildVer,
-		BinaryDigest:    raw.BinaryDigest,
-		SchemaVersion:   raw.SchemaVersion,
-		V1Status:        "success",
-		V1Stage:         "end",
-		LegacyStatus:    "success",
-		LegacyStage:     "end",
-		StageNum:        15,
-		ExecutionStatus: "success",
-		Description:     desc,
-		UserID:          "system",
-		BeginTime:       raw.BeginTime.UTC(),
-		EndTime:         sql.NullTime{Time: raw.BeginTime.UTC(), Valid: true},
-		UpdateTime:      raw.BeginTime.UTC(),
-		CanConfirm:      false,
-		CanClear:        true,
-		InstallLogText:  logText,
+		Sort:           raw.Sort,
+		InstallLogText: logText,
+		PlatformUpgradeHistoryItem: PlatformUpgradeHistoryItem{
+			ID: raw.ID, RecordKind: RecordKindInstallation, EventType: eventType,
+			Version: displayVer, ProductVersion: productVer, VersionRecorded: recorded, VersionSource: versionSource,
+			BuildVersion: buildVer, BinaryDigest: raw.BinaryDigest, SchemaVersion: raw.SchemaVersion,
+			Status: "success", Stage: "end", Message: desc, RequestedBy: "system",
+			CreatedAt: at, FinishedAt: &at, UpdatedAt: at, CanClear: true,
+		},
 	}
 }
 
@@ -325,142 +343,39 @@ func resolveUpgradeRow(raw rawHistoryRow) resolvedHistoryRecord {
 		}
 	}
 
-	desc := strings.TrimSpace(raw.RawMessage)
-	if raw.RawStatus == "success" {
-		if recorded && (desc == "" || desc == legacyUpgradeSuccessMsg || desc == legacyInstallDescription) {
-			desc = "升级到 " + productVer
-		}
+	confirm := raw.RawStage == "manualConfirm" && raw.RawStatus == "waiting"
+	var finish *time.Time
+	if raw.EndTime.Valid {
+		at := raw.EndTime.Time.UTC()
+		finish = &at
 	}
-
-	legacyStatus := raw.RawStatus
-	if raw.RawStatus == "waiting" || raw.RawStatus == "queued" {
-		legacyStatus = "running"
-	}
-	legacyStage, stageNum := "end", 15
-	switch raw.RawStage {
-	case "manualConfirm":
-		legacyStage, stageNum = httpx.LegacyUpgradeStageCheck, 7
-	case "install":
-		legacyStage, stageNum = httpx.LegacyUpgradeStageStart, 8
-	}
-
-	endTime := raw.EndTime
-	if endTime.Valid {
-		endTime.Time = endTime.Time.UTC()
-	}
-
 	return resolvedHistoryRecord{
-		ID:              raw.ID,
-		Sort:            raw.Sort,
-		RecordKind:      RecordKindUpgrade,
-		Canceled:        raw.Canceled,
-		EventType:       EventTypeUpgrade,
-		Version:         displayVer,
-		ProductVersion:  productVer,
-		VersionRecorded: recorded,
-		VersionSource:   versionSource,
-		BuildVersion:    buildVer,
-		BinaryDigest:    raw.BinaryDigest,
-		SchemaVersion:   raw.SchemaVersion,
-		V1Status:        raw.RawStatus,
-		V1Stage:         raw.RawStage,
-		LegacyStatus:    legacyStatus,
-		LegacyStage:     legacyStage,
-		StageNum:        stageNum,
-		ExecutionStatus: raw.RawStatus,
-		Description:     desc,
-		UserID:          raw.UserID,
-		BeginTime:       raw.BeginTime.UTC(),
-		EndTime:         endTime,
-		UpdateTime:      raw.UpdateTime.UTC(),
-		CanConfirm:      raw.RawStage == "manualConfirm" && raw.RawStatus == "waiting",
-		CanClear:        raw.RawStatus == "success" || raw.RawStatus == "fail",
-	}
-}
-
-func (rec resolvedHistoryRecord) toV1HistoryItem() map[string]any {
-	item := map[string]any{
-		"canceled":        rec.Canceled,
-		"id":              rec.ID,
-		"recordKind":      rec.RecordKind,
-		"eventType":       rec.EventType,
-		"version":         rec.Version,
-		"productVersion":  rec.ProductVersion,
-		"versionRecorded": rec.VersionRecorded,
-		"versionSource":   rec.VersionSource,
-		"buildVersion":    rec.BuildVersion,
-		"status":          rec.V1Status,
-		"stage":           rec.V1Stage,
-		"schemaVersion":   rec.SchemaVersion,
-		"binaryDigest":    rec.BinaryDigest,
-		"message":         rec.Description,
-		"canConfirm":      rec.CanConfirm,
-		"canClear":        rec.CanClear,
-		"createdAt":       rec.BeginTime,
-	}
-	if rec.EndTime.Valid {
-		item["finishedAt"] = rec.EndTime.Time
-	}
-	return item
-}
-
-func (rec resolvedHistoryRecord) toDetailOrLegacyInfo() map[string]any {
-	var endVal any
-	if rec.EndTime.Valid {
-		endVal = rec.EndTime.Time
-	}
-	info := map[string]any{
-		"canceled":                       rec.Canceled,
-		"id":                             rec.ID,
-		"sort":                           rec.Sort,
-		"recordKind":                     rec.RecordKind,
-		"eventType":                      rec.EventType,
-		"version":                        rec.Version,
-		"kittingVersion":                 rec.Version,
-		"productVersion":                 rec.ProductVersion,
-		"versionRecorded":                rec.VersionRecorded,
-		"versionSource":                  rec.VersionSource,
-		"buildVersion":                   rec.BuildVersion,
-		"description":                    rec.Description,
-		"message":                        rec.Description,
-		httpx.LegacyUpgradeFieldUpdate:   true,
-		httpx.LegacyUpgradeFieldExternal: false,
-		"status":                         rec.LegacyStatus,
-		"executionStatus":                rec.ExecutionStatus,
-		"stage":                          rec.LegacyStage,
-		"stageNum":                       rec.StageNum,
-		"stageStatus":                    rec.LegacyStatus,
-		httpx.LegacyUpgradeFieldApps:     httpx.LegacyUpgradeAppValue,
-		"userid":                         rec.UserID,
-		"beginTime":                      rec.BeginTime,
-		"endTime":                        endVal,
-		"updateTime":                     rec.UpdateTime,
-		"createdAt":                      rec.BeginTime,
-		"schemaVersion":                  rec.SchemaVersion,
-		"binarySha256":                   rec.BinaryDigest,
-		"binaryDigest":                   rec.BinaryDigest,
-		"canConfirm":                     rec.CanConfirm,
-		"canClear":                       rec.CanClear,
-	}
-	if rec.EndTime.Valid {
-		info["finishedAt"] = rec.EndTime.Time
-	}
-	return info
-}
-
-func (rec resolvedHistoryRecord) installDetailLogs() []map[string]any {
-	return []map[string]any{
-		{
-			"projectId":  rec.ID,
-			"id":         rec.Sort,
-			"stage":      "end",
-			"stageNum":   15,
-			"status":     "success",
-			"logText":    rec.InstallLogText,
-			"userid":     "system",
-			"createTime": rec.BeginTime,
-			"updateTime": rec.BeginTime,
+		Sort: raw.Sort,
+		PlatformUpgradeHistoryItem: PlatformUpgradeHistoryItem{
+			ID: raw.ID, RecordKind: RecordKindUpgrade, Canceled: raw.Canceled, EventType: EventTypeUpgrade,
+			Version: displayVer, ProductVersion: productVer, VersionRecorded: recorded, VersionSource: versionSource,
+			BuildVersion: buildVer, BinaryDigest: raw.BinaryDigest, SchemaVersion: raw.SchemaVersion,
+			Status: raw.RawStatus, Stage: raw.RawStage, Message: upgradeMessage(raw.RawStatus, productVer, raw.RawMessage),
+			RequestedBy: raw.UserID, CreatedAt: raw.BeginTime.UTC(), UpdatedAt: raw.UpdateTime.UTC(), FinishedAt: finish,
+			CanConfirm: confirm, CanCancel: confirm, CanClear: raw.RawStatus == "success" || raw.RawStatus == "fail",
 		},
+	}
+}
+
+func upgradeMessage(status, version, message string) string {
+	if status == "success" && version != "" && strings.TrimSpace(message) == "" {
+		return "升级到 " + version
+	}
+	return message
+}
+
+func (rec resolvedHistoryRecord) installationDetail() PlatformUpgradeDetail {
+	return PlatformUpgradeDetail{
+		Info: rec.PlatformUpgradeHistoryItem,
+		Logs: []PlatformUpgradeEvent{{
+			ID: rec.Sort, Stage: rec.Stage, Status: rec.Status, Message: rec.InstallLogText,
+			Actor: rec.RequestedBy, CreatedAt: rec.CreatedAt,
+		}},
 	}
 }
 
@@ -684,49 +599,22 @@ WHERE u.id = $1 AND `+visibleUpgrade, id).Scan(
 	return resolveUpgradeRow(raw), nil
 }
 
-func loadUpgradeEventLogs(ctx context.Context, tx *sql.Tx, rec resolvedHistoryRecord) ([]map[string]any, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT
- upgrade_id, seq, stage, status, message, actor, created_at
-FROM upgrade_events WHERE upgrade_id = $1 ORDER BY seq`, rec.ID)
+func loadUpgradeEventLogs(ctx context.Context, tx *sql.Tx, rec resolvedHistoryRecord) ([]PlatformUpgradeEvent, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT seq,stage,status,message,actor,created_at
+ FROM upgrade_events WHERE upgrade_id=$1 ORDER BY seq`, rec.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	logs := []map[string]any{}
+	logs := []PlatformUpgradeEvent{}
 	for rows.Next() {
-		var projID, stage, status, msg, actor string
-		var seq int64
-		var createdAt time.Time
-		if err := rows.Scan(&projID, &seq, &stage, &status, &msg, &actor, &createdAt); err != nil {
+		var event PlatformUpgradeEvent
+		if err := rows.Scan(&event.ID, &event.Stage, &event.Status, &event.Message, &event.Actor, &event.CreatedAt); err != nil {
 			return nil, err
 		}
-		visibleStage, stageNum := "end", 15
-		switch stage {
-		case "manualConfirm":
-			visibleStage, stageNum = httpx.LegacyUpgradeStageCheck, 7
-		case "install":
-			visibleStage, stageNum = httpx.LegacyUpgradeStageStart, 8
-		}
-		visibleStatus := status
-		if status == "waiting" || status == "queued" {
-			visibleStatus = "running"
-		}
-		logText := msg
-		if status == "success" && rec.VersionRecorded && (strings.TrimSpace(logText) == "" || logText == legacyUpgradeSuccessMsg) {
-			logText = "升级到 " + rec.ProductVersion
-		}
-		ts := createdAt.UTC()
-		logs = append(logs, map[string]any{
-			"projectId":  projID,
-			"id":         seq,
-			"stage":      visibleStage,
-			"stageNum":   stageNum,
-			"status":     visibleStatus,
-			"logText":    logText,
-			"userid":     actor,
-			"createTime": ts,
-			"updateTime": ts,
-		})
+		event.Message = upgradeMessage(event.Status, rec.ProductVersion, event.Message)
+		event.CreatedAt = event.CreatedAt.UTC()
+		logs = append(logs, event)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
