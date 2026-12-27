@@ -125,7 +125,8 @@ class FullRunTest(unittest.TestCase):
         # Run the package-selection block of scripts/ci against a synthetic
         # go list. Check default, explicit shards and the non-isolated quick run.
         script = Path(__file__).with_name("ci").read_text(encoding="utf-8")
-        start = script.index("go_pkgs=(./...)")
+        root = Path(__file__).resolve().parent.parent
+        start = script.index("cd backend\n")
         end = script.index('if [[ "$quick" == 1 ]]; then\n  begin_step', start)
         select = script[start:end] + '\nprintf "%s\\n" "${go_pkgs[@]}"\n'
         with tempfile.TemporaryDirectory() as tmp:
@@ -133,6 +134,7 @@ class FullRunTest(unittest.TestCase):
             go.write_text(
                 "#!/bin/sh\n"
                 'test "$1" = list || exit 9\n'
+                'test "$PWD" = "$root/backend" || exit 8\n'
                 'echo "hiops/internal/app/test 0 2"\n'
                 'echo "hiops/internal/delivery/workflow/test 1 1"\n'
                 'echo "hiops/internal/deploy/api/test 0 3"\n'
@@ -145,8 +147,8 @@ class FullRunTest(unittest.TestCase):
             def packages(shard="", quick=False):
                 res = subprocess.run(
                     ["bash", "-euc", select], capture_output=True, text=True, check=True,
-                    cwd=Path(__file__).resolve().parent.parent,
-                    env=dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
+                    cwd=root,
+                    env=dict(os.environ, root=str(root), PATH=tmp + os.pathsep + os.environ["PATH"],
                              shard=shard, quick="1" if quick else "0"),
                 )
                 return res.stdout.splitlines()
@@ -203,7 +205,7 @@ class InputTest(unittest.TestCase):
         _, split, weights = ci_shard.load_table(ci_shard.TIMINGS)
         for pkg, parts in split.items():
             with self.subTest(package=pkg):
-                folder = root / pkg.removeprefix("hiops/")
+                folder = root / "backend" / pkg.removeprefix("hiops/")
                 names = ci_shard.test_names(p.read_text(encoding="utf-8") for p in folder.glob("*_test.go"))
                 self.assertGreaterEqual(len(names), parts)
                 # Run the actual filters against the package and one name

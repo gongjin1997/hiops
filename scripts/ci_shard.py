@@ -1,6 +1,6 @@
 """Print the Go test packages of one CI shard.
 
-Usage: python3 -B scripts/ci_shard.py --shard I/N [--timings FILE] [--whole] [PATTERN ...]
+From backend/: python3 -B ../scripts/ci_shard.py --shard I/N [--timings FILE] [--whole] [PATTERN ...]
 
 Lists packages with `go list` (default pattern ./...) and splits them into N
 shards: longest package first, each onto the shard with the least total time

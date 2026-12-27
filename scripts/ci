@@ -85,11 +85,11 @@ end_step() {
 # 阶段 docs：禁用词检查；文档里的接口路径、章节引用和相对链接核对（只改文档的推送也跑）
 if want docs; then
 begin_step "forbidden-terms check"
-go run ./tools/forbiddenterms
+go -C backend run ./tools/forbiddenterms
 end_step "forbidden-terms check"
 
 begin_step "docs api and reference check"
-go run ./tools/designapicheck
+go -C backend run ./tools/designapicheck
 end_step "docs api and reference check"
 fi
 
@@ -97,24 +97,24 @@ fi
 if want checks; then
 # 目录规范检查（目录文件数上限、测试放 test/ 目录；存量违规见 tools/layout.baseline，只能缩减）
 begin_step "layout check"
-go run ./tools/layoutcheck
+go -C backend run ./tools/layoutcheck
 end_step "layout check"
 
 # 没有程序用到的函数、包、常量，和永远只传一个值的参数（开发指南「不留没用的东西」）
 begin_step "unused code check"
-go run ./tools/unusedcode
+go -C backend run ./tools/unusedcode
 end_step "unused code check"
 
 # OpenAPI 3.1 拼写（ISS-24）与前端 TypeScript 类型同步检查
 begin_step "openapi & ts schema check"
-go run ./tools/genapitypes -check
+go -C backend run ./tools/genapitypes -check
 end_step "openapi & ts schema check"
 
 # Go 编译、vet 与静态检查（全仓 gofmt + 静态分析门禁：unused / rowserrcheck / staticcheck SA* 全仓清零）
 begin_step "go build & vet & static checks"
-go build ./...
-go vet ./...
-unformatted="$(find . -name node_modules -prune -o -name '*.go' -print0 | xargs -0 gofmt -l)"
+go -C backend build ./...
+go -C backend vet ./...
+unformatted="$(find backend -name '*.go' -print0 | xargs -0 gofmt -l)"
 if [[ -n "$unformatted" ]]; then
   echo "以下文件未通过 gofmt 检查：" >&2
   echo "$unformatted" >&2
@@ -124,16 +124,19 @@ golangci_bin="$(command -v golangci-lint || true)"
 if [[ -z "$golangci_bin" && -x "$HOME/go/bin/golangci-lint" ]]; then
   golangci_bin="$HOME/go/bin/golangci-lint"
 fi
+golangci() {
+  (cd backend && "$golangci_bin" run --no-config --default=none "$@" --max-issues-per-linter=0 --max-same-issues=0 --output.text.print-issued-lines=false --timeout=5m ./...)
+}
 if [[ -n "$golangci_bin" ]]; then
-  "$golangci_bin" run --no-config --default=none --enable=unused,rowserrcheck --max-issues-per-linter=0 --max-same-issues=0 --output.text.print-issued-lines=false --timeout=5m ./...
-  sa_out="$("$golangci_bin" run --no-config --default=none --enable=staticcheck --max-issues-per-linter=0 --max-same-issues=0 --output.text.print-issued-lines=false --timeout=5m ./... 2>&1 | grep -E ': SA[0-9]+' || true)"
+  golangci --enable=unused,rowserrcheck
+  sa_out="$(golangci --enable=staticcheck 2>&1 | grep -E ': SA[0-9]+' || true)"
   if [[ -n "$sa_out" ]]; then
     echo "以下文件存在 staticcheck SA 告警：" >&2
     echo "$sa_out" >&2
     exit 1
   fi
 elif command -v staticcheck >/dev/null 2>&1; then
-  staticcheck -checks='SA*,U1000' ./...
+  (cd backend && staticcheck -checks='SA*,U1000' ./...)
 fi
 end_step "go build & vet & static checks"
 
@@ -159,30 +162,30 @@ if [[ -n "$shard" ]]; then
 fi
 begin_step "$frontend_label"
 if [[ "$frontend_checks" == 1 ]]; then
-  npm run lint --prefix web
+  npm run lint --prefix frontend
 fi
-if node -e 'const p = require("./web/package.json"); process.exit(p.scripts && p.scripts.test ? 0 : 1)'; then
-  npm test --prefix web ${vitest_args[@]+"${vitest_args[@]}"}
+if node -e 'const p = require("./frontend/package.json"); process.exit(p.scripts && p.scripts.test ? 0 : 1)'; then
+  npm test --prefix frontend ${vitest_args[@]+"${vitest_args[@]}"}
 fi
 if [[ "$frontend_checks" == 1 ]]; then
 dist_before="$(mktemp)"
 dist_after="$(mktemp)"
-if [[ -d internal/web/dist ]]; then
-  (cd internal/web/dist && find . -type f | LC_ALL=C sort | xargs -r sha256sum) > "$dist_before"
+if [[ -d backend/internal/web/dist ]]; then
+  (cd backend/internal/web/dist && find . -type f | LC_ALL=C sort | xargs -r sha256sum) > "$dist_before"
 fi
-npm run build --prefix web
-(cd internal/web/dist && find . -type f | LC_ALL=C sort | xargs -r sha256sum) > "$dist_after"
+npm run build --prefix frontend
+(cd backend/internal/web/dist && find . -type f | LC_ALL=C sort | xargs -r sha256sum) > "$dist_after"
 if ! diff -u "$dist_before" "$dist_after"; then
   rm -f "$dist_before" "$dist_after"
-  echo "FAIL: internal/web/dist 与当前前端源码构建产物不一致，请先执行 npm run build --prefix web 并提交产物（W11/W14）" >&2
+  echo "FAIL: backend/internal/web/dist 与当前前端源码构建产物不一致，请先执行 npm run build --prefix frontend 并提交产物（W11/W14）" >&2
   exit 1
 fi
 rm -f "$dist_before" "$dist_after"
 if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  if [[ -z "$(git status --porcelain -- web/)" ]]; then
-    if ! git diff --exit-code -- internal/web/dist >/dev/null || [[ -n "$(git ls-files --others --exclude-standard -- internal/web/dist)" ]]; then
-      echo "FAIL: internal/web/dist 相对 HEAD 存在未提交差异（W11/W14）" >&2
-      git status --short -- internal/web/dist >&2
+  if [[ -z "$(git status --porcelain -- frontend/)" ]]; then
+    if ! git diff --exit-code -- backend/internal/web/dist >/dev/null || [[ -n "$(git ls-files --others --exclude-standard -- backend/internal/web/dist)" ]]; then
+      echo "FAIL: backend/internal/web/dist 相对 HEAD 存在未提交差异（W11/W14）" >&2
+      git status --short -- backend/internal/web/dist >&2
       exit 1
     fi
   fi
@@ -260,6 +263,7 @@ if ! want go-test; then
   exit 0
 fi
 
+cd backend
 # 全量跑和分片跑都按耗时表拆分大包，每份使用独立空库和同样的超时。
 # 全量相当于唯一一片。--quick 整包跑，避免向 go test 传入 @K/M。
 go_pkgs=(./...)
@@ -267,7 +271,7 @@ shard_label="all"
 if [[ "$quick" != 1 || -n "$shard" ]]; then
   shard_args=(--shard "${shard:-1/1}")
   if [[ "$quick" == 1 ]]; then shard_args+=(--whole); fi
-  shard_list="$(python3 -B scripts/ci_shard.py "${shard_args[@]}")"
+  shard_list="$(python3 -B "$root/scripts/ci_shard.py" "${shard_args[@]}")"
   if [[ -z "$shard_list" ]]; then
     if [[ -z "$shard" ]]; then
       echo "全量 Go 测试没有枚举到包" >&2
@@ -283,7 +287,7 @@ fi
 
 if [[ "$quick" == 1 ]]; then
   begin_step "go unit tests (quick mode, no temp PostgreSQL, $shard_label)"
-  python3 -B scripts/ci_go_test.py -count=1 "${go_pkgs[@]}"
+  python3 -B "$root/scripts/ci_go_test.py" -count=1 "${go_pkgs[@]}"
   end_step "go unit tests (quick mode, no temp PostgreSQL, $shard_label)"
   echo "PASS scripts/ci --quick"
   exit 0
@@ -450,7 +454,7 @@ export HIOPS_TEST_CATALOG_DSN="$test_dsn"
 export HIOPS_TEST_RELEASE_DSN="$test_dsn"
 
 # 每个测试包使用当前一次性 PG16 内独占空白库（至多 2 并发），三份 DSN 同包一致，单包保持 -p 1、-count=1、-timeout=20m。
-python3 -B scripts/ci_go_test.py \
+python3 -B "$root/scripts/ci_go_test.py" \
   --isolated-pg-workers "$ci_workers" \
   --pg-container-id "$pg_cid" \
   --pg-run-id "$ci_run_id" \

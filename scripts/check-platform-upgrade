@@ -87,7 +87,7 @@ if [[ -n "$baseline" ]]; then
  chmod 700 "$work/state/hiops"
  "$work/state/hiops" version | grep -Fx '产品版本: 0.9.0'
 else
- CGO_ENABLED=0 go build -buildvcs=false -o "$work/state/hiops" ./cmd/hiops
+ CGO_ENABLED=0 go -C backend build -buildvcs=false -o "$work/state/hiops" ./cmd/hiops
 fi
 initial_digest="$(sha256sum "$work/state/hiops" | cut -d' ' -f1)"
 [[ "$initial_digest" != "$candidate_digest" ]]
@@ -231,6 +231,6 @@ PY
 unset HIOPS_DATABASE_URL_FILE HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE HIOPS_SECURITY_CREDENTIAL_KEY_FILE
 unset HIOPS_SERVER_LISTEN HIOPS_UPGRADE_STATE_DIR HIOPS_UPGRADE_DIR HIOPS_UPGRADE_DIGEST
 export HIOPS_TEST_DATABASE_URL="$db_url" HIOPS_TEST_CATALOG_DSN="$db_url" HIOPS_TEST_RELEASE_DSN="$db_url"
-go test -count=1 -v ./internal/upgrade/test -run '^TestSystemUpgradeCandidateCancelRetryPostgres$' |
+go -C backend test -count=1 -v ./internal/upgrade/test -run '^TestSystemUpgradeCandidateCancelRetryPostgres$' |
  tee "$work/test.log"
 grep -q '^--- PASS: TestSystemUpgradeCandidateCancelRetryPostgres' "$work/test.log"  # 没跑到也算失败

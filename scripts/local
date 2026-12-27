@@ -103,7 +103,7 @@ launch(){
  if [[ -x "$root/bin/$bin" ]];then
   install -m700 "$root/bin/$bin" "$state/bin/$bin.new"
  else
-  CGO_ENABLED=0 go build -trimpath -o "$state/bin/$bin.new" "$pkg"
+  CGO_ENABLED=0 go -C "$root/backend" build -trimpath -o "$state/bin/$bin.new" "$pkg"
  fi
  mv "$state/bin/$bin.new" "$state/bin/$bin"
  if exists "$name";then docker rm "$name" >/dev/null;fi
@@ -122,7 +122,7 @@ if [[ -z "$enrollment_binary" ]];then
   install -m700 "$root/bin/hiops-agent" "$state/bin/hiops-agent.new"
   mv -f "$state/bin/hiops-agent.new" "$state/bin/hiops-agent"
  else
-  CGO_ENABLED=0 go build -trimpath -o "$state/bin/hiops-agent.new" ./cmd/hiops-agent
+  CGO_ENABLED=0 go -C "$root/backend" build -trimpath -o "$state/bin/hiops-agent.new" ./cmd/hiops-agent
   mv -f "$state/bin/hiops-agent.new" "$state/bin/hiops-agent"
  fi
  enrollment_binary="$state/bin/hiops-agent"

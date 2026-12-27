@@ -23,7 +23,7 @@ F / P5-25 W14 第 2 项，原群 #51。这个目录是独立专项，复用 #42 
 
 ## 运行前提和隔离
 
-使用 Linux 非 root 用户、Python 3.11+、Git、tar、本地 Docker Unix 套接字及已缓存的 postgres:16 镜像。需要 /proc、能执行程序的 /tmp、Go 1.26 及 go.mod 中依赖的模块缓存、Node 22+、Playwright 和可运行的 Chrome 或 Chromium、中文字体。实际环境版本记录于结果。允许通过 `GOMODCACHE`、`PLAYWRIGHT_MODULE`、`CHROME_BIN` 指定依赖路径。默认选择当前系统用户的模块缓存、脚本目录的 node_modules 或该用户 npx 缓存中最近的 Playwright、PATH 中的 Chrome 或 Chromium。
+使用 Linux 非 root 用户、Python 3.11+、Git、tar、本地 Docker Unix 套接字及已缓存的 postgres:16 镜像。需要 /proc、能执行程序的 /tmp、Go 1.26 及 backend/go.mod 中依赖的模块缓存、Node 22+、Playwright 和可运行的 Chrome 或 Chromium、中文字体。实际环境版本记录于结果。允许通过 `GOMODCACHE`、`PLAYWRIGHT_MODULE`、`CHROME_BIN` 指定依赖路径。默认选择当前系统用户的模块缓存、脚本目录的 node_modules 或该用户 npx 缓存中最近的 Playwright、PATH 中的 Chrome 或 Chromium。
 
 仅对可信提交运行。执行入口使用 umask 077，按指定 SHA 从 Git 导出，前后比对源文件摘要，构建只读模块模式，禁用代理和自动拉镜像。内嵌前端来自同一提交。真实应用处理器放在回环 HTTP 测试进程，浏览器请求仅放行该来源。数据库为单次新建 PG16 容器，回环随机高端口、tmpfs 数据目录。用户密码随机生成，只在私有进程间传递。页面不保存请求体、会话、原始响应或密码字段，截图遮挡口令。证据中的用户、对象编号及日志均为新建样例。程序不接受外部业务 URL 或数据库连接参数。
 

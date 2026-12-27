@@ -60,7 +60,7 @@ def runtime(src, temp):
                GOTELEMETRY='off', GOPROXY='off', GOMAXPROCS='5', GOCACHE=str(temp/'cache'))
     if 'GOMODCACHE' in os.environ:
         env['GOMODCACHE'] = str(Path(os.environ['GOMODCACHE']).resolve())
-    info = json.loads(command('go', 'env', '-json', 'GOROOT', 'GOMODCACHE', cwd=src, env=env))
+    info = json.loads(command('go', 'env', '-json', 'GOROOT', 'GOMODCACHE', cwd=src/'backend', env=env))
     env.update(PATH=info['GOROOT']+'/bin:'+env['PATH'], GOMODCACHE=info['GOMODCACHE'],
                GOTOOLCHAIN='local', HOME=str(home))
     node = shutil.which('node')
@@ -82,10 +82,10 @@ def runtime(src, temp):
 
 def build(src, work, env, summary):
     overlay = work/'overlay.json'
-    target = src/'internal/app/test/w14_menu_test.go'
+    target = src/'backend/internal/app/test/w14_menu_test.go'
     require(not target.exists(), '测试覆盖路径已被占用')
     put(overlay, {'Replace': {str(target): str(CODE/'menu_test.go.in')}})
-    summary.update(go=command('go', 'version', env=env, cwd=src),
+    summary.update(go=command('go', 'version', env=env, cwd=src/'backend'),
                    node=command(env['QA_NODE'], '--version', env=env),
                    playwright=json.loads((Path(env['PLAYWRIGHT_MODULE'])/'package.json').read_text())['version'],
                    image=command(*DOCKER, 'image', 'inspect', 'postgres:16', '--format', '{{.Id}}'))
@@ -99,7 +99,7 @@ def build(src, work, env, summary):
         raise RuntimeError('W14 规则自测失败 ' + (reason[0][:180] if reason else error_name(error))) from error
     require(summary['ruleChecks']['passed'] > 0, '规则专项没有运行')
     proc = sp.run(['go', 'test', '-c', '-overlay', overlay, '-o', work/'menus.test',
-                   './internal/app/test'], cwd=src, env=env,
+                   './internal/app/test'], cwd=src/'backend', env=env,
                   stdout=sp.PIPE, stderr=sp.STDOUT, timeout=600, text=True)
     summary['buildExit'] = proc.returncode
     if proc.returncode:
@@ -193,7 +193,7 @@ def run_case(mode, work, out, env, image):
                       HIOPS_TEST_RELEASE_DSN=pg_dsn)
         with (scratch/'private.log').open('wb') as log:
             proc = sp.run([work/'menus.test', '-test.run', '^TestW14FreshMenus$', '-test.v',
-                           '-test.timeout', '17m'], cwd=work/'src', env=runenv, timeout=1050,
+                           '-test.timeout', '17m'], cwd=work/'src/backend', env=runenv, timeout=1050,
                           stdout=log, stderr=sp.STDOUT, start_new_session=True)
         item['exit'] = proc.returncode
         # Never publish raw server/Go test output or unfiltered exceptions.
@@ -266,7 +266,7 @@ def main():
             sp.run(['tar', '-xf', '-', '-C', src], stdin=export.stdout, check=True)
             require(export.wait() == 0, '导出失败')
         before = files(src)
-        dist = {k:v for k,v in before.items() if k.startswith('internal/web/dist/')}
+        dist = {k:v for k,v in before.items() if k.startswith('backend/internal/web/dist/')}
         require(len(dist) > 0, '没有对应版本的内嵌前端')
         summary.update(sourceFiles=len(before), distFiles=len(dist),
                        distDigest=hashlib.sha256(json.dumps(dist, sort_keys=True).encode()).hexdigest())
