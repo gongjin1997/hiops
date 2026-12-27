@@ -36,13 +36,18 @@ func writeHistory(ctx context.Context, db *sql.DB, items []ParamHistoryItem) err
 		return err
 	}
 	defer tx.Rollback()
-	if err := writeHistoryTx(ctx, tx, items); err != nil {
+	if err := InsertHistoryTx(ctx, tx, items); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func writeHistoryTx(ctx context.Context, tx *sql.Tx, items []ParamHistoryItem) error {
+// InsertHistoryTx stores one batch in the caller's transaction. It assigns
+// IDs and replaces sensitive fields in place before encoding any values.
+func InsertHistoryTx(ctx context.Context, tx *sql.Tx, items []ParamHistoryItem) error {
+	if len(items) == 0 {
+		return nil
+	}
 	for i := range items {
 		item := &items[i]
 		if item.ID == "" {
@@ -63,9 +68,9 @@ func writeHistoryTx(ctx context.Context, tx *sql.Tx, items []ParamHistoryItem) e
 		return err
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO delivery_param_history(
- id,env_id,category,scope,service_name,param_key,action,old_value,new_value,sensitive,description,actor_id,actor_name)
+ id,env_id,category,scope,service_name,param_key,action,old_value,new_value,sensitive,description,actor_id,actor_name,created_at)
  SELECT id,"envId",category,scope,coalesce("serviceName",''),"paramKey",action,coalesce("oldValue",''),
- coalesce("newValue",''),sensitive,coalesce(description,''),coalesce("actorId",''),coalesce("actorName",'')
+ coalesce("newValue",''),sensitive,coalesce(description,''),coalesce("actorId",''),coalesce("actorName",''),clock_timestamp()
  FROM jsonb_to_recordset($1::jsonb) AS p(id text,"envId" text,category text,scope text,"serviceName" text,"paramKey" text,
  action text,"oldValue" text,"newValue" text,sensitive boolean,description text,"actorId" text,"actorName" text)`, string(data))
 	if err != nil {

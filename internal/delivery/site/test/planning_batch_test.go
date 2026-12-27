@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/testkit/sampleproduct"
@@ -89,5 +90,183 @@ func TestSitePlanBatchScopePostgres(t *testing.T) {
 	values, err := svc.LoadPlainParamValues(ctx, h.EnvID, "local")
 	if err != nil || values["environment||PORT"] != "global" || values["service|api|PORT"] != "local-1" || values["service|worker|PORT"] != "local-2" {
 		t.Errorf("same name in different scopes must remain independent: %v", err)
+	}
+}
+
+func TestSitePlanBatchStatementsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx, svc := t.Context(), *h.Server.SiteService()
+	svc.OnSitePlanSaved = nil
+	seed := sitePlanInput("app")
+	initial, err := svc.SaveSitePlan(ctx, h.EnvID, seed, "actor", "operator", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Count statements, not rows. Existing and new records share one upsert.
+	if _, err := h.DB.ExecContext(ctx, `CREATE TABLE planning_statements(tab text);
+ CREATE FUNCTION count_planning_batch() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN INSERT INTO planning_statements VALUES(TG_TABLE_NAME); RETURN NULL; END $$;
+ CREATE TRIGGER batch_bindings AFTER INSERT ON delivery_site_service_bindings FOR EACH STATEMENT EXECUTE FUNCTION count_planning_batch();
+ CREATE TRIGGER batch_params AFTER INSERT ON delivery_site_param_values FOR EACH STATEMENT EXECUTE FUNCTION count_planning_batch();
+ CREATE TRIGGER batch_history AFTER INSERT ON delivery_param_history FOR EACH STATEMENT EXECUTE FUNCTION count_planning_batch()`); err != nil {
+		t.Fatal(err)
+	}
+	seed.Bindings[0] = initial.Bindings[0]
+	seed.Bindings[0].Replicas = 3
+	seed.Bindings = append(seed.Bindings, site.ServiceBinding{ServiceName: "web", Hosts: []string{"web1", "web2"}, Port: 8081, Spec: map[string]string{"cpuApply": "500m"}}, site.ServiceBinding{ServiceName: "worker", WorkPath: " /tmp/work "})
+	seed.Parameters[0].Value = "9090"
+	seed.Parameters = append(seed.Parameters, site.ParamValueInput{Key: "PORT", Scope: "service", Service: "web", Value: "8081"}, site.ParamValueInput{Key: "LOGIN", Sensitive: true, Value: "synthetic-credential"}, site.ParamValueInput{Key: "OMITTED", Sensitive: true})
+	view, err := svc.SaveSitePlan(ctx, h.EnvID, seed, "actor", "operator", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Bindings) != 3 || len(view.Parameters) != 3 {
+		t.Fatalf("bindings=%d parameters=%d", len(view.Bindings), len(view.Parameters))
+	}
+	for _, b := range view.Bindings {
+		switch b.ServiceName {
+		case "db":
+			if b.ID != initial.Bindings[0].ID || b.Replicas != 3 || !b.UpdatedAt.After(initial.Bindings[0].UpdatedAt) {
+				t.Error("changed binding lost identity or revision")
+			}
+		case "web":
+			if b.Replicas != 2 || len(b.Hosts) != 2 || b.Port != 8081 || b.Spec["cpuApply"] != "500m" {
+				t.Error("batch lost service fields")
+			}
+		case "worker":
+			if b.WorkPath != "/tmp/work" || b.Replicas != 1 || len(b.Hosts) != 0 || len(b.Spec) != 0 {
+				t.Error("missing binding defaults")
+			}
+		default:
+			t.Fatal("unexpected service")
+		}
+	}
+	var types, statements, history, updates, hidden int
+	if err := h.DB.QueryRowContext(ctx, `SELECT (SELECT count(DISTINCT tab) FROM planning_statements),
+ (SELECT count(*) FROM planning_statements),count(*),count(*) FILTER (WHERE action='update'),
+ count(*) FILTER (WHERE sensitive AND param_key='LOGIN' AND new_value='已设置' AND old_value='')
+ FROM delivery_param_history WHERE env_id=$1 AND (description='app' OR scope='app')`, h.EnvID).Scan(&types, &statements, &history, &updates, &hidden); err != nil {
+		t.Fatal(err)
+	}
+	if history != 8 || updates != 2 || hidden != 1 {
+		t.Fatalf("history=%d updates=%d hidden=%d", history, updates, hidden)
+	}
+	if types != 3 || statements != 3 {
+		t.Errorf("expected one insert per table, got %d statements on %d tables", statements, types)
+	}
+	// The binding updated above makes this whole draft stale.
+	if _, err := svc.SaveSitePlan(ctx, h.EnvID, seed, "actor", "operator", "user"); err == nil {
+		t.Fatal("stale batch accepted")
+	}
+	seed.Bindings[0].UpdatedAt = time.Time{}
+	seed.Bindings[0].ID = "replaced"
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", seed, http.StatusConflict, nil)
+	if err := h.DB.QueryRowContext(ctx, "SELECT count(*) FROM planning_statements").Scan(&statements); err != nil || statements != 3 {
+		t.Fatalf("rejected batch changed the plan: statements=%d err=%v", statements, err)
+	}
+}
+
+func TestSitePlanBatchShortPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx, svc := t.Context(), *h.Server.SiteService()
+	calls := 0
+	svc.OnSitePlanSaved = func(context.Context, string, string, string, []site.ServiceBinding, string) { calls++ }
+	for _, check := range []struct{ name, event, table, condition string }{
+		{"bindings", "UPDATE", "delivery_site_service_bindings", "NEW.service_name='web'"},
+		{"params", "UPDATE", "delivery_site_param_values", "NEW.param_key='SECOND'"},
+		{"history", "INSERT", "delivery_param_history", "NEW.param_key='SECOND'"},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			req := sitePlanInput(check.name)
+			req.Bindings = append(req.Bindings, site.ServiceBinding{ServiceName: "web", Replicas: 3})
+			req.Parameters = append(req.Parameters, site.ParamValueInput{Key: "SECOND", Value: "initial"})
+			if _, err := svc.SaveSitePlan(ctx, h.EnvID, req, "op", "operator", "user"); err != nil {
+				t.Fatal(err)
+			}
+			before := calls
+			suppressSiteWrite(t, h.DB, check.event, check.table, check.condition)
+			req.Bindings[0].Replicas, req.Bindings[1].Replicas = 5, 6
+			req.Parameters[0].Value, req.Parameters[1].Value = "updated", "updated"
+			view, err := svc.SaveSitePlan(ctx, h.EnvID, req, "op", "operator", "user")
+			if err == nil || view.EnvID != "" || calls != before {
+				t.Fatal("incomplete write reported as saved")
+			}
+			var changes, events int
+			if err := h.DB.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM delivery_site_service_bindings WHERE env_id=$1 AND product=$2 AND replicas>3)+
+ (SELECT count(*) FROM delivery_site_param_values WHERE env_id=$1 AND product=$2 AND value_text='updated')+
+ (SELECT count(*) FROM delivery_param_history WHERE env_id=$1 AND (description=$2 OR scope=$2) AND action='update'),
+ (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='site.plan.save')`, h.EnvID, req.Product).Scan(&changes, &events); err != nil || changes != 0 || events != 1 {
+				t.Fatalf("after rollback changes=%d events=%d err=%v", changes, events, err)
+			}
+		})
+	}
+}
+
+func TestSitePlanWaitRevisionPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx, svc := t.Context(), *h.Server.SiteService()
+	svc.OnSitePlanSaved = nil
+	req := sitePlanInput("waiting")
+	if _, err := svc.SaveSitePlan(ctx, h.EnvID, req, "op", "operator", "user"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(json_build_array('site-plan',$1::text,$2::text)::text,0))`, h.EnvID, req.Product); err != nil {
+		t.Fatal(err)
+	}
+	type response struct {
+		view site.SitePlanView
+		err  error
+	}
+	done := make(chan response, 1)
+	req.Bindings[0].Replicas = 5
+	req.Parameters[0].Value = "new"
+	go func() {
+		got, err := svc.SaveSitePlan(ctx, h.EnvID, req, "op", "operator", "user")
+		done <- response{got, err}
+	}()
+	until := time.Now().Add(10 * time.Second)
+	for {
+		var waiting bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("save did not wait for prior writer")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var prior time.Time
+	if err := tx.QueryRowContext(ctx, `UPDATE delivery_site_service_bindings SET replicas=4,updated_at=clock_timestamp() WHERE env_id=$1 AND product=$2 RETURNING updated_at`, h.EnvID, req.Product).Scan(&prior); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_site_param_values SET value_text='intermediate',updated_at=$3 WHERE env_id=$1 AND product=$2`, h.EnvID, req.Product, prior); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-done:
+		if r.err != nil || len(r.view.Bindings) != 1 || len(r.view.Parameters) != 1 {
+			t.Fatalf("save failed: %v", r.err)
+		}
+		if !r.view.Bindings[0].UpdatedAt.After(prior) || !r.view.Parameters[0].UpdatedAt.After(prior) {
+			t.Error("revision moved backward while waiting for a previous save")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("save still blocked")
+	}
+	var n int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_param_history WHERE env_id=$1 AND category='site_plan' AND description=$2 AND old_value='intermediate' AND new_value='new' AND created_at>$3`, h.EnvID, req.Product, prior).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("history following prior save=%d err=%v", n, err)
 	}
 }
