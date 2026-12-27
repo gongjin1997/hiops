@@ -603,12 +603,12 @@ func (s *Server) ExecutionService() *execution.Service {
 			DB:            root.DB,
 			CredentialKey: root.options.Delivery.CredentialKey,
 			SiteService:   siteSvc,
-			LoadParamSnapshot: func(ctx context.Context, snapshotID, serviceName string) (map[string]string, error) {
+			LoadParamSnapshot: func(ctx context.Context, snapshotID, versionID, serviceName string) (map[string]string, error) {
 				snap, err := workflow.LoadParamSnapshotByID(ctx, root.DB, root.options.Delivery.CredentialKey, snapshotID)
 				if err != nil {
 					return nil, err
 				}
-				return workflow.FlattenSnapshotParams(snap.Plain, serviceName), nil
+				return site.ParamsForService(snap.Plain, versionID, serviceName), nil
 			},
 		})
 		root.execSvc = execution.NewService(execution.Options{

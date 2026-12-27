@@ -128,7 +128,7 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 
 	// ---- Case 2 & 4: Spaces + Chinese value verbatim, AND same script digest upgraded with an added param ----
 	// Use the EXACT SAME script file & SHA-256 in v1.0.0 and v1.1.0!
-	sameScript := "#!/bin/sh\nset -eu\nprintf 'site=[%s] extra=[%s] act=[%s] svc=[%s] ver=[%s] host=[%s]\\n' \"${SITE_LABEL}\" \"${EXTRA_TAG-unset}\" \"${HIOPS_ACTION}\" \"${HIOPS_SERVICE}\" \"${HIOPS_VERSION}\" \"${HIOPS_HOST}\"\n"
+	sameScript := "#!/bin/sh\nset -eu\nprintf 'site=[%s] extra=[%s] tag=[%s] act=[%s] svc=[%s] ver=[%s] host=[%s]\\n' \"${SITE_LABEL}\" \"${EXTRA_TAG-unset}\" \"${RELEASE_TAG-unset}\" \"${HIOPS_ACTION}\" \"${HIOPS_SERVICE}\" \"${HIOPS_VERSION}\" \"${HIOPS_HOST}\"\n"
 	sameScriptSHA := sha256Hex(sameScript)
 	artV1 := "payload-v1\n"
 	artV2 := "payload-v2\n"
@@ -147,7 +147,7 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 			"artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 300,
 		}},
 		"parameters": []map[string]any{{
-			"key": "SITE_LABEL", "scope": "environment", "type": "string", "required": true, "description": "现场标签",
+			"key": "SITE_LABEL", "scope": "environment", "type": "string", "required": true, "description": "现场标签", "defaultValue": "site-fallback",
 		}},
 		"scripts": []map[string]any{{
 			"name": "echo-svc-deploy", "service": "echo-svc", "type": "shell", "path": "/deploy.sh", "sha256": sameScriptSHA,
@@ -208,12 +208,13 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 			"artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 300,
 		}},
 		"parameters": []map[string]any{
-			{"key": "SITE_LABEL", "scope": "environment", "type": "string", "required": true, "description": "现场标签"},
+			{"key": "SITE_LABEL", "scope": "environment", "type": "string", "required": true, "description": "现场标签", "defaultValue": "site-fallback"},
 			{"key": "EXTRA_TAG", "scope": "service", "service": "echo-svc", "type": "string", "required": true, "description": "新增参数"},
+			{"key": "RELEASE_TAG", "scope": "service", "service": "echo-svc", "type": "string", "required": true, "defaultValue": "release 1.1.0"},
 		},
 		"scripts": []map[string]any{{
 			"name": "echo-svc-deploy", "service": "echo-svc", "type": "shell", "path": "/deploy.sh", "sha256": sameScriptSHA,
-			"params": []string{"SITE_LABEL", "EXTRA_TAG"},
+			"params": []string{"SITE_LABEL", "EXTRA_TAG", "RELEASE_TAG"},
 		}},
 	}, map[string]string{"/svc.conf": artV2, "/deploy.sh": sameScript})
 
@@ -247,8 +248,8 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 	if err := h.DB.QueryRowContext(ctx, `SELECT coalesce(t.output_json::text,'') FROM exec_targets t JOIN exec_steps s ON s.id=t.step_id WHERE t.run_id=$1 AND s.executor_type='script' LIMIT 1`, sU2.ExecutionRunID).Scan(&outU2); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(outU2, "extra=[新增参数-2026]") || !strings.Contains(outU2, "act=[upgrade]") {
-		t.Fatalf("Case 4: expected new param EXTRA_TAG and act=upgrade in output, got: %s", outU2)
+	if !strings.Contains(outU2, "site=["+chineseVal+"] extra=[新增参数-2026] tag=[release 1.1.0]") || !strings.Contains(outU2, "act=[upgrade]") {
+		t.Fatalf("Case 4: expected explicit SITE_LABEL, EXTRA_TAG, frozen RELEASE_TAG and act=upgrade in output, got: %s", outU2)
 	}
 
 	// ---- Case 5: Parameter > 2048 bytes fails clearly with file-delivery hint ----

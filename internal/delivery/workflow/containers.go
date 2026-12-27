@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"hiops/internal/delivery/k8s"
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
@@ -64,7 +65,7 @@ func (s *Service) validateContainersTx(ctx context.Context, tx *sql.Tx, p Projec
 			EnvID: p.EnvID, ServiceName: it.ServiceName, RevisionID: rev.ID,
 			Namespace: cluster.Namespace, RegistryHost: cluster.ImageRegistryHost,
 			Replicas: it.Replicas, Spec: it.Spec,
-			Params: FlattenSnapshotParams(plain, it.ServiceName), VersionArtifacts: pv.Artifacts,
+			Params: site.ParamsForService(plain, it.ToVersionID, it.ServiceName), VersionArtifacts: pv.Artifacts,
 		})
 		if err != nil || !strings.EqualFold(bundle.RenderDigest, it.RenderDigest) {
 			return manifestConflict(it.ServiceName, "K8S_RENDER_DIGEST_MISMATCH",

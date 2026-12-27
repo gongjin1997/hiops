@@ -24,10 +24,11 @@ const sealedSnapshotPrefix = "sealed:"
 // ParamSnapshot represents a frozen encrypted snapshot of site parameter values
 // bound to a delivery project execution (B05).
 type ParamSnapshot struct {
-	ID       string
-	Digest   string
-	Plain    map[string]string
-	Redacted []RedactedParamEntry
+	ID           string
+	Digest       string
+	sourceDigest string            // Shared saved inputs for admission, before version-specific defaults.
+	Plain        map[string]string `json:"-"`
+	Redacted     []RedactedParamEntry
 }
 
 func (s *Service) effectiveCredentialKey() string {
@@ -124,26 +125,6 @@ func openSnapshotValues(credKey, snapshotID, valuesEnc string) (map[string]strin
 	return out, nil
 }
 
-// FlattenSnapshotParams resolves environment-level and service-specific parameter keys
-// (stored as "environment||KEY" and "service|<svc>|KEY") into a flat map for one service.
-func FlattenSnapshotParams(plain map[string]string, serviceName string) map[string]string {
-	flat := make(map[string]string, len(plain))
-	for k, v := range plain {
-		if after, ok := strings.CutPrefix(k, "environment||"); ok {
-			flat[after] = v
-		}
-	}
-	if svc := strings.TrimSpace(serviceName); svc != "" {
-		svcPrefix := "service|" + svc + "|"
-		for k, v := range plain {
-			if after, ok := strings.CutPrefix(k, svcPrefix); ok {
-				flat[after] = v
-			}
-		}
-	}
-	return flat
-}
-
 // LoadParamSnapshotByID loads and decrypts a delivery parameter snapshot by ID.
 // Used by execution adapters (sqlTool, script) at dispatch time so plaintext secrets never live in exec_steps.input_json.
 func LoadParamSnapshotByID(ctx context.Context, db *sql.DB, credKey, snapshotID string) (ParamSnapshot, error) {
@@ -173,25 +154,31 @@ FROM delivery_v2_param_snapshots WHERE id=$1`, snapshotID).Scan(
 	return snap, nil
 }
 
-func projectDisplayParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem, entries []site.ParamSnapshotEntry) ([]RedactedParamEntry, error) {
-	if len(entries) != 0 {
-		ids, labels := map[string]bool{}, map[string]bool{}
-		add := func(id, label string) {
-			if id != "" {
-				ids[id] = true
-			} else if label != "" {
-				labels[label] = true
-			}
-		}
-		add(proj.TargetVersionID, proj.TargetVersion)
-		for _, item := range items {
-			add(item.ToVersionID, item.ToVersion)
-		}
-		if err := site.MaskSnapshotParamsTx(ctx, tx, proj.EnvID, proj.Product,
-			slices.Collect(maps.Keys(ids)), slices.Collect(maps.Keys(labels)), entries); err != nil {
-			return nil, paramsUnavailableError(err)
+func projectParameterVersions(proj Project, items []PlanItem) ([]string, []string) {
+	ids, labels := map[string]bool{}, map[string]bool{}
+	add := func(id, label string) {
+		if id != "" {
+			ids[id] = true
+		} else if label != "" {
+			labels[label] = true
 		}
 	}
+	add(proj.TargetVersionID, proj.TargetVersion)
+	for _, it := range items {
+		add(it.ToVersionID, it.ToVersion)
+	}
+	return slices.Sorted(maps.Keys(ids)), slices.Sorted(maps.Keys(labels))
+}
+
+func projectDisplayParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem, entries []site.ParamSnapshotEntry) ([]RedactedParamEntry, error) {
+	ids, labels := projectParameterVersions(proj, items)
+	if err := site.MaskSnapshotParamsTx(ctx, tx, proj.EnvID, proj.Product, ids, labels, entries); err != nil {
+		return nil, paramsUnavailableError(err)
+	}
+	return displayParameters(entries)
+}
+
+func displayParameters(entries []site.ParamSnapshotEntry) ([]RedactedParamEntry, error) {
 	out := make([]RedactedParamEntry, len(entries))
 	for i, entry := range entries {
 		if strings.TrimSpace(entry.Key) == "" {
@@ -206,17 +193,18 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 	if s.SiteService == nil {
 		return ParamSnapshot{}, paramsUnavailableError(errors.New("未挂载现场参数服务"))
 	}
-	plain, siteRedacted, digest, err := s.SiteService.LoadParamSnapshotDataTx(ctx, tx, proj.EnvID, proj.Product)
+	ids, labels := projectParameterVersions(proj, items)
+	frozen, err := s.SiteService.FreezeParametersTx(ctx, tx, proj.EnvID, proj.Product, ids, labels)
 	if err != nil {
 		return ParamSnapshot{}, paramsUnavailableError(err)
 	}
-	redacted, err := projectDisplayParamsTx(ctx, tx, proj, items, siteRedacted)
+	redacted, err := displayParameters(frozen.Entries)
 	if err != nil {
 		return ParamSnapshot{}, err
 	}
 	snapID := store.UID()
 	now := time.Now().UTC()
-	valuesEnc, err := sealSnapshotValues(s.effectiveCredentialKey(), snapID, plain)
+	valuesEnc, err := sealSnapshotValues(s.effectiveCredentialKey(), snapID, frozen.Plain)
 	if err != nil {
 		return ParamSnapshot{}, paramsUnavailableError(err)
 	}
@@ -227,15 +215,16 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 	if err := writePlanRows(ctx, tx, 1, `INSERT INTO delivery_v2_param_snapshots(
  id, project_id, created_at, digest, values_enc, redacted_json
 ) VALUES($1,$2,$3,$4,$5,$6)`,
-		snapID, proj.ID, now, digest, valuesEnc, redJSON,
+		snapID, proj.ID, now, frozen.Digest, valuesEnc, redJSON,
 	); err != nil {
 		return ParamSnapshot{}, paramsUnavailableError(err)
 	}
 	return ParamSnapshot{
-		ID:       snapID,
-		Digest:   digest,
-		Plain:    plain,
-		Redacted: redacted,
+		ID:           snapID,
+		Digest:       frozen.Digest,
+		sourceDigest: frozen.SourceDigest,
+		Plain:        frozen.Plain,
+		Redacted:     redacted,
 	}, nil
 }
 

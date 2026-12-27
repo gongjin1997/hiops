@@ -307,6 +307,7 @@ type RollbackArtifact struct {
 
 // RedactedParamEntry captures a parameter snapshot entry with secrets redacted as "已设置".
 type RedactedParamEntry struct {
+	VersionID   string `json:"versionId,omitempty" label:"仅该版本生效的默认值所属版本编号"`
 	Scope       string `json:"scope" label:"作用域"`
 	ServiceName string `json:"serviceName,omitempty" label:"服务名称"`
 	Key         string `json:"key" label:"参数名"`

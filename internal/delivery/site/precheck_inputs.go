@@ -128,9 +128,9 @@ func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, pro
 	if err != nil {
 		return precheckPlan{}, err
 	}
-	params, _, err := s.loadPlainParamMapTx(ctx, tx, envID, product)
+	params, err := s.LoadPlainParamValuesTx(ctx, tx, envID, product)
 	if err != nil {
-		return precheckPlan{}, &paramReadError{err}
+		return precheckPlan{}, err
 	}
 	certs, err := listCertificates(ctx, tx, envID)
 	if err != nil {

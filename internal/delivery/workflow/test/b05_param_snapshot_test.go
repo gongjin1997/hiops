@@ -105,6 +105,10 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	}
 	kit.ManifestV2.Parameters = append(kit.ManifestV2.Parameters, sampleproduct.ParamDefinition{
 		Key: "LEGACY_LABEL", Scope: "service", Service: "auth-svc", Type: "secret",
+	}, sampleproduct.ParamDefinition{
+		Key: "SITE_TITLE", Scope: "environment", Type: "string", DefaultValue: "frozen-site-title",
+	}, sampleproduct.ParamDefinition{
+		Key: "PROTECTED_LABEL", Scope: "service", Service: "auth-svc", Type: "secret", DefaultValue: "frozen-hidden-label",
 	})
 	raw, err := json.Marshal(kit.ManifestV2)
 	if err != nil {
@@ -238,7 +242,9 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	}
 	var protected bool
 	if err := h.DB.QueryRowContext(ctx, `SELECT redacted_json::text NOT LIKE '%retained-label%'
- AND redacted_json::text LIKE '%public-label%' FROM delivery_v2_param_snapshots WHERE id=$1`,
+ AND redacted_json::text LIKE '%public-label%'
+ AND redacted_json::text NOT LIKE '%frozen-hidden-label%'
+ AND redacted_json::text LIKE '%frozen-site-title%' FROM delivery_v2_param_snapshots WHERE id=$1`,
 		started.ParamSnapshotID).Scan(&protected); err != nil || !protected {
 		t.Errorf("snapshot did not apply version protection by scope: %v", err)
 	}
@@ -268,7 +274,7 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 			rows.Close()
 			t.Fatalf("Case 3: step (%s) input_json missing paramSnapshotId", exType)
 		}
-		for _, forbidden := range []string{`"params"`, `"password"`, pgPass, "18080", "29999"} {
+		for _, forbidden := range []string{`"params"`, `"password"`, pgPass, "18080", "29999", "frozen-site-title", "frozen-hidden-label"} {
 			if forbidden != "" && strings.Contains(inputText, forbidden) {
 				rows.Close()
 				t.Fatalf("Case 3: step (%s) input_json leaked parameter data", exType)
@@ -329,7 +335,14 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	foundPort := ""
 	foundPwd := ""
 	legacySeen := 0
+	var title, hidden string
 	for _, p := range snap.RedactedParams {
+		if p.Key == "SITE_TITLE" && !p.Sensitive {
+			title = p.Value
+		}
+		if p.Key == "PROTECTED_LABEL" && p.Sensitive {
+			hidden = p.Value
+		}
 		if p.Key == "LEGACY_LABEL" {
 			legacySeen++
 			if p.Scope == "service" && (!p.Sensitive || p.Value != "已设置") ||
@@ -343,6 +356,9 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		if p.Key == "DB_PASSWORD" {
 			foundPwd = p.Value
 		}
+	}
+	if title != "frozen-site-title" || hidden != "已设置" {
+		t.Error("defaults missing or incorrectly masked in acceptance")
 	}
 	if foundPort != "18080" {
 		t.Fatalf("Case 2: acceptance report SERVICE_PORT_BASE=%q, want frozen value 18080", foundPort)
@@ -388,6 +404,10 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	saveParams("31337")
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product": sampleproduct.ProductCode, "versionId": v100.ID,
+		"parameters": []map[string]any{{"key": "SITE_TITLE", "scope": "environment", "value": "updated-title"}},
+	}, http.StatusOK, nil)
 
 	t.Run("retry_latest_decrypt", func(t *testing.T) {
 		badKey(t, &h.Server.SiteService().CredentialKey)
@@ -416,10 +436,17 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		t.Fatalf("Case 4: retry failed with status %s", done.Status)
 	}
 	refreshed, err := workflow.LoadParamSnapshotByID(ctx, h.DB, h.Server.WorkflowService().CredentialKey, retried.ParamSnapshotID)
-	if err != nil || workflow.FlattenSnapshotParams(refreshed.Plain, "cfg-core")["SERVICE_PORT_BASE"] != "31337" {
+	if err != nil || site.ParamsForService(refreshed.Plain, v100.ID, "cfg-core")["SERVICE_PORT_BASE"] != "31337" || refreshed.Plain["environment||SITE_TITLE"] != "updated-title" {
 		t.Fatal("Case 4: refreshed snapshot did not capture the new service port")
 	}
 
+	frozen, err := workflow.LoadParamSnapshotByID(ctx, h.DB, h.Server.WorkflowService().CredentialKey, oldSnapID)
+	if err != nil || frozen.Plain["environment||SITE_TITLE"] != "frozen-site-title" || frozen.Plain["service|auth-svc|PROTECTED_LABEL"] != "frozen-hidden-label" {
+		t.Fatal("retry changed original defaults")
+	}
+	if raw, err := json.Marshal(frozen); err != nil || strings.Contains(string(raw), "frozen-hidden-label") {
+		t.Error("plain snapshot map leaked to JSON")
+	}
 	var oldDig, newDig string
 	_ = h.DB.QueryRowContext(ctx, `SELECT digest FROM delivery_v2_param_snapshots WHERE id=$1`, oldSnapID).Scan(&oldDig)
 	_ = h.DB.QueryRowContext(ctx, `SELECT digest FROM delivery_v2_param_snapshots WHERE id=$1`, retried.ParamSnapshotID).Scan(&newDig)
@@ -451,5 +478,76 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	}
 	if strings.Contains(scrubbed, "leaked") || strings.Contains(scrubbed, `"password"`) || strings.Contains(scrubbed, `"params"`) {
 		t.Fatalf("v154 migration failed to scrub legacy exec_steps.input_json: %s", scrubbed)
+	}
+}
+
+// The same service is rolling back on two hosts to distinct versions.
+// Their shared site values are identical. Their defaults are not.
+func TestSnapshotMultiVersionDefaultsPostgres(t *testing.T) {
+	f := newPlanRegistry(t, false)
+	h, ctx := f.h, t.Context()
+	for i, pv := range f.versions[:2] {
+		planExec(t, h.DB, `INSERT INTO delivery_version_params(id,version_id,param_key,scope,service_name,param_type,default_value) VALUES
+ ($1||'a',$1,'TITLE','environment','','string',$2),
+ ($1||'b',$1,'TITLE','service','lab',$3,$4),
+ ($1||'c',$1,'EXPLICIT','environment','','string','ignored')`, pv.ID, "environment-"+pv.Version, []string{"secret", "string"}[i], "private-"+pv.Version)
+	}
+	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,env_id,product,scope,service_name,param_key,value_text)
+ VALUES('common',$1,$2,'environment','','EXPLICIT','shared')`, h.EnvID, f.project.Product)
+	f.plan(t, "/plan")
+	f.stageAdmission(t)
+	var started workflow.Project
+	h.API("POST", f.path+"/actions/start", map[string]any{}, 202, &started)
+	if len(started.PlanItems) != 2 || started.ParamSnapshotID == "" {
+		t.Fatal("missing two-version snapshot")
+	}
+	var redacted, encrypted, steps string
+	if err := h.DB.QueryRowContext(ctx, `SELECT redacted_json::text,values_enc,
+ (SELECT string_agg(input_json::text,'') FROM exec_steps WHERE run_id=$2)
+ FROM delivery_v2_param_snapshots WHERE id=$1`, started.ParamSnapshotID, started.ExecutionRunID).Scan(&redacted, &encrypted, &steps); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(encrypted, "sealed:") || strings.Contains(encrypted+redacted+steps, "private-") || strings.Contains(steps, "environment-") {
+		t.Fatal("version defaults must stay out of execution input and preserve the strictest classification")
+	}
+	var entries []struct {
+		VersionID, Scope, ServiceName, Key, Value string
+		Sensitive                                 bool
+	}
+	if err := json.Unmarshal([]byte(redacted), &entries); err != nil || len(entries) != 5 {
+		t.Fatalf("expected one shared value and two defaults per version, got %d", len(entries))
+	}
+	for _, pv := range f.versions[:2] {
+		var env, service bool
+		for _, e := range entries {
+			if e.Key != "TITLE" || e.VersionID != pv.ID {
+				continue
+			}
+			switch e.Scope {
+			case "environment":
+				env = e.Value == "environment-"+pv.Version && !e.Sensitive
+			case "service":
+				service = e.ServiceName == "lab" && e.Sensitive && e.Value == "已设置"
+			}
+		}
+		if !env || !service {
+			t.Errorf("incorrect display entries for %s", pv.Version)
+		}
+	}
+	planExec(t, h.DB, `UPDATE delivery_version_params SET default_value='later' WHERE param_key='TITLE'`)
+	planExec(t, h.DB, `UPDATE delivery_site_param_values SET value_text='later' WHERE id='common'`)
+	snap, err := workflow.LoadParamSnapshotByID(ctx, h.DB, h.Server.WorkflowService().CredentialKey, started.ParamSnapshotID)
+	if err != nil || snap.Digest == "" || snap.Plain["environment||EXPLICIT"] != "shared" {
+		t.Fatal("later edits changed the shared frozen value")
+	}
+	for _, pv := range f.versions[:2] {
+		own := site.ParamsForService(snap.Plain, pv.ID, "lab")
+		other := site.ParamsForService(snap.Plain, pv.ID, "other")
+		if own["TITLE"] != "private-"+pv.Version || other["TITLE"] != "environment-"+pv.Version || own["EXPLICIT"] != "shared" || len(own) != 2 {
+			t.Errorf("incorrect frozen service or environment defaults for %s", pv.Version)
+		}
+	}
+	if _, ok := site.ParamsForService(snap.Plain, "another-version", "lab")["TITLE"]; ok {
+		t.Error("defaults from a different version were applied")
 	}
 }

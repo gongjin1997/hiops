@@ -3175,6 +3175,7 @@ export interface RedactedParamEntry {
   sensitive: boolean;
   serviceName?: string;
   value: string;
+  versionId?: string;
 }
 
 export interface RegionRule {

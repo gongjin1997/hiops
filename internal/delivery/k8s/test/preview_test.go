@@ -13,6 +13,7 @@ import (
 
 	"hiops/internal/app"
 	"hiops/internal/delivery/k8s"
+	"hiops/internal/delivery/site"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/testkit/sampleproduct"
@@ -329,6 +330,47 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	if err := h.DB.QueryRowContext(ctx, `SELECT content FROM delivery_k8s_manifest_revisions WHERE id=$1`, rev.ID).Scan(&persisted); err != nil || persisted != previewSource {
 		t.Fatal("preview changed source")
 	}
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status)
+ VALUES('owner',$1,'old inputs','preview-product','deploy','draft')`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	// The same name can have two defaults in a rollback. Only the
+	// selected version may be used. A missing display entry stays masked.
+	entries := []site.ParamSnapshotEntry{
+		{VersionID: "v1", Scope: "service", ServiceName: "local", Key: "BANNER", Value: "service-value"},
+		{VersionID: "v2", Scope: "service", ServiceName: "local", Key: "BANNER", Value: "other-default"},
+	}
+	values, err := json.Marshal(map[string]string{
+		entries[0].SnapshotKey(): entries[0].Value,
+		entries[1].SnapshotKey(): entries[1].Value,
+		"environment||BANNER":    "global-value",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id, display string
+		n           int
+	}{{"many", "service-value", 2}, {"incomplete", "已脱敏", 0}} {
+		data, err := keyring.SealCredential(h.Server.SiteService().CredentialKey, "delivery_param_snapshot:"+tc.id, string(values))
+		if err != nil {
+			t.Fatal(err)
+		}
+		metadata, err := json.Marshal(entries[:tc.n])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json)
+ VALUES($1,'owner','sample',$2,$3)`, tc.id, "sealed:"+base64.StdEncoding.EncodeToString(data), string(metadata)); err != nil {
+			t.Fatal(err)
+		}
+		req := in
+		req.ParamsRef = tc.id
+		got := preview(req)
+		if got.RenderDigest != second.RenderDigest || !strings.Contains(got.RedactedContent, "中文 "+tc.display+" "+tc.display) || strings.Contains(got.RedactedContent, "other-default") {
+			t.Errorf("preview mixed the frozen versions or lost redaction for %s", tc.id)
+		}
+	}
 	// A newer version protects a parameter previously saved as ordinary text.
 	// Mask both current and frozen input without changing the rendered result.
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_version_params
@@ -338,10 +380,6 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	encoded, err := keyring.SealCredential(h.Server.SiteService().CredentialKey, "delivery_param_snapshot:old-preview",
 		`{"service|local|BANNER":"service-value"}`)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status)
- VALUES('owner',$1,'old inputs','preview-product','deploy','draft')`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json)
@@ -361,7 +399,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	frozen := in
 	frozen.ParamsRef = "old-empty"
 	ensureSafe(requirePreviewField(t, h, path, frozen, "paramsRef"))
-	for _, ref := range []string{"current", "old-preview"} {
+	for _, ref := range []string{"current", "old-preview", "many", "incomplete"} {
 		req := in
 		req.ParamsRef = ref
 		got := preview(req)

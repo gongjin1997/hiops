@@ -87,7 +87,7 @@ func TestSitePlanBatchScopePostgres(t *testing.T) {
 	if callbacks != 1 || len(view.Bindings) != 1 || view.Bindings[0].ServiceName != "api" || view.Bindings[0].Replicas != 2 {
 		t.Fatalf("callbacks=%d bindings=%d", callbacks, len(view.Bindings))
 	}
-	values, err := svc.LoadPlainParamValues(ctx, h.EnvID, "local")
+	values, err := readSavedValues(t, h, "local")
 	if err != nil || values["environment||PORT"] != "global" || values["service|api|PORT"] != "local-1" || values["service|worker|PORT"] != "local-2" {
 		t.Errorf("same name in different scopes must remain independent: %v", err)
 	}

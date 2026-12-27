@@ -20,6 +20,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/delivery/k8s"
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/deploy/hostaction"
@@ -159,7 +160,13 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 		if err != nil {
 			return execution.DispatchResult{}, fmt.Errorf("加载 sqlTool 参数快照失败: %w", err)
 		}
-		flat := workflow.FlattenSnapshotParams(snap.Plain, in.ServiceName)
+		// A rollback runs SQL from the source version against the
+		// database selected by the approved destination plan.
+		versionID := in.VersionID
+		if in.IsRollback {
+			versionID = in.RollbackChain[len(in.RollbackChain)-1].ToVersionID
+		}
+		flat := site.ParamsForService(snap.Plain, versionID, in.ServiceName)
 		urlKey := strings.TrimSpace(in.ConnectionURLParam)
 		if urlKey == "" {
 			urlKey = "DB_JDBC_URL"
@@ -435,6 +442,7 @@ WHERE project_id=$1 AND id=$2 AND name=$3 AND disabled_at IS NULL AND retired_at
 func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
 		ServiceName     string            `json:"serviceName"`
+		VersionID       string            `json:"versionId"`
 		Version         string            `json:"version"`
 		FromVersion     string            `json:"fromVersion"`
 		Action          string            `json:"action"`
@@ -480,7 +488,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		if serr != nil {
 			return execution.DispatchResult{}, fmt.Errorf("加载脚本参数快照失败: %w", serr)
 		}
-		flatParams = workflow.FlattenSnapshotParams(snap.Plain, in.ServiceName)
+		flatParams = site.ParamsForService(snap.Plain, in.VersionID, in.ServiceName)
 	}
 	for k, v := range in.Params {
 		if _, exists := flatParams[k]; !exists {
@@ -1006,7 +1014,7 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 		if err != nil {
 			return execution.DispatchResult{}, fmt.Errorf("加载服务检查参数快照失败: %w", err)
 		}
-		for k, v := range workflow.FlattenSnapshotParams(snap.Plain, in.ServiceName) {
+		for k, v := range site.ParamsForService(snap.Plain, in.VersionID, in.ServiceName) {
 			params[k] = v
 		}
 	}

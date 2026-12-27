@@ -30,7 +30,12 @@ func TestPrecheckEffectiveParameterDigestPostgres(t *testing.T) {
 	exec(`INSERT INTO delivery_site_param_values(id,env_id,product,scope,service_name,param_key,value_text) VALUES
  ('env',$1,'fallback','environment','','LABEL','saved'),
  ('svc',$1,'fallback','service','counter','LABEL','  ')`, h.EnvID)
-	_, _, source, err := svc.LoadParamSnapshotData(ctx, h.EnvID, "fallback")
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, source, err := svc.LoadParamSnapshotDataTx(ctx, tx, h.EnvID, "fallback")
+	tx.Rollback()
 	if err != nil || source == "" {
 		t.Fatal("missing site digest")
 	}

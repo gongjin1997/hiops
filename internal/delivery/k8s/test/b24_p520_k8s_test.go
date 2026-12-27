@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"hiops/internal/delivery/k8s"
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
@@ -267,12 +268,12 @@ spec:
 		DB:            h.DB,
 		CredentialKey: h.Server.OptionsForTest().Delivery.CredentialKey,
 		SiteService:   h.Server.SiteService(),
-		LoadParamSnapshot: func(ctx context.Context, snapshotID, serviceName string) (map[string]string, error) {
+		LoadParamSnapshot: func(ctx context.Context, snapshotID, versionID, serviceName string) (map[string]string, error) {
 			snap, err := workflow.LoadParamSnapshotByID(ctx, h.DB, h.Server.OptionsForTest().Delivery.CredentialKey, snapshotID)
 			if err != nil {
 				return nil, err
 			}
-			return workflow.FlattenSnapshotParams(snap.Plain, serviceName), nil
+			return site.ParamsForService(snap.Plain, versionID, serviceName), nil
 		},
 	})
 	freshExecSvc := execution.NewService(execution.Options{

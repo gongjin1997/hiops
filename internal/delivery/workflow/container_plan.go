@@ -43,7 +43,7 @@ func (s *Service) containerInputs(ctx context.Context, p Project, names []string
 		if ok {
 			in.configured = true
 			in.namespace, in.registry = cluster.Namespace, cluster.ImageRegistryHost
-			in.params, _, _, err = s.SiteService.LoadParamSnapshotDataTx(ctx, tx, p.EnvID, p.Product)
+			in.params, err = s.SiteService.LoadPlainParamValuesTx(ctx, tx, p.EnvID, p.Product)
 			if err != nil {
 				return in, paramsUnavailableError(err)
 			}
@@ -99,7 +99,7 @@ func (s *Service) planContainers(ctx context.Context, p Project, items []*PlanIt
 			EnvID: p.EnvID, ServiceName: name, RevisionID: rev.ID,
 			Namespace: in.namespace, RegistryHost: in.registry,
 			Replicas: it.Replicas, Spec: it.Spec,
-			Params: FlattenSnapshotParams(values, name), VersionArtifacts: pv.Artifacts,
+			Params: site.ParamsForService(values, "", name), VersionArtifacts: pv.Artifacts,
 		})
 		if err != nil {
 			issues[name] = fmt.Sprintf("容器服务 %s 渲染容器清单失败：%v", name, err)

@@ -320,24 +320,15 @@ func (a API) previewParams(ctx context.Context, tx *sql.Tx, env, product, svc, v
 		}
 	}
 	// Treat missing sensitivity metadata in historical snapshots as sensitive.
-	public := make(map[string]bool)
-	for _, entry := range entries {
-		k := entry.Scope + "|" + entry.ServiceName + "|" + entry.Key
-		public[k] = !entry.Sensitive && entry.Value == values[k]
+	masked := make(map[string]string, len(values))
+	for key := range values {
+		masked[key] = secretMask
 	}
-	plain, masked := map[string]string{}, map[string]string{}
-	for _, prefix := range []string{"environment||", "service|" + svc + "|"} {
-		for k, v := range values {
-			key, ok := strings.CutPrefix(k, prefix)
-			if !ok {
-				continue
-			}
-			plain[key] = v
-			masked[key] = secretMask
-			if public[k] {
-				masked[key] = v
-			}
+	for _, entry := range entries {
+		key := entry.SnapshotKey()
+		if value, ok := values[key]; ok && !entry.Sensitive && entry.Value == value {
+			masked[key] = value
 		}
 	}
-	return plain, masked, nil
+	return site.ParamsForService(values, versionID, svc), site.ParamsForService(masked, versionID, svc), nil
 }

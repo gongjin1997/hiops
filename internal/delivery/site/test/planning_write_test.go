@@ -12,6 +12,16 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
+func readSavedValues(t *testing.T, h *sampleproduct.ClusterHarness, product string) (map[string]string, error) {
+	t.Helper()
+	tx, err := h.DB.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	return h.Server.SiteService().LoadPlainParamValuesTx(t.Context(), tx, h.EnvID, product)
+}
+
 func sitePlanInput(product string) site.SavePlanRequest {
 	return site.SavePlanRequest{
 		Product:    product,
@@ -260,7 +270,7 @@ func TestSitePlanSensitiveEditPostgres(t *testing.T) {
 		if found != 2 {
 			t.Fatalf("protected rows=%d", found)
 		}
-		values, err := h.Server.SiteService().LoadPlainParamValues(ctx, h.EnvID, "app")
+		values, err := readSavedValues(t, h, "app")
 		if err != nil || values["environment||LOGIN"] != global || values["service|web|LOGIN"] != local {
 			t.Error("stored parameter differs from last non-empty edit")
 		}
@@ -314,7 +324,7 @@ func TestSitePlanSensitiveDefinitionPostgres(t *testing.T) {
 	}
 	assertMasked(view)
 	assertMasked(save("local", ""))
-	values, err := svc.LoadPlainParamValues(ctx, h.EnvID, "app")
+	values, err := readSavedValues(t, h, "app")
 	if err != nil || values["environment||LABEL"] != "original" {
 		t.Fatal("a definition change must retain the existing value")
 	}

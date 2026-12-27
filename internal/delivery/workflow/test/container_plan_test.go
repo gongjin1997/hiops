@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -123,5 +124,26 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
 	frozen, err := h.Server.WorkflowService().GetPlan(t.Context(), h.EnvID, p.ID)
 	if err != nil || frozen.PlanDigest != after.PlanDigest || len(frozen.Items) != 2 || frozen.Items[0].ID != after.Items[0].ID {
 		t.Error("failed planning replaced the previous rows")
+	}
+	// Restoring the original site values permits admission only when the
+	// frozen snapshot renders exactly the defaults shown during planning.
+	planExec(t, h.DB, `UPDATE delivery_site_param_values SET value_text='  ',sensitive=false WHERE id='title'`)
+	recheckContainer(t, h, p.TargetVersionID, p.ID)
+	queued, err := h.Server.WorkflowService().StartExecution(t.Context(), h.EnvID, p.ID, p.CreatedBy, "admin", "user")
+	if err != nil || queued.ParamSnapshotID == "" || queued.Status != workflow.StatusRunning {
+		t.Fatalf("could not reproduce the planned rendering at admission: %v", err)
+	}
+	snap, err := workflow.LoadParamSnapshotByID(t.Context(), h.DB, h.Server.WorkflowService().CredentialKey, queued.ParamSnapshotID)
+	if err != nil || site.ParamsForService(snap.Plain, p.TargetVersionID, "svc-1")["TITLE"] != "initial" ||
+		site.ParamsForService(snap.Plain, p.TargetVersionID, "svc-2")["TITLE"] != "service-default" {
+		t.Fatal("execution lost the approved container parameters")
+	}
+	if len(snap.Redacted) != 2 {
+		t.Fatal("wrong frozen entry count")
+	}
+	for _, e := range snap.Redacted {
+		if !e.Sensitive || e.Value != "已设置" {
+			t.Error("a secret default was exposed")
+		}
 	}
 }

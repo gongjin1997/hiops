@@ -488,12 +488,12 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	}
 	proj.ParamSnapshotID = snap.ID
 
-	if approvedParams != "" && approvedParams != snap.Digest {
+	if approvedParams != "" && approvedParams != snap.sourceDigest {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "启动执行前门控校验未通过",
 			Violations: []httpx.GateViolation{changedParamsViolation()}}
 	}
 
-	if issues := s.admissionPrechecksTx(ctx, tx, proj, items, snap.Digest); len(issues) != 0 {
+	if issues := s.admissionPrechecksTx(ctx, tx, proj, items, snap.sourceDigest); len(issues) != 0 {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "启动执行前门控校验未通过", Violations: issues}
 	}
 
@@ -1355,7 +1355,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	// Both paths must validate the snapshot and the container rendering
 	// before creating a run or resetting any previous attempt.
 	snapID := proj.ParamSnapshotID
-	var oldSnapID, oldDigest, newDigest string
+	var oldSnapID, oldDigest, newDigest, sourceDigest string
 	var plain map[string]string
 	if useLatestParams || snapID == "" && !canReuseRun {
 		oldSnapID = proj.ParamSnapshotID
@@ -1370,6 +1370,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 			return Project{}, err
 		}
 		snapID, newDigest, plain = snap.ID, snap.Digest, snap.Plain
+		sourceDigest = snap.sourceDigest
 		proj.ParamSnapshotID = snapID
 	} else {
 		plain, err = s.readFrozenParamsTx(ctx, tx, proj)
@@ -1378,7 +1379,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		}
 	}
 	// D-06: scope admission to the items retried, after snapshot validation.
-	if issues := s.admissionPrechecksTx(ctx, tx, proj, toRetry, newDigest); len(issues) != 0 {
+	if issues := s.admissionPrechecksTx(ctx, tx, proj, toRetry, sourceDigest); len(issues) != 0 {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "重试前门控校验未通过", Violations: issues}
 	}
 	if err := s.validateContainersTx(ctx, tx, proj, toRetry, pvCache, plain); err != nil {

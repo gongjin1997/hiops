@@ -284,6 +284,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 
 // ParamSnapshotEntry describes one redacted parameter entry captured in a delivery parameter snapshot (B05).
 type ParamSnapshotEntry struct {
+	VersionID   string `json:"versionId,omitempty"`
 	Scope       string `json:"scope"`
 	ServiceName string `json:"serviceName,omitempty"`
 	Key         string `json:"key"`
@@ -291,7 +292,7 @@ type ParamSnapshotEntry struct {
 	Sensitive   bool   `json:"sensitive"`
 }
 
-func (s *Service) loadPlainParamMapTx(ctx context.Context, tx *sql.Tx, envID, product string) (map[string]string, []ParamSnapshotEntry, error) {
+func (s *Service) loadPlainParamMapTx(ctx context.Context, tx *sql.Tx, envID, product string, includeEntries bool) (map[string]string, []ParamSnapshotEntry, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT scope, service_name, param_key, value_text, sensitive
 FROM delivery_site_param_values WHERE env_id=$1 AND product=$2 ORDER BY scope, service_name, param_key`, envID, product)
 	if err != nil {
@@ -315,6 +316,9 @@ FROM delivery_site_param_values WHERE env_id=$1 AND product=$2 ORDER BY scope, s
 			plainVal = dec
 		}
 		out[paramLookupKey(sc, svc, key)] = plainVal
+		if !includeEntries {
+			continue
+		}
 		redVal := plainVal
 		if sens {
 			redVal = "已设置"
@@ -346,33 +350,19 @@ func computeParamDigest(vals map[string]string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// LoadPlainParamValues loads decrypted parameter values (for execution/precheck only, never serialized directly to HTTP).
-func (s *Service) LoadPlainParamValues(ctx context.Context, envID, product string) (map[string]string, error) {
-	vals, _, _, err := s.LoadParamSnapshotData(ctx, envID, product)
+// LoadPlainParamValuesTx reads values for planning and prechecks only.
+// Neither path needs display entries or a separate saved-value digest.
+func (s *Service) LoadPlainParamValuesTx(ctx context.Context, tx *sql.Tx, envID, product string) (map[string]string, error) {
+	vals, _, err := s.loadPlainParamMapTx(ctx, tx, envID, product, false)
 	if err != nil {
 		return nil, &paramReadError{err}
 	}
 	return vals, nil
 }
 
-// LoadParamSnapshotData loads decrypted parameter values, redacted entries, and SHA-256 digest
-// over all plaintext values (including secrets) for B05 frozen parameter snapshots.
-func (s *Service) LoadParamSnapshotData(ctx context.Context, envID, product string) (map[string]string, []ParamSnapshotEntry, string, error) {
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, nil, "", err
-	}
-	defer tx.Rollback()
-	vals, redacted, err := s.loadPlainParamMapTx(ctx, tx, envID, product)
-	if err != nil {
-		return nil, nil, "", err
-	}
-	return vals, redacted, computeParamDigest(vals), nil
-}
-
 // LoadParamSnapshotDataTx runs inside an existing transaction (e.g., B06 StartExecution tx).
 func (s *Service) LoadParamSnapshotDataTx(ctx context.Context, tx *sql.Tx, envID, product string) (map[string]string, []ParamSnapshotEntry, string, error) {
-	vals, redacted, err := s.loadPlainParamMapTx(ctx, tx, envID, product)
+	vals, redacted, err := s.loadPlainParamMapTx(ctx, tx, envID, product, true)
 	if err != nil {
 		return nil, nil, "", err
 	}
