@@ -1402,7 +1402,7 @@ FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 `+lock, envID, projectID))
 	if proj.ExecutionRunID == "" || proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
 		return nil
 	}
-	items, err := loadPlanItemsForUpdate(ctx, tx, envID, projectID)
+	items, err := openReceiptItemsTx(ctx, tx, proj)
 	if err != nil {
 		return err
 	}
@@ -1523,25 +1523,17 @@ func (s *Service) ApplyTargetResultTx(ctx context.Context, tx *sql.Tx, run execu
 	}
 
 	// Bind to the same project and concrete target used by background reconciliation.
-	var it PlanItem
-	var specRaw []byte
-	row := tx.QueryRowContext(ctx, `SELECT id, project_id, env_id, service_name, target_key, target_kind, action,
- from_version, to_version, to_version_id, template_ref, coalesce(template_version,''), coalesce(render_digest,''), artifact_digest, replicas, spec, execution_status, last_error
-FROM delivery_v2_plan_items
-WHERE env_id=$1 AND project_id=$2 AND execution_id=$3 AND execution_step_id=$4
+	it, err := scanReceiptItem(tx.QueryRowContext(ctx, `SELECT `+receiptItemColumns+`
+ FROM delivery_v2_plan_items
+ WHERE env_id=$1 AND project_id=$2 AND execution_id=$3 AND execution_step_id=$4
  AND target_kind=$5 AND target_key=$6 FOR UPDATE`,
-		run.EnvID, run.SourceRef, run.ID, step.ID, kind, key)
-	if err := row.Scan(
-		&it.ID, &it.ProjectID, &it.EnvID, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action,
-		&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.TemplateRef, &it.TemplateVersion, &it.RenderDigest, &it.ArtifactDigest, &it.Replicas, &specRaw,
-		&it.ExecutionStatus, &it.LastError,
-	); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
+		run.EnvID, run.SourceRef, run.ID, step.ID, kind, key))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	_ = json.Unmarshal(specRaw, &it.Spec)
 
 	// Do not repeat inventory and event writes on replay or overwrite
 	// an earlier artifact failure with a downstream cancellation.

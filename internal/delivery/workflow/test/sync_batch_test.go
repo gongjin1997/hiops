@@ -1,8 +1,10 @@
 package workflow_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -69,6 +71,28 @@ func TestDeliverySyncBatchPostgres(t *testing.T) {
         AND i.duration_ms=CASE WHEN i.seq=4 THEN 1234 ELSE 0 END)`).Scan(&valid); err != nil || valid != 100 {
 		t.Errorf("aligned rows=%d err=%v", valid, err)
 	}
+
+	// A terminal item can be held for an independent operation. It is
+	// immutable to this poll and must not block the remaining targets.
+	writer, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Rollback()
+	if _, err := writer.ExecContext(ctx, "SELECT id FROM delivery_v2_plan_items WHERE project_id=$1 AND seq=2 FOR UPDATE", id); err != nil {
+		t.Fatal(err)
+	}
+	planExec(t, h.DB, "UPDATE exec_targets SET status='unconfirmed' WHERE target_key='node-5'")
+	limit, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if err := svc.SyncExecution(limit, h.EnvID, id); err != nil {
+		t.Fatalf("stalled behind a terminal item: %v", err)
+	}
+	var state string
+	if err := h.DB.QueryRowContext(ctx, "SELECT execution_status FROM delivery_v2_plan_items WHERE project_id=$1 AND seq=5", id).Scan(&state); err != nil || state != "unconfirmed" {
+		t.Fatalf("remaining target=%s err=%v", state, err)
+	}
+
 }
 
 func BenchmarkDeliverySyncPostgres(b *testing.B) {

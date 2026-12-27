@@ -218,3 +218,47 @@ func (s *Service) syncPlanReceipts(ctx context.Context, tx *sql.Tx, proj Project
 	}
 	return true, nil
 }
+
+// Polling only needs the binding, progress and inventory inputs. Do not
+// decode check details, dependency graphs or waived history on each poll.
+// Callbacks use this same projection for their inventory writes.
+const receiptItemColumns = `id,project_id,env_id,service_name,target_key,target_kind,action,
+ from_version,to_version,to_version_id,template_ref,coalesce(template_version,''),coalesce(render_digest,''),
+ artifact_digest,replicas,spec,execution_status,last_error,execution_id,execution_step_id,duration_ms,started_at,finished_at`
+
+func scanReceiptItem(row rowScanner) (PlanItem, error) {
+	var it PlanItem
+	var spec []byte
+	err := row.Scan(&it.ID, &it.ProjectID, &it.EnvID, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action,
+		&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.TemplateRef, &it.TemplateVersion, &it.RenderDigest,
+		&it.ArtifactDigest, &it.Replicas, &spec, &it.ExecutionStatus, &it.LastError, &it.ExecutionID, &it.ExecutionStepID,
+		&it.DurationMS, &it.StartedAt, &it.FinishedAt)
+	if err != nil {
+		return PlanItem{}, err
+	}
+	if err := json.Unmarshal(spec, &it.Spec); err != nil {
+		return PlanItem{}, err
+	}
+	return it, nil
+}
+
+func openReceiptItemsTx(ctx context.Context, tx *sql.Tx, proj Project) ([]PlanItem, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT `+receiptItemColumns+`
+ FROM delivery_v2_plan_items
+ WHERE env_id=$1 AND project_id=$2 AND execution_id=$3 AND execution_step_id<>''
+   AND execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')
+ ORDER BY seq,id FOR UPDATE`, proj.EnvID, proj.ID, proj.ExecutionRunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PlanItem
+	for rows.Next() {
+		it, err := scanReceiptItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, it)
+	}
+	return items, rows.Err()
+}
