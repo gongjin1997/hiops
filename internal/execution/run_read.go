@@ -13,6 +13,17 @@ func (s *Service) GetRunHeader(ctx context.Context, envID, runID string) (Run, e
 
 // GetRun loads a complete execution run with steps, targets, and attempts.
 func (s *Service) GetRun(ctx context.Context, envID, runID string) (Run, error) {
+	return s.readRun(ctx, envID, runID, runWithHistory)
+}
+
+// GetRunProgress returns a consistent server-side observation of current
+// steps, attempt counters and receipts for polling and command validation.
+// Like GetRunProgressTx it keeps full history for an unconfirmed run.
+func (s *Service) GetRunProgress(ctx context.Context, envID, runID string) (Run, error) {
+	return s.readRun(ctx, envID, runID, runWithTargets)
+}
+
+func (s *Service) readRun(ctx context.Context, envID, runID string, depth runReadDepth) (Run, error) {
 	// The header, steps, targets and attempts are separate queries. A
 	// concurrent transition must be visible to all of them or none of them.
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -20,7 +31,7 @@ func (s *Service) GetRun(ctx context.Context, envID, runID string) (Run, error) 
 		return Run{}, err
 	}
 	defer tx.Rollback()
-	return s.GetRunTx(ctx, tx, envID, runID)
+	return s.readScopedRunTx(ctx, tx, envID, runID, depth)
 }
 
 // GetRunTx loads a complete execution run using an existing transaction so callers

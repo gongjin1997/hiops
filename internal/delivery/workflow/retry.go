@@ -26,7 +26,7 @@ func (s *Service) preparePreviousRetry(ctx context.Context, p Project, items []P
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	run, err := s.ExecutionService.GetRun(ctx, p.EnvID, p.ExecutionRunID)
+	run, err := s.ExecutionService.GetRunProgress(ctx, p.EnvID, p.ExecutionRunID)
 	if err != nil || run.Kind != execution.KindDeliveryPlan || run.SourceRef != p.ID || !execution.IsTerminalStatus(run.Status) {
 		return nil, retryUncertain(p.ExecutionRunID)
 	}

@@ -1821,7 +1821,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, "堆栈关联的执行记录归属不一致，拒绝执行控制操作")
 		return
 	}
-	current, readErr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID)
+	current, readErr := s.ExecutionService.GetRunProgress(r.Context(), envID, st.ExecutionRunID)
 	if readErr != nil {
 		if action == "cancel" && !errors.Is(readErr, sql.ErrNoRows) {
 			writeStackActionError(w, r, action, readErr)

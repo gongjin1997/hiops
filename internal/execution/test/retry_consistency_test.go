@@ -1,13 +1,16 @@
 package execution_test
 
 import (
+	"context"
+	"database/sql"
 	"errors"
+	"reflect"
 	"testing"
 
 	"hiops/internal/execution"
 )
 
-func retrySQL(t *testing.T, s *execution.Service, statement string, args ...any) {
+func retrySQL(t testing.TB, s *execution.Service, statement string, args ...any) {
 	t.Helper()
 	if _, err := s.DB.ExecContext(t.Context(), statement, args...); err != nil {
 		t.Fatal(err)
@@ -16,7 +19,7 @@ func retrySQL(t *testing.T, s *execution.Service, statement string, args ...any)
 
 // Model a completed, failed execution with no outstanding instance locks.
 // Real executor and delivery integration tests exercise the same retry path.
-func failedProbeRun(t *testing.T, steps ...execution.StepSpec) (*execution.Service, execution.Run) {
+func failedProbeRun(t testing.TB, steps ...execution.StepSpec) (*execution.Service, execution.Run) {
 	t.Helper()
 	s := admissionService(t)
 	req := admissionRequest(t, []string{"original"})
@@ -85,6 +88,67 @@ func TestRetryRejectsChangedObservationPostgres(t *testing.T) {
 				t.Fatalf("rejected retry changed state: events=%d locks=%d resets=%d err=%v", events, locks, resets, err)
 			}
 		})
+	}
+}
+
+func TestRetryAttemptHistoryPostgres(t *testing.T) {
+	s, run := failedProbeRun(t)
+	ctx := t.Context()
+	retrySQL(t, s, `INSERT INTO exec_attempts(id,run_id,step_id,target_id,attempt_no,status,message,output_json,finished_at)
+ SELECT 'first',run_id,step_id,id,1,status,'first failure','{"info":"output"}',now() FROM exec_targets WHERE run_id=$1`, run.ID)
+	before, err := s.GetRun(ctx, run.EnvID, run.ID)
+	if err != nil || len(before.Steps[0].Targets[0].Attempts) != 1 {
+		t.Fatalf("attempt fixture: %v", err)
+	}
+	progress, err := s.GetRunProgress(ctx, run.EnvID, run.ID)
+	if err != nil || progress.Steps[0].Targets[0].AttemptCount != 1 || len(progress.Steps[0].Targets[0].Attempts) != 0 {
+		t.Fatalf("unexpected retry observation: %v", err)
+	}
+	retry, err := s.PrepareRetry(ctx, progress, execution.ResolutionInput{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A delivery retry needs the current receipts and attempt counters,
+	// never the (potentially large) historical command outputs.
+	writer, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Rollback()
+	if _, err := writer.ExecContext(ctx, "LOCK TABLE exec_attempts IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "SET LOCAL lock_timeout='100ms'"); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := retry.ApplyTx(ctx, tx)
+	if err != nil || updated.ID != run.ID || updated.Status != execution.StatusRunning {
+		t.Fatalf("apply during history lock: status=%s err=%v", updated.Status, err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	// The public result and any business callback must retain the complete history.
+	var callback execution.Run
+	in := execution.ResolutionInput{Origin: &execution.ActionOrigin{
+		Action: "deploy.stack.retry", ResourceType: "deploy", ResourceID: "stack",
+		ApplyTx: func(_ context.Context, _ *sql.Tx, observed execution.Run) error {
+			callback = observed
+			return nil
+		},
+	}}
+	after, err := s.RetryRun(ctx, run.EnvID, run.ID, in)
+	if err != nil || after.Status != execution.StatusRunning || !reflect.DeepEqual(callback, after) ||
+		!reflect.DeepEqual(after.Steps[0].Targets[0].Attempts, before.Steps[0].Targets[0].Attempts) {
+		t.Fatalf("retry lost history: status=%s err=%v", after.Status, err)
 	}
 }
 
@@ -157,5 +221,36 @@ func TestRetryCheckedSnapshotPostgres(t *testing.T) {
 				t.Fatalf("retry events=%d err=%v", retried, err)
 			}
 		})
+	}
+}
+
+// Recheck and reset 100 targets after ten failed attempts of 4 KiB each.
+// Roll back each business transaction to keep the same input for every run.
+func BenchmarkPreparedRetryPostgres(b *testing.B) {
+	s, run := failedProbeRun(b, admissionRequest(b, cancelHosts(100)).Steps...)
+	ctx := b.Context()
+	retrySQL(b, s, "UPDATE exec_targets SET attempt_count=10,max_attempts=10 WHERE run_id=$1", run.ID)
+	retrySQL(b, s, `INSERT INTO exec_attempts(id,run_id,step_id,target_id,attempt_no,status,output_json,finished_at)
+ SELECT id||'-'||n,run_id,step_id,id,n,status,jsonb_build_object('data',repeat('x',4096)),now()
+ FROM exec_targets CROSS JOIN generate_series(1,10) n WHERE run_id=$1`, run.ID)
+	b.ReportAllocs()
+	for b.Loop() {
+		observed, err := s.GetRunProgress(ctx, run.EnvID, run.ID)
+		if err != nil {
+			b.Fatal(err)
+		}
+		retry, err := s.PrepareRetry(ctx, observed, execution.ResolutionInput{}, nil)
+		if err != nil {
+			b.Fatal(err)
+		}
+		tx, err := s.DB.BeginTx(ctx, nil)
+		if err != nil {
+			b.Fatal(err)
+		}
+		updated, err := retry.ApplyTx(ctx, tx)
+		rollbackErr := tx.Rollback()
+		if err != nil || rollbackErr != nil || updated.Status != execution.StatusRunning {
+			b.Fatalf("status=%s retry=%v rollback=%v", updated.Status, err, rollbackErr)
+		}
 	}
 }

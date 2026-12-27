@@ -163,7 +163,7 @@ func sameRetryObservation(before, locked Run) bool {
 // in-flight external job is never duplicated (问题 26 / P5-15).
 func (s *Service) RetryRun(ctx context.Context, envID, runID string, in ResolutionInput) (Run, error) {
 	// Step 1: Read current run & check any targets with external_ref outside DB lock.
-	cur, err := s.GetRun(ctx, envID, runID)
+	cur, err := s.GetRunProgress(ctx, envID, runID)
 	if err != nil {
 		return Run{}, err
 	}
@@ -171,7 +171,7 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 }
 
 // RetryObservedRun binds any deployment availability or ownership checks to
-// the exact run they examined. Callers pass a server-side GetRun snapshot,
+// the exact run they examined. Callers pass a GetRun or GetRunProgress snapshot,
 // never a request body. Probe external jobs outside the run lock, then
 // revalidate the same selection, inputs and attempts under the lock.
 func (s *Service) RetryObservedRun(ctx context.Context, cur Run, in ResolutionInput) (Run, error) {
@@ -191,7 +191,7 @@ func (s *Service) RetryObservedRun(ctx context.Context, cur Run, in ResolutionIn
 	if err != nil {
 		return Run{}, err
 	}
-	updated, err := retry.applyLockedTx(ctx, tx, run)
+	updated, err := retry.applyLockedTx(ctx, tx, run, runWithHistory)
 	if err != nil {
 		return Run{}, err
 	}
@@ -212,7 +212,7 @@ type PreparedRetry struct {
 }
 
 // PrepareRetry queries the previous jobs before taking any database locks.
-// Always use an observed run from GetRun, never client-supplied state.
+// Use a GetRun or GetRunProgress snapshot, never client-supplied state.
 // Delivery can supply the exact target IDs still in its plan. A different
 // whole-run selection requires a new, scoped run. Never revive an excluded
 // target or ask an excluded executor to validate a job that won't be rerun.
@@ -300,7 +300,8 @@ func (s *Service) PrepareRetry(ctx context.Context, cur Run, in ResolutionInput,
 // RequiresNewRun means a whole-run retry would change the requested scope.
 func (retry *PreparedRetry) RequiresNewRun() bool { return retry.partial }
 
-// RecheckTx binds the probe to the exact run while a project lock is held.
+// RecheckTx binds the probe to the current steps and targets while a
+// project lock is held. Historical attempt outputs are not part of a probe.
 // An owner replacing a run must also perform this check before dispatch.
 func (retry *PreparedRetry) RecheckTx(ctx context.Context, tx *sql.Tx) (Run, error) {
 	locked, err := tryLockRunTx(ctx, tx, retry.observed.EnvID, retry.observed.ID)
@@ -314,7 +315,7 @@ func (retry *PreparedRetry) RecheckTx(ctx context.Context, tx *sql.Tx) (Run, err
 }
 
 func (retry *PreparedRetry) observedRunTx(ctx context.Context, tx *sql.Tx) (Run, error) {
-	run, err := retry.service.loadRunTx(ctx, tx, retry.observed.ID, runWithHistory)
+	run, err := retry.service.loadRunTx(ctx, tx, retry.observed.ID, runWithTargets)
 	if err != nil {
 		return Run{}, err
 	}
@@ -324,23 +325,24 @@ func (retry *PreparedRetry) observedRunTx(ctx context.Context, tx *sql.Tx) (Run,
 	return run, nil
 }
 
-// ApplyTx joins a business transaction that already holds its project lock.
-// No external executor I/O or commit. On any error roll back the transaction.
+// ApplyTx joins a business transaction that already holds its project lock
+// and returns the updated run header. A business callback still gets the
+// complete result. On any error roll back the transaction.
 func (retry *PreparedRetry) ApplyTx(ctx context.Context, tx *sql.Tx) (Run, error) {
 	run, err := retry.RecheckTx(ctx, tx)
 	if err != nil {
 		return Run{}, err
 	}
-	return retry.applyLockedTx(ctx, tx, run)
+	return retry.applyLockedTx(ctx, tx, run, runHeader)
 }
 
-func (retry *PreparedRetry) applyLockedTx(ctx context.Context, tx *sql.Tx, run Run) (Run, error) {
+func (retry *PreparedRetry) applyLockedTx(ctx context.Context, tx *sql.Tx, run Run, depth runReadDepth) (Run, error) {
 	if retry.partial {
 		return Run{}, ErrRetryStateChanged
 	}
-	s, in, selected := retry.service, retry.input, retry.selected
+	in, selected := retry.input, retry.selected
 	envID, runID := run.EnvID, run.ID
-	if err := s.checkAPIRetry(ctx, tx, run, selected); err != nil {
+	if err := retry.service.checkAPIRetry(ctx, tx, run, selected); err != nil {
 		return Run{}, err
 	}
 	// Re-acquire service-instance target locks for targets being retried!
@@ -389,25 +391,23 @@ func (retry *PreparedRetry) applyLockedTx(ctx context.Context, tx *sql.Tx, run R
  next_retry_at=NULL,deadline=NULL,started_at=NULL,finished_at=NULL,updated_at=$3`, preserveReceipts); err != nil {
 		return Run{}, err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2,error_count=0,error_message='',manual_reason='',
- summary_json='{}',finished_at=NULL,due=$3,updated_at=$3,deadline=$6 WHERE id=$1 AND env_id=$4 AND status=$5`,
-		runID, StatusRunning, now, envID, run.Status, deadlineAfter(now, run.Policy.OverallTimeoutSeconds))
-	if err != nil {
-		return Run{}, err
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return Run{}, err
-	}
-	if n != 1 {
+	updated, err := scanRun(tx.QueryRowContext(ctx, `UPDATE exec_runs SET status=$2,error_count=0,error_message='',manual_reason='',
+ summary_json='{}',finished_at=NULL,due=$3,updated_at=$3,deadline=$6 WHERE id=$1 AND env_id=$4 AND status=$5
+ RETURNING `+runColumns, runID, StatusRunning, now, envID, run.Status, deadlineAfter(now, run.Policy.OverallTimeoutSeconds)))
+	if errors.Is(err, sql.ErrNoRows) {
 		return Run{}, errors.New("未能重置重试任务")
+	}
+	if err != nil {
+		return Run{}, err
 	}
 	if err := appendEventTx(ctx, tx, runID, envID, in.StepID, "", "run.retried", StatusRunning, "人工触发重试失败步骤", map[string]any{"actor": in.ActorID}); err != nil {
 		return Run{}, err
 	}
-	updated, err := s.loadRunTx(ctx, tx, runID, runWithHistory)
-	if err != nil {
-		return Run{}, err
+	if depth == runWithHistory || (in.Origin != nil && in.Origin.ApplyTx != nil) {
+		updated, err = loadRunDetailsTx(ctx, tx, updated, runWithHistory)
+		if err != nil {
+			return Run{}, err
+		}
 	}
 	detail := map[string]any{"stepId": in.StepID}
 	if err := in.recordActionTx(ctx, tx, updated, "execution.retry", detail); err != nil {
