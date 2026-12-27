@@ -145,7 +145,8 @@ describe('组件总览', () => {
 it('演示刷新时只在表体显示进度，表行和外部操作仍在原处', () => {
   const { container } = mount()
   const trigger = screen.getByRole('switch', { name: T.table.refreshDemo })
-  const table = container.querySelector('[data-table-frame="inset"]')!
+  const table = container.querySelector('[data-table-frame="bare"]')!
+  expect(table.closest('[data-panel]')?.classList.contains('overflow-hidden')).toBe(true)
   const row = table.querySelector('tr[data-row-key]')!
   expect(row).toBeTruthy()
   expect(table.querySelector('[role=progressbar]')).toBeNull()

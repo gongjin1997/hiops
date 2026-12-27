@@ -193,6 +193,7 @@ export function Panel({
       className={cn(
         'flex min-w-0 flex-col outline-none',
         card && 'rounded-xl border bg-card shadow-card',
+        card && padding === 'none' && 'overflow-hidden',
         height === 'fill' &&
           'min-h-[240px] flex-1 basis-0 flow:min-h-0 flow:flex-none flow:basis-auto',
         height === 'auto' && 'shrink-0 grow-0 basis-auto',
@@ -389,14 +390,7 @@ export function SplitPanel({ side, phoneSideLabel, children, ...panel }: SplitPa
   )
   return (
     <Panel {...panel} padding="none">
-      <div
-        className={cn(
-          'flex min-h-0 flex-1',
-          (panel.variant ?? 'card') === 'card' && 'overflow-hidden rounded-b-xl',
-        )}
-      >
-        {[sidePane, bar, mainPane]}
-      </div>
+      <div className="flex min-h-0 flex-1">{[sidePane, bar, mainPane]}</div>
     </Panel>
   )
 }

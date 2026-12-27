@@ -482,7 +482,7 @@ export function Component() {
         }
       >
         <DataTable<Row>
-          variant="inset"
+          variant="bare"
           cursor={{
             hasPrev: older,
             hasNext: !older,

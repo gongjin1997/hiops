@@ -228,6 +228,12 @@ it('height=auto 卡片内的 panel 与 bare 表格按内容展开不加 fill 塌
   const autoPanel = screen.getByRole('region', { name: '自动高度面板表' })
   const autoBare = screen.getByRole('region', { name: '自动高度外层卡片' })
   const fillPanel = screen.getByRole('region', { name: '默认填充面板表' })
+  for (const panel of [autoPanel, autoBare, fillPanel]) {
+    expect(panel.classList.contains('overflow-hidden')).toBe(true)
+    expect(panel.querySelector('[data-table-scroll]')?.classList.contains('overflow-auto')).toBe(
+      true,
+    )
+  }
   expect(frameOf(autoPanel)).not.toContain('flex-1')
   expect(frameOf(autoBare)).not.toContain('flex-1')
   expect(frameOf(fillPanel)).toContain('flex-1')
