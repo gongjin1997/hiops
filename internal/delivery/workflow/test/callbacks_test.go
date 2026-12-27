@@ -106,7 +106,7 @@ func TestDeliveryTargetBindingPostgres(t *testing.T) {
 	svc := h.Server.WorkflowService()
 	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install' WHERE id='i'")
 	tgt := step.Targets[0]
-	for _, test := range []string{"other host", "other container", "other project", "other step", "other run", "other environment", "no owner", "legacy artifact", "wrong SQL service", "matching SQL"} {
+	for _, test := range []string{"other host", "other container", "other kind with same key", "other project", "other step", "other run", "other environment", "no owner", "legacy artifact", "wrong SQL service", "matching SQL"} {
 		t.Run(test, func(t *testing.T) {
 			tx, err := h.DB.BeginTx(ctx, nil)
 			if err != nil {
@@ -118,6 +118,8 @@ func TestDeliveryTargetBindingPostgres(t *testing.T) {
 			switch test {
 			case "other host":
 				target.TargetKey = "host:other"
+			case "other kind with same key":
+				target.TargetKind = execution.TargetExternal
 			case "other container":
 				st.ExecutorType = "containerDeploy"
 				target.TargetKind, target.TargetKey = "container", "container:other"

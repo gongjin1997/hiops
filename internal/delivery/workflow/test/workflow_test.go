@@ -1315,8 +1315,9 @@ func TestBlockedPlanItemRecordsDependencyPostgres(t *testing.T) {
 			}
 			f.sql(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,execution_run_id)
  VALUES ($1,'main',$1,'example','deploy','running',$2)`, phase, run.ID)
-			f.sql(`INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,execution_id,execution_step_id)
- VALUES($1,$1,'main','app','control:serve','install',$2,$3)`, phase, run.ID, run.Steps[1].ID)
+			// startStep expands to an external control target, never a host.
+			f.sql(`INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_kind,target_key,action,execution_id,execution_step_id)
+ VALUES($1,$1,'main','app','external','control:serve','install',$2,$3)`, phase, run.ID, run.Steps[1].ID)
 			f.sql(`UPDATE exec_steps SET status=$2 WHERE id=$1`, run.Steps[0].ID, phase)
 			f.sql(`UPDATE exec_targets SET status='failed', attempt_count=max_attempts WHERE step_id=$1`, run.Steps[0].ID)
 			if _, err := svc.AdvanceRun(ctx, run.ID); err != nil {
