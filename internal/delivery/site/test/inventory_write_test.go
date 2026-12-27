@@ -2,6 +2,7 @@ package site_test
 
 import (
 	"testing"
+	"time"
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/testkit/sampleproduct"
@@ -97,5 +98,68 @@ func TestInventoryWriteAtomicPostgres(t *testing.T) {
 				t.Errorf("tracked=%d events=%d err=%v", tracked, events, err)
 			}
 		})
+	}
+}
+
+func TestInventorySingleBatchParityPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	svc := h.Server.SiteService()
+	ctx := t.Context()
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	execute := func(query string) {
+		t.Helper()
+		if _, err := tx.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checked := time.Date(2026, 12, 21, 10, 14, 20, 456000, time.UTC)
+	first := []site.LiveInventoryEntry{
+		{
+			EnvID: h.EnvID, ServiceName: "ledger", TargetKey: "order,1", Product: "checkout", Version: "v1", VersionID: "first",
+			PreviousVersion: "v0", PreviousVersionID: "base", TemplateRef: "order", TemplateVersion: "2.0",
+			ArtifactDigest: "digest", ParamSnapshotDigest: "frozen", RunningReplicas: -1,
+			ManagedFiles: map[string]string{"a,b": "one"}, ExpectedProcess: "ledger", LastExecutionID: "r1",
+			LastCheckStatus: "passed", LastCheckAt: &checked,
+		},
+		{EnvID: h.EnvID, ServiceName: "ledger", TargetKey: "container:two", TargetKind: "container",
+			Product: "checkout", Version: "v3", VersionID: "third", RunningReplicas: 3, RunningSpec: map[string]string{"code": "值,一"}, SourceStatus: site.LedgerSourceInferred},
+	}
+	next := []site.LiveInventoryEntry{
+		{EnvID: h.EnvID, ServiceName: "ledger", TargetKey: "order,1", Version: "v2", VersionID: "second", LastExecutionID: "r2"},
+		{EnvID: h.EnvID, ServiceName: "ledger", TargetKey: "container:two", TargetKind: "container", Version: "v3", VersionID: "third", LastExecutionID: "r3", RunningReplicas: 4},
+	}
+	read := func() string {
+		t.Helper()
+		var raw string
+		if err := tx.QueryRowContext(ctx, `SELECT jsonb_agg(to_jsonb(i) ORDER BY target_key)::text
+    FROM delivery_live_inventory i WHERE env_id=$1 AND service_name='ledger'`, h.EnvID).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	// In the same transaction now() stays fixed, so compare every stored column.
+	for _, entries := range [][]site.LiveInventoryEntry{first, next, next} {
+		execute("SAVEPOINT before_inventory")
+		for _, entry := range entries {
+			if err := svc.RecordExecutionSuccessTx(ctx, tx, entry); err != nil {
+				t.Fatal(err)
+			}
+		}
+		single := read()
+		execute("ROLLBACK TO SAVEPOINT before_inventory")
+		if err := svc.RecordExecutionSuccessBatchTx(ctx, tx, entries); err != nil {
+			t.Fatal(err)
+		}
+		if read() != single {
+			t.Fatalf("different inventory for %s", entries[0].LastExecutionID)
+		}
+		execute("RELEASE SAVEPOINT before_inventory")
+	}
+	if first[0].RunningReplicas != -1 || first[0].TargetKind != "" || first[0].SourceStatus != "" {
+		t.Fatal("write changed caller's input")
 	}
 }

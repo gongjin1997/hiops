@@ -15,78 +15,26 @@ import (
 	"hiops/internal/store"
 )
 
-// RecordExecutionSuccessTx updates delivery_live_inventory ONLY when an execution or
-// confirmed reconciliation succeeds (方案 6.14 / P5-17). Previous version is preserved
-// automatically so Scenario ⑤ rollback always knows the exact prior version!
-func (s *Service) RecordExecutionSuccessTx(ctx context.Context, tx *sql.Tx, entry LiveInventoryEntry) error {
-	return s.RecordExecutionSuccessBatchTx(ctx, tx, []LiveInventoryEntry{entry})
-}
-
-// RecordExecutionSuccessBatchTx stores one transition per service instance.
-// A plan's (project, service, target) constraint makes its instances unique.
-// Keep the inventory locks in a consistent order across overlapping plans.
-func (s *Service) RecordExecutionSuccessBatchTx(ctx context.Context, tx *sql.Tx, entries []LiveInventoryEntry) error {
-	if len(entries) == 0 {
-		return nil
-	}
-	column := func() pq.StringArray { return make(pq.StringArray, len(entries)) }
-	envs, services, keys, kinds := column(), column(), column(), column()
-	products, versions, versionIDs := column(), column(), column()
-	previous, previousIDs, templates, templateVersions := column(), column(), column(), column()
-	artifacts, params, specs, files := column(), column(), column(), column()
-	processes, runs, checks, sources := column(), column(), column(), column()
-	replicas := make(pq.Int64Array, len(entries))
-	checkTimes := make([]*time.Time, len(entries))
-	for i, entry := range entries {
-		if s.OnBeforeRecordInventoryTx != nil {
-			if err := s.OnBeforeRecordInventoryTx(ctx, tx, entry); err != nil {
-				return err
-			}
-		}
-		if strings.TrimSpace(entry.EnvID) == "" || strings.TrimSpace(entry.ServiceName) == "" || strings.TrimSpace(entry.TargetKey) == "" {
-			return errors.New("现网台账记录缺少 envId / serviceName / targetKey")
-		}
-		if entry.TargetKind != "container" {
-			entry.TargetKind = "host"
-		}
-		if entry.RunningReplicas <= 0 {
-			entry.RunningReplicas = 1
-		}
-		if entry.SourceStatus == "" {
-			entry.SourceStatus = LedgerSourceVerified
-		}
-		envs[i], services[i], keys[i], kinds[i] = entry.EnvID, entry.ServiceName, entry.TargetKey, entry.TargetKind
-		products[i], versions[i], versionIDs[i] = entry.Product, entry.Version, entry.VersionID
-		previous[i], previousIDs[i] = entry.PreviousVersion, entry.PreviousVersionID
-		templates[i], templateVersions[i] = entry.TemplateRef, entry.TemplateVersion
-		artifacts[i], params[i] = entry.ArtifactDigest, entry.ParamSnapshotDigest
-		replicas[i] = int64(entry.RunningReplicas)
-		specs[i], files[i] = inventoryMapJSON(entry.RunningSpec), inventoryMapJSON(entry.ManagedFiles)
-		processes[i], runs[i] = entry.ExpectedProcess, entry.LastExecutionID
-		checks[i], checkTimes[i], sources[i] = entry.LastCheckStatus, entry.LastCheckAt, entry.SourceStatus
-	}
-
-	// Select both rollback fields from the same locked row. Two imports can
-	// share a version label. Fall back to labels only when a historical
-	// entry has no version ID. Replaying a receipt must keep the prior pair.
-	const changed = `(CASE WHEN delivery_live_inventory.version_id<>'' AND EXCLUDED.version_id<>''
-        THEN delivery_live_inventory.version_id<>EXCLUDED.version_id
-        ELSE delivery_live_inventory.version<>'' AND delivery_live_inventory.version<>EXCLUDED.version END)`
-	result, err := tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory(
+const inventoryInsert = `INSERT INTO delivery_live_inventory(
  env_id, service_name, target_key, target_kind, product, version, version_id,
  previous_version, previous_version_id, template_ref, template_version, artifact_digest,
  param_snapshot_digest, running_replicas, running_spec, managed_files, expected_process,
  last_execution_id, last_check_status, last_check_at, source_status, updated_at
-) SELECT row_data.*, now() FROM unnest(
- $1::text[],$2::text[],$3::text[],$4::text[],$5::text[],$6::text[],$7::text[],
- $8::text[],$9::text[],$10::text[],$11::text[],$12::text[],$13::text[],$14::int[],
- $15::jsonb[],$16::jsonb[],$17::text[],$18::text[],$19::text[],$20::timestamptz[],$21::text[]
-) AS row_data ORDER BY 1,2,3
+) `
+
+// Select both rollback fields from the same locked row. Two imports can
+// share a version label. Fall back to labels only when a historical
+// entry has no version ID. Replaying a receipt must keep the prior pair.
+const inventoryVersionChanged = `(CASE WHEN delivery_live_inventory.version_id<>'' AND EXCLUDED.version_id<>''
+        THEN delivery_live_inventory.version_id<>EXCLUDED.version_id
+        ELSE delivery_live_inventory.version<>'' AND delivery_live_inventory.version<>EXCLUDED.version END)`
+
+const inventoryConflict = `
 ON CONFLICT(env_id, service_name, target_key) DO UPDATE SET
  target_kind=EXCLUDED.target_kind,
  product=CASE WHEN EXCLUDED.product<>'' THEN EXCLUDED.product ELSE delivery_live_inventory.product END,
- previous_version=CASE WHEN `+changed+` THEN delivery_live_inventory.version ELSE delivery_live_inventory.previous_version END,
- previous_version_id=CASE WHEN `+changed+` THEN delivery_live_inventory.version_id ELSE delivery_live_inventory.previous_version_id END,
+ previous_version=CASE WHEN ` + inventoryVersionChanged + ` THEN delivery_live_inventory.version ELSE delivery_live_inventory.previous_version END,
+ previous_version_id=CASE WHEN ` + inventoryVersionChanged + ` THEN delivery_live_inventory.version_id ELSE delivery_live_inventory.previous_version_id END,
  version=EXCLUDED.version,
  version_id=EXCLUDED.version_id,
  template_ref=EXCLUDED.template_ref,
@@ -101,7 +49,83 @@ ON CONFLICT(env_id, service_name, target_key) DO UPDATE SET
  last_check_status=CASE WHEN EXCLUDED.last_check_status<>'' THEN EXCLUDED.last_check_status ELSE delivery_live_inventory.last_check_status END,
  last_check_at=COALESCE(EXCLUDED.last_check_at, delivery_live_inventory.last_check_at),
  source_status=EXCLUDED.source_status,
- updated_at=now()`,
+ updated_at=now()`
+
+func (s *Service) prepareInventoryEntryTx(ctx context.Context, tx *sql.Tx, entry *LiveInventoryEntry) error {
+	if s.OnBeforeRecordInventoryTx != nil {
+		if err := s.OnBeforeRecordInventoryTx(ctx, tx, *entry); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(entry.EnvID) == "" || strings.TrimSpace(entry.ServiceName) == "" || strings.TrimSpace(entry.TargetKey) == "" {
+		return errors.New("现网台账记录缺少 envId / serviceName / targetKey")
+	}
+	if entry.TargetKind != "container" {
+		entry.TargetKind = "host"
+	}
+	if entry.RunningReplicas <= 0 {
+		entry.RunningReplicas = 1
+	}
+	if entry.SourceStatus == "" {
+		entry.SourceStatus = LedgerSourceVerified
+	}
+	return nil
+}
+
+// RecordExecutionSuccessTx records a successful execution or confirmed
+// reconciliation, preserving the previous version and its ID for rollback.
+func (s *Service) RecordExecutionSuccessTx(ctx context.Context, tx *sql.Tx, entry LiveInventoryEntry) error {
+	if err := s.prepareInventoryEntryTx(ctx, tx, &entry); err != nil {
+		return err
+	}
+	// Avoid encoding 21 one-element PostgreSQL arrays for a single receipt.
+	result, err := tx.ExecContext(ctx, inventoryInsert+`VALUES (
+ $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::jsonb,$17,$18,$19,$20,$21,now())`+inventoryConflict,
+		entry.EnvID, entry.ServiceName, entry.TargetKey, entry.TargetKind, entry.Product, entry.Version, entry.VersionID,
+		entry.PreviousVersion, entry.PreviousVersionID, entry.TemplateRef, entry.TemplateVersion, entry.ArtifactDigest,
+		entry.ParamSnapshotDigest, entry.RunningReplicas, inventoryMapJSON(entry.RunningSpec), inventoryMapJSON(entry.ManagedFiles),
+		entry.ExpectedProcess, entry.LastExecutionID, entry.LastCheckStatus, entry.LastCheckAt, entry.SourceStatus)
+	return requireInventoryWrite(result, err)
+}
+
+// RecordExecutionSuccessBatchTx stores one transition per service instance.
+// A plan's (project, service, target) constraint makes its instances unique.
+// Keep the inventory locks in a consistent order across overlapping plans.
+func (s *Service) RecordExecutionSuccessBatchTx(ctx context.Context, tx *sql.Tx, entries []LiveInventoryEntry) error {
+	switch len(entries) {
+	case 0:
+		return nil
+	case 1:
+		return s.RecordExecutionSuccessTx(ctx, tx, entries[0])
+	}
+	column := func() pq.StringArray { return make(pq.StringArray, len(entries)) }
+	envs, services, keys, kinds := column(), column(), column(), column()
+	products, versions, versionIDs := column(), column(), column()
+	previous, previousIDs, templates, templateVersions := column(), column(), column(), column()
+	artifacts, params, specs, files := column(), column(), column(), column()
+	processes, runs, checks, sources := column(), column(), column(), column()
+	replicas := make(pq.Int64Array, len(entries))
+	checkTimes := make([]*time.Time, len(entries))
+	for i, entry := range entries {
+		if err := s.prepareInventoryEntryTx(ctx, tx, &entry); err != nil {
+			return err
+		}
+		envs[i], services[i], keys[i], kinds[i] = entry.EnvID, entry.ServiceName, entry.TargetKey, entry.TargetKind
+		products[i], versions[i], versionIDs[i] = entry.Product, entry.Version, entry.VersionID
+		previous[i], previousIDs[i] = entry.PreviousVersion, entry.PreviousVersionID
+		templates[i], templateVersions[i] = entry.TemplateRef, entry.TemplateVersion
+		artifacts[i], params[i] = entry.ArtifactDigest, entry.ParamSnapshotDigest
+		replicas[i] = int64(entry.RunningReplicas)
+		specs[i], files[i] = inventoryMapJSON(entry.RunningSpec), inventoryMapJSON(entry.ManagedFiles)
+		processes[i], runs[i] = entry.ExpectedProcess, entry.LastExecutionID
+		checks[i], checkTimes[i], sources[i] = entry.LastCheckStatus, entry.LastCheckAt, entry.SourceStatus
+	}
+
+	result, err := tx.ExecContext(ctx, inventoryInsert+`SELECT row_data.*, now() FROM unnest(
+ $1::text[],$2::text[],$3::text[],$4::text[],$5::text[],$6::text[],$7::text[],
+ $8::text[],$9::text[],$10::text[],$11::text[],$12::text[],$13::text[],$14::int[],
+ $15::jsonb[],$16::jsonb[],$17::text[],$18::text[],$19::text[],$20::timestamptz[],$21::text[]
+) AS row_data ORDER BY 1,2,3`+inventoryConflict,
 		envs, services, keys, kinds, products, versions, versionIDs,
 		previous, previousIDs, templates, templateVersions, artifacts, params, replicas,
 		specs, files, processes, runs, checks, pq.Array(checkTimes), sources)
