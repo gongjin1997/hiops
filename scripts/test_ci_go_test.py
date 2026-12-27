@@ -851,6 +851,7 @@ if sys.argv[1] == "test":
             )
             self.assertEqual(res.returncode, 124, res.stderr)
             pids = [int(x) for x in (state / "stuck_pids.txt").read_text().split()]
+            self.assertEqual(len(set(pids)), 2)
             for pid in pids:
                 alive = True
                 try:
@@ -981,6 +982,51 @@ cleanup
         self.assertEqual(rc, 0)
         self.assertEqual(rms, [pg_cid])
 
+    def _write_stubborn_go(self, root, state, command):
+        """Publish the descendant PID only after both signal dispositions are set."""
+        go_bin = root / "go"
+        marker = state / "desc.pid"
+        go_bin.write_text(
+            f'''#!{sys.executable}
+import os, signal, subprocess, sys, time
+from pathlib import Path
+if sys.argv[1] == {command!r}:
+    # Ignored signals survive exec. The child is already ignoring TERM
+    # before the leader installs its own immediate-exit handler.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    desc = subprocess.Popen(["sleep", "25"])
+    signal.signal(signal.SIGTERM, lambda s, f: os._exit(143))
+    marker = Path({str(marker)!r})
+    tmp = marker.with_suffix(".tmp")
+    tmp.write_text(str(desc.pid), encoding="utf-8")
+    tmp.replace(marker)
+    time.sleep(25)
+elif sys.argv[1] == "list":
+    print("hiops/internal/stubborn_desc")
+''',
+            encoding="utf-8",
+        )
+        go_bin.chmod(0o700)
+        return marker
+
+    def _run_until_ready(self, root, cmd, markers, *, send_term=True):
+        """Wait for complete PID files. Reap the runner even on setup failure."""
+        with subprocess.Popen(
+            cmd, env=self._base_env(root),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as proc:
+            deadline = time.monotonic() + 10
+            while not all(path.exists() for path in markers):
+                if proc.poll() is not None or time.monotonic() >= deadline:
+                    proc.terminate()
+                    _, stderr = proc.communicate(timeout=15)
+                    self.fail(f"runner did not publish all PID files: {stderr}")
+                time.sleep(0.05)
+            if send_term:
+                proc.send_signal(signal.SIGTERM)
+            _, stderr = proc.communicate(timeout=15)
+            return proc.returncode, stderr
+
     def test_term_ignoring_descendant_reaped_after_leader_exits_early(self):
         """Both SIGTERM (143) and hard-timeout (124) must SIGKILL TERM-ignoring same-group descendants."""
         for mode in ("sigterm", "timeout"):
@@ -989,47 +1035,14 @@ cleanup
                 state = root / "state"
                 state.mkdir()
                 self._write_fake_docker(root, state)
-                go_bin = root / "go"
-                go_bin.write_text(
-                    f'''#!{sys.executable}
-import os, signal, subprocess, sys, time
-from pathlib import Path
-state = Path({str(state)!r})
-if sys.argv[1] == "list":
-    print("hiops/internal/stubborn_desc")
-    sys.exit(0)
-if sys.argv[1] == "test":
-    # Spawn a same-process-group descendant that ignores SIGTERM
-    desc = subprocess.Popen(["/bin/sh", "-c", "trap '' TERM; sleep 25"])
-    (state / "desc_pid.txt").write_text(str(desc.pid), encoding="utf-8")
-    # Leader exits IMMEDIATELY on SIGTERM while descendant ignores TERM
-    signal.signal(signal.SIGTERM, lambda s, f: os._exit(143))
-    time.sleep(25)
-''',
-                    encoding="utf-8",
-                )
-                go_bin.chmod(0o700)
+                marker = self._write_stubborn_go(root, state, "test")
                 audit_path = root / "audit.json"
                 extra = ["--pkg-hard-timeout", "0.6"] if mode == "timeout" else None
-                proc = subprocess.Popen(
-                    self._base_cmd(1, audit_path=audit_path, extra_wrapper_args=extra),
-                    env=self._base_env(root),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                )
-                deadline = time.monotonic() + 10.0
-                while time.monotonic() < deadline and not (state / "desc_pid.txt").exists():
-                    time.sleep(0.05)
-                self.assertTrue((state / "desc_pid.txt").exists())
-                desc_pid = int((state / "desc_pid.txt").read_text().strip())
-                time.sleep(0.15)
-
-                if mode == "sigterm":
-                    proc.send_signal(signal.SIGTERM)
-                _, stderr = proc.communicate(timeout=15)
+                cmd = self._base_cmd(1, audit_path=audit_path, extra_wrapper_args=extra)
+                rc, stderr = self._run_until_ready(root, cmd, [marker], send_term=mode == "sigterm")
+                desc_pid = int(marker.read_text())
                 expected_rc = 143 if mode == "sigterm" else 124
-                self.assertEqual(proc.returncode, expected_rc, f"mode={mode} stderr={stderr}")
+                self.assertEqual(rc, expected_rc, f"mode={mode} stderr={stderr}")
 
                 alive = True
                 try:
@@ -1047,38 +1060,11 @@ if sys.argv[1] == "test":
             state = root / "state"
             state.mkdir()
             self._write_fake_docker(root, state)
-            go_bin = root / "go"
-            go_bin.write_text(
-                f'''#!{sys.executable}
-import os, signal, subprocess, sys, time
-from pathlib import Path
-state = Path({str(state)!r})
-if sys.argv[1] == "list":
-    desc = subprocess.Popen(["/bin/sh", "-c", "trap '' TERM; sleep 25"])
-    (state / "list_desc.txt").write_text(str(desc.pid), encoding="utf-8")
-    signal.signal(signal.SIGTERM, lambda s, f: os._exit(143))
-    time.sleep(25)
-''',
-                encoding="utf-8",
-            )
-            go_bin.chmod(0o700)
+            marker = self._write_stubborn_go(root, state, "list")
             audit_path = root / "audit.json"
-            proc = subprocess.Popen(
-                self._base_cmd(1, audit_path=audit_path),
-                env=self._base_env(root),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
-            deadline = time.monotonic() + 10.0
-            while time.monotonic() < deadline and not (state / "list_desc.txt").exists():
-                time.sleep(0.05)
-            self.assertTrue((state / "list_desc.txt").exists())
-            desc_pid = int((state / "list_desc.txt").read_text().strip())
-            time.sleep(0.1)
-            proc.send_signal(signal.SIGTERM)
-            _, stderr = proc.communicate(timeout=15)
-            self.assertEqual(proc.returncode, 143, stderr)
+            rc, stderr = self._run_until_ready(root, self._base_cmd(1, audit_path=audit_path), [marker])
+            self.assertEqual(rc, 143, stderr)
+            desc_pid = int(marker.read_text())
             alive = True
             try:
                 os.kill(desc_pid, 0)
@@ -1188,36 +1174,21 @@ if sys.argv[1] == "list":
 if sys.argv[1] == "test":
     pkg = sys.argv[-1].rsplit("/", 1)[-1]
     grand = subprocess.Popen(["sleep", "30"])
-    (state / f"pids_{{pkg}}.txt").write_text(f"{{os.getpid()}} {{grand.pid}}\\n", encoding="utf-8")
-    time.sleep(30)
+    dest = state / f"pids_{{pkg}}.txt"
+    tmp = dest.with_suffix(".tmp")
+    tmp.write_text(f"{{os.getpid()}} {{grand.pid}}", encoding="utf-8")
+    tmp.replace(dest)
+time.sleep(30)
 ''',
                 encoding="utf-8",
             )
             go_bin.chmod(0o700)
             audit_path = root / "audit.json"
-            proc = subprocess.Popen(
-                self._base_cmd(2, audit_path=audit_path),
-                env=self._base_env(root),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
-            deadline = time.monotonic() + 10.0
-            while time.monotonic() < deadline:
-                if (state / "pids_slow_a.txt").exists() and (state / "pids_slow_b.txt").exists():
-                    break
-                time.sleep(0.05)
-            self.assertTrue((state / "pids_slow_a.txt").exists())
-            self.assertTrue((state / "pids_slow_b.txt").exists())
-
-            pids = []
-            for fn in ("pids_slow_a.txt", "pids_slow_b.txt"):
-                pids.extend(int(x) for x in (state / fn).read_text().split())
-
-            proc.send_signal(signal.SIGTERM)
-            _, stderr = proc.communicate(timeout=15)
-            self.assertEqual(proc.returncode, 128 + signal.SIGTERM, stderr)
-
+            markers = [state / "pids_slow_a.txt", state / "pids_slow_b.txt"]
+            rc, stderr = self._run_until_ready(root, self._base_cmd(2, audit_path=audit_path), markers)
+            self.assertEqual(rc, 128 + signal.SIGTERM, stderr)
+            pids = [int(pid) for path in markers for pid in path.read_text().split()]
+            self.assertEqual(len(set(pids)), 4)
             for pid in pids:
                 alive = True
                 try:
