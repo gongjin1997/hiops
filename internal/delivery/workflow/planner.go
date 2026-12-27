@@ -1040,13 +1040,17 @@ type ServiceStepGroup struct {
 	Items       []PlanItem
 }
 
+func (it *PlanItem) executionStepKey() string {
+	return "svc:" + it.ServiceName + ":" + it.Action + ":" + it.ToVersionID
+}
+
 // GroupPlanItemsForExecution merges executable plan items sharing (serviceName, action, toVersionID)
 // into a single kernel step per service group, preserving deterministic first-appearance order (B11).
 func GroupPlanItemsForExecution(items []PlanItem) []ServiceStepGroup {
 	order := make([]string, 0, len(items))
 	byKey := make(map[string]*ServiceStepGroup, len(items))
 	for _, it := range items {
-		stepKey := fmt.Sprintf("svc:%s:%s:%s", it.ServiceName, it.Action, it.ToVersionID)
+		stepKey := it.executionStepKey()
 		g, ok := byKey[stepKey]
 		if !ok {
 			g = &ServiceStepGroup{

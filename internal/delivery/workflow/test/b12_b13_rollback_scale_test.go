@@ -977,8 +977,20 @@ func TestB12RollbackChainSourcesAndNoticesPostgres(t *testing.T) {
 	}
 	checkRollbackState(t, h, schema, pv, true)
 	verifyAndWaitSettled(t, h, plan.ProjectID, 20*time.Second)
+	accept := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + plan.ProjectID + "/actions/accept"
+	var stepID string
+	var original []byte
+	if err := h.DB.QueryRow(`SELECT id,input_json FROM exec_steps WHERE run_id=$1 AND executor_type='sqlTool'
+ AND input_json->>'serviceName'='db-ok'`, started.ExecutionRunID).Scan(&stepID, &original); err != nil {
+		t.Fatal(err)
+	}
+	// The top-level SQL version belongs to the source. Only the last
+	// link of the rollback chain identifies the version actually installed.
+	planExec(t, h.DB, `UPDATE exec_steps SET input_json=jsonb_set(input_json,'{rollbackChain,-1,toVersionId}',to_jsonb('other'::text)) WHERE id=$1`, stepID)
+	h.API(http.MethodPost, accept, map[string]any{}, http.StatusUnprocessableEntity, nil)
+	planExec(t, h.DB, "UPDATE exec_steps SET input_json=$2 WHERE id=$1", stepID, original)
 	var report workflow.AcceptanceReport
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+plan.ProjectID+"/actions/accept", map[string]any{}, http.StatusOK, &report)
+	h.API(http.MethodPost, accept, map[string]any{}, http.StatusOK, &report)
 	if report.VersionID != pv[0].ID || len(report.Snapshot.Artifacts) != 1 || report.Snapshot.Artifacts[0].ServiceName != "db-ok" {
 		t.Fatal("database rollback must report only the delivered target service")
 	}
@@ -1732,6 +1744,27 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	update(`UPDATE exec_runs SET source_ref='other' WHERE id=$1`, started.ExecutionRunID)
 	rejectAcceptance()
 	update(`UPDATE exec_runs SET source_ref=$2 WHERE id=$1`, started.ExecutionRunID, plan.ProjectID)
+	// One missing or mismatched receipt invalidates the entire batch.
+	stepID := findPlanItem(t, decision.PlanItems, "web", hosts[2]).ExecutionStepID
+	t.Run("receipt being updated", func(t *testing.T) {
+		writer, err := h.DB.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer writer.Rollback()
+		if _, err := writer.ExecContext(t.Context(), "SELECT id FROM exec_steps WHERE id=$1 FOR UPDATE", stepID); err != nil {
+			t.Fatal(err)
+		}
+		h.API(http.MethodPost, projectPath+"/actions/accept", map[string]any{}, http.StatusConflict, nil)
+	})
+	update(`UPDATE exec_targets SET status='failed' WHERE step_id=$1 AND target_key=$2`, stepID, hosts[2])
+	rejectAcceptance()
+	update(`UPDATE exec_targets SET status='succeeded',target_kind='container' WHERE step_id=$1 AND target_key=$2`, stepID, hosts[2])
+	rejectAcceptance()
+	update(`UPDATE exec_targets SET target_kind='host' WHERE step_id=$1 AND target_key=$2`, stepID, hosts[2])
+	update(`UPDATE exec_steps SET input_json=jsonb_set(input_json,'{versionId}',to_jsonb($2::text)) WHERE id=$1`, stepID, pv[0].ID)
+	rejectAcceptance()
+	update(`UPDATE exec_steps SET input_json=jsonb_set(input_json,'{versionId}',to_jsonb($2::text)) WHERE id=$1`, stepID, pv[1].ID)
 	var report workflow.AcceptanceReport
 	h.API(http.MethodPost, projectPath+"/actions/accept", map[string]any{}, http.StatusOK, &report)
 	if report.Version != "1.0.0, 1.1.0" || report.VersionID != "" || report.ManifestDigest != "" || len(report.Snapshot.Artifacts) != 2 {
