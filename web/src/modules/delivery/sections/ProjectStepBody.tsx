@@ -332,10 +332,10 @@ function SceneConfirmStep({
         <Notice
           type={scope.error ? 'error' : 'info'}
           action={
-            editable &&
+            scope.draft !== null &&
             !scope.busy && (
               <Button variant="outline" size="sm" onClick={() => scope.select(null)}>
-                {L.restore}
+                {scope.stale ? L.reloadScope : L.restore}
               </Button>
             )
           }
@@ -361,7 +361,7 @@ function SceneConfirmStep({
           {editable && allNames.length > 0 && (
             <Button
               variant="outline"
-              disabled={scope.busy}
+              disabled={scope.busy || scope.stale}
               onClick={() => selectServices(new Set(hasAll ? [] : allNames))}
             >
               {hasAll ? L.clearAll : D.scene.selectAll}
@@ -389,7 +389,7 @@ function SceneConfirmStep({
               {names.map((name) => (
                 <Checkbox
                   key={name}
-                  disabled={!editable || scope.busy}
+                  disabled={!editable || scope.busy || scope.stale}
                   checked={selectedSet.has(name)}
                   onChange={() => toggle(name)}
                 >
@@ -410,7 +410,9 @@ function SceneConfirmStep({
             clearable
             maxTags={3}
             placeholder={L.reinstallPlaceholder}
-            disabled={!editable || scope.busy || !selected.length || !allNames.length}
+            disabled={
+              !editable || scope.busy || scope.stale || !selected.length || !allNames.length
+            }
             options={allNames
               .filter((name) => selectedSet.has(name))
               .map((name) => ({ value: name, label: name }))}
@@ -432,7 +434,7 @@ function SceneConfirmStep({
               <Button
                 variant="outline"
                 loading={scope.saving}
-                disabled={!selected.length || scope.busy}
+                disabled={!selected.length || scope.busy || scope.stale}
                 onClick={() =>
                   scope.persist({ selectedServices: selected, forceReinstallServices: forced })
                 }

@@ -4,6 +4,8 @@
   "saveFirst": "服务选择已更改，请先保存选择再生成计划。",
   "returnToScene": "服务范围尚未保存，请返回场景确认。当前计划仍按上次保存的范围显示。",
   "restore": "恢复原选择",
+  "reloadScope": "加载最新范围",
+  "scopeChanged": "工程已更新，请加载最新范围后重新选择。",
   "clearAll": "取消全选",
   "reinstall": "强制重装服务",
   "reinstallPlaceholder": "不选时只升级有变化的服务",

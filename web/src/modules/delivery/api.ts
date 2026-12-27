@@ -39,7 +39,8 @@ import type { RawStepNode } from './util'
 export const deliveryKeys = {
   scenarios: (env: string) => [env, 'delivery', 'scenarios'] as const,
   projects: (env: string) => [env, 'delivery', 'projects'] as const,
-  project: (env: string, id: string) => [env, 'delivery', 'project', id] as const,
+  project: (env: string, id: string, item?: string) =>
+    [env, 'delivery', 'project', id, ...(item === undefined ? [] : ['attention', item])] as const,
   report: (env: string, id: string) => [env, 'delivery', 'report', id] as const,
   envLedger: (env: string) => [env, 'delivery', 'ledger'] as const,
   platformLedger: () => ['platform', 'delivery', 'ledger'] as const,
@@ -269,10 +270,7 @@ export const useProjects = (env: string) =>
 
 export const useProject = (env: string, id: string | undefined, item?: string) =>
   useQuery({
-    queryKey:
-      item === undefined
-        ? deliveryKeys.project(env, id ?? '')
-        : [...deliveryKeys.project(env, id ?? ''), 'attention', item],
+    queryKey: deliveryKeys.project(env, id ?? '', item),
     ...(item !== undefined && { gcTime: 0, staleTime: 0, refetchOnMount: 'always' as const }),
     queryFn: async ({ signal }) => {
       const project = await api.get<DeliveryProject>(
@@ -346,12 +344,14 @@ export const createProject = (
 export const updateProjectConfig = (env: string, id: string, body: UpdateProjectConfigRequest) =>
   api.patch<DeliveryProject>(envApi(env, `/delivery/projects/${enc(id)}`), body)
 
-export const generateProjectPlan = (env: string, id: string, forceReinstallServices?: string[]) =>
-  api.post<DeliveryPlan>(
-    envApi(env, `/delivery/projects/${enc(id)}/plan`),
-    { forceReinstallServices } satisfies ActionRequest,
-    { idempotent: true },
-  )
+export const generateProjectPlan = (
+  env: string,
+  id: string,
+  body: Pick<ActionRequest, 'forceReinstallServices' | 'expectedProjectUpdatedAt'> = {},
+) =>
+  api.post<DeliveryPlan>(envApi(env, `/delivery/projects/${enc(id)}/plan`), body, {
+    idempotent: true,
+  })
 
 export const executeProjectAction = (
   env: string,

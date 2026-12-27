@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from '@/lib/router'
 
@@ -50,6 +50,7 @@ function mount(
   options: Partial<DeliveryProject> = {},
   mismatch = false,
   reject?: Promise<Response>,
+  attention = false,
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -85,9 +86,11 @@ function mount(
     ...options,
   }
   client.setQueryData(envKeys.list, [])
-  client.setQueryData(authKeys.navigation('lab'), {
-    permissions: ['delivery.project:write', 'delivery.project:execute'],
-  })
+  const access = {
+    environmentId: 'lab',
+    permissions: ['delivery.project:read', 'delivery.project:write', 'delivery.project:execute'],
+  }
+  client.setQueryData(authKeys.navigation('lab'), access)
   client.setQueryData(deliveryKeys.project('lab', 'test'), project)
   client.setQueryData(deliveryKeys.version('v'), { id: 'v', services })
   let saved = project
@@ -97,9 +100,11 @@ function mount(
       const body = JSON.parse(String(init.body))
       writes.push({ method, body })
       if (method === 'PATCH' && reject) return reject
-      if (method === 'PATCH') saved = { ...project, ...body }
+      if (method === 'PATCH')
+        saved = { ...project, ...body, updatedAt: project.updatedAt ? nextRevision : '' }
       return Response.json(saved)
     }
+    if (path.includes('/me/navigation')) return Response.json(access)
     if (path.endsWith('/projects/test')) return Response.json(mismatch ? project : saved)
     return Response.json({ error: { code: 'NOT_FOUND', message: '无结果' } }, { status: 404 })
   })
@@ -107,7 +112,10 @@ function mount(
     <TestShell>
       <QueryClientProvider client={client}>
         <MemoryRouter
-          initialEntries={['/console/env/lab/delivery/projects/test/' + project.currentStep]}
+          initialEntries={[
+            '/console/env/lab/delivery/projects/test/' +
+              (attention ? 'deploy_run?item=gone' : project.currentStep),
+          ]}
         >
           <Routes>
             <Route
@@ -119,6 +127,7 @@ function mount(
       </QueryClientProvider>
     </TestShell>,
   )
+  return client
 }
 const btn = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
 const click = (name: string) => fireEvent.click(btn(name))
@@ -144,7 +153,7 @@ it('生成计划提交强制重装服务，重试保留显式零容错与生产�
     })
     return Response.json({})
   })
-  await generateProjectPlan('lab', 'p1', ['svc-a', 'svc-b'])
+  await generateProjectPlan('lab', 'p1', { forceReinstallServices: ['svc-a', 'svc-b'] })
   await generateProjectPlan('lab', 'p1')
   const retry = {
     useLatestParams: false,
@@ -219,6 +228,61 @@ it('部分选择未保存时不能按旧范围生成，保存与回读匹配后�
   ])
   click('生成计划')
   await waitFor(() => expect(writes[1]?.method).toBe('POST'))
+})
+
+const firstRevision = '2026-12-27T14:00:00.123456Z'
+const nextRevision = '2026-12-27T14:00:00.123457Z'
+
+it.each([false, true])(
+  '服务范围按当前入口回读，生成计划携带最新版本。待办入口 %s',
+  async (attention) => {
+    mount({ updatedAt: firstRevision, selectedServices: ['root'] }, false, undefined, attention)
+    await screen.findByRole('checkbox', { name: 'z-core' })
+    fireEvent.click(check('z-core'))
+    click('保存选择')
+    await waitFor(() => expect(writes).toHaveLength(1))
+    await waitFor(() => expect(btn('生成计划').disabled).toBe(false))
+    click('生成计划')
+    await waitFor(() => expect(writes).toHaveLength(2))
+    expect(writes).toEqual([
+      {
+        method: 'PATCH',
+        body: { selectedServices: ['root', 'z-core'], expectedProjectUpdatedAt: firstRevision },
+      },
+      { method: 'POST', body: { expectedProjectUpdatedAt: nextRevision } },
+    ])
+  },
+)
+
+it('刷新后保留原草稿并阻止覆盖他人刚保存的范围，重新核对后用新版本', async () => {
+  const client = mount({ updatedAt: firstRevision, selectedServices: ['root'] })
+  fireEvent.click(check('z-core'))
+  act(() => {
+    client.setQueryData<DeliveryProject>(
+      deliveryKeys.project('lab', 'test'),
+      (p) => p && { ...p, updatedAt: nextRevision, selectedServices: ['root', 'z-core', 'a-view'] },
+    )
+  })
+  await screen.findByText('工程已更新，请加载最新范围后重新选择。')
+  expect(check('a-view').checked).toBe(false)
+  expect(btn('保存选择').disabled && btn('生成计划').disabled).toBe(true)
+  click('保存选择')
+  expect(writes).toHaveLength(0)
+  click('加载最新范围')
+  expect(check('a-view').checked).toBe(true)
+  fireEvent.click(check('p-report'))
+  click('保存选择')
+  await waitFor(() => expect(writes[0]?.body.expectedProjectUpdatedAt).toEqual(nextRevision))
+})
+
+it('重新规划按打开确认框时的工程版本提交', async () => {
+  mount({ updatedAt: firstRevision })
+  click('重新规划')
+  const modal = await screen.findByRole('dialog')
+  fireEvent.click(within(modal).getByRole('button', { name: '重新规划' }))
+  await waitFor(() =>
+    expect(writes).toEqual([{ method: 'POST', body: { expectedProjectUpdatedAt: firstRevision } }]),
+  )
 })
 
 const forceBox = () => screen.getByRole<HTMLInputElement>('combobox', { name: '强制重装服务' })

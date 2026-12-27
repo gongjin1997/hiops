@@ -111,9 +111,9 @@ function ProjectWorkspace({
   const canExec = perms.has('delivery.project:execute')
   const canRegisterScript = perms.has('ops.script:write')
 
-  const scope = useProjectScope(env, id)
   const query = useProject(env, id, item)
   const project = query.data
+  const scope = useProjectScope(env, id, project?.updatedAt, item)
   usePageCrumbs([project && { label: project.name }])
   const qc = useQueryClient()
   const [choice, setChoice] = useState<ExecutionChoice | 'expired' | null>(null)
@@ -294,7 +294,11 @@ function ProjectWorkspace({
               content: DT.replanBody,
               okText: DT.actions.replan,
               warning: true,
-              onOk: () => act.mutateAsync('replan'),
+              onOk: () =>
+                act.mutateAsync({
+                  action: 'replan',
+                  expectedProjectUpdatedAt: project.updatedAt || undefined,
+                }),
             })
           }
         >

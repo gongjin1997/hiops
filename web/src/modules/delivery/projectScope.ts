@@ -33,6 +33,7 @@ export function outsideDependencies(rows: Edge[]) {
 type ScopeChoice = {
   selectedServices: string[]
   forceReinstallServices?: string[]
+  expectedProjectUpdatedAt?: string
 }
 
 function sameNames(expected: string[], stored: string[] = []) {
@@ -58,7 +59,7 @@ function matchesScope(choice: ScopeChoice, project: DeliveryProject) {
 
 // 未指定范围默认全选。明确取消全部时保留空草稿，不能提交或生成计划。
 // 服务范围和强制重装共用一份草稿，切换步骤时两处生成计划入口都要检查。
-export function useProjectScope(env: string, id: string) {
+export function useProjectScope(env: string, id: string, updatedAt?: string, item?: string) {
   const client = useQueryClient()
   const [draft, setDraft] = useState<ScopeChoice | null>(null)
   const [issue, setIssue] = useState('')
@@ -69,50 +70,66 @@ export function useProjectScope(env: string, id: string) {
     (choice: ScopeChoice) => updateProjectConfig(env, id, choice),
     { errorToast: false, invalidate },
   )
-  const generate = useProjectAction(env, id, () => generateProjectPlan(env, id), {
-    invalidate,
-    success: msg.delivery.detail.actionDone.plan,
-  })
+  const generate = useProjectAction(
+    env,
+    id,
+    () => generateProjectPlan(env, id, { expectedProjectUpdatedAt: updatedAt || undefined }),
+    {
+      invalidate,
+      success: msg.delivery.detail.actionDone.plan,
+    },
+  )
   const busy = save.isPending || generate.isPending
   const blocked = draft !== null || busy
+  // 刷新详情不能把旧草稿移到新版本。只有恢复选择或成功保存后才采用最新时间。
+  const revision = draft?.expectedProjectUpdatedAt ?? (updatedAt || undefined)
+  const stale = !save.isPending && !!draft?.expectedProjectUpdatedAt && revision !== updatedAt
   const select = (choice: ScopeChoice | null) => {
-    if (busy) return
+    if (busy || (stale && choice)) return
     setIssue('')
-    setDraft(choice)
+    setDraft(choice ? { ...choice, expectedProjectUpdatedAt: revision } : null)
   }
   const persist = (choice: ScopeChoice) => {
     const names = choice.selectedServices
-    if (busy || !names.length || names.some((name) => !name.trim())) return
+    if (busy || stale || !names.length || names.some((name) => !name.trim())) return
     select(choice)
-    save.mutate(choice, {
-      onError: (error) => setIssue(errorText(error)),
-      onSuccess: (result) => {
-        // useProjectAction 成功后已等待工程详情刷新。两次返回均须对应当前提交。
-        const refreshed = client.getQueryData<DeliveryProject>(deliveryKeys.project(env, id))
-        if (
-          !refreshed ||
-          ![result, refreshed].every(
-            (project) =>
-              project.id === id && project.envId === env && matchesScope(choice, project),
-          )
-        ) {
-          setIssue(L.mismatch)
-          return
-        }
-        setDraft(null)
-        void toast.success(msg.delivery.scene.saved)
+    save.mutate(
+      { ...choice, expectedProjectUpdatedAt: revision },
+      {
+        onError: (error) => setIssue(errorText(error)),
+        onSuccess: (result) => {
+          // useProjectAction 成功后已等待工程详情刷新。两次返回均须对应当前提交。
+          const state = client.getQueryState<DeliveryProject>(deliveryKeys.project(env, id, item))
+          const refreshed = state?.data
+          if (
+            state?.status !== 'success' ||
+            !refreshed ||
+            refreshed.updatedAt !== result.updatedAt ||
+            ![result, refreshed].every(
+              (project) =>
+                project.id === id && project.envId === env && matchesScope(choice, project),
+            )
+          ) {
+            setIssue(L.mismatch)
+            return
+          }
+          setDraft(null)
+          void toast.success(msg.delivery.scene.saved)
+        },
       },
-    })
+    )
   }
   return {
     draft,
     select,
     persist,
     busy,
+    stale,
     blocked,
     saving: save.isPending,
     generating: generate.isPending,
     notice:
+      (stale && L.scopeChanged) ||
       issue ||
       (save.isPending
         ? L.checking
@@ -121,7 +138,7 @@ export function useProjectScope(env: string, id: string) {
           : draft.selectedServices.length
             ? L.saveFirst
             : L.emptySelection),
-    error: !!issue || draft?.selectedServices.length === 0,
+    error: stale || !!issue || draft?.selectedServices.length === 0,
     plan: () => {
       if (!blocked) generate.mutate()
     },
