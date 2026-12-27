@@ -190,28 +190,28 @@ func kit(t *testing.T, root, v string) map[string]any {
 	return map[string]any{"original": before, "manifest": digest38(b), "scripts": scripts, "artifacts": artifacts}
 }
 
-// Only examine our own children. No system-wide process list or command lines in evidence.
-func agentProcesses(t *testing.T, h *sampleproduct.ClusterHarness) map[string]string {
-	files, e := filepath.Glob("/proc/self/task/*/children")
-	must38(t, e)
-	result := map[string]string{}
-	for _, file := range files {
-		children, _ := os.ReadFile(file)
-		for _, pid := range strings.Fields(string(children)) {
-			prefix := "/proc/" + pid
-			exe, _ := os.Readlink(prefix + "/exe")
-			if exe != h.AgentBinary {
-				continue
-			}
-			args := strings.Split(string(read38(t, prefix+"/cmdline")), "\x00")
-			for _, ma := range h.Agents {
-				for i, arg := range args {
-					if arg == "-node" && i+1 < len(args) && args[i+1] == ma.NodeID {
-						result[ma.Name] = pid
-					}
-				}
-			}
+// The harness already owns the process handles. Linux with
+// CONFIG_CHECKPOINT_RESTORE disabled has no /proc/*/task/*/children.
+func agentProcesses(t *testing.T, h *sampleproduct.ClusterHarness, proxyPID int) map[string]string {
+	t.Helper()
+	result := make(map[string]string, len(h.Agents))
+	seen := map[int]bool{}
+	for i, ma := range h.Agents {
+		pid := ma.PID()
+		// The partition test replaces only the first process. Its proxy
+		// client is started and reaped by this test, outside the harness.
+		if i == 0 && proxyPID > 0 {
+			pid = proxyPID
 		}
+		if pid <= 0 || seen[pid] {
+			t.Fatal("no four private agent processes")
+		}
+		exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+		if err != nil || exe != h.AgentBinary {
+			t.Fatal("no four private agent processes")
+		}
+		seen[pid] = true
+		result[ma.Name] = fmt.Sprint(pid)
 	}
 	if len(result) != 4 {
 		t.Fatal("no four private agent processes")
@@ -259,6 +259,7 @@ func TestQAPageLive(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 4)
 	h.AllowLocalOutbound()
 	var proxy *tcpFaultProxy
+	var proxyPID int
 	if mode == "disconnect" {
 		proxy = newTCPFaultProxy(t, h.HTTP.Listener.Addr().String())
 		ma := h.Agents[0]
@@ -274,6 +275,7 @@ func TestQAPageLive(t *testing.T) {
 			"-poll", "100ms",
 		)
 		must38(t, proxyCmd.Start())
+		proxyPID = proxyCmd.Process.Pid
 		t.Cleanup(func() {
 			if proxyCmd.Process != nil {
 				_ = proxyCmd.Process.Signal(syscall.SIGTERM)
@@ -297,7 +299,7 @@ func TestQAPageLive(t *testing.T) {
 		h.WaitAgentsOnline(20 * time.Second)
 	}
 	kits := map[string]any{}
-	agents := agentProcesses(t, h)
+	agents := agentProcesses(t, h, proxyPID)
 	ids := map[string]string{}
 	for _, v := range []string{"1.0.0", "1.1.0"} {
 		kits[v] = kit(t, h.KitRoot, v)
