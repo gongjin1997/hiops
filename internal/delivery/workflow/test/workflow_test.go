@@ -291,11 +291,11 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 		}
 	}
 
-	// Z5: /actions/approve is removed (returns 400); plan freezes atomically on StartExecution!
+	// A retired action follows the same 404 contract as any unknown action.
 	badApprove := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/approve", map[string]any{}, nil)
 	_ = badApprove.Body.Close()
-	if badApprove.StatusCode != http.StatusBadRequest {
-		t.Fatalf("Z5: expected removed /actions/approve to return 400, got %d", badApprove.StatusCode)
+	if badApprove.StatusCode != http.StatusNotFound {
+		t.Fatalf("Z5: expected removed /actions/approve to return 404, got %d", badApprove.StatusCode)
 	}
 
 	// Start execution on P5-15 Execution Kernel -> real PG SQL + 3 real hiops-agents (plan freezes atomically)!

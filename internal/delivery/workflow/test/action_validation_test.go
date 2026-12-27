@@ -74,6 +74,9 @@ func TestDeliveryActionInputPostgres(t *testing.T) {
 		{"verify-command", "/actions/verify", `{"reason":"TEST_VALUE"}`, 422, []string{"reason"}},
 		{"next-item", "/actions/next", `{"planItemId":"TEST_VALUE"}`, 422, []string{"planItemId"}},
 		{"unknown-action", "/actions/unknown-action", `{}`, 404, nil},
+		{"retired-approve", "/actions/approve", `{"reason":"TEST_VALUE"}`, 404, nil},
+		{"retired-pause", "/actions/pause", `{}`, 404, nil},
+		{"retired-resume", "/actions/resume", `{}`, 404, nil},
 		{"retired-type", "/actions/cancel", `{"forceStop":"true"}`, 422, []string{"forceStop"}},
 		{"retired-command", "/actions/stop", `{"forceStop":true}`, 422, []string{"forceStop"}},
 	} {
