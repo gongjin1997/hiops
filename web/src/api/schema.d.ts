@@ -2774,6 +2774,7 @@ export interface OverviewAttention {
 export interface ParamDefinition {
   defaultValue?: string;
   description?: string;
+  hasDefault?: boolean;
   key: string;
   required: boolean;
   scope: string;

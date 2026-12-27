@@ -80,14 +80,32 @@ func assertN07ProductVersionOpenAPI(t *testing.T, doc openapi.Document) {
 		appJSON, _ := content["application/json"].(map[string]any)
 		schema, _ := appJSON["schema"].(map[string]any)
 		ref, _ := schema["$ref"].(string)
-		if ref == "" {
-			t.Errorf("POST %s: expected $ref response schema on 201, got %+v", path, schema)
+		if ref != "#/components/schemas/VersionProductVersion" {
+			t.Errorf("POST %s: expected full version response on 201, got %+v", path, schema)
 		}
 		findOpenAPIParam(t, op, httpx.IdempotencyKeyHeader, "header")
 	}
 
 	assertImport201("/system/product-versions/import")
 	assertImport201("/environments/{project}/product-versions/import-v1")
+
+	var detail any = doc.Paths["/system/product-versions/{id}"]["get"]
+	for _, key := range []string{"responses", "200", "content", "application/json", "schema", "$ref"} {
+		m, _ := detail.(map[string]any)
+		detail = m[key]
+	}
+	if detail != "#/components/schemas/VersionProductVersion" {
+		t.Fatalf("unexpected version detail response schema: %v", detail)
+	}
+	var param struct {
+		Properties map[string]struct {
+			Type string `json:"type"`
+		} `json:"properties"`
+	}
+	raw, err := json.Marshal(doc.Components.Schemas["ParamDefinition"])
+	if err != nil || json.Unmarshal(raw, &param) != nil || param.Properties["hasDefault"].Type != "boolean" {
+		t.Fatal("missing hasDefault flag for protected parameters")
+	}
 
 	assertListQueryParams := func(path string) {
 		t.Helper()

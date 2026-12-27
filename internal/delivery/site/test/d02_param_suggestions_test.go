@@ -22,6 +22,11 @@ func TestSitePlanSuggestsEnvironmentParamsPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
 		"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
+	// A legacy declaration can rely on the type without the separate flag.
+	if _, err := h.DB.Exec(`UPDATE delivery_version_params SET param_type=' Secret ',sensitive=false
+ WHERE version_id=$1 AND param_key='DB_PASSWORD'`, pv.ID); err != nil {
+		t.Fatal(err)
+	}
 	app := h.EnvServer().LegacyAppID()
 	for _, row := range []struct{ id, key, value, kind, appid, mapping, tag string }{
 		{"g-user", "DB_USERNAME", "env-user", "global", "ALL", "", ""},

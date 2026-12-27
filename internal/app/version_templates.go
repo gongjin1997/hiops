@@ -401,7 +401,7 @@ func buildBundledTemplatePayload(pv version.ProductVersion, svc version.ServiceS
 				}
 				for _, key := range visibleOrder {
 					p := visibleByKey[key]
-					if p.Sensitive || strings.EqualFold(strings.TrimSpace(p.Type), "secret") || !version.ValidScriptParamKey(p.Key) {
+					if p.IsSensitive() || !version.ValidScriptParamKey(p.Key) {
 						continue
 					}
 					if !version.ScriptReferencesParam(scriptType, scriptText, p.Key) {

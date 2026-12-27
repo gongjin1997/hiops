@@ -140,7 +140,7 @@ func sensitiveSiteKeys(pv *version.SitePlanVersion) map[string]bool {
 	if pv != nil {
 		keys = make(map[string]bool)
 		for _, d := range pv.Parameters {
-			if d.Sensitive || strings.EqualFold(strings.TrimSpace(d.Type), "secret") {
+			if d.IsSensitive() {
 				keys[paramLookupKey(d.Scope, d.Service, d.Key)] = true
 			}
 		}
@@ -805,7 +805,7 @@ func (s *Service) environmentParamSuggestions(ctx context.Context, envID, produc
 	}
 	var globalKeys, serviceKeys []string
 	for _, d := range defs {
-		if d.Sensitive || strings.EqualFold(d.Type, "secret") {
+		if d.IsSensitive() {
 			continue
 		}
 		if saved[paramLookupKey(d.Scope, d.Service, d.Key)] {

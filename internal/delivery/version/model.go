@@ -5,6 +5,7 @@ package version
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -21,8 +22,14 @@ type ParamDefinition struct {
 	Type         string `json:"type"` // "string", "int", "bool", "host_list", "secret", "jdbc"
 	Required     bool   `json:"required"`
 	DefaultValue string `json:"defaultValue,omitempty"`
+	HasDefault   bool   `json:"hasDefault,omitempty" label:"敏感参数已设置默认值"`
 	Sensitive    bool   `json:"sensitive,omitempty"`
 	Description  string `json:"description,omitempty"`
+}
+
+// IsSensitive also covers older manifests that only specified the secret type.
+func (p ParamDefinition) IsSensitive() bool {
+	return p.Sensitive || strings.EqualFold(strings.TrimSpace(p.Type), "secret")
 }
 
 // CheckSpec defines a service health check shipped with a product version.

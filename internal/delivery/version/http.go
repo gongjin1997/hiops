@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -159,10 +160,11 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleDiffVersions)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method:  http.MethodGet,
-		Pattern: "/system/product-versions/{id}",
-		Scope:   httpx.ScopeAuthenticated,
-		Summary: "查看不可变产品版本详情",
+		Method:   http.MethodGet,
+		Pattern:  "/system/product-versions/{id}",
+		Scope:    httpx.ScopeAuthenticated,
+		Summary:  "查看不可变产品版本详情",
+		Response: ProductVersion{},
 	}, s.handleGetVersion)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
@@ -285,6 +287,21 @@ func (s *Service) handleListPlatformVersions(w http.ResponseWriter, r *http.Requ
 	httpx.WriteJSON(w, http.StatusOK, ProductVersionList{Items: items, Total: len(items)})
 }
 
+// Keep internal defaults for validation and comparison. Import receipts and
+// detail pages only need to know whether a protected default exists.
+func publicVersion(pv ProductVersion) ProductVersion {
+	pv.Parameters = slices.Clone(pv.Parameters)
+	for i := range pv.Parameters {
+		p := &pv.Parameters[i]
+		p.Sensitive = p.IsSensitive()
+		p.HasDefault = p.Sensitive && strings.TrimSpace(p.DefaultValue) != ""
+		if p.Sensitive {
+			p.DefaultValue = ""
+		}
+	}
+	return pv
+}
+
 func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.AccountAdmin(w, r)
 	if !ok {
@@ -310,7 +327,7 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, httpx.PublicMessage(w, err, "产品版本引入失败，请检查清单格式、服务依赖和制品完整性"), nil)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusCreated, pv)
+	httpx.WriteJSON(w, http.StatusCreated, publicVersion(pv))
 }
 
 func (s *Service) handleDiffVersions(w http.ResponseWriter, r *http.Request) {
@@ -352,7 +369,7 @@ func (s *Service) handleGetVersion(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, versions[0])
+	httpx.WriteJSON(w, http.StatusOK, publicVersion(versions[0]))
 }
 
 func (s *Service) handleSetVersionDisabled(w http.ResponseWriter, r *http.Request) {
@@ -413,7 +430,7 @@ func (s *Service) handleImportEnvV1(w http.ResponseWriter, r *http.Request) {
 		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, httpx.PublicMessage(w, err, "环境本地版本引入失败，请核对清单及版本是否重复"), nil)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusCreated, pv)
+	httpx.WriteJSON(w, http.StatusCreated, publicVersion(pv))
 }
 
 func (s *Service) handleGetEnvVersionScripts(w http.ResponseWriter, r *http.Request) {

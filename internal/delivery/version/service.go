@@ -422,7 +422,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_params(
  id, version_id, param_key, scope, service_name, param_type, required, default_value, sensitive, description
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-			store.UID(), verID, p.Key, scope, p.Service, p.Type, p.Required, p.DefaultValue, p.Sensitive, p.Description,
+			store.UID(), verID, p.Key, scope, p.Service, p.Type, p.Required, p.DefaultValue, p.IsSensitive(), p.Description,
 		); err != nil {
 			return ProductVersion{}, err
 		}
@@ -707,6 +707,7 @@ FROM delivery_version_params WHERE version_id=$1 ORDER BY scope, service_name, p
 			pRows.Close()
 			return nil, err
 		}
+		p.Sensitive = p.IsSensitive()
 		params = append(params, p)
 	}
 	if err := pRows.Close(); err != nil {
@@ -1191,7 +1192,7 @@ func CompareVersions(from, to ProductVersion) VersionDiff {
 		action := "unchanged"
 		if !ok {
 			action = "added"
-		} else if prev.Type != p.Type || prev.Required != p.Required || prev.DefaultValue != p.DefaultValue {
+		} else if prev.Type != p.Type || prev.Required != p.Required || prev.DefaultValue != p.DefaultValue || prev.IsSensitive() != p.IsSensitive() {
 			action = "changed"
 		}
 		diff.Parameters = append(diff.Parameters, NamedDiffItem{Key: p.Key, Service: p.Service, Action: action, Detail: p.Type})
