@@ -49,7 +49,6 @@ func (s *Service) preparePreviousRetry(ctx context.Context, p Project, items []P
 func retryTargets(run *execution.Run, p Project, items []PlanItem, versions map[string]version.ProductVersion, chains map[string][]SQLRollbackStep) (map[string]bool, error) {
 	receipts := indexPlanReceipts(run)
 	targets := make(map[string]bool, len(items))
-	artifacts := make(map[receiptKey]bool)
 	checked := make(map[string]scriptBinding)
 	for i := range items {
 		it := &items[i]
@@ -79,30 +78,17 @@ func retryTargets(run *execution.Run, p Project, items []PlanItem, versions map[
 			checked[r.step.ID] = want
 		}
 		for _, key := range r.step.DependsOn {
-			if transferStep(key) {
-				artifacts[receiptKey{key, it.TargetKind, it.TargetKey}] = true
-			}
-		}
-	}
-	for i := range run.Steps {
-		step := &run.Steps[i]
-		if !transferStep(step.StepKey) || step.ExecutorType != "sendArtifact" {
-			continue
-		}
-		for j := range step.Targets {
-			t := &step.Targets[j]
-			k := receiptKey{step.StepKey, t.TargetKind, t.TargetKey}
-			if !artifacts[k] || !ownsTarget(run, step, t) {
+			if !transferStep(key) {
 				continue
 			}
-			delete(artifacts, k)
-			if !execution.IsSuccessLikeStatus(t.Status) {
-				targets[t.ID] = true
+			art := receipts.artifacts[receiptKey{key, it.TargetKind, it.TargetKey}]
+			if art.target == nil || art.target.ID == "" {
+				return nil, retryUncertain(p.ExecutionRunID)
+			}
+			if !execution.IsSuccessLikeStatus(art.target.Status) {
+				targets[art.target.ID] = true
 			}
 		}
-	}
-	if len(artifacts) != 0 {
-		return nil, retryUncertain(p.ExecutionRunID)
 	}
 	return targets, nil
 }

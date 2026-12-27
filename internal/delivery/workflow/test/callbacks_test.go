@@ -109,7 +109,7 @@ func TestDeliveryTargetBindingPostgres(t *testing.T) {
 	svc := h.Server.WorkflowService()
 	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install' WHERE id='i'")
 	tgt := step.Targets[0]
-	for _, test := range []string{"other host", "other container", "other kind with same key", "other project", "other step", "other run", "other environment", "no owner", "legacy artifact", "wrong SQL service", "matching SQL"} {
+	for _, test := range []string{"other host", "other container", "other kind with same key", "other project", "other step", "other run", "other environment", "no owner", "other artifact host", "wrong SQL service", "matching SQL"} {
 		t.Run(test, func(t *testing.T) {
 			tx, err := h.DB.BeginTx(ctx, nil)
 			if err != nil {
@@ -139,8 +139,8 @@ func TestDeliveryTargetBindingPostgres(t *testing.T) {
 				setup = "UPDATE delivery_v2_plan_items SET env_id='another-env' WHERE id='i'"
 			case "no owner":
 				r.SourceRef = ""
-			case "legacy artifact":
-				st.StepKey, st.ExecutorType = "art:i:bundle", "sendArtifact"
+			case "other artifact host":
+				st.StepKey, st.ExecutorType = "artsvc:svc:svc:install:two:bundle", "sendArtifact"
 				target.Status, target.TargetKey = execution.StatusFailed, "host:other"
 			case "wrong SQL service", "matching SQL":
 				setup = "UPDATE delivery_v2_plan_items SET target_kind='database',target_key='database:svc',action='check' WHERE id='i'"
@@ -215,7 +215,7 @@ func TestDeliverySyncTargetBindingPostgres(t *testing.T) {
     INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status) VALUES ('t2','r','s','host','host:also-other','succeeded')`)
 	check("pending", 0)
 	planExec(t, h.DB, `UPDATE exec_targets SET target_key='host:h',status='running' WHERE id='t2';
-    INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES ('stage','r','art:i:bundle','sendArtifact','failed');
+    INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES ('stage','r','artsvc:svc:svc:install:two:bundle','sendArtifact','failed');
     INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status) VALUES ('t3','r','stage','host','host:other','failed')`)
 	check("running", 0)
 	planExec(t, h.DB, "UPDATE exec_targets SET status='succeeded' WHERE id='t2'")

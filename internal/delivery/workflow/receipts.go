@@ -47,33 +47,26 @@ type planReceipt struct {
 }
 
 type planReceipts struct {
-	steps                           map[receiptKey]planReceipt
-	itemArtifacts, serviceArtifacts map[receiptKey]planReceipt
+	steps     map[receiptKey]planReceipt
+	artifacts map[receiptKey]planReceipt
 }
 
-// Index each step and each staging target once. A missing target must not
-// inherit another host's result or the aggregate status of a merged step.
+// Index both types of targets once. A script references staging steps by
+// their complete dependency keys, including service, action, version and
+// artifact. Neither service names nor artifact IDs have a reserved delimiter.
 func indexPlanReceipts(run *execution.Run) planReceipts {
 	x := planReceipts{
-		steps:            make(map[receiptKey]planReceipt),
-		itemArtifacts:    make(map[receiptKey]planReceipt),
-		serviceArtifacts: make(map[receiptKey]planReceipt),
+		steps:     make(map[receiptKey]planReceipt),
+		artifacts: make(map[receiptKey]planReceipt),
 	}
 	for i := range run.Steps {
 		st := &run.Steps[i]
 		owner, index := st.ID, x.steps
-		artifact := false
-		if strings.HasPrefix(st.StepKey, "artsvc:") {
-			owner, index, artifact = parseMergedArtServiceName(st.StepKey), x.serviceArtifacts, true
-		} else if strings.HasPrefix(st.StepKey, "art:") {
-			item, _, ok := strings.Cut(strings.TrimPrefix(st.StepKey, "art:"), ":")
-			if !ok {
+		if st.ExecutorType == "sendArtifact" {
+			if !transferStep(st.StepKey) {
 				continue
 			}
-			owner, index, artifact = item, x.itemArtifacts, true
-		}
-		if owner == "" {
-			continue
+			owner, index = st.StepKey, x.artifacts
 		}
 		for j := range st.Targets {
 			t := &st.Targets[j]
@@ -84,17 +77,7 @@ func indexPlanReceipts(run *execution.Run) planReceipts {
 			if kind == "" || key == "" {
 				continue
 			}
-			k := receiptKey{owner, kind, key}
-			if artifact {
-				// The first failure takes priority over any active transfers.
-				if t.Status != execution.StatusRunning && t.Status != execution.StatusFailed && t.Status != execution.StatusUnconfirmed {
-					continue
-				}
-				if prev := index[k].target; prev != nil && prev.Status != execution.StatusRunning {
-					continue
-				}
-			}
-			index[k] = planReceipt{st, t}
+			index[receiptKey{owner, kind, key}] = planReceipt{st, t}
 		}
 	}
 	return x
@@ -106,31 +89,38 @@ func (x planReceipts) lookup(it *PlanItem) (planReceipt, string, string) {
 		return r, "", ""
 	}
 	status, msg := r.target.Status, r.target.ErrorMessage
-	for _, art := range [...]planReceipt{
-		x.itemArtifacts[receiptKey{it.ID, it.TargetKind, it.TargetKey}],
-		x.serviceArtifacts[receiptKey{it.ServiceName, it.TargetKind, it.TargetKey}],
-	} {
-		if art.target == nil {
-			continue
-		}
-		if art.target.Status == execution.StatusRunning {
-			if status == execution.StatusPending {
-				status = execution.StatusRunning
+	if r.step.ExecutorType == "script" && len(x.artifacts) > 0 {
+		for _, dep := range r.step.DependsOn {
+			art := x.artifacts[receiptKey{dep, it.TargetKind, it.TargetKey}]
+			if art.target == nil {
+				continue
 			}
-			continue
+			// Match the callback precedence: first failure, otherwise the
+			// last unresolved transfer, otherwise any active transfer.
+			switch art.target.Status {
+			case execution.StatusRunning:
+				if status == execution.StatusPending {
+					status = execution.StatusRunning
+				}
+			case execution.StatusUnconfirmed, execution.StatusFailed:
+				r, status, msg = art, art.target.Status, art.failureMessage()
+				if status == execution.StatusFailed {
+					return r, status, msg
+				}
+			}
 		}
-		status = art.target.Status
-		if art.target.ErrorMessage != "" {
-			msg = art.target.ErrorMessage
-		} else if art.step.ErrorMessage != "" {
-			msg = art.step.ErrorMessage
-		}
-		break
 	}
 	if it.ExecutionStatus == execution.StatusRunning && status == execution.StatusPending {
 		status = execution.StatusRunning
 	}
 	return r, status, msg
+}
+
+func (r planReceipt) failureMessage() string {
+	if r.target.ErrorMessage != "" {
+		return r.target.ErrorMessage
+	}
+	return r.step.ErrorMessage
 }
 
 // History and operator commands must select the same target as planTarget.
@@ -161,12 +151,16 @@ type planChange struct {
 	duration                 int64
 }
 
-func (r planReceipt) change(it *PlanItem, status, message string) planChange {
-	c := planChange{item: it, receipt: r, status: status, message: message}
-	t := r.target
-	if t.StartedAt != nil && t.FinishedAt != nil {
-		c.duration = t.FinishedAt.Sub(*t.StartedAt).Milliseconds()
+func (r planReceipt) durationMS() int64 {
+	if t := r.target; t.StartedAt != nil && t.FinishedAt != nil {
+		return t.FinishedAt.Sub(*t.StartedAt).Milliseconds()
 	}
+	return 0
+}
+
+func (r planReceipt) change(it *PlanItem, status, message string) planChange {
+	c := planChange{item: it, receipt: r, status: status, message: message, duration: r.durationMS()}
+	t := r.target
 	if r.step.ExecutorType == "sqlTool" && execution.IsSuccessLikeStatus(status) && len(t.Output) > 0 {
 		var out struct {
 			Summary    string `json:"summary"`

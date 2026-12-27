@@ -2187,19 +2187,6 @@ func shortDigest(d string) string {
 	return d
 }
 
-// parseMergedArtServiceName extracts serviceName from "artsvc:svc:<service>:<action>:<verID>:<artID>".
-func parseMergedArtServiceName(stepKey string) string {
-	if !strings.HasPrefix(stepKey, "artsvc:svc:") {
-		return ""
-	}
-	rest := strings.TrimPrefix(stepKey, "artsvc:svc:")
-	idx := strings.IndexByte(rest, ':')
-	if idx <= 0 {
-		return ""
-	}
-	return rest[:idx]
-}
-
 func countPlanActions(items []PlanItem) (execCount, skipCount int) {
 	for _, it := range items {
 		if it.Action == ActionSkip {

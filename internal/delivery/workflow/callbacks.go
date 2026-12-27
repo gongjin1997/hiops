@@ -26,7 +26,7 @@ func (s *Service) ApplyTargetResultsTx(ctx context.Context, tx *sql.Tx, run exec
 		if !ownsTarget(&run, it.Step, it.Target) {
 			return nil
 		}
-		if !transferStep(it.Step.StepKey) {
+		if it.Step.ExecutorType != "sendArtifact" {
 			return s.applyOneReceiptTx(ctx, tx, run, planReceipt{it.Step, it.Target})
 		}
 	}
@@ -56,7 +56,7 @@ func (s *Service) ApplyTargetResultsTx(ctx context.Context, tx *sql.Tx, run exec
 		if kind == "" || key == "" {
 			continue
 		}
-		if transferStep(step.StepKey) {
+		if step.ExecutorType == "sendArtifact" {
 			if tgt.Status != execution.StatusFailed && tgt.Status != execution.StatusUnconfirmed {
 				continue
 			}
@@ -66,7 +66,7 @@ func (s *Service) ApplyTargetResultsTx(ctx context.Context, tx *sql.Tx, run exec
 				}
 				b = receiptBatch{}
 			}
-			failures.add(step.StepKey, kind, key, tgt)
+			failures.add(planReceipt{step, tgt}, kind, key)
 			continue
 		}
 		if err := failures.flush(ctx, tx, proj); err != nil {
@@ -81,7 +81,7 @@ func (s *Service) ApplyTargetResultsTx(ctx context.Context, tx *sql.Tx, run exec
 }
 
 func transferStep(key string) bool {
-	return strings.HasPrefix(key, "artsvc:") || strings.HasPrefix(key, "art:")
+	return strings.HasPrefix(key, "artsvc:")
 }
 
 // One target is the common callback path. Materialize the project before
@@ -130,62 +130,54 @@ func (s *Service) applyOneReceiptTx(ctx context.Context, tx *sql.Tx, run executi
 	return s.persistPlanChangesTx(ctx, tx, proj, []planChange{change}, true, digest.String)
 }
 
-// Merged staging binds by service, legacy staging by plan item. Match both
-// forms to the exact run and target before choosing the recorded failure.
+// Bind each staging failure to the script that actually depends on that
+// step. One run can stage several versions of the same service and host.
 type transferFailures struct {
-	services                              pq.BoolArray
-	owners, kinds, keys, states, messages pq.StringArray
-	finished                              []*time.Time
+	steps, kinds, keys, states, messages pq.StringArray
+	started, finished                    []*time.Time
+	durations                            pq.Int64Array
 }
 
-func (f *transferFailures) add(stepKey, kind, key string, t *execution.Target) {
-	grouped := strings.HasPrefix(stepKey, "artsvc:")
-	var owner string
-	if grouped {
-		owner = parseMergedArtServiceName(stepKey)
-	} else {
-		var ok bool
-		owner, _, ok = strings.Cut(strings.TrimPrefix(stepKey, "art:"), ":")
-		if !ok {
-			return
-		}
-	}
-	if owner == "" {
-		return
-	}
-	f.services = append(f.services, grouped)
-	f.owners = append(f.owners, owner)
+func (f *transferFailures) add(r planReceipt, kind, key string) {
+	f.steps = append(f.steps, r.step.ID)
 	f.kinds = append(f.kinds, kind)
 	f.keys = append(f.keys, key)
-	f.states = append(f.states, t.Status)
-	f.messages = append(f.messages, t.ErrorMessage)
-	f.finished = append(f.finished, t.FinishedAt)
+	f.states = append(f.states, r.target.Status)
+	f.messages = append(f.messages, r.failureMessage())
+	f.started = append(f.started, r.target.StartedAt)
+	f.finished = append(f.finished, r.target.FinishedAt)
+	f.durations = append(f.durations, r.durationMS())
 }
 
 // Failed is terminal. Up to the first failure, each unconfirmed receipt
 // replaces the last. Late callbacks for closed items are a normal no-op.
 func (f *transferFailures) flush(ctx context.Context, tx *sql.Tx, proj Project) error {
-	if len(f.owners) == 0 {
+	if len(f.steps) == 0 {
 		return nil
 	}
 	var complete bool
 	err := tx.QueryRowContext(ctx, `WITH candidates AS (
- SELECT i.id,t.state,t.msg,t.finished,t.ord FROM delivery_v2_plan_items i
- JOIN unnest($4::boolean[],$5::text[],$6::text[],$7::text[],$8::text[],$9::text[],$10::timestamptz[])
-  WITH ORDINALITY AS t(grouped,owner,kind,ref,state,msg,finished,ord)
- ON i.target_kind=t.kind AND i.target_key=t.ref AND (CASE WHEN t.grouped THEN i.service_name ELSE i.id END)=t.owner
+ SELECT i.id,t.state,t.msg,t.started,t.finished,t.duration,t.ord FROM delivery_v2_plan_items i
+ JOIN unnest($4::text[],$5::text[],$6::text[],$7::text[],$8::text[],$9::timestamptz[],$10::timestamptz[],$11::bigint[])
+  WITH ORDINALITY AS t(step,kind,ref,state,msg,started,finished,duration,ord)
+ ON i.target_kind=t.kind AND i.target_key=t.ref
+ JOIN exec_steps stage ON stage.id=t.step AND stage.run_id=i.execution_id AND stage.executor_type='sendArtifact'
+ JOIN exec_steps script ON script.id=i.execution_step_id AND script.run_id=i.execution_id
+  AND script.executor_type='script' AND script.depends_on ? stage.step_key
  WHERE i.env_id=$1 AND i.project_id=$2 AND i.execution_id=$3
    AND i.execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')
  ORDER BY i.seq,i.id FOR UPDATE OF i
 ), selected AS (
- SELECT DISTINCT ON (id) id,state,msg,finished FROM candidates
+ SELECT DISTINCT ON (id) id,state,msg,started,finished,duration FROM candidates
  ORDER BY id,(state='failed') DESC,CASE WHEN state='failed' THEN ord ELSE -ord END
 ), written AS (
- UPDATE delivery_v2_plan_items i SET execution_status=s.state,last_error=s.msg,finished_at=s.finished
+ UPDATE delivery_v2_plan_items i SET execution_status=s.state,last_error=s.msg,
+        started_at=coalesce(s.started,i.started_at),finished_at=s.finished,duration_ms=s.duration
  FROM selected s WHERE i.id=s.id RETURNING i.id
 )
 SELECT (SELECT count(*) FROM selected)=(SELECT count(*) FROM written)`,
-		proj.EnvID, proj.ID, proj.ExecutionRunID, f.services, f.owners, f.kinds, f.keys, f.states, f.messages, pq.Array(f.finished)).Scan(&complete)
+		proj.EnvID, proj.ID, proj.ExecutionRunID, f.steps, f.kinds, f.keys, f.states, f.messages,
+		pq.Array(f.started), pq.Array(f.finished), f.durations).Scan(&complete)
 	if err != nil {
 		return err
 	}

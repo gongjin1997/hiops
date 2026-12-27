@@ -227,6 +227,73 @@ func BenchmarkDeliveryReceiptsPostgres(b *testing.B) {
 
 // A staging failure owns the plan item even if the next callback is a
 // cancellation for the script that could no longer run.
+
+// A transfer belongs to the script that directly depends on it. Merely
+// sharing the run, service name and host does not make it that script's input.
+func TestDeliveryTransferDependencyPostgres(t *testing.T) {
+	for _, service := range []string{"svc", "svc:api"} {
+		t.Run(service, func(t *testing.T) {
+			h := sampleproduct.NewClusterHarness(t, 0)
+			ctx := t.Context()
+			svc := h.Server.WorkflowService()
+			id := seedSyncBatch(t, h, 5)
+			planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET service_name=$1,to_version_id='two',execution_status='running'", service)
+			planExec(t, h.DB, `UPDATE exec_steps SET step_key='svc:'||$1||':install:two',
+depends_on=jsonb_build_array('artsvc:svc:'||$1||':install:two:bundle:code','artsvc:svc:'||$1||':install:two:extra')`, service)
+			planExec(t, h.DB, `INSERT INTO exec_steps(id,run_id,step_key,executor_type,position,status)
+SELECT 'stage-'||n, $2, 'artsvc:svc:'||$1||':'||suffix, 'sendArtifact', n, 'failed' FROM (VALUES
+(1,'install:one:bundle:code'), (2,'remove:two:bundle:code'), (3,'install:two:bundle:code'),
+(4,'install:two:unused'),(5,'install:two:extra')) t(n,suffix)`, service, id)
+			planExec(t, h.DB, `INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status,error_message,started_at,finished_at)
+ SELECT 'art-'||n,$1,'stage-'||n,'host','node-'||n,'failed','failed-'||n,'2026-02-01 12:00:00Z','2026-02-01 12:00:03Z'
+ FROM generate_series(1,5) n`, id)
+			run, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var receipts []execution.TerminalTarget
+			for i := range run.Steps {
+				st := &run.Steps[i]
+				if st.ExecutorType == "sendArtifact" {
+					receipts = append(receipts, execution.TerminalTarget{Step: st, Target: &st.Targets[0]})
+				}
+			}
+			if len(receipts) != 5 {
+				t.Fatal("missing staging targets")
+			}
+			check := func(path string, q interface {
+				QueryRowContext(context.Context, string, ...any) *sql.Row
+			}) {
+				t.Helper()
+				var got string
+				var timed int
+				err := q.QueryRowContext(ctx, `SELECT string_agg(execution_status||':'||last_error,',' ORDER BY seq),
+ count(*) FILTER(WHERE duration_ms=3000 AND finished_at-started_at=interval '3 seconds')
+ FROM delivery_v2_plan_items WHERE project_id=$1`, id).Scan(&got, &timed)
+				if err != nil || timed != 2 || got != "running:,running:,failed:failed-3,running:,failed:failed-5" {
+					t.Errorf("%s attributed transfer failures to %q, timed=%d err=%v", path, got, timed, err)
+				}
+			}
+			tx, err := h.DB.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if err := svc.ApplyTargetResultsTx(ctx, tx, run, receipts); err != nil {
+				t.Fatal(err)
+			}
+			check("callback", tx)
+			if err := tx.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.SyncExecution(ctx, h.EnvID, id); err != nil {
+				t.Fatal(err)
+			}
+			check("poll", h.DB)
+		})
+	}
+}
+
 func TestDeliveryTransferFailureBatchPostgres(t *testing.T) {
 	const n = 48
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -241,13 +308,12 @@ func TestDeliveryTransferFailureBatchPostgres(t *testing.T) {
  FOR EACH STATEMENT EXECUTE FUNCTION count_transfers();
  CREATE FUNCTION omit_transfer() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
  CREATE TRIGGER omit_transfer BEFORE UPDATE ON delivery_v2_plan_items FOR EACH ROW WHEN (NEW.seq=42 AND NEW.execution_status='failed') EXECUTE FUNCTION omit_transfer()`)
+	planExec(t, h.DB, `UPDATE exec_steps SET depends_on='["artsvc:svc:svc:install:two:bundle"]' WHERE run_id=$1`, run.ID)
+	planExec(t, h.DB, `INSERT INTO exec_steps(id,run_id,step_key,executor_type,status)
+ VALUES ('stage',$1,'artsvc:svc:svc:install:two:bundle','sendArtifact','failed')`, run.ID)
 	var staging []execution.TerminalTarget
 	for i, it := range targets {
 		step := execution.Step{ID: "stage", RunID: run.ID, StepKey: "artsvc:svc:svc:install:two:bundle", ExecutorType: "sendArtifact"}
-		if i%2 == 0 {
-			step.ID = "legacy-" + it.Target.ID
-			step.StepKey = "art:" + it.Target.ID + ":bundle"
-		}
 		t1 := *it.Target
 		t1.StepID = step.ID
 		t1.Status, t1.ErrorMessage = execution.StatusFailed, "分发失败"
