@@ -159,12 +159,8 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 	if err != nil {
 		return Project{}, err
 	}
-	if req.StepKey != "" && req.StepKey != proj.CurrentStep {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程步骤已更新，请核对最新步骤后再操作"}
-	}
-	if (req.ExpectedExecutionRunID != nil && *req.ExpectedExecutionRunID != proj.ExecutionRunID) ||
-		(req.ExpectedVerifyRunID != nil && *req.ExpectedVerifyRunID != proj.VerifyRunID) {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "执行或调测已更新，请核对最新结果后再操作"}
+	if err := req.checkProjectSnapshot(proj); err != nil {
+		return Project{}, err
 	}
 	if err := ValidateProjectCommandState(mode, proj.Status, proj.PlanFrozen); err != nil {
 		return Project{}, err
@@ -173,9 +169,8 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 	if err != nil {
 		return Project{}, err
 	}
-	// RetryRun may reuse an execution ID but always increments the item's attempt count.
-	if req.ExpectedAttemptCount != nil && *req.ExpectedAttemptCount != target.attemptCount {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "该计划项已重试，请核对最新结果后再操作"}
+	if err := req.checkItemAttempt(target.attemptCount); err != nil {
+		return Project{}, err
 	}
 	if target.execStatus == execution.StatusRunning {
 		return Project{}, &GateError{

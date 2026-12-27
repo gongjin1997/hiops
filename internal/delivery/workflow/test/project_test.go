@@ -248,7 +248,7 @@ func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	svc, ctx := h.Server.WorkflowService(), t.Context()
 	confirm := func(id string) error {
-		_, err := svc.ConfirmItemRemoved(ctx, h.EnvID, id, id, "机房下线", "tester", "操作员", "user")
+		_, err := svc.ConfirmItemRemoved(ctx, h.EnvID, id, workflow.ActionRequest{PlanItemID: id, Reason: "机房下线"}, "tester", "操作员", "user")
 		return err
 	}
 	seed := func(t *testing.T, id string) {
@@ -304,6 +304,29 @@ func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 			t.Error("accepted another environment's item")
 		}
 		read(t, "foreign", false)
+	})
+	t.Run("stale confirmation", func(t *testing.T) {
+		const id = "manual"
+		seed(t, id)
+		planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET attempt_count=2 WHERE id=$1", id)
+		path := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id + "/actions/confirm-removed"
+		for field, value := range map[string]any{"stepKey": "verify", "expectedExecutionRunId": "old", "expectedVerifyRunId": "old", "expectedAttemptCount": 0} {
+			resp := h.DoRaw(http.MethodPost, path, map[string]any{"planItemId": id, field: value}, nil)
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusConflict {
+				t.Errorf("stale %s got %d", field, resp.StatusCode)
+			}
+			read(t, id, false)
+		}
+		body := map[string]any{"planItemId": id, "stepKey": "deploy_run", "expectedExecutionRunId": "", "expectedVerifyRunId": "", "expectedAttemptCount": 2}
+		for range 2 {
+			resp := h.DoRaw(http.MethodPost, path, body, nil)
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("matching snapshot got %d", resp.StatusCode)
+			}
+			read(t, id, true)
+		}
 	})
 	t.Run("replay", func(t *testing.T) {
 		seed(t, "replay")

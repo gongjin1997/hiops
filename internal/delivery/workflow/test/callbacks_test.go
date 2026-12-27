@@ -2,6 +2,7 @@ package workflow_test
 
 import (
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -259,7 +260,7 @@ func TestDeliveryAttemptBindingPostgres(t *testing.T) {
 	reject := func() {
 		t.Helper()
 		read(0)
-		if _, err := svc.ResolvePlanItem(ctx, h.EnvID, "p", "abandon-item", "i", "unmatched", "tester", "Tester", "user"); err == nil {
+		if _, err := svc.ResolvePlanItem(ctx, h.EnvID, "p", "abandon-item", workflow.ActionRequest{PlanItemID: "i", Reason: "unmatched"}, "tester", "Tester", "user"); err == nil {
 			t.Fatal("operator action applied to an unrelated attempt")
 		}
 		var status string
@@ -283,7 +284,7 @@ func TestDeliveryAttemptBindingPostgres(t *testing.T) {
 	planExec(t, h.DB, `INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key) VALUES('extra','r','s','external','sqlTool:another')`)
 	reject()
 	planExec(t, h.DB, `DELETE FROM exec_targets WHERE id='extra'`)
-	if _, err := svc.ResolvePlanItem(ctx, h.EnvID, "p", "abandon-item", "i", "matched", "tester", "Tester", "user"); err != nil {
+	if _, err := svc.ResolvePlanItem(ctx, h.EnvID, "p", "abandon-item", workflow.ActionRequest{PlanItemID: "i", Reason: "matched"}, "tester", "Tester", "user"); err != nil {
 		t.Fatal(err)
 	}
 	var status string
@@ -364,7 +365,7 @@ func TestDeliveryResolutionAtomicPostgres(t *testing.T) {
 					defer planExec(t, h.DB, "DROP TRIGGER omit_decision ON "+fault)
 				}
 				before := planState(t, h)
-				out, err := svc.ResolvePlanItem(ctx, h.EnvID, id, tc.mode, id, "已核对", "operator", "核对人", "user")
+				out, err := svc.ResolvePlanItem(ctx, h.EnvID, id, tc.mode, workflow.ActionRequest{PlanItemID: id, Reason: "已核对"}, "operator", "核对人", "user")
 				if fault != "" {
 					var gate *workflow.GateError
 					if !errors.As(err, &gate) || gate.Status != 500 || before != planState(t, h) {
@@ -407,12 +408,46 @@ func seedResolution(t *testing.T, h *sampleproduct.ClusterHarness, id string) {
  VALUES ($1,$1,$1,$1,1,'unconfirmed')`, id)
 }
 
+func TestDeliveryManualItemSnapshotPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	for _, mode := range []string{"reconcile", "confirm-succeeded", "abandon-item"} {
+		t.Run(mode, func(t *testing.T) {
+			seedResolution(t, h, mode)
+			path := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + mode + "/actions/" + mode
+			before := planState(t, h)
+			for field, value := range map[string]any{"stepKey": "verify", "expectedExecutionRunId": "", "expectedVerifyRunId": "old", "expectedAttemptCount": 0} {
+				resp := h.DoRaw(http.MethodPost, path, map[string]any{"planItemId": mode, field: value}, nil)
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusConflict {
+					t.Errorf("stale %s got %d", field, resp.StatusCode)
+				}
+			}
+			var untouched bool
+			err := h.DB.QueryRowContext(t.Context(), `SELECT
+ EXISTS(SELECT FROM exec_targets WHERE id=$1 AND status='unconfirmed') AND
+ NOT EXISTS(SELECT FROM exec_events WHERE run_id=$1) AND
+ NOT EXISTS(SELECT FROM audit_env_events WHERE resource_id=$1 AND outcome='success')`, mode).Scan(&untouched)
+			if err != nil || !untouched || before != planState(t, h) {
+				t.Fatalf("stale decision changed delivery or execution, err=%v", err)
+			}
+			body := map[string]any{"planItemId": mode, "stepKey": "deploy_run", "expectedExecutionRunId": mode, "expectedVerifyRunId": "", "expectedAttemptCount": 1}
+			resp := h.DoRaw(http.MethodPost, path, body, nil)
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("matching snapshot got %d", resp.StatusCode)
+			}
+		})
+	}
+}
+
 func TestDeliveryResolutionStalePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx, svc := t.Context(), h.Server.WorkflowService()
 	for _, tc := range []struct{ name, change string }{
 		{"item-retried", "UPDATE delivery_v2_plan_items SET attempt_count=attempt_count+1 WHERE id=$1"},
 		{"other-run", "UPDATE delivery_v2_projects SET execution_run_id='new' WHERE id=$1"},
+		{"other-step", "UPDATE delivery_v2_projects SET current_step='verify' WHERE id=$1"},
+		{"other-verify", "UPDATE delivery_v2_projects SET verify_run_id='new' WHERE id=$1"},
 		{"stopped", "UPDATE delivery_v2_projects SET status='stopped' WHERE id=$1"},
 		{"target-retried", `WITH attempt AS (
  INSERT INTO exec_attempts(id,run_id,step_id,target_id,attempt_no,status)
@@ -431,7 +466,9 @@ func TestDeliveryResolutionStalePostgres(t *testing.T) {
 			}
 			done := make(chan error, 1)
 			go func() {
-				_, err := svc.ResolvePlanItem(ctx, h.EnvID, tc.name, "confirm-succeeded", tc.name, "旧决定", "operator", "核对人", "user")
+				_, err := svc.ResolvePlanItem(ctx, h.EnvID, tc.name, "confirm-succeeded", workflow.ActionRequest{
+					PlanItemID: tc.name, Reason: "旧决定", StepKey: "deploy_run", ExpectedVerifyRunID: new(string),
+				}, "operator", "核对人", "user")
 				done <- err
 			}()
 			waitForLockWaiterOnTable(t, h.DB, "pg_advisory_xact_lock", 10*time.Second)

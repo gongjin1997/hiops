@@ -33,6 +33,9 @@ type ActionOrigin struct {
 	ResourceType string
 	ResourceID   string
 	Detail       map[string]any
+	// BeforeResolveTx validates the selected business item after locking
+	// the run, before reconciliation or a manual result can trigger callbacks.
+	BeforeResolveTx func(context.Context, *sql.Tx) error
 	// ApplyTx records the owning business transition from the updated run,
 	// before either audit becomes visible. Do not commit or do external I/O.
 	ApplyTx func(context.Context, *sql.Tx, Run) error
@@ -87,6 +90,16 @@ func (in ResolutionInput) recordActionTx(ctx context.Context, tx *sql.Tx, run Ru
 		if err := audit.RecordEnv(ctx, tx, event); err != nil {
 			return fmt.Errorf("未能登记关联业务审计: %w", err)
 		}
+	}
+	return nil
+}
+
+func (in ResolutionInput) lockResolutionTx(ctx context.Context, tx *sql.Tx, envID, runID string) error {
+	if err := LockRunTx(ctx, tx, envID, runID); err != nil {
+		return err
+	}
+	if origin := in.Origin; origin != nil && origin.BeforeResolveTx != nil {
+		return origin.BeforeResolveTx(ctx, tx)
 	}
 	return nil
 }
@@ -149,7 +162,7 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 		return Run{}, err
 	}
 	defer tx.Rollback()
-	if err := LockRunTx(ctx, tx, envID, runID); err != nil {
+	if err := in.lockResolutionTx(ctx, tx, envID, runID); err != nil {
 		return Run{}, err
 	}
 	now := time.Now().UTC()

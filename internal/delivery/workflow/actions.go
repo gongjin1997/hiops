@@ -74,22 +74,20 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 			body.Reject("planItemId", "必须指定要处理的计划项")
 		}
 		reason()
-		if action == "skip" || action == "waive" {
-			req.StepKey = text("stepKey", "步骤键")
-			// An explicit empty ID means that the operator saw no run.
-			expectedID := func(key, label string) *string {
-				id := text(key, label)
-				if !body.Has(key) {
-					return nil
-				}
-				return &id
+		req.StepKey = text("stepKey", "步骤键")
+		// An explicit empty ID means that the operator saw no run.
+		expectedID := func(key, label string) *string {
+			id := text(key, label)
+			if !body.Has(key) {
+				return nil
 			}
-			req.ExpectedExecutionRunID = expectedID("expectedExecutionRunId", "当前执行编号")
-			req.ExpectedVerifyRunID = expectedID("expectedVerifyRunId", "当前调测编号")
-			read("expectedAttemptCount", "计划项尝试次数须为非负整数", &req.ExpectedAttemptCount)
-			if req.ExpectedAttemptCount != nil && *req.ExpectedAttemptCount < 0 {
-				body.Reject("expectedAttemptCount", "计划项尝试次数须为非负整数")
-			}
+			return &id
+		}
+		req.ExpectedExecutionRunID = expectedID("expectedExecutionRunId", "当前执行编号")
+		req.ExpectedVerifyRunID = expectedID("expectedVerifyRunId", "当前调测编号")
+		read("expectedAttemptCount", "计划项尝试次数须为非负整数", &req.ExpectedAttemptCount)
+		if req.ExpectedAttemptCount != nil && *req.ExpectedAttemptCount < 0 {
+			body.Reject("expectedAttemptCount", "计划项尝试次数须为非负整数")
 		}
 	case "verify", "accept":
 		// No options.
@@ -99,6 +97,25 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 	}
 	body.Only(fields...)
 	return req, body.OK(w)
+}
+
+func (req ActionRequest) checkProjectSnapshot(proj Project) error {
+	if req.StepKey != "" && req.StepKey != proj.CurrentStep {
+		return &GateError{Status: http.StatusConflict, Message: "工程步骤已更新，请核对最新步骤后再操作"}
+	}
+	if (req.ExpectedExecutionRunID != nil && *req.ExpectedExecutionRunID != proj.ExecutionRunID) ||
+		(req.ExpectedVerifyRunID != nil && *req.ExpectedVerifyRunID != proj.VerifyRunID) {
+		return &GateError{Status: http.StatusConflict, Message: "执行或调测已更新，请核对最新结果后再操作"}
+	}
+	return nil
+}
+
+// RetryRun may reuse an execution ID but always increments the item's attempt count.
+func (req ActionRequest) checkItemAttempt(attempt int) error {
+	if req.ExpectedAttemptCount != nil && *req.ExpectedAttemptCount != attempt {
+		return &GateError{Status: http.StatusConflict, Message: "该计划项已重试，请核对最新结果后再操作"}
+	}
+	return nil
 }
 
 func (req ActionRequest) overrides() ExecutionOverrides {

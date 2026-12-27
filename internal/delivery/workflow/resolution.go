@@ -52,8 +52,8 @@ type resolutionAction struct {
 
 // ResolvePlanItem invokes one of the three audited kernel decisions on a
 // single delivery item. The kernel owns the run lock and commits both records.
-func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode, planItemID, reason, actorID, actorName, actorType string) (Project, error) {
-	item := resolutionItem{env: envID, project: projectID, id: strings.TrimSpace(planItemID)}
+func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode string, req ActionRequest, actorID, actorName, actorType string) (Project, error) {
+	item := resolutionItem{env: envID, project: projectID, id: strings.TrimSpace(req.PlanItemID)}
 	if item.id == "" {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "必须指定要处理的计划项（planItemId）"}
 	}
@@ -71,33 +71,39 @@ func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode, p
 	default:
 		return Project{}, &GateError{Status: http.StatusBadRequest, Message: "不支持的处理动作：" + mode}
 	}
-	var status, currentRun string
-	err := s.DB.QueryRowContext(ctx, `SELECT p.status,p.execution_run_id,i.execution_id,i.execution_step_id,i.service_name,i.target_key,i.target_kind
+	var before Project
+	err := s.DB.QueryRowContext(ctx, `SELECT p.status,p.current_step,p.execution_run_id,p.verify_run_id,i.execution_id,i.execution_step_id,i.service_name,i.target_key,i.target_kind
  FROM delivery_v2_projects p JOIN delivery_v2_plan_items i ON i.env_id=p.env_id AND i.project_id=p.id
  WHERE p.env_id=$1 AND p.id=$2 AND i.id=$3`, envID, projectID, item.id).Scan(
-		&status, &currentRun, &item.run, &item.step, &item.service, &item.key, &item.kind)
+		&before.Status, &before.CurrentStep, &before.ExecutionRunID, &before.VerifyRunID, &item.run, &item.step, &item.service, &item.key, &item.kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Project{}, &GateError{Status: http.StatusNotFound, Message: "计划项不存在"}
 	}
 	if err != nil {
 		return Project{}, err
 	}
-	if status == StatusAccepted || status == StatusAbandoned {
+	if err := req.checkProjectSnapshot(before); err != nil {
+		return Project{}, err
+	}
+	if before.Status == StatusAccepted || before.Status == StatusAbandoned {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束，不能处理待核对项"}
 	}
-	if item.run == "" || item.step == "" || item.run != currentRun {
+	if item.run == "" || item.step == "" || item.run != before.ExecutionRunID {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "计划项未关联当前执行，无法核对或人工处理"}
 	}
 	target, err := item.target(ctx, s.DB, false)
 	if err != nil {
 		return Project{}, err
 	}
-	reason = reasonOrDefault(reason)
+	if err := req.checkItemAttempt(target.itemAttempt); err != nil {
+		return Project{}, err
+	}
+	reason := reasonOrDefault(req.Reason)
 	detail := map[string]any{"projectId": projectID, "planItemId": item.id, "serviceName": item.service, "targetKey": item.key,
 		"targetId": target.id, "mode": mode, "reason": reason}
 	origin := &execution.ActionOrigin{
 		Action: action.audit, ResourceType: "delivery_project", ResourceID: item.id, Detail: detail,
-		ApplyTx: func(ctx context.Context, tx *sql.Tx, run execution.Run) error {
+		BeforeResolveTx: func(ctx context.Context, tx *sql.Tx) error {
 			proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
 			if err != nil {
 				return err
@@ -106,9 +112,20 @@ func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode, p
 			if err != nil {
 				return err
 			}
-			if target != current || run.ID != item.run || run.EnvID != envID || run.Kind != execution.KindDeliveryPlan ||
-				run.SourceRef != projectID || (proj.Status == StatusStopped && status != StatusStopped) {
+			if target != current || proj.Status != before.Status || proj.CurrentStep != before.CurrentStep ||
+				proj.VerifyRunID != before.VerifyRunID {
 				return &GateError{Status: http.StatusConflict, Message: "工程或执行目标已更新，请刷新后核对"}
+			}
+			return nil
+		},
+		ApplyTx: func(ctx context.Context, tx *sql.Tx, run execution.Run) error {
+			if run.ID != item.run || run.EnvID != envID || run.Kind != execution.KindDeliveryPlan || run.SourceRef != projectID {
+				return &GateError{Status: http.StatusConflict, Message: "工程与执行不匹配，请刷新后核对"}
+			}
+			// A successful resolution may have advanced the project to verify.
+			proj, err := readProjectRow(ctx, tx, envID, projectID)
+			if err != nil {
+				return err
 			}
 			if err := s.finishResolutionTx(ctx, tx, &proj, &run); err != nil {
 				return err

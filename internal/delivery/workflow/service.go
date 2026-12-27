@@ -1474,9 +1474,9 @@ func populatePlanItemAttempts(ctx context.Context, q queryRunner, envID, project
 // ConfirmItemRemoved completes a manual scale-in removal item (pending_manual_confirm),
 // archives the removed instance into delivery_live_inventory_events (source_kind='delivery_remove'),
 // deletes it from delivery_live_inventory, and advances the project if all items are finished (B13).
-func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, planItemID, reason, actorID, actorName, actorType string) (Project, error) {
-	reason = reasonOrDefault(reason)
-	planItemID = strings.TrimSpace(planItemID)
+func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID string, req ActionRequest, actorID, actorName, actorType string) (Project, error) {
+	reason := reasonOrDefault(req.Reason)
+	planItemID := strings.TrimSpace(req.PlanItemID)
 	if planItemID == "" {
 		return Project{}, httpx.Rejection("planItemId 不能为空")
 	}
@@ -1495,12 +1495,15 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, plan
 	}
 
 	var it PlanItem
-	if err := tx.QueryRowContext(ctx, `SELECT service_name, target_key, action, execution_status,
+	if err := tx.QueryRowContext(ctx, `SELECT service_name, target_key, action, execution_status, attempt_count,
  from_version, to_version, to_version_id, artifact_digest, script_name
  FROM delivery_v2_plan_items WHERE id=$1 AND project_id=$2 AND env_id=$3 FOR UPDATE`, planItemID, projectID, envID).Scan(
-		&it.ServiceName, &it.TargetKey, &it.Action, &it.ExecutionStatus,
+		&it.ServiceName, &it.TargetKey, &it.Action, &it.ExecutionStatus, &it.AttemptCount,
 		&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.ArtifactDigest, &it.ScriptName,
 	); err != nil {
+		return Project{}, err
+	}
+	if err := req.checkItemAttempt(it.AttemptCount); err != nil {
 		return Project{}, err
 	}
 	if it.Action == ActionRemove && it.ScriptName == "" && it.ExecutionStatus == execution.StatusSucceeded {
@@ -1509,6 +1512,9 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, plan
 			return Project{}, err
 		}
 		return s.GetProject(ctx, envID, projectID)
+	}
+	if err := req.checkProjectSnapshot(proj); err != nil {
+		return Project{}, err
 	}
 	if it.Action != ActionRemove || it.ExecutionStatus != ExecStatusPendingManualConfirm || it.ScriptName != "" {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "只有处于“待人工确认”状态的下线计划项才能确认已下线"}

@@ -356,7 +356,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := h.Server.WorkflowService()
-	_, err := s.ConfirmItemRemoved(ctx, h.EnvID, pRemoveManual.ID, remItemID, "归档失败演练", "test", "test", "user")
+	_, err := s.ConfirmItemRemoved(ctx, h.EnvID, pRemoveManual.ID, workflow.ActionRequest{PlanItemID: remItemID, Reason: "归档失败演练"}, "test", "test", "user")
 	if err == nil || !strings.Contains(err.Error(), "b13_confirm_failure") {
 		t.Fatalf("expected injected confirmation failure, got %v", err)
 	}
@@ -461,7 +461,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	confirmations := make(chan error, 2)
 	for range 2 {
 		go func() {
-			_, err := s.ConfirmItemRemoved(ctx, h.EnvID, pAutoRM.ID, rem.ID, "已核实实例下线", "test", "test", "user")
+			_, err := s.ConfirmItemRemoved(ctx, h.EnvID, pAutoRM.ID, workflow.ActionRequest{PlanItemID: rem.ID, Reason: "已核实实例下线"}, "test", "test", "user")
 			confirmations <- err
 		}()
 	}

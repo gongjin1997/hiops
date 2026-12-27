@@ -475,14 +475,14 @@ func (s *Service) projectAction(w http.ResponseWriter, r *http.Request, action s
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
 	case "confirm-removed":
-		proj, err := s.ConfirmItemRemoved(r.Context(), envID, projectID, req.PlanItemID, req.Reason, actor.ID, actor.Username, actor.SubjectType)
+		proj, err := s.ConfirmItemRemoved(r.Context(), envID, projectID, req, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
 	case "reconcile", "confirm-succeeded", "abandon-item":
-		proj, err := s.ResolvePlanItem(r.Context(), envID, projectID, action, req.PlanItemID, req.Reason, actor.ID, actor.Username, actor.SubjectType)
+		proj, err := s.ResolvePlanItem(r.Context(), envID, projectID, action, req, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return

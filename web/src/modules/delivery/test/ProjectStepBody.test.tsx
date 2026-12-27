@@ -452,7 +452,14 @@ describe('交付工程计划项', () => {
       url + '/actions/confirm-removed',
       expect.objectContaining({
         method: 'POST',
-        body: JSON.stringify({ planItemId: 'manual', reason: '已核实服务停止' }),
+        body: JSON.stringify({
+          planItemId: 'manual',
+          reason: '已核实服务停止',
+          stepKey: 'deploy_run',
+          expectedExecutionRunId: '',
+          expectedVerifyRunId: '',
+          expectedAttemptCount: 0,
+        }),
       }),
     )
     expect(fetch).toHaveBeenNthCalledWith(2, url, expect.objectContaining({ method: 'GET' }))
@@ -470,6 +477,39 @@ describe('交付工程计划项', () => {
     fireEvent.click(screen.getByRole('link', { name: /verify/ }))
     await screen.findByText('查看检查项')
     expect(row(/node-manual/).textContent).not.toMatch(/确认已下线|需手工下线|待人工确认|通过/)
+  })
+
+  it.each([
+    ['核对状态', 'reconcile'],
+    ['确认成功', 'confirm-succeeded'],
+    ['放弃处理', 'abandon-item'],
+  ])('%s 带上打开弹窗时的步骤、运行和尝试次数', async (label, action) => {
+    const target = item('api', {
+      executionStatus: 'unconfirmed',
+      executionId: 'run-2',
+      attemptCount: 3,
+    })
+    const data = project([target], { status: 'failed', executionRunId: 'run-2' })
+    vi.mocked(fetch).mockImplementation(async () => Response.json(data))
+    renderProject(data)
+    fireEvent.click(within(row(/node-api/)).getByRole('button', { name: '更多' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: label }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.click(dialog.getByRole('button', { name: label }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      url + '/actions/' + action,
+      expect.objectContaining({ method: 'POST' }),
+    )
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toEqual({
+      planItemId: 'api',
+      reason: '',
+      stepKey: 'deploy_run',
+      expectedExecutionRunId: 'run-2',
+      expectedVerifyRunId: '',
+      expectedAttemptCount: 3,
+    })
   })
 
   it('其他人已确认时，事件触发详情重读并收起仍打开的确认框', async () => {
@@ -536,6 +576,7 @@ describe('交付工程调测豁免', () => {
     expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toEqual({
       planItemId: 'api',
       reason: '已人工复核',
+      stepKey: 'verify',
       expectedExecutionRunId: 'exe-1',
       expectedVerifyRunId: 'verify-1',
       expectedAttemptCount: 2,
@@ -582,6 +623,7 @@ describe('交付工程调测豁免', () => {
     expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toEqual({
       planItemId: 'api',
       reason: '',
+      stepKey: 'deploy_run',
       expectedExecutionRunId: '',
       expectedVerifyRunId: '',
       expectedAttemptCount: 0,
@@ -618,6 +660,7 @@ describe('交付工程调测豁免', () => {
   })
 
   it.each([
+    { currentStep: 'prepare' },
     { verifyRunId: 'verify-2' },
     { executionRunId: 'exe-2' },
     { planItems: [{ ...failed, attemptCount: 3 }] },

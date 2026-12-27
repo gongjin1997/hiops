@@ -50,6 +50,8 @@ func TestDeliveryActionInputPostgres(t *testing.T) {
 		{"skip-fractional-attempt", "/actions/skip", `{"planItemId":"` + id + `","expectedAttemptCount":2.2}`, 422, []string{"expectedAttemptCount"}},
 		{"waive-run-types", "/actions/waive", `{"planItemId":"` + id + `","expectedExecutionRunId":false,"expectedVerifyRunId":null}`, 422, []string{"expectedExecutionRunId", "expectedVerifyRunId"}},
 		{"skip-run-types", "/actions/skip", `{"planItemId":"` + id + `","expectedExecutionRunId":null,"expectedVerifyRunId":12}`, 422, []string{"expectedExecutionRunId", "expectedVerifyRunId"}},
+		{"removal-snapshot", "/actions/confirm-removed", `{"planItemId":"` + id + `","expectedAttemptCount":-1,"stepKey":true}`, 422, []string{"expectedAttemptCount", "stepKey"}},
+		{"resolve-snapshot", "/actions/confirm-succeeded", `{"planItemId":"` + id + `","expectedExecutionRunId":null,"expectedVerifyRunId":[]}`, 422, []string{"expectedExecutionRunId", "expectedVerifyRunId"}},
 		{"long-reason", "/actions/abandon", `{"reason":"` + strings.Repeat("字", 501) + `"}`, 422, []string{"reason"}},
 		{"missing-item", "/actions/reconcile", `{"reason":"核对中"}`, 422, []string{"planItemId"}},
 		{"null-fields", "/actions/cancel", `{"reason":null,"batchSize":null}`, 422, []string{"reason", "batchSize"}},

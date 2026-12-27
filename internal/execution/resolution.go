@@ -91,7 +91,7 @@ func (s *Service) resolveManually(ctx context.Context, envID, runID string, in R
 		return Run{}, err
 	}
 	defer tx.Rollback()
-	if err := LockRunTx(ctx, tx, envID, runID); err != nil {
+	if err := in.lockResolutionTx(ctx, tx, envID, runID); err != nil {
 		return Run{}, err
 	}
 	run, err := s.loadRunTx(ctx, tx, runID, runWithTargets)

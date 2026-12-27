@@ -13,6 +13,7 @@ type ItemAction =
 interface Selection {
   action: ItemAction
   item: PlanItem
+  stepKey: string
   executionRunId: string
   verifyRunId: string
 }
@@ -82,11 +83,10 @@ export function usePlanItemActions(
       executeProjectAction(env, project.id, selection.action, {
         planItemId: selection.item.id,
         reason,
-        ...((selection.action === 'skip' || selection.action === 'waive') && {
-          expectedExecutionRunId: selection.executionRunId,
-          expectedVerifyRunId: selection.verifyRunId,
-          expectedAttemptCount: selection.item.attemptCount,
-        }),
+        stepKey: selection.stepKey,
+        expectedExecutionRunId: selection.executionRunId,
+        expectedVerifyRunId: selection.verifyRunId,
+        expectedAttemptCount: selection.item.attemptCount,
       }),
     { onSuccess: () => select(null) },
   )
@@ -127,6 +127,7 @@ export function usePlanItemActions(
   // 重读时不把打开确认框后的新一轮结果当成原来的决定。
   const selection =
     requested &&
+    requested.stepKey === project.currentStep &&
     requested.executionRunId === executionRunId &&
     requested.verifyRunId === verifyRunId &&
     items.some(
@@ -148,8 +149,8 @@ export function usePlanItemActions(
   // 权限恢复、状态再次变化时，不能让已经失效的确认框自己重开。
   if (requested && !selection) select(null)
 
-  // 已失败的工程默认没有事件流。仅在操作者考虑跳过或豁免时同步其他人的决定。
-  const watch = selection?.action === 'skip' || selection?.action === 'waive'
+  // 已失败的工程默认没有事件流。确认框打开期间同步其他人的决定。
+  const watch = !!selection
   useEffect(() => {
     if (!watch) return
     const timer = window.setInterval(() => {
@@ -168,7 +169,8 @@ export function usePlanItemActions(
       key: action,
       label: D.actions[action],
       danger: action === 'abandon-item',
-      onClick: () => select({ item, action, executionRunId, verifyRunId }),
+      onClick: () =>
+        select({ item, action, stepKey: project.currentStep, executionRunId, verifyRunId }),
     }
   }
 
