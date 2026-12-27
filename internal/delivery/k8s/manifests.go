@@ -661,9 +661,29 @@ RETURNING `+manifestRevisionCols,
 	return rev, nil
 }
 
+// ProposeInitialManifests runs after a successful site save. A site edit
+// must never revive an ignored proposal or replace an existing revision.
+func ProposeInitialManifests(ctx context.Context, db *sql.DB, envID, product, versionID string, services []string, actorID string) error {
+	files, err := version.SitePlanManifests(ctx, db, envID, product, versionID, services)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, file := range files {
+		if _, _, err := createVersionProposal(ctx, db, envID, file.ServiceName, file.VersionID, file.Version, file.Content, actorID, true); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
 // CreateVersionProposal creates a 'pending' manifest revision proposal from a product version
 // baseline without overwriting any active environment-customized revision (P5-20 #4).
 func CreateVersionProposal(ctx context.Context, db *sql.DB, envID, serviceName, versionID, versionStr, content, actorID string) (ManifestRevision, bool, error) {
+	return createVersionProposal(ctx, db, envID, serviceName, versionID, versionStr, content, actorID, false)
+}
+
+func createVersionProposal(ctx context.Context, db *sql.DB, envID, serviceName, versionID, versionStr, content, actorID string, initial bool) (ManifestRevision, bool, error) {
 	envID = strings.TrimSpace(envID)
 	serviceName = strings.TrimSpace(serviceName)
 	if envID == "" || serviceName == "" || strings.TrimSpace(content) == "" {
@@ -682,14 +702,17 @@ func CreateVersionProposal(ctx context.Context, db *sql.DB, envID, serviceName, 
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "k8s_manifest:"+envID+":"+serviceName); err != nil {
 		return ManifestRevision{}, false, err
 	}
-	// Deduplicate: if an active or pending revision already has the exact same content digest, do not duplicate.
+	// The first-save check belongs under the same service lock as insertion.
+	// Later imports can propose new content alongside an existing revision.
 	existing, err := scanManifestRevision(tx.QueryRowContext(ctx, `SELECT `+manifestRevisionCols+`
 FROM delivery_k8s_manifest_revisions
-WHERE env_id=$1 AND service_name=$2 AND status IN ('active','pending') AND content_sha256=$3
-ORDER BY revision DESC LIMIT 1`, envID, serviceName, digest))
+WHERE env_id=$1 AND service_name=$2 AND ($4 OR (status IN ('active','pending') AND content_sha256=$3))
+ORDER BY revision DESC LIMIT 1`, envID, serviceName, digest, initial))
 	if err == nil {
-		_ = tx.Commit()
-		return existing, false, nil
+		return existing, false, tx.Commit()
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return ManifestRevision{}, false, err
 	}
 
 	var maxRev int
@@ -719,6 +742,13 @@ func ProposeManifestsOnVersionImport(ctx context.Context, db *sql.DB, pv version
 	if db == nil {
 		return nil
 	}
+	var owner string
+	if pv.Scope == version.ScopeEnvLocal {
+		owner = pv.EnvID
+		if owner == "" {
+			return errors.New("环境版本缺少所属环境")
+		}
+	}
 	for _, sv := range pv.Services {
 		if sv.DeployMode != "container" && strings.TrimSpace(sv.ContainerManifest) == "" {
 			continue
@@ -733,19 +763,27 @@ func ProposeManifestsOnVersionImport(ctx context.Context, db *sql.DB, pv version
  SELECT r.env_id FROM delivery_k8s_manifest_revisions r
   LEFT JOIN delivery_product_versions v ON v.id=r.source_version_id
   WHERE r.service_name=$2 AND (r.source_version_id='' OR v.product=$1)
-) t ORDER BY env_id`, pv.Product, sv.Name)
+) t WHERE $3='' OR env_id=$3 ORDER BY env_id`, pv.Product, sv.Name, owner)
 		if qerr != nil {
 			return qerr
 		}
 		var envIDs []string
 		for rows.Next() {
 			var eid string
-			if rows.Scan(&eid) == nil && strings.TrimSpace(eid) != "" {
+			if err := rows.Scan(&eid); err != nil {
+				rows.Close()
+				return err
+			}
+			if strings.TrimSpace(eid) != "" {
 				envIDs = append(envIDs, eid)
 			}
 		}
-		_ = rows.Err()
-		rows.Close()
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
 		for _, eid := range envIDs {
 			_, _, _ = CreateVersionProposal(ctx, db, eid, sv.Name, pv.ID, pv.Version, content, actorID)
 		}

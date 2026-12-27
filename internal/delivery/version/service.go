@@ -857,12 +857,20 @@ WHERE version_id=$1 AND service_name=$2 AND kind=$3`, versionID, serviceName, ki
 		}
 		return "", "", "", err
 	}
+	got, err := checkVersionFileDigest(relPath, kind, content, digest)
+	if err != nil {
+		return "", "", "", err
+	}
+	return relPath, content, got, nil
+}
+
+func checkVersionFileDigest(relPath, kind, content, digest string) (string, error) {
 	sum := sha256.Sum256([]byte(content))
 	got := hex.EncodeToString(sum[:])
 	if !strings.EqualFold(got, strings.TrimSpace(digest)) {
-		return "", "", "", fmt.Errorf("版本库文件 %s（%s）摘要校验失败（期望 %s，实际 %s）", relPath, kind, digest, got)
+		return "", fmt.Errorf("版本库文件 %s（%s）摘要校验失败（期望 %s，实际 %s）", relPath, kind, digest, got)
 	}
-	return relPath, content, got, nil
+	return got, nil
 }
 
 // ListVersions returns product versions visible at platform level (envID=="") or to a specific environment.

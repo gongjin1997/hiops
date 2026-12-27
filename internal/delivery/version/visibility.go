@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/lib/pq"
 
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
@@ -189,4 +192,47 @@ ORDER BY v.created_at DESC, v.id DESC, s.service_name`, envID, strings.TrimSpace
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// ManifestBaseline identifies one checked version file for a planned service.
+type ManifestBaseline struct {
+	VersionID, Version, ServiceName, Content string
+}
+
+// SitePlanManifests selects one visible version before filtering its services.
+// Omitting the version means the latest visible version of this product,
+// not an older release that happens to have a matching file.
+func SitePlanManifests(ctx context.Context, db *sql.DB, envID, product, versionID string, services []string) ([]ManifestBaseline, error) {
+	if envID == "" || product == "" || len(services) == 0 {
+		return nil, nil
+	}
+	rows, err := db.QueryContext(ctx, `WITH selected AS (
+ SELECT id,version FROM delivery_product_versions
+ WHERE `+environmentVersionFilter+` AND product=$2 AND ($3='' OR id=$3)
+ ORDER BY created_at DESC,id DESC LIMIT 1
+)
+ SELECT v.id,v.version,s.service_name,f.rel_path,f.content,f.sha256
+ FROM selected v JOIN delivery_version_services s ON s.version_id=v.id
+ JOIN delivery_version_files f ON f.version_id=v.id AND f.service_name=s.service_name AND f.kind='container_manifest'
+ WHERE s.service_name=ANY($4::text[]) AND (s.deploy_mode='container' OR btrim(s.container_manifest)<>'')
+ ORDER BY s.service_name`, envID, product, versionID, pq.Array(services))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var files []ManifestBaseline
+	for rows.Next() {
+		var file ManifestBaseline
+		var path, digest string
+		if err := rows.Scan(&file.VersionID, &file.Version, &file.ServiceName, &path, &file.Content, &digest); err != nil {
+			return nil, err
+		}
+		if _, err := checkVersionFileDigest(path, "container_manifest", file.Content, digest); err != nil {
+			// A damaged file must not suppress another service's valid proposal.
+			slog.WarnContext(ctx, "ignoring inconsistent container baseline", "versionId", file.VersionID, "service", file.ServiceName)
+			continue
+		}
+		files = append(files, file)
+	}
+	return files, rows.Err()
 }

@@ -725,34 +725,12 @@ func (s *Server) SiteService() *site.Service {
 			if len(bindings) == 0 {
 				return
 			}
-			verID := strings.TrimSpace(versionID)
-			if verID == "" && strings.TrimSpace(product) != "" {
-				_ = root.DB.QueryRowContext(ctx, `SELECT id FROM delivery_product_versions WHERE product=$1 AND status='ready' ORDER BY created_at DESC LIMIT 1`, strings.TrimSpace(product)).Scan(&verID)
+			services := make([]string, len(bindings))
+			for i, b := range bindings {
+				services[i] = strings.TrimSpace(b.ServiceName)
 			}
-			if verID == "" {
-				return
-			}
-			pv, err := verSvc.GetVersion(ctx, verID)
-			if err != nil {
-				return
-			}
-			bound := make(map[string]bool, len(bindings))
-			for _, b := range bindings {
-				bound[strings.TrimSpace(b.ServiceName)] = true
-			}
-			for _, sv := range pv.Services {
-				if !bound[sv.Name] || (sv.DeployMode != "container" && strings.TrimSpace(sv.ContainerManifest) == "") {
-					continue
-				}
-				var existingCnt int
-				_ = root.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2`, envID, sv.Name).Scan(&existingCnt)
-				if existingCnt > 0 {
-					continue
-				}
-				_, content, _, ferr := version.LoadVersionFileContent(ctx, root.DB, pv.ID, sv.Name, "container_manifest")
-				if ferr == nil && strings.TrimSpace(content) != "" {
-					_, _, _ = k8s.CreateVersionProposal(ctx, root.DB, envID, sv.Name, pv.ID, pv.Version, content, actorID)
-				}
+			if err := k8s.ProposeInitialManifests(ctx, root.DB, envID, product, versionID, services, actorID); err != nil {
+				slog.WarnContext(ctx, "could not propose initial container manifests", "environment", envID, "product", product, "errorType", fmt.Sprintf("%T", err))
 			}
 		}
 	}
