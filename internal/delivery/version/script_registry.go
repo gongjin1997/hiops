@@ -307,7 +307,6 @@ func (t registrationTarget) view(ctx context.Context, tx *sql.Tx, pv ProductVers
 		}
 	}
 
-	allRegistered := true
 	for _, sc := range pv.Scripts {
 		item := VersionScriptStatus{
 			ScriptName:     sc.Name,
@@ -348,10 +347,9 @@ func (t registrationTarget) view(ctx context.Context, tx *sql.Tx, pv ProductVers
 			}
 		} else {
 			view.PendingCount++
-			allRegistered = false
 		}
 		view.Items = append(view.Items, item)
 	}
-	view.AllApproved = allRegistered
+	view.AllApproved = view.PendingCount == 0
 	return view, nil
 }

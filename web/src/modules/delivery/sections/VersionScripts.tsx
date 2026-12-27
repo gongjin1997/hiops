@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 
 import { useQueryClient } from '@tanstack/react-query'
-import type { ImportScriptRegistration } from '@/api/schema'
+import type { ImportScriptRegistration, VersionScriptStatus } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { useAction } from '@/lib/query/action'
@@ -12,7 +12,6 @@ import {
   useVersionScripts,
   versionSyncKeys,
   type ScriptEntry,
-  type VersionScriptStatus,
 } from '../api'
 import R from '../registrationMessages.json'
 import { RegistrationAccount, registrationError, useRegistrationCheck } from './RegistrationAccount'
@@ -146,14 +145,17 @@ function identity(row?: VersionScriptStatus) {
   return R.unknown
 }
 
+function knownRegistration(row?: VersionScriptStatus) {
+  return row?.status === 'approved' || row?.status === 'unregistered'
+}
+
 function status(row?: VersionScriptStatus) {
-  if (!row) return R.statusUnknown
-  const st = row.status
-  const repo = st === 'approved' ? row.opsScriptName : ''
-  const label = st === 'unregistered' ? R.unregistered : (D.status[st] ?? R.statusUnknown)
+  if (!row || !knownRegistration(row)) return R.statusUnknown
+  const repo = row.status === 'approved' ? row.opsScriptName : ''
+  const { label, tone } = statusOf('script', row.status)
   return (
     <span title={repo ? `${label}${msg.common.colon}${R.repository} ${repo}` : label}>
-      <StatusDot tone={statusOf('script', st).tone}>{label}</StatusDot>
+      <StatusDot tone={tone}>{label}</StatusDot>
       {row.reusedExisting && (
         <>
           {' '}
@@ -243,7 +245,10 @@ export function VersionScripts({
         return {
           ...script,
           registration:
-            item && item.service === script.service && item.sha256 === script.sha256
+            item &&
+            item.service === script.service &&
+            item.type === script.type &&
+            item.sha256 === script.sha256
               ? item
               : undefined,
         }
@@ -255,8 +260,12 @@ export function VersionScripts({
         registration,
       }))
   const writable = canRegister && canRead && perms.has('ops.script:write')
-  const matches = view?.items.length === rows?.length && rows?.every((row) => row.registration)
-  const pending = view?.allApproved === false && !!view.items.length && (!manifest || matches)
+  const matches =
+    view?.items.length === rows?.length && rows?.every((row) => knownRegistration(row.registration))
+  const pending =
+    view?.allApproved === false &&
+    matches &&
+    rows?.some((row) => row.registration?.status === 'unregistered')
   const canSync =
     writable &&
     !projectId &&

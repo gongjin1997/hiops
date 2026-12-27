@@ -325,7 +325,7 @@ it.each([
   { row: { ...bound, executeUser: '', executeUserSource: 'agent_process' }, text: R.unknownRights },
   { row: { ...bound, executeUser: '', executeUserSource: undefined }, text: R.unknown },
   { row: { ...bound, executeUserSource: 'agent_process' }, text: R.unknown },
-  { row: { ...bound, status: 'unregistered' }, text: R.unregistered },
+  { row: { ...bound, status: 'unregistered' }, text: '未登记' },
   { row: { ...bound, sha256: 'another' }, text: R.statusUnknown },
 ])('只读按实际登记与来源区分 $text', async ({ row, text }) => {
   mount({
@@ -456,7 +456,7 @@ it('同步遇到登记状态变化会重新核对，不能自动登记', async (
 it.each([
   { name: '只读', permissions: ['ops.record:read'], row: bound, text: 'qa-actual' },
   { name: '摘要不一致', permissions, row: { ...bound, sha256: 'changed' }, text: R.statusUnknown },
-  { name: '状态不一致', permissions, row: item, text: R.unregistered },
+  { name: '状态不一致', permissions, row: item, text: '未登记' },
 ])('$name 时不能重试同步', async ({ permissions, row, text }) => {
   mount({
     detail: true,
@@ -465,6 +465,29 @@ it.each([
   })
   await screen.findByText(text)
   expect(screen.queryByText('重试同步模板和清单')).toBeNull()
+  expect(posts).toHaveLength(0)
+})
+
+it.each([
+  { name: '已登记但汇总未更新', row: bound, text: 'qa-actual' },
+  { name: '旧待审批状态', row: { ...item, status: 'pending_approval' }, text: R.statusUnknown },
+  { name: '旧驳回状态', row: { ...item, status: 'rejected' }, text: R.statusUnknown },
+  { name: '未知状态', row: { ...item, status: 'other' }, text: R.statusUnknown },
+  { name: '脚本类型与清单不同', row: { ...item, type: 'python' }, text: R.statusUnknown },
+])('$name 时不能重复登记或同步', async ({ row, text }) => {
+  mount({ detail: true, scripts: () => Response.json({ ...pending, items: [row] }) })
+  await screen.findByText(text)
+  expect(screen.queryByText('一键登记全部脚本')).toBeNull()
+  expect(screen.queryByText(R.retrySync)).toBeNull()
+  expect(posts).toHaveLength(0)
+  expect(candidates()).toHaveLength(0)
+})
+
+it('登记状态包含重复的脚本名称时不选取最后一条', async () => {
+  mount({ detail: true, scripts: () => Response.json({ ...pending, items: [item, bound] }) })
+  await screen.findByText(R.mismatch)
+  expect(screen.queryByText('qa-actual')).toBeNull()
+  expect(screen.queryByText('一键登记全部脚本')).toBeNull()
   expect(posts).toHaveLength(0)
 })
 

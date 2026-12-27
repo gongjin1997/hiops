@@ -11,6 +11,7 @@ import type {
   ParamSuggestion,
   ProjectSummary,
   ServiceRolloutSummary,
+  VersionScriptsView,
 } from '@/api/schema'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useProjectIndex } from '@/lib/overview/projects'
@@ -556,32 +557,6 @@ export interface ProductVersionListItem extends ProductVersion {
   serviceCount: number
 }
 
-export interface VersionScriptStatus {
-  opsScriptName?: string
-  opsScriptId?: string
-  executeUser?: string
-  executeUserSource?: string
-  scriptName: string
-  service: string
-  type: string
-  sha256: string
-  status: string
-  reusedExisting: boolean
-  changedFromPrev: boolean
-}
-
-export interface VersionScriptsView {
-  versionId: string
-  product: string
-  version: string
-  allApproved: boolean
-  approvedCount: number
-  reusedCount: number
-  pendingCount: number
-  rejectedCount: number
-  items: VersionScriptStatus[]
-}
-
 export interface VersionDiff {
   fromVersionId: string
   fromVersion: string
@@ -644,7 +619,17 @@ export const useVersionScripts = (env: string, versionId: string | undefined, en
         envApi(env, `/product-versions/${enc(versionId ?? '')}/scripts`),
         { signal },
       )
-      if (view.versionId !== versionId || !Array.isArray(view.items)) throw new Error(R.mismatch)
+      if (view?.versionId !== versionId || !Array.isArray(view?.items)) throw new Error(R.mismatch)
+      const names = new Set<string>()
+      for (const item of view.items) {
+        if (
+          typeof item?.scriptName !== 'string' ||
+          !item.scriptName.trim() ||
+          names.has(item.scriptName)
+        )
+          throw new Error(R.mismatch)
+        names.add(item.scriptName)
+      }
       return view
     },
     enabled: enabled && !!env && !!versionId,

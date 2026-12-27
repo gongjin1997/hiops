@@ -75,6 +75,7 @@ func registrationImport(rel, env, user string) map[string]any {
 type registeredView struct {
 	AllApproved                 bool
 	ApprovedCount, PendingCount int
+	RejectedCount               json.RawMessage
 	Items                       []struct {
 		ScriptName, OpsScriptName, OpsScriptID, SHA256, Status, ExecuteUserSource string
 		ExecuteUser                                                               *string
@@ -85,6 +86,9 @@ func assertRegistration(t *testing.T, h *sampleproduct.ClusterHarness, pv versio
 	t.Helper()
 	var view registeredView
 	registrationAPI(t, h, "GET", n06Scripts(h.EnvID, pv.ID), nil, 200, &view)
+	if view.RejectedCount != nil {
+		t.Fatal("registration returned a retired approval counter")
+	}
 	if !view.AllApproved || view.ApprovedCount != 4 || len(view.Items) != 4 || view.PendingCount != 0 {
 		t.Fatalf("imported version reports %d approved, %d pending", view.ApprovedCount, view.PendingCount)
 	}

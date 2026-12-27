@@ -1,6 +1,6 @@
 // Package version implements the immutable Product Version library, Manifest v2
 // parsing/verification, streaming artifact transfer, version diffing, and
-// version-scoped batch script approval (方案 5.8 & 6.14, P5-16).
+// version-scoped batch script registration (方案 5.8 & 6.14, P5-16).
 package version
 
 import (
@@ -224,7 +224,7 @@ type VersionScriptStatus struct {
 	Service           string `json:"service"`
 	Type              string `json:"type"`
 	SHA256            string `json:"sha256"`
-	Status            string `json:"status"` // "approved" (已登记), "unregistered" (待登记)
+	Status            string `json:"status" label:"脚本登记状态" desc:"approved 已登记，unregistered 未登记"`
 	ReusedExisting    bool   `json:"reusedExisting"`
 	ChangedFromPrev   bool   `json:"changedFromPrev"`
 	PreviousSHA256    string `json:"previousSha256,omitempty"`
@@ -234,17 +234,16 @@ type VersionScriptStatus struct {
 	PrevContentSample string `json:"prevContentSample,omitempty"`
 }
 
-// VersionScriptsView summarizes script approval readiness for a version in an environment.
+// VersionScriptsView describes current script registrations for one environment.
 type VersionScriptsView struct {
 	VersionID     string                `json:"versionId"`
 	Product       string                `json:"product"`
 	Version       string                `json:"version"`
-	AllApproved   bool                  `json:"allApproved"`
-	ApprovedCount int                   `json:"approvedCount"`
+	AllApproved   bool                  `json:"allApproved" label:"脚本已全部登记"`
+	ApprovedCount int                   `json:"approvedCount" label:"已登记数"`
 	ReusedCount   int                   `json:"reusedCount"`
-	PendingCount  int                   `json:"pendingCount"`
-	RejectedCount int                   `json:"rejectedCount"`
-	Items         []VersionScriptStatus `json:"items"`
+	PendingCount  int                   `json:"pendingCount" label:"未登记数"`
+	Items         []VersionScriptStatus `json:"items" required:"true"`
 }
 
 // RegisterVersionScriptsRequest registers version scripts (Z5). SyncOnly

@@ -4371,10 +4371,9 @@ export interface VersionScriptStatus {
 export interface VersionScriptsView {
   allApproved: boolean;
   approvedCount: number;
-  items?: VersionScriptStatus[];
+  items: VersionScriptStatus[];
   pendingCount: number;
   product: string;
-  rejectedCount: number;
   reusedCount: number;
   version: string;
   versionId: string;

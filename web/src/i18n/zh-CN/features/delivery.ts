@@ -284,10 +284,6 @@ export const delivery = {
       py: 'Python',
       sql: 'SQL',
     } as Record<string, string>,
-    status: { approved: '已登记', pending_approval: '待登记', rejected: '已驳回' } as Record<
-      string,
-      string
-    >,
     reused: '沿用',
     changed: '有变化',
     registerAll: '一键登记全部脚本',
@@ -357,14 +353,10 @@ export const delivery = {
     category: {
       node_online: '节点在线',
       node_maintenance: '主机维护',
-      exec_channel: '主机接入',
-      host_resources: '主机资源',
       port_check: '端口',
       connectivity_db: '数据库连通',
       connectivity_store: '对象存储连通',
-      scripts_approved: '脚本登记',
       params_valid: '参数',
-      cert_expiry: '证书',
       certificate_expiry: '证书',
       deploy_mode: '部署方式',
       k8s_cluster: '容器集群',
