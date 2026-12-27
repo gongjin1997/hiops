@@ -220,3 +220,125 @@ func TestSitePlanVersionInputsPostgres(t *testing.T) {
 		t.Fatalf("save projection failed: product=%q err=%v", view.Product, err)
 	}
 }
+
+func TestSitePlanSensitiveEditPostgres(t *testing.T) {
+	h := sitePlanVersions(t)
+	ctx := t.Context()
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_version_params(id,version_id,param_key,scope,service_name,param_type,sensitive)
+ VALUES ('secret-kind','shared','LOGIN','environment','','secret',false),
+ ('secret-flag','shared','LOGIN','service','web','string',true)`); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/environments/" + h.EnvID + "/site/plan"
+	save := func(versionID, global, local, plain string) site.SitePlanView {
+		t.Helper()
+		var view site.SitePlanView
+		req := site.SavePlanRequest{Product: "app", VersionID: versionID, Parameters: []site.ParamValueInput{
+			{Key: "PORT", Value: "8080"}, {Key: "LOGIN", Value: global}, {Key: "LOGIN", Scope: "service", Service: "web", Value: local},
+			{Key: "TITLE", Value: plain}, {Key: "OPTIONAL", Sensitive: true},
+		}}
+		h.API(http.MethodPut, path, req, http.StatusOK, &view)
+		return view
+	}
+	check := func(view site.SitePlanView, global, local, plain string) {
+		t.Helper()
+		found := 0
+		for _, p := range view.Parameters {
+			if p.Key == "LOGIN" {
+				found++
+				if !p.Sensitive || !p.HasValue || p.Value != "" {
+					t.Errorf("unexpected public %s parameter flags", p.Scope)
+				}
+			}
+			if p.Key == "TITLE" && (p.Value != plain || p.Sensitive) {
+				t.Error("ordinary value semantics changed")
+			}
+			if p.Key == "OPTIONAL" {
+				t.Error("empty optional edit inserted a protected row")
+			}
+		}
+		if found != 2 {
+			t.Fatalf("protected rows=%d", found)
+		}
+		values, err := h.Server.SiteService().LoadPlainParamValues(ctx, h.EnvID, "app")
+		if err != nil || values["environment||LOGIN"] != global || values["service|web|LOGIN"] != local {
+			t.Error("stored parameter differs from last non-empty edit")
+		}
+	}
+	check(save("shared", "global-a", "local-a", "shop"), "global-a", "local-a", "shop")
+	check(save("shared", "", "", ""), "global-a", "local-a", "")
+	check(save("", "global-b", "", ""), "global-b", "local-a", "")
+	check(save("local", "", "local-b", "sales"), "global-b", "local-b", "sales")
+	var stored, history, unsafe int
+	if err := h.DB.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM delivery_site_param_values WHERE env_id=$1 AND product='app' AND param_key='LOGIN' AND sensitive AND value_text LIKE 'sealed:%'),
+ count(*),count(*) FILTER (WHERE NOT sensitive OR old_value NOT IN ('','已设置') OR new_value<>'已设置')
+ FROM delivery_param_history WHERE env_id=$1 AND category='site_plan' AND param_key='LOGIN'`, h.EnvID).Scan(&stored, &history, &unsafe); err != nil || stored != 2 || history != 4 || unsafe != 0 {
+		t.Errorf("protected=%d history=%d invalid=%d err=%v", stored, history, unsafe, err)
+	}
+}
+
+func TestSitePlanSensitiveDefinitionPostgres(t *testing.T) {
+	h := sitePlanVersions(t)
+	ctx, svc := t.Context(), h.Server.SiteService()
+	save := func(id, value string) site.SitePlanView {
+		t.Helper()
+		view, err := svc.SaveSitePlan(ctx, h.EnvID, site.SavePlanRequest{Product: "app", VersionID: id, Parameters: []site.ParamValueInput{
+			{Key: "PORT", Value: "80"}, {Key: "LABEL", Value: value},
+		}}, "actor", "operator", "user")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	save("shared", "original")
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_version_params(id,version_id,param_key,param_type,required)
+ VALUES('private','local','LABEL','secret',true)`); err != nil {
+		t.Fatal(err)
+	}
+	assertMasked := func(v site.SitePlanView) {
+		t.Helper()
+		for _, item := range v.Parameters {
+			if item.Key == "LABEL" {
+				if !item.Sensitive || !item.HasValue || item.Value != "" {
+					t.Error("current version definition did not mask prior value")
+				}
+				return
+			}
+		}
+		t.Error("missing protected entry")
+	}
+	view, err := svc.GetSitePlan(ctx, h.EnvID, "app", "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertMasked(view)
+	assertMasked(save("local", ""))
+	values, err := svc.LoadPlainParamValues(ctx, h.EnvID, "app")
+	if err != nil || values["environment||LABEL"] != "original" {
+		t.Fatal("a definition change must retain the existing value")
+	}
+	var sealed bool
+	if err := h.DB.QueryRowContext(ctx, `SELECT sensitive AND value_text LIKE 'sealed:%'
+ FROM delivery_site_param_values WHERE env_id=$1 AND product='app' AND param_key='LABEL'`, h.EnvID).Scan(&sealed); err != nil || !sealed {
+		t.Errorf("retained value was not sealed: %v", err)
+	}
+}
+
+func TestSitePlanSensitiveStoragePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	svc := *h.Server.SiteService()
+	svc.CredentialKey = ""
+	req := sitePlanInput("missing")
+	req.Parameters = append(req.Parameters, site.ParamValueInput{Key: "LOGIN", Value: "synthetic", Sensitive: true})
+	if _, err := svc.SaveSitePlan(t.Context(), h.EnvID, req, "actor", "operator", "user"); err == nil {
+		t.Error("protected write accepted with no storage key")
+	}
+	var n int
+	if err := h.DB.QueryRowContext(t.Context(), `SELECT
+ (SELECT count(*) FROM delivery_site_service_bindings WHERE env_id=$1 AND product='missing')+
+ (SELECT count(*) FROM delivery_site_param_values WHERE env_id=$1 AND product='missing')+
+ (SELECT count(*) FROM delivery_param_history WHERE env_id=$1)`, h.EnvID).Scan(&n); err != nil || n != 0 {
+		t.Errorf("writes after failed save=%d err=%v", n, err)
+	}
+}

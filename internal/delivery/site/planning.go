@@ -135,6 +135,19 @@ func paramLookupKey(scope, service, key string) string {
 	return scope + "|" + strings.TrimSpace(service) + "|" + strings.TrimSpace(key)
 }
 
+func sensitiveSiteKeys(pv *version.SitePlanVersion) map[string]bool {
+	var keys map[string]bool
+	if pv != nil {
+		keys = make(map[string]bool)
+		for _, d := range pv.Parameters {
+			if d.Sensitive || strings.EqualFold(strings.TrimSpace(d.Type), "secret") {
+				keys[paramLookupKey(d.Scope, d.Service, d.Key)] = true
+			}
+		}
+	}
+	return keys
+}
+
 const sealedParamPrefix = "sealed:"
 
 // Only parameter reads carry this type. Driver and decryption errors may contain
@@ -148,8 +161,8 @@ func (e *paramReadError) Error() string {
 func (e *paramReadError) Unwrap() error { return e.cause }
 
 func (s *Service) encryptSecret(owner, plain string) (string, error) {
-	if plain == "" || strings.TrimSpace(s.CredentialKey) == "" {
-		return plain, nil
+	if strings.TrimSpace(s.CredentialKey) == "" {
+		return "", httpx.Rejection("保存敏感参数需要配置凭据密钥")
 	}
 	sealed, err := keyring.SealCredential(s.CredentialKey, owner, plain)
 	if err != nil {
@@ -266,15 +279,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 		return SitePlanView{}, fe.Err()
 	}
 
-	// Build sensitive flag lookup from ProductVersion definitions when present.
-	sensitiveByKey := map[string]bool{}
-	if pv != nil {
-		for _, d := range pv.Parameters {
-			if d.Sensitive || strings.EqualFold(d.Type, "secret") {
-				sensitiveByKey[paramLookupKey(d.Scope, d.Service, d.Key)] = true
-			}
-		}
-	}
+	sensitiveByKey := sensitiveSiteKeys(pv)
 
 	if len(req.Bindings) > 0 || len(req.Parameters) > 0 {
 		// Serialize first inserts as well as updates for the same product.
@@ -358,7 +363,6 @@ ON CONFLICT(env_id, product, service_name) DO UPDATE SET
 		} else {
 			p.Service = strings.TrimSpace(p.Service)
 		}
-		isSens := p.Sensitive || sensitiveByKey[paramLookupKey(scope, p.Service, p.Key)]
 		var priorRaw string
 		var priorSens bool
 		priorErr := tx.QueryRowContext(ctx, `SELECT value_text, sensitive FROM delivery_site_param_values
@@ -368,6 +372,15 @@ ON CONFLICT(env_id, product, service_name) DO UPDATE SET
 			return SitePlanView{}, priorErr
 		}
 		existed := priorErr == nil
+		isSens := priorSens || p.Sensitive || sensitiveByKey[paramLookupKey(scope, p.Service, p.Key)]
+		// Blank edits preserve protected values. If a version now protects
+		// an ordinary parameter, seal the retained value on its first save.
+		if isSens && p.Value == "" {
+			if !existed || priorSens {
+				continue
+			}
+			p.Value = priorRaw
+		}
 		storedVal := p.Value
 		if isSens && storedVal != "" {
 			enc, eerr := s.encryptSecret(envID+":"+req.Product+":"+p.Key, storedVal)
@@ -390,7 +403,7 @@ ON CONFLICT(env_id, product, scope, service_name, param_key) DO UPDATE SET
 			histAction = "update"
 		}
 		oldDisp := priorRaw
-		if (priorSens || isSens) && oldDisp != "" {
+		if isSens && oldDisp != "" {
 			oldDisp = "已设置"
 		}
 		newDisp := p.Value
@@ -644,6 +657,7 @@ FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER 
 		return SitePlanView{}, &paramReadError{err}
 	}
 	plainForVal := map[string]string{}
+	sensitiveByKey := sensitiveSiteKeys(pv)
 	var decryptErrs []string
 	for pRows.Next() {
 		var owner, sc, svc, key, val string
@@ -653,20 +667,23 @@ FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER 
 			pRows.Close()
 			return SitePlanView{}, &paramReadError{err}
 		}
+		lookup := paramLookupKey(sc, svc, key)
 		pvItem := ParamValueView{
 			Key:       key,
 			Scope:     sc,
 			Service:   svc,
-			Sensitive: sens,
+			Sensitive: sens || sensitiveByKey[lookup],
 			HasValue:  val != "",
 			UpdatedAt: uAt,
 		}
 		if !sens {
-			pvItem.Value = val
-			plainForVal[paramLookupKey(sc, svc, key)] = val
+			if !pvItem.Sensitive {
+				pvItem.Value = val
+			}
+			plainForVal[lookup] = val
 		} else if val != "" {
 			if dec, derr := s.decryptSecret(envID+":"+owner+":"+key, val); derr == nil {
-				plainForVal[paramLookupKey(sc, svc, key)] = dec
+				plainForVal[lookup] = dec
 			} else if submitted != nil && pv != nil {
 				pRows.Close()
 				return SitePlanView{}, &paramReadError{derr}
