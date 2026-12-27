@@ -82,8 +82,15 @@ const current = {
   currentVersionRecorded: true,
   currentVersionSource: 'installation' as const,
 }
+const manifest = {
+  candidateSchemaVersion: 199,
+  candidateBinaryDigest: 'c'.repeat(64),
+  candidateBundleDigest: 'b'.repeat(64),
+  candidateETag: '"' + 'a'.repeat(64) + '"',
+}
 const listing: UpgradeListResponse = {
   ...current,
+  ...manifest,
   currentDigest: digest,
   currentBuild: build,
   schemaVersion: 177,
@@ -675,9 +682,38 @@ describe('升级操作与服务端约束', () => {
     expect(writes.length).toBe(0)
   })
 
+  it.each([undefined, 198])(
+    '启动回执的结构版本缺失或变化时不打开任务 %s',
+    async (schemaVersion) => {
+      const { writes } = mount({
+        write: () =>
+          Response.json(
+            {
+              id: 'other',
+              version: listing.candidateVersion,
+              schemaVersion,
+              status: 'waiting',
+              stage: 'manualConfirm',
+            },
+            { status: 202 },
+          ),
+      })
+      await ready()
+      click(UP.start)
+      fireEvent.change(box().getByRole('textbox'), { target: { value: listing.candidateVersion } })
+      fireEvent.click(inDialog(UP.start))
+      await screen.findByText(L.unconfirmed)
+      expect(screen.queryByText(UP.started)).toBeNull()
+      expect(writes).toHaveLength(1)
+      expect(writes[0].tag).toBe(manifest.candidateETag)
+    },
+  )
+
   it('只有匹配候选和正确的等待确认回执才打开新任务，不能自动确认', async () => {
     const created = {
       ...waiting,
+      schemaVersion: manifest.candidateSchemaVersion,
+      binaryDigest: manifest.candidateBinaryDigest,
       version: listing.candidateVersion,
       productVersion: listing.candidateVersion,
     }
@@ -688,6 +724,7 @@ describe('升级操作与服务端约束', () => {
           {
             id: created.id,
             version: created.version,
+            schemaVersion: created.schemaVersion,
             stage: created.stage,
             status: created.status,
           },
@@ -701,7 +738,12 @@ describe('升级操作与服务端约束', () => {
     fireEvent.click(inDialog(UP.start))
     await screen.findByText(UP.logsTitle)
     expect(writes).toHaveLength(1)
-    expect(writes[0]).toMatchObject({ method: 'POST', path: base + '/actions/start', body: '{}' })
+    expect(writes[0]).toMatchObject({
+      method: 'POST',
+      path: base + '/actions/start',
+      tag: manifest.candidateETag,
+      body: '{}',
+    })
     expect(writes[0].key).toBeTruthy()
     expect(inDialog(UP.confirmInstall)).toBeTruthy()
   })
@@ -908,25 +950,30 @@ describe('升级遗留按实际迁移分类复核', () => {
 })
 
 describe('候选发行包与人工决定', () => {
-  const manifest = {
-    candidateSchemaVersion: 199,
-    candidateBinaryDigest: 'c'.repeat(64),
-    candidateBundleDigest: 'b'.repeat(64),
-    candidateETag: '"' + 'a'.repeat(64) + '"',
-  }
   it.each([
     [{ candidateSchemaVersion: 170 }, L.olderSchema],
     [{ candidateBinaryDigest: digest }, L.alreadyInstalled],
     [{ candidateBundleDigest: undefined }, L.recheck],
+    [{ candidateETag: undefined }, L.recheck],
+    [{ candidateETag: '*' }, L.recheck],
+    [
+      {
+        candidateETag: undefined,
+        candidateBundleDigest: undefined,
+        candidateBinaryDigest: undefined,
+        candidateSchemaVersion: undefined,
+      },
+      L.recheck,
+    ],
   ] as const)('结构落后、已安装和不完整的候选不可启动 %#', async (extra, expected) => {
-    mount({ list: { ...manifest, ...extra } })
+    mount({ list: extra })
     await ready()
     expect(field(L.candidate)).toContain(expected)
     expect(screen.queryByText(UP.start)).toBeNull()
   })
 
   it('版本相同但发行包已更换时撤回启动', async () => {
-    const { data, writes } = mount({ list: manifest })
+    const { data, writes } = mount()
     await ready()
     expect(field(L.candidateSchema)).toContain('V199')
     expect(field(L.candidateBundle)).toContain('bbbbbbbb')
@@ -969,20 +1016,44 @@ describe('候选发行包与人工决定', () => {
     expect(writes[0].key).toBeTruthy()
   })
 
+  const failed = {
+    ...upgraded,
+    id: 'failed',
+    status: 'fail',
+    canRetry: true,
+    binaryDigest: manifest.candidateBinaryDigest,
+    version: listing.candidateVersion,
+    productVersion: listing.candidateVersion,
+    schemaVersion: manifest.candidateSchemaVersion,
+  }
+
+  it.each([412, 428])('提交时发行包校验被拒绝 %i，要求重新检测', async (status) => {
+    const { writes } = mount({ write: () => Response.json({}, { status }) })
+    await ready()
+    click(UP.start)
+    fireEvent.change(box().getByRole('textbox'), { target: { value: listing.candidateVersion } })
+    fireEvent.click(inDialog(UP.start))
+    await screen.findByText(L.recheck)
+    expect(writes).toHaveLength(1)
+    expect(writes[0].tag).toBe(manifest.candidateETag)
+    expect(screen.queryByText(UP.started)).toBeNull()
+  })
+
+  it('打开重试后，原任务的更新时间变化即撤销确认', async () => {
+    const { data, writes } = mount({ rows: [failed] })
+    await open(failed.id)
+    fireEvent.click(inDialog(L.retryInstall))
+    await screen.findByText(L.retryBody)
+    data.history = [{ ...failed, updatedAt: '2026-10-01T08:00:06Z' }]
+    fireEvent.change(box().getByRole('textbox'), { target: { value: listing.candidateVersion } })
+    fireEvent.click(inDialog(L.retryInstall))
+    await screen.findByText(L.conflict)
+    expect(writes).toHaveLength(0)
+  })
+
   it('重试同一包带摘要条件并等待新一轮人工决定', async () => {
-    const failed = {
-      ...upgraded,
-      id: 'failed',
-      status: 'fail',
-      canRetry: true,
-      binaryDigest: manifest.candidateBinaryDigest,
-      version: listing.candidateVersion,
-      productVersion: listing.candidateVersion,
-      schemaVersion: manifest.candidateSchemaVersion,
-    }
     const { data, writes } = mount({
       rows: [failed],
-      list: manifest,
       write: () => {
         const created = {
           ...failed,

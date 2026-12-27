@@ -2874,6 +2874,20 @@ export interface PlatformUpgradeHistoryItem {
   versionSource: "release" | "installation" | "runtime" | "unrecorded";
 }
 
+export interface PlatformUpgradePrepared {
+  id: string;
+  schemaVersion: number;
+  stage: string;
+  status: string;
+  version: string;
+}
+
+export interface PlatformUpgradeProgress {
+  id: string;
+  stage: string;
+  status: string;
+}
+
 export interface PlatformUpgradeStatus {
   candidateAvailable: boolean;
   candidateBinaryDigest?: string;

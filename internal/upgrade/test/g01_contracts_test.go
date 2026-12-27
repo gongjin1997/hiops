@@ -77,6 +77,15 @@ func TestUpgradeOpenAPIContractsAndTitlesG01(t *testing.T) {
 			t.Fatalf("bodyless route %s must not fabricate RouteSpec.Request, got %T", key, s.Request)
 		}
 		op := doc.Paths[s.Pattern][strings.ToLower(s.Method)].(map[string]any)
+		if strings.HasSuffix(s.Pattern, "/actions/start") || strings.HasSuffix(s.Pattern, "/actions/retry") {
+			params, _ := op["parameters"].([]map[string]any)
+			responses, _ := op["responses"].(map[string]any)
+			if !slices.ContainsFunc(params, func(p map[string]any) bool {
+				return p["name"] == "If-Match" && p["in"] == "header" && p["required"] == true
+			}) || responses["428"] == nil || responses["412"] == nil {
+				t.Errorf("%s must pin the requested package", key)
+			}
+		}
 		summary, _ := op["summary"].(string)
 		if !upgradeHasHan(summary) || summary == key {
 			t.Fatalf("bodyless route %s missing Chinese summary, got %q", key, summary)

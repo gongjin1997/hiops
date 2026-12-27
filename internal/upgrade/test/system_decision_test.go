@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -32,8 +31,8 @@ func TestSystemUpgradeCandidateCancelRetryPostgres(t *testing.T) {
 	source, rel := e06WriteCandidateSource(t, "9.8.7.6", schema, []byte("fixture candidate"))
 	svc, api := e06MountCustomService(s, db, source, func() string { return "1.0.0.1" }, func() string { return strings.Repeat("2", 64) })
 	list := func() map[string]any { return e06DoJSON(t, api, "GET", base, nil, admin, 200) }
-	do := func(path string, status int) map[string]any {
-		return e06DoJSON(t, api, "POST", base+path, nil, admin, status)
+	do := func(path string, status int, matches ...string) map[string]any {
+		return e06DoJSON(t, api, "POST", base+path, nil, admin, status, matches...)
 	}
 	data := list()
 	if data["candidateBinaryDigest"] != rel.BinaryDigest || data["candidateBundleDigest"] != rel.BundleDigest || data["candidateSchemaVersion"] != float64(schema) {
@@ -43,19 +42,18 @@ func TestSystemUpgradeCandidateCancelRetryPostgres(t *testing.T) {
 	if !ok || tag == "" {
 		t.Fatal("missing candidate tag")
 	}
+	// Neither a missing nor an ambiguous approval admits a task.
+	do("/actions/start", http.StatusPreconditionRequired)
+	do("/actions/start", http.StatusPreconditionRequired, "")
+	do("/actions/start", http.StatusPreconditionFailed, "*")
+	do("/actions/start", http.StatusPreconditionFailed, tag, tag)
+	do("/actions/start", http.StatusPreconditionFailed, tag+", "+tag)
 	// Replacing a package while keeping the version must invalidate the reviewed tag.
 	other, _ := e06WriteCandidateSource(t, rel.Version, schema, []byte("different candidate"))
 	svc.Source = other
-	stale := httptest.NewRequest("POST", base+"/actions/start", nil)
-	e06AttachAuth(stale, admin)
-	stale.Header.Set("If-Match", tag)
-	rec := httptest.NewRecorder()
-	api.ServeHTTP(rec, stale)
-	if rec.Code != http.StatusPreconditionFailed {
-		t.Fatalf("stale candidate accepted, status %d", rec.Code)
-	}
+	do("/actions/start", http.StatusPreconditionFailed, tag)
 	svc.Source = source
-	canceled := do("/actions/start", 202)["id"].(string)
+	canceled := do("/actions/start", 202, tag)["id"].(string)
 	cancel := "/" + canceled + "/actions/cancel"
 	e06DoJSON(t, api, "POST", base+cancel, nil, member, 403)
 	if row := do(cancel, 200); row["stage"] != "end" || row["id"] != canceled || row["status"] != "fail" {
@@ -68,8 +66,8 @@ func TestSystemUpgradeCandidateCancelRetryPostgres(t *testing.T) {
 	}
 	do(cancel, 409)
 	do("/"+canceled+"/actions/confirm", 409)
-	do("/"+canceled+"/actions/retry", 409)
-	failed := do("/actions/start", 202)["id"].(string)
+	do("/"+canceled+"/actions/retry", 409, tag)
+	failed := do("/actions/start", 202, tag)["id"].(string)
 	do("/"+failed+"/actions/confirm", 202)
 	queued := e06DoJSON(t, api, "GET", base+"/"+failed, nil, admin, 200)
 	assertHistoryDetail(t, queued, "install", "queued")
@@ -93,10 +91,13 @@ func TestSystemUpgradeCandidateCancelRetryPostgres(t *testing.T) {
 	}
 	retry := "/" + failed + "/actions/retry"
 	e06DoJSON(t, api, "POST", base+retry, nil, member, 403)
+	do(retry, http.StatusPreconditionRequired)
+	do(retry, http.StatusPreconditionFailed, tag, tag)
 	svc.Source = other
-	do(retry, 409)
+	do(retry, http.StatusPreconditionFailed, tag)
+	do(retry, 409, list()["candidateETag"].(string))
 	svc.Source = source
-	again := do(retry, 202)
+	again := do(retry, 202, tag)
 	if again["id"] == failed || again["status"] != "waiting" || again["stage"] != "manualConfirm" {
 		t.Fatal("retry must obtain a new confirmation")
 	}

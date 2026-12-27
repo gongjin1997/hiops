@@ -16,23 +16,27 @@ import (
 	"hiops/internal/openapi"
 )
 
+type PlatformUpgradePrepared struct {
+	ID            string `json:"id"`
+	Version       string `json:"version"`
+	SchemaVersion int    `json:"schemaVersion"`
+	Status        string `json:"status"`
+	Stage         string `json:"stage"`
+}
+
+type PlatformUpgradeProgress struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	Stage  string `json:"stage"`
+}
+
 func init() {
 	prepare := openapi.OperationOverride{
-		SuccessStatus: "202", QueryParameters: []map[string]any{openapi.StringParameter("header", "If-Match", "候选的 candidateETag，保留引号", false)},
-		ErrorStatuses: map[string]string{"412": "候选已变更"},
-		ResponseTypes: []any{struct {
-			Id            string `json:"id"`
-			Version       string `json:"version"`
-			SchemaVersion int    `json:"schemaVersion"`
-			Status        string `json:"status"`
-			Stage         string `json:"stage"`
-		}{}},
+		SuccessStatus: "202", QueryParameters: []map[string]any{openapi.StringParameter("header", "If-Match", "候选的 candidateETag，保留引号", true)},
+		ErrorStatuses: map[string]string{"412": "候选已变更或标记不一致", "428": "请先核对候选包"},
+		ResponseTypes: []any{PlatformUpgradePrepared{}},
 	}
-	progress := []any{struct {
-		Id     string `json:"id"`
-		Stage  string `json:"stage"`
-		Status string `json:"status"`
-	}{}}
+	progress := []any{PlatformUpgradeProgress{}}
 	openapi.RegisterFragment(openapi.Fragment{
 		Operations: map[string]openapi.OperationOverride{
 			"GET /system/upgrades":                       {ResponseTypes: []any{PlatformUpgradeStatus{}}},
@@ -220,7 +224,12 @@ func (s *Service) handleV1UpgradeStart(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	if tag := r.Header.Get("If-Match"); tag != "" && tag != candidateTag(rel) {
+	tags := r.Header.Values("If-Match")
+	if len(tags) == 0 || len(tags) == 1 && strings.TrimSpace(tags[0]) == "" {
+		httpx.Fail(w, http.StatusPreconditionRequired, "请先重新检测候选包，按核对的发行包提交")
+		return
+	}
+	if len(tags) != 1 || tags[0] != candidateTag(rel) {
 		httpx.Fail(w, http.StatusPreconditionFailed, "候选升级包已变化，请重新检查")
 		return
 	}
@@ -297,12 +306,9 @@ VALUES(replace(gen_random_uuid()::text,'-',''),$1,$2,$3,$4,'manualConfirm','wait
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
-		"id":            id,
-		"version":       rel.Version,
-		"schemaVersion": rel.SchemaVersion,
-		"status":        "waiting",
-		"stage":         "manualConfirm",
+	httpx.WriteJSON(w, http.StatusAccepted, PlatformUpgradePrepared{
+		ID: id, Version: rel.Version, SchemaVersion: rel.SchemaVersion,
+		Status: "waiting", Stage: "manualConfirm",
 	})
 }
 
@@ -378,7 +384,7 @@ func (s *Service) decideV1Upgrade(w http.ResponseWriter, r *http.Request, cancel
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, code, map[string]any{"id": id, "stage": stage, "status": status})
+	httpx.WriteJSON(w, code, PlatformUpgradeProgress{ID: id, Stage: stage, Status: status})
 }
 
 func (s *Service) handleV1UpgradeClear(w http.ResponseWriter, r *http.Request) {

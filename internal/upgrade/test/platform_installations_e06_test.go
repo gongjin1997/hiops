@@ -145,7 +145,7 @@ func e06CreateNonAdminUser(t *testing.T, h http.Handler, adminCookies []*http.Co
 	return e06LoginUser(t, h, username, e06TestPassword)
 }
 
-func e06DoJSON(t *testing.T, h http.Handler, method, path string, body any, cookies []*http.Cookie, wantStatus int) map[string]any {
+func e06DoJSON(t *testing.T, h http.Handler, method, path string, body any, cookies []*http.Cookie, wantStatus int, matches ...string) map[string]any {
 	t.Helper()
 	var reader *bytes.Reader
 	if body != nil {
@@ -162,6 +162,9 @@ func e06DoJSON(t *testing.T, h http.Handler, method, path string, body any, cook
 		req.Header.Set("Content-Type", "application/json")
 	}
 	e06AttachAuth(req, cookies)
+	for _, tag := range matches {
+		req.Header.Add("If-Match", tag)
+	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != wantStatus {
@@ -391,7 +394,7 @@ func TestE06UpgradeSuccessFailureCandidateAndRollbackPostgres(t *testing.T) {
 	}
 
 	// 2. Start -> confirm -> FAIL upgrade via RunQueuedPlatformUpgrade; failed attempt must NOT become actual installation.
-	startedFail := e06DoJSON(t, h, http.MethodPost, "/api/v1/system/upgrades/actions/start", map[string]any{}, adminCookies, http.StatusAccepted)
+	startedFail := e06DoJSON(t, h, http.MethodPost, "/api/v1/system/upgrades/actions/start", map[string]any{}, adminCookies, http.StatusAccepted, before["candidateETag"].(string))
 	failID := startedFail["id"].(string)
 
 	// While waiting, list item & detail expose canConfirm=true, canClear=false, status=waiting, and DELETE is rejected with 404.
@@ -433,7 +436,7 @@ func TestE06UpgradeSuccessFailureCandidateAndRollbackPostgres(t *testing.T) {
 
 	// 3. Start -> confirm -> SUCCEED upgrade via RunQueuedPlatformUpgrade.
 	// Simulate new binary built without ldflags (curVer="dev") so version MUST be evidenced from upgrade_records!
-	startedOK := e06DoJSON(t, h, http.MethodPost, "/api/v1/system/upgrades/actions/start", map[string]any{}, adminCookies, http.StatusAccepted)
+	startedOK := e06DoJSON(t, h, http.MethodPost, "/api/v1/system/upgrades/actions/start", map[string]any{}, adminCookies, http.StatusAccepted, before["candidateETag"].(string))
 	okID := startedOK["id"].(string)
 	e06DoJSON(t, h, http.MethodPost, "/api/v1/system/upgrades/"+okID+"/actions/confirm", map[string]any{}, adminCookies, http.StatusAccepted)
 

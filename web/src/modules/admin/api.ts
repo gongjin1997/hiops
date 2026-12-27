@@ -7,6 +7,8 @@ import type {
   PermissionCatalog,
   PlatformUpgradeDetail,
   PlatformUpgradeHistoryItem,
+  PlatformUpgradePrepared,
+  PlatformUpgradeProgress,
   PlatformUpgradeStatus,
   StatusReport,
   UpgradeLeftoverItem as Leftover,
@@ -804,14 +806,14 @@ export const adminApi = {
       secret?: string
     },
   ) => api.put<SSOProviderView>(`/system/sso/${enc(kind)}`, body),
-  startUpgrade: (ifMatch?: string, retryId?: string) =>
-    api.post<{ id: string; version: string; status: string; stage: string }>(
+  startUpgrade: (ifMatch: string, retryId?: string) =>
+    api.post<PlatformUpgradePrepared>(
       retryId ? `/system/upgrades/${enc(retryId)}/actions/retry` : '/system/upgrades/actions/start',
       {},
       { ifMatch, idempotent: true },
     ),
   cancelUpgrade: (id: string) =>
-    api.post<{ id: string; stage: string; status: string }>(
+    api.post<PlatformUpgradeProgress>(
       `/system/upgrades/${enc(id)}/actions/cancel`,
       {},
       {
@@ -819,7 +821,7 @@ export const adminApi = {
       },
     ),
   confirmUpgrade: (id: string) =>
-    api.post<{ id: string; stage: string; status: string }>(
+    api.post<PlatformUpgradeProgress>(
       `/system/upgrades/${enc(id)}/actions/confirm`,
       {},
       {

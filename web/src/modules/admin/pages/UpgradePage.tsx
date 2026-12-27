@@ -117,62 +117,66 @@ function releaseNumber(value: string) {
   return value.split('.').reduce((total, part) => total * 1000 + Number(part), 0)
 }
 
-function candidate(data: UpgradeListResponse) {
-  const value = data.candidateVersion
-  return data.candidateAvailable === true && releaseNumber(value) > 0 ? value : ''
+type Candidate = {
+  version: string
+  tag: string
+  schemaVersion: number
+  binary: string
+  bundle: string
 }
 
-function hasManifest(data: UpgradeListResponse) {
-  return (
-    'candidateETag' in data ||
-    'candidateSchemaVersion' in data ||
-    'candidateBinaryDigest' in data ||
-    'candidateBundleDigest' in data
-  )
-}
-
-function startBlock(data: UpgradeListResponse) {
-  if (!Array.isArray(data.history)) return L.recheck
-  if (hasManifest(data)) {
-    if (
-      !/^"[0-9a-f]{64}"$/.test(data.candidateETag ?? '') ||
-      !/^[0-9a-f]{64}$/.test(data.candidateBinaryDigest ?? '') ||
-      !/^[0-9a-f]{64}$/.test(data.candidateBundleDigest ?? '') ||
-      schema(data.candidateSchemaVersion) === L.unknown ||
-      schema(data.schemaVersion) === L.unknown
-    )
-      return L.recheck
-    if (
-      data.candidateSchemaVersion !== undefined &&
-      data.candidateSchemaVersion < data.schemaVersion
-    )
-      return L.olderSchema
-    if (data.candidateBinaryDigest === data.currentDigest) return L.alreadyInstalled
+function candidateReview(data: UpgradeListResponse | undefined): {
+  version: string
+  reason: string
+  ready?: Candidate
+} {
+  if (data?.candidateAvailable !== true || !releaseNumber(data.candidateVersion)) {
+    return { version: '', reason: '' }
   }
-  if (data.history.some((r) => ['waiting', 'queued', 'running'].includes(r.status))) return L.busy
+  const {
+    candidateVersion: version,
+    candidateETag: tag,
+    candidateSchemaVersion: schemaVersion,
+    candidateBinaryDigest: binary,
+    candidateBundleDigest: bundle,
+  } = data
+  if (
+    !Array.isArray(data.history) ||
+    typeof tag !== 'string' ||
+    !/^"[0-9a-f]{64}"$/.test(tag) ||
+    typeof binary !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(binary) ||
+    typeof bundle !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(bundle) ||
+    schemaVersion === undefined ||
+    schema(schemaVersion) === L.unknown ||
+    schema(data.schemaVersion) === L.unknown
+  )
+    return { version, reason: L.recheck }
+  if (schemaVersion < data.schemaVersion) return { version, reason: L.olderSchema }
+  if (binary === data.currentDigest) return { version, reason: L.alreadyInstalled }
+  if (data.history.some((r) => ['waiting', 'queued', 'running'].includes(r.status)))
+    return { version, reason: L.busy }
   const current = evidence(
     data.currentVersion,
     data.currentVersionRecorded,
     data.currentVersionSource,
   )
-  if (releaseNumber(current.version) >= releaseNumber(candidate(data))) return L.notNewer
-  return ''
+  if (releaseNumber(current.version) >= releaseNumber(version))
+    return { version, reason: L.notNewer }
+  return { version, reason: '', ready: { version, tag, schemaVersion, binary, bundle } }
 }
 
-function startable(data: UpgradeListResponse) {
-  return candidate(data) && !startBlock(data) ? candidate(data) : ''
-}
-
-function retryable(data: UpgradeListResponse, row: UpgradeHistoryItem) {
+function retryable(candidate: Candidate, row: UpgradeHistoryItem) {
   return (
     !row.canceled &&
     row.canRetry === true &&
     row.recordKind === 'upgrade' &&
     row.status === 'fail' &&
     row.stage === 'end' &&
-    row.version === startable(data) &&
-    row.schemaVersion === data.candidateSchemaVersion &&
-    row.binaryDigest === data.candidateBinaryDigest &&
+    row.version === candidate.version &&
+    row.schemaVersion === candidate.schemaVersion &&
+    row.binaryDigest === candidate.binary &&
     validId(row.id)
   )
 }
@@ -318,6 +322,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
     data?.currentVersionRecorded,
     data?.currentVersionSource,
   )
+  const reviewCandidate = candidateReview(data)
   const history = Array.isArray(data?.history) ? data.history : []
   const selected = history.find((row) => row.id === detailId)
   const info = detail.error ? undefined : detail.data?.info
@@ -340,13 +345,14 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
   }
 
   const startUpgrade = useAction(
-    async ({ version, tag, retryId }: { version: string; tag?: string; retryId?: string }) => {
-      const result = await adminApi.startUpgrade(tag, retryId)
+    async ({ candidate, retryId }: { candidate: Candidate; retryId?: string }) => {
+      const result = await adminApi.startUpgrade(candidate.tag, retryId)
       if (
         !result ||
         !validId(result.id) ||
         result.id === retryId ||
-        result.version !== version ||
+        result.version !== candidate.version ||
+        result.schemaVersion !== candidate.schemaVersion ||
         result.stage !== 'manualConfirm' ||
         result.status !== 'waiting'
       ) {
@@ -399,13 +405,14 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
     cancelUpgrade.isPending ||
     clearUpgrade.isPending
 
-  function start(version: string, retryId?: string) {
-    if (!canWrite || !data || !version || busy) return
-    const tag = data.candidateETag
+  function start(retry?: UpgradeHistoryItem) {
+    const candidate = reviewCandidate.ready
+    if (!canWrite || !data || !candidate || busy) return
+    const { version } = candidate
     void confirm({
       title: UP.startTitle(version),
-      content: retryId ? L.retryBody : UP.startBody,
-      okText: retryId ? L.retryInstall : UP.start,
+      content: retry ? L.retryBody : UP.startBody,
+      okText: retry ? L.retryInstall : UP.start,
       warning: true,
       typeToConfirm: version,
       onOk: async () => {
@@ -413,24 +420,37 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
         locked.current = true
         try {
           const latest = await upgrades.refetch()
+          const current = candidateReview(latest.data).ready
           if (
             !stillAuthorized() ||
             latest.error ||
             !latest.data ||
-            startable(latest.data) !== version ||
-            tag !== latest.data.candidateETag ||
-            latest.data.candidateSchemaVersion !== data.candidateSchemaVersion ||
-            latest.data.candidateBinaryDigest !== data.candidateBinaryDigest ||
-            latest.data.candidateBundleDigest !== data.candidateBundleDigest ||
-            (retryId &&
-              !latest.data.history.some((row) => row.id === retryId && retryable(latest.data, row)))
-          ) {
+            !current ||
+            current.version !== version ||
+            current.tag !== candidate.tag ||
+            current.schemaVersion !== candidate.schemaVersion ||
+            current.binary !== candidate.binary ||
+            current.bundle !== candidate.bundle
+          )
             throw new Error(L.recheck)
+          if (retry) {
+            const matches = latest.data.history.filter((row) => row.id === retry.id)
+            const row = matches[0]
+            if (
+              matches.length !== 1 ||
+              !row ||
+              !sameRecord(retry, row) ||
+              !retryable(current, row)
+            ) {
+              throw new Error(L.conflict)
+            }
           }
           try {
-            await startUpgrade.mutateAsync({ version, tag, retryId })
+            await startUpgrade.mutateAsync({ candidate, retryId: retry?.id })
           } catch (error) {
             void upgrades.refetch()
+            if (isApiError(error) && (error.status === 412 || error.status === 428))
+              throw new Error(L.recheck)
             throw error
           }
         } finally {
@@ -612,8 +632,8 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
             >
               {UP.checkNow}
             </Button>
-            {canWrite && data && startable(data) && (
-              <Button loading={startUpgrade.isPending} onClick={() => start(startable(data))}>
+            {canWrite && reviewCandidate.ready && (
+              <Button loading={startUpgrade.isPending} onClick={() => start()}>
                 {UP.start}
               </Button>
             )}
@@ -643,11 +663,13 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
               {
                 label: L.candidate,
                 span: 2,
-                value: candidate(data) ? (
+                value: reviewCandidate.version ? (
                   <div className="flex flex-wrap items-center gap-2">
-                    <Mono>{candidate(data)}</Mono>
-                    {startBlock(data) && (
-                      <span className="text-13 text-muted-foreground">{startBlock(data)}</span>
+                    <Mono>{reviewCandidate.version}</Mono>
+                    {reviewCandidate.reason && (
+                      <span className="text-13 text-muted-foreground">
+                        {reviewCandidate.reason}
+                      </span>
                     )}
                   </div>
                 ) : (
@@ -658,7 +680,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
                   </span>
                 ),
               },
-              ...(candidate(data) && hasManifest(data)
+              ...(reviewCandidate.version
                 ? [
                     {
                       label: L.candidateSchema,
@@ -731,11 +753,12 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
                     {L.cancelUpgrade}
                   </Button>
                 )}
-                {canWrite && data && retryable(data, selected) && sameRecord(selected, info) && (
-                  <Button onClick={() => start(selected.version, selected.id)}>
-                    {L.retryInstall}
-                  </Button>
-                )}
+                {canWrite &&
+                  reviewCandidate.ready &&
+                  retryable(reviewCandidate.ready, selected) &&
+                  sameRecord(selected, info) && (
+                    <Button onClick={() => start(selected)}>{L.retryInstall}</Button>
+                  )}
                 {allowed(selected, 'confirm') && (
                   <Button onClick={() => openReview(selected, 'confirm')}>
                     {UP.confirmInstall}
