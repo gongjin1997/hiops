@@ -1,5 +1,5 @@
 // /console/components 组件总览：公共组件和它们的状态，改样式以后在这里核对。只给平台管理员看。
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Download, MoreHorizontal, Plus } from 'lucide-react'
 import { TimeSeries } from '@/domain/Chart/TimeSeries'
 import { HexGrid, type HexItem } from '@/domain/Hex/HexGrid'
@@ -108,6 +108,8 @@ const Line = ({ children }: { children: ReactNode }) => (
 
 function Overlays() {
   const confirm = useConfirm()
+  const choice = useRef<AbortController | null>(null)
+  useEffect(() => () => choice.current?.abort(), [])
   const [open, setOpen] = useState<'modal' | 'drawer'>()
   const O = T.overlay
   return (
@@ -120,14 +122,17 @@ function Overlays() {
       </Button>
       <Button
         variant="outline"
-        onClick={() =>
+        onClick={() => {
+          choice.current?.abort()
+          choice.current = new AbortController()
           void confirm({
+            signal: choice.current.signal,
             title: O.confirmTitle,
             content: O.confirmBody,
             okText: T.buttons.danger,
             danger: true,
           }).then((ok) => ok && toast.success(O.confirmed))
-        }
+        }}
       >
         {O.confirm}
       </Button>

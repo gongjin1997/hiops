@@ -24,6 +24,8 @@ export interface ConfirmOptions {
   /** 目标在生产环境：标题上方显示标签 */
   productionLabel?: string
   width?: number
+  /** 对象或筛选范围失效时撤下确认，不再接受旧对话框的回调。 */
+  signal?: AbortSignal
   /** 点确定后执行；失败时错误留在对话框里，可以改正后重试 */
   onOk?: () => Promise<unknown> | unknown
 }
@@ -46,39 +48,63 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   const input = React.useRef<HTMLInputElement>(null)
   const cancel = React.useRef<HTMLButtonElement>(null)
 
+  const active = React.useRef<Pending | null>(null)
+  const finish = React.useCallback((target: Pending, accepted: boolean) => {
+    if (active.current !== target) return
+    active.current = null
+    setPending(null)
+    setBusy(false)
+    target.resolve(accepted)
+  }, [])
   const open = React.useCallback(
-    (o: ConfirmOptions) =>
+    (options: ConfirmOptions) =>
       new Promise<boolean>((resolve) => {
+        if (options.signal?.aborted) return resolve(false)
+        active.current?.resolve(false)
+        const next = { ...options, resolve }
+        active.current = next
         setTyped('')
         setError('')
         setBusy(false)
-        setPending({ ...o, resolve })
+        setPending(next)
       }),
     [],
   )
-  const close = (ok: boolean) => {
-    if (busy) return
-    pending?.resolve(ok)
-    setPending(null)
+  React.useLayoutEffect(() => {
+    if (!pending?.signal) return
+    const signal = pending.signal
+    const abort = () => finish(pending, false)
+    if (signal.aborted) abort()
+    else signal.addEventListener('abort', abort)
+    return () => signal.removeEventListener('abort', abort)
+  }, [finish, pending])
+  React.useLayoutEffect(
+    () => () => {
+      active.current?.resolve(false)
+      active.current = null
+    },
+    [],
+  )
+  const close = () => {
+    if (pending && !busy) finish(pending, false)
   }
   const p = pending ?? last.current
   const blocked = !!p?.typeToConfirm && typed !== p.typeToConfirm
   const run = async () => {
-    if (!pending || blocked || busy) return
+    if (!pending || pending !== active.current || pending.signal?.aborted || blocked || busy) return
     if (pending.onOk) {
       setBusy(true)
       setError('')
       try {
         await pending.onOk()
       } catch (e) {
+        if (active.current !== pending) return
         setBusy(false)
         setError(errorText(e))
         return
       }
-      setBusy(false)
     }
-    pending.resolve(true)
-    setPending(null)
+    finish(pending, true)
   }
 
   return (
@@ -88,7 +114,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
         open={!!pending}
         width={p?.width ?? 440}
         locked={busy}
-        onClose={() => close(false)}
+        onClose={close}
         initialFocus={p?.typeToConfirm ? input : cancel}
         title={
           <span className="flex flex-col items-start gap-2">
@@ -107,7 +133,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
               options={p}
               busy={busy}
               blocked={blocked}
-              onCancel={() => close(false)}
+              onCancel={close}
               onOk={() => void run()}
             />
           )

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type Key } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import { msg } from '@/i18n'
 import { useNavigation } from '@/lib/auth'
@@ -26,17 +26,26 @@ import {
   StatusDot,
 } from '@/kit'
 
-type TableProps = DataTableProps<DeployTemplate> & { env: string; allowed: boolean }
+type TableProps = DataTableProps<DeployTemplate> & {
+  env: string
+  allowed: boolean
+  selectionKey: string
+}
 
-export function TemplateBatchTable({ env, allowed, ...props }: TableProps) {
+export function TemplateBatchTable({ env, allowed, selectionKey, ...props }: TableProps) {
   const nav = useNavigation(env)
-  const [ids, setIds] = useState<Key[]>([])
+  const [selected, setSelected] = useState<ExportChoice[]>([])
   const [open, setOpen] = useState(false)
+  const [scope, setScope] = useState(selectionKey)
   const enabled = allowed && !props.query.error && nav.data?.environmentId === env
-  const selected = (props.data ?? [])
-    .filter(exportable)
-    .filter((row) => ids.includes(row.id))
-    .map(({ id, name, version, revision }) => ({ id, name, version, revision }))
+  const choices = enabled ? (props.data ?? []).filter(exportable) : []
+  const revisions = new Map(choices.map((row) => [row.id, row.revision]))
+  // 同一页刷新保留勾选，已选修订变化或不再可见时作废整批，不能悄悄换成最新版。
+  if (scope !== selectionKey || selected.some((row) => revisions.get(row.id) !== row.revision)) {
+    setScope(selectionKey)
+    setSelected([])
+    setOpen(false)
+  }
   const enough = selected.length >= 2
   return (
     <>
@@ -46,7 +55,14 @@ export function TemplateBatchTable({ env, allowed, ...props }: TableProps) {
           enabled
             ? {
                 selected: selected.map((r) => r.id),
-                onChange: setIds,
+                onChange: (ids) => {
+                  const picked = new Set(ids)
+                  setSelected(
+                    choices
+                      .filter((row) => picked.has(row.id))
+                      .map(({ id, name, version, revision }) => ({ id, name, version, revision })),
+                  )
+                },
                 disabled: (row) => !exportable(row),
                 actions: [
                   {
@@ -67,7 +83,7 @@ export function TemplateBatchTable({ env, allowed, ...props }: TableProps) {
           rows={selected}
           close={(clear) => {
             setOpen(false)
-            if (clear) setIds([])
+            if (clear) setSelected([])
           }}
         />
       )}

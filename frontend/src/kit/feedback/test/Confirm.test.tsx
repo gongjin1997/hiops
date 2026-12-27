@@ -78,3 +78,53 @@ describe('ConfirmProvider 焦点，普通确认、输入名称确认的门禁（
     expect(onOk).toHaveBeenCalledOnce()
   })
 })
+
+it('批量范围变化会撤下未提交的确认，失效后再打开直接取消', async () => {
+  const { result } = renderHook(useConfirm, { wrapper: Wrapper })
+  const controller = new AbortController()
+  const onOk = vi.fn()
+  const options = {
+    title: '删除选中的三条规则？',
+    okText: '确认删除',
+    signal: controller.signal,
+    onOk,
+  }
+  let choice!: Promise<boolean>
+  act(() => {
+    choice = result.current(options)
+  })
+  await screen.findByRole('button', { name: options.okText })
+  act(() => controller.abort())
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await expect(choice).resolves.toBe(false)
+  await expect(result.current(options)).resolves.toBe(false)
+  expect(onOk).not.toHaveBeenCalled()
+})
+
+it.each(['success', 'failure'])('失效确认的迟回结果 %s 不覆盖新一轮确认', async (status) => {
+  const { result } = renderHook(useConfirm, { wrapper: Wrapper })
+  const controller = new AbortController()
+  let finish!: () => void
+  const onOk = vi.fn(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        finish = () => (status === 'success' ? resolve() : reject(new Error('先前的操作失败')))
+      }),
+  )
+  let old!: Promise<boolean>
+  act(() => {
+    old = result.current({ title: '第一轮', okText: '提交第一轮', signal: controller.signal, onOk })
+  })
+  fireEvent.click(await screen.findByRole('button', { name: '提交第一轮' }))
+  expect(onOk).toHaveBeenCalledOnce()
+  act(() => controller.abort())
+  let latest!: Promise<boolean>
+  act(() => {
+    latest = result.current({ title: '第二轮', okText: '提交第二轮' })
+  })
+  await act(async () => finish())
+  expect(screen.queryByText('先前的操作失败')).toBeNull()
+  fireEvent.click(await screen.findByRole('button', { name: '提交第二轮' }))
+  await expect(latest).resolves.toBe(true)
+  await expect(old).resolves.toBe(false)
+})

@@ -7,6 +7,7 @@ import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { Component } from '../../routes'
+import { appsKeys } from '../../api'
 import { ConfirmProvider } from '@/kit'
 
 const read = 'deploy.template:read'
@@ -242,4 +243,49 @@ it('无权访问时两个列表均不取', async () => {
   mount(path, undefined, [])
   await screen.findByRole('button', { name: '回到运维总览' })
   expect(calls).toEqual([])
+})
+
+it.each([
+  ['templates', '模板', '221'],
+  ['run-groups', '运行组', '113'],
+])('%s 连续输入跨过搜索防抖与接口回包，光标仍留在同一输入框', async (menu, name, id) => {
+  mount('/console/env/a/apps/' + menu + '?pageSize=10')
+  await screen.findByText(name + '1')
+  const input = screen.getByRole('searchbox', { name: /搜索/ })
+  input.focus()
+  fireEvent.change(input, { target: { value: name + id } })
+  await screen.findByText('共 1 条')
+  expect(screen.getByText(name + id)).toBeTruthy()
+  expect(document.activeElement).toBe(input)
+  fireEvent.change(input, { target: { value: name + id + '0' } })
+  await screen.findByText('共 0 条')
+  expect(document.activeElement).toBe(input)
+  fireEvent.change(input, { target: { value: '' } })
+  await screen.findByText(name + '1')
+  expect(document.activeElement).toBe(input)
+})
+
+it('部署模板同页刷新时保持已选修订，第二行变更才撤下批量导出', async () => {
+  let changed = false
+  const { client } = mount(path + '?pageSize=10', async (url) => {
+    const body = await pageOf(url).json()
+    if (changed) body.items[1].revision = 'r-new'
+    return Response.json(body)
+  })
+  await screen.findByText('模板1')
+  for (const i of [1, 2])
+    fireEvent.click(within(screen.getByText('模板' + i).closest('tr')!).getByRole('checkbox'))
+  const refresh = async () =>
+    act(async () => {
+      await client.invalidateQueries({ queryKey: appsKeys.templates('a') })
+    })
+  await refresh()
+  await waitFor(() =>
+    expect((screen.getByRole('button', { name: '批量导出' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  )
+  changed = true
+  await refresh()
+  await waitFor(() => expect(screen.queryByText('批量导出')).toBeNull())
 })

@@ -97,15 +97,20 @@ function Rules({ access }: { access: Session }) {
   }
   const valid = params.getAll('tag').length === 1 && validTag(filters.tag)
   const badTag = params.has('tag') && !valid
-  const filtered = useQuery({
-    queryKey: [env, 'gateway', 'tagged', access.key, filters, rules.dataUpdatedAt],
+  const filterKey = JSON.stringify(filters)
+  const filtered = useQuery<Awaited<ReturnType<typeof readRules>>>({
+    queryKey: [env, 'gateway', 'tagged', access.key, filterKey, rules.dataUpdatedAt],
+    // 更新全量列表后重查当前标签。只衔接同一会话、同一筛选的两次读取。
+    placeholderData: (previous, last) =>
+      last?.queryKey[3] === access.key && last.queryKey[4] === filterKey ? previous : undefined,
     queryFn: ({ signal }) => readRules(access, signal, filters),
     enabled: valid && rules.isSuccess && !rules.isFetching,
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
   })
-  const query = list.filters.tag && valid && rules.isSuccess && !rules.isFetching ? filtered : rules
+  const query = valid && rules.isSuccess ? filtered : rules
+  const refreshing = rules.isFetching || query.isFetching
   const apps = [...new Set(all.map((row) => row.appId).filter((id): id is string => !!id))].sort()
   const upstreamMap = useMemo(() => {
     const m = new Map<string, string>()
@@ -259,10 +264,18 @@ function Rules({ access }: { access: Session }) {
             render: (_: unknown, r: GatewayRule) => (
               <RowActions
                 actions={[
-                  { key: 'edit', label: A.common.edit, onClick: () => setDrawer({ rule: r }) },
+                  {
+                    key: 'edit',
+                    label: A.common.edit,
+                    disabled: refreshing,
+                    disabledReason: msg.common.loading,
+                    onClick: () => setDrawer({ rule: r }),
+                  },
                   {
                     key: 'delete',
                     label: A.common.delete,
+                    disabled: refreshing,
+                    disabledReason: msg.common.loading,
                     danger: true,
                     onClick: () =>
                       void confirm({
@@ -343,7 +356,7 @@ function Rules({ access }: { access: Session }) {
             filtered: list.filtered || badTag,
             onReset: list.reset,
             onRefresh: () => void rules.refetch(),
-            refreshing: query.isFetching,
+            refreshing,
             actions: canWrite && (
               <Button onClick={() => setDrawer({})}>
                 <Plus aria-hidden />
@@ -353,20 +366,19 @@ function Rules({ access }: { access: Session }) {
           }}
           id="api.rules"
           variant="bare"
-          key={JSON.stringify([
-            list.q,
-            list.filters,
-            badTag,
-            query.errorUpdatedAt,
-            rules.isFetching,
-          ])}
+          selectionKey={JSON.stringify([list.q, list.filters, badTag, query.errorUpdatedAt])}
           access={access}
           revoke={() => revoke(true)}
           matches={rows}
           columns={columns}
           rowKey={(r) => r.id}
-          data={query.data && !query.error && !rules.isFetching ? paged : undefined}
-          query={query}
+          data={query.data && !query.error ? paged : undefined}
+          query={{
+            isLoading: query.isLoading,
+            isFetching: refreshing,
+            error: query.error,
+            refetch: query.refetch,
+          }}
           total={rows.length}
           page={page}
           pageSize={list.pageSize}

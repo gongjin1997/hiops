@@ -446,7 +446,6 @@ function EnvironmentRunGroups({ env }: { env: string }) {
           ) : undefined,
         }}
         notice={rangeHint}
-        key={JSON.stringify([list.q, list.page, list.pageSize])}
         {...pagination}
         columns={cols}
         data={groups.data?.items}

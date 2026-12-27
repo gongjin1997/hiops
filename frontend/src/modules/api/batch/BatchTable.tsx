@@ -33,6 +33,7 @@ import {
 type Props = ComponentProps<typeof DataTable<GatewayRule>> & {
   access: Session
   matches: GatewayRule[]
+  selectionKey: string
   revoke: () => void
 }
 type Result = { type: 'warning' | 'error' | 'success'; text: string }
@@ -45,7 +46,7 @@ export function BatchTable(props: Props) {
   )
 }
 
-function Selection({ access, matches, revoke, ...table }: Props) {
+function Selection({ access, matches, revoke, selectionKey, ...table }: Props) {
   const client = useQueryClient()
   const { env } = useCurrentEnvironment()
   const confirm = useConfirm()
@@ -54,20 +55,31 @@ function Selection({ access, matches, revoke, ...table }: Props) {
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<Result>()
   const source = useRef(false)
-  const pending = useRef<AbortController | null>(null)
-  const active = useRef(false)
+  const locked = useRef(false)
+  const active = useRef<AbortController | null>(null)
   const request = table.query
+  const selected = new Map(picked.map((row) => [row.id, row.revision]))
+  const rows = matches.filter((row) => selected.get(row.id) === row.revision)
+  const [scope, setScope] = useState({ key: selectionKey, refreshing: request.isFetching })
+  // 同一条件允许跨页勾选。刷新撤下旧确认，只有筛选或已选修订改变才清空勾选。
+  const reset = scope.key !== selectionKey || rows.length !== picked.length
+  if (reset || scope.refreshing !== request.isFetching) {
+    setScope({ key: selectionKey, refreshing: request.isFetching })
+    if (reset) pick([])
+    setGrant(false)
+    setBusy(false)
+    setResult(undefined)
+  }
   useLayoutEffect(() => {
-    active.current = true
+    const lifetime = new AbortController()
+    active.current = lifetime
     return () => {
-      active.current = false
-      pending.current?.abort()
+      lifetime.abort()
+      active.current = null
+      locked.current = false
     }
-  }, [])
-  const same = () => active.current && current(client, access)
+  }, [scope])
   const page = table.data ?? []
-  const selected = new Set(picked.map((row) => row.id))
-  const rows = matches.filter((row) => selected.has(row.id))
   const full =
     page.length > 0 && page.every((row) => selected.has(row.id)) && picked.length < matches.length
   const over = picked.length > 200
@@ -91,20 +103,21 @@ function Selection({ access, matches, revoke, ...table }: Props) {
   }
 
   async function perform(action: Action, apps: string[] = []) {
+    const signal = active.current?.signal
+    if (!signal) return
+    const same = () => !signal.aborted && current(client, access)
     if (
       !same() ||
-      pending.current ||
+      locked.current ||
       disabled ||
       !picked.length ||
       (action !== 'export' && (!access.write || over))
     )
       return
-    const work = new AbortController()
-    pending.current = work
+    locked.current = true
     setBusy(true)
     setResult(undefined)
     let sent = false
-    const { signal } = work
     const apply = (latest: Awaited<ReturnType<typeof readRules>>) => {
       client.setQueryData(listKey(access), latest)
       for (const row of picked)
@@ -176,17 +189,19 @@ function Selection({ access, matches, revoke, ...table }: Props) {
         else void request.refetch()
       }
     } finally {
-      if (active.current) {
+      if (!signal.aborted) {
         setBusy(false)
-        pending.current = null
+        locked.current = false
       }
     }
   }
 
   const ask = async (action: 'grant' | 'delete', apps: string[] = []) => {
-    if (!env || !same() || disabled || over) return
+    const signal = active.current?.signal
+    if (!env || !signal || !current(client, access) || disabled || over) return
     const deleting = action === 'delete'
     const accepted = await confirm({
+      signal,
       title: describe(action),
       content: (
         <>
@@ -201,7 +216,7 @@ function Selection({ access, matches, revoke, ...table }: Props) {
       danger: deleting,
       warning: !deleting,
     })
-    if (accepted && same()) await perform(action, apps)
+    if (accepted && !signal.aborted) await perform(action, apps)
   }
 
   return (

@@ -396,13 +396,7 @@ function EnvironmentTemplates({ env }: { env: string }) {
             </>
           ) : undefined
         }
-        key={JSON.stringify([
-          list.q,
-          list.page,
-          list.pageSize,
-          canExport,
-          templates.query.dataUpdatedAt,
-        ])}
+        selectionKey={JSON.stringify([list.q, list.page, list.pageSize, canExport])}
         {...pagination}
         env={env}
         allowed={canExport}
