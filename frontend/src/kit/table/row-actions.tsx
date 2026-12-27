@@ -56,28 +56,20 @@ export function NameLink({
 
 /** 一个行内操作；不可用时悬停说明原因。 */
 export function RowActionButton({ action: a }: { action: RowActionDef }) {
-  const look = cn('px-1.5', a.danger && 'hover:bg-destructive-soft hover:text-destructive')
+  const look = cn(
+    'px-1.5',
+    a.danger
+      ? 'text-destructive hover:bg-destructive-soft hover:text-destructive'
+      : 'text-foreground/80',
+  )
   if (a.to !== undefined && !a.disabled)
     return (
-      <Link
-        to={a.to}
-        className={cn(
-          buttonVariants({ variant: 'quiet', size: 'row' }),
-          'text-foreground/80',
-          look,
-        )}
-      >
+      <Link to={a.to} className={cn(buttonVariants({ variant: 'quiet', size: 'row' }), look)}>
         {a.label}
       </Link>
     )
   const button = (
-    <Button
-      variant="quiet"
-      size="row"
-      className={cn('text-foreground/80', look)}
-      disabled={a.disabled}
-      onClick={a.onClick}
-    >
+    <Button variant="quiet" size="row" className={look} disabled={a.disabled} onClick={a.onClick}>
       {a.label}
     </Button>
   )
@@ -91,7 +83,7 @@ export function RowActionButton({ action: a }: { action: RowActionDef }) {
   )
 }
 
-/** 行内操作：常用的在前，最多 max 个，其余收进“更多”；危险操作一律在“更多”的最后。 */
+/** 行内操作：常用的在前，最多 max 个，其余收进“更多”；多项时危险操作放在“更多”的最后。 */
 export function RowActions({
   actions,
   max = 3,

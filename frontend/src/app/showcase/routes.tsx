@@ -257,8 +257,16 @@ export function Component() {
       render: (_, r) => (
         <RowActions
           actions={[
-            { key: 'log', label: T.table.log, onClick: () => void toast.info(r.id) },
-            { key: 'restart', label: T.table.restart, onClick: () => void toast.info(r.id) },
+            r.tone !== 'error' && {
+              key: 'log',
+              label: T.table.log,
+              onClick: () => void toast.info(r.id),
+            },
+            r.tone !== 'error' && {
+              key: 'restart',
+              label: T.table.restart,
+              onClick: () => void toast.info(r.id),
+            },
             {
               key: 'retire',
               label: T.table.retire,
