@@ -145,7 +145,6 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 		return Project{}, httpx.Rejection("只能跳过或豁免计划项")
 	}
 	reason := reasonOrDefault(req.Reason)
-	stepKey := req.StepKey
 	planItemID := strings.TrimSpace(req.PlanItemID)
 	if planItemID == "" {
 		return Project{}, httpx.Rejection("planItemId 不能为空")
@@ -159,6 +158,9 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
 	if err != nil {
 		return Project{}, err
+	}
+	if req.StepKey != "" && req.StepKey != proj.CurrentStep {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程步骤已更新，请核对最新步骤后再操作"}
 	}
 	if (req.ExpectedExecutionRunID != nil && *req.ExpectedExecutionRunID != proj.ExecutionRunID) ||
 		(req.ExpectedVerifyRunID != nil && *req.ExpectedVerifyRunID != proj.VerifyRunID) {
@@ -242,13 +244,10 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 			return Project{}, err
 		}
 	}
-	if stepKey == "" {
-		stepKey = proj.CurrentStep
-	}
 	if err := writePlanRows(ctx, tx, 1, `INSERT INTO delivery_v2_step_waivers(
  id, project_id, env_id, step_key, plan_item_id, reason, actor_id, actor_name
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
-		store.UID(), projectID, envID, stepKey, planItemID, reason, actorID, actorName,
+		store.UID(), projectID, envID, proj.CurrentStep, planItemID, reason, actorID, actorName,
 	); err != nil {
 		return Project{}, err
 	}
@@ -260,7 +259,7 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 	if mode == "skip" {
 		label = "跳过"
 	}
-	if err := s.appendEventTx(ctx, tx, projectID, envID, "item."+mode, stepKey, proj.Status,
+	if err := s.appendEventTx(ctx, tx, projectID, envID, "item."+mode, proj.CurrentStep, proj.Status,
 		fmt.Sprintf("已%s计划项 %s，理由：%s", label, planItemID, reason), actorID, eventPayload); err != nil {
 		return Project{}, err
 	}

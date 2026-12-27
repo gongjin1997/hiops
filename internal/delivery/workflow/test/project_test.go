@@ -383,7 +383,7 @@ func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
 					return
 				}
 				path := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id + "/actions/" + mode
-				for _, field := range []string{"expectedExecutionRunId", "expectedVerifyRunId"} {
+				for _, field := range []string{"stepKey", "expectedExecutionRunId", "expectedVerifyRunId"} {
 					resp := h.DoRaw(http.MethodPost, path, map[string]string{"planItemId": id, field: "stale"}, nil)
 					resp.Body.Close()
 					if resp.StatusCode != http.StatusConflict {
@@ -392,7 +392,7 @@ func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
 					read(t, id, mode, false)
 				}
 				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET attempt_count=2 WHERE id=$1", id)
-				body := map[string]any{"planItemId": id, "reason": "首次说明", "expectedExecutionRunId": "", "expectedVerifyRunId": ""}
+				body := map[string]any{"planItemId": id, "reason": "首次说明", "stepKey": "deploy_run", "expectedExecutionRunId": "", "expectedVerifyRunId": ""}
 				for _, old := range []int{0, 1} {
 					body["expectedAttemptCount"] = old
 					resp := h.DoRaw(http.MethodPost, path, body, nil)

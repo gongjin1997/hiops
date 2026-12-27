@@ -25,8 +25,7 @@ import (
 //  1. POST /actions/pause and /actions/resume return HTTP 404;
 //  2. Stopping a running project via POST /actions/stop cancels the kernel run, sets project status to stopped,
 //     and once settled allows retrying failed/cancelled items;
-//  3. Abandoning (POST /actions/cancel) while an execution is in-flight returns HTTP 409 "先停止执行"
-//     (ignoring any legacy forceStop=true field);
+//  3. Abandoning a running project requires stopping it first (409);
 //  4. Migration v171 migrates paused projects with an active run -> running and without -> stopped.
 func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T) {
 	ctx := context.Background()
@@ -96,10 +95,9 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 	sleepPID := waitFileInt(t, pidFile, 15*time.Second)
 	t.Cleanup(func() { _ = syscall.Kill(sleepPID, syscall.SIGKILL) })
 
-	// 2. Abandoning (cancel) while in-flight MUST return 409 even with forceStop=true!
+	// Abandoning a running project must not stop its active process.
 	cancelResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/cancel", map[string]any{
-		"reason":    "尝试运行中放弃",
-		"forceStop": true,
+		"reason": "尝试运行中放弃",
 	}, nil)
 	cancelBody, _ := io.ReadAll(cancelResp.Body)
 	_ = cancelResp.Body.Close()

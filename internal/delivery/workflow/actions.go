@@ -9,35 +9,25 @@ import (
 	"hiops/internal/httpx"
 )
 
-// Commands historically accept an empty request body. Once a body is
-// supplied it must decode completely before the command can change state.
+// Each command reads only the fields it applies. Reject unused options before
+// starting a state transition, even if a different command accepts them.
 func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (ActionRequest, bool) {
 	var req ActionRequest
 	body, ok := httpx.ReadJSONObject(w, r, 2<<20, true)
 	if !ok {
 		return req, false
 	}
-	fields := []string{"planItemId", "stepKey", "reason", "confirmEnvironment", "useLatestParams", "forceReinstallServices",
-		"overallTimeoutSeconds", "batchSize", "maxConcurrency", "failureTolerancePercent"}
+	var fields []string
 	read := func(key, message string, dest any) {
-		raw, present := body.Value(key)
-		if !body.Has(key) || body.Bad(key) {
+		fields = append(fields, key)
+		if !body.Has(key) {
 			return
 		}
-		if !present || json.Unmarshal(raw, dest) != nil {
+		raw, present := body.Value(key)
+		if !body.Bad(key) && (!present || json.Unmarshal(raw, dest) != nil) {
 			body.Reject(key, message)
 		}
 	}
-	// B18 clients may still send forceStop when abandoning a project.
-	// It never changes the command or bypasses the running-project guard.
-	if action == "cancel" || action == "abandon" {
-		fields = append(fields, "forceStop")
-		read("forceStop", "旧版停止选项须为布尔值", new(bool))
-	}
-	if action == "skip" || action == "waive" {
-		fields = append(fields, "expectedExecutionRunId", "expectedVerifyRunId", "expectedAttemptCount")
-	}
-	body.Only(fields...)
 	text := func(key, label string) string {
 		var value string
 		read(key, label+"须为字符串", &value)
@@ -46,49 +36,68 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 		}
 		return strings.TrimSpace(value)
 	}
-	// An omitted ID retains the original API. An empty ID means the operator
-	// saw a project with no run yet and must not approve a later attempt.
-	if body.Has("expectedExecutionRunId") {
-		id := text("expectedExecutionRunId", "当前执行编号")
-		req.ExpectedExecutionRunID = &id
-	}
-	if body.Has("expectedVerifyRunId") {
-		id := text("expectedVerifyRunId", "当前调测编号")
-		req.ExpectedVerifyRunID = &id
-	}
-	read("expectedAttemptCount", "计划项尝试次数须为非负整数", &req.ExpectedAttemptCount)
-	if req.ExpectedAttemptCount != nil && *req.ExpectedAttemptCount < 0 {
-		body.Reject("expectedAttemptCount", "计划项尝试次数须为非负整数")
-	}
-	req.PlanItemID = text("planItemId", "计划项编号")
-	req.StepKey = text("stepKey", "步骤键")
-	req.Reason = text("reason", "操作理由")
-	req.ConfirmEnvironment = text("confirmEnvironment", "生产环境名称")
-	read("useLatestParams", "使用最新现场参数须为布尔值", &req.UseLatestParams)
-	read("forceReinstallServices", "强制重装服务须为字符串数组", &req.ForceReinstall)
-	read("overallTimeoutSeconds", "整体超时秒数须为整数", &req.OverallTimeoutSeconds)
-	read("batchSize", "每批主机数须为整数", &req.BatchSize)
-	read("maxConcurrency", "最大并发数须为整数", &req.MaxConcurrency)
-	read("failureTolerancePercent", "失败容错百分比须为整数", &req.FailureTolerancePercent)
-	if !body.Bad("forceReinstallServices") {
-		for i, name := range req.ForceReinstall {
-			clean := strings.TrimSpace(name)
-			if clean == "" || hasInvalidSelectionChars(name) || utf8.RuneCountInString(clean) > maxSelectedServiceRunes {
-				body.Reject("forceReinstallServices", "强制重装服务名称须为 1 到 256 个字符，且不能包含控制字符")
-				break
-			}
-			req.ForceReinstall[i] = clean
+	reason := func() {
+		req.Reason = text("reason", "操作理由")
+		if !body.Bad("reason") && utf8.RuneCountInString(req.Reason) > 500 {
+			body.Reject("reason", "操作理由不能超过 500 个字符")
 		}
 	}
-	if !body.Bad("reason") && utf8.RuneCountInString(req.Reason) > 500 {
-		body.Reject("reason", "操作理由不能超过 500 个字符")
-	}
 	switch action {
+	case "plan", "replan":
+		read("forceReinstallServices", "强制重装服务须为字符串数组", &req.ForceReinstall)
+		if !body.Bad("forceReinstallServices") {
+			for i, name := range req.ForceReinstall {
+				clean := strings.TrimSpace(name)
+				if clean == "" || hasInvalidSelectionChars(name) || utf8.RuneCountInString(clean) > maxSelectedServiceRunes {
+					body.Reject("forceReinstallServices", "强制重装服务名称须为 1 到 256 个字符，且不能包含控制字符")
+					break
+				}
+				req.ForceReinstall[i] = clean
+			}
+		}
+	case "start", "retry":
+		req.ConfirmEnvironment = text("confirmEnvironment", "生产环境名称")
+		read("overallTimeoutSeconds", "整体超时秒数须为整数", &req.OverallTimeoutSeconds)
+		read("batchSize", "每批主机数须为整数", &req.BatchSize)
+		read("maxConcurrency", "最大并发数须为整数", &req.MaxConcurrency)
+		read("failureTolerancePercent", "失败容错百分比须为整数", &req.FailureTolerancePercent)
+		if action == "retry" {
+			read("useLatestParams", "使用最新现场参数须为布尔值", &req.UseLatestParams)
+		}
+	case "next":
+		req.StepKey = text("stepKey", "步骤键")
+	case "stop", "cancel", "abandon":
+		reason()
 	case "skip", "waive", "confirm-removed", "reconcile", "confirm-succeeded", "abandon-item":
+		req.PlanItemID = text("planItemId", "计划项编号")
 		if !body.Bad("planItemId") && req.PlanItemID == "" {
 			body.Reject("planItemId", "必须指定要处理的计划项")
 		}
+		reason()
+		if action == "skip" || action == "waive" {
+			req.StepKey = text("stepKey", "步骤键")
+			// An explicit empty ID means that the operator saw no run.
+			expectedID := func(key, label string) *string {
+				id := text(key, label)
+				if !body.Has(key) {
+					return nil
+				}
+				return &id
+			}
+			req.ExpectedExecutionRunID = expectedID("expectedExecutionRunId", "当前执行编号")
+			req.ExpectedVerifyRunID = expectedID("expectedVerifyRunId", "当前调测编号")
+			read("expectedAttemptCount", "计划项尝试次数须为非负整数", &req.ExpectedAttemptCount)
+			if req.ExpectedAttemptCount != nil && *req.ExpectedAttemptCount < 0 {
+				body.Reject("expectedAttemptCount", "计划项尝试次数须为非负整数")
+			}
+		}
+	case "verify", "accept":
+		// No options.
+	default:
+		httpx.Fail(w, http.StatusNotFound, "接口不存在")
+		return req, false
 	}
+	body.Only(fields...)
 	return req, body.OK(w)
 }
 
