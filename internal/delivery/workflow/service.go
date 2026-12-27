@@ -1131,8 +1131,7 @@ func (s *Service) finishVerifyRunTx(ctx context.Context, tx *sql.Tx, proj Projec
 	// the kernel reports success. Match computeProjectSummary for exemptions.
 	var total, passedChecks, unconfigChecks int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*),
- count(*) FILTER (WHERE check_status IN ('passed','waived') OR
-  (check_status='failed' AND waived AND (action='check' OR execution_status<>'failed'))),
+ count(*) FILTER (WHERE check_status IN ('passed','waived')),
  count(*) FILTER (WHERE check_status='unconfigured')
  FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 AND action<>'skip'`,
 		run.EnvID, projectID).Scan(&total, &passedChecks, &unconfigChecks); err != nil {
@@ -1883,11 +1882,7 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 		case "unconfigured":
 			sum.ChecksUnconfig++
 		case "failed":
-			if checkNeedsDecision(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived) {
-				sum.ChecksFailed++
-			} else {
-				sum.ChecksPassed++
-			}
+			sum.ChecksFailed++
 		default:
 			sum.ChecksPending++
 		}

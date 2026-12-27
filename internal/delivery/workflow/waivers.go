@@ -21,13 +21,6 @@ func (it PlanItem) executionWaived() bool {
 	return it.Waived && (it.ExecutionStatus == execution.StatusFailed || it.ExecutionStatus == execution.StatusSkipped)
 }
 
-// A failure waived on an older check-only item can still carry the
-// legacy "failed" status. A waiver of a failed deployment never approves
-// its later health check. Only that check's own "waived" status does.
-func checkNeedsDecision(action, status, check string, waived bool) bool {
-	return check == "failed" && (!waived || action != ActionCheck && status == execution.StatusFailed)
-}
-
 // B21 applies to each plan item, not the project's failure count. Old
 // plans can contain the single-l spelling of cancelled.
 func canSkipItem(action, status string, waived bool) bool {
@@ -45,7 +38,7 @@ func canWaiveItem(action, status, check string, waived bool) bool {
 	if action == ActionSkip || status == execution.StatusRunning {
 		return false
 	}
-	return !waived && status == execution.StatusFailed || checkNeedsDecision(action, status, check, waived)
+	return !waived && status == execution.StatusFailed || check == "failed"
 }
 
 type waiverItem struct {
@@ -260,6 +253,25 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 		store.UID(), projectID, envID, proj.CurrentStep, planItemID, reason, actorID, actorName,
 	); err != nil {
 		return Project{}, err
+	}
+	// A check waiver settles this check only. Advance together with the
+	// final decision so detail, events and acceptance all see the same state.
+	if mode == "waive" && target.chkStatus == "failed" && proj.Status == StatusVerifyFailed {
+		items, err := loadPlanItemsWith(ctx, tx, envID, projectID)
+		if err != nil {
+			return Project{}, err
+		}
+		if computeProjectSummary(proj, items).CanAccept {
+			if err := lockTerminalProjectRuns(ctx, tx, proj, false); err != nil {
+				return Project{}, err
+			}
+			if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
+ SET status=$3,current_step='accept',updated_at=now()
+ WHERE env_id=$1 AND id=$2 AND status=$4`, envID, projectID, StatusPendingAcceptance, proj.Status); err != nil {
+				return Project{}, planWriteError()
+			}
+			proj.Status = StatusPendingAcceptance
+		}
 	}
 	eventPayload := map[string]any{"planItemId": planItemID, "serviceName": target.service, "reason": reason}
 	if len(affectedDownstream) > 0 {

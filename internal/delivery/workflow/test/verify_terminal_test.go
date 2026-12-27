@@ -7,6 +7,37 @@ import (
 	"hiops/internal/execution"
 )
 
+func TestDeliveryCheckGateCompleteness(t *testing.T) {
+	for _, scenario := range []string{workflow.ScenarioDeploy, workflow.ScenarioDialingTest} {
+		t.Run(scenario, func(t *testing.T) {
+			ec := workflow.EvalContext{
+				Project:   workflow.Project{Scenario: scenario, Status: workflow.StatusVerifyFailed, PlanDigest: "digest"},
+				PlanItems: []workflow.PlanItem{{Action: workflow.ActionCheck, ServiceName: "catalog", CheckStatus: "pending"}},
+				Summary:   workflow.ProjectSummary{ChecksPending: 1},
+			}
+			keys := []string{"execute"}
+			if scenario == workflow.ScenarioDeploy {
+				keys = append(keys, "verify")
+			}
+			for _, key := range keys {
+				node := findNode(workflow.EvaluateStepTree(ec), key)
+				if node == nil || node.Status != workflow.StepStatusFailed || node.GateSatisfied || node.GateReason != "服务检查结果不完整，请重新调测" {
+					t.Fatalf("%s incomplete check: %+v", key, node)
+				}
+			}
+			ec.Summary = workflow.ProjectSummary{ChecksPassed: 1}
+			ec.PlanItems[0].CheckStatus = "waived"
+			ec.PlanItems[0].Waived = true
+			for _, key := range keys {
+				node := findNode(workflow.EvaluateStepTree(ec), key)
+				if node == nil || node.Status != workflow.StepStatusDone || !node.GateSatisfied || node.GateReason != "" {
+					t.Fatalf("%s settled check: %+v", key, node)
+				}
+			}
+		})
+	}
+}
+
 func TestDeliveryCheckIncompletePostgres(t *testing.T) {
 	h, run := checkFixture(t)
 	ctx := t.Context()
@@ -32,7 +63,7 @@ func TestDeliveryCheckIncompletePostgres(t *testing.T) {
 	if err := tx.QueryRowContext(ctx, `SELECT status,current_step,
  (SELECT count(*) FROM delivery_v2_events WHERE project_id='p'),
  (SELECT count(*) FROM delivery_v2_events WHERE project_id='p' AND event_type='verify.completed'
- AND payload->>'passed'='3' AND payload->>'failed'='2' AND payload->>'unconfigured'='1')
+ AND payload->>'passed'='2' AND payload->>'failed'='3' AND payload->>'unconfigured'='1')
  FROM delivery_v2_projects WHERE id='p'`).Scan(&state, &step, &events, &matched); err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +72,8 @@ func TestDeliveryCheckIncompletePostgres(t *testing.T) {
 	}
 	// A successful late receipt can finish the same verification. The old
 	// failed event is preserved and the new transition is emitted once.
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET check_status='passed' WHERE id IN ('i','missing')`); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET check_status='passed' WHERE id IN ('i','missing');
+ UPDATE delivery_v2_plan_items SET check_status='waived' WHERE id='handled'`); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -52,6 +84,30 @@ func TestDeliveryCheckIncompletePostgres(t *testing.T) {
 	if err := tx.QueryRowContext(ctx, `SELECT status,(SELECT count(*) FROM delivery_v2_events WHERE project_id='p')
  FROM delivery_v2_projects WHERE id='p'`).Scan(&state, &events); err != nil || state != workflow.StatusPendingAcceptance || events != 2 {
 		t.Fatalf("late receipts state=%s events=%d err=%v", state, events, err)
+	}
+}
+
+func TestDeliveryCheckSettledDecisionPostgres(t *testing.T) {
+	h, run := checkFixture(t)
+	ctx := t.Context()
+	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='verify_failed' WHERE id='p';
+ UPDATE delivery_v2_plan_items SET action='install',execution_status='succeeded',check_status='waived',waived=true WHERE id='i'`)
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for _, status := range []string{execution.StatusFailed, execution.StatusSucceeded} {
+		if err := h.Server.WorkflowService().ApplyTargetResultsTx(ctx, tx, run, []execution.TerminalTarget{checkReceipt(0, 1, status)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var intact bool
+	if err := tx.QueryRowContext(ctx, `SELECT check_status='waived' AND check_details='{"checks":[]}' AND waived
+ AND NOT EXISTS (SELECT FROM delivery_v2_events WHERE project_id='p' AND event_type='item.updated')
+ AND NOT EXISTS (SELECT FROM delivery_live_inventory WHERE service_name='svc' AND last_check_at IS NOT NULL)
+ FROM delivery_v2_plan_items WHERE id='i'`).Scan(&intact); err != nil || !intact {
+		t.Fatalf("late receipt replaced a check waiver: intact=%t err=%v", intact, err)
 	}
 }
 

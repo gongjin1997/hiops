@@ -399,10 +399,51 @@ func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 				"expectedVerifyRunId": run.ID, "expectedExecutionRunId": executionRunID,
 				"planItemId": id, "reason": "本次调测单独确认",
 			}, http.StatusOK, &project)
+			if project.Status != workflow.StatusPendingAcceptance || project.CurrentStep != "accept" {
+				t.Errorf("all checks accounted for, got %s/%s", project.Status, project.CurrentStep)
+			}
 			if !project.Summary.CanAccept || project.PlanItems[0].CheckStatus != "waived" || len(project.Waivers) != 2 || project.Waivers[0].Reason != "已有决定" || project.Waivers[1].Reason != "本次调测单独确认" {
 				t.Fatalf("missing separate decisions: summary=%+v waivers=%+v", project.Summary, project.Waivers)
 			}
 		})
+	}
+}
+
+func TestDeliveryCheckWaiverDecisionPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	id, path := readyAcceptance(t, h, "逐项处理检查失败")
+	planExec(t, h.DB, "UPDATE delivery_v2_projects SET status='verify_failed',current_step='verify' WHERE id=$1", id)
+	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_status='skipped',check_status='failed',waived=true WHERE id=$1", id)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,execution_status,check_status,waived)
+ VALUES('second',$1,$2,'worker','host:second','check','skipped','failed',true)`, id, h.EnvID)
+	var p workflow.Project
+	h.API("GET", path, nil, 200, &p)
+	if p.Summary.CanAccept || p.Summary.ChecksFailed != 2 || !slices.Contains(p.AllowedActions, "waive") {
+		t.Errorf("generic waiver overrode failures: %+v", p.Summary)
+	}
+	decide := func(item string, status int) workflow.Project {
+		t.Helper()
+		var out workflow.Project
+		h.API("POST", path+"/actions/waive", map[string]any{"planItemId": item, "reason": "已现场核实"}, status, &out)
+		return out
+	}
+	p = decide(id, 200)
+	if p.Status != workflow.StatusVerifyFailed || p.Summary.CanAccept || p.Summary.ChecksFailed != 1 || len(p.Waivers) != 1 {
+		t.Errorf("partial decision closed verification: status=%s summary=%+v", p.Status, p.Summary)
+	}
+	before := planState(t, h)
+	restore := omitProjectWrite(t, h.DB, "UPDATE", "delivery_v2_projects")
+	decide("second", 500)
+	restore()
+	if before != planState(t, h) {
+		t.Fatal("failed final transition partially committed the decision")
+	}
+	p = decide("second", 200)
+	if p.Status != workflow.StatusPendingAcceptance || p.CurrentStep != "accept" || !p.Summary.CanAccept || p.Summary.ChecksFailed != 0 || len(p.Waivers) != 2 {
+		t.Fatalf("incomplete final decision: status=%s summary=%+v", p.Status, p.Summary)
+	}
+	if step := findNode(p.StepTree, "execute"); step == nil || !step.GateSatisfied || step.GateReason != "" {
+		t.Fatalf("stale failure after last waiver: %+v", step)
 	}
 }
 

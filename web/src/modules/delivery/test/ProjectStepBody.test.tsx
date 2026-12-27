@@ -648,13 +648,26 @@ describe('交付工程调测豁免', () => {
     [false, state],
     [true, { ...state, readOnly: true }],
     [true, { ...state, allowedActions: ['verify'] }],
-    [true, { ...state, planItems: [{ ...failed, executionStatus: 'succeeded' }] }],
-    [true, { ...state, planItems: [{ ...failed, action: 'check' }] }],
+    [true, { ...state, planItems: [{ ...failed, executionStatus: 'running' }] }],
+    [true, { ...state, planItems: [{ ...failed, action: 'skip' }] }],
     [true, { ...state, planItems: [{ ...failed, checkStatus: 'waived' }] }],
   ])('只读或当前检查已豁免不允许重复操作 %#', (canExec, data) => {
     renderProject(data, 'verify', canExec)
     expect(button()).toBeNull()
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { action: 'install', executionStatus: 'succeeded' },
+    { action: 'check', executionStatus: 'skipped' },
+  ])('通用标记不代替本轮检查结论 $action', async (kind) => {
+    renderProject({ ...state, planItems: [{ ...failed, ...kind }] }, 'verify')
+    const line = row(/node-api/).textContent
+    expect(line).toContain('不通过')
+    expect(line).toContain('订单进程未通过')
+    expect(line).not.toMatch(/上次仅豁免执行|not-for-display/)
+    fireEvent.click(button()!)
+    expect(within(await screen.findByRole('dialog')).getByText(/只豁免本次调测/)).toBeTruthy()
   })
 
   it('跳过时确认具体目标和依赖，未开始执行也提交最初的编号与次数', async () => {

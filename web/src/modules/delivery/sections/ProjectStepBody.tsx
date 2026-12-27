@@ -12,7 +12,7 @@ import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
 import { outsideDependencies, type ProjectScope } from '../projectScope'
 import L from '../planMessages.json'
-import { executionWaived, usePlanItemActions } from './PlanItemActions'
+import { usePlanItemActions } from './PlanItemActions'
 import { useProjectAction } from '../projectActions'
 import {
   acceptanceSignoffItems,
@@ -1189,8 +1189,7 @@ const checkLabels = {
 
 function checkState(row: PlanRow) {
   // 跳过、下线与检查豁免不凭占位状态算通过。执行豁免后仍会产生真实检查结果。
-  if (row.action === 'skip' || row.action === 'remove' || (row.waived && !executionWaived(row)))
-    return 'idle'
+  if (row.action === 'skip' || row.action === 'remove') return 'idle'
   switch (row.checkStatus) {
     case 'passed':
       return 'ok'
@@ -1225,7 +1224,7 @@ function checkEntries(item?: PlanRow) {
 // 只显示结构化的检查名称与结论，不展示执行端的原始消息或地址。
 function checkRemark(item: PlanRow) {
   if (item.action === 'skip' || item.action === 'remove') return remarkText(item)
-  if (item.checkStatus === 'failed' && (!item.waived || executionWaived(item))) {
+  if (item.checkStatus === 'failed') {
     const check = checkEntries(item).find((c) => !c.passed && c.name.trim())
     return check ? D.verify.failedCheck(check.name.trim()) : D.accept.summary.checksFailed
   }

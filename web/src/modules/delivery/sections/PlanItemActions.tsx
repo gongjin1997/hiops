@@ -18,10 +18,6 @@ interface Selection {
   verifyRunId: string
 }
 
-export function executionWaived(item: PlanItem) {
-  return item.waived && item.action !== 'check' && item.executionStatus === 'failed'
-}
-
 function title({ action, item }: Selection) {
   const { serviceName: name, targetKey: target } = item
   if (item.pendingTransfer) return D.transferTitle(D.actions[action], name, target)
@@ -121,9 +117,13 @@ export function usePlanItemActions(
     )
       return false
     if (action === 'waive') {
-      if (!projectAllows(project, action)) return false
-      if (item.waived) return executionWaived(item) && item.checkStatus === 'failed'
-      return item.executionStatus === 'failed' || item.checkStatus === 'failed'
+      if (
+        !projectAllows(project, action) ||
+        item.action === 'skip' ||
+        item.executionStatus === 'running'
+      )
+        return false
+      return (!item.waived && item.executionStatus === 'failed') || item.checkStatus === 'failed'
     }
     if (item.waived) return false
     switch (action) {
