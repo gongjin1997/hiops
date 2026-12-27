@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -112,4 +113,50 @@ func (s *SSEWriter) Heartbeat() error {
 	}
 	s.flusher.Flush()
 	return nil
+}
+
+// EventPages streams an append-only log in bounded pages. Read returns
+// events strictly after its cursor. Sequence numbers may have gaps.
+type EventPages[T any] struct {
+	Read       func(ctx context.Context, after int64) ([]T, error)
+	Fields     func(*T) (seq int64, event string)
+	SinglePage bool
+}
+
+// SendThrough sends only the events visible at the caller's status snapshot.
+// Do not acknowledge an incomplete range or keep a transaction open while
+// waiting for the client. The next poll handles any concurrent appends.
+func (p EventPages[T]) SendThrough(ctx context.Context, s *SSEWriter, after, through int64) (int64, error) {
+	for after < through {
+		if err := ctx.Err(); err != nil {
+			return after, err
+		}
+		page, err := p.Read(ctx, after)
+		if err != nil {
+			return after, err
+		}
+		if len(page) == 0 {
+			return after, errors.New("事件流未读到预期的末条记录")
+		}
+		for i := range page {
+			if err := ctx.Err(); err != nil {
+				return after, err
+			}
+			seq, name := p.Fields(&page[i])
+			if seq <= after || seq > through {
+				return after, errors.New("事件流序号与读取范围不一致")
+			}
+			if err = s.SendEvent(strconv.FormatInt(seq, 10), name, &page[i]); err != nil {
+				return after, err
+			}
+			after = seq
+			if after == through {
+				return after, nil
+			}
+		}
+		if p.SinglePage {
+			break
+		}
+	}
+	return after, nil
 }

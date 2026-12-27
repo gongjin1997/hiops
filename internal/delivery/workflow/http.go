@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -586,14 +587,28 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Service) projectEventPosition(ctx context.Context, envID, projectID string) (string, int64, error) {
+	var status string
+	var last int64
+	err := s.DB.QueryRowContext(ctx, `SELECT p.status, coalesce((
+ SELECT seq FROM delivery_v2_events WHERE project_id=p.id AND env_id=p.env_id ORDER BY seq DESC LIMIT 1
+ ),0) FROM delivery_v2_projects p WHERE p.env_id=$1 AND p.id=$2`, envID, projectID).Scan(&status, &last)
+	return status, last, err
+}
+
 func (s *Service) handleStreamEvents(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
 	envID, projectID := r.PathValue("project"), r.PathValue("id")
-	proj, err := s.loadProjectRow(r.Context(), envID, projectID)
+	ctx := r.Context()
+	status, through, err := s.projectEventPosition(ctx, envID, projectID)
 	if err != nil {
-		writeProjectAccessError(w, err)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeProjectAccessError(w, err)
+		} else {
+			httpx.ReadError(w, r, err)
+		}
 		return
 	}
 	sse, err := httpx.NewSSEWriter(w)
@@ -611,28 +626,28 @@ func (s *Service) handleStreamEvents(w http.ResponseWriter, r *http.Request) {
 	if q := strings.TrimSpace(r.URL.Query().Get("after")); q != "" && lastSeq == 0 {
 		lastSeq, _ = strconv.ParseInt(q, 10, 64)
 	}
+	lastSeq = max(lastSeq, 0)
+	pages := httpx.EventPages[ProjectEvent]{
+		Read: func(ctx context.Context, after int64) ([]ProjectEvent, error) {
+			return s.ListEventsAfter(ctx, envID, projectID, after, 100)
+		},
+		Fields:     func(ev *ProjectEvent) (int64, string) { return ev.Seq, ev.EventType },
+		SinglePage: r.URL.Query().Get("once") == "1",
+	}
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		events, err := s.ListEventsAfter(r.Context(), envID, projectID, lastSeq, 100)
-		if err != nil {
-			return
-		}
-		for _, ev := range events {
-			if err := sse.SendEvent(strconv.FormatInt(ev.Seq, 10), ev.EventType, ev); err != nil {
-				return
-			}
-			lastSeq = ev.Seq
-		}
-		if proj.Status == StatusAccepted || proj.Status == StatusAbandoned || r.URL.Query().Get("once") == "1" {
+		lastSeq, err = pages.SendThrough(ctx, sse, lastSeq, through)
+		if err != nil || status == StatusAccepted || status == StatusAbandoned || pages.SinglePage {
 			return
 		}
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if p, perr := s.loadProjectRow(r.Context(), envID, projectID); perr == nil {
-				proj = p
+			status, through, err = s.projectEventPosition(ctx, envID, projectID)
+			if err != nil {
+				return
 			}
 		}
 	}

@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -307,19 +308,31 @@ func (s *Service) handleRunAction(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// The status and last visible event must come from the same statement.
+// Idle streams inspect one indexed position, never the full attempt history.
+func (s *Service) runEventPosition(ctx context.Context, envID, runID string) (string, int64, error) {
+	var status string
+	var last int64
+	err := s.DB.QueryRowContext(ctx, `SELECT r.status, coalesce((
+ SELECT seq FROM exec_events WHERE run_id=r.id AND env_id=r.env_id ORDER BY seq DESC LIMIT 1
+ ),0) FROM exec_runs r WHERE r.env_id=$1 AND r.id=$2`, envID, runID).Scan(&status, &last)
+	return status, last, err
+}
+
 // ServeEventsSSE streams append-only execution events over text/event-stream,
 // supporting Last-Event-ID (or ?afterSeq=) resume after disconnect (P5-01 / P5-15).
 func (s *Service) ServeEventsSSE(w http.ResponseWriter, r *http.Request, project, runID string) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	run, err := s.GetRun(r.Context(), project, runID)
+	ctx := r.Context()
+	status, through, err := s.runEventPosition(ctx, project, runID)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "执行记录不存在", nil)
 		return
 	}
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 
@@ -335,51 +348,36 @@ func (s *Service) ServeEventsSSE(w http.ResponseWriter, r *http.Request, project
 		}
 	}
 
-	sendBatch := func() error {
-		events, lerr := s.ListEventsAfter(r.Context(), project, runID, lastSeq, 200)
-		if lerr != nil {
-			return lerr
-		}
-		for _, ev := range events {
-			if err := sse.SendEvent(strconv.FormatInt(ev.Seq, 10), ev.EventType, ev); err != nil {
-				return err
-			}
-			lastSeq = ev.Seq
-		}
-		return nil
+	pages := httpx.EventPages[Event]{
+		Read: func(ctx context.Context, after int64) ([]Event, error) {
+			return s.ListEventsAfter(ctx, project, runID, after, 200)
+		},
+		Fields: func(ev *Event) (int64, string) { return ev.Seq, ev.EventType },
 	}
-	if err := sendBatch(); err != nil {
-		return
-	}
-	if IsTerminalStatus(run.Status) || r.URL.Query().Get("follow") == "false" {
-		_ = sse.SendEvent(strconv.FormatInt(lastSeq, 10), "stream.end", map[string]any{"runId": runID, "status": run.Status})
-		return
-	}
-
+	follow := r.URL.Query().Get("follow") != "false"
 	pollTicker := time.NewTicker(250 * time.Millisecond)
 	defer pollTicker.Stop()
 	hbTicker := time.NewTicker(15 * time.Second)
 	defer hbTicker.Stop()
-
 	for {
+		lastSeq, err = pages.SendThrough(ctx, sse, lastSeq, through)
+		if err != nil {
+			return
+		}
+		if IsTerminalStatus(status) || !follow {
+			_ = sse.SendEvent(strconv.FormatInt(lastSeq, 10), "stream.end", map[string]any{"runId": runID, "status": status})
+			return
+		}
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
 		case <-hbTicker.C:
 			if err := sse.Heartbeat(); err != nil {
 				return
 			}
 		case <-pollTicker.C:
-			if err := sendBatch(); err != nil {
-				return
-			}
-			cur, gerr := s.GetRun(r.Context(), project, runID)
-			if gerr != nil {
-				return
-			}
-			if IsTerminalStatus(cur.Status) {
-				_ = sendBatch()
-				_ = sse.SendEvent(strconv.FormatInt(lastSeq, 10), "stream.end", map[string]any{"runId": runID, "status": cur.Status})
+			status, through, err = s.runEventPosition(ctx, project, runID)
+			if err != nil {
 				return
 			}
 		}
