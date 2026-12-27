@@ -161,12 +161,12 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	regPurpose := outbound.Purpose{Name: "oci-registry", PlatformPurpose: "oci_registry"}
-	if err := outbound.CheckPurposeURLForSave(r.Context(), nil, regPurpose, target.URL); err != nil {
+	if err := outbound.CheckPurposeURLForSave(r.Context(), regPurpose, target.URL); err != nil {
 		httpx.FailField(w, "url", "镜像仓库地址未通过出站安全策略校验，请核对地址与平台白名单")
 		return
 	}
 	if realm != "" {
-		if err := outbound.CheckPurposeURLForSave(r.Context(), nil, regPurpose, realm); err != nil {
+		if err := outbound.CheckPurposeURLForSave(r.Context(), regPurpose, realm); err != nil {
 			httpx.FailField(w, "tokenRealm", "令牌地址未通过出站安全策略校验，请核对地址与平台白名单")
 			return
 		}

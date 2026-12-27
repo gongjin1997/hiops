@@ -40,13 +40,13 @@ func WithTLSConfig(cfg *tls.Config) ClientOption {
 }
 
 // WithDisableCompression disables automatic gzip decoding on the transport.
-func WithDisableCompression(v bool) ClientOption {
-	return func(o *clientOptions) { o.disableCompression = v }
+func WithDisableCompression() ClientOption {
+	return func(o *clientOptions) { o.disableCompression = true }
 }
 
 // WithDisableKeepAlives disables HTTP keep-alive connection reuse.
-func WithDisableKeepAlives(v bool) ClientOption {
-	return func(o *clientOptions) { o.disableKeepAlives = v }
+func WithDisableKeepAlives() ClientOption {
+	return func(o *clientOptions) { o.disableKeepAlives = true }
 }
 
 // WithUseLastResponse returns 3xx responses directly without following redirects
@@ -123,8 +123,8 @@ func CheckPurposeURL(ctx context.Context, cache *Cache, purpose Purpose, rawURL 
 // resolvable hostnames pointing to forbidden IPs, while allowing unresolvable hostnames
 // to be saved so air-gapped or pre-provisioned endpoints can be configured; dial-time
 // checks via NewClient/CheckPurposeURL still strictly resolve and validate before connecting.
-func CheckPurposeURLForSave(ctx context.Context, cache *Cache, purpose Purpose, rawURL string) error {
-	return checkPurposeURL(ctx, cache, purpose, rawURL, true)
+func CheckPurposeURLForSave(ctx context.Context, purpose Purpose, rawURL string) error {
+	return checkPurposeURL(ctx, nil, purpose, rawURL, true)
 }
 
 func checkPurposeURL(ctx context.Context, cache *Cache, purpose Purpose, rawURL string, allowUnresolvedHost bool) error {
@@ -152,7 +152,7 @@ func checkPurposeURL(ctx context.Context, cache *Cache, purpose Purpose, rawURL 
 	if parsed := net.ParseIP(host); parsed != nil {
 		ips = []net.IP{parsed}
 	} else {
-		ips, err = resolveOutboundHost(ctx, host, nil)
+		ips, err = resolveOutboundHost(ctx, host)
 		if err != nil || len(ips) == 0 {
 			if allowUnresolvedHost && !purpose.UserSupplied {
 				return nil

@@ -94,7 +94,7 @@ func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer tx.Rollback()
-	if _, err = iam.LockProjectSession(r, tx, actor.ID, project, "admin"); err != nil {
+	if err = iam.LockProjectSession(r, tx, actor.ID, project, "admin"); err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
@@ -260,7 +260,7 @@ func (s *Service) QueueOriginalProbe(r *http.Request, sourceID, sourceAddress st
 	}
 	defer tx.Rollback()
 	project, actor := r.PathValue("project"), r.Header.Get("userid")
-	if _, err = iam.LockProjectSession(r, tx, actor, project, "admin"); err != nil {
+	if err = iam.LockProjectSession(r, tx, actor, project, "admin"); err != nil {
 		return "", err
 	}
 	if err = store.LockReleaseProject(ctx, tx, project); err != nil {

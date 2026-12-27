@@ -48,7 +48,7 @@ func ReadSensitiveLogWords(ctx context.Context, db *sql.DB) []string {
 	if json.Unmarshal(raw, &words) != nil || len(words) == 0 {
 		return append([]string(nil), httpx.DefaultSensitiveLogWords...)
 	}
-	return normalizeKeywordList(words, false)
+	return normalizeKeywordList(words)
 }
 
 // ReadRuntimeSettings loads the runtime settings from system_settings.
@@ -136,7 +136,7 @@ func RefreshRuntimeSettings(ctx context.Context, db *sql.DB) error {
 	words := httpx.DefaultSensitiveLogWords
 	var stored []string
 	if err == nil && json.Unmarshal(raw, &stored) == nil && len(stored) > 0 {
-		words = normalizeKeywordList(stored, false)
+		words = normalizeKeywordList(stored)
 	}
 	httpx.SetSensitiveLogWords(append([]string(nil), words...))
 	return nil
@@ -224,16 +224,13 @@ ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.update
 	httpx.WriteJSON(w, 200, updated)
 }
 
-func normalizeKeywordList(items []string, lower bool) []string {
+func normalizeKeywordList(items []string) []string {
 	out := make([]string, 0, len(items))
 	seen := make(map[string]bool, len(items))
 	for _, raw := range items {
 		v := strings.TrimSpace(raw)
 		if v == "" {
 			continue
-		}
-		if lower {
-			v = strings.ToLower(v)
 		}
 		key := strings.ToLower(v)
 		if !seen[key] {

@@ -2602,7 +2602,7 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	if err := txInit.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	initRes, err := iam.AdminInitAccount(t.Context(), initDB, "bootadmin", "初始平台管理员", "main")
+	initRes, err := iam.AdminInitAccount(t.Context(), initDB, "bootadmin", "初始平台管理员")
 	if err != nil {
 		t.Fatalf("AdminInitAccount: %v", err)
 	}

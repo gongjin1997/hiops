@@ -201,7 +201,7 @@ func validateK8sClusterIntegration(
 			return nil, nil, newEnvValidationError("config.apiServer", "Kubernetes API Server 地址无效")
 		}
 		purpose := outbound.Purpose{Name: "k8s-cluster", PlatformPurpose: "k8s_cluster"}
-		if err := outbound.CheckPurposeURLForSave(ctx, nil, purpose, cfg.APIServer); err != nil {
+		if err := outbound.CheckPurposeURLForSave(ctx, purpose, cfg.APIServer); err != nil {
 			return nil, nil, newEnvValidationError("config.apiServer", "Kubernetes API Server 地址未通过出站安全策略校验，请核对地址与平台白名单")
 		}
 	}

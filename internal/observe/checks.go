@@ -521,13 +521,10 @@ func EvaluateAttempts(results []CheckResult, thresholdPercent int) CheckEvaluati
 // EvaluateRun aggregates per-item verdicts for a multi-check run (e.g. a service's startup/test checks).
 // Verdicts follow four states:
 //   - pending_config: at least one item is pending_config and no item failed or timed out
-//   - passed: executable pass rate >= thresholdPercent and no item is pending_config
-//   - timeout: pass rate < thresholdPercent and all non-passed executable items timed out
-//   - failed: pass rate < thresholdPercent with at least one failure
-func EvaluateRun(itemVerdicts []string, thresholdPercent int) CheckEvaluation {
-	if thresholdPercent < 1 || thresholdPercent > 100 {
-		thresholdPercent = 100
-	}
+//   - passed: every item passed
+//   - timeout: every item that did not pass timed out
+//   - failed: at least one item failed
+func EvaluateRun(itemVerdicts []string) CheckEvaluation {
 	total := len(itemVerdicts)
 	if total == 0 {
 		return CheckEvaluation{
@@ -561,7 +558,7 @@ func EvaluateRun(itemVerdicts []string, thresholdPercent int) CheckEvaluation {
 		}
 	}
 	rate := passed * 100 / total
-	if pending == 0 && rate >= thresholdPercent {
+	if passed == total {
 		return CheckEvaluation{
 			Verdict:     VerdictPassed,
 			TotalItems:  total,

@@ -86,15 +86,14 @@ func (s *Service) registerDeliveryFiles(mux *http.ServeMux) {
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: deliveryFilesPath + "/content", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "删除指定环境内置交付文件"}, s.writeDeliveryFile)
 }
 
-func deliveryMemberRole(ctx context.Context, db interface {
+// requireDeliveryMember returns sql.ErrNoRows when user may not see env.
+func requireDeliveryMember(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, env, user, lock string) (string, error) {
-	var role string
-	err := db.QueryRowContext(ctx, `SELECT CASE WHEN u.is_admin THEN 'admin' ELSE m.role END
- FROM iam_users u
+}, env, user string) error {
+	var one int
+	return db.QueryRowContext(ctx, `SELECT 1 FROM iam_users u
  LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
- WHERE u.id=$2 AND u.account_status='active' AND (u.is_admin OR m.user_id IS NOT NULL)`+lock, env, user).Scan(&role)
-	return role, err
+ WHERE u.id=$2 AND u.account_status='active' AND (u.is_admin OR m.user_id IS NOT NULL)`, env, user).Scan(&one)
 }
 
 // File management has its own permission. Neither a project write grant
@@ -145,7 +144,7 @@ func (s *Service) deliveryFileLocation(w http.ResponseWriter, r *http.Request, a
 	w.Header().Set("Cache-Control", "private, no-store")
 	ctx, env := r.Context(), r.PathValue("env")
 	scope := deliveryFileLocation{env: env, mode: "unavailable"}
-	_, err := deliveryMemberRole(ctx, s.DB, env, actor.ID, "")
+	err := requireDeliveryMember(ctx, s.DB, env, actor.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "环境不存在或尚未授权")
 		return scope, false
@@ -199,7 +198,7 @@ func (s *Service) deliveryFileLocation(w http.ResponseWriter, r *http.Request, a
 }
 
 func recheckDeliveryReader(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, env, actor string) bool {
-	_, err := deliveryMemberRole(ctx, tx, env, actor, "")
+	err := requireDeliveryMember(ctx, tx, env, actor)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "环境不存在或尚未授权")
 		return false

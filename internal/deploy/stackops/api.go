@@ -382,7 +382,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		Parameters:  s.ResolveStackParamMapping(bound.Doc, chosen.ParamMappings),
 		TimeoutSec:  timeout,
 	}
-	receipt, err := scoped.Service.queueCommandTx(r.Context(), tx, req, true)
+	receipt, err := scoped.Service.queueCommandTx(r.Context(), tx, req)
 	if err != nil {
 		var rejected deploy.IACScriptRejection
 		if errors.As(err, &rejected) {
@@ -417,7 +417,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req deploy.StackCommandRequest, v1 bool) (exec.Receipt, error) {
+func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req deploy.StackCommandRequest) (exec.Receipt, error) {
 	if err := ops.CheckBasicScriptRules(ctx, tx, req.Script); err != nil {
 		var rejected *httpx.ReleaseError
 		if errors.As(err, &rejected) {
@@ -445,14 +445,10 @@ func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req deploy.Sta
 	if err != nil {
 		return exec.Receipt{}, err
 	}
-	public := string(wire)
-	if v1 {
-		public = "{}"
-	}
 	fp := stackCommandFingerprintPrefix + req.StackID + "/" + req.JobID
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,$2,$3,'runscript','running',$4,$5,0,$6,$6,clock_timestamp(),clock_timestamp(),clock_timestamp())`, req.JobID, "堆栈运维:"+req.CommandName, req.App, public, timeout, req.Actor); err != nil {
+ VALUES($1,$2,$3,'runscript','running','{}',$4,0,$5,$5,clock_timestamp(),clock_timestamp(),clock_timestamp())`, req.JobID, "堆栈运维:"+req.CommandName, req.App, timeout, req.Actor); err != nil {
 		return exec.Receipt{}, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
@@ -467,7 +463,7 @@ func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req deploy.Sta
 		Servers: []ops.BasicServer{{HostName: req.HostName, Address: req.Address}},
 	}
 	dispatch := s.DispatchStackTargets
-	if !v1 || dispatch == nil {
+	if dispatch == nil {
 		dispatch = s.OpsService().DispatchBasicJobTx
 	}
 	receipts, err := dispatch(ctx, tx, env, req.App, req.Actor, req.JobID, "runscript", in, work)

@@ -634,7 +634,7 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 	}
 	var executionSpec []byte
 	if len(in.Bindings) > 0 {
-		if spec, executionSpec, e = s.bindManualRun(ctx, tx, p, a.ID, spec, in.Bindings); e != nil {
+		if spec, executionSpec, e = s.bindManualRun(ctx, tx, p, spec, in.Bindings); e != nil {
 			if fe, ok := httpx.AsFieldErrors(e); ok {
 				httpx.FailFields(w, fe.List())
 				return
@@ -662,7 +662,7 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 // bindManualRun applies a manual run's deploy step overrides (R-08), checks the
 // resulting releases the way a schedule's are checked, and returns the spec this run
 // executes, which is kept with the run.
-func (s *Service) bindManualRun(ctx context.Context, tx *sql.Tx, p, actor string, spec FlowTemplateSpec, bindings map[string]FlowScheduleBinding) (FlowTemplateSpec, []byte, error) {
+func (s *Service) bindManualRun(ctx context.Context, tx *sql.Tx, p string, spec FlowTemplateSpec, bindings map[string]FlowScheduleBinding) (FlowTemplateSpec, []byte, error) {
 	var fe httpx.FieldErrors
 	if len(bindings) > 100 {
 		fe.Add("bindings", "参数绑定数量不能超过 100 项")
@@ -703,7 +703,7 @@ func (s *Service) bindManualRun(ctx context.Context, tx *sql.Tx, p, actor string
 	if fe.Any() {
 		return spec, nil, scheduleFieldsError(fe)
 	}
-	if err := s.validateScheduledTarget(ctx, tx, p, actor, spec); err != nil {
+	if err := s.validateScheduledTarget(ctx, tx, p, spec); err != nil {
 		return spec, nil, err
 	}
 	raw, err := json.Marshal(spec)

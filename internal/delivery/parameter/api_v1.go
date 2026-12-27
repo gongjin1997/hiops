@@ -33,8 +33,8 @@ var (
 	specMemoryPattern = regexp.MustCompile(`^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)(Mi|Gi)$`)
 )
 
-// ValidateAppScope enforces K02: parameter appid must match the current environment (or its active app alias) or "ALL".
-func ValidateAppScope(env, headerApp, app string) (string, bool) {
+// ValidateAppScope enforces K02: parameter appid must match the current environment or "ALL".
+func ValidateAppScope(env, app string) (string, bool) {
 	trimmed := strings.TrimSpace(app)
 	if trimmed == "" {
 		return "", false
@@ -42,12 +42,7 @@ func ValidateAppScope(env, headerApp, app string) (string, bool) {
 	if strings.EqualFold(trimmed, "ALL") {
 		return "ALL", true
 	}
-	env = strings.TrimSpace(env)
-	headerApp = strings.TrimSpace(headerApp)
-	if env == "" && headerApp == "" {
-		return trimmed, true
-	}
-	if (env != "" && trimmed == env) || (headerApp != "" && trimmed == headerApp) {
+	if trimmed == env {
 		return trimmed, true
 	}
 	return "", false
@@ -417,7 +412,7 @@ func (a API) sealValue(owner, plain string) (string, error) {
 }
 
 func (a API) openValue(owner, stored, encryptTag string) (string, error) {
-	clear, problem := wire.VisibleParameterValue(stored, encryptTag, owner, a.CredentialKey, true)
+	clear, problem := wire.VisibleParameterValue(stored, encryptTag, owner, a.CredentialKey)
 	if problem != "" {
 		return "", httpx.Rejection(problem)
 	}
@@ -492,7 +487,7 @@ func validateGlobalInput(project string, in *GlobalParamInput) *httpx.FieldError
 	if strings.TrimSpace(in.AppID) == "" {
 		in.AppID = project
 	}
-	normApp, ok := ValidateAppScope(project, "", in.AppID)
+	normApp, ok := ValidateAppScope(project, in.AppID)
 	if !ok {
 		fe.Add("appid", "应用不属于本环境")
 	} else {
@@ -509,8 +504,8 @@ func validateGlobalInput(project string, in *GlobalParamInput) *httpx.FieldError
 	return &fe
 }
 
-func (a API) upsertGlobalTx(ctx context.Context, tx *sql.Tx, project string, actor httpx.Actor, targetID string, in GlobalParamInput) (GlobalParamView, string, string, error) {
-	if err := preparation.Lock(ctx, tx, "parameters"); err != nil {
+func (a API) upsertGlobalTx(ctx context.Context, tx *sql.Tx, actor httpx.Actor, targetID string, in GlobalParamInput) (GlobalParamView, string, string, error) {
+	if err := preparation.LockParameters(ctx, tx); err != nil {
 		return GlobalParamView{}, "", "", err
 	}
 	var existingID, priorVal, priorTag string
@@ -554,7 +549,7 @@ func (a API) upsertGlobalTx(ctx context.Context, tx *sql.Tx, project string, act
 		}
 	}
 	params := wire.Object{"appid": in.AppID, "keyName": in.Key, "keyValue": storedVal, "description": in.Description}
-	if err := putParameter(ctx, tx, "global", id, params, actor.ID, exists, false); err != nil {
+	if err := putParameter(ctx, tx, "global", id, params, actor.ID, exists); err != nil {
 		return GlobalParamView{}, "", "", err
 	}
 	tag := "0"
@@ -613,7 +608,7 @@ func (a API) handleCreateGlobal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	view, action, oldHist, err := a.upsertGlobalTx(r.Context(), tx, project, actor, "", in)
+	view, action, oldHist, err := a.upsertGlobalTx(r.Context(), tx, actor, "", in)
 	if err != nil {
 		httpx.FailField(w, "value", httpx.PublicMessage(w, err, "保存环境参数失败，请检查参数值"))
 		return
@@ -661,7 +656,7 @@ func (a API) handleUpdateGlobal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	view, action, oldHist, err := a.upsertGlobalTx(r.Context(), tx, project, actor, id, in)
+	view, action, oldHist, err := a.upsertGlobalTx(r.Context(), tx, actor, id, in)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "环境参数不存在")
 		return
@@ -765,7 +760,7 @@ func (a API) handleImportGlobal(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	histRows := make([]ParamHistoryItem, 0, len(req.Items))
 	for _, item := range req.Items {
-		view, _, oldHist, err := a.upsertGlobalTx(r.Context(), tx, project, actor, "", item)
+		view, _, oldHist, err := a.upsertGlobalTx(r.Context(), tx, actor, "", item)
 		if err != nil {
 			httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "环境参数导入失败，请检查参数及重复项"))
 			return
@@ -889,7 +884,7 @@ func validateServiceInput(project string, in *ServiceParamInput) *httpx.FieldErr
 	if strings.TrimSpace(in.AppID) == "" {
 		in.AppID = project
 	}
-	normApp, ok := ValidateAppScope(project, "", in.AppID)
+	normApp, ok := ValidateAppScope(project, in.AppID)
 	if !ok {
 		fe.Add("appid", "应用不属于本环境")
 	} else {
@@ -912,7 +907,7 @@ func validateServiceInput(project string, in *ServiceParamInput) *httpx.FieldErr
 }
 
 func (a API) upsertServiceTx(ctx context.Context, tx *sql.Tx, actor httpx.Actor, targetID string, in ServiceParamInput) (ServiceParamView, string, string, error) {
-	if err := preparation.Lock(ctx, tx, "parameters"); err != nil {
+	if err := preparation.LockParameters(ctx, tx); err != nil {
 		return ServiceParamView{}, "", "", err
 	}
 	var existingID, priorVal, priorTag string
@@ -956,7 +951,7 @@ func (a API) upsertServiceTx(ctx context.Context, tx *sql.Tx, actor httpx.Actor,
 		}
 	}
 	params := wire.Object{"appid": in.AppID, "mapping": in.Mapping, "keyName": in.Key, "keyValue": storedVal, "description": in.Description}
-	if err := putParameter(ctx, tx, "service", id, params, actor.ID, exists, false); err != nil {
+	if err := putParameter(ctx, tx, "service", id, params, actor.ID, exists); err != nil {
 		return ServiceParamView{}, "", "", err
 	}
 	tag := "0"
@@ -1243,7 +1238,7 @@ func validateSpecInput(project string, in *SpecParamInput) *httpx.FieldErrors {
 	if strings.TrimSpace(in.AppID) == "" {
 		in.AppID = project
 	}
-	normApp, ok := ValidateAppScope(project, "", in.AppID)
+	normApp, ok := ValidateAppScope(project, in.AppID)
 	if !ok {
 		fe.Add("appId", "应用不属于本环境")
 	} else {

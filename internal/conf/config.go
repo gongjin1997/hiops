@@ -617,7 +617,7 @@ func dsnHasPassword(raw string) bool {
 }
 
 // ValidateRequiredForRun ensures required startup settings exist for hiops admin config check.
-func ValidateRequiredForRun(cfg Config, s Secrets) error {
+func ValidateRequiredForRun(s Secrets) error {
 	var missing []string
 	if strings.TrimSpace(s.DatabaseURL) == "" {
 		missing = append(missing, "database.url_file / HIOPS_DATABASE_URL_FILE（或不含密码的 database.url）")

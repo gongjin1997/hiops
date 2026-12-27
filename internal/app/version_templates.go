@@ -118,23 +118,17 @@ func (s *Server) backfillBundledVersionTemplatesTx(ctx context.Context, tx *sql.
 		return err
 	}
 	for _, envID := range envIDs {
-		if err := root.syncReadyVersionTemplatesToEnvTx(ctx, tx, envID, "", "system"); err != nil {
+		if err := root.syncReadyVersionTemplatesToEnvTx(ctx, tx, envID, "system"); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Server) syncReadyVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, envID, versionID, actorID string) error {
+func (s *Server) syncReadyVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, envID, actorID string) error {
 	root := s.platformServer()
-	query := `SELECT id, product, version, scope, env_id FROM delivery_product_versions WHERE status='ready' AND (scope=$1 OR env_id=$2)`
-	args := []any{version.ScopePlatform, envID}
-	if versionID != "" {
-		query += ` AND id=$3`
-		args = append(args, versionID)
-	}
-	query += ` ORDER BY created_at, id`
-	rows, err := tx.QueryContext(ctx, query, args...)
+	rows, err := tx.QueryContext(ctx, `SELECT id, product, version, scope, env_id FROM delivery_product_versions
+ WHERE status='ready' AND (scope=$1 OR env_id=$2) ORDER BY created_at, id`, version.ScopePlatform, envID)
 	if err != nil {
 		return err
 	}

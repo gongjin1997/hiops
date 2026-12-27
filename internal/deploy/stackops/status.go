@@ -214,7 +214,7 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 		statusError(w, err)
 		return
 	}
-	results, _, runErr := env.Service.RunStackOpsChecks(b.Context(ctx), b.App, b.Actor, b.ID, "", "", b.Config.StatusChecks)
+	results, runErr := env.Service.runChecks(b.Context(ctx), b.App, b.Actor, b.ID, b.Config.StatusChecks)
 	if err = b.Finish(ctx, env.DB, results, runErr); err != nil {
 		statusError(w, err)
 		return
@@ -226,30 +226,28 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 		"verdict": b.State.Verdict, "results": b.State.Results})
 }
 
-func (s *Service) RunStackOpsChecks(ctx context.Context, app, actor, stackID, _, _ string, checks []contract.StackOpsCheck) ([]observe.CheckResult, string, error) {
+func (s *Service) runChecks(ctx context.Context, app, actor, stackID string, checks []contract.StackOpsCheck) ([]observe.CheckResult, error) {
 	b := stack.ActiveCheck(ctx)
 	if b == nil || b.ID != stackID || b.Actor != actor || b.Env != s.LegacyProject() || b.App != app || s.RunNodeServiceCheck == nil {
-		return nil, "", stack.ErrCheckUnbound
+		return nil, stack.ErrCheckUnbound
 	}
 	results := []observe.CheckResult{}
-	verdicts := []string{}
 	for _, c := range checks {
 		def := b.Definition(c)
 		run, err := s.RunNodeServiceCheck(ctx, b.Env, actor, def, def.Config.TargetHosts, observe.TriggerStack, stackID)
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		if run.CheckID != def.ID || run.ProjectID != b.Env || run.TriggerRef != stackID || run.TriggerType != observe.TriggerStack || run.ID == "" {
-			return nil, "", stack.ErrCheckChanged
+			return nil, stack.ErrCheckChanged
 		}
 		for _, r := range run.Results {
 			if r.CheckID != def.ID || r.RunID != run.ID {
-				return nil, "", stack.ErrCheckChanged
+				return nil, stack.ErrCheckChanged
 			}
 			r.CheckID = c.ID
 			results = append(results, r)
 		}
-		verdicts = append(verdicts, run.Status)
 	}
-	return results, observe.EvaluateRun(verdicts, 100).Verdict, nil
+	return results, nil
 }

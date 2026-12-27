@@ -162,19 +162,11 @@ func joinFieldPath(prefix, field string) string {
 	return prefix + "." + field
 }
 
-func formatFieldMsg(label, msg string) string {
-	label = strings.TrimSpace(label)
-	if label == "" {
-		return msg
-	}
-	return label + " " + msg
-}
-
-func addStepField(fields *httpx.FieldErrors, prefix, label, field, msg string) {
+func addStepField(fields *httpx.FieldErrors, prefix, field, msg string) {
 	if fields == nil {
 		return
 	}
-	fields.Add(joinFieldPath(prefix, field), formatFieldMsg(label, msg))
+	fields.Add(joinFieldPath(prefix, field), msg)
 }
 
 func isValidStepPGText(s string) bool {
@@ -417,7 +409,7 @@ func decodeStrictNumberOrPrimitive(raw json.RawMessage) (any, bool) {
 // field-level errors into fields without echoing any sensitive user values.
 // Unknown fields, duplicate JSON keys, credential/secret keys, host-side legacy
 // fields, and type mismatches are all rejected with exact field paths.
-func ParseStepInput(raw json.RawMessage, path, label string, fields *httpx.FieldErrors) (StepInput, bool) {
+func ParseStepInput(raw json.RawMessage, path string, fields *httpx.FieldErrors) (StepInput, bool) {
 	var fe httpx.FieldErrors
 	target := fields
 	if target == nil {
@@ -425,7 +417,7 @@ func ParseStepInput(raw json.RawMessage, path, label string, fields *httpx.Field
 	}
 	before := len(target.List())
 	add := func(field, msg string) {
-		addStepField(target, path, label, field, msg)
+		addStepField(target, path, field, msg)
 	}
 
 	if !utf8.Valid(raw) {

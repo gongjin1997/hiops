@@ -1,12 +1,12 @@
 package app
 
-const defaultInstalledEnvironment = "main"
+import "hiops/internal/store"
 
 func (s *Server) LegacyProject() string {
 	if s.options.LegacyProject != "" {
 		return s.options.LegacyProject
 	}
-	return defaultInstalledEnvironment
+	return store.InstalledEnvironment
 }
 func (s *Server) LegacyAppID() string {
 	if s.options.LegacyAppID != "" {

@@ -11,7 +11,6 @@ import (
 )
 
 const (
-	MaskedStorageKey      = "********"
 	ProtectedGlobalPrefix = httpx.LegacySecretPrefix
 )
 
@@ -34,12 +33,9 @@ func ParameterValueSensitive(value, tag string) bool {
 	return tag == "1" || tag == "true" || recordformat.Protected(value)
 }
 
-func VisibleParameterValue(value, tag, scope, credential string, reveal bool) (string, string) {
+func VisibleParameterValue(value, tag, scope, credential string) (string, string) {
 	if !ParameterValueSensitive(value, tag) {
 		return value, ""
-	}
-	if !reveal {
-		return MaskedStorageKey, ""
 	}
 	payload, ok := recordformat.CutParameter(value)
 	if !ok {

@@ -763,7 +763,7 @@ func TestW05MigratedLegacyAggregateExecutabilityAndAmbiguityGuardPostgres(t *tes
 		digests = append(digests, created.Digest)
 	}
 	waitForDualAgentSync(t, db, h.EnvID, node1, node2, digests)
-	stopSched := h.StartScheduler("w05-migrated-fileops")
+	stopSched := h.StartScheduler()
 	defer stopSched()
 
 	var createdStack deployapi.StackRecord

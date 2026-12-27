@@ -207,23 +207,23 @@ func TestLoadRejectsUnknownEnvAndDirectSecretsAndPasswordInDatabaseURL(t *testin
 }
 
 func TestValidateRequiredForRun(t *testing.T) {
-	cfg, sec, err := conf.Load("", nil)
+	_, sec, err := conf.Load("", nil)
 	if err != nil {
 		t.Fatalf("empty Load should succeed before required check: %v", err)
 	}
-	if err := conf.ValidateRequiredForRun(cfg, sec); err == nil || !strings.Contains(err.Error(), "HIOPS_DATABASE_URL_FILE") || !strings.Contains(err.Error(), "HIOPS_SECURITY_CREDENTIAL_KEY_FILE") {
+	if err := conf.ValidateRequiredForRun(sec); err == nil || !strings.Contains(err.Error(), "HIOPS_DATABASE_URL_FILE") || !strings.Contains(err.Error(), "HIOPS_SECURITY_CREDENTIAL_KEY_FILE") {
 		t.Fatalf("expected missing required fields error, got: %v", err)
 	}
 	dbFile := writeSecret(t, "db.url", "postgres://hiops:pass@127.0.0.1:5432/hiops?sslmode=disable")
 	credFile := writeSecret(t, "cred.key", strings.Repeat("ab", 32))
-	cfg, sec, err = conf.Load("", []string{
+	_, sec, err = conf.Load("", []string{
 		"HIOPS_DATABASE_URL_FILE=" + dbFile,
 		"HIOPS_SECURITY_CREDENTIAL_KEY_FILE=" + credFile,
 	})
 	if err != nil {
 		t.Fatalf("valid Load failed: %v", err)
 	}
-	if err := conf.ValidateRequiredForRun(cfg, sec); err != nil {
+	if err := conf.ValidateRequiredForRun(sec); err != nil {
 		t.Fatalf("ValidateRequiredForRun unexpectedly failed: %v", err)
 	}
 }

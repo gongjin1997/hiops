@@ -292,7 +292,7 @@ func (s *Service) loadSecuritySettingsView(ctx context.Context) (SecuritySetting
 		case SettingSensitiveWords:
 			var words []string
 			if json.Unmarshal(raw, &words) == nil && len(words) > 0 {
-				view.SensitiveWords = normalizeKeywordList(words, false)
+				view.SensitiveWords = normalizeKeywordList(words)
 			}
 		case SettingAuditRetentionDays:
 			var days int
@@ -448,10 +448,10 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 	sensitiveField := "sensitiveWords"
 	if in.SensitiveWordsText != nil {
 		sensitiveField = "sensitiveWordsText"
-		parsedSensitiveWords = normalizeKeywordList(strings.Split(*in.SensitiveWordsText, ","), false)
+		parsedSensitiveWords = normalizeKeywordList(strings.Split(*in.SensitiveWordsText, ","))
 		hasSensitiveWordsUpdate = true
 	} else if in.SensitiveWords != nil {
-		parsedSensitiveWords = normalizeKeywordList(in.SensitiveWords, false)
+		parsedSensitiveWords = normalizeKeywordList(in.SensitiveWords)
 		hasSensitiveWordsUpdate = true
 	}
 	if hasSensitiveWordsUpdate {

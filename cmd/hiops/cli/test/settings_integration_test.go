@@ -88,7 +88,7 @@ security:
 	if err != nil {
 		t.Fatalf("conf.Load failed: %v", err)
 	}
-	if err := conf.ValidateRequiredForRun(cfg, sec); err != nil {
+	if err := conf.ValidateRequiredForRun(sec); err != nil {
 		t.Fatalf("ValidateRequiredForRun failed: %v", err)
 	}
 	opts, err := configuredPlatform(cfg, sec)

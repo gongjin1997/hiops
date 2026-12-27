@@ -54,17 +54,17 @@ func deepURLDecode(input string) string {
 	return decoded
 }
 
-// TargetDSN parses a jdbc:postgresql:// or postgres:// data source and returns
-// a lib/pq DSN together with any TLS security warnings for template checks.
-func TargetDSN(raw, username, password, caFile string) (string, []string, error) {
+// TargetDSN turns a jdbc:postgresql:// or postgres:// data source into a lib/pq DSN.
+// A source without sslmode is connected with verify-full.
+func TargetDSN(raw, username, password string) (string, error) {
 	decoded := strings.TrimSpace(deepURLDecode(raw))
 	if decoded == "" {
-		return "", nil, errors.New("连接串不能为空")
+		return "", errors.New("连接串不能为空")
 	}
 	lower := strings.ToLower(decoded)
 	for _, prop := range riskyJDBCProps {
 		if strings.Contains(lower, prop) {
-			return "", nil, errors.New("连接地址包含不安全的属性")
+			return "", errors.New("连接地址包含不安全的属性")
 		}
 	}
 	var pgURL string
@@ -74,11 +74,11 @@ func TargetDSN(raw, username, password, caFile string) (string, []string, error)
 	case strings.HasPrefix(lower, "postgres://"), strings.HasPrefix(lower, "postgresql://"):
 		pgURL = decoded
 	default:
-		return "", nil, errors.New("只支持 PostgreSQL 协议的数据源")
+		return "", errors.New("只支持 PostgreSQL 协议的数据源")
 	}
 	u, err := url.Parse(pgURL)
 	if err != nil || u.Host == "" {
-		return "", nil, errors.New("数据库连接串格式无效")
+		return "", errors.New("数据库连接串格式无效")
 	}
 	if u.User == nil || username != "" {
 		u.User = url.UserPassword(username, password)
@@ -90,28 +90,18 @@ func TargetDSN(raw, username, password, caFile string) (string, []string, error)
 			q.Set("search_path", cs)
 		}
 	}
-	var warnings []string
 	switch mode := strings.ToLower(strings.TrimSpace(q.Get("sslmode"))); mode {
 	case "":
 		q.Set("sslmode", "verify-full")
-	case "verify-full":
-	case "verify-ca":
-		warnings = append(warnings, "sslmode=verify-ca 只校验证书签发机构，不校验主机名")
-	case "require":
-		warnings = append(warnings, "sslmode=require 加密但不校验证书，可能连到冒充的数据库")
-	case "disable":
-		warnings = append(warnings, "sslmode=disable 不加密：账号、密码和数据都以明文传输")
+	case "verify-full", "verify-ca", "require", "disable":
 	default:
-		return "", nil, fmt.Errorf("不支持的 sslmode：%s", mode)
-	}
-	if caFile != "" && q.Get("sslrootcert") == "" {
-		q.Set("sslrootcert", caFile)
+		return "", fmt.Errorf("不支持的 sslmode：%s", mode)
 	}
 	if q.Get("connect_timeout") == "" {
 		q.Set("connect_timeout", "10")
 	}
 	u.RawQuery = q.Encode()
-	return u.String(), warnings, nil
+	return u.String(), nil
 }
 
 // HasParentPathSegment reports whether any slash-delimited path segment equals "..".

@@ -31,19 +31,11 @@ type RegisteredOperation struct {
 	Parameters  map[string]string `json:"parameters"`
 }
 
-func readOperationFile(name string, limit int64) ([]byte, error) {
-	return readLocalOperationFile(name, limit, false)
-}
-
-func readLocalOperationFile(name string, limit int64, trusted bool) ([]byte, error) {
+func readLocalOperationFile(name string, limit int64) ([]byte, error) {
 	if !filepath.IsAbs(name) {
 		return nil, basicFileError("节点未配置对应的本地运维文件")
 	}
-	flags := os.O_RDONLY | syscall.O_NONBLOCK
-	if trusted {
-		flags |= syscall.O_NOFOLLOW
-	}
-	f, e := os.OpenFile(name, flags, 0)
+	f, e := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if e != nil {
 		return nil, basicFileError("无法读取已登记的运维文件")
 	}
@@ -51,12 +43,6 @@ func readLocalOperationFile(name string, limit int64, trusted bool) ([]byte, err
 	info, e := f.Stat()
 	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() > limit {
 		return nil, basicFileError("本地运维文件的类型、权限或大小无效")
-	}
-	if trusted {
-		identity, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || identity.Uid != 0 && identity.Uid != uint32(os.Geteuid()) {
-			return nil, basicFileError("本地运维文件必须由系统管理员或节点服务账号所有")
-		}
 	}
 	data, e := io.ReadAll(io.LimitReader(f, limit+1))
 	if e != nil || int64(len(data)) > limit {
@@ -122,7 +108,7 @@ func (a *Runner) runRegisteredOperation(ctx context.Context, w *agentproto.Opera
 		workDirFile = filepath.Join(a.Opts.Root, "script")
 		source = signedSrc
 	} else if allowLegacy && a.Opts.OperationsFile != "" {
-		file, e := readOperationFile(a.Opts.OperationsFile, 512<<10)
+		file, e := readLocalOperationFile(a.Opts.OperationsFile, 512<<10)
 		if e != nil {
 			return "", nil, e
 		}
@@ -146,7 +132,7 @@ func (a *Runner) runRegisteredOperation(ctx context.Context, w *agentproto.Opera
 			return "", nil, basicFileError("节点未登记对应环境、执行账号与脚本摘要")
 		}
 		execUser = entry.User
-		src, e := verifiedOperationSource(entry, 64<<10, false)
+		src, e := verifiedOperationSource(entry)
 		if e != nil {
 			return "", nil, e
 		}
@@ -233,8 +219,8 @@ func (a *Runner) runRegisteredOperation(ctx context.Context, w *agentproto.Opera
 	return strings.TrimSpace(strings.ToValidUTF8(output.data.String(), "")), exitCode, nil
 }
 
-func verifiedOperationSource(entry *RegisteredOperation, limit int64, trusted bool) ([]byte, error) {
-	source, err := readLocalOperationFile(entry.File, limit, trusted)
+func verifiedOperationSource(entry *RegisteredOperation) ([]byte, error) {
+	source, err := readLocalOperationFile(entry.File, 64<<10)
 	if err != nil {
 		return nil, err
 	}

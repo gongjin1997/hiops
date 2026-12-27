@@ -17,7 +17,6 @@ import (
 	"syscall"
 	"time"
 
-	_ "github.com/lib/pq"
 	"hiops/internal/app"
 	"hiops/internal/conf"
 	"hiops/internal/environment"
@@ -25,6 +24,8 @@ import (
 	"hiops/internal/software"
 	"hiops/internal/store"
 	"hiops/internal/web"
+
+	_ "github.com/lib/pq"
 )
 
 func isHelpArg(arg string) bool {
@@ -180,7 +181,7 @@ func Run(args []string, stdout io.Writer) error {
 			return errors.New("请配置 database.url_file / HIOPS_DATABASE_URL_FILE（或不含密码的 database.url / HIOPS_DATABASE_URL）")
 		}
 	} else {
-		if err := conf.ValidateRequiredForRun(cfg, sec); err != nil {
+		if err := conf.ValidateRequiredForRun(sec); err != nil {
 			return err
 		}
 	}

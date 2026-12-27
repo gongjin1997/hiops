@@ -15,24 +15,6 @@ func ResourceNetworkID(parts ...string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func RemoveInstallLoginFields(data Document, removed map[string]bool, keys ...string) bool {
-	changed := false
-	for _, key := range keys {
-		value, exists := data[key]
-		if !exists {
-			continue
-		}
-		if expression, ok := value.(string); ok && removed != nil {
-			for _, match := range ParameterRegex.FindAllStringSubmatch(expression, -1) {
-				removed[match[1]] = true
-			}
-		}
-		delete(data, key)
-		changed = true
-	}
-	return changed
-}
-
 func ReadIACHosts(raw any) ([]string, error) {
 	hosts, ok := raw.([]any)
 	if !ok || len(hosts) == 0 || len(hosts) > 100 {

@@ -211,7 +211,7 @@ func TestFileStoreCredentialRotationPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal("invalid synthetic keyring")
 	}
-	if _, err = rotate.RotateAll(ctx, h.DB, ring, "main", 1); err != nil {
+	if _, err = rotate.RotateAll(ctx, h.DB, ring, 1); err != nil {
 		t.Fatal("rotate named credentials failed")
 	}
 	spec, err := keyring.EncodeSpec("new", map[string]string{"new": newKey}, "")

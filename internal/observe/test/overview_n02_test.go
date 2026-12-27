@@ -117,7 +117,7 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 		u01SeedRelease(t, h.DB, env, "native", "failed", "mirror", first)
 		u01SeedExecRun(t, h.DB, env, "last", execution.KindOpsJob, "", "failed", today.AddDate(0, 0, 1).Add(-time.Microsecond))
 		u01SeedExecRun(t, h.DB, env, "tomorrow", execution.KindOpsJob, "", "failed", today.AddDate(0, 0, 1))
-		u01SeedExecRun(t, h.DB, env, "kernel-child", execution.KindServiceCheck, "", "failed", at)
+		u01SeedExecRun(t, h.DB, env, "kernel-child", "service_check", "", "failed", at)
 		u01Exec(t, h.DB, `UPDATE exec_runs SET parent_run_id='last' WHERE id='kernel-child'`)
 		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,project_id,trigger_type,status,started_at) VALUES
  ('passed',$1,'manual','passed',$2),('stack',$1,'stack','failed',$2)`, env, at)

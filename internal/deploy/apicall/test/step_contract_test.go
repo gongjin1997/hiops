@@ -14,12 +14,12 @@ import (
 )
 
 // parseStep parses and validates a step the way the save endpoint does.
-func parseStep(raw json.RawMessage, ctx apicall.ValidationContext, path, label string, fields *httpx.FieldErrors) (apicall.NormalizedStepInput, bool) {
-	in, ok := apicall.ParseStepInput(raw, path, label, fields)
+func parseStep(raw json.RawMessage, ctx apicall.ValidationContext, path string, fields *httpx.FieldErrors) (apicall.NormalizedStepInput, bool) {
+	in, ok := apicall.ParseStepInput(raw, path, fields)
 	if !ok {
 		return apicall.NormalizedStepInput{}, false
 	}
-	return apicall.ValidateStepInput(in, ctx, path, label, fields)
+	return apicall.ValidateStepInput(in, ctx, path, fields)
 }
 
 func hasFieldError(fe *httpx.FieldErrors, wantField string) bool {
@@ -112,7 +112,7 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 		"outParam": "status::data.status, rawBody, quoted::data.'a.b'.0"
 	}`)
 	var fe httpx.FieldErrors
-	norm, ok := parseStep(rawGET, baseCtx, "steps[0].config", "第 1 步", &fe)
+	norm, ok := parseStep(rawGET, baseCtx, "steps[0].config", &fe)
 	if !ok || fe.Any() {
 		t.Fatalf("expected valid GET contract, got errors: %+v", fe.List())
 	}
@@ -127,7 +127,7 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 	}
 	// P-11: a slow endpoint can be given up to 300 seconds.
 	var slowFE httpx.FieldErrors
-	slow, ok := parseStep(json.RawMessage(`{"execMachine":"local","apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","ruleId":"rule-v1-root","authType":"none","timeoutSeconds":300}`), baseCtx, "steps[0].config", "第 1 步", &slowFE)
+	slow, ok := parseStep(json.RawMessage(`{"execMachine":"local","apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","ruleId":"rule-v1-root","authType":"none","timeoutSeconds":300}`), baseCtx, "steps[0].config", &slowFE)
 	if !ok || slowFE.Any() || slow.TimeoutSeconds != 300 {
 		t.Fatalf("300 second request timeout: %+v %d", slowFE.List(), slow.TimeoutSeconds)
 	}
@@ -154,7 +154,7 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 		"successCode": "201"
 	}`)
 	var fe2 httpx.FieldErrors
-	norm2, ok2 := parseStep(rawJSONFields, baseCtx, "steps[1].config", "第 2 步", &fe2)
+	norm2, ok2 := parseStep(rawJSONFields, baseCtx, "steps[1].config", &fe2)
 	if !ok2 || fe2.Any() {
 		t.Fatalf("expected valid templated JSON POST, got errors: %+v", fe2.List())
 	}
@@ -180,7 +180,7 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 		]
 	}`)
 	var fe3 httpx.FieldErrors
-	norm3, ok3 := parseStep(rawForm, baseCtx, "", "", &fe3)
+	norm3, ok3 := parseStep(rawForm, baseCtx, "", &fe3)
 	if !ok3 || fe3.Any() {
 		t.Fatalf("expected valid form POST, got errors: %+v", fe3.List())
 	}
@@ -200,7 +200,7 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 		]
 	}`)
 	var fe4 httpx.FieldErrors
-	norm4, ok4 := parseStep(rawConcreteJSON, baseCtx, "", "", &fe4)
+	norm4, ok4 := parseStep(rawConcreteJSON, baseCtx, "", &fe4)
 	if !ok4 || fe4.Any() {
 		t.Fatalf("expected valid concrete JSON PUT, got errors: %+v", fe4.List())
 	}
@@ -219,7 +219,7 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 		"successCode": "0000"
 	}`)
 	var feStrictCode httpx.FieldErrors
-	if _, ok := parseStep(rawLegacyCode, baseCtx, "", "", &feStrictCode); ok || !hasFieldError(&feStrictCode, "successCode") {
+	if _, ok := parseStep(rawLegacyCode, baseCtx, "", &feStrictCode); ok || !hasFieldError(&feStrictCode, "successCode") {
 		t.Fatalf("expected non-HTTP business code rejected in strict mode, got %+v", feStrictCode.List())
 	}
 
@@ -227,16 +227,16 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 	polCtx := baseCtx
 	polCtx.PolicyTimeoutSeconds = 15
 	var feCap httpx.FieldErrors
-	normCap, okCap := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET"}`), polCtx, "", "", &feCap)
+	normCap, okCap := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET"}`), polCtx, "", &feCap)
 	if !okCap || normCap.TimeoutSeconds != 15 {
 		t.Fatalf("expected default timeout capped by policy (15), got %d errs=%+v", normCap.TimeoutSeconds, feCap.List())
 	}
 	var feOverPol httpx.FieldErrors
-	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","timeoutSeconds":20}`), polCtx, "", "", &feOverPol); ok || !hasFieldError(&feOverPol, "timeoutSeconds") {
+	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","timeoutSeconds":20}`), polCtx, "", &feOverPol); ok || !hasFieldError(&feOverPol, "timeoutSeconds") {
 		t.Fatalf("expected timeoutSeconds > policy rejected, got %+v", feOverPol.List())
 	}
 	var feZeroTimeout httpx.FieldErrors
-	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","timeoutSeconds":0}`), baseCtx, "", "", &feZeroTimeout); ok || !hasFieldError(&feZeroTimeout, "timeoutSeconds") {
+	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","timeoutSeconds":0}`), baseCtx, "", &feZeroTimeout); ok || !hasFieldError(&feZeroTimeout, "timeoutSeconds") {
 		t.Fatalf("expected explicit timeoutSeconds=0 rejected, got %+v", feZeroTimeout.List())
 	}
 }
@@ -268,7 +268,7 @@ func TestSendAPIStepContractCapabilitiesFailClosedAndUnsupportedModes(t *testing
 		RequireExecutionReady: true,
 	}
 	var feClosed httpx.FieldErrors
-	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET"}`), ctxClosed, "", "", &feClosed); ok || !hasFieldError(&feClosed, "execMachine") {
+	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET"}`), ctxClosed, "", &feClosed); ok || !hasFieldError(&feClosed, "execMachine") {
 		t.Fatalf("expected RequireExecutionReady to fail closed on execMachine, got %+v", feClosed.List())
 	}
 
@@ -287,7 +287,7 @@ func TestSendAPIStepContractCapabilitiesFailClosedAndUnsupportedModes(t *testing
 		{"auth-migration-required", `{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","authMigrationStatus":"需重新配置认证"}`, "authMigrationStatus"},
 	} {
 		var fe httpx.FieldErrors
-		if _, ok := parseStep(json.RawMessage(tc.raw), ctx, "", "", &fe); ok || !hasFieldError(&fe, tc.wantField) {
+		if _, ok := parseStep(json.RawMessage(tc.raw), ctx, "", &fe); ok || !hasFieldError(&fe, tc.wantField) {
 			t.Fatalf("%s: expected rejection on %q, got ok=%v errs=%+v", tc.name, tc.wantField, ok, fe.List())
 		}
 	}
@@ -304,26 +304,26 @@ func TestSendAPIStepContractRuleOwnershipAndStaticOutboundPolicy(t *testing.T) {
 
 	// 1. Cross-app rule isolation (beta.example.invalid belongs only to app-beta).
 	var feCrossApp httpx.FieldErrors
-	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://beta.example.invalid/v1/ping","apiType":"GET"}`), ctx, "", "", &feCrossApp); ok || !hasFieldError(&feCrossApp, "apiUrl") {
+	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://beta.example.invalid/v1/ping","apiType":"GET"}`), ctx, "", &feCrossApp); ok || !hasFieldError(&feCrossApp, "apiUrl") {
 		t.Fatalf("expected foreign-app rule NOT to match, got %+v", feCrossApp.List())
 	}
 	var feForeignRuleID httpx.FieldErrors
-	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","ruleId":"rule-beta-only"}`), ctx, "", "", &feForeignRuleID); ok || !hasFieldError(&feForeignRuleID, "ruleId") {
+	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","ruleId":"rule-beta-only"}`), ctx, "", &feForeignRuleID); ok || !hasFieldError(&feForeignRuleID, "ruleId") {
 		t.Fatalf("expected foreign ruleId rejected, got %+v", feForeignRuleID.List())
 	}
 	// Explicit ruleId disagreeing with longest-path match must be rejected.
 	var feWrongLongest httpx.FieldErrors
-	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/deploy/start","apiType":"POST","ruleId":"rule-v1-root"}`), ctx, "", "", &feWrongLongest); ok || !hasFieldError(&feWrongLongest, "ruleId") {
+	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/deploy/start","apiType":"POST","ruleId":"rule-v1-root"}`), ctx, "", &feWrongLongest); ok || !hasFieldError(&feWrongLongest, "ruleId") {
 		t.Fatalf("expected ruleId conflicting with longest-path rule rejected, got %+v", feWrongLongest.List())
 	}
 
 	// 2. Auth mismatch & missing credentials on matched rule.
 	var feAuthMismatch httpx.FieldErrors
-	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/deploy/start","apiType":"POST","authType":"none"}`), ctx, "", "", &feAuthMismatch); ok || !hasFieldError(&feAuthMismatch, "authType") {
+	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/deploy/start","apiType":"POST","authType":"none"}`), ctx, "", &feAuthMismatch); ok || !hasFieldError(&feAuthMismatch, "authType") {
 		t.Fatalf("expected authType mismatch rejected, got %+v", feAuthMismatch.List())
 	}
 	var feMissingCreds httpx.FieldErrors
-	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/nocred/run","apiType":"POST"}`), ctx, "", "", &feMissingCreds); ok || !hasFieldError(&feMissingCreds, "authType") {
+	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/nocred/run","apiType":"POST"}`), ctx, "", &feMissingCreds); ok || !hasFieldError(&feMissingCreds, "authType") {
 		t.Fatalf("expected rule missing credentials rejected on authType, got %+v", feMissingCreds.List())
 	}
 
@@ -343,7 +343,7 @@ func TestSendAPIStepContractRuleOwnershipAndStaticOutboundPolicy(t *testing.T) {
 	} {
 		var fe httpx.FieldErrors
 		in := apicall.StepInput{APIURL: badURL, Method: http.MethodGet}
-		if _, ok := apicall.ValidateStepInput(in, ctx, "", "", &fe); ok || !hasFieldError(&fe, "apiUrl") {
+		if _, ok := apicall.ValidateStepInput(in, ctx, "", &fe); ok || !hasFieldError(&fe, "apiUrl") {
 			t.Fatalf("expected bad URL %q rejected on apiUrl, got ok=%v errs=%+v", badURL, ok, fe.List())
 		}
 	}
@@ -352,7 +352,7 @@ func TestSendAPIStepContractRuleOwnershipAndStaticOutboundPolicy(t *testing.T) {
 	resolvedCtx := ctx
 	resolvedCtx.AllowTemplateURL = false
 	var feUnresolved httpx.FieldErrors
-	if _, ok := apicall.ValidateStepInput(apicall.StepInput{APIURL: "https://api.example.invalid/v1/deploy/${id}", Method: http.MethodPost}, resolvedCtx, "", "", &feUnresolved); ok || !hasFieldError(&feUnresolved, "apiUrl") {
+	if _, ok := apicall.ValidateStepInput(apicall.StepInput{APIURL: "https://api.example.invalid/v1/deploy/${id}", Method: http.MethodPost}, resolvedCtx, "", &feUnresolved); ok || !hasFieldError(&feUnresolved, "apiUrl") {
 		t.Fatalf("expected unresolved template URL rejected when AllowTemplateURL=false, got %+v", feUnresolved.List())
 	}
 
@@ -417,7 +417,7 @@ func TestSendAPIStepContractHeadersBodyParamsOutputsAndZeroSecretEcho(t *testing
 		{"nested-header-extra", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","header":[{"key":"X-A","value":"1","token":"` + sentinel + `"}]}`, "header[0]"},
 	} {
 		var fe httpx.FieldErrors
-		if _, ok := parseStep(json.RawMessage(tc.raw), ctx, "", "", &fe); ok || !hasFieldError(&fe, tc.wantField) {
+		if _, ok := parseStep(json.RawMessage(tc.raw), ctx, "", &fe); ok || !hasFieldError(&fe, tc.wantField) {
 			t.Fatalf("%s: expected field error on %q, got ok=%v errs=%+v", tc.name, tc.wantField, ok, fe.List())
 		}
 		assertNoSecretEcho(t, &fe, sentinel)
@@ -457,7 +457,7 @@ func TestSendAPIStepContractHeadersBodyParamsOutputsAndZeroSecretEcho(t *testing
 		{"timeout-over-300", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","timeoutSeconds":301}`, "timeoutSeconds"},
 	} {
 		var fe httpx.FieldErrors
-		if _, ok := parseStep(json.RawMessage(tc.raw), ctx, "", "", &fe); ok || !hasFieldError(&fe, tc.wantField) {
+		if _, ok := parseStep(json.RawMessage(tc.raw), ctx, "", &fe); ok || !hasFieldError(&fe, tc.wantField) {
 			t.Fatalf("%s: expected field error on %q, got ok=%v errs=%+v", tc.name, tc.wantField, ok, fe.List())
 		}
 		assertNoSecretEcho(t, &fe, sentinel)
@@ -468,7 +468,7 @@ func TestSendAPIStepContractHeadersBodyParamsOutputsAndZeroSecretEcho(t *testing
 	var feBig httpx.FieldErrors
 	if _, ok := apicall.ValidateStepInput(apicall.StepInput{
 		APIURL: "https://api.example.invalid/v1/deploy/x", Method: http.MethodPost, BodyFormat: apicall.BodyFormatRaw, Body: bigBody,
-	}, ctx, "", "", &feBig); ok || !hasFieldError(&feBig, "body") {
+	}, ctx, "", &feBig); ok || !hasFieldError(&feBig, "body") {
 		t.Fatalf("expected >64KiB body rejected, got %+v", feBig.List())
 	}
 }
@@ -514,7 +514,7 @@ func TestSendAPIStepContractStructuredProtectionAndFixedErrorPaths(t *testing.T)
 			}
 			raw, _ := json.Marshal(in)
 			var fe httpx.FieldErrors
-			norm, ok := parseStep(raw, ctx, prefix, "", &fe)
+			norm, ok := parseStep(raw, ctx, prefix, &fe)
 			if !ok || fe.Any() || norm.Method != http.MethodPost {
 				t.Fatalf("%s: expected pass, got ok=%v errs=%+v norm=%+v", tc.name, ok, fe.List(), norm)
 			}
@@ -558,7 +558,7 @@ func TestSendAPIStepContractStructuredProtectionAndFixedErrorPaths(t *testing.T)
 			}
 			raw, _ := json.Marshal(in)
 			var fe httpx.FieldErrors
-			norm, ok := parseStep(raw, ctx, prefix, "", &fe)
+			norm, ok := parseStep(raw, ctx, prefix, &fe)
 			outBytes, _ := json.Marshal(norm)
 			errBytes, _ := json.Marshal(fe.List())
 			if ok {
@@ -592,7 +592,7 @@ func TestSendAPIStepContractStructuredProtectionAndFixedErrorPaths(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var fe httpx.FieldErrors
-			parsed, ok := apicall.ParseStepInput(json.RawMessage(tc.raw), prefix, "", &fe)
+			parsed, ok := apicall.ParseStepInput(json.RawMessage(tc.raw), prefix, &fe)
 			parsedBytes, _ := json.Marshal(parsed)
 			errBytes, _ := json.Marshal(fe.List())
 			if ok || !fe.Any() {

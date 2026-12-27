@@ -62,7 +62,7 @@ func TestTwoRunnersExecuteEachTaskExactlyOnce(t *testing.T) {
 	defer cancel()
 
 	makeRunner := func(name string) *scheduler.Runner {
-		r := scheduler.NewRunner(db, name)
+		r := scheduler.NewRunner(db)
 		if err := r.Register(scheduler.Registration{
 			Kind: scheduler.Kind{
 				Name:         "sample.work",
@@ -374,7 +374,7 @@ func TestSchedulerPanicIsolationAndMaxAttemptsPostgres(t *testing.T) {
 		Workers:      1,
 		MaxAttempts:  3,
 	}
-	r := scheduler.NewRunner(db, "panic-runner")
+	r := scheduler.NewRunner(db)
 	var badAttempts, goodAttempts atomic.Int32
 	if err := r.Register(scheduler.Registration{
 		Kind: k,
@@ -459,7 +459,7 @@ func TestEnvPollerPrunesOlderDoneRows(t *testing.T) {
 	ctx := t.Context()
 
 	var runs atomic.Int32
-	r := scheduler.NewRunner(db, "poller-worker")
+	r := scheduler.NewRunner(db)
 	if err := scheduler.RegisterEnvPoller(r, scheduler.EnvPollerConfig{
 		Name:         "test.poller",
 		PollInterval: time.Second,
@@ -505,7 +505,7 @@ func TestIdleWorkersWakeOnNewWorkNotice(t *testing.T) {
 	defer cancel()
 
 	handled := make(chan time.Time, 4)
-	r := scheduler.NewRunner(db, "notify-runner")
+	r := scheduler.NewRunner(db)
 	if err := r.Register(scheduler.Registration{
 		Kind: scheduler.Kind{Name: "sample.notify", PollInterval: 20 * time.Millisecond, Lease: 5 * time.Second, Workers: 1},
 		Handle: func(context.Context, *scheduler.Task) error {

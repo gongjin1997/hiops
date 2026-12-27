@@ -734,7 +734,7 @@ func (s *Service) advanceRun(ctx context.Context, runID, scheduledEnv string) (b
 				msg := "执行已取消，接口调用未发送"
 				recJSON := defaultJSON(o.res.Receipt, `{"state":"not_sent"}`)
 				outJSON := defaultJSON(o.res.Output, string(recJSON))
-				if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.req.AttemptNo, StatusCancelled, "", msg, outJSON, now2); err != nil {
+				if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.req.AttemptNo, StatusCancelled, msg, outJSON, now2); err != nil {
 					return true, err
 				}
 				if err := writeTransitionTx(ctx, tx2, `UPDATE exec_targets SET status=$2, receipt_json=$3, output_json=$4, error_message=$5, max_attempts=attempt_count, next_retry_at=NULL, finished_at=$6, updated_at=$6 WHERE id=$1`,
@@ -832,13 +832,13 @@ func errMsgIfFailed(st, msg string) string {
 	return ""
 }
 
-func finishAttemptTx(ctx context.Context, tx *sql.Tx, targetID string, attemptNo int, status, externalRef, message string, output []byte, now time.Time) error {
+func finishAttemptTx(ctx context.Context, tx *sql.Tx, targetID string, attemptNo int, status, message string, output []byte, now time.Time) error {
 	if len(output) == 0 {
 		output = []byte("{}")
 	}
 	return writeTransitionTx(ctx, tx, `UPDATE exec_attempts
- SET status=$3, external_ref=CASE WHEN $4<>'' THEN $4 ELSE external_ref END, message=$5, output_json=$6, finished_at=$7
- WHERE target_id=$1 AND attempt_no=$2 AND finished_at IS NULL`, targetID, attemptNo, status, externalRef, message, output, now)
+ SET status=$3, message=$4, output_json=$5, finished_at=$6
+ WHERE target_id=$1 AND attempt_no=$2 AND finished_at IS NULL`, targetID, attemptNo, status, message, output, now)
 }
 
 // Only consecutive internal errors count. Do not erase a deadline or

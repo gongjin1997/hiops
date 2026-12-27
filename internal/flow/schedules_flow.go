@@ -125,7 +125,7 @@ func bindScheduledTemplate(raw []byte, bindings map[string]FlowScheduleBinding) 
 	return spec, spec.normalize()
 }
 
-func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, project, actor string, spec FlowTemplateSpec) error {
+func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, project string, spec FlowTemplateSpec) error {
 	var fe httpx.FieldErrors
 	for _, node := range spec.Steps {
 		if node.Kind != "deploy" {
@@ -208,7 +208,7 @@ func (s *Service) startScheduledTemplate(ctx context.Context, tx *sql.Tx, schedu
 	if err != nil {
 		return "", err
 	}
-	if err := s.validateScheduledTarget(ctx, tx, schedule.ProjectID, schedule.OwnerID, spec); err != nil {
+	if err := s.validateScheduledTarget(ctx, tx, schedule.ProjectID, spec); err != nil {
 		return "", err
 	}
 	return insertFlowRun(ctx, tx, schedule.ProjectID, schedule.OwnerID, schedule.TemplateID, schedule.Revision,

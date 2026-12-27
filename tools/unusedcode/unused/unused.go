@@ -1,5 +1,6 @@
-// Package unused finds functions that no program in cmd or tools can reach and
-// packages that no program imports. Tests do not count as use: code that only
+// Package unused finds functions that no program in cmd or tools can reach,
+// packages that no program imports, constants and variables nothing refers to,
+// and parameters that always get the same true, false, nil or "". Tests do not count as use: code that only
 // tests need carries ForTest in its name or lives under testkit.
 package unused
 
@@ -10,6 +11,8 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+
+	"golang.org/x/tools/go/packages"
 )
 
 // programs are the entry points whose reach is measured.
@@ -65,12 +68,14 @@ func Functions(found []Package) []string {
 func Packages(all, used []string) []string {
 	var out []string
 	for _, path := range all {
-		if !slices.Contains(used, path) && !slices.Contains(strings.Split(path, "/"), "testkit") {
+		if !slices.Contains(used, path) && !testkit(path) {
 			out = append(out, path+" 没有程序引用这个包")
 		}
 	}
 	return out
 }
+
+func testkit(path string) bool { return slices.Contains(strings.Split(path, "/"), "testkit") }
 
 // Run checks the module in the current directory and returns the exit code.
 func Run(stdout, stderr io.Writer) int {
@@ -87,11 +92,16 @@ func Run(stdout, stderr io.Writer) int {
 	if err == nil {
 		used, err = output(append([]string{"list", "-deps"}, programs...)...)
 	}
+	var sources []*packages.Package
+	if err == nil {
+		sources, err = load()
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "unusedcode: %v\n", err)
 		return 2
 	}
 	problems := append(Functions(found), Packages(strings.Fields(string(all)), strings.Fields(string(used)))...)
+	problems = append(problems, Values(sources)...)
 	for _, problem := range problems {
 		fmt.Fprintln(stderr, problem)
 	}

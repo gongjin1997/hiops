@@ -219,7 +219,7 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 			}
 		}()
 	} else {
-		dsn, _, err := sqlstep.TargetDSN(in.ConnectionURL, in.Username, in.Password, "")
+		dsn, err := sqlstep.TargetDSN(in.ConnectionURL, in.Username, in.Password)
 		if err != nil {
 			return execution.DispatchResult{}, err
 		}
@@ -1379,7 +1379,7 @@ func (s *Server) executePlatformHTTPOrTCPCheck(ctx context.Context, spec version
 			if passKey == "" {
 				passKey = "DB_PASSWORD"
 			}
-			dsn, _, err := sqlstep.TargetDSN(target, params[userKey], params[passKey], "")
+			dsn, err := sqlstep.TargetDSN(target, params[userKey], params[passKey])
 			if err != nil {
 				out.Message = err.Error()
 				out.LatencyMS = time.Since(start).Milliseconds()

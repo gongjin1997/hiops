@@ -242,7 +242,7 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request, preview bool) {
 		report.Preview = false
 		for _, host := range moved {
 			catalog.AssetChanges(host, scope.Actor.ID, false)
-			if err = catalog.Persist(ctx, tx, catalog.HostKind, host, true); err != nil {
+			if err = catalog.Persist(ctx, tx, catalog.HostKind, host); err != nil {
 				return err
 			}
 		}

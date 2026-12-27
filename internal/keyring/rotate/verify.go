@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"hiops/internal/recordformat"
+	"hiops/internal/store"
 	"strconv"
 
 	"hiops/internal/keyring"
@@ -12,11 +13,11 @@ import (
 
 // VerifyAll verifies that every encrypted credential across all control-plane
 // and environment schemas can be opened by kr, without mutating any data.
-func VerifyAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, installedEnv string) (VerifyReport, error) {
+func VerifyAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring) (VerifyReport, error) {
 	if kr == nil {
 		return VerifyReport{}, keyring.ErrNoKey
 	}
-	rootSchema, scopes, err := discoverEnvScopes(ctx, db, installedEnv)
+	rootSchema, scopes, err := discoverEnvScopes(ctx, db)
 	if err != nil {
 		return VerifyReport{}, err
 	}
@@ -331,7 +332,7 @@ WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0 ORDER BY scope, ki
 			if !st.control {
 				continue
 			}
-			c, a, l, fails, err := verifyTextStore(ctx, tx, envScope{envID: installedEnv, schema: rootSchema}, st, kr)
+			c, a, l, fails, err := verifyTextStore(ctx, tx, envScope{envID: store.InstalledEnvironment, schema: rootSchema}, st, kr)
 			if err != nil {
 				return report, err
 			}

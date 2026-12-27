@@ -445,7 +445,7 @@ func validateURLPlaceholdersAndTail(apiURL string) (hasTemplate bool, err error)
 		i++
 	}
 	if hasTemplate {
-		if err := urlrule.ValidateTemplateSyntax(materialized.String(), true); err != nil {
+		if err := urlrule.ValidateTemplateSyntax(materialized.String()); err != nil {
 			return true, err
 		}
 	}
@@ -461,7 +461,7 @@ func CheckStaticTargetPolicy(apiURL string, policy *outbound.Policy) error {
 	if trimmed == "" || !isValidStepPGText(trimmed) || strings.ContainsAny(trimmed, "\r\n") {
 		return errors.New("接口地址格式无效")
 	}
-	if err := urlrule.ValidateTemplateSyntax(trimmed, true); err != nil {
+	if err := urlrule.ValidateTemplateSyntax(trimmed); err != nil {
 		return errors.New(sanitizeURLSyntaxErr(err))
 	}
 	sample := trimmed
@@ -527,7 +527,7 @@ func MatchRuleForTarget(rules []APICallRule, appID, apiURL string, allowTemplate
 	if apiURL == "" || !isValidStepPGText(apiURL) || len(apiURL) > MaxStepURLBytes || strings.ContainsAny(apiURL, "\r\n") {
 		return MatchedRuleInfo{}, false, errors.New("接口地址无效或超出长度限制")
 	}
-	if err := urlrule.ValidateTemplateSyntax(apiURL, true); err != nil {
+	if err := urlrule.ValidateTemplateSyntax(apiURL); err != nil {
 		return MatchedRuleInfo{}, false, errors.New(sanitizeURLSyntaxErr(err))
 	}
 	hasTemplate, err := validateURLPlaceholdersAndTail(apiURL)
@@ -588,7 +588,7 @@ func MatchRuleForTarget(rules []APICallRule, appID, apiURL string, allowTemplate
 // ownership, existing API call rules, offline outbound SSRF policy, HTTP method,
 // headers, receiveParams, request body, timeout, response expectations, and
 // execution capability guards without making any network or database calls.
-func ValidateStepInput(in StepInput, ctx ValidationContext, path, label string, fields *httpx.FieldErrors) (NormalizedStepInput, bool) {
+func ValidateStepInput(in StepInput, ctx ValidationContext, path string, fields *httpx.FieldErrors) (NormalizedStepInput, bool) {
 	var fe httpx.FieldErrors
 	target := fields
 	if target == nil {
@@ -596,7 +596,7 @@ func ValidateStepInput(in StepInput, ctx ValidationContext, path, label string, 
 	}
 	before := len(target.List())
 	add := func(field, msg string) {
-		addStepField(target, path, label, field, msg)
+		addStepField(target, path, field, msg)
 	}
 
 	var norm NormalizedStepInput
@@ -692,7 +692,7 @@ func validateTargetURLAndRule(in StepInput, ctx ValidationContext, appID string,
 		add("apiUrl", "接口地址过长或包含非法换行符")
 		return
 	}
-	if err := urlrule.ValidateTemplateSyntax(apiURL, true); err != nil {
+	if err := urlrule.ValidateTemplateSyntax(apiURL); err != nil {
 		add("apiUrl", sanitizeURLSyntaxErr(err))
 		return
 	}

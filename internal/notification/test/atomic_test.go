@@ -178,14 +178,14 @@ func TestNotificationKeyringAndRedactionPostgres(t *testing.T) {
 	if _, err = both.Open("notification-signing:"+c.ID, u); err == nil {
 		t.Fatal("wrong field accepted")
 	}
-	if _, err = rotate.RotateAll(t.Context(), f.s.DB, both, "main", 1); err != nil {
+	if _, err = rotate.RotateAll(t.Context(), f.s.DB, both, 1); err != nil {
 		t.Fatal(err)
 	}
 	fresh, err := keyring.New("k2", map[string]string{"k2": k2}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := rotate.VerifyAll(t.Context(), f.s.DB, fresh, "main")
+	report, err := rotate.VerifyAll(t.Context(), f.s.DB, fresh)
 	if err != nil || report.FailedCount != 0 || report.LegacyCount != 0 {
 		t.Fatalf("verify failed %v", err)
 	}

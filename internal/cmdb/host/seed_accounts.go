@@ -54,7 +54,7 @@ func restoreLegacyAssetAccounts(ctx context.Context, tx *sql.Tx, app string) err
 			accountIDs[sourceID] = targetID
 		}
 		user["id"], user["system_user_oid"] = catalog.NewID(true), targetID
-		if err := catalog.Persist(ctx, tx, catalog.SystemUserKind, user, true); err != nil {
+		if err := catalog.Persist(ctx, tx, catalog.SystemUserKind, user); err != nil {
 			return err
 		}
 	}
@@ -95,7 +95,7 @@ func restoreLegacyAssetAccounts(ctx context.Context, tx *sql.Tx, app string) err
 			id = catalog.NewID(true)
 		}
 		host["id"], host["system_user_oid"] = id, owner
-		if err := catalog.Persist(ctx, tx, catalog.SystemUserHost, host, true); err != nil {
+		if err := catalog.Persist(ctx, tx, catalog.SystemUserHost, host); err != nil {
 			return err
 		}
 	}

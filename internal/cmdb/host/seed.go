@@ -70,7 +70,7 @@ func SeedAssetCatalog(ctx context.Context, tx *sql.Tx, project, app, actor strin
 			now := catalog.Stamp()
 			row["id"], row[seed.owner] = catalog.NewID(true), catalog.SystemApp
 			row["createdBy"], row["lastUpdatedBy"], row["createdDate"], row["lastUpdatedDate"] = "system", "system", now, now
-			if err := catalog.Persist(ctx, tx, seed.kind, row, true); err != nil {
+			if err := catalog.Persist(ctx, tx, seed.kind, row); err != nil {
 				return false, err
 			}
 		}
@@ -89,7 +89,7 @@ func SeedAssetCatalog(ctx context.Context, tx *sql.Tx, project, app, actor strin
 		previous = catalog.Doc{"id": catalog.NewID(true), "appid": app}
 	}
 	if project != "" {
-		observed, err := collect.RefreshAssetHosts(ctx, tx, project, app, actor, nil)
+		observed, err := collect.RefreshAssetHosts(ctx, tx, project, app, actor)
 		if err != nil {
 			return false, err
 		}
@@ -97,7 +97,7 @@ func SeedAssetCatalog(ctx context.Context, tx *sql.Tx, project, app, actor strin
 		previous["native_inventory_at"] = catalog.Stamp()
 	}
 	previous["sync_status"], previous["last_updated_date"] = 1, catalog.Stamp()
-	if err := catalog.Persist(ctx, tx, assetMigrationFlag, previous, true); err != nil {
+	if err := catalog.Persist(ctx, tx, assetMigrationFlag, previous); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -117,7 +117,7 @@ func assignLegacyAccountIDs(ctx context.Context, tx *sql.Tx, app string) error {
 	}
 	for _, row := range rows {
 		row["system_user_oid"] = catalog.NewID(false)
-		if err := catalog.Persist(ctx, tx, catalog.SystemUserKind, row, true); err != nil {
+		if err := catalog.Persist(ctx, tx, catalog.SystemUserKind, row); err != nil {
 			return err
 		}
 	}

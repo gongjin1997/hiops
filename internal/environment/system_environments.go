@@ -871,7 +871,7 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 	if remove {
 		deletedBindings, err = iam.RemoveAllUserEnvBindingsTx(ctx, tx, environment, target)
 		if err == nil {
-			err = iam.RevokeOtherSessionsTx(ctx, tx, target, "")
+			err = iam.RevokeOtherSessionsTx(ctx, tx, target)
 		}
 		if err == nil {
 			summary := member.Username
@@ -892,7 +892,7 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 		prevRole := member.Role
 		err = iam.SetUserEnvLevelTx(ctx, tx, environment, target, targetLevel, actor.ID)
 		if err == nil && prevRole != "" {
-			err = iam.RevokeOtherSessionsTx(ctx, tx, target, "")
+			err = iam.RevokeOtherSessionsTx(ctx, tx, target)
 		}
 		if err == nil {
 			err = auditpkg.Record(ctx, tx, environment, actor.ID, "environment.member.set", member.Username+" / "+in.Level)

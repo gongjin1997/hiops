@@ -136,7 +136,7 @@ func (s *Service) prepare(ctx context.Context, d delivery) (*http.Client, *http.
 			req.Header.Set(httpx.HiopsSignatureHeader, sig)
 		}
 	}
-	client := outbound.NewClient(policy, purpose, 5*time.Second, outbound.WithDisableCompression(true), outbound.WithDisableKeepAlives(true), outbound.WithUseLastResponse())
+	client := outbound.NewClient(policy, purpose, 5*time.Second, outbound.WithDisableCompression(), outbound.WithDisableKeepAlives(), outbound.WithUseLastResponse())
 	return client, req, nil
 }
 

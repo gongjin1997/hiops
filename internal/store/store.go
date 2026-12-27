@@ -14,6 +14,10 @@ import (
 	"github.com/lib/pq"
 )
 
+// InstalledEnvironment is the environment that exists from the first start on.
+// Its tables may still live in the control schema.
+const InstalledEnvironment = "main"
+
 // BaseSchema defines the core identity, environment, session, and audit tables.
 const BaseSchema = `
 CREATE TABLE IF NOT EXISTS users (

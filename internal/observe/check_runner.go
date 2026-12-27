@@ -240,7 +240,7 @@ func (r *PlatformRunner) runHTTP(ctx context.Context, def CheckDefinition, attem
 		return res
 	}
 
-	client := outbound.NewClient(nil, serviceCheckPurpose, timeout, outbound.WithDisableKeepAlives(true))
+	client := outbound.NewClient(nil, serviceCheckPurpose, timeout, outbound.WithDisableKeepAlives())
 	if tr, ok := client.Transport.(*http.Transport); ok {
 		defer tr.CloseIdleConnections()
 	}

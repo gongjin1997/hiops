@@ -88,7 +88,7 @@ func (e configUpdateExecutor) apply(ctx context.Context, tx *sql.Tx, run Run, st
 			return err
 		}
 	}
-	if err := finishAttemptTx(ctx, tx, target.ID, attempt, state, "", msg, nil, now); err != nil {
+	if err := finishAttemptTx(ctx, tx, target.ID, attempt, state, msg, nil, now); err != nil {
 		return err
 	}
 	// A rejected write requires an explicit retry after rechecking the target.

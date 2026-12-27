@@ -39,7 +39,6 @@ const (
 	// Read-only kinds of runs written by older versions.
 	KindRelease         = "release"
 	KindWorkflow        = "workflow"
-	KindServiceCheck    = "service_check"
 	KindContainerDeploy = "container_deploy"
 )
 

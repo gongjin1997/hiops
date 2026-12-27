@@ -298,7 +298,7 @@ func (s *Service) ExecuteDueSchedule(ctx context.Context, project, id string, no
 	if !decision.SkippedThrough.IsZero() {
 		x := scheduledOccurrence(schedule, *schedule.NextRunAt)
 		x.State, x.SkippedThrough, x.Reason = "skipped", &decision.SkippedThrough, "按错过策略合并跳过该时间段"
-		if _, err := s.saveScheduledSlot(ctx, tx, schedule, &x); err != nil {
+		if err := s.saveScheduledSlot(ctx, tx, schedule, &x); err != nil {
 			return err
 		}
 	}
@@ -309,7 +309,7 @@ func (s *Service) ExecuteDueSchedule(ctx context.Context, project, id string, no
 		// Only an owner who may no longer run the plan still pauses it, since every
 		// later slot would be blocked the same way.
 		x := scheduledOccurrence(schedule, decision.Eligible)
-		if _, err := s.saveScheduledSlot(ctx, tx, schedule, &x); err != nil {
+		if err := s.saveScheduledSlot(ctx, tx, schedule, &x); err != nil {
 			return err
 		}
 		if x.ownerBlocked {
@@ -332,14 +332,11 @@ func scheduledOccurrence(schedule ScheduleRecord, at time.Time) ScheduleOccurren
 	return ScheduleOccurrence{ID: store.UID(), ScheduleID: schedule.ID, RequestedBy: schedule.OwnerID, Trigger: "scheduled", ScheduledAt: &at}
 }
 
-func (s *Service) saveScheduledSlot(ctx context.Context, tx *sql.Tx, schedule ScheduleRecord, x *ScheduleOccurrence) (string, error) {
-	var existing string
-	err := tx.QueryRowContext(ctx, `SELECT state FROM flow_schedule_occurrences WHERE project_id=$1 AND schedule_id=$2 AND scheduled_at=$3`, schedule.ProjectID, schedule.ID, x.ScheduledAt).Scan(&existing)
-	if err == nil {
-		return existing, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return "", err
+func (s *Service) saveScheduledSlot(ctx context.Context, tx *sql.Tx, schedule ScheduleRecord, x *ScheduleOccurrence) error {
+	var exists bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM flow_schedule_occurrences WHERE project_id=$1 AND schedule_id=$2 AND scheduled_at=$3)`, schedule.ProjectID, schedule.ID, x.ScheduledAt).Scan(&exists)
+	if err != nil || exists {
+		return err
 	}
 	if x.State != "skipped" && x.Trigger == "scheduled" {
 		// R-09: while the run this plan started last time is still going, this slot
@@ -353,7 +350,7 @@ SELECT EXISTS(SELECT 1 FROM flow_schedule_occurrences o
  LEFT JOIN flow_schedule_lineage l ON l.project_id=o.project_id AND l.schedule_id=o.schedule_id
  WHERE o.project_id=$1 AND r.state IN ('running','cancelling')
  AND COALESCE(l.lineage_id,o.schedule_id)=(SELECT id FROM root))`, schedule.ProjectID, schedule.ID).Scan(&busy); err != nil {
-			return "", err
+			return err
 		}
 		if busy {
 			x.State, x.Reason = "skipped", "上一次运行尚未结束，跳过本次"
@@ -361,8 +358,8 @@ SELECT EXISTS(SELECT 1 FROM flow_schedule_occurrences o
 	}
 	if x.State != "skipped" {
 		if err := s.launchScheduleOccurrence(ctx, tx, schedule, x); err != nil {
-			return "", err
+			return err
 		}
 	}
-	return x.State, insertScheduleOccurrence(ctx, tx, schedule.ProjectID, x, "")
+	return insertScheduleOccurrence(ctx, tx, schedule.ProjectID, x, "")
 }

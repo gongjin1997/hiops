@@ -456,7 +456,7 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 	waitForDualAgentSync(t, db, h.EnvID, node1, node2, []string{wfScript.Digest})
 
 	// Start the real execution scheduler to drive all stacks end-to-end.
-	stopSched := h.StartScheduler("w04-real-dual-host")
+	stopSched := h.StartScheduler()
 	defer stopSched()
 
 	// =========================================================================

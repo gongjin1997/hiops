@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/recordformat"
 	"net/http"
@@ -638,13 +639,18 @@ RETURNING id, project_id, app_id, artifact_type, name, version, filename, digest
 		return
 	}
 	if s.ControlDB != nil {
-		_ = recordSoftwareAudit(r.Context(), s.ControlDB, project, actorID, "software.artifact.create", "software.artifact", it.ID, "", map[string]any{
+		s.recordAudit(r.Context(), project, actorID, "software.artifact.create", it.ID, map[string]any{
 			"artifactType": it.ArtifactType,
 			"name":         it.Name,
 			"version":      it.Version,
 		})
 	}
 	writeUnifiedJSON(w, http.StatusCreated, it)
+}
+
+func (s UnifiedArtifactService) recordAudit(ctx context.Context, project, actor, action, id string, detail map[string]any) {
+	_ = audit.RecordEnv(ctx, s.ControlDB, audit.Event{ProjectID: project, ActorID: actor, Action: action,
+		ResourceType: "software.artifact", ResourceID: id, Outcome: "success", Detail: detail})
 }
 
 func (s UnifiedArtifactService) Delete(w http.ResponseWriter, r *http.Request) {
@@ -687,7 +693,7 @@ func (s UnifiedArtifactService) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.ControlDB != nil {
-		_ = recordSoftwareAudit(r.Context(), s.ControlDB, project, actorID, "software.artifact.delete", "software.artifact", id, "", nil)
+		s.recordAudit(r.Context(), project, actorID, "software.artifact.delete", id, map[string]any{"artifactType": artifactType})
 	}
 	writeUnifiedJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }

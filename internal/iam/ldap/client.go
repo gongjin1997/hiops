@@ -586,13 +586,8 @@ func berInteger(v int) []byte {
 }
 
 func berOctetString(s string) []byte { return berWrap(0x04, []byte(s)) }
-func berBool(b bool) []byte {
-	if b {
-		return berWrap(0x01, []byte{0xff})
-	}
-	return berWrap(0x01, []byte{0x00})
-}
-func berEnum(v int) []byte { return berWrap(0x0a, []byte{byte(v)}) }
+func berFalse() []byte               { return berWrap(0x01, []byte{0x00}) }
+func berEnum(v int) []byte           { return berWrap(0x0a, []byte{byte(v)}) }
 
 func berReadElement(r io.Reader) (byte, []byte, error) {
 	var hdr [2]byte
@@ -671,7 +666,7 @@ func ldapSearchFilter(conn net.Conn, msgID int, baseDN string, filter []byte) (s
 	body.Write(berEnum(0))    // neverDerefAliases
 	body.Write(berInteger(5)) // sizeLimit
 	body.Write(berInteger(5)) // timeLimit
-	body.Write(berBool(false))
+	body.Write(berFalse())
 	body.Write(filter)
 	body.Write(berWrap(0x30, nil)) // all attributes
 

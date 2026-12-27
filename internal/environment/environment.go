@@ -125,13 +125,13 @@ CREATE TABLE IF NOT EXISTS parameter_history(project_id text NOT NULL,environmen
 CREATE TABLE IF NOT EXISTS config_origins(version_id text PRIMARY KEY REFERENCES config_versions(id),project_id text NOT NULL,source_kind text NOT NULL,source_ref text NOT NULL);
 `
 
-func requireEnvironment(ctx context.Context, tx *sql.Tx, p, env string) (bool, error) {
-	var protected bool
-	e := tx.QueryRowContext(ctx, "SELECT protected FROM env_targets WHERE project_id=$1 AND slug=$2", p, env).Scan(&protected)
+func requireEnvironment(ctx context.Context, tx *sql.Tx, p, env string) error {
+	var one int
+	e := tx.QueryRowContext(ctx, "SELECT 1 FROM env_targets WHERE project_id=$1 AND slug=$2", p, env).Scan(&one)
 	if errors.Is(e, sql.ErrNoRows) {
-		return false, httpx.ChangeBad("请先在本环境登记目标环境")
+		return httpx.ChangeBad("请先在本环境登记目标环境")
 	}
-	return protected, e
+	return e
 }
 func (s *Service) RegisterEnvironment(m *http.ServeMux) {
 	s.registerDatabaseConnections(m)
@@ -615,7 +615,7 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 			e = httpx.ChangeBad("参数组标签无效")
 			break
 		}
-		if _, e = requireEnvironment(ctx, tx, p, in.Environment); e != nil {
+		if e = requireEnvironment(ctx, tx, p, in.Environment); e != nil {
 			break
 		}
 		if e = validParameters(in.Body); e != nil {
@@ -636,7 +636,7 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 			e = httpx.ChangeBad("需要目标配置名称")
 			break
 		}
-		if _, e = requireEnvironment(ctx, tx, p, in.Environment); e != nil {
+		if e = requireEnvironment(ctx, tx, p, in.Environment); e != nil {
 			break
 		}
 		cfg := release.CatalogConfig{ID: store.UID(), Name: in.Name, Environment: in.Environment, VersionID: store.UID(), Version: 1}

@@ -102,18 +102,19 @@ func (rr *responseRecorder) statusCode() int {
 // - same Idempotency-Key + same request method/path/body -> replays cached response (without re-executing handler)
 // - same Idempotency-Key + different request method/path/body -> returns 409 IDEMPOTENCY_CONFLICT
 // - 5xx responses are NOT cached so transient server errors can be retried with the same key.
-func IdempotencyMiddleware(db *sql.DB, ttl time.Duration, requireKey bool, actorScope func(*http.Request) string, next http.HandlerFunc) http.HandlerFunc {
-	return idempotency(db, ttl, requireKey, actorScope, next, nil)
+// A request without the header runs normally.
+func IdempotencyMiddleware(db *sql.DB, ttl time.Duration, actorScope func(*http.Request) string, next http.HandlerFunc) http.HandlerFunc {
+	return idempotency(db, ttl, actorScope, next, nil)
 }
 
 // AtomicIdempotency requires a key and commits the handler's mutation, audit and
 // replay result together. Only successful responses commit. The authenticated
 // caller supplies the scope and the handler must not commit or roll back tx.
 func AtomicIdempotency(db *sql.DB, actorScope func(*http.Request) string, write func(http.ResponseWriter, *http.Request, *sql.Tx)) http.HandlerFunc {
-	return idempotency(db, DefaultIdempotencyTTL, true, actorScope, nil, write)
+	return idempotency(db, DefaultIdempotencyTTL, actorScope, nil, write)
 }
 
-func idempotency(db *sql.DB, ttl time.Duration, requireKey bool, actorScope func(*http.Request) string, next http.HandlerFunc, write func(http.ResponseWriter, *http.Request, *sql.Tx)) http.HandlerFunc {
+func idempotency(db *sql.DB, ttl time.Duration, actorScope func(*http.Request) string, next http.HandlerFunc, write func(http.ResponseWriter, *http.Request, *sql.Tx)) http.HandlerFunc {
 	if ttl <= 0 {
 		ttl = DefaultIdempotencyTTL
 	}
@@ -128,7 +129,7 @@ func idempotency(db *sql.DB, ttl time.Duration, requireKey bool, actorScope func
 		}
 		idemKey := strings.TrimSpace(r.Header.Get(IdempotencyKeyHeader))
 		if idemKey == "" {
-			if requireKey {
+			if write != nil {
 				FailCode(w, http.StatusBadRequest, ErrCodeIdempotencyRequired, "该执行类操作必须携带 Idempotency-Key 请求头", map[string]any{"header": IdempotencyKeyHeader})
 				return
 			}

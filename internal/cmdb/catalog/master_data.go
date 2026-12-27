@@ -267,7 +267,7 @@ func SeedIdleMasterDataGroup(ctx context.Context, tx *sql.Tx) error {
 		id = existing.Str("instId")
 	}
 	if existing == nil {
-		if err := Persist(ctx, tx, bizCatalog, Doc{"id": NewID(true), "instId": id, "objId": "m_tenant", "objName": "空闲分组", "appid": SystemApp, "type": 1, "groupType": 0}, true); err != nil {
+		if err := Persist(ctx, tx, bizCatalog, Doc{"id": NewID(true), "instId": id, "objId": "m_tenant", "objName": "空闲分组", "appid": SystemApp, "type": 1, "groupType": 0}); err != nil {
 			return err
 		}
 	}

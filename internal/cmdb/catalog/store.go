@@ -403,7 +403,7 @@ func ByID(ctx context.Context, q Reader, kind, id string) (Doc, error) {
 	return First(ctx, q, p)
 }
 
-func Persist(ctx context.Context, tx *sql.Tx, kind string, d Doc, replace bool) error {
+func Persist(ctx context.Context, tx *sql.Tx, kind string, d Doc) error {
 	fields := make(Doc, len(d))
 	for k, v := range d {
 		if v != nil {
@@ -415,17 +415,13 @@ func Persist(ctx context.Context, tx *sql.Tx, kind string, d Doc, replace bool) 
 		return err
 	}
 	table, hasKind := TableForKind(kind)
-	update := table + ".payload || EXCLUDED.payload"
-	if replace {
-		update = "EXCLUDED.payload"
-	}
 	if hasKind {
 		_, err = tx.ExecContext(ctx, `INSERT INTO `+table+`(kind,id,payload) VALUES($1,$2,$3)
-ON CONFLICT(kind,id) DO UPDATE SET payload=`+update, kind, d.Str("id"), string(payload))
+ON CONFLICT(kind,id) DO UPDATE SET payload=EXCLUDED.payload`, kind, d.Str("id"), string(payload))
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO `+table+`(id,payload) VALUES($1,$2)
-ON CONFLICT(id) DO UPDATE SET payload=`+update, d.Str("id"), string(payload))
+ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload`, d.Str("id"), string(payload))
 	return err
 }
 

@@ -927,7 +927,7 @@ func (d precheckDialer) DialContext(ctx context.Context, network, address string
 }
 
 func probePostgresConnectivity(ctx context.Context, rawURL, user, pass string) error {
-	dsn, _, err := sqlstep.TargetDSN(rawURL, user, pass, "")
+	dsn, err := sqlstep.TargetDSN(rawURL, user, pass)
 	if err != nil {
 		return err
 	}

@@ -2696,7 +2696,6 @@ export interface OpsLegacyScriptEntry {
   content?: string;
   environment?: string;
   executeUser?: string;
-  file?: string;
   parameters?: Record<string, unknown>;
   scriptName?: string;
   scriptType: "shell" | "python";

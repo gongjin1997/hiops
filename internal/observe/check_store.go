@@ -183,13 +183,10 @@ func scanCheckDefinition(scanner interface{ Scan(...any) error }) (CheckDefiniti
 
 // RunPlatformCheck executes one stored platform-side check definition, persists the run and
 // per-attempt results, updates consecutive failure count, and opens/resolves ops_incidents.
-func (s *Service) RunPlatformCheck(ctx context.Context, project, checkID, triggerType, triggerRef, actor string) (CheckRun, error) {
+func (s *Service) RunPlatformCheck(ctx context.Context, project, checkID, actor string) (CheckRun, error) {
 	def, err := s.GetCheck(ctx, project, checkID)
 	if err != nil {
 		return CheckRun{}, err
-	}
-	if triggerType == "" {
-		triggerType = TriggerManual
 	}
 	started := s.runner().now()
 	eval, results := s.runner().Execute(ctx, def)
@@ -197,8 +194,7 @@ func (s *Service) RunPlatformCheck(ctx context.Context, project, checkID, trigge
 	return s.RecordCheckRun(ctx, CheckRun{
 		ProjectID:   project,
 		CheckID:     def.ID,
-		TriggerType: triggerType,
-		TriggerRef:  triggerRef,
+		TriggerType: TriggerManual,
 		Status:      eval.Verdict,
 		TotalItems:  eval.TotalItems,
 		PassedItems: eval.PassedItems,
@@ -477,7 +473,7 @@ func (s *Service) handleRunCheck(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, 200, run)
 		return
 	}
-	run, err := s.RunPlatformCheck(r.Context(), project, checkID, TriggerManual, "", actor.ID)
+	run, err := s.RunPlatformCheck(r.Context(), project, checkID, actor.ID)
 	if err != nil {
 		writeCheckErr(w, err)
 		return

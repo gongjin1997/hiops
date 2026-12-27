@@ -163,6 +163,19 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	}
 	identityRequest(t, h, "DELETE", "/api/v1/environments/main/software-artifacts/"+kitArt.ID, nil, admin, 409, nil)
 
+	// Registering and deleting a record both leave an audit entry with the operator.
+	var spare software.UnifiedArtifactRecord
+	identityRequest(t, h, "POST", "/api/v1/environments/main/software-artifacts", map[string]any{
+		"name": "spare.tgz", "version": "1.0.0", "storageLocation": "main/spare.tgz",
+	}, admin, 201, &spare)
+	identityRequest(t, h, "DELETE", "/api/v1/environments/main/software-artifacts/"+spare.ID, nil, admin, 200, nil)
+	var audited string
+	if err := envDB.QueryRow(`SELECT string_agg(action||'/'||actor_id||'/'||(detail->>'artifactType'),' ' ORDER BY action) FROM audit_env_events
+ WHERE project_id='main' AND resource_type='software.artifact' AND resource_id=$1 AND outcome='success'`, spare.ID).Scan(&audited); err != nil ||
+		audited != "software.artifact.create/initial-admin/repository software.artifact.delete/initial-admin/repository" {
+		t.Fatalf("software artifact audit = %q (%v)", audited, err)
+	}
+
 	// Every artifact category appears in the single /api/v1/environments/main/software-artifacts endpoint!
 	var allArts struct {
 		Items []software.UnifiedArtifactRecord `json:"items"`

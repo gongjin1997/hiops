@@ -126,9 +126,9 @@ func IsManualHostField(host Doc, key string) bool {
 }
 
 // MergeCollectedHostFields merges collected attributes into host without ever overwriting manual fields.
-func MergeCollectedHostFields(host Doc, collected map[string]any, now time.Time) (changed bool, skippedManual []string) {
+func MergeCollectedHostFields(host Doc, collected map[string]any, now time.Time) (changed bool) {
 	if host == nil || len(collected) == 0 {
-		return false, nil
+		return false
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -140,7 +140,6 @@ func MergeCollectedHostFields(host Doc, collected map[string]any, now time.Time)
 			continue
 		}
 		if !isSystemHostField(k) && IsManualHostField(host, k) {
-			skippedManual = append(skippedManual, k)
 			continue
 		}
 		if !hostValuesEqual(host[k], v) {
@@ -158,7 +157,7 @@ func MergeCollectedHostFields(host Doc, collected map[string]any, now time.Time)
 			}
 		}
 	}
-	return changed, skippedManual
+	return changed
 }
 
 func hostValuesEqual(a, b any) bool {

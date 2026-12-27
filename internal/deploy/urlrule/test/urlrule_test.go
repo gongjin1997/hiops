@@ -120,7 +120,7 @@ func TestParsePrefixAndTemplateSyntaxNoURLLeak(t *testing.T) {
 	for name, err := range map[string]error{
 		"ParsePrefix":            func() error { _, err := urlrule.ParsePrefix(malformed); return err }(),
 		"ParseHTTPSPrefix":       func() error { _, err := urlrule.ParseHTTPSPrefix(malformed); return err }(),
-		"ValidateTemplateSyntax": urlrule.ValidateTemplateSyntax(malformed, true),
+		"ValidateTemplateSyntax": urlrule.ValidateTemplateSyntax(malformed),
 	} {
 		if err == nil {
 			t.Fatalf("%s unexpectedly accepted malformed URL", name)

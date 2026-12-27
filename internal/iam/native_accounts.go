@@ -341,7 +341,7 @@ func updateLocalAccount(ctx context.Context, tx *sql.Tx, actor string, a NativeA
 		err = SyncLegacyPlatformAdminBindingTx(ctx, tx, a.ID, a.IsAdmin, actor)
 	}
 	if err == nil && isAdminChanged {
-		err = RevokeOtherSessionsTx(ctx, tx, a.ID, "")
+		err = RevokeOtherSessionsTx(ctx, tx, a.ID)
 	}
 	return a, action, err
 }

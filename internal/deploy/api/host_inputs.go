@@ -54,6 +54,9 @@ type stepContext struct {
 	run             bool
 }
 
+// hostToken is one reference to a host parameter, optionally with the picked positions.
+var hostToken = regexp.MustCompile(`\$\{([\w]+(?:\.[\w]+)?)(?:\[([0-9](?:,[0-9])*)\])?\}`)
+
 func (c stepContext) hosts(e stepErrors, raw any) []string {
 	text, provided, ok := contract.FormatHostParamValue(raw)
 	if !provided || !ok {
@@ -61,7 +64,7 @@ func (c stepContext) hosts(e stepErrors, raw any) []string {
 		return nil
 	}
 	if strings.Contains(text, "${") {
-		tokens := runconfig.ELBHostToken.FindAllStringSubmatch(text, -1)
+		tokens := hostToken.FindAllStringSubmatch(text, -1)
 		if !contract.HostParameterRegex.MatchString(text) || len(tokens) == 0 {
 			e.config("hosts", "主机参数引用无效")
 			return nil
@@ -112,13 +115,32 @@ func (c stepContext) hosts(e stepErrors, raw any) []string {
 	return hosts
 }
 
+// wholeSeconds reads a timeout that was saved as a number or as digits.
+func wholeSeconds(raw any) (int, bool) {
+	var text string
+	switch value := raw.(type) {
+	case string:
+		text = value
+	case json.Number:
+		text = value.String()
+	case int:
+		text = strconv.Itoa(value)
+	case float64:
+		text = strconv.FormatFloat(value, 'f', -1, 64)
+	default:
+		return 0, false
+	}
+	value, err := strconv.Atoi(text)
+	return value, err == nil && !strings.HasPrefix(text, "+") && value >= 1 && value <= 604800
+}
+
 func hostOptions(e stepErrors, account string) int {
 	if !contract.IACFileUserRegex.MatchString(account) {
 		e.config("execUser", "请选择有效的执行账号")
 	}
 	seconds := e.st.Policy.TimeoutSeconds
 	if raw, ok := e.st.Config["timeout"]; ok {
-		n, valid := runconfig.CloudELBInteger(raw, 604800)
+		n, valid := wholeSeconds(raw)
 		if !valid || (seconds != 0 && n != seconds) {
 			e.config("timeout", "超时须为 1 至 604800 秒且不能与执行策略冲突")
 		} else {

@@ -499,8 +499,7 @@ const unifiedHistoryUnionSQL = ` FROM (
     WHERE u2.status = 'success' AND u2.binary_digest = i.digest AND u2.schema_version = i.schema_version
     ORDER BY u2.seq DESC LIMIT 1),
    ''
-  ) AS matched_release_version,
-  'success' AS legacy_status
+  ) AS matched_release_version
  FROM upgrade_platform_installs i
  WHERE NOT i.hidden
   AND NOT EXISTS(SELECT 1 FROM upgrade_records u WHERE u.installation_id = i.id)
@@ -529,20 +528,19 @@ const unifiedHistoryUnionSQL = ` FROM (
   false AS is_first,
   false AS is_rollback,
   '' AS linked_version,
-  '' AS matched_release_version,
-  CASE WHEN u.status IN ('waiting','queued') THEN 'running' ELSE u.status END AS legacy_status
+  '' AS matched_release_version
  FROM upgrade_records u
  LEFT JOIN upgrade_platform_installs inst ON inst.id = u.installation_id
  WHERE ` + visibleUpgrade + `
-) history WHERE ($1 = '' OR legacy_status = $1)`
+) history`
 
-func queryUnifiedHistory(ctx context.Context, tx *sql.Tx, statusFilter string, limit, offset int64, currentSchema int, runningVersion, runningDigest string) ([]resolvedHistoryRecord, error) {
+func queryUnifiedHistory(ctx context.Context, tx *sql.Tx, currentSchema int, runningVersion, runningDigest string) ([]resolvedHistoryRecord, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT
  row_kind, id, sort, begin_time, end_time, update_time, schema_version, binary_digest,
  raw_build_version, raw_version, raw_status, raw_stage, raw_message, userid,
  installation_id, install_build_version, install_digest, install_schema_version,
  is_first, is_rollback, linked_version, matched_release_version, attempted_bundle, canceled`+unifiedHistoryUnionSQL+`
- ORDER BY begin_time DESC, sort DESC, id LIMIT $2 OFFSET $3`, statusFilter, limit, offset)
+ ORDER BY begin_time DESC, sort DESC, id LIMIT 100`)
 	if err != nil {
 		return nil, err
 	}
@@ -613,13 +611,9 @@ ORDER BY i.seq DESC LIMIT 1`).Scan(
 	return resolveInstallRow(raw, currentSchema, runningVersion, runningDigest), true, nil
 }
 
-func loadVisibleInstallByID(ctx context.Context, tx *sql.Tx, id string, excludeLinked bool, currentSchema int, runningVersion, runningDigest string) (resolvedHistoryRecord, error) {
+func loadVisibleInstallByID(ctx context.Context, tx *sql.Tx, id string, currentSchema int, runningVersion, runningDigest string) (resolvedHistoryRecord, error) {
 	var raw rawHistoryRow
 	raw.RowKind = RecordKindInstallation
-	extraWhere := ""
-	if excludeLinked {
-		extraWhere = " AND NOT EXISTS(SELECT 1 FROM upgrade_records u WHERE u.installation_id = i.id)"
-	}
 	err := tx.QueryRowContext(ctx, `SELECT
  i.id,
  i.seq,
@@ -645,7 +639,7 @@ func loadVisibleInstallByID(ctx context.Context, tx *sql.Tx, id string, excludeL
   ''
  ) AS matched_release_version
 FROM upgrade_platform_installs i
-WHERE i.id = $1 AND NOT i.hidden`+extraWhere, id).Scan(
+WHERE i.id = $1 AND NOT i.hidden AND NOT EXISTS(SELECT 1 FROM upgrade_records u WHERE u.installation_id = i.id)`, id).Scan(
 		&raw.ID, &raw.Sort, &raw.BeginTime, &raw.SchemaVersion, &raw.BinaryDigest,
 		&raw.RawBuildVersion, &raw.IsFirst, &raw.IsRollback, &raw.LinkedVersion, &raw.MatchedReleaseVersion,
 	)

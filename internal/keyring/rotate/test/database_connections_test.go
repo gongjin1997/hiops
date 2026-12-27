@@ -39,10 +39,10 @@ func randomKey(t *testing.T) string {
 func TestDatabaseConnectionsBefore177Postgres(t *testing.T) {
 	db := testkit.Postgres(t)
 	_, ring := connectionRing(t, "new", map[string]string{"new": randomKey(t)})
-	if r, err := rotate.RotateAll(t.Context(), db, ring, "main", 1); err != nil || r.TotalRotated != 0 {
+	if r, err := rotate.RotateAll(t.Context(), db, ring, 1); err != nil || r.TotalRotated != 0 {
 		t.Fatal("missing optional table broke rotation")
 	}
-	if v, err := rotate.VerifyAll(t.Context(), db, ring, "main"); err != nil || !v.OK() || v.TotalChecked != 0 {
+	if v, err := rotate.VerifyAll(t.Context(), db, ring); err != nil || !v.OK() || v.TotalChecked != 0 {
 		t.Fatal("missing optional table broke verification")
 	}
 }
@@ -77,7 +77,7 @@ func TestDatabaseConnectionsResumeAndBindingPostgres(t *testing.T) {
 	}
 	verify := func(ring *keyring.Keyring, active, legacy, failed int64) {
 		t.Helper()
-		r, err := rotate.VerifyAll(ctx, db, ring, "main")
+		r, err := rotate.VerifyAll(ctx, db, ring)
 		if err != nil || r.TotalChecked != 3 || r.ActiveCount != active || r.LegacyCount != legacy || r.FailedCount != failed || int64(len(r.Failures)) != failed {
 			t.Fatalf("unexpected counts checked=%d active=%d old=%d failed=%d", r.TotalChecked, r.ActiveCount, r.LegacyCount, r.FailedCount)
 		}
@@ -101,16 +101,16 @@ func TestDatabaseConnectionsResumeAndBindingPostgres(t *testing.T) {
 	// must leave its entire batch intact but retain earlier committed work.
 	exec("UPDATE env_database_connections SET env_id='west' WHERE id='b'")
 	verify(both, 0, 2, 1)
-	if _, err := rotate.RotateAll(ctx, db, both, "main", 2); err == nil || strings.Contains(err.Error(), "private-") {
+	if _, err := rotate.RotateAll(ctx, db, both, 2); err == nil || strings.Contains(err.Error(), "private-") {
 		t.Fatal("expected safe batch failure")
 	}
 	verify(both, 0, 2, 1)
-	if _, err := rotate.RotateAll(ctx, db, both, "main", 1); err == nil {
+	if _, err := rotate.RotateAll(ctx, db, both, 1); err == nil {
 		t.Fatal("invalid binding was accepted")
 	}
 	verify(both, 1, 1, 1)
 	exec("UPDATE env_database_connections SET env_id='east' WHERE id='b'")
-	r, err := rotate.RotateAll(ctx, db, both, "main", 1)
+	r, err := rotate.RotateAll(ctx, db, both, 1)
 	if err != nil || r.TotalRotated != 2 {
 		t.Fatal("must resume with two remaining rows")
 	}
@@ -131,7 +131,7 @@ func TestDatabaseConnectionsResumeAndBindingPostgres(t *testing.T) {
 	if _, err := dbconn.Lookup(ctx, db, after, "west", "a", ""); err != sql.ErrNoRows {
 		t.Fatal("cross-environment lookup")
 	}
-	if r, err := rotate.RotateAll(ctx, db, fresh, "main", 1); err != nil || r.TotalRotated != 0 {
+	if r, err := rotate.RotateAll(ctx, db, fresh, 1); err != nil || r.TotalRotated != 0 {
 		t.Fatal("rerun must be empty")
 	}
 	// An active header alone is not proof of an authentic record.

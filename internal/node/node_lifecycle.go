@@ -37,7 +37,6 @@ CREATE INDEX relay_node_lifecycle_project ON relay_node_lifecycle(project_id,cre
 `
 
 var errNodeLifecycleBusy = errors.New("节点已有待处理的服务动作")
-var errNodeLifecycleChanged = errors.New("原节点登记已变更，需要重新授权作业")
 var errNodeLifecycleAuthority = errors.New("本地服务控制需要当前环境管理员权限")
 var errNodeLifecycleUnavailable = errors.New("已登记节点停用或主机绑定不唯一")
 
@@ -49,7 +48,6 @@ func nodeLifecycleRejection(err error) (int, string, bool) {
 	}{
 		{errNodeLifecycleAuthority, http.StatusForbidden},
 		{errNodeLifecycleBusy, http.StatusConflict},
-		{errNodeLifecycleChanged, http.StatusConflict},
 		{errNodeLifecycleUnavailable, http.StatusConflict},
 	} {
 		if errors.Is(err, known.err) {
@@ -59,12 +57,8 @@ func nodeLifecycleRejection(err error) (int, string, bool) {
 	return 0, "", false
 }
 
-func (s *Service) QueueNodeAction(r *http.Request, action, hostname, address, nodeID string) (string, bool, error) {
-	return s.QueueCorrelatedNodeAction(r, action, hostname, address, nodeID, "")
-}
-
-func (s *Service) QueueCorrelatedNodeAction(r *http.Request, action, hostname, address, nodeID, correlationID string) (string, bool, error) {
-	if !agentproto.ValidLifecycleAction(action) || nodeID == "" && hostname == "" && address == "" {
+func (s *Service) QueueNodeAction(r *http.Request, action, nodeID string) (string, bool, error) {
+	if !agentproto.ValidLifecycleAction(action) || nodeID == "" {
 		return "", false, nil
 	}
 	root := s.rootService()
@@ -85,38 +79,21 @@ func (s *Service) QueueCorrelatedNodeAction(r *http.Request, action, hostname, a
 	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
 		return "", false, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,environment,name,coalesce(address,''),token_hash,
- disabled_at IS NULL AND retired_at IS NULL FROM node_agents
- WHERE project_id=$1 AND (($4<>'' AND id=$4) OR
- ($4='' AND (($2<>'' AND name=$2) OR ($3<>'' AND address=$3))))
- ORDER BY id LIMIT 2 FOR NO KEY UPDATE`, project, hostname, address, nodeID)
-	if err != nil {
-		return "", false, err
-	}
-	type enrolledTarget struct {
+	var target struct {
 		id, environment, name, address, tokenHash string
 		enabled                                   bool
 	}
-	var targets []enrolledTarget
-	for rows.Next() {
-		var target enrolledTarget
-		if err := rows.Scan(&target.id, &target.environment, &target.name, &target.address, &target.tokenHash, &target.enabled); err != nil {
-			rows.Close()
-			return "", false, err
-		}
-		targets = append(targets, target)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return "", false, err
-	}
-	if err := rows.Close(); err != nil {
-		return "", false, err
-	}
-	if len(targets) == 0 {
+	err = tx.QueryRowContext(ctx, `SELECT id,environment,name,coalesce(address,''),token_hash,
+ disabled_at IS NULL AND retired_at IS NULL FROM node_agents
+ WHERE project_id=$1 AND id=$2 FOR NO KEY UPDATE`, project, nodeID).
+		Scan(&target.id, &target.environment, &target.name, &target.address, &target.tokenHash, &target.enabled)
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
-	if len(targets) != 1 || !targets[0].enabled {
+	if err != nil {
+		return "", false, err
+	}
+	if !target.enabled {
 		return "", true, errNodeLifecycleUnavailable
 	}
 	var isAdmin bool
@@ -130,33 +107,15 @@ func (s *Service) QueueCorrelatedNodeAction(r *http.Request, action, hostname, a
 	if err != nil {
 		return "", true, err
 	}
-	target := targets[0]
 	if err := expireNodeLifecycle(ctx, tx, target.id); err != nil {
 		return "", true, err
-	}
-	if correlationID != "" {
-		var existing bool
-		err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM node_service_operations WHERE id=$1 AND project_id=$2 AND installed_task_id IS NULL AND node_id=$3 AND application=$4 AND actor=$5 AND action=$6 AND environment=$7 AND target_name=$8 AND target_address=$9 AND target_token_hash=$10)", correlationID, project, target.id, app, actor, action, target.environment, target.name, target.address, target.tokenHash).Scan(&existing)
-		if err != nil {
-			return "", true, err
-		}
-		if existing {
-			return correlationID, true, tx.Commit()
-		}
-		var occupied bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM node_service_operations WHERE id=$1)", correlationID).Scan(&occupied); err != nil {
-			return "", true, err
-		}
-		if occupied {
-			return "", true, errNodeLifecycleChanged
-		}
 	}
 	var pending, priorAction, priorApp string
 	var installed bool
 	err = tx.QueryRowContext(ctx, `SELECT id,action,application,installed_task_id IS NOT NULL FROM node_service_operations
  WHERE node_id=$1 AND status IN ('queued','leased')`, target.id).Scan(&pending, &priorAction, &priorApp, &installed)
 	if err == nil {
-		if installed || correlationID != "" || priorAction != action || priorApp != app {
+		if installed || priorAction != action || priorApp != app {
 			return "", true, errNodeLifecycleBusy
 		}
 		return pending, true, tx.Commit()
@@ -164,10 +123,7 @@ func (s *Service) QueueCorrelatedNodeAction(r *http.Request, action, hostname, a
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", true, err
 	}
-	id := correlationID
-	if id == "" {
-		id = store.UID()
-	}
+	id := store.UID()
 	_, err = tx.ExecContext(ctx, `INSERT INTO node_service_operations
  (id,project_id,node_id,application,environment,target_name,target_address,target_token_hash,actor,action,status)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'queued')`, id, project, target.id, app, target.environment, target.name, target.address, target.tokenHash, actor, action)
@@ -351,7 +307,7 @@ func (s *Service) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	trusted := r.Clone(r.Context())
 	trusted.Header.Set("userid", member.ID)
 	trusted.Header.Set("ops-appid", application)
-	id, matched, err := s.QueueNodeAction(trusted, input.Action, "", "", input.NodeID)
+	id, matched, err := s.QueueNodeAction(trusted, input.Action, input.NodeID)
 	if status, message, known := nodeLifecycleRejection(err); known {
 		httpx.Fail(w, status, message)
 		return

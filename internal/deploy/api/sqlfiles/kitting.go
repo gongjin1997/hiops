@@ -104,7 +104,7 @@ func ReadKitting(ctx context.Context, tx *sql.Tx, app, root, rel string) (int64,
 		if !owned || length > maxBytes || declared < 0 || declared > maxBytes {
 			return 0, "", ErrUnavailable
 		}
-		_, body, file, lookupErr := contract.FindTemplateAttachment(ctx, tx, rel, app)
+		body, file, lookupErr := contract.FindTemplateAttachment(ctx, tx, rel, app)
 		if lookupErr != nil {
 			return 0, "", errKitMetadata
 		}

@@ -112,6 +112,8 @@ export const audit = {
     'system.settings.salt.update': '更新 Salt 设置',
     'notification.binding.update': '更新通知绑定',
     'notification.channel.test': '测试通知渠道',
+    'software.artifact.create': '登记软件制品',
+    'software.artifact.delete': '删除软件制品',
     'software.release.record': '登记软件版本',
     'workflow.version': '保存编排修订',
     'workflow.run': '启动编排运行',
@@ -367,6 +369,7 @@ export const audit = {
     upgrade: '平台升级',
     platform_upgrade: '平台升级',
     upgrade_leftover: '升级遗留',
+    'software.artifact': '软件制品',
     'software.release': '软件版本',
   } as Record<string, string>,
 }

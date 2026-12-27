@@ -79,7 +79,7 @@ func ProbeRegistry(ctx context.Context, base, credentials, caCertPEM string, all
 	if endpoint.Scheme != "https" && !(endpoint.Scheme == "http" && (allowHTTP || endpoint.Hostname() == "localhost" || (ip != nil && ip.IsLoopback()))) {
 		return errors.New("镜像仓库需要 HTTPS 或本机 HTTP")
 	}
-	client, err := RegistryHTTPClient(effectiveCA, endpoint.String(), auth.TokenRealm)
+	client, err := RegistryHTTPClient(effectiveCA)
 	if err != nil {
 		return err
 	}

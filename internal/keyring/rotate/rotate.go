@@ -10,11 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/recordformat"
+	"hiops/internal/store"
 	"strings"
 
-	"github.com/lib/pq"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
+
+	"github.com/lib/pq"
 )
 
 const DefaultBatchSize = 100
@@ -41,10 +43,7 @@ type envScope struct {
 	schema string
 }
 
-func discoverEnvScopes(ctx context.Context, db *sql.DB, installedEnv string) (string, []envScope, error) {
-	if strings.TrimSpace(installedEnv) == "" {
-		installedEnv = "main"
-	}
+func discoverEnvScopes(ctx context.Context, db *sql.DB) (string, []envScope, error) {
 	var rootSchema string
 	if err := db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&rootSchema); err != nil {
 		return "", nil, err
@@ -78,7 +77,7 @@ func discoverEnvScopes(ctx context.Context, db *sql.DB, installedEnv string) (st
 				continue
 			}
 			seenNS[ns] = true
-			if envID == installedEnv {
+			if envID == store.InstalledEnvironment {
 				hasInstalled = true
 			}
 			scopes = append(scopes, envScope{envID: envID, schema: ns})
@@ -88,7 +87,7 @@ func discoverEnvScopes(ctx context.Context, db *sql.DB, installedEnv string) (st
 		}
 	}
 	if !hasInstalled && !seenNS[rootSchema] {
-		scopes = append([]envScope{{envID: installedEnv, schema: rootSchema}}, scopes...)
+		scopes = append([]envScope{{envID: store.InstalledEnvironment, schema: rootSchema}}, scopes...)
 	}
 	return rootSchema, scopes, nil
 }
@@ -146,14 +145,14 @@ func parameterOwner(paramType, appID, mapping, keyName string) string {
 // environment schemas using kr's active key in resumable batches.
 // If any single row cannot be decrypted, rotation stops immediately and names
 // the exact schema, table, row ID, and owner so no unreadable record is skipped.
-func RotateAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, installedEnv string, batchSize int) (RotateReport, error) {
+func RotateAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, batchSize int) (RotateReport, error) {
 	if kr == nil {
 		return RotateReport{}, keyring.ErrNoKey
 	}
 	if batchSize <= 0 {
 		batchSize = DefaultBatchSize
 	}
-	rootSchema, scopes, err := discoverEnvScopes(ctx, db, installedEnv)
+	rootSchema, scopes, err := discoverEnvScopes(ctx, db)
 	if err != nil {
 		return RotateReport{}, err
 	}
@@ -187,7 +186,7 @@ func RotateAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, installedEn
 		}
 		addCount("platform", task.name, n)
 	}
-	root := envScope{envID: installedEnv, schema: rootSchema}
+	root := envScope{envID: store.InstalledEnvironment, schema: rootSchema}
 	for _, st := range textStores {
 		if !st.control {
 			continue

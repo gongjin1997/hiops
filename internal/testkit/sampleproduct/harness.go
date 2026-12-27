@@ -596,13 +596,13 @@ func (h *ClusterHarness) RegisterApproveAndSyncScripts(scripts []ScriptEntry, ex
 	return ids
 }
 
-// StartScheduler starts a unified background scheduler runner with the given owner ID
+// StartScheduler starts a unified background scheduler runner
 // and returns a stop function that cancels and waits for clean shutdown.
-func (h *ClusterHarness) StartScheduler(owner string) func() {
+func (h *ClusterHarness) StartScheduler() func() {
 	h.T.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	runner := h.Server.SchedulerRunnerWithOwner(owner)
+	runner := h.Server.SchedulerRunner()
 	go func() {
 		defer close(done)
 		runner.Run(ctx)

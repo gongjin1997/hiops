@@ -21,7 +21,7 @@ INSERT INTO flow_runs VALUES ('main', 'run-1', 'running'), ('main', 'run-2', 'ca
 		t.Fatal(err)
 	}
 	var advanced atomic.Int32
-	r := scheduler.NewRunner(db, "r15")
+	r := scheduler.NewRunner(db)
 	if err := flow.RegisterScheduledTasks(r, flow.ScheduledTasksDeps{
 		ControlDB:          db,
 		ExecuteDueSchedule: nil,

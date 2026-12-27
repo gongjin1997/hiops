@@ -61,7 +61,7 @@ func creationAudit(scope catalog.Scope, host catalog.Doc) audit.Event {
 }
 
 func insertHost(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.Doc) error {
-	if err := catalog.Persist(ctx, tx, catalog.HostKind, host, true); err != nil {
+	if err := catalog.Persist(ctx, tx, catalog.HostKind, host); err != nil {
 		return err
 	}
 	return audit.RecordEnv(ctx, tx, creationAudit(scope, host))

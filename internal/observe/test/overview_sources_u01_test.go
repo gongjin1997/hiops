@@ -134,7 +134,7 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 
 	t.Run("IndependentKindsAndParentIDs", func(t *testing.T) {
 		env, _ := u01CreateEnv(t, h, "u01-kinds")
-		for _, kind := range []string{execution.KindWorkflow, execution.KindServiceCheck, execution.KindRelease, execution.KindDeliveryVerify, execution.KindContainerDeploy} {
+		for _, kind := range []string{execution.KindWorkflow, "service_check", execution.KindRelease, execution.KindDeliveryVerify, execution.KindContainerDeploy} {
 			u01SeedExecRun(t, h.DB, env, "run-"+kind, kind, "same-source", "succeeded", when)
 			u01SeedExecRun(t, h.DB, env, "child-"+kind, kind, "same-source", "failed", when)
 		}
