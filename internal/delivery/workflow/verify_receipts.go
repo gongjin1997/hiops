@@ -35,9 +35,9 @@ func verifyStepMeta(step *execution.Step) *verifyStepInputMeta {
 	return &meta
 }
 
-// A skipped dependency can unblock a DAG, but is not a successful check.
-// An operator's explicit skip never creates a check step.
-func verificationSucceeded(status string) bool {
+// A skipped dependency can unblock a DAG. A successful deployment or
+// health check always needs an actual success receipt.
+func receiptSucceeded(status string) bool {
 	return status == execution.StatusSucceeded || status == execution.StatusSucceededWithWarnings
 }
 
@@ -58,7 +58,7 @@ func (meta *verifyStepInputMeta) outcome(target *execution.Target) CheckOutcome 
 	if strings.TrimSpace(out.Target) == "" {
 		out.Target = meta.Check.Target
 	}
-	out.Passed = verificationSucceeded(target.Status)
+	out.Passed = receiptSucceeded(target.Status)
 	if target.Status == execution.StatusSkipped {
 		out.Message = "内核跳过了本项检查，请重新调测"
 	} else if strings.TrimSpace(out.Message) == "" {

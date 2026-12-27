@@ -126,11 +126,8 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 	if err != nil {
 		return Project{}, err
 	}
-	if proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束，不可重新调测"}
-	}
-	if proj.Status == StatusRunning || proj.Status == StatusVerifying {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "执行未完成或有失败项，先处理执行结果"}
+	if err := ValidateProjectCommandState("verify", proj.Status, proj.PlanFrozen); err != nil {
+		return Project{}, err
 	}
 	// A new check replaces the active run binding. Retain the old one
 	// while either run is still awaiting a terminal receipt.
@@ -151,28 +148,25 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 // direct verification and a check-only start commit here, exactly once.
 func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem, actorID, actorName, actorType string) (Project, error) {
 	envID, projectID := proj.EnvID, proj.ID
-	if len(items) == 0 {
+	if len(items) == 0 || proj.PlanDigest == "" {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "尚未生成交付计划，无法执行验证"}
 	}
 
-	// B17 #1: Precondition — execution must have ended AND every executable item must be succeeded or waived!
-	if proj.Scenario != ScenarioDialingTest {
-		for _, it := range items {
-			if it.Action == ActionSkip || it.Action == ActionCheck || it.executionWaived() {
-				continue
-			}
-			if !execution.IsSuccessLikeStatus(it.ExecutionStatus) {
-				return Project{}, &GateError{
-					Status:  http.StatusConflict,
-					Message: "执行未完成或有失败项，先处理执行结果",
-					Violations: []httpx.GateViolation{{
-						Gate:    "verify_precondition",
-						Code:    "EXECUTION_NOT_READY",
-						Message: fmt.Sprintf("服务 %s（%s）执行状态为 %s，未成功且未豁免", it.ServiceName, it.TargetKey, it.ExecutionStatus),
-						Target:  it.TargetKey,
-					}},
-				}
-			}
+	// A check-only item never deploys. For every other executable item
+	// require a success receipt or a recorded decision, in every scenario.
+	for _, it := range items {
+		if it.Action == ActionSkip || it.Action == ActionCheck || it.executionWaived() || receiptSucceeded(it.ExecutionStatus) {
+			continue
+		}
+		return Project{}, &GateError{
+			Status:  http.StatusConflict,
+			Message: "执行未完成或有失败项，先处理执行结果",
+			Violations: []httpx.GateViolation{{
+				Gate:    "verify_precondition",
+				Code:    "EXECUTION_NOT_READY",
+				Message: fmt.Sprintf("服务 %s（%s）执行状态为 %s，未成功且未豁免", it.ServiceName, it.TargetKey, it.ExecutionStatus),
+				Target:  it.TargetKey,
+			}},
 		}
 	}
 
@@ -211,7 +205,7 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 			skipped++
 			continue
 		}
-		if it.Waived && (it.Action == ActionCheck || execution.IsSuccessLikeStatus(it.ExecutionStatus)) {
+		if it.Waived && (it.Action == ActionCheck || !it.executionWaived()) {
 			writes.previousCheckWaivers = append(writes.previousCheckWaivers, it.ID)
 		}
 		if it.Action == ActionRemove {

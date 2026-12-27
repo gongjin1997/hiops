@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,10 +26,63 @@ func seedCheckVersion(t *testing.T, h *sampleproduct.ClusterHarness) {
 func prepareVerification(t *testing.T, h *sampleproduct.ClusterHarness, name string, configured bool) (string, string) {
 	t.Helper()
 	id, path := readyAcceptance(t, h, name)
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='planned',current_step='verify' WHERE id=$1`, id)
+	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='planned',current_step='execute' WHERE id=$1`, id)
 	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET check_status='pending',target_key='host:'||id,
  to_version_id=CASE WHEN $2 THEN 'checks' ELSE '' END,to_version=CASE WHEN $2 THEN '1.0' ELSE '' END WHERE project_id=$1`, id, configured)
 	return id, path + "/actions/verify"
+}
+
+func TestDeliveryVerifyEligibilityPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"draft", false}, {"no-digest", false}, {"no-items", false}, {"unfinished", false},
+		{"skipped", false}, {"waived", true}, {"planned-skip", true}, {"check-only", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, path := prepareVerification(t, h, tc.name, false)
+			switch tc.name {
+			case "draft":
+				planExec(t, h.DB, "UPDATE delivery_v2_projects SET status='draft' WHERE id=$1", id)
+			case "no-digest":
+				planExec(t, h.DB, "UPDATE delivery_v2_projects SET plan_digest='' WHERE id=$1", id)
+			case "no-items":
+				planExec(t, h.DB, "DELETE FROM delivery_v2_plan_items WHERE project_id=$1", id)
+			case "unfinished":
+				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install',execution_status='pending' WHERE project_id=$1", id)
+			case "skipped", "waived", "planned-skip":
+				planExec(t, h.DB, "UPDATE delivery_v2_projects SET scenario='deploy',current_step='verify' WHERE id=$1", id)
+				planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='skipped',
+ action=CASE WHEN $2 THEN 'skip' ELSE 'install' END, waived=$3 WHERE project_id=$1`, id, tc.name == "planned-skip", tc.name == "waived")
+			}
+			var p workflow.Project
+			h.API("GET", strings.TrimSuffix(path, "/actions/verify"), nil, 200, &p)
+			if (tc.name == "unfinished" || tc.name == "no-items") && slices.Contains(p.AllowedActions, "start") {
+				t.Errorf("invalid check-only plan can start: %v", p.AllowedActions)
+			}
+			if slices.Contains(p.AllowedActions, "verify") != tc.want {
+				t.Errorf("actions=%v want verify=%t", p.AllowedActions, tc.want)
+			}
+			before := planState(t, h)
+			resp := h.DoRaw("POST", path, map[string]any{}, nil)
+			resp.Body.Close()
+			if tc.want {
+				if resp.StatusCode != 200 {
+					t.Errorf("verify status=%d", resp.StatusCode)
+				}
+				if tc.name == "waived" {
+					h.API("GET", strings.TrimSuffix(path, "/actions/verify"), nil, 200, &p)
+					if len(p.PlanItems) != 1 || !p.PlanItems[0].Waived || !p.Summary.CanAccept {
+						t.Error("verification discarded a deployment waiver")
+					}
+				}
+			} else if resp.StatusCode != 409 || before != planState(t, h) {
+				t.Errorf("verify status=%d changed=%t", resp.StatusCode, before != planState(t, h))
+			}
+		})
+	}
 }
 
 func TestDeliveryVerifyAtomicPostgres(t *testing.T) {
@@ -106,8 +160,9 @@ func TestDeliveryVerifyBatchPostgres(t *testing.T) {
 			}
 			planExec(t, h.DB, `INSERT INTO exec_runs(id,env_id,kind,source_ref,status) VALUES($1,$2,'delivery_verify',$1,'succeeded')`, id, h.EnvID)
 			planExec(t, h.DB, `UPDATE delivery_v2_projects SET verify_run_id=id WHERE id=$1`, id)
-			planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,seq,action,to_version_id,to_version)
- SELECT $1||'-'||n::text,$1,$2,'worker','host:'||n::text,n,CASE n WHEN 1 THEN 'skip' WHEN 2 THEN 'remove' ELSE 'check' END,'checks','1.0'
+			planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,seq,action,to_version_id,to_version,execution_status)
+ SELECT $1||'-'||n::text,$1,$2,'worker','host:'||n::text,n,CASE n WHEN 1 THEN 'skip' WHEN 2 THEN 'remove' ELSE 'check' END,'checks','1.0',
+ CASE WHEN n=2 THEN 'succeeded' ELSE 'skipped' END
  FROM generate_series(1,96) n`, id, h.EnvID)
 			planExec(t, h.DB, `CREATE OR REPLACE FUNCTION count_verify_updates() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN INSERT INTO verify_updates SELECT count(*) FROM changed; RETURN NULL; END $$;
@@ -153,7 +208,7 @@ func BenchmarkDeliveryVerifyPostgres(b *testing.B) {
 	for _, n := range []int{1, 100, 1000} {
 		name := fmt.Sprintf("verify-%d", n)
 		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,plan_digest)
- VALUES($1,$2,$1,'sample',$3,'planned','verify','plan')`, name, h.EnvID, workflow.ScenarioDialingTest); err != nil {
+ VALUES($1,$2,$1,'sample',$3,'planned','execute','plan')`, name, h.EnvID, workflow.ScenarioDialingTest); err != nil {
 			b.Fatal(err)
 		}
 		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,seq,action)

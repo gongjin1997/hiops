@@ -279,6 +279,11 @@ func (sum ProjectSummary) hasExecutionBlocker() bool {
 	return sum.UnconfirmedItems > 0 || sum.FailedItems > 0 || sum.CancelledItems > 0
 }
 
+func (sum ProjectSummary) deploymentComplete() bool {
+	return sum.RunningItems == 0 && !sum.hasExecutionBlocker() &&
+		sum.SucceededItems+sum.WaivedItems == sum.ExecutableItems
+}
+
 func (sum ProjectSummary) executionBlocker(items []PlanItem) string {
 	var reasons []string
 	if sum.UnconfirmedItems > 0 {
@@ -412,18 +417,15 @@ func pendingRemoval(items []PlanItem) bool {
 	})
 }
 
-func (ec EvalContext) nextStep(expected string) (string, error) {
-	cur := ec.Project.CurrentStep
-	if cur == "deploy_run" || cur == "verify" {
-		cur = "execute"
-	}
-	if expected != "" && expected != cur && expected != ec.Project.CurrentStep {
-		return "", &GateError{Status: http.StatusConflict, Message: "工程步骤已被其他操作改变，请刷新后再试"}
-	}
-	steps := EvaluateStepTree(ec)
+// Only a child registered under this scenario can advance its parent.
+// The request may name that parent or the actual child, never a sibling.
+func nextProjectStep(steps []StepNode, current, expected string) (string, error) {
 	for i, node := range steps {
-		if node.Key != cur {
+		if node.Key != current && !slices.ContainsFunc(node.Children, func(child StepNode) bool { return child.Key == current }) {
 			continue
+		}
+		if expected != "" && expected != node.Key && expected != current {
+			return "", &GateError{Status: http.StatusConflict, Message: "工程步骤已被其他操作改变，请刷新后再试"}
 		}
 		if i+1 == len(steps) {
 			return "", &GateError{Status: http.StatusConflict, Message: "工程已到最后一步，不能继续推进"}
@@ -507,8 +509,7 @@ func (ec EvalContext) evaluateChecks(node *StepNode, hasPlan, checksDone bool) {
 func applyStepEvaluation(node *StepNode, ec EvalContext) {
 	hasPlan := len(ec.PlanItems) > 0 && ec.Project.PlanDigest != ""
 	precheckOK := ec.Project.Scenario == ScenarioDialingTest || ec.PrecheckOK
-	execDone := ec.Summary.RunningItems == 0 && !ec.Summary.hasExecutionBlocker() &&
-		(ec.Summary.ExecutableItems == 0 || ec.Summary.SucceededItems+ec.Summary.WaivedItems >= ec.Summary.ExecutableItems)
+	execDone := ec.Summary.deploymentComplete()
 	checksDone := ec.Summary.ChecksFailed == 0 && ec.Summary.ChecksPending == 0 && ec.Project.Status != StatusVerifyFailed
 	if ec.Project.Status == StatusAccepted {
 		node.Status, node.GateSatisfied = StepStatusDone, true
@@ -613,7 +614,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.Status = StepStatusActive
 			node.GateReason = manualRemovalReason
 			node.ActionHint = manualRemovalReason
-		case ec.Summary.ExecutableItems > 0 && ec.Summary.SucceededItems+ec.Summary.WaivedItems >= ec.Summary.ExecutableItems:
+		case ec.Summary.ExecutableItems > 0 && execDone:
 			node.Status = StepStatusDone
 			node.GateSatisfied = true
 		case ec.Summary.ExecutableItems == 0 && hasPlan:
@@ -631,6 +632,8 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 		} else if ec.Project.Status == StatusVerifying {
 			node.Status = StepStatusActive
 			node.GateReason = "服务验证进行中"
+		} else if execDone && checksDone && hasPlan && missingExecutionSnapshot(ec.Project, ec.PlanItems) {
+			node.Status, node.GateReason = StepStatusBlocked, missingVerificationSnapshot
 		} else if execDone && checksDone && hasPlan {
 			node.Status = StepStatusDone
 			node.GateSatisfied = true

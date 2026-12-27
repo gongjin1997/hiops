@@ -93,7 +93,7 @@ type StepNode struct {
 
 // Project represents one Track-2 delivery workflow project.
 type Project struct {
-	canAbandon                 bool
+	hasUnsettledRun            bool
 	ID                         string                  `json:"id"`
 	EnvID                      string                  `json:"envId"`
 	Name                       string                  `json:"name"`

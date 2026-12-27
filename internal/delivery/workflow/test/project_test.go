@@ -602,7 +602,13 @@ func TestDeliveryAdvancePostgres(t *testing.T) {
 		{"dial", workflow.ScenarioDialingTest, "scene_confirm", "scene_confirm", "execute", 200},
 		{"verify", workflow.ScenarioDeploy, "verify", "execute", "accept", 200},
 		{"dialing", workflow.ScenarioDialingTest, "execute", "execute", "accept", 200},
+		{"dialing-verify", workflow.ScenarioDialingTest, "verify", "execute", "", 409},
+		{"dialing-deploy", workflow.ScenarioDialingTest, "deploy_run", "execute", "", 409},
+		{"prepare-child", workflow.ScenarioDeploy, "precheck", "prepare", "", 422},
+		{"upgrade-child", workflow.ScenarioUpgrade, "deploy_run", "deploy_run", "accept", 200},
+		{"sibling", workflow.ScenarioUpgrade, "deploy_run", "verify", "", 409},
 		{"missing", workflow.ScenarioDialingTest, "execute", "execute", "", 422},
+		{"deploy-missing", workflow.ScenarioDeploy, "verify", "verify", "", 422},
 		{"live", workflow.ScenarioDialingTest, "execute", "execute", "", 409},
 		{"blocked", workflow.ScenarioDeploy, "prepare", "", "", 422},
 		{"stale", workflow.ScenarioDeploy, "scene_confirm", "prepare", "", 409},
@@ -611,6 +617,9 @@ func TestDeliveryAdvancePostgres(t *testing.T) {
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			path := seedAdvance(t, h, tc.id, tc.scenario, tc.step)
+			if tc.id == "deploy-missing" {
+				planExec(t, h.DB, "UPDATE delivery_v2_projects SET plan_frozen=true WHERE id=$1", tc.id)
+			}
 			if tc.id == "live" || tc.id == "missing" {
 				if tc.id == "live" {
 					// Satisfy the snapshot gate before exercising the terminal run lock.
@@ -621,6 +630,22 @@ func TestDeliveryAdvancePostgres(t *testing.T) {
 				}
 				planExec(t, h.DB, "UPDATE delivery_v2_projects SET current_step='execute',verify_run_id=$1 WHERE id=$1", tc.id)
 				planExec(t, h.DB, "INSERT INTO exec_runs(id,env_id,source_ref,kind,status) VALUES($1,$2,$1,'delivery_verify','running')", tc.id, h.EnvID)
+			}
+			var detail workflow.Project
+			h.API(http.MethodGet, strings.TrimSuffix(path, "/actions/next"), nil, 200, &detail)
+			// A stale step sent by a caller does not disable the current action.
+			if want := tc.code == 200 || tc.id == "stale" || tc.id == "sibling"; slices.Contains(detail.AllowedActions, "next") != want {
+				t.Errorf("step=%s actions=%v want next=%t", detail.CurrentStep, detail.AllowedActions, want)
+			}
+			if tc.id == "live" {
+				for _, key := range []string{"verify", "accept", "abandon", "start", "retry", "replan"} {
+					if slices.Contains(detail.AllowedActions, key) {
+						t.Errorf("unsettled verification still offers %s", key)
+					}
+				}
+				if detail.Summary.CanAccept || detail.Summary.AcceptBlocker == "" {
+					t.Error("missing acceptance blocker for active verification")
+				}
 			}
 			before := planState(t, h)
 			req := map[string]string{}

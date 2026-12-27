@@ -277,9 +277,12 @@ const projectClosureColumns = `
 
 func (p *Project) setClosureState(report, deployment, verification string) {
 	p.AcceptanceReportID = report
-	p.canAbandon = report == "" && commandAllowedStatuses["abandon"][p.Status] &&
-		(p.ExecutionRunID == "" || execution.IsTerminalStatus(deployment)) &&
-		(p.VerifyRunID == "" || execution.IsTerminalStatus(verification))
+	p.hasUnsettledRun = p.ExecutionRunID != "" && !execution.IsTerminalStatus(deployment) ||
+		p.VerifyRunID != "" && !execution.IsTerminalStatus(verification)
+}
+
+func (p Project) canAbandon() bool {
+	return p.AcceptanceReportID == "" && !p.hasUnsettledRun && commandAllowedStatuses["abandon"][p.Status]
 }
 
 func (s *Service) listProjects(ctx context.Context, q projectFilter, after projectCursor, limit int) (projectPage, error) {
@@ -313,7 +316,7 @@ ORDER BY created_at DESC,id DESC LIMIT $7`, q.env, q.scenario, q.status, q.searc
 		}
 		decorateProjectMeta(&p)
 		p.setClosureState(report, deployment, verification)
-		if p.canAbandon {
+		if p.canAbandon() {
 			p.AllowedActions = []string{"abandon"}
 		}
 		page.Items = append(page.Items, p)
@@ -1178,7 +1181,7 @@ func (s *Service) finishVerifyRunTx(ctx context.Context, tx *sql.Tx, proj Projec
 	}
 	nextStatus := StatusPendingAcceptance
 	nextStep := "accept"
-	if summary.TotalItems == summary.ChecksSkipped || summary.ChecksFailed > 0 || summary.ChecksPending > 0 || !verificationSucceeded(run.Status) {
+	if summary.TotalItems == summary.ChecksSkipped || summary.ChecksFailed > 0 || summary.ChecksPending > 0 || !receiptSucceeded(run.Status) {
 		nextStatus = StatusVerifyFailed
 		nextStep = proj.verificationStep()
 	}
@@ -1617,7 +1620,7 @@ func (s *Service) AdvanceNextStep(ctx context.Context, envID, projectID, expecte
 	ec := s.projectEvaluation(ctx, before, stopReason)
 	ec.PlanItems = before.PlanItems
 	ec.Summary = computeProjectSummary(before, before.PlanItems)
-	next, err := ec.nextStep(expectedStep)
+	next, err := nextProjectStep(EvaluateStepTree(ec), before.CurrentStep, expectedStep)
 	if err != nil {
 		return Project{}, err
 	}
@@ -1929,7 +1932,7 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 		sum.AcceptBlocker = sum.executionBlocker(items)
 	case pendingRemoval(items):
 		sum.AcceptBlocker = manualRemovalReason
-	case sum.ExecutableItems > 0 && sum.SucceededItems+sum.WaivedItems < sum.ExecutableItems:
+	case !sum.deploymentComplete():
 		sum.AcceptBlocker = "存在尚未执行的服务计划项"
 	case sum.ChecksFailed > 0:
 		sum.AcceptBlocker = withDetail(fmt.Sprintf("存在 %d 项服务健康检查未通过，请修复重测或带理由豁免", sum.ChecksFailed), firstCheckFailure(items))
@@ -1939,6 +1942,8 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 		sum.AcceptBlocker = failedVerification
 	case missingExecutionSnapshot(proj, items):
 		sum.AcceptBlocker = "未找到执行时的参数快照，不能验收"
+	case proj.hasUnsettledRun:
+		sum.AcceptBlocker = "工程关联的执行或调测尚未结束或记录不完整"
 	default:
 		sum.CanAccept = true
 	}
@@ -1953,22 +1958,22 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 	if proj.editablePlan() {
 		actions = append(actions, "plan")
 	}
-	if proj.PlanDigest != "" && (proj.Status == StatusPlanned || proj.Status == StatusFailed || proj.Status == StatusStopped) {
+	if !proj.hasUnsettledRun && proj.PlanDigest != "" && commandAllowedStatuses["replan"][proj.Status] && sum.UnconfirmedItems == 0 {
 		actions = append(actions, "replan")
 	}
-	missingSnapshot := missingExecutionSnapshot(proj, proj.PlanItems)
-	if proj.PlanDigest != "" && precheckOK && commandAllowedStatuses["start"][proj.Status] && sum.UnconfirmedItems == 0 &&
-		!pendingRemoval(proj.PlanItems) && !(proj.Scenario == ScenarioDialingTest && missingSnapshot) {
+	hasPlan := proj.PlanDigest != "" && len(proj.PlanItems) != 0
+	canVerify := hasPlan && !proj.hasUnsettledRun && sum.deploymentComplete() && !missingExecutionSnapshot(proj, proj.PlanItems)
+	if hasPlan && !proj.hasUnsettledRun && precheckOK && commandAllowedStatuses["start"][proj.Status] && sum.UnconfirmedItems == 0 &&
+		!pendingRemoval(proj.PlanItems) && (proj.Scenario != ScenarioDialingTest || canVerify) {
 		actions = append(actions, "start")
 	}
-	if proj.PlanDigest != "" && commandAllowedStatuses["verify"][proj.Status] &&
-		sum.SucceededItems+sum.WaivedItems >= sum.ExecutableItems && !missingSnapshot {
+	if canVerify && commandAllowedStatuses["verify"][proj.Status] {
 		actions = append(actions, "verify")
 	}
 	if proj.Status == StatusRunning || proj.Status == StatusVerifying {
 		actions = append(actions, "stop")
 	}
-	if commandAllowedStatuses["retry"][proj.Status] && sum.UnconfirmedItems == 0 && slices.ContainsFunc(proj.PlanItems, retryableItem) {
+	if !proj.hasUnsettledRun && commandAllowedStatuses["retry"][proj.Status] && sum.UnconfirmedItems == 0 && slices.ContainsFunc(proj.PlanItems, retryableItem) {
 		actions = append(actions, "retry")
 	}
 	if commandAllowedStatuses["skip"][proj.Status] {
@@ -1992,8 +1997,10 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 	if sum.CanAccept && commandAllowedStatuses["accept"][proj.Status] {
 		actions = append(actions, "accept")
 	}
-	actions = append(actions, "next")
-	if proj.canAbandon {
+	if next, err := nextProjectStep(proj.StepTree, proj.CurrentStep, ""); err == nil && (next != "accept" || !proj.hasUnsettledRun) {
+		actions = append(actions, "next")
+	}
+	if proj.canAbandon() {
 		actions = append(actions, "abandon")
 	}
 	return actions
