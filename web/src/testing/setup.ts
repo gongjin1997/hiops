@@ -1,6 +1,12 @@
 // Vitest 的 jsdom 环境补齐组件库依赖的浏览器接口。
+import { configure } from '@testing-library/dom'
 import { toast as sonner } from 'sonner'
 import { afterEach } from 'vitest'
+
+// 并行运行时，懒加载路由、读取本地文件和渲染弹层可能跨过默认的 1 秒。
+// 仍按 DOM 变化立即检查断言，各用例显式设置的时间限制优先。
+configure({ asyncUtilTimeout: 3000 })
+
 class ResizeObserverStub {
   observe() {}
   unobserve() {}
