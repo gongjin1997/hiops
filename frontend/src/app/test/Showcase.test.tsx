@@ -49,6 +49,8 @@ describe('组件总览', () => {
     mount()
     const list = within(screen.getByRole('list', { name: T.hostList }))
     const rows = list.getAllByRole('button')
+    expect(rows).toHaveLength(24)
+    expect(rows.at(-1)?.textContent).toContain('web-24')
     expect(rows.at(-1)?.getAttribute('aria-current')).toBe('true')
     const search = screen.getByPlaceholderText(T.hostSearch)
     fireEvent.change(search, { target: { value: 'WEB-01' } })

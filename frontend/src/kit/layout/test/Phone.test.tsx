@@ -406,3 +406,32 @@ it('侧栏本地搜索未命中当前项时，只过滤抽屉，手机标题仍�
   expect(picker.textContent).toContain('全部标签13')
   expect(onSelect).not.toHaveBeenCalled()
 })
+
+it('手机长侧栏只滚动列表，搜索和新建都在滚动区外', async () => {
+  const items = Array.from({ length: 60 }, (_, i) => ({ key: String(i), label: '分组' + i }))
+  render(
+    <SideList
+      label="标签"
+      groups={[{ items }]}
+      selected="59"
+      onSelect={vi.fn()}
+      search={{ value: '', onChange: vi.fn(), placeholder: '搜索标签' }}
+      create={{ label: '新建标签', onClick: vi.fn() }}
+    />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: /标签.*分组59/ }))
+  const dialog = await screen.findByRole('dialog')
+  const sheet = within(dialog)
+  const scroll = sheet.getByRole('list').closest('.overflow-auto')
+  const body = scroll?.closest('.overflow-y-hidden')
+  expect(body?.classList.contains('flex')).toBe(true)
+  expect(body?.classList.contains('flex-col')).toBe(true)
+  expect(scroll?.contains(sheet.getByText('分组59'))).toBe(true)
+  for (const control of [
+    sheet.getByRole('searchbox'),
+    sheet.getByRole('button', { name: '新建标签' }),
+  ]) {
+    expect(body?.contains(control)).toBe(true)
+    expect(scroll?.contains(control)).toBe(false)
+  }
+})

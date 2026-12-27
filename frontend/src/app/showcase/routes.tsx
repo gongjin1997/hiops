@@ -150,10 +150,15 @@ function Overlays() {
   )
 }
 
+const HOSTS = Array.from({ length: 24 }, (_, i) => {
+  const name = 'web-' + String(i + 1).padStart(2, '0')
+  return { key: name, label: name, hint: ROWS[i % ROWS.length].owner }
+})
+
 function NavigationSample() {
   const [query] = useSearchParams()
   const [ready, setReady] = useState(false)
-  const [picked, setPicked] = useState(ROWS[ROWS.length - 1].id)
+  const [picked, setPicked] = useState(HOSTS[HOSTS.length - 1].key)
   const [hostSearch, setHostSearch] = useState('')
   const tabs = msg.admin.integrations.tabs
   const sections = Object.entries(tabs)
@@ -193,7 +198,7 @@ function NavigationSample() {
             groups={[
               {
                 label: T.hostList,
-                items: ROWS.map(({ id, owner }) => ({ key: id, label: id, hint: owner })),
+                items: HOSTS,
               },
             ]}
             selected={picked}

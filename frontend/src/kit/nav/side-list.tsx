@@ -111,7 +111,7 @@ export function SideList(props: SideListProps) {
         side="bottom"
         title={label}
         onClose={() => setOpen(false)}
-        bodyClassName="p-0"
+        bodyClassName="flex flex-col overflow-y-hidden p-0"
       >
         <Body
           {...props}
