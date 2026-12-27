@@ -2229,7 +2229,8 @@ FROM delivery_v2_plan_items WHERE project_id=$1 ORDER BY seq ASC FOR UPDATE`, pr
 // deletes it from delivery_live_inventory, and advances the project if all items are finished (B13).
 func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, planItemID, reason, actorID, actorName, actorType string) (Project, error) {
 	reason = reasonOrDefault(reason)
-	if strings.TrimSpace(planItemID) == "" {
+	planItemID = strings.TrimSpace(planItemID)
+	if planItemID == "" {
 		return Project{}, httpx.Rejection("planItemId 不能为空")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -2249,7 +2250,7 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, plan
 	var it PlanItem
 	if err := tx.QueryRowContext(ctx, `SELECT service_name, target_key, action, execution_status,
  from_version, to_version, to_version_id, artifact_digest, script_name
- FROM delivery_v2_plan_items WHERE id=$1 AND project_id=$2 FOR UPDATE`, planItemID, projectID).Scan(
+ FROM delivery_v2_plan_items WHERE id=$1 AND project_id=$2 AND env_id=$3 FOR UPDATE`, planItemID, projectID, envID).Scan(
 		&it.ServiceName, &it.TargetKey, &it.Action, &it.ExecutionStatus,
 		&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.ArtifactDigest, &it.ScriptName,
 	); err != nil {
@@ -2269,9 +2270,9 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, plan
 		return Project{}, err
 	}
 	svcName, targetKey := it.ServiceName, it.TargetKey
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_plan_items
  SET execution_status='succeeded', check_status='passed', reason='已人工确认下线', waive_reason=$3, waived_by=$4, waived_at=now(), finished_at=now()
- WHERE id=$1 AND project_id=$2`, planItemID, projectID, reason, actorID); err != nil {
+ WHERE id=$1 AND project_id=$2 AND env_id=$5 AND execution_status=$6`, planItemID, projectID, reason, actorID, envID, ExecStatusPendingManualConfirm); err != nil {
 		return Project{}, err
 	}
 	who := strings.TrimSpace(actorName)
@@ -2285,15 +2286,15 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, plan
 		return Project{}, err
 	}
 
-	var unfinished int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_plan_items
- WHERE project_id=$1 AND action NOT IN ('skip','check') AND waived=false
-   AND execution_status NOT IN ('succeeded','succeeded_with_warnings','skipped')`, projectID).Scan(&unfinished); err != nil {
+	var unfinished bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM delivery_v2_plan_items
+ WHERE project_id=$1 AND env_id=$2 AND action NOT IN ('skip','check') AND waived=false
+   AND execution_status NOT IN ('succeeded','succeeded_with_warnings','skipped'))`, projectID, envID).Scan(&unfinished); err != nil {
 		return Project{}, err
 	}
-	if unfinished == 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, current_step='verify', updated_at=now()
- WHERE env_id=$1 AND id=$2 AND status NOT IN ('accepted','abandoned')`, envID, projectID, StatusPendingAcceptance); err != nil {
+	if !unfinished {
+		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects SET status=$3, current_step='verify', updated_at=now()
+ WHERE env_id=$1 AND id=$2 AND status=$4`, envID, projectID, StatusPendingAcceptance, proj.Status); err != nil {
 			return Project{}, err
 		}
 	}
@@ -2302,15 +2303,14 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, plan
 		map[string]any{"planItemId": planItemID, "serviceName": svcName, "targetKey": targetKey, "reason": reason}); err != nil {
 		return Project{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return Project{}, err
-	}
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.item.confirm_removed", planItemID, map[string]any{
+	if err := commitProjectAction(ctx, tx, envID, actorID, actorName, actorType, "delivery.item.confirm_removed", planItemID, map[string]any{
 		"projectId":   projectID,
 		"serviceName": svcName,
 		"targetKey":   targetKey,
 		"reason":      reason,
-	})
+	}); err != nil {
+		return Project{}, err
+	}
 	return s.GetProject(ctx, envID, projectID)
 }
 

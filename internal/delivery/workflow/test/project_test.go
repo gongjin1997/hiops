@@ -241,3 +241,75 @@ func TestDeliveryProjectSnapshotPostgres(t *testing.T) {
 	after, err := svc.GetProject(ctx, h.EnvID, "p")
 	check(after, err, "new", "planned", "pending", "")
 }
+
+func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	svc, ctx := h.Server.WorkflowService(), t.Context()
+	confirm := func(id string) error {
+		_, err := svc.ConfirmItemRemoved(ctx, h.EnvID, id, id, "机房下线", "tester", "操作员", "user")
+		return err
+	}
+	seed := func(t *testing.T, id string) {
+		t.Helper()
+		planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,plan_frozen)
+ VALUES($1,$2,$1,'sample','upgrade','running','deploy_run',true)`, id, h.EnvID)
+		planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,from_version,to_version,to_version_id,artifact_digest,execution_status)
+ VALUES($1,$1,$2,'svc',$1,'remove','v1','v1','one','digest','pending_manual_confirm')`, id, h.EnvID)
+		planExec(t, h.DB, `INSERT INTO delivery_live_inventory(env_id,service_name,target_key,product,version,version_id,artifact_digest)
+ VALUES($2,'svc',$1,'sample','v1','one','digest')`, id, h.EnvID)
+	}
+	read := func(t *testing.T, id string, done bool) {
+		t.Helper()
+		var state, step, item string
+		var live, archive, events int
+		if err := h.DB.QueryRowContext(ctx, `SELECT p.status,p.current_step,i.execution_status,
+ (SELECT count(*) FROM delivery_live_inventory WHERE env_id=$2 AND target_key=$1),
+ (SELECT count(*) FROM delivery_live_inventory_events WHERE env_id=$2 AND target_key=$1 AND source_kind='delivery_remove'),
+ (SELECT count(*) FROM delivery_v2_events WHERE env_id=$2 AND project_id=$1 AND event_type='item.removed_confirmed')
+ FROM delivery_v2_projects p JOIN delivery_v2_plan_items i ON p.id=i.project_id WHERE p.id=$1 AND p.env_id=$2`, id, h.EnvID).Scan(&state, &step, &item, &live, &archive, &events); err != nil {
+			t.Fatal(err)
+		}
+		var audit int
+		if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events
+ WHERE project_id=$1 AND resource_id=$2 AND action='delivery.item.confirm_removed'`, h.EnvID, id).Scan(&audit); err != nil {
+			t.Fatal(err)
+		}
+		if done {
+			if state != workflow.StatusPendingAcceptance || step != "verify" || item != "succeeded" || live != 0 || archive != 1 || events != 1 || audit != 1 {
+				t.Fatalf("incomplete confirmation: %s/%s/%s live=%d archive=%d events=%d audit=%d", state, step, item, live, archive, events, audit)
+			}
+		} else if state != workflow.StatusRunning || step != "deploy_run" || item != workflow.ExecStatusPendingManualConfirm || live != 1 || archive != 0 || events != 0 || audit != 0 {
+			t.Fatalf("partial removal: %s/%s/%s live=%d archive=%d events=%d audit=%d", state, step, item, live, archive, events, audit)
+		}
+	}
+	for _, tc := range []struct{ op, table string }{
+		{"UPDATE", "delivery_v2_plan_items"}, {"INSERT", "delivery_live_inventory_events"}, {"DELETE", "delivery_live_inventory"},
+		{"UPDATE", "delivery_v2_projects"}, {"INSERT", "delivery_v2_events"}, {"INSERT", "audit_env_events"},
+	} {
+		t.Run(tc.table, func(t *testing.T) {
+			seed(t, tc.table)
+			defer omitProjectWrite(t, h.DB, tc.op, tc.table)()
+			if err := confirm(tc.table); err == nil {
+				t.Error("accepted suppressed write")
+			}
+			read(t, tc.table, false)
+		})
+	}
+	t.Run("foreign item", func(t *testing.T) {
+		seed(t, "foreign")
+		planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET env_id='other' WHERE id='foreign'")
+		if err := confirm("foreign"); err == nil {
+			t.Error("accepted another environment's item")
+		}
+		read(t, "foreign", false)
+	})
+	t.Run("replay", func(t *testing.T) {
+		seed(t, "replay")
+		for range 2 {
+			if err := confirm("replay"); err != nil {
+				t.Fatal(err)
+			}
+			read(t, "replay", true)
+		}
+	})
+}
