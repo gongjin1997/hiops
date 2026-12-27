@@ -118,11 +118,11 @@ export function VersionDetailPage() {
   ]
 
   const paramCols: Column<ParamDefinition>[] = [
-    { key: 'key', title: V.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
+    { key: 'key', title: V.paramCols.key, width: 152, render: (_, r) => <Mono>{r.key}</Mono> },
     {
       key: 'scope',
       title: V.paramCols.scope,
-      width: 136,
+      width: 104,
       render: (_, r) =>
         r.scope === 'service' && r.service ? (
           <Mono>{r.service}</Mono>
@@ -133,7 +133,7 @@ export function VersionDetailPage() {
     {
       key: 'type',
       title: V.paramCols.type,
-      width: 88,
+      width: 112,
       render: (_, r) => <Tag>{labelOf(V.paramType, r.type, 'delivery.paramType')}</Tag>,
     },
     {
@@ -145,14 +145,14 @@ export function VersionDetailPage() {
     {
       key: 'def',
       title: V.paramCols.default,
-      width: 112,
+      width: 96,
       render: (_, r) => {
         const { sensitive, hasValue, value } = parameterDisplay(r)
         if (sensitive) return hasValue ? D.params.sensitive : D.params.notSet
         return value ? <Mono>{value}</Mono> : msg.common.empty
       },
     },
-    { key: 'desc', title: V.paramCols.description, dataIndex: 'description' },
+    { key: 'desc', title: V.paramCols.description, width: 160, dataIndex: 'description' },
   ]
 
   const artifactCols: Column<ArtifactEntry>[] = [

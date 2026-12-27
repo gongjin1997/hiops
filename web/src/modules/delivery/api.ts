@@ -928,11 +928,28 @@ export interface ParamHistoryEntry {
   createdAt: string
 }
 
+// D-02 的未保存预填来自自定义参数，任一版本的现场规划都可能引用同名项。
+export const parameterChangeKeys = (env: string, kind: 'global' | 'service') =>
+  [
+    kind === 'global' ? deliveryKeys.globalParams(env) : deliveryKeys.serviceParams(env),
+    [env, 'delivery', 'param-history'],
+    [env, 'delivery', 'site-plan'],
+  ] as const
+
+interface ParameterPage<T> {
+  items: T[]
+  truncated?: boolean
+}
+
+function parameterPage<T>(data: ParameterPage<T>) {
+  return { items: itemsOf(data), truncated: data?.truncated === true }
+}
+
 export const useDeliveryGlobalParams = (env: string, enabled = true) =>
   useQuery({
     queryKey: deliveryKeys.globalParams(env),
-    queryFn: () => api.get<{ items: GlobalParamItem[] }>(envApi(env, '/delivery/params/global')),
-    select: (d) => itemsOf(d),
+    queryFn: () => api.get<ParameterPage<GlobalParamItem>>(envApi(env, '/delivery/params/global')),
+    select: parameterPage<GlobalParamItem>,
     enabled: enabled && !!env,
   })
 
@@ -957,8 +974,9 @@ export const revealDeliveryGlobalParam = (env: string, id: string, reason = '') 
 export const useDeliveryServiceParams = (env: string, enabled = true) =>
   useQuery({
     queryKey: deliveryKeys.serviceParams(env),
-    queryFn: () => api.get<{ items: ServiceParamItem[] }>(envApi(env, '/delivery/params/services')),
-    select: (d) => itemsOf(d),
+    queryFn: () =>
+      api.get<ParameterPage<ServiceParamItem>>(envApi(env, '/delivery/params/services')),
+    select: parameterPage<ServiceParamItem>,
     enabled: enabled && !!env,
   })
 

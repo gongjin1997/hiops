@@ -607,6 +607,52 @@ describe('P5-25 W09 工程参数部署规划与服务候选回归', () => {
     expect(within(row).queryByRole('button', { name: P.reveal })).toBeNull()
   })
 
+  it.each(['取消加密', '变更服务'])(
+    '已有密文%s后要求重新填写，保存时刷新当前环境的预填建议',
+    async (action) => {
+      const { writes, reads, qc } = mount({
+        tab: 'service',
+        grants: ['delivery.param:read', 'delivery.param:write'],
+      })
+      const row = screen.getByText('JWT_SECRET').closest('tr')!
+      fireEvent.click(within(row).getByRole('button', { name: P.edit }))
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByText(P.sensitiveHelp)).toBeTruthy()
+      const moving = action === '变更服务'
+      const change = (mapping: string) =>
+        moving
+          ? fireEvent.change(fieldEl('mapping', dialog)!, { target: { value: mapping } })
+          : fireEvent.click(fieldEl('sensitive', dialog)!)
+      change('other-svc')
+      expect(within(dialog).queryByText(P.sensitiveHelp)).toBeNull()
+      const save = () =>
+        fireEvent.click(within(dialog).getByRole('button', { name: msg.common.save }))
+      save()
+      await waitFor(() =>
+        expect(dialog.querySelector('[data-field-error]')?.textContent).toContain('重新填写'),
+      )
+      await waitFor(() => expect(document.activeElement).toBe(fieldEl('value', dialog)))
+      expect(writes).toHaveLength(0)
+      change('auth-svc')
+      expect(within(dialog).getByText(P.sensitiveHelp)).toBeTruthy()
+      expect(dialog.querySelector('[data-field-error]')).toBeNull()
+      change('other-svc')
+      fireEvent.change(fieldEl('value', dialog)!, { target: { value: 'replacement' } })
+      save()
+      await waitFor(() => expect(writes).toHaveLength(1))
+      expect(writes[0]!.body).toMatchObject({
+        mapping: moving ? 'other-svc' : 'auth-svc',
+        key: 'JWT_SECRET',
+        sensitive: moving,
+        value: 'replacement',
+      })
+      await waitFor(() => expect(reads.some((path) => path.includes('/lab/site/plan?'))).toBe(true))
+      expect(qc.getQueryState(deliveryKeys.sitePlan('prod', 'erp', 'pv-1'))?.isInvalidated).toBe(
+        false,
+      )
+    },
+  )
+
   it('密文不预填同名建议值和旧默认值，留空仍按敏感参数提交', async () => {
     const { qc, writes } = mount({ tab: 'environment', withCustomParams: false })
     const row = { key: 'PRIVATE_VALUE', scope: 'environment' }

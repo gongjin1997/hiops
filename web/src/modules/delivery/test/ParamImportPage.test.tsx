@@ -90,6 +90,7 @@ function mount({
       return post(writes.length)
     }
     reads.push(path)
+    if (path.includes('/site/plan?')) return Response.json({ product: 'test', bindings: [] })
     if (path.startsWith(base + 'history?')) {
       return Response.json({
         items: [
@@ -203,6 +204,10 @@ it('无产品版本时按当前环境导入环境配置，预览不显示值与�
     client.getQueryState(deliveryKeys.paramHistory('lab', 'global', 'filtered'))?.isInvalidated,
   ).toBe(true)
   expect(client.getQueryState(deliveryKeys.paramHistory('next', '', ''))?.isInvalidated).toBe(false)
+  expect(client.getQueryState(deliveryKeys.sitePlan('lab', 'test', 'v'))?.isInvalidated).toBe(true)
+  expect(client.getQueryState(deliveryKeys.sitePlan('next', 'test', 'v'))?.isInvalidated).toBe(
+    false,
+  )
   expect(client.getMutationCache().getAll()).toHaveLength(0)
   fireEvent.click(screen.getByRole('tab', { name: P.tabs.history }))
   await screen.findByText('history-loaded')
@@ -235,12 +240,50 @@ it('服务页保留原版本工具栏，按映射提交并刷新服务参数，�
       { mapping: 'orders', key: '端口', appid: 'lab', value: '', description: '', sensitive: true },
     ],
   })
-  expect(reads).toEqual([base + 'services'])
+  expect(reads).toEqual([base + 'services', expect.stringContaining('/lab/site/plan?')])
   expect(screen.getByText('list-loaded')).toBeTruthy()
   expect(screen.getByText(L.savedEncrypted)).toBeTruthy()
   expect(screen.getByText(P.scopeCurrentEnv)).toBeTruthy()
   clean()
 })
+
+it.each(['environment', 'service'])(
+  '%s 只随接口截断标记提示列表与预览范围，不根据条数猜测',
+  async (tab) => {
+    const { client, writes } = mount({ tab })
+    const key =
+      tab === 'environment' ? deliveryKeys.globalParams('lab') : deliveryKeys.serviceParams('lab')
+    const row = {
+      id: '1',
+      key: 'other',
+      appid: 'lab',
+      mapping: 'svc',
+      sensitive: false,
+      value: '',
+      hasValue: false,
+    }
+    fireEvent.change(screen.getByPlaceholderText(P.search), { target: { value: 'not-listed' } })
+    await act(async () => {
+      client.setQueryData(key, {
+        items: Array.from({ length: 500 }, (_, i) => ({ ...row, key: 'other' + i, id: String(i) })),
+        truncated: false,
+      })
+    })
+    click(L.open)
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.queryByText(L.partial)).toBeNull()
+    await act(async () => {
+      client.setQueryData(key, { items: [row], truncated: true })
+    })
+    expect(await dialog.findByText(L.partial)).toBeTruthy()
+    upload(tab === 'environment' ? csv : 'mapping,key,value\nsvc,other,ordinary')
+    await dialog.findByText(L.preview)
+    expect(button(L.submit).disabled).toBe(false)
+    click(msg.common.cancel)
+    expect(await screen.findByText(P.partial)).toBeTruthy()
+    expect(writes).toEqual([])
+  },
+)
 
 it('跨环境、缺映射和重复行整批阻断，错误不带原文，选择修正文件后可取消', async () => {
   const { writes } = mount({ tab: 'service' })

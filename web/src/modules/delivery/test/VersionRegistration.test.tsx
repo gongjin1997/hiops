@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 
@@ -130,7 +130,7 @@ it('敏感默认值只显示状态，兼容只有类型或敏感标记的旧详�
   const common = { scope: 'environment', required: false, type: 'string' }
   mount({
     parameters: [
-      { ...common, key: 'A_KEY', type: 'secret', defaultValue: 'old-type-value' },
+      { ...common, key: 'A_KEY', type: ' Secret ', defaultValue: 'old-type-value' },
       { ...common, key: 'B_KEY', sensitive: true, defaultValue: 'old-flag-value' },
       { ...common, key: 'C_KEY', sensitive: true, hasDefault: true },
       { ...common, key: 'D_KEY', sensitive: true },
@@ -143,6 +143,8 @@ it('敏感默认值只显示状态，兼容只有类型或敏感标记的旧详�
     expect(within(row).getByText(key === 'D_KEY' ? p.notSet : p.sensitive)).toBeTruthy()
   }
   expect(screen.queryByText(/old-(type|flag)-value/)).toBeNull()
+  const table = screen.getByText('密文').closest('table')!
+  expect(parseInt(table.style.minWidth, 10)).toBeLessThanOrEqual(690)
   expect(screen.getByText('ordinary')).toBeTruthy()
 })
 
@@ -258,7 +260,9 @@ it('切环境中断已开始的选项复核，旧表单消失', async () => {
   await select()
   click('开始引入')
   await waitFor(() => expect(signal).toBeDefined())
-  await router.navigate(root.replace('/a/', '/b/'))
+  await act(async () => {
+    await router.navigate(root.replace('/a/', '/b/'))
+  })
   await waitFor(() => expect(signal?.aborted).toBe(true))
   finish(list([account]))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -339,7 +343,9 @@ it('失去查看权限不展示旧缓存，版本列表仅脚本写入权不能�
   const router = mount({ detail: true, stale: true, permissions: ['ops.script:write'] })
   expect(screen.getByText(R.noRead)).toBeTruthy()
   expect(screen.queryByText('qa-actual')).toBeNull()
-  await router.navigate(root)
+  await act(async () => {
+    await router.navigate(root)
+  })
   await screen.findByText('版本库里还没有产品版本')
   expect(screen.queryByText('引入版本')).toBeNull()
   expect(calls).toHaveLength(0)

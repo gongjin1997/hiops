@@ -17,6 +17,7 @@ import {
   deleteDeliveryGlobalParam,
   deleteDeliveryServiceParam,
   deliveryKeys,
+  parameterChangeKeys,
   revealDeliveryGlobalParam,
   revealDeliveryServiceParam,
   saveDeliveryGlobalParam,
@@ -134,6 +135,14 @@ function TargetEnvironmentField({
   )
 }
 
+interface BindingFields {
+  targetEnvironment?: string
+  dynamicGroupId?: string
+  replicas: number
+  port?: number
+  workPath?: string
+}
+
 export function ParamsPage() {
   const env = useRequiredEnvId()
   return <ParamsWorkspace key={env} env={env} />
@@ -178,7 +187,7 @@ function ParamsWorkspace({ env }: { env: string }) {
     kind: 'global' | 'service'
     id?: string
     key?: string
-    sensitive?: boolean
+    saved?: { appid: string; mapping?: string; hasValue: boolean }
   } | null>(null)
   const [customForm] = Form.useForm<{
     appid: string
@@ -193,13 +202,7 @@ function ParamsWorkspace({ env }: { env: string }) {
     current?: ServiceBinding
   } | null>(null)
   const [bindingHosts, setBindingHosts] = useState<string[]>([])
-  const [bindingForm] = Form.useForm<{
-    targetEnvironment?: string
-    dynamicGroupId?: string
-    replicas: number
-    port?: number
-    workPath?: string
-  }>()
+  const [bindingForm] = Form.useForm<BindingFields>()
 
   const [editParam, setEditParam] = useState<{
     key: string
@@ -293,7 +296,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         sensitive: v.sensitive,
       }),
     {
-      invalidate: [deliveryKeys.globalParams(env), [env, 'delivery', 'param-history']],
+      invalidate: parameterChangeKeys(env, 'global'),
       success: P.saved,
       form: customForm,
       onSuccess: () => {
@@ -322,7 +325,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         sensitive: v.sensitive,
       }),
     {
-      invalidate: [deliveryKeys.serviceParams(env), [env, 'delivery', 'param-history']],
+      invalidate: parameterChangeKeys(env, 'service'),
       success: P.saved,
       form: customForm,
       onSuccess: () => {
@@ -333,12 +336,12 @@ function ParamsWorkspace({ env }: { env: string }) {
   )
 
   const delGlobal = useAction((id: string) => deleteDeliveryGlobalParam(env, id), {
-    invalidate: [deliveryKeys.globalParams(env), [env, 'delivery', 'param-history']],
+    invalidate: parameterChangeKeys(env, 'global'),
     success: P.deleted,
   })
 
   const delService = useAction((id: string) => deleteDeliveryServiceParam(env, id), {
-    invalidate: [deliveryKeys.serviceParams(env), [env, 'delivery', 'param-history']],
+    invalidate: parameterChangeKeys(env, 'service'),
     success: P.deleted,
   })
 
@@ -378,7 +381,7 @@ function ParamsWorkspace({ env }: { env: string }) {
     }
     for (const sv of services) add(sv.name)
     for (const b of plan.data?.bindings ?? []) add(b.serviceName)
-    for (const item of serviceParams.data ?? []) add(item.mapping)
+    for (const item of serviceParams.data?.items ?? []) add(item.mapping)
     for (const cert of certs.data ?? []) add(cert.serviceName)
     return [...seen].map((name) => ({ value: name, label: name }))
   }, [services, plan.data?.bindings, serviceParams.data, certs.data])
@@ -396,9 +399,8 @@ function ParamsWorkspace({ env }: { env: string }) {
     setEditBinding({ serviceName, current: cur })
   }
 
-  const submitBinding = async () => {
-    if (!editBinding || !canWrite) return
-    const v = await bindingForm.validateFields()
+  const submitBinding = (v: BindingFields) => {
+    if (!editBinding || !canWrite || tab !== 'plan' || saveBinding.isPending) return
     const cur = editBinding.current
     const next: ServiceBinding = {
       ...(cur ?? {
@@ -562,7 +564,12 @@ function ParamsWorkspace({ env }: { env: string }) {
       description: item.description ?? '',
       sensitive: item.sensitive,
     })
-    setEditCustom({ kind: 'global', id: item.id, key: item.key, sensitive: item.sensitive })
+    setEditCustom({
+      kind: 'global',
+      id: item.id,
+      key: item.key,
+      saved: item.sensitive ? { appid: item.appid, hasValue: item.hasValue } : undefined,
+    })
   }
 
   const openEditServiceParam = (item: ServiceParamItem) => {
@@ -574,12 +581,19 @@ function ParamsWorkspace({ env }: { env: string }) {
       description: item.description ?? '',
       sensitive: item.sensitive,
     })
-    setEditCustom({ kind: 'service', id: item.id, key: item.key, sensitive: item.sensitive })
+    setEditCustom({
+      kind: 'service',
+      id: item.id,
+      key: item.key,
+      saved: item.sensitive
+        ? { appid: item.appid, mapping: item.mapping, hasValue: item.hasValue }
+        : undefined,
+    })
   }
 
   const filteredGlobalParams = useMemo(() => {
     const kw = search.trim().toLowerCase()
-    return (globalParams.data ?? []).filter(
+    return (globalParams.data?.items ?? []).filter(
       (r) =>
         !kw || r.key.toLowerCase().includes(kw) || (r.description ?? '').toLowerCase().includes(kw),
     )
@@ -587,7 +601,7 @@ function ParamsWorkspace({ env }: { env: string }) {
 
   const filteredServiceParams = useMemo(() => {
     const kw = search.trim().toLowerCase()
-    return (serviceParams.data ?? []).filter((r) => {
+    return (serviceParams.data?.items ?? []).filter((r) => {
       if (svcFilter && r.mapping !== svcFilter) return false
       if (!kw) return true
       return r.key.toLowerCase().includes(kw) || r.mapping.toLowerCase().includes(kw)
@@ -855,10 +869,14 @@ function ParamsWorkspace({ env }: { env: string }) {
       ),
     })
 
-  const validationNotice =
-    (plan.data?.validationErrors ?? []).length > 0 ? (
-      <Notice type="warning">{`${P.validation} (${(plan.data?.validationErrors ?? []).join(msg.common.listSep)})`}</Notice>
-    ) : undefined
+  const validationErrors = plan.data?.validationErrors ?? []
+  const warnings = [
+    validationErrors.length > 0 && `${P.validation} (${validationErrors.join(msg.common.listSep)})`,
+    customParams?.data?.truncated && P.partial,
+  ].filter(Boolean)
+  const validationNotice = warnings.length ? (
+    <Notice type="warning">{warnings.join(' ')}</Notice>
+  ) : undefined
 
   const sharedToolbar: ToolbarProps = {
     search:
@@ -893,7 +911,8 @@ function ParamsWorkspace({ env }: { env: string }) {
             key={tab}
             env={env}
             kind={tab === 'environment' ? 'global' : 'service'}
-            existing={customParams.data}
+            existing={customParams.data?.items}
+            truncated={customParams.data?.truncated}
             unavailable={!!customParams.error}
             onImported={() => {
               setSearch('')
@@ -910,8 +929,9 @@ function ParamsWorkspace({ env }: { env: string }) {
 
   const showDualTables =
     !!activeVersionId &&
-    ((tab === 'environment' && ((globalParams.data?.length ?? 0) > 0 || !!globalParams.error)) ||
-      (tab === 'service' && ((serviceParams.data?.length ?? 0) > 0 || !!serviceParams.error)))
+    ((tab === 'environment' &&
+      ((globalParams.data?.items.length ?? 0) > 0 || !!globalParams.error)) ||
+      (tab === 'service' && ((serviceParams.data?.items.length ?? 0) > 0 || !!serviceParams.error)))
 
   return (
     <Panel
@@ -1224,9 +1244,9 @@ function ParamsWorkspace({ env }: { env: string }) {
         size={720}
         submitting={saveBinding.isPending}
         onClose={() => setEditBinding(null)}
-        onSubmit={() => void submitBinding()}
+        onSubmit={() => bindingForm.submit()}
       >
-        <Form form={bindingForm}>
+        <Form form={bindingForm} scrollToFirstError onFinish={submitBinding}>
           <Form.Item name="targetEnvironment" label={P.target}>
             <TargetEnvironmentField env={env} canReadTargets={canReadTargets} />
           </Form.Item>
@@ -1261,30 +1281,33 @@ function ParamsWorkspace({ env }: { env: string }) {
         </Form>
       </FormDrawer>
       <FormDrawer
-        open={editParam !== null}
+        open={!!editParam && canWrite && tab === editParam.scope}
         title={editParam ? P.editTitle(editParam.key) : ''}
         size={480}
         submitting={saveParam.isPending}
         onClose={() => setEditParam(null)}
-        onSubmit={async () => {
-          if (!editParam) return
-          const v = await paramForm.validateFields()
-          saveParam.mutate({
-            product,
-            versionId: activeVersionId,
-            parameters: [
-              {
-                key: editParam.key,
-                scope: editParam.scope,
-                service: editParam.service,
-                value: v.value ?? '',
-                sensitive: editParam.sensitive,
-              },
-            ],
-          })
-        }}
+        onSubmit={() => paramForm.submit()}
       >
-        <Form form={paramForm}>
+        <Form
+          form={paramForm}
+          scrollToFirstError
+          onFinish={(v) => {
+            if (!editParam || !canWrite || tab !== editParam.scope || saveParam.isPending) return
+            saveParam.mutate({
+              product,
+              versionId: activeVersionId,
+              parameters: [
+                {
+                  key: editParam.key,
+                  scope: editParam.scope,
+                  service: editParam.service,
+                  value: v.value ?? '',
+                  sensitive: editParam.sensitive,
+                },
+              ],
+            })
+          }}
+        >
           <Form.Item
             name="value"
             label={P.value}
@@ -1311,7 +1334,11 @@ function ParamsWorkspace({ env }: { env: string }) {
           />
         )}
       <FormDrawer
-        open={editCustom !== null}
+        open={
+          !!editCustom &&
+          canWrite &&
+          tab === (editCustom.kind === 'global' ? 'environment' : 'service')
+        }
         title={
           editCustom
             ? editCustom.id
@@ -1326,32 +1353,50 @@ function ParamsWorkspace({ env }: { env: string }) {
         size={480}
         submitting={saveCustomGlobal.isPending || saveCustomService.isPending}
         onClose={() => setEditCustom(null)}
-        onSubmit={async () => {
-          if (!editCustom) return
-          const v = await customForm.validateFields()
-          if (editCustom.kind === 'global') {
-            saveCustomGlobal.mutate({
-              id: editCustom.id,
-              appid: v.appid || env,
-              key: v.key.trim(),
-              value: v.value ?? '',
-              description: (v.description ?? '').trim(),
-              sensitive: !!v.sensitive,
-            })
-          } else {
-            saveCustomService.mutate({
-              id: editCustom.id,
-              appid: v.appid || env,
-              mapping: (v.mapping ?? '').trim(),
-              key: v.key.trim(),
-              value: v.value ?? '',
-              description: (v.description ?? '').trim(),
-              sensitive: !!v.sensitive,
-            })
-          }
-        }}
+        onSubmit={() => customForm.submit()}
       >
-        <Form form={customForm}>
+        <Form
+          form={customForm}
+          scrollToFirstError
+          onFinish={(v) => {
+            if (
+              !editCustom ||
+              !canWrite ||
+              !customParams ||
+              saveCustomGlobal.isPending ||
+              saveCustomService.isPending
+            )
+              return
+            if (editCustom.kind === 'global') {
+              saveCustomGlobal.mutate({
+                id: editCustom.id,
+                appid: v.appid || env,
+                key: v.key.trim(),
+                value: v.value ?? '',
+                description: (v.description ?? '').trim(),
+                sensitive: !!v.sensitive,
+              })
+            } else {
+              saveCustomService.mutate({
+                id: editCustom.id,
+                appid: v.appid || env,
+                mapping: (v.mapping ?? '').trim(),
+                key: v.key.trim(),
+                value: v.value ?? '',
+                description: (v.description ?? '').trim(),
+                sensitive: !!v.sensitive,
+              })
+            }
+          }}
+          onValuesChange={(delta) => {
+            if (
+              ('sensitive' in delta || 'appid' in delta || 'mapping' in delta) &&
+              customForm.getFieldError('value').includes(P.reenterValue)
+            ) {
+              customForm.setFields([{ name: 'value', errors: [] }])
+            }
+          }}
+        >
           <Form.Item name="appid" label={P.paramScopeApp} rules={[{ required: true }]}>
             <Select
               options={[
@@ -1371,14 +1416,22 @@ function ParamsWorkspace({ env }: { env: string }) {
           <Form.Item name="sensitive" label={P.paramSensitive} valuePropName="checked">
             <Switch />
           </Form.Item>
-          <Form.Item noStyle dependencies={['sensitive']}>
+          <Form.Item noStyle dependencies={['sensitive', 'appid', 'mapping']}>
             {() => {
               const sensitive = customForm.getFieldValue('sensitive')
+              const saved = editCustom?.saved
+              const moved =
+                saved?.hasValue &&
+                (saved.appid !== customForm.getFieldValue('appid') ||
+                  (editCustom?.kind === 'service' &&
+                    saved.mapping !== customForm.getFieldValue('mapping')?.trim()))
+              const reason = saved && !sensitive ? P.unsealValue : moved ? P.moveValue : undefined
               return (
                 <Form.Item
                   name="value"
                   label={P.value}
-                  extra={sensitive && editCustom?.sensitive ? P.sensitiveHelp : undefined}
+                  rules={reason ? [{ required: true, message: P.reenterValue }] : undefined}
+                  extra={reason ?? (saved?.hasValue ? P.sensitiveHelp : undefined)}
                 >
                   {sensitive ? <PasswordInput /> : <Input />}
                 </Form.Item>
@@ -1396,40 +1449,43 @@ function ParamsWorkspace({ env }: { env: string }) {
         size={480}
         submitting={saveCert.isPending}
         onClose={() => setCertOpen(false)}
-        onSubmit={async () => {
-          if (!canWrite || saveCert.isPending) return
-          const v = await certForm.validateFields()
-          const existing = certs.data?.find((c) => c.name === v.name.trim())
-          if (
-            editingCert
-              ? existing?.id !== editingCert.id || existing.updatedAt !== editingCert.updatedAt
-              : existing
-          ) {
-            certForm.setFields([
-              { name: 'name', errors: [editingCert ? R.certConflict : R.duplicateCert] },
-            ])
-            return
-          }
-          const wall = v.expiresAt
-          const expiresAt = siteBoundary(wall, zone, false)
-          if (
-            !expiresAt ||
-            !expiresAt.endsWith('Z') ||
-            wallTime(Date.parse(expiresAt), zone) !== wall
-          ) {
-            certForm.setFields([{ name: 'expiresAt', errors: [R.badTime] }])
-            return
-          }
-          saveCert.mutate({
-            id: editingCert?.id,
-            name: v.name.trim(),
-            serviceName: v.serviceName?.trim(),
-            subject: v.subject?.trim(),
-            expiresAt,
-          })
-        }}
+        onSubmit={() => certForm.submit()}
       >
-        <Form form={certForm}>
+        <Form
+          form={certForm}
+          scrollToFirstError
+          onFinish={(v) => {
+            if (!canWrite || tab !== 'certs' || saveCert.isPending) return
+            const existing = certs.data?.find((c) => c.name === v.name.trim())
+            if (
+              editingCert
+                ? existing?.id !== editingCert.id || existing.updatedAt !== editingCert.updatedAt
+                : existing
+            ) {
+              certForm.setFields([
+                { name: 'name', errors: [editingCert ? R.certConflict : R.duplicateCert] },
+              ])
+              return
+            }
+            const wall = v.expiresAt
+            const expiresAt = siteBoundary(wall, zone, false)
+            if (
+              !expiresAt ||
+              !expiresAt.endsWith('Z') ||
+              wallTime(Date.parse(expiresAt), zone) !== wall
+            ) {
+              certForm.setFields([{ name: 'expiresAt', errors: [R.badTime] }])
+              return
+            }
+            saveCert.mutate({
+              id: editingCert?.id,
+              name: v.name.trim(),
+              serviceName: v.serviceName?.trim(),
+              subject: v.subject?.trim(),
+              expiresAt,
+            })
+          }}
+        >
           <Notice>{R.certNote}</Notice>
           <Form.Item name="name" label={P.certName} rules={[{ required: true, whitespace: true }]}>
             <Input disabled={!!editingCert} />
@@ -1451,12 +1507,12 @@ function ParamsWorkspace({ env }: { env: string }) {
         </Form>
       </FormDrawer>
       <Modal
-        open={!!revealed}
+        open={!!revealed && canReveal && !!customParams}
         title={revealed && P.revealTitle(revealed.key)}
         width={440}
         onClose={() => setRevealed(undefined)}
       >
-        {revealed && <CopyText value={revealed.value} />}
+        {revealed && canReveal && <CopyText value={revealed.value} />}
       </Modal>
     </Panel>
   )

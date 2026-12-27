@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Download, Upload } from 'lucide-react'
 import { msg } from '@/i18n'
 import { newIdempotencyKey } from '@/lib/request/client'
-import { deliveryKeys } from '../api'
+import { parameterChangeKeys } from '../api'
 import { importParameters, refusal, type Refusal } from './api'
 import { count, fileLimit, readLocalFile, sample, type FileFormat } from './file'
 import { conflicts, parseParameters, type Batch, type Existing, type ParamKind } from './validate'
@@ -143,11 +143,12 @@ interface Props {
   env: string
   kind: ParamKind
   existing?: Existing[]
+  truncated?: boolean
   unavailable: boolean
   onImported: () => void
 }
 
-export function ParamImport({ env, kind, existing, unavailable, onImported }: Props) {
+export function ParamImport({ env, kind, existing, truncated, unavailable, onImported }: Props) {
   const client = useQueryClient()
   const [open, setOpen] = useState(false)
   const [reading, setReading] = useState(false)
@@ -236,13 +237,9 @@ export function ParamImport({ env, kind, existing, unavailable, onImported }: Pr
     setFailure(undefined)
     // Keep values out of React Query's mutation cache. Invalidate only the submitted environment.
     const refresh = () =>
-      Promise.all([
-        client.invalidateQueries({
-          queryKey:
-            kind === 'global' ? deliveryKeys.globalParams(env) : deliveryKeys.serviceParams(env),
-        }),
-        client.invalidateQueries({ queryKey: [env, 'delivery', 'param-history'] }),
-      ])
+      Promise.all(
+        parameterChangeKeys(env, kind).map((queryKey) => client.invalidateQueries({ queryKey })),
+      )
     try {
       const n = await importParameters(env, kind, draft.batch, draft.key, controller.signal)
       await refresh()
@@ -336,7 +333,7 @@ export function ParamImport({ env, kind, existing, unavailable, onImported }: Pr
           ) : !existing ? (
             <Notice>{L.loading}</Notice>
           ) : (
-            existing.length >= 500 && <Notice type="warning">{L.partial}</Notice>
+            truncated && <Notice type="warning">{L.partial}</Notice>
           )}
           {!!issues.length && <Issues title={count(L.blocked, issues.length)} issues={issues} />}
           {draft && !issues.length && (
