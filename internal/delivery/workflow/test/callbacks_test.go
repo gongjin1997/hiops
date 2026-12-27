@@ -3,6 +3,7 @@ package workflow_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
@@ -333,6 +334,132 @@ func TestDeliveryInventorySnapshotPostgres(t *testing.T) {
 			var digest string
 			if err := tx.QueryRowContext(ctx, `SELECT param_snapshot_digest FROM delivery_live_inventory WHERE env_id=$1 AND service_name='svc' AND target_key='host:h'`, run.EnvID).Scan(&digest); err != nil || digest != tc.digest {
 				t.Fatalf("inventory digest=%q want=%q err=%v", digest, tc.digest, err)
+			}
+		})
+	}
+}
+
+// A delivery decision must share the kernel transaction. Suppress only the
+// project-level evidence, leaving kernel writes and callbacks untouched.
+func TestDeliveryResolutionAtomicPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx, svc := t.Context(), h.Server.WorkflowService()
+	planExec(t, h.DB, `CREATE FUNCTION omit_delivery_decision() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RETURN NULL; END $$`)
+	for _, tc := range []struct{ mode, event, action, target string }{
+		{"abandon-item", "item.abandoned", "delivery.item.abandon", "failed"},
+		{"confirm-succeeded", "item.confirm_succeeded", "delivery.item.confirm_succeeded", "succeeded"},
+		{"reconcile", "item.reconciled", "delivery.item.reconcile", "unconfirmed"},
+	} {
+		for _, fault := range []string{"delivery_v2_events", "audit_env_events", ""} {
+			id := tc.mode + "-" + fault
+			t.Run(id, func(t *testing.T) {
+				seedResolution(t, h, id)
+				if fault != "" {
+					predicate := "NEW.event_type='" + tc.event + "'"
+					if fault == "audit_env_events" {
+						predicate = "NEW.action='" + tc.action + "'"
+					}
+					planExec(t, h.DB, "CREATE TRIGGER omit_decision BEFORE INSERT ON "+fault+" FOR EACH ROW WHEN ("+predicate+") EXECUTE FUNCTION omit_delivery_decision()")
+					defer planExec(t, h.DB, "DROP TRIGGER omit_decision ON "+fault)
+				}
+				before := planState(t, h)
+				out, err := svc.ResolvePlanItem(ctx, h.EnvID, id, tc.mode, id, "已核对", "operator", "核对人", "user")
+				if fault != "" {
+					var gate *workflow.GateError
+					if !errors.As(err, &gate) || gate.Status != 500 || before != planState(t, h) {
+						t.Errorf("suppressed %s: err=%v, unchanged=%t", fault, err, before == planState(t, h))
+					}
+				} else if err != nil || out.ID != id || len(out.PlanItems) != 1 || out.PlanItems[0].ExecutionStatus != tc.target {
+					t.Errorf("wrong resolution: status=%s err=%v", out.Status, err)
+				}
+				var status string
+				var events, business, kernel int
+				err = h.DB.QueryRowContext(ctx, `SELECT t.status,
+ (SELECT count(*) FROM delivery_v2_events d JOIN delivery_v2_projects p ON p.id=d.project_id
+  WHERE d.env_id=$1 AND d.project_id=$2 AND d.event_type=$3 AND d.status=p.status AND d.payload->>'targetId'=$2),
+ (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action=$4),
+ (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action LIKE 'execution.%')
+ FROM exec_targets t WHERE t.id=$2`, h.EnvID, id, tc.event, tc.action).Scan(&status, &events, &business, &kernel)
+				want, count := tc.target, 1
+				if fault != "" {
+					want, count = "unconfirmed", 0
+				}
+				if err != nil || status != want || events != count || business != count || kernel != count {
+					t.Errorf("status=%s events=%d business=%d kernel=%d want=%s/%d err=%v", status, events, business, kernel, want, count, err)
+				}
+			})
+		}
+	}
+}
+
+func seedResolution(t *testing.T, h *sampleproduct.ClusterHarness, id string) {
+	t.Helper()
+	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,execution_run_id,plan_digest)
+ VALUES ($1,$2,$1,'sample','deploy','failed','deploy_run',$1,'plan')`, id, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,execution_id,execution_step_id,execution_status,attempt_count)
+ VALUES ($1,$1,$2,'svc','host:'||$1,'install',$1,$1,'unconfirmed',1)`, id, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO exec_runs(id,env_id,kind,source_ref,status) VALUES ($1,$2,'delivery_plan',$1,'unconfirmed')`, id, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES ($1,$1,'install','script','unconfirmed')`, id)
+	planExec(t, h.DB, `INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,service_name,status,attempt_count)
+ VALUES ($1,$1,$1,'host','host:'||$1,'svc','unconfirmed',1)`, id)
+	planExec(t, h.DB, `INSERT INTO exec_attempts(id,run_id,step_id,target_id,attempt_no,status)
+ VALUES ($1,$1,$1,$1,1,'unconfirmed')`, id)
+}
+
+func TestDeliveryResolutionStalePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx, svc := t.Context(), h.Server.WorkflowService()
+	for _, tc := range []struct{ name, change string }{
+		{"item-retried", "UPDATE delivery_v2_plan_items SET attempt_count=attempt_count+1 WHERE id=$1"},
+		{"other-run", "UPDATE delivery_v2_projects SET execution_run_id='new' WHERE id=$1"},
+		{"stopped", "UPDATE delivery_v2_projects SET status='stopped' WHERE id=$1"},
+		{"target-retried", `WITH attempt AS (
+ INSERT INTO exec_attempts(id,run_id,step_id,target_id,attempt_no,status)
+ VALUES ($1||'-retry',$1,$1,$1,2,'unconfirmed'))
+ UPDATE exec_targets SET attempt_count=2 WHERE id=$1`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seedResolution(t, h, tc.name)
+			lock, err := h.DB.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Rollback()
+			if err := execution.LockRunTx(ctx, lock, h.EnvID, tc.name); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := svc.ResolvePlanItem(ctx, h.EnvID, tc.name, "confirm-succeeded", tc.name, "旧决定", "operator", "核对人", "user")
+				done <- err
+			}()
+			waitForLockWaiterOnTable(t, h.DB, "pg_advisory_xact_lock", 10*time.Second)
+			if _, err := lock.ExecContext(ctx, tc.change, tc.name); err != nil {
+				t.Fatal(err)
+			}
+			if err := lock.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			var gate *workflow.GateError
+			select {
+			case err := <-done:
+				if !errors.As(err, &gate) || gate.Status != 409 {
+					t.Errorf("expected stale confirmation to conflict, got %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("confirmation did not finish")
+			}
+			var unchanged bool
+			err = h.DB.QueryRowContext(ctx, `SELECT
+ EXISTS(SELECT 1 FROM exec_targets WHERE id=$1 AND status='unconfirmed') AND
+ EXISTS(SELECT 1 FROM delivery_v2_plan_items WHERE id=$1 AND execution_status='unconfirmed') AND
+ NOT EXISTS(SELECT 1 FROM delivery_live_inventory WHERE target_key='host:'||$1) AND
+ NOT EXISTS(SELECT 1 FROM exec_events WHERE run_id=$1) AND
+ NOT EXISTS(SELECT 1 FROM delivery_v2_events WHERE project_id=$1) AND
+ NOT EXISTS(SELECT 1 FROM audit_env_events WHERE resource_id=$1)`, tc.name).Scan(&unchanged)
+			if err != nil || !unchanged {
+				t.Errorf("stale decision left records: err=%v", err)
 			}
 		})
 	}

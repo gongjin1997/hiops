@@ -139,7 +139,7 @@ func (x planReceipts) lookup(it *PlanItem) (planReceipt, string, string) {
 // Expand each execution step once. Joining items to every target before
 // resolving the SQL alias can produce a quadratic join on rolling steps.
 const planReceiptTargets = `
- SELECT t.id,t.run_id,t.step_id,
+ SELECT t.id,t.run_id,t.step_id,t.attempt_count,
     CASE WHEN s.executor_type='sqlTool' THEN 'database' ELSE t.target_kind END AS target_kind,
     CASE WHEN s.executor_type='sqlTool' THEN 'database:'||(s.input_json->>'serviceName') ELSE t.target_key END AS target_key
  FROM exec_targets t

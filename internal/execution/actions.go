@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -31,6 +32,10 @@ type ActionOrigin struct {
 	Action       string
 	ResourceType string
 	ResourceID   string
+	Detail       map[string]any
+	// ApplyTx records the owning business transition after execution callbacks
+	// and before either audit becomes visible. Do not commit or do external I/O.
+	ApplyTx func(context.Context, *sql.Tx, Run) error
 }
 
 // commitAction makes the decision, target locks, events and environment
@@ -55,10 +60,23 @@ func (in ResolutionInput) commitAction(ctx context.Context, tx *sql.Tx, run Run,
 		return fmt.Errorf("未能登记执行审计: %w", err)
 	}
 	if origin := in.Origin; origin != nil {
+		if origin.ApplyTx != nil {
+			if err := origin.ApplyTx(ctx, tx, run); err != nil {
+				return err
+			}
+		}
 		event.Action = origin.Action
 		event.ResourceType = origin.ResourceType
 		event.ResourceID = origin.ResourceID
-		event.Detail = map[string]any{"executionRunId": run.ID}
+		business := maps.Clone(origin.Detail)
+		if business == nil {
+			business = make(map[string]any)
+		}
+		business["executionRunId"] = run.ID
+		if in.ActorType == store.SubjectTypePersonalToken {
+			business["authSubjectType"] = in.ActorType
+		}
+		event.Detail = business
 		if err := audit.RecordEnv(ctx, tx, event); err != nil {
 			return fmt.Errorf("未能登记关联业务审计: %w", err)
 		}
