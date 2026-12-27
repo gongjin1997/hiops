@@ -472,7 +472,7 @@ func (s *Service) projectAction(w http.ResponseWriter, r *http.Request, action s
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
 	case "skip", "waive":
-		proj, err := s.SkipOrWaiveItem(r.Context(), envID, projectID, action, req.PlanItemID, req.StepKey, req.Reason, actor.ID, actor.Username, actor.SubjectType)
+		proj, err := s.SkipOrWaiveItem(r.Context(), envID, projectID, action, req, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return

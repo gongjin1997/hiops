@@ -119,12 +119,13 @@ func markSkippedDependenciesTx(ctx context.Context, tx *sql.Tx, proj Project, it
 	return affected, nil
 }
 
-func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode, planItemID, stepKey, reason, actorID, actorName, actorType string) (Project, error) {
+func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode string, req ActionRequest, actorID, actorName, actorType string) (Project, error) {
 	if mode != "skip" && mode != "waive" {
 		return Project{}, httpx.Rejection("只能跳过或豁免计划项")
 	}
-	reason = reasonOrDefault(reason)
-	planItemID = strings.TrimSpace(planItemID)
+	reason := reasonOrDefault(req.Reason)
+	stepKey := req.StepKey
+	planItemID := strings.TrimSpace(req.PlanItemID)
 	if planItemID == "" {
 		return Project{}, httpx.Rejection("planItemId 不能为空")
 	}
@@ -137,6 +138,10 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode, p
 	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
 	if err != nil {
 		return Project{}, err
+	}
+	if (req.ExpectedExecutionRunID != nil && *req.ExpectedExecutionRunID != proj.ExecutionRunID) ||
+		(req.ExpectedVerifyRunID != nil && *req.ExpectedVerifyRunID != proj.VerifyRunID) {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "执行或调测已更新，请核对最新结果后再操作"}
 	}
 	if err := ValidateProjectCommandState(mode, proj.Status, proj.PlanFrozen); err != nil {
 		return Project{}, err

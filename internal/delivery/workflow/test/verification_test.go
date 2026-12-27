@@ -235,7 +235,7 @@ func TestDeliveryVerifyManualSkipPostgres(t *testing.T) {
 	svc, ctx := h.Server.WorkflowService(), t.Context()
 	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,seq,action,to_version_id,to_version)
  VALUES('second',$1,$2,'web','node-b',2,'check','checks','1.0')`, id, h.EnvID)
-	if _, err := svc.SkipOrWaiveItem(ctx, h.EnvID, id, "skip", id, "", "本次跳过", "tester", "核对人", "user"); err != nil {
+	if _, err := svc.SkipOrWaiveItem(ctx, h.EnvID, id, "skip", workflow.ActionRequest{PlanItemID: id, Reason: "本次跳过"}, "tester", "核对人", "user"); err != nil {
 		t.Fatal(err)
 	}
 	project, err := svc.VerifyProject(ctx, h.EnvID, id, "tester", "核对人", "user")
@@ -270,7 +270,7 @@ func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 			}
 			waive := func(reason string) workflow.Project {
 				t.Helper()
-				project, err := svc.SkipOrWaiveItem(ctx, h.EnvID, id, "waive", id, "", reason, "tester", "核对人", "user")
+				project, err := svc.SkipOrWaiveItem(ctx, h.EnvID, id, "waive", workflow.ActionRequest{PlanItemID: id, Reason: reason}, "tester", "核对人", "user")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -313,7 +313,26 @@ func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 			if project.Status != workflow.StatusVerifyFailed || project.Summary.CanAccept || project.Summary.ChecksFailed != 1 || !slices.Contains(project.AllowedActions, "waive") || len(project.Waivers) != 1 || project.PlanItems[0].Waived != (mode == "execution") {
 				t.Fatalf("old %s decision covered new failure: status=%s summary=%+v actions=%v", mode, project.Status, project.Summary, project.AllowedActions)
 			}
-			project = waive("本次调测单独确认")
+			path := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id + "/actions/waive"
+			for _, old := range []map[string]string{
+				{"expectedVerifyRunId": ""},
+				{"expectedVerifyRunId": "older"},
+				{"expectedExecutionRunId": "older", "expectedVerifyRunId": run.ID},
+			} {
+				old["planItemId"] = id
+				before := planState(t, h)
+				resp := h.DoRaw(http.MethodPost, path, old, nil)
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusConflict || planState(t, h) != before {
+					t.Fatalf("stale decision got %d or changed state", resp.StatusCode)
+				}
+			}
+			executionRunID := project.ExecutionRunID
+			project = workflow.Project{}
+			h.API(http.MethodPost, path, map[string]string{
+				"expectedVerifyRunId": run.ID, "expectedExecutionRunId": executionRunID,
+				"planItemId": id, "reason": "本次调测单独确认",
+			}, http.StatusOK, &project)
 			if !project.Summary.CanAccept || project.PlanItems[0].CheckStatus != "waived" || len(project.Waivers) != 2 || project.Waivers[0].Reason != "已有决定" || project.Waivers[1].Reason != "本次调测单独确认" {
 				t.Fatalf("missing separate decisions: summary=%+v waivers=%+v", project.Summary, project.Waivers)
 			}

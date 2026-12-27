@@ -45,6 +45,8 @@ func TestDeliveryActionInputPostgres(t *testing.T) {
 		{"bounds-start", "/actions/start", `{"batchSize":-1,"maxConcurrency":-1,"overallTimeoutSeconds":59,"failureTolerancePercent":101}`, 422, []string{"batchSize", "maxConcurrency", "overallTimeoutSeconds", "failureTolerancePercent"}},
 		{"bounds-retry", "/actions/retry", `{"batchSize":-1,"maxConcurrency":-1,"overallTimeoutSeconds":86401,"failureTolerancePercent":-1}`, 422, []string{"batchSize", "maxConcurrency", "overallTimeoutSeconds", "failureTolerancePercent"}},
 		{"partial-item", "/actions/waive", `{"planItemId":"` + id + `","reason":false,"stepKey":3}`, 422, []string{"reason", "stepKey"}},
+		{"waive-run-types", "/actions/waive", `{"planItemId":"` + id + `","expectedExecutionRunId":false,"expectedVerifyRunId":null}`, 422, []string{"expectedExecutionRunId", "expectedVerifyRunId"}},
+		{"skip-run-types", "/actions/skip", `{"planItemId":"` + id + `","expectedExecutionRunId":null,"expectedVerifyRunId":12}`, 422, []string{"expectedExecutionRunId", "expectedVerifyRunId"}},
 		{"long-reason", "/actions/abandon", `{"reason":"` + strings.Repeat("字", 501) + `"}`, 422, []string{"reason"}},
 		{"missing-item", "/actions/reconcile", `{"reason":"核对中"}`, 422, []string{"planItemId"}},
 		{"null-fields", "/actions/cancel", `{"reason":null,"batchSize":null}`, 422, []string{"reason", "batchSize"}},

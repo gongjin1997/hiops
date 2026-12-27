@@ -34,6 +34,9 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 		fields = append(fields, "forceStop")
 		read("forceStop", "旧版停止选项须为布尔值", new(bool))
 	}
+	if action == "skip" || action == "waive" {
+		fields = append(fields, "expectedExecutionRunId", "expectedVerifyRunId")
+	}
 	body.Only(fields...)
 	text := func(key, label string) string {
 		var value string
@@ -42,6 +45,16 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 			body.Reject(key, label+"不能包含空字符")
 		}
 		return strings.TrimSpace(value)
+	}
+	// An omitted ID retains the original API. An empty ID means the operator
+	// saw a project with no run yet and must not approve a later attempt.
+	if body.Has("expectedExecutionRunId") {
+		id := text("expectedExecutionRunId", "当前执行编号")
+		req.ExpectedExecutionRunID = &id
+	}
+	if body.Has("expectedVerifyRunId") {
+		id := text("expectedVerifyRunId", "当前调测编号")
+		req.ExpectedVerifyRunID = &id
 	}
 	req.PlanItemID = text("planItemId", "计划项编号")
 	req.StepKey = text("stepKey", "步骤键")

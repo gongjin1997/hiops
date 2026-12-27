@@ -325,7 +325,7 @@ func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
  VALUES($1,$1,$2,'svc','node','install',$3,$4)`, id, h.EnvID, execution, check)
 	}
 	apply := func(id, mode, reason string) error {
-		_, err := svc.SkipOrWaiveItem(ctx, h.EnvID, id, mode, id, "", reason, "tester", "操作员", "user")
+		_, err := svc.SkipOrWaiveItem(ctx, h.EnvID, id, mode, workflow.ActionRequest{PlanItemID: id, Reason: reason}, "tester", "操作员", "user")
 		return err
 	}
 	read := func(t *testing.T, id, mode string, done bool) {
@@ -381,6 +381,15 @@ func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
 					read(t, id, mode, false)
 					return
 				}
+				path := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id + "/actions/" + mode
+				for _, field := range []string{"expectedExecutionRunId", "expectedVerifyRunId"} {
+					resp := h.DoRaw(http.MethodPost, path, map[string]string{"planItemId": id, field: "stale"}, nil)
+					resp.Body.Close()
+					if resp.StatusCode != http.StatusConflict {
+						t.Fatalf("stale %s got %d", field, resp.StatusCode)
+					}
+					read(t, id, mode, false)
+				}
 				for _, reason := range []string{"首次说明", "重放不能覆盖"} {
 					if err := apply(id, mode, reason); err != nil {
 						t.Fatal(err)
@@ -407,7 +416,7 @@ func TestDeliverySkipDependenciesPostgres(t *testing.T) {
  ('other','p',$1,242,'isolated','node','install','[]',''),
  ('foreign','p','other',243,'foreign','node','install','["svc-0"]','')`, h.EnvID)
 	apply := func() (workflow.Project, error) {
-		return svc.SkipOrWaiveItem(ctx, h.EnvID, "p", "skip", "item-0", "", "已确认", "tester", "操作员", "user")
+		return svc.SkipOrWaiveItem(ctx, h.EnvID, "p", "skip", workflow.ActionRequest{PlanItemID: "item-0", Reason: "已确认"}, "tester", "操作员", "user")
 	}
 	planExec(t, h.DB, `CREATE FUNCTION omit_dependent() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN IF NEW.id='item-200' THEN RETURN NULL; END IF; RETURN NEW; END $$;
