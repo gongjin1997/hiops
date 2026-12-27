@@ -1,0 +1,121 @@
+package site_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"hiops/internal/delivery/k8s"
+	"hiops/internal/delivery/site"
+	"hiops/internal/testkit/sampleproduct"
+)
+
+// An operator changes cluster configuration or adopts a proposal while
+// the API server is responding. The report must cover the inputs it read.
+func TestPrecheckClusterSnapshotPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	h.AllowLocalOutbound()
+	ctx := t.Context()
+	s := h.Server.SiteService()
+	edits := make(chan func(context.Context) error, 1)
+	results := make(chan error, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case edit := <-edits:
+			timeout, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			defer cancel()
+			results <- edit(timeout)
+		default:
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/integrations/k8s_cluster", map[string]any{
+		"enabled": true, "config": map[string]any{"apiServer": server.URL, "namespace": "original"},
+		"credentials": map[string]any{"bearerToken": "fixture"},
+	}, http.StatusOK, nil)
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(id,product,version,format_version,scope,status,manifest_sha256)
+ VALUES('v','shop','1',2,'platform','ready',repeat('a',64));
+ INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode,container_manifest)
+ VALUES('web-1','v','web','container','web.yaml')`); err != nil {
+		t.Fatal(err)
+	}
+	content := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: web}\ndata: {mode: original}\n"
+	if _, err := k8s.CreateManualRevision(ctx, h.DB, h.EnvID, "web", content, "original", "actor"); err != nil {
+		t.Fatal(err)
+	}
+	proposal, created, err := k8s.CreateVersionProposal(ctx, h.DB, h.EnvID, "web", "v", "1", content+"# next\n", "actor")
+	if err != nil || !created {
+		t.Fatalf("propose: created=%t err=%v", created, err)
+	}
+	// The probe callback needs this very connection. No open transaction
+	// should be waiting for a network response.
+	previous := s.DB.Stats().MaxOpenConnections
+	s.DB.SetMaxOpenConns(1)
+	defer s.DB.SetMaxOpenConns(previous)
+	check := func(edit func(context.Context) error, active, pending int) {
+		t.Helper()
+		before, err := s.PrecheckInputDigestForTest(ctx, h.EnvID, "v")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if edit != nil {
+			edits <- edit
+		}
+		run, err := s.RunProjectPrecheck(ctx, h.EnvID, "v", "", "actor", "operator", "user")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if edit != nil {
+			select {
+			case err := <-results:
+				if err != nil {
+					t.Fatal(err)
+				}
+			default:
+				t.Fatal("cluster not probed")
+			}
+		}
+		if !run.GateSatisfied {
+			t.Fatal("fixture should pass with at most a proposal warning")
+		}
+		if run.InputDigest != before {
+			t.Error("a later edit was covered by an earlier probe")
+		}
+		found := 0
+		for _, item := range run.Items {
+			if item.Category != "k8s_manifest" {
+				continue
+			}
+			found++
+			var details struct{ ActiveRevision, PendingCount int }
+			if err := json.Unmarshal(item.Details, &details); err != nil || details.ActiveRevision != active || details.PendingCount != pending ||
+				(pending > 0 && item.Status != site.PrecheckWarning) || (pending == 0 && item.Status != site.PrecheckPassed) {
+				t.Errorf("manifest status=%s revision=%d pending=%d want %d/%d", item.Status, details.ActiveRevision, details.PendingCount, active, pending)
+			}
+		}
+		if found != 1 {
+			t.Fatalf("manifest checks=%d", found)
+		}
+		ok, issues := s.CheckServicesPrecheckGate(ctx, h.EnvID, "v", []string{"web"})
+		if edit != nil && (ok || len(issues) != 1 || issues[0].Code != "precheck_stale") {
+			t.Errorf("edit during probe must require a new precheck, ok=%t issues=%v", ok, issues)
+		}
+		if edit == nil && (!ok || len(issues) != 0) {
+			t.Errorf("stable snapshot rejected: %v", issues)
+		}
+	}
+	check(func(ctx context.Context) error {
+		_, err := s.DB.ExecContext(ctx, `UPDATE env_integrations SET config=jsonb_set(config,'{namespace}','"changed"')
+ WHERE kind='k8s_cluster' AND scope=$1`, h.EnvID)
+		return err
+	}, 1, 1)
+	check(func(ctx context.Context) error {
+		_, err := k8s.AdoptRevision(ctx, s.DB, h.EnvID, "web", proposal.ID, "actor")
+		return err
+	}, 1, 1)
+	check(nil, 2, 0)
+}

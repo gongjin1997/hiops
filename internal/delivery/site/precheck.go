@@ -2,15 +2,12 @@ package site
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -47,209 +44,6 @@ func (s *Service) EffectivePrecheckMaxAge() time.Duration {
 	return defaultPrecheckMaxAge
 }
 
-// PrecheckInputDigestForTest computes a deterministic SHA-256 digest of all inputs that affect
-// precheck validity for (envID, versionID) (B15 #1):
-//   - versionID
-//   - sorted service bindings, resource specifications and relevant certificate states
-//   - all environment & service parameter values (decrypted secrets included)
-//   - deployment targets and checked nodes’ identities, registration and lifecycle state
-//   - Kubernetes cluster integration revision
-func (s *Service) PrecheckInputDigestForTest(ctx context.Context, envID, versionID string) (string, error) {
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
-	input, _, err := s.computePrecheckInputDigest(ctx, tx, envID, versionID, nil)
-	return input, err
-}
-
-// Internal only. Never attach plain parameters to the public SitePlanView.
-type precheckPlan struct {
-	bindings     []ServiceBinding
-	params       map[string]string
-	certificates []SiteCertificate
-}
-
-// Bindings, group membership, saved parameters and certificates come
-// from the same snapshot. Close it before any connection probe.
-func (s *Service) readPrecheckPlan(ctx context.Context, envID, product string) (precheckPlan, error) {
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return precheckPlan{}, err
-	}
-	defer tx.Rollback()
-	return s.readPrecheckPlanTx(ctx, tx, envID, product)
-}
-
-func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, product string) (precheckPlan, error) {
-	bindings, err := loadSiteBindings(ctx, tx, envID, product)
-	if err != nil {
-		return precheckPlan{}, err
-	}
-	if err := s.expandGroups(ctx, tx, envID, bindings); err != nil {
-		return precheckPlan{}, err
-	}
-	params, _, err := s.loadPlainParamMapTx(ctx, tx, envID, product)
-	if err != nil {
-		return precheckPlan{}, &paramReadError{err}
-	}
-	certs, err := listCertificates(ctx, tx, envID)
-	if err != nil {
-		return precheckPlan{}, err
-	}
-	return precheckPlan{bindings: bindings, params: params, certificates: certs}, nil
-}
-
-// All reads use the caller's connection. A waiting workflow must see
-// changes to the group members, not just the saved group ID.
-func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, envID, versionID string, scope []string) (string, string, error) {
-	if s.VersionService == nil {
-		return "", "", errors.New("未挂载产品版本服务")
-	}
-	product, connections, err := version.PrecheckInputsTx(ctx, tx, envID, versionID)
-	if err != nil {
-		return "", "", err
-	}
-	plan, err := s.readPrecheckPlanTx(ctx, tx, envID, product)
-	if err != nil {
-		return "", "", err
-	}
-	hosts, err := readPrecheckHosts(ctx, tx, envID, plan.bindings, scope)
-	if err != nil {
-		return "", "", err
-	}
-	input, err := precheckDigest(ctx, tx, envID, versionID, connections, plan, scope, hosts)
-	if err != nil {
-		return "", "", err
-	}
-	return input, computeParamDigest(plan.params), nil
-}
-
-// Use the same planning and certificate snapshot for checks and for the
-// stored digest. A later edit must invalidate, not bless, an older result.
-func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string, connections []version.ConnectionSpec, plan precheckPlan, scope []string, targets precheckHosts) (string, error) {
-	plainParams := plan.params
-
-	h := sha256.New()
-	_, _ = h.Write([]byte("ver:" + strings.TrimSpace(versionID) + "\n"))
-	if len(scope) > 0 {
-		_, _ = h.Write([]byte("scope:" + strings.Join(scope, ",") + "\n"))
-	}
-
-	// Other services still participate in port conflicts. Only the services
-	// checked by this run contribute deployment targets and node state.
-	bindings := append([]ServiceBinding(nil), plan.bindings...)
-	sort.Slice(bindings, func(i, j int) bool { return bindings[i].ServiceName < bindings[j].ServiceName })
-	for _, b := range bindings {
-		hosts := b.TargetHosts()
-		slices.Sort(hosts)
-		if target, checked := targets.environments[b.ServiceName]; checked && len(hosts) > 0 {
-			_, _ = fmt.Fprintf(h, "target:%q|env=%q\n", b.ServiceName, target)
-		}
-		_, _ = fmt.Fprintf(h, "bind:%s|hosts=%s|port=%d|replicas=%d\n", b.ServiceName, strings.Join(hosts, ","), b.Port, b.Replicas)
-	}
-
-	// JSON keeps extension keys unambiguous and map ordering deterministic.
-	// Exclude countdowns and timestamps: a repeated save is not a new input.
-	enc := json.NewEncoder(h)
-	for _, b := range bindings {
-		if len(b.Spec) > 0 && (len(scope) == 0 || slices.Contains(scope, b.ServiceName)) {
-			if err := enc.Encode([]any{"resources", b.ServiceName, b.Spec}); err != nil {
-				return "", err
-			}
-		}
-	}
-	for _, c := range plan.certificates {
-		if c.ServiceName != "" && len(scope) > 0 && !slices.Contains(scope, c.ServiceName) {
-			continue
-		}
-		if err := enc.Encode([]any{"cert", c.ID, c.Name, c.ServiceName, c.Subject, c.ExpiresAt.UTC(), c.ExpiryStatus}); err != nil {
-			return "", err
-		}
-	}
-
-	// Sorted parameter values (plaintext including secrets)
-	paramKeys := make([]string, 0, len(plainParams))
-	for k := range plainParams {
-		paramKeys = append(paramKeys, k)
-	}
-	sort.Strings(paramKeys)
-	for _, k := range paramKeys {
-		_, _ = fmt.Fprintf(h, "param:%s=%s\n", k, plainParams[k])
-	}
-
-	// Hash exactly the identities that were checked. A second query here
-	// could approve a replacement that appeared during a slow connection test.
-	for _, name := range targets.names {
-		for _, n := range targets.nodes[name] {
-			_, _ = fmt.Fprintf(h, "node:%q|id=%q|env=%q|dis=%t|ret=%t|registered=%t\n", name, n.id, n.environment, n.disabled, n.retired, n.registered)
-		}
-	}
-
-	// Only referenced registrations affect a gate. Tests update last_test
-	// without changing the revision or invalidating an otherwise fresh check.
-	for _, conn := range connections {
-		if name := conn.RegisteredName(); name != "" {
-			var id string
-			var rev int64
-			err := q.QueryRowContext(ctx, "SELECT id,revision FROM env_database_connections WHERE env_id=$1 AND name=$2", envID, name).Scan(&id, &rev)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return "", err
-			}
-			_, _ = fmt.Fprintf(h, "database:%q|%s|%d\n", name, id, rev)
-		}
-	}
-	// K8s cluster integration revision (environment scope only per Decision D1 / P5-20 #4).
-	// Hash enabled/config/credentials only — never timestamps — so TestConnection does not invalidate prechecks (B15).
-	kRows, kerr := q.QueryContext(ctx, `SELECT scope, enabled, coalesce(config::text,'{}'), secret_enc
-FROM env_integrations
-WHERE kind='k8s_cluster' AND scope IN ($1, $2)
-ORDER BY scope`, envID, "env:"+envID)
-	if kerr != nil {
-		return "", kerr
-	}
-	for kRows.Next() {
-		var scope, cfgText string
-		var enabled bool
-		var secretEnc []byte
-		if serr := kRows.Scan(&scope, &enabled, &cfgText, &secretEnc); serr != nil {
-			kRows.Close()
-			return "", serr
-		}
-		secSum := sha256.Sum256(secretEnc)
-		_, _ = fmt.Fprintf(h, "k8s:%s|en=%t|cfg=%s|sec=%x\n", scope, enabled, cfgText, secSum[:])
-	}
-	if rerr := kRows.Err(); rerr != nil {
-		kRows.Close()
-		return "", rerr
-	}
-	kRows.Close()
-
-	// Container manifest revisions (active / pending proposals) affect precheck validity (P5-20 #4)
-	mRows, err := q.QueryContext(ctx, `SELECT service_name, revision, status, content_sha256
-FROM delivery_k8s_manifest_revisions
-WHERE env_id=$1 AND status IN ('active','pending')
-ORDER BY service_name, revision`, envID)
-	if err != nil {
-		return "", err
-	}
-	defer mRows.Close()
-	for mRows.Next() {
-		var svcName, st, sha string
-		var rev int
-		if err := mRows.Scan(&svcName, &rev, &st, &sha); err != nil {
-			return "", err
-		}
-		_, _ = fmt.Fprintf(h, "k8s_manifest:%s|rev=%d|st=%s|sha=%s\n", svcName, rev, st, sha)
-	}
-	if err := mRows.Err(); err != nil {
-		return "", err
-	}
-
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
 // RunProjectPrecheck checks only the services that projectID deploys from
 // versionID (D-05). Without a project, or when the project deploys nothing
 // from this version, the whole version is checked as before.
@@ -261,23 +55,13 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	if err != nil {
 		return PrecheckRun{}, fmt.Errorf("产品版本不存在: %w", err)
 	}
-	plan, err := s.readPrecheckPlan(ctx, envID, pv.Product)
+	projectID = strings.TrimSpace(projectID)
+	in, err := s.readPrecheckInputs(ctx, envID, projectID, pv)
 	if err != nil {
 		return PrecheckRun{}, err
 	}
-	var scope []string
-	if projectID = strings.TrimSpace(projectID); projectID != "" {
-		if scope, err = projectPrecheckServices(ctx, s.DB, envID, projectID, versionID); err != nil {
-			return PrecheckRun{}, err
-		}
-	}
+	plan, scope, targets := in.plan, in.scope, in.hosts
 	inScope := func(svc string) bool { return len(scope) == 0 || slices.Contains(scope, svc) }
-	if len(scope) > 0 {
-		pv.Services = slices.DeleteFunc(slices.Clone(pv.Services), func(sv version.ServiceSpec) bool { return !inScope(sv.Name) })
-		plan.certificates = slices.DeleteFunc(slices.Clone(plan.certificates), func(c SiteCertificate) bool {
-			return c.ServiceName != "" && !inScope(c.ServiceName)
-		})
-	}
 
 	runID := store.UID()
 	now := time.Now().UTC()
@@ -315,7 +99,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	// 2. Deploy mode check (B02 第 1 步, non-waivable; Z5 removed legacy version script approval check):
 	// every service must have a concrete deploy mechanism or deployMode="none".
 	deployModeFailed := 0
-	for _, sv := range pv.Services {
+	for _, sv := range in.services {
 		if derr := version.ValidateServiceDeployability(sv, pv.Scripts); derr != nil {
 			deployModeFailed++
 			addItem("deploy_mode", "", sv.Name, "部署方式检查", PrecheckFailed, derr.Error(), map[string]any{
@@ -330,20 +114,8 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 
 	// 3. Collect unique hosts from service bindings and inspect live node_agents state per host,
 	// plus verify platform-controlled K8s cluster integration when container services are present (P5-19).
-	hasContainerServices := false
-	hasHostServices := false
-	for _, sv := range pv.Services {
-		if sv.DeployMode == "none" {
-			continue
-		}
-		if sv.DeployMode == "container" || sv.ContainerManifest != "" {
-			hasContainerServices = true
-		} else if sv.SQLFile == "" {
-			hasHostServices = true
-		}
-	}
-	if hasContainerServices {
-		cluster, ok, kerr := environment.ResolveK8sCluster(ctx, s.DB, s.CredentialKey, envID)
+	if in.hasContainers {
+		cluster, ok, kerr := in.cluster, in.configured, in.clusterErr
 		if kerr != nil {
 			addItem("k8s_cluster", "", "", "Kubernetes 集群集成检查", PrecheckFailed, "读取 Kubernetes 集群配置失败: "+kerr.Error(), nil)
 		} else if !ok {
@@ -355,16 +127,14 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		}
 
 		// P5-20 #4: Every container service MUST have an active environment manifest revision (non-waivable).
-		for _, sv := range pv.Services {
-			if sv.DeployMode == "none" || (sv.DeployMode != "container" && sv.ContainerManifest == "") {
+		for _, sv := range in.services {
+			if !containerService(sv) {
 				continue
 			}
-			var pendingCnt int
-			_ = s.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2 AND status='pending'`, envID, sv.Name).Scan(&pendingCnt)
-			var activeRev int
-			activeErr := s.DB.QueryRowContext(ctx, `SELECT revision FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2 AND status='active' LIMIT 1`, envID, sv.Name).Scan(&activeRev)
+			check := in.manifests[sv.Name]
+			activeRev, pendingCnt := check.active, check.pending
 			// D-12: a pending proposal is a warning while an adopted revision exists.
-			if activeErr != nil {
+			if activeRev == 0 {
 				msg := fmt.Sprintf("容器服务 %s 尚未在当前环境建立已采用的容器清单修订", sv.Name)
 				if pendingCnt > 0 {
 					msg += fmt.Sprintf("，请先在配置文件中采用 %d 条待确认提议中的一条", pendingCnt)
@@ -383,10 +153,6 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		}
 	}
 
-	targets, err := s.reportPrecheckHosts(ctx, envID, plan.bindings, scope)
-	if err != nil {
-		return PrecheckRun{}, fmt.Errorf("查询环境节点失败: %w", err)
-	}
 	portOwners := map[string]string{} // host:port -> serviceName
 	for _, b := range plan.bindings {
 		if b.DynamicGroupID != "" && len(b.GroupHosts) == 0 && inScope(b.ServiceName) {
@@ -410,7 +176,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 			}
 		}
 	}
-	if hasHostServices && len(targets.names) == 0 {
+	if in.hasHosts && len(targets.names) == 0 {
 		addItem("planning_hosts", "", "", "部署规划主机检查", PrecheckFailed, "尚未为该产品的任何主机服务规划目标主机", nil)
 	}
 
@@ -427,7 +193,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		if v := plainParams[paramLookupKey("environment", "", key)]; strings.TrimSpace(v) != "" {
 			return v
 		}
-		for _, sv := range pv.Services {
+		for _, sv := range in.services {
 			if strings.TrimSpace(sv.Connection) == connName || connName == "" {
 				if v := plainParams[paramLookupKey("service", sv.Name, key)]; strings.TrimSpace(v) != "" {
 					return v
@@ -437,7 +203,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		return ""
 	}
 	hasDBService := false
-	for _, sv := range pv.Services {
+	for _, sv := range in.services {
 		if strings.TrimSpace(sv.SQLFile) != "" {
 			hasDBService = true
 			break
@@ -512,11 +278,6 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		}
 	}
 
-	inputDigest, err := precheckDigest(ctx, s.DB, envID, pv.ID, pv.Connections, plan, scope, targets)
-	if err != nil {
-		return PrecheckRun{}, fmt.Errorf("计算预检输入摘要失败: %w", err)
-	}
-
 	for _, c := range probed {
 		var unchanged bool
 		err := s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM env_database_connections WHERE env_id=$1 AND id=$2 AND revision=$3)", envID, c.ID, c.Revision).Scan(&unchanged)
@@ -533,7 +294,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		EnvID:       envID,
 		Product:     pv.Product,
 		VersionID:   versionID,
-		InputDigest: inputDigest,
+		InputDigest: in.digest,
 		ProjectID:   projectID,
 		Services:    scope,
 		Actor:       actorID,

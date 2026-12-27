@@ -64,12 +64,7 @@ func readPrecheckHosts(ctx context.Context, q siteQueryer, envID string, binding
 
 // Only a report needs lifecycle advisories. Read them and the identities
 // together, without invalidating gates when maintenance starts or ends.
-func (s *Service) reportPrecheckHosts(ctx context.Context, envID string, bindings []ServiceBinding, scope []string) (precheckHosts, error) {
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return precheckHosts{}, err
-	}
-	defer tx.Rollback()
+func reportPrecheckHosts(ctx context.Context, tx *sql.Tx, envID string, bindings []ServiceBinding, scope []string) (precheckHosts, error) {
 	h, err := readPrecheckHosts(ctx, tx, envID, bindings, scope)
 	if err != nil {
 		return h, err
