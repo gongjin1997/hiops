@@ -258,13 +258,13 @@ func (a API) previewInputs(ctx context.Context, env, svc string, in ManifestPrev
 		return rev, opts, nil, err
 	}
 	var masked map[string]string
-	opts.Params, masked, err = a.previewParams(ctx, tx, env, product, svc, in.ParamsRef)
+	opts.Params, masked, err = a.previewParams(ctx, tx, env, product, svc, in.VersionID, in.ParamsRef)
 	return rev, opts, masked, err
 }
 
 // The workflow package imports k8s. Keep snapshot reading here scoped by
 // the owning project, mirroring the B05 keyring owner and scope precedence.
-func (a API) previewParams(ctx context.Context, tx *sql.Tx, env, product, svc, ref string) (map[string]string, map[string]string, error) {
+func (a API) previewParams(ctx context.Context, tx *sql.Tx, env, product, svc, versionID, ref string) (map[string]string, map[string]string, error) {
 	var values map[string]string
 	var entries []site.ParamSnapshotEntry
 	if ref == "" || ref == "current" {
@@ -306,6 +306,9 @@ func (a API) previewParams(ctx context.Context, tx *sql.Tx, env, product, svc, r
 		if err = json.Unmarshal(redacted, &entries); err != nil {
 			return nil, nil, err
 		}
+	}
+	if err := site.MaskSnapshotParamsTx(ctx, tx, env, product, []string{versionID}, nil, entries); err != nil {
+		return nil, nil, err
 	}
 	// Treat missing sensitivity metadata in historical snapshots as sensitive.
 	public := make(map[string]bool)

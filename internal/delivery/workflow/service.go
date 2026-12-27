@@ -482,7 +482,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 		return s.verifyProjectTx(ctx, tx, proj, items, actorID, actorName, actorType)
 	}
 
-	snap, err := s.createParamSnapshotTx(ctx, tx, proj)
+	snap, err := s.createParamSnapshotTx(ctx, tx, proj, items)
 	if err != nil {
 		return Project{}, err
 	}
@@ -1364,7 +1364,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 				return Project{}, paramsUnavailableError(err)
 			}
 		}
-		snap, err := s.createParamSnapshotTx(ctx, tx, proj)
+		snap, err := s.createParamSnapshotTx(ctx, tx, proj, preItems)
 		if err != nil {
 			return Project{}, err
 		}
@@ -1750,19 +1750,15 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 	}
 
 	// Only projects without a frozen snapshot need the site plan.
-	var fallbackRedacted []RedactedParamEntry
+	var fallbackRedacted []site.ParamSnapshotEntry
 	if preProj.Scenario != ScenarioRollback && preProj.ParamSnapshotID == "" && s.SiteService != nil {
 		if sp, perr := s.SiteService.GetSitePlan(ctx, envID, preProj.Product, preProj.TargetVersionID); perr == nil {
 			for _, p := range sp.Parameters {
-				val := p.Value
-				if p.Sensitive {
-					val = "已设置"
-				}
-				fallbackRedacted = append(fallbackRedacted, RedactedParamEntry{
+				fallbackRedacted = append(fallbackRedacted, site.ParamSnapshotEntry{
 					Scope:       p.Scope,
 					ServiceName: p.Service,
 					Key:         p.Key,
-					Value:       val,
+					Value:       p.Value,
 					Sensitive:   p.Sensitive,
 				})
 			}
@@ -1819,7 +1815,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		}
 	}
 
-	redactedParams, err := reportParamsTx(ctx, tx, proj, fallbackRedacted)
+	redactedParams, err := reportParamsTx(ctx, tx, proj, items, fallbackRedacted)
 	if err != nil {
 		return AcceptanceReport{}, err
 	}

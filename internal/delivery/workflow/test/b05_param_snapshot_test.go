@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -98,7 +99,18 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 2)
 	h.AllowLocalOutbound()
 
-	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{}); err != nil {
+	kit, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kit.ManifestV2.Parameters = append(kit.ManifestV2.Parameters, sampleproduct.ParamDefinition{
+		Key: "LEGACY_LABEL", Scope: "service", Service: "auth-svc", Type: "secret",
+	})
+	raw, err := json.Marshal(kit.ManifestV2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kit.ManifestV2Path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
 	var v100 version.ProductVersion
@@ -127,6 +139,13 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		}, http.StatusOK, nil)
 	}
 	saveParams("18080")
+
+	// The previous version stored both values as ordinary text. The new
+	// version protects just the service override, without another plan save.
+	planExec(t, h.DB, `INSERT INTO delivery_site_param_values
+ (id,env_id,product,scope,service_name,param_key,value_text) VALUES
+ ('b05-global',$1,$2,'environment','','LEGACY_LABEL','public-label'),
+ ('b05-service',$1,$2,'service','auth-svc','LEGACY_LABEL','retained-label')`, h.EnvID, sampleproduct.ProductCode)
 
 	// Run precheck so gate is satisfied.
 	var pre site.PrecheckRun
@@ -217,6 +236,12 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	if started.ParamSnapshotID == "" {
 		t.Fatal("Case 2: expected non-empty paramSnapshotId on started project")
 	}
+	var protected bool
+	if err := h.DB.QueryRowContext(ctx, `SELECT redacted_json::text NOT LIKE '%retained-label%'
+ AND redacted_json::text LIKE '%public-label%' FROM delivery_v2_param_snapshots WHERE id=$1`,
+		started.ParamSnapshotID).Scan(&protected); err != nil || !protected {
+		t.Errorf("snapshot did not apply version protection by scope: %v", err)
+	}
 
 	// Immediately mutate SERVICE_PORT_BASE to 29999 after execution starts!
 	saveParams("29999")
@@ -303,7 +328,15 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	snap := report.Snapshot
 	foundPort := ""
 	foundPwd := ""
+	legacySeen := 0
 	for _, p := range snap.RedactedParams {
+		if p.Key == "LEGACY_LABEL" {
+			legacySeen++
+			if p.Scope == "service" && (!p.Sensitive || p.Value != "已设置") ||
+				p.Scope == "environment" && (p.Sensitive || p.Value != "public-label") {
+				t.Error("acceptance lost version-specific protection")
+			}
+		}
 		if p.Key == "SERVICE_PORT_BASE" {
 			foundPort = p.Value
 		}
@@ -316,6 +349,9 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	}
 	if foundPwd != "已设置" {
 		t.Fatal("Case 2: acceptance report DB_PASSWORD must be redacted as '已设置'")
+	}
+	if legacySeen != 2 {
+		t.Errorf("legacy parameter scopes in acceptance=%d", legacySeen)
 	}
 
 	// ---- Case 4: Retry with useLatestParams=true creates a new snapshot and records old & new digests in events ----

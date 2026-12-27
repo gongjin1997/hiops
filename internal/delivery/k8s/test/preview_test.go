@@ -2,6 +2,7 @@ package k8s_test
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/httpx"
+	"hiops/internal/keyring"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -277,6 +279,35 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	var persisted string
 	if err := h.DB.QueryRowContext(ctx, `SELECT content FROM delivery_k8s_manifest_revisions WHERE id=$1`, rev.ID).Scan(&persisted); err != nil || persisted != previewSource {
 		t.Fatal("preview changed source")
+	}
+	// A newer version protects a parameter previously saved as ordinary text.
+	// Mask both current and frozen input without changing the rendered result.
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_version_params
+ (id,version_id,scope,service_name,param_key,param_type) VALUES ('protected','v1','service','local','BANNER','secret')`); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := keyring.SealCredential(h.Server.SiteService().CredentialKey, "delivery_param_snapshot:old-preview",
+		`{"service|local|BANNER":"service-value"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status)
+ VALUES('owner',$1,'old inputs','preview-product','deploy','draft')`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json)
+ VALUES('old-preview','owner','sample',$1,'[{"scope":"service","serviceName":"local","key":"BANNER","value":"service-value"}]')`,
+		"sealed:"+base64.StdEncoding.EncodeToString(encoded)); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{"current", "old-preview"} {
+		req := in
+		req.ParamsRef = ref
+		got := preview(req)
+		if !strings.Contains(got.RedactedContent, "中文 已脱敏 已脱敏") ||
+			strings.Contains(got.RedactedContent, "service-value") || got.RenderDigest != second.RenderDigest {
+			t.Errorf("version-specific masking or rendering failed for %s", ref)
+		}
 	}
 	// A sensitive parameter must also be masked outside a Secret. A parser
 	// error after substitution cannot include the offending input in the response.

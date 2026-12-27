@@ -149,7 +149,7 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 	// B17 #8: Reuse frozen B05 parameter snapshot (or capture one for dialingTest) so secrets never enter exec_steps.
 	snapshotID := strings.TrimSpace(proj.ParamSnapshotID)
 	if snapshotID == "" {
-		snap, serr := s.createParamSnapshotTx(ctx, tx, proj)
+		snap, serr := s.createParamSnapshotTx(ctx, tx, proj, items)
 		if serr != nil {
 			return Project{}, serr
 		}

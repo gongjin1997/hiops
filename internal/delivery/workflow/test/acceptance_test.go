@@ -186,6 +186,36 @@ func TestDeliveryAcceptanceParametersPostgres(t *testing.T) {
 	}
 }
 
+func TestDeliveryAcceptanceLegacyProtectionPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	id, path := readyAcceptance(t, h, "旧快照字段分类")
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,scope,env_id,format_version,status) VALUES
+ ('target','sample','2.0',repeat('2',64),'platform','',2,'ready'),
+ ('local','sample','1.0',repeat('1',64),'env_local',$1,1,'ready'),
+ ('other','sample','1.0',repeat('3',64),'env_local','elsewhere',1,'ready'),
+ ('catalog','catalog','1.0',repeat('4',64),'platform','',2,'ready')`, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO delivery_version_params(id,version_id,param_key,scope,service_name,param_type,sensitive) VALUES
+ ('a','target','ENV','environment','','string',true),
+ ('b','local','LOCAL','service','web',' Secret ',false),
+ ('c','other','VISIBLE','environment','','secret',true),
+ ('d','catalog','VISIBLE','environment','','secret',true)`)
+	planExec(t, h.DB, `UPDATE delivery_v2_projects SET target_version_id='target',target_version='2.0',param_snapshot_id=$1 WHERE id=$1`, id)
+	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET to_version='1.0' WHERE id=$1`, id)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json)
+ VALUES($1,$1,'snapshot-digest','','[
+ {"scope":"environment","key":"ENV","value":"older"},
+ {"scope":"service","serviceName":"web","key":"LOCAL","value":"prior"},
+ {"scope":"environment","key":"LOCAL","value":"env"},
+ {"scope":"environment","key":"VISIBLE","value":"visible"}]')`, id)
+	var report workflow.AcceptanceReport
+	h.API(http.MethodPost, path+"/actions/accept", map[string]any{}, 200, &report)
+	got := report.Snapshot.RedactedParams
+	if len(got) != 4 || !got[0].Sensitive || got[0].Value != "已设置" || !got[1].Sensitive || got[1].Value != "已设置" ||
+		got[2].Sensitive || got[2].Value != "env" || got[3].Sensitive || got[3].Value != "visible" {
+		t.Error("acceptance must use the target ID and visible legacy version labels within the same product and environment")
+	}
+}
+
 func TestDeliveryAcceptanceVersionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,scope,env_id,format_version,status) VALUES

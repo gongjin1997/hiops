@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
+	"hiops/internal/delivery/site"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/store"
@@ -170,7 +173,36 @@ FROM delivery_v2_param_snapshots WHERE id=$1`, snapshotID).Scan(
 	return snap, nil
 }
 
-func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Project) (ParamSnapshot, error) {
+func projectDisplayParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem, entries []site.ParamSnapshotEntry) ([]RedactedParamEntry, error) {
+	if len(entries) != 0 {
+		ids, labels := map[string]bool{}, map[string]bool{}
+		add := func(id, label string) {
+			if id != "" {
+				ids[id] = true
+			} else if label != "" {
+				labels[label] = true
+			}
+		}
+		add(proj.TargetVersionID, proj.TargetVersion)
+		for _, item := range items {
+			add(item.ToVersionID, item.ToVersion)
+		}
+		if err := site.MaskSnapshotParamsTx(ctx, tx, proj.EnvID, proj.Product,
+			slices.Collect(maps.Keys(ids)), slices.Collect(maps.Keys(labels)), entries); err != nil {
+			return nil, paramsUnavailableError(err)
+		}
+	}
+	out := make([]RedactedParamEntry, len(entries))
+	for i, entry := range entries {
+		if strings.TrimSpace(entry.Key) == "" {
+			return nil, paramsUnavailableError(errors.New("缺少参数名"))
+		}
+		out[i] = RedactedParamEntry(entry)
+	}
+	return out, nil
+}
+
+func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem) (ParamSnapshot, error) {
 	if s.SiteService == nil {
 		return ParamSnapshot{}, paramsUnavailableError(errors.New("未挂载现场参数服务"))
 	}
@@ -178,15 +210,9 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 	if err != nil {
 		return ParamSnapshot{}, paramsUnavailableError(err)
 	}
-	redacted := make([]RedactedParamEntry, 0, len(siteRedacted))
-	for _, r := range siteRedacted {
-		redacted = append(redacted, RedactedParamEntry{
-			Scope:       r.Scope,
-			ServiceName: r.ServiceName,
-			Key:         r.Key,
-			Value:       r.Value,
-			Sensitive:   r.Sensitive,
-		})
+	redacted, err := projectDisplayParamsTx(ctx, tx, proj, items, siteRedacted)
+	if err != nil {
+		return ParamSnapshot{}, err
 	}
 	snapID := store.UID()
 	now := time.Now().UTC()
@@ -215,30 +241,22 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 
 // Only older projects without a binding may fall back to their site plan.
 // A failed read must never be recorded as a legitimate empty snapshot.
-func reportParamsTx(ctx context.Context, tx *sql.Tx, proj Project, legacy []RedactedParamEntry) ([]RedactedParamEntry, error) {
+func reportParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem, legacy []site.ParamSnapshotEntry) ([]RedactedParamEntry, error) {
 	if proj.ParamSnapshotID == "" {
 		if proj.Scenario == ScenarioRollback {
 			return nil, rollbackEvidenceError()
 		}
-		return legacy, nil
+		return projectDisplayParamsTx(ctx, tx, proj, items, legacy)
 	}
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT redacted_json FROM delivery_v2_param_snapshots
  WHERE id=$1 AND project_id=$2 AND btrim(digest)<>'' FOR SHARE`, proj.ParamSnapshotID, proj.ID).Scan(&raw)
-	var params []RedactedParamEntry
+	var params []site.ParamSnapshotEntry
 	if err == nil {
 		err = json.Unmarshal(raw, &params)
 	}
 	if err == nil && params != nil {
-		for i, entry := range params {
-			if strings.TrimSpace(entry.Key) == "" {
-				return nil, paramsUnavailableError(errors.New("缺少参数名"))
-			}
-			if entry.Sensitive {
-				params[i].Value = "已设置"
-			}
-		}
-		return params, nil
+		return projectDisplayParamsTx(ctx, tx, proj, items, params)
 	}
 	if proj.Scenario == ScenarioRollback {
 		return nil, rollbackEvidenceError()
