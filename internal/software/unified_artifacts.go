@@ -614,9 +614,16 @@ func (s UnifiedArtifactService) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cleanup()
 
+	ctx := r.Context()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		writeUnifiedError(w, http.StatusInternalServerError, "保存软件制品失败")
+		return
+	}
+	defer tx.Rollback()
 	id := store.UID()
 	var it UnifiedArtifactRecord
-	err := db.QueryRowContext(r.Context(), `INSERT INTO software_artifacts(
+	err = tx.QueryRowContext(ctx, `INSERT INTO software_artifacts(
  id, project_id, app_id, artifact_type, name, version, filename, digest, size_bytes,
  storage_kind, storage_location, source, file_type, release_notes, metadata, created_by, updated_by
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16)
@@ -638,19 +645,23 @@ RETURNING id, project_id, app_id, artifact_type, name, version, filename, digest
 		writeUnifiedError(w, http.StatusInternalServerError, "保存软件制品失败")
 		return
 	}
-	if s.ControlDB != nil {
-		s.recordAudit(r.Context(), project, actorID, "software.artifact.create", it.ID, map[string]any{
-			"artifactType": it.ArtifactType,
-			"name":         it.Name,
-			"version":      it.Version,
-		})
+	if err := commitArtifact(ctx, tx, project, actorID, "software.artifact.create", it.ID, map[string]any{
+		"artifactType": it.ArtifactType,
+		"name":         it.Name,
+		"version":      it.Version,
+	}); err != nil {
+		writeUnifiedError(w, http.StatusInternalServerError, "保存软件制品失败")
+		return
 	}
 	writeUnifiedJSON(w, http.StatusCreated, it)
 }
 
-func (s UnifiedArtifactService) recordAudit(ctx context.Context, project, actor, action, id string, detail map[string]any) {
-	_ = audit.RecordEnv(ctx, s.ControlDB, audit.Event{ProjectID: project, ActorID: actor, Action: action,
-		ResourceType: "software.artifact", ResourceID: id, Outcome: "success", Detail: detail})
+func commitArtifact(ctx context.Context, tx *sql.Tx, project, actor, action, id string, detail map[string]any) error {
+	if err := audit.RecordEnv(ctx, tx, audit.Event{ProjectID: project, ActorID: actor, Action: action,
+		ResourceType: "software.artifact", ResourceID: id, Outcome: "success", Detail: detail}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s UnifiedArtifactService) Delete(w http.ResponseWriter, r *http.Request) {
@@ -666,12 +677,19 @@ func (s UnifiedArtifactService) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cleanup()
 
+	ctx := r.Context()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		writeUnifiedError(w, http.StatusInternalServerError, "删除制品失败")
+		return
+	}
+	defer tx.Rollback()
 	var artifactType string
 	var referenced bool
-	err := db.QueryRowContext(r.Context(), `SELECT artifact_type,
+	err = tx.QueryRowContext(ctx, `SELECT artifact_type,
  EXISTS(SELECT 1 FROM software_artifacts v WHERE v.artifact_type='software_version' AND v.metadata->>'linkedArtifactId'=software_artifacts.id)
   OR jsonb_array_length(coalesce(metadata->'externalRefs','[]'::jsonb))>0
- FROM software_artifacts WHERE id=$1`, id).Scan(&artifactType, &referenced)
+ FROM software_artifacts WHERE id=$1 FOR UPDATE`, id).Scan(&artifactType, &referenced)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeUnifiedError(w, http.StatusNotFound, "制品不存在")
 		return
@@ -688,12 +706,13 @@ func (s UnifiedArtifactService) Delete(w http.ResponseWriter, r *http.Request) {
 		writeUnifiedError(w, http.StatusConflict, "该制品已被版本记录引用，无法删除")
 		return
 	}
-	if _, err := db.ExecContext(r.Context(), `DELETE FROM software_artifacts WHERE id=$1`, id); err != nil {
+	if err := tx.QueryRowContext(ctx, `DELETE FROM software_artifacts WHERE id=$1 RETURNING id`, id).Scan(&id); err != nil {
 		writeUnifiedError(w, http.StatusInternalServerError, "删除制品失败")
 		return
 	}
-	if s.ControlDB != nil {
-		s.recordAudit(r.Context(), project, actorID, "software.artifact.delete", id, map[string]any{"artifactType": artifactType})
+	if err := commitArtifact(ctx, tx, project, actorID, "software.artifact.delete", id, map[string]any{"artifactType": artifactType}); err != nil {
+		writeUnifiedError(w, http.StatusInternalServerError, "删除制品失败")
+		return
 	}
 	writeUnifiedJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
