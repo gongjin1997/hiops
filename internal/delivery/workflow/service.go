@@ -3001,24 +3001,9 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		}
 	}
 
-	redactedParams := fallbackRedacted
-	if proj.Scenario == ScenarioRollback && proj.ParamSnapshotID == "" {
-		return AcceptanceReport{}, rollbackEvidenceError()
-	}
-	if proj.ParamSnapshotID != "" {
-		var redRaw []byte
-		var fromSnap []RedactedParamEntry
-		qerr := tx.QueryRowContext(ctx, `SELECT redacted_json FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2 FOR SHARE`, proj.ParamSnapshotID, projectID).Scan(&redRaw)
-		if qerr == nil && json.Unmarshal(redRaw, &fromSnap) == nil {
-			for i, param := range fromSnap {
-				if param.Sensitive {
-					fromSnap[i].Value = "已设置"
-				}
-			}
-			redactedParams = fromSnap
-		} else if proj.Scenario == ScenarioRollback {
-			return AcceptanceReport{}, rollbackEvidenceError()
-		}
+	redactedParams, err := reportParamsTx(ctx, tx, proj, fallbackRedacted)
+	if err != nil {
+		return AcceptanceReport{}, err
 	}
 
 	acceptedAt := time.Now().UTC()

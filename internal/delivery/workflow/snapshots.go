@@ -212,6 +212,39 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 	}, nil
 }
 
+// Only older projects without a binding may fall back to their site plan.
+// A failed read must never be recorded as a legitimate empty snapshot.
+func reportParamsTx(ctx context.Context, tx *sql.Tx, proj Project, legacy []RedactedParamEntry) ([]RedactedParamEntry, error) {
+	if proj.ParamSnapshotID == "" {
+		if proj.Scenario == ScenarioRollback {
+			return nil, rollbackEvidenceError()
+		}
+		return legacy, nil
+	}
+	var raw []byte
+	err := tx.QueryRowContext(ctx, `SELECT redacted_json FROM delivery_v2_param_snapshots
+ WHERE id=$1 AND project_id=$2 AND btrim(digest)<>'' FOR SHARE`, proj.ParamSnapshotID, proj.ID).Scan(&raw)
+	var params []RedactedParamEntry
+	if err == nil {
+		err = json.Unmarshal(raw, &params)
+	}
+	if err == nil && params != nil {
+		for i, entry := range params {
+			if strings.TrimSpace(entry.Key) == "" {
+				return nil, paramsUnavailableError(errors.New("缺少参数名"))
+			}
+			if entry.Sensitive {
+				params[i].Value = "已设置"
+			}
+		}
+		return params, nil
+	}
+	if proj.Scenario == ScenarioRollback {
+		return nil, rollbackEvidenceError()
+	}
+	return nil, paramsUnavailableError(err)
+}
+
 // inventoryParamDigest locks the snapshot owned by this project until
 // the corresponding receipt is committed. Older runs may have no snapshot.
 func inventoryParamDigest(ctx context.Context, tx *sql.Tx, proj Project) (string, error) {
