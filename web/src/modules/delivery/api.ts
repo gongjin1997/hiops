@@ -7,6 +7,7 @@ import type {
   OverviewAttention,
   RegisterVersionScriptsRequest,
   SignoffRequest,
+  ParamDefinition,
   ParamSuggestion,
 } from '@/api/schema'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
@@ -491,16 +492,7 @@ export function useLedgerSystemEnvironments(session: Access, enabled: boolean) {
 
 // ───────────── 产品版本库 ─────────────
 
-export interface ParamDefinition {
-  key: string
-  scope: 'environment' | 'service' | string
-  service?: string
-  type: string
-  required: boolean
-  defaultValue?: string
-  sensitive?: boolean
-  description?: string
-}
+export type { ParamDefinition }
 
 export interface CheckSpec {
   name: string

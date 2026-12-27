@@ -7,7 +7,7 @@ import { TestShell } from '@/testing/shell'
 import { msg } from '@/i18n'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
-import { deliveryKeys } from '../api'
+import { deliveryKeys, type ParamDefinition } from '../api'
 import { VersionsPage } from '../pages/VersionsPage'
 import { VersionDetailPage } from '../pages/VersionDetailPage'
 import R from '../registrationMessages.json'
@@ -37,6 +37,7 @@ const calls: URL[] = []
 function mount(
   options: {
     detail?: boolean
+    parameters?: ParamDefinition[]
     emptyScripts?: boolean
     permissions?: string[]
     stale?: boolean
@@ -65,6 +66,7 @@ function mount(
     product: 'qa',
     version: '1',
     scripts: options.emptyScripts ? [] : [script],
+    parameters: options.parameters,
   })
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     const u = new URL(path, 'http://localhost')
@@ -84,7 +86,11 @@ function mount(
       { path: '/console/env/:env/delivery/versions', element: <VersionsPage /> },
       { path: '/console/env/:env/delivery/versions/:id/:tab', element: <VersionDetailPage /> },
     ],
-    { initialEntries: [root + (options.detail ? '/v/scripts' : '')] },
+    {
+      initialEntries: [
+        root + (options.parameters ? '/v/params' : options.detail ? '/v/scripts' : ''),
+      ],
+    },
   )
   render(
     <TestShell>
@@ -118,6 +124,26 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('敏感默认值只显示状态，兼容只有类型或敏感标记的旧详情', () => {
+  const common = { scope: 'environment', required: false, type: 'string' }
+  mount({
+    parameters: [
+      { ...common, key: 'A_KEY', type: 'secret', defaultValue: 'old-type-value' },
+      { ...common, key: 'B_KEY', sensitive: true, defaultValue: 'old-flag-value' },
+      { ...common, key: 'C_KEY', sensitive: true, hasDefault: true },
+      { ...common, key: 'D_KEY', sensitive: true },
+      { ...common, key: 'E_KEY', defaultValue: 'ordinary' },
+    ],
+  })
+  for (const key of ['A_KEY', 'B_KEY', 'C_KEY', 'D_KEY']) {
+    const row = screen.getByText(key).closest('tr')!
+    const p = msg.delivery.params
+    expect(within(row).getByText(key === 'D_KEY' ? p.notSet : p.sensitive)).toBeTruthy()
+  }
+  expect(screen.queryByText(/old-(type|flag)-value/)).toBeNull()
+  expect(screen.getByText('ordinary')).toBeTruthy()
 })
 
 it('默认引入保留验签，省略整个绑定，不取候选', async () => {

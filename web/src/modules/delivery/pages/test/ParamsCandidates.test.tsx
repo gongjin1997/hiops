@@ -581,9 +581,11 @@ describe('P5-25 W09 工程参数部署规划与服务候选回归', () => {
         const menu = await screen.findByRole('menu')
         expect(within(menu).getByText(P.edit)).toBeTruthy()
         expect(within(menu).getByText(msg.common.delete)).toBeTruthy()
+        fireEvent.keyDown(menu, { key: 'Escape' })
+        await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
       }
       const searchBox = screen.getByPlaceholderText(P.search) as HTMLInputElement
-      searchBox.focus()
+      act(() => searchBox.focus())
       expect(document.activeElement).toBe(searchBox)
       fireEvent.change(searchBox, { target: { value: 'no-match-keyword' } })
       await waitFor(() =>
@@ -603,6 +605,68 @@ describe('P5-25 W09 工程参数部署规划与服务候选回归', () => {
     const row = screen.getByText('JWT_SECRET').closest('tr') as HTMLElement
     expect(within(row).getByRole('button', { name: P.edit })).toBeTruthy()
     expect(within(row).queryByRole('button', { name: P.reveal })).toBeNull()
+  })
+
+  it('密文不预填同名建议值和旧默认值，留空仍按敏感参数提交', async () => {
+    const { qc, writes } = mount({ tab: 'environment', withCustomParams: false })
+    const row = { key: 'PRIVATE_VALUE', scope: 'environment' }
+    await act(async () => {
+      qc.setQueryData(deliveryKeys.version('pv-1'), {
+        id: 'pv-1',
+        product: 'erp',
+        version: '1.0.0',
+        parameters: [
+          { ...row, type: 'secret', defaultValue: 'old-value' },
+          { ...row, key: 'PRIVATE_DEFAULT', type: 'string', sensitive: true, hasDefault: true },
+        ],
+      })
+      qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), {
+        envId: 'lab',
+        product: 'erp',
+        versionId: 'pv-1',
+        parameters: [],
+        suggestions: [{ ...row, value: 'other-value', source: 'environment' }],
+      })
+    })
+    const entry = (await screen.findByText(row.key)).closest('tr')!
+    expect(screen.queryByText(/old-value|other-value/)).toBeNull()
+    expect(screen.queryByText(P.suggested)).toBeNull()
+    expect(within(entry).getByText(P.sensitive)).toBeTruthy()
+    expect(
+      within(screen.getByText('PRIVATE_DEFAULT').closest('tr')!).getByText(P.sensitive),
+    ).toBeTruthy()
+    fireEvent.click(within(entry).getByRole('button', { name: P.edit }))
+    const dialog = await screen.findByRole('dialog')
+    expect(fieldEl('value', dialog)?.type).toBe('password')
+    expect(fieldEl('value', dialog)?.value).toBe('')
+    fireEvent.click(within(dialog).getByRole('button', { name: msg.common.save }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]!.body).toMatchObject({
+      product: 'erp',
+      versionId: 'pv-1',
+      parameters: [{ ...row, sensitive: true, value: '' }],
+    })
+  })
+
+  it('加密保存开关即时切换输入方式并保留编辑值', async () => {
+    const { writes } = mount({ tab: 'environment' })
+    fireEvent.click(await screen.findByRole('button', { name: P.addParam }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(fieldEl('key', dialog)!, { target: { value: 'LOCAL_KEY' } })
+    const input = () => fieldEl('value', dialog)!
+    expect(input().type).toBe('text')
+    fireEvent.change(input(), { target: { value: 'sample' } })
+    const toggle = () => fireEvent.click(fieldEl('sensitive', dialog)!)
+    toggle()
+    expect(input().type).toBe('password')
+    expect(input().value).toBe('sample')
+    toggle()
+    expect(input().type).toBe('text')
+    toggle()
+    expect(input().type).toBe('password')
+    fireEvent.click(within(dialog).getByRole('button', { name: msg.common.save }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]!.body).toMatchObject({ key: 'LOCAL_KEY', value: 'sample', sensitive: true })
   })
 
   it('D-02 版本参数没填时用同名自定义参数预填，标出未保存，修改框带上预填值', async () => {

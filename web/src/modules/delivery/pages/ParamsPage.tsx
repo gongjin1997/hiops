@@ -39,6 +39,7 @@ import {
   type ServiceParamItem,
   type SiteCertificate,
 } from '../api'
+import { parameterDisplay } from '../parameterDisplay'
 import L from '../paramImport/messages.json'
 import { ParamImport } from '../paramImport/ParamImport'
 import { labelOf } from '@/lib/status'
@@ -205,7 +206,6 @@ function ParamsWorkspace({ env }: { env: string }) {
     scope: string
     service?: string
     sensitive: boolean
-    value?: string
   } | null>(null)
   const [paramForm] = Form.useForm<{ value: string }>()
 
@@ -444,11 +444,8 @@ function ParamsWorkspace({ env }: { env: string }) {
         key: d.key,
         scope: d.scope,
         service: d.service ?? '',
-        value: val?.value ?? suggestion ?? d.defaultValue ?? '',
-        sensitive: !!d.sensitive || !!val?.sensitive,
-        hasValue: val ? val.hasValue : !!d.defaultValue,
+        ...parameterDisplay(d, val, suggestion),
         generated: !!val?.generated,
-        suggested: suggestion !== undefined,
         updatedAt: val?.updatedAt,
       }
     })
@@ -537,7 +534,6 @@ function ParamsWorkspace({ env }: { env: string }) {
                       scope: r.scope,
                       service: r.service,
                       sensitive: r.sensitive,
-                      value: r.value,
                     })
                   },
                 }
@@ -1375,12 +1371,19 @@ function ParamsWorkspace({ env }: { env: string }) {
           <Form.Item name="sensitive" label={P.paramSensitive} valuePropName="checked">
             <Switch />
           </Form.Item>
-          <Form.Item
-            name="value"
-            label={P.value}
-            extra={editCustom?.sensitive ? P.sensitiveHelp : undefined}
-          >
-            {editCustom?.sensitive ? <PasswordInput /> : <Input />}
+          <Form.Item noStyle dependencies={['sensitive']}>
+            {() => {
+              const sensitive = customForm.getFieldValue('sensitive')
+              return (
+                <Form.Item
+                  name="value"
+                  label={P.value}
+                  extra={sensitive && editCustom?.sensitive ? P.sensitiveHelp : undefined}
+                >
+                  {sensitive ? <PasswordInput /> : <Input />}
+                </Form.Item>
+              )
+            }}
           </Form.Item>
           <Form.Item name="description" label={P.paramDesc}>
             <Input />

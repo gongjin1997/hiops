@@ -16,6 +16,7 @@ import {
   type ServiceSpec,
   type VersionFile,
 } from '../api'
+import { parameterDisplay } from '../parameterDisplay'
 import { VersionScriptDiff } from '../sections/VersionScriptDiff'
 import L from '../versionScriptDiff.json'
 import { VersionScripts } from '../sections/VersionScripts'
@@ -145,7 +146,11 @@ export function VersionDetailPage() {
       key: 'def',
       title: V.paramCols.default,
       width: 112,
-      render: (_, r) => (r.defaultValue ? <Mono>{r.defaultValue}</Mono> : msg.common.empty),
+      render: (_, r) => {
+        const { sensitive, hasValue, value } = parameterDisplay(r)
+        if (sensitive) return hasValue ? D.params.sensitive : D.params.notSet
+        return value ? <Mono>{value}</Mono> : msg.common.empty
+      },
     },
     { key: 'desc', title: V.paramCols.description, dataIndex: 'description' },
   ]
