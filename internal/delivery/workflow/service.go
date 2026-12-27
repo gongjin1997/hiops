@@ -2610,7 +2610,7 @@ func (s *Service) CancelProject(ctx context.Context, envID, projectID, reason, a
 	if err := ValidateProjectCommandState("cancel", proj.Status, proj.PlanFrozen); err != nil {
 		return Project{}, err
 	}
-	if err := lockClosureRuns(ctx, tx, proj, false); err != nil {
+	if err := lockTerminalProjectRuns(ctx, tx, proj, false); err != nil {
 		return Project{}, err
 	}
 	abandoned, err := scanProjectRow(tx.QueryRowContext(ctx, `UPDATE delivery_v2_projects
@@ -2696,7 +2696,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 	}
 	decorateProjectMeta(&proj)
 
-	if err := lockClosureRuns(ctx, tx, proj, true); err != nil {
+	if err := lockTerminalProjectRuns(ctx, tx, proj, true); err != nil {
 		return AcceptanceReport{}, err
 	}
 	items, err := loadPlanItemsWith(ctx, tx, envID, projectID)

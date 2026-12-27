@@ -22,8 +22,8 @@ func rollbackEvidenceError() error {
 
 // Call with the project locked. A kernel writer can hold its run while
 // waiting for the same project, so never wait for that run. Requiring
-// both rows to stay terminal prevents a concurrent retry during closure.
-func lockClosureRuns(ctx context.Context, tx *sql.Tx, p Project, accepting bool) error {
+// both rows to stay terminal prevents a concurrent retry during closure or verification.
+func lockTerminalProjectRuns(ctx context.Context, tx *sql.Tx, p Project, accepting bool) error {
 	for _, ref := range []struct{ id, kind string }{
 		{p.ExecutionRunID, execution.KindDeliveryPlan},
 		{p.VerifyRunID, execution.KindDeliveryVerify},

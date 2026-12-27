@@ -133,7 +133,7 @@ func TestConcurrentProjectClosurePostgres(t *testing.T) {
 
 func TestDeliveryClosureExecutionEvidencePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	for _, action := range []string{"accept", "cancel"} {
+	for _, action := range []string{"accept", "cancel", "verify"} {
 		for _, tc := range []struct{ name, binding, kind, state string }{
 			{"missing plan", "execution_run_id", "delivery_plan", ""},
 			{"missing check", "verify_run_id", "delivery_verify", ""},

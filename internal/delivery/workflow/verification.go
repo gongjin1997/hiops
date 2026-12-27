@@ -57,6 +57,11 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 	if proj.Status == StatusRunning || proj.Status == StatusVerifying {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "执行未完成或有失败项，先处理执行结果"}
 	}
+	// A new check replaces the active run binding. Retain the old one
+	// while either run is still awaiting a terminal receipt.
+	if err := lockTerminalProjectRuns(ctx, tx, proj, false); err != nil {
+		return Project{}, err
+	}
 	items, err := loadPlanItemsWith(ctx, tx, envID, projectID)
 	if err != nil {
 		return Project{}, err
