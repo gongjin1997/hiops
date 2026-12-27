@@ -139,12 +139,17 @@ func (b scriptBinding) matches(step *execution.Step, snapshot string, pv version
 		return false
 	}
 	var input struct {
-		ScriptName   string `json:"scriptName"`
-		ScriptDigest string `json:"scriptDigest"`
-		ServiceName  string `json:"serviceName"`
-		Snapshot     string `json:"paramSnapshotId"`
-		User         string `json:"executeUser"`
+		ScriptName   string  `json:"scriptName"`
+		ScriptDigest string  `json:"scriptDigest"`
+		ServiceName  string  `json:"serviceName"`
+		VersionID    *string `json:"versionId"`
+		Version      string  `json:"version"`
+		Snapshot     string  `json:"paramSnapshotId"`
+		User         string  `json:"executeUser"`
 	}
+	// Older steps only had the display version. If a version ID is
+	// present it must select the same frozen parameters as the plan item.
 	return json.Unmarshal(step.Input, &input) == nil && input.ScriptName == sc.Name && input.ScriptDigest == sc.SHA256 &&
+		(input.VersionID == nil || *input.VersionID == b.version) && (input.Version == "" || input.Version == pv.Version) &&
 		input.ServiceName == b.service && input.Snapshot == snapshot && input.User == ""
 }

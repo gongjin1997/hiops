@@ -1264,6 +1264,30 @@ func (f planRegistryFixture) checkReuse(t *testing.T, id string, code int, runSt
 }
 
 func TestPlanRegistrationReusePostgres(t *testing.T) {
+	t.Run("scriptVersionAndLegacy", func(t *testing.T) {
+		f := newPlanRegistry(t, false)
+		id := f.failedRun(t)
+		var count int
+		if err := f.h.DB.QueryRow(`SELECT count(DISTINCT i.to_version_id)
+ FROM delivery_v2_plan_items i JOIN exec_steps s ON s.id=i.execution_step_id AND s.run_id=i.execution_id
+ WHERE i.execution_id=$1 AND s.executor_type='script' AND s.input_json->>'versionId'=i.to_version_id`, id).Scan(&count); err != nil || count != 2 {
+			t.Errorf("two instances of one service require distinct script version bindings, got %d, err=%v", count, err)
+		}
+		planExec(t, f.h.DB, `UPDATE exec_steps SET input_json=input_json||'{"versionId":"another-version"}'::jsonb
+ WHERE run_id=$1 AND executor_type='script'`, id)
+		before := planState(t, f.h)
+		f.checkReuse(t, id, 409, "failed", "failed")
+		if before != planState(t, f.h) {
+			t.Fatal("different script version changed the failed run")
+		}
+		// Older steps only stored the display version and script binding.
+		planExec(t, f.h.DB, `UPDATE exec_steps SET input_json=(input_json-'versionId')||'{"version":"0.0"}'::jsonb
+ WHERE run_id=$1 AND executor_type='script'`, id)
+		f.checkReuse(t, id, 409, "failed", "failed")
+		planExec(t, f.h.DB, `UPDATE exec_steps s SET input_json=jsonb_set(s.input_json,'{version}',to_jsonb(i.to_version))
+ FROM delivery_v2_plan_items i WHERE s.run_id=$1 AND s.executor_type='script' AND s.id=i.execution_step_id`, id)
+		f.checkReuse(t, id, 202, "running", "running")
+	})
 	t.Run("kernelRefusalNeverFallsBack", func(t *testing.T) {
 		f := newPlanRegistry(t, false)
 		id := f.failedRun(t)

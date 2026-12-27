@@ -993,6 +993,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 		return "script", map[string]any{
 			"envId":           proj.EnvID,
 			"serviceName":     it.ServiceName,
+			"versionId":       pv.ID,
 			"version":         it.ToVersion,
 			"fromVersion":     it.FromVersion,
 			"action":          scriptAction,
