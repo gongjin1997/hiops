@@ -238,9 +238,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   const unmet = useMemo(() => {
     if (stepTypes.isError || stepTypes.isFetching) return []
     const missing = new Set(
-      (stepTypes.data ?? [])
-        .filter((d) => !d.deprecated && d.available === false)
-        .map((d) => d.type),
+      (stepTypes.data ?? []).filter((d) => d.available === false).map((d) => d.type),
     )
     return steps.filter((st) => missing.has(st.type))
   }, [stepTypes.data, stepTypes.isFetching, stepTypes.isError, steps])

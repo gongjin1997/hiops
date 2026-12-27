@@ -191,6 +191,27 @@ func TestD27AllExecutableStepLibraryContractsPostgres(t *testing.T) {
 	t.Log("all 6 executable types expose exact inputFields; startStep emits [] distinct from omitted undeclared types; all 11 excluded/InternalOnly types remain absent")
 }
 
+// 旧占位步骤不能因适配器接受任意类型而再次注册。内部执行器保留给平台任务。
+func TestD27RemovedStepTypesNeverRegister(t *testing.T) {
+	for _, adapter := range []execution.TemplateStepAdapter{
+		{},
+		{Supports: func(string) bool { return true }},
+	} {
+		reg := execution.NewRegistry()
+		execution.RegisterBuiltins(reg, adapter)
+		for _, typ := range []string{"common", "app", "createStack", "installMinion", "fileOps", "userOps"} {
+			if _, ok := reg.Get(typ); ok {
+				t.Errorf("retired step %q was registered", typ)
+			}
+		}
+		for _, typ := range []string{"startStep", "sleepStep", "releaseInstall", "sendArtifact", "serviceCheck"} {
+			if _, ok := reg.Get(typ); !ok {
+				t.Errorf("missing platform or control step %q", typ)
+			}
+		}
+	}
+}
+
 // TestD27RemainingStepFieldParity verifies offline parity between the template input
 // contracts and the actual step executors (startStep, sleepStep, containerDeploy).
 func TestD27RemainingStepFieldParity(t *testing.T) {

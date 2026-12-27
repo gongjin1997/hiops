@@ -116,7 +116,7 @@ export function StepOrchestrator({
   const unmet = useMemo(() => {
     const m = new Map<string, { reason: string; fixPath?: string }>()
     for (const d of reliable ?? [])
-      if (!d.deprecated && d.available === false)
+      if (d.available === false)
         m.set(d.type, { reason: d.unavailableReason || S.unmetDefault, fixPath: fixPath(env, d) })
     return m
   }, [reliable, env])
@@ -504,8 +504,7 @@ export function StepOrchestrator({
                         {typeLabelMap.get(st.type) ?? st.type}
                       </span>
                     )}
-                    {!editableType(st.type) ||
-                    registry?.some((d) => d.type === st.type && d.deprecated) ? (
+                    {!editableType(st.type) ? (
                       <span className="text-13 text-destructive">{O.retired}</span>
                     ) : (
                       hostAction(st.type) &&
@@ -627,10 +626,9 @@ export function StepOrchestrator({
                   {activeStep.type === 'sqlTool' ? M.sqlSave : S.unmetBody}
                 </Notice>
               )}
-              {activeStep.type === 'sqlTool' &&
-                reliable &&
-                descriptor?.available === true &&
-                !descriptor.deprecated && <Hint>{M.sqlExisting}</Hint>}
+              {activeStep.type === 'sqlTool' && reliable && descriptor?.available === true && (
+                <Hint>{M.sqlExisting}</Hint>
+              )}
               {hostActive && fields && !unmet.has(activeStep.type) && (
                 <HostActionNotice env={env} permissions={guidePerms} body={O.agent} />
               )}

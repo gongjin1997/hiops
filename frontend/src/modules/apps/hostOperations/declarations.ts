@@ -48,7 +48,6 @@ export function supported(d?: StepTypeDescriptor) {
   if (
     !d ||
     !hostAction(d.type) ||
-    d.deprecated ||
     d.category !== 'host' ||
     d.targetsHosts !== true ||
     typeof d.available !== 'boolean' ||
@@ -82,8 +81,7 @@ export function unique(registry: StepTypeDescriptor[] | undefined, type: string)
 }
 
 export function fixPath(env: string, d: StepTypeDescriptor) {
-  if (!env || env === '.' || env === '..' || d.available !== false || d.deprecated || !d.fixPath)
-    return
+  if (!env || env === '.' || env === '..' || d.available !== false || !d.fixPath) return
   const base = '/console/env/' + encodeURIComponent(env)
   const admin = '/console/admin/environments/' + encodeURIComponent(env)
   if (d.type === 'containerDeploy' && d.fixPath === admin + '/k8s') return d.fixPath

@@ -30,12 +30,10 @@ type BuiltinDescriptor struct {
 	Category     string
 	Description  string
 	TargetsHosts bool
-	Deprecated   bool
 	InternalOnly bool
 }
 
-// BuiltinStepTypes enumerates every standard template and execution step type migrated
-// into the unified StepExecutor registry (方案 6.7 / P5-15 / 问题 32).
+// BuiltinStepTypes contains only supported steps. Platform-only executors stay out of the template library.
 var BuiltinStepTypes = []BuiltinDescriptor{
 	{Type: "startStep", DisplayName: "流程起止控制", Category: "control", Description: "流程同步与起止检查点", TargetsHosts: false},
 	{Type: "sleepStep", DisplayName: "延时等待", Category: "control", Description: "按配置秒数延时等待", TargetsHosts: false},
@@ -44,10 +42,6 @@ var BuiltinStepTypes = []BuiltinDescriptor{
 	{Type: "updateConfig", DisplayName: "更新配置", Category: "config", Description: "以单个批次更新本环境普通配置项并记录修订", TargetsHosts: false},
 	{Type: "sendAPI", DisplayName: "平台接口调用", Category: "external", Description: "按出站与白名单策略调用上游 HTTP 接口", TargetsHosts: false},
 	{Type: "sqlTool", DisplayName: "数据库脚本", Category: "database", Description: "在目标 PostgreSQL 单事务幂等执行 SQL 脚本", TargetsHosts: false},
-	{Type: "createStack", DisplayName: "服务进程纳管", Category: "host", Description: "登记并纳管目标主机服务进程与堆栈运维项", TargetsHosts: true},
-	{Type: "installMinion", DisplayName: "安装 hiops-agent", Category: "host", Description: "在目标主机安装或更新 hiops-agent", TargetsHosts: true},
-	{Type: "common", DisplayName: "通用编排步骤", Category: "control", Description: "通用模板子步骤（已停用）", TargetsHosts: false, Deprecated: true},
-	{Type: "app", DisplayName: "嵌套子模板", Category: "control", Description: "引用并执行嵌套部署模板", TargetsHosts: false},
 	{Type: "releaseInstall", DisplayName: "软件包发布安装", Category: "release", Description: "流式拉取统一制品并安装到目标节点", TargetsHosts: true, InternalOnly: true},
 	{Type: "sendArtifact", DisplayName: "下发制品", Category: "delivery", Description: "流式下发产品版本制品至目标主机暂存目录并校验摘要", TargetsHosts: true, InternalOnly: true},
 	{Type: "serviceCheck", DisplayName: "服务健康检查", Category: "observe", Description: "执行平台侧或节点侧服务健康检查", TargetsHosts: false, InternalOnly: true},
@@ -83,7 +77,7 @@ func RegisterBuiltins(reg *Registry, adapter TemplateStepAdapter) {
 		default:
 			if adapter.Supports != nil {
 				implemented = adapter.Supports(d.Type)
-			} else if adapter.Dispatch != nil || d.Category == "control" {
+			} else if adapter.Dispatch != nil {
 				implemented = true
 			}
 		}
@@ -167,8 +161,7 @@ func (b baseBuiltinExecutor) Descriptor() ExecutorDescriptor {
 		Category:     b.desc.Category,
 		TargetsHosts: b.desc.TargetsHosts,
 		Description:  b.desc.Description,
-		Available:    b.implemented && !b.desc.Deprecated,
-		Deprecated:   b.desc.Deprecated,
+		Available:    b.implemented,
 		Implemented:  b.implemented,
 		InternalOnly: b.desc.InternalOnly,
 	}

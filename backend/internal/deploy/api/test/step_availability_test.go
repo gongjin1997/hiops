@@ -89,7 +89,7 @@ func stepLibrary(t *testing.T, h *sampleproduct.ClusterHarness, env string, host
 		{"containerDeploy", cluster, []string{"k8s_cluster"}, k8s, "/console/admin/environments/" + env + "/k8s"},
 	} {
 		d, ok := got[want.typ]
-		if !ok || d.Deprecated || d.Available != want.ready || !slices.Equal(d.Requires, want.requires) {
+		if !ok || d.Available != want.ready || !slices.Equal(d.Requires, want.requires) {
 			t.Fatalf("step-types[%s] = %+v, want %+v", want.typ, d, want)
 		}
 		if want.ready {

@@ -25,8 +25,8 @@ import (
 )
 
 // TestW05StepTypesAvailabilityAndLibraryFilteringPostgres verifies W05 Step 1 / G02:
-//   - GET /deploy/step-types excludes unimplemented step types and deprecated "common"
-//   - Every returned step type carries available, unavailableReason, fixPath, deprecated, requires
+//   - GET /deploy/step-types excludes retired, unavailable implementations and internal step types
+//   - Every returned step type carries available, unavailableReason, fixPath, requires
 //   - On a fresh environment with no online hiops-agent, scripts or K8s cluster, host/script/container steps
 //     are marked available=false with Chinese unavailableReason and fixPath pointing to where to configure them.
 func TestW05StepTypesAvailabilityAndLibraryFilteringPostgres(t *testing.T) {
@@ -42,10 +42,10 @@ func TestW05StepTypesAvailabilityAndLibraryFilteringPostgres(t *testing.T) {
 		byType[it.Type] = it
 	}
 
-	// Deprecated "common" and unimplemented/internal types must NOT appear in template step library.
+	// Removed, unimplemented and internal types must NOT appear in template step library.
 	for _, excluded := range []string{"common", "fileOps", "userOps", "updateConfig", "sendAPI", "createStack", "installMinion", "app", "releaseInstall", "serviceCheck"} {
 		if _, found := byType[excluded]; found {
-			t.Fatalf("step type %q must not appear in template step library before implementation / when deprecated", excluded)
+			t.Fatalf("step type %q must not appear in template step library without a public implementation", excluded)
 		}
 	}
 
@@ -57,9 +57,6 @@ func TestW05StepTypesAvailabilityAndLibraryFilteringPostgres(t *testing.T) {
 		}
 		if !d.Available {
 			t.Fatalf("expected %q to be available=true, got %+v", want, d)
-		}
-		if d.Deprecated {
-			t.Fatalf("expected %q deprecated=false", want)
 		}
 	}
 
@@ -243,7 +240,7 @@ func w05CountTable(t *testing.T, db *sql.DB, query string, args ...any) int {
 
 // TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres verifies W05 end-to-end on isolated PG16:
 //  1. Complete 18-type step library matrix on a fully configured environment (all 18 executable types available=true,
-//     exact backend<->frontend inputFields contract parity, all 9 excluded/deprecated/internal types absent & 422-rejected).
+//     exact backend<->frontend inputFields contract parity, all 9 removed/unimplemented/internal types absent & 422-rejected).
 //  2. containerDeploy end-to-end execution through /deploy/stacks against a controlled local mock K8s API server
 //     (Server-Side Apply + rollout check + same-run-ID read-back across /stacks/{id}, /stacks, /logs, /executions/{runId},
 //     zero K8s credential leakage).
@@ -350,7 +347,7 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 		if !ok {
 			t.Fatalf("unexpected step type in library: %+v", d)
 		}
-		if !d.Available || d.Deprecated || d.UnavailableReason != "" || d.FixPath != "" {
+		if !d.Available || d.UnavailableReason != "" || d.FixPath != "" {
 			t.Fatalf("step type %q expected available=true & clean descriptor on full env, got %+v", d.Type, d)
 		}
 		if d.TargetsHosts != spec.targetsHosts {
@@ -372,7 +369,7 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 			}
 		}
 	}
-	// Verify all 9 excluded/deprecated/unimplemented/internal types are absent from library and rejected 422 (enabled & disabled).
+	// Verify all 9 removed/unimplemented/internal types are absent from library and rejected 422 (enabled & disabled).
 	excludedTypes := []string{"common", "app", "createStack", "installMinion", "fileOps", "userOps", "releaseInstall", "sendArtifact", "serviceCheck"}
 	for _, ex := range excludedTypes {
 		if _, found := byType[ex]; found {

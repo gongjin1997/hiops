@@ -30,7 +30,7 @@ type stepAvailability struct {
 const noOnlineAgentReason = "本环境还没有在线的 hiops-agent"
 
 func listedStep(d execution.ExecutorDescriptor) bool {
-	return d.Implemented && !d.Deprecated && !d.InternalOnly
+	return d.Implemented && !d.InternalOnly
 }
 
 func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB *sql.DB, appID string) (*stepAvailability, error) {

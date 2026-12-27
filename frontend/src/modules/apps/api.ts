@@ -57,7 +57,6 @@ export interface StepTypeDescriptor {
   available?: boolean
   unavailableReason?: string
   fixPath?: string
-  deprecated?: boolean
   requires?: string[]
 }
 

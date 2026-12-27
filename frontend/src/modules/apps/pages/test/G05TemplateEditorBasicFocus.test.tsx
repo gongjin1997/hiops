@@ -70,7 +70,6 @@ describe('P5-24 G05 应用部署 TemplateEditorPage 基础字段 422 回跳聚�
                 label: '等待',
                 category: 'basic',
                 available: true,
-                deprecated: false,
                 requires: [],
               },
             ],
@@ -167,7 +166,6 @@ describe('P5-24 G05 应用部署 TemplateEditorPage 基础字段 422 回跳聚�
                 displayName: '延时等待',
                 category: 'control',
                 available: true,
-                deprecated: false,
                 requires: [],
                 inputFields: [{ key: 'seconds', type: 'integer', required: false }],
               },
@@ -179,7 +177,6 @@ describe('P5-24 G05 应用部署 TemplateEditorPage 基础字段 422 回跳聚�
                 available: false,
                 unavailableReason: '本环境还没有在线的 hiops-agent',
                 fixPath: '/console/env/lab/assets/nodes',
-                deprecated: false,
                 requires: ['host_channel', 'registered_script'],
                 inputFields: [
                   { key: 'scriptId', type: 'string', choice: 'source', required: false },
@@ -195,7 +192,6 @@ describe('P5-24 G05 应用部署 TemplateEditorPage 基础字段 422 回跳聚�
                 available: false,
                 unavailableReason: '本环境还没有在线的 hiops-agent',
                 fixPath: '/console/env/lab/assets/nodes',
-                deprecated: false,
                 requires: ['host_channel'],
                 inputFields: [
                   { key: 'repositoryFileId', type: 'string', choice: 'source', required: false },

@@ -33,7 +33,6 @@ export function registered(t?: StepTypeDescriptor) {
   const fields = t?.inputFields
   return (
     t?.type === UPDATE &&
-    !t.deprecated &&
     t.available !== false &&
     !t.unavailableReason &&
     t.targetsHosts === false &&

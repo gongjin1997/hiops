@@ -246,9 +246,7 @@ it('精确登记，未实现、停用、内部或无声明的类型不猜测字�
   ]) {
     expect(declaredFields(descriptor(name, database))).toBeUndefined()
   }
-  expect(
-    declaredFields({ ...descriptor('script', [source('scriptId')]), deprecated: true }),
-  ).toBeUndefined()
+  expect(declaredFields(descriptor('common', [source('scriptId')]))).toBeUndefined()
   expect(declaredFields(descriptor('containerDeploy'))).toBeUndefined()
   expect(declaredFields(descriptor('startStep', []))).toEqual([])
   expect(declaredFields({ ...descriptor('sqlTool', database), available: false })).toEqual(database)

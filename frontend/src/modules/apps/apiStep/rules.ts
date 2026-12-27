@@ -24,7 +24,6 @@ export function apiRegistered(t?: StepTypeDescriptor) {
     t?.type === SEND &&
     t.available === true &&
     !t.unavailableReason &&
-    !t.deprecated &&
     t.targetsHosts === false &&
     Array.isArray(fields) &&
     fields.length === Object.keys(declared).length &&

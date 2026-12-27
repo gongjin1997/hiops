@@ -25,7 +25,7 @@ export function missingConditions(steps: TemplateStep[], items?: StepTypeDescrip
     if (step.disable !== undefined && typeof step.disable !== 'boolean') return true
     if (step.disable) return false
     const d = items.find((item) => item.type === step.type)
-    if (!d || typeof d.available !== 'boolean' || d.deprecated) return true
+    if (!d || typeof d.available !== 'boolean') return true
     if (!d.available) return false // 明确缺条件的步骤由页面单独列出原因
     return (
       !!d.unavailableReason ||

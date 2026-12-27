@@ -38,7 +38,7 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
 
-	// 1) Capability-driven step types from Execution Kernel registry (only implemented non-deprecated template step types).
+	// 1) Capability-driven step types from Execution Kernel registry (only implemented, public template step types).
 	var stepTypes struct {
 		Items []execution.ExecutorDescriptor `json:"items"`
 	}

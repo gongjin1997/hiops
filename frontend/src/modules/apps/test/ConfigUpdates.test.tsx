@@ -193,7 +193,7 @@ afterEach(() => {
 it('只接受精确可用的单字段声明及完整普通元数据', () => {
   expect(registered(schema)).toBe(true)
   for (const patch of [
-    { deprecated: true },
+    { type: 'common' },
     { targetsHosts: true },
     { available: false },
     { inputFields: [] },

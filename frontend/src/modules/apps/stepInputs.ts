@@ -42,7 +42,7 @@ export function declaredFields(d?: StepTypeDescriptor) {
   if (d && hostAction(d.type)) return supported(d) ? d.inputFields : undefined
   if (d?.type === SEND) return apiRegistered(d) ? d.inputFields : undefined
   if (d?.type === UPDATE) return registered(d) ? d.inputFields : undefined
-  if (!d || d.deprecated || !known.has(d.type)) return
+  if (!d || !known.has(d.type)) return
   // #100 的 startStep 只有公共字段。#120 会显式返回空数组。
   if (d.type === 'startStep') return d.inputFields ?? []
   if (!Array.isArray(d.inputFields) || !d.inputFields.length) return

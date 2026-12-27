@@ -319,7 +319,7 @@ it.each([
   ['重复类型', { items: [valid, valid] }],
   ['错环境', { items: [valid], envId: 'b' }],
   ['错应用', { items: [{ ...valid, appId: 'two' }] }],
-  ['停用', { items: [{ ...valid, deprecated: true }] }],
+  ['只有已移除的类型', { items: [{ ...valid, type: 'common' }] }],
   ['冲突', { items: [{ ...valid, unavailableReason: '缺条件' }] }],
   ['不可用', { items: [{ ...valid, available: false }] }],
   ['拒权', null],

@@ -67,7 +67,6 @@ describe('按明确的登记和字段声明开放属性', () => {
     expect(fixPath('main', waiting)).toBe(waiting.fixPath)
     expect(fixPath('lab', waiting)).toBeUndefined()
     expect(unavailable([{ ...step, type: d.type }], [waiting])).toBe(true)
-    expect(declaredFields({ ...d, deprecated: true })).toBeUndefined()
     expect(declaredFields({ ...d, inputFields: d.inputFields.slice(0, -1) })).toBeUndefined()
     expect(unique([d, d], d.type)).toBeUndefined()
   })

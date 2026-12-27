@@ -219,7 +219,7 @@ it('只开放本次完整且可用的登记，不使用旧主机字段或其他�
   for (const v of [
     { available: false },
     { available: undefined },
-    { deprecated: true },
+    { type: 'common' },
     { targetsHosts: true },
     { inputFields: descriptor.inputFields?.slice(1) },
     { inputFields: [] },
