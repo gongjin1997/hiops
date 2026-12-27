@@ -197,12 +197,12 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 	if err != nil {
 		return ParamSnapshot{}, paramsUnavailableError(err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_param_snapshots(
+	if err := writePlanRows(ctx, tx, 1, `INSERT INTO delivery_v2_param_snapshots(
  id, project_id, created_at, digest, values_enc, redacted_json
 ) VALUES($1,$2,$3,$4,$5,$6)`,
 		snapID, proj.ID, now, digest, valuesEnc, redJSON,
 	); err != nil {
-		return ParamSnapshot{}, fmt.Errorf("保存参数快照失败: %w", err)
+		return ParamSnapshot{}, paramsUnavailableError(err)
 	}
 	return ParamSnapshot{
 		ID:       snapID,
@@ -210,4 +210,18 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 		Plain:    plain,
 		Redacted: redacted,
 	}, nil
+}
+
+// inventoryParamDigest locks the snapshot owned by this project until
+// the corresponding receipt is committed. Older runs may have no snapshot.
+func inventoryParamDigest(ctx context.Context, tx *sql.Tx, proj Project) (string, error) {
+	if proj.ParamSnapshotID == "" {
+		return "", nil
+	}
+	var digest string
+	if err := tx.QueryRowContext(ctx, `SELECT digest FROM delivery_v2_param_snapshots
+ WHERE id=$1 AND project_id=$2 AND btrim(digest)<>'' FOR SHARE`, proj.ParamSnapshotID, proj.ID).Scan(&digest); err != nil {
+		return "", paramsUnavailableError(err)
+	}
+	return digest, nil
 }

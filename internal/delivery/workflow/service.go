@@ -1655,9 +1655,9 @@ func (s *Service) recordPlanItemInventoryTx(ctx context.Context, tx *sql.Tx, pro
 		}
 		return s.SiteService.DeleteLiveInventoryWithAuditTx(ctx, tx, proj.EnvID, it.ServiceName, it.TargetKey, runID, "卸载脚本执行成功并下线实例", "system")
 	}
-	var paramHash string
-	if proj.ParamSnapshotID != "" {
-		_ = tx.QueryRowContext(ctx, `SELECT coalesce(digest,'') FROM delivery_v2_param_snapshots WHERE id=$1`, proj.ParamSnapshotID).Scan(&paramHash)
+	paramHash, err := inventoryParamDigest(ctx, tx, proj)
+	if err != nil {
+		return err
 	}
 	runningReplicas := it.Replicas
 	runningSpec := it.Spec

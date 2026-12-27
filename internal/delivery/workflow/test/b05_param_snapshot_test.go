@@ -169,6 +169,12 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		t.Cleanup(func() { wf.CredentialKey = orig })
 		checkB05Rejection(t, h, projFail.ID, "start", map[string]any{}, "params_unavailable", forbidden...)
 	})
+	t.Run("snapshot_missing_after_insert", func(t *testing.T) {
+		planExec(t, h.DB, `CREATE FUNCTION omit_b05() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+ CREATE TRIGGER omit_b05 BEFORE INSERT ON delivery_v2_param_snapshots FOR EACH ROW EXECUTE FUNCTION omit_b05()`)
+		defer planExec(t, h.DB, "DROP TRIGGER omit_b05 ON delivery_v2_param_snapshots")
+		checkB05Rejection(t, h, projFail.ID, "start", map[string]any{}, "params_unavailable", forbidden...)
+	})
 	// Break the two reads in the same planning view independently, in this test's private schema.
 	for _, tc := range []struct{ table, code string }{
 		{"delivery_site_param_values", "params_unavailable"},

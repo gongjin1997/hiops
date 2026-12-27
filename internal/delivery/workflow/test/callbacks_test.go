@@ -269,3 +269,48 @@ func TestDeliveryAttemptBindingPostgres(t *testing.T) {
 		t.Fatalf("resolved target status=%s err=%v", status, err)
 	}
 }
+
+// An execution with a frozen snapshot must not borrow another project's
+// digest or silently record an empty digest after a failed lookup.
+func TestDeliveryInventorySnapshotPostgres(t *testing.T) {
+	h, run, step := callbackFixture(t)
+	ctx := t.Context()
+	svc := h.Server.WorkflowService()
+	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET action='install' WHERE id='i';
+ INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,execution_run_id)
+ SELECT 'p2',env_id,'p2',product,scenario,status,'r2' FROM delivery_v2_projects WHERE id='p';
+ INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES
+ ('right','p','digest-p','fixture'),('wrong','p2','digest-p2','fixture'),('empty','p','','fixture')`)
+	for _, tc := range []struct {
+		snapshot, digest string
+		fail             bool
+	}{
+		{"right", "digest-p", false}, {"missing", "", true}, {"wrong", "", true}, {"empty", "", true}, {"", "", false},
+	} {
+		t.Run("snapshot_"+tc.snapshot, func(t *testing.T) {
+			tx, err := h.DB.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err = tx.ExecContext(ctx, "UPDATE delivery_v2_projects SET param_snapshot_id=$1 WHERE id='p'", tc.snapshot); err != nil {
+				t.Fatal(err)
+			}
+			err = svc.ApplyTargetResultTx(ctx, tx, run, step, step.Targets[0])
+			if (err != nil) != tc.fail {
+				t.Fatalf("snapshot=%q, expected failure=%v err=%v", tc.snapshot, tc.fail, err)
+			}
+			if tc.fail {
+				var rows int
+				if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM delivery_live_inventory)+(SELECT count(*) FROM delivery_v2_events)`).Scan(&rows); err != nil || rows != 0 {
+					t.Fatalf("inventory/events=%d err=%v", rows, err)
+				}
+				return
+			}
+			var digest string
+			if err := tx.QueryRowContext(ctx, `SELECT param_snapshot_digest FROM delivery_live_inventory WHERE env_id=$1 AND service_name='svc' AND target_key='host:h'`, run.EnvID).Scan(&digest); err != nil || digest != tc.digest {
+				t.Fatalf("inventory digest=%q want=%q err=%v", digest, tc.digest, err)
+			}
+		})
+	}
+}
