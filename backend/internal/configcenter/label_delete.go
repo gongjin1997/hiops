@@ -16,9 +16,10 @@ import (
 
 // Use the same scope as the label index. A stale client may still point at
 // a label that was removed after it opened the editor.
-func requireLabel(ctx context.Context, tx *sql.Tx, app, env, id string) error {
-	var label string
-	return tx.QueryRowContext(ctx, `SELECT l.id FROM config_labels l WHERE l.id=$3 AND `+configLabelScope+` FOR SHARE`, app, env, id).Scan(&label)
+func lockLabelName(ctx context.Context, tx *sql.Tx, app, env, id string) (string, error) {
+	var name string
+	err := tx.QueryRowContext(ctx, `SELECT `+configLabelName+` FROM config_labels l WHERE l.id=$3 AND `+configLabelScope+` FOR SHARE`, app, env, id).Scan(&name)
+	return name, err
 }
 
 func (a V1API) handleDeleteLabel(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +40,7 @@ func (a V1API) handleDeleteLabel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if err = requireLabel(ctx, tx, app, env, id); errors.Is(err, sql.ErrNoRows) || id == "default" {
+	if _, err = lockLabelName(ctx, tx, app, env, id); errors.Is(err, sql.ErrNoRows) || id == "default" {
 		httpx.Fail(w, http.StatusNotFound, "配置标签不存在")
 		return
 	} else if err != nil {
@@ -105,7 +106,7 @@ func moveConfigItems(ctx context.Context, tx *sql.Tx, app, env, label, actor str
 		}
 		item := sanitizeConfigItem(id, doc)
 		ids = append(ids, id)
-		bodies = append(bodies, item.historyBody())
+		bodies = append(bodies, item.historyBody(""))
 	}
 	if err := rows.Err(); err != nil {
 		return 0, err
@@ -120,19 +121,4 @@ func moveConfigItems(ctx context.Context, tx *sql.Tx, app, env, label, actor str
  coalesce((SELECT max(h.revision) FROM config_item_histories h WHERE h.environment_id=$1 AND h.conf_id=m.id),0)+1,
  m.body::jsonb,$2 FROM unnest($3::text[],$4::text[]) m(id,body)`, env, actor, pq.Array(ids), pq.Array(bodies))
 	return len(ids), err
-}
-
-func (item ConfigItemWriteResponse) historyBody() string {
-	value := item.Value
-	if item.Sensitive {
-		value = "未设置"
-		if item.HasValue {
-			value = "已设置"
-		}
-	}
-	raw, _ := json.Marshal(map[string]any{
-		"key": item.Key, "name": item.Name, "type": item.Type, "sensitive": item.Sensitive,
-		"description": item.Description, "value": value,
-	})
-	return string(raw)
 }

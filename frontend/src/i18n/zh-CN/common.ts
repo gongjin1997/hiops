@@ -6,6 +6,7 @@ export const common = {
   yes: '是',
   no: '否',
   loading: '正在读取…',
+  updatedByAndTime: '更新人 / 更新时间',
   ok: '确定',
   cancel: '取消',
   close: '关闭',

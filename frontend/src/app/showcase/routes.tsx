@@ -8,6 +8,7 @@ import { msg } from '@/i18n'
 import {
   ActionMenu,
   Button,
+  ActorTime,
   Bytes,
   Checkbox,
   type Column,
@@ -425,6 +426,10 @@ export function Component() {
           items={[
             { label: T.table.updated, value: <Time value={AT} /> },
             { label: T.table.updated, value: <Time value={AT} relative /> },
+            {
+              label: msg.common.updatedByAndTime,
+              value: <ActorTime actor="initial-admin" at={AT} />,
+            },
             {
               label: T.table.host,
               value: <CopyText value="b3f1c7e2-9d40-4a55-8d0a-6f0e4d2a9c11" />,

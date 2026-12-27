@@ -835,11 +835,34 @@ export interface ConfigItemCreateRequest {
   value?: unknown;
 }
 
+export interface ConfigItemHistoryPage {
+  items: ConfigItemRevision[];
+  nextCursor?: string;
+}
+
 export interface ConfigItemListResponse {
   items: ConfigCenterItem[];
   page: number;
   pageSize: number;
   total: number;
+}
+
+export interface ConfigItemRevision {
+  actor: string;
+  body: ConfigItemRevisionBody;
+  createdAt: string;
+  revision: number;
+}
+
+export interface ConfigItemRevisionBody {
+  description: string;
+  key: string;
+  labelId: string;
+  labelName: string;
+  name: string;
+  sensitive: boolean;
+  type: string;
+  value: string;
 }
 
 export interface ConfigItemUpdateRequest {

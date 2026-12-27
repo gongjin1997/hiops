@@ -170,7 +170,7 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 	register(http.MethodPost, "/config-center/items", perm.PermConfigItemWrite, "新建配置项并写入不可变版本历史", a.handleUpsertItem, ConfigItemCreateRequest{}, ConfigItemWriteResponse{})
 	register(http.MethodPut, "/config-center/items/{id}", perm.PermConfigItemWrite, "更新配置项并写入不可变版本历史（可用 If-Match 指定带双引号的修订号，过期返回 409）", a.handleUpsertItem, ConfigItemUpdateRequest{}, ConfigItemWriteResponse{})
 	reg(http.MethodDelete, "/config-center/items/{id}", perm.PermConfigItemWrite, "删除配置项", a.handleDeleteItem)
-	reg(http.MethodGet, "/config-center/items/{id}/history", perm.PermConfigItemRead, "查询配置项历史修订记录", a.handleListItemHistory)
+	register(http.MethodGet, "/config-center/items/{id}/history", perm.PermConfigItemRead, "按修订号倒序查询配置项历史", a.handleListItemHistory, nil, ConfigItemHistoryPage{})
 	reg(http.MethodPost, "/config-center/items/{id}/reveal", perm.PermConfigItemReveal, "按权限解密查看单个敏感配置项明文并写审计", a.handleRevealItem)
 	a.registerCandidateRoutes(m)
 
@@ -288,37 +288,6 @@ func isSensitiveConfigDoc(doc map[string]any) bool {
 		return true
 	}
 	return false
-}
-
-func sanitizeConfigItemHistoryBody(body map[string]any, forceSensitive bool) map[string]any {
-	if body == nil {
-		return nil
-	}
-	out := make(map[string]any, len(body))
-	for k, v := range body {
-		if k == "secretEncB64" || k == "secretValue" {
-			continue
-		}
-		if k == "type" {
-			if _, ok := v.(string); !ok {
-				continue
-			}
-		}
-		out[k] = v
-	}
-	if forceSensitive || isSensitiveConfigDoc(body) {
-		out["sensitive"] = true
-		val, _ := body["value"].(string)
-		hasVal := hasNonEmptyJSONField(body, "secretEncB64") ||
-			hasNonEmptyJSONField(body, "secretValue") ||
-			(hasNonEmptyJSONField(body, "value") && val != "未设置")
-		if hasVal {
-			out["value"] = "已设置"
-		} else {
-			out["value"] = "未设置"
-		}
-	}
-	return out
 }
 
 const (
@@ -711,8 +680,9 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 	if labelID == "" {
 		labelID = "default"
 	}
+	var labelName string
 	if labelID != "default" {
-		err = requireLabel(r.Context(), tx, appID, envID, labelID)
+		labelName, err = lockLabelName(r.Context(), tx, appID, envID, labelID)
 		if errors.Is(err, sql.ErrNoRows) {
 			httpx.Fail(w, http.StatusNotFound, "配置标签不存在")
 			return
@@ -811,7 +781,7 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 		saved.HasValue = hasSecret
 	}
 	if _, err := tx.ExecContext(r.Context(), `INSERT INTO config_item_histories(environment_id, conf_id, revision, body, actor)
-VALUES($1, $2, $3, $4::jsonb, $5)`, envID, id, nextRev, saved.historyBody(), actor.ID); err != nil {
+VALUES($1, $2, $3, $4::jsonb, $5)`, envID, id, nextRev, saved.historyBody(labelName), actor.ID); err != nil {
 		itemWriteError(w, err)
 		return
 	}
@@ -856,68 +826,6 @@ func (a V1API) handleDeleteItem(w http.ResponseWriter, r *http.Request) {
 	}
 	a.recordAudit(r.Context(), envID, actor, "config.item.delete", id, nil)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
-}
-
-func (a V1API) handleListItemHistory(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	envID, id := r.PathValue("environment"), strings.TrimSpace(r.PathValue("id"))
-	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	// Fail closed unless an active, in-scope ordinary parent row is confirmed;
-	// missing (e.g. deleted) or unreadable parent rows never infer ordinary history.
-	currentSensitive := true
-	var itemRaw []byte
-	err = envDB.QueryRowContext(r.Context(), `SELECT payload FROM config_items WHERE id=$1
- AND coalesce(nullif(payload->>'appId',''),$2)=$2
- AND coalesce(nullif(payload->>'envId',''),$3)=$3
- AND coalesce(nullif(payload->>'environmentId',''),$3)=$3
- AND coalesce(nullif(payload->>'projectId',''),$3)=$3`, id, appID, envID).Scan(&itemRaw)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		httpx.InternalError(w, err)
-		return
-	}
-	if err == nil {
-		var curDoc map[string]any
-		if json.Unmarshal(itemRaw, &curDoc) == nil && curDoc != nil && !isSensitiveConfigDoc(curDoc) {
-			currentSensitive = false
-		}
-	}
-	rows, err := envDB.QueryContext(r.Context(), `SELECT revision, body, actor, created_at FROM config_item_histories
-WHERE environment_id=$1 AND conf_id=$2 ORDER BY revision DESC LIMIT 100`, envID, id)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	items := []map[string]any{}
-	for rows.Next() {
-		var rev int
-		var bodyRaw []byte
-		var actorID string
-		var createdAt time.Time
-		if err := rows.Scan(&rev, &bodyRaw, &actorID, &createdAt); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		var body map[string]any
-		_ = json.Unmarshal(bodyRaw, &body)
-		items = append(items, map[string]any{
-			"revision":  rev,
-			"body":      sanitizeConfigItemHistoryBody(body, currentSensitive),
-			"actor":     actorID,
-			"createdAt": createdAt.UTC(),
-		})
-	}
-	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
 func (a V1API) handleRevealItem(w http.ResponseWriter, r *http.Request) {

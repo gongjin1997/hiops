@@ -86,7 +86,6 @@ export const apps = {
       description: '说明',
       members: '成员数',
       count: '部署次数',
-      by: '更新人 / 更新时间',
       actions: '操作',
     },
     groupVersionsEmpty: '没有版本记录',

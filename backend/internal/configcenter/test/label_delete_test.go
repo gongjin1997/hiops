@@ -49,10 +49,31 @@ func TestDeleteConfigLabelPostgres(t *testing.T) {
 		itemRequest(t, h, "DELETE", labels+"/"+label, nil, 200, nil)
 		for _, id := range []string{plain, sensitive, empty} {
 			check(t, id, "default", 2)
-			var ok bool
-			if err := db.QueryRow(`SELECT count(*)=2 AND bool_and(tag=CASE WHEN revision=1 THEN $3 ELSE 'default' END)
- AND bool_and(actor<>'') FROM config_item_histories WHERE environment_id=$1 AND conf_id=$2`, h.EnvID, id, label).Scan(&ok); err != nil || !ok {
-				t.Error("missing or rewritten history")
+			var history struct {
+				Items []struct {
+					Revision int
+					Actor    string
+					Body     struct {
+						LabelID, LabelName, Value string
+						Sensitive                 bool
+					}
+				}
+			}
+			itemRequest(t, h, "GET", items+"/"+id+"/history", nil, 200, &history)
+			if len(history.Items) != 2 {
+				t.Fatalf("item %s: want two revisions, got %d", id, len(history.Items))
+			}
+			after, before := history.Items[0], history.Items[1]
+			if before.Revision != 1 || before.Body.LabelID != label || before.Body.LabelName != "核心" ||
+				after.Revision != 2 || after.Body.LabelID != "default" || after.Body.LabelName != "" ||
+				before.Actor == "" || after.Actor == "" {
+				t.Errorf("item %s: missing or rewritten label history", id)
+			}
+			expected := map[string]string{plain: "80", sensitive: "已设置", empty: "未设置"}[id]
+			for _, entry := range history.Items {
+				if entry.Body.Value != expected || entry.Body.Sensitive != (id != plain) {
+					t.Errorf("item %s revision %d: incorrect value or masking", id, entry.Revision)
+				}
 			}
 		}
 		checkStoredItem(t, h, plain, 2, false, true, "入口")

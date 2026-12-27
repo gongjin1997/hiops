@@ -56,6 +56,10 @@ func init() {
 			param("labelId", "精确匹配标签编号，default 表示默认分组", map[string]any{"type": "string", "maxLength": maxConfigItemLabelIDLen}),
 			param("key", "精确匹配键名，可重复传入，区分大小写", map[string]any{"type": "array", "maxItems": httpx.MaxPageSize, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": maxConfigItemKeyLen}}),
 		}},
+		items + "/{id}/history": {QueryParameters: []map[string]any{
+			param("limit", "每页修订条数", map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}),
+			param("before", "只返回小于该修订号的记录", map[string]any{"type": "string", "pattern": "^[1-9][0-9]{0,9}$"}),
+		}},
 	}})
 }
 
@@ -90,14 +94,15 @@ const configLabelScope = `l.payload->>'appId'=$1
 
 // Read a narrow projection for the whole sidebar. Counts include all pages
 // and are independent of the keyword and group selected on the right.
+const configLabelName = `coalesce(nullif(l.payload->>'labelName',''),nullif(l.payload->>'name',''),l.id,'')`
+
 const configLabelIndex = `WITH counts AS (
  SELECT ` + configBucket + ` AS bucket, count(*) AS n
  FROM config_items i WHERE ` + configItemScope + ` GROUP BY 1
 ), totals AS (
  SELECT coalesce(sum(n),0) AS total, coalesce(sum(n) FILTER (WHERE bucket='default'),0) AS defaults FROM counts
 )
-SELECT t.total, t.defaults, l.id,
- coalesce(nullif(l.payload->>'labelName',''),nullif(l.payload->>'name',''),l.id,''),
+SELECT t.total, t.defaults, l.id, ` + configLabelName + `,
  coalesce(l.payload->>'description',l.payload->>'attribute',''), coalesce(c.n,0)
 FROM totals t LEFT JOIN config_labels l
  ON ` + configLabelScope + `

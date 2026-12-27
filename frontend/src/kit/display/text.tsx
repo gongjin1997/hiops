@@ -5,6 +5,7 @@ import { msg } from '@/i18n'
 import { copyText } from '@/lib/compat/clipboard'
 import {
   EMPTY,
+  formatActorName,
   formatBytes,
   formatDuration,
   formatRelative,
@@ -134,6 +135,21 @@ export function Person({ name, username }: { name?: string | null; username?: st
     <span>
       {n || u}
       {n && u && n !== u && <span className="ml-1.5 text-13 text-muted-foreground">{u}</span>}
+    </span>
+  )
+}
+
+/** 窄表格里把操作人和完整时间排在同一列。 */
+export function ActorTime({ actor, at }: { actor?: string | null; at: TimeInput }) {
+  const name = formatActorName(actor)
+  return (
+    <span className="flex min-w-0 flex-col gap-1">
+      <span className="truncate" title={name || undefined}>
+        <Person name={name} />
+      </span>
+      <span className="text-13 text-muted-foreground">
+        <Time value={at} />
+      </span>
     </span>
   )
 }

@@ -2,6 +2,8 @@
 // 下面的修订历史铺满余下的高度，可与当前内容对比。编辑是盖在详情上的对话框（config/items/{id}/edit，DESIGN.md「弹出层」）。
 // 敏感值只写不读：详情与修订都只显示设置状态。
 import { useState } from 'react'
+import type { ConfigItemRevision } from '@/api/schema'
+import { useCursorPager, useDisplayedPage, useListState } from '@/lib/list'
 import { useNavigate, useParams } from '@/lib/router'
 import { msg } from '@/i18n'
 import { DiffViewer } from '@/domain/Code/Code'
@@ -10,17 +12,11 @@ import { formatActorName } from '@/lib/format'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { useAction, errorText } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
-import {
-  configApi,
-  configKeys,
-  useConfigItemHistory,
-  useConfigItem,
-  useConfigLabels,
-  type ConfigItemRevision,
-} from '../api'
+import { configApi, configKeys, useConfigItemHistory, useConfigItem, useConfigLabels } from '../api'
 import M from '../itemFormMessages.json'
 import { useDeleteConfirm, useEnvAccess } from '../util'
 import {
+  ActorTime,
   Button,
   type Column,
   ConfirmProvider,
@@ -34,7 +30,6 @@ import {
   PageLoading,
   PageState,
   PaneSection,
-  Person,
   RowActions,
   SectionTitle,
   SplitPanel,
@@ -71,9 +66,24 @@ function ConfigItemDetailContent({
   const open = useOpenOverlay()
   const detail = useConfigItem(env, id)
   const labels = useConfigLabels(env)
-  const history = useConfigItemHistory(env, id)
-  const item = detail.data
-  const [compare, setCompare] = useState<ConfigItemRevision | null>(null)
+  const item = detail.isSuccess ? detail.data : undefined
+  const list = useListState()
+  const history = useConfigItemHistory(env, id, item?.revision, {
+    before: list.before || undefined,
+    limit: list.pageSize,
+  })
+  const current = history.isFetching || history.error ? undefined : history.data
+  const scope = JSON.stringify([env, id, item?.revision, item?.sensitive, list.pageSize])
+  const page = useDisplayedPage(scope, current, history.isFetching && !history.error)
+  const pager = useCursorPager(list, current?.nextCursor)
+  const paged = !!(list.before || page?.nextCursor)
+  // 只存修订号。刷新后改为敏感项、当前内容已换版或读取失败，旧对比不能继续显示。
+  const [selection, setSelection] = useState<{ revision: number; against: number } | null>(null)
+  const compare =
+    selection && item && !item.sensitive && item.revision === selection.against
+      ? current?.items.find((r) => r.revision === selection.revision && !r.body.sensitive)
+      : undefined
+  if (selection && !compare) setSelection(null)
   const confirmDelete = useDeleteConfirm()
   usePageCrumbs([item && { label: item.key }])
 
@@ -107,8 +117,8 @@ function ConfigItemDetailContent({
     item.labelId && item.labelId !== 'default'
       ? ((labels.data?.items ?? []).find((l) => l.id === item.labelId)?.name ?? M.unknownLabel)
       : T.items.defaultGroup
-  // 最新的修订就是当前内容：标“当前”，不能和自己对比
-  const latest = Math.max(0, ...(history.data?.items ?? []).map((r) => r.revision))
+  // 翻到旧页后，首行并不是当前修订。
+  const latest = item.revision
   const revColumns: Column<ConfigItemRevision>[] = [
     {
       key: 'rev',
@@ -120,6 +130,13 @@ function ConfigItemDetailContent({
           {r.revision === latest && <Tag>{D.current}</Tag>}
         </div>
       ),
+    },
+    {
+      key: 'label',
+      title: D.facts.group,
+      width: 128,
+      render: (_, { body }) =>
+        body.labelId === 'default' ? T.items.defaultGroup : body.labelName || M.unknownLabel,
     },
     {
       key: 'value',
@@ -135,15 +152,9 @@ function ConfigItemDetailContent({
     },
     {
       key: 'actor',
-      title: T.items.cols.updatedBy,
-      width: 140,
-      render: (_, r) => <Person name={formatActorName(r.actor)} />,
-    },
-    {
-      key: 'at',
-      title: T.items.cols.updatedAt,
+      title: msg.common.updatedByAndTime,
       width: TIME_WIDTH,
-      render: (_, r) => <Time value={r.createdAt} />,
+      render: (_, r) => <ActorTime actor={r.actor} at={r.createdAt} />,
     },
     {
       key: 'ops',
@@ -156,9 +167,9 @@ function ConfigItemDetailContent({
               {
                 key: 'compare',
                 label: D.compare,
-                onClick: () => setCompare(r),
-                disabled: !!r.body.sensitive || item.sensitive,
-                disabledReason: D.secretInRevision,
+                onClick: () => setSelection({ revision: r.revision, against: latest }),
+                disabled: !current || r.body.sensitive || item.sensitive,
+                disabledReason: !current ? msg.common.loading : D.secretInRevision,
               },
             ]}
           />
@@ -245,10 +256,11 @@ function ConfigItemDetailContent({
         {/* 修订历史铺满右栏剩下的高度 */}
         <DataTable<ConfigItemRevision>
           variant="bare"
-          noFoot
+          noFoot={!paged}
+          cursor={paged ? { ...pager, hasPrev: !history.isFetching && pager.hasPrev } : undefined}
           columns={revColumns}
           rowKey={(r) => String(r.revision)}
-          data={history.data?.items}
+          data={page?.items}
           query={history}
           empty={{ title: D.noRevisions }}
           ariaLabel={D.revisions}
@@ -257,14 +269,12 @@ function ConfigItemDetailContent({
       <FormModal
         open={!!compare}
         title={compare ? D.comparing(compare.revision) : ''}
-        onClose={() => setCompare(null)}
-        onSubmit={() => setCompare(null)}
+        onClose={() => setSelection(null)}
+        onSubmit={() => setSelection(null)}
         readOnly
         width={800}
       >
-        {compare && (
-          <DiffViewer before={compare.body.value ?? ''} after={item.value} language="text" />
-        )}
+        {compare && <DiffViewer before={compare.body.value} after={item.value} language="text" />}
       </FormModal>
     </>
   )

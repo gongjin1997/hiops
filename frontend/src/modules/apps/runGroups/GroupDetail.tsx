@@ -2,12 +2,12 @@
 import { useState } from 'react'
 
 import { msg } from '@/i18n'
-import { formatActorName } from '@/lib/format'
 import type { RunGroup } from '../api'
 import { StoredGroup } from '../versions/GroupVersions'
 import V from '../versions/messages.json'
 import { useGroupAt, useGroupVersions, type GroupVersion } from './requests'
 import {
+  ActorTime,
   Button,
   type Column,
   DataTable,
@@ -16,10 +16,8 @@ import {
   Loading,
   Mono,
   Notice,
-  Person,
   Select,
   Tag,
-  Time,
   TIME_WIDTH,
 } from '@/kit'
 
@@ -62,14 +60,9 @@ export function GroupDetail({ env, group }: { env: string; group: RunGroup }) {
     { key: 'count', title: C.count, width: 80, align: 'right', render: (_, r) => r.deployCount },
     {
       key: 'by',
-      title: C.by,
+      title: msg.common.updatedByAndTime,
       width: TIME_WIDTH,
-      render: (_, r) => (
-        <div className="flex flex-col gap-1">
-          <Person name={formatActorName(r.updatedBy)} />
-          <Time value={r.updatedAt} />
-        </div>
-      ),
+      render: (_, r) => <ActorTime actor={r.updatedBy} at={r.updatedAt} />,
     },
     {
       key: 'ops',

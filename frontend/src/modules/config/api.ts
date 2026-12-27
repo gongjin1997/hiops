@@ -6,6 +6,7 @@ import type { Access } from './dictionary/access'
 import { safeItem } from './dictionary/model'
 import { readSpace } from './dictionary/service'
 import type {
+  ConfigItemHistoryPage,
   ConfigItemListResponse,
   ConfigLabelCreateResponse,
   ConfigLabelListResponse,
@@ -41,13 +42,6 @@ export interface ConfigItemInput {
   secretValue: string
   sensitive: boolean
   description: string
-}
-
-export interface ConfigItemRevision {
-  revision: number
-  body: { key?: string; value?: string; sensitive?: boolean; description?: string }
-  actor: string
-  createdAt: string
 }
 
 interface Listed<T> {
@@ -117,12 +111,21 @@ export function useConfigItem(env: string, id: string) {
   })
 }
 
-export function useConfigItemHistory(env: string, id: string) {
+export function useConfigItemHistory(
+  env: string,
+  id: string,
+  revision: number | undefined,
+  query: { before?: string; limit: number },
+) {
   return useQuery({
-    queryKey: configKeys.history(env, id),
-    queryFn: () =>
-      api.get<Listed<ConfigItemRevision>>(envApi(env, `/config-center/items/${enc(id)}/history`)),
-    enabled: !!id,
+    queryKey: [...configKeys.history(env, id), revision, query],
+    queryFn: ({ signal }) =>
+      api.get<ConfigItemHistoryPage>(envApi(env, `/config-center/items/${enc(id)}/history`), {
+        query,
+        signal,
+      }),
+    enabled: !!id && revision !== undefined,
+    gcTime: 0,
   })
 }
 

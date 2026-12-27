@@ -64,7 +64,17 @@ export {
 export { IconButton } from './display/icon-button'
 export { KindIcon, KindName, KindTag } from './display/kind'
 export { Status, StatusBadge, StatusDot, StatusTag, Tag } from './display/status'
-export { Bytes, CopyText, Duration, Hint, Mono, PathText, Person, Time } from './display/text'
+export {
+  ActorTime,
+  Bytes,
+  CopyText,
+  Duration,
+  Hint,
+  Mono,
+  PathText,
+  Person,
+  Time,
+} from './display/text'
 export {
   DescriptionList,
   ObjectSummary,

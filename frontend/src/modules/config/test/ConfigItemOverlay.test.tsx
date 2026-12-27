@@ -1,7 +1,7 @@
 // 配置项的新建和编辑是盖在来处页面上的对话框（DESIGN.md「弹出层」盖在页面上的地址，页面设计「配置中心」）：
 // 在列表上打开，下面还是列表；关闭、保存都回到来处。直接打开地址时，新建下面是列表，编辑下面是详情。
 // 同时核对详情页结构：操作在“当前内容”的标题行，修订历史铺满右栏；只读成员看不到操作。
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { fieldEl } from '@/testing/field'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -12,6 +12,7 @@ import { msg } from '@/i18n'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { Component as ConfigRoutes } from '../routes'
+import { configKeys } from '../api'
 
 vi.mock('@/domain/Code/Code', () => ({
   CodeEditor: () => null,
@@ -38,13 +39,13 @@ const item = {
 const history = [
   {
     revision: 2,
-    body: { value: '64', sensitive: false },
+    body: { value: '64', sensitive: false, labelId: 'L1', labelName: '订单服务' },
     actor: 'admin',
     createdAt: '2026-12-17T08:00:00Z',
   },
   {
     revision: 1,
-    body: { value: '32', sensitive: false },
+    body: { value: '32', sensitive: false, labelId: 'deleted', labelName: '原库存服务' },
     actor: 'admin',
     createdAt: '2026-12-16T08:00:00Z',
   },
@@ -57,7 +58,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mount(entry: string, write = true) {
+function mount(entry: string, write = true, revisions?: (query: URLSearchParams) => Response) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
@@ -80,7 +81,11 @@ function mount(entry: string, write = true) {
           throw new Error('未指定配置编号或页码')
         return Response.json({ items: [item], total: 1 })
       }
-      if (path === base + 'items/c1/history') return Response.json({ items: history })
+      if (path === base + 'items/c1/history')
+        return (
+          revisions?.(new URL(url, 'http://fixture.invalid').searchParams) ??
+          Response.json({ items: history })
+        )
       return Response.json({ items: [] })
     }
     if (method === 'PUT' && path === base + 'items/c1') {
@@ -116,7 +121,7 @@ function mount(entry: string, write = true) {
       </QueryClientProvider>
     </TestShell>,
   )
-  return { router, writes }
+  return { router, writes, client }
 }
 
 const formDialog = () =>
@@ -205,6 +210,7 @@ it('详情：编辑和删除在“当前内容”的标题行，左栏只有对�
   expect(within(current).getAllByRole('cell')[0].textContent).toBe(D.revision(2) + D.current)
   expect(within(current).queryByRole('button', { name: D.compare })).toBeNull()
   expect(within(older).getByRole('button', { name: D.compare })).toBeTruthy()
+  expect(within(older).getByText('原库存服务')).toBeTruthy()
   // 修订表格直接接在右栏里（bare），不在带内边距的段落里
   expect(tables.at(-1)!.closest('section')!.hasAttribute('data-panel')).toBe(true)
   fireEvent.click(within(head).getByRole('button', { name: D.edit }))
@@ -226,4 +232,49 @@ it('只读成员：列表没有操作列，详情没有编辑和删除', async (
   await screen.findByRole('heading', { name: D.value })
   expect(screen.queryByRole('button', { name: D.edit })).toBeNull()
   expect(screen.queryByRole('button', { name: D.delete })).toBeNull()
+})
+
+it('按修订号前后翻页，旧页显示当时的分组，不能把旧页第一行当成当前版本', async () => {
+  const pages: Record<string, string>[] = []
+  const { router } = mount('/console/env/lab/config/items/c1', false, (query) => {
+    pages.push(Object.fromEntries(query))
+    return Response.json(
+      query.has('before') ? { items: [history[1]] } : { items: [history[0]], nextCursor: '2' },
+    )
+  })
+  fireEvent.click(await screen.findByRole('button', { name: msg.common.nextPage }))
+  await screen.findByText('原库存服务')
+  expect(pages).toEqual([{ limit: '20' }, { limit: '20', before: '2' }])
+  expect(new URLSearchParams(router.state.location.search).get('before')).toBe('2')
+  expect(screen.queryByText(D.current)).toBeNull()
+  expect(screen.getByRole('button', { name: D.compare })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: msg.common.prevPage }))
+  await screen.findByText(D.current)
+  expect(screen.queryByText('原库存服务')).toBeNull()
+  expect(pages.at(-1)).toEqual({ limit: '20' })
+})
+
+it('标签被删除后新修订归入默认组，当前配置改为敏感项时关闭已打开的旧值对比', async () => {
+  const { client } = mount('/console/env/lab/config/items/c1', false, () =>
+    Response.json({
+      items: [
+        { ...history[0], body: { ...history[0].body, labelId: 'default', labelName: '' } },
+        history[1],
+      ],
+    }),
+  )
+  expect(await screen.findByText(T.items.defaultGroup)).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button', { name: D.compare }))
+  await screen.findByRole('dialog')
+  await act(async () => {
+    client.setQueryData(configKeys.item('lab', 'c1'), {
+      ...item,
+      revision: 3,
+      value: '',
+      sensitive: true,
+    })
+  })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.queryByText('32')).toBeNull()
+  expect(screen.queryByText('64')).toBeNull()
 })
