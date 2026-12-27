@@ -322,8 +322,10 @@ func TestDeliveryInventorySnapshotPostgres(t *testing.T) {
 			}
 			if tc.fail {
 				var rows int
-				if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM delivery_live_inventory)+(SELECT count(*) FROM delivery_v2_events)`).Scan(&rows); err != nil || rows != 0 {
-					t.Fatalf("inventory/events=%d err=%v", rows, err)
+				if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM delivery_live_inventory)
+				    + (SELECT count(*) FROM delivery_v2_events)
+				    + (SELECT count(*) FROM delivery_v2_plan_items WHERE execution_status<>'pending')`).Scan(&rows); err != nil || rows != 0 {
+					t.Fatalf("inventory/events/changed items=%d err=%v", rows, err)
 				}
 				return
 			}

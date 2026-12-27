@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -211,7 +212,7 @@ func (s *Service) syncPlanReceipts(ctx context.Context, tx *sql.Tx, proj Project
 	if len(changes) == 0 {
 		return false, nil
 	}
-	if err := s.writePlanChangesTx(ctx, tx, proj, changes); err != nil {
+	if err := s.writePlanChangesTx(ctx, tx, proj, changes, false); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -219,8 +220,61 @@ func (s *Service) syncPlanReceipts(ctx context.Context, tx *sql.Tx, proj Project
 
 // Rows have been matched by environment, project, run, step and target
 // under lock. A partial update must roll the receipt and inventory back.
-func (s *Service) writePlanChangesTx(ctx context.Context, tx *sql.Tx, proj Project, changes []planChange) error {
+func (s *Service) writePlanChangesTx(ctx context.Context, tx *sql.Tx, proj Project, changes []planChange, publish bool) error {
+	// Validate the shared snapshot before publishing any changes. Failed
+	// targets, checks and removals do not write a new inventory digest.
+	var paramHash string
+	if s.SiteService != nil && proj.ParamSnapshotID != "" && slices.ContainsFunc(changes, func(c planChange) bool {
+		return c.updatesInventory() && c.item.Action != ActionRemove
+	}) {
+		var err error
+		paramHash, err = inventoryParamDigest(ctx, tx, proj)
+		if err != nil {
+			return err
+		}
+	}
+	if err := updateReceiptRows(ctx, tx, proj, changes, publish); err != nil {
+		return err
+	}
+	return s.recordPlanInventoryTx(ctx, tx, proj, changes, paramHash)
+}
+
+// For callbacks, insert one event per updated item in receipt order. The
+// affected row count now covers both updates and events. Polling only
+// reconciles plan state. It must not re-emit the callback's event.
+func updateReceiptRows(ctx context.Context, tx *sql.Tx, proj Project, changes []planChange, publish bool) error {
+	const update = `UPDATE delivery_v2_plan_items AS item
+ SET execution_status=q.state,last_error=q.msg,duration_ms=q.duration,
+     started_at=coalesce(q.started,item.started_at),finished_at=q.finished,
+     reason=coalesce(nullif(q.summary,''),item.reason)
+ FROM `
+	const bind = ` AS q(id,state,msg,duration,started,finished,summary,ord)
+ WHERE item.env_id=$1 AND item.project_id=$2 AND item.execution_id=$3 AND item.id=q.id
+   AND item.execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`
+	const single = update + `(VALUES ($4::text,$5::text,$6::text,$7::bigint,$8::timestamptz,$9::timestamptz,$10::text,1))` + bind
+	const batch = update + `unnest($4::text[],$5::text[],$6::text[],$7::bigint[],$8::timestamptz[],$9::timestamptz[],$10::text[]) WITH ORDINALITY` + bind
+	const prefix = `WITH changed AS (`
+	const events = `
+ RETURNING q.ord,item.id,item.service_name AS svc,item.target_key AS ref,item.execution_status AS state,item.last_error AS msg)
+ INSERT INTO delivery_v2_events(project_id,env_id,event_type,step_key,status,message,payload,actor_id)
+ SELECT $2,$1,'item.updated','deploy_run',state,svc||' ['||ref||'] 执行状态更新为 '||state,
+        jsonb_build_object('planItemId',id,'serviceName',svc,'targetKey',ref,'status',state,'error',msg),''
+ FROM changed ORDER BY ord`
+
 	n := len(changes)
+	if n == 1 {
+		query := single
+		if publish {
+			query = prefix + single + events
+		}
+		c := changes[0]
+		return writePlanRows(ctx, tx, 1, query, proj.EnvID, proj.ID, proj.ExecutionRunID,
+			c.item.ID, c.status, c.message, c.duration, c.receipt.target.StartedAt, c.receipt.target.FinishedAt, c.summary)
+	}
+	query := batch
+	if publish {
+		query = prefix + batch + events
+	}
 	ids, states, messages := make(pq.StringArray, n), make(pq.StringArray, n), make(pq.StringArray, n)
 	durations, summaries := make(pq.Int64Array, n), make(pq.StringArray, n)
 	starts, ends := make([]*time.Time, n), make([]*time.Time, n)
@@ -229,18 +283,7 @@ func (s *Service) writePlanChangesTx(ctx context.Context, tx *sql.Tx, proj Proje
 		durations[i], summaries[i] = c.duration, c.summary
 		starts[i], ends[i] = c.receipt.target.StartedAt, c.receipt.target.FinishedAt
 	}
-	if err := writePlanRows(ctx, tx, n, `UPDATE delivery_v2_plan_items AS item
- SET execution_status=q.state,last_error=q.msg,duration_ms=q.duration,
-     started_at=coalesce(q.started,item.started_at),finished_at=q.finished,
-     reason=coalesce(nullif(q.summary,''),item.reason)
- FROM unnest($4::text[],$5::text[],$6::text[],$7::bigint[],$8::timestamptz[],$9::timestamptz[],$10::text[])
-   AS q(id,state,msg,duration,started,finished,summary)
- WHERE item.env_id=$1 AND item.project_id=$2 AND item.execution_id=$3 AND item.id=q.id
-   AND item.execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`,
-		proj.EnvID, proj.ID, proj.ExecutionRunID, ids, states, messages, durations, pq.Array(starts), pq.Array(ends), summaries); err != nil {
-		return err
-	}
-	return s.recordPlanInventoryTx(ctx, tx, proj, changes)
+	return writePlanRows(ctx, tx, n, query, proj.EnvID, proj.ID, proj.ExecutionRunID, ids, states, messages, durations, pq.Array(starts), pq.Array(ends), summaries)
 }
 
 // Polling only needs the binding, progress and inventory inputs. Do not

@@ -163,13 +163,21 @@ func (b *receiptBatch) add(k receiptKey, r planReceipt) {
 }
 
 func (b receiptBatch) changesTx(ctx context.Context, tx *sql.Tx, proj Project) ([]planChange, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+receiptItemColumns+`
- FROM delivery_v2_plan_items i
+	const selection = `SELECT ` + receiptItemColumns + ` FROM delivery_v2_plan_items i `
+	const bind = ` WHERE i.env_id=$1 AND i.project_id=$2 AND i.execution_id=$3
+   AND i.execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`
+	var rows *sql.Rows
+	var err error
+	if len(b.steps) == 1 {
+		rows, err = tx.QueryContext(ctx, selection+bind+`
+   AND i.execution_step_id=$4 AND i.target_kind=$5 AND i.target_key=$6 ORDER BY i.id FOR UPDATE OF i`,
+			proj.EnvID, proj.ID, proj.ExecutionRunID, b.steps[0], b.kinds[0], b.keys[0])
+	} else {
+		rows, err = tx.QueryContext(ctx, selection+`
  JOIN unnest($4::text[],$5::text[],$6::text[]) WITH ORDINALITY AS t(step,kind,ref,ord)
-   ON i.execution_step_id=t.step AND i.target_kind=t.kind AND i.target_key=t.ref
- WHERE i.env_id=$1 AND i.project_id=$2 AND i.execution_id=$3
-   AND i.execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')
+   ON i.execution_step_id=t.step AND i.target_kind=t.kind AND i.target_key=t.ref`+bind+`
  ORDER BY t.ord,i.id FOR UPDATE OF i`, proj.EnvID, proj.ID, proj.ExecutionRunID, b.steps, b.kinds, b.keys)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -199,21 +207,5 @@ func (s *Service) applyReceiptBatchTx(ctx context.Context, tx *sql.Tx, proj Proj
 	if err != nil || len(changes) == 0 {
 		return err
 	}
-	if err := s.writePlanChangesTx(ctx, tx, proj, changes); err != nil {
-		return err
-	}
-
-	var ids, names, keys, states, messages pq.StringArray
-	for _, c := range changes {
-		ids = append(ids, c.item.ID)
-		names = append(names, c.item.ServiceName)
-		keys = append(keys, c.item.TargetKey)
-		states = append(states, c.status)
-		messages = append(messages, c.message)
-	}
-	return writePlanRows(ctx, tx, len(changes), `INSERT INTO delivery_v2_events(project_id,env_id,event_type,step_key,status,message,payload,actor_id)
- SELECT $1,$2,'item.updated','deploy_run',q.state,q.svc||' ['||q.ref||'] 执行状态更新为 '||q.state,
-        jsonb_build_object('planItemId',q.id,'serviceName',q.svc,'targetKey',q.ref,'status',q.state,'error',q.msg),''
- FROM unnest($3::text[],$4::text[],$5::text[],$6::text[],$7::text[]) WITH ORDINALITY AS q(id,svc,ref,state,msg,ord)
- ORDER BY q.ord`, proj.ID, proj.EnvID, ids, names, keys, states, messages)
+	return s.writePlanChangesTx(ctx, tx, proj, changes, true)
 }

@@ -10,20 +10,24 @@ import (
 	"hiops/internal/execution"
 )
 
+func (c planChange) updatesInventory() bool {
+	return (c.status == execution.StatusSucceeded || c.status == execution.StatusSucceededWithWarnings) &&
+		c.item.Action != ActionSkip && c.item.Action != ActionCheck
+}
+
 // A receipt transaction can finish a whole rolling step. All of its
 // successful installs share the project's frozen parameter snapshot.
 // A removal must observe the earlier writes and archive its own source.
-func (s *Service) recordPlanInventoryTx(ctx context.Context, tx *sql.Tx, proj Project, changes []planChange) error {
+func (s *Service) recordPlanInventoryTx(ctx context.Context, tx *sql.Tx, proj Project, changes []planChange, paramHash string) error {
 	if s.SiteService == nil {
 		return nil
 	}
 	var entries []site.LiveInventoryEntry
-	var paramHash string
 	for _, c := range changes {
-		it := c.item
-		if (c.status != execution.StatusSucceeded && c.status != execution.StatusSucceededWithWarnings) || it.Action == ActionSkip || it.Action == ActionCheck {
+		if !c.updatesInventory() {
 			continue
 		}
+		it := c.item
 		if it.Action == ActionRemove {
 			if err := s.SiteService.RecordExecutionSuccessBatchTx(ctx, tx, entries); err != nil {
 				return err
@@ -36,13 +40,6 @@ func (s *Service) recordPlanInventoryTx(ctx context.Context, tx *sql.Tx, proj Pr
 				return err
 			}
 			continue
-		}
-		if paramHash == "" {
-			var err error
-			paramHash, err = inventoryParamDigest(ctx, tx, proj)
-			if err != nil {
-				return err
-			}
 		}
 		entry, err := c.inventoryEntryTx(ctx, tx, proj, paramHash)
 		if err != nil {

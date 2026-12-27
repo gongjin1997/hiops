@@ -21,9 +21,9 @@ func TestDeliveryReceiptBatchPostgres(t *testing.T) {
 	run, all := completedReceipts(t, h, 100)
 	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='cancelled' WHERE seq=100;
  UPDATE delivery_v2_plan_items SET action='check' WHERE seq=7;
- CREATE TABLE receipt_writes(name text, n int);
+ CREATE TABLE receipt_writes(name text, n int, issued timestamptz DEFAULT statement_timestamp());
  CREATE FUNCTION count_receipt_writes() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN INSERT INTO receipt_writes SELECT TG_TABLE_NAME,count(*) FROM changed; RETURN NULL; END $$;
+ BEGIN INSERT INTO receipt_writes(name,n) SELECT TG_TABLE_NAME,count(*) FROM changed; RETURN NULL; END $$;
  CREATE TRIGGER plan_update AFTER UPDATE ON delivery_v2_plan_items REFERENCING NEW TABLE AS changed
  FOR EACH STATEMENT EXECUTE FUNCTION count_receipt_writes();
  CREATE TRIGGER inventory_update AFTER UPDATE ON delivery_live_inventory REFERENCING NEW TABLE AS changed
@@ -130,6 +130,56 @@ func TestDeliveryReceiptBatchPostgres(t *testing.T) {
 	}
 	if statements != 3 || writes != 95+91+95 || plans != 95 || inventory != 91 || failures != 1 || !slices.Equal(events, order) {
 		t.Fatalf("statements=%d writes=%d plans=%d inventory=%d failed=%d events=%d ordered=%v", statements, writes, plans, inventory, failures, len(events), slices.Equal(events, order))
+	}
+	// All data-modifying CTEs in a client command share statement_timestamp().
+	var commands int
+	if err := tx.QueryRowContext(limit, `SELECT count(DISTINCT issued) FROM receipt_writes
+ WHERE name IN ('delivery_v2_plan_items','delivery_v2_events')`).Scan(&commands); err != nil || commands != 1 {
+		t.Fatalf("plan and event writes required %d commands: %v", commands, err)
+	}
+}
+
+func TestDeliveryReceiptSinglePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx := t.Context()
+	svc := h.Server.WorkflowService()
+	run, items := completedReceipts(t, h, 1)
+	for _, tc := range []struct{ table, op string }{
+		{"delivery_v2_plan_items", "UPDATE"}, {"delivery_live_inventory", "UPDATE"}, {"delivery_v2_events", "INSERT"},
+	} {
+		t.Run(tc.table, func(t *testing.T) {
+			defer omitProjectWrite(t, h.DB, tc.op, tc.table)()
+			tx, err := h.DB.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if err := svc.ApplyTargetResultsTx(ctx, tx, run, items); err == nil {
+				t.Fatal("suppressed receipt accepted")
+			}
+			if err := tx.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for range 2 {
+		if err := svc.ApplyTargetResultsTx(ctx, tx, run, items); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var matched bool
+	if err := tx.QueryRowContext(ctx, `SELECT
+ (SELECT count(*)=1 FROM delivery_v2_plan_items WHERE execution_status='succeeded' AND duration_ms=1234 AND execution_id=$1)
+ AND (SELECT count(*)=1 FROM delivery_live_inventory WHERE last_execution_id=$1 AND param_snapshot_digest='frozen'
+   AND previous_version_id='one' AND version_id='two' AND running_spec='{"key":"value"}' AND expected_process='svc')
+ AND (SELECT count(*)=1 AND bool_and(status='succeeded' AND payload->>'targetKey'='node-1'
+   AND payload->>'planItemId'=$1||'-1' AND payload->>'status'=status) FROM delivery_v2_events WHERE project_id=$1)`, run.ID).Scan(&matched); err != nil || !matched {
+		t.Fatalf("receipt, replay or rollback mismatch: matched=%t err=%v", matched, err)
 	}
 }
 
