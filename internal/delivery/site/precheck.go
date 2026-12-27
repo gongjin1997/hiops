@@ -549,37 +549,52 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	defer tx.Rollback()
 
 	scopeJSON, _ := json.Marshal(scopeOrEmpty(run.Services))
-	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_precheck_runs(
+	if err := requireSiteWrite(tx.ExecContext(ctx, `INSERT INTO delivery_precheck_runs(
  id, env_id, product, version_id, input_digest, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
  project_id, services
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 		run.ID, run.EnvID, run.Product, run.VersionID, run.InputDigest, run.Status, run.GateSatisfied,
 		run.PassedCount, run.WarningCount, run.FailedCount, run.WaivedCount, run.Actor, run.CreatedAt,
 		run.ProjectID, scopeJSON,
-	); err != nil {
+	)); err != nil {
 		return PrecheckRun{}, err
 	}
-	for _, it := range run.Items {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_precheck_items(
- id, run_id, category, target_host, service_name, check_name, status, message, details, checked_at
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-			it.ID, run.ID, it.Category, it.TargetHost, it.ServiceName, it.CheckName, it.Status, it.Message, it.Details, it.CheckedAt,
-		); err != nil {
-			return PrecheckRun{}, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
+	if err := insertPrecheckItems(ctx, tx, run); err != nil {
 		return PrecheckRun{}, err
 	}
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.precheck.run", run.ID, map[string]any{
+	if err := recordSiteAudit(ctx, tx, envID, actorID, actorName, actorType, "site.precheck.run", run.ID, map[string]any{
 		"versionId":     versionID,
 		"projectId":     projectID,
 		"services":      scopeOrEmpty(scope),
 		"status":        run.Status,
 		"gateSatisfied": run.GateSatisfied,
 		"failedCount":   run.FailedCount,
-	})
+	}); err != nil {
+		return PrecheckRun{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return PrecheckRun{}, err
+	}
 	return run, nil
+}
+
+// Stream the complete observation in one COPY. The final result includes
+// the number persisted, even if a trigger suppressed just one host.
+func insertPrecheckItems(ctx context.Context, tx *sql.Tx, run PrecheckRun) error {
+	stmt, err := tx.PrepareContext(ctx, pq.CopyIn("delivery_precheck_items",
+		"id", "run_id", "category", "target_host", "service_name", "check_name", "status", "message", "details", "checked_at"))
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, it := range run.Items {
+		if _, err := stmt.ExecContext(ctx, it.ID, run.ID, it.Category, it.TargetHost, it.ServiceName, it.CheckName,
+			it.Status, it.Message, string(it.Details), it.CheckedAt); err != nil {
+			return err
+		}
+	}
+	result, err := stmt.ExecContext(ctx)
+	return requireSiteWrites(result, err, len(run.Items))
 }
 
 func recomputePrecheckRun(run *PrecheckRun) {
@@ -642,8 +657,11 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 	if err != nil {
 		return PrecheckRun{}, err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return PrecheckRun{}, err
+	}
+	if n != 1 {
 		return PrecheckRun{}, httpx.Rejection("未找到可豁免的失败预检项")
 	}
 	run, err := readPrecheckRun(ctx, tx, tx.QueryRowContext(ctx, precheckSelect+" WHERE id=$1", runID), false)
@@ -651,18 +669,20 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 		return PrecheckRun{}, err
 	}
 	recomputePrecheckRun(&run)
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_precheck_runs
+	if err := requireSiteWrite(tx.ExecContext(ctx, `UPDATE delivery_precheck_runs
  SET status=$2, gate_satisfied=$3, passed_count=$4, warning_count=$5, failed_count=$6, waived_count=$7
- WHERE id=$1`, run.ID, run.Status, run.GateSatisfied, run.PassedCount, run.WarningCount, run.FailedCount, run.WaivedCount); err != nil {
+ WHERE id=$1`, run.ID, run.Status, run.GateSatisfied, run.PassedCount, run.WarningCount, run.FailedCount, run.WaivedCount)); err != nil {
+		return PrecheckRun{}, err
+	}
+	if err := recordSiteAudit(ctx, tx, envID, actorID, actorName, actorType, "site.precheck.waive", runID, map[string]any{
+		"itemId": itemID,
+		"reason": reason,
+	}); err != nil {
 		return PrecheckRun{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return PrecheckRun{}, err
 	}
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.precheck.waive", runID, map[string]any{
-		"itemId": itemID,
-		"reason": reason,
-	})
 	return run, nil
 }
 

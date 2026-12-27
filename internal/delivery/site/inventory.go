@@ -94,7 +94,7 @@ func (s *Service) RecordExecutionSuccessTx(ctx context.Context, tx *sql.Tx, entr
 		entry.PreviousVersion, entry.PreviousVersionID, entry.TemplateRef, entry.TemplateVersion, entry.ArtifactDigest,
 		entry.ParamSnapshotDigest, entry.RunningReplicas, inventoryMapJSON(entry.RunningSpec), inventoryMapJSON(entry.ManagedFiles),
 		entry.ExpectedProcess, entry.LastExecutionID, entry.LastCheckStatus, entry.LastCheckAt, entry.SourceStatus)
-	return requireInventoryWrite(result, err)
+	return requireSiteWrite(result, err)
 }
 
 // RecordExecutionSuccessBatchTx stores one transition per service instance.
@@ -138,7 +138,7 @@ func (s *Service) RecordExecutionSuccessBatchTx(ctx context.Context, tx *sql.Tx,
 		envs, services, keys, kinds, products, versions, versionIDs,
 		previous, previousIDs, templates, templateVersions, artifacts, params, replicas,
 		specs, files, processes, runs, checks, pq.Array(checkTimes), sources)
-	return requireInventoryWrites(result, err, len(entries))
+	return requireSiteWrites(result, err, len(entries))
 }
 
 func inventoryMapJSON(m map[string]string) string {
@@ -147,24 +147,6 @@ func inventoryMapJSON(m map[string]string) string {
 	}
 	data, _ := json.Marshal(m)
 	return string(data)
-}
-
-func requireInventoryWrite(result sql.Result, err error) error {
-	return requireInventoryWrites(result, err, 1)
-}
-
-func requireInventoryWrites(result sql.Result, err error, expected int) error {
-	if err != nil {
-		return err
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n != int64(expected) {
-		return errors.New("未能完整登记现网台账变更")
-	}
-	return nil
 }
 
 // RecordExecutionSuccess opens a transaction and records one verified live inventory entry.
@@ -373,13 +355,13 @@ FROM delivery_live_inventory WHERE env_id=$1 AND service_name=$2 AND target_key=
 	if who == "" {
 		who = "system"
 	}
-	if err := requireInventoryWrite(tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(
+	if err := requireSiteWrite(tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(
  id, env_id, target_key, source_kind, run_id, summary, actor, at, acknowledged_by, acknowledged_at
 ) VALUES($1,$2,$3,'delivery_remove',$4,$5,$6,now(),$6,now())`,
 		store.UID(), envID, targetKey, strings.TrimSpace(runID), msg, who)); err != nil {
 		return err
 	}
-	return requireInventoryWrite(tx.ExecContext(ctx, `DELETE FROM delivery_live_inventory WHERE env_id=$1 AND service_name=$2 AND target_key=$3`,
+	return requireSiteWrite(tx.ExecContext(ctx, `DELETE FROM delivery_live_inventory WHERE env_id=$1 AND service_name=$2 AND target_key=$3`,
 		envID, serviceName, targetKey))
 }
 

@@ -21,7 +21,6 @@ import (
 
 	"github.com/lib/pq"
 
-	auditpkg "hiops/internal/audit"
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
@@ -741,26 +740,7 @@ func (s *Service) recordEnvAudit(ctx context.Context, envID, actorID, actorName,
 	if s.DB == nil {
 		return
 	}
-	if actorType == "" || actorType == store.SubjectTypePersonalToken {
-		if actorType == store.SubjectTypePersonalToken {
-			if detail == nil {
-				detail = map[string]any{}
-			}
-			detail["authSubjectType"] = store.SubjectTypePersonalToken
-		}
-		actorType = "user"
-	}
-	_ = auditpkg.RecordEnv(ctx, s.DB, auditpkg.Event{
-		ProjectID:    envID,
-		ActorType:    actorType,
-		ActorID:      actorID,
-		ActorName:    actorName,
-		Action:       action,
-		ResourceType: "site_plan",
-		ResourceID:   resID,
-		Outcome:      "success",
-		Detail:       detail,
-	})
+	_ = recordSiteAudit(ctx, s.DB, envID, actorID, actorName, actorType, action, resID, detail)
 }
 
 // D-02: environmentParamSuggestions offers values from the parameter page's
