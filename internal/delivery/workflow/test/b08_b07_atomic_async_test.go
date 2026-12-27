@@ -291,7 +291,7 @@ WHERE datname = current_database()
 // reproduces the d4d23bd5 retry.json race on real PostgreSQL 16 + real agent:
 //  1. First execution: cfg-core succeeds, report-worker fails (attempt 1).
 //  2. Operator fixes the injected fault and retries on the SAME kernel run (attempt 2).
-//  3. During kernel terminal commit (OnTargetsTerminal -> ApplyTargetResultTx), we hold
+//  3. During kernel terminal commit (OnTargetsTerminal -> ApplyTargetResultsTx), we hold
 //     the uncommitted kernel transaction right before commit and launch a concurrent
 //     GET /delivery/projects/{id} (which calls SyncExecution) until PG16 confirms it is
 //     blocked on the lock, then release the kernel commit.
@@ -393,7 +393,7 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 		t.Fatal(err)
 	}
 
-	// Pause the kernel's terminal commit inside ApplyTargetResultTx right before commit,
+	// Pause the kernel's terminal commit inside ApplyTargetResultsTx right before commit,
 	// so SyncExecution deterministically races against the uncommitted terminal transition.
 	kernelEntered := make(chan struct{})
 	releaseKernel := make(chan struct{})
@@ -422,7 +422,7 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 		t.Fatalf("expected same-run retry reusing run %s, got %s", origRunID, retried.ExecutionRunID)
 	}
 
-	// Drive the kernel in the background until report-worker reaches ApplyTargetResultTx.
+	// Drive the kernel in the background until report-worker reaches ApplyTargetResultsTx.
 	advanceDone := make(chan struct{})
 	go func() {
 		defer close(advanceDone)
@@ -441,7 +441,7 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 	select {
 	case <-kernelEntered:
 	case <-time.After(30 * time.Second):
-		t.Fatal("timed out waiting for retried report-worker to enter ApplyTargetResultTx")
+		t.Fatal("timed out waiting for retried report-worker to enter ApplyTargetResultsTx")
 	}
 
 	// Now start a concurrent SyncExecution while kernel tx is uncommitted. D-08: reading
@@ -686,7 +686,7 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 				continue
 			}
 			for _, tgt := range st.Targets {
-				if err := wf.ApplyTargetResultTx(ctx, txCancel, runSnap, st, tgt); err != nil {
+				if err := wf.ApplyTargetResultsTx(ctx, txCancel, runSnap, oneReceipt(st, tgt)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -736,7 +736,7 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 			for _, tgt := range st.Targets {
 				tgt.Status = execution.StatusFailed
 				tgt.ErrorMessage = "STALE_RUN_SHOULD_BE_IGNORED"
-				if err := wf.ApplyTargetResultTx(ctx, txStale, staleRun, st, tgt); err != nil {
+				if err := wf.ApplyTargetResultsTx(ctx, txStale, staleRun, oneReceipt(st, tgt)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -760,9 +760,9 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 
 // TestP522ReverseLockOrderSameTxInterleavePostgres explicitly tests reverse lock-order
 // interleaving between SyncExecution (project -> plan items) and the kernel's same-tx
-// terminal hooks (ApplyTargetResultTx + ApplyRunTerminalTx, called in the same DB tx by
+// terminal hooks (ApplyTargetResultsTx + ApplyRunTerminalTx, called in the same DB tx by
 // internal/execution/engine.go Phase 1/Phase 3 and internal/execution/actions.go).
-// Without ApplyTargetResultTx locking delivery_v2_projects before delivery_v2_plan_items,
+// Without ApplyTargetResultsTx locking delivery_v2_projects before delivery_v2_plan_items,
 // BOTH subtests deterministically trigger a PostgreSQL 40P01 AB-BA deadlock.
 func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 	ctx := context.Background()
@@ -840,9 +840,9 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 		return proj.ID, runID, stepID
 	}
 
-	// Direction A: Kernel tx executes ApplyTargetResultTx first and pauses BEFORE calling
+	// Direction A: Kernel tx executes ApplyTargetResultsTx first and pauses BEFORE calling
 	// ApplyRunTerminalTx in the SAME transaction, while SyncExecution starts concurrently.
-	// Because ApplyTargetResultTx locks delivery_v2_projects BEFORE delivery_v2_plan_items,
+	// Because ApplyTargetResultsTx locks delivery_v2_projects BEFORE delivery_v2_plan_items,
 	// SyncExecution blocks on delivery_v2_projects (no AB-BA cycle) and sees committed
 	// terminal state after txKernel finishes ApplyRunTerminalTx + Commit.
 	t.Run("KernelTargetBeforeRunTerminalVsSyncExecution", func(t *testing.T) {
@@ -878,13 +878,13 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 				continue
 			}
 			for _, tgt := range st.Targets {
-				if err := wf.ApplyTargetResultTx(ctx, txKernel, runSnap, st, tgt); err != nil {
-					t.Fatalf("ApplyTargetResultTx failed: %v", err)
+				if err := wf.ApplyTargetResultsTx(ctx, txKernel, runSnap, oneReceipt(st, tgt)); err != nil {
+					t.Fatalf("ApplyTargetResultsTx failed: %v", err)
 				}
 			}
 		}
 
-		// Pause here: AFTER ApplyTargetResultTx, BEFORE ApplyRunTerminalTx in the SAME txKernel!
+		// Pause here: AFTER ApplyTargetResultsTx, BEFORE ApplyRunTerminalTx in the SAME txKernel!
 		syncCtx, cancelSync := context.WithTimeout(ctx, 8*time.Second)
 		defer cancelSync()
 		syncErrCh := make(chan error, 1)
@@ -893,7 +893,7 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 		}()
 
 		// Confirm deterministically that SyncExecution is blocked specifically on delivery_v2_projects
-		// (proving ApplyTargetResultTx already acquired delivery_v2_projects before delivery_v2_plan_items).
+		// (proving ApplyTargetResultsTx already acquired delivery_v2_projects before delivery_v2_plan_items).
 		waitForLockWaiterOnTable(t, h.DB, "delivery_v2_projects", 5*time.Second)
 
 		// Now call ApplyRunTerminalTx in the SAME txKernel — must succeed immediately without deadlock!
@@ -920,8 +920,8 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 
 	// Direction B: Workflow/SyncExecution-ordered transaction acquires delivery_v2_projects FOR UPDATE
 	// first and pauses BEFORE acquiring delivery_v2_plan_items FOR UPDATE, while the kernel's same-tx
-	// terminal callback pair (ApplyTargetResultTx + ApplyRunTerminalTx) runs concurrently.
-	// Without ApplyTargetResultTx locking delivery_v2_projects first, txKernel would lock
+	// terminal callback pair (ApplyTargetResultsTx + ApplyRunTerminalTx) runs concurrently.
+	// Without ApplyTargetResultsTx locking delivery_v2_projects first, txKernel would lock
 	// delivery_v2_plan_items and block on delivery_v2_projects inside ApplyRunTerminalTx, causing
 	// txWorkflow's subsequent delivery_v2_plan_items FOR UPDATE to deadlock (SQLSTATE 40P01).
 	t.Run("WorkflowProjectLockBeforeItemsVsSameTxKernelCallbacks", func(t *testing.T) {
@@ -941,7 +941,7 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Launch concurrent kernel Phase-3 same-tx callbacks (ApplyTargetResultTx + ApplyRunTerminalTx).
+		// Launch concurrent kernel Phase-3 same-tx callbacks (ApplyTargetResultsTx + ApplyRunTerminalTx).
 		kernelErrCh := make(chan error, 1)
 		go func() {
 			kCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -983,8 +983,8 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 					continue
 				}
 				for _, tgt := range st.Targets {
-					if err := wf.ApplyTargetResultTx(kCtx, txK, runSnap, st, tgt); err != nil {
-						kernelErrCh <- fmt.Errorf("ApplyTargetResultTx: %w", err)
+					if err := wf.ApplyTargetResultsTx(kCtx, txK, runSnap, oneReceipt(st, tgt)); err != nil {
+						kernelErrCh <- fmt.Errorf("ApplyTargetResultsTx: %w", err)
 						return
 					}
 				}
@@ -997,7 +997,7 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 		}()
 
 		// Confirm deterministically that txK is blocked specifically on delivery_v2_projects
-		// inside ApplyTargetResultTx (before touching delivery_v2_plan_items).
+		// inside ApplyTargetResultsTx (before touching delivery_v2_plan_items).
 		waitForLockWaiterOnTable(t, h.DB, "delivery_v2_projects", 5*time.Second)
 
 		// Step 2 of SyncExecution order: acquire delivery_v2_plan_items FOR UPDATE — must NOT deadlock or time out!
@@ -1012,7 +1012,7 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Kernel tx now unblocks cleanly and commits ApplyTargetResultTx + ApplyRunTerminalTx.
+		// Kernel tx now unblocks cleanly and commits ApplyTargetResultsTx + ApplyRunTerminalTx.
 		if err := <-kernelErrCh; err != nil {
 			t.Fatalf("concurrent kernel same-tx callbacks failed (deadlock/timeout?): %v", err)
 		}

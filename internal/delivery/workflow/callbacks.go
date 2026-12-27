@@ -12,11 +12,6 @@ import (
 	"hiops/internal/execution"
 )
 
-// ApplyTargetResultTx applies an individual receipt in the caller's transaction.
-func (s *Service) ApplyTargetResultTx(ctx context.Context, tx *sql.Tx, run execution.Run, step execution.Step, target execution.Target) error {
-	return s.ApplyTargetResultsTx(ctx, tx, run, []execution.TerminalTarget{{Step: &step, Target: &target}})
-}
-
 // ApplyTargetResultsTx shares the kernel's commit (B08). Keep lock order
 // consistent with reconciliation and stop/retry: project, items, inventory.
 func (s *Service) ApplyTargetResultsTx(ctx context.Context, tx *sql.Tx, run execution.Run, items []execution.TerminalTarget) error {

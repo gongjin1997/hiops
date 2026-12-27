@@ -9,6 +9,10 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
+func oneReceipt(step execution.Step, target execution.Target) []execution.TerminalTarget {
+	return []execution.TerminalTarget{{Step: &step, Target: &target}}
+}
+
 func callbackFixture(t *testing.T) (*sampleproduct.ClusterHarness, execution.Run, execution.Step) {
 	t.Helper()
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -76,7 +80,7 @@ func TestDeliveryCallbacksPostgres(t *testing.T) {
 						t.Fatal(err)
 					}
 					if table == "delivery_v2_plan_items" {
-						err = svc.ApplyTargetResultTx(ctx, tx, run, st, tgt)
+						err = svc.ApplyTargetResultsTx(ctx, tx, run, oneReceipt(st, tgt))
 					} else {
 						err = svc.ApplyRunTerminalTx(ctx, tx, run)
 					}
@@ -149,11 +153,11 @@ func TestDeliveryTargetBindingPostgres(t *testing.T) {
 				}
 			}
 			st.Targets = []execution.Target{target}
-			if err := svc.ApplyTargetResultTx(ctx, tx, r, st, target); err != nil {
+			if err := svc.ApplyTargetResultsTx(ctx, tx, r, oneReceipt(st, target)); err != nil {
 				t.Fatal(err)
 			}
 			if test == "matching SQL" {
-				if err := svc.ApplyTargetResultTx(ctx, tx, r, st, target); err != nil {
+				if err := svc.ApplyTargetResultsTx(ctx, tx, r, oneReceipt(st, target)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -310,7 +314,7 @@ func TestDeliveryInventorySnapshotPostgres(t *testing.T) {
 			if _, err = tx.ExecContext(ctx, "UPDATE delivery_v2_projects SET param_snapshot_id=$1 WHERE id='p'", tc.snapshot); err != nil {
 				t.Fatal(err)
 			}
-			err = svc.ApplyTargetResultTx(ctx, tx, run, step, step.Targets[0])
+			err = svc.ApplyTargetResultsTx(ctx, tx, run, oneReceipt(step, step.Targets[0]))
 			if (err != nil) != tc.fail {
 				t.Fatalf("snapshot=%q, expected failure=%v err=%v", tc.snapshot, tc.fail, err)
 			}
