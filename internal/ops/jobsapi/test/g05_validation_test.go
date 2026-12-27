@@ -383,7 +383,11 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndCompatPostgres(t *testing.T) {
 
 func TestSubmissionContracts(t *testing.T) {
 	doc, specs := app.CollectOpenAPIWithSpecs()
-	wanted := map[string]bool{"ops/accounts": true, "ops/commands": true, "ops/file-dispatch": true, "executions": true, "delivery/projects": true, "delivery/projects/{id}/acceptance-report/signoff": true}
+	wanted := map[string]bool{
+		"ops/accounts": true, "ops/commands": true, "ops/file-dispatch": true, "executions": true,
+		"delivery/projects": true, "delivery/projects/{id}/plan": true,
+		"delivery/projects/{id}/actions/{action}": true, "delivery/projects/{id}/acceptance-report/signoff": true,
+	}
 	count := 0
 	problems := openapi.ValidateDomainWriteContracts(specs, doc, func(s httpx.RouteSpec) bool {
 		if s.Method != "POST" || !wanted[strings.TrimPrefix(s.Pattern, "/environments/{project}/")] {
@@ -395,7 +399,7 @@ func TestSubmissionContracts(t *testing.T) {
 		}
 		return true
 	})
-	if len(problems) != 0 || count != 6 {
+	if len(problems) != 0 || count != len(wanted) {
 		t.Fatal(count, problems)
 	}
 	props := func(k string) map[string]any {
@@ -415,6 +419,10 @@ func TestSubmissionContracts(t *testing.T) {
 	signoff := props("SignoffRequest")
 	if len(signoff) != 2 || signoff["signedBy"] == nil || signoff["signoffNote"] == nil {
 		t.Fatal("report signature fields do not match the stored receipt")
+	}
+	action := props("ActionRequest")
+	if len(action) != 10 || action["forceReinstallServices"] == nil || action["confirmEnvironment"] == nil {
+		t.Fatal("delivery action fields do not match the plan and production confirmation contract")
 	}
 	if len(props("ExecutionCreateStep")) != 6 ||
 		len(props("ExecutionCreateStepPolicy")) != 9 || len(props("OpsCommandRequest")) != 9 ||

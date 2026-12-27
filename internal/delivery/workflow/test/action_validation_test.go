@@ -1,0 +1,91 @@
+package workflow_test
+
+import (
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"hiops/internal/delivery/workflow"
+	"hiops/internal/testkit/sampleproduct"
+)
+
+func TestDeliveryActionInputPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	id, path := readyAcceptance(t, h, "命令校验")
+	state := func() string {
+		t.Helper()
+		var raw string
+		if err := h.DB.QueryRowContext(t.Context(), `SELECT jsonb_build_array(to_jsonb(p),
+ (SELECT count(*) FROM delivery_v2_events WHERE project_id=p.id),
+ (SELECT count(*) FROM audit_env_events WHERE resource_id=p.id),
+ (SELECT count(*) FROM delivery_v2_plan_items WHERE project_id=p.id))::text
+ FROM delivery_v2_projects p WHERE env_id=$1 AND id=$2`, h.EnvID, id).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	before := state()
+	// Send the original bytes so duplicate keys and trailing content survive.
+	for _, tc := range []struct {
+		name, route, body string
+		status            int
+		fields            []string
+	}{
+		{"incomplete", "/actions/accept", `{"reason":`, 400, nil},
+		{"trailing", "/actions/cancel", `{"reason":"输入错误"}{}`, 400, nil},
+		{"non-object", "/actions/verify", "[]", 422, []string{"body"}},
+		{"null", "/plan", "null", 422, []string{"body"}},
+		{"plan-type", "/plan", `{"forceReinstallServices":["svc",73]}`, 422, []string{"forceReinstallServices"}},
+		{"plan-name", "/actions/plan", `{"forceReinstall":["svc"]}`, 422, []string{"forceReinstall"}},
+		{"duplicate", "/actions/replan", `{"forceReinstallServices":["a"],"forceReinstallServices":[]}`, 422, []string{"forceReinstallServices"}},
+		{"empty-name", "/actions/plan", `{"forceReinstallServices":["svc",null]}`, 422, []string{"forceReinstallServices"}},
+		{"wrong-types", "/actions/start", `{"batchSize":2.1,"maxConcurrency":"TEST_VALUE","overallTimeoutSeconds":[],"confirmEnvironment":42}`, 422, []string{"batchSize", "maxConcurrency", "overallTimeoutSeconds", "confirmEnvironment"}},
+		{"repeated", "/actions/retry", `{"batchSize":2,"batchSize":0,"useLatestParams":"TEST_VALUE","failureTolerancePercent":8.6}`, 422, []string{"batchSize", "useLatestParams", "failureTolerancePercent"}},
+		{"bounds-start", "/actions/start", `{"batchSize":-1,"maxConcurrency":-1,"overallTimeoutSeconds":59,"failureTolerancePercent":101}`, 422, []string{"batchSize", "maxConcurrency", "overallTimeoutSeconds", "failureTolerancePercent"}},
+		{"bounds-retry", "/actions/retry", `{"batchSize":-1,"maxConcurrency":-1,"overallTimeoutSeconds":86401,"failureTolerancePercent":-1}`, 422, []string{"batchSize", "maxConcurrency", "overallTimeoutSeconds", "failureTolerancePercent"}},
+		{"partial-item", "/actions/waive", `{"planItemId":"` + id + `","reason":false,"stepKey":3}`, 422, []string{"reason", "stepKey"}},
+		{"long-reason", "/actions/abandon", `{"reason":"` + strings.Repeat("字", 501) + `"}`, 422, []string{"reason"}},
+		{"missing-item", "/actions/reconcile", `{"reason":"核对中"}`, 422, []string{"planItemId"}},
+		{"null-fields", "/actions/cancel", `{"reason":null,"batchSize":null}`, 422, []string{"reason", "batchSize"}},
+		{"malformed-reason", "/actions/cancel", `{"reason":"TEST_VALUE\u0000"}`, 422, []string{"reason"}},
+		{"null-command", "/actions/accept", "null", 422, []string{"body"}},
+		{"command-typo", "/actions/cancel", `{"reson":"TEST_VALUE"}`, 422, []string{"reson"}},
+		{"retired-type", "/actions/cancel", `{"forceStop":"true"}`, 422, []string{"forceStop"}},
+		{"retired-command", "/actions/stop", `{"forceStop":true}`, 422, []string{"forceStop"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, h.HTTP.URL+path+tc.route, strings.NewReader(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.AddCookie(h.AdminCookie)
+			req.AddCookie(h.CSRFCookie)
+			req.Header.Set("X-CSRF-Token", h.CSRFCookie.Value)
+			resp, err := h.HTTP.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil || resp.StatusCode != tc.status {
+				t.Fatalf("status=%d want=%d err=%v", resp.StatusCode, tc.status, err)
+			}
+			if len(tc.fields) > 0 {
+				assertWFFieldErrors(t, body, "TEST_VALUE", tc.fields...)
+			}
+			if state() != before {
+				t.Fatal("rejected action changed project, plan, events or audit")
+			}
+		})
+	}
+	if state() != before {
+		t.Fatal("invalid command changed project state")
+	}
+	var accepted workflow.AcceptanceReport
+	h.API(http.MethodPost, path+"/actions/accept", nil, 200, &accepted)
+	if accepted.ProjectID != id {
+		t.Fatal("empty body did not accept the intended project")
+	}
+}

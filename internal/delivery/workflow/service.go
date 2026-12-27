@@ -675,9 +675,9 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 // atomically freezes plan_digest & plan_frozen=true, and creates the P5-15 Execution Kernel run
 // inside the SAME transaction (B06 / Z5).
 func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID, actorName, actorType string, opts ...ExecutionOverrides) (Project, error) {
-	var ov ExecutionOverrides
-	if len(opts) > 0 {
-		ov = opts[0]
+	ov, err := executionOverrides(opts)
+	if err != nil {
+		return Project{}, err
 	}
 	// Pre-load read-only context (immutable product versions & gate checks) outside FOR UPDATE tx
 	// so concurrent callers never exhaust the connection pool while waiting on row locks.
@@ -2038,9 +2038,9 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 // preferring ExecutionService.RetryRun on the original kernel run to preserve attempt history,
 // and falling back to a new kernel run when latest params or overrides are requested (B05/B06/B19).
 func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useLatestParams bool, actorID, actorName, actorType string, opts ...ExecutionOverrides) (Project, error) {
-	var ov ExecutionOverrides
-	if len(opts) > 0 {
-		ov = opts[0]
+	ov, err := executionOverrides(opts)
+	if err != nil {
+		return Project{}, err
 	}
 	preProj, err := s.loadProjectRow(ctx, envID, projectID)
 	if err != nil {

@@ -1094,6 +1094,11 @@ func (f planRegistryFixture) failWrites(t *testing.T, table, action string) func
 
 func (f planRegistryFixture) expectRollback(t *testing.T, action string, req map[string]any, status int) {
 	t.Helper()
+	// A typed nil map would be encoded as JSON null and fail before the
+	// transaction under test. Exercise the command with an empty object.
+	if req == nil {
+		req = map[string]any{}
+	}
 	before := planState(t, f.h)
 	resp := f.h.DoRaw("POST", f.path+action, req, nil)
 	defer resp.Body.Close()

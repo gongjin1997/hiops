@@ -400,29 +400,27 @@ func (s *Service) handleGetPlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGeneratePlan(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	var req ActionRequest
-	_ = json.NewDecoder(r.Body).Decode(&req)
-	plan, err := s.GeneratePlan(r.Context(), r.PathValue("project"), r.PathValue("id"), req.ForceReinstall, actor.ID, actor.Username, actor.SubjectType)
-	if err != nil {
-		writeWorkflowErr(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, plan)
+	s.projectAction(w, r, "plan")
 }
 
 func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
+	s.projectAction(w, r, strings.TrimSpace(r.PathValue("action")))
+}
+
+func (s *Service) projectAction(w http.ResponseWriter, r *http.Request, action string) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}
-	var req ActionRequest
-	_ = json.NewDecoder(r.Body).Decode(&req)
-	envID, projectID, action := r.PathValue("project"), r.PathValue("id"), strings.TrimSpace(r.PathValue("action"))
-
+	if action == "pause" || action == "resume" {
+		httpx.Fail(w, http.StatusNotFound, "接口不存在")
+		return
+	}
+	req, ok := readProjectAction(w, r, action)
+	if !ok {
+		return
+	}
+	envID, projectID := r.PathValue("project"), r.PathValue("id")
 	switch action {
 	case "plan":
 		plan, err := s.GeneratePlan(r.Context(), envID, projectID, req.ForceReinstall, actor.ID, actor.Username, actor.SubjectType)
@@ -438,34 +436,18 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, plan)
-	case "start":
+	case "start", "retry":
 		if err := httpx.RequireProductionConfirm(r.Context(), s.DB, envID, req.ConfirmEnvironment); err != nil {
 			httpx.RespondReleaseError(w, err)
 			return
 		}
-		var fe httpx.FieldErrors
-		if req.OverallTimeoutSeconds != 0 && (req.OverallTimeoutSeconds < 60 || req.OverallTimeoutSeconds > MaxOverallTimeoutSeconds) {
-			fe.Add("overallTimeoutSeconds", "整体超时秒数必须在 60 到 86400 之间")
+		var proj Project
+		var err error
+		if action == "start" {
+			proj, err = s.StartExecution(r.Context(), envID, projectID, actor.ID, actor.Username, actor.SubjectType, req.overrides())
+		} else {
+			proj, err = s.RetryFailed(r.Context(), envID, projectID, req.UseLatestParams, actor.ID, actor.Username, actor.SubjectType, req.overrides())
 		}
-		if req.BatchSize != nil && *req.BatchSize < 0 {
-			fe.Add("batchSize", "每批主机数不能小于 0")
-		}
-		if req.MaxConcurrency != nil && *req.MaxConcurrency < 0 {
-			fe.Add("maxConcurrency", "最大并发数不能小于 0")
-		}
-		if req.FailureTolerancePercent != nil && (*req.FailureTolerancePercent < 0 || *req.FailureTolerancePercent > 100) {
-			fe.Add("failureTolerancePercent", "失败容错百分比必须在 0 到 100 之间")
-		}
-		if fe.Any() {
-			httpx.FailFields(w, fe.List())
-			return
-		}
-		proj, err := s.StartExecution(r.Context(), envID, projectID, actor.ID, actor.Username, actor.SubjectType, ExecutionOverrides{
-			OverallTimeoutSeconds:   req.OverallTimeoutSeconds,
-			BatchSize:               req.BatchSize,
-			MaxConcurrency:          req.MaxConcurrency,
-			FailureTolerancePercent: req.FailureTolerancePercent,
-		})
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return
@@ -489,44 +471,7 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
-	case "retry":
-		if err := httpx.RequireProductionConfirm(r.Context(), s.DB, envID, req.ConfirmEnvironment); err != nil {
-			httpx.RespondReleaseError(w, err)
-			return
-		}
-		var fe httpx.FieldErrors
-		if req.OverallTimeoutSeconds != 0 && (req.OverallTimeoutSeconds < 60 || req.OverallTimeoutSeconds > MaxOverallTimeoutSeconds) {
-			fe.Add("overallTimeoutSeconds", "整体超时秒数必须在 60 到 86400 之间")
-		}
-		if req.BatchSize != nil && *req.BatchSize < 0 {
-			fe.Add("batchSize", "每批主机数不能小于 0")
-		}
-		if req.MaxConcurrency != nil && *req.MaxConcurrency < 0 {
-			fe.Add("maxConcurrency", "最大并发数不能小于 0")
-		}
-		if req.FailureTolerancePercent != nil && (*req.FailureTolerancePercent < 0 || *req.FailureTolerancePercent > 100) {
-			fe.Add("failureTolerancePercent", "失败容错百分比必须在 0 到 100 之间")
-		}
-		if fe.Any() {
-			httpx.FailFields(w, fe.List())
-			return
-		}
-		proj, err := s.RetryFailed(r.Context(), envID, projectID, req.UseLatestParams, actor.ID, actor.Username, actor.SubjectType, ExecutionOverrides{
-			OverallTimeoutSeconds:   req.OverallTimeoutSeconds,
-			BatchSize:               req.BatchSize,
-			MaxConcurrency:          req.MaxConcurrency,
-			FailureTolerancePercent: req.FailureTolerancePercent,
-		})
-		if err != nil {
-			writeWorkflowErr(w, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusAccepted, proj)
 	case "skip", "waive":
-		if strings.TrimSpace(req.PlanItemID) == "" {
-			httpx.FailField(w, "planItemId", "必须指定要处理的计划项")
-			return
-		}
 		proj, err := s.SkipOrWaiveItem(r.Context(), envID, projectID, action, req.PlanItemID, req.StepKey, req.Reason, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
@@ -534,10 +479,6 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
 	case "confirm-removed":
-		if strings.TrimSpace(req.PlanItemID) == "" {
-			httpx.FailField(w, "planItemId", "必须指定要处理的计划项")
-			return
-		}
 		proj, err := s.ConfirmItemRemoved(r.Context(), envID, projectID, req.PlanItemID, req.Reason, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
@@ -545,22 +486,12 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
 	case "reconcile", "confirm-succeeded", "abandon-item":
-		var fe httpx.FieldErrors
-		if strings.TrimSpace(req.PlanItemID) == "" {
-			fe.Add("planItemId", "必须指定要处理的计划项")
-		}
-		if fe.Any() {
-			httpx.FailFields(w, fe.List())
-			return
-		}
 		proj, err := s.ResolvePlanItem(r.Context(), envID, projectID, action, req.PlanItemID, req.Reason, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
-	case "pause", "resume":
-		httpx.Fail(w, http.StatusNotFound, "接口不存在")
 	case "stop":
 		proj, err := s.StopExecution(r.Context(), envID, projectID, req.Reason, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
