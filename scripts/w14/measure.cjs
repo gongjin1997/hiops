@@ -33,7 +33,7 @@ module.exports = function measure() {
       dy: el.scrollHeight - el.clientHeight,
     }
   }
-  // Layout markers written by web/src/kit. They are the contract between the kit and this check.
+  // Layout markers written by frontend/src/kit. They are the contract between the kit and this check.
   const marks = [
     'data-panel',
     'data-panel-body',

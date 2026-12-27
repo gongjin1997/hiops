@@ -11,7 +11,7 @@ cleanup() {
   rm -rf -- "$work"
 }
 trap cleanup EXIT
-go build -o "$work/hiops" ./cmd/hiops
+go -C backend build -o "$work/hiops" ./cmd/hiops
 password=$(openssl rand -hex 20)
 pgid=$(POSTGRES_PASSWORD="$password" docker run --rm -d -e POSTGRES_PASSWORD \
   --tmpfs /var/lib/postgresql/data:rw,size=2g -p 127.0.0.1::5432 postgres:16)

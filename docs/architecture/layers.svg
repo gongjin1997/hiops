@@ -22,7 +22,7 @@
 <rect width="1200" height="840" fill="#faf8f4"/>
 <rect class="grp" x="32" y="32" width="1136" height="90" rx="14"/>
 <text class="h" x="52" y="62">程序入口</text>
-<text class="s" x="52" y="84">cmd/</text>
+<text class="s" x="52" y="84">backend/cmd/</text>
 <rect class="box" x="232.0" y="48" width="298.7" height="58" rx="10"/>
 <text class="t" x="381.4" y="72.5" text-anchor="middle">hiops</text>
 <text class="s" x="381.4" y="92.5" text-anchor="middle">serve · api · worker · migrate · admin</text>
@@ -36,11 +36,11 @@
 <text class="h" x="52" y="176">装配</text>
 <text class="s" x="52" y="198">只接线，不写业务</text>
 <rect class="core" x="232.0" y="162" width="453.0" height="58" rx="10"/>
-<text class="t" x="458.5" y="186.5" text-anchor="middle">internal/app</text>
+<text class="t" x="458.5" y="186.5" text-anchor="middle">backend/internal/app</text>
 <text class="s" x="458.5" y="206.5" text-anchor="middle">建服务、挂路由、注册任务、列迁移</text>
 <rect class="core" x="695.0" y="162" width="453.0" height="58" rx="10"/>
-<text class="t" x="921.5" y="186.5" text-anchor="middle">internal/web</text>
-<text class="s" x="921.5" y="206.5" text-anchor="middle">内嵌前端产物 web/ → dist</text>
+<text class="t" x="921.5" y="186.5" text-anchor="middle">backend/internal/web</text>
+<text class="s" x="921.5" y="206.5" text-anchor="middle">内嵌前端产物 frontend/ → dist</text>
 <rect class="grp" x="32" y="260" width="1136" height="232" rx="14"/>
 <text class="h" x="52" y="290">业务领域</text>
 <text class="s" x="52" y="312">一个目录一个能力</text>
@@ -143,5 +143,5 @@
 <path class="l" d="M690 236 L690 260" marker-end="url(#g)"/>
 <path class="l" d="M690 492 L690 516" marker-end="url(#g)"/>
 <path class="l" d="M690 606 L690 630" marker-end="url(#g)"/>
-<text class="n" x="32" y="820">internal/agent 是节点端的实现，只依赖 agentproto，不引用服务端的业务代码。现有的例外写在正文里。</text>
+<text class="n" x="32" y="820">backend/internal/agent 是节点端的实现，只依赖 agentproto，不引用服务端的业务代码。现有的例外写在正文里。</text>
 </svg>

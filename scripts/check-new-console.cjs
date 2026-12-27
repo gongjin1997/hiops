@@ -20,11 +20,11 @@ const named = (root, role, name) => root.getByRole(role, { name, exact: true });
 const formText = (root, label) => root.getByRole("textbox", { name: new RegExp(`^\\*?\\s*${label}$`) });
 const sidebar = (page) => named(page, "navigation", "主导航");
 const header = (page) => page.getByRole("banner");
-// 卡片标题：Panel 的卡片头写成 h2（web/src/kit/layout/panel.tsx）。
+// 卡片标题：Panel 的卡片头写成 h2（frontend/src/kit/layout/panel.tsx）。
 const cardTitle = (root, title) => root.locator("[data-panel]").getByRole("heading", { name: title, exact: true, level: 2 });
 const retired = /审批中心|角色权限|角色管理|切换角色|\/(approvals|roles)(?:[/?#]|$)/;
 
-// DESIGN.md「导航」，internal/iam/menu/navigation.go 与 web/src/app/nav.ts。
+// DESIGN.md「导航」，backend/internal/iam/menu/navigation.go 与 frontend/src/app/nav.ts。
 // 服务端和侧栏都使用当前页面地址。菜单键沿用原名，预期路径不从运行时响应推导。
 function expectedMenus(env) {
   const leaf = (key, name, role, marker, options = {}) => ({ key, name, role, marker, ...options });

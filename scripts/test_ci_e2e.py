@@ -85,11 +85,11 @@ class CiE2EScriptTest(unittest.TestCase):
         src = (SCRIPTS_DIR / "verify").read_text(encoding="utf-8")
         # Must not hide go list failure behind process substitution
         self.assertNotIn("< <(go list", src)
-        self.assertIn('if ! all_go_pkgs_raw="$(go list ./...)"; then', src)
+        self.assertIn('if ! all_go_pkgs_raw="$(go -C backend list ./...)"; then', src)
         # Must unset HIOPS_TEST_COLLECTION_GIB for all non-jobsapi packages and scope =1 strictly to jobsapi/test
         self.assertIn('collection_gib_pkg="hiops/internal/ops/jobsapi/test"', src)
         self.assertIn("-u HIOPS_TEST_COLLECTION_GIB", src)
-        self.assertIn('HIOPS_TEST_COLLECTION_GIB=1 \\\n go test -p 1 -race -count=2 -timeout=45m -json "$collection_gib_pkg" >> "$verify_dir/go.jsonl"', src)
+        self.assertIn('HIOPS_TEST_COLLECTION_GIB=1 \\\n go -C backend test -p 1 -race -count=2 -timeout=45m -json "$collection_gib_pkg" >> "$verify_dir/go.jsonl"', src)
         # Must preserve strict zero-skip and double-run assertions
         self.assertIn("assert all(x['Action']=='pass' for x in cases)", src)
         self.assertIn("assert runs and all(n==2 for n in runs.values())", src)

@@ -2,7 +2,7 @@
 
 运维平台（全称“汉得基础架构运维平台”，英文 Hand Infra OPS）控制台的设计规范。管所有页面共同遵守的规则；某个页面有哪些字段、按钮和权限，写在[页面设计](docs/design/页面设计.md)；程序怎么分层、数据放在哪，写在[系统架构](docs/架构.md)。
 
-- 本文只写现在有效的规则，和 `web/` 里的代码一致。规则和代码对不上时，先弄清谁对，再改错的那个。
+- 本文只写现在有效的规则，和 `frontend/` 里的代码一致。规则和代码对不上时，先弄清谁对，再改错的那个。
 - 引用本文用小节名，例如“DESIGN.md「表格」”，不用编号。
 - “必须”由检查脚本或评审拦住；“默认”可以偏离，偏离要说明理由。
 
@@ -77,7 +77,7 @@
 
 前十个跟着环境走，“系统管理”是平台级的，侧栏里用一条线隔开。个人账号在侧栏底部的账号菜单里。
 
-**唯一来源是 `web/src/app/nav.ts`。** 侧栏、路径、网页标题、全局搜索都从它生成。每一项写明地址、所需权限和旧名字；构建时核对每一项都能打开。
+**唯一来源是 `frontend/src/app/nav.ts`。** 侧栏、路径、网页标题、全局搜索都从它生成。每一项写明地址、所需权限和旧名字；构建时核对每一项都能打开。
 “菜单管理”只能改顺序、启用和显示名称，不能加地址，也管不了谁能看见。
 
 **搜索认旧名字。** 输入“我的模板”“资源管理”“栏目管理”也能找到现在的页面。
@@ -198,7 +198,7 @@
 
 ### 颜色
 
-取值都在 `web/src/styles/globals.css`，页面只用 Tailwind 的颜色名，不写十六进制。换品牌色只改 `--primary`、`--primary-hover`、`--primary-soft`、`--ring`。
+取值都在 `frontend/src/styles/globals.css`，页面只用 Tailwind 的颜色名，不写十六进制。换品牌色只改 `--primary`、`--primary-hover`、`--primary-soft`、`--ring`。
 
 | 名字 | 浅色 | 深色 | 用在 |
 |---|---|---|---|
@@ -238,7 +238,7 @@
 | 橄榄 `olive` | 进程 |
 | 灰 | 未接入、未分层，以及没有种类的 |
 
-1. **字典在 `web/src/lib/kind`。** 页面只写 `<KindName kind="host">`、`<KindTag kind="agent">`、`<KindIcon kind="group">`，不自己选图标和颜色。加一种对象先改字典。
+1. **字典在 `frontend/src/lib/kind`。** 页面只写 `<KindName kind="host">`、`<KindTag kind="agent">`、`<KindIcon kind="group">`，不自己选图标和颜色。加一种对象先改字典。
 2. **种类和状态分开说。** 颜色说“是什么”，圆点说“怎么样”。一个标签要同时说两件事时，标签用分类色，里面的点用状态色。红、黄、绿和主色留给状态和主操作，分类色里没有。
 3. **颜色旁边一定有文字或图标**，不靠颜色单独分辨。同一棵树里上下级的颜色不一样。
 4. **一屏里不铺开。** 只给图标、标签和统计卡的小方块，不给整行、整张卡片上色。
@@ -296,7 +296,7 @@
 5. 状态图用状态色，分类图不用状态色。
 6. 用了多少、还剩多少（磁盘、内存）用 `UsageBar`：平时是 `chart-1`，到 80% 变警告色，到 90% 变错误色，旁边写数字。
 
-颜色都由 `web/scripts/audit-colors.mjs` 检查：对比度、相邻色差、三种色弱的模拟。`npm run lint` 会带 `--check` 跑它，不合格就过不去。
+颜色都由 `frontend/scripts/audit-colors.mjs` 检查：对比度、相邻色差、三种色弱的模拟。`npm run lint` 会带 `--check` 跑它，不合格就过不去。
 
 ## 组件
 
@@ -455,7 +455,7 @@
 
 ### 状态与进度
 
-状态一律来自字典 `web/src/lib/status`，页面只写 `<Status domain="stack" value="running" />`，不写颜色和文字。字典里没有的值按中性显示原值。
+状态一律来自字典 `frontend/src/lib/status`，页面只写 `<Status domain="stack" value="running" />`，不写颜色和文字。字典里没有的值按中性显示原值。
 
 | 类别 | 颜色 | 归进来的状态 |
 |---|---|---|
@@ -553,7 +553,7 @@
 
 ![导入](docs/design/screens/import.png)
 
-批量进出的数据都走表格文件。全站一套：服务端是 `internal/sheet`，前端是 `domain/Sheet` 的 `useSheet`。各模块只说明有哪些列、每一行怎么核对和保存。
+批量进出的数据都走表格文件。全站一套：服务端是 `backend/internal/sheet`，前端是 `domain/Sheet` 的 `useSheet`。各模块只说明有哪些列、每一行怎么核对和保存。
 
 **导出**
 
@@ -666,7 +666,7 @@
 2. 中文和英文、数字之间空一格；全角标点；按钮、标签、菜单不加句号；标签后不加冒号。
 3. 报错说清发生了什么、怎么办，优先用服务端的中文消息。内部错误只给请求编号。
 4. 读取中“正在读取…”，空“暂无…”，没结果“未找到匹配的…”。
-5. 界面文案都在 `web/src/i18n/zh-CN`，组件里不写中文。
+5. 界面文案都在 `frontend/src/i18n/zh-CN`，组件里不写中文。
 6. 不出现重构前的产品名和外部厂商的产品名。
 
 ### 术语
@@ -720,7 +720,7 @@
 ### 目录与依赖方向
 
 ```text
-web/src/
+frontend/src/
   app/            路由、守卫、导航清单、外壳、使用手册、组件总览
   modules/<分组>/  页面。每个分组有 routes.tsx、api.ts、pages/、sections/
   domain/         跨分组、带业务含义的组件
@@ -775,9 +775,9 @@ Chrome 88。语法由构建降级，运行时缺的接口按用到的补。这�
 
 | 命令 | 查什么 |
 |---|---|
-| `npm run lint --prefix web` | ESLint 自定义规则、`check-design`（零散字号、写死的颜色、乱用主色）、`check-rules`（R1、R5、已下线接口）、`check-contract`（权限和菜单与服务端一致）、`audit-colors --check`（对比度和色差） |
-| `npm test --prefix web` | 单元和组件测试 |
-| `npm run build --prefix web` | 类型、导航、构建、产物的兼容性 |
+| `npm run lint --prefix frontend` | ESLint 自定义规则、`check-design`（零散字号、写死的颜色、乱用主色）、`check-rules`（R1、R5、已下线接口）、`check-contract`（权限和菜单与服务端一致）、`audit-colors --check`（对比度和色差） |
+| `npm test --prefix frontend` | 单元和组件测试 |
+| `npm run build --prefix frontend` | 类型、导航、构建、产物的兼容性 |
 | `./scripts/ci --only frontend` | 以上全部，加产物和源码一致 |
 | `go run ./tools/designapicheck` | 文档里的接口路径都存在；代码和文档引用的章节名、相对链接都对得上 |
 

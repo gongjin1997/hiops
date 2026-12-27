@@ -62,7 +62,7 @@ def runtime(src, temp):
                GOCACHE=str(Path(os.environ['GOCACHE']).resolve()) if os.environ.get('GOCACHE') else str(temp/'cache'))
     if 'GOMODCACHE' in os.environ:
         env['GOMODCACHE'] = str(Path(os.environ['GOMODCACHE']).resolve())
-    info = json.loads(command('go', 'env', '-json', 'GOROOT', 'GOMODCACHE', cwd=src, env=env))
+    info = json.loads(command('go', 'env', '-json', 'GOROOT', 'GOMODCACHE', cwd=src/'backend', env=env))
     env.update(PATH=info['GOROOT']+'/bin:'+env['PATH'], GOMODCACHE=info['GOMODCACHE'],
                GOTOOLCHAIN='local', HOME=str(home))
     node = shutil.which('node')
@@ -83,10 +83,10 @@ def runtime(src, temp):
 
 def build(src, work, env, summary):
     overlay = work/'overlay.json'
-    target = src/'internal/delivery/workflow/test/qa_live_test.go'
+    target = src/'backend/internal/delivery/workflow/test/qa_live_test.go'
     require(not target.exists(), '测试覆盖路径已被占用')
     put(overlay, {'Replace': {str(target): str(CODE/'live_test.go.in')}})
-    summary.update(go=command('go', 'version', env=env, cwd=src),
+    summary.update(go=command('go', 'version', env=env, cwd=src/'backend'),
                    node=command(env['QA_NODE'], '--version', env=env),
                    playwright=json.loads((Path(env['PLAYWRIGHT_MODULE'])/'package.json').read_text())['version'],
                    image=command(*DOCKER, 'image', 'inspect', 'postgres:16', '--format', '{{.Id}}'))
@@ -94,7 +94,7 @@ def build(src, work, env, summary):
         command(env['QA_NODE'], '--check', CODE/name, env=env)
     command('/bin/sh', '-n', CODE/'observe.sh', env=env)
     proc = sp.run(['go', 'test', '-c', '-overlay', overlay, '-o', work/'live.test',
-                   './internal/delivery/workflow/test'], cwd=src, env=env,
+                   './internal/delivery/workflow/test'], cwd=src/'backend', env=env,
                   stdout=sp.PIPE, stderr=sp.STDOUT, timeout=600, text=True)
     summary['buildExit'] = proc.returncode
     if proc.returncode:
@@ -234,7 +234,7 @@ def run_case(mode, work, out, env, image):
                       HIOPS_TEST_DATABASE_URL=f'postgres://qa38:{secret}@{addr}/qa38?sslmode=disable')
         with (scratch/'private.log').open('wb') as log:
             proc = sp.run([work/'live.test', '-test.run', '^TestQAPageLive$', '-test.v',
-                           '-test.timeout', '14m'], cwd=work/'src', env=runenv, timeout=880,
+                           '-test.timeout', '14m'], cwd=work/'src/backend', env=runenv, timeout=880,
                           stdout=log, stderr=sp.STDOUT, start_new_session=True)
         item['exit'] = proc.returncode
         # Never publish raw server/Go test output or unfiltered exceptions.
@@ -303,7 +303,7 @@ def main():
             sp.run(['tar', '-xf', '-', '-C', src], stdin=export.stdout, check=True)
             require(export.wait() == 0, '导出失败')
         before = files(src)
-        dist = {k:v for k,v in before.items() if k.startswith('internal/web/dist/')}
+        dist = {k:v for k,v in before.items() if k.startswith('backend/internal/web/dist/')}
         require(len(dist) > 0, '没有对应版本的内嵌前端')
         summary.update(sourceFiles=len(before), distFiles=len(dist),
                        distDigest=hashlib.sha256(json.dumps(dist, sort_keys=True).encode()).hexdigest())

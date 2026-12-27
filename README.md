@@ -2,6 +2,15 @@
 
 Hand Infra OPS（界面简称“运维平台”）以 Go 提供服务端、后台调度器、独立 Linux 节点程序和平台升级器，使用 PostgreSQL 16 保存业务数据，前端资源已编译并内嵌到 Go 服务端，运行时无需 Node.js。
 
+## 仓库结构
+
+| 目录 | 内容 |
+| --- | --- |
+| `backend/` | Go 工程：服务端 `hiops`、节点程序 `hiops-agent`、升级器 `hiops-upgrader`，以及检查工具 |
+| `frontend/` | 前端工程：React 单页应用，构建后内嵌进服务端 |
+| `docs/` | 手册、架构、设计和发行说明 |
+| `scripts/` | CI、打包、备份恢复、验收 |
+
 ## 使用文档
 
 | 任务 | 从这里开始 |
@@ -14,16 +23,17 @@ Hand Infra OPS（界面简称“运维平台”）以 Go 提供服务端、后�
 | 构建、测试与贡献 | [开发指南](docs/开发指南.md) |
 | 改界面 | [界面设计](DESIGN.md) · [页面设计](docs/design/页面设计.md) · [决策记录](docs/design/决策记录.md) |
 
-从源码根目录执行 `go run ./tools/genapitypes -openapi` 可将同一份 OpenAPI 3.1 规范输出到标准输出。离线发行包中可直接打开 `docs/openapi.json`。
+在 `backend/` 里执行 `go run ./tools/genapitypes -openapi` 可将同一份 OpenAPI 3.1 规范输出到标准输出。离线发行包中可直接打开 `docs/openapi.json`。
 
 - 规范入口包括登录 `/login`、账号中心 `/account`、控制台 `/console`、平台接口 `/api/v1/...`、节点协议 `/agent/v1/...`、健康探针 `/healthz` 与 `/readyz`。旧链接 `/activate` 和 `/activate/` 仅以 HTTP 303 跳转至 `/login`，不转发原查询参数。
 
 ## 三个可执行文件
 
 ```sh
-go build -o bin/hiops ./cmd/hiops
-go build -o bin/hiops-agent ./cmd/hiops-agent
-go build -o bin/hiops-upgrader ./cmd/hiops-upgrader
+cd backend
+go build -o ../bin/hiops ./cmd/hiops
+go build -o ../bin/hiops-agent ./cmd/hiops-agent
+go build -o ../bin/hiops-upgrader ./cmd/hiops-upgrader
 ```
 
 - `hiops`：平台服务端，支持 `serve`（默认，同时运行 API 与后台调度）、`api`、`worker`、`admin config check`、`migrate`、`version`。
@@ -77,9 +87,9 @@ HIOPS_DB_PORT=16452 \
 - 前端单独构建：
 
 ```sh
-npm ci --prefix web
-npm run lint --prefix web
-npm run build --prefix web
+npm ci --prefix frontend
+npm run lint --prefix frontend
+npm run build --prefix frontend
 ```
 
 ## 构建与升级验证
@@ -91,7 +101,7 @@ npm run build --prefix web
 在 Linux amd64 的干净 Git 仓中使用当前提交和锁定依赖，准备仓外空目录。将 `VERSION` 设为高于已发布 `1.0.0` 的新三段或四段候选号（如 `1.0.1` 或 `1.0.0.1`，切勿重用已发布的 `0.9.0` 或 `1.0.0`）。打包不会创建标签或发布版本。构建会检查前端产物与已提交内容是否一致。程序以提交时间标记构建时间，包内 `REVISION` 和三个程序的 Go VCS 信息指向同一份源码。
 
 ```sh
-npm ci --prefix web
+npm ci --prefix frontend
 OUT=$(mktemp -d)
 ./scripts/package "$OUT" "${VERSION:?请指定高于 1.0.0 的新候选号}"
 (cd "$OUT" && sha256sum -c SHA256SUMS && sha256sum -c "hiops-$VERSION-linux-amd64.tar.gz.sha256")
