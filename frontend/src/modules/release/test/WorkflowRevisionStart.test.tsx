@@ -214,3 +214,25 @@ describe('P7-01 第 3 条：编排选版启动与审计动作语义', () => {
     expect(formatAuditAction('workflow.cancelled')).toBe('编排运行已终止')
   })
 })
+
+it('编排添加步骤后按 Escape 先问，继续编辑保留步骤，丢弃后再开恢复初始模板', async () => {
+  mountWorkflows(vi.fn())
+  const open = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: '新建编排模板' }))
+    return within(await screen.findByRole('dialog'))
+  }
+  const d = await open()
+  fireEvent.click(d.getByRole('button', { name: '添加步骤' }))
+  expect(d.getByDisplayValue('step-2')).toBeTruthy()
+  fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' })
+  fireEvent.click(await screen.findByRole('button', { name: '继续编辑' }))
+  await waitFor(() => expect(screen.queryByText('离开此页？')).toBeNull())
+  expect(d.getByDisplayValue('step-2')).toBeTruthy()
+  fireEvent.click(d.getByRole('button', { name: '取消' }))
+  fireEvent.click(await screen.findByRole('button', { name: '离开' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const clean = await open()
+  expect(clean.queryByDisplayValue('step-2')).toBeNull()
+  fireEvent.click(clean.getByRole('button', { name: '取消' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})

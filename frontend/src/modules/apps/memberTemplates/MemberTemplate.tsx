@@ -17,11 +17,21 @@ import M from './messages.json'
 import s from './memberTemplates.module.css'
 import { Button, ErrorState, Field, Notice } from '@/kit'
 
-type Props = { env: string; member: DraftMember; onChange: (value: DraftMember) => void }
+type Props = {
+  env: string
+  member: DraftMember
+  onChange: (value: DraftMember) => void
+  onEdit: () => void
+}
 const T = msg.apps.templates
 
 /** 运行组成员的模板和版本：一行两个字段，左边是所选模板和“更换模板”，右边是版本下拉。 */
-export function MemberTemplate({ env, member, onChange }: Props) {
+export function MemberTemplate({ env, member, onChange, onEdit }: Props) {
+  // 仅手动切换模板或版本算作编辑。读到初始版本、模板名和修订只回填显示。
+  const select = (value: DraftMember) => {
+    onEdit()
+    onChange(value)
+  }
   const [open, setOpen] = useState(false)
   const list = useVersions(env, member.templateId)
   const current = list.data?.currentVersion
@@ -98,7 +108,7 @@ export function MemberTemplate({ env, member, onChange }: Props) {
               label={V.member + ' ' + member.key}
               version={version}
               onChange={(value) =>
-                onChange({
+                select({
                   ...member,
                   templateVersion: value,
                   revision: list.data?.items.find((v) => v.version === value)?.revision,
@@ -123,7 +133,7 @@ export function MemberTemplate({ env, member, onChange }: Props) {
           member={member}
           cancel={() => setOpen(false)}
           confirm={(row) => {
-            onChange({
+            select({
               ...member,
               templateId: row.id,
               templateVersion: row.version,

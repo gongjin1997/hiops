@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import { TestShell } from '@/testing/shell'
+import { fieldEl } from '@/testing/field'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
 import { msg } from '@/i18n'
@@ -82,6 +83,23 @@ function mount(permissions: string[], refuse = { value: false }) {
 
 const rowOf = async (name: string) =>
   within((await screen.findByText(name)).closest('tr') as HTMLElement)
+
+it('接口规则空表单保存先定位必填项，修改后取消可继续编辑', async () => {
+  mount(['env.settings:read', 'env.settings:write'])
+  await screen.findByText('订单回调')
+  fireEvent.click(screen.getByRole('button', { name: A.add }))
+  const dialog = within(await screen.findByRole('dialog'))
+  fireEvent.click(dialog.getByRole('button', { name: msg.admin.common.save }))
+  await dialog.findByText(A.nameRequired)
+  const name = fieldEl('name') as HTMLInputElement
+  await waitFor(() => expect(document.activeElement).toBe(name))
+  fireEvent.change(name, { target: { value: '通知回调' } })
+  fireEvent.click(dialog.getByRole('button', { name: msg.common.cancel }))
+  fireEvent.click(await screen.findByRole('button', { name: msg.common.continueEditing }))
+  await waitFor(() => expect(screen.queryByText(msg.common.leaveTitle)).toBeNull())
+  expect(fieldEl('name')).toBe(name)
+  expect(name.value).toBe('通知回调')
+})
 
 describe('删除接口调用规则（D61）', () => {
   it('确认框写明凭据清掉、记录保留；失败留在确认框，成功后行消失', async () => {

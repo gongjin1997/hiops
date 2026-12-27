@@ -21,6 +21,7 @@ import {
   Form,
   FormActions,
   FormDrawer,
+  useDraftChanges,
   Hint,
   Input,
   Mono,
@@ -196,6 +197,7 @@ function UpstreamDrawer({
   onSave: (v: UpstreamDefaultItem) => void
 }) {
   const [form] = Form.useForm<UpstreamDefaultItem>()
+  const draft = useDraftChanges(open)
   useEffect(() => {
     if (!open) return
     form.setFieldsValue(
@@ -216,18 +218,22 @@ function UpstreamDrawer({
   return (
     <FormDrawer
       open={open}
+      dirty={draft.dirty}
       size={480}
       title={editing ? I.upstreams.editTitle(editing.alias) : I.upstreams.add}
       submitText={C.save}
       submitting={submitting}
       onClose={onClose}
-      onSubmit={() =>
-        void form
-          .validateFields()
-          .then((v) => onSave({ ...v, alias: v.alias.trim(), baseUrl: v.baseUrl.trim() }))
-      }
+      onSubmit={() => form.submit()}
     >
-      <Form form={form}>
+      <Form
+        form={form}
+        scrollToFirstError
+        onValuesChange={draft.markDirty}
+        onFinish={(v) => {
+          if (!submitting) onSave({ ...v, alias: v.alias.trim(), baseUrl: v.baseUrl.trim() })
+        }}
+      >
         {!!error && <Notice type="error">{errorText(error)}</Notice>}
         <Form.Item
           name="alias"

@@ -61,6 +61,14 @@ export function useUnsavedGuard(dirty: boolean, onLeave?: () => void) {
   }, [dirty])
 }
 
+/** 只在用户输入或确认选择时标记，避免把初值和异步回填算作未保存的修改。 */
+export function useDraftChanges(open = true) {
+  const [dirty, setDirty] = React.useState(false)
+  if (!open && dirty) setDirty(false)
+  const markDirty = React.useCallback(() => setDirty(true), [])
+  return { dirty, markDirty }
+}
+
 /** 关闭抽屉或对话框前：有修改时先确认。 */
 export function useCloseGuard(dirty: boolean, onClose: () => void) {
   const confirm = useConfirm()

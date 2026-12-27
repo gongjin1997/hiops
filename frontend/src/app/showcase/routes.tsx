@@ -16,7 +16,7 @@ import {
   DataTable,
   DateTimePicker,
   DescriptionList,
-  Drawer,
+  FormDrawer,
   Duration,
   EmptyState,
   ErrorState,
@@ -45,6 +45,7 @@ import {
   Time,
   toast,
   useConfirm,
+  useDraftChanges,
 } from '@/kit'
 import { useMe } from '@/lib/auth'
 import { usePageCrumbs } from '@/lib/page/meta'
@@ -118,6 +119,7 @@ function Overlays() {
   useEffect(() => () => choice.current?.abort(), [])
   const [open, setOpen] = useState<'modal' | 'drawer'>()
   const O = T.overlay
+  const draft = useDraftChanges(open === 'drawer')
   return (
     <Line>
       <Button variant="outline" onClick={() => setOpen('modal')}>
@@ -154,9 +156,20 @@ function Overlays() {
       >
         {O.body}
       </Modal>
-      <Drawer open={open === 'drawer'} title={O.drawer} onClose={() => setOpen(undefined)}>
-        {O.body}
-      </Drawer>
+      <FormDrawer
+        open={open === 'drawer'}
+        title={O.drawer}
+        dirty={draft.dirty}
+        onClose={() => setOpen(undefined)}
+        onSubmit={() => {
+          setOpen(undefined)
+          toast.success(O.saved)
+        }}
+      >
+        <Field label={T.fields.name}>
+          <Input aria-label={T.fields.name} onChange={draft.markDirty} />
+        </Field>
+      </FormDrawer>
     </Line>
   )
 }

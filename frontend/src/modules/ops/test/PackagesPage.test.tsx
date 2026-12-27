@@ -319,7 +319,12 @@ it.each(['撤回权限', '切换环境', '切换会话', '关闭抽屉'])(
       act(() => {
         client.setQueryData(authKeys.me, { user: { id: 'another' } })
       })
-    if (kind === '关闭抽屉') fireEvent.click(drawer().getByRole('button', { name: '取消' }))
+    if (kind === '关闭抽屉') {
+      fireEvent.click(drawer().getByRole('button', { name: '取消' }))
+      const leave = await screen.findByRole('button', { name: '离开' })
+      expect(posts[0].signal.aborted).toBe(false)
+      fireEvent.click(leave)
+    }
     await waitFor(() => expect(posts[0].signal.aborted).toBe(true))
     await act(async () => late(saved()))
     expect(screen.queryByText('软件包已上传')).toBeNull()
@@ -485,4 +490,20 @@ it('移除、重选和切环境后不保留旧请求编号', async () => {
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(screen.queryByText(/3f9c2a1e/)).toBeNull()
   expect(posts).toHaveLength(2)
+})
+
+it.each(['文件', '软件名称'])('上传前只填%s也需确认离开，继续编辑不发送请求', async (kind) => {
+  const { posts } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: '上传软件包' }))
+  await screen.findByRole('dialog')
+  if (kind === '文件') {
+    select(file())
+    await screen.findByText(t.ready)
+  } else input('软件名称', '待提交')
+  fireEvent.click(drawer().getByRole('button', { name: '取消' }))
+  fireEvent.click(await screen.findByRole('button', { name: '继续编辑' }))
+  await waitFor(() => expect(screen.queryByText('离开此页？')).toBeNull())
+  if (kind === '文件') expect(screen.getByText(t.ready)).toBeTruthy()
+  else expect(drawer().getByDisplayValue('待提交')).toBeTruthy()
+  expect(posts).toHaveLength(0)
 })

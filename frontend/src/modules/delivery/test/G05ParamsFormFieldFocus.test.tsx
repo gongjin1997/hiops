@@ -3,6 +3,7 @@ import { fieldEl } from '@/testing/field'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { TestShell } from '@/testing/shell'
+import { msg } from '@/i18n'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
@@ -96,5 +97,11 @@ describe('P5-24 G05 工程参数部署规划与参数抽屉 422 字段定位', (
       expect(explain?.textContent).toContain('工作目录必须为绝对路径')
     })
     expect(workPath.value).toBe('relative/bad/path')
+    fireEvent.click(screen.getByRole('button', { name: msg.common.cancel }))
+    fireEvent.click(await screen.findByRole('button', { name: msg.common.continueEditing }))
+    await waitFor(() => expect(screen.queryByText(msg.common.leaveTitle)).toBeNull())
+    expect(fieldEl('workPath')).toBe(workPath)
+    expect(workPath.value).toBe('relative/bad/path')
+    expect(put).toHaveBeenCalledTimes(1)
   })
 })

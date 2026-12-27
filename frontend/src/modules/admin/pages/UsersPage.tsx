@@ -24,6 +24,7 @@ import {
   DataTable,
   Form,
   FormDrawer,
+  useDraftChanges,
   Input,
   Modal,
   Mono,
@@ -308,6 +309,7 @@ function UserFormDrawer({
   onCreated: (issued: IssuedSecret) => void
 }) {
   const [form] = Form.useForm<UserFormVals>()
+  const draft = useDraftChanges(open)
 
   useEffect(() => {
     if (!open) return
@@ -356,22 +358,25 @@ function UserFormDrawer({
     },
   )
 
-  const onSubmit = async () => {
-    const vals = await form.validateFields()
-    save.mutate(vals)
-  }
-
   return (
     <FormDrawer
       open={open}
+      dirty={draft.dirty}
       size={480}
       title={editing ? U.editTitle(editing.name) : U.create}
       submitText={editing ? C.save : C.create}
       submitting={save.isPending}
       onClose={onClose}
-      onSubmit={() => void onSubmit()}
+      onSubmit={() => form.submit()}
     >
-      <Form form={form}>
+      <Form
+        form={form}
+        scrollToFirstError
+        onValuesChange={draft.markDirty}
+        onFinish={(values) => {
+          if (!save.isPending) save.mutate(values)
+        }}
+      >
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item
           name="username"

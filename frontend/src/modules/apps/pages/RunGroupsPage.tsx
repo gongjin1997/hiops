@@ -60,6 +60,7 @@ import {
   TIME_WIDTH,
   toast,
   useConfirm,
+  useDraftChanges,
   useErrorFocus,
 } from '@/kit'
 
@@ -97,6 +98,7 @@ function EnvironmentRunGroups({ env }: { env: string }) {
   const [detailId, setDetailId] = useState<string>()
   const detail = groups.data?.items.find((group) => group.id === detailId)
   const [rgOpen, setRgOpen] = useState(false)
+  const members = useDraftChanges(rgOpen)
   const [rgName, setRgName] = useState('')
   const [rgTried, setRgTried] = useState(false)
   const [rgDesc, setRgDesc] = useState('')
@@ -415,8 +417,10 @@ function EnvironmentRunGroups({ env }: { env: string }) {
       doSaveGroup.mutate()
   }
 
-  const updateMember = (idx: number, patch: (m: DraftMember) => DraftMember) =>
-    setRgMembers((prev) => prev.map((m, i) => (i === idx ? patch(m) : m)))
+  const editMembers = (change: (prev: DraftMember[]) => DraftMember[]) => {
+    members.markDirty()
+    setRgMembers(change)
+  }
 
   return (
     <>
@@ -468,6 +472,11 @@ function EnvironmentRunGroups({ env }: { env: string }) {
       </FormDrawer>
       <FormDrawer
         open={rgOpen && canWrite}
+        dirty={
+          members.dirty ||
+          rgName !== (editing?.name ?? '') ||
+          rgDesc !== (editing?.description ?? '')
+        }
         error={
           (doCreateGroup.error ?? doSaveGroup.error)
             ? errorText(doCreateGroup.error ?? doSaveGroup.error)
@@ -517,7 +526,7 @@ function EnvironmentRunGroups({ env }: { env: string }) {
                     danger
                     icon={<Trash2 />}
                     label={T.removeMember(idx + 1, mem.key)}
-                    onClick={() => setRgMembers((prev) => removeMember(prev, idx))}
+                    onClick={() => editMembers((prev) => removeMember(prev, idx))}
                   />
                 )
               }
@@ -526,6 +535,7 @@ function EnvironmentRunGroups({ env }: { env: string }) {
                 <MemberTemplate
                   env={env}
                   member={mem}
+                  onEdit={members.markDirty}
                   key={mem.templateId}
                   onChange={(value) =>
                     setRgMembers((prev) =>
@@ -544,7 +554,7 @@ function EnvironmentRunGroups({ env }: { env: string }) {
                     <Input
                       value={mem.key}
                       onChange={(e) =>
-                        setRgMembers((prev) => renameMember(prev, idx, e.target.value.trim()))
+                        editMembers((prev) => renameMember(prev, idx, e.target.value.trim()))
                       }
                     />
                   </Field>
@@ -555,7 +565,11 @@ function EnvironmentRunGroups({ env }: { env: string }) {
                       multiple
                       value={mem.dependsOn ?? []}
                       onChange={(deps) =>
-                        updateMember(idx, (x) => ({ ...x, dependsOn: deps.map(String) }))
+                        editMembers((prev) =>
+                          prev.map((m, i) =>
+                            i === idx ? { ...m, dependsOn: deps.map(String) } : m,
+                          ),
+                        )
                       }
                       options={rgMembers
                         .slice(0, idx)
@@ -578,7 +592,7 @@ function EnvironmentRunGroups({ env }: { env: string }) {
           <Button
             variant="dashed"
             className="w-full"
-            onClick={() => setRgMembers((prev) => [...prev, newMember(nextMemberKey(prev))])}
+            onClick={() => editMembers((prev) => [...prev, newMember(nextMemberKey(prev))])}
           >
             <Plus />
             {T.groupAddMember}

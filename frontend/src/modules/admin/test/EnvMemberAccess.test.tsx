@@ -107,6 +107,26 @@ it('成员权限不能打开同级平台设置', async () => {
   expect(calls).toHaveLength(0)
 })
 
+it('添加成员尚未查找的登录名也需确认放弃，继续编辑不发请求', async () => {
+  mount()
+  await click(M.add)
+  const input = screen.getByPlaceholderText(M.lookupPlaceholder) as HTMLInputElement
+  fireEvent.change(input, { target: { value: 'sample-user' } })
+  await click(msg.common.cancel)
+  await click(msg.common.continueEditing)
+  await waitFor(() => expect(screen.queryByText(msg.common.leaveTitle)).toBeNull())
+  expect(screen.getByPlaceholderText(M.lookupPlaceholder)).toBe(input)
+  expect(input.value).toBe('sample-user')
+  expect(calls.map((c) => c.method)).toEqual(['GET'])
+  await click(msg.common.cancel)
+  await click(msg.common.leave)
+  await waitFor(() => expect(screen.queryByPlaceholderText(M.lookupPlaceholder)).toBeNull())
+  await click(M.add)
+  expect((screen.getByPlaceholderText(M.lookupPlaceholder) as HTMLInputElement).value).toBe('')
+  await click(msg.common.cancel)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
 it('环境管理只按登录名查找，三级说明可见，变更输入不得沿用旧选择', async () => {
   mount((call) => (call.path.endsWith('/lookup') ? Response.json(peer) : undefined))
   await click(M.add)
@@ -359,6 +379,8 @@ it('重开应用抽屉清除上次失败提示，保存只刷新本环境的候�
   await fill()
   await screen.findByText('标识已存在')
   await click(C.cancel)
+  await click(msg.common.leave)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   failed = false
   await fill()
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())

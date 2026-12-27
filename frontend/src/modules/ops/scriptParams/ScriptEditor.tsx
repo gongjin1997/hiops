@@ -39,6 +39,14 @@ export function ScriptEditor({ env, app, initial, latest, close }: Props) {
   const [content, setContent] = useState(
     initial?.content ?? '#!/usr/bin/env bash\nset -euo pipefail\n',
   )
+  const [original] = useState({ rows, name, desc, type, user: account?.id, content })
+  const dirty =
+    original.rows !== rows ||
+    original.name !== name ||
+    original.desc !== desc ||
+    original.type !== type ||
+    original.user !== account?.id ||
+    original.content !== content
   const [tried, setTried] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -123,6 +131,7 @@ export function ScriptEditor({ env, app, initial, latest, close }: Props) {
     <FormDrawer
       open
       title={title}
+      dirty={dirty}
       size={720}
       submitting={busy}
       error={error}

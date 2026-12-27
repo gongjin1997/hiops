@@ -54,6 +54,7 @@ import {
   type FilterDef,
   Form,
   FormDrawer,
+  useDraftChanges,
   Input,
   Loading,
   Modal,
@@ -180,6 +181,11 @@ function ParamsWorkspace({ env }: { env: string }) {
     subject?: string
     expiresAt?: string
   }>()
+
+  const bindingDraft = useDraftChanges(editBinding !== null)
+  const paramDraft = useDraftChanges(editParam !== null)
+  const customDraft = useDraftChanges(editCustom !== null)
+  const certDraft = useDraftChanges(certOpen)
 
   function openCert(cert?: SiteCertificate) {
     setEditingCert(cert)
@@ -1195,18 +1201,27 @@ function ParamsWorkspace({ env }: { env: string }) {
       )}
       <FormDrawer
         open={editBinding !== null && canWrite && tab === 'plan'}
+        dirty={bindingDraft.dirty}
         title={editBinding ? P.bindingTitle(editBinding.serviceName) : ''}
         size={720}
         submitting={saveBinding.isPending}
         onClose={() => setEditBinding(null)}
         onSubmit={() => bindingForm.submit()}
       >
-        <Form form={bindingForm} scrollToFirstError onFinish={submitBinding}>
+        <Form
+          form={bindingForm}
+          scrollToFirstError
+          onFinish={submitBinding}
+          onValuesChange={bindingDraft.markDirty}
+        >
           <Form.Item label={P.hosts}>
             <HostPicker
               env={env}
               value={bindingHosts}
-              onChange={setBindingHosts}
+              onChange={(hosts) => {
+                setBindingHosts(hosts)
+                bindingDraft.markDirty()
+              }}
               valueKey="hostName"
             />
           </Form.Item>
@@ -1234,6 +1249,7 @@ function ParamsWorkspace({ env }: { env: string }) {
       </FormDrawer>
       <FormDrawer
         open={!!editParam && canWrite && tab === editParam.scope}
+        dirty={paramDraft.dirty}
         title={editParam ? P.editTitle(editParam.key) : ''}
         size={480}
         submitting={saveParam.isPending}
@@ -1242,6 +1258,7 @@ function ParamsWorkspace({ env }: { env: string }) {
       >
         <Form
           form={paramForm}
+          onValuesChange={paramDraft.markDirty}
           scrollToFirstError
           onFinish={(v) => {
             if (!editParam || !canWrite || tab !== editParam.scope || saveParam.isPending) return
@@ -1291,6 +1308,7 @@ function ParamsWorkspace({ env }: { env: string }) {
           canWrite &&
           tab === (editCustom.kind === 'global' ? 'environment' : 'service')
         }
+        dirty={customDraft.dirty}
         title={
           editCustom
             ? editCustom.id
@@ -1341,6 +1359,7 @@ function ParamsWorkspace({ env }: { env: string }) {
             }
           }}
           onValuesChange={(delta) => {
+            customDraft.markDirty()
             if (
               ('sensitive' in delta || 'appid' in delta || 'mapping' in delta) &&
               customForm.getFieldError('value').includes(P.reenterValue)
@@ -1397,6 +1416,7 @@ function ParamsWorkspace({ env }: { env: string }) {
       </FormDrawer>
       <FormDrawer
         open={certOpen && canWrite && tab === 'certs'}
+        dirty={certDraft.dirty}
         title={editingCert ? R.editCert : P.addCert}
         size={480}
         submitting={saveCert.isPending}
@@ -1405,6 +1425,7 @@ function ParamsWorkspace({ env }: { env: string }) {
       >
         <Form
           form={certForm}
+          onValuesChange={certDraft.markDirty}
           scrollToFirstError
           onFinish={(v) => {
             if (!canWrite || tab !== 'certs' || saveCert.isPending) return

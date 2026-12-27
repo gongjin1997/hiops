@@ -6,7 +6,17 @@ import { ApiError, isApiError } from '@/lib/request/errors'
 import { uploadSoftwarePackage, type SoftwareArtifact } from './api'
 import t from './i18n/zh-CN/packageUpload.json'
 import s from './packageUpload.module.css'
-import { Button, Bytes, Field, Form, FormDrawer, Input, internalError, Notice } from '@/kit'
+import {
+  Button,
+  Bytes,
+  Field,
+  Form,
+  FormDrawer,
+  Input,
+  internalError,
+  Notice,
+  useDraftChanges,
+} from '@/kit'
 
 const P = msg.ops.packages
 const bytes = new TextEncoder()
@@ -49,6 +59,7 @@ function validateFile(file: File): string | undefined {
 
 export function PackageUploadDrawer({ env, read, onClose, onSaved }: Props) {
   const [form] = Form.useForm<Metadata>()
+  const metadata = useDraftChanges()
   const [picker, setPicker] = useState(0)
   const [ready, setReady] = useState<Selection>()
   const [row, setRow] = useState<UploadItem<SoftwareArtifact>>()
@@ -191,6 +202,7 @@ export function PackageUploadDrawer({ env, read, onClose, onSaved }: Props) {
     <FormDrawer
       open
       title={P.uploadTitle}
+      dirty={metadata.dirty || !!ready || !!row}
       size={480}
       submitText={P.upload}
       cancelText={msg.common.cancel}
@@ -203,6 +215,7 @@ export function PackageUploadDrawer({ env, read, onClose, onSaved }: Props) {
     >
       <Form
         form={form}
+        onValuesChange={metadata.markDirty}
         onFinish={(values) => {
           if (!ready) {
             setMissing(true)

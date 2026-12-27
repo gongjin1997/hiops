@@ -331,6 +331,7 @@ function AddMemberDrawer({
   return (
     <FormDrawer
       open
+      dirty={!!selectedUserId || !!lookupInput || role !== 'operator'}
       size={480}
       title={M.addTitle}
       submitText={C.save}

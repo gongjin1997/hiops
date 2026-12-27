@@ -216,7 +216,11 @@ function Workspace({ session }: { session: Session }) {
     }
   }, [issue, serverErrors, busy])
 
-  const [drawer, setDrawer] = useState<{ id?: string; expectedRevision: number } | null>(null)
+  const [drawer, setDrawer] = useState<{
+    id?: string
+    expectedRevision: number
+    initialSteps: FlowNode[]
+  } | null>(null)
   const [tplName, setTplName] = useState('')
   const [tried, setTried] = useState(false)
   const [steps, setSteps] = useState<FlowNode[]>([])
@@ -344,23 +348,16 @@ function Workspace({ session }: { session: Session }) {
     setServerErrors([])
   }
 
-  const openNew = () => {
-    setTplName('')
-    setSteps([{ key: 'step-1', kind: 'checkpoint', after: [] }])
-    setStepUids([nextStepUid.current++])
-    setTried(false)
-    clearValidation()
-    setDrawer({ expectedRevision: 0 })
-  }
-
-  const openNewRevision = (tpl: FlowTemplateRow) => {
-    setTplName(tpl.name)
-    const nextSteps = (tpl.spec?.steps ?? []).map((st) => ({ ...st, after: [...(st.after ?? [])] }))
+  const openTemplate = (tpl?: FlowTemplateRow) => {
+    setTplName(tpl?.name ?? '')
+    const nextSteps: FlowNode[] = tpl
+      ? (tpl.spec?.steps ?? []).map((st) => ({ ...st, after: [...(st.after ?? [])] }))
+      : [{ key: 'step-1', kind: 'checkpoint', after: [] }]
     setSteps(nextSteps)
     setStepUids(nextSteps.map(() => nextStepUid.current++))
     setTried(false)
     clearValidation()
-    setDrawer({ id: tpl.id, expectedRevision: tpl.revision })
+    setDrawer({ id: tpl?.id, expectedRevision: tpl?.revision ?? 0, initialSteps: nextSteps })
   }
 
   const submitTemplate = async () => {
@@ -678,7 +675,7 @@ function Workspace({ session }: { session: Session }) {
                   }
                 : false,
               canWrite
-                ? { key: 'rev', label: W.editTemplate, onClick: () => openNewRevision(r) }
+                ? { key: 'rev', label: W.editTemplate, onClick: () => openTemplate(r) }
                 : false,
             ]}
           />
@@ -717,6 +714,7 @@ function Workspace({ session }: { session: Session }) {
     <>
       <FormDrawer
         open={boundOf !== null}
+        dirty={Object.keys(bound).length > 0}
         size={720}
         title={boundOf ? W.startBoundTitle(boundOf.name, boundOf.revision) : ''}
         submitText={W.startConfirm}
@@ -793,7 +791,7 @@ function Workspace({ session }: { session: Session }) {
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
           actions: canWrite ? (
-            <Button onClick={openNew}>
+            <Button onClick={() => openTemplate()}>
               <Plus />
               {W.createTemplate}
             </Button>
@@ -829,6 +827,7 @@ function Workspace({ session }: { session: Session }) {
       </FormDrawer>
       <FormDrawer
         open={drawer !== null}
+        dirty={!!drawer && ((!drawer.id && !!tplName) || steps !== drawer.initialSteps)}
         title={drawer?.id ? W.editTemplate : W.createTemplate}
         size={720}
         submitting={busy}

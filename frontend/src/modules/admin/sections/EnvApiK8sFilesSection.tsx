@@ -43,6 +43,7 @@ import {
   Form,
   FormActions,
   FormDrawer,
+  useDraftChanges,
   FormModal,
   Hint,
   Input,
@@ -197,6 +198,7 @@ function ApiCallRuleDrawer({
   onClose: () => void
 }) {
   const [form] = Form.useForm<ApiRuleFormVals>()
+  const draft = useDraftChanges(open)
   const authType = Form.useWatch('authType', form) ?? 'none'
 
   useEffect(() => {
@@ -259,14 +261,22 @@ function ApiCallRuleDrawer({
   return (
     <FormDrawer
       open={open}
+      dirty={draft.dirty}
       size={480}
       title={editing ? A.editTitle(editing.name) : A.add}
       submitText={C.save}
       submitting={save.isPending}
       onClose={onClose}
-      onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}
+      onSubmit={() => form.submit()}
     >
-      <Form form={form}>
+      <Form
+        form={form}
+        scrollToFirstError
+        onValuesChange={draft.markDirty}
+        onFinish={(values) => {
+          if (!save.isPending) save.mutate(values)
+        }}
+      >
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item
           name="name"

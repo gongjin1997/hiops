@@ -322,3 +322,17 @@ it('只读权限隐藏空操作列；可写可执行时操作列留足宽度防�
   await groupRow()
   expect(screen.queryByRole('columnheader', { name: '操作' })).toBeNull()
 })
+
+it('模板名与修订回填不算修改，编辑运行组后退出先确认，继续编辑保留原输入', async () => {
+  mount()
+  const clean = await openEdit()
+  fireEvent.click(clean.getByRole('button', { name: '取消' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const d = await openEdit()
+  fireEvent.change(d.getByDisplayValue('组合发布'), { target: { value: '运行组草稿' } })
+  fireEvent.click(d.getByRole('button', { name: '取消' }))
+  fireEvent.click(await screen.findByRole('button', { name: '继续编辑' }))
+  await waitFor(() => expect(screen.queryByText('离开此页？')).toBeNull())
+  expect(d.getByDisplayValue('运行组草稿')).toBeTruthy()
+  expect(writes()).toHaveLength(0)
+})

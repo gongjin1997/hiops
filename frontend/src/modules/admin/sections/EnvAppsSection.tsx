@@ -14,6 +14,7 @@ import {
   ErrorState,
   Form,
   FormDrawer,
+  useDraftChanges,
   Input,
   Mono,
   Notice,
@@ -158,6 +159,7 @@ function AppDrawer({
   onClose: () => void
 }) {
   const [form] = Form.useForm<{ slug: string; name: string; description: string }>()
+  const draft = useDraftChanges()
   const save = useAction(
     (vals: { slug: string; name: string; description: string }) =>
       adminApi.saveApplication(envId, editing ? editing.slug : vals.slug.trim(), {
@@ -178,6 +180,7 @@ function AppDrawer({
   return (
     <FormDrawer
       open
+      dirty={draft.dirty}
       size={480}
       title={editing ? AP.editTitle(editing.name) : AP.add}
       submitText={C.save}
@@ -187,7 +190,11 @@ function AppDrawer({
     >
       <Form
         form={form}
-        onFinish={(values) => save.mutate(values)}
+        onValuesChange={draft.markDirty}
+        scrollToFirstError
+        onFinish={(values) => {
+          if (!save.isPending) save.mutate(values)
+        }}
         initialValues={
           editing
             ? { slug: editing.slug, name: editing.name, description: editing.description ?? '' }

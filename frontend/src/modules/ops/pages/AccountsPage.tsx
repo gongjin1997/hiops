@@ -37,6 +37,7 @@ import {
   TIME_WIDTH,
   toast,
   useConfirm,
+  useDraftChanges,
 } from '@/kit'
 
 const A = msg.ops.accounts
@@ -152,6 +153,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
     list.setPage(Math.max(1, Math.ceil(data.total / list.pageSize)))
   }, [data, list])
   const [open, setOpen] = useState(false)
+  const draft = useDraftChanges(open)
   const [selected, select] = useState('')
   useLayoutEffect(() => {
     if (selected && !data?.items.some((row) => row.id === selected)) select('')
@@ -354,6 +356,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
       <FormDrawer
         open={open && canWrite && !denied}
         title={A.addTitle}
+        dirty={draft.dirty}
         size={480}
         submitting={create.isPending}
         onClose={() => {
@@ -374,6 +377,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
           onFinish={submit}
           scrollToFirstError={{ block: 'center', focus: true }}
           onValuesChange={() => {
+            draft.markDirty()
             if (banner) setBanner('')
           }}
         >

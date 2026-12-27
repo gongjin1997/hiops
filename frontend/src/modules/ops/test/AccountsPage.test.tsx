@@ -6,6 +6,7 @@ import { TestShell } from '@/testing/shell'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
+import { msg } from '@/i18n'
 import { envKeys } from '@/lib/env'
 import { AccountsPage } from '../pages/AccountsPage'
 import { ConfirmProvider } from '@/kit'
@@ -220,4 +221,17 @@ it('在筛选后的第二页新建，清除原检索并回到首页按新编号�
   expect(document.querySelector('tr[data-row-key="mem-id"]')).toBeTruthy()
   expect(document.querySelector('tr[data-row-key="old"]')).toBeNull()
   expect(writes).toEqual(['/api/v1/environments/main/ops/accounts'])
+})
+
+it('执行账号只带初值可直接关闭，写过草稿继续编辑不丢值也不发请求', async () => {
+  mount(() => success())
+  fireEvent.click(await screen.findByRole('button', { name: '新建执行账号' }))
+  fireEvent.click(dialog().getByRole('button', { name: msg.common.cancel }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await open()
+  fireEvent.click(dialog().getByRole('button', { name: msg.common.cancel }))
+  fireEvent.click(await screen.findByRole('button', { name: msg.common.continueEditing }))
+  await waitFor(() => expect(screen.queryByText(msg.common.leaveTitle)).toBeNull())
+  expect(field('username').value).toBe('runner')
+  expect(writes).toHaveLength(0)
 })

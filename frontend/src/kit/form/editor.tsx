@@ -4,7 +4,7 @@ import { msg } from '@/i18n'
 import { useAction } from '@/lib/query/action'
 import { isApiError, type FieldNameMapper } from '@/lib/request/errors'
 import { errorContent } from '../feedback/request-error'
-import { FormDrawer, FormModal } from './containers'
+import { FormDrawer, FormModal, useDraftChanges } from './containers'
 import { Form, type FormInstance } from './form'
 
 /** 服务端说的字段在表单里有的，已经标在输入框下面；这里只留表单里找不到位置的那些。 */
@@ -57,7 +57,7 @@ export function FormEditor<V extends object, R = unknown>({
   children,
 }: FormEditorProps<V, R>) {
   const client = useQueryClient()
-  const [dirty, setDirty] = React.useState(false)
+  const { dirty, markDirty } = useDraftChanges()
   const action = useAction<V, R, V>(save, {
     form,
     fieldMap,
@@ -85,7 +85,7 @@ export function FormEditor<V extends object, R = unknown>({
         disabled={action.isPending}
         scrollToFirstError={{ focus: true, block: 'nearest' }}
         onValuesChange={() => {
-          setDirty(true)
+          markDirty()
           if (action.isError) action.reset()
         }}
         onFinish={(values) => action.mutate(values as V)}

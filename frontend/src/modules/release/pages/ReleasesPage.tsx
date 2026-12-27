@@ -54,6 +54,7 @@ import {
   Time,
   TIME_WIDTH,
   useConfirm,
+  useDraftChanges,
 } from '@/kit'
 import rs from '../release.module.css'
 import { MAX_RELEASE_NODES } from '../nodeLimit'
@@ -97,6 +98,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
   const canRollback = perms.has('release.release:rollback') || canExec
 
   const [createOpen, setCreateOpen] = useState(false)
+  const draft = useDraftChanges(createOpen)
   const [form] = Form.useForm<ReleaseFormValues>()
   const pickedConfigId = Form.useWatch('configId', form)
 
@@ -429,6 +431,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
 
       <FormDrawer
         open={createOpen}
+        dirty={draft.dirty}
         title={R.createTitle}
         size={720}
         submitText={R.submit}
@@ -446,6 +449,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           disabled={submitRelease.isPending}
           onFinish={handleSubmit}
           onValuesChange={(changed) => {
+            draft.markDirty()
             if ('application' in changed) {
               setOutdated(false)
               setChooser(false)
@@ -632,7 +636,10 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
         <Upload
           s={s}
           close={() => setUpload(false)}
-          choose={(id) => form.setFieldsValue({ artifactId: id, nodeIds: [] })}
+          choose={(id) => {
+            draft.markDirty()
+            form.setFieldsValue({ artifactId: id, nodeIds: [] })
+          }}
         />
       )}
       {chooser && createOpen && canPick && pickedApplication && targetArtifact && (
@@ -645,7 +652,9 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           cancel={() => setChooser(false)}
           confirm={(ids) => {
             setChooser(false)
-            if (s.current()) form.setFields([{ name: 'nodeIds', value: ids, errors: [] }])
+            if (!s.current()) return
+            draft.markDirty()
+            form.setFields([{ name: 'nodeIds', value: ids, errors: [] }])
           }}
         />
       )}
