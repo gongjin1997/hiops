@@ -7,6 +7,7 @@ import { ArrowDown, ArrowUp, Boxes, Plus, Trash2, TriangleAlert } from 'lucide-r
 import { msg } from '@/i18n'
 import type { ComponentRecord } from '@/api/schema'
 import { usePermissions } from '@/lib/auth'
+import { useElementWidth } from '@/lib/compat/useElementWidth'
 import { labelOf } from '@/lib/status'
 import type { FieldError } from '@/lib/request/errors'
 import { UPDATE, invalidPolicy, useConfigUpdates, type ConfigState } from '../configUpdates'
@@ -102,6 +103,8 @@ export function StepOrchestrator({
     common(st) ||
     state.protectedStep(st) ||
     (st.type === SEND && (!apiState || !!apiState.guard(st)))
+  const editor = useRef<HTMLDivElement>(null)
+  const width = useElementWidth(editor)
   const panel = useRef<HTMLDivElement>(null)
   const canInsert =
     allowInsertComponent && !readOnly && !perms.error && perms.has('deploy.template:write')
@@ -163,7 +166,28 @@ export function StepOrchestrator({
     void toast.success(S.componentInserted(comp.name, added.length))
   }
 
-  const keyReferenced = activeStep && steps.some((st) => st.dependsOn?.includes(activeStep.key))
+  // checkStepKeys 只接受已出现的前置步骤。交换相邻步骤时只会翻转这一对的顺序。
+  const requiredBy = new Map<string, string>()
+  for (const st of steps) {
+    for (const key of st.dependsOn ?? []) {
+      if (!requiredBy.has(key)) requiredBy.set(key, st.name || st.key)
+    }
+  }
+  const stepKey = (i: number) => steps[i].key || `step-${i + 1}`
+  const keyReferenced = activeStep && requiredBy.has(stepKey(activeIdx))
+  const canSwap = (first: number) => {
+    const a = steps[first]
+    const b = steps[first + 1]
+    return (
+      a &&
+      b &&
+      !common(a) &&
+      !custom(a) &&
+      !common(b) &&
+      !custom(b) &&
+      !b.dependsOn?.includes(stepKey(first))
+    )
+  }
   const updateActive = (patch: Partial<TemplateStep>) => {
     if (activeIdx < 0 || readOnly || (activeStep && custom(activeStep))) return
     const next = steps.map((st, i) => (i === activeIdx ? { ...st, ...patch } : st))
@@ -307,7 +331,7 @@ export function StepOrchestrator({
 
   const otherStepOpts = steps
     .slice(0, activeIdx)
-    .map((st, i) => ({ value: st.key || `step-${i + 1}`, label: `${st.name} (${st.key})` }))
+    .map((st, i) => ({ value: stepKey(i), label: `${st.name} (${st.key})` }))
 
   const descriptor = stepTypes.data?.find((d) => d.type === activeStep?.type)
   const fields =
@@ -365,7 +389,7 @@ export function StepOrchestrator({
   }, [jump, apiActive])
 
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={editor} className="flex min-w-0 flex-col gap-4">
       {!readOnly && (
         <div className="flex flex-wrap items-center gap-2">
           <Popover
@@ -453,84 +477,84 @@ export function StepOrchestrator({
       {steps.length === 0 ? (
         <EmptyState title={S.empty} description={allowInsertComponent ? S.emptyDesc : C.addSteps} />
       ) : (
-        <div className={s.orchGrid}>
+        <div className={s.orchGrid} data-stacked={width > 0 && width < 768 ? '' : undefined}>
           <div className={s.stepList}>
             {steps.map((st, idx) => (
               <div
                 key={`${st.key}-${idx}`}
-                role="button"
-                tabIndex={0}
                 className={[
                   s.stepCard,
                   idx === activeIdx ? 'bg-accent hover:bg-accent' : '',
                   st.disable && 'text-muted-foreground',
                 ].join(' ')}
-                onClick={() => setSelectedIdx(idx)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    setSelectedIdx(idx)
-                  }
-                }}
               >
-                <div className="flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  aria-pressed={idx === activeIdx}
+                  className="h-auto min-w-0 flex-1 justify-start gap-2 whitespace-normal p-0 text-left font-normal"
+                  onClick={() => setSelectedIdx(idx)}
+                >
                   <span className="inline-flex h-[1.5rem] w-[1.5rem] flex-none items-center justify-center rounded bg-accent text-13 font-semibold">
                     {idx + 1}
                   </span>
-                  <div className="min-w-0 [overflow-wrap:anywhere]">
-                    <div className="font-semibold">{st.name || st.key}</div>
+                  <span className="flex min-w-0 flex-col items-start [overflow-wrap:anywhere]">
+                    <span className="font-semibold">{st.name || st.key}</span>
                     {st.sourceComponent && (
-                      <div className="text-13 text-muted-foreground">
+                      <span className="text-13 text-muted-foreground">
                         {C.origin(st.sourceComponent.name, st.sourceComponent.revision)}
-                      </div>
+                      </span>
                     )}
                     {st.disable && <Tag>{C.stepOff}</Tag>}
                     {issues.some((issue) => issue.index === idx) && (
-                      <div className="text-13 text-destructive">
+                      <span className="text-13 text-destructive">
                         {issues.find((issue) => issue.index === idx)?.message}
-                      </div>
+                      </span>
                     )}
                     {custom(st) ? (
-                      <div className="text-13 text-destructive">
+                      <span className="text-13 text-destructive">
                         {W.title} · {W.read}
-                      </div>
+                      </span>
                     ) : common(st) ? (
-                      <div className="text-13 text-destructive">
+                      <span className="text-13 text-destructive">
                         {G.title} · {G.retired}
-                      </div>
+                      </span>
                     ) : (
-                      <div className="text-13 text-muted-foreground">
+                      <span className="text-13 text-muted-foreground">
                         {typeLabelMap.get(st.type) ?? st.type}
-                      </div>
+                      </span>
                     )}
                     {!common(st) &&
                     (!editableType(st.type) ||
                       registry?.some((d) => d.type === st.type && d.deprecated)) ? (
-                      <div className="text-13 text-destructive">{O.retired}</div>
+                      <span className="text-13 text-destructive">{O.retired}</span>
                     ) : (
                       hostAction(st.type) &&
                       registry &&
                       !unique(registry, st.type) && (
-                        <div className="text-13 text-destructive">{O.missing}</div>
+                        <span className="text-13 text-destructive">{O.missing}</span>
                       )
                     )}
                     {!custom(st) && unmet.has(st.type) && (
-                      <div className={s.stepWarn}>
+                      <span className={s.stepWarn}>
                         <TriangleAlert size={12} aria-hidden />
                         <span>{unmet.get(st.type)?.reason}</span>
-                      </div>
+                      </span>
                     )}
-                  </div>
-                </div>
+                    {!readOnly && requiredBy.has(stepKey(idx)) && (
+                      <span className="text-13 text-muted-foreground">
+                        {S.requiredBy(requiredBy.get(stepKey(idx))!)}
+                      </span>
+                    )}
+                  </span>
+                </Button>
                 {!readOnly && !protectedStep(st) && (
-                  <div className="flex items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-1">
                     <Button
                       variant="ghost"
                       size="icon-xs"
                       aria-label={S.moveUp}
-                      disabled={idx === 0 || common(steps[idx - 1]) || custom(steps[idx - 1])}
-                      onClick={(e) => {
-                        e.stopPropagation()
+                      disabled={!canSwap(idx - 1)}
+                      onClick={() => {
                         onChange(moveItem(steps, idx, idx - 1))
                         setSelectedIdx(idx - 1)
                       }}
@@ -541,11 +565,8 @@ export function StepOrchestrator({
                       variant="ghost"
                       size="icon-xs"
                       aria-label={S.moveDown}
-                      disabled={
-                        idx === steps.length - 1 || common(steps[idx + 1]) || custom(steps[idx + 1])
-                      }
-                      onClick={(e) => {
-                        e.stopPropagation()
+                      disabled={!canSwap(idx)}
+                      onClick={() => {
                         onChange(moveItem(steps, idx, idx + 1))
                         setSelectedIdx(idx + 1)
                       }}
@@ -557,8 +578,8 @@ export function StepOrchestrator({
                       size="icon-xs"
                       className="text-destructive hover:text-destructive"
                       aria-label={S.remove}
-                      onClick={async (e) => {
-                        e.stopPropagation()
+                      disabled={requiredBy.has(stepKey(idx))}
+                      onClick={async () => {
                         if (
                           st.type === SEND &&
                           !(await confirm({
@@ -579,7 +600,8 @@ export function StepOrchestrator({
                           return
                         const next = steps.filter((_, i) => i !== idx)
                         onChange(next)
-                        setSelectedIdx(Math.max(0, Math.min(activeIdx, next.length - 1)))
+                        const keep = idx < activeIdx ? activeIdx - 1 : activeIdx
+                        setSelectedIdx(next.length ? Math.min(keep, next.length - 1) : undefined)
                       }}
                     >
                       <Trash2 />

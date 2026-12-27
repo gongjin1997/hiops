@@ -6,6 +6,7 @@ import { TestShell } from '@/testing/shell'
 import { MemoryRouter } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
+import * as sizing from '@/lib/compat/useElementWidth'
 import { envKeys } from '@/lib/env'
 import type {
   RegisteredScriptOption,
@@ -75,6 +76,7 @@ function mount(
   library = [descriptor('sqlTool', database)],
   readOnly = false,
   permitted = true,
+  following: TemplateStep[] = [],
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
@@ -102,15 +104,15 @@ function mount(
   })
   let result = initial
   function Editor() {
-    const [current, setCurrent] = useState(initial)
+    const [current, setCurrent] = useState([initial, ...following])
     return (
       <StepOrchestrator
         env="main"
-        steps={[current]}
+        steps={current}
         readOnly={readOnly}
         onChange={(steps) => {
           result = steps[0]
-          setCurrent(result)
+          setCurrent(steps)
         }}
       />
     )
@@ -141,6 +143,48 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+it('步骤编辑区按实际宽度换行，窄抽屉与手机共用一栏且保留选择', async () => {
+  const width = vi.spyOn(sizing, 'useElementWidth').mockReturnValue(354)
+  mount(step(sql), undefined, false, true, [{ ...step(sql), key: 'b', name: '第二步' }])
+  const select = await screen.findByRole('button', { name: /第二步/ })
+  expect(select.closest('[data-stacked]')).toBeTruthy()
+  width.mockReturnValue(1060)
+  fireEvent.click(select)
+  expect(select.closest('[data-stacked]')).toBeNull()
+  expect(select.getAttribute('aria-pressed')).toBe('true')
+  expect((screen.getByLabelText('步骤名称') as HTMLInputElement).value).toBe('第二步')
+})
+
+it('删除前面的步骤时保留当前编辑对象，行内按钮可独立使用键盘', async () => {
+  mount(step(sql), undefined, false, true, [
+    { ...step(sql), key: 'b', name: '第二步' },
+    { ...step(sql), key: 'c', name: '第三步' },
+  ])
+  fireEvent.click(await screen.findByRole('button', { name: /第二步/ }))
+  const remove = screen.getAllByRole('button', { name: '移除' })[0]!
+  expect(fireEvent.keyDown(remove, { key: 'Enter' })).toBe(true)
+  expect(remove.parentElement?.closest('[role=button],button')).toBeNull()
+  fireEvent.click(remove)
+  expect((screen.getByLabelText('步骤名称') as HTMLInputElement).value).toBe('第二步')
+  expect(screen.getByRole('button', { name: /第二步/ }).getAttribute('aria-pressed')).toBe('true')
+})
+
+it('已被引用的前置步骤不可移除或移到引用者之后，解除依赖后恢复编辑', async () => {
+  mount(step(sql), undefined, false, true, [
+    { ...step(sql), key: 'b', name: '引用者', dependsOn: ['a'] },
+    { ...step(sql), key: 'c', name: '不相关' },
+  ])
+  const buttons = (name: string) => screen.getAllByRole('button', { name }) as HTMLButtonElement[]
+  await screen.findByText('引用者')
+  expect(buttons('移除')[0].disabled).toBe(true)
+  expect(buttons('上移')[1].disabled).toBe(true)
+  expect(buttons('下移')[0].disabled).toBe(true)
+  expect(buttons('下移')[1].disabled).toBe(false)
+  fireEvent.click(buttons('移除')[1])
+  expect(buttons('移除')[0].disabled).toBe(false)
+  expect(buttons('下移')[0].disabled).toBe(false)
 })
 
 it('精确登记，未实现、停用、内部或无声明的类型不猜测字段', () => {

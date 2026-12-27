@@ -19,7 +19,6 @@ import {
   type TemplateStep,
 } from '../api'
 import { StepOrchestrator } from './StepOrchestrator'
-import s from '../apps.module.css'
 import { usePageCrumbs } from '@/lib/page/meta'
 import {
   Button,
@@ -105,15 +104,13 @@ export function ComponentDetails({
             </details>
           )}
           {!!item.steps.length && (
-            <div className={s.preview}>
-              <StepOrchestrator
-                env={env}
-                steps={item.steps}
-                onChange={() => undefined}
-                readOnly
-                allowInsertComponent={false}
-              />
-            </div>
+            <StepOrchestrator
+              env={env}
+              steps={item.steps}
+              onChange={() => undefined}
+              readOnly
+              allowInsertComponent={false}
+            />
           )}
         </div>
       )}
