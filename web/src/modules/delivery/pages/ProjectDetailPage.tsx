@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from '@/lib/router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
+import type { ActionRequest } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { StepTree } from '@/domain/StepTree/StepTree'
@@ -167,29 +168,11 @@ function ProjectWorkspace({
   const act = useProjectAction(
     env,
     id,
-    (
-      payload:
-        | string
-        | {
-            action: string
-            useLatestParams?: boolean
-            confirmEnvironment?: string
-            overallTimeoutSeconds?: number
-            batchSize?: number
-            maxConcurrency?: number
-            failureTolerancePercent?: number
-          },
-    ) =>
-      typeof payload === 'string'
-        ? executeProjectAction(env, id, payload)
-        : executeProjectAction(env, id, payload.action, {
-            useLatestParams: payload.useLatestParams,
-            confirmEnvironment: payload.confirmEnvironment,
-            overallTimeoutSeconds: payload.overallTimeoutSeconds,
-            batchSize: payload.batchSize,
-            maxConcurrency: payload.maxConcurrency,
-            failureTolerancePercent: payload.failureTolerancePercent,
-          }),
+    (payload: string | (ActionRequest & { action: string })) => {
+      if (typeof payload === 'string') return executeProjectAction(env, id, payload)
+      const { action, ...body } = payload
+      return executeProjectAction(env, id, action, body)
+    },
     {
       invalidate: [deliveryKeys.projects(env), deliveryKeys.prechecks(env, id)],
       errorToast: false,

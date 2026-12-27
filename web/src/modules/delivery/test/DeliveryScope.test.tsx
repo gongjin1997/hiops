@@ -6,7 +6,13 @@ import { MemoryRouter, Route, Routes } from '@/lib/router'
 import { TestShell } from '@/testing/shell'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
-import { deliveryKeys, type DeliveryProject, type PlanItem } from '../api'
+import {
+  deliveryKeys,
+  generateProjectPlan,
+  executeProjectAction,
+  type DeliveryProject,
+  type PlanItem,
+} from '../api'
 import { ProjectDetailPage } from '../pages/ProjectDetailPage'
 import { outsideDependencies, selectionMatches } from '../projectScope'
 import L from '../planMessages.json'
@@ -125,6 +131,37 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('生成计划提交强制重装服务，重试保留显式零容错与生产确认，每次都有幂等键', async () => {
+  const calls: Array<{ path: string; body: unknown; key: string | null }> = []
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    calls.push({
+      path,
+      body: JSON.parse(String(init.body)),
+      key: new Headers(init.headers).get('Idempotency-Key'),
+    })
+    return Response.json({})
+  })
+  await generateProjectPlan('lab', 'p1', ['svc-a', 'svc-b'])
+  await generateProjectPlan('lab', 'p1')
+  const retry = {
+    useLatestParams: false,
+    confirmEnvironment: '生产验证区',
+    overallTimeoutSeconds: 60,
+    maxConcurrency: 1,
+    batchSize: 2,
+    failureTolerancePercent: 0,
+  }
+  await executeProjectAction('lab', 'p1', 'retry', retry)
+  const base = '/api/v1/environments/lab/delivery/projects/p1'
+  expect(calls.map(({ path, body }) => ({ path, body }))).toEqual([
+    { path: base + '/plan', body: { forceReinstallServices: ['svc-a', 'svc-b'] } },
+    { path: base + '/plan', body: {} },
+    { path: base + '/actions/retry', body: retry },
+  ])
+  expect(calls.every((c) => c.key)).toBe(true)
+  expect(new Set(calls.map((c) => c.key)).size).toBe(3)
 })
 
 it.each([{ selectedServices: undefined }, { selectedServices: [] }])(

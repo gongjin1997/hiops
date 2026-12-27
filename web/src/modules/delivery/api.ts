@@ -1,6 +1,7 @@
 // 交付管理接口与 React Query 封装（全部直连后端 /api/v1，不编造路径）。
 import type {
   AccountCandidateListResponse,
+  ActionRequest,
   ImportRequest,
   LiveWorkloadSpec,
   OverviewAttention,
@@ -364,10 +365,10 @@ export const updateProjectConfig = (
   body: { selectedServices?: string[]; forceReinstallServices?: string[] },
 ) => api.patch<DeliveryProject>(envApi(env, `/delivery/projects/${enc(id)}`), body)
 
-export const generateProjectPlan = (env: string, id: string, forceReinstall?: string[]) =>
+export const generateProjectPlan = (env: string, id: string, forceReinstallServices?: string[]) =>
   api.post<DeliveryPlan>(
     envApi(env, `/delivery/projects/${enc(id)}/plan`),
-    { forceReinstall },
+    { forceReinstallServices } satisfies ActionRequest,
     { idempotent: true },
   )
 
@@ -375,19 +376,9 @@ export const executeProjectAction = (
   env: string,
   id: string,
   action: string,
-  body: {
-    planItemId?: string
-    stepKey?: string
-    reason?: string
-    useLatestParams?: boolean
-    confirmEnvironment?: string
-    overallTimeoutSeconds?: number
-    batchSize?: number
-    maxConcurrency?: number
-    failureTolerancePercent?: number
-  } = {},
+  body: ActionRequest = {},
 ) =>
-  api.post<DeliveryProject | AcceptanceReport>(
+  api.post<DeliveryProject | DeliveryPlan | AcceptanceReport>(
     envApi(env, `/delivery/projects/${enc(id)}/actions/${enc(action)}`),
     body,
     { idempotent: true },
