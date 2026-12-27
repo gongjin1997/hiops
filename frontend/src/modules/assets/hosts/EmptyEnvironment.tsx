@@ -2,15 +2,9 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { ChevronDown } from 'lucide-react'
 import { msg } from '@/i18n'
-import { ActionMenu, Button, EmptyState, ErrorState, toast } from '@/kit'
-import {
-  envKeys,
-  selectSessionEnvironment,
-  sortEnvironments,
-  switchEnvPath,
-  useEnvironments,
-} from '@/lib/env'
-import { useLocation, useNavigate } from '@/lib/router'
+import { ActionMenu, Button, EmptyState, ErrorState } from '@/kit'
+import { sortEnvironments, useEnvironments } from '@/lib/env'
+import { useSwitchEnvironment } from '@/lib/env/selection'
 import { assetKeys } from '../api'
 import E from '../hostEmpty.json'
 
@@ -20,8 +14,7 @@ const P = msg.shell.envPanel
 export function EmptyEnvironment({ env, onRetry }: { env: string; onRetry: () => void }) {
   const environments = useEnvironments()
   const client = useQueryClient()
-  const location = useLocation()
-  const navigate = useNavigate()
+  const select = useSwitchEnvironment('assets/hosts')
   // 明细缺失或总数对不上时，不能说这个环境是空的
   const raw = client.getQueryData<{ items?: unknown; total?: number }>(assetKeys.hosts(env))
   if (
@@ -34,11 +27,6 @@ export function EmptyEnvironment({ env, onRetry }: { env: string; onRetry: () =>
   const current = choices.find((e) => e.id === env)
   const others = current ? sortEnvironments(choices.filter((e) => e.id !== env)) : []
   const description = current?.name ? E.current.replace('{name}', () => current.name) : E.unnamed
-  const select = (id: string) => {
-    void selectSessionEnvironment(id).catch(() => void toast.warning(P.rememberFailed))
-    void client.invalidateQueries({ queryKey: envKeys.list })
-    void navigate(switchEnvPath(location.pathname, location.search, id, 'assets/hosts'))
-  }
   return (
     <EmptyState
       title={H.emptyTitle}

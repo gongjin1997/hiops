@@ -12,15 +12,12 @@ import {
 import { useLocation, useNavigate } from '@/lib/router'
 
 import { Check, ChevronsUpDown, Globe, Search } from 'lucide-react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useSwitchEnvironment } from '@/lib/env/selection'
 import { msg } from '@/i18n'
 import {
   ENV_CLASS_TONE,
-  envKeys,
   normalizeEnvClass,
-  selectSessionEnvironment,
   sortEnvironments,
-  switchEnvPath,
   useEnvironments,
   type Environment,
 } from '@/lib/env'
@@ -28,7 +25,7 @@ import { enc } from '@/lib/request/client'
 import { labelOf } from '@/lib/status'
 import { findNav } from '../nav'
 import { cn } from '@/lib/utils'
-import { Input, Popover, PopoverContent, PopoverTrigger, StatusTag, toast } from '@/kit'
+import { Input, Popover, PopoverContent, PopoverTrigger, StatusTag } from '@/kit'
 
 const T = msg.shell
 export const SettingsTarget = createContext<string | undefined>(undefined)
@@ -71,10 +68,9 @@ export function EnvSwitcher({
   const listRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
   const location = useLocation()
-  const qc = useQueryClient()
   const current = data?.find((e) => e.id === env)
   const nav = findNav(location.pathname)
-  const listPath = nav?.item?.path ?? nav?.group.path ?? null
+  const switchTo = useSwitchEnvironment(nav?.item?.path ?? nav?.group.path ?? null, platform)
 
   const all = useMemo(() => sortEnvironments(data ?? []), [data])
   const list = useMemo(() => {
@@ -114,13 +110,7 @@ export function EnvSwitcher({
   const choose = (e: Environment) => {
     dismiss()
     if (e.id === env) return
-    // 记住“上次使用的环境”失败不影响切换（地址里已经带了环境），但要让人知道
-    void selectSessionEnvironment(e.id).catch(() => void toast.warning(T.envPanel.rememberFailed))
-    void qc.invalidateQueries({ queryKey: envKeys.list })
-    const to = platform
-      ? `/console/env/${encodeURIComponent(e.id)}/home`
-      : switchEnvPath(location.pathname, location.search, e.id, listPath)
-    navigate(to)
+    switchTo(e.id)
   }
 
   const onKeyDown = (ev: KeyboardEvent) => {

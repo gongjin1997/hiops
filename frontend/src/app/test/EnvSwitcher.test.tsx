@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import { TestShell } from '@/testing/shell'
@@ -6,12 +7,25 @@ import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { envKeys } from '@/lib/env'
+import { SessionEnvironmentSelection } from '@/lib/env/selection'
+import { FormNavigation, useUnsavedGuard } from '@/kit'
 import { EnvSwitcher } from '../shell/EnvSwitcher'
 
 const current = { id: 'a', name: '甲环境', class: 'development', role: 'viewer' }
 const other = { id: 'b', name: '乙环境', class: 'staging', role: 'viewer' }
 
-function mount(environments = [current, other]) {
+function TestPage({ dirty }: { dirty: boolean }) {
+  const [edited, setEdited] = useState(dirty)
+  useUnsavedGuard(edited, () => setEdited(false))
+  return (
+    <>
+      <SessionEnvironmentSelection />
+      <EnvSwitcher env="a" platform={false} canManage={false} />
+    </>
+  )
+}
+
+function mount(environments = [current, other], dirty = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(envKeys.list, environments)
   const writes: unknown[] = []
@@ -20,7 +34,16 @@ function mount(environments = [current, other]) {
     return Response.json(environments)
   })
   const router = createMemoryRouter(
-    [{ path: '*', element: <EnvSwitcher env="a" platform={false} canManage={false} /> }],
+    [
+      {
+        path: '*',
+        element: (
+          <FormNavigation>
+            <TestPage dirty={dirty} />
+          </FormNavigation>
+        ),
+      },
+    ],
     { initialEntries: ['/console/env/a/assets/hosts?q=demo'] },
   )
   render(
@@ -74,6 +97,55 @@ it('方向键打开并定位当前项，Esc 回焦，重新打开后回车只切
   expect(document.activeElement).toBe(trigger)
 })
 
+it('继续编辑不写会话，确认离开后才写一次，前进后退不重写', async () => {
+  const { router, writes, trigger } = mount([current, other], true)
+  const choose = async () => {
+    fireEvent.click(trigger)
+    fireEvent.click(await screen.findByRole('option', { name: /乙环境/ }))
+  }
+  await choose()
+  fireEvent.click(await screen.findByRole('button', { name: '继续编辑' }))
+  await waitFor(() => expect(screen.queryByRole('button', { name: '继续编辑' })).toBeNull())
+  expect(writes).toEqual([])
+  expect(router.state.location.pathname).toBe('/console/env/a/assets/hosts')
+  await choose()
+  const leave = await screen.findByRole('button', { name: '离开' })
+  expect(writes).toEqual([])
+  fireEvent.click(leave)
+  await waitFor(() => expect(router.state.location.pathname).toBe('/console/env/b/assets/hosts'))
+  await waitFor(() => expect(writes).toHaveLength(1))
+  for (const delta of [-1, 1]) {
+    await act(() => router.navigate(delta))
+    await waitFor(() => expect(router.state.location.pathname).toContain(delta < 0 ? '/a/' : '/b/'))
+  }
+  expect(writes).toEqual([['POST', '/api/v1/session/environment', { environmentId: 'b' }]])
+})
+
+it('连续切换按落地先后写入，首个请求未结束时后一个不抢跑', async () => {
+  const c = { ...other, id: 'c', name: '丙环境' }
+  const { router, trigger } = mount([current, other, c])
+  let finish!: (response: Response) => void
+  const first = new Promise<Response>((resolve) => {
+    finish = resolve
+  })
+  const writes: string[] = []
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    if (init.method === 'GET') return Response.json([current, other, c])
+    writes.push(JSON.parse(String(init.body)).environmentId)
+    return writes.length === 1 ? first : Response.json({})
+  })
+  for (const item of [other, c]) {
+    fireEvent.click(trigger)
+    fireEvent.click(await screen.findByRole('option', { name: new RegExp(item.name) }))
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/console/env/' + item.id + '/assets/hosts'),
+    )
+  }
+  expect(writes).toEqual(['b'])
+  await act(async () => finish(Response.json({})))
+  await waitFor(() => expect(writes).toEqual(['b', 'c']))
+})
+
 it('一个环境只显示当前项，选择自己不写会话', async () => {
   const { trigger, writes } = mount([current])
   fireEvent.click(trigger)
@@ -118,7 +190,17 @@ it('加载中、失权或未知深链接环境不回显原始 32 位环境编号
     vi.fn(() => new Promise(() => {})),
   )
   const pendingRouter = createMemoryRouter(
-    [{ path: '*', element: <EnvSwitcher env={rawId} platform={false} canManage={false} /> }],
+    [
+      {
+        path: '*',
+        element: (
+          <>
+            <SessionEnvironmentSelection />
+            <EnvSwitcher env={rawId} platform={false} canManage={false} />
+          </>
+        ),
+      },
+    ],
     { initialEntries: [`/console/env/${rawId}/home`] },
   )
   render(
@@ -142,7 +224,17 @@ it('加载中、失权或未知深链接环境不回显原始 32 位环境编号
     return Response.json([prod])
   })
   const router = createMemoryRouter(
-    [{ path: '*', element: <EnvSwitcher env={rawId} platform={false} canManage={false} /> }],
+    [
+      {
+        path: '*',
+        element: (
+          <>
+            <SessionEnvironmentSelection />
+            <EnvSwitcher env={rawId} platform={false} canManage={false} />
+          </>
+        ),
+      },
+    ],
     { initialEntries: [`/console/env/${rawId}/assets/hosts`] },
   )
   render(

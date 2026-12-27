@@ -6,6 +6,7 @@ import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
+import { SessionEnvironmentSelection } from '@/lib/env/selection'
 import { Component } from '../routes'
 import { ConfirmProvider } from '@/kit'
 
@@ -43,7 +44,17 @@ function mount({
     return Response.json({})
   })
   const router = createMemoryRouter(
-    [{ path: '/console/env/:env/assets/*', element: <Component /> }],
+    [
+      {
+        path: '/console/env/:env/assets/*',
+        element: (
+          <>
+            <SessionEnvironmentSelection />
+            <Component />
+          </>
+        ),
+      },
+    ],
     { initialEntries: ['/console/env/a/assets/hosts' + query] },
   )
   render(

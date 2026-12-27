@@ -5,6 +5,7 @@ import { Navigate, Outlet, useLocation, useNavigate, useRouteError } from '@/lib
 import { msg } from '@/i18n'
 import { loginUrl, useMe, usePermissions } from '@/lib/auth'
 import { useEnvironments } from '@/lib/env'
+import { SessionEnvironmentSelection } from '@/lib/env/selection'
 import { isApiError } from '@/lib/request/errors'
 import { enc } from '@/lib/request/client'
 import { PixelLoader } from '@/components/common/pixel-mark'
@@ -50,6 +51,7 @@ export function RequireSession() {
   }
   return (
     <FormNavigation>
+      <SessionEnvironmentSelection />
       <Outlet />
     </FormNavigation>
   )
