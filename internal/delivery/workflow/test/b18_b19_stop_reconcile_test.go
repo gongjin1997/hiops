@@ -96,13 +96,13 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 	t.Cleanup(func() { _ = syscall.Kill(sleepPID, syscall.SIGKILL) })
 
 	// Abandoning a running project must not stop its active process.
-	cancelResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/cancel", map[string]any{
+	abandonResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/abandon", map[string]any{
 		"reason": "尝试运行中放弃",
 	}, nil)
-	cancelBody, _ := io.ReadAll(cancelResp.Body)
-	_ = cancelResp.Body.Close()
-	if cancelResp.StatusCode != http.StatusConflict || !strings.Contains(string(cancelBody), "先停止执行") {
-		t.Fatalf("B18: expected 409 '先停止执行' when cancelling in-flight project, got %d: %s", cancelResp.StatusCode, string(cancelBody))
+	abandonBody, _ := io.ReadAll(abandonResp.Body)
+	_ = abandonResp.Body.Close()
+	if abandonResp.StatusCode != http.StatusConflict || !strings.Contains(string(abandonBody), "先停止执行") {
+		t.Fatalf("B18: expected 409 '先停止执行' when abandoning in-flight project, got %d: %s", abandonResp.StatusCode, string(abandonBody))
 	}
 
 	// D-15: when the kernel cannot take the cancel (here its run lock is held

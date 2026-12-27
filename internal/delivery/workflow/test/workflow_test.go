@@ -1139,10 +1139,6 @@ func TestProjectCandidatesPagingPostgres(t *testing.T) {
 			want = 50
 		}
 		uri := fmt.Sprintf("%s?limit=%d", candidatesPath, count)
-		legacy, err := f.s.WorkflowService().ListProjectsForTest(t.Context(), "main", "", "", "", count)
-		if err != nil || len(legacy) != want {
-			t.Fatal("legacy", count)
-		}
 		var got []workflow.Project
 		cursor := ""
 		for part := 0; part < 24; part++ {

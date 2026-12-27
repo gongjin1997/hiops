@@ -2,6 +2,7 @@ package workflow_test
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 
 	"hiops/internal/delivery/workflow"
@@ -74,7 +75,7 @@ func TestDeliveryProjectClosureAtomicPostgres(t *testing.T) {
 	checkProjectClosure(t, h, id, workflow.StatusAccepted)
 	id, path = readyAcceptance(t, h, "主动放弃")
 	var p workflow.Project
-	h.API("POST", path+"/actions/cancel", map[string]any{"reason": "调测计划变更"}, 200, &p)
+	h.API("POST", path+"/actions/abandon", map[string]any{"reason": "调测计划变更"}, 200, &p)
 	if p.Status != workflow.StatusAbandoned || p.ID != id {
 		t.Fatal("abandon response did not match project")
 	}
@@ -102,7 +103,7 @@ func TestConcurrentProjectClosurePostgres(t *testing.T) {
 						report, err := svc.AcceptProject(t.Context(), h.EnvID, id, name, name, "user")
 						responses <- result{action, report, err}
 					} else {
-						_, err := svc.CancelProject(t.Context(), h.EnvID, id, "不再交付", name, name, "user")
+						_, err := svc.AbandonProject(t.Context(), h.EnvID, id, workflow.ActionRequest{Reason: "不再交付"}, name, name, "user")
 						responses <- result{action: action, err: err}
 					}
 				}()
@@ -133,7 +134,7 @@ func TestConcurrentProjectClosurePostgres(t *testing.T) {
 
 func TestDeliveryClosureExecutionEvidencePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	for _, action := range []string{"accept", "cancel", "verify"} {
+	for _, action := range []string{"accept", "abandon", "verify"} {
 		for _, tc := range []struct{ name, binding, kind, state string }{
 			{"missing plan", "execution_run_id", "delivery_plan", ""},
 			{"missing check", "verify_run_id", "delivery_verify", ""},
@@ -168,7 +169,11 @@ func TestDeliveryClosureExecutionEvidencePostgres(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				resp := h.DoRaw("POST", path+"/actions/"+action, map[string]any{}, nil)
+				body := map[string]any{}
+				if action == "abandon" {
+					body["reason"] = "停止交付"
+				}
+				resp := h.DoRaw("POST", path+"/actions/"+action, body, nil)
 				defer resp.Body.Close()
 				if resp.StatusCode != http.StatusConflict {
 					t.Errorf("response=%d, want 409", resp.StatusCode)
@@ -198,4 +203,55 @@ func TestDeliveryClosureExecutionEvidencePostgres(t *testing.T) {
 	planExec(t, h.DB, "UPDATE delivery_v2_projects SET param_snapshot_id=$1 WHERE id=$1", id)
 	h.API("POST", path+"/actions/accept", map[string]any{}, 200, nil)
 	checkProjectClosure(t, h, id, workflow.StatusAccepted)
+}
+
+func TestDeliveryAbandonActionsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	id, path := readyAcceptance(t, h, "放弃条件")
+	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
+	offered := func(want bool) {
+		t.Helper()
+		var p workflow.Project
+		var list struct{ Items []workflow.Project }
+		h.API("GET", path, nil, 200, &p)
+		h.API("GET", base+"?q="+id, nil, 200, &list)
+		if len(list.Items) != 1 || list.Items[0].ID != p.ID {
+			t.Fatal("missing list row")
+		}
+		for _, row := range []workflow.Project{p, list.Items[0]} {
+			if slices.Contains(row.AllowedActions, "abandon") != want || slices.Contains(row.AllowedActions, "cancel") {
+				t.Errorf("%s: allowed=%v, want abandon=%v", row.Status, row.AllowedActions, want)
+			}
+		}
+	}
+	offered(true)
+	body := map[string]any{"reason": "另建工程"}
+	h.API("POST", path+"/actions/cancel", body, 404, nil)
+	h.API("POST", path+"/actions/abandon", map[string]any{"reason": "  "}, 422, nil)
+	checkProjectClosure(t, h, id, workflow.StatusPendingAcceptance)
+	var prior workflow.Project
+	h.API("GET", path, nil, 200, &prior)
+	// Same state and run IDs, but a different update after opening the dialog.
+	planExec(t, h.DB, `UPDATE delivery_v2_projects SET updated_at=updated_at+interval '1 microsecond' WHERE id=$1`, id)
+	body["expectedProjectUpdatedAt"] = prior.UpdatedAt
+	h.API("POST", path+"/actions/abandon", body, 409, nil)
+	checkProjectClosure(t, h, id, workflow.StatusPendingAcceptance)
+	for _, status := range []string{workflow.StatusRunning, workflow.StatusVerifying, workflow.StatusStopped, workflow.StatusVerifyFailed, workflow.StatusDraft, workflow.StatusPlanned, workflow.StatusFailed} {
+		planExec(t, h.DB, `UPDATE delivery_v2_projects SET status=$2 WHERE id=$1`, id, status)
+		offered(status != workflow.StatusRunning && status != workflow.StatusVerifying)
+	}
+	planExec(t, h.DB, `UPDATE delivery_v2_projects SET execution_run_id='exec',verify_run_id='check' WHERE id=$1`, id)
+	offered(false)
+	planExec(t, h.DB, `INSERT INTO exec_runs(id,env_id,kind,source_ref,status) VALUES
+ ('exec',$1,'delivery_plan',$2,'failed'),('check',$1,'delivery_verify',$2,'unconfirmed')`, h.EnvID, id)
+	offered(false)
+	planExec(t, h.DB, `UPDATE exec_runs SET status='cancelled',source_ref='other' WHERE id='check'`)
+	offered(false)
+	planExec(t, h.DB, `UPDATE exec_runs SET source_ref=$1 WHERE id='check'`, id)
+	offered(true)
+	h.API("GET", path, nil, 200, &prior)
+	body["expectedProjectUpdatedAt"] = prior.UpdatedAt
+	h.API("POST", path+"/actions/abandon", body, 200, nil)
+	checkProjectClosure(t, h, id, workflow.StatusAbandoned)
+	offered(false)
 }

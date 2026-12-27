@@ -117,6 +117,7 @@ export interface ActionRequest {
   expectedAttemptCount?: number;
   expectedExecutionRevision?: string;
   expectedExecutionRunId?: string;
+  expectedProjectUpdatedAt?: string;
   expectedTransferAttemptCount?: number;
   expectedTransferTargetId?: string;
   expectedVerifyRunId?: string;

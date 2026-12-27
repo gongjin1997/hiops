@@ -495,8 +495,8 @@ func (s *Service) projectAction(w http.ResponseWriter, r *http.Request, action s
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
-	case "cancel", "abandon":
-		proj, err := s.CancelProject(r.Context(), envID, projectID, req.Reason, actor.ID, actor.Username, actor.SubjectType)
+	case "abandon":
+		proj, err := s.AbandonProject(r.Context(), envID, projectID, req, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return

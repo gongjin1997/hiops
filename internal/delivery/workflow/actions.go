@@ -68,8 +68,11 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 		}
 	case "next":
 		req.StepKey = text("stepKey", "步骤键")
-	case "stop", "cancel", "abandon":
+	case "stop":
 		reason()
+	case "abandon":
+		reason()
+		read("expectedProjectUpdatedAt", "请原样传回工程更新时间", &req.ExpectedProjectUpdatedAt)
 	case "skip", "waive", "confirm-removed", "reconcile", "confirm-succeeded", "abandon-item":
 		req.PlanItemID = text("planItemId", "计划项编号")
 		if !body.Bad("planItemId") && req.PlanItemID == "" {

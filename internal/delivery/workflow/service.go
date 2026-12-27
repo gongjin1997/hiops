@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"hiops/internal/audit"
 	"hiops/internal/delivery/k8s"
@@ -261,20 +262,29 @@ func (q projectFilter) cursor(id string, at time.Time) string {
 	return httpx.EncodeCursor(projectCursor{ID: id, At: at, Scope: store.TokenDigest(string(raw))})
 }
 
-// ListProjectsForTest retains the first-page contract for existing Go callers.
-func (s *Service) ListProjectsForTest(ctx context.Context, envID, query, scenario, status string, limit int) ([]Project, error) {
-	q := projectFilter{env: envID, search: strings.TrimSpace(query), scenario: strings.TrimSpace(scenario), status: strings.TrimSpace(status)}
-	page, err := s.listProjects(ctx, q, projectCursor{}, limit)
-	return page.Items, err
+// Read the report and both run states in the project's own snapshot. A
+// missing or mismatched bound run must not be offered as safe to abandon.
+// The write still rechecks both bindings with lockTerminalProjectRuns.
+const projectClosureColumns = `
+ coalesce((SELECT r.id FROM delivery_acceptance_reports r WHERE r.project_id=p.id AND r.env_id=p.env_id), ''),
+ coalesce((SELECT r.status FROM exec_runs r WHERE p.execution_run_id<>'' AND r.id=p.execution_run_id
+   AND r.env_id=p.env_id AND r.source_ref=p.id AND r.kind='` + execution.KindDeliveryPlan + `'), ''),
+ coalesce((SELECT r.status FROM exec_runs r WHERE p.verify_run_id<>'' AND r.id=p.verify_run_id
+   AND r.env_id=p.env_id AND r.source_ref=p.id AND r.kind='` + execution.KindDeliveryVerify + `'), '')`
+
+func (p *Project) setClosureState(report, deployment, verification string) {
+	p.AcceptanceReportID = report
+	p.canAbandon = report == "" && commandAllowedStatuses["abandon"][p.Status] &&
+		(p.ExecutionRunID == "" || execution.IsTerminalStatus(deployment)) &&
+		(p.VerifyRunID == "" || execution.IsTerminalStatus(verification))
 }
 
 func (s *Service) listProjects(ctx context.Context, q projectFilter, after projectCursor, limit int) (projectPage, error) {
 	if limit <= 0 || limit > httpx.MaxPageSize {
 		limit = projectDefaultLimit
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+projectColumns+`,
- coalesce((SELECT r.id FROM delivery_acceptance_reports r WHERE r.project_id=delivery_v2_projects.id AND r.env_id=delivery_v2_projects.env_id), '')
-FROM delivery_v2_projects
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+projectColumns+`,`+projectClosureColumns+`
+FROM delivery_v2_projects p
 WHERE env_id=$1
  AND ($2='' OR scenario=$2)
  AND ($3='' OR status=$3)
@@ -288,18 +298,21 @@ ORDER BY created_at DESC,id DESC LIMIT $7`, q.env, q.scenario, q.status, q.searc
 	defer rows.Close()
 	page := projectPage{Items: make([]Project, 0, limit)}
 	for rows.Next() {
-		var repID string
-		p, err := scanProjectRow(rows, &repID)
+		var report, deployment, verification string
+		p, err := scanProjectRow(rows, &report, &deployment, &verification)
 		if err != nil {
 			return projectPage{}, err
 		}
-		p.AcceptanceReportID = repID
 		if len(page.Items) == limit {
 			last := page.Items[limit-1]
 			page.NextCursor = q.cursor(last.ID, last.CreatedAt)
 			continue
 		}
 		decorateProjectMeta(&p)
+		p.setClosureState(report, deployment, verification)
+		if p.canAbandon {
+			p.AllowedActions = []string{"abandon"}
+		}
 		page.Items = append(page.Items, p)
 	}
 	if err := rows.Err(); err != nil {
@@ -388,11 +401,14 @@ func loadProjectDetails(ctx context.Context, q queryRunner, proj *Project) error
 		return err
 	}
 	proj.PlanItems, proj.Waivers = items, waivers
-	err = q.QueryRowContext(ctx, `SELECT id FROM delivery_acceptance_reports WHERE project_id=$1 AND env_id=$2`, proj.ID, proj.EnvID).Scan(&proj.AcceptanceReportID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+	var report, deployment, verification string
+	err = q.QueryRowContext(ctx, `SELECT `+projectClosureColumns+`
+ FROM delivery_v2_projects p WHERE p.id=$1 AND p.env_id=$2`, proj.ID, proj.EnvID).Scan(&report, &deployment, &verification)
+	if err != nil {
+		return err
 	}
-	return err
+	proj.setClosureState(report, deployment, verification)
+	return nil
 }
 
 func projectView(ec EvalContext, specs map[version.ServiceKey]version.RolloutInput) Project {
@@ -1638,11 +1654,14 @@ func (s *Service) AdvanceNextStep(ctx context.Context, envID, projectID, expecte
 	return projectView(ec, s.rolloutInputs(ctx, current, current.PlanItems, nil)), nil
 }
 
-// CancelProject abandons a Track-2 project under FOR UPDATE lock, ALWAYS rejecting
+// AbandonProject abandons a Track-2 project under FOR UPDATE lock, ALWAYS rejecting
 // when any execution or verification run is still in-flight (B18: must stop first).
-func (s *Service) CancelProject(ctx context.Context, envID, projectID, reason, actorID, actorName, actorType string) (Project, error) {
-	if strings.TrimSpace(reason) == "" {
-		reason = "操作员放弃工程"
+func (s *Service) AbandonProject(ctx context.Context, envID, projectID string, req ActionRequest, actorID, actorName, actorType string) (Project, error) {
+	reason := strings.TrimSpace(req.Reason)
+	if n := utf8.RuneCountInString(reason); n < 2 || n > 500 {
+		var fe httpx.FieldErrors
+		fe.Add("reason", "请填写 2 到 500 个字符的放弃原因")
+		return Project{}, fe.Err()
 	}
 	if err := s.SyncExecution(ctx, envID, projectID); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Project{}, planWriteError()
@@ -1668,8 +1687,11 @@ func (s *Service) CancelProject(ctx context.Context, envID, projectID, reason, a
 			}},
 		}
 	}
-	if err := ValidateProjectCommandState("cancel", proj.Status, proj.PlanFrozen); err != nil {
+	if err := ValidateProjectCommandState("abandon", proj.Status, proj.PlanFrozen); err != nil {
 		return Project{}, err
+	}
+	if expected := req.ExpectedProjectUpdatedAt; expected != nil && !proj.UpdatedAt.Equal(*expected) {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已更新，请核对最新状态再放弃"}
 	}
 	if err := lockTerminalProjectRuns(ctx, tx, proj, false); err != nil {
 		return Project{}, err
@@ -1683,7 +1705,6 @@ func (s *Service) CancelProject(ctx context.Context, envID, projectID, reason, a
 	if err := loadProjectDetails(ctx, tx, &abandoned); err != nil || abandoned.AcceptanceReportID != "" {
 		return Project{}, planWriteError()
 	}
-	reason = strings.TrimSpace(reason)
 	if err := s.appendEventTx(ctx, tx, projectID, envID, "project.abandoned", proj.CurrentStep, StatusAbandoned,
 		"已放弃交付工程："+reason, actorID, nil); err != nil {
 		return Project{}, planWriteError()
@@ -1969,8 +1990,8 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 		actions = append(actions, "accept")
 	}
 	actions = append(actions, "next")
-	if proj.Status != StatusRunning && proj.Status != StatusVerifying {
-		actions = append(actions, "cancel")
+	if proj.canAbandon {
+		actions = append(actions, "abandon")
 	}
 	return actions
 }
