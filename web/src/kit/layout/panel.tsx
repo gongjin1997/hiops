@@ -258,11 +258,19 @@ export function Panel({
       {footer && (
         <footer className="flex min-h-14 shrink-0 flex-wrap items-center justify-end gap-2 border-t px-5 py-2.5 max-md:px-4">
           {status && (
-            <span className="mr-auto min-w-0 max-w-full text-13 text-muted-foreground">
+            <span className="min-w-0 max-w-full grow basis-32 text-13 text-muted-foreground">
               {status}
             </span>
           )}
-          {footer}
+          <div
+            className={
+              status
+                ? 'flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2'
+                : 'contents'
+            }
+          >
+            {footer}
+          </div>
         </footer>
       )}
     </section>

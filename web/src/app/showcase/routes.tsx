@@ -189,6 +189,7 @@ export function Component() {
   const [count, setCount] = useState<number | null>(3)
   const [at, setAt] = useState<string | undefined>('2026-12-24 09:30:00')
   const [blocked, setBlocked] = useState(true)
+  const [brief, setBrief] = useState(false)
   const [on, setOn] = useState(true)
   if (!import.meta.env.DEV && !me.data?.user.isAdmin)
     return <Panel>{me.isLoading ? <Loading /> : <ForbiddenState />}</Panel>
@@ -409,11 +410,16 @@ export function Component() {
         title={T.sections.table}
         height="fit"
         padding="none"
-        status={blocked && <PanelReason reason={T.panelReason} />}
+        status={blocked && <PanelReason reason={brief ? T.briefReason : T.panelReason} />}
         footer={
-          <Button variant="outline" onClick={() => setBlocked(!blocked)}>
-            {blocked ? T.hideReason : T.showReason}
-          </Button>
+          <>
+            <Button variant="outline" disabled={!blocked} onClick={() => setBrief(!brief)}>
+              {brief ? T.showFullReason : T.showBriefReason}
+            </Button>
+            <Button variant="outline" onClick={() => setBlocked(!blocked)}>
+              {blocked ? T.hideReason : T.showReason}
+            </Button>
+          </>
         }
       >
         <DataTable<Row>

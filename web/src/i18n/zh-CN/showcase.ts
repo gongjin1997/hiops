@@ -19,6 +19,9 @@ export const showcase = {
   },
   panelReason:
     '订单服务的主机未通过部署前检查。请确认主机已接入且心跳正常，并检查服务端口、数据库连接和证书后重新执行检查。',
+  briefReason: '主机未通过检查',
+  showBriefReason: '显示短原因',
+  showFullReason: '显示长原因',
   showReason: '显示阻止原因',
   hideReason: '隐藏阻止原因',
   connectionStatus: '显示连接状态示例',
