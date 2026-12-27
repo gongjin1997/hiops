@@ -13,10 +13,8 @@ import (
 	"slices"
 	"strings"
 
-	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
-	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 
@@ -642,8 +640,9 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 
 	// B02 第 1 步 + B03: Validate every executable plan item has a real deploy mechanism
 	// and resolve the exact action-specific script name onto PlanItem for preview visibility.
-	var violations []httpx.GateViolation
-	seenBadSvc := map[string]bool{}
+	issues := map[string]string{}
+	var containers []*PlanItem
+	specs := make(map[string]map[string]*version.ServiceSpec)
 	for i := range items {
 		it := &items[i]
 		if it.Action == ActionSkip || it.Action == ActionCheck || it.Action == ActionRemove {
@@ -651,118 +650,43 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		}
 		itemPV := targetPV
 		if it.ToVersionID != "" && it.ToVersionID != targetPV.ID {
-			if loaded, ok := verCache[it.ToVersionID]; ok {
-				itemPV = loaded
-			} else if loaded, gerr := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, it.ToVersionID); gerr == nil {
-				itemPV = loaded
+			loaded, ok := loadVersionCached(it.ToVersionID)
+			if !ok || loaded.Product != proj.Product {
+				issues[it.ServiceName] = fmt.Sprintf("服务 %s 的目标版本不可用，请重新核对工程", it.ServiceName)
+				continue
 			}
+			itemPV = loaded
 		}
-		var svcSpec version.ServiceSpec
-		for _, sv := range itemPV.Services {
-			if sv.Name == it.ServiceName {
-				svcSpec = sv
-				break
+		byName := specs[itemPV.ID]
+		if byName == nil {
+			byName = make(map[string]*version.ServiceSpec, len(itemPV.Services))
+			for j := range itemPV.Services {
+				svc := &itemPV.Services[j]
+				byName[svc.Name] = svc
 			}
+			specs[itemPV.ID] = byName
 		}
-		if derr := version.ValidateServiceDeployability(svcSpec, itemPV.Scripts); derr != nil {
-			if !seenBadSvc[it.ServiceName] {
-				seenBadSvc[it.ServiceName] = true
-				violations = append(violations, httpx.GateViolation{
-					Gate:    "deploy_mode",
-					Code:    "DEPLOY_MODE_UNSUPPORTED",
-					Message: derr.Error(),
-					Target:  it.ServiceName,
-				})
-			}
+		svcSpec := byName[it.ServiceName]
+		if svcSpec == nil {
+			issues[it.ServiceName] = fmt.Sprintf("服务 %s 不在所选目标版本中", it.ServiceName)
+			continue
+		}
+		if derr := version.ValidateServiceDeployability(*svcSpec, itemPV.Scripts); derr != nil {
+			issues[it.ServiceName] = derr.Error()
 			continue
 		}
 		if it.TargetKind == "container" || svcSpec.DeployMode == "container" || strings.TrimSpace(svcSpec.ContainerManifest) != "" {
-			// P5-20 #4 / B24: Container services MUST reference an adopted environment manifest revision,
-			// have zero unhandled pending proposals, and compute a deterministic renderDigest bound to the plan.
-			// D-12: a pending proposal no longer blocks the plan. The plan stays on
-			// the adopted revision and the row says a newer proposal is waiting.
-			pendingCnt, _ := k8s.CountPendingProposals(ctx, s.DB, proj.EnvID, it.ServiceName)
-			pendingNote := ""
-			if pendingCnt > 0 {
-				pendingNote = fmt.Sprintf("另有 %d 条待确认的容器清单修订提议，本计划按已采用的修订执行", pendingCnt)
-			}
-			activeRev, hasActive, aerr := k8s.GetActiveRevision(ctx, s.DB, proj.EnvID, it.ServiceName)
-			if aerr != nil || !hasActive {
-				missing := fmt.Sprintf("容器服务 %s 尚未在当前环境建立已采用的容器清单修订", it.ServiceName)
-				if pendingCnt > 0 {
-					missing += fmt.Sprintf("，请先采用 %d 条待确认提议中的一条", pendingCnt)
-				}
-				violations = append(violations, httpx.GateViolation{
-					Gate:    "k8s_manifest",
-					Code:    "K8S_MANIFEST_REVISION_MISSING",
-					Message: missing,
-					Target:  it.ServiceName,
-				})
-				continue
-			}
-			cluster, hasCluster, cerr := environment.ResolveK8sCluster(ctx, s.DB, s.CredentialKey, proj.EnvID)
-			if cerr != nil || !hasCluster {
-				violations = append(violations, httpx.GateViolation{
-					Gate:    "k8s_cluster",
-					Code:    "K8S_CLUSTER_UNCONFIGURED",
-					Message: fmt.Sprintf("容器服务 %s 所在环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）", it.ServiceName),
-					Target:  it.ServiceName,
-				})
-				continue
-			}
-			var flatParams map[string]string
-			if s.SiteService != nil {
-				if plainMap, perr := s.SiteService.LoadPlainParamValues(ctx, proj.EnvID, proj.Product); perr == nil {
-					flatParams = FlattenSnapshotParams(plainMap, it.ServiceName)
-				}
-			}
-			bundle, rerr := k8s.RenderManifests([]byte(activeRev.Content), k8s.RenderOptions{
-				EnvID:            proj.EnvID,
-				ServiceName:      it.ServiceName,
-				RevisionID:       activeRev.ID,
-				Namespace:        cluster.Namespace,
-				Replicas:         it.Replicas,
-				Spec:             it.Spec,
-				RegistryHost:     cluster.ImageRegistryHost,
-				Params:           flatParams,
-				VersionArtifacts: itemPV.Artifacts,
-			})
-			if rerr != nil {
-				violations = append(violations, httpx.GateViolation{
-					Gate:    "k8s_manifest",
-					Code:    "K8S_MANIFEST_RENDER_FAILED",
-					Message: fmt.Sprintf("容器服务 %s 渲染容器清单失败：%v", it.ServiceName, rerr),
-					Target:  it.ServiceName,
-				})
-				continue
-			}
-			it.ManifestRevisionID = activeRev.ID
-			it.RenderDigest = bundle.RenderDigest
-			it.ArtifactDigest = bundle.RenderDigest
-			if pendingNote != "" {
-				if strings.TrimSpace(it.Reason) == "" {
-					it.Reason = pendingNote
-				} else {
-					it.Reason += "；" + pendingNote
-				}
-			}
+			containers = append(containers, it)
 			continue
 		}
-		if it.TargetKind != "container" && it.TargetKind != "database" && strings.TrimSpace(svcSpec.SQLFile) == "" && strings.TrimSpace(svcSpec.ContainerManifest) == "" {
+		if it.TargetKind != "database" && strings.TrimSpace(svcSpec.SQLFile) == "" {
 			if sc := version.SelectScriptForAction(itemPV.Scripts, it.ServiceName, it.Action); sc != nil {
 				it.ScriptName = sc.Name
 			}
 		}
 	}
-	// D-11: a problem on one service marks only that service's rows; the rest of
-	// the plan is generated, and start waits until the marked rows are fixed or skipped.
-	issues := map[string]string{}
-	for _, v := range violations {
-		if issues[v.Target] == "" {
-			issues[v.Target] = v.Message
-		} else {
-			issues[v.Target] += "；" + v.Message
-		}
+	if err := s.planContainers(ctx, proj, containers, verCache, issues); err != nil {
+		return nil, targetPV, err
 	}
 	for i := range items {
 		if msg, ok := issues[items[i].ServiceName]; ok && items[i].Action != ActionSkip && items[i].Action != ActionCheck && items[i].Action != ActionRemove {

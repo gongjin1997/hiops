@@ -1,0 +1,127 @@
+package workflow_test
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"hiops/internal/delivery/workflow"
+	"hiops/internal/testkit/sampleproduct"
+)
+
+func seedContainerProject(t *testing.T, h *sampleproduct.ClusterHarness, count int) workflow.Project {
+	t.Helper()
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
+ VALUES('container-v','container-product','1.0','sample')`)
+	planExec(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name,position,deploy_mode,container_manifest)
+ SELECT 'svc-'||n,'container-v','svc-'||n,n,'container','/config.yaml' FROM generate_series(1,$1::int) n`, count)
+	planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(id,env_id,service_name,revision,status,content,content_sha256)
+ SELECT 'active-'||n,$1,'svc-'||n,1,'active',
+ 'apiVersion: v1
+kind: ConfigMap
+metadata: {name: config-'||n||'}
+data:
+  title: "${TITLE}"','fixture' FROM generate_series(1,$2::int) n`, h.EnvID, count)
+	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,env_id,product,scope,service_name,param_key,value_text)
+ VALUES('title',$1,'container-product','environment','','TITLE','initial')`, h.EnvID)
+	var p workflow.Project
+	h.API("POST", snapshotPath(h)+"/delivery/projects", map[string]any{
+		"product": "container-product", "name": "container-inputs", "scenario": "deploy", "targetVersionId": "container-v",
+	}, 201, &p)
+	return p
+}
+
+func TestPlanContainerInputSnapshotPostgres(t *testing.T) {
+	h, _ := containerPlanHarness(t)
+	p := seedContainerProject(t, h, 3)
+	planExec(t, h.DB, `UPDATE delivery_k8s_manifest_revisions SET status='pending' WHERE id='active-3'`)
+	planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(id,env_id,service_name,revision,status,content,content_sha256)
+ SELECT 'pending-'||n,$1,'svc-1',n,'pending','unused','fixture' FROM generate_series(2,3) n`, h.EnvID)
+	ctx, stop := context.WithTimeout(t.Context(), 35*time.Second)
+	defer stop()
+	generate := func() (workflow.DeliveryPlan, error) {
+		return h.Server.WorkflowService().GeneratePlan(ctx, h.EnvID, p.ID, nil, p.CreatedBy, "admin", "user")
+	}
+	before, err := generate()
+	if err != nil || len(before.Items) != 3 {
+		t.Fatalf("initial container plan: items=%d err=%v", len(before.Items), err)
+	}
+	first, second, third := before.Items[0], before.Items[1], before.Items[2]
+	if first.ManifestRevisionID != "active-1" || !strings.Contains(first.Reason, "另有 2 条") || first.PlanIssue != "" ||
+		second.ManifestRevisionID != "active-2" || second.RenderDigest == "" || second.PlanIssue != "" ||
+		third.RenderDigest != "" || !strings.Contains(third.PlanIssue, "先采用 1 条") {
+		t.Fatal("active and pending revisions did not stay with their own services")
+	}
+	// The planner has read at least one revision. While it waits for
+	// cluster settings, replace another revision and edit a shared value.
+	edit, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer edit.Rollback()
+	if _, err := edit.ExecContext(ctx, "LOCK TABLE env_integrations IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		plan workflow.DeliveryPlan
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() { plan, err := generate(); done <- result{plan, err} }()
+	waitForLockWaiterOnTable(t, h.DB, "env_integrations", 10*time.Second)
+	if _, err := edit.ExecContext(ctx, `UPDATE delivery_k8s_manifest_revisions SET status='superseded' WHERE id='active-2';
+ INSERT INTO delivery_k8s_manifest_revisions(id,env_id,service_name,revision,status,content,content_sha256)
+ SELECT 'adopted-2',env_id,service_name,2,'active',content,content_sha256 FROM delivery_k8s_manifest_revisions WHERE id='active-2';
+ UPDATE delivery_site_param_values SET value_text='edited' WHERE id='title'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := edit.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	during := <-done
+	if during.err != nil || during.plan.PlanDigest != before.PlanDigest {
+		t.Errorf("one plan mixed two sets of container inputs: %v", during.err)
+	}
+	next, err := generate()
+	if err != nil || len(next.Items) != 3 || next.Items[1].ManifestRevisionID != "adopted-2" || next.Items[0].RenderDigest == first.RenderDigest {
+		t.Fatal("new plan did not see both committed changes")
+	}
+}
+
+func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
+	h, _ := containerPlanHarness(t)
+	p := seedContainerProject(t, h, 2)
+	planExec(t, h.DB, `INSERT INTO delivery_version_params(id,version_id,param_key,scope,service_name,param_type,default_value) VALUES
+ ('environment','container-v','TITLE','environment','','secret','initial'),
+ ('override','container-v','TITLE','service','svc-2','secret','service-default')`)
+	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,env_id,product,scope,service_name,param_key,value_text)
+ VALUES('override',$1,'container-product','service','svc-2','TITLE','service-default')`, h.EnvID)
+	generate := func() workflow.DeliveryPlan {
+		t.Helper()
+		plan, err := h.Server.WorkflowService().GeneratePlan(t.Context(), h.EnvID, p.ID, nil, p.CreatedBy, "admin", "user")
+		if err != nil || len(plan.Items) != 2 {
+			t.Fatalf("plan inputs: %v", err)
+		}
+		if raw, err := json.Marshal(plan); err != nil || strings.Contains(string(raw), "service-default") {
+			t.Fatal("plan contained protected input")
+		}
+		return plan
+	}
+	before := generate()
+	planExec(t, h.DB, `UPDATE delivery_site_param_values SET value_text='  ' WHERE product='container-product'`)
+	after := generate()
+	if after.PlanDigest != before.PlanDigest || after.Items[0].RenderDigest == "" || after.Items[1].RenderDigest == "" {
+		t.Error("substituting the same version defaults changed the rendered plan")
+	}
+	planExec(t, h.DB, `UPDATE delivery_site_param_values SET value_text='sealed:unreadable',sensitive=true WHERE id='title'`)
+	_, err := h.Server.WorkflowService().GeneratePlan(t.Context(), h.EnvID, p.ID, nil, p.CreatedBy, "admin", "user")
+	if err == nil || strings.Contains(err.Error(), "sealed:") {
+		t.Error("an unreadable site parameter should reject planning before replacing the previous plan")
+	}
+	frozen, err := h.Server.WorkflowService().GetPlan(t.Context(), h.EnvID, p.ID)
+	if err != nil || frozen.PlanDigest != after.PlanDigest || len(frozen.Items) != 2 || frozen.Items[0].ID != after.Items[0].ID {
+		t.Error("failed planning replaced the previous rows")
+	}
+}
