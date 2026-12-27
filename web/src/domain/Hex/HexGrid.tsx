@@ -857,7 +857,11 @@ function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
                     : labelOf(labels, it.state, `hex.${mode}`)}
                 </StatusDot>
               </div>
-              {it.why && <div className="mt-0.5 text-13 text-foreground">{it.why}</div>}
+              {it.why && (
+                <div data-hex-why="" className="mt-0.5 text-13 text-foreground">
+                  {it.why}
+                </div>
+              )}
               <div className="mt-0.5 text-13 text-muted-foreground">{g.name}</div>
               {hint && (
                 <div className="mt-2 border-t pt-2 text-13 text-muted-foreground">{hint}</div>

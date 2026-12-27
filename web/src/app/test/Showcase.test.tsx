@@ -45,6 +45,24 @@ describe('组件总览', () => {
     expect(screen.getByText(T.intro)).toBeTruthy()
   })
 
+  it('操作行能查看完整原因，退出后仍可执行右侧操作', async () => {
+    mount()
+    const trigger = screen.getByRole('button', { name: T.panelReason })
+    expect(trigger.closest('footer')).toBeTruthy()
+    expect(trigger.title).toBe(T.panelReason)
+    trigger.focus()
+    fireEvent.click(trigger)
+    const detail = await screen.findByRole('dialog', { name: msg.common.detail })
+    expect(detail.textContent).toBe(T.panelReason)
+    fireEvent.keyDown(detail, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    fireEvent.click(screen.getByRole('button', { name: T.hideReason }))
+    expect(screen.queryByRole('button', { name: T.panelReason })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: T.showReason }))
+    expect(screen.getByRole('button', { name: T.panelReason })).toBeTruthy()
+  })
+
   it('分区示例能切换当前项并只给连接显示状态', async () => {
     mount()
     const nav = within(screen.getByRole('navigation', { name: T.sections.navigation }))

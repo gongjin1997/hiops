@@ -4,7 +4,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { archive, checkInstalled, client, issue, origin as base, releaseInput, requireConfirmation } from "./fixtures/z7.mjs";
+import { checkInstalled, client, issue, origin as base, releaseInput, requireConfirmation } from "./fixtures/instance.mjs";
 
 const adminPassword = process.env.HIOPS_ADMIN_PASSWORD,
   bin = process.env.HIOPS_TEST_AGENT_BIN;
@@ -47,7 +47,6 @@ try {
     name: "发布人员",
     username: "roll-" + tag,
   }, null, 201);
-  assert.equal(environment.changeApprovalRequired, false);
   await admin("/system" + p + "/members/" + account.id, "PUT", { level: "operate" });
   // 首次登录用临时密码，先设置新密码（页面设计「首次改密」），再用新密码登录
   await op("/login", "POST", { username: "roll-" + tag, password: temporaryPassword });
@@ -106,23 +105,18 @@ try {
     assert.equal(cfg.version, rev);
     versions.push({ rev, raw, versionId: cfg.versionId, artifactId: art.id });
   }
-  const requester = await op("/session"), reviewer = await admin("/session");
   const releases = new Set(), tasks = new Set(), installed = new Map();
   function checkNode(node) {
     assert.deepEqual(installedAt(node.name), installed.get(node.id) ?? null);
   }
   async function deploy(v, prev) {
     const spec = {
-      name: "订单生产变更 " + v.rev,
+      name: "订单生产发布 " + v.rev,
       application: "orders",
       environment: "production",
       artifactId: v.artifactId,
       configVersionId: v.versionId,
-      rationale: "核对生产灰度与文件版本",
-      acceptance: "每台节点的制品字节和配置修订同时匹配",
-      batches: nodes.map((n) => [n.id]),
     };
-    const runs = [];
     const path = p + "/releases";
     await requireConfirmation(op, path, releaseInput(spec, nodes[0], environment), environment);
     for (const [i, node] of nodes.entries()) {
@@ -150,7 +144,6 @@ try {
       });
       // After wave one, general must still have its previous manifest and bytes (or no install).
       for (const n of nodes) checkNode(n);
-      runs.push(first.id);
       releases.add(first.id);
       tasks.add(detail.nodes[0].id);
       assert.equal((await op(path)).length, releases.size);
@@ -158,14 +151,12 @@ try {
         "release", first.id, "task", detail.nodes[0].id, "payload/config/manifest equal");
     }
     assert.equal(installed.size, 2);
-    await archive(op, environment, spec, runs, requester, reviewer);
   }
   await deploy(versions[0], null);
   await deploy(versions[1], versions[0]);
   await deploy(versions[0], versions[1]);
   assert.equal(releases.size, 6);
   assert.equal(tasks.size, 6);
-  assert.equal((await op(p + "/changes")).length, 3);
   console.log(
     "PASS two independent hiops-agent nodes, three confirmed two-wave releases, 6 physical installations, canary gate, unchanged second node before release, exact build and config bytes, version rollback",
   );

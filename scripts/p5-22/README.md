@@ -10,10 +10,10 @@
 ./scripts/p5-22/run --repo "$(git rev-parse --show-toplevel)"
 ```
 
-默认锁定已验证的 `631460ee3b68bff298b4c3b7ef5c84a8ef993948`。指定不同的可信提交、独立证据目录或单组时使用以下形式。目录必须尚不存在，父目录须存在，输出必须在仓外。
+默认验当前检出的提交，没提交的改动不在内。指定别的可信提交、证据目录或单组时使用以下形式。目录必须尚不存在，父目录须存在，输出必须在仓外。
 
 ```bash
-./scripts/p5-22/run --repo "$(git rev-parse --show-toplevel)" --ref 631460ee3b68bff298b4c3b7ef5c84a8ef993948 --out /tmp/qa38-example --case retry
+./scripts/p5-22/run --repo "$(git rev-parse --show-toplevel)" --ref <完整提交号> --out /tmp/qa38-example --case retry
 ```
 
 - `--case all` 为默认选项。还支持 `seven`、`stop`、`retry` 和 `disconnect`。某组失败会保留已取证内容，继续其他独立组。清理异常时停止新建实例。七步有先后依赖，前一步无法继续时下游列为 SKIP。单组成功仅代表所选组，未执行组列入 `notRun`。

@@ -157,7 +157,6 @@ export const delivery = {
       paramSnapshot: '参数快照',
     },
     paramSnapshotFrozen: '已冻结',
-    gate: (reason: string) => reason,
     actions: {
       plan: '生成计划',
       replan: '重新规划',
@@ -364,7 +363,6 @@ export const delivery = {
     waiveTitle: (name: string) => `豁免检查项“${name}”？`,
     waiveBody: '只豁免本次检查的这一项。理由将写入审计记录。',
     planCols: {
-      seq: '顺序',
       diff: '版本差异',
       script: '执行脚本',
       artifact: '制品摘要',
@@ -452,11 +450,11 @@ export const delivery = {
     legend: { ok: '成功', fail: '失败', run: '执行中', pending: '未开始' },
     empty: '还没有执行计划',
     emptyDesc: '先在部署前检查里生成计划。',
-    configureChecks: '去服务目录配置',
+    viewChecks: '查看检查项',
   },
   verify: {
     intro:
-      '检查项在服务目录里配置（HTTP、TCP、进程、登记脚本）；没有配置检查项的服务显示“待配置”，不判失败。',
+      '检查项来自产品版本清单（HTTP、TCP、进程、登记脚本）；清单里没写检查项的服务显示“待配置”，不判失败。',
     passRate: '通过率',
     failedCheck: (name: string) => `${name}未通过`,
     details: '检查明细',
@@ -512,12 +510,10 @@ export const delivery = {
       upgradeFrom: '可升级来源',
       creator: '引入人',
       createdAt: '引入时间',
-      scope: '来源',
       actions: '操作',
     },
     signed: '已签名',
     unsigned: '未签名',
-    scope: { platform: '平台版本库', env_local: '本环境' } as Record<string, string>,
     empty: '版本库里还没有产品版本',
     emptyDesc: '产品版本是交付的依据：引入后不可变，工程从这里选目标版本。',
     noMatch: '未找到匹配的版本',
@@ -807,11 +803,11 @@ export const delivery = {
       lastExecution: '最近执行',
       lastCheck: '最近检查',
       lastCheckAt: '检查时间',
-      source: '来源',
+      external: '台账外操作',
       actions: '操作',
     },
     viewExecution: '执行记录',
-    externalChangesBadge: '台账外有操作',
+    externalChangesBadge: '待核对',
     externalSource: {
       release: '软件发布',
       deploy_stack: '部署堆栈',
@@ -823,14 +819,6 @@ export const delivery = {
     acknowledgeExternal: '已核对',
     acknowledgedExternal: '已标记为已核对',
     acknowledgeExternalTitle: (target: string) => `确认已核对主机 ${target} 的台账外操作？`,
-    confirm: '确认',
-    confirmed: '已确认',
-    confirmTitle: (svc: string, target: string) => `确认 ${svc}（${target}）的现网记录？`,
-    bootstrap: '从历史记录推断',
-    bootstrapped: (n: number, skipped: number) =>
-      skipped
-        ? `已推断 ${n} 条现网记录，${skipped} 个服务的历史记录里没有主机，未写入`
-        : `已推断 ${n} 条现网记录`,
     k8sDriftCheck: '容器漂移检查',
     k8sDriftResult: (o: number, d: number) => `已比对 ${o} 个集群对象，发现 ${d} 处漂移`,
     instancesEmpty: '现网台账里还没有这个服务的实例',

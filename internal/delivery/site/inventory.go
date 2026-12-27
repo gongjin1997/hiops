@@ -18,12 +18,11 @@ const inventoryInsert = `INSERT INTO delivery_live_inventory(
  env_id, service_name, target_key, target_kind, product, version, version_id,
  previous_version, previous_version_id, template_ref, template_version, artifact_digest,
  param_snapshot_digest, running_replicas, running_spec, managed_files, expected_process,
- last_execution_id, last_check_status, last_check_at, source_status, updated_at
+ last_execution_id, last_check_status, last_check_at, updated_at
 ) `
 
-// Select both rollback fields from the same locked row. Two imports can
-// share a version label. Fall back to labels only when a historical
-// entry has no version ID. Replaying a receipt must keep the prior pair.
+// Read both rollback fields from the same locked row. Compare identities
+// when available. Replaying a receipt must keep the prior pair.
 const inventoryVersionChanged = `(CASE WHEN delivery_live_inventory.version_id<>'' AND EXCLUDED.version_id<>''
         THEN delivery_live_inventory.version_id<>EXCLUDED.version_id
         ELSE delivery_live_inventory.version<>'' AND delivery_live_inventory.version<>EXCLUDED.version END)`
@@ -56,9 +55,6 @@ ON CONFLICT(env_id, service_name, target_key) DO UPDATE SET
  last_execution_id=EXCLUDED.last_execution_id,
  last_check_status=CASE WHEN ` + replaceInventoryCheck + ` THEN EXCLUDED.last_check_status ELSE delivery_live_inventory.last_check_status END,
  last_check_at=CASE WHEN ` + replaceInventoryCheck + ` THEN EXCLUDED.last_check_at ELSE delivery_live_inventory.last_check_at END,
- source_status=EXCLUDED.source_status,
- confirmed_by=CASE WHEN EXCLUDED.source_status='reconciled' THEN delivery_live_inventory.confirmed_by ELSE '' END,
- confirmed_at=CASE WHEN EXCLUDED.source_status='reconciled' THEN delivery_live_inventory.confirmed_at ELSE NULL END,
  updated_at=now()`
 
 func (s *Service) prepareInventoryEntryTx(ctx context.Context, tx *sql.Tx, entry *LiveInventoryEntry) error {
@@ -76,9 +72,6 @@ func (s *Service) prepareInventoryEntryTx(ctx context.Context, tx *sql.Tx, entry
 	if entry.RunningReplicas <= 0 {
 		entry.RunningReplicas = 1
 	}
-	if entry.SourceStatus == "" {
-		entry.SourceStatus = LedgerSourceVerified
-	}
 	return nil
 }
 
@@ -88,13 +81,13 @@ func (s *Service) RecordExecutionSuccessTx(ctx context.Context, tx *sql.Tx, entr
 	if err := s.prepareInventoryEntryTx(ctx, tx, &entry); err != nil {
 		return err
 	}
-	// Avoid encoding 21 one-element PostgreSQL arrays for a single receipt.
+	// Avoid encoding 20 one-element PostgreSQL arrays for a single receipt.
 	result, err := tx.ExecContext(ctx, inventoryInsert+`VALUES (
- $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::jsonb,$17,$18,$19,$20,$21,now())`+inventoryConflict,
+ $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::jsonb,$17,$18,$19,$20,now())`+inventoryConflict,
 		entry.EnvID, entry.ServiceName, entry.TargetKey, entry.TargetKind, entry.Product, entry.Version, entry.VersionID,
 		entry.PreviousVersion, entry.PreviousVersionID, entry.TemplateRef, entry.TemplateVersion, entry.ArtifactDigest,
 		entry.ParamSnapshotDigest, entry.RunningReplicas, inventoryMapJSON(entry.RunningSpec), inventoryMapJSON(entry.ManagedFiles),
-		entry.ExpectedProcess, entry.LastExecutionID, entry.LastCheckStatus, entry.LastCheckAt, entry.SourceStatus)
+		entry.ExpectedProcess, entry.LastExecutionID, entry.LastCheckStatus, entry.LastCheckAt)
 	return requireSiteWrite(result, err)
 }
 
@@ -113,7 +106,7 @@ func (s *Service) RecordExecutionSuccessBatchTx(ctx context.Context, tx *sql.Tx,
 	products, versions, versionIDs := column(), column(), column()
 	previous, previousIDs, templates, templateVersions := column(), column(), column(), column()
 	artifacts, params, specs, files := column(), column(), column(), column()
-	processes, runs, checks, sources := column(), column(), column(), column()
+	processes, runs, checks := column(), column(), column()
 	replicas := make(pq.Int64Array, len(entries))
 	checkTimes := make([]*time.Time, len(entries))
 	for i, entry := range entries {
@@ -128,17 +121,17 @@ func (s *Service) RecordExecutionSuccessBatchTx(ctx context.Context, tx *sql.Tx,
 		replicas[i] = int64(entry.RunningReplicas)
 		specs[i], files[i] = inventoryMapJSON(entry.RunningSpec), inventoryMapJSON(entry.ManagedFiles)
 		processes[i], runs[i] = entry.ExpectedProcess, entry.LastExecutionID
-		checks[i], checkTimes[i], sources[i] = entry.LastCheckStatus, entry.LastCheckAt, entry.SourceStatus
+		checks[i], checkTimes[i] = entry.LastCheckStatus, entry.LastCheckAt
 	}
 
 	result, err := tx.ExecContext(ctx, inventoryInsert+`SELECT row_data.*, now() FROM unnest(
  $1::text[],$2::text[],$3::text[],$4::text[],$5::text[],$6::text[],$7::text[],
  $8::text[],$9::text[],$10::text[],$11::text[],$12::text[],$13::text[],$14::int[],
- $15::jsonb[],$16::jsonb[],$17::text[],$18::text[],$19::text[],$20::timestamptz[],$21::text[]
+ $15::jsonb[],$16::jsonb[],$17::text[],$18::text[],$19::text[],$20::timestamptz[]
 ) AS row_data ORDER BY 1,2,3`+inventoryConflict,
 		envs, services, keys, kinds, products, versions, versionIDs,
 		previous, previousIDs, templates, templateVersions, artifacts, params, replicas,
-		specs, files, processes, runs, checks, pq.Array(checkTimes), sources)
+		specs, files, processes, runs, checks, pq.Array(checkTimes))
 	return requireSiteWrites(result, err, len(entries))
 }
 
@@ -150,7 +143,7 @@ func inventoryMapJSON(m map[string]string) string {
 	return string(data)
 }
 
-// RecordExecutionSuccess opens a transaction and records one verified live inventory entry.
+// RecordExecutionSuccess opens a transaction and records one live inventory entry.
 func (s *Service) RecordExecutionSuccess(ctx context.Context, entry LiveInventoryEntry) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -170,7 +163,7 @@ func ListInventoryInstances(ctx context.Context, q siteQueryer, envID, product, 
  env_id, service_name, target_key, target_kind, product, version, version_id,
  previous_version, previous_version_id, template_ref, template_version, artifact_digest,
  param_snapshot_digest, running_replicas, running_spec, managed_files, expected_process,
- last_execution_id, last_check_status, last_check_at, source_status, confirmed_by, confirmed_at, updated_at
+ last_execution_id, last_check_status, last_check_at, updated_at
 FROM delivery_live_inventory
 WHERE env_id=$1 AND ($2='' OR product=$2) AND ($3='' OR service_name=$3)
 ORDER BY service_name ASC, target_key ASC`, envID, strings.TrimSpace(product), strings.TrimSpace(serviceName))
@@ -182,12 +175,12 @@ ORDER BY service_name ASC, target_key ASC`, envID, strings.TrimSpace(product), s
 	for rows.Next() {
 		var e LiveInventoryEntry
 		var specRaw, filesRaw []byte
-		var chkAt, confAt sql.NullTime
+		var chkAt sql.NullTime
 		if err := rows.Scan(
 			&e.EnvID, &e.ServiceName, &e.TargetKey, &e.TargetKind, &e.Product, &e.Version, &e.VersionID,
 			&e.PreviousVersion, &e.PreviousVersionID, &e.TemplateRef, &e.TemplateVersion, &e.ArtifactDigest,
 			&e.ParamSnapshotDigest, &e.RunningReplicas, &specRaw, &filesRaw, &e.ExpectedProcess,
-			&e.LastExecutionID, &e.LastCheckStatus, &chkAt, &e.SourceStatus, &e.ConfirmedBy, &confAt, &e.UpdatedAt,
+			&e.LastExecutionID, &e.LastCheckStatus, &chkAt, &e.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -196,10 +189,6 @@ ORDER BY service_name ASC, target_key ASC`, envID, strings.TrimSpace(product), s
 		if chkAt.Valid {
 			t := chkAt.Time
 			e.LastCheckAt = &t
-		}
-		if confAt.Valid {
-			t := confAt.Time
-			e.ConfirmedAt = &t
 		}
 		out = append(out, e)
 	}
@@ -438,7 +427,6 @@ func (s *Service) GetRunningSpecs(ctx context.Context, envID, product string) ([
 		replicas int
 		hosts    []string
 		spec     map[string]string
-		status   string
 	}
 	bySvc := map[string]*agg{}
 	var order []string
@@ -450,7 +438,6 @@ func (s *Service) GetRunningSpecs(ctx context.Context, envID, product string) ([
 				kind:    it.TargetKind,
 				version: it.Version,
 				spec:    it.RunningSpec,
-				status:  it.SourceStatus,
 			}
 			bySvc[it.ServiceName] = a
 			order = append(order, it.ServiceName)
@@ -472,45 +459,7 @@ func (s *Service) GetRunningSpecs(ctx context.Context, envID, product string) ([
 			"runningReplicas": a.replicas,
 			"runningTargets":  a.hosts,
 			"runningSpec":     a.spec,
-			"sourceStatus":    a.status,
 		})
 	}
 	return out, nil
-}
-
-var errInventoryChanged = errors.New("台账已由执行更新，请刷新后查看")
-
-// ConfirmInferredEntry records the first confirmation of a historical
-// inference. Repeating it must not replace the reviewer or downgrade a live
-// entry that another execution has already verified.
-func (s *Service) ConfirmInferredEntry(ctx context.Context, envID, serviceName, targetKey, actorID, actorName, actorType string) error {
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var source, product, versionID, executionID string
-	if err := tx.QueryRowContext(ctx, `SELECT source_status,product,version_id,last_execution_id FROM delivery_live_inventory
- WHERE env_id=$1 AND service_name=$2 AND target_key=$3 FOR UPDATE`, envID, serviceName, targetKey).Scan(
-		&source, &product, &versionID, &executionID); err != nil {
-		return err
-	}
-	if source == LedgerSourceReconciled {
-		return tx.Commit()
-	}
-	if source != LedgerSourceInferred {
-		return errInventoryChanged
-	}
-	if err := requireSiteWrite(tx.ExecContext(ctx, `UPDATE delivery_live_inventory
- SET source_status=$4, confirmed_by=$5, confirmed_at=now(), updated_at=now()
- WHERE env_id=$1 AND service_name=$2 AND target_key=$3 AND source_status=$6`,
-		envID, serviceName, targetKey, LedgerSourceReconciled, actorID, LedgerSourceInferred)); err != nil {
-		return err
-	}
-	if err := recordSiteAudit(ctx, tx, envID, actorID, actorName, actorType, "site.inventory.confirm", serviceName+"@"+targetKey, map[string]any{
-		"product": product, "versionId": versionID, "executionId": executionID,
-	}); err != nil {
-		return err
-	}
-	return tx.Commit()
 }

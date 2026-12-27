@@ -51,7 +51,14 @@ export function currentScope(client: QueryClient, env: string) {
   )
 }
 
-export type FileChoice = { id: string; name: string; sha256: string; sizeBytes: number }
+export type FileChoice = {
+  id: string
+  name: string
+  software: string
+  version: string
+  sha256: string
+  sizeBytes: number
+}
 type Page = { items: FileChoice[]; nextCursor?: string }
 export function validFile(item: FileChoice) {
   return (
@@ -64,12 +71,13 @@ export function validFile(item: FileChoice) {
     item.name !== '.' &&
     item.name !== '..' &&
     !/[\\/:?#\p{Cc}]/u.test(item.name) &&
+    typeof item.software === 'string' &&
+    typeof item.version === 'string' &&
     typeof item.sha256 === 'string' &&
     /^[a-f0-9]{64}$/.test(item.sha256) &&
     Number.isSafeInteger(item.sizeBytes) &&
     item.sizeBytes >= 0 &&
-    item.sizeBytes <= 32 * 1024 * 1024 &&
-    Object.keys(item).every((k) => ['id', 'name', 'sha256', 'sizeBytes'].includes(k))
+    item.sizeBytes <= 32 * 1024 * 1024
   )
 }
 

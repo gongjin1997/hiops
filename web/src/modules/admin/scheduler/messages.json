@@ -24,15 +24,14 @@
   "hide": "收起最近失败",
   "noFailures": "最近没有失败",
   "kinds": {
-    "approval.webhook": "审批通知投递",
-    "engineering.check": "交付工程服务检查",
-    "engineering.run": "交付工程推进",
-    "engineering.template": "工程模板导入和校验",
+    "delivery.sync": "交付计划推进",
+    "execution.advance": "执行推进",
     "flow.reconcile": "编排推进",
     "flow.schedule": "定时触发",
     "notification.webhook": "通知渠道投递",
     "observe.incidents": "告警事件更新",
     "observe.periodic_check": "周期服务检查",
+    "ops.expire": "超时作业收尾",
     "release.sweep": "发布租约回收",
     "software.stage_cleanup": "下载暂存清理",
     "system.maintenance": "维护清理"

@@ -40,7 +40,6 @@ describe('release/util', () => {
   it('maps status tones and release/workflow events to log lines', () => {
     expect(statusOf('release', 'succeeded').tone).toBe('success')
     expect(statusOf('release', 'failed').tone).toBe('error')
-    expect(statusOf('change', 'paused').tone).toBe('warning')
 
     const rLines = releaseEventsToLogLines([
       { seq: '1', kind: 'task', status: 'failed', progress: 50, message: 'timeout', nodeId: 'n1' },

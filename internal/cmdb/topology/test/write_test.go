@@ -186,11 +186,6 @@ func TestTopologyWriteReferencesPostgres(t *testing.T) {
 		topoExec(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','service-host',jsonb_build_object('id','service-host','appid',$1::text,'service_group','[{"group_id":"legacy-service"}]'::jsonb))`, app)
 		denyRemoval(t, h, "service", "topology_referenced")
 	})
-	t.Run("native-inventory", func(t *testing.T) {
-		topoSeed(t, h, "native", topologyDoc{"instId": "inventory-group"})
-		topoExec(t, h.DB, `INSERT INTO cmdb_inventory_groups(project_id,id,name,tree) VALUES($1,'inventory-group','test-business','business')`, h.EnvID)
-		denyRemoval(t, h, "native", "topology_referenced")
-	})
 	t.Run("dynamic-criterion", func(t *testing.T) {
 		topoSeed(t, h, "criterion", nil)
 		topoExec(t, db, `INSERT INTO cmdb_dynamic_groups(id,payload) VALUES('filter',jsonb_build_object('id','filter','appid',$1::text,'matchField','businessGroup','matchPattern','name-criterion'))`, app)

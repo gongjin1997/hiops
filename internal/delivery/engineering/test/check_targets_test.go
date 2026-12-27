@@ -19,9 +19,6 @@ func checkTargetDB(t testing.TB) *sql.DB {
  CREATE TABLE node_agents (
    id text PRIMARY KEY,project_id text,name text,address text,environment text DEFAULT 'staging',
    token_hash text DEFAULT 'enrolled',disabled_at timestamptz,retired_at timestamptz);
- CREATE TABLE cmdb_inventory_assets (
-   project_id text,id text,name text,external_key text,node_id text,attrs jsonb,retired_at timestamptz,
-   PRIMARY KEY(project_id,id));
  CREATE TABLE cmdb_instances (kind text,id text,payload jsonb,PRIMARY KEY(kind,id))`); err != nil {
 		t.Fatal(err)
 	}
@@ -46,14 +43,11 @@ func TestNodeCheckTargetsPostgres(t *testing.T) {
  ('n1','env','alpha','a',NULL,NULL), ('n2','env','n1','b',NULL,NULL),
  ('n3','env','shared','c',NULL,NULL), ('n4','env','shared','d',NULL,NULL),
  ('old','env','alpha','a',NULL,now()), ('disabled','env','off','e',now(),NULL),
- ('retired','env','legacy','f',NULL,NULL), ('foreign','other','foreign','g',NULL,NULL);
- INSERT INTO cmdb_inventory_assets VALUES
- ('env','asset','bare','asset-key',NULL,'{"ip":"","address":"h"}',NULL),
- ('env','linked','alpha','linked-key','n1','{"ip":"a"}',NULL),
- ('env','alias','off','off-key',NULL,'{}',NULL),
- ('env','previous','legacy','old-key','retired','{}',now()),
- ('other','outside','outside','outside-key',NULL,'{}',NULL);
+ ('retired','env','retired-host','f',NULL,now()), ('foreign','other','foreign','g',NULL,NULL);
  INSERT INTO cmdb_instances VALUES
+ ('cmdb_host_t','asset','{"host_name":"bare","host_innerip":"h"}'),
+ ('cmdb_host_t','linked','{"host_name":"alpha","host_innerip":"a","go_node_id":"n1"}'),
+ ('cmdb_host_t','off-key','{"host_name":"off"}'),
  ('cmdb_host_t','doc','{"host_name":"record","host_innerip":"i","go_node_id":"pinned"}'),
  ('cmdb_host_t','retired-doc','{"host_name":"old-record","host_innerip":"j","lifecycle_status":"retired"}'),
  ('cmdb_host_t','current-doc','{"host_name":"old-record","host_innerip":"j"}'),
@@ -63,7 +57,7 @@ func TestNodeCheckTargetsPostgres(t *testing.T) {
 	svc := &engineering.Service{}
 	t.Run("aliases preserve input order and binding", func(t *testing.T) {
 		got, err := svc.ResolveNodeCheckTargets(ctx, tx, "env", []string{
-			" asset-key ", "  ", "n1", "a", "alpha", "linked-key", "record", "doc", "i", "old-record", "bare", "h",
+			" asset ", "  ", "n1", "a", "alpha", "linked", "record", "doc", "i", "old-record", "bare", "h",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -86,7 +80,7 @@ func TestNodeCheckTargetsPostgres(t *testing.T) {
 		{[]string{"shared"}, "多个"},
 		{[]string{"n3", "n4"}, "同名"},
 		{[]string{"off"}, "停用"},
-		{[]string{"legacy"}, "退役"},
+		{[]string{"retired-host"}, "退役"},
 		{[]string{"old"}, "退役"},
 		{[]string{"retired-doc"}, "退役"},
 		{[]string{"not-host"}, "未找到"},
@@ -128,12 +122,10 @@ func BenchmarkNodeCheckTargetsPostgres(b *testing.B) {
 			ctx := b.Context()
 			for _, query := range []string{
 				`INSERT INTO node_agents(id,project_id,name,address)
- SELECT 'n-'||i,'env','host-'||i,'addr-'||i FROM generate_series(1,$1::int) i WHERE i%3=1`,
-				`INSERT INTO cmdb_inventory_assets(project_id,id,name,attrs)
- SELECT 'env','a-'||i,'host-'||i,jsonb_build_object('ip','addr-'||i) FROM generate_series(1,$1::int) i WHERE i%3=2`,
+ SELECT 'n-'||i,'env','host-'||i,'addr-'||i FROM generate_series(1,$1::int) i WHERE i%2=1`,
 				`INSERT INTO cmdb_instances
  SELECT 'cmdb_host_t','c-'||i,jsonb_build_object('host_name','host-'||i,'host_innerip','addr-'||i)
- FROM generate_series(1,$1::int) i WHERE i%3=0`,
+ FROM generate_series(1,$1::int) i WHERE i%2=0`,
 			} {
 				if _, err := tx.ExecContext(ctx, query, size); err != nil {
 					b.Fatal(err)

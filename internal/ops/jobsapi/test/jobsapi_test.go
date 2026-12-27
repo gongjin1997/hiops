@@ -14,54 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/app"
 	"hiops/internal/execution"
 	"hiops/internal/ops/jobsapi"
-	"hiops/internal/store"
 	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 
 	"github.com/lib/pq"
 )
-
-// TestMigrationV151ThreeWayPostgres verifies Migration v151 (ops_execution_accounts).
-func TestMigrationV151ThreeWayPostgres(t *testing.T) {
-	ctx := context.Background()
-	h := sampleproduct.NewClusterHarness(t, 0)
-	if _, err := h.DB.ExecContext(ctx, jobsapi.Schema); err != nil {
-		t.Fatalf("replay v151 jobsapi.Schema: %v", err)
-	}
-	var exists bool
-	if err := h.DB.QueryRowContext(ctx, `SELECT to_regclass('ops_execution_accounts') IS NOT NULL`).Scan(&exists); err != nil || !exists {
-		t.Fatalf("expected ops_execution_accounts table")
-	}
-	upDSN := testkit.PostgresDSN(t)
-	upDB, err := sql.Open("postgres", upDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer upDB.Close()
-	var upTo150 []store.Migration
-	for _, m := range app.SchemaMigrations() {
-		if m.Version <= 150 {
-			upTo150 = append(upTo150, m)
-		}
-	}
-	tx, err := upDB.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(ctx, tx, upTo150); err != nil {
-		_ = tx.Rollback()
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if err := app.MigrateSchema(ctx, upDB, "main"); err != nil {
-		t.Fatalf("step upgrade v150->v151: %v", err)
-	}
-}
 
 // TestExecutionAccountSoftDeleteMigrationPostgres: migration 194 (D61) on a
 // table that already holds accounts keeps every row live, replaces the name

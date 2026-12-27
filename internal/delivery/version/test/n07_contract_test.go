@@ -87,7 +87,6 @@ func assertN07ProductVersionOpenAPI(t *testing.T, doc openapi.Document) {
 	}
 
 	assertImport201("/system/product-versions/import")
-	assertImport201("/environments/{project}/product-versions/import-v1")
 
 	var detail any = doc.Paths["/system/product-versions/{id}"]["get"]
 	for _, key := range []string{"responses", "200", "content", "application/json", "schema", "$ref"} {
@@ -166,7 +165,7 @@ func assertN07ProductVersionOpenAPI(t *testing.T, doc openapi.Document) {
 }
 
 // TestN07ProductVersionOpenAPIOfflineContract verifies offline OpenAPI declarations for
-// platform V2 / environment V1 product version imports (201), list filters (product/limit),
+// product version import (201), list filters (product/limit),
 // version diff query parameters (from/to), and TypeScript schema sync.
 func TestN07ProductVersionOpenAPIOfflineContract(t *testing.T) {
 	doc := app.CollectOpenAPIDocument()
@@ -190,7 +189,7 @@ func TestN07ProductVersionOpenAPIOfflineContract(t *testing.T) {
 // against PostgreSQL 16:
 //   - runtime /api/v1/openapi.json matches offline CollectOpenAPIDocument() byte-for-byte and
 //     contains the calibrated 201 import responses and list/diff query parameters;
-//   - platform V2 import and environment V1 import both keep actual 201 Created responses,
+//   - the import keeps its actual 201 Created response,
 //     replay 201 with Idempotency-Replayed: true on duplicate key+body, and return 409 on
 //     same key with different body without duplicating rows;
 //   - list endpoints honor product and limit filters, and diff validates required from/to params.
@@ -255,7 +254,7 @@ func TestN07ProductVersionImport201ReplayQueryAndRuntimeOpenAPIPostgres(t *testi
 		t.Fatalf("V2 first import: status=%d replayed=%q body=%s", code, replayed, body1)
 	}
 	var v100 version.ProductVersion
-	if err := json.Unmarshal(body1, &v100); err != nil || v100.ID == "" || v100.Scope != version.ScopePlatform || v100.FormatVersion != 2 {
+	if err := json.Unmarshal(body1, &v100); err != nil || v100.ID == "" {
 		t.Fatalf("unexpected V2 imported version: err=%v pv=%+v", err, v100)
 	}
 
@@ -281,56 +280,11 @@ func TestN07ProductVersionImport201ReplayQueryAndRuntimeOpenAPIPostgres(t *testi
 	}
 
 	var platformCount int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions WHERE scope=$1`, version.ScopePlatform).Scan(&platformCount); err != nil || platformCount != 2 {
-		t.Fatalf("expected 2 platform product versions in DB, got %d err=%v", platformCount, err)
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions`).Scan(&platformCount); err != nil || platformCount != 2 {
+		t.Fatalf("expected 2 product versions in DB, got %d err=%v", platformCount, err)
 	}
 
-	// 3. Environment V1 import: 201 -> 201 replay -> 409 conflict -> 201 replay.
-	envDB := h.EnvDB()
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO delivery_services(id,service_name,service_level,app_id,template_match,deploy_timeout)
- VALUES('n07-v1-svc-1','legacy-order','2',$1,'tpl-legacy',900)`, h.EnvServer().LegacyAppID()); err != nil {
-		t.Fatal(err)
-	}
-	v1Path := "/api/v1/environments/" + h.EnvID + "/product-versions/import-v1"
-	v1ReqA := map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/package.json",
-		"product":         "legacy-erp",
-	}
-	v1ReqB := map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/package.json",
-		"product":         "other-erp",
-	}
-
-	code, replayed, v1Body1 := doImport(v1Path, v1ReqA, "n07-v1-import-legacy")
-	if code != http.StatusCreated || replayed != "" {
-		t.Fatalf("V1 first import: status=%d replayed=%q body=%s", code, replayed, v1Body1)
-	}
-	var envLocal version.ProductVersion
-	if err := json.Unmarshal(v1Body1, &envLocal); err != nil || envLocal.ID == "" || envLocal.Scope != version.ScopeEnvLocal || envLocal.FormatVersion != 1 || envLocal.EnvID != h.EnvID {
-		t.Fatalf("unexpected V1 imported version: err=%v pv=%+v", err, envLocal)
-	}
-
-	code, replayed, v1Body2 := doImport(v1Path, v1ReqA, "n07-v1-import-legacy")
-	if code != http.StatusCreated || replayed != "true" || !bytes.Equal(v1Body1, v1Body2) {
-		t.Fatalf("V1 replay import: status=%d replayed=%q bodyMatch=%t body=%s", code, replayed, bytes.Equal(v1Body1, v1Body2), v1Body2)
-	}
-
-	code, replayed, v1Conflict := doImport(v1Path, v1ReqB, "n07-v1-import-legacy")
-	if code != http.StatusConflict || replayed != "" {
-		t.Fatalf("V1 conflict import: status=%d replayed=%q body=%s", code, replayed, v1Conflict)
-	}
-
-	code, replayed, v1Body3 := doImport(v1Path, v1ReqA, "n07-v1-import-legacy")
-	if code != http.StatusCreated || replayed != "true" || !bytes.Equal(v1Body1, v1Body3) {
-		t.Fatalf("V1 replay after conflict: status=%d replayed=%q bodyMatch=%t", code, replayed, bytes.Equal(v1Body1, v1Body3))
-	}
-
-	var envLocalCount int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions WHERE scope=$1 AND env_id=$2`, version.ScopeEnvLocal, h.EnvID).Scan(&envLocalCount); err != nil || envLocalCount != 1 {
-		t.Fatalf("expected 1 env_local version in DB, got %d err=%v", envLocalCount, err)
-	}
-
-	// 4. List query params (product & limit) on platform and environment endpoints.
+	// 3. List query params (product & limit) on platform and environment endpoints.
 	type versionList struct {
 		Items []version.ProductVersion `json:"items"`
 		Total int                      `json:"total"`
@@ -355,14 +309,8 @@ func TestN07ProductVersionImport201ReplayQueryAndRuntimeOpenAPIPostgres(t *testi
 
 	var envAll versionList
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/product-versions", nil, http.StatusOK, &envAll)
-	if envAll.Total != 3 || len(envAll.Items) != 3 {
+	if envAll.Total != 2 || len(envAll.Items) != 2 {
 		t.Fatalf("env list all: got total=%d len=%d", envAll.Total, len(envAll.Items))
-	}
-
-	var envLegacy versionList
-	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/product-versions?product=legacy-erp", nil, http.StatusOK, &envLegacy)
-	if envLegacy.Total != 1 || len(envLegacy.Items) != 1 || envLegacy.Items[0].ID != envLocal.ID {
-		t.Fatalf("env list product=legacy-erp: got %+v", envLegacy)
 	}
 
 	var envLimited versionList
@@ -371,7 +319,7 @@ func TestN07ProductVersionImport201ReplayQueryAndRuntimeOpenAPIPostgres(t *testi
 		t.Fatalf("env list limit=1: got total=%d len=%d", envLimited.Total, len(envLimited.Items))
 	}
 
-	// 5. Diff query params (from & to): missing either returns 400; both present returns 200.
+	// 4. Diff query params (from & to): missing either returns 400; both present returns 200.
 	for _, badDiff := range []string{
 		"/api/v1/system/product-versions/diff",
 		"/api/v1/system/product-versions/diff?from=" + v100.ID,

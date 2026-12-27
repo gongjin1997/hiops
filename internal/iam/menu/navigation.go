@@ -83,9 +83,8 @@ func CanonicalNavigationDefs() []NavigationItemDef {
 		{Key: "delivery.params", ParentKey: "delivery", DefaultName: "工程参数", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/params", RequiredAnyOf: []string{perm.PermDeliveryParamRead}, DefaultOrder: 20},
 		{Key: "delivery.catalog", ParentKey: "delivery", DefaultName: "服务目录", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/service-catalog", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 40},
 
-		// 发布管理 (4)
+		// 发布管理 (3)
 		{Key: "release.releases", ParentKey: "release", DefaultName: "发布记录", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/release/releases", RequiredAnyOf: []string{perm.PermReleaseRead}, DefaultOrder: 10},
-		{Key: "release.changes", ParentKey: "release", DefaultName: "变更管理", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/release/changes", RequiredAnyOf: []string{perm.PermReleaseRead}, DefaultOrder: 20},
 		{Key: "release.workflows", ParentKey: "release", DefaultName: "编排流程", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/release/workflows", RequiredAnyOf: []string{perm.PermFlowWorkflowRead}, DefaultOrder: 30},
 		{Key: "release.schedules", ParentKey: "release", DefaultName: "定时任务", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/release/schedules", RequiredAnyOf: []string{perm.PermFlowWorkflowRead}, DefaultOrder: 40},
 

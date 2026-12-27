@@ -8,7 +8,6 @@ import (
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	"hiops/internal/store"
 )
 
 type Service struct {
@@ -23,7 +22,6 @@ type Service struct {
 	LegacyAppID         func() string
 	RootDeliveryOptions func() wire.Options
 	OpenScopedDelivery  func(ctx context.Context, env string) (db *sql.DB, appID string, opts wire.Options, err error)
-	WithEnvTables       func(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error
 	// OnCreated hooks run inside the createSystemEnvironment transaction right before commit (K01).
 	OnCreated []func(ctx context.Context, tx *sql.Tx, envID string) error
 }
@@ -33,13 +31,6 @@ func (s *Service) controlDB() *sql.DB {
 		return s.RootDB
 	}
 	return s.DB
-}
-
-func (s *Service) withEnvTables(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error {
-	if s.WithEnvTables != nil {
-		return s.WithEnvTables(ctx, tx, project, createIfMissing, fn)
-	}
-	return store.WithEnvironmentTablesIfScoped(ctx, tx, project, fn)
 }
 
 func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {

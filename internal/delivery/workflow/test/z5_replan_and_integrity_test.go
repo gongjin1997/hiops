@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -1054,17 +1055,14 @@ func (f planRegistryFixture) assertAccounts(t *testing.T, expected map[int]strin
 	}
 }
 
-// Use synthetic inventory and a matching precheck snapshot only. No agents,
+// Only host rows and a matching precheck snapshot: no agents,
 // scheduler, external requests or script execution are involved.
 func (f planRegistryFixture) stageAdmission(t *testing.T) {
 	t.Helper()
 	h := f.h
-	planExec(t, h.DB, `INSERT INTO cmdb_inventory_groups(project_id,id,tree,parent_id,name) VALUES
- ($1,'test-b','business',NULL,'lab-b'),($1,'test-r','resource',NULL,'lab-r')`, h.EnvID)
-	planExec(t, h.DB, `INSERT INTO cmdb_inventory_models(project_id,id,name,fields) VALUES ($1,'lab-model','test-model','[]')`, h.EnvID)
 	for i, host := range []string{"lab-a", "lab-b"} {
-		planExec(t, h.DB, `INSERT INTO cmdb_inventory_assets(project_id,id,model_id,name,external_key,environment,business_group,resource_group,attrs) VALUES
- ($1,$2,'lab-model',$2,$2,'staging','test-b','test-r','{}')`, h.EnvID, host)
+		planExec(t, h.DB, `INSERT INTO node_agents(id,project_id,name,address,environment,token_hash) VALUES($1,$2,$1,$3,'staging',$1)`,
+			host, h.EnvID, fmt.Sprintf("192.0.2.%d", i+1))
 		pv := f.versions[i]
 		digest, err := h.Server.SiteService().PrecheckInputDigestForTest(t.Context(), h.EnvID, pv.ID)
 		if err != nil {
@@ -1540,9 +1538,9 @@ func TestPlanRegistrationScopePostgres(t *testing.T) {
 	if _, err := svc.GeneratePlan(t.Context(), h.EnvID, f.project.ID, nil, uid, "scope-op", "service_account"); err == nil {
 		t.Fatal("service account gained member access")
 	}
-	planExec(t, h.DB, `UPDATE delivery_product_versions SET scope='env_local',format_version=1,env_id='main' WHERE id=$1`, f.versions[2].ID)
+	planExec(t, h.DB, `UPDATE delivery_product_versions SET status='importing' WHERE id=$1`, f.versions[2].ID)
 	f.expectRollback(t, "/plan", nil, 404)
-	planExec(t, h.DB, `UPDATE delivery_product_versions SET scope='platform',format_version=2,env_id='' WHERE id=$1`, f.versions[2].ID)
+	planExec(t, h.DB, `UPDATE delivery_product_versions SET status='ready' WHERE id=$1`, f.versions[2].ID)
 	doWFRequest(t, op, "POST", f.path+"/plan", map[string]any{}, 200)
 	f.assertAccounts(t, map[int]string{0: "", 1: ""})
 	planExec(t, h.EnvDB(), `UPDATE ops_scripts SET script_status='revoked' WHERE sha256=$1`, f.versions[0].Scripts[0].SHA256)
@@ -1823,57 +1821,45 @@ func TestDeliveryRollbackSourcesPostgres(t *testing.T) {
 	})
 }
 
-// A platform import and an environment-local version may share a label.
-// Only the exact version ID (or an unambiguous legacy label) proves a
-// prior deployment. Waivers and a different instance never qualify.
+// A previous version or receipt with conflicting ID and label must not
+// silence a warning. A label alone can identify a version of this product.
 func TestDeliveryRollbackVersionIdentityPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	h := f.h
-	target, other, local := f.versions[0], f.versions[1], f.versions[2]
-	planExec(t, h.DB, `UPDATE delivery_product_versions SET version=$2,scope='env_local',env_id=$3,format_version=1 WHERE id=$1`, local.ID, target.Version, h.EnvID)
-	planExec(t, h.DB, `UPDATE delivery_live_inventory SET version=$1,previous_version=$2,previous_version_id=$3 WHERE target_key='lab-a'`, target.Version, other.Version, other.ID)
-	planExec(t, h.DB, `UPDATE delivery_live_inventory SET version=$1,version_id=$2,previous_version=$3,previous_version_id=$4 WHERE target_key='lab-b'`, other.Version, other.ID, target.Version, local.ID)
+	target, other, different := f.versions[0], f.versions[1], f.versions[2]
+	planExec(t, h.DB, `UPDATE delivery_live_inventory SET previous_version=$1,previous_version_id=$2 WHERE target_key='lab-a'`, other.Version, other.ID)
+	planExec(t, h.DB, `UPDATE delivery_live_inventory SET version=$1,version_id=$2,previous_version=$3,previous_version_id=$4 WHERE target_key='lab-b'`, other.Version, other.ID, different.Version, different.ID)
 	planExec(t, h.DB, `INSERT INTO delivery_live_inventory
  (env_id,product,service_name,target_key,target_kind,version,version_id,previous_version,previous_version_id)
- SELECT env_id,product,service_name,n,target_kind,version,version_id,previous_version,
- CASE n WHEN 'prior' THEN $1 WHEN 'legacy-prior' THEN '' ELSE previous_version_id END
- FROM delivery_live_inventory CROSS JOIN unnest(ARRAY['prior','legacy-prior','history','legacy','waived','other','same']) n WHERE target_key='lab-b'`, target.ID)
+ SELECT env_id,product,service_name,n,target_kind,version,version_id,
+ CASE WHEN n IN ('prior','label-prior') THEN $2 ELSE previous_version END,
+ CASE WHEN n IN ('prior','bad-prior') THEN $1 WHEN n='label-prior' THEN '' ELSE previous_version_id END
+ FROM delivery_live_inventory CROSS JOIN unnest(ARRAY['prior','label-prior','bad-prior','history','bad-history','label','waived','other','same']) n WHERE target_key='lab-b'`, target.ID, target.Version)
 	planExec(t, h.DB, "UPDATE delivery_live_inventory SET version=$1,version_id=$2 WHERE target_key='same'", target.Version, target.ID)
 	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status)
  VALUES('past',$1,'past',$2,'deploy','accepted')`, h.EnvID, target.Product)
 	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,seq,service_name,target_key,action,to_version,to_version_id,execution_status,waived)
- SELECT n,'past',$1,k,'lab',n,'install',$2,
- CASE n WHEN 'legacy' THEN '' WHEN 'other' THEN $3 ELSE $4 END, 'succeeded',n='waived'
- FROM unnest(ARRAY['history','legacy','waived','other']) WITH ORDINALITY v(n,k)`, h.EnvID, target.Version, local.ID, target.ID)
+ SELECT n,'past',$1,k,'lab',n,'install',CASE WHEN n='bad-history' THEN $5 ELSE $2 END,
+ CASE n WHEN 'label' THEN '' WHEN 'other' THEN $3 ELSE $4 END, 'succeeded',n='waived'
+ FROM unnest(ARRAY['history','bad-history','label','waived','other']) WITH ORDINALITY v(n,k)`, h.EnvID, target.Version, different.ID, target.ID, different.Version)
 
-	check := func(t *testing.T, name string, unique bool) {
-		t.Helper()
-		p := makeRegressionPlan(t, h, target, name, workflow.ScenarioRollback, "lab")
-		warnings := 6
-		if unique {
-			warnings = 4
-		}
-		if len(p.Warnings) != warnings {
-			t.Errorf("warnings=%d want=%d", len(p.Warnings), warnings)
-		}
-		for _, key := range []string{"lab-a", "lab-b", "prior", "legacy-prior", "history", "legacy", "waived", "other", "same"} {
-			it := findPlanItem(t, p.Items, "lab", key)
-			if key == "same" {
-				if it.Action != workflow.ActionSkip {
-					t.Error("instance already on the requested ID must be skipped")
-				}
-				continue
+	p := makeRegressionPlan(t, h, target, "version-identity", workflow.ScenarioRollback, "lab")
+	const warnings = 6
+	if len(p.Warnings) != warnings {
+		t.Errorf("warnings=%d want=%d", len(p.Warnings), warnings)
+	}
+	for _, key := range []string{"lab-a", "lab-b", "prior", "label-prior", "bad-prior", "history", "bad-history", "label", "waived", "other", "same"} {
+		it := findPlanItem(t, p.Items, "lab", key)
+		if key == "same" {
+			if it.Action != workflow.ActionSkip {
+				t.Error("instance already on the requested ID must be skipped")
 			}
-			known := key == "prior" || key == "history" || unique && (key == "legacy" || key == "legacy-prior")
-			warned := strings.HasPrefix(it.Reason, "警告：")
-			if it.Action != workflow.ActionRollback || it.ToVersionID != target.ID || warned == known {
-				t.Errorf("%s action=%s warned=%t, want rollback warned=%t", key, it.Action, warned, !known)
-			}
+			continue
+		}
+		known := key == "prior" || key == "history" || key == "label" || key == "label-prior"
+		warned := strings.HasPrefix(it.Reason, "警告：")
+		if it.Action != workflow.ActionRollback || it.ToVersionID != target.ID || warned == known {
+			t.Errorf("%s action=%s warned=%t, want rollback warned=%t", key, it.Action, warned, !known)
 		}
 	}
-	check(t, "same-label", false)
-	planExec(t, h.DB, "UPDATE delivery_product_versions SET version=$1 WHERE id=$2", local.Version, local.ID)
-	planExec(t, h.DB, "UPDATE delivery_live_inventory SET version=$1 WHERE version_id=$2", local.Version, local.ID)
-	planExec(t, h.DB, "UPDATE delivery_live_inventory SET previous_version=$1 WHERE previous_version_id=$2", local.Version, local.ID)
-	check(t, "unique-label", true)
 }

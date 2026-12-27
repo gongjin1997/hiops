@@ -5,17 +5,17 @@ import type {
   CreateHostRequest,
   DeleteHostsRequest,
   DeleteHostsResult,
+  HistoryEntry,
+  HistoryList,
   HostAssetView,
   HostBatchResult,
   HostReqView,
   HostsLifecycleRequest,
-  InventoryHistoryEntry,
   UpdateHostRequest,
 } from '@/api/schema'
 import { envApi } from '@/lib/env'
 import { hostListQuery } from '@/lib/query/hosts'
 import { api, enc, itemsOf } from '@/lib/request/client'
-import { isApiError } from '@/lib/request/errors'
 import { assetKeys } from './keys'
 
 export type Host = HostAssetView
@@ -24,7 +24,7 @@ export type HostPatch = Omit<UpdateHostRequest, 'revision'>
 export type HostAssignment = Omit<AssignHostsRequest, 'ids'>
 export type HostLifecycle = HostsLifecycleRequest['status']
 export type HostRequest = HostReqView
-export type HistoryEntry = InventoryHistoryEntry
+export type { HistoryEntry }
 
 /** 批量接口一次最多这么多台（服务端同样限制）。 */
 export const HOST_BATCH_MAX = 100
@@ -107,16 +107,10 @@ export const closeHostUse = (env: string, hostId: string, req: HostRequest, reas
     { idempotent: true },
   )
 
-/** 修改历史来自审计，没有历史时服务端返回 404，当作空列表。 */
-export const useObjectHistory = (env: string, id: string) =>
+/** 变更历史来自审计，按时间正序。 */
+export const useHostHistory = (env: string, hostId: string) =>
   useQuery({
-    queryKey: assetKeys.history(env, id),
-    queryFn: async () => {
-      try {
-        return await api.get<HistoryEntry[]>(envApi(env, `/inventory/${enc(id)}/history`))
-      } catch (e) {
-        if (isApiError(e) && e.status === 404) return []
-        throw e
-      }
-    },
+    queryKey: assetKeys.history(env, hostId),
+    queryFn: async () =>
+      (await api.get<HistoryList>(envApi(env, `/hosts/${enc(hostId)}/history`))).items ?? [],
   })

@@ -60,9 +60,16 @@ function mount(
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  client.setQueryData(envKeys.list, [{ id: 'a' }, { id: 'b' }])
+  client.setQueryData(authKeys.me, { user: { id: 'u' } })
+  client.setQueryData(envKeys.list, [
+    { id: 'a', appId: 'app-a' },
+    { id: 'b', appId: 'app-b' },
+  ])
   for (const env of ['a', 'b'])
-    client.setQueryData(authKeys.navigation(env), { permissions: [read, ...permissions] })
+    client.setQueryData(authKeys.navigation(env), {
+      environmentId: env,
+      permissions: [read, ...permissions],
+    })
   vi.stubGlobal('fetch', async (addr: string, init: RequestInit) => {
     const url = new URL(addr, 'http://localhost')
     const method = init.method ?? 'GET'
@@ -94,7 +101,8 @@ function mount(
           {
             type: 'sendFile',
             inputFields: [
-              { key: 'filePath', type: 'string', choice: 'source' },
+              { key: 'repositoryFileId', type: 'string', choice: 'source' },
+              { key: 'repositoryFileSha256', type: 'string', choice: 'source' },
               { key: 'targetPath', type: 'string' },
             ],
           },
@@ -334,20 +342,41 @@ it('切换环境后旧展开响应不能进入新模板', async () => {
   expect(screen.queryByText(/来自组件/)).toBeNull()
 })
 
-it('旧文件双来源和参数顺序在取消更换后原样保留', async () => {
+const chosen = { repositoryFileId: 'old', repositoryFileSha256: 'a'.repeat(64) }
+const newer = { repositoryFileId: 'next', repositoryFileSha256: 'b'.repeat(64) }
+const repository = (url: URL) =>
+  url.pathname.endsWith('/deploy/software-files/candidates')
+    ? response({
+        items: [
+          {
+            id: newer.repositoryFileId,
+            sha256: newer.repositoryFileSha256,
+            name: 'app.conf',
+            software: 'demo',
+            version: '1.2.0',
+            sizeBytes: 12,
+          },
+        ],
+      })
+    : undefined
+const librarian = [maintain, 'deploy.template:write', 'ops.record:read']
+
+it('取消更换仓库文件后，原编号、摘要和参数顺序原样保留', async () => {
   const config = {
-    filePath: 'bundle',
-    kittingFile: 'old/name',
+    ...chosen,
     hostInfos: '${nodes[1,0]}',
     targetPath: '/app/old',
     execUser: 'app',
   }
   const file = { ...item, steps: [{ ...first, type: 'sendFile', config }] }
-  mount([maintain], (u) => (u.pathname === path ? response(file) : undefined))
+  mount(librarian, (u) => repository(u) ?? (u.pathname === path ? response(file) : undefined))
   await click('编辑')
   await click('更换来源')
-  change('模板附件路径', 'new')
-  fireEvent.click(within(screen.getByRole('dialog')).getByText('取消'))
+  const dialog = within(await screen.findByRole('dialog', { name: '更换来源' }))
+  await dialog.findByText('app.conf')
+  expect(dialog.getByText('demo 1.2.0')).toBeTruthy()
+  fireEvent.click(dialog.getByRole('button', { name: '选择' }))
+  fireEvent.click(dialog.getByText('取消'))
   change('目标路径', '/app/other')
   await click('保存组件')
   await waitFor(() => expect(writes()).toHaveLength(1))
@@ -356,25 +385,37 @@ it('旧文件双来源和参数顺序在取消更换后原样保留', async () =
   })
 })
 
-it('明确更换旧文件后保留目标、主机和账号，只发送新来源', async () => {
+it('旧组件里的内联正文换成仓库文件后保留目标、主机和账号', async () => {
   const config = { path: '/app/file', content: 'inline', hosts: ['alpha'], execUser: 'app' }
   const file = { ...item, steps: [{ ...first, type: 'sendFile', config }] }
-  mount([maintain], (u) =>
-    u.pathname === path && writes().length === 0 ? response(file) : undefined,
+  mount(
+    librarian,
+    (u) => repository(u) ?? (u.pathname === path && !writes().length ? response(file) : undefined),
   )
   await click('编辑')
+  await screen.findByText('已有内联内容')
   await click('更换来源')
-  change('模板附件路径', 'next')
-  fireEvent.click(await screen.findByRole('button', { name: '确认更换' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '更换来源' }))
+  fireEvent.click(await dialog.findByRole('button', { name: '选择' }))
+  fireEvent.click(dialog.getByRole('button', { name: '确认更换' }))
   await click('保存组件')
   await waitFor(() => expect(writes()).toHaveLength(1))
   const body = writes()[0].body as { steps: { config: unknown }[] }
   expect(body.steps[0].config).toEqual({
-    filePath: 'next',
+    ...newer,
     targetPath: '/app/file',
     hosts: ['alpha'],
     execUser: 'app',
   })
+})
+
+it('没有仓库读取权限时说明缺什么，不给更换按钮', async () => {
+  const file = { ...item, steps: [{ ...first, type: 'sendFile', config: chosen }] }
+  mount([maintain], (u) => (u.pathname === path ? response(file) : undefined))
+  await click('编辑')
+  await screen.findByText('old')
+  expect(screen.getByText('选择仓库文件需要本环境的模板维护和运维记录读取权限。')).toBeTruthy()
+  expect(screen.queryByText('更换来源')).toBeNull()
 })
 
 it('脚本只列摘要一致的登记选项，确认改选清旧摘要并沿用既有参数', async () => {

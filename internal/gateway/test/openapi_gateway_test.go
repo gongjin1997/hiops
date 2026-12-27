@@ -74,7 +74,7 @@ func TestGatewayAllRouteContracts(t *testing.T) {
 			}
 		}
 	}
-	if routes != 21 || writes != 9 {
+	if routes != 20 || writes != 9 {
 		t.Fatalf("checked %d gateway routes, %d writes", routes, writes)
 	}
 	// Check the same JSON representation seen by an OpenAPI client.

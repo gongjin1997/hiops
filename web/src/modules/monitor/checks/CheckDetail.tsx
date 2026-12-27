@@ -33,13 +33,6 @@ function label(labels: Record<string, string>, value: string) {
   return Object.hasOwn(labels, value) ? labels[value] : value
 }
 
-const triggers = {
-  ...C.triggers,
-  delivery_start: L.deliveryStart,
-  delivery_test: L.deliveryTest,
-  stack: L.stack,
-}
-
 function failure(error: unknown, retry: () => void, runs = false) {
   const status = isApiError(error) ? error.status : undefined
   const text =
@@ -78,7 +71,7 @@ const columns: Column<CheckRun>[] = [
     key: 'trigger',
     title: C.runCols.trigger,
     width: 96,
-    render: (_, r) => label(triggers, r.triggerType),
+    render: (_, r) => label(C.triggers, r.triggerType),
   },
   {
     key: 'status',

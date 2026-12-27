@@ -109,7 +109,7 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 	})
 
 	t.Run("CrossWindowLinksAndFilters", func(t *testing.T) {
-		env, db := u01CreateEnv(t, h, "n02-window")
+		env, _ := u01CreateEnv(t, h, "n02-window")
 		first := today.AddDate(0, 0, -13)
 		u01SeedExecRun(t, h.DB, env, "late", execution.KindRelease, "", "failed", at)
 		u01SeedRelease(t, h.DB, env, "outside", "failed", "late", first.Add(-time.Microsecond))
@@ -121,9 +121,7 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 		u01Exec(t, h.DB, `UPDATE exec_runs SET parent_run_id='last' WHERE id='kernel-child'`)
 		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,project_id,trigger_type,status,started_at) VALUES
  ('passed',$1,'manual','passed',$2),('stack',$1,'stack','failed',$2)`, env, at)
-		u01Exec(t, db, `INSERT INTO deploy_stacks(family,id,payload) VALUES
- ('dp_appmodel_job_t','manual-stack',jsonb_build_object('createDate',$1::text,'status','fail','manualIntervention',true)),
- ('dp_appmodel_job_t','nested',jsonb_build_object('createDate',$1::text,'status','fail','parentId','manual-stack'))`, at.Format(time.RFC3339))
+		u01SeedExecRun(t, h.DB, env, "manual-stack", execution.KindTemplate, "", "manual_intervention", at)
 		query := n02Window(t, h, env, 14, 5, 3)
 		n02IDs(t, n02List(t, h, env, query), "native", "last", "passed", "stack", "manual-stack")
 		n02IDs(t, n02List(t, h, env, query+"&status=failed"), "native", "last", "stack")

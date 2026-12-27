@@ -187,9 +187,6 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if err = ApplySchema(ctx, tx); err != nil {
 		return nil, fmt.Errorf("初始化数据库结构失败：%w", err)
 	}
-	if err = iam.SeedBuiltinRolesTx(ctx, tx); err != nil {
-		return nil, fmt.Errorf("初始化内置身份角色失败：%w", err)
-	}
 	var exists bool
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM iam_users WHERE is_admin)").Scan(&exists); err != nil {
 		return nil, err
@@ -208,11 +205,8 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 		if _, err = tx.ExecContext(ctx, "INSERT INTO env_environments(id,name) VALUES ('main','默认环境')"); err != nil {
 			return nil, err
 		}
-		if err = iam.SyncLegacyPlatformAdminBindingTx(ctx, tx, "initial-admin", true, "system"); err != nil {
-			return nil, fmt.Errorf("绑定初始平台管理员失败：%w", err)
-		}
-		if err = iam.SyncLegacyMembershipBindingTx(ctx, tx, "main", "initial-admin", "admin", "system"); err != nil {
-			return nil, fmt.Errorf("绑定初始环境管理员失败：%w", err)
+		if err = iam.SetUserEnvLevelTx(ctx, tx, "main", "initial-admin", perm.LevelManage); err != nil {
+			return nil, fmt.Errorf("授予初始环境管理级别失败：%w", err)
 		}
 		if err = auditpkg.Record(ctx, tx, "main", "initial-admin", "environment.create", "默认环境"); err != nil {
 			return nil, err
@@ -231,9 +225,6 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 			return nil, fmt.Errorf("准备已有环境存储失败：%w", err)
 		}
 		if err = store.WithEnvironmentScope(ctx, tx, instNS, func() error {
-			if err := observe.MigrateLegacyServiceChecksTx(ctx, tx, installed, "system"); err != nil {
-				return fmt.Errorf("迁移旧服务检查失败：%w", err)
-			}
 			if err := model.MigrateComponentTemplatesTx(ctx, tx); err != nil {
 				return fmt.Errorf("迁移组件模板失败：%w", err)
 			}
@@ -386,7 +377,6 @@ func (s *Server) EnvironmentService() *environment.Service {
 			}
 			return scoped.server.DB, scoped.server.LegacyAppID(), scoped.server.options.Delivery, nil
 		},
-		WithEnvTables: s.withEnvTablesTx,
 		OnCreated: []func(ctx context.Context, tx *sql.Tx, envID string) error{
 			func(ctx context.Context, tx *sql.Tx, envID string) error {
 				if _, err := root.seedEnvironmentAssetCatalogTx(ctx, tx, envID); err != nil {
@@ -511,10 +501,7 @@ func (s *Server) StackOpsService() *stackops.Service {
 		ReadStackSharedParams:  deployapi.StackOpsSharedParams,
 		GetTemplateStackOpsTx:  depstack.GetTemplateStackOpsTx,
 		SaveTemplateStackOpsTx: depstack.SaveTemplateStackOpsTx,
-		ResolveStackParamMapping: func(stack map[string]any, mappings map[string]string) map[string]string {
-			return depstack.ResolveStackParamMappings(stack, mappings)
-		},
-		RecordExternalChange: root.SiteService().RecordExternalChangeIfTracked,
+		RecordExternalChange:   root.SiteService().RecordExternalChangeIfTracked,
 	}
 }
 
@@ -792,8 +779,6 @@ func (s *Server) ObserveService() *observe.Service {
 			InEnvironment: root.roleEnvironmentSQL,
 			Jobs:          ops.VisitStandaloneJobsTx,
 			Checks:        observe.VisitCheckRunsTx,
-			Engineering:   engineering.VisitRunsTx,
-			Stacks:        depstack.VisitRunsTx,
 		},
 		DB:              s.DB,
 		OpenEnvDB:       root.OpenEnvironmentDB,
@@ -833,9 +818,6 @@ func MigrateSchema(ctx context.Context, db *sql.DB, installedEnv string) error {
 	if err = ApplySchema(ctx, tx); err != nil {
 		return fmt.Errorf("初始化数据库结构失败：%w", err)
 	}
-	if err = iam.SeedBuiltinRolesTx(ctx, tx); err != nil {
-		return fmt.Errorf("初始化内置身份角色失败：%w", err)
-	}
 	if err = upgradeRegisteredEnvironmentStoragesTx(ctx, tx); err != nil {
 		return fmt.Errorf("升级环境存储失败：%w", err)
 	}
@@ -849,9 +831,6 @@ func MigrateSchema(ctx context.Context, db *sql.DB, installedEnv string) error {
 			return fmt.Errorf("准备已有环境存储失败：%w", err)
 		}
 		if err = store.WithEnvironmentScope(ctx, tx, instNS, func() error {
-			if err := observe.MigrateLegacyServiceChecksTx(ctx, tx, installedEnv, "system"); err != nil {
-				return fmt.Errorf("迁移旧服务检查失败：%w", err)
-			}
 			if err := model.MigrateComponentTemplatesTx(ctx, tx); err != nil {
 				return fmt.Errorf("迁移组件模板失败：%w", err)
 			}
@@ -998,24 +977,6 @@ func (s *Server) buildHandler() http.Handler {
 		Deleted bool   `json:"deleted"`
 		Id      string `json:"id"`
 	}{}, Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Delete)
-	softArtSvc := software.UnifiedArtifactService{
-		ControlDB: s.DB,
-		EnvDB:     envDBOpener,
-		ProjectAuth: func(w http.ResponseWriter, r *http.Request, role string) (string, bool) {
-			actor, ok := iamSvc.Project(w, r, role)
-			return actor.ID, ok
-		},
-	}
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/software-artifacts", Response: struct {
-		Items []software.UnifiedArtifactRecord `json:"items"`
-		Total int                              `json:"total"`
-	}{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.List)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/software-artifacts/{id}", Response: software.UnifiedArtifactRecord{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Get)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "登记软件制品", Request: software.SoftwareArtifactCreateRequest{}, Method: "POST", Pattern: "/environments/{project}/software-artifacts", Response: software.UnifiedArtifactRecord{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Create)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/software-artifacts/{id}", Response: struct {
-		Deleted bool   `json:"deleted"`
-		Id      string `json:"id"`
-	}{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Delete)
 	relSvc := s.ReleaseService()
 	relSvc.RegisterCatalog(m)
 	nodeSvc := s.NodeService()
@@ -1026,8 +987,6 @@ func (s *Server) buildHandler() http.Handler {
 	nodeSvc.RegisterPeerProbeAPI(m)
 	nodeSvc.RegisterNodeProvision(m)
 	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "续读指定发布的事件流", Method: "GET", Pattern: "/environments/{project}/releases/{release}/events", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, relSvc.ReleaseEvents)
-	relSvc.RegisterChanges(m)
-	(&cmdb.NativeService{DB: s.DB, Routes: s.routes, ProjectAuth: iamSvc.Project}).RegisterNativeRoutes(m)
 	envSvc.RegisterEnvironment(m)
 	flowSvc := s.FlowService()
 	flowSvc.RegisterFlows(m)
@@ -1112,7 +1071,7 @@ func (s *Server) buildHandler() http.Handler {
 				o.Storage.DefaultBucket == objectstore.NativeBucket && o.VersionSourceBucket == objectstore.NativeBucket &&
 				o.VersionSourceDir == ""
 		},
-		CheckKittingSQL: func(ctx context.Context, env string, db *sql.DB, tx *sql.Tx, app, rel string) (int64, string, error) {
+		CheckKittingSQL: func(env string, db *sql.DB, app, rel string) (int64, string, error) {
 			root := s.platformServer()
 			root.scopeMu.Lock()
 			scope := root.scopes[env]
@@ -1123,7 +1082,7 @@ func (s *Server) buildHandler() http.Handler {
 			}
 			dir := scope.server.options.Delivery.VersionSourceDir
 			root.scopeMu.Unlock()
-			return deployapi.ReadKittingSQL(ctx, tx, app, dir, rel)
+			return deployapi.ReadKittingSQL(dir, rel)
 		},
 		OpenEnvDB: func(ctx context.Context, envID string) (*sql.DB, string, error) {
 			target, err := s.platformServer().OpenEnvironment(ctx, envID)
@@ -1142,15 +1101,12 @@ func (s *Server) buildHandler() http.Handler {
 		ProjectAuth:      iamSvc.Project,
 	}).RegisterRoutes(m)
 	executions.Service{
-		Trends:                observeSvc.Trends,
-		DB:                    s.DB,
-		Routes:                s.routes,
-		ProjectAuth:           iamSvc.Project,
-		ReadJobDetail:         ops.ReadJobDetailTx,
-		ReadEngineeringDetail: engineering.ReadExecutionDetailTx,
-		ReadStackDetail:       depstack.ReadExecutionDetailTx,
-		ReadReleaseDetail:     relSvc.ReadReleaseDetail,
-		KernelEvents:          execSvc.ServeEventsSSE,
+		Trends:        observeSvc.Trends,
+		DB:            s.DB,
+		Routes:        s.routes,
+		ProjectAuth:   iamSvc.Project,
+		ReadJobDetail: ops.ReadJobDetailTx,
+		KernelEvents:  execSvc.ServeEventsSSE,
 	}.RegisterRoutes(m)
 	ops.ScriptRegistryAPI{
 		Ops:         s.OpsService(),

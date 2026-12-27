@@ -107,23 +107,16 @@ FROM cmdb_instances WHERE kind=$1 AND id=$2 FOR UPDATE`, NodeInventoryKind, id).
 	}
 	if prevErr == nil && prevDigest != "" && prevDigest == digest {
 		// Snapshot content is unchanged: refresh observedAt for freshness checks without
-		// rewriting the full JSON payload or appending a duplicate history snapshot (P4-17).
+		// rewriting the full JSON payload.
 		_, err = tx.ExecContext(ctx, `UPDATE cmdb_instances
 SET payload = jsonb_set(payload, '{observedAt}', to_jsonb($3::text), true)
 WHERE kind=$1 AND id=$2`, NodeInventoryKind, id, nowStr)
 		return err
 	}
-	if err := catalog.Persist(ctx, tx, NodeInventoryKind, catalog.Doc{
+	return catalog.Persist(ctx, tx, NodeInventoryKind, catalog.Doc{
 		"id": id, "appid": scope, "registeredName": name, "registeredAddress": address,
 		"observedAt": nowStr, "snapshotDigest": digest, "snapshot": json.RawMessage(snapshotJSON),
-	}); err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO cmdb_inventory_snapshots
-(node_id, app_id, registered_name, registered_address, content_digest, snapshot, observed_at)
-VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)`,
-		id, scope, name, address, digest, snapshotJSON, now)
-	return err
+	})
 }
 
 // ProjectNodeInventory applies a freshly authenticated inventory report to

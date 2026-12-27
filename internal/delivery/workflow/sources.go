@@ -34,7 +34,6 @@ func staleSource(it PlanItem, reason string) error {
 func bindRemoval(it *PlanItem, live site.LiveInventoryEntry, pv version.ProductVersion) error {
 	sv, ok := serviceSpec(pv, it.ServiceName)
 	if !ok || pv.ID == "" || pv.ID != live.VersionID || pv.Version != live.Version || pv.Product != live.Product ||
-		pv.Scope != version.ScopePlatform && pv.EnvID != live.EnvID || live.SourceStatus == site.LedgerSourceInferred ||
 		sv.DeployMode == "container" || sv.DeployMode == "none" || sv.ContainerManifest != "" || sv.SQLFile != "" {
 		return staleSource(*it, "无法核实现网主机版本")
 	}
@@ -68,9 +67,9 @@ func isDatabaseRollback(it PlanItem) bool {
 
 func (s *Service) readLiveSource(ctx context.Context, proj Project, it PlanItem) (site.LiveInventoryEntry, error) {
 	live := site.LiveInventoryEntry{EnvID: proj.EnvID, Product: proj.Product, ServiceName: it.ServiceName, TargetKey: it.TargetKey}
-	err := s.DB.QueryRowContext(ctx, `SELECT version_id,version,previous_version_id,previous_version,artifact_digest,source_status,target_kind,last_execution_id
+	err := s.DB.QueryRowContext(ctx, `SELECT version_id,version,previous_version_id,previous_version,artifact_digest,target_kind,last_execution_id
  FROM delivery_live_inventory WHERE env_id=$1 AND product=$2 AND service_name=$3 AND target_key=$4`, proj.EnvID, proj.Product, it.ServiceName, it.TargetKey).
-		Scan(&live.VersionID, &live.Version, &live.PreviousVersionID, &live.PreviousVersion, &live.ArtifactDigest, &live.SourceStatus, &live.TargetKind, &live.LastExecutionID)
+		Scan(&live.VersionID, &live.Version, &live.PreviousVersionID, &live.PreviousVersion, &live.ArtifactDigest, &live.TargetKind, &live.LastExecutionID)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (live.Version != it.FromVersion || live.VersionID == "") {
 		return live, staleSource(it, "现网实例版本已改变")
 	}
@@ -115,13 +114,13 @@ func (s *Service) prepareSources(ctx context.Context, proj Project, items []Plan
 // Hold the row through run creation or inventory archival. ID and version
 // must both match: labels can be shared by platform and environment versions.
 func lockSourceTx(ctx context.Context, tx *sql.Tx, proj Project, it PlanItem, id, digest string) error {
-	var currentID, ver, kind, art, source string
-	err := tx.QueryRowContext(ctx, `SELECT version_id,version,target_kind,artifact_digest,source_status FROM delivery_live_inventory
- WHERE env_id=$1 AND product=$2 AND service_name=$3 AND target_key=$4 FOR UPDATE`, proj.EnvID, proj.Product, it.ServiceName, it.TargetKey).Scan(&currentID, &ver, &kind, &art, &source)
+	var currentID, ver, kind, art string
+	err := tx.QueryRowContext(ctx, `SELECT version_id,version,target_kind,artifact_digest FROM delivery_live_inventory
+ WHERE env_id=$1 AND product=$2 AND service_name=$3 AND target_key=$4 FOR UPDATE`, proj.EnvID, proj.Product, it.ServiceName, it.TargetKey).Scan(&currentID, &ver, &kind, &art)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if id == "" || currentID != id || ver != it.FromVersion || source == site.LedgerSourceInferred || art != "" && art != digest ||
+	if id == "" || currentID != id || ver != it.FromVersion || art != "" && art != digest ||
 		it.Action == ActionRemove && (kind != "host" || ver != it.ToVersion) {
 		return staleSource(it, "现网实例已变更")
 	}
@@ -376,7 +375,7 @@ func (s *Service) CheckRemovalDispatch(ctx context.Context, req execution.Dispat
 	if live.VersionID != it.ToVersionID || live.Version != in.Version || live.Version != it.ToVersion || live.TargetKind != "host" || it.ScriptName == "" {
 		return staleSource(it, "下发时现网实例版本已变更")
 	}
-	pv, err := s.VersionService.GetVersionForEnv(ctx, req.EnvID, live.VersionID)
+	pv, err := s.VersionService.GetReadyVersion(ctx, live.VersionID)
 	if err != nil {
 		return err
 	}
@@ -416,7 +415,7 @@ func (s *Service) loadPlanVersions(ctx context.Context, proj Project, items []Pl
 		if id == "" {
 			continue
 		}
-		pv, err := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, id)
+		pv, err := s.VersionService.GetReadyVersion(ctx, id)
 		if err != nil {
 			return nil, err
 		}

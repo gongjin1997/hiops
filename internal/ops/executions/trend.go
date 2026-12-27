@@ -19,8 +19,6 @@ type TrendService struct {
 	InEnvironment func(context.Context, *sql.Tx, string, func() error) error
 	Jobs          func(context.Context, *sql.Tx, execution.TrendWindow, func(execution.TrendRecord)) error
 	Checks        func(context.Context, *sql.Tx, execution.TrendWindow, func(execution.TrendRecord)) error
-	Engineering   func(context.Context, *sql.Tx, execution.TrendWindow, func(execution.TrendRecord), func(kind, id string)) error
-	Stacks        func(context.Context, *sql.Tx, execution.TrendWindow, func(r execution.TrendRecord, start, end string)) error
 }
 
 type Day struct {
@@ -94,7 +92,7 @@ func (s TrendService) OverviewTx(ctx context.Context, tx *sql.Tx, envID string, 
 // Resolve parentage and choose the business record before applying the final
 // date window. Filtering the mirrors by status first changes the result.
 func (s TrendService) visitIndependent(ctx context.Context, tx *sql.Tx, w execution.TrendWindow, onHost map[recordRef]bool, visit func(ExecutionRecordView)) (int64, int64, error) {
-	if w.EnvID == "" || s.InEnvironment == nil || s.Jobs == nil || s.Checks == nil || s.Engineering == nil || s.Stacks == nil {
+	if w.EnvID == "" || s.InEnvironment == nil || s.Jobs == nil || s.Checks == nil {
 		return 0, 0, errors.New("执行记录查询未配置或环境为空")
 	}
 	base := "/api/v1/environments/" + url.PathEscape(w.EnvID)
@@ -135,43 +133,14 @@ func (s TrendService) visitIndependent(ctx context.Context, tx *sql.Tx, w execut
 	if err := s.Checks(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeOpsJob, "/check-runs/") }); err != nil {
 		return 0, 0, err
 	}
-	children := map[recordRef]bool{}
-	child := func(kind, id string) {
-		if id != "" && !w.KeepChildren {
-			children[recordRef{kind, id}] = true
-		}
-	}
 	if err := s.InEnvironment(ctx, tx, w.EnvID, func() error {
-		if err := s.Jobs(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeOpsJob, "") }); err != nil {
-			return err
-		}
-		if err := s.Engineering(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeEngineeringRun, "") }, child); err != nil {
-			return err
-		}
-		return s.Stacks(ctx, tx, w, func(r execution.TrendRecord, start, end string) {
-			if children[recordRef{r.Kind, r.ID}] {
-				return
-			}
-			at, ok := parseExecutionTime(start)
-			if !ok {
-				if !w.IncludeUndated {
-					return
-				}
-				// Keep undated stacks discoverable in the historical list only.
-				at = time.Unix(0, 0).UTC()
-			}
-			r.StartedAt = at
-			if fin, ok := parseExecutionTime(end); ok {
-				r.FinishedAt = &fin
-			}
-			emit(r, ExecTypeDeployStack, "")
-		})
+		return s.Jobs(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeOpsJob, "") })
 	}); err != nil {
 		return 0, 0, err
 	}
-	flowKeys := map[string]bool{}
+	flowReleases, flowKeys := map[string]bool{}, map[string]bool{}
 	if err := flow.VisitRunsTx(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeWorkflowRun, "") }, func(id, prefix string) {
-		child("release", id)
+		flowReleases[id] = id != "" && !w.KeepChildren
 		flowKeys[prefix] = !w.KeepChildren
 	}); err != nil {
 		return 0, 0, err
@@ -183,7 +152,7 @@ func (s TrendService) visitIndependent(ctx context.Context, tx *sql.Tx, w execut
 	}
 	isChild := func(id, key string) bool {
 		match := flowAttemptKey.FindStringSubmatch(key)
-		return children[recordRef{"release", id}] || (match != nil && flowKeys[match[1]])
+		return flowReleases[id] || (match != nil && flowKeys[match[1]])
 	}
 	if err := visitExecutions(ctx, tx, w, links, isChild, emit); err != nil {
 		return 0, 0, err

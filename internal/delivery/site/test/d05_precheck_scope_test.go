@@ -339,17 +339,14 @@ func TestPrecheckGateProjectionPostgres(t *testing.T) {
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	// Both gate reads and new prechecks must use a ready version visible
-	// to this environment. The old success cannot outlive that eligibility.
-	for _, state := range []string{"status='importing'", "status='ready',scope='env_local',format_version=1,env_id='other'"} {
-		if _, err := h.DB.ExecContext(ctx, "UPDATE delivery_product_versions SET "+state+" WHERE id=$1", pv.ID); err != nil {
-			t.Fatal(err)
-		}
-		if ok, issues := svc.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, scope); ok || len(issues) != 1 || issues[0].Code != "PRECHECK_DIGEST_ERROR" {
-			t.Errorf("old precheck approved unavailable version after %s", state)
-		}
-		if _, err := svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "u", "操作员", "user"); err == nil {
-			t.Errorf("new precheck accepted unavailable version after %s", state)
-		}
+	// An earlier success cannot make an unfinished import eligible.
+	if _, err := h.DB.ExecContext(ctx, "UPDATE delivery_product_versions SET status='importing' WHERE id=$1", pv.ID); err != nil {
+		t.Fatal(err)
+	}
+	if ok, issues := svc.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, scope); ok || len(issues) != 1 || issues[0].Code != "PRECHECK_DIGEST_ERROR" {
+		t.Error("old precheck approved an unfinished import")
+	}
+	if _, err := svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "u", "操作员", "user"); err == nil {
+		t.Error("new precheck accepted an unfinished import")
 	}
 }

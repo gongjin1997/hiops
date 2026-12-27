@@ -2,9 +2,6 @@ package operation_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -215,31 +212,11 @@ func TestNodeServiceCheckRegisteredScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	scriptPath := filepath.Join(dir, "check.sh")
 	scriptBody := "#!/bin/sh\necho \"ok-$SVC\"\nexit ${WANT_CODE}\n"
-	if err := os.WriteFile(scriptPath, []byte(scriptBody), 0600); err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256([]byte(scriptBody))
-	digest := hex.EncodeToString(sum[:])
-
-	rulesPath := filepath.Join(dir, "ops.json")
-	rules := []registeredOperation{{
-		Application: "main",
-		Environment: "prod",
-		User:        cur.Username,
-		Digest:      digest,
-		Type:        "shell",
-		File:        scriptPath,
-		Parameters:  map[string]string{"SVC": `[a-z0-9-]+`, "WANT_CODE": `[0-9]+`},
-	}}
-	rawRules, _ := json.Marshal(rules)
-	if err := os.WriteFile(rulesPath, rawRules, 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	a := newTestAgent(Options{OperationsFile: rulesPath}, "", nil)
+	digest := agentproto.ScriptContentDigest(scriptBody)
+	a := registeredScripts(t, agentproto.SignedScriptEntry{ScriptID: "check", ScriptName: "check", Application: "main", Environment: "prod",
+		ExecuteUser: cur.Username, ScriptType: "shell", Content: scriptBody,
+		Parameters: map[string]string{"SVC": `[a-z0-9-]+`, "WANT_CODE": `[0-9]+`}})
 	zero := 0
 	out := a.RunServiceCheck(context.Background(), &agentproto.OperationWork{
 		Kind:        "check",

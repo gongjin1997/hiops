@@ -29,7 +29,7 @@ func (s *Service) scheduleStateAction(w http.ResponseWriter, r *http.Request, st
 	ctx, project, id := r.Context(), r.PathValue("project"), r.PathValue("schedule")
 	result, err := s.ChangeScheduleState(ctx, project, id, actor.ID, state, action)
 	if err != nil {
-		httpx.InventoryError(w, err)
+		httpx.StoreError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, result)
@@ -84,7 +84,7 @@ func (s *Service) manuallyRunSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	key, err := release.ChangeKey(r)
 	if err != nil {
-		httpx.InventoryError(w, err)
+		httpx.StoreError(w, err)
 		return
 	}
 	reason, ok := scheduleTriggerReason(w, r)
@@ -93,7 +93,7 @@ func (s *Service) manuallyRunSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	x, created, err := s.RunScheduleManually(r.Context(), r.PathValue("project"), r.PathValue("schedule"), actor.ID, key, reason)
 	if err != nil {
-		httpx.InventoryError(w, err)
+		httpx.StoreError(w, err)
 		return
 	}
 	status := http.StatusOK
@@ -182,7 +182,7 @@ func (s *Service) replaySchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	x, err := s.ReplayScheduleOccurrence(r.Context(), r.PathValue("project"), r.PathValue("schedule"), r.PathValue("occurrence"), actor.ID, reason)
 	if err != nil {
-		httpx.InventoryError(w, err)
+		httpx.StoreError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, x)

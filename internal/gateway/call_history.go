@@ -47,7 +47,7 @@ func (c *UnifiedCallView) sanitizeSummary() {
 		return
 	}
 	lower := strings.ToLower(u.Path)
-	if strings.Contains(lower, token.PATTokenPrefix) || strings.Contains(lower, token.ServiceAccountTokenPrefix) || httpx.RedactSensitiveText(u.Path) != u.Path {
+	if strings.Contains(lower, token.PATTokenPrefix) || httpx.RedactSensitiveText(u.Path) != u.Path {
 		return
 	}
 	c.RequestPath = u.EscapedPath()

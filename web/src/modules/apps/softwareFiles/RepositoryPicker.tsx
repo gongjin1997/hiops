@@ -11,7 +11,12 @@ import L from './messages.json'
 import { Hint, Input, PickList } from '@/kit'
 
 export type RepositoryChoice = { id: string; sha256: string }
-type Candidate = RepositoryChoice & { name: string; sizeBytes: number }
+type Candidate = RepositoryChoice & {
+  name: string
+  software: string
+  version: string
+  sizeBytes: number
+}
 type Page = { items: Candidate[]; nextCursor?: string }
 
 export function validChoice(item: RepositoryChoice | undefined): item is RepositoryChoice {
@@ -40,12 +45,15 @@ async function candidates(env: string, q: string, cursor: string, signal: AbortS
       !validChoice(item) ||
       typeof item.name !== 'string' ||
       !item.name.trim() ||
+      typeof item.software !== 'string' ||
+      typeof item.version !== 'string' ||
       !Number.isSafeInteger(item.sizeBytes) ||
       item.sizeBytes < 0 ||
       item.sizeBytes > 32 * 1024 * 1024
     )
       throw new Error(L.bad)
-    return { id: item.id, name: item.name, sha256: item.sha256, sizeBytes: item.sizeBytes }
+    const { id, name, software, version, sha256, sizeBytes } = item
+    return { id, name, software, version, sha256, sizeBytes }
   })
   return { items, nextCursor: page.nextCursor }
 }
@@ -97,10 +105,11 @@ export function RepositoryPicker({
         }
         onRetry={status !== 403 && status !== 404 ? () => void files.refetch() : undefined}
         empty={q ? L.noMatch : L.empty}
-        items={[...items.values()].map(({ id, name, sha256, sizeBytes }) => ({
+        items={[...items.values()].map(({ id, name, software, version, sha256, sizeBytes }) => ({
           key: id,
           title: name,
           meta: [
+            [software, version].filter(Boolean).join(' '),
             <>
               {L.id}
               {msg.common.colon}

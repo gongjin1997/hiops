@@ -121,15 +121,6 @@ func validateImportPlatformRequest(req ImportRequest) (string, ed25519.PublicKey
 	return rel, pubKey, fe
 }
 
-func validateImportEnvV1Request(req ImportV1Request) (string, httpx.FieldErrors) {
-	var fe httpx.FieldErrors
-	rel, pathMsg := cleanManifestRelPath(req.ManifestRelPath)
-	if pathMsg != "" {
-		fe.Add("manifestRelPath", pathMsg)
-	}
-	return rel, fe
-}
-
 // ImportManifestV2 imports an immutable platform-level Product Version from KitRoot:
 //  1. Validates Manifest v2 structure, service DAG, mandatory SHA-256, optional Ed25519 signature;
 //  2. Loads & validates scripts and templates (checking every template ${VAR} is declared);
@@ -282,10 +273,10 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 	defer tx1.Rollback()
 	if _, err := tx1.ExecContext(ctx, `INSERT INTO delivery_product_versions(
- id, product, name, version, format_version, scope, env_id, status, description,
+ id, product, name, version, status, description,
  manifest_sha256, manifest_json, upgrade_from, connections, signature, signature_alg, signed_verified, source_dir, created_by
-) VALUES($1,$2,$3,$4,2,$5,'','importing',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-		verID, manifest.Product, manifest.Name, manifest.Version, ScopePlatform, manifest.Description,
+) VALUES($1,$2,$3,$4,'importing',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		verID, manifest.Product, manifest.Name, manifest.Version, manifest.Description,
 		manifestDigest, rawManifest, upgradeFromJSON, connectionsJSON, manifest.Signature, manifest.SignatureAlg, signedVerified, prodRelDir, actorID,
 	); err != nil {
 		var pqErr *pq.Error
@@ -525,163 +516,8 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 	return imported, nil
 }
 
-// ImportEnvLocalV1 imports a Manifest v1 (package.json) combined with an environment's
-// existing delivery_services catalog as a read-only "env_local" ProductVersion (方案 5.8 / P5-16).
-func (s *Service) ImportEnvLocalV1(ctx context.Context, envID string, req ImportV1Request, actorID, actorName, actorType string) (ProductVersion, error) {
-	if strings.TrimSpace(s.KitRoot) == "" {
-		return ProductVersion{}, httpx.Rejection("平台尚未配置交付齐套源目录（delivery.kit_root）")
-	}
-	rel, fe := validateImportEnvV1Request(req)
-	if fe.Any() {
-		return ProductVersion{}, fe.Err()
-	}
-	kitRoot, err := os.OpenRoot(s.KitRoot)
-	if err != nil {
-		return ProductVersion{}, err
-	}
-	defer kitRoot.Close()
-	raw, err := kitRoot.ReadFile(filepath.FromSlash(rel))
-	if err != nil {
-		return ProductVersion{}, fmt.Errorf("读取 v1 清单失败: %w", err)
-	}
-	var v1 struct {
-		ID          string          `json:"id"`
-		Name        string          `json:"name"`
-		Version     string          `json:"version"`
-		Description string          `json:"description"`
-		Artifactory []ArtifactEntry `json:"artifactory"`
-	}
-	if err := json.Unmarshal(raw, &v1); err != nil || strings.TrimSpace(v1.Version) == "" || len(v1.Artifactory) == 0 {
-		return ProductVersion{}, httpx.Rejection("不支持的清单格式（v1 清单缺少 version 或 artifactory）")
-	}
-	product := strings.TrimSpace(req.Product)
-	if product == "" {
-		product = strings.TrimSpace(v1.Name)
-	}
-	if product == "" {
-		product = "env-local-" + envID
-	}
-
-	// Read existing environment service catalog from delivery_services when available.
-	var services []ServiceSpec
-	if s.OpenEnvDB != nil {
-		if envDB, _, oerr := s.OpenEnvDB(ctx, envID); oerr == nil {
-			rows, qerr := envDB.QueryContext(ctx, `SELECT service_name, coalesce(app_id,''), coalesce(service_level,'3'), coalesce(template_match,''), coalesce(deploy_timeout,600)
-FROM delivery_services ORDER BY service_level, service_name`)
-			if qerr == nil {
-				for rows.Next() {
-					var name, app, lvl, tpl string
-					var timeout int
-					if rows.Scan(&name, &app, &lvl, &tpl, &timeout) == nil && name != "" {
-						tier := "M3"
-						switch strings.TrimSpace(lvl) {
-						case "1", "M1":
-							tier = "M1"
-						case "2", "M2":
-							tier = "M2"
-						}
-						if timeout <= 0 {
-							timeout = 600
-						}
-						services = append(services, ServiceSpec{
-							Name:                 name,
-							App:                  app,
-							Tier:                 tier,
-							DeployMode:           "template",
-							TemplateRef:          tpl,
-							DefaultReplicas:      1,
-							DeployTimeoutSeconds: timeout,
-						})
-					}
-				}
-				_ = rows.Err()
-				rows.Close()
-			}
-		}
-	}
-	// Fallback: synthesize services from unique service_name in artifactory if delivery_services is empty.
-	if len(services) == 0 {
-		seen := map[string]bool{}
-		for _, a := range v1.Artifactory {
-			sn := strings.TrimSpace(a.ServiceName)
-			if sn == "" || seen[sn] {
-				continue
-			}
-			seen[sn] = true
-			services = append(services, ServiceSpec{
-				Name: sn, App: product, Tier: "M3", DeployMode: "template", DefaultReplicas: 1, DeployTimeoutSeconds: 600,
-			})
-		}
-	}
-
-	sum := sha256.Sum256(raw)
-	manifestDigest := hex.EncodeToString(sum[:])
-
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return ProductVersion{}, err
-	}
-	defer tx.Rollback()
-
-	verID := store.UID()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_product_versions(
- id, product, name, version, format_version, scope, env_id, description, manifest_sha256, manifest_json, source_dir, created_by
-) VALUES($1,$2,$3,$4,1,$5,$6,$7,$8,$9,$10,$11)`,
-		verID, product, v1.Name, v1.Version, ScopeEnvLocal, envID, v1.Description, manifestDigest, raw, filepath.ToSlash(filepath.Dir(rel)), actorID,
-	); err != nil {
-		return ProductVersion{}, fmt.Errorf("环境本地版本 %s@%s 已存在或保存失败: %w", product, v1.Version, err)
-	}
-	for pos, svc := range services {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_services(
- id, version_id, service_name, app, tier, deploy_mode, template_ref, default_replicas, deploy_timeout_seconds, position
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-			store.UID(), verID, svc.Name, svc.App, svc.Tier, svc.DeployMode, svc.TemplateRef, svc.DefaultReplicas, svc.DeployTimeoutSeconds, pos,
-		); err != nil {
-			return ProductVersion{}, err
-		}
-	}
-	for idx, a := range v1.Artifactory {
-		aid := strings.TrimSpace(a.ID)
-		if aid == "" {
-			aid = fmt.Sprintf("v1-art-%d", idx+1)
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_artifacts(
- id, version_id, artifact_id, artifact_type, name, service_name, artifact_version, rel_path, pathname, tag_info, sha256, size_bytes, transferred
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,false)`,
-			store.UID(), verID, aid, a.Type, a.Name, a.ServiceName, a.Version, a.Path, a.Pathname, a.TagInfo, strings.ToLower(a.ChecksumSHA256), a.Size,
-		); err != nil {
-			return ProductVersion{}, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return ProductVersion{}, err
-	}
-	_ = recordEnvAudit(ctx, s.DB, envID, actorID, actorName, actorType, "product_version.import_v1", verID, map[string]any{
-		"product": product,
-		"version": v1.Version,
-		"scope":   ScopeEnvLocal,
-	})
-	imported, err := s.GetVersion(ctx, verID)
-	if err != nil {
-		return ProductVersion{}, err
-	}
-	if s.OnVersionImported != nil {
-		if hookErr := s.OnVersionImported(ctx, imported, actorID); hookErr != nil {
-			slog.Warn("环境本地版本已引入，但后续模板或清单同步未全部完成", "id", verID, "envId", envID, "product", imported.Product, "version", imported.Version, "error", hookErr)
-			_ = recordEnvAudit(ctx, s.DB, envID, actorID, actorName, actorType, "product_version.post_import_sync_failed", verID, map[string]any{
-				"product": imported.Product,
-				"version": imported.Version,
-				"scope":   ScopeEnvLocal,
-				"stage":   "post_import_sync",
-			})
-			imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，但当前环境自带模板或清单同步失败，请在当前环境的版本详情中重试同步")
-		}
-	}
-	return imported, nil
-}
-
 // GetVersion loads an immutable version for internal import and execution
-// callers. User-facing lookups must bind the reader via readVersions first.
+// callers. User-facing lookups go through readVersions, which hides unfinished imports.
 func (s *Service) GetVersion(ctx context.Context, versionID string) (ProductVersion, error) {
 	if !validVersionID(versionID) {
 		return ProductVersion{}, sql.ErrNoRows
@@ -723,11 +559,11 @@ func loadVersion(ctx context.Context, db versionQueryer, versionID string) (Prod
 	var pv ProductVersion
 	var upRaw, connRaw []byte
 	err := db.QueryRowContext(ctx, `SELECT
- id, product, name, version, format_version, scope, env_id, description,
+ id, product, name, version, description,
  manifest_sha256, upgrade_from, coalesce(connections,'[]'::jsonb), signed_verified, signature_alg, source_dir, created_by, created_at,
  disabled_at, disabled_by
 FROM delivery_product_versions WHERE id=$1`, versionID).Scan(
-		&pv.ID, &pv.Product, &pv.Name, &pv.Version, &pv.FormatVersion, &pv.Scope, &pv.EnvID, &pv.Description,
+		&pv.ID, &pv.Product, &pv.Name, &pv.Version, &pv.Description,
 		&pv.ManifestSHA256, &upRaw, &connRaw, &pv.SignedVerified, &pv.SignatureAlg, &pv.SourceDir, &pv.CreatedBy, &pv.CreatedAt,
 		&pv.DisabledAt, &pv.DisabledBy,
 	)
@@ -874,16 +710,16 @@ func checkVersionFileDigest(relPath, kind, content, digest string) (string, erro
 	return got, nil
 }
 
-// ListVersions returns product versions visible at platform level (envID=="") or to a specific environment.
-func (s *Service) ListVersions(ctx context.Context, envID, product string, limit int) ([]ProductVersionListItem, error) {
-	return queryVersions(ctx, s.DB, envID, product, limit, false, false)
+// ListVersions returns ready product versions without any deployment evidence.
+func (s *Service) ListVersions(ctx context.Context, product string, limit int) ([]ProductVersionListItem, error) {
+	return queryVersions(ctx, s.DB, "", product, limit, false, false)
 }
 
 // Recheck inventory and execution visibility in the same snapshot as the
 // page. Callers without a principal get the original metadata projection.
 func (s *Service) listEnvVersions(ctx context.Context, actorID, envID, product string, limit int) ([]ProductVersionListItem, error) {
 	if actorID == "" || envID == "" {
-		return s.ListVersions(ctx, envID, product, limit)
+		return s.ListVersions(ctx, product, limit)
 	}
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -912,18 +748,14 @@ func queryVersions(ctx context.Context, db versionQueryer, envID, product string
 		limit = 50
 	}
 	product = strings.TrimSpace(product)
-	filter := platformVersionFilter + ` AND ($1='' OR product=$1) ORDER BY created_at DESC, id DESC LIMIT $2`
 	args := []any{product, limit}
-	if envID != "" {
-		filter = environmentVersionFilter + ` AND ($2='' OR product=$2) ORDER BY created_at DESC, id DESC LIMIT $3`
-		args = []any{envID, product, limit}
-	}
 	// Limit visible versions first. Count the same service rows as loadVersion
 	// in this statement's snapshot, without fetching service definitions.
 	query := `WITH page AS (
- SELECT id,product,name,version,format_version,scope,env_id,description,
+ SELECT id,product,name,version,description,
         manifest_sha256,upgrade_from,signed_verified,signature_alg,created_by,created_at,disabled_at
- FROM delivery_product_versions WHERE ` + filter + `
+ FROM delivery_product_versions WHERE ` + readyVersion + ` AND ($1='' OR product=$1)
+ ORDER BY created_at DESC, id DESC LIMIT $2
  ), counts AS (
  SELECT s.version_id, count(*) AS service_count
  FROM delivery_version_services s JOIN page p ON p.id=s.version_id
@@ -933,12 +765,13 @@ func queryVersions(ctx context.Context, db versionQueryer, envID, product string
 	// absent. The platform query has no dependency on environment tables.
 	columns, joins := "NULL::bigint, NULL::boolean", ""
 	if inventory {
+		args = append(args, envID)
 		query += `, live AS (
  SELECT p.id, count(DISTINCT l.service_name) AS deployed
  FROM page p JOIN delivery_live_inventory l
-   ON l.env_id=$1 AND l.product=p.product AND l.version_id=p.id AND l.version=p.version
+   ON l.env_id=$3 AND l.product=p.product AND l.version_id=p.id AND l.version=p.version
  JOIN delivery_version_services s ON s.version_id=p.id AND s.service_name=l.service_name
- WHERE l.source_status IN ('verified','reconciled') AND l.running_replicas>0
+ WHERE l.running_replicas>0
    AND btrim(l.target_key)<>'' AND btrim(l.service_name)<>''
  GROUP BY p.id
  )`
@@ -950,7 +783,7 @@ func queryVersions(ctx context.Context, db versionQueryer, envID, product string
 		// rollbacks. A draft, verify run or manual removal is not a deploy.
 		query += `, active AS (
  SELECT DISTINCT p.id
- FROM page p JOIN delivery_v2_plan_items i ON i.env_id=$1 AND i.to_version_id=p.id AND i.to_version=p.version
+ FROM page p JOIN delivery_v2_plan_items i ON i.env_id=$3 AND i.to_version_id=p.id AND i.to_version=p.version
  JOIN delivery_version_services s ON s.version_id=p.id AND s.service_name=i.service_name
  JOIN delivery_v2_projects j ON j.id=i.project_id AND j.env_id=i.env_id AND j.product=p.product
  JOIN exec_runs r ON r.id=j.execution_run_id AND r.id=i.execution_id AND r.env_id=j.env_id AND r.source_ref=j.id
@@ -979,7 +812,7 @@ func queryVersions(ctx context.Context, db versionQueryer, envID, product string
 		var deployed sql.NullInt64
 		var deploying sql.NullBool
 		var upRaw []byte
-		if err := rows.Scan(&pv.ID, &pv.Product, &pv.Name, &pv.Version, &pv.FormatVersion, &pv.Scope, &pv.EnvID, &pv.Description,
+		if err := rows.Scan(&pv.ID, &pv.Product, &pv.Name, &pv.Version, &pv.Description,
 			&pv.ManifestSHA256, &upRaw, &pv.SignedVerified, &pv.SignatureAlg, &pv.CreatedBy, &pv.CreatedAt, &pv.DisabledAt, &pv.ServiceCount, &deployed, &deploying); err != nil {
 			return nil, err
 		}

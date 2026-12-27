@@ -45,9 +45,6 @@ func resolveReleaseEventCredential(r *http.Request, actor httpx.Actor) (releaseE
 		return releaseEventCredential{}, &httpx.ReleaseError{Status: http.StatusUnauthorized, Message: "请先登录"}
 	}
 	ctxSubject := store.SubjectTypeFromContext(r.Context())
-	if actor.SubjectType == store.SubjectTypeServiceAccount || ctxSubject == store.SubjectTypeServiceAccount {
-		return releaseEventCredential{}, &httpx.ReleaseError{Status: http.StatusUnauthorized, Message: "服务账号访问令牌已停用"}
-	}
 	if actor.SubjectType != "" && ctxSubject != "" && actor.SubjectType != ctxSubject {
 		return releaseEventCredential{}, &httpx.ReleaseError{Status: http.StatusUnauthorized, Message: "访问凭据状态不一致"}
 	}

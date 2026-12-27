@@ -44,7 +44,7 @@ func admit(r *http.Request, tx *sql.Tx, scope catalog.Scope) error {
  WHERE u.id=$2 AND u.account_status='active' AND e.deleted_at IS NULL AND NOT e.maintenance_readonly
  AND to_regclass('cmdb_instances')=to_regclass(quote_ident(s.namespace)||'.cmdb_instances')
  FOR SHARE OF u,e,s`, scope.Env, actor.ID).Scan(&admin)
-	if errors.Is(err, sql.ErrNoRows) || actor.SubjectType == store.SubjectTypeServiceAccount {
+	if errors.Is(err, sql.ErrNoRows) {
 		return &httpx.ReleaseError{Status: 403, Message: "当前环境或账号不可用"}
 	}
 	if err != nil {

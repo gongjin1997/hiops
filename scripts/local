@@ -215,7 +215,7 @@ if [[ -n "${HIOPS_AGENT_NODE_ID:-}" && -n "${HIOPS_AGENT_TOKEN_FILE:-}" ]];then
  node_env=()
  container_settings node_env HIOPS_AGENT_SERVER HIOPS_AGENT_NODE_ID HIOPS_AGENT_TOKEN_FILE HIOPS_AGENT_ROOT \
   HIOPS_AGENT_ALLOW_HTTP HIOPS_AGENT_REPORT_INVENTORY HIOPS_AGENT_EXCHANGE_ROOT HIOPS_AGENT_EXCHANGE_PREFIX \
-  HIOPS_AGENT_OPERATIONS_FILE HIOPS_AGENT_PEER_CHECKS_FILE HIOPS_AGENT_SERVICES_FILE
+  HIOPS_AGENT_PEER_CHECKS_FILE HIOPS_AGENT_SERVICES_FILE
  launch hiops-agent "$agent" ./cmd/hiops-agent \
   --mount "type=bind,src=$state/secrets,dst=/run/secrets,readonly" \
   --mount "type=bind,src=$state/node,dst=/node" \

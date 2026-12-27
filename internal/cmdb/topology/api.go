@@ -26,7 +26,6 @@ func (a API) Register(m *http.ServeMux) {
 	a.Handle(m, http.MethodGet, base, perm.PermCMDBAssetRead, "查询环境业务拓扑节点树", a.list, nil, nil)
 	a.Handle(m, http.MethodPost, base, perm.PermCMDBAssetWrite, "新建环境业务拓扑节点", a.create, CMDBTopologyNodeRequest{}, CMDBTopologyNodeResult{})
 	a.Handle(m, http.MethodPut, base+"/{id}", perm.PermCMDBAssetWrite, "修改环境业务拓扑节点", a.update, CMDBTopologyUpdateRequest{}, CMDBTopologyUpdateResult{})
-	a.Handle(m, http.MethodPut, base+"/{id}/name", perm.PermCMDBAssetWrite, "重命名环境业务拓扑节点", a.rename, CMDBTopologyRenameRequest{}, CMDBTopologyRenameResult{})
 	a.Handle(m, http.MethodDelete, base+"/{id}", perm.PermCMDBAssetWrite, "删除环境业务拓扑节点", a.remove, nil, nil)
 }
 
@@ -63,18 +62,8 @@ type CMDBTopologyUpdateResult struct {
 	Description string `json:"description" label:"节点说明"`
 }
 
-type CMDBTopologyRenameRequest struct {
-	Name         string `json:"name" label:"新名称" required:"true" minLength:"1" pattern:"\\S" desc:"去除首尾空白后必填"`
-	ExpectedName string `json:"expectedName" label:"原名称" required:"true" minLength:"1" pattern:"\\S" desc:"上次读到的节点名称，去除首尾空白后与锁内原名比较"`
-}
-
-type CMDBTopologyRenameResult struct {
-	catalog.Meta
-	Name string `json:"name" label:"节点名称" required:"true" minLength:"1" pattern:"\\S"`
-}
-
 func init() {
-	c := catalog.NewContract("cmdb_topology_v1", CMDBTopologyNodeRequest{}, CMDBTopologyNodeResult{}, CMDBTopologyRenameRequest{}, CMDBTopologyRenameResult{}, CMDBTopologyUpdateRequest{}, CMDBTopologyUpdateResult{})
+	c := catalog.NewContract("cmdb_topology_v1", CMDBTopologyNodeRequest{}, CMDBTopologyNodeResult{}, CMDBTopologyUpdateRequest{}, CMDBTopologyUpdateResult{})
 	for name := range c.Schemas {
 		schema, props := c.Schema(name)
 		schema["additionalProperties"] = false
@@ -105,10 +94,6 @@ func init() {
 	c.Ops["PUT "+base+"/{id}"] = openapi.OperationOverride{
 		RequestSchema: "CMDBTopologyUpdateRequest", ResponseSchema: "CMDBTopologyUpdateResult", SuccessStatus: "200",
 		Description: "修改当前环境独立节点的名称、上级、层级和说明，请求体最多 64 KiB。原名已变或名称引用可能受影响时返回 409，请先重新读取。按业务节点圈定主机的动态分组包含下级节点，移动节点会改变它们的成员。",
-	}
-	c.Ops["PUT "+base+"/{id}/name"] = openapi.OperationOverride{
-		RequestSchema: "CMDBTopologyRenameRequest", ResponseSchema: "CMDBTopologyRenameResult", SuccessStatus: "200",
-		Description: "重命名当前环境独立节点，正文最多 64 KiB。原名已变或名称引用可能受影响时返回 409，请先重新读取。结果未确认时不要自动重发。",
 	}
 	c.Register()
 }
@@ -198,33 +183,6 @@ func (a API) update(w http.ResponseWriter, r *http.Request) {
 		result.Name, result.ParentID = in.Name, catalog.FirstText(node, "parentId", "parent_id")
 		result.Level, result.Description = catalog.FirstText(node, "level"), catalog.FirstText(node, "description")
 		return err
-	}) {
-		httpx.WriteJSON(w, http.StatusOK, result)
-	}
-}
-
-func (a API) rename(w http.ResponseWriter, r *http.Request) {
-	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
-	}
-	body, ok := httpx.ReadJSONObject(w, r, catalog.MaxBodyBytes, false)
-	if !ok {
-		return
-	}
-	in := CMDBTopologyRenameRequest{
-		Name:         body.Label("name", "新名称", true),
-		ExpectedName: body.Label("expectedName", "原名称", true),
-	}
-	body.Only("name", "expectedName")
-	if !body.OK(w) {
-		return
-	}
-	id := r.PathValue("id")
-	result := CMDBTopologyRenameResult{Name: in.Name}
-	if (tree{scope}).write(w, r, func(tx *sql.Tx) error {
-		result.Meta = scope.Stamp(id)
-		return tree{scope}.rename(r.Context(), tx, id, in.ExpectedName, in.Name, result.UpdatedAt)
 	}) {
 		httpx.WriteJSON(w, http.StatusOK, result)
 	}

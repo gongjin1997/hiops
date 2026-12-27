@@ -5,13 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"hiops/internal/agent"
-	"hiops/internal/app"
 	"sync/atomic"
-
-	"hiops/internal/delivery/engineering"
-	"hiops/internal/delivery/workflow"
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/observe"
@@ -23,14 +18,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/user"
-	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/lib/pq"
 )
 
 // A release-mode service whose bound release cannot be registered fails with the release's own
@@ -95,26 +86,8 @@ func TestServiceChecksWithRealAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	scriptContent := "#!/bin/sh\necho \"smoke-passed-$TARGET\"\nexit 0\n"
-	scriptFile := filepath.Join(agentRoot, "smoke_check.sh")
-	if err := os.WriteFile(scriptFile, []byte(scriptContent), 0600); err != nil {
-		t.Fatal(err)
-	}
 	sum := sha256.Sum256([]byte(scriptContent))
 	scriptDigest := hex.EncodeToString(sum[:])
-
-	opsFile := filepath.Join(agentRoot, "registered_ops.json")
-	rawOps, _ := json.Marshal([]map[string]any{{
-		"application": "main",
-		"environment": "staging",
-		"executeUser": curUser.Username,
-		"sha256":      scriptDigest,
-		"scriptType":  "shell",
-		"file":        scriptFile,
-		"parameters":  map[string]string{"TARGET": `[a-z0-9-]+`},
-	}})
-	if err := os.WriteFile(opsFile, rawOps, 0600); err != nil {
-		t.Fatal(err)
-	}
 
 	if _, err := envDB.Exec(`INSERT INTO ops_scripts(id,appid,script_name,script_desc,type,content,sha256,execute_user,param_rules,script_status,parameters,grade,created_by,created_date,approved_by,approved_at)
  VALUES('chk-script-1','main','checkout-smoke','调测脚本','shell',$1,$2,$3,'{"TARGET":"[a-z0-9-]+"}'::jsonb,'approved','[{"key":"TARGET","desc":"目标"}]','ordinary','initial-admin',now(),'initial-admin',now())`, scriptContent, scriptDigest, curUser.Username); err != nil {
@@ -131,12 +104,11 @@ func TestServiceChecksWithRealAgent(t *testing.T) {
 	agentDone := make(chan error, 1)
 	go func() {
 		agentDone <- agent.Run(agentCtx, agent.Options{
-			Root:           agentRoot,
-			ServerURL:      api.URL,
-			NodeID:         "check-node-1",
-			Token:          nodeToken,
-			OperationsFile: opsFile,
-			PollInterval:   25 * time.Millisecond,
+			Root:         agentRoot,
+			ServerURL:    api.URL,
+			NodeID:       "check-node-1",
+			Token:        nodeToken,
+			PollInterval: 25 * time.Millisecond,
 		})
 	}()
 	defer func() {
@@ -408,128 +380,8 @@ func TestAPICallRuleAddressIsNormalized(t *testing.T) {
 	}
 }
 
-// TestMigrationV142ThreeWayPostgres verifies Migration v142 across fresh install,
-// idempotent replay, and step upgrade from v141 with existing rows (开发指南「加一张表或改表」).
-func TestMigrationV142ThreeWayPostgres(t *testing.T) {
-	ctx := t.Context()
-
-	// 1. Fresh install + 2. Idempotent replay.
-	s, _ := projectionServer(t, Options{
-		Delivery: delivwire.Options{CredentialKey: strings.Repeat("53", 32)},
-	})
-	envDB := mainEnvDB(t, s)
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO delivery_services(id,service_name,service_level,app_id,template_match,deploy_timeout)
- VALUES('v142-svc','svc-v142','1','main','m-v142',7200)`); err != nil {
-		t.Fatalf("insert delivery_services with deploy_timeout on fresh install: %v", err)
-	}
-	if _, err := envDB.ExecContext(ctx, engineering.ReliabilitySchema); err != nil {
-		t.Fatalf("idempotent replay of v142 failed: %v", err)
-	}
-	var gotTimeout int
-	if err := envDB.QueryRowContext(ctx, `SELECT deploy_timeout FROM delivery_services WHERE id='v142-svc'`).Scan(&gotTimeout); err != nil || gotTimeout != 7200 {
-		t.Fatalf("v142 replay lost deploy_timeout: got %d err=%v", gotTimeout, err)
-	}
-
-	// 3. Step upgrade from v141 with pre-existing data via real New() startup.
-	upgradeDB := environmentTestDB(t)
-	allMigrations := schemaMigrations()
-	var upTo140 []store.Migration
-	var v141 store.Migration
-	for _, m := range allMigrations {
-		if m.Version <= 140 {
-			upTo140 = append(upTo140, m)
-		} else if m.Version == 141 {
-			v141 = m
-		}
-	}
-	if v141.Version != 141 {
-		t.Fatal("missing migration v141")
-	}
-	tx140, err := upgradeDB.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(ctx, tx140, upTo140); err != nil {
-		tx140.Rollback()
-		t.Fatalf("apply migrations 1..140: %v", err)
-	}
-	if _, err := tx140.ExecContext(ctx, `INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('initial-admin','admin','平台管理员','dummy',true) ON CONFLICT DO NOTHING;
-INSERT INTO env_environments(id,name) VALUES('main','默认环境') ON CONFLICT DO NOTHING;
-INSERT INTO delivery_services(id,service_name,service_level,app_id,template_match) VALUES('pre-svc','svc-pre','1','main','m-pre');
-INSERT INTO delivery_projects(id,name,version) VALUES('pre-proj','Pre','1');
-INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,app_id,deploy_type,deploy_level,batch_id,status) VALUES('pre-log','pre-proj','m-pre','svc-pre','main','appDeploy','M1',1,'run');
-INSERT INTO delivery_engineering_runs(id,project,task_key,stage,level,actor,state) VALUES('pre-run','pre-proj','singleTaskId_pre-log','deploy','M1','admin','running');
-INSERT INTO delivery_engineering_items(run_id,service,position,state,inputs,receipt) VALUES('pre-run','pre-log',0,'watch','{}','{}')`); err != nil {
-		tx140.Rollback()
-		t.Fatalf("seed pre-v141/v142 data: %v", err)
-	}
-	if err := store.ApplyMigrations(ctx, tx140, []store.Migration{v141}); err != nil {
-		tx140.Rollback()
-		t.Fatalf("apply migration v141: %v", err)
-	}
-	if err := tx140.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	// Start real server -> upgrades registered env_storages from v141 to v142.
-	upSrv, err := New(ctx, upgradeDB, Options{
-		AdminPassword:  testEnvironmentPassword,
-		EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"),
-		Delivery:       delivwire.Options{CredentialKey: strings.Repeat("53", 32)},
-	})
-	if err != nil {
-		t.Fatalf("step upgrade to v142 via New() failed: %v", err)
-	}
-	defer upSrv.Close()
-
-	var schemaVer int
-	if err := upgradeDB.QueryRowContext(ctx, `SELECT schema_version FROM env_storages WHERE environment_id='main'`).Scan(&schemaVer); err != nil || schemaVer < 142 {
-		t.Fatalf("expected main env schema_version >= 142 after upgrade, got %d err=%v", schemaVer, err)
-	}
-	upEnvDB := mainEnvDB(t, upSrv)
-	if _, err := upEnvDB.ExecContext(ctx, `UPDATE delivery_engineering_items SET state='unconfirmed', error_count=2, last_error='probe' WHERE run_id='pre-run' AND service='pre-log'`); err != nil {
-		t.Fatalf("expected unconfirmed & error columns valid after v142 upgrade: %v", err)
-	}
-	var errCount int
-	var svcName string
-	if err := upEnvDB.QueryRowContext(ctx, `SELECT error_count FROM delivery_engineering_items WHERE run_id='pre-run' AND service='pre-log'`).Scan(&errCount); err != nil || errCount != 2 {
-		t.Fatalf("unexpected error_count after v142 upgrade: %d %v", errCount, err)
-	}
-	if err := upEnvDB.QueryRowContext(ctx, `SELECT service_name FROM delivery_services WHERE id='pre-svc'`).Scan(&svcName); err != nil || svcName != "svc-pre" {
-		t.Fatalf("pre-v142 delivery_services row lost: %q %v", svcName, err)
-	}
-}
-
-// v149 created one control-plane table shared by all environments. Check the
-// actual search path as well as the registry so a shadow table cannot hide it.
-func checkV174Projects(t *testing.T, s *Server, envIDs ...string) {
-	t.Helper()
-	ctx := t.Context()
-	var tableID int64
-	if err := s.DB.QueryRowContext(ctx, "SELECT 'delivery_v2_projects'::regclass::oid").Scan(&tableID); err != nil {
-		t.Fatal(err)
-	}
-	for _, envID := range envIDs {
-		db, err := s.OpenEnvironmentDB(ctx, envID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var version int
-		var visibleID int64
-		var hasPause bool
-		err = db.QueryRowContext(ctx, `SELECT schema_version, 'delivery_v2_projects'::regclass::oid,
- EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='delivery_v2_projects'::regclass
-         AND attname='pause_after_services' AND NOT attisdropped)
- FROM env_storages WHERE environment_id=$1 AND namespace=current_schema()`, envID).Scan(&version, &visibleID, &hasPause)
-		if err != nil || hasPause || visibleID != tableID || version < 174 {
-			t.Fatalf("env %s: version=%d pause_after_services=%t shared=%t err=%v", envID, version, hasPause, visibleID == tableID, err)
-		}
-	}
-}
-
-func TestMigrationV174FreshInstallPostgres(t *testing.T) {
+func TestFreshInstallHasNoOldObjectNamesPostgres(t *testing.T) {
 	s, _ := projectionServer(t, Options{})
-	checkV174Projects(t, s, "main")
 	var retired int
 	err := s.DB.QueryRowContext(t.Context(), `WITH scopes AS (
  SELECT oid FROM pg_namespace WHERE nspname=current_schema() OR nspname IN (SELECT namespace FROM env_storages)
@@ -542,163 +394,5 @@ func TestMigrationV174FreshInstallPostgres(t *testing.T) {
 SELECT count(*) FROM objects WHERE name ~ $1`, "^("+store.BootstrapTablePrefix+"|legacy_|relay_)").Scan(&retired)
 	if err != nil || retired != 0 {
 		t.Fatalf("objects with old prefixes=%d err=%v", retired, err)
-	}
-}
-
-func TestMigrationV174ReplayPostgres(t *testing.T) {
-	s, _ := projectionServer(t, Options{})
-	ctx := t.Context()
-	migrations := app.SchemaMigrations()
-	i := slices.IndexFunc(migrations, func(m store.Migration) bool { return m.Version == 174 })
-	if i < 0 || migrations[i].PerEnvironment {
-		t.Fatal("expected control-plane migration 174")
-	}
-	// Replay the DDL itself too. The normal runner skips recorded versions.
-	if _, err := s.DB.ExecContext(ctx, migrations[i].DDL); err != nil {
-		t.Fatal(err)
-	}
-	if err := app.MigrateSchema(ctx, s.DB, "main"); err != nil {
-		t.Fatal(err)
-	}
-	var checksum string
-	err := s.DB.QueryRowContext(ctx, "SELECT checksum FROM store_schema_versions WHERE version=174").Scan(&checksum)
-	if err != nil || checksum != store.TokenDigest(migrations[i].DDL) {
-		t.Fatalf("v174 checksum=%q err=%v", checksum, err)
-	}
-	checkV174Projects(t, s, "main")
-}
-
-func TestMigrationV174UpgradeFrom173Postgres(t *testing.T) {
-	ctx := t.Context()
-	db := environmentTestDB(t)
-	migrations := app.SchemaMigrations()
-	last := slices.IndexFunc(migrations, func(m store.Migration) bool { return m.Version == 173 })
-	if last < 0 {
-		t.Fatal("missing v173")
-	}
-	// Install both the control plane and a registered environment at v173.
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if err := store.ApplyMigrations(ctx, tx, migrations[:last+1]); err != nil {
-		t.Fatal(err)
-	}
-	var base string
-	if err := tx.QueryRowContext(ctx, "SELECT current_schema()").Scan(&base); err != nil {
-		t.Fatal(err)
-	}
-	ns := environmentNamespace(base, "before")
-	if _, err := tx.ExecContext(ctx, "CREATE SCHEMA "+pq.QuoteIdentifier(ns)); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.WithEnvironmentTables(ctx, tx, ns, func() error {
-		for _, m := range migrations[:last+1] {
-			if m.PerEnvironment {
-				if _, err := tx.ExecContext(ctx, m.DDL); err != nil {
-					return fmt.Errorf("environment migration %d: %w", m.Version, err)
-				}
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(ctx, `
-INSERT INTO env_environments(id,name) VALUES('before','升级前环境');
-INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,selected_services,force_reinstall_services,
- pause_after_services,description,plan_digest,plan_frozen,created_by)
-VALUES('old','before','升级样本','sample-erp','deploy','stopped','["svc-a","svc-b"]','["svc-b"]',
- '["svc-a"]','保留说明','digest',true,'operator');
-INSERT INTO delivery_k8s_manifest_revisions(id,env_id,service_name,revision,status,content,content_sha256)
-VALUES('rev-1','before','svc-a',1,'active','kind: ConfigMap',encode(sha256('kind: ConfigMap'::bytea),'hex'));
-INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,target_kind,action,manifest_revision_id)
-VALUES('item','old','before','svc-a','svc-a','container','install','rev-1');
-INSERT INTO delivery_v2_events(project_id,env_id,event_type,message) VALUES('old','before','project.created','保留事件');
-CREATE VIEW depends_on_pause AS SELECT pause_after_services FROM delivery_v2_projects`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO env_storages(environment_id,namespace,schema_version) VALUES('before',$1,173)", ns); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	snapshot := func() string {
-		t.Helper()
-		var data string
-		err := db.QueryRowContext(ctx, `SELECT jsonb_build_array(
- (SELECT jsonb_agg(to_jsonb(p)-'pause_after_services' ORDER BY id) FROM delivery_v2_projects p),
- (SELECT jsonb_agg(to_jsonb(i)-'template_version'-'plan_issue' ORDER BY id) FROM delivery_v2_plan_items i),
- (SELECT jsonb_agg(r ORDER BY id) FROM delivery_k8s_manifest_revisions r),
- (SELECT jsonb_agg(e ORDER BY seq) FROM delivery_v2_events e),
- (SELECT jsonb_agg(v ORDER BY version) FROM store_schema_versions v WHERE version<=173))::text`).Scan(&data)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return data
-	}
-	before := snapshot()
-	// A dependency must abort the upgrade without cascading or advancing the version.
-	if err := app.MigrateSchema(ctx, db, "main"); err == nil || !strings.Contains(err.Error(), "174") {
-		t.Fatalf("expected migration 174 to reject a dependent view, got %v", err)
-	}
-	var intact bool
-	err = db.QueryRowContext(ctx, `SELECT (SELECT max(version) FROM store_schema_versions)=173
- AND (SELECT schema_version FROM env_storages WHERE environment_id='before')=173
- AND (SELECT pause_after_services FROM depends_on_pause)='["svc-a"]'::jsonb`).Scan(&intact)
-	if err != nil || !intact {
-		t.Fatalf("rollback failed to preserve the v173 data and version: %v", err)
-	}
-	if _, err := db.ExecContext(ctx, "DROP VIEW depends_on_pause"); err != nil {
-		t.Fatal(err)
-	}
-	if err := app.MigrateSchema(ctx, db, "main"); err != nil {
-		t.Fatal(err)
-	}
-	if snapshot() != before {
-		t.Fatal("upgrade changed other project fields, plan items, manifest revisions, events or published migration records")
-	}
-	// v181 adds a column to plans that predate version snapshots.
-	// Check the original row separately: a missing row or NULL must fail.
-	var emptyVersion bool
-	if err := db.QueryRowContext(ctx, `SELECT template_version IS NOT NULL AND template_version=''
- FROM delivery_v2_plan_items WHERE id='item' AND project_id='old' AND env_id='before'`).Scan(&emptyVersion); err != nil || !emptyVersion {
-		t.Fatalf("expected the original plan item with an empty template_version after upgrade: %v", err)
-	}
-	// Verify propagation before New or OpenEnvironmentDB can upgrade storage on demand.
-	var version int
-	if err := db.QueryRowContext(ctx, "SELECT schema_version FROM env_storages WHERE environment_id='before'").Scan(&version); err != nil || version < 174 {
-		t.Fatalf("registered environment version=%d err=%v", version, err)
-	}
-	s, err := New(ctx, db, Options{AdminPassword: testEnvironmentPassword})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	h := s.Handler(nil)
-	admin := loginProjectionUser(t, h, "admin")
-	newEnv := createProjectionEnvironment(t, h, admin, "升级后环境")
-	checkV174Projects(t, s, "before", "main", newEnv)
-	var old workflow.Project
-	identityRequest(t, h, http.MethodGet, "/api/v1/environments/before/delivery/projects/old", nil, admin, http.StatusOK, &old)
-	if old.Status != workflow.StatusStopped || !old.PlanFrozen || len(old.PlanItems) != 1 || old.PlanItems[0].ManifestRevisionID != "rev-1" {
-		t.Fatal("upgraded project lost its stopped state, frozen plan or manifest revision")
-	}
-	basePath := "/api/v1/environments/" + newEnv + "/delivery/projects"
-	identityRequest(t, h, http.MethodGet, basePath+"/old", nil, admin, http.StatusNotFound, nil)
-	var project workflow.Project
-	identityRequest(t, h, http.MethodPost, basePath, map[string]any{
-		"name": "升级样本", "product": "sample-erp", "scenario": workflow.ScenarioDialingTest,
-		"description": "新建", "selectedServices": []string{"svc-a"},
-	}, admin, http.StatusCreated, &project)
-	path := basePath + "/" + project.ID
-	identityRequest(t, h, http.MethodPatch, path, map[string]string{"description": "已编辑"}, admin, http.StatusOK, nil)
-	var detail workflow.Project
-	identityRequest(t, h, http.MethodGet, path, nil, admin, http.StatusOK, &detail)
-	if project.Description != "新建" || detail.ID != project.ID || detail.EnvID != newEnv ||
-		detail.Description != "已编辑" || !slices.Equal(detail.SelectedServices, []string{"svc-a"}) {
-		t.Fatal("project configuration did not round-trip in the new environment")
 	}
 }

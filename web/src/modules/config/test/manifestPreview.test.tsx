@@ -7,18 +7,15 @@ import { MemoryRouter } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { manifestClusterState } from '@/lib/env/manifestCluster'
-import { containerServices, visibleVersions } from '../manifestCatalog'
 import type { K8sManifestRevision } from '../api'
 import { ManifestPreviewPane } from '../sections/ManifestPreview'
 
-const local = { id: 'v1', product: 'test', version: '1.2', scope: 'env_local', envId: 'lab' }
-const platform = { ...local, id: 'v2', scope: 'platform', envId: '' }
-const service = { name: 'web + 批次', deployMode: 'container' }
-const detail = { ...local, services: [service, service, { name: 'job', deployMode: 'template' }] }
+const version = { id: 'v1', product: 'test', version: '1.2', name: '' }
+const service = 'web + 批次'
 const revision: K8sManifestRevision = {
   id: 'r',
   status: 'active',
-  serviceName: service.name,
+  serviceName: service,
   envId: 'lab',
   revision: 2,
   sourceKind: 'manual',
@@ -27,7 +24,7 @@ const revision: K8sManifestRevision = {
   createdAt: '',
 }
 const path =
-  '/api/v1/environments/lab/k8s/manifests/' + encodeURIComponent(service.name) + '/preview'
+  '/api/v1/environments/lab/k8s/manifests/' + encodeURIComponent(service) + '/preview'
 const answer = {
   objects: [
     {
@@ -55,7 +52,7 @@ const cluster = {
   configured: true,
 }
 
-describe('集群和服务候选', () => {
+describe('集群状态', () => {
   it('环境相符且已登记时，即使测试失败也允许预览', () => {
     expect(manifestClusterState('lab', cluster)).toBe('ready')
     expect(manifestClusterState('lab', { ...cluster, enabled: false, configured: false })).toBe(
@@ -68,26 +65,6 @@ describe('集群和服务候选', () => {
     expect(manifestClusterState('lab', { ...cluster, kind: 'oci_registry' })).toBe('unknown')
     expect(manifestClusterState('lab', { ...cluster, source: 'platform' })).toBe('unknown')
     expect(manifestClusterState('lab')).toBe('unknown')
-  })
-  it('只在可见版本内匹配提议来源的产品', () => {
-    const other = { ...platform, id: 'third', product: 'another' }
-    const foreign = { ...local, id: 'fourth', envId: 'elsewhere' }
-    expect(visibleVersions('lab', [local, platform, other, foreign], local.id)).toEqual([
-      local,
-      platform,
-    ])
-    expect(visibleVersions('lab', [local, platform, other, foreign])).toEqual([
-      local,
-      platform,
-      other,
-    ])
-  })
-  it('只允许选定版本里的容器服务，去重并排除过期详情', () => {
-    expect(containerServices('lab', local, detail)).toEqual([service.name])
-    expect(containerServices('lab', platform, detail)).toEqual([])
-    expect(containerServices('lab', local, { ...detail, status: 'importing' })).toEqual([])
-    expect(containerServices('lab', local, { ...detail, envId: 'alt' })).toEqual([])
-    expect(containerServices('lab', local, { ...detail, product: 'other' })).toEqual([])
   })
 })
 
@@ -135,9 +112,12 @@ beforeEach(() => {
   vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => style(el))
   vi.stubGlobal('fetch', (uri: string, init: RequestInit) => {
     const u = new URL(uri, 'http://localhost')
-    if (u.pathname === path + '/versions') return Response.json({ items: [{ ...local, name: '' }] })
+    if (u.pathname === path + '/versions') return Response.json({ items: [version] })
     if (u.pathname === path + '/snapshots') return Response.json({ items: [] })
-    if (u.pathname === '/api/v1/system/product-versions/v1') return Response.json(detail)
+    if (u.pathname === '/api/v1/system/product-versions/v1') return Response.json({
+        ...version,
+        services: [{ name: service, deployMode: 'container' }],
+      })
     return preview(uri, init)
   })
   preview.mockReset()

@@ -10,11 +10,11 @@ import (
 func TestInventoryTargetIndexMigrationPostgres(t *testing.T) {
 	migrations := app.SchemaMigrations()
 	i := 0
-	for i < len(migrations) && migrations[i].Version < 202 {
+	for i < len(migrations) && migrations[i].Version < 204 {
 		i++
 	}
-	if i == 0 || i == len(migrations) || migrations[i].Version != 202 || migrations[i-1].Version != 201 || migrations[i].PerEnvironment {
-		t.Fatal("expected a platform index migration following 201")
+	if i == 0 || i == len(migrations) || migrations[i].Version != 204 || migrations[i-1].Version != 203 || migrations[i].PerEnvironment {
+		t.Fatal("expected a platform index migration following 203")
 	}
 	for _, mode := range []string{"fresh", "upgrade"} {
 		t.Run(mode, func(t *testing.T) {

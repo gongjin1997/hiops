@@ -152,15 +152,15 @@ func TestSitePlanCertificateWritePostgres(t *testing.T) {
 func sitePlanVersions(t *testing.T) *sampleproduct.ClusterHarness {
 	t.Helper()
 	h := sampleproduct.NewClusterHarness(t, 0)
-	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_product_versions(id,product,version,format_version,scope,env_id,status,manifest_sha256) VALUES
- ('shared','app','1',2,'platform','','ready',repeat('a',64)),
- ('local','app','2',1,'env_local',$1,'ready',repeat('b',64)),
- ('unready','app','3',1,'env_local',$1,'importing',repeat('c',64)),
- ('unrelated','app','4',1,'env_local','another','ready',repeat('d',64))`, h.EnvID); err != nil {
+	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256) VALUES
+ ('shared','app','1','ready',repeat('a',64)),
+ ('next','app','2','ready',repeat('b',64)),
+ ('unready','app','3','importing',repeat('c',64)),
+ ('unrelated','other-product','4','ready',repeat('d',64))`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_version_params(id,version_id,param_key,param_type,required)
- VALUES('p1','shared','PORT','int',true),('p2','local','PORT','int',true)`); err != nil {
+ VALUES('p1','shared','PORT','int',true),('p2','next','PORT','int',true)`); err != nil {
 		t.Fatal(err)
 	}
 	return h
@@ -192,7 +192,7 @@ func TestSitePlanVersionSelectionPostgres(t *testing.T) {
  (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action='site.plan.save')`, h.EnvID).Scan(&count); err != nil || count != 0 {
 		t.Errorf("inapplicable version made %d writes: %v", count, err)
 	}
-	for _, id := range []string{"shared", "local"} {
+	for _, id := range []string{"shared", "next"} {
 		req := sitePlanInput("")
 		req.VersionID = id
 		var plan site.SitePlanView
@@ -220,11 +220,11 @@ func TestSitePlanVersionInputsPostgres(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
-	view, err := svc.GetSitePlan(ctx, h.EnvID, "", "local")
+	view, err := svc.GetSitePlan(ctx, h.EnvID, "", "next")
 	if err != nil || view.Product != "app" || len(view.ValidationErrors) != 1 {
 		t.Fatalf("planning projection lost version requirements: product=%q validation=%d err=%v", view.Product, len(view.ValidationErrors), err)
 	}
-	req := site.SavePlanRequest{VersionID: "local", Parameters: []site.ParamValueInput{{Key: "PORT", Value: "8080"}}}
+	req := site.SavePlanRequest{VersionID: "next", Parameters: []site.ParamValueInput{{Key: "PORT", Value: "8080"}}}
 	view, err = svc.SaveSitePlan(ctx, h.EnvID, req, "actor", "actor", "user")
 	if err != nil || view.Product != "app" || len(view.ValidationErrors) != 0 || len(view.Parameters) != 1 {
 		t.Fatalf("save projection failed: product=%q err=%v", view.Product, err)
@@ -278,7 +278,7 @@ func TestSitePlanSensitiveEditPostgres(t *testing.T) {
 	check(save("shared", "global-a", "local-a", "shop"), "global-a", "local-a", "shop")
 	check(save("shared", "", "", ""), "global-a", "local-a", "")
 	check(save("", "global-b", "", ""), "global-b", "local-a", "")
-	check(save("local", "", "local-b", "sales"), "global-b", "local-b", "sales")
+	check(save("next", "", "local-b", "sales"), "global-b", "local-b", "sales")
 	var stored, history, unsafe int
 	if err := h.DB.QueryRowContext(ctx, `SELECT
  (SELECT count(*) FROM delivery_site_param_values WHERE env_id=$1 AND product='app' AND param_key='LOGIN' AND sensitive AND value_text LIKE 'sealed:%'),
@@ -303,7 +303,7 @@ func TestSitePlanSensitiveDefinitionPostgres(t *testing.T) {
 	}
 	save("shared", "original")
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_version_params(id,version_id,param_key,param_type,required)
- VALUES('private','local','LABEL','secret',true)`); err != nil {
+ VALUES('private','next','LABEL','secret',true)`); err != nil {
 		t.Fatal(err)
 	}
 	assertMasked := func(v site.SitePlanView) {
@@ -318,12 +318,12 @@ func TestSitePlanSensitiveDefinitionPostgres(t *testing.T) {
 		}
 		t.Error("missing protected entry")
 	}
-	view, err := svc.GetSitePlan(ctx, h.EnvID, "app", "local")
+	view, err := svc.GetSitePlan(ctx, h.EnvID, "app", "next")
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertMasked(view)
-	assertMasked(save("local", ""))
+	assertMasked(save("next", ""))
 	values, err := readSavedValues(t, h, "app")
 	if err != nil || values["environment||LABEL"] != "original" {
 		t.Fatal("a definition change must retain the existing value")

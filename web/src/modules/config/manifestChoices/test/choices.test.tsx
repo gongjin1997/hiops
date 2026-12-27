@@ -26,9 +26,7 @@ const active = {
   id: 'v1',
   version: '1.0',
   name: 'sample',
-  scope: 'env_local',
   product: 'p',
-  envId: env,
 }
 const detail = { ...active, services: [{ name: service, deployMode: 'container' }] }
 const choice = { value: active.id, label: 'p · 1.0 · sample' }
@@ -204,15 +202,12 @@ it('预览响应到达前撤权并恢复不会显示旧结果', async () => {
 
 it.each([
   { id: 'other' },
-  { envId: 'elsewhere' },
-  { status: 'draft' },
   { product: 'new' },
   { version: '9' },
-  { scope: 'platform', envId: 'lab' },
   { services: {} },
 ])('新建版本详情不一致 %#', async (patch) => {
   vi.stubGlobal('fetch', () => respond({ ...detail, ...patch }))
-  await expect(readServices(env, choice, options.signal)).rejects.toThrow(M.changed)
+  await expect(readServices(choice, options.signal)).rejects.toThrow(M.changed)
 })
 it('只使用本版容器服务名，重名去重，过滤非容器和无效路径', async () => {
   const app = detail.services[0]
@@ -228,7 +223,7 @@ it('只使用本版容器服务名，重名去重，过滤非容器和无效路�
       ],
     }),
   )
-  await expect(readServices(env, choice, options.signal)).resolves.toEqual(['web'])
+  await expect(readServices(choice, options.signal)).resolves.toEqual(['web'])
 })
 it('current 不读工程，快照检索按原编号查到后页', async () => {
   const token = 'cursor + /'

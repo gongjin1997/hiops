@@ -308,7 +308,7 @@ func TestW04AccountLegacyRegistrationCompatibilityAndBoundariesPostgres(t *testi
 			if err != nil {
 				t.Fatal(err)
 			}
-			bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, "main", "main", h, "staging", key, 1, false)
+			bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, "main", "main", h, "staging", key, 1)
 			tx.Rollback()
 			if err != nil || agentproto.VerifyScriptRegistry(&bundle, h, key, 1) != nil {
 				t.Fatalf("build/verify signed bundle for %s: %v", h, err)
@@ -559,7 +559,7 @@ func TestW04AccountLegacyRegistrationCompatibilityAndBoundariesPostgres(t *testi
 	f.api("retry-revoked-leg-denied", "POST", "stacks/"+stFreezeLeg["id"].(string)+"/actions/retry", doc{"rationale": "check"}, 422)
 
 	// Global zero-secret audit across all 9 DB tables.
-	for _, table := range []string{"deploy_templates", "exec_steps", "exec_runs", "exec_targets", "exec_attempts", "ops_jobs", "ops_basic_jobs", "ops_basic_targets", "ops_task_logs"} {
+	for _, table := range []string{"deploy_templates", "exec_steps", "exec_runs", "exec_targets", "exec_attempts", "ops_jobs", "ops_basic_jobs", "ops_basic_targets"} {
 		var count int
 		if err := f.db.QueryRow("SELECT count(*) FROM "+table+" m WHERE strpos(to_jsonb(m)::text,$1)>0 OR strpos(to_jsonb(m)::text,$2)>0", secret, private).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("secret/private leaked into %s: count=%d err=%v", table, count, err)

@@ -21,12 +21,13 @@ const stack = {
   templateId: 'tpl-demo',
   templateVersion: 'v1',
   name: 'demo',
-  executionRunId: '',
+  executionRunId: 'run-1',
   status: 'unknown',
 }
 const commandName = '检查服务'
 const hostName = 'host-1'
 const jobId = '0123456789abcdef'.repeat(2)
+const commandBinding = 'c'.repeat(64)
 const command = { id: 'cmd', commandName, scriptStatus: 'approved' }
 const view = {
   stackId: stack.id,
@@ -35,6 +36,8 @@ const view = {
   members: [{ memberId: stack.id, hostName }],
   commands: [command],
   commandExecutionAvailable: true,
+  commandBinding,
+  commandTargets: [{ memberId: stack.id, hostName }],
   bindingState: 'verified',
   statusChecks: [],
   statusCheckResults: [],
@@ -47,8 +50,19 @@ const ack = {
   stackId: stack.id,
   commandName,
   jobId,
-  receipt: { hostName, jobId, targetId: 'target-one', status: 'queued' },
+  commandBinding,
+  receipts: [{ memberId: stack.id, hostName, jobId, targetId: 'target-one', status: 'queued' }],
 }
+const result = (targetId = 'target-one', status = 'queued') => ({
+  jobId,
+  stackId: stack.id,
+  templateId: stack.templateId,
+  templateVersion: stack.templateVersion,
+  commandId: command.id,
+  commandName,
+  status,
+  targets: [{ memberId: stack.id, hostName, targetId, status }],
+})
 const reply = (body: unknown, status = 200) => Response.json(body, { status })
 const delayed = () => {
   let release!: (r: Response) => void
@@ -141,7 +155,7 @@ it('已受理后只查询原作业。失败刷新保留编号，不再次提交'
   const { requests, posts } = mount()
   await submit()
   await screen.findByText(L.denied)
-  expect(posts).toEqual([{}])
+  expect(posts).toEqual([{ expectedBinding: commandBinding }])
   expect(screen.getByText(jobId)).toBeTruthy()
   await click(L.refresh)
   await waitFor(() =>
@@ -157,7 +171,7 @@ it('生产确认环境，未授予作业读权只显示受理编号', async () =
   const { requests, posts } = mount({ prod: true, grant: [read, execute] })
   await submit(true)
   await screen.findByText(L.access)
-  expect(posts).toEqual([{ confirmEnvironment: '演示环境' }])
+  expect(posts).toEqual([{ expectedBinding: commandBinding, confirmEnvironment: '演示环境' }])
   expect(screen.getByText(jobId)).toBeTruthy()
   expect(screen.queryByText(L.lookup)).toBeNull()
   expect(requests).toEqual(['GET ' + root, 'POST ' + path + '/run'])
@@ -185,10 +199,10 @@ it.each([
   { jobId: undefined },
   { jobId: '../invalid' },
   { templateVersion: 'v2' },
-  { receipt: { hostName: 'other' } },
-  { receipt: { jobId: 'different' } },
-  { receipt: {} },
-  { receipt: null },
+  { receipts: [{ ...ack.receipts[0], hostName: 'other' }] },
+  { receipts: [{ ...ack.receipts[0], jobId: 'different' }] },
+  { receipts: [{}] },
+  { receipts: null },
   { appId: 'wrong' },
   { environmentId: 'lab' },
 ])('不确切的回执提示人工核对，禁止猜号或自动重发 %#', async (change) => {
@@ -216,10 +230,9 @@ it.each([202, 204, 400, 409, 422, 500, 0])('失败或受理不明 %i 不自动�
 })
 it.each([
   { commandExecutionAvailable: false },
-  { bindingState: 'unverified' },
-  { members: [] },
-  { members: [...view.members, { memberId: 'other', hostName: 'other' }] },
-])('不向无证或多成员开放入口 %#', async (patch) => {
+  { commandBinding: undefined },
+  { commandTargets: [] },
+])('没有证明过的目标不开放入口 %#', async (patch) => {
   const { requests } = mount({ ops: { ...view, ...patch } })
   expect((await screen.findByRole<HTMLButtonElement>('button', { name: run })).disabled).toBe(true)
   expect(screen.queryByText(L.lookup)).toBeNull()
@@ -274,21 +287,12 @@ it('同一编号显式再次查询时重新读取，不重复命令', async () =
 })
 
 it('手动查询后换目标拒绝刷新结果，原编号保留', async () => {
-  const result = {
-    ...ack,
-    hostName,
-    templateId: stack.templateId,
-    templateVersion: stack.templateVersion,
-    commandId: command.id,
-    targetId: 'target-one',
-    status: 'queued',
-  }
   let first = true
   const { posts } = mount({
-    get: () => reply(first ? result : { ...result, targetId: 'target-other', status: 'running' }),
+    get: () => reply(first ? result() : result('target-other', 'running')),
   })
   await lookup()
-  await screen.findByText(L.statuses.queued)
+  expect(await screen.findAllByText(L.statuses.queued)).toHaveLength(2)
   first = false
   await click(L.refresh)
   await screen.findByText(L.invalidResult)
@@ -303,21 +307,7 @@ it('作业读取中撤权再返回有效同号结果，不串入新权限', asyn
   await waitFor(() => expect(requests).toContain('GET ' + path + '/jobs/' + jobId))
   await change([read])
   await waitFor(() => expect(screen.queryByText(L.lookup)).toBeNull())
-  await act(async () =>
-    late.release(
-      reply({
-        jobId,
-        commandName,
-        stackId: stack.id,
-        templateId: stack.templateId,
-        templateVersion: stack.templateVersion,
-        commandId: command.id,
-        hostName,
-        targetId: 'target-one',
-        status: 'queued',
-      }),
-    ),
-  )
+  await act(async () => late.release(reply(result())))
   expect(screen.queryByText(jobId)).toBeNull()
   expect(screen.queryByText(L.statuses.queued)).toBeNull()
 })

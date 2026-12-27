@@ -327,7 +327,7 @@ func TestQAPageLive(t *testing.T) {
 	}
 	w := httptest.NewServer(h.Server.Handler(web.Handler()))
 	defer w.Close()
-	defer h.StartScheduler("qa38")()
+	defer h.StartScheduler()()
 
 	var stage string
 	must38(t, h.DB.QueryRow("SELECT stage_root FROM env_environments WHERE id=$1", h.EnvID).Scan(&stage))

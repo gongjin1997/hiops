@@ -300,14 +300,14 @@ func TestP605VersionDistributionMixedEmptyDeletedEnvAndPermsPostgres(t *testing.
 	// - prod-a / api: 1.0.0 on 2 hosts, 2.0.0 on 1 host AND 1 container (3 replicas)
 	// - prod-a / scaled-zero: 2.0.0 on 1 container (0 replicas -> must stay 0, not 1)
 	// - prod-b / worker: 3.1.0 on 1 host
-	if _, err := db.Exec(`INSERT INTO delivery_live_inventory(env_id,service_name,target_key,target_kind,product,version,running_replicas,source_status) VALUES
- ('main','api','h-1','host','prod-a','1.0.0',1,'verified'),
- ('main','api','h-2','host','prod-a','1.0.0',1,'verified'),
- ('main','api','h-3','host','prod-a','2.0.0',1,'verified'),
- ('main','api','c-1','container','prod-a','2.0.0',3,'verified'),
- ('main','scaled-zero','c-0','container','prod-a','2.0.0',0,'verified'),
- ('main','worker','h-4','host','prod-b','3.1.0',1,'verified'),
- ('env-deleted','ghost','h-del','host','prod-del','9.9.9',2,'verified')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO delivery_live_inventory(env_id,service_name,target_key,target_kind,product,version,running_replicas) VALUES
+ ('main','api','h-1','host','prod-a','1.0.0',1),
+ ('main','api','h-2','host','prod-a','1.0.0',1),
+ ('main','api','h-3','host','prod-a','2.0.0',1),
+ ('main','api','c-1','container','prod-a','2.0.0',3),
+ ('main','scaled-zero','c-0','container','prod-a','2.0.0',0),
+ ('main','worker','h-4','host','prod-b','3.1.0',1),
+ ('env-deleted','ghost','h-del','host','prod-del','9.9.9',2)`); err != nil {
 		t.Fatalf("seed delivery_live_inventory failed: %T", err)
 	}
 

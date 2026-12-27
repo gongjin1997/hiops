@@ -607,7 +607,7 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 		if err := tx.QueryRowContext(ctx, `SELECT name,version::text,filename,digest,
  CASE WHEN storage_kind='inline' AND body IS NOT NULL THEN octet_length(body) ELSE size_bytes END,
  coalesce(storage_kind,'inline'), coalesce(storage_location,'')
- FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type IN ('release','kitting','repository','manual_upload')`, project, input.ArtifactID).
+ FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type IN ('release','kitting')`, project, input.ArtifactID).
 			Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &storageKind, &storageLocation); err != nil {
 			return err
 		}
@@ -626,7 +626,7 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 				header = buf[:n]
 			} else if storageKind == "inline" {
 				if err := tx.QueryRowContext(ctx, `SELECT substring(body from 1 for 4097)
- FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type IN ('release','kitting','repository','manual_upload')`, project, x.ArtifactID).Scan(&header); err != nil {
+ FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type IN ('release','kitting')`, project, x.ArtifactID).Scan(&header); err != nil {
 					return err
 				}
 			}

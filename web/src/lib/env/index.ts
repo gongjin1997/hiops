@@ -14,7 +14,6 @@ export interface Environment {
   role: string
   appId: string
   defaultTarget: string
-  legacyDelivery: boolean
   /** 会话的默认环境（列表第一项） */
   selected: boolean
 }

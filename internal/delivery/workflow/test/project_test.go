@@ -128,11 +128,11 @@ func TestDeliveryProjectLockedEditPostgres(t *testing.T) {
 func TestProjectVersionIdentityPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
-	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,scope,env_id,format_version,status) VALUES
- ('p-ready','orders','1.0','orders-1','platform','',2,'ready'),
- ('p-pending','orders','2.0','orders-2','platform','',2,'importing'),
- ('p-local','orders','3.0','orders-3','env_local',$1,1,'ready'),
- ('p-other','orders','4.0','orders-4','env_local','another',1,'ready')`, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status) VALUES
+ ('p-ready','orders','1.0','orders-1','ready'),
+ ('p-pending','orders','2.0','orders-2','importing'),
+ ('p-next','orders','3.0','orders-3','ready'),
+ ('p-other','different-product','4.0','orders-4','ready')`)
 	for _, tc := range []struct{ target, product string }{
 		{"p-ready", "catalog"}, {"p-pending", "orders"}, {"p-other", "orders"}, {"missing", "orders"},
 	} {
@@ -150,7 +150,7 @@ func TestProjectVersionIdentityPostgres(t *testing.T) {
 			}
 		})
 	}
-	for _, tc := range []struct{ target, ver string }{{"p-ready", "1.0"}, {"p-local", "3.0"}} {
+	for _, tc := range []struct{ target, ver string }{{"p-ready", "1.0"}, {"p-next", "3.0"}} {
 		var project workflow.Project
 		h.API(http.MethodPost, base, map[string]any{"name": "自动选择-" + tc.target, "scenario": "deploy", "targetVersionId": tc.target}, 201, &project)
 		if project.Product != "orders" || project.TargetVersionID != tc.target || project.TargetVersion != tc.ver {

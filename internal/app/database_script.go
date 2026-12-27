@@ -160,7 +160,7 @@ func (s *Server) resolveDatabaseScriptSource(ctx context.Context, envDB *sql.DB,
 	return databaseScriptSource{versionID: sourceVersionID, expectedSHA256: wantSHA}, nil
 }
 
-func (s *Server) loadVerifiedVersionSQL(ctx context.Context, envID, versionID, sqlFile, expectedSHA string) (string, error) {
+func (s *Server) loadVerifiedVersionSQL(ctx context.Context, versionID, sqlFile, expectedSHA string) (string, error) {
 	expectedSHA = strings.ToLower(strings.TrimSpace(expectedSHA))
 	if !validSHA256Hex(expectedSHA) {
 		return "", errors.New("缺少受理时冻结的产品版本 SQL 摘要绑定，拒绝执行")
@@ -169,9 +169,9 @@ func (s *Server) loadVerifiedVersionSQL(ctx context.Context, envID, versionID, s
 	rows, err := root.DB.QueryContext(ctx, `SELECT lower(f.sha256), f.content
 FROM delivery_version_files f
 JOIN delivery_product_versions v ON v.id = f.version_id
-WHERE f.version_id=$1 AND v.status='ready' AND (v.scope='platform' OR v.env_id=$2)
-  AND f.kind='sql' AND ltrim(f.rel_path, '/')=ltrim($3, '/')
-LIMIT 2`, versionID, envID, sqlFile)
+WHERE f.version_id=$1 AND v.status='ready'
+  AND f.kind='sql' AND ltrim(f.rel_path, '/')=ltrim($2, '/')
+LIMIT 2`, versionID, sqlFile)
 	if err != nil {
 		return "", errors.New("无法读取来源产品版本中已登记的 SQL 文件，请核对来源版本和文件路径")
 	}
@@ -234,7 +234,7 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 				return execution.DispatchResult{}, rerr
 			}
 			if resolved.versionID != "" {
-				content, verr := s.loadVerifiedVersionSQL(ctx, req.EnvID, resolved.versionID, cfg.SQLFile, resolved.expectedSHA256)
+				content, verr := s.loadVerifiedVersionSQL(ctx, resolved.versionID, cfg.SQLFile, resolved.expectedSHA256)
 				if verr != nil {
 					return execution.DispatchResult{}, verr
 				}
@@ -255,7 +255,7 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 	if fromVersion {
 		result, skipped, err = step.New(source).ExecuteDatabaseScriptText(ctx, db, cfg.SQLFile, versionSQLContent, cfg)
 	} else {
-		result, skipped, err = step.New(source).ExecuteDatabaseScript(ctx, db, appID, cfg)
+		result, skipped, err = step.New(source).ExecuteDatabaseScript(ctx, db, cfg)
 	}
 	if err != nil {
 		return execution.DispatchResult{}, err

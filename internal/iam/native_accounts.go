@@ -231,9 +231,6 @@ VALUES ($1,$2,$3,'pending-reset',$4,'active',true) ON CONFLICT(username) DO NOTH
 		return AccountCredential{}, err
 	}
 	issued, err := issueTemporaryPassword(ctx, tx, actor, a)
-	if err == nil && isAdmin {
-		err = SyncLegacyPlatformAdminBindingTx(ctx, tx, a.ID, true, actor)
-	}
 	if err == nil {
 		err = AccountEvent(ctx, tx, actor, a.ID, "account.create")
 	}
@@ -337,9 +334,6 @@ func updateLocalAccount(ctx context.Context, tx *sql.Tx, actor string, a NativeA
 	if err == nil {
 		_, err = tx.ExecContext(ctx, "UPDATE iam_users SET name=$2,is_admin=$3,account_status=$4 WHERE id=$1", a.ID, a.Name, a.IsAdmin, a.Status)
 	}
-	if err == nil && update.IsAdmin != nil {
-		err = SyncLegacyPlatformAdminBindingTx(ctx, tx, a.ID, a.IsAdmin, actor)
-	}
 	if err == nil && isAdminChanged {
 		err = RevokeOtherSessionsTx(ctx, tx, a.ID)
 	}
@@ -363,37 +357,6 @@ func (s *Service) patchNativeAccount(w http.ResponseWriter, r *http.Request) {
 func (s *Service) resetNativeAccount(w http.ResponseWriter, r *http.Request) {
 	s.modifyNativeAccount(w, r, nil)
 }
-func (s *Service) revokeSessions(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.Actor(w, r)
-	if !ok {
-		return
-	}
-	ctx := r.Context()
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	if _, _, err = LockLocalSession(r, tx, actor.ID, true); err != nil {
-		httpx.ChangeHTTP(w, err)
-		return
-	}
-	_, err = tx.ExecContext(ctx, "DELETE FROM iam_sessions WHERE user_id=$1", actor.ID)
-	if err == nil {
-		err = AccountEvent(ctx, tx, actor.ID, actor.ID, "session.revoke_all")
-	}
-	if err == nil {
-		err = tx.Commit()
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	s.clearSessionCookies(w)
-	httpx.WriteJSON(w, 200, map[string]bool{"ok": true})
-}
-
 func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.Actor(w, r)
 	if !ok {

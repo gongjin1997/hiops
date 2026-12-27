@@ -63,9 +63,8 @@ func GenerateOpaqueTokenForTest(prefix string) (string, string, string, error) {
 }
 
 const (
-	PATTokenPrefix            = "hiops_pat_"
-	ServiceAccountTokenPrefix = "hiops_sa_"
-	maxTokenLifetimeDays      = 365
+	PATTokenPrefix       = "hiops_pat_"
+	maxTokenLifetimeDays = 365
 )
 
 // TokensSchema defines service accounts and personal/service-account access tokens (Migration v107, 方案 7.4/7.7).
@@ -128,14 +127,14 @@ type bearerTokenIdentity struct {
 	Actor     Actor
 }
 
-// IsIAMBearerToken reports whether the raw Authorization header carries a platform PAT or service-account token.
+// IsIAMBearerToken reports whether the raw Authorization header carries a platform access token.
 func IsIAMBearerToken(authHeader string) (string, bool) {
 	trimmed := strings.TrimSpace(authHeader)
 	if !strings.HasPrefix(trimmed, "Bearer ") {
 		return "", false
 	}
 	raw := strings.TrimSpace(strings.TrimPrefix(trimmed, "Bearer "))
-	if strings.HasPrefix(raw, PATTokenPrefix) || strings.HasPrefix(raw, ServiceAccountTokenPrefix) {
+	if strings.HasPrefix(raw, PATTokenPrefix) {
 		return raw, true
 	}
 	return "", false
@@ -180,9 +179,6 @@ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, 
 		if err != nil {
 			return nil, sql.ErrNoRows
 		}
-	case perm.SubjectServiceAccount:
-		// 任务书 2.2 / Z3：服务账号本轮停用隐藏，其令牌不再放行。
-		return nil, sql.ErrNoRows
 	default:
 		return nil, sql.ErrNoRows
 	}

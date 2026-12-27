@@ -3,7 +3,6 @@ package release_test
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -11,73 +10,19 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/app"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/release"
 	"hiops/internal/store"
-	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
-// TestMigrationV150ThreeWayAndApprovedImmutabilityPostgres verifies v150 fresh install,
-// idempotent replay, step upgrade from v149, and PostgreSQL trigger immutability on approved changes.
-func TestMigrationV150ThreeWayAndApprovedImmutabilityPostgres(t *testing.T) {
-	ctx := context.Background()
-	h := sampleproduct.NewClusterHarness(t, 0)
-	if _, err := h.DB.ExecContext(ctx, release.PlanApprovalSchema); err != nil {
-		t.Fatalf("replay v150 PlanApprovalSchema: %v", err)
-	}
-	for _, col := range []string{"plan_kind", "plan_ref", "plan_digest", "approved_digest"} {
-		var exists bool
-		if err := h.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='release_change_plans' AND column_name=$1)`, col).Scan(&exists); err != nil || !exists {
-			t.Fatalf("expected column release_change_plans.%s", col)
-		}
-	}
-	// Step upgrade from v149 preserving data.
-	upDSN := testkit.PostgresDSN(t)
-	upDB, err := sql.Open("postgres", upDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer upDB.Close()
-	var upTo149 []store.Migration
-	for _, m := range app.SchemaMigrations() {
-		if m.Version <= 149 {
-			upTo149 = append(upTo149, m)
-		}
-	}
-	tx, err := upDB.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ApplyMigrations(ctx, tx, upTo149); err != nil {
-		_ = tx.Rollback()
-		t.Fatalf("apply up to v149: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if err := app.MigrateSchema(ctx, upDB, "main"); err != nil {
-		t.Fatalf("step upgrade v149->v150: %v", err)
-	}
-}
-
-// TestIssue38PlanDigestApprovalTamperAndCrossPlanReuseRejectionPostgres proves:
-//   - Protected delivery plan without approved change is rejected
-//   - Modifying the plan after approval (even adding 1 host) changes digest & is rejected
-//   - Reusing an approved change for another delivery plan is rejected
-//   - PATCHing an approved change returns 409
-//   - Executing the exact approved plan succeeds!
-func TestIssue38PlanDigestApprovalTamperAndCrossPlanReuseRejectionPostgres(t *testing.T) {
+// TestPlanStartsWithoutApprovalPostgres proves that a delivery plan starts without
+// an approval step and that a plan with a disabled host is refused.
+func TestPlanStartsWithoutApprovalPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 2)
 	h.AllowLocalOutbound()
-
-	// Enable legacy change_approval_required column in DB to prove Z4 ignores it!
-	if _, err := h.DB.Exec(`UPDATE env_environments SET change_approval_required=true WHERE id=$1`, h.EnvID); err != nil {
-		t.Fatal(err)
-	}
 
 	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{}); err != nil {
 		t.Fatal(err)
@@ -119,7 +64,7 @@ func TestIssue38PlanDigestApprovalTamperAndCrossPlanReuseRejectionPostgres(t *te
 	var planA workflow.DeliveryPlan
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/plan", map[string]any{}, http.StatusOK, &planA)
 
-	// Z4: Plan A starts directly WITHOUT any change approval even when legacy change_approval_required=true!
+	// Plan A starts directly, without any approval step.
 	_ = planA
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 
@@ -277,10 +222,11 @@ func TestIssue28bConcurrencyCapsAndIssue30aRetryBatchAbandonRemainingPostgres(t 
 		t.Fatalf("expected events from release event stream, status=%d body=%s", sseResp.StatusCode, string(sseRaw))
 	}
 
-	// 2) Z7: change write/action endpoints are retired (404), while read-only GET /changes returns 200.
+	// 2) Change plans are retired: every route is 404.
 	for _, tc := range []struct {
 		method, path string
 	}{
+		{http.MethodGet, "/api/v1/environments/" + h.EnvID + "/changes"},
 		{http.MethodPost, "/api/v1/environments/" + h.EnvID + "/changes"},
 		{http.MethodPatch, "/api/v1/environments/" + h.EnvID + "/changes/chg-1"},
 		{http.MethodPost, "/api/v1/environments/" + h.EnvID + "/changes/chg-1/actions"},
@@ -290,9 +236,7 @@ func TestIssue28bConcurrencyCapsAndIssue30aRetryBatchAbandonRemainingPostgres(t 
 		resp := h.DoRaw(tc.method, tc.path, map[string]any{}, nil)
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusNotFound {
-			t.Fatalf("Z7 retired change write route %s %s returned %d, want 404", tc.method, tc.path, resp.StatusCode)
+			t.Fatalf("Z7 retired change route %s %s returned %d, want 404", tc.method, tc.path, resp.StatusCode)
 		}
 	}
-	var changes []any
-	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/changes", nil, http.StatusOK, &changes)
 }

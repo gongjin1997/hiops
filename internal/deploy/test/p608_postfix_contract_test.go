@@ -224,7 +224,7 @@ func p608PFAckSignedRegistry(t *testing.T, h *sampleproduct.ClusterHarness, host
 	if err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, h.EnvID, host, "staging", key, 1, false)
+	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, h.EnvID, host, "staging", key, 1)
 	_ = tx.Rollback()
 	if err != nil {
 		t.Fatalf("BuildSignedScriptRegistryTx(%s): %v", host, err)

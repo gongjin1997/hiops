@@ -229,13 +229,13 @@ func TestValidateRequiredForRun(t *testing.T) {
 }
 
 // A node keeps its old settings file when hiops-agent is upgraded. The retired
-// stack status setting must not stop it from starting.
+// script file and stack status settings must not stop it from starting.
 func TestRetiredNodeSettingStillLoads(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "node.yaml")
-	if err := os.WriteFile(p, []byte("agent:\n  node_id: node-01\n  stack_status_file: /etc/hiops/stacks.json\n"), 0600); err != nil {
+	if err := os.WriteFile(p, []byte("agent:\n  node_id: node-01\n  operations_file: /etc/hiops/ops.json\n  stack_status_file: /etc/hiops/stacks.json\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, _, err := conf.Load(p, []string{"HIOPS_AGENT_STACK_STATUS_FILE=/etc/hiops/stacks.json"})
+	cfg, _, err := conf.Load(p, []string{"HIOPS_AGENT_OPERATIONS_FILE=/etc/hiops/ops.json", "HIOPS_AGENT_STACK_STATUS_FILE=/etc/hiops/stacks.json"})
 	if err != nil || cfg.Agent.NodeID != "node-01" {
 		t.Fatalf("node settings rejected: %v", err)
 	}

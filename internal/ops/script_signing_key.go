@@ -70,7 +70,6 @@ type NodeScriptSigningKeyState struct {
 	KeyVersion      int
 	Key             []byte
 	PendingDelivery bool
-	LegacyImported  bool
 }
 
 // NodeScriptKeyRotationResult is returned when an administrator rotates a node's signing key.
@@ -95,15 +94,14 @@ func EnsureNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
 	defer tx.Rollback()
 
 	var (
-		enc            []byte
-		version        int
-		deliveredAt    sql.NullTime
-		nodeLegacyDone bool
+		enc         []byte
+		version     int
+		deliveredAt sql.NullTime
 	)
 	err = tx.QueryRowContext(ctx, `SELECT script_signing_key_enc, coalesce(script_signing_key_version,0),
- script_signing_key_delivered_at, coalesce(script_legacy_imported,false)
+ script_signing_key_delivered_at
  FROM node_agents WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL FOR UPDATE`, nodeID, project).
-		Scan(&enc, &version, &deliveredAt, &nodeLegacyDone)
+		Scan(&enc, &version, &deliveredAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, &httpx.ReleaseError{Status: 404, Message: "节点不存在或已停用"}
 	}
@@ -143,9 +141,6 @@ func EnsureNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
 		pending = !deliveredAt.Valid
 	}
 
-	envLegacyDone := false
-	_ = tx.QueryRowContext(ctx, `SELECT coalesce(legacy_imported,false) FROM ops_env_script_registry_state WHERE project_id=$1`, project).Scan(&envLegacyDone)
-
 	if err := tx.Commit(); err != nil {
 		return out, err
 	}
@@ -153,7 +148,6 @@ func EnsureNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
 		KeyVersion:      version,
 		Key:             keyBytes,
 		PendingDelivery: pending,
-		LegacyImported:  nodeLegacyDone || envLegacyDone,
 	}
 	return out, nil
 }
@@ -351,27 +345,6 @@ func RotateNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
 		KeyVersion: nextVersion,
 		RotatedAt:  rotatedAt.UTC().Format(time.RFC3339),
 	}, nil
-}
-
-// MarkLegacyScriptsImportedTx records that an environment has completed importing
-// legacy host-local script registration files, causing nodes in the environment to
-// stop reading local OperationsFile / IACOperationsFile once synced.
-func MarkLegacyScriptsImportedTx(ctx context.Context, tx *sql.Tx, project string) error {
-	project = strings.TrimSpace(project)
-	if project == "" {
-		return nil
-	}
-	var hasStateTable bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('ops_env_script_registry_state') IS NOT NULL`).Scan(&hasStateTable); err != nil || !hasStateTable {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_env_script_registry_state(project_id, legacy_imported, legacy_imported_at)
- VALUES($1, true, now())
- ON CONFLICT (project_id) DO UPDATE SET legacy_imported=true, legacy_imported_at=now()`, project); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `UPDATE node_agents SET script_legacy_imported=true WHERE project_id=$1`, project)
-	return err
 }
 
 // RotateNodeScriptSigningKey rotates one node's script registry signing key using the service's control DB and CredentialKey.

@@ -29,12 +29,6 @@ type OpsScriptPrecheckRequest struct {
 	TargetHosts []string `json:"targetHosts" label:"目标主机列表" desc:"待核对签名缓存同步状态的目标主机名列表"`
 }
 
-// OpsLegacyScriptImportRequest is the request payload for POST
-// /environments/{project}/ops/scripts/import-legacy (P5-24 G01).
-type OpsLegacyScriptImportRequest struct {
-	Entries []OpsLegacyScriptEntry `json:"entries" label:"历史脚本登记条目" desc:"待迁移导入的历史节点脚本登记数组，单次最多 256 条" required:"true"`
-}
-
 func init() {
 	schemas := map[string]any{}
 	openapi.ReflectSchema(OpsScriptMutationRequest{}, schemas)
@@ -74,7 +68,6 @@ func (a ScriptRegistryAPI) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{project}/ops/scripts/{scriptId}", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", Summary: "更新并重新登记脚本", Request: OpsScriptMutationRequest{}}, a.updateOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/{scriptId}/actions/revoke", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", Summary: "撤销已登记脚本", Request: OpsScriptRevokeRequest{}}, a.revokeOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/precheck", Response: ScriptPrecheckResult{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", Summary: "预检目标主机脚本同步状态", Request: OpsScriptPrecheckRequest{}}, a.precheckOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/import-legacy", Response: LegacyImportResult{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", Summary: "导入节点历史登记脚本", Request: OpsLegacyScriptImportRequest{}}, a.importLegacyOpsScripts)
 	reg(httpx.RouteSpec{NoRequestBody: true, Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/nodes/{nodeId}/rotate-key", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", Summary: "轮换节点脚本签名密钥"}, a.rotateNodeScriptSigningKey)
 }
 
@@ -289,51 +282,6 @@ func (a ScriptRegistryAPI) precheckOpsScript(w http.ResponseWriter, r *http.Requ
 	result, err := PrecheckScriptTargetsTx(r.Context(), tx, project, appID, body.ScriptID, body.ScriptType, body.Content, body.TargetHosts)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, result)
-}
-
-func (a ScriptRegistryAPI) importLegacyOpsScripts(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	project := r.PathValue("project")
-	var body struct {
-		Entries json.RawMessage `json:"entries"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&body); err != nil || len(body.Entries) == 0 {
-		httpx.Fail(w, http.StatusBadRequest, "历史登记脚本导入数据格式无效")
-		return
-	}
-	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	defer cleanup()
-	tx, err := db.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "导入历史脚本登记失败")
-		return
-	}
-	defer tx.Rollback()
-	result, err := ImportLegacyNodeScriptRegistryTx(r.Context(), tx, appID, actor.ID, body.Entries)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	if err := MarkLegacyScriptsImportedTx(r.Context(), tx, project); err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	if err := audit.RecordEnvSimple(r.Context(), tx, project, actor.ID, "ops.script.import_legacy", project); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "记录历史脚本导入审计失败")
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "提交历史脚本导入失败")
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, result)

@@ -42,7 +42,6 @@ export interface GatewayRule {
   perDay: number
   needAuthorize: boolean
   authAppIds?: Record<string, string | null>[]
-  authServiceAccounts?: string[]
   enabled: boolean
   default: boolean
   revision: number
@@ -61,7 +60,6 @@ export interface GatewayRuleInput {
   path: string
   tags?: string[]
   authAppIds?: GatewayRule['authAppIds']
-  authServiceAccounts?: string[]
   queryKeys: string[]
   strictQueryKeys: boolean
   parameters: GatewayParameter[]
@@ -344,7 +342,7 @@ export const gatewayApi = {
   updateRuleAuth: (
     env: string,
     id: string,
-    body: { needAuthorize: boolean; authAppIds: string[]; authServiceAccounts: string[] },
+    body: { needAuthorize: boolean; authAppIds: string[] },
   ) => api.put<unknown>(envApi(env, `/gateway/rules/${enc(id)}/auth`), body),
   /** 试调：任何状态码都原样返回（requestRaw），页面显示状态码、调用编号和正文。 */
   invokeRule: async (

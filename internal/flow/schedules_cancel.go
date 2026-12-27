@@ -49,7 +49,7 @@ func (s *Service) cancelSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.CancelSchedule(r.Context(), r.PathValue("project"), r.PathValue("schedule"), actor.ID)
 	if err != nil {
-		httpx.InventoryError(w, err)
+		httpx.StoreError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, result)

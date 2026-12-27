@@ -142,15 +142,12 @@ it('同为运维作业时采用中文来源，检查详情允许刷新且没有�
   expect(calls.at(-1)?.pathname).toBe(check.detailPath)
 })
 
-it.each([flow.detailPath, base + '/flows/runs/f1'])(
-  '原生编排跳入统一详情 %s',
-  async (detailPath) => {
-    mount('', [{ ...flow, detailPath }])
-    await userEvent.click(await screen.findByRole('link', { name: flow.name }))
-    await screen.findByText('步骤失败')
-    expect(calls.at(-1)?.pathname).toBe(flow.detailPath)
-  },
-)
+it('编排记录跳入统一详情', async () => {
+  mount('', [flow])
+  await userEvent.click(await screen.findByRole('link', { name: flow.name }))
+  await screen.findByText('步骤失败')
+  expect(calls.at(-1)?.pathname).toBe(flow.detailPath)
+})
 
 it('拒绝外部、跨环境、未知、错误编号和路径穿越来源', async () => {
   const paths = [

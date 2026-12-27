@@ -53,23 +53,23 @@ func isStandardSQLState(code string) bool {
 	return true
 }
 
-func InventoryError(w http.ResponseWriter, e error) {
+func StoreError(w http.ResponseWriter, e error) {
 	var p *pq.Error
 	if errors.As(e, &p) {
 		switch p.Code {
 		case "23505":
 			id := httpx.SetRequestID(w.Header(), w.Header())
 			if isStandardSQLState(string(p.Code)) {
-				log.Printf("request failed id=%s op=cmdb.inventory status=409 (type=%T sqlstate=%s)", id, e, p.Code)
+				log.Printf("request failed id=%s op=cmdb.catalog status=409 (type=%T sqlstate=%s)", id, e, p.Code)
 			}
-			httpx.Fail(w, 409, "名称、资产标识或独占分配发生冲突")
+			httpx.Fail(w, 409, "和已有的记录冲突，名称或标识可能重复")
 			return
 		case "23503", "23514":
 			id := httpx.SetRequestID(w.Header(), w.Header())
 			if isStandardSQLState(string(p.Code)) {
-				log.Printf("request failed id=%s op=cmdb.inventory status=422 (type=%T sqlstate=%s)", id, e, p.Code)
+				log.Printf("request failed id=%s op=cmdb.catalog status=422 (type=%T sqlstate=%s)", id, e, p.Code)
 			}
-			httpx.Fail(w, 422, "引用的对象、拓扑树或输入无效")
+			httpx.Fail(w, 422, "输入无效：引用的对象不存在，或内容不符合要求")
 			return
 		}
 	}

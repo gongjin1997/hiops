@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"hiops/internal/deploy/api/sqlfiles"
-	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -52,21 +51,6 @@ func mount(t *testing.T, root, rel, value string) string {
 	}
 	return p
 }
-func inline(t *testing.T, h *sampleproduct.ClusterHarness, rel, value string) {
-	t.Helper()
-	tx, err := h.EnvDB().BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if err = testkit.SeedTemplateAttachment(t.Context(), tx, h.EnvServer().LegacyAppID(), rel, "fixture.sql", []byte(value), "fixture"); err != nil {
-		t.Fatal(err)
-	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func kitURL(h *sampleproduct.ClusterHarness, id, rel, sha string) string {
 	return base(h) + kitRoute + "?versionId=" + url.QueryEscape(id) + "&relPath=" + url.QueryEscape(rel) + "&sha256=" + url.QueryEscape(sha)
 }
@@ -100,7 +84,7 @@ func verifyKit(t *testing.T, h *sampleproduct.ClusterHarness, id, rel, value str
 	}
 }
 
-func TestKittingSQLOrderPostgres(t *testing.T) {
+func TestKittingSQLMountPostgres(t *testing.T) {
 	f := newFixture(t, "mount")
 	h := f.member
 	before := state(t, h)
@@ -116,35 +100,10 @@ func TestKittingSQLOrderPostgres(t *testing.T) {
 	verifyKit(t, h, kitID, kitPath, sampleBody)
 	mount(t, root, kitPath, "-- changed")
 	checkKit(t, h, endpoint, 409)
-	inline(t, h, kitPath, sampleBody)
-	verifyKit(t, h, kitID, kitPath, sampleBody)
-	// A bad same-key attachment cannot fall through to a good mount.
-	mount(t, root, kitPath, sampleBody)
-	inline(t, h, kitPath, "-- shadow")
-	checkKit(t, h, endpoint, 409)
-	inline(t, h, kitPath, sampleBody)
-	for _, change := range []string{"project_id='other'", "app_id='other'", "size_bytes=17", "digest=repeat('0',64)"} {
-		execFixture(t, h.EnvDB(), "UPDATE software_artifacts SET "+change+" WHERE id=$1", kitPath)
-		checkKit(t, h, endpoint, 409)
-		inline(t, h, kitPath, sampleBody)
-	}
-	// Empty bodies resolve only via the attachment's own confined path.
-	local := mount(t, root, "attached/source.sql", sampleBody)
-	mount(t, root, kitPath, "-- different")
-	point := func(p string) {
-		execFixture(t, h.EnvDB(), `UPDATE software_artifacts SET body=NULL,metadata=jsonb_build_object('filePath',$2::text) WHERE id=$1`, kitPath, p)
-	}
-	point(local)
-	verifyKit(t, h, kitID, kitPath, sampleBody)
-	mount(t, root, kitPath, sampleBody)
-	for _, p := range []string{"", filepath.Join(root, "missing.sql"), mount(t, t.TempDir(), "secret-marker.sql", sampleBody)} {
-		point(p)
-		checkKit(t, h, endpoint, 409)
-	}
 	if before != state(t, h) {
 		t.Fatal("verification changed template state")
 	}
-	t.Log("evidence same-app body and confined attachment path precede mount, changed bytes, inconsistent ownership, size, digest, missing and outside targets refused without fallback")
+	t.Log("evidence registered path with or without a leading slash read from the mount, missing and changed files refused")
 }
 
 func TestKittingSQLSizePostgres(t *testing.T) {
@@ -173,19 +132,13 @@ func TestKittingSQLSizePostgres(t *testing.T) {
 		mount(t, root, kitPath, v)
 		checkKit(t, h, kitURL(h, kitID, kitPath, digest(v)), 409)
 	}
-	versionFile(t, h, kitID, kitPath, "sql", exact)
-	inline(t, h, kitPath, exact)
-	verifyKit(t, h, kitID, kitPath, exact)
-	inline(t, h, kitPath, exact+"x")
-	versionFile(t, h, kitID, kitPath, "sql", exact+"x")
-	checkKit(t, h, kitURL(h, kitID, kitPath, digest(exact+"x")), 409)
-	t.Log("evidence outside symlink refused, exact 4 MiB accepted on mount and inline, oversize empty and malformed content refused")
+	t.Log("evidence outside symlink refused, exact 4 MiB accepted, oversize empty and malformed content refused")
 }
 func TestKittingSQLRegistrationPostgres(t *testing.T) {
-	f := newFixture(t, "native")
+	f := newFixture(t, "mount")
 	h := f.member
 	file(t, h, kitPath, sampleBody)
-	inline(t, h, kitPath, sampleBody)
+	source := mount(t, kitRoot(t, h), kitPath, sampleBody)
 	endpoint := kitURL(h, kitID, kitPath, digest(sampleBody))
 	checkKit(t, h, endpoint, 404)
 	versionFile(t, h, kitID, kitPath, "container_manifest", sampleBody)
@@ -206,7 +159,9 @@ func TestKittingSQLRegistrationPostgres(t *testing.T) {
 	}
 	execFixture(t, h.DB, `UPDATE delivery_version_artifacts SET size_bytes=16 WHERE id='a'`)
 	verifyKit(t, h, kitID, kitPath, sampleBody)
-	execFixture(t, h.EnvDB(), `DELETE FROM software_artifacts WHERE id=$1`, kitPath)
+	if err := os.Remove(source); err != nil {
+		t.Fatal(err)
+	}
 	checkKit(t, h, endpoint, 409)
 	t.Log("evidence exact SQL registration required, rollback accepted, sibling script/artifact conflicts and size drift refused, native object or library copy alone never proves a kit")
 }

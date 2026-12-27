@@ -3,9 +3,7 @@ package iam
 import (
 	"net/http"
 	"strings"
-	"time"
 
-	"github.com/lib/pq"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/menu"
 	"hiops/internal/iam/perm"
@@ -37,18 +35,6 @@ type NavigationResponse struct {
 	Permissions         []string              `json:"permissions"`
 }
 
-type RoleView struct {
-	ID          string    `json:"id"`
-	Code        string    `json:"code"`
-	Name        string    `json:"name"`
-	ScopeType   string    `json:"scopeType"`
-	Builtin     bool      `json:"builtin"`
-	Description string    `json:"description"`
-	Permissions []string  `json:"permissions"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
-}
-
 func (s *Service) RegisterRBAC(m *http.ServeMux) {
 	// Self endpoints (authenticated)
 	s.registerDeclared(m, httpx.RouteSpec{
@@ -64,19 +50,12 @@ func (s *Service) RegisterRBAC(m *http.ServeMux) {
 		Tag: "iam", Summary: "查询当前主体在指定环境及平台作用域的有效权限项集合",
 	}, s.handleMePermissions)
 
-	// Permission catalog & built-in roles (read-only per Z7; custom roles/groups/bindings/policies removed)
+	// Permission catalog
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method: "GET", Pattern: "/system/permissions", Permission: perm.PermSystemRoleRead, Scope: httpx.ScopePlatform,
 		Summary: "查询平台全部内置权限项目录（每项带最低成员级别）", OperationID: "getSystemPermissions",
 		Response: PermissionCatalog{},
 	}, s.handleListPermissions)
-	s.registerDeclared(m, httpx.RouteSpec{
-		Method: "GET", Pattern: "/system/roles", Response: struct {
-			Items []RoleView `json:"items"`
-		}{}, Permission: perm.PermSystemRoleRead, Scope: httpx.ScopePlatform,
-		Summary: "查询平台内置角色列表",
-	}, s.handleListRoles)
-
 	// Menu presentation management (order / enabled / displayName ONLY, no visibility, ISS-18)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method: "GET", Pattern: "/system/menus", Response: struct {
@@ -162,38 +141,4 @@ func (s *Service) handleListPermissions(w http.ResponseWriter, _ *http.Request) 
 		out.Items = append(out.Items, PermissionCatalogItem{PermissionDefinition: def, Level: level.String()})
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
-}
-
-func (s *Service) handleListRoles(w http.ResponseWriter, r *http.Request) {
-	scopeFilter := strings.TrimSpace(r.URL.Query().Get("scopeType"))
-	rows, err := s.DB.QueryContext(r.Context(), `
-SELECT r.id, r.code, r.name, r.scope_type, r.builtin, r.description, r.created_at, r.updated_at,
- COALESCE(array_agg(rp.permission ORDER BY rp.permission) FILTER (WHERE rp.permission IS NOT NULL), '{}')
-FROM iam_roles r
-LEFT JOIN iam_role_permissions rp ON rp.role_id=r.id
-WHERE r.builtin=true AND ($1='' OR r.scope_type=$1)
-GROUP BY r.id
-ORDER BY r.scope_type DESC, r.code ASC`, scopeFilter)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	out := []RoleView{}
-	for rows.Next() {
-		var v RoleView
-		if err := rows.Scan(&v.ID, &v.Code, &v.Name, &v.ScopeType, &v.Builtin, &v.Description, &v.CreatedAt, &v.UpdatedAt, pq.Array(&v.Permissions)); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		if v.Permissions == nil {
-			v.Permissions = []string{}
-		}
-		out = append(out, v)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
 }

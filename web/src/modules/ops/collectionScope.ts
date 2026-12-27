@@ -82,7 +82,6 @@ export function collectErrors(err: ApiError, directory: boolean, tail: boolean):
     if (field === 'directoryId' || field === 'directoryRevision')
       errors.directory = T.revisionChanged
     else if (field === 'tailBytes' && tail) errors.tailBytes = T.tailError
-    else if (field === 'executeUser') continue
     else if (field === 'path' || field === 'hosts' || field === 'name') {
       const fallback = {
         path: directory ? T.relativeError : T.pathError,

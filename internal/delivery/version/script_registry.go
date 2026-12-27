@@ -256,7 +256,7 @@ func (s *Service) GetVersionScriptsForEnv(ctx context.Context, envID, versionID 
 		return VersionScriptsView{}, err
 	}
 	defer tx.Rollback()
-	if err := (versionReader{envID: envID}).check(ctx, tx, versionID); err != nil {
+	if err := requireReadyVersion(ctx, tx, versionID); err != nil {
 		return VersionScriptsView{}, err
 	}
 	pv, err := loadVersion(ctx, tx, versionID)
@@ -289,7 +289,7 @@ func (t registrationTarget) view(ctx context.Context, tx *sql.Tx, pv ProductVers
 		// Only ready shared versions can supply a previous preview. Read
 		// the authorized scripts directly instead of opening another full version.
 		rows, err := tx.QueryContext(ctx, `SELECT script_name,sha256,content FROM delivery_version_scripts
- WHERE version_id=(SELECT id FROM delivery_product_versions WHERE product=$1 AND version=$2 AND `+platformVersionFilter+`)`, pv.Product, pv.UpgradeFrom[0])
+ WHERE version_id=(SELECT id FROM delivery_product_versions WHERE product=$1 AND version=$2 AND `+readyVersion+`)`, pv.Product, pv.UpgradeFrom[0])
 		if err != nil {
 			return VersionScriptsView{}, err
 		}

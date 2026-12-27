@@ -100,12 +100,6 @@ func (e03EnvConn) QueryContext(_ context.Context, query string, _ []driver.Named
 			rows: [][]driver.Value{{true}},
 		}, nil
 	}
-	if strings.Contains(query, "c.relname='iam_memberships'") || strings.Contains(query, "to_regclass('iam_bindings')") {
-		return &syntheticEnvRows{
-			cols: []string{"exists"},
-			rows: [][]driver.Value{{false}},
-		}, nil
-	}
 	e03EnvDriverGlobal.mu.Lock()
 	err := e03EnvDriverGlobal.failErr
 	e03EnvDriverGlobal.mu.Unlock()

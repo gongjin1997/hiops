@@ -37,8 +37,8 @@ func TestPrecheckClusterSnapshotPostgres(t *testing.T) {
 		"enabled": true, "config": map[string]any{"apiServer": server.URL, "namespace": "original"},
 		"credentials": map[string]any{"bearerToken": "fixture"},
 	}, http.StatusOK, nil)
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(id,product,version,format_version,scope,status,manifest_sha256)
- VALUES('v','shop','1',2,'platform','ready',repeat('a',64));
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256)
+ VALUES('v','shop','1','ready',repeat('a',64));
  INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode,container_manifest)
  VALUES('web-1','v','web','container','web.yaml')`); err != nil {
 		t.Fatal(err)

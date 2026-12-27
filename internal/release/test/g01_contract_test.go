@@ -38,9 +38,7 @@ func isReleaseRoute(spec httpx.RouteSpec) bool {
 		"/environments/{project}/configs/{config}",
 		"/environments/{project}/configs/{config}/versions",
 		"/environments/{project}/artifacts",
-		"/environments/{project}/artifacts/{artifact}/download",
-		"/environments/{project}/changes",
-		"/environments/{project}/changes/{change}":
+		"/environments/{project}/artifacts/{artifact}/download":
 		return true
 	}
 	return false
@@ -55,8 +53,8 @@ func TestReleaseG01OpenAPIContractsAndTitles(t *testing.T) {
 			matched = append(matched, spec)
 		}
 	}
-	if len(matched) != 21 {
-		t.Fatalf("expected 21 release routes, got %d", len(matched))
+	if len(matched) != 19 {
+		t.Fatalf("expected 19 release routes, got %d", len(matched))
 	}
 
 	wantJSONWrite := map[string]struct {
@@ -141,7 +139,6 @@ func TestReleaseG01RequestDecodeSemanticsOffline(t *testing.T) {
 	}
 	svc.RegisterRoutes(mux)
 	svc.RegisterCatalog(mux)
-	svc.RegisterChanges(mux)
 
 	cases := []struct {
 		name       string

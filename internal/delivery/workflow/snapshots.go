@@ -172,7 +172,7 @@ func projectParameterVersions(proj Project, items []PlanItem) ([]string, []strin
 
 func projectDisplayParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem, entries []site.ParamSnapshotEntry) ([]RedactedParamEntry, error) {
 	ids, labels := projectParameterVersions(proj, items)
-	if err := site.MaskSnapshotParamsTx(ctx, tx, proj.EnvID, proj.Product, ids, labels, entries); err != nil {
+	if err := site.MaskSnapshotParamsTx(ctx, tx, proj.Product, ids, labels, entries); err != nil {
 		return nil, paramsUnavailableError(err)
 	}
 	return displayParameters(entries)

@@ -93,7 +93,6 @@ export const NAV: NavGroup[] = [
     scope: 'env',
     children: [
       leaf('release.releases', 'release.releases', 'release/releases', ['release.release:read']),
-      leaf('release.changes', 'release.changes', 'release/changes', ['release.release:read']),
       leaf('release.workflows', 'release.workflows', 'release/workflows', ['flow.workflow:read']),
       leaf('release.schedules', 'release.schedules', 'release/schedules', ['flow.workflow:read']),
     ],

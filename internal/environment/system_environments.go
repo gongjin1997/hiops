@@ -52,14 +52,13 @@ END $$;
 `
 
 type EnvironmentView struct {
-	AppID          string `json:"appId"`
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	Role           string `json:"role"`
-	Class          string `json:"class"`
-	DefaultTarget  string `json:"defaultTarget"`
-	LegacyDelivery bool   `json:"legacyDelivery"`
-	Selected       bool   `json:"selected"`
+	AppID         string `json:"appId"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Role          string `json:"role"`
+	Class         string `json:"class"`
+	DefaultTarget string `json:"defaultTarget"`
+	Selected      bool   `json:"selected"`
 }
 
 const DefaultStageRoot = "/var/lib/hiops/stage"
@@ -89,7 +88,6 @@ type SystemEnvironmentView struct {
 	LocalDeploymentParameters bool   `json:"localDeploymentParameters"`
 	Protected                 bool   `json:"protected"`
 	MaintenanceReadOnly       bool   `json:"maintenanceReadOnly"`
-	ChangeApprovalRequired    bool   `json:"changeApprovalRequired"`
 	Description               string `json:"description"`
 	StageRoot                 string `json:"stageRoot"`
 	Revision                  int    `json:"revision"`
@@ -107,7 +105,6 @@ type EnvSystemCreateRequest struct {
 	LocalDeploymentParameters *bool   `json:"localDeploymentParameters,omitempty" label:"启用本地部署参数"`
 	Protected                 *bool   `json:"protected,omitempty" label:"默认目标受保护"`
 	MaintenanceReadOnly       *bool   `json:"maintenanceReadOnly,omitempty" label:"维护只读模式"`
-	ChangeApprovalRequired    *bool   `json:"changeApprovalRequired,omitempty" label:"变更审批开关（已停用兼容字段）"`
 	DefaultTarget             *string `json:"defaultTarget,omitempty" label:"默认部署目标" enum:"development,staging,production,default"`
 	Name                      *string `json:"name" label:"环境名称" required:"true" minLength:"1" maxLength:"150"`
 	Class                     *string `json:"class,omitempty" label:"环境类型" enum:"development,staging,production,custom"`
@@ -121,7 +118,6 @@ type EnvSystemUpdateRequest struct {
 	LocalDeploymentParameters *bool   `json:"localDeploymentParameters,omitempty" label:"启用本地部署参数"`
 	Protected                 *bool   `json:"protected,omitempty" label:"默认目标受保护"`
 	MaintenanceReadOnly       *bool   `json:"maintenanceReadOnly,omitempty" label:"维护只读模式"`
-	ChangeApprovalRequired    *bool   `json:"changeApprovalRequired,omitempty" label:"变更审批开关（已停用兼容字段）"`
 	DefaultTarget             *string `json:"defaultTarget,omitempty" label:"默认部署目标" enum:"development,staging,production,default"`
 	Name                      *string `json:"name,omitempty" label:"环境名称" minLength:"1" maxLength:"150"`
 	Class                     *string `json:"class,omitempty" label:"环境类型" enum:"development,staging,production,custom"`
@@ -160,7 +156,7 @@ const accessibleEnvironments = `SELECT ` + environmentColumns + `,CASE WHEN u.is
  WHERE p.deleted_at IS NULL AND (u.is_admin OR m.user_id IS NOT NULL)
  ORDER BY (p.id=current_session.environment_id) DESC NULLS LAST, (p.id=$3) DESC, p.name,p.id`
 
-const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.role,''),p.environment_description,p.default_target_protected,p.maintenance_readonly,p.change_approval_required,p.environment_revision,p.local_deployment_parameters,COALESCE(NULLIF(p.stage_root,''),'` + DefaultStageRoot + `')`
+const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.role,''),p.environment_description,p.default_target_protected,p.maintenance_readonly,p.environment_revision,p.local_deployment_parameters,COALESCE(NULLIF(p.stage_root,''),'` + DefaultStageRoot + `')`
 
 const grantableLocalAccount = `(` + iam.ActiveLocalAccount + ` OR
  (u.account_status='pending' AND u.id<>'demo-user' AND u.password_hash IN ('pending-activation','pending-reset')))`
@@ -184,8 +180,7 @@ func (s *Service) RegisterSystemEnvironments(mux *http.ServeMux) {
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}/members/lookup", Response: EnvironmentMember{}, Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "按登录名查找可授权的环境成员账号"}, s.lookupSystemEnvironmentMember)
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "PUT", Pattern: system + "/{env}/members/{user}", Response: EnvironmentMember{}, Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "设置指定系统环境的成员权限级别", Request: EnvMemberSetRequest{}}, s.writeSystemEnvironmentMember)
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: system + "/{env}/members/{user}", Response: struct {
-		Ok              bool                 `json:"ok"`
-		DeletedBindings []iam.RemovedBinding `json:"deletedBindings"`
+		Ok bool `json:"ok"`
 	}{}, Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "移除指定系统环境的成员权限"}, s.writeSystemEnvironmentMember)
 }
 
@@ -196,14 +191,9 @@ func environmentSessionKey(r *http.Request) string {
 	return ""
 }
 
-func (s *Service) publishedDeliveryAvailable(id string) bool {
-	return id != "" && (id == s.LegacyProject() || s.EnvironmentDSN != "")
-}
-
 func (s *Service) scanEnvironment(row interface{ Scan(...any) error }) (EnvironmentView, error) {
 	var v EnvironmentView
 	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.DefaultTarget, &v.Role)
-	v.LegacyDelivery = s.publishedDeliveryAvailable(v.ID)
 	v.AppID = v.ID
 	if v.ID == s.LegacyProject() {
 		v.AppID = s.LegacyAppID()
@@ -213,11 +203,10 @@ func (s *Service) scanEnvironment(row interface{ Scan(...any) error }) (Environm
 
 func (s *Service) scanSystemEnvironment(row interface{ Scan(...any) error }) (SystemEnvironmentView, error) {
 	var v SystemEnvironmentView
-	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.DefaultTarget, &v.Role, &v.Description, &v.Protected, &v.MaintenanceReadOnly, &v.ChangeApprovalRequired, &v.Revision, &v.LocalDeploymentParameters, &v.StageRoot)
+	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.DefaultTarget, &v.Role, &v.Description, &v.Protected, &v.MaintenanceReadOnly, &v.Revision, &v.LocalDeploymentParameters, &v.StageRoot)
 	if strings.TrimSpace(v.StageRoot) == "" {
 		v.StageRoot = DefaultStageRoot
 	}
-	v.LegacyDelivery = s.publishedDeliveryAvailable(v.ID)
 	v.AppID = v.ID
 	if v.ID == s.LegacyProject() {
 		v.AppID = s.LegacyAppID()
@@ -395,8 +384,6 @@ func (in EnvSystemUpdateRequest) apply(v *SystemEnvironmentView) error {
 	if in.MaintenanceReadOnly != nil {
 		v.MaintenanceReadOnly = *in.MaintenanceReadOnly
 	}
-	// Z7 第 1 条：变更审批开关已下线，始终关闭。
-	v.ChangeApprovalRequired = false
 	if in.Name != nil {
 		v.Name = strings.TrimSpace(*in.Name)
 	}
@@ -489,7 +476,6 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 	if v.Class == "production" {
 		v.Protected = true
 	}
-	v.LegacyDelivery = s.publishedDeliveryAvailable(v.ID)
 	v.AppID = v.ID
 	if v.ID == s.LegacyProject() {
 		v.AppID = s.LegacyAppID()
@@ -501,13 +487,13 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `INSERT INTO env_environments(id,name,environment_class,environment_description,default_target_protected,maintenance_readonly,change_approval_required,environment_default_target,local_deployment_parameters,stage_root)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, v.ID, v.Name, v.Class, v.Description, v.Protected, v.MaintenanceReadOnly, v.ChangeApprovalRequired, v.DefaultTarget, v.LocalDeploymentParameters, v.StageRoot)
+	_, err = tx.ExecContext(ctx, `INSERT INTO env_environments(id,name,environment_class,environment_description,default_target_protected,maintenance_readonly,environment_default_target,local_deployment_parameters,stage_root)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, v.ID, v.Name, v.Class, v.Description, v.Protected, v.MaintenanceReadOnly, v.DefaultTarget, v.LocalDeploymentParameters, v.StageRoot)
 	if err == nil && v.Protected {
 		_, err = tx.ExecContext(ctx, `UPDATE env_targets SET protected=true WHERE project_id=$1 AND slug=$2`, v.ID, v.DefaultTarget)
 	}
 	if err == nil {
-		err = iam.SyncLegacyMembershipBindingTx(ctx, tx, v.ID, actor.ID, "admin", actor.ID)
+		err = iam.SetUserEnvLevelTx(ctx, tx, v.ID, actor.ID, perm.LevelManage)
 	}
 	if err == nil {
 		err = auditpkg.Record(ctx, tx, v.ID, actor.ID, "environment.create", v.Name)
@@ -543,7 +529,7 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if in.Name == nil && in.Class == nil && in.Description == nil && in.LocalDeploymentParameters == nil &&
-		in.Protected == nil && in.MaintenanceReadOnly == nil && in.ChangeApprovalRequired == nil && in.DefaultTarget == nil && in.StageRoot == nil {
+		in.Protected == nil && in.MaintenanceReadOnly == nil && in.DefaultTarget == nil && in.StageRoot == nil {
 		httpx.Fail(w, 422, "缺少环境变更字段")
 		return
 	}
@@ -588,9 +574,9 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	err = tx.QueryRowContext(ctx, `UPDATE env_environments SET name=$2,environment_class=$3,environment_description=$4,
- default_target_protected=$5,maintenance_readonly=$6,change_approval_required=$7,environment_default_target=$8,
- local_deployment_parameters=$9,stage_root=$10,
- environment_revision=environment_revision+1 WHERE id=$1 RETURNING environment_revision`, id, v.Name, v.Class, v.Description, v.Protected, v.MaintenanceReadOnly, v.ChangeApprovalRequired, v.DefaultTarget, v.LocalDeploymentParameters, v.StageRoot).Scan(&v.Revision)
+ default_target_protected=$5,maintenance_readonly=$6,environment_default_target=$7,
+ local_deployment_parameters=$8,stage_root=$9,
+ environment_revision=environment_revision+1 WHERE id=$1 RETURNING environment_revision`, id, v.Name, v.Class, v.Description, v.Protected, v.MaintenanceReadOnly, v.DefaultTarget, v.LocalDeploymentParameters, v.StageRoot).Scan(&v.Revision)
 	if err == nil && ((v.Class == "production" && previousClass != v.Class) || (v.Protected && !previousProtected)) {
 		_, err = tx.ExecContext(ctx, `UPDATE env_targets SET protected=true,revision=revision+1
  WHERE project_id=$1 AND slug=$2 AND NOT protected`, id, v.DefaultTarget)
@@ -837,14 +823,7 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 		httpx.InternalError(w, err)
 		return
 	}
-	var hasAnyDirectBinding bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM iam_bindings WHERE subject_type='user' AND subject_id=$1 AND scope_env_id=$2
-)`, target, environment).Scan(&hasAnyDirectBinding); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if remove && member.Role == "" && !hasAnyDirectBinding {
+	if remove && member.Role == "" {
 		httpx.Fail(w, 404, "环境成员不存在")
 		return
 	}
@@ -867,30 +846,17 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
-	var deletedBindings []iam.RemovedBinding
 	if remove {
-		deletedBindings, err = iam.RemoveAllUserEnvBindingsTx(ctx, tx, environment, target)
+		err = iam.RemoveUserEnvLevelTx(ctx, tx, environment, target)
 		if err == nil {
 			err = iam.RevokeOtherSessionsTx(ctx, tx, target)
 		}
 		if err == nil {
-			summary := member.Username
-			if len(deletedBindings) > 0 {
-				ids := make([]string, 0, len(deletedBindings))
-				for _, b := range deletedBindings {
-					label := b.RoleCode
-					if label == "" {
-						label = b.RoleID
-					}
-					ids = append(ids, label+":"+b.ScopeType)
-				}
-				summary += " [" + strings.Join(ids, ",") + "]"
-			}
-			err = auditpkg.Record(ctx, tx, environment, actor.ID, "environment.member.remove", summary)
+			err = auditpkg.Record(ctx, tx, environment, actor.ID, "environment.member.remove", member.Username)
 		}
 	} else if member.Role != in.Role || member.Level != in.Level {
 		prevRole := member.Role
-		err = iam.SetUserEnvLevelTx(ctx, tx, environment, target, targetLevel, actor.ID)
+		err = iam.SetUserEnvLevelTx(ctx, tx, environment, target, targetLevel)
 		if err == nil && prevRole != "" {
 			err = iam.RevokeOtherSessionsTx(ctx, tx, target)
 		}
@@ -908,10 +874,7 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if remove {
-		if deletedBindings == nil {
-			deletedBindings = []iam.RemovedBinding{}
-		}
-		httpx.WriteJSON(w, 200, map[string]any{"ok": true, "deletedBindings": deletedBindings})
+		httpx.WriteJSON(w, 200, map[string]any{"ok": true})
 		return
 	}
 	httpx.WriteJSON(w, 200, member)

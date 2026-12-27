@@ -113,7 +113,7 @@ func (q nodeQuery) authorize(w http.ResponseWriter, ctx context.Context, tx *sql
 		httpx.InternalError(w, err)
 		return false
 	}
-	if !member || a.SubjectType == store.SubjectTypeServiceAccount || store.SubjectTypeFromContext(ctx) == store.SubjectTypeServiceAccount {
+	if !member {
 		httpx.Fail(w, 404, "环境不存在或尚未授权")
 		return false
 	}
@@ -183,7 +183,6 @@ func (q nodeQuery) registered(ctx context.Context, tx *sql.Tx) (registration, st
 const nodeStatusQuery = `WITH page AS MATERIALIZED (
  SELECT n.id,n.name,n.script_signing_key_rotated_at FROM node_agents n WHERE n.project_id=$1
  AND n.disabled_at IS NULL AND n.retired_at IS NULL AND btrim(n.name)<>'' AND n.id COLLATE "C">$2
- AND NOT EXISTS(SELECT FROM cmdb_inventory_assets a WHERE a.project_id=n.project_id AND a.node_id=n.id AND a.retired_at IS NOT NULL)
  AND ($3='' OR strpos(lower(n.id),lower($3))>0 OR strpos(lower(n.name),lower($3))>0)
  ORDER BY n.id COLLATE "C" LIMIT $4
 )

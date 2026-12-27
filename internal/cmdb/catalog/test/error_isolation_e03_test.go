@@ -44,7 +44,7 @@ func TestBusinessErrorMessageStripsWrappedContext(t *testing.T) {
 	}
 }
 
-func TestInventoryErrorSafeResponsesAndLogging(t *testing.T) {
+func TestStoreErrorSafeResponsesAndLogging(t *testing.T) {
 	var logBuf bytes.Buffer
 	prevLog := log.Writer()
 	log.SetOutput(&logBuf)
@@ -63,7 +63,7 @@ func TestInventoryErrorSafeResponsesAndLogging(t *testing.T) {
 			err:          &pq.Error{Code: "23505", Message: "pq: duplicate key " + e03CatalogCanary + " /private/catalog.sql"},
 			wantStatus:   http.StatusConflict,
 			wantCode:     httpx.ErrCodeConflict,
-			wantContains: "名称、资产标识或独占分配发生冲突",
+			wantContains: "和已有的记录冲突，名称或标识可能重复",
 			wantLogID:    true,
 		},
 		{
@@ -71,7 +71,7 @@ func TestInventoryErrorSafeResponsesAndLogging(t *testing.T) {
 			err:          &pq.Error{Code: "23503", Message: "pq: foreign key " + e03CatalogCanary + " /private/catalog.sql"},
 			wantStatus:   http.StatusUnprocessableEntity,
 			wantCode:     httpx.ErrCodeValidationFailed,
-			wantContains: "引用的对象、拓扑树或输入无效",
+			wantContains: "输入无效：引用的对象不存在，或内容不符合要求",
 			wantLogID:    true,
 		},
 		{
@@ -79,7 +79,7 @@ func TestInventoryErrorSafeResponsesAndLogging(t *testing.T) {
 			err:          &pq.Error{Code: "23514", Message: "pq: check constraint " + e03CatalogCanary + " /private/catalog.sql"},
 			wantStatus:   http.StatusUnprocessableEntity,
 			wantCode:     httpx.ErrCodeValidationFailed,
-			wantContains: "引用的对象、拓扑树或输入无效",
+			wantContains: "输入无效：引用的对象不存在，或内容不符合要求",
 			wantLogID:    true,
 		},
 		{
@@ -110,7 +110,7 @@ func TestInventoryErrorSafeResponsesAndLogging(t *testing.T) {
 			rec := httptest.NewRecorder()
 			reqID := "cat-inv-" + tc.name
 			rec.Header().Set(httpx.RequestIDHeader, reqID)
-			catalog.InventoryError(rec, tc.err)
+			catalog.StoreError(rec, tc.err)
 			if rec.Code != tc.wantStatus {
 				t.Fatalf("got %d want %d: %s", rec.Code, tc.wantStatus, rec.Body.String())
 			}

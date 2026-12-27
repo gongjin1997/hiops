@@ -29,7 +29,6 @@
   "backTo": "回退到",
   "target": "升级目标版本",
   "attempt": "目标版本仅代表升级包，不表示已安装。",
-  "old": "旧版升级记录",
   "release": "发行记录",
   "installation": "安装时记录",
   "runtime": "运行程序",

@@ -67,7 +67,7 @@ func (s *Service) FreezeParametersTx(ctx context.Context, tx *sql.Tx, envID, pro
 	if err != nil {
 		return FrozenParameters{}, err
 	}
-	defs, err := snapshotDefinitionsTx(ctx, tx, envID, product, ids, labels, true)
+	defs, err := snapshotDefinitionsTx(ctx, tx, product, ids, labels, true)
 	if err != nil {
 		return FrozenParameters{}, err
 	}

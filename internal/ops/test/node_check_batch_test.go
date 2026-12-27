@@ -29,10 +29,7 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen,disabled_at,retired_at)
  SELECT 'node-'||i,'main','lab-'||i,'staging','192.0.2.'||i,CASE WHEN i=36 THEN '' ELSE 'test-'||i END,now(),
- CASE WHEN i=33 THEN now() END, CASE WHEN i=34 THEN now() END FROM generate_series(1,36) i`); err != nil {
-		t.Fatal(err)
-	}
-	if err := testkit.SeedLegacyRetirements(ctx, db, "main", "node-35"); err != nil {
+ CASE WHEN i=33 THEN now() END, CASE WHEN i IN (34,35) THEN now() END FROM generate_series(1,36) i`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := env.ExecContext(ctx, `CREATE TABLE check_inserts(name text);

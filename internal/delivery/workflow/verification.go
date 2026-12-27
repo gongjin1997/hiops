@@ -218,7 +218,7 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 		g.targets = append(g.targets, it.TargetKey)
 	}
 
-	defs, err := version.LockVerificationChecks(ctx, tx, envID, proj.Product, refs)
+	defs, err := version.LockVerificationChecks(ctx, tx, proj.Product, refs)
 	if errors.Is(err, version.ErrCheckSource) {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "计划引用的版本或服务检查配置无法确认，请核对后再调测"}
 	}

@@ -10,9 +10,7 @@ import (
 
 func TestHeartbeatBoundaryPostgres(t *testing.T) {
 	db := testkit.Postgres(t)
-	rows, err := db.QueryContext(t.Context(), `WITH cmdb_inventory_assets(project_id,node_id,retired_at) AS (
-  SELECT 'env','old',now()
- ), nodes(id, last_seen,disabled_at,token_hash,retired_at) AS (VALUES
+	rows, err := db.QueryContext(t.Context(), `WITH nodes(id, last_seen,disabled_at,token_hash,retired_at) AS (VALUES
   ('first', NULL,NULL,'agent',NULL),
   ('fresh',now(),NULL,'agent',NULL),
   ('boundary',now()-interval '2 min',NULL,'agent',NULL),
@@ -20,7 +18,7 @@ func TestHeartbeatBoundaryPostgres(t *testing.T) {
   ('future',now()+interval '1 microsecond',NULL,'agent',NULL),
   ('disabled',now(),now(),'agent',NULL),
   ('pending',now()-interval '1 hour',NULL,'',NULL),
-  ('old',now()-interval '1 hour',NULL,'agent',NULL),
+  ('old',now()-interval '1 hour',NULL,'agent',now()),
   ('retired',now(),NULL,'agent',now())
  )
  SELECT n.id,`+hostref.NodeOnline("n")+`,`+hostref.NodeStale("n")+`
@@ -50,7 +48,6 @@ func TestHeartbeatBeforeFirstSnapshotPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := testkit.Postgres(t)
 	if _, err := db.ExecContext(ctx, `
- CREATE TABLE cmdb_inventory_assets (project_id text,node_id text,retired_at timestamptz);
  CREATE TABLE node_agents (id text,project_id text,last_seen timestamptz,disabled_at timestamptz,token_hash text,retired_at timestamptz);
  INSERT INTO node_agents(id,project_id,token_hash) VALUES ('node','env','enrolled')`); err != nil {
 		t.Fatal(err)

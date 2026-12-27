@@ -62,7 +62,6 @@ func newStatusFixture(t *testing.T) *statusFixture {
       CREATE TABLE ops_scripts(id text PRIMARY KEY,appid text,script_name text,type text,content text,sha256 text,script_status text,registry_revision bigint,approved_at timestamptz);
       CREATE TABLE ops_script_registry_meta(app_id text PRIMARY KEY,revision bigint);
       CREATE TABLE node_agents(id text PRIMARY KEY,project_id text,name text,disabled_at timestamptz,retired_at timestamptz,script_signing_key_rotated_at timestamptz);
-      CREATE TABLE cmdb_inventory_assets(project_id text,node_id text,retired_at timestamptz);
       CREATE TABLE ops_node_script_sync(node_id text PRIMARY KEY,project_id text,node_name text,synced_revision bigint,synced_digests jsonb,synced_at timestamptz);
       INSERT INTO env_storages VALUES ('main',current_schema());
       INSERT INTO env_environments VALUES ('main'),('foreign');
@@ -70,8 +69,7 @@ func newStatusFixture(t *testing.T) *statusFixture {
       INSERT INTO iam_memberships VALUES ('main','viewer','read'),('main','other','read'),('foreign','viewer','read');
       INSERT INTO node_agents(id,project_id,name)`+nodesSelect+` FROM generate_series(1,221) i;
       INSERT INTO node_agents(id,project_id,name) SELECT 'bad-'||i::text,'foreign','Set %_01' FROM generate_series(1,225) i;
-      INSERT INTO node_agents VALUES ('a','main','disabled',now(),null,null),('b','main','retired',null,now(),null),('c','main','gone',null,null,null);
-      INSERT INTO cmdb_inventory_assets VALUES ('main','c',now()),('foreign','node-221',now())`)
+      INSERT INTO node_agents VALUES ('a','main','disabled',now(),null,null),('b','main','retired',null,now(),null)`)
 	insertAcks(t, f.db)
 	a := ops.ScriptRegistryAPI{Routes: httpx.NewRouteRegistry(nil),
 		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, role string) (httpx.Actor, bool) {

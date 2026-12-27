@@ -106,7 +106,6 @@ function mount(status: string) {
       class: 'staging',
       role: 'admin',
       defaultTarget: 'east',
-      legacyDelivery: false,
       selected: true,
     },
   ])
@@ -323,7 +322,6 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
         class: 'staging',
         role: 'admin',
         defaultTarget: 'east',
-        legacyDelivery: false,
         selected: true,
       },
     ])
@@ -445,7 +443,6 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
         class: 'staging',
         role: 'admin',
         defaultTarget: 'east',
-        legacyDelivery: false,
         selected: true,
       },
     ])
@@ -608,7 +605,6 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
         class: 'staging',
         role: 'admin',
         defaultTarget: 'east',
-        legacyDelivery: false,
         selected: true,
       },
     ])
@@ -715,7 +711,6 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
         class: 'staging',
         role: 'admin',
         defaultTarget: 'east',
-        legacyDelivery: false,
         selected: true,
       },
     ])

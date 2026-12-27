@@ -99,10 +99,10 @@ func (s *Service) handleVersionCandidates(w http.ResponseWriter, r *http.Request
 // the previous page's final row disappears between requests.
 const candidatesSQL = `SELECT id,product,version,name,created_at
  FROM delivery_product_versions
- WHERE ` + environmentVersionFilter + ` AND id<>'' AND disabled_at IS NULL
- AND ($2='' OR strpos(lower(product),lower($2))>0 OR strpos(lower(version),lower($2))>0 OR strpos(lower(name),lower($2))>0)
- AND ($3::timestamptz IS NULL OR (created_at,id COLLATE "C")<($3,$4::text COLLATE "C"))
- ORDER BY created_at DESC,id COLLATE "C" DESC LIMIT $5`
+ WHERE ` + readyVersion + ` AND id<>'' AND disabled_at IS NULL
+ AND ($1='' OR strpos(lower(product),lower($1))>0 OR strpos(lower(version),lower($1))>0 OR strpos(lower(name),lower($1))>0)
+ AND ($2::timestamptz IS NULL OR (created_at,id COLLATE "C")<($2,$3::text COLLATE "C"))
+ ORDER BY created_at DESC,id COLLATE "C" DESC LIMIT $4`
 
 func (s *Service) versionCandidates(ctx context.Context, actor httpx.Actor, env, q string, limit int, after candidateCursor) (ProductVersionCandidates, error) {
 	page := ProductVersionCandidates{Items: make([]ProductVersionCandidate, 0, limit)}
@@ -122,7 +122,7 @@ func (s *Service) versionCandidates(ctx context.Context, actor httpx.Actor, env,
 	if after.ID != "" {
 		before = &after.At
 	}
-	rows, err := tx.QueryContext(ctx, candidatesSQL, env, q, before, after.ID, limit+1)
+	rows, err := tx.QueryContext(ctx, candidatesSQL, q, before, after.ID, limit+1)
 	if err != nil {
 		return page, err
 	}

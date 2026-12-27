@@ -6,13 +6,14 @@ const stack = {
   id: 's',
   name: 'sample',
   status: 'unknown',
-  executionRunId: '',
+  executionRunId: 'run-1',
   templateId: 't',
   templateVersion: 'v1',
 }
 const ctx = { stack, env: 'main', id: stack.id, app: 'a', canLink: false }
 const commandName = '应用检查'
 const member = { memberId: 's', hostName: 'node-1' }
+const commandBinding = 'c'.repeat(64)
 const cmd = { id: 'command', commandName, scriptStatus: 'approved' }
 const context = {
   stackId: 's',
@@ -22,6 +23,8 @@ const context = {
   members: [member],
   commands: [cmd],
   commandExecutionAvailable: true,
+  commandBinding,
+  commandTargets: [member],
   statusChecks: [],
   checkSequence: 0,
   checkState: 'none',
@@ -34,12 +37,8 @@ const ack = {
   jobId,
   stackId: 's',
   commandName,
-  receipt: {
-    jobId,
-    status: 'queued',
-    targetId: 'target-one',
-    hostName: member.hostName,
-  },
+  commandBinding,
+  receipts: [{ ...member, jobId, status: 'queued', targetId: 'target-one' }],
 }
 const job = accepted(ack, ctx, view, commandName)!
 const dto = {
@@ -48,17 +47,28 @@ const dto = {
   templateId: 't',
   templateVersion: 'v1',
   commandName,
-  hostName: member.hostName,
   commandId: cmd.id,
-  targetId: 'target-one',
-  status: 'success',
-  exitCode: 0,
-  finishedAt: '2026-10-01T03:02:01Z',
 }
-it('手动查询与受理均限定到原版唯一已证目标', () => {
+type Outcome = { status?: unknown; exitCode?: unknown; finishedAt?: unknown }
+const finishedAt = '2026-10-01T03:02:01Z'
+const target = { ...member, targetId: 'target-one' }
+const done: Outcome = { status: 'success', exitCode: 0, finishedAt }
+// 只有一台主机时，整体状态和完成时间与这台主机相同
+const answer = (patch: Outcome = {}, one: object = {}, all: object = {}) => {
+  const { exitCode, ...rest } = { ...done, ...patch }
+  return { ...dto, ...rest, targets: [{ ...target, ...rest, exitCode, ...one }], ...all }
+}
+const shown = (status: string, one: object = {}) => ({
+  status,
+  finishedAt,
+  targetIds: { s: 'target-one' },
+  targets: [{ ...target, status, finishedAt, ...one }],
+})
+const read = (value: unknown) => projectJob(value, ctx, job)
+it('手动查询与受理均限定到已证目标', () => {
   expect(job.jobId).toBe(jobId)
-  expect(job.host).toBe(member.hostName)
-  expect(identify(ctx, view, commandName, jobId)).toEqual({ ...job, targetId: undefined })
+  expect(job.targets).toEqual([{ memberId: 's', host: member.hostName }])
+  expect(identify(ctx, view, commandName, jobId)).toEqual({ ...job, targetIds: undefined })
   expect(stillBound(job, ctx, view)).toBe(true)
   expect(identify(ctx, view, 'other', jobId)).toBeUndefined()
   expect(identify(ctx, view, commandName, '')).toBeUndefined()
@@ -68,9 +78,9 @@ it.each([
   { commands: [{ ...cmd, id: 'new' }] },
   { commands: [] },
   { commandExecutionAvailable: false },
-  { bindingState: 'unverified' },
-  { members: [{ ...member, hostName: 'other' }] },
-  { members: [member, { memberId: 'other', hostName: 'example' }] },
+  { commandBinding: 'd'.repeat(64) },
+  { commandTargets: [{ ...member, hostName: 'other' }] },
+  { commandTargets: [member, { memberId: 'other', hostName: 'example' }] },
 ])('命令或主机绑定改变后原作业不再显示 %#', (patch) => {
   expect(stillBound(job, ctx, project({ ...context, ...patch }, ctx)!)).toBe(false)
 })
@@ -102,17 +112,18 @@ it('只保留可核对字段，保留可证退出码且不透传扩展内容', (
     message: marker,
     runningLog: marker,
     detailPath: marker,
-    receipt: { ...ack.receipt, outputs: { value: marker } },
   }
-  expect(accepted({ ...ack, ...extra }, ctx, view, commandName)).toEqual(job)
-  expect(projectJob({ ...dto, ...extra }, ctx, job)).toEqual({
-    mode: 'legacy',
-    status: 'success',
-    targetId: 'target-one',
-    finishedAt: dto.finishedAt,
-    exitCode: 0,
-  })
-  expect(JSON.stringify(projectJob({ ...dto, ...extra }, ctx, job))).not.toContain(marker)
+  expect(
+    accepted(
+      { ...ack, ...extra, receipts: [{ ...ack.receipts[0], ...extra }] },
+      ctx,
+      view,
+      commandName,
+    ),
+  ).toEqual(job)
+  const result = read(answer({}, extra, extra))
+  expect(result).toEqual(shown('success', { exitCode: 0 }))
+  expect(JSON.stringify(result)).not.toContain(marker)
 })
 it.each([
   { stackId: 'bad' },
@@ -120,15 +131,29 @@ it.each([
   { envId: 'other' },
   { environmentId: 'lab' },
   { commandId: 'different' },
+  { commandId: undefined },
   { commandName: 'wrong' },
   { jobId: otherId },
-  { hostName: 'different' },
-  { memberId: 'other' },
+  { jobId: undefined },
   { templateId: 'old' },
   { templateVersion: 'v2' },
+  { templateVersion: undefined },
+  { targets: undefined },
+  { targets: [] },
+])('错属或缺少可证字段时不显示结果 %#', (all) => {
+  expect(read(answer({}, {}, all))).toBeUndefined()
+})
+it.each([
+  { hostName: 'different' },
+  { hostName: undefined },
+  { memberId: 'other' },
   { targetId: undefined },
   { targetId: 'another' },
-  { commandId: undefined },
+  { status: 'fail' },
+])('主机结果对不上时不显示结果 %#', (one) => {
+  expect(read(answer({}, one))).toBeUndefined()
+})
+it.each([
   { finishedAt: undefined },
   { finishedAt: null },
   { finishedAt: 'bad' },
@@ -136,64 +161,27 @@ it.each([
   { status: 'running' },
   { status: '__proto__' },
   { status: 'not-allowed' },
-  { templateVersion: undefined },
-  { jobId: undefined },
-  { hostName: undefined },
-])('缺少可证字段、矛盾状态或错属时不显示结果 %#', (patch) => {
-  expect(projectJob({ ...dto, ...patch }, ctx, job)).toBeUndefined()
+])('状态与完成时间矛盾时不显示结果 %#', (patch) => {
+  expect(read(answer(patch))).toBeUndefined()
 })
-it('无完成证据的排队作业不填成功或退出码', () => {
-  const res = projectJob(
-    { ...dto, status: 'queued', exitCode: undefined, finishedAt: undefined },
-    ctx,
-    job,
-  )
-  expect(res?.status).toBe('queued')
-  expect(res).not.toHaveProperty('exitCode')
-  expect(res?.finishedAt).toBeUndefined()
+it.each(['fail', 'canceled', 'success'])('有终态、没报退出码时保持未知 %s', (status) => {
+  const res = read(answer({ status, exitCode: undefined }))
+  expect(res).toEqual(shown(status))
+  expect(res?.targets[0]).not.toHaveProperty('exitCode')
 })
-
-it.each(['fail', 'canceled', 'success'])(
-  '有终态证据且未回报退出码时保持未知不猜测 %s',
-  (status) => {
-    const res = projectJob({ ...dto, status, exitCode: undefined }, ctx, job)
-    expect(res).toEqual({
-      mode: 'legacy',
-      status,
-      targetId: 'target-one',
-      finishedAt: dto.finishedAt,
-    })
-    expect(res).not.toHaveProperty('exitCode')
-  },
-)
 it.each(['timeout', 'unknown', 'running', 'queued'])('无可信时间时不补时间 %s', (status) => {
-  const res = projectJob({ ...dto, status, exitCode: undefined, finishedAt: undefined }, ctx, job)
+  const res = read(answer({ status, exitCode: undefined, finishedAt: undefined }))
   expect(res?.status).toBe(status)
   expect(res?.finishedAt).toBeUndefined()
-  expect(res).not.toHaveProperty('exitCode')
+  expect(res?.targets[0]).not.toHaveProperty('exitCode')
 })
 it('仅采信与终态一致的整数退出码（success=0，fail=1..255），拒绝矛盾或非法退出码', () => {
-  expect(projectJob({ ...dto, status: 'success', exitCode: 0 }, ctx, job)).toEqual({
-    mode: 'legacy',
-    status: 'success',
-    targetId: 'target-one',
-    finishedAt: dto.finishedAt,
-    exitCode: 0,
-  })
-  expect(projectJob({ ...dto, status: 'fail', exitCode: 127 }, ctx, job)).toEqual({
-    mode: 'legacy',
-    status: 'fail',
-    targetId: 'target-one',
-    finishedAt: dto.finishedAt,
-    exitCode: 127,
-  })
-  expect(projectJob({ ...dto, status: 'fail', exitCode: 255 }, ctx, job)).toEqual({
-    mode: 'legacy',
-    status: 'fail',
-    targetId: 'target-one',
-    finishedAt: dto.finishedAt,
-    exitCode: 255,
-  })
+  for (const good of [
+    { status: 'success', exitCode: 0 },
+    { status: 'fail', exitCode: 127 },
+    { status: 'fail', exitCode: 255 },
+  ])
+    expect(read(answer(good))?.targets[0].exitCode).toBe(good.exitCode)
   for (const bad of [
     { status: 'success', exitCode: 1 },
     { status: 'success', exitCode: '0' },
@@ -207,7 +195,6 @@ it('仅采信与终态一致的整数退出码（success=0，fail=1..255），�
     { status: 'canceled', exitCode: 1 },
     { status: 'timeout', finishedAt: undefined, exitCode: 0 },
     { status: 'queued', finishedAt: undefined, exitCode: 0 },
-  ]) {
-    expect(projectJob({ ...dto, ...bad }, ctx, job)).toBeUndefined()
-  }
+  ])
+    expect(read(answer(bad))).toBeUndefined()
 })

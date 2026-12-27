@@ -33,9 +33,9 @@ const project = {
   name: '测试工程',
   paramSnapshotId: 'snap',
 }
-const v1 = { id: 'v1', product: 'demo', version: '1', scope: 'env_local', envId: 'lab' }
-const v2 = { id: 'v2', product: 'demo', version: '2', scope: 'platform' }
-const wrong = { id: 'else', product: 'other', version: '3', scope: 'platform' }
+const v1 = { id: 'v1', product: 'demo', version: '1' }
+const v2 = { id: 'v2', product: 'demo', version: '2' }
+const wrong = { id: 'else', product: 'other', version: '3' }
 const revision = {
   envId: 'lab',
   id: target.revisionId,
@@ -105,8 +105,7 @@ function mount(
     const custom = reply(path)
     if (custom) return custom
     if (path === root + '/revisions') return list({ ...revision, content: marker })
-    if (path === preview + '/versions')
-      return list({ ...v1, name: '' }, { ...v2, name: '', envId: '' })
+    if (path === preview + '/versions') return list({ ...v1, name: '' }, { ...v2, name: '' })
     if (path === preview + '/snapshots')
       return list(
         project,
@@ -278,20 +277,11 @@ it('来源版本缺失时不放开其他产品', async () => {
   expect(posts).toEqual([])
 })
 
-it('只接受本环境就绪版本或平台版本，同产品和同环境快照可见', () => {
-  expect(
-    catalog(
-      rows(
-        v1,
-        v2,
-        wrong,
-        { ...v1, id: 'bad', envId: 'other' },
-        { ...v1, id: 'draft', status: 'draft' },
-      ),
-      'lab',
-      v1.id,
-    ).map((v) => v.id),
-  ).toEqual(['v1', 'v2'])
+it('只接受同产品、编号有效的版本和本环境快照', () => {
+  expect(catalog(rows(v1, v2, wrong, { ...v1, id: 'a/b' }), v1.id).map((v) => v.id)).toEqual([
+    'v1',
+    'v2',
+  ])
   expect(
     snapshots(rows(project, { ...project, envId: 'other', paramSnapshotId: 'foreign' }), 'lab'),
   ).toEqual([{ product: 'demo', name: '测试工程', ref: 'snap' }])
@@ -302,10 +292,8 @@ function rows(...items: object[]) {
 
 it.each([
   { id: 'else' },
-  { envId: 'else' },
   { product: 'other' },
   { version: '2' },
-  { status: 'pending' },
   { services: [{ name: target.service, deployMode: 'host' }] },
   { services: [{ name: 'else', deployMode: 'container' }] },
 ])('版本详情不符阻止预览 %#', async (patch) => {

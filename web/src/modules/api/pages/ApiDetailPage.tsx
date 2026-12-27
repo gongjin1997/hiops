@@ -352,7 +352,7 @@ function AuthTab({
   caller?: string
   canWrite: boolean
 }) {
-  type Grants = { needAuthorize: boolean; authAppIds: string[]; authServiceAccounts: string[] }
+  type Grants = { needAuthorize: boolean; authAppIds: string[] }
   const [form] = Form.useForm<Grants>()
   const initialApps = useMemo(
     () => (rule.authAppIds ?? []).map((e) => e?.appid ?? '').filter(Boolean),
@@ -364,7 +364,6 @@ function AuthTab({
       gatewayApi.updateRuleAuth(env, rule.id, {
         needAuthorize: v.needAuthorize,
         authAppIds: v.authAppIds ?? [],
-        authServiceAccounts: v.authServiceAccounts ?? [],
       }),
     { success: D.auth.saved, invalidate: [gatewayKeys.rule(env, rule.id), gatewayKeys.rules(env)] },
   )
@@ -373,9 +372,8 @@ function AuthTab({
       form.setFieldsValue({
         needAuthorize: rule.needAuthorize,
         authAppIds: initialApps,
-        authServiceAccounts: rule.authServiceAccounts ?? [],
       })
-  }, [form, rule.needAuthorize, rule.authServiceAccounts, initialApps, save.dirty, save.submitting])
+  }, [form, rule.needAuthorize, initialApps, save.dirty, save.submitting])
 
   const appOptions = callerOptions(caller, initialApps)
   const needAuth = Form.useWatch('needAuthorize', form)
@@ -415,15 +413,6 @@ function AuthTab({
         {needAuth && (
           <Form.Item name="authAppIds" label={D.auth.apps} extra={hint}>
             <Select multiple searchable placeholder={D.auth.appsPlaceholder} options={appOptions} />
-          </Form.Item>
-        )}
-        {needAuth && (
-          <Form.Item
-            name="authServiceAccounts"
-            label={M.accounts}
-            extra={canWrite ? M.accountHint : undefined}
-          >
-            <Select multiple creatable popup={false} max={200} placeholder={M.accountPlaceholder} />
           </Form.Item>
         )}
         {canWrite && save.error}

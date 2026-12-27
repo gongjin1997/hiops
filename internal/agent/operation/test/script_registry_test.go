@@ -138,7 +138,6 @@ func TestSignedScriptRegistrySyncAndExecuteWithoutManualFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Note: a.Opts.OperationsFile is intentionally empty — NO manual file on node!
 	if err := a.SyncScriptRegistry(context.Background()); err != nil {
 		t.Fatalf("syncScriptRegistry failed: %v", err)
 	}
@@ -319,7 +318,7 @@ func TestSignedScriptRegistryRejectsUnsignedTamperedTokenHashAndOldKey(t *testin
 	}
 }
 
-func TestSignedScriptRegistryRevocationAndPostImportOverrideOperationsFile(t *testing.T) {
+func TestSignedScriptRegistryRevokedAndUnregistered(t *testing.T) {
 	currentUser, err := user.Current()
 	if err != nil {
 		t.Fatal(err)
@@ -328,32 +327,8 @@ func TestSignedScriptRegistryRevocationAndPostImportOverrideOperationsFile(t *te
 	token := "revoke-opsfile-token"
 	keyV1 := randomAgentTestKey(t)
 
-	// Create a local OperationsFile containing a script.
-	tmp := t.TempDir()
-	scriptPath := filepath.Join(tmp, "legacy.sh")
-	scriptBody := "#!/bin/sh\necho from-legacy-file\n"
+	scriptBody := "#!/bin/sh\necho revoked\n"
 	digest := agentproto.ScriptContentDigest(scriptBody)
-	if err := os.WriteFile(scriptPath, []byte(scriptBody), 0600); err != nil {
-		t.Fatal(err)
-	}
-	opsFile := filepath.Join(tmp, "operations.json")
-	rawOps, err := json.Marshal([]registeredOperation{
-		{
-			Application: "main",
-			Environment: "prod",
-			User:        currentUser.Username,
-			Digest:      digest,
-			Type:        "shell",
-			File:        scriptPath,
-			Parameters:  map[string]string{},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(opsFile, rawOps, 0600); err != nil {
-		t.Fatal(err)
-	}
 
 	work := &agentproto.OperationWork{
 		Kind:         "runscript",
@@ -365,8 +340,7 @@ func TestSignedScriptRegistryRevocationAndPostImportOverrideOperationsFile(t *te
 		Timeout:      10,
 	}
 
-	// Case A: Platform revoked the script (in RevokedDigests), while local OperationsFile still contains it.
-	// Node MUST reject execution!
+	// The platform revoked the script. The node refuses it and says so.
 	rootA := t.TempDir()
 	writeTestKeyFile(t, rootA, nodeID, keyV1, 1)
 	revokedBundle := agentproto.SignedScriptRegistry{
@@ -391,53 +365,16 @@ func TestSignedScriptRegistryRevocationAndPostImportOverrideOperationsFile(t *te
 		NodeID:            nodeID,
 		Token:             token,
 		Root:              rootA,
-		OperationsFile:    opsFile,
 		AllowInsecureHTTP: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := agentA.RunRegisteredOperationForTest(context.Background(), work); err == nil || !strings.Contains(err.Error(), "撤销") {
-		t.Fatalf("expected revoked script still present in OperationsFile to be rejected, got err=%v", err)
+		t.Fatalf("expected revoked script to be rejected, got err=%v", err)
 	}
 
-	// Case B: Platform completed import-legacy (LegacyImported=true), script is NOT approved in signed cache
-	// even though it still exists in local OperationsFile. Node MUST stop reading OperationsFile and reject!
-	rootB := t.TempDir()
-	writeTestKeyFile(t, rootB, nodeID, keyV1, 1)
-	importedBundle := agentproto.SignedScriptRegistry{
-		Version:        agentproto.ScriptRegistryVersion,
-		NodeID:         nodeID,
-		ProjectID:      "main",
-		KeyVersion:     1,
-		Revision:       3,
-		IssuedAt:       time.Now().UTC(),
-		LegacyImported: true,
-		Scripts:        []agentproto.SignedScriptEntry{},
-	}
-	if err := agentproto.SignScriptRegistry(&importedBundle, keyV1); err != nil {
-		t.Fatal(err)
-	}
-	rawImported, _ := json.Marshal(importedBundle)
-	if err := os.WriteFile(filepath.Join(rootB, signedScriptRegistryFilename), rawImported, 0600); err != nil {
-		t.Fatal(err)
-	}
-	agentB, err := newAgent(Options{
-		ServerURL:         "http://127.0.0.1:1",
-		NodeID:            nodeID,
-		Token:             token,
-		Root:              rootB,
-		OperationsFile:    opsFile,
-		AllowInsecureHTTP: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := agentB.RunRegisteredOperationForTest(context.Background(), work); err == nil || !strings.Contains(err.Error(), "历史脚本导入") || !strings.Contains(err.Error(), "登记该脚本") || strings.Contains(err.Error(), "批准") {
-		t.Fatalf("expected post-import OperationsFile script to be rejected with registration wording, got err=%v", err)
-	}
-
-	// Case C: Unregistered script without legacy file returns registration wording (no "批准").
+	// A script that was never registered is refused with the registration wording.
 	rootC := t.TempDir()
 	writeTestKeyFile(t, rootC, nodeID, keyV1, 1)
 	emptyBundle := agentproto.SignedScriptRegistry{

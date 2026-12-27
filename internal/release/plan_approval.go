@@ -7,23 +7,6 @@ import (
 )
 
 func init() {
-	openapi.RegisterFragment(openapi.Fragment{
-		Name: "release_plan_approval",
-		Schemas: map[string]any{
-			"ChangePlanEnvelope": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id":             map[string]any{"type": "string"},
-					"state":          map[string]any{"type": "string"},
-					"revision":       map[string]any{"type": "integer"},
-					"planKind":       map[string]any{"type": "string", "enum": []string{"release", "delivery_plan", "workflow_run", "ops_job"}},
-					"planRef":        map[string]any{"type": "string"},
-					"planDigest":     map[string]any{"type": "string"},
-					"approvedDigest": map[string]any{"type": "string"},
-				},
-			},
-		},
-	})
 	schemas := map[string]any{}
 	reflected := openapi.NewReflector(schemas)
 	reflected.Schema(struct {

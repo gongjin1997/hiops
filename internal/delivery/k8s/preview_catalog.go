@@ -126,7 +126,7 @@ var errPreviewAccess = errors.New("预览清单需要环境成员身份和读取
 // All three grants and the actual membership must be verified in the same
 // read snapshot as the metadata. An administrator alone is not a member.
 func (q previewQuery) authorize(ctx context.Context, tx *sql.Tx, actor httpx.Actor) error {
-	if q.env == "" || actor.ID == "" || actor.SubjectType == store.SubjectTypeServiceAccount || store.SubjectTypeFromContext(ctx) == store.SubjectTypeServiceAccount {
+	if q.env == "" || actor.ID == "" {
 		return errPreviewAccess
 	}
 	_, member, err := iam.UserEnvLevel(ctx, tx, q.env, actor.ID)
@@ -148,11 +148,9 @@ func (q previewQuery) authorize(ctx context.Context, tx *sql.Tx, actor httpx.Act
 	return nil
 }
 
-// Refine containerCatalog with the version library's format and owner rules.
+// Refine containerCatalog with names that are safe to show and send back.
 // The source itself need not have this service or appear on the requested page.
-const previewVersionScope = `((v.scope='platform' AND v.format_version=2 AND v.env_id='')
- OR (v.scope='env_local' AND v.format_version=1 AND v.env_id=$1 AND v.env_id<>''))
- AND v.status='ready' AND v.product<>'' AND v.product=btrim(v.product) AND v.product !~ '[[:cntrl:]]'`
+const previewVersionScope = `v.status='ready' AND v.product<>'' AND v.product=btrim(v.product) AND v.product !~ '[[:cntrl:]]'`
 
 func (q *previewQuery) revisionProduct(ctx context.Context, tx *sql.Tx) error {
 	var source string
@@ -165,7 +163,7 @@ func (q *previewQuery) revisionProduct(ctx context.Context, tx *sql.Tx) error {
 	if !catalogText(source) {
 		return sql.ErrNoRows
 	}
-	return tx.QueryRowContext(ctx, `SELECT v.product FROM delivery_product_versions v WHERE v.id=$2 AND `+previewVersionScope, q.env, source).Scan(&q.product)
+	return tx.QueryRowContext(ctx, `SELECT v.product FROM delivery_product_versions v WHERE v.id=$1 AND `+previewVersionScope, source).Scan(&q.product)
 }
 
 type previewPage func(context.Context, *sql.Tx, previewQuery) (any, error)

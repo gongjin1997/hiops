@@ -257,15 +257,6 @@ func readEnrollmentAuthority(ctx context.Context, tx *sql.Tx, binding *enrollmen
 	if errors.Is(err, sql.ErrNoRows) {
 		return &httpx.ReleaseError{Status: 403, Message: "签发账号已失去环境管理员权限"}
 	}
-	if err != nil {
-		return err
-	}
-	var bindings, enabled int
-	err = tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE enabled)
- FROM (SELECT enabled FROM iam_policy_env_bindings WHERE env=$1 FOR SHARE) b`, binding.project).Scan(&bindings, &enabled)
-	if err == nil && bindings > 0 && enabled == 0 {
-		return &httpx.ReleaseError{Status: 403, Message: "当前环境已暂停"}
-	}
 	return err
 }
 

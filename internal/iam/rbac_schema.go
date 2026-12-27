@@ -3,11 +3,8 @@ package iam
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	iamperm "hiops/internal/iam/perm"
-
 	// AuthorizationSchema defines the unified IAM authorization tables (Migration v105, 方案 7.7).
-	"hiops/internal/store"
 )
 
 const AuthorizationSchema = `
@@ -237,92 +234,6 @@ ORDER BY project_id, user_id,
     ELSE 1
   END DESC;
 `
-
-// RemovedBinding summarizes one iam_bindings row deleted when removing an
-// environment member through the member-management facade (方案 7.3, 问题 17).
-type RemovedBinding struct {
-	ID        string `json:"id"`
-	RoleID    string `json:"roleId"`
-	RoleCode  string `json:"roleCode"`
-	RoleName  string `json:"roleName"`
-	Builtin   bool   `json:"builtin"`
-	ScopeType string `json:"scopeType"`
-	ScopeID   string `json:"scopeId,omitempty"`
-}
-
-// SeedBuiltinRolesTx idempotently upserts the 6 immutable built-in roles and their exact
-// permission sets, and backfills initial platform/environment bindings from existing
-// users.is_admin and memberships rows when not yet present.
-func SeedBuiltinRolesTx(ctx context.Context, tx *sql.Tx) error {
-	for _, r := range iamperm.BuiltinRoles() {
-		if _, err := tx.ExecContext(ctx, `
-INSERT INTO iam_roles(id,code,name,scope_type,builtin,description,created_by,updated_by)
-VALUES($1,$2,$3,$4,true,$5,'system','system')
-ON CONFLICT(code) DO UPDATE SET
- name=EXCLUDED.name,
- scope_type=EXCLUDED.scope_type,
- builtin=true,
- description=EXCLUDED.description,
- updated_by='system',
- updated_at=now()`, r.ID, r.Code, r.Name, r.ScopeType, r.Description); err != nil {
-			return fmt.Errorf("初始化内置角色 %s 失败：%w", r.Code, err)
-		}
-		var roleID string
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM iam_roles WHERE code=$1`, r.Code).Scan(&roleID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM iam_role_permissions WHERE role_id=$1`, roleID); err != nil {
-			return err
-		}
-		for _, perm := range r.Permissions {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO iam_role_permissions(role_id,permission) VALUES($1,$2) ON CONFLICT DO NOTHING`, roleID, perm); err != nil {
-				return err
-			}
-		}
-	}
-
-	// Backfill legacy platform/environment bindings ONLY when running on a pre-v143 database
-	// where iam_memberships is a base table WITHOUT the v156 level column.
-	var isLegacyTable bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
- WHERE n.nspname=current_schema() AND c.relname='iam_memberships' AND c.relkind='r'
-   AND NOT EXISTS(SELECT 1 FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attname='level' AND NOT a.attisdropped)
-)`).Scan(&isLegacyTable); err != nil {
-		return fmt.Errorf("检查成员关系表类型失败：%w", err)
-	}
-	if isLegacyTable {
-		if _, err := tx.ExecContext(ctx, `
-INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by)
-SELECT 'bind-pa-'||u.id,'user',u.id,r.id,'platform','','','system'
-FROM iam_users u CROSS JOIN iam_roles r
-WHERE u.is_admin AND u.id<>'demo-user' AND r.code=$1
-ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO NOTHING`, iamperm.RolePlatformAdmin); err != nil {
-			return fmt.Errorf("补录平台管理员绑定失败：%w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `
-INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by)
-SELECT 'bind-env-'||m.project_id||'-'||m.user_id||'-'||r.code,'user',m.user_id,r.id,'environment',m.project_id,'','system'
-FROM iam_memberships m
-JOIN iam_roles r ON r.code = CASE m.role
- WHEN 'admin' THEN $1
- WHEN 'operator' THEN $2
- WHEN 'auditor' THEN $3
- ELSE $4
-END
-WHERE m.user_id<>'demo-user'
-  AND NOT EXISTS(
-   SELECT 1 FROM iam_bindings b
-   WHERE b.subject_type='user' AND b.subject_id=m.user_id AND b.scope_type='environment' AND b.scope_env_id=m.project_id
-  )
-ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO NOTHING`,
-			iamperm.RoleEnvAdmin, iamperm.RoleEnvOperator, iamperm.RoleEnvAuditor, iamperm.RoleEnvViewer); err != nil {
-			return fmt.Errorf("补录成员绑定失败：%w", err)
-		}
-	}
-
-	return nil
-}
 
 // SimplifyMembershipsSchema (Migration v156, 任务书 Z2) converts environment memberships to
 // the simplified 3-level model (manage / operate / read) stored directly on base table
@@ -610,204 +521,26 @@ BEGIN
 END $$;
 `
 
-func hasSimplifiedMembershipsTableTx(ctx context.Context, tx *sql.Tx) (bool, error) {
-	var ok bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM pg_class c
- JOIN pg_namespace n ON n.oid=c.relnamespace
- JOIN pg_attribute a ON a.attrelid=c.oid
- WHERE n.nspname=current_schema() AND c.relname='iam_memberships' AND c.relkind='r'
-   AND a.attname='level' AND NOT a.attisdropped
-)`).Scan(&ok)
-	return ok, err
-}
-
-// SetUserEnvLevelTx upserts one user's simplified environment membership level (manage/operate/read)
-// in iam_memberships and mirrors the built-in binding while transitional tables exist.
-func SetUserEnvLevelTx(ctx context.Context, tx *sql.Tx, envID, userID string, lv iamperm.Level, actor string) error {
+// SetUserEnvLevelTx gives a user one level in an environment. LevelNone ends the membership.
+func SetUserEnvLevelTx(ctx context.Context, tx *sql.Tx, envID, userID string, lv iamperm.Level) error {
 	if lv == iamperm.LevelNone || lv == iamperm.LevelPlatform {
 		return RemoveUserEnvLevelTx(ctx, tx, envID, userID)
 	}
-	legacyRole := iamperm.LevelToLegacyRole(lv)
-	if simplified, err := hasSimplifiedMembershipsTableTx(ctx, tx); err != nil {
-		return err
-	} else if simplified {
-		if _, err := tx.ExecContext(ctx, `
+	_, err := tx.ExecContext(ctx, `
 INSERT INTO iam_memberships(project_id, user_id, role, level, updated_at)
 VALUES($1, $2, $3, $4, now())
 ON CONFLICT(project_id, user_id) DO UPDATE SET
   role = EXCLUDED.role,
   level = EXCLUDED.level,
-  updated_at = now()`, envID, userID, legacyRole, lv.String()); err != nil {
-			return err
-		}
-	}
-	return syncLegacyBindingOnlyTx(ctx, tx, envID, userID, legacyRole, actor)
+  updated_at = now()`, envID, userID, iamperm.LevelToLegacyRole(lv), lv.String())
+	return err
 }
 
-// RemoveUserEnvLevelTx removes a user's membership from iam_memberships and clears transitional bindings.
+// RemoveUserEnvLevelTx ends a membership. Sessions of that user leave the environment.
 func RemoveUserEnvLevelTx(ctx context.Context, tx *sql.Tx, envID, userID string) error {
-	if simplified, err := hasSimplifiedMembershipsTableTx(ctx, tx); err != nil {
-		return err
-	} else if simplified {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, envID, userID); err != nil {
-			return err
-		}
-	}
-	_, err := RemoveAllUserEnvBindingsTx(ctx, tx, envID, userID)
-	return err
-}
-
-// RemoveAllUserEnvBindingsTx removes EVERY direct iam_bindings row (both built-in
-// and custom roles across environment, application, and resource scopes) for userID
-// in envID, cleans up dependent session/policy-member pointers, and returns the
-// deleted bindings for API response and audit (方案 7.3, 问题 17).
-func RemoveAllUserEnvBindingsTx(ctx context.Context, tx *sql.Tx, envID, userID string) ([]RemovedBinding, error) {
-	rows, err := tx.QueryContext(ctx, `
-WITH deleted AS (
-  DELETE FROM iam_bindings
-  WHERE subject_type='user' AND subject_id=$1 AND scope_env_id=$2
-  RETURNING id, role_id, scope_type, scope_id
-)
-SELECT d.id, d.role_id, coalesce(r.code,''), coalesce(r.name,''), coalesce(r.builtin,false), d.scope_type, d.scope_id
-FROM deleted d
-LEFT JOIN iam_roles r ON r.id=d.role_id
-ORDER BY d.scope_type, d.id`, userID, envID)
-	if err != nil {
-		return nil, err
-	}
-	var removed []RemovedBinding
-	for rows.Next() {
-		var item RemovedBinding
-		if err := rows.Scan(&item.ID, &item.RoleID, &item.RoleCode, &item.RoleName, &item.Builtin, &item.ScopeType, &item.ScopeID); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		removed = append(removed, item)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	if simplified, sErr := hasSimplifiedMembershipsTableTx(ctx, tx); sErr != nil {
-		return nil, sErr
-	} else if simplified {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, envID, userID); err != nil {
-			return nil, err
-		}
-	}
-	if err := cleanupRevokedUserEnvPointersTx(ctx, tx, envID, userID); err != nil {
-		return nil, err
-	}
-	return removed, nil
-}
-
-func cleanupRevokedUserEnvPointersTx(ctx context.Context, tx *sql.Tx, envID, userID string) error {
-	if envID == "" || userID == "" {
-		return nil
-	}
-	hasRemainingBindingSQL := `
-  NOT EXISTS(
-    SELECT 1 FROM iam_bindings b
-    WHERE b.scope_env_id=$1
-      AND (
-        (b.subject_type='user' AND b.subject_id=$2)
-        OR (b.subject_type='group' AND EXISTS(
-          SELECT 1 FROM iam_group_members gm WHERE gm.group_id=b.subject_id AND gm.user_id=$2
-        ))
-      )
-  )`
-	if _, err := tx.ExecContext(ctx, `
-UPDATE iam_sessions SET environment_id=NULL
-WHERE environment_id=$1 AND user_id=$2 AND `+hasRemainingBindingSQL, envID, userID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, envID, userID); err != nil {
 		return err
 	}
-	var hasPolicyMembers bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('iam_policy_members') IS NOT NULL`).Scan(&hasPolicyMembers); err != nil {
-		return err
-	}
-	if hasPolicyMembers {
-		if _, err := tx.ExecContext(ctx, `
-DELETE FROM iam_policy_members
-WHERE env=$1 AND user_id=$2 AND `+hasRemainingBindingSQL, envID, userID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// SyncLegacyMembershipBindingTx updates iam_memberships (when v156 base table exists)
-// and keeps transitional iam_bindings in sync for environment member writes.
-func SyncLegacyMembershipBindingTx(ctx context.Context, tx *sql.Tx, envID, userID, legacyRole, actor string) error {
-	if lv, ok := iamperm.LegacyRoleToLevel(legacyRole); ok {
-		return SetUserEnvLevelTx(ctx, tx, envID, userID, lv, actor)
-	}
-	if simplified, err := hasSimplifiedMembershipsTableTx(ctx, tx); err != nil {
-		return err
-	} else if simplified {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, envID, userID); err != nil {
-			return err
-		}
-	}
-	return syncLegacyBindingOnlyTx(ctx, tx, envID, userID, legacyRole, actor)
-}
-
-func syncLegacyBindingOnlyTx(ctx context.Context, tx *sql.Tx, envID, userID, legacyRole, actor string) error {
-	var hasTables bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('iam_bindings') IS NOT NULL AND to_regclass('iam_roles') IS NOT NULL`).Scan(&hasTables); err != nil || !hasTables {
-		return err
-	}
-	// Remove previous built-in environment bindings for this user in this environment.
-	if _, err := tx.ExecContext(ctx, `
-DELETE FROM iam_bindings b USING iam_roles r
-WHERE b.role_id=r.id AND b.subject_type='user' AND b.subject_id=$1
-  AND b.scope_type='environment' AND b.scope_env_id=$2 AND r.builtin=true`, userID, envID); err != nil {
-		return err
-	}
-	code := iamperm.LegacyMemberRoleToBuiltin(legacyRole)
-	if code == "" {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM iam_bindings WHERE subject_type='user' AND subject_id=$1 AND scope_type='application' AND scope_env_id=$2`, userID, envID); err != nil {
-			return err
-		}
-		return cleanupRevokedUserEnvPointersTx(ctx, tx, envID, userID)
-	}
-	var roleID string
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM iam_roles WHERE code=$1`, code).Scan(&roleID); err != nil {
-		if err == sql.ErrNoRows {
-			return nil
-		}
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `
-INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by)
-VALUES($1,'user',$2,$3,'environment',$4,'',$5)
-ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO NOTHING`,
-		"bind-"+store.UID(), userID, roleID, envID, actor)
-	return err
-}
-
-// SyncLegacyPlatformAdminBindingTx keeps platform_admin binding synced with users.is_admin.
-func SyncLegacyPlatformAdminBindingTx(ctx context.Context, tx *sql.Tx, userID string, isAdmin bool, actor string) error {
-	var hasTables bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('iam_bindings') IS NOT NULL AND to_regclass('iam_roles') IS NOT NULL`).Scan(&hasTables); err != nil || !hasTables {
-		return err
-	}
-	var roleID string
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM iam_roles WHERE code=$1`, iamperm.RolePlatformAdmin).Scan(&roleID); err != nil {
-		if err == sql.ErrNoRows {
-			return nil
-		}
-		return err
-	}
-	if !isAdmin {
-		_, err := tx.ExecContext(ctx, `DELETE FROM iam_bindings WHERE subject_type='user' AND subject_id=$1 AND role_id=$2 AND scope_type='platform'`, userID, roleID)
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `
-INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by)
-VALUES($1,'user',$2,$3,'platform','','',$4)
-ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO NOTHING`,
-		"bind-"+store.UID(), userID, roleID, actor)
+	_, err := tx.ExecContext(ctx, `UPDATE iam_sessions SET environment_id=NULL WHERE environment_id=$1 AND user_id=$2`, envID, userID)
 	return err
 }

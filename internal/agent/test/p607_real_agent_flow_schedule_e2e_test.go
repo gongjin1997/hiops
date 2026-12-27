@@ -79,7 +79,7 @@ func readP607DiskInstall(t *testing.T, root, appName, targetEnv string) p607Disk
 	}
 }
 
-func uploadP607Artifact(t *testing.T, ts *httptest.Server, client *http.Client, envID, name, version, filename string, content []byte) string {
+func uploadArtifact(t *testing.T, ts *httptest.Server, client *http.Client, envID, name, version, filename string, content []byte) string {
 	t.Helper()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
@@ -399,8 +399,8 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	payloadV1 := []byte("p607-artifact-payload-v1.0.0\n")
 	payloadV2 := []byte("p607-artifact-payload-v2.0.0-override\n")
 	sumHex := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
-	artV1 := uploadP607Artifact(t, ts, client, "main", "p607-pkg", "1.0.0", "p607-1.0.0.tar.gz", payloadV1)
-	artV2 := uploadP607Artifact(t, ts, client, "main", "p607-pkg", "2.0.0", "p607-2.0.0.tar.gz", payloadV2)
+	artV1 := uploadArtifact(t, ts, client, "main", "p607-pkg", "1.0.0", "p607-1.0.0.tar.gz", payloadV1)
+	artV2 := uploadArtifact(t, ts, client, "main", "p607-pkg", "2.0.0", "p607-2.0.0.tar.gz", payloadV2)
 
 	cfg1Resp, cfg1Raw := doJSON(http.MethodPost, "/api/v1/environments/main/configs", map[string]any{
 		"name": "p607-shared.conf", "environment": "staging", "content": "CFG=v1\n",
@@ -439,7 +439,6 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 			Kind      string `json:"kind"`
 			State     string `json:"state"`
 			ReleaseID string `json:"releaseId"`
-			ChangeID  string `json:"changeId"`
 			Reason    string `json:"reason"`
 		} `json:"steps"`
 		Events []struct {
@@ -585,7 +584,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	_ = json.Unmarshal(run1Raw, &run1)
 
 	// Wait until Branch A failed (a1_deploy=failed, a2_deploy=skipped) while Branch B checkpoint waits (b1_gate=waiting, run=running)!
-	midRun1 := advanceUntil(run1.ID, 15*time.Second, func(d flowRunDetail) bool {
+	advanceUntil(run1.ID, 15*time.Second, func(d flowRunDetail) bool {
 		st := stepMap(d)
 		return d.Run.State == "running" && st["a1_deploy"] == "failed" && st["a2_deploy"] == "skipped" && st["b1_gate"] == "waiting" && st["b2_deploy"] == "pending"
 	})
@@ -880,7 +879,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	}, nil); r.StatusCode != http.StatusOK {
 		t.Fatalf("approve sched_gate failed: %d %s", r.StatusCode, string(b))
 	}
-	schedRunDone := advanceUntil(occ1.WorkflowRunID, 15*time.Second, func(d flowRunDetail) bool {
+	advanceUntil(occ1.WorkflowRunID, 15*time.Second, func(d flowRunDetail) bool {
 		return d.Run.State == "succeeded"
 	})
 	if n, err := srv.SchedulerRunner().DrainKindForTest(t.Context(), notification.KindWebhook, 20); err != nil || n != 1 {
@@ -891,7 +890,6 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 		!strings.HasPrefix(whReceipts[0].EventVersion, occ1.WorkflowRunID+":") || whReceipts[0].TimeZone != "Asia/Tokyo" || !whReceipts[0].HMACVerified {
 		t.Fatalf("unexpected succeeded webhook receipt: %+v", whReceipts)
 	}
-	succeededWebhook := whReceipts[0]
 	whMu.Unlock()
 
 	// =========================================================================
@@ -993,7 +991,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	}, nil); r.StatusCode != http.StatusOK {
 		t.Fatalf("reject sched_gate failed: %d %s", r.StatusCode, string(b))
 	}
-	latestRunFailed := advanceUntil(latestStart.WorkflowRunID, 15*time.Second, func(d flowRunDetail) bool {
+	advanceUntil(latestStart.WorkflowRunID, 15*time.Second, func(d flowRunDetail) bool {
 		return d.Run.State == "failed"
 	})
 	if n, err := srv.SchedulerRunner().DrainKindForTest(t.Context(), notification.KindWebhook, 20); err != nil || n != 1 {
@@ -1003,7 +1001,6 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	if len(whReceipts) != 2 || whReceipts[1].Event != "failed" || whReceipts[1].SourceID != latestSched.ID || !whReceipts[1].HMACVerified {
 		t.Fatalf("unexpected failed webhook receipt: %+v", whReceipts)
 	}
-	failedWebhook := whReceipts[1]
 	whMu.Unlock()
 
 	// Cancel skipSched -> leaves list, remains readable by ID with its skipped occurrence intact, rejects mutations 409!
@@ -1022,79 +1019,5 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	cancelledReadback := readSched(skipSched.ID)
 	if cancelledReadback.Schedule.State != "cancelled" || len(cancelledReadback.Occurrences) != 1 {
 		t.Fatalf("cancelled schedule readback lost history: %+v", cancelledReadback)
-	}
-
-	// Read workflows overview list for shared desensitized replay evidence.
-	wfListResp, wfListRaw := doJSON(http.MethodGet, "/api/v1/environments/main/workflows", nil, nil)
-	if wfListResp.StatusCode != http.StatusOK {
-		t.Fatalf("GET workflows failed: %d", wfListResp.StatusCode)
-	}
-	var wfList any
-	_ = json.Unmarshal(wfListRaw, &wfList)
-
-	// Optional desensitized shared evidence export for frontend replay & Home integration (zero secrets).
-	if outPath := strings.TrimSpace(os.Getenv("P607_EVIDENCE_OUT")); outPath != "" {
-		evidence := map[string]any{
-			"suite":        "TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres",
-			"siteTimezone": "Asia/Tokyo",
-			"guards": map[string]any{
-				"dagCycle422Field":                   "spec.steps",
-				"missingDependency422Field":          "spec.steps[0].after",
-				"wrongTargetNode422Field":            "spec.steps[0].release.nodeIds",
-				"readOnlyCheckpointApprove403":       true,
-				"nonMemberWorkflowRead404":           true,
-				"duplicateCheckpointDecision409":     true,
-				"skippedDownstreamDirectRetry409":    true,
-				"concurrent8WorkersSingleOccurrence": true,
-				"replayStartedOccurrenceNoDuplicate": true,
-				"r09CrossRevisionOverlapSkipped":     true,
-				"cancelledScheduleExcludedFromList":  true,
-			},
-			"workflowParallelAndResume": map[string]any{
-				"templateId":             wfTpl.ID,
-				"runId":                  run1.ID,
-				"midCheckpointWaiting":   midRun1,
-				"afterBranchBDeployFail": failedBranchRun1,
-				"afterResumeSucceeded":   resumedRun1,
-				"agent1DiskAfterResume":  a2Disk,
-				"agent2DiskUntouchedOnResume": map[string]any{
-					"taskIdBefore": b2DiskBeforeResume.TaskID,
-					"taskIdAfter":  b2DiskAfterResume.TaskID,
-					"artifactId":   b2DiskAfterResume.ArtifactID,
-					"payloadSha":   b2DiskAfterResume.PayloadSHA,
-				},
-			},
-			"weeklyScheduleRealExecution": map[string]any{
-				"scheduleTimezone":        laZone.String(),
-				"pinnedTemplateRevision":  1,
-				"latestTemplateRevision":  2,
-				"scheduleDetail":          schedDet1,
-				"workflowRunSucceeded":    schedRunDone,
-				"overriddenNodeName":      agents[1].Name,
-				"overriddenNodeDisk":      schedDiskAgent2,
-				"defaultNodeUntouched":    agents[0].Name,
-				"succeededWebhookReceipt": succeededWebhook,
-			},
-			"missedPoliciesAndLineage": map[string]any{
-				"weeklySkipDetail":        skipDet,
-				"weeklyLatestDetail":      latestDet,
-				"weeklyLatestRunFailed":   latestRunFailed,
-				"failedWebhookReceipt":    failedWebhook,
-				"editedLineageSkipDetail": editedDet,
-				"cancelledReadback":       cancelledReadback,
-				"activeSchedulesList":     activeSchedules,
-			},
-			"workflowsListSnapshot": wfList,
-		}
-		buf, err := json.MarshalIndent(evidence, "", "  ")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(filepath.Dir(outPath), 0755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(outPath, append(buf, '\n'), 0644); err != nil {
-			t.Fatal(err)
-		}
 	}
 }

@@ -126,14 +126,17 @@ describe('冻结工程逐行查看计划快照', () => {
       item(4, { projectId: 'other' }),
     ])
     expect(screen.getAllByRole('button', { name: /展开计划明细/ })).toHaveLength(2)
-    // 前置依赖不占表格的列，在展开的计划明细里
+    // 序号、层级和前置依赖留在展开行，预览表不重复占列。
+    expect(screen.queryByRole('columnheader', { name: '顺序' })).toBeNull()
     expect(screen.queryByText('gateway')).toBeNull()
     const first = expand(1)
+    expect(first.getByText('1 · M2')).toBeTruthy()
     expect(first.getByText('gateway')).toBeTruthy()
     expect(first.getByText('1.2.0')).toBeTruthy()
     expect(first.getByText(/^a+…a+$/)).toBeTruthy()
     expect(first.getByText('不适用')).toBeTruthy()
     const next = expand(2)
+    expect(next.getByText('2 · M2')).toBeTruthy()
     expect(next.getByText('sha256:abc')).toBeTruthy()
     expect(next.getByText('2.0')).toBeTruthy()
     expect(first.queryByText('2.0')).toBeNull()

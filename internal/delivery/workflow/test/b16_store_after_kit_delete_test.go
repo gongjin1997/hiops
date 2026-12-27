@@ -259,8 +259,8 @@ spec:
 		{"web-k8s", "container:web-k8s", "container"},
 	} {
 		if _, err := h.DB.Exec(`INSERT INTO delivery_live_inventory(
- env_id, service_name, target_key, target_kind, product, version_id, version, artifact_digest, source_status
-) VALUES($1,$2,$3,$4,'b14-prod',$5,'1.0.0',$6,'verified')`,
+ env_id, service_name, target_key, target_kind, product, version_id, version, artifact_digest
+) VALUES($1,$2,$3,$4,'b14-prod',$5,'1.0.0',$6)`,
 			h.EnvID, row.svc, row.key, row.kind, v1.ID, v1Digests[row.svc].Combined); err != nil {
 			t.Fatal(err)
 		}
@@ -491,7 +491,7 @@ func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 	path, plan := snapshotPlan(t, h, pv)
 	// Compute with the same JSONB representation as the planner. The
 	// import HTTP response re-encodes raw documents.
-	storedPV, err := h.Server.ProductVersionService().GetVersionForEnv(t.Context(), h.EnvID, pv.ID)
+	storedPV, err := h.Server.ProductVersionService().GetReadyVersion(t.Context(), pv.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

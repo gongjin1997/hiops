@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"hiops/internal/execution"
-	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -182,12 +181,9 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 		u01SeedExecRun(t, h.DB, env, "before-start", execution.KindOpsJob, "", "failed", start.Add(-time.Microsecond))
 		u01SeedExecRun(t, h.DB, env, "exact-start", execution.KindOpsJob, "", "failed", start)
 		u01SeedExecRun(t, h.DB, env, "next-day", execution.KindOpsJob, "", "failed", local.AddDate(0, 0, 1))
-		u01Exec(t, db, `INSERT INTO deploy_stacks(family,id,payload) VALUES
- ('dp_appmodel_job_t','utc',jsonb_build_object('createDate',$1::text,'status','success')),
- ('dp_appmodel_job_t','zoned',jsonb_build_object('createDate',$2::text,'status','error')),
- ('dp_appmodel_job_t','manual-stack',jsonb_build_object('createDate',$2::text,'status','fail','manualIntervention',true)),
- ('dp_appmodel_job_t','bad','{"status":"fail","createDate":"2026-02-31 00:00:00"}'),
- ('dp_appmodel_job_t','empty','{"status":"success"}')`, start.UTC().Format(time.DateTime), start.Format(time.RFC3339Nano))
+		u01SeedExecRun(t, h.DB, env, "stack-ok", execution.KindTemplate, "", "succeeded", start.UTC())
+		u01SeedExecRun(t, h.DB, env, "stack-failed", execution.KindTemplate, "", "failed", start)
+		u01SeedExecRun(t, h.DB, env, "stack-manual", execution.KindTemplate, "", "manual_intervention", start)
 		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,appid,status,timeout,apply_type,created_date)
  VALUES('ops-utc','app','success',60,0,$1)`, start.UTC())
 		ov, _ := u01GetOverview(t, h, env, "days=14&timezone="+zone)
@@ -195,29 +191,6 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 		if total, done, failed := u01SumDays(ov.Days); total != 5 || done != 2 || failed != 2 {
 			t.Errorf("14d window got %d/%d/%d", total, done, failed)
 		}
-	})
-
-	t.Run("EngineeringReceiptsAndNestedStacks", func(t *testing.T) {
-		env, db := u01CreateEnv(t, h, "u01-receipts")
-		u01SeedRelease(t, h.DB, env, "eng-rel", "failed", "", when)
-		u01Exec(t, db, `INSERT INTO delivery_projects(id,name,version) VALUES('ep','工程','1')`)
-		u01Exec(t, db, `INSERT INTO delivery_engineering_runs(id,project,task_key,stage,level,actor,state,started)
- VALUES('eng','ep','task','deploy','M1','initial-admin','fail',$1)`, when)
-		u01Exec(t, db, `INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,app_id,deploy_type,deploy_level,batch_id,status)
- SELECT 'svc-'||n,'ep','t-'||n,'svc-'||n,'app','appDeploy','M1',1,'fail' FROM generate_series(1,4) n`)
-		u01Exec(t, db, `INSERT INTO delivery_engineering_items(run_id,service,position,state,inputs,receipt) VALUES
- ('eng','svc-1',1,'fail','{}','{"provider":"appDeploy","jobId":"eng-stack"}'),
- ('eng','svc-2',2,'fail','{}','{"provider":"appDeployGroup","id":"eng-group"}'),
- ('eng','svc-3',3,'fail','{}',jsonb_build_object('provider',$1::text,'releaseId','eng-rel')),
- ('eng','svc-4',4,'fail','{}','{"provider":"checks","checks":[{"provider":"appDeploy","jobId":"eng-check"}]}')`, httpx.LegacyWatchProvider)
-		u01Exec(t, db, `INSERT INTO deploy_run_group_stacks(id,payload)
- SELECT id,jsonb_build_object('groupId','template','createTime',$1::text,'status','success')
- FROM unnest(ARRAY['eng-group','independent-group']) id`, when.Format(time.DateTime))
-		u01Exec(t, db, `INSERT INTO deploy_stacks(family,id,payload)
- SELECT 'dp_appmodel_job_t',id, jsonb_build_object('createDate',$1::text,'status','fail','parentId',parent,'groupId',grp)
- FROM (VALUES ('eng-stack','',''),('eng-check','',''),('independent','',''),('nested','independent',''),('member','','independent-group')) t(id,parent,grp)`, when.Format(time.DateTime))
-		ov, _ := u01GetOverview(t, h, env, "")
-		u01AssertDay(t, "one engineering run, one group, one stack", u01DayIndex(ov.Days), when.Format(time.DateOnly), 3, 1, 2)
 	})
 
 	t.Run("SourceFailureIsNotAnEmptyTrend", func(t *testing.T) {

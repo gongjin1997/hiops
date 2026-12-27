@@ -59,11 +59,9 @@ func TestHostRecoveryHistoryAndStaleRevisionPG16(t *testing.T) {
 	// Legacy requests may omit revision. An unchanged state must not produce
 	// an extra audit entry, even if another reason was supplied.
 	h.API("PUT", endpoint, map[string]string{"status": "active", "reason": "无变化"}, 200, nil)
-	var history []struct {
-		Action, Reason string
-		Revision       int
-	}
-	h.API("GET", root+"/inventory/"+v.ID+"/history", nil, 200, &history)
+	var list host.HistoryList
+	h.API("GET", root+"/hosts/"+v.ID+"/history", nil, 200, &list)
+	history := list.Items
 	if len(history) != len(changes)+1 {
 		t.Fatalf("history length %d", len(history))
 	}

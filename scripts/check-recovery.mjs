@@ -176,7 +176,7 @@ try {
     name: "恢复验收操作员",
   });
   await req("/system" + p + "/members/" + account.id, "PUT", {
-    role: "operator",
+    level: "operate",
   });
   // 首次登录用平台生成的临时密码，先设置新密码（页面设计「首次改密」），改密后全部会话结束，再用新密码登录
   await req("/login", "POST", { username: account.username, password: temporaryPassword });
@@ -186,7 +186,7 @@ try {
     password: operatorPassword,
   });
   const key = randomUUID(),
-    body = { template: t.id, revision: 1, changes: {} },
+    body = { template: t.id, revision: 1 },
     r = await req(flow + "/runs", "POST", body, key);
   const read = () => req(flow + "/runs/" + r.id);
   await until(

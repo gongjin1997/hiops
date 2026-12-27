@@ -584,7 +584,6 @@ export const admin = {
       gatewayDays: '接口调用记录保留天数',
       checkDays: '服务检查运行记录保留天数',
       webhookDays: 'Webhook 投递记录保留天数',
-      snapshotDays: '资产快照保留天数',
     },
   },
   upgrade: {

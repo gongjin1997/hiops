@@ -54,30 +54,29 @@ func deploymentFixture(t *testing.T, h *sampleproduct.ClusterHarness) {
 func TestVersionDeploymentInventoryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	deploymentFixture(t, h)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_live_inventory(env_id,product,version_id,version,service_name,target_key,target_kind,source_status,running_replicas) VALUES
- ($1,'sample','platform','v2','svc-1','private-target-a','host','verified',1),
- ($1,'sample','platform','v2','svc-1','private-target-b','host','verified',1),
- ($1,'sample','platform','v2','svc-2','private-target-c','container','reconciled',3),
- ($1,'sample','platform','v2','svc-3','private-target-d','host','inferred',1),
- ($1,'sample','platform','v2','svc-4','private-target-e','container','verified',0),
- ($1,'sample','platform','v2','absent','private-target-f','host','verified',1),
- ($1,'wrong','platform','v2','svc-4','private-target-g','host','verified',1),
- ($1,'sample','platform','wrong','svc-4','private-target-h','host','verified',1),
- ($1,'sample','','v2','svc-4','private-target-i','host','verified',1),
- ($1,'sample','local','v1','svc-3','private-target-j','host','verified',1),
- ($1,'sample','other','v1','svc-1','private-target-k','host','verified',1),
- ($1,'sample','busy','v3','svc-1','private-target-l','host','verified',1),
- ('main','sample','platform','v2','svc-4','private-target-m','host','verified',1),
- ('main','sample','other','v1','svc-1','private-target-n','host','verified',1)`, h.EnvID)
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_live_inventory(env_id,product,version_id,version,service_name,target_key,target_kind,running_replicas) VALUES
+ ($1,'sample','platform','v2','svc-1','private-target-a','host',1),
+ ($1,'sample','platform','v2','svc-1','private-target-b','host',1),
+ ($1,'sample','platform','v2','svc-2','private-target-c','container',3),
+ ($1,'sample','platform','v2','svc-4','private-target-e','container',0),
+ ($1,'sample','platform','v2','absent','private-target-f','host',1),
+ ($1,'wrong','platform','v2','svc-4','private-target-g','host',1),
+ ($1,'sample','platform','wrong','svc-4','private-target-h','host',1),
+ ($1,'sample','','v2','svc-4','private-target-i','host',1),
+ ($1,'sample','local','v1','svc-3','private-target-j','host',1),
+ ($1,'sample','other','v0','svc-1','private-target-k','host',1),
+ ($1,'sample','busy','v3','svc-1','private-target-l','host',1),
+ ('main','sample','platform','v2','svc-4','private-target-m','host',1),
+ ('main','sample','other','v0','svc-1','private-target-n','host',1)`, h.EnvID)
 	reader, uid := n06Account(t, h, "deployment-reader", h.EnvID, "read")
 	admin := versionClient{h: h}
-	check := func(client versionClient, env, local string, count float64) {
+	check := func(client versionClient, env, second string, count float64) {
 		t.Helper()
 		rows := deploymentRows(t, client, n06List(env)+"?product=sample")
-		if len(rows) != 3 || rows["empty"].ID == "" || rows["empty"].Deployment != nil || rows["platform"].ServiceCount != 4 || rows[local].ServiceCount != 4 ||
+		if len(rows) != 4 || rows["empty"].ID == "" || rows["empty"].Deployment != nil || rows["platform"].ServiceCount != 4 || rows[second].ServiceCount != 4 ||
 			!reflect.DeepEqual(rows["platform"].Deployment, map[string]any{"deployedServiceCount": count}) ||
-			!reflect.DeepEqual(rows[local].Deployment, map[string]any{"deployedServiceCount": float64(1)}) {
-			t.Fatal("unexpected count, service membership or scope")
+			!reflect.DeepEqual(rows[second].Deployment, map[string]any{"deployedServiceCount": float64(1)}) {
+			t.Fatal("unexpected count or service membership")
 		}
 	}
 	check(reader, h.EnvID, "local", 2)
@@ -90,9 +89,9 @@ func TestVersionDeploymentInventoryPostgres(t *testing.T) {
 	reader.get(t, n06List("main"), 404, nil)
 	h.API("DELETE", "/api/v1/system/environments/"+h.EnvID+"/members/"+uid, nil, 200, nil)
 	reader.get(t, n06List(h.EnvID), 404, nil)
-	// The old actorless service entry point cannot read deployment evidence.
-	out, err := h.Server.ProductVersionService().ListVersions(t.Context(), h.EnvID, "sample", 50)
-	if err != nil || len(out) != 3 {
+	// Without an actor there is no deployment evidence.
+	out, err := h.Server.ProductVersionService().ListVersions(t.Context(), "sample", 50)
+	if err != nil || len(out) != 4 {
 		t.Fatal("metadata lookup failed")
 	}
 	for _, item := range out {
@@ -100,7 +99,7 @@ func TestVersionDeploymentInventoryPostgres(t *testing.T) {
 			t.Fatal("actorless deployment data")
 		}
 	}
-	t.Log("evidence platform 2/4 vs 1/4 across environments, local 1/4, inferred/zero replicas/unknown/foreign ignored, revoked 404")
+	t.Log("evidence 2/4 vs 1/4 across environments, zero replicas, unknown services and unfinished versions ignored, revoked 404")
 }
 
 func TestVersionDeploymentActivePostgres(t *testing.T) {
@@ -159,8 +158,8 @@ func TestVersionDeploymentActivePostgres(t *testing.T) {
 
 func TestVersionDeploymentPageAndErrorsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,format_version,scope,env_id,manifest_sha256,status,created_at)
- SELECT 'p'||n,'many','v'||n,2,'platform','','test','ready','2026-01-01'::timestamptz-n*interval '1 second' FROM generate_series(1,205)n;
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status,created_at)
+ SELECT 'p'||n,'many','v'||n,'test','ready','2026-01-01'::timestamptz-n*interval '1 second' FROM generate_series(1,205)n;
  INSERT INTO delivery_version_services(id,version_id,service_name) SELECT id,id,'web' FROM delivery_product_versions WHERE product='many'`)
 	execFilesFixture(t, h.DB, `INSERT INTO delivery_live_inventory(env_id,product,version,version_id,service_name,target_key)
  SELECT $1,product,version,id,'web','private-target-'||id FROM delivery_product_versions WHERE product='many'`, h.EnvID)

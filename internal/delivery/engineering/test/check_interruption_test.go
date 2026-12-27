@@ -25,7 +25,7 @@ func TestNodeCheckInterruptedRunPostgres(t *testing.T) {
 			if _, err := db.ExecContext(ctx, `
  CREATE TABLE projects(id text PRIMARY KEY);
  INSERT INTO projects VALUES ('env');
- INSERT INTO cmdb_inventory_assets(project_id,id,name,attrs) VALUES('env','asset','bare','{"ip":"192.0.2.7"}');`+
+ INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','asset','{"host_name":"bare","host_innerip":"192.0.2.7"}');`+
 				observe.ServiceCheckSchema+`
  INSERT INTO observe_checks(id,project_id,scope_type,name,check_type,executor)
  VALUES('probe','env','periodic','probe','tcp','node')`); err != nil {

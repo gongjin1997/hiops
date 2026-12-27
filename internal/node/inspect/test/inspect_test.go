@@ -214,7 +214,7 @@ func TestInspectionPagesPostgres(t *testing.T) {
 	if f.files.asked != nil {
 		t.Fatal("没选文件核对，不该问节点")
 	}
-	f.exec(f.db, "ALTER TABLE cmdb_inventory_assets RENAME TO hidden_assets")
+	f.exec(f.env, "ALTER TABLE cmdb_instances RENAME TO hidden_assets")
 	if r := f.call("读不到登记", obj{"mode": "candidates"}, 500); r.Error.Details["requestId"] == "" {
 		t.Fatal("request ID")
 	}

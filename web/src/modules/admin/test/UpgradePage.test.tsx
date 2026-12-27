@@ -25,8 +25,8 @@ const permission = 'system.upgrade:execute'
 const digest = '0123456789abcdef'.repeat(4)
 const build = 'Go 177+0123456789ab'
 const timestamp = '2026-10-01T08:00:00Z'
-const old: UpgradeHistoryItem = {
-  id: 'legacy',
+const ended = {
+  canceled: false,
   stage: 'end',
   version: '2.3.0.1',
   binaryDigest: digest,
@@ -34,10 +34,9 @@ const old: UpgradeHistoryItem = {
   schemaVersion: 177,
   createdAt: timestamp,
   finishedAt: timestamp,
-  message: '升级已完成',
 }
 const installed: UpgradeHistoryItem = {
-  ...old,
+  ...ended,
   id: 'first',
   recordKind: 'installation',
   eventType: 'first_install',
@@ -51,7 +50,7 @@ const installed: UpgradeHistoryItem = {
   canClear: true,
 }
 const upgraded: UpgradeHistoryItem = {
-  ...old,
+  ...ended,
   id: 'upgrade',
   recordKind: 'upgrade',
   eventType: 'upgrade',
@@ -80,11 +79,12 @@ const current = {
   currentVersionRecorded: true,
   currentVersionSource: 'installation' as const,
 }
-const legacy: UpgradeListResponse = {
+const listing: UpgradeListResponse = {
+  ...current,
   currentDigest: digest,
   currentBuild: build,
   schemaVersion: 177,
-  history: [old],
+  history: [installed, upgraded],
   candidateAvailable: true,
   candidateVersion: '2.5.0.1',
   candidateMessage: '可用升级包',
@@ -112,27 +112,6 @@ function details(row: UpgradeHistoryItem): UpgradeDetailResponse {
   }
 }
 
-function oldDetail(row: UpgradeHistoryItem) {
-  const { info, logs } = details(row)
-  return {
-    info: {
-      id: info.id,
-      version: info.version,
-      status: info.status,
-      executionStatus: info.executionStatus,
-      stageNum: info.stageNum,
-      stageStatus: info.stageStatus,
-      description: info.description,
-      schemaVersion: info.schemaVersion,
-      binarySha256: info.binarySha256,
-      stage: info.stage,
-      beginTime: info.beginTime,
-      endTime: info.endTime,
-    },
-    logs,
-  }
-}
-
 type Request = {
   path: string
   method: string
@@ -144,7 +123,6 @@ function mount(
   options: {
     list?: Partial<UpgradeListResponse>
     rows?: UpgradeHistoryItem[]
-    old?: boolean
     grant?: boolean
     admin?: boolean
     left?: boolean
@@ -159,9 +137,8 @@ function mount(
   const writes: Request[] = []
   const permissions = options.grant === false ? [] : [permission]
   const data: UpgradeListResponse = {
-    ...legacy,
-    ...(options.old ? {} : current),
-    history: options.rows ?? (options.old ? [old] : [installed, upgraded]),
+    ...listing,
+    history: options.rows ?? listing.history,
     ...options.list,
   }
   const leftover = {
@@ -203,7 +180,7 @@ function mount(
         unresolvedCount: options.left ? 1 : 0,
       })
     const record = data.history.find((r) => base + '/' + r.id === path)
-    if (record) return Response.json(options.old ? oldDetail(record) : details(record))
+    if (record) return Response.json(details(record))
     return Response.json({}, { status: 404 })
   })
   const router = createMemoryRouter([{ path: '/console/admin/*', element: <Component /> }], {
@@ -339,19 +316,6 @@ describe('版本来源与历史', () => {
     expect(writes).toHaveLength(0)
   })
 
-  it('旧列表与真实旧详情保留 version、description、binarySha256、beginTime 与 executionStatus', async () => {
-    const { writes } = mount({ old: true })
-    await open(old.id)
-    expect(field(L.current)).toBe(L.unknown)
-    expect(box().getByText(L.old)).toBeTruthy()
-    expect(box().getByText(old.message)).toBeTruthy()
-    expect(box().getByText(old.version)).toBeTruthy()
-    expect(descValue(UP.currentDigest, top())).toContain(digest.slice(0, 20))
-    expect(descCell(UP.cols.createdAt, top())?.querySelector('time')).toBeTruthy()
-    expect(box().getByText(UP.clear)).toBeTruthy()
-    expect(writes).toHaveLength(0)
-  })
-
   it('显式未记录甚至携带其他版本字符串，也不填充未知安装和回退', async () => {
     const rec = {
       ...installed,
@@ -415,8 +379,8 @@ describe('升级操作与服务端约束', () => {
     { ...upgraded, canClear: undefined },
     { ...upgraded, canConfirm: undefined },
     { ...upgraded, recordKind: undefined },
-  ])('部分新字段、拒绝标志或状态矛盾不能退回旧逻辑 %#', async (item) => {
-    const { writes } = mount({ rows: [item] })
+  ])('字段缺失、拒绝标志或状态矛盾时不给操作 %#', async (item) => {
+    const { writes } = mount({ rows: [item as UpgradeHistoryItem] })
     await open(item.id)
     expect(row(item.id).queryByText(UP.confirmInstall)).toBeNull()
     expect(row(item.id).queryByRole('button', { name: msg.common.more })).toBeNull()
@@ -431,8 +395,7 @@ describe('升级操作与服务端约束', () => {
       read: (path) => {
         if (path === base)
           return Response.json({
-            ...legacy,
-            ...current,
+            ...listing,
             history: [{ ...waiting, schemaVersion: undefined }],
           })
         if (path === base + '/waiting')
@@ -447,11 +410,10 @@ describe('升级操作与服务端约束', () => {
     expect(writes).toHaveLength(0)
   })
 
-  it('完整旧响应按旧阶段保留确认保护，取消不触发操作', async () => {
-    const before = { ...old, stage: 'manualConfirm', status: 'waiting', finishedAt: undefined }
-    const { writes } = mount({ old: true, rows: [before] })
-    await open(before.id)
-    expect(box().getByText(UP.stages.manualConfirm)).toBeTruthy()
+  it('取消确认框不触发操作', async () => {
+    const { writes } = mount({ rows: [waiting] })
+    await open(waiting.id)
+    expect(descValue(UP.cols.stage, top())).toBe(UP.stages.manualConfirm)
     expect(descValue(UP.cols.status, top())).toBe(UP.statuses.waiting)
     fireEvent.click(inDialog(UP.confirmInstall))
     await screen.findByText(UP.confirmInstallBody)
@@ -459,15 +421,7 @@ describe('升级操作与服务端约束', () => {
     expect(writes).toHaveLength(0)
   })
 
-  it('完整旧升级行与新版列表混用，缺少能力声明不再回退', async () => {
-    const { writes } = mount({ rows: [old, installed] })
-    await open(old.id)
-    expect(box().queryByText(UP.clear)).toBeNull()
-    expect(row(old.id).queryByRole('button', { name: msg.common.more })).toBeNull()
-    expect(writes).toHaveLength(0)
-  })
-
-  it('等待升级按真实旧式详情字段核对，确认前零写，二次点击仅发一次', async () => {
+  it('等待升级按详情字段核对，确认前零写，二次点击仅发一次', async () => {
     const { writes, data } = mount({
       rows: [waiting],
       write: () => {
@@ -538,64 +492,28 @@ describe('升级操作与服务端约束', () => {
     expect(writes).toHaveLength(0)
   })
 
-  it.each([false, true])(
-    '排队中的安装阶段按编号 8 展示，不能确认或清理，旧返回 %s',
-    async (older) => {
-      const queued = {
-        ...(older ? old : waiting),
-        stage: 'install',
-        status: 'queued',
-        finishedAt: undefined,
-        ...(older ? {} : { canConfirm: false }),
-      }
-      const { writes } = mount({ old: older, rows: [queued] })
-      await open(queued.id)
-      expect(box().getByText(UP.stages.install)).toBeTruthy()
-      expect(descValue(UP.cols.status, top())).toBe(UP.statuses.queued)
-      expect(box().queryByText(UP.confirmInstall)).toBeNull()
-      expect(box().queryByText(UP.clear)).toBeNull()
-      expect(writes).toHaveLength(0)
-    },
-  )
-
-  it.each([
-    { stageNum: undefined },
-    { stageNum: 8 },
-    { executionStatus: undefined },
-    { stageStatus: 'success' },
-    { canConfirm: true },
-    { canConfirm: false },
-  ])('旧详情阶段、状态或能力不完整时拒绝操作 %#', async (changes) => {
-    const item = { ...old, stage: 'manualConfirm', status: 'waiting', finishedAt: undefined }
-    const { writes } = mount({
-      old: true,
-      rows: [item],
-      read: (path) =>
-        path === base + '/' + item.id
-          ? Response.json({ ...oldDetail(item), info: { ...oldDetail(item).info, ...changes } })
-          : undefined,
-    })
-    await open(item.id)
-    expect(box().getByText(L.incomplete)).toBeTruthy()
-    expect(screen.queryByText(UP.confirmInstall)).toBeNull()
+  it('排队中的安装阶段按编号 8 展示，不能确认或清理', async () => {
+    const queued = { ...waiting, stage: 'install', status: 'queued', canConfirm: false }
+    const { writes } = mount({ rows: [queued] })
+    await open(queued.id)
+    expect(box().getByText(UP.stages.install)).toBeTruthy()
+    expect(descValue(UP.cols.status, top())).toBe(UP.statuses.queued)
+    expect(box().queryByText(UP.confirmInstall)).toBeNull()
+    expect(box().queryByText(UP.clear)).toBeNull()
     expect(writes).toHaveLength(0)
   })
 
-  it.each([false, true])('末次读取丢失阶段编号时禁止写入，旧响应 %s', async (older) => {
-    const item = older
-      ? { ...old, stage: 'manualConfirm', status: 'waiting', finishedAt: undefined }
-      : waiting
-    const value = older ? oldDetail(item) : details(item)
+  it('末次读取丢失阶段编号时禁止写入', async () => {
+    const value = details(waiting)
     const { writes } = mount({
-      old: older,
-      rows: [item],
+      rows: [waiting],
       read: (path, n) =>
-        path === base + '/' + item.id && n > 1
+        path === base + '/' + waiting.id && n > 1
           ? Response.json({ ...value, info: { ...value.info, stageNum: undefined } })
           : undefined,
     })
     await ready()
-    action(item.id, UP.confirmInstall)
+    action(waiting.id, UP.confirmInstall)
     await waitFor(() => expect(inDialog(UP.confirmInstall).disabled).toBe(false))
     fireEvent.click(inDialog(UP.confirmInstall))
     await screen.findByText(L.conflict)
@@ -634,7 +552,7 @@ describe('升级操作与服务端约束', () => {
       rows: [waiting],
       read: (path, n) =>
         path === base && n > 1
-          ? Response.json({ ...legacy, ...current, history: [{ ...waiting, ...changes }] })
+          ? Response.json({ ...listing, history: [{ ...waiting, ...changes }] })
           : undefined,
     })
     await ready()
@@ -763,8 +681,8 @@ describe('升级操作与服务端约束', () => {
   it('只有匹配候选和正确的等待确认回执才打开新任务，不能自动确认', async () => {
     const created = {
       ...waiting,
-      version: legacy.candidateVersion,
-      productVersion: legacy.candidateVersion,
+      version: listing.candidateVersion,
+      productVersion: listing.candidateVersion,
     }
     const { writes, data } = mount({
       write: () => {
@@ -782,7 +700,7 @@ describe('升级操作与服务端约束', () => {
     })
     await ready()
     click(UP.start)
-    fireEvent.change(box().getByRole('textbox'), { target: { value: legacy.candidateVersion } })
+    fireEvent.change(box().getByRole('textbox'), { target: { value: listing.candidateVersion } })
     fireEvent.click(inDialog(UP.start))
     await screen.findByText(UP.logsTitle)
     expect(writes).toHaveLength(1)
@@ -1061,8 +979,8 @@ describe('候选发行包与人工决定', () => {
       status: 'fail',
       canRetry: true,
       binaryDigest: manifest.candidateBinaryDigest,
-      version: legacy.candidateVersion,
-      productVersion: legacy.candidateVersion,
+      version: listing.candidateVersion,
+      productVersion: listing.candidateVersion,
       schemaVersion: manifest.candidateSchemaVersion,
     }
     const { data, writes } = mount({
@@ -1085,7 +1003,7 @@ describe('候选发行包与人工决定', () => {
     await open(failed.id)
     fireEvent.click(inDialog(L.retryInstall))
     await screen.findByText(L.retryBody)
-    fireEvent.change(box().getByRole('textbox'), { target: { value: legacy.candidateVersion } })
+    fireEvent.change(box().getByRole('textbox'), { target: { value: listing.candidateVersion } })
     fireEvent.click(inDialog(L.retryInstall))
     await waitFor(() => expect(inDialog(UP.confirmInstall)).toBeTruthy())
     expect(writes).toHaveLength(1)

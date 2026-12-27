@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hiops/internal/configcenter"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
@@ -17,7 +16,6 @@ import (
 	"hiops/internal/store"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -125,20 +123,11 @@ CREATE TABLE IF NOT EXISTS parameter_history(project_id text NOT NULL,environmen
 CREATE TABLE IF NOT EXISTS config_origins(version_id text PRIMARY KEY REFERENCES config_versions(id),project_id text NOT NULL,source_kind text NOT NULL,source_ref text NOT NULL);
 `
 
-func requireEnvironment(ctx context.Context, tx *sql.Tx, p, env string) error {
-	var one int
-	e := tx.QueryRowContext(ctx, "SELECT 1 FROM env_targets WHERE project_id=$1 AND slug=$2", p, env).Scan(&one)
-	if errors.Is(e, sql.ErrNoRows) {
-		return httpx.ChangeBad("请先在本环境登记目标环境")
-	}
-	return e
-}
 func (s *Service) RegisterEnvironment(m *http.ServeMux) {
 	s.registerDatabaseConnections(m)
 	p := "/environments/{project}/settings"
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境部署目标、应用与参数组设置"}, s.settingsRead)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", Permission: perm.PermEnvSettingsWrite, AnyOf: []string{perm.PermConfigItemWrite}, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "执行当前环境目标、应用与参数配置命令", Request: EnvSettingsCommandRequest{}}, s.settingsCommand)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p + "/parameters/{environment}/{tag}", Response: []configcenter.ParameterHistoryEntry{}, Permission: perm.PermConfigItemRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询指定环境参数组的修订历史"}, s.settingsHistory)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境的部署目标和应用"}, s.settingsRead)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "新增或修改当前环境的部署目标、应用", Request: EnvSettingsCommandRequest{}}, s.settingsCommand)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/applications",
@@ -416,112 +405,66 @@ func (s *Service) settingsRead(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var params []configcenter.ParameterSetEntry
-	e = s.withEnvTables(ctx, tx, p, false, func() error {
-		var err error
-		params, err = configcenter.ListParameterLabelsTx(ctx, tx, p)
-		return err
-	})
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	out["parameters"] = params
 	if e = tx.Commit(); e != nil {
 		httpx.InternalError(w, e)
 		return
 	}
 	httpx.WriteJSON(w, 200, out)
 }
-func (s *Service) settingsHistory(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
-		return
-	}
-	ctx, p := r.Context(), r.PathValue("project")
-	envSlug, tag := r.PathValue("environment"), r.PathValue("tag")
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defer tx.Rollback()
-	var rows []configcenter.ParameterHistoryEntry
-	e = s.withEnvTables(ctx, tx, p, false, func() error {
-		var err error
-		rows, err = configcenter.ListParameterHistoryTx(ctx, tx, p, envSlug, tag)
-		return err
-	})
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	if len(rows) == 0 {
-		httpx.Fail(w, 404, "参数组不存在")
-		return
-	}
-	// Resolve actor display names from control users table after search_path is restored.
-	for i := range rows {
-		if rows[i].ActorID != "" {
-			var name string
-			if err := tx.QueryRowContext(ctx, `SELECT name FROM iam_users WHERE id=$1`, rows[i].ActorID).Scan(&name); err == nil && name != "" {
-				rows[i].ActorName = name
-			}
-		}
-	}
-	httpx.WriteJSON(w, 200, rows)
-}
 
 // EnvSettingsCommandRequest is the request payload for POST /api/v1/environments/{project}/settings/commands.
 type EnvSettingsCommandRequest struct {
-	Action         string         `json:"action" label:"配置操作类型" required:"true" enum:"environment,app,parameters,materialize,promote"`
-	Slug           string         `json:"slug" label:"目标或应用标识" maxLength:"64"`
-	Name           string         `json:"name" label:"显示名称" maxLength:"150"`
-	Description    string         `json:"description" label:"说明" maxLength:"1500"`
-	Environment    string         `json:"environment" label:"目标环境标识"`
-	Tag            string         `json:"tag" label:"参数组标签"`
-	SourceVersion  string         `json:"sourceVersion" label:"来源配置版本编号"`
-	Revision       int            `json:"revision" label:"当前修订号" minimum:"0"`
-	SourceRevision int            `json:"sourceRevision" label:"来源参数修订号" minimum:"0"`
-	Protected      bool           `json:"protected" label:"是否受保护"`
-	Archived       bool           `json:"archived" label:"是否归档"`
-	Body           map[string]any `json:"body" label:"参数内容"`
+	Action      string `json:"action" label:"配置操作类型" required:"true" enum:"environment,app"`
+	Slug        string `json:"slug" label:"目标或应用标识" maxLength:"64"`
+	Name        string `json:"name" label:"显示名称" maxLength:"150"`
+	Description string `json:"description" label:"说明" maxLength:"1500"`
+	Revision    int    `json:"revision" label:"当前修订号" minimum:"0"`
+	Protected   bool   `json:"protected" label:"是否受保护"`
+	Archived    bool   `json:"archived" label:"是否归档"`
 }
 
-func validParameters(v map[string]any) error {
-	if v == nil || len(v) > 1000 {
-		return httpx.ChangeBad("需要至多 1000 个有名称的参数")
+// saveTarget 新增或修改部署目标。已经受保护的不能改回不受保护。
+func saveTarget(ctx context.Context, tx *sql.Tx, env string, in EnvSettingsCommandRequest) error {
+	if strings.EqualFold(in.Slug, "production") && !in.Protected {
+		return httpx.ReleaseConflict("生产目标必须保持受保护")
 	}
-	for k, x := range v {
-		if !release.ApplicationSlug.MatchString(k) {
-			return httpx.ChangeBad("参数标识无效")
-		}
-		switch t := x.(type) {
-		case string:
-			if len(t) > 16384 {
-				return httpx.ChangeBad("参数文本过长")
-			}
-		case bool, float64:
-		default:
-			return httpx.ChangeBad("参数值须为文本、数字或布尔值")
-		}
+	if in.Revision == 0 {
+		_, err := tx.ExecContext(ctx, "INSERT INTO env_targets(project_id,slug,name,protected) VALUES($1,$2,$3,$4)", env, in.Slug, in.Name, in.Protected)
+		return err
 	}
-	return nil
+	var revision int
+	return tx.QueryRowContext(ctx, "UPDATE env_targets SET name=$3,protected=$4,revision=revision+1 WHERE project_id=$1 AND slug=$2 AND revision=$5 AND (NOT protected OR $4) RETURNING revision", env, in.Slug, in.Name, in.Protected, in.Revision).Scan(&revision)
 }
+
+// saveApplication 新增或修改应用。还有发布没跑完的应用不能归档。
+func saveApplication(ctx context.Context, tx *sql.Tx, env string, in EnvSettingsCommandRequest) error {
+	if in.Archived {
+		var active bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM release_records WHERE project_id=$1 AND application=$2 AND status IN ('queued','running'))", env, in.Slug).Scan(&active); err != nil {
+			return err
+		}
+		if active {
+			return httpx.ReleaseConflict("应用仍有在途发布")
+		}
+	}
+	if in.Revision == 0 {
+		_, err := tx.ExecContext(ctx, "INSERT INTO env_apps(project_id,slug,name,description,archived) VALUES($1,$2,$3,$4,$5)", env, in.Slug, in.Name, in.Description, in.Archived)
+		return err
+	}
+	var revision int
+	return tx.QueryRowContext(ctx, "UPDATE env_apps SET name=$3,description=$4,archived=$5,revision=revision+1 WHERE project_id=$1 AND slug=$2 AND revision=$6 RETURNING revision", env, in.Slug, in.Name, in.Description, in.Archived, in.Revision).Scan(&revision)
+}
+
 func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 	var in EnvSettingsCommandRequest
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	role := "admin"
-	switch in.Action {
-	case "app", "environment":
-	case "parameters", "materialize", "promote":
-		role = "operator"
-	default:
+	if in.Action != "app" && in.Action != "environment" {
 		httpx.FailField(w, "action", "未知配置操作")
 		return
 	}
-	a, ok := s.IAM.Project(w, r, role)
+	a, ok := s.IAM.Project(w, r, "admin")
 	if !ok {
 		return
 	}
@@ -538,7 +481,7 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	if e = store.LockReleaseProject(ctx, tx, p); e == nil {
-		e = release.AuthorizeChange(ctx, tx, p, a.ID, role)
+		e = release.AuthorizeChange(ctx, tx, p, a.ID, "admin")
 	}
 	if e != nil {
 		httpx.ChangeHTTP(w, e)
@@ -563,132 +506,28 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	e = nil
 	in.Name = strings.TrimSpace(in.Name)
-	switch in.Action {
-	case "environment", "app":
-		var fe httpx.FieldErrors
-		if !release.ApplicationSlug.MatchString(in.Slug) {
-			fe.Add("slug", "标识无效")
-		}
-		if !httpx.ValidLabel(in.Name) {
-			fe.Add("name", "名称不能为空或超过 150 个字符")
-		}
-		if len(in.Description) > 1500 {
-			fe.Add("description", "说明不能超过 1500 个字符")
-		}
-		if fe.Any() {
-			httpx.FailFields(w, fe.List())
-			return
-		}
-		id = in.Slug
-		if in.Action == "environment" {
-			if strings.EqualFold(id, "production") && !in.Protected {
-				httpx.Fail(w, 409, "生产环境须保留审批")
-				return
-			}
-			if in.Revision == 0 {
-				_, e = tx.ExecContext(ctx, "INSERT INTO env_targets(project_id,slug,name,protected) VALUES($1,$2,$3,$4)", p, id, in.Name, in.Protected)
-			} else {
-				var r int
-				e = tx.QueryRowContext(ctx, "UPDATE env_targets SET name=$3,protected=$4,revision=revision+1 WHERE project_id=$1 AND slug=$2 AND revision=$5 AND (NOT protected OR $4) RETURNING revision", p, id, in.Name, in.Protected, in.Revision).Scan(&r)
-			}
-		} else {
-			if in.Archived {
-				var active bool
-				e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM release_records WHERE project_id=$1 AND application=$2 AND status IN ('queued','running')) OR EXISTS(SELECT 1 FROM release_change_plans WHERE project_id=$1 AND spec->>'application'=$2 AND state IN('submitted','approved','running','paused','review'))", p, id).Scan(&active)
-				if e != nil {
-					break
-				}
-				if active {
-					e = httpx.ReleaseConflict("应用仍有在途发布或变更")
-					break
-				}
-			}
-			if in.Revision == 0 {
-				_, e = tx.ExecContext(ctx, "INSERT INTO env_apps(project_id,slug,name,description,archived) VALUES($1,$2,$3,$4,$5)", p, id, in.Name, in.Description, in.Archived)
-			} else {
-				var rev int
-				e = tx.QueryRowContext(ctx, "UPDATE env_apps SET name=$3,description=$4,archived=$5,revision=revision+1 WHERE project_id=$1 AND slug=$2 AND revision=$6 RETURNING revision", p, id, in.Name, in.Description, in.Archived, in.Revision).Scan(&rev)
-			}
-		}
-	case "parameters":
-		if !release.ApplicationSlug.MatchString(in.Tag) {
-			e = httpx.ChangeBad("参数组标签无效")
-			break
-		}
-		if e = requireEnvironment(ctx, tx, p, in.Environment); e != nil {
-			break
-		}
-		if e = validParameters(in.Body); e != nil {
-			break
-		}
-		raw, _ := json.Marshal(in.Body)
-		if len(raw) > release.MaxConfigurationBytes {
-			e = httpx.ChangeBad("参数组超过 1 MiB")
-			break
-		}
-		e = s.withEnvTables(ctx, tx, p, true, func() error {
-			_, err := configcenter.UpsertParameterLabelTx(ctx, tx, p, in.Environment, in.Tag, a.ID, in.Revision, in.Body)
-			return err
-		})
-		id = in.Environment + "/" + in.Tag
-	case "materialize", "promote":
-		if !httpx.ValidLabel(in.Name) {
-			e = httpx.ChangeBad("需要目标配置名称")
-			break
-		}
-		if e = requireEnvironment(ctx, tx, p, in.Environment); e != nil {
-			break
-		}
-		cfg := release.CatalogConfig{ID: store.UID(), Name: in.Name, Environment: in.Environment, VersionID: store.UID(), Version: 1}
-		e = s.withEnvTables(ctx, tx, p, true, func() error {
-			content, src := "", ""
-			if in.Action == "promote" {
-				var fileID, enc string
-				var rawContent []byte
-				if err := tx.QueryRowContext(ctx, `SELECT f.id, r.contents, r.content_encoding
- FROM config_file_revisions r
- JOIN config_files f ON f.id=r.file_id
- WHERE r.version_id=$1 AND (f.project_id=$2 OR f.appid=$2)`, in.SourceVersion, p).Scan(&fileID, &rawContent, &enc); err != nil {
-					return err
-				}
-				var err error
-				content, err = configcenter.DecodeConfigRevisionContent(fileID, enc, rawContent, s.Delivery.CredentialKey)
-				if err != nil {
-					return err
-				}
-				src = in.SourceVersion
-			} else {
-				var err error
-				content, err = configcenter.ReadParameterRevisionBodyTx(ctx, tx, p, in.Environment, in.Tag, in.SourceRevision)
-				if err != nil {
-					return err
-				}
-				src = in.Environment + "/" + in.Tag + "@" + strconv.Itoa(in.SourceRevision)
-			}
-			cfg.Content = content
-			if in.Revision == 0 {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO config_files(
- id, appid, project_id, group_name, environment, file_name, file_kind, description, current_version, created_by, updated_by
-) VALUES($1,$2,$2,$3,$3,$4,'release','',1,$5,$5)`, cfg.ID, p, cfg.Environment, cfg.Name, a.ID); err != nil {
-					return err
-				}
-			} else {
-				if err := tx.QueryRowContext(ctx, `UPDATE config_files
- SET current_version=current_version+1, updated_by=$5, updated_at=now()
- WHERE file_kind='release' AND project_id=$1 AND file_name=$2 AND environment=$3 AND current_version=$4
- RETURNING id, current_version`, p, cfg.Name, cfg.Environment, in.Revision, a.ID).Scan(&cfg.ID, &cfg.Version); err != nil {
-					return err
-				}
-			}
-			_, err := tx.ExecContext(ctx, `INSERT INTO config_file_revisions(
- file_id, revision, version_id, contents, content_encoding, source_kind, source_ref, created_by
-) VALUES($1,$2,$3,$4,'utf8',$5,$6,$7)`, cfg.ID, cfg.Version, cfg.VersionID, []byte(cfg.Content), in.Action, src, a.ID)
-			return err
-		})
-		id = cfg.VersionID
+	var fe httpx.FieldErrors
+	if !release.ApplicationSlug.MatchString(in.Slug) {
+		fe.Add("slug", "标识无效")
+	}
+	if !httpx.ValidLabel(in.Name) {
+		fe.Add("name", "名称不能为空或超过 150 个字符")
+	}
+	if len(in.Description) > 1500 {
+		fe.Add("description", "说明不能超过 1500 个字符")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
+	}
+	id = in.Slug
+	if in.Action == "environment" {
+		e = saveTarget(ctx, tx, p, in)
+	} else {
+		e = saveApplication(ctx, tx, p, in)
 	}
 	if errors.Is(e, sql.ErrNoRows) {
-		e = httpx.ReleaseConflict("引用不存在、修订已变化，或保护约束不允许该修改")
+		e = httpx.ReleaseConflict("记录不存在、修订已变化，或保护约束不允许该修改")
 	}
 	if e == nil {
 		_, e = tx.ExecContext(ctx, "INSERT INTO cmdb_command_keys VALUES($1,$2,$3,$4,$5)", p, a.ID, key, fp, id)
@@ -700,7 +539,7 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 		e = tx.Commit()
 	}
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	httpx.WriteJSON(w, 200, map[string]string{"id": id})

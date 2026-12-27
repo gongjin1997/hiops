@@ -61,7 +61,6 @@ type SignedScriptRegistry struct {
 	KeyVersion     int                 `json:"keyVersion"`
 	Revision       int64               `json:"revision"`
 	IssuedAt       time.Time           `json:"issuedAt"`
-	LegacyImported bool                `json:"legacyImported,omitempty"`
 	RevokedDigests []string            `json:"revokedDigests,omitempty"`
 	Scripts        []SignedScriptEntry `json:"scripts"`
 	Signature      string              `json:"signature"`

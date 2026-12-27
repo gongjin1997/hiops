@@ -198,14 +198,10 @@ func TestB16CleanupScopePostgres(t *testing.T) {
 	seedImport(t, h.DB, "foreign-target", "unmarked")
 	seedImport(t, h.DB, "foreign-stage", "unknown")
 	seedImport(t, h.DB, "symlink", "link")
-	seedImport(t, h.DB, "env-only", "local")
 	seedImport(t, h.DB, "platform-only", "platform")
 	seedImport(t, h.DB, "old-reservation", "unused")
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_product_versions SET scope='env_local',env_id='main',format_version=1 WHERE id='env-only'`); err != nil {
-		t.Fatal(err)
-	}
 	outside := t.TempDir()
-	for _, path := range []string{target("unmarked"), stage("foreign-stage"), stage("env-only"), outside} {
+	for _, path := range []string{target("unmarked"), stage("foreign-stage"), outside} {
 		makeStoredFile(t, filepath.Join(path, "evidence"))
 	}
 	if err := os.Symlink(outside, target("link")); err != nil {
@@ -214,13 +210,13 @@ func TestB16CleanupScopePostgres(t *testing.T) {
 	if n, err := svc.CleanupStaleImports(ctx); err == nil || n != 2 {
 		t.Fatalf("expected two old reservations cleared and directory conflicts reported, got %d %v", n, err)
 	}
-	for _, path := range []string{target("unmarked"), stage("foreign-stage"), stage("env-only"), target("link")} {
+	for _, path := range []string{target("unmarked"), stage("foreign-stage"), target("link")} {
 		checkFile(t, filepath.Join(path, "evidence"), "keep")
 	}
 	var count int
 	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions WHERE id IN
-        ('foreign-target','foreign-stage','symlink','env-only') AND status='importing'`).Scan(&count); err != nil || count != 4 {
-		t.Fatalf("unresolved or out-of-scope rows=%d err=%v", count, err)
+        ('foreign-target','foreign-stage','symlink') AND status='importing'`).Scan(&count); err != nil || count != 3 {
+		t.Fatalf("unresolved rows=%d err=%v", count, err)
 	}
 }
 

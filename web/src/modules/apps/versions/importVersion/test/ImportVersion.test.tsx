@@ -287,7 +287,7 @@ it('旧主体的迟回不切换目标', async () => {
   submit()
   await waitFor(() => expect(writes).toHaveLength(1))
   await act(async () => {
-    client.setQueryData(authKeys.me, { user: { id: 'u', subjectType: 'service_account' } })
+    client.setQueryData(authKeys.me, { user: { id: 'u', subjectType: 'personal_token' } })
   })
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   await act(async () => {

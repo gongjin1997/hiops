@@ -96,36 +96,6 @@ export const release = {
     },
   },
 
-  changes: {
-    search: '搜索变更名称或应用',
-    cols: {
-      name: '变更名称',
-      app: '应用',
-      targetEnv: '部署目标',
-      batches: '批次进度',
-      state: '状态',
-      requester: '发起人',
-      createdAt: '创建时间',
-    },
-    batchLabel: (idx: number) => `第 ${idx + 1} 批节点`,
-    empty: '还没有历史变更记录',
-    emptyDesc: '这里只读展示历史分批变更；新的发布请到“发布记录”或“交付工程”。',
-    noMatch: '未找到匹配的变更记录',
-    detailPage: {
-      facts: {
-        app: '应用',
-        targetEnv: '部署目标',
-        requester: '发起人',
-        revision: '修订',
-        createdAt: '创建时间',
-      },
-      openRelease: '查看发布',
-      gone: '变更记录',
-      backList: '变更管理',
-      noHistory: '暂无操作记录',
-    },
-  },
-
   workflows: {
     search: '搜索编排名称',
     noMatch: '未找到匹配的编排模板',
@@ -162,7 +132,6 @@ export const release = {
       deploy: '应用发布',
       delivery_plan: '交付工程计划',
       checkpoint: '人工确认点',
-      change: '分批变更',
     } as Record<string, string>,
     eventActions: {
       submit: '提交运行',

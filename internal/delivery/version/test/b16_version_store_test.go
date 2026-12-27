@@ -315,8 +315,8 @@ func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T)
 	// 1. Simulate a crashed import from 2 hours ago leaving status='importing', staging dir, and target dir.
 	staleID := "stale-importing-row-1"
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(
- id, product, name, version, format_version, scope, env_id, status, manifest_sha256, manifest_json, created_by, created_at
-) VALUES($1,'b16-recover-prod','中断恢复测试','1.0.0',2,'platform','','importing','deadbeef','{}','u1', now() - interval '2 hours')`, staleID); err != nil {
+ id, product, name, version, status, manifest_sha256, manifest_json, created_by, created_at
+) VALUES($1,'b16-recover-prod','中断恢复测试','1.0.0','importing','deadbeef','{}','u1', now() - interval '2 hours')`, staleID); err != nil {
 		t.Fatalf("seed stale importing row: %v", err)
 	}
 	staleStageDir := filepath.Join(storeRoot, "versions", ".staging", staleID)
@@ -367,8 +367,8 @@ func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T)
 	}, map[string]string{"/app.bin": art})
 	freshID := "fresh-importing-row-2"
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(
- id, product, name, version, format_version, scope, env_id, status, manifest_sha256, manifest_json, created_by, created_at
-) VALUES($1,'b16-recover-prod','正在引入测试','2.0.0',2,'platform','','importing','feedbeef','{}','u1', now() - interval '5 minutes')`, freshID); err != nil {
+ id, product, name, version, status, manifest_sha256, manifest_json, created_by, created_at
+) VALUES($1,'b16-recover-prod','正在引入测试','2.0.0','importing','feedbeef','{}','u1', now() - interval '5 minutes')`, freshID); err != nil {
 		t.Fatalf("seed fresh importing row: %v", err)
 	}
 	if _, err := svc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: rel2}, "u1", "admin", "user"); err == nil || !strings.Contains(err.Error(), "正在引入") {
@@ -378,8 +378,8 @@ func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T)
 	// 3. Startup cleanup (CleanupStaleImports) deletes >1h importing row + dirs and leaves fresh (<1h) row intact.
 	staleID3 := "stale-importing-row-3"
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(
- id, product, name, version, format_version, scope, env_id, status, manifest_sha256, manifest_json, created_by, created_at
-) VALUES($1,'b16-startup-prod','启动清理测试','3.0.0',2,'platform','','importing','cafebabe','{}','u1', now() - interval '3 hours')`, staleID3); err != nil {
+ id, product, name, version, status, manifest_sha256, manifest_json, created_by, created_at
+) VALUES($1,'b16-startup-prod','启动清理测试','3.0.0','importing','cafebabe','{}','u1', now() - interval '3 hours')`, staleID3); err != nil {
 		t.Fatalf("seed stale startup row: %v", err)
 	}
 	staleStage3 := filepath.Join(storeRoot, "versions", ".staging", staleID3)

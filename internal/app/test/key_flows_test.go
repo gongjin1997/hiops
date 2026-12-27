@@ -151,8 +151,8 @@ func TestKeyFlowReleaseAndRollbackHTTPPostgres(t *testing.T) {
 	}
 }
 
-// 关键流程 4：生产环境直发与只读历史变更单（Z6 环境名称确认 + Z7 变更单写接口 404 / 历史只读查询保留）
-func TestKeyFlowProtectedTargetChangeLifecyclePostgres(t *testing.T) {
+// 关键流程 4：生产环境直发，只要求确认环境名称
+func TestKeyFlowProductionDirectReleasePostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{LegacyAppID: "keyflow-change"})
 	admin := loginProjectionUser(t, h, "admin")
 
@@ -163,9 +163,6 @@ func TestKeyFlowProtectedTargetChangeLifecyclePostgres(t *testing.T) {
 		"class": "production",
 	}, admin, nil, http.StatusCreated, &prodEnv)
 	envID := prodEnv.ID
-	if prodEnv.ChangeApprovalRequired {
-		t.Fatalf("Z7: production environment must keep changeApprovalRequired=false, got %+v", prodEnv)
-	}
 
 	grantProjectionUser(t, h, admin, envID, "kf-operator", "operator")
 	grantProjectionUser(t, h, admin, envID, "kf-reviewer", "admin")
@@ -199,58 +196,7 @@ ON CONFLICT (project_id,slug) DO UPDATE SET protected=true`, envID); err != nil 
 		t.Fatal(err)
 	}
 
-	// 1. Z7：变更单创建、编辑与动作接口全部下线返回 404，历史数据仅保留只读查询
-	changesURL := testNativeAPI + "/environments/" + envID + "/changes"
-	keyFlowRequest(t, h, "POST", changesURL, changeSpec{
-		Name:            "核心接口生产分批发布",
-		Application:     "core-api",
-		Environment:     "production",
-		ArtifactID:      "kf-prod-art",
-		ConfigVersionID: "kf-prod-cfg-1",
-		Rationale:       "升级核心接口修复性能问题",
-		Acceptance:      "两批节点均安装成功且健康检查正常",
-		Batches:         [][]string{{"kf-prod-1"}, {"kf-prod-2"}},
-	}, admin, map[string]string{"Idempotency-Key": "kf-chg-submit"}, http.StatusNotFound, nil)
-	keyFlowRequest(t, h, "PATCH", changesURL+"/kf-hist-chg-1", map[string]any{
-		"rationale": "retired",
-	}, admin, nil, http.StatusNotFound, nil)
-	keyFlowRequest(t, h, "POST", changesURL+"/kf-hist-chg-1/actions", map[string]any{
-		"action": "approve", "reason": "retired", "revision": 1,
-	}, reviewer, map[string]string{"Idempotency-Key": "kf-chg-approve"}, http.StatusNotFound, nil)
-	keyFlowRequest(t, h, "POST", changesURL+"/kf-hist-chg-1/actions/retry-batch", map[string]any{
-		"reason": "retired",
-	}, operator, nil, http.StatusNotFound, nil)
-	keyFlowRequest(t, h, "POST", changesURL+"/kf-hist-chg-1/actions/abandon-remaining", map[string]any{
-		"reason": "retired",
-	}, operator, nil, http.StatusNotFound, nil)
-
-	// 预置一条历史变更单记录，验证 GET /changes 与 GET /changes/{change} 只读查询正常
-	if _, err := s.DB.Exec(`
-INSERT INTO release_change_plans(id,project_id,requester,intent_key,fingerprint,spec,state,revision)
-VALUES('kf-hist-chg-1',$1,'initial-admin','kf-hist-ik','kf-hist-fp','{"name":"历史变更记录","application":"core-api","environment":"production","rationale":"历史归档"}','accepted',2)`, envID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.DB.Exec(`
-INSERT INTO release_change_decisions(plan_id,actor,action,reason,revision)
-VALUES('kf-hist-chg-1','initial-admin','accept','历史验收完成',2)`); err != nil {
-		t.Fatal(err)
-	}
-	var changeList []changePlan
-	keyFlowRequest(t, h, "GET", changesURL, nil, reviewer, nil, http.StatusOK, &changeList)
-	if len(changeList) != 1 || changeList[0].ID != "kf-hist-chg-1" || changeList[0].State != "accepted" {
-		t.Fatalf("unexpected read-only change list: %+v", changeList)
-	}
-	var changeDetail struct {
-		Plan    changePlan       `json:"plan"`
-		History []changeDecision `json:"history"`
-		Batches []changeBatch    `json:"batches"`
-	}
-	keyFlowRequest(t, h, "GET", changesURL+"/kf-hist-chg-1", nil, reviewer, nil, http.StatusOK, &changeDetail)
-	if changeDetail.Plan.State != "accepted" || len(changeDetail.History) != 1 {
-		t.Fatalf("unexpected read-only change detail: state=%s history=%d", changeDetail.Plan.State, len(changeDetail.History))
-	}
-
-	// 2. Z6 + Z7：生产环境直发不再依赖变更单，但必须提供与环境名称一致的 confirmEnvironment
+	// 生产环境可以直接发布，但必须提供与环境名称一致的 confirmEnvironment
 	releasesURL := testNativeAPI + "/environments/" + envID + "/releases"
 	errCodeOf := func(m map[string]any) string {
 		if e, ok := m["error"].(map[string]any); ok {

@@ -51,11 +51,11 @@ import {
   ObjectSummary,
   PageLoading,
   Panel,
+  PanelReason,
   PaneSection,
   Person,
   SplitPanel,
   Status,
-  StatusDot,
   Tag,
   Time,
   useConfirm,
@@ -387,7 +387,7 @@ function ProjectWorkspace({
             readOnly ? (
               DT.readOnlyNote
             ) : activeNode?.gateReason && !activeNode.gateSatisfied ? (
-              <StatusDot tone="warning">{DT.gate(activeNode.gateReason)}</StatusDot>
+              <PanelReason reason={activeNode.gateReason} />
             ) : undefined
           }
           footer={

@@ -27,7 +27,7 @@ func (s *Service) CleanupStaleImports(ctx context.Context) (int, error) {
 	}
 	base := strings.TrimSpace(s.ArtifactStoreRoot)
 	rows, err := s.DB.QueryContext(ctx, `SELECT id, product, version FROM delivery_product_versions
-WHERE scope='platform' AND env_id='' AND format_version=2 AND status='importing'
+WHERE status='importing'
 ORDER BY created_at, id`)
 	if err != nil {
 		return 0, err
@@ -81,7 +81,7 @@ func (l *importLock) recoverImport(ctx context.Context, expectedID string, ttl t
 	var expired bool
 	err = tx.QueryRowContext(ctx, `SELECT id, created_at <= now() - $4 * interval '1 second'
 FROM delivery_product_versions
-WHERE scope='platform' AND env_id='' AND format_version=2 AND status='importing'
+WHERE status='importing'
   AND product=$1 AND version=$2 AND ($3='' OR id=$3) FOR UPDATE`,
 		l.product, l.version, expectedID, ttl.Seconds()).Scan(&id, &expired)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -276,7 +276,7 @@ func (l *importLock) verifyOwner(id string) error {
 func (l *importLock) publish(ctx context.Context, tx *sql.Tx, id string) error {
 	var current string
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM delivery_product_versions WHERE id=$1
-  AND scope='platform' AND env_id='' AND format_version=2 AND status='importing'
+  AND status='importing'
   AND product=$2 AND version=$3 FOR UPDATE`, id, l.product, l.version).Scan(&current); err != nil {
 		return err
 	}

@@ -385,7 +385,7 @@ it.each(['撤读', '撤执行', '换环境', '换主体', '换主体类别', '�
         client.setQueryData(authKeys.me, {
           user: {
             id: kind === '换主体' ? 'bob' : 'tester',
-            subjectType: 'service_account',
+            subjectType: 'personal_token',
           },
         })
       if (kind === '换应用' || kind === '生产级别')

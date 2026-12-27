@@ -20,7 +20,7 @@ type EnvScope struct {
 	Service *Service
 }
 
-// Service serves stack ops configuration/execution APIs and legacy native stack status checks.
+// Service serves stack ops configuration/execution APIs and stack status checks.
 type Service struct {
 	DB     *sql.DB
 	RootDB *sql.DB
@@ -35,12 +35,11 @@ type Service struct {
 	RunNodeServiceCheck  func(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error)
 	AuditPlatformEvent   func(ctx context.Context, project, actor, action, target string) error
 
-	SelectMemberSteps        func(context.Context, *sql.Tx, string, string, string, string, string) (string, map[string][2]string, error)
-	ReadStackSharedParams    func(context.Context, *sql.Tx, string, string, string, string, string, string) (map[string]string, error)
-	GetTemplateStackOpsTx    func(ctx context.Context, tx *sql.Tx, app, templateID, version string) (deploy.StackOpsConfig, error)
-	SaveTemplateStackOpsTx   func(ctx context.Context, tx *sql.Tx, app, templateID, version, actor string, commands []deploy.StackOpsCommand, checks []deploy.StackOpsCheck) (deploy.StackOpsConfig, error)
-	ResolveStackParamMapping func(stack map[string]any, mappings map[string]string) map[string]string
-	RecordExternalChange     func(ctx context.Context, envID, targetKey, sourceKind, runID, summary, actor string) error
+	SelectMemberSteps      func(context.Context, *sql.Tx, string, string, string, string, string) (string, map[string][2]string, error)
+	ReadStackSharedParams  func(context.Context, *sql.Tx, string, string, string, string, string, string) (map[string]string, error)
+	GetTemplateStackOpsTx  func(ctx context.Context, tx *sql.Tx, app, templateID, version string) (deploy.StackOpsConfig, error)
+	SaveTemplateStackOpsTx func(ctx context.Context, tx *sql.Tx, app, templateID, version, actor string, commands []deploy.StackOpsCommand, checks []deploy.StackOpsCheck) (deploy.StackOpsConfig, error)
+	RecordExternalChange   func(ctx context.Context, envID, targetKey, sourceKind, runID, summary, actor string) error
 }
 
 func (s *Service) controlDB() *sql.DB {

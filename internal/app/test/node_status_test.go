@@ -5,11 +5,10 @@ import (
 
 	"hiops/internal/cmdb/host"
 	"hiops/internal/release"
-	"hiops/internal/testkit"
 )
 
 // 同一批节点在主机资产、发布、巡检、概览和告警中应有一致的在线依据。
-// 旧台账退役的节点仍保留登记，但不再参加在线率统计。
+// 退役节点仍保留登记，但不再参加在线率统计。
 func TestNodeStatusAcrossViewsPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
@@ -17,10 +16,7 @@ func TestNodeStatusAcrossViewsPostgres(t *testing.T) {
 	if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen,host_asset_id,disabled_at,retired_at)
  SELECT 'n'||i,'main','lab-'||i,'staging','192.0.2.'||i,CASE WHEN i IN (5,10) THEN '' ELSE 'test-'||i END,
  CASE WHEN i=6 THEN now()+interval '5 minutes' WHEN i IN (7,8,10) THEN now()-interval '3 minutes' WHEN i=9 THEN NULL ELSE now() END,
- 'asset-'||i,CASE WHEN i=2 THEN now() END,CASE WHEN i=4 THEN now() END FROM generate_series(1,10) i`); err != nil {
-		t.Fatal(err)
-	}
-	if err := testkit.SeedLegacyRetirements(ctx, s.DB, "main", "n3", "n8"); err != nil {
+ 'asset-'||i,CASE WHEN i=2 THEN now() END,CASE WHEN i IN (3,4,8) THEN now() END FROM generate_series(1,10) i`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := mainEnvDB(t, s).ExecContext(ctx, `INSERT INTO cmdb_instances(kind,id,payload)
@@ -89,13 +85,6 @@ func TestNodeStatusAcrossViewsPostgres(t *testing.T) {
 	identityRequest(t, h, "GET", base+"/overview", nil, admin, 200, &ov)
 	if ov.Online != 1 || ov.Nodes != 7 {
 		t.Errorf("概览在线 %d/%d，预期 1/7", ov.Online, ov.Nodes)
-	}
-	var anomalies struct {
-		Items []struct{ Kind, ID, State string }
-	}
-	identityRequest(t, h, "GET", base+"/operations", nil, admin, 200, &anomalies)
-	if len(anomalies.Items) != 1 || anomalies.Items[0].Kind != "node" || anomalies.Items[0].ID != "n7" || anomalies.Items[0].State != "stale" {
-		t.Errorf("异常汇总 %v", anomalies.Items)
 	}
 	if err := s.ObserveService().SweepIncidents(ctx); err != nil {
 		t.Fatal(err)

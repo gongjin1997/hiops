@@ -30,7 +30,8 @@ import { FileFields } from '../hostOperations/FileFields'
 import { fileAction, hostAction } from '../hostOperations/declarations'
 import O from '../hostOperations/messages.json'
 import { StepAccount } from '../executionAccount/StepAccount'
-import { ComponentSQL, FileSource } from './ComponentSource'
+import { ComponentSQL, SqlSource } from './ComponentSource'
+import { FileSource } from './FileSource'
 import { paramKind } from '../parameters'
 import { NewHostParameter } from './NewHostParameter'
 import H from './hostParamMessages.json'
@@ -577,7 +578,8 @@ export function StepFields({
         if (field.choice === 'source') {
           if (field !== source) return null
           if (script) return <ScriptSource key={key} {...props} template={!!template} />
-          if (file || sql) return <FileSource key={key} {...props} sql={sql} />
+          if (file) return <FileSource key={key} {...props} />
+          if (sql) return <SqlSource key={key} {...props} />
         }
         if (sql && key === 'connectionRef') return <ComponentSQL key={key} {...props} />
         if (sql && direct && (key === 'sqlVersion' || key === 'forceExecute')) return null

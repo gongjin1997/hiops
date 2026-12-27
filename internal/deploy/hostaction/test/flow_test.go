@@ -179,7 +179,7 @@ func (f *fixture) register(list []doc) {
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		bundle, err := ops.BuildSignedScriptRegistryTx(f.t.Context(), tx, "main", "main", h, "staging", key, 1, false)
+		bundle, err := ops.BuildSignedScriptRegistryTx(f.t.Context(), tx, "main", "main", h, "staging", key, 1)
 		tx.Rollback()
 		if err != nil || agentproto.VerifyScriptRegistry(&bundle, h, key, 1) != nil {
 			f.t.Fatal("signature")
@@ -338,7 +338,7 @@ func TestD27FlowPostgres(t *testing.T) {
 	if err := f.db.QueryRow(`SELECT count(*) FROM ops_jobs o JOIN ops_basic_jobs j ON j.job=o.job_oid WHERE o.content='{}' AND o.four_name=$1`, run).Scan(&count); err != nil || count != 20 {
 		t.Fatal("private jobs", count, err)
 	}
-	for _, table := range []string{"deploy_templates", "exec_steps", "exec_runs", "exec_targets", "exec_attempts", "ops_jobs", "ops_basic_jobs", "ops_basic_targets", "ops_task_logs"} {
+	for _, table := range []string{"deploy_templates", "exec_steps", "exec_runs", "exec_targets", "exec_attempts", "ops_jobs", "ops_basic_jobs", "ops_basic_targets"} {
 		if err := f.db.QueryRow("SELECT count(*) FROM "+table+" m WHERE strpos(to_jsonb(m)::text,$1)>0 OR strpos(to_jsonb(m)::text,$2)>0", secret, private).Scan(&count); err != nil || count != 0 {
 			t.Fatal("private text in", table, err)
 		}

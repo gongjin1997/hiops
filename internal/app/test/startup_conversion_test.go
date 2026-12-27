@@ -24,11 +24,6 @@ func TestStartupConvertsOldRecordsPostgres(t *testing.T) {
 	s := start()
 	env := mainEnvDB(t, s)
 	if _, err := env.Exec(`
- INSERT INTO delivery_services(id,service_name,test_type,test_script_id,start_delay,start_interval,start_timeout,test_delay,test_interval,test_maxtime) VALUES
-  ('svc-probe','gateway','PROBE','',9000,5,0,3,7,99),
-  ('svc-script','orders','SCRIPT','smoke',0,5,10,0,5,2),
-  ('svc-noscript','billing','SCRIPT','',0,5,10,0,5,1),
-  ('svc-plain','static','','',0,5,10,0,5,1);
  INSERT INTO deploy_templates(family,id,payload) VALUES
   ('ops_component_template_t','general','{"type":"native","contentType":"json","name":"keep","retiredReason":"old"}'),
   ('ops_component_template_t','terraform','{"type":"native","contentType":"TF"}'),
@@ -36,28 +31,18 @@ func TestStartupConvertsOldRecordsPostgres(t *testing.T) {
   ('other_family','untouched','{"type":"native","contentType":"json"}')`); err != nil {
 		t.Fatal(err)
 	}
-	state := func(s *app.Server) (checks, templates string) {
+	state := func(s *app.Server) (templates string) {
 		t.Helper()
 		env := mainEnvDB(t, s)
-		if err := env.QueryRow(`SELECT string_agg(concat_ws('/',scope_id,stage,name,check_type,executor,status,config->>'scriptId',startup_delay_seconds,attempts,interval_seconds,timeout_seconds),E'\n' ORDER BY scope_id,stage)
- FROM observe_checks WHERE scope_type='service'`).Scan(&checks); err != nil {
-			t.Fatal(err)
-		}
 		if err := env.QueryRow(`SELECT string_agg(concat_ws('/',id,payload->>'type',payload->>'contentType',payload->>'name',payload->>'status',payload->>'disabled',payload->>'retiredReason'),E'\n' ORDER BY id)
  FROM deploy_templates WHERE family IN ('ops_component_template_t','other_family')`).Scan(&templates); err != nil {
 			t.Fatal(err)
 		}
-		return checks, templates
+		return templates
 	}
 	closeProjectionScopes(s)
 	s = start()
-	checks, templates := state(s)
-	if want := `svc-noscript/test/billing脚本检查/script/node/pending_config/0/1/5/30
-svc-probe/start/gateway启动检查/http/platform/pending_config/3600/1/5/1
-svc-probe/test/gateway调测检查/http/platform/pending_config/3/20/7/10
-svc-script/test/orders脚本检查/script/node/active/smoke/0/2/5/30`; checks != want {
-		t.Errorf("checks:\n%s\nwant:\n%s", checks, want)
-	}
+	templates := state(s)
 	if want := `external/external/YAML/已停用/true/自己写的原因
 general/通用/JSON/keep/active/false
 terraform/native/TF/已停用/true/原外部模板类型或格式已停用，仅支持查看或删除
@@ -65,16 +50,11 @@ untouched/native/json`; templates != want {
 		t.Errorf("templates:\n%s\nwant:\n%s", templates, want)
 	}
 
-	// An administrator completes a converted check; the next start leaves it alone.
-	if _, err := mainEnvDB(t, s).Exec(`UPDATE observe_checks SET name='网关首页' WHERE scope_id='svc-probe' AND stage='start'`); err != nil {
-		t.Fatal(err)
-	}
-	checks, templates = state(s)
 	closeProjectionScopes(s)
 	s = start()
 	defer closeProjectionScopes(s)
-	if again, same := state(s); again != checks || same != templates {
-		t.Errorf("second start changed records:\n%s\n%s", again, same)
+	if again := state(s); again != templates {
+		t.Errorf("second start changed records:\n%s", again)
 	}
 }
 

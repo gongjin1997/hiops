@@ -118,19 +118,9 @@ func TestNotificationBindingFiltersPostgres(t *testing.T) {
 	}
 }
 
-func TestNotificationOldStatusAndIsolationPostgres(t *testing.T) {
+func TestNotificationIntegrationStatusPostgres(t *testing.T) {
 	f := newFixture(t)
-	f.exec(`INSERT INTO approval_notification_channels(id,project_id,kind,name,enabled,secret_enc) VALUES('history','main','webhook','历史',true,decode('aa','hex'));
- INSERT INTO approval_webhook_deliveries(id,project_id,channel_id,approval_type,approval_id,event,target_url,status) VALUES('history','main','history','change','a','created','redacted','pending')`)
 	f.status("unconfigured")
-	for _, k := range f.s.SchedulerRunner().Kinds() {
-		if strings.HasPrefix(k.Name, "approval.") {
-			t.Fatal("retired scheduler still registered")
-		}
-	}
-	f.drain(notification.KindWebhook, 0)
-	f.seen("")
-	f.count(`SELECT count(*) FROM approval_webhook_deliveries WHERE status='pending' AND attempts=0`, 1)
 	for _, env := range []string{"main", "other"} {
 		var view struct {
 			Configured bool

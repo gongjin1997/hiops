@@ -652,7 +652,7 @@ RETURNING `+manifestRevisionCols,
 // ProposeInitialManifests runs after a successful site save. A site edit
 // must never revive an ignored proposal or replace an existing revision.
 func ProposeInitialManifests(ctx context.Context, db *sql.DB, envID, product, versionID string, services []string, actorID string) error {
-	files, err := version.SitePlanManifests(ctx, db, envID, product, versionID, services)
+	files, err := version.SitePlanManifests(ctx, db, product, versionID, services)
 	if err != nil {
 		return err
 	}
@@ -745,12 +745,6 @@ func syncVersionProposals(ctx context.Context, db *sql.DB, envID string, pv vers
 	if db == nil {
 		return nil
 	}
-	if pv.Scope == version.ScopeEnvLocal {
-		if pv.EnvID == "" || (envID != "" && envID != pv.EnvID) {
-			return errors.New("环境版本与目标环境不匹配")
-		}
-		envID = pv.EnvID
-	}
 	var services []string
 	for _, sv := range pv.Services {
 		if sv.DeployMode == "container" || strings.TrimSpace(sv.ContainerManifest) != "" {
@@ -772,7 +766,7 @@ func syncVersionProposals(ctx context.Context, db *sql.DB, envID string, pv vers
 	for name := range targets {
 		planned = append(planned, name)
 	}
-	files, err := version.SitePlanManifests(ctx, db, envID, pv.Product, pv.ID, planned)
+	files, err := version.SitePlanManifests(ctx, db, pv.Product, pv.ID, planned)
 	if err != nil {
 		return err
 	}

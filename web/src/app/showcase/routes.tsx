@@ -30,6 +30,7 @@ import {
   Notice,
   NumberInput,
   Panel,
+  PanelReason,
   PasswordInput,
   RowActions,
   SectionNav,
@@ -187,6 +188,7 @@ export function Component() {
   const [products, setProducts] = useState<(string | number)[]>([T.products[0]])
   const [count, setCount] = useState<number | null>(3)
   const [at, setAt] = useState<string | undefined>('2026-12-24 09:30:00')
+  const [blocked, setBlocked] = useState(true)
   const [on, setOn] = useState(true)
   if (!import.meta.env.DEV && !me.data?.user.isAdmin)
     return <Panel>{me.isLoading ? <Loading /> : <ForbiddenState />}</Panel>
@@ -403,7 +405,17 @@ export function Component() {
         <DropSample />
       </Section>
 
-      <Panel title={T.sections.table} height="fit" padding="none">
+      <Panel
+        title={T.sections.table}
+        height="fit"
+        padding="none"
+        status={blocked && <PanelReason reason={T.panelReason} />}
+        footer={
+          <Button variant="outline" onClick={() => setBlocked(!blocked)}>
+            {blocked ? T.hideReason : T.showReason}
+          </Button>
+        }
+      >
         <DataTable<Row>
           variant="inset"
           noFoot

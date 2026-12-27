@@ -145,7 +145,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 	if s.VersionService == nil {
 		return "", "", errors.New("未挂载产品版本服务")
 	}
-	v, err := version.PrecheckInputsTx(ctx, tx, envID, versionID)
+	v, err := version.PrecheckInputsTx(ctx, tx, versionID)
 	if err != nil {
 		return "", "", err
 	}

@@ -105,7 +105,7 @@ CREATE INDEX IF NOT EXISTS flow_events_run ON flow_events(project_id,run_id,seq)
 // FlowStepSpec defines one DAG step inside a workflow template (G01).
 type FlowStepSpec struct {
 	Key               string                `json:"key" label:"步骤标识" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
-	Kind              string                `json:"kind" label:"步骤类型" required:"true" enum:"deploy,delivery_plan,checkpoint,change"`
+	Kind              string                `json:"kind" label:"步骤类型" required:"true" enum:"deploy,delivery_plan,checkpoint"`
 	After             []string              `json:"after" label:"前置依赖步骤标识列表"`
 	Release           *release.ReleaseInput `json:"release,omitempty" label:"部署发布输入"`
 	DeliveryProjectID string                `json:"deliveryProjectId,omitempty" label:"关联交付工程编号"`
@@ -126,9 +126,8 @@ type FlowTemplateSaveRequest struct {
 
 // FlowRunStartRequest is the request payload for POST /environments/{project}/workflows/runs (G01).
 type FlowRunStartRequest struct {
-	Template string            `json:"template" label:"编排模板编号" required:"true" minLength:"1"`
-	Revision int               `json:"revision" label:"编排模板修订号" required:"true" minimum:"1"`
-	Changes  map[string]string `json:"changes,omitempty" label:"变更步骤关联变更单映射" desc:"键为 change 类型步骤标识，值为同环境有效变更单编号"`
+	Template string `json:"template" label:"编排模板编号" required:"true" minLength:"1"`
+	Revision int    `json:"revision" label:"编排模板修订号" required:"true" minimum:"1"`
 	// R-08: like a schedule, a run started by hand can override a deploy step's
 	// artifact, config version or nodes for this run only.
 	Bindings           map[string]FlowScheduleBinding `json:"bindings,omitempty" label:"本次运行的部署参数" desc:"键为部署步骤标识，可覆盖制品、配置版本或目标节点，只对本次运行生效"`
@@ -153,7 +152,6 @@ type WorkflowRunDetail struct {
 		Kind      string `json:"kind"`
 		State     string `json:"state"`
 		ReleaseID string `json:"releaseId"`
-		ChangeID  string `json:"changeId"`
 		Reason    string `json:"reason"`
 	} `json:"steps"`
 	Events []struct {
@@ -231,14 +229,9 @@ func (f *FlowTemplateSpec) normalize() error {
 			if n.DeliveryProjectID == "" || strings.ContainsRune(n.DeliveryProjectID, 0) {
 				fe.Add(stepPrefix+".deliveryProjectId", "请选择当前环境可用的交付工程")
 			}
-		case "checkpoint", "change":
+		case "checkpoint":
 			if n.Release != nil {
 				fe.Add(stepPrefix+".release", "此步骤不接受部署参数")
-			}
-			// R-06: change plans are read-only history, so a new change step could
-			// never finish. Saved templates keep running; new ones use a checkpoint.
-			if n.Kind == "change" {
-				fe.Add(stepPrefix+".kind", "变更单已改为只读历史，不能再加变更步骤，请改用复核点")
 			}
 		default:
 			fe.Add(stepPrefix+".kind", "步骤类型不受支持")
@@ -332,23 +325,23 @@ func (s *Service) listFlows(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	defer tx.Rollback()
 	id := r.PathValue("project")
 	templates, e := store.ProjectRows(ctx, tx, `SELECT t.id,t.name,v.revision,v.spec,v.created_at AS "createdAt" FROM flow_versions v JOIN flow_templates t ON (t.project_id,t.id)=(v.project_id,v.template) WHERE t.project_id=$1 ORDER BY t.name,v.revision DESC`, id)
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	runs, e := store.ProjectRows(ctx, tx, `SELECT r.id,t.name,r.template,r.revision,r.state,COALESCE(NULLIF(u.name,''),NULLIF(u.username,''),r.owner_id) AS owner,r.created_at AS "createdAt",r.ended_at AS "endedAt" FROM flow_runs r JOIN flow_templates t ON(t.project_id,t.id)=(r.project_id,r.template) LEFT JOIN iam_users u ON u.id=r.owner_id WHERE r.project_id=$1 ORDER BY r.created_at DESC,r.id LIMIT 300`, id)
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	if e = tx.Commit(); e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	httpx.WriteJSON(w, 200, map[string]any{"templates": templates, "runs": runs})
@@ -369,7 +362,7 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 	ctx, p := r.Context(), r.PathValue("project")
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	defer tx.Rollback()
@@ -377,7 +370,7 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 		e = release.AuthorizeChange(ctx, tx, p, a.ID, "operator")
 	}
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	if e = checkDeliveryProjects(r, tx, p, a, in.Spec); e != nil {
@@ -409,7 +402,7 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 					stepDBFe.Add(fmt.Sprintf("spec.steps[%d].release", i), re.Message)
 				}
 			} else {
-				httpx.InventoryError(w, err)
+				httpx.StoreError(w, err)
 				return
 			}
 		}
@@ -421,7 +414,7 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 					stepDBFe.Add(prefix+"nodeIds", re.Message)
 					hostErrRecorded = true
 				} else {
-					httpx.InventoryError(w, er)
+					httpx.StoreError(w, er)
 					return
 				}
 			}
@@ -431,7 +424,7 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 					if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity {
 						stepDBFe.Add(prefix+"nodeIds", re.Message)
 					} else {
-						httpx.InventoryError(w, err)
+						httpx.StoreError(w, err)
 						return
 					}
 				}
@@ -475,7 +468,7 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 		e = tx.Commit()
 	}
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	httpx.WriteJSON(w, 201, map[string]any{"id": in.ID, "revision": rev})
@@ -596,7 +589,7 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 	}
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	defer tx.Rollback()
@@ -604,7 +597,7 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 		e = release.AuthorizeChange(ctx, tx, p, a.ID, "operator")
 	}
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	raw, _ := json.Marshal(in)
@@ -620,7 +613,7 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	var spec FlowTemplateSpec
@@ -629,7 +622,7 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 		e = json.Unmarshal(raw, &spec)
 	}
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	var executionSpec []byte
@@ -644,16 +637,16 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 				httpx.RespondReleaseError(w, re)
 				return
 			}
-			httpx.InventoryError(w, e)
+			httpx.StoreError(w, e)
 			return
 		}
 	}
-	id, e = insertFlowRun(ctx, tx, p, a.ID, in.Template, in.Revision, key, fp, spec, in.Changes, executionSpec, "已固定模板版本与运行输入")
+	id, e = insertFlowRun(ctx, tx, p, a.ID, in.Template, in.Revision, key, fp, spec, executionSpec, "已固定模板版本与运行输入")
 	if e == nil {
 		e = tx.Commit()
 	}
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	httpx.WriteJSON(w, 201, map[string]string{"id": id})
@@ -717,31 +710,31 @@ func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
 	ctx, p, id := r.Context(), r.PathValue("project"), r.PathValue("run")
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	defer tx.Rollback()
 	run, e := store.ProjectRows(ctx, tx, `SELECT r.id,COALESCE(NULLIF(u.name,''),NULLIF(u.username,''),r.owner_id) AS owner,r.state,r.revision,COALESCE(r.execution_spec,v.spec) AS spec,r.created_at AS "createdAt" FROM flow_runs r JOIN flow_versions v ON(v.project_id,v.template,v.revision)=(r.project_id,r.template,r.revision) LEFT JOIN iam_users u ON u.id=r.owner_id WHERE r.project_id=$1 AND r.id=$2`, p, id)
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	if len(run) == 0 {
 		httpx.Fail(w, 404, "编排运行不存在")
 		return
 	}
-	steps, e := store.ProjectRows(ctx, tx, `SELECT key,kind,state,release_id AS "releaseId",change_id AS "changeId",reason FROM flow_steps WHERE project_id=$1 AND run_id=$2 ORDER BY key`, p, id)
+	steps, e := store.ProjectRows(ctx, tx, `SELECT key,kind,state,release_id AS "releaseId",reason FROM flow_steps WHERE project_id=$1 AND run_id=$2 ORDER BY key`, p, id)
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	events, e := store.ProjectRows(ctx, tx, "SELECT f.seq,f.step,f.action,COALESCE(NULLIF(u.name,''),NULLIF(u.username,''),f.actor) AS actor,f.reason,f.at FROM flow_events f LEFT JOIN iam_users u ON u.id=f.actor WHERE f.project_id=$1 AND f.run_id=$2 ORDER BY f.seq", p, id)
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	if e = tx.Commit(); e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	httpx.WriteJSON(w, 200, map[string]any{"run": run[0], "steps": steps, "events": events})
@@ -792,7 +785,7 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 	}
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	defer tx.Rollback()
@@ -804,7 +797,7 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 		e = tx.QueryRowContext(ctx, "SELECT state FROM flow_runs WHERE project_id=$1 AND id=$2 FOR UPDATE", p, id).Scan(&state)
 	}
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	var restartedSteps []string
@@ -819,17 +812,17 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 			if e = tx.QueryRowContext(ctx, `SELECT COALESCE(r.execution_spec,v.spec)
  FROM flow_runs r JOIN flow_versions v ON (v.project_id,v.template,v.revision)=(r.project_id,r.template,r.revision)
  WHERE r.project_id=$1 AND r.id=$2`, p, id).Scan(&specRaw); e != nil {
-				httpx.InventoryError(w, e)
+				httpx.StoreError(w, e)
 				return
 			}
 			var spec FlowTemplateSpec
 			if e = json.Unmarshal(specRaw, &spec); e != nil {
-				httpx.InventoryError(w, e)
+				httpx.StoreError(w, e)
 				return
 			}
 			stepStates, serr := loadFlowStepStatesTx(ctx, tx, p, id)
 			if serr != nil {
-				httpx.InventoryError(w, serr)
+				httpx.StoreError(w, serr)
 				return
 			}
 			if stepStates[in.Key] == "skipped" {
@@ -916,7 +909,7 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 		e = tx.Commit()
 	}
 	if e != nil {
-		httpx.InventoryError(w, e)
+		httpx.StoreError(w, e)
 		return
 	}
 	httpx.WriteJSON(w, 200, map[string]string{"id": id})
@@ -1073,11 +1066,12 @@ func (s *Service) retryFlowStepsTx(ctx context.Context, tx *sql.Tx, p, id, key, 
 	return len(steps), restarted, nil
 }
 
-type flowStatus struct{ state, release, change, reason string }
+type flowStatus struct{ state, release, reason string }
 
 const (
 	deliveryWaiting       = "等待关联交付计划完成验收"
 	deliveryFailedWaiting = "关联交付计划执行失败，等待在交付工程中重试或放弃"
+	retiredStep           = "这种步骤已经下线"
 )
 
 func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
@@ -1102,7 +1096,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 	if e = json.Unmarshal(raw, &spec); e != nil {
 		return e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT s.key,s.state,COALESCE(r.status,''),COALESCE(c.state,''),s.reason FROM flow_steps s LEFT JOIN release_records r ON r.id=s.release_id LEFT JOIN release_change_plans c ON c.id=s.change_id WHERE s.project_id=$1 AND s.run_id=$2`, p, id)
+	rows, e := tx.QueryContext(ctx, `SELECT s.key,s.state,COALESCE(r.status,''),s.reason FROM flow_steps s LEFT JOIN release_records r ON r.id=s.release_id WHERE s.project_id=$1 AND s.run_id=$2`, p, id)
 	if e != nil {
 		return e
 	}
@@ -1110,7 +1104,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 	for rows.Next() {
 		var key string
 		var v flowStatus
-		if e = rows.Scan(&key, &v.state, &v.release, &v.change, &v.reason); e != nil {
+		if e = rows.Scan(&key, &v.state, &v.release, &v.reason); e != nil {
 			break
 		}
 		m[key] = v
@@ -1149,13 +1143,6 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 				}
 			case "failed":
 				e = set(n.Key, "failed", "", "发布未成功")
-			}
-		} else if v.state == "waiting" && n.Kind == "change" {
-			switch v.change {
-			case "accepted":
-				e = set(n.Key, "succeeded", "", "关联变更已验收")
-			case "failed", "rejected", "cancelled":
-				e = set(n.Key, "failed", "", "关联变更未通过")
 			}
 		} else if v.state == "waiting" && n.Kind == "delivery_plan" && n.DeliveryProjectID != "" {
 			var dpStatus string
@@ -1217,8 +1204,8 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 		if !ready {
 			continue
 		}
-		if n.Kind == "checkpoint" || n.Kind == "change" {
-			if e = set(n.Key, "waiting", "", "等待环境复核或变更结果"); e != nil {
+		if n.Kind == "checkpoint" {
+			if e = set(n.Key, "waiting", "", "等待人工确认"); e != nil {
 				return e
 			}
 			continue
@@ -1250,6 +1237,13 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 				if e = set(n.Key, "waiting", "", deliveryWaiting); e != nil {
 					return e
 				}
+			}
+			continue
+		}
+		if n.Release == nil {
+			failed = true
+			if e = set(n.Key, "failed", "", retiredStep); e != nil {
+				return e
 			}
 			continue
 		}

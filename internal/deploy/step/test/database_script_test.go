@@ -87,20 +87,20 @@ func TestScriptFileSourcesPostgres(t *testing.T) {
 	}{"{who}", "file"})
 	for _, file := range []string{"init.sql", "s3://" + objectstore.NativeBucket + "/sql/init.sql", "41:0:S3File:/sql/init.sql"} {
 		config.SQLFile, config.SQLVersion = file, file
-		if _, skipped, err := service.ExecuteDatabaseScript(t.Context(), db, "main", config); err != nil || skipped {
+		if _, skipped, err := service.ExecuteDatabaseScript(t.Context(), db, config); err != nil || skipped {
 			t.Fatalf("%s: %v (skipped %v)", file, err, skipped)
 		}
 	}
 	// A version runs once. Another text under the same version needs the force switch.
-	if _, skipped, err := service.ExecuteDatabaseScript(t.Context(), db, "main", config); err != nil || !skipped {
+	if _, skipped, err := service.ExecuteDatabaseScript(t.Context(), db, config); err != nil || !skipped {
 		t.Fatal("ran twice", err)
 	}
 	config.Replace[0].Value = "again"
-	if _, _, err := service.ExecuteDatabaseScript(t.Context(), db, "main", config); !errors.Is(err, sqlstep.ErrDigestChanged) {
+	if _, _, err := service.ExecuteDatabaseScript(t.Context(), db, config); !errors.Is(err, sqlstep.ErrDigestChanged) {
 		t.Fatal(err)
 	}
 	config.ForceExecute = true
-	if _, _, err := service.ExecuteDatabaseScript(t.Context(), db, "main", config); err != nil {
+	if _, _, err := service.ExecuteDatabaseScript(t.Context(), db, config); err != nil {
 		t.Fatal(err)
 	}
 	var got string
@@ -109,7 +109,7 @@ func TestScriptFileSourcesPostgres(t *testing.T) {
 	}
 	for _, file := range []string{"../init.sql", "s3://only-a-bucket", "s3://" + objectstore.NativeBucket + "/missing.sql", "missing.sql"} {
 		config.SQLFile = file
-		if _, _, err := service.ExecuteDatabaseScript(t.Context(), db, "main", config); err == nil || strings.Contains(err.Error(), file) {
+		if _, _, err := service.ExecuteDatabaseScript(t.Context(), db, config); err == nil || strings.Contains(err.Error(), file) {
 			t.Fatalf("%s: %v", file, err)
 		}
 	}

@@ -113,20 +113,6 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
     skipped: N,
     uncertain: W,
   },
-  change: {
-    submitted: W,
-    approved: W,
-    paused: W,
-    review: W,
-    running: P,
-    accepted: S,
-    rejected: E,
-    failed: E,
-    cancelled: N,
-    ready: W,
-    pending: N,
-    succeeded: S,
-  },
   workflowRun: {
     pending: N,
     queued: P,
@@ -244,7 +230,6 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
   },
   diffAction: { added: S, changed: W, removed: E, unchanged: N },
   manifestRevision: { active: S, pending: W, superseded: N, ignored: N },
-  sourceVerification: { verified: S, inferred: W, reconciled: W },
   toggle: { enabled: S, disabled: N },
   online: { online: S, offline: E, unknown: N },
 }

@@ -31,14 +31,6 @@ var lookupNodes = `SELECT m.ref,m.priority,n.id,n.name,coalesce(n.address,''),n.
  WHERE n.project_id=$2 AND (n.id=ANY($1) OR n.name=ANY($1) OR n.address=ANY($1))
  ORDER BY m.ref,m.priority,retired,disabled,n.id`
 
-const lookupInventory = `SELECT m.ref,m.priority,a.id,a.name,
- coalesce(nullif(a.attrs->>'ip',''),a.attrs->>'address',''),coalesce(a.node_id,''),a.retired_at IS NOT NULL AS retired,false
- FROM cmdb_inventory_assets a CROSS JOIN LATERAL (VALUES (a.id,0),(a.name,1),(a.external_key,2),
- (a.node_id,2),(a.attrs->>'ip',2),(a.attrs->>'address',2)) m(ref,priority)
- JOIN unnest($1::text[]) AS wanted(ref) ON wanted.ref=m.ref
- WHERE a.project_id=$2
- ORDER BY m.ref,m.priority,retired,a.id`
-
 var lookupCMDB = `SELECT m.ref,m.priority,h.id,coalesce(h.payload->>'host_name',''),coalesce(h.payload->>'host_innerip',''),
  coalesce(h.payload->>'go_node_id',''),` + Retired("h") + ` AS retired,false
  FROM cmdb_instances h CROSS JOIN LATERAL (VALUES (h.id,0),(h.payload->>'host_name',1),(h.payload->>'host_innerip',2)) m(ref,priority)
@@ -79,7 +71,7 @@ func lookupSource(ctx context.Context, q Querier, found map[string]Match, refs [
 
 // Lookup 按输入顺序返回去重后的非空引用。只将没找到的引用交给下一来源，
 // 已退役或停用的节点不能借另一份在用台账通过。envDB 必须指向该环境的 CMDB，
-// 未提供时只查控制库里的节点与资产。
+// 未提供时只查控制库的节点。
 func Lookup(ctx context.Context, q Querier, envID string, hosts []string, envDB Querier) ([]Match, error) {
 	refs := make([]string, 0, len(hosts))
 	seen := make(map[string]bool, len(hosts))
@@ -96,12 +88,6 @@ func Lookup(ctx context.Context, q Querier, envID string, hosts []string, envDB 
 	missing, err := lookupSource(ctx, q, found, refs, lookupNodes, envID)
 	if err != nil {
 		return nil, err
-	}
-	if len(missing) > 0 {
-		missing, err = lookupSource(ctx, q, found, missing, lookupInventory, envID)
-		if err != nil {
-			return nil, err
-		}
 	}
 	if len(missing) > 0 && envDB != nil {
 		var hasTable bool

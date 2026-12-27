@@ -175,7 +175,7 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 		"manifestRelPath": relValid,
 	}, http.StatusCreated, &legVer)
 
-	// Simulate an existing DB version lacking script for tpl-only-svc (like v1 env_local or pre-B02 import).
+	// Simulate an existing DB version lacking script for tpl-only-svc.
 	if _, err := h.DB.ExecContext(ctx, `DELETE FROM delivery_version_scripts WHERE version_id=$1`, legVer.ID); err != nil {
 		t.Fatal(err)
 	}

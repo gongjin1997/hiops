@@ -54,20 +54,17 @@ func catalogFixture(t *testing.T) (*sampleproduct.ClusterHarness, *sampleproduct
 	viewer.API("POST", "/api/v1/me/password", map[string]string{"current": account.TemporaryPassword, "new": next}, 200, nil)
 	login(next)
 	catalogExec(t, h.DB, `INSERT INTO delivery_product_versions
- (id,product,version,name,scope,env_id,format_version,status,created_at,manifest_sha256,source_dir,description)
+ (id,product,version,name,status,created_at,manifest_sha256,source_dir,description)
  SELECT 'v-'||lpad(n::text,3,'0'),'sample',CASE WHEN n=1 THEN 'Build.Tail' ELSE 'release-'||n END,
  CASE WHEN n=1 THEN 'End %_Note' WHEN n=2 THEN 'End XXXNote' WHEN n=3 THEN '本环境预览' ELSE '' END,
- CASE WHEN n%2=1 THEN 'platform' ELSE 'env_local' END,
- CASE WHEN n%2=1 THEN '' ELSE $1 END,CASE WHEN n%2=1 THEN 2 ELSE 1 END,'ready',
+ 'ready',
  '2026-01-01 10:00:00+00'::timestamptz+(n/20)*interval '1 microsecond','private-fixture','private-fixture','private-fixture'
- FROM generate_series(1,221) n`, h.EnvID)
-	catalogExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,name,scope,env_id,format_version,status,manifest_sha256)
- SELECT 'foreign-'||n,'sample','foreign-'||n,'private-fixture','env_local','main',1,'ready','x' FROM generate_series(1,225) n;
- INSERT INTO delivery_product_versions(id,product,version,scope,env_id,format_version,status,manifest_sha256)
- VALUES ('other','other','X','platform','',2,'ready','x'),('busy','sample','busy','platform','',2,'importing','x'),
- ('host','sample','host','platform','',2,'ready','x'),('another','sample','another','platform','',2,'ready','x'),
- ('bad','sample','bad','platform','main',2,'ready','x'),('wrong','sample','wrong','platform','',1,'ready','x'),
- ('source','sample','source','platform','',2,'ready','x');
+ FROM generate_series(1,221) n`)
+	catalogExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,name,status,manifest_sha256)
+ SELECT 'busy-'||n,'sample','busy-'||n,'private-fixture','importing','x' FROM generate_series(1,225) n;
+ INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256)
+ VALUES ('other','other','X','ready','x'),('busy','sample','busy','importing','x'),
+ ('host','sample','host','ready','x'),('another','sample','another','ready','x'),('source','sample','source','ready','x');
  INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode)
  SELECT id,id,CASE WHEN id='another' THEN 'api + 1' ELSE 'web' END,
  CASE WHEN id='host' THEN 'template' ELSE 'container' END
@@ -119,7 +116,7 @@ func versionPage(t *testing.T, h *sampleproduct.ClusterHarness, path string) k8s
 	if p.Items == nil || bytes.Contains(raw, []byte(`"nextCursor"`)) != (p.NextCursor != "") {
 		t.Fatal("page shape")
 	}
-	for _, key := range []string{"id", "product", "version", "name", "scope", "envId"} {
+	for _, key := range []string{"id", "product", "version", "name"} {
 		if bytes.Count(raw, []byte(`"`+key+`":`)) != len(p.Items) {
 			t.Fatal("not all rows contain", key)
 		}
@@ -140,13 +137,10 @@ func TestPreviewVersionsLimitPostgres(t *testing.T) {
 	for i, it := range append(first.Items, last.Items...) {
 		n := 221 - i
 		if it.ID != fmt.Sprintf("v-%03d", n) || it.Product != "sample" {
-			t.Fatal("foreign or missing row", i)
-		}
-		if n%2 == 1 && (it.Scope != "platform" || it.EnvID != "") || n%2 == 0 && (it.Scope != "env_local" || it.EnvID != h.EnvID) {
-			t.Fatal("wrong scope")
+			t.Fatal("unexpected or missing row", i)
 		}
 	}
-	t.Log("evidence 225 newer foreign versions plus wrong format, product, mode, service and not-ready excluded; 200+21 exact rows with scope")
+	t.Log("evidence 225 newer unfinished versions plus wrong product, mode and service excluded; 200+21 exact rows")
 }
 
 func TestPreviewVersionsSearchPostgres(t *testing.T) {
@@ -172,7 +166,7 @@ func TestPreviewVersionsSearchPostgres(t *testing.T) {
 	}
 	for _, q := range []string{"End %_Note", "end %_note", "%_", "build.TAIL", " .Tail "} {
 		p := versionPage(t, h, path+"&q="+url.QueryEscape(q))
-		if len(p.Items) != 1 || p.NextCursor != "" || p.Items[0] != (k8s.ManifestPreviewVersion{ID: "v-001", Product: "sample", Version: "Build.Tail", Name: "End %_Note", Scope: "platform"}) {
+		if len(p.Items) != 1 || p.NextCursor != "" || p.Items[0] != (k8s.ManifestPreviewVersion{ID: "v-001", Product: "sample", Version: "Build.Tail", Name: "End %_Note"}) {
 			t.Fatal("source version search")
 		}
 	}

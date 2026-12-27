@@ -9,7 +9,7 @@ import type { CodeEditor } from '@/domain/Code/Code'
 import { msg } from '@/i18n'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
-import { FileSource } from '../../sections/ComponentSource'
+import { SqlSource } from '../../sections/ComponentSource'
 import { type Config, type Issue } from '../../stepInputs'
 import M from '../../stepMessages.json'
 import L from '../messages.json'
@@ -86,11 +86,10 @@ function mount(
       <MemoryRouter initialEntries={[path]}>
         <TestShell>
           <QueryClientProvider client={client}>
-            <FileSource
+            <SqlSource
               env="lab"
               fields={fields}
               config={config}
-              sql
               readOnly={locked}
               issues={issues}
               update={(next) => {

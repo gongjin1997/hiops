@@ -4,8 +4,9 @@ import (
 	"context"
 	"database/sql"
 
-	"github.com/lib/pq"
 	"hiops/internal/execution"
+
+	"github.com/lib/pq"
 )
 
 // OverviewCountsTx preserves the all-time release counters. Only the links

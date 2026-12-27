@@ -86,39 +86,23 @@ func statusView(b *stack.OpsBinding) map[string]any {
 		"stackId": b.ID, "templateId": c.TemplateID, "templateVersion": c.TemplateVersion, "hasNewerOpsConfig": c.HasNewerOpsConfig,
 		"members": b.Members, "commands": commands, "statusChecks": checks, "statusCheckResults": state.Results,
 		"checkSequence": state.Sequence, "checkState": state.Status, "bindingState": "unverified",
-		"commandExecutionAvailable": b.Legacy && b.Binding != "",
+		"commandExecutionAvailable": false,
 	}
-	if !b.Legacy {
-		targets := b.CommandTargets
-		if targets == nil {
-			targets = []stack.CommandTarget{}
-		}
-		out["commandTargets"] = targets
-		if b.CommandBinding != "" && len(targets) > 0 {
-			out["commandExecutionAvailable"] = true
-			out["commandBinding"] = b.CommandBinding
-		} else {
-			out["commandExecutionAvailable"] = false
-			if b.CommandUnavailableReason != "" {
-				out["commandUnavailableReason"] = b.CommandUnavailableReason
-			}
-		}
+	targets := b.CommandTargets
+	if targets == nil {
+		targets = []stack.CommandTarget{}
+	}
+	out["commandTargets"] = targets
+	if b.CommandBinding != "" && len(targets) > 0 {
+		out["commandExecutionAvailable"] = true
+		out["commandBinding"] = b.CommandBinding
+	} else if b.CommandUnavailableReason != "" {
+		out["commandUnavailableReason"] = b.CommandUnavailableReason
 	}
 	if b.Binding != "" {
 		out["bindingState"] = "verified"
 		if len(checks) > 0 {
 			out["checkBinding"] = b.Binding
-		}
-	}
-	if b.Legacy {
-		out["hostName"] = b.Doc["hostName"]
-		if b.State.Sequence == 0 {
-			for _, k := range []string{"serviceStatus", "runningStatus"} {
-				switch v := b.Doc.String(k); v {
-				case "running", "normal", "abnormal", "unknown", "create", "stopped", "success", "fail":
-					out[k] = v
-				}
-			}
 		}
 	}
 	if state.Finished != "" {

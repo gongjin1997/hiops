@@ -97,26 +97,6 @@ func (t tree) set(ctx context.Context, tx *sql.Tx, id, updatedAt string, fields 
  WHERE id=$3 AND `+owned+` RETURNING id`, t.App, t.Env, id, raw, pq.Array(drop)).Scan(&id)
 }
 
-func (t tree) rename(ctx context.Context, tx *sql.Tx, id, expected, name, updatedAt string) error {
-	node, err := t.lock(ctx, tx, id, expected)
-	if err != nil {
-		return err
-	}
-	current := nodeName(node)
-	relinked, err := t.takeName(ctx, tx, id, current, name)
-	if err != nil {
-		return err
-	}
-	if err = t.set(ctx, tx, id, updatedAt, map[string]any{"name": name}); err != nil {
-		return err
-	}
-	detail := map[string]any{"oldName": current, "name": name}
-	if current != name {
-		detail["relinked"] = relinked
-	}
-	return t.Audit(ctx, tx, "cmdb.topology.rename", id, detail)
-}
-
 // update 一次改名称、上级、层级和说明，返回改完的节点。
 func (t tree) update(ctx context.Context, tx *sql.Tx, id string, in CMDBTopologyUpdateRequest, updatedAt string) (map[string]any, error) {
 	node, err := t.lock(ctx, tx, id, in.ExpectedName)
@@ -255,6 +235,4 @@ const renameReferences = `SELECT CASE
  THEN '动态分组'
  WHEN EXISTS(SELECT 1 FROM cmdb_region_rules WHERE project_id=$2 AND btrim(target_topology_node,$4)=ANY($3))
  THEN '区域规则'
- WHEN EXISTS(SELECT 1 FROM cmdb_inventory_assets WHERE project_id=$2 AND btrim(business_group,$4)=ANY($3))
- THEN '资产台账'
  ELSE '' END`

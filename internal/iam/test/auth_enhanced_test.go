@@ -146,7 +146,6 @@ func TestLDAPLoopbackAuth(t *testing.T) {
 			Password: "LdapUserPass!2026",
 			Name:     "LDAP 爱丽丝",
 			Email:    "alice@hiops.local",
-			Groups:   []string{"cn=sre-team,ou=groups,dc=hiops,dc=local"},
 		},
 	}, "cn=bind,dc=hiops,dc=local", "BindSecret!2026")
 
@@ -159,13 +158,12 @@ func TestLDAPLoopbackAuth(t *testing.T) {
 		UsernameAttr: "uid",
 		NameAttr:     "cn",
 		EmailAttr:    "mail",
-		GroupAttr:    "memberOf",
 	}
 	ident, err := ldap.AuthenticateLDAP(context.Background(), cfg, "ldap-alice", "LdapUserPass!2026")
 	if err != nil {
 		t.Fatalf("AuthenticateLDAP failed: %v", err)
 	}
-	if ident.Username != "ldap-alice" || ident.Name != "LDAP 爱丽丝" || ident.Email != "alice@hiops.local" || len(ident.Groups) != 1 {
+	if ident.Username != "ldap-alice" || ident.Name != "LDAP 爱丽丝" || ident.Email != "alice@hiops.local" {
 		t.Fatalf("unexpected LDAP identity: %+v", ident)
 	}
 	if _, err := ldap.AuthenticateLDAP(context.Background(), cfg, "ldap-alice", "wrong-pass"); err == nil {
@@ -266,7 +264,6 @@ func TestLDAPCompoundFilterSpecialCharsAndValidation(t *testing.T) {
 		UsernameAttr: "uid",
 		NameAttr:     "cn",
 		EmailAttr:    "mail",
-		GroupAttr:    "memberOf",
 	}
 
 	// Member matching compound filter succeeds.

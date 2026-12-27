@@ -222,7 +222,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	var fe httpx.FieldErrors
 	var pv *version.SitePlanVersion
 	if req.VersionID != "" {
-		loaded, err := version.SitePlanVersionTx(ctx, tx, envID, req.VersionID, true)
+		loaded, err := version.SitePlanVersionTx(ctx, tx, req.VersionID, true)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				fe.Add("versionId", "指定的产品版本不存在")
@@ -450,7 +450,7 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 	defer tx.Rollback()
 	var pv *version.SitePlanVersion
 	if versionID != "" {
-		selected, err := version.SitePlanVersionTx(ctx, tx, envID, versionID, false)
+		selected, err := version.SitePlanVersionTx(ctx, tx, versionID, false)
 		if errors.Is(err, sql.ErrNoRows) {
 			return SitePlanView{}, errPlanVersionMissing
 		}

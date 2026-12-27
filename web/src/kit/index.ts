@@ -53,6 +53,7 @@ export {
   PaneSection,
   Panel,
   PanelColumn,
+  PanelReason,
   PanelRow,
   SectionTitle,
   SplitPanel,

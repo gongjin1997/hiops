@@ -19,9 +19,6 @@ const (
 	ComponentStatusActive   = "active"
 	ComponentStatusDisabled = "已停用"
 
-	ModelGroupJobFamily = "dp_appmodelgroupjob_t"
-	ModelJobFamily      = "dp_appmodel_job_t"
-
 	ComponentTemplateFamily = "ops_component_template_t"
 )
 

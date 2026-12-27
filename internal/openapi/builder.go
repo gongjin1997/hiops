@@ -414,21 +414,21 @@ func inferTag(pattern string) string {
 	switch {
 	case strings.HasPrefix(p, "login"), strings.HasPrefix(p, "logout"), strings.HasPrefix(p, "bootstrap"),
 		strings.HasPrefix(p, "session"), strings.HasPrefix(p, "account"), strings.HasPrefix(p, "me"),
-		strings.HasPrefix(p, "auth"), strings.HasPrefix(p, "sso"), strings.HasPrefix(p, "ui/"):
+		strings.HasPrefix(p, "sso"):
 		return "auth"
 	case strings.HasPrefix(p, "openapi.json"):
 		return "system"
 	case strings.HasPrefix(p, "system/"), strings.HasPrefix(p, "accounts"), strings.HasPrefix(p, "environments") && !strings.Contains(p, "/"):
 		return "system"
-	case strings.Contains(p, "/delivery"):
+	case strings.Contains(p, "/delivery"), strings.Contains(p, "/site/"), strings.Contains(p, "/product-versions"):
 		return "delivery"
 	case strings.Contains(p, "/deploy"), strings.Contains(p, "/stack"), strings.Contains(p, "/api-call-rules"):
 		return "deploy"
-	case strings.Contains(p, "/releases"), strings.Contains(p, "/changes"), strings.Contains(p, "/artifacts"):
+	case strings.Contains(p, "/releases"), strings.Contains(p, "/artifacts"):
 		return "release"
 	case strings.Contains(p, "/workflows"), strings.Contains(p, "/schedules"):
 		return "flow"
-	case strings.Contains(p, "/assets"), strings.Contains(p, "/inventory"), strings.Contains(p, "/region-rules"), strings.Contains(p, "/hosts"):
+	case strings.Contains(p, "/region-rules"), strings.Contains(p, "/hosts"):
 		return "cmdb"
 	case strings.Contains(p, "/configs"), strings.Contains(p, "/dictionaries"), strings.Contains(p, "/config-files"):
 		return "config"
@@ -438,13 +438,11 @@ func inferTag(pattern string) string {
 		return "node"
 	case strings.Contains(p, "/gateway"):
 		return "gateway"
-	case strings.Contains(p, "/checks"), strings.Contains(p, "/alerts"), strings.Contains(p, "/incidents"), strings.Contains(p, "/metrics"), strings.Contains(p, "/overview"):
+	case strings.Contains(p, "/checks"), strings.Contains(p, "/incidents"), strings.Contains(p, "/metrics"), strings.Contains(p, "/overview"):
 		return "observe"
 	case strings.Contains(p, "/audit"):
 		return "audit"
-	case strings.Contains(p, "/approval"), strings.Contains(p, "/risk"):
-		return "approval"
-	case strings.Contains(p, "/environments/"):
+	case strings.HasPrefix(p, "environments/"):
 		return "environment"
 	default:
 		return "general"
@@ -454,11 +452,11 @@ func inferTag(pattern string) string {
 func defaultTagDescriptions() map[string]string {
 	return map[string]string{
 		"auth":        "认证、会话与个人账号",
-		"system":      "系统管理（用户、角色、集成、升级、环境）",
+		"system":      "系统管理（用户、集成、升级、环境）",
 		"environment": "环境设置、成员、目标与策略",
 		"delivery":    "交付工程、产品版本、规划、预检、台账与验收",
 		"deploy":      "应用部署模板、组件、运行组与堆栈",
-		"release":     "软件发布、制品与受保护变更",
+		"release":     "软件发布与制品",
 		"flow":        "编排流程与定时任务",
 		"cmdb":        "资产模型、主机资产、拓扑与区域规则",
 		"config":      "配置中心、配置文件、基础数据与字典",
@@ -467,7 +465,6 @@ func defaultTagDescriptions() map[string]string {
 		"gateway":     "接口规则、路由、上游与调用记录",
 		"observe":     "服务检查、运行指标、告警事件与总览",
 		"audit":       "平台与环境签名审计日志",
-		"approval":    "审批中心与高危操作策略",
 	}
 }
 

@@ -118,7 +118,7 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 	}
 	defer tx.Rollback()
 	if targetVerID != "" {
-		pv, err := version.LockProjectVersion(ctx, tx, envID, targetVerID)
+		pv, err := version.LockProjectVersion(ctx, tx, targetVerID)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			fe.Add("targetVersionId", "目标产品版本不存在")
@@ -636,7 +636,7 @@ func (s *Service) loadServiceSpecsForPlan(ctx context.Context, proj Project, ite
 			pv, ok = pvCache[verID]
 		}
 		if !ok && s.VersionService != nil {
-			if loaded, err := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, verID); err == nil {
+			if loaded, err := s.VersionService.GetReadyVersion(ctx, verID); err == nil {
 				pv = loaded
 				ok = true
 			}

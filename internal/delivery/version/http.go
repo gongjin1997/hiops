@@ -46,15 +46,12 @@ func init() {
 					"product":        map[string]any{"type": "string"},
 					"name":           map[string]any{"type": "string"},
 					"version":        map[string]any{"type": "string"},
-					"formatVersion":  map[string]any{"type": "integer"},
-					"scope":          map[string]any{"type": "string", "enum": []string{ScopePlatform, ScopeEnvLocal}},
-					"envId":          map[string]any{"type": "string"},
 					"manifestSha256": map[string]any{"type": "string"},
 					"signedVerified": map[string]any{"type": "boolean"},
 					"createdBy":      map[string]any{"type": "string"},
 					"createdAt":      map[string]any{"type": "string", "format": "date-time"},
 				},
-				"required": []string{"id", "product", "version", "formatVersion", "scope", "manifestSha256", "createdAt"},
+				"required": []string{"id", "product", "version", "manifestSha256", "createdAt"},
 			},
 			"VersionDiff": map[string]any{
 				"type": "object",
@@ -116,9 +113,6 @@ func init() {
 					{"name": "limit", "in": "query", "description": "单页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
 					{"name": "cursor", "in": "query", "description": "同一账号、环境、版本和搜索条件下上一页的游标", "schema": map[string]any{"type": "string"}},
 				},
-			},
-			"POST /environments/{project}/product-versions/import-v1": {
-				SuccessStatus: "201",
 			},
 		},
 	}
@@ -208,18 +202,6 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleListVersionFiles)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method:     http.MethodPost,
-		Pattern:    "/environments/{project}/product-versions/import-v1",
-		Permission: perm.PermDeliveryProjectWrite,
-		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
-		Idempotent: true,
-		Summary:    "按清单第 1 版与本环境服务目录生成只读环境本地版本",
-		Request:    ImportV1Request{},
-		Response:   ProductVersion{},
-	}, s.handleImportEnvV1)
-
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/product-versions/{id}/scripts",
 		Permission: perm.PermOpsRecordRead,
@@ -279,7 +261,7 @@ func (s *Service) handleListPlatformVersions(w http.ResponseWriter, r *http.Requ
 	if _, ok := s.ActorAuth(w, r); !ok {
 		return
 	}
-	items, err := s.ListVersions(r.Context(), "", r.URL.Query().Get("product"), parseLimitParam(r, 50))
+	items, err := s.ListVersions(r.Context(), r.URL.Query().Get("product"), parseLimitParam(r, 50))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -332,8 +314,7 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 
 func (s *Service) handleDiffVersions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	actor, ok := s.ActorAuth(w, r)
-	if !ok {
+	if _, ok := s.ActorAuth(w, r); !ok {
 		return
 	}
 	fromID := strings.TrimSpace(r.URL.Query().Get("from"))
@@ -342,7 +323,7 @@ func (s *Service) handleDiffVersions(w http.ResponseWriter, r *http.Request) {
 		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "必须提供 from 与 to 版本编号", nil)
 		return
 	}
-	versions, err := s.readVersions(r.Context(), versionReader{actorID: actor.ID}, fromID, toID)
+	versions, err := s.readVersions(r.Context(), fromID, toID)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "指定的产品版本不存在", nil)
 		return
@@ -356,11 +337,10 @@ func (s *Service) handleDiffVersions(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) handleGetVersion(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	actor, ok := s.ActorAuth(w, r)
-	if !ok {
+	if _, ok := s.ActorAuth(w, r); !ok {
 		return
 	}
-	versions, err := s.readVersions(r.Context(), versionReader{actorID: actor.ID}, r.PathValue("id"))
+	versions, err := s.readVersions(r.Context(), r.PathValue("id"))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
 		return
@@ -406,31 +386,6 @@ func (s *Service) handleListEnvVersions(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, ProductVersionList{Items: items, Total: len(items)})
-}
-
-func (s *Service) handleImportEnvV1(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	var req ImportV1Request
-	if !httpx.DecodeLimit(w, r, &req, 1<<20) {
-		return
-	}
-	if _, fe := validateImportEnvV1Request(req); fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	pv, err := s.ImportEnvLocalV1(r.Context(), r.PathValue("project"), req, actor.ID, actor.Name, actorSubjectType(r))
-	if err != nil {
-		if fe, ok := httpx.AsFieldErrors(err); ok {
-			httpx.FailFields(w, fe.List())
-			return
-		}
-		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, httpx.PublicMessage(w, err, "环境本地版本引入失败，请核对清单及版本是否重复"), nil)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusCreated, publicVersion(pv))
 }
 
 func (s *Service) handleGetEnvVersionScripts(w http.ResponseWriter, r *http.Request) {

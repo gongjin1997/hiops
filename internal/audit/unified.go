@@ -184,13 +184,11 @@ type UnifiedAuditEntry struct {
 
 func normalizeActorType(actorType, actorID string) string {
 	switch strings.ToLower(strings.TrimSpace(actorType)) {
-	case "user", "service_account", "system", "node":
+	case "user", "system", "node":
 		return strings.ToLower(strings.TrimSpace(actorType))
 	}
 	id := strings.TrimSpace(actorID)
 	switch {
-	case strings.HasPrefix(id, "sa_"), strings.HasPrefix(id, "service_account:"):
-		return "service_account"
 	case id == "", id == "system", id == "scheduler", id == "system-migration", id == "installation":
 		return "system"
 	case strings.HasPrefix(id, "node:"):
@@ -221,8 +219,6 @@ func InferResourceType(action string) string {
 		return "user"
 	case strings.HasPrefix(a, "iam.token."):
 		return "token"
-	case strings.HasPrefix(a, "iam.service_account."):
-		return "service_account"
 	case strings.HasPrefix(a, "iam.role."), strings.HasPrefix(a, "system.role."):
 		return "role"
 	case strings.HasPrefix(a, "iam.group."), strings.HasPrefix(a, "system.group."):
@@ -406,12 +402,8 @@ func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []byte, s
 		ev.RequestID = meta.RequestID
 	}
 	ctxSubjectType := store.SubjectTypeFromContext(ctx)
-	if ev.ActorType == "" {
-		if ctxSubjectType == store.SubjectTypeServiceAccount {
-			ev.ActorType = "service_account"
-		} else if ctxSubjectType != "" {
-			ev.ActorType = "user"
-		}
+	if ev.ActorType == "" && ctxSubjectType != "" {
+		ev.ActorType = "user"
 	}
 	ev.ActorType = normalizeActorType(ev.ActorType, ev.ActorID)
 	if ev.ActorName == "" {

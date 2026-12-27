@@ -240,7 +240,6 @@ export const apiMsg = {
     callerTypes: {
       user: '用户',
       personal_token: '访问令牌',
-      service_account: '外部应用',
     } as Record<string, string>,
     limitInfo: '流控触发详情',
     responseInfo: '响应摘要（已脱敏，只读）',

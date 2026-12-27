@@ -65,7 +65,7 @@ func hostNodes(ctx context.Context, tx *sql.Tx, env string, host catalog.Doc) ([
 	return ids, rows.Err()
 }
 
-// setChannelsRetired 让主机的节点跟着退役或恢复，发布、执行和接入马上认；旧台账里的同一台一起改。
+// setChannelsRetired 让主机的节点跟着退役或恢复，发布、执行和接入马上认。
 // 返回有没有改到节点。
 func setChannelsRetired(ctx context.Context, tx *sql.Tx, env string, host catalog.Doc, retired bool) (bool, error) {
 	// 退役时在节点上记下主机：名称让给新机器以后，恢复时还找得回来。
@@ -82,10 +82,5 @@ func setChannelsRetired(ctx context.Context, tx *sql.Tx, env string, host catalo
 		return false, err
 	}
 	changed, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	_, err = tx.ExecContext(ctx, `UPDATE cmdb_inventory_assets SET retired_at=`+value+`,revision=revision+1
- WHERE project_id=$1 AND `+stale+` AND (id=ANY($2) OR ($3<>'' AND node_id=$3))`, env, pq.Array(assetIDs(host)), host.Str("go_node_id"))
 	return changed > 0, err
 }

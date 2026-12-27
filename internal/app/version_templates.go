@@ -26,31 +26,25 @@ func (s *Server) syncVersionTemplatesOnImport(ctx context.Context, pv version.Pr
 	if !hasBundledTemplates(pv) {
 		return nil
 	}
+	rows, err := root.DB.QueryContext(ctx, `SELECT id FROM env_environments WHERE deleted_at IS NULL ORDER BY id`)
+	if err != nil {
+		slog.Warn("同步产品版本自带模板时读取环境列表失败", "versionId", pv.ID, "error", err)
+		return err
+	}
 	var envIDs []string
-	if pv.Scope == version.ScopeEnvLocal {
-		if id := strings.TrimSpace(pv.EnvID); id != "" {
-			envIDs = []string{id}
-		}
-	} else {
-		rows, err := root.DB.QueryContext(ctx, `SELECT id FROM env_environments WHERE deleted_at IS NULL ORDER BY id`)
-		if err != nil {
-			slog.Warn("同步产品版本自带模板时读取环境列表失败", "versionId", pv.ID, "error", err)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
 			return err
 		}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
-			envIDs = append(envIDs, id)
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
+		envIDs = append(envIDs, id)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
 	}
 	var errs []error
 	for _, envID := range envIDs {
@@ -61,15 +55,12 @@ func (s *Server) syncVersionTemplatesOnImport(ctx context.Context, pv version.Pr
 	return errors.Join(errs...)
 }
 
-// SyncVersionTemplatesForEnv idempotently materializes a single visible product version's
+// SyncVersionTemplatesForEnv idempotently materializes a product version's
 // bundled templates into one environment without overwriting existing user or synced templates.
 func (s *Server) SyncVersionTemplatesForEnv(ctx context.Context, envID string, pv version.ProductVersion, actorID string) error {
 	root := s.platformServer()
 	envID = strings.TrimSpace(envID)
 	if envID == "" || !hasBundledTemplates(pv) {
-		return nil
-	}
-	if pv.Scope == version.ScopeEnvLocal && strings.TrimSpace(pv.EnvID) != envID {
 		return nil
 	}
 	tx, err := root.DB.BeginTx(ctx, nil)
@@ -127,16 +118,16 @@ func (s *Server) backfillBundledVersionTemplatesTx(ctx context.Context, tx *sql.
 
 func (s *Server) syncReadyVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, envID, actorID string) error {
 	root := s.platformServer()
-	rows, err := tx.QueryContext(ctx, `SELECT id, product, version, scope, env_id FROM delivery_product_versions
- WHERE status='ready' AND (scope=$1 OR env_id=$2) ORDER BY created_at, id`, version.ScopePlatform, envID)
+	rows, err := tx.QueryContext(ctx, `SELECT id, product, version FROM delivery_product_versions
+ WHERE status='ready' ORDER BY created_at, id`)
 	if err != nil {
 		return err
 	}
-	type verHeader struct{ id, product, ver, scope, envID string }
+	type verHeader struct{ id, product, ver string }
 	var headers []verHeader
 	for rows.Next() {
 		var h verHeader
-		if err := rows.Scan(&h.id, &h.product, &h.ver, &h.scope, &h.envID); err != nil {
+		if err := rows.Scan(&h.id, &h.product, &h.ver); err != nil {
 			rows.Close()
 			return err
 		}
@@ -149,7 +140,7 @@ func (s *Server) syncReadyVersionTemplatesToEnvTx(ctx context.Context, tx *sql.T
 		return err
 	}
 	for _, h := range headers {
-		pv, err := loadBundledVersionSnapshotTx(ctx, tx, h.id, h.product, h.ver, h.scope, h.envID)
+		pv, err := loadBundledVersionSnapshotTx(ctx, tx, h.id, h.product, h.ver)
 		if err != nil {
 			return err
 		}
@@ -163,8 +154,8 @@ func (s *Server) syncReadyVersionTemplatesToEnvTx(ctx context.Context, tx *sql.T
 	return nil
 }
 
-func loadBundledVersionSnapshotTx(ctx context.Context, tx *sql.Tx, versionID, product, ver, scope, envID string) (version.ProductVersion, error) {
-	pv := version.ProductVersion{ID: versionID, Product: product, Version: ver, Scope: scope, EnvID: envID}
+func loadBundledVersionSnapshotTx(ctx context.Context, tx *sql.Tx, versionID, product, ver string) (version.ProductVersion, error) {
+	pv := version.ProductVersion{ID: versionID, Product: product, Version: ver}
 	srows, err := tx.QueryContext(ctx, `SELECT service_name, deploy_mode, template_ref, template_doc
 FROM delivery_version_services WHERE version_id=$1 AND deploy_mode='template' AND template_ref<>'' ORDER BY position, service_name`, versionID)
 	if err != nil {

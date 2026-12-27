@@ -92,7 +92,7 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if hasArtifactsTable {
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM software_artifacts WHERE (project_id=$1 OR (project_id='' AND app_id=$1)) AND artifact_type <> 'software_version'`, p).Scan(&artifacts); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM software_artifacts WHERE (project_id=$1 OR (project_id='' AND app_id=$1))`, p).Scan(&artifacts); err != nil {
 				return err
 			}
 		}

@@ -62,12 +62,11 @@ type SecuritySettingsInput struct {
 
 // EnvRetentionSettingsInput is the partial-update request payload for PUT /api/v1/system/settings/retention.
 type EnvRetentionSettingsInput struct {
-	AuditRetentionDays    *int `json:"auditRetentionDays,omitempty" label:"审计日志保留天数" minimum:"180" maximum:"36500"`
-	ExecutionLogDays      *int `json:"executionLogDays,omitempty" label:"执行日志保留天数" minimum:"1" maximum:"36500"`
-	GatewayCallDays       *int `json:"gatewayCallDays,omitempty" label:"接口调用记录保留天数" minimum:"1" maximum:"36500"`
-	CheckRunDays          *int `json:"checkRunDays,omitempty" label:"服务检查运行记录保留天数" minimum:"1" maximum:"36500"`
-	WebhookDeliveryDays   *int `json:"webhookDeliveryDays,omitempty" label:"通知投递记录保留天数" minimum:"1" maximum:"36500"`
-	InventorySnapshotDays *int `json:"inventorySnapshotDays,omitempty" label:"资产采集快照保留天数" minimum:"1" maximum:"36500"`
+	AuditRetentionDays  *int `json:"auditRetentionDays,omitempty" label:"审计日志保留天数" minimum:"180" maximum:"36500"`
+	ExecutionLogDays    *int `json:"executionLogDays,omitempty" label:"执行日志保留天数" minimum:"1" maximum:"36500"`
+	GatewayCallDays     *int `json:"gatewayCallDays,omitempty" label:"接口调用记录保留天数" minimum:"1" maximum:"36500"`
+	CheckRunDays        *int `json:"checkRunDays,omitempty" label:"服务检查运行记录保留天数" minimum:"1" maximum:"36500"`
+	WebhookDeliveryDays *int `json:"webhookDeliveryDays,omitempty" label:"通知投递记录保留天数" minimum:"1" maximum:"36500"`
 }
 
 func (s *Service) registerSystemSettings(m *http.ServeMux) {
@@ -610,18 +609,16 @@ func (s *Service) updateRetentionSettings(w http.ResponseWriter, r *http.Request
 	checkDays("gatewayCallDays", "接口调用记录保留天数", in.GatewayCallDays)
 	checkDays("checkRunDays", "服务检查运行记录保留天数", in.CheckRunDays)
 	checkDays("webhookDeliveryDays", "通知投递记录保留天数", in.WebhookDeliveryDays)
-	checkDays("inventorySnapshotDays", "资产采集快照保留天数", in.InventorySnapshotDays)
 	if fe.Any() {
 		httpx.FailFields(w, fe.List())
 		return
 	}
 	patch := retention.PolicyPatch{
-		AuditRetentionDays:    in.AuditRetentionDays,
-		ExecutionLogDays:      in.ExecutionLogDays,
-		GatewayCallDays:       in.GatewayCallDays,
-		CheckRunDays:          in.CheckRunDays,
-		WebhookDeliveryDays:   in.WebhookDeliveryDays,
-		InventorySnapshotDays: in.InventorySnapshotDays,
+		AuditRetentionDays:  in.AuditRetentionDays,
+		ExecutionLogDays:    in.ExecutionLogDays,
+		GatewayCallDays:     in.GatewayCallDays,
+		CheckRunDays:        in.CheckRunDays,
+		WebhookDeliveryDays: in.WebhookDeliveryDays,
 	}
 	cur, err := retention.LoadPolicy(r.Context(), s.DB)
 	if err != nil {

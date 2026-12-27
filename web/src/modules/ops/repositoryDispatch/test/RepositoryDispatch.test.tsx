@@ -21,6 +21,8 @@ const catalog = prefix + '/repository-files'
 const file = {
   id: 'repo-221',
   name: 'End %_demo.conf',
+  software: 'demo-config',
+  version: '1.2.0',
   sizeBytes: 11,
   sha256: '3debe225f3a056bc7c87533886dae7e954b290235801ee292bbfca842673b957',
 }
@@ -275,10 +277,8 @@ it('撤权取消提交，晚到的 202 不进入详情', async () => {
   expect(screen.queryByText(L.open)).toBeNull()
 })
 it.each([
-  { envId: 'other' },
-  { appId: 'other' },
-  { path: 'internal' },
-  { content: 'private' },
+  { software: undefined },
+  { version: undefined },
   { name: '../demo' },
   { id: '.' },
   { name: 'x\\a' },
@@ -288,7 +288,7 @@ it.each([
   { sizeBytes: -1 },
   { sizeBytes: 0.1 },
 ])('无效或越界文件拒绝 %#', (patch) => {
-  expect(validFile({ ...file, ...patch })).toBe(false)
+  expect(validFile({ ...file, ...patch } as typeof file)).toBe(false)
 })
 it('0 和 32 MiB 均可选，冲突与字段分别定位', () => {
   expect(validFile(first)).toBe(true)

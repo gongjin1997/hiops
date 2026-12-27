@@ -37,16 +37,10 @@ func readPlanRevision(t *testing.T, h *sampleproduct.ClusterHarness, env, servic
 	return rev
 }
 
-func seedCatalogService(t *testing.T, h *sampleproduct.ClusterHarness, id, name, mode, env string) {
+func seedCatalogService(t *testing.T, h *sampleproduct.ClusterHarness, id, name, mode string) {
 	t.Helper()
-	scope := "env_local"
-	format := 1
-	if env == "" {
-		scope = "platform"
-		format = 2
-	}
 	_, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_product_versions
- (id,product,version,scope,env_id,manifest_sha256,format_version) VALUES($1,'preview-product',$1,$2,$3,'fixture',$4)`, id, scope, env, format)
+ (id,product,version,manifest_sha256) VALUES($1,'preview-product',$1,'fixture')`, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,17 +70,16 @@ func requirePreviewField(t *testing.T, h *sampleproduct.ClusterHarness, path str
 
 func TestManifestCatalogPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	seedCatalogService(t, h, "host", "host", "template", h.EnvID)
-	seedCatalogService(t, h, "foreign", "other", "container", "main")
-	seedCatalogService(t, h, "local", "local", "container", h.EnvID)
-	seedCatalogService(t, h, "global", "global", "container", "")
-	seedCatalogService(t, h, "pending", "pending", "container", h.EnvID)
+	seedCatalogService(t, h, "host", "host", "template")
+	seedCatalogService(t, h, "local", "local", "container")
+	seedCatalogService(t, h, "global", "global", "container")
+	seedCatalogService(t, h, "pending", "pending", "container")
 	if _, err := h.DB.ExecContext(t.Context(), `UPDATE delivery_product_versions SET status='importing' WHERE id='pending'`); err != nil {
 		t.Fatal(err)
 	}
 	base := "/api/v1/environments/" + h.EnvID + "/k8s/manifests/"
 	input := map[string]string{"content": manifestV1}
-	for _, svc := range []string{"missing", "host", "other", "pending"} {
+	for _, svc := range []string{"missing", "host", "pending"} {
 		requirePreviewField(t, h, base+svc+"/revisions", input, "service")
 	}
 	for _, svc := range []string{"local", "global"} {
@@ -96,7 +89,7 @@ func TestManifestCatalogPostgres(t *testing.T) {
 	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_k8s_manifest_revisions WHERE env_id=$1`, h.EnvID).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("revision count %d err=%v", count, err)
 	}
-	t.Log("local and platform containers accepted, host/foreign/importing/unknown rejected on service; 2 revisions")
+	t.Log("ready containers accepted, host/importing/unknown rejected on service; 2 revisions")
 }
 
 func TestManifestPreviewContract(t *testing.T) {
@@ -163,11 +156,10 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
 	ctx := t.Context()
-	seedCatalogService(t, h, "v1", "local", "container", h.EnvID)
-	seedCatalogService(t, h, "v2", "local", "container", "main")
-	seedCatalogService(t, h, "v3", "different", "container", h.EnvID)
-	seedCatalogService(t, h, "wrong-format", "local", "container", h.EnvID)
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_product_versions SET format_version=2 WHERE id='wrong-format'`); err != nil {
+	seedCatalogService(t, h, "v1", "local", "container")
+	seedCatalogService(t, h, "v2", "local", "container")
+	seedCatalogService(t, h, "v3", "different", "container")
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_product_versions SET status='importing' WHERE id='v2'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_version_artifacts
@@ -451,7 +443,7 @@ func TestManifestPreviewReadBoundaryPostgres(t *testing.T) {
 	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits.Add(1); w.WriteHeader(503) }))
 	defer server.Close()
-	seedCatalogService(t, h, "platform-72", "local", "container", "")
+	seedCatalogService(t, h, "platform-72", "local", "container")
 	base := "/api/v1/environments/" + h.EnvID
 	route := base + "/k8s/manifests/local"
 	h.API("PUT", base+"/integrations/k8s_cluster", map[string]any{

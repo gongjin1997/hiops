@@ -51,12 +51,11 @@ func TestSaveAndLoadPolicyRoundTripPostgres(t *testing.T) {
 	}
 
 	custom := retention.Policy{
-		AuditRetentionDays:    365,
-		ExecutionLogDays:      60,
-		GatewayCallDays:       14,
-		CheckRunDays:          21,
-		WebhookDeliveryDays:   15,
-		InventorySnapshotDays: 45,
+		AuditRetentionDays:  365,
+		ExecutionLogDays:    60,
+		GatewayCallDays:     14,
+		CheckRunDays:        21,
+		WebhookDeliveryDays: 15,
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -76,7 +75,7 @@ func TestSaveAndLoadPolicyRoundTripPostgres(t *testing.T) {
 	}
 	if loaded.AuditRetentionDays != 365 || loaded.ExecutionLogDays != 60 ||
 		loaded.GatewayCallDays != 14 || loaded.CheckRunDays != 21 ||
-		loaded.WebhookDeliveryDays != 15 || loaded.InventorySnapshotDays != 45 {
+		loaded.WebhookDeliveryDays != 15 {
 		t.Fatalf("loaded policy mismatch: %+v", loaded)
 	}
 
@@ -102,11 +101,7 @@ func TestSplitDBEnvPurgeWritesStartAuditBeforeEnvCommit(t *testing.T) {
 	}
 	if _, err := envDB.ExecContext(ctx, `
 CREATE TABLE ops_job_logs (id text PRIMARY KEY, created_date timestamp);
-CREATE TABLE ops_task_logs (id text PRIMARY KEY, created_date timestamp);
 CREATE TABLE gateway_calls (id text PRIMARY KEY, created_at timestamptz NOT NULL);
-CREATE TABLE cmdb_inventory_snapshots (id bigserial PRIMARY KEY, node_id text NOT NULL, observed_at timestamptz NOT NULL);
-CREATE TABLE delivery_manual_uploads (app text NOT NULL, actor text NOT NULL, token text NOT NULL, record_id text, updated_at timestamptz NOT NULL);
-CREATE TABLE delivery_manual_parts (app text NOT NULL, actor text NOT NULL, token text NOT NULL, stage_path text NOT NULL DEFAULT '');
 INSERT INTO gateway_calls(id, created_at) VALUES
  ('old-call-1', '2026-01-01T00:00:00Z'),
  ('fresh-call-1', '2026-12-10T00:00:00Z');

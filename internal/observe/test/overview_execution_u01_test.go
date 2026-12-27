@@ -387,11 +387,6 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
  VALUES('u01-gamma-ops','他环境作业',$1,'runscript','fail','{}',60,0,'initial-admin','initial-admin',$2,$2,$2)`, envGamma, ts); err != nil {
 			t.Fatalf("seed gamma ops_jobs: %v", err)
 		}
-		if _, err := envDBGamma.Exec(`INSERT INTO deploy_stacks(family,id,payload)
- VALUES('dp_appmodel_job_t','u01-gamma-stack',jsonb_build_object('jobId','u01-gamma-stack','jobName','他环境堆栈','appId',$1::text,'status','fail','createDate',$2::text))`,
-			envGamma, ts.Format("2006-01-02 15:04:05")); err != nil {
-			t.Fatalf("seed gamma deploy_stacks: %v", err)
-		}
 
 		ovAlpha, _ := u01GetOverview(t, h, envAlpha, "days=7&timezone=UTC")
 		u01AssertDay(t, "envAlpha(isolated)", u01DayIndex(ovAlpha.Days), dayKey, 2, 1, 1)
@@ -405,7 +400,7 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 			t.Errorf("envBeta 7d sum got total=%d done=%d failed=%d, want 8/4/4", tot, done, fail)
 		}
 		ovGamma, _ := u01GetOverview(t, h, envGamma, "days=7&timezone=UTC")
-		u01AssertDay(t, "envGamma(isolated)", u01DayIndex(ovGamma.Days), dayKey, 2, 0, 2)
+		u01AssertDay(t, "envGamma(isolated)", u01DayIndex(ovGamma.Days), dayKey, 1, 0, 1)
 	})
 
 	// 4. Same execution linked across multiple tables / steps / targets / retry attempts must be counted exactly once.
@@ -530,49 +525,22 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 		}
 	})
 
-	// 6. Standalone environment-scoped execution tables aligned with GET /executions
-	//    (dp_appmodel_job_t, deploy_run_group_stacks, delivery_engineering_runs, non-kernel ops_jobs).
-	t.Run("LegacyEnvScopedExecutionSources", func(t *testing.T) {
+	// 6. Jobs that only live in the environment database count as well.
+	t.Run("StandaloneOpsJobs", func(t *testing.T) {
 		envID, envDB := u01CreateEnv(t, h, "u01-env-scoped")
 		utcToday := u01DBTodayDate(t, h.DB, "UTC")
 		ts := utcToday.AddDate(0, 0, -1).Add(12 * time.Hour)
 		dayKey := ts.Format("2006-01-02")
-		tsLegacyStr := ts.Format("2006-01-02 15:04:05")
-
-		// Legacy single-template stack: 1 success + 1 fail.
-		if _, err := envDB.Exec(`INSERT INTO deploy_stacks(family,id,payload) VALUES
- ('dp_appmodel_job_t','u01-leg-stack-ok',jsonb_build_object('jobId','u01-leg-stack-ok','jobName','历史堆栈成功','appId',$1::text,'status','success','createDate',$2::text)),
- ('dp_appmodel_job_t','u01-leg-stack-fail',jsonb_build_object('jobId','u01-leg-stack-fail','jobName','历史堆栈失败','appId',$1::text,'status','fail','createDate',$2::text))`,
-			envID, tsLegacyStr); err != nil {
-			t.Fatalf("seed legacy deploy_stacks: %v", err)
-		}
-		// Legacy run-group stack: 1 success + 1 fail.
-		if _, err := envDB.Exec(`INSERT INTO deploy_run_group_stacks(id,payload) VALUES
- ('u01-leg-rg-ok',jsonb_build_object('jobId','u01-leg-rg-ok','groupName','运行组成功','appId',$1::text,'status','success','createDate',$2::text)),
- ('u01-leg-rg-fail',jsonb_build_object('jobId','u01-leg-rg-fail','groupName','运行组失败','appId',$1::text,'status','fail','createDate',$2::text))`,
-			envID, tsLegacyStr); err != nil {
-			t.Fatalf("seed legacy deploy_run_group_stacks: %v", err)
-		}
-		// Legacy delivery engineering runs: 1 success + 1 fail.
-		if _, err := envDB.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('u01-leg-proj','历史交付工程','1.0.0')`); err != nil {
-			t.Fatalf("seed legacy delivery_projects: %v", err)
-		}
-		if _, err := envDB.Exec(`INSERT INTO delivery_engineering_runs(id,project,task_key,stage,level,actor,state,started,ended) VALUES
- ('u01-leg-eng-ok','u01-leg-proj','singleTaskId_ok','deploy','M1','initial-admin','success',$1,$1),
- ('u01-leg-eng-fail','u01-leg-proj','singleTaskId_fail','deploy','M1','initial-admin','fail',$1,$1)`, ts); err != nil {
-			t.Fatalf("seed legacy delivery_engineering_runs: %v", err)
-		}
-		// Standalone non-kernel ops jobs (e.g. legacy basic ops or stackops command): 1 success + 1 fail.
 		if _, err := envDB.Exec(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time) VALUES
- ('u01-leg-ops-ok','堆栈运维:重启',$1,'runscript','success','{}',60,0,'initial-admin','initial-admin',$2,$2,$2),
- ('u01-leg-ops-fail','堆栈运维:巡检',$1,'runscript','fail','{}',60,0,'initial-admin','initial-admin',$2,$2,$2)`, envID, ts); err != nil {
+ ('u01-ops-ok','堆栈运维:重启',$1,'runscript','success','{}',60,0,'initial-admin','initial-admin',$2,$2,$2),
+ ('u01-ops-fail','堆栈运维:巡检',$1,'runscript','fail','{}',60,0,'initial-admin','initial-admin',$2,$2,$2)`, envID, ts); err != nil {
 			t.Fatalf("seed standalone ops_jobs: %v", err)
 		}
 
 		ov, _ := u01GetOverview(t, h, envID, "days=7&timezone=UTC")
-		u01AssertDay(t, "env-scoped(legacy-4-sources)", u01DayIndex(ov.Days), dayKey, 8, 4, 4)
-		if tot, done, fail := u01SumDays(ov.Days); tot != 8 || done != 4 || fail != 4 {
-			t.Errorf("env-scoped legacy 7d sum got total=%d done=%d failed=%d, want 8/4/4", tot, done, fail)
+		u01AssertDay(t, "environment jobs", u01DayIndex(ov.Days), dayKey, 2, 1, 1)
+		if tot, done, fail := u01SumDays(ov.Days); tot != 2 || done != 1 || fail != 1 {
+			t.Errorf("environment jobs 7d sum got total=%d done=%d failed=%d, want 2/1/1", tot, done, fail)
 		}
 	})
 }

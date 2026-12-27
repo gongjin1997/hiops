@@ -18,6 +18,7 @@ export function FileSummary({ file }: { file: FileChoice }) {
           {formatNumber(file.sizeBytes)} {L.bytes}
         </Hint>
       </div>
+      <span>{[file.software, file.version].filter(Boolean).join(' ')}</span>
       <Hint>
         {L.id}
         {C.colon}

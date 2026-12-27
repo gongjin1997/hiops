@@ -429,7 +429,7 @@ describe('交付工程计划项', () => {
     await screen.findByText('计划预览')
     expect(row(/node-manual/).textContent).not.toMatch(/确认已下线|需手工下线|待人工确认/)
     fireEvent.click(screen.getByRole('link', { name: /verify/ }))
-    await screen.findByText('去服务目录配置')
+    await screen.findByText('查看检查项')
     expect(row(/node-manual/).textContent).not.toMatch(/确认已下线|需手工下线|待人工确认|通过/)
   })
 

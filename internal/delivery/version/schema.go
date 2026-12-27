@@ -1,8 +1,7 @@
 package version
 
 // Schema defines Migration v147 for the platform-level Product Version library (方案 5.8 & 6.14, P5-16).
-// Immutable once imported; supports both platform-scoped Manifest v2 versions (Decision D2)
-// and read-only env_local versions synthesized from Manifest v1 + delivery_services.
+// Immutable once imported. Migration 202 drops scope, env_id and format_version again.
 const Schema = `
 CREATE TABLE IF NOT EXISTS delivery_product_versions (
   id text PRIMARY KEY,

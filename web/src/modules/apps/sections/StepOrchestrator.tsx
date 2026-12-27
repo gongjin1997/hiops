@@ -341,7 +341,13 @@ export function StepOrchestrator({
       'scriptName',
     ].includes(field)
       ? 'script-source'
-      : ['sqlFile', 'filePath', 'kittingFile', 'sqlContent'].includes(field)
+      : [
+            'sqlFile',
+            'kittingFile',
+            'sqlContent',
+            'repositoryFileId',
+            'repositoryFileSha256',
+          ].includes(field)
         ? 'file-source'
         : field
     const nodes = Array.from(panel.current?.querySelectorAll<HTMLElement>('[data-field]') ?? [])

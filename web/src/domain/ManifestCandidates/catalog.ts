@@ -14,7 +14,7 @@ const belongs = (item: Entry, env: string) =>
   )
 
 export type Target = { env: string; service: string; revisionId: string }
-export type Version = { name?: string; id: string; version: string; product: string; scope: string }
+export type Version = { name?: string; id: string; version: string; product: string }
 export type Snapshot = { product: string; ref: string; name: string }
 export type Page<T> = { items: T[]; nextCursor?: string }
 export type Sources = { versions: Page<Version>; sourceId?: string }
@@ -43,30 +43,20 @@ async function get(path: string, { signal, current }: Request) {
   return data
 }
 
-function version(item: Entry, env: string): Version | undefined {
-  // 环境版本列表和详情在服务端限定就绪状态，旧响应不带 status。
-  if (
-    !id(item.id) ||
-    !clean(item.product) ||
-    !clean(item.version) ||
-    (item.status !== undefined && item.status !== 'ready') ||
-    !belongs(item, env)
-  )
-    return
-  if (item.scope === 'platform' || (item.scope === 'env_local' && item.envId === env)) {
-    return {
-      id: item.id,
-      product: item.product,
-      version: item.version,
-      scope: item.scope,
-      name: clean(item.name) ? item.name : undefined,
-    }
+// 服务端只返回引入完成的版本。
+function version(item: Entry): Version | undefined {
+  if (!id(item.id) || !clean(item.product) || !clean(item.version)) return
+  return {
+    id: item.id,
+    product: item.product,
+    version: item.version,
+    name: clean(item.name) ? item.name : undefined,
   }
 }
 
-export function catalog(data: unknown, env: string, sourceId?: string) {
+export function catalog(data: unknown, sourceId?: string) {
   const versions = items(data)
-    .map((value) => version(value, env))
+    .map(version)
     .filter((v): v is Version => !!v)
   if (new Set(versions.map((v) => v.id)).size !== versions.length)
     throw new InvalidSource(L.invalid)
@@ -131,13 +121,10 @@ export async function versionPage(
   const valid = page.rows.filter(
     (v) =>
       typeof v.name === 'string' &&
-      (v.scope === 'platform' ? v.envId === '' : v.scope === 'env_local' && v.envId === t.env) &&
-      Object.keys(v).every((k) =>
-        ['id', 'product', 'version', 'name', 'scope', 'envId'].includes(k),
-      ),
+      Object.keys(v).every((k) => ['id', 'product', 'version', 'name'].includes(k)),
   )
   const sourceHere = sourceId && page.rows.some((v) => v.id === sourceId)
-  const versions = catalog({ items: valid }, t.env, sourceHere ? sourceId : undefined)
+  const versions = catalog({ items: valid }, sourceHere ? sourceId : undefined)
   if (sourceId && new Set(versions.map((v) => v.product)).size > 1)
     throw new InvalidSource(L.product)
   if (page.rows.length && !versions.length) throw new InvalidSource(L.version)
@@ -199,13 +186,12 @@ export async function sources(t: Target, request: Request): Promise<Sources> {
 
 export async function checkVersion(t: Target, choice: Version, request: Request) {
   const data = await get('/system/product-versions/' + enc(choice.id), request)
-  const actual = row(data) && version(data, t.env)
+  const actual = row(data) && version(data)
   if (
     !actual ||
     actual.id !== choice.id ||
     actual.product !== choice.product ||
     actual.version !== choice.version ||
-    actual.scope !== choice.scope ||
     !row(data) ||
     !Array.isArray(data.services) ||
     !data.services.some((s) => row(s) && s.name === t.service && s.deployMode === 'container')

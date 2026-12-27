@@ -119,11 +119,11 @@ assert runs and all(n==2 for n in runs.values()), [(k,n) for k,n in runs.items()
 print('PASS Go race:',len(runs),'top-level tests, two runs')
 PY
 go vet ./...
-# Run check-recovery between check-changes and check-rollout so its deliberate web restart
+# Run check-recovery between check-environment and check-rollout so its deliberate web restart
 # keeps both halves strictly under the production 20/min per-IP login rate limit without relaxing auth limits.
-HIOPS_TEST_Z7_INSTANCE="$source_instance" node scripts/check-changes.mjs
+HIOPS_TEST_INSTANCE="$source_instance" node scripts/check-environment.mjs
 node scripts/check-recovery.mjs
-HIOPS_TEST_Z7_INSTANCE="$source_instance" node scripts/check-rollout.mjs
+HIOPS_TEST_INSTANCE="$source_instance" node scripts/check-rollout.mjs
 node scripts/check-release.cjs
 if [[ "$browser" == 1 ]];then
  node scripts/check-new-console.cjs
@@ -174,6 +174,8 @@ def create_delivery(env):
         ("project.created", "draft"), ("project.abandoned", "abandoned")]
     assert all(e["projectId"] == created["id"] and e["envId"] == env for e in events)
     assert events[0]["seq"] < events[1]["seq"]
+    # 业务拓扑放在每个环境自己的库里，恢复后逐库比对。
+    request("/api/v1/environments/" + env + "/cmdb/topology", {"name": "恢复验证业务"})
     return created["id"]
 
 
@@ -198,26 +200,6 @@ enrollment = request(api + "/environments/" + original + "/node-enrollments",
 assert enrollment["status"] == "issued" and enrollment["token"] and enrollment["nodeId"]
 print("PASS v1 delivery commands and event history in two independent environments")
 PY
-# Keep a historical snapshot in each private schema without calling the old progress writer.
-docker exec -i "$source_db" psql -Xq -v ON_ERROR_STOP=1 -U hiops -d hiops <<'SQL'
-BEGIN;
-DO $$
-DECLARE target record;
-BEGIN
- FOR target IN SELECT s.namespace, p.id FROM delivery_v2_projects p
-   JOIN env_storages s ON s.environment_id=p.env_id
-   WHERE p.product='restore-fixture' AND p.name='恢复测试' AND p.status='abandoned'
- LOOP
-  EXECUTE format('INSERT INTO %I.delivery_projects(id,name,version,type,stage,status,created_time)
-    VALUES($1,$2,$3,$4,$5,$6,now())',target.namespace)
-    USING 'history-'||target.id,'历史恢复测试','1.0','deploy','end','sucess';
-  EXECUTE format('INSERT INTO %I.delivery_project_progresses(id,deploy_preparation,deploy_state,deploy_check,
-    deploy_option_track,operate_history,created_time) VALUES($1,$2,$3,$3,$3,$4,now())',target.namespace)
-    USING 'history-'||target.id,'{"stage":"prepare","stageStatus":"ok","stageProperties":{"恢复":"验证"}}','{}','[]';
- END LOOP;
-END $$;
-COMMIT;
-SQL
 # Include persisted repository bytes and transient staging/upload fixtures in source
 # before backup so restoration independently verifies preserved packages/versions
 # and verifies transient locks, staging, and upload temps are NOT restored.
@@ -333,7 +315,7 @@ base=pathlib.Path(sys.argv[1]);src=base/'source';dst=base/'restored'
 def read(d,sql):
  n='hiops-db-'+hashlib.sha256(str(d).encode()).hexdigest()[:12]
  return subprocess.check_output(['docker','exec',n,'psql','-X','-U','hiops','-d','hiops','-Atqc',sql],text=True).strip()
-for table in ['env_environments','env_targets','iam_memberships','env_storages','env_registries','cmdb_inventory_assets','approval_resource_requests','delivery_product_versions','delivery_version_artifacts','release_change_plans','release_change_decisions','release_change_batches','flow_runs','flow_steps','flow_events','release_records','release_tasks','audit_env_events','store_schema_versions']:
+for table in ['env_environments','env_targets','iam_memberships','env_storages','env_registries','approval_resource_requests','delivery_product_versions','delivery_version_artifacts','flow_runs','flow_steps','flow_events','release_records','release_tasks','audit_env_events','store_schema_versions']:
  q='select count(*) from '+table
  assert read(src,q)==read(dst,q), table
 # The restored-version check logs in/out against restored, appending auth.login/auth.logout platform audit rows.
@@ -348,37 +330,22 @@ ops="SELECT id,status,coalesce(result_reason,''),lease_hash IS NULL FROM node_se
 assert read(src,ops).splitlines()==["restore-service-leased|leased||f","restore-service-queued|queued||t"]
 assert read(dst,ops).splitlines()==["restore-service-leased|unknown|action-unconfirmed|t","restore-service-queued|expired||t"]
 print("PASS restored installed service actions cannot run again and preserve unknown or unclaimed outcomes")
-assert int(read(dst,"select count(*) from release_change_plans where state='accepted'"))>0
 assert int(read(dst,"select count(*) from flow_runs where state='succeeded'"))>0
-# BEGIN Z7 history check
-# Each historical fixture links to two actual releases. Check the contents as well as counts.
+# 数量之外再比内容。验收脚本依次留下 2+1+6+3 次有回执的成功发布，和两次走完的编排。
 history_queries = {
- 'plans': (4, """SELECT p.id,p.project_id,p.requester,p.spec,p.revision,p.next_batch
-   FROM release_change_plans p WHERE p.id LIKE 'verify-z7-%' AND p.state='accepted'
-   AND p.revision=7 AND p.next_batch=2 ORDER BY p.id"""),
- 'decisions': (28, """SELECT plan_id,revision,actor,action,reason,created_at
-   FROM release_change_decisions WHERE plan_id LIKE 'verify-z7-%' ORDER BY plan_id,revision"""),
- 'batches': (8, """SELECT b.plan_id,b.batch,r.id,r.artifact_id,r.config_version_id,t.id,t.node_id
-   FROM release_change_batches b JOIN release_change_plans p ON p.id=b.plan_id
-   JOIN release_records r ON r.id=b.release_id AND r.project_id=p.project_id
-   JOIN release_tasks t ON t.release_id=r.id
-   WHERE p.id LIKE 'verify-z7-%' AND r.status='succeeded' AND t.status='succeeded'
-   AND NOT t.result_uncertain AND EXISTS (SELECT 1 FROM release_receipts WHERE task_id=t.id AND attempt=t.attempt)
-   AND p.requester=r.requested_by AND p.spec->>'application'=r.application AND p.spec->>'environment'=r.environment
-   AND p.spec->'batches'->b.batch=jsonb_build_array(t.node_id)
-   AND p.spec->>'artifactId'=r.artifact_id AND p.spec->>'configVersionId'=r.config_version_id
-   ORDER BY b.plan_id,b.batch"""),
- 'workflow': (1, """SELECT f.project_id,f.id,f.revision,s.key,s.change_id
+ 'releases': (12, """SELECT r.id,r.project_id,r.requested_by,r.artifact_id,r.config_version_id,t.id,t.node_id
+   FROM release_records r JOIN release_tasks t ON t.release_id=r.id
+   WHERE r.status='succeeded' AND t.status='succeeded' AND NOT t.result_uncertain
+   AND EXISTS (SELECT 1 FROM release_receipts WHERE task_id=t.id AND attempt=t.attempt) ORDER BY r.id"""),
+ 'workflow': (2, """SELECT f.project_id,f.id,f.revision,string_agg(s.key||':'||s.state,',' ORDER BY s.key)
    FROM flow_runs f JOIN flow_steps s ON (s.project_id,s.run_id)=(f.project_id,f.id)
-   JOIN release_change_plans p ON (p.project_id,p.id)=(s.project_id,s.change_id)
-   WHERE p.id LIKE 'verify-z7-%' AND s.kind='change' AND f.state='succeeded' AND s.state='succeeded'"""),
+   WHERE f.state='succeeded' GROUP BY f.project_id,f.id,f.revision"""),
 }
 for label,(expected,query) in history_queries.items():
  before=read(src,query)
- assert len(before.splitlines())==expected, 'Z7 source '+label
- assert before==read(dst,query), 'Z7 restored '+label
-print('PASS restored Z7 history: 4 plans, 28 decisions, 8 successful batches and a linked workflow')
-# END Z7 history check
+ assert len(before.splitlines())==expected, f'source {label}: {len(before.splitlines())} rows'
+ assert before==read(dst,query), 'restored '+label
+print('PASS restored history: 12 successful releases with receipts and 2 finished workflows')
 q="SELECT md5(string_agg(to_jsonb(p)::text,'|' ORDER BY id)) FROM env_environments p"
 assert read(src,q)==read(dst,q), "environment settings"
 q="SELECT md5(string_agg(to_jsonb(r)::text,'|' ORDER BY environment_id)) FROM env_registries r"
@@ -387,7 +354,7 @@ query="SELECT namespace FROM env_storages ORDER BY namespace"
 namespaces=read(src,query).splitlines()
 assert len(namespaces)>=2 and namespaces==read(dst,query).splitlines(), "environment namespaces"
 assert all(re.fullmatch(r'env_[0-9a-f]{32}',name) for name in namespaces)
-# Current project state and append-only history must survive independently of the old tables.
+# Current project state and append-only history must survive.
 for table, order in (("delivery_v2_projects","id"), ("delivery_v2_events","seq")):
  q=f"SELECT md5(string_agg(to_jsonb(r)::text,'|' ORDER BY {order})) FROM {table} r"
  snapshot=read(src,q)
@@ -397,16 +364,14 @@ q="""SELECT count(*),count(DISTINCT p.env_id),count(*) FILTER (WHERE e.event_typ
  JOIN delivery_v2_events e ON (e.env_id,e.project_id)=(p.env_id,p.id)
  WHERE p.product='restore-fixture' AND p.name='恢复测试' AND p.status='abandoned'"""
 assert read(dst,q)=="4|2|2|2", "restored v1 delivery history"
-for table in ("delivery_projects","delivery_project_progresses"):
- assert read(src,f"SELECT to_regclass('public.{table}') IS NULL")=='t', f"public.{table} must not exist"
- q="SELECT md5(string_agg(to_jsonb(t)::text,'|' ORDER BY id)) FROM "
- non_empty=0
- for namespace in namespaces:
-  qualified=namespace+"."+table
-  assert read(src,q+qualified+" t")==read(dst,q+qualified+" t"), qualified
-  if read(dst,"SELECT count(*) FROM "+qualified)!='0':
-   non_empty+=1
- assert non_empty>=2, table
+q="SELECT md5(string_agg(to_jsonb(t)::text,'|' ORDER BY id)) FROM "
+non_empty=0
+for namespace in namespaces:
+ qualified=namespace+".cmdb_topology_nodes"
+ snapshot=read(src,q+qualified+" t")
+ assert snapshot==read(dst,q+qualified+" t"), qualified
+ non_empty+=bool(snapshot)
+assert non_empty>=2, "environment topology"
 # New SPA browser verification exercises /api/v1 Track-2 delivery & environments directly.
 assert read(dst,"select count(*) from iam_sessions")=='0'
 for namespace in namespaces:

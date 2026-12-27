@@ -153,9 +153,8 @@ func WithEnvironmentTablesIfScoped(ctx context.Context, tx *sql.Tx, project stri
 	return WithEnvironmentScope(ctx, tx, namespace, action)
 }
 
-// AuthorizeChange locks the environment row and verifies that the authenticated subject
-// holds at least the requested environment role, strictly respecting subject type
-// ("user", "personal_token", or "service_account") from context (P5-01, 方案 7.1/7.3).
+// AuthorizeChange locks the environment row and verifies that the user holds at least
+// the requested environment role.
 func AuthorizeChange(ctx context.Context, tx *sql.Tx, project, id, requested string, denied error) error {
 	if err := LockReleaseProject(ctx, tx, project); err != nil {
 		return err
@@ -163,9 +162,6 @@ func AuthorizeChange(ctx context.Context, tx *sql.Tx, project, id, requested str
 	var scope string
 	if err := tx.QueryRowContext(ctx, "SELECT id FROM env_environments WHERE id=$1 FOR KEY SHARE", project).Scan(&scope); err != nil {
 		return err
-	}
-	if SubjectTypeFromContext(ctx) == SubjectTypeServiceAccount {
-		return denied
 	}
 	var role string
 	err := tx.QueryRowContext(ctx, `

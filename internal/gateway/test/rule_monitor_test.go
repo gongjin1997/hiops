@@ -15,6 +15,7 @@ import (
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
 )
@@ -42,14 +43,14 @@ func TestGatewayRuleMonitorPostgres(t *testing.T) {
  VALUES ('monitor-reader','monitor-reader','查询人员','unused',false,'active',false)`)
 	session := rand.Text()
 	exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,'monitor-reader',now()+interval '1 hour')`, store.TokenDigest(session))
-	grant := func(env, role string) {
+	grant := func(env string, level perm.Level) {
 		t.Helper()
 		tx, err := db.BeginTx(t.Context(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		if err = iam.SyncLegacyMembershipBindingTx(t.Context(), tx, env, "monitor-reader", role, "test"); err != nil {
+		if err = iam.SetUserEnvLevelTx(t.Context(), tx, env, "monitor-reader", level); err != nil {
 			t.Fatal(err)
 		}
 		if err = tx.Commit(); err != nil {
@@ -57,7 +58,7 @@ func TestGatewayRuleMonitorPostgres(t *testing.T) {
 		}
 	}
 	for _, env := range []string{"main", "other"} {
-		grant(env, "viewer")
+		grant(env, perm.LevelRead)
 		data, err := srv.OpenEnvironmentDB(t.Context(), env)
 		if err != nil {
 			t.Fatal(err)
@@ -230,8 +231,8 @@ func TestGatewayRuleMonitorPostgres(t *testing.T) {
 	if m.HistoryCount != 10008 || m.HistorySuccessCount != 10004 || m.TodayCount != 1 || m.SuccessCount != 1 || len(m.SevenDayChartPara) != 7 || len(m.OneYearChartPara) != 12 || m.SevenDayChartPara[today.Format("20060102")] != 1 || m.OneYearChartPara[today.Format("200601")+"01"] != 1 {
 		t.Fatalf("history %+v", m)
 	}
-	grant("main", "")
+	grant("main", perm.LevelNone)
 	get(path+period, 404, nil)
-	grant("main", "viewer")
+	grant("main", perm.LevelRead)
 	get(path+period, 200, &result)
 }

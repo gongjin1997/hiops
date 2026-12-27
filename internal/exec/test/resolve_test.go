@@ -19,7 +19,6 @@ func channelFixture(t *testing.T) *sql.Tx {
 	t.Cleanup(func() { tx.Rollback() })
 	_, err = tx.Exec(`
 CREATE TABLE node_agents(id text PRIMARY KEY,project_id text,name text,address text,environment text,token_hash text,disabled_at timestamptz,retired_at timestamptz);
-CREATE TABLE cmdb_inventory_assets(project_id text,node_id text,retired_at timestamptz);
 INSERT INTO node_agents VALUES
  ('node-a','env','alpha','a','live','a-hash',null,null),
  ('foreign','other','alpha','a','live','other-hash',null,null),
@@ -27,10 +26,9 @@ INSERT INTO node_agents VALUES
  ('node-b','env','beta','b','test','b-hash',null,null),
  ('pending','env','pending','c','test','',null,null),
  ('off','env','disabled','d','test','off-hash',now(),null),
- ('retired','env','gone','e','test','retired-hash',null,null),
+ ('retired','env','gone','e','test','retired-hash',null,now()),
  ('left','env','shared','left','live','left-hash',null,null),
- ('right','env','shared','right','test','right-hash',null,null);
-INSERT INTO cmdb_inventory_assets VALUES ('env','retired',now()),('other','node-a',now());`)
+ ('right','env','shared','right','test','right-hash',null,null);`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +60,7 @@ func TestResolveTargetsBatchPostgres(t *testing.T) {
 		}
 	}
 	if _, err := exec.ResolveTargetsTx(ctx, tx, "env", []exec.Target{{HostName: "gone"}}); !errors.Is(err, exec.ErrHostRetired) {
-		t.Errorf("inventory retirement: %v", err)
+		t.Errorf("node retirement: %v", err)
 	}
 }
 

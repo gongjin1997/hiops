@@ -208,10 +208,7 @@ func TestU02AgentHeartbeatPostgres(t *testing.T) {
 			stepLibrary(t, h, h.EnvID, false, false, false)
 		})
 	}
-	writeFixture(t, h.DB, `UPDATE node_agents SET last_seen=now(),token_hash='fixture' WHERE project_id=$1`, h.EnvID)
-	if err := testkit.SeedLegacyRetirements(t.Context(), h.DB, h.EnvID, "idle-node"); err != nil {
-		t.Fatal(err)
-	}
+	writeFixture(t, h.DB, `UPDATE node_agents SET last_seen=now(),token_hash='fixture',retired_at=now() WHERE project_id=$1`, h.EnvID)
 	stepLibrary(t, h, h.EnvID, false, false, false)
 }
 

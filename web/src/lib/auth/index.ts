@@ -8,7 +8,7 @@ export interface Actor {
   name: string
   username: string
   isAdmin: boolean
-  subjectType?: 'user' | 'personal_token' | 'service_account'
+  subjectType?: 'user' | 'personal_token'
 }
 
 export interface SecurityStatus {

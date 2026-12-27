@@ -1,25 +1,11 @@
 package perm
 
-import (
-	"strings"
-)
-
 // PermissionDefinition describes one code-defined IAM permission (方案 7.3).
 type PermissionDefinition struct {
 	Code      string `json:"code"`
 	Domain    string `json:"domain"`
 	Label     string `json:"label"`
 	ScopeType string `json:"scopeType"` // "platform" or "environment"
-}
-
-// BuiltinRoleDefinition describes one immutable built-in IAM role (方案 7.3).
-type BuiltinRoleDefinition struct {
-	ID          string   `json:"id"`
-	Code        string   `json:"code"`
-	Name        string   `json:"name"`
-	ScopeType   string   `json:"scopeType"`
-	Description string   `json:"description"`
-	Permissions []string `json:"permissions"`
 }
 
 const (
@@ -112,12 +98,11 @@ const (
 	PermAuditLogRead = "audit.log:read"
 
 	// Built-in role codes (6)
-	RolePlatformAdmin   = "platform_admin"
-	RolePlatformAuditor = "platform_auditor"
-	RoleEnvAdmin        = "env_admin"
-	RoleEnvOperator     = "env_operator"
-	RoleEnvViewer       = "env_viewer"
-	RoleEnvAuditor      = "env_auditor"
+	RolePlatformAdmin = "platform_admin"
+	RoleEnvAdmin      = "env_admin"
+	RoleEnvOperator   = "env_operator"
+	RoleEnvViewer     = "env_viewer"
+	RoleEnvAuditor    = "env_auditor"
 
 	// Scope types
 	ScopePlatform    = "platform"
@@ -125,8 +110,6 @@ const (
 
 	// Subject types
 	SubjectUser = "user"
-
-	SubjectServiceAccount = "service_account"
 )
 
 var permissionCatalog = []PermissionDefinition{
@@ -227,110 +210,4 @@ func AllPermissions() []PermissionDefinition {
 func ValidPermission(code string) bool {
 	_, ok := permissionIndex[code]
 	return ok
-}
-
-// BuiltinRoles returns the 6 immutable built-in roles defined in 方案 7.3.
-func BuiltinRoles() []BuiltinRoleDefinition {
-	platformAll := make([]string, 0, 12)
-	platformRead := make([]string, 0, 5)
-	envAll := make([]string, 0, 65)
-	envViewer := make([]string, 0, 20)
-	envAuditor := make([]string, 0, 21)
-	envOperator := make([]string, 0, 55)
-
-	operatorExcluded := map[string]bool{
-		PermEnvSettingsWrite:    true,
-		PermEnvMemberWrite:      true,
-		PermDeliveryParamReveal: true,
-		PermConfigItemReveal:    true,
-		PermNodeAgentWrite:      true,
-		PermAuditLogRead:        true,
-	}
-
-	for _, p := range permissionCatalog {
-		if p.ScopeType == ScopePlatform {
-			platformAll = append(platformAll, p.Code)
-			if strings.HasSuffix(p.Code, ":read") || p.Code == PermSystemOpLogRead {
-				platformRead = append(platformRead, p.Code)
-			}
-			continue
-		}
-		envAll = append(envAll, p.Code)
-		if strings.HasSuffix(p.Code, ":read") {
-			if p.Code != PermAuditLogRead {
-				envViewer = append(envViewer, p.Code)
-			}
-			envAuditor = append(envAuditor, p.Code)
-		}
-		if !operatorExcluded[p.Code] {
-			envOperator = append(envOperator, p.Code)
-		}
-	}
-
-	return []BuiltinRoleDefinition{
-		{
-			ID:          "role-" + RolePlatformAdmin,
-			Code:        RolePlatformAdmin,
-			Name:        "平台管理员",
-			ScopeType:   ScopePlatform,
-			Description: "拥有全部平台级管理权限（不自动拥有环境内业务权限，须在环境内另有绑定）",
-			Permissions: platformAll,
-		},
-		{
-			ID:          "role-" + RolePlatformAuditor,
-			Code:        RolePlatformAuditor,
-			Name:        "平台审计员",
-			ScopeType:   ScopePlatform,
-			Description: "只读查看全部平台级配置与平台操作日志",
-			Permissions: platformRead,
-		},
-		{
-			ID:          "role-" + RoleEnvAdmin,
-			Code:        RoleEnvAdmin,
-			Name:        "环境管理员",
-			ScopeType:   ScopeEnvironment,
-			Description: "拥有绑定环境内的全部权限，不受收窄策略约束",
-			Permissions: envAll,
-		},
-		{
-			ID:          "role-" + RoleEnvOperator,
-			Code:        RoleEnvOperator,
-			Name:        "环境操作员",
-			ScopeType:   ScopeEnvironment,
-			Description: "拥有环境内业务只读及交付、部署、发布、资产、配置、运维作业、节点控制、接口、监控的日常操作权限",
-			Permissions: envOperator,
-		},
-		{
-			ID:          "role-" + RoleEnvViewer,
-			Code:        RoleEnvViewer,
-			Name:        "只读成员",
-			ScopeType:   ScopeEnvironment,
-			Description: "只读查看绑定环境内的全部业务信息",
-			Permissions: envViewer,
-		},
-		{
-			ID:          "role-" + RoleEnvAuditor,
-			Code:        RoleEnvAuditor,
-			Name:        "环境审计员",
-			ScopeType:   ScopeEnvironment,
-			Description: "只读查看绑定环境内的业务信息与环境审计日志",
-			Permissions: envAuditor,
-		},
-	}
-}
-
-// LegacyMemberRoleToBuiltin maps legacy memberships.role values to built-in IAM role codes.
-func LegacyMemberRoleToBuiltin(legacyRole string) string {
-	switch strings.ToLower(strings.TrimSpace(legacyRole)) {
-	case "admin", RoleEnvAdmin:
-		return RoleEnvAdmin
-	case "operator", RoleEnvOperator:
-		return RoleEnvOperator
-	case "auditor", RoleEnvAuditor:
-		return RoleEnvAuditor
-	case "viewer", RoleEnvViewer:
-		return RoleEnvViewer
-	default:
-		return ""
-	}
 }

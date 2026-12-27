@@ -193,13 +193,13 @@ func (e03SSOConn) QueryContext(_ context.Context, query string, _ []driver.Named
 	}
 	if strings.Contains(query, "FROM iam_sso_providers") {
 		if st.kind == "" {
-			return &syntheticRows{cols: []string{"id", "kind", "name", "enabled", "auto_provision", "config_json", "secret_ciphertext", "group_mapping", "updated_at"}}, nil
+			return &syntheticRows{cols: []string{"id", "kind", "name", "enabled", "auto_provision", "config_json", "secret_ciphertext", "updated_at"}}, nil
 		}
 		return &syntheticRows{
-			cols: []string{"id", "kind", "name", "enabled", "auto_provision", "config_json", "secret_ciphertext", "group_mapping", "updated_at"},
+			cols: []string{"id", "kind", "name", "enabled", "auto_provision", "config_json", "secret_ciphertext", "updated_at"},
 			rows: [][]driver.Value{{
 				"sso-" + st.kind, st.kind, strings.ToUpper(st.kind), st.enabled, true,
-				st.configJSON, st.secretCipher, []byte(`{}`), time.Now(),
+				st.configJSON, st.secretCipher, time.Now(),
 			}},
 		}, nil
 	}

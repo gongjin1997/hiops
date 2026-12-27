@@ -17,12 +17,10 @@ const item = (id: string, fields: object = {}) => ({
   product: 'demo',
   name: '',
   version: id,
-  scope: 'platform',
   createdBy: 'test',
   createdAt: '2026-12-01T00:00:00Z',
   ...fields,
 })
-const services = [{ name: 'service-a' }, { name: 'service-b' }]
 const result = (...items: object[]) => Response.json({ items, total: items.length })
 
 function mount(reply: (request: string) => Response | Promise<Response>, permissions = [read]) {
@@ -85,23 +83,21 @@ it('从当前页直接读各版部署证据，正在部署优先，服务状态�
       version('running', live(0, true)),
       version('only-active', { deploying: true }),
       version('some-active', live(1, true)),
-      version('local', live(1), { scope: 'env_local', envId: 'a' }),
-      version('old', live(1), { serviceCount: undefined, services }),
+      version('one', live(1)),
       version('big', live(1200), { serviceCount: 1234 }),
     ),
   )
   await screen.findByText('partial')
   expect(deployment('partial')).toBe('2 / 3 个服务')
   expect(deployment('complete')).toBe('3 / 3 个服务')
-  expect(deployment('local')).toBe('1 / 3 个服务')
+  expect(deployment('one')).toBe('1 / 3 个服务')
   expect(deployment('none')).toBe(L.none)
   for (const id of ['running', 'only-active', 'some-active']) expect(deployment(id)).toBe(L.active)
-  expect(deployment('old')).toBe('1 / 2 个服务')
   expect(deployment('big')).toBe('1,200 / 1,234 个服务')
   expect(requests).toEqual([list('a')])
 })
 
-it('无证据、越界、分母缺失、错误归属和其他台账都不推断部署情况', async () => {
+it('无证据、越界和其他台账都不推断部署情况', async () => {
   const invalid = [
     undefined,
     null,
@@ -122,9 +118,6 @@ it('无证据、越界、分母缺失、错误归属和其他台账都不推断�
   ]
   const rows = [
     ...invalid.map((d, i) => version('invalid-' + i, d)),
-    version('other', live(1), { scope: 'env_local', envId: 'b' }),
-    version('missing-total', live(0), { serviceCount: undefined }),
-    version('bad-total', live(1), { serviceCount: null, services }),
     item('unrelated', {
       serviceCount: 3,
       ledger: [{ status: 'success' }],

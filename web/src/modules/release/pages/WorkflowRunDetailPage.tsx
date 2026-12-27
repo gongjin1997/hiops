@@ -152,15 +152,6 @@ function RunDetail({ access }: { access: RunAccess }) {
           )
           return shown !== r.releaseId ? <Tooltip content={r.releaseId}>{link}</Tooltip> : link
         }
-        if (r.changeId) {
-          const shown = middleEllipsis(r.changeId, 8, 4)
-          const link = (
-            <Link to={envHref(env, `release/changes/${enc(r.changeId)}`)}>
-              <Mono>{shown}</Mono>
-            </Link>
-          )
-          return shown !== r.changeId ? <Tooltip content={r.changeId}>{link}</Tooltip> : link
-        }
         return msg.common.empty
       },
     },

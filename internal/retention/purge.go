@@ -146,9 +146,8 @@ func PurgePlatform(ctx context.Context, db *sql.DB, policy Policy, now time.Time
 }
 
 // PurgeEnvironment enforces retention across one business environment's schema:
-//   - execution logs (ops_job_logs, ops_task_logs)
+//   - execution logs (ops_job_logs)
 //   - API gateway call logs (gateway_calls)
-//   - asset collection snapshots (cmdb_inventory_snapshots, preserving each node's latest snapshot)
 //
 // Each non-empty batch runs in a short transaction and writes a signed platform
 // audit record to controlDB recording the scope, environment, table, row count, and digest.
@@ -189,17 +188,6 @@ func PurgeEnvironment(ctx context.Context, controlDB, envDB *sql.DB, envID strin
 ) RETURNING row_to_json(t)::text`,
 		},
 		{
-			label:  "任务执行日志清理",
-			table:  "ops_task_logs",
-			cutoff: now.AddDate(0, 0, -policy.ExecutionLogDays),
-			query: `DELETE FROM ops_task_logs t WHERE ctid IN (
-  SELECT ctid FROM ops_task_logs
-  WHERE created_date IS NOT NULL AND created_date < ($1::timestamptz AT TIME ZONE current_setting('TIMEZONE'))
-  ORDER BY created_date ASC, id ASC
-  LIMIT $2 FOR UPDATE SKIP LOCKED
-) RETURNING row_to_json(t)::text`,
-		},
-		{
 			label:  "接口调用记录清理",
 			table:  "gateway_calls",
 			cutoff: now.AddDate(0, 0, -policy.GatewayCallDays),
@@ -207,22 +195,6 @@ func PurgeEnvironment(ctx context.Context, controlDB, envDB *sql.DB, envID strin
   SELECT ctid FROM gateway_calls
   WHERE created_at < $1
   ORDER BY created_at ASC, id ASC
-  LIMIT $2 FOR UPDATE SKIP LOCKED
-) RETURNING row_to_json(t)::text`,
-		},
-		{
-			label:  "资产采集快照清理",
-			table:  "cmdb_inventory_snapshots",
-			cutoff: now.AddDate(0, 0, -policy.InventorySnapshotDays),
-			query: `DELETE FROM cmdb_inventory_snapshots t WHERE ctid IN (
-  SELECT s.ctid FROM cmdb_inventory_snapshots s
-  WHERE s.observed_at < $1
-    AND EXISTS (
-      SELECT 1 FROM cmdb_inventory_snapshots newer
-      WHERE newer.node_id = s.node_id
-        AND (newer.observed_at > s.observed_at OR (newer.observed_at = s.observed_at AND newer.id > s.id))
-    )
-  ORDER BY s.observed_at ASC, s.id ASC
   LIMIT $2 FOR UPDATE SKIP LOCKED
 ) RETURNING row_to_json(t)::text`,
 		},

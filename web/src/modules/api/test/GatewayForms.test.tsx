@@ -40,7 +40,6 @@ const rule = {
   isLimit: true,
   perMinute: 100,
   queryKeys: ['code', 'sort'],
-  authServiceAccounts: ['svc-demo'],
   authAppIds: [{ appid: 'app1' }, { appid: 'app2' }],
   parameters: [
     { type: 'query', source: '', target: '' },
@@ -298,21 +297,14 @@ it('查询键错误归并到多选控件，整行错误归到该行，越界和�
   expect(document.body.textContent).not.toContain('private-value')
 })
 
-it('授权数组下标、服务账号保留、同对象重读和修改后重提', async () => {
-  const { client } = mount('apis/a1/auth', [
-    invalid(
-      ['authServiceAccounts[0]', 'private-value'],
-      ['authAppIds[1]', '已授权应用标识不能为空'],
-    ),
-  ])
+it('授权数组下标、同对象重读和修改后重提', async () => {
+  const { client } = mount('apis/a1/auth', [invalid(['authAppIds[1]', '已授权应用标识不能为空'])])
   await screen.findByText('保存授权')
   await waitFor(() => expect(field('authAppIds')).toBeTruthy())
   fireEvent.click(field('needAuthorize'))
   fireEvent.click(field('needAuthorize'))
   click('保存授权')
   await focused('authAppIds')
-  expect(writes[0].body.authServiceAccounts).toEqual(['svc-demo'])
-  expect(screen.getByText(M.account)).toBeTruthy()
   expect(screen.getByText(/第 2 项.*已授权应用标识不能为空/)).toBeTruthy()
   await act(async () => {
     client.setQueryData(gatewayKeys.rule('a', 'a1'), {
@@ -331,7 +323,7 @@ it('授权数组下标、服务账号保留、同对象重读和修改后重提'
   expect(writes[1]).toEqual({
     path: '/api/v1/environments/a/gateway/rules/a1/auth',
     method: 'PUT',
-    body: { needAuthorize: false, authAppIds: [], authServiceAccounts: [] },
+    body: { needAuthorize: false, authAppIds: [] },
   })
 })
 
@@ -594,7 +586,7 @@ it('同环境撤回上游写权再恢复，旧编辑和确认都不能复用', a
   expect(writes).toHaveLength(0)
 })
 
-it('D14 只显式授权平台认定的环境调用应用，原名单和服务账号不丢失', async () => {
+it('D14 只显式授权平台认定的环境调用应用，原名单不丢失', async () => {
   mount('apis/a1/auth', [])
   await screen.findByText('保存授权')
   await waitFor(() => expect(field('authAppIds')).toBeTruthy())
@@ -607,7 +599,6 @@ it('D14 只显式授权平台认定的环境调用应用，原名单和服务账
   expect(writes[0].body).toEqual({
     needAuthorize: true,
     authAppIds: ['app1', 'app2', 'installed-app'],
-    authServiceAccounts: ['svc-demo'],
   })
   expect(reads.some((p) => p.endsWith('/settings'))).toBe(false)
 })

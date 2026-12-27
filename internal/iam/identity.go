@@ -118,19 +118,6 @@ func (s *Service) RegisterIdentity(m *http.ServeMux) {
 	})
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/login", Response: SessionResponse{}, Scope: httpx.ScopePublic, Summary: "本地账号密码登录", Request: IAMLoginRequest{}}, s.login)
 	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/logout", Response: AccountResult{}, Scope: httpx.ScopePublic, Summary: "退出当前登录会话"}, s.logout)
-	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/account/revoke", Response: AccountResult{}, Scope: httpx.ScopeAuthenticated, Summary: "吊销当前账号全部登录会话"}, s.revokeSessions)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/session", Response: SessionResponse{}, Scope: httpx.ScopeAuthenticated, Summary: "查询当前登录会话与密码策略状态"}, func(w http.ResponseWriter, r *http.Request) {
-		a, ok := s.Actor(w, r)
-		if !ok {
-			return
-		}
-		st, err := s.passwordStatus(r.Context(), s.DB, a.ID)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		httpx.WriteJSON(w, 200, SessionResponse{Actor: a, PasswordStatus: st})
-	})
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/members", Response: []httpx.Actor{}, Permission: perm.PermEnvMemberRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境成员列表"}, s.listMembers)
 }
 
@@ -144,11 +131,7 @@ func (s *Service) SessionActor(r *http.Request) (httpx.Actor, error) {
 			return httpx.Actor{}, err
 		}
 		a := bt.Actor
-		if bt.OwnerType == perm.SubjectServiceAccount {
-			a.SubjectType = store.SubjectTypeServiceAccount
-		} else {
-			a.SubjectType = store.SubjectTypePersonalToken
-		}
+		a.SubjectType = store.SubjectTypePersonalToken
 		return a, nil
 	}
 	c, err := r.Cookie(httpx.SessionCookieName)

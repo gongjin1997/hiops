@@ -27,7 +27,6 @@ type Options struct {
 	ServicesFile   string
 	ExchangeRoot   string
 	ExchangePrefix string
-	OperationsFile string
 	PeerChecksFile string
 	PollInterval   time.Duration
 	// HeartbeatInterval is how long the node may go without polling before it sends a

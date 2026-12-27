@@ -32,10 +32,7 @@ interface CheckSpec {
   execution: string
   target: string
 }
-interface ProductVersion extends Pick<
-  ProductVersionListItem,
-  'id' | 'scope' | 'envId' | 'product' | 'version'
-> {
+interface ProductVersion extends Pick<ProductVersionListItem, 'id' | 'product' | 'version'> {
   services?: { name: string; checks?: CheckSpec[] }[]
 }
 type Row = CheckSpec & { service: string; key: string }
@@ -57,13 +54,6 @@ const columns: Column<Row>[] = [
   { key: 'target', title: C.checkCols.target, dataIndex: 'target' },
 ]
 
-function visible(item: ProductVersion, env: string) {
-  return (
-    item.id &&
-    (item.scope === 'platform' ? !item.envId : item.scope === 'env_local' && item.envId === env)
-  )
-}
-
 function CatalogTable({ env }: { env: string }) {
   const [current, setCurrent] = useState<ProductVersionCandidate>()
   const detail = useQuery({
@@ -79,7 +69,6 @@ function CatalogTable({ env }: { env: string }) {
     item &&
     current &&
     item.id === current.id &&
-    visible(item, env) &&
     item.product === current.product &&
     item.version === current.version
   const rows = matches

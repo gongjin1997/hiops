@@ -33,10 +33,6 @@ type jobSource struct {
 
 func (src jobSource) allowed(w http.ResponseWriter, r *http.Request, q iam.AuthzQueryer) bool {
 	ctx := r.Context()
-	if src.actor.SubjectType == store.SubjectTypeServiceAccount || store.SubjectTypeFromContext(ctx) == store.SubjectTypeServiceAccount {
-		httpx.Fail(w, 403, "需要当前环境的实际成员")
-		return false
-	}
 	_, member, err := iam.UserEnvLevel(ctx, q, src.env, src.actor.ID)
 	if err != nil {
 		httpx.InternalError(w, err)

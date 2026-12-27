@@ -23,7 +23,6 @@ import (
 	"hiops/internal/deploy/api/templateusage"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
-	"hiops/internal/deploy/stack"
 	"hiops/internal/execution"
 	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
@@ -113,8 +112,7 @@ func init() {
 			"GET " + sqlfiles.Route:                                            sqlFileOperation(),
 			"GET /environments/{project}/deploy/templates":                     tplListOp,
 			"GET /environments/{project}/deploy/run-groups":                    rgListOp,
-			"GET " + attachmentCandidatesPath:                                  fileCandidateOperation("选择当前环境文件分发可用的已有文本附件。保存 filePath 为所选 id，执行时重新校验。"),
-			"GET " + repositoryCandidatesPath:                                  fileCandidateOperation("须同时具有 deploy.template:write 与 ops.record:read。普通模板 sendFile.config 成对保存 repositoryFileId 与 repositoryFileSha256，准备时重新核验文件和仓库读权。"),
+			"GET " + repositoryCandidatesPath:                                  fileCandidateOperation("须同时具有 deploy.template:write 与 ops.record:read。模板和组件的 sendFile.config 成对保存 repositoryFileId 与 repositoryFileSha256，准备时重新核验文件和仓库读权。"),
 		},
 	})
 }
@@ -356,13 +354,6 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	// Capability-driven step library (returns registered execution.StepExecutor descriptors!)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/step-types", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployStepTypes", Summary: "按已注册执行器返回可用步骤类型"}, s.handleStepTypes)
-
-	reg(httpx.RouteSpec{
-		Method: http.MethodGet, Pattern: attachmentCandidatesPath, Permission: perm.PermDeployTemplateWrite,
-		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy",
-		OperationID: "listDeployTemplateAttachmentCandidates", Summary: "分页查询可分发的模板附件",
-		Response: TemplateAttachmentCandidates{},
-	}, s.handleAttachmentCandidates)
 
 	reg(httpx.RouteSpec{
 		Method: http.MethodGet, Pattern: repositoryCandidatesPath, Permission: perm.PermDeployTemplateWrite,
@@ -1337,8 +1328,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "viewer")
-	if !ok {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
 	envID, id := r.PathValue("project"), r.PathValue("id")
@@ -1350,7 +1340,7 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 	var raw []byte
 	if err := envDB.QueryRowContext(r.Context(), `SELECT payload FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`, id).Scan(&raw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			readLegacyStackDetail(w, r, envDB, stack.CheckScope{Request: r, Env: envID, App: appID, ID: id, Actor: actor.ID})
+			httpx.Fail(w, http.StatusNotFound, "部署堆栈不存在")
 		} else {
 			httpx.ReadError(w, r, err)
 		}
@@ -1577,43 +1567,6 @@ func (s *Service) resolveStackRun(ctx context.Context, envDB *sql.DB, envID stri
 	}
 	st.Status = run.Status
 	st.Run = &run
-}
-
-// Only a missing v1 row reaches this read. The ops snapshot also checks
-// for a newly created v1 record, so a collision cannot bind an old member.
-func readLegacyStackDetail(w http.ResponseWriter, r *http.Request, db *sql.DB, scope stack.CheckScope) {
-	w.Header().Set("Cache-Control", "no-store")
-	ctx := r.Context()
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		httpx.ReadError(w, r, err)
-		return
-	}
-	defer tx.Rollback()
-	if err = scope.Authorize(ctx, tx, false); err != nil {
-		if errors.Is(err, stack.ErrCheckDenied) {
-			httpx.Fail(w, http.StatusForbidden, stack.ErrCheckDenied.Error())
-		} else {
-			httpx.ReadError(w, r, err)
-		}
-		return
-	}
-	b, err := scope.Read(ctx, tx, false)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, stack.ErrCheckChanged) && !errors.Is(err, stack.ErrCheckConfig) {
-		httpx.ReadError(w, r, err)
-		return
-	}
-	member := err == nil && b.Legacy && b.Binding != "" && len(b.Members) == 1 && b.Members[0].MemberID == scope.ID
-	if !member ||
-		b.Config.TemplateID == "" || b.Config.TemplateVersion == "" ||
-		!templateDoc(b.Doc).matches(scope.ID, "id") || !templateDoc(b.Doc).matches(b.Config.TemplateID, "templateId") ||
-		!templateDoc(b.Doc).matches(b.Config.TemplateVersion, "templateVersion") {
-		httpx.Fail(w, http.StatusNotFound, "部署堆栈不存在")
-		return
-	}
-	// The legacy member has no kernel run. Never expose its stored document.
-	httpx.WriteJSON(w, http.StatusOK, StackRecord{ID: scope.ID, Name: scope.ID, Status: "unknown",
-		TemplateID: b.Config.TemplateID, TemplateVersion: b.Config.TemplateVersion})
 }
 
 func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
@@ -2259,7 +2212,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 			if sqlFile == "" {
 				continue
 			}
-			digest, msg, err := loadVersionSQLDigest(ctx, s.ControlDB, scope.env, t.SourceVersionID, sqlFile)
+			digest, msg, err := loadVersionSQLDigest(ctx, s.ControlDB, t.SourceVersionID, sqlFile)
 			if err != nil {
 				versionFailure(w, err)
 				return

@@ -103,7 +103,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	var targetPV version.ProductVersion
 	var err error
 	if explicitTarget {
-		targetPV, err = s.VersionService.GetVersionForEnv(ctx, proj.EnvID, proj.TargetVersionID)
+		targetPV, err = s.VersionService.GetReadyVersion(ctx, proj.TargetVersionID)
 		if err != nil {
 			return nil, version.ProductVersion{}, fmt.Errorf("目标产品版本不存在: %w", err)
 		}
@@ -140,7 +140,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		if pv, ok := verCache[verID]; ok {
 			return pv, true
 		}
-		pv, gerr := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, verID)
+		pv, gerr := s.VersionService.GetReadyVersion(ctx, verID)
 		if gerr != nil {
 			if errors.Is(gerr, sql.ErrNoRows) {
 				unavailable[verID] = true
@@ -170,16 +170,8 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	forceSet := toStringSet(proj.ForceReinstall)
 
 	var deployed map[instanceKey]bool
-	allowLegacy := false
-	legacyDeploy := proj.Scenario == ScenarioDeploy && slices.ContainsFunc(liveEntries, func(e site.LiveInventoryEntry) bool {
-		return e.VersionID == "" && e.Version == proj.TargetVersion
-	})
-	if explicitTarget && (proj.Scenario == ScenarioRollback || legacyDeploy) {
-		id, lookupErr := instanceVersionID(ctx, s.DB, proj.EnvID, proj.Product, "", proj.TargetVersion)
-		allowLegacy = lookupErr == nil && id == proj.TargetVersionID
-	}
 	if explicitTarget && proj.Scenario == ScenarioRollback {
-		deployed, err = s.deployedRollbackTargets(ctx, proj, liveEntries, selectedSet, allowLegacy)
+		deployed, err = s.deployedRollbackTargets(ctx, proj, liveEntries, selectedSet)
 		if err != nil {
 			return nil, targetPV, err
 		}
@@ -237,21 +229,21 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	// Index artifacts & scripts of target version by service for digest calculation.
 	serviceArtifactDigest := computeVersionServiceDigests(targetPV)
 	digests := map[string]map[string]string{targetPV.ID: serviceArtifactDigest}
-	// Only legacy entries need a unique lookup by label. An explicit
+	// Look up a label once when there is no ID. An explicit
 	// ID always wins and must agree with any supplied label.
-	legacyPrevious := map[string]string{}
+	previousByLabel := map[string]string{}
 	previousVersion := func(live site.LiveInventoryEntry) (version.ProductVersion, bool) {
 		id := live.PreviousVersionID
 		if id == "" {
 			var ok bool
-			id, ok = legacyPrevious[live.PreviousVersion]
+			id, ok = previousByLabel[live.PreviousVersion]
 			if !ok {
 				var err error
-				id, err = instanceVersionID(ctx, s.DB, proj.EnvID, proj.Product, "", live.PreviousVersion)
+				id, err = instanceVersionID(ctx, s.DB, proj.Product, "", live.PreviousVersion)
 				if err != nil {
 					return version.ProductVersion{}, false
 				}
-				legacyPrevious[live.PreviousVersion] = id
+				previousByLabel[live.PreviousVersion] = id
 			}
 		}
 		pv, ok := loadVersionCached(id)
@@ -380,7 +372,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				item.ToVersionID = targetPV.ID
 				if hasLive {
 					item.Reinstall = true
-					if proj.matchesTargetVersion(live.VersionID, live.Version, allowLegacy) {
+					if proj.matchesTargetVersion(live.VersionID, live.Version) {
 						item.Reason = "重装已在运行的同版本实例"
 					} else {
 						item.Reason = fmt.Sprintf("覆盖安装（当前 %s → 目标 %s）", live.Version, targetPV.Version)
@@ -484,7 +476,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 						item.Reason = "现网台账无该实例，无需回滚"
 						break
 					}
-					if proj.matchesTargetVersion(live.VersionID, live.Version, allowLegacy) {
+					if proj.matchesTargetVersion(live.VersionID, live.Version) {
 						item.Action = ActionSkip
 						item.ExecutionStatus = "skipped"
 						item.CheckStatus = "passed"
@@ -710,7 +702,7 @@ func snapshotPlanTemplates(proj Project, items []PlanItem, versions map[string]v
 		rows[k] = append(rows[k], i)
 	}
 	for _, pv := range versions {
-		if pv.Product != proj.Product || (pv.Scope != version.ScopePlatform && pv.EnvID != proj.EnvID) {
+		if pv.Product != proj.Product {
 			continue
 		}
 		for _, sv := range pv.Services {
@@ -920,26 +912,26 @@ func toStringSet(in []string) map[string]bool {
 	return out
 }
 
-// Compare IDs whenever the ledger has them. A label can refer to both
-// a platform import and an environment-local version.
-func (p Project) matchesTargetVersion(id, label string, allowLegacy bool) bool {
+// Product and version are unique. Trust a label alone only in the absence
+// of an explicit ID. The target has already been checked against both.
+func (p Project) matchesTargetVersion(id, label string) bool {
 	if id != "" {
 		return id == p.TargetVersionID && (label == "" || label == p.TargetVersion)
 	}
-	return allowLegacy && label != "" && label == p.TargetVersion
+	return label != "" && label == p.TargetVersion
 }
 
 // Collect prior deployments for all selected instances in one read.
 // Only an exact previous version or a successful, non-waived action
 // on the same instance can suppress a rollback warning.
-func (s *Service) deployedRollbackTargets(ctx context.Context, p Project, live []site.LiveInventoryEntry, selected map[string]bool, allowLegacy bool) (map[instanceKey]bool, error) {
+func (s *Service) deployedRollbackTargets(ctx context.Context, p Project, live []site.LiveInventoryEntry, selected map[string]bool) (map[instanceKey]bool, error) {
 	known := make(map[instanceKey]bool)
 	var services, targets pq.StringArray
 	for _, e := range live {
-		if len(selected) > 0 && !selected[e.ServiceName] || p.matchesTargetVersion(e.VersionID, e.Version, allowLegacy) {
+		if len(selected) > 0 && !selected[e.ServiceName] || p.matchesTargetVersion(e.VersionID, e.Version) {
 			continue
 		}
-		if p.matchesTargetVersion(e.PreviousVersionID, e.PreviousVersion, allowLegacy) {
+		if p.matchesTargetVersion(e.PreviousVersionID, e.PreviousVersion) {
 			known[instanceKey{e.ServiceName, e.TargetKey}] = true
 			continue
 		}
@@ -954,8 +946,8 @@ func (s *Service) deployedRollbackTargets(ctx context.Context, p Project, live [
    AND (i.service_name,i.target_key) IN (SELECT * FROM unnest($3::text[], $4::text[]))
    AND i.action IN ('install','upgrade','rollback','scale_out') AND NOT i.waived
    AND i.execution_status IN ('succeeded','succeeded_with_warnings')
-   AND (i.to_version_id=$5 OR ($6 AND i.to_version_id='' AND i.to_version=$7))`,
-		p.EnvID, p.Product, services, targets, p.TargetVersionID, allowLegacy, p.TargetVersion)
+   AND ((i.to_version_id=$5 AND i.to_version IN ('',$6)) OR (i.to_version_id='' AND i.to_version=$6))`,
+		p.EnvID, p.Product, services, targets, p.TargetVersionID, p.TargetVersion)
 	if err != nil {
 		return nil, err
 	}

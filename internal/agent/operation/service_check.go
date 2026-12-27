@@ -304,80 +304,20 @@ func (a *Runner) runNodeScriptCheck(ctx context.Context, w *agentproto.Operation
 	if wantUser == "" {
 		wantUser = w.User
 	}
-	var (
-		scriptType  string
-		paramRules  map[string]string
-		workDirFile string
-		source      []byte
-	)
-	signed, signedSrc, allowLegacy, policyErr := a.resolveSignedScriptPolicy(ctx, w.Application, w.Environment, wantUser, spec.ScriptType, spec.ScriptDigest, a.Opts.OperationsFile != "")
+	signed, source, policyErr := a.resolveSignedScript(ctx, w.Application, w.Environment, wantUser, spec.ScriptType, spec.ScriptDigest)
 	if policyErr != nil {
 		res.Verdict = agentproto.CheckVerdictFailed
 		res.Message = policyErr.Error()
 		return
 	}
-	if signed != nil {
-		if signed.ExecuteUser != "" {
-			wantUser = signed.ExecuteUser
-		}
-		scriptType = signed.ScriptType
-		paramRules = signed.Parameters
-		workDirFile = filepath.Join(a.Opts.Root, "script")
-		source = signedSrc
-	} else if allowLegacy && a.Opts.OperationsFile != "" {
-		file, err := readLocalOperationFile(a.Opts.OperationsFile, 512<<10)
-		if err != nil {
-			res.Verdict = agentproto.CheckVerdictFailed
-			res.Message = err.Error()
-			return
-		}
-		var entries []RegisteredOperation
-		decoder := json.NewDecoder(bytes.NewReader(file))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&entries) != nil || decoder.Decode(new(any)) != io.EOF || len(entries) > 256 {
-			res.Verdict = agentproto.CheckVerdictFailed
-			res.Message = "节点运维命令登记格式错误"
-			return
-		}
-		var entry *RegisteredOperation
-		for i := range entries {
-			row := &entries[i]
-			if row.Application == w.Application && row.Environment == w.Environment &&
-				(wantUser == "" || row.User == wantUser) &&
-				row.Type == spec.ScriptType && row.Digest == spec.ScriptDigest {
-				if entry != nil {
-					res.Verdict = agentproto.CheckVerdictFailed
-					res.Message = "节点存在重复的检查脚本登记"
-					return
-				}
-				entry = row
-			}
-		}
-		if entry == nil {
-			res.Verdict = agentproto.CheckVerdictFailed
-			res.Message = "节点未登记对应环境、执行账号与脚本摘要"
-			return
-		}
-		wantUser = entry.User
-		src, err := verifiedOperationSource(entry)
-		if err != nil {
-			res.Verdict = agentproto.CheckVerdictFailed
-			res.Message = err.Error()
-			return
-		}
-		scriptType = entry.Type
-		paramRules = entry.Parameters
-		workDirFile = entry.File
-		source = src
+	if signed.ExecuteUser != "" {
+		wantUser = signed.ExecuteUser
 	}
-	if source == nil {
-		res.Verdict = agentproto.CheckVerdictFailed
-		res.Message = "节点未登记对应环境、执行账号与脚本摘要"
-		return
-	}
+	paramRules := signed.Parameters
+	workDirFile := filepath.Join(a.Opts.Root, "script")
 	var interpreter string
 	var arguments []string
-	switch scriptType {
+	switch signed.ScriptType {
 	case "shell", "sh":
 		interpreter, arguments = "/bin/sh", []string{"-s"}
 	case "python", "python3":

@@ -11,16 +11,6 @@ import (
 	"hiops/internal/iam/perm"
 )
 
-// GetVersionForEnv applies the same ready/owner rules as the version HTTP
-// reader to the workflow's internal lookups, including historical sources.
-func (s *Service) GetVersionForEnv(ctx context.Context, env, id string) (ProductVersion, error) {
-	versions, err := s.readVersions(ctx, versionReader{envID: env}, id)
-	if err != nil {
-		return ProductVersion{}, err
-	}
-	return versions[0], nil
-}
-
 // PlanRegistration resolves the environment pool before the workflow takes
 // any row locks. It is single-use and never accepts a task-supplied account.
 type PlanRegistration struct {
@@ -126,8 +116,8 @@ func (p *PlanRegistration) CheckSource(ctx context.Context, product, id, label s
 	if p.tx == nil || label == "" {
 		return planRegistryError(errRegistrationConflict)
 	}
-	rows, err := p.tx.QueryContext(ctx, `SELECT id FROM delivery_product_versions WHERE `+environmentVersionFilter+`
- AND product=$2 AND version=$3 AND ($4='' OR id=$4) LIMIT 2 FOR SHARE`, p.target.env, product, label, id)
+	rows, err := p.tx.QueryContext(ctx, `SELECT id FROM delivery_product_versions WHERE `+readyVersion+`
+ AND product=$1 AND version=$2 AND ($3='' OR id=$3) LIMIT 2 FOR SHARE`, product, label, id)
 	if err != nil {
 		return planRegistryError(err)
 	}

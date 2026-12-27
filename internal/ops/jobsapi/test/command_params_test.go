@@ -159,7 +159,6 @@ func (f *jobFixture) inspect(t *testing.T, w *httptest.ResponseRecorder) executi
 	if strings.Contains(detail.Body.String(), `"input":`) {
 		t.Fatal("unsafe detail")
 	}
-	f.expect(t, jobBase+"/ops/jobs", "", "", 200, "")
 	events := httptest.NewRecorder()
 	f.kernel.ServeEventsSSE(events, httptest.NewRequest("GET", url+"/events?follow=false", nil), "main", ack.ID)
 	if !strings.Contains(events.Body.String(), "run.created") || strings.Contains(events.Body.String(), "PRIVATE_MARK") {

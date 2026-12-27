@@ -103,7 +103,7 @@ func assertRegistration(t *testing.T, h *sampleproduct.ClusterHarness, pv versio
 	if _, err := rand.Read(key); err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, h.EnvServer().LegacyAppID(), "synthetic", h.EnvID, key, 1, false)
+	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, h.EnvServer().LegacyAppID(), "synthetic", h.EnvID, key, 1)
 	if err != nil || agentproto.VerifyScriptRegistry(&bundle, "synthetic", key, 1) != nil {
 		t.Fatal("offline registry signature failed")
 	}
@@ -334,12 +334,12 @@ func TestVersionRegistrationRejectPostgres(t *testing.T) {
 	}
 	registrationAPI(t, operator.h, "POST", path, req, 200, nil)
 	assertRegistration(t, h, pv, "sample-runner")
-	registrationExec(t, h.DB, `UPDATE delivery_product_versions SET scope='env_local',format_version=1,env_id='main' WHERE id=$1`, pv.ID)
+	registrationExec(t, h.DB, `UPDATE delivery_product_versions SET status='importing' WHERE id=$1`, pv.ID)
 	before = registrationSnapshot(t, h)
 	registrationAPI(t, h, "POST", path, req, 404, nil)
 	registrationAPI(t, h, "POST", n06List(h.EnvID)+"/"+pv.ID+"/register-artifacts", nil, 404, nil)
 	if registrationSnapshot(t, h) != before {
-		t.Fatal("foreign local version leaked into registry")
+		t.Fatal("unfinished version leaked into registry")
 	}
 }
 

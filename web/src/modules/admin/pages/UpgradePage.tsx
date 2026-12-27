@@ -50,17 +50,6 @@ type Info = UpgradeDetailResponse['info']
 type RecordData = UpgradeHistoryItem | Info
 type Action = 'confirm' | 'cancel' | 'clear'
 type Review = { row: UpgradeHistoryItem; action: Action }
-const fields = [
-  'recordKind',
-  'eventType',
-  'productVersion',
-  'versionRecorded',
-  'versionSource',
-  'buildVersion',
-  'canConfirm',
-  'canClear',
-]
-const isLegacy = (r: RecordData) => !fields.some((key) => Object.hasOwn(r, key))
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
 const validId = (v: string) =>
   !!text(v) && v === text(v) && v !== '.' && v !== '..' && !/[/\\?#\s]/.test(v)
@@ -81,22 +70,7 @@ function evidence(value: unknown, recorded: unknown, source: unknown) {
   return { version: L.unknown, source: L.unknown }
 }
 
-function legacyList(data: UpgradeListResponse) {
-  return (
-    !(
-      'currentVersion' in data ||
-      'currentVersionRecorded' in data ||
-      'currentVersionSource' in data
-    ) &&
-    Array.isArray(data.history) &&
-    data.history.every(isLegacy)
-  )
-}
-
-function recordVersion(row: RecordData, legacy: boolean) {
-  if (legacy && isLegacy(row) && productPattern.test(text(row.version))) {
-    return { version: text(row.version), source: L.old }
-  }
+function recordVersion(row: RecordData) {
   return evidence(row.productVersion, row.versionRecorded, row.versionSource)
 }
 
@@ -118,8 +92,8 @@ function detailStage(info: Info) {
   }
 }
 
-function eventLabel(row: RecordData, legacy: boolean) {
-  if (row.recordKind === 'upgrade' || (legacy && isLegacy(row))) {
+function eventLabel(row: RecordData) {
+  if (row.recordKind === 'upgrade') {
     return statusOf(row) === 'fail' && !row.canceled ? L.failed : L.upgrade
   }
   if (row.recordKind !== 'installation') return L.unknown
@@ -137,9 +111,9 @@ function eventLabel(row: RecordData, legacy: boolean) {
   }
 }
 
-function description(row: RecordData, legacy: boolean) {
+function description(row: RecordData) {
   const supplied = text(row.message) || ('description' in row && text(row.description))
-  const { version } = recordVersion(row, legacy)
+  const { version } = recordVersion(row)
   const status = statusOf(row)
   if (status === 'fail') return supplied || L.failed
   if (status !== 'success') return supplied || UP.statuses[status] || L.unknown
@@ -150,7 +124,7 @@ function description(row: RecordData, legacy: boolean) {
     if (row.eventType === 'install' && version === L.unknown) return L.installed
   }
   if (version === L.unknown) return row.recordKind === 'upgrade' ? L.upgraded : L.unknown
-  return supplied || (eventLabel(row, legacy) === L.upgrade ? L.to + ' ' + version : L.installed)
+  return supplied || (eventLabel(row) === L.upgrade ? L.to + ' ' + version : L.installed)
 }
 
 function stageLabel(stage: string) {
@@ -223,46 +197,42 @@ function retryable(data: UpgradeListResponse, row: UpgradeHistoryItem) {
   )
 }
 
-// Only a complete pre-E06 response may fall back to the old state machine.
-function permitted(row: UpgradeHistoryItem, action: Action, legacy: boolean) {
+function permitted(row: UpgradeHistoryItem, action: Action) {
   if (
     !validId(row.id) ||
-    legacy !== isLegacy(row) ||
     schema(row.schemaVersion) === L.unknown ||
     !/^[a-f0-9]{64}$/.test(text(row.binaryDigest)) ||
     row.binaryDigest !== text(row.binaryDigest)
   )
     return false
   const { status, stage } = row
-  const old = legacy && releasePattern.test(text(row.version))
   const upgrade = row.recordKind === 'upgrade' && row.eventType === 'upgrade'
-  if (action === 'cancel' && (legacy || row.canCancel !== true)) return false
+  if (action === 'cancel' && row.canCancel !== true) return false
   if (action !== 'clear') {
-    const target = recordVersion(row, legacy).version
+    const target = recordVersion(row).version
     return (
       stage === 'manualConfirm' &&
       status === 'waiting' &&
       releaseNumber(target) > 0 &&
       target === row.version &&
-      (old ||
-        (upgrade &&
-          row.versionSource === 'release' &&
-          row.canConfirm === true &&
-          row.canClear === false))
+      upgrade &&
+      row.versionSource === 'release' &&
+      row.canConfirm === true &&
+      row.canClear === false
     )
   }
   const installed =
-    row.recordKind === 'installation' &&
-    eventLabel(row, legacy) !== L.unknown &&
-    status === 'success'
+    row.recordKind === 'installation' && eventLabel(row) !== L.unknown && status === 'success'
   return (
     stage === 'end' &&
     (status === 'success' || status === 'fail') &&
-    (old || ((upgrade || installed) && row.canClear === true && row.canConfirm === false))
+    (upgrade || installed) &&
+    row.canClear === true &&
+    row.canConfirm === false
   )
 }
 
-function sameRecord(row: UpgradeHistoryItem, info: Info, legacy: boolean) {
+function sameRecord(row: UpgradeHistoryItem, info: Info) {
   // In the detail only, waiting and queued are projected to running.
   const visible = row.status === 'waiting' || row.status === 'queued' ? 'running' : row.status
   const stage = detailStage(info)
@@ -282,7 +252,6 @@ function sameRecord(row: UpgradeHistoryItem, info: Info, legacy: boolean) {
       : ['manualConfirm', 'install', 'end'].includes(info.stage) && info.stage !== stage
   )
     return false
-  if (legacy !== isLegacy(info) || legacy !== isLegacy(row)) return false
   return (
     row.id === info.id &&
     row.canceled === info.canceled &&
@@ -296,7 +265,7 @@ function sameRecord(row: UpgradeHistoryItem, info: Info, legacy: boolean) {
     row.versionRecorded === info.versionRecorded &&
     row.versionSource === info.versionSource &&
     row.binaryDigest === info.binarySha256 &&
-    ((legacy && !Object.hasOwn(info, 'binaryDigest')) || row.binaryDigest === info.binaryDigest)
+    row.binaryDigest === info.binaryDigest
   )
 }
 
@@ -374,7 +343,6 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
   const upgrades = usePlatformUpgrades()
   const detail = useUpgradeDetail(review?.row.id ?? detailId)
   const data = upgrades.error ? undefined : upgrades.data
-  const legacy = !!data && legacyList(data)
   const current = evidence(
     data?.currentVersion,
     data?.currentVersionRecorded,
@@ -503,10 +471,10 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
   }
 
   function allowed(row: UpgradeHistoryItem, action: Action) {
-    if (!canWrite || !permitted(row, action, legacy)) return false
+    if (!canWrite || !permitted(row, action)) return false
     const state = client.getQueryState<UpgradeDetailResponse>(adminKeys.upgradeDetail(row.id))
     const cached = state?.data?.info
-    return !state?.error && (!state?.data || (!!cached && sameRecord(row, cached, legacy)))
+    return !state?.error && (!state?.data || (!!cached && sameRecord(row, cached)))
   }
 
   function openReview(row: UpgradeHistoryItem, action: Action) {
@@ -521,8 +489,8 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
     reviewed &&
     info &&
     allowed(reviewed, review.action) &&
-    sameRecord(review.row, info, legacy) &&
-    sameRecord(reviewed, info, legacy)
+    sameRecord(review.row, info) &&
+    sameRecord(reviewed, info)
   )
 
   async function submitReview() {
@@ -545,10 +513,9 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
         !list.data ||
         !latest ||
         !fresh ||
-        legacyList(list.data) !== legacy ||
-        !sameRecord(row, fresh, legacy) ||
-        !sameRecord(latest, fresh, legacy) ||
-        !permitted(latest, action, legacy)
+        !sameRecord(row, fresh) ||
+        !sameRecord(latest, fresh) ||
+        !permitted(latest, action)
       ) {
         setFailure(L.conflict)
         return
@@ -586,13 +553,13 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
         <div className="flex items-center gap-1">
           {validId(row.id) ? (
             <NameLink onClick={() => setDetailId(row.id)}>
-              <Mono>{recordVersion(row, legacy).version}</Mono>
+              <Mono>{recordVersion(row).version}</Mono>
             </NameLink>
           ) : (
-            <Mono>{recordVersion(row, legacy).version}</Mono>
+            <Mono>{recordVersion(row).version}</Mono>
           )}
           <Hint>
-            {eventLabel(row, legacy)}
+            {eventLabel(row)}
             {statusOf(row) !== 'success' && ' · ' + L.target}
           </Hint>
         </div>
@@ -618,7 +585,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
     {
       key: 'msg',
       title: UP.cols.message,
-      render: (_, row) => <span title={description(row, legacy)}>{description(row, legacy)}</span>,
+      render: (_, row) => <span title={description(row)}>{description(row)}</span>,
     },
     {
       key: 'created',
@@ -794,14 +761,11 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
                     {L.cancelUpgrade}
                   </Button>
                 )}
-                {canWrite &&
-                  data &&
-                  retryable(data, selected) &&
-                  sameRecord(selected, info, legacy) && (
-                    <Button onClick={() => start(selected.version, selected.id)}>
-                      {L.retryInstall}
-                    </Button>
-                  )}
+                {canWrite && data && retryable(data, selected) && sameRecord(selected, info) && (
+                  <Button onClick={() => start(selected.version, selected.id)}>
+                    {L.retryInstall}
+                  </Button>
+                )}
                 {allowed(selected, 'confirm') && (
                   <Button onClick={() => openReview(selected, 'confirm')}>
                     {UP.confirmInstall}
@@ -828,8 +792,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
             <RecordDetails
               info={info}
               logs={detail.data?.logs ?? []}
-              legacy={legacy}
-              mismatch={!selected || !sameRecord(selected, info, legacy)}
+              mismatch={!selected || !sameRecord(selected, info)}
             />
           )}
         </FormDrawer>
@@ -871,8 +834,8 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
                   : UP.confirmInstallBody}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Tag>{eventLabel(review.row, legacy)}</Tag>
-              <Mono>{recordVersion(review.row, legacy).version}</Mono>
+              <Tag>{eventLabel(review.row)}</Tag>
+              <Mono>{recordVersion(review.row).version}</Mono>
               <Mono>{review.row.id}</Mono>
             </div>
             {failure || detail.error ? (
@@ -889,13 +852,8 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
   )
 }
 
-function RecordDetails({
-  info,
-  logs,
-  legacy,
-  mismatch,
-}: UpgradeDetailResponse & { legacy: boolean; mismatch: boolean }) {
-  const { version, source } = recordVersion(info, legacy)
+function RecordDetails({ info, logs, mismatch }: UpgradeDetailResponse & { mismatch: boolean }) {
+  const { version, source } = recordVersion(info)
   const status = statusOf(info)
   const digest = text(info.binaryDigest) || text(info.binarySha256)
   return (
@@ -904,10 +862,10 @@ function RecordDetails({
       <DescriptionList
         columns={2}
         items={[
-          { label: L.event, value: <Tag>{eventLabel(info, legacy)}</Tag> },
+          { label: L.event, value: <Tag>{eventLabel(info)}</Tag> },
           { label: UP.cols.status, value: <Status row={info} /> },
           {
-            label: status === 'success' && !legacy ? L.product : L.target,
+            label: status === 'success' ? L.product : L.target,
             value: <Code value={version} />,
           },
           { label: L.source, value: source },
@@ -925,7 +883,7 @@ function RecordDetails({
           { label: UP.cols.stage, value: stageLabel(detailStage(info)) },
           { label: UP.cols.createdAt, value: <Time value={info.createdAt || info.beginTime} /> },
           { label: UP.cols.finishedAt, value: <Time value={info.finishedAt || info.endTime} /> },
-          { label: UP.cols.message, value: description(info, legacy), span: 2 },
+          { label: UP.cols.message, value: description(info), span: 2 },
         ]}
       />
       {status !== 'success' && <Notice>{L.attempt}</Notice>}

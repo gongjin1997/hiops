@@ -154,7 +154,7 @@ func authorizeScriptCandidates(w http.ResponseWriter, ctx context.Context, tx *s
 		httpx.InternalError(w, err)
 		return false
 	}
-	if !member || a.SubjectType == store.SubjectTypeServiceAccount || store.SubjectTypeFromContext(ctx) == store.SubjectTypeServiceAccount {
+	if !member {
 		httpx.Fail(w, http.StatusNotFound, "环境不存在或尚未授权")
 		return false
 	}

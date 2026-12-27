@@ -44,12 +44,11 @@ type CommandTarget struct {
 }
 
 const (
-	modernUnboundCommandUnavailableReason = "无法确认堆栈全部成员都已接入 hiops-agent、属于当前环境并使用固定模板版本，整组运维命令不可用"
+	commandUnavailableReason = "无法确认堆栈全部成员都已接入 hiops-agent、属于当前环境并使用固定模板版本，整组运维命令不可用"
 )
 
 type OpsBinding struct {
 	CheckScope
-	Legacy                   bool
 	Doc                      contract.Document
 	Config                   contract.StackOpsConfig
 	Members                  []CheckMember
@@ -83,8 +82,8 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages e JOIN pg_namespace n ON n.nspname=e.namespace
        WHERE e.environment_id=$1 AND e.namespace=current_schema() AND
          (SELECT count(*) FROM pg_class WHERE relnamespace=n.oid AND oid IN
-          (to_regclass('deploy_stacks'),to_regclass('deploy_stack_entries'),to_regclass('deploy_stack_groups'),to_regclass('deploy_template_stack_checks'),
-           to_regclass('deploy_template_stack_commands'),to_regclass('deploy_templates'),to_regclass('deploy_template_versions')))=7)`, s.Env).Scan(&local); err != nil {
+          (to_regclass('deploy_stacks'),to_regclass('deploy_template_stack_checks'),
+           to_regclass('deploy_template_stack_commands'),to_regclass('deploy_templates'),to_regclass('deploy_template_versions')))=5)`, s.Env).Scan(&local); err != nil {
 		return nil, err
 	}
 	if !local {
@@ -97,56 +96,25 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 		}
 		suffix = " FOR UPDATE"
 	}
-	var modern, old []byte
-	err := tx.QueryRowContext(ctx, `SELECT
-     (SELECT payload-'parameters'-'run' FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`+suffix+`),
-     (SELECT payload FROM deploy_stack_entries WHERE id=$1`+suffix+`)`, s.ID).Scan(&modern, &old)
+	var raw []byte
+	err := tx.QueryRowContext(ctx, `SELECT payload-'parameters'-'run' FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`+suffix, s.ID).Scan(&raw)
 	if err != nil {
 		return nil, err
 	}
-	if (len(old) > 0) == (len(modern) > 0) {
-		return nil, sql.ErrNoRows
-	}
-	b := &OpsBinding{CheckScope: s, Legacy: len(old) > 0, Members: []CheckMember{}}
-	raw := modern
-	if b.Legacy {
-		raw = old
-	}
+	b := &OpsBinding{CheckScope: s, Members: []CheckMember{}}
 	b.Doc, err = contract.DecodeDocument(raw)
 	if err != nil || !sameScope(b.Doc, s.Env, s.App) {
 		return nil, sql.ErrNoRows
 	}
-	var template, version string
-	if b.Legacy {
-		if id, ok := b.Doc["stackId"]; ok && id != s.ID {
-			return nil, sql.ErrNoRows
-		}
-		b.Doc["stackId"] = s.ID
-		template, version, err = stackTemplateIdentity(ctx, tx, s.Env, s.App, b.Doc)
-		if err != nil {
-			return nil, err
-		}
-		if template != "" && version != "" {
-			if err = pinLegacyVersion(ctx, tx, s.Env, s.App, template, version); err != nil {
-				var invalid contract.ModelError
-				if errors.As(err, &invalid) {
-					return nil, sql.ErrNoRows
-				}
-				return nil, err
-			}
-			b.Members, err = b.legacyMembers(ctx, tx)
-		}
-	} else {
-		if b.Doc["id"] != s.ID || b.Doc.String("runGroupId") != "" || b.Doc["members"] != nil {
-			return nil, sql.ErrNoRows
-		}
-		template, _ = b.Doc["templateId"].(string)
-		version, _ = b.Doc["templateVersion"].(string)
-		if template == "" || version == "" {
-			return nil, sql.ErrNoRows
-		}
-		b.Members, err = b.runMembers(ctx, tx, template, version)
+	if b.Doc["id"] != s.ID || b.Doc.String("runGroupId") != "" || b.Doc["members"] != nil {
+		return nil, sql.ErrNoRows
 	}
+	template, _ := b.Doc["templateId"].(string)
+	version, _ := b.Doc["templateVersion"].(string)
+	if template == "" || version == "" {
+		return nil, sql.ErrNoRows
+	}
+	b.Members, err = b.runMembers(ctx, tx, template, version)
 	if err != nil {
 		return nil, err
 	}
@@ -154,31 +122,29 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 		b.Members = []CheckMember{}
 	}
 	b.Config = contract.StackOpsConfig{TemplateID: template, TemplateVersion: version, Commands: []contract.StackOpsCommand{}, StatusChecks: []contract.StackOpsCheck{}}
-	if template != "" && version != "" {
-		if lock {
-			if contract.ScriptTableExists(ctx, tx) {
-				if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+s.App); err != nil {
-					return nil, err
-				}
-			}
-			if _, err = tx.ExecContext(ctx, `SELECT id FROM deploy_template_stack_checks
-               WHERE app_id=$1 AND template_id=$2 AND template_version=$3 ORDER BY id FOR SHARE`, s.App, template, version); err != nil {
-				return nil, err
-			}
-			if _, err = tx.ExecContext(ctx, `SELECT id FROM deploy_template_stack_commands
-               WHERE app_id=$1 AND template_id=$2 AND template_version=$3 ORDER BY id FOR SHARE`, s.App, template, version); err != nil {
+	if lock {
+		if contract.ScriptTableExists(ctx, tx) {
+			if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+s.App); err != nil {
 				return nil, err
 			}
 		}
-		b.Config, err = GetTemplateStackOpsTx(ctx, tx, s.App, template, version)
-		if err != nil {
+		if _, err = tx.ExecContext(ctx, `SELECT id FROM deploy_template_stack_checks
+               WHERE app_id=$1 AND template_id=$2 AND template_version=$3 ORDER BY id FOR SHARE`, s.App, template, version); err != nil {
 			return nil, err
 		}
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+		if _, err = tx.ExecContext(ctx, `SELECT id FROM deploy_template_stack_commands
+               WHERE app_id=$1 AND template_id=$2 AND template_version=$3 ORDER BY id FOR SHARE`, s.App, template, version); err != nil {
+			return nil, err
+		}
+	}
+	b.Config, err = GetTemplateStackOpsTx(ctx, tx, s.App, template, version)
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(
          SELECT FROM deploy_template_stack_commands WHERE app_id=$1 AND template_id=$2 AND template_version NOT IN ('',$3)
          UNION ALL SELECT FROM deploy_template_stack_checks WHERE app_id=$1 AND template_id=$2 AND template_version NOT IN ('',$3))`, s.App, template, version).Scan(&b.Config.HasNewerOpsConfig); err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 	if len(b.Members) > 0 {
 		ids := []string{s.Env, s.App, s.ID, template, version, b.Doc.String("executionRunId"), b.Doc.String("templateRevision"), b.Doc.String("groupId")}
@@ -188,35 +154,33 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 		data, _ := json.Marshal([]any{ids, b.Config.StatusChecks})
 		b.Binding = store.TokenDigest(string(data))
 	}
-	if !b.Legacy {
-		if len(b.Members) > 0 {
-			b.CommandTargets = make([]CommandTarget, len(b.Members))
-			cmdIDs := []string{"stack-cmd-binding-v2", s.Env, s.App, s.ID, template, version, b.Doc.String("executionRunId"), b.Doc.String("templateRevision")}
-			for i, m := range b.Members {
-				b.CommandTargets[i] = CommandTarget{
-					MemberID: m.MemberID,
-					HostName: m.HostName,
-					NodeID:   m.NodeID,
-					Address:  m.Address,
-				}
-				// 末尾的 "agent" 是摘要格式的一部分，去掉会让页面已经拿到的绑定摘要全部失效。
-				cmdIDs = append(cmdIDs, m.MemberID, m.NodeID, m.HostName, m.Address, "agent")
+	if len(b.Members) > 0 {
+		b.CommandTargets = make([]CommandTarget, len(b.Members))
+		cmdIDs := []string{"stack-cmd-binding-v2", s.Env, s.App, s.ID, template, version, b.Doc.String("executionRunId"), b.Doc.String("templateRevision")}
+		for i, m := range b.Members {
+			b.CommandTargets[i] = CommandTarget{
+				MemberID: m.MemberID,
+				HostName: m.HostName,
+				NodeID:   m.NodeID,
+				Address:  m.Address,
 			}
-			cmdSpecs, err := buildCommandBindingSnapshotTx(ctx, tx, s.App, b.Config.Commands, lock)
-			if err != nil {
-				return nil, err
-			}
-			cmdData, err := json.Marshal([]any{cmdIDs, cmdSpecs})
-			if err != nil {
-				return nil, err
-			}
-			b.CommandBinding = store.TokenDigest(string(cmdData))
-			b.CommandUnavailableReason = ""
-		} else {
-			b.CommandTargets = []CommandTarget{}
-			if b.CommandUnavailableReason == "" {
-				b.CommandUnavailableReason = modernUnboundCommandUnavailableReason
-			}
+			// 末尾的 "agent" 是摘要格式的一部分，去掉会让页面已经拿到的绑定摘要全部失效。
+			cmdIDs = append(cmdIDs, m.MemberID, m.NodeID, m.HostName, m.Address, "agent")
+		}
+		cmdSpecs, err := buildCommandBindingSnapshotTx(ctx, tx, s.App, b.Config.Commands, lock)
+		if err != nil {
+			return nil, err
+		}
+		cmdData, err := json.Marshal([]any{cmdIDs, cmdSpecs})
+		if err != nil {
+			return nil, err
+		}
+		b.CommandBinding = store.TokenDigest(string(cmdData))
+		b.CommandUnavailableReason = ""
+	} else {
+		b.CommandTargets = []CommandTarget{}
+		if b.CommandUnavailableReason == "" {
+			b.CommandUnavailableReason = commandUnavailableReason
 		}
 	}
 	if b.Doc["opsCheck"] != nil {
@@ -226,27 +190,6 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 		}
 	}
 	return b, nil
-}
-
-// An old entry is a member, not a whole group. Its stored host and address
-// must identify one current agent.
-func (b *OpsBinding) legacyMembers(ctx context.Context, tx *sql.Tx) ([]CheckMember, error) {
-	host, addr := b.Doc.String("hostName"), b.Doc.String("hostIp")
-	if host == "" || addr == "" {
-		return nil, nil
-	}
-	var id string
-	err := tx.QueryRowContext(ctx, `SELECT coalesce(min(n.id),'') FROM node_agents n WHERE n.project_id=$1 AND n.name=$2
-        AND n.address=$3 AND n.disabled_at IS NULL AND n.retired_at IS NULL AND NOT EXISTS (
-          SELECT FROM cmdb_inventory_assets a WHERE a.project_id=$1 AND a.node_id=n.id AND a.retired_at IS NOT NULL)
-        HAVING count(*)=1`, b.Env, host, addr).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return []CheckMember{{MemberID: b.ID, HostName: host, Address: addr, NodeID: id}}, nil
 }
 
 // Only deployment steps from the pinned template may establish membership.
@@ -264,7 +207,6 @@ const opsMembersSQL = `SELECT t.id,t.target_key,n.id,coalesce(n.address,'')
  JOIN node_agents n ON n.id=b.node_id AND n.project_id=$1 AND n.name=b.node_name AND n.environment=b.environment
   AND coalesce(n.address,'')=b.address AND n.token_hash=b.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL
  WHERE t.run_id=$3 AND t.step_id=$4 AND t.target_kind='host' AND t.status='succeeded'
-  AND NOT EXISTS(SELECT FROM cmdb_inventory_assets i WHERE i.project_id=$1 AND i.node_id=n.id AND i.retired_at IS NOT NULL)
  ORDER BY t.target_key COLLATE "C",t.id`
 
 func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v string) ([]CheckMember, error) {
@@ -352,33 +294,6 @@ func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v string) 
 		}
 	}
 	return members, nil
-}
-
-// Only a version recorded in the same application's model can be pinned
-// when creating manual legacy groups and members.
-func pinLegacyVersion(ctx context.Context, tx *sql.Tx, env, app, id, v string) error {
-	var valid bool
-	err := tx.QueryRowContext(ctx, `WITH candidates AS (
-       SELECT payload AS parent,payload AS doc,true AS current FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$2
-       UNION ALL
-       SELECT payload,doc,false FROM deploy_template_versions CROSS JOIN LATERAL jsonb_array_elements(
-          CASE WHEN jsonb_typeof(payload->'versions')='array' THEN payload->'versions' ELSE '[]' END) x(doc) WHERE id=$2
-     )
-     SELECT count(*)>0 AND count(*) FILTER (WHERE NOT current)<=1
-       AND bool_and(coalesce(parent->>'appId'=$1,false) AND NOT EXISTS(
-          SELECT FROM (VALUES(parent),(doc)) parts(obj) CROSS JOIN
-           (VALUES('appId',$1),('appid',$1),('templateId',$2),('amId',$2),('id',$2),
-                  ('envId',$4),('environmentId',$4),('projectId',$4)) expect(k,v)
-          WHERE coalesce(obj->>k,'') NOT IN ('',v)))
-       AND bool_and(coalesce(nullif(doc->>'version',''),$3)=$3 AND coalesce(nullif(doc->>'amVersion',''),$3)=$3)
-     FROM candidates WHERE doc->>'version'=$3 OR doc->>'amVersion'=$3`, app, id, v, env).Scan(&valid)
-	if err != nil {
-		return err
-	}
-	if !valid {
-		return contract.ModelError("无法核实所属模板版本")
-	}
-	return nil
 }
 
 // commandBindingEntry captures only the execution-relevant semantic fields of a

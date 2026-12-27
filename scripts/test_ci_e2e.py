@@ -115,29 +115,29 @@ class CiE2EScriptTest(unittest.TestCase):
             self.assertEqual(good.returncode, 0, good.stderr)
             self.assertEqual(good.stdout.strip(), "OK:1:2")
 
-    def test_check_changes_asserts_array_field_errors_and_dedup(self):
-        src = (SCRIPTS_DIR / "check-changes.mjs").read_text(encoding="utf-8")
+    def test_check_environment_asserts_array_field_errors_and_dedup(self):
+        src = (SCRIPTS_DIR / "check-environment.mjs").read_text(encoding="utf-8")
         self.assertIn("Array.isArray(emptyNodesErr?.error?.details?.fields)", src)
         self.assertIn('f?.field === "nodeIds"', src)
         self.assertIn("reqBody.nodeIds = [n.id, n.id]", src)
         self.assertIn("assert.equal(batch.nodes.length, 1", src)
-        z7 = (SCRIPTS_DIR / "fixtures" / "z7.mjs").read_text(encoding="utf-8")
-        self.assertIn("[...new Set(input.nodeIds)].sort()", z7)
+        fixture = (SCRIPTS_DIR / "fixtures" / "instance.mjs").read_text(encoding="utf-8")
+        self.assertIn("[...new Set(input.nodeIds)].sort()", fixture)
 
-    def test_verify_places_recovery_between_changes_and_rollout(self):
+    def test_verify_places_recovery_between_environment_and_rollout(self):
         src = (SCRIPTS_DIR / "verify").read_text(encoding="utf-8")
-        idx_changes = src.index("node scripts/check-changes.mjs")
+        idx_environment = src.index("node scripts/check-environment.mjs")
         idx_recovery = src.index("node scripts/check-recovery.mjs")
         idx_rollout = src.index("node scripts/check-rollout.mjs")
-        self.assertLess(idx_changes, idx_recovery)
+        self.assertLess(idx_environment, idx_recovery)
         self.assertLess(idx_recovery, idx_rollout)
 
-    def test_check_new_console_tracks_split_menus_and_45_submenus(self):
+    def test_check_new_console_tracks_split_menus_and_submenus(self):
         src = (SCRIPTS_DIR / "check-new-console.cjs").read_text(encoding="utf-8")
         self.assertIn('leaf("rungroups", "运行分组"', src)
         self.assertIn('apiPath: "run-groups", route: "run-groups"', src)
         self.assertIn('leaf("upstreams", "上游服务"', src)
-        self.assertIn('assert.equal(items.flatMap((g) => g.children ?? []).length, 44, "二级菜单数量")', src)
+        self.assertIn('assert.equal(items.flatMap((g) => g.children ?? []).length, 43, "二级菜单数量")', src)
 
     def test_console_paths_follow_current_routes_without_changing_menu_keys(self):
         # No running server or Playwright needed. Read the independent browser expectations.
@@ -154,12 +154,12 @@ class CiE2EScriptTest(unittest.TestCase):
         }
         children = {c["key"]: c for m in menus for c in m.get("children", [])}
         self.assertEqual(len(menus), 11)
-        self.assertEqual(len(children), 44)
+        self.assertEqual(len(children), 43)
         for key, segment in expected.items():
             root = "/console/admin/" if key.startswith("system.") else "/console/env/test/"
             self.assertEqual(children[key]["path"], root + segment, key)
             self.assertEqual(children[key]["href"], root + segment, key)
-        self.assertEqual(children["release.changes"]["marker"], "批次进度")
+        self.assertNotIn("release.changes", children)
 
     def test_verify_wires_restore_versions_and_transient_fixtures_before_backup(self):
         src = (SCRIPTS_DIR / "verify").read_text(encoding="utf-8")
@@ -194,8 +194,6 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
             "id": ver_id,
             "product": product,
             "version": version,
-            "formatVersion": 2,
-            "scope": "platform",
             "status": "ready",
             "manifestSha256": manifest_sha,
         }
@@ -311,8 +309,6 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
                         "id": ver_row["id"],
                         "product": ver_row["product"],
                         "version": ver_row["version"],
-                        "formatVersion": ver_row["formatVersion"],
-                        "scope": ver_row["scope"],
                         "manifestSha256": ver_row["manifestSha256"],
                     }
                     self._send(200, {"items": [item], "total": 1})
@@ -322,8 +318,6 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
                         "id": ver_row["id"],
                         "product": ver_row["product"],
                         "version": ver_row["version"],
-                        "formatVersion": ver_row["formatVersion"],
-                        "scope": ver_row["scope"],
                         "manifestSha256": ver_row["manifestSha256"],
                         "artifacts": [
                             {

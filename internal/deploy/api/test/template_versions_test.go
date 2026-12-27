@@ -274,7 +274,7 @@ func TestTemplateVersionsLegacyPostgres(t *testing.T) {
 	db := h.EnvDB()
 	app := h.EnvServer().LegacyAppID()
 	writeFixture(t, db, `UPDATE deploy_template_versions SET payload=jsonb_set(payload,'{versions,0,deployNum}','7')||'{"extra":9007199254740993}'::jsonb WHERE id=$1`, id)
-	writeFixture(t, db, `INSERT INTO deploy_run_group_versions(id,payload) VALUES ('legacy',jsonb_build_object('appId',$1::text,'groupName','prior','versions',jsonb_build_array(jsonb_build_object('groupVersion','g1','amMembers',jsonb_build_array(jsonb_build_object('amId',$2::text,'amVersion','old'))))))`, app, id)
+	writeFixture(t, db, `INSERT INTO deploy_run_groups(family,id,payload) VALUES ('dp_appgroup_t','pinned',jsonb_build_object('name','prior','members','[]'::jsonb,'versions',jsonb_build_array(jsonb_build_object('version','g1','members',jsonb_build_array(jsonb_build_object('templateId',$1::text,'templateVersion','old'))))))`, id)
 	writeFixture(t, db, `INSERT INTO deploy_run_groups(family,id,payload) VALUES ('dp_appgroup_t','unpinned',jsonb_build_object('name','dynamic','members',jsonb_build_array(jsonb_build_object('templateId',$1::text))))`, id)
 	writeFixture(t, db, `INSERT INTO deploy_template_versions(id,payload) VALUES ('only',jsonb_build_object('appId',$1::text,'amId','only','amName','only','latestVersion','prior','versions','[{"amId":"only","amVersion":"prior","steps":[{"stepName":"one","stepType":"startStep"}]}]'::jsonb))`, app)
 	base := configURL(h)

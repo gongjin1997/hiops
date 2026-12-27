@@ -28,7 +28,6 @@ type Identity struct {
 	Name             string
 	Email            string
 	EmailVerified    bool
-	Groups           []string
 }
 
 type releaseError = httpx.ReleaseError
@@ -44,7 +43,6 @@ type LDAPConfig struct {
 	UsernameAttr   string // default "uid"
 	NameAttr       string // default "cn"
 	EmailAttr      string // default "mail"
-	GroupAttr      string // default "memberOf"
 	InsecureTLS    bool
 }
 
@@ -137,18 +135,6 @@ func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password st
 		}
 		return fallback
 	}
-	allAttr := func(name string) []string {
-		if name == "" {
-			return nil
-		}
-		for k, vals := range attrs {
-			if strings.EqualFold(k, name) {
-				return vals
-			}
-		}
-		return nil
-	}
-
 	uAttr := cfg.UsernameAttr
 	if uAttr == "" {
 		uAttr = "uid"
@@ -161,10 +147,6 @@ func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password st
 	if eAttr == "" {
 		eAttr = "mail"
 	}
-	gAttr := cfg.GroupAttr
-	if gAttr == "" {
-		gAttr = "memberOf"
-	}
 	resolvedUser := firstAttr(uAttr, username)
 	return Identity{
 		Subject:          userDN,
@@ -173,7 +155,6 @@ func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password st
 		Name:             firstAttr(nAttr, resolvedUser),
 		Email:            firstAttr(eAttr, ""),
 		EmailVerified:    true,
-		Groups:           allAttr(gAttr),
 	}, nil
 }
 

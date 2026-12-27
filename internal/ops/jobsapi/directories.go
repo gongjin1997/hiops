@@ -62,7 +62,7 @@ func (s *Service) directoryActor(w http.ResponseWriter, r *http.Request, role st
 	if !ok {
 		return a, false
 	}
-	if store.SubjectTypeFromContext(r.Context()) == store.SubjectTypePersonalToken || a.SubjectType == store.SubjectTypeServiceAccount {
+	if store.SubjectTypeFromContext(r.Context()) == store.SubjectTypePersonalToken {
 		httpx.Fail(w, 403, "收集目录需要本人登录会话")
 		return a, false
 	}

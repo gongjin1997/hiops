@@ -8,30 +8,13 @@ type EnvironmentVersion = ProductVersionListItem & {
   deployment?: { deployedServiceCount?: number; deploying?: boolean }
 }
 
-export function VersionDeployment({
-  row,
-  env,
-  total,
-}: {
-  row: EnvironmentVersion
-  env: string
-  total?: number
-}) {
-  const data = row.deployment
-  if (
-    !data ||
-    typeof data !== 'object' ||
-    Array.isArray(data) ||
-    (row.envId && row.envId !== env) ||
-    (row.scope === 'env_local' && row.envId !== env)
-  ) {
-    return <span>{L.unknown}</span>
-  }
+export function VersionDeployment({ row }: { row: EnvironmentVersion }) {
+  const { deployment: data, serviceCount: total } = row
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return <span>{L.unknown}</span>
   const { deploying, deployedServiceCount: count } = data
   if (deploying === true) return <StatusDot tone="processing">{L.active}</StatusDot>
   if (
     (deploying !== undefined && deploying !== false) ||
-    total === undefined ||
     typeof count !== 'number' ||
     !Number.isSafeInteger(count) ||
     count < 0 ||

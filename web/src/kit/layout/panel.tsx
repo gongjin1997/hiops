@@ -1,10 +1,13 @@
 import * as TabsPrimitive from '@radix-ui/react-tabs'
 import { ChevronDown } from 'lucide-react'
 import * as React from 'react'
-import { ButtonSizeContext } from '@/components/ui/button'
+import { Button, ButtonSizeContext } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { msg } from '@/i18n'
 import { usePhone } from '@/lib/compat/useMedia'
 import { useNavigate } from '@/lib/router'
 import { cn } from '@/lib/utils'
+import { StatusDot } from '../display/status'
 import { Loading } from '../feedback/states'
 import { usePaneSize } from './resize'
 
@@ -122,6 +125,35 @@ export interface PanelProps {
   children?: React.ReactNode
 }
 
+/** 阻止操作的原因可能很长。操作行只占一行，触屏和键盘也能查看全文。 */
+export function PanelReason({ reason }: { reason: string }) {
+  return (
+    <Popover key={reason}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="quiet"
+          size="sm"
+          title={reason}
+          className="min-w-0 max-w-full justify-start font-normal"
+        >
+          <StatusDot tone="warning">{reason}</StatusDot>
+          <ChevronDown aria-hidden />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        side="top"
+        collisionPadding={12}
+        aria-label={msg.common.detail}
+        tabIndex={0}
+        className="max-h-[min(50vh,var(--radix-popover-content-available-height))] max-w-[calc(100vw-24px)] overflow-auto whitespace-pre-wrap text-sm [overflow-wrap:anywhere]"
+      >
+        {reason}
+      </PopoverContent>
+    </Popover>
+  )
+}
+
 const PanelHeight = React.createContext<PanelProps['height']>(undefined)
 /** 外层卡片按什么方式定高：表格据此决定自己是填满还是按内容 */
 export const usePanelHeight = () => React.useContext(PanelHeight)
@@ -225,7 +257,11 @@ export function Panel({
       </PanelHeight.Provider>
       {footer && (
         <footer className="flex min-h-14 shrink-0 flex-wrap items-center justify-end gap-2 border-t px-5 py-2.5 max-md:px-4">
-          {status && <span className="mr-auto text-13 text-muted-foreground">{status}</span>}
+          {status && (
+            <span className="mr-auto min-w-0 max-w-full text-13 text-muted-foreground">
+              {status}
+            </span>
+          )}
           {footer}
         </footer>
       )}

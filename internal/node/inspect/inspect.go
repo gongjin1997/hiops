@@ -180,7 +180,7 @@ func (i inspection) authorize(r *http.Request) error {
 	if i.ControlDB == nil {
 		return errors.New("巡检控制库不可用")
 	}
-	if i.actor.ID == "" || i.env == "" || i.actor.SubjectType == store.SubjectTypeServiceAccount || store.SubjectTypeFromContext(ctx) == store.SubjectTypeServiceAccount {
+	if i.actor.ID == "" || i.env == "" {
 		return denied
 	}
 	var valid bool

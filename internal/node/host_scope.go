@@ -10,7 +10,7 @@ import (
 )
 
 // RequireHostsInEnvironment verifies every host against the environment's
-// nodes, then its inventory, then (if given) its own CMDB. It reports all
+// nodes, then (if given) its own CMDB. It reports all
 // invalid references together so the caller can reject the whole operation.
 func RequireHostsInEnvironment(ctx context.Context, q hostref.Querier, envID string, hosts []string, envQ ...hostref.Querier) error {
 	envID = strings.TrimSpace(envID)

@@ -189,14 +189,14 @@ func TestDeliveryAcceptanceParametersPostgres(t *testing.T) {
 func TestDeliveryAcceptanceLegacyProtectionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	id, path := readyAcceptance(t, h, "旧快照字段分类")
-	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,scope,env_id,format_version,status) VALUES
- ('target','sample','2.0',repeat('2',64),'platform','',2,'ready'),
- ('local','sample','1.0',repeat('1',64),'env_local',$1,1,'ready'),
- ('other','sample','1.0',repeat('3',64),'env_local','elsewhere',1,'ready'),
- ('catalog','catalog','1.0',repeat('4',64),'platform','',2,'ready')`, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status) VALUES
+ ('target','sample','2.0',repeat('2',64),'ready'),
+ ('alternate','sample','1.0',repeat('1',64),'ready'),
+ ('other','sample','9.0',repeat('3',64),'ready'),
+ ('catalog','catalog','1.0',repeat('4',64),'ready')`)
 	planExec(t, h.DB, `INSERT INTO delivery_version_params(id,version_id,param_key,scope,service_name,param_type,sensitive) VALUES
  ('a','target','ENV','environment','','string',true),
- ('b','local','LOCAL','service','web',' Secret ',false),
+ ('b','alternate','LOCAL','service','web',' Secret ',false),
  ('c','other','VISIBLE','environment','','secret',true),
  ('d','catalog','VISIBLE','environment','','secret',true)`)
 	planExec(t, h.DB, `UPDATE delivery_v2_projects SET target_version_id='target',target_version='2.0',param_snapshot_id=$1 WHERE id=$1`, id)
@@ -212,31 +212,31 @@ func TestDeliveryAcceptanceLegacyProtectionPostgres(t *testing.T) {
 	got := report.Snapshot.RedactedParams
 	if len(got) != 4 || !got[0].Sensitive || got[0].Value != "已设置" || !got[1].Sensitive || got[1].Value != "已设置" ||
 		got[2].Sensitive || got[2].Value != "env" || got[3].Sensitive || got[3].Value != "visible" {
-		t.Error("acceptance must use the target ID and visible legacy version labels within the same product and environment")
+		t.Error("acceptance must use the target ID and planned version labels within the same product")
 	}
 }
 
 func TestDeliveryAcceptanceVersionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,scope,env_id,format_version,status) VALUES
- ('ready','sample','1.0',repeat('1',64),'platform','',2,'ready'),
- ('disabled','sample','2.0',repeat('2',64),'platform','',2,'ready'),
- ('local','sample','3.0',repeat('3',64),'env_local',$1,1,'ready'),
- ('different','catalog','4.0',repeat('4',64),'platform','',2,'ready'),
- ('pending','sample','5.0',repeat('5',64),'platform','',2,'importing'),
- ('other','sample','6.0',repeat('6',64),'env_local','not-this-env',1,'ready'),
- ('incomplete','sample','7.0','','platform','',2,'ready')`, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status) VALUES
+ ('ready','sample','1.0',repeat('1',64),'ready'),
+ ('disabled','sample','2.0',repeat('2',64),'ready'),
+ ('alternate','sample','3.0',repeat('3',64),'ready'),
+ ('different','catalog','4.0',repeat('4',64),'ready'),
+ ('pending','sample','5.0',repeat('5',64),'importing'),
+ ('other','different-product','6.0',repeat('6',64),'ready'),
+ ('incomplete','sample','7.0','','ready')`)
 	planExec(t, h.DB, `UPDATE delivery_product_versions SET disabled_at=now() WHERE id='disabled';
  INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,name,service_name,artifact_version,rel_path,sha256,size_bytes)
  SELECT id,id,'component','订单组件','web',version,'component.zip',repeat('a',64),100 FROM delivery_product_versions
- WHERE id IN ('ready','disabled','local','other','different')`)
+ WHERE id IN ('ready','disabled','alternate','other','different')`)
 	for _, tc := range []struct {
 		id, ver  string
 		accepted bool
 	}{
 		{"missing", "0.1", false}, {"ready", "wrong", false}, {"different", "4.0", false},
 		{"pending", "5.0", false}, {"other", "6.0", false}, {"incomplete", "7.0", false},
-		{"ready", "1.0", true}, {"disabled", "2.0", true}, {"local", "3.0", true},
+		{"ready", "1.0", true}, {"disabled", "2.0", true}, {"alternate", "3.0", true},
 	} {
 		t.Run(tc.id+"/"+tc.ver, func(t *testing.T) {
 			id, path := readyAcceptance(t, h, "版本核对-"+tc.id+tc.ver)

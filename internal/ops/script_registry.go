@@ -1,7 +1,6 @@
 package ops
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -9,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -195,12 +193,6 @@ type ScriptPrecheckResult struct {
 	ActionHint   string                 `json:"actionHint,omitempty"`
 	Nodes        []ScriptNodeSyncStatus `json:"nodes"`
 	MissingNodes []string               `json:"missingNodes"`
-}
-
-type LegacyImportResult struct {
-	Imported int            `json:"imported"`
-	Skipped  int            `json:"skipped"`
-	Scripts  []ScriptRecord `json:"scripts"`
 }
 
 // NormalizeScriptStatus enforces a single status semantics across listing, prechecks,
@@ -542,7 +534,7 @@ func RevokeScriptTx(ctx context.Context, tx *sql.Tx, app, id, actor, comment str
 
 // BuildSignedScriptRegistryTx builds and signs the bundle of all approved scripts
 // and revoked script digests for one hiops-agent node using its per-node random signing key.
-func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, project, app, nodeID, nodeEnv string, signingKey []byte, keyVersion int, legacyImported bool) (agentproto.SignedScriptRegistry, error) {
+func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, project, app, nodeID, nodeEnv string, signingKey []byte, keyVersion int) (agentproto.SignedScriptRegistry, error) {
 	rev, err := currentScriptRegistryRevisionTx(ctx, tx, app)
 	if err != nil {
 		return agentproto.SignedScriptRegistry{}, err
@@ -630,7 +622,6 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, project, app, 
 		KeyVersion:     keyVersion,
 		Revision:       rev,
 		IssuedAt:       time.Now().UTC(),
-		LegacyImported: legacyImported,
 		RevokedDigests: revokedDigests,
 		Scripts:        entries,
 	}
@@ -802,114 +793,6 @@ func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, project, app, scri
 	return res, nil
 }
 
-// OpsLegacyScriptEntry describes one legacy host-local script registration entry
-// decoded by POST /environments/{project}/ops/scripts/import-legacy (P5-24 G01).
-type OpsLegacyScriptEntry struct {
-	Application string            `json:"application,omitempty" label:"应用标识" desc:"历史登记条目所属应用标识"`
-	Environment string            `json:"environment,omitempty" label:"部署目标" desc:"历史登记条目所属部署目标"`
-	ExecuteUser string            `json:"executeUser,omitempty" label:"执行账号" desc:"脚本执行系统账号"`
-	Digest      string            `json:"sha256,omitempty" label:"内容摘要" desc:"可选的 64 位 SHA-256 校验摘要" maxLength:"64"`
-	ScriptType  string            `json:"scriptType" label:"脚本类型" desc:"脚本类型，支持 shell 或 python" required:"true" enum:"shell,python"`
-	Content     string            `json:"content,omitempty" label:"脚本内容" desc:"脚本正文；历史登记文件里只写了路径的条目，要先把正文填进来"`
-	ScriptName  string            `json:"scriptName,omitempty" label:"脚本名称" desc:"可选的脚本名称，留空时自动生成" maxLength:"32"`
-	Parameters  map[string]string `json:"parameters,omitempty" label:"参数校验规则" desc:"参数名到正则规则的映射"`
-}
-
-// ImportLegacyNodeScriptRegistryTx imports legacy host-local JSON registration files
-// into ops_script_t as approved scripts during migration (P3-07, 方案 3.7).
-func ImportLegacyNodeScriptRegistryTx(ctx context.Context, tx *sql.Tx, app, actor string, rawJSON []byte) (LegacyImportResult, error) {
-	var out LegacyImportResult
-	var entries []OpsLegacyScriptEntry
-	dec := json.NewDecoder(bytes.NewReader(rawJSON))
-	if err := dec.Decode(&entries); err != nil || dec.Decode(new(any)) != io.EOF || len(entries) == 0 {
-		return out, BasicInvalid("节点历史脚本登记文件格式无效或为空")
-	}
-	if len(entries) > 256 {
-		return out, BasicInvalid("单次导入的脚本数量超过 256 条上限")
-	}
-	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "basic-script:"+app); err != nil {
-		return out, err
-	}
-	rev, err := bumpScriptRegistryRevisionTx(ctx, tx, app)
-	if err != nil {
-		return out, err
-	}
-	for idx, entry := range entries {
-		if entry.Application != "" && entry.Application != app {
-			out.Skipped++
-			continue
-		}
-		st := agentproto.CanonicalScriptType(entry.ScriptType)
-		if st != "shell" && st != "python" {
-			return out, BasicInvalid(fmt.Sprintf("第 %d 条登记脚本类型无效: %s", idx+1, entry.ScriptType))
-		}
-		content := entry.Content
-		if strings.TrimSpace(content) == "" {
-			return out, BasicInvalid(fmt.Sprintf("第 %d 条登记脚本缺少正文", idx+1))
-		}
-		computed := agentproto.ScriptContentDigest(content)
-		if entry.Digest != "" && !strings.EqualFold(entry.Digest, computed) {
-			return out, BasicInvalid(fmt.Sprintf("第 %d 条登记脚本内容与声明摘要不符", idx+1))
-		}
-		var existingID, existingStatus, existingDigest string
-		err := tx.QueryRowContext(ctx, `SELECT id, coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND lower(type)=$2 AND (sha256=$3 OR content=$4) LIMIT 1`, app, st, computed, content).Scan(&existingID, &existingStatus, &existingDigest)
-		if err == nil && existingID != "" {
-			// If already approved with matching digest, skip mutating security fields (idempotent & preserves trigger guard).
-			if NormalizeScriptStatus(existingStatus) != ScriptStatusApproved || !strings.EqualFold(strings.TrimSpace(existingDigest), computed) {
-				rulesJSON, _ := json.Marshal(nonNilMap(entry.Parameters))
-				_, uerr := tx.ExecContext(ctx, `UPDATE ops_scripts
- SET sha256=$3, execute_user=CASE WHEN coalesce(execute_user,'')='' THEN $4 ELSE execute_user END,
-     param_rules=CASE WHEN param_rules='{}'::jsonb THEN $5::jsonb ELSE param_rules END,
-     script_status='approved', approved_by=CASE WHEN coalesce(approved_by,'')='' THEN $6::text ELSE approved_by END,
-     approved_at=coalesce(approved_at,now()), registry_revision=$7, last_updated_by=$6::text, last_updated_date=now()
- WHERE appid=$1 AND id=$2`, app, existingID, computed, strings.TrimSpace(entry.ExecuteUser), string(rulesJSON), actor, rev)
-				if uerr != nil {
-					return out, uerr
-				}
-			}
-			rec, gerr := GetScriptTx(ctx, tx, app, existingID)
-			if gerr != nil {
-				return out, gerr
-			}
-			out.Skipped++
-			out.Scripts = append(out.Scripts, rec)
-			continue
-		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return out, err
-		}
-		name := strings.TrimSpace(entry.ScriptName)
-		if name == "" || !dictName.MatchString(name) {
-			name = fmt.Sprintf("migrated-%s-%d", computed[:8], idx+1)
-		}
-		if len([]rune(name)) > 32 {
-			name = string([]rune(name)[:32])
-		}
-		var rawID [16]byte
-		_, _ = rand.Read(rawID[:])
-		id := hex.EncodeToString(rawID[:])
-		rules := nonNilMap(entry.Parameters)
-		rulesJSON, _ := json.Marshal(rules)
-		legacyParams := legacyParamListFromRules(rules)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO ops_scripts
- (id,appid,script_name,script_desc,type,content,sha256,execute_user,parameters,param_rules,grade,script_status,approved_by,approved_at,approval_comment,registry_revision,created_by,created_date,last_updated_by,last_updated_date)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,'ordinary','approved',$11::text,now(),'迁移自节点历史登记文件',$12,$11::text,now(),$11::text,now())`, id, app, name, "迁移导入自节点历史登记文件", st, content, computed, strings.TrimSpace(entry.ExecuteUser),
-			legacyParams, string(rulesJSON), actor, rev); err != nil {
-			return out, err
-		}
-		rec, err := GetScriptTx(ctx, tx, app, id)
-		if err != nil {
-			return out, err
-		}
-		out.Imported++
-		out.Scripts = append(out.Scripts, rec)
-	}
-	if err := MarkLegacyScriptsImportedTx(ctx, tx, app); err != nil {
-		return out, err
-	}
-	return out, nil
-}
-
 func legacyParamListFromRules(rules map[string]string) string {
 	list := make([]map[string]string, 0, len(rules))
 	keys := make([]string, 0, len(rules))
@@ -922,13 +805,6 @@ func legacyParamListFromRules(rules map[string]string) string {
 	}
 	raw, _ := json.Marshal(list)
 	return string(raw)
-}
-
-func nonNilMap(in map[string]string) map[string]string {
-	if in == nil {
-		return map[string]string{}
-	}
-	return in
 }
 
 // verifyAgentTargetsScriptSyncedTx enforces submit-time target-node pre-check for

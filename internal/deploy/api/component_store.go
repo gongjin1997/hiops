@@ -188,6 +188,9 @@ func (s *Service) saveComponent(w http.ResponseWriter, r *http.Request, op strin
 		httpx.FailFields(w, issues)
 		return
 	}
+	if !(templateScope{scope.env, scope.app}).checkRepositoryFiles(w, r, tx, scope.actor, in.Steps) {
+		return
+	}
 	var duplicateCode, duplicateName bool
 	err = tx.QueryRowContext(r.Context(), `SELECT coalesce(bool_or(btrim(payload->>'code')=$5),false),
  coalesce(bool_or(btrim(payload->>'name')=$6),false) FROM deploy_templates

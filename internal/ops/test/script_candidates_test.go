@@ -135,7 +135,7 @@ func TestOpsScriptCandidatesOpenAPIAndRouteContractOffline(t *testing.T) {
 		t.Fatal("OpenAPI missing ScriptCandidateItem schema")
 	}
 	props, _ := schema["properties"].(map[string]any)
-	for _, forbidden := range []string{"content", "paramRules", "outputs", "sha256", "approvedSha256", "executeUser"} {
+	for _, forbidden := range []string{"content", "paramRules", "sha256", "approvedSha256", "executeUser"} {
 		if _, exists := props[forbidden]; exists {
 			t.Fatalf("ScriptCandidateItem schema must NOT expose %q", forbidden)
 		}
@@ -255,8 +255,8 @@ func TestOpsScriptCandidatesResolutionEdgeCasesPaginationAndRevocationPostgres(t
 	insertScript := func(ns, id, appID, name, desc, typ, content, sha, status string, createdAt *time.Time) {
 		t.Helper()
 		q := `INSERT INTO "` + ns + `".ops_scripts
-(id, appid, script_name, script_desc, type, content, sha256, execute_user, param_rules, outputs, grade, script_status, created_date)
-VALUES ($1,$2,$3,$4,$5,$6,$7,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::jsonb,'["out_secret"]'::jsonb,'ordinary',$8,$9)`
+(id, appid, script_name, script_desc, type, content, sha256, execute_user, param_rules, grade, script_status, created_date)
+VALUES ($1,$2,$3,$4,$5,$6,$7,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::jsonb,'ordinary',$8,$9)`
 		if _, err := db.ExecContext(ctx, q, id, appID, name, desc, typ, content, sha, status, createdAt); err != nil {
 			t.Fatalf("insert script %s (%s): %v", id, name, err)
 		}
@@ -320,7 +320,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::j
 			t.Fatalf("missing Cache-Control: no-store, got %q", cc)
 		}
 		rawBody := rec.Body.String()
-		for _, leak := range []string{"SECRET_BODY_MARKER_9911", "SECRET_PARAM_MARKER_9922", "out_secret", `"content"`, `"paramRules"`, `"outputs"`, `"sha256"`, `"approvedSha256"`, `"executeUser"`} {
+		for _, leak := range []string{"SECRET_BODY_MARKER_9911", "SECRET_PARAM_MARKER_9922", `"content"`, `"paramRules"`, `"sha256"`, `"approvedSha256"`, `"executeUser"`} {
 			if strings.Contains(rawBody, leak) {
 				t.Fatalf("candidate payload leaked forbidden token %q: %s", leak, rawBody)
 			}
@@ -552,8 +552,8 @@ func TestOpsScriptCandidatesWhitespaceTrimSpaceParityPostgres(t *testing.T) {
 	insert := func(id, name, desc, sha, status string) {
 		t.Helper()
 		q := `INSERT INTO "` + mainNS + `".ops_scripts
-(id, appid, script_name, script_desc, type, content, sha256, execute_user, param_rules, outputs, grade, script_status, created_date)
-VALUES ($1,$2,$3,$4,'shell',$5,$6,'opsuser','{}'::jsonb,'[]'::jsonb,'ordinary',$7,$8)`
+(id, appid, script_name, script_desc, type, content, sha256, execute_user, param_rules, grade, script_status, created_date)
+VALUES ($1,$2,$3,$4,'shell',$5,$6,'opsuser','{}'::jsonb,'ordinary',$7,$8)`
 		if _, err := db.ExecContext(ctx, q, id, seeded.AppID, name, desc, body, sha, status, t1); err != nil {
 			t.Fatalf("insert %s (%q): %v", id, name, err)
 		}

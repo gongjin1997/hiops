@@ -18,37 +18,33 @@ import (
 	"hiops/internal/httpx"
 
 	"hiops/internal/iam/perm"
-	"hiops/internal/release"
 )
 
-// Service provides unified execution record listing and detail views across all five execution engines (方案 6.7).
+// Service provides unified execution record listing and detail views across every execution engine (方案 6.7).
 type Service struct {
 	Trends TrendService
 	DB     *sql.DB
 	Routes *httpx.RouteRegistry
 
-	ProjectAuth           func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	ReadJobDetail         func(context.Context, *sql.Tx, string) (execution.RecordDetail, error)
-	ReadStackDetail       func(context.Context, *sql.Tx, string) (execution.RecordDetail, error)
-	ReadEngineeringDetail func(context.Context, *sql.Tx, string, func(string) string) (execution.RecordDetail, error)
-	ReadReleaseDetail     func(ctx context.Context, project, id string) (release.ReleaseRecord, error)
-	KernelEvents          func(w http.ResponseWriter, r *http.Request, project, runID string)
+	ProjectAuth   func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	ReadJobDetail func(context.Context, *sql.Tx, string) (execution.RecordDetail, error)
+	KernelEvents  func(w http.ResponseWriter, r *http.Request, project, runID string)
 }
 
 const (
-	ExecTypeOpsJob         = "ops_job"
-	ExecTypeDeployStack    = "deploy_stack"
-	ExecTypeRelease        = "release"
-	ExecTypeEngineeringRun = "engineering_run"
-	ExecTypeWorkflowRun    = "workflow_run"
+	ExecTypeOpsJob       = "ops_job"
+	ExecTypeDeployStack  = "deploy_stack"
+	ExecTypeRelease      = "release"
+	ExecTypeDeliveryPlan = "delivery_plan"
+	ExecTypeWorkflowRun  = "workflow_run"
 )
 
 var validExecutionTypes = map[string]string{
-	ExecTypeOpsJob:         "运维作业",
-	ExecTypeDeployStack:    "部署堆栈",
-	ExecTypeRelease:        "发布记录",
-	ExecTypeEngineeringRun: "交付工程执行",
-	ExecTypeWorkflowRun:    "编排运行",
+	ExecTypeOpsJob:       "运维作业",
+	ExecTypeDeployStack:  "部署堆栈",
+	ExecTypeRelease:      "发布记录",
+	ExecTypeDeliveryPlan: "交付工程执行",
+	ExecTypeWorkflowRun:  "编排运行",
 }
 
 // ExecutionStatusEntry defines one canonical status in the platform-wide status dictionary (方案 6.7).
@@ -404,11 +400,11 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	filtered := make(executionPage, 0, limit)
 	total := 0
 	countsByType := map[string]int{
-		ExecTypeOpsJob:         0,
-		ExecTypeDeployStack:    0,
-		ExecTypeRelease:        0,
-		ExecTypeEngineeringRun: 0,
-		ExecTypeWorkflowRun:    0,
+		ExecTypeOpsJob:       0,
+		ExecTypeDeployStack:  0,
+		ExecTypeRelease:      0,
+		ExecTypeDeliveryPlan: 0,
+		ExecTypeWorkflowRun:  0,
 	}
 	_, _, err = s.Trends.visitIndependent(ctx, tx, window, onHost, func(it ExecutionRecordView) {
 		if !selectedTypes[it.Type] {
@@ -475,7 +471,7 @@ func mapKernelKindToExecType(kind string) string {
 	case execution.KindTemplate, execution.KindContainerDeploy:
 		return ExecTypeDeployStack
 	case execution.KindDeliveryPlan:
-		return ExecTypeEngineeringRun
+		return ExecTypeDeliveryPlan
 	case execution.KindRelease:
 		return ExecTypeRelease
 	case execution.KindWorkflow:
@@ -497,31 +493,13 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 	project := r.PathValue("project")
 	execType := strings.TrimSpace(r.PathValue("type"))
 	id := strings.TrimSpace(r.PathValue("id"))
-	if _, ok := validExecutionTypes[execType]; !ok {
+	// The execution kernel serves deployments and delivery runs, and the release API serves releases.
+	if execType != ExecTypeWorkflowRun && execType != ExecTypeOpsJob {
 		httpx.Fail(w, http.StatusBadRequest, "不支持的执行记录类型")
 		return
 	}
 	if id == "" {
 		httpx.Fail(w, http.StatusBadRequest, "缺少执行记录编号")
-		return
-	}
-
-	if execType == ExecTypeRelease {
-		detail, err := s.ReadReleaseDetail(ctx, project, id)
-		if errors.Is(err, sql.ErrNoRows) {
-			httpx.Fail(w, http.StatusNotFound, "发布执行记录不存在")
-			return
-		}
-		if err != nil {
-			httpx.ReadError(w, r, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"type":   ExecTypeRelease,
-			"id":     id,
-			"status": NormalizeExecutionStatus(detail.Status),
-			"detail": detail,
-		})
 		return
 	}
 
@@ -537,19 +515,12 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 	} else {
 		err = s.Trends.InEnvironment(ctx, tx, project, func() error {
 			var readErr error
-			switch execType {
-			case ExecTypeOpsJob:
-				detail, readErr = s.ReadJobDetail(ctx, tx, id)
-			case ExecTypeDeployStack:
-				detail, readErr = s.ReadStackDetail(ctx, tx, id)
-			case ExecTypeEngineeringRun:
-				detail, readErr = s.ReadEngineeringDetail(ctx, tx, id, NormalizeExecutionStatus)
-			}
+			detail, readErr = s.ReadJobDetail(ctx, tx, id)
 			return readErr
 		})
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		msg := map[string]string{ExecTypeWorkflowRun: "编排运行记录不存在", ExecTypeOpsJob: "运维作业记录不存在", ExecTypeDeployStack: "部署堆栈执行记录不存在", ExecTypeEngineeringRun: "交付工程执行记录不存在"}
+		msg := map[string]string{ExecTypeWorkflowRun: "编排运行记录不存在", ExecTypeOpsJob: "运维作业记录不存在"}
 		httpx.Fail(w, http.StatusNotFound, msg[execType])
 		return
 	}

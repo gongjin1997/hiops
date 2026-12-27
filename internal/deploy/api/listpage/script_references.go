@@ -108,7 +108,7 @@ func (q referenceQuery) authorized(w http.ResponseWriter, ctx context.Context, t
 		httpx.InternalError(w, err)
 		return false
 	}
-	if !member || a.SubjectType == store.SubjectTypeServiceAccount || store.SubjectTypeFromContext(ctx) == store.SubjectTypeServiceAccount {
+	if !member {
 		httpx.Fail(w, 404, "环境不存在或尚未授权")
 		return false
 	}

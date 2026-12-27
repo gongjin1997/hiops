@@ -21,14 +21,13 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A later local import for another environment and an import in progress
-	// must not become defaults for this product.
-	exec(`INSERT INTO delivery_product_versions(id,product,version,format_version,scope,env_id,status,manifest_sha256,created_at) VALUES
- ('shared','app','1',2,'platform','','ready',repeat('a',64),now()-interval '3 hours'),
- ('own','app','2',1,'env_local',$1,'ready',repeat('b',64),now()-interval '2 hours'),
- ('other','app','3',1,'env_local','unrelated','ready',repeat('c',64),now()-interval '1 hour'),
- ('pending','app','4',1,'env_local',$1,'importing',repeat('d',64),now())`, h.EnvID)
-	for _, id := range []string{"shared", "own", "other", "pending"} {
+	// Use the latest completed version of this product, ignoring unrelated and pending imports.
+	exec(`INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256,created_at) VALUES
+ ('shared','app','1','ready',repeat('a',64),now()-interval '3 hours'),
+ ('latest','app','2','ready',repeat('b',64),now()-interval '2 hours'),
+ ('other','other-product','3','ready',repeat('c',64),now()-interval '1 hour'),
+ ('pending','app','4','importing',repeat('d',64),now())`)
+	for _, id := range []string{"shared", "latest", "other", "pending"} {
 		for _, name := range []string{"web", "api", "unbound", "corrupt"} {
 			source := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: " + name + "}\ndata: {value: " + id + "}\n"
 			digest := shaHex(source)
@@ -65,7 +64,7 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 		return id
 	}
 	save("", "web", "corrupt")
-	web := check("web", "own", 1)
+	web := check("web", "latest", 1)
 	check("unbound", "", 0)
 	check("corrupt", "", 0)
 	save("shared", "api")
@@ -74,28 +73,18 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	save("shared", "web")
-	check("web", "own", 1)
-	foreign, err := h.Server.ProductVersionService().GetVersionForEnv(ctx, "unrelated", "other")
-	if err != nil || foreign.Scope != version.ScopeEnvLocal {
-		t.Fatalf("foreign fixture: %v", err)
-	}
-	if err := k8s.ProposeManifestsOnVersionImport(ctx, h.DB, foreign, "actor"); err != nil {
-		t.Fatal(err)
-	}
-	if err := k8s.ProposeManifestsForEnv(ctx, h.DB, h.EnvID, foreign, "actor"); err == nil {
-		t.Fatal("accepted retry of another environment's local version")
-	}
-	own, err := h.Server.ProductVersionService().GetVersionForEnv(ctx, h.EnvID, "own")
+	check("web", "latest", 1)
+	latest, err := h.Server.ProductVersionService().GetReadyVersion(ctx, "latest")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := k8s.ProposeManifestsForEnv(ctx, h.DB, h.EnvID, own, "actor"); err == nil || !strings.Contains(err.Error(), "同步") {
+	if err := k8s.ProposeManifestsForEnv(ctx, h.DB, h.EnvID, latest, "actor"); err == nil || !strings.Contains(err.Error(), "同步") {
 		t.Fatalf("damaged planned file not reported: %v", err)
 	}
-	check("web", "own", 1)
+	check("web", "latest", 1)
 	check("corrupt", "", 0)
-	// The valid local api baseline can be proposed in addition to the shared one.
-	check("api", "own", 2)
+	// The latest API proposal coexists with the first version.
+	check("api", "latest", 2)
 }
 
 func TestManifestProposalRecoveryPostgres(t *testing.T) {

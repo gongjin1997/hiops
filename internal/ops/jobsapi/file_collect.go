@@ -22,7 +22,7 @@ func (s *Service) startCollection(w http.ResponseWriter, r *http.Request, actor 
 		return
 	}
 	// Existing node work does not carry a token lease to revalidate at handoff.
-	if store.SubjectTypeFromContext(ctx) == store.SubjectTypePersonalToken || actor.SubjectType == store.SubjectTypeServiceAccount {
+	if store.SubjectTypeFromContext(ctx) == store.SubjectTypePersonalToken {
 		httpx.Fail(w, http.StatusForbidden, "文件收集需要本人登录会话")
 		return
 	}
@@ -49,8 +49,7 @@ func (s *Service) startCollection(w http.ResponseWriter, r *http.Request, actor 
 		return
 	}
 	defer tx.Rollback()
-	// executeUser from older clients is ignored. Each node reads with the
-	// account its node program runs as (2026-12-15).
+	// Each node reads with the account its node program runs as.
 	p := collect.Plan{Collection: options, Hosts: req.Hosts, Path: req.Path, Confirm: req.ConfirmEnvironment}
 	err = p.Check(ctx, tx, env, actor.ID, s.CredentialKey, &fe)
 	switch {
@@ -119,7 +118,7 @@ func (s *Service) downloadCollection(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if store.SubjectTypeFromContext(r.Context()) == store.SubjectTypePersonalToken || actor.SubjectType == store.SubjectTypeServiceAccount {
+	if store.SubjectTypeFromContext(r.Context()) == store.SubjectTypePersonalToken {
 		httpx.Fail(w, 403, "文件下载需要本人登录会话")
 		return
 	}

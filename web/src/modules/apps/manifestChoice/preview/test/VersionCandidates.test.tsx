@@ -21,16 +21,12 @@ const source = {
   product: 'sample',
   version: 'Build.Tail',
   name: 'End %_Note',
-  scope: 'platform',
-  envId: '',
 }
 const local = {
   id: 'v-221',
   product: 'sample',
   version: 'release-221',
   name: '',
-  scope: 'env_local',
-  envId: 'main',
 }
 const request = { current: () => true, signal: new AbortController().signal }
 const permissions = [
@@ -195,8 +191,6 @@ it.each([403, 404])('续页拒绝 %i 清空候选并隐藏原错误', async (sta
 
 it.each([
   { items: [local, local] },
-  { items: [{ ...local, envId: 'lab' }] },
-  { items: [{ ...source, envId: 'main' }] },
   { items: [{ ...source, status: 'draft' }] },
   { items: [{ ...local, content: 'private' }] },
   { items: [local, { ...local, id: 'v-220', product: 'other' }] },

@@ -126,7 +126,7 @@ func TestInventorySingleBatchParityPostgres(t *testing.T) {
 			LastCheckStatus: "passed", LastCheckAt: &checked,
 		},
 		{EnvID: h.EnvID, ServiceName: "ledger", TargetKey: "container:two", TargetKind: "container",
-			Product: "checkout", Version: "v3", VersionID: "third", RunningReplicas: 3, RunningSpec: map[string]string{"code": "值,一"}, SourceStatus: site.LedgerSourceInferred},
+			Product: "checkout", Version: "v3", VersionID: "third", RunningReplicas: 3, RunningSpec: map[string]string{"code": "值,一"}},
 	}
 	next := []site.LiveInventoryEntry{
 		{EnvID: h.EnvID, ServiceName: "ledger", TargetKey: "order,1", Version: "v2", VersionID: "second", LastExecutionID: "r2"},
@@ -159,7 +159,7 @@ func TestInventorySingleBatchParityPostgres(t *testing.T) {
 		}
 		execute("RELEASE SAVEPOINT before_inventory")
 	}
-	if first[0].RunningReplicas != -1 || first[0].TargetKind != "" || first[0].SourceStatus != "" {
+	if first[0].RunningReplicas != -1 || first[0].TargetKind != "" {
 		t.Fatal("write changed caller's input")
 	}
 }

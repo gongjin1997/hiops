@@ -180,16 +180,15 @@ def load_version_records(read_sql, state_dir: Path, product: str, version: str) 
         raise AssertionError(f"invalid sample product/version identifier: {product!r} {version!r}")
     ver_sql = (
         "SELECT json_build_object("
-        "'id', id, 'product', product, 'version', version, 'formatVersion', format_version, "
-        "'scope', scope, 'status', status, 'manifestSha256', manifest_sha256"
+        "'id', id, 'product', product, 'version', version, 'status', status, 'manifestSha256', manifest_sha256"
         ")::text FROM delivery_product_versions "
-        f"WHERE product = '{product}' AND version = '{version}' AND scope = 'platform'"
+        f"WHERE product = '{product}' AND version = '{version}'"
     )
     raw_ver = read_sql(state_dir, ver_sql)
     if not raw_ver:
         raise AssertionError(f"missing delivery_product_versions record for {product} {version} in {state_dir}")
     ver = json.loads(raw_ver)
-    if ver.get("status") != "ready" or ver.get("formatVersion") != 2 or ver.get("scope") != "platform":
+    if ver.get("status") != "ready":
         raise AssertionError(f"unexpected version row in {state_dir}: {ver}")
     ver_id = str(ver.get("id") or "")
     if not IDENT_RE.fullmatch(ver_id):

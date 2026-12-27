@@ -12,11 +12,11 @@ import (
 // MaskSnapshotParamsTx applies the union of the plan's version declarations
 // to the display copy only. Saved values and older snapshots can predate a
 // change of classification. Some historical plans only have version labels.
-func MaskSnapshotParamsTx(ctx context.Context, tx *sql.Tx, envID, product string, ids, labels []string, entries []ParamSnapshotEntry) error {
+func MaskSnapshotParamsTx(ctx context.Context, tx *sql.Tx, product string, ids, labels []string, entries []ParamSnapshotEntry) error {
 	if len(entries) == 0 {
 		return nil
 	}
-	defs, err := snapshotDefinitionsTx(ctx, tx, envID, product, ids, labels, false)
+	defs, err := snapshotDefinitionsTx(ctx, tx, product, ids, labels, false)
 	if err != nil {
 		return err
 	}
@@ -24,18 +24,18 @@ func MaskSnapshotParamsTx(ctx context.Context, tx *sql.Tx, envID, product string
 	return nil
 }
 
-func snapshotDefinitionsTx(ctx context.Context, tx *sql.Tx, envID, product string, ids, labels []string, includeDefaults bool) (map[string][]version.ParamDefinition, error) {
+func snapshotDefinitionsTx(ctx context.Context, tx *sql.Tx, product string, ids, labels []string, includeDefaults bool) (map[string][]version.ParamDefinition, error) {
 	if len(ids) == 0 && len(labels) == 0 {
 		return nil, nil
 	}
 	// Historical declarations still protect the display even when a
 	// version is no longer ready. Read values only when freezing a new run.
 	rows, err := tx.QueryContext(ctx, `SELECT p.version_id,p.scope,p.service_name,p.param_key,p.param_type,p.sensitive,
- CASE WHEN $5 AND v.status='ready' THEN p.default_value ELSE '' END
+ CASE WHEN $4 AND v.status='ready' THEN p.default_value ELSE '' END
  FROM delivery_version_params p JOIN delivery_product_versions v ON v.id=p.version_id
- WHERE v.product=$2 AND (v.scope='platform' OR (v.scope='env_local' AND v.env_id=$1))
- AND (v.id=ANY($3::text[]) OR v.version=ANY($4::text[]))
- ORDER BY p.version_id,p.scope,p.service_name,p.param_key`, envID, product, pq.Array(ids), pq.Array(labels), includeDefaults)
+ WHERE v.product=$1
+ AND (v.id=ANY($2::text[]) OR v.version=ANY($3::text[]))
+ ORDER BY p.version_id,p.scope,p.service_name,p.param_key`, product, pq.Array(ids), pq.Array(labels), includeDefaults)
 	if err != nil {
 		return nil, err
 	}

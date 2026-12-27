@@ -406,7 +406,7 @@ AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 			return readTx.QueryRowContext(ctx, `SELECT coalesce(storage_kind,'inline'), coalesce(storage_location,''),
  CASE WHEN storage_kind='inline' AND body IS NOT NULL THEN octet_length(body) ELSE size_bytes END,
  lower(coalesce(digest,'')), CASE WHEN storage_kind='inline' THEN body ELSE NULL END
- FROM software_artifacts WHERE id=$1 AND project_id=$2 AND artifact_type IN ('release','kitting','repository','manual_upload')`, artifact, agent.Project).
+ FROM software_artifacts WHERE id=$1 AND project_id=$2 AND artifact_type IN ('release','kitting')`, artifact, agent.Project).
 				Scan(&storageKind, &storageLocation, &storedSize, &storedDigest, &body)
 		})
 		if err == nil {
