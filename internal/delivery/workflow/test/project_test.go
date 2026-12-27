@@ -390,12 +390,24 @@ func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
 					}
 					read(t, id, mode, false)
 				}
-				for _, reason := range []string{"首次说明", "重放不能覆盖"} {
-					if err := apply(id, mode, reason); err != nil {
-						t.Fatal(err)
+				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET attempt_count=2 WHERE id=$1", id)
+				body := map[string]any{"planItemId": id, "reason": "首次说明", "expectedExecutionRunId": "", "expectedVerifyRunId": ""}
+				for _, old := range []int{0, 1} {
+					body["expectedAttemptCount"] = old
+					resp := h.DoRaw(http.MethodPost, path, body, nil)
+					resp.Body.Close()
+					if resp.StatusCode != http.StatusConflict {
+						t.Fatalf("same run, stale attempt %d got %d", old, resp.StatusCode)
 					}
-					read(t, id, mode, true)
+					read(t, id, mode, false)
 				}
+				body["expectedAttemptCount"] = 2
+				h.API(http.MethodPost, path, body, http.StatusOK, nil)
+				read(t, id, mode, true)
+				if err := apply(id, mode, "重放不能覆盖"); err != nil {
+					t.Fatal(err)
+				}
+				read(t, id, mode, true)
 			})
 		}
 	}

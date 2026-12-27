@@ -35,7 +35,7 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 		read("forceStop", "旧版停止选项须为布尔值", new(bool))
 	}
 	if action == "skip" || action == "waive" {
-		fields = append(fields, "expectedExecutionRunId", "expectedVerifyRunId")
+		fields = append(fields, "expectedExecutionRunId", "expectedVerifyRunId", "expectedAttemptCount")
 	}
 	body.Only(fields...)
 	text := func(key, label string) string {
@@ -55,6 +55,10 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 	if body.Has("expectedVerifyRunId") {
 		id := text("expectedVerifyRunId", "当前调测编号")
 		req.ExpectedVerifyRunID = &id
+	}
+	read("expectedAttemptCount", "计划项尝试次数须为非负整数", &req.ExpectedAttemptCount)
+	if req.ExpectedAttemptCount != nil && *req.ExpectedAttemptCount < 0 {
+		body.Reject("expectedAttemptCount", "计划项尝试次数须为非负整数")
 	}
 	req.PlanItemID = text("planItemId", "计划项编号")
 	req.StepKey = text("stepKey", "步骤键")

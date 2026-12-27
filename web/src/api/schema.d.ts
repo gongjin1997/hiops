@@ -114,6 +114,7 @@ export interface AcknowledgeExternalEventsRequest {
 export interface ActionRequest {
   batchSize?: number;
   confirmEnvironment?: string;
+  expectedAttemptCount?: number;
   expectedExecutionRunId?: string;
   expectedVerifyRunId?: string;
   failureTolerancePercent?: number;

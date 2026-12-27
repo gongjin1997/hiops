@@ -377,6 +377,7 @@ type UpdateProjectConfigRequest struct {
 
 // ActionRequest carries optional parameters for imperative project commands.
 type ActionRequest struct {
+	ExpectedAttemptCount    *int     `json:"expectedAttemptCount,omitempty" label:"当前计划项尝试次数"`
 	ExpectedExecutionRunID  *string  `json:"expectedExecutionRunId,omitempty" label:"当前执行编号"`
 	ExpectedVerifyRunID     *string  `json:"expectedVerifyRunId,omitempty" label:"当前调测编号"`
 	PlanItemID              string   `json:"planItemId,omitempty" label:"计划项编号"`

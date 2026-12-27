@@ -23,6 +23,7 @@ func (it *PlanItem) checkFailed() bool {
 }
 
 type waiverItem struct {
+	attemptCount                                       int
 	id, service, action, execStatus, chkStatus, reason string
 	waived                                             bool
 	dependsOn                                          []string
@@ -31,7 +32,7 @@ type waiverItem struct {
 // Only a skip affects dependent services. A waiver needs just one row.
 // Lock the skip set in plan order and retain the target by index.
 func lockWaiverItemsTx(ctx context.Context, tx *sql.Tx, envID, projectID, itemID string, skip bool) ([]waiverItem, *waiverItem, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,service_name,action,execution_status,check_status,reason,waived,depends_on
+	rows, err := tx.QueryContext(ctx, `SELECT id,service_name,action,execution_status,check_status,reason,waived,attempt_count,depends_on
  FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 AND ($3 OR id=$4)
  ORDER BY seq,id FOR UPDATE`, envID, projectID, skip, itemID)
 	if err != nil {
@@ -43,7 +44,7 @@ func lockWaiverItemsTx(ctx context.Context, tx *sql.Tx, envID, projectID, itemID
 	for rows.Next() {
 		var it waiverItem
 		var raw []byte
-		if err := rows.Scan(&it.id, &it.service, &it.action, &it.execStatus, &it.chkStatus, &it.reason, &it.waived, &raw); err != nil {
+		if err := rows.Scan(&it.id, &it.service, &it.action, &it.execStatus, &it.chkStatus, &it.reason, &it.waived, &it.attemptCount, &raw); err != nil {
 			return nil, nil, err
 		}
 		if skip && json.Unmarshal(raw, &it.dependsOn) != nil {
@@ -149,6 +150,10 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 	allItems, target, err := lockWaiverItemsTx(ctx, tx, envID, projectID, planItemID, mode == "skip")
 	if err != nil {
 		return Project{}, err
+	}
+	// RetryRun may reuse an execution ID but always increments the item's attempt count.
+	if req.ExpectedAttemptCount != nil && *req.ExpectedAttemptCount != target.attemptCount {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "该计划项已重试，请核对最新结果后再操作"}
 	}
 	if target.execStatus == execution.StatusRunning {
 		return Project{}, &GateError{
