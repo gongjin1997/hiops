@@ -246,3 +246,124 @@ func TestB24P520GuardPendingRollout(t *testing.T) {
 		}
 	}
 }
+
+// A successful PATCH followed by a failed storage write must be recoverable
+// through Query. Sending the manifest again is a second external action.
+func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
+	for _, kind := range []string{execution.KindContainerDeploy, execution.KindDeliveryPlan} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := t.Context()
+			fake := newFakeK8sServer("test-only")
+			defer fake.close()
+			h := newRolloutHarness(t, fake.srv.URL)
+			svc := h.Server.ExecutionService()
+			cfg, _, _ := strings.Cut(manifestV1, "---")
+			patches := func() int { fake.mu.Lock(); defer fake.mu.Unlock(); return fake.patchHits }
+			managed := kind == execution.KindDeliveryPlan
+			var in map[string]any
+			if err := json.Unmarshal(rolloutInput(t, h, cfg), &in); err != nil {
+				t.Fatal(err)
+			}
+			in["managedByWorkflow"], in["product"], in["replicas"], in["spec"] = managed, "rollout", 3, map[string]string{"setting": "a"}
+			input, err := json.Marshal(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			project := ""
+			if managed {
+				project = "snapshot-retry"
+			}
+			run, err := svc.CreateRun(ctx, execution.CreateRunRequest{EnvID: h.EnvID, Kind: kind, SourceRef: project, Steps: []execution.StepSpec{{Key: "web-a", ExecutorType: "containerDeploy", Input: input, Policy: execution.StepPolicy{RetryCount: 2}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			exec := func(q string, args ...any) {
+				t.Helper()
+				if _, err := h.DB.ExecContext(ctx, q, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if managed {
+				exec(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,execution_run_id) VALUES($1,$2,'pending','rollout','deploy','running',$3)`, project, h.EnvID, run.ID)
+				exec(`INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,target_kind,action,execution_id,execution_step_id,replicas,spec)
+ VALUES('item',$1,$2,'web-a','container:web-a','container','install',$3,$4,3,'{"setting":"a"}')`, project, h.EnvID, run.ID, run.Steps[0].ID)
+			}
+			exec(`CREATE OR REPLACE FUNCTION omit_snapshot() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RETURN NULL; END $$;
+ CREATE TRIGGER omit_write BEFORE UPDATE OR INSERT ON delivery_k8s_applied_snapshots FOR EACH ROW EXECUTE FUNCTION omit_snapshot()`)
+			read := func() execution.Run {
+				t.Helper()
+				got, err := svc.GetRun(ctx, h.EnvID, run.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got
+			}
+			before := patches()
+			_, err = svc.AdvanceRun(ctx, run.ID)
+			exec("DROP TRIGGER omit_write ON delivery_k8s_applied_snapshots")
+			if err != nil {
+				t.Fatal(err)
+			}
+			waiting := read()
+			tgt := waiting.Steps[0].Targets[0]
+			if waiting.Status != execution.StatusUnconfirmed || tgt.Status != execution.StatusUnconfirmed || tgt.ExternalRef == "" || tgt.FinishedAt != nil || k8s.HasPendingRollout(waiting) != managed {
+				t.Fatalf("pending run=%s target=%s ref=%q pollable=%t", waiting.Status, tgt.Status, tgt.ExternalRef, k8s.HasPendingRollout(waiting))
+			}
+			if managed {
+				if err := h.Server.WorkflowService().SyncExecution(ctx, h.EnvID, project); err != nil {
+					t.Fatal(err)
+				}
+				var status string
+				if err := h.DB.QueryRowContext(ctx, "SELECT status FROM delivery_v2_projects WHERE id=$1", project).Scan(&status); err != nil || status != workflow.StatusRunning {
+					t.Fatalf("pending project=%s err=%v", status, err)
+				}
+			}
+			// Drop all in-memory state before polling. A receipt with a different
+			// owner or a different frozen revision must not update the snapshot.
+			executor := &k8s.ContainerDeployExecutor{DB: h.DB, SiteService: h.Server.SiteService()}
+			reg := execution.NewRegistry()
+			reg.MustRegister(executor)
+			wf := h.Server.WorkflowService()
+			svc = execution.NewService(execution.Options{DB: h.DB, Registry: reg, OnTargetsTerminal: wf.ApplyTargetResultsTx, OnRunTerminal: wf.ApplyRunTerminalTx})
+			for _, field := range []string{"environment", "run", "service", "reference", "revision"} {
+				q := execution.QueryRequest{EnvID: h.EnvID, RunID: run.ID, StepInput: input, ExternalRef: tgt.ExternalRef, TargetKind: tgt.TargetKind, TargetKey: tgt.TargetKey, Receipt: tgt.Receipt}
+				switch field {
+				case "environment":
+					q.EnvID = "other"
+				case "run":
+					q.RunID = "other"
+				case "service":
+					q.TargetKey = "container:other"
+				case "reference":
+					q.ExternalRef = "other"
+				case "revision":
+					q.StepInput = json.RawMessage(`{"serviceName":"web-a","manifestRevisionId":"other"}`)
+				}
+				res, err := executor.Query(ctx, q)
+				if err != nil || res.Done || res.Status != execution.StatusUnconfirmed {
+					t.Fatalf("mismatched %s settled: %s err=%v", field, res.Status, err)
+				}
+			}
+			if _, found, err := k8s.LoadAppliedSnapshot(ctx, h.DB, h.EnvID, "web-a"); err != nil || found {
+				t.Fatalf("unexpected snapshot before recovery: %t %v", found, err)
+			}
+			for range 2 {
+				if _, err := svc.AdvanceRun(ctx, run.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			after := read()
+			tgt = after.Steps[0].Targets[0]
+			var ok bool
+			if err := h.DB.QueryRowContext(ctx, `SELECT s.applied_run_id=$2 AND i.last_execution_id=$2 AND s.render_digest=i.artifact_digest AND i.running_replicas=3 AND i.running_spec='{"setting":"a"}'
+ FROM delivery_k8s_applied_snapshots s JOIN delivery_live_inventory i USING(env_id,service_name)
+ WHERE s.env_id=$1 AND s.service_name='web-a'`, h.EnvID, run.ID).Scan(&ok); err != nil || !ok {
+				t.Fatalf("recovered=%t err=%v", ok, err)
+			}
+			if after.Status != execution.StatusSucceeded || tgt.AttemptCount != 1 || len(tgt.Attempts) != 1 || patches()-before != 1 {
+				t.Fatalf("status=%s attempts=%d patches=%d", after.Status, tgt.AttemptCount, patches()-before)
+			}
+		})
+	}
+}

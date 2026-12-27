@@ -86,6 +86,7 @@ type k8sRolloutReceipt struct {
 	DeadlineUnixMilli int64             `json:"deadlineUnixMilli"`
 	ManagedByWorkflow bool              `json:"managedByWorkflow"`
 	RunID             string            `json:"runId"`
+	SavePending       bool              `json:"savePending,omitempty"`
 	Canceled          bool              `json:"canceled,omitempty"`
 	RolledBack        bool              `json:"rolledBack,omitempty"`
 	CancelMessage     string            `json:"cancelMessage,omitempty"`
@@ -261,18 +262,16 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 	// Non-workload manifests (ConfigMap/Service/Ingress only) settle immediately.
 	if len(workloads) == 0 {
 		if err := e.recordApplied(ctx, receipt, in.Replicas, in.Spec); err != nil {
-			return execution.DispatchResult{}, err
+			// PATCH already succeeded. Give the kernel a pollable receipt so
+			// a storage failure cannot turn into another deployment attempt.
+			receipt.SavePending = true
+			raw, _ := json.Marshal(receipt)
+			return execution.DispatchResult{Done: true, Status: execution.StatusUnconfirmed, ExternalRef: receipt.reference(), Receipt: raw}, err
 		}
-		rawOut, _ := json.Marshal(ApplyResult{
-			AppliedResources: appliedRes,
-			RewrittenImages:  bundle.RewrittenImages,
-			RenderDigest:     bundle.RenderDigest,
-			RevisionID:       rev.ID,
-		})
 		return execution.DispatchResult{
 			Done:    true,
 			Status:  execution.StatusSucceeded,
-			Output:  rawOut,
+			Output:  receipt.output(nil),
 			Message: fmt.Sprintf("容器服务 %s 清单对象已通过服务端应用提交完成", in.ServiceName),
 		}, nil
 	}
@@ -288,17 +287,27 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 	}
 	receipt.DeadlineUnixMilli = time.Now().Add(rolloutTimeout).UnixMilli()
 	rawReceipt, _ := json.Marshal(receipt)
-	shortDigest := bundle.RenderDigest
-	if len(shortDigest) > 12 {
-		shortDigest = shortDigest[:12]
-	}
 	return execution.DispatchResult{
 		Done:        false,
 		Status:      execution.StatusRunning,
-		ExternalRef: fmt.Sprintf("k8s:%s:%s:%s", envID, in.ServiceName, shortDigest),
+		ExternalRef: receipt.reference(),
 		Receipt:     rawReceipt,
 		Message:     fmt.Sprintf("已通过服务端应用提交 %d 个 Kubernetes 对象，等待工作负载滚动就绪", len(appliedRes)),
 	}, nil
+}
+
+func (r *k8sRolloutReceipt) reference() string {
+	return fmt.Sprintf("k8s:%s:%s:%s", r.EnvID, r.ServiceName, r.RenderDigest[:min(len(r.RenderDigest), 12)])
+}
+
+func (r *k8sRolloutReceipt) output(live *LiveWorkloadSpec) json.RawMessage {
+	raw, _ := json.Marshal(ApplyResult{AppliedResources: r.AppliedResources, RewrittenImages: r.RewrittenImages, RenderDigest: r.RenderDigest, RevisionID: r.RevisionID, LiveWorkload: live, RolledBack: r.RolledBack})
+	return raw
+}
+
+func (r *k8sRolloutReceipt) canResumeSave() bool {
+	return r.SavePending && r.DeadlineUnixMilli == 0 && len(r.Workloads) == 0 && len(r.RenderedDocs) > 0 && len(r.AppliedResources) > 0 &&
+		r.EnvID != "" && r.ServiceName != "" && r.RunID != "" && r.RevisionID != "" && r.RenderDigest != "" && !r.RolledBack && !r.Canceled
 }
 
 // For a standalone deployment the rollback snapshot and live inventory
@@ -355,9 +364,17 @@ func HasPendingRollout(run execution.Run) bool {
 				continue
 			}
 			var r k8sRolloutReceipt
-			if json.Unmarshal(target.Receipt, &r) == nil && !r.Canceled && !r.RolledBack && r.ManagedByWorkflow &&
-				r.EnvID == run.EnvID && r.RunID == run.ID && r.ServiceName == target.ServiceName &&
-				r.DeadlineUnixMilli > 0 && len(r.Workloads) != 0 && len(r.RenderedDocs) != 0 {
+			if json.Unmarshal(target.Receipt, &r) != nil || r.Canceled || r.RolledBack || !r.ManagedByWorkflow ||
+				r.EnvID != run.EnvID || r.RunID != run.ID || r.ServiceName != target.ServiceName {
+				continue
+			}
+			if r.SavePending {
+				if r.canResumeSave() && r.reference() == target.ExternalRef {
+					return true
+				}
+				continue
+			}
+			if r.DeadlineUnixMilli > 0 && len(r.Workloads) != 0 && len(r.RenderedDocs) != 0 {
 				return true
 			}
 		}
@@ -377,13 +394,6 @@ func (e *ContainerDeployExecutor) Query(ctx context.Context, req execution.Query
 		}, nil
 	}
 	if receipt.Canceled {
-		rawOut, _ := json.Marshal(ApplyResult{
-			AppliedResources: receipt.AppliedResources,
-			RewrittenImages:  receipt.RewrittenImages,
-			RenderDigest:     receipt.RenderDigest,
-			RevisionID:       receipt.RevisionID,
-			RolledBack:       receipt.RolledBack,
-		})
 		msg := receipt.CancelMessage
 		if strings.TrimSpace(msg) == "" {
 			msg = "容器部署已停止"
@@ -391,11 +401,25 @@ func (e *ContainerDeployExecutor) Query(ctx context.Context, req execution.Query
 		return execution.QueryResult{
 			Done:    true,
 			Status:  execution.StatusCancelled,
-			Output:  rawOut,
+			Output:  receipt.output(nil),
 			Message: msg,
 		}, nil
 	}
 
+	if receipt.SavePending {
+		var in containerDeployStepInput
+		if !receipt.canResumeSave() || receipt.EnvID != req.EnvID || receipt.RunID != req.RunID ||
+			receipt.reference() != req.ExternalRef || req.TargetKind != execution.TargetContainer || req.TargetKey != "container:"+receipt.ServiceName ||
+			json.Unmarshal(req.StepInput, &in) != nil || in.ServiceName != receipt.ServiceName ||
+			strings.TrimSpace(in.ManifestRevisionID) != receipt.RevisionID || in.ManagedByWorkflow != receipt.ManagedByWorkflow ||
+			in.Product != receipt.Product || in.VersionID != receipt.VersionID || in.Version != receipt.Version {
+			return execution.QueryResult{Status: execution.StatusUnconfirmed, Message: "容器应用记录与本次执行不一致，保持待核对"}, nil
+		}
+		if err := e.recordApplied(ctx, receipt, in.Replicas, in.Spec); err != nil {
+			return execution.QueryResult{}, err
+		}
+		return execution.QueryResult{Done: true, Status: execution.StatusSucceeded, Output: receipt.output(nil), Message: "容器对象已提交，已补记应用结果"}, nil
+	}
 	envID := strings.TrimSpace(receipt.EnvID)
 	if envID == "" {
 		envID = req.EnvID
@@ -417,18 +441,10 @@ func (e *ContainerDeployExecutor) Query(ctx context.Context, req execution.Query
 		if err := e.recordApplied(ctx, receipt, live.ReadyReplicas, live.RunningSpec); err != nil {
 			return execution.QueryResult{}, err
 		}
-		res := ApplyResult{
-			AppliedResources: receipt.AppliedResources,
-			RewrittenImages:  receipt.RewrittenImages,
-			RenderDigest:     receipt.RenderDigest,
-			RevisionID:       receipt.RevisionID,
-			LiveWorkload:     live,
-		}
-		rawOut, _ := json.Marshal(res)
 		return execution.QueryResult{
 			Done:    true,
 			Status:  execution.StatusSucceeded,
-			Output:  rawOut,
+			Output:  receipt.output(live),
 			Message: fmt.Sprintf("容器服务 %s 已滚动就绪（%d/%d）", receipt.ServiceName, safeReady(live), safeDesired(live)),
 		}, nil
 	}
