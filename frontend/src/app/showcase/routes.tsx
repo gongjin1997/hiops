@@ -225,6 +225,7 @@ export function Component() {
   const [products, setProducts] = useState<(string | number)[]>([T.products[0]])
   const [count, setCount] = useState<number | null>(3)
   const [at, setAt] = useState<string | undefined>('2026-12-24 09:30:00')
+  const [refreshing, setRefreshing] = useState(false)
   const [blocked, setBlocked] = useState(true)
   const [brief, setBrief] = useState(false)
   const [on, setOn] = useState(true)
@@ -445,6 +446,16 @@ export function Component() {
 
       <Panel
         title={T.sections.table}
+        extra={
+          <Line>
+            <Switch
+              aria-label={T.table.refreshDemo}
+              checked={refreshing}
+              onChange={setRefreshing}
+            />
+            {T.table.refreshDemo}
+          </Line>
+        }
         height="fit"
         padding="none"
         status={blocked && <PanelReason reason={brief ? T.briefReason : T.panelReason} />}
@@ -465,7 +476,7 @@ export function Component() {
           columns={columns}
           data={ROWS}
           rowKey={(r) => r.id}
-          query={LOADED}
+          query={{ ...LOADED, isFetching: refreshing }}
           empty={{ title: T.table.empty }}
         />
       </Panel>

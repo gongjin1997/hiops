@@ -331,3 +331,33 @@ it('详情未返回时撤销读权，迟回不显示', async () => {
   expect(screen.queryByText('执行账号详情')).toBeNull()
   expect(document.body.textContent).not.toContain('unsafe-marker')
 })
+
+it('账号等待刷新时保留旧行但不可操作，失权后立即隐藏且重试不回显', async () => {
+  let finish!: (r: Response) => void
+  mount(
+    () =>
+      calls.length === 1
+        ? page([row(2)])
+        : new Promise<Response>((resolve) => {
+            finish = resolve
+          }),
+    '',
+    write,
+  )
+  const previous = await view('账号 2')
+  refresh()
+  await waitFor(() => expect(calls).toHaveLength(2))
+  expect(screen.getByText('账号 2')).toBe(previous)
+  expect(previous.closest('button')?.disabled).toBe(true)
+  expect((screen.getByRole('button', { name: '删除' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.queryByText('新建执行账号')).toBeNull()
+  finish(failure(403))
+  await view('没有读取本环境执行账号的权限')
+  expect(ids()).toEqual([])
+  refresh()
+  await waitFor(() => expect(calls).toHaveLength(3))
+  expect(ids()).toEqual([])
+  finish(page([row(1)]))
+  await view('边界_100%')
+  expect(writes).toEqual([])
+})

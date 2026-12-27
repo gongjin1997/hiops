@@ -78,6 +78,7 @@ export const showcase = {
   } as const,
   table: {
     host: '主机',
+    refreshDemo: '演示刷新',
     status: '状态',
     owner: '负责人',
     updated: '更新时间',

@@ -49,7 +49,10 @@ export interface AuditEntry {
   verificationStatus: 'verified' | 'unsigned' | 'invalid' | string
 }
 
-export const auditColumns = (open: (entry: AuditEntry) => void): Column<AuditEntry>[] => [
+export const auditColumns = (
+  open: (entry: AuditEntry) => void,
+  disabled = false,
+): Column<AuditEntry>[] => [
   {
     key: 'time',
     title: T.cols.time,
@@ -74,7 +77,7 @@ export const auditColumns = (open: (entry: AuditEntry) => void): Column<AuditEnt
     title: T.cols.action,
     width: 180,
     render: (_, r) => (
-      <NameLink onClick={() => open(r)}>
+      <NameLink disabled={disabled} onClick={() => open(r)}>
         <span title={r.action}>{formatAuditAction(r.action)}</span>
       </NameLink>
     ),

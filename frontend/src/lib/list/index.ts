@@ -161,3 +161,14 @@ export function useWindowQuery(relative: boolean) {
     [relative, setParams],
   )
 }
+
+/**
+ * 换页或刷新时暂留同一范围内上一次确认的页面。错误和范围变化立即清空。
+ * 只把返回值用于显示。游标、导出和行操作仍使用当前请求核实的数据。
+ */
+export function useDisplayedPage<T>(scope: string, current: T | undefined, fetching: boolean) {
+  const [last, remember] = useState({ scope, page: current })
+  const page = fetching && last.scope === scope ? last.page : current
+  if (last.scope !== scope || last.page !== page) remember({ scope, page })
+  return page
+}

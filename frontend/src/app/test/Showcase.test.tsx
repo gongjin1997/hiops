@@ -141,3 +141,21 @@ describe('组件总览', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 })
+
+it('演示刷新时只在表体显示进度，表行和外部操作仍在原处', () => {
+  const { container } = mount()
+  const trigger = screen.getByRole('switch', { name: T.table.refreshDemo })
+  const table = container.querySelector('[data-table-frame="inset"]')!
+  const row = table.querySelector('tr[data-row-key]')!
+  expect(row).toBeTruthy()
+  expect(table.querySelector('[role=progressbar]')).toBeNull()
+  fireEvent.click(trigger)
+  expect(table.querySelector('[role=progressbar]')?.getAttribute('aria-label')).toBe(
+    msg.common.loading,
+  )
+  expect(row.closest('[aria-busy="true"]')).toBeTruthy()
+  expect(table.querySelector('tr[data-row-key]')).toBe(row)
+  fireEvent.click(trigger)
+  expect(table.querySelector('[role=progressbar]')).toBeNull()
+  expect(row.closest('[aria-busy="true"]')).toBeNull()
+})

@@ -455,7 +455,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     <>
       <table
         aria-label={ariaLabel ?? panel?.['aria-label']}
-        aria-busy={firstLoad || undefined}
+        aria-busy={query.isFetching || firstLoad || undefined}
         className="w-full table-fixed border-separate border-spacing-0 text-sm"
         style={{ minWidth: scrollWidth }}
       >
@@ -577,8 +577,18 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     >
       {head}
       {notice && <div className="space-y-2 px-5 pb-3 empty:hidden max-md:px-4">{notice}</div>}
+      {query.isFetching && !firstLoad && (
+        <div
+          className="relative z-30 h-0 shrink-0"
+          role="progressbar"
+          aria-label={msg.common.loading}
+        >
+          <div className="h-0.5 bg-primary motion-safe:animate-pulse" />
+        </div>
+      )}
       <div
         ref={wrap}
+        aria-busy={query.isFetching || undefined}
         data-table-scroll=""
         data-edge-left={edges.left ? '' : undefined}
         data-edge-right={edges.right ? '' : undefined}

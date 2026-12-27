@@ -18,12 +18,14 @@ export function NameLink({
   to,
   onClick,
   pressed,
+  disabled,
   icon,
   children,
 }: {
   to?: string
   onClick?: () => void
   pressed?: boolean
+  disabled?: boolean
   icon?: React.ReactNode
   children: React.ReactNode
 }) {
@@ -33,7 +35,7 @@ export function NameLink({
       <span className="min-w-0 truncate">{children}</span>
     </>
   )
-  if (to !== undefined)
+  if (to !== undefined && !disabled)
     return (
       <Link to={to} className={nameClass}>
         {body}
@@ -42,7 +44,8 @@ export function NameLink({
   return (
     <button
       type="button"
-      className={cn(nameClass, pressed && 'underline')}
+      disabled={disabled}
+      className={cn(nameClass, pressed && 'underline', 'disabled:no-underline')}
       aria-pressed={pressed}
       onClick={onClick}
     >

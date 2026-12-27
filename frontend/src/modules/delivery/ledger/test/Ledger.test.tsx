@@ -377,3 +377,46 @@ it('无平台环境权限时仅用当前可见环境名，绝不跨权请求 /sy
   await screen.findByText('仅本环境')
   expect(calls.some((u) => u.pathname === '/api/v1/system/environments')).toBe(false)
 })
+
+it('台账等待下一页时保留旧行，旧游标和报告不能重复使用', async () => {
+  const late = deferred()
+  mount((u) => (u.searchParams.has('cursor') ? late.promise : page('本地首页', 'main', 'go-next')))
+  const previous = await screen.findByText('本地首页')
+  fireEvent.click(screen.getByText('下一页'))
+  await waitFor(() => expect(calls.at(-1)?.searchParams.get('cursor')).toBe('go-next'))
+  expect(screen.getByText('本地首页')).toBe(previous)
+  expect(previous.closest('button')?.disabled).toBe(true)
+  expect(screen.queryByText('下一页')).toBeNull()
+  expect(screen.queryByText('上一页')).toBeNull()
+  await act(async () => {
+    late.resolve(page('续页'))
+    await late.promise
+  })
+  const next = await screen.findByText('续页')
+  expect(next.closest('button')?.disabled).toBe(false)
+  expect(screen.queryByText('本地首页')).toBeNull()
+  expect(screen.getByText('上一页')).toBeTruthy()
+})
+
+it('台账从全部环境回到本环境时立即隐藏平台行，即使新请求仍在途', async () => {
+  const late = deferred()
+  let count = 0
+  mount((u) =>
+    u.pathname === all
+      ? page('仅平台可见', 'lab')
+      : ++count === 1
+        ? page('本地首页')
+        : late.promise,
+  )
+  await screen.findByText('本地首页')
+  fireEvent.click(screen.getByText('全部环境'))
+  await screen.findByText('仅平台可见')
+  fireEvent.click(screen.getByText('本环境'))
+  await waitFor(() => expect(count).toBe(2))
+  expect(screen.queryByText('仅平台可见')).toBeNull()
+  await act(async () => {
+    late.resolve(page('新首页'))
+    await late.promise
+  })
+  await screen.findByText('新首页')
+})

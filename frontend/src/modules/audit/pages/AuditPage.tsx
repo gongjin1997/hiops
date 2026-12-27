@@ -8,7 +8,7 @@ import { ExportButton } from '../ExportButton'
 import L from '../messages.json'
 import { msg } from '@/i18n'
 import { useRequiredEnvId } from '@/lib/env'
-import { useCursorPager, useListState, useWindowQuery } from '@/lib/list'
+import { useCursorPager, useDisplayedPage, useListState, useWindowQuery } from '@/lib/list'
 import { type AuditEntry, auditColumns, AuditDrawer } from '@/domain/Audit/Audit'
 import { identity, useEnvAuditLogs, type Scope } from '../api'
 import {
@@ -105,6 +105,7 @@ function Results({ scope, revoke }: { scope: Scope; revoke: () => void }) {
     list.before ? undefined : first,
   )
   const data = logs.error || logs.isFetching ? undefined : logs.data
+  const display = useDisplayedPage(scope.actor, data, logs.isFetching && !logs.error)
   const next = data?.next
   const pager = useCursorPager(
     {
@@ -188,11 +189,11 @@ function Results({ scope, revoke }: { scope: Scope; revoke: () => void }) {
             )}
           </>
         }
-        columns={auditColumns((row) => patch({ detail: { row, page: list.before } }))}
+        columns={auditColumns((row) => patch({ detail: { row, page: list.before } }), !data)}
         rowKey={(r) => String(r.id)}
-        data={data?.items}
+        data={display?.items}
         query={{ ...logs, error: logs.error ? new Error(L.readFailed) : null }}
-        cursor={pager}
+        cursor={data ? pager : { ...pager, hasPrev: false, hasNext: false }}
         empty={{ title: T.emptyTitle, description: T.emptyDesc }}
         noMatch={list.filtered && { title: T.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav.audit}

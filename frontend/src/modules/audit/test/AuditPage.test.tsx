@@ -141,3 +141,32 @@ it('在续页刷新只读新的首页，不用旧游标发起中间请求', asyn
   await screen.findByText('验收管理')
   expect(calls.map((q) => q.get('before'))).toEqual([null, 'next', null])
 })
+
+it('审计等待下一页时保留旧行，暂时不能查看、重复翻页或导出旧范围', async () => {
+  mount()
+  const previous = await screen.findByText('验收管理')
+  let finish!: (r: Response) => void
+  const requested = vi.fn(
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve
+      }),
+  )
+  vi.stubGlobal('fetch', requested)
+  fireEvent.click(screen.getByText('下一页'))
+  await waitFor(() => expect(requested).toHaveBeenCalledOnce())
+  expect(screen.getByText('验收管理')).toBe(previous)
+  await waitFor(() => expect(previous.closest('[aria-busy="true"]')).toBeTruthy())
+  expect(
+    (screen.getByRole('button', { name: formatAuditAction(row.action) }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true)
+  expect((screen.getByRole('button', { name: '导出全部' }) as HTMLButtonElement).disabled).toBe(
+    true,
+  )
+  expect(screen.queryByText('下一页')).toBeNull()
+  finish(Response.json(tail))
+  const next = await screen.findByText('实施人员')
+  expect(next.closest('[aria-busy="true"]')).toBeNull()
+  expect(screen.queryByText('验收管理')).toBeNull()
+})

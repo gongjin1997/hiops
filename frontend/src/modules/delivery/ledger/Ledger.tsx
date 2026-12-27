@@ -4,7 +4,7 @@ import { Link } from '@/lib/router'
 import { msg } from '@/i18n'
 import { useMe, useNavigation } from '@/lib/auth'
 import { envHref, useEnvironments, useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { useDisplayedPage, useListState } from '@/lib/list'
 import { enc } from '@/lib/request/client'
 import { labelOf } from '@/lib/status'
 import { isApiError } from '@/lib/request/errors'
@@ -105,6 +105,11 @@ function LedgerTable({ session }: { session: Access }) {
   const query = useLedger(session, filters, cursors)
   const page =
     !query.error && !query.isFetching && query.isFetchedAfterMount ? query.data : undefined
+  const display = useDisplayedPage(
+    JSON.stringify([session.key, all]),
+    page,
+    query.isFetching && !query.error,
+  )
   const row = page?.items.find((item) => item.id === selected)
   const envs = useEnvironments()
   const visibleEnvs = envs.isSuccess ? envs.data : undefined
@@ -112,7 +117,7 @@ function LedgerTable({ session }: { session: Access }) {
     all &&
     session.platform &&
     !envs.isLoading &&
-    !!page?.items.some((item) => !visibleEnvs?.some((e) => e.id === item.envId))
+    !!display?.items.some((item) => !visibleEnvs?.some((e) => e.id === item.envId))
   const sysEnvs = useLedgerSystemEnvironments(session, missingEnv)
   const envMap = useMemo(
     () =>
@@ -145,7 +150,9 @@ function LedgerTable({ session }: { session: Access }) {
       title: G.cols.project,
       ellipsis: true,
       render: (_, r) => (
-        <NameLink onClick={() => setSelected(r.id)}>{r.projectName || r.projectId}</NameLink>
+        <NameLink disabled={!page} onClick={() => setSelected(r.id)}>
+          {r.projectName || r.projectId}
+        </NameLink>
       ),
     },
     {
@@ -282,7 +289,7 @@ function LedgerTable({ session }: { session: Access }) {
           toolbar={toolbar}
           variant="bare"
           columns={ledgerCols}
-          data={page?.items}
+          data={display?.items}
           rowKey={(r) => r.id}
           query={{ ...query, isLoading: !page, error: null }}
           empty={{ title: G.empty, description: M.emptyHint }}

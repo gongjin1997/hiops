@@ -7,7 +7,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from '@/lib/auth'
 import { envKeys, useEnvironments, useRequiredEnvId, type Environment } from '@/lib/env'
 import { ApiError, isApiError } from '@/lib/request/errors'
-import { useListState } from '@/lib/list'
+import { useDisplayedPage, useListState } from '@/lib/list'
 import { useAction, errorText } from '@/lib/query/action'
 import { labelOf } from '@/lib/status'
 import {
@@ -149,6 +149,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
   }
   const query = useExecutionAccountPage(env, scope, list.page, list.pageSize, list.q)
   const data = query.error || query.isFetching ? undefined : query.data
+  const display = useDisplayedPage(scope, data, query.isFetching && !query.error)
   const status = isApiError(query.error) ? query.error.status : undefined
   const invalidPage = status === 400
   const denied = status === 401 || status === 403 || status === 404
@@ -251,7 +252,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
       key: 'name',
       title: A.cols.name,
       render: (_, row) => (
-        <NameLink pressed={row.id === selected} onClick={() => select(row.id)}>
+        <NameLink disabled={!data} pressed={row.id === selected} onClick={() => select(row.id)}>
           {row.name}
         </NameLink>
       ),
@@ -302,6 +303,8 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
               ? {
                   key: 'del',
                   label: A.remove,
+                  disabled: !data,
+                  disabledReason: msg.common.loading,
                   danger: true,
                   onClick: () =>
                     void confirm({
@@ -324,10 +327,10 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
       <DataTable<ExecutionAccount>
         id="ops.accounts"
         columns={cols}
-        data={data?.items}
-        total={data?.total}
-        page={list.page}
-        pageSize={list.pageSize}
+        data={display?.items}
+        total={display?.total}
+        page={display?.page ?? list.page}
+        pageSize={display?.pageSize ?? list.pageSize}
         onPageChange={data ? list.setPage : undefined}
         rowKey={(r) => r.id}
         query={{
@@ -336,7 +339,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
           error: query.error,
           refetch: invalidPage ? list.reset : query.refetch,
         }}
-        noFoot={!data}
+        noFoot={!display}
         empty={list.filtered ? { title: A.noMatch } : { title: A.empty, description: A.emptyDesc }}
         toolbar={{
           search: {
