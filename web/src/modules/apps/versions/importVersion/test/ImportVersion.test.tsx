@@ -170,12 +170,12 @@ it('用目标名称、版本与修订创建一次同号新版本，原版和新�
   const { router, calls, writes } = mount()
   await choose()
   expect(writes).toHaveLength(0)
-  act(() => {
+  // 两次点击仍在同一轮。先等写入和路由替换，再检查新版详情加载后的表单。
+  await act(async () => {
     submit()
     submit()
   })
-  await screen.findByDisplayValue('新内容')
-  expect(router.state.location.pathname).toBe(page + '/versions/v2')
+  await waitFor(() => expect(router.state.location.pathname).toBe(page + '/versions/v2'))
   expect(writes).toHaveLength(1)
   expect(writes[0].intent).toBeTruthy()
   expect(writes[0].path).toBe('POST ' + path + '/versions')
@@ -188,6 +188,7 @@ it('用目标名称、版本与修订创建一次同号新版本，原版和新�
     parameters,
     description: '新内容',
   })
+  await screen.findByDisplayValue('新内容')
   await act(() => router.navigate(page + '/versions/v1'))
   expect((await screen.findByDisplayValue<HTMLInputElement>('原内容')).disabled).toBe(true)
   await versionTab()
