@@ -421,8 +421,27 @@ func TestSubmissionContracts(t *testing.T) {
 		t.Fatal("report signature fields do not match the stored receipt")
 	}
 	action := props("ActionRequest")
-	if len(action) != 10 || action["forceReinstallServices"] == nil || action["confirmEnvironment"] == nil {
-		t.Fatal("delivery action fields do not match the plan and production confirmation contract")
+	wantAction := map[string]string{
+		"planItemId": "string", "stepKey": "string", "reason": "string",
+		"confirmEnvironment": "string", "forceReinstallServices": "array", "useLatestParams": "boolean",
+		"batchSize": "integer", "maxConcurrency": "integer", "overallTimeoutSeconds": "integer", "failureTolerancePercent": "integer",
+		"expectedAttemptCount": "integer", "expectedExecutionRunId": "string", "expectedVerifyRunId": "string",
+	}
+	for key, kind := range wantAction {
+		field, ok := action[key].(map[string]any)
+		if !ok || field["type"] != kind {
+			t.Errorf("ActionRequest.%s: got %v, want %s", key, action[key], kind)
+		}
+	}
+	for key := range action {
+		if _, ok := wantAction[key]; !ok {
+			t.Errorf("unexpected ActionRequest field %q", key)
+		}
+	}
+	reinstall, _ := action["forceReinstallServices"].(map[string]any)
+	item, _ := reinstall["items"].(map[string]any)
+	if item["type"] != "string" {
+		t.Error("ActionRequest.forceReinstallServices must contain service names")
 	}
 	if len(props("ExecutionCreateStep")) != 6 ||
 		len(props("ExecutionCreateStepPolicy")) != 9 || len(props("OpsCommandRequest")) != 9 ||
