@@ -96,16 +96,12 @@ func validateParamValuesFields(defs []version.ParamDefinition, values map[string
 	}
 	for _, d := range defs {
 		k := paramLookupKey(d.Scope, d.Service, d.Key)
-		val, exists := values[k]
-		if !exists || strings.TrimSpace(val) == "" {
-			if strings.TrimSpace(d.DefaultValue) != "" {
-				val = d.DefaultValue
-			} else if d.Required {
+		val, _ := parameterValue(values[k], d)
+		if strings.TrimSpace(val) == "" {
+			if d.Required {
 				addErr(k, fmt.Sprintf("缺少必填参数 %s（作用域 %s）", d.Key, d.Scope))
-				continue
-			} else {
-				continue
 			}
+			continue
 		}
 		v := strings.TrimSpace(val)
 		switch strings.ToLower(strings.TrimSpace(d.Type)) {

@@ -21,11 +21,13 @@ import (
 func seedCatalogService(t *testing.T, h *sampleproduct.ClusterHarness, id, name, mode, env string) {
 	t.Helper()
 	scope := "env_local"
+	format := 1
 	if env == "" {
 		scope = "platform"
+		format = 2
 	}
 	_, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_product_versions
- (id,product,version,scope,env_id,manifest_sha256) VALUES($1,'preview-product',$1,$2,$3,'fixture')`, id, scope, env)
+ (id,product,version,scope,env_id,manifest_sha256,format_version) VALUES($1,'preview-product',$1,$2,$3,'fixture',$4)`, id, scope, env, format)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,6 +147,10 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	seedCatalogService(t, h, "v1", "local", "container", h.EnvID)
 	seedCatalogService(t, h, "v2", "local", "container", "main")
 	seedCatalogService(t, h, "v3", "different", "container", h.EnvID)
+	seedCatalogService(t, h, "wrong-format", "local", "container", h.EnvID)
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_product_versions SET format_version=2 WHERE id='wrong-format'`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_version_artifacts
  (id,version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,sha256)
  VALUES('image','v1','image','image','local','local','1.2','local',repeat('a',64))`); err != nil {
@@ -214,7 +220,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	if len(ms) != 2 || ms[0].Name != "BANNER" || ms[0].Line != 14 || ms[0].Column != 13 || ms[1].Column != 23 {
 		t.Fatalf("wrong locations %+v", ms)
 	}
-	for _, v := range []string{"v2", "v3", "missing", ""} {
+	for _, v := range []string{"v2", "v3", "wrong-format", "missing", ""} {
 		invalid := in
 		invalid.VersionID = v
 		requirePreviewField(t, h, path, invalid, "versionId")
@@ -243,6 +249,31 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	requirePreviewField(t, h, path, bad, "revisionId")
 	requirePreviewField(t, h, base+"/k8s/manifests/different/preview", in, "revisionId")
 	h.API("POST", path, map[string]any{"revisionId": rev.ID, "versionId": "v1", "params": map[string]any{}}, 400, nil)
+	// An applicable default passes parameter validation, so preview must render
+	// it too. A protected default is rendered but never included in the reply.
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_version_params
+ (id,version_id,scope,service_name,param_key,param_type,default_value,required) VALUES
+ ('fallback','v1','environment','','BANNER','string','default-text',true),
+ ('unused','v1','service','other','BANNER','string','unrelated',true)`); err != nil {
+		t.Fatal(err)
+	}
+	fallback := func(want string) string {
+		t.Helper()
+		r, raw := doJSON(t, h, "POST", path, in)
+		ensureSafe(raw)
+		var out k8s.ManifestPreview
+		if r.StatusCode != 200 || json.Unmarshal(raw, &out) != nil || !strings.Contains(out.RedactedContent, "中文 "+want+" "+want) || strings.Contains(out.RedactedContent, "unrelated") {
+			t.Errorf("default substitution status=%d", r.StatusCode)
+		}
+		return out.RenderDigest
+	}
+	firstDigest := fallback("default-text")
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_version_params SET default_value='private-72',param_type='secret' WHERE id='fallback'`); err != nil {
+		t.Fatal(err)
+	}
+	if firstDigest == fallback("已脱敏") {
+		t.Error("display masking replaced the execution value")
+	}
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_site_param_values
  (id,env_id,product,scope,service_name,param_key,value_text) VALUES
  ('env',$1,'preview-product','environment','','BANNER','global-value'),
@@ -300,6 +331,18 @@ func TestManifestPreviewPostgres(t *testing.T) {
 		"sealed:"+base64.StdEncoding.EncodeToString(encoded)); err != nil {
 		t.Fatal(err)
 	}
+	// Today's defaults must not silently supply keys absent from an older run.
+	empty, err := keyring.SealCredential(h.Server.SiteService().CredentialKey, "delivery_param_snapshot:old-empty", "{}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json)
+ VALUES('old-empty','owner','sample',$1,'[]')`, "sealed:"+base64.StdEncoding.EncodeToString(empty)); err != nil {
+		t.Fatal(err)
+	}
+	frozen := in
+	frozen.ParamsRef = "old-empty"
+	ensureSafe(requirePreviewField(t, h, path, frozen, "paramsRef"))
 	for _, ref := range []string{"current", "old-preview"} {
 		req := in
 		req.ParamsRef = ref
@@ -308,6 +351,11 @@ func TestManifestPreviewPostgres(t *testing.T) {
 			strings.Contains(got.RedactedContent, "service-value") || got.RenderDigest != second.RenderDigest {
 			t.Errorf("version-specific masking or rendering failed for %s", ref)
 		}
+		req.VersionID = "wrong-format"
+		requirePreviewField(t, h, path, req, "versionId")
+	}
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_product_versions SET status='importing' WHERE id='wrong-format'`); err != nil {
+		t.Fatal(err)
 	}
 	// A sensitive parameter must also be masked outside a Secret. A parser
 	// error after substitution cannot include the offending input in the response.

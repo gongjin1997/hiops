@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/delivery/site"
+	"hiops/internal/delivery/version"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -201,7 +202,7 @@ func (a API) previewInputs(ctx context.Context, env, svc string, in ManifestPrev
 	}
 	var product string
 	var spec []byte
-	err = tx.QueryRowContext(ctx, `SELECT v.product,s.default_replicas,s.default_spec `+containerCatalog+` AND v.id=$3`, env, svc, in.VersionID).Scan(&product, &opts.Replicas, &spec)
+	err = tx.QueryRowContext(ctx, `SELECT v.product,s.default_replicas,s.default_spec `+containerCatalog+` AND `+previewVersionScope+` AND v.id=$3`, env, svc, in.VersionID).Scan(&product, &opts.Replicas, &spec)
 	if errors.Is(err, sql.ErrNoRows) {
 		var validService bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 "+containerCatalog+")", env, svc).Scan(&validService); err != nil {
@@ -276,6 +277,14 @@ func (a API) previewParams(ctx context.Context, tx *sql.Tx, env, product, svc, v
 		if err != nil {
 			return nil, nil, err
 		}
+		plan, err := version.SitePlanVersionTx(ctx, tx, env, versionID, false)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && plan.Product != product) {
+			return nil, nil, previewError("versionId", "请选择本环境当前产品的版本")
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		values, entries = site.ResolveParamSnapshot(values, entries, plan.Parameters)
 	} else {
 		var sealed string
 		var redacted []byte
@@ -306,9 +315,9 @@ func (a API) previewParams(ctx context.Context, tx *sql.Tx, env, product, svc, v
 		if err = json.Unmarshal(redacted, &entries); err != nil {
 			return nil, nil, err
 		}
-	}
-	if err := site.MaskSnapshotParamsTx(ctx, tx, env, product, []string{versionID}, nil, entries); err != nil {
-		return nil, nil, err
+		if err := site.MaskSnapshotParamsTx(ctx, tx, env, product, []string{versionID}, nil, entries); err != nil {
+			return nil, nil, err
+		}
 	}
 	// Treat missing sensitivity metadata in historical snapshots as sensitive.
 	public := make(map[string]bool)
