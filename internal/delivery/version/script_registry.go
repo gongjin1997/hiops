@@ -248,6 +248,23 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, pv P
 	})
 }
 
+const scriptPreviewChars = 300
+
+// Stop on a character boundary, without copying the rest of a large script.
+func scriptPreview(s string) string {
+	if len(s) <= scriptPreviewChars {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if n == scriptPreviewChars {
+			return s[:i] + "..."
+		}
+		n++
+	}
+	return s
+}
+
 // GetVersionScriptsForEnv reads the authorized version, links and registry
 // from one snapshot. No historical approval can substitute for a live match.
 func (s *Service) GetVersionScriptsForEnv(ctx context.Context, envID, versionID string) (VersionScriptsView, error) {
@@ -256,15 +273,30 @@ func (s *Service) GetVersionScriptsForEnv(ctx context.Context, envID, versionID 
 		return VersionScriptsView{}, err
 	}
 	defer tx.Rollback()
-	if err := requireReadyVersion(ctx, tx, versionID); err != nil {
+	if !validVersionID(versionID) {
+		return VersionScriptsView{}, sql.ErrNoRows
+	}
+	var pv ProductVersion
+	var upgradeFrom []byte
+	// Registration needs the complete scripts for content and parameter checks,
+	// but never expands service templates, file metadata or artifact lists.
+	if err := tx.QueryRowContext(ctx, `SELECT id,product,version,upgrade_from
+ FROM delivery_product_versions WHERE id=$1 AND `+readyVersion, versionID).Scan(&pv.ID, &pv.Product, &pv.Version, &upgradeFrom); err != nil {
 		return VersionScriptsView{}, err
 	}
-	pv, err := loadVersion(ctx, tx, versionID)
+	pv.Scripts, err = loadVersionScripts(ctx, tx, versionID)
 	if err != nil {
 		return VersionScriptsView{}, err
 	}
 	target := registrationTarget{env: envID}
 	if len(pv.Scripts) > 0 {
+		if err := json.Unmarshal(upgradeFrom, &pv.UpgradeFrom); err != nil {
+			return VersionScriptsView{}, err
+		}
+		pv.Parameters, err = loadParamDefinitions(ctx, tx, versionID)
+		if err != nil {
+			return VersionScriptsView{}, err
+		}
 		target, err = s.registry(ctx, envID)
 		if err != nil {
 			return VersionScriptsView{}, err
@@ -285,11 +317,11 @@ func (t registrationTarget) view(ctx context.Context, tx *sql.Tx, pv ProductVers
 	// Load previous version's script digests (if UpgradeFrom exists) to highlight diffs.
 	prevSHA := map[string]string{}
 	prevContent := map[string]string{}
-	if len(pv.UpgradeFrom) > 0 {
+	if len(pv.Scripts) > 0 && len(pv.UpgradeFrom) > 0 {
 		// Only ready shared versions can supply a previous preview. Read
-		// the authorized scripts directly instead of opening another full version.
-		rows, err := tx.QueryContext(ctx, `SELECT script_name,sha256,content FROM delivery_version_scripts
- WHERE version_id=(SELECT id FROM delivery_product_versions WHERE product=$1 AND version=$2 AND `+readyVersion+`)`, pv.Product, pv.UpgradeFrom[0])
+		// one extra character so the preview can distinguish an exact length.
+		rows, err := tx.QueryContext(ctx, `SELECT script_name,sha256,left(content,$3) FROM delivery_version_scripts
+ WHERE version_id=(SELECT id FROM delivery_product_versions WHERE product=$1 AND version=$2 AND `+readyVersion+`)`, pv.Product, pv.UpgradeFrom[0], scriptPreviewChars+1)
 		if err != nil {
 			return VersionScriptsView{}, err
 		}
@@ -314,12 +346,12 @@ func (t registrationTarget) view(ctx context.Context, tx *sql.Tx, pv ProductVers
 			Type:           sc.Type,
 			SHA256:         sc.SHA256,
 			Status:         "unregistered",
-			ContentPreview: truncatePreview(sc.Content, 300),
+			ContentPreview: scriptPreview(sc.Content),
 		}
 		if ps, ok := prevSHA[sc.Name]; ok {
 			item.PreviousSHA256 = ps
 			item.ChangedFromPrev = ps != sc.SHA256
-			item.PrevContentSample = truncatePreview(prevContent[sc.Name], 300)
+			item.PrevContentSample = scriptPreview(prevContent[sc.Name])
 		} else if len(prevSHA) > 0 {
 			item.ChangedFromPrev = true
 		}

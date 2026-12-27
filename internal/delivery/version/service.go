@@ -555,6 +555,28 @@ FROM delivery_version_params WHERE version_id=$1 ORDER BY scope, service_name, p
 	return params, nil
 }
 
+func loadVersionScripts(ctx context.Context, db versionQueryer, versionID string) ([]ScriptEntry, error) {
+	scRows, err := db.QueryContext(ctx, `SELECT script_name, service_name, coalesce(action,'install'), script_type, script_path, content, sha256, coalesce(params,'[]'::jsonb)
+FROM delivery_version_scripts WHERE version_id=$1 ORDER BY service_name, script_name`, versionID)
+	if err != nil {
+		return nil, err
+	}
+	defer scRows.Close()
+	var scripts []ScriptEntry
+	for scRows.Next() {
+		var sc ScriptEntry
+		var paramsRaw []byte
+		if err := scRows.Scan(&sc.Name, &sc.Service, &sc.Action, &sc.Type, &sc.Path, &sc.Content, &sc.SHA256, &paramsRaw); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(paramsRaw, &sc.Params); err != nil {
+			return nil, err
+		}
+		scripts = append(scripts, sc)
+	}
+	return scripts, scRows.Err()
+}
+
 func loadVersion(ctx context.Context, db versionQueryer, versionID string) (ProductVersion, error) {
 	var pv ProductVersion
 	var upRaw, connRaw []byte
@@ -610,28 +632,8 @@ FROM delivery_version_services WHERE version_id=$1 ORDER BY position ASC, servic
 		return ProductVersion{}, err
 	}
 
-	scRows, err := db.QueryContext(ctx, `SELECT script_name, service_name, coalesce(action,'install'), script_type, script_path, content, sha256, coalesce(params,'[]'::jsonb)
-FROM delivery_version_scripts WHERE version_id=$1 ORDER BY service_name, script_name`, versionID)
+	pv.Scripts, err = loadVersionScripts(ctx, db, versionID)
 	if err != nil {
-		return ProductVersion{}, err
-	}
-	for scRows.Next() {
-		var sc ScriptEntry
-		var paramsRaw []byte
-		if err := scRows.Scan(&sc.Name, &sc.Service, &sc.Action, &sc.Type, &sc.Path, &sc.Content, &sc.SHA256, &paramsRaw); err != nil {
-			scRows.Close()
-			return ProductVersion{}, err
-		}
-		if err := json.Unmarshal(paramsRaw, &sc.Params); err != nil {
-			scRows.Close()
-			return ProductVersion{}, err
-		}
-		pv.Scripts = append(pv.Scripts, sc)
-	}
-	if err := scRows.Close(); err != nil {
-		return ProductVersion{}, err
-	}
-	if err := scRows.Err(); err != nil {
 		return ProductVersion{}, err
 	}
 
@@ -1265,13 +1267,6 @@ func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, env
 		})
 	}
 	return registered, nil
-}
-
-func truncatePreview(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	return s[:max] + "..."
 }
 
 func (s *Service) recordPlatformAudit(ctx context.Context, actorID, actorName, actorType, action, resID string, detail map[string]any) {

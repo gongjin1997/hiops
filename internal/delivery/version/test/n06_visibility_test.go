@@ -2,6 +2,7 @@ package version_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"io"
@@ -9,7 +10,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
@@ -197,6 +200,37 @@ func TestUnfinishedVersionHiddenPostgres(t *testing.T) {
 	check("")
 	execFilesFixture(t, h.DB, `UPDATE delivery_product_versions SET status='ready' WHERE id='busy'`)
 	check("sample-busy")
+
+	execFilesFixture(t, h.DB, `UPDATE delivery_version_scripts SET content = CASE version_id
+   WHEN 'busy' THEN repeat('测',300)
+   WHEN 'platform' THEN repeat('x',299)||'署'||repeat('文',4096)
+ END WHERE version_id IN ('busy','platform')`)
+	checkLong := func(ctx context.Context) {
+		t.Helper()
+		view, err := h.Server.ProductVersionService().GetVersionScriptsForEnv(ctx, env, "platform")
+		if err != nil || len(view.Items) != 1 {
+			t.Fatalf("read version scripts: count=%d err=%v", len(view.Items), err)
+		}
+		sc := view.Items[0]
+		if sc.ContentPreview != strings.Repeat("x", 299)+"署..." || sc.PrevContentSample != strings.Repeat("测", 300) {
+			t.Errorf("expected complete characters and ellipsis only when truncated, current bytes=%d previous bytes=%d", len(sc.ContentPreview), len(sc.PrevContentSample))
+		}
+	}
+	checkLong(t.Context())
+
+	// The registration tab needs the scripts, their parameters and the
+	// registry. Unrelated version data must not stall a status refresh.
+	lock, err := h.DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback()
+	if _, err = lock.ExecContext(t.Context(), `LOCK TABLE delivery_version_services,delivery_version_files,delivery_version_artifacts IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	checkLong(ctx)
 }
 
 // No version child tables exist. An absent second endpoint must be rejected
