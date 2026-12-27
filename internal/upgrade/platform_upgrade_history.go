@@ -23,7 +23,7 @@ func clearUpgradeHistory(tx *sql.Tx, r *http.Request, id, actor string) error {
 	ctx := r.Context()
 	var installation sql.NullString
 	if err := tx.QueryRowContext(ctx, `SELECT installation_id FROM upgrade_records
- WHERE id=$1 AND status IN ('success','fail') FOR UPDATE`, id).Scan(&installation); err != nil {
+ WHERE id=$1 AND status IN ('success','fail','canceled') FOR UPDATE`, id).Scan(&installation); err != nil {
 		return err
 	}
 	var hidden bool

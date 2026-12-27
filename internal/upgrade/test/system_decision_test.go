@@ -56,17 +56,23 @@ func TestSystemUpgradeCandidateCancelRetryPostgres(t *testing.T) {
 	canceled := do("/actions/start", 202, tag)["id"].(string)
 	cancel := "/" + canceled + "/actions/cancel"
 	e06DoJSON(t, api, "POST", base+cancel, nil, member, 403)
-	if row := do(cancel, 200); row["stage"] != "end" || row["id"] != canceled || row["status"] != "fail" {
+	if row := do(cancel, 200); row["stage"] != "end" || row["id"] != canceled || row["status"] != "canceled" {
 		t.Fatal("unexpected cancellation receipt")
 	}
-	detail := e06DoJSON(t, api, "GET", base+"/"+canceled, nil, admin, 200)["info"].(map[string]any)
+	detail := e06DoJSON(t, api, "GET", base+"/"+canceled, nil, admin, 200)
+	assertHistoryDetail(t, detail, "end", "canceled")
 	history := list()["history"].([]any)[0].(map[string]any)
-	if history["canceled"] != true || detail["canceled"] != true || history["canRetry"] != false {
+	if _, ok := history["canceled"]; ok {
+		t.Fatal("unexpected duplicate cancellation flag")
+	}
+	if history["status"] != "canceled" || history["canClear"] != true || history["canRetry"] != false || history["canCancel"] != false || history["canConfirm"] != false {
 		t.Fatal("an abandoned task must be distinguished from a failed installation")
 	}
 	do(cancel, 409)
 	do("/"+canceled+"/actions/confirm", 409)
 	do("/"+canceled+"/actions/retry", 409, tag)
+	e06DoJSON(t, api, "DELETE", base+"/"+canceled, nil, admin, 200)
+	e06DoJSON(t, api, "GET", base+"/"+canceled, nil, admin, 404)
 	failed := do("/actions/start", 202, tag)["id"].(string)
 	do("/"+failed+"/actions/confirm", 202)
 	queued := e06DoJSON(t, api, "GET", base+"/"+failed, nil, admin, 200)
@@ -86,7 +92,7 @@ func TestSystemUpgradeCandidateCancelRetryPostgres(t *testing.T) {
 		t.Fatal("expected a failed install")
 	}
 	row := list()["history"].([]any)[0].(map[string]any)
-	if row["id"] != failed || row["canRetry"] != true || row["canceled"] != false || row["message"] != upgrade.ErrPreviousRestored.Error() {
+	if row["id"] != failed || row["canRetry"] != true || row["status"] != "fail" || row["message"] != upgrade.ErrPreviousRestored.Error() {
 		t.Fatal("failed upgrade must report only verified recovery")
 	}
 	retry := "/" + failed + "/actions/retry"

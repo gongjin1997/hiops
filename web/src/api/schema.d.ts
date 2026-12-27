@@ -2856,7 +2856,6 @@ export interface PlatformUpgradeHistoryItem {
   canClear: boolean;
   canConfirm: boolean;
   canRetry?: boolean;
-  canceled: boolean;
   createdAt: string;
   eventType: "first_install" | "upgrade" | "rollback" | "install";
   finishedAt?: string;

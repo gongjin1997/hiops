@@ -26,7 +26,6 @@ const digest = '0123456789abcdef'.repeat(4)
 const build = 'Go 177+0123456789ab'
 const timestamp = '2026-10-01T08:00:00Z'
 const ended = {
-  canceled: false,
   canCancel: false,
   requestedBy: 'admin',
   updatedAt: timestamp,
@@ -419,7 +418,7 @@ describe('升级操作与服务端约束', () => {
     const { writes } = mount({ rows: [waiting] })
     await open(waiting.id)
     expect(descValue(UP.cols.stage, top())).toBe(UP.stages.manualConfirm)
-    expect(descValue(UP.cols.status, top())).toBe(UP.statuses.waiting)
+    expect(descValue(UP.cols.status, top())).toBe(msg.status.upgrade.waiting)
     fireEvent.click(inDialog(UP.confirmInstall))
     await screen.findByText(UP.confirmInstallBody)
     fireEvent.click(inDialog(C.cancel))
@@ -501,7 +500,7 @@ describe('升级操作与服务端约束', () => {
     const { writes } = mount({ rows: [queued] })
     await open(queued.id)
     expect(box().getByText(UP.stages.install)).toBeTruthy()
-    expect(descValue(UP.cols.status, top())).toBe(UP.statuses.queued)
+    expect(descValue(UP.cols.status, top())).toBe(msg.status.upgrade.queued)
     expect(box().queryByText(UP.confirmInstall)).toBeNull()
     expect(box().queryByText(UP.clear)).toBeNull()
     expect(writes).toHaveLength(0)
@@ -985,6 +984,22 @@ describe('候选发行包与人工决定', () => {
     expect(writes).toHaveLength(0)
   })
 
+  it('放弃回执报失败时不得提示放弃成功', async () => {
+    const item = { ...waiting, canCancel: true }
+    const { writes } = mount({
+      rows: [item],
+      write: () => Response.json({ id: item.id, status: 'fail', stage: 'end' }),
+    })
+    await open(item.id)
+    fireEvent.click(inDialog(L.cancelUpgrade))
+    await screen.findByText(L.cancelBody)
+    await waitFor(() => expect(inDialog(L.cancelUpgrade).disabled).toBe(false))
+    fireEvent.click(inDialog(L.cancelUpgrade))
+    await screen.findByText(L.unconfirmed)
+    expect(screen.queryByText(L.canceled)).toBeNull()
+    expect(writes.map((r) => r.path)).toEqual([base + '/waiting/actions/cancel'])
+  })
+
   it('详情放弃先重读再按号提交，不能误确认安装', async () => {
     const item = { ...waiting, canCancel: true }
     const { writes, data } = mount({
@@ -992,8 +1007,7 @@ describe('候选发行包与人工决定', () => {
       write: () => {
         const ended = {
           ...item,
-          canceled: true,
-          status: 'fail',
+          status: 'canceled',
           stage: 'end',
           canCancel: false,
           canConfirm: false,
@@ -1010,7 +1024,7 @@ describe('候选发行包与人工决定', () => {
     expect(writes).toHaveLength(0)
     fireEvent.click(inDialog(L.cancelUpgrade))
     await screen.findByText(L.canceled)
-    expect(row(item.id).getByText(L.abandoned)).toBeTruthy()
+    expect(row(item.id).getByText(msg.status.upgrade.canceled)).toBeTruthy()
     expect(row(item.id).queryByText(L.failed)).toBeNull()
     expect(writes.map((r) => r.path)).toEqual([base + '/waiting/actions/cancel'])
     expect(writes[0].key).toBeTruthy()

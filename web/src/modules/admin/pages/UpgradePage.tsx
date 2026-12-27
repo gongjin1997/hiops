@@ -6,7 +6,7 @@ import { msg } from '@/i18n'
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from '@/lib/auth'
 import { isApiError } from '@/lib/request/errors'
 import { useAction } from '@/lib/query/action'
-import { statusOf as libStatusOf } from '@/lib/status'
+import { statusOf } from '@/lib/status'
 import {
   adminApi,
   adminKeys,
@@ -36,7 +36,7 @@ import {
   Panel,
   RowActions,
   SectionTitle,
-  StatusDot,
+  Status,
   Tag,
   Time,
   TIME_WIDTH,
@@ -74,7 +74,7 @@ function recordVersion(row: UpgradeHistoryItem) {
 
 function eventLabel(row: UpgradeHistoryItem) {
   if (row.recordKind === 'upgrade') {
-    return row.status === 'fail' && !row.canceled ? L.failed : L.upgrade
+    return row.status === 'fail' ? L.failed : L.upgrade
   }
   if (row.recordKind !== 'installation') return L.unknown
   switch (row.eventType) {
@@ -96,7 +96,7 @@ function description(row: UpgradeHistoryItem) {
   const { version } = recordVersion(row)
   const status = row.status
   if (status === 'fail') return supplied || L.failed
-  if (status !== 'success') return supplied || UP.statuses[status] || L.unknown
+  if (status !== 'success') return supplied || statusOf('upgrade', status).label
   if (row.recordKind === 'installation') {
     if (row.eventType === 'first_install') return L.first
     if (row.eventType === 'rollback')
@@ -169,7 +169,6 @@ function candidateReview(data: UpgradeListResponse | undefined): {
 
 function retryable(candidate: Candidate, row: UpgradeHistoryItem) {
   return (
-    !row.canceled &&
     row.canRetry === true &&
     row.recordKind === 'upgrade' &&
     row.status === 'fail' &&
@@ -209,7 +208,7 @@ function permitted(row: UpgradeHistoryItem, action: Action) {
     row.recordKind === 'installation' && eventLabel(row) !== L.unknown && status === 'success'
   return (
     stage === 'end' &&
-    (status === 'success' || status === 'fail') &&
+    (status === 'success' || status === 'fail' || status === 'canceled') &&
     (upgrade || installed) &&
     row.canClear === true &&
     row.canConfirm === false
@@ -223,7 +222,6 @@ function sameRecord(row: UpgradeHistoryItem, info: UpgradeHistoryItem) {
     row.id === info.id &&
     row.status === info.status &&
     row.stage === info.stage &&
-    row.canceled === info.canceled &&
     row.recordKind === info.recordKind &&
     row.eventType === info.eventType &&
     row.canConfirm === info.canConfirm &&
@@ -247,16 +245,6 @@ function readError(error: unknown) {
   if (isApiError(error) && error.status === 403) return L.denied
   if (isApiError(error) && error.status === 404) return L.missing
   return L.read
-}
-
-function Status({ row }: { row: UpgradeHistoryItem }) {
-  const status = row.status
-  if (row.canceled && status === 'fail') return <StatusDot tone="neutral">{L.abandoned}</StatusDot>
-  return (
-    <StatusDot tone={libStatusOf('upgrade', status).tone}>
-      {Object.hasOwn(UP.statuses, status) ? UP.statuses[status] : L.unknown}
-    </StatusDot>
-  )
 }
 
 /** 版本、编号用等宽字体；“未记录”是文字，用正文字体。 */
@@ -378,7 +366,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
   const cancelUpgrade = useAction(
     async (id: string) => {
       const result = await adminApi.cancelUpgrade(id)
-      if (result?.id !== id || result.status !== 'fail' || result.stage !== 'end')
+      if (result?.id !== id || result.status !== 'canceled' || result.stage !== 'end')
         throw new Error(L.unconfirmed)
     },
     { invalidate: [adminKeys.upgrades], success: L.canceled, errorToast: false },
@@ -561,7 +549,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
       width: 156,
       render: (_, row) => (
         <div className="flex items-center gap-1">
-          <Status row={row} />
+          <Status domain="upgrade" value={row.status} />
           {row.stage !== 'end' && <Hint>{stageLabel(row.stage)}</Hint>}
         </div>
       ),
@@ -856,7 +844,7 @@ function RecordDetails({ info, logs, mismatch }: UpgradeDetailResponse & { misma
         columns={2}
         items={[
           { label: L.event, value: <Tag>{eventLabel(info)}</Tag> },
-          { label: UP.cols.status, value: <Status row={info} /> },
+          { label: UP.cols.status, value: <Status domain="upgrade" value={info.status} /> },
           {
             label: status === 'success' ? L.product : L.target,
             value: <Code value={version} />,
@@ -889,13 +877,7 @@ function RecordDetails({ info, logs, mismatch }: UpgradeDetailResponse & { misma
           {logs.map((lg) => (
             <div key={lg.id} className="flex flex-col gap-1 border-b px-0 py-3 last:border-b-0">
               <div className="flex items-center gap-2 text-13 text-muted-foreground">
-                {lg.status === 'canceled' ? (
-                  <StatusDot tone="neutral">{L.abandoned}</StatusDot>
-                ) : (
-                  <StatusDot tone={libStatusOf('upgrade', lg.status).tone}>
-                    {Object.hasOwn(UP.statuses, lg.status) ? UP.statuses[lg.status] : L.unknown}
-                  </StatusDot>
-                )}
+                <Status domain="upgrade" value={lg.status} />
                 <Time value={lg.createdAt} />
               </div>
               <div className="[overflow-wrap:anywhere]">{lg.message}</div>

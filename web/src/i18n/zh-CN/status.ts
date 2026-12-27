@@ -254,15 +254,12 @@ export const status = {
   },
   /** 平台升级 */
   upgrade: {
-    pending: '等待确认',
-    waiting: '等待确认',
-    queued: '排队',
-    installing: '安装中',
+    waiting: '待确认',
+    queued: '排队安装',
     running: '安装中',
-    succeeded: '成功',
     success: '成功',
-    failed: '失败',
     fail: '失败',
+    canceled: '已放弃',
   },
   /** 主机使用登记 */
   resourceRequest: {

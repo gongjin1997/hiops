@@ -343,7 +343,7 @@ func (s *Service) decideV1Upgrade(w http.ResponseWriter, r *http.Request, cancel
 	stage, status, message := "install", "queued", "管理员已确认，等待安装执行"
 	action, code := "system.upgrade.confirm", http.StatusAccepted
 	if cancel {
-		stage, status, message = "end", "fail", "管理员已放弃升级，未开始安装"
+		stage, status, message = "end", "canceled", "管理员已放弃升级，未开始安装"
 		action, code = "system.upgrade.cancel", http.StatusOK
 	}
 	res, err := tx.ExecContext(r.Context(), `UPDATE upgrade_records SET stage=$2,status=$3,message=$4,
@@ -358,13 +358,7 @@ func (s *Service) decideV1Upgrade(w http.ResponseWriter, r *http.Request, cancel
 		httpx.Fail(w, http.StatusConflict, "升级任务不存在或不在待确认状态")
 		return
 	}
-	// The legacy record status has no cancellation value. Preserve the
-	// decision on the event so readers need not infer it from message text.
-	eventStatus := status
-	if cancel {
-		eventStatus = "canceled"
-	}
-	if _, err = tx.ExecContext(r.Context(), `INSERT INTO upgrade_events(upgrade_id,stage,status,actor,message) VALUES($1,$2,$3,$4,$5)`, id, stage, eventStatus, actor.ID, message); err != nil {
+	if _, err = tx.ExecContext(r.Context(), `INSERT INTO upgrade_events(upgrade_id,stage,status,actor,message) VALUES($1,$2,$3,$4,$5)`, id, stage, status, actor.ID, message); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

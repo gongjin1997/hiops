@@ -614,13 +614,6 @@ export const admin = {
       install: '安装与切换',
       end: '已完成',
     } as Record<string, string>,
-    statuses: {
-      waiting: '待确认',
-      queued: '排队安装',
-      running: '安装中',
-      success: '成功',
-      fail: '失败',
-    } as Record<string, string>,
     logsTitle: '阶段日志',
     noLogs: '暂无阶段日志',
     leftovers: {

@@ -165,7 +165,7 @@ def wait(project, target):
         if actual == target:
             assert detail["info"]["stage"] == "end"
             return detail
-        assert actual not in ("success", "fail"), (project, actual)
+        assert actual not in ("success", "fail", "canceled"), (project, actual)
         time.sleep(.3)
     raise AssertionError("升级未到达状态 " + target)
 
@@ -183,9 +183,10 @@ tag = candidate["candidateETag"]
 assert tag
 action("/actions/start", 412, tag='"stale"')
 canceled = action("/actions/start", tag=tag)["id"]
-assert action("/" + canceled + "/actions/cancel", 200)["status"] == "fail"
-abandoned = wait(canceled, "fail")["info"]
-assert abandoned["stage"] == "end" and abandoned["canceled"]
+assert action("/" + canceled + "/actions/cancel", 200)["status"] == "canceled"
+abandoned = wait(canceled, "canceled")
+assert abandoned["logs"][-1]["status"] == "canceled"
+assert abandoned["info"]["canClear"] and not abandoned["info"]["canConfirm"]
 action("/" + canceled + "/actions/confirm", 409)
 assert request(prefix + "/" + canceled, "DELETE")["deleted"]
 key = uuid.uuid4().hex

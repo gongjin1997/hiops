@@ -291,6 +291,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 203, Name: "删掉环境库里没有程序在用的表和列", DDL: store.DropUnusedEnvironment, PerEnvironment: true},
 		{Version: 204, Name: "现网台账按环境和目标查找服务实例", DDL: site.InventoryTargetIndex, PerEnvironment: false},
 		{Version: 205, Name: "交付计划记录数据库回退链的累计超时", DDL: workflow.RollbackTimeoutSchema, PerEnvironment: false},
+		{Version: 206, Name: "平台记录区分主动放弃和安装失败", DDL: upgrade.UpgradeCancelStatusSchema, PerEnvironment: false},
 	}
 }
 

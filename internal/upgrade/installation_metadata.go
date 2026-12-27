@@ -147,7 +147,6 @@ func (s *Service) evidencedRunningDigest() string {
 }
 
 type rawHistoryRow struct {
-	Canceled              bool
 	RowKind               string
 	ID                    string
 	Sort                  int64
@@ -210,7 +209,6 @@ type PlatformUpgradeHistoryItem struct {
 	CreatedAt       time.Time  `json:"createdAt"`
 	UpdatedAt       time.Time  `json:"updatedAt"`
 	FinishedAt      *time.Time `json:"finishedAt,omitempty"`
-	Canceled        bool       `json:"canceled"`
 	CanConfirm      bool       `json:"canConfirm"`
 	CanCancel       bool       `json:"canCancel"`
 	CanRetry        *bool      `json:"canRetry,omitempty"`
@@ -352,12 +350,12 @@ func resolveUpgradeRow(raw rawHistoryRow) resolvedHistoryRecord {
 	return resolvedHistoryRecord{
 		Sort: raw.Sort,
 		PlatformUpgradeHistoryItem: PlatformUpgradeHistoryItem{
-			ID: raw.ID, RecordKind: RecordKindUpgrade, Canceled: raw.Canceled, EventType: EventTypeUpgrade,
+			ID: raw.ID, RecordKind: RecordKindUpgrade, EventType: EventTypeUpgrade,
 			Version: displayVer, ProductVersion: productVer, VersionRecorded: recorded, VersionSource: versionSource,
 			BuildVersion: buildVer, BinaryDigest: raw.BinaryDigest, SchemaVersion: raw.SchemaVersion,
 			Status: raw.RawStatus, Stage: raw.RawStage, Message: upgradeMessage(raw.RawStatus, productVer, raw.RawMessage),
 			RequestedBy: raw.UserID, CreatedAt: raw.BeginTime.UTC(), UpdatedAt: raw.UpdateTime.UTC(), FinishedAt: finish,
-			CanConfirm: confirm, CanCancel: confirm, CanClear: raw.RawStatus == "success" || raw.RawStatus == "fail",
+			CanConfirm: confirm, CanCancel: confirm, CanClear: raw.RawStatus == "success" || raw.RawStatus == "fail" || raw.RawStatus == "canceled",
 		},
 	}
 }
@@ -379,8 +377,6 @@ func (rec resolvedHistoryRecord) installationDetail() PlatformUpgradeDetail {
 	}
 }
 
-const canceledEvent = `EXISTS(SELECT 1 FROM upgrade_events e WHERE e.upgrade_id=u.id AND e.status='canceled')`
-
 const unifiedHistoryUnionSQL = ` FROM (
  SELECT
   'installation' AS row_kind,
@@ -392,7 +388,6 @@ const unifiedHistoryUnionSQL = ` FROM (
   i.schema_version,
   i.digest AS binary_digest,
   '' AS attempted_bundle,
-  false AS canceled,
   i.build_version AS raw_build_version,
   '' AS raw_version,
   'success' AS raw_status,
@@ -429,7 +424,6 @@ const unifiedHistoryUnionSQL = ` FROM (
   u.schema_version,
   COALESCE(u.binary_digest, '') AS binary_digest,
   CASE WHEN u.run_started_at IS NOT NULL THEN u.bundle_digest ELSE '' END AS attempted_bundle,
-  ` + canceledEvent + ` AS canceled,
   '' AS raw_build_version,
   u.version AS raw_version,
   u.status AS raw_status,
@@ -454,7 +448,7 @@ func queryUnifiedHistory(ctx context.Context, tx *sql.Tx, currentSchema int, run
  row_kind, id, sort, begin_time, end_time, update_time, schema_version, binary_digest,
  raw_build_version, raw_version, raw_status, raw_stage, raw_message, userid,
  installation_id, install_build_version, install_digest, install_schema_version,
- is_first, is_rollback, linked_version, matched_release_version, attempted_bundle, canceled`+unifiedHistoryUnionSQL+`
+ is_first, is_rollback, linked_version, matched_release_version, attempted_bundle`+unifiedHistoryUnionSQL+`
  ORDER BY begin_time DESC, sort DESC, id LIMIT 100`)
 	if err != nil {
 		return nil, err
@@ -469,7 +463,7 @@ func queryUnifiedHistory(ctx context.Context, tx *sql.Tx, currentSchema int, run
 			&raw.SchemaVersion, &raw.BinaryDigest, &raw.RawBuildVersion, &raw.RawVersion,
 			&raw.RawStatus, &raw.RawStage, &raw.RawMessage, &raw.UserID,
 			&raw.InstallationID, &raw.InstallBuildVersion, &raw.InstallDigest, &raw.InstallSchemaVersion,
-			&raw.IsFirst, &raw.IsRollback, &raw.LinkedVersion, &raw.MatchedReleaseVersion, &bundle, &raw.Canceled,
+			&raw.IsFirst, &raw.IsRollback, &raw.LinkedVersion, &raw.MatchedReleaseVersion, &bundle,
 		); err != nil {
 			return nil, err
 		}
@@ -583,15 +577,14 @@ func loadVisibleUpgradeByID(ctx context.Context, tx *sql.Tx, id string) (resolve
  COALESCE(u.installation_id, '') AS installation_id,
  COALESCE(inst.build_version, '') AS install_build_version,
  COALESCE(inst.digest, '') AS install_digest,
- COALESCE(inst.schema_version, 0) AS install_schema_version,
- `+canceledEvent+` AS canceled
+ COALESCE(inst.schema_version, 0) AS install_schema_version
 FROM upgrade_records u
 LEFT JOIN upgrade_platform_installs inst ON inst.id = u.installation_id
 WHERE u.id = $1 AND `+visibleUpgrade, id).Scan(
 		&raw.ID, &raw.Sort, &raw.BeginTime, &raw.EndTime, &raw.UpdateTime,
 		&raw.SchemaVersion, &raw.BinaryDigest, &raw.RawVersion, &raw.RawStatus,
 		&raw.RawStage, &raw.RawMessage, &raw.UserID, &raw.InstallationID,
-		&raw.InstallBuildVersion, &raw.InstallDigest, &raw.InstallSchemaVersion, &raw.Canceled,
+		&raw.InstallBuildVersion, &raw.InstallDigest, &raw.InstallSchemaVersion,
 	)
 	if err != nil {
 		return resolvedHistoryRecord{}, err

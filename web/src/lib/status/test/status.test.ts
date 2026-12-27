@@ -118,6 +118,9 @@ describe('statusOf 与 labelOf（W08 / DESIGN.md「状态与进度」）', () =>
     expect(isTerminal('execution', 'running')).toBe(false)
     expect(isTerminal('execution', 'pending_manual_confirm')).toBe(false)
     expect(isTerminal('upgrade', 'waiting')).toBe(false)
+    expect(isTerminal('upgrade', 'canceled')).toBe(true)
+    expect(statusOf('upgrade', 'canceled')).toEqual({ tone: 'neutral', label: '已放弃' })
+    expect(statusOf('upgrade', 'fail')).toEqual({ tone: 'error', label: '失败' })
   })
 
   it('新增堆栈命令作业、状态检查和脚本节点同步状态域全部归口 lib/status，环境角色支持三级代码', () => {
