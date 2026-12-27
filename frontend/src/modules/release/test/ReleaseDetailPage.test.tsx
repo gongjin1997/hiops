@@ -73,6 +73,35 @@ function releaseData(status: string, extraEvents: object[] = []) {
   }
 }
 
+const emitProgress = (stream: streamMod.StreamOptions, seq: number) =>
+  act(() => {
+    stream.onEvent({
+      type: 'progress',
+      id: String(seq),
+      data: {
+        seq: String(seq),
+        kind: 'task.running',
+        message: '进度 ' + seq,
+        status: 'running',
+        releaseId: 'rel-1',
+        projectId: 'lab',
+      },
+    })
+  })
+
+const tick = (ms: number) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+  })
+
+function detailReads() {
+  return vi
+    .mocked(fetch)
+    .mock.calls.filter(([u]) =>
+      new URL(String(u), 'http://localhost').pathname.endsWith('/releases/rel-1'),
+    ).length
+}
+
 function mount(status: string) {
   let current = releaseData(status)
   vi.stubGlobal(
@@ -199,6 +228,7 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1))
     // 必须从快照最大 seq="2" 续读，而不是从 "0" 重拉
     expect(capturedOpts?.query).toEqual({ stream: 1, after: '2' })
+    const before = detailReads()
 
     act(() => {
       capturedOpts?.onOpen?.()
@@ -223,14 +253,6 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     expect(await screen.findByText(L.live)).toBeTruthy()
     expect(screen.getByRole('log').textContent).toContain('节点完成 · 成功 100%')
     expect(screen.getByRole('log').textContent).toContain('节点安装完成')
-    // R-19：流上收到进度事件就刷新一次详情，不再靠 3 秒轮询
-    const detailReads = () =>
-      vi
-        .mocked(fetch)
-        .mock.calls.filter(([u]) =>
-          new URL(String(u), 'http://localhost').pathname.endsWith('/releases/rel-1'),
-        ).length
-    const before = detailReads()
     await waitFor(() => expect(detailReads()).toBe(before + 1))
 
     // 转为终态 succeeded 后，自动断开 SSE、清除“正在接收事件”，且已收流事件继续保留
@@ -241,6 +263,87 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     await waitFor(() => expect(screen.queryByText(L.live)).toBeNull())
     expect(screen.getByRole('log').textContent).toContain('节点安装完成')
     expect(openSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('密集事件在首个窗口内刷新，详情读取途中只排一次后续刷新', async () => {
+    let stream!: streamMod.StreamOptions
+    vi.spyOn(streamMod, 'openStream').mockImplementation((_path, opts) => {
+      stream = opts
+      return vi.fn()
+    })
+    mount('running')
+    await waitFor(() => expect(stream).toBeTruthy())
+    act(() => stream.onOpen?.())
+    await screen.findByText(L.live)
+    const before = detailReads()
+    let finish!: (response: Response) => void
+    const slow = new Promise<Response>((resolve) => {
+      finish = resolve
+    })
+    vi.mocked(fetch).mockReturnValueOnce(slow)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    try {
+      emitProgress(stream, 3)
+      await tick(100)
+      emitProgress(stream, 4)
+      await tick(100)
+      emitProgress(stream, 5)
+      expect(detailReads()).toBe(before)
+      await tick(100)
+      expect(detailReads()).toBe(before + 1)
+      emitProgress(stream, 6)
+      emitProgress(stream, 7)
+      await tick(600)
+      expect(detailReads()).toBe(before + 1)
+      await act(async () => {
+        finish(Response.json(releaseData('running')))
+        await vi.advanceTimersByTimeAsync(10)
+      })
+      await tick(300)
+      expect(detailReads()).toBe(before + 2)
+      await tick(600)
+      expect(detailReads()).toBe(before + 2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('切到后台延后进度刷新，重新显示后补读，撤权时丢弃未完成的窗口', async () => {
+    let stream!: streamMod.StreamOptions
+    vi.spyOn(streamMod, 'openStream').mockImplementation((_path, opts) => {
+      stream = opts
+      return vi.fn()
+    })
+    mount('running')
+    await waitFor(() => expect(stream).toBeTruthy())
+    act(() => stream.onOpen?.())
+    await screen.findByText(L.live)
+    const before = detailReads()
+    const hidden = vi.spyOn(document, 'hidden', 'get')
+    const visibility = (value: boolean) => {
+      hidden.mockReturnValue(value)
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    try {
+      emitProgress(stream, 3)
+      visibility(true)
+      await tick(600)
+      expect(detailReads()).toBe(before)
+      visibility(false)
+      act(() => stream.onOpen?.())
+      await tick(310)
+      expect(detailReads()).toBe(before + 1)
+      emitProgress(stream, 4)
+      act(() => stream.onEvent({ type: 'revoked', id: '5', data: {} }))
+      await tick(3_300)
+      expect(detailReads()).toBe(before + 1)
+      expect(screen.getByText(L.denied)).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('超 500 条事件的终态发布不连 SSE，仅早期有记录的节点可按需分批回看且不做无界自动回拉', async () => {

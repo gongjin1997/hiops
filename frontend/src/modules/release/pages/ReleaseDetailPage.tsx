@@ -11,7 +11,7 @@ import { isTerminal, labelOf } from '@/lib/status'
 import { useReleaseActions } from '../records/Actions'
 import { releaseEventsToLogLines } from '../util'
 import { useAccess, type Access } from '../catalog/access'
-import { useDetail } from '../records/read'
+import { useDetail, useProgressRefresh } from '../records/read'
 import { latestSeq, merge, useEarlierEvents, useProgress } from '../records/events'
 import L from '../catalog/messages.json'
 import { NodeProgress, TaskFacts } from '../nodeSelection/Progress'
@@ -62,22 +62,24 @@ function Detail({ access, id }: { access: Access; id: string }) {
   const canRollback = perms.has('release.release:rollback') || canExec
 
   // R-19：事件流连上后停掉 3 秒轮询，改为收到进度事件时刷新详情；断线时恢复轮询
-  const [streaming, setStreaming] = useState(false)
-  const query = useDetail(access, id, streaming)
+  const [pausePolling, setPausePolling] = useState(false)
+  const query = useDetail(access, id, pausePolling)
   const rel = query.data
   const live = query.isSuccess && !!rel && !isTerminal('release', rel.status)
   const snapshotEvents = useMemo(() => rel?.events ?? [], [rel?.events])
   const snapshotAfter = useMemo(() => latestSeq(snapshotEvents), [snapshotEvents])
-  const stream = useProgress(access, id, live, snapshotAfter)
-  useEffect(() => setStreaming(live && stream.status === L.live), [live, stream.status])
-  const refetchDetail = query.refetch
-  const streamed = stream.items.length
-  useEffect(() => {
-    if (!streamed) return
-    const t = window.setTimeout(() => void refetchDetail(), 300)
-    return () => window.clearTimeout(t)
-  }, [streamed, refetchDetail])
   const earlier = useEarlierEvents(access, id, snapshotEvents)
+  const denied = earlier.error === 'denied'
+  const stream = useProgress(access, id, live && !denied, snapshotAfter)
+  const blocked = denied || stream.status === L.denied || stream.status === L.streamError
+  useEffect(
+    () => setPausePolling(blocked || (live && stream.status === L.live)),
+    [blocked, live, stream.status],
+  )
+  useProgressRefresh(
+    query,
+    live && !blocked ? stream.items[stream.items.length - 1]?.seq : undefined,
+  )
   const clearEarlier = earlier.clear
   useEffect(() => {
     if (stream.status === L.denied) clearEarlier()
@@ -121,12 +123,10 @@ function Detail({ access, id }: { access: Access; id: string }) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
   }
 
-  if (earlier.error === 'denied' || stream.status === L.denied || stream.status === L.streamError) {
-    const title = earlier.error === 'denied' ? L.denied : stream.status
+  if (blocked) {
     return (
       <ErrorState
-        title={title}
-        error={new Error(title)}
+        error={new Error(denied ? L.denied : stream.status)}
         onRetry={() => {
           void query.refetch().then((result) => {
             if (result.isSuccess) {
