@@ -177,7 +177,7 @@ async function main() {
     expect(
       !(
         await probe(
-          '<div class="scroll" style="height:640px; overflow:auto;flex:1"><section class="card" style="height:1200px">报告</section></div>',
+          '<div class="scroll" style="height:632px; overflow:auto;flex:1"><section class="card" style="height:1200px">报告</section></div>',
         )
       ).includes('cardBottom'),
       'report scroll container owns bottom',

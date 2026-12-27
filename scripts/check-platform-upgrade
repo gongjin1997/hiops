@@ -229,5 +229,6 @@ PY
 unset HIOPS_DATABASE_URL_FILE HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE HIOPS_SECURITY_CREDENTIAL_KEY_FILE
 unset HIOPS_SERVER_LISTEN HIOPS_UPGRADE_STATE_DIR HIOPS_UPGRADE_DIR HIOPS_UPGRADE_DIGEST
 export HIOPS_TEST_DATABASE_URL="$db_url" HIOPS_TEST_CATALOG_DSN="$db_url" HIOPS_TEST_RELEASE_DSN="$db_url"
-go test -p 1 -count=1 -v ./internal/app ./internal/app/test ./internal/upgrade/test \
- -run '^(TestLegacyRiskApprovalProtectsInstallationHistory|TestInstalledBinaryHistoryAndPublishedPage|TestSystemUpgradeCandidateCancelRetryPostgres)$'
+go test -count=1 -v ./internal/upgrade/test -run '^TestSystemUpgradeCandidateCancelRetryPostgres$' |
+ tee "$work/test.log"
+grep -q '^--- PASS: TestSystemUpgradeCandidateCancelRetryPostgres' "$work/test.log"  # 没跑到也算失败

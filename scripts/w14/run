@@ -17,7 +17,6 @@ import tempfile
 import time
 from datetime import datetime, timezone
 
-BASE = '2b696a4b3ecec9450336bd4dfad8a6eec5a62bfd'
 CODE = Path(__file__).resolve().parent
 OS_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
 DOCKER = ['docker', '-H', 'unix:///var/run/docker.sock']
@@ -233,7 +232,7 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', type=Path, default=Path.cwd())
-    parser.add_argument('--ref', default=BASE, help='full SHA of trusted commit')
+    parser.add_argument('--ref', help='full SHA of trusted commit, HEAD by default')
     parser.add_argument('--out', type=Path, help='new directory outside the repository')
     parser.add_argument('--role', choices=('all', 'admin', 'read'), default='all')
     parser.add_argument('--only', default='', help='comma-separated visible leaf keys; focus runs are partial')
@@ -242,8 +241,9 @@ def main():
     require(sys.platform == 'linux' and os.geteuid() != 0, '使用 Linux 非 root 账号运行')
     require(ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0, '无法启用进程清理')
     repo = Path(command('git', '-C', args.repo, 'rev-parse', '--show-toplevel')).resolve()
-    require(re.fullmatch('[0-9a-f]{40}', args.ref), '请指定完整提交号')
     git = ['git', '-C', repo]
+    args.ref = args.ref or command(*git, 'rev-parse', 'HEAD')
+    require(re.fullmatch('[0-9a-f]{40}', args.ref), '请指定完整提交号')
     commit, tree = command(*git, 'show', '-s', '--format=%H %T', args.ref).split()
     require(commit == args.ref, '提交不匹配')
     out = args.out.resolve() if args.out else Path('/tmp')/('w14-ev-'+secrets.token_hex(8))
