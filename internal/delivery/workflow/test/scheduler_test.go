@@ -36,7 +36,7 @@ func TestDeliveryPollerIdlePostgres(t *testing.T) {
     FROM exec_runs WHERE env_id=$1 AND source_ref<>'' ON CONFLICT DO NOTHING`, h.EnvID)
 	}
 	insert(1, 1)
-	r := scheduler.NewRunner(h.DB, "delivery-poll-test")
+	r := scheduler.NewRunner(h.DB)
 	svc := h.Server.WorkflowService()
 	if err := svc.RegisterScheduledTasks(r); err != nil {
 		t.Fatal(err)

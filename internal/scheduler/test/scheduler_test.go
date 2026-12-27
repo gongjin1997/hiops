@@ -631,7 +631,7 @@ func TestEnvPollerReadyQueryPostgres(t *testing.T) {
    FROM unnest(ARRAY['queued','running','reconcile']) s`); err != nil {
 		t.Fatal(err)
 	}
-	r := scheduler.NewRunner(db, "batch")
+	r := scheduler.NewRunner(db)
 	var seen []string
 	cfg := scheduler.EnvPollerConfig{Name: kind, ReadyQuery: "SELECT env FROM ready_work", Run: func(_ context.Context, env string) (bool, error) {
 		seen = append(seen, env)
@@ -641,7 +641,7 @@ func TestEnvPollerReadyQueryPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.ListEnvs = func(context.Context) []string { return []string{"second-source"} }
-	if err := scheduler.RegisterEnvPoller(scheduler.NewRunner(db, "invalid"), cfg); err == nil {
+	if err := scheduler.RegisterEnvPoller(scheduler.NewRunner(db), cfg); err == nil {
 		t.Fatal("accepted ambiguous poll sources")
 	}
 	if _, err = r.ProcessKindOnceForTest(ctx, kind); err == nil {

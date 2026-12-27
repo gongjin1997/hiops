@@ -291,7 +291,7 @@ func TestExecutionPollerBacklogPostgres(t *testing.T) {
 	ready := dueProbe(t, s, "first", "z-ready", 1)
 	also := dueProbe(t, s, "second", "z-ready", 1)
 	later := dueProbe(t, s, "later", "z-later", -60)
-	runner := scheduler.NewRunner(s.DB, "poller-test")
+	runner := scheduler.NewRunner(s.DB)
 	if err := s.RegisterScheduledTasks(runner); err != nil {
 		t.Fatal(err)
 	}
