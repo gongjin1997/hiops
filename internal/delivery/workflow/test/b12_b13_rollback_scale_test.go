@@ -1365,7 +1365,10 @@ func TestB13StaleConfirmationPostgres(t *testing.T) {
 	var detail workflow.Project
 	h.API(http.MethodGet, base, nil, http.StatusOK, &detail)
 	checkManual(detail)
-	for _, cmd := range []string{"accept", "retry", "skip", "waive"} {
+	for _, cmd := range []string{"accept", "retry"} {
+		h.API(http.MethodPost, base+"/actions/"+cmd, map[string]any{}, http.StatusConflict, nil)
+	}
+	for _, cmd := range []string{"skip", "waive"} {
 		h.API(http.MethodPost, base+"/actions/"+cmd, map[string]any{"planItemId": item.ID, "reason": "核对门控"}, http.StatusConflict, nil)
 	}
 	checkRemovalState(t, h, "web", host, pv[0].ID, 0)
