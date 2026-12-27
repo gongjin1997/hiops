@@ -401,63 +401,6 @@ func fileOwnership(account, group string) (int, int, error) {
 	return uid, gid, err
 }
 
-func (a *Runner) uploadBasicFile(ctx context.Context, file *os.File, w *agentproto.OperationWork, headers http.Header, limit int64) error {
-	info, e := file.Stat()
-	if e != nil || !info.Mode().IsRegular() {
-		return basicFileError("源文件类型或大小不支持")
-	}
-	offset, length := int64(0), info.Size()
-	if w.Kind == agentproto.ScopedCollectionKind {
-		if w.Collection == nil {
-			return errCollectionScope
-		}
-		selected, ok := agentproto.CollectionWindow(length, w.Collection.TailBytes)
-		if !ok {
-			return errCollectionTooLarge
-		}
-		headers.Set(agentproto.CollectionSourceHeader, strconv.FormatInt(length, 10))
-		offset, length = selected.Offset, selected.Length
-	}
-	if length > limit || w.Kind == agentproto.CollectionKind && length == 0 {
-		return basicFileError("源文件类型或大小不支持")
-	}
-	hash := sha256.New()
-	var source io.Reader = io.NewSectionReader(file, offset, length)
-	if w.Kind == agentproto.CollectionKind || w.Kind == agentproto.ScopedCollectionKind {
-		source = collectionSource{ctx, source}
-	}
-	n, e := io.Copy(hash, source)
-	if e != nil || n != length {
-		return basicFileError("未完整读取待收集的文件")
-	}
-	headers.Set("X-Content-Sha256", hex.EncodeToString(hash.Sum(nil)))
-	headers.Set("Content-Type", "application/octet-stream")
-	for attempt := 0; attempt < 3; attempt++ {
-		response, e := a.RequestHeaders(ctx, "PUT", agentproto.OperationPrefix+w.ID+"/file", w.Lease, io.NewSectionReader(file, offset, length), headers)
-		if e == nil {
-			if headers.Get(agentproto.CollectionStreamHeader) != "" {
-				var receipt agentproto.OperationResult
-				err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&receipt)
-				response.Body.Close()
-				if err != nil || !receipt.Success || receipt.Canceled || receipt.FileUser != w.User || receipt.SHA256 != headers.Get("X-Content-Sha256") {
-					continue
-				}
-				return nil
-			}
-			response.Body.Close()
-			return nil
-		}
-		var remote *transport.ResponseError
-		if errors.As(e, &remote) && !remote.Temporary() {
-			return basicFileError("服务器拒绝文件或摘要未匹配")
-		}
-		if ctx.Err() != nil {
-			break
-		}
-	}
-	return errBasicReceiptUnknown
-}
-
 // receiveStageArtifact handles B02 Step 2 delivery artifact staging:
 // - Validates relative destination inside StageRoot (default /var/lib/hiops/stage);
 // - Skips HTTP download completely if target file already exists with matching SHA-256 (idempotent);

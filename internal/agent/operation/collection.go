@@ -2,10 +2,15 @@ package operation
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -105,7 +110,7 @@ func (a *Runner) collectScopedFile(ctx context.Context, w *agentproto.OperationW
 		return err
 	}
 	defer file.Close()
-	return a.uploadBasicFile(ctx, file, w, headers, limit)
+	return a.uploadCollection(ctx, file, w, headers, limit)
 }
 
 // collectionFile maps the work to a local path. A registered directory is
@@ -129,6 +134,58 @@ func (a *Runner) collectionFile(w *agentproto.OperationWork) (string, error) {
 		return "", errCollectionMissing
 	}
 	return filepath.Join(base, w.Application, w.Environment, strings.TrimPrefix(w.Path, agentproto.CollectionRoot+"/")), nil
+}
+
+// uploadCollection sends the selected part of a file and its digest. A lost
+// reply is sent again; the platform answers a repeated digest with its receipt.
+func (a *Runner) uploadCollection(ctx context.Context, file *os.File, w *agentproto.OperationWork, headers http.Header, limit int64) error {
+	info, e := file.Stat()
+	if e != nil || !info.Mode().IsRegular() {
+		return basicFileError("源文件类型或大小不支持")
+	}
+	offset, length := int64(0), info.Size()
+	if w.Collection != nil {
+		selected, ok := agentproto.CollectionWindow(length, w.Collection.TailBytes)
+		if !ok {
+			return errCollectionTooLarge
+		}
+		headers.Set(agentproto.CollectionSourceHeader, strconv.FormatInt(length, 10))
+		offset, length = selected.Offset, selected.Length
+	}
+	if length > limit || w.Collection == nil && length == 0 {
+		return basicFileError("源文件类型或大小不支持")
+	}
+	hash := sha256.New()
+	n, e := io.Copy(hash, collectionSource{ctx, io.NewSectionReader(file, offset, length)})
+	if e != nil || n != length {
+		return basicFileError("未完整读取待收集的文件")
+	}
+	headers.Set("X-Content-Sha256", hex.EncodeToString(hash.Sum(nil)))
+	headers.Set("Content-Type", "application/octet-stream")
+	for attempt := 0; attempt < 3; attempt++ {
+		response, e := a.RequestHeaders(ctx, "PUT", agentproto.OperationPrefix+w.ID+"/file", w.Lease, io.NewSectionReader(file, offset, length), headers)
+		if e == nil {
+			if headers.Get(agentproto.CollectionStreamHeader) != "" {
+				var receipt agentproto.OperationResult
+				err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&receipt)
+				response.Body.Close()
+				if err != nil || !receipt.Success || receipt.Canceled || receipt.FileUser != w.User || receipt.SHA256 != headers.Get("X-Content-Sha256") {
+					continue
+				}
+				return nil
+			}
+			response.Body.Close()
+			return nil
+		}
+		var remote *transport.ResponseError
+		if errors.As(e, &remote) && !remote.Temporary() {
+			return basicFileError("服务器拒绝文件或摘要未匹配")
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return errBasicReceiptUnknown
 }
 
 type collectionSource struct {

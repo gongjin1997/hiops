@@ -45,7 +45,7 @@ func (b binding) location(ctx context.Context, tx *sql.Tx, key string) (location
 func (l location) fetch(ctx context.Context) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	return l.remote.GetWithLimit(ctx, l.remote.DefaultBucket, l.Object, agentproto.CollectionMaxBytes+4096)
+	return l.remote.GetLimited(ctx, l.remote.DefaultBucket, l.Object, agentproto.CollectionMaxBytes+4096)
 }
 
 // Never overwrite a previous PUT. After an ambiguous commit, reuse the

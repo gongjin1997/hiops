@@ -55,8 +55,7 @@ func (o ObjectStore) Resolve(ctx context.Context) ObjectStore {
 func (o ObjectStore) Probe(ctx context.Context) error {
 	o = o.Resolve(ctx)
 	if o.IsNative() {
-		_, err := o.nativeBuckets(ctx)
-		return err
+		return o.nativeProbe(ctx)
 	}
 	if _, err := o.remoteEndpoint(); err != nil {
 		return err
@@ -239,33 +238,6 @@ func (o ObjectStore) OpenStream(ctx context.Context, bucket, key string) (io.Rea
 		return nil, 0, fmt.Errorf("对象存储下载失败（HTTP %d）", res.StatusCode)
 	}
 	return res.Body, res.ContentLength, nil
-}
-
-// GetWithLimit rejects responses larger than maxBytes. A zero limit is unlimited.
-func (o ObjectStore) GetWithLimit(ctx context.Context, bucket, key string, maxBytes int64) ([]byte, error) {
-	o = o.Resolve(ctx)
-	if o.IsNative() {
-		return o.nativeGet(ctx, bucket, key, maxBytes)
-	}
-	res, err := o.send(ctx, http.MethodGet, bucket, key)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, errors.New("对象下载失败")
-	}
-	if maxBytes <= 0 {
-		return io.ReadAll(res.Body)
-	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > maxBytes {
-		return nil, errors.New("对象大小超过限制")
-	}
-	return data, nil
 }
 
 // PutStream preserves the known length when forwarding a stored artifact. A

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -17,7 +16,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/ops/collect"
 	"hiops/internal/release"
-	"hiops/internal/software"
 	"hiops/internal/store"
 )
 
@@ -315,11 +313,11 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 }
 
 type BasicClaim struct {
-	id, job, task, kind, status, digest, owner, pathname string
-	size                                                 int64
-	receipt                                              []byte
-	parameters                                           json.RawMessage
-	fingerprint                                          string
+	id, job, task, kind, status, digest string
+	size                                int64
+	receipt                             []byte
+	parameters                          json.RawMessage
+	fingerprint                         string
 }
 
 func LoadBasicClaim(r *http.Request, tx *sql.Tx, a BasicNodeIdentity) (BasicClaim, error) {
@@ -330,9 +328,9 @@ func LoadBasicClaim(r *http.Request, tx *sql.Tx, a BasicNodeIdentity) (BasicClai
 	}
 	var hash string
 	var timely bool
-	e := tx.QueryRowContext(r.Context(), `SELECT t.job,t.task,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),j.requester,coalesce(j.parameters->>'path',''),t.receipt,coalesce(j.parameters,'{}'::jsonb),j.fingerprint
+	e := tx.QueryRowContext(r.Context(), `SELECT t.job,t.task,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),t.receipt,coalesce(j.parameters,'{}'::jsonb),j.fingerprint
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
- WHERE t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, c.id, a.id, a.env, a.name, a.address, a.hash).Scan(&c.job, &c.task, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.owner, &c.pathname, &c.receipt, &c.parameters, &c.fingerprint)
+ WHERE t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, c.id, a.id, a.env, a.name, a.address, a.hash).Scan(&c.job, &c.task, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.receipt, &c.parameters, &c.fingerprint)
 	if errors.Is(e, sql.ErrNoRows) {
 		return c, &httpx.ReleaseError{Status: 404, Message: "该节点没有此作业"}
 	}
@@ -383,7 +381,7 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if c.kind != "pushfile" {
+	if !strings.HasPrefix(c.fingerprint, collect.Prefix) {
 		httpx.Fail(w, 409, "当前作业不接收文件")
 		return
 	}
@@ -393,7 +391,7 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.status != "running" {
-		if strings.HasPrefix(c.fingerprint, collect.Prefix) && !collect.AllowReplay(r, tx, s.CredentialKey, a.project, a.app, c.id, digest) {
+		if !collect.AllowReplay(r, tx, s.CredentialKey, a.project, a.app, c.id, digest) {
 			httpx.Fail(w, 409, "文件收集回执不可用")
 			return
 		}
@@ -405,51 +403,22 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 409, "节点已提交其他回执")
 		return
 	}
-	if strings.HasPrefix(c.fingerprint, collect.Prefix) {
-		if len(r.Header.Values(agentproto.CollectionStreamHeader)) > 0 {
-			s.receiveStream(w, r, tx, a, c, digest)
-			return
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, agentproto.CollectionMaxBytes)
-		var out agentproto.OperationResult
-		err := collect.Receive(r, tx, s.CredentialKey, a.project, a.app, c.id, digest, func(result agentproto.OperationResult) error {
-			out = result
-			return completeBasicTarget(ctx, tx, c, a.name, result)
-		})
-		if err != nil {
-			httpx.Fail(w, 422, "授权已失效或文件未通过核验")
-			return
-		}
-		if err = tx.Commit(); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		httpx.WriteJSON(w, 200, out)
+	if len(r.Header.Values(agentproto.CollectionStreamHeader)) > 0 {
+		s.receiveStream(w, r, tx, a, c, digest)
 		return
 	}
-	location := path.Join("/opt/hiops/files/jobs", c.job, c.id, path.Base(c.pathname))
-	r.Body = http.MaxBytesReader(w, r.Body, (1<<30)-1)
-	if e = software.SaveStream(ctx, tx, a.app, c.owner, location, r.Body, r.ContentLength); e != nil {
-		httpx.Fail(w, 422, "文件接收不完整")
+	r.Body = http.MaxBytesReader(w, r.Body, agentproto.CollectionMaxBytes)
+	var out agentproto.OperationResult
+	err := collect.Receive(r, tx, s.CredentialKey, a.project, a.app, c.id, digest, func(result agentproto.OperationResult) error {
+		out = result
+		return completeBasicTarget(ctx, tx, c, a.name, result)
+	})
+	if err != nil {
+		httpx.Fail(w, 422, "授权已失效或文件未通过核验")
 		return
 	}
-	var actual string
-	e = tx.QueryRowContext(ctx, "SELECT encode(sha256,'hex') FROM software_transfer_files WHERE appid=$1 AND pathname=$2", a.app, location).Scan(&actual)
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	if actual != digest {
-		httpx.Fail(w, 422, "文件摘要不符")
-		return
-	}
-	out := agentproto.OperationResult{Success: true, Message: location, SHA256: digest}
-	if e = completeBasicTarget(ctx, tx, c, a.name, out); e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	if e = tx.Commit(); e != nil {
-		httpx.InternalError(w, e)
+	if err = tx.Commit(); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, 200, out)
@@ -594,10 +563,6 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 }
 
 func completeBasicTarget(ctx context.Context, tx *sql.Tx, c BasicClaim, host string, out agentproto.OperationResult) error {
-	return completeBasicTargetFrom(ctx, tx, c, host, out, "hiops-agent")
-}
-
-func completeBasicTargetFrom(ctx context.Context, tx *sql.Tx, c BasicClaim, host string, out agentproto.OperationResult, source string) error {
 	state := "fail"
 	if out.Success {
 		state = "success"
@@ -612,8 +577,8 @@ func completeBasicTargetFrom(ctx context.Context, tx *sql.Tx, c BasicClaim, host
 		return e
 	}
 	if _, e = tx.ExecContext(ctx, `INSERT INTO ops_task_logs(task_oid,source,type,status,server_name,executed_result,created_date)
- VALUES($1,CASE WHEN $2='pushfile' AND $3='success' THEN $5::jsonb->>'message' ELSE $6::text END,$2,$3,$4,
- jsonb_build_array($5::jsonb||jsonb_build_object('time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS'),'logtype',$3::text))::text,clock_timestamp())`, c.task, c.kind, state, host, string(raw), source); e != nil {
+ VALUES($1,'hiops-agent',$2,$3,$4,
+ jsonb_build_array($5::jsonb||jsonb_build_object('time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS'),'logtype',$3::text))::text,clock_timestamp())`, c.task, c.kind, state, host, string(raw)); e != nil {
 		return e
 	}
 	if !out.Success {
