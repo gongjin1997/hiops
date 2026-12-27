@@ -512,6 +512,65 @@ describe('交付工程计划项', () => {
     })
   })
 
+  it.each([
+    ['核对状态', 'reconcile'],
+    ['确认成功', 'confirm-succeeded'],
+    ['放弃处理', 'abandon-item'],
+  ])('%s 只处理本次分发，换制品或换尝试后旧确认失效', async (label, action) => {
+    const snapshot = (id: string, attemptCount: number) =>
+      project(
+        [
+          item('api', {
+            executionStatus: 'unconfirmed',
+            executionId: 'run-2',
+            attemptCount: 3,
+            pendingTransfer: {
+              targetId: id,
+              attemptCount,
+              filename: id + '.tgz',
+              artifactId: 'bundle',
+              count: 2,
+            },
+          }),
+        ],
+        { status: 'failed', executionRunId: 'run-2' },
+      )
+    const client = renderProject(snapshot('first', 1))
+    const open = async () => {
+      fireEvent.click(within(row(/node-api/)).getByRole('button', { name: '更多' }))
+      fireEvent.click(await screen.findByRole('menuitem', { name: label }))
+      return within(await screen.findByRole('dialog'))
+    }
+    for (const [to, attempt] of [
+      ['second', 1],
+      ['second', 2],
+    ] as const) {
+      await open()
+      client.setQueryData(deliveryKeys.project('lab', 'p1'), snapshot(to, attempt))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    }
+    expect(fetch).not.toHaveBeenCalled()
+    vi.mocked(fetch).mockImplementation(async () => Response.json(snapshot('third', 1)))
+    const dialog = await open()
+    expect(dialog.getByText(/second\.tgz/)).toBeTruthy()
+    expect(dialog.getByText(/共 2 个制品待核对/)).toBeTruthy()
+    expect(dialog.queryByText(/将更新现网台账|自动更新现网台账/)).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: label }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      url + '/actions/' + action,
+      expect.objectContaining({ method: 'POST' }),
+    )
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toMatchObject({
+      planItemId: 'api',
+      expectedExecutionRunId: 'run-2',
+      expectedAttemptCount: 3,
+      expectedTransferTargetId: 'second',
+      expectedTransferAttemptCount: 2,
+    })
+  })
+
   it('其他人已确认时，事件触发详情重读并收起仍打开的确认框', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(Response.json(project([removed])))
     renderProject(project([manual], { status: 'running' }))

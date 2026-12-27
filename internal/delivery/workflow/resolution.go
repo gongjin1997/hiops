@@ -19,17 +19,20 @@ type resolutionItem struct {
 }
 
 type resolutionTarget struct {
-	id                         string
+	id, step                   string
 	itemAttempt, targetAttempt int
 }
 
 // A query of an external executor may take time. Resolve once without a
 // lock, then verify the same binding again inside the kernel transaction.
 func (item resolutionItem) target(ctx context.Context, q queryRunner, lock bool) (resolutionTarget, error) {
-	query := `WITH targets AS (` + planReceiptTargets + `)
- SELECT t.id,i.attempt_count,t.attempt_count FROM delivery_v2_plan_items i
+	query := `WITH targets AS (` + planReceiptTargets + `), pending AS (` + pendingTransferTargets + `)
+ SELECT coalesce(x.id,t.id),coalesce(x.stage_id,t.step_id),i.attempt_count,coalesce(x.attempt_count,t.attempt_count)
+ FROM delivery_v2_plan_items i
  JOIN targets t ON t.run_id=i.execution_id AND t.step_id=i.execution_step_id
     AND t.target_kind=i.target_kind AND t.target_key=i.target_key
+ LEFT JOIN pending x ON x.script_id=t.step_id AND x.run_id=t.run_id
+    AND x.target_kind=t.target_kind AND x.target_key=t.target_key
  JOIN delivery_v2_projects p ON p.id=i.project_id AND p.env_id=i.env_id AND p.execution_run_id=i.execution_id
  WHERE i.id=$4 AND i.env_id=$2 AND i.project_id=$3 AND t.run_id=$5
  AND i.target_key=$6 AND i.service_name=$7 AND i.target_kind=$8 AND p.status NOT IN ('accepted','abandoned','verifying')`
@@ -38,7 +41,7 @@ func (item resolutionItem) target(ctx context.Context, q queryRunner, lock bool)
 	}
 	var target resolutionTarget
 	err := q.QueryRowContext(ctx, query, pq.StringArray{item.step}, item.env, item.project, item.id,
-		item.run, item.key, item.service, item.kind).Scan(&target.id, &target.itemAttempt, &target.targetAttempt)
+		item.run, item.key, item.service, item.kind).Scan(&target.id, &target.step, &target.itemAttempt, &target.targetAttempt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return resolutionTarget{}, &GateError{Status: http.StatusConflict, Message: "未找到与计划项匹配的执行目标，请刷新工程后核对"}
 	}
@@ -95,12 +98,19 @@ func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode st
 	if err != nil {
 		return Project{}, err
 	}
+	if target.step != item.step {
+		if target.id != req.ExpectedTransferTargetID || req.ExpectedTransferAttemptCount == nil || target.targetAttempt != *req.ExpectedTransferAttemptCount {
+			return Project{}, &GateError{Status: http.StatusConflict, Message: "当前待核对的是制品分发，请刷新后核对目标和尝试次数"}
+		}
+	} else if req.ExpectedTransferTargetID != "" || req.ExpectedTransferAttemptCount != nil {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "制品分发已处理，请刷新后核对当前执行"}
+	}
 	if err := req.checkItemAttempt(target.itemAttempt); err != nil {
 		return Project{}, err
 	}
 	reason := reasonOrDefault(req.Reason)
 	detail := map[string]any{"projectId": projectID, "planItemId": item.id, "serviceName": item.service, "targetKey": item.key,
-		"targetId": target.id, "mode": mode, "reason": reason}
+		"targetId": target.id, "stepId": target.step, "targetAttempt": target.targetAttempt, "mode": mode, "reason": reason}
 	origin := &execution.ActionOrigin{
 		Action: action.audit, ResourceType: "delivery_project", ResourceID: item.id, Detail: detail,
 		BeforeResolveTx: func(ctx context.Context, tx *sql.Tx) error {
@@ -135,7 +145,7 @@ func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode st
 		},
 	}
 	_, err = action.run(ctx, envID, item.run, execution.ResolutionInput{
-		TargetID: target.id, StepID: item.step, Rationale: reason, ActorID: actorID, ActorName: actorName, ActorType: actorType, Origin: origin,
+		TargetID: target.id, StepID: target.step, Rationale: reason, ActorID: actorID, ActorName: actorName, ActorType: actorType, Origin: origin,
 	})
 	if err != nil {
 		var gate *GateError
@@ -161,6 +171,16 @@ func (s *Service) finishResolutionTx(ctx context.Context, tx *sql.Tx, proj *Proj
 	}
 	if _, err = s.syncPlanReceipts(ctx, tx, *proj, run, items, true); err != nil {
 		return err
+	}
+	// Resolving a prerequisite can put the kernel back in motion. Do not
+	// leave an active script on a failed project with a new Start button.
+	if proj.Status == StatusFailed && (run.Status == execution.StatusRunning || run.Status == execution.StatusPending) {
+		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects SET status=$3,current_step='deploy_run',updated_at=now()
+ WHERE env_id=$1 AND id=$2 AND status=$4 AND execution_run_id=$5`, proj.EnvID, proj.ID, StatusRunning, proj.Status, run.ID); err != nil {
+			return err
+		}
+		proj.Status, proj.CurrentStep = StatusRunning, "deploy_run"
+		return nil
 	}
 	if (proj.Status != StatusStopped && proj.Status != StatusFailed && proj.Status != StatusRunning) ||
 		(run.Status != execution.StatusSucceeded && run.Status != execution.StatusSucceededWithWarnings) {

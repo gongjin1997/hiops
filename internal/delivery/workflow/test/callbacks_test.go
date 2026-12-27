@@ -501,3 +501,107 @@ func TestDeliveryResolutionStalePostgres(t *testing.T) {
 		})
 	}
 }
+
+func seedPendingTransfers(t *testing.T) *sampleproduct.ClusterHarness {
+	t.Helper()
+	h := sampleproduct.NewClusterHarness(t, 0)
+	const id = "stage-1"
+	seedResolution(t, h, id)
+	planExec(t, h.DB, `UPDATE exec_steps SET step_key='artsvc:svc:svc:install:two:one',executor_type='sendArtifact',
+ input_json='{"artifactId":"one","filename":"first.tgz"}',position=1 WHERE id='stage-1';
+ INSERT INTO exec_steps(id,run_id,step_key,executor_type,input_json,status,position,depends_on)
+ VALUES ('stage-2','stage-1','artsvc:svc:svc:install:two:two','sendArtifact',
+         '{"artifactId":"two","filename":"last.tgz"}','manual_intervention',2,'[]'),
+        ('deploy','stage-1','svc:svc:install:two','script','{}','pending',3,
+         '["artsvc:svc:svc:install:two:one","artsvc:svc:svc:install:two:two"]');
+ INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,service_name,status,attempt_count)
+ VALUES ('target-2','stage-1','stage-2','host','host:stage-1','svc','manual_intervention',1),
+        ('script','stage-1','deploy','host','host:stage-1','svc','pending',0);
+ INSERT INTO exec_attempts(id,run_id,step_id,target_id,attempt_no,status)
+ VALUES ('a2','stage-1','stage-2','target-2',1,'manual_intervention');
+ UPDATE delivery_v2_plan_items SET execution_step_id='deploy' WHERE id='stage-1'`)
+	return h
+}
+
+func TestDeliveryTransferBlocksWaiverPostgres(t *testing.T) {
+	h := seedPendingTransfers(t)
+	for _, mode := range []string{"skip", "waive"} {
+		t.Run(mode, func(t *testing.T) {
+			// A different file can fail before this file has a receipt.
+			planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE id='stage-1'")
+			before := planState(t, h)
+			path := "/api/v1/environments/" + h.EnvID + "/delivery/projects/stage-1/actions/" + mode
+			resp := h.DoRaw(http.MethodPost, path, map[string]any{"planItemId": "stage-1", "reason": "另一个文件失败"}, nil)
+			resp.Body.Close()
+			if resp.StatusCode != 409 || planState(t, h) != before {
+				t.Fatalf("unresolved transfer %s returned %d", mode, resp.StatusCode)
+			}
+		})
+	}
+}
+
+// The script hasn't run yet. Only the explicitly selected artifact
+// transfer can be confirmed. The second transfer must get a new decision.
+func TestDeliveryTransferResolutionPostgres(t *testing.T) {
+	h := seedPendingTransfers(t)
+	const id = "stage-1"
+	path := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id
+	target := func(wantID, name string, remaining int) {
+		t.Helper()
+		var detail workflow.Project
+		h.API(http.MethodGet, path, nil, 200, &detail)
+		if len(detail.PlanItems) != 1 {
+			t.Fatal("plan item missing")
+		}
+		got := detail.PlanItems[0].PendingTransfer
+		if wantID == "" && got == nil {
+			return
+		}
+		if got == nil || got.TargetID != wantID || got.Filename != name || got.AttemptCount != 1 || got.Count != remaining {
+			t.Fatalf("pending transfer got %+v want %s/%s/%d", got, wantID, name, remaining)
+		}
+	}
+	target(id, "first.tgz", 2)
+	body := map[string]any{"planItemId": id, "reason": "已核对文件", "stepKey": "deploy_run", "expectedExecutionRunId": id, "expectedAttemptCount": 1}
+	post := func(mode string, status int) {
+		t.Helper()
+		resp := h.DoRaw(http.MethodPost, path+"/actions/"+mode, body, nil)
+		defer resp.Body.Close()
+		if resp.StatusCode != status {
+			t.Fatalf("%s returned %d, expected %d", mode, resp.StatusCode, status)
+		}
+	}
+	before := planState(t, h)
+	post("confirm-succeeded", 409)
+	body["expectedTransferTargetId"] = id
+	post("confirm-succeeded", 422)
+	body["expectedTransferAttemptCount"] = 0
+	post("abandon-item", 409)
+	body["expectedTransferAttemptCount"] = 1
+	body["expectedTransferTargetId"] = "script"
+	post("reconcile", 409)
+	if before != planState(t, h) {
+		t.Fatal("stale choice changed state")
+	}
+	body["expectedTransferTargetId"] = id
+	post("reconcile", 200)
+	target(id, "first.tgz", 2)
+	post("confirm-succeeded", 200)
+	target("target-2", "last.tgz", 1)
+	post("confirm-succeeded", 409)
+	body["expectedTransferTargetId"] = "target-2"
+	post("confirm-succeeded", 200)
+	target("", "", 0)
+	post("confirm-succeeded", 409)
+	var checks, delivered, inventory, events int
+	var status string
+	err := h.DB.QueryRowContext(t.Context(), `SELECT
+ (SELECT count(*) FROM exec_targets WHERE status='succeeded' AND id IN ('stage-1','target-2')),
+ (SELECT count(*) FROM exec_targets WHERE status='pending' AND attempt_count=0 AND id='script'),
+ (SELECT count(*) FROM delivery_live_inventory WHERE last_execution_id='stage-1'),
+ (SELECT count(DISTINCT payload->>'targetId') FROM delivery_v2_events WHERE project_id='stage-1' AND event_type='item.confirm_succeeded'),
+ status FROM delivery_v2_projects WHERE id='stage-1'`).Scan(&checks, &delivered, &inventory, &events, &status)
+	if err != nil || checks != 2 || delivered != 1 || inventory != 0 || events != 2 || status != "running" {
+		t.Fatalf("confirmed=%d pending script=%d inventory=%d events=%d status=%q error=%v", checks, delivered, inventory, events, status, err)
+	}
+}

@@ -180,6 +180,18 @@ export const delivery = {
       verify: '已开始调测',
       accept: '工程已验收',
     } as Record<string, string>,
+    transferTitle: (action: string, svc: string, target: string) =>
+      `${action} · ${svc}（${target}）的制品分发`,
+    transferFile: (filename: string, attempt: number) => `分发 ${filename}（第 ${attempt} 次）`,
+    transferDecision: (count: number, action: string) => {
+      const detail =
+        action === 'confirm-succeeded'
+          ? '请先在主机上核实文件内容与摘要。本次只确认这个文件已送达，部署脚本仍需执行。'
+          : action === 'abandon-item'
+            ? '仅将这个文件的分发标为失败，操作理由会记入审计。'
+            : '本次只核对此文件的分发回执，后续脚本会按执行结果继续。'
+      return `共 ${count} 个制品待核对。${detail}`
+    },
     reconcileTitle: (svc: string, host: string) => `核对 ${svc}（${host}）节点实际结果？`,
     reconcileBody:
       '将实时查询节点作业回执并回写结果；若节点实际已成功，将自动更新现网台账而不再重复下发。',

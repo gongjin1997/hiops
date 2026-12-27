@@ -102,7 +102,7 @@ func (x planReceipts) lookup(it *PlanItem) (planReceipt, string, string) {
 				if status == execution.StatusPending {
 					status = execution.StatusRunning
 				}
-			case execution.StatusUnconfirmed, execution.StatusFailed:
+			case execution.StatusUnconfirmed, execution.StatusManualIntervention, execution.StatusFailed:
 				r, status, msg = art, art.target.Status, art.failureMessage()
 				if status == execution.StatusFailed {
 					return r, status, msg

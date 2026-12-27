@@ -5,6 +5,7 @@ import type {
   ImportRequest,
   LiveWorkloadSpec,
   OverviewAttention,
+  PendingTransfer,
   RegisterVersionScriptsRequest,
   SignoffRequest,
   ParamDefinition,
@@ -116,6 +117,7 @@ export interface PlanItem {
   checkDetails?: unknown
   executionId?: string
   attemptCount: number
+  pendingTransfer?: PendingTransfer
   waived: boolean
   waiveReason?: string
   waivedBy?: string

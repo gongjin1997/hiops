@@ -206,6 +206,7 @@ type PlanItem struct {
 	ExecutionID            string            `json:"executionId,omitempty" label:"内核执行编号"`
 	ExecutionStepID        string            `json:"executionStepId,omitempty" label:"内核步骤编号"`
 	AttemptCount           int               `json:"attemptCount" label:"尝试次数"`
+	PendingTransfer        *PendingTransfer  `json:"pendingTransfer,omitempty" label:"当前待核对的制品分发"`
 	Waived                 bool              `json:"waived" label:"是否豁免"`
 	WaiveReason            string            `json:"waiveReason,omitempty" label:"豁免理由"`
 	WaivedBy               string            `json:"waivedBy,omitempty" label:"豁免人"`
@@ -389,20 +390,22 @@ type UpdateProjectConfigRequest struct {
 
 // ActionRequest carries optional parameters for imperative project commands.
 type ActionRequest struct {
-	ExpectedExecutionRevision string   `json:"expectedExecutionRevision,omitempty" label:"已确认的执行范围版本"`
-	ExpectedAttemptCount      *int     `json:"expectedAttemptCount,omitempty" label:"当前计划项尝试次数"`
-	ExpectedExecutionRunID    *string  `json:"expectedExecutionRunId,omitempty" label:"当前执行编号"`
-	ExpectedVerifyRunID       *string  `json:"expectedVerifyRunId,omitempty" label:"当前调测编号"`
-	PlanItemID                string   `json:"planItemId,omitempty" label:"计划项编号"`
-	StepKey                   string   `json:"stepKey,omitempty" label:"步骤键"`
-	Reason                    string   `json:"reason,omitempty" label:"操作理由" maxLength:"500"`
-	ConfirmEnvironment        string   `json:"confirmEnvironment,omitempty" label:"生产环境名称确认"`
-	UseLatestParams           bool     `json:"useLatestParams,omitempty" label:"使用最新现场参数"`
-	ForceReinstall            []string `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
-	OverallTimeoutSeconds     int      `json:"overallTimeoutSeconds,omitempty" label:"整体超时秒数"`
-	BatchSize                 *int     `json:"batchSize,omitempty" label:"每批主机数"`
-	MaxConcurrency            *int     `json:"maxConcurrency,omitempty" label:"最大并发数"`
-	FailureTolerancePercent   *int     `json:"failureTolerancePercent,omitempty" label:"失败容错百分比"`
+	ExpectedTransferTargetID     string   `json:"expectedTransferTargetId,omitempty" label:"已核对的制品分发目标编号"`
+	ExpectedTransferAttemptCount *int     `json:"expectedTransferAttemptCount,omitempty" label:"已核对的制品分发尝试次数"`
+	ExpectedExecutionRevision    string   `json:"expectedExecutionRevision,omitempty" label:"已确认的执行范围版本"`
+	ExpectedAttemptCount         *int     `json:"expectedAttemptCount,omitempty" label:"当前计划项尝试次数"`
+	ExpectedExecutionRunID       *string  `json:"expectedExecutionRunId,omitempty" label:"当前执行编号"`
+	ExpectedVerifyRunID          *string  `json:"expectedVerifyRunId,omitempty" label:"当前调测编号"`
+	PlanItemID                   string   `json:"planItemId,omitempty" label:"计划项编号"`
+	StepKey                      string   `json:"stepKey,omitempty" label:"步骤键"`
+	Reason                       string   `json:"reason,omitempty" label:"操作理由" maxLength:"500"`
+	ConfirmEnvironment           string   `json:"confirmEnvironment,omitempty" label:"生产环境名称确认"`
+	UseLatestParams              bool     `json:"useLatestParams,omitempty" label:"使用最新现场参数"`
+	ForceReinstall               []string `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
+	OverallTimeoutSeconds        int      `json:"overallTimeoutSeconds,omitempty" label:"整体超时秒数"`
+	BatchSize                    *int     `json:"batchSize,omitempty" label:"每批主机数"`
+	MaxConcurrency               *int     `json:"maxConcurrency,omitempty" label:"最大并发数"`
+	FailureTolerancePercent      *int     `json:"failureTolerancePercent,omitempty" label:"失败容错百分比"`
 }
 
 // ExecutionOverrides holds optional operator overrides passed at execution start/retry (B10/B11).

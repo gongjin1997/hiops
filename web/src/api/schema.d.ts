@@ -117,6 +117,8 @@ export interface ActionRequest {
   expectedAttemptCount?: number;
   expectedExecutionRevision?: string;
   expectedExecutionRunId?: string;
+  expectedTransferAttemptCount?: number;
+  expectedTransferTargetId?: string;
   expectedVerifyRunId?: string;
   failureTolerancePercent?: number;
   forceReinstallServices?: string[];
@@ -2749,6 +2751,14 @@ export interface PeerProbeStatusView {
   targetNode: string;
 }
 
+export interface PendingTransfer {
+  artifactId: string;
+  attemptCount: number;
+  count: number;
+  filename: string;
+  targetId: string;
+}
+
 export interface PermissionCatalog {
   items?: PermissionCatalogItem[];
 }
@@ -2790,6 +2800,7 @@ export interface PlanItem {
   id: string;
   lastError?: string;
   manifestRevisionId?: string;
+  pendingTransfer?: PendingTransfer;
   planIssue?: string;
   projectId: string;
   reason?: string;

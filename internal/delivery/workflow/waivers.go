@@ -52,7 +52,8 @@ type waiverItem struct {
 // Only a skip affects dependent services. A waiver needs just one row.
 // Lock the skip set in plan order and retain the target by index.
 func lockWaiverItemsTx(ctx context.Context, tx *sql.Tx, envID, projectID, itemID string, skip bool) ([]waiverItem, *waiverItem, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,service_name,action,execution_status,check_status,reason,waived,attempt_count,depends_on
+	rows, err := tx.QueryContext(ctx, `SELECT id,service_name,action,execution_status,check_status,reason,waived,attempt_count,depends_on,
+ CASE WHEN id=$4 AND target_kind='host' THEN execution_step_id ELSE '' END, target_key
  FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 AND ($3 OR id=$4)
  ORDER BY seq,id FOR UPDATE`, envID, projectID, skip, itemID)
 	if err != nil {
@@ -61,10 +62,12 @@ func lockWaiverItemsTx(ctx context.Context, tx *sql.Tx, envID, projectID, itemID
 	defer rows.Close()
 	var all []waiverItem
 	target := -1
+	var scriptID, host string
 	for rows.Next() {
 		var it waiverItem
 		var raw []byte
-		if err := rows.Scan(&it.id, &it.service, &it.action, &it.execStatus, &it.chkStatus, &it.reason, &it.waived, &it.attemptCount, &raw); err != nil {
+		var step, key string
+		if err := rows.Scan(&it.id, &it.service, &it.action, &it.execStatus, &it.chkStatus, &it.reason, &it.waived, &it.attemptCount, &raw, &step, &key); err != nil {
 			return nil, nil, err
 		}
 		if skip && json.Unmarshal(raw, &it.dependsOn) != nil {
@@ -72,6 +75,7 @@ func lockWaiverItemsTx(ctx context.Context, tx *sql.Tx, envID, projectID, itemID
 		}
 		if it.id == itemID {
 			target = len(all)
+			scriptID, host = step, key
 		}
 		all = append(all, it)
 	}
@@ -80,6 +84,11 @@ func lockWaiverItemsTx(ctx context.Context, tx *sql.Tx, envID, projectID, itemID
 	}
 	if target < 0 {
 		return nil, nil, sql.ErrNoRows
+	}
+	if scriptID != "" && !all[target].waived {
+		if err := requireResolvedTransfers(ctx, tx, envID, projectID, scriptID, host); err != nil {
+			return nil, nil, err
+		}
 	}
 	return all, &all[target], nil
 }

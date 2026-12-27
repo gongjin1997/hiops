@@ -24,6 +24,7 @@ export function executionWaived(item: PlanItem) {
 
 function title({ action, item }: Selection) {
   const { serviceName: name, targetKey: target } = item
+  if (item.pendingTransfer) return D.transferTitle(D.actions[action], name, target)
   switch (action) {
     case 'skip':
       return D.skipTitle(name, target)
@@ -44,6 +45,17 @@ function title({ action, item }: Selection) {
 
 function Explanation({ selection, items }: { selection: Selection; items: PlanItem[] }) {
   const { action, item } = selection
+  const transfer = item.pendingTransfer
+  if (transfer) {
+    return (
+      <div className="flex flex-col gap-2">
+        <p className="[overflow-wrap:anywhere]">
+          {D.transferFile(transfer.filename || transfer.artifactId, transfer.attemptCount)}
+        </p>
+        <Notice type="warning">{D.transferDecision(transfer.count, action)}</Notice>
+      </div>
+    )
+  }
   if (action === 'skip') {
     const downstream = findDownstreamServices(items, item.serviceName)
     return (
@@ -87,6 +99,8 @@ export function usePlanItemActions(
         expectedExecutionRunId: selection.executionRunId,
         expectedVerifyRunId: selection.verifyRunId,
         expectedAttemptCount: selection.item.attemptCount,
+        expectedTransferTargetId: selection.item.pendingTransfer?.targetId,
+        expectedTransferAttemptCount: selection.item.pendingTransfer?.attemptCount,
       }),
     { onSuccess: () => select(null) },
   )
@@ -101,6 +115,11 @@ export function usePlanItemActions(
     )
       return false
 
+    if (
+      item.pendingTransfer &&
+      !['reconcile', 'confirm-succeeded', 'abandon-item'].includes(action)
+    )
+      return false
     if (action === 'waive') {
       if (!projectAllows(project, action)) return false
       if (item.waived) return executionWaived(item) && item.checkStatus === 'failed'
@@ -137,6 +156,8 @@ export function usePlanItemActions(
         item.targetKey === requested.item.targetKey &&
         item.executionId === requested.item.executionId &&
         item.attemptCount === requested.item.attemptCount &&
+        item.pendingTransfer?.targetId === requested.item.pendingTransfer?.targetId &&
+        item.pendingTransfer?.attemptCount === requested.item.pendingTransfer?.attemptCount &&
         item.executionStatus === requested.item.executionStatus &&
         item.action === requested.item.action &&
         item.checkStatus === requested.item.checkStatus &&

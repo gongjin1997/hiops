@@ -2098,6 +2098,9 @@ FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 ORDER BY seq ASC, 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := populatePendingTransfers(ctx, q, envID, projectID, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
