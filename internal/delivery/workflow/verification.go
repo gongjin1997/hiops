@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -106,37 +107,24 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 		return Project{}, err
 	}
 
-	pvCache := map[string]version.ProductVersion{}
-	getPV := func(verID string) (version.ProductVersion, bool) {
-		if verID == "" {
-			verID = proj.TargetVersionID
-		}
-		if verID == "" || s.VersionService == nil {
-			return version.ProductVersion{}, false
-		}
-		if pv, ok := pvCache[verID]; ok {
-			return pv, true
-		}
-		if pv, gerr := s.VersionService.GetVersion(ctx, verID); gerr == nil {
-			pvCache[verID] = pv
-			return pv, true
-		}
-		return version.ProductVersion{}, false
+	// Two targets of one service can be running different versions during
+	// a rolling upgrade. Only identical check inputs can share a step.
+	type groupKey struct {
+		version.CheckRef
+		replicas int
 	}
-
-	// Group active items by service in deterministic plan order.
-	type svcVerifyGroup struct {
-		serviceName string
-		versionID   string
-		versionStr  string
-		replicas    int
-		itemIDs     []string
-		targets     []string
+	type verifyGroup struct {
+		groupKey
+		itemIDs, targets []string
 	}
 	var writes verificationChanges
-	var groups []*svcVerifyGroup
-	groupIdx := map[string]*svcVerifyGroup{}
-	for _, it := range items {
+	var groups []*verifyGroup
+	var refs []version.CheckRef
+	seen := make(map[version.CheckRef]bool)
+	groupIdx := make(map[groupKey]*verifyGroup)
+	groupCount := make(map[string]int)
+	for i := range items {
+		it := &items[i]
 		if it.Action == ActionSkip {
 			continue
 		}
@@ -144,59 +132,70 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 			writes.removed = append(writes.removed, it.ID)
 			continue
 		}
-		g, ok := groupIdx[it.ServiceName]
-		if !ok {
-			g = &svcVerifyGroup{
-				serviceName: it.ServiceName,
-				versionID:   it.ToVersionID,
-				versionStr:  it.ToVersion,
-				replicas:    it.Replicas,
-			}
-			groupIdx[it.ServiceName] = g
+		ref := version.CheckRef{VersionID: it.ToVersionID, Version: it.ToVersion, ServiceName: it.ServiceName}
+		if ref.VersionID == "" && ref.Version == "" {
+			ref.VersionID, ref.Version = proj.TargetVersionID, proj.TargetVersion
+		}
+		// A historical versionless check can still be marked unconfigured.
+		// If a version is referenced, losing it cannot waive the check.
+		if ref.VersionID == "" && ref.Version == "" {
+			writes.unconfigured = append(writes.unconfigured, it.ID)
+			continue
+		}
+		key := groupKey{ref, it.Replicas}
+		g := groupIdx[key]
+		if g == nil {
+			g = &verifyGroup{groupKey: key}
+			groupIdx[key] = g
 			groups = append(groups, g)
+			groupCount[it.ServiceName]++
+			if !seen[ref] {
+				seen[ref] = true
+				refs = append(refs, ref)
+			}
 		}
 		// The plan has a unique (project, service, target) constraint.
 		g.itemIDs = append(g.itemIDs, it.ID)
 		g.targets = append(g.targets, it.TargetKey)
 	}
 
+	defs, err := version.LockVerificationChecks(ctx, tx, envID, proj.Product, refs)
+	if errors.Is(err, version.ErrCheckSource) {
+		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "计划引用的版本或服务检查配置无法确认，请核对后再调测"}
+	}
+	if err != nil {
+		return Project{}, planWriteError()
+	}
+
 	cancelFalse := false
 	var verifySteps []execution.StepSpec
-	for _, g := range groups {
-		var sv version.ServiceSpec
-		var pv version.ProductVersion
-		if loadedPV, ok := getPV(g.versionID); ok {
-			pv = loadedPV
-			for _, cand := range pv.Services {
-				if cand.Name == g.serviceName {
-					sv = cand
-					break
-				}
-			}
-		}
-		if len(sv.Checks) == 0 {
+	for groupIndex, g := range groups {
+		def := defs[g.CheckRef]
+		if len(def.Checks) == 0 {
 			writes.unconfigured = append(writes.unconfigured, g.itemIDs...)
 			continue
 		}
 		writes.running = append(writes.running, g.itemIDs...)
 
-		conn, declaredConn := version.ResolveServiceConnection(pv, sv)
-		for ckIdx, ck := range sv.Checks {
-			stepKey := "verify:" + g.serviceName
-			if len(sv.Checks) > 1 {
-				stepKey = fmt.Sprintf("verify:%s:%d", g.serviceName, ckIdx)
+		conn, declaredConn := def.Connection, def.Declared
+		for ckIdx, ck := range def.Checks {
+			stepKey := "verify:" + g.ServiceName
+			if groupCount[g.ServiceName] > 1 {
+				stepKey = fmt.Sprintf("verify-group:%d:%d", groupIndex, ckIdx)
+			} else if len(def.Checks) > 1 {
+				stepKey = fmt.Sprintf("verify:%s:%d", g.ServiceName, ckIdx)
 			}
 			inputObj := map[string]any{
 				"envId":            envID,
 				"projectId":        projectID,
-				"serviceName":      g.serviceName,
-				"versionId":        pv.ID,
-				"version":          g.versionStr,
+				"serviceName":      g.ServiceName,
+				"versionId":        def.VersionID,
+				"version":          def.Version,
 				"paramSnapshotId":  snapshotID,
 				"targets":          g.targets,
 				"check":            ck,
 				"checkIndex":       ckIdx,
-				"totalChecks":      len(sv.Checks),
+				"totalChecks":      len(def.Checks),
 				"expectedReplicas": g.replicas,
 			}
 			if declaredConn {
@@ -212,7 +211,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 			}
 			verifySteps = append(verifySteps, execution.StepSpec{
 				Key:          stepKey,
-				Name:         fmt.Sprintf("验证 %s · %s", g.serviceName, ck.Name),
+				Name:         fmt.Sprintf("验证 %s · %s", g.ServiceName, ck.Name),
 				ExecutorType: "serviceCheck",
 				Input:        rawIn,
 				Policy: execution.StepPolicy{
