@@ -19,6 +19,8 @@ import (
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 // ComputePlanDigest computes the canonical immutable SHA-256 digest of a delivery plan,
@@ -173,6 +175,22 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		return nil, targetPV, fe.Err()
 	}
 	forceSet := toStringSet(proj.ForceReinstall)
+
+	var deployed map[instanceKey]bool
+	allowLegacy := false
+	legacyDeploy := proj.Scenario == ScenarioDeploy && slices.ContainsFunc(liveEntries, func(e site.LiveInventoryEntry) bool {
+		return e.VersionID == "" && e.Version == proj.TargetVersion
+	})
+	if explicitTarget && (proj.Scenario == ScenarioRollback || legacyDeploy) {
+		id, lookupErr := s.instanceVersionID(ctx, proj.EnvID, proj.Product, "", proj.TargetVersion)
+		allowLegacy = lookupErr == nil && id == proj.TargetVersionID
+	}
+	if explicitTarget && proj.Scenario == ScenarioRollback {
+		deployed, err = s.deployedRollbackTargets(ctx, proj, liveEntries, selectedSet, allowLegacy)
+		if err != nil {
+			return nil, targetPV, err
+		}
+	}
 
 	// Determine the candidate service specs according to scenario (B12):
 	// - rollback without explicit target / dialingTest: build from each live instance's OWN version;
@@ -369,7 +387,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				item.ToVersionID = targetPV.ID
 				if hasLive {
 					item.Reinstall = true
-					if live.VersionID == targetPV.ID || (live.Version != "" && live.Version == targetPV.Version) {
+					if proj.matchesTargetVersion(live.VersionID, live.Version, allowLegacy) {
 						item.Reason = "重装已在运行的同版本实例"
 					} else {
 						item.Reason = fmt.Sprintf("覆盖安装（当前 %s → 目标 %s）", live.Version, targetPV.Version)
@@ -473,7 +491,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 						item.Reason = "现网台账无该实例，无需回滚"
 						break
 					}
-					if live.VersionID == targetPV.ID || (live.Version != "" && live.Version == targetPV.Version) {
+					if proj.matchesTargetVersion(live.VersionID, live.Version, allowLegacy) {
 						item.Action = ActionSkip
 						item.ExecutionStatus = "skipped"
 						item.CheckStatus = "passed"
@@ -483,11 +501,8 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 						break
 					}
 					rbTargetPV = targetPV
-					everDeployed := (live.PreviousVersionID != "" && live.PreviousVersionID == targetPV.ID) ||
-						(live.PreviousVersion != "" && live.PreviousVersion == targetPV.Version) ||
-						s.wasInstanceDeployedAtVersion(ctx, proj.EnvID, proj.Product, svc.Name, tgt.key, targetPV.ID, targetPV.Version)
-					if !everDeployed {
-						rbWarnPrefix = fmt.Sprintf("警告：该实例历史上从未部署过版本 %s；", targetPV.Version)
+					if !deployed[instanceKey{svc.Name, tgt.key}] {
+						rbWarnPrefix = fmt.Sprintf("警告：未找到该实例成功部署版本 %s 的记录；", targetPV.Version)
 					}
 				} else {
 					if !hasLive || (live.PreviousVersionID == "" && live.PreviousVersion == "") {
@@ -537,7 +552,9 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 						break
 					}
 				}
-				if explicitTarget {
+				if explicitTarget && live.Version == rbTargetPV.Version {
+					item.Reason = rbWarnPrefix + fmt.Sprintf("当前版本与目标版本同名但编号不同，回滚至指定版本 %s", rbTargetPV.Version)
+				} else if explicitTarget {
 					item.Reason = rbWarnPrefix + fmt.Sprintf("由当前版本 %s 回滚至指定目标版本 %s", live.Version, rbTargetPV.Version)
 				} else {
 					item.Reason = fmt.Sprintf("由当前版本 %s 回滚至现网台账上一版本 %s", live.Version, rbTargetPV.Version)
@@ -984,20 +1001,54 @@ func toStringSet(in []string) map[string]bool {
 	return out
 }
 
-func (s *Service) wasInstanceDeployedAtVersion(ctx context.Context, envID, product, serviceName, targetKey, versionID, versionStr string) bool {
-	if s.DB == nil {
-		return false
+// Compare IDs whenever the ledger has them. A label can refer to both
+// a platform import and an environment-local version.
+func (p Project) matchesTargetVersion(id, label string, allowLegacy bool) bool {
+	if id != "" {
+		return id == p.TargetVersionID && (label == "" || label == p.TargetVersion)
 	}
-	var exists bool
-	if err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.env_id=i.env_id
- WHERE i.env_id=$1 AND i.service_name=$2 AND i.target_key=$3 AND p.product=$6
-   AND i.action IN ('install','upgrade','rollback','scale_out') AND NOT i.waived AND i.execution_status IN ('succeeded','succeeded_with_warnings')
-   AND ((to_version_id<>'' AND to_version_id=$4) OR (to_version_id='' AND to_version=$5))
-)`, envID, serviceName, targetKey, versionID, versionStr, product).Scan(&exists); err != nil {
-		return false
+	return allowLegacy && label != "" && label == p.TargetVersion
+}
+
+// Collect prior deployments for all selected instances in one read.
+// Only an exact previous version or a successful, non-waived action
+// on the same instance can suppress a rollback warning.
+func (s *Service) deployedRollbackTargets(ctx context.Context, p Project, live []site.LiveInventoryEntry, selected map[string]bool, allowLegacy bool) (map[instanceKey]bool, error) {
+	known := make(map[instanceKey]bool)
+	var services, targets pq.StringArray
+	for _, e := range live {
+		if len(selected) > 0 && !selected[e.ServiceName] || p.matchesTargetVersion(e.VersionID, e.Version, allowLegacy) {
+			continue
+		}
+		if p.matchesTargetVersion(e.PreviousVersionID, e.PreviousVersion, allowLegacy) {
+			known[instanceKey{e.ServiceName, e.TargetKey}] = true
+			continue
+		}
+		services, targets = append(services, e.ServiceName), append(targets, e.TargetKey)
 	}
-	return exists
+	if len(services) == 0 {
+		return known, nil
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT i.service_name, i.target_key
+ FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.env_id=i.env_id
+ WHERE i.env_id=$1 AND p.product=$2
+   AND (i.service_name,i.target_key) IN (SELECT * FROM unnest($3::text[], $4::text[]))
+   AND i.action IN ('install','upgrade','rollback','scale_out') AND NOT i.waived
+   AND i.execution_status IN ('succeeded','succeeded_with_warnings')
+   AND (i.to_version_id=$5 OR ($6 AND i.to_version_id='' AND i.to_version=$7))`,
+		p.EnvID, p.Product, services, targets, p.TargetVersionID, allowLegacy, p.TargetVersion)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key instanceKey
+		if err := rows.Scan(&key.service, &key.target); err != nil {
+			return nil, err
+		}
+		known[key] = true
+	}
+	return known, rows.Err()
 }
 
 // SummarizePlanNotices extracts UI-visible plan warnings, reinstall targets, and databases skipped during rollback (B12/B13).

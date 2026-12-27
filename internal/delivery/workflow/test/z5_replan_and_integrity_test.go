@@ -1798,3 +1798,58 @@ func TestDeliveryRollbackSourcesPostgres(t *testing.T) {
 		}
 	})
 }
+
+// A platform import and an environment-local version may share a label.
+// Only the exact version ID (or an unambiguous legacy label) proves a
+// prior deployment. Waivers and a different instance never qualify.
+func TestDeliveryRollbackVersionIdentityPostgres(t *testing.T) {
+	f := newPlanRegistry(t, false)
+	h := f.h
+	target, other, local := f.versions[0], f.versions[1], f.versions[2]
+	planExec(t, h.DB, `UPDATE delivery_product_versions SET version=$2,scope='env_local',env_id=$3,format_version=1 WHERE id=$1`, local.ID, target.Version, h.EnvID)
+	planExec(t, h.DB, `UPDATE delivery_live_inventory SET version=$1,previous_version=$2,previous_version_id=$3 WHERE target_key='lab-a'`, target.Version, other.Version, other.ID)
+	planExec(t, h.DB, `UPDATE delivery_live_inventory SET version=$1,version_id=$2,previous_version=$3,previous_version_id=$4 WHERE target_key='lab-b'`, other.Version, other.ID, target.Version, local.ID)
+	planExec(t, h.DB, `INSERT INTO delivery_live_inventory
+ (env_id,product,service_name,target_key,target_kind,version,version_id,previous_version,previous_version_id)
+ SELECT env_id,product,service_name,n,target_kind,version,version_id,previous_version,
+ CASE n WHEN 'prior' THEN $1 WHEN 'legacy-prior' THEN '' ELSE previous_version_id END
+ FROM delivery_live_inventory CROSS JOIN unnest(ARRAY['prior','legacy-prior','history','legacy','waived','other','same']) n WHERE target_key='lab-b'`, target.ID)
+	planExec(t, h.DB, "UPDATE delivery_live_inventory SET version=$1,version_id=$2 WHERE target_key='same'", target.Version, target.ID)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status)
+ VALUES('past',$1,'past',$2,'deploy','accepted')`, h.EnvID, target.Product)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,seq,service_name,target_key,action,to_version,to_version_id,execution_status,waived)
+ SELECT n,'past',$1,k,'lab',n,'install',$2,
+ CASE n WHEN 'legacy' THEN '' WHEN 'other' THEN $3 ELSE $4 END, 'succeeded',n='waived'
+ FROM unnest(ARRAY['history','legacy','waived','other']) WITH ORDINALITY v(n,k)`, h.EnvID, target.Version, local.ID, target.ID)
+
+	check := func(t *testing.T, name string, unique bool) {
+		t.Helper()
+		p := makeRegressionPlan(t, h, target, name, workflow.ScenarioRollback, "lab")
+		warnings := 6
+		if unique {
+			warnings = 4
+		}
+		if len(p.Warnings) != warnings {
+			t.Errorf("warnings=%d want=%d", len(p.Warnings), warnings)
+		}
+		for _, key := range []string{"lab-a", "lab-b", "prior", "legacy-prior", "history", "legacy", "waived", "other", "same"} {
+			it := findPlanItem(t, p.Items, "lab", key)
+			if key == "same" {
+				if it.Action != workflow.ActionSkip {
+					t.Error("instance already on the requested ID must be skipped")
+				}
+				continue
+			}
+			known := key == "prior" || key == "history" || unique && (key == "legacy" || key == "legacy-prior")
+			warned := strings.HasPrefix(it.Reason, "警告：")
+			if it.Action != workflow.ActionRollback || it.ToVersionID != target.ID || warned == known {
+				t.Errorf("%s action=%s warned=%t, want rollback warned=%t", key, it.Action, warned, !known)
+			}
+		}
+	}
+	check(t, "same-label", false)
+	planExec(t, h.DB, "UPDATE delivery_product_versions SET version=$1 WHERE id=$2", local.Version, local.ID)
+	planExec(t, h.DB, "UPDATE delivery_live_inventory SET version=$1 WHERE version_id=$2", local.Version, local.ID)
+	planExec(t, h.DB, "UPDATE delivery_live_inventory SET previous_version=$1 WHERE previous_version_id=$2", local.Version, local.ID)
+	check(t, "unique-label", true)
+}
