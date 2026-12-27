@@ -94,7 +94,7 @@ func PruneOlderDonePolls(ctx context.Context, db *sql.DB, task *Task) {
 		return
 	}
 	if _, err := db.ExecContext(ctx, `DELETE FROM scheduler_tasks
-WHERE kind=$1 AND env=$2 AND dedupe_key=$3 AND state='done' AND id <> $4`,
+WHERE kind=$1 AND environment_id=$2 AND dedupe_key=$3 AND state='done' AND id <> $4`,
 		task.Kind, task.Env, task.DedupeKey, task.ID); err != nil {
 		log.Printf("scheduler %s env=%s prune older done polls: %v", task.Kind, task.Env, err)
 	}

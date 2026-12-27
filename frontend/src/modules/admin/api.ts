@@ -1,7 +1,10 @@
 // 系统管理分组的接口（只调用 /api/v1；类型逐项对照后端 Go 处理函数编写）。
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type {
+  Application,
+  ApplicationSaveRequest,
   BusinessMetricsReport,
+  EnvironmentSettings,
   EnvQueueBreakdown,
   IntegrationStates,
   PermissionCatalog,
@@ -29,10 +32,9 @@ export interface SystemEnvironment {
   name: string
   role: string
   class: 'production' | 'staging' | 'development' | 'custom' | string
-  defaultTarget: string
   selected: boolean
   localDeploymentParameters: boolean
-  protected: boolean
+  /** 维护期间只能查看，停止和核对正在跑的执行除外。 */
   maintenanceReadOnly: boolean
   description: string
   revision: number
@@ -47,6 +49,7 @@ export interface SystemEnvironmentInput {
   class?: string
   description?: string
   localDeploymentParameters?: boolean
+  maintenanceReadOnly?: boolean
   revision?: number
 }
 
@@ -57,27 +60,6 @@ export interface EnvironmentMember {
   role?: string
   level?: string
   status: string
-}
-
-export interface EnvTarget {
-  slug: string
-  name: string
-  protected: boolean
-  revision: number
-}
-
-export interface EnvApp {
-  slug: string
-  name: string
-  description: string
-  archived: boolean
-  restricted?: boolean
-  revision: number
-}
-
-export interface EnvSettingsView {
-  environments: EnvTarget[]
-  applications: EnvApp[]
 }
 
 export interface RegistrySettingsView {
@@ -509,7 +491,7 @@ export function useEnvSettings(id: string, scope?: string) {
   return useQuery({
     queryKey: scope ? [...key, scope] : key,
     queryFn: ({ signal }) =>
-      api.get<EnvSettingsView>(`/environments/${enc(id)}/settings`, { signal }),
+      api.get<EnvironmentSettings>(`/environments/${enc(id)}/settings`, { signal }),
     enabled: !!id,
     ...(scope && { staleTime: 0, gcTime: 0, retry: false, refetchOnMount: 'always' as const }),
   })
@@ -704,21 +686,10 @@ export const adminApi = {
       `/system/environments/${enc(envId)}/members/${enc(userId)}`,
       memberOptions(signal),
     ),
-  settingsCommand: (
-    envId: string,
-    body: {
-      action: 'environment' | 'app'
-      slug: string
-      name: string
-      description?: string
-      archived?: boolean
-      protected?: boolean
-      revision: number
-    },
-  ) =>
-    api.post<{ id: string }>(`/environments/${enc(envId)}/settings/commands`, body, {
-      idempotent: true,
-    }),
+  setMaintenance: (id: string, body: { maintenanceReadOnly: boolean; revision: number }) =>
+    api.patch<SystemEnvironment>(`/system/environments/${enc(id)}`, body),
+  saveApplication: (envId: string, slug: string, body: ApplicationSaveRequest) =>
+    api.put<Application>(`/environments/${enc(envId)}/applications/${enc(slug)}`, body),
   saveEnvRegistry: (envId: string, body: RegistrySettingsInput) =>
     api.put<RegistrySettingsView>(`/system/environments/${enc(envId)}/registry`, body),
   saveEnvIntegration: (

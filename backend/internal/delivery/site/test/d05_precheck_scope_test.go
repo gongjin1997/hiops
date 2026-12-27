@@ -42,8 +42,8 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
-			{"serviceName": other, "targetEnvironment": "staging", "hosts": []string{"ghost-offline-host"}, "replicas": 1},
+			{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+			{"serviceName": other, "hosts": []string{"ghost-offline-host"}, "replicas": 1},
 		},
 		"parameters": []map[string]any{
 			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
@@ -54,12 +54,12 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 	}, http.StatusOK, nil)
 
 	// A project that only installs cfg-core from this version.
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,target_version_id,target_version,status)
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,target_version_id,target_version,status)
  VALUES('d05-proj',$1,'只装配置中心',$2,'deploy',$3,'1.0.0','planned')`, h.EnvID, sampleproduct.ProductCode, pv.ID); err != nil {
 		t.Fatal(err)
 	}
 	for i, row := range [][]string{{"cfg-core", "install"}, {other, "skip"}} {
-		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,seq,service_name,target_key,action,to_version,to_version_id)
+		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,to_version,to_version_id)
  VALUES($1,'d05-proj',$2,$3,$4,$5,$6,'1.0.0',$7)`, "d05-item-"+row[0], h.EnvID, i, row[0], h.Agents[0].Name, row[1], pv.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -154,7 +154,7 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 	}
 	save := func(cpu string, count int) {
 		h.API(http.MethodPut, api+"plan", map[string]any{"product": pv.Product, "versionId": pv.ID, "bindings": []site.ServiceBinding{{
-			ServiceName: "cfg-core", TargetEnvironment: "staging", Hosts: []string{h.Agents[0].Name}, Replicas: count, Spec: map[string]string{"cpuApply": cpu, "extension": "omit-from-history"},
+			ServiceName: "cfg-core", Hosts: []string{h.Agents[0].Name}, Replicas: count, Spec: map[string]string{"cpuApply": cpu, "extension": "omit-from-history"},
 		}}}, http.StatusOK, nil)
 	}
 	save("250m", 1)

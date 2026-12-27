@@ -80,7 +80,7 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relFail}, http.StatusCreated, &vFail)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b17-fail", "versionId": vFail.ID,
-		"bindings": []map[string]any{{"serviceName": "bad-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings": []map[string]any{{"serviceName": "bad-svc", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vFail.ID}, http.StatusCreated, nil)
 	var pFail workflow.Project
@@ -125,7 +125,7 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relProc}, http.StatusCreated, &vProc)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b17-proc", "versionId": vProc.ID,
-		"bindings": []map[string]any{{"serviceName": "proc-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings": []map[string]any{{"serviceName": "proc-svc", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vProc.ID}, http.StatusCreated, nil)
 	var pProc workflow.Project
@@ -227,7 +227,7 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	// Env-scope ORDER_PORT points to invalid port 1, while service-scope ORDER_PORT points to the real httptest server!
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b17-retry", "versionId": vRetry.ID,
-		"bindings": []map[string]any{{"serviceName": "order-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings": []map[string]any{{"serviceName": "order-svc", "hosts": []string{nodeName}, "replicas": 1}},
 		"parameters": []map[string]any{
 			{"key": "ORDER_PORT", "scope": "environment", "value": "1"},
 			{"key": "ORDER_PORT", "scope": "service", "service": "order-svc", "value": orderPortStr},

@@ -56,7 +56,7 @@ func (s *Server) resolveDatabaseScriptSource(ctx context.Context, envDB *sql.DB,
 	}
 	root := s.platformServer()
 	var runKind, sourceRef string
-	if err := root.DB.QueryRowContext(ctx, `SELECT kind, source_ref FROM exec_runs WHERE id=$1 AND env_id=$2`, runID, envID).Scan(&runKind, &sourceRef); err != nil {
+	if err := root.DB.QueryRowContext(ctx, `SELECT kind, source_ref FROM exec_runs WHERE id=$1 AND environment_id=$2`, runID, envID).Scan(&runKind, &sourceRef); err != nil {
 		return databaseScriptSource{}, errors.New("无法读取数据库脚本的执行记录，拒绝执行")
 	}
 	if runKind != execution.KindTemplate {

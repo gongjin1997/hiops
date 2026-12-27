@@ -34,7 +34,7 @@ func init() {
 	for field, value := range map[string]any{"method": http.MethodGet, "minInstances": 1, "expectExitCode": 0} {
 		config[field].(map[string]any)["default"] = value
 	}
-	const base = "/environments/{project}/checks"
+	const base = "/environments/{environment}/checks"
 	const model = "CheckDefinition"
 	openapi.RegisterFragment(openapi.Fragment{
 		Name:    "observe_check_writes",

@@ -58,7 +58,7 @@ func (s *Service) getStackCommandJob(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 400, "命令名称或作业编号无效")
 		return
 	}
-	env, cleanup, err := s.OpenEnvScope(ctx, r.PathValue("project"))
+	env, cleanup, err := s.OpenEnvScope(ctx, r.PathValue("environment"))
 	if err != nil {
 		statusError(w, err)
 		return

@@ -61,7 +61,7 @@ func TestB03ActionSpecificScriptSelectionPostgres(t *testing.T) {
 
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b03-prod", "versionId": v1.ID,
-		"bindings": []map[string]any{{"serviceName": "auth-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings": []map[string]any{{"serviceName": "auth-svc", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v1.ID}, http.StatusCreated, nil)
 
@@ -91,7 +91,7 @@ func TestB03ActionSpecificScriptSelectionPostgres(t *testing.T) {
 	// 2. Upgrade to v1.1.0 -> plan preview must select auth-svc-upgrade, node output FROM_UPGRADE_SCRIPT!
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b03-prod", "versionId": v2.ID,
-		"bindings": []map[string]any{{"serviceName": "auth-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings": []map[string]any{{"serviceName": "auth-svc", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v2.ID}, http.StatusCreated, nil)
 	var p2 workflow.Project
@@ -155,7 +155,7 @@ func TestB04ScriptTimeoutRespectsDeployTimeoutSecondsPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel200}, http.StatusCreated, &v200)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b04-200", "versionId": v200.ID,
-		"bindings": []map[string]any{{"serviceName": "svc-200", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings": []map[string]any{{"serviceName": "svc-200", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v200.ID}, http.StatusCreated, nil)
 	var p200 workflow.Project
@@ -202,7 +202,7 @@ FROM exec_steps WHERE run_id=$1 AND executor_type='script' LIMIT 1`, s200.Execut
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relSlow}, http.StatusCreated, &vSlow)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b04-slow", "versionId": vSlow.ID,
-		"bindings": []map[string]any{{"serviceName": "svc-slow", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings": []map[string]any{{"serviceName": "svc-slow", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vSlow.ID}, http.StatusCreated, nil)
 	var pSlow workflow.Project

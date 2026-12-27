@@ -17,10 +17,10 @@ import (
 type NodeCheck struct {
 	App, Name, Actor, Parent string
 	// Origin 接在服务检查的指纹前缀后面，说明这次检查从哪来。
-	Origin                                   string
-	NodeID, HostName, Address, Zone, KeyHash string
-	Work                                     agentproto.OperationWork
-	Deadline                                 time.Duration
+	Origin                             string
+	NodeID, HostName, Address, KeyHash string
+	Work                               agentproto.OperationWork
+	Deadline                           time.Duration
 }
 
 // QueueNodeCheckTx 登记一次节点检查，返回目标编号。节点下次轮询时领取。
@@ -43,8 +43,8 @@ func QueueNodeCheckTx(ctx context.Context, tx *sql.Tx, c NodeCheck) (string, err
 		{`INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date)
  VALUES($1,$2,'new','runscript',1,$3,clock_timestamp())`, []any{task, job, c.Work.Timeout}},
 		{`INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)`, []any{task, c.HostName}},
-		{`INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued')`, []any{target, job, task, c.NodeID, c.HostName, c.Address, c.Zone, c.KeyHash}},
+		{`INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,1,'queued')`, []any{target, job, task, c.NodeID, c.HostName, c.Address, c.KeyHash}},
 	} {
 		if _, err := tx.ExecContext(ctx, step.query, step.args...); err != nil {
 			return "", err
@@ -118,8 +118,8 @@ func queueNodeFiles(ctx context.Context, db *sql.DB, env, app string, nodes []st
 		return nil, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),environment,token_hash FROM node_agents
- WHERE project_id=$1 AND id=ANY($2) AND disabled_at IS NULL AND retired_at IS NULL ORDER BY id FOR SHARE`, env, pq.Array(nodes))
+	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),token_hash FROM node_agents
+ WHERE environment_id=$1 AND id=ANY($2) AND disabled_at IS NULL AND retired_at IS NULL ORDER BY id FOR SHARE`, env, pq.Array(nodes))
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func queueNodeFiles(ctx context.Context, db *sql.DB, env, app string, nodes []st
 	for rows.Next() {
 		c := NodeCheck{App: app, Name: "节点巡检：核对文件", Actor: "node-inspect", Origin: "inspect/" + store.UID(), Deadline: wait,
 			Work: agentproto.OperationWork{Timeout: seconds, ServiceCheck: &agentproto.ServiceCheckWork{CheckType: "file", FilePath: path, FileSHA256: sum, TimeoutSeconds: seconds}}}
-		if err = rows.Scan(&c.NodeID, &c.HostName, &c.Address, &c.Zone, &c.KeyHash); err != nil {
+		if err = rows.Scan(&c.NodeID, &c.HostName, &c.Address, &c.KeyHash); err != nil {
 			return nil, err
 		}
 		checks = append(checks, c)

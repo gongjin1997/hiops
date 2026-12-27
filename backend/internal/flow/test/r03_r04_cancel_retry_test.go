@@ -26,7 +26,7 @@ func TestFlowCancelStopsReleaseAndRetryOnlyFailedNodesPostgres(t *testing.T) {
 			Token string `json:"token"`
 		}
 		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/nodes", map[string]any{
-			"name": "r04-node-" + string(rune('1'+i)), "environment": "staging", "address": "192.0.2." + string(rune('5'+i)) + "1",
+			"name": "r04-node-" + string(rune('1'+i)), "address": "192.0.2." + string(rune('5'+i)) + "1",
 		}, http.StatusCreated, &n)
 		ids[i], toks[i] = n.ID, n.Token
 	}
@@ -34,7 +34,7 @@ func TestFlowCancelStopsReleaseAndRetryOnlyFailedNodesPostgres(t *testing.T) {
 	sum := sha256.Sum256(payload)
 	artID := store.UID()
 	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
- id, project_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
+ id, environment_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
 ) VALUES($1,$2,$3,'release','r04-svc','1.0.0','r04-svc.bin','inline',$4,$5,$6,'admin')`,
 		artID, h.EnvID, h.EnvServer().LegacyAppID(), hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func TestFlowCancelStopsReleaseAndRetryOnlyFailedNodesPostgres(t *testing.T) {
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{"name": "r04-cfg", "environment": "staging", "content": "A=1\n"}, http.StatusCreated, &cfg)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{"name": "r04-cfg", "content": "A=1\n"}, http.StatusCreated, &cfg)
 	var tpl struct {
 		ID       string `json:"id"`
 		Revision int    `json:"revision"`
@@ -51,7 +51,7 @@ func TestFlowCancelStopsReleaseAndRetryOnlyFailedNodesPostgres(t *testing.T) {
 		"expectedRevision": 0,
 		"spec": map[string]any{"name": "r04-flow", "steps": []map[string]any{
 			{"key": "d1", "kind": "deploy", "after": []string{}, "release": map[string]any{
-				"name": "r04-deploy", "application": "r04-svc", "environment": "staging",
+				"name": "r04-deploy", "application": "r04-svc",
 				"artifactId": artID, "configVersionId": cfg.VersionID, "nodeIds": ids,
 			}},
 		}},
@@ -76,8 +76,8 @@ func TestFlowCancelStopsReleaseAndRetryOnlyFailedNodesPostgres(t *testing.T) {
 	}
 	state := func(run string) (string, string, string) {
 		var runState, stepState, rel string
-		if err := h.DB.QueryRowContext(ctx, `SELECT r.state,s.state,COALESCE(s.release_id,'') FROM flow_runs r JOIN flow_steps s ON s.run_id=r.id AND s.project_id=r.project_id
- WHERE r.project_id=$1 AND r.id=$2 AND s.key='d1'`, h.EnvID, run).Scan(&runState, &stepState, &rel); err != nil {
+		if err := h.DB.QueryRowContext(ctx, `SELECT r.state,s.state,COALESCE(s.release_id,'') FROM flow_runs r JOIN flow_steps s ON s.run_id=r.id AND s.environment_id=r.environment_id
+ WHERE r.environment_id=$1 AND r.id=$2 AND s.key='d1'`, h.EnvID, run).Scan(&runState, &stepState, &rel); err != nil {
 			t.Fatal(err)
 		}
 		return runState, stepState, rel
@@ -130,7 +130,7 @@ func TestFlowCancelStopsReleaseAndRetryOnlyFailedNodesPostgres(t *testing.T) {
 	// R-03: cancel while the release is still queued; the release is cancelled and the run ends cancelled.
 	run = start()
 	_, _, rel := state(run)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+run+"/actions", map[string]any{"action": "cancel", "reason": "不发了"}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+run+"/actions/cancel", map[string]any{"reason": "不发了"}, http.StatusOK, nil)
 	var relStatus string
 	var cancelRequested bool
 	if err := h.DB.QueryRowContext(ctx, `SELECT status,cancel_requested FROM release_records WHERE id=$1`, rel).Scan(&relStatus, &cancelRequested); err != nil {

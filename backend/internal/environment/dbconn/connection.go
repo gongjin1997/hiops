@@ -198,7 +198,7 @@ func Lookup(ctx context.Context, db Querier, key, env, id, name string) (Connect
 		return c, sql.ErrNoRows
 	}
 	err := db.QueryRowContext(ctx, `SELECT id,name,dbname,revision,sealed,last_test FROM env_database_connections
- WHERE env_id=$1 AND (($2<>'' AND id=$2) OR ($3<>'' AND name=$3))`, env, id, name).
+ WHERE environment_id=$1 AND (($2<>'' AND id=$2) OR ($3<>'' AND name=$3))`, env, id, name).
 		Scan(&c.ID, &c.Name, &c.DBName, &c.Revision, &sealed, &last)
 	if err != nil {
 		return c, err

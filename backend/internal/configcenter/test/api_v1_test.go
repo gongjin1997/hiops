@@ -21,7 +21,6 @@ func TestConfigCenterEncryptedRevealHistoryAndMasterDataP508Postgres(t *testing.
 	}
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/config-center/labels", envID), map[string]any{
 		"name":        "core-app",
-		"environment": "staging",
 		"description": "核心配置组",
 	}, http.StatusCreated, &label)
 	if label.ID == "" {
@@ -88,7 +87,7 @@ func TestConfigCenterEncryptedRevealHistoryAndMasterDataP508Postgres(t *testing.
 	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/configs", envID), nil, http.StatusOK, nil)
 
 	var revealAudit int
-	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action='config.item.reveal'`, envID).Scan(&revealAudit); err != nil || revealAudit < 1 {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='config.item.reveal'`, envID).Scan(&revealAudit); err != nil || revealAudit < 1 {
 		t.Fatalf("expected config.item.reveal audit event, got %d err=%v", revealAudit, err)
 	}
 }

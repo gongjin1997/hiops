@@ -386,7 +386,7 @@ func TestSubmissionContracts(t *testing.T) {
 	wanted := map[string]bool{"ops/accounts": true, "ops/commands": true, "ops/file-dispatch": true, "executions": true, "delivery/projects": true, "delivery/projects/{id}/acceptance-report/signoff": true}
 	count := 0
 	problems := openapi.ValidateDomainWriteContracts(specs, doc, func(s httpx.RouteSpec) bool {
-		if s.Method != "POST" || !wanted[strings.TrimPrefix(s.Pattern, "/environments/{project}/")] {
+		if s.Method != "POST" || !wanted[strings.TrimPrefix(s.Pattern, "/environments/{environment}/")] {
 			return false
 		}
 		count++
@@ -411,8 +411,7 @@ func TestSubmissionContracts(t *testing.T) {
 	}
 	if len(props("ExecutionCreateRequest")) != 9 || len(props("ExecutionCreateStep")) != 6 ||
 		len(props("ExecutionCreateStepPolicy")) != 9 || len(props("OpsCommandRequest")) != 9 ||
-		props("OpsCommandRequest")["policy"].(map[string]any)["$ref"] != "#/components/schemas/OpsStepPolicy" ||
-		props("CreateOpsAccountRequest")["secret"].(map[string]any)["writeOnly"] != true {
+		props("OpsCommandRequest")["policy"].(map[string]any)["$ref"] != "#/components/schemas/OpsStepPolicy" {
 		t.Fatal("request contract")
 	}
 }

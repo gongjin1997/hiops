@@ -47,22 +47,15 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	request("POST", testSystemEnvironments, input, admin, 201, &production)
 	request("POST", testSystemEnvironments, input, admin, 409, nil)
 	request("POST", testSystemEnvironments, map[string]any{"name": "错误设置", "settings": map[string]any{"readOnlyWindow": true}}, admin, 400, nil)
-	if production.Role != "admin" || production.Class != "production" || production.DefaultTarget != "production" || !production.Protected || !production.MaintenanceReadOnly || production.Revision != 1 {
+	if production.Role != "admin" || production.Class != "production" || !production.MaintenanceReadOnly || production.Revision != 1 {
 		t.Fatalf("unexpected new environment: %+v", production)
-	}
-	var targets int
-	var protection bool
-	err = db.QueryRow("SELECT count(*),bool_and(slug='production' AND protected) FROM env_targets WHERE project_id=$1", production.ID).
-		Scan(&targets, &protection)
-	if err != nil || targets != 1 || !protection {
-		t.Fatalf("production environment has %d automatically created targets, protected=%v: %v", targets, protection, err)
 	}
 	productionPath := testSystemEnvironments + "/" + production.ID
 	var updated systemEnvironmentView
 	request("PATCH", productionPath, map[string]any{"description": "东京生产", "revision": 1}, admin, 200, &updated)
 	request("PATCH", productionPath, map[string]any{"name": "覆盖更新", "revision": 1}, admin, 409, nil)
 	request("GET", productionPath, nil, admin, 200, &updated)
-	if updated.Revision != 2 || updated.Description != "东京生产" || !updated.MaintenanceReadOnly || !updated.Protected {
+	if updated.Revision != 2 || updated.Description != "东京生产" || !updated.MaintenanceReadOnly {
 		t.Fatalf("environment update lost metadata: %+v", updated)
 	}
 	var selection environmentView
@@ -140,7 +133,7 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	var events int
 	err = db.QueryRow(`SELECT
  (SELECT count(*) FROM audit_platform_logs WHERE (detail->>'projectId'=$1 OR resource_id=$1) AND action IN ('environment.create','environment.update'))
- + (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action IN ('environment.member.set','environment.member.remove'))`, production.ID).Scan(&events)
+ + (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action IN ('environment.member.set','environment.member.remove'))`, production.ID).Scan(&events)
 	if err != nil || events != 4 {
 		t.Fatalf("expected all four settings and grant operations to be audited: %d, %v", events, err)
 	}
@@ -185,21 +178,21 @@ func TestSystemEnvironmentSoftDeletePostgres(t *testing.T) {
 		t.Fatalf("only the installed environment is builtin: %+v", listed)
 	}
 	// A due schedule in the environment, used below to show deletion stops it.
-	exec(`INSERT INTO flow_templates(project_id,id,name,revision) VALUES($1,'review','复核',1)`, env.ID)
-	exec(`INSERT INTO flow_versions(project_id,template,revision,spec) VALUES($1,'review',1,
+	exec(`INSERT INTO flow_templates(environment_id,id,name,revision) VALUES($1,'review','复核',1)`, env.ID)
+	exec(`INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES($1,'review',1,
  '{"name":"复核","steps":[{"key":"check","kind":"checkpoint","after":[]}]}')`, env.ID)
 	exec(`WITH slot AS (SELECT date_trunc('minute',clock_timestamp())-interval '2 minutes' AS at)
-INSERT INTO flow_schedules(project_id,id,name,owner_id,template_id,revision,bindings,execution_spec,kind,
+INSERT INTO flow_schedules(environment_id,id,name,owner_id,template_id,revision,bindings,execution_spec,kind,
  timezone,local_start,missed_policy,state,next_run_at,fingerprint)
 SELECT $1,'due','到期任务','initial-admin','review',1,'{}',v.spec,'once',
  'UTC',to_char(slot.at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI'),'latest','active',slot.at,'fixture'
-FROM flow_versions v CROSS JOIN slot WHERE v.project_id=$1 AND v.template='review' AND v.revision=1`, env.ID)
+FROM flow_versions v CROSS JOIN slot WHERE v.environment_id=$1 AND v.template='review' AND v.revision=1`, env.ID)
 
 	request("DELETE", testSystemEnvironments+"/main", nil, admin, 409, nil)
 	request("DELETE", envPath, nil, member, 403, nil)
 	request("DELETE", envPath+"?revision=99", nil, admin, 409, nil)
 	request("DELETE", envPath+"?revision=x", nil, admin, 422, nil)
-	exec(`INSERT INTO exec_runs(id,env_id,kind,status) VALUES('delete-guard',$1,'job','running')`, env.ID)
+	exec(`INSERT INTO exec_runs(id,environment_id,kind,status) VALUES('delete-guard',$1,'job','running')`, env.ID)
 	request("DELETE", envPath, nil, admin, 409, nil)
 	exec(`UPDATE exec_runs SET status='succeeded',finished_at=clock_timestamp() WHERE id='delete-guard'`)
 	var deleted map[string]any
@@ -239,7 +232,7 @@ FROM flow_versions v CROSS JOIN slot WHERE v.project_id=$1 AND v.template='revie
 	var deletedBy string
 	var members, audits int
 	err := s.DB.QueryRow(`SELECT e.deleted_by,
- (SELECT count(*) FROM iam_memberships WHERE project_id=e.id),
+ (SELECT count(*) FROM iam_memberships WHERE environment_id=e.id),
  (SELECT count(*) FROM audit_platform_logs WHERE (detail->>'projectId'=e.id OR resource_id=e.id) AND action='environment.delete')
  FROM env_environments e WHERE e.id=$1 AND e.deleted_at IS NOT NULL`, env.ID).Scan(&deletedBy, &members, &audits)
 	if err != nil || deletedBy != "initial-admin" || members != 2 || audits != 1 {
@@ -305,7 +298,7 @@ func TestConcurrentEnvironmentDemotionsKeepOneAdministrator(t *testing.T) {
 	}
 	var lastAdmin string
 	var administratorCount int
-	err = db.QueryRow(`SELECT count(*),COALESCE(min(user_id),'') FROM iam_memberships WHERE project_id='main' AND role='admin'`).Scan(&administratorCount, &lastAdmin)
+	err = db.QueryRow(`SELECT count(*),COALESCE(min(user_id),'') FROM iam_memberships WHERE environment_id='main' AND role='admin'`).Scan(&administratorCount, &lastAdmin)
 	if err != nil || administratorCount != 1 || lastAdmin == "" {
 		t.Fatalf("expected exactly one environment administrator, got %d: %v", administratorCount, err)
 	}
@@ -376,7 +369,7 @@ func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {
 	}
 	identityRequest(t, h, "GET", path(a), nil, nil, 401, nil)
 	var n int
-	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action='environment.registry.update'`, a).Scan(&n); err != nil || n != 2 {
+	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='environment.registry.update'`, a).Scan(&n); err != nil || n != 2 {
 		t.Fatal(n, err)
 	}
 	target["revision"], target["mode"] = 2, "anonymous"

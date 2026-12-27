@@ -26,7 +26,7 @@ import (
 func TestDeletedExecutionAccountFreesItsNamePostgres(t *testing.T) {
 	db := testkit.Platform(t)
 	insert := func(id, name string) error {
-		_, err := db.Exec(`INSERT INTO ops_execution_accounts(id,env_id,name,username) VALUES($1,'main',$2,'runner')`, id, name)
+		_, err := db.Exec(`INSERT INTO ops_execution_accounts(id,environment_id,name,username) VALUES($1,'main',$2,'runner')`, id, name)
 		return err
 	}
 	if err := insert("a1", "account"); err != nil {
@@ -112,7 +112,7 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 	if fileRun.Status != execution.StatusSucceeded {
 		t.Fatalf("expected real hiops-agent file dispatch via kernel to succeed, got %+v", fileRun)
 	}
-	landed, err := os.ReadFile(filepath.Join(h.Agents[0].ExchangeDir, h.EnvServer().LegacyAppID(), h.Agents[0].Environment, "p509-dispatched.txt"))
+	landed, err := os.ReadFile(filepath.Join(h.Agents[0].ExchangeDir, h.EnvServer().LegacyAppID(), "p509-dispatched.txt"))
 	if err != nil || string(landed) != "hello-from-p509-kernel\n" {
 		t.Fatalf("expected dispatched file content on agent exchange dir, got %q err=%v", string(landed), err)
 	}
@@ -163,7 +163,7 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 // 真实节点程序：选了备份就先留原文件再覆盖；原来没有文件时说明没有备份；不选不留。
 func TestOpsFileDispatchBackupWithRealAgentPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
-	dir := filepath.Join(h.Agents[0].ExchangeDir, h.EnvServer().LegacyAppID(), h.Agents[0].Environment)
+	dir := filepath.Join(h.Agents[0].ExchangeDir, h.EnvServer().LegacyAppID())
 	file := filepath.Join(dir, "backup.conf")
 	backups := func() []string {
 		t.Helper()

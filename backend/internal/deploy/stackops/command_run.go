@@ -309,7 +309,7 @@ func lockCommandNodesTx(ctx context.Context, tx *sql.Tx, bound *stack.OpsBinding
 		}
 		var id string
 		err := tx.QueryRowContext(ctx, `SELECT id FROM node_agents
-			WHERE project_id=$1 AND id=$2 AND name=$3 AND address=$4
+			WHERE environment_id=$1 AND id=$2 AND name=$3 AND address=$4
 			  AND disabled_at IS NULL AND retired_at IS NULL
 			FOR SHARE`, bound.Env, m.NodeID, m.HostName, m.Address).Scan(&id)
 		if err != nil {
@@ -416,7 +416,7 @@ const commandJobSQL = `SELECT j.fingerprint, t.id, t.node_id, t.node_name, t.add
  encode(sha256(convert_to(jsonb_build_array(
    j.requester, j.digest, j.parameters, extract(epoch from j.deadline),
    x.registry_revision, x.execute_user, x.type,
-   t.task, t.node_id, t.address, t.environment, t.credential_hash
+   t.task, t.node_id, t.address, t.credential_hash
  )::text,'UTF8')),'hex')
  FROM ops_jobs o
  JOIN ops_basic_jobs j ON j.job=o.job_oid AND j.kind='runscript' AND j.requester=o.created_by
@@ -424,8 +424,8 @@ const commandJobSQL = `SELECT j.fingerprint, t.id, t.node_id, t.node_name, t.add
  JOIN ops_tasks k ON k.id=t.task AND k.job_oid=j.job AND k.task_type='runscript'
  JOIN ops_scripts x ON x.appid=o.appid AND x.id=$4 AND x.script_status='approved'
    AND lower(x.sha256)=j.digest AND coalesce(x.execute_user,'')=$5 AND x.execute_user<>''
- JOIN node_agents n ON n.project_id=$6 AND n.id=t.node_id AND n.name=t.node_name
-   AND coalesce(n.address,'')=t.address AND n.environment=t.environment
+ JOIN node_agents n ON n.environment_id=$6 AND n.id=t.node_id AND n.name=t.node_name
+   AND coalesce(n.address,'')=t.address
    AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL
  WHERE o.job_oid=$1 AND o.appid=$2 AND o.job_group='runscript' AND o.job_name=$3
    AND j.parameters->>'scriptDigest'=j.digest

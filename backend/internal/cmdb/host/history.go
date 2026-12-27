@@ -42,7 +42,7 @@ const historySQL = `SELECT p.id,p.action,COALESCE(p.detail->>'reason',''),
  p.actor_id,COALESCE(btrim(u.name),''),COALESCE(btrim(u.username),''),
  CASE WHEN u.id IS NULL AND lower(btrim(p.actor_name))<>lower(p.actor_id) THEN btrim(p.actor_name) ELSE '' END,
  p.actor_type='system' OR lower(p.actor_id) IN ('system','scheduler','installation')
-FROM audit_env_events p LEFT JOIN iam_users u ON u.id=p.actor_id WHERE p.project_id=$1 AND p.resource_id=$2 ORDER BY p.id`
+FROM audit_env_events p LEFT JOIN iam_users u ON u.id=p.actor_id WHERE p.environment_id=$1 AND p.resource_id=$2 ORDER BY p.id`
 
 func (a API) history(w http.ResponseWriter, r *http.Request) {
 	scope, ok := a.Read(w, r)

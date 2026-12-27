@@ -4,7 +4,7 @@
 CREATE TABLE scheduler_tasks (
  id bigserial PRIMARY KEY,
  kind text NOT NULL,
- env text NOT NULL DEFAULT '_platform',
+ environment_id text NOT NULL DEFAULT '_platform',
  dedupe_key text,
  payload jsonb NOT NULL DEFAULT '{}',
  state text NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','running','done','failed','reconcile')),
@@ -20,9 +20,9 @@ CREATE TABLE scheduler_tasks (
  started_at timestamptz,
  finished_at timestamptz
 );
-CREATE UNIQUE INDEX ON scheduler_tasks (kind, env, dedupe_key) WHERE dedupe_key IS NOT NULL AND state IN ('queued','running','reconcile');
+CREATE UNIQUE INDEX ON scheduler_tasks (kind, environment_id, dedupe_key) WHERE dedupe_key IS NOT NULL AND state IN ('queued','running','reconcile');
 CREATE INDEX ON scheduler_tasks (kind, run_after, id) WHERE state IN ('queued','running');
-CREATE INDEX ON scheduler_tasks (kind, env, lease_until) WHERE state = 'running';
+CREATE INDEX ON scheduler_tasks (kind, environment_id, lease_until) WHERE state = 'running';
 CREATE INDEX ON scheduler_tasks (kind, updated_at DESC, id DESC);
 
 -- 带幂等键的请求第一次的回应，重复提交时原样返回。

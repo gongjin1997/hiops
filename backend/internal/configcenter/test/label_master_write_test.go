@@ -61,7 +61,7 @@ func savedCatalogDoc(t *testing.T, h *sampleproduct.ClusterHarness, doc catalogD
 	query, action, by, stamp := "SELECT payload FROM config_master_data WHERE id=$1", "config.master_data.save", "updatedBy", "createDate"
 	if _, label := doc["confId"]; label {
 		query, action, by, stamp = "SELECT payload FROM config_labels WHERE id=$1", "config.label.create", "lastUpdatedBy", "lastUpdatedDate"
-		if len(doc) != 8 || doc["confId"] != id {
+		if len(doc) != 7 || doc["confId"] != id {
 			t.Fatal("wrong label keys")
 		}
 	} else if len(doc) != 11 || doc["sourceId"] != id || doc["parentId"] != doc["sourceParentId"] {
@@ -80,7 +80,7 @@ func savedCatalogDoc(t *testing.T, h *sampleproduct.ClusterHarness, doc catalogD
 	}
 	var count int
 	err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events
-  WHERE project_id=$1 AND action=$2 AND resource_id=$3 AND resource_type='config' AND actor_id=$4 AND outcome='success'`, h.EnvID, action, id, doc[by]).Scan(&count)
+  WHERE environment_id=$1 AND action=$2 AND resource_id=$3 AND resource_type='config' AND actor_id=$4 AND outcome='success'`, h.EnvID, action, id, doc[by]).Scan(&count)
 	if err != nil || count != audits {
 		t.Fatalf("audit count %d, want %d, err=%v", count, audits, err)
 	}
@@ -90,13 +90,13 @@ func TestLabelMasterCompatibilityPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := catalogURL(h.EnvID)
 	labels, master := base+"/config-center/labels", base+"/master-data"
-	label := catalogCall(t, h, http.MethodPost, labels, catalogDoc{"name": " 生产组 ", "environment": " stage-x ", "description": " 样例说明 "}, 201)
-	if label["name"] != "生产组" || label["environment"] != "stage-x" || label["description"] != "样例说明" {
+	label := catalogCall(t, h, http.MethodPost, labels, catalogDoc{"name": " 生产组 ", "description": " 样例说明 "}, 201)
+	if label["name"] != "生产组" || label["description"] != "样例说明" {
 		t.Fatal("label trimming")
 	}
 	savedCatalogDoc(t, h, label, "", 1)
 	simple := catalogCall(t, h, "POST", labels, catalogDoc{"name": "独立标签"}, 201)
-	if simple["description"] != "" || simple["environment"] != "" {
+	if simple["description"] != "" {
 		t.Fatal("optional label fields")
 	}
 	savedCatalogDoc(t, h, simple, "", 1)
@@ -153,7 +153,7 @@ func TestLabelMasterRejectedWritesPostgres(t *testing.T) {
 	reject("POST", labels, catalogDoc{}, 422, "name")
 	reject("POST", labels, catalogDoc{"name": nil}, 422, "name")
 	reject("POST", labels, catalogDoc{"name": " 　 ", "description": "private-marker"}, 422, "name")
-	reject("POST", labels, catalogDoc{"name": "private-marker\x00", "environment": "x\x00", "description": "x\x00"}, 422, "name", "environment", "description")
+	reject("POST", labels, catalogDoc{"name": "private-marker\x00", "description": "x\x00"}, 422, "name", "description")
 	reject("POST", labels, catalogDoc{"name": 123}, 400)
 	reject("POST", labels, catalogDoc{"name": strings.Repeat("x", 32<<10)}, 400)
 	for _, method := range []string{"POST", "PUT"} {
@@ -239,7 +239,7 @@ func TestLabelMasterAuthorityPostgres(t *testing.T) {
 	deny(user, other.EnvID, 404)
 	// Compare the other environment's record directly: the audit table is shared.
 	prefix := catalogURL(h.EnvID)
-	label := catalogCall(t, user, "POST", prefix+"/config-center/labels", catalogDoc{"name": "分组", "environment": other.EnvID}, 201)
+	label := catalogCall(t, user, "POST", prefix+"/config-center/labels", catalogDoc{"name": "分组"}, 201)
 	savedCatalogDoc(t, h, label, uid, 1)
 	n := catalogCall(t, user, "POST", prefix+"/master-data", global, 201)
 	savedCatalogDoc(t, h, n, uid, 1)
@@ -295,7 +295,7 @@ func TestLabelMasterScopedUpdatePostgres(t *testing.T) {
 func TestLabelMasterOptionalStringsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
-	label := catalogDoc{"name": "样例标签", "environment": "stage", "description": "原说明"}
+	label := catalogDoc{"name": "样例标签", "description": "原说明"}
 	node := catalogDoc{"sourceName": "样例节点", "sourceType": "region", "parentId": "default", "code": "A", "description": "原说明"}
 	masterFields := []string{"parentId", "code", "description"}
 	for _, op := range []struct {
@@ -304,7 +304,7 @@ func TestLabelMasterOptionalStringsPostgres(t *testing.T) {
 		seed         catalogDoc
 		fields       []string
 	}{
-		{"POST", "/config-center/labels", 201, label, []string{"environment", "description"}},
+		{"POST", "/config-center/labels", 201, label, []string{"description"}},
 		{"POST", "/master-data", 201, node, masterFields},
 		{"PUT", "/master-data", 200, node, masterFields},
 	} {

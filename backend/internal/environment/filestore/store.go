@@ -87,7 +87,7 @@ func (s row) remote(key string) (objectstore.ObjectStore, error) {
 	return client, nil
 }
 
-const selectEntry = `SELECT s.id,s.env_id,s.name,s.revision,s.scope,i.config,i.secret_enc
+const selectEntry = `SELECT s.id,s.environment_id,s.name,s.revision,s.scope,i.config,i.secret_enc
  FROM env_file_stores s JOIN env_integrations i USING(scope,kind)
  WHERE i.enabled AND i.kind='named_object_store'`
 
@@ -136,7 +136,7 @@ func (ref Ref) Resolve(ctx context.Context, tx *sql.Tx, env, key string) (object
 func Selection(ctx context.Context, tx *sql.Tx, env, key string) (Ref, error) {
 	var ref Ref
 	err := tx.QueryRowContext(ctx, `SELECT coalesce(store_id,''),coalesce(store_revision,0) FROM env_storage_bindings
- WHERE env_id=$1 AND function=$2 FOR SHARE`, env, Function).Scan(&ref.ID, &ref.Revision)
+ WHERE environment_id=$1 AND function=$2 FOR SHARE`, env, Function).Scan(&ref.ID, &ref.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Ref{}, errInvalid
 	}

@@ -30,7 +30,7 @@ func (s CheckScope) Authorize(ctx context.Context, tx *sql.Tx, write bool) error
 		var name, class string
 		err := tx.QueryRowContext(ctx, `SELECT e.name,e.environment_class FROM env_environments e JOIN env_storages b
             ON b.environment_id=e.id AND b.namespace=current_schema()
-            WHERE e.id=$1 AND NOT e.maintenance_readonly FOR SHARE OF e,b`, s.Env).Scan(&name, &class)
+            WHERE e.id=$1 FOR SHARE OF e,b`, s.Env).Scan(&name, &class)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrCheckDenied
 		}
@@ -46,7 +46,7 @@ func (s CheckScope) Authorize(ctx context.Context, tx *sql.Tx, write bool) error
 		}
 		if !admin {
 			var level string
-			if err = tx.QueryRowContext(ctx, "SELECT level FROM iam_memberships WHERE user_id=$1 AND project_id=$2 FOR SHARE", s.Actor, s.Env).Scan(&level); err != nil {
+			if err = tx.QueryRowContext(ctx, "SELECT level FROM iam_memberships WHERE user_id=$1 AND environment_id=$2 FOR SHARE", s.Actor, s.Env).Scan(&level); err != nil {
 				return ErrCheckDenied
 			}
 		}
@@ -231,7 +231,7 @@ func (b *OpsBinding) ValidateDispatch(ctx context.Context, tx *sql.Tx, project, 
 			return ErrCheckUnbound
 		}
 		var id string
-		if err = tx.QueryRowContext(ctx, `SELECT id FROM node_agents WHERE project_id=$1 AND id=$2 AND name=$3 AND address=$4
+		if err = tx.QueryRowContext(ctx, `SELECT id FROM node_agents WHERE environment_id=$1 AND id=$2 AND name=$3 AND address=$4
           AND disabled_at IS NULL AND retired_at IS NULL FOR SHARE`, b.Env, m.NodeID, m.HostName, m.Address).Scan(&id); err != nil {
 			return ErrCheckUnbound
 		}
@@ -274,12 +274,12 @@ func (b *OpsBinding) PrepareDispatch(ctx context.Context, tx *sql.Tx, project, a
 		targets[i] = t
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO observe_checks
-        (id,project_id,scope_type,scope_id,stage,name,check_type,executor,status,config,startup_delay_seconds,
+        (id,environment_id,scope_type,scope_id,stage,name,check_type,executor,status,config,startup_delay_seconds,
          attempts,interval_seconds,timeout_seconds,pass_threshold_percent,period_seconds,alert_after_failures,created_by,updated_by)
         VALUES($1,$2,'stack',$3,'',$4,$5,'node','active','{}',0,1,1,$6,100,0,3,$7,$7)
         ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name,check_type=EXCLUDED.check_type,
           timeout_seconds=EXCLUDED.timeout_seconds,updated_by=EXCLUDED.updated_by,updated_at=now()
-        WHERE observe_checks.project_id=$2 AND observe_checks.scope_type='stack' AND observe_checks.scope_id=$3`,
+        WHERE observe_checks.environment_id=$2 AND observe_checks.scope_type='stack' AND observe_checks.scope_id=$3`,
 		def.ID, project, stackID, def.Name, def.CheckType, def.TimeoutSeconds, actor)
 	if err != nil {
 		return err

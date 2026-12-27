@@ -17,7 +17,7 @@ import (
 
 type Manager struct {
 	*transport.Client
-	Services            map[ServiceKey]ServicePolicy
+	Services            map[string]ServicePolicy
 	Units               UnitController
 	Health              *http.Client
 	ActivationHeartbeat time.Duration
@@ -40,7 +40,7 @@ const policyRecheck = 10 * time.Second
 // Policies returns the current service policies. When the services file has
 // changed since it was last read, it is read again; a file that no longer
 // parses leaves the previous policies in force, as a restart would refuse it.
-func (a *Manager) Policies() map[ServiceKey]ServicePolicy {
+func (a *Manager) Policies() map[string]ServicePolicy {
 	if a.servicesFile == "" {
 		return a.Services
 	}
@@ -97,7 +97,7 @@ func NewManager(client *transport.Client, servicesFile string) (*Manager, error)
 	}, nil
 }
 
-func NewManagerForTest(opts transport.Options, base string, httpClient *http.Client, services map[ServiceKey]ServicePolicy, units UnitController, health *http.Client) *Manager {
+func NewManagerForTest(opts transport.Options, base string, httpClient *http.Client, services map[string]ServicePolicy, units UnitController, health *http.Client) *Manager {
 	if health == nil {
 		health = LocalHealthClient()
 	}
@@ -133,7 +133,7 @@ func (a *Manager) Handle(ctx context.Context, w *transport.Work) {
 		a.Terminal(ctx, w, "failed", 0, "本地安装状态无法验证")
 		return
 	}
-	policy, activeService := a.Policies()[ServiceKey{w.Application, w.Environment}]
+	policy, activeService := a.Policies()[w.Application]
 	if a.ReflectActivation(ctx, w, current) {
 		return
 	}

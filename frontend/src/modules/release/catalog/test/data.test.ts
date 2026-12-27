@@ -25,16 +25,14 @@ const artifact = {
 }
 const file = {
   id: 'cfg',
-  environment: 'east',
   name: 'example',
   version: 1,
   versionId: 'rev1',
   content: 'one',
 }
 const newer = { ...file, version: 2, versionId: 'rev2', content: 'two' }
-const node = { id: 'host', environment: 'east', projectId: 'e', name: 'h' }
+const node = { id: 'host', projectId: 'e', name: 'h' }
 const payload = {
-  environment: 'east',
   application: 'app',
   name: 'test',
   artifactId: 'a',
@@ -59,16 +57,13 @@ it('does not expose configuration content in options', async () => {
   expect(await configs(s, signal)).toEqual([revision(newer)])
   expect(revision(file)).not.toHaveProperty('content')
 })
-it.each([
-  { id: 'other' },
-  { projectId: 'foreign' },
-  { name: 'changed' },
-  { environment: 'west' },
-  { versionId: '' },
-])('rejects crossed history %o', (change) => {
-  vi.spyOn(api, 'get').mockResolvedValue({ items: [{ ...newer, ...change }] })
-  return expect(history(s, file, signal)).rejects.toThrow()
-})
+it.each([{ id: 'other' }, { projectId: 'foreign' }, { name: 'changed' }, { versionId: '' }])(
+  'rejects crossed history %o',
+  (change) => {
+    vi.spyOn(api, 'get').mockResolvedValue({ items: [{ ...newer, ...change }] })
+    return expect(history(s, file, signal)).rejects.toThrow()
+  },
+)
 it('does not send a file id as a revision id', async () => {
   vi.spyOn(api, 'get').mockImplementation(async (path) => ({
     items: path.endsWith('/nodes')
@@ -90,15 +85,17 @@ it('refuses repeated nodes and more than 1000 nodes', async () => {
       verifyRelease(s, { ...payload, nodeIds }, file, artifact, signal),
     ).rejects.toThrow()
 })
-it('only lists active matching nodes', async () => {
+it('refuses the whole page when a node belongs to another environment', async () => {
   vi.spyOn(api, 'get').mockResolvedValue({
-    items: [
-      node,
-      { ...node, id: 'b', environment: 'west' },
-      { ...node, id: 'c', disabledAt: 'now' },
-    ],
+    items: [node, { ...node, id: 'b', projectId: 'other' }],
   })
-  expect((await nodes(s, 'east', signal)).map((n) => n.id)).toEqual(['host'])
+  await expect(nodes(s, signal)).rejects.toThrow()
+})
+it('only lists active nodes', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    items: [node, { ...node, id: 'c', disabledAt: 'now' }],
+  })
+  expect((await nodes(s, signal)).map((n) => n.id)).toEqual(['host'])
 })
 it('clears stale identity and cross-environment results', async () => {
   const read = vi.spyOn(api, 'get').mockResolvedValue({ items: [{ ...artifact, projectId: 'e2' }] })

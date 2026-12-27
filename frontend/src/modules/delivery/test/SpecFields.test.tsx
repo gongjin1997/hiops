@@ -78,7 +78,6 @@ const draft = { env: 'lab', product: 'qa', serviceName: 'a-view', versionId: 'v2
 const binding = {
   serviceName: draft.serviceName,
   product: draft.product,
-  targetEnvironment: 'staging',
   hosts: ['lab'],
   port: 9101,
   replicas: 2,

@@ -29,7 +29,7 @@ func TestCollectionSelectionContract(t *testing.T) {
 		t.Fatal("root exposure")
 	}
 	bind := func(v agentproto.CollectionOptions) string {
-		return agentproto.CollectionReadBinding("target", "app", "zone", "user", "sub/a.log", &v)
+		return agentproto.CollectionReadBinding("target", "main", "user", "sub/a.log", &v)
 	}
 	baseline := bind(opt)
 	for i := 0; i < 4; i++ {
@@ -48,7 +48,7 @@ func TestCollectionSelectionContract(t *testing.T) {
 			t.Fatal("authorization not bound to all fields")
 		}
 	}
-	if agentproto.CollectionReadBinding("a", "b", "c", "d", "e", nil) != agentproto.CollectionBinding("a", "b", "c", "d", "e") {
+	if agentproto.CollectionReadBinding("a", "b", "c", "d", nil) != agentproto.CollectionBinding("a", "b", "c", "d") {
 		t.Fatal("legacy binding changed")
 	}
 }

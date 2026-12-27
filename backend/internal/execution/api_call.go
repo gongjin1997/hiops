@@ -55,7 +55,7 @@ func ReserveAPICall(ctx context.Context, db *sql.DB, req DispatchRequest, check 
  FROM exec_runs r,exec_steps s,exec_attempts a
  WHERE t.id=$2 AND t.run_id=$3 AND t.step_id=$4 AND t.status='running' AND t.attempt_count=$5 AND t.external_ref=''
  AND t.target_kind='external' AND t.target_key=$6 AND t.deadline>clock_timestamp()
- AND r.id=t.run_id AND r.env_id=$7 AND r.kind=$12 AND r.actor=$8 AND r.status='running'
+ AND r.id=t.run_id AND r.environment_id=$7 AND r.kind=$12 AND r.actor=$8 AND r.status='running'
  AND (r.deadline IS NULL OR r.deadline>clock_timestamp())
  AND s.id=t.step_id AND s.run_id=r.id AND s.executor_type='sendAPI' AND s.step_key=$9
  AND s.status='running' AND s.input_json=$10::jsonb

@@ -31,7 +31,7 @@ type NodeAgentMaintenanceView struct {
 }
 
 // NodeAgentMaintenance is the response of GET
-// /environments/{project}/nodes/{node}/provision.
+// /environments/{environment}/nodes/{node}/provision.
 type NodeAgentMaintenance struct {
 	NodeID     string                     `json:"nodeId" label:"节点编号" desc:"所查询的已登记节点编号" required:"true"`
 	Candidates []NodeAgentCandidateView   `json:"candidates" label:"可选版本" desc:"用当前节点凭据上报过的发行版本，最近上报的在前" required:"true"`
@@ -44,7 +44,6 @@ func (s *Service) registerMaintenance(m *http.ServeMux) {
 		Pattern:    NodeProvisionPath,
 		Permission: perm.PermNodeAgentRead,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Tag:        "node",
 		Summary:    "查询节点可安装的 Agent 版本和最近的维护",
 		Response:   NodeAgentMaintenance{},
@@ -56,10 +55,10 @@ func (s *Service) listNodeMaintenance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, db := r.Context(), s.controlDB()
-	project, node := r.PathValue("project"), r.PathValue("node")
+	project, node := r.PathValue("environment"), r.PathValue("node")
 	var known bool
 	if release.ValidReleaseText(node, 128) {
-		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE project_id=$1 AND id=$2)`, project, node).Scan(&known); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE environment_id=$1 AND id=$2)`, project, node).Scan(&known); err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
@@ -85,8 +84,8 @@ func (s *Service) listNodeMaintenance(w http.ResponseWriter, r *http.Request) {
 // QueueProvisionTx applies when it picks one.
 func nodeCandidates(ctx context.Context, db *sql.DB, project, node string) ([]NodeAgentCandidateView, error) {
 	rows, err := db.QueryContext(ctx, `SELECT c.version,c.digest,c.received_at FROM node_agent_candidates c
- JOIN node_agents n ON n.id=c.node_id AND n.project_id=c.project_id AND n.token_hash=c.token_hash AND n.disabled_at IS NULL
- WHERE c.project_id=$1 AND c.node_id=$2 ORDER BY c.received_at DESC,c.version DESC LIMIT 50`, project, node)
+ JOIN node_agents n ON n.id=c.node_id AND n.environment_id=c.environment_id AND n.token_hash=c.token_hash AND n.disabled_at IS NULL
+ WHERE c.environment_id=$1 AND c.node_id=$2 ORDER BY c.received_at DESC,c.version DESC LIMIT 50`, project, node)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +110,7 @@ func nodeMaintenance(ctx context.Context, db *sql.DB, project, node string) ([]N
       ELSE i.status END,
  coalesce(nullif(u.name,''),u.username,i.actor),i.created_at,i.finished_at
  FROM node_agent_installs i LEFT JOIN iam_users u ON u.id=i.actor
- WHERE i.project_id=$1 AND i.node_id=$2 ORDER BY i.created_at DESC,i.id LIMIT 20`, project, node)
+ WHERE i.environment_id=$1 AND i.node_id=$2 ORDER BY i.created_at DESC,i.id LIMIT 20`, project, node)
 	if err != nil {
 		return nil, err
 	}

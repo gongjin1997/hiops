@@ -26,7 +26,6 @@ type (
 	swAgent = software.Manager
 
 	manifest              = software.Manifest
-	serviceKey            = software.ServiceKey
 	servicePolicy         = software.ServicePolicy
 	softwarePackagePolicy = software.SoftwarePackagePolicy
 	elasticPackage        = software.ElasticPackage
@@ -37,7 +36,7 @@ type (
 
 func Run(ctx context.Context, opts Options) error { return agent.Run(ctx, opts) }
 
-func newSwAgent(opts Options, base string, httpClient *http.Client, services map[serviceKey]servicePolicy, units software.UnitController, health *http.Client) *swAgent {
+func newSwAgent(opts Options, base string, httpClient *http.Client, services map[string]servicePolicy, units software.UnitController, health *http.Client) *swAgent {
 	return software.NewManagerForTest(opts, base, httpClient, services, units, health)
 }
 

@@ -2,28 +2,28 @@
 
 -- 编排流程。
 CREATE TABLE flow_templates (
- project_id text REFERENCES env_environments,
+ environment_id text REFERENCES env_environments,
  id text,
  name text NOT NULL,
  revision integer NOT NULL,
- PRIMARY KEY (project_id, id),
- UNIQUE (project_id, name)
+ PRIMARY KEY (environment_id, id),
+ UNIQUE (environment_id, name)
 );
 
 -- 流程的每个版本，定下后不能改。
 CREATE TABLE flow_versions (
- project_id text,
+ environment_id text,
  template text,
  revision integer,
  spec jsonb NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY (project_id, template, revision),
- FOREIGN KEY (project_id, template) REFERENCES flow_templates
+ PRIMARY KEY (environment_id, template, revision),
+ FOREIGN KEY (environment_id, template) REFERENCES flow_templates
 );
 
 -- 流程的一次运行。
 CREATE TABLE flow_runs (
- project_id text,
+ environment_id text,
  id text,
  template text NOT NULL,
  revision integer NOT NULL,
@@ -34,43 +34,43 @@ CREATE TABLE flow_runs (
  created_at timestamptz NOT NULL DEFAULT now(),
  ended_at timestamptz,
  execution_spec jsonb,
- PRIMARY KEY (project_id, id),
- UNIQUE (project_id, owner_id, intent_key),
- FOREIGN KEY (project_id, template, revision) REFERENCES flow_versions
+ PRIMARY KEY (environment_id, id),
+ UNIQUE (environment_id, owner_id, intent_key),
+ FOREIGN KEY (environment_id, template, revision) REFERENCES flow_versions
 );
-CREATE INDEX ON flow_runs (project_id, id) WHERE state IN ('running','cancelling');
+CREATE INDEX ON flow_runs (environment_id, id) WHERE state IN ('running','cancelling');
 
 -- 运行里每个步骤的状态。
 CREATE TABLE flow_steps (
- project_id text,
+ environment_id text,
  run_id text,
  key text,
  kind text NOT NULL,
  state text NOT NULL CHECK (state IN ('pending','waiting','running','succeeded','failed','skipped')),
  release_id text UNIQUE REFERENCES release_records,
  reason text NOT NULL DEFAULT '',
- PRIMARY KEY (project_id, run_id, key),
- FOREIGN KEY (project_id, release_id) REFERENCES release_records(project_id, id),
- FOREIGN KEY (project_id, run_id) REFERENCES flow_runs
+ PRIMARY KEY (environment_id, run_id, key),
+ FOREIGN KEY (environment_id, release_id) REFERENCES release_records(environment_id, id),
+ FOREIGN KEY (environment_id, run_id) REFERENCES flow_runs
 );
 
 -- 运行过程的事件。
 CREATE TABLE flow_events (
  seq bigserial PRIMARY KEY,
- project_id text NOT NULL,
+ environment_id text NOT NULL,
  run_id text NOT NULL,
  step text NOT NULL,
  action text NOT NULL,
  actor text NOT NULL,
  reason text NOT NULL,
  at timestamptz NOT NULL DEFAULT now(),
- FOREIGN KEY (project_id, run_id) REFERENCES flow_runs
+ FOREIGN KEY (environment_id, run_id) REFERENCES flow_runs
 );
-CREATE INDEX ON flow_events (project_id, run_id, seq);
+CREATE INDEX ON flow_events (environment_id, run_id, seq);
 
 -- 定时计划。
 CREATE TABLE flow_schedules (
- project_id text REFERENCES env_environments,
+ environment_id text REFERENCES env_environments,
  id text,
  name text NOT NULL,
  owner_id text NOT NULL REFERENCES iam_users,
@@ -88,17 +88,17 @@ CREATE TABLE flow_schedules (
  fingerprint text NOT NULL,
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- PRIMARY KEY (project_id, id),
- UNIQUE (project_id, owner_id, request_key),
- FOREIGN KEY (project_id, template_id, revision) REFERENCES flow_versions,
+ PRIMARY KEY (environment_id, id),
+ UNIQUE (environment_id, owner_id, request_key),
+ FOREIGN KEY (environment_id, template_id, revision) REFERENCES flow_versions,
  CHECK ((state IN ('completed','cancelled')) = (next_run_at IS NULL))
 );
-CREATE UNIQUE INDEX flow_schedules_live_name ON flow_schedules (project_id, name) WHERE state <> 'cancelled';
-CREATE INDEX ON flow_schedules (next_run_at, project_id, id) WHERE state = 'active';
+CREATE UNIQUE INDEX flow_schedules_live_name ON flow_schedules (environment_id, name) WHERE state <> 'cancelled';
+CREATE INDEX ON flow_schedules (next_run_at, environment_id, id) WHERE state = 'active';
 
 -- 计划的每一次触发。
 CREATE TABLE flow_schedule_occurrences (
- project_id text,
+ environment_id text,
  id text,
  schedule_id text NOT NULL,
  requested_by text NOT NULL REFERENCES iam_users,
@@ -112,29 +112,29 @@ CREATE TABLE flow_schedule_occurrences (
  blocked_reason text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- PRIMARY KEY (project_id, id),
- UNIQUE (project_id, schedule_id, requested_by, request_key),
- UNIQUE (project_id, schedule_id, scheduled_at),
- UNIQUE (project_id, workflow_run_id),
- FOREIGN KEY (project_id, schedule_id) REFERENCES flow_schedules,
- FOREIGN KEY (project_id, workflow_run_id) REFERENCES flow_runs,
+ PRIMARY KEY (environment_id, id),
+ UNIQUE (environment_id, schedule_id, requested_by, request_key),
+ UNIQUE (environment_id, schedule_id, scheduled_at),
+ UNIQUE (environment_id, workflow_run_id),
+ FOREIGN KEY (environment_id, schedule_id) REFERENCES flow_schedules,
+ FOREIGN KEY (environment_id, workflow_run_id) REFERENCES flow_runs,
  CHECK ((trigger_kind = 'scheduled') = (scheduled_at IS NOT NULL)),
  CHECK ((trigger_kind = 'manual') = (request_key IS NOT NULL)),
  CHECK ((state = 'started') = (workflow_run_id IS NOT NULL)),
  CHECK (skipped_through IS NULL OR (state = 'skipped' AND scheduled_at IS NOT NULL AND skipped_through >= scheduled_at))
 );
-CREATE INDEX ON flow_schedule_occurrences (project_id, schedule_id, created_at DESC, id DESC);
+CREATE INDEX ON flow_schedule_occurrences (environment_id, schedule_id, created_at DESC, id DESC);
 
 -- 计划改动后，新旧计划之间的关系。
 CREATE TABLE flow_schedule_lineage (
- project_id text,
+ environment_id text,
  schedule_id text,
  lineage_id text NOT NULL,
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- PRIMARY KEY (project_id, schedule_id),
- FOREIGN KEY (project_id, schedule_id) REFERENCES flow_schedules
+ PRIMARY KEY (environment_id, schedule_id),
+ FOREIGN KEY (environment_id, schedule_id) REFERENCES flow_schedules
 );
-CREATE INDEX ON flow_schedule_lineage (project_id, lineage_id);
+CREATE INDEX ON flow_schedule_lineage (environment_id, lineage_id);
 CREATE TRIGGER workflow_versions_frozen BEFORE DELETE OR UPDATE ON flow_versions FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();
 CREATE TRIGGER workflow_run_snapshot_frozen BEFORE UPDATE OF template, revision, owner_id, execution_spec ON flow_runs FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();
-CREATE TRIGGER project_schedule_definition_frozen BEFORE UPDATE OF project_id, id, name, owner_id, template_id, revision, bindings, execution_spec, kind, timezone, local_start, missed_policy, request_key, fingerprint ON flow_schedules FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();
+CREATE TRIGGER project_schedule_definition_frozen BEFORE UPDATE OF environment_id, id, name, owner_id, template_id, revision, bindings, execution_spec, kind, timezone, local_start, missed_policy, request_key, fingerprint ON flow_schedules FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();

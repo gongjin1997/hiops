@@ -172,9 +172,9 @@ func Enqueue(ctx context.Context, db QueryRowExecer, in EnqueueInput) (int64, bo
 	var id int64
 	if dedupeArg != nil {
 		err = db.QueryRowContext(ctx, `WITH ins AS (INSERT INTO scheduler_tasks
- (kind, env, dedupe_key, payload, state, run_after)
+ (kind, environment_id, dedupe_key, payload, state, run_after)
 VALUES ($1, $2, $3, $4::jsonb, 'queued', clock_timestamp())
-ON CONFLICT (kind, env, dedupe_key) WHERE dedupe_key IS NOT NULL AND state IN ('queued', 'running', 'reconcile')
+ON CONFLICT (kind, environment_id, dedupe_key) WHERE dedupe_key IS NOT NULL AND state IN ('queued', 'running', 'reconcile')
 DO NOTHING
 RETURNING id`+notifyInserted, kind, env, dedupeArg, string(payload)).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -186,7 +186,7 @@ RETURNING id`+notifyInserted, kind, env, dedupeArg, string(payload)).Scan(&id)
 		return id, true, nil
 	}
 	err = db.QueryRowContext(ctx, `WITH ins AS (INSERT INTO scheduler_tasks
- (kind, env, payload, state, run_after)
+ (kind, environment_id, payload, state, run_after)
 VALUES ($1, $2, $3::jsonb, 'queued', clock_timestamp())
 RETURNING id`+notifyInserted, kind, env, string(payload)).Scan(&id)
 	if err != nil {
@@ -251,12 +251,12 @@ WHERE t.id = (
     AND (c.state='queued' OR (c.state='running' AND c.lease_until < clock_timestamp()))
     AND ($5::int <= 0 OR c.attempts < $5)
     AND (SELECT count(*) FROM scheduler_tasks r
-         WHERE r.kind=c.kind AND r.env=c.env AND r.state='running' AND r.lease_until >= clock_timestamp()) < $4
+         WHERE r.kind=c.kind AND r.environment_id=c.environment_id AND r.state='running' AND r.lease_until >= clock_timestamp()) < $4
   ORDER BY c.run_after ASC, c.id ASC
   LIMIT 1
   FOR UPDATE SKIP LOCKED
 )
-RETURNING t.id, t.env, t.dedupe_key, t.payload, t.attempts, COALESCE(t.external_ref, '')`,
+RETURNING t.id, t.environment_id, t.dedupe_key, t.payload, t.attempts, COALESCE(t.external_ref, '')`,
 		k.Name, owner, millis(k.Lease), k.PerEnv, k.MaxAttempts).Scan(
 		&t.ID, &t.Env, &dedupe, &t.Payload, &t.Attempt, &t.ExternalRef)
 	if errors.Is(err, sql.ErrNoRows) {

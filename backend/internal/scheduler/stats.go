@@ -106,9 +106,9 @@ GROUP BY kind`)
 	}
 	rows.Close()
 
-	failRows, err := db.QueryContext(ctx, `SELECT kind, id, env, state, attempts, COALESCE(external_ref, ''), last_error, updated_at
+	failRows, err := db.QueryContext(ctx, `SELECT kind, id, environment_id, state, attempts, COALESCE(external_ref, ''), last_error, updated_at
 FROM (
-  SELECT kind, id, env, state, attempts, external_ref, last_error, updated_at,
+  SELECT kind, id, environment_id, state, attempts, external_ref, last_error, updated_at,
          row_number() OVER (PARTITION BY kind ORDER BY updated_at DESC, id DESC) AS rn
   FROM scheduler_tasks
   WHERE state IN ('failed', 'reconcile') OR last_error <> ''

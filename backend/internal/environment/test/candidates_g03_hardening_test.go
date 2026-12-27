@@ -178,38 +178,19 @@ func TestEnvironmentCandidatesG03HardeningCursorScopeAndRevocationPostgres(t *te
 		ID string `json:"id"`
 	}
 	doEnvJSON(t, h, http.MethodPost, "/api/v1/system/environments", map[string]any{
-		"name":          "G03加固环境B",
-		"class":         "staging",
-		"defaultTarget": "staging",
+		"name":  "G03加固环境B",
+		"class": "staging",
 	}, admin, nil, http.StatusCreated, &envB)
 	if envB.ID == "" {
 		t.Fatal("failed to create envB")
 	}
 
-	// Seed 3 apps, 3 extra targets (including protected), and 3 DB connections in main and envB.
-	sendSettings := func(envID, key string, payload map[string]any) {
-		t.Helper()
-		doEnvJSON(t, h, http.MethodPost, "/api/v1/environments/"+envID+"/settings/commands", payload, admin, map[string]string{
-			httpx.IdempotencyKeyHeader: key,
-		}, http.StatusOK, nil)
-	}
+	// Seed 3 apps and 3 database connections in main and envB.
 	for _, envID := range []string{"main", envB.ID} {
 		for i := 1; i <= 3; i++ {
-			sendSettings(envID, fmt.Sprintf("app-%s-%d", envID, i), map[string]any{
-				"action":      "app",
-				"slug":        fmt.Sprintf("svc-%02d", i),
-				"name":        fmt.Sprintf("服务 %02d", i),
-				"description": fmt.Sprintf("说明 %02d", i),
-				"archived":    false,
-				"revision":    0,
-			})
-			sendSettings(envID, fmt.Sprintf("tgt-%s-%d", envID, i), map[string]any{
-				"action":    "environment",
-				"slug":      fmt.Sprintf("zone-%02d", i),
-				"name":      fmt.Sprintf("发布区 %02d", i),
-				"protected": i == 1,
-				"revision":  0,
-			})
+			doEnvJSON(t, h, http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/applications/svc-%02d", envID, i), environment.ApplicationSaveRequest{
+				Name: fmt.Sprintf("服务 %02d", i), Description: fmt.Sprintf("说明 %02d", i),
+			}, admin, nil, http.StatusOK, nil)
 			doEnvJSON(t, h, http.MethodPost, "/api/v1/environments/"+envID+"/database-connections", map[string]any{
 				"name":     fmt.Sprintf("db-conn-%02d", i),
 				"dbname":   "appdb",
@@ -248,7 +229,6 @@ func TestEnvironmentCandidatesG03HardeningCursorScopeAndRevocationPostgres(t *te
 
 	endpoints := []string{
 		"/applications",
-		"/deployment-targets",
 		"/database-connections",
 		"/database-connections/candidates",
 	}
@@ -311,19 +291,7 @@ func TestEnvironmentCandidatesG03HardeningCursorScopeAndRevocationPostgres(t *te
 		assertBadCandidateField(t, doEnvRawWithHeaders(t, h, http.MethodGet, baseMain+curQ+"&q=svc", nil, userACookie, nil), "cursor")
 	}
 
-	// 3. Deployment-targets q matches protected description ("受保护目标") as documented in OpenAPI.
-	var protectedOnly environment.CandidateListResponse
-	doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/main/deployment-targets?q="+url.QueryEscape("受保护"), nil, userACookie, nil, http.StatusOK, &protectedOnly)
-	if len(protectedOnly.Items) == 0 {
-		t.Fatalf("expected protected deployment-targets when searching 受保护, got empty")
-	}
-	for _, it := range protectedOnly.Items {
-		if !strings.Contains(it.Description, "受保护") {
-			t.Fatalf("unprotected target returned for q=受保护: %+v", it)
-		}
-	}
-
-	// 4. Mid-pagination revocation (失权): capture valid cursors for PAT & Cookie, then revoke membership / PAT / logout / disable.
+	// 3. Mid-pagination revocation (失权): capture valid cursors for PAT & Cookie, then revoke membership / PAT / logout / disable.
 	patCursors := map[string]string{}
 	cookieCursors := map[string]string{}
 	for _, ep := range endpoints {
@@ -352,7 +320,7 @@ func TestEnvironmentCandidatesG03HardeningCursorScopeAndRevocationPostgres(t *te
 		cookieCursors[ep] = p.NextCursor
 	}
 
-	// 4a. Remove userB from main -> valid cursor immediately gets 404 on ALL 4 endpoints.
+	// 3a. Remove userB from main -> valid cursor immediately gets 404 on all endpoints.
 	doEnvJSON(t, h, http.MethodDelete, "/api/v1/system/environments/main/members/"+userBID, nil, admin, nil, http.StatusOK, nil)
 	for _, ep := range endpoints {
 		rec := doEnvRawWithHeaders(t, h, http.MethodGet, "/api/v1/environments/main"+ep+"?limit=1&cursor="+url.QueryEscape(cookieCursors[ep]), nil, userBCookie, nil)
@@ -361,7 +329,7 @@ func TestEnvironmentCandidatesG03HardeningCursorScopeAndRevocationPostgres(t *te
 		}
 	}
 
-	// 4b. Revoke userA PAT -> valid PAT cursor immediately gets 401 on ALL 4 endpoints.
+	// 3b. Revoke userA PAT -> valid PAT cursor immediately gets 401 on all endpoints.
 	doEnvJSONWithCSRF(t, h, http.MethodDelete, "/api/v1/me/tokens/"+patResp.Item.ID, nil, userACookie, userACSRF, http.StatusOK, nil)
 	for _, ep := range endpoints {
 		rec := doEnvRawWithHeaders(t, h, http.MethodGet, "/api/v1/environments/main"+ep+"?limit=1&cursor="+url.QueryEscape(patCursors[ep]), nil, nil, patHeaders)
@@ -370,7 +338,7 @@ func TestEnvironmentCandidatesG03HardeningCursorScopeAndRevocationPostgres(t *te
 		}
 	}
 
-	// 4c. Logout userA session -> valid cookie cursor immediately gets 401 on ALL 4 endpoints.
+	// 3c. Logout userA session -> valid cookie cursor immediately gets 401 on all endpoints.
 	userACursorRec := doEnvRawWithHeaders(t, h, http.MethodGet, "/api/v1/environments/main/applications?limit=1", nil, userACookie, nil)
 	var aPage struct {
 		NextCursor string `json:"nextCursor"`
@@ -384,7 +352,7 @@ func TestEnvironmentCandidatesG03HardeningCursorScopeAndRevocationPostgres(t *te
 		}
 	}
 
-	// 4d. Disable userB account (still member of envB) -> envB candidate read immediately denied (401/403).
+	// 3d. Disable userB account (still member of envB) -> envB candidate read immediately denied (401/403).
 	doEnvJSON(t, h, http.MethodPatch, "/api/v1/accounts/"+userBID, map[string]any{"enabled": false}, admin, nil, http.StatusOK, nil)
 	for _, ep := range endpoints {
 		rec := doEnvRawWithHeaders(t, h, http.MethodGet, "/api/v1/environments/"+envB.ID+ep+"?limit=1", nil, userBCookie, nil)

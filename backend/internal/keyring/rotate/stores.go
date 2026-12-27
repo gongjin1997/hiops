@@ -61,7 +61,7 @@ var sealedColumns = []sealedColumn{
 	},
 	{
 		name: "env_database_connections.sealed", table: "env_database_connections", id: []string{"id"}, value: "sealed",
-		extra: []string{"env_id", "name", "dbname", "revision"},
+		extra: []string{"environment_id", "name", "dbname", "revision"},
 		owner: func(_ string, c []string) string { return dbconn.SecretOwner(c[1], c[0], c[2], c[3], c[4]) },
 	},
 	{
@@ -90,7 +90,7 @@ var sealedColumns = []sealedColumn{
 	},
 	{
 		name: "delivery_site_param_values.value_text", table: "delivery_site_param_values", id: []string{"id"}, value: "value_text",
-		where: "sensitive AND value_text LIKE 'sealed:%'", extra: []string{"env_id", "product", "param_key"}, text: sealedText,
+		where: "sensitive AND value_text LIKE 'sealed:%'", extra: []string{"environment_id", "product", "param_key"}, text: sealedText,
 		owner: func(_ string, c []string) string { return site.ParamSecretOwner(c[1], c[2], c[3]) },
 	},
 	{

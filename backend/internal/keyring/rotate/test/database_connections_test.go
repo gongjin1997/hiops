@@ -60,7 +60,7 @@ func TestDatabaseConnectionsResumeAndBindingPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal("seal fixture")
 		}
-		exec(`INSERT INTO env_database_connections(id,env_id,name,dbname,revision,sealed,updated_by,last_test)
+		exec(`INSERT INTO env_database_connections(id,environment_id,name,dbname,revision,sealed,updated_by,last_test)
  VALUES($1,$2,$3,$4,$5,$6,'operator','{"revision":7,"status":"success"}')`, c.ID, c.Env, c.Name, c.DBName, c.Revision, sealed)
 	}
 	verify := func(ring *keyring.Keyring, active, old, failed int64) {
@@ -87,7 +87,7 @@ func TestDatabaseConnectionsResumeAndBindingPostgres(t *testing.T) {
 	verify(fresh, 0, 0, 3)
 	// Moving the second row invalidates authenticated ownership. Rotation
 	// must leave its entire batch intact but retain earlier committed work.
-	exec("UPDATE env_database_connections SET env_id='west' WHERE id='b'")
+	exec("UPDATE env_database_connections SET environment_id='west' WHERE id='b'")
 	verify(both, 0, 2, 1)
 	if _, err := rotate.RotateAll(ctx, db, both, 2); err == nil || strings.Contains(err.Error(), "private-") {
 		t.Fatal("expected safe batch failure")
@@ -97,7 +97,7 @@ func TestDatabaseConnectionsResumeAndBindingPostgres(t *testing.T) {
 		t.Fatal("invalid binding was accepted")
 	}
 	verify(both, 1, 1, 1)
-	exec("UPDATE env_database_connections SET env_id='east' WHERE id='b'")
+	exec("UPDATE env_database_connections SET environment_id='east' WHERE id='b'")
 	r, err := rotate.RotateAll(ctx, db, both, 1)
 	if err != nil || r.TotalRotated != 2 {
 		t.Fatal("must resume with two remaining rows")

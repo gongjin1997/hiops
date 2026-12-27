@@ -101,7 +101,7 @@ func TestIAMOpenAPIContractsAndTitlesG01(t *testing.T) {
 	}
 	allTitledRoutes := []string{
 		"GET /bootstrap",
-		"GET /environments/{project}/members",
+		"GET /environments/{environment}/members",
 		"GET /accounts",
 		"GET /me",
 		"GET /me/navigation",

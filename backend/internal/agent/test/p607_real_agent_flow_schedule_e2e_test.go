@@ -40,14 +40,14 @@ type p607DiskInstall struct {
 	Config      string `json:"config"`
 }
 
-func readP607DiskInstall(t *testing.T, root, appName, targetEnv string) p607DiskInstall {
+func readP607DiskInstall(t *testing.T, root, appName string) p607DiskInstall {
 	t.Helper()
-	envDir := filepath.Join(root, appName, targetEnv)
-	link, err := os.Readlink(filepath.Join(envDir, "current"))
+	appDir := filepath.Join(root, appName)
+	link, err := os.Readlink(filepath.Join(appDir, "current"))
 	if err != nil {
-		t.Fatalf("readlink %s/current: %v", envDir, err)
+		t.Fatalf("readlink %s/current: %v", appDir, err)
 	}
-	curDir := filepath.Join(envDir, link)
+	curDir := filepath.Join(appDir, link)
 	payload, err := os.ReadFile(filepath.Join(curDir, "payload"))
 	if err != nil {
 		t.Fatalf("read payload %s: %v", curDir, err)
@@ -294,15 +294,13 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	}
 	_ = json.Unmarshal(chRaw, &whChannel)
 
-	// Register applications & 2 dedicated real hiops-agent nodes + 1 wrong-target node.
+	// Register applications & 2 dedicated real hiops-agent nodes.
 	for _, appSpec := range []struct{ slug, name string }{
 		{"flow-app-a", "编排核心服务A"},
 		{"flow-app-b", "编排独立服务B"},
 		{"sched-app", "定时部署服务"},
 	} {
-		if r, b := doJSON(http.MethodPost, "/api/v1/environments/main/settings/commands", map[string]any{
-			"action": "app", "slug": appSpec.slug, "name": appSpec.name,
-		}, map[string]string{"Idempotency-Key": "p607-app-" + appSpec.slug}); r.StatusCode != http.StatusOK && r.StatusCode != http.StatusCreated {
+		if r, b := doJSON(http.MethodPut, "/api/v1/environments/main/applications/"+appSpec.slug, map[string]any{"name": appSpec.name}, nil); r.StatusCode != http.StatusOK {
 			t.Fatalf("register app %s failed: %d %s", appSpec.slug, r.StatusCode, string(b))
 		}
 	}
@@ -312,10 +310,10 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 		Name  string `json:"name"`
 		Token string `json:"token"`
 	}
-	regNode := func(name, env, addr string) nodeCred {
+	regNode := func(name, addr string) nodeCred {
 		t.Helper()
 		r, b := doJSON(http.MethodPost, "/api/v1/environments/main/nodes", map[string]any{
-			"name": name, "environment": env, "address": addr,
+			"name": name, "address": addr,
 		}, nil)
 		if r.StatusCode != http.StatusCreated {
 			t.Fatalf("register node %s failed: status=%d", name, r.StatusCode)
@@ -327,11 +325,10 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 		return nc
 	}
 	agents := []nodeCred{
-		regNode("p607-agent-1", "staging", "192.0.2.31"),
-		regNode("p607-agent-2", "staging", "192.0.2.32"),
+		regNode("p607-agent-1", "192.0.2.31"),
+		regNode("p607-agent-2", "192.0.2.32"),
 	}
 	sort.Slice(agents, func(i, j int) bool { return agents[i].ID < agents[j].ID })
-	nodeDev := regNode("p607-dev-only", "development", "192.0.2.33")
 
 	// Launch 2 dedicated real hiops-agent loops in isolated 0700 roots.
 	agentCtx, stopAgents := context.WithCancel(t.Context())
@@ -370,7 +367,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	// Wait until both real hiops-agent nodes report online.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		r, b := doJSON(http.MethodGet, "/api/v1/environments/main/nodes?environment=staging", nil, nil)
+		r, b := doJSON(http.MethodGet, "/api/v1/environments/main/nodes", nil, nil)
 		if r.StatusCode == http.StatusOK {
 			var nl struct {
 				Items []struct {
@@ -403,7 +400,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	artV2 := uploadArtifact(t, ts, client, "main", "p607-pkg", "2.0.0", "p607-2.0.0.tar.gz", payloadV2)
 
 	cfg1Resp, cfg1Raw := doJSON(http.MethodPost, "/api/v1/environments/main/configs", map[string]any{
-		"name": "p607-shared.conf", "environment": "staging", "content": "CFG=v1\n",
+		"name": "p607-shared.conf", "content": "CFG=v1\n",
 	}, nil)
 	if cfg1Resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create config v1 failed: %d %s", cfg1Resp.StatusCode, string(cfg1Raw))
@@ -514,17 +511,17 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	if r, b := doJSON(http.MethodPost, "/api/v1/environments/main/workflows/templates", map[string]any{
 		"expectedRevision": 0,
 		"spec": map[string]any{
-			"name": "wrong-target-node",
+			"name": "foreign-node",
 			"steps": []map[string]any{{
 				"key": "bad_deploy", "kind": "deploy", "after": []string{},
 				"release": map[string]any{
-					"name": "bad", "application": "flow-app-a", "environment": "staging",
-					"artifactId": artV1, "configVersionId": cfgRev1.VersionID, "nodeIds": []string{nodeDev.ID},
+					"name": "bad", "application": "flow-app-a",
+					"artifactId": artV1, "configVersionId": cfgRev1.VersionID, "nodeIds": []string{"node-elsewhere"},
 				},
 			}},
 		},
 	}, nil); r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(b), `"spec.steps[0].release.nodeIds"`) {
-		t.Fatalf("wrong-target node rejection unexpected: %d %s", r.StatusCode, string(b))
+		t.Fatalf("foreign node rejection unexpected: %d %s", r.StatusCode, string(b))
 	}
 
 	// =========================================================================
@@ -538,16 +535,16 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 			"name": "并行分支与检查点实机编排",
 			"steps": []map[string]any{
 				{"key": "a1_deploy", "kind": "deploy", "after": []string{}, "release": map[string]any{
-					"name": "分支A首步", "application": "flow-app-a", "environment": "staging",
+					"name": "分支A首步", "application": "flow-app-a",
 					"artifactId": artV1, "configVersionId": cfgRev1.VersionID, "nodeIds": []string{agents[0].ID},
 				}},
 				{"key": "a2_deploy", "kind": "deploy", "after": []string{"a1_deploy"}, "release": map[string]any{
-					"name": "分支A下游", "application": "flow-app-a", "environment": "staging",
+					"name": "分支A下游", "application": "flow-app-a",
 					"artifactId": artV2, "configVersionId": cfgRev2.VersionID, "nodeIds": []string{agents[0].ID},
 				}},
 				{"key": "b1_gate", "kind": "checkpoint", "after": []string{}},
 				{"key": "b2_deploy", "kind": "deploy", "after": []string{"b1_gate"}, "release": map[string]any{
-					"name": "检查点后真实部署", "application": "flow-app-b", "environment": "staging",
+					"name": "检查点后真实部署", "application": "flow-app-b",
 					"artifactId": artV1, "configVersionId": cfgRev1.VersionID, "nodeIds": []string{agents[1].ID},
 				}},
 			},
@@ -563,7 +560,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	_ = json.Unmarshal(wfTplRaw, &wfTpl)
 
 	// Force deterministic real hiops-agent staging failure (EACCES) on agent-1 for flow-app-a.
-	a1VersionsDir := filepath.Join(agentRoots[0], "flow-app-a", "staging", "versions")
+	a1VersionsDir := filepath.Join(agentRoots[0], "flow-app-a", "versions")
 	if err := os.MkdirAll(a1VersionsDir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -655,8 +652,8 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	}
 	roClient := createUserClient("p607-e2e-ro", "read")
 	outsiderClient := createUserClient("p607-e2e-none", "")
-	if st := doAs(roClient, http.MethodPost, "/api/v1/environments/main/workflows/runs/"+run1.ID+"/actions", map[string]any{
-		"action": "approve", "key": "b1_gate", "reason": "只读尝试审批",
+	if st := doAs(roClient, http.MethodPost, "/api/v1/environments/main/workflows/runs/"+run1.ID+"/actions/approve", map[string]any{
+		"key": "b1_gate", "reason": "只读尝试审批",
 	}); st != http.StatusForbidden {
 		t.Fatalf("read-only checkpoint approve status=%d want 403", st)
 	}
@@ -665,13 +662,13 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	}
 
 	// Approve checkpoint b1_gate -> repeat decision MUST 409 -> real hiops-agent agent-2 deploys b2_deploy onto disk!
-	if r, b := doJSON(http.MethodPost, "/api/v1/environments/main/workflows/runs/"+run1.ID+"/actions", map[string]any{
-		"action": "approve", "key": "b1_gate", "reason": "独立分支检查点确认放行",
+	if r, b := doJSON(http.MethodPost, "/api/v1/environments/main/workflows/runs/"+run1.ID+"/actions/approve", map[string]any{
+		"key": "b1_gate", "reason": "独立分支检查点确认放行",
 	}, nil); r.StatusCode != http.StatusOK {
 		t.Fatalf("checkpoint approve failed: %d %s", r.StatusCode, string(b))
 	}
-	if r, _ := doJSON(http.MethodPost, "/api/v1/environments/main/workflows/runs/"+run1.ID+"/actions", map[string]any{
-		"action": "approve", "key": "b1_gate", "reason": "重复确认",
+	if r, _ := doJSON(http.MethodPost, "/api/v1/environments/main/workflows/runs/"+run1.ID+"/actions/approve", map[string]any{
+		"key": "b1_gate", "reason": "重复确认",
 	}, nil); r.StatusCode != http.StatusConflict {
 		t.Fatalf("duplicate checkpoint approve status=%d want 409", r.StatusCode)
 	}
@@ -684,7 +681,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	if stFailed["a1_deploy"] != "failed" || stFailed["a2_deploy"] != "skipped" || stFailed["b1_gate"] != "succeeded" || stFailed["b2_deploy"] != "succeeded" {
 		t.Fatalf("unexpected mixed-branch terminal states: %v", stFailed)
 	}
-	b2DiskBeforeResume := readP607DiskInstall(t, agentRoots[1], "flow-app-b", "staging")
+	b2DiskBeforeResume := readP607DiskInstall(t, agentRoots[1], "flow-app-b")
 	if b2DiskBeforeResume.ArtifactID != artV1 || b2DiskBeforeResume.PayloadSHA != sumHex(payloadV1) || b2DiskBeforeResume.Config != "CFG=v1\n" {
 		t.Fatalf("agent-2 checkpoint-gated disk install mismatch: %+v", b2DiskBeforeResume)
 	}
@@ -699,7 +696,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 		t.Fatalf("retrying skipped a2_deploy while a1_deploy failed: status=%d want 409", r.StatusCode)
 	}
 	preResumeEvtCount := len(failedBranchRun1.Events)
-	if r, b := doJSON(http.MethodPost, "/api/v1/environments/main/workflows/runs/"+run1.ID+"/actions/resume", map[string]any{
+	if r, b := doJSON(http.MethodPost, "/api/v1/environments/main/workflows/runs/"+run1.ID+"/actions/retry", map[string]any{
 		"reason": "修复 agent-1 目录权限后从失败处续跑",
 	}, nil); r.StatusCode != http.StatusOK {
 		t.Fatalf("resume failed: %d %s", r.StatusCode, string(b))
@@ -709,17 +706,16 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 		return d.Run.State == "succeeded"
 	})
 	// Verify causal event ordering after resume: resume MUST precede a1_deploy running!
-	// R-05: resume is recorded as the one retry action.
 	postResume := resumedRun1.Events[preResumeEvtCount:]
 	if len(postResume) < 4 || postResume[0].Action != "retry" || postResume[1].Step != "a1_deploy" || postResume[1].Action != "running" || postResume[0].Seq >= postResume[1].Seq {
 		t.Fatalf("post-resume causal event order wrong: %+v", postResume)
 	}
 	// Verify agent-1 disk now holds a2_deploy (v2 + CFG=v2), and agent-2 was NOT re-run (same taskId)!
-	a2Disk := readP607DiskInstall(t, agentRoots[0], "flow-app-a", "staging")
+	a2Disk := readP607DiskInstall(t, agentRoots[0], "flow-app-a")
 	if a2Disk.ArtifactID != artV2 || a2Disk.PayloadSHA != sumHex(payloadV2) || a2Disk.Config != "CFG=v2\n" {
 		t.Fatalf("agent-1 disk after resume mismatch: %+v", a2Disk)
 	}
-	b2DiskAfterResume := readP607DiskInstall(t, agentRoots[1], "flow-app-b", "staging")
+	b2DiskAfterResume := readP607DiskInstall(t, agentRoots[1], "flow-app-b")
 	if b2DiskAfterResume.TaskID != b2DiskBeforeResume.TaskID {
 		t.Fatalf("already-succeeded branch B was re-executed on resume: before=%s after=%s", b2DiskBeforeResume.TaskID, b2DiskAfterResume.TaskID)
 	}
@@ -734,7 +730,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 			"name": "每周定时发版编排",
 			"steps": []map[string]any{
 				{"key": "deploy_main", "kind": "deploy", "after": []string{}, "release": map[string]any{
-					"name": "定时默认部署", "application": "sched-app", "environment": "staging",
+					"name": "定时默认部署", "application": "sched-app",
 					"artifactId": artV1, "configVersionId": cfgRev1.VersionID, "nodeIds": []string{agents[0].ID},
 				}},
 				{"key": "sched_gate", "kind": "checkpoint", "after": []string{"deploy_main"}},
@@ -865,7 +861,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	if schedRunWaiting.Run.Revision != 1 {
 		t.Fatalf("scheduled run lost pinned revision 1: %d", schedRunWaiting.Run.Revision)
 	}
-	schedDiskAgent2 := readP607DiskInstall(t, agentRoots[1], "sched-app", "staging")
+	schedDiskAgent2 := readP607DiskInstall(t, agentRoots[1], "sched-app")
 	if schedDiskAgent2.ArtifactID != artV2 || schedDiskAgent2.PayloadSHA != sumHex(payloadV2) || schedDiskAgent2.Config != "CFG=v2\n" {
 		t.Fatalf("scheduled node-override disk mismatch on agent-2: %+v", schedDiskAgent2)
 	}
@@ -874,8 +870,8 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	}
 
 	// Approve sched_gate -> run terminates succeeded -> drain webhook worker -> isolated TLS receiver gets HMAC-verified succeeded notification!
-	if r, b := doJSON(http.MethodPost, "/api/v1/environments/main/workflows/runs/"+occ1.WorkflowRunID+"/actions", map[string]any{
-		"action": "approve", "key": "sched_gate", "reason": "定时发布节点验证通过",
+	if r, b := doJSON(http.MethodPost, "/api/v1/environments/main/workflows/runs/"+occ1.WorkflowRunID+"/actions/approve", map[string]any{
+		"key": "sched_gate", "reason": "定时发布节点验证通过",
 	}, nil); r.StatusCode != http.StatusOK {
 		t.Fatalf("approve sched_gate failed: %d %s", r.StatusCode, string(b))
 	}
@@ -986,8 +982,8 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	}
 
 	// Reject checkpoint on old latestStart's run -> run fails -> STILL sends signed failed webhook even though latestSched became cancelled by edit!
-	if r, b := doJSON(http.MethodPost, "/api/v1/environments/main/workflows/runs/"+latestStart.WorkflowRunID+"/actions", map[string]any{
-		"action": "reject", "key": "sched_gate", "reason": "隔离演练驳回检查点",
+	if r, b := doJSON(http.MethodPost, "/api/v1/environments/main/workflows/runs/"+latestStart.WorkflowRunID+"/actions/reject", map[string]any{
+		"key": "sched_gate", "reason": "隔离演练驳回检查点",
 	}, nil); r.StatusCode != http.StatusOK {
 		t.Fatalf("reject sched_gate failed: %d %s", r.StatusCode, string(b))
 	}

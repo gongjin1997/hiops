@@ -38,7 +38,6 @@ import {
   Select,
   SplitPanel,
   StatusBadge,
-  Tag,
   Time,
   useConfirm,
 } from '@/kit'
@@ -274,7 +273,6 @@ function Detail({ access, id }: { access: Access; id: string }) {
             meta={<StatusBadge domain="release" value={rel.status} />}
             facts={[
               { label: D.facts.app, value: <Mono>{rel.application}</Mono> },
-              { label: D.facts.targetEnv, value: <Tag>{rel.environment}</Tag> },
               {
                 label: D.facts.artifact,
                 value: <Mono>{`${rel.artifactName}@${rel.artifactVersion}`}</Mono>,
@@ -285,12 +283,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
             ]}
           />
           <PaneSection>
-            <NodeProgress
-              nodes={nodes}
-              group={[rel.application, rel.environment].join(' · ')}
-              active={active}
-              choose={setNode}
-            />
+            <NodeProgress nodes={nodes} group={rel.application} active={active} choose={setNode} />
           </PaneSection>
         </>
       }

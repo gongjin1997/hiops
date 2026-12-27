@@ -50,9 +50,9 @@ func TestStackOpsG01OpenAPIContractsAndTitles(t *testing.T) {
 		schema   string
 		required bool
 	}{
-		"PUT /environments/{project}/deploy/templates/{templateId}/stack-ops":                 {schema: "DeployStackOpsSaveRequest", required: true},
-		"POST /environments/{project}/deploy/stacks/{stackId}/ops/commands/{commandName}/run": {schema: "DeployStackOpsCommandRunRequest", required: false},
-		"POST /environments/{project}/deploy/stacks/{stackId}/ops/status/check":               {schema: "DeployStackOpsStatusCheckRequest", required: false},
+		"PUT /environments/{environment}/deploy/templates/{templateId}/stack-ops":                 {schema: "DeployStackOpsSaveRequest", required: true},
+		"POST /environments/{environment}/deploy/stacks/{stackId}/ops/commands/{commandName}/run": {schema: "DeployStackOpsCommandRunRequest", required: false},
+		"POST /environments/{environment}/deploy/stacks/{stackId}/ops/status/check":               {schema: "DeployStackOpsStatusCheckRequest", required: false},
 	}
 
 	for _, spec := range matched {

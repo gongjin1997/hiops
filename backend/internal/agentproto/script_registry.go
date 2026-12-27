@@ -44,8 +44,7 @@ var (
 type SignedScriptEntry struct {
 	ScriptID    string            `json:"scriptId"`
 	ScriptName  string            `json:"scriptName"`
-	Application string            `json:"application"`
-	Environment string            `json:"environment,omitempty"`
+	Environment string            `json:"environment"`
 	ExecuteUser string            `json:"executeUser,omitempty"`
 	ScriptType  string            `json:"scriptType"`
 	Digest      string            `json:"sha256"`

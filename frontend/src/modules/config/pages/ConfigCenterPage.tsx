@@ -15,17 +15,9 @@ import { useListState } from '@/lib/list'
 import { useAction, errorText } from '@/lib/query/action'
 import { api } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import {
-  configApi,
-  configKeys,
-  useConfigItems,
-  useConfigLabels,
-  useDeployTargets,
-  type ConfigItem,
-} from '../api'
+import { configApi, configKeys, useConfigItems, useConfigLabels, type ConfigItem } from '../api'
 import { savedId, writeItem } from '../itemForm'
 import { labelBody, useCatalogEditor, useCatalogSave } from '../catalogForms'
-import F from '../catalogMessages.json'
 import M from '../itemFormMessages.json'
 import { compact, parseKeyValueLines, useDeleteConfirm, useEnvAccess, type ParsedKV } from '../util'
 import {
@@ -44,7 +36,6 @@ import {
   PageLoading,
   Person,
   RowActions,
-  Select,
   SideList,
   SplitPanel,
   Tag,
@@ -365,10 +356,9 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
 
 function CreateLabelModal({ env, onClose }: { env: string; onClose: () => void }) {
   const [form] = Form.useForm<ConfigLabelCreateRequest>()
-  const targets = useDeployTargets(env)
   const write = useCatalogSave({
     form,
-    editable: ['name', 'environment', 'description'],
+    editable: ['name', 'description'],
     save: (v) => configApi.createLabel(env, labelBody(v)),
     queryKey: configKeys.labels(env),
     success: T.groups.created,
@@ -383,27 +373,6 @@ function CreateLabelModal({ env, onClose }: { env: string; onClose: () => void }
           rules={[{ required: true, whitespace: true, message: T.groups.nameRequired }]}
         >
           <Input maxLength={128} autoFocus onEnter={write.enter} />
-        </Form.Item>
-        <Form.Item
-          name="environment"
-          label={T.groups.environment}
-          extra={
-            write.hasError('environment')
-              ? undefined
-              : targets.error
-                ? F.targetError
-                : T.groups.environmentHint
-          }
-        >
-          <Select
-            clearable
-            loading={targets.isLoading}
-            options={(targets.data?.environments ?? []).flatMap((t) =>
-              typeof t.slug === 'string' && t.slug
-                ? [{ value: t.slug, label: t.name || t.slug }]
-                : [],
-            )}
-          />
         </Form.Item>
         <Form.Item name="description" label={T.groups.description}>
           <Textarea autoResize={{ minRows: 2, maxRows: 4 }} maxLength={512} />

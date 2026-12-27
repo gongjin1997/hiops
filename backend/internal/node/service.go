@@ -79,7 +79,6 @@ func (s *Service) registerEnvironmentAlias(m *http.ServeMux, method, suffix, per
 		Pattern:    suffix,
 		Permission: perm,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Tag:        "node",
 		Summary:    summary,
 		Request:    req,

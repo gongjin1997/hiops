@@ -212,8 +212,8 @@ func p608PFWaitStackTerminal(t *testing.T, h *sampleproduct.ClusterHarness, stac
 func p608PFRegisterSyntheticAgent(t *testing.T, h *sampleproduct.ClusterHarness, host string, idx int) {
 	t.Helper()
 	tok := "p608pf-agent-" + host
-	p608PFExecSQL(t, h.DB, `INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen)
-		VALUES($1,$2,$1,$3,'staging',$4,now())`, host, h.EnvID, fmt.Sprintf("192.0.2.%d", 40+idx), store.TokenDigest(tok))
+	p608PFExecSQL(t, h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
+		VALUES($1,$2,$1,$3,$4,now())`, host, h.EnvID, fmt.Sprintf("192.0.2.%d", 40+idx), store.TokenDigest(tok))
 }
 
 func p608PFAckSignedRegistry(t *testing.T, h *sampleproduct.ClusterHarness, host string, keyByte byte, digests []string) {
@@ -224,7 +224,7 @@ func p608PFAckSignedRegistry(t *testing.T, h *sampleproduct.ClusterHarness, host
 	if err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, h.EnvID, host, "staging", key, 1)
+	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, h.EnvID, host, key, 1)
 	_ = tx.Rollback()
 	if err != nil {
 		t.Fatalf("BuildSignedScriptRegistryTx(%s): %v", host, err)

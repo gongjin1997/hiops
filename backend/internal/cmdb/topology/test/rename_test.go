@@ -32,7 +32,7 @@ func renameState(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	err := h.EnvDB().QueryRowContext(t.Context(), `SELECT jsonb_build_array(
  (SELECT jsonb_agg(to_jsonb(n) ORDER BY id) FROM cmdb_topology_nodes n),
  (SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM audit_env_events a
- WHERE project_id=$1 AND action='cmdb.topology.update'))::text`, h.EnvID).Scan(&state)
+ WHERE environment_id=$1 AND action='cmdb.topology.update'))::text`, h.EnvID).Scan(&state)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestTopologyRenameRoundTripPostgres(t *testing.T) {
 		t.Fatal("lost order, fields or environment isolation")
 	}
 	var audits int
-	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND actor_id=$2
+	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND actor_id=$2
  AND action='cmdb.topology.update' AND resource_type='cmdb' AND resource_id=$3 AND outcome='success'
  AND detail->'changes'->'名称'->>'from'='old' AND detail->>'name'='新名称'`, h.EnvID, uid, id).Scan(&audits); err != nil || audits != 1 {
 		t.Fatal("missing rename audit")
@@ -168,7 +168,7 @@ func TestTopologyRenameAssociationsPostgres(t *testing.T) {
 	named := addTopo(t, h, "named", "")
 	topoExec(t, db, `INSERT INTO cmdb_dynamic_groups(id,payload) VALUES('by-name',jsonb_build_object('id','by-name','appid',$1::text,
  'conditions','[{"field":"hostName","key":"","op":"equals","value":"named"},{"field":"topologyNode","key":"","op":"equals","value":"Named"}]'::jsonb))`, appID)
-	topoExec(t, h.DB, `INSERT INTO cmdb_region_rules(id,project_id,name,target_topology_node) VALUES('by-name',$1,'by-name','named')`, h.EnvID)
+	topoExec(t, h.DB, `INSERT INTO cmdb_region_rules(id,environment_id,name,target_topology_node) VALUES('by-name',$1,'by-name','named')`, h.EnvID)
 	topoCall(t, h, "PUT", renameURL(h, named), topologyDoc{"name": "renamed", "expectedName": "named"}, 200)
 	var linked bool
 	if err := db.QueryRow(`SELECT payload->'conditions'->0->>'value'='named' AND payload->'conditions'->1->>'value'=$1
@@ -186,7 +186,7 @@ func TestTopologyRenameAssociationsPostgres(t *testing.T) {
 	topoExec(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','host','{"id":"host","service_group":[{"group_name":"legacy-group"}]}');
  INSERT INTO cmdb_dynamic_groups(id,payload) VALUES('d','{"id":"d","matchField":"businessGroup","matchPattern":"DYNAMIC"}'),
  ('c','{"id":"c","conditions":[{"field":"topologyNode","op":"contains","value":"Condition"}]}')`)
-	topoExec(t, h.DB, `INSERT INTO cmdb_region_rules(id,project_id,name,target_topology_node) VALUES('r',$1,'private-marker','regional'),('r2','main','r2','other-env')`, h.EnvID)
+	topoExec(t, h.DB, `INSERT INTO cmdb_region_rules(id,environment_id,name,target_topology_node) VALUES('r',$1,'private-marker','regional'),('r2','main','r2','other-env')`, h.EnvID)
 	for _, name := range []string{"condition", "legacy-group", "dynamic", "regional"} {
 		t.Run(name, func(t *testing.T) {
 			renameReject(t, h, id, topologyDoc{"name": name, "expectedName": "original"}, 409, "topology_name_referenced")
@@ -273,7 +273,7 @@ func TestTopologyRenameConcurrencyPostgres(t *testing.T) {
 	var ok bool
 	if err = h.EnvDB().QueryRow(`SELECT count(*)=1 AND bool_and(a.detail->>'name'=n.payload->>'name')
  FROM audit_env_events a JOIN cmdb_topology_nodes n ON n.id=a.resource_id
- WHERE a.project_id=$1 AND a.resource_id=$2 AND a.action='cmdb.topology.update'`, h.EnvID, id).Scan(&ok); err != nil || !ok || !slices.Equal(codes, []int{200, 409}) {
+ WHERE a.environment_id=$1 AND a.resource_id=$2 AND a.action='cmdb.topology.update'`, h.EnvID, id).Scan(&ok); err != nil || !ok || !slices.Equal(codes, []int{200, 409}) {
 		t.Fatalf("unexpected queued results %v", codes)
 	}
 	t.Log("evidence two observed lock waiters with one expectedName, one 200 and one 409, one matching audit")
@@ -326,7 +326,7 @@ func TestTopologyRenameAfterWaitPostgres(t *testing.T) {
 			}
 			var ok bool
 			if err = h.EnvDB().QueryRow(`SELECT payload->>'name'=$2 AND NOT EXISTS (SELECT 1 FROM audit_env_events
- WHERE project_id=$3 AND action='cmdb.topology.update' AND resource_id=$1) FROM cmdb_topology_nodes WHERE id=$1`, id, want, h.EnvID).Scan(&ok); err != nil || !ok {
+ WHERE environment_id=$3 AND action='cmdb.topology.update' AND resource_id=$1) FROM cmdb_topology_nodes WHERE id=$1`, id, want, h.EnvID).Scan(&ok); err != nil || !ok {
 				t.Fatal("rejected queued write mutated row or audit")
 			}
 		})
@@ -369,7 +369,7 @@ func TestTopologyRenameContractPostgres(t *testing.T) {
 	for _, r := range specs {
 		if match(r) {
 			found++
-			if r.Idempotent || r.Permission != "cmdb.asset:write" || r.Scope != httpx.ScopeEnvironment || r.EnvParam != "project" || r.Request == nil || r.Response == nil {
+			if r.Idempotent || r.Permission != "cmdb.asset:write" || r.Scope != httpx.ScopeEnvironment || r.Request == nil || r.Response == nil {
 				t.Fatal("wrong rename contract")
 			}
 		}

@@ -200,15 +200,13 @@ it('预览响应到达前撤权并恢复不会显示旧结果', async () => {
   expect(calls.filter((u) => u.pathname === root)).toHaveLength(1)
 })
 
-it.each([
-  { id: 'other' },
-  { product: 'new' },
-  { version: '9' },
-  { services: {} },
-])('新建版本详情不一致 %#', async (patch) => {
-  vi.stubGlobal('fetch', () => respond({ ...detail, ...patch }))
-  await expect(readServices(choice, options.signal)).rejects.toThrow(M.changed)
-})
+it.each([{ id: 'other' }, { product: 'new' }, { version: '9' }, { services: {} }])(
+  '新建版本详情不一致 %#',
+  async (patch) => {
+    vi.stubGlobal('fetch', () => respond({ ...detail, ...patch }))
+    await expect(readServices(choice, options.signal)).rejects.toThrow(M.changed)
+  },
+)
 it('只使用本版容器服务名，重名去重，过滤非容器和无效路径', async () => {
   const app = detail.services[0]
   vi.stubGlobal('fetch', () =>

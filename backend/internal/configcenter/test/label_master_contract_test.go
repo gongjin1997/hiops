@@ -17,12 +17,12 @@ import (
 
 func checkLabelMasterContracts(t *testing.T, specs []httpx.RouteSpec, doc openapi.Document) {
 	t.Helper()
-	const base = "/environments/{project}"
+	const base = "/environments/{environment}"
 	type route struct{ model, success, permission, operation string }
 	routes := map[string]route{
-		"POST " + base + "/config-center/labels": {"ConfigLabelCreate", "201", "config.item:write", "postEnvironmentsProjectConfigCenterLabels"},
-		"POST " + base + "/master-data":          {"MasterDataWrite", "201", "config.masterdata:write", "postEnvironmentsProjectMasterData"},
-		"PUT " + base + "/master-data/{id}":      {"MasterDataWrite", "200", "config.masterdata:write", "putEnvironmentsProjectMasterDataId"},
+		"POST " + base + "/config-center/labels": {"ConfigLabelCreate", "201", "config.item:write", "postEnvironmentsEnvironmentConfigCenterLabels"},
+		"POST " + base + "/master-data":          {"MasterDataWrite", "201", "config.masterdata:write", "postEnvironmentsEnvironmentMasterData"},
+		"PUT " + base + "/master-data/{id}":      {"MasterDataWrite", "200", "config.masterdata:write", "putEnvironmentsEnvironmentMasterDataId"},
 	}
 	match := func(s httpx.RouteSpec) bool { _, ok := routes[s.Method+" "+s.Pattern]; return ok }
 	if issues := openapi.ValidateDomainWriteContracts(specs, doc, match); len(issues) > 0 {
@@ -38,7 +38,7 @@ func checkLabelMasterContracts(t *testing.T, specs []httpx.RouteSpec, doc openap
 		}
 		count++
 		want := routes[s.Method+" "+s.Pattern]
-		if s.EnvParam != "project" || s.Scope != httpx.ScopeEnvironment || s.Permission != want.permission || s.Request == nil || s.Response == nil || s.Idempotent {
+		if s.Scope != httpx.ScopeEnvironment || s.Permission != want.permission || s.Request == nil || s.Response == nil || s.Idempotent {
 			t.Fatalf("route metadata for %s", s.Pattern)
 		}
 		op := doc.Paths[s.Pattern][strings.ToLower(s.Method)].(catalogDoc)
@@ -65,12 +65,12 @@ func checkLabelMasterContracts(t *testing.T, specs []httpx.RouteSpec, doc openap
 		}
 	}
 	nullable := map[string][]string{
-		"ConfigLabelCreateRequest": {"environment", "description"},
+		"ConfigLabelCreateRequest": {"description"},
 		"MasterDataWriteRequest":   {"parentId", "code", "description"},
 	}
 	for model, attrs := range map[string][]string{
-		"ConfigLabelCreateRequest":  {"name", "environment", "description"},
-		"ConfigLabelCreateResponse": {"id", "confId", "name", "environment", "description", "appId", "lastUpdatedBy", "lastUpdatedDate"},
+		"ConfigLabelCreateRequest":  {"name", "description"},
+		"ConfigLabelCreateResponse": {"id", "confId", "name", "description", "appId", "lastUpdatedBy", "lastUpdatedDate"},
 		"MasterDataWriteRequest":    {"sourceName", "sourceType", "code", "parentId", "description"},
 		"MasterDataWriteResponse":   {"id", "sourceId", "sourceName", "sourceType", "parentId", "sourceParentId", "code", "description", "appId", "updatedBy", "createDate"},
 	} {

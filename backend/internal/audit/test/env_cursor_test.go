@@ -19,7 +19,7 @@ func TestEnvironmentAuditContinuationPostgres(t *testing.T) {
 	if err := audit.EnsureAuditMonthPartition(t.Context(), db, "audit_env_events", time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO audit_env_events(project_id,occurred_at,action)
+	if _, err := db.Exec(`INSERT INTO audit_env_events(environment_id,occurred_at,action)
  VALUES ('one','2025-01-02','test'), ('one','2025-01-03','test'), ('one','2025-01-02','test'), ('two','2025-01-02','test'), ('one','2025-01-01','test')`); err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestEnvironmentAuditContinuationPostgres(t *testing.T) {
 	get := func(env, query string, status int) page {
 		t.Helper()
 		r := httptest.NewRequest("GET", "/audit-logs?limit=2&"+query, nil)
-		r.SetPathValue("project", env)
+		r.SetPathValue("environment", env)
 		w := httptest.NewRecorder()
 		service.ListEnvAuditLogs(w, r)
 		var p page
@@ -57,7 +57,7 @@ func TestEnvironmentAuditContinuationPostgres(t *testing.T) {
 		}
 	}
 	check(get("one", "before="+strconv.FormatInt(first.Items[1].ID, 10), 200))
-	if _, err := db.Exec(`INSERT INTO audit_env_events(project_id,occurred_at,action) VALUES ('one','2025-01-04','test'),('one','2025-01-01','test')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO audit_env_events(environment_id,occurred_at,action) VALUES ('one','2025-01-04','test'),('one','2025-01-01','test')`); err != nil {
 		t.Fatal(err)
 	}
 	next := "before=" + url.QueryEscape(first.Next)
@@ -91,7 +91,7 @@ func TestEnvironmentAuditContinuationPostgres(t *testing.T) {
 
 	// Historical imports may not have passed through RecordEnv. Only the
 	// public search fields can match. Never search or return hidden values.
-	if _, err := db.Exec(`INSERT INTO audit_env_events(project_id,actor_name,action,resource_type,resource_id,detail)
+	if _, err := db.Exec(`INSERT INTO audit_env_events(environment_id,actor_name,action,resource_type,resource_id,detail)
 	 VALUES ('one','reviewer','check.review','check','case-42',
 	 '{"accessKey":"fixture-hidden","runs":[{"api_key":"fixture-nested","result":"passed"}]}')`); err != nil {
 		t.Fatal(err)

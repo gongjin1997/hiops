@@ -136,12 +136,10 @@ func u01SeedRelease(t *testing.T, db *sql.DB, envID, id, status, execRunID strin
 	t.Helper()
 	sum := sha256.Sum256([]byte("u01-rel-" + id))
 	digest := hex.EncodeToString(sum[:])
-	if _, err := db.Exec(`INSERT INTO release_records(
- id, project_id, name, application, environment,
+	if _, err := db.Exec(`INSERT INTO release_records(id, environment_id, name, application,
  artifact_id, artifact_name, artifact_version, artifact_filename, artifact_sha256, artifact_size,
  config_version_id, config_content, config_sha256,
- status, operation, requested_by, request_hash, execution_run_id, created_at, updated_at
-) VALUES($1,$2,$3,'u01-app','staging',
+ status, operation, requested_by, request_hash, execution_run_id, created_at, updated_at) VALUES($1,$2,$3,'u01-app',
  'art-'||$1,'u01-app','1.0.0','u01.bin',$4,128,
  'cfg-'||$1,'K=V',$4,
  $5,'deploy','initial-admin','hash-'||$1,$6,$7,$7)`,
@@ -158,7 +156,7 @@ func u01SeedExecRun(t *testing.T, db *sql.DB, envID, id, kind, sourceRef, status
 		finishedAt = ts
 	}
 	if _, err := db.Exec(`INSERT INTO exec_runs(
- id, env_id, kind, name, service_name, source_ref, actor, status,
+ id, environment_id, kind, name, service_name, source_ref, actor, status,
  created_at, started_at, finished_at, updated_at
 ) VALUES($1,$2,$3,$4,'u01-svc',$5,'initial-admin',$6,$7,$7,$8,$7)`,
 		id, envID, kind, "执行-"+id, sourceRef, status, ts, finishedAt); err != nil {
@@ -170,7 +168,7 @@ func u01SeedDeliveryProject(t *testing.T, db *sql.DB, envID, projID, status, exe
 	t.Helper()
 	ts := createdAt.UTC()
 	if _, err := db.Exec(`INSERT INTO delivery_v2_projects(
- id, env_id, name, product, scenario, target_version, status, execution_run_id, created_by, created_at, updated_at
+ id, environment_id, name, product, scenario, target_version, status, execution_run_id, created_by, created_at, updated_at
 ) VALUES($1,$2,$3,'sample-erp','deploy','1.1.0',$4,$5,'initial-admin',$6,$6)`,
 		projID, envID, "交付工程-"+projID, status, execRunID, ts); err != nil {
 		t.Fatalf("seed delivery_v2_projects %s: %v", projID, err)
@@ -190,7 +188,7 @@ func u01SeedKernelOpsSubJob(t *testing.T, envDB *sql.DB, envID, jobID, runID, st
 }
 
 // TestOverviewExecutionTrendAndDailyFailuresU01Postgres verifies P5-26 C/U01 against real PostgreSQL 16:
-// GET /api/v1/environments/{env}/overview must aggregate daily trend (total/done) and daily failures (failed)
+// GET /api/v1/environments/{environment}/overview must aggregate daily trend (total/done) and daily failures (failed)
 // across releases, deploy stacks, delivery projects, and ops jobs — not release_records alone — while
 // preserving existing response fields, time window / timezone boundaries, cross-environment isolation,
 // and strict deduplication of linked execution records.
@@ -448,7 +446,7 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 		const delivRunID = "u01-dedup-deliv-run"
 		u01SeedDeliveryProject(t, h.DB, envID, "u01-dedup-proj", "failed", delivRunID, ts)
 		u01SeedExecRun(t, h.DB, envID, delivRunID, execution.KindDeliveryPlan, "u01-dedup-proj", execution.StatusFailed, ts)
-		if _, err := h.DB.Exec(`INSERT INTO delivery_v2_plan_items(id,project_id,env_id,seq,service_name,target_key,target_kind,action,execution_status,execution_id)
+		if _, err := h.DB.Exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,target_kind,action,execution_status,execution_id)
  VALUES('u01-pi-1','u01-dedup-proj',$1,1,'svc-a','host-a','host','install','succeeded',$2),
        ('u01-pi-2','u01-dedup-proj',$1,2,'svc-b','host-b','host','install','failed',$2)`, envID, delivRunID); err != nil {
 			t.Fatalf("seed delivery_v2_plan_items: %v", err)
@@ -559,7 +557,7 @@ func u01CollectWithReceipt(t *testing.T, h *sampleproduct.ClusterHarness, envID 
 	account := sampleproduct.CurrentOSUser(t)
 	base := "/api/v1/environments/" + envID + "/ops"
 	local.API("POST", base+"/accounts", map[string]any{"name": "u01-service", "username": account}, 201, nil)
-	dir := filepath.Join(node.ExchangeDir, local.EnvServer().LegacyAppID(), node.Environment, "collect")
+	dir := filepath.Join(node.ExchangeDir, local.EnvServer().LegacyAppID(), "collect")
 	sample := []byte("u01 synthetic exchange record\n")
 	if os.MkdirAll(dir, 0700) != nil || os.WriteFile(filepath.Join(dir, "report.txt"), sample, 0600) != nil {
 		t.Fatal("cannot prepare private agent fixture")

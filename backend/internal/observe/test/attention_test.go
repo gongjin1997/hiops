@@ -64,13 +64,13 @@ func attentionPage(t *testing.T, h *sampleproduct.ClusterHarness, env, query str
 
 func seedRemoval(t *testing.T, h *sampleproduct.ClusterHarness, env, project, id, host string) {
 	t.Helper()
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,plan_frozen)
+	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,plan_frozen)
  VALUES($1,$2,'工程 '||$1,'sample','deploy','running','deploy_run',true) ON CONFLICT(id) DO NOTHING`, project, env)
 	u01Exec(t, h.DB, `INSERT INTO delivery_v2_plan_items
- (id,project_id,env_id,service_name,target_key,action,execution_status,from_version,to_version,to_version_id,artifact_digest,last_error,reason)
+ (id,project_id,environment_id,service_name,target_key,action,execution_status,from_version,to_version,to_version_id,artifact_digest,last_error,reason)
  VALUES($1,$2,$3,'web',$4,'remove','pending_manual_confirm','1.0','1.0','v1','hash','fixture-private','fixture-private')`, id, project, env, host)
 	u01Exec(t, h.DB, `INSERT INTO delivery_live_inventory
- (env_id,service_name,target_key,product,version,version_id,artifact_digest) VALUES($1,'web',$2,'sample','1.0','v1','hash')`, env, host)
+ (environment_id,service_name,target_key,product,version,version_id,artifact_digest) VALUES($1,'web',$2,'sample','1.0','v1','hash')`, env, host)
 }
 
 func enableOverviewCluster(t *testing.T, h *sampleproduct.ClusterHarness, env string) {
@@ -181,7 +181,7 @@ func TestOverviewAttentionPagingPostgres(t *testing.T) {
 		id := fmt.Sprintf("id%d", i)
 		seedRemoval(t, h, env, "project", id, "host-"+id)
 		// Reuse the same identifier in both domains and force timestamp ties.
-		u01Exec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(id,env_id,service_name,revision,status,content,content_sha256,source_kind,created_at)
+		u01Exec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(id,environment_id,service_name,revision,status,content,content_sha256,source_kind,created_at)
    VALUES($1,$2,'shared',$3,'pending','fixture-private',$1,'version_baseline',$4)`, id, env, i, at)
 	}
 	u01Exec(t, h.DB, `UPDATE delivery_v2_projects SET updated_at=$1 WHERE id='project'`, at)
@@ -323,7 +323,7 @@ func TestOverviewAttentionFiltersPostgres(t *testing.T) {
 	u01Exec(t, h.DB, `UPDATE delivery_v2_projects SET status='accepted' WHERE id='p-accepted';
  UPDATE delivery_v2_projects SET status='abandoned' WHERE id='p-abandoned';
  UPDATE delivery_v2_plan_items SET waived=true WHERE id='waived';
- UPDATE delivery_v2_plan_items SET env_id='main' WHERE id='wrong-env';
+ UPDATE delivery_v2_plan_items SET environment_id='main' WHERE id='wrong-env';
  UPDATE delivery_v2_plan_items SET action='install' WHERE id='other-action';
  UPDATE delivery_v2_plan_items SET script_name='uninstall' WHERE id='automatic';
  UPDATE delivery_v2_plan_items SET execution_status='pending' WHERE id='not-yet';
@@ -334,10 +334,10 @@ func TestOverviewAttentionFiltersPostgres(t *testing.T) {
  UPDATE delivery_live_inventory SET version_id='v2' WHERE target_key='stale-id';
  UPDATE delivery_live_inventory SET artifact_digest='other' WHERE target_key='stale-digest';
  UPDATE delivery_live_inventory SET product='other' WHERE target_key='other-product';
- UPDATE delivery_live_inventory SET env_id='main' WHERE target_key='moved';
+ UPDATE delivery_live_inventory SET environment_id='main' WHERE target_key='moved';
  DELETE FROM delivery_live_inventory WHERE target_key='gone'`)
 	// Repeated source events must not multiply one live item.
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_events(project_id,env_id,event_type) SELECT 'p-take',$1,'execution.started' FROM generate_series(1,3)`, env)
+	u01Exec(t, h.DB, `INSERT INTO delivery_v2_events(project_id,environment_id,event_type) SELECT 'p-take',$1,'execution.started' FROM generate_series(1,3)`, env)
 	u01SeedExecRun(t, h.DB, env, "other-run", "delivery_plan", "p-take", "manual_intervention", time.Now())
 	if p := attentionPage(t, h, env, "", 0, 1); len(p.Items) != 1 || p.Items[0].PlanItemID != "take" {
 		t.Fatal("ineligible/stale record")
@@ -359,7 +359,7 @@ func TestOverviewAttentionFiltersPostgres(t *testing.T) {
 func TestOverviewAttentionContractPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	offline := app.CollectOpenAPIDocument()
-	const opPath = "/environments/{project}/overview/attention"
+	const opPath = "/environments/{environment}/overview/attention"
 	var actual map[string]any
 	h.API("GET", "/api/v1/openapi.json", nil, 200, &actual)
 	raw, err := json.Marshal(offline.Paths[opPath])

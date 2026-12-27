@@ -28,7 +28,7 @@ func SeedRepositoryFile(ctx context.Context, db *sql.DB, env, id, filename strin
 		}
 	}
 	_, err := db.ExecContext(ctx, `INSERT INTO software_artifacts(
- id, project_id, artifact_type, name, version, filename, digest, size_bytes, storage_kind, storage_location, source, body
+ id, environment_id, artifact_type, name, version, filename, digest, size_bytes, storage_kind, storage_location, source, body
 ) VALUES($1,$2,'release',$1,'1.0',$3,$4,$5,$6,$7,'Release',$8)`, id, env, filename, digest, len(content), kind, location, body)
 	return digest, err
 }

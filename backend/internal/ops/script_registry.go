@@ -417,7 +417,7 @@ func RevokeScriptTx(ctx context.Context, tx *sql.Tx, app, id, actor, comment str
 
 // BuildSignedScriptRegistryTx builds and signs the bundle of all approved scripts
 // and revoked script digests for one hiops-agent node using its per-node random signing key.
-func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, project, app, nodeID, nodeEnv string, signingKey []byte, keyVersion int) (agentproto.SignedScriptRegistry, error) {
+func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, project, app, nodeID string, signingKey []byte, keyVersion int) (agentproto.SignedScriptRegistry, error) {
 	rev, err := currentScriptRegistryRevisionTx(ctx, tx, app)
 	if err != nil {
 		return agentproto.SignedScriptRegistry{}, err
@@ -480,8 +480,7 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, project, app, 
 		entries = append(entries, agentproto.SignedScriptEntry{
 			ScriptID:    id,
 			ScriptName:  name,
-			Application: app,
-			Environment: nodeEnv,
+			Environment: project,
 			ExecuteUser: execUser,
 			ScriptType:  st,
 			Digest:      digest,
@@ -527,10 +526,10 @@ func RecordNodeScriptSyncTx(ctx context.Context, tx *sql.Tx, project, nodeID, no
 	}
 	slices.Sort(clean)
 	raw, _ := json.Marshal(clean)
-	_, err := tx.ExecContext(ctx, `INSERT INTO ops_node_script_sync(node_id,project_id,node_name,synced_revision,synced_digests,synced_at)
+	_, err := tx.ExecContext(ctx, `INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests,synced_at)
  VALUES($1,$2,$3,$4,$5::jsonb,now())
  ON CONFLICT (node_id) DO UPDATE SET
-  project_id=EXCLUDED.project_id,
+  environment_id=EXCLUDED.environment_id,
   node_name=EXCLUDED.node_name,
   synced_revision=EXCLUDED.synced_revision,
   synced_digests=EXCLUDED.synced_digests,
@@ -620,7 +619,7 @@ func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, project, app, scri
 			continue
 		}
 		var nodeID string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM node_agents WHERE project_id=$1 AND name=$2 AND disabled_at IS NULL AND retired_at IS NULL ORDER BY id LIMIT 1`, project, host).Scan(&nodeID)
+		err := tx.QueryRowContext(ctx, `SELECT id FROM node_agents WHERE environment_id=$1 AND name=$2 AND disabled_at IS NULL AND retired_at IS NULL ORDER BY id LIMIT 1`, project, host).Scan(&nodeID)
 		if err == nil {
 			synced := false
 			reason := ""

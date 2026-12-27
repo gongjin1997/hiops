@@ -10,7 +10,7 @@ import { ConfirmProvider } from '@/kit'
 import { adminKeys } from '../../api'
 import { EnvApiCallSection } from '../../sections/EnvApiK8sFilesSection'
 import { EnvMembersSection } from '../../sections/EnvMembersSection'
-import { EnvAppsSection, EnvTargetsSection } from '../../sections/EnvTargetsAppsSection'
+import { EnvAppsSection } from '../../sections/EnvAppsSection'
 
 // 环境详情页（页面设计「环境管理」）的表格分区放在分栏的右栏里，栏没有内边距（DESIGN.md「内容区与卡片」）：
 // 表格用 bare，首末列外侧留 24；不能用 inset（左右各伸出 12，给有内边距的卡片内容用），
@@ -42,31 +42,23 @@ function expectPaneTable() {
 }
 
 describe('环境详情页的表格分区在分栏里用 bare', () => {
-  it('部署目标、应用', async () => {
-    for (const [section, text] of [
-      [EnvTargetsSection, '预发布'],
-      [EnvAppsSection, '订单中心'],
-    ] as const) {
-      const client = new QueryClient({
-        defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-      })
-      const perms = ['env.settings:read', 'env.settings:write']
-      client.setQueryData(authKeys.navigation('a'), {
-        environmentId: 'a',
-        permissions: perms,
-        platformPermissions: [],
-        envPermissions: perms,
-      })
-      client.setQueryData(adminKeys.envSettings('a'), {
-        environments: [{ slug: 'staging', name: '预发布', version: 1 }],
-        applications: [{ slug: 'order', name: '订单中心', version: 1 }],
-      })
-      const Section = section
-      mount(client, '/console/admin/environments/:id/targets', <Section envId="a" />)
-      expect(await screen.findByText(text)).toBeTruthy()
-      expectPaneTable()
-      cleanup()
-    }
+  it('应用', async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    })
+    const perms = ['env.settings:read', 'env.settings:write']
+    client.setQueryData(authKeys.navigation('a'), {
+      environmentId: 'a',
+      permissions: perms,
+      platformPermissions: [],
+      envPermissions: perms,
+    })
+    client.setQueryData(adminKeys.envSettings('a'), {
+      applications: [{ slug: 'order', name: '订单中心', revision: 1 }],
+    })
+    mount(client, '/console/admin/environments/:id/apps', <EnvAppsSection envId="a" />)
+    expect(await screen.findByText('订单中心')).toBeTruthy()
+    expectPaneTable()
   })
 
   it('接口调用', async () => {

@@ -16,13 +16,13 @@ var definitionMatchFields = []string{"", "hostName", "host_name", "address", "ho
 
 func checkDefinitionContracts(t *testing.T, specs []httpx.RouteSpec, doc openapi.Document) {
 	t.Helper()
-	const base = "/environments/{project}/cmdb/"
+	const base = "/environments/{environment}/cmdb/"
 	type route struct{ model, permission, operation string }
 	routes := map[string]route{
-		"POST " + base + "processes":          {"CMDBProcess", "cmdb.asset:write", "postEnvironmentsProjectCmdbProcesses"},
-		"PUT " + base + "processes/{id}":      {"CMDBProcess", "cmdb.asset:write", "putEnvironmentsProjectCmdbProcessesId"},
-		"POST " + base + "dynamic-groups":     {"CMDBDynamicGroup", "cmdb.model:write", "postEnvironmentsProjectCmdbDynamicGroups"},
-		"PUT " + base + "dynamic-groups/{id}": {"CMDBDynamicGroup", "cmdb.model:write", "putEnvironmentsProjectCmdbDynamicGroupsId"},
+		"POST " + base + "processes":          {"CMDBProcess", "cmdb.asset:write", "postEnvironmentsEnvironmentCmdbProcesses"},
+		"PUT " + base + "processes/{id}":      {"CMDBProcess", "cmdb.asset:write", "putEnvironmentsEnvironmentCmdbProcessesId"},
+		"POST " + base + "dynamic-groups":     {"CMDBDynamicGroup", "cmdb.model:write", "postEnvironmentsEnvironmentCmdbDynamicGroups"},
+		"PUT " + base + "dynamic-groups/{id}": {"CMDBDynamicGroup", "cmdb.model:write", "putEnvironmentsEnvironmentCmdbDynamicGroupsId"},
 	}
 	match := func(s httpx.RouteSpec) bool { _, ok := routes[s.Method+" "+s.Pattern]; return ok }
 	if issues := openapi.ValidateDomainWriteContracts(specs, doc, match); len(issues) > 0 {
@@ -38,7 +38,7 @@ func checkDefinitionContracts(t *testing.T, specs []httpx.RouteSpec, doc openapi
 		}
 		count++
 		want := routes[s.Method+" "+s.Pattern]
-		if s.Request == nil || s.Response == nil || s.EnvParam != "project" || s.Scope != httpx.ScopeEnvironment || s.Permission != want.permission || s.Idempotent {
+		if s.Request == nil || s.Response == nil || s.Scope != httpx.ScopeEnvironment || s.Permission != want.permission || s.Idempotent {
 			t.Fatalf("registration changed %s", s.Pattern)
 		}
 		op := doc.Paths[s.Pattern][strings.ToLower(s.Method)].(definitionDoc)

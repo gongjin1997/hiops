@@ -11,7 +11,6 @@ export const formats = ['executable', 'elasticsearch-tar', 'generic-tar'] as con
 export const blank = (): ReleaseInput => ({
   name: '',
   application: '',
-  environment: '',
   artifactId: '',
   configVersionId: '',
   nodeIds: [],
@@ -39,7 +38,6 @@ export function issue(r?: ReleaseInput) {
     (r.name && !validId(r.name)) ||
     !validId(r.application) ||
     !isValidSlug(r.application) ||
-    !validId(r.environment) ||
     !validId(r.artifactId) ||
     (r.configVersionId && !validId(r.configVersionId))
   )
@@ -60,7 +58,6 @@ export function same(a: ReleaseInput, b?: ReleaseInput) {
     !!b &&
     (a.name ?? '') === (b.name ?? '') &&
     a.application === b.application &&
-    a.environment === b.environment &&
     a.artifactId === b.artifactId &&
     (a.configVersionId ?? '') === (b.configVersionId ?? '') &&
     equalSet(a.nodeIds, b.nodeIds) &&
@@ -161,16 +158,14 @@ export function receipt(env: string, input: ScheduleInput, record: ScheduleRecor
 
 export async function recheck(env: string, rows: { release: ReleaseInput }[], signal: AbortSignal) {
   if (!rows.length) return
-  const targets = new Map<string, Inputs>()
+  const known = new Map<string, Inputs>()
   try {
     const base = await sources(env, signal)
     for (const { release: r } of rows) {
-      if (signal.aborted || !base.targets.some((t) => t.id === r.environment)) return L.invalid
-      if (!base.apps.some((a) => a.id === r.application)) return L.invalid
-      const key = JSON.stringify([r.application, r.environment])
-      if (!targets.has(key))
-        targets.set(key, await inputs(env, r.environment, signal, r.application))
-      if (!validRelease(r, base, targets.get(key)!)) return L.invalid
+      if (signal.aborted || !base.apps.some((a) => a.id === r.application)) return L.invalid
+      if (!known.has(r.application))
+        known.set(r.application, await inputs(env, signal, r.application))
+      if (!validRelease(r, base, known.get(r.application)!)) return L.invalid
     }
   } catch (e) {
     return message(e)

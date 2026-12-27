@@ -2,7 +2,7 @@ package jobsapi
 
 import "hiops/internal/execution"
 
-// CreateOpsAccountRequest is the JSON request body for POST /environments/{project}/ops/accounts (E/G01).
+// CreateOpsAccountRequest is the JSON request body for POST /environments/{environment}/ops/accounts (E/G01).
 type CreateOpsAccountRequest struct {
 	Name        string `json:"name" label:"账号名称" required:"true" minLength:"1"`
 	Username    string `json:"username" label:"系统用户名" required:"true" minLength:"1"`
@@ -51,7 +51,7 @@ func (p OpsStepPolicy) toExecutionPolicy() execution.StepPolicy {
 	}
 }
 
-// FileDispatchRequest is the JSON request body for POST /environments/{project}/ops/file-dispatch (E/G01).
+// FileDispatchRequest is the JSON request body for POST /environments/{environment}/ops/file-dispatch (E/G01).
 type FileDispatchRequest struct {
 	Name               string        `json:"name,omitempty" label:"作业名称" desc:"留空时自动按目标路径生成"`
 	Hosts              []string      `json:"hosts" label:"目标主机" required:"true"`
@@ -65,7 +65,7 @@ type FileDispatchRequest struct {
 	ConfirmEnvironment string        `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行时须填写当前环境名称以完成二次确认"`
 }
 
-// FileCollectRequest is the JSON request body for POST /environments/{project}/ops/file-collect (E/G01).
+// FileCollectRequest is the JSON request body for POST /environments/{environment}/ops/file-collect (E/G01).
 type FileCollectRequest struct {
 	DirectoryID        *string  `json:"directoryId,omitempty" label:"授权目录编号"`
 	DirectoryRevision  *int64   `json:"directoryRevision,omitempty" label:"目录修订" minimum:"1"`

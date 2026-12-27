@@ -94,7 +94,7 @@ func (s Source) checkMember(ctx context.Context, tx *sql.Tx, write bool) error {
 	}
 	// Even a platform admin must be an actual member to select a new source.
 	memberQuery := `SELECT m.level FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
- WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active'`
+ WHERE m.environment_id=$1 AND m.user_id=$2 AND u.account_status='active'`
 	if write {
 		memberQuery += " FOR SHARE OF m,u"
 	}

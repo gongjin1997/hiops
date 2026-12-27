@@ -39,14 +39,14 @@ func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
  coalesce(j.digest,''),coalesce(j.size_bytes,0),j.deadline>clock_timestamp(),t.cancel_requested_at IS NOT NULL,
  coalesce(t.finished_at,j.deadline),
  coalesce(t.receipt->'success'='true'::jsonb AND t.receipt->>'sha256'=j.digest AND t.receipt->>'fileUser'=j.parameters->>'user',false),
- EXISTS(SELECT 1 FROM node_agents n WHERE n.project_id=r.env_id AND n.id=t.node_id
- AND n.name=t.node_name AND n.address=t.address AND n.environment=t.environment
+ EXISTS(SELECT 1 FROM node_agents n WHERE n.environment_id=r.environment_id AND n.id=t.node_id
+ AND n.name=t.node_name AND n.address=t.address
  AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL
  AND NOT `+hostref.NodeRetired("n")+` AND NOT `+hostref.OnlyRetired("t.node_name", "''")+`)
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
  JOIN ops_jobs o ON o.job_oid=j.job JOIN exec_targets k ON k.id=t.id
  JOIN exec_steps s ON s.id=k.step_id AND s.run_id=k.run_id JOIN exec_runs r ON r.id=s.run_id
- WHERE t.id=$1 AND r.env_id=$2 AND r.kind='ops_job' AND s.executor_type=$3 AND s.step_key='file-collect'
+ WHERE t.id=$1 AND r.environment_id=$2 AND r.kind='ops_job' AND s.executor_type=$3 AND s.step_key='file-collect'
  AND k.target_kind='host' AND k.target_key=t.node_name AND r.id=o.four_name AND j.requester=r.actor
  AND j.fingerprint=$4 AND j.kind='pushfile'
  AND (j.parameters->'collection') IS NOT DISTINCT FROM (s.input_json->'collection')
@@ -99,7 +99,7 @@ func (b binding) checkAgent(r *http.Request, tx *sql.Tx, app, state string) erro
 
 // VerifyRead runs on a lease-checked heartbeat immediately before opening
 // the source. Neither the capability cache nor a saved claim is authority.
-func VerifyRead(r *http.Request, tx *sql.Tx, env, app, environment, id string) (string, bool, error) {
+func VerifyRead(r *http.Request, tx *sql.Tx, env, app, id string) (string, bool, error) {
 	b, err := lookup(r.Context(), tx, env, id)
 	if err != nil {
 		return "", false, err
@@ -114,7 +114,7 @@ func VerifyRead(r *http.Request, tx *sql.Tx, env, app, environment, id string) (
 	if err != nil {
 		return "", false, err
 	}
-	return agentproto.CollectionReadBinding(id, app, environment, b.User, b.Plan.Path, options), b.Stream != "", nil
+	return agentproto.CollectionReadBinding(id, env, b.User, b.Plan.Path, options), b.Stream != "", nil
 }
 
 // AllowReplay acknowledges a lost response only while the exact receipt
@@ -195,7 +195,7 @@ func (b binding) publish(ctx context.Context, tx *sql.Tx, digest string, size in
 	// The transport finish time, not the admission deadline, starts the 24 h window.
 	var saved string
 	if err = tx.QueryRowContext(ctx, `UPDATE ops_collection_objects o SET expires_at=t.finished_at+interval '24 hours'
- FROM ops_basic_targets t WHERE o.env_id=$1 AND o.job=$2 AND o.target_id=$3
+ FROM ops_basic_targets t WHERE o.environment_id=$1 AND o.job=$2 AND o.target_id=$3
  AND t.id=o.target_id AND t.job=o.job AND t.status='success' RETURNING o.job`, b.Env, b.Job, b.Target).Scan(&saved); err != nil {
 		return err
 	}

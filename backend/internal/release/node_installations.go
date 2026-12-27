@@ -31,36 +31,35 @@ type nodeInstallation struct {
 // pointer, but cannot establish a version. A later definite failure does
 // not replace a confirmed installation. Each task joins at most one node.
 const nodeInstallationQuery = `WITH history AS (
- SELECT t.node_id,r.environment,max(t.queue_seq) FILTER (
+ SELECT t.node_id,max(t.queue_seq) FILTER (
    WHERE t.status='succeeded' OR t.result_uncertain) AS last_evidence
  FROM release_records r JOIN release_tasks t ON t.release_id=r.id
- WHERE r.project_id=$1 AND r.application=$2 AND ($3='' OR r.environment=$3)
- GROUP BY t.node_id,r.environment
+ WHERE r.environment_id=$1 AND r.application=$2
+ GROUP BY t.node_id
 )
-SELECT n.id,n.project_id,n.name,n.environment,n.address,n.last_seen,n.disabled_at,coalesce(n.reported_version,''),
+SELECT n.id,n.environment_id,n.name,n.address,n.last_seen,n.disabled_at,coalesce(n.reported_version,''),
  n.retired_at IS NOT NULL OR n.token_hash='',
  i.node_id IS NOT NULL OR h.node_id IS NOT NULL,
  coalesce(r.id,''),coalesce(t.id,''),coalesce(r.operation,''),
  coalesce(r.artifact_id,''),coalesce(r.artifact_name,''),coalesce(r.artifact_version,''),
  coalesce(prev.artifact_id,''),coalesce(prev.artifact_version,'')
 FROM node_agents n
-LEFT JOIN history h ON h.node_id=n.id AND h.environment=n.environment
-LEFT JOIN release_installations i ON i.node_id=n.id AND i.environment=n.environment AND i.application=$2
-LEFT JOIN release_records r ON r.id=i.release_id AND r.project_id=n.project_id
- AND r.environment=n.environment AND r.application=i.application
+LEFT JOIN history h ON h.node_id=n.id
+LEFT JOIN release_installations i ON i.node_id=n.id AND i.application=$2
+LEFT JOIN release_records r ON r.id=i.release_id AND r.environment_id=n.environment_id AND r.application=i.application
 LEFT JOIN release_tasks t ON t.id=i.task_id AND t.release_id=r.id AND t.node_id=n.id
  AND t.queue_seq=i.queue_seq AND t.status='succeeded' AND NOT t.result_uncertain
  AND h.last_evidence=i.queue_seq
-LEFT JOIN release_records prev ON prev.id=t.previous_release_id AND prev.project_id=n.project_id
- AND prev.environment=n.environment AND prev.application=i.application
+LEFT JOIN release_records prev ON prev.id=t.previous_release_id AND prev.environment_id=n.environment_id
+ AND prev.application=i.application
  AND EXISTS (SELECT 1 FROM release_tasks prior WHERE prior.release_id=prev.id AND prior.node_id=n.id
    AND prior.status='succeeded' AND NOT prior.result_uncertain AND prior.queue_seq<t.queue_seq)
-WHERE n.project_id=$1 AND ($3='' OR n.environment=$3)
-ORDER BY n.environment,n.name,n.id`
+WHERE n.environment_id=$1
+ORDER BY n.name,n.id`
 
-func (s *Service) listNodeInstallations(w http.ResponseWriter, r *http.Request, application, target string) {
+func (s *Service) listNodeInstallations(w http.ResponseWriter, r *http.Request, application string) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	rows, err := s.DB.QueryContext(r.Context(), nodeInstallationQuery, r.PathValue("project"), application, target)
+	rows, err := s.DB.QueryContext(r.Context(), nodeInstallationQuery, r.PathValue("environment"), application)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

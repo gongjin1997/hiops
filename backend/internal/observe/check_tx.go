@@ -15,7 +15,7 @@ import (
 // and deletion, and verifies the check belongs to this environment.
 func LockNotificationCheck(ctx context.Context, tx *sql.Tx, project, id string) error {
 	var found bool
-	return tx.QueryRowContext(ctx, `SELECT true FROM observe_checks WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).Scan(&found)
+	return tx.QueryRowContext(ctx, `SELECT true FROM observe_checks WHERE environment_id=$1 AND id=$2 FOR UPDATE`, project, id).Scan(&found)
 }
 
 // CreateRunningCheckRunTx creates an in-progress observe_check_runs row.
@@ -34,7 +34,7 @@ func CreateRunningCheckRunTx(ctx context.Context, tx *sql.Tx, run CheckRun) (Che
 		checkIDArg = run.CheckID
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO observe_check_runs(
- id,project_id,check_id,trigger_type,trigger_ref,status,total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at)
+ id,environment_id,check_id,trigger_type,trigger_ref,status,total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		run.ID, run.ProjectID, checkIDArg, run.TriggerType, run.TriggerRef, run.Status,
 		run.TotalItems, run.PassedItems, run.PassRate, run.Summary, run.StartedBy, run.StartedAt, run.FinishedAt)
@@ -102,9 +102,9 @@ func RecordCheckRunTx(ctx context.Context, tx *sql.Tx, run CheckRun, defs []Chec
 func FinalizeCheckRunTx(ctx context.Context, tx *sql.Tx, project, runID string, defs []CheckDefinition) (CheckRun, error) {
 	var run CheckRun
 	var finished sql.NullTime
-	err := tx.QueryRowContext(ctx, `SELECT id,project_id,coalesce(check_id,''),trigger_type,trigger_ref,status,
+	err := tx.QueryRowContext(ctx, `SELECT id,environment_id,coalesce(check_id,''),trigger_type,trigger_ref,status,
  total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at
- FROM observe_check_runs WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, runID).Scan(
+ FROM observe_check_runs WHERE environment_id=$1 AND id=$2 FOR UPDATE`, project, runID).Scan(
 		&run.ID, &run.ProjectID, &run.CheckID, &run.TriggerType, &run.TriggerRef, &run.Status,
 		&run.TotalItems, &run.PassedItems, &run.PassRate, &run.Summary, &run.StartedBy, &run.StartedAt, &finished)
 	if err != nil {
@@ -177,7 +177,7 @@ func FinalizeCheckRunTx(ctx context.Context, tx *sql.Tx, project, runID string, 
 	run.FinishedAt = &now
 
 	if _, err = tx.ExecContext(ctx, `UPDATE observe_check_runs SET status=$3,total_items=$4,passed_items=$5,pass_rate=$6,summary=$7,finished_at=$8
- WHERE project_id=$1 AND id=$2`, project, run.ID, run.Status, run.TotalItems, run.PassedItems, run.PassRate, run.Summary, now); err != nil {
+ WHERE environment_id=$1 AND id=$2`, project, run.ID, run.Status, run.TotalItems, run.PassedItems, run.PassRate, run.Summary, now); err != nil {
 		return CheckRun{}, err
 	}
 	if err = recordCheckRunMetricsTx(ctx, tx, run); err != nil {
@@ -218,7 +218,7 @@ SET consecutive_failures = CASE
     last_verdict = $3,
     last_run_at = $4,
     updated_at = now()
-WHERE project_id = $1 AND id = $2
+WHERE environment_id = $1 AND id = $2
 RETURNING consecutive_failures`,
 			run.ProjectID, def.ID, verdict, *run.FinishedAt).Scan(&failures)
 		if errors.Is(err, sql.ErrNoRows) {

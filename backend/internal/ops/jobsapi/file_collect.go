@@ -16,7 +16,7 @@ import (
 )
 
 func (s *Service) startCollection(w http.ResponseWriter, r *http.Request, actor httpx.Actor, req FileCollectRequest) {
-	env, ctx := r.PathValue("project"), r.Context()
+	env, ctx := r.PathValue("environment"), r.Context()
 	if err := httpx.RequireProductionConfirm(ctx, s.ControlDB, env, req.ConfirmEnvironment); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -129,7 +129,7 @@ func (s *Service) downloadCollection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	service := collect.Executor{DB: s.ControlDB, Key: s.CredentialKey}
-	file, err := service.Download(r.Context(), r.PathValue("project"), actor.ID, r.PathValue("run"), r.PathValue("target"))
+	file, err := service.Download(r.Context(), r.PathValue("environment"), actor.ID, r.PathValue("run"), r.PathValue("target"))
 	switch {
 	case errors.Is(err, collect.ErrExpired):
 		httpx.Fail(w, http.StatusGone, "收集文件已失效")

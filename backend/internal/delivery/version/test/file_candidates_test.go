@@ -102,7 +102,7 @@ func TestD26VersionFilesMetadataOnlyPostgres(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	version.NewService(version.Options{DB: db, ProjectAuth: func(_ http.ResponseWriter, r *http.Request, role string) (httpx.Actor, bool) {
-		if role != "viewer" || r.PathValue("project") != "sample" {
+		if role != "viewer" || r.PathValue("environment") != "sample" {
 			t.Fatal("incorrect environment auth")
 		}
 		return httpx.Actor{}, true
@@ -319,7 +319,7 @@ func TestD26VersionFilesRegisteredPathsAndDigestsPostgres(t *testing.T) {
 
 func TestD26VersionFilesOpenAPIPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	const route = "/environments/{project}/product-versions/{id}/files"
+	const route = "/environments/{environment}/product-versions/{id}/files"
 	var runtimeDoc openapi.Document
 	h.API(http.MethodGet, "/api/v1/openapi.json", nil, http.StatusOK, &runtimeDoc)
 	offline := app.CollectOpenAPIDocument()
@@ -331,7 +331,7 @@ func TestD26VersionFilesOpenAPIPostgres(t *testing.T) {
 		if got := fmt.Sprint(op["x-hiops-permissions"]); got != "["+perm.PermDeliveryProjectRead+"]" {
 			t.Fatalf("unexpected permission %s", got)
 		}
-		for _, k := range []string{"project", "id"} {
+		for _, k := range []string{"environment", "id"} {
 			if findOpenAPIParam(t, op, k, "path")["required"] != true {
 				t.Fatalf("missing required path %s", k)
 			}

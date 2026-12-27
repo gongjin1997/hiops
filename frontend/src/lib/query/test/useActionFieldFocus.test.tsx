@@ -18,7 +18,7 @@ describe('G05 applyFormFieldErrors 与 useAction 字段定位聚焦', () => {
       fields: [
         { field: 'new', message: '新密码不符合策略' },
         { field: 'config.issuer', message: '签发者地址无效' },
-        { field: 'bindings[0].targetEnvironment', message: '目标环境无效' },
+        { field: 'bindings[0].runTarget', message: '运行位置无效' },
       ],
     })
     let captured: Array<{ name: (string | number)[]; errors: string[] }> = []
@@ -39,11 +39,11 @@ describe('G05 applyFormFieldErrors 与 useAction 字段定位聚焦', () => {
     )
     expect(res.applied).toBe(3)
     expect(res.firstField).toEqual(['next'])
-    expect(res.fields).toEqual([['next'], ['issuer'], ['targetEnvironment']])
+    expect(res.fields).toEqual([['next'], ['issuer'], ['runTarget']])
     expect(captured).toEqual([
       { name: ['next'], errors: ['新密码不符合策略'] },
       { name: ['issuer'], errors: ['签发者地址无效'] },
-      { name: ['targetEnvironment'], errors: ['目标环境无效'] },
+      { name: ['runTarget'], errors: ['运行位置无效'] },
     ])
   })
 

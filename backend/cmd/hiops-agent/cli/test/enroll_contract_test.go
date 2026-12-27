@@ -91,7 +91,6 @@ func TestEnrollBinaryValidTicketFileAndPipeToMockEndpoint(t *testing.T) {
 			const (
 				enrollID = "enroll-cli-0001"
 				nodeID   = "node-cli-0001"
-				envSlug  = "staging"
 			)
 
 			var (
@@ -126,13 +125,12 @@ func TestEnrollBinaryValidTicketFileAndPipeToMockEndpoint(t *testing.T) {
 					claimedHash = in.CredentialHash
 					order = append(order, "enroll-claim")
 					_ = json.NewEncoder(w).Encode(agentproto.EnrollRecord{
-						ID:          enrollID,
-						NodeID:      nodeID,
-						Name:        hostname,
-						Address:     "127.0.0.1",
-						Environment: envSlug,
-						Status:      "claimed",
-						ExpiresAt:   time.Now().Add(15 * time.Minute).UTC(),
+						ID:        enrollID,
+						NodeID:    nodeID,
+						Name:      hostname,
+						Address:   "127.0.0.1",
+						Status:    "claimed",
+						ExpiresAt: time.Now().Add(15 * time.Minute).UTC(),
 					})
 				case agentproto.EnrollObservePath:
 					if r.Method != http.MethodPost || r.Header.Get("X-Node-ID") != nodeID {
@@ -156,13 +154,12 @@ func TestEnrollBinaryValidTicketFileAndPipeToMockEndpoint(t *testing.T) {
 					observedKey = cred
 					order = append(order, "enroll-observe")
 					_ = json.NewEncoder(w).Encode(agentproto.EnrollRecord{
-						ID:          enrollID,
-						NodeID:      nodeID,
-						Name:        hostname,
-						Address:     "127.0.0.1",
-						Environment: envSlug,
-						Status:      "online",
-						ExpiresAt:   time.Now().Add(15 * time.Minute).UTC(),
+						ID:        enrollID,
+						NodeID:    nodeID,
+						Name:      hostname,
+						Address:   "127.0.0.1",
+						Status:    "online",
+						ExpiresAt: time.Now().Add(15 * time.Minute).UTC(),
 					})
 				case "/agent/v1/claim":
 					if r.Method != http.MethodPost || r.Header.Get("X-Node-ID") != nodeID {
@@ -185,15 +182,14 @@ func TestEnrollBinaryValidTicketFileAndPipeToMockEndpoint(t *testing.T) {
 			defer srv.Close()
 
 			ticket := agentproto.EnrollTicket{
-				Version:     1,
-				Server:      srv.URL,
-				ID:          enrollID,
-				NodeID:      nodeID,
-				Name:        hostname,
-				Address:     "127.0.0.1",
-				Environment: envSlug,
-				ExpiresAt:   time.Now().Add(15 * time.Minute).UTC(),
-				Token:       cliSyntheticToken,
+				Version:   1,
+				Server:    srv.URL,
+				ID:        enrollID,
+				NodeID:    nodeID,
+				Name:      hostname,
+				Address:   "127.0.0.1",
+				ExpiresAt: time.Now().Add(15 * time.Minute).UTC(),
+				Token:     cliSyntheticToken,
 			}
 			ticketJSON, err := json.Marshal(ticket)
 			if err != nil {
@@ -320,15 +316,14 @@ func TestEnrollBinaryRejectsLegacyFlagsInvalidInputsAndDowngrade(t *testing.T) {
 
 	baseDir, stateDir := isolatedEnrollDir(t)
 	validTicket := agentproto.EnrollTicket{
-		Version:     1,
-		Server:      mockSrv.URL,
-		ID:          "enroll-neg-0001",
-		NodeID:      "node-neg-0001",
-		Name:        hostname,
-		Address:     "127.0.0.1",
-		Environment: "staging",
-		ExpiresAt:   time.Now().Add(15 * time.Minute).UTC(),
-		Token:       cliSyntheticToken,
+		Version:   1,
+		Server:    mockSrv.URL,
+		ID:        "enroll-neg-0001",
+		NodeID:    "node-neg-0001",
+		Name:      hostname,
+		Address:   "127.0.0.1",
+		ExpiresAt: time.Now().Add(15 * time.Minute).UTC(),
+		Token:     cliSyntheticToken,
 	}
 	validJSON, err := json.Marshal(validTicket)
 	if err != nil {
@@ -346,16 +341,15 @@ func TestEnrollBinaryRejectsLegacyFlagsInvalidInputsAndDowngrade(t *testing.T) {
 	writeExactModeFile(t, open0644, validJSON, 0644)
 
 	withStatusMap := map[string]any{
-		"version":     1,
-		"server":      mockSrv.URL,
-		"id":          validTicket.ID,
-		"nodeId":      validTicket.NodeID,
-		"name":        validTicket.Name,
-		"address":     validTicket.Address,
-		"environment": validTicket.Environment,
-		"status":      "issued",
-		"expiresAt":   validTicket.ExpiresAt,
-		"token":       cliSyntheticToken,
+		"version":   1,
+		"server":    mockSrv.URL,
+		"id":        validTicket.ID,
+		"nodeId":    validTicket.NodeID,
+		"name":      validTicket.Name,
+		"address":   validTicket.Address,
+		"status":    "issued",
+		"expiresAt": validTicket.ExpiresAt,
+		"token":     cliSyntheticToken,
 	}
 	withStatusBytes, err := json.Marshal(withStatusMap)
 	if err != nil {

@@ -23,7 +23,7 @@ func sum(text string) string {
 
 func fixture(task, payload, config string) *work {
 	return &work{ReleaseID: "R" + task, TaskID: task, Attempt: 1, LeaseToken: strings.Repeat("a", 64), LeaseSeconds: 75, Application: "catalog",
-		Environment: "staging", ArtifactID: "a1", Filename: "../ignored.zip", Size: int64(len(payload)), SHA256: sum(payload), Config: config, ConfigSHA256: sum(config), InstallKey: task}
+		ArtifactID: "a1", Filename: "../ignored.zip", Size: int64(len(payload)), SHA256: sum(payload), Config: config, ConfigSHA256: sum(config), InstallKey: task}
 }
 
 func TestInstallAndReplay(t *testing.T) {
@@ -63,7 +63,7 @@ func TestInstallAndReplay(t *testing.T) {
 		if current, err := a.VerifyCurrent(job); err != nil || !current {
 			t.Fatalf("current=%t, err=%v", current, err)
 		}
-		config, err := os.ReadFile(filepath.Join(a.Opts.Root, "catalog", "staging", "current", "config"))
+		config, err := os.ReadFile(filepath.Join(a.Opts.Root, "catalog", "current", "config"))
 		if err != nil || string(config) != job.Config {
 			t.Fatalf("config=%q, err=%v", config, err)
 		}
@@ -72,9 +72,9 @@ func TestInstallAndReplay(t *testing.T) {
 
 func TestRejectArchivePathsAndDigestMismatch(t *testing.T) {
 	w := fixture("t1", "first", "value=1")
-	w.Environment = "../other"
+	w.Application = "../other"
 	if validateWork(w) == nil {
-		t.Fatal("accepted invalid environment")
+		t.Fatal("accepted invalid application")
 	}
 	w = fixture("t1", "first", "value=1")
 	w.Config = "changed"

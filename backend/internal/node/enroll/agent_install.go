@@ -18,7 +18,7 @@ import (
 const NodeProvisionPath = "/nodes/{node}/provision"
 
 // NodeProvisionRequest is the request payload for POST
-// /environments/{project}/nodes/{node}/provision (P5-24 G01/G05).
+// /environments/{environment}/nodes/{node}/provision (P5-24 G01/G05).
 type NodeProvisionRequest struct {
 	Action  string `json:"action" label:"维护动作" desc:"Agent 安装、升级或卸载动作" required:"true" enum:"install,upgrade,uninstall"`
 	Version string `json:"version,omitempty" label:"目标发行版本" desc:"安装或升级时可选指定的候选发行版本，卸载时必须留空" maxLength:"64" pattern:"^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$"`
@@ -64,7 +64,7 @@ func (s *Service) submitNodeProvision(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	id, err := s.queueNodeProvision(r, r.PathValue("project"), actor.ID, nodeID, input.Action, input.Version)
+	id, err := s.queueNodeProvision(r, r.PathValue("environment"), actor.ID, nodeID, input.Action, input.Version)
 	if err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
@@ -97,9 +97,9 @@ func (s *Service) queueNodeProvision(r *http.Request, project, actor, node, acti
 }
 
 func (s *Service) QueueProvisionTx(ctx context.Context, tx *sql.Tx, project, actor, node, action, version string) (string, error) {
-	var name, address, environment, token string
-	err := tx.QueryRowContext(ctx, `SELECT name,coalesce(address,''),environment,token_hash FROM node_agents
- WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL FOR NO KEY UPDATE`, node, project).Scan(&name, &address, &environment, &token)
+	var name, address, token string
+	err := tx.QueryRowContext(ctx, `SELECT name,coalesce(address,''),token_hash FROM node_agents
+ WHERE id=$1 AND environment_id=$2 AND disabled_at IS NULL FOR NO KEY UPDATE`, node, project).Scan(&name, &address, &token)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", &httpx.ReleaseError{Status: 404, Message: "当前环境未登记此节点"}
 	}
@@ -108,7 +108,7 @@ func (s *Service) QueueProvisionTx(ctx context.Context, tx *sql.Tx, project, act
 	}
 	var spec agentproto.ProvisionCandidate
 	if action != "uninstall" {
-		err = tx.QueryRowContext(ctx, `SELECT version,digest FROM node_agent_candidates WHERE node_id=$1 AND project_id=$2
+		err = tx.QueryRowContext(ctx, `SELECT version,digest FROM node_agent_candidates WHERE node_id=$1 AND environment_id=$2
  AND token_hash=$3 AND ($4='' OR version=$4) ORDER BY received_at DESC,version DESC LIMIT 1`, node, project, token, version).
 			Scan(&spec.Version, &spec.Digest)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -134,9 +134,9 @@ func (s *Service) QueueProvisionTx(ctx context.Context, tx *sql.Tx, project, act
 		return "", err
 	}
 	id := store.UID()
-	_, err = tx.ExecContext(ctx, `INSERT INTO node_agent_installs(id,node_id,project_id,actor,node_name,node_address,
- node_environment,node_token_hash,action,version,digest,status)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,nullif($10,''),nullif($11,''),'queued')`, id, node, project, actor, name, address, environment, token, action, spec.Version, spec.Digest)
+	_, err = tx.ExecContext(ctx, `INSERT INTO node_agent_installs(id,node_id,environment_id,actor,node_name,node_address,
+ node_token_hash,action,version,digest,status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''),nullif($10,''),'queued')`, id, node, project, actor, name, address, token, action, spec.Version, spec.Digest)
 	if err == nil {
 		err = auditpkg.Record(ctx, tx, project, actor, "node.provision."+action, node)
 	}
@@ -150,12 +150,12 @@ func (s *Service) readNodeProvision(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
-	ctx, id, project, node := r.Context(), r.PathValue("id"), r.PathValue("project"), r.PathValue("node")
+	ctx, id, project, node := r.Context(), r.PathValue("id"), r.PathValue("environment"), r.PathValue("node")
 	var action, state, version, digest, observed string
 	err := s.DB.QueryRowContext(ctx, `SELECT action,CASE WHEN status='leased' AND lease_until<clock_timestamp()
  THEN 'expired' ELSE status END,coalesce(version,''),coalesce(digest,''),coalesce(observed_digest,'')
  FROM node_agent_installs
- WHERE id=$1 AND project_id=$2 AND node_id=$3`, id, project, node).
+ WHERE id=$1 AND environment_id=$2 AND node_id=$3`, id, project, node).
 		Scan(&action, &state, &version, &digest, &observed)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "当前环境不存在此节点任务")
@@ -185,8 +185,8 @@ func (s *Service) receiveNodeAgentCandidate(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `INSERT INTO node_agent_candidates(node_id,project_id,token_hash,version,digest)
- SELECT n.id,n.project_id,n.token_hash,$2,$3 FROM node_agents n WHERE n.id=$1
+	res, err := tx.ExecContext(ctx, `INSERT INTO node_agent_candidates(node_id,environment_id,token_hash,version,digest)
+ SELECT n.id,n.environment_id,n.token_hash,$2,$3 FROM node_agents n WHERE n.id=$1
  ON CONFLICT(node_id,version) DO UPDATE SET token_hash=excluded.token_hash,received_at=clock_timestamp()
  WHERE node_agent_candidates.digest=excluded.digest`, agent.ID, in.Version, in.Digest)
 	if err != nil {
@@ -212,9 +212,9 @@ func (s *Service) receiveNodeAgentCandidate(w http.ResponseWriter, r *http.Reque
 const validProvisionTarget = `
  EXISTS(SELECT 1 FROM node_agents n
   JOIN iam_users u ON u.id=q.actor AND u.account_status='active'
-  LEFT JOIN iam_memberships m ON m.project_id=n.project_id AND m.user_id=u.id
- WHERE n.id=q.node_id AND n.project_id=q.project_id AND n.disabled_at IS NULL AND n.name=q.node_name
- AND coalesce(n.address,'')=q.node_address AND n.environment=q.node_environment AND n.token_hash=q.node_token_hash
+  LEFT JOIN iam_memberships m ON m.environment_id=n.environment_id AND m.user_id=u.id
+ WHERE n.id=q.node_id AND n.environment_id=q.environment_id AND n.disabled_at IS NULL AND n.name=q.node_name
+ AND coalesce(n.address,'')=q.node_address AND n.token_hash=q.node_token_hash
  AND (u.is_admin OR m.role='admin'))`
 
 const ProvisionInFlightClause = `status='leased' AND lease_until>=clock_timestamp()`
@@ -228,7 +228,7 @@ func ProvisionInFlight(ctx context.Context, tx *sql.Tx, node string) (bool, erro
 
 func (s *Service) expireNodeProvision(ctx context.Context, tx *sql.Tx, project, node string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE node_agent_installs SET status='expired',finished_at=clock_timestamp()
- WHERE project_id=$1 AND node_id=$2
+ WHERE environment_id=$1 AND node_id=$2
  AND ((status='queued' AND created_at<clock_timestamp()-interval '15 minutes')
  OR (status='leased' AND lease_until<clock_timestamp()))`, project, node)
 	return err
@@ -255,7 +255,7 @@ func (s *Service) claimNodeProvision(w http.ResponseWriter, r *http.Request) {
 	var work agentproto.ProvisionWork
 	err = tx.QueryRowContext(ctx, `UPDATE node_agent_installs q SET status='leased',lease_hash=$3,
  claimed_at=clock_timestamp(),lease_until=clock_timestamp()+interval '75 seconds'
- WHERE q.node_id=$1 AND q.project_id=$2 AND q.status='queued'
+ WHERE q.node_id=$1 AND q.environment_id=$2 AND q.status='queued'
  AND `+validProvisionTarget+`
  AND NOT EXISTS(SELECT 1 FROM release_tasks t WHERE t.node_id=q.node_id AND t.status='running')
  AND NOT EXISTS(SELECT 1 FROM node_service_operations l WHERE l.node_id=q.node_id AND l.status IN ('queued','leased'))
@@ -294,8 +294,8 @@ func (s *Service) observeNodeAgentBoot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `INSERT INTO node_agent_boot_observations(node_id,project_id,token_hash,nonce_hash,digest)
- SELECT n.id,n.project_id,n.token_hash,$2,$3 FROM node_agents n WHERE n.id=$1
+	_, err = tx.ExecContext(ctx, `INSERT INTO node_agent_boot_observations(node_id,environment_id,token_hash,nonce_hash,digest)
+ SELECT n.id,n.environment_id,n.token_hash,$2,$3 FROM node_agents n WHERE n.id=$1
  ON CONFLICT(node_id,nonce_hash) DO NOTHING`, agent.ID, release.ReleaseHash([]byte(in.Nonce)), in.Digest)
 	if err == nil {
 		err = tx.Commit()
@@ -327,15 +327,15 @@ func (s *Service) finishNodeProvision(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	id, nonce := r.PathValue("id"), bootObservationKey(in.Nonce)
 	res, err := tx.ExecContext(ctx, `UPDATE node_agent_installs q SET status=$5,observed_digest=nullif($6,''),finished_at=clock_timestamp()
- WHERE id=$1 AND node_id=$2 AND project_id=$3 AND status='leased' AND lease_hash=$4 AND lease_until>=clock_timestamp()
+ WHERE id=$1 AND node_id=$2 AND environment_id=$3 AND status='leased' AND lease_hash=$4 AND lease_until>=clock_timestamp()
  AND `+validProvisionTarget+`
  AND (($5='failed' AND $6='' AND $7='') OR ($5='succeeded' AND q.action='uninstall' AND $6='' AND $7='') OR
  ((($5='succeeded' AND q.action IN('install','upgrade') AND $6=q.digest) OR
  ($5='rolled_back' AND q.action='upgrade' AND $6<>q.digest AND EXISTS(
- SELECT 1 FROM node_agent_boot_observations old WHERE old.node_id=q.node_id AND old.project_id=q.project_id
+ SELECT 1 FROM node_agent_boot_observations old WHERE old.node_id=q.node_id AND old.environment_id=q.environment_id
  AND old.token_hash=q.node_token_hash AND old.digest=$6 AND old.observed_at<q.claimed_at)))
  AND $7<>'' AND EXISTS(SELECT 1 FROM node_agent_boot_observations b
- WHERE b.node_id=q.node_id AND b.project_id=q.project_id AND b.token_hash=q.node_token_hash
+ WHERE b.node_id=q.node_id AND b.environment_id=q.environment_id AND b.token_hash=q.node_token_hash
  AND b.nonce_hash=$7 AND b.digest=$6 AND b.observed_at>=q.claimed_at)))`, id, agent.ID, agent.Project, release.ReleaseHash([]byte(in.Lease)), in.Status, in.Digest, nonce)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
@@ -351,7 +351,7 @@ func (s *Service) finishNodeProvision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Status == "succeeded" && in.Digest == "" {
-		if _, err = tx.ExecContext(ctx, "UPDATE node_agents SET last_seen=NULL WHERE id=$1 AND project_id=$2", agent.ID, agent.Project); err != nil {
+		if _, err = tx.ExecContext(ctx, "UPDATE node_agents SET last_seen=NULL WHERE id=$1 AND environment_id=$2", agent.ID, agent.Project); err != nil {
 			httpx.RespondReleaseError(w, err)
 			return
 		}

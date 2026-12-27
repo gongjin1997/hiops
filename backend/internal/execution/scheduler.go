@@ -22,9 +22,9 @@ func (s *Service) RegisterScheduledTasks(r *scheduler.Runner) error {
 		PollInterval: cfg.PollInterval,
 		Lease:        30 * time.Second,
 		ListEnvs: func(ctx context.Context) []string {
-			rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT env_id FROM exec_runs
+			rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT environment_id FROM exec_runs
  WHERE status IN ('pending','running','unconfirmed') AND due <= clock_timestamp()
- ORDER BY env_id LIMIT 128`)
+ ORDER BY environment_id LIMIT 128`)
 			if err != nil {
 				return nil
 			}
@@ -43,7 +43,7 @@ func (s *Service) RegisterScheduledTasks(r *scheduler.Runner) error {
 		},
 		HasWork: func(ctx context.Context, envID string) bool {
 			return scheduler.QueryExists(ctx, s.DB,
-				`SELECT 1 FROM exec_runs WHERE env_id=$1 AND status IN ('pending','running','unconfirmed') AND due <= clock_timestamp()`,
+				`SELECT 1 FROM exec_runs WHERE environment_id=$1 AND status IN ('pending','running','unconfirmed') AND due <= clock_timestamp()`,
 				envID)
 		},
 		Run: func(ctx context.Context, envID string) (bool, error) {

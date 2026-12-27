@@ -26,7 +26,7 @@ func (p Plan) directory(ctx context.Context, tx *sql.Tx, env string, lock bool) 
 	if p.Collection == nil || p.Collection.DirectoryID == "" {
 		return "", nil
 	}
-	query := `SELECT root_path,revision FROM ops_collection_directories WHERE env_id=$1 AND id=$2 AND revoked_at IS NULL`
+	query := `SELECT root_path,revision FROM ops_collection_directories WHERE environment_id=$1 AND id=$2 AND revoked_at IS NULL`
 	if lock {
 		query += " FOR SHARE"
 	}

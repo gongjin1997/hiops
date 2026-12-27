@@ -292,9 +292,6 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 		if b.ServiceName == "" {
 			return SitePlanView{}, httpx.Rejection("服务绑定缺少 serviceName")
 		}
-		if b.TargetEnvironment == "" {
-			b.TargetEnvironment = "staging"
-		}
 		if b.Replicas <= 0 {
 			if len(b.Hosts) > 0 {
 				b.Replicas = len(b.Hosts)
@@ -305,7 +302,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 		var prior ServiceBinding
 		var oldSpec []byte
 		err := tx.QueryRowContext(ctx, `SELECT id,updated_at,replicas,spec FROM delivery_site_service_bindings
- WHERE env_id=$1 AND product=$2 AND service_name=$3 FOR UPDATE`, envID, req.Product, b.ServiceName).Scan(&prior.ID, &prior.UpdatedAt, &prior.Replicas, &oldSpec)
+ WHERE environment_id=$1 AND product=$2 AND service_name=$3 FOR UPDATE`, envID, req.Product, b.ServiceName).Scan(&prior.ID, &prior.UpdatedAt, &prior.Replicas, &oldSpec)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return SitePlanView{}, err
 		}
@@ -329,20 +326,20 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 			specJSON = []byte("{}")
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_site_service_bindings(
- id, env_id, product, service_name, target_environment, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now())
-ON CONFLICT(env_id, product, service_name) DO UPDATE SET
- target_environment=EXCLUDED.target_environment, hosts=EXCLUDED.hosts, dynamic_group_id=EXCLUDED.dynamic_group_id,
+ id, environment_id, product, service_name, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
+ON CONFLICT(environment_id, product, service_name) DO UPDATE SET
+ hosts=EXCLUDED.hosts, dynamic_group_id=EXCLUDED.dynamic_group_id,
  replicas=EXCLUDED.replicas, spec=EXCLUDED.spec, port=EXCLUDED.port, work_path=EXCLUDED.work_path,
  updated_by=EXCLUDED.updated_by, updated_at=now()`,
-			store.UID(), envID, req.Product, b.ServiceName, b.TargetEnvironment, hostsJSON, strings.TrimSpace(b.DynamicGroupID),
+			store.UID(), envID, req.Product, b.ServiceName, hostsJSON, strings.TrimSpace(b.DynamicGroupID),
 			b.Replicas, specJSON, b.Port, strings.TrimSpace(b.WorkPath), actorID,
 		); err != nil {
 			return SitePlanView{}, err
 		}
 		if next := resourceRevision(b.Replicas, b.Spec); next != "" && next != previous {
 			_, err = tx.ExecContext(ctx, `INSERT INTO delivery_param_history(
- id,env_id,category,scope,service_name,param_key,action,old_value,new_value,description,actor_id,actor_name,created_at)
+ id,environment_id,category,scope,service_name,param_key,action,old_value,new_value,description,actor_id,actor_name,created_at)
  VALUES($1,$2,'spec',$3,$4,'工程规格与容量',$5,$6,$7,$8,$9,$10,clock_timestamp())`,
 				store.UID(), envID, req.Product, b.ServiceName, action, previous, next, req.VersionID, actorID, actorName)
 			if err != nil {
@@ -367,7 +364,7 @@ ON CONFLICT(env_id, product, service_name) DO UPDATE SET
 		var priorRaw string
 		var priorSens bool
 		priorErr := tx.QueryRowContext(ctx, `SELECT value_text, sensitive FROM delivery_site_param_values
- WHERE env_id=$1 AND product=$2 AND scope=$3 AND service_name=$4 AND param_key=$5`,
+ WHERE environment_id=$1 AND product=$2 AND scope=$3 AND service_name=$4 AND param_key=$5`,
 			envID, req.Product, scope, p.Service, p.Key).Scan(&priorRaw, &priorSens)
 		existed := priorErr == nil
 		storedVal := p.Value
@@ -379,9 +376,9 @@ ON CONFLICT(env_id, product, service_name) DO UPDATE SET
 			storedVal = enc
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_site_param_values(
- id, env_id, product, scope, service_name, param_key, value_text, sensitive, updated_by, updated_at
+ id, environment_id, product, scope, service_name, param_key, value_text, sensitive, updated_by, updated_at
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
-ON CONFLICT(env_id, product, scope, service_name, param_key) DO UPDATE SET
+ON CONFLICT(environment_id, product, scope, service_name, param_key) DO UPDATE SET
  value_text=EXCLUDED.value_text, sensitive=EXCLUDED.sensitive, updated_by=EXCLUDED.updated_by, updated_at=now()`,
 			store.UID(), envID, req.Product, scope, p.Service, p.Key, storedVal, isSens, actorID,
 		); err != nil {
@@ -405,7 +402,7 @@ ON CONFLICT(env_id, product, scope, service_name, param_key) DO UPDATE SET
 			histActor = actorID
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_param_history(
- id, env_id, category, scope, service_name, param_key, action, old_value, new_value, sensitive, description, actor_id, actor_name, created_at
+ id, environment_id, category, scope, service_name, param_key, action, old_value, new_value, sensitive, description, actor_id, actor_name, created_at
 ) VALUES($1,$2,'site_plan',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now())`,
 			store.UID(), envID, scope, p.Service, p.Key, histAction, oldDisp, newDisp, isSens, req.Product, actorID, histActor); err != nil {
 			return SitePlanView{}, err
@@ -449,7 +446,7 @@ type ParamSnapshotEntry struct {
 
 func (s *Service) loadPlainParamMapTx(ctx context.Context, tx *sql.Tx, envID, product string) (map[string]string, []ParamSnapshotEntry, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT scope, service_name, param_key, value_text, sensitive
-FROM delivery_site_param_values WHERE env_id=$1 AND product=$2 ORDER BY scope, service_name, param_key`, envID, product)
+FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2 ORDER BY scope, service_name, param_key`, envID, product)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -570,15 +567,15 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 		Certificates:       []SiteCertificate{},
 	}
 
-	bRows, err := s.DB.QueryContext(ctx, `SELECT id, env_id, product, service_name, target_environment, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
-FROM delivery_site_service_bindings WHERE env_id=$1 AND ($2='' OR product=$2) ORDER BY service_name`, envID, product)
+	bRows, err := s.DB.QueryContext(ctx, `SELECT id, environment_id, product, service_name, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
+FROM delivery_site_service_bindings WHERE environment_id=$1 AND ($2='' OR product=$2) ORDER BY service_name`, envID, product)
 	if err != nil {
 		return SitePlanView{}, err
 	}
 	for bRows.Next() {
 		var b ServiceBinding
 		var hostsRaw, specRaw []byte
-		if err := bRows.Scan(&b.ID, &b.EnvID, &b.Product, &b.ServiceName, &b.TargetEnvironment, &hostsRaw, &b.DynamicGroupID, &b.Replicas, &specRaw, &b.Port, &b.WorkPath, &b.UpdatedBy, &b.UpdatedAt); err != nil {
+		if err := bRows.Scan(&b.ID, &b.EnvID, &b.Product, &b.ServiceName, &hostsRaw, &b.DynamicGroupID, &b.Replicas, &specRaw, &b.Port, &b.WorkPath, &b.UpdatedBy, &b.UpdatedAt); err != nil {
 			bRows.Close()
 			return SitePlanView{}, err
 		}
@@ -602,7 +599,7 @@ FROM delivery_site_service_bindings WHERE env_id=$1 AND ($2='' OR product=$2) OR
 	}
 
 	pRows, err := s.DB.QueryContext(ctx, `SELECT scope, service_name, param_key, value_text, sensitive, updated_at
-FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER BY scope, service_name, param_key`, envID, product)
+FROM delivery_site_param_values WHERE environment_id=$1 AND ($2='' OR product=$2) ORDER BY scope, service_name, param_key`, envID, product)
 	if err != nil {
 		return SitePlanView{}, &paramReadError{err}
 	}
@@ -668,9 +665,9 @@ func (s *Service) UpsertCertificate(ctx context.Context, envID string, in SiteCe
 		return SiteCertificate{}, httpx.Rejection("证书名称与到期时间（expiresAt）必填")
 	}
 	id := store.UID()
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO delivery_site_certificates(id, env_id, name, service_name, subject, expires_at, updated_by, updated_at)
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO delivery_site_certificates(id, environment_id, name, service_name, subject, expires_at, updated_by, updated_at)
 VALUES($1,$2,$3,$4,$5,$6,$7,now())
-ON CONFLICT(env_id, name) DO UPDATE SET
+ON CONFLICT(environment_id, name) DO UPDATE SET
  service_name=EXCLUDED.service_name, subject=EXCLUDED.subject, expires_at=EXCLUDED.expires_at, updated_by=EXCLUDED.updated_by, updated_at=now()`,
 		id, envID, in.Name, strings.TrimSpace(in.ServiceName), strings.TrimSpace(in.Subject), in.ExpiresAt.UTC(), actorID,
 	); err != nil {
@@ -693,8 +690,8 @@ ON CONFLICT(env_id, name) DO UPDATE SET
 
 // ListCertificates lists all site certificates with live expiry countdown & warning status.
 func (s *Service) ListCertificates(ctx context.Context, envID string) ([]SiteCertificate, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, env_id, name, service_name, subject, expires_at, updated_by, updated_at
-FROM delivery_site_certificates WHERE env_id=$1 ORDER BY expires_at ASC, name ASC`, envID)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, environment_id, name, service_name, subject, expires_at, updated_by, updated_at
+FROM delivery_site_certificates WHERE environment_id=$1 ORDER BY expires_at ASC, name ASC`, envID)
 	if err != nil {
 		return nil, err
 	}

@@ -57,10 +57,8 @@ func init() {
 	})
 }
 
-// Environment names a target within the project selected by the route.
 type ConfigLabelCreateRequest struct {
 	Name        string `json:"name" label:"标签名称" required:"true" minLength:"1" pattern:"\\S"`
-	Environment string `json:"environment" label:"目标环境"`
 	Description string `json:"description" label:"说明"`
 }
 
@@ -111,7 +109,7 @@ func registerLabelMasterContracts() {
 		}
 	}
 	const emptyText = "省略、传入 null 或空字符串时均保存为空字符串。"
-	optionalText("ConfigLabelCreateRequest", emptyText, "environment", "description")
+	optionalText("ConfigLabelCreateRequest", emptyText, "description")
 	optionalText("MasterDataWriteRequest", emptyText+"PUT 更新时这三种输入都会清空原值。", "parentId", "code", "description")
 	openapi.ReflectSchema(ConfigLabelCreateResponse{}, schemas)
 	openapi.ReflectSchema(MasterDataWriteResponse{}, schemas)
@@ -121,7 +119,7 @@ func registerLabelMasterContracts() {
 		model["required"] = slices.Sorted(maps.Keys(fields))
 		fields[date].(map[string]any)["format"] = "date-time"
 	}
-	const base = "/environments/{project}"
+	const base = "/environments/{environment}"
 	openapi.RegisterFragment(openapi.Fragment{
 		Name:    "config_label_master_writes",
 		Schemas: schemas,
@@ -145,7 +143,7 @@ func labelMasterField(fe *httpx.FieldErrors, field, label, value string, require
 	return value
 }
 
-// V1API exposes canonical /api/v1/environments/{project}/config-center/* and /master-data* (P5-08).
+// V1API exposes canonical /api/v1/environments/{environment}/config-center/* and /master-data* (P5-08).
 type V1API struct {
 	ControlDB     *sql.DB
 	CredentialKey string
@@ -160,14 +158,13 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 	if a.Routes == nil {
 		return
 	}
-	p := "/environments/{project}"
+	p := "/environments/{environment}"
 	register := func(method, sub, permission, summary string, h http.HandlerFunc, request, response any) {
 		httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 			Method:     method,
 			Pattern:    p + sub,
 			Permission: permission,
 			Scope:      httpx.ScopeEnvironment,
-			EnvParam:   "project",
 			Tag:        "config",
 			Summary:    summary,
 			Request:    request, NoRequestBody: sub == "/config-center/items/{id}/reveal",
@@ -233,7 +230,7 @@ func (a V1API) handleListLabels(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	envDB, _, err := a.OpenEnvDB(r.Context(), r.PathValue("project"))
+	envDB, _, err := a.OpenEnvDB(r.Context(), r.PathValue("environment"))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -272,7 +269,7 @@ func (a V1API) handleCreateLabel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	envID := r.PathValue("project")
+	envID := r.PathValue("environment")
 	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -284,7 +281,6 @@ func (a V1API) handleCreateLabel(w http.ResponseWriter, r *http.Request) {
 	}
 	var fe httpx.FieldErrors
 	in.Name = labelMasterField(&fe, "name", "配置标签名称", in.Name, true)
-	in.Environment = labelMasterField(&fe, "environment", "目标环境", in.Environment, false)
 	in.Description = labelMasterField(&fe, "description", "说明", in.Description, false)
 	if fe.Any() {
 		httpx.FailFields(w, fe.List())
@@ -313,7 +309,7 @@ func (a V1API) handleDeleteLabel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	envID, id := r.PathValue("project"), strings.TrimSpace(r.PathValue("id"))
+	envID, id := r.PathValue("environment"), strings.TrimSpace(r.PathValue("id"))
 	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -442,7 +438,7 @@ func (a V1API) handleListItems(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	envDB, _, err := a.OpenEnvDB(r.Context(), r.PathValue("project"))
+	envDB, _, err := a.OpenEnvDB(r.Context(), r.PathValue("environment"))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -450,10 +446,10 @@ func (a V1API) handleListItems(w http.ResponseWriter, r *http.Request) {
 	labelID := strings.TrimSpace(r.URL.Query().Get("labelId"))
 	rows, err := envDB.QueryContext(r.Context(), `SELECT i.id, i.payload,
  coalesce((SELECT max(h.revision) FROM config_item_histories h
- WHERE h.project_id=$2 AND h.conf_id=i.id),0)
+ WHERE h.environment_id=$2 AND h.conf_id=i.id),0)
  FROM config_items i
 WHERE ($1='' OR payload->>'confId'=$1 OR payload->>'labelId'=$1)
-ORDER BY sequence DESC LIMIT 200`, labelID, r.PathValue("project"))
+ORDER BY sequence DESC LIMIT 200`, labelID, r.PathValue("environment"))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -650,7 +646,7 @@ func init() {
 	response["if"] = configItemSensitivity(true)
 	response["then"] = map[string]any{"properties": map[string]any{"value": map[string]any{"const": ""}}}
 	fields["updatedAt"].(map[string]any)["format"] = "date-time"
-	const base = "/environments/{project}/config-center/items"
+	const base = "/environments/{environment}/config-center/items"
 	const result = "ConfigItemWriteResponse"
 	openapi.RegisterFragment(openapi.Fragment{
 		Name:    "config_item_writes",
@@ -716,7 +712,7 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	envID := r.PathValue("project")
+	envID := r.PathValue("environment")
 	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -824,7 +820,7 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 	}
 	// 和列表取同一修订号。先锁目标行再核对，避免预览或冲突重读后发生的写入被旧稿覆盖。
 	var nextRev int
-	if err := tx.QueryRowContext(r.Context(), `SELECT coalesce(max(revision),0)+1 FROM config_item_histories WHERE project_id=$1 AND conf_id=$2`, envID, id).Scan(&nextRev); err != nil {
+	if err := tx.QueryRowContext(r.Context(), `SELECT coalesce(max(revision),0)+1 FROM config_item_histories WHERE environment_id=$1 AND conf_id=$2`, envID, id).Scan(&nextRev); err != nil {
 		itemWriteError(w, err)
 		return
 	}
@@ -999,8 +995,8 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 		histBody["value"] = in.Value
 	}
 	histRaw, _ := json.Marshal(histBody)
-	if _, err := tx.ExecContext(r.Context(), `INSERT INTO config_item_histories(project_id, conf_id, environment, tag, revision, body, actor)
-VALUES($1, $2, $3, $4, $5, $6::jsonb, $7)`, envID, id, envID, labelID, nextRev, string(histRaw), actor.ID); err != nil {
+	if _, err := tx.ExecContext(r.Context(), `INSERT INTO config_item_histories(environment_id, conf_id, revision, body, actor)
+VALUES($1, $2, $3, $4::jsonb, $5)`, envID, id, nextRev, string(histRaw), actor.ID); err != nil {
 		itemWriteError(w, err)
 		return
 	}
@@ -1025,7 +1021,7 @@ func (a V1API) handleDeleteItem(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	envID, id := r.PathValue("project"), strings.TrimSpace(r.PathValue("id"))
+	envID, id := r.PathValue("environment"), strings.TrimSpace(r.PathValue("id"))
 	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -1053,7 +1049,7 @@ func (a V1API) handleListItemHistory(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	envID, id := r.PathValue("project"), strings.TrimSpace(r.PathValue("id"))
+	envID, id := r.PathValue("environment"), strings.TrimSpace(r.PathValue("id"))
 	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -1079,7 +1075,7 @@ func (a V1API) handleListItemHistory(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rows, err := envDB.QueryContext(r.Context(), `SELECT revision, body, actor, created_at FROM config_item_histories
-WHERE project_id=$1 AND conf_id=$2 ORDER BY revision DESC LIMIT 100`, envID, id)
+WHERE environment_id=$1 AND conf_id=$2 ORDER BY revision DESC LIMIT 100`, envID, id)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -1116,7 +1112,7 @@ func (a V1API) handleRevealItem(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	envID, id := r.PathValue("project"), strings.TrimSpace(r.PathValue("id"))
+	envID, id := r.PathValue("environment"), strings.TrimSpace(r.PathValue("id"))
 	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -1163,7 +1159,7 @@ func (a V1API) handleUpsertMasterData(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	envID := r.PathValue("project")
+	envID := r.PathValue("environment")
 	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)

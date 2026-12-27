@@ -76,7 +76,7 @@ func (s *Service) ResolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, proje
 func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand string) (execpkg.Target, error) {
 	// 1. Hosts with hiops-agent
 	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,'') FROM node_agents
- WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND (id=$2 OR name=$2 OR address=$2)
+ WHERE environment_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND (id=$2 OR name=$2 OR address=$2)
  ORDER BY id ASC LIMIT 2`, project, cand)
 	if err != nil {
 		return execpkg.Target{}, err
@@ -88,7 +88,6 @@ func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand stri
 			rows.Close()
 			return execpkg.Target{}, err
 		}
-		t.Environment = project
 		nodeMatches = append(nodeMatches, t)
 	}
 	if err = rows.Err(); err != nil {
@@ -119,7 +118,6 @@ func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand stri
 			cmdbRows.Close()
 			return execpkg.Target{}, err
 		}
-		t.Environment = project
 		cmdbMatches = append(cmdbMatches, t)
 	}
 	if err = cmdbRows.Err(); err != nil {
@@ -454,7 +452,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 			detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			_, _ = s.DB.ExecContext(detached, `UPDATE observe_check_runs SET status='failed',finished_at=clock_timestamp(),
-            summary='堆栈检查结果未确认' WHERE project_id=$1 AND id=$2 AND status='running'`, project, run.ID)
+            summary='堆栈检查结果未确认' WHERE environment_id=$1 AND id=$2 AND status='running'`, project, run.ID)
 		}()
 	}
 

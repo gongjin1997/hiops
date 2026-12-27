@@ -7,7 +7,7 @@ import {
   EnvironmentDetailPage,
   EnvironmentStoragePage,
 } from './pages/EnvironmentDetailPage'
-import { ReleaseSettingsEntry } from './sections/ReleaseSettingsEntry'
+import { AppsEntry } from './sections/AppsEntry'
 import { MembersEntry } from './sections/EnvMembersSection'
 import { EnvironmentsPage } from './pages/EnvironmentsPage'
 import { IntegrationsPage } from './pages/IntegrationsPage'
@@ -54,8 +54,8 @@ export function Component() {
         element={
           section === 'members' ? (
             <MembersEntry platform={<EnvironmentDetailPage />} />
-          ) : section === 'targets' || section === 'apps' ? (
-            <ReleaseSettingsEntry section={section} platform={platform} />
+          ) : section === 'apps' ? (
+            <AppsEntry platform={platform} />
           ) : (
             platform
           )

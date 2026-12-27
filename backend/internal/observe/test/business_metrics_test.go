@@ -37,7 +37,7 @@ func TestObserveBusinessMetricsOverviewAndAuditP512Postgres(t *testing.T) {
 		{"run-unconf-1", "unconfirmed", 120},
 		{"run-manual-1", "manual_intervention", 300},
 	} {
-		if _, err := h.DB.Exec(`INSERT INTO exec_runs(id, env_id, kind, name, status, actor, created_at, updated_at)
+		if _, err := h.DB.Exec(`INSERT INTO exec_runs(id, environment_id, kind, name, status, actor, created_at, updated_at)
 VALUES($1,$2,'delivery_plan',$3,$4,'initial-admin',now()-($5 * interval '1 second'),now())`,
 			row.id, envID, "metric-"+row.id, row.status, row.ageSec); err != nil {
 			t.Fatalf("seed exec_run %s: %v", row.id, err)
@@ -45,14 +45,14 @@ VALUES($1,$2,'delivery_plan',$3,$4,'initial-admin',now()-($5 * interval '1 secon
 	}
 
 	// Seed 1 failed latest precheck run (and 1 older failed run for same version that should be deduplicated by DISTINCT ON).
-	if _, err := h.DB.Exec(`INSERT INTO delivery_precheck_runs(id, env_id, product, version_id, status, gate_satisfied, failed_count, created_at)
+	if _, err := h.DB.Exec(`INSERT INTO delivery_precheck_runs(id, environment_id, product, version_id, status, gate_satisfied, failed_count, created_at)
 VALUES('pc-old',$1,'sample-erp','ver-1','failed',false,2,now()-interval '2 hours'),
       ('pc-new',$1,'sample-erp','ver-1','failed',false,1,now()-interval '5 minutes')`, envID); err != nil {
 		t.Fatalf("seed delivery_precheck_runs: %v", err)
 	}
 
 	// Seed live inventory across host + container services & versions.
-	if _, err := h.DB.Exec(`INSERT INTO delivery_live_inventory(env_id, service_name, target_key, target_kind, product, version, running_replicas)
+	if _, err := h.DB.Exec(`INSERT INTO delivery_live_inventory(environment_id, service_name, target_key, target_kind, product, version, running_replicas)
 VALUES($1,'order-api','node-1','host','sample-erp','1.0.0',1),
       ($1,'order-api','node-2','host','sample-erp','1.1.0',1),
       ($1,'gateway-k8s','container:gateway-k8s','container','sample-erp','1.1.0',4)`, envID); err != nil {
@@ -60,7 +60,7 @@ VALUES($1,'order-api','node-1','host','sample-erp','1.0.0',1),
 	}
 
 	// Seed one Track-2 delivery project for overview recentDeliveries.
-	if _, err := h.DB.Exec(`INSERT INTO delivery_v2_projects(id, env_id, name, product, scenario, target_version, status, created_by)
+	if _, err := h.DB.Exec(`INSERT INTO delivery_v2_projects(id, environment_id, name, product, scenario, target_version, status, created_by)
 VALUES('proj-ov-1',$1,'首页交付记录','sample-erp','deploy','1.1.0','running','initial-admin')`, envID); err != nil {
 		t.Fatalf("seed delivery_v2_projects: %v", err)
 	}

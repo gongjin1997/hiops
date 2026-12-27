@@ -20,7 +20,7 @@ type periodicCheckPayload struct {
 // ProduceDuePeriodicChecks scans active periodic service checks whose period has
 // elapsed and enqueues one deduplicated scheduler task per due check.
 func ProduceDuePeriodicChecks(ctx context.Context, db *sql.DB) error {
-	rows, err := db.QueryContext(ctx, `SELECT project_id, id
+	rows, err := db.QueryContext(ctx, `SELECT environment_id, id
 FROM observe_checks
 WHERE scope_type = 'periodic'
   AND status = 'active'

@@ -44,17 +44,13 @@ export function DeployFields({
     enabled: deploy,
     queryFn: ({ signal }) => sources(env, signal),
   })
-  const target = value.environment
   const app = value.application
-  const known =
-    !base.error &&
-    base.data?.targets.some((t) => t.id === target) &&
-    base.data.apps.some((a) => a.id === app)
+  const known = !base.error && base.data?.apps.some((a) => a.id === app)
   const catalog = useQuery({
     ...fresh,
-    queryKey: [env, 'release', 'fixed', key, target, app],
-    enabled: deploy && !!target && !!known,
-    queryFn: ({ signal }) => inputs(env, target, signal, app),
+    queryKey: [env, 'release', 'fixed', key, app],
+    enabled: deploy && !!known,
+    queryFn: ({ signal }) => inputs(env, signal, app),
   })
   if (!deploy) return <Notice type="warning">{L.denied}</Notice>
   const baseData = !base.error && !base.isFetching ? base.data : undefined
@@ -99,11 +95,7 @@ export function DeployFields({
       {groupError && <Notice type="error">{groupError}</Notice>}
       {err && <Notice type="error">{message(err)}</Notice>}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Hint>
-          {override
-            ? value.application + ' · ' + value.environment + ' · ' + value.name
-            : L.chooseTarget}
-        </Hint>
+        <Hint>{override ? value.application + ' · ' + value.name : L.chooseApp}</Hint>
         <Button
           variant="outline"
           disabled={busy || base.isFetching || catalog.isFetching}
@@ -147,21 +139,6 @@ export function DeployFields({
                     })
                   }}
                   options={options(baseData?.apps)}
-                />
-              </Field>
-            </div>
-            <div className="col-span-12 min-w-0 lg:col-span-6">
-              <Field required label={L.target} data-field="environment" error={fe('environment')}>
-                <Select
-                  aria-label={L.target}
-                  disabled={blocked}
-                  value={target || undefined}
-                  searchable
-                  aria-invalid={!!fe('environment')}
-                  options={options(baseData?.targets)}
-                  onChange={(environment) =>
-                    update({ environment, nodeIds: [], configVersionId: '' })
-                  }
                 />
               </Field>
             </div>
@@ -238,7 +215,6 @@ export function DeployFields({
       {items && (!items.history.length || !items.nodes.length) ? (
         <Notice type="warning">{L.empty}</Notice>
       ) : baseData &&
-        target &&
         app &&
         (!known ||
           (items &&
@@ -332,7 +308,7 @@ export function EffectiveBindings({
       {values.map(({ key, release }) => (
         <div key={key}>
           <strong>
-            {key} · {release.application} · {release.environment}
+            {key} · {release.application}
           </strong>
           {fields.map((field) => (
             <div key={field}>

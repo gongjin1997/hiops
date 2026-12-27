@@ -106,9 +106,9 @@ func TestB10DynamicOverallTimeoutAndOverridePostgres(t *testing.T) {
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b10-prod", "versionId": ver.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "svc-m1", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
-			{"serviceName": "svc-m2", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
-			{"serviceName": "svc-m3", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "svc-m1", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "svc-m2", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "svc-m3", "hosts": []string{nodeName}, "replicas": 1},
 		},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
@@ -210,7 +210,7 @@ func TestB11RollingBatchesFailStopAndBatchSize2Postgres(t *testing.T) {
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b11-prod", "versionId": v100.ID,
 		"bindings": []map[string]any{{
-			"serviceName": "order-api", "targetEnvironment": "staging", "hosts": hosts, "replicas": 4,
+			"serviceName": "order-api", "hosts": hosts, "replicas": 4,
 		}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v100.ID}, http.StatusCreated, nil)

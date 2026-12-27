@@ -45,7 +45,6 @@ const CFG = {
   versionId: 'cfg-v1',
   name: 'app-conf',
   application: 'app-demo',
-  environment: 'staging',
   version: 1,
   content: 'port=8080\n',
 }
@@ -54,7 +53,6 @@ const NODE = {
   projectId: 'lab',
   name: 'node-a',
   address: '10.0.0.11',
-  environment: 'staging',
   status: 'online',
   disabledAt: null,
 }
@@ -73,7 +71,6 @@ const DEPLOY_TPL = {
         release: {
           name: '默认子发布',
           application: 'app-demo',
-          environment: 'staging',
           artifactId: ART.id,
           configVersionId: CFG.versionId,
           nodeIds: [NODE.id],
@@ -121,8 +118,6 @@ function mountRoutes(initialPath: string, onPost: (pathname: string, body: unkno
       if (url.pathname.endsWith('/releases')) return Response.json({ items: [], hasMore: false })
       if (url.pathname.endsWith('/applications'))
         return Response.json({ items: [{ id: 'app-demo', name: '示例应用' }], nextCursor: '' })
-      if (url.pathname.endsWith('/deployment-targets'))
-        return Response.json({ items: [{ id: 'staging', name: '预发布' }], nextCursor: '' })
       if (url.pathname.endsWith('/artifacts')) return Response.json({ items: [ART] })
       if (url.pathname.endsWith('/configs')) return Response.json({ items: [CFG] })
       if (url.pathname.endsWith(`/configs/${CFG.id}/versions`))
@@ -268,7 +263,6 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     const childName = within(deploySection).getByLabelText('发布名称') as HTMLInputElement
     fireEvent.change(childName, { target: { value: '子发布草稿名称' } })
     await pickOption(within(deploySection), /应用/, /示例应用/)
-    await pickOption(within(deploySection), /部署目标/, /预发布/)
     await pickOption(within(deploySection), /制品/, /demo-app/)
     await pickOption(within(deploySection), /配置/, /app-conf/)
     await pickOption(within(deploySection), /节点/, /node-a/)
@@ -385,7 +379,6 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
       projectId: 'lab',
       name: `host-${i + 1}`,
       address: `10.0.1.${i + 1}`,
-      environment: 'staging',
       status: 'online',
       disabledAt: null,
     }))
@@ -396,8 +389,6 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
         const url = new URL(String(input), 'http://localhost')
         if (url.pathname.endsWith('/applications'))
           return Response.json({ items: [{ id: 'app-demo', name: '示例应用' }], nextCursor: '' })
-        if (url.pathname.endsWith('/deployment-targets'))
-          return Response.json({ items: [{ id: 'staging', name: '预发布' }], nextCursor: '' })
         if (url.pathname.endsWith('/artifacts')) return Response.json({ items: [ART] })
         if (url.pathname.endsWith('/configs')) return Response.json({ items: [CFG] })
         if (url.pathname.endsWith(`/configs/${CFG.id}/versions`))
@@ -412,7 +403,6 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
       const [val, setVal] = useState<ReleaseInput>({
         name: '千节点校验',
         application: 'app-demo',
-        environment: 'staging',
         artifactId: ART.id,
         configVersionId: CFG.versionId,
         nodeIds: manyNodes.slice(0, 100).map((n) => n.id),
@@ -532,7 +522,6 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     const nameInput = dialog.getByLabelText('发布名称') as HTMLInputElement
     fireEvent.change(nameInput, { target: { value: '保留草稿发布单' } })
     await pickOption(dialog, /应用/, /示例应用/)
-    await pickOption(dialog, /部署目标/, /预发布/)
     await pickOption(dialog, /软件制品|制品/, /demo-app/)
     await pickOption(dialog, /配置文件|配置$/, /app-conf/)
     await pickOption(dialog, /配置版本/, /v1/)

@@ -134,7 +134,7 @@ func TestRouteRegistrationRequiresDeclaredPermission(t *testing.T) {
 	reg := httpx.NewRouteRegistry(nil)
 	httpx.RegisterAPI(mux, reg, httpx.RouteSpec{
 		Method:  "POST",
-		Pattern: "/environments/{project}/unprotected",
+		Pattern: "/environments/{environment}/unprotected",
 		Scope:   httpx.ScopeEnvironment,
 	}, func(w http.ResponseWriter, r *http.Request) {})
 }

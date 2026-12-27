@@ -263,7 +263,7 @@ func TestStepExecutorExtensibilityAndSSEStreamPostgres(t *testing.T) {
 		t.Fatalf("expected run succeeded, got %+v", detail)
 	}
 
-	// Verify run appears in unified GET /api/v1/environments/{env}/executions list!
+	// Verify run appears in unified GET /api/v1/environments/{environment}/executions list!
 	var unified struct {
 		Items []struct {
 			ID         string `json:"id"`
@@ -688,7 +688,7 @@ func TestUnconfirmedLateWritebackAndAuditedManualActionsPostgres(t *testing.T) {
 	// Verify all 3 manual actions wrote audit_env_events!
 	for _, action := range []string{"execution.reconcile", "execution.confirm_succeeded", "execution.abandon"} {
 		var cnt int
-		if err := th.db.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action=$2`, th.envID, action).Scan(&cnt); err != nil || cnt < 1 {
+		if err := th.db.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action=$2`, th.envID, action).Scan(&cnt); err != nil || cnt < 1 {
 			t.Fatalf("expected audit_env_events entry for %s, got count=%d err=%v", action, cnt, err)
 		}
 	}
@@ -764,7 +764,7 @@ func TestThroughputBenchmark100ConcurrentRuns20StepsPostgres(t *testing.T) {
 		}
 		rounds++
 		var doneCount int
-		if err := th.db.QueryRowContext(ctx, `SELECT count(*) FROM exec_runs WHERE env_id=$1 AND status='succeeded'`, th.envID).Scan(&doneCount); err != nil {
+		if err := th.db.QueryRowContext(ctx, `SELECT count(*) FROM exec_runs WHERE environment_id=$1 AND status='succeeded'`, th.envID).Scan(&doneCount); err != nil {
 			t.Fatal(err)
 		}
 		if doneCount == numRuns {

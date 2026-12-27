@@ -52,23 +52,23 @@ func TestNodeDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		required []string
 		optional bool
 	}{
-		"POST /environments/{project}/host-services/{node}/operations": {
+		"POST /environments/{environment}/host-services/{node}/operations": {
 			schema:   "NodeInstalledServiceOperationRequest",
 			required: []string{"application", "releaseId", "taskId", "action"},
 		},
-		"POST /environments/{project}/node-lifecycle": {
+		"POST /environments/{environment}/node-lifecycle": {
 			schema:   "NodeLifecycleOperationRequest",
 			required: []string{"nodeId", "action"},
 		},
-		"POST /environments/{project}/node-enrollments": {
+		"POST /environments/{environment}/node-enrollments": {
 			schema:   "NodeEnrollmentRequest",
 			required: []string{"name", "address"},
 		},
-		"POST /environments/{project}/nodes/{node}/provision": {
+		"POST /environments/{environment}/nodes/{node}/provision": {
 			schema:   "NodeProvisionRequest",
 			required: []string{"action"},
 		},
-		"POST /environments/{project}/nodes/{source}/peer-probes": {
+		"POST /environments/{environment}/nodes/{source}/peer-probes": {
 			schema:   "PeerProbePermitRequest",
 			required: []string{"targetNode", "port"},
 		},
@@ -87,28 +87,28 @@ func TestNodeDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	nodeRoutes := []struct {
 		method, path string
 	}{
-		{"GET", "/environments/{project}/host-services"},
-		{"GET", "/environments/{project}/host-services/{node}/operations"},
-		{"POST", "/environments/{project}/host-services/{node}/operations"},
-		{"POST", "/environments/{project}/node-lifecycle"},
-		{"GET", "/environments/{project}/node-lifecycle/{id}"},
-		{"GET", "/environments/{project}/nodes/{node}/lifecycle"},
-		{"GET", "/environments/{project}/nodes/{node}/managed-files"},
-		{"POST", "/environments/{project}/node-enrollments"},
-		{"GET", "/environments/{project}/node-enrollments"},
-		{"GET", "/environments/{project}/node-enrollments/{id}"},
-		{"POST", "/environments/{project}/node-enrollments/{id}/revoke"},
-		{"GET", "/environments/{project}/node-enrollments/agent"},
-		{"GET", "/environments/{project}/node-enrollments/agent/builds"},
-		{"POST", "/environments/{project}/nodes/{node}/provision"},
-		{"GET", "/environments/{project}/nodes/{node}/provision"},
-		{"GET", "/environments/{project}/nodes/{node}/provision/{id}"},
-		{"GET", "/environments/{project}/peer-probes/{id}"},
-		{"GET", "/environments/{project}/nodes/{source}/peer-permits"},
-		{"POST", "/environments/{project}/nodes/{source}/peer-probes"},
-		{"PUT", "/environments/{project}/nodes/{source}/peer-permits"},
-		{"DELETE", "/environments/{project}/nodes/{source}/peer-permits"},
-		{"POST", "/environments/{project}/nodes/inspect"},
+		{"GET", "/environments/{environment}/host-services"},
+		{"GET", "/environments/{environment}/host-services/{node}/operations"},
+		{"POST", "/environments/{environment}/host-services/{node}/operations"},
+		{"POST", "/environments/{environment}/node-lifecycle"},
+		{"GET", "/environments/{environment}/node-lifecycle/{id}"},
+		{"GET", "/environments/{environment}/nodes/{node}/lifecycle"},
+		{"GET", "/environments/{environment}/nodes/{node}/managed-files"},
+		{"POST", "/environments/{environment}/node-enrollments"},
+		{"GET", "/environments/{environment}/node-enrollments"},
+		{"GET", "/environments/{environment}/node-enrollments/{id}"},
+		{"POST", "/environments/{environment}/node-enrollments/{id}/revoke"},
+		{"GET", "/environments/{environment}/node-enrollments/agent"},
+		{"GET", "/environments/{environment}/node-enrollments/agent/builds"},
+		{"POST", "/environments/{environment}/nodes/{node}/provision"},
+		{"GET", "/environments/{environment}/nodes/{node}/provision"},
+		{"GET", "/environments/{environment}/nodes/{node}/provision/{id}"},
+		{"GET", "/environments/{environment}/peer-probes/{id}"},
+		{"GET", "/environments/{environment}/nodes/{source}/peer-permits"},
+		{"POST", "/environments/{environment}/nodes/{source}/peer-probes"},
+		{"PUT", "/environments/{environment}/nodes/{source}/peer-permits"},
+		{"DELETE", "/environments/{environment}/nodes/{source}/peer-permits"},
+		{"POST", "/environments/{environment}/nodes/inspect"},
 	}
 
 	for _, rt := range nodeRoutes {
@@ -149,7 +149,7 @@ func TestNodeDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	}
 
 	// Verify genuinely bodyless route does NOT attach a fabricated schema $ref.
-	revokeOp := doc.Paths["/environments/{project}/node-enrollments/{id}/revoke"]["post"].(map[string]any)
+	revokeOp := doc.Paths["/environments/{environment}/node-enrollments/{id}/revoke"]["post"].(map[string]any)
 	if _, exists := revokeOp["requestBody"]; exists {
 		t.Fatal("bodyless command must omit requestBody")
 	}
@@ -173,7 +173,6 @@ func TestNodeEnrollmentAndProvisionValidationG05Synthetic(t *testing.T) {
 	fe := enroll.ValidateNodeEnrollmentRequest(enroll.NodeEnrollmentRequest{
 		Name:              "-bad-host",
 		Address:           "not-an-ip",
-		Environment:       "bad/target",
 		ReplaceCredential: true,
 	})
 	if !fe.Any() {
@@ -183,15 +182,14 @@ func TestNodeEnrollmentAndProvisionValidationG05Synthetic(t *testing.T) {
 	for _, f := range fe.List() {
 		got = append(got, f.Field)
 	}
-	for _, want := range []string{"name", "address", "environment", "nodeId"} {
+	for _, want := range []string{"name", "address", "nodeId"} {
 		if !slices.Contains(got, want) {
 			t.Fatalf("enrollment validation missing field %q in %v", want, got)
 		}
 	}
 	if okFE := enroll.ValidateNodeEnrollmentRequest(enroll.NodeEnrollmentRequest{
-		Name:        "app-node-01",
-		Address:     "192.0.2.10",
-		Environment: "staging",
+		Name:    "app-node-01",
+		Address: "192.0.2.10",
 	}); okFE.Any() {
 		t.Fatalf("valid enrollment input rejected: %+v", okFE.List())
 	}

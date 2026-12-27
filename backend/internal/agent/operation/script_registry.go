@@ -304,7 +304,7 @@ func (a *Runner) loadSignedScriptRegistry() (*agentproto.SignedScriptRegistry, e
 	return &reg, nil
 }
 
-func findSignedScriptInBundle(reg *agentproto.SignedScriptRegistry, app, env, execUser, scriptType, digest string) (*agentproto.SignedScriptEntry, []byte, error) {
+func findSignedScriptInBundle(reg *agentproto.SignedScriptRegistry, env, execUser, scriptType, digest string) (*agentproto.SignedScriptEntry, []byte, error) {
 	wantType := agentproto.CanonicalScriptType(scriptType)
 	// The platform keeps one row per account, type and content, so the same
 	// content can be registered for several accounts, or for one account and
@@ -313,10 +313,7 @@ func findSignedScriptInBundle(reg *agentproto.SignedScriptRegistry, app, env, ex
 	exact, tied := false, false
 	for i := range reg.Scripts {
 		row := &reg.Scripts[i]
-		if row.Application != app {
-			continue
-		}
-		if row.Environment != "" && row.Environment != env {
+		if row.Environment != env {
 			continue
 		}
 		if row.ExecuteUser != "" && execUser != "" && row.ExecuteUser != execUser {
@@ -353,7 +350,7 @@ func findSignedScriptInBundle(reg *agentproto.SignedScriptRegistry, app, env, ex
 // resolveSignedScript finds a script in the platform-signed registry. Revoked and
 // unregistered scripts are refused; a miss first asks the platform for a newer registry,
 // so a script approved or revoked a moment ago takes effect at once.
-func (a *Runner) resolveSignedScript(ctx context.Context, app, env, execUser, scriptType, digest string) (*agentproto.SignedScriptEntry, []byte, error) {
+func (a *Runner) resolveSignedScript(ctx context.Context, env, execUser, scriptType, digest string) (*agentproto.SignedScriptEntry, []byte, error) {
 	find := func() (*agentproto.SignedScriptEntry, []byte, error) {
 		if !a.HasSignedScriptCache() {
 			return nil, nil, nil
@@ -366,7 +363,7 @@ func (a *Runner) resolveSignedScript(ctx context.Context, app, env, execUser, sc
 		if slices.Contains(reg.RevokedDigests, digest) {
 			return nil, nil, basicFileError("该脚本已在平台撤销，节点拒绝执行")
 		}
-		return findSignedScriptInBundle(reg, app, env, execUser, scriptType, digest)
+		return findSignedScriptInBundle(reg, env, execUser, scriptType, digest)
 	}
 	entry, src, err := find()
 	if entry != nil || err != nil {

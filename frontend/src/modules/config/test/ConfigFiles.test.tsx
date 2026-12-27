@@ -32,14 +32,12 @@ const root = '/api/v1/environments/main'
 const bound = {
   id: 'f1',
   name: 'orders.yaml',
-  environment: 'staging',
   application: 'orders',
   version: 1,
   versionId: 'r1',
   content: 'a: 1\n',
 }
 const settings = {
-  environments: [{ slug: 'staging', name: '预发布' }],
   applications: [
     { slug: 'orders', name: '订单' },
     { slug: 'legacy', name: '旧应用', archived: true },
@@ -107,12 +105,10 @@ async function fillCreate(application?: string) {
   const drawer = await screen.findByRole('dialog')
   const box = within(drawer)
   fireEvent.change(box.getByLabelText(F.name), { target: { value: 'billing.yaml' } })
-  fireEvent.mouseDown(box.getByLabelText(F.target))
-  fireEvent.click(await screen.findByTitle('预发布'))
   const app = box.getByLabelText(F.application)
   fireEvent.mouseDown(app)
   // 已归档的应用后端不接受，不放进候选。
-  await waitFor(() => expect(screen.queryByTitle(F.targetOption('旧应用', 'legacy'))).toBeNull())
+  await waitFor(() => expect(screen.queryByTitle(F.appOption('旧应用', 'legacy'))).toBeNull())
   if (application) fireEvent.click(await screen.findByTitle(application))
   else fireEvent.keyDown(app, { key: 'Escape' })
   fireEvent.change(box.getByLabelText(F.content), { target: { value: 'b: 2\n' } })
@@ -124,11 +120,9 @@ it('新建配置文件时可以绑定本环境未归档的应用', async () => {
   const { posts } = mount((body) =>
     Response.json({ ...bound, ...body, id: 'f2', versionId: 'r2' }, { status: 201 }),
   )
-  await fillCreate(F.targetOption('订单', 'orders'))
+  await fillCreate(F.appOption('订单', 'orders'))
   await waitFor(() =>
-    expect(posts).toEqual([
-      { name: 'billing.yaml', environment: 'staging', application: 'orders', content: 'b: 2\n' },
-    ]),
+    expect(posts).toEqual([{ name: 'billing.yaml', application: 'orders', content: 'b: 2\n' }]),
   )
 })
 
@@ -137,9 +131,7 @@ it('不绑定时请求里不带应用', async () => {
     Response.json({ ...body, id: 'f2', version: 1, versionId: 'r2' }, { status: 201 }),
   )
   await fillCreate()
-  await waitFor(() =>
-    expect(posts).toEqual([{ name: 'billing.yaml', environment: 'staging', content: 'b: 2\n' }]),
-  )
+  await waitFor(() => expect(posts).toEqual([{ name: 'billing.yaml', content: 'b: 2\n' }]))
 })
 
 it('后端拒绝应用时错误标在绑定应用下面', async () => {
@@ -155,7 +147,7 @@ it('后端拒绝应用时错误标在绑定应用下面', async () => {
       { status: 422 },
     ),
   )
-  const box = await fillCreate(F.targetOption('订单', 'orders'))
+  const box = await fillCreate(F.appOption('订单', 'orders'))
   const field = box.getByLabelText(F.application).closest('[data-form-item]')!
   expect(await within(field as HTMLElement).findByText('应用已归档')).toBeTruthy()
 })

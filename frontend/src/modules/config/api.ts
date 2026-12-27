@@ -1,11 +1,11 @@
 // 配置管理分组的接口（只调用 /api/v1；类型对照 Go 处理函数手写，OpenAPI 里只有路径）。
 // 配置中心、基础数据：backend/internal/configcenter/api_v1.go；配置文件：backend/internal/release/catalog.go；
-// 数据字典：backend/internal/configcenter/unified_dictionary.go；部署目标：backend/internal/environment/environment.go（/settings）。
+// 数据字典：backend/internal/configcenter/unified_dictionary.go。
 import { msg } from '@/i18n'
 import type { Access } from './dictionary/access'
 import { safeItem } from './dictionary/model'
 import { readSpace } from './dictionary/service'
-import type { ManifestPreview, ManifestPreviewRequest } from '@/api/schema'
+import type { EnvironmentSettings, ManifestPreview, ManifestPreviewRequest } from '@/api/schema'
 import { useQuery } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
@@ -100,7 +100,7 @@ export function useConfigItemHistory(env: string, id: string) {
 }
 
 export const configApi = {
-  createLabel: (env: string, body: { name: string; environment: string; description: string }) =>
+  createLabel: (env: string, body: { name: string; description: string }) =>
     api.post<ConfigLabel>(envApi(env, '/config-center/labels'), body),
   deleteLabel: (env: string, id: string) =>
     api.delete<unknown>(envApi(env, `/config-center/labels/${enc(id)}`)),
@@ -113,19 +113,11 @@ export const configApi = {
 export interface ConfigFile {
   id: string
   name: string
-  /** 部署目标的标识（如 staging） */
-  environment: string
   version: number
   versionId: string
   content: string
-  /** 绑定的应用标识；为空时同一部署目标下的应用都能用。创建后不能更改。 */
+  /** 绑定的应用标识；为空时环境里的应用都能用。创建后不能更改。 */
   application?: string
-}
-
-export interface DeployTarget {
-  slug: string
-  name: string
-  protected: boolean
 }
 
 export function useConfigFiles(env: string) {
@@ -143,24 +135,19 @@ export function useConfigFileVersions(env: string, id: string | undefined) {
   })
 }
 
-/** 本环境的部署目标（环境设置里的 environments）。 */
-export function useDeployTargets(env: string) {
+/** 本环境的应用清单。 */
+export function useApplications(env: string) {
   return useQuery({
     queryKey: configKeys.settings(env),
-    queryFn: () =>
-      api.get<{
-        environments: DeployTarget[]
-        applications: { slug: string; name: string; archived?: boolean }[]
-      }>(envApi(env, '/settings')),
+    queryFn: () => api.get<EnvironmentSettings>(envApi(env, '/settings')),
+    select: (d) => d.applications ?? [],
     staleTime: 60_000,
   })
 }
 
 export const fileApi = {
-  create: (
-    env: string,
-    body: { name: string; environment: string; application?: string; content: string },
-  ) => api.post<ConfigFile>(envApi(env, '/configs'), body),
+  create: (env: string, body: { name: string; application?: string; content: string }) =>
+    api.post<ConfigFile>(envApi(env, '/configs'), body),
   update: (env: string, id: string, body: { expectedVersion: number; content: string }) =>
     api.put<ConfigFile>(envApi(env, `/configs/${enc(id)}`), body),
 }

@@ -349,10 +349,10 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		Name  string `json:"name"`
 		Token string `json:"token"`
 	}
-	registerNode := func(name, envTag, addr string) nodeCred {
+	registerNode := func(name, addr string) nodeCred {
 		t.Helper()
 		r, b := doJSON(adminClient, http.MethodPost, "/api/v1/environments/main/nodes", map[string]any{
-			"name": name, "environment": envTag, "address": addr,
+			"name": name, "address": addr,
 		}, nil)
 		if r.StatusCode != http.StatusCreated {
 			t.Fatalf("register node %s failed: status=%d", name, r.StatusCode)
@@ -364,8 +364,8 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		return nc
 	}
 	nodes := []nodeCred{
-		registerNode("p608-agent-1", "staging", "192.0.2.201"),
-		registerNode("p608-agent-2", "staging", "192.0.2.202"),
+		registerNode("p608-agent-1", "192.0.2.201"),
+		registerNode("p608-agent-2", "192.0.2.202"),
 	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
 
@@ -413,7 +413,6 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mainAppID := mainEnvSrv.LegacyAppID()
 
 	// Upload the config file to the software repository, then pick it from the template editor's candidates.
 	configBody := []byte("service=p608-demo\nmode=dual-agent-verified\nversion=1.0.0\n")
@@ -691,7 +690,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 
 	// Verify physical disk files written by BOTH real hiops-agent nodes and SHA-256 digests!
 	for _, host := range hostNames {
-		physPath := filepath.Join(agentExchangeRoots[host], mainAppID, "staging", "p608", "app-config.conf")
+		physPath := filepath.Join(agentExchangeRoots[host], "main", "p608", "app-config.conf")
 		data, rerr := os.ReadFile(physPath)
 		if rerr != nil {
 			t.Fatalf("expected physical sendFile output on %s: %v", host, rerr)

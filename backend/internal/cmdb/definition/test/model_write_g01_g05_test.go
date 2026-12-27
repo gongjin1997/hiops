@@ -30,7 +30,7 @@ func cmdbModelsDBState(t *testing.T, h *sampleproduct.ClusterHarness, envID stri
 		t.Fatalf("query cmdb_models state: %v", err)
 	}
 	if err := h.DB.QueryRowContext(t.Context(), `SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY id)::text, '[]')
- FROM audit_env_events a WHERE project_id=$1 AND action='cmdb.model.save'`, envID).Scan(&auditState); err != nil {
+ FROM audit_env_events a WHERE environment_id=$1 AND action='cmdb.model.save'`, envID).Scan(&auditState); err != nil {
 		t.Fatalf("query model audit state: %v", err)
 	}
 	return envState + "|" + auditState
@@ -50,8 +50,8 @@ func modelSchemaNum(v any) (int, bool) {
 }
 
 func matchCMDBModelWriteRoutes(spec httpx.RouteSpec) bool {
-	return (spec.Method == http.MethodPost && spec.Pattern == "/environments/{project}/cmdb/models") ||
-		(spec.Method == http.MethodPut && spec.Pattern == "/environments/{project}/cmdb/models/{id}")
+	return (spec.Method == http.MethodPost && spec.Pattern == "/environments/{environment}/cmdb/models") ||
+		(spec.Method == http.MethodPut && spec.Pattern == "/environments/{environment}/cmdb/models/{id}")
 }
 
 func assertCMDBModelDocContracts(t *testing.T, label string, specs []httpx.RouteSpec, doc openapi.Document) {
@@ -69,7 +69,7 @@ func assertCMDBModelDocContracts(t *testing.T, label string, specs []httpx.Route
 			continue
 		}
 		matched++
-		if s.Permission != perm.PermCMDBModelWrite || s.Scope != httpx.ScopeEnvironment || s.EnvParam != "project" || s.Request == nil || s.Response == nil || s.Idempotent {
+		if s.Permission != perm.PermCMDBModelWrite || s.Scope != httpx.ScopeEnvironment || s.Request == nil || s.Response == nil || s.Idempotent {
 			t.Fatalf("%s: unexpected RouteSpec registration for %s %s: %+v", label, s.Method, s.Pattern, s)
 		}
 	}
@@ -85,8 +85,8 @@ func assertCMDBModelDocContracts(t *testing.T, label string, specs []httpx.Route
 		absentStatus  string
 	}
 	for _, w := range []routeExpect{
-		{"post", "/environments/{project}/cmdb/models", "postEnvironmentsProjectCmdbModels", "201", "200"},
-		{"put", "/environments/{project}/cmdb/models/{id}", "putEnvironmentsProjectCmdbModelsId", "200", "201"},
+		{"post", "/environments/{environment}/cmdb/models", "postEnvironmentsEnvironmentCmdbModels", "201", "200"},
+		{"put", "/environments/{environment}/cmdb/models/{id}", "putEnvironmentsEnvironmentCmdbModelsId", "200", "201"},
 	} {
 		item, ok := doc.Paths[w.path]
 		if !ok {
@@ -132,7 +132,7 @@ func assertCMDBModelDocContracts(t *testing.T, label string, specs []httpx.Route
 	}
 
 	// Ensure DELETE /cmdb/models/{id} remained untouched without requestBody.
-	if delOp, ok := doc.Paths["/environments/{project}/cmdb/models/{id}"]["delete"].(map[string]any); ok {
+	if delOp, ok := doc.Paths["/environments/{environment}/cmdb/models/{id}"]["delete"].(map[string]any); ok {
 		if _, hasBody := delOp["requestBody"]; hasBody {
 			t.Fatalf("%s: DELETE /cmdb/models/{id} unexpectedly gained requestBody", label)
 		}
@@ -249,8 +249,8 @@ func TestCMDBModelsOpenAPIOfflineContracts(t *testing.T) {
 		"export interface CMDBModelRequest {",
 		"export interface CMDBModelResult {",
 		"uniqueId: string;",
-		`post: { operationId: "postEnvironmentsProjectCmdbModels"; scope: "environment"; error: ErrorEnvelope };`,
-		`put: { operationId: "putEnvironmentsProjectCmdbModelsId"; scope: "environment"; error: ErrorEnvelope };`,
+		`post: { operationId: "postEnvironmentsEnvironmentCmdbModels"; scope: "environment"; error: ErrorEnvelope };`,
+		`put: { operationId: "putEnvironmentsEnvironmentCmdbModelsId"; scope: "environment"; error: ErrorEnvelope };`,
 	} {
 		if !strings.Contains(ts, want) {
 			t.Fatalf("generated TS missing expected declaration %q", want)
@@ -287,8 +287,8 @@ func TestCMDBModelsOpenAPIRuntimeContractsPG16(t *testing.T) {
 		label string
 		a, b  any
 	}{
-		{"POST /cmdb/models", offlineDoc.Paths["/environments/{project}/cmdb/models"]["post"], runtimeDoc.Paths["/environments/{project}/cmdb/models"]["post"]},
-		{"PUT /cmdb/models/{id}", offlineDoc.Paths["/environments/{project}/cmdb/models/{id}"]["put"], runtimeDoc.Paths["/environments/{project}/cmdb/models/{id}"]["put"]},
+		{"POST /cmdb/models", offlineDoc.Paths["/environments/{environment}/cmdb/models"]["post"], runtimeDoc.Paths["/environments/{environment}/cmdb/models"]["post"]},
+		{"PUT /cmdb/models/{id}", offlineDoc.Paths["/environments/{environment}/cmdb/models/{id}"]["put"], runtimeDoc.Paths["/environments/{environment}/cmdb/models/{id}"]["put"]},
 		{"CMDBModelRequest", offlineDoc.Components.Schemas["CMDBModelRequest"], runtimeDoc.Components.Schemas["CMDBModelRequest"]},
 		{"CMDBModelResult", offlineDoc.Components.Schemas["CMDBModelResult"], runtimeDoc.Components.Schemas["CMDBModelResult"]},
 	} {
@@ -316,7 +316,7 @@ func assertModelPersistedAndAudited(t *testing.T, h *sampleproduct.ClusterHarnes
 	}
 	var auditCount int
 	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events
- WHERE project_id=$1 AND action='cmdb.model.save' AND resource_type='cmdb' AND resource_id=$2
+ WHERE environment_id=$1 AND action='cmdb.model.save' AND resource_type='cmdb' AND resource_id=$2
  AND actor_id=$3 AND outcome='success' AND detail->>'code'=$4 AND detail->>'name'=$5`,
 		h.EnvID, res.ID, res.UpdatedBy, res.Code, res.Name).Scan(&auditCount); err != nil || auditCount != wantAudits {
 		t.Fatalf("unexpected audit count for model %s: got %d want %d err=%v", res.ID, auditCount, wantAudits, err)
@@ -739,7 +739,7 @@ func TestCMDBModelsPermissionsIsolationOwnershipAndConcurrencyPG16(t *testing.T)
 	}
 
 	var envBAudits int
-	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action='cmdb.model.save' AND outcome='success'`, envB).Scan(&envBAudits); err != nil {
+	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='cmdb.model.save' AND outcome='success'`, envB).Scan(&envBAudits); err != nil {
 		t.Fatalf("count envB audits: %v", err)
 	}
 	// 1 same-id PUT + 6 POST + 6 PUT = 13

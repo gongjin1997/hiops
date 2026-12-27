@@ -3,7 +3,7 @@
 -- 服务检查的定义。
 CREATE TABLE observe_checks (
  id text PRIMARY KEY,
- project_id text NOT NULL REFERENCES env_environments ON DELETE CASCADE,
+ environment_id text NOT NULL REFERENCES env_environments ON DELETE CASCADE,
  scope_type text NOT NULL CHECK (scope_type IN ('periodic','service','stack')),
  scope_id text NOT NULL DEFAULT '',
  stage text NOT NULL DEFAULT '',
@@ -27,14 +27,14 @@ CREATE TABLE observe_checks (
  updated_by text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX ON observe_checks (project_id, id);
-CREATE INDEX ON observe_checks (project_id, status, period_seconds) WHERE scope_type = 'periodic' AND period_seconds > 0;
-CREATE INDEX ON observe_checks (project_id, scope_type, scope_id, stage);
+CREATE UNIQUE INDEX ON observe_checks (environment_id, id);
+CREATE INDEX ON observe_checks (environment_id, status, period_seconds) WHERE scope_type = 'periodic' AND period_seconds > 0;
+CREATE INDEX ON observe_checks (environment_id, scope_type, scope_id, stage);
 
 -- 一次检查。
 CREATE TABLE observe_check_runs (
  id text PRIMARY KEY,
- project_id text NOT NULL REFERENCES env_environments ON DELETE CASCADE,
+ environment_id text NOT NULL REFERENCES env_environments ON DELETE CASCADE,
  check_id text REFERENCES observe_checks ON DELETE SET NULL,
  trigger_type text NOT NULL CHECK (trigger_type IN ('manual','periodic','delivery_start','delivery_test','stack')),
  trigger_ref text NOT NULL DEFAULT '',
@@ -49,8 +49,8 @@ CREATE TABLE observe_check_runs (
 );
 CREATE INDEX ON observe_check_runs (check_id, started_at DESC) WHERE check_id IS NOT NULL;
 CREATE INDEX ON observe_check_runs (finished_at, id) WHERE finished_at IS NOT NULL;
-CREATE INDEX ON observe_check_runs (project_id, started_at DESC, id DESC);
-CREATE INDEX ON observe_check_runs (project_id, trigger_type, trigger_ref) WHERE trigger_ref <> '';
+CREATE INDEX ON observe_check_runs (environment_id, started_at DESC, id DESC);
+CREATE INDEX ON observe_check_runs (environment_id, trigger_type, trigger_ref) WHERE trigger_ref <> '';
 
 -- 检查里每个目标的结果。
 CREATE TABLE observe_check_results (
@@ -74,7 +74,7 @@ CREATE INDEX ON observe_check_results (run_id, id);
 -- 告警。
 CREATE TABLE observe_incidents (
  id bigserial PRIMARY KEY,
- project_id text NOT NULL REFERENCES env_environments,
+ environment_id text NOT NULL REFERENCES env_environments,
  kind text NOT NULL,
  source_id text NOT NULL,
  name text NOT NULL,
@@ -84,8 +84,8 @@ CREATE TABLE observe_incidents (
  source_resolved_at timestamptz,
  revision integer NOT NULL DEFAULT 1
 );
-CREATE UNIQUE INDEX ON observe_incidents (project_id, kind, source_id) WHERE source_resolved_at IS NULL;
-CREATE INDEX ON observe_incidents (project_id, first_seen DESC, id DESC);
+CREATE UNIQUE INDEX ON observe_incidents (environment_id, kind, source_id) WHERE source_resolved_at IS NULL;
+CREATE INDEX ON observe_incidents (environment_id, first_seen DESC, id DESC);
 
 -- 告警的处理经过。
 CREATE TABLE observe_incident_histories (
@@ -100,7 +100,7 @@ CREATE TABLE observe_incident_histories (
 
 -- 接口调用的分钟统计。
 CREATE TABLE observe_api_minute_stats (
- project_id text REFERENCES env_environments,
+ environment_id text REFERENCES env_environments,
  minute timestamptz,
  route text,
  calls bigint NOT NULL,
@@ -108,13 +108,13 @@ CREATE TABLE observe_api_minute_stats (
  server_errors bigint NOT NULL,
  elapsed_us bigint NOT NULL,
  max_us bigint NOT NULL,
- PRIMARY KEY (project_id, minute, route)
+ PRIMARY KEY (environment_id, minute, route)
 );
 CREATE INDEX ON observe_api_minute_stats (minute);
 
 -- 检查结果的分钟统计。
 CREATE TABLE observe_check_minute_stats (
- project_id text REFERENCES env_environments ON DELETE CASCADE,
+ environment_id text REFERENCES env_environments ON DELETE CASCADE,
  minute timestamptz,
  check_id text,
  check_name text NOT NULL DEFAULT '',
@@ -124,16 +124,16 @@ CREATE TABLE observe_check_minute_stats (
  timed_out bigint NOT NULL DEFAULT 0,
  total_duration_ms bigint NOT NULL DEFAULT 0,
  max_duration_ms bigint NOT NULL DEFAULT 0,
- PRIMARY KEY (project_id, minute, check_id)
+ PRIMARY KEY (environment_id, minute, check_id)
 );
 CREATE INDEX ON observe_check_minute_stats (minute);
 
 -- 在线节点数的分钟统计。
 CREATE TABLE observe_node_minute_stats (
- project_id text REFERENCES env_environments ON DELETE CASCADE,
+ environment_id text REFERENCES env_environments ON DELETE CASCADE,
  minute timestamptz,
  online bigint NOT NULL,
  nodes bigint NOT NULL,
- PRIMARY KEY (project_id, minute)
+ PRIMARY KEY (environment_id, minute)
 );
 CREATE INDEX ON observe_node_minute_stats (minute);

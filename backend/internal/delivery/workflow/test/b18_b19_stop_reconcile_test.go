@@ -61,7 +61,7 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b18-prod",
 		"versionId": ver.ID,
-		"bindings":  []map[string]any{{"serviceName": "b18-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings":  []map[string]any{{"serviceName": "b18-svc", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
 
@@ -180,7 +180,7 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 	}
 	// D-06: a retry passes the same precheck gate as a start. With the
 	// precheck withdrawn it is refused and nothing is dispatched.
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_precheck_runs SET status='failed', gate_satisfied=false WHERE env_id=$1 AND version_id=$2`, h.EnvID, ver.ID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_precheck_runs SET status='failed', gate_satisfied=false WHERE environment_id=$1 AND version_id=$2`, h.EnvID, ver.ID); err != nil {
 		t.Fatal(err)
 	}
 	gateResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/retry", map[string]any{}, nil)
@@ -241,7 +241,7 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b19-prod",
 		"versionId": ver.ID,
-		"bindings":  []map[string]any{{"serviceName": "b19-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings":  []map[string]any{{"serviceName": "b19-svc", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
 
@@ -449,9 +449,9 @@ func TestB21SkipWaiveStateGuardsAndDownstreamWarningPostgres(t *testing.T) {
 		"product":   "b21-prod",
 		"versionId": ver.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "svc-a", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
-			{"serviceName": "svc-b", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
-			{"serviceName": "svc-c", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "svc-a", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "svc-b", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "svc-c", "hosts": []string{nodeName}, "replicas": 1},
 		},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)

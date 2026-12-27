@@ -3,7 +3,7 @@
 -- 上游服务。
 CREATE TABLE gateway_upstreams (
  id text PRIMARY KEY,
- project_id text NOT NULL DEFAULT '',
+ environment_id text NOT NULL DEFAULT '',
  alias text NOT NULL UNIQUE,
  name text NOT NULL DEFAULT '',
  base_url text NOT NULL,
@@ -21,7 +21,7 @@ CREATE INDEX ON gateway_upstreams (enabled, alias);
 -- 接口规则和路由规则。
 CREATE TABLE gateway_rules (
  id text PRIMARY KEY,
- project_id text NOT NULL DEFAULT '',
+ environment_id text NOT NULL DEFAULT '',
  rule_kind text NOT NULL DEFAULT 'api' CHECK (rule_kind IN ('api','router')),
  name text NOT NULL DEFAULT '',
  app_id text NOT NULL DEFAULT '',
@@ -79,7 +79,7 @@ CREATE INDEX ON gateway_rate_counters (updated_at);
 -- 调用记录。
 CREATE TABLE gateway_calls (
  id text PRIMARY KEY,
- project_id text NOT NULL DEFAULT '',
+ environment_id text NOT NULL DEFAULT '',
  rule_id text NOT NULL DEFAULT '',
  rule_name text NOT NULL DEFAULT '',
  caller_type text NOT NULL DEFAULT 'user',

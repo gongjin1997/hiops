@@ -83,7 +83,7 @@ func EnsureNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
 	)
 	err = tx.QueryRowContext(ctx, `SELECT script_signing_key_enc, coalesce(script_signing_key_version,0),
  script_signing_key_delivered_at
- FROM node_agents WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL FOR UPDATE`, nodeID, project).
+ FROM node_agents WHERE id=$1 AND environment_id=$2 AND disabled_at IS NULL FOR UPDATE`, nodeID, project).
 		Scan(&enc, &version, &deliveredAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, &httpx.ReleaseError{Status: 404, Message: "节点不存在或已停用"}
@@ -159,7 +159,7 @@ func ClaimNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, p
 	)
 	err = tx.QueryRowContext(ctx, `SELECT script_signing_key_enc, coalesce(script_signing_key_version,0),
  script_signing_key_delivered_at, script_signing_key_rotated_at, coalesce(script_signing_key_rotate_sig,'')
- FROM node_agents WHERE id=$1 AND project_id=$2 AND token_hash=$3 AND disabled_at IS NULL FOR UPDATE`, nodeID, project, tokenHash).Scan(&enc, &version, &deliveredAt, &rotatedAt, &rotateSig)
+ FROM node_agents WHERE id=$1 AND environment_id=$2 AND token_hash=$3 AND disabled_at IS NULL FOR UPDATE`, nodeID, project, tokenHash).Scan(&enc, &version, &deliveredAt, &rotatedAt, &rotateSig)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, &httpx.ReleaseError{Status: 401, Message: "节点身份无效"}
 	}
@@ -243,7 +243,7 @@ func RotateNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
 	)
 	err = tx.QueryRowContext(ctx, `SELECT script_signing_key_enc, script_signing_key_prev_enc,
  coalesce(script_signing_key_version,0), script_signing_key_delivered_at
- FROM node_agents WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL FOR UPDATE`, nodeID, project).
+ FROM node_agents WHERE id=$1 AND environment_id=$2 AND disabled_at IS NULL FOR UPDATE`, nodeID, project).
 		Scan(&enc, &prevEnc, &version, &deliveredAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, &httpx.ReleaseError{Status: 404, Message: "节点不存在或已停用"}

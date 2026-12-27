@@ -400,7 +400,7 @@ func TestW03AllLegacyTypesAmbiguousReadOnlyAndSampleProductPostgres(t *testing.T
 	syncDeadline := time.Now().Add(15 * time.Second)
 	for {
 		var synced int
-		if err := db.QueryRow(`SELECT count(*) FROM ops_node_script_sync WHERE project_id=$1 AND node_name IN ($2,$3) AND synced_digests @> jsonb_build_array($4::text)`,
+		if err := db.QueryRow(`SELECT count(*) FROM ops_node_script_sync WHERE environment_id=$1 AND node_name IN ($2,$3) AND synced_digests @> jsonb_build_array($4::text)`,
 			h.EnvID, node1, node2, regOrder.SHA256).Scan(&synced); err == nil && synced == 2 {
 			break
 		}
@@ -698,7 +698,7 @@ func TestW03SampleProductFormalImportAndDirectDeployPostgres(t *testing.T) {
 	for {
 		var syncedNodes int
 		err := db.QueryRowContext(ctx, `SELECT count(DISTINCT node_id) FROM ops_node_script_sync
-WHERE project_id=$1 AND synced_digests @> jsonb_build_array($2::text, $3::text)`,
+WHERE environment_id=$1 AND synced_digests @> jsonb_build_array($2::text, $3::text)`,
 			h.EnvID, wantDigests[0], wantDigests[1]).Scan(&syncedNodes)
 		if err == nil && syncedNodes >= 2 {
 			break

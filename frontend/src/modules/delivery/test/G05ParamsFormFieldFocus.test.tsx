@@ -51,7 +51,6 @@ describe('P5-24 G05 工程参数部署规划与参数抽屉 422 字段定位', (
       bindings: [
         {
           serviceName: 'svc-api',
-          targetEnvironment: 'production',
           hosts: [],
           replicas: 1,
           workPath: '/opt/app',

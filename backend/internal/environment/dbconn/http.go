@@ -65,7 +65,7 @@ func (s API) Detail(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, "admin"); !ok {
 		return
 	}
-	c, err := Lookup(r.Context(), s.DB, s.Key(), r.PathValue("project"), r.PathValue("id"), "")
+	c, err := Lookup(r.Context(), s.DB, s.Key(), r.PathValue("environment"), r.PathValue("id"), "")
 	if err != nil {
 		RespondError(w, err)
 		return
@@ -118,7 +118,7 @@ func (s API) Save(w http.ResponseWriter, r *http.Request) {
 	}
 	in.Host = strings.TrimSpace(in.Host)
 	in.Username = strings.TrimSpace(in.Username)
-	c := Connection{ID: r.PathValue("id"), Env: r.PathValue("project"), Name: strings.TrimSpace(in.Name), DBName: strings.TrimSpace(in.DBName), Revision: in.Revision + 1, Config: in.Config}
+	c := Connection{ID: r.PathValue("id"), Env: r.PathValue("environment"), Name: strings.TrimSpace(in.Name), DBName: strings.TrimSpace(in.DBName), Revision: in.Revision + 1, Config: in.Config}
 	ctx := r.Context()
 	c.Validate(ctx, &fields)
 	if fields.Any() {
@@ -164,12 +164,12 @@ func (s API) Save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if create {
-		_, err = tx.ExecContext(ctx, `INSERT INTO env_database_connections(id,env_id,name,dbname,sealed,revision,updated_by)
+		_, err = tx.ExecContext(ctx, `INSERT INTO env_database_connections(id,environment_id,name,dbname,sealed,revision,updated_by)
  VALUES($1,$2,$3,$4,$5,1,$6)`, c.ID, c.Env, c.Name, c.DBName, sealed, actor.ID)
 	} else {
 		var res sql.Result
 		res, err = tx.ExecContext(ctx, `UPDATE env_database_connections SET name=$3,dbname=$4,sealed=$5,revision=revision+1,
- last_test=NULL,updated_at=now(),updated_by=$6 WHERE id=$1 AND env_id=$2 AND revision=$7`, c.ID, c.Env, c.Name, c.DBName, sealed, actor.ID, in.Revision)
+ last_test=NULL,updated_at=now(),updated_by=$6 WHERE id=$1 AND environment_id=$2 AND revision=$7`, c.ID, c.Env, c.Name, c.DBName, sealed, actor.ID, in.Revision)
 		if err == nil {
 			if n, _ := res.RowsAffected(); n != 1 {
 				err = errDatabaseConflict
@@ -203,7 +203,7 @@ func (s API) Test(w http.ResponseWriter, r *http.Request) {
 		httpx.FailField(w, "revision", "请指定已保存的修订号")
 		return
 	}
-	ctx, env, id := r.Context(), r.PathValue("project"), r.PathValue("id")
+	ctx, env, id := r.Context(), r.PathValue("environment"), r.PathValue("id")
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		RespondError(w, err)
@@ -244,7 +244,7 @@ func (s API) Test(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw, _ := json.Marshal(result)
-	res, err := tx.ExecContext(ctx, `UPDATE env_database_connections SET last_test=$4 WHERE env_id=$1 AND id=$2 AND revision=$3`, env, id, c.Revision, raw)
+	res, err := tx.ExecContext(ctx, `UPDATE env_database_connections SET last_test=$4 WHERE environment_id=$1 AND id=$2 AND revision=$3`, env, id, c.Revision, raw)
 	if err == nil {
 		if n, _ := res.RowsAffected(); n != 1 {
 			err = errDatabaseConflict

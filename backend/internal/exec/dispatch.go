@@ -5,13 +5,11 @@ import "errors"
 // Target is a host selected for execution. ResolveTargetsTx fills the node
 // fields from the host's enrolled hiops-agent.
 type Target struct {
-	HostID          string
-	HostName        string
-	Address         string
-	Environment     string
-	NodeID          string
-	NodeEnvironment string
-	CredentialHash  string
+	HostID         string
+	HostName       string
+	Address        string
+	NodeID         string
+	CredentialHash string
 }
 
 // Receipt records what was enqueued for one target.

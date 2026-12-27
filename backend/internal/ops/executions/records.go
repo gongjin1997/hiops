@@ -112,19 +112,18 @@ func NormalizeExecutionStatus(raw string) string {
 
 // ExecutionRecordView represents one unified execution record across all 5 platform execution engines (方案 6.7).
 type ExecutionRecordView struct {
-	ID          string     `json:"id"`
-	Type        string     `json:"type"`
-	TypeLabel   string     `json:"typeLabel"`
-	Name        string     `json:"name"`
-	Object      string     `json:"object"`
-	Environment string     `json:"environment,omitempty"`
-	Status      string     `json:"status"`
-	RawStatus   string     `json:"rawStatus"`
-	Actor       string     `json:"actor"`
-	Summary     string     `json:"summary,omitempty"`
-	DetailPath  string     `json:"detailPath"`
-	StartedAt   time.Time  `json:"startedAt"`
-	FinishedAt  *time.Time `json:"finishedAt,omitempty"`
+	ID         string     `json:"id"`
+	Type       string     `json:"type"`
+	TypeLabel  string     `json:"typeLabel"`
+	Name       string     `json:"name"`
+	Object     string     `json:"object"`
+	Status     string     `json:"status"`
+	RawStatus  string     `json:"rawStatus"`
+	Actor      string     `json:"actor"`
+	Summary    string     `json:"summary,omitempty"`
+	DetailPath string     `json:"detailPath"`
+	StartedAt  time.Time  `json:"startedAt"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
 }
 
 func isBareDate(raw string) bool {
@@ -208,7 +207,7 @@ func parseExecutionTime(raw string) (time.Time, bool) {
 func (s Service) RegisterRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodGet,
-		Pattern: "/environments/{project}/executions", Response: struct {
+		Pattern: "/environments/{environment}/executions", Response: struct {
 			Items            []ExecutionRecordView  `json:"items"`
 			Total            int                    `json:"total"`
 			Limit            int                    `json:"limit"`
@@ -218,13 +217,12 @@ func (s Service) RegisterRoutes(m *http.ServeMux) {
 		}{},
 		Permission: perm.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Tag:        "ops",
 		Summary:    "查询统一执行记录列表",
 	}, s.listUnifiedExecutions)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodGet,
-		Pattern: "/environments/{project}/executions/{type}/{id}", Response: struct {
+		Pattern: "/environments/{environment}/executions/{type}/{id}", Response: struct {
 			Type      string         `json:"type"`
 			Id        string         `json:"id"`
 			Status    string         `json:"status"`
@@ -234,7 +232,6 @@ func (s Service) RegisterRoutes(m *http.ServeMux) {
 		}{},
 		Permission: perm.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Tag:        "ops",
 		Summary:    "查询统一执行记录详情",
 	}, s.getUnifiedExecutionDetail)
@@ -269,7 +266,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	q := r.URL.Query()
 
 	selectedTypes := map[string]bool{}
@@ -422,7 +419,6 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 		if objectFilter != "" {
 			if !strings.Contains(strings.ToLower(it.Object), objectFilter) &&
 				!strings.Contains(strings.ToLower(it.Name), objectFilter) &&
-				!strings.Contains(strings.ToLower(it.Environment), objectFilter) &&
 				!strings.Contains(strings.ToLower(it.ID), objectFilter) {
 				return
 			}
@@ -483,14 +479,14 @@ func mapKernelKindToExecType(kind string) string {
 
 func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(r.PathValue("id")) == "events" && s.KernelEvents != nil {
-		s.KernelEvents(w, r, r.PathValue("project"), strings.TrimSpace(r.PathValue("type")))
+		s.KernelEvents(w, r, r.PathValue("environment"), strings.TrimSpace(r.PathValue("type")))
 		return
 	}
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
 	ctx := r.Context()
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	execType := strings.TrimSpace(r.PathValue("type"))
 	id := strings.TrimSpace(r.PathValue("id"))
 	// The execution kernel serves deployments and delivery runs, and the release API serves releases.
@@ -541,7 +537,7 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "execution_records", Operations: map[string]openapi.OperationOverride{
-		"GET /environments/{project}/executions/{type}/{id}": {
+		"GET /environments/{environment}/executions/{type}/{id}": {
 			Description:       "按类型和编号查询记录。订阅时改用 /executions/{运行编号}/events，返回事件流。",
 			SuccessMediaTypes: []string{"application/json", "text/event-stream"},
 			QueryParameters: []map[string]any{
@@ -550,7 +546,7 @@ func init() {
 				openapi.StringParameter("query", "follow", "为 false 时读取现有事件后关闭连接", false),
 			},
 		},
-		"GET /environments/{project}/executions": {QueryParameters: []map[string]any{
+		"GET /environments/{environment}/executions": {QueryParameters: []map[string]any{
 			openapi.StringParameter("query", "type", "执行类型", false),
 			openapi.StringParameter("query", "status", "执行状态", false),
 			openapi.StringParameter("query", "q", "检索词", false),

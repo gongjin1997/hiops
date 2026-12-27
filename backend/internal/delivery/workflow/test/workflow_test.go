@@ -62,7 +62,7 @@ func verifyAndWaitSettled(t *testing.T, h *sampleproduct.ClusterHarness, project
 
 func TestD29ProjectOpenAPI(t *testing.T) {
 	doc := app.CollectOpenAPIDocument()
-	const base = "/environments/{project}/delivery/projects"
+	const base = "/environments/{environment}/delivery/projects"
 	// Resolve the schemas referenced by the actual operations. The generator
 	// can assign different names to the Project returned by different routes.
 	check := func(method string, body any) {
@@ -159,7 +159,7 @@ func TestD29ProjectIgnoresPauseAfterServicesPostgres(t *testing.T) {
 	err := h.DB.QueryRowContext(t.Context(), `SELECT
  count(*) FILTER (WHERE action='delivery.project.create'),
  count(*) FILTER (WHERE action='delivery.project.update')
- FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND outcome='success'`,
+ FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND outcome='success'`,
 		h.EnvID, created.ID).Scan(&creates, &updates)
 	if err != nil || creates != 1 || updates != 1 {
 		t.Fatalf("project audit entries: creates=%d updates=%d err=%v", creates, updates, err)
@@ -171,11 +171,11 @@ func TestD29ProjectIgnoresPauseAfterServicesPostgres(t *testing.T) {
 func TestAcceptanceReportImmutablePostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id, env_id, name, product, scenario, status)
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id, environment_id, name, product, scenario, status)
  VALUES('p-imm','main','imm-proj','sample-erp','deploy','accepted')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_acceptance_reports(id, project_id, env_id, product, scenario, version, report_digest, snapshot_json, accepted_by)
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_acceptance_reports(id, project_id, environment_id, product, scenario, version, report_digest, snapshot_json, accepted_by)
  VALUES('r-imm','p-imm','main','sample-erp','deploy','1.0.0','abc123','{"version":"1.0.0"}'::jsonb,'admin')`); err != nil {
 		t.Fatal(err)
 	}
@@ -226,10 +226,10 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 		"product":   sampleproduct.ProductCode,
 		"versionId": v100.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1, "spec": map[string]string{"cpu": "1", "memory": "1Gi"}},
-			{"serviceName": "auth-svc", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "2Gi"}},
-			{"serviceName": "order-api", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name, h.Agents[2].Name}, "replicas": 2, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
-			{"serviceName": "report-worker", "targetEnvironment": "staging", "hosts": []string{h.Agents[2].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
+			{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name}, "replicas": 1, "spec": map[string]string{"cpu": "1", "memory": "1Gi"}},
+			{"serviceName": "auth-svc", "hosts": []string{h.Agents[1].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "2Gi"}},
+			{"serviceName": "order-api", "hosts": []string{h.Agents[1].Name, h.Agents[2].Name}, "replicas": 2, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
+			{"serviceName": "report-worker", "hosts": []string{h.Agents[2].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
 		},
 		"parameters": []map[string]any{
 			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
@@ -488,10 +488,10 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 		"product":   sampleproduct.ProductCode,
 		"versionId": v110.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1, "spec": map[string]string{"cpu": "1", "memory": "1Gi"}},
-			{"serviceName": "auth-svc", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "2Gi"}},
-			{"serviceName": "order-api", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name, h.Agents[2].Name, node4}, "replicas": 3, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
-			{"serviceName": "report-worker", "targetEnvironment": "staging", "hosts": []string{h.Agents[2].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
+			{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name}, "replicas": 1, "spec": map[string]string{"cpu": "1", "memory": "1Gi"}},
+			{"serviceName": "auth-svc", "hosts": []string{h.Agents[1].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "2Gi"}},
+			{"serviceName": "order-api", "hosts": []string{h.Agents[1].Name, h.Agents[2].Name, node4}, "replicas": 3, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
+			{"serviceName": "report-worker", "hosts": []string{h.Agents[2].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
 		},
 	}, http.StatusOK, nil)
 	var pre3 site.PrecheckRun
@@ -598,7 +598,7 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 
 	// Verify audit trail recorded Track-2 delivery workflow operations.
 	var auditCount int
-	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action LIKE 'delivery.%'`, h.EnvID).Scan(&auditCount); err != nil || auditCount < 10 {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action LIKE 'delivery.%'`, h.EnvID).Scan(&auditCount); err != nil || auditCount < 10 {
 		t.Fatalf("expected comprehensive delivery.* env audit events, got count=%d err=%v", auditCount, err)
 	}
 	_ = sql.ErrNoRows
@@ -891,16 +891,16 @@ func setupLedger(t *testing.T) *ledgerFixture {
 	}
 	f.other = env.ID
 	// Reports 221..002 deliberately share a timestamp down to the microsecond.
-	f.sql(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status)
+	f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status)
  SELECT 'project-'||lpad(i::text,3,'0'),'main',
  CASE WHEN i=1 THEN '末项工程-Last_100%' ELSE '工程-'||i END,
  CASE WHEN i=1 THEN 'EdgeProduct' ELSE 'Product' END,
  CASE WHEN i=1 THEN 'rollback' ELSE 'deploy' END,'accepted'
  FROM generate_series(1,221) i`)
-	f.sql(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status)
+	f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status)
  VALUES('project-other',$1,'另一环境工程','OtherProduct','upgrade','accepted')`, f.other)
-	f.sql(`INSERT INTO delivery_acceptance_reports(id,project_id,env_id,product,version,scenario,report_digest,plan_digest,accepted_at,accepted_by,snapshot_json)
- SELECT replace(id,'project-','report-'),id,env_id,product,CASE WHEN id='project-001' THEN 'EdgeVersion' ELSE '2.0' END,
+	f.sql(`INSERT INTO delivery_acceptance_reports(id,project_id,environment_id,product,version,scenario,report_digest,plan_digest,accepted_at,accepted_by,snapshot_json)
+ SELECT replace(id,'project-','report-'),id,environment_id,product,CASE WHEN id='project-001' THEN 'EdgeVersion' ELSE '2.0' END,
  scenario,repeat('e',64),repeat('b',64),
  CASE id WHEN 'project-other' THEN '2026-12-03T00:00:00Z'::timestamptz WHEN 'project-001' THEN '2026-12-01T00:00:00Z'::timestamptz ELSE '2026-12-02T00:00:00.123456Z'::timestamptz END,'ledgerFixture',
  CASE WHEN scenario='rollback' THEN '{"rollbackVersions":[{"version":"old-only"}]}'::jsonb ELSE '{}'::jsonb END
@@ -1027,8 +1027,8 @@ func TestLedgerCursorPostgres(t *testing.T) {
 		}
 	}
 	// A later acceptance may precede the boundary, without shifting existing pages.
-	f.sql(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status) VALUES('new','main','new','Product','deploy','accepted');
- INSERT INTO delivery_acceptance_reports(id,project_id,env_id,product,scenario,report_digest,snapshot_json,accepted_at)
+	f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES('new','main','new','Product','deploy','accepted');
+ INSERT INTO delivery_acceptance_reports(id,project_id,environment_id,product,scenario,report_digest,snapshot_json,accepted_at)
  VALUES('new','new','main','Product','deploy','new','{}','2026-12-04T00:00:00Z')`)
 	if p := f.page("", envLedgerPath+q+"&cursor="+c); len(p.Items) != 10 || p.Items[0].ID != "report-211" {
 		t.Fatal("page shifted after new acceptance")
@@ -1048,8 +1048,8 @@ func TestLedgerAccessPostgres(t *testing.T) {
 	cursor := f.page("", allLedgerPath+"?limit=2").NextCursor
 	f.sql("UPDATE iam_users SET is_admin=false WHERE id='initial-admin'")
 	for _, grant := range [][2]string{{"admin", "manage"}, {"operator", "operate"}, {"viewer", "read"}} {
-		f.sql(`INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES('main','initial-admin',$1,$2)
- ON CONFLICT(project_id,user_id) DO UPDATE SET role=excluded.role,level=excluded.level`, grant[0], grant[1])
+		f.sql(`INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','initial-admin',$1,$2)
+ ON CONFLICT(environment_id,user_id) DO UPDATE SET role=excluded.role,level=excluded.level`, grant[0], grant[1])
 		f.read("forbidden", allLedgerPath+"?cursor="+cursor, 403)
 		f.read("", allLedgerPath+"?envId=main", 403)
 		if p := f.page("", envLedgerPath+"?q=EdgeVersion"); len(p.Items) != 1 || p.Items[0].EnvID != "main" {
@@ -1068,7 +1068,7 @@ func TestLedgerNullPostgres(t *testing.T) {
 	f := setupLedger(t)
 	f.sql(`ALTER TABLE delivery_acceptance_reports RENAME TO ledgerFixture_reports;
  CREATE VIEW delivery_acceptance_reports AS
- SELECT id,project_id,env_id,product,version,scenario,plan_digest,report_digest,accepted_by,signed_by,signed_at,snapshot_json,
+ SELECT id,project_id,environment_id,product,version,scenario,plan_digest,report_digest,accepted_by,signed_by,signed_at,snapshot_json,
  CASE WHEN id<='report-003' THEN NULL::timestamptz ELSE accepted_at END AS accepted_at
  FROM ledgerFixture_reports WHERE id<='report-006'`)
 	next := ""
@@ -1183,7 +1183,7 @@ func TestProjectCandidatesPagingPostgres(t *testing.T) {
 			t.Fatal("filter")
 		}
 	}
-	f.sql(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,created_at) VALUES ('late','main','new','Product','deploy','accepted','2026-12-03T00:00:00Z')`)
+	f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,created_at) VALUES ('late','main','new','Product','deploy','accepted','2026-12-03T00:00:00Z')`)
 	if p := f.candidates("later", candidatesPath+"?limit=100&cursor="+first.NextCursor); p.Items[0].ID != "project-121" || p.NextCursor != mid.NextCursor {
 		t.Fatal("boundary shifted")
 	}
@@ -1206,12 +1206,12 @@ func TestProjectCandidatesScopePostgres(t *testing.T) {
 	f.read("", candidatesPath+"?q=%00", 400)
 	f.read("", candidatesPath+"?q=x&q=y", 400)
 	f.sql(`UPDATE iam_users SET is_admin=false WHERE id='initial-admin';
- INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES('main','initial-admin','viewer','read') ON CONFLICT(project_id,user_id) DO UPDATE SET role='viewer',level='read'`)
+ INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','initial-admin','viewer','read') ON CONFLICT(environment_id,user_id) DO UPDATE SET role='viewer',level='read'`)
 	f.read("", candidatesPath+"?cursor="+c, 200)
-	f.sql("DELETE FROM iam_memberships WHERE user_id='initial-admin' AND project_id=$1", f.other)
+	f.sql("DELETE FROM iam_memberships WHERE user_id='initial-admin' AND environment_id=$1", f.other)
 	f.read("", other, 404)
 	f.sql(`INSERT INTO iam_users(id,username,name,password_hash) VALUES('reader2','reader2','reader2','fixture');
- INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES('main','reader2','viewer','read');
+ INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','reader2','viewer','read');
  UPDATE iam_sessions SET user_id='reader2' WHERE user_id='initial-admin'`)
 	f.read("switched", candidatesPath+"?cursor="+c, 400)
 	next := f.candidates("", candidatesPath+"?limit=1").NextCursor
@@ -1220,7 +1220,7 @@ func TestProjectCandidatesScopePostgres(t *testing.T) {
 	}
 	f.sql("DELETE FROM iam_memberships WHERE user_id='reader2'")
 	f.read("revoked", candidatesPath+"?cursor="+next, 404)
-	f.sql(`INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES('main','reader2','viewer','read')`)
+	f.sql(`INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','reader2','viewer','read')`)
 	f.read("", candidatesPath+"?cursor="+next, 200)
 	f.sql("ALTER TABLE delivery_v2_projects RENAME TO unavailable_projects")
 	f.read("failure", candidatesPath, 500)
@@ -1245,9 +1245,9 @@ func TestBlockedPlanItemRecordsDependencyPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f.sql(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,execution_run_id)
+			f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id)
  VALUES ($1,'main',$1,'example','deploy','running',$2)`, phase, run.ID)
-			f.sql(`INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,execution_id,execution_step_id)
+			f.sql(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_id,execution_step_id)
  VALUES($1,$1,'main','app','control:serve','install',$2,$3)`, phase, run.ID, run.Steps[1].ID)
 			f.sql(`UPDATE exec_steps SET status=$2 WHERE id=$1`, run.Steps[0].ID, phase)
 			f.sql(`UPDATE exec_targets SET status='failed', attempt_count=max_attempts WHERE step_id=$1`, run.Steps[0].ID)
@@ -1402,12 +1402,12 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		for _, st := range run.Steps {
 			stepIDBySvc[st.Name] = st.ID
 		}
-		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,execution_run_id)
+		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id)
  VALUES($1,$2,$1,'d4-prod','deploy','running',$3)`, projID, envID, run.ID); err != nil {
 			t.Fatal(err)
 		}
 		for _, it := range items {
-			if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,seq,service_name,target_key,target_kind,action,tier,execution_id,execution_step_id,execution_status)
+			if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,target_kind,action,tier,execution_id,execution_step_id,execution_status)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending')`,
 				it.ID, projID, envID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.Tier, run.ID, stepIDBySvc[it.ServiceName]); err != nil {
 				t.Fatal(err)
@@ -1636,7 +1636,7 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 		"product":   "p604-link-prod",
 		"versionId": ver.ID,
 		"bindings": []map[string]any{{
-			"serviceName": "orders-api", "targetEnvironment": "host", "hosts": []string{nodeName}, "replicas": 1,
+			"serviceName": "orders-api", "hosts": []string{nodeName}, "replicas": 1,
 		}},
 		"parameters": []map[string]any{{
 			"key": "APP_REGION", "scope": "environment", "value": "ap-northeast",

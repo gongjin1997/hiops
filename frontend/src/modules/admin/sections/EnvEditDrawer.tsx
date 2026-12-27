@@ -137,13 +137,11 @@ function complete(row: SystemEnvironment | undefined): row is SystemEnvironment 
     typeof row.description !== 'string' ||
     typeof row.role !== 'string' ||
     typeof row.class !== 'string' ||
-    !Object.hasOwn(E.classes, row.class) ||
-    typeof row.defaultTarget !== 'string' ||
-    !trim(row.defaultTarget)
+    !Object.hasOwn(E.classes, row.class)
   )
     return false
   if (
-    ![row.localDeploymentParameters, row.protected, row.maintenanceReadOnly, row.selected].every(
+    ![row.localDeploymentParameters, row.maintenanceReadOnly, row.selected].every(
       (v) => typeof v === 'boolean',
     )
   )

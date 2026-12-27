@@ -727,7 +727,6 @@ export interface ServiceBinding {
   envId?: string
   product: string
   serviceName: string
-  targetEnvironment: string
   hosts: string[]
   dynamicGroupId?: string
   /** 动态分组现在匹配到的主机名，读取时算出来 */

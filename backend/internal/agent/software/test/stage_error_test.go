@@ -22,7 +22,7 @@ func TestHandleReportsPermanentFailureOnReadOnlyVersionsDir(t *testing.T) {
 	if err := os.Chmod(root, 0700); err != nil {
 		t.Fatal(err)
 	}
-	versionsDir := filepath.Join(root, "catalog", "staging", "versions")
+	versionsDir := filepath.Join(root, "catalog", "versions")
 	if err := os.MkdirAll(versionsDir, 0700); err != nil {
 		t.Fatal(err)
 	}

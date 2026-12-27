@@ -38,7 +38,6 @@ const CFG = {
   versionId: 'cfg-v1',
   name: 'orders.conf',
   application: 'orders',
-  environment: 'staging',
   version: 1,
   content: 'VER=1\n',
 }
@@ -47,7 +46,6 @@ const NODE = {
   projectId: 'lab',
   name: 'p703-agent-1',
   address: '192.0.2.51',
-  environment: 'staging',
   status: 'online',
   disabledAt: null,
 }
@@ -67,7 +65,6 @@ const TPL_V2 = {
         release: {
           name: '部署 v2',
           application: 'orders',
-          environment: 'staging',
           artifactId: ART.id,
           configVersionId: CFG.versionId,
           nodeIds: [NODE.id],
@@ -93,7 +90,6 @@ const TPL_V1 = {
         release: {
           name: '部署 v1',
           application: 'orders',
-          environment: 'staging',
           artifactId: ART.id,
           configVersionId: CFG.versionId,
           nodeIds: [NODE.id],

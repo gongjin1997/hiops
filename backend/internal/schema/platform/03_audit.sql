@@ -27,7 +27,7 @@ CREATE INDEX ON audit_platform_logs (occurred_at DESC, id DESC);
 -- 环境内操作的审计。
 CREATE TABLE audit_env_events (
  id bigserial,
- project_id text NOT NULL,
+ environment_id text NOT NULL,
  occurred_at timestamptz DEFAULT clock_timestamp(),
  actor_type text NOT NULL DEFAULT 'user' CHECK (actor_type IN ('user','service_account','system','node')),
  actor_id text NOT NULL DEFAULT '',
@@ -44,10 +44,10 @@ CREATE TABLE audit_env_events (
  sign_key_id text NOT NULL DEFAULT '',
  PRIMARY KEY (id, occurred_at)
 ) PARTITION BY RANGE (occurred_at);
-CREATE INDEX ON audit_env_events (project_id, action, occurred_at DESC);
-CREATE INDEX ON audit_env_events (project_id, actor_id, occurred_at DESC);
-CREATE INDEX ON audit_env_events (project_id, resource_type, resource_id, occurred_at DESC);
-CREATE INDEX ON audit_env_events (project_id, occurred_at DESC, id DESC);
+CREATE INDEX ON audit_env_events (environment_id, action, occurred_at DESC);
+CREATE INDEX ON audit_env_events (environment_id, actor_id, occurred_at DESC);
+CREATE INDEX ON audit_env_events (environment_id, resource_type, resource_id, occurred_at DESC);
+CREATE INDEX ON audit_env_events (environment_id, occurred_at DESC, id DESC);
 
 CREATE FUNCTION hiops_ensure_audit_month_partition(parent_table text, ts timestamp with time zone) RETURNS text LANGUAGE plpgsql AS $$
 DECLARE

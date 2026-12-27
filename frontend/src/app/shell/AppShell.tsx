@@ -27,7 +27,7 @@ import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { PageMetaProvider, usePageMeta, type Crumb } from '@/lib/page/meta'
 import { recordVisit, SearchPalette } from './SearchPalette'
 import { Sidebar, visibleNav } from './Sidebar'
-import { Button, Drawer, IconButton, PageState } from '@/kit'
+import { Button, Drawer, IconButton, Notice, PageState } from '@/kit'
 import { useMedia, usePhone, useViewportMarks } from '@/lib/compat/useMedia'
 import { TabBar } from './TabBar'
 
@@ -52,9 +52,7 @@ export function AppShell({ scope }: { scope: ShellScope }) {
   const qc = useQueryClient()
   const section = useMatch(memberPath)?.params
   const memberEnv =
-    section && ['members', 'targets', 'apps'].includes(section.section ?? '')
-      ? section.id
-      : undefined
+    section && ['members', 'apps'].includes(section.section ?? '') ? section.id : undefined
   const user = me.data?.user
   const actorIdentity = user?.id ? JSON.stringify([user.subjectType, user.id]) : ''
   const prevActorRef = useRef(actorIdentity)
@@ -407,9 +405,16 @@ function ShellInner({
               }
             />
           ) : (
-            <Suspense fallback={progress}>
-              <Outlet />
-            </Suspense>
+            <>
+              {currentEnv?.maintenanceReadOnly && (
+                <Notice type="warning" title={msg.shell.maintenance.title}>
+                  {msg.shell.maintenance.body}
+                </Notice>
+              )}
+              <Suspense fallback={progress}>
+                <Outlet />
+              </Suspense>
+            </>
           )}
         </main>
         {phone && (

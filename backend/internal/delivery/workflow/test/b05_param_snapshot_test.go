@@ -58,7 +58,7 @@ func checkB05Rejection(t *testing.T, h *sampleproduct.ClusterHarness, id, action
 	var records string
 	if err := h.DB.QueryRow(`SELECT coalesce(string_agg(record, ''), '') FROM (
  SELECT message || payload::text AS record FROM delivery_v2_events WHERE project_id=$1
- UNION ALL SELECT detail::text FROM audit_env_events WHERE project_id=$2
+ UNION ALL SELECT detail::text FROM audit_env_events WHERE environment_id=$2
  UNION ALL SELECT detail::text FROM audit_platform_logs
 ) AS records`, id, h.EnvID).Scan(&records); err != nil {
 		t.Fatal(err)
@@ -113,10 +113,10 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 			"product":   sampleproduct.ProductCode,
 			"versionId": v100.ID,
 			"bindings": []map[string]any{
-				{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
-				{"serviceName": "auth-svc", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
-				{"serviceName": "order-api", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
-				{"serviceName": "report-worker", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
+				{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+				{"serviceName": "auth-svc", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+				{"serviceName": "order-api", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
+				{"serviceName": "report-worker", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
 			},
 			"parameters": []map[string]any{
 				{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
@@ -148,7 +148,7 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projFail.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 
 	var encrypted string
-	if err := h.DB.QueryRow(`SELECT value_text FROM delivery_site_param_values WHERE env_id=$1 AND product=$2 AND param_key='DB_PASSWORD'`,
+	if err := h.DB.QueryRow(`SELECT value_text FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2 AND param_key='DB_PASSWORD'`,
 		h.EnvID, sampleproduct.ProductCode).Scan(&encrypted); err != nil || encrypted == "" || encrypted == pgPass {
 		t.Fatalf("expected an encrypted password fixture, err=%v", err)
 	}

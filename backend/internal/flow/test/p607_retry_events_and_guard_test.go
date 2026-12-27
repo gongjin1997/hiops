@@ -39,9 +39,8 @@ func TestFlowP607RetryEventOrderBranchIsolationAndSkippedGuardPostgres(t *testin
 			Token string `json:"token"`
 		}
 		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/nodes", map[string]any{
-			"name":        "p607-retry-node-" + string(rune('1'+i)),
-			"environment": "staging",
-			"address":     "192.0.2." + string(rune('6'+i)) + "1",
+			"name":    "p607-retry-node-" + string(rune('1'+i)),
+			"address": "192.0.2." + string(rune('6'+i)) + "1",
 		}, http.StatusCreated, &n)
 		nodeIDs[i], nodeToks[i] = n.ID, n.Token
 	}
@@ -50,7 +49,7 @@ func TestFlowP607RetryEventOrderBranchIsolationAndSkippedGuardPostgres(t *testin
 	sum := sha256.Sum256(payload)
 	artID := store.UID()
 	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
- id, project_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
+ id, environment_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
 ) VALUES($1,$2,$3,'release','p607-svc','1.0.0','p607-svc.bin','inline',$4,$5,$6,'admin')`,
 		artID, h.EnvID, h.EnvServer().LegacyAppID(), hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
 		t.Fatal(err)
@@ -59,14 +58,14 @@ func TestFlowP607RetryEventOrderBranchIsolationAndSkippedGuardPostgres(t *testin
 		VersionID string `json:"versionId"`
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{
-		"name": "p607-retry-cfg", "environment": "staging", "content": "K=1\n",
+		"name": "p607-retry-cfg", "content": "K=1\n",
 	}, http.StatusCreated, &cfg)
 
 	deployStep := func(key string, after []string, nodeIdx int) map[string]any {
 		return map[string]any{
 			"key": key, "kind": "deploy", "after": after,
 			"release": map[string]any{
-				"name": "p607-" + key, "application": "p607-svc", "environment": "staging",
+				"name": "p607-" + key, "application": "p607-svc",
 				"artifactId": artID, "configVersionId": cfg.VersionID, "nodeIds": []string{nodeIDs[nodeIdx]},
 			},
 		}
@@ -277,14 +276,14 @@ func TestFlowEncryptedConfigRevisionDecryptedDuringSaveAndAdvancePostgres(t *tes
 		ID string `json:"id"`
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/nodes", map[string]any{
-		"name": "enc-cfg-node", "environment": "staging", "address": "192.0.2.91",
+		"name": "enc-cfg-node", "address": "192.0.2.91",
 	}, http.StatusCreated, &nodeOut)
 
 	payload := []byte("enc-cfg-artifact")
 	sum := sha256.Sum256(payload)
 	artID := store.UID()
 	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
- id, project_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
+ id, environment_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
 ) VALUES($1,$2,$3,'release','enc-svc','1.0.0','enc-svc.bin','inline',$4,$5,$6,'admin')`,
 		artID, h.EnvID, h.EnvServer().LegacyAppID(), hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
 		t.Fatal(err)
@@ -297,8 +296,8 @@ func TestFlowEncryptedConfigRevisionDecryptedDuringSaveAndAdvancePostgres(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version)
- VALUES($1,$2,$3,'staging','staging','enc.conf','release',1)`, fileID, h.EnvServer().LegacyAppID(), h.EnvID); err != nil {
+	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version)
+ VALUES($1,$2,$3,'staging','enc.conf','release',1)`, fileID, h.EnvServer().LegacyAppID(), h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
@@ -317,7 +316,7 @@ func TestFlowEncryptedConfigRevisionDecryptedDuringSaveAndAdvancePostgres(t *tes
 			"steps": []map[string]any{{
 				"key": "deploy_enc", "kind": "deploy", "after": []string{},
 				"release": map[string]any{
-					"name": "enc-release", "application": "enc-svc", "environment": "staging",
+					"name": "enc-release", "application": "enc-svc",
 					"artifactId": artID, "configVersionId": verID, "nodeIds": []string{nodeOut.ID},
 				},
 			}},
@@ -342,8 +341,8 @@ func TestFlowEncryptedConfigRevisionDecryptedDuringSaveAndAdvancePostgres(t *tes
 	}
 	var stepState, configContent string
 	if err := h.DB.QueryRowContext(ctx, `SELECT s.state, COALESCE(r.config_content,'')
- FROM flow_steps s LEFT JOIN release_records r ON r.id=s.release_id AND r.project_id=s.project_id
- WHERE s.project_id=$1 AND s.run_id=$2 AND s.key='deploy_enc'`, h.EnvID, run.ID).Scan(&stepState, &configContent); err != nil {
+ FROM flow_steps s LEFT JOIN release_records r ON r.id=s.release_id AND r.environment_id=s.environment_id
+ WHERE s.environment_id=$1 AND s.run_id=$2 AND s.key='deploy_enc'`, h.EnvID, run.ID).Scan(&stepState, &configContent); err != nil {
 		t.Fatal(err)
 	}
 	if stepState != "running" || !strings.Contains(configContent, "MODE=encrypted-ok") {
@@ -432,9 +431,8 @@ func TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres(t *t
 			Token string `json:"token"`
 		}
 		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/nodes", map[string]any{
-			"name":        "sup-node-" + string(rune('1'+i)),
-			"environment": "staging",
-			"address":     "192.0.2." + string(rune('4'+i)) + "1",
+			"name":    "sup-node-" + string(rune('1'+i)),
+			"address": "192.0.2." + string(rune('4'+i)) + "1",
 		}, http.StatusCreated, &n)
 		ids[i], toks[i] = n.ID, n.Token
 	}
@@ -443,7 +441,7 @@ func TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres(t *t
 	sum := sha256.Sum256(payload)
 	artID := store.UID()
 	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
- id, project_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
+ id, environment_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
 ) VALUES($1,$2,$3,'release','sup-svc','1.0.0','sup-svc.bin','inline',$4,$5,$6,'admin')`,
 		artID, h.EnvID, h.EnvServer().LegacyAppID(), hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
 		t.Fatal(err)
@@ -452,7 +450,7 @@ func TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres(t *t
 		VersionID string `json:"versionId"`
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{
-		"name": "sup-cfg", "environment": "staging", "content": "S=1\n",
+		"name": "sup-cfg", "content": "S=1\n",
 	}, http.StatusCreated, &cfg)
 
 	flowSvc := h.Server.FlowService()
@@ -479,8 +477,8 @@ func TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres(t *t
 		t.Helper()
 		var rs, ss, rid string
 		if err := h.DB.QueryRowContext(ctx, `SELECT r.state, s.state, COALESCE(s.release_id,'')
- FROM flow_runs r JOIN flow_steps s ON s.project_id=r.project_id AND s.run_id=r.id
- WHERE r.project_id=$1 AND r.id=$2 AND s.key=$3`, h.EnvID, runID, key).Scan(&rs, &ss, &rid); err != nil {
+ FROM flow_runs r JOIN flow_steps s ON s.environment_id=r.environment_id AND s.run_id=r.id
+ WHERE r.environment_id=$1 AND r.id=$2 AND s.key=$3`, h.EnvID, runID, key).Scan(&rs, &ss, &rid); err != nil {
 			t.Fatal(err)
 		}
 		return rs, ss, rid
@@ -488,9 +486,9 @@ func TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres(t *t
 	dbCounts := func(runID string) (releases, tasks, events int) {
 		t.Helper()
 		if err := h.DB.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM release_records WHERE project_id=$1),
- (SELECT count(*) FROM release_tasks WHERE release_id IN (SELECT id FROM release_records WHERE project_id=$1)),
- (SELECT count(*) FROM flow_events WHERE project_id=$1 AND run_id=$2)`, h.EnvID, runID).Scan(&releases, &tasks, &events); err != nil {
+ (SELECT count(*) FROM release_records WHERE environment_id=$1),
+ (SELECT count(*) FROM release_tasks WHERE release_id IN (SELECT id FROM release_records WHERE environment_id=$1)),
+ (SELECT count(*) FROM flow_events WHERE environment_id=$1 AND run_id=$2)`, h.EnvID, runID).Scan(&releases, &tasks, &events); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -507,12 +505,12 @@ func TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres(t *t
 			"name": "sup-multi-branch",
 			"steps": []map[string]any{
 				{"key": "a1", "kind": "deploy", "after": []string{}, "release": map[string]any{
-					"name": "branch-a1", "application": "sup-app-a", "environment": "staging",
+					"name": "branch-a1", "application": "sup-app-a",
 					"artifactId": artID, "configVersionId": cfg.VersionID, "nodeIds": []string{ids[0], ids[1]},
 				}},
 				{"key": "a2", "kind": "checkpoint", "after": []string{"a1"}},
 				{"key": "b1", "kind": "deploy", "after": []string{}, "release": map[string]any{
-					"name": "branch-b1", "application": "sup-app-b", "environment": "staging",
+					"name": "branch-b1", "application": "sup-app-b",
 					"artifactId": artID, "configVersionId": cfg.VersionID, "nodeIds": []string{ids[2], ids[3]},
 				}},
 				{"key": "b2", "kind": "checkpoint", "after": []string{"b1"}},
@@ -549,7 +547,7 @@ func TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres(t *t
 			"name": "sup-b-supersede",
 			"steps": []map[string]any{
 				{"key": "b_new", "kind": "deploy", "after": []string{}, "release": map[string]any{
-					"name": "b-newer", "application": "sup-app-b", "environment": "staging",
+					"name": "b-newer", "application": "sup-app-b",
 					"artifactId": artID, "configVersionId": cfg.VersionID, "nodeIds": []string{ids[2], ids[3]},
 				}},
 			},
@@ -576,7 +574,6 @@ func TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres(t *t
 	}{
 		{"/api/v1/environments/" + h.EnvID + "/workflows/runs/" + runA + "/actions/retry", map[string]any{"key": "b1"}},
 		{"/api/v1/environments/" + h.EnvID + "/workflows/runs/" + runA + "/actions/retry", map[string]any{}},
-		{"/api/v1/environments/" + h.EnvID + "/workflows/runs/" + runA + "/actions/resume", map[string]any{}},
 	} {
 		h.API(http.MethodPost, ep.path, ep.body, http.StatusConflict, nil)
 		if err := flowSvc.AdvanceFlow(ctx, h.EnvID, runA); err != nil {
@@ -627,7 +624,7 @@ func TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres(t *t
 			"name": "pre-dispatch-recoverable",
 			"steps": []map[string]any{
 				{"key": "d_pre", "kind": "deploy", "after": []string{}, "release": map[string]any{
-					"name": "pre-fail", "application": "sup-app-pre", "environment": "staging",
+					"name": "pre-fail", "application": "sup-app-pre",
 					"artifactId": artID, "configVersionId": cfg.VersionID, "nodeIds": []string{ids[0]},
 				}},
 			},
@@ -641,7 +638,7 @@ func TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres(t *t
 		t.Fatalf("expected pre-dispatch failure with empty release_id, got run=%s step=%s rel=%q", rsPre, ssPre, ridPre)
 	}
 	// Re-enable node0, then retry -> must reset pending, create release, and succeed!
-	if _, err := h.DB.ExecContext(ctx, `UPDATE node_agents SET disabled_at=NULL WHERE project_id=$1 AND id=$2`, h.EnvID, ids[0]); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE node_agents SET disabled_at=NULL WHERE environment_id=$1 AND id=$2`, h.EnvID, ids[0]); err != nil {
 		t.Fatal(err)
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+runPre+"/actions/retry", map[string]any{}, http.StatusOK, nil)

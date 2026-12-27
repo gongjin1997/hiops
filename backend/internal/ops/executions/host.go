@@ -36,13 +36,13 @@ func (s TrendService) hostRuns(ctx context.Context, tx *sql.Tx, env, asset strin
 	}
 	// 目标在子执行里时，列表显示的是上层那条，一起算上
 	rows, err := tx.QueryContext(ctx, `WITH RECURSIVE node AS (
- SELECT id FROM node_agents WHERE project_id=$1 AND (host_asset_id=$2 OR (name=$3 AND address=$4))),
+ SELECT id FROM node_agents WHERE environment_id=$1 AND (host_asset_id=$2 OR (name=$3 AND address=$4))),
 run AS (
- SELECT r.id,r.parent_run_id FROM exec_runs r WHERE r.env_id=$1 AND EXISTS(SELECT 1 FROM exec_targets t WHERE t.run_id=r.id
+ SELECT r.id,r.parent_run_id FROM exec_runs r WHERE r.environment_id=$1 AND EXISTS(SELECT 1 FROM exec_targets t WHERE t.run_id=r.id
   AND (lower(t.target_key) IN (lower($3),lower($4),lower($2)) OR t.target_key IN (SELECT id FROM node)) AND t.target_key<>'')
- UNION SELECT p.id,p.parent_run_id FROM exec_runs p JOIN run ON run.parent_run_id=p.id WHERE p.env_id=$1)
+ UNION SELECT p.id,p.parent_run_id FROM exec_runs p JOIN run ON run.parent_run_id=p.id WHERE p.environment_id=$1)
 SELECT id FROM run
-UNION SELECT r.id FROM release_records r WHERE r.project_id=$1 AND (r.execution_run_id IN (SELECT id FROM run)
+UNION SELECT r.id FROM release_records r WHERE r.environment_id=$1 AND (r.execution_run_id IN (SELECT id FROM run)
  OR EXISTS(SELECT 1 FROM release_tasks t WHERE t.release_id=r.id AND t.node_id IN (SELECT id FROM node)))`, env, asset, name, address)
 	if err != nil {
 		return nil, false, err

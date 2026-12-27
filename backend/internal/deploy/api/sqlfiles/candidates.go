@@ -14,7 +14,7 @@ import (
 	"hiops/internal/store"
 )
 
-const Route = "/environments/{project}/deploy/sql-files/candidates"
+const Route = "/environments/{environment}/deploy/sql-files/candidates"
 
 type SQLFileCandidate struct {
 	Path      string `json:"path" label:"显示用相对路径" required:"true"`

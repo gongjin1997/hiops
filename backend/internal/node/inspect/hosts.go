@@ -109,7 +109,7 @@ func (i inspection) nodesOf(ctx context.Context, hosts []*host) error {
 	rows, err := i.ControlDB.QueryContext(ctx, `SELECT statement_timestamp(),a.asset,a.node,n.id,n.host_asset_id,n.last_seen,n.disabled_at,
  n.retired_at IS NOT NULL
  FROM unnest($2::text[],$3::text[]) a(asset,node)
- JOIN node_agents n ON n.project_id=$1 AND ((a.node<>'' AND n.id=a.node) OR n.host_asset_id=a.asset)`, i.env, pq.Array(assets), pq.Array(nodes))
+ JOIN node_agents n ON n.environment_id=$1 AND ((a.node<>'' AND n.id=a.node) OR n.host_asset_id=a.asset)`, i.env, pq.Array(assets), pq.Array(nodes))
 	if err != nil {
 		return err
 	}

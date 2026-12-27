@@ -121,7 +121,7 @@ func assertN07ProductVersionOpenAPI(t *testing.T, doc openapi.Document) {
 	}
 
 	assertListQueryParams("/system/product-versions")
-	assertListQueryParams("/environments/{project}/product-versions")
+	assertListQueryParams("/environments/{environment}/product-versions")
 
 	diffOp, ok := doc.Paths["/system/product-versions/diff"]["get"].(map[string]any)
 	if !ok {

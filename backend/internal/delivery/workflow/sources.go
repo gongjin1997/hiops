@@ -66,7 +66,7 @@ func isDatabaseRollback(it PlanItem) bool {
 func (s *Service) readLiveSource(ctx context.Context, proj Project, it PlanItem) (site.LiveInventoryEntry, error) {
 	live := site.LiveInventoryEntry{EnvID: proj.EnvID, Product: proj.Product, ServiceName: it.ServiceName, TargetKey: it.TargetKey}
 	err := s.DB.QueryRowContext(ctx, `SELECT version_id,version,previous_version_id,previous_version,artifact_digest,target_kind,last_execution_id
- FROM delivery_live_inventory WHERE env_id=$1 AND product=$2 AND service_name=$3 AND target_key=$4`, proj.EnvID, proj.Product, it.ServiceName, it.TargetKey).
+ FROM delivery_live_inventory WHERE environment_id=$1 AND product=$2 AND service_name=$3 AND target_key=$4`, proj.EnvID, proj.Product, it.ServiceName, it.TargetKey).
 		Scan(&live.VersionID, &live.Version, &live.PreviousVersionID, &live.PreviousVersion, &live.ArtifactDigest, &live.TargetKind, &live.LastExecutionID)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (live.Version != it.FromVersion || live.VersionID == "") {
 		return live, staleSource(it, "现网实例版本已改变")
@@ -114,7 +114,7 @@ func (s *Service) prepareSources(ctx context.Context, proj Project, items []Plan
 func lockSourceTx(ctx context.Context, tx *sql.Tx, proj Project, it PlanItem, id, digest string) error {
 	var currentID, ver, kind, art string
 	err := tx.QueryRowContext(ctx, `SELECT version_id,version,target_kind,artifact_digest FROM delivery_live_inventory
- WHERE env_id=$1 AND product=$2 AND service_name=$3 AND target_key=$4 FOR UPDATE`, proj.EnvID, proj.Product, it.ServiceName, it.TargetKey).Scan(&currentID, &ver, &kind, &art)
+ WHERE environment_id=$1 AND product=$2 AND service_name=$3 AND target_key=$4 FOR UPDATE`, proj.EnvID, proj.Product, it.ServiceName, it.TargetKey).Scan(&currentID, &ver, &kind, &art)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -296,7 +296,7 @@ func checkOriginalScripts(ctx context.Context, tx *sql.Tx, p Project, items []Pl
 func checkRollbackSource(ctx context.Context, tx *sql.Tx, batch *version.PlanRegistration, p Project, it PlanItem) error {
 	var id, ver, priorID, prior string
 	err := tx.QueryRowContext(ctx, `SELECT version_id,version,previous_version_id,previous_version FROM delivery_live_inventory
- WHERE env_id=$1 AND product=$2 AND service_name=$3 AND target_key=$4 FOR SHARE`, p.EnvID, p.Product, it.ServiceName, it.TargetKey).Scan(&id, &ver, &priorID, &prior)
+ WHERE environment_id=$1 AND product=$2 AND service_name=$3 AND target_key=$4 FOR SHARE`, p.EnvID, p.Product, it.ServiceName, it.TargetKey).Scan(&id, &ver, &priorID, &prior)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return planWriteError()
 	}
@@ -336,8 +336,8 @@ func (s *Service) CheckRemovalDispatch(ctx context.Context, req execution.Dispat
 	var snapshotID string
 	it := PlanItem{ServiceName: in.ServiceName, TargetKey: req.TargetKey, Action: ActionRemove}
 	err := s.DB.QueryRowContext(ctx, `SELECT p.product,i.from_version,i.to_version,i.to_version_id,i.script_name,i.artifact_digest,i.execution_step_id,p.param_snapshot_id
- FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.env_id=i.env_id
- WHERE i.env_id=$1 AND i.execution_id=$2 AND i.service_name=$3 AND i.target_key=$4 AND i.action='remove' AND p.execution_run_id=i.execution_id`,
+ FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
+ WHERE i.environment_id=$1 AND i.execution_id=$2 AND i.service_name=$3 AND i.target_key=$4 AND i.action='remove' AND p.execution_run_id=i.execution_id`,
 		req.EnvID, req.RunID, in.ServiceName, req.TargetKey).Scan(&product, &it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.ScriptName, &it.ArtifactDigest, &it.ExecutionStepID, &snapshotID)
 	if err != nil {
 		return fmt.Errorf("找不到已绑定的下线计划项：%w", err)

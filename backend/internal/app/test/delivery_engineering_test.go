@@ -95,8 +95,8 @@ func TestServiceChecksWithRealAgent(t *testing.T) {
 
 	// Enroll a real hiops-agent node.
 	nodeToken := "svc-check-agent-token-0123456789abcdef"
-	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
- VALUES('check-node-1','main','app-node-1','127.0.0.1','staging',$1)`, tokenDigest(nodeToken)); err != nil {
+	if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ VALUES('check-node-1','main','app-node-1','127.0.0.1',$1)`, tokenDigest(nodeToken)); err != nil {
 		t.Fatal(err)
 	}
 	agentCtx, stopAgent := context.WithCancel(ctx)
@@ -215,8 +215,8 @@ func TestServiceChecksReportHostsWithoutAgent(t *testing.T) {
 		agentToken  = "mix-check-agent-token-0123456789abcdef"
 		bareHost    = "mix-bare-host"
 	)
-	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
- VALUES($1,'main',$2,'127.0.0.1','staging',$3)`, agentNodeID, agentHost, tokenDigest(agentToken)); err != nil {
+	if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ VALUES($1,'main',$2,'127.0.0.1',$3)`, agentNodeID, agentHost, tokenDigest(agentToken)); err != nil {
 		t.Fatal(err)
 	}
 	seedHostAsset(t, s, "main", "asset-mix-chk-bare", bareHost, "10.33.0.20")

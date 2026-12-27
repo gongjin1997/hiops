@@ -337,8 +337,8 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 	env := "/api/v1/environments/" + h.EnvID
 	base := env + "/deploy"
 	db := h.EnvDB()
-	writeFixture(t, h.DB, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen)
- VALUES('local-d27',$1,'node-1','staging','192.0.2.44',$2,clock_timestamp())`, h.EnvID, store.TokenDigest(store.UID()))
+	writeFixture(t, h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
+ VALUES('local-d27',$1,'node-1','192.0.2.44',$2,clock_timestamp())`, h.EnvID, store.TokenDigest(store.UID()))
 	var reg struct{ ID, SHA256 string }
 	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "d27-script", "type": "shell", "content": "echo sample", "executeUser": "service", "paramRules": map[string]string{"FLAVOR": "^[a-z]+$"}}, 201, &reg)
 	if reg.ID == "" || reg.SHA256 == "" {
@@ -627,8 +627,8 @@ func TestRepositoryCandidatesPostgres(t *testing.T) {
 	seedRepositoryFile(t, h, "latin", []byte{0xff}, "")
 	seedRepositoryFile(t, h, "bad id", body, "")
 	seedRepositoryFile(t, h, "empty", nil, dir)
-	writeFixture(t, db, `INSERT INTO software_artifacts(id,project_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body)
- SELECT x.id,coalesce(x.env,a.project_id),coalesce(x.type,'release'),x.id,'1.0',coalesce(x.file,a.filename),a.digest,a.size_bytes+x.more,x.kind,x.location,CASE WHEN x.kind='inline' THEN a.body END
+	writeFixture(t, db, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body)
+ SELECT x.id,coalesce(x.env,a.environment_id),coalesce(x.type,'release'),x.id,'1.0',coalesce(x.file,a.filename),a.digest,a.size_bytes+x.more,x.kind,x.location,CASE WHEN x.kind='inline' THEN a.body END
  FROM software_artifacts a, (VALUES ('other-env','other',null,null,0,'inline','inline://x'),
   ('kitting',null,'kitting',null,0,'inline','inline://x'),
   ('bad-name',null,null,'/private-marker/hidden',0,'inline','inline://x'),
@@ -864,7 +864,7 @@ func TestRepositoryByteLimitPostgres(t *testing.T) {
 
 func TestRepositoryCandidatesContractPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	const route = "/environments/{project}/deploy/software-files/candidates"
+	const route = "/environments/{environment}/deploy/software-files/candidates"
 	var live openapi.Document
 	h.API("GET", "/api/v1/openapi.json", nil, 200, &live)
 	offline, specs := app.CollectOpenAPIWithSpecs()
@@ -872,7 +872,7 @@ func TestRepositoryCandidatesContractPostgres(t *testing.T) {
 	for _, spec := range specs {
 		if spec.Pattern == route {
 			n++
-			if spec.Method != "GET" || spec.Permission != "deploy.template:write" || spec.Scope != httpx.ScopeEnvironment || spec.EnvParam != "project" || spec.Request != nil || spec.Response == nil {
+			if spec.Method != "GET" || spec.Permission != "deploy.template:write" || spec.Scope != httpx.ScopeEnvironment || spec.Request != nil || spec.Response == nil {
 				t.Fatal("unexpected repository route")
 			}
 		}
@@ -1001,7 +1001,7 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 	syncDeadline := time.Now().Add(15 * time.Second)
 	for {
 		var synced int
-		if err := db.QueryRow(`SELECT count(*) FROM ops_node_script_sync WHERE project_id=$1 AND node_name IN ($2,$3) AND synced_digests @> jsonb_build_array($4::text)`,
+		if err := db.QueryRow(`SELECT count(*) FROM ops_node_script_sync WHERE environment_id=$1 AND node_name IN ($2,$3) AND synced_digests @> jsonb_build_array($4::text)`,
 			h.EnvID, node1, node2, reg.SHA256).Scan(&synced); err == nil && synced == 2 {
 			break
 		}
@@ -1154,7 +1154,7 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 	//    control chars, >2048 bytes, omitted optional var, missing required script param, and run-group sibling sensitive override.
 	runsBefore := func() int {
 		var n int
-		if err := h.DB.QueryRow(`SELECT count(*) FROM exec_runs WHERE env_id=$1`, h.EnvID).Scan(&n); err != nil {
+		if err := h.DB.QueryRow(`SELECT count(*) FROM exec_runs WHERE environment_id=$1`, h.EnvID).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -1240,7 +1240,7 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 	}, "members[1].steps[0].params")
 
 	var runsAfterRejects int
-	if err := h.DB.QueryRow(`SELECT count(*) FROM exec_runs WHERE env_id=$1`, h.EnvID).Scan(&runsAfterRejects); err != nil {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM exec_runs WHERE environment_id=$1`, h.EnvID).Scan(&runsAfterRejects); err != nil {
 		t.Fatal(err)
 	}
 	if runsAfterRejects != runsBefore {

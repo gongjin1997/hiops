@@ -16,7 +16,7 @@ import (
 
 func markNodeOffline(t *testing.T, h *sampleproduct.ClusterHarness, id string) {
 	t.Helper()
-	if _, err := h.DB.Exec(`UPDATE node_agents SET last_seen=clock_timestamp()-interval '10 minutes' WHERE project_id=$1 AND id=$2`, h.EnvID, id); err != nil {
+	if _, err := h.DB.Exec(`UPDATE node_agents SET last_seen=clock_timestamp()-interval '10 minutes' WHERE environment_id=$1 AND id=$2`, h.EnvID, id); err != nil {
 		t.Fatalf("mark %s offline: %v", id, err)
 	}
 }
@@ -24,8 +24,8 @@ func markNodeOffline(t *testing.T, h *sampleproduct.ClusterHarness, id string) {
 func probeStatusInDB(t *testing.T, h *sampleproduct.ClusterHarness, id string) (status string, sameActor bool) {
 	t.Helper()
 	err := h.DB.QueryRow(`SELECT q.status, q.actor=p.created_by FROM node_peer_probes q
- JOIN node_peer_permits p ON p.project_id=q.project_id AND p.source_node=q.source_node AND p.target_node=q.target_node AND p.target_port=q.target_port
- WHERE q.id=$1 AND q.project_id=$2`, id, h.EnvID).Scan(&status, &sameActor)
+ JOIN node_peer_permits p ON p.environment_id=q.environment_id AND p.source_node=q.source_node AND p.target_node=q.target_node AND p.target_port=q.target_port
+ WHERE q.id=$1 AND q.environment_id=$2`, id, h.EnvID).Scan(&status, &sameActor)
 	if err != nil {
 		t.Fatalf("read probe %s: %v", id, err)
 	}
@@ -116,7 +116,7 @@ func TestPeerProbeChecksListStartAndReadPG16(t *testing.T) {
 
 	// 没有许可的端口 404，坏请求 422，不留探测记录。
 	var before int
-	if err := h.DB.QueryRow(`SELECT count(*) FROM node_peer_probes WHERE project_id=$1`, env).Scan(&before); err != nil {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM node_peer_probes WHERE environment_id=$1`, env).Scan(&before); err != nil {
 		t.Fatal(err)
 	}
 	doPermitJSON(t, h, http.MethodPost, probes, map[string]any{"targetNode": "chk-dst-a", "port": 8080}, http.StatusNotFound, nil)
@@ -134,7 +134,7 @@ func TestPeerProbeChecksListStartAndReadPG16(t *testing.T) {
 		t.Fatalf("offline source list mismatch: %+v", list)
 	}
 	var after int
-	if err := h.DB.QueryRow(`SELECT count(*) FROM node_peer_probes WHERE project_id=$1`, env).Scan(&after); err != nil {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM node_peer_probes WHERE environment_id=$1`, env).Scan(&after); err != nil {
 		t.Fatal(err)
 	}
 	if after != before {

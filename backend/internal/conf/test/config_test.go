@@ -255,10 +255,10 @@ func TestKeyringRotationConfigFilesAndSummary(t *testing.T) {
 	// Direct JSON keyring file in security.credential_key_file and audit.hmac_key_file.
 	jsonCred := filepath.Join(dir, "cred-ring.json")
 	jsonAudit := filepath.Join(dir, "audit-ring.json")
-	if err := os.WriteFile(jsonCred, []byte(`{"active":"k2","legacy":"k1","keys":{"k1":"`+k1+`","k2":"`+k2+`"}}`), 0600); err != nil {
+	if err := os.WriteFile(jsonCred, []byte(`{"active":"k2","keys":{"k1":"`+k1+`","k2":"`+k2+`"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(jsonAudit, []byte(`{"active":"ak2","legacy":"ak1","keys":{"ak1":"audit-secret-k1","ak2":"audit-secret-k2"}}`), 0600); err != nil {
+	if err := os.WriteFile(jsonAudit, []byte(`{"active":"ak2","keys":{"ak1":"audit-secret-k1","ak2":"audit-secret-k2"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cfg2, sec2, err := conf.Load("", []string{

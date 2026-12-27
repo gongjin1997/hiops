@@ -67,7 +67,6 @@ func TestSignedScriptRegistrySyncAndExecuteWithoutManualFile(t *testing.T) {
 			{
 				ScriptID:    "scr-approved",
 				ScriptName:  "hello-script",
-				Application: "main",
 				Environment: "prod",
 				ExecuteUser: currentUser.Username,
 				ScriptType:  "shell",
@@ -156,7 +155,6 @@ func TestSignedScriptRegistrySyncAndExecuteWithoutManualFile(t *testing.T) {
 
 	work := &agentproto.OperationWork{
 		Kind:         "runscript",
-		Application:  "main",
 		Environment:  "prod",
 		User:         currentUser.Username,
 		ScriptType:   "shell",
@@ -226,7 +224,6 @@ func TestSignedScriptRegistryRejectsUnsignedTamperedTokenHashAndOldKey(t *testin
 
 	work := &agentproto.OperationWork{
 		Kind:         "runscript",
-		Application:  "main",
 		Environment:  "prod",
 		User:         currentUser.Username,
 		ScriptType:   "shell",
@@ -243,7 +240,7 @@ func TestSignedScriptRegistryRejectsUnsignedTamperedTokenHashAndOldKey(t *testin
 		Revision:   1,
 		IssuedAt:   time.Now().UTC(),
 		Scripts: []agentproto.SignedScriptEntry{
-			{ScriptID: "s1", ScriptName: "ok", Application: "main", ScriptType: "shell", Digest: digest, Content: scriptBody},
+			{ScriptID: "s1", ScriptName: "ok", ScriptType: "shell", Digest: digest, Content: scriptBody},
 		},
 		Signature: "",
 	}
@@ -332,7 +329,6 @@ func TestSignedScriptRegistryRevokedAndUnregistered(t *testing.T) {
 
 	work := &agentproto.OperationWork{
 		Kind:         "runscript",
-		Application:  "main",
 		Environment:  "prod",
 		User:         currentUser.Username,
 		ScriptType:   "shell",
@@ -433,7 +429,7 @@ func TestSignedScriptRegistrySameContentForSeveralAccounts(t *testing.T) {
 	other := "#!/bin/sh\necho two-accounts\n"
 	otherDigest := agentproto.ScriptContentDigest(other)
 	row := func(id, account, content string, params map[string]string) agentproto.SignedScriptEntry {
-		return agentproto.SignedScriptEntry{ScriptID: id, ScriptName: id, Application: "main", Environment: "prod",
+		return agentproto.SignedScriptEntry{ScriptID: id, ScriptName: id, Environment: "prod",
 			ExecuteUser: account, ScriptType: "shell", Digest: agentproto.ScriptContentDigest(content), Content: content, Parameters: params}
 	}
 	bundle := agentproto.SignedScriptRegistry{
@@ -470,7 +466,7 @@ func TestSignedScriptRegistrySameContentForSeveralAccounts(t *testing.T) {
 		t.Fatalf("sync failed: %v", err)
 	}
 	run := func(account, digest string, params map[string]string) (string, error) {
-		return a.RunRegisteredOperationForTest(context.Background(), &agentproto.OperationWork{Kind: "runscript", Application: "main", Environment: "prod",
+		return a.RunRegisteredOperationForTest(context.Background(), &agentproto.OperationWork{Kind: "runscript", Environment: "prod",
 			User: account, ScriptType: "shell", ScriptDigest: digest, Parameters: params, Timeout: 10})
 	}
 	if out, err := run(currentUser.Username, digest, map[string]string{"MODE": "named"}); err != nil || out != "same:named" {

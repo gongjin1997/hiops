@@ -69,12 +69,19 @@ func (c *e03Conn) BeginTx(_ context.Context, o driver.TxOptions) (driver.Tx, err
 	if c.mode == "locked" {
 		return nil, execution.TargetLockConflict{HolderRunID: "existing", ServiceName: "service", TargetKey: "host"}
 	}
-	if c.mode == "input" || c.mode == "terminal" {
+	if c.mode == "input" || c.mode == "terminal" || c.mode == "empty" {
 		return c, nil
 	}
 	return nil, c.fault()
 }
-func (*e03Conn) Commit() error   { panic("no commit") }
+
+// Commit only ends the read-only transaction of an empty list.
+func (c *e03Conn) Commit() error {
+	if c.mode != "empty" {
+		panic("no commit")
+	}
+	return nil
+}
 func (*e03Conn) Rollback() error { return nil }
 func (c *e03Conn) ExecContext(_ context.Context, _ string, _ []driver.NamedValue) (driver.Result, error) {
 	if c.mode == "signed" || c.mode == "terminal" {
@@ -89,6 +96,9 @@ func (c *e03Conn) QueryContext(_ context.Context, q string, _ []driver.NamedValu
 	now := time.Unix(1, 0)
 	switch c.mode {
 	case "empty":
+		if strings.HasPrefix(q, "SELECT count(*)") {
+			return e03Row(int64(0))
+		}
 		return &e03Rows{n: 1}, nil
 	case "draft", "frozen":
 		return e03Row("p", "lab", "name", "product", "deploy", "", "", "draft", "scene_confirm", []byte("[]"), []byte("[]"), "", c.mode == "frozen", "", "", "", "", "", "", now, now, nil)

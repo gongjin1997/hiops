@@ -25,9 +25,9 @@ export function formatMemoryBytes(bytes?: number): string {
 
 export const enrollmentFilename = 'enroll-ticket.json'
 
-/** 只发送 EnrollTicket 的九个字段。节点拒绝签发记录的 status 等额外字段。 */
+/** 只发送 EnrollTicket 的八个字段。节点拒绝签发记录的 status 等额外字段。 */
 export function buildEnrollTicket(origin: string, record: Enrollment): string | null {
-  const { id, nodeId, name, address, environment, expiresAt, token } = record
+  const { id, nodeId, name, address, expiresAt, token } = record
   if (
     record.status !== 'issued' ||
     !token ||
@@ -35,7 +35,6 @@ export function buildEnrollTicket(origin: string, record: Enrollment): string | 
     !id ||
     !nodeId ||
     !name ||
-    !environment ||
     !address ||
     !isValidIpAddress(address) ||
     !expiresAt ||
@@ -52,7 +51,6 @@ export function buildEnrollTicket(origin: string, record: Enrollment): string | 
       nodeId,
       name,
       address,
-      environment,
       expiresAt,
       token,
     })

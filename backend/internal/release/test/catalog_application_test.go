@@ -55,14 +55,14 @@ func TestReleaseConfigApplicationPostgres(t *testing.T) {
 		}
 		return out
 	}
-	if _, err = db.Exec(`INSERT INTO env_apps(project_id,slug,name) VALUES('main','app-a','A'),('main','app-b','B')`); err != nil {
+	if _, err = db.Exec(`INSERT INTO env_apps(environment_id,slug,name) VALUES('main','app-a','A'),('main','app-b','B')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = env.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,digest,body,storage_kind)
+	if _, err = env.Exec(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,digest,body,storage_kind)
  VALUES('sample','main','main','release','fixture','1',$1,$2,'inline')`, release.ReleaseHash([]byte("data")), []byte("data")); err != nil {
 		t.Fatal(err)
 	}
-	data := obj{"application": "app-a", "environment": "staging", "name": "settings", "content": "first"}
+	data := obj{"application": "app-a", "name": "settings", "content": "first"}
 	cfg := call("POST", "configs", data, 201)
 	data["application"] = "app-b"
 	call("POST", "configs", data, 409)
@@ -81,7 +81,7 @@ func TestReleaseConfigApplicationPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = release.ReadReleasePayloadWithKey(t.Context(), tx, "main", release.ReleaseInput{Application: slug, ConfigVersionID: id.(string), ArtifactID: "sample", Environment: "staging"}, "")
+			_, err = release.ReadReleasePayloadWithKey(t.Context(), tx, "main", release.ReleaseInput{Application: slug, ConfigVersionID: id.(string), ArtifactID: "sample"}, "")
 			tx.Rollback()
 			if (err == nil) != (slug == "app-a") {
 				t.Fatal("wrong application match", slug, err)

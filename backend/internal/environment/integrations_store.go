@@ -36,8 +36,8 @@ func init() {
 		Name:    "environment_integration_requests",
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
-			"PUT /system/integrations/{kind}":                 {RequestSchema: "EnvIntegrationWriteRequest"},
-			"PUT /environments/{project}/integrations/{kind}": {RequestSchema: "EnvIntegrationWriteRequest"},
+			"PUT /system/integrations/{kind}":                     {RequestSchema: "EnvIntegrationWriteRequest"},
+			"PUT /environments/{environment}/integrations/{kind}": {RequestSchema: "EnvIntegrationWriteRequest"},
 		},
 	})
 }
@@ -185,7 +185,7 @@ type integrationRow struct {
 }
 
 // EnvIntegrationWriteRequest is the request payload for PUT /api/v1/system/integrations/{kind}
-// and PUT /api/v1/environments/{project}/integrations/{kind}.
+// and PUT /api/v1/environments/{environment}/integrations/{kind}.
 type EnvIntegrationWriteRequest struct {
 	Enabled     *bool          `json:"enabled,omitempty" label:"是否启用"`
 	Config      map[string]any `json:"config,omitempty" label:"集成连接配置"`
@@ -254,15 +254,15 @@ func (s *Service) registerIntegrationCRUD(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/system/integrations/{kind}/test", Response: IntegrationTestResult{}, Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "测试已保存的平台级默认集成连接"}, s.testPlatformIntegration)
 
 	// Per-environment integration overrides (环境管理 › 资源).
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/integrations", Response: IntegrationList{}, Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境的集成配置列表"}, s.listEnvIntegrations)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/integrations/{kind}", Response: IntegrationView{}, Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境指定类型的集成配置"}, s.getEnvIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/integrations/{kind}", Response: IntegrationView{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "保存当前环境指定类型的集成配置", Request: EnvIntegrationWriteRequest{}}, s.putEnvIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/integrations/{kind}", Response: struct {
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/integrations", Response: IntegrationList{}, Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, Summary: "查询当前环境的集成配置列表"}, s.listEnvIntegrations)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/integrations/{kind}", Response: IntegrationView{}, Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, Summary: "查询当前环境指定类型的集成配置"}, s.getEnvIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{environment}/integrations/{kind}", Response: IntegrationView{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, Summary: "保存当前环境指定类型的集成配置", Request: EnvIntegrationWriteRequest{}}, s.putEnvIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{environment}/integrations/{kind}", Response: struct {
 		Deleted bool   `json:"deleted"`
 		Scope   string `json:"scope"`
 		Kind    string `json:"kind"`
-	}{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "删除当前环境指定类型的集成配置"}, s.deleteEnvIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/environments/{project}/integrations/{kind}/test", Response: IntegrationTestResult{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "测试当前环境已保存的集成连接"}, s.testEnvIntegration)
+	}{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, Summary: "删除当前环境指定类型的集成配置"}, s.deleteEnvIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/environments/{environment}/integrations/{kind}/test", Response: IntegrationTestResult{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, Summary: "测试当前环境已保存的集成连接"}, s.testEnvIntegration)
 }
 
 func (s *Service) credentialKey() string {
@@ -457,7 +457,7 @@ func (s *Service) listEnvIntegrations(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Actor(w, r); !ok {
 		return
 	}
-	project := strings.TrimSpace(r.PathValue("project"))
+	project := strings.TrimSpace(r.PathValue("environment"))
 	if !s.projectExists(r.Context(), project) {
 		httpx.Fail(w, 404, "环境不存在")
 		return
@@ -469,7 +469,7 @@ func (s *Service) getEnvIntegration(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Actor(w, r); !ok {
 		return
 	}
-	project := strings.TrimSpace(r.PathValue("project"))
+	project := strings.TrimSpace(r.PathValue("environment"))
 	if !s.projectExists(r.Context(), project) {
 		httpx.Fail(w, 404, "环境不存在")
 		return
@@ -482,7 +482,7 @@ func (s *Service) putEnvIntegration(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project := strings.TrimSpace(r.PathValue("project"))
+	project := strings.TrimSpace(r.PathValue("environment"))
 	if !s.projectExists(r.Context(), project) {
 		httpx.Fail(w, 404, "环境不存在")
 		return
@@ -495,7 +495,7 @@ func (s *Service) deleteEnvIntegration(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project := strings.TrimSpace(r.PathValue("project"))
+	project := strings.TrimSpace(r.PathValue("environment"))
 	if !s.projectExists(r.Context(), project) {
 		httpx.Fail(w, 404, "环境不存在")
 		return
@@ -508,7 +508,7 @@ func (s *Service) testEnvIntegration(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project := strings.TrimSpace(r.PathValue("project"))
+	project := strings.TrimSpace(r.PathValue("environment"))
 	if !s.projectExists(r.Context(), project) {
 		httpx.Fail(w, 404, "环境不存在")
 		return

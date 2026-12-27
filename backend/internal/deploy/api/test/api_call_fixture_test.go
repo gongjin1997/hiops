@@ -32,7 +32,7 @@ type apiFixture struct {
 	db                                                                              *sql.DB
 	platform                                                                        *apicall.Platform
 	envName, envClass, ns, level, prefix, ruleApp, ruleID, auth, encrypted, version string
-	missing, locked, disabled, revoked, noPolicy, broken, loseCommit                bool
+	missing, disabled, revoked, noPolicy, broken, loseCommit                        bool
 	reserveCount, authReads                                                         int
 	sends                                                                           atomic.Int32
 	docs                                                                            map[string][]byte
@@ -108,7 +108,7 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		}
 		return singleAPI(arg(1) == "token-id")
 	case has("FROM env_environments"):
-		if arg(1) != apiEnv || c.locked && has("maintenance_readonly") {
+		if arg(1) != apiEnv {
 			return none, nil
 		}
 		return singleAPI(c.envName, c.envClass)
@@ -227,17 +227,17 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 			return none, nil
 		}
 		return singleAPI(target.Status, target.ExternalRef)
-	case has("SELECT id FROM exec_runs WHERE env_id=$1 AND idempotency_key IN ($2,$3) LIMIT 1"):
+	case has("SELECT id FROM exec_runs WHERE environment_id=$1 AND idempotency_key IN ($2,$3) LIMIT 1"):
 		if arg(1) == r.EnvID && (arg(2) == r.IdempotencyKey || arg(3) == r.IdempotencyKey) {
 			return singleAPI(r.ID)
 		}
 		return none, nil
-	case has("SELECT id FROM exec_runs WHERE env_id=$1 AND idempotency_key=$2"):
+	case has("SELECT id FROM exec_runs WHERE environment_id=$1 AND idempotency_key=$2"):
 		if arg(1) == r.EnvID && arg(2) == r.IdempotencyKey {
 			return singleAPI(r.ID)
 		}
 		return none, nil
-	case has("SELECT env_id FROM exec_runs"):
+	case has("SELECT environment_id FROM exec_runs"):
 		return singleAPI(r.EnvID)
 	case has("FROM exec_runs WHERE id="):
 		if arg(1) == "read-error" {

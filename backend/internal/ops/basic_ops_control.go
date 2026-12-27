@@ -73,17 +73,16 @@ func basicScriptRuleDigest(ctx context.Context, tx *sql.Tx, script *string) (str
 }
 
 type basicTargetPlan struct {
-	server                              BasicServer
-	nodeID, environment, credentialHash string
+	server                 BasicServer
+	nodeID, credentialHash string
 }
 
 func ResolveBasicNativeTargets(ctx context.Context, tx *sql.Tx, project string, servers []BasicServer) ([]basicTargetPlan, error) {
 	input := make([]exec.Target, len(servers))
 	for i, server := range servers {
 		input[i] = exec.Target{
-			HostName:    server.HostName,
-			Address:     server.Address,
-			Environment: project,
+			HostName: server.HostName,
+			Address:  server.Address,
 		}
 	}
 	resolved, err := resolveBasicTargets(ctx, tx, project, input)
@@ -95,7 +94,6 @@ func ResolveBasicNativeTargets(ctx context.Context, tx *sql.Tx, project string, 
 		targets[i] = basicTargetPlan{
 			server:         BasicServer{HostName: item.HostName, Address: item.Address},
 			nodeID:         item.NodeID,
-			environment:    item.NodeEnvironment,
 			credentialHash: item.CredentialHash,
 		}
 	}
@@ -135,9 +133,8 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 			parent = next
 		}
 		targets[i] = exec.Target{
-			HostName:    server.HostName,
-			Address:     server.Address,
-			Environment: project,
+			HostName: server.HostName,
+			Address:  server.Address,
 		}
 		slots[i] = slot{parent, order}
 	}
@@ -161,8 +158,8 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 		}
 		id := store.UID()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets
- (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued')`, id, job, slots[i].task, target.NodeID, target.HostName, target.Address, target.NodeEnvironment, target.CredentialHash, slots[i].order); err != nil {
+ (id,job,task,node_id,node_name,address,credential_hash,ordinal,status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,'queued')`, id, job, slots[i].task, target.NodeID, target.HostName, target.Address, target.CredentialHash, slots[i].order); err != nil {
 			return nil, err
 		}
 		receipts[i] = exec.Receipt{HostID: target.NodeID, HostName: target.HostName, Address: target.Address,
@@ -175,7 +172,7 @@ func resolveBasicTargets(ctx context.Context, tx *sql.Tx, project string, target
 	resolved, err := exec.ResolveTargetsTx(ctx, tx, project, targets)
 	switch {
 	case errors.Is(err, exec.ErrHostRetired):
-		return nil, BasicInvalid("目标主机已退役，不能作为运维作业或部署目标")
+		return nil, BasicInvalid("目标主机已退役，不能再执行运维作业或部署")
 	case errors.Is(err, exec.ErrHostUnregistered):
 		return nil, BasicInvalid("目标主机没有接入 hiops-agent，或者匹配到多个节点")
 	}
@@ -216,8 +213,8 @@ func InsertResolvedBasicTargets(ctx context.Context, tx *sql.Tx, job string, in 
 		}
 		targetID := store.UID()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets
- (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued')`, targetID, job, parent, target.nodeID, server.HostName, server.Address, target.environment, target.credentialHash, order); err != nil {
+ (id,job,task,node_id,node_name,address,credential_hash,ordinal,status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,'queued')`, targetID, job, parent, target.nodeID, server.HostName, server.Address, target.credentialHash, order); err != nil {
 			return err
 		}
 	}

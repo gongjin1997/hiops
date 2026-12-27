@@ -185,18 +185,18 @@ func TestSoftwareSystemdScope(t *testing.T) {
 }
 
 func TestSoftwareTaskMatchesRegisteredPolicy(t *testing.T) {
-	app := serviceKey{Application: "fixture", Environment: "test"}
-	registered := servicePolicy{Application: app.Application, Environment: app.Environment, Unit: "fixture.service",
+	const app = "fixture"
+	registered := servicePolicy{Application: app, Unit: "fixture.service",
 		Package: &softwarePackagePolicy{Format: softwareExecutable}}
-	node := software.NewManagerForTest(Options{}, "", nil, map[serviceKey]servicePolicy{app: registered}, nil, nil)
-	old := &work{Application: app.Application, Environment: app.Environment}
+	node := software.NewManagerForTest(Options{}, "", nil, map[string]servicePolicy{app: registered}, nil, nil)
+	old := &work{Application: app}
 	if policy, err := node.SoftwarePolicyFor(old); policy != nil || err != nil {
 		t.Fatal("legacy release enabled software package processing", err)
 	}
 	for _, w := range []work{
-		{Application: app.Application, Environment: "other", PackageFormat: softwareExecutable},
-		{Application: app.Application, Environment: app.Environment, PackageFormat: softwareElasticTar},
-		{Application: app.Application, Environment: app.Environment, PackageFormat: "unregistered"},
+		{Application: "other", PackageFormat: softwareExecutable},
+		{Application: app, PackageFormat: softwareElasticTar},
+		{Application: app, PackageFormat: "unregistered"},
 	} {
 		if _, err := node.Stage(t.Context(), &w); !errors.Is(err, errSoftwarePolicy) {
 			t.Fatal("mismatched task passed the stage policy gate", err)
@@ -205,7 +205,7 @@ func TestSoftwareTaskMatchesRegisteredPolicy(t *testing.T) {
 			t.Fatal("mismatched task passed the install policy gate", err)
 		}
 	}
-	current := &work{Application: app.Application, Environment: app.Environment, PackageFormat: softwareExecutable}
+	current := &work{Application: app, PackageFormat: softwareExecutable}
 	if policy, err := node.SoftwarePolicyFor(current); policy != registered.Package || err != nil {
 		t.Fatal("matching software policy was rejected", err)
 	}

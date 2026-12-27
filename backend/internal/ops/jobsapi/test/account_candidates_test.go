@@ -26,7 +26,7 @@ import (
 
 func TestOpsAccountCandidatesOpenAPIContract(t *testing.T) {
 	doc := app.CollectOpenAPIDocument()
-	const path = "/environments/{project}/ops/accounts/candidates"
+	const path = "/environments/{environment}/ops/accounts/candidates"
 
 	methods, ok := doc.Paths[path]
 	if !ok {
@@ -87,7 +87,7 @@ func TestOpsAccountCandidatesOpenAPIContract(t *testing.T) {
 	}
 	ts := openapi.GenerateTypeScript(doc)
 	for _, want := range []string{
-		`"/environments/{project}/ops/accounts/candidates"`,
+		`"/environments/{environment}/ops/accounts/candidates"`,
 		"export interface AccountCandidateItem",
 		"export interface AccountCandidateListResponse",
 	} {
@@ -210,8 +210,8 @@ func TestOpsAccountCandidatesG03Postgres(t *testing.T) {
 	if err := json.Unmarshal(runtimeRaw, &runtimeDoc); err != nil {
 		t.Fatal(err)
 	}
-	if runtimeDoc.Paths["/environments/{project}/ops/accounts/candidates"]["get"] == nil {
-		t.Fatal("runtime openapi.json missing GET /environments/{project}/ops/accounts/candidates")
+	if runtimeDoc.Paths["/environments/{environment}/ops/accounts/candidates"]["get"] == nil {
+		t.Fatal("runtime openapi.json missing GET /environments/{environment}/ops/accounts/candidates")
 	}
 
 	// 2. Empty state returns non-null items:[] and empty nextCursor.
@@ -229,9 +229,8 @@ func TestOpsAccountCandidatesG03Postgres(t *testing.T) {
 		ID string `json:"id"`
 	}
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/system/environments", map[string]any{
-		"name":          "账号候选隔离环境",
-		"class":         "staging",
-		"defaultTarget": "staging",
+		"name":  "账号候选隔离环境",
+		"class": "staging",
 	}, admin, nil, http.StatusCreated, &envBeta)
 	if envBeta.ID == "" {
 		t.Fatal("failed to create second environment")
@@ -500,12 +499,12 @@ func TestExecutionAccountPagesPostgres(t *testing.T) {
 		return v.Items
 	}
 	get("empty", "?page=1", 1, 20, 0, 0)
-	exec(`INSERT INTO ops_execution_accounts(id,env_id,name,username,description,created_by,created_at,updated_at)
+	exec(`INSERT INTO ops_execution_accounts(id,environment_id,name,username,description,created_by,created_at,updated_at)
  SELECT 'record-'||k,'main',CASE WHEN i=1 THEN '边界_100%' ELSE '账号 '||i END,
  CASE WHEN i<=2 THEN 'shared' ELSE 'user-'||k END,
  'description-only','lab','2026-12-02T00:00:00.123456Z','2026-12-02T00:00:00Z'
  FROM generate_series(1,201) i,lateral(SELECT lpad(i::text,3,'0') k)d`)
-	exec(`INSERT INTO ops_execution_accounts(id,env_id,name,username) VALUES ('other',$1,'边界_100%','shared')`, env.ID)
+	exec(`INSERT INTO ops_execution_accounts(id,environment_id,name,username) VALUES ('other',$1,'边界_100%','shared')`, env.ID)
 	if !slices.Equal(get("default", "", 1, 20, 201, 20), get("default size", "?page=1", 1, 20, 201, 20)) {
 		t.Fatal("a request without a page is the first page")
 	}
@@ -561,9 +560,9 @@ func TestExecutionAccountPagesPostgres(t *testing.T) {
 	other := strings.Replace(path, "/main/", "/"+env.ID+"/", 1)
 	read("denied", other+"?page=1", viewer, 404)
 	read("other", other+"?page=1", admin, 200)
-	exec(`DELETE FROM iam_memberships WHERE project_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='list-reader')`)
+	exec(`DELETE FROM iam_memberships WHERE environment_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='list-reader')`)
 	read("revoked", path+"?page=11", viewer, 404)
-	exec(`INSERT INTO iam_memberships(project_id,user_id,role,level) SELECT 'main',id,'viewer','read' FROM iam_users WHERE username='list-reader'`)
+	exec(`INSERT INTO iam_memberships(environment_id,user_id,role,level) SELECT 'main',id,'viewer','read' FROM iam_users WHERE username='list-reader'`)
 	if !slices.Equal(get("restored", "?page=11", 11, 20, 201, 1), last) {
 		t.Fatal("restoration")
 	}
@@ -760,7 +759,7 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 
 	// The audit keeps the trimmed name and user.
 	var auditDetail string
-	if err := db.QueryRowContext(ctx, `SELECT detail::text FROM audit_env_events WHERE project_id='main' AND action='ops.account.create' AND resource_id=$1`, acctShared1.ID).Scan(&auditDetail); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT detail::text FROM audit_env_events WHERE environment_id='main' AND action='ops.account.create' AND resource_id=$1`, acctShared1.ID).Scan(&auditDetail); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(auditDetail, `"name": "共享账号甲"`) && !strings.Contains(auditDetail, `"name":"共享账号甲"`) ||
@@ -931,7 +930,7 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	callRaw("revoked-pat-delete-401", http.MethodDelete, mainBase+"/"+acctDash.ID, "", nil, manageAuth, http.StatusUnauthorized)
 
 	// Downgrade manage -> operate: read/candidates remain 200; create (even replaying earlier Idempotency-Key) & delete become 403.
-	if _, err := db.ExecContext(ctx, `UPDATE iam_memberships SET level='operate', role='operator' WHERE project_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='p611-manage')`); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE iam_memberships SET level='operate', role='operator' WHERE environment_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='p611-manage')`); err != nil {
 		t.Fatal(err)
 	}
 	detail(acctDash, manageMain)
@@ -941,7 +940,7 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	callRaw("downgraded-delete-403", http.MethodDelete, mainBase+"/"+acctDash.ID, "", manageMain, nil, http.StatusForbidden)
 
 	// Remove membership: all reads and writes are denied, even with a valid cursor.
-	if _, err := db.ExecContext(ctx, `DELETE FROM iam_memberships WHERE project_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='p611-manage')`); err != nil {
+	if _, err := db.ExecContext(ctx, `DELETE FROM iam_memberships WHERE environment_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='p611-manage')`); err != nil {
 		t.Fatal(err)
 	}
 	callRaw("removed-detail", http.MethodGet, mainBase+"/"+acctDash.ID, "", manageMain, nil, 404)
@@ -951,7 +950,7 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	callRaw("unmembered-delete-404", http.MethodDelete, mainBase+"/"+acctDash.ID, "", manageMain, nil, http.StatusNotFound)
 
 	// Restore membership and verify detail before disabling both users.
-	if _, err := db.ExecContext(ctx, `INSERT INTO iam_memberships(project_id,user_id,role,level) SELECT 'main',id,'admin','manage' FROM iam_users WHERE username='p611-manage'`); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO iam_memberships(environment_id,user_id,role,level) SELECT 'main',id,'admin','manage' FROM iam_users WHERE username='p611-manage'`); err != nil {
 		t.Fatal(err)
 	}
 	detail(acctDash, manageMain)

@@ -189,4 +189,4 @@ const referenceSQL = `SELECT
     'strict $.** ? (@.type() == "object")') AS c(item)
     WHERE item->>'id'=ANY($3) OR item->>'instId'=ANY($3) OR item->>'inst_id'=ANY($3)
        OR item->>'parentId'=ANY($3) OR item->>'parent_id'=ANY($3)))
- OR EXISTS(SELECT 1 FROM cmdb_region_rules WHERE project_id=$2 AND btrim(target_topology_node)=ANY($4))`
+ OR EXISTS(SELECT 1 FROM cmdb_region_rules WHERE environment_id=$2 AND btrim(target_topology_node)=ANY($4))`

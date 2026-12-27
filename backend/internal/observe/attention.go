@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	attentionPath       = "/environments/{project}/overview/attention"
+	attentionPath       = "/environments/{environment}/overview/attention"
 	manifestAttention   = "manifest_revision"
 	removalAttention    = "manual_removal"
 	checkpointAttention = "workflow_checkpoint"
@@ -91,7 +91,7 @@ func (s *Service) overviewAttention(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	env := r.PathValue("project")
+	env := r.PathValue("environment")
 	pg, ok := httpx.ReadCursorParams(w, r, 5, httpx.MaxPageSize)
 	if !ok {
 		return
@@ -121,10 +121,10 @@ const precheckProjectSQL = `(SELECT CASE WHEN count(*)=1 THEN min(p.id) END
  CROSS JOIN LATERAL (
   SELECT coalesce(jsonb_agg(DISTINCT i.service_name), '[]'::jsonb) AS services
   FROM delivery_v2_plan_items i
-  WHERE i.env_id=p.env_id AND i.project_id=p.id
+  WHERE i.environment_id=p.environment_id AND i.project_id=p.id
     AND i.to_version_id=latest.version_id AND i.action NOT IN ('skip','check')
  ) need
- WHERE p.env_id=latest.env_id AND p.product=latest.product
+ WHERE p.environment_id=latest.environment_id AND p.product=latest.product
  AND latest.version_id<>'' AND p.target_version_id=latest.version_id
  AND p.scenario NOT IN ('dialingTest','rollback')
  AND p.status NOT IN ('accepted','abandoned')
@@ -134,7 +134,7 @@ const precheckProjectSQL = `(SELECT CASE WHEN count(*)=1 THEN min(p.id) END
  )
  AND NOT EXISTS (
   SELECT 1 FROM delivery_precheck_runs n
-  WHERE n.env_id=latest.env_id AND n.version_id=latest.version_id
+  WHERE n.environment_id=latest.environment_id AND n.version_id=latest.version_id
     AND (n.created_at,n.id)>(latest.created_at,latest.id)
     AND (
      CASE WHEN jsonb_typeof(n.services)='array' THEN jsonb_array_length(n.services) ELSE 0 END = 0
@@ -155,14 +155,14 @@ const precheckVersionLabelSQL = `coalesce((SELECT btrim(v.version)
    AND v.version !~ '[[:cntrl:]]'), '')`
 
 // Align with site.latestCoveringPrecheck (D-05): a newer run supersedes an older
-// run for the same (env_id, version_id) only when the newer run covers all
+// run for the same (environment_id, version_id) only when the newer run covers all
 // services checked by the older run (empty services = whole version).
 const attentionSQL = `WITH precheck_runs AS (
- SELECT id,env_id,product,version_id,created_at,gate_satisfied,
+ SELECT id,environment_id,product,version_id,created_at,gate_satisfied,
         CASE WHEN jsonb_typeof(services)='array' THEN services ELSE '[]'::jsonb END AS services
- FROM delivery_precheck_runs WHERE $3 AND env_id=$1 AND version_id<>''
+ FROM delivery_precheck_runs WHERE $3 AND environment_id=$1 AND version_id<>''
 ), latest AS (
- SELECT r.id,r.env_id,r.product,r.version_id,r.created_at,r.gate_satisfied,r.services
+ SELECT r.id,r.environment_id,r.product,r.version_id,r.created_at,r.gate_satisfied,r.services
  FROM precheck_runs r
  WHERE NOT EXISTS (
   SELECT 1 FROM precheck_runs n
@@ -178,17 +178,17 @@ const attentionSQL = `WITH precheck_runs AS (
         m.revision, ''::text AS project_id, ''::text AS project_name, ''::text AS target_key,
  ''::text AS run_id,''::text AS step_key,''::text AS product,''::text AS version_id,''::text AS version_label
  FROM delivery_k8s_manifest_revisions m
- WHERE $2 AND m.env_id=$1 AND m.status='pending'
+ WHERE $2 AND m.environment_id=$1 AND m.status='pending'
  AND EXISTS (SELECT 1 FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled)
  UNION ALL
  SELECT 'manual_removal', i.id, i.service_name, COALESCE(i.started_at, snap.created_at, p.updated_at),
         0, p.id, p.name, i.target_key,'','','','',''
  FROM delivery_v2_projects p
- JOIN delivery_v2_plan_items i ON i.project_id=p.id AND i.env_id=p.env_id
+ JOIN delivery_v2_plan_items i ON i.project_id=p.id AND i.environment_id=p.environment_id
  LEFT JOIN delivery_v2_param_snapshots snap ON snap.id=p.param_snapshot_id AND snap.project_id=p.id
- JOIN delivery_live_inventory live ON live.env_id=p.env_id AND live.product=p.product
+ JOIN delivery_live_inventory live ON live.environment_id=p.environment_id AND live.product=p.product
    AND live.service_name=i.service_name AND live.target_key=i.target_key
- WHERE $3 AND p.env_id=$1 AND p.status NOT IN ('accepted','abandoned')
+ WHERE $3 AND p.environment_id=$1 AND p.status NOT IN ('accepted','abandoned')
    AND i.action='remove' AND i.target_kind='host' AND NOT i.waived
    AND i.execution_status='pending_manual_confirm' AND i.script_name=''
    -- Match workflow.ConfirmItemRemoved and lockSourceTx without taking locks.
@@ -198,11 +198,11 @@ const attentionSQL = `WITH precheck_runs AS (
    AND (live.artifact_digest='' OR live.artifact_digest=i.artifact_digest)
  UNION ALL
  SELECT 'workflow_checkpoint',r.id||':'||s.key,'',
-        coalesce((SELECT at FROM flow_events e WHERE e.project_id=r.project_id
+        coalesce((SELECT at FROM flow_events e WHERE e.environment_id=r.environment_id
           AND e.run_id=r.id AND e.step=s.key AND e.action='waiting' ORDER BY e.seq DESC LIMIT 1),r.created_at),
         0,'','','',r.id,s.key,'','',''
- FROM flow_runs r JOIN flow_steps s ON s.project_id=r.project_id AND s.run_id=r.id
- WHERE $8 AND r.project_id=$1 AND r.state='running' AND s.kind='checkpoint' AND s.state='waiting'
+ FROM flow_runs r JOIN flow_steps s ON s.environment_id=r.environment_id AND s.run_id=r.id
+ WHERE $8 AND r.environment_id=$1 AND r.state='running' AND s.kind='checkpoint' AND s.state='waiting'
  UNION ALL
  SELECT 'precheck_expired',latest.id,'',latest.created_at+($9 * interval '1 microsecond'),
         0,` + precheckProjectSQL + `,'','','','',latest.product,latest.version_id,` + precheckVersionLabelSQL + `

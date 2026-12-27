@@ -30,14 +30,14 @@ func authorize(ctx context.Context, tx *sql.Tx, p hoststep.Plan) error {
 	if tx.QueryRowContext(ctx, `SELECT is_admin FROM iam_users WHERE id=$1 AND account_status='active' FOR SHARE NOWAIT`, p.Actor).Scan(&admin) != nil {
 		return errDenied
 	}
-	if !admin && tx.QueryRowContext(ctx, `SELECT true FROM iam_memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE NOWAIT`, p.Env, p.Actor).Scan(&ok) != nil {
+	if !admin && tx.QueryRowContext(ctx, `SELECT true FROM iam_memberships WHERE environment_id=$1 AND user_id=$2 FOR SHARE NOWAIT`, p.Env, p.Actor).Scan(&ok) != nil {
 		return errDenied
 	}
 	if p.TokenID != "" && tx.QueryRowContext(ctx, `SELECT true FROM iam_tokens WHERE id=$1 AND owner_type='user' AND owner_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE NOWAIT`, p.TokenID, p.Actor).Scan(&ok) != nil {
 		return errDenied
 	}
 	var envName, class string
-	if tx.QueryRowContext(ctx, `SELECT name,environment_class FROM env_environments WHERE id=$1 AND NOT maintenance_readonly FOR SHARE NOWAIT`, p.Env).Scan(&envName, &class) != nil || httpx.CheckProductionConfirm(class, envName, p.Confirm) != nil {
+	if tx.QueryRowContext(ctx, `SELECT name,environment_class FROM env_environments WHERE id=$1 FOR SHARE NOWAIT`, p.Env).Scan(&envName, &class) != nil || httpx.CheckProductionConfirm(class, envName, p.Confirm) != nil {
 		return errDenied
 	}
 	decision, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: p.Actor, EnvID: p.Env, ScopeType: perm.ScopeEnvironment, Permission: perm.PermDeployStackExecute})
@@ -96,8 +96,8 @@ func registration(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, initial boo
 	return re, nil
 }
 
-func nodeStamp(id, env, credential, name, address string) string {
-	raw, _ := json.Marshal([]string{id, env, credential, name, address})
+func nodeStamp(id, credential, name, address string) string {
+	raw, _ := json.Marshal([]string{id, credential, name, address})
 	return store.TokenDigest(string(raw))
 }
 
@@ -106,7 +106,7 @@ func nodeStamp(id, env, credential, name, address string) string {
 func resolve(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, names []string, initial bool) ([]exec.Target, error) {
 	targets := make([]exec.Target, len(names))
 	for i, h := range names {
-		targets[i] = exec.Target{HostName: h, Environment: p.Env}
+		targets[i] = exec.Target{HostName: h}
 	}
 	nodes, err := exec.ResolveTargetsTx(ctx, tx, p.Env, targets)
 	if err != nil || len(nodes) == 0 || len(nodes) != len(names) {
@@ -120,14 +120,14 @@ func resolve(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, names []string, 
 		// live hiops-agent heartbeats/sync ACKs continuously update node_agents.last_seen and
 		// ops_node_script_sync.synced_at, so NOWAIT causes spurious 55P03 dispatch failures.
 		err := tx.QueryRowContext(ctx, `SELECT coalesce(n.address,'') FROM node_agents n JOIN ops_node_script_sync s
- ON s.project_id=n.project_id AND s.node_id=n.id AND s.node_name=n.name
- WHERE n.project_id=$1 AND n.id=$2 AND n.name=$3 AND n.last_seen>=clock_timestamp()-`+agentproto.OnlineWindowSQL+`
+ ON s.environment_id=n.environment_id AND s.node_id=n.id AND s.node_name=n.name
+ WHERE n.environment_id=$1 AND n.id=$2 AND n.name=$3 AND n.last_seen>=clock_timestamp()-`+agentproto.OnlineWindowSQL+`
  AND n.disabled_at IS NULL AND n.retired_at IS NULL AND s.synced_revision>=$4 AND s.synced_digests @> jsonb_build_array($5::text)
  FOR SHARE OF n,s`, p.Env, n.NodeID, n.HostName, p.Revision, p.Digest).Scan(&nodes[i].Address)
 		if err != nil {
 			return nil, errTarget
 		}
-		stamp := nodeStamp(n.NodeID, n.NodeEnvironment, n.CredentialHash, n.HostName, nodes[i].Address)
+		stamp := nodeStamp(n.NodeID, n.CredentialHash, n.HostName, nodes[i].Address)
 		if initial {
 			p.Nodes[n.HostName] = stamp
 		}

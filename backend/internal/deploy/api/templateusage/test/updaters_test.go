@@ -45,7 +45,7 @@ func TestTemplateUpdaterBoundedPostgres(t *testing.T) {
 	db := h.EnvDB()
 	fixture(t, db, `INSERT INTO iam_users(id,username,name,password_hash)
  SELECT 'fixture-'||n,'hidden-login-'||n,'维护员'||n,'fixture' FROM generate_series(1,205)n`)
-	fixture(t, db, `INSERT INTO iam_memberships(project_id,user_id,role,level)
+	fixture(t, db, `INSERT INTO iam_memberships(environment_id,user_id,role,level)
  SELECT $1,'fixture-'||n,'operator','operate' FROM generate_series(1,205)n`, h.EnvID)
 	fixture(t, db, `INSERT INTO deploy_templates(family,id,payload)
  SELECT 'dp_appmodel_t','row-'||n,jsonb_build_object('appId',$1::text,'version','v2','deployNum',n,
@@ -83,7 +83,7 @@ func seedEditors(t *testing.T, h *sampleproduct.ClusterHarness) {
  ('fixture-scrub','hidden-login-n',chr(9)||'hidden-login-n','fixture'),
  ('unlisted-user','hidden-login-j','private-marker','fixture');
  UPDATE iam_users SET account_status='disabled' WHERE id='fixture-inactive'`)
-	fixture(t, db, `INSERT INTO iam_memberships(project_id,user_id,role,level)
+	fixture(t, db, `INSERT INTO iam_memberships(environment_id,user_id,role,level)
  SELECT CASE WHEN id='fixture-other' THEN 'main' ELSE $1 END,id,'viewer','read'
  FROM iam_users WHERE username LIKE 'hidden-login-%' AND id<>'unlisted-user'`, h.EnvID)
 }
@@ -186,7 +186,7 @@ func TestTemplateUpdaterMemberScopePostgres(t *testing.T) {
 	check("main", "fixture-other", "")
 	fixture(t, db, `UPDATE iam_users SET name='林晓明' WHERE id='fixture-editor'`)
 	check(h.EnvID, "fixture-author", "林晓明")
-	fixture(t, db, `DELETE FROM iam_memberships WHERE user_id='fixture-editor' AND project_id=$1`, h.EnvID)
+	fixture(t, db, `DELETE FROM iam_memberships WHERE user_id='fixture-editor' AND environment_id=$1`, h.EnvID)
 	check(h.EnvID, "fixture-author", "")
 	t.Log("evidence reader visibility, unresolved viewer, DB namespace mismatch, current display name, target membership revoked")
 }

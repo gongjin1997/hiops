@@ -143,8 +143,8 @@ func seedSyntheticNode(t *testing.T, db *sql.DB, project, id, address string, di
 	if disabled {
 		disabledAt = "2026-01-01T00:00:00Z"
 	}
-	_, err := db.Exec(`INSERT INTO node_agents(id, project_id, name, address, environment, token_hash, disabled_at, last_seen)
-		VALUES($1, $2, $1, $3, 'staging', $4, $5::timestamptz, now())`,
+	_, err := db.Exec(`INSERT INTO node_agents(id, environment_id, name, address, token_hash, disabled_at, last_seen)
+		VALUES($1, $2, $1, $3, $4, $5::timestamptz, now())`,
 		id, project, address, tokenHash, disabledAt)
 	if err != nil {
 		t.Fatalf("seedSyntheticNode(%s, %s): %v", project, id, err)
@@ -154,7 +154,7 @@ func seedSyntheticNode(t *testing.T, db *sql.DB, project, id, address string, di
 func countPeerPermits(t *testing.T, db *sql.DB, project string) int {
 	t.Helper()
 	var n int
-	if err := db.QueryRow(`SELECT count(*) FROM node_peer_permits WHERE project_id=$1`, project).Scan(&n); err != nil {
+	if err := db.QueryRow(`SELECT count(*) FROM node_peer_permits WHERE environment_id=$1`, project).Scan(&n); err != nil {
 		t.Fatalf("count node_peer_permits: %v", err)
 	}
 	return n
@@ -163,7 +163,7 @@ func countPeerPermits(t *testing.T, db *sql.DB, project string) int {
 func countPeerPermitAudits(t *testing.T, db *sql.DB, project, action string) int {
 	t.Helper()
 	var n int
-	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action=$2`, project, action).Scan(&n); err != nil {
+	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action=$2`, project, action).Scan(&n); err != nil {
 		t.Fatalf("count audit_env_events(%s): %v", action, err)
 	}
 	return n
@@ -212,7 +212,7 @@ func hasHan(s string) bool {
 
 func assertPeerPermitsOpenAPI(t *testing.T, label string, doc openapi.Document, specs []httpx.RouteSpec) {
 	t.Helper()
-	const canonicalPath = "/environments/{project}" + peerprobe.PermitPath
+	const canonicalPath = "/environments/{environment}" + peerprobe.PermitPath
 
 	if hits := openapi.CheckISS24Typos(doc); len(hits) > 0 {
 		t.Fatalf("%s: ISS-24 typos: %v", label, hits)
@@ -235,8 +235,8 @@ func assertPeerPermitsOpenAPI(t *testing.T, label string, doc openapi.Document, 
 		summaryHint string
 	}
 	for _, w := range []opExpect{
-		{"put", "putEnvironmentsProjectNodesSourcePeerPermits", "授予"},
-		{"delete", "deleteEnvironmentsProjectNodesSourcePeerPermits", "撤销"},
+		{"put", "putEnvironmentsEnvironmentNodesSourcePeerPermits", "授予"},
+		{"delete", "deleteEnvironmentsEnvironmentNodesSourcePeerPermits", "撤销"},
 	} {
 		op, ok := pathItem[w.method].(map[string]any)
 		if !ok {
@@ -378,8 +378,8 @@ func assertPeerPermitsOpenAPI(t *testing.T, label string, doc openapi.Document, 
 	bodylessSamples := []string{
 		"/accounts/{account}/sessions",
 		"/accounts/{account}/sessions/{session}",
-		"/environments/{project}/api-call-rules/{ruleId}",
-		"/environments/{project}/dictionaries/{id}",
+		"/environments/{environment}/api-call-rules/{ruleId}",
+		"/environments/{environment}/dictionaries/{id}",
 	}
 	for _, samplePath := range bodylessSamples {
 		methods, ok := doc.Paths[samplePath]
@@ -397,7 +397,7 @@ func assertPeerPermitsOpenAPI(t *testing.T, label string, doc openapi.Document, 
 }
 
 // TestPeerPermitsOpenAPIOfflineContractsAndBodylessDeleteControl verifies offline OpenAPI 3.1
-// declarations for PUT and DELETE /environments/{project}/nodes/{source}/peer-permits,
+// declarations for PUT and DELETE /environments/{environment}/nodes/{source}/peer-permits,
 // Chinese labels, operationId stability, zero duplicate schemas, ValidateDomainWriteContracts,
 // and bodyless DELETE control across all other DELETE routes without requiring PG.
 func TestPeerPermitsOpenAPIOfflineContractsAndBodylessDeleteControl(t *testing.T) {
@@ -458,7 +458,7 @@ func TestPeerPermitsPutDeleteG05CompatAndAuditPG16(t *testing.T) {
 
 	// Verify exact target_address stored in node_peer_permits.
 	var storedAddr string
-	if err := h.DB.QueryRow(`SELECT host(target_address) FROM node_peer_permits WHERE project_id=$1 AND source_node='src-node-01' AND target_node='dst-node-01' AND target_port=443`, envID).Scan(&storedAddr); err != nil {
+	if err := h.DB.QueryRow(`SELECT host(target_address) FROM node_peer_permits WHERE environment_id=$1 AND source_node='src-node-01' AND target_node='dst-node-01' AND target_port=443`, envID).Scan(&storedAddr); err != nil {
 		t.Fatal(err)
 	}
 	if storedAddr != "10.60.1.11" {

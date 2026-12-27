@@ -135,20 +135,20 @@ func (s *Service) precheckDigest(ctx context.Context, envID string, pv version.P
 
 	// Involved node IDs & active state
 	if len(hostSet) > 0 {
-		nodeRows, qerr := s.DB.QueryContext(ctx, `SELECT id, name, coalesce(environment,''), disabled_at IS NOT NULL, retired_at IS NOT NULL
-FROM node_agents WHERE project_id=$1 ORDER BY name, id`, envID)
+		nodeRows, qerr := s.DB.QueryContext(ctx, `SELECT id, name, disabled_at IS NOT NULL, retired_at IS NOT NULL
+FROM node_agents WHERE environment_id=$1 ORDER BY name, id`, envID)
 		if qerr != nil {
 			return "", qerr
 		}
 		for nodeRows.Next() {
-			var nid, name, nenv string
+			var nid, name string
 			var disabled, retired bool
-			if serr := nodeRows.Scan(&nid, &name, &nenv, &disabled, &retired); serr != nil {
+			if serr := nodeRows.Scan(&nid, &name, &disabled, &retired); serr != nil {
 				nodeRows.Close()
 				return "", serr
 			}
 			if hostSet[name] {
-				_, _ = fmt.Fprintf(h, "node:%s|id=%s|env=%s|dis=%t|ret=%t\n", name, nid, nenv, disabled, retired)
+				_, _ = fmt.Fprintf(h, "node:%s|id=%s|dis=%t|ret=%t\n", name, nid, disabled, retired)
 			}
 		}
 		if rerr := nodeRows.Err(); rerr != nil {
@@ -164,7 +164,7 @@ FROM node_agents WHERE project_id=$1 ORDER BY name, id`, envID)
 		if name := conn.RegisteredName(); name != "" {
 			var id string
 			var rev int64
-			err := s.DB.QueryRowContext(ctx, "SELECT id,revision FROM env_database_connections WHERE env_id=$1 AND name=$2", envID, name).Scan(&id, &rev)
+			err := s.DB.QueryRowContext(ctx, "SELECT id,revision FROM env_database_connections WHERE environment_id=$1 AND name=$2", envID, name).Scan(&id, &rev)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return "", err
 			}
@@ -200,7 +200,7 @@ ORDER BY scope`, envID, "env:"+envID)
 	// Container manifest revisions (active / pending proposals) affect precheck validity (P5-20 #4)
 	mRows, err := s.DB.QueryContext(ctx, `SELECT service_name, revision, status, content_sha256
 FROM delivery_k8s_manifest_revisions
-WHERE env_id=$1 AND status IN ('active','pending')
+WHERE environment_id=$1 AND status IN ('active','pending')
 ORDER BY service_name, revision`, envID)
 	if err != nil {
 		return "", err
@@ -331,9 +331,9 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 				continue
 			}
 			var pendingCnt int
-			_ = s.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2 AND status='pending'`, envID, sv.Name).Scan(&pendingCnt)
+			_ = s.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name=$2 AND status='pending'`, envID, sv.Name).Scan(&pendingCnt)
 			var activeRev int
-			activeErr := s.DB.QueryRowContext(ctx, `SELECT revision FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2 AND status='active' LIMIT 1`, envID, sv.Name).Scan(&activeRev)
+			activeErr := s.DB.QueryRowContext(ctx, `SELECT revision FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name=$2 AND status='active' LIMIT 1`, envID, sv.Name).Scan(&activeRev)
 			// D-12: a pending proposal is a warning while an adopted revision exists.
 			if activeErr != nil {
 				msg := fmt.Sprintf("容器服务 %s 尚未在当前环境建立已采用的容器清单修订", sv.Name)
@@ -386,18 +386,18 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	}
 
 	type nodeRow struct {
-		id, name, address, env        string
+		id, name, address             string
 		disabledAt, retiredAt, seenAt sql.NullTime
 	}
 	nodesByName := map[string]nodeRow{}
-	nRows, err := s.DB.QueryContext(ctx, `SELECT id, name, coalesce(address,''), coalesce(environment,''), disabled_at, retired_at, last_seen
-FROM node_agents WHERE project_id=$1`, envID)
+	nRows, err := s.DB.QueryContext(ctx, `SELECT id, name, coalesce(address,''), disabled_at, retired_at, last_seen
+FROM node_agents WHERE environment_id=$1`, envID)
 	if err != nil {
 		return PrecheckRun{}, fmt.Errorf("查询环境节点失败: %w", err)
 	}
 	for nRows.Next() {
 		var nr nodeRow
-		if err := nRows.Scan(&nr.id, &nr.name, &nr.address, &nr.env, &nr.disabledAt, &nr.retiredAt, &nr.seenAt); err != nil {
+		if err := nRows.Scan(&nr.id, &nr.name, &nr.address, &nr.disabledAt, &nr.retiredAt, &nr.seenAt); err != nil {
 			nRows.Close()
 			return PrecheckRun{}, fmt.Errorf("读取环境节点失败: %w", err)
 		}
@@ -424,8 +424,8 @@ FROM node_agents WHERE project_id=$1`, envID)
 			addItem("node_online", host, svcLabel, "主机接入与在线检查", PrecheckFailed, fmt.Sprintf("主机 %s 节点当前离线或心跳超时", host), nil)
 		} else {
 			addItem("node_online", host, svcLabel, "主机接入与在线检查", PrecheckPassed,
-				fmt.Sprintf("hiops-agent 在线（地址 %s，目标环境 %s）", nr.address, nr.env),
-				map[string]any{"nodeId": nr.id, "targetEnvironment": nr.env, "address": nr.address, "channel": "agent"})
+				fmt.Sprintf("hiops-agent 在线（地址 %s）", nr.address),
+				map[string]any{"nodeId": nr.id, "address": nr.address, "channel": "agent"})
 		}
 	}
 
@@ -535,7 +535,7 @@ FROM node_agents WHERE project_id=$1`, envID)
 
 	for _, c := range probed {
 		var unchanged bool
-		err := s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM env_database_connections WHERE env_id=$1 AND id=$2 AND revision=$3)", envID, c.ID, c.Revision).Scan(&unchanged)
+		err := s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM env_database_connections WHERE environment_id=$1 AND id=$2 AND revision=$3)", envID, c.ID, c.Revision).Scan(&unchanged)
 		if err != nil {
 			return PrecheckRun{}, err
 		}
@@ -566,7 +566,7 @@ FROM node_agents WHERE project_id=$1`, envID)
 
 	scopeJSON, _ := json.Marshal(scopeOrEmpty(run.Services))
 	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_precheck_runs(
- id, env_id, product, version_id, input_digest, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
+ id, environment_id, product, version_id, input_digest, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
  project_id, services
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 		run.ID, run.EnvID, run.Product, run.VersionID, run.InputDigest, run.Status, run.GateSatisfied,
@@ -637,7 +637,7 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 	defer tx.Rollback()
 
 	var ownerEnv string
-	if err := tx.QueryRowContext(ctx, `SELECT env_id FROM delivery_precheck_runs WHERE id=$1 FOR UPDATE`, runID).Scan(&ownerEnv); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT environment_id FROM delivery_precheck_runs WHERE id=$1 FOR UPDATE`, runID).Scan(&ownerEnv); err != nil {
 		return PrecheckRun{}, err
 	}
 	if ownerEnv != envID {
@@ -686,7 +686,7 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 func (s *Service) GetLatestPrecheck(ctx context.Context, envID, versionID string) (PrecheckRun, error) {
 	var id string
 	err := s.DB.QueryRowContext(ctx, `SELECT id FROM delivery_precheck_runs
- WHERE env_id=$1 AND ($2='' OR version_id=$2) ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID).Scan(&id)
+ WHERE environment_id=$1 AND ($2='' OR version_id=$2) ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID).Scan(&id)
 	if err != nil {
 		return PrecheckRun{}, err
 	}
@@ -702,7 +702,7 @@ func (s *Service) GetLatestPrecheck(ctx context.Context, envID, versionID string
 // versionID, sorted (D-05). Skipped and check-only items need no precheck.
 func (s *Service) ProjectPrecheckServices(ctx context.Context, envID, projectID, versionID string) ([]string, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT service_name FROM delivery_v2_plan_items
- WHERE env_id=$1 AND project_id=$2 AND to_version_id=$3 AND action NOT IN ('skip','check') ORDER BY service_name`,
+ WHERE environment_id=$1 AND project_id=$2 AND to_version_id=$3 AND action NOT IN ('skip','check') ORDER BY service_name`,
 		envID, projectID, versionID)
 	if err != nil {
 		return nil, err
@@ -761,7 +761,7 @@ func (s *Service) GetLatestProjectPrecheck(ctx context.Context, envID, versionID
 
 func (s *Service) latestCoveringPrecheck(ctx context.Context, envID, versionID string, need []string) (PrecheckRun, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT id, services FROM delivery_precheck_runs
- WHERE env_id=$1 AND version_id=$2 ORDER BY created_at DESC,id DESC LIMIT 50`, envID, versionID)
+ WHERE environment_id=$1 AND version_id=$2 ORDER BY created_at DESC,id DESC LIMIT 50`, envID, versionID)
 	if err != nil {
 		return PrecheckRun{}, err
 	}
@@ -880,7 +880,7 @@ func (s *Service) CheckServicesPrecheckGate(ctx context.Context, envID, versionI
 func (s *Service) loadPrecheckRunTx(ctx context.Context, tx *sql.Tx, runID string) (PrecheckRun, error) {
 	var run PrecheckRun
 	var scopeRaw []byte
-	err := tx.QueryRowContext(ctx, `SELECT id, env_id, product, version_id, coalesce(input_digest,''), status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
+	err := tx.QueryRowContext(ctx, `SELECT id, environment_id, product, version_id, coalesce(input_digest,''), status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
  project_id, services
 FROM delivery_precheck_runs WHERE id=$1`, runID).Scan(
 		&run.ID, &run.EnvID, &run.Product, &run.VersionID, &run.InputDigest, &run.Status, &run.GateSatisfied,

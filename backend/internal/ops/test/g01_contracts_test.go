@@ -55,22 +55,22 @@ func TestOpsDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		required []string
 		optional bool
 	}{
-		"POST /environments/{project}/ops/scripts": {
+		"POST /environments/{environment}/ops/scripts": {
 			schema:   "OpsScriptMutationRequest",
 			required: []string{"scriptName", "type", "content"},
 		},
-		"PUT /environments/{project}/ops/scripts/{scriptId}": {
+		"PUT /environments/{environment}/ops/scripts/{scriptId}": {
 			schema:   "OpsScriptMutationRequest",
 			required: []string{"scriptName", "type", "content"},
 		},
-		"POST /environments/{project}/ops/scripts/{scriptId}/actions/revoke": {
+		"POST /environments/{environment}/ops/scripts/{scriptId}/actions/revoke": {
 			schema:   "OpsScriptRevokeRequest",
 			optional: true,
 		},
-		"POST /environments/{project}/ops/scripts/precheck": {
+		"POST /environments/{environment}/ops/scripts/precheck": {
 			schema: "OpsScriptPrecheckRequest",
 		},
-		"POST /environments/{project}/ops/scripts/import-legacy": {
+		"POST /environments/{environment}/ops/scripts/import-legacy": {
 			schema:   "OpsLegacyScriptImportRequest",
 			required: []string{"entries"},
 		},
@@ -93,17 +93,17 @@ func TestOpsDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	opsRoutes := []struct {
 		method, path string
 	}{
-		{"GET", "/environments/{project}/executions"},
-		{"GET", "/environments/{project}/executions/{type}/{id}"},
-		{"GET", "/environments/{project}/ops/scripts"},
-		{"GET", "/environments/{project}/ops/scripts/candidates"},
-		{"POST", "/environments/{project}/ops/scripts"},
-		{"GET", "/environments/{project}/ops/scripts/{scriptId}"},
-		{"GET", "/environments/{project}/ops/scripts/{scriptId}/node-status"},
-		{"PUT", "/environments/{project}/ops/scripts/{scriptId}"},
-		{"POST", "/environments/{project}/ops/scripts/{scriptId}/actions/revoke"},
-		{"POST", "/environments/{project}/ops/scripts/precheck"},
-		{"POST", "/environments/{project}/ops/scripts/nodes/{nodeId}/rotate-key"},
+		{"GET", "/environments/{environment}/executions"},
+		{"GET", "/environments/{environment}/executions/{type}/{id}"},
+		{"GET", "/environments/{environment}/ops/scripts"},
+		{"GET", "/environments/{environment}/ops/scripts/candidates"},
+		{"POST", "/environments/{environment}/ops/scripts"},
+		{"GET", "/environments/{environment}/ops/scripts/{scriptId}"},
+		{"GET", "/environments/{environment}/ops/scripts/{scriptId}/node-status"},
+		{"PUT", "/environments/{environment}/ops/scripts/{scriptId}"},
+		{"POST", "/environments/{environment}/ops/scripts/{scriptId}/actions/revoke"},
+		{"POST", "/environments/{environment}/ops/scripts/precheck"},
+		{"POST", "/environments/{environment}/ops/scripts/nodes/{nodeId}/rotate-key"},
 	}
 
 	for _, rt := range opsRoutes {
@@ -135,7 +135,7 @@ func TestOpsDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	}
 
 	// Verify genuinely bodyless rotate-key route has no fabricated schema $ref.
-	rotateOp := doc.Paths["/environments/{project}/ops/scripts/nodes/{nodeId}/rotate-key"]["post"].(map[string]any)
+	rotateOp := doc.Paths["/environments/{environment}/ops/scripts/nodes/{nodeId}/rotate-key"]["post"].(map[string]any)
 	if _, exists := rotateOp["requestBody"]; exists {
 		t.Fatal("bodyless command must omit requestBody")
 	}

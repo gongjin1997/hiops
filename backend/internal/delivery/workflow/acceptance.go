@@ -74,9 +74,9 @@ func rollbackExecuted(ctx context.Context, tx *sql.Tx, p Project, it PlanItem) b
 	var ok bool
 	err := tx.QueryRowContext(ctx, `SELECT true FROM exec_runs r
  JOIN exec_steps s ON s.run_id=r.id JOIN exec_targets t ON t.run_id=r.id AND t.step_id=s.id
- WHERE r.id=$1 AND r.env_id=$2 AND r.source_ref=$3 AND r.kind=$4 AND r.service_name=$5
+ WHERE r.id=$1 AND r.environment_id=$2 AND r.source_ref=$3 AND r.kind=$4 AND r.service_name=$5
  AND s.id=$6 AND s.step_key=$7 AND t.target_key=$8 AND t.status IN ('succeeded','succeeded_with_warnings')
- AND s.input_json->>'envId'=r.env_id AND s.input_json->>'serviceName'=$9
+ AND s.input_json->>'envId'=r.environment_id AND s.input_json->>'serviceName'=$9
  FOR SHARE OF r,s,t`, it.ExecutionID, p.EnvID, p.ID, execution.KindDeliveryPlan, p.Product,
 		it.ExecutionStepID, key, target, it.ServiceName).Scan(&ok)
 	return err == nil && ok

@@ -84,7 +84,7 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b16-kitfree", "versionId": v100.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "app-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "app-svc", "hosts": []string{nodeName}, "replicas": 1},
 		},
 		"parameters": []map[string]any{
 			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
@@ -242,7 +242,7 @@ spec:
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b14-prod", "versionId": v1.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "svc-stay", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "svc-stay", "hosts": []string{nodeName}, "replicas": 1},
 		},
 		"parameters": []map[string]any{
 			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
@@ -259,7 +259,7 @@ spec:
 		{"web-k8s", "container:web-k8s", "container"},
 	} {
 		if _, err := h.DB.Exec(`INSERT INTO delivery_live_inventory(
- env_id, service_name, target_key, target_kind, product, version_id, version, artifact_digest
+ environment_id, service_name, target_key, target_kind, product, version_id, version, artifact_digest
 ) VALUES($1,$2,$3,$4,'b14-prod',$5,'1.0.0',$6)`,
 			h.EnvID, row.svc, row.key, row.kind, v1.ID, v1Digests[row.svc].Combined); err != nil {
 			t.Fatal(err)
@@ -427,7 +427,6 @@ func snapshotPlan(t *testing.T, h *sampleproduct.ClusterHarness, pv version.Prod
 		b := map[string]any{"serviceName": sv.Name, "replicas": 1}
 		if sv.DeployMode != "container" {
 			b["hosts"] = []string{"synthetic-host"}
-			b["targetEnvironment"] = "staging"
 		}
 		bindings = append(bindings, b)
 	}
@@ -500,7 +499,7 @@ func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 			t.Fatalf("wrong source for %s, version match=%t digest match=%t", it.ServiceName, it.TemplateVersion == want, it.ArtifactDigest == digests[it.ServiceName].Combined)
 		}
 		var persisted string
-		if err := h.DB.QueryRow(`SELECT template_version FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 AND id=$3`, h.EnvID, plan.ProjectID, it.ID).Scan(&persisted); err != nil || persisted != want {
+		if err := h.DB.QueryRow(`SELECT template_version FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2 AND id=$3`, h.EnvID, plan.ProjectID, it.ID).Scan(&persisted); err != nil || persisted != want {
 			t.Fatal("snapshot not stored")
 		}
 	}
@@ -619,7 +618,7 @@ func TestPlanSnapshotPerItemVersionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	prev := snapshotVersion(t, h, "1.0.0", map[string]string{"web": `{"amVersion":"old-template"}`}, false)
 	target := snapshotVersion(t, h, "2.0.0", map[string]string{"web": `{"amVersion":"new-template"}`}, false)
-	planExec(t, h.DB, `INSERT INTO delivery_live_inventory(env_id,service_name,target_key,product,version,version_id,template_version)
+	planExec(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,product,version,version_id,template_version)
  VALUES($1,'web','retired-host',$2,$3,$4,'unrelated-live-value')`, h.EnvID, prev.Product, prev.Version, prev.ID)
 	path, plan := snapshotPlan(t, h, target)
 	install := findPlanItem(t, plan.Items, "web", "synthetic-host")

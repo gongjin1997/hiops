@@ -197,7 +197,7 @@ const opsMembersSQL = `SELECT t.id,t.target_key,n.id,coalesce(n.address,'')
   AND j.parameters->>'scriptDigest'=$5 AND a.idempotency_key<>''
   AND j.fingerprint=encode(sha256(convert_to('kernel:'||t.run_id||':'||t.step_id||':'||t.target_key||':'||a.idempotency_key,'UTF8')),'hex')
  JOIN ops_jobs o ON o.job_oid=b.job AND o.appid=$2 AND o.four_name=$3 AND o.created_by='execution-kernel'
- JOIN node_agents n ON n.id=b.node_id AND n.project_id=$1 AND n.name=b.node_name AND n.environment=b.environment
+ JOIN node_agents n ON n.id=b.node_id AND n.environment_id=$1 AND n.name=b.node_name
   AND coalesce(n.address,'')=b.address AND n.token_hash=b.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL
  WHERE t.run_id=$3 AND t.step_id=$4 AND t.target_kind='host' AND t.status='succeeded'
  ORDER BY t.target_key COLLATE "C",t.id`
@@ -210,7 +210,7 @@ func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v string) 
 	}
 	var ready bool
 	err := tx.QueryRowContext(ctx, `SELECT r.status IN ('succeeded','succeeded_with_warnings') FROM exec_runs r
-       WHERE r.id=$1 AND r.env_id=$2 AND r.kind='template' AND r.source_ref=$3 AND r.actor=$6
+       WHERE r.id=$1 AND r.environment_id=$2 AND r.kind='template' AND r.source_ref=$3 AND r.actor=$6
        AND r.inputs_json=jsonb_build_object('templateId',$3::text,'templateVersion',$4::text,'templateRevision',$5::text)
        AND NOT EXISTS(SELECT FROM deploy_stacks WHERE family='dp_stack_v1' AND id<>$7 AND payload->>'executionRunId'=$1)`,
 		run, b.Env, tpl, v, revision, doc.String("createdBy"), b.ID).Scan(&ready)

@@ -200,8 +200,8 @@ func b1WaitStackTerminal(t *testing.T, h *sampleproduct.ClusterHarness, stackID 
 func b1RegisterSyntheticAgent(t *testing.T, h *sampleproduct.ClusterHarness, host, addr string) string {
 	t.Helper()
 	tok := "b1-agent-" + host
-	b1ExecSQL(t, h.DB, `INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen)
-		VALUES($1,$2,$1,$3,'staging',$4,now())`, host, h.EnvID, addr, store.TokenDigest(tok))
+	b1ExecSQL(t, h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
+		VALUES($1,$2,$1,$3,$4,now())`, host, h.EnvID, addr, store.TokenDigest(tok))
 	return host
 }
 
@@ -213,7 +213,7 @@ func b1AckSignedRegistry(t *testing.T, h *sampleproduct.ClusterHarness, host str
 	if err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, h.EnvID, host, "staging", key, 1)
+	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, h.EnvID, host, key, 1)
 	_ = tx.Rollback()
 	if err != nil {
 		t.Fatalf("BuildSignedScriptRegistryTx(%s): %v", host, err)
@@ -872,7 +872,7 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 	saveSynOps(60, []b1Map{{"name": "chk-only", "checkType": "process", "timeoutSeconds": 10, "config": b1Map{"processName": "sh"}}})
 	h.API(http.MethodGet, job1URL, nil, http.StatusOK, nil)
 	// 4f. Retiring node-b -> ops marks unavailable, stale binding POST run -> 409, GET job1 -> 404!
-	b1ExecSQL(t, h.DB, `UPDATE node_agents SET retired_at=now() WHERE project_id=$1 AND id='node-b'`, h.EnvID)
+	b1ExecSQL(t, h.DB, `UPDATE node_agents SET retired_at=now() WHERE environment_id=$1 AND id='node-b'`, h.EnvID)
 	var opsRetired b1OpsView
 	h.API(http.MethodGet, envBase+"/stacks/"+stack1.ID+"/ops", nil, http.StatusOK, &opsRetired)
 	if opsRetired.CommandExecutionAvailable || opsRetired.CommandBinding != "" || len(opsRetired.CommandTargets) != 0 || opsRetired.CommandUnavailableReason == "" {
@@ -884,7 +884,7 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 	if code, _, _ := b1ReadRaw(t, h.DoRaw(http.MethodGet, job1URL, nil, nil)); code != http.StatusNotFound {
 		t.Fatalf("GET job1 after node retirement got HTTP %d, want 404", code)
 	}
-	b1ExecSQL(t, h.DB, `UPDATE node_agents SET retired_at=NULL WHERE project_id=$1 AND id='node-b'`, h.EnvID)
+	b1ExecSQL(t, h.DB, `UPDATE node_agents SET retired_at=NULL WHERE environment_id=$1 AND id='node-b'`, h.EnvID)
 	h.API(http.MethodGet, job1URL, nil, http.StatusOK, nil)
 
 	// 5. Dual read permissions (Z3 read/operate/env-boundary) & Post-revocation zero result.

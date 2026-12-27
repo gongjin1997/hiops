@@ -54,7 +54,7 @@ func deploymentFixture(t *testing.T, h *sampleproduct.ClusterHarness) {
 func TestVersionDeploymentInventoryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	deploymentFixture(t, h)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_live_inventory(env_id,product,version_id,version,service_name,target_key,target_kind,running_replicas) VALUES
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,version_id,version,service_name,target_key,target_kind,running_replicas) VALUES
  ($1,'sample','platform','v2','svc-1','private-target-a','host',1),
  ($1,'sample','platform','v2','svc-1','private-target-b','host',1),
  ($1,'sample','platform','v2','svc-2','private-target-c','container',3),
@@ -115,19 +115,19 @@ func TestVersionDeploymentActivePostgres(t *testing.T) {
 		}
 	}
 	check(nil)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,execution_run_id,target_version_id,plan_frozen)
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id,target_version_id,plan_frozen)
  VALUES('proj',$1,'project','sample','upgrade','running','r','platform',true)`, h.EnvID)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,to_version_id,to_version,execution_id,execution_step_id,execution_status)
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id,to_version,execution_id,execution_step_id,execution_status)
  VALUES('item','proj',$1,'svc-2','private-target','upgrade','platform','v2','r','st','running')`, h.EnvID)
 	check(nil)
-	execFilesFixture(t, h.DB, `INSERT INTO exec_runs(id,env_id,kind,source_ref,service_name,status) VALUES('r',$1,'delivery_plan','proj','sample','running')`, h.EnvID)
+	execFilesFixture(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,service_name,status) VALUES('r',$1,'delivery_plan','proj','sample','running')`, h.EnvID)
 	check(nil)
 	execFilesFixture(t, h.DB, `INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES('st','r','deploy','script','running')`)
 	check(map[string]any{"deploying": true})
 	for _, tc := range []struct{ name, table, column, normal, excluded string }{
 		{"verify", "exec_runs", "kind", "delivery_plan", "delivery_verify"},
 		{"wrong-project", "exec_runs", "source_ref", "proj", "unrelated"},
-		{"other-env", "exec_runs", "env_id", h.EnvID, "main"},
+		{"other-env", "exec_runs", "environment_id", h.EnvID, "main"},
 		{"finished", "exec_runs", "status", "running", "succeeded"},
 		{"step-failed", "exec_steps", "status", "running", "failed"},
 		{"stale-run", "delivery_v2_projects", "execution_run_id", "r", "new"},
@@ -146,7 +146,7 @@ func TestVersionDeploymentActivePostgres(t *testing.T) {
 			check(nil)
 		})
 	}
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_live_inventory(env_id,product,service_name,target_key,version_id,version) VALUES($1,'sample','svc-1','private-target','platform','v2')`, h.EnvID)
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key,version_id,version) VALUES($1,'sample','svc-1','private-target','platform','v2')`, h.EnvID)
 	check(map[string]any{"deployedServiceCount": float64(1), "deploying": true})
 	execFilesFixture(t, h.DB, `UPDATE exec_runs SET finished_at=now()`)
 	check(map[string]any{"deployedServiceCount": float64(1)})
@@ -161,7 +161,7 @@ func TestVersionDeploymentPageAndErrorsPostgres(t *testing.T) {
 	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status,created_at)
  SELECT 'p'||n,'many','v'||n,'test','ready','2026-01-01'::timestamptz-n*interval '1 second' FROM generate_series(1,205)n;
  INSERT INTO delivery_version_services(id,version_id,service_name) SELECT id,id,'web' FROM delivery_product_versions WHERE product='many'`)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_live_inventory(env_id,product,version,version_id,service_name,target_key)
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,version,version_id,service_name,target_key)
  SELECT $1,product,version,id,'web','private-target-'||id FROM delivery_product_versions WHERE product='many'`, h.EnvID)
 	admin := versionClient{h: h}
 	for _, limit := range []int{1, 50, 200, 201} {

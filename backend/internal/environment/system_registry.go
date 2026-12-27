@@ -49,7 +49,7 @@ type EnvRegistryCredentialsInput struct {
 	SecretKey       string `json:"secretKey,omitempty" label:"访问密钥（SecretKey）" writeOnly:"true" maxLength:"4096"`
 }
 
-// EnvRegistrySettingsRequest is the request payload for PUT /api/v1/system/environments/{env}/registry.
+// EnvRegistrySettingsRequest is the request payload for PUT /api/v1/system/environments/{environment}/registry.
 type EnvRegistrySettingsRequest struct {
 	EnvRegistryConfiguration
 	Revision    *int                         `json:"revision" label:"当前修订号" required:"true" minimum:"0"`
@@ -86,9 +86,9 @@ func (s *Service) inheritedRegistry(ctx context.Context, env string) RegistrySet
 }
 
 func (s *Service) registerRegistrySettings(m *http.ServeMux) {
-	const endpoint = "/system/environments/{env}/registry"
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: endpoint, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "查询指定环境的镜像仓库配置"}, s.readRegistrySettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: endpoint, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "保存指定环境的镜像仓库配置", Request: EnvRegistrySettingsRequest{}}, s.writeRegistrySettings)
+	const endpoint = "/system/environments/{environment}/registry"
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: endpoint, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, DenyStatus: 404, Summary: "查询指定环境的镜像仓库配置"}, s.readRegistrySettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: endpoint, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, DenyStatus: 404, Summary: "保存指定环境的镜像仓库配置", Request: EnvRegistrySettingsRequest{}}, s.writeRegistrySettings)
 }
 
 func (s *Service) readRegistrySettings(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +96,7 @@ func (s *Service) readRegistrySettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	env := r.PathValue("env")
+	env := r.PathValue("environment")
 	row, err := readRegisteredRegistry(s.DB.QueryRowContext(r.Context(), selectEnvironmentRegistry, env))
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -155,7 +155,7 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 		httpx.FailField(w, "mode", "请选择有效的仓库认证方式")
 		return
 	}
-	ctx, env := r.Context(), r.PathValue("env")
+	ctx, env := r.Context(), r.PathValue("environment")
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -184,7 +184,7 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 	// Hold the membership while a scoped admin changes repository settings.
 	if !admin {
 		var role string
-		err = tx.QueryRowContext(ctx, `SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, env, actor.ID).Scan(&role)
+		err = tx.QueryRowContext(ctx, `SELECT role FROM iam_memberships WHERE environment_id=$1 AND user_id=$2`, env, actor.ID).Scan(&role)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && role != "admin" {
 			httpx.Fail(w, 404, "环境不存在或尚未授权管理")
 			return

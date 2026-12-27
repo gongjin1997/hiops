@@ -11,9 +11,9 @@ import (
 
 // managedFileStatus describes files in the active installation for a locally
 // configured application. It never returns paths or file contents.
-func ManagedFileStatus(root string, key ServiceKey) agentproto.ManagedFiles {
-	item := agentproto.ManagedFiles{Application: key.Application, Environment: key.Environment, Status: "unavailable"}
-	if !transport.ApplicationPattern.MatchString(key.Application) || !transport.SafeComponent(key.Environment, 80) {
+func ManagedFileStatus(root string, application string) agentproto.ManagedFiles {
+	item := agentproto.ManagedFiles{Application: application, Status: "unavailable"}
+	if !transport.ApplicationPattern.MatchString(application) {
 		return item
 	}
 	directory, err := os.OpenRoot(root)
@@ -21,18 +21,15 @@ func ManagedFileStatus(root string, key ServiceKey) agentproto.ManagedFiles {
 		return item
 	}
 	defer directory.Close()
-	environment := filepath.Join(key.Application, key.Environment)
-	for _, name := range []string{key.Application, environment} {
-		info, err := directory.Lstat(name)
-		if os.IsNotExist(err) {
-			item.Status = "absent"
-			return item
-		}
-		if err != nil || !info.IsDir() || info.Mode().Perm()&0022 != 0 {
-			return item
-		}
+	info, err := directory.Lstat(application)
+	if os.IsNotExist(err) {
+		item.Status = "absent"
+		return item
 	}
-	current, err := directory.Readlink(filepath.Join(environment, "current"))
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0022 != 0 {
+		return item
+	}
+	current, err := directory.Readlink(filepath.Join(application, "current"))
 	if err != nil {
 		if os.IsNotExist(err) {
 			item.Status = "absent"
@@ -43,7 +40,7 @@ func ManagedFileStatus(root string, key ServiceKey) agentproto.ManagedFiles {
 	if !found || !safeInstallKey(version) {
 		return item
 	}
-	versions := filepath.Join(environment, "versions")
+	versions := filepath.Join(application, "versions")
 	revision := filepath.Join(versions, version)
 	for _, name := range []string{versions, revision} {
 		info, err := directory.Lstat(name)

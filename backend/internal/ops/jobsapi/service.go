@@ -29,7 +29,7 @@ import (
 
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "ops_command", Schemas: jobSchemas(OpsCommandRequest{}), Operations: map[string]openapi.OperationOverride{
-		"POST /environments/{project}/ops/commands": {RequestSchema: "OpsCommandRequest", SuccessStatus: "202", ResponseSchema: "ExecutionRun"},
+		"POST /environments/{environment}/ops/commands": {RequestSchema: "OpsCommandRequest", SuccessStatus: "202", ResponseSchema: "ExecutionRun"},
 	}})
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "ops_jobs_v1",
@@ -45,19 +45,19 @@ func init() {
 			},
 		},
 		Operations: map[string]openapi.OperationOverride{
-			"POST /environments/{project}/ops/file-collect/directories":                    {SuccessStatus: "201"},
-			"POST /environments/{project}/ops/file-collect":                                {SuccessStatus: "202", ResponseSchema: "ExecutionRun", Description: "按主机受理收集。选目录需同时传 directoryId 与 directoryRevision，path 使用单文件相对路径。tailBytes 省略取整份，指定时按源文件末尾截取。目标的 range 给出 mode、sourceSize、offset、length 和可选 tailBytes，摘要和下载按实际返回字节计算。"},
-			"GET /environments/{project}/ops/file-collect/{run}/targets/{target}/download": {SuccessMediaTypes: []string{"application/octet-stream"}, ErrorStatuses: map[string]string{"410": "文件已过期"}, Description: "限本环境原发起人在回执确认后 24 小时内下载。成功返回 application/octet-stream，目标不可用时返回 404，过期返回 410。"},
-			"POST /environments/{project}/ops/file-dispatch":                               {SuccessStatus: "202", ResponseSchema: "ExecutionRun"},
-			"POST /environments/{project}/ops/accounts":                                    {SuccessStatus: "201"},
-			"GET /environments/{project}/ops/accounts": {
+			"POST /environments/{environment}/ops/file-collect/directories":                    {SuccessStatus: "201"},
+			"POST /environments/{environment}/ops/file-collect":                                {SuccessStatus: "202", ResponseSchema: "ExecutionRun", Description: "按主机受理收集。选目录需同时传 directoryId 与 directoryRevision，path 使用单文件相对路径。tailBytes 省略取整份，指定时按源文件末尾截取。目标的 range 给出 mode、sourceSize、offset、length 和可选 tailBytes，摘要和下载按实际返回字节计算。"},
+			"GET /environments/{environment}/ops/file-collect/{run}/targets/{target}/download": {SuccessMediaTypes: []string{"application/octet-stream"}, ErrorStatuses: map[string]string{"410": "文件已过期"}, Description: "限本环境原发起人在回执确认后 24 小时内下载。成功返回 application/octet-stream，目标不可用时返回 404，过期返回 410。"},
+			"POST /environments/{environment}/ops/file-dispatch":                               {SuccessStatus: "202", ResponseSchema: "ExecutionRun"},
+			"POST /environments/{environment}/ops/accounts":                                    {SuccessStatus: "201"},
+			"GET /environments/{environment}/ops/accounts": {
 				Description: "分页列出执行账号和总数，同用户名按各自编号列出。",
 				QueryParameters: []map[string]any{
 					{"name": "page", "in": "query", "description": "页码", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 100000, "default": 1}},
 					{"name": "pageSize", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
 					{"name": "q", "in": "query", "description": "按账号名称或系统用户名匹配字面子串，忽略大小写", "schema": map[string]any{"type": "string"}},
 				}},
-			"GET /environments/{project}/ops/accounts/candidates": {
+			"GET /environments/{environment}/ops/accounts/candidates": {
 				Summary:         "查询本环境执行账号候选列表",
 				QueryParameters: accountCandidateQueryParams(),
 			},
@@ -108,22 +108,22 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	s.directoryRoutes(reg)
 	s.commandParamsRoute(reg)
 	s.repositoryRoutes(reg)
-	base := "/environments/{project}/ops"
+	base := "/environments/{environment}/ops"
 	if s.ExecutionService != nil && s.ExecutionService.Registry != nil {
 		s.ExecutionService.Registry.MustRegister(collect.Executor{DB: s.ControlDB, Key: s.CredentialKey})
 	}
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/file-collect/{run}/targets/{target}/download", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "downloadOpsCollectedFile", Summary: "下载本人在当前环境收集且仍有效的目标文件"}, s.downloadCollection)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/file-collect/{run}/targets/{target}/download", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "downloadOpsCollectedFile", Summary: "下载本人在当前环境收集且仍有效的目标文件"}, s.downloadCollection)
 
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-dispatch", Permission: perm.PermOpsDispatchExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "dispatchOpsFile", Summary: "经统一执行内核向目标主机分发文件", Request: FileDispatchRequest{}}, s.handleFileDispatch)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/commands", Permission: perm.PermOpsCommandExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "executeOpsCommand", Request: OpsCommandRequest{}, Summary: "经统一执行内核在目标主机执行已登记脚本命令"}, s.handleExecuteCommand)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-collect", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "collectOpsFile", Summary: "发起目标主机文件反向收集作业", Request: FileCollectRequest{}}, s.handleFileCollect)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/accounts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "listOpsAccounts", Response: ExecutionAccountPage{}, Summary: "查询执行账号列表（凭据脱敏）"}, s.handleListAccounts)
-	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: base + "/accounts/candidates", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "listOpsAccountCandidates", Summary: "查询本环境执行账号候选列表", Response: AccountCandidateListResponse{}}, s.handleListAccountCandidates)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/accounts", Response: ExecutionAccountView{}, Permission: perm.PermOpsAccountWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "createOpsAccount", Summary: "新建执行账号（凭据加密存储）", Request: CreateOpsAccountRequest{}}, s.handleCreateAccount)
-	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: base + "/accounts/{id}", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "getOpsAccount", Summary: "按编号查看本环境执行账号（凭据脱敏）", Response: ExecutionAccountView{}}, s.handleGetAccount)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-dispatch", Permission: perm.PermOpsDispatchExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "ops", OperationID: "dispatchOpsFile", Summary: "经统一执行内核向目标主机分发文件", Request: FileDispatchRequest{}}, s.handleFileDispatch)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/commands", Permission: perm.PermOpsCommandExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "ops", OperationID: "executeOpsCommand", Request: OpsCommandRequest{}, Summary: "经统一执行内核在目标主机执行已登记脚本命令"}, s.handleExecuteCommand)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-collect", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "ops", OperationID: "collectOpsFile", Summary: "发起目标主机文件反向收集作业", Request: FileCollectRequest{}}, s.handleFileCollect)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/accounts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "listOpsAccounts", Response: ExecutionAccountPage{}, Summary: "查询执行账号列表（凭据脱敏）"}, s.handleListAccounts)
+	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: base + "/accounts/candidates", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "listOpsAccountCandidates", Summary: "查询本环境执行账号候选列表", Response: AccountCandidateListResponse{}}, s.handleListAccountCandidates)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/accounts", Response: ExecutionAccountView{}, Permission: perm.PermOpsAccountWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "ops", OperationID: "createOpsAccount", Summary: "新建执行账号（凭据加密存储）", Request: CreateOpsAccountRequest{}}, s.handleCreateAccount)
+	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: base + "/accounts/{id}", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "getOpsAccount", Summary: "按编号查看本环境执行账号（凭据脱敏）", Response: ExecutionAccountView{}}, s.handleGetAccount)
 	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/accounts/{id}", Response: struct {
 		Deleted bool `json:"deleted"`
-	}{}, Permission: perm.PermOpsAccountWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "deleteOpsAccount", Summary: "删除执行账号"}, s.handleDeleteAccount)
+	}{}, Permission: perm.PermOpsAccountWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "deleteOpsAccount", Summary: "删除执行账号"}, s.handleDeleteAccount)
 }
 
 func decodeOpsJobRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
@@ -200,7 +200,7 @@ func (s *Service) checkLegacyAccount(w http.ResponseWriter, r *http.Request, use
 	}
 	var deleted bool
 	err := s.ControlDB.QueryRowContext(r.Context(), `SELECT coalesce(bool_and(deleted_at IS NOT NULL),false)
- FROM ops_execution_accounts WHERE env_id=$1 AND username=$2`, r.PathValue("project"), username).Scan(&deleted)
+ FROM ops_execution_accounts WHERE environment_id=$1 AND username=$2`, r.PathValue("environment"), username).Scan(&deleted)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return false
@@ -230,7 +230,7 @@ func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	envID := r.PathValue("project")
+	envID := r.PathValue("environment")
 	if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, req.ConfirmEnvironment); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -293,7 +293,7 @@ func (s *Service) handleExecuteCommand(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	envID := r.PathValue("project")
+	envID := r.PathValue("environment")
 	if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, req.ConfirmEnvironment); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -391,7 +391,7 @@ func (s *Service) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := s.readAccounts(r.Context(), r.PathValue("project"), p)
+	page, err := s.readAccounts(r.Context(), r.PathValue("environment"), p)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -399,7 +399,7 @@ func (s *Service) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
-const accountColumns = `SELECT id,env_id,name,username,description,created_by,updated_at`
+const accountColumns = `SELECT id,environment_id,name,username,description,created_by,updated_at`
 
 func scanAccount(row interface{ Scan(...any) error }) (ExecutionAccountView, error) {
 	var a ExecutionAccountView
@@ -418,7 +418,7 @@ func (s *Service) handleGetAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row := s.ControlDB.QueryRowContext(r.Context(), accountColumns+` FROM ops_execution_accounts
- WHERE env_id=$1 AND id=$2 AND deleted_at IS NULL`, r.PathValue("project"), id)
+ WHERE environment_id=$1 AND id=$2 AND deleted_at IS NULL`, r.PathValue("environment"), id)
 	a, err := scanAccount(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "执行账号不存在")
@@ -434,7 +434,7 @@ func (s *Service) handleGetAccount(w http.ResponseWriter, r *http.Request) {
 // Read the total and rows from one snapshot, even when the requested page
 // is past the end. Candidates intentionally have different identity rules.
 func (s *Service) readAccounts(ctx context.Context, env string, p httpx.PageParams) (ExecutionAccountPage, error) {
-	const scope = ` FROM ops_execution_accounts WHERE env_id=$1 AND deleted_at IS NULL AND
+	const scope = ` FROM ops_execution_accounts WHERE environment_id=$1 AND deleted_at IS NULL AND
  ($2='' OR strpos(lower(name),lower($2))>0 OR strpos(lower(username),lower($2))>0)`
 	result := ExecutionAccountPage{Items: make([]ExecutionAccountView, 0, p.PageSize)}
 	tx, err := s.ControlDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -496,11 +496,11 @@ func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	envID := r.PathValue("project")
+	envID := r.PathValue("environment")
 	id := store.UID()
 	now := time.Now().UTC()
 	if _, err := s.ControlDB.ExecContext(r.Context(), `INSERT INTO ops_execution_accounts(
- id, env_id, name, username, description, created_by, created_at, updated_at
+ id, environment_id, name, username, description, created_by, created_at, updated_at
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$7)`,
 		id, envID, name, username, desc, actor.ID, now); err != nil {
 		var pgErr *pq.Error
@@ -529,14 +529,14 @@ func (s *Service) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	envID, id := r.PathValue("project"), r.PathValue("id")
+	envID, id := r.PathValue("environment"), r.PathValue("id")
 	if strings.TrimSpace(id) == "" || !utf8.ValidString(id) || strings.ContainsRune(id, 0) {
 		httpx.Fail(w, http.StatusNotFound, "执行账号不存在")
 		return
 	}
 	// D61: keep the row for history and audit, free the name.
 	res, err := s.ControlDB.ExecContext(r.Context(), `UPDATE ops_execution_accounts SET deleted_at=now(), deleted_by=$3
- WHERE env_id=$1 AND id=$2 AND deleted_at IS NULL`, envID, id, actor.ID)
+ WHERE environment_id=$1 AND id=$2 AND deleted_at IS NULL`, envID, id, actor.ID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

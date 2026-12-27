@@ -98,7 +98,6 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
             projectId: 'lab',
             name: '核心发布单',
             application: 'orders',
-            environment: 'east',
             artifactName: 'orders',
             artifactVersion: '1.0.0',
             configVersionId: 'c'.repeat(32),
@@ -113,7 +112,7 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
     return Response.json({ items: [] })
   }
 
-  it('发布记录默认显示制品、隐藏类型/配置版本/节点数，应用和部署目标收进更多筛选', async () => {
+  it('发布记录默认显示制品、隐藏类型/配置版本/节点数，应用收进更多筛选', async () => {
     const { container } = mountRoute(
       '/console/env/lab/release/releases',
       <ReleasesPage />,
@@ -164,7 +163,6 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
         projectId: 'lab',
         name: '核心支付网关全量灰发-20261218-超长发布单名称样本验证省略不撑宽',
         application: 'payment-gateway-core-service',
-        environment: 'production-ap-east-01',
         artifactName: 'payment-gateway-core-bundle',
         artifactVersion: '2026.12.18-rc1024',
         configVersionId: 'a'.repeat(32),
@@ -178,7 +176,6 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
         projectId: 'lab',
         name: '订单中心回切演练失败单',
         application: 'order-center-api',
-        environment: 'staging-zone-alpha',
         artifactName: 'order-center-api',
         artifactVersion: '1.9.4-hotfix',
         configVersionId: 'b'.repeat(32),
@@ -192,7 +189,6 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
         projectId: 'lab',
         name: '账务结算主链路成功单',
         application: 'ledger-worker',
-        environment: 'production-west',
         artifactName: 'ledger-worker-pkg',
         artifactVersion: '3.2.0',
         configVersionId: 'c'.repeat(32),

@@ -46,9 +46,9 @@ type DirectoryRevocation struct {
 }
 
 func (s *Service) directoryRoutes(reg func(httpx.RouteSpec, http.HandlerFunc)) {
-	const base = "/environments/{project}/ops/file-collect/directories"
+	const base = "/environments/{environment}/ops/file-collect/directories"
 	add := func(method, path, id, summary, permission string, in, out any, h http.HandlerFunc) {
-		reg(httpx.RouteSpec{Method: method, Pattern: base + path, Permission: permission, Scope: httpx.ScopeEnvironment, EnvParam: "project", OperationID: id, Summary: summary, Tag: "ops", Request: in, Response: out, Idempotent: method != "GET"}, h)
+		reg(httpx.RouteSpec{Method: method, Pattern: base + path, Permission: permission, Scope: httpx.ScopeEnvironment, OperationID: id, Summary: summary, Tag: "ops", Request: in, Response: out, Idempotent: method != "GET"}, h)
 	}
 	add("GET", "", "listCollectionDirectories", "查看本环境已授权的收集目录", perm.PermEnvSettingsWrite, nil, CollectionDirectoryList{}, s.directoryList(true))
 	add("GET", "/candidates", "listCollectionDirectoryCandidates", "选择本环境可用的收集目录", perm.PermOpsCollectExecute, nil, CollectionDirectoryChoices{}, s.directoryList(false))
@@ -79,7 +79,7 @@ func (s *Service) directoryList(admin bool) http.HandlerFunc {
 			return
 		}
 		rows, err := s.ControlDB.QueryContext(r.Context(), `SELECT id,name,revision,CASE WHEN $2 THEN root_path ELSE '' END
- FROM ops_collection_directories WHERE env_id=$1 AND revoked_at IS NULL ORDER BY name,id`, r.PathValue("project"), admin)
+ FROM ops_collection_directories WHERE environment_id=$1 AND revoked_at IS NULL ORDER BY name,id`, r.PathValue("environment"), admin)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -117,7 +117,7 @@ func (s *Service) changeDirectory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	create := r.Method == "POST"
-	env := r.PathValue("project")
+	env := r.PathValue("environment")
 	var in CollectionDirectoryInput
 	var rev CollectionDirectoryRevision
 	if create {
@@ -158,7 +158,7 @@ func (s *Service) changeDirectory(w http.ResponseWriter, r *http.Request) {
 	action, status := "grant", http.StatusCreated
 	if create {
 		entry.ID, entry.Name, entry.Path, entry.Revision = store.UID(), in.Name, in.Path, 1
-		_, err = tx.ExecContext(ctx, `INSERT INTO ops_collection_directories(id,env_id,name,root_path,created_by) VALUES($1,$2,$3,$4,$5)`, entry.ID, env, in.Name, in.Path, actor.ID)
+		_, err = tx.ExecContext(ctx, `INSERT INTO ops_collection_directories(id,environment_id,name,root_path,created_by) VALUES($1,$2,$3,$4,$5)`, entry.ID, env, in.Name, in.Path, actor.ID)
 		var pg *pq.Error
 		if errors.As(err, &pg) && pg.Code == "23505" {
 			httpx.Fail(w, 409, "本环境已有同名或相同路径的授权")
@@ -169,10 +169,10 @@ func (s *Service) changeDirectory(w http.ResponseWriter, r *http.Request) {
 		action, status = "revoke", http.StatusOK
 		entry.ID = r.PathValue("id")
 		err = tx.QueryRowContext(ctx, `UPDATE ops_collection_directories SET revoked_at=clock_timestamp(),revoked_by=$3,revision=revision+1
- WHERE env_id=$1 AND id=$2 AND revision=$4 AND revoked_at IS NULL RETURNING revision`, env, entry.ID, actor.ID, rev.Revision).Scan(&entry.Revision)
+ WHERE environment_id=$1 AND id=$2 AND revision=$4 AND revoked_at IS NULL RETURNING revision`, env, entry.ID, actor.ID, rev.Revision).Scan(&entry.Revision)
 		if errors.Is(err, sql.ErrNoRows) {
 			var exists bool
-			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_collection_directories WHERE env_id=$1 AND id=$2)`, env, entry.ID).Scan(&exists); err != nil {
+			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_collection_directories WHERE environment_id=$1 AND id=$2)`, env, entry.ID).Scan(&exists); err != nil {
 				httpx.InternalError(w, err)
 				return
 			}

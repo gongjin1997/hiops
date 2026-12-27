@@ -22,7 +22,7 @@ import (
 	"hiops/internal/store"
 )
 
-const nodeStatusPath = "/environments/{project}/ops/scripts/{scriptId}/node-status"
+const nodeStatusPath = "/environments/{environment}/ops/scripts/{scriptId}/node-status"
 
 type ScriptNodeConfirmation struct {
 	NodeID         string `json:"nodeId" label:"节点编号" required:"true"`
@@ -67,7 +67,7 @@ func (q nodeQuery) cursor(id, stamp string) string {
 }
 
 func readQuery(w http.ResponseWriter, r *http.Request, actor httpx.Actor, app string) (nodeQuery, bool) {
-	q := nodeQuery{env: r.PathValue("project"), app: app, script: r.PathValue("scriptId")}
+	q := nodeQuery{env: r.PathValue("environment"), app: app, script: r.PathValue("scriptId")}
 	bad := func(field string) (nodeQuery, bool) {
 		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "脚本节点查询参数无效", map[string]any{"field": field})
 		return q, false
@@ -178,7 +178,7 @@ func (q nodeQuery) registered(ctx context.Context, tx *sql.Tx) (registration, st
 // Page only eligible nodes and bind the receipt by project, id AND
 // current name. Validate array shape before testing membership of a digest.
 const nodeStatusQuery = `WITH page AS MATERIALIZED (
- SELECT n.id,n.name,n.script_signing_key_rotated_at FROM node_agents n WHERE n.project_id=$1
+ SELECT n.id,n.name,n.script_signing_key_rotated_at FROM node_agents n WHERE n.environment_id=$1
  AND n.disabled_at IS NULL AND n.retired_at IS NULL AND btrim(n.name)<>'' AND n.id COLLATE "C">$2
  AND ($3='' OR strpos(lower(n.id),lower($3))>0 OR strpos(lower(n.name),lower($3))>0)
  ORDER BY n.id COLLATE "C" LIMIT $4
@@ -192,7 +192,7 @@ SELECT p.id,p.name,
        WHERE jsonb_typeof(d)='string' AND (d#>>'{}') ~ '^[a-f0-9]{64}$'
      ) THEN s.synced_digests ? $5 END FROM jsonb_array_elements(s.synced_digests) d) END
  END
- FROM page p LEFT JOIN ops_node_script_sync s ON s.project_id=$1 AND s.node_id=p.id AND s.node_name=p.name
+ FROM page p LEFT JOIN ops_node_script_sync s ON s.environment_id=$1 AND s.node_id=p.id AND s.node_name=p.name
  ORDER BY p.id COLLATE "C"`
 
 func (q nodeQuery) page(ctx context.Context, tx *sql.Tx) (ScriptNodeStatusPage, error) {
@@ -243,7 +243,7 @@ func RegisterNodeStatus(reg func(httpx.RouteSpec, http.HandlerFunc),
 	auth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool),
 	open func(context.Context, string) (*sql.DB, string, func(), error)) {
 	spec := httpx.RouteSpec{Method: "GET", Pattern: nodeStatusPath, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment,
-		EnvParam: "project", Tag: "ops", OperationID: "listOpsScriptNodeStatus", Summary: "查看脚本在有效节点上的最后登记确认", Response: ScriptNodeStatusPage{}}
+		Tag: "ops", OperationID: "listOpsScriptNodeStatus", Summary: "查看脚本在有效节点上的最后登记确认", Response: ScriptNodeStatusPage{}}
 	reg(spec, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		a, ok := auth(w, r, "viewer")
@@ -251,7 +251,7 @@ func RegisterNodeStatus(reg func(httpx.RouteSpec, http.HandlerFunc),
 			return
 		}
 		ctx := r.Context()
-		db, app, cleanup, err := open(ctx, r.PathValue("project"))
+		db, app, cleanup, err := open(ctx, r.PathValue("environment"))
 		if cleanup != nil {
 			defer cleanup()
 		}

@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -88,26 +89,26 @@ func TestSchedulePostgres(t *testing.T) {
 	for i := 1; i <= 2; i++ {
 		suffix := fmt.Sprint(i)
 		body := []byte("fixture payload " + suffix)
-		envExec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES($1,'main','main','release','package',$2,'fixture',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`, "artifact-"+suffix, suffix, releaseHash(body), body)
-		exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES($1,'main',$1,'staging','fixture',$2)`, "node-"+suffix, tokenDigest(suffix))
+		envExec(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES($1,'main','main','release','package',$2,'fixture',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`, "artifact-"+suffix, suffix, releaseHash(body), body)
+		exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES($1,'main',$1,'fixture',$2)`, "node-"+suffix, tokenDigest(suffix))
 	}
-	envExec(`INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('settings','main','main','staging','staging','options','release',2)`)
+	envExec(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES('settings','main','main','staging','options','release',2)`)
 	for i := 1; i <= 2; i++ {
 		envExec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('settings',$2,$1,convert_to($3,'UTF8'),'utf8')`, fmt.Sprint("config-", i), i, fmt.Sprint("x=", i))
 	}
-	exec(`INSERT INTO flow_templates(project_id,id,name,revision) VALUES('main','fixture','workflow fixture',2)`)
+	exec(`INSERT INTO flow_templates(environment_id,id,name,revision) VALUES('main','fixture','workflow fixture',2)`)
 	spec := flowSpec{Name: "workflow fixture", Steps: []flowNode{{Key: "deploy", Kind: "deploy", After: []string{}, Release: &releaseInput{
-		Name: "scheduled deploy", Application: "demo", Environment: "staging", ArtifactID: "artifact-1", ConfigVersionID: "config-1", NodeIDs: []string{"node-1"},
+		Name: "scheduled deploy", Application: "demo", ArtifactID: "artifact-1", ConfigVersionID: "config-1", NodeIDs: []string{"node-1"},
 	}}, {Key: "review", Kind: "checkpoint", After: []string{"deploy"}}}}
 	for rev := 1; rev <= 2; rev++ {
 		if rev == 2 {
 			spec.Steps[0].Release.Application = "revised"
 		}
 		raw, _ := json.Marshal(spec)
-		exec(`INSERT INTO flow_versions(project_id,template,revision,spec) VALUES('main','fixture',$1,$2)`, rev, string(raw))
+		exec(`INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES('main','fixture',$1,$2)`, rev, string(raw))
 	}
-	exec(`INSERT INTO flow_templates(project_id,id,name,revision) VALUES('main','reject','unsafe scheduling',1)`)
-	exec(`INSERT INTO flow_versions(project_id,template,revision,spec) VALUES('main','reject',1,$1)`, `{"name":"unsafe scheduling","steps":[{"key":"change","kind":"change","after":[]}]}`)
+	exec(`INSERT INTO flow_templates(environment_id,id,name,revision) VALUES('main','reject','unsafe scheduling',1)`)
+	exec(`INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES('main','reject',1,$1)`, `{"name":"unsafe scheduling","steps":[{"key":"change","kind":"change","after":[]}]}`)
 	var now time.Time
 	if err := db.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
 		t.Fatal(err)
@@ -182,13 +183,13 @@ func TestSchedulePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var actualArtifact, actualConfig, actualNode string
-	if err := db.QueryRowContext(ctx, `SELECT r.artifact_id,r.config_version_id,t.node_id FROM flow_steps s JOIN release_records r ON r.id=s.release_id JOIN release_tasks t ON t.release_id=r.id WHERE s.project_id='main' AND s.run_id=$1`, first.WorkflowRunID).Scan(&actualArtifact, &actualConfig, &actualNode); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT r.artifact_id,r.config_version_id,t.node_id FROM flow_steps s JOIN release_records r ON r.id=s.release_id JOIN release_tasks t ON t.release_id=r.id WHERE s.environment_id='main' AND s.run_id=$1`, first.WorkflowRunID).Scan(&actualArtifact, &actualConfig, &actualNode); err != nil {
 		t.Fatal(err)
 	}
 	if actualArtifact != artifact || actualConfig != config || actualNode != "node-2" {
 		t.Fatalf("node release used defaults: %s %s %s", actualArtifact, actualConfig, actualNode)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE flow_runs SET execution_spec='{}'::jsonb WHERE project_id='main' AND id=$1`, first.WorkflowRunID); err == nil {
+	if _, err := db.ExecContext(ctx, `UPDATE flow_runs SET execution_spec='{}'::jsonb WHERE environment_id='main' AND id=$1`, first.WorkflowRunID); err == nil {
 		t.Fatal("execution snapshot was mutable")
 	}
 	var manual, duplicate scheduleOccurrence
@@ -281,6 +282,28 @@ func TestSchedulePostgres(t *testing.T) {
 	}
 	exec(`UPDATE node_agents SET disabled_at=NULL WHERE id='node-2'`)
 
+	// 维护只读期间到点的那一次跳过，计划保持启用，维护结束后照常启动。
+	in.Name = "maintenance"
+	var maintained scheduleRecord
+	a.request("POST", "/schedules", "operator-a", "", in, 201, &maintained)
+	exec(`UPDATE env_environments SET maintenance_readonly=true WHERE id='main'`)
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", maintained.ID, start.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE env_environments SET maintenance_readonly=false WHERE id='main'`)
+	a.request("GET", "/schedules/"+maintained.ID, "viewer", "", nil, 200, &detail)
+	if detail.Schedule.State != "active" || len(detail.Occurrences) != 1 || detail.Occurrences[0].State != "skipped" ||
+		!strings.Contains(detail.Occurrences[0].Reason, "维护") {
+		t.Fatalf("a slot due during maintenance: %+v", detail)
+	}
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", maintained.ID, start.AddDate(0, 0, 1).Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	a.request("GET", "/schedules/"+maintained.ID, "viewer", "", nil, 200, &detail)
+	if len(detail.Occurrences) != 2 || !slices.ContainsFunc(detail.Occurrences, func(o scheduleOccurrence) bool { return o.State == "started" }) {
+		t.Fatalf("the plan did not go on after maintenance: %+v", detail)
+	}
+
 	// R-08: a run started by hand can override a deploy step for this run only.
 	var manualRun struct{ ID string }
 	a.request("POST", "/workflows/runs", "operator-a", "manual-bind", map[string]any{"template": "fixture", "revision": 1,
@@ -354,7 +377,7 @@ func TestSchedulePostgres(t *testing.T) {
 		t.Fatal("expected audit transaction failure")
 	}
 	var runCount int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_runs WHERE intent_key LIKE 'schedule:%'`).Scan(&runCount); err != nil || runCount != 4 { // includes the R-09 overlap run
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_runs WHERE intent_key LIKE 'schedule:%'`).Scan(&runCount); err != nil || runCount != 5 { // includes the R-09 overlap run and the run after maintenance
 		t.Fatalf("partial run committed, count=%d err=%v", runCount, err)
 	}
 	a.request("GET", "/schedules/"+atomic.ID, "viewer", "", nil, 200, &detail)
@@ -365,16 +388,16 @@ func TestSchedulePostgres(t *testing.T) {
 	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", atomic.ID, start.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_runs WHERE intent_key LIKE 'schedule:%'`).Scan(&runCount); err != nil || runCount != 5 {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_runs WHERE intent_key LIKE 'schedule:%'`).Scan(&runCount); err != nil || runCount != 6 {
 		t.Fatalf("retry did not initiate one run: count=%d err=%v", runCount, err)
 	}
 
 	// A frozen historical fixture lets the real polling loop consume a due slot
 	// without advancing the wall clock of the test container.
 	dueSlot := now.UTC().Add(-2 * time.Minute).Truncate(time.Minute)
-	exec(`INSERT INTO flow_schedules(project_id,id,name,owner_id,template_id,revision,bindings,execution_spec,kind,timezone,local_start,missed_policy,state,next_run_at,fingerprint)
-SELECT project_id,'actual-poller','actual poller',owner_id,template_id,revision,bindings,execution_spec,'once','UTC',$2,'latest','active',$3,fingerprint
-FROM flow_schedules WHERE project_id='main' AND id=$1`, atomic.ID, dueSlot.Format(scheduleLocalLayout), dueSlot)
+	exec(`INSERT INTO flow_schedules(environment_id,id,name,owner_id,template_id,revision,bindings,execution_spec,kind,timezone,local_start,missed_policy,state,next_run_at,fingerprint)
+SELECT environment_id,'actual-poller','actual poller',owner_id,template_id,revision,bindings,execution_spec,'once','UTC',$2,'latest','active',$3,fingerprint
+FROM flow_schedules WHERE environment_id='main' AND id=$1`, atomic.ID, dueSlot.Format(scheduleLocalLayout), dueSlot)
 	pollCtx, stopPoll := context.WithTimeout(ctx, 5*time.Second)
 	defer stopPoll()
 	// Two concurrent scheduler handlers race on the same due slot (R-14: the
@@ -388,7 +411,7 @@ FROM flow_schedules WHERE project_id='main' AND id=$1`, atomic.ID, dueSlot.Forma
 					return
 				}
 				var state string
-				if db.QueryRowContext(pollCtx, `SELECT state FROM flow_schedules WHERE project_id='main' AND id='actual-poller'`).Scan(&state) != nil || state == "completed" {
+				if db.QueryRowContext(pollCtx, `SELECT state FROM flow_schedules WHERE environment_id='main' AND id='actual-poller'`).Scan(&state) != nil || state == "completed" {
 					return
 				}
 				time.Sleep(10 * time.Millisecond)
@@ -397,7 +420,7 @@ FROM flow_schedules WHERE project_id='main' AND id=$1`, atomic.ID, dueSlot.Forma
 	}
 	var polled string
 	for pollCtx.Err() == nil {
-		if err := db.QueryRowContext(pollCtx, `SELECT state FROM flow_schedules WHERE project_id='main' AND id='actual-poller'`).Scan(&polled); err != nil || polled == "completed" {
+		if err := db.QueryRowContext(pollCtx, `SELECT state FROM flow_schedules WHERE environment_id='main' AND id='actual-poller'`).Scan(&polled); err != nil || polled == "completed" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -426,20 +449,20 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	_, e = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('n','main','fixture','staging','local','test')`)
+	_, e = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('n','main','fixture','local','test')`)
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = envDB.Exec(`INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('cfg','main','main','staging','staging','settings','release',1);
+	_, e = envDB.Exec(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES('cfg','main','main','staging','settings','release',1);
  INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('cfg',1,'v1',convert_to('old','UTF8'),'utf8')`)
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = envDB.Exec("INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('art','main','main','release','software','1','file',$1,octet_length($2::bytea),'inline','inline://art','Release',$2::bytea)", tokenDigest("bytes"), []byte("bytes"))
+	_, e = envDB.Exec("INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('art','main','main','release','software','1','file',$1,octet_length($2::bytea),'inline','inline://art','Release',$2::bytea)", tokenDigest("bytes"), []byte("bytes"))
 	if e != nil {
 		t.Fatal(e)
 	}
-	input := releaseInput{Name: "并发验证", Application: "service", Environment: "staging", ArtifactID: "art", ConfigVersionID: "v1", NodeIDs: []string{"n"}}
+	input := releaseInput{Name: "并发验证", Application: "service", ArtifactID: "art", ConfigVersionID: "v1", NodeIDs: []string{"n"}}
 	const n = 16
 	start := make(chan struct{})
 	type result struct {
@@ -617,7 +640,7 @@ func TestZ6ProductionConfirmAcrossAllExecutionEndpointsPostgres(t *testing.T) {
 			name:   "release.create",
 			pathFn: func(e string) string { return "/api/v1/environments/" + e + "/releases" },
 			baseBody: map[string]any{
-				"name": "z6-rel", "application": "pay-svc", "environment": "production",
+				"name": "z6-rel", "application": "pay-svc",
 				"artifactId": "art-z6", "configVersionId": "cfg-z6", "nodeIds": []string{"node-z6"},
 			},
 		},
@@ -702,18 +725,17 @@ func TestZ6ProductionConfirmAcrossAllExecutionEndpointsPostgres(t *testing.T) {
 	}
 }
 
-func TestReleaseListTargetFiltersPostgres(t *testing.T) {
+func TestReleaseListFiltersPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{})
 	c := loginProjectionUser(t, h, "admin")
-	_, err := s.DB.Exec(`INSERT INTO env_targets(project_id,slug,name,protected) VALUES('main','alt','其他目标',false) ON CONFLICT DO NOTHING;
- INSERT INTO env_apps(project_id,slug,name) VALUES('main','demo','demo'),('main','peer','peer') ON CONFLICT DO NOTHING;
- INSERT INTO release_records(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,requested_by,created_at)
- SELECT 'r-'||i,'main','样例'||i,CASE WHEN i=2 THEN 'peer' ELSE 'demo' END,CASE WHEN i=3 THEN 'alt' ELSE 'staging' END,'item','catalog','1','sample',repeat('a',64),13,'config','',repeat('b',64),CASE WHEN i=5 THEN 'succeeded' ELSE 'failed' END,'initial-admin',now() FROM generate_series(1,5)i`)
+	_, err := s.DB.Exec(`INSERT INTO env_apps(environment_id,slug,name) VALUES('main','demo','demo'),('main','peer','peer') ON CONFLICT DO NOTHING;
+ INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,requested_by,created_at)
+ SELECT 'r-'||i,'main','样例'||i,CASE WHEN i=2 THEN 'peer' ELSE 'demo' END,'item','catalog','1','sample',repeat('a',64),13,'config','',repeat('b',64),CASE WHEN i IN (3,5) THEN 'succeeded' ELSE 'failed' END,'initial-admin',now() FROM generate_series(1,5)i`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const base = "/api/v1/environments/main/releases"
-	const filter = "?paged=1&application=demo&environment=staging&status=failed&limit=1&q="
+	const filter = "?paged=1&application=demo&status=failed&limit=1&q="
 	type page struct {
 		Items []struct{ ID string }
 		Next  string
@@ -733,7 +755,7 @@ func TestReleaseListTargetFiltersPostgres(t *testing.T) {
 	if len(last.Items) != 1 || last.Items[0].ID != "r-1" || last.Next != "" {
 		t.Fatal("tail")
 	}
-	if len(get("?paged=1&environment=alt").Items) != 1 || len(get("?paged=1&application=peer").Items) != 1 || len(get("?paged=1&application=demo&environment=missing").Items) != 0 {
+	if len(get("?paged=1&application=peer").Items) != 1 || len(get("?paged=1&application=missing").Items) != 0 {
 		t.Fatal("exact filters")
 	}
 	var old []json.RawMessage
@@ -741,7 +763,7 @@ func TestReleaseListTargetFiltersPostgres(t *testing.T) {
 	if len(old) != 5 {
 		t.Fatal("unfiltered array")
 	}
-	for _, bad := range []string{"?environment=..", "?application=a&application=b", "?application=bad%2Fvalue"} {
+	for _, bad := range []string{"?application=a&application=b", "?application=bad%2Fvalue"} {
 		identityRequest(t, h, "GET", base+bad, nil, c, 400, nil)
 	}
 }

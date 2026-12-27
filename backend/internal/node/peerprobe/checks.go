@@ -53,11 +53,11 @@ func (s *Service) listPeerProbePermits(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
-	project, source := r.PathValue("project"), r.PathValue("source")
+	project, source := r.PathValue("environment"), r.PathValue("source")
 	ctx := r.Context()
 	out := PeerProbePermitList{SourceNode: source, Items: []PeerProbePermitItem{}}
 	err := s.DB.QueryRowContext(ctx, `SELECT disabled_at IS NULL AND retired_at IS NULL AND coalesce(last_seen>clock_timestamp()-`+agentproto.OnlineWindowSQL+`,false)
- FROM node_agents WHERE project_id=$1 AND id=$2`, project, source).Scan(&out.SourceOnline)
+ FROM node_agents WHERE environment_id=$1 AND id=$2`, project, source).Scan(&out.SourceOnline)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "当前环境没有这个登记节点")
 		return
@@ -69,12 +69,12 @@ func (s *Service) listPeerProbePermits(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT p.target_node,coalesce(t.name,''),host(p.target_address),p.target_port,p.created_by,p.created_at,
  coalesce(last.id,''),coalesce(last.status,''),last.at
  FROM node_peer_permits p
- LEFT JOIN node_agents t ON t.id=p.target_node AND t.project_id=p.project_id
+ LEFT JOIN node_agents t ON t.id=p.target_node AND t.environment_id=p.environment_id
  LEFT JOIN LATERAL (SELECT q.id,`+peerProbeStatusExpr+` AS status,coalesce(q.finished_at,q.created_at) AS at
-  FROM node_peer_probes q WHERE q.project_id=p.project_id AND q.source_node=p.source_node
+  FROM node_peer_probes q WHERE q.environment_id=p.environment_id AND q.source_node=p.source_node
   AND q.target_node=p.target_node AND q.target_port=p.target_port
   ORDER BY q.created_at DESC,q.id DESC LIMIT 1) last ON true
- WHERE p.project_id=$1 AND p.source_node=$2
+ WHERE p.environment_id=$1 AND p.source_node=$2
  ORDER BY coalesce(t.name,p.target_node),p.target_node,p.target_port`, project, source)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -108,7 +108,7 @@ func (s *Service) startPeerProbe(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project, source := r.PathValue("project"), r.PathValue("source")
+	project, source := r.PathValue("environment"), r.PathValue("source")
 	input, ok := readPeerPermit(w, r, source)
 	if !ok {
 		return
@@ -117,8 +117,8 @@ func (s *Service) startPeerProbe(w http.ResponseWriter, r *http.Request) {
 	var enabled, online bool
 	err := s.DB.QueryRowContext(r.Context(), `SELECT coalesce(s.address,''),s.disabled_at IS NULL AND s.retired_at IS NULL,
  coalesce(s.last_seen>clock_timestamp()-`+agentproto.OnlineWindowSQL+`,false),host(p.target_address)
- FROM node_agents s JOIN node_peer_permits p ON p.project_id=s.project_id AND p.source_node=s.id
- WHERE s.project_id=$1 AND s.id=$2 AND p.target_node=$3 AND p.target_port=$4`, project, source, input.TargetNode, input.Port).
+ FROM node_agents s JOIN node_peer_permits p ON p.environment_id=s.environment_id AND p.source_node=s.id
+ WHERE s.environment_id=$1 AND s.id=$2 AND p.target_node=$3 AND p.target_port=$4`, project, source, input.TargetNode, input.Port).
 		Scan(&address, &enabled, &online, &target)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "没有这条探测许可，请先授予许可再检查")

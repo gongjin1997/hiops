@@ -22,13 +22,13 @@ func TestZ4RequireHostsInEnvironmentPostgres(t *testing.T) {
 	_, err := db.Exec(`
 CREATE TABLE node_agents (
   id text PRIMARY KEY,
-  project_id text NOT NULL,
+  environment_id text NOT NULL,
   name text NOT NULL,
   address text NOT NULL DEFAULT '',
   disabled_at timestamptz,
   retired_at timestamptz
 );
-INSERT INTO node_agents(id, project_id, name, address, disabled_at, retired_at) VALUES
+INSERT INTO node_agents(id, environment_id, name, address, disabled_at, retired_at) VALUES
   ('n-ok', 'env-a', 'host-ok', '10.0.0.1', NULL, NULL),
   ('n-dis', 'env-a', 'host-disabled', '10.0.0.2', now(), NULL),
   ('n-ret', 'env-a', 'host-retired', '10.0.0.3', NULL, now()),
@@ -39,7 +39,7 @@ INSERT INTO cmdb_instances(kind, id, payload) VALUES
   ('cmdb_host_t', 'env-asset-gone', '{"host_name":"env-asset-retired","host_innerip":"10.0.0.21","lifecycle_status":"retired"}'),
   ('cmdb_host_t', 'replaced-old', '{"host_name":"replaced","host_innerip":"10.0.0.22","lifecycle_status":"retired"}'),
   ('cmdb_host_t', 'replaced-new', '{"host_name":"replaced","host_innerip":"10.0.0.22","lifecycle_status":"active"}');
-INSERT INTO node_agents(id, project_id, name, address, retired_at) VALUES
+INSERT INTO node_agents(id, environment_id, name, address, retired_at) VALUES
   ('n-1-old', 'env-a', 'reinstalled', '10.0.0.30', now()), ('n-2-new', 'env-a', 'reinstalled', '10.0.0.30', NULL);
 `)
 	if err != nil {

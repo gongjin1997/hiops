@@ -97,10 +97,10 @@ func (c *e03AgentDBConn) QueryContext(_ context.Context, query string, _ []drive
 		return &e03AgentRows{}, nil
 	}
 	switch {
-	case strings.Contains(query, "SELECT project_id,token_hash FROM node_agents"):
+	case strings.Contains(query, "SELECT environment_id,token_hash FROM node_agents"):
 		return &e03AgentRows{values: []driver.Value{"env-demo", c.tokenHash}}, nil
-	case strings.Contains(query, "SELECT environment,token_hash FROM node_agents"):
-		return &e03AgentRows{values: []driver.Value{"staging", c.tokenHash}}, nil
+	case strings.Contains(query, "SELECT token_hash FROM node_agents"):
+		return &e03AgentRows{values: []driver.Value{c.tokenHash}}, nil
 	case strings.Contains(query, "SELECT name,coalesce(address,'') FROM node_agents"):
 		return &e03AgentRows{values: []driver.Value{"host-01", "192.0.2.10"}}, nil
 	default:
@@ -296,8 +296,8 @@ func TestRecordReleaseAgentInventoryNormalAndRejectedPostgres(t *testing.T) {
 		nodeID = "node-e03-pg"
 		token  = "tok-e03-pg-secret"
 	)
-	if _, err := h.DB.Exec(`INSERT INTO node_agents(id, project_id, name, address, environment, token_hash, last_seen)
-VALUES($1, $2, 'e03-host-1', '192.0.2.55', 'staging', $3, now())`, nodeID, h.EnvID, release.ReleaseHash([]byte(token))); err != nil {
+	if _, err := h.DB.Exec(`INSERT INTO node_agents(id, environment_id, name, address, token_hash, last_seen)
+VALUES($1, $2, 'e03-host-1', '192.0.2.55', $3, now())`, nodeID, h.EnvID, release.ReleaseHash([]byte(token))); err != nil {
 		t.Fatalf("seed node_agents: %v", err)
 	}
 

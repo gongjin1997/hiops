@@ -18,7 +18,7 @@ import (
 
 func assertItemWriteContracts(t *testing.T, specs []httpx.RouteSpec, doc openapi.Document) {
 	t.Helper()
-	const path = "/environments/{project}/config-center/items"
+	const path = "/environments/{environment}/config-center/items"
 	match := func(s httpx.RouteSpec) bool {
 		return s.Method == "POST" && s.Pattern == path || s.Method == "PUT" && s.Pattern == path+"/{id}"
 	}
@@ -35,13 +35,13 @@ func assertItemWriteContracts(t *testing.T, specs []httpx.RouteSpec, doc openapi
 			continue
 		}
 		count++
-		if s.Permission != "config.item:write" || s.Scope != httpx.ScopeEnvironment || s.EnvParam != "project" || s.Idempotent || s.Request == nil || s.Response == nil {
+		if s.Permission != "config.item:write" || s.Scope != httpx.ScopeEnvironment || s.Idempotent || s.Request == nil || s.Response == nil {
 			t.Fatalf("%s registration", s.Method)
 		}
 		op := doc.Paths[s.Pattern][strings.ToLower(s.Method)].(obj)
-		id, request, success := "postEnvironmentsProjectConfigCenterItems", "ConfigItemCreateRequest", "201"
+		id, request, success := "postEnvironmentsEnvironmentConfigCenterItems", "ConfigItemCreateRequest", "201"
 		if s.Method == "PUT" {
-			id, request, success = "putEnvironmentsProjectConfigCenterItemsId", "ConfigItemUpdateRequest", "200"
+			id, request, success = "putEnvironmentsEnvironmentConfigCenterItemsId", "ConfigItemUpdateRequest", "200"
 		}
 		rb := op["requestBody"].(obj)
 		if op["operationId"] != id || rb["required"] != true || ref(rb) != "#/components/schemas/"+request {

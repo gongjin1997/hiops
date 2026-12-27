@@ -16,39 +16,38 @@ import (
 // HostAssetView is the unified /api/v1 representation of a host asset combining
 // CMDB identity, hiops-agent state, lifecycle state, and master data.
 type HostAssetView struct {
-	ID                string            `json:"id" label:"主机编号" desc:"主机资产唯一标识"`
-	HostName          string            `json:"hostName" label:"主机名" desc:"环境内唯一主机名"`
-	Address           string            `json:"address" label:"IP 地址" desc:"主机内网或管理 IP 地址"`
-	LifecycleStatus   string            `json:"lifecycleStatus" label:"生命周期" desc:"主机当前生命周期状态（planned、active、maintenance、retired）"`
-	RetiredAt         string            `json:"retiredAt,omitempty" label:"退役时间" desc:"主机退役时间（RFC3339）"`
-	RetireReason      string            `json:"retireReason,omitempty" label:"退役原因" desc:"主机退役原因说明"`
-	Revision          int               `json:"revision" label:"修订版本" desc:"主机资产修订版本号"`
-	ChannelType       string            `json:"channelType" label:"接入状态" desc:"agent 表示已接入 hiops-agent，none 表示未接入"`
-	GoNodeID          string            `json:"goNodeId,omitempty" label:"hiops-agent 节点编号" desc:"关联的 hiops-agent 执行节点唯一编号"`
-	GoNodeEnvironment string            `json:"goNodeEnvironment,omitempty" label:"节点归属目标" desc:"hiops-agent 节点登记的部署目标环境"`
-	GoNodeOnline      bool              `json:"goNodeOnline" label:"hiops-agent 在线状态" desc:"hiops-agent 节点最近两分钟内是否有有效心跳"`
-	EnterpriseID      string            `json:"enterpriseId,omitempty" label:"企业编号" desc:"基础数据中的所属企业标识"`
-	RegionID          string            `json:"regionId,omitempty" label:"区域编号" desc:"基础数据中的所属区域标识"`
-	RegionCode        string            `json:"regionCode,omitempty" label:"区域编码" desc:"所属区域编码"`
-	RegionName        string            `json:"regionName,omitempty" label:"区域名称" desc:"所属区域展示名称"`
-	SecurityZoneID    string            `json:"securityZoneId,omitempty" label:"安全域编号" desc:"基础数据中的所属安全域标识"`
-	SecurityZoneName  string            `json:"securityZoneName,omitempty" label:"安全域名称" desc:"所属安全域展示名称"`
-	TopologyNodeID    string            `json:"topologyNodeId,omitempty" label:"业务节点编号" desc:"主机挂在业务拓扑的哪个节点上，对应不到节点时为空"`
-	TopologyNodeName  string            `json:"topologyNodeName,omitempty" label:"业务节点名称" desc:"业务拓扑节点的当前名称"`
-	BusinessGroup     string            `json:"businessGroup,omitempty" label:"业务节点" desc:"业务节点名称；对应不到节点时是登记时写的文字"`
-	TopologyNode      string            `json:"topologyNode,omitempty" label:"拓扑节点" desc:"兼容字段，主机上存的业务节点标识原文"`
-	Description       string            `json:"description,omitempty" label:"说明" desc:"主机用途或备注"`
-	Labels            map[string]string `json:"labels,omitempty" label:"标签" desc:"自定义键值标签"`
-	OSInfo            string            `json:"osInfo,omitempty" label:"系统版本" desc:"采集到的操作系统版本信息"`
-	Arch              string            `json:"arch,omitempty" label:"架构" desc:"主机 CPU 架构"`
-	CPU               int64             `json:"cpu,omitempty" label:"CPU 核数" desc:"采集到的逻辑 CPU 核数"`
-	MemoryBytes       int64             `json:"memoryBytes,omitempty" label:"内存字节数" desc:"采集到的物理内存总容量（字节）"`
-	DiskBytes         int64             `json:"diskBytes,omitempty" label:"磁盘字节数" desc:"采集到的磁盘总容量（字节）"`
-	Disks             []HostDisk        `json:"disks,omitempty" label:"磁盘分区" desc:"采集到的挂载点，只在主机详情里返回"`
-	Interfaces        []HostInterface   `json:"interfaces,omitempty" label:"网卡" desc:"采集到的网卡和地址，只在主机详情里返回"`
-	NativeAssetID     string            `json:"nativeAssetId,omitempty" label:"旧资产编号" desc:"兼容迁移前的原生资产编号"`
-	ActiveRequest     *HostReqView      `json:"activeRequest,omitempty" label:"当前使用登记" desc:"当前生效中的主机使用登记记录"`
-	FieldSources      map[string]any    `json:"fieldSources,omitempty" label:"字段来源" desc:"各字段值的维护来源（采集、手工、规则）"`
+	ID               string            `json:"id" label:"主机编号" desc:"主机资产唯一标识"`
+	HostName         string            `json:"hostName" label:"主机名" desc:"环境内唯一主机名"`
+	Address          string            `json:"address" label:"IP 地址" desc:"主机内网或管理 IP 地址"`
+	LifecycleStatus  string            `json:"lifecycleStatus" label:"生命周期" desc:"主机当前生命周期状态（planned、active、maintenance、retired）"`
+	RetiredAt        string            `json:"retiredAt,omitempty" label:"退役时间" desc:"主机退役时间（RFC3339）"`
+	RetireReason     string            `json:"retireReason,omitempty" label:"退役原因" desc:"主机退役原因说明"`
+	Revision         int               `json:"revision" label:"修订版本" desc:"主机资产修订版本号"`
+	ChannelType      string            `json:"channelType" label:"接入状态" desc:"agent 表示已接入 hiops-agent，none 表示未接入"`
+	GoNodeID         string            `json:"goNodeId,omitempty" label:"hiops-agent 节点编号" desc:"关联的 hiops-agent 执行节点唯一编号"`
+	GoNodeOnline     bool              `json:"goNodeOnline" label:"hiops-agent 在线状态" desc:"hiops-agent 节点最近两分钟内是否有有效心跳"`
+	EnterpriseID     string            `json:"enterpriseId,omitempty" label:"企业编号" desc:"基础数据中的所属企业标识"`
+	RegionID         string            `json:"regionId,omitempty" label:"区域编号" desc:"基础数据中的所属区域标识"`
+	RegionCode       string            `json:"regionCode,omitempty" label:"区域编码" desc:"所属区域编码"`
+	RegionName       string            `json:"regionName,omitempty" label:"区域名称" desc:"所属区域展示名称"`
+	SecurityZoneID   string            `json:"securityZoneId,omitempty" label:"安全域编号" desc:"基础数据中的所属安全域标识"`
+	SecurityZoneName string            `json:"securityZoneName,omitempty" label:"安全域名称" desc:"所属安全域展示名称"`
+	TopologyNodeID   string            `json:"topologyNodeId,omitempty" label:"业务节点编号" desc:"主机挂在业务拓扑的哪个节点上，对应不到节点时为空"`
+	TopologyNodeName string            `json:"topologyNodeName,omitempty" label:"业务节点名称" desc:"业务拓扑节点的当前名称"`
+	BusinessGroup    string            `json:"businessGroup,omitempty" label:"业务节点" desc:"业务节点名称；对应不到节点时是登记时写的文字"`
+	TopologyNode     string            `json:"topologyNode,omitempty" label:"拓扑节点" desc:"兼容字段，主机上存的业务节点标识原文"`
+	Description      string            `json:"description,omitempty" label:"说明" desc:"主机用途或备注"`
+	Labels           map[string]string `json:"labels,omitempty" label:"标签" desc:"自定义键值标签"`
+	OSInfo           string            `json:"osInfo,omitempty" label:"系统版本" desc:"采集到的操作系统版本信息"`
+	Arch             string            `json:"arch,omitempty" label:"架构" desc:"主机 CPU 架构"`
+	CPU              int64             `json:"cpu,omitempty" label:"CPU 核数" desc:"采集到的逻辑 CPU 核数"`
+	MemoryBytes      int64             `json:"memoryBytes,omitempty" label:"内存字节数" desc:"采集到的物理内存总容量（字节）"`
+	DiskBytes        int64             `json:"diskBytes,omitempty" label:"磁盘字节数" desc:"采集到的磁盘总容量（字节）"`
+	Disks            []HostDisk        `json:"disks,omitempty" label:"磁盘分区" desc:"采集到的挂载点，只在主机详情里返回"`
+	Interfaces       []HostInterface   `json:"interfaces,omitempty" label:"网卡" desc:"采集到的网卡和地址，只在主机详情里返回"`
+	NativeAssetID    string            `json:"nativeAssetId,omitempty" label:"旧资产编号" desc:"兼容迁移前的原生资产编号"`
+	ActiveRequest    *HostReqView      `json:"activeRequest,omitempty" label:"当前使用登记" desc:"当前生效中的主机使用登记记录"`
+	FieldSources     map[string]any    `json:"fieldSources,omitempty" label:"字段来源" desc:"各字段值的维护来源（采集、手工、规则）"`
 }
 
 // HostDisk 是采集到的一个挂载点。
@@ -80,7 +79,7 @@ type facts struct {
 }
 
 type liveNode struct {
-	id, env         string
+	id              string
 	online, retired bool
 }
 
@@ -106,10 +105,10 @@ func loadFacts(ctx context.Context, q catalog.Reader, env, app string) (f facts,
 // 同一台主机能对上多个节点时，在用的排在后面，盖过已退役的。
 func loadNodes(ctx context.Context, q catalog.Reader, env string) (nodeIndex, error) {
 	index := nodeIndex{byID: map[string]liveNode{}, byAsset: map[string]liveNode{}, byNameIP: map[[2]string]liveNode{}}
-	rows, err := q.QueryContext(ctx, `SELECT id,name,coalesce(address,''),environment,coalesce(host_asset_id,''),
+	rows, err := q.QueryContext(ctx, `SELECT id,name,coalesce(address,''),coalesce(host_asset_id,''),
  coalesce(disabled_at IS NULL AND retired_at IS NULL AND last_seen >= statement_timestamp() - `+agentproto.OnlineWindowSQL+`,false),
  retired_at IS NOT NULL
- FROM node_agents WHERE project_id=$1 ORDER BY (retired_at IS NULL),id`, env)
+ FROM node_agents WHERE environment_id=$1 ORDER BY (retired_at IS NULL),id`, env)
 	if err != nil {
 		return index, err
 	}
@@ -117,7 +116,7 @@ func loadNodes(ctx context.Context, q catalog.Reader, env string) (nodeIndex, er
 	for rows.Next() {
 		var node liveNode
 		var name, address, asset string
-		if err = rows.Scan(&node.id, &name, &address, &node.env, &asset, &node.online, &node.retired); err != nil {
+		if err = rows.Scan(&node.id, &name, &address, &asset, &node.online, &node.retired); err != nil {
 			return index, err
 		}
 		index.byID[node.id] = node
@@ -153,7 +152,7 @@ func (f facts) view(host catalog.Doc) HostAssetView {
 		LifecycleStatus: catalog.NormalizeHostLifecycle(host.Str("lifecycle_status")),
 		RetiredAt:       host.Str("retired_at"), RetireReason: host.Str("retire_reason"),
 		Revision: hostRevision(host), ChannelType: catalog.HostChannelNone,
-		GoNodeID: host.Str("go_node_id"), GoNodeEnvironment: host.Str("go_node_environment"),
+		GoNodeID:     host.Str("go_node_id"),
 		EnterpriseID: host.Str("enterprise_id"),
 		RegionID:     host.Str("region_id"), RegionCode: host.Str("region_code"), RegionName: host.Str("region_name"),
 		SecurityZoneID:   cmp.Or(host.Str("security_area_id"), host.Str("group_id"), host.Str("security_area")),
@@ -169,7 +168,7 @@ func (f facts) view(host catalog.Doc) HostAssetView {
 		v.LifecycleStatus = catalog.HostLifecycleRetired
 	}
 	if node, ok := f.nodes.of(host); ok {
-		v.GoNodeID, v.GoNodeEnvironment, v.GoNodeOnline = node.id, node.env, node.online
+		v.GoNodeID, v.GoNodeOnline = node.id, node.online
 		if node.retired {
 			v.LifecycleStatus = catalog.HostLifecycleRetired
 		}

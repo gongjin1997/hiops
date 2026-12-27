@@ -14,7 +14,6 @@ const node = (id: string, name: string, extra: object = {}) => ({
   projectId: 'lab',
   name,
   address: '10.0.0.1',
-  environment: 'staging',
   status: 'online',
   agentVersion: '1.0.0',
   lastSeen: '2026-12-19T01:00:00Z',
@@ -53,19 +52,18 @@ describe('概览', () => {
         managedFiles: [
           {
             application: 'erp',
-            environment: 'staging',
             status: 'present',
             artifactBytes: 2048,
             configurationBytes: 10,
           },
-          { application: 'hcm', environment: 'staging', status: 'absent', artifactBytes: 0 },
+          { application: 'hcm', status: 'absent', artifactBytes: 0 },
         ],
       },
     })
     const host = await screen.findByRole('link', { name: 'web-01' })
     expect(host.getAttribute('href')).toBe('/console/env/lab/assets/hosts/h1')
     expect(await main().findByText('1.0.1')).toBeTruthy()
-    expect(await main().findByText('erp · staging')).toBeTruthy()
+    expect(await main().findByText('erp')).toBeTruthy()
     expect(main().getByText(msg.status.managedFile.present)).toBeTruthy()
     expect(main().getByText(msg.status.managedFile.absent)).toBeTruthy()
   })

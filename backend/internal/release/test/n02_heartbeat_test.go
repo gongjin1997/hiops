@@ -27,13 +27,13 @@ func TestAgentHeartbeatKeepsNodeOnlinePostgres(t *testing.T) {
 	}
 	defer srv.Close()
 	token := rand.Text()
-	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES
- ('busy','main','busy','staging','192.0.2.9',$1,now()-interval '40 minutes')`, release.ReleaseHash([]byte(token))); err != nil {
+	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES
+ ('busy','main','busy','192.0.2.9',$1,now()-interval '40 minutes')`, release.ReleaseHash([]byte(token))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`INSERT INTO release_records(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,
+	if _, err = db.Exec(`INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
  artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,requested_by)
- VALUES ('rel','main','rel','app','staging','pkg-1','pkg','1','file',repeat('a',64),1,'cfg','',repeat('b',64),'queued','deploy','initial-admin');
+ VALUES ('rel','main','rel','app','pkg-1','pkg','1','file',repeat('a',64),1,'cfg','',repeat('b',64),'queued','deploy','initial-admin');
  INSERT INTO release_tasks(id,release_id,node_id,node_name,status,attempt,expires_at) VALUES
  ('t-busy','rel','busy','busy','queued',0,now()+interval '1 minute')`); err != nil {
 		t.Fatal(err)

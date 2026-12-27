@@ -31,9 +31,9 @@ func assertGatewayRulesDocContracts(t *testing.T, label string, doc openapi.Docu
 		respRef       string
 	}
 	wants := []routeExpect{
-		{"post", "/environments/{project}/gateway/rules", "postEnvironmentsProjectGatewayRules", "200", "#/components/schemas/NativeRuleInput", "#/components/schemas/RuleSaveResult"},
-		{"put", "/environments/{project}/gateway/rules/{id}", "putEnvironmentsProjectGatewayRulesId", "200", "#/components/schemas/NativeRuleInput", "#/components/schemas/RuleSaveResult"},
-		{"put", "/environments/{project}/gateway/rules/{id}/auth", "putEnvironmentsProjectGatewayRulesIdAuth", "200", "#/components/schemas/RuleAuthInput", "#/components/schemas/RuleAuthResult"},
+		{"post", "/environments/{environment}/gateway/rules", "postEnvironmentsEnvironmentGatewayRules", "200", "#/components/schemas/NativeRuleInput", "#/components/schemas/RuleSaveResult"},
+		{"put", "/environments/{environment}/gateway/rules/{id}", "putEnvironmentsEnvironmentGatewayRulesId", "200", "#/components/schemas/NativeRuleInput", "#/components/schemas/RuleSaveResult"},
+		{"put", "/environments/{environment}/gateway/rules/{id}/auth", "putEnvironmentsEnvironmentGatewayRulesIdAuth", "200", "#/components/schemas/RuleAuthInput", "#/components/schemas/RuleAuthResult"},
 	}
 	for _, w := range wants {
 		item, ok := doc.Paths[w.path]
@@ -146,13 +146,13 @@ func TestGatewayRulesManageOpenAPIOfflineAndRuntimeContracts(t *testing.T) {
 			return false
 		}
 		switch spec.Pattern {
-		case "/environments/{project}/gateway/routers",
-			"/environments/{project}/gateway/routers/{id}",
-			"/environments/{project}/gateway/upstreams",
-			"/environments/{project}/gateway/upstreams/{id}",
-			"/environments/{project}/gateway/rules",
-			"/environments/{project}/gateway/rules/{id}",
-			"/environments/{project}/gateway/rules/{id}/auth":
+		case "/environments/{environment}/gateway/routers",
+			"/environments/{environment}/gateway/routers/{id}",
+			"/environments/{environment}/gateway/upstreams",
+			"/environments/{environment}/gateway/upstreams/{id}",
+			"/environments/{environment}/gateway/rules",
+			"/environments/{environment}/gateway/rules/{id}",
+			"/environments/{environment}/gateway/rules/{id}/auth":
 			return true
 		default:
 			return false

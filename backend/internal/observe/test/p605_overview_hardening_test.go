@@ -76,13 +76,13 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 	}
 
 	// 1. Two in-flight projects on the same version deploying disjoint services A and B.
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,target_version_id) VALUES
+	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,target_version_id) VALUES
  ('p604-a',$1,'项目甲','shared-product','deploy','planned','precheck','shared-version'),
  ('p604-b',$1,'项目乙','shared-product','deploy','planned','precheck','shared-version')`, env)
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,to_version_id) VALUES
+	u01Exec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id) VALUES
  ('item-a','p604-a',$1,'service-a','host-a','install','shared-version'),
  ('item-b','p604-b',$1,'service-b','host-b','install','shared-version')`, env)
-	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,env_id,product,version_id,status,gate_satisfied,created_at,project_id,services) VALUES
+	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,created_at,project_id,services) VALUES
  ('expired-a',$1,'shared-product','shared-version','passed',true,now()-interval '48 hours','p604-a','["service-a"]'),
  ('fresh-b',$1,'shared-product','shared-version','passed',true,now(),'p604-b','["service-b"]')`, env)
 
@@ -102,9 +102,9 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 	}
 
 	// 2. A sealed (accepted) project on service-a must NOT block unique usable routing to p604-a.
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,target_version_id)
+	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,target_version_id)
  VALUES('p604-a-done',$1,'项目甲已验收','shared-product','deploy','accepted','accept','shared-version')`, env)
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,to_version_id)
+	u01Exec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id)
  VALUES('item-a-done','p604-a-done',$1,'service-a','host-a','install','shared-version')`, env)
 	out = readAttention()
 	if out.CountsByType.PrecheckExpired != 1 || out.Items[0].ProjectID != "p604-a" {
@@ -112,9 +112,9 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 	}
 
 	// 3. A second active project on service-a creates ambiguity -> must NOT guess ProjectID.
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,target_version_id)
+	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,target_version_id)
  VALUES('p604-a2',$1,'项目甲二','shared-product','deploy','planned','precheck','shared-version')`, env)
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,to_version_id)
+	u01Exec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id)
  VALUES('item-a2','p604-a2',$1,'service-a','host-a2','install','shared-version')`, env)
 	out = readAttention()
 	if out.CountsByType.PrecheckExpired != 1 || out.Items[0].PrecheckID != "expired-a" || out.Items[0].ProjectID != "" {
@@ -122,7 +122,7 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 	}
 
 	// 4. A newer superset precheck covering service-a replaces expired-a.
-	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,env_id,product,version_id,status,gate_satisfied,created_at,project_id,services)
+	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,created_at,project_id,services)
  VALUES('fresh-ab',$1,'shared-product','shared-version','passed',true,now()+interval '1 minute','','["service-a","service-b"]')`, env)
 	out = readAttention()
 	if out.CountsByType.PrecheckExpired != 0 || len(out.Items) != 0 {
@@ -131,14 +131,14 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 
 	// 5. Legacy whole-version expired precheck (services=[]) is NOT cleared by a narrower scoped run,
 	//    and IS cleared by a newer whole-version run.
-	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,env_id,product,version_id,status,gate_satisfied,created_at,project_id,services) VALUES
+	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,created_at,project_id,services) VALUES
  ('whole-exp',$1,'whole-prod','whole-ver','passed',true,now()-interval '48 hours','','[]'),
  ('narrow-fresh',$1,'whole-prod','whole-ver','passed',true,now(),'','["only-one"]')`, env)
 	out = readAttention()
 	if out.CountsByType.PrecheckExpired != 1 || len(out.Items) != 1 || out.Items[0].PrecheckID != "whole-exp" {
 		t.Fatalf("narrow scoped run must not shadow whole-version expired run: count=%d", out.CountsByType.PrecheckExpired)
 	}
-	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,env_id,product,version_id,status,gate_satisfied,created_at,project_id,services)
+	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,created_at,project_id,services)
  VALUES('whole-fresh',$1,'whole-prod','whole-ver','passed',true,now()+interval '1 minute','','[]')`, env)
 	out = readAttention()
 	if out.CountsByType.PrecheckExpired != 0 {
@@ -146,13 +146,13 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 	}
 
 	// 6. Scoped failed precheck on service-x is NOT shadowed by a disjoint passing run on service-y in /metrics/business.
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,target_version_id) VALUES
+	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,target_version_id) VALUES
  ('p-fail-x',$1,'项目X','fail-prod','deploy','planned','precheck','fail-ver'),
  ('p-pass-y',$1,'项目Y','fail-prod','deploy','planned','precheck','fail-ver')`, env)
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,to_version_id) VALUES
+	u01Exec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id) VALUES
  ('item-fx','p-fail-x',$1,'svc-x','host-x','install','fail-ver'),
  ('item-py','p-pass-y',$1,'svc-y','host-y','install','fail-ver')`, env)
-	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,env_id,product,version_id,status,gate_satisfied,failed_count,created_at,project_id,services) VALUES
+	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,failed_count,created_at,project_id,services) VALUES
  ('fail-x',$1,'fail-prod','fail-ver','failed',false,2,now()-interval '10 minutes','p-fail-x','["svc-x"]'),
  ('pass-y',$1,'fail-prod','fail-ver','passed',true,0,now(),'p-pass-y','["svc-y"]')`, env)
 	rep := readMetrics()
@@ -160,7 +160,7 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 		rep.FailedPrechecks[0].ID != "fail-x" || rep.FailedPrechecks[0].ProjectID != "p-fail-x" {
 		t.Fatalf("disjoint pass shadowed scoped failed precheck: count=%d items=%d", rep.FailedPrecheckCount, len(rep.FailedPrechecks))
 	}
-	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,env_id,product,version_id,status,gate_satisfied,failed_count,created_at,project_id,services)
+	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,failed_count,created_at,project_id,services)
  VALUES('pass-x',$1,'fail-prod','fail-ver','passed',true,0,now()+interval '1 minute','p-fail-x','["svc-x"]')`, env)
 	rep = readMetrics()
 	if rep.FailedPrecheckCount != 0 {
@@ -185,11 +185,11 @@ func TestP605RetiredNodeExcludedFromOverviewAndIncidentsPostgres(t *testing.T) {
 
 	now := time.Now().UTC()
 	stale := now.Add(-10 * time.Minute)
-	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen,disabled_at,retired_at) VALUES
- ('n-online','main','node-online','192.0.2.1','staging','h1',$1,NULL,NULL),
- ('n-offline','main','node-offline','192.0.2.2','staging','h2',$2,NULL,NULL),
- ('n-ret-fresh','main','node-ret-fresh','192.0.2.3','staging','h3',$1,NULL,$1),
- ('n-ret-stale','main','node-ret-stale','192.0.2.4','staging','h4',$2,NULL,$2)`, now, stale); err != nil {
+	if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,disabled_at,retired_at) VALUES
+ ('n-online','main','node-online','192.0.2.1','h1',$1,NULL,NULL),
+ ('n-offline','main','node-offline','192.0.2.2','h2',$2,NULL,NULL),
+ ('n-ret-fresh','main','node-ret-fresh','192.0.2.3','h3',$1,NULL,$1),
+ ('n-ret-stale','main','node-ret-stale','192.0.2.4','h4',$2,NULL,$2)`, now, stale); err != nil {
 		t.Fatalf("seed node_agents failed: %T", err)
 	}
 
@@ -300,7 +300,7 @@ func TestP605VersionDistributionMixedEmptyDeletedEnvAndPermsPostgres(t *testing.
 	// - prod-a / api: 1.0.0 on 2 hosts, 2.0.0 on 1 host AND 1 container (3 replicas)
 	// - prod-a / scaled-zero: 2.0.0 on 1 container (0 replicas -> must stay 0, not 1)
 	// - prod-b / worker: 3.1.0 on 1 host
-	if _, err := db.Exec(`INSERT INTO delivery_live_inventory(env_id,service_name,target_key,target_kind,product,version,running_replicas) VALUES
+	if _, err := db.Exec(`INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,target_kind,product,version,running_replicas) VALUES
  ('main','api','h-1','host','prod-a','1.0.0',1),
  ('main','api','h-2','host','prod-a','1.0.0',1),
  ('main','api','h-3','host','prod-a','2.0.0',1),
@@ -312,15 +312,15 @@ func TestP605VersionDistributionMixedEmptyDeletedEnvAndPermsPostgres(t *testing.
 	}
 
 	// Seed orphaned queue/precheck/incident rows on env-deleted.
-	if _, err := db.Exec(`INSERT INTO exec_runs(id,env_id,kind,name,status,actor,created_at,updated_at)
+	if _, err := db.Exec(`INSERT INTO exec_runs(id,environment_id,kind,name,status,actor,created_at,updated_at)
  VALUES('del-pend','env-deleted','ops_job','deleted-run','pending','initial-admin',now()-interval '1 minute',now())`); err != nil {
 		t.Fatalf("seed deleted exec_run failed: %T", err)
 	}
-	if _, err := db.Exec(`INSERT INTO delivery_precheck_runs(id,env_id,product,version_id,status,gate_satisfied,failed_count,created_at)
+	if _, err := db.Exec(`INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,failed_count,created_at)
  VALUES('del-pc','env-deleted','prod-del','v-del','failed',false,1,now())`); err != nil {
 		t.Fatalf("seed deleted precheck failed: %T", err)
 	}
-	if _, err := db.Exec(`INSERT INTO observe_incidents(project_id,kind,source_id,name,state)
+	if _, err := db.Exec(`INSERT INTO observe_incidents(environment_id,kind,source_id,name,state)
  VALUES('env-deleted','api','/deleted','deleted-alert','open')`); err != nil {
 		t.Fatalf("seed deleted incident failed: %T", err)
 	}
@@ -385,7 +385,7 @@ func TestP605VersionDistributionMixedEmptyDeletedEnvAndPermsPostgres(t *testing.
  VALUES('u-reader','p605-reader','只读成员','unused',false,'active',false)`); err != nil {
 		t.Fatalf("seed reader user failed: %T", err)
 	}
-	if _, err := db.Exec(`INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES('main','u-reader','viewer','read')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','u-reader','viewer','read')`); err != nil {
 		t.Fatalf("seed membership failed: %T", err)
 	}
 	readerCookie := p605NewSession(t, srv, "u-reader")
@@ -401,7 +401,7 @@ func TestP605VersionDistributionMixedEmptyDeletedEnvAndPermsPostgres(t *testing.
 	}
 
 	// Revoke membership and verify immediate 404.
-	if _, err := db.Exec(`DELETE FROM iam_memberships WHERE project_id='main' AND user_id='u-reader'`); err != nil {
+	if _, err := db.Exec(`DELETE FROM iam_memberships WHERE environment_id='main' AND user_id='u-reader'`); err != nil {
 		t.Fatalf("revoke membership failed: %T", err)
 	}
 	if st, _ := p605DoGet(t, handler, "/api/v1/environments/main/metrics/business", readerCookie); st != http.StatusNotFound {
@@ -513,7 +513,7 @@ func TestP605BusinessMetricsQueueBreakdownTargetParityPostgres(t *testing.T) {
 	// Main env: 1 run-level unconfirmed + 1 run-level manual_intervention + 1 running run with
 	// 1 unconfirmed target and 1 manual_intervention target -> both top-level and breakdown must be (2, 2).
 	// Deleted env: 1 running run with stuck targets -> excluded from platform top-level and breakdown.
-	if _, err := db.Exec(`INSERT INTO exec_runs(id,env_id,kind,name,status,actor,created_at,updated_at) VALUES
+	if _, err := db.Exec(`INSERT INTO exec_runs(id,environment_id,kind,name,status,actor,created_at,updated_at) VALUES
  ('r-run-u','main','ops_job','run-u','unconfirmed','initial-admin',now(),now()),
  ('r-run-m','main','ops_job','run-m','manual_intervention','initial-admin',now(),now()),
  ('r-active','main','ops_job','run-active','running','initial-admin',now(),now()),

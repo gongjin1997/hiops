@@ -185,9 +185,8 @@ func TestConcurrentChecksReleaseAndHeartbeatsPostgres(t *testing.T) {
 		VersionID string `json:"versionId"`
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{
-		"name":        "conc-bin-cfg",
-		"environment": "staging",
-		"content":     "CONC_MODE=true\n",
+		"name":    "conc-bin-cfg",
+		"content": "CONC_MODE=true\n",
 	}, http.StatusCreated, &cfgResp)
 
 	var wg sync.WaitGroup
@@ -218,7 +217,6 @@ func TestConcurrentChecksReleaseAndHeartbeatsPostgres(t *testing.T) {
 		resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/releases", map[string]any{
 			"name":            "conc-release-1.0.0",
 			"application":     "conc-bin",
-			"environment":     "staging",
 			"artifactId":      artifact.ID,
 			"configVersionId": cfgResp.VersionID,
 			"nodeIds":         []string{h.Agents[0].NodeID, h.Agents[1].NodeID, h.Agents[2].NodeID},
@@ -394,10 +392,10 @@ func TestCatalogFileArtifactReleasesToRealAgent(t *testing.T) {
 		VersionID string `json:"versionId"`
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{
-		"name": "file-bin-cfg", "environment": "staging", "content": "MODE=file\n",
+		"name": "file-bin-cfg", "content": "MODE=file\n",
 	}, http.StatusCreated, &cfgResp)
 	rel := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/releases", map[string]any{
-		"name": "file-bin-1.0.0", "application": "file-bin", "environment": "staging",
+		"name": "file-bin-1.0.0", "application": "file-bin",
 		"artifactId": artifact.ID, "configVersionId": cfgResp.VersionID, "nodeIds": []string{h.Agents[0].NodeID},
 	}, map[string]string{httpx.IdempotencyKeyHeader: "file-artifact-rel-1"})
 	relRaw, _ := io.ReadAll(rel.Body)

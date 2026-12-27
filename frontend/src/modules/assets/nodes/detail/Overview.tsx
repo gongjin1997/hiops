@@ -62,7 +62,6 @@ export function Overview({ env, node }: { env: string; node: AgentNode }) {
               hosts.isSuccess && <Hint>{D.noHost}</Hint>
             ),
           },
-          { label: A.cols.target, value: node.environment || A.noTarget },
           {
             label: A.cols.version,
             value: version ? <Mono>{version}</Mono> : <Hint>{D.noVersion}</Hint>,
@@ -92,11 +91,11 @@ function ManagedFiles({ env, node }: { env: string; node: AgentNode }) {
   if (!files.data.files.length) return <Hint>{D.filesNone}</Hint>
   return files.data.files.map((f) => (
     <DescriptionList
-      key={`${f.application}:${f.environment}`}
+      key={f.application}
       columns={3}
       items={[
         {
-          label: `${f.application} · ${f.environment}`,
+          label: f.application,
           value: <Status domain="managedFile" value={f.status} />,
         },
         f.status === 'present' && { label: D.artifact, value: <Bytes value={f.artifactBytes} /> },

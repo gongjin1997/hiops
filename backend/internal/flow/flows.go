@@ -31,39 +31,30 @@ func init() {
 		TemplateSave   FlowTemplateSaveRequest
 		RunStart       FlowRunStartRequest
 		RunAction      FlowRunActionRequest
-		RunNamedAction FlowRunNamedActionRequest
 		ScheduleCreate FlowScheduleCreateRequest
 	}{})
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "flow_api_v1", Reflected: reflected,
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
-			"POST /environments/{project}/schedules/{schedule}/runs": {SuccessStatus: "201", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(true)}},
-			"POST /environments/{project}/workflows/templates": {
+			"POST /environments/{environment}/schedules/{schedule}/runs": {SuccessStatus: "201", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(true)}},
+			"POST /environments/{environment}/workflows/templates": {
 				RequestSchema: "FlowTemplateSaveRequest",
 				SuccessStatus: "201",
 			},
-			"POST /environments/{project}/workflows/runs": {
+			"POST /environments/{environment}/workflows/runs": {
 				RequestSchema: "FlowRunStartRequest", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(true)},
 				SuccessStatus: "201",
 			},
-			"POST /environments/{project}/workflows/runs/{run}/actions": {
-				Description:   "retry 与 resume 是相同重试操作的别名。成功后按原运行编号查询，运行事件记为 retry，环境审计记为 workflow.retry。",
+			"POST /environments/{environment}/workflows/runs/{run}/actions/{action}": {
+				Description:   "action 是 cancel、retry、approve 或 reject。retry 保留已成功的步骤，只重跑失败的和依赖它的；填了 key 就只重试那一步。",
 				RequestSchema: "FlowRunActionRequest",
 			},
-			"POST /environments/{project}/workflows/runs/{run}/actions/retry": {
-				Description:   "retry 与 resume 是相同重试操作的别名。成功后按原运行编号查询，运行事件记为 retry，环境审计记为 workflow.retry。",
-				RequestSchema: "FlowRunNamedActionRequest",
-			},
-			"POST /environments/{project}/workflows/runs/{run}/actions/resume": {
-				Description:   "retry 与 resume 是相同重试操作的别名。成功后按原运行编号查询，运行事件记为 retry，环境审计记为 workflow.retry。",
-				RequestSchema: "FlowRunNamedActionRequest",
-			},
-			"POST /environments/{project}/schedules": {
+			"POST /environments/{environment}/schedules": {
 				RequestSchema: "FlowScheduleCreateRequest",
 				SuccessStatus: "201",
 			},
-			"PUT /environments/{project}/schedules/{schedule}": {
+			"PUT /environments/{environment}/schedules/{schedule}": {
 				RequestSchema: "FlowScheduleCreateRequest",
 			},
 		},
@@ -94,14 +85,14 @@ type FlowTemplateSpec struct {
 	Steps []FlowStepSpec `json:"steps" label:"编排步骤列表" required:"true"`
 }
 
-// FlowTemplateSaveRequest is the request payload for POST /environments/{project}/workflows/templates (G01).
+// FlowTemplateSaveRequest is the request payload for POST /environments/{environment}/workflows/templates (G01).
 type FlowTemplateSaveRequest struct {
 	ID               string           `json:"id,omitempty" label:"编排模板编号" desc:"新建模板时留空，更新已有模板时填写模板编号"`
 	ExpectedRevision int              `json:"expectedRevision,omitempty" label:"期望修订号" minimum:"0" desc:"新建模板时为 0，更新模板时须匹配当前最新修订号"`
 	Spec             FlowTemplateSpec `json:"spec" label:"编排模板定义" required:"true"`
 }
 
-// FlowRunStartRequest is the request payload for POST /environments/{project}/workflows/runs (G01).
+// FlowRunStartRequest is the request payload for POST /environments/{environment}/workflows/runs (G01).
 type FlowRunStartRequest struct {
 	Template string `json:"template" label:"编排模板编号" required:"true" minLength:"1"`
 	Revision int    `json:"revision" label:"编排模板修订号" required:"true" minimum:"1"`
@@ -141,19 +132,11 @@ type WorkflowRunDetail struct {
 	} `json:"events"`
 }
 
-// FlowRunActionRequest is the request payload for POST /environments/{project}/workflows/runs/{run}/actions (G01).
+// FlowRunActionRequest is the request payload for POST /environments/{environment}/workflows/runs/{run}/actions/{action} (G01).
 type FlowRunActionRequest struct {
-	Action             string `json:"action" label:"控制操作类型" required:"true" enum:"cancel,retry,resume,approve,reject"`
 	Key                string `json:"key,omitempty" label:"目标步骤标识" desc:"检查点确认或单步骤重试时指定步骤标识"`
 	Reason             string `json:"reason,omitempty" label:"操作依据" desc:"选填" maxLength:"2400"`
-	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行 retry 或 resume 时须填写当前环境名称"`
-}
-
-// FlowRunNamedActionRequest is the request payload for POST /environments/{project}/workflows/runs/{run}/actions/{retry|resume} (G01).
-type FlowRunNamedActionRequest struct {
-	Key                string `json:"key,omitempty" label:"目标步骤标识" desc:"可选指定要重试的失败步骤标识"`
-	Reason             string `json:"reason,omitempty" label:"操作依据" desc:"选填" maxLength:"2400"`
-	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行重试或续跑时须填写当前环境名称"`
+	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行 retry 时须填写当前环境名称"`
 }
 
 func (f *FlowTemplateSpec) normalize() error {
@@ -266,34 +249,23 @@ func (f *FlowTemplateSpec) normalize() error {
 	return nil
 }
 func (s *Service) RegisterFlows(m *http.ServeMux) {
-	p := "/environments/{project}/workflows"
+	p := "/environments/{environment}/workflows"
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p, Response: struct {
 		Templates []map[string]any `json:"templates"`
 		Runs      []map[string]any `json:"runs"`
-	}{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询编排模板与运行列表"}, s.listFlows)
+	}{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, Summary: "查询编排模板与运行列表"}, s.listFlows)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/templates", Response: struct {
 		Id       string `json:"id"`
 		Revision int    `json:"revision"`
-	}{}, Permission: perm.PermFlowWorkflowWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "保存编排模板及新修订", Request: FlowTemplateSaveRequest{}}, s.saveFlow)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs", Response: WorkflowRunID{}, Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "启动编排运行", Request: FlowRunStartRequest{}}, s.startFlow)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/runs/{run}", Response: WorkflowRunDetail{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取编排运行详情"}, s.readFlow)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs/{run}/actions", Response: WorkflowRunID{}, Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "执行编排运行控制或检查点决定", Request: FlowRunActionRequest{}}, s.flowAction)
+	}{}, Permission: perm.PermFlowWorkflowWrite, Scope: httpx.ScopeEnvironment, Summary: "保存编排模板及新修订", Request: FlowTemplateSaveRequest{}}, s.saveFlow)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs", Response: WorkflowRunID{}, Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, Summary: "启动编排运行", Request: FlowRunStartRequest{}}, s.startFlow)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/runs/{run}", Response: WorkflowRunDetail{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, Summary: "获取编排运行详情"}, s.readFlow)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method: "POST", Pattern: p + "/runs/{run}/actions/retry", Response: WorkflowRunID{},
-		Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "flow", OperationID: "retryWorkflowRun", Summary: "重试编排失败步骤并恢复依赖它的下游步骤，记录 retry 事件",
-		Request: FlowRunNamedActionRequest{},
-	}, func(w http.ResponseWriter, r *http.Request) {
-		s.flowNamedAction(w, r, "retry")
-	})
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method: "POST", Pattern: p + "/runs/{run}/actions/resume", Response: WorkflowRunID{},
-		Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "flow", OperationID: "resumeWorkflowRun", Summary: "从失败处续跑编排运行，保留已成功步骤，记录 retry 事件",
-		Request: FlowRunNamedActionRequest{},
-	}, func(w http.ResponseWriter, r *http.Request) {
-		s.flowNamedAction(w, r, "resume")
-	})
+		Method: "POST", Pattern: p + "/runs/{run}/actions/{action}", Response: WorkflowRunID{},
+		Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, DuringMaintenance: []string{"cancel"},
+		Idempotent: true, Tag: "flow", OperationID: "actOnWorkflowRun", Summary: "取消、重试编排运行，或者通过、驳回检查点",
+		Request: FlowRunActionRequest{},
+	}, s.flowAction)
 }
 func (s *Service) listFlows(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
@@ -306,13 +278,13 @@ func (s *Service) listFlows(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	id := r.PathValue("project")
-	templates, e := store.ProjectRows(ctx, tx, `SELECT t.id,t.name,v.revision,v.spec,v.created_at AS "createdAt" FROM flow_versions v JOIN flow_templates t ON (t.project_id,t.id)=(v.project_id,v.template) WHERE t.project_id=$1 ORDER BY t.name,v.revision DESC`, id)
+	id := r.PathValue("environment")
+	templates, e := store.ProjectRows(ctx, tx, `SELECT t.id,t.name,v.revision,v.spec,v.created_at AS "createdAt" FROM flow_versions v JOIN flow_templates t ON (t.environment_id,t.id)=(v.environment_id,v.template) WHERE t.environment_id=$1 ORDER BY t.name,v.revision DESC`, id)
 	if e != nil {
 		httpx.StoreError(w, e)
 		return
 	}
-	runs, e := store.ProjectRows(ctx, tx, `SELECT r.id,t.name,r.template,r.revision,r.state,COALESCE(NULLIF(u.name,''),NULLIF(u.username,''),r.owner_id) AS owner,r.created_at AS "createdAt",r.ended_at AS "endedAt" FROM flow_runs r JOIN flow_templates t ON(t.project_id,t.id)=(r.project_id,r.template) LEFT JOIN iam_users u ON u.id=r.owner_id WHERE r.project_id=$1 ORDER BY r.created_at DESC,r.id LIMIT 300`, id)
+	runs, e := store.ProjectRows(ctx, tx, `SELECT r.id,t.name,r.template,r.revision,r.state,COALESCE(NULLIF(u.name,''),NULLIF(u.username,''),r.owner_id) AS owner,r.created_at AS "createdAt",r.ended_at AS "endedAt" FROM flow_runs r JOIN flow_templates t ON(t.environment_id,t.id)=(r.environment_id,r.template) LEFT JOIN iam_users u ON u.id=r.owner_id WHERE r.environment_id=$1 ORDER BY r.created_at DESC,r.id LIMIT 300`, id)
 	if e != nil {
 		httpx.StoreError(w, e)
 		return
@@ -336,7 +308,7 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	ctx, p := r.Context(), r.PathValue("project")
+	ctx, p := r.Context(), r.PathValue("environment")
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
 		httpx.StoreError(w, e)
@@ -396,7 +368,7 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if !hostErrRecorded {
-				if _, err := release.ReadReleaseTargets(ctx, tx, p, n.Release.Environment, n.Release.NodeIDs); err != nil {
+				if _, err := release.ReadReleaseTargets(ctx, tx, p, n.Release.NodeIDs); err != nil {
 					var re *httpx.ReleaseError
 					if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity {
 						stepDBFe.Add(prefix+"nodeIds", re.Message)
@@ -421,14 +393,14 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 		in.ID = store.UID()
 		_, e = tx.ExecContext(ctx, "INSERT INTO flow_templates VALUES($1,$2,$3,1)", p, in.ID, in.Spec.Name)
 	} else {
-		e = tx.QueryRowContext(ctx, "UPDATE flow_templates SET revision=revision+1 WHERE project_id=$1 AND id=$2 AND revision=$3 AND name=$4 RETURNING revision", p, in.ID, in.ExpectedRevision, in.Spec.Name).Scan(&rev)
+		e = tx.QueryRowContext(ctx, "UPDATE flow_templates SET revision=revision+1 WHERE environment_id=$1 AND id=$2 AND revision=$3 AND name=$4 RETURNING revision", p, in.ID, in.ExpectedRevision, in.Spec.Name).Scan(&rev)
 		if errors.Is(e, sql.ErrNoRows) {
 			e = httpx.ReleaseConflict("模板修订或名称不匹配")
 		}
 	}
 	raw, _ := json.Marshal(in.Spec)
 	if e == nil {
-		_, e = tx.ExecContext(ctx, "INSERT INTO flow_versions(project_id,template,revision,spec) VALUES($1,$2,$3,$4)", p, in.ID, rev, string(raw))
+		_, e = tx.ExecContext(ctx, "INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES($1,$2,$3,$4)", p, in.ID, rev, string(raw))
 	}
 	if e == nil {
 		e = audit.RecordEnv(ctx, tx, audit.Event{
@@ -490,7 +462,7 @@ func checkDeliveryProjects(r *http.Request, tx *sql.Tx, env string, a httpx.Acto
 	}
 	var one int
 	if !admin {
-		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM iam_memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE`, env, a.ID).Scan(&one); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM iam_memberships WHERE environment_id=$1 AND user_id=$2 FOR SHARE`, env, a.ID).Scan(&one); err != nil {
 			return err
 		}
 	}
@@ -521,7 +493,7 @@ func checkDeliveryProjects(r *http.Request, tx *sql.Tx, env string, a httpx.Acto
 	}
 	// A single lookup checks only the path environment. A concurrent removal
 	// or transfer must be observed before save, or wait until commit.
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM delivery_v2_projects WHERE env_id=$1 AND id=ANY($2::text[]) ORDER BY id FOR SHARE`, env, pq.Array(ids))
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM delivery_v2_projects WHERE environment_id=$1 AND id=ANY($2::text[]) ORDER BY id FOR SHARE`, env, pq.Array(ids))
 	if err != nil {
 		return err
 	}
@@ -541,7 +513,7 @@ func checkDeliveryProjects(r *http.Request, tx *sql.Tx, env string, a httpx.Acto
 }
 
 func flowEvent(ctx context.Context, tx *sql.Tx, p, id, step, action, actor, reason string) error {
-	_, e := tx.ExecContext(ctx, "INSERT INTO flow_events(project_id,run_id,step,action,actor,reason) VALUES($1,$2,$3,$4,$5,$6)", p, id, step, action, actor, reason)
+	_, e := tx.ExecContext(ctx, "INSERT INTO flow_events(environment_id,run_id,step,action,actor,reason) VALUES($1,$2,$3,$4,$5,$6)", p, id, step, action, actor, reason)
 	return e
 }
 func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
@@ -553,7 +525,7 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	ctx, p := r.Context(), r.PathValue("project")
+	ctx, p := r.Context(), r.PathValue("environment")
 	if err := httpx.RequireProductionConfirm(ctx, s.DB, p, in.ConfirmEnvironment); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -580,7 +552,7 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 	raw, _ := json.Marshal(in)
 	fp := release.ReleaseHash(raw)
 	var id, prev string
-	e = tx.QueryRowContext(ctx, "SELECT id,fingerprint FROM flow_runs WHERE project_id=$1 AND owner_id=$2 AND intent_key=$3", p, a.ID, key).Scan(&id, &prev)
+	e = tx.QueryRowContext(ctx, "SELECT id,fingerprint FROM flow_runs WHERE environment_id=$1 AND owner_id=$2 AND intent_key=$3", p, a.ID, key).Scan(&id, &prev)
 	if e == nil {
 		if fp != prev {
 			httpx.Fail(w, 409, "请求键已用于其他编排")
@@ -594,7 +566,7 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var spec FlowTemplateSpec
-	e = tx.QueryRowContext(ctx, "SELECT spec FROM flow_versions WHERE project_id=$1 AND template=$2 AND revision=$3", p, in.Template, in.Revision).Scan(&raw)
+	e = tx.QueryRowContext(ctx, "SELECT spec FROM flow_versions WHERE environment_id=$1 AND template=$2 AND revision=$3", p, in.Template, in.Revision).Scan(&raw)
 	if e == nil {
 		e = json.Unmarshal(raw, &spec)
 	}
@@ -684,14 +656,14 @@ func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	ctx, p, id := r.Context(), r.PathValue("project"), r.PathValue("run")
+	ctx, p, id := r.Context(), r.PathValue("environment"), r.PathValue("run")
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		httpx.StoreError(w, e)
 		return
 	}
 	defer tx.Rollback()
-	run, e := store.ProjectRows(ctx, tx, `SELECT r.id,COALESCE(NULLIF(u.name,''),NULLIF(u.username,''),r.owner_id) AS owner,r.state,r.revision,COALESCE(r.execution_spec,v.spec) AS spec,r.created_at AS "createdAt" FROM flow_runs r JOIN flow_versions v ON(v.project_id,v.template,v.revision)=(r.project_id,r.template,r.revision) LEFT JOIN iam_users u ON u.id=r.owner_id WHERE r.project_id=$1 AND r.id=$2`, p, id)
+	run, e := store.ProjectRows(ctx, tx, `SELECT r.id,COALESCE(NULLIF(u.name,''),NULLIF(u.username,''),r.owner_id) AS owner,r.state,r.revision,COALESCE(r.execution_spec,v.spec) AS spec,r.created_at AS "createdAt" FROM flow_runs r JOIN flow_versions v ON(v.environment_id,v.template,v.revision)=(r.environment_id,r.template,r.revision) LEFT JOIN iam_users u ON u.id=r.owner_id WHERE r.environment_id=$1 AND r.id=$2`, p, id)
 	if e != nil {
 		httpx.StoreError(w, e)
 		return
@@ -700,12 +672,12 @@ func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 404, "编排运行不存在")
 		return
 	}
-	steps, e := store.ProjectRows(ctx, tx, `SELECT key,kind,state,release_id AS "releaseId",reason FROM flow_steps WHERE project_id=$1 AND run_id=$2 ORDER BY key`, p, id)
+	steps, e := store.ProjectRows(ctx, tx, `SELECT key,kind,state,release_id AS "releaseId",reason FROM flow_steps WHERE environment_id=$1 AND run_id=$2 ORDER BY key`, p, id)
 	if e != nil {
 		httpx.StoreError(w, e)
 		return
 	}
-	events, e := store.ProjectRows(ctx, tx, "SELECT f.seq,f.step,f.action,COALESCE(NULLIF(u.name,''),NULLIF(u.username,''),f.actor) AS actor,f.reason,f.at FROM flow_events f LEFT JOIN iam_users u ON u.id=f.actor WHERE f.project_id=$1 AND f.run_id=$2 ORDER BY f.seq", p, id)
+	events, e := store.ProjectRows(ctx, tx, "SELECT f.seq,f.step,f.action,COALESCE(NULLIF(u.name,''),NULLIF(u.username,''),f.actor) AS actor,f.reason,f.at FROM flow_events f LEFT JOIN iam_users u ON u.id=f.actor WHERE f.environment_id=$1 AND f.run_id=$2 ORDER BY f.seq", p, id)
 	if e != nil {
 		httpx.StoreError(w, e)
 		return
@@ -717,27 +689,12 @@ func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, map[string]any{"run": run[0], "steps": steps, "events": events})
 }
 func (s *Service) flowAction(w http.ResponseWriter, r *http.Request) {
-	var in FlowRunActionRequest
-	if !httpx.Decode(w, r, &in) {
+	var body FlowRunActionRequest
+	if !httpx.Decode(w, r, &body) {
 		return
 	}
-	s.executeFlowAction(w, r, in.Action, in.Key, in.Reason, in.ConfirmEnvironment)
-}
-
-func (s *Service) flowNamedAction(w http.ResponseWriter, r *http.Request, action string) {
-	var in FlowRunNamedActionRequest
-	if !httpx.Decode(w, r, &in) {
-		return
-	}
-	s.executeFlowAction(w, r, action, in.Key, in.Reason, in.ConfirmEnvironment)
-}
-
-func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, action, stepKey, reason, confirmEnvironment string) {
-	in := struct{ Action, Key, Reason string }{Action: action, Key: stepKey, Reason: reason}
-	// R-05: resume and retry are one action; both routes stay for existing callers.
-	if in.Action == "resume" {
-		in.Action = "retry"
-	}
+	confirmEnvironment := body.ConfirmEnvironment
+	in := struct{ Action, Key, Reason string }{Action: r.PathValue("action"), Key: body.Key, Reason: body.Reason}
 	switch in.Action {
 	case "cancel", "retry", "approve", "reject":
 	default:
@@ -753,7 +710,7 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 	if !ok {
 		return
 	}
-	ctx, p, id := r.Context(), r.PathValue("project"), r.PathValue("run")
+	ctx, p, id := r.Context(), r.PathValue("environment"), r.PathValue("run")
 	if in.Action == "retry" {
 		if err := httpx.RequireProductionConfirm(ctx, s.DB, p, confirmEnvironment); err != nil {
 			httpx.RespondReleaseError(w, err)
@@ -771,7 +728,7 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 	}
 	var state string
 	if e == nil {
-		e = tx.QueryRowContext(ctx, "SELECT state FROM flow_runs WHERE project_id=$1 AND id=$2 FOR UPDATE", p, id).Scan(&state)
+		e = tx.QueryRowContext(ctx, "SELECT state FROM flow_runs WHERE environment_id=$1 AND id=$2 FOR UPDATE", p, id).Scan(&state)
 	}
 	if e != nil {
 		httpx.StoreError(w, e)
@@ -787,8 +744,8 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 		if in.Key != "" {
 			var specRaw []byte
 			if e = tx.QueryRowContext(ctx, `SELECT COALESCE(r.execution_spec,v.spec)
- FROM flow_runs r JOIN flow_versions v ON (v.project_id,v.template,v.revision)=(r.project_id,r.template,r.revision)
- WHERE r.project_id=$1 AND r.id=$2`, p, id).Scan(&specRaw); e != nil {
+ FROM flow_runs r JOIN flow_versions v ON (v.environment_id,v.template,v.revision)=(r.environment_id,r.template,r.revision)
+ WHERE r.environment_id=$1 AND r.id=$2`, p, id).Scan(&specRaw); e != nil {
 				httpx.StoreError(w, e)
 				return
 			}
@@ -828,10 +785,10 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 		}
 		if e == nil && in.Key != "" && len(downstreamSkipped) > 0 {
 			_, e = tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', reason=''
- WHERE project_id=$1 AND run_id=$2 AND state='skipped' AND release_id IS NULL AND key=ANY($3::text[])`, p, id, pq.Array(downstreamSkipped))
+ WHERE environment_id=$1 AND run_id=$2 AND state='skipped' AND release_id IS NULL AND key=ANY($3::text[])`, p, id, pq.Array(downstreamSkipped))
 		}
 		if e == nil {
-			_, e = tx.ExecContext(ctx, `UPDATE flow_runs SET state='running', ended_at=NULL WHERE project_id=$1 AND id=$2`, p, id)
+			_, e = tx.ExecContext(ctx, `UPDATE flow_runs SET state='running', ended_at=NULL WHERE environment_id=$1 AND id=$2`, p, id)
 		}
 	} else {
 		if state != "running" {
@@ -839,7 +796,7 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 			return
 		}
 		if in.Action == "cancel" {
-			_, e = tx.ExecContext(ctx, "UPDATE flow_runs SET state='cancelling' WHERE project_id=$1 AND id=$2", p, id)
+			_, e = tx.ExecContext(ctx, "UPDATE flow_runs SET state='cancelling' WHERE environment_id=$1 AND id=$2", p, id)
 			if e == nil {
 				e = cancelFlowReleasesTx(ctx, tx, p, id, a.ID)
 			}
@@ -849,7 +806,7 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 				next = "failed"
 			}
 			var key string
-			e = tx.QueryRowContext(ctx, "UPDATE flow_steps SET state=$4,reason=$5 WHERE project_id=$1 AND run_id=$2 AND key=$3 AND state='waiting' AND kind='checkpoint' RETURNING key", p, id, in.Key, next, in.Reason).Scan(&key)
+			e = tx.QueryRowContext(ctx, "UPDATE flow_steps SET state=$4,reason=$5 WHERE environment_id=$1 AND run_id=$2 AND key=$3 AND state='waiting' AND kind='checkpoint' RETURNING key", p, id, in.Key, next, in.Reason).Scan(&key)
 			if errors.Is(e, sql.ErrNoRows) {
 				e = httpx.ReleaseConflict("步骤未在等待确认")
 			}
@@ -895,8 +852,8 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 // cancelFlowReleasesTx stops the releases this run still has in flight
 // (R-03): cancelling a workflow cancels its running deploy steps too.
 func cancelFlowReleasesTx(ctx context.Context, tx *sql.Tx, p, id, actor string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT r.id FROM flow_steps s JOIN release_records r ON r.id=s.release_id AND r.project_id=s.project_id
- WHERE s.project_id=$1 AND s.run_id=$2 AND s.state='running' AND r.status IN ('queued','running') AND NOT r.cancel_requested ORDER BY s.key`, p, id)
+	rows, err := tx.QueryContext(ctx, `SELECT r.id FROM flow_steps s JOIN release_records r ON r.id=s.release_id AND r.environment_id=s.environment_id
+ WHERE s.environment_id=$1 AND s.run_id=$2 AND s.state='running' AND r.status IN ('queued','running') AND NOT r.cancel_requested ORDER BY s.key`, p, id)
 	if err != nil {
 		return err
 	}
@@ -931,7 +888,7 @@ func (s *Service) credentialKey() string {
 }
 
 func loadFlowStepStatesTx(ctx context.Context, tx *sql.Tx, p, id string) (map[string]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT key, state FROM flow_steps WHERE project_id=$1 AND run_id=$2`, p, id)
+	rows, err := tx.QueryContext(ctx, `SELECT key, state FROM flow_steps WHERE environment_id=$1 AND run_id=$2`, p, id)
 	if err != nil {
 		return nil, err
 	}
@@ -997,8 +954,8 @@ func retryableDownstreamSkipped(spec FlowTemplateSpec, states map[string]string,
 // failures, rejected checkpoints, skipped downstream steps) reset to pending cleanly.
 func (s *Service) retryFlowStepsTx(ctx context.Context, tx *sql.Tx, p, id, key, actor string) (int, []string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT s.key,s.state,COALESCE(s.release_id,''),COALESCE(r.status,'')
- FROM flow_steps s LEFT JOIN release_records r ON r.id=s.release_id AND r.project_id=s.project_id
- WHERE s.project_id=$1 AND s.run_id=$2 AND s.state IN ('failed','skipped') AND ($3='' OR s.key=$3) ORDER BY s.key`, p, id, key)
+ FROM flow_steps s LEFT JOIN release_records r ON r.id=s.release_id AND r.environment_id=s.environment_id
+ WHERE s.environment_id=$1 AND s.run_id=$2 AND s.state IN ('failed','skipped') AND ($3='' OR s.key=$3) ORDER BY s.key`, p, id, key)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -1029,14 +986,14 @@ func (s *Service) retryFlowStepsTx(ctx context.Context, tx *sql.Tx, p, id, key, 
 			if derr != nil {
 				return 0, nil, derr
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE flow_steps SET state='running', release_id=$4, reason=$5 WHERE project_id=$1 AND run_id=$2 AND key=$3`,
+			if _, err := tx.ExecContext(ctx, `UPDATE flow_steps SET state='running', release_id=$4, reason=$5 WHERE environment_id=$1 AND run_id=$2 AND key=$3`,
 				p, id, x.key, rid, "只重试未成功的节点"); err != nil {
 				return 0, nil, err
 			}
 			restarted = append(restarted, x.key)
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', release_id=NULL, reason='' WHERE project_id=$1 AND run_id=$2 AND key=$3`, p, id, x.key); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', release_id=NULL, reason='' WHERE environment_id=$1 AND run_id=$2 AND key=$3`, p, id, x.key); err != nil {
 			return 0, nil, err
 		}
 	}
@@ -1062,7 +1019,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 	}
 	var state, owner string
 	var raw []byte
-	e = tx.QueryRowContext(ctx, `SELECT r.state,r.owner_id,COALESCE(r.execution_spec,v.spec) FROM flow_runs r JOIN flow_versions v ON(v.project_id,v.template,v.revision)=(r.project_id,r.template,r.revision) WHERE r.project_id=$1 AND r.id=$2 FOR UPDATE OF r`, p, id).Scan(&state, &owner, &raw)
+	e = tx.QueryRowContext(ctx, `SELECT r.state,r.owner_id,COALESCE(r.execution_spec,v.spec) FROM flow_runs r JOIN flow_versions v ON(v.environment_id,v.template,v.revision)=(r.environment_id,r.template,r.revision) WHERE r.environment_id=$1 AND r.id=$2 FOR UPDATE OF r`, p, id).Scan(&state, &owner, &raw)
 	if e != nil {
 		return e
 	}
@@ -1073,7 +1030,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 	if e = json.Unmarshal(raw, &spec); e != nil {
 		return e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT s.key,s.state,COALESCE(r.status,''),s.reason FROM flow_steps s LEFT JOIN release_records r ON r.id=s.release_id WHERE s.project_id=$1 AND s.run_id=$2`, p, id)
+	rows, e := tx.QueryContext(ctx, `SELECT s.key,s.state,COALESCE(r.status,''),s.reason FROM flow_steps s LEFT JOIN release_records r ON r.id=s.release_id WHERE s.environment_id=$1 AND s.run_id=$2`, p, id)
 	if e != nil {
 		return e
 	}
@@ -1094,7 +1051,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 		return e
 	}
 	set := func(k, newState, release, reason string) error {
-		_, x := tx.ExecContext(ctx, "UPDATE flow_steps SET state=$4,release_id=COALESCE(NULLIF($5,''),release_id),reason=$6 WHERE project_id=$1 AND run_id=$2 AND key=$3", p, id, k, newState, release, reason)
+		_, x := tx.ExecContext(ctx, "UPDATE flow_steps SET state=$4,release_id=COALESCE(NULLIF($5,''),release_id),reason=$6 WHERE environment_id=$1 AND run_id=$2 AND key=$3", p, id, k, newState, release, reason)
 		if x == nil {
 			x = flowEvent(ctx, tx, p, id, k, newState, "worker", reason)
 		}
@@ -1123,7 +1080,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 			}
 		} else if v.state == "waiting" && n.Kind == "delivery_plan" && n.DeliveryProjectID != "" {
 			var dpStatus string
-			if qerr := tx.QueryRowContext(ctx, `SELECT status FROM delivery_v2_projects WHERE env_id=$1 AND id=$2`, p, n.DeliveryProjectID).Scan(&dpStatus); qerr == nil {
+			if qerr := tx.QueryRowContext(ctx, `SELECT status FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2`, p, n.DeliveryProjectID).Scan(&dpStatus); qerr == nil {
 				switch dpStatus {
 				case "accepted":
 					e = set(n.Key, "succeeded", "", "关联交付计划已验收")
@@ -1189,7 +1146,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 		}
 		if n.Kind == "delivery_plan" {
 			var dpStatus string
-			if qerr := tx.QueryRowContext(ctx, `SELECT status FROM delivery_v2_projects WHERE env_id=$1 AND id=$2`, p, n.DeliveryProjectID).Scan(&dpStatus); qerr != nil {
+			if qerr := tx.QueryRowContext(ctx, `SELECT status FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2`, p, n.DeliveryProjectID).Scan(&dpStatus); qerr != nil {
 				failed = true
 				if e = set(n.Key, "failed", "", "引用的交付计划不存在"); e != nil {
 					return e
@@ -1250,7 +1207,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 		payload, err := release.ReadReleasePayloadWithKey(ctx, tx, p, input, s.credentialKey())
 		var targets []release.ReleaseTarget
 		if err == nil {
-			targets, err = release.ReadReleaseTargets(ctx, tx, p, input.Environment, input.NodeIDs)
+			targets, err = release.ReadReleaseTargets(ctx, tx, p, input.NodeIDs)
 		}
 		if err != nil {
 			var business *httpx.ReleaseError
@@ -1297,7 +1254,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 		if failed {
 			next = "failed"
 		}
-		if _, e = tx.ExecContext(ctx, "UPDATE flow_runs SET state=$3,ended_at=now() WHERE project_id=$1 AND id=$2", p, id, next); e != nil {
+		if _, e = tx.ExecContext(ctx, "UPDATE flow_runs SET state=$3,ended_at=now() WHERE environment_id=$1 AND id=$2", p, id, next); e != nil {
 			return e
 		}
 		if e = flowEvent(ctx, tx, p, id, "", next, "worker", "编排已终结"); e != nil {

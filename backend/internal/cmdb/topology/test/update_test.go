@@ -61,12 +61,12 @@ func TestTopologyUpdateMovesNodePostgres(t *testing.T) {
 	}
 
 	var audits int
-	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action='cmdb.topology.update'
+	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='cmdb.topology.update'
  AND resource_id=$2 AND outcome='success'`, h.EnvID, order).Scan(&audits); err != nil || audits != 2 {
 		t.Fatalf("审计条数 %d（%v），应当只有两次成功的修改", audits, err)
 	}
 	var moved string
-	if err := h.EnvDB().QueryRow(`SELECT detail->'changes'->'上级'->>'to' FROM audit_env_events WHERE project_id=$1
+	if err := h.EnvDB().QueryRow(`SELECT detail->'changes'->'上级'->>'to' FROM audit_env_events WHERE environment_id=$1
  AND action='cmdb.topology.update' ORDER BY id LIMIT 1`, h.EnvID).Scan(&moved); err != nil || moved != "支付" {
 		t.Fatalf("审计里的上级应当写名称，得到 %q（%v）", moved, err)
 	}

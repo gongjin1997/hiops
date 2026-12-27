@@ -70,7 +70,7 @@ func catalogFixture(t *testing.T) (*sampleproduct.ClusterHarness, *sampleproduct
  CASE WHEN id='host' THEN 'template' ELSE 'container' END
  FROM delivery_product_versions WHERE id<>'source'`)
 	catalogExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions
- (id,env_id,service_name,revision,status,source_version_id,content,content_sha256)
+ (id,environment_id,service_name,revision,status,source_version_id,content,content_sha256)
  VALUES ('rev-old',$1,'web',1,'superseded','v-001','private-fixture','x'),
  ('rev-now',$1,'web',2,'active','','private-fixture','x'),
  ('rev-pending',$1,'web',3,'pending','','private-fixture','x'),

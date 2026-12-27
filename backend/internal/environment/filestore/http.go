@@ -59,12 +59,11 @@ func init() {
 }
 
 func (a API) Register(register func(httpx.RouteSpec, http.HandlerFunc)) {
-	const binding = "/environments/{project}/integrations/storage-bindings/file_collect"
+	const binding = "/environments/{environment}/integrations/storage-bindings/file_collect"
 	add := func(method, path, id, summary string, in, out any, h operation) {
 		spec := httpx.RouteSpec{Method: method, Pattern: path, Tag: "environment", OperationID: id, Summary: summary, Request: in, Response: out, Scope: httpx.ScopePlatform, Permission: perm.PermSystemIntegrationWrite}
 		if path == binding {
 			spec.Scope = httpx.ScopeEnvironment
-			spec.EnvParam = "project"
 			spec.Permission = perm.PermEnvSettingsWrite
 			if method == "GET" {
 				spec.Permission = perm.PermEnvSettingsRead
@@ -105,7 +104,7 @@ func (a API) handler(spec httpx.RouteSpec, op operation) http.HandlerFunc {
 		check := iam.AuthzRequest{SubjectID: actor.ID, ScopeType: perm.ScopePlatform, Permission: spec.Permission}
 		if spec.Scope == httpx.ScopeEnvironment {
 			check.ScopeType = perm.ScopeEnvironment
-			check.EnvID = r.PathValue("project")
+			check.EnvID = r.PathValue("environment")
 		}
 		decision, err := iam.Evaluate(ctx, tx, check)
 		if err != nil {
@@ -151,7 +150,7 @@ func respond(w http.ResponseWriter, err error) {
 
 func (a API) list(_ http.ResponseWriter, r *http.Request, tx *sql.Tx, _ httpx.Actor) (any, error) {
 	out := FileStoreList{Items: []FileStoreEntry{}}
-	rows, err := tx.QueryContext(r.Context(), selectEntry+" ORDER BY s.env_id,s.name,s.id")
+	rows, err := tx.QueryContext(r.Context(), selectEntry+" ORDER BY s.environment_id,s.name,s.id")
 	if err != nil {
 		return nil, err
 	}
@@ -185,8 +184,8 @@ func unreferenced(ctx context.Context, tx *sql.Tx, id string, revision int64) (r
 		return row{}, err
 	}
 	var used bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_storage_bindings WHERE env_id=$1 AND store_id=$2)
- OR EXISTS(SELECT 1 FROM ops_collection_objects WHERE env_id=$1 AND store_id=$2)`, s.Env, id).Scan(&used)
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_storage_bindings WHERE environment_id=$1 AND store_id=$2)
+ OR EXISTS(SELECT 1 FROM ops_collection_objects WHERE environment_id=$1 AND store_id=$2)`, s.Env, id).Scan(&used)
 	if err != nil {
 		return row{}, err
 	}
@@ -263,7 +262,7 @@ func (a API) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor http
 	}
 	action := "create"
 	if create {
-		_, err = tx.ExecContext(ctx, `INSERT INTO env_file_stores(id,env_id,name,revision,scope) VALUES($1,$2,$3,1,$4)`, s.ID, s.Env, s.Name, scope)
+		_, err = tx.ExecContext(ctx, `INSERT INTO env_file_stores(id,environment_id,name,revision,scope) VALUES($1,$2,$3,1,$4)`, s.ID, s.Env, s.Name, scope)
 	} else {
 		action = "update"
 		_, err = tx.ExecContext(ctx, `UPDATE env_file_stores SET name=$2,revision=$3,scope=$4 WHERE id=$1`, s.ID, s.Name, s.Revision, scope)

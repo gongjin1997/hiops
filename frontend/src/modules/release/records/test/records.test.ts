@@ -7,13 +7,12 @@ import { readPage } from '../read'
 const item = {
   id: 'a',
   projectId: 'e',
-  environment: 'east',
   application: 'test',
   status: 'failed',
 } as ReleaseRecord
 const data = { items: [item], next: 'opaque%+==' }
 const list = {
-  filters: { application: 'test', environment: 'east', status: 'failed' },
+  filters: { application: 'test', status: 'failed' },
   q: '',
   before: 'prev',
 }
@@ -28,15 +27,12 @@ const event = (seq: string) => ({
 })
 
 it('uses opaque next unchanged', () => expect(readPage(s, data, list)).toEqual(data))
-it.each([
-  { projectId: 'other' },
-  { application: 'other' },
-  { environment: 'west' },
-  { status: 'queued' },
-  { id: '' },
-])('ignoring a requested constraint fails closed %o', (change) => {
-  expect(() => readPage(s, { items: [{ ...item, ...change }] }, list)).toThrow()
-})
+it.each([{ projectId: 'other' }, { application: 'other' }, { status: 'queued' }, { id: '' }])(
+  'ignoring a requested constraint fails closed %o',
+  (change) => {
+    expect(() => readPage(s, { items: [{ ...item, ...change }] }, list)).toThrow()
+  },
+)
 it('rejects cycling pages and duplicate ids', () => {
   expect(() => readPage(s, { ...data, next: 'prev' }, list)).toThrow()
   expect(() => readPage(s, { items: [item, item] }, list)).toThrow()

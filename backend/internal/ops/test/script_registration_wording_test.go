@@ -117,7 +117,7 @@ CREATE TABLE IF NOT EXISTS ops_script_registry_meta (
 );
 CREATE TABLE IF NOT EXISTS ops_node_script_sync (
 	node_id text PRIMARY KEY,
-	project_id text NOT NULL DEFAULT '',
+	environment_id text NOT NULL DEFAULT '',
 	node_name text NOT NULL DEFAULT '',
 	synced_revision bigint NOT NULL DEFAULT 0,
 	synced_digests jsonb NOT NULL DEFAULT '[]'::jsonb,
@@ -125,14 +125,14 @@ CREATE TABLE IF NOT EXISTS ops_node_script_sync (
 );
 CREATE TABLE IF NOT EXISTS node_agents (
 	id text PRIMARY KEY,
-	project_id text NOT NULL,
+	environment_id text NOT NULL,
 	name text NOT NULL,
 	address text NOT NULL DEFAULT '192.0.2.10',
 	disabled_at timestamptz,
 	retired_at timestamptz
 );
 INSERT INTO env_storages(environment_id,namespace) VALUES('main',current_schema());
-INSERT INTO node_agents(id,project_id,name) VALUES('node-1','main','host-unsynced');
+INSERT INTO node_agents(id,environment_id,name) VALUES('node-1','main','host-unsynced');
 INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,execute_user,script_status,approved_at,registry_revision)
 VALUES
   ('scr-ok','app-demo','ok-script','shell','echo ok',encode(sha256('echo ok'::bytea),'hex'),'runner','approved',now(),2),

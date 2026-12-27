@@ -44,7 +44,6 @@ type InventorySnapshot struct {
 
 type ManagedFiles struct {
 	Application        string `json:"application"`
-	Environment        string `json:"environment"`
 	Status             string `json:"status"`
 	ArtifactBytes      int64  `json:"artifactBytes,omitempty"`
 	ConfigurationBytes int64  `json:"configurationBytes,omitempty"`

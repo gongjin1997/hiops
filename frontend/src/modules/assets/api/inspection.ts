@@ -14,7 +14,6 @@ export interface InspectReport {
     nodeId: string
     name: string
     address: string
-    targetEnvironment: string
     status: string
     detail: string
   }[]

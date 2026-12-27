@@ -503,7 +503,7 @@ func queryPageValidated(ctx context.Context, envDB *sql.DB, req PageQuery, cur p
 }
 
 // ServePaged is the read-only G03 cursor-paginated HTTP handler intended for
-// Home to wire into GET /environments/{project}/master-data inside
+// Home to wire into GET /environments/{environment}/master-data inside
 // internal/configcenter/api_v1.go without touching any write endpoints.
 func ServePaged(
 	w http.ResponseWriter,
@@ -515,7 +515,7 @@ func ServePaged(
 	if !ok {
 		return
 	}
-	envID := strings.TrimSpace(r.PathValue("project"))
+	envID := strings.TrimSpace(r.PathValue("environment"))
 	envDB, appID, err := openEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)

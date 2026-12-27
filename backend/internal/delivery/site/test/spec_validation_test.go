@@ -79,7 +79,7 @@ func queryBindingSpecRow(t *testing.T, db *sql.DB, envID, product, serviceName s
 	t.Helper()
 	var specRaw []byte
 	err := db.QueryRowContext(context.Background(), `SELECT spec FROM delivery_site_service_bindings
- WHERE env_id=$1 AND product=$2 AND service_name=$3`, envID, product, serviceName).Scan(&specRaw)
+ WHERE environment_id=$1 AND product=$2 AND service_name=$3`, envID, product, serviceName).Scan(&specRaw)
 	if err == sql.ErrNoRows {
 		return nil, false
 	}
@@ -97,7 +97,7 @@ func countSitePlanAuditEvents(t *testing.T, db *sql.DB, envID string) int {
 	t.Helper()
 	var n int
 	if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM audit_env_events
- WHERE project_id=$1 AND action='site.plan.save'`, envID).Scan(&n); err != nil {
+ WHERE environment_id=$1 AND action='site.plan.save'`, envID).Scan(&n); err != nil {
 		t.Fatalf("count audit_env_events: %v", err)
 	}
 	return n
@@ -302,11 +302,10 @@ func TestSitePlanSpecDoubleExceedAndZeroWritePostgres(t *testing.T) {
 		"product": product,
 		"bindings": []map[string]any{
 			{
-				"serviceName":       "a-view",
-				"targetEnvironment": "production",
-				"hosts":             []string{"lab-3"},
-				"replicas":          1,
-				"port":              9147,
+				"serviceName": "a-view",
+				"hosts":       []string{"lab-3"},
+				"replicas":    1,
+				"port":        9147,
 				"spec": map[string]string{
 					"cpuApply":    "2500m",
 					"cpuLimit":    "1",
@@ -335,12 +334,11 @@ func TestSitePlanSpecDoubleExceedAndZeroWritePostgres(t *testing.T) {
 		"product": product,
 		"bindings": []map[string]any{
 			{
-				"serviceName":       "a-view",
-				"targetEnvironment": "production",
-				"hosts":             []string{"lab-3"},
-				"replicas":          1,
-				"port":              9147,
-				"spec":              validSpec,
+				"serviceName": "a-view",
+				"hosts":       []string{"lab-3"},
+				"replicas":    1,
+				"port":        9147,
+				"spec":        validSpec,
 			},
 		},
 	}, http.StatusOK)
@@ -356,11 +354,10 @@ func TestSitePlanSpecDoubleExceedAndZeroWritePostgres(t *testing.T) {
 		"product": product,
 		"bindings": []map[string]any{
 			{
-				"serviceName":       "a-view",
-				"targetEnvironment": "production",
-				"hosts":             []string{"lab-3"},
-				"replicas":          1,
-				"port":              9147,
+				"serviceName": "a-view",
+				"hosts":       []string{"lab-3"},
+				"replicas":    1,
+				"port":        9147,
 				"spec": map[string]string{
 					"cpuApply":    "2500m",
 					"cpuLimit":    "1",
@@ -369,10 +366,9 @@ func TestSitePlanSpecDoubleExceedAndZeroWritePostgres(t *testing.T) {
 				},
 			},
 			{
-				"serviceName":       "b-sibling",
-				"targetEnvironment": "production",
-				"hosts":             []string{"lab-4"},
-				"replicas":          1,
+				"serviceName": "b-sibling",
+				"hosts":       []string{"lab-4"},
+				"replicas":    1,
 				"spec": map[string]string{
 					"cpuApply":    "500m",
 					"cpuLimit":    "1",
@@ -397,7 +393,7 @@ func TestSitePlanSpecDoubleExceedAndZeroWritePostgres(t *testing.T) {
 	}
 	var paramCnt int
 	if err := h.DB.QueryRowContext(context.Background(), `SELECT count(*) FROM delivery_site_param_values
- WHERE env_id=$1 AND product=$2 AND param_key='SHOULD_NOT_WRITE'`, h.EnvID, product).Scan(&paramCnt); err != nil || paramCnt != 0 {
+ WHERE environment_id=$1 AND product=$2 AND param_key='SHOULD_NOT_WRITE'`, h.EnvID, product).Scan(&paramCnt); err != nil || paramCnt != 0 {
 		t.Fatalf("expected 0 param rows written on 422, got %d err=%v", paramCnt, err)
 	}
 	if gotAudit := countSitePlanAuditEvents(t, h.DB, h.EnvID); gotAudit != auditAfterValid {
@@ -457,10 +453,9 @@ func TestSitePlanSpecUnitsEqualValidEmptyAndLegacyPostgres(t *testing.T) {
 	}
 	for _, tc := range acceptCases {
 		binding := map[string]any{
-			"serviceName":       tc.name,
-			"targetEnvironment": "staging",
-			"hosts":             []string{"node-1"},
-			"replicas":          1,
+			"serviceName": tc.name,
+			"hosts":       []string{"node-1"},
+			"replicas":    1,
 		}
 		if tc.spec != nil {
 			binding["spec"] = tc.spec
@@ -510,11 +505,10 @@ func TestSitePlanSpecUnitsEqualValidEmptyAndLegacyPostgres(t *testing.T) {
 			"product": product,
 			"bindings": []map[string]any{
 				{
-					"serviceName":       "rej-" + tc.name,
-					"targetEnvironment": "staging",
-					"hosts":             []string{"node-1"},
-					"replicas":          1,
-					"spec":              tc.spec,
+					"serviceName": "rej-" + tc.name,
+					"hosts":       []string{"node-1"},
+					"replicas":    1,
+					"spec":        tc.spec,
 				},
 			},
 		}, http.StatusUnprocessableEntity)
@@ -525,16 +519,14 @@ func TestSitePlanSpecUnitsEqualValidEmptyAndLegacyPostgres(t *testing.T) {
 	}
 
 	// 3. Pre-existing historical out-of-range row in PG stays readable & untouched when saving another service or param.
-	if _, err := h.DB.ExecContext(context.Background(), `INSERT INTO delivery_site_service_bindings(
- id, env_id, product, service_name, target_environment, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
-) VALUES($1,$2,$3,'historical-bad','staging','["old-host"]'::jsonb,'',1,'{"cpuApply":"2500m","cpuLimit":"1","legacyFlag":"old"}'::jsonb,8080,'','seed',now())`,
+	if _, err := h.DB.ExecContext(context.Background(), `INSERT INTO delivery_site_service_bindings(id, environment_id, product, service_name, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at) VALUES($1,$2,$3,'historical-bad','["old-host"]'::jsonb,'',1,'{"cpuApply":"2500m","cpuLimit":"1","legacyFlag":"old"}'::jsonb,8080,'','seed',now())`,
 		store.UID(), h.EnvID, product); err != nil {
 		t.Fatalf("seed historical row: %v", err)
 	}
 	doSitePlanPUT(t, h, h.EnvID, map[string]any{
 		"product": product,
 		"bindings": []map[string]any{
-			{"serviceName": "new-neighbor", "targetEnvironment": "staging", "hosts": []string{"node-2"}, "replicas": 1, "spec": map[string]string{"cpuApply": "500m", "cpuLimit": "1"}},
+			{"serviceName": "new-neighbor", "hosts": []string{"node-2"}, "replicas": 1, "spec": map[string]string{"cpuApply": "500m", "cpuLimit": "1"}},
 		},
 		"parameters": []map[string]any{
 			{"key": "UNRELATED_PARAM", "scope": "environment", "value": "ok"},
@@ -587,14 +579,14 @@ func TestSitePlanSpecPermissionsAndCrossEnvPostgres(t *testing.T) {
 	validPayload := map[string]any{
 		"product": product,
 		"bindings": []map[string]any{
-			{"serviceName": "svc-rbac", "targetEnvironment": "staging", "hosts": []string{"h1"}, "replicas": 1,
+			{"serviceName": "svc-rbac", "hosts": []string{"h1"}, "replicas": 1,
 				"spec": map[string]string{"cpuApply": "500m", "cpuLimit": "1", "memoryApply": "512Mi", "memoryLimit": "1Gi"}},
 		},
 	}
 	badPayload := map[string]any{
 		"product": product,
 		"bindings": []map[string]any{
-			{"serviceName": "svc-rbac-bad", "targetEnvironment": "staging", "hosts": []string{"h1"}, "replicas": 1,
+			{"serviceName": "svc-rbac-bad", "hosts": []string{"h1"}, "replicas": 1,
 				"spec": map[string]string{"cpuApply": "2500m", "cpuLimit": "1", "memoryApply": "4Gi", "memoryLimit": "2Gi"}},
 		},
 	}

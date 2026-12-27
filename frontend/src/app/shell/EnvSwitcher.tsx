@@ -257,6 +257,11 @@ export function EnvSwitcher({
               >
                 <EnvClassTag cls={e.class} />
                 <span className="min-w-0 flex-1 truncate">{e.name}</span>
+                {e.maintenanceReadOnly && (
+                  <span className="shrink-0 text-xs font-normal text-muted-foreground">
+                    {T.envPanel.maintenance}
+                  </span>
+                )}
                 <span className="shrink-0 text-xs font-normal text-muted-foreground">
                   {labelOf(T.envRole, e.role, 'shell.envRole')}
                 </span>
@@ -278,7 +283,7 @@ export function EnvSwitcher({
           {!platform &&
             current &&
             !canManage &&
-            (['targets', 'apps', 'files', 'members'] as const).map((section) => {
+            (['apps', 'files', 'members'] as const).map((section) => {
               const id = section === 'members' ? target : settings
               return id === current.id
                 ? linkTo(

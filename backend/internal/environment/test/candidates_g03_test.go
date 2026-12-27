@@ -25,38 +25,32 @@ import (
 
 func TestEnvironmentCandidatesOpenAPIAndSchemaSync(t *testing.T) {
 	doc := app.CollectOpenAPIDocument()
-	for _, tc := range []struct {
-		path string
-	}{
-		{"/environments/{project}/applications"},
-		{"/environments/{project}/deployment-targets"},
-	} {
-		methods, ok := doc.Paths[tc.path]
-		if !ok {
-			t.Fatalf("OpenAPI missing path %s", tc.path)
-		}
-		op, ok := methods["get"].(map[string]any)
-		if !ok {
-			t.Fatalf("OpenAPI missing GET on %s", tc.path)
-		}
-		if scope, _ := op["x-hiops-scope"].(string); scope != string(httpx.ScopeEnvironment) {
-			t.Errorf("GET %s x-hiops-scope = %q, want %q", tc.path, scope, httpx.ScopeEnvironment)
-		}
-		perms, _ := op["x-hiops-permissions"].([]string)
-		if !slices.Contains(perms, perm.PermEnvSettingsRead) {
-			t.Errorf("GET %s x-hiops-permissions = %v, want %s", tc.path, perms, perm.PermEnvSettingsRead)
-		}
-		if summary, _ := op["summary"].(string); strings.TrimSpace(summary) == "" {
-			t.Errorf("GET %s missing summary", tc.path)
-		}
-		resps, _ := op["responses"].(map[string]any)
-		resp200, _ := resps["200"].(map[string]any)
-		content, _ := resp200["content"].(map[string]any)
-		appJSON, _ := content["application/json"].(map[string]any)
-		schema, _ := appJSON["schema"].(map[string]any)
-		if ref, _ := schema["$ref"].(string); ref == "" {
-			t.Errorf("GET %s 200 response missing $ref schema, got %+v", tc.path, schema)
-		}
+	const path = "/environments/{environment}/applications"
+	methods, ok := doc.Paths[path]
+	if !ok {
+		t.Fatalf("OpenAPI missing path %s", path)
+	}
+	op, ok := methods["get"].(map[string]any)
+	if !ok {
+		t.Fatalf("OpenAPI missing GET on %s", path)
+	}
+	if scope, _ := op["x-hiops-scope"].(string); scope != string(httpx.ScopeEnvironment) {
+		t.Errorf("GET %s x-hiops-scope = %q, want %q", path, scope, httpx.ScopeEnvironment)
+	}
+	perms, _ := op["x-hiops-permissions"].([]string)
+	if !slices.Contains(perms, perm.PermEnvSettingsRead) {
+		t.Errorf("GET %s x-hiops-permissions = %v, want %s", path, perms, perm.PermEnvSettingsRead)
+	}
+	if summary, _ := op["summary"].(string); strings.TrimSpace(summary) == "" {
+		t.Errorf("GET %s missing summary", path)
+	}
+	resps, _ := op["responses"].(map[string]any)
+	resp200, _ := resps["200"].(map[string]any)
+	content, _ := resp200["content"].(map[string]any)
+	appJSON, _ := content["application/json"].(map[string]any)
+	schema, _ := appJSON["schema"].(map[string]any)
+	if ref, _ := schema["$ref"].(string); ref == "" {
+		t.Errorf("GET %s 200 response missing $ref schema, got %+v", path, schema)
 	}
 
 	if typos := openapi.CheckISS24Typos(doc); len(typos) > 0 {
@@ -150,7 +144,7 @@ func createActiveMember(t *testing.T, h http.Handler, admin *http.Cookie, envID,
 	return loginUser(t, h, username, finalPass)
 }
 
-func TestEnvironmentApplicationAndTargetCandidatesG03Postgres(t *testing.T) {
+func TestEnvironmentApplicationCandidatesG03Postgres(t *testing.T) {
 	ctx := context.Background()
 	dsn := testkit.PostgresDSN(t)
 	db, err := sql.Open("postgres", dsn)
@@ -173,13 +167,11 @@ func TestEnvironmentApplicationAndTargetCandidatesG03Postgres(t *testing.T) {
 	h := srv.Handler(nil)
 	admin := loginUser(t, h, "admin", adminPass)
 
-	// 1. Runtime OpenAPI includes both G03 candidate routes and matches offline spec.
+	// 1. Runtime OpenAPI includes the candidate route.
 	var runtimeDoc openapi.Document
 	doEnvJSON(t, h, http.MethodGet, "/api/v1/openapi.json", nil, admin, nil, http.StatusOK, &runtimeDoc)
-	for _, p := range []string{"/environments/{project}/applications", "/environments/{project}/deployment-targets"} {
-		if runtimeDoc.Paths[p]["get"] == nil {
-			t.Fatalf("runtime openapi.json missing GET %s", p)
-		}
+	if runtimeDoc.Paths["/environments/{environment}/applications"]["get"] == nil {
+		t.Fatal("runtime openapi.json missing the application candidates")
 	}
 
 	// 2. Empty state on fresh main applications: items must be [] (non-null) and nextCursor "".
@@ -197,9 +189,8 @@ func TestEnvironmentApplicationAndTargetCandidatesG03Postgres(t *testing.T) {
 		ID string `json:"id"`
 	}
 	doEnvJSON(t, h, http.MethodPost, "/api/v1/system/environments", map[string]any{
-		"name":          "隔离测试环境",
-		"class":         "staging",
-		"defaultTarget": "staging",
+		"name":  "隔离测试环境",
+		"class": "staging",
 	}, admin, nil, http.StatusCreated, &envBeta)
 	if envBeta.ID == "" {
 		t.Fatal("failed to create second environment")
@@ -209,79 +200,25 @@ func TestEnvironmentApplicationAndTargetCandidatesG03Postgres(t *testing.T) {
 	operatorMain := createActiveMember(t, h, admin, "main", "g03-op-main", "主环境实施", "G03Operat!2026b", "operate")
 	viewerBeta := createActiveMember(t, h, admin, envBeta.ID, "g03-viewer-beta", "测试环境只读", "G03BetaVw!2026c", "read")
 
-	sendSettings := func(envID, key string, payload map[string]any) {
+	save := func(envID, slug, name, description string, revision int, archived bool) {
 		t.Helper()
-		doEnvJSON(t, h, http.MethodPost, "/api/v1/environments/"+envID+"/settings/commands", payload, admin, map[string]string{
-			httpx.IdempotencyKeyHeader: key,
-		}, http.StatusOK, nil)
+		doEnvJSON(t, h, http.MethodPut, "/api/v1/environments/"+envID+"/applications/"+slug, environment.ApplicationSaveRequest{
+			Name: name, Description: description, Revision: revision, Archived: archived,
+		}, admin, nil, http.StatusOK, nil)
 	}
 
-	// 4. Seed 22 active apps + 3 archived apps in main via original settings/commands.
+	// 4. Seed 22 active apps + 3 archived apps in main and one app in env-beta.
 	for i := 1; i <= 22; i++ {
-		slug := fmt.Sprintf("app-%02d", i)
-		name := fmt.Sprintf("业务应用 %02d", i)
-		desc := fmt.Sprintf("核心服务说明 %02d", i)
+		name, desc := fmt.Sprintf("业务应用 %02d", i), fmt.Sprintf("核心服务说明 %02d", i)
 		if i == 5 {
-			name = "支付核心"
-			desc = "100% 扣费_核心引擎"
+			name, desc = "支付核心", "100% 扣费_核心引擎"
 		}
-		sendSettings("main", "seed-app-"+slug, map[string]any{
-			"action":      "app",
-			"slug":        slug,
-			"name":        name,
-			"description": desc,
-			"archived":    false,
-			"revision":    0,
-		})
+		save("main", fmt.Sprintf("app-%02d", i), name, desc, 0, false)
 	}
-	for _, arch := range []struct{ slug, name, desc string }{
-		{"app-00-old", "历史计费", "旧账务系统"},
-		{"app-12-old", "旧版订单", "已迁移下线"},
-		{"app-99-old", "下线报表", "不再维护"},
-	} {
-		sendSettings("main", "seed-arch-"+arch.slug, map[string]any{
-			"action":      "app",
-			"slug":        arch.slug,
-			"name":        arch.name,
-			"description": arch.desc,
-			"archived":    true,
-			"revision":    0,
-		})
-	}
-	// Seed isolated app and target in env-beta.
-	sendSettings(envBeta.ID, "seed-beta-app", map[string]any{
-		"action":      "app",
-		"slug":        "beta-only-app",
-		"name":        "仅测试环境应用",
-		"description": "环境隔离验证",
-		"archived":    false,
-		"revision":    0,
-	})
-	sendSettings(envBeta.ID, "seed-beta-target", map[string]any{
-		"action":    "environment",
-		"slug":      "beta-only-target",
-		"name":      "测试专用目标",
-		"protected": false,
-		"revision":  0,
-	})
-
-	// Seed 20 extra deployment targets in main (built-in 3 + 20 = 23 total).
-	for i := 1; i <= 20; i++ {
-		slug := fmt.Sprintf("target-%02d", i)
-		name := fmt.Sprintf("部署区 %02d", i)
-		protected := false
-		if i == 5 {
-			name = "灾备生产_核心"
-			protected = true
-		}
-		sendSettings("main", "seed-target-"+slug, map[string]any{
-			"action":    "environment",
-			"slug":      slug,
-			"name":      name,
-			"protected": protected,
-			"revision":  0,
-		})
-	}
+	save("main", "app-00-old", "历史计费", "旧账务系统", 0, true)
+	save("main", "app-12-old", "旧版订单", "已迁移下线", 0, true)
+	save("main", "app-99-old", "下线报表", "不再维护", 0, true)
+	save(envBeta.ID, "beta-only-app", "仅测试环境应用", "环境隔离验证", 0, false)
 
 	// 5. Applications: default limit=20, cursor pagination, archived disabled & reason, active-first ordering.
 	var appPage1 environment.CandidateListResponse
@@ -360,104 +297,51 @@ func TestEnvironmentApplicationAndTargetCandidatesG03Postgres(t *testing.T) {
 	if len(stableP1.Items) != 5 || stableP1.Items[4].ID != "app-05" || stableP1.NextCursor == "" {
 		t.Fatalf("unexpected stability page 1: %+v", stableP1)
 	}
-	sendSettings("main", "seed-app-00-inserted", map[string]any{
-		"action":      "app",
-		"slug":        "app-00-inserted",
-		"name":        "页前新插应用",
-		"description": "验证游标稳定性",
-		"archived":    false,
-		"revision":    0,
-	})
+	save("main", "app-00-inserted", "页前新插应用", "验证游标稳定性", 0, false)
 	var stableP2 environment.CandidateListResponse
 	doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/main/applications?limit=5&cursor="+stableP1.NextCursor, nil, admin, nil, http.StatusOK, &stableP2)
 	if len(stableP2.Items) != 5 || stableP2.Items[0].ID != "app-06" || stableP2.Items[4].ID != "app-10" {
 		t.Fatalf("cursor pagination shifted after earlier insert: page2=%+v", stableP2.Items)
 	}
 
-	// Unarchive app-00-old via original settings/commands -> disabled flips back to false.
-	sendSettings("main", "unarchive-app-00-old", map[string]any{
-		"action":      "app",
-		"slug":        "app-00-old",
-		"name":        "历史计费",
-		"description": "已恢复启用",
-		"archived":    false,
-		"revision":    1,
-	})
+	// Unarchive app-00-old -> disabled flips back to false.
+	save("main", "app-00-old", "历史计费", "已恢复启用", 1, false)
 	var unarchResp environment.CandidateListResponse
 	doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/main/applications?q=app-00-old", nil, admin, nil, http.StatusOK, &unarchResp)
 	if len(unarchResp.Items) != 1 || unarchResp.Items[0].Disabled || unarchResp.Items[0].DisabledReason != "" {
 		t.Fatalf("unarchived app must be enabled with empty disabledReason, got %+v", unarchResp.Items)
 	}
 
-	// 8. Deployment targets: default limit=20, cursor pagination, protected description, search, empty state.
-	var tgtPage1 environment.CandidateListResponse
-	doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/main/deployment-targets", nil, viewerMain, nil, http.StatusOK, &tgtPage1)
-	if len(tgtPage1.Items) != 20 || tgtPage1.NextCursor == "" {
-		t.Fatalf("deployment-targets default page 1: len=%d nextCursor=%q, want 20 + non-empty cursor", len(tgtPage1.Items), tgtPage1.NextCursor)
-	}
-	var tgtPage2 environment.CandidateListResponse
-	doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/main/deployment-targets?cursor="+tgtPage1.NextCursor, nil, viewerMain, nil, http.StatusOK, &tgtPage2)
-	if len(tgtPage2.Items) != 3 || tgtPage2.NextCursor != "" {
-		t.Fatalf("deployment-targets page 2: len=%d nextCursor=%q, want 3 + empty cursor", len(tgtPage2.Items), tgtPage2.NextCursor)
-	}
-	var qProd environment.CandidateListResponse
-	doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/main/deployment-targets?q=PROD", nil, operatorMain, nil, http.StatusOK, &qProd)
-	if len(qProd.Items) != 1 || qProd.Items[0].ID != "production" || qProd.Items[0].Name != "生产环境" || qProd.Items[0].Description == "" || qProd.Items[0].Disabled {
-		t.Fatalf("production target candidate mismatch: %+v", qProd)
-	}
-	var qStage environment.CandidateListResponse
-	doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/main/deployment-targets?q=staging", nil, operatorMain, nil, http.StatusOK, &qStage)
-	if len(qStage.Items) != 1 || qStage.Items[0].ID != "staging" || qStage.Items[0].Name != "预发布" || qStage.Items[0].Description != "" || qStage.Items[0].Disabled {
-		t.Fatalf("staging target candidate mismatch: %+v", qStage)
-	}
-	var qTgtWildcard environment.CandidateListResponse
-	doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/main/deployment-targets?q=%E7%81%BE%E5%A4%87%E7%94%9F%E4%BA%A7_%E6%A0%B8%E5%BF%83", nil, viewerMain, nil, http.StatusOK, &qTgtWildcard)
-	if len(qTgtWildcard.Items) != 1 || qTgtWildcard.Items[0].ID != "target-05" || qTgtWildcard.Items[0].Description == "" {
-		t.Fatalf("protected custom target wildcard search mismatch: %+v", qTgtWildcard)
-	}
-	var qTgtEmpty environment.CandidateListResponse
-	doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/main/deployment-targets?q=nonexistent-target", nil, viewerMain, nil, http.StatusOK, &qTgtEmpty)
-	if len(qTgtEmpty.Items) != 0 || qTgtEmpty.NextCursor != "" {
-		t.Fatalf("unmatched target search got %+v", qTgtEmpty)
-	}
-
-	// 9. Validation: invalid limit and invalid / cross-endpoint cursor return 400.
+	// 8. Validation: invalid limit and invalid cursor return 400.
 	for _, badURL := range []string{
 		"/api/v1/environments/main/applications?limit=0",
 		"/api/v1/environments/main/applications?limit=201",
 		"/api/v1/environments/main/applications?limit=abc",
 		"/api/v1/environments/main/applications?cursor=not-valid-base64!!!",
-		"/api/v1/environments/main/applications?cursor=" + tgtPage1.NextCursor,
-		"/api/v1/environments/main/deployment-targets?limit=0",
-		"/api/v1/environments/main/deployment-targets?limit=201",
-		"/api/v1/environments/main/deployment-targets?cursor=not-valid-base64!!!",
-		"/api/v1/environments/main/deployment-targets?cursor=" + appPage1.NextCursor,
 	} {
 		doEnvJSON(t, h, http.MethodGet, badURL, nil, admin, nil, http.StatusBadRequest, nil)
 	}
 
-	// 10. Environment ownership and authorization isolation.
-	for _, ep := range []string{"/applications", "/deployment-targets"} {
-		// Unauthenticated -> 401.
-		doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/main"+ep, nil, nil, nil, http.StatusUnauthorized, nil)
-		// Unknown environment -> 404 even for platform admin.
-		doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/no-such-env"+ep, nil, admin, nil, http.StatusNotFound, nil)
-		// viewer-main cannot read env-beta.
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/environments/"+envBeta.ID+ep, nil)
-		req.AddCookie(viewerMain)
-		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
-			t.Fatalf("viewer-main reading env-beta%s got HTTP %d, want 403 or 404", ep, rec.Code)
-		}
-		// viewer-beta cannot read main.
-		rec2 := httptest.NewRecorder()
-		req2 := httptest.NewRequest(http.MethodGet, "/api/v1/environments/main"+ep, nil)
-		req2.AddCookie(viewerBeta)
-		h.ServeHTTP(rec2, req2)
-		if rec2.Code != http.StatusForbidden && rec2.Code != http.StatusNotFound {
-			t.Fatalf("viewer-beta reading main%s got HTTP %d, want 403 or 404", ep, rec2.Code)
-		}
+	// 9. Environment ownership and authorization isolation.
+	// Unauthenticated -> 401.
+	doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/main/applications", nil, nil, nil, http.StatusUnauthorized, nil)
+	// Unknown environment -> 404 even for platform admin.
+	doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/no-such-env/applications", nil, admin, nil, http.StatusNotFound, nil)
+	// viewer-main cannot read env-beta.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/environments/"+envBeta.ID+"/applications", nil)
+	req.AddCookie(viewerMain)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
+		t.Fatalf("viewer-main reading env-beta got HTTP %d, want 403 or 404", rec.Code)
+	}
+	// viewer-beta cannot read main.
+	rec2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/environments/main/applications", nil)
+	req2.AddCookie(viewerBeta)
+	h.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusForbidden && rec2.Code != http.StatusNotFound {
+		t.Fatalf("viewer-beta reading main got HTTP %d, want 403 or 404", rec2.Code)
 	}
 
 	var betaApps environment.CandidateListResponse
@@ -466,7 +350,7 @@ func TestEnvironmentApplicationAndTargetCandidatesG03Postgres(t *testing.T) {
 		t.Fatalf("env-beta applications leaked or missing: %+v", betaApps)
 	}
 	// Fallback display name check: blank name in DB falls back to slug.
-	if _, err := db.ExecContext(ctx, `INSERT INTO env_apps(project_id,slug,name,description,archived) VALUES($1,'beta-blank-name','','无展示名回退测试',false)`, envBeta.ID); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO env_apps(environment_id,slug,name,description,archived) VALUES($1,'beta-blank-name','','无展示名回退测试',false)`, envBeta.ID); err != nil {
 		t.Fatal(err)
 	}
 	var betaFallback environment.CandidateListResponse
@@ -474,32 +358,59 @@ func TestEnvironmentApplicationAndTargetCandidatesG03Postgres(t *testing.T) {
 	if len(betaFallback.Items) != 1 || betaFallback.Items[0].ID != "beta-blank-name" || betaFallback.Items[0].Name != "beta-blank-name" {
 		t.Fatalf("blank app name must fall back to slug, got %+v", betaFallback)
 	}
-	var betaTargets environment.CandidateListResponse
-	doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/"+envBeta.ID+"/deployment-targets", nil, viewerBeta, nil, http.StatusOK, &betaTargets)
-	if len(betaTargets.Items) != 2 || betaTargets.Items[0].ID != "beta-only-target" || betaTargets.Items[1].ID != "staging" {
-		t.Fatalf("env-beta deployment-targets leaked or missing: %+v", betaTargets)
+	// 10. The management list also holds the archived ones.
+	var settings environment.EnvironmentSettings
+	doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/main/settings", nil, viewerMain, nil, http.StatusOK, &settings)
+	if len(settings.Applications) != 26 {
+		t.Fatalf("settings hold %d applications, want 26", len(settings.Applications))
 	}
+}
 
-	// 11. Original GET /environments/main/settings compatibility remains intact.
-	var settingsView struct {
-		Environments []struct {
-			Slug      string `json:"slug"`
-			Name      string `json:"name"`
-			Protected bool   `json:"protected"`
-			Revision  int    `json:"revision"`
-		} `json:"environments"`
-		Applications []struct {
-			Slug        string `json:"slug"`
-			Name        string `json:"name"`
-			Description string `json:"description"`
-			Archived    bool   `json:"archived"`
-			Restricted  bool   `json:"restricted"`
-			Revision    int    `json:"revision"`
-		} `json:"applications"`
-		Parameters []any `json:"parameters"`
+// Saving takes the revision the page has read; a stale one and a duplicate slug are refused.
+func TestApplicationRegistrationPostgres(t *testing.T) {
+	dsn := testkit.PostgresDSN(t)
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
 	}
-	doEnvJSON(t, h, http.MethodGet, "/api/v1/environments/main/settings", nil, viewerMain, nil, http.StatusOK, &settingsView)
-	if len(settingsView.Environments) != 23 || len(settingsView.Applications) != 26 {
-		t.Fatalf("original settings read regressed: envs=%d apps=%d, want 23 and 26", len(settingsView.Environments), len(settingsView.Applications))
+	defer db.Close()
+	const adminPass = "App-Admin-Pass!2026"
+	srv, err := app.New(t.Context(), db, app.Options{AdminPassword: adminPass, EnvironmentDSN: dsn,
+		Delivery: delivwire.Options{CredentialKey: strings.Repeat("7c", 32)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	h := srv.Handler(nil)
+	admin := loginUser(t, h, "admin", adminPass)
+	const orders = "/api/v1/environments/main/applications/orders"
+	put := func(path string, body map[string]any, cookie *http.Cookie, status int) environment.Application {
+		t.Helper()
+		var got environment.Application
+		raw := doEnvJSON(t, h, http.MethodPut, path, body, cookie, nil, status, nil)
+		if status == http.StatusOK {
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return got
+	}
+	created := put(orders, map[string]any{"name": "订单", "description": "下单"}, admin, http.StatusOK)
+	if created.Slug != "orders" || created.Name != "订单" || created.Description != "下单" || created.Archived || created.Revision != 1 {
+		t.Fatalf("created %+v", created)
+	}
+	put(orders, map[string]any{"name": "又一个订单"}, admin, http.StatusConflict)
+	changed := put(orders, map[string]any{"name": "订单中心", "revision": 1}, admin, http.StatusOK)
+	if changed.Name != "订单中心" || changed.Revision != 2 {
+		t.Fatalf("changed %+v", changed)
+	}
+	put(orders, map[string]any{"name": "过期的修改", "revision": 1}, admin, http.StatusConflict)
+	put("/api/v1/environments/main/applications/-bad", map[string]any{"name": "x"}, admin, http.StatusUnprocessableEntity)
+	put(orders, map[string]any{"name": "", "revision": 2}, admin, http.StatusUnprocessableEntity)
+	put(orders, map[string]any{"name": "x", "revision": 2, "action": "app"}, admin, http.StatusBadRequest)
+	reader := createActiveMember(t, h, admin, "main", "app-reader", "只读", "App-Reader!2026", "read")
+	put(orders, map[string]any{"name": "越权", "revision": 2}, reader, http.StatusForbidden)
+	if archived := put(orders, map[string]any{"name": "订单中心", "revision": 2, "archived": true}, admin, http.StatusOK); !archived.Archived {
+		t.Fatalf("archived %+v", archived)
 	}
 }

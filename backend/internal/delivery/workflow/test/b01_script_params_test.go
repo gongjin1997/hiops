@@ -80,10 +80,10 @@ func TestB01SiteParamsReachHostScriptsPostgres(t *testing.T) {
 		"product":   sampleproduct.ProductCode,
 		"versionId": v110.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
-			{"serviceName": "auth-svc", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
-			{"serviceName": "order-api", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
-			{"serviceName": "report-worker", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
+			{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+			{"serviceName": "auth-svc", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+			{"serviceName": "order-api", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
+			{"serviceName": "report-worker", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
 		},
 		"parameters": []map[string]any{
 			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
@@ -163,7 +163,7 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 		"product":   "b01-upg",
 		"versionId": upgV1.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "echo-svc", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+			{"serviceName": "echo-svc", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
 		},
 		"parameters": []map[string]any{
 			{"key": "SITE_LABEL", "scope": "environment", "value": chineseVal},
@@ -224,7 +224,7 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 		"product":   "b01-upg",
 		"versionId": upgV2.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "echo-svc", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+			{"serviceName": "echo-svc", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
 		},
 		"parameters": []map[string]any{
 			{"key": "SITE_LABEL", "scope": "environment", "value": chineseVal},
@@ -257,7 +257,7 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 		"product":   "b01-upg",
 		"versionId": upgV2.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "echo-svc", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+			{"serviceName": "echo-svc", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
 		},
 		"parameters": []map[string]any{
 			{"key": "SITE_LABEL", "scope": "environment", "value": longVal},

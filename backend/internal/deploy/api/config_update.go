@@ -112,7 +112,7 @@ func configPath(e stepErrors) string {
 func (s *Service) configWriteFields(r *http.Request, actor string, steps []TemplateStep, defs []TemplateParam, component bool) ([]httpx.FieldError, error) {
 	var fields httpx.FieldErrors
 	var db *sql.DB
-	binding := configupdate.Binding{Env: r.PathValue("project"), Actor: actor}
+	binding := configupdate.Binding{Env: r.PathValue("environment"), Actor: actor}
 	for i := range steps {
 		st := &steps[i]
 		if st.Type != configupdate.Type {
@@ -268,7 +268,7 @@ func (s *Service) validateConfigRetry(r *http.Request, db *sql.DB, app string, r
 		if hoststep.Fields(st.ExecutorType) != nil {
 			tx, err := db.BeginTx(r.Context(), nil)
 			if err == nil {
-				err = hostaction.Recheck(r.Context(), tx, r.PathValue("project"), app, run.Actor, execution.StepSpec{Key: st.StepKey, ExecutorType: st.ExecutorType, Input: st.Input})
+				err = hostaction.Recheck(r.Context(), tx, r.PathValue("environment"), app, run.Actor, execution.StepSpec{Key: st.StepKey, ExecutorType: st.ExecutorType, Input: st.Input})
 				tx.Rollback()
 			}
 			if err != nil {
@@ -276,7 +276,7 @@ func (s *Service) validateConfigRetry(r *http.Request, db *sql.DB, app string, r
 			}
 			continue
 		}
-		b := configupdate.Binding{Env: r.PathValue("project"), App: app, Actor: run.Actor, Step: st.StepKey}
+		b := configupdate.Binding{Env: r.PathValue("environment"), App: app, Actor: run.Actor, Step: st.StepKey}
 		if configupdate.CanWrite(r.Context(), s.ControlDB, b.Env, b.Actor, true) != nil ||
 			configupdate.ValidateSnapshot(r.Context(), s.ControlDB, db, s.ConfigCredentialKey, b, st.Input) != nil {
 			fields.Add(fmt.Sprintf("steps[%d].config.configs", st.Position), "配置项、原执行人权限或修订已变化，请重新核对后建栈")

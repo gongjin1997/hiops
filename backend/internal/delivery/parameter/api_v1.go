@@ -127,7 +127,7 @@ type ParamHistoryItem struct {
 	CreatedAt   time.Time `json:"createdAt" label:"变更时间"`
 }
 
-// API serves canonical /api/v1/environments/{project}/delivery/params/* routes (P5-24 G04 & K02).
+// API serves canonical /api/v1/environments/{environment}/delivery/params/* routes (P5-24 G04 & K02).
 type API struct {
 	ControlDB     *sql.DB
 	CredentialKey string
@@ -148,103 +148,90 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 
 	// Environment (global) parameters
 	reg(httpx.RouteSpec{
-		Method: http.MethodGet, Pattern: "/environments/{project}/delivery/params/global", Response: struct {
+		Method: http.MethodGet, Pattern: "/environments/{environment}/delivery/params/global", Response: struct {
 			Items     []GlobalParamView `json:"items"`
 			Total     int               `json:"total"`
 			Truncated bool              `json:"truncated"`
 		}{},
-		Permission: perm.PermDeliveryParamRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "listDeliveryGlobalParams", Summary: "查询工程环境参数列表",
+		Permission: perm.PermDeliveryParamRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "listDeliveryGlobalParams", Summary: "查询工程环境参数列表",
 	}, a.handleListGlobal)
 	reg(httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/environments/{project}/delivery/params/global",
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "delivery", OperationID: "createDeliveryGlobalParam", Summary: "新增或更新工程环境参数",
+		Method: http.MethodPost, Pattern: "/environments/{environment}/delivery/params/global",
+		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "createDeliveryGlobalParam", Summary: "新增或更新工程环境参数",
 		Request: GlobalParamInput{}, Response: GlobalParamView{},
 	}, a.handleCreateGlobal)
 	reg(httpx.RouteSpec{
-		Method: http.MethodPut, Pattern: "/environments/{project}/delivery/params/global/{id}",
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "updateDeliveryGlobalParam", Summary: "修改工程环境参数",
+		Method: http.MethodPut, Pattern: "/environments/{environment}/delivery/params/global/{id}",
+		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "updateDeliveryGlobalParam", Summary: "修改工程环境参数",
 		Request: GlobalParamInput{}, Response: GlobalParamView{},
 	}, a.handleUpdateGlobal)
 	reg(httpx.RouteSpec{
-		Method: http.MethodDelete, Pattern: "/environments/{project}/delivery/params/global/{id}", Response: struct {
+		Method: http.MethodDelete, Pattern: "/environments/{environment}/delivery/params/global/{id}", Response: struct {
 			Deleted bool   `json:"deleted"`
 			Id      string `json:"id"`
 		}{},
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "deleteDeliveryGlobalParam", Summary: "删除工程环境参数",
+		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "deleteDeliveryGlobalParam", Summary: "删除工程环境参数",
 	}, a.handleDeleteGlobal)
 	reg(httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/environments/{project}/delivery/params/global/import", Response: struct {
+		Method: http.MethodPost, Pattern: "/environments/{environment}/delivery/params/global/import", Response: struct {
 			Imported int `json:"imported"`
 		}{},
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "delivery", OperationID: "importDeliveryGlobalParams", Summary: "批量导入工程环境参数",
+		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "importDeliveryGlobalParams", Summary: "批量导入工程环境参数",
 		Request: GlobalParamImportRequest{},
 	}, a.handleImportGlobal)
 	reg(httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/environments/{project}/delivery/params/global/{id}/reveal",
-		Permission: perm.PermDeliveryParamReveal, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "revealDeliveryGlobalParam", Summary: "查看加密环境参数明文并记录审计",
+		Method: http.MethodPost, Pattern: "/environments/{environment}/delivery/params/global/{id}/reveal",
+		Permission: perm.PermDeliveryParamReveal, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "revealDeliveryGlobalParam", Summary: "查看加密环境参数明文并记录审计",
 		Request: RevealParamRequest{}, Response: RevealParamResponse{},
 	}, a.handleRevealGlobal)
 
 	// Service parameters
 	reg(httpx.RouteSpec{
-		Method: http.MethodGet, Pattern: "/environments/{project}/delivery/params/services", Response: struct {
+		Method: http.MethodGet, Pattern: "/environments/{environment}/delivery/params/services", Response: struct {
 			Items     []ServiceParamView `json:"items"`
 			Total     int                `json:"total"`
 			Truncated bool               `json:"truncated"`
 		}{},
-		Permission: perm.PermDeliveryParamRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "listDeliveryServiceParams", Summary: "查询工程服务参数列表",
+		Permission: perm.PermDeliveryParamRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "listDeliveryServiceParams", Summary: "查询工程服务参数列表",
 	}, a.handleListService)
 	reg(httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/environments/{project}/delivery/params/services",
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "delivery", OperationID: "createDeliveryServiceParam", Summary: "新增工程服务参数",
+		Method: http.MethodPost, Pattern: "/environments/{environment}/delivery/params/services",
+		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "createDeliveryServiceParam", Summary: "新增工程服务参数",
 		Request: ServiceParamInput{}, Response: ServiceParamView{},
 	}, a.handleCreateService)
 	reg(httpx.RouteSpec{
-		Method: http.MethodPut, Pattern: "/environments/{project}/delivery/params/services/{id}",
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "updateDeliveryServiceParam", Summary: "修改工程服务参数",
+		Method: http.MethodPut, Pattern: "/environments/{environment}/delivery/params/services/{id}",
+		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "updateDeliveryServiceParam", Summary: "修改工程服务参数",
 		Request: ServiceParamInput{}, Response: ServiceParamView{},
 	}, a.handleUpdateService)
 	reg(httpx.RouteSpec{
-		Method: http.MethodDelete, Pattern: "/environments/{project}/delivery/params/services/{id}", Response: struct {
+		Method: http.MethodDelete, Pattern: "/environments/{environment}/delivery/params/services/{id}", Response: struct {
 			Deleted bool   `json:"deleted"`
 			Id      string `json:"id"`
 		}{},
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "deleteDeliveryServiceParam", Summary: "删除工程服务参数",
+		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "deleteDeliveryServiceParam", Summary: "删除工程服务参数",
 	}, a.handleDeleteService)
 	reg(httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/environments/{project}/delivery/params/services/import", Response: struct {
+		Method: http.MethodPost, Pattern: "/environments/{environment}/delivery/params/services/import", Response: struct {
 			Imported int `json:"imported"`
 		}{},
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "delivery", OperationID: "importDeliveryServiceParams", Summary: "批量导入工程服务参数",
+		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "importDeliveryServiceParams", Summary: "批量导入工程服务参数",
 		Request: ServiceParamImportRequest{},
 	}, a.handleImportService)
 	reg(httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/environments/{project}/delivery/params/services/{id}/reveal",
-		Permission: perm.PermDeliveryParamReveal, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "revealDeliveryServiceParam", Summary: "查看加密服务参数明文并记录审计",
+		Method: http.MethodPost, Pattern: "/environments/{environment}/delivery/params/services/{id}/reveal",
+		Permission: perm.PermDeliveryParamReveal, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "revealDeliveryServiceParam", Summary: "查看加密服务参数明文并记录审计",
 		Request: RevealParamRequest{}, Response: RevealParamResponse{},
 	}, a.handleRevealService)
 
 	// Unified parameter history
 	reg(httpx.RouteSpec{
-		Method: http.MethodGet, Pattern: "/environments/{project}/delivery/params/history", Response: struct {
+		Method: http.MethodGet, Pattern: "/environments/{environment}/delivery/params/history", Response: struct {
 			Items []ParamHistoryItem `json:"items"`
 			Next  string             `json:"next"`
 			Total int                `json:"total"`
 		}{},
-		Permission: perm.PermDeliveryParamRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "listDeliveryParamHistory", Summary: "查询工程参数变更历史",
+		Permission: perm.PermDeliveryParamRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "listDeliveryParamHistory", Summary: "查询工程参数变更历史",
 	}, a.handleListHistory)
 }
 
@@ -292,7 +279,7 @@ func (a API) recordHistory(ctx context.Context, item ParamHistoryItem) {
 	// D-02: the change itself has committed by now; a lost history row is
 	// logged instead of silently dropped (values never reach the log).
 	if _, err := a.ControlDB.ExecContext(ctx, `INSERT INTO delivery_param_history(
- id, env_id, category, scope, service_name, param_key, action, old_value, new_value, sensitive, description, actor_id, actor_name, created_at
+ id, environment_id, category, scope, service_name, param_key, action, old_value, new_value, sensitive, description, actor_id, actor_name, created_at
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now())`,
 		item.ID, item.EnvID, item.Category, item.Scope, item.ServiceName, item.ParamKey,
 		item.Action, item.OldValue, item.NewValue, item.Sensitive, item.Description, item.ActorID, item.ActorName); err != nil {
@@ -372,7 +359,7 @@ func (a API) handleListGlobal(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	db, cleanup, ok := a.openEnv(w, r, project)
 	if !ok {
 		return
@@ -533,7 +520,7 @@ func (a API) handleCreateGlobal(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	var in GlobalParamInput
 	if !httpx.DecodeLimit(w, r, &in, 256<<10) {
 		return
@@ -580,7 +567,7 @@ func (a API) handleUpdateGlobal(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	id := strings.TrimSpace(r.PathValue("id"))
 	var in GlobalParamInput
 	if !httpx.DecodeLimit(w, r, &in, 256<<10) {
@@ -632,7 +619,7 @@ func (a API) handleDeleteGlobal(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	id := strings.TrimSpace(r.PathValue("id"))
 	db, cleanup, ok := a.openEnv(w, r, project)
 	if !ok {
@@ -670,7 +657,7 @@ func (a API) handleImportGlobal(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	var req GlobalParamImportRequest
 	if !httpx.DecodeLimit(w, r, &req, 4<<20) {
 		return
@@ -736,7 +723,7 @@ func (a API) handleRevealGlobal(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	id := strings.TrimSpace(r.PathValue("id"))
 	var req RevealParamRequest
 	if r.Body != nil && r.ContentLength != 0 {
@@ -771,7 +758,7 @@ func (a API) handleListService(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	db, cleanup, ok := a.openEnv(w, r, project)
 	if !ok {
 		return
@@ -936,7 +923,7 @@ func (a API) handleCreateService(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	var in ServiceParamInput
 	if !httpx.DecodeLimit(w, r, &in, 256<<10) {
 		return
@@ -983,7 +970,7 @@ func (a API) handleUpdateService(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	id := strings.TrimSpace(r.PathValue("id"))
 	var in ServiceParamInput
 	if !httpx.DecodeLimit(w, r, &in, 256<<10) {
@@ -1035,7 +1022,7 @@ func (a API) handleDeleteService(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	id := strings.TrimSpace(r.PathValue("id"))
 	db, cleanup, ok := a.openEnv(w, r, project)
 	if !ok {
@@ -1073,7 +1060,7 @@ func (a API) handleImportService(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	var req ServiceParamImportRequest
 	if !httpx.DecodeLimit(w, r, &req, 4<<20) {
 		return
@@ -1139,7 +1126,7 @@ func (a API) handleRevealService(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	id := strings.TrimSpace(r.PathValue("id"))
 	var req RevealParamRequest
 	if r.Body != nil && r.ContentLength != 0 {
@@ -1174,7 +1161,7 @@ func (a API) handleListHistory(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	category := strings.TrimSpace(r.URL.Query().Get("category"))
 	key := strings.TrimSpace(r.URL.Query().Get("key"))
 	svc := strings.TrimSpace(r.URL.Query().Get("serviceName"))
@@ -1192,7 +1179,7 @@ func (a API) handleListHistory(w http.ResponseWriter, r *http.Request) {
 		At time.Time `json:"at"`
 		ID string    `json:"id"`
 	}
-	where := "WHERE env_id=$1"
+	where := "WHERE environment_id=$1"
 	args := []any{project}
 	if category != "" {
 		args = append(args, category)
@@ -1218,7 +1205,7 @@ func (a API) handleListHistory(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	args = append(args, pg.Limit+1)
-	rows, err := a.ControlDB.QueryContext(r.Context(), `SELECT id, env_id, category, scope, service_name, param_key, action,
+	rows, err := a.ControlDB.QueryContext(r.Context(), `SELECT id, environment_id, category, scope, service_name, param_key, action,
  old_value, new_value, sensitive, description, actor_id, actor_name, created_at
  FROM delivery_param_history `+where+` ORDER BY created_at DESC, id DESC LIMIT $`+fmt.Sprintf("%d", len(args)), args...)
 	if err != nil {
@@ -1259,7 +1246,7 @@ func (a API) handleListHistory(w http.ResponseWriter, r *http.Request) {
 
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "delivery_parameter_status", Operations: map[string]openapi.OperationOverride{
-		"POST /environments/{project}/delivery/params/global":   {SuccessStatus: "201"},
-		"POST /environments/{project}/delivery/params/services": {SuccessStatus: "201"},
+		"POST /environments/{environment}/delivery/params/global":   {SuccessStatus: "201"},
+		"POST /environments/{environment}/delivery/params/services": {SuccessStatus: "201"},
 	}})
 }

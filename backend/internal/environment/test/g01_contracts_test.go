@@ -78,45 +78,44 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 	}
 
 	jsonWriteRoutes := map[string]string{
-		"POST /environments/{project}/settings/commands":  "EnvSettingsCommandRequest",
-		"POST /session/environment":                       "EnvSessionSelectRequest",
-		"POST /system/environments":                       "EnvSystemCreateRequest",
-		"PATCH /system/environments/{env}":                "EnvSystemUpdateRequest",
-		"PUT /system/environments/{env}/members/{user}":   "EnvMemberSetRequest",
-		"PUT /system/environments/{env}/registry":         "EnvRegistrySettingsRequest",
-		"PUT /system/integrations/{kind}":                 "EnvIntegrationWriteRequest",
-		"PUT /environments/{project}/integrations/{kind}": "EnvIntegrationWriteRequest",
-		"PUT /system/settings/security":                   "SecuritySettingsInput",
-		"PUT /system/settings/runtime":                    "RuntimeSettingsInput",
-		"PUT /system/settings/retention":                  "EnvRetentionSettingsInput",
-		"PUT /system/settings/site":                       "SiteSettingsInput",
+		"PUT /environments/{environment}/applications/{slug}":   "ApplicationSaveRequest",
+		"POST /session/environment":                             "EnvSessionSelectRequest",
+		"POST /system/environments":                             "EnvSystemCreateRequest",
+		"PATCH /system/environments/{environment}":              "EnvSystemUpdateRequest",
+		"PUT /system/environments/{environment}/members/{user}": "EnvMemberSetRequest",
+		"PUT /system/environments/{environment}/registry":       "EnvRegistrySettingsRequest",
+		"PUT /system/integrations/{kind}":                       "EnvIntegrationWriteRequest",
+		"PUT /environments/{environment}/integrations/{kind}":   "EnvIntegrationWriteRequest",
+		"PUT /system/settings/security":                         "SecuritySettingsInput",
+		"PUT /system/settings/runtime":                          "RuntimeSettingsInput",
+		"PUT /system/settings/retention":                        "EnvRetentionSettingsInput",
+		"PUT /system/settings/site":                             "SiteSettingsInput",
 	}
 	nonJSONOrBodylessWriteRoutes := map[string]bool{
-		"POST /system/integrations/{kind}/test":                 true,
-		"POST /environments/{project}/integrations/{kind}/test": true,
-		"PUT /system/environments/{env}/delivery-files/content": true,
+		"POST /system/integrations/{kind}/test":                         true,
+		"POST /environments/{environment}/integrations/{kind}/test":     true,
+		"PUT /system/environments/{environment}/delivery-files/content": true,
 	}
 	allTitledRoutes := []string{
 		"GET /environments",
-		"GET /environments/{project}/settings",
-		"GET /environments/{project}/applications",
-		"GET /environments/{project}/deployment-targets",
+		"GET /environments/{environment}/settings",
+		"GET /environments/{environment}/applications",
 		"GET /system/environments",
-		"GET /system/environments/{env}",
-		"GET /system/environments/{env}/members",
-		"GET /system/environments/{env}/members/lookup",
-		"DELETE /system/environments/{env}/members/{user}",
-		"GET /system/environments/{env}/delivery-files",
-		"GET /system/environments/{env}/delivery-files/content",
-		"DELETE /system/environments/{env}/delivery-files/content",
-		"GET /system/environments/{env}/registry",
+		"GET /system/environments/{environment}",
+		"GET /system/environments/{environment}/members",
+		"GET /system/environments/{environment}/members/lookup",
+		"DELETE /system/environments/{environment}/members/{user}",
+		"GET /system/environments/{environment}/delivery-files",
+		"GET /system/environments/{environment}/delivery-files/content",
+		"DELETE /system/environments/{environment}/delivery-files/content",
+		"GET /system/environments/{environment}/registry",
 		"GET /system/integrations",
 		"GET /system/integrations/status",
 		"GET /system/integrations/{kind}",
 		"DELETE /system/integrations/{kind}",
-		"GET /environments/{project}/integrations",
-		"GET /environments/{project}/integrations/{kind}",
-		"DELETE /environments/{project}/integrations/{kind}",
+		"GET /environments/{environment}/integrations",
+		"GET /environments/{environment}/integrations/{kind}",
+		"DELETE /environments/{environment}/integrations/{kind}",
 		"GET /system/settings",
 		"GET /system/settings/security",
 		"GET /system/settings/runtime",
@@ -150,10 +149,10 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 			}
 			ref := body["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)["$ref"]
 			switch key {
-			case "POST /environments/{project}/settings/commands":
+			case "PUT /environments/{environment}/applications/{slug}":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
-					[]string{"action"},
-					[]string{"action", "slug", "name", "description", "revision", "protected", "archived"},
+					[]string{"name"},
+					[]string{"name", "description", "revision", "archived"},
 					nil)
 			case "POST /session/environment":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
@@ -163,19 +162,19 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 			case "POST /system/environments":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
 					[]string{"name"},
-					[]string{"localDeploymentParameters", "protected", "maintenanceReadOnly", "defaultTarget", "name", "class", "description", "stageRoot", "revision"},
+					[]string{"localDeploymentParameters", "maintenanceReadOnly", "name", "class", "description", "stageRoot", "revision"},
 					nil)
-			case "PATCH /system/environments/{env}":
+			case "PATCH /system/environments/{environment}":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
 					nil,
-					[]string{"localDeploymentParameters", "protected", "maintenanceReadOnly", "defaultTarget", "name", "class", "description", "stageRoot", "revision"},
+					[]string{"localDeploymentParameters", "maintenanceReadOnly", "name", "class", "description", "stageRoot", "revision"},
 					nil)
-			case "PUT /system/environments/{env}/members/{user}":
+			case "PUT /system/environments/{environment}/members/{user}":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
 					nil,
 					[]string{"role", "level"},
 					nil)
-			case "PUT /system/environments/{env}/registry":
+			case "PUT /system/environments/{environment}/registry":
 				props := assertEnvSchemaFields(t, doc, ref, wantSchema,
 					[]string{"url", "namespace", "mode", "revision"},
 					[]string{"url", "namespace", "mode", "tokenRealm", "allowInsecureHttp", "caCertPem", "revision", "credentials"},
@@ -185,7 +184,7 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 					nil,
 					[]string{"username", "password", "token", "regionalProject", "accessKey", "secretKey"},
 					[]string{"password", "token", "accessKey", "secretKey"})
-			case "PUT /system/integrations/{kind}", "PUT /environments/{project}/integrations/{kind}":
+			case "PUT /system/integrations/{kind}", "PUT /environments/{environment}/integrations/{kind}":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
 					nil,
 					[]string{"enabled", "config", "credentials"},
@@ -394,19 +393,19 @@ func TestEnvironmentHandlerDecodeAndValidationG05(t *testing.T) {
 		return rec
 	}
 
-	// 1. POST /environments/{project}/settings/commands rejects unknown action with G05 field error.
-	assertEnvFieldErrors(t, doReq(http.MethodPost, "/api/v1/environments/main/settings/commands", `{"action":"invalid"}`), "action")
-	if rec := doReq(http.MethodPost, "/api/v1/environments/main/settings/commands", `{"action":"app","unknownField":1}`); rec.Code != http.StatusBadRequest {
-		t.Fatalf("settings/commands unknown field status = %d, want 400", rec.Code)
+	// 1. PUT /environments/{environment}/applications/{slug} checks the slug and the name, and knows its fields.
+	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/environments/main/applications/-bad", `{"name":""}`), "slug", "name")
+	if rec := doReq(http.MethodPut, "/api/v1/environments/main/applications/orders", `{"name":"订单","unknownField":1}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("application unknown field status = %d, want 400", rec.Code)
 	}
 
 	// 2. POST /session/environment requires environmentId.
 	assertEnvFieldErrors(t, doReq(http.MethodPost, "/api/v1/session/environment", `{"environmentId":""}`), "environmentId")
 
-	// 3. POST /system/environments validates name, class, defaultTarget, and stageRoot.
-	assertEnvFieldErrors(t, doReq(http.MethodPost, "/api/v1/system/environments", `{"name":"","class":"invalid","defaultTarget":"invalid","stageRoot":"relative/path"}`), "name", "class", "defaultTarget", "stageRoot")
+	// 3. POST /system/environments validates name, class and stageRoot.
+	assertEnvFieldErrors(t, doReq(http.MethodPost, "/api/v1/system/environments", `{"name":"","class":"invalid","stageRoot":"relative/path"}`), "name", "class", "stageRoot")
 
-	// 4. PATCH /system/environments/{env} rejects empty patch with 422 and unknown field with 400.
+	// 4. PATCH /system/environments/{environment} rejects empty patch with 422 and unknown field with 400.
 	if rec := doReq(http.MethodPatch, "/api/v1/system/environments/prod", `{}`); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("PATCH /system/environments empty patch status = %d, want 422; body=%s", rec.Code, rec.Body.String())
 	}
@@ -414,11 +413,11 @@ func TestEnvironmentHandlerDecodeAndValidationG05(t *testing.T) {
 		t.Fatalf("PATCH /system/environments unknown field status = %d, want 400; body=%s", rec.Code, rec.Body.String())
 	}
 
-	// 5. PUT /system/environments/{env}/members/{user} validates role/level.
+	// 5. PUT /system/environments/{environment}/members/{user} validates role/level.
 	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/environments/prod/members/u-1", `{"role":"superuser"}`), "level")
 	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/environments/prod/members/u-1", `{"level":"L9"}`), "level")
 
-	// 6. PUT /system/environments/{env}/registry validates revision, url/namespace, mode, and caCertPem.
+	// 6. PUT /system/environments/{environment}/registry validates revision, url/namespace, mode, and caCertPem.
 	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/environments/prod/registry", `{"url":"https://registry.example.com","namespace":"release","mode":"anonymous"}`), "revision")
 	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/environments/prod/registry", `{"url":"https://registry.example.com","namespace":"","mode":"anonymous","revision":0}`), "url")
 	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/environments/prod/registry", `{"url":"https://registry.example.com","namespace":"release","mode":"unknown","revision":0}`), "mode")

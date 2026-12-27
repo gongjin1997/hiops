@@ -242,7 +242,7 @@ func TestDBIntegrationObjectStoreLiveWithoutFileSettings(t *testing.T) {
 	if err := db.QueryRow(`SELECT namespace FROM env_storages WHERE environment_id='main'`).Scan(&space); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO `+space+`.software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source)
+	if _, err := db.Exec(`INSERT INTO `+space+`.software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source)
  VALUES('sample','main','main','release','sample','1.0','sample.txt',$1,$2,'object_store','deploy-bucket/main/files/sample.txt','Release')`, digest, len(payload)); err != nil {
 		t.Fatal(err)
 	}

@@ -20,31 +20,30 @@ func init() {
 		Name: "release_api_v1", Reflected: reflected,
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
-			"GET /environments/{project}/releases": {ResponseTypes: []any{[]ReleaseRecord{}, releasePage{}}, QueryParameters: []map[string]any{
+			"GET /environments/{environment}/releases": {ResponseTypes: []any{[]ReleaseRecord{}, releasePage{}}, QueryParameters: []map[string]any{
 				openapi.StringParameter("query", "paged", "只要包含该键即返回 items 和 next，省略时直接返回数组", false),
 				openapi.StringParameter("query", "before", "上一页的 next", false),
 				openapi.StringParameter("query", "status", "queued、running、cancelled、failed 或 succeeded", false),
 				openapi.StringParameter("query", "application", "应用标识", false),
-				openapi.StringParameter("query", "environment", "部署目标", false),
 				openapi.StringParameter("query", "q", "检索词", false),
 				{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "default": 200}},
 			}},
-			"POST /environments/{project}/artifacts":                    {SuccessStatus: "201"},
-			"GET /environments/{project}/artifacts/{artifact}/download": {SuccessMediaTypes: []string{"application/octet-stream"}},
-			"POST /environments/{project}/releases": {
+			"POST /environments/{environment}/artifacts":                    {SuccessStatus: "201"},
+			"GET /environments/{environment}/artifacts/{artifact}/download": {SuccessMediaTypes: []string{"application/octet-stream"}},
+			"POST /environments/{environment}/releases": {
 				AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(false)},
 				RequestSchema: "ReleaseInput",
 				SuccessStatus: "201",
 			},
-			"POST /environments/{project}/releases/{release}/retry": {
+			"POST /environments/{environment}/releases/{release}/retry": {
 				RequestSchema:       "ReleaseActionConfirmRequest",
 				RequestBodyOptional: true, SuccessStatus: "201", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(false)},
 			},
-			"POST /environments/{project}/releases/{release}/rollback": {
+			"POST /environments/{environment}/releases/{release}/rollback": {
 				RequestSchema:       "ReleaseActionConfirmRequest",
 				RequestBodyOptional: true, SuccessStatus: "201", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(false)},
 			},
-			"GET /environments/{project}/releases/{release}/events": {
+			"GET /environments/{environment}/releases/{release}/events": {
 				Summary:           "获取软件发布事件列表或事件流",
 				SuccessMediaTypes: []string{"application/json", "text/event-stream"},
 				ResponseTypes: []any{struct {
@@ -59,15 +58,15 @@ func init() {
 					openapi.StringParameter("query", "after", "上次接收的事件编号", false),
 				},
 			},
-			"POST /environments/{project}/nodes": {
+			"POST /environments/{environment}/nodes": {
 				RequestSchema: "ReleaseNodeCreateRequest",
 				SuccessStatus: "201",
 			},
-			"POST /environments/{project}/configs": {
+			"POST /environments/{environment}/configs": {
 				RequestSchema: "ReleaseConfigCreateRequest",
 				SuccessStatus: "201",
 			},
-			"PUT /environments/{project}/configs/{config}": {
+			"PUT /environments/{environment}/configs/{config}": {
 				RequestSchema: "ReleaseConfigUpdateRequest",
 			},
 		},

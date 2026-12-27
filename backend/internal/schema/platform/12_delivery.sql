@@ -115,7 +115,7 @@ CREATE INDEX ON delivery_version_files (version_id, service_name);
 
 -- 版本脚本在每个环境的审批。
 CREATE TABLE delivery_version_script_approvals (
- env_id text,
+ environment_id text,
  version_id text REFERENCES delivery_product_versions ON DELETE CASCADE,
  script_name text,
  sha256 text NOT NULL,
@@ -126,16 +126,15 @@ CREATE TABLE delivery_version_script_approvals (
  decided_by text NOT NULL DEFAULT '',
  comment text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY (env_id, version_id, script_name)
+ PRIMARY KEY (environment_id, version_id, script_name)
 );
 
 -- 现场每个服务装在哪、装几份。
 CREATE TABLE delivery_site_service_bindings (
  id text PRIMARY KEY,
- env_id text NOT NULL,
+ environment_id text NOT NULL,
  product text NOT NULL DEFAULT '',
  service_name text NOT NULL,
- target_environment text NOT NULL DEFAULT 'staging',
  hosts jsonb NOT NULL DEFAULT '[]',
  dynamic_group_id text NOT NULL DEFAULT '',
  replicas integer NOT NULL DEFAULT 1,
@@ -144,14 +143,14 @@ CREATE TABLE delivery_site_service_bindings (
  work_path text NOT NULL DEFAULT '',
  updated_by text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT now(),
- UNIQUE (env_id, product, service_name)
+ UNIQUE (environment_id, product, service_name)
 );
-CREATE INDEX ON delivery_site_service_bindings (env_id, product);
+CREATE INDEX ON delivery_site_service_bindings (environment_id, product);
 
 -- 现场填的参数值，敏感值加密。
 CREATE TABLE delivery_site_param_values (
  id text PRIMARY KEY,
- env_id text NOT NULL,
+ environment_id text NOT NULL,
  product text NOT NULL DEFAULT '',
  scope text NOT NULL DEFAULT 'environment' CHECK (scope IN ('environment','service')),
  service_name text NOT NULL DEFAULT '',
@@ -160,27 +159,27 @@ CREATE TABLE delivery_site_param_values (
  sensitive boolean NOT NULL DEFAULT false,
  updated_by text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT now(),
- UNIQUE (env_id, product, scope, service_name, param_key)
+ UNIQUE (environment_id, product, scope, service_name, param_key)
 );
-CREATE INDEX ON delivery_site_param_values (env_id, product);
+CREATE INDEX ON delivery_site_param_values (environment_id, product);
 
 -- 现场证书的到期时间。
 CREATE TABLE delivery_site_certificates (
  id text PRIMARY KEY,
- env_id text NOT NULL,
+ environment_id text NOT NULL,
  name text NOT NULL,
  service_name text NOT NULL DEFAULT '',
  subject text NOT NULL DEFAULT '',
  expires_at timestamptz NOT NULL,
  updated_by text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT now(),
- UNIQUE (env_id, name)
+ UNIQUE (environment_id, name)
 );
 
 -- 参数的修改经过。
 CREATE TABLE delivery_param_history (
  id text PRIMARY KEY,
- env_id text NOT NULL,
+ environment_id text NOT NULL,
  category text NOT NULL CHECK (category IN ('global','service','spec','site_plan')),
  scope text NOT NULL DEFAULT '',
  service_name text NOT NULL DEFAULT '',
@@ -194,12 +193,12 @@ CREATE TABLE delivery_param_history (
  actor_name text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX ON delivery_param_history (env_id, created_at DESC, id);
+CREATE INDEX ON delivery_param_history (environment_id, created_at DESC, id);
 
 -- 一次预检。
 CREATE TABLE delivery_precheck_runs (
  id text PRIMARY KEY,
- env_id text NOT NULL,
+ environment_id text NOT NULL,
  product text NOT NULL DEFAULT '',
  version_id text NOT NULL DEFAULT '',
  status text NOT NULL DEFAULT 'failed' CHECK (status IN ('passed','failed','waived')),
@@ -214,7 +213,7 @@ CREATE TABLE delivery_precheck_runs (
  project_id text NOT NULL DEFAULT '',
  services jsonb NOT NULL DEFAULT '[]'
 );
-CREATE INDEX ON delivery_precheck_runs (env_id, version_id, created_at DESC);
+CREATE INDEX ON delivery_precheck_runs (environment_id, version_id, created_at DESC);
 
 -- 预检里的每一项。
 CREATE TABLE delivery_precheck_items (
@@ -237,7 +236,7 @@ CREATE INDEX ON delivery_precheck_items (run_id, category, target_host);
 -- 交付工程。
 CREATE TABLE delivery_v2_projects (
  id text PRIMARY KEY,
- env_id text NOT NULL,
+ environment_id text NOT NULL,
  name text NOT NULL,
  product text NOT NULL,
  scenario text NOT NULL CHECK (scenario IN ('deploy','upgrade','scaleOut','dialingTest','rollback')),
@@ -258,9 +257,9 @@ CREATE TABLE delivery_v2_projects (
  finished_at timestamptz,
  param_snapshot_id text NOT NULL DEFAULT '',
  verify_run_id text NOT NULL DEFAULT '',
- UNIQUE (env_id, name)
+ UNIQUE (environment_id, name)
 );
-CREATE INDEX ON delivery_v2_projects (env_id, created_at DESC, id);
+CREATE INDEX ON delivery_v2_projects (environment_id, created_at DESC, id);
 CREATE INDEX ON delivery_v2_projects (product, target_version, created_at DESC);
 
 -- 工程执行时定下来的参数，加密。
@@ -278,7 +277,7 @@ CREATE INDEX ON delivery_v2_param_snapshots (project_id, created_at DESC, id);
 CREATE TABLE delivery_v2_plan_items (
  id text PRIMARY KEY,
  project_id text NOT NULL REFERENCES delivery_v2_projects ON DELETE CASCADE,
- env_id text NOT NULL,
+ environment_id text NOT NULL,
  seq integer NOT NULL DEFAULT 0,
  service_name text NOT NULL,
  target_key text NOT NULL,
@@ -325,7 +324,7 @@ CREATE INDEX ON delivery_v2_plan_items (project_id, seq, id);
 CREATE TABLE delivery_v2_step_waivers (
  id text PRIMARY KEY,
  project_id text NOT NULL REFERENCES delivery_v2_projects ON DELETE CASCADE,
- env_id text NOT NULL,
+ environment_id text NOT NULL,
  step_key text NOT NULL,
  plan_item_id text NOT NULL DEFAULT '',
  reason text NOT NULL,
@@ -339,7 +338,7 @@ CREATE INDEX ON delivery_v2_step_waivers (project_id, created_at);
 CREATE TABLE delivery_v2_events (
  seq bigserial PRIMARY KEY,
  project_id text NOT NULL REFERENCES delivery_v2_projects ON DELETE CASCADE,
- env_id text NOT NULL,
+ environment_id text NOT NULL,
  event_type text NOT NULL,
  step_key text NOT NULL DEFAULT '',
  status text NOT NULL DEFAULT '',
@@ -352,7 +351,7 @@ CREATE INDEX ON delivery_v2_events (project_id, seq);
 
 -- 现网台账：每个目标上跑的是哪个版本。
 CREATE TABLE delivery_live_inventory (
- env_id text,
+ environment_id text,
  service_name text,
  target_key text,
  target_kind text NOT NULL DEFAULT 'host' CHECK (target_kind IN ('host','container')),
@@ -373,14 +372,14 @@ CREATE TABLE delivery_live_inventory (
  last_check_status text NOT NULL DEFAULT '',
  last_check_at timestamptz,
  updated_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY (env_id, service_name, target_key)
+ PRIMARY KEY (environment_id, service_name, target_key)
 );
-CREATE INDEX ON delivery_live_inventory (env_id, product, service_name);
+CREATE INDEX ON delivery_live_inventory (environment_id, product, service_name);
 
 -- 台账外的变化，要人确认。
 CREATE TABLE delivery_live_inventory_events (
  id text PRIMARY KEY,
- env_id text NOT NULL,
+ environment_id text NOT NULL,
  target_key text NOT NULL,
  source_kind text NOT NULL CHECK (source_kind IN ('release','deploy_stack','ops_job','stack_ops','delivery_remove','k8s_drift')),
  run_id text NOT NULL DEFAULT '',
@@ -390,12 +389,12 @@ CREATE TABLE delivery_live_inventory_events (
  acknowledged_by text NOT NULL DEFAULT '',
  acknowledged_at timestamptz
 );
-CREATE INDEX ON delivery_live_inventory_events (env_id, target_key, at DESC) WHERE acknowledged_at IS NULL;
+CREATE INDEX ON delivery_live_inventory_events (environment_id, target_key, at DESC) WHERE acknowledged_at IS NULL;
 
 -- 容器服务的清单版本。
 CREATE TABLE delivery_k8s_manifest_revisions (
  id text PRIMARY KEY,
- env_id text NOT NULL,
+ environment_id text NOT NULL,
  service_name text NOT NULL,
  revision integer NOT NULL,
  status text NOT NULL CHECK (status IN ('active','pending','superseded','ignored')),
@@ -409,14 +408,14 @@ CREATE TABLE delivery_k8s_manifest_revisions (
  decided_by text NOT NULL DEFAULT '',
  decided_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
- UNIQUE (env_id, service_name, revision)
+ UNIQUE (environment_id, service_name, revision)
 );
-CREATE UNIQUE INDEX ON delivery_k8s_manifest_revisions (env_id, service_name) WHERE status = 'active';
-CREATE INDEX ON delivery_k8s_manifest_revisions (env_id, service_name, revision DESC);
+CREATE UNIQUE INDEX ON delivery_k8s_manifest_revisions (environment_id, service_name) WHERE status = 'active';
+CREATE INDEX ON delivery_k8s_manifest_revisions (environment_id, service_name, revision DESC);
 
 -- 集群里最后一次应用的清单。
 CREATE TABLE delivery_k8s_applied_snapshots (
- env_id text,
+ environment_id text,
  service_name text,
  revision_id text NOT NULL DEFAULT '',
  render_digest text NOT NULL DEFAULT '',
@@ -424,14 +423,14 @@ CREATE TABLE delivery_k8s_applied_snapshots (
  rendered_docs jsonb NOT NULL DEFAULT '[]',
  applied_run_id text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY (env_id, service_name)
+ PRIMARY KEY (environment_id, service_name)
 );
 
 -- 验收报告，生成后不能改。
 CREATE TABLE delivery_acceptance_reports (
  id text PRIMARY KEY,
  project_id text NOT NULL UNIQUE REFERENCES delivery_v2_projects ON DELETE CASCADE,
- env_id text NOT NULL,
+ environment_id text NOT NULL,
  product text NOT NULL,
  scenario text NOT NULL,
  version_id text NOT NULL DEFAULT '',
@@ -448,7 +447,7 @@ CREATE TABLE delivery_acceptance_reports (
  signed_at timestamptz,
  signoff_note text NOT NULL DEFAULT ''
 );
-CREATE INDEX ON delivery_acceptance_reports (env_id, accepted_at DESC);
+CREATE INDEX ON delivery_acceptance_reports (environment_id, accepted_at DESC);
 CREATE INDEX ON delivery_acceptance_reports (product, version, accepted_at DESC);
 
 CREATE FUNCTION hiops_delivery_report_immutable() RETURNS trigger LANGUAGE plpgsql AS $$

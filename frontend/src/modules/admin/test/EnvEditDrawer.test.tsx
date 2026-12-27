@@ -20,9 +20,7 @@ const env: SystemEnvironment = {
   class: 'development',
   description: '原说明',
   selected: false,
-  defaultTarget: 'development',
   localDeploymentParameters: false,
-  protected: false,
   maintenanceReadOnly: false,
   stageRoot: '/srv/stage',
   builtin: false,
@@ -253,7 +251,6 @@ it.each(['', ' /opt/stage// '])('新建路径 %s 按 POST 201 和详情 GET 200 
     description: '',
     revision: 1,
     class: 'custom',
-    defaultTarget: 'default',
     stageRoot: text ? '/opt/stage' : defaultRoot,
   }
   const { calls, onClose } = mount([ok(r, 201), ok(r)], null)

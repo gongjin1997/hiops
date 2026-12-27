@@ -139,13 +139,13 @@ func (s *Service) handleListAccountCandidates(w http.ResponseWriter, r *http.Req
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	envID := r.PathValue("project")
+	envID := r.PathValue("environment")
 	q, limit, cur, hasCur, ok := readAccountCandidatePagination(w, r, envID, actor)
 	if !ok {
 		return
 	}
 
-	where := "WHERE env_id=$1 AND deleted_at IS NULL"
+	where := "WHERE environment_id=$1 AND deleted_at IS NULL"
 	args := []any{envID}
 	if q != "" {
 		args = append(args, escapeAccountLikePattern(q))

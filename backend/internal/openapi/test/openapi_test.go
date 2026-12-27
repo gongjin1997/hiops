@@ -14,7 +14,7 @@ func TestOpenAPIBuildWriteOnlyAndTypeScriptGen(t *testing.T) {
 	specs := []httpx.RouteSpec{
 		{
 			Method:        "POST",
-			Pattern:       "/environments/{project}/executions",
+			Pattern:       "/environments/{environment}/executions",
 			Permission:    "deploy.stack:execute",
 			Scope:         httpx.ScopeEnvironment,
 			Idempotent:    true,
@@ -22,7 +22,7 @@ func TestOpenAPIBuildWriteOnlyAndTypeScriptGen(t *testing.T) {
 		},
 		{
 			Method:     "GET",
-			Pattern:    "/environments/{project}/executions/{id}/events",
+			Pattern:    "/environments/{environment}/executions/{id}/events",
 			Permission: "deploy.stack:read",
 			Scope:      httpx.ScopeEnvironment,
 			StreamSSE:  true,
@@ -72,19 +72,19 @@ func TestOpenAPIBuildWriteOnlyAndTypeScriptGen(t *testing.T) {
 	}
 
 	// Verify 202 Accepted, Idempotency-Key, and SSE text/event-stream metadata.
-	execOp := doc.Paths["/environments/{project}/executions"]["post"].(map[string]any)
+	execOp := doc.Paths["/environments/{environment}/executions"]["post"].(map[string]any)
 	resps := execOp["responses"].(map[string]any)
 	if _, ok := resps["202"]; !ok {
 		t.Fatalf("expected 202 response on async route, got %+v", resps)
 	}
-	sseOp := doc.Paths["/environments/{project}/executions/{id}/events"]["get"].(map[string]any)
+	sseOp := doc.Paths["/environments/{environment}/executions/{id}/events"]["get"].(map[string]any)
 	sseResp := sseOp["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)
 	if _, ok := sseResp["text/event-stream"]; !ok {
 		t.Fatalf("expected text/event-stream on SSE route, got %+v", sseResp)
 	}
 
 	ts := openapi.GenerateTypeScript(doc)
-	for _, want := range []string{"export interface ErrorEnvelope", "export interface CommandResult", "export interface APIPaths", "/** @writeOnly */", `"/environments/{project}/executions"`} {
+	for _, want := range []string{"export interface ErrorEnvelope", "export interface CommandResult", "export interface APIPaths", "/** @writeOnly */", `"/environments/{environment}/executions"`} {
 		if !strings.Contains(ts, want) {
 			t.Fatalf("generated TS missing %q", want)
 		}
@@ -95,7 +95,7 @@ func TestCheckISS24TyposDetectsLegacyMisspellings(t *testing.T) {
 	t.Parallel()
 
 	doc := openapi.Build([]httpx.RouteSpec{
-		{Method: "GET", Pattern: "/environments/{project}/deoloy", Permission: "deploy.stack:read", Scope: httpx.ScopeEnvironment},
+		{Method: "GET", Pattern: "/environments/{environment}/deoloy", Permission: "deploy.stack:read", Scope: httpx.ScopeEnvironment},
 	})
 	typos := openapi.CheckISS24Typos(doc)
 	if len(typos) == 0 {
@@ -109,7 +109,7 @@ func TestOpenAPIOperationOverrideStatusAndQueryParameters(t *testing.T) {
 	specs := []httpx.RouteSpec{
 		{
 			Method:     "POST",
-			Pattern:    "/environments/{project}/items/import",
+			Pattern:    "/environments/{environment}/items/import",
 			Permission: "delivery.project:write",
 			Scope:      httpx.ScopeEnvironment,
 			Idempotent: true,
@@ -126,7 +126,7 @@ func TestOpenAPIOperationOverrideStatusAndQueryParameters(t *testing.T) {
 	doc := openapi.Build(specs, openapi.Fragment{
 		Name: "test-override",
 		Operations: map[string]openapi.OperationOverride{
-			"post /environments/{project}/items/import": {
+			"post /environments/{environment}/items/import": {
 				Summary:       "覆盖摘要",
 				SuccessStatus: "201",
 			},
@@ -143,7 +143,7 @@ func TestOpenAPIOperationOverrideStatusAndQueryParameters(t *testing.T) {
 		},
 	})
 
-	postOp := doc.Paths["/environments/{project}/items/import"]["post"].(map[string]any)
+	postOp := doc.Paths["/environments/{environment}/items/import"]["post"].(map[string]any)
 	if postOp["summary"] != "覆盖摘要" {
 		t.Errorf("summary = %q, want 覆盖摘要", postOp["summary"])
 	}
@@ -182,7 +182,7 @@ func TestISS24NestedSchemasAndRequestParameters(t *testing.T) {
 		return object{"type": "object", "properties": object{name: object{"type": "string"}}}
 	}
 	doc := openapi.Document{
-		Paths: map[string]object{"/environments/{project}/items": {
+		Paths: map[string]object{"/environments/{environment}/items": {
 			"post": object{
 				"parameters": []object{{"name": "querAppConfig", "in": "query"}},
 				"requestBody": object{"content": object{"application/json": object{

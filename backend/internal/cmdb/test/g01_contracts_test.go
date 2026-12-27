@@ -48,11 +48,11 @@ func TestCMDBDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		required []string
 		optional bool
 	}{
-		"POST /environments/{project}/region-rules/reclassify/preview": {
+		"POST /environments/{environment}/region-rules/reclassify/preview": {
 			schema:   "CMDBRegionReclassifyRequest",
 			optional: true,
 		},
-		"POST /environments/{project}/region-rules/reclassify/apply": {
+		"POST /environments/{environment}/region-rules/reclassify/apply": {
 			schema:   "CMDBRegionReclassifyRequest",
 			optional: true,
 		},
@@ -76,20 +76,20 @@ func TestCMDBDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	cmdbRoutes := []struct {
 		method, path string
 	}{
-		{"GET", "/environments/{project}/region-rules"},
-		{"POST", "/environments/{project}/region-rules"},
-		{"PUT", "/environments/{project}/region-rules/{ruleId}"},
-		{"DELETE", "/environments/{project}/region-rules/{ruleId}"},
-		{"POST", "/environments/{project}/region-rules/reclassify/preview"},
-		{"POST", "/environments/{project}/region-rules/reclassify/apply"},
-		{"GET", "/environments/{project}/hosts"},
-		{"POST", "/environments/{project}/hosts"},
-		{"GET", "/environments/{project}/hosts/{hostId}"},
-		{"GET", "/environments/{project}/hosts/{hostId}/history"},
-		{"PUT", "/environments/{project}/hosts/{hostId}/lifecycle"},
-		{"GET", "/environments/{project}/hosts/{hostId}/requests"},
-		{"POST", "/environments/{project}/hosts/{hostId}/requests"},
-		{"POST", "/environments/{project}/hosts/{hostId}/requests/{requestId}/return"},
+		{"GET", "/environments/{environment}/region-rules"},
+		{"POST", "/environments/{environment}/region-rules"},
+		{"PUT", "/environments/{environment}/region-rules/{ruleId}"},
+		{"DELETE", "/environments/{environment}/region-rules/{ruleId}"},
+		{"POST", "/environments/{environment}/region-rules/reclassify/preview"},
+		{"POST", "/environments/{environment}/region-rules/reclassify/apply"},
+		{"GET", "/environments/{environment}/hosts"},
+		{"POST", "/environments/{environment}/hosts"},
+		{"GET", "/environments/{environment}/hosts/{hostId}"},
+		{"GET", "/environments/{environment}/hosts/{hostId}/history"},
+		{"PUT", "/environments/{environment}/hosts/{hostId}/lifecycle"},
+		{"GET", "/environments/{environment}/hosts/{hostId}/requests"},
+		{"POST", "/environments/{environment}/hosts/{hostId}/requests"},
+		{"POST", "/environments/{environment}/hosts/{hostId}/requests/{requestId}/return"},
 	}
 
 	for _, rt := range cmdbRoutes {
@@ -121,8 +121,8 @@ func TestCMDBDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	}
 
 	// 资产系统账号和“运维作业 › 执行账号”重复，旧资产清单并进了主机台账：接口文档里不再有这些路径和请求结构。
-	for _, path := range []string{"/environments/{project}/cmdb/system-accounts", "/environments/{project}/cmdb/system-accounts/{id}",
-		"/environments/{project}/inventory", "/environments/{project}/inventory/commands", "/environments/{project}/operations"} {
+	for _, path := range []string{"/environments/{environment}/cmdb/system-accounts", "/environments/{environment}/cmdb/system-accounts/{id}",
+		"/environments/{environment}/inventory", "/environments/{environment}/inventory/commands", "/environments/{environment}/operations"} {
 		if _, ok := doc.Paths[path]; ok {
 			t.Fatalf("removed path %s still in OpenAPI", path)
 		}

@@ -15,7 +15,7 @@ import (
 func TestFileStoreWriteContractsG01(t *testing.T) {
 	doc, specs := app.CollectOpenAPIWithSpecs()
 	const base = "/system/integrations/object-stores"
-	const binding = "/environments/{project}/integrations/storage-bindings/file_collect"
+	const binding = "/environments/{environment}/integrations/storage-bindings/file_collect"
 	routes := map[string]string{
 		"POST " + base:                   "createFileStore",
 		"PUT " + base + "/{store}":       "updateFileStore",

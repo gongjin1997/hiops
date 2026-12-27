@@ -34,37 +34,18 @@ func (a *Manager) serveServiceAction(ctx context.Context, claimPath string) erro
 	}
 	decoder := json.NewDecoder(io.LimitReader(response.Body, 16<<10))
 	decoder.DisallowUnknownFields()
-	var item *agentproto.LifecycleWork
-	if claimPath == agentproto.InstalledServicesClaimPath {
-		var payload struct {
-			Work *agentproto.LifecycleWork `json:"work"`
-		}
-		err = decoder.Decode(&payload)
-		if err == nil && decoder.Decode(new(any)) != io.EOF {
-			err = errors.New("已安装服务动作包含多余内容")
-		}
-		item = payload.Work
-	} else {
-		// Keep the legacy schema strict as the installed-service protocol evolves.
-		var payload struct {
-			Work *struct {
-				ID          string `json:"id"`
-				Lease       string `json:"lease"`
-				Action      string `json:"action"`
-				Application string `json:"application"`
-				Environment string `json:"environment"`
-			} `json:"work"`
-		}
-		err = decoder.Decode(&payload)
-		if w := payload.Work; w != nil {
-			item = &agentproto.LifecycleWork{ID: w.ID, Lease: w.Lease, Action: w.Action, Application: w.Application, Environment: w.Environment}
-		}
+	var payload struct {
+		Work *agentproto.LifecycleWork `json:"work"`
+	}
+	err = decoder.Decode(&payload)
+	if err == nil && decoder.Decode(new(any)) != io.EOF {
+		err = errors.New("本地服务动作包含多余内容")
 	}
 	response.Body.Close()
 	if err != nil {
 		return errors.New("本地服务动作格式无效")
 	}
-
+	item := payload.Work
 	if item == nil {
 		return nil
 	}
@@ -78,10 +59,10 @@ func (a *Manager) serveServiceAction(ctx context.Context, claimPath string) erro
 		}
 		out = a.ApplyInstalledService(ctx, item)
 	} else {
-		if !agentproto.ValidLifecycleAction(item.Action) {
+		if item.Installed != nil || !agentproto.ValidLifecycleAction(item.Action) {
 			return errors.New("本地服务动作无效")
 		}
-		state, actionErr := a.ApplyLifecycle(ctx, item.Application, item.Environment, item.Action)
+		state, actionErr := a.ApplyLifecycle(ctx, item.Application, item.Action)
 		out = agentproto.LifecycleResult{Lease: item.Lease, State: state, Success: actionErr == nil,
 			Uncertain: errors.Is(actionErr, errLifecycleUncertain)}
 	}

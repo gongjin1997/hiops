@@ -44,7 +44,7 @@ type RegionRule struct {
 	UpdatedAt          time.Time         `json:"updatedAt" label:"更新时间" desc:"规则最近更新时间（RFC3339）" required:"true"`
 }
 
-const columns = `id,project_id,name,priority,enabled,cidrs,hostname_patterns,labels,
+const columns = `id,environment_id,name,priority,enabled,cidrs,hostname_patterns,labels,
  target_region,target_security_zone,target_topology_node,description,created_by,created_at,updated_by,updated_at`
 
 // scan 读一条规则，列的顺序是 columns。
@@ -71,7 +71,7 @@ func (r *RegionRule) scan(row interface{ Scan(...any) error }) error {
 // Rules 按匹配顺序读出一个环境的规则：优先级小的在前，相同时先建的在前。
 func Rules(ctx context.Context, q catalog.Reader, env string, enabledOnly bool) ([]RegionRule, error) {
 	rows, err := q.QueryContext(ctx, `SELECT `+columns+` FROM cmdb_region_rules
- WHERE project_id=$1 AND (enabled OR NOT $2) ORDER BY priority,created_at,id`, env, enabledOnly)
+ WHERE environment_id=$1 AND (enabled OR NOT $2) ORDER BY priority,created_at,id`, env, enabledOnly)
 	if err != nil {
 		return nil, err
 	}

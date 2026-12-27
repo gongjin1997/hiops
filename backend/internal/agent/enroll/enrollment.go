@@ -109,7 +109,7 @@ func Stage(ctx context.Context, dir string, t agentproto.EnrollTicket, digest st
 	case err != nil:
 		return p, err
 	default:
-		if p.Server != t.Server || p.NodeID != t.NodeID || p.Name != t.Name || p.Environment != t.Environment || p.Address != t.Address {
+		if p.Server != t.Server || p.NodeID != t.NodeID || p.Name != t.Name || p.Address != t.Address {
 			return p, errors.New("该状态目录已经绑定另一台主机或另一个环境")
 		}
 		if p.ID != t.ID {

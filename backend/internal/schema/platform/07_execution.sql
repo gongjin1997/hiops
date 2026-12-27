@@ -3,7 +3,7 @@
 -- 一次运行。
 CREATE TABLE exec_runs (
  id text PRIMARY KEY,
- env_id text NOT NULL,
+ environment_id text NOT NULL,
  kind text NOT NULL,
  name text NOT NULL DEFAULT '',
  service_name text NOT NULL DEFAULT '',
@@ -26,10 +26,10 @@ CREATE TABLE exec_runs (
  finished_at timestamptz,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX ON exec_runs (env_id, created_at DESC, id DESC);
-CREATE UNIQUE INDEX ON exec_runs (env_id, idempotency_key) WHERE idempotency_key <> '';
-CREATE INDEX ON exec_runs (env_id, status, due) WHERE status IN ('pending','running','unconfirmed');
-CREATE INDEX ON exec_runs (env_id, source_ref) WHERE source_ref <> '';
+CREATE INDEX ON exec_runs (environment_id, created_at DESC, id DESC);
+CREATE UNIQUE INDEX ON exec_runs (environment_id, idempotency_key) WHERE idempotency_key <> '';
+CREATE INDEX ON exec_runs (environment_id, status, due) WHERE status IN ('pending','running','unconfirmed');
+CREATE INDEX ON exec_runs (environment_id, source_ref) WHERE source_ref <> '';
 
 -- 运行里的步骤，前置关系在 depends_on。
 CREATE TABLE exec_steps (
@@ -100,7 +100,7 @@ CREATE INDEX ON exec_attempts (target_id, attempt_no DESC);
 CREATE TABLE exec_events (
  seq bigserial PRIMARY KEY,
  run_id text NOT NULL REFERENCES exec_runs ON DELETE CASCADE,
- env_id text NOT NULL,
+ environment_id text NOT NULL,
  step_id text NOT NULL DEFAULT '',
  target_id text NOT NULL DEFAULT '',
  event_type text NOT NULL,
@@ -113,12 +113,12 @@ CREATE INDEX ON exec_events (run_id, seq);
 
 -- 正在被某次运行占用的目标。
 CREATE TABLE exec_target_locks (
- env_id text,
+ environment_id text,
  service_name text,
  target_key text,
  run_id text NOT NULL,
  owner_kind text NOT NULL DEFAULT 'kernel',
  acquired_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY (env_id, service_name, target_key)
+ PRIMARY KEY (environment_id, service_name, target_key)
 );
 CREATE INDEX ON exec_target_locks (run_id);

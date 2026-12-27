@@ -5,10 +5,7 @@ import { siteBoundary, wallTime } from '@/lib/format/calendar'
 import { resourceSummary, revisionLabel } from '../specFields'
 import R from '../planMessages.json'
 import { Plus } from 'lucide-react'
-import type { CandidateItem } from '@/api/schema'
-import { accessError, readCandidates } from '@/domain/EnvironmentCandidate/api'
 import { msg } from '@/i18n'
-import { candidates as C } from '@/i18n/zh-CN/features/candidates'
 import { HostPicker } from '@/domain/HostPicker/HostPicker'
 import { usePermissions, useSiteTimezone } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
@@ -64,7 +61,6 @@ import {
   Panel,
   PaneSection,
   PasswordInput,
-  RemoteSelect,
   RowActions,
   Select,
   Status,
@@ -97,42 +93,6 @@ function historyValue(row: ParamHistoryEntry, value?: string) {
   )
 }
 
-function TargetEnvironmentField({
-  id,
-  env,
-  canReadTargets,
-  value,
-  onChange,
-}: {
-  id?: string
-  env: string
-  canReadTargets: boolean
-  value?: string
-  onChange?: (next: string) => void
-}) {
-  const saved = value?.trim()
-  return (
-    <RemoteSelect<CandidateItem>
-      key={`${env}:${canReadTargets ? '1' : '0'}`}
-      id={id}
-      aria-label={P.target}
-      queryKey={[env, 'candidates', 'environment']}
-      fetchPage={(q, cursor, signal) => readCandidates(env, 'environment', q, cursor, signal)}
-      blockedText={!canReadTargets ? C.forbidden : undefined}
-      deniedText={accessError}
-      texts={{ failed: C.failed }}
-      clearable
-      placeholder={C.placeholder(C.environment)}
-      value={saved || undefined}
-      labels={saved ? { [saved]: saved } : undefined}
-      onChange={(next, item) => {
-        if (!next) onChange?.('')
-        else if (item && !item.disabled) onChange?.(item.id)
-      }}
-    />
-  )
-}
-
 export function ParamsPage() {
   const env = useRequiredEnvId()
   return <ParamsWorkspace key={env} env={env} />
@@ -144,7 +104,6 @@ function ParamsWorkspace({ env }: { env: string }) {
   const perms = usePermissions(env)
   const canWrite = !perms.error && perms.has('delivery.param:write')
   const canReveal = !perms.error && perms.has('delivery.param:reveal')
-  const canReadTargets = !perms.error && perms.has('env.settings:read')
   const confirm = useConfirm()
   const [revealed, setRevealed] = useState<{ key: string; value: string }>()
 
@@ -193,7 +152,6 @@ function ParamsWorkspace({ env }: { env: string }) {
   } | null>(null)
   const [bindingHosts, setBindingHosts] = useState<string[]>([])
   const [bindingForm] = Form.useForm<{
-    targetEnvironment?: string
     dynamicGroupId?: string
     replicas: number
     port?: number
@@ -386,7 +344,6 @@ function ParamsWorkspace({ env }: { env: string }) {
   const openBindingEditor = (serviceName: string, defaultReplicas: number) => {
     const cur = bindingBySvc.get(serviceName)
     bindingForm.setFieldsValue({
-      targetEnvironment: cur?.targetEnvironment || undefined,
       dynamicGroupId: cur?.dynamicGroupId || undefined,
       replicas: cur?.replicas || defaultReplicas || 1,
       port: cur?.port || undefined,
@@ -404,13 +361,11 @@ function ParamsWorkspace({ env }: { env: string }) {
       ...(cur ?? {
         product,
         serviceName: editBinding.serviceName,
-        targetEnvironment: '',
         hosts: [],
         replicas: 1,
       }),
       product,
       serviceName: editBinding.serviceName,
-      targetEnvironment: (v.targetEnvironment ?? '').trim(),
       hosts: bindingHosts,
       dynamicGroupId: v.dynamicGroupId || '',
       replicas: Number(v.replicas || 1),
@@ -1231,9 +1186,6 @@ function ParamsWorkspace({ env }: { env: string }) {
         onSubmit={() => void submitBinding()}
       >
         <Form form={bindingForm}>
-          <Form.Item name="targetEnvironment" label={P.target}>
-            <TargetEnvironmentField env={env} canReadTargets={canReadTargets} />
-          </Form.Item>
           <Form.Item label={P.hosts}>
             <HostPicker
               env={env}

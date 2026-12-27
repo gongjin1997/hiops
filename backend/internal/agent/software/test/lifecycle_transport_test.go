@@ -30,7 +30,7 @@ func TestLifecycleTransportReportsLocalServiceResult(t *testing.T) {
 		case agentproto.LifecycleClaimPath:
 			_ = json.NewEncoder(w).Encode(struct {
 				Work agentproto.LifecycleWork `json:"work"`
-			}{agentproto.LifecycleWork{ID: taskID, Lease: lease, Action: action, Application: "fixture", Environment: "staging"}})
+			}{agentproto.LifecycleWork{ID: taskID, Lease: lease, Action: action, Application: "fixture"}})
 		case agentproto.LifecycleResultPath + taskID:
 			var receipt agentproto.LifecycleResult
 			if err := json.NewDecoder(r.Body).Decode(&receipt); err != nil {
@@ -64,16 +64,15 @@ func TestLifecycleTransportReportsLocalServiceResult(t *testing.T) {
 			return nil, fmt.Errorf("unexpected local action: %v", args)
 		}
 	})
-	key := serviceKey{Application: "fixture", Environment: "staging"}
 	client := software.NewManagerForTest(
 		Options{NodeID: "fixture-node", Token: token},
 		server.URL, server.Client(),
-		map[serviceKey]servicePolicy{key: {Unit: localUnit, RestartSeconds: 1}},
+		map[string]servicePolicy{"fixture": {Unit: localUnit, RestartSeconds: 1}},
 		controller, nil,
 	)
 	cases := []struct {
 		name                string
-		controls            map[serviceKey]servicePolicy
+		controls            map[string]servicePolicy
 		rejectAfterDispatch bool
 		want                agentproto.LifecycleResult
 	}{

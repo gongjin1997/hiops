@@ -130,8 +130,8 @@ func TestUpdateConfigSingleBatchPostgres(t *testing.T) {
 	var ok bool
 	if err := db.QueryRow(`SELECT
  (SELECT count(*)=2 FROM config_items i JOIN config_item_histories h ON h.conf_id=i.id
- WHERE h.project_id=$1 AND h.environment=$1 AND h.tag='label' AND h.actor=$2 AND h.body->'value'=i.payload->'value')
- AND (SELECT count(*)=1 FROM audit_env_events WHERE project_id=$1 AND action='deploy.config.update' AND resource_id=$3 AND actor_id=$2 AND strpos(detail::text,$4)=0)
+ WHERE h.environment_id=$1 AND h.actor=$2 AND h.body->'value'=i.payload->'value')
+ AND (SELECT count(*)=1 FROM audit_env_events WHERE environment_id=$1 AND action='deploy.config.update' AND resource_id=$3 AND actor_id=$2 AND strpos(detail::text,$4)=0)
  AND (SELECT receipt_json->>'count'='2' AND strpos(receipt_json::text,$4)=0 FROM exec_targets WHERE id=$3)
  AND (SELECT input_json ? 'sealed' AND strpos(input_json::text,$4)=0 FROM exec_steps WHERE id=$5)`, h.EnvID, saved.CreatedBy, target.ID, value, step.ID).Scan(&ok); err != nil || !ok {
 		t.Fatal("history, audit, receipt or sealed input mismatch")

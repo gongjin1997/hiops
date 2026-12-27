@@ -122,7 +122,7 @@ func TestAuditReadResolvesDisplayNamePreservingRawIdentityAndSignaturePostgres(t
 
 	// Query environment audit logs (GET /api/v1/environments/main/audit-logs).
 	envReq := httptest.NewRequest(http.MethodGet, "/api/v1/environments/main/audit-logs?limit=20", nil)
-	envReq.SetPathValue("project", "main")
+	envReq.SetPathValue("environment", "main")
 	envRec := httptest.NewRecorder()
 	svc.ListEnvAuditLogs(envRec, envReq)
 	if envRec.Code != http.StatusOK {

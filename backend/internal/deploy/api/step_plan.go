@@ -53,7 +53,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 		known[d.Type] = listedStep(d)
 	}
 	var fields httpx.FieldErrors
-	env := r.PathValue("project")
+	env := r.PathValue("environment")
 	var databases map[string]bool
 	for i := range steps {
 		st := &steps[i]

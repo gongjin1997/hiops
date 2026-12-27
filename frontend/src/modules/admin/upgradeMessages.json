@@ -46,8 +46,6 @@
   "recheck": "请重新检测候选包并核对版本。",
   "badDetail": "详情编号与所选记录不一致，请重新读取。",
   "retry": "重新读取",
-  "environment": "所属环境",
-  "platform": "平台",
   "candidateSchema": "候选结构版本",
   "candidateBinary": "候选程序摘要",
   "candidateBundle": "发行包摘要",

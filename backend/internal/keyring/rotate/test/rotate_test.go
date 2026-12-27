@@ -42,8 +42,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 	after, fresh := connectionRing(t, "new", map[string]string{"new": newKey})
 	for _, q := range []string{
 		`INSERT INTO iam_users(id,username,name,password_hash) VALUES('u1','u1','u1','x')`,
-		`INSERT INTO env_targets(project_id,slug,name,protected,revision) VALUES('east','staging','staging',false,1) ON CONFLICT DO NOTHING`,
-		`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status) VALUES('proj','east','proj','prod','deploy','draft')`,
+		`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES('proj','east','proj','prod','deploy','draft')`,
 	} {
 		if _, err := db.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
@@ -70,21 +69,21 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 		"env_integrations.secret_enc": {filestore.SecretOwner("east", "k8s_cluster"), bytea,
 			`INSERT INTO env_integrations(scope,kind,secret_enc) VALUES('east','k8s_cluster',$1)`},
 		"env_database_connections.sealed": {dbconn.SecretOwner("east", "db1", "orders", "orders_db", "3"), bytea,
-			`INSERT INTO env_database_connections(id,env_id,name,dbname,sealed,revision,updated_by) VALUES('db1','east','orders','orders_db',$1,3,'u1')`},
+			`INSERT INTO env_database_connections(id,environment_id,name,dbname,sealed,revision,updated_by) VALUES('db1','east','orders','orders_db',$1,3,'u1')`},
 		"iam_sso_providers.secret_ciphertext": {sso.SecretOwner("oidc"), bytea,
 			`INSERT INTO iam_sso_providers(id,kind,secret_ciphertext) VALUES('sso','oidc',$1)`},
 		"iam_mfa.secret_ciphertext": {totp.SecretOwner("u1"), bytea,
 			`INSERT INTO iam_mfa(user_id,secret_ciphertext) VALUES('u1',$1)`},
 		"node_agents.script_signing_key_enc": {ops.ScriptKeyOwner("n1"), bytea,
-			`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,script_signing_key_enc) VALUES('n1','east','n1','staging','10.0.0.1','h1',$1)`},
+			`INSERT INTO node_agents(id,environment_id,name,address,token_hash,script_signing_key_enc) VALUES('n1','east','n1','10.0.0.1','h1',$1)`},
 		"node_agents.script_signing_key_prev_enc": {ops.PreviousScriptKeyOwner("n2"), bytea,
-			`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,script_signing_key_prev_enc) VALUES('n2','east','n2','staging','10.0.0.2','h2',$1)`},
+			`INSERT INTO node_agents(id,environment_id,name,address,token_hash,script_signing_key_prev_enc) VALUES('n2','east','n2','10.0.0.2','h2',$1)`},
 		"notification_channels.url_enc": {notification.URLOwner("c1"), bytea,
 			`INSERT INTO notification_channels(id,name,name_key,kind,enabled,purposes,url_enc) VALUES('c1','c1','c1','webhook',false,'{task}',$1)`},
 		"notification_channels.signing_enc": {notification.SigningOwner("c2"), bytea,
 			`INSERT INTO notification_channels(id,name,name_key,kind,enabled,purposes,signing_enc) VALUES('c2','c2','c2','webhook',false,'{task}',$1)`},
 		"delivery_site_param_values.value_text": {site.ParamSecretOwner("east", "prod", "DB_PASSWORD"), marked,
-			`INSERT INTO delivery_site_param_values(id,env_id,product,param_key,value_text,sensitive) VALUES('p1','east','prod','DB_PASSWORD',$1,true)`},
+			`INSERT INTO delivery_site_param_values(id,environment_id,product,param_key,value_text,sensitive) VALUES('p1','east','prod','DB_PASSWORD',$1,true)`},
 		"delivery_v2_param_snapshots.values_enc": {workflow.SnapshotSecretOwner("s1"), marked,
 			`INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES('s1','proj','d',$1)`},
 		"deploy_template_passwords.sealed": {deployapi.PasswordOwner("east", "tpl", "digest"), bytea,
@@ -109,7 +108,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 	}
 	// Values that are not sealed are not touched.
 	for _, q := range []string{
-		`INSERT INTO delivery_site_param_values(id,env_id,product,param_key,value_text) VALUES('p2','east','prod','PORT','8080')`,
+		`INSERT INTO delivery_site_param_values(id,environment_id,product,param_key,value_text) VALUES('p2','east','prod','PORT','8080')`,
 		`INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,appid,version_tag,version_time) VALUES('v2','PORT','8080','global','east','last',1)`,
 		`INSERT INTO config_items(id,payload) VALUES('i2','{"key":"PORT","value":"8080"}')`,
 	} {

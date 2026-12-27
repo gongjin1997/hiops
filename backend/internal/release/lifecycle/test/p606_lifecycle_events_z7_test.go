@@ -195,9 +195,8 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 	nodes := make([]nodeCred, 3)
 	for i, name := range []string{"p606-node-a", "p606-node-b", "p606-node-c"} {
 		resp, raw := doJSON(http.MethodPost, "/api/v1/environments/main/nodes", map[string]any{
-			"name":        name,
-			"environment": "staging",
-			"address":     "192.0.2." + strconv.Itoa(10+i),
+			"name":    name,
+			"address": "192.0.2." + strconv.Itoa(10+i),
 		}, nil)
 		if resp.StatusCode != http.StatusCreated {
 			t.Fatalf("register node %s failed: %d %s", name, resp.StatusCode, string(raw))
@@ -224,9 +223,8 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 		{"p606-cfg-v2", "VERSION=2\n", &cfgV2},
 	} {
 		resp, raw := doJSON(http.MethodPost, "/api/v1/environments/main/configs", map[string]any{
-			"name":        tc.name,
-			"environment": "staging",
-			"content":     tc.content,
+			"name":    tc.name,
+			"content": tc.content,
 		}, nil)
 		if resp.StatusCode != http.StatusCreated {
 			t.Fatalf("create config %s failed: %d %s", tc.name, resp.StatusCode, string(raw))
@@ -240,7 +238,6 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 	v1Body := map[string]any{
 		"name":            "基线发布 v1",
 		"application":     "p606-app",
-		"environment":     "staging",
 		"artifactId":      artV1,
 		"configVersionId": cfgV1.VersionID,
 		"nodeIds":         []string{nodes[0].ID, nodes[1].ID},
@@ -264,7 +261,6 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 	conflictBody := map[string]any{
 		"name":            "冲突名称 v1",
 		"application":     "p606-app",
-		"environment":     "staging",
 		"artifactId":      artV1,
 		"configVersionId": cfgV1.VersionID,
 		"nodeIds":         []string{nodes[0].ID, nodes[1].ID},
@@ -293,7 +289,6 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 	resp, raw = doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 		"name":            "升级发布 v2 部分失败",
 		"application":     "p606-app",
-		"environment":     "staging",
 		"artifactId":      artV2,
 		"configVersionId": cfgV2.VersionID,
 		"nodeIds":         []string{nodes[0].ID, nodes[1].ID},
@@ -351,7 +346,6 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 		r, b := doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 			"name":            tc.name,
 			"application":     "p606-rb",
-			"environment":     "staging",
 			"artifactId":      tc.art,
 			"configVersionId": tc.cfg,
 			"nodeIds":         []string{nodes[2].ID},
@@ -388,7 +382,7 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 		}
 	}
 	// Verify node-c installation evidence now reflects restored v1 with previousArtifactId=artV2.
-	nodesResp, nodesRaw := doJSON(http.MethodGet, "/api/v1/environments/main/nodes?environment=staging&application=p606-rb", nil, nil)
+	nodesResp, nodesRaw := doJSON(http.MethodGet, "/api/v1/environments/main/nodes?application=p606-rb", nil, nil)
 	if nodesResp.StatusCode != http.StatusOK {
 		t.Fatalf("list nodes installation failed: %d %s", nodesResp.StatusCode, string(nodesRaw))
 	}
@@ -423,7 +417,6 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 	resp, raw = doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 		"name":            "在途取消验证",
 		"application":     "p606-cancel",
-		"environment":     "staging",
 		"artifactId":      artV1,
 		"configVersionId": cfgV1.VersionID,
 		"nodeIds":         []string{nodes[0].ID, nodes[1].ID},
@@ -525,7 +518,6 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 	if st := vReqJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 		"name":            "只读越权发布",
 		"application":     "p606-app",
-		"environment":     "staging",
 		"artifactId":      artV1,
 		"configVersionId": cfgV1.VersionID,
 		"nodeIds":         []string{nodes[0].ID},
@@ -536,9 +528,8 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 	// 7) Production environment requires exact environment name confirmation (422 missing/wrong, 201 exact).
 	prodEnvName := "验收生产环境"
 	pEnvResp, pEnvRaw := doJSON(http.MethodPost, "/api/v1/system/environments", map[string]any{
-		"name":          prodEnvName,
-		"class":         "production",
-		"defaultTarget": "production",
+		"name":  prodEnvName,
+		"class": "production",
 	}, nil)
 	if pEnvResp.StatusCode != http.StatusCreated {
 		t.Fatalf("create production env failed: %d %s", pEnvResp.StatusCode, string(pEnvRaw))
@@ -548,9 +539,8 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 	}
 	_ = json.Unmarshal(pEnvRaw, &prodEnv)
 	pNodeResp, pNodeRaw := doJSON(http.MethodPost, "/api/v1/environments/"+prodEnv.ID+"/nodes", map[string]any{
-		"name":        "prod-node-1",
-		"environment": "production",
-		"address":     "192.0.2.99",
+		"name":    "prod-node-1",
+		"address": "192.0.2.99",
 	}, nil)
 	if pNodeResp.StatusCode != http.StatusCreated {
 		t.Fatalf("create prod node failed: %d %s", pNodeResp.StatusCode, string(pNodeRaw))
@@ -562,9 +552,8 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 		VersionID string `json:"versionId"`
 	}
 	pCfgResp, pCfgRaw := doJSON(http.MethodPost, "/api/v1/environments/"+prodEnv.ID+"/configs", map[string]any{
-		"name":        "p606-prod-cfg",
-		"environment": "production",
-		"content":     "ENV=prod\n",
+		"name":    "p606-prod-cfg",
+		"content": "ENV=prod\n",
 	}, nil)
 	if pCfgResp.StatusCode != http.StatusCreated {
 		t.Fatalf("create prod cfg failed: %d %s", pCfgResp.StatusCode, string(pCfgRaw))
@@ -583,7 +572,6 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 		payload := map[string]any{
 			"name":            "生产确认验证-" + tc.key,
 			"application":     "p606-prod",
-			"environment":     "production",
 			"artifactId":      pArt,
 			"configVersionId": pCfg.VersionID,
 			"nodeIds":         []string{pNode.ID},
@@ -603,9 +591,8 @@ func TestReleaseEventsCursorResumeSSEAndIsolationPostgres(t *testing.T) {
 
 	// Create peer environment to verify cross-environment event isolation.
 	peerResp, peerRaw := doJSON(http.MethodPost, "/api/v1/system/environments", map[string]any{
-		"name":          "隔离对照环境",
-		"class":         "staging",
-		"defaultTarget": "staging",
+		"name":  "隔离对照环境",
+		"class": "staging",
 	}, nil)
 	if peerResp.StatusCode != http.StatusCreated {
 		t.Fatalf("create peer env failed: %d %s", peerResp.StatusCode, string(peerRaw))
@@ -616,9 +603,8 @@ func TestReleaseEventsCursorResumeSSEAndIsolationPostgres(t *testing.T) {
 	_ = json.Unmarshal(peerRaw, &peerEnv)
 
 	nodeResp, nodeRaw := doJSON(http.MethodPost, "/api/v1/environments/main/nodes", map[string]any{
-		"name":        "evt-node-1",
-		"environment": "staging",
-		"address":     "192.0.2.55",
+		"name":    "evt-node-1",
+		"address": "192.0.2.55",
 	}, nil)
 	if nodeResp.StatusCode != http.StatusCreated {
 		t.Fatalf("register node failed: %d %s", nodeResp.StatusCode, string(nodeRaw))
@@ -634,9 +620,8 @@ func TestReleaseEventsCursorResumeSSEAndIsolationPostgres(t *testing.T) {
 		VersionID string `json:"versionId"`
 	}
 	cfgResp, cfgRaw := doJSON(http.MethodPost, "/api/v1/environments/main/configs", map[string]any{
-		"name":        "evt-cfg",
-		"environment": "staging",
-		"content":     "A=1\n",
+		"name":    "evt-cfg",
+		"content": "A=1\n",
 	}, nil)
 	if cfgResp.StatusCode != http.StatusCreated {
 		t.Fatalf("create cfg failed: %d %s", cfgResp.StatusCode, string(cfgRaw))
@@ -647,7 +632,6 @@ func TestReleaseEventsCursorResumeSSEAndIsolationPostgres(t *testing.T) {
 	r1Resp, r1Raw := doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 		"name":            "事件续读验证-1",
 		"application":     "evt-app",
-		"environment":     "staging",
 		"artifactId":      artID,
 		"configVersionId": cfg.VersionID,
 		"nodeIds":         []string{node.ID},
@@ -666,7 +650,6 @@ func TestReleaseEventsCursorResumeSSEAndIsolationPostgres(t *testing.T) {
 	r2Resp, r2Raw := doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 		"name":            "事件续读验证-2",
 		"application":     "evt-app",
-		"environment":     "staging",
 		"artifactId":      artID,
 		"configVersionId": cfg.VersionID,
 		"nodeIds":         []string{node.ID},

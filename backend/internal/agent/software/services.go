@@ -26,11 +26,8 @@ const maxServicePolicies = 128
 
 var serviceUnitPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}(@[A-Za-z0-9][A-Za-z0-9_.-]{0,100})?\.service$`)
 
-type ServiceKey struct{ Application, Environment string }
-
 type ServicePolicy struct {
 	Application             string                 `json:"application"`
-	Environment             string                 `json:"environment"`
 	Unit                    string                 `json:"unit"`
 	HealthURL               string                 `json:"healthURL"`
 	RestartSeconds          int                    `json:"restartTimeoutSeconds"`
@@ -40,8 +37,6 @@ type ServicePolicy struct {
 	HealthAuthorizationFile string                 `json:"healthAuthorizationFile,omitempty"`
 }
 
-func (p ServicePolicy) Key() ServiceKey { return ServiceKey{p.Application, p.Environment} }
-
 func (p ServicePolicy) restartTimeout() time.Duration {
 	return time.Duration(p.RestartSeconds) * time.Second
 }
@@ -50,7 +45,7 @@ func (p ServicePolicy) healthTimeout() time.Duration {
 	return time.Duration(p.HealthSeconds) * time.Second
 }
 
-func ReadServicePolicies(path string) (map[ServiceKey]ServicePolicy, error) {
+func ReadServicePolicies(path string) (map[string]ServicePolicy, error) {
 	if path == "" {
 		return nil, nil
 	}
@@ -86,24 +81,24 @@ func ReadServicePolicies(path string) (map[ServiceKey]ServicePolicy, error) {
 	if err := decoder.Decode(&struct{}{}); err != io.EOF || input.Services == nil || len(*input.Services) > maxServicePolicies {
 		return nil, errors.New("服务策略须提供至多 128 项 services，且只含一个 JSON 对象")
 	}
-	policies := make(map[ServiceKey]ServicePolicy, len(*input.Services))
+	policies := make(map[string]ServicePolicy, len(*input.Services))
 	units := make(map[string]bool, len(*input.Services))
 	for i, policy := range *input.Services {
 		if err := ValidateServicePolicy(&policy); err != nil {
 			return nil, fmt.Errorf("第 %d 项控制策略: %w", i+1, err)
 		}
-		if _, exists := policies[policy.Key()]; exists || units[policy.Unit] {
-			return nil, fmt.Errorf("第 %d 项应用环境或服务单元重复", i+1)
+		if _, exists := policies[policy.Application]; exists || units[policy.Unit] {
+			return nil, fmt.Errorf("第 %d 项应用或服务单元重复", i+1)
 		}
-		policies[policy.Key()] = policy
+		policies[policy.Application] = policy
 		units[policy.Unit] = true
 	}
 	return policies, nil
 }
 
 func ValidateServicePolicy(p *ServicePolicy) error {
-	if !transport.ApplicationPattern.MatchString(p.Application) || !transport.SafeComponent(p.Environment, 80) || !serviceUnitPattern.MatchString(p.Unit) {
-		return errors.New("应用、环境或服务单元名称无效")
+	if !transport.ApplicationPattern.MatchString(p.Application) || !serviceUnitPattern.MatchString(p.Unit) {
+		return errors.New("应用或服务单元名称无效")
 	}
 	health, err := url.Parse(p.HealthURL)
 	if err != nil || len(p.HealthURL) > 512 || health.Scheme != "http" && health.Scheme != "https" || health.User != nil ||

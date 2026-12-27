@@ -16,7 +16,7 @@ type Known = {
 }
 export type Installation =
   Known | { state: 'unknown' | 'unregistered' | 'unavailable'; application: string }
-export type Option = Pick<NodeOpt, 'id' | 'name' | 'address' | 'environment'> & {
+export type Option = Pick<NodeOpt, 'id' | 'name' | 'address'> & {
   installation?: Installation
 }
 export type VersionState = keyof typeof T.versions
@@ -88,7 +88,6 @@ export function stableNodes(selected: string[], old: Option[], current: Option[]
     return Boolean(
       a &&
       b &&
-      a.environment === b.environment &&
       a.address === b.address &&
       JSON.stringify(a.installation) === JSON.stringify(b.installation) &&
       classify(a, target) === classify(b, target),

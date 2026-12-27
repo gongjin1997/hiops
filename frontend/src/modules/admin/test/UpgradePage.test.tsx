@@ -763,7 +763,7 @@ describe('候选发行包与人工决定', () => {
   it('版本相同但发行包已更换时撤回启动', async () => {
     const { data, writes } = mount({ list: manifest })
     await ready()
-    expect(field(L.candidateSchema)).toContain('V199')
+    expect(field(L.candidateSchema)).toContain('V177')
     expect(field(L.candidateBundle)).toContain('bbbbbbbb')
     click(UP.start)
     fireEvent.change(box().getByRole('textbox'), { target: { value: data.candidateVersion } })

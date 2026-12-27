@@ -18,7 +18,7 @@ import (
 //
 //   Level 0: Delivery project row (delivery_v2_projects row FOR UPDATE, when invoked by delivery workflow)
 //   Level 1: Execution run lock (per-execution advisory lock / exec_runs row FOR UPDATE)
-//   Level 2: Service-instance target locks (exec_target_locks rows sorted by (env_id, service_name, target_key))
+//   Level 2: Service-instance target locks (exec_target_locks rows sorted by (environment_id, service_name, target_key))
 //   Level 3: Node agent rows (node_agents rows sorted by id via FOR SHARE)
 //
 // Template definition writes use a completely independent advisory lock key
@@ -27,7 +27,7 @@ import (
 
 var (
 	// ErrTargetLocked is returned when another unfinished execution already owns
-	// the target lock for (env_id, service_name, target_key).
+	// the target lock for (environment_id, service_name, target_key).
 	ErrTargetLocked = errors.New("同一服务实例已有未结束的执行任务")
 )
 
@@ -102,7 +102,7 @@ func AcquireTargetLocksTx(ctx context.Context, tx *sql.Tx, runID, ownerKind stri
 		if _, err := tx.ExecContext(ctx, `SAVEPOINT exec_lock_acquire`); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO exec_target_locks(env_id, service_name, target_key, run_id, owner_kind)
+		_, err := tx.ExecContext(ctx, `INSERT INTO exec_target_locks(environment_id, service_name, target_key, run_id, owner_kind)
  VALUES($1, $2, $3, $4, $5)`, k.EnvID, k.ServiceName, k.TargetKey, runID, ownerKind)
 		if err != nil {
 			_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT exec_lock_acquire`)
@@ -110,7 +110,7 @@ func AcquireTargetLocksTx(ctx context.Context, tx *sql.Tx, runID, ownerKind stri
 			if errors.As(err, &pqErr) && pqErr.Code == "23505" {
 				var holder, holderKind string
 				_ = tx.QueryRowContext(ctx, `SELECT run_id, owner_kind FROM exec_target_locks
- WHERE env_id=$1 AND service_name=$2 AND target_key=$3`, k.EnvID, k.ServiceName, k.TargetKey).Scan(&holder, &holderKind)
+ WHERE environment_id=$1 AND service_name=$2 AND target_key=$3`, k.EnvID, k.ServiceName, k.TargetKey).Scan(&holder, &holderKind)
 				if holder == runID {
 					continue
 				}

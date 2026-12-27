@@ -481,7 +481,7 @@ func TestEnvPollerPrunesOlderDoneRows(t *testing.T) {
 		t.Fatalf("expected 5 poll executions, got processed=%d runs=%d", processed, runs.Load())
 	}
 	var doneCount int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM scheduler_tasks WHERE kind='test.poller' AND env='main' AND state='done'`).Scan(&doneCount); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM scheduler_tasks WHERE kind='test.poller' AND environment_id='main' AND state='done'`).Scan(&doneCount); err != nil {
 		t.Fatal(err)
 	}
 	if doneCount != 1 {

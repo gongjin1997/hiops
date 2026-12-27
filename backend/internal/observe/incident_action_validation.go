@@ -22,7 +22,7 @@ const (
 var safeIncidentFieldName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 
 func init() {
-	const canonicalPath = "/environments/{project}/incidents/{incident}/actions"
+	const canonicalPath = "/environments/{environment}/incidents/{incident}/actions"
 	schemas := map[string]any{}
 	openapi.ReflectSchema(IncidentActionRequest{}, schemas)
 	openapi.ReflectSchema(IncidentActionView{}, schemas)
@@ -40,7 +40,7 @@ func init() {
 }
 
 // IncidentActionRequest is the request payload for POST
-// /environments/{project}/incidents/{incident}/actions (P5-24 G01/G05).
+// /environments/{environment}/incidents/{incident}/actions (P5-24 G01/G05).
 type IncidentActionRequest struct {
 	Action   string `json:"action" label:"处置动作" desc:"告警处置动作，可选 ack（确认接手）或 close（关闭告警）" required:"true" enum:"ack,close"`
 	Revision int    `json:"revision" label:"当前修订版本" desc:"乐观锁期望的告警当前修订版本号（须为 1 至 2147483647 的正整数，版本不匹配返回 409）" required:"true" minimum:"1" maximum:"2147483647"`
@@ -48,7 +48,7 @@ type IncidentActionRequest struct {
 }
 
 // IncidentActionView is the response payload for POST
-// /environments/{project}/incidents/{incident}/actions (P5-24 G01).
+// /environments/{environment}/incidents/{incident}/actions (P5-24 G01).
 type IncidentActionView struct {
 	ID       int64  `json:"id" label:"告警编号" desc:"被处置告警的唯一数字编号" required:"true" minimum:"1"`
 	State    string `json:"state" label:"处置后状态" desc:"告警执行动作后的最新状态（acknowledged 或 closed）" required:"true" enum:"acknowledged,closed"`

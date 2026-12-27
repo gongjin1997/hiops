@@ -6,7 +6,7 @@ import (
 	"hiops/internal/openapi"
 )
 
-// CreateHostRequest is the request payload for POST /environments/{project}/hosts (P5-24 G01/G05).
+// CreateHostRequest is the request payload for POST /environments/{environment}/hosts (P5-24 G01/G05).
 type CreateHostRequest struct {
 	HostName        string            `json:"hostName" label:"主机名" desc:"环境内唯一主机名，仅支持字母、数字、点、下划线和短横线，长度 1 至 32 个字符" required:"true" minLength:"1" maxLength:"32" pattern:"^[A-Za-z0-9_.-]+$"`
 	Address         string            `json:"address" label:"IP 地址" desc:"有效的 IPv4 或 IPv6 地址，在当前环境内唯一" required:"true" minLength:"1" maxLength:"64"`
@@ -51,25 +51,25 @@ type HostBatchResult struct {
 	IDs     []string `json:"ids" label:"主机编号" desc:"请求里的主机编号，顺序不变"`
 }
 
-// UpdateHostLifecycleRequest is the request payload for PUT /environments/{project}/hosts/{hostId}/lifecycle (P5-24 G01/G05).
+// UpdateHostLifecycleRequest is the request payload for PUT /environments/{environment}/hosts/{hostId}/lifecycle (P5-24 G01/G05).
 type UpdateHostLifecycleRequest struct {
 	Revision int    `json:"revision,omitempty" label:"当前主机修订" desc:"提交前读取的主机修订号，过期返回冲突。兼容旧请求省略。" minimum:"1"`
 	Status   string `json:"status" label:"生命周期状态" desc:"目标生命周期状态，可选 planned、active、maintenance、retired；已退役主机可改回其他状态恢复" required:"true" enum:"planned,active,maintenance,retired"`
 	Reason   string `json:"reason,omitempty" label:"变更原因" desc:"变更依据选填，记入审计，不超过 2400 字节且不能含空字符" maxLength:"2400"`
 }
 
-// DeleteHostsRequest is the request payload for POST /environments/{project}/hosts/batch-delete (P6-09).
+// DeleteHostsRequest is the request payload for POST /environments/{environment}/hosts/batch-delete (P6-09).
 type DeleteHostsRequest struct {
 	IDs []string `json:"ids" label:"主机编号" desc:"要删除的主机编号，1 至 100 个，不能重复；有一台不能删时整批都不删" required:"true"`
 }
 
-// DeleteHostsResult is the response of POST /environments/{project}/hosts/batch-delete (P6-09).
+// DeleteHostsResult is the response of POST /environments/{environment}/hosts/batch-delete (P6-09).
 type DeleteHostsResult struct {
 	Deleted int      `json:"deleted" label:"删除台数" desc:"本次标记删除的主机数量"`
 	IDs     []string `json:"ids" label:"主机编号" desc:"已标记删除的主机编号，顺序同请求"`
 }
 
-// CreateHostUsageRequest is the request payload for POST /environments/{project}/hosts/{hostId}/requests (P5-24 G01/G05).
+// CreateHostUsageRequest is the request payload for POST /environments/{environment}/hosts/{hostId}/requests (P5-24 G01/G05).
 type CreateHostUsageRequest struct {
 	User      string `json:"user,omitempty" label:"使用人" desc:"实际使用人姓名或账号标识（可选，默认记录当前操作人）" maxLength:"128"`
 	Purpose   string `json:"purpose,omitempty" label:"使用用途" desc:"主机使用用途说明，与 reason 至少填写一项，不超过 2400 字节且不能含空字符" maxLength:"2400"`
@@ -77,13 +77,13 @@ type CreateHostUsageRequest struct {
 	Reason    string `json:"reason,omitempty" label:"使用依据" desc:"兼容字段；当 purpose 留空时作为使用用途与审计依据" maxLength:"2400"`
 }
 
-// ReturnHostUsageRequest is the optional request payload for POST /environments/{project}/hosts/{hostId}/requests/{requestId}/return (P5-24 G01/G05).
+// ReturnHostUsageRequest is the optional request payload for POST /environments/{environment}/hosts/{hostId}/requests/{requestId}/return (P5-24 G01/G05).
 type ReturnHostUsageRequest struct {
 	Reason string `json:"reason,omitempty" label:"归还原因" desc:"归还主机说明（可选；可省略请求体或传空对象，留空时默认记录“归还主机使用登记”，不超过 2400 字节）" maxLength:"2400"`
 }
 
 func init() {
-	const base = "/environments/{project}/hosts"
+	const base = "/environments/{environment}/hosts"
 	c := catalog.NewContract("cmdb_host_manage_v1", CreateHostRequest{}, UpdateHostRequest{}, AssignHostsRequest{}, HostsLifecycleRequest{},
 		HostBatchResult{}, UpdateHostLifecycleRequest{}, CreateHostUsageRequest{}, ReturnHostUsageRequest{}, HostAssetView{},
 		DeleteHostsRequest{}, DeleteHostsResult{}, HostListResult{}, HostUsageList{})

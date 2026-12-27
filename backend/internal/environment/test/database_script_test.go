@@ -177,7 +177,7 @@ func TestD26LegacyAndRetryPostgres(t *testing.T) {
 
 func TestD26OpenAPI(t *testing.T) {
 	doc := app.CollectOpenAPIDocument()
-	base := "/environments/{project}/database-connections"
+	base := "/environments/{environment}/database-connections"
 	for _, pair := range []string{"get ", "post ", "get /{id}", "put /{id}", "post /{id}/test", "get /candidates"} {
 		method, suffix, _ := strings.Cut(pair, " ")
 		op := doc.Paths[base+suffix][method]

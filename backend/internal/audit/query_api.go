@@ -179,11 +179,11 @@ func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f
 	}
 	if scope == "environment" {
 		table = "audit_env_events"
-		selectCols = `e.id, e.project_id, e.occurred_at, e.actor_type, e.actor_id,
+		selectCols = `e.id, e.environment_id, e.occurred_at, e.actor_type, e.actor_id,
  COALESCE(NULLIF(NULLIF(e.actor_name,''), e.actor_id), NULLIF(u.name,''), NULLIF(u.username,''), e.actor_id),
  e.action, e.resource_type, e.resource_id, e.outcome, e.source_ip, e.request_id,
  e.detail, e.signature, e.sign_algorithm, e.sign_key_id`
-		add("e.project_id = ?", projectID)
+		add("e.environment_id = ?", projectID)
 		add("e.id <= ?", f.UpperID)
 	}
 	if f.Actor != "" {
@@ -313,27 +313,27 @@ func (s SearchService) ListPlatformAuditLogs(w http.ResponseWriter, r *http.Requ
 	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
-// ListEnvAuditLogs handles GET /api/v1/environments/{project}/audit-logs.
+// ListEnvAuditLogs handles GET /api/v1/environments/{environment}/audit-logs.
 func (s SearchService) ListEnvAuditLogs(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "viewer")
 	if !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	f, ok := parseAuditFilter(w, r, project, actor)
 	if !ok {
 		return
 	}
 	if f.UpperID == 0 {
 		// Only first pages and legacy numeric links need a new upper bound.
-		if err := s.DB.QueryRowContext(r.Context(), "SELECT coalesce(max(id),0) FROM audit_env_events WHERE project_id=$1", project).Scan(&f.UpperID); err != nil {
+		if err := s.DB.QueryRowContext(r.Context(), "SELECT coalesce(max(id),0) FROM audit_env_events WHERE environment_id=$1", project).Scan(&f.UpperID); err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
 		if f.Before > 0 {
 			// Resolve the old numeric anchor inside this environment. For a missing
 			// or purged anchor, retain the original numeric upper-bound behavior.
-			err := s.DB.QueryRowContext(r.Context(), "SELECT occurred_at FROM audit_env_events WHERE project_id=$1 AND id=$2 ORDER BY occurred_at DESC LIMIT 1", project, f.Before).Scan(&f.BeforeAt)
+			err := s.DB.QueryRowContext(r.Context(), "SELECT occurred_at FROM audit_env_events WHERE environment_id=$1 AND id=$2 ORDER BY occurred_at DESC LIMIT 1", project, f.Before).Scan(&f.BeforeAt)
 			if err != nil && err != sql.ErrNoRows {
 				httpx.InternalError(w, err)
 				return

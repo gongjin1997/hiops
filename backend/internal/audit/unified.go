@@ -414,7 +414,7 @@ func record(ctx context.Context, db DBExec, table, scope string, ev Event) error
 		ev.Outcome, ev.SourceIP, ev.RequestID, string(detail), sig, alg, keyID}
 	owner := "platform"
 	if ev.ProjectID != "" {
-		columns, project, owner = ",project_id", ",$15", ev.ProjectID
+		columns, project, owner = ",environment_id", ",$15", ev.ProjectID
 		args = append(args, ev.ProjectID)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO `+table+`(

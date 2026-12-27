@@ -21,10 +21,8 @@ import (
 )
 
 const (
-	archivedAppDisabledReason  = "应用已归档，不可选择"
-	protectedTargetDescription = "受保护目标"
-	candidateKindApplications  = "applications"
-	candidateKindTargets       = "deployment-targets"
+	archivedAppDisabledReason = "应用已归档，不可选择"
+	candidateKindApplications = "applications"
 )
 
 // CandidateItem represents one selectable option in unified G03 dropdown candidate lists.
@@ -89,15 +87,11 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "environment_candidates",
 		Operations: map[string]openapi.OperationOverride{
-			"DELETE /system/environments/{env}":             {QueryParameters: []map[string]any{openapi.StringParameter("query", "revision", "原环境修订号", false)}},
-			"GET /system/environments/{env}/members/lookup": {QueryParameters: []map[string]any{openapi.StringParameter("query", "username", "待授权账号的登录名", true)}},
-			"POST /system/environments":                     {SuccessStatus: "201"},
-			"GET /environments/{project}/applications": {
+			"DELETE /system/environments/{environment}":             {QueryParameters: []map[string]any{openapi.StringParameter("query", "revision", "原环境修订号", false)}},
+			"GET /system/environments/{environment}/members/lookup": {QueryParameters: []map[string]any{openapi.StringParameter("query", "username", "待授权账号的登录名", true)}},
+			"POST /system/environments":                             {SuccessStatus: "201"},
+			"GET /environments/{environment}/applications": {
 				Summary:         "查询本环境应用候选列表",
-				QueryParameters: candidateQueryParams(),
-			},
-			"GET /environments/{project}/deployment-targets": {
-				Summary:         "查询本环境部署目标候选列表",
 				QueryParameters: candidateQueryParams(),
 			},
 		},
@@ -106,29 +100,17 @@ func init() {
 
 func (s *Service) RegisterEnvironment(m *http.ServeMux) {
 	s.registerDatabaseConnections(m)
-	p := "/environments/{project}/settings"
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境的部署目标和应用"}, s.settingsRead)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "新增或修改当前环境的部署目标、应用", Request: EnvSettingsCommandRequest{}}, s.settingsCommand)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/settings", Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, Summary: "查询当前环境登记的应用", Response: EnvironmentSettings{}}, s.settingsRead)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{environment}/applications/{slug}", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, Summary: "新增或修改当前环境的应用", Request: ApplicationSaveRequest{}, Response: Application{}}, s.saveApplicationHTTP)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method:     http.MethodGet,
-		Pattern:    "/environments/{project}/applications",
+		Pattern:    "/environments/{environment}/applications",
 		Permission: perm.PermEnvSettingsRead,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Tag:        "environment",
 		Summary:    "查询本环境应用候选列表",
 		Response:   CandidateListResponse{},
 	}, s.listApplicationCandidates)
-	s.registerDeclared(m, httpx.RouteSpec{
-		Method:     http.MethodGet,
-		Pattern:    "/environments/{project}/deployment-targets",
-		Permission: perm.PermEnvSettingsRead,
-		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
-		Tag:        "environment",
-		Summary:    "查询本环境部署目标候选列表",
-		Response:   CandidateListResponse{},
-	}, s.listDeploymentTargetCandidates)
 }
 
 func escapeLikePattern(s string) string {
@@ -203,7 +185,7 @@ func (s *Service) listApplicationCandidates(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	ctx, p := r.Context(), r.PathValue("project")
+	ctx, p := r.Context(), r.PathValue("environment")
 	q, limit, cur, hasCur, ok := readCandidatePagination(w, r, candidateKindApplications, p, actor)
 	if !ok {
 		return
@@ -215,7 +197,7 @@ func (s *Service) listApplicationCandidates(w http.ResponseWriter, r *http.Reque
 	}
 	defer tx.Rollback()
 
-	where := "WHERE project_id=$1"
+	where := "WHERE environment_id=$1"
 	args := []any{p}
 	if q != "" {
 		args = append(args, escapeLikePattern(q))
@@ -285,210 +267,93 @@ func (s *Service) listApplicationCandidates(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-func (s *Service) listDeploymentTargetCandidates(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	actor, ok := s.IAM.Project(w, r, "viewer")
-	if !ok {
+func (s *Service) settingsRead(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
-	ctx, p := r.Context(), r.PathValue("project")
-	q, limit, cur, hasCur, ok := readCandidatePagination(w, r, candidateKindTargets, p, actor)
-	if !ok {
-		return
-	}
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-
-	where := "WHERE project_id=$1"
-	args := []any{p}
-	if q != "" {
-		args = append(args, escapeLikePattern(q), protectedTargetDescription)
-		patIdx := len(args) - 1
-		descIdx := len(args)
-		where += fmt.Sprintf(` AND (slug ILIKE $%d ESCAPE '\' OR name ILIKE $%d ESCAPE '\' OR (protected AND $%d::text ILIKE $%d ESCAPE '\'))`, patIdx, patIdx, descIdx, patIdx)
-	}
-	if hasCur {
-		args = append(args, cur.Slug)
-		where += fmt.Sprintf(` AND slug COLLATE "C" > $%d COLLATE "C"`, len(args))
-	}
-	args = append(args, limit+1)
-	rows, err := tx.QueryContext(ctx,
-		`SELECT slug, name, protected FROM env_targets `+where+fmt.Sprintf(` ORDER BY slug COLLATE "C" ASC LIMIT $%d`, len(args)),
-		args...,
-	)
+	rows, err := s.DB.QueryContext(r.Context(), "SELECT slug,name,description,archived,revision FROM env_apps WHERE environment_id=$1 ORDER BY slug", r.PathValue("environment"))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
-
-	items := make([]CandidateItem, 0, limit+1)
+	out := EnvironmentSettings{Applications: []Application{}}
 	for rows.Next() {
-		var slug, name string
-		var protected bool
-		if err := rows.Scan(&slug, &name, &protected); err != nil {
+		var app Application
+		if err = rows.Scan(&app.Slug, &app.Name, &app.Description, &app.Archived, &app.Revision); err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
-		desc := ""
-		if protected {
-			desc = protectedTargetDescription
-		}
-		items = append(items, CandidateItem{
-			ID:          slug,
-			Name:        candidateDisplayName(name, slug),
-			Description: desc,
-			Disabled:    false,
-		})
+		out.Applications = append(out.Applications, app)
 	}
-	if err := rows.Err(); err != nil {
+	if err = rows.Err(); err != nil {
 		httpx.InternalError(w, err)
-		return
-	}
-	nextCursor := ""
-	if len(items) > limit {
-		items = items[:limit]
-		lastSlug := items[limit-1].ID
-		nextCursor = httpx.EncodeCursor(candidateCursor{
-			Kind:  candidateKindTargets,
-			Slug:  lastSlug,
-			Scope: candidateCursorScope(candidateKindTargets, p, actor, q, lastSlug, false),
-		})
-	}
-	httpx.WriteJSON(w, http.StatusOK, CandidateListResponse{
-		Items:      items,
-		NextCursor: nextCursor,
-	})
-}
-func (s *Service) settingsRead(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
-		return
-	}
-	ctx, p := r.Context(), r.PathValue("project")
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defer tx.Rollback()
-	out := map[string]any{}
-	for _, item := range []struct{ k, q string }{
-		{"environments", "SELECT slug,name,protected,revision FROM env_targets WHERE project_id=$1 ORDER BY slug"},
-		{"applications", "SELECT slug,name,description,archived,restricted,revision FROM env_apps WHERE project_id=$1 ORDER BY slug"},
-	} {
-		out[item.k], e = store.ProjectRows(ctx, tx, item.q, p)
-		if e != nil {
-			httpx.InternalError(w, e)
-			return
-		}
-	}
-	if e = tx.Commit(); e != nil {
-		httpx.InternalError(w, e)
 		return
 	}
 	httpx.WriteJSON(w, 200, out)
 }
 
-// EnvSettingsCommandRequest is the request payload for POST /api/v1/environments/{project}/settings/commands.
-type EnvSettingsCommandRequest struct {
-	Action      string `json:"action" label:"配置操作类型" required:"true" enum:"environment,app"`
-	Slug        string `json:"slug" label:"目标或应用标识" maxLength:"64"`
-	Name        string `json:"name" label:"显示名称" maxLength:"150"`
+// Application 是环境里登记的一个应用。
+type Application struct {
+	Slug        string `json:"slug" label:"应用标识"`
+	Name        string `json:"name" label:"显示名称"`
+	Description string `json:"description" label:"说明"`
+	Archived    bool   `json:"archived" label:"是否归档"`
+	Revision    int    `json:"revision" label:"当前修订号"`
+}
+
+// EnvironmentSettings 是环境设置页要的全部应用，含已归档的。
+type EnvironmentSettings struct {
+	Applications []Application `json:"applications"`
+}
+
+// ApplicationSaveRequest 保存一个应用；revision 为 0 表示新增。
+type ApplicationSaveRequest struct {
+	Name        string `json:"name" label:"显示名称" required:"true" maxLength:"150"`
 	Description string `json:"description" label:"说明" maxLength:"1500"`
 	Revision    int    `json:"revision" label:"当前修订号" minimum:"0"`
-	Protected   bool   `json:"protected" label:"是否受保护"`
 	Archived    bool   `json:"archived" label:"是否归档"`
 }
 
-// saveTarget 新增或修改部署目标。已经受保护的不能改回不受保护。
-func saveTarget(ctx context.Context, tx *sql.Tx, env string, in EnvSettingsCommandRequest) error {
-	if strings.EqualFold(in.Slug, "production") && !in.Protected {
-		return httpx.ReleaseConflict("生产目标必须保持受保护")
-	}
-	if in.Revision == 0 {
-		_, err := tx.ExecContext(ctx, "INSERT INTO env_targets(project_id,slug,name,protected) VALUES($1,$2,$3,$4)", env, in.Slug, in.Name, in.Protected)
-		return err
-	}
-	var revision int
-	return tx.QueryRowContext(ctx, "UPDATE env_targets SET name=$3,protected=$4,revision=revision+1 WHERE project_id=$1 AND slug=$2 AND revision=$5 AND (NOT protected OR $4) RETURNING revision", env, in.Slug, in.Name, in.Protected, in.Revision).Scan(&revision)
-}
-
 // saveApplication 新增或修改应用。还有发布没跑完的应用不能归档。
-func saveApplication(ctx context.Context, tx *sql.Tx, env string, in EnvSettingsCommandRequest) error {
+func saveApplication(ctx context.Context, tx *sql.Tx, env, slug string, in ApplicationSaveRequest) (Application, error) {
+	app := Application{Slug: slug, Name: in.Name, Description: in.Description, Archived: in.Archived}
 	if in.Archived {
 		var active bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM release_records WHERE project_id=$1 AND application=$2 AND status IN ('queued','running'))", env, in.Slug).Scan(&active); err != nil {
-			return err
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM release_records WHERE environment_id=$1 AND application=$2 AND status IN ('queued','running'))", env, slug).Scan(&active); err != nil {
+			return app, err
 		}
 		if active {
-			return httpx.ReleaseConflict("应用仍有在途发布")
+			return app, httpx.ReleaseConflict("应用仍有在途发布")
 		}
 	}
+	query := "UPDATE env_apps SET name=$3,description=$4,archived=$5,revision=revision+1 WHERE environment_id=$1 AND slug=$2 AND revision=$6 RETURNING revision"
 	if in.Revision == 0 {
-		_, err := tx.ExecContext(ctx, "INSERT INTO env_apps(project_id,slug,name,description,archived) VALUES($1,$2,$3,$4,$5)", env, in.Slug, in.Name, in.Description, in.Archived)
-		return err
+		query = "INSERT INTO env_apps(environment_id,slug,name,description,archived,revision) VALUES($1,$2,$3,$4,$5,$6+1) ON CONFLICT DO NOTHING RETURNING revision"
 	}
-	var revision int
-	return tx.QueryRowContext(ctx, "UPDATE env_apps SET name=$3,description=$4,archived=$5,revision=revision+1 WHERE project_id=$1 AND slug=$2 AND revision=$6 RETURNING revision", env, in.Slug, in.Name, in.Description, in.Archived, in.Revision).Scan(&revision)
+	err := tx.QueryRowContext(ctx, query, env, slug, in.Name, in.Description, in.Archived, in.Revision).Scan(&app.Revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		if in.Revision == 0 {
+			return app, httpx.ReleaseConflict("应用标识已存在")
+		}
+		return app, httpx.ReleaseConflict("应用不存在或已被别人改过，请刷新后重试")
+	}
+	return app, err
 }
 
-func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
-	var in EnvSettingsCommandRequest
+func (s *Service) saveApplicationHTTP(w http.ResponseWriter, r *http.Request) {
+	var in ApplicationSaveRequest
 	if !httpx.Decode(w, r, &in) {
-		return
-	}
-	if in.Action != "app" && in.Action != "environment" {
-		httpx.FailField(w, "action", "未知配置操作")
 		return
 	}
 	a, ok := s.IAM.Project(w, r, "admin")
 	if !ok {
 		return
 	}
-	key, e := release.ChangeKey(r)
-	if e != nil {
-		httpx.ChangeHTTP(w, e)
-		return
-	}
-	ctx, p := r.Context(), r.PathValue("project")
-	tx, e := s.DB.BeginTx(ctx, nil)
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defer tx.Rollback()
-	if e = store.LockReleaseProject(ctx, tx, p); e == nil {
-		e = release.AuthorizeChange(ctx, tx, p, a.ID, "admin")
-	}
-	if e != nil {
-		httpx.ChangeHTTP(w, e)
-		return
-	}
-	raw, _ := json.Marshal(in)
-	fp := release.ReleaseHash(raw)
-	key = "settings:" + key
-	var old, id string
-	e = tx.QueryRowContext(ctx, "SELECT fingerprint,result FROM cmdb_command_keys WHERE project_id=$1 AND actor=$2 AND intent_key=$3", p, a.ID, key).Scan(&old, &id)
-	if e == nil {
-		if old != fp {
-			httpx.Fail(w, 409, "同一请求键对应不同操作")
-			return
-		}
-		httpx.WriteJSON(w, 200, map[string]string{"id": id})
-		return
-	}
-	if !errors.Is(e, sql.ErrNoRows) {
-		httpx.InternalError(w, e)
-		return
-	}
-	e = nil
+	ctx, p, slug := r.Context(), r.PathValue("environment"), r.PathValue("slug")
 	in.Name = strings.TrimSpace(in.Name)
 	var fe httpx.FieldErrors
-	if !release.ApplicationSlug.MatchString(in.Slug) {
+	if !release.ApplicationSlug.MatchString(slug) {
 		fe.Add("slug", "标识无效")
 	}
 	if !httpx.ValidLabel(in.Name) {
@@ -501,32 +366,34 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	id = in.Slug
-	if in.Action == "environment" {
-		e = saveTarget(ctx, tx, p, in)
-	} else {
-		e = saveApplication(ctx, tx, p, in)
-	}
-	if errors.Is(e, sql.ErrNoRows) {
-		e = httpx.ReleaseConflict("记录不存在、修订已变化，或保护约束不允许该修改")
-	}
-	if e == nil {
-		_, e = tx.ExecContext(ctx, "INSERT INTO cmdb_command_keys VALUES($1,$2,$3,$4,$5)", p, a.ID, key, fp, id)
-	}
-	if e == nil {
-		e = auditpkg.Record(ctx, tx, p, a.ID, "settings."+in.Action, id)
-	}
-	if e == nil {
-		e = tx.Commit()
-	}
-	if e != nil {
-		httpx.StoreError(w, e)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]string{"id": id})
+	defer tx.Rollback()
+	if err = store.LockReleaseProject(ctx, tx, p); err == nil {
+		err = release.AuthorizeChange(ctx, tx, p, a.ID, "admin")
+	}
+	if err != nil {
+		httpx.ChangeHTTP(w, err)
+		return
+	}
+	app, err := saveApplication(ctx, tx, p, slug, in)
+	if err == nil {
+		err = auditpkg.Record(ctx, tx, p, a.ID, "settings.app", slug)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		httpx.StoreError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, app)
 }
 
-const databasePath = "/environments/{project}/database-connections"
+const databasePath = "/environments/{environment}/database-connections"
 
 func init() {
 	params := candidateQueryParams()
@@ -541,7 +408,7 @@ func init() {
 func (s *Service) registerDatabaseConnections(m *http.ServeMux) {
 	api := dbconn.API{DB: s.controlDB(), IAM: s.IAM, Key: s.credentialKey}
 	reg := func(method, path, permission, id, summary string, in, out any, h http.HandlerFunc) {
-		s.registerDeclared(m, httpx.RouteSpec{Method: method, Pattern: databasePath + path, Permission: permission, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "environment", OperationID: id, Summary: summary, Request: in, Response: out}, h)
+		s.registerDeclared(m, httpx.RouteSpec{Method: method, Pattern: databasePath + path, Permission: permission, Scope: httpx.ScopeEnvironment, Tag: "environment", OperationID: id, Summary: summary, Request: in, Response: out}, h)
 	}
 	const write = perm.PermEnvSettingsWrite
 	reg("GET", "", perm.PermEnvSettingsRead, "listDatabaseConnections", "查询本环境数据库连接摘要", nil, dbconn.DatabaseConnectionList{}, s.databaseList(false))
@@ -559,7 +426,7 @@ func (s *Service) databaseList(candidates bool) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		env := r.PathValue("project")
+		env := r.PathValue("environment")
 		kind := "databases"
 		if candidates {
 			kind = "database-options"
@@ -569,7 +436,7 @@ func (s *Service) databaseList(candidates bool) http.HandlerFunc {
 			return
 		}
 		rows, err := s.controlDB().QueryContext(r.Context(), `SELECT name,id,dbname,revision,last_test FROM env_database_connections
- WHERE env_id=$1 AND strpos(lower(name),lower($2))>0 AND ($3='' OR lower(name) COLLATE "C">lower($3) COLLATE "C")
+ WHERE environment_id=$1 AND strpos(lower(name),lower($2))>0 AND ($3='' OR lower(name) COLLATE "C">lower($3) COLLATE "C")
  ORDER BY lower(name) COLLATE "C" LIMIT $4`, env, q, cur.Slug, limit+1)
 		if err != nil {
 			dbconn.RespondError(w, err)

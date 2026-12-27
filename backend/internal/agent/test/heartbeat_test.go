@@ -45,7 +45,7 @@ func TestAgentHeartbeatWhileBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	profile := enrollmentProfile{Version: 1, Phase: "online", ID: "enroll-busy", NodeID: "busy-node",
-		Name: "host", Address: "127.0.0.1", Environment: "staging", AgentSHA256: strings.Repeat("a", 64),
+		Name: "host", Address: "127.0.0.1", AgentSHA256: strings.Repeat("a", 64),
 		Server: api.URL, Credential: credential}
 	if err := saveEnrollmentProfile(p, profile); err != nil {
 		t.Fatal(err)

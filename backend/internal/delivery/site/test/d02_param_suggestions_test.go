@@ -63,7 +63,7 @@ func TestSitePlanSuggestsEnvironmentParamsPostgres(t *testing.T) {
 		}
 	}
 	var saved int
-	if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_site_param_values WHERE env_id=$1`, h.EnvID).Scan(&saved); err != nil || saved != 0 {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_site_param_values WHERE environment_id=$1`, h.EnvID).Scan(&saved); err != nil || saved != 0 {
 		t.Fatalf("reading the plan saved %d values: %v", saved, err)
 	}
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{

@@ -36,11 +36,11 @@ func (i inspection) summary(ctx context.Context, out map[string]any) error {
 	var observed time.Time
 	if err = tx.QueryRowContext(ctx, `SELECT statement_timestamp(), count(*),count(*) FILTER (WHERE disabled_at IS NULL AND retired_at IS NULL
  AND last_seen BETWEEN statement_timestamp() - `+agentproto.OnlineWindowSQL+` AND statement_timestamp())
- FROM node_agents WHERE project_id=$1`, i.env).Scan(&observed, &total, &online); err != nil {
+ FROM node_agents WHERE environment_id=$1`, i.env).Scan(&observed, &total, &online); err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),coalesce(environment,''),last_seen,disabled_at,retired_at
- FROM node_agents WHERE project_id=$1 AND ($3='' OR (name,id)>($2,$3)) ORDER BY name,id LIMIT $4`, i.env, c.Name, c.Node, summaryPage+1)
+	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),last_seen,disabled_at,retired_at
+ FROM node_agents WHERE environment_id=$1 AND ($3='' OR (name,id)>($2,$3)) ORDER BY name,id LIMIT $4`, i.env, c.Name, c.Node, summaryPage+1)
 	if err != nil {
 		return err
 	}
@@ -51,9 +51,9 @@ func (i inspection) summary(ctx context.Context, out map[string]any) error {
 			out["nextCursor"] = i.continuation(c)
 			break
 		}
-		var addr, env string
+		var addr string
 		var seen, disabled, retired sql.NullTime
-		if err = rows.Scan(&c.Node, &c.Name, &addr, &env, &seen, &disabled, &retired); err != nil {
+		if err = rows.Scan(&c.Node, &c.Name, &addr, &seen, &disabled, &retired); err != nil {
 			return err
 		}
 		status, detail := "offline", "心跳超时或未上报"
@@ -66,7 +66,7 @@ func (i inspection) summary(ctx context.Context, out map[string]any) error {
 			status, detail = "online", fmt.Sprintf("hiops-agent 心跳正常（%s）", seen.Time.UTC().Format(time.RFC3339))
 			active++
 		}
-		nodes = append(nodes, map[string]any{"nodeId": c.Node, "name": c.Name, "address": addr, "targetEnvironment": env, "status": status, "detail": detail})
+		nodes = append(nodes, map[string]any{"nodeId": c.Node, "name": c.Name, "address": addr, "status": status, "detail": detail})
 	}
 	if err = rows.Close(); err != nil {
 		return err

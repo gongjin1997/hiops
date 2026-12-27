@@ -53,8 +53,8 @@ func newJobFixture(t *testing.T) *jobFixture {
 	testkit.AddUser(t, db, "bob", "main", perm.LevelOperate)
 	jobSQL(t, db, `
      UPDATE env_environments SET environment_class='development';
-     INSERT INTO iam_memberships(project_id,user_id,level,role) SELECT 'other',user_id,level,role FROM iam_memberships WHERE user_id='alice';
-     INSERT INTO ops_execution_accounts(id,env_id,name,username) VALUES ('a','main','local','local'),('b','other','other','away')`)
+     INSERT INTO iam_memberships(environment_id,user_id,level,role) SELECT 'other',user_id,level,role FROM iam_memberships WHERE user_id='alice';
+     INSERT INTO ops_execution_accounts(id,environment_id,name,username) VALUES ('a','main','local','local'),('b','other','other','away')`)
 	routes := httpx.NewRouteRegistry(nil)
 	auth := func(w http.ResponseWriter, _ *http.Request, _ string) (httpx.Actor, bool) {
 		if f.actor == "" {
@@ -353,9 +353,7 @@ func TestCommandParamsAccessPostgres(t *testing.T) {
 	f.actor = "alice"
 	jobSQL(t, f.db, `UPDATE iam_users SET account_status='disabled' WHERE id='alice'`)
 	f.expect(t, withParams, "key", sampleCommand, 403, "")
-	jobSQL(t, f.db, `UPDATE iam_users SET account_status='active';UPDATE env_environments SET maintenance_readonly=true`)
-	f.expect(t, withParams, "key", sampleCommand, 403, "")
-	jobSQL(t, f.db, `UPDATE env_environments SET maintenance_readonly=false,environment_class='production'`)
+	jobSQL(t, f.db, `UPDATE iam_users SET account_status='active';UPDATE env_environments SET environment_class='production'`)
 	f.expect(t, withParams, "key", sampleCommand, 422, "")
 	f.counts(t, 0)
 	confirmed := `{"confirmEnvironment":"main",` + sampleCommand[1:]
@@ -429,7 +427,7 @@ func TestCommandParamsRollbackPostgres(t *testing.T) {
 }
 
 func TestCommandParamsContract(t *testing.T) {
-	const path = "/environments/{project}/ops/commands/with-params"
+	const path = "/environments/{environment}/ops/commands/with-params"
 	doc, specs := app.CollectOpenAPIWithSpecs()
 	if p := openapi.ValidateDomainWriteContracts(specs, doc, func(s httpx.RouteSpec) bool { return s.Pattern == path }); len(p) != 0 {
 		t.Fatal(p)

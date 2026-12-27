@@ -33,19 +33,19 @@ func TestAttentionCheckpointAndExpiryPostgres(t *testing.T) {
 	if _, err = db.Exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,'initial-admin',now()+interval '1 hour')`, store.TokenDigest(session)); err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(`INSERT INTO delivery_precheck_runs(id,env_id,product,version_id,status,gate_satisfied,created_at) VALUES
+	_, err = db.Exec(`INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,created_at) VALUES
  ('old','main','lab','v1','passed',true,now()-interval '2 hours'),
  ('failed','main','lab','v2','failed',false,now()-interval '2 hours'),
  ('obsolete','main','lab','v3','passed',true,now()-interval '2 hours'),
  ('new','main','lab','v3','passed',true,now()),
  ('foreign','elsewhere','lab','v1','passed',true,now());
- INSERT INTO flow_templates(project_id,id,name,revision) VALUES('main','check','复核',1);
- INSERT INTO flow_versions(project_id,template,revision,spec) VALUES('main','check',1,'{}');
- INSERT INTO flow_runs(project_id,id,template,revision,owner_id,state,intent_key,fingerprint,created_at)
+ INSERT INTO flow_templates(environment_id,id,name,revision) VALUES('main','check','复核',1);
+ INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES('main','check',1,'{}');
+ INSERT INTO flow_runs(environment_id,id,template,revision,owner_id,state,intent_key,fingerprint,created_at)
  VALUES('main','own','check',1,'initial-admin','running','a','a',now()-interval '1 minute'),('main','past','check',1,'initial-admin','failed','b','b',now());
- INSERT INTO flow_steps(project_id,run_id,key,kind,state) VALUES('main','own','one','checkpoint','waiting'),('main','own','two','checkpoint','waiting'),
+ INSERT INTO flow_steps(environment_id,run_id,key,kind,state) VALUES('main','own','one','checkpoint','waiting'),('main','own','two','checkpoint','waiting'),
  ('main','past','three','checkpoint','waiting'),('main','own','other','delivery_plan','waiting');
- INSERT INTO flow_events(project_id,run_id,step,action,actor,reason) VALUES('main','own','one','waiting','worker','private-fixture')`)
+ INSERT INTO flow_events(environment_id,run_id,step,action,actor,reason) VALUES('main','own','one','waiting','worker','private-fixture')`)
 	if err != nil {
 		t.Fatal(err)
 	}

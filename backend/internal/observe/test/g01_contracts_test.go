@@ -31,10 +31,10 @@ func TestObserveDomainG01ContractsAndTitlesOffline(t *testing.T) {
 
 	matchObserveWrites := func(spec httpx.RouteSpec) bool {
 		switch strings.ToUpper(spec.Method) + " " + spec.Pattern {
-		case "POST /environments/{project}/checks",
-			"PUT /environments/{project}/checks/{checkId}",
-			"POST /environments/{project}/checks/{checkId}/run",
-			"POST /environments/{project}/incidents/{incident}/actions":
+		case "POST /environments/{environment}/checks",
+			"PUT /environments/{environment}/checks/{checkId}",
+			"POST /environments/{environment}/checks/{checkId}/run",
+			"POST /environments/{environment}/incidents/{incident}/actions":
 			return true
 		default:
 			return false
@@ -52,22 +52,22 @@ func TestObserveDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	observeRoutes := []struct {
 		method, path string
 	}{
-		{"GET", "/environments/{project}/overview/attention"},
-		{"GET", "/environments/{project}/overview"},
-		{"GET", "/environments/{project}/metrics/business"},
+		{"GET", "/environments/{environment}/overview/attention"},
+		{"GET", "/environments/{environment}/overview"},
+		{"GET", "/environments/{environment}/metrics/business"},
 		{"GET", "/system/metrics/business"},
-		{"GET", "/environments/{project}/telemetry"},
-		{"GET", "/environments/{project}/incidents"},
-		{"GET", "/environments/{project}/incidents/{incident}"},
-		{"POST", "/environments/{project}/incidents/{incident}/actions"},
-		{"GET", "/environments/{project}/checks"},
-		{"POST", "/environments/{project}/checks"},
-		{"PUT", "/environments/{project}/checks/{checkId}"},
-		{"DELETE", "/environments/{project}/checks/{checkId}"},
-		{"POST", "/environments/{project}/checks/{checkId}/run"},
-		{"GET", "/environments/{project}/check-runs"},
-		{"GET", "/environments/{project}/check-runs/{runId}"},
-		{"GET", "/environments/{project}/check-metrics"},
+		{"GET", "/environments/{environment}/telemetry"},
+		{"GET", "/environments/{environment}/incidents"},
+		{"GET", "/environments/{environment}/incidents/{incident}"},
+		{"POST", "/environments/{environment}/incidents/{incident}/actions"},
+		{"GET", "/environments/{environment}/checks"},
+		{"POST", "/environments/{environment}/checks"},
+		{"PUT", "/environments/{environment}/checks/{checkId}"},
+		{"DELETE", "/environments/{environment}/checks/{checkId}"},
+		{"POST", "/environments/{environment}/checks/{checkId}/run"},
+		{"GET", "/environments/{environment}/check-runs"},
+		{"GET", "/environments/{environment}/check-runs/{runId}"},
+		{"GET", "/environments/{environment}/check-metrics"},
 	}
 
 	for _, rt := range observeRoutes {
@@ -82,7 +82,7 @@ func TestObserveDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	}
 
 	// Verify POST /checks/{checkId}/run uses ObserveCheckRunRequest with optional body.
-	runOp := doc.Paths["/environments/{project}/checks/{checkId}/run"]["post"].(map[string]any)
+	runOp := doc.Paths["/environments/{environment}/checks/{checkId}/run"]["post"].(map[string]any)
 	rb := runOp["requestBody"].(map[string]any)
 	if req, _ := rb["required"].(bool); req {
 		t.Fatalf("POST /checks/{checkId}/run requestBody.required = true, want false (optional for platform checks)")
@@ -111,10 +111,10 @@ func TestObserveDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	if len(decoded.TargetHosts) != 2 || decoded.TargetHosts[0] != "host-a" || decoded.TargetHosts[1] != "host-b" {
 		t.Fatalf("unexpected decoded ObserveCheckRunRequest: %+v", decoded)
 	}
-	if _, hasBody := doc.Paths["/environments/{project}/checks/{checkId}"]["delete"].(map[string]any)["requestBody"]; hasBody {
+	if _, hasBody := doc.Paths["/environments/{environment}/checks/{checkId}"]["delete"].(map[string]any)["requestBody"]; hasBody {
 		t.Fatal("DELETE /checks/{checkId} must not declare a requestBody")
 	}
-	if _, ok := doc.Paths["/environments/{project}/checks"]["post"].(map[string]any)["responses"].(map[string]any)[http.StatusText(http.StatusCreated)]; ok {
+	if _, ok := doc.Paths["/environments/{environment}/checks"]["post"].(map[string]any)["responses"].(map[string]any)[http.StatusText(http.StatusCreated)]; ok {
 		t.Fatal("unexpected status key")
 	}
 }

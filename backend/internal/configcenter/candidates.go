@@ -24,8 +24,8 @@ import (
 )
 
 const (
-	configLabelCandidatesPath = "/environments/{project}/config-center/labels/candidates"
-	configItemCandidatesPath  = "/environments/{project}/config-center/items/candidates"
+	configLabelCandidatesPath = "/environments/{environment}/config-center/labels/candidates"
+	configItemCandidatesPath  = "/environments/{environment}/config-center/items/candidates"
 	configLabelCandidateKind  = "config-center-labels"
 	configItemCandidateKind   = "config-center-items"
 )
@@ -138,7 +138,6 @@ func (a V1API) registerCandidateRoutes(m *http.ServeMux) {
 		Pattern:     configLabelCandidatesPath,
 		Permission:  perm.PermConfigItemRead,
 		Scope:       httpx.ScopeEnvironment,
-		EnvParam:    "project",
 		Tag:         "config",
 		OperationID: "listConfigCenterLabelCandidates",
 		Summary:     "查询本环境应用配置标签安全候选列表",
@@ -150,7 +149,6 @@ func (a V1API) registerCandidateRoutes(m *http.ServeMux) {
 		Pattern:     configItemCandidatesPath,
 		Permission:  perm.PermConfigItemRead,
 		Scope:       httpx.ScopeEnvironment,
-		EnvParam:    "project",
 		Tag:         "config",
 		OperationID: "listConfigCenterItemCandidates",
 		Summary:     "查询本环境应用配置项安全候选列表",
@@ -364,7 +362,7 @@ func (a V1API) handleListLabelCandidates(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	envID := r.PathValue("project")
+	envID := r.PathValue("environment")
 	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -424,7 +422,7 @@ func (a V1API) handleListItemCandidates(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	envID := r.PathValue("project")
+	envID := r.PathValue("environment")
 	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)

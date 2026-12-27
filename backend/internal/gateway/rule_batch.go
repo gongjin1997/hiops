@@ -139,7 +139,7 @@ func (s *NativeService) batchRules(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx, env := r.Context(), r.PathValue("project")
+	ctx, env := r.Context(), r.PathValue("environment")
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -162,7 +162,7 @@ func (s *NativeService) batchRules(w http.ResponseWriter, r *http.Request) {
 		for _, id := range ids {
 			var old lockedRule
 			err := tx.QueryRowContext(ctx, `SELECT revision,need_authorize,auth_app_ids FROM gateway_rules
-    WHERE id=$1 AND rule_kind='api' AND (project_id='' OR project_id=$2) FOR UPDATE`, id, env).Scan(&old.revision, &old.enabled, &old.apps)
+    WHERE id=$1 AND rule_kind='api' AND (environment_id='' OR environment_id=$2) FOR UPDATE`, id, env).Scan(&old.revision, &old.enabled, &old.apps)
 			if err != nil {
 				return err
 			}
@@ -221,7 +221,7 @@ func lockRuleBatchActor(r *http.Request, tx *sql.Tx, env, user string) error {
 	}
 	if !admin {
 		var one int
-		if err := tx.QueryRowContext(ctx, "SELECT 1 FROM iam_memberships WHERE user_id=$1 AND project_id=$2 FOR SHARE", user, env).Scan(&one); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT 1 FROM iam_memberships WHERE user_id=$1 AND environment_id=$2 FOR SHARE", user, env).Scan(&one); err != nil {
 			return err
 		}
 	}

@@ -24,13 +24,13 @@ func init() {
 	schemas := map[string]any{}
 	openapi.ReflectSchema(ConfigDictionaryCreateRequest{}, schemas)
 	openapi.ReflectSchema(ConfigDictionaryUpdateRequest{}, schemas)
-	const base = "/environments/{project}/dictionaries"
+	const base = "/environments/{environment}/dictionaries"
 	workbook := []map[string]any{openapi.StringParameter("query", "namespace", "字典空间，platform 或 delivery", true)}
 	openapi.RegisterFragment(openapi.Fragment{
 		Name:    "config_dictionaries_v1",
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
-			"GET /environments/{project}/config-files/fetch": {QueryParameters: []map[string]any{openapi.StringParameter("query", "group", "配置分组", true), openapi.StringParameter("query", "file", "文件名", false)}},
+			"GET /environments/{environment}/config-files/fetch": {QueryParameters: []map[string]any{openapi.StringParameter("query", "group", "配置分组", true), openapi.StringParameter("query", "file", "文件名", false)}},
 			"GET " + base:              {Tag: "config", Summary: "查询数据字典列表"},
 			"GET " + base + "/export":  {Tag: "config", Summary: "导出数据字典工作簿", QueryParameters: workbook, SuccessMediaTypes: []string{"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}},
 			"POST " + base + "/import": {Tag: "config", Summary: "导入数据字典工作簿", QueryParameters: workbook, SuccessStatus: "201"},
@@ -76,7 +76,7 @@ type UnifiedDictionaryItem struct {
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
-// UnifiedDictionaryService serves /api/v1/environments/{project}/dictionaries* backed by config_dictionaries.
+// UnifiedDictionaryService serves /api/v1/environments/{environment}/dictionaries* backed by config_dictionaries.
 // DictionaryWorkbookUpload describes the multipart field read by dictionarybook.Upload.
 type DictionaryWorkbookUpload struct {
 	File string `json:"file" label:"字典工作簿" format:"binary" required:"true" desc:"单个 .xlsx 文件，最大 16 MiB"`
@@ -141,7 +141,7 @@ func (s UnifiedDictionaryService) List(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	db, cleanup, err := s.envDB(r.Context(), project)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -236,7 +236,7 @@ func (s UnifiedDictionaryService) List(w http.ResponseWriter, r *http.Request) {
 }
 
 // ConfigDictionaryCreateRequest is the request payload for POST
-// /environments/{project}/dictionaries (P5-24 G01/G05).
+// /environments/{environment}/dictionaries (P5-24 G01/G05).
 type ConfigDictionaryCreateRequest struct {
 	Namespace   string  `json:"namespace" label:"字典空间" desc:"所属字典空间，支持 platform 或 delivery" required:"true" enum:"platform,delivery"`
 	ParentID    string  `json:"parentId,omitempty" label:"父项编号" desc:"交付空间下可选的父字典项编号，留空默认为 0"`
@@ -255,7 +255,7 @@ type ConfigDictionaryCreateRequest struct {
 }
 
 // ConfigDictionaryUpdateRequest is the request payload for PUT
-// /environments/{project}/dictionaries/{id} (P5-24 G01/G05).
+// /environments/{environment}/dictionaries/{id} (P5-24 G01/G05).
 type ConfigDictionaryUpdateRequest struct {
 	Namespace   string  `json:"namespace,omitempty" label:"字典空间" desc:"字典所属空间，若传入须与原记录一致" enum:"platform,delivery"`
 	ParentID    string  `json:"parentId,omitempty" label:"父项编号" desc:"交付空间下可选更新的父字典项编号"`
@@ -278,7 +278,7 @@ func (s UnifiedDictionaryService) Create(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	var in ConfigDictionaryCreateRequest
 	if !httpx.Decode(w, r, &in) {
 		return
@@ -412,7 +412,7 @@ func (s UnifiedDictionaryService) Update(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	idParam := strings.TrimSpace(r.PathValue("id"))
 	var in ConfigDictionaryUpdateRequest
 	if !httpx.Decode(w, r, &in) {
@@ -558,7 +558,7 @@ func (s UnifiedDictionaryService) Delete(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	idParam := strings.TrimSpace(r.PathValue("id"))
 
 	db, cleanup, err := s.envDB(r.Context(), project)
@@ -650,7 +650,7 @@ func (s UnifiedDictionaryService) Export(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ctx := r.Context()
-	db, cleanup, err := s.envDB(ctx, r.PathValue("project"))
+	db, cleanup, err := s.envDB(ctx, r.PathValue("environment"))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -737,7 +737,7 @@ func (s UnifiedDictionaryService) Import(w http.ResponseWriter, r *http.Request)
 		workbookFailure(w, err)
 		return
 	}
-	ctx, project := r.Context(), r.PathValue("project")
+	ctx, project := r.Context(), r.PathValue("environment")
 	db, cleanup, err := s.envDB(ctx, project)
 	if err != nil {
 		httpx.InternalError(w, err)

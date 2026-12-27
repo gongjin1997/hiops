@@ -299,8 +299,8 @@ func TestW04AccountLegacyRegistrationCompatibilityAndBoundariesPostgres(t *testi
 	seedNodesAndSync := func(hosts []string, digests []string) {
 		t.Helper()
 		for i, h := range hosts {
-			f.sql(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen)
- VALUES($1,'main',$1,$2,'staging',$3,now())
+			f.sql(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
+ VALUES($1,'main',$1,$2,$3,now())
  ON CONFLICT (id) DO UPDATE SET last_seen=now(), disabled_at=NULL, retired_at=NULL`,
 				h, fmt.Sprintf("192.0.2.%d", i+1), store.TokenDigest("fixture-"+h))
 			key := bytes.Repeat([]byte{byte(i + 1)}, agentproto.ScriptSigningKeyBytes)
@@ -308,7 +308,7 @@ func TestW04AccountLegacyRegistrationCompatibilityAndBoundariesPostgres(t *testi
 			if err != nil {
 				t.Fatal(err)
 			}
-			bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, "main", "main", h, "staging", key, 1)
+			bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, "main", "main", h, key, 1)
 			tx.Rollback()
 			if err != nil || agentproto.VerifyScriptRegistry(&bundle, h, key, 1) != nil {
 				t.Fatalf("build/verify signed bundle for %s: %v", h, err)

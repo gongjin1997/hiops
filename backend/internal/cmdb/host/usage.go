@@ -36,7 +36,7 @@ type HostReqView struct {
 const (
 	usageQuery = `SELECT r.id,r.asset_id,coalesce(nullif(r.asset_name,''),r.asset_id),r.requester,coalesce(u.name,r.requester),
  r.purpose,r.state,r.revision,r.reason,r.created_at,r.updated_at
- FROM approval_resource_requests r LEFT JOIN iam_users u ON u.id=r.requester WHERE r.project_id=$1 AND `
+ FROM approval_resource_requests r LEFT JOIN iam_users u ON u.id=r.requester WHERE r.environment_id=$1 AND `
 	usageReturning = ` RETURNING id,asset_id,asset_name,requester,requester,purpose,state,revision,reason,created_at,updated_at`
 )
 
@@ -256,7 +256,7 @@ func (c usageChange) save(ctx context.Context, tx *sql.Tx) (HostReqView, error) 
 		record, err = c.start(ctx, tx, host)
 	} else {
 		record, err = scanUsage(tx.QueryRowContext(ctx, `UPDATE approval_resource_requests SET state=CASE state WHEN 'requested' THEN 'withdrawn' ELSE 'returned' END,actor=$3,reason=$4,revision=revision+1,updated_at=now()
- WHERE project_id=$1 AND id=$2 AND asset_id=ANY($5::text[]) AND state IN ('requested','assigned')`+usageReturning, c.Env, c.request, c.Actor.ID, c.reason, pq.Array(assetIDs(host))))
+ WHERE environment_id=$1 AND id=$2 AND asset_id=ANY($5::text[]) AND state IN ('requested','assigned')`+usageReturning, c.Env, c.request, c.Actor.ID, c.reason, pq.Array(assetIDs(host))))
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return record, gone
@@ -279,7 +279,7 @@ func (c usageChange) start(ctx context.Context, tx *sql.Tx, host catalog.Doc) (H
 	}
 	var used bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approval_resource_requests
- WHERE project_id=$1 AND asset_id=ANY($2::text[]) AND state IN ('requested','assigned'))`, c.Env, pq.Array(assetIDs(host))).Scan(&used); err != nil {
+ WHERE environment_id=$1 AND asset_id=ANY($2::text[]) AND state IN ('requested','assigned'))`, c.Env, pq.Array(assetIDs(host))).Scan(&used); err != nil {
 		return HostReqView{}, err
 	}
 	if used {
@@ -292,6 +292,6 @@ func (c usageChange) start(ctx context.Context, tx *sql.Tx, host catalog.Doc) (H
 	if c.in.ExpiresAt != "" {
 		reason += "；到期时间：" + c.in.ExpiresAt
 	}
-	return scanUsage(tx.QueryRowContext(ctx, `INSERT INTO approval_resource_requests(project_id,id,asset_id,asset_name,requester,purpose,state,actor,reason)
+	return scanUsage(tx.QueryRowContext(ctx, `INSERT INTO approval_resource_requests(environment_id,id,asset_id,asset_name,requester,purpose,state,actor,reason)
  VALUES($1,$2,$3,$4,$5,$6,'assigned',$5,$7)`+usageReturning, c.Env, store.UID(), c.host, host.Str("host_name"), c.Actor.ID, c.in.Purpose, reason))
 }

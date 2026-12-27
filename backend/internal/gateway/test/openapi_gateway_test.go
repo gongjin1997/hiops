@@ -14,7 +14,7 @@ import (
 )
 
 func TestGatewayAllRouteContracts(t *testing.T) {
-	const base = "/environments/{project}/gateway"
+	const base = "/environments/{environment}/gateway"
 	const invoke = base + "/invoke/{rule}"
 	doc, specs := app.CollectOpenAPIWithSpecs()
 	match := func(s httpx.RouteSpec) bool { return s.Pattern == base || strings.HasPrefix(s.Pattern, base+"/") }

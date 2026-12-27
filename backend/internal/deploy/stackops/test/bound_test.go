@@ -63,11 +63,11 @@ func setup(t *testing.T) *fixture {
 	seed(t, f.db, `
     UPDATE env_environments SET name='Main',environment_class='development';
     INSERT INTO deploy_templates(id,family,payload) VALUES ('tpl-demo','dp_appmodel_t','{"appId":"app-demo","version":"v1","name":"demo","parameters":[{"key":"nodes","type":"host","label":"nodes"}],"steps":[{"key":"install","type":"script","config":{"hosts":"${nodes}","scriptId":"script-demo"}},{"key":"side","type":"script","config":{"hosts":["aux"],"scriptId":"script-demo"}}]}');
-    INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
-        SELECT 'node-'||i,'main','host-'||i,'192.0.2.'||i,'staging','fixture' FROM generate_series(1,3)i;
+    INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+        SELECT 'node-'||i,'main','host-'||i,'192.0.2.'||i,'fixture' FROM generate_series(1,3)i;
     INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
         VALUES ('script-demo','app-demo','demo','shell','SYNTHETIC',encode(sha256('SYNTHETIC'::bytea),'hex'),'approved','runner','{"zone":".*"}',7);
-    INSERT INTO exec_runs(id,env_id,kind,source_ref,actor,status) VALUES ('run','main','template','tpl-demo','operator','succeeded');
+    INSERT INTO exec_runs(id,environment_id,kind,source_ref,actor,status) VALUES ('run','main','template','tpl-demo','operator','succeeded');
     INSERT INTO exec_steps(id,run_id,step_key,executor_type,status,input_json)
         SELECT 'step','run','install','script','succeeded',jsonb_build_object('hosts',jsonb_build_array('host-1','host-2'),'scriptName','demo','scriptDigest',sha256) FROM ops_scripts;
     INSERT INTO exec_steps(id,run_id,step_key,executor_type,status,input_json)
@@ -82,8 +82,8 @@ func setup(t *testing.T) *fixture {
     INSERT INTO ops_basic_jobs(job,kind,requester,deadline,parameters,fingerprint)
         SELECT 'job-'||substr(t.id,8),'runscript','execution-kernel',now(),jsonb_build_object('scriptDigest',sha256),
         encode(sha256(convert_to('kernel:'||t.run_id||':'||t.step_id||':'||t.target_key||':attempt-'||t.id,'UTF8')),'hex') FROM exec_targets t CROSS JOIN ops_scripts;
-    INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,receipt)
-        SELECT 't-'||i,'job-'||i,'kernel-task-'||i,'node-'||i,'host-'||i,'192.0.2.'||i,'staging','fixture',1,'success','{"success":true}' FROM generate_series(1,3)i`)
+    INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status,receipt)
+        SELECT 't-'||i,'job-'||i,'kernel-task-'||i,'node-'||i,'host-'||i,'192.0.2.'||i,'fixture',1,'success','{"success":true}' FROM generate_series(1,3)i`)
 	routes := httpx.NewRouteRegistry(nil)
 	auth := func(w http.ResponseWriter, r *http.Request, role string) (httpx.Actor, bool) {
 		if f.actor == "" {

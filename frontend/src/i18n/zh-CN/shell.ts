@@ -164,6 +164,11 @@ export const shell = {
     read: '只读',
     auditor: '只读',
   } as Record<string, string>,
+  /** 环境打开维护只读后，环境内每一页顶部的提示。 */
+  maintenance: {
+    title: '环境正在维护，现在只能查看。',
+    body: '已经在跑的执行会继续，也可以停止；其他操作等维护结束后再做。',
+  },
   envPanel: {
     title: '切换环境',
     search: '搜索环境',
@@ -174,6 +179,7 @@ export const shell = {
     noMatch: '未找到匹配的环境',
     onlyOne: '目前只有这一个环境。',
     create: '新建环境',
+    maintenance: '维护中',
     rememberFailed: '已切换，但没能记住这次的选择，下次登录仍进入原来的环境',
   },
   searchPanel: {

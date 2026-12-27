@@ -27,9 +27,9 @@ func matchThreeOpsPostContracts(spec httpx.RouteSpec) bool {
 		return false
 	}
 	switch spec.Pattern {
-	case "/environments/{project}/ops/accounts",
-		"/environments/{project}/ops/file-dispatch",
-		"/environments/{project}/ops/file-collect":
+	case "/environments/{environment}/ops/accounts",
+		"/environments/{environment}/ops/file-dispatch",
+		"/environments/{environment}/ops/file-collect":
 		return true
 	default:
 		return false
@@ -44,17 +44,17 @@ func assertOpsPostDocContracts(t *testing.T, doc openapi.Document) {
 		perm       string
 		opID       string
 	}{
-		"/environments/{project}/ops/accounts": {
+		"/environments/{environment}/ops/accounts": {
 			schemaName: "CreateOpsAccountRequest",
 			perm:       perm.PermOpsAccountWrite,
 			opID:       "createOpsAccount",
 		},
-		"/environments/{project}/ops/file-dispatch": {
+		"/environments/{environment}/ops/file-dispatch": {
 			schemaName: "FileDispatchRequest",
 			perm:       perm.PermOpsDispatchExecute,
 			opID:       "dispatchOpsFile",
 		},
-		"/environments/{project}/ops/file-collect": {
+		"/environments/{environment}/ops/file-collect": {
 			schemaName: "FileCollectRequest",
 			perm:       perm.PermOpsCollectExecute,
 			opID:       "collectOpsFile",
@@ -207,8 +207,8 @@ func assertOpsPostDocContracts(t *testing.T, doc openapi.Document) {
 	if doc.Components.Schemas["OpsExecutionAccount"] == nil {
 		t.Fatal("existing OpsExecutionAccount schema must remain intact")
 	}
-	if doc.Paths["/environments/{project}/ops/accounts/candidates"]["get"] == nil {
-		t.Fatal("prerequisite #69 GET /environments/{project}/ops/accounts/candidates must remain intact")
+	if doc.Paths["/environments/{environment}/ops/accounts/candidates"]["get"] == nil {
+		t.Fatal("prerequisite #69 GET /environments/{environment}/ops/accounts/candidates must remain intact")
 	}
 }
 

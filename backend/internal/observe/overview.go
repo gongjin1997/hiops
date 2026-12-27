@@ -43,7 +43,7 @@ func resolveOverviewTimezone(ctx context.Context, db *sql.DB, raw string) (strin
 	return zone, loc, false, nil
 }
 
-// ProjectOverview handles GET /api/v1/environments/{project}/overview.
+// ProjectOverview handles GET /api/v1/environments/{environment}/overview.
 func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
@@ -57,7 +57,7 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 		}
 		days = n
 	}
-	ctx, p := r.Context(), r.PathValue("project")
+	ctx, p := r.Context(), r.PathValue("environment")
 	zone, loc, invalidZone, e := resolveOverviewTimezone(ctx, s.DB, r.URL.Query().Get("timezone"))
 	if invalidZone {
 		httpx.Fail(w, 400, "时区无效")
@@ -75,16 +75,16 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	var online, nodes, configs, artifacts int64
 	e = tx.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen>=now()-`+agentproto.OnlineWindowSQL+`),(SELECT count(*) FROM node_agents WHERE project_id=$1 AND retired_at IS NULL)`, p).Scan(&online, &nodes)
+ (SELECT count(*) FROM node_agents WHERE environment_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen>=now()-`+agentproto.OnlineWindowSQL+`),(SELECT count(*) FROM node_agents WHERE environment_id=$1 AND retired_at IS NULL)`, p).Scan(&online, &nodes)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
 	}
 	e = store.WithEnvironmentTablesIfScoped(ctx, tx, p, func() error {
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM config_files WHERE project_id=$1 OR (project_id='' AND appid=$1)`, p).Scan(&configs); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM config_files WHERE environment_id=$1 OR (environment_id='' AND appid=$1)`, p).Scan(&configs); err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM software_artifacts WHERE (project_id=$1 OR (project_id='' AND app_id=$1))`, p).Scan(&artifacts); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM software_artifacts WHERE (environment_id=$1 OR (environment_id='' AND app_id=$1))`, p).Scan(&artifacts); err != nil {
 			return err
 		}
 		return nil
@@ -103,7 +103,7 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
-	recentDeliveries, e := store.ProjectRows(ctx, tx, `SELECT id, name, product, scenario, target_version AS "targetVersion", status, updated_at AS "updatedAt" FROM delivery_v2_projects WHERE env_id=$1 ORDER BY updated_at DESC LIMIT 10`, p)
+	recentDeliveries, e := store.ProjectRows(ctx, tx, `SELECT id, name, product, scenario, target_version AS "targetVersion", status, updated_at AS "updatedAt" FROM delivery_v2_projects WHERE environment_id=$1 ORDER BY updated_at DESC LIMIT 10`, p)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return

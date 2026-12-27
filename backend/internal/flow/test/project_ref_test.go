@@ -90,15 +90,15 @@ func newRefFixture(t *testing.T) *refFixture {
 		t.Fatal("environment")
 	}
 	f.other = env.ID
-	f.exec(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status)
+	f.exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status)
  VALUES('project-001','main','末项工程-Last_100%','EdgeProduct','rollback','accepted'),
  ('current','main','运行工程','sample-erp','deploy','running'),
  ('stale','main','候选工程','sample-erp','deploy','draft'),
  ('PRIVATE_SENTINEL',$1,'另一环境工程','OtherProduct','deploy','running')`, f.other)
 	f.exec(`UPDATE iam_users SET is_admin=false WHERE id='initial-admin';
- DELETE FROM iam_memberships WHERE user_id='initial-admin' AND project_id<>'main';
- INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES('main','initial-admin','operator','operate')
- ON CONFLICT(project_id,user_id) DO UPDATE SET level='operate',role='operator'`)
+ DELETE FROM iam_memberships WHERE user_id='initial-admin' AND environment_id<>'main';
+ INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','initial-admin','operator','operate')
+ ON CONFLICT(environment_id,user_id) DO UPDATE SET level='operate',role='operator'`)
 	return f
 }
 
@@ -291,10 +291,10 @@ func (f *refFixture) raceSave(label, mutation, bearer string, body refMap, want 
 func TestWorkflowDeliveryProjectAuthorityPostgres(t *testing.T) {
 	f := newRefFixture(t)
 	req := refBody("编排并发", "", 0, "current")
-	const downgrade = "UPDATE iam_memberships SET level='read',role='viewer' WHERE project_id='main' AND user_id='initial-admin'"
+	const downgrade = "UPDATE iam_memberships SET level='read',role='viewer' WHERE environment_id='main' AND user_id='initial-admin'"
 	f.raceSave("membership", downgrade, "", req, 403)
 	f.save("viewer", req, 403)
-	f.exec("UPDATE iam_memberships SET level='operate',role='operator' WHERE project_id='main' AND user_id='initial-admin'")
+	f.exec("UPDATE iam_memberships SET level='operate',role='operator' WHERE environment_id='main' AND user_id='initial-admin'")
 	bearer, prefix, digest, err := token.GenerateOpaqueTokenForTest(token.PATTokenPrefix)
 	if err != nil {
 		t.Fatal("fixture")

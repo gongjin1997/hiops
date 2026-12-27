@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	projectsPath       = "/environments/{project}/delivery/projects"
-	envLedgerPath      = "/environments/{project}/delivery/ledger"
+	projectsPath       = "/environments/{environment}/delivery/projects"
+	envLedgerPath      = "/environments/{environment}/delivery/ledger"
 	platformLedgerPath = "/system/delivery/ledger"
 )
 
@@ -38,12 +38,12 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "delivery_workflow",
 		Operations: map[string]openapi.OperationOverride{
-			"GET /environments/{project}/delivery/projects/{id}/acceptance-report": {SuccessMediaTypes: []string{"application/json", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/pdf"}, QueryParameters: []map[string]any{textParam("format", "默认 json，工作簿用 xlsx 或 excel，另可选 pdf")}},
-			"GET /environments/{project}/delivery/projects/{id}/events": {QueryParameters: []map[string]any{
+			"GET /environments/{environment}/delivery/projects/{id}/acceptance-report": {SuccessMediaTypes: []string{"application/json", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/pdf"}, QueryParameters: []map[string]any{textParam("format", "默认 json，工作簿用 xlsx 或 excel，另可选 pdf")}},
+			"GET /environments/{environment}/delivery/projects/{id}/events": {QueryParameters: []map[string]any{
 				textParam("after", "上次收到的事件编号"), textParam("lastEventId", "续读编号，优先于 after"), textParam("once", "传 1 读取一批后关闭连接"),
 			}},
-			"POST /environments/{project}/delivery/projects/{id}/actions/{action}": {AdditionalSuccess: []string{"202"}, ResponseTypes: []any{Project{}, DeliveryPlan{}, AcceptanceReport{}}, Description: "生成或重做计划返回计划，验收返回报告，其他动作返回工程。202 表示已受理，需继续查询工程状态。"},
-			"POST /environments/{project}/delivery/projects":                       {SuccessStatus: "201"},
+			"POST /environments/{environment}/delivery/projects/{id}/actions/{action}": {AdditionalSuccess: []string{"202"}, ResponseTypes: []any{Project{}, DeliveryPlan{}, AcceptanceReport{}}, Description: "生成或重做计划返回计划，验收返回报告，其他动作返回工程。202 表示已受理，需继续查询工程状态。"},
+			"POST /environments/{environment}/delivery/projects":                       {SuccessStatus: "201"},
 			"GET " + projectsPath: {ResponseSchema: "DeliveryProjectPage", QueryParameters: []map[string]any{
 				textParam("q", "按工程编号、名称、产品或目标版本匹配字面子串，忽略大小写"),
 				textParam("scenario", "交付场景"), textParam("status", "工程状态"),
@@ -106,85 +106,74 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}
 	// Scenario catalog
 	reg(httpx.RouteSpec{
-		Method: "GET", Pattern: "/environments/{project}/delivery/scenarios", Response: struct {
+		Method: "GET", Pattern: "/environments/{environment}/delivery/scenarios", Response: struct {
 			Items []ScenarioDefinition `json:"items"`
 		}{},
-		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "listDeliveryScenarios", Summary: "获取后端定义的交付场景与步骤树模板",
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "listDeliveryScenarios", Summary: "获取后端定义的交付场景与步骤树模板",
 	}, s.handleListScenarios)
 
 	// Track-2 delivery projects CRUD (status/stage NEVER writable by client!)
 	reg(httpx.RouteSpec{
 		Method: "GET", Pattern: projectsPath,
-		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "listDeliveryProjectsV2", Summary: "查询第 2 轨交付工程列表",
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "listDeliveryProjectsV2", Summary: "查询第 2 轨交付工程列表",
 	}, s.handleListProjects)
 	reg(httpx.RouteSpec{
-		Method: "POST", Pattern: "/environments/{project}/delivery/projects",
-		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "delivery", OperationID: "createDeliveryProjectV2", Summary: "新建第 2 轨交付工程",
+		Method: "POST", Pattern: "/environments/{environment}/delivery/projects",
+		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "createDeliveryProjectV2", Summary: "新建第 2 轨交付工程",
 		Request: CreateProjectRequest{}, Response: Project{},
 	}, s.handleCreateProject)
 	reg(httpx.RouteSpec{
-		Method: "GET", Pattern: "/environments/{project}/delivery/projects/{id}",
-		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "getDeliveryProjectV2", Summary: "获取交付工程详情、步骤树、计划与门控状态",
+		Method: "GET", Pattern: "/environments/{environment}/delivery/projects/{id}",
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "getDeliveryProjectV2", Summary: "获取交付工程详情、步骤树、计划与门控状态",
 		Response: Project{},
 	}, s.handleGetProject)
 	reg(httpx.RouteSpec{
-		Method: "PATCH", Pattern: "/environments/{project}/delivery/projects/{id}",
-		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "updateDeliveryProjectConfigV2", Summary: "修改未冻结交付工程的说明、服务选择与强制重装服务",
+		Method: "PATCH", Pattern: "/environments/{environment}/delivery/projects/{id}",
+		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "updateDeliveryProjectConfigV2", Summary: "修改未冻结交付工程的说明、服务选择与强制重装服务",
 		Request: UpdateProjectConfigRequest{}, Response: Project{},
 	}, s.handleUpdateProjectConfig)
 
 	// Plan preview & generation
 	reg(httpx.RouteSpec{
-		Method: "GET", Pattern: "/environments/{project}/delivery/projects/{id}/plan",
-		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "getDeliveryPlan", Summary: "预览交付计划与计划摘要",
+		Method: "GET", Pattern: "/environments/{environment}/delivery/projects/{id}/plan",
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "getDeliveryPlan", Summary: "预览交付计划与计划摘要",
 		Response: DeliveryPlan{},
 	}, s.handleGetPlan)
 	reg(httpx.RouteSpec{
-		Method: "POST", Pattern: "/environments/{project}/delivery/projects/{id}/plan",
-		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "delivery", OperationID: "generateDeliveryPlan", Summary: "按场景 × 版本 × 现网台账 × 规划生成交付计划",
+		Method: "POST", Pattern: "/environments/{environment}/delivery/projects/{id}/plan",
+		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "generateDeliveryPlan", Summary: "按场景 × 版本 × 现网台账 × 规划生成交付计划",
 		Request: ActionRequest{}, Response: DeliveryPlan{},
 	}, s.handleGeneratePlan)
 
 	// Imperative workflow commands (plan/replan/start/next/retry/skip/waive/stop/reconcile/confirm-succeeded/abandon-item/verify/cancel/accept)
 	reg(httpx.RouteSpec{
-		Method: "POST", Pattern: "/environments/{project}/delivery/projects/{id}/actions/{action}",
-		Permission: perm.PermDeliveryProjectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "delivery", OperationID: "executeDeliveryProjectAction", Summary: "执行交付工程命令（生成计划、重新规划、开始、停止执行、核对、确认成功、放弃待核对项、调测、下一步、重试、跳过、豁免、放弃工程、验收）",
+		Method: "POST", Pattern: "/environments/{environment}/delivery/projects/{id}/actions/{action}",
+		DuringMaintenance: []string{"stop", "reconcile", "confirm-succeeded", "abandon-item"},
+		Permission:        perm.PermDeliveryProjectExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "executeDeliveryProjectAction", Summary: "执行交付工程命令（生成计划、重新规划、开始、停止执行、核对、确认成功、放弃待核对项、调测、下一步、重试、跳过、豁免、放弃工程、验收）",
 		Request: ActionRequest{},
 	}, s.handleProjectAction)
 
 	// Append-only SSE event stream with Last-Event-ID resume
 	reg(httpx.RouteSpec{
-		Method: "GET", Pattern: "/environments/{project}/delivery/projects/{id}/events", StreamSSE: true,
-		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "streamDeliveryProjectEvents", Summary: "订阅交付工程实时事件流（SSE）",
+		Method: "GET", Pattern: "/environments/{environment}/delivery/projects/{id}/events", StreamSSE: true,
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "streamDeliveryProjectEvents", Summary: "订阅交付工程实时事件流（SSE）",
 	}, s.handleStreamEvents)
 
 	// P5-18 Immutable acceptance report (JSON / XLSX / PDF) + Customer Sign-off
 	reg(httpx.RouteSpec{
-		Method: "GET", Pattern: "/environments/{project}/delivery/projects/{id}/acceptance-report", Response: AcceptanceReport{},
-		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "getDeliveryAcceptanceReport", Summary: "获取或导出不可变验收报告（json/xlsx/pdf）",
+		Method: "GET", Pattern: "/environments/{environment}/delivery/projects/{id}/acceptance-report", Response: AcceptanceReport{},
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "getDeliveryAcceptanceReport", Summary: "获取或导出不可变验收报告（json/xlsx/pdf）",
 	}, s.handleGetAcceptanceReport)
 	reg(httpx.RouteSpec{
-		Method: "POST", Pattern: "/environments/{project}/delivery/projects/{id}/acceptance-report/signoff",
-		Permission: perm.PermDeliveryProjectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "delivery", OperationID: "signoffDeliveryAcceptanceReport", Summary: "记录交付验收报告客户签收",
+		Method: "POST", Pattern: "/environments/{environment}/delivery/projects/{id}/acceptance-report/signoff",
+		Permission: perm.PermDeliveryProjectExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "signoffDeliveryAcceptanceReport", Summary: "记录交付验收报告客户签收",
 		Request: SignoffRequest{}, Response: AcceptanceReport{},
 	}, s.handleSignoffAcceptanceReport)
 
 	// P5-18 Delivery history ledger (env + platform, local instance only per D2)
 	reg(httpx.RouteSpec{
 		Method: "GET", Pattern: envLedgerPath, Response: DeliveryLedgerPage{},
-		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "listEnvDeliveryLedger", Summary: "查询环境交付历史台账",
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "listEnvDeliveryLedger", Summary: "查询环境交付历史台账",
 	}, s.handleEnvLedger)
 	reg(httpx.RouteSpec{
 		Method: "GET", Pattern: platformLedgerPath, Response: DeliveryLedgerPage{},
@@ -225,7 +214,7 @@ func (s *Service) handleListProjects(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	q := projectFilter{env: r.PathValue("project"), subject: actor.SubjectType, actor: actor.ID,
+	q := projectFilter{env: r.PathValue("environment"), subject: actor.SubjectType, actor: actor.ID,
 		search: strings.TrimSpace(vals.Get("q")), scenario: strings.TrimSpace(vals.Get("scenario")), status: strings.TrimSpace(vals.Get("status"))}
 	var c projectCursor
 	if raw := vals.Get("cursor"); raw != "" {
@@ -299,7 +288,7 @@ func (s *Service) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	proj, err := s.CreateProject(r.Context(), r.PathValue("project"), req, actor.ID, actor.Username, actor.SubjectType)
+	proj, err := s.CreateProject(r.Context(), r.PathValue("environment"), req, actor.ID, actor.Username, actor.SubjectType)
 	if err != nil {
 		if fErr, ok := httpx.AsFieldErrors(err); ok {
 			httpx.FailFields(w, fErr.List())
@@ -325,7 +314,7 @@ func (s *Service) handleGetProject(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	proj, err := s.GetProject(r.Context(), r.PathValue("project"), r.PathValue("id"))
+	proj, err := s.GetProject(r.Context(), r.PathValue("environment"), r.PathValue("id"))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			httpx.Fail(w, http.StatusNotFound, "交付工程不存在")
@@ -374,7 +363,7 @@ func (s *Service) handleUpdateProjectConfig(w http.ResponseWriter, r *http.Reque
 		req.SelectedServices = sel
 	}
 
-	proj, err := s.UpdateProjectConfig(r.Context(), r.PathValue("project"), r.PathValue("id"), req, actor.ID, actor.Username, actor.SubjectType)
+	proj, err := s.UpdateProjectConfig(r.Context(), r.PathValue("environment"), r.PathValue("id"), req, actor.ID, actor.Username, actor.SubjectType)
 	if err != nil {
 		writeProjectAccessError(w, err)
 		return
@@ -386,7 +375,7 @@ func (s *Service) handleGetPlan(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	plan, err := s.GetPlan(r.Context(), r.PathValue("project"), r.PathValue("id"))
+	plan, err := s.GetPlan(r.Context(), r.PathValue("environment"), r.PathValue("id"))
 	if err != nil {
 		writeWorkflowErr(w, err)
 		return
@@ -401,7 +390,7 @@ func (s *Service) handleGeneratePlan(w http.ResponseWriter, r *http.Request) {
 	}
 	var req ActionRequest
 	_ = json.NewDecoder(r.Body).Decode(&req)
-	plan, err := s.GeneratePlan(r.Context(), r.PathValue("project"), r.PathValue("id"), req.ForceReinstall, actor.ID, actor.Username, actor.SubjectType)
+	plan, err := s.GeneratePlan(r.Context(), r.PathValue("environment"), r.PathValue("id"), req.ForceReinstall, actor.ID, actor.Username, actor.SubjectType)
 	if err != nil {
 		writeWorkflowErr(w, err)
 		return
@@ -416,7 +405,7 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 	}
 	var req ActionRequest
 	_ = json.NewDecoder(r.Body).Decode(&req)
-	envID, projectID, action := r.PathValue("project"), r.PathValue("id"), strings.TrimSpace(r.PathValue("action"))
+	envID, projectID, action := r.PathValue("environment"), r.PathValue("id"), strings.TrimSpace(r.PathValue("action"))
 
 	switch action {
 	case "plan":
@@ -586,7 +575,7 @@ func (s *Service) handleStreamEvents(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	envID, projectID := r.PathValue("project"), r.PathValue("id")
+	envID, projectID := r.PathValue("environment"), r.PathValue("id")
 	proj, err := s.loadProjectRow(r.Context(), envID, projectID)
 	if err != nil {
 		writeProjectAccessError(w, err)
@@ -638,7 +627,7 @@ func (s *Service) handleGetAcceptanceReport(w http.ResponseWriter, r *http.Reque
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	report, err := s.GetAcceptanceReport(r.Context(), r.PathValue("project"), r.PathValue("id"))
+	report, err := s.GetAcceptanceReport(r.Context(), r.PathValue("environment"), r.PathValue("id"))
 	if err != nil {
 		writeProjectAccessError(w, err)
 		return
@@ -679,7 +668,7 @@ func (s *Service) handleSignoffAcceptanceReport(w http.ResponseWriter, r *http.R
 		httpx.FailField(w, "signedBy", "签收人不能为空")
 		return
 	}
-	report, err := s.RecordReportSignoff(r.Context(), r.PathValue("project"), r.PathValue("id"), req, actor.ID, actor.Username, actor.SubjectType)
+	report, err := s.RecordReportSignoff(r.Context(), r.PathValue("environment"), r.PathValue("id"), req, actor.ID, actor.Username, actor.SubjectType)
 	if err != nil {
 		msg := "验收报告签收未能确认，请重新读取报告"
 		if errors.Is(err, errReportNotSignable) {
@@ -696,7 +685,7 @@ func (s *Service) handleEnvLedger(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	env := r.PathValue("project")
+	env := r.PathValue("environment")
 	if env == "" || strings.TrimSpace(env) != env {
 		httpx.Fail(w, 404, "环境不存在")
 		return

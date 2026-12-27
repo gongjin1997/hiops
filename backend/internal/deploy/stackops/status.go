@@ -36,7 +36,7 @@ func statusError(w http.ResponseWriter, err error) {
 }
 
 func (s *Service) scope(r *http.Request, app, actor, confirm string) stack.CheckScope {
-	return stack.CheckScope{Env: r.PathValue("project"), App: app, ID: r.PathValue("stackId"), Actor: actor,
+	return stack.CheckScope{Env: r.PathValue("environment"), App: app, ID: r.PathValue("stackId"), Actor: actor,
 		Confirm: confirm, Request: r, Select: s.SelectMemberSteps}
 }
 
@@ -47,7 +47,7 @@ func (s *Service) getStackOpsView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	env, cleanup, err := s.OpenEnvScope(ctx, r.PathValue("project"))
+	env, cleanup, err := s.OpenEnvScope(ctx, r.PathValue("environment"))
 	if err != nil {
 		statusError(w, err)
 		return
@@ -118,7 +118,7 @@ func statusView(b *stack.OpsBinding) map[string]any {
 	return out
 }
 
-// DeployStackOpsStatusCheckRequest is the optional request payload for POST /environments/{project}/deploy/stacks/{stackId}/ops/status/check (G01).
+// DeployStackOpsStatusCheckRequest is the optional request payload for POST /environments/{environment}/deploy/stacks/{stackId}/ops/status/check (G01).
 type DeployStackOpsStatusCheckRequest struct {
 	Confirm  string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境触发状态检查时须填写当前环境名称"`
 	Expected string `json:"expectedBinding,omitempty" label:"期望检查绑定摘要" minLength:"64" maxLength:"64" desc:"64 位检查绑定指纹，用于校验堆栈绑定未变更"`
@@ -186,7 +186,7 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	ctx := r.Context()
-	env, cleanup, err := s.OpenEnvScope(ctx, r.PathValue("project"))
+	env, cleanup, err := s.OpenEnvScope(ctx, r.PathValue("environment"))
 	if err != nil {
 		statusError(w, err)
 		return

@@ -36,12 +36,11 @@ func TestSignAndVerifyScriptRegistry(t *testing.T) {
 		RevokedDigests: []string{revokedDigest},
 		Scripts: []agentproto.SignedScriptEntry{
 			{
-				ScriptID:    "s1",
-				ScriptName:  "health-check",
-				Application: "main",
-				ScriptType:  "shell",
-				Content:     "echo ok\n",
-				Parameters:  map[string]string{"TARGET": `^[a-z0-9-]+$`},
+				ScriptID:   "s1",
+				ScriptName: "health-check",
+				ScriptType: "shell",
+				Content:    "echo ok\n",
+				Parameters: map[string]string{"TARGET": `^[a-z0-9-]+$`},
 			},
 		},
 	}
@@ -190,12 +189,11 @@ func TestScriptRegistryVerifyWordingUsesRegistration(t *testing.T) {
 		IssuedAt:       time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC),
 		RevokedDigests: []string{digest},
 		Scripts: []agentproto.SignedScriptEntry{{
-			ScriptID:    "s-conflict",
-			ScriptName:  "conflict-demo",
-			Application: "main",
-			ScriptType:  "shell",
-			Digest:      digest,
-			Content:     body,
+			ScriptID:   "s-conflict",
+			ScriptName: "conflict-demo",
+			ScriptType: "shell",
+			Digest:     digest,
+			Content:    body,
 		}},
 	}
 	if err := agentproto.SignScriptRegistry(conflict, key); err != nil {
@@ -215,12 +213,11 @@ func TestScriptRegistryVerifyWordingUsesRegistration(t *testing.T) {
 		Revision:   5,
 		IssuedAt:   time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC),
 		Scripts: []agentproto.SignedScriptEntry{{
-			ScriptID:    "s-mismatch",
-			ScriptName:  "mismatch-demo",
-			Application: "main",
-			ScriptType:  "shell",
-			Digest:      strings.Repeat("a", 64),
-			Content:     body,
+			ScriptID:   "s-mismatch",
+			ScriptName: "mismatch-demo",
+			ScriptType: "shell",
+			Digest:     strings.Repeat("a", 64),
+			Content:    body,
 		}},
 	}
 	payload, err := json.Marshal(mismatch)

@@ -119,7 +119,7 @@ func ResolveUpstreams(ctx context.Context, db database, fallback map[string]*url
 // ListUpstreams returns all persisted upstreams in gateway_upstreams plus any active
 // transitional fallback aliases not shadowed by a DB entry.
 func (s *Store) ListUpstreams(ctx context.Context, fallback map[string]*url.URL) ([]Upstream, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, project_id, alias, name, base_url, timeout_ms, health_check_path, description, enabled, created_by, updated_by, created_at, updated_at
+	rows, err := s.db.QueryContext(ctx, `SELECT id, environment_id, alias, name, base_url, timeout_ms, health_check_path, description, enabled, created_by, updated_by, created_at, updated_at
 FROM gateway_upstreams ORDER BY alias, id`)
 	if err != nil {
 		return nil, err
@@ -173,9 +173,9 @@ func (s *Store) CreateUpstream(ctx context.Context, projectID, actor string, in 
 	id := uuid()
 	var out Upstream
 	err = s.db.QueryRowContext(ctx, `
-INSERT INTO gateway_upstreams (id, project_id, alias, name, base_url, timeout_ms, health_check_path, description, enabled, created_by, updated_by)
+INSERT INTO gateway_upstreams (id, environment_id, alias, name, base_url, timeout_ms, health_check_path, description, enabled, created_by, updated_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
-RETURNING id, project_id, alias, name, base_url, timeout_ms, health_check_path, description, enabled, created_by, updated_by, created_at, updated_at`,
+RETURNING id, environment_id, alias, name, base_url, timeout_ms, health_check_path, description, enabled, created_by, updated_by, created_at, updated_at`,
 		id, projectID, clean.Alias, clean.Name, clean.BaseURL, clean.TimeoutMs, clean.HealthCheckPath, clean.Description, enabled, actor).
 		Scan(&out.ID, &out.ProjectID, &out.Alias, &out.Name, &out.BaseURL, &out.TimeoutMs, &out.HealthCheckPath, &out.Description, &out.Enabled, &out.CreatedBy, &out.UpdatedBy, &out.CreatedAt, &out.UpdatedAt)
 	if err != nil {
@@ -188,7 +188,7 @@ RETURNING id, project_id, alias, name, base_url, timeout_ms, health_check_path, 
 // UpdateUpstream modifies an existing upstream service in gateway_upstreams.
 func (s *Store) UpdateUpstream(ctx context.Context, id, actor string, in UpstreamInput) (Upstream, error) {
 	var current Upstream
-	err := s.db.QueryRowContext(ctx, `SELECT id, project_id, alias, name, base_url, timeout_ms, health_check_path, description, enabled FROM gateway_upstreams WHERE id=$1`, id).
+	err := s.db.QueryRowContext(ctx, `SELECT id, environment_id, alias, name, base_url, timeout_ms, health_check_path, description, enabled FROM gateway_upstreams WHERE id=$1`, id).
 		Scan(&current.ID, &current.ProjectID, &current.Alias, &current.Name, &current.BaseURL, &current.TimeoutMs, &current.HealthCheckPath, &current.Description, &current.Enabled)
 	if err != nil {
 		return Upstream{}, err
@@ -227,7 +227,7 @@ func (s *Store) UpdateUpstream(ctx context.Context, id, actor string, in Upstrea
 UPDATE gateway_upstreams
 SET alias=$2, name=$3, base_url=$4, timeout_ms=$5, health_check_path=$6, description=$7, enabled=$8, updated_by=$9, updated_at=now()
 WHERE id=$1
-RETURNING id, project_id, alias, name, base_url, timeout_ms, health_check_path, description, enabled, created_by, updated_by, created_at, updated_at`,
+RETURNING id, environment_id, alias, name, base_url, timeout_ms, health_check_path, description, enabled, created_by, updated_by, created_at, updated_at`,
 		id, clean.Alias, clean.Name, clean.BaseURL, clean.TimeoutMs, clean.HealthCheckPath, clean.Description, enabled, actor).
 		Scan(&out.ID, &out.ProjectID, &out.Alias, &out.Name, &out.BaseURL, &out.TimeoutMs, &out.HealthCheckPath, &out.Description, &out.Enabled, &out.CreatedBy, &out.UpdatedBy, &out.CreatedAt, &out.UpdatedAt)
 	if err != nil {

@@ -92,7 +92,7 @@ func init() {
 					},
 				},
 			},
-			"GET /environments/{project}/product-versions": {
+			"GET /environments/{environment}/product-versions": {
 				Description:     "仅按当前环境可见的现网台账和在途执行补充 deployment。没有确切证据时省略相应字段，不表示未部署。",
 				ResponseSchema:  "ProductVersionList",
 				QueryParameters: versionListQueryParams(),
@@ -172,17 +172,16 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	// Environment-level version views, v1 local import, script registration, and artifact registration.
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
-		Pattern:    "/environments/{project}/product-versions",
+		Pattern:    "/environments/{environment}/product-versions",
 		Permission: perm.PermDeliveryProjectRead,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Summary:    "查看当前环境可用的产品版本（含平台版本与环境本地版本）",
 		Response:   ProductVersionList{},
 	}, s.handleListEnvVersions)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method: http.MethodGet, Pattern: candidatePath, Permission: perm.PermDeliveryProjectRead,
-		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery",
+		Scope: httpx.ScopeEnvironment, Tag: "delivery",
 		OperationID: "listEnvironmentProductVersionCandidates", Summary: "分页选择本环境齐套文件所属产品版本",
 		Response: ProductVersionCandidates{},
 	}, s.handleVersionCandidates)
@@ -192,7 +191,6 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Pattern:     versionFilesPath,
 		Permission:  perm.PermDeliveryProjectRead,
 		Scope:       httpx.ScopeEnvironment,
-		EnvParam:    "project",
 		Tag:         "delivery",
 		OperationID: "listEnvironmentProductVersionFiles",
 		Summary:     "选择当前环境产品版本的齐套文件",
@@ -201,19 +199,17 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
-		Pattern:    "/environments/{project}/product-versions/{id}/scripts",
+		Pattern:    "/environments/{environment}/product-versions/{id}/scripts",
 		Permission: perm.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Summary:    "查看产品版本在本环境的脚本登记状态、沿用与差异",
 	}, s.handleGetEnvVersionScripts)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
-		Pattern:    "/environments/{project}/product-versions/{id}/scripts/register",
+		Pattern:    "/environments/{environment}/product-versions/{id}/scripts/register",
 		Permission: perm.PermOpsScriptWrite,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "按版本一键登记本环境脚本（写入摘要与参数规则供节点同步）",
 		Request:    RegisterVersionScriptsRequest{},
@@ -222,10 +218,9 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
-		Pattern:    "/environments/{project}/product-versions/{id}/register-artifacts",
+		Pattern:    "/environments/{environment}/product-versions/{id}/register-artifacts",
 		Permission: perm.PermOpsSoftwareWrite,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "将版本搬运的制品登记到环境统一软件仓库以供发布直接部署",
 		Request:    RegisterArtifactsRequest{},
@@ -362,7 +357,7 @@ func (s *Service) handleListEnvVersions(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	envID := r.PathValue("project")
+	envID := r.PathValue("environment")
 	items, err := s.listEnvVersions(r.Context(), actor.ID, envID, r.URL.Query().Get("product"), parseLimitParam(r, 50))
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -376,7 +371,7 @@ func (s *Service) handleGetEnvVersionScripts(w http.ResponseWriter, r *http.Requ
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	view, err := s.GetVersionScriptsForEnv(r.Context(), r.PathValue("project"), r.PathValue("id"))
+	view, err := s.GetVersionScriptsForEnv(r.Context(), r.PathValue("environment"), r.PathValue("id"))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
 		return
@@ -399,7 +394,7 @@ func (s *Service) handleRegisterEnvVersionScripts(w http.ResponseWriter, r *http
 			return
 		}
 	}
-	view, err := s.RegisterVersionScriptsForEnv(r.Context(), r.PathValue("project"), r.PathValue("id"), req, actor.ID, actor.Name, actorSubjectType(r))
+	view, err := s.RegisterVersionScriptsForEnv(r.Context(), r.PathValue("environment"), r.PathValue("id"), req, actor.ID, actor.Name, actorSubjectType(r))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
 		return
@@ -418,7 +413,7 @@ func (s *Service) handleRegisterEnvArtifacts(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	items, err := s.RegisterArtifactsIntoEnv(r.Context(), r.PathValue("project"), r.PathValue("id"), actor.ID, actor.Name, actorSubjectType(r))
+	items, err := s.RegisterArtifactsIntoEnv(r.Context(), r.PathValue("environment"), r.PathValue("id"), actor.ID, actor.Name, actorSubjectType(r))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
 		return

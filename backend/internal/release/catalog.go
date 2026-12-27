@@ -32,14 +32,13 @@ const maxArtifactBytes = 128 << 20
 const MaxConfigurationBytes = 1 << 20
 
 type CatalogNode struct {
-	ID          string     `json:"id"`
-	ProjectID   string     `json:"projectId"`
-	Name        string     `json:"name"`
-	Environment string     `json:"environment"`
-	Address     string     `json:"address"`
-	Status      string     `json:"status"`
-	LastSeen    *time.Time `json:"lastSeen"`
-	DisabledAt  *time.Time `json:"disabledAt,omitempty"`
+	ID         string     `json:"id"`
+	ProjectID  string     `json:"projectId"`
+	Name       string     `json:"name"`
+	Address    string     `json:"address"`
+	Status     string     `json:"status"`
+	LastSeen   *time.Time `json:"lastSeen"`
+	DisabledAt *time.Time `json:"disabledAt,omitempty"`
 	// AgentVersion is what the node said on its last poll, empty when it said nothing.
 	AgentVersion string `json:"agentVersion,omitempty"`
 }
@@ -53,7 +52,6 @@ type CatalogConfig struct {
 	Application string `json:"application,omitempty"`
 	ID          string `json:"id"`
 	Name        string `json:"name"`
-	Environment string `json:"environment"`
 	Version     int    `json:"version"`
 	VersionID   string `json:"versionId"`
 	Content     string `json:"content"`
@@ -83,48 +81,46 @@ type CatalogScanner interface {
 	Scan(dest ...any) error
 }
 
-// ReleaseNodeCreateRequest is the request payload for POST /environments/{project}/nodes (G01).
+// ReleaseNodeCreateRequest is the request payload for POST /environments/{environment}/nodes (G01).
 type ReleaseNodeCreateRequest struct {
-	Name        string `json:"name" label:"节点名称" required:"true" minLength:"1" maxLength:"128"`
-	Environment string `json:"environment" label:"所属部署环境" required:"true" minLength:"1" maxLength:"64"`
-	Address     string `json:"address" label:"节点地址" required:"true" minLength:"1" maxLength:"512"`
+	Name    string `json:"name" label:"节点名称" required:"true" minLength:"1" maxLength:"128"`
+	Address string `json:"address" label:"节点地址" required:"true" minLength:"1" maxLength:"512"`
 }
 
-// ReleaseConfigCreateRequest is the request payload for POST /environments/{project}/configs (G01).
+// ReleaseConfigCreateRequest is the request payload for POST /environments/{environment}/configs (G01).
 type ReleaseConfigCreateRequest struct {
 	Name        string  `json:"name" label:"配置名称" required:"true" minLength:"1" maxLength:"128"`
-	Environment string  `json:"environment" label:"所属部署环境" required:"true" minLength:"1" maxLength:"64"`
 	Application string  `json:"application,omitempty" label:"绑定应用标识" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
 	Content     *string `json:"content" label:"配置内容" required:"true" maxLength:"1048576"`
 }
 
-// ReleaseConfigUpdateRequest is the request payload for PUT /environments/{project}/configs/{config} (G01).
+// ReleaseConfigUpdateRequest is the request payload for PUT /environments/{environment}/configs/{config} (G01).
 type ReleaseConfigUpdateRequest struct {
 	ExpectedVersion int     `json:"expectedVersion" label:"当前期望修订号" required:"true" minimum:"1"`
 	Content         *string `json:"content" label:"配置内容" required:"true" maxLength:"1048576"`
 }
 
 func (s *Service) RegisterCatalog(mux *http.ServeMux) {
-	const base = "/environments/{project}"
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/nodes/{node}/runtime", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "nodes", OperationID: "getNodeRuntimeReport", Summary: "查询节点最近轮询的构建标识，缺报或失效显示未知", Response: AgentRuntimeReport{}}, s.agentRuntimeReport)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/nodes", Response: CatalogNodeList{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询环境执行节点列表"}, s.catalogListNodes)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes", Response: CatalogNodeCredential{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "登记环境执行节点", Request: ReleaseNodeCreateRequest{}}, s.catalogCreateNode)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/offline", Response: CatalogNode{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "停用环境执行节点"}, s.catalogOfflineNode)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/rotate", Response: CatalogNodeCredential{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "轮换执行节点访问密钥"}, s.catalogRotateNode)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs", Response: CatalogConfigList{}, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布配置文件列表"}, s.catalogListConfigs)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/configs", Response: CatalogConfig{}, Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "新建发布配置文件", Request: ReleaseConfigCreateRequest{}}, s.catalogCreateConfig)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: base + "/configs/{config}", Response: CatalogConfig{}, Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "更新发布配置文件并生成新修订", Request: ReleaseConfigUpdateRequest{}}, s.catalogUpdateConfig)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs/{config}/versions", Response: CatalogConfigList{}, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布配置文件修订历史"}, s.catalogConfigHistory)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts", Response: CatalogArtifactList{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布制品列表"}, s.catalogListArtifacts)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: ReleaseArtifactUpload{}, RequestMediaType: "multipart/form-data", Method: "POST", Pattern: base + "/artifacts", Response: catalogArtifact{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "上传发布软件制品"}, s.catalogUploadArtifact)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts/{artifact}/download", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "下载发布软件制品"}, s.catalogDownloadArtifact)
+	const base = "/environments/{environment}"
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/nodes/{node}/runtime", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, Tag: "nodes", OperationID: "getNodeRuntimeReport", Summary: "查询节点最近轮询的构建标识，缺报或失效显示未知", Response: AgentRuntimeReport{}}, s.agentRuntimeReport)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/nodes", Response: CatalogNodeList{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, Summary: "查询环境执行节点列表"}, s.catalogListNodes)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes", Response: CatalogNodeCredential{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Summary: "登记环境执行节点", Request: ReleaseNodeCreateRequest{}}, s.catalogCreateNode)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/offline", Response: CatalogNode{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Summary: "停用环境执行节点"}, s.catalogOfflineNode)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/rotate", Response: CatalogNodeCredential{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Summary: "轮换执行节点访问密钥"}, s.catalogRotateNode)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs", Response: CatalogConfigList{}, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, Summary: "查询发布配置文件列表"}, s.catalogListConfigs)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/configs", Response: CatalogConfig{}, Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, Summary: "新建发布配置文件", Request: ReleaseConfigCreateRequest{}}, s.catalogCreateConfig)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: base + "/configs/{config}", Response: CatalogConfig{}, Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, Summary: "更新发布配置文件并生成新修订", Request: ReleaseConfigUpdateRequest{}}, s.catalogUpdateConfig)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs/{config}/versions", Response: CatalogConfigList{}, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, Summary: "查询发布配置文件修订历史"}, s.catalogConfigHistory)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts", Response: CatalogArtifactList{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Summary: "查询发布制品列表"}, s.catalogListArtifacts)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: ReleaseArtifactUpload{}, RequestMediaType: "multipart/form-data", Method: "POST", Pattern: base + "/artifacts", Response: catalogArtifact{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "上传发布软件制品"}, s.catalogUploadArtifact)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts/{artifact}/download", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Summary: "下载发布软件制品"}, s.catalogDownloadArtifact)
 }
 
-const CatalogNodeColumns = "id, project_id, name, environment, address, last_seen, disabled_at, coalesce(reported_version,'')"
+const CatalogNodeColumns = "id, environment_id, name, address, last_seen, disabled_at, coalesce(reported_version,'')"
 
 func scanCatalogNode(row CatalogScanner, extra ...any) (CatalogNode, error) {
 	var n CatalogNode
-	cols := []any{&n.ID, &n.ProjectID, &n.Name, &n.Environment, &n.Address, &n.LastSeen, &n.DisabledAt, &n.AgentVersion}
+	cols := []any{&n.ID, &n.ProjectID, &n.Name, &n.Address, &n.LastSeen, &n.DisabledAt, &n.AgentVersion}
 	err := row.Scan(append(cols, extra...)...)
 	switch {
 	case n.DisabledAt != nil:
@@ -173,17 +169,15 @@ func (s *Service) catalogListNodes(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if q.Has("application") {
 		application := strings.TrimSpace(q.Get("application"))
-		target := strings.TrimSpace(q.Get("environment"))
-		if !ApplicationSlug.MatchString(application) || len(q["application"]) != 1 || len(q["environment"]) > 1 || target != "" && !ValidReleaseEnvironment(target) {
-			httpx.Fail(w, http.StatusBadRequest, "应用或部署目标筛选无效")
+		if !ApplicationSlug.MatchString(application) || len(q["application"]) != 1 {
+			httpx.Fail(w, http.StatusBadRequest, "应用筛选无效")
 			return
 		}
-		s.listNodeInstallations(w, r, application, target)
+		s.listNodeInstallations(w, r, application)
 		return
 	}
 	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+CatalogNodeColumns+` FROM node_agents
-		WHERE project_id=$1 AND ($2='' OR environment=$2)
-		ORDER BY environment, name, id`, r.PathValue("project"), strings.TrimSpace(q.Get("environment")))
+		WHERE environment_id=$1 ORDER BY name, id`, r.PathValue("environment"))
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "节点列表暂不可用")
 		return
@@ -215,14 +209,10 @@ func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.Name = strings.TrimSpace(input.Name)
-	input.Environment = strings.TrimSpace(input.Environment)
 	input.Address = strings.TrimSpace(input.Address)
 	var fe httpx.FieldErrors
 	if !catalogString(input.Name, 128) {
 		fe.Add("name", "请填写有效的节点名称（不超过 128 字节）")
-	}
-	if !catalogString(input.Environment, 64) {
-		fe.Add("environment", "请选择有效的部署目标环境")
 	}
 	if !catalogString(input.Address, 512) {
 		fe.Add("address", "请填写有效的节点地址")
@@ -236,7 +226,7 @@ func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, "无法生成节点密钥")
 		return
 	}
-	ctx, projectID := r.Context(), r.PathValue("project")
+	ctx, projectID := r.Context(), r.PathValue("environment")
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "节点登记失败")
@@ -247,18 +237,9 @@ func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	if err = requireTargetEnvironment(ctx, tx, projectID, input.Environment); err != nil {
-		var re *httpx.ReleaseError
-		if errors.As(err, &re) && re.Status == http.StatusBadRequest {
-			httpx.FailField(w, "environment", re.Message)
-			return
-		}
-		httpx.ChangeHTTP(w, err)
-		return
-	}
 	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `INSERT INTO node_agents
-		(id,project_id,name,environment,address,token_hash)
-		VALUES ($1,$2,$3,$4,$5,$6) RETURNING `+CatalogNodeColumns, store.UID(), projectID, input.Name, input.Environment, input.Address, hash))
+		(id,environment_id,name,address,token_hash)
+		VALUES ($1,$2,$3,$4,$5) RETURNING `+CatalogNodeColumns, store.UID(), projectID, input.Name, input.Address, hash))
 	if CatalogConflict(err) {
 		httpx.Fail(w, http.StatusConflict, "此环境已有同名节点")
 		return
@@ -276,7 +257,7 @@ func (s *Service) catalogOfflineNode(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx, projectID, id := r.Context(), r.PathValue("project"), r.PathValue("node")
+	ctx, projectID, id := r.Context(), r.PathValue("environment"), r.PathValue("node")
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "节点停用失败")
@@ -292,7 +273,7 @@ func (s *Service) catalogOfflineNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var active bool
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM release_tasks t JOIN release_records r ON r.id=t.release_id WHERE r.project_id=$1 AND t.node_id=$2 AND t.status IN ('running','queued'))", projectID, id).Scan(&active); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM release_tasks t JOIN release_records r ON r.id=t.release_id WHERE r.environment_id=$1 AND t.node_id=$2 AND t.status IN ('running','queued'))", projectID, id).Scan(&active); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
@@ -302,7 +283,7 @@ func (s *Service) catalogOfflineNode(w http.ResponseWriter, r *http.Request) {
 	}
 	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `UPDATE node_agents
 		SET disabled_at=COALESCE(disabled_at,now())
-		WHERE project_id=$1 AND id=$2 RETURNING `+CatalogNodeColumns, projectID, id))
+		WHERE environment_id=$1 AND id=$2 RETURNING `+CatalogNodeColumns, projectID, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "节点不存在")
 		return
@@ -324,7 +305,7 @@ func (s *Service) catalogRotateNode(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, "无法生成节点密钥")
 		return
 	}
-	ctx, projectID, id := r.Context(), r.PathValue("project"), r.PathValue("node")
+	ctx, projectID, id := r.Context(), r.PathValue("environment"), r.PathValue("node")
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "节点密钥轮换失败")
@@ -337,7 +318,7 @@ func (s *Service) catalogRotateNode(w http.ResponseWriter, r *http.Request) {
 	}
 	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `UPDATE node_agents SET token_hash=$3,disabled_at=NULL,last_seen=NULL,
  reported_version=NULL,reported_revision=NULL,poll_observed_at=NULL
-		WHERE project_id=$1 AND id=$2 RETURNING `+CatalogNodeColumns, projectID, id, hash))
+		WHERE environment_id=$1 AND id=$2 RETURNING `+CatalogNodeColumns, projectID, id, hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "节点不存在")
 		return
@@ -354,11 +335,10 @@ func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	ctx, projectID := r.Context(), r.PathValue("project")
+	ctx, projectID := r.Context(), r.PathValue("environment")
 	q := r.URL.Query()
-	envFilter := strings.TrimSpace(q.Get("environment"))
 	appFilter := strings.TrimSpace(q.Get("application"))
-	if len(q["application"]) > 1 || len(q["environment"]) > 1 || appFilter != "" && !ApplicationSlug.MatchString(appFilter) {
+	if len(q["application"]) > 1 || appFilter != "" && !ApplicationSlug.MatchString(appFilter) {
 		httpx.Fail(w, 400, "配置筛选无效")
 		return
 	}
@@ -370,11 +350,11 @@ func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	items := make([]CatalogConfig, 0)
 	err = s.withEnvTables(ctx, tx, projectID, false, func() error {
-		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.environment, f.release_application, r.revision, r.version_id, r.contents, r.content_encoding
+		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.release_application, r.revision, r.version_id, r.contents, r.content_encoding
  FROM config_files f
  JOIN config_file_revisions r ON r.file_id=f.id AND r.revision=f.current_version
- WHERE f.file_kind='release' AND f.project_id=$1 AND ($2='' OR f.environment=$2) AND ($3='' OR f.release_application=$3)
- ORDER BY f.environment, f.file_name, f.id`, projectID, envFilter, appFilter)
+ WHERE f.file_kind='release' AND f.environment_id=$1 AND ($2='' OR f.release_application=$2)
+ ORDER BY f.file_name, f.id`, projectID, appFilter)
 		if err != nil {
 			return err
 		}
@@ -383,7 +363,7 @@ func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
 			var c CatalogConfig
 			var raw []byte
 			var enc string
-			if err := rows.Scan(&c.ID, &c.Name, &c.Environment, &c.Application, &c.Version, &c.VersionID, &raw, &enc); err != nil {
+			if err := rows.Scan(&c.ID, &c.Name, &c.Application, &c.Version, &c.VersionID, &raw, &enc); err != nil {
 				return err
 			}
 			c.Content, err = configcenter.DecodeConfigRevisionContent(c.ID, enc, raw, s.CredentialKey)
@@ -405,7 +385,7 @@ func (s *Service) catalogConfigHistory(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	ctx, projectID, cfgID := r.Context(), r.PathValue("project"), r.PathValue("config")
+	ctx, projectID, cfgID := r.Context(), r.PathValue("environment"), r.PathValue("config")
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "无法读取配置历史")
@@ -414,10 +394,10 @@ func (s *Service) catalogConfigHistory(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	items := make([]CatalogConfig, 0)
 	err = s.withEnvTables(ctx, tx, projectID, false, func() error {
-		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.environment, f.release_application, r.revision, r.version_id, r.contents, r.content_encoding
+		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.release_application, r.revision, r.version_id, r.contents, r.content_encoding
  FROM config_files f
  JOIN config_file_revisions r ON r.file_id=f.id
- WHERE f.file_kind='release' AND f.project_id=$1 AND f.id=$2
+ WHERE f.file_kind='release' AND f.environment_id=$1 AND f.id=$2
  ORDER BY r.revision DESC`, projectID, cfgID)
 		if err != nil {
 			return err
@@ -427,7 +407,7 @@ func (s *Service) catalogConfigHistory(w http.ResponseWriter, r *http.Request) {
 			var c CatalogConfig
 			var raw []byte
 			var enc string
-			if err := rows.Scan(&c.ID, &c.Name, &c.Environment, &c.Application, &c.Version, &c.VersionID, &raw, &enc); err != nil {
+			if err := rows.Scan(&c.ID, &c.Name, &c.Application, &c.Version, &c.VersionID, &raw, &enc); err != nil {
 				return err
 			}
 			c.Content, err = configcenter.DecodeConfigRevisionContent(c.ID, enc, raw, s.CredentialKey)
@@ -464,14 +444,10 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.Name = strings.TrimSpace(input.Name)
-	input.Environment = strings.TrimSpace(input.Environment)
 	input.Application = strings.TrimSpace(input.Application)
 	var fe httpx.FieldErrors
 	if !catalogString(input.Name, 128) {
 		fe.Add("name", "请填写有效的配置名称（不超过 128 字节）")
-	}
-	if !catalogString(input.Environment, 64) {
-		fe.Add("environment", "请选择有效的部署目标环境")
 	}
 	if input.Application != "" && !ApplicationSlug.MatchString(input.Application) {
 		fe.Add("application", "请选择本环境已登记且未归档的应用")
@@ -483,7 +459,7 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	ctx, projectID := r.Context(), r.PathValue("project")
+	ctx, projectID := r.Context(), r.PathValue("environment")
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "配置创建失败")
@@ -494,39 +470,26 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	var dbFe httpx.FieldErrors
-	if err = requireTargetEnvironment(ctx, tx, projectID, input.Environment); err != nil {
-		var re *httpx.ReleaseError
-		if errors.As(err, &re) && re.Status == http.StatusBadRequest {
-			dbFe.Add("environment", re.Message)
-		} else {
-			httpx.ChangeHTTP(w, err)
-			return
-		}
-	}
 	if input.Application != "" {
 		var active bool
-		err = tx.QueryRowContext(ctx, "SELECT NOT archived FROM env_apps WHERE project_id=$1 AND slug=$2 FOR SHARE", projectID, input.Application).Scan(&active)
+		err = tx.QueryRowContext(ctx, "SELECT NOT archived FROM env_apps WHERE environment_id=$1 AND slug=$2 FOR SHARE", projectID, input.Application).Scan(&active)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			httpx.InternalError(w, err)
 			return
 		}
 		if !active {
-			dbFe.Add("application", "请选择本环境已登记且未归档的应用")
+			httpx.FailField(w, "application", "请选择本环境已登记且未归档的应用")
+			return
 		}
 	}
-	if dbFe.Any() {
-		httpx.FailFields(w, dbFe.List())
-		return
-	}
-	config := CatalogConfig{ID: store.UID(), Application: input.Application, Name: input.Name, Environment: input.Environment, Version: 1,
+	config := CatalogConfig{ID: store.UID(), Application: input.Application, Name: input.Name, Version: 1,
 		VersionID: store.UID(), Content: *input.Content}
 	var conflict bool
 	err = s.withEnvTables(ctx, tx, projectID, true, func() error {
 		row, err := tx.ExecContext(ctx, `INSERT INTO config_files
-			(id,appid,project_id,group_name,environment,file_name,file_kind,description,current_version,created_by,updated_by,release_application)
-			SELECT $1,$2,$2,$3,$3,$4,'release','',1,$5,$5,$6 WHERE NOT EXISTS
-			(SELECT 1 FROM config_files WHERE appid=$2 AND group_name=$3 AND file_name=$4)`, config.ID, projectID, config.Environment, config.Name, actor.ID, config.Application)
+			(id,appid,environment_id,group_name,file_name,file_kind,description,current_version,created_by,updated_by,release_application)
+			SELECT $1,$2,$2,'',$3,'release','',1,$4,$4,$5 WHERE NOT EXISTS
+			(SELECT 1 FROM config_files WHERE appid=$2 AND group_name='' AND file_name=$3)`, config.ID, projectID, config.Name, actor.ID, config.Application)
 		if CatalogConflict(err) {
 			conflict = true
 			return nil
@@ -578,7 +541,7 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	ctx, projectID, id := r.Context(), r.PathValue("project"), r.PathValue("config")
+	ctx, projectID, id := r.Context(), r.PathValue("environment"), r.PathValue("config")
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "配置更新失败")
@@ -595,10 +558,10 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	unchanged := false
 	err = s.withEnvTables(ctx, tx, projectID, true, func() error {
 		var current int
-		err := tx.QueryRowContext(ctx, `SELECT file_name, environment, current_version, release_application
+		err := tx.QueryRowContext(ctx, `SELECT file_name, current_version, release_application
 			FROM config_files
-			WHERE file_kind='release' AND project_id=$1 AND id=$2
-			FOR UPDATE`, projectID, id).Scan(&config.Name, &config.Environment, &current, &config.Application)
+			WHERE file_kind='release' AND environment_id=$1 AND id=$2
+			FOR UPDATE`, projectID, id).Scan(&config.Name, &current, &config.Application)
 		if errors.Is(err, sql.ErrNoRows) {
 			statusCode = http.StatusNotFound
 			statusMsg = "配置不存在"
@@ -635,7 +598,7 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		err = tx.QueryRowContext(ctx, `UPDATE config_files
 			SET current_version=current_version+1, updated_by=$4, updated_at=now()
-			WHERE file_kind='release' AND project_id=$1 AND id=$2 AND current_version=$3
+			WHERE file_kind='release' AND environment_id=$1 AND id=$2 AND current_version=$3
 			RETURNING current_version`, projectID, id, input.ExpectedVersion, actor.ID).Scan(&config.Version)
 		if err != nil {
 			return err
@@ -699,7 +662,7 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	ctx, project := r.Context(), r.PathValue("project")
+	ctx, project := r.Context(), r.PathValue("environment")
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "制品列表暂不可用")
@@ -711,7 +674,7 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 		rows, err := tx.QueryContext(ctx, `SELECT id,name,version,filename,digest,coalesce(octet_length(body),size_bytes),
  created_by,created_at,coalesce(storage_kind,'inline'),coalesce(storage_location,''),
  CASE WHEN storage_kind='inline' THEN substring(body from 1 for 4097) END
-		FROM software_artifacts WHERE project_id=$1 AND artifact_type='release' ORDER BY name,version,id`, project)
+		FROM software_artifacts WHERE environment_id=$1 AND artifact_type='release' ORDER BY name,version,id`, project)
 		if err != nil {
 			return err
 		}
@@ -746,7 +709,7 @@ func (s *Service) catalogUploadArtifact(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	httpx.AllowLongTransfer(w)
-	dir, err := s.releaseArtifactDirectory(r.PathValue("project"))
+	dir, err := s.releaseArtifactDirectory(r.PathValue("environment"))
 	if err != nil {
 		if !errors.Is(err, errNoPackageRoot) {
 			log.Printf("release artifact directory unavailable, storing upload inline: %v", err)
@@ -828,7 +791,7 @@ func (s *Service) catalogStoreArtifact(w http.ResponseWriter, r *http.Request, a
 
 // insertCatalogArtifact records an uploaded artifact and reports whether the row was committed.
 func (s *Service) insertCatalogArtifact(w http.ResponseWriter, r *http.Request, actor httpx.Actor, item *catalogArtifact, kind, location string, body any, header []byte, saved *bool) {
-	ctx, projectID := r.Context(), r.PathValue("project")
+	ctx, projectID := r.Context(), r.PathValue("environment")
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "制品未保存")
@@ -842,7 +805,7 @@ func (s *Service) insertCatalogArtifact(w http.ResponseWriter, r *http.Request, 
 	err = s.withEnvTables(ctx, tx, projectID, true, func() error {
 		var created time.Time
 		err := tx.QueryRowContext(ctx, `INSERT INTO software_artifacts (
-			id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,
+			id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,
 			storage_kind,storage_location,source,body,created_by,updated_by
 		) VALUES ($1,$2,$2,'release',$3,$4,$5,$6,$7,$8,$9,'Release',$10,$11,$11) RETURNING created_at`,
 			item.ID, projectID, item.Name, item.Version, item.Filename, item.SHA256, item.Size, kind, location, body, actor.ID).Scan(&created)
@@ -867,7 +830,7 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	ctx, project, artifactID := r.Context(), r.PathValue("project"), r.PathValue("artifact")
+	ctx, project, artifactID := r.Context(), r.PathValue("environment"), r.PathValue("artifact")
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "下载制品失败")
@@ -880,7 +843,7 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 	err = s.withEnvTables(ctx, tx, project, false, func() error {
 		return tx.QueryRowContext(ctx, `SELECT filename,digest,coalesce(storage_kind,'inline'),coalesce(storage_location,''),
  coalesce(octet_length(body),size_bytes,0),CASE WHEN coalesce(storage_kind,'inline')='inline' THEN body END
- FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type='release'`, project, artifactID).
+ FROM software_artifacts WHERE environment_id=$1 AND id=$2 AND artifact_type='release'`, project, artifactID).
 			Scan(&filename, &hash, &kind, &location, &size, &body)
 	})
 	if errors.Is(err, sql.ErrNoRows) {

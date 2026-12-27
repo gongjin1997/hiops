@@ -141,7 +141,7 @@ func seedSyntheticIncident(t *testing.T, db *sql.DB, project, kind, sourceID, na
 		resolvedAt = "2026-01-01T00:00:00Z"
 	}
 	var id int64
-	err := db.QueryRow(`INSERT INTO observe_incidents(project_id, kind, source_id, name, state, source_resolved_at)
+	err := db.QueryRow(`INSERT INTO observe_incidents(environment_id, kind, source_id, name, state, source_resolved_at)
 		VALUES($1, $2, $3, $4, $5, $6::timestamptz) RETURNING id`,
 		project, kind, sourceID, name, state, resolvedAt).Scan(&id)
 	if err != nil {
@@ -162,7 +162,7 @@ func countIncidentHistories(t *testing.T, db *sql.DB, incidentID int64) int {
 func countIncidentAudits(t *testing.T, db *sql.DB, project, action, resourceID string) int {
 	t.Helper()
 	var n int
-	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action=$2 AND resource_id=$3`, project, action, resourceID).Scan(&n); err != nil {
+	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action=$2 AND resource_id=$3`, project, action, resourceID).Scan(&n); err != nil {
 		t.Fatalf("count audit_env_events(%s): %v", action, err)
 	}
 	return n
@@ -211,7 +211,7 @@ func hasChineseHan(s string) bool {
 
 func assertIncidentActionOpenAPI(t *testing.T, label string, doc openapi.Document, specs []httpx.RouteSpec) {
 	t.Helper()
-	const canonicalPath = "/environments/{project}/incidents/{incident}/actions"
+	const canonicalPath = "/environments/{environment}/incidents/{incident}/actions"
 
 	if hits := openapi.CheckISS24Typos(doc); len(hits) > 0 {
 		t.Fatalf("%s: ISS-24 typos: %v", label, hits)
@@ -231,8 +231,8 @@ func assertIncidentActionOpenAPI(t *testing.T, label string, doc openapi.Documen
 	if !ok {
 		t.Fatalf("%s: missing post op on %s", label, canonicalPath)
 	}
-	if gotID, _ := op["operationId"].(string); gotID != "postEnvironmentsProjectIncidentsIncidentActions" {
-		t.Fatalf("%s: operationId=%q, want postEnvironmentsProjectIncidentsIncidentActions", label, gotID)
+	if gotID, _ := op["operationId"].(string); gotID != "postEnvironmentsEnvironmentIncidentsIncidentActions" {
+		t.Fatalf("%s: operationId=%q, want postEnvironmentsEnvironmentIncidentsIncidentActions", label, gotID)
 	}
 	if scope, _ := op["x-hiops-scope"].(string); scope != string(httpx.ScopeEnvironment) {
 		t.Fatalf("%s: scope=%q, want environment", label, scope)
@@ -340,7 +340,7 @@ func assertIncidentActionOpenAPI(t *testing.T, label string, doc openapi.Documen
 }
 
 // TestIncidentActionsOpenAPIOfflineContracts verifies the offline OpenAPI 3.1 contract
-// for POST /environments/{project}/incidents/{incident}/actions without requiring PG.
+// for POST /environments/{environment}/incidents/{incident}/actions without requiring PG.
 func TestIncidentActionsOpenAPIOfflineContracts(t *testing.T) {
 	doc, specs := app.CollectOpenAPIWithSpecs()
 	assertIncidentActionOpenAPI(t, "offline", doc, specs)

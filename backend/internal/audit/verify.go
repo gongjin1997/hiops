@@ -45,7 +45,7 @@ func verifyOneAuditTable(ctx context.Context, db *sql.DB, scope, table string, s
 	out := AuditTableVerifySummary{}
 	projExpr := "''::text"
 	if scope == "environment" {
-		projExpr = "project_id"
+		projExpr = "environment_id"
 	}
 	query := fmt.Sprintf(`SELECT id, %s, occurred_at, actor_type, actor_id, actor_name,
  action, resource_type, resource_id, outcome, source_ip, request_id,

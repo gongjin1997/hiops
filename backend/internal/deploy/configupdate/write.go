@@ -43,7 +43,7 @@ func lockAuthority(ctx context.Context, tx *sql.Tx, b Binding) error {
 	}
 	if !admin {
 		var member bool
-		if err := tx.QueryRowContext(ctx, `SELECT true FROM iam_memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE NOWAIT`, b.Env, b.Actor).Scan(&member); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT true FROM iam_memberships WHERE environment_id=$1 AND user_id=$2 FOR SHARE NOWAIT`, b.Env, b.Actor).Scan(&member); err != nil {
 			return ErrPermission
 		}
 	}
@@ -133,10 +133,10 @@ func Apply(ctx context.Context, tx *sql.Tx, key, namespace string, b Binding, in
 			}
 			// Match ordinary item history. Never copy an existing payload, secret
 			// or an execution input into history, the receipt, or audit metadata.
-			result, err = tx.ExecContext(ctx, `INSERT INTO config_item_histories(project_id,conf_id,environment,tag,revision,body,actor)
- SELECT $1,id,$1,$3,$4,jsonb_build_object('key',payload->>'key','sensitive',false,
- 'description',coalesce(payload->>'description',payload->>'desc',''),'value',payload->'value'),$5
- FROM config_items WHERE id=$2`, b.Env, row.PID, row.ConfID, rev, b.Actor)
+			result, err = tx.ExecContext(ctx, `INSERT INTO config_item_histories(environment_id,conf_id,revision,body,actor)
+ SELECT $1,id,$3,jsonb_build_object('key',payload->>'key','sensitive',false,
+ 'description',coalesce(payload->>'description',payload->>'desc',''),'value',payload->'value'),$4
+ FROM config_items WHERE id=$2`, b.Env, row.PID, rev, b.Actor)
 			if err != nil {
 				return err
 			}

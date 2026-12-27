@@ -171,7 +171,7 @@ func TestMasterDataPagingCompatOver200AndIsolationPostgres(t *testing.T) {
 		}
 		return target.DB, target.LegacyAppID(), nil
 	}
-	pagedMux.HandleFunc("GET /api/v1/environments/{project}/master-data", func(w http.ResponseWriter, r *http.Request) {
+	pagedMux.HandleFunc("GET /api/v1/environments/{environment}/master-data", func(w http.ResponseWriter, r *http.Request) {
 		masterdata.ServePaged(w, r, srv.IAMService().Project, openEnvDB)
 	})
 
@@ -592,7 +592,7 @@ func TestMasterDataPagingOwnershipConflictMissingSeqAndPGTextPostgres(t *testing
 		}
 		return target.DB, target.LegacyAppID(), nil
 	}
-	pagedMux.HandleFunc("GET /api/v1/environments/{project}/master-data", func(w http.ResponseWriter, r *http.Request) {
+	pagedMux.HandleFunc("GET /api/v1/environments/{environment}/master-data", func(w http.ResponseWriter, r *http.Request) {
 		masterdata.ServePaged(w, r, srv.IAMService().Project, openEnvDB)
 	})
 

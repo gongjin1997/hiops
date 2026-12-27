@@ -15,7 +15,7 @@ import (
 	"hiops/internal/store"
 )
 
-const versionFilesPath = "/environments/{project}/product-versions/{id}/files"
+const versionFilesPath = "/environments/{environment}/product-versions/{id}/files"
 
 // VersionFileCandidate is a G03 option. The value used by deployment forms
 // is the path relative to this manifest, never a storage location or row ID.
@@ -47,7 +47,7 @@ func (s *Service) handleListVersionFiles(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	env, id := r.PathValue("project"), r.PathValue("id")
+	env, id := r.PathValue("environment"), r.PathValue("id")
 	if env == "" || id == "" || strings.ContainsRune(id, 0) || !utf8.ValidString(id) {
 		httpx.Fail(w, http.StatusNotFound, "当前环境没有该可用产品版本")
 		return

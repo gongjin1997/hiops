@@ -41,12 +41,12 @@ func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
 		}
 	}
 
-	_, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,disabled_at)
- SELECT n,'main',n,'staging','192.0.2.1','test-'||n,CASE WHEN n='disabled' THEN now() END
+	_, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,disabled_at)
+ SELECT n,'main',n,'192.0.2.1','test-'||n,CASE WHEN n='disabled' THEN now() END
  FROM unnest(ARRAY['restored','unconfirmed','missing','wrong','disabled','old','failed','stale']) n;
- INSERT INTO release_records(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,
+ INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
  artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,package_format,requested_by)
- SELECT id,'main',id,app,'staging','pkg-'||v,'pkg',v,'file',repeat('a',64),1,'cfg','',repeat('b',64),state,op,'generic-tar','initial-admin'
+ SELECT id,'main',id,app,'pkg-'||v,'pkg',v,'file',repeat('a',64),1,'cfg','',repeat('b',64),state,op,'generic-tar','initial-admin'
  FROM (VALUES ('first','app','2','succeeded','deploy'),('back','app','1','failed','rollback'),('else','other','3','succeeded','deploy')) r(id,app,v,state,op);
  INSERT INTO release_tasks(id,release_id,node_id,node_name,status,previous_release_id,result_uncertain) VALUES
  ('before','first','restored','restored','succeeded',NULL,false),
@@ -59,8 +59,8 @@ func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
  ('attempt','back','old','old','failed',NULL,false),
  ('failed','back','failed','failed','failed',NULL,false),
  ('stale','first','stale','stale','succeeded',NULL,false);
- INSERT INTO release_installations(node_id,application,environment,release_id,task_id,queue_seq)
- SELECT node_id,'app','staging',release_id,id,queue_seq+CASE WHEN id='stale' THEN 1 ELSE 0 END
+ INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq)
+ SELECT node_id,'app',release_id,id,queue_seq+CASE WHEN id='stale' THEN 1 ELSE 0 END
  FROM release_tasks WHERE id IN ('restored','base','wrong','disabled','old','stale')`)
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
 		Installation *struct{ State, Application, ArtifactID, ArtifactVersion, ReleaseID, TaskID, PreviousArtifactID string }
 	}
 	var out struct{ Items []node }
-	get("nodes?environment=staging", 200, &out)
+	get("nodes", 200, &out)
 	if len(out.Items) != 8 {
 		t.Fatal("node count", len(out.Items))
 	}
@@ -79,7 +79,7 @@ func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
 			t.Fatal("legacy read changed")
 		}
 	}
-	get("nodes?environment=staging&application=app", 200, &out)
+	get("nodes?application=app", 200, &out)
 	states := map[string]string{"restored": "known", "unconfirmed": "unknown", "missing": "unregistered", "wrong": "unknown", "disabled": "unavailable", "old": "known", "failed": "unknown", "stale": "unknown"}
 	for _, n := range out.Items {
 		x := n.Installation
@@ -99,10 +99,6 @@ func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
 	}
 	if len(states) != 0 {
 		t.Fatal("missing nodes")
-	}
-	get("nodes?environment=development&application=app", 200, &out)
-	if len(out.Items) != 0 {
-		t.Fatal("wrong target")
 	}
 	var failure map[string]any
 	get("nodes?application=app&application=other", 400, &failure)

@@ -375,7 +375,7 @@ spec:
 	if err := h.DB.QueryRowContext(ctx, `SELECT render_digest FROM delivery_v2_plan_items WHERE project_id=$1 AND service_name='all12'`, proj.ID).Scan(&planDigest); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.DB.QueryRowContext(ctx, `SELECT artifact_digest FROM delivery_live_inventory WHERE env_id=$1 AND service_name='all12'`, envID).Scan(&liveDigest); err != nil {
+	if err := h.DB.QueryRowContext(ctx, `SELECT artifact_digest FROM delivery_live_inventory WHERE environment_id=$1 AND service_name='all12'`, envID).Scan(&liveDigest); err != nil {
 		t.Fatal(err)
 	}
 	if planDigest == "" || liveDigest != planDigest {
@@ -498,10 +498,10 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,execution_run_id) VALUES('restart-fail-proj',$1,'rf','demo','deploy','running',$2)`, h.EnvID, run.ID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id) VALUES('restart-fail-proj',$1,'rf','demo','deploy','running',$2)`, h.EnvID, run.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,target_kind,action,execution_id,execution_step_id) VALUES('rf-item','restart-fail-proj',$1,'web-a','container:web-a','container','upgrade',$2,$3)`, h.EnvID, run.ID, run.Steps[0].ID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,execution_id,execution_step_id) VALUES('rf-item','restart-fail-proj',$1,'web-a','container:web-a','container','upgrade',$2,$3)`, h.EnvID, run.ID, run.Steps[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.AdvanceRun(ctx, run.ID); err != nil {
@@ -619,7 +619,7 @@ stringData:
 		}
 	}
 	var eventSummary string
-	if err := h.DB.QueryRowContext(ctx, `SELECT summary FROM delivery_live_inventory_events WHERE env_id=$1 AND target_key='container:web-a' AND source_kind='k8s_drift' AND acknowledged_at IS NULL ORDER BY at DESC LIMIT 1`, h.EnvID).Scan(&eventSummary); err != nil {
+	if err := h.DB.QueryRowContext(ctx, `SELECT summary FROM delivery_live_inventory_events WHERE environment_id=$1 AND target_key='container:web-a' AND source_kind='k8s_drift' AND acknowledged_at IS NULL ORDER BY at DESC LIMIT 1`, h.EnvID).Scan(&eventSummary); err != nil {
 		t.Fatalf("expected unacknowledged k8s_drift event in delivery_live_inventory_events: %v", err)
 	}
 	if !strings.Contains(eventSummary, "已脱敏") {

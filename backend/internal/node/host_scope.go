@@ -46,7 +46,7 @@ func RequireHostsInEnvironment(ctx context.Context, q hostScopeQuerier, envID st
 		err := q.QueryRowContext(ctx, `
 SELECT id, (disabled_at IS NOT NULL), `+hostref.NodeRetired("n")+` AS retired
 FROM node_agents n
-WHERE project_id=$1 AND (id=$2 OR name=$2 OR address=$2)
+WHERE environment_id=$1 AND (id=$2 OR name=$2 OR address=$2)
 ORDER BY CASE WHEN id=$2 THEN 0 WHEN name=$2 THEN 1 ELSE 2 END, retired, id
 LIMIT 1`, envID, ref).Scan(&nodeID, &disabled, &retired)
 		if err == nil {

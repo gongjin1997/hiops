@@ -244,7 +244,7 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 	// Idempotent deduplication inside admission tx.
 	if req.IdempotencyKey != "" {
 		var existingID string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM exec_runs WHERE env_id=$1 AND idempotency_key=$2`, req.EnvID, req.IdempotencyKey).Scan(&existingID)
+		err := tx.QueryRowContext(ctx, `SELECT id FROM exec_runs WHERE environment_id=$1 AND idempotency_key=$2`, req.EnvID, req.IdempotencyKey).Scan(&existingID)
 		if err == nil && existingID != "" {
 			// Normal replays are handled by the actor-scoped HTTP cache.
 			// A cache miss after a committed API operation must not start
@@ -347,7 +347,7 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 		deadline = t
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO exec_runs(
- id, env_id, kind, name, service_name, source_ref, parent_run_id,
+ id, environment_id, kind, name, service_name, source_ref, parent_run_id,
  actor, actor_type, status, policy_json, inputs_json, idempotency_key, deadline, due
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now())`,
 		runID, req.EnvID, req.Kind, req.Name, req.ServiceName, req.SourceRef, req.ParentRunID,
@@ -421,7 +421,7 @@ func appendEventTx(ctx context.Context, tx *sql.Tx, runID, envID, stepID, target
 	if len(raw) == 0 {
 		raw = []byte("{}")
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO exec_events(run_id, env_id, step_id, target_id, event_type, status, message, payload_json)
+	_, err := tx.ExecContext(ctx, `INSERT INTO exec_events(run_id, environment_id, step_id, target_id, event_type, status, message, payload_json)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, runID, envID, stepID, targetID, eventType, status, message, raw)
 	return err
 }
@@ -455,7 +455,7 @@ func (s *Service) AdvanceBatch(ctx context.Context, envID string, cfg AdvanceCon
  WHERE status IN ('pending','running','unconfirmed') AND due <= clock_timestamp()`
 	var args []any
 	if strings.TrimSpace(envID) != "" {
-		query += ` AND env_id = $1 ORDER BY due ASC, created_at ASC LIMIT $2`
+		query += ` AND environment_id = $1 ORDER BY due ASC, created_at ASC LIMIT $2`
 		args = []any{strings.TrimSpace(envID), cfg.BatchSize}
 	} else {
 		query += ` ORDER BY due ASC, created_at ASC LIMIT $1`
@@ -568,7 +568,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	}
 	defer tx.Rollback()
 
-	if err := tx.QueryRowContext(ctx, `SELECT env_id FROM exec_runs WHERE id=$1`, runID).Scan(&runEnvID); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT environment_id FROM exec_runs WHERE id=$1`, runID).Scan(&runEnvID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
@@ -1630,7 +1630,7 @@ func (s *Service) loadRunTx(ctx context.Context, tx *sql.Tx, runID string, withD
 	var policyRaw, inputsRaw, summaryRaw []byte
 	var deadline, startedAt, finishedAt sql.NullTime
 	err := tx.QueryRowContext(ctx, `SELECT
- id, env_id, kind, name, service_name, source_ref, parent_run_id,
+ id, environment_id, kind, name, service_name, source_ref, parent_run_id,
  actor, actor_type, status, policy_json, inputs_json, summary_json,
  error_message, error_count, manual_reason, idempotency_key,
  deadline, created_at, started_at, finished_at, updated_at
@@ -1792,8 +1792,8 @@ func (s *Service) ListEventsAfter(ctx context.Context, envID, runID string, afte
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT seq, run_id, env_id, step_id, target_id, event_type, status, message, payload_json, created_at
-FROM exec_events WHERE run_id=$1 AND env_id=$2 AND seq>$3 ORDER BY seq ASC LIMIT $4`, runID, envID, afterSeq, limit)
+	rows, err := s.DB.QueryContext(ctx, `SELECT seq, run_id, environment_id, step_id, target_id, event_type, status, message, payload_json, created_at
+FROM exec_events WHERE run_id=$1 AND environment_id=$2 AND seq>$3 ORDER BY seq ASC LIMIT $4`, runID, envID, afterSeq, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -68,7 +68,7 @@ func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Reque
 	if keyState.PendingDelivery {
 		w.Header().Set(agentproto.ScriptKeyPendingHeader, "1")
 	}
-	bundle, err := BuildSignedScriptRegistryTx(r.Context(), tx, a.project, a.app, a.id, a.env, keyState.Key, keyState.KeyVersion)
+	bundle, err := BuildSignedScriptRegistryTx(r.Context(), tx, a.project, a.app, a.id, keyState.Key, keyState.KeyVersion)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -114,7 +114,7 @@ func (s *Service) ackSignedScriptRegistry(w http.ResponseWriter, r *http.Request
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-type BasicNodeIdentity struct{ id, project, app, env, name, address, hash string }
+type BasicNodeIdentity struct{ id, project, app, name, address, hash string }
 
 func (s *Service) BasicAgentTx(r *http.Request) (*sql.Tx, BasicNodeIdentity, error) {
 	id, hash := release.AgentHeader(r)
@@ -124,7 +124,7 @@ func (s *Service) BasicAgentTx(r *http.Request) (*sql.Tx, BasicNodeIdentity, err
 		return nil, a, denied
 	}
 	ctx := r.Context()
-	e := s.DB.QueryRowContext(ctx, "SELECT project_id FROM node_agents WHERE id=$1 AND token_hash=$2 AND disabled_at IS NULL", id, hash).Scan(&a.project)
+	e := s.DB.QueryRowContext(ctx, "SELECT environment_id FROM node_agents WHERE id=$1 AND token_hash=$2 AND disabled_at IS NULL", id, hash).Scan(&a.project)
 	if errors.Is(e, sql.ErrNoRows) {
 		return nil, a, denied
 	}
@@ -145,7 +145,7 @@ func (s *Service) BasicAgentTx(r *http.Request) (*sql.Tx, BasicNodeIdentity, err
 	if e != nil {
 		return nil, a, e
 	}
-	e = tx.QueryRowContext(ctx, `SELECT environment,name,coalesce(address,'') FROM node_agents WHERE id=$1 AND project_id=$2 AND token_hash=$3 AND disabled_at IS NULL FOR SHARE`, id, a.project, hash).Scan(&a.env, &a.name, &a.address)
+	e = tx.QueryRowContext(ctx, `SELECT name,coalesce(address,'') FROM node_agents WHERE id=$1 AND environment_id=$2 AND token_hash=$3 AND disabled_at IS NULL FOR SHARE`, id, a.project, hash).Scan(&a.name, &a.address)
 	if e != nil {
 		tx.Rollback()
 		if errors.Is(e, sql.ErrNoRows) {
@@ -172,13 +172,13 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	var deadline time.Time
 	e = tx.QueryRowContext(ctx, `SELECT t.id,j.kind,t.job,t.task,j.parameters,coalesce(j.digest,''),coalesce(j.size_bytes,0),j.fingerprint,j.deadline
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
- WHERE t.node_id=$1 AND t.environment=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5 AND t.status='queued' AND j.deadline>clock_timestamp()
- AND (NOT starts_with(j.fingerprint,$6) OR $7)
- AND (NOT starts_with(j.fingerprint,$8) OR ($9::text<>'' AND j.parameters->>'user'=$9
- AND (NOT jsonb_exists(j.parameters,'collection') OR $10)
+ WHERE t.node_id=$1 AND t.node_name=$2 AND t.address=$3 AND t.credential_hash=$4 AND t.status='queued' AND j.deadline>clock_timestamp()
+ AND (NOT starts_with(j.fingerprint,$5) OR $6)
+ AND (NOT starts_with(j.fingerprint,$7) OR ($8::text<>'' AND j.parameters->>'user'=$8
+ AND (NOT jsonb_exists(j.parameters,'collection') OR $9)
  AND EXISTS(SELECT 1 FROM exec_targets k WHERE k.id=t.id AND k.status='running' AND k.external_ref=j.fingerprint)))
  AND NOT EXISTS(SELECT 1 FROM ops_basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
- ORDER BY j.deadline,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.env, a.name, a.address, a.hash,
+ ORDER BY j.deadline,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.name, a.address, a.hash,
 		ServiceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion, collect.Prefix, collectUser, collect.SupportsOptions(r)).
 		Scan(&id, &kind, &job, &task, &encoded, &digest, &size, &fingerprint, &deadline)
 	if errors.Is(e, sql.ErrNoRows) {
@@ -253,7 +253,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		work.ServiceCheck.Deadline = deadline.UTC()
 		work = agentproto.OperationWork{Timeout: work.Timeout, User: work.User, ServiceCheck: work.ServiceCheck}
 	}
-	work.ID, work.Kind, work.Application, work.Environment, work.SHA256, work.Size = id, kind, a.app, a.env, digest, size
+	work.ID, work.Kind, work.Environment, work.SHA256, work.Size = id, kind, a.project, digest, size
 	if strings.HasPrefix(fingerprint, collect.Prefix) {
 		work.Kind = agentproto.CollectionKind
 		if work.Collection != nil {
@@ -310,7 +310,7 @@ func LoadBasicClaim(r *http.Request, tx *sql.Tx, a BasicNodeIdentity) (BasicClai
 	var timely bool
 	e := tx.QueryRowContext(r.Context(), `SELECT t.job,t.task,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),t.receipt,coalesce(j.parameters,'{}'::jsonb),j.fingerprint
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
- WHERE t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, c.id, a.id, a.env, a.name, a.address, a.hash).Scan(&c.job, &c.task, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.receipt, &c.parameters, &c.fingerprint)
+ WHERE t.id=$1 AND t.node_id=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5 FOR UPDATE OF j`, c.id, a.id, a.name, a.address, a.hash).Scan(&c.job, &c.task, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.receipt, &c.parameters, &c.fingerprint)
 	if errors.Is(e, sql.ErrNoRows) {
 		return c, &httpx.ReleaseError{Status: 404, Message: "该节点没有此作业"}
 	}
@@ -424,8 +424,8 @@ func (s *Service) heartbeatBasicOperation(w http.ResponseWriter, r *http.Request
 	var cancelReq sql.NullTime
 	e = tx.QueryRowContext(r.Context(), `SELECT t.status, coalesce(t.lease_hash,''), t.cancel_requested_at
  FROM ops_basic_targets t
- WHERE t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6`,
-		targetID, a.id, a.env, a.name, a.address, a.hash).Scan(&status, &hash, &cancelReq)
+ WHERE t.id=$1 AND t.node_id=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5`,
+		targetID, a.id, a.name, a.address, a.hash).Scan(&status, &hash, &cancelReq)
 	if errors.Is(e, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "该节点没有此作业")
 		return
@@ -444,7 +444,7 @@ func (s *Service) heartbeatBasicOperation(w http.ResponseWriter, r *http.Request
 	}
 	reply := agentproto.OperationHeartbeatResponse{Status: effStatus}
 	if r.Header.Get(agentproto.CollectionHeader) != "" {
-		binding, stream, err := collect.VerifyRead(r, tx, a.project, a.app, a.env, targetID)
+		binding, stream, err := collect.VerifyRead(r, tx, a.project, a.app, targetID)
 		if err != nil || effStatus != "running" {
 			httpx.Fail(w, http.StatusForbidden, "文件收集授权或节点绑定已失效")
 			return

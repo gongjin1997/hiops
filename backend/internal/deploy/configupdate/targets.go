@@ -70,7 +70,7 @@ func inspect(ctx context.Context, q reader, b Binding, rows []Row, lock bool) (m
 	}
 	stmt := `SELECT p.id,l.id,btrim(p.payload->>'key'),btrim(p.payload->>'name'),lower(btrim(p.payload->>'type')),
  p.sequence::text||':'||p.xmin::text,l.sequence::text||':'||l.xmin::text,
- (SELECT coalesce(max(revision),0) FROM config_item_histories h WHERE h.project_id=$2 AND h.conf_id=p.id)` +
+ (SELECT coalesce(max(revision),0) FROM config_item_histories h WHERE h.environment_id=$2 AND h.conf_id=p.id)` +
 		eligible + ` AND p.id=ANY($3) ORDER BY p.id COLLATE "C"`
 	if lock {
 		stmt += " FOR UPDATE OF p NOWAIT FOR SHARE OF l NOWAIT"

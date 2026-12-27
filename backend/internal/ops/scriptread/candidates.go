@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	scriptCandidatesPath = "/environments/{project}/ops/scripts/candidates"
+	scriptCandidatesPath = "/environments/{environment}/ops/scripts/candidates"
 	scriptCandidateKind  = "ops-scripts"
 	maxScriptQueryRunes  = 512
 )
@@ -340,7 +340,7 @@ func (q scriptCandidateQuery) list(ctx context.Context, tx *sql.Tx, actor httpx.
 	}, nil
 }
 
-// RegisterCandidates mounts GET /environments/{project}/ops/scripts/candidates (P5-24 G03 / W09).
+// RegisterCandidates mounts GET /environments/{environment}/ops/scripts/candidates (P5-24 G03 / W09).
 func RegisterCandidates(
 	reg func(httpx.RouteSpec, http.HandlerFunc),
 	auth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool),
@@ -351,7 +351,6 @@ func RegisterCandidates(
 		Pattern:     scriptCandidatesPath,
 		Permission:  perm.PermOpsRecordRead,
 		Scope:       httpx.ScopeEnvironment,
-		EnvParam:    "project",
 		Tag:         "ops",
 		OperationID: "listOpsScriptCandidates",
 		Summary:     "查询本环境检查脚本候选列表",
@@ -364,7 +363,7 @@ func RegisterCandidates(
 			return
 		}
 		ctx := r.Context()
-		envID := r.PathValue("project")
+		envID := r.PathValue("environment")
 		db, appID, cleanup, err := open(ctx, envID)
 		if cleanup != nil {
 			defer cleanup()

@@ -120,21 +120,13 @@ func TestMemberLookupAndNodeEnrollFieldErrorsPostgres(t *testing.T) {
 	assertFields(t, doJSON(t, h, http.MethodGet, "/api/v1/system/environments/main/members/lookup?username=!", nil, admin),
 		http.StatusUnprocessableEntity, "username")
 
-	// 2. Node enrollment invalid name/address/environment -> 422 details.fields=[name, address, environment]
+	// 2. Node enrollment invalid name/address -> 422 details.fields=[name, address]
 	assertFields(t, doJSON(t, h, http.MethodPost, "/api/v1/environments/main/node-enrollments", map[string]any{
-		"name":        "bad host!",
-		"address":     "not-an-ip",
-		"environment": "a/b",
-	}, admin), http.StatusUnprocessableEntity, "name", "address", "environment")
+		"name":    "bad host!",
+		"address": "not-an-ip",
+	}, admin), http.StatusUnprocessableEntity, "name", "address")
 
-	// 3. Node enrollment unregistered target environment -> 422 details.fields=[environment]
-	assertFields(t, doJSON(t, h, http.MethodPost, "/api/v1/environments/main/node-enrollments", map[string]any{
-		"name":        "node-01",
-		"address":     "192.0.2.55",
-		"environment": "nonexistent-target",
-	}, admin), http.StatusUnprocessableEntity, "environment")
-
-	// 4. Rejected requests leave no enrollment behind.
+	// 3. Rejected requests leave no enrollment behind.
 	var enrollCount int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM node_enrollments`).Scan(&enrollCount); err != nil {
 		t.Fatal(err)

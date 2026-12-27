@@ -24,7 +24,6 @@ const first = {
   nodeId: 'one',
   name: '甲节点',
   address: '192.0.2.1',
-  targetEnvironment: 'demo',
   status: 'offline',
   detail: '心跳超时或未上报',
 }

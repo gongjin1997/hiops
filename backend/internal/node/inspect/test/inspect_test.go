@@ -132,8 +132,8 @@ func newFixture(t *testing.T) *fixture {
 }
 
 func (f *fixture) seed() {
-	f.exec(f.db, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen,host_asset_id)
- SELECT 'node-'||k,'main','lab-'||k,'staging','192.0.2.'||i,'hash-'||k,now(),'asset-'||k FROM generate_series(1,201) i,lateral(SELECT lpad(i::text,3,'0') k)d`)
+	f.exec(f.db, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id)
+ SELECT 'node-'||k,'main','lab-'||k,'192.0.2.'||i,'hash-'||k,now(),'asset-'||k FROM generate_series(1,201) i,lateral(SELECT lpad(i::text,3,'0') k)d`)
 	f.exec(f.env, `INSERT INTO cmdb_instances(kind,id,payload) SELECT 'cmdb_host_t','asset-'||k,jsonb_build_object(
  'id','asset-'||k,'appid','main','host_name','lab-'||k,'host_innerip','192.0.2.'||i,'go_node_id','node-'||k)
  FROM generate_series(1,201) i,lateral(SELECT lpad(i::text,3,'0') k)d`)
@@ -282,7 +282,7 @@ func TestInspectionRevocationPostgres(t *testing.T) {
 	f.call("已退役", obj{"mode": "check", "targets": selections(p, 3)[2:]}, 403)
 	role := func(name, level string) func() {
 		return func() {
-			f.exec(f.db, `INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES('main','initial-admin',$1,$2) ON CONFLICT(project_id,user_id) DO UPDATE SET role=$1,level=$2`, name, level)
+			f.exec(f.db, `INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','initial-admin',$1,$2) ON CONFLICT(environment_id,user_id) DO UPDATE SET role=$1,level=$2`, name, level)
 		}
 	}
 	f.exec(f.db, `UPDATE iam_users SET is_admin=false WHERE id='initial-admin'`)
@@ -304,7 +304,7 @@ func TestInspectionWithRealAgentPostgres(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("cfg=1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(h.Agents[0].ExchangeDir, h.EnvServer().LegacyAppID(), h.Agents[0].Environment)
+	dir := filepath.Join(h.Agents[0].ExchangeDir, h.EnvServer().LegacyAppID())
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

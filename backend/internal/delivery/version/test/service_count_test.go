@@ -167,7 +167,7 @@ func TestProductVersionServiceCountLimitAndErrorPostgres(t *testing.T) {
 
 func checkServiceCountContract(t *testing.T, doc openapi.Document) {
 	t.Helper()
-	for _, path := range []string{"/system/product-versions", "/environments/{project}/product-versions"} {
+	for _, path := range []string{"/system/product-versions", "/environments/{environment}/product-versions"} {
 		var node any = doc.Paths[path]["get"]
 		for _, key := range []string{"responses", "200", "content", "application/json", "schema", "$ref"} {
 			m, ok := node.(map[string]any)

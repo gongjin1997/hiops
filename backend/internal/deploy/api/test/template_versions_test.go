@@ -485,7 +485,7 @@ func TestTemplateVersionsMixedGroupPostgres(t *testing.T) {
 		t.Fatal("mixed version group resolved the wrong steps")
 	}
 	var same bool
-	err := db.QueryRow(`SELECT r.inputs_json->'members'=s.payload->'members' AND r.source_ref=s.payload->>'runGroupId' AND r.env_id=$2 FROM deploy_stacks s JOIN exec_runs r ON r.id=s.payload->>'executionRunId' WHERE s.id=$1`, st.ID, h.EnvID).Scan(&same)
+	err := db.QueryRow(`SELECT r.inputs_json->'members'=s.payload->'members' AND r.source_ref=s.payload->>'runGroupId' AND r.environment_id=$2 FROM deploy_stacks s JOIN exec_runs r ON r.id=s.payload->>'executionRunId' WHERE s.id=$1`, st.ID, h.EnvID).Scan(&same)
 	if err != nil || !same {
 		t.Fatal("kernel and stack disagree")
 	}

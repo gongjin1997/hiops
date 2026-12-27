@@ -87,7 +87,7 @@ func (s *Service) prepareAPI(r *http.Request, e stepErrors, c stepContext, defs 
 		e.add("type", "当前接口调用能力未启用")
 		return nil, 0
 	}
-	env := r.PathValue("project")
+	env := r.PathValue("environment")
 	if c.app == "" {
 		_, app, err := s.OpenEnvDB(r.Context(), env)
 		if err != nil {

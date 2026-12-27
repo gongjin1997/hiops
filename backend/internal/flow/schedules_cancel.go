@@ -15,7 +15,7 @@ func (s *Service) cancelSchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	result, err := s.CancelSchedule(r.Context(), r.PathValue("project"), r.PathValue("schedule"), actor.ID)
+	result, err := s.CancelSchedule(r.Context(), r.PathValue("environment"), r.PathValue("schedule"), actor.ID)
 	if err != nil {
 		httpx.StoreError(w, err)
 		return
@@ -46,7 +46,7 @@ func (s *Service) CancelSchedule(ctx context.Context, project, id, actor string)
 		return schedule, tx.Commit()
 	}
 	err = tx.QueryRowContext(ctx, `UPDATE flow_schedules SET state='cancelled',next_run_at=NULL,updated_at=clock_timestamp()
-WHERE project_id=$1 AND id=$2 RETURNING updated_at`, project, id).Scan(&schedule.UpdatedAt)
+WHERE environment_id=$1 AND id=$2 RETURNING updated_at`, project, id).Scan(&schedule.UpdatedAt)
 	if err != nil {
 		return schedule, err
 	}

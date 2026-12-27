@@ -51,7 +51,7 @@ func claimStream(t *testing.T, p *collectionPeer) *agentproto.OperationWork {
 	}
 	defer res.Body.Close()
 	var ack agentproto.OperationHeartbeatResponse
-	if err = json.NewDecoder(res.Body).Decode(&ack); err != nil || ack.CollectionBinding != agentproto.CollectionBinding(w.ID, w.Application, w.Environment, w.User, w.Path) || res.Header.Get(agentproto.CollectionStreamHeader) != agentproto.CollectionStreamVersion {
+	if err = json.NewDecoder(res.Body).Decode(&ack); err != nil || ack.CollectionBinding != agentproto.CollectionBinding(w.ID, w.Environment, w.User, w.Path) || res.Header.Get(agentproto.CollectionStreamHeader) != agentproto.CollectionStreamVersion {
 		t.Fatal("unconfirmed stream")
 	}
 	return w
@@ -168,7 +168,7 @@ func TestFileStreamFailureRetryAndTamperPostgres(t *testing.T) {
 	if code := putStream(t.Context(), p, w, data, false); code != 409 {
 		t.Fatalf("replay with corrupt object %d", code)
 	}
-	if err := h.DB.QueryRow(`SELECT count(*)=1 FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='ops.file_collect.download'`, h.EnvID, w.ID).Scan(&ok); err != nil || !ok {
+	if err := h.DB.QueryRow(`SELECT count(*)=1 FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='ops.file_collect.download'`, h.EnvID, w.ID).Scan(&ok); err != nil || !ok {
 		t.Fatal("bad download audit count")
 	}
 	if _, err := db.Exec("UPDATE ops_basic_targets SET finished_at=now()-interval '25 hours' WHERE id=$1", w.ID); err != nil {

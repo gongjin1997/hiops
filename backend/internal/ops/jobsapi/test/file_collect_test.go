@@ -88,7 +88,7 @@ func TestOpsCollectNoControlSuccessPostgres(t *testing.T) {
 
 func TestOpsCollectProductionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	var env struct{ ID, DefaultTarget string }
+	var env struct{ ID string }
 	h.API("POST", "/api/v1/system/environments", collectMap{"name": "collect-prod", "class": "production", "stageRoot": t.TempDir()}, 201, &env)
 	url := "/api/v1/environments/" + env.ID + "/ops/file-collect"
 	before := snapshotOpsDB(t, t.Context(), h.DB)
@@ -109,15 +109,10 @@ func TestOpsCollectProductionPostgres(t *testing.T) {
 	local := *h
 	local.EnvID = env.ID
 	local.EnvName = "collect-prod"
-	// StartRealAgents always requests staging. Register against this
-	// environment's actual protected target instead.
-	if env.DefaultTarget != "production" {
-		t.Fatal("missing isolated production target")
-	}
 	var registered struct{ ID, Token string }
-	node := &sampleproduct.ManagedAgent{Name: "sample-collect", Environment: env.DefaultTarget, Address: "192.0.2.90",
+	node := &sampleproduct.ManagedAgent{Name: "sample-collect", Address: "192.0.2.90",
 		RootDir: t.TempDir(), ExchangeDir: t.TempDir(), TokenFile: filepath.Join(t.TempDir(), "agent.token")}
-	collectRequest(t, &local, "POST", "/api/v1/environments/"+env.ID+"/nodes", collectMap{"name": node.Name, "address": node.Address, "environment": node.Environment}, nil, 201, &registered)
+	collectRequest(t, &local, "POST", "/api/v1/environments/"+env.ID+"/nodes", collectMap{"name": node.Name, "address": node.Address}, nil, 201, &registered)
 	node.NodeID = registered.ID
 	if node.NodeID == "" || registered.Token == "" || os.WriteFile(node.TokenFile, []byte(registered.Token), 0600) != nil {
 		t.Fatal("cannot prepare isolated enrollment")
@@ -126,7 +121,7 @@ func TestOpsCollectProductionPostgres(t *testing.T) {
 	local.StartAgent(node)
 	local.WaitAgentsOnline(20 * time.Second)
 	local.UseCollectionStore()
-	path := filepath.Join(node.ExchangeDir, local.EnvServer().LegacyAppID(), node.Environment, "collect")
+	path := filepath.Join(node.ExchangeDir, local.EnvServer().LegacyAppID(), "collect")
 	payload := []byte("private-marker-verified")
 	if os.MkdirAll(path, 0700) != nil || os.WriteFile(filepath.Join(path, "report.txt"), payload, 0600) != nil {
 		t.Fatal("fixture unavailable")
@@ -198,12 +193,12 @@ type collectionPeer struct {
 func registerPeer(t *testing.T, h *sampleproduct.ClusterHarness, name string) *collectionPeer {
 	t.Helper()
 	var node struct{ ID, Token string }
-	collectRequest(t, h, "POST", "/api/v1/environments/"+h.EnvID+"/nodes", collectMap{"name": name, "address": "192.0.2.77", "environment": "staging"}, nil, 201, &node)
+	collectRequest(t, h, "POST", "/api/v1/environments/"+h.EnvID+"/nodes", collectMap{"name": name, "address": "192.0.2.77"}, nil, 201, &node)
 	c := &transport.Client{Base: h.HTTP.URL, HTTP: h.HTTP.Client(), Opts: transport.Options{NodeID: node.ID, Token: node.Token}}
 	if _, err := c.Claim(t.Context()); err != nil {
 		t.Fatal("test peer heartbeat failed")
 	}
-	p := &collectionPeer{client: c, username: sampleproduct.CurrentOSUser(t), host: name, app: h.EnvServer().LegacyAppID(), dir: filepath.Join(t.TempDir(), h.EnvServer().LegacyAppID(), "staging", "collect")}
+	p := &collectionPeer{client: c, username: sampleproduct.CurrentOSUser(t), host: name, app: h.EnvServer().LegacyAppID(), dir: filepath.Join(t.TempDir(), h.EnvServer().LegacyAppID(), "collect")}
 	return p
 }
 func newPeer(t *testing.T, h *sampleproduct.ClusterHarness, name string) *collectionPeer {
@@ -233,7 +228,7 @@ func (p *collectionPeer) claim(t *testing.T) *agentproto.OperationWork {
 		t.Fatal("claim body invalid")
 	}
 	w := wire.Work
-	if w != nil && (w.Path != collectPath || w.User != p.username || w.Kind != "collectFile" || w.Environment != "staging" || w.Application != p.app || w.ID == "") {
+	if w != nil && (w.Path != collectPath || w.User != p.username || w.Kind != "collectFile" || w.Environment != p.app || w.ID == "") {
 		t.Fatal("unbound work")
 	}
 	return w
@@ -333,13 +328,13 @@ func TestOpsCollectPeerFilesPostgres(t *testing.T) {
 	}
 	db := h.EnvDB()
 	var safe bool
-	if err := h.DB.QueryRow(`SELECT count(*)=1 FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='ops.file_collect.create'`, h.EnvID, run.ID).Scan(&safe); err != nil || !safe {
+	if err := h.DB.QueryRow(`SELECT count(*)=1 FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='ops.file_collect.create'`, h.EnvID, run.ID).Scan(&safe); err != nil || !safe {
 		t.Fatal("unexpected acceptance audit count")
 	}
 	// The acceptance audit names the file, the nodes and the account each node reads with.
 	if err := h.DB.QueryRow(`SELECT bool_and(detail->>'path'=$3 AND detail->'hosts'=jsonb_build_array($4::text,$5::text)
  AND detail->'nodeUsers'->>$4=$6 AND detail->'nodeUsers'->>$5=$7) FROM audit_env_events
- WHERE project_id=$1 AND resource_id=$2 AND action='ops.file_collect.create'`,
+ WHERE environment_id=$1 AND resource_id=$2 AND action='ops.file_collect.create'`,
 		h.EnvID, run.ID, collectPath, a.host, b.host, a.username, b.username).Scan(&safe); err != nil || !safe {
 		t.Fatal("acceptance audit misses the file, nodes or node accounts")
 	}
@@ -557,7 +552,7 @@ func TestOpsCollectDamagedArchivePostgres(t *testing.T) {
 		t.Fatal("upload failed")
 	}
 	var object string
-	if err := h.DB.QueryRow("SELECT object_key FROM ops_collection_objects WHERE env_id=$1 AND target_id=$2", h.EnvID, wa.ID).Scan(&object); err != nil {
+	if err := h.DB.QueryRow("SELECT object_key FROM ops_collection_objects WHERE environment_id=$1 AND target_id=$2", h.EnvID, wa.ID).Scan(&object); err != nil {
 		t.Fatal(err)
 	}
 	backend.Replace(object, nil)
@@ -696,7 +691,7 @@ func TestOpsCollectRealAgentsPostgres(t *testing.T) {
 	expected := map[string][]byte{}
 	dirs := map[string]string{}
 	for _, node := range h.Agents {
-		dir := filepath.Join(node.ExchangeDir, h.EnvServer().LegacyAppID(), node.Environment, "collect")
+		dir := filepath.Join(node.ExchangeDir, h.EnvServer().LegacyAppID(), "collect")
 		dirs[node.Name] = dir
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal("cannot prepare agent sample")

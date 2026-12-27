@@ -1,6 +1,6 @@
-// 节点的蜂窝视图（DESIGN.md「蜂窝图」）：一格一个节点，按部署目标分组。
+// 节点的蜂窝视图（DESIGN.md「蜂窝图」）：一格一个节点。
 import { useMemo, useState } from 'react'
-import { HexGrid, HexLegend, hexSizeFor, type HexGroup } from '@/domain/Hex/HexGrid'
+import { HexGrid, HexLegend, hexSizeFor } from '@/domain/Hex/HexGrid'
 import { msg } from '@/i18n'
 import { formatTime } from '@/lib/format'
 import { type AgentNode, agentStatus } from '../api'
@@ -33,17 +33,14 @@ export function NodeHexView({
   onOpen: (id: string) => void
 }) {
   const [hidden, setHidden] = useState<string[]>([])
-  const { counts, groups } = useMemo(() => {
+  const { counts, items } = useMemo(() => {
     const counts: Record<string, number> = { ok: 0, err: 0, idle: 0 }
-    const groups = new Map<string, HexGroup>()
-    for (const node of nodes) {
+    const items = nodes.map((node) => {
       const { state, why } = health(node)
       counts[state]!++
-      const key = node.environment
-      if (!groups.has(key)) groups.set(key, { key, name: key || A.noTarget, items: [] })
-      groups.get(key)!.items.push({ id: node.id, state, name: node.name, ip: node.address, why })
-    }
-    return { counts, groups: [...groups.values()] }
+      return { id: node.id, state, name: node.name, ip: node.address, why }
+    })
+    return { counts, items }
   }, [nodes])
   return (
     <div className={s.hexBody}>
@@ -59,7 +56,7 @@ export function NodeHexView({
       />
       <HexGrid
         mode="node"
-        groups={groups}
+        groups={[{ key: 'all', name: A.all, items }]}
         labels={A.hexLabels}
         hidden={hidden}
         size={hexSizeFor(nodes.length)}

@@ -42,13 +42,13 @@ CREATE TABLE ops_script_registry_meta (
 -- 每台节点同步到了哪个版本。
 CREATE TABLE ops_node_script_sync (
  node_id text PRIMARY KEY,
- project_id text NOT NULL DEFAULT '',
+ environment_id text NOT NULL DEFAULT '',
  node_name text NOT NULL DEFAULT '',
  synced_revision bigint NOT NULL DEFAULT 0,
  synced_digests jsonb NOT NULL DEFAULT '[]',
  synced_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX ON ops_node_script_sync (project_id, node_name);
+CREATE INDEX ON ops_node_script_sync (environment_id, node_name);
 
 -- 作业。
 CREATE TABLE ops_jobs (
@@ -126,7 +126,6 @@ CREATE TABLE ops_basic_targets (
  node_id text NOT NULL,
  node_name text NOT NULL,
  address text NOT NULL,
- environment text NOT NULL,
  credential_hash text NOT NULL,
  ordinal integer NOT NULL,
  status text NOT NULL CHECK (status IN ('queued','running','success','fail','canceled')),

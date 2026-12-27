@@ -71,7 +71,7 @@ func TestNotificationAlertPostgres(t *testing.T) {
 	healthy.Store(false)
 	f.call("POST", path+"/run", "operator", "", nil, 200, nil)
 	f.drain(notification.KindWebhook, 1)
-	f.exec(`UPDATE observe_checks SET status='disabled' WHERE project_id='main'`)
+	f.exec(`UPDATE observe_checks SET status='disabled' WHERE environment_id='main'`)
 	if err := f.s.ObserveService().SyncIncidents(t.Context(), "main"); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func (f *fixture) start(path string) flow.ScheduleOccurrence {
 
 func (f *fixture) finish(run flow.ScheduleOccurrence, action string) {
 	f.t.Helper()
-	f.call("POST", main+"/workflows/runs/"+run.WorkflowRunID+"/actions", admin, "", object{"action": action, "key": "review", "reason": "fixture-execution-input"}, 200, nil)
+	f.call("POST", main+"/workflows/runs/"+run.WorkflowRunID+"/actions/"+action, admin, "", object{"key": "review", "reason": "fixture-execution-input"}, 200, nil)
 	f.drain(flow.KindFlowReconcile, 1)
 }
 

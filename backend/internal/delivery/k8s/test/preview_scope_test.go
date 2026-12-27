@@ -25,7 +25,7 @@ func TestPreviewVersionsAccessPostgres(t *testing.T) {
 	anon := *h
 	anon.AdminCookie, anon.CSRFCookie = nil, nil
 	catalogGET(t, &anon, path, 401, nil)
-	catalogExec(t, h.DB, `DELETE FROM iam_memberships WHERE project_id=$1 AND user_id=(SELECT id FROM iam_users WHERE username='admin')`, h.EnvID)
+	catalogExec(t, h.DB, `DELETE FROM iam_memberships WHERE environment_id=$1 AND user_id=(SELECT id FROM iam_users WHERE username='admin')`, h.EnvID)
 	catalogGET(t, admin, path, 403, nil)
 	other := *h
 	other.EnvID = "main"
@@ -39,7 +39,7 @@ func TestPreviewVersionsAccessPostgres(t *testing.T) {
 		t.Fatal("missing cursor")
 	}
 	next := path + "&cursor=" + url.QueryEscape(first.NextCursor)
-	catalogExec(t, h.DB, `INSERT INTO iam_memberships(project_id,user_id,level,role) SELECT $1,id,'manage','admin' FROM iam_users WHERE username='admin'`, h.EnvID)
+	catalogExec(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,level,role) SELECT $1,id,'manage','admin' FROM iam_users WHERE username='admin'`, h.EnvID)
 	catalogGET(t, admin, path, 200, nil)
 	catalogGET(t, admin, next, 400, nil)
 	for _, source := range []string{"busy-1", "busy", "gone", " "} {
@@ -101,9 +101,9 @@ func minimalPreviewCatalog(t *testing.T) (*sql.DB, *http.ServeMux) {
 	db := testkit.Postgres(t)
 	db.SetMaxOpenConns(1)
 	catalogExec(t, db, `CREATE TABLE iam_users(id text,is_admin boolean,account_status text);
- CREATE TABLE iam_memberships(user_id text,project_id text,level text);
+ CREATE TABLE iam_memberships(user_id text,environment_id text,level text);
  CREATE TABLE env_environments(id text);
- CREATE TABLE delivery_k8s_manifest_revisions(id text,env_id text,service_name text,status text,source_version_id text);
+ CREATE TABLE delivery_k8s_manifest_revisions(id text,environment_id text,service_name text,status text,source_version_id text);
  CREATE TABLE delivery_product_versions(id text,product text,version text,name text,status text,created_at timestamptz);
  CREATE TABLE delivery_version_services(version_id text,service_name text,deploy_mode text);
  INSERT INTO env_environments VALUES ('one'),('two');
@@ -153,7 +153,7 @@ func checkCatalogContract(t *testing.T, path, response, item string, keys, param
 			continue
 		}
 		count++
-		if s.Method != "GET" || s.Scope != httpx.ScopeEnvironment || s.EnvParam != "project" || s.Permission != perm.PermConfigFileRead || s.Request != nil || s.Response == nil || s.Idempotent {
+		if s.Method != "GET" || s.Scope != httpx.ScopeEnvironment || s.Permission != perm.PermConfigFileRead || s.Request != nil || s.Response == nil || s.Idempotent {
 			t.Fatal("unexpected catalog route")
 		}
 	}
@@ -189,6 +189,6 @@ func checkCatalogContract(t *testing.T, path, response, item string, keys, param
 }
 
 func TestPreviewVersionsContractPostgres(t *testing.T) {
-	checkCatalogContract(t, "/environments/{project}/k8s/manifests/{service}/preview/versions", "ManifestPreviewVersions", "ManifestPreviewVersion", []string{"id", "product", "version", "name"}, []string{"revisionId"})
+	checkCatalogContract(t, "/environments/{environment}/k8s/manifests/{service}/preview/versions", "ManifestPreviewVersions", "ManifestPreviewVersion", []string{"id", "product", "version", "name"}, []string{"revisionId"})
 	t.Log("evidence live and offline version candidates contract and three read grants")
 }

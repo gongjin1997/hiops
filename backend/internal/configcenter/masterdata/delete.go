@@ -17,7 +17,7 @@ import (
 )
 
 // DeleteDeps wires the environment/control DB handles and audit callback for
-// DELETE /api/v1/environments/{project}/master-data/{id}.
+// DELETE /api/v1/environments/{environment}/master-data/{id}.
 type DeleteDeps struct {
 	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 	OpenEnvDB   func(context.Context, string) (*sql.DB, string, error)
@@ -210,7 +210,7 @@ func batchCountReferences(
 		SELECT t.idx, COUNT(r.id)::int
 		FROM targets t
 		LEFT JOIN cmdb_region_rules r
-		  ON r.project_id = $1
+		  ON r.environment_id = $1
 		 AND (
 		   btrim(r.target_region) = ANY(t.match_vals)
 		   OR btrim(r.target_security_zone) = ANY(t.match_vals)
@@ -286,7 +286,7 @@ func ServeDelete(w http.ResponseWriter, r *http.Request, deps DeleteDeps) {
 	if !ok {
 		return
 	}
-	envID := strings.TrimSpace(r.PathValue("project"))
+	envID := strings.TrimSpace(r.PathValue("environment"))
 	id := strings.TrimSpace(r.PathValue("id"))
 	if id == "" || !isValidPGText(id) {
 		httpx.Fail(w, http.StatusNotFound, "基础数据节点不存在")
@@ -336,7 +336,7 @@ func ServeDelete(w http.ResponseWriter, r *http.Request, deps DeleteDeps) {
 	idKeys, matchVals := extractNodeKeys(id, doc)
 	// Lock matching region-rule rows in share mode when visible on tx to guard against
 	// concurrent writes referencing this node.
-	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM cmdb_region_rules WHERE project_id=$1 AND (btrim(target_region)=ANY($2::text[]) OR btrim(target_security_zone)=ANY($2::text[])) FOR SHARE`, envID, pq.Array(matchVals)); err != nil {
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM cmdb_region_rules WHERE environment_id=$1 AND (btrim(target_region)=ANY($2::text[]) OR btrim(target_security_zone)=ANY($2::text[])) FOR SHARE`, envID, pq.Array(matchVals)); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

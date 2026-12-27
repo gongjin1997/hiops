@@ -75,12 +75,6 @@ export function Services({ env, host }: { env: string; host: Host }) {
       ),
     },
     {
-      key: 'target',
-      title: SV.cols.target,
-      width: 104,
-      render: (_, r) => r.environment || msg.common.empty,
-    },
-    {
       key: 'format',
       title: SV.cols.format,
       width: 148,

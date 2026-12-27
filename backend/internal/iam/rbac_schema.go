@@ -13,9 +13,9 @@ func SetUserEnvLevelTx(ctx context.Context, tx *sql.Tx, envID, userID string, lv
 		return RemoveUserEnvLevelTx(ctx, tx, envID, userID)
 	}
 	_, err := tx.ExecContext(ctx, `
-INSERT INTO iam_memberships(project_id, user_id, role, level, updated_at)
+INSERT INTO iam_memberships(environment_id, user_id, role, level, updated_at)
 VALUES($1, $2, $3, $4, now())
-ON CONFLICT(project_id, user_id) DO UPDATE SET
+ON CONFLICT(environment_id, user_id) DO UPDATE SET
   role = EXCLUDED.role,
   level = EXCLUDED.level,
   updated_at = now()`, envID, userID, iamperm.LevelToLegacyRole(lv), lv.String())
@@ -24,7 +24,7 @@ ON CONFLICT(project_id, user_id) DO UPDATE SET
 
 // RemoveUserEnvLevelTx ends a membership. Sessions of that user leave the environment.
 func RemoveUserEnvLevelTx(ctx context.Context, tx *sql.Tx, envID, userID string) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, envID, userID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM iam_memberships WHERE environment_id=$1 AND user_id=$2`, envID, userID); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE iam_sessions SET environment_id=NULL WHERE environment_id=$1 AND user_id=$2`, envID, userID)

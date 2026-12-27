@@ -40,7 +40,7 @@ func TestReleaseCatalogMetadataPostgres(t *testing.T) {
 		if version == "legacy" {
 			creator = "migration"
 		}
-		if _, err = env.Exec(`INSERT INTO software_artifacts(id,project_id,artifact_type,name,version,filename,body,storage_kind,created_by)
+		if _, err = env.Exec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,body,storage_kind,created_by)
  VALUES($1,'main','release','fixture',$1,'misleading.tar.gz',$2,'inline',$3)`, version, []byte(raw), creator); err != nil {
 			t.Fatal(err)
 		}

@@ -20,7 +20,7 @@ const ENV_PROD: Environment = {
   class: 'production',
   role: 'admin',
   appId: 'main',
-  defaultTarget: 'production',
+  maintenanceReadOnly: false,
   selected: true,
 }
 const ENV_DEV: Environment = {
@@ -29,7 +29,7 @@ const ENV_DEV: Environment = {
   class: 'development',
   role: 'operator',
   appId: 'dev',
-  defaultTarget: 'development',
+  maintenanceReadOnly: false,
   selected: false,
 }
 
@@ -280,7 +280,6 @@ it('主动撤权（权限版本变化与失权响应）：已开页立即切无�
   fireEvent.click(screen.getByRole('button', { name: /华东生产/ }))
   expect(await screen.findByText('切换后停留在“合规审计”')).toBeTruthy()
   for (const [label, section] of [
-    ['部署目标', 'targets'],
     ['应用', 'apps'],
     ['交付文件', 'files'],
     ['成员', 'members'],
@@ -313,7 +312,7 @@ it('主动撤权（权限版本变化与失权响应）：已开页立即切无�
 
   fireEvent.click(screen.getByRole('button', { name: /华东生产/ }))
   const options = await screen.findByRole('listbox', { name: '切换环境' })
-  expect(screen.queryByRole('link', { name: /^(部署目标|应用|交付文件|成员)$/ })).toBeNull()
+  expect(screen.queryByRole('link', { name: /^(应用|交付文件|成员)$/ })).toBeNull()
   fireEvent.keyDown(options, { key: 'Escape' })
 
   // 6. 服务端移出 main 环境：立即显示“此环境已不可访问”，Logo 与“切换环境”按钮切往仍可访问的 dev 环境而非死循环回 main
@@ -821,4 +820,59 @@ it('帮助与账号下拉菜单进入菜单项后按 Esc 回焦对应触发器�
   profileCtrl.focus()
   await new Promise((r) => setTimeout(r, 40))
   expect(document.activeElement).toBe(profileCtrl)
+})
+
+it('环境维护时页面顶上有提示，环境切换器标出维护中；换到别的环境提示消失', async () => {
+  const me = {
+    user: { id: 'u1', name: '张管理', username: 'mgr', isAdmin: false, subjectType: 'user' },
+    platformPermissions: [],
+    envPermissions: [],
+    security: {},
+  }
+  vi.stubGlobal('fetch', async (input: string) => {
+    const { pathname } = new URL(input, 'https://fixture.invalid')
+    if (pathname === '/api/v1/bootstrap')
+      return Response.json({
+        user: me.user,
+        site: { name: '现场', timezone: 'Asia/Shanghai', version: 'v1' },
+      })
+    if (pathname === '/api/v1/me') return Response.json(me)
+    if (pathname === '/api/v1/environments')
+      return Response.json([{ ...ENV_PROD, maintenanceReadOnly: true }, ENV_DEV])
+    if (pathname === '/api/v1/me/navigation')
+      return Response.json({
+        environmentId: new URL(input, 'https://fixture.invalid').searchParams.get('environment'),
+        items: [HOME_NODE],
+        platformPermissions: [],
+        envPermissions: [],
+        permissions: [],
+      })
+    return Response.json({})
+  })
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/console/env/:env',
+        element: <AppShell scope="env" />,
+        children: [{ path: 'home', element: <div>总览页</div> }],
+      },
+    ],
+    { initialEntries: ['/console/env/main/home'] },
+  )
+  render(
+    <TestShell>
+      <QueryClientProvider client={new QueryClient()}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </TestShell>,
+  )
+  expect(await screen.findByText('环境正在维护，现在只能查看。')).toBeTruthy()
+  expect(screen.getByText('总览页')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: /华东生产/ }))
+  const options = await screen.findByRole('listbox', { name: '切换环境' })
+  expect(within(options).getAllByText('维护中')).toHaveLength(1)
+  await act(async () => {
+    await router.navigate('/console/env/dev/home')
+  })
+  await waitFor(() => expect(screen.queryByText('环境正在维护，现在只能查看。')).toBeNull())
 })

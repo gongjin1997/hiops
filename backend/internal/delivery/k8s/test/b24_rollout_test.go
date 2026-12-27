@@ -101,11 +101,11 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = h.DB.Exec(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,execution_run_id)
+	if _, err = h.DB.Exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id)
         VALUES('proj',$1,'rollout','demo','deploy','running',$2)`, h.EnvID, run.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = h.DB.Exec(`INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,target_kind,action,execution_id,execution_step_id)
+	if _, err = h.DB.Exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,execution_id,execution_step_id)
         VALUES('item','proj',$1,'web-a','container:web-a','container','upgrade',$2,$3)`, h.EnvID, run.ID, run.Steps[0].ID); err != nil {
 		t.Fatal(err)
 	}

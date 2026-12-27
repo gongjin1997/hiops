@@ -41,7 +41,7 @@ func enqueue(ctx context.Context, db *sql.DB) error {
 	defer tx.Rollback()
 	rows, err := tx.QueryContext(ctx, `UPDATE notification_deliveries SET enqueued=true WHERE seq IN (
  SELECT seq FROM notification_deliveries WHERE NOT enqueued AND status='pending'
- ORDER BY seq LIMIT 100 FOR UPDATE SKIP LOCKED) RETURNING id,project_id`)
+ ORDER BY seq LIMIT 100 FOR UPDATE SKIP LOCKED) RETURNING id,environment_id`)
 	if err != nil {
 		return err
 	}
@@ -79,10 +79,10 @@ func (s *Service) process(ctx context.Context, task *scheduler.Task) error {
 	d := delivery{ID: task.DedupeKey}
 	c := &d.channel
 	var status string
-	err := s.DB.QueryRowContext(ctx, `SELECT d.project_id,d.purpose,d.source_id,d.event,d.event_version,d.status,d.channel_revision,d.snapshot,
+	err := s.DB.QueryRowContext(ctx, `SELECT d.environment_id,d.purpose,d.source_id,d.event,d.event_version,d.status,d.channel_revision,d.snapshot,
  c.id,c.revision,c.kind,c.enabled,c.purposes,c.url_enc,c.signing_enc
  FROM notification_deliveries d JOIN notification_channels c ON c.id=d.channel_id
- WHERE d.id=$1 AND coalesce(nullif(d.project_id,''),$2)=$3`, d.ID, scheduler.PlatformEnv, task.Env).
+ WHERE d.id=$1 AND coalesce(nullif(d.environment_id,''),$2)=$3`, d.ID, scheduler.PlatformEnv, task.Env).
 		Scan(&d.Project, &d.Purpose, &d.Source, &d.Event, &d.Version, &status, &d.revision, &d.snapshot,
 			&c.ID, &c.Revision, &c.Kind, &c.Enabled, pq.Array(&c.Purposes), &c.urlEnc, &c.signingEnc)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && status != "pending" {
@@ -136,7 +136,7 @@ func (s *Service) process(ctx context.Context, task *scheduler.Task) error {
 	err = s.DB.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM notification_deliveries d
  JOIN notification_channels c ON (c.id,c.revision)=(d.channel_id,d.channel_revision)
- LEFT JOIN notification_bindings b ON (b.project_id,b.purpose,b.source_id,b.revision)=(d.project_id,d.purpose,d.source_id,d.binding_revision)
+ LEFT JOIN notification_bindings b ON (b.environment_id,b.purpose,b.source_id,b.revision)=(d.environment_id,d.purpose,d.source_id,d.binding_revision)
  WHERE d.id=$1 AND d.status='pending' AND c.enabled AND
  (d.purpose='test' OR (b.instance_id=d.binding_instance AND d.purpose=ANY(c.purposes) AND c.id=ANY(b.channel_ids) AND d.event=ANY(b.events))))`, d.ID).Scan(&valid)
 	if err != nil {

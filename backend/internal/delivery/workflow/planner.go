@@ -949,8 +949,8 @@ func (s *Service) wasInstanceDeployedAtVersion(ctx context.Context, envID, produ
 	}
 	var exists bool
 	if err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.env_id=i.env_id
- WHERE i.env_id=$1 AND i.service_name=$2 AND i.target_key=$3 AND p.product=$6
+ SELECT 1 FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
+ WHERE i.environment_id=$1 AND i.service_name=$2 AND i.target_key=$3 AND p.product=$6
    AND i.action IN ('install','upgrade','rollback','scale_out') AND NOT i.waived AND i.execution_status IN ('succeeded','succeeded_with_warnings')
    AND ((to_version_id<>'' AND to_version_id=$4) OR (to_version_id='' AND to_version=$5))
 )`, envID, serviceName, targetKey, versionID, versionStr, product).Scan(&exists); err != nil {

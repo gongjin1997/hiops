@@ -282,7 +282,7 @@ func TestP612RouterURLTypeCompatPG16(t *testing.T) {
 	// 4. Pre-existing DB row with bare url_type='https' still resolves properly on dispatch and Store read-through.
 	bareRouterID := "bare-stored-router"
 	if _, err := h.db.Exec(`
-INSERT INTO gateway_rules (id, project_id, rule_kind, name, url_type, domain_name, is_default, enabled)
+INSERT INTO gateway_rules (id, environment_id, rule_kind, name, url_type, domain_name, is_default, enabled)
 VALUES ($1, 'main', 'router', '预存无冒号路由', 'https', $2, false, true)`, bareRouterID, hostPort); err != nil {
 		t.Fatalf("insert pre-existing bare router: %v", err)
 	}
@@ -548,7 +548,7 @@ func TestP612ParameterMappingCompatPG16(t *testing.T) {
 	// Pre-stored DB row with forbidden header mapping still blocked at dispatch (403).
 	forbiddenStoredID := "stored-forbidden-hdr"
 	if _, err := h.db.Exec(`
-INSERT INTO gateway_rules (id, project_id, rule_kind, name, app_id, upstream_alias, method, target_url, fixed_path, parameters, enabled, is_limit, per_minute)
+INSERT INTO gateway_rules (id, environment_id, rule_kind, name, app_id, upstream_alias, method, target_url, fixed_path, parameters, enabled, is_limit, per_minute)
 VALUES ($1, 'main', 'api', '预存受保护头规则', 'main', 'demo68', 'GET', 'svc://demo68/v1/forbidden', '/v1/forbidden',
         '[{"type":"header","source":"Authorization","target":"X-Leak"}]'::jsonb, true, false, 100)`, forbiddenStoredID); err != nil {
 		t.Fatalf("insert stored forbidden header rule: %v", err)
@@ -639,7 +639,7 @@ VALUES ($1, 'main', 'api', '预存受保护头规则', 'main', 'demo68', 'GET', 
 	// Pre-stored DB row with unknown parameter type must also fail deterministically (422) at dispatch, never silently 200.
 	unknownStoredID := "stored-unknown-param-type"
 	if _, err := h.db.Exec(`
-INSERT INTO gateway_rules (id, project_id, rule_kind, name, app_id, upstream_alias, method, target_url, fixed_path, parameters, enabled, is_limit, per_minute)
+INSERT INTO gateway_rules (id, environment_id, rule_kind, name, app_id, upstream_alias, method, target_url, fixed_path, parameters, enabled, is_limit, per_minute)
 VALUES ($1, 'main', 'api', '预存未知类型规则', 'main', 'demo68', 'GET', 'svc://demo68/v1/unknown', '/v1/unknown',
         '[{"type":"magic","source":"city","target":"region"}]'::jsonb, true, false, 100)`, unknownStoredID); err != nil {
 		t.Fatalf("insert stored unknown param type rule: %v", err)
@@ -663,7 +663,7 @@ func TestP612StoredMappingAndQueryMultiEmptyParityPG16(t *testing.T) {
 	}
 	for _, r := range seedRules {
 		if _, err := h.db.Exec(`
-INSERT INTO gateway_rules (id, project_id, rule_kind, name, app_id, upstream_alias, method, target_url, fixed_path, parameters, enabled, is_limit, per_minute, strict_query_keys)
+INSERT INTO gateway_rules (id, environment_id, rule_kind, name, app_id, upstream_alias, method, target_url, fixed_path, parameters, enabled, is_limit, per_minute, strict_query_keys)
 VALUES ($1, 'main', 'api', $1, 'main', 'demo68', $2, 'svc://demo68/v1/regions', '/v1/regions', $3::jsonb, true, false, 100, false)`,
 			r.id, r.method, r.paramsJSON); err != nil {
 			t.Fatalf("seed %s: %v", r.id, err)

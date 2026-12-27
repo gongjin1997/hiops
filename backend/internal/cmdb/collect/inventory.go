@@ -50,16 +50,15 @@ func RecordNodeInventory(ctx context.Context, tx *sql.Tx, scope, id, name, addre
 	if len(snapshot.ManagedFiles) > 128 {
 		return ErrInvalidInventory
 	}
-	seen := map[[2]string]bool{}
+	seen := map[string]bool{}
 	for _, files := range snapshot.ManagedFiles {
-		key := [2]string{files.Application, files.Environment}
-		if seen[key] || !InventoryText(files.Application, 128) || !InventoryText(files.Environment, 80) ||
+		if seen[files.Application] || !InventoryText(files.Application, 128) ||
 			files.Status != "present" && files.Status != "absent" && files.Status != "unavailable" ||
 			files.ArtifactBytes < 0 || files.ConfigurationBytes < 0 ||
 			files.Status == "present" && files.ArtifactBytes == 0 {
 			return ErrInvalidInventory
 		}
-		seen[key] = true
+		seen[files.Application] = true
 	}
 	snapshotJSON, err := json.Marshal(snapshot)
 	if err != nil {
@@ -135,8 +134,8 @@ func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, n
 			return nil
 		}
 		var uniqueNode bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL AND name=$3 AND address=$4)
- AND NOT EXISTS(SELECT 1 FROM node_agents WHERE id<>$1 AND project_id=$2 AND disabled_at IS NULL AND retired_at IS NULL AND name=$3 AND address=$4)`, id, project, name, address).Scan(&uniqueNode); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE id=$1 AND environment_id=$2 AND disabled_at IS NULL AND name=$3 AND address=$4)
+ AND NOT EXISTS(SELECT 1 FROM node_agents WHERE id<>$1 AND environment_id=$2 AND disabled_at IS NULL AND retired_at IS NULL AND name=$3 AND address=$4)`, id, project, name, address).Scan(&uniqueNode); err != nil {
 			return err
 		}
 		if !uniqueNode {

@@ -42,7 +42,7 @@ func VisitRunsTx(ctx context.Context, tx *sql.Tx, w TrendWindow, links []string,
 	rows, err := tx.QueryContext(ctx, `SELECT id,kind,parent_run_id,status,COALESCE(started_at,created_at),finished_at,
  name,COALESCE(NULLIF(service_name,''),name),actor,
  CASE WHEN $5 THEN COALESCE(NULLIF(manual_reason,''),NULLIF(error_message,''),NULLIF(summary_json::text,'{}'),'') ELSE '' END
- FROM exec_runs WHERE env_id=$1 AND
+ FROM exec_runs WHERE environment_id=$1 AND
  ((COALESCE(started_at,created_at)>=$2 AND COALESCE(started_at,created_at)<$3) OR id=ANY($4))`,
 		w.EnvID, w.From, w.Until, pq.Array(links), w.WithDetails)
 	if err != nil {

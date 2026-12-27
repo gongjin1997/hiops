@@ -3,10 +3,9 @@
 -- 一次发布。
 CREATE TABLE release_records (
  id text PRIMARY KEY,
- project_id text NOT NULL REFERENCES env_environments,
+ environment_id text NOT NULL REFERENCES env_environments,
  name text NOT NULL,
  application text NOT NULL,
- environment text NOT NULL,
  artifact_id text NOT NULL,
  artifact_name text NOT NULL,
  artifact_version text NOT NULL,
@@ -30,9 +29,9 @@ CREATE TABLE release_records (
  max_concurrent_installs integer NOT NULL DEFAULT 0 CHECK (max_concurrent_installs >= 0),
  execution_run_id text NOT NULL DEFAULT ''
 );
-CREATE INDEX ON release_records (project_id, created_at DESC, id DESC);
-CREATE UNIQUE INDEX ON release_records (project_id, requested_by, idempotency_key) WHERE idempotency_key IS NOT NULL;
-CREATE UNIQUE INDEX ON release_records (project_id, id);
+CREATE INDEX ON release_records (environment_id, created_at DESC, id DESC);
+CREATE UNIQUE INDEX ON release_records (environment_id, requested_by, idempotency_key) WHERE idempotency_key IS NOT NULL;
+CREATE UNIQUE INDEX ON release_records (environment_id, id);
 
 -- 发布在每台节点上的任务。
 CREATE TABLE release_tasks (
@@ -87,20 +86,18 @@ CREATE INDEX ON release_events (release_id, seq DESC);
 CREATE TABLE release_installations (
  node_id text REFERENCES node_agents,
  application text,
- environment text,
  release_id text NOT NULL REFERENCES release_records,
  task_id text NOT NULL REFERENCES release_tasks,
  queue_seq bigint NOT NULL,
- PRIMARY KEY (node_id, application, environment)
+ PRIMARY KEY (node_id, application)
 );
 
 -- 对节点上已装服务的启动、停止、重载和状态查询。
 CREATE TABLE node_service_operations (
  id text PRIMARY KEY,
- project_id text NOT NULL REFERENCES env_environments,
+ environment_id text NOT NULL REFERENCES env_environments,
  node_id text NOT NULL REFERENCES node_agents,
  application text NOT NULL,
- environment text NOT NULL,
  target_name text NOT NULL,
  target_address text NOT NULL,
  target_token_hash text NOT NULL,
@@ -124,7 +121,7 @@ CREATE TABLE node_service_operations (
  receipt_hash text,
  CHECK ((installed_task_id IS NULL AND action IN ('start','stop','reload','status') AND num_nonnulls(installed_release_id,installed_artifact_sha256,installed_config_sha256,installed_package_format,installed_authority,request_key,observed_health,result_reason,receipt_hash) = 0) OR (installed_task_id IS NOT NULL AND action IN ('start','stop','restart','status') AND num_nonnulls(installed_release_id,installed_artifact_sha256,installed_config_sha256,installed_package_format,installed_authority,request_key) = 6))
 );
-CREATE INDEX ON node_service_operations (project_id, node_id, application, created_at DESC, id DESC) WHERE installed_task_id IS NOT NULL;
-CREATE UNIQUE INDEX ON node_service_operations (project_id, actor, request_key) WHERE installed_task_id IS NOT NULL;
+CREATE INDEX ON node_service_operations (environment_id, node_id, application, created_at DESC, id DESC) WHERE installed_task_id IS NOT NULL;
+CREATE UNIQUE INDEX ON node_service_operations (environment_id, actor, request_key) WHERE installed_task_id IS NOT NULL;
 CREATE UNIQUE INDEX ON node_service_operations (node_id) WHERE status IN ('queued','leased');
-CREATE INDEX ON node_service_operations (project_id, created_at DESC, id);
+CREATE INDEX ON node_service_operations (environment_id, created_at DESC, id);

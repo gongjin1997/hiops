@@ -31,14 +31,14 @@ func TestIdleReleasePollSkipsEnvironmentLockPostgres(t *testing.T) {
 	}
 	defer srv.Close()
 	idleToken, busyToken := rand.Text(), rand.Text()
-	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES
- ('idle','main','idle','staging','192.0.2.10',$1,now()-interval '40 minutes'),
- ('busy','main','busy','staging','192.0.2.11',$2,now())`, release.ReleaseHash([]byte(idleToken)), release.ReleaseHash([]byte(busyToken))); err != nil {
+	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES
+ ('idle','main','idle','192.0.2.10',$1,now()-interval '40 minutes'),
+ ('busy','main','busy','192.0.2.11',$2,now())`, release.ReleaseHash([]byte(idleToken)), release.ReleaseHash([]byte(busyToken))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`INSERT INTO release_records(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,
+	if _, err = db.Exec(`INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
  artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,requested_by)
- VALUES ('rel','main','rel','app','staging','pkg-1','pkg','1','file',repeat('a',64),1,'cfg','',repeat('b',64),'queued','deploy','initial-admin');
+ VALUES ('rel','main','rel','app','pkg-1','pkg','1','file',repeat('a',64),1,'cfg','',repeat('b',64),'queued','deploy','initial-admin');
  INSERT INTO release_tasks(id,release_id,node_id,node_name,status,attempt,expires_at) VALUES
  ('t-busy','rel','busy','busy','queued',0,now()+interval '10 minutes')`); err != nil {
 		t.Fatal(err)
@@ -106,8 +106,8 @@ func TestIdleClaimListsPendingWorkPostgres(t *testing.T) {
 	}
 	defer srv.Close()
 	tok, peerTok := rand.Text(), rand.Text()
-	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES
- ('n03','main','n03','staging','192.0.2.20',$1,now()),('n03-peer','main','n03-peer','staging','192.0.2.21',$2,now())`,
+	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES
+ ('n03','main','n03','192.0.2.20',$1,now()),('n03-peer','main','n03-peer','192.0.2.21',$2,now())`,
 		release.ReleaseHash([]byte(tok)), release.ReleaseHash([]byte(peerTok))); err != nil {
 		t.Fatal(err)
 	}
@@ -134,12 +134,12 @@ func TestIdleClaimListsPendingWorkPostgres(t *testing.T) {
 	if got := pending(); got == nil || len(*got) != 0 {
 		t.Fatalf("nothing queued: pending = %v, want an empty list", got)
 	}
-	if _, err = db.Exec(`INSERT INTO node_service_operations(id,project_id,node_id,application,environment,target_name,target_address,target_token_hash,actor,action,status)
- VALUES('op-n03','main','n03','app','staging','n03','192.0.2.20',$1,'initial-admin','reload','queued')`, release.ReleaseHash([]byte(tok))); err != nil {
+	if _, err = db.Exec(`INSERT INTO node_service_operations(id,environment_id,node_id,application,target_name,target_address,target_token_hash,actor,action,status)
+ VALUES('op-n03','main','n03','app','n03','192.0.2.20',$1,'initial-admin','reload','queued')`, release.ReleaseHash([]byte(tok))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`INSERT INTO node_peer_probes(id,project_id,actor,source_node,source_token_hash,source_address,source_environment,target_node,target_address,target_port,status)
- VALUES('pp-n03','main','initial-admin','n03',$1,'192.0.2.20','staging','n03-peer','192.0.2.21',8443,'queued')`, release.ReleaseHash([]byte(tok))); err != nil {
+	if _, err = db.Exec(`INSERT INTO node_peer_probes(id,environment_id,actor,source_node,source_token_hash,source_address,target_node,target_address,target_port,status)
+ VALUES('pp-n03','main','initial-admin','n03',$1,'192.0.2.20','n03-peer','192.0.2.21',8443,'queued')`, release.ReleaseHash([]byte(tok))); err != nil {
 		t.Fatal(err)
 	}
 	got := pending()
@@ -163,14 +163,14 @@ func TestNodeClaimSkipsTaskNotReadyYetPostgres(t *testing.T) {
 	}
 	defer srv.Close()
 	token := rand.Text()
-	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES
- ('n1','main','n1','staging','192.0.2.20',$1,now())`, release.ReleaseHash([]byte(token))); err != nil {
+	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES
+ ('n1','main','n1','192.0.2.20',$1,now())`, release.ReleaseHash([]byte(token))); err != nil {
 		t.Fatal(err)
 	}
 	for _, r := range []struct{ id, app string }{{"rel-a1", "app-a"}, {"rel-a2", "app-a"}, {"rel-b", "app-b"}} {
-		if _, err = db.Exec(`INSERT INTO release_records(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,
+		if _, err = db.Exec(`INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
  artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,requested_by)
- VALUES ($1,'main',$1,$2,'staging','pkg-1','pkg','1','file',repeat('a',64),1,'cfg','',repeat('b',64),'queued','deploy','initial-admin')`, r.id, r.app); err != nil {
+ VALUES ($1,'main',$1,$2,'pkg-1','pkg','1','file',repeat('a',64),1,'cfg','',repeat('b',64),'queued','deploy','initial-admin')`, r.id, r.app); err != nil {
 			t.Fatal(err)
 		}
 	}

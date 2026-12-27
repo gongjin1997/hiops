@@ -82,7 +82,7 @@ function RunDetail({ access }: { access: RunAccess }) {
   const named = query.data?.run
   usePageCrumbs([named && { label: named.spec?.name || named.id }])
   const [modal, setModal] = useState<{
-    action: 'cancel' | 'retry' | 'resume'
+    action: 'cancel' | 'retry'
     label: string
   } | null>(null)
 
@@ -220,21 +220,12 @@ function RunDetail({ access }: { access: RunAccess }) {
           extra={
             <div className="flex flex-wrap items-center gap-2">
               {canExec && (run.state === 'failed' || run.state === 'running') && hasRetryable && (
-                <>
-                  <Button
-                    variant="outline"
-                    disabled={locked}
-                    onClick={() => setModal({ action: 'retry', label: D.retry })}
-                  >
-                    {D.retry}
-                  </Button>
-                  <Button
-                    disabled={locked}
-                    onClick={() => setModal({ action: 'resume', label: D.resume })}
-                  >
-                    {D.resume}
-                  </Button>
-                </>
+                <Button
+                  disabled={locked}
+                  onClick={() => setModal({ action: 'retry', label: D.retry })}
+                >
+                  {D.retry}
+                </Button>
               )}
               {canExec && run.state === 'running' && (
                 <Button

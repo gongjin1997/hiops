@@ -214,9 +214,9 @@ func TestItemWriteNullAndRedactionPostgres(t *testing.T) {
 	var masked, recorded bool
 	err := db.QueryRowContext(t.Context(), `SELECT
  (SELECT count(*)=6 AND count(DISTINCT revision)=6 AND bool_and(body->>'value'='已设置'
-    AND NOT body ?| ARRAY['secretValue','secretEncB64']) FROM config_item_histories WHERE conf_id=$1 AND project_id=$2),
+    AND NOT body ?| ARRAY['secretValue','secretEncB64']) FROM config_item_histories WHERE conf_id=$1 AND environment_id=$2),
  (SELECT count(*)=6 AND bool_and(NOT detail ?| ARRAY['value','secretValue','secretEncB64'])
-    FROM audit_env_events WHERE resource_id=$1 AND project_id=$2 AND action='config.item.save' AND outcome='success')`, id, h.EnvID).Scan(&masked, &recorded)
+    FROM audit_env_events WHERE resource_id=$1 AND environment_id=$2 AND action='config.item.save' AND outcome='success')`, id, h.EnvID).Scan(&masked, &recorded)
 	if err != nil || !masked || !recorded {
 		t.Fatal("redacted history or audit mismatch")
 	}

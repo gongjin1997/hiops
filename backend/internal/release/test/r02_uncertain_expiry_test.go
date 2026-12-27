@@ -23,13 +23,13 @@ func TestUncertainQueuedTaskExpiresWhenNodeGonePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close()
-	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES
- ('gone','main','gone','staging','192.0.2.1','t-gone',now()-interval '2 hours'),
- ('never','main','never','staging','192.0.2.2','t-never',NULL),
- ('polling','main','polling','staging','192.0.2.3','t-polling',now());
- INSERT INTO release_records(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,
+	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES
+ ('gone','main','gone','192.0.2.1','t-gone',now()-interval '2 hours'),
+ ('never','main','never','192.0.2.2','t-never',NULL),
+ ('polling','main','polling','192.0.2.3','t-polling',now());
+ INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
  artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,package_format,requested_by,cancel_requested)
- VALUES ('rel','main','rel','app','staging','pkg-1','pkg','1','file',repeat('a',64),1,'cfg','',repeat('b',64),'running','deploy','generic-tar','initial-admin',true);
+ VALUES ('rel','main','rel','app','pkg-1','pkg','1','file',repeat('a',64),1,'cfg','',repeat('b',64),'running','deploy','generic-tar','initial-admin',true);
  INSERT INTO release_tasks(id,release_id,node_id,node_name,status,result_uncertain,attempt,expires_at) VALUES
  ('t-gone','rel','gone','gone','queued',true,1,now()-interval '1 minute'),
  ('t-never','rel','never','never','queued',true,1,now()-interval '1 minute'),

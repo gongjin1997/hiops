@@ -23,14 +23,14 @@ CREATE UNIQUE INDEX ON iam_users (account_number);
 
 -- 谁在哪个环境、是什么级别。
 CREATE TABLE iam_memberships (
- project_id text REFERENCES env_environments ON DELETE CASCADE,
+ environment_id text REFERENCES env_environments ON DELETE CASCADE,
  user_id text REFERENCES iam_users ON DELETE CASCADE,
  role text NOT NULL CHECK (role IN ('admin','operator','viewer')),
  level text NOT NULL CHECK (level IN ('manage','operate','read')),
  updated_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY (project_id, user_id)
+ PRIMARY KEY (environment_id, user_id)
 );
-CREATE INDEX ON iam_memberships (user_id, project_id);
+CREATE INDEX ON iam_memberships (user_id, environment_id);
 
 -- 登录安全策略，只有一行。
 CREATE TABLE iam_auth_settings (

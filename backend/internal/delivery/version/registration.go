@@ -175,7 +175,7 @@ func (t registrationTarget) lock(ctx context.Context, tx *sql.Tx, actor registra
 	}
 	if !admin {
 		var member bool
-		if err := tx.QueryRowContext(ctx, `SELECT true FROM iam_memberships WHERE user_id=$1 AND project_id=$2 FOR SHARE`, actor.id, t.env).Scan(&member); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT true FROM iam_memberships WHERE user_id=$1 AND environment_id=$2 FOR SHARE`, actor.id, t.env).Scan(&member); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return errRegistrationDenied
 			}

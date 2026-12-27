@@ -68,8 +68,8 @@ func commandFixture(t *testing.T, timeout int) *fixture {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)", taskID, srv.HostName); err != nil {
 				return nil, err
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,status,ordinal)
-				VALUES($1,$2,$3,$4,$5,$6,'staging','fixture','queued',$7)`, targetID, job, taskID, nodeID, srv.HostName, srv.Address, i+1); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,status,ordinal)
+				VALUES($1,$2,$3,$4,$5,$6,'fixture','queued',$7)`, targetID, job, taskID, nodeID, srv.HostName, srv.Address, i+1); err != nil {
 				return nil, err
 			}
 			receipts[i] = exec.Receipt{
@@ -401,7 +401,7 @@ func TestStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 		{"wrong-host", `UPDATE ops_basic_targets SET node_name='host-3' WHERE id LIKE 'mtgt-%-2'`},
 		{"other-node", `UPDATE ops_basic_targets SET node_id='node-3' WHERE id LIKE 'mtgt-%-2'`},
 		{"missing-target", `DELETE FROM ops_basic_targets WHERE id LIKE 'mtgt-%-2'`},
-		{"extra-target", `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,status,receipt,finished_at,ordinal) SELECT id||'-x',job,task,'node-3',node_name,address,environment,credential_hash,status,receipt,finished_at,3 FROM ops_basic_targets WHERE id LIKE 'mtgt-%-1'`},
+		{"extra-target", `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,status,receipt,finished_at,ordinal) SELECT id||'-x',job,task,'node-3',node_name,address,credential_hash,status,receipt,finished_at,3 FROM ops_basic_targets WHERE id LIKE 'mtgt-%-1'`},
 		{"node-gone", `UPDATE ops_basic_targets SET node_id='gone' WHERE id LIKE 'mtgt-%-2'`},
 		{"moved-task", `INSERT INTO ops_jobs SELECT (jsonb_populate_record(j,'{"job_oid":"other"}')).* FROM ops_jobs j WHERE created_by='operator';
 			UPDATE ops_tasks SET job_oid='other' WHERE id LIKE 'task-%'`},
@@ -482,7 +482,7 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 		deadline := time.Now().Add(15 * time.Second)
 		for {
 			var synced int
-			if err := db.QueryRow(`SELECT count(*) FROM ops_node_script_sync WHERE project_id=$1 AND node_name IN ($2,$3) AND synced_digests @> jsonb_build_array($4::text)`,
+			if err := db.QueryRow(`SELECT count(*) FROM ops_node_script_sync WHERE environment_id=$1 AND node_name IN ($2,$3) AND synced_digests @> jsonb_build_array($4::text)`,
 				h.EnvID, node1, node2, reg.SHA256).Scan(&synced); err == nil && synced == 2 {
 				return reg.ID, reg.SHA256
 			}
@@ -673,13 +673,13 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 		VALUES($1,$2,'running','runscript',1,60,clock_timestamp())`, synTask, synJob); err != nil {
 		t.Fatal(err)
 	}
-	var envName, credHash, node1Addr string
-	if err := h.DB.QueryRow(`SELECT environment,token_hash,coalesce(address,'') FROM node_agents WHERE id=$1`, node1ID).Scan(&envName, &credHash, &node1Addr); err != nil {
+	var credHash, node1Addr string
+	if err := h.DB.QueryRow(`SELECT token_hash,coalesce(address,'') FROM node_agents WHERE id=$1`, node1ID).Scan(&credHash, &node1Addr); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,lease_hash)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'running',$9)`,
-		synTarget, synJob, synTask, node1ID, node1, node1Addr, envName, credHash, store.TokenDigest(synLease)); err != nil {
+	if _, err := db.Exec(`INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status,lease_hash)
+		VALUES($1,$2,$3,$4,$5,$6,$7,1,'running',$8)`,
+		synTarget, synJob, synTask, node1ID, node1, node1Addr, credHash, store.TokenDigest(synLease)); err != nil {
 		t.Fatal(err)
 	}
 	postAgentResult := func(payload map[string]any) *http.Response {
@@ -760,8 +760,8 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 			if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)", taskID, srv.HostName); err != nil {
 				return nil, err
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,status,ordinal)
-				VALUES($1,$2,$3,$4,$5,$6,'staging','fixture','queued',$7)`, targetID, job, taskID, nodeID, srv.HostName, srv.Address, i+1); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,status,ordinal)
+				VALUES($1,$2,$3,$4,$5,$6,'fixture','queued',$7)`, targetID, job, taskID, nodeID, srv.HostName, srv.Address, i+1); err != nil {
 				return nil, err
 			}
 			receipts[i] = exec.Receipt{

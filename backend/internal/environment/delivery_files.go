@@ -57,7 +57,7 @@ type deliveryFilePage struct {
 	MaxBytes int64               `json:"maxBytes,omitempty"`
 }
 
-const deliveryFilesPath = "/system/environments/{env}/delivery-files"
+const deliveryFilesPath = "/system/environments/{environment}/delivery-files"
 
 func init() {
 	const content = deliveryFilesPath + "/content"
@@ -80,10 +80,10 @@ func init() {
 
 func (s *Service) registerDeliveryFiles(mux *http.ServeMux) {
 
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: deliveryFilesPath, Response: deliveryFilePage{}, Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "查询指定环境内置交付文件目录列表"}, s.listDeliveryFiles)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: deliveryFilesPath + "/content", Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "下载指定环境内置交付文件内容"}, s.downloadDeliveryFile)
-	s.registerDeclared(mux, httpx.RouteSpec{Request: []byte{}, RequestMediaType: "application/octet-stream", Method: "PUT", Pattern: deliveryFilesPath + "/content", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "上传或替换指定环境内置交付文件内容"}, s.writeDeliveryFile)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: deliveryFilesPath + "/content", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "删除指定环境内置交付文件"}, s.writeDeliveryFile)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: deliveryFilesPath, Response: deliveryFilePage{}, Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Summary: "查询指定环境内置交付文件目录列表"}, s.listDeliveryFiles)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: deliveryFilesPath + "/content", Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Summary: "下载指定环境内置交付文件内容"}, s.downloadDeliveryFile)
+	s.registerDeclared(mux, httpx.RouteSpec{Request: []byte{}, RequestMediaType: "application/octet-stream", Method: "PUT", Pattern: deliveryFilesPath + "/content", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, Summary: "上传或替换指定环境内置交付文件内容"}, s.writeDeliveryFile)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: deliveryFilesPath + "/content", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, Summary: "删除指定环境内置交付文件"}, s.writeDeliveryFile)
 }
 
 // requireDeliveryMember returns sql.ErrNoRows when user may not see env.
@@ -92,7 +92,7 @@ func requireDeliveryMember(ctx context.Context, db interface {
 }, env, user string) error {
 	var one int
 	return db.QueryRowContext(ctx, `SELECT 1 FROM iam_users u
- LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
+ LEFT JOIN iam_memberships m ON m.environment_id=$1 AND m.user_id=u.id
  WHERE u.id=$2 AND u.account_status='active' AND (u.is_admin OR m.user_id IS NOT NULL)`, env, user).Scan(&one)
 }
 
@@ -122,7 +122,7 @@ func lockDeliveryFileWriter(r *http.Request, tx *sql.Tx, env, actor string) erro
 	}
 	if !admin {
 		var one int
-		err = tx.QueryRowContext(ctx, `SELECT 1 FROM iam_memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE`, env, actor).Scan(&one)
+		err = tx.QueryRowContext(ctx, `SELECT 1 FROM iam_memberships WHERE environment_id=$1 AND user_id=$2 FOR SHARE`, env, actor).Scan(&one)
 		if errors.Is(err, sql.ErrNoRows) {
 			return &httpx.ReleaseError{Status: 404, Message: "环境不存在或尚未授权"}
 		}
@@ -142,7 +142,7 @@ func lockDeliveryFileWriter(r *http.Request, tx *sql.Tx, env, actor string) erro
 
 func (s *Service) deliveryFileLocation(w http.ResponseWriter, r *http.Request, actor httpx.Actor, change bool) (deliveryFileLocation, bool) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	ctx, env := r.Context(), r.PathValue("env")
+	ctx, env := r.Context(), r.PathValue("environment")
 	scope := deliveryFileLocation{env: env, mode: "unavailable"}
 	err := requireDeliveryMember(ctx, s.DB, env, actor.ID)
 	if errors.Is(err, sql.ErrNoRows) {

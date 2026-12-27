@@ -181,7 +181,7 @@ func (t tree) relink(ctx context.Context, tx *sql.Tx, id, name string) (int64, e
 		t.App, t.Env, pq.Array([]string{name}), trimCharacters, id); err != nil {
 		return changed, err
 	}
-	return changed, run(`UPDATE cmdb_region_rules SET target_topology_node=$3 WHERE project_id=$1 AND btrim(target_topology_node,$4)=$2`, t.Env, name, id, trimCharacters)
+	return changed, run(`UPDATE cmdb_region_rules SET target_topology_node=$3 WHERE environment_id=$1 AND btrim(target_topology_node,$4)=$2`, t.Env, name, id, trimCharacters)
 }
 
 // hostsNaming 找出写着这个名称的主机，按它们现在挂的节点分好。
@@ -233,6 +233,6 @@ const renameReferences = `SELECT CASE
  WHEN EXISTS(SELECT 1 FROM cmdb_dynamic_groups WHERE ` + referenceScope + `
  AND (` + namedGroup + `))
  THEN '动态分组'
- WHEN EXISTS(SELECT 1 FROM cmdb_region_rules WHERE project_id=$2 AND btrim(target_topology_node,$4)=ANY($3))
+ WHEN EXISTS(SELECT 1 FROM cmdb_region_rules WHERE environment_id=$2 AND btrim(target_topology_node,$4)=ANY($3))
  THEN '区域规则'
  ELSE '' END`

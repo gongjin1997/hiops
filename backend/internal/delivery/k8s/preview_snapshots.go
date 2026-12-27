@@ -38,9 +38,9 @@ const previewSpace = " \t\n\v\f\r\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u200
 // Follow the project's pointer, not the snapshot history. The bidirectional
 // join prevents a dangling or foreign reference from selecting another
 // project's values. Only the explicit preview POST may inspect those values.
-const previewSnapshotsSQL = `SELECT p.id,p.name,p.env_id,p.product,p.param_snapshot_id,p.created_at
+const previewSnapshotsSQL = `SELECT p.id,p.name,p.environment_id,p.product,p.param_snapshot_id,p.created_at
  FROM delivery_v2_projects p JOIN delivery_v2_param_snapshots s ON s.id=p.param_snapshot_id AND s.project_id=p.id
- WHERE p.env_id=$1 AND p.product=$2
+ WHERE p.environment_id=$1 AND p.product=$2
  AND p.id<>'' AND p.id=btrim(p.id,$7) AND p.id !~ '[[:cntrl:]]'
  AND lower(p.param_snapshot_id) NOT IN ('','.','..','current')
  AND p.param_snapshot_id=btrim(p.param_snapshot_id,$7) AND p.param_snapshot_id !~ '[[:cntrl:]/]'

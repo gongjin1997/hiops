@@ -86,9 +86,6 @@ beforeEach(() => {
             disabledReason: archived ? '应用已归档' : '',
           },
         ],
-        'deployment-targets': [
-          { id: 'east', name: '东区集群', disabled: false, description: '受保护目标' },
-        ],
         artifacts: [
           {
             id: 'pkg',
@@ -104,18 +101,14 @@ beforeEach(() => {
             id: 'node',
             projectId: 'lab',
             name: '样例节点',
-            environment: 'east',
             address: '192.0.2.9',
           },
         ],
-        configs: [
-          { id: 'file', name: '订单配置', environment: 'east', version: 2, versionId: 'revision' },
-        ],
+        configs: [{ id: 'file', name: '订单配置', version: 2, versionId: 'revision' }],
         versions: [
           {
             id: 'file',
             name: '订单配置',
-            environment: 'east',
             content: '',
             versionId: 'revision',
             version: 2,
@@ -139,16 +132,15 @@ async function choose(name: string, option: string) {
   fireEvent.click(await screen.findByText(option))
 }
 
-it('生产确认后重新核验应用和受保护目标，提交原标识、配置修订与幂等键', async () => {
+it('生产确认后重新核验应用，提交原标识、配置修订与幂等键', async () => {
   mount()
   fireEvent.click(screen.getByText('新建发布'))
   fireEvent.change(fieldEl('name')!, { target: { value: '样例发布' } })
   await choose('application', '订单应用')
-  await choose('environment', '东区集群')
   await choose('artifactId', '订单制品 · 1.0')
   await choose('configId', '订单配置 · 未指定应用')
   await choose('configVersionId', 'v2')
-  await choose('nodeIds', '样例节点 (192.0.2.9 · east)')
+  await choose('nodeIds', '样例节点 (192.0.2.9)')
   fireEvent.click(screen.getByText('发起发布'))
   const input = await screen.findByLabelText(/输入环境名称/)
   const modal = within(input.closest('[role="dialog"]')! as HTMLElement)
@@ -169,7 +161,6 @@ it('生产确认后重新核验应用和受保护目标，提交原标识、配�
   expect(new Headers(posts[0].headers).get('Idempotency-Key')).toBeTruthy()
   expect(JSON.parse(String(posts[0].body))).toEqual({
     application: 'order-app',
-    environment: 'east',
     name: '样例发布',
     confirmEnvironment: '南区验证',
     artifactId: 'pkg',
@@ -191,7 +182,6 @@ it('R-10：名称和配置版本留空可直接提交并由服务端自动命名
         projectId: 'lab',
         name: 'order-app 1.0',
         application: 'order-app',
-        environment: 'east',
         artifactId: 'pkg',
         artifactName: '订单制品',
         artifactVersion: '1.0',
@@ -209,15 +199,13 @@ it('R-10：名称和配置版本留空可直接提交并由服务端自动命名
   mount(undefined, 'staging')
   fireEvent.click(screen.getByText('新建发布'))
   await choose('application', '订单应用')
-  await choose('environment', '东区集群')
   await choose('artifactId', '订单制品 · 1.0')
-  await choose('nodeIds', '样例节点 (192.0.2.9 · east)')
+  await choose('nodeIds', '样例节点 (192.0.2.9)')
   fireEvent.click(screen.getByText('发起发布'))
   expect(await screen.findByTestId('release-detail')).toBeTruthy()
   expect(posts).toHaveLength(1)
   expect(JSON.parse(String(posts[0].body))).toEqual({
     application: 'order-app',
-    environment: 'east',
     artifactId: 'pkg',
     nodeIds: ['node'],
   })
@@ -245,9 +233,8 @@ it('R-10：首次发布未选配置返回 422 时将错误绑定并聚焦到可�
   mount(undefined, 'staging')
   fireEvent.click(screen.getByText('新建发布'))
   await choose('application', '订单应用')
-  await choose('environment', '东区集群')
   await choose('artifactId', '订单制品 · 1.0')
-  await choose('nodeIds', '样例节点 (192.0.2.9 · east)')
+  await choose('nodeIds', '样例节点 (192.0.2.9)')
   fireEvent.click(screen.getByText('发起发布'))
   const errors = await screen.findAllByText(
     '这个应用在该环境还没有成功的发布，首次发布请选择配置版本',
@@ -265,7 +252,6 @@ it('搜索与更多筛选输入后保持组件不重挂、焦点与筛选气泡�
     projectId: 'lab',
     name,
     application: 'order-app',
-    environment: 'east',
     artifactName: '订单制品',
     artifactVersion: '1.0',
     configVersionId: 'revision',

@@ -70,7 +70,7 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 		return out
 	}
 
-	if _, err = db.Exec(`INSERT INTO env_apps(project_id,slug,name) VALUES('main','p610-1221-app','P610 App')`); err != nil {
+	if _, err = db.Exec(`INSERT INTO env_apps(environment_id,slug,name) VALUES('main','p610-1221-app','P610 App')`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -78,7 +78,6 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 	v1Content := "service.port=8080\nlog.level=info\n"
 	created := callAs(adminSession, http.MethodPost, "configs", obj{
 		"name":        "p610-1221-app.yaml",
-		"environment": "staging",
 		"application": "p610-1221-app",
 		"content":     v1Content,
 	}, http.StatusCreated)
@@ -101,7 +100,7 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 		t.Fatalf("no-change save inserted duplicate revision: count=%d", len(versionsAfterNoChange))
 	}
 	var updateAudits int
-	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id='main' AND action='config.update' AND resource_id=$1`, cfgID).Scan(&updateAudits); err != nil || updateAudits != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id='main' AND action='config.update' AND resource_id=$1`, cfgID).Scan(&updateAudits); err != nil || updateAudits != 0 {
 		t.Fatalf("no-change save wrote spurious config.update audit: count=%d err=%v", updateAudits, err)
 	}
 
@@ -167,7 +166,7 @@ VALUES($1,0,'p610-legacy-v0',$2,'utf8','migration')`, cfgID, []byte("legacy=true
 	if err := db.QueryRow(`INSERT INTO iam_users(id,username,name,password_hash,account_status) VALUES('u-cf-oper','cf-oper','实施','x','active') RETURNING id`).Scan(&operID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES('main',$1,'viewer','read'),('main',$2,'operator','operate')`, viewerID, operID); err != nil {
+	if _, err := db.Exec(`INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main',$1,'viewer','read'),('main',$2,'operator','operate')`, viewerID, operID); err != nil {
 		t.Fatal(err)
 	}
 	viewerSess, operSess := rand.Text(), rand.Text()
@@ -177,7 +176,7 @@ VALUES($1,0,'p610-legacy-v0',$2,'utf8','migration')`, cfgID, []byte("legacy=true
 	}
 	callAs(viewerSess, http.MethodPut, "configs/"+cfgID, obj{"expectedVersion": 3, "content": "viewer-write=no\n"}, http.StatusForbidden)
 	// Revoke operator membership -> blocked with zero write.
-	if _, err := db.Exec(`DELETE FROM iam_memberships WHERE project_id='main' AND user_id=$1`, operID); err != nil {
+	if _, err := db.Exec(`DELETE FROM iam_memberships WHERE environment_id='main' AND user_id=$1`, operID); err != nil {
 		t.Fatal(err)
 	}
 	reqRev := httptest.NewRequest(http.MethodPut, "/api/v1/environments/main/configs/"+cfgID, bytes.NewReader([]byte(`{"expectedVersion":3,"content":"revoked=no\n"}`)))

@@ -18,9 +18,9 @@ func TestFlowReconcileKeepsOnlyLatestDoneRowPostgres(t *testing.T) {
 	if _, err := db.Exec(`
 INSERT INTO iam_users(id,username,name,password_hash) VALUES ('owner','owner','owner','x');
 INSERT INTO env_environments(id,name) VALUES ('main','main') ON CONFLICT DO NOTHING;
-INSERT INTO flow_templates(project_id,id,name,revision) VALUES ('main','template','template',1);
-INSERT INTO flow_versions(project_id,template,revision,spec) VALUES ('main','template',1,'{}');
-INSERT INTO flow_runs(project_id,id,template,revision,owner_id,state,intent_key,fingerprint)
+INSERT INTO flow_templates(environment_id,id,name,revision) VALUES ('main','template','template',1);
+INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES ('main','template',1,'{}');
+INSERT INTO flow_runs(environment_id,id,template,revision,owner_id,state,intent_key,fingerprint)
 SELECT 'main', id, 'template', 1, 'owner', state, id, id FROM (VALUES ('run-1','running'),('run-2','cancelling'),('run-3','succeeded')) v(id,state)`); err != nil {
 		t.Fatal(err)
 	}

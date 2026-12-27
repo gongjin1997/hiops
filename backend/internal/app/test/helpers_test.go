@@ -113,7 +113,6 @@ func uid() string                           { return store.UID() }
 func tokenDigest(v string) string           { return store.TokenDigest(v) }
 func releaseHash(b []byte) string           { return release.ReleaseHash(b) }
 func catalogToken() (string, string, error) { return release.CatalogTokenForTest() }
-func catalogConflict(err error) bool        { return release.CatalogConflict(err) }
 func lockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
 	return store.LockReleaseProject(ctx, tx, project)
 }

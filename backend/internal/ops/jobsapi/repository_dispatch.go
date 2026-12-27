@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	dispatchBase           = "/environments/{project}/ops/file-dispatch"
+	dispatchBase           = "/environments/{environment}/ops/file-dispatch"
 	repositoryFilesPath    = dispatchBase + "/repository-files"
 	repositoryDispatchPath = dispatchBase + "/from-repository"
 )
@@ -64,11 +64,9 @@ func init() {
 }
 
 func (s *Service) repositoryRoutes(reg func(httpx.RouteSpec, http.HandlerFunc)) {
-	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: repositoryFilesPath, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Permission: perm.PermOpsDispatchExecute, Tag: "ops", OperationID: "listOpsRepositoryFiles", Summary: "检索可分发的仓库文本文件",
+	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: repositoryFilesPath, Scope: httpx.ScopeEnvironment, Permission: perm.PermOpsDispatchExecute, Tag: "ops", OperationID: "listOpsRepositoryFiles", Summary: "检索可分发的仓库文本文件",
 		Response: OpsRepositoryFilePage{}}, s.listRepositoryFiles)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: repositoryDispatchPath, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Permission: perm.PermOpsDispatchExecute, Tag: "ops", AsyncAccepted: true, OperationID: "dispatchOpsRepositoryFile",
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: repositoryDispatchPath, Scope: httpx.ScopeEnvironment, Permission: perm.PermOpsDispatchExecute, Tag: "ops", AsyncAccepted: true, OperationID: "dispatchOpsRepositoryFile",
 		Summary: "核对仓库文本文件并受理分发", Request: OpsRepositoryDispatchRequest{}},
 		s.sourceJob(perm.PermOpsDispatchExecute, s.admitRepositoryFile))
 }
@@ -193,7 +191,7 @@ func (s *Service) admitRepositoryFile(w http.ResponseWriter, r *http.Request, tx
 	}
 	// 锁住这一行直到作业受理。是不是文本、摘要对不对，由 ResolveDistributionText 核对。
 	var present int
-	err := tx.QueryRowContext(ctx, `SELECT 1 FROM software_artifacts WHERE project_id=$1 AND id=$2 FOR SHARE`, src.env, req.RepositoryFileID).Scan(&present)
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM software_artifacts WHERE environment_id=$1 AND id=$2 FOR SHARE`, src.env, req.RepositoryFileID).Scan(&present)
 	if !fileAvailable(w, err) || !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) || !src.checkAccount(w, ctx, tx, req.ExecuteUser) {
 		return
 	}

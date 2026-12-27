@@ -118,7 +118,7 @@ func (s *Service) RegisterIdentity(m *http.ServeMux) {
 	})
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/login", Response: SessionResponse{}, Scope: httpx.ScopePublic, Summary: "本地账号密码登录", Request: IAMLoginRequest{}}, s.login)
 	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/logout", Response: AccountResult{}, Scope: httpx.ScopePublic, Summary: "退出当前登录会话"}, s.logout)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/members", Response: []httpx.Actor{}, Permission: perm.PermEnvMemberRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境成员列表"}, s.listMembers)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/members", Response: []httpx.Actor{}, Permission: perm.PermEnvMemberRead, Scope: httpx.ScopeEnvironment, Summary: "查询当前环境成员列表"}, s.listMembers)
 }
 
 func (s *Service) SessionActor(r *http.Request) (httpx.Actor, error) {
@@ -246,7 +246,7 @@ func LockProjectSession(r *http.Request, tx *sql.Tx, actor, project, minRole str
 }
 
 func (s *Service) Project(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	if ac, ok := authorizedFromContext(r.Context()); ok && ac.decision.Allowed && (ac.envID == project || ac.scope == httpx.ScopePlatform) {
 		a := ac.actor
 		if a.IsAdmin {
@@ -601,7 +601,7 @@ func (s *Service) listMembers(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.Project(w, r, "viewer"); !ok {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role FROM iam_memberships m JOIN iam_users u ON m.user_id=u.id WHERE m.project_id=$1 ORDER BY u.name`, r.PathValue("project"))
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role FROM iam_memberships m JOIN iam_users u ON m.user_id=u.id WHERE m.environment_id=$1 ORDER BY u.name`, r.PathValue("environment"))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

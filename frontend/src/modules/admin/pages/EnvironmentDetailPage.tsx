@@ -26,7 +26,8 @@ import L from '../fileStores/messages.json'
 import { EnvEditDrawer } from '../sections/EnvEditDrawer'
 import { EnvMembersSection } from '../sections/EnvMembersSection'
 import { EnvRegistrySection, EnvStorageSection } from '../sections/EnvRegistryStorageSection'
-import { EnvAppsSection, EnvTargetsSection } from '../sections/EnvTargetsAppsSection'
+import { EnvAppsSection } from '../sections/EnvAppsSection'
+import { MaintenanceButton } from '../sections/MaintenanceButton'
 import { normalizeEnvRole } from '../util'
 import s from '../admin.module.css'
 import {
@@ -54,7 +55,6 @@ const C = msg.admin.common
 const SECTIONS = [
   'basic',
   'members',
-  'targets',
   'apps',
   'registry',
   'storage',
@@ -330,9 +330,14 @@ export function EnvironmentDetailPage({
           <ObjectSummary
             name={env.name}
             meta={
-              <StatusTag tone={ENV_CLASS_TONE[cls]} icon={false}>
-                {labelOf(E.classes, cls, 'admin.envClass')}
-              </StatusTag>
+              <>
+                <StatusTag tone={ENV_CLASS_TONE[cls]} icon={false}>
+                  {labelOf(E.classes, cls, 'admin.envClass')}
+                </StatusTag>
+                {env.maintenanceReadOnly && (
+                  <StatusTag tone="warning">{E.maintenance.on}</StatusTag>
+                )}
+              </>
             }
             facts={[
               {
@@ -350,12 +355,6 @@ export function EnvironmentDetailPage({
                 items: [
                   { key: 'basic', label: E.sections.basic, to: `${base}/basic` },
                   { key: 'members', label: E.sections.members, to: `${base}/members` },
-                ],
-              },
-              {
-                title: E.groups.release,
-                items: [
-                  { key: 'targets', label: E.sections.targets, to: `${base}/targets` },
                   { key: 'apps', label: E.sections.apps, to: `${base}/apps` },
                 ],
               },
@@ -390,7 +389,6 @@ export function EnvironmentDetailPage({
     >
       {sec === 'basic' && <EnvBasicSection env={env} />}
       {sec === 'members' && <EnvMembersSection envId={env.id} />}
-      {sec === 'targets' && <EnvTargetsSection envId={env.id} />}
       {sec === 'apps' && <EnvAppsSection envId={env.id} />}
       {sec === 'registry' && <EnvRegistrySection envId={env.id} />}
       {sec === 'storage' &&
@@ -429,17 +427,19 @@ function EnvBasicSection({ env }: { env: SystemEnvironment }) {
     <div className={s.section}>
       <SectionTitle
         extra={
-          <>
-            {canWrite && (
+          canWrite && (
+            <>
+              <MaintenanceButton env={env} />
               <Button variant="outline" onClick={() => setEditing(true)}>
                 {C.edit}
               </Button>
-            )}
-          </>
+            </>
+          )
         }
       >
         {E.basic.title}
       </SectionTitle>
+      {env.maintenanceReadOnly && <Notice type="warning">{E.maintenance.hint}</Notice>}
       {cls === 'production' && <Notice type="warning">{E.basic.prodHint}</Notice>}
       <DescriptionList
         columns={2}
@@ -448,7 +448,10 @@ function EnvBasicSection({ env }: { env: SystemEnvironment }) {
             label: E.basic.paramMode,
             value: env.localDeploymentParameters ? E.paramLocal : E.paramTemplate,
           },
-          { label: E.basic.defaultTarget, value: env.defaultTarget },
+          {
+            label: E.maintenance.label,
+            value: env.maintenanceReadOnly ? E.maintenance.on : E.maintenance.off,
+          },
           { label: E.basic.stageRoot, value: <PathText value={env.stageRoot} />, span: 2 },
           { label: E.basic.description, value: env.description, span: 2 },
         ]}

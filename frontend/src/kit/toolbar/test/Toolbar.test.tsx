@@ -93,9 +93,9 @@ it('不是下拉的少用条件写成 moreFields：在“更多筛选”里带�
           },
           {
             key: 'target',
-            label: '按部署目标',
+            label: '按状态',
             active: false,
-            node: <input aria-label="按部署目标" />,
+            node: <input aria-label="按状态" />,
           },
         ]}
       />
@@ -104,6 +104,6 @@ it('不是下拉的少用条件写成 moreFields：在“更多筛选”里带�
   const more = screen.getByRole('button', { name: new RegExp(msg.common.moreFilters) })
   expect(more.textContent).toBe(msg.common.moreFilters + '1')
   fireEvent.click(more)
-  expect(await screen.findByText('按部署目标')).toBeTruthy()
+  expect(await screen.findByText('按状态')).toBeTruthy()
   expect((screen.getByLabelText('按应用') as HTMLInputElement).value).toBe('orders')
 })

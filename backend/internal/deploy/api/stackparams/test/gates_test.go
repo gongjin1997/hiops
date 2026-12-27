@@ -71,7 +71,7 @@ func TestStackSourcesAccessPostgres(t *testing.T) {
 	call(t, h, "PUT", role, obj{"level": "read"}, 200, nil, nil)
 	call(t, u, "POST", endpoint(h), in, 403, nil, nil)
 	call(t, u, "POST", stacks(h), submit(in, userPreview, obj{}), 403, nil, nil)
-	exec(t, h.DB, `DELETE FROM iam_memberships WHERE project_id=$1 AND user_id=(SELECT id FROM iam_users WHERE username='source-editor')`, h.EnvID)
+	exec(t, h.DB, `DELETE FROM iam_memberships WHERE environment_id=$1 AND user_id=(SELECT id FROM iam_users WHERE username='source-editor')`, h.EnvID)
 	call(t, u, "POST", endpoint(h), in, 404, nil, nil)
 	exec(t, h.EnvDB(), `UPDATE config_labels SET payload=payload||'{"appId":"foreign"}'::jsonb WHERE id='L1'`)
 	call(t, h, "POST", endpoint(h), in, 404, nil, nil)
@@ -246,7 +246,7 @@ func TestStackSourcesOpenAPIPostgres(t *testing.T) {
 	for _, s := range specs {
 		if s.Pattern == stackparams.Route {
 			n++
-			if s.Method != "POST" || s.EnvParam != "project" || s.Scope != httpx.ScopeEnvironment || s.Permission != "deploy.stack:execute" || s.Idempotent || s.Request == nil || s.Response == nil {
+			if s.Method != "POST" || s.Scope != httpx.ScopeEnvironment || s.Permission != "deploy.stack:execute" || s.Idempotent || s.Request == nil || s.Response == nil {
 				t.Fatal("preview route")
 			}
 		}
@@ -261,7 +261,7 @@ func TestStackSourcesOpenAPIPostgres(t *testing.T) {
 				t.Fatal("contract", x)
 			}
 		}
-		raw, _ = json.Marshal(d.Paths["/environments/{project}/deploy/stacks"]["post"])
+		raw, _ = json.Marshal(d.Paths["/environments/{environment}/deploy/stacks"]["post"])
 		if !bytes.Contains(raw, []byte("DeployStackCreateRequest")) || !bytes.Contains(raw, []byte(`"202"`)) {
 			t.Fatal("create convention")
 		}

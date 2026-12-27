@@ -14,7 +14,7 @@ import (
 func objectKey(t *testing.T, h *sampleproduct.ClusterHarness, target, id string) string {
 	t.Helper()
 	var key string
-	if err := h.DB.QueryRow(`SELECT object_key FROM ops_collection_objects WHERE env_id=$1 AND target_id=$2 AND store_id=$3
+	if err := h.DB.QueryRow(`SELECT object_key FROM ops_collection_objects WHERE environment_id=$1 AND target_id=$2 AND store_id=$3
  AND store_revision=1 AND expires_at>now()`, h.EnvID, target, id).Scan(&key); err != nil || !strings.HasPrefix(key, "collect/") || len(key) != 40 {
 		t.Fatal("missing frozen random object name")
 	}
@@ -34,7 +34,7 @@ func receiptLink(t *testing.T, h *sampleproduct.ClusterHarness, run execution.Ru
 func archived(t *testing.T, h *sampleproduct.ClusterHarness, id string) bool {
 	t.Helper()
 	var found bool
-	if err := h.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM ops_collection_objects WHERE env_id=$1 AND target_id=$2)`, h.EnvID, id).Scan(&found); err != nil {
+	if err := h.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM ops_collection_objects WHERE environment_id=$1 AND target_id=$2)`, h.EnvID, id).Scan(&found); err != nil {
 		t.Fatal(err)
 	}
 	return found

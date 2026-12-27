@@ -29,7 +29,6 @@ function releaseData(status: string, extraEvents: object[] = []) {
     projectId: 'lab',
     name: '订单服务回滚',
     application: 'orders',
-    environment: 'east',
     artifactName: 'orders',
     artifactVersion: '1.0.0',
     configVersionId: 'c'.repeat(32),

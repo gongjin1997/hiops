@@ -124,8 +124,7 @@ func TestFlowP703OwnerDisplayNameAndAuditDetailsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	const apprReason = "已核对修订v1检查点放行"
-	doAs(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+runApprove.ID+"/actions", map[string]any{
-		"action": "approve",
+	doAs(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+runApprove.ID+"/actions/approve", map[string]any{
 		"key":    "gate_v1",
 		"reason": apprReason,
 	}, nil, http.StatusOK, nil)
@@ -142,8 +141,7 @@ func TestFlowP703OwnerDisplayNameAndAuditDetailsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	const rejReason = "检查点复核驳回阻断"
-	doAs(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+runReject.ID+"/actions", map[string]any{
-		"action": "reject",
+	doAs(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+runReject.ID+"/actions/reject", map[string]any{
 		"key":    "gate_v2",
 		"reason": rejReason,
 	}, nil, http.StatusOK, nil)

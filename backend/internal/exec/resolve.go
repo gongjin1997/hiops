@@ -15,9 +15,6 @@ func ResolveTargetsTx(ctx context.Context, tx *sql.Tx, project string, targets [
 	out := make([]Target, len(targets))
 	for i, target := range targets {
 		resolved := target
-		if resolved.Environment == "" {
-			resolved.Environment = project
-		}
 		if resolved.HostName != "" {
 			var cmdbRetired bool
 			if err := tx.QueryRowContext(ctx, `SELECT `+hostref.OnlyRetired("$1::text", "$2::text"), resolved.HostName, resolved.Address).Scan(&cmdbRetired); err != nil {
@@ -29,7 +26,7 @@ func ResolveTargetsTx(ctx context.Context, tx *sql.Tx, project string, targets [
 		}
 		var nodeRetired bool
 		if err := tx.QueryRowContext(ctx, `SELECT coalesce(bool_and(`+hostref.NodeRetired("n")+`),false) FROM node_agents n
-			WHERE n.project_id=$1 AND n.name=$2 AND ($3='' OR n.address=$3)`, project, resolved.HostName, resolved.Address).Scan(&nodeRetired); err != nil {
+			WHERE n.environment_id=$1 AND n.name=$2 AND ($3='' OR n.address=$3)`, project, resolved.HostName, resolved.Address).Scan(&nodeRetired); err != nil {
 			return nil, err
 		}
 		if nodeRetired {
@@ -39,14 +36,14 @@ func ResolveTargetsTx(ctx context.Context, tx *sql.Tx, project string, targets [
 			out[i] = resolved
 			continue
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id,environment,token_hash FROM node_agents n
- WHERE project_id=$1 AND name=$2 AND ($3='' OR address=$3) AND disabled_at IS NULL AND NOT `+hostref.NodeRetired("n")+` LIMIT 2 FOR SHARE`, project, resolved.HostName, resolved.Address)
+		rows, err := tx.QueryContext(ctx, `SELECT id,token_hash FROM node_agents n
+ WHERE environment_id=$1 AND name=$2 AND ($3='' OR address=$3) AND disabled_at IS NULL AND NOT `+hostref.NodeRetired("n")+` LIMIT 2 FOR SHARE`, project, resolved.HostName, resolved.Address)
 		if err != nil {
 			return nil, err
 		}
 		count := 0
 		for rows.Next() {
-			if err = rows.Scan(&resolved.NodeID, &resolved.NodeEnvironment, &resolved.CredentialHash); err != nil {
+			if err = rows.Scan(&resolved.NodeID, &resolved.CredentialHash); err != nil {
 				rows.Close()
 				return nil, err
 			}

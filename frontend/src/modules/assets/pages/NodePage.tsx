@@ -91,7 +91,6 @@ function NodeDetail({ env, id }: { env: string; id: string }) {
                 label: N.agents.cols.status,
                 value: <Status domain="agent" value={agentStatus(node)} />,
               },
-              { label: N.agents.cols.target, value: node.environment || N.agents.noTarget },
               {
                 label: N.agents.cols.version,
                 value: node.agentVersion ? <Mono>{node.agentVersion}</Mono> : N.detail.noVersion,

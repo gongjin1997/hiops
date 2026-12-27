@@ -11,7 +11,7 @@ import (
 )
 
 func TestCollectionDirectoryWriteContractsG01(t *testing.T) {
-	const base = "/environments/{project}/ops/file-collect/directories"
+	const base = "/environments/{environment}/ops/file-collect/directories"
 	doc, specs := app.CollectOpenAPIWithSpecs()
 	match := func(s httpx.RouteSpec) bool {
 		return s.Method == "POST" && s.Pattern == base || s.Method == "DELETE" && s.Pattern == base+"/{id}"
@@ -50,7 +50,7 @@ func TestCollectionDirectoryWriteContractsG01(t *testing.T) {
 			t.Errorf("lost idempotency on %s", s.OperationID)
 		}
 	}
-	const account = "/environments/{project}/ops/accounts/{id}"
+	const account = "/environments/{environment}/ops/accounts/{id}"
 	remove, ok := doc.Paths[account]["delete"].(map[string]any)
 	if !ok {
 		t.Fatal("missing bodyless control route")

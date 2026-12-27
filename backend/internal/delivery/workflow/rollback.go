@@ -88,9 +88,9 @@ func firstArtifact(sv version.ServiceSpec) string {
 // which versions ran. A rollback itself is not a new forward migration.
 func (s *Service) rollbackHistory(ctx context.Context, live site.LiveInventoryEntry) (map[string]map[string]bool, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT i.to_version_id,i.from_version,i.action
- FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.env_id=i.env_id
+ FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
  JOIN delivery_product_versions v ON v.id=i.to_version_id AND v.product=p.product AND v.version=i.to_version
- WHERE i.env_id=$1 AND p.product=$2 AND i.service_name=$3 AND i.target_key=$4 AND i.target_kind='database'
+ WHERE i.environment_id=$1 AND p.product=$2 AND i.service_name=$3 AND i.target_key=$4 AND i.target_kind='database'
  AND i.execution_status IN ('succeeded','succeeded_with_warnings') AND NOT i.waived
  AND ((i.action IN ('install','upgrade','scale_out') AND i.from_version<>'' AND i.from_version<>i.to_version)
  OR (i.action='rollback' AND $5<>'' AND i.execution_id=$5))`,
@@ -289,8 +289,8 @@ func (s *Service) LoadRollbackDispatch(ctx context.Context, req execution.Dispat
 	var it PlanItem
 	proj.EnvID = req.EnvID
 	err := s.DB.QueryRowContext(ctx, `SELECT p.product,i.service_name,i.target_key,i.from_version,i.to_version_id,i.artifact_digest
- FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.env_id=i.env_id
- WHERE i.env_id=$1 AND i.execution_id=$2 AND i.execution_step_id=$3 AND i.action='rollback' AND i.target_kind='database'
+ FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
+ WHERE i.environment_id=$1 AND i.execution_id=$2 AND i.execution_step_id=$3 AND i.action='rollback' AND i.target_kind='database'
  AND i.service_name=$4 AND p.param_snapshot_id=$5 AND p.execution_run_id=i.execution_id`,
 		req.EnvID, req.RunID, req.StepID, serviceName, snapshotID).Scan(&proj.Product, &it.ServiceName, &it.TargetKey, &it.FromVersion, &it.ToVersionID, &it.ArtifactDigest)
 	if err != nil {

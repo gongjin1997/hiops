@@ -63,7 +63,7 @@ func (w *observedWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter 
 func (s *Service) Instrument(m *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, route := m.Handler(r)
-		if !strings.Contains(route, "/environments/{project}") || strings.Contains(route, "/telemetry") || strings.Contains(route, "/incidents") {
+		if !strings.Contains(route, "/environments/{environment}") || strings.Contains(route, "/telemetry") || strings.Contains(route, "/incidents") {
 			m.ServeHTTP(w, r)
 			return
 		}
@@ -84,7 +84,7 @@ func (s *Service) Instrument(m *http.ServeMux) http.Handler {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 1500*time.Millisecond)
 		defer cancel()
 		_, err := s.DB.ExecContext(ctx, `INSERT INTO observe_api_minute_stats VALUES($1,date_trunc('minute',now()),$2,1,$3,$4,$5,$5)
- ON CONFLICT(project_id,minute,route) DO UPDATE SET calls=observe_api_minute_stats.calls+1,client_errors=observe_api_minute_stats.client_errors+EXCLUDED.client_errors,
+ ON CONFLICT(environment_id,minute,route) DO UPDATE SET calls=observe_api_minute_stats.calls+1,client_errors=observe_api_minute_stats.client_errors+EXCLUDED.client_errors,
  server_errors=observe_api_minute_stats.server_errors+EXCLUDED.server_errors,elapsed_us=observe_api_minute_stats.elapsed_us+EXCLUDED.elapsed_us,max_us=GREATEST(observe_api_minute_stats.max_us,EXCLUDED.max_us)`, scope.Project, route, bad, server, micros)
 		if err != nil {
 			log.Printf("API observation: %v", err)
@@ -93,38 +93,36 @@ func (s *Service) Instrument(m *http.ServeMux) http.Handler {
 }
 
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
-	p := "/environments/{project}"
+	p := "/environments/{environment}"
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:      http.MethodGet,
 		Pattern:     attentionPath,
 		Permission:  perm.PermObserveMetricRead,
 		Scope:       httpx.ScopeEnvironment,
-		EnvParam:    "project",
 		Tag:         "observe",
 		OperationID: "getEnvironmentOverviewAttention",
 		Summary:     "查询可处理的容器清单修订和缩容下线待办",
 		Response:    OverviewAttention{},
 	}, s.overviewAttention)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/overview", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "获取环境运维总览与业务运行维度"}, s.ProjectOverview)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/metrics/business", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", OperationID: "getEnvBusinessMetrics", Summary: "获取环境业务运行指标（待推进队列与等待时长、待核对、需人工处理、失败预检与现网版本分布）"}, s.handleEnvBusinessMetrics)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/overview", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "获取环境运维总览与业务运行维度"}, s.ProjectOverview)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/metrics/business", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", OperationID: "getEnvBusinessMetrics", Summary: "获取环境业务运行指标（待推进队列与等待时长、待核对、需人工处理、失败预检与现网版本分布）"}, s.handleEnvBusinessMetrics)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/system/metrics/business", Permission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopePlatform, Tag: "observe", OperationID: "getPlatformBusinessMetrics", Response: BusinessMetricsReport{}, Summary: "获取平台跨环境业务运行指标（各环境待推进队列、待核对、需人工处理、失败预检与版本分布）"}, s.handlePlatformBusinessMetrics)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/telemetry", Response: struct {
 		Hours        int              `json:"hours"`
 		Routes       []map[string]any `json:"routes"`
 		Timeline     []map[string]any `json:"timeline"`
 		NodeTimeline []map[string]any `json:"nodeTimeline"`
-	}{}, Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境接口调用遥测统计"}, s.readTelemetry)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents", Response: []IncidentSummary{}, Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境告警事件列表"}, s.readIncidents)
+	}{}, Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询环境接口调用遥测统计"}, s.readTelemetry)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents", Response: []IncidentSummary{}, Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询环境告警事件列表"}, s.readIncidents)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents/{incident}", Response: struct {
 		Incident IncidentSummary  `json:"incident"`
 		History  []map[string]any `json:"history"`
-	}{}, Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境告警事件详情"}, s.incidentDetail)
+	}{}, Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询环境告警事件详情"}, s.incidentDetail)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "POST",
 		Pattern:    p + "/incidents/{incident}/actions",
 		Permission: perm.PermObserveAlertHandle,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Tag:        "observe",
 		Summary:    "确认或关闭环境告警",
 		Request:    IncidentActionRequest{},
@@ -156,19 +154,19 @@ func (s *Service) readTelemetry(w http.ResponseWriter, r *http.Request) {
 	// Use the same transaction clock, bounds and weighted totals for both views.
 	const totals = `SUM(calls) AS calls,SUM(client_errors) AS "clientErrors",SUM(server_errors) AS "serverErrors",
  round(SUM(elapsed_us)::numeric/GREATEST(SUM(calls),1)/1000,2) AS "averageMs",round(MAX(max_us)::numeric/1000,2) AS "maxMs"
- FROM observe_api_minute_stats WHERE project_id=$1 AND minute>date_trunc('minute',now())-($2::integer * interval '1 hour')
+ FROM observe_api_minute_stats WHERE environment_id=$1 AND minute>date_trunc('minute',now())-($2::integer * interval '1 hour')
  AND minute<=now() `
-	routes, e := store.ProjectRows(ctx, tx, `SELECT route,`+totals+`GROUP BY route ORDER BY SUM(calls) DESC,route`, r.PathValue("project"), hours)
+	routes, e := store.ProjectRows(ctx, tx, `SELECT route,`+totals+`GROUP BY route ORDER BY SUM(calls) DESC,route`, r.PathValue("environment"), hours)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
 	}
-	timeline, e := store.ProjectRows(ctx, tx, `SELECT date_trunc('hour',minute,'UTC') AS hour,SUM(server_errors) AS errors,`+totals+`GROUP BY 1 ORDER BY 1`, r.PathValue("project"), hours)
+	timeline, e := store.ProjectRows(ctx, tx, `SELECT date_trunc('hour',minute,'UTC') AS hour,SUM(server_errors) AS errors,`+totals+`GROUP BY 1 ORDER BY 1`, r.PathValue("environment"), hours)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
 	}
-	nodes, e := nodeTimeline(ctx, tx, r.PathValue("project"), hours)
+	nodes, e := nodeTimeline(ctx, tx, r.PathValue("environment"), hours)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
@@ -182,23 +180,23 @@ func (s *Service) readTelemetry(w http.ResponseWriter, r *http.Request) {
 
 // The same snapshot determines both newly detected and recovered source episodes.
 const incidentSources = `WITH sources AS MATERIALIZED (
- SELECT 'node' AS kind,id AS source_id,name FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen<now()-` + agentproto.OnlineWindowSQL + `
+ SELECT 'node' AS kind,id AS source_id,name FROM node_agents WHERE environment_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen<now()-` + agentproto.OnlineWindowSQL + `
  UNION ALL SELECT 'job',id,name FROM unnest($2::text[],$3::text[]) AS job(id,name)
- UNION ALL SELECT 'release',id,name FROM release_records WHERE project_id=$1 AND status='failed' AND updated_at>=now()-interval '7 days'
- UNION ALL SELECT 'uncertain',t.id,n.name FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id AND n.project_id=r.project_id WHERE r.project_id=$1 AND t.result_uncertain
- UNION ALL SELECT 'workflow',r.id,t.name FROM flow_runs r JOIN flow_templates t ON(t.project_id,t.id)=(r.project_id,r.template) WHERE r.project_id=$1 AND r.state='failed' AND r.ended_at>=now()-interval '7 days'
- UNION ALL SELECT 'api',route,route FROM observe_api_minute_stats WHERE project_id=$1 AND minute>=now()-interval '5 minutes' GROUP BY route HAVING SUM(server_errors)>=3
- UNION ALL SELECT 'service_check',id,'服务检查连续失败：'||name FROM observe_checks WHERE project_id=$1 AND status='active' AND consecutive_failures>=alert_after_failures
+ UNION ALL SELECT 'release',id,name FROM release_records WHERE environment_id=$1 AND status='failed' AND updated_at>=now()-interval '7 days'
+ UNION ALL SELECT 'uncertain',t.id,n.name FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id AND n.environment_id=r.environment_id WHERE r.environment_id=$1 AND t.result_uncertain
+ UNION ALL SELECT 'workflow',r.id,t.name FROM flow_runs r JOIN flow_templates t ON(t.environment_id,t.id)=(r.environment_id,r.template) WHERE r.environment_id=$1 AND r.state='failed' AND r.ended_at>=now()-interval '7 days'
+ UNION ALL SELECT 'api',route,route FROM observe_api_minute_stats WHERE environment_id=$1 AND minute>=now()-interval '5 minutes' GROUP BY route HAVING SUM(server_errors)>=3
+ UNION ALL SELECT 'service_check',id,'服务检查连续失败：'||name FROM observe_checks WHERE environment_id=$1 AND status='active' AND consecutive_failures>=alert_after_failures
  ), detected AS (
- INSERT INTO observe_incidents(project_id,kind,source_id,name) SELECT $1,kind,source_id,name FROM sources
- ON CONFLICT(project_id,kind,source_id) WHERE source_resolved_at IS NULL DO UPDATE SET
+ INSERT INTO observe_incidents(environment_id,kind,source_id,name) SELECT $1,kind,source_id,name FROM sources
+ ON CONFLICT(environment_id,kind,source_id) WHERE source_resolved_at IS NULL DO UPDATE SET
  -- Service checks advance last_seen in syncCheckIncident on a new failed run.
  -- Reading the list only observes their stored counter.
  last_seen=CASE WHEN EXCLUDED.kind='service_check' THEN observe_incidents.last_seen ELSE now() END,
  name=EXCLUDED.name
  ), recovered AS (
  UPDATE observe_incidents i SET source_resolved_at=now(),state=CASE WHEN i.state='closed' THEN 'closed' ELSE 'resolved' END,revision=i.revision+1
- WHERE i.project_id=$1 AND i.source_resolved_at IS NULL AND (i.kind<>'job' OR $4::boolean)
+ WHERE i.environment_id=$1 AND i.source_resolved_at IS NULL AND (i.kind<>'job' OR $4::boolean)
  AND NOT EXISTS(SELECT 1 FROM sources s WHERE s.kind=i.kind AND s.source_id=i.source_id)
  RETURNING i.id,i.revision)
  INSERT INTO observe_incident_histories(incident,revision,actor,action,reason) SELECT id,revision,'worker','resolve','本轮观测已无该异常' FROM recovered`
@@ -309,11 +307,11 @@ const incidentSelect = `SELECT i.id,i.kind,i.source_id AS "sourceId",i.name,i.st
  (SELECT COALESCE(NULLIF(u.name,''),h.actor) FROM observe_incident_histories h LEFT JOIN iam_users u ON u.id=h.actor
  WHERE h.incident=i.id AND h.action IN ('ack','close') ORDER BY h.revision DESC LIMIT 1) AS handler,
  (SELECT t.release_id FROM release_tasks t JOIN release_records r ON r.id=t.release_id
- WHERE i.kind='uncertain' AND t.id=i.source_id AND r.project_id=i.project_id) AS "releaseId"
- FROM observe_incidents i WHERE i.project_id=$1 `
+ WHERE i.kind='uncertain' AND t.id=i.source_id AND r.environment_id=i.environment_id) AS "releaseId"
+ FROM observe_incidents i WHERE i.environment_id=$1 `
 
 const (
-	incidentPath = "/api/v1/environments/{project}/incidents"
+	incidentPath = "/api/v1/environments/{environment}/incidents"
 	// 已经结束的越积越多，只看最近的；没有恢复的每个来源最多一条，全部给出，主机健康和待处理的数才准。
 	recentIncidents     = 300
 	unresolvedIncidents = 20000
@@ -373,7 +371,7 @@ func (s *Service) readIncidents(w http.ResponseWriter, r *http.Request) {
 	if slices.Contains([]string{"open", "acknowledged", "active", "unresolved"}, state) {
 		limit = unresolvedIncidents
 	}
-	ctx, p := r.Context(), r.PathValue("project")
+	ctx, p := r.Context(), r.PathValue("environment")
 	if e := s.SyncIncidents(ctx, p); e != nil {
 		httpx.InternalError(w, e)
 		return
@@ -401,7 +399,7 @@ func (s *Service) incidentDetail(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	ctx, p := r.Context(), r.PathValue("project")
+	ctx, p := r.Context(), r.PathValue("environment")
 	id, e := strconv.ParseInt(r.PathValue("incident"), 10, 64)
 	if e != nil || id < 1 {
 		httpx.Fail(w, 404, "告警不存在")
@@ -448,7 +446,7 @@ func (s *Service) handleIncident(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 404, "告警不存在")
 		return
 	}
-	ctx, p := r.Context(), r.PathValue("project")
+	ctx, p := r.Context(), r.PathValue("environment")
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
 		httpx.InternalError(w, e)
@@ -460,7 +458,7 @@ func (s *Service) handleIncident(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var rev int
-	e = tx.QueryRowContext(ctx, "UPDATE observe_incidents SET state=$3,revision=revision+1 WHERE project_id=$1 AND id=$2 AND revision=$4 AND (state='open' OR (state='acknowledged' AND $3='closed')) RETURNING revision", p, id, next, in.Revision).Scan(&rev)
+	e = tx.QueryRowContext(ctx, "UPDATE observe_incidents SET state=$3,revision=revision+1 WHERE environment_id=$1 AND id=$2 AND revision=$4 AND (state='open' OR (state='acknowledged' AND $3='closed')) RETURNING revision", p, id, next, in.Revision).Scan(&rev)
 	if errors.Is(e, sql.ErrNoRows) {
 		httpx.Fail(w, 409, "告警已变更，或无待处置的事项")
 		return

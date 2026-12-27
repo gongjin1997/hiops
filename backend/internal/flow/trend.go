@@ -14,8 +14,8 @@ import (
 // key of the form flow-<run>-<step>-<8 hex> on each release it creates.
 func VisitRunsTx(ctx context.Context, tx *sql.Tx, w execution.TrendWindow, visit func(execution.TrendRecord), link func(releaseID, keyPrefix string)) error {
 	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.created_at,r.state,r.ended_at,r.template,COALESCE(t.name,r.template),r.revision,r.owner_id
- FROM flow_runs r LEFT JOIN flow_templates t ON t.project_id=r.project_id AND t.id=r.template
- WHERE r.project_id=$1 AND r.created_at>=$2 AND r.created_at<$3`, w.EnvID, w.From, w.Until)
+ FROM flow_runs r LEFT JOIN flow_templates t ON t.environment_id=r.environment_id AND t.id=r.template
+ WHERE r.environment_id=$1 AND r.created_at>=$2 AND r.created_at<$3`, w.EnvID, w.From, w.Until)
 	if err != nil {
 		return err
 	}
@@ -35,8 +35,8 @@ func VisitRunsTx(ctx context.Context, tx *sql.Tx, w execution.TrendWindow, visit
 	}
 
 	steps, err := tx.QueryContext(ctx, `SELECT COALESCE(s.release_id,''),s.run_id,s.key
- FROM flow_steps s JOIN flow_runs r ON (r.project_id,r.id)=(s.project_id,s.run_id)
- WHERE s.project_id=$1 AND s.kind='deploy' AND r.created_at<$3 AND (r.ended_at IS NULL OR r.ended_at>=$2)`, w.EnvID, w.From, w.Until)
+ FROM flow_steps s JOIN flow_runs r ON (r.environment_id,r.id)=(s.environment_id,s.run_id)
+ WHERE s.environment_id=$1 AND s.kind='deploy' AND r.created_at<$3 AND (r.ended_at IS NULL OR r.ended_at>=$2)`, w.EnvID, w.From, w.Until)
 	if err != nil {
 		return err
 	}
@@ -59,11 +59,11 @@ func ReadExecutionDetailTx(ctx context.Context, tx *sql.Tx, env, id string, norm
 	var start time.Time
 	var end sql.NullTime
 	if err := tx.QueryRowContext(ctx, `SELECT template,revision,state,owner_id,created_at,ended_at
- FROM flow_runs WHERE project_id=$1 AND id=$2`, env, id).Scan(&tpl, &revision, &result.Status, &owner, &start, &end); err != nil {
+ FROM flow_runs WHERE environment_id=$1 AND id=$2`, env, id).Scan(&tpl, &revision, &result.Status, &owner, &start, &end); err != nil {
 		return result, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT key,kind,state,COALESCE(release_id,''),reason
- FROM flow_steps WHERE project_id=$1 AND run_id=$2 ORDER BY key`, env, id)
+ FROM flow_steps WHERE environment_id=$1 AND run_id=$2 ORDER BY key`, env, id)
 	if err != nil {
 		return result, err
 	}

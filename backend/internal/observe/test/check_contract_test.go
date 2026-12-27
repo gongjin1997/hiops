@@ -16,7 +16,7 @@ import (
 
 func assertCheckContracts(t *testing.T, specs []httpx.RouteSpec, doc openapi.Document) {
 	t.Helper()
-	const base = "/environments/{project}/checks"
+	const base = "/environments/{environment}/checks"
 	match := func(s httpx.RouteSpec) bool {
 		return s.Method == "POST" && s.Pattern == base || s.Method == "PUT" && s.Pattern == base+"/{checkId}"
 	}
@@ -32,13 +32,13 @@ func assertCheckContracts(t *testing.T, specs []httpx.RouteSpec, doc openapi.Doc
 			continue
 		}
 		count++
-		if s.Request == nil || s.Response == nil || s.Permission != "observe.check:write" || s.Scope != httpx.ScopeEnvironment || s.EnvParam != "project" || s.Idempotent {
+		if s.Request == nil || s.Response == nil || s.Permission != "observe.check:write" || s.Scope != httpx.ScopeEnvironment || s.Idempotent {
 			t.Fatal("route contract changed")
 		}
 		op := doc.Paths[s.Pattern][strings.ToLower(s.Method)].(checkBody)
-		id, status := "postEnvironmentsProjectChecks", "201"
+		id, status := "postEnvironmentsEnvironmentChecks", "201"
 		if s.Method == "PUT" {
-			id, status = "putEnvironmentsProjectChecksCheckId", "200"
+			id, status = "putEnvironmentsEnvironmentChecksCheckId", "200"
 		}
 		body := op["requestBody"].(checkBody)
 		const model = "#/components/schemas/CheckDefinition"

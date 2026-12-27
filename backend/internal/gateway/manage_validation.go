@@ -30,7 +30,7 @@ const (
 var safeGatewayFieldName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 
 func init() {
-	const base = "/environments/{project}/gateway"
+	const base = "/environments/{environment}/gateway"
 	schemas := map[string]any{}
 	openapi.ReflectSchema(RouterInput{}, schemas)
 	openapi.ReflectSchema(UnifiedRouterView{}, schemas)

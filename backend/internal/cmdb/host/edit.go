@@ -352,7 +352,7 @@ func rename(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.D
 	}
 	if nameChanged {
 		var planned bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_site_service_bindings WHERE env_id=$1 AND hosts ?| $2)`,
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_site_service_bindings WHERE environment_id=$1 AND hosts ?| $2)`,
 			scope.Env, pq.Array([]string{host.Str("host_name")})).Scan(&planned); err != nil {
 			return false, err
 		}

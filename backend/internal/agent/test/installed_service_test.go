@@ -60,7 +60,7 @@ func newInstalledServiceFixture(t *testing.T, format string, healthURL string, h
 	}
 	root := t.TempDir()
 	policy := servicePolicy{
-		Application: "fixture", Environment: "staging", Unit: "fixture.service", Package: &softwarePackagePolicy{Format: format},
+		Application: "fixture", Unit: "fixture.service", Package: &softwarePackagePolicy{Format: format},
 		HealthURL: healthURL, RestartSeconds: 1, HealthSeconds: 1,
 	}
 	if len(healthFiles) > 0 {
@@ -94,10 +94,10 @@ func newInstalledServiceFixture(t *testing.T, format string, healthURL string, h
 		ConfigSHA:   fmt.Sprintf("%x", sha256.Sum256([]byte(config))), Size: int64(len(payload)),
 	}
 	f := &installedServiceFixture{
-		agent:  newSwAgent(Options{Root: root}, "", nil, map[serviceKey]servicePolicy{policy.Key(): policy}, nil, localHealthClient()),
-		policy: policy, env: filepath.Join(root, policy.Application, policy.Environment),
+		agent:  newSwAgent(Options{Root: root}, "", nil, map[string]servicePolicy{policy.Application: policy}, nil, localHealthClient()),
+		policy: policy, env: filepath.Join(root, policy.Application),
 		fragment: filepath.Join(t.TempDir(), policy.Unit), state: "inactive",
-		work: agentproto.LifecycleWork{ID: "fixture-operation", Lease: strings.Repeat("a", 64), Application: policy.Application, Environment: policy.Environment,
+		work: agentproto.LifecycleWork{ID: "fixture-operation", Lease: strings.Repeat("a", 64), Application: policy.Application,
 			Installed: &agentproto.LifecycleInstallation{TaskID: m.TaskID, ReleaseID: m.ReleaseID, ArtifactSHA256: m.ArtifactSHA,
 				ConfigSHA256: m.ConfigSHA, PackageFormat: m.PackageFormat}},
 	}
@@ -287,7 +287,7 @@ func TestInstalledServiceRejectsChangedLocalOwnership(t *testing.T) {
 		reason string
 	}{
 		{"missing policy", func(t *testing.T, f *installedServiceFixture) {
-			delete(f.agent.Services, f.policy.Key())
+			delete(f.agent.Services, f.policy.Application)
 		}, agentproto.ReasonPolicyUnavailable},
 		{"changed current pointer", func(t *testing.T, f *installedServiceFixture) {
 			if err := switchCurrent(t.Context(), f.env, "different-task"); err != nil {
@@ -428,7 +428,6 @@ func TestInstalledServiceTransportSeparatesClaims(t *testing.T) {
 		{work: &legacy, path: agentproto.InstalledServicesClaimPath},
 		{work: &reload, path: agentproto.InstalledServicesClaimPath},
 		{work: &genericTyped, path: agentproto.LifecycleClaimPath},
-		{raw: fmt.Sprintf(`{"work":{"id":"%s","lease":"%s","action":"start","application":"fixture","environment":"staging","installed":null}}`, f.work.ID, f.work.Lease), path: agentproto.LifecycleClaimPath},
 		{raw: `{"work":null}{"work":null}`, path: agentproto.InstalledServicesClaimPath},
 		{raw: `{"work":{"action":"start","unit":"foreign.service"}}`, path: agentproto.InstalledServicesClaimPath},
 	} {
@@ -476,7 +475,7 @@ func TestInstalledServiceEnrollmentPolling(t *testing.T) {
 		t.Fatal(err)
 	}
 	profile := enrollmentProfile{Version: 1, Phase: "online", ID: "enroll-fixture", NodeID: "enrolled-node",
-		Name: "host", Address: "127.0.0.1", Environment: "staging", AgentSHA256: strings.Repeat("a", 64),
+		Name: "host", Address: "127.0.0.1", AgentSHA256: strings.Repeat("a", 64),
 		Server: api.URL, Credential: credential}
 	if err := saveEnrollmentProfile(p, profile); err != nil {
 		t.Fatal(err)
@@ -498,7 +497,7 @@ func TestInstalledServiceEnrollmentPolling(t *testing.T) {
 			policy := ""
 			if !test.noPolicy {
 				policy = filepath.Join(t.TempDir(), "services.json")
-				data := fmt.Sprintf(`{"services":[{"application":"fixture","environment":"staging","unit":"fixture.service","healthURL":"http://127.0.0.1:8080/ready"%s}]}`, test.packageField)
+				data := fmt.Sprintf(`{"services":[{"application":"fixture","unit":"fixture.service","healthURL":"http://127.0.0.1:8080/ready"%s}]}`, test.packageField)
 				if err := os.WriteFile(policy, []byte(data), 0600); err != nil {
 					t.Fatal(err)
 				}

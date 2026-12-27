@@ -13,7 +13,7 @@ import (
 	"hiops/internal/openapi"
 )
 
-const KittingRoute = "/environments/{project}/deploy/sql-files/kitting-check"
+const KittingRoute = "/environments/{environment}/deploy/sql-files/kitting-check"
 
 // KittingSQLFile is point-in-time evidence, never a persistent binding.
 type KittingSQLFile struct {

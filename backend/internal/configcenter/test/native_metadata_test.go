@@ -96,7 +96,6 @@ func TestNativeConfigItemCreateEditAndCandidateChainPostgres(t *testing.T) {
 	}
 	doItemJSON(t, h, http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/labels", map[string]any{
 		"name":        "qa4-label",
-		"environment": "staging",
 		"description": "原生标签",
 	}, http.StatusCreated, &label)
 	if label.ID == "" || label.Name != "qa4-label" {
@@ -496,7 +495,7 @@ func TestNativeConfigItemValidationUnknownTypesSensitiveAndHistoryPostgres(t *te
 			t.Fatalf("PUT %s coerced type to %#v, want preserved %#v", tc.id, saved.Type, tc.wantType)
 		}
 		var hasAuditType bool
-		if err := h.DB.QueryRow(`SELECT coalesce(bool_or(detail ? 'type'),false) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='config.item.save'`, h.EnvID, tc.id).Scan(&hasAuditType); err != nil || hasAuditType {
+		if err := h.DB.QueryRow(`SELECT coalesce(bool_or(detail ? 'type'),false) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='config.item.save'`, h.EnvID, tc.id).Scan(&hasAuditType); err != nil || hasAuditType {
 			t.Fatalf("unknown string type for %s should not be copied into audit detail (hasAuditType=%t err=%v)", tc.id, hasAuditType, err)
 		}
 	}
@@ -529,8 +528,8 @@ func TestNativeConfigItemValidationUnknownTypesSensitiveAndHistoryPostgres(t *te
 	}
 
 	// 6. Explicitly editing a bare pre-existing ordinary row fills name/type on new revision without altering existing history.
-	if _, err := db.Exec(`INSERT INTO config_item_histories(project_id,conf_id,environment,tag,revision,body,actor)
- VALUES($1,'historical-untyped-v1',$1,$2,1,'{"key":"HIST_UNTYPED","value":"old-v1","sensitive":false}'::jsonb,'seed')`, h.EnvID, label.ID); err != nil {
+	if _, err := db.Exec(`INSERT INTO config_item_histories(environment_id,conf_id,revision,body,actor)
+ VALUES($1,'historical-untyped-v1',1,'{"key":"HIST_UNTYPED","value":"old-v1","sensitive":false}'::jsonb,'seed')`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	var promoted nativeItemResp
@@ -542,7 +541,7 @@ func TestNativeConfigItemValidationUnknownTypesSensitiveAndHistoryPostgres(t *te
 	}
 	var rev1Value string
 	var rev1HasType bool
-	if err := db.QueryRow(`SELECT body->>'value', body ? 'type' FROM config_item_histories WHERE project_id=$1 AND conf_id='historical-untyped-v1' AND revision=1`, h.EnvID).Scan(&rev1Value, &rev1HasType); err != nil || rev1Value != "old-v1" || rev1HasType {
+	if err := db.QueryRow(`SELECT body->>'value', body ? 'type' FROM config_item_histories WHERE environment_id=$1 AND conf_id='historical-untyped-v1' AND revision=1`, h.EnvID).Scan(&rev1Value, &rev1HasType); err != nil || rev1Value != "old-v1" || rev1HasType {
 		t.Fatalf("revision 1 was rewritten: value=%q hasType=%t err=%v", rev1Value, rev1HasType, err)
 	}
 }
@@ -563,15 +562,15 @@ func TestNativeConfigItemLegacyNullPwdAndStructuredTypeProtectionPostgres(t *tes
 
 	var label struct{ ID string }
 	doItemJSON(t, h, http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/labels", map[string]any{
-		"name": "r2-guard-label", "environment": "staging",
+		"name": "r2-guard-label",
 	}, http.StatusCreated, &label)
 
 	seedWithRev1 := func(t *testing.T, id string, doc map[string]any) string {
 		t.Helper()
 		seedRawConfigRow(t, db, "config_items", id, doc)
 		var initial string
-		if err := db.QueryRow(`INSERT INTO config_item_histories(project_id,conf_id,environment,tag,revision,body,actor)
- SELECT $1,id,$1,$3,1,payload,'seed' FROM config_items WHERE id=$2 RETURNING body::text`, h.EnvID, id, label.ID).Scan(&initial); err != nil {
+		if err := db.QueryRow(`INSERT INTO config_item_histories(environment_id,conf_id,revision,body,actor)
+ SELECT $1,id,1,payload,'seed' FROM config_items WHERE id=$2 RETURNING body::text`, h.EnvID, id).Scan(&initial); err != nil {
 			t.Fatal(err)
 		}
 		return initial
@@ -583,8 +582,8 @@ func TestNativeConfigItemLegacyNullPwdAndStructuredTypeProtectionPostgres(t *tes
 		var revCount, auditEvents int
 		var auditMatch bool
 		if err := db.QueryRow(`SELECT coalesce((i.payload->'type')::text,'absent'), h1.body::text,
- (SELECT count(*) FROM config_item_histories h WHERE h.project_id=$1 AND h.conf_id=i.id)
- FROM config_items i JOIN config_item_histories h1 ON h1.project_id=$1 AND h1.conf_id=i.id AND h1.revision=1
+ (SELECT count(*) FROM config_item_histories h WHERE h.environment_id=$1 AND h.conf_id=i.id)
+ FROM config_items i JOIN config_item_histories h1 ON h1.environment_id=$1 AND h1.conf_id=i.id AND h1.revision=1
  WHERE i.id=$2`, h.EnvID, id).Scan(&gotType, &rev1Body, &revCount); err != nil {
 			t.Fatal(err)
 		}
@@ -592,7 +591,7 @@ func TestNativeConfigItemLegacyNullPwdAndStructuredTypeProtectionPostgres(t *tes
 			t.Fatalf("%s mutated after reject: type=%s(want %s) revCount=%d rev1Same=%t", id, gotType, wantTypeJSON, revCount, rev1Body == initialRev1)
 		}
 		if err := h.DB.QueryRow(`SELECT count(*), coalesce(bool_or(strpos(detail::text,$3)>0),false)
- FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='config.item.save'`, h.EnvID, id, noEcho).Scan(&auditEvents, &auditMatch); err != nil {
+ FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='config.item.save'`, h.EnvID, id, noEcho).Scan(&auditEvents, &auditMatch); err != nil {
 			t.Fatal(err)
 		}
 		if auditEvents != 0 || auditMatch {
@@ -631,8 +630,8 @@ func TestNativeConfigItemLegacyNullPwdAndStructuredTypeProtectionPostgres(t *tes
 		}
 		var rev1After string
 		var revCount int
-		if err := db.QueryRow(`SELECT h1.body::text, (SELECT count(*) FROM config_item_histories WHERE project_id=$1 AND conf_id=$2)
- FROM config_item_histories h1 WHERE h1.project_id=$1 AND h1.conf_id=$2 AND h1.revision=1`, h.EnvID, missingID).Scan(&rev1After, &revCount); err != nil {
+		if err := db.QueryRow(`SELECT h1.body::text, (SELECT count(*) FROM config_item_histories WHERE environment_id=$1 AND conf_id=$2)
+ FROM config_item_histories h1 WHERE h1.environment_id=$1 AND h1.conf_id=$2 AND h1.revision=1`, h.EnvID, missingID).Scan(&rev1After, &revCount); err != nil {
 			t.Fatal(err)
 		}
 		if rev1After != missingRev1 || revCount != 2 {
@@ -764,7 +763,7 @@ func TestNativeConfigItemInconsistentSensitiveAndParentHistoryProtectionPostgres
 
 	var label struct{ ID string }
 	doItemJSON(t, h, http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/labels", map[string]any{
-		"name": "r3-unified-label", "environment": "staging",
+		"name": "r3-unified-label",
 	}, http.StatusCreated, &label)
 
 	snapshotRow := func(t *testing.T, id string) (string, string, int, int) {
@@ -772,11 +771,11 @@ func TestNativeConfigItemInconsistentSensitiveAndParentHistoryProtectionPostgres
 		var rowMD5, secretMD5 string
 		var histCnt, auditCnt int
 		if err := db.QueryRow(`SELECT md5(payload::text), md5(coalesce(payload->>'secretEncB64', payload->>'secretValue', payload->>'value', '')),
- (SELECT count(*) FROM config_item_histories WHERE project_id=$2 AND conf_id=$1)
+ (SELECT count(*) FROM config_item_histories WHERE environment_id=$2 AND conf_id=$1)
  FROM config_items WHERE id=$1`, id, h.EnvID).Scan(&rowMD5, &secretMD5, &histCnt); err != nil {
 			t.Fatal(err)
 		}
-		if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='config.item.save'`, h.EnvID, id).Scan(&auditCnt); err != nil {
+		if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='config.item.save'`, h.EnvID, id).Scan(&auditCnt); err != nil {
 			t.Fatal(err)
 		}
 		return rowMD5, secretMD5, histCnt, auditCnt
@@ -879,8 +878,8 @@ func TestNativeConfigItemInconsistentSensitiveAndParentHistoryProtectionPostgres
 				"paramsId": id, "id": id, "appId": appID, "confId": label.ID, "labelId": label.ID,
 				"key": id, "name": id, "type": "pwd", "sensitive": true, "secretEncB64": slot.val, "value": marker,
 			})
-			if _, err := db.Exec(`INSERT INTO config_item_histories(project_id,conf_id,environment,tag,revision,body,actor)
- VALUES($1,$2,$1,$3,1,jsonb_build_object('key',$2::text,'description','','sensitive',false,'value',$4::text),'seed')`, h.EnvID, id, label.ID, marker); err != nil {
+			if _, err := db.Exec(`INSERT INTO config_item_histories(environment_id,conf_id,revision,body,actor)
+ VALUES($1,$2,1,jsonb_build_object('key',$2::text,'description','','sensitive',false,'value',$3::text),'seed')`, h.EnvID, id, marker); err != nil {
 				t.Fatal(err)
 			}
 			rowBefore, secBefore, histBefore, auditBefore := snapshotRow(t, id)
@@ -942,9 +941,9 @@ func TestNativeConfigItemInconsistentSensitiveAndParentHistoryProtectionPostgres
 				t.Fatal(err)
 			}
 			var histBefore string
-			if err := db.QueryRow(`INSERT INTO config_item_histories(project_id,conf_id,environment,tag,revision,body,actor)
- VALUES($1,$2,$1,$3,1,$4::jsonb,'seed') RETURNING md5(body::text)`,
-				h.EnvID, id, label.ID, string(histBytes)).Scan(&histBefore); err != nil {
+			if err := db.QueryRow(`INSERT INTO config_item_histories(environment_id,conf_id,revision,body,actor)
+ VALUES($1,$2,1,$3::jsonb,'seed') RETURNING md5(body::text)`,
+				h.EnvID, id, string(histBytes)).Scan(&histBefore); err != nil {
 				t.Fatal(err)
 			}
 			rawHist := doItemJSON(t, h, http.MethodGet, itemPath(h.EnvID)+"/"+id+"/history", nil, http.StatusOK, nil)
@@ -959,7 +958,7 @@ func TestNativeConfigItemInconsistentSensitiveAndParentHistoryProtectionPostgres
 			var parentGone bool
 			var histAfter string
 			if err := db.QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM config_items WHERE id=$2), md5(body::text)
- FROM config_item_histories WHERE project_id=$1 AND conf_id=$2 AND revision=1`, h.EnvID, id).Scan(&parentGone, &histAfter); err != nil {
+ FROM config_item_histories WHERE environment_id=$1 AND conf_id=$2 AND revision=1`, h.EnvID, id).Scan(&parentGone, &histAfter); err != nil {
 				t.Fatal(err)
 			}
 			if !parentGone || histBefore != histAfter {

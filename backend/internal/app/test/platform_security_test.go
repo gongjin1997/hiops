@@ -364,9 +364,8 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		Token string `json:"token"`
 	}
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/nodes", map[string]string{
-		"name":        "prefix-node-01",
-		"environment": "development",
-		"address":     "10.10.0.11",
+		"name":    "prefix-node-01",
+		"address": "10.10.0.11",
 	}, cookie, http.StatusCreated, &created)
 	if created.ID == "" || created.Token == "" {
 		t.Fatalf("expected created node id and token, got %+v", created)
@@ -456,10 +455,10 @@ func TestRestartKeepsDataAndFrozenRows(t *testing.T) {
 	if err := auditpkg.RecordEnvSimple(ctx, db, "main", "initial-admin", "deploy.stack.create", "stk-freeze"); err != nil {
 		t.Fatal(err)
 	}
-	if _, e := db.Exec("UPDATE audit_env_events SET resource_id='rewrite' WHERE project_id='main'"); e == nil {
+	if _, e := db.Exec("UPDATE audit_env_events SET resource_id='rewrite' WHERE environment_id='main'"); e == nil {
 		t.Fatal("env audit overwritten")
 	}
-	if _, e := db.Exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('x','main','x','missing','test','x')"); e == nil {
+	if _, e := db.Exec("INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('x','no-such-env','x','test','x')"); e == nil {
 		t.Fatal("unknown environment accepted")
 	}
 	if _, e := db.Exec("UPDATE schema_version SET checksum='wrong'"); e != nil {
@@ -508,7 +507,7 @@ func TestFreshInstallRowsPostgres(t *testing.T) {
 	want := []string{
 		"audit_platform_logs", "cmdb_association_types", "cmdb_associations", "cmdb_instances",
 		"cmdb_model_columns", "cmdb_model_groups", "cmdb_models", "cmdb_topology_levels", "cmdb_topology_nodes",
-		"config_master_data", "env_environments", "env_storages", "env_targets",
+		"config_master_data", "env_environments", "env_storages",
 		"iam_auth_settings", "iam_memberships", "iam_users", "schema_version",
 	}
 	if !slices.Equal(filled, want) {
@@ -664,7 +663,7 @@ func TestSystemDeliveryImportAndDispatchPostgres(t *testing.T) {
 				t.Fatalf("file dispatch status %s", result.Status)
 			}
 			agent := h.Agents[0]
-			got, err := os.ReadFile(filepath.Join(agent.ExchangeDir, appID, agent.Environment, "review.sql"))
+			got, err := os.ReadFile(filepath.Join(agent.ExchangeDir, appID, "review.sql"))
 			if err != nil || !bytes.Equal(got, data) {
 				t.Fatal("agent did not receive the selected bytes")
 			}
@@ -853,7 +852,7 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 		t.Fatal("file affected another environment")
 	}
 	var auditCount int
-	if err := db.QueryRow("SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action LIKE 'delivery.file.%'", first).Scan(&auditCount); err != nil || auditCount != 3 {
+	if err := db.QueryRow("SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action LIKE 'delivery.file.%'", first).Scan(&auditCount); err != nil || auditCount != 3 {
 		t.Fatal("unexpected audit count", auditCount, err)
 	}
 	var adminUID string
@@ -1768,11 +1767,11 @@ func TestAllRouteContracts(t *testing.T) {
 func TestUploadContractsUseActualWireFormat(t *testing.T) {
 	doc := app.CollectOpenAPIDocument()
 	for _, tc := range []struct{ method, path, media, field string }{
-		{"post", "/environments/{project}/dictionaries/import", "multipart/form-data", "file"},
-		{"post", "/environments/{project}/artifacts", "multipart/form-data", "file"},
-		{"put", "/system/environments/{env}/delivery-files/content", "application/octet-stream", ""},
-		{"put", "/environments/{project}/software-packages/{sha512}", "application/gzip", ""},
-		{"put", "/environments/{project}/software-packages/{sha512}", "application/octet-stream", ""},
+		{"post", "/environments/{environment}/dictionaries/import", "multipart/form-data", "file"},
+		{"post", "/environments/{environment}/artifacts", "multipart/form-data", "file"},
+		{"put", "/system/environments/{environment}/delivery-files/content", "application/octet-stream", ""},
+		{"put", "/environments/{environment}/software-packages/{sha512}", "application/gzip", ""},
+		{"put", "/environments/{environment}/software-packages/{sha512}", "application/octet-stream", ""},
 	} {
 		op := doc.Paths[tc.path][tc.method].(map[string]any)
 		content := op["requestBody"].(map[string]any)["content"].(map[string]any)
@@ -1825,14 +1824,14 @@ func TestRetentionPurgesOldExecutionAndDeliveryEventsPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO exec_runs(id, env_id, kind, status, started_at, finished_at) VALUES
+	exec(`INSERT INTO exec_runs(id, environment_id, kind, status, started_at, finished_at) VALUES
  ('f12-old','main','ops.command','succeeded',$1,$1), ('f12-new','main','ops.command','succeeded',now(),now()),
  ('f12-live','main','ops.command','running',$1,NULL)`, old)
-	exec(`INSERT INTO exec_events(run_id, env_id, event_type) VALUES
+	exec(`INSERT INTO exec_events(run_id, environment_id, event_type) VALUES
  ('f12-old','main','run.started'), ('f12-old','main','run.finished'), ('f12-new','main','run.started'), ('f12-live','main','run.started')`)
-	exec(`INSERT INTO delivery_v2_projects(id, env_id, name, product, scenario, status, finished_at) VALUES
+	exec(`INSERT INTO delivery_v2_projects(id, environment_id, name, product, scenario, status, finished_at) VALUES
  ('f12-done','main','f12 done','sample-erp','deploy','accepted',$1), ('f12-open','main','f12 open','sample-erp','deploy','planned',NULL)`, old)
-	exec(`INSERT INTO delivery_v2_events(project_id, env_id, event_type) VALUES
+	exec(`INSERT INTO delivery_v2_events(project_id, environment_id, event_type) VALUES
  ('f12-done','main','project.accepted'), ('f12-open','main','plan.generated')`)
 	if _, err := s.RunRetentionPurgeOnceForTest(t.Context(), time.Now(), 50); err != nil {
 		t.Fatal(err)

@@ -3,7 +3,7 @@
 -- 按网段、主机名或标签把主机归到区域。
 CREATE TABLE cmdb_region_rules (
  id text PRIMARY KEY,
- project_id text NOT NULL REFERENCES env_environments ON DELETE CASCADE,
+ environment_id text NOT NULL REFERENCES env_environments ON DELETE CASCADE,
  name text NOT NULL,
  priority integer NOT NULL DEFAULT 100 CHECK (priority BETWEEN 1 AND 100000),
  enabled boolean NOT NULL DEFAULT true,
@@ -19,21 +19,11 @@ CREATE TABLE cmdb_region_rules (
  updated_by text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX ON cmdb_region_rules (project_id, enabled, priority, created_at, id);
-
--- 资产写操作的重复提交判断。
-CREATE TABLE cmdb_command_keys (
- project_id text REFERENCES env_environments,
- actor text,
- intent_key text,
- fingerprint text NOT NULL,
- result text NOT NULL,
- PRIMARY KEY (project_id, actor, intent_key)
-);
+CREATE INDEX ON cmdb_region_rules (environment_id, enabled, priority, created_at, id);
 
 -- 主机的使用登记。
 CREATE TABLE approval_resource_requests (
- project_id text REFERENCES env_environments,
+ environment_id text REFERENCES env_environments,
  id text,
  asset_id text NOT NULL,
  requester text NOT NULL REFERENCES iam_users,
@@ -45,7 +35,7 @@ CREATE TABLE approval_resource_requests (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
  asset_name text NOT NULL DEFAULT '',
- PRIMARY KEY (project_id, id)
+ PRIMARY KEY (environment_id, id)
 );
-CREATE UNIQUE INDEX ON approval_resource_requests (project_id, asset_id) WHERE state = 'assigned';
-CREATE UNIQUE INDEX ON approval_resource_requests (project_id, asset_id, requester) WHERE state = 'requested';
+CREATE UNIQUE INDEX ON approval_resource_requests (environment_id, asset_id) WHERE state = 'assigned';
+CREATE UNIQUE INDEX ON approval_resource_requests (environment_id, asset_id, requester) WHERE state = 'requested';

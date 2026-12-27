@@ -257,8 +257,8 @@ def _parse_release_artifacts(rows, max_release_bytes=MAX_RELEASE_ARTIFACT_BYTES)
     env_hashes = set()
     for row in rows:
         schema = row.get('schema', 'public')
-        env_id = row.get('envId')
-        project_id = row.get('projectId')
+        storage_env_id = row.get('storageEnvId')
+        environment_id = row.get('environmentId')
         artifact_id = row.get('id')
         digest = row.get('digest')
         size_bytes = row.get('sizeBytes')
@@ -266,10 +266,10 @@ def _parse_release_artifacts(rows, max_release_bytes=MAX_RELEASE_ARTIFACT_BYTES)
         has_body = row.get('hasBody', False)
         if not isinstance(schema, str) or not SCHEMA_IDENT_RE.fullmatch(schema):
             raise ValueError("发布制品命名空间无效")
-        if not isinstance(project_id, str) or not project_id or '\x00' in project_id:
+        if not isinstance(environment_id, str) or not environment_id or '\x00' in environment_id:
             raise ValueError("发布制品所属环境无效")
-        if env_id is not None:
-            if not isinstance(env_id, str) or env_id != project_id:
+        if storage_env_id is not None:
+            if not isinstance(storage_env_id, str) or storage_env_id != environment_id:
                 raise ValueError("发布制品记录所属环境与命名空间不一致")
         if not isinstance(has_body, bool) or has_body:
             raise ValueError("本地发布制品不应同时包含库内正文")
@@ -287,7 +287,7 @@ def _parse_release_artifacts(rows, max_release_bytes=MAX_RELEASE_ARTIFACT_BYTES)
             or '\x00' in storage_location
         ):
             raise ValueError("发布制品存储路径无效")
-        env_hash = hashlib.sha256(project_id.encode('utf-8')).hexdigest()
+        env_hash = hashlib.sha256(environment_id.encode('utf-8')).hexdigest()
         loc_path = PurePosixPath(storage_location)
         if (
             storage_location != loc_path.as_posix()
@@ -301,7 +301,7 @@ def _parse_release_artifacts(rows, max_release_bytes=MAX_RELEASE_ARTIFACT_BYTES)
             raise ValueError("发布制品路径重复")
         expected[key] = {
             'schema': schema,
-            'project_id': project_id,
+            'environment_id': environment_id,
             'env_hash': env_hash,
             'id': artifact_id,
             'sha256': digest.strip().lower(),
@@ -874,23 +874,23 @@ BEGIN
     FOR rrec IN
       SELECT
         elem->>'id' AS id,
-        elem->>'projectId' AS project_id,
+        elem->>'environmentId' AS environment_id,
         elem->>'sha256' AS sha256,
         (elem->>'sizeBytes')::bigint AS size_bytes,
         elem->>'oldLocation' AS old_location,
         elem->>'newLocation' AS new_location
       FROM jsonb_array_elements(payload_json) AS elem
       WHERE elem->>'schema' = srec.schema_name
-      ORDER BY elem->>'projectId', elem->>'id'
+      ORDER BY elem->>'environmentId', elem->>'id'
     LOOP
       IF rrec.old_location IS NULL OR rrec.new_location IS NULL OR rrec.old_location = rrec.new_location THEN
         RAISE EXCEPTION '发布制品路径迁移记录无效';
       END IF;
       EXECUTE format(
-        'UPDATE %I.software_artifacts SET storage_location = $1 WHERE id = $2 AND project_id = $3 AND artifact_type = ''release'' AND storage_kind = ''local'' AND body IS NULL AND size_bytes = $4 AND lower(digest) = $5 AND storage_location = $6',
+        'UPDATE %I.software_artifacts SET storage_location = $1 WHERE id = $2 AND environment_id = $3 AND artifact_type = ''release'' AND storage_kind = ''local'' AND body IS NULL AND size_bytes = $4 AND lower(digest) = $5 AND storage_location = $6',
         srec.schema_name
       )
-      USING rrec.new_location, rrec.id, rrec.project_id, rrec.size_bytes, rrec.sha256, rrec.old_location;
+      USING rrec.new_location, rrec.id, rrec.environment_id, rrec.size_bytes, rrec.sha256, rrec.old_location;
 
       GET DIAGNOSTICS updated_rows = ROW_COUNT;
       IF updated_rows <> 1 THEN
@@ -954,7 +954,7 @@ def build_release_location_rewrite_sql(release_artifacts, target_root='/host-sof
             continue
         migrations.append({
             'schema': spec['schema'],
-            'projectId': spec['project_id'],
+            'environmentId': spec['environment_id'],
             'id': spec['id'],
             'sha256': spec['sha256'],
             'sizeBytes': spec['size_bytes'],

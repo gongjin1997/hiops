@@ -77,9 +77,8 @@ func TestReleaseR11PickedScopeRetryAndRollbackPostgres(t *testing.T) {
 	for i := range nodes {
 		name := "r11-node-" + strconv.Itoa(i+1)
 		resp, raw := doJSON(http.MethodPost, "/api/v1/environments/main/nodes", map[string]any{
-			"name":        name,
-			"environment": "staging",
-			"address":     "192.0.2." + strconv.Itoa(110+i),
+			"name":    name,
+			"address": "192.0.2." + strconv.Itoa(110+i),
 		}, nil)
 		if resp.StatusCode != http.StatusCreated {
 			t.Fatalf("register %s failed: %d %s", name, resp.StatusCode, string(raw))
@@ -108,9 +107,8 @@ func TestReleaseR11PickedScopeRetryAndRollbackPostgres(t *testing.T) {
 		{"r11-cfg-v2", "VER=2\n", &cfgV2},
 	} {
 		resp, raw := doJSON(http.MethodPost, "/api/v1/environments/main/configs", map[string]any{
-			"name":        tc.name,
-			"environment": "staging",
-			"content":     tc.content,
+			"name":    tc.name,
+			"content": tc.content,
 		}, nil)
 		if resp.StatusCode != http.StatusCreated {
 			t.Fatalf("create config %s failed: %d %s", tc.name, resp.StatusCode, string(raw))
@@ -125,7 +123,6 @@ func TestReleaseR11PickedScopeRetryAndRollbackPostgres(t *testing.T) {
 		resp, raw := doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 			"name":            "R11-" + key,
 			"application":     appName,
-			"environment":     "staging",
 			"artifactId":      artID,
 			"configVersionId": cfgID,
 			"nodeIds":         nodeIDs,

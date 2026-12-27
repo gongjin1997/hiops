@@ -110,7 +110,7 @@ func TestGatewaySafeErrorsPostgres(t *testing.T) {
 	}
 	check("GET", "rules/not-present/monitor", "", 500)
 	h.fault = nil
-	if _, err := h.db.Exec(`INSERT INTO gateway_rules(id,project_id,rule_kind,name,upstream_alias,method,fixed_path)
+	if _, err := h.db.Exec(`INSERT INTO gateway_rules(id,environment_id,rule_kind,name,upstream_alias,method,fixed_path)
  VALUES('fault','main','api','故障样例','demo68','GET','/sample')`); err != nil {
 		t.Fatal(err)
 	}

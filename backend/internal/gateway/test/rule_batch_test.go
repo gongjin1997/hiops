@@ -30,7 +30,7 @@ func TestNativeRuleBatchPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = env.Exec(`INSERT INTO gateway_rules(id,project_id,name,need_authorize,auth_app_ids)
+	if _, err = env.Exec(`INSERT INTO gateway_rules(id,environment_id,name,need_authorize,auth_app_ids)
  SELECT 'rule-'||n,'main','rule-'||n,true,'[{"appid":"keep","createdTime":"before"}]'::jsonb FROM generate_series(1,3)n`); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestNativeRuleBatchPostgres(t *testing.T) {
 	if err = env.QueryRow("SELECT count(*) FROM gateway_rules WHERE id='rule-3' AND revision=1").Scan(&n); err != nil || n != 1 {
 		t.Fatal("unselected rule", err)
 	}
-	if err = db.QueryRow("SELECT count(*) FROM audit_env_events WHERE project_id='main' AND action LIKE 'gateway.rule.batch.%'").Scan(&n); err != nil || n != 4 {
+	if err = db.QueryRow("SELECT count(*) FROM audit_env_events WHERE environment_id='main' AND action LIKE 'gateway.rule.batch.%'").Scan(&n); err != nil || n != 4 {
 		t.Fatal("audit", err)
 	}
 }

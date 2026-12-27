@@ -21,7 +21,7 @@ import (
 
 func TestReadServicePolicies(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "services.json")
-	good := `{"services":[{"application":"catalog","environment":"staging","unit":"catalog@staging.service","healthURL":"http://[::1]:8080/readyz"}]}`
+	good := `{"services":[{"application":"catalog","unit":"catalog@staging.service","healthURL":"http://[::1]:8080/readyz"}]}`
 	write := func(content string) {
 		t.Helper()
 		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
@@ -30,7 +30,7 @@ func TestReadServicePolicies(t *testing.T) {
 	}
 	write(good)
 	policies, err := readServicePolicies(path)
-	if p := policies[serviceKey{Application: "catalog", Environment: "staging"}]; err != nil || p.RestartSeconds != 10 || p.HealthSeconds != 15 {
+	if p := policies["catalog"]; err != nil || p.RestartSeconds != 10 || p.HealthSeconds != 15 {
 		t.Fatalf("unexpected policy/default: %+v, %v", p, err)
 	}
 	// N-06: private LAN addresses and longer waits that still fit the lease.
@@ -283,10 +283,10 @@ func activationFixture(t *testing.T) (*agent, *isolatedUnit, *activationAPI, ser
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy := servicePolicy{Application: "catalog", Environment: "staging", Unit: "isolated.service", HealthURL: "http://" + address + "/readyz", RestartSeconds: 10, HealthSeconds: 1}
-	unit := &isolatedUnit{listener: fd, config: filepath.Join(a.Opts.Root, "catalog", "staging", "current", "config")}
+	policy := servicePolicy{Application: "catalog", Unit: "isolated.service", HealthURL: "http://" + address + "/readyz", RestartSeconds: 10, HealthSeconds: 1}
+	unit := &isolatedUnit{listener: fd, config: filepath.Join(a.Opts.Root, "catalog", "current", "config")}
 	t.Cleanup(unit.kill)
-	a.Services = map[serviceKey]servicePolicy{policy.Key(): policy}
+	a.Services = map[string]servicePolicy{policy.Application: policy}
 	a.Units = newSystemd("", unit.run)
 	a.ActivationHeartbeat = 20 * time.Millisecond
 	return a, unit, api, policy
@@ -495,9 +495,9 @@ func TestFileAlreadyInstalledDoesNotProveActivation(t *testing.T) {
 // broken edit leaves the previous policies in force.
 func TestServicePoliciesReloadWithoutRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "services.json")
-	one := `{"services":[{"application":"catalog","environment":"staging","unit":"catalog@staging.service","healthURL":"http://[::1]:8080/readyz"}]}`
-	two := `{"services":[{"application":"catalog","environment":"staging","unit":"catalog@staging.service","healthURL":"http://[::1]:8080/readyz"},` +
-		`{"application":"orders","environment":"staging","unit":"orders@staging.service","healthURL":"http://10.0.0.5:9000/readyz"}]}`
+	one := `{"services":[{"application":"catalog","unit":"catalog@staging.service","healthURL":"http://[::1]:8080/readyz"}]}`
+	two := `{"services":[{"application":"catalog","unit":"catalog@staging.service","healthURL":"http://[::1]:8080/readyz"},` +
+		`{"application":"orders","unit":"orders@staging.service","healthURL":"http://10.0.0.5:9000/readyz"}]}`
 	if err := os.WriteFile(path, []byte(one), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +510,7 @@ func TestServicePoliciesReloadWithoutRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.WatchServicesFileForTest(path)
-	if _, ok := m.Policies()[serviceKey{Application: "orders", Environment: "staging"}]; !ok {
+	if _, ok := m.Policies()["orders"]; !ok {
 		t.Fatal("added service not picked up without restart")
 	}
 	if err := os.WriteFile(path, []byte(`{"services":[{"application":"broken"`), 0600); err != nil {

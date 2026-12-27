@@ -33,7 +33,7 @@ func TokenDigest(v string) string {
 
 // RoleRanks defines the ordered RBAC precedence for environment roles.
 const EnvironmentAdministrationQuery = `SELECT EXISTS(SELECT 1 FROM env_environments p
- LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=$2
+ LEFT JOIN iam_memberships m ON m.environment_id=p.id AND m.user_id=$2
  WHERE p.id=$1 AND p.deleted_at IS NULL AND ($3 OR m.level='manage'))`
 
 var RoleRanks = map[string]int{"viewer": 1, "auditor": 1, "operator": 2, "admin": 3}
@@ -141,7 +141,7 @@ func AuthorizeChange(ctx context.Context, tx *sql.Tx, project, id, requested str
 	err := tx.QueryRowContext(ctx, `
 SELECT CASE WHEN u.is_admin THEN 'admin' ELSE m.role END AS role
 FROM iam_users u
-LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
+LEFT JOIN iam_memberships m ON m.environment_id=$1 AND m.user_id=u.id
 WHERE u.id=$2 AND u.account_status='active' AND (u.is_admin OR m.user_id IS NOT NULL)`, project, id).Scan(&role)
 	if err != nil {
 		return err

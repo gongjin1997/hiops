@@ -165,7 +165,7 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 			return Run{}, err
 		}
 		// Keep target locks for in-flight unconfirmed targets; release locks for all already-settled targets.
-		rows, lerr := tx.QueryContext(ctx, `SELECT env_id, service_name, target_key FROM exec_target_locks WHERE run_id=$1`, runID)
+		rows, lerr := tx.QueryContext(ctx, `SELECT environment_id, service_name, target_key FROM exec_target_locks WHERE run_id=$1`, runID)
 		if lerr != nil {
 			return Run{}, lerr
 		}
@@ -187,7 +187,7 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 		}
 		rows.Close()
 		for _, item := range release {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM exec_target_locks WHERE run_id=$1 AND env_id=$2 AND service_name=$3 AND target_key=$4`,
+			if _, err := tx.ExecContext(ctx, `DELETE FROM exec_target_locks WHERE run_id=$1 AND environment_id=$2 AND service_name=$3 AND target_key=$4`,
 				runID, item.envID, item.svc, item.key); err != nil {
 				return Run{}, err
 			}

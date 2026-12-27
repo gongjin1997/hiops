@@ -127,7 +127,7 @@ export function SpecEditor({
     report({})
     save.mutate(
       {
-        ...(current ?? { targetEnvironment: '', hosts: [] }),
+        ...(current ?? { hosts: [] }),
         product,
         serviceName,
         replicas,

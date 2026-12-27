@@ -6,7 +6,6 @@ import { inputs, sources, validRelease } from '../catalog'
 const release = {
   name: '发布示例',
   application: 'demo',
-  environment: 'staging',
   artifactId: 'pkg',
   configVersionId: 'cfg-1',
   nodeIds: ['n1'],
@@ -109,7 +108,6 @@ it('相同修订的依赖和固定值都须读回一致', () => {
   for (const patch of [
     { after: ['other'] },
     { release: { ...release, nodeIds: ['n2'] } },
-    { release: { ...release, environment: 'prod' } },
     { release: { ...release, configVersionId: 'cfg-2' } },
   ])
     expect(sameSteps(steps, [{ ...steps[0], ...patch }, ...steps.slice(1)])).toBe(false)
@@ -128,14 +126,13 @@ it('同号、同环境、同修订、同绑定，允许服务端将节点排序'
 
 afterEach(() => vi.unstubAllGlobals())
 it.each(['ok', 'foreign', 'wrongVersion', 'disabled', 'lost'])(
-  '按目标重取候选，旧版本配置使用 versionId，缓存不含正文 %s',
+  '重取候选，旧版本配置使用 versionId，缓存不含正文 %s',
   async (mode) => {
     const config = {
       id: 'cfg',
       name: 'options',
       version: 1,
       versionId: 'cfg-1',
-      environment: 'staging',
       content: 'private-marker',
     }
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -144,11 +141,9 @@ it.each(['ok', 'foreign', 'wrongVersion', 'disabled', 'lost'])(
       const path = u.pathname.split('/').pop()!
       const items = {
         applications: [{ id: 'demo', name: '示例', disabled: mode === 'lost' }],
-        'deployment-targets': [{ id: 'staging', name: '预发布' }],
         nodes: [
           {
             projectId: mode === 'foreign' ? 'wrong' : 'env',
-            environment: 'staging',
             id: 'n1',
             name: 'node',
             disabledAt: mode === 'disabled' ? 'now' : null,
@@ -156,18 +151,17 @@ it.each(['ok', 'foreign', 'wrongVersion', 'disabled', 'lost'])(
         ],
         configs: [
           { ...config, version: 2, versionId: 'cfg-2' },
-          { ...config, environment: 'other', id: 'prod' },
+          { ...config, application: 'other', id: 'prod' },
         ],
         versions: [{ ...config, versionId: mode === 'wrongVersion' ? 'wrong' : 'cfg-1' }],
         artifacts: [{ id: 'pkg', name: 'package', version: '1' }],
       }[path]
-      if (path === 'nodes') expect(u.searchParams.get('environment')).toBe('staging')
       return Response.json({ items })
     })
     const signal = new AbortController().signal
     const data = await sources('env', signal)
-    if (mode === 'foreign') return expect(inputs('env', 'staging', signal)).rejects.toThrow()
-    const selected = await inputs('env', 'staging', signal)
+    if (mode === 'foreign') return expect(inputs('env', signal)).rejects.toThrow()
+    const selected = await inputs('env', signal)
     expect(JSON.stringify(selected)).not.toContain('private-marker')
     expect(validRelease(release, data, selected)).toBe(mode === 'ok')
   },

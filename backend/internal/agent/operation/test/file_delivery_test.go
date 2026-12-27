@@ -27,7 +27,7 @@ func TestAbsoluteFileDispatch(t *testing.T) {
 	defer server.Close()
 	a := newTestAgent(Options{Root: dir, NodeID: "node", Token: "fixture"}, server.URL, server.Client())
 	file := filepath.Join(dir, "delivery", "sub", "file.txt")
-	work := agentproto.OperationWork{Kind: "sendfile", Application: "demo", Environment: "stage", ID: "job", Path: file, Mode: 0640, Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:]), Lease: strings.Repeat("x", 64)}
+	work := agentproto.OperationWork{Kind: "sendfile", Environment: "stage", ID: "job", Path: file, Mode: 0640, Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:]), Lease: strings.Repeat("x", 64)}
 	run := func(ok bool) {
 		t.Helper()
 		result, _ := a.ApplyBasicOperation(t.Context(), &work)

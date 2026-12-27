@@ -112,7 +112,7 @@ func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t exec
 	// Reserve before any external write. A failed PUT, lost reply or rolled
 	// back receipt still leaves the same exact object covered by retention.
 	var reserved string
-	if err = tx.QueryRowContext(ctx, `INSERT INTO ops_collection_objects(env_id,job,target_id,store_id,store_revision,object_key,archive_pin,expires_at)
+	if err = tx.QueryRowContext(ctx, `INSERT INTO ops_collection_objects(environment_id,job,target_id,store_id,store_revision,object_key,archive_pin,expires_at)
  SELECT $1,job,$3,$4,$5,$6,$7,deadline+interval '24 hours' FROM ops_basic_jobs WHERE job=$2 RETURNING job`,
 		run.EnvID, job, t.ID, loc.ID, loc.Revision, loc.Object, pin).Scan(&reserved); err != nil {
 		return err
@@ -124,9 +124,9 @@ func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t exec
 		return err
 	}
 	var id string
-	return tx.QueryRowContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
- SELECT $1,$2,$3,id,name,address,environment,token_hash,1,'queued' FROM node_agents
- WHERE project_id=$4 AND name=$5 AND disabled_at IS NULL AND retired_at IS NULL RETURNING id`, t.ID, job, task, run.EnvID, t.TargetKey).Scan(&id)
+	return tx.QueryRowContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status)
+ SELECT $1,$2,$3,id,name,address,token_hash,1,'queued' FROM node_agents
+ WHERE environment_id=$4 AND name=$5 AND disabled_at IS NULL AND retired_at IS NULL RETURNING id`, t.ID, job, task, run.EnvID, t.TargetKey).Scan(&id)
 }
 
 func (e Executor) Dispatch(_ context.Context, r execution.DispatchRequest) (execution.DispatchResult, error) {

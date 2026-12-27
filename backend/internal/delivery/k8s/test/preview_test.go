@@ -65,7 +65,7 @@ func TestManifestCatalogPostgres(t *testing.T) {
 		h.API("POST", base+svc+"/revisions", input, 201, nil)
 	}
 	var count int
-	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_k8s_manifest_revisions WHERE env_id=$1`, h.EnvID).Scan(&count); err != nil || count != 2 {
+	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_k8s_manifest_revisions WHERE environment_id=$1`, h.EnvID).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("revision count %d err=%v", count, err)
 	}
 	t.Log("ready containers accepted, host/importing/unknown rejected on service; 2 revisions")
@@ -73,7 +73,7 @@ func TestManifestCatalogPostgres(t *testing.T) {
 
 func TestManifestPreviewContract(t *testing.T) {
 	doc := app.CollectOpenAPIDocument()
-	const path = "/environments/{project}/k8s/manifests/{service}"
+	const path = "/environments/{environment}/k8s/manifests/{service}"
 	for suffix, code := range map[string]string{"/preview": "200", "/revisions": "201"} {
 		op, ok := doc.Paths[path+suffix]["post"].(map[string]any)
 		if !ok {
@@ -187,7 +187,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	if err = json.Unmarshal(offlineJSON, &offline); err != nil {
 		t.Fatal(err)
 	}
-	const opPath = "/environments/{project}/k8s/manifests/{service}/preview"
+	const opPath = "/environments/{environment}/k8s/manifests/{service}/preview"
 	if !reflect.DeepEqual(online["paths"].(map[string]any)[opPath], offline["paths"].(map[string]any)[opPath]) {
 		t.Fatal("runtime and offline preview contract differ")
 	}
@@ -219,7 +219,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	for _, f := range []struct{ id, env, product string }{
 		{"wrong-env", "main", "preview-product"}, {"wrong-product", h.EnvID, "another-product"},
 	} {
-		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status) VALUES($1,$2,$1,$3,'deploy','draft')`, f.id, f.env, f.product); err != nil {
+		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES($1,$2,$1,$3,'deploy','draft')`, f.id, f.env, f.product); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc)
@@ -240,7 +240,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	requirePreviewField(t, h, base+"/k8s/manifests/different/preview", in, "revisionId")
 	h.API("POST", path, map[string]any{"revisionId": rev.ID, "versionId": "v1", "params": map[string]any{}}, 400, nil)
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_site_param_values
- (id,env_id,product,scope,service_name,param_key,value_text) VALUES
+ (id,environment_id,product,scope,service_name,param_key,value_text) VALUES
  ('env',$1,'preview-product','environment','','BANNER','global-value'),
  ('svc',$1,'preview-product','service','local','BANNER','service-value')`, h.EnvID); err != nil {
 		t.Fatal(err)
@@ -264,7 +264,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 		t.Fatal("object types, replica fallback, images, scope override, warning or redaction mismatch")
 	}
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_site_service_bindings
- (id,env_id,product,service_name,replicas,spec) VALUES('binding',$1,'preview-product','local',5,'{"memory":"256Mi"}')`, h.EnvID); err != nil {
+ (id,environment_id,product,service_name,replicas,spec) VALUES('binding',$1,'preview-product','local',5,'{"memory":"256Mi"}')`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	in.Namespace = "selected"

@@ -126,7 +126,7 @@ func TestD26DatabaseManagementPostgres(t *testing.T) {
 	if err := h.DB.QueryRow("SELECT sealed FROM env_database_connections WHERE id=$1", detail.ID).Scan(&sealed); err != nil || bytes.Contains(sealed, []byte(original)) || bytes.Contains(sealed, []byte(in.Host)) {
 		t.Fatal("expected encrypted storage")
 	}
-	if _, err := h.DB.Exec("UPDATE env_database_connections SET sealed=$1 WHERE env_id='main'", sealed); err != nil {
+	if _, err := h.DB.Exec("UPDATE env_database_connections SET sealed=$1 WHERE environment_id='main'", sealed); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := dbconn.Lookup(t.Context(), h.DB, strings.Repeat("7c", 32), "main", "", "订单-db"); err == nil {

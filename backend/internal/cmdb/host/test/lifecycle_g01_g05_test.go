@@ -146,7 +146,7 @@ func countHostRows(t *testing.T, envDB *sql.DB) int {
 func countUsageRequests(t *testing.T, controlDB *sql.DB, project string) int {
 	t.Helper()
 	var n int
-	if err := controlDB.QueryRow(`SELECT count(*) FROM approval_resource_requests WHERE project_id=$1`, project).Scan(&n); err != nil {
+	if err := controlDB.QueryRow(`SELECT count(*) FROM approval_resource_requests WHERE environment_id=$1`, project).Scan(&n); err != nil {
 		t.Fatalf("count approval_resource_requests: %v", err)
 	}
 	return n
@@ -155,7 +155,7 @@ func countUsageRequests(t *testing.T, controlDB *sql.DB, project string) int {
 func countEnvAudits(t *testing.T, controlDB *sql.DB, project, action string) int {
 	t.Helper()
 	var n int
-	if err := controlDB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action=$2`, project, action).Scan(&n); err != nil {
+	if err := controlDB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action=$2`, project, action).Scan(&n); err != nil {
 		t.Fatalf("count audit_env_events(%s): %v", action, err)
 	}
 	return n
@@ -221,9 +221,9 @@ func assertHostOpenAPIContracts(t *testing.T, label string, doc openapi.Document
 	}
 	wantRoutes := []routeExpect{
 		{
-			pattern:     "/environments/{project}/hosts",
+			pattern:     "/environments/{environment}/hosts",
 			method:      "post",
-			opID:        "postEnvironmentsProjectHosts",
+			opID:        "postEnvironmentsEnvironmentHosts",
 			reqSchema:   "CreateHostRequest",
 			respSchema:  "HostAssetView",
 			statusCode:  "201",
@@ -231,9 +231,9 @@ func assertHostOpenAPIContracts(t *testing.T, label string, doc openapi.Document
 			summaryHint: "主机",
 		},
 		{
-			pattern:     "/environments/{project}/hosts/{hostId}/lifecycle",
+			pattern:     "/environments/{environment}/hosts/{hostId}/lifecycle",
 			method:      "put",
-			opID:        "putEnvironmentsProjectHostsHostIdLifecycle",
+			opID:        "putEnvironmentsEnvironmentHostsHostIdLifecycle",
 			reqSchema:   "UpdateHostLifecycleRequest",
 			respSchema:  "HostAssetView",
 			statusCode:  "200",
@@ -241,9 +241,9 @@ func assertHostOpenAPIContracts(t *testing.T, label string, doc openapi.Document
 			summaryHint: "生命周期",
 		},
 		{
-			pattern:     "/environments/{project}/hosts/{hostId}/requests",
+			pattern:     "/environments/{environment}/hosts/{hostId}/requests",
 			method:      "post",
-			opID:        "postEnvironmentsProjectHostsHostIdRequests",
+			opID:        "postEnvironmentsEnvironmentHostsHostIdRequests",
 			reqSchema:   "CreateHostUsageRequest",
 			respSchema:  "HostReqView",
 			statusCode:  "201",
@@ -251,9 +251,9 @@ func assertHostOpenAPIContracts(t *testing.T, label string, doc openapi.Document
 			summaryHint: "使用",
 		},
 		{
-			pattern:     "/environments/{project}/hosts/{hostId}/requests/{requestId}/return",
+			pattern:     "/environments/{environment}/hosts/{hostId}/requests/{requestId}/return",
 			method:      "post",
-			opID:        "postEnvironmentsProjectHostsHostIdRequestsRequestIdReturn",
+			opID:        "postEnvironmentsEnvironmentHostsHostIdRequestsRequestIdReturn",
 			reqSchema:   "ReturnHostUsageRequest",
 			respSchema:  "HostReqView",
 			statusCode:  "200",
@@ -373,10 +373,10 @@ func TestHostManageOpenAPIOfflineContracts(t *testing.T) {
 	doc, specs := app.CollectOpenAPIWithSpecs()
 
 	targetPatterns := map[string]bool{
-		"/environments/{project}/hosts":                                      true,
-		"/environments/{project}/hosts/{hostId}/lifecycle":                   true,
-		"/environments/{project}/hosts/{hostId}/requests":                    true,
-		"/environments/{project}/hosts/{hostId}/requests/{requestId}/return": true,
+		"/environments/{environment}/hosts":                                      true,
+		"/environments/{environment}/hosts/{hostId}/lifecycle":                   true,
+		"/environments/{environment}/hosts/{hostId}/requests":                    true,
+		"/environments/{environment}/hosts/{hostId}/requests/{requestId}/return": true,
 	}
 	problems := openapi.ValidateDomainWriteContracts(specs, doc, func(spec httpx.RouteSpec) bool {
 		return targetPatterns[spec.Pattern]
@@ -867,7 +867,7 @@ func TestHostUsageRegisterAndReturnG05AndCompatPG16(t *testing.T) {
 	// Confirm reqUI is still assigned @ revision 1.
 	var stateCheck string
 	var revCheck int
-	if err := h.DB.QueryRow(`SELECT state, revision FROM approval_resource_requests WHERE project_id=$1 AND id=$2`, envID, reqUI.ID).Scan(&stateCheck, &revCheck); err != nil {
+	if err := h.DB.QueryRow(`SELECT state, revision FROM approval_resource_requests WHERE environment_id=$1 AND id=$2`, envID, reqUI.ID).Scan(&stateCheck, &revCheck); err != nil {
 		t.Fatal(err)
 	}
 	if stateCheck != "assigned" || revCheck != 1 {
