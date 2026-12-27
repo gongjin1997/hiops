@@ -1,6 +1,7 @@
 import type { StepTypeDescriptor, TemplateParam, TemplateStep } from '../api'
 import { secret, sensitiveKey } from '../apiStep/rules'
 import { declaredFields, text } from '../stepInputs'
+import { stepKeyAt, withStepKeys } from '../util'
 import { object, readCommon, type Fields, type Parsed } from './read'
 import L from './messages.json'
 
@@ -20,7 +21,6 @@ const standard = ['key', 'disable', 'dependsOn', 'policy', 'sourceComponent']
 const extra = (o: Fields, keys: string[]) => Object.keys(o).some((k) => !keys.includes(k))
 const validKey = (key: unknown): key is string =>
   typeof key === 'string' && !!key && key === key.trim() && !/[\u0000-\u001f]/.test(key)
-const keyAt = (step: TemplateStep, i: number) => step.key || 'step-' + (i + 1)
 const aliases: Record<string, Record<string, string>> = {
   script: { script: 'scriptContent', executeUser: 'execUser', hostInfos: 'hosts' },
   sendFile: { path: 'targetPath', hostInfos: 'hosts' },
@@ -107,7 +107,7 @@ function validDeps(deps: unknown, seen: Set<string>): deps is string[] {
 export function invalidGraph(steps: TemplateStep[]) {
   const seen = new Set<string>()
   for (const [i, step] of steps.entries()) {
-    const key = keyAt(step, i)
+    const key = stepKeyAt(step, i)
     if (!validKey(key) || seen.has(key) || !validDeps(step.dependsOn ?? [], seen)) return true
     seen.add(key)
   }
@@ -321,7 +321,7 @@ export function previewCommon(
   )
     problems.add(L.policy)
 
-  const original = steps.map((s, i) => (s.key ? s : { ...s, key: keyAt(s, i) }))
+  const original = withStepKeys(steps)
   const group = original[index]
   const taken = new Set(original.map((s) => s.key))
   const children = new Set<string>()

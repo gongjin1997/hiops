@@ -102,7 +102,7 @@ function mount(
       ])
     return reply([])
   })
-  let result = initial
+  let result = [initial, ...following]
   function Editor() {
     const [current, setCurrent] = useState([initial, ...following])
     return (
@@ -111,7 +111,7 @@ function mount(
         steps={current}
         readOnly={readOnly}
         onChange={(steps) => {
-          result = steps[0]
+          result = steps
           setCurrent(steps)
         }}
       />
@@ -128,7 +128,7 @@ function mount(
       </TestShell>
     </MemoryRouter>,
   )
-  return () => result
+  return (index = 0) => result[index]
 }
 
 const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
@@ -169,6 +169,54 @@ it('删除前面的步骤时保留当前编辑对象，行内按钮可独立使�
   fireEvent.click(remove)
   expect((screen.getByLabelText('步骤名称') as HTMLInputElement).value).toBe('第二步')
   expect(screen.getByRole('button', { name: /第二步/ }).getAttribute('aria-pressed')).toBe('true')
+})
+
+it('调整步骤顺序时固定原位置标识，依赖不会改指另一条命令', async () => {
+  const source = { ...step(sql), key: '', name: '建表' }
+  const other = { ...step(sql), key: '', name: '读配置' }
+  const dependent = { ...step(sql), key: 'last', name: '写数据', dependsOn: ['step-1'] }
+  const read = mount(source, undefined, false, true, [other, dependent])
+  const buttons = (name: string) => screen.getAllByRole('button', { name }) as HTMLButtonElement[]
+  await screen.findByText('写数据')
+  expect(buttons('移除')[0].disabled).toBe(true)
+  fireEvent.click(buttons('下移')[0])
+  expect(read(0)).toMatchObject({ key: 'step-2', name: '读配置' })
+  expect(read(1)).toMatchObject({ key: 'step-1', name: '建表' })
+  expect(read(2).dependsOn).toEqual(['step-1'])
+  expect(buttons('移除')[0].disabled).toBe(false)
+  expect(buttons('移除')[1].disabled).toBe(true)
+  expect(buttons('下移')[1].disabled).toBe(true)
+  expect((screen.getByLabelText('步骤标识') as HTMLInputElement).value).toBe('step-1')
+  expect(source.key).toBe('')
+  expect(other.key).toBe('')
+})
+
+it('在中间插入步骤时保持原依赖，并避开已占用的标识', async () => {
+  const read = mount({ ...step(sql), key: 'step-4', name: '检查连接' }, undefined, false, true, [
+    { ...step(sql), key: '', name: '建表' },
+    { ...step(sql), key: '', name: '写入', dependsOn: ['step-2'] },
+  ])
+  fireEvent.click(await screen.findByRole('button', { name: /检查连接/ }))
+  await click('添加步骤')
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'sqlTool' }))
+  expect(read().key).toBe('step-4')
+  expect(read(1)).toMatchObject({ key: 'step-5', type: 'sqlTool' })
+  expect(read(2)).toMatchObject({ name: '建表', key: 'step-2' })
+  expect(read(3)).toMatchObject({ name: '写入', key: 'step-3', dependsOn: ['step-2'] })
+})
+
+it('删除前面的步骤时保留后续隐式标识，包括停用项', async () => {
+  const read = mount(step(sql), undefined, false, true, [
+    { ...step(sql), key: '', name: '备用', disable: true },
+    { ...step(sql), key: '', name: '写入', dependsOn: ['step-2'] },
+  ])
+  await screen.findByText('备用')
+  fireEvent.click(screen.getAllByRole('button', { name: '移除' })[0])
+  expect(read()).toMatchObject({ name: '备用', key: 'step-2', disable: true })
+  expect(read(1)).toMatchObject({ name: '写入', key: 'step-3', dependsOn: ['step-2'] })
+  expect((screen.getAllByRole('button', { name: '移除' })[0] as HTMLButtonElement).disabled).toBe(
+    true,
+  )
 })
 
 it('已被引用的前置步骤不可移除或移到引用者之后，解除依赖后恢复编辑', async () => {

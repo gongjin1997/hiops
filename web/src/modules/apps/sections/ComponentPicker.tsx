@@ -5,6 +5,7 @@ import { msg } from '@/i18n'
 import { errorText } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
 import { expandComponent, useComponents, type TemplateStep } from '../api'
+import { stepKeyAt } from '../util'
 import s from '../apps.module.css'
 import {
   Button,
@@ -65,7 +66,7 @@ export function ComponentPicker(props: Props) {
       if (controller.signal.aborted) return
       // 整组接收本次展开分配的键，绝不取列表里的旧键作替代。
       const part = new Set<string>()
-      const taken = new Set(props.steps.map((st, i) => st.key || `step-${i + 1}`))
+      const taken = new Set(props.steps.map(stepKeyAt))
       if (
         !steps.length ||
         steps.length !== row.stepCount ||

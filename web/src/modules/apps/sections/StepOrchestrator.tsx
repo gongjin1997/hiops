@@ -33,7 +33,7 @@ import { declaredFields, editableType, fieldError, fieldPath } from '../stepInpu
 import M from '../stepMessages.json'
 import { ComponentPicker } from './ComponentPicker'
 import { useStepTypes, type TemplateParam, type TemplateStep } from '../api'
-import { moveItem } from '../util'
+import { moveItem, withStepKeys } from '../util'
 import s from '../apps.module.css'
 import {
   Button,
@@ -127,6 +127,7 @@ export function StepOrchestrator({
     return m
   }, [reliable, env])
 
+  const keyed = useMemo(() => withStepKeys(steps), [steps])
   const activeIdx = steps.length === 0 ? -1 : Math.min(selectedIdx ?? 0, steps.length - 1)
   const activeStep = activeIdx >= 0 ? steps[activeIdx] : undefined
 
@@ -140,7 +141,7 @@ export function StepOrchestrator({
     if (readOnly || type === 'common' || (hostAction(type) && !unique(registry, type))) return
     let nextNum = steps.length + 1
     let key = `step-${nextNum}`
-    const used = new Set([...reserved, ...steps.map((x) => x.key)])
+    const used = new Set([...reserved, ...keyed.map((x) => x.key)])
     while (used.has(key)) key = `step-${++nextNum}`
     const created: TemplateStep = {
       key,
@@ -153,14 +154,14 @@ export function StepOrchestrator({
         ? { timeoutSeconds: 300 }
         : { retryCount: 0, retryIntervalSeconds: 5, onFailure: 'fail', timeoutSeconds: 600 },
     }
-    onChange([...steps.slice(0, position), created, ...steps.slice(position)])
+    onChange([...keyed.slice(0, position), created, ...keyed.slice(position)])
     setSelectedIdx(position)
   }
 
   const insertComponent = (comp: ComponentRecord, added: TemplateStep[]) => {
     if (!canInsert || added.some((st) => common(st) || custom(st) || reserved.includes(st.key)))
       return
-    onChange([...steps.slice(0, position), ...added, ...steps.slice(position)])
+    onChange([...keyed.slice(0, position), ...added, ...keyed.slice(position)])
     setSelectedIdx(position + added.length - 1)
     setCompOpen(false)
     void toast.success(S.componentInserted(comp.name, added.length))
@@ -168,16 +169,15 @@ export function StepOrchestrator({
 
   // checkStepKeys 只接受已出现的前置步骤。交换相邻步骤时只会翻转这一对的顺序。
   const requiredBy = new Map<string, string>()
-  for (const st of steps) {
+  for (const st of keyed) {
     for (const key of st.dependsOn ?? []) {
       if (!requiredBy.has(key)) requiredBy.set(key, st.name || st.key)
     }
   }
-  const stepKey = (i: number) => steps[i].key || `step-${i + 1}`
-  const keyReferenced = activeStep && requiredBy.has(stepKey(activeIdx))
+  const keyReferenced = activeStep && requiredBy.has(keyed[activeIdx].key)
   const canSwap = (first: number) => {
-    const a = steps[first]
-    const b = steps[first + 1]
+    const a = keyed[first]
+    const b = keyed[first + 1]
     return (
       a &&
       b &&
@@ -185,7 +185,7 @@ export function StepOrchestrator({
       !custom(a) &&
       !common(b) &&
       !custom(b) &&
-      !b.dependsOn?.includes(stepKey(first))
+      !b.dependsOn?.includes(a.key)
     )
   }
   const updateActive = (patch: Partial<TemplateStep>) => {
@@ -319,7 +319,8 @@ export function StepOrchestrator({
     stepTypes.isFetching,
     stepTypes.isLoading,
     stepTypes.isError,
-    steps,
+    keyed,
+    reserved,
     state.enabled,
     apiReady,
     search,
@@ -329,9 +330,9 @@ export function StepOrchestrator({
     readOnly,
   ])
 
-  const otherStepOpts = steps
+  const otherStepOpts = keyed
     .slice(0, activeIdx)
-    .map((st, i) => ({ value: stepKey(i), label: `${st.name} (${st.key})` }))
+    .map((st) => ({ value: st.key, label: `${st.name} (${st.key})` }))
 
   const descriptor = stepTypes.data?.find((d) => d.type === activeStep?.type)
   const fields =
@@ -479,7 +480,7 @@ export function StepOrchestrator({
       ) : (
         <div className={s.orchGrid} data-stacked={width > 0 && width < 768 ? '' : undefined}>
           <div className={s.stepList}>
-            {steps.map((st, idx) => (
+            {keyed.map((st, idx) => (
               <div
                 key={`${st.key}-${idx}`}
                 className={[
@@ -540,9 +541,9 @@ export function StepOrchestrator({
                         <span>{unmet.get(st.type)?.reason}</span>
                       </span>
                     )}
-                    {!readOnly && requiredBy.has(stepKey(idx)) && (
+                    {!readOnly && requiredBy.has(st.key) && (
                       <span className="text-13 text-muted-foreground">
-                        {S.requiredBy(requiredBy.get(stepKey(idx))!)}
+                        {S.requiredBy(requiredBy.get(st.key)!)}
                       </span>
                     )}
                   </span>
@@ -555,7 +556,7 @@ export function StepOrchestrator({
                       aria-label={S.moveUp}
                       disabled={!canSwap(idx - 1)}
                       onClick={() => {
-                        onChange(moveItem(steps, idx, idx - 1))
+                        onChange(moveItem(keyed, idx, idx - 1))
                         setSelectedIdx(idx - 1)
                       }}
                     >
@@ -567,7 +568,7 @@ export function StepOrchestrator({
                       aria-label={S.moveDown}
                       disabled={!canSwap(idx)}
                       onClick={() => {
-                        onChange(moveItem(steps, idx, idx + 1))
+                        onChange(moveItem(keyed, idx, idx + 1))
                         setSelectedIdx(idx + 1)
                       }}
                     >
@@ -578,7 +579,7 @@ export function StepOrchestrator({
                       size="icon-xs"
                       className="text-destructive hover:text-destructive"
                       aria-label={S.remove}
-                      disabled={requiredBy.has(stepKey(idx))}
+                      disabled={requiredBy.has(st.key)}
                       onClick={async () => {
                         if (
                           st.type === SEND &&
@@ -598,7 +599,7 @@ export function StepOrchestrator({
                           }))
                         )
                           return
-                        const next = steps.filter((_, i) => i !== idx)
+                        const next = keyed.filter((_, i) => i !== idx)
                         onChange(next)
                         const keep = idx < activeIdx ? activeIdx - 1 : activeIdx
                         setSelectedIdx(next.length ? Math.min(keep, next.length - 1) : undefined)
@@ -697,7 +698,8 @@ export function StepOrchestrator({
                       disabled={locked || !!activeStep.sourceComponent || keyReferenced}
                       aria-invalid={!!fieldError(activeIssues, 'key')}
                       title={keyReferenced ? C.lockedKeys : undefined}
-                      value={activeStep.key}
+                      value={activeStep.key ?? ''}
+                      placeholder={keyed[activeIdx].key}
                       onChange={(e) => updateActive({ key: e.target.value.trim() })}
                     />
                   </Field>

@@ -1,6 +1,16 @@
 // 应用部署纯辅助函数：堆栈名生成、批量参数解析、DAG 环检测、事件转日志行（零 UI 依赖）。
 import type { LogLine } from '@/domain/Log/LogViewer'
-import type { ExecTarget } from './api'
+import type { ExecTarget, TemplateStep } from './api'
+
+// 与服务端 stepKey 一致，停用步骤也占一个位置。
+export function stepKeyAt(step: Pick<TemplateStep, 'key'>, index: number): string {
+  return step.key || `step-${index + 1}`
+}
+
+// 改变顺序前固定原有标识，避免已有依赖改指占据原位置的新步骤。
+export function withStepKeys(steps: TemplateStep[]): TemplateStep[] {
+  return steps.map((step, i) => (step.key ? step : { ...step, key: stepKeyAt(step, i) }))
+}
 
 /** 生成默认堆栈名称 job-YYYYMMDD-HHmmss（不调用 toISOString，符合 R5）。 */
 export function generateStackName(now: Date = new Date()): string {

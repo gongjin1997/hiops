@@ -1,5 +1,5 @@
 import type { DeployTemplate, ExecStep, RunGroupMember, StackMember } from './api'
-import { hasDependencyCycle } from './util'
+import { hasDependencyCycle, stepKeyAt } from './util'
 import L from './groupText.json'
 import V from './versions/messages.json'
 
@@ -90,7 +90,7 @@ export function groupPreview(
     const starts = new Set<string>()
     let previous = dependsOn.flatMap((dep) => last.get(dep) ?? [])
     for (const [i, step] of (tpl.steps ?? []).entries()) {
-      const local = step.key || 'step-' + (i + 1)
+      const local = stepKeyAt(step, i)
       const explicit = step.dependsOn ?? []
       if (
         refs.has(local) ||

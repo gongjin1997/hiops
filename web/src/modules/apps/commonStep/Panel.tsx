@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 
 import { stepLabel } from '../stepInputs'
+import { stepKeyAt } from '../util'
 import { msg } from '@/i18n'
 import type { StepTypeDescriptor, TemplateParam, TemplateStep } from '../api'
 import s from '../apps.module.css'
@@ -130,7 +131,7 @@ export function CommonPanel({ steps, index, registry, params, apply }: Props) {
         {L.privacy}
       </Notice>
       <Hint>
-        {msg.apps.editor.steps.key} · {step.key || 'step-' + (index + 1)} · {L.incoming} ·{' '}
+        {msg.apps.editor.steps.key} · {stepKeyAt(step, index)} · {L.incoming} ·{' '}
         {step.dependsOn?.join(', ') || L.sequential}
       </Hint>
       <SectionTitle>{L.original}</SectionTitle>
