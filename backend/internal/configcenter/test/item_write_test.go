@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"testing"
 	"time"
 
@@ -56,7 +57,7 @@ func itemWrite(t *testing.T, h *sampleproduct.ClusterHarness, id string, body do
 func checkItem(t *testing.T, h *sampleproduct.ClusterHarness, id string, rev int, sensitive, set bool, description string) {
 	t.Helper()
 	var list struct{ Items []itemState }
-	itemRequest(t, h, "GET", itemPath(h.EnvID), nil, 200, &list)
+	itemRequest(t, h, "GET", itemPath(h.EnvID)+"?id="+url.QueryEscape(id), nil, 200, &list)
 	found := false
 	for _, item := range list.Items {
 		if item.ID == id {
@@ -69,11 +70,16 @@ func checkItem(t *testing.T, h *sampleproduct.ClusterHarness, id string, rev int
 	if !found {
 		t.Fatal("item missing after save")
 	}
+	checkStoredItem(t, h, id, rev, sensitive, set, description)
+}
+
+func checkStoredItem(t *testing.T, h *sampleproduct.ClusterHarness, id string, rev int, sensitive, set bool, description string) {
+	t.Helper()
 	// Check the immutable marker and the final stored state together. For
 	// an ordinary item the history must equal the stored value, even on clear.
 	var stateOK, historyOK bool
 	err := h.EnvDB().QueryRow(`SELECT
- (i.payload->'sensitive'=to_jsonb($4::boolean)) AND
+ (i.payload->'sensitive'=to_jsonb($4::boolean)) AND coalesce(i.payload->>'description','')=$6 AND
  CASE WHEN $4 THEN i.payload->>'value'='' AND
     coalesce(jsonb_typeof(i.payload->'secretEncB64')='string' AND i.payload->>'secretEncB64'<>'',false)=$5
  ELSE NOT (i.payload ? 'secretEncB64') AND (i.payload->>'value'<>'')=$5 END,
@@ -82,7 +88,7 @@ func checkItem(t *testing.T, h *sampleproduct.ClusterHarness, id string, rev int
  AND h.body->>'value'=CASE WHEN i.payload->'sensitive'='false'::jsonb THEN i.payload->>'value'
                           WHEN coalesce(i.payload->>'secretEncB64','')<>'' THEN '已设置' ELSE '未设置' END
  FROM config_items i JOIN config_item_histories h ON h.conf_id=i.id
- WHERE i.id=$1 AND h.project_id=$2 ORDER BY h.revision DESC LIMIT 1`, id, h.EnvID, rev, sensitive, set).Scan(&stateOK, &historyOK)
+ WHERE i.id=$1 AND h.project_id=$2 ORDER BY h.revision DESC LIMIT 1`, id, h.EnvID, rev, sensitive, set, description).Scan(&stateOK, &historyOK)
 	if err != nil {
 		t.Fatal("cannot check stored state and latest history")
 	}
@@ -296,14 +302,28 @@ func TestConfigItemOwnershipPostgres(t *testing.T) {
 		checkItem(t, h, own, 1, true, true, "")
 		itemRequest(t, h, "POST", itemPath(h.EnvID), document{"key": "fresh", "labelId": "outside", "sensitive": true}, 404, nil)
 	})
+	// Rows outside the current application must be absent from reads.
+	// Inspect the stored fields and immutable history independently.
+	checkHidden := func(t *testing.T, id string) {
+		t.Helper()
+		var result struct {
+			Items []itemState
+			Total int
+		}
+		itemRequest(t, h, "GET", itemPath(h.EnvID)+"?id="+url.QueryEscape(id), nil, 200, &result)
+		if result.Total != 0 || result.Items == nil || len(result.Items) != 0 {
+			t.Fatal("mismatched owner appeared in configuration list")
+		}
+		checkItemChanges(t, db, id, true)
+		checkStoredItem(t, h, id, 1, true, true, "")
+	}
 	t.Run("missingOwner", func(t *testing.T) {
 		own := seed(t)
 		if _, err := db.Exec(`UPDATE config_items SET payload=payload-'appId' WHERE id=$1`, own); err != nil {
 			t.Fatal("cannot seed unbound row")
 		}
 		itemRequest(t, h, "PUT", itemPath(h.EnvID)+"/"+own, input, 404, nil)
-		checkItemChanges(t, db, own, true)
-		checkItem(t, h, own, 1, true, true, "")
+		checkHidden(t, own)
 	})
 	for _, field := range []string{"appId", "envId", "environmentId", "projectId", "id", "paramsId"} {
 		t.Run(field, func(t *testing.T) {
@@ -319,8 +339,7 @@ func TestConfigItemOwnershipPostgres(t *testing.T) {
 					t.Errorf("foreign ownership returned %d, want 404", res.StatusCode)
 				}
 			}
-			checkItemChanges(t, db, own, true)
-			checkItem(t, h, own, 1, true, true, "")
+			checkHidden(t, own)
 		})
 	}
 }
