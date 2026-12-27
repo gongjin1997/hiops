@@ -9,11 +9,10 @@ import { ClipboardPaste, Plus } from 'lucide-react'
 import type { ConfigLabelCreateRequest } from '@/api/schema'
 import { msg } from '@/i18n'
 import { DiffViewer } from '@/domain/Code/Code'
-import { envApi, envHref } from '@/lib/env'
+import { envHref } from '@/lib/env'
 import { formatActorName } from '@/lib/format'
 import { useListState } from '@/lib/list'
 import { useAction, errorText } from '@/lib/query/action'
-import { api } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import {
   configApi,
@@ -23,7 +22,7 @@ import {
   useDeployTargets,
   type ConfigItem,
 } from '../api'
-import { savedId, writeItem } from '../itemForm'
+import { readBatchItems, savedId, writeItem } from '../itemForm'
 import { labelBody, useCatalogEditor, useCatalogSave } from '../catalogForms'
 import F from '../catalogMessages.json'
 import M from '../itemFormMessages.json'
@@ -77,19 +76,20 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
   const open = useOpenOverlay()
   const list = useListState({ filterKeys: ['label'] })
   const labels = useConfigLabels(env)
-  const items = useConfigItems(env)
   const confirmDelete = useDeleteConfirm()
   const label = useCatalogEditor<true>(env, 'config.item:write')
   const paste = useCatalogEditor<true>(env, 'config.item:write')
   const selectedLabel = list.filters.label || ALL_LABEL
+  const items = useConfigItems(env, {
+    page: list.page,
+    pageSize: list.pageSize,
+    q: list.q,
+    labelId: selectedLabel === ALL_LABEL ? undefined : selectedLabel,
+  })
 
   const labelList = useMemo(
     () => (labels.isError ? [] : (labels.data?.items ?? [])),
     [labels.data, labels.isError],
-  )
-  const allItems = useMemo(
-    () => (items.isError ? [] : (items.data?.items ?? [])),
-    [items.data, items.isError],
   )
 
   const labelName = useMemo(() => {
@@ -99,34 +99,28 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
       !id || id === DEFAULT_LABEL ? T.items.defaultGroup : (m.get(id) ?? M.unknownLabel)
   }, [labelList])
 
-  const countByLabel = useMemo(() => {
-    const m = new Map<string, number>()
-    for (const it of allItems) {
-      const k = it.labelId || DEFAULT_LABEL
-      m.set(k, (m.get(k) ?? 0) + 1)
-    }
-    return m
-  }, [allItems])
-
-  const rows = useMemo(() => {
-    const q = list.q.toLowerCase()
-    return allItems.filter((it) => {
-      if (selectedLabel !== ALL_LABEL && (it.labelId || DEFAULT_LABEL) !== selectedLabel)
-        return false
-      if (!q) return true
-      return it.key.toLowerCase().includes(q) || (it.description ?? '').toLowerCase().includes(q)
-    })
-  }, [allItems, selectedLabel, list.q])
-  const paged = rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize)
+  const lastPage = items.data ? Math.max(1, Math.ceil(items.data.total / list.pageSize)) : undefined
+  const { page, setPage } = list
+  useEffect(() => {
+    // 删除末页最后一条记录后退回实际末页。
+    if (
+      !items.isFetching &&
+      !items.isError &&
+      !items.isPlaceholderData &&
+      lastPage &&
+      page > lastPage
+    )
+      setPage(lastPage)
+  }, [items.isFetching, items.isError, items.isPlaceholderData, lastPage, page, setPage])
 
   const removeItem = useAction((id: string) => configApi.deleteItem(env, id), {
     success: T.items.deleted,
-    invalidate: [configKeys.items(env)],
+    invalidate: [configKeys.center(env)],
     errorToast: false,
   })
   const removeLabel = useAction((id: string) => configApi.deleteLabel(env, id), {
     success: T.groups.deleted,
-    invalidate: [configKeys.labels(env), configKeys.items(env)],
+    invalidate: [configKeys.center(env)],
     errorToast: false,
     onSuccess: () => {
       if (selectedLabel && selectedLabel !== ALL_LABEL && selectedLabel !== DEFAULT_LABEL) {
@@ -243,7 +237,7 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
         }}
       />
     )
-  if (items.isLoading || labels.isLoading) return <PageLoading />
+  if (labels.isLoading) return <PageLoading />
 
   return (
     <>
@@ -255,16 +249,16 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
               {
                 label: T.items.group,
                 items: [
-                  { key: ALL_LABEL, label: T.items.allGroups, count: allItems.length },
+                  { key: ALL_LABEL, label: T.items.allGroups, count: labels.data?.itemCount },
                   {
                     key: DEFAULT_LABEL,
                     label: T.items.defaultGroup,
-                    count: countByLabel.get(DEFAULT_LABEL) ?? 0,
+                    count: labels.data?.defaultCount,
                   },
                   ...labelList.map((l) => ({
                     key: l.id,
                     label: l.name,
-                    count: countByLabel.get(l.id) ?? 0,
+                    count: l.count,
                     title: l.description || l.name,
                     menu: canWrite
                       ? [
@@ -302,9 +296,9 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
           variant="bare"
           columns={columns}
           rowKey={(r) => r.id}
-          data={items.data && !items.isError ? paged : undefined}
+          data={items.data?.items}
           query={items}
-          total={rows.length}
+          total={items.data?.total}
           page={list.page}
           pageSize={list.pageSize}
           onPageChange={(p, ps) => list.setPage(p, ps)}
@@ -352,9 +346,6 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
             env={env}
             labelId={targetLabelId}
             labelName={activeLabelObj?.name ?? T.items.defaultGroup}
-            existing={allItems.filter(
-              (it) => (it.labelId || DEFAULT_LABEL) === (targetLabelId || DEFAULT_LABEL),
-            )}
             onClose={paste.close}
           />
         </ConfirmProvider>
@@ -430,18 +421,16 @@ function BatchPasteModal({
   env,
   labelId,
   labelName,
-  existing,
   onClose,
 }: {
   env: string
   labelId: string
   labelName: string
-  existing: ConfigItem[]
   onClose: () => void
 }) {
   const client = useQueryClient()
   const confirm = useConfirm()
-  const [baseline] = useState<ConfigItem[]>(() => existing)
+  const [byKey, setByKey] = useState(() => new Map<string, ConfigItem>())
   const [raw, setRaw] = useState('')
   const [step, setStep] = useState<'input' | 'diff'>('input')
   const [busy, setBusy] = useState(false)
@@ -458,7 +447,6 @@ function BatchPasteModal({
   }, [])
 
   const parsed = useMemo(() => parseKeyValueLines(raw), [raw])
-  const byKey = useMemo(() => new Map(baseline.map((e) => [e.key, e])), [baseline])
 
   const plan = useMemo(() => {
     const adds: ParsedKV[] = []
@@ -508,8 +496,38 @@ function BatchPasteModal({
   const canPreview = parsed.entries.length > 0 && parsed.badLines.length === 0
   const totalChanges = plan.adds.length + plan.updates.length
 
+  const readKeys = (signal: AbortSignal) =>
+    readBatchItems(
+      env,
+      labelId,
+      parsed.entries.map((entry) => entry.key),
+      signal,
+    )
+
+  const previewChanges = async () => {
+    if (blocked || busy || controller.current) return
+    const ac = new AbortController()
+    controller.current = ac
+    setBusy(true)
+    setSubmitError(undefined)
+    try {
+      const latest = await readKeys(ac.signal)
+      if (!mounted.current || ac.signal.aborted) return
+      setByKey(latest)
+      setStep('diff')
+    } catch (err) {
+      if (!mounted.current || ac.signal.aborted) return
+      const denied = isApiError(err) && [401, 403].includes(err.status)
+      setBlocked(denied)
+      setSubmitError(denied ? M.denied : errorText(err))
+    } finally {
+      if (controller.current === ac) controller.current = null
+      if (mounted.current) setBusy(false)
+    }
+  }
+
   const applyChanges = async () => {
-    if (blocked || busy || totalChanges === 0) return
+    if (blocked || busy || controller.current || totalChanges === 0) return
     if (plan.sensitiveCount > 0) {
       const ok = await confirm({
         title: T.paste.sensitiveConfirmTitle(plan.sensitiveCount),
@@ -528,29 +546,16 @@ function BatchPasteModal({
     let writtenUpdates = 0
     let writing = false
     try {
-      // 写入前核对最新列表，避免用旧快照静默覆盖他人修订。
-      const latest = await api.get<{ items: ConfigItem[] }>(envApi(env, '/config-center/items'), {
-        signal: ac.signal,
+      // 确认前重新读取相同的键，预览后发生的新增、删除和修订都要提示。
+      const liveByKey = await readKeys(ac.signal)
+      if (!mounted.current || ac.signal.aborted) return
+      const drifted = parsed.entries.some(({ key }) => {
+        const before = byKey.get(key)
+        const live = liveByKey.get(key)
+        return before ? !live || itemFingerprint(live) !== itemFingerprint(before) : !!live
       })
-      if (!mounted.current) return
-      const targetBucket = labelId || DEFAULT_LABEL
-      if (plan.adds.length && latest.items.length >= 200) {
-        setSubmitError(T.paste.incomplete)
-        return
-      }
-      const liveByKey = new Map(
-        (latest.items ?? [])
-          .filter((it) => (it.labelId || DEFAULT_LABEL) === targetBucket)
-          .map((it) => [it.key, it]),
-      )
-      const drifted =
-        plan.adds.some((a) => liveByKey.has(a.key)) ||
-        plan.updates.some((u) => {
-          const live = liveByKey.get(u.item.key)
-          return !live || itemFingerprint(live) !== itemFingerprint(u.item)
-        })
       if (drifted) {
-        void client.invalidateQueries({ queryKey: configKeys.items(env) })
+        void client.invalidateQueries({ queryKey: configKeys.center(env) })
         setBlocked(true)
         setSubmitError(T.paste.conflict)
         return
@@ -586,13 +591,13 @@ function BatchPasteModal({
         if (!savedId(row, body, u.item.id)) throw new Error(M.uncertain)
         writtenUpdates += 1
       }
-      await client.invalidateQueries({ queryKey: configKeys.items(env) })
+      await client.invalidateQueries({ queryKey: configKeys.center(env) })
       if (!mounted.current) return
       void toast.success(T.paste.applied(writtenAdds, writtenUpdates))
       onClose()
     } catch (err) {
       if (!mounted.current || ac.signal.aborted) return
-      if (writing) void client.invalidateQueries({ queryKey: configKeys.items(env) })
+      if (writing) void client.invalidateQueries({ queryKey: configKeys.center(env) })
       const partial = writtenAdds + writtenUpdates > 0
       const conflict = isApiError(err) && err.status === 409
       const denied = isApiError(err) && [401, 403].includes(err.status)
@@ -624,10 +629,8 @@ function BatchPasteModal({
       }}
       onSubmit={() => {
         if (step === 'input') {
-          if (canPreview) {
-            setSubmitError(undefined)
-            setStep('diff')
-          } else setSubmitError(T.paste.required)
+          if (canPreview) void previewChanges()
+          else setSubmitError(T.paste.required)
         } else if (totalChanges > 0) {
           void applyChanges()
         } else {
@@ -673,6 +676,7 @@ function BatchPasteModal({
               <Button
                 variant="outline"
                 onClick={() => {
+                  setByKey(new Map())
                   setStep('input')
                   setSubmitError(undefined)
                 }}

@@ -84,7 +84,8 @@ function mount(
     if (method === 'GET') {
       reads.push(url)
       if (path === labels) return Response.json({ items: [{ id: 'l', name: '演示标签' }] })
-      if (path === root + '/config-center/items') return Response.json({ items: [] })
+      if (path === root + '/config-center/items?page=1&pageSize=20')
+        return Response.json({ items: [], total: 0 })
       if (path === root + '/settings')
         return Response.json({ environments: [{ slug: 'dev', name: '研发目标' }] })
       if (path === master)

@@ -1,7 +1,7 @@
 // 配置项详情（页面设计「配置中心」，对象详情模式）：左栏对象摘要；右栏上面是当前内容和操作，
 // 下面的修订历史铺满余下的高度，可与当前内容对比。编辑是盖在详情上的对话框（config/items/{id}/edit，DESIGN.md「弹出层」）。
 // 敏感值只写不读：详情与修订都只显示设置状态。
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate, useParams } from '@/lib/router'
 import { msg } from '@/i18n'
 import { DiffViewer } from '@/domain/Code/Code'
@@ -14,7 +14,7 @@ import {
   configApi,
   configKeys,
   useConfigItemHistory,
-  useConfigItems,
+  useConfigItem,
   useConfigLabels,
   type ConfigItemRevision,
 } from '../api'
@@ -69,34 +69,31 @@ function ConfigItemDetailContent({
 }) {
   const navigate = useNavigate()
   const open = useOpenOverlay()
-  const items = useConfigItems(env)
+  const detail = useConfigItem(env, id)
   const labels = useConfigLabels(env)
   const history = useConfigItemHistory(env, id)
-  const item = useMemo(
-    () => (items.isError ? undefined : items.data?.items.find((it) => it.id === id)),
-    [items.data, items.isError, id],
-  )
+  const item = detail.data
   const [compare, setCompare] = useState<ConfigItemRevision | null>(null)
   const confirmDelete = useDeleteConfirm()
   usePageCrumbs([item && { label: item.key }])
 
   const remove = useAction(() => configApi.deleteItem(env, id), {
     success: T.items.deleted,
-    invalidate: [configKeys.items(env)],
+    invalidate: [configKeys.center(env)],
     errorToast: false,
     onSuccess: () => navigate(envHref(env, 'config/items'), { replace: true }),
   })
 
-  if (items.isLoading) return <PageLoading />
-  if (items.error) {
-    if (isApiError(items.error) && [401, 403].includes(items.error.status))
+  if (detail.isLoading) return <PageLoading />
+  if (detail.error) {
+    if (isApiError(detail.error) && [401, 403].includes(detail.error.status))
       return <PageState kind="forbidden" />
     return (
       <PageState
         kind="error"
-        description={errorText(items.error)}
+        description={errorText(detail.error)}
         actions={
-          <Button variant="outline" onClick={() => void items.refetch()}>
+          <Button variant="outline" onClick={() => void detail.refetch()}>
             {msg.common.retry}
           </Button>
         }

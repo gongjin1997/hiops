@@ -4,9 +4,10 @@ import type {
   ConfigItemWriteResponse,
 } from '@/api/schema'
 import { envApi } from '@/lib/env'
-import { api, enc, type RequestOptions } from '@/lib/request/client'
+import { api, buildQuery, enc, type RequestOptions } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import type { ConfigItem, ConfigItemInput } from './api'
+import { loadConfigItem, loadConfigItems, type ConfigItem, type ConfigItemInput } from './api'
+import { msg } from '@/i18n'
 import M from './itemFormMessages.json'
 
 export type Draft = Omit<ConfigItemInput, 'labelId'> & { labelId?: string }
@@ -89,20 +90,27 @@ export function writeItem(
   const url = envApi(env, '/config-center/items')
   // #197 的可选状态检查先于正文解析，创建与编辑都不接受仅受理的回执。
   const options: RequestOptions = { signal, skipAuthRedirect: true, expectedStatus: id ? 200 : 201 }
-  if (id && revision !== undefined) options.ifMatch = `"${revision}"`
+  if (id) {
+    if (!validRevision(revision)) throw new Error(M.original)
+    options.ifMatch = `"${revision}"`
+  }
   return id
     ? api.put<ConfigItemWriteResponse>(url + '/' + enc(id), body, options)
     : api.post<ConfigItemWriteResponse>(url, body, options)
 }
 
+function validRevision(revision: unknown): revision is number {
+  return typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0
+}
+
 export async function readItem(env: string, id: string, signal?: AbortSignal) {
-  const result = await api.get<{ items: ConfigItem[] }>(envApi(env, '/config-center/items'), {
-    signal,
-  })
-  const row = result.items.find((item) => item?.id === id)
+  const row = await loadConfigItem(env, id, signal)
   if (!row) return null
   // 编辑查询缓存中仅保留表单投影，敏感项不保存原值。
-  return { draft: initialItem(row), version: row.revision ?? text(row.updatedAt) }
+  return {
+    draft: validRevision(row.revision) ? initialItem(row) : undefined,
+    version: row.revision,
+  }
 }
 
 export function fieldFeedback(error: unknown, sensitive: boolean) {
@@ -231,17 +239,77 @@ export async function checkItem(
   labelId: string | undefined,
   signal: AbortSignal,
 ) {
-  const result = await api.get<{ items: ConfigItem[] }>(envApi(env, '/config-center/items'), {
+  const result = await loadConfigItems(
+    env,
+    id ? { id } : { labelId: labelId || 'default', key },
     signal,
-  })
-  const matches = result.items.filter((row) =>
-    id
-      ? row?.id === id
-      : row?.key === key &&
-        (trim(row.labelId) || trim(row.confId) || 'default') === (labelId || 'default'),
   )
-  if (matches.length !== 1) return
-  const row = matches[0]
+  if (result.total !== 1 || result.items.length !== 1) return
+  const row = result.items[0]
+  if (!row) return
+  if (
+    id
+      ? row.id !== id
+      : row.key !== key ||
+        (trim(row.labelId) || trim(row.confId) || 'default') !== (labelId || 'default')
+  )
+    return
   if (typeof row.sensitive !== 'boolean' || typeof row.hasValue !== 'boolean') return
   return { sensitive: row.sensitive, hasValue: row.hasValue }
+}
+
+// 批量粘贴只查本组已输入的键。按编码后的网址长度分批，查询串里不带值。
+// 只有每批完整且每个键最多命中一次时，才允许把未命中的键当作新增。
+export async function readBatchItems(
+  env: string,
+  labelId: string,
+  keys: string[],
+  signal: AbortSignal,
+) {
+  const target = labelId || 'default'
+  const found = new Map<string, ConfigItem>()
+  const incomplete = () => new Error(msg.config.paste.incomplete)
+  async function fetchBatch(batch: string[]) {
+    const page = await loadConfigItems(
+      env,
+      { labelId: target, key: batch, pageSize: batch.length },
+      signal,
+    )
+    if (
+      !Array.isArray(page?.items) ||
+      page.total !== page.items.length ||
+      page.items.length > batch.length
+    )
+      throw incomplete()
+    for (const item of page.items) {
+      if (
+        !item?.id ||
+        !batch.includes(item.key) ||
+        item.labelId !== target ||
+        found.has(item.key) ||
+        typeof item.sensitive !== 'boolean' ||
+        typeof item.hasValue !== 'boolean' ||
+        !validRevision(item.revision) ||
+        !initialItem(item)
+      )
+        throw incomplete()
+      found.set(item.key, item)
+    }
+  }
+  let batch: string[] = []
+  let bytes = 0
+  for (const key of keys) {
+    const error = keyError(key)
+    if (error) throw new Error(error)
+    const size = buildQuery({ key }).length
+    if (batch.length && (batch.length === 100 || bytes + size > 5200)) {
+      await fetchBatch(batch)
+      batch = []
+      bytes = 0
+    }
+    batch.push(key)
+    bytes += size
+  }
+  if (batch.length) await fetchBatch(batch)
+  return found
 }

@@ -10,9 +10,10 @@ import { useQuery } from '@tanstack/react-query'
 import { msg } from '@/i18n'
 import { useMe, useNavigation } from '@/lib/auth'
 import { envApi, envHref, useRequiredEnvId } from '@/lib/env'
-import { api, enc } from '@/lib/request/client'
+import { api } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import { configKeys, type ConfigLabel, type ConfigItemRevision } from '../api'
+import { configKeys } from '../api'
+import type { ConfigLabelListResponse } from '@/api/schema'
 import { readItem, keyError, trim, type Draft } from '../itemForm'
 import M from '../itemFormMessages.json'
 import { itemScope, useItemSave } from '../useItemSave'
@@ -94,7 +95,7 @@ export function ConfigItemFormPage() {
 function EditItem(props: Context & { id: string }) {
   const { env, id, scope } = props
   const title = T.itemDetail.edit
-  // 列表查询使用 keepPreviousData，不能将过渡期间的旧列表当作当前对象的编辑初值。
+  // 按编号独立读取最新修订，不从列表缓存推断编辑初值。
   const query = useQuery({
     queryKey: [...configKeys.item(env, id), 'edit', scope],
     queryFn: ({ signal }) => readItem(env, id, signal),
@@ -153,7 +154,7 @@ function ItemForm({
   initial,
   canRead,
   version,
-}: Context & { initial?: Draft; version?: string | number }) {
+}: Context & { initial?: Draft; version?: number }) {
   const navigate = useNavigate()
   const close = useClose()
   const [sp] = useSearchParams()
@@ -166,21 +167,8 @@ function ItemForm({
   const labels = useQuery({
     queryKey: [...configKeys.labels(env), 'form', scope],
     queryFn: ({ signal }) =>
-      api.get<{ items: ConfigLabel[] }>(envApi(env, '/config-center/labels'), { signal }),
+      api.get<ConfigLabelListResponse>(envApi(env, '/config-center/labels'), { signal }),
     enabled: canRead,
-    gcTime: 0,
-  })
-  // 历史只取下一个修订号。切换主体或环境即中止旧读取。
-  const history = useQuery({
-    queryKey: [...configKeys.history(env, id ?? ''), 'form', scope],
-    queryFn: async ({ signal }) => {
-      const { items } = await api.get<{ items: ConfigItemRevision[] }>(
-        envApi(env, '/config-center/items/' + enc(id ?? '') + '/history'),
-        { signal },
-      )
-      return (items[0]?.revision ?? 0) + 1
-    },
-    enabled: !!id && typeof version !== 'number',
     gcTime: 0,
   })
   const [form] = Form.useForm<Draft>()
@@ -199,7 +187,7 @@ function ItemForm({
     !value
       ? T.items.defaultGroup
       : (options.find((o) => o.value === value)?.label ?? M.unknownLabel)
-  const nextRev = typeof version === 'number' ? version + 1 : history.data
+  const nextRev = version === undefined ? undefined : version + 1
   const keep = sensitive && original?.sensitive
   const valueHint = keep
     ? F.valueKeep

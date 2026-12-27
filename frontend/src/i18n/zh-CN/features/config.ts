@@ -85,7 +85,7 @@ export const config = {
     hint: '每行一条 键=值，空行和以 # 开头的注释行会自动忽略；保存前先预览差异。',
     placeholder: 'datasource.host=10.0.0.10\ndatasource.port=5432',
     required: '请先输入格式正确的配置项。',
-    incomplete: '列表已达读取上限，无法确认新增键是否已存在。请单独新建配置项。',
+    incomplete: '无法核对全部配置键，请检查是否有同名配置，刷新后再预览。',
     badLines: (lines: string) => `第 ${lines} 行格式不正确，请使用 键=值 格式。`,
     preview: '预览差异',
     backEdit: '返回修改',

@@ -18,6 +18,7 @@ import M from '../itemFormMessages.json'
 const marker = 'synthetic-private-marker'
 const plain = {
   id: 'n/1',
+  revision: 4,
   key: 'routing',
   labelId: '',
   confId: 'old',
@@ -110,8 +111,10 @@ function mount(row?: ConfigItem, replies: (Response | Promise<Response>)[] = [])
     if (method === 'GET') {
       reads.push(path)
       if (path === base + 'labels') return Response.json({ items: [{ id: 'old', name: '原标签' }] })
-      if (path === base + 'items') return Response.json({ items: [rows[env]].filter(Boolean) })
-      if (path === base + 'items/n%2F1/history') return Response.json({ items: [{ revision: 4 }] })
+      if (path.startsWith(base + 'items?')) {
+        const items = [rows[env]].filter(Boolean)
+        return Response.json({ items, total: items.length })
+      }
     }
     if (
       replies.length &&
@@ -386,7 +389,7 @@ it('409 回读显示差异，不自动覆盖，覆盖需要确认', async () => 
   await screen.findByText('其他修改')
   expect(field('description').value).toBe('草稿')
   expect(writes).toHaveLength(1)
-  expect(reads.filter((x) => x.endsWith('/items'))).toHaveLength(2)
+  expect(reads.filter((x) => x.endsWith('/items?id=n%2F1'))).toHaveLength(2)
   fireEvent.click(await screen.findByRole('button', { name: M.overwrite }))
   await confirm(M.overwrite)
   await screen.findByText('详情')
@@ -638,7 +641,7 @@ it.each([
   fireEvent.submit(field('key').closest('form')!)
   fireEvent.click(await screen.findByRole('button', { name: M.inspect }))
   await screen.findByText(M.checked, { exact: false })
-  expect(reads.slice(n)).toEqual(['/api/v1/environments/a/config-center/items'])
+  expect(reads.slice(n)).toEqual(['/api/v1/environments/a/config-center/items?id=n%2F1'])
   expect(writes).toHaveLength(1)
   expect(screen.queryByText(msg.config.items.saved)).toBeNull()
   expect(router.state.location.pathname).toMatch(/\/edit$/)
@@ -671,8 +674,21 @@ it.each([200, 202, 204])('创建 %s 不跳转、不重提，按标签和键只�
   const n = reads.length
   fireEvent.click(await screen.findByRole('button', { name: M.inspect }))
   await screen.findByText(M.checked, { exact: false })
-  expect(reads.slice(n)).toEqual(['/api/v1/environments/a/config-center/items'])
+  expect(reads.slice(n)).toEqual([
+    '/api/v1/environments/a/config-center/items?labelId=default&key=routing',
+  ])
   expect(writes).toHaveLength(1)
   expect(screen.queryByText(msg.config.items.created)).toBeNull()
   expect(router.state.location.pathname).toMatch(/\/new$/)
 })
+
+it.each([undefined, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+  '已有配置缺少正确修订号 %s，不回退历史或允许无条件覆盖',
+  async (revision) => {
+    const { writes, reads } = mount({ ...plain, revision })
+    await screen.findByText(M.original)
+    expect(reads).toEqual(['/api/v1/environments/a/config-center/items?id=n%2F1'])
+    expect(screen.queryByRole('button', { name: msg.config.itemForm.save })).toBeNull()
+    expect(writes).toHaveLength(0)
+  },
+)

@@ -1,26 +1,22 @@
-// 配置管理分组的接口（只调用 /api/v1；类型对照 Go 处理函数手写，OpenAPI 里只有路径）。
+// 配置管理分组的接口（只调用 /api/v1）。配置中心的读写结果使用 OpenAPI 生成类型。
 // 配置中心、基础数据：backend/internal/configcenter/api_v1.go；配置文件：backend/internal/release/catalog.go；
 // 数据字典：backend/internal/configcenter/unified_dictionary.go；部署目标：backend/internal/environment/environment.go（/settings）。
 import { msg } from '@/i18n'
 import type { Access } from './dictionary/access'
 import { safeItem } from './dictionary/model'
 import { readSpace } from './dictionary/service'
-import type { ManifestPreview, ManifestPreviewRequest } from '@/api/schema'
+import type {
+  ConfigItemListResponse,
+  ConfigLabelCreateResponse,
+  ConfigLabelListResponse,
+  ManifestPreview,
+  ManifestPreviewRequest,
+} from '@/api/schema'
 import { useQuery } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
 
 // ---------- 配置中心 ----------
-
-export interface ConfigLabel {
-  id: string
-  name: string
-  environment?: string
-  description?: string
-  appId?: string
-  lastUpdatedBy?: string
-  lastUpdatedDate?: string
-}
 
 export interface ConfigItem {
   revision?: number
@@ -60,10 +56,11 @@ interface Listed<T> {
 }
 
 export const configKeys = {
-  labels: (env: string) => [env, 'config', 'labels'] as const,
-  items: (env: string) => [env, 'config', 'items'] as const,
-  item: (env: string, id: string) => [env, 'config', 'items', id] as const,
-  history: (env: string, id: string) => [env, 'config', 'items', id, 'history'] as const,
+  center: (env: string) => [env, 'config', 'center'] as const,
+  labels: (env: string) => [...configKeys.center(env), 'labels'] as const,
+  items: (env: string) => [...configKeys.center(env), 'items'] as const,
+  item: (env: string, id: string) => [...configKeys.items(env), id] as const,
+  history: (env: string, id: string) => [...configKeys.item(env, id), 'history'] as const,
   files: (env: string) => [env, 'config', 'files'] as const,
   fileHistory: (env: string, id: string) => [env, 'config', 'files', id, 'versions'] as const,
   manifests: (env: string) => [env, 'config', 'k8s-manifests'] as const,
@@ -77,16 +74,45 @@ export const configKeys = {
 export function useConfigLabels(env: string) {
   return useQuery({
     queryKey: configKeys.labels(env),
-    queryFn: () => api.get<Listed<ConfigLabel>>(envApi(env, '/config-center/labels')),
+    queryFn: ({ signal }) =>
+      api.get<ConfigLabelListResponse>(envApi(env, '/config-center/labels'), { signal }),
   })
 }
 
-/** 列表最多返回 200 条（后端上限）；关键字和分组在前端筛。 */
-export function useConfigItems(env: string) {
+type ItemQuery =
+  | { id: string }
+  | {
+      labelId?: string
+      page?: number
+      pageSize?: number
+      q?: string
+      key?: string | readonly string[]
+    }
+
+export function loadConfigItems(env: string, query: ItemQuery, signal?: AbortSignal) {
+  return api.get<ConfigItemListResponse>(envApi(env, '/config-center/items'), { query, signal })
+}
+
+export function useConfigItems(env: string, query: ItemQuery) {
   return useQuery({
-    queryKey: configKeys.items(env),
-    queryFn: ({ signal }) =>
-      api.get<Listed<ConfigItem>>(envApi(env, '/config-center/items'), { signal }),
+    queryKey: [...configKeys.items(env), query],
+    queryFn: ({ signal }) => loadConfigItems(env, query, signal),
+  })
+}
+
+// 编辑和详情共用按编号查询，不能从上次浏览的分页结果推断当前对象。
+export async function loadConfigItem(env: string, id: string, signal?: AbortSignal) {
+  const result = await loadConfigItems(env, { id }, signal)
+  return result.total === 1 && result.items.length === 1 && result.items[0]?.id === id
+    ? result.items[0]
+    : null
+}
+
+export function useConfigItem(env: string, id: string) {
+  return useQuery({
+    queryKey: configKeys.item(env, id),
+    queryFn: ({ signal }) => loadConfigItem(env, id, signal),
+    enabled: !!id,
   })
 }
 
@@ -101,7 +127,7 @@ export function useConfigItemHistory(env: string, id: string) {
 
 export const configApi = {
   createLabel: (env: string, body: { name: string; environment: string; description: string }) =>
-    api.post<ConfigLabel>(envApi(env, '/config-center/labels'), body),
+    api.post<ConfigLabelCreateResponse>(envApi(env, '/config-center/labels'), body),
   deleteLabel: (env: string, id: string) =>
     api.delete<unknown>(envApi(env, `/config-center/labels/${enc(id)}`)),
   deleteItem: (env: string, id: string) =>

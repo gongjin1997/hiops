@@ -24,6 +24,7 @@ const D = T.itemDetail
 const base = '/api/v1/environments/lab/config-center/'
 const item = {
   id: 'c1',
+  revision: 2,
   key: 'order.pool.max',
   value: '64',
   labelId: 'L1',
@@ -73,7 +74,12 @@ function mount(entry: string, write = true) {
     if (method === 'GET') {
       if (path === base + 'labels')
         return Response.json({ items: [{ id: 'L1', name: '订单服务', description: '' }] })
-      if (path === base + 'items') return Response.json({ items: [item] })
+      if (path === base + 'items') {
+        const query = new URL(url, 'http://fixture.invalid').searchParams
+        if (query.get('id') !== item.id && !query.has('page'))
+          throw new Error('未指定配置编号或页码')
+        return Response.json({ items: [item], total: 1 })
+      }
       if (path === base + 'items/c1/history') return Response.json({ items: history })
       return Response.json({ items: [] })
     }
