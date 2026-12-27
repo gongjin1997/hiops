@@ -2,7 +2,9 @@ package workflow_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -450,6 +452,12 @@ func failedRollingGroup(t *testing.T) (planRegistryFixture, workflow.Project) {
 	if len(out.PlanItems) != 2 || out.PlanItems[0].ExecutionStepID == "" || out.PlanItems[0].ExecutionStepID != out.PlanItems[1].ExecutionStepID {
 		t.Fatal("expected one rolling service step")
 	}
+	failRollingAttempt(t, h, out)
+	return f, out
+}
+
+func failRollingAttempt(t *testing.T, h *sampleproduct.ClusterHarness, out workflow.Project) {
+	t.Helper()
 	for _, q := range []string{
 		"UPDATE exec_targets SET status='failed',attempt_count=1 WHERE run_id=$1",
 		"UPDATE exec_steps SET status='failed' WHERE run_id=$1",
@@ -460,7 +468,6 @@ func failedRollingGroup(t *testing.T) (planRegistryFixture, workflow.Project) {
 	} {
 		planExec(t, h.DB, q, out.ExecutionRunID)
 	}
-	return f, out
 }
 
 func TestDeliveryRetryScopePostgres(t *testing.T) {
@@ -697,5 +704,91 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
 			}
 			h.API("POST", f.path+path, map[string]any{}, http.StatusAccepted, nil)
 		})
+	}
+}
+
+// A retry may change its parameters or batching, never the frozen targets
+// or their resources. A planning error that was not waived also blocks it.
+func TestDeliveryRetryPlanDriftPostgres(t *testing.T) {
+	for _, change := range []struct {
+		name, update, code string
+		status             int
+	}{
+		{"resources", "replicas=replicas+1", "plan_digest_mismatch", 409},
+		{"issue", "plan_issue='缺少执行定义'", "PLAN_ITEM_ISSUE", 422},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			f, first := failedRollingGroup(t)
+			h := f.h
+			planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET "+change.update+" WHERE id=$1", first.PlanItems[0].ID)
+			before := planState(t, h)
+			for _, cmd := range []string{"start", "retry", "latest"} {
+				action := cmd
+				body := map[string]any{}
+				if cmd == "latest" {
+					action = "retry"
+					body["useLatestParams"] = true
+				}
+				response := h.DoRaw("POST", f.path+"/actions/"+action, body, nil)
+				var result workflowGateResponse
+				err := json.NewDecoder(response.Body).Decode(&result)
+				response.Body.Close()
+				if response.StatusCode != change.status || err != nil || len(result.Error.Details.Violations) != 1 || result.Error.Details.Violations[0].Code != change.code || before != planState(t, h) {
+					t.Fatalf("%s: status=%d want=%d code=%s changed=%t", cmd, response.StatusCode, change.status, change.code, before != planState(t, h))
+				}
+			}
+		})
+	}
+}
+
+// The HTTP request begins while the last retry still owns the project row.
+// Its replacement can also be terminal by the time SyncExecution gets in.
+func TestDeliveryRetryRunChangePostgres(t *testing.T) {
+	f, first := failedRollingGroup(t)
+	h := f.h
+	var second workflow.Project
+	h.API("POST", f.path+"/actions/retry", map[string]any{"useLatestParams": true}, 202, &second)
+	if second.ExecutionRunID == "" || first.ExecutionRunID == second.ExecutionRunID || len(second.PlanItems) != 2 {
+		t.Fatal("expected distinct runs")
+	}
+	failRollingAttempt(t, h, second)
+	want := planState(t, h)
+	// Replay just the change of the project bindings, preserving both runs.
+	bind := func(p workflow.Project) *sql.Tx {
+		t.Helper()
+		tx, err := h.DB.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tx.Rollback() })
+		if _, err := tx.ExecContext(t.Context(), "UPDATE delivery_v2_projects SET execution_run_id=$2,param_snapshot_id=$3 WHERE id=$1", p.ID, p.ExecutionRunID, p.ParamSnapshotID); err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range p.PlanItems {
+			if _, err := tx.ExecContext(t.Context(), "UPDATE delivery_v2_plan_items SET execution_id=$2,execution_step_id=$3,attempt_count=$4 WHERE id=$1", it.ID, it.ExecutionID, it.ExecutionStepID, it.AttemptCount); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return tx
+	}
+	if err := bind(first).Commit(); err != nil {
+		t.Fatal(err)
+	}
+	writer := bind(second)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.Server.WorkflowService().RetryFailed(ctx, h.EnvID, first.ID, false, first.CreatedBy, "admin", "user")
+		done <- err
+	}()
+	waitForLockWaiterOnTable(t, h.DB, "delivery_v2_projects", 8*time.Second)
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	gate, ok := errors.AsType[*workflow.GateError](<-done)
+	if !ok || gate.Status != 409 || len(gate.Violations) != 1 || gate.Violations[0].Code != "retry_requires_reconciliation" ||
+		gate.Violations[0].Target != first.ExecutionRunID || want != planState(t, h) {
+		t.Fatal("a queued request followed the replacement run or lost the original reference")
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
+	"hiops/internal/httpx"
 
 	"github.com/lib/pq"
 )
@@ -44,6 +45,23 @@ func (s *Service) planSnapshot(ctx context.Context, envID, projectID, command st
 		return Project{}, nil, err
 	}
 	return p, items, tx.Commit()
+}
+
+// Decisions such as waiving or skipping an instance may narrow the work
+// to submit. They do not change the frozen definition of the full plan.
+func checkedPlanDigest(proj Project, items []PlanItem) (string, error) {
+	liveDigest := ComputePlanDigest(proj.Product, proj.Scenario, proj.TargetVersionID, items)
+	if proj.PlanFrozen && liveDigest != proj.PlanDigest {
+		return "", &GateError{
+			Status:  http.StatusConflict,
+			Message: "交付计划内容与已冻结摘要不一致，拒绝执行",
+			Violations: []httpx.GateViolation{{
+				Code:    "plan_digest_mismatch",
+				Message: "计划冻结后发生变更，请执行“重新规划”后再启动执行",
+			}},
+		}
+	}
+	return liveDigest, nil
 }
 
 // GeneratePlan replaces the draft before execution begins.

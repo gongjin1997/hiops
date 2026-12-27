@@ -470,16 +470,9 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 		}
 	}
 	proj, items := preProj, preItems
-	liveDigest := ComputePlanDigest(proj.Product, proj.Scenario, proj.TargetVersionID, items)
-	if proj.PlanFrozen && liveDigest != proj.PlanDigest {
-		return Project{}, &GateError{
-			Status:  http.StatusConflict,
-			Message: "交付计划内容与已冻结摘要不一致，拒绝执行",
-			Violations: []httpx.GateViolation{{
-				Code:    "plan_digest_mismatch",
-				Message: "计划冻结后发生变更，请执行“重新规划”后再启动执行",
-			}},
-		}
+	liveDigest, err := checkedPlanDigest(proj, items)
+	if err != nil {
+		return Project{}, err
 	}
 	proj.PlanDigest = liveDigest
 
@@ -1362,22 +1355,23 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	if err != nil {
 		return Project{}, err
 	}
-	preProj, err := readProjectRow(ctx, s.DB, envID, projectID)
+	before, err := readProjectRow(ctx, s.DB, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
-	if preProj.ExecutionRunID != "" {
+	if before.ExecutionRunID != "" {
 		if err := s.SyncExecution(ctx, envID, projectID); err != nil {
-			return Project{}, retryUncertain(preProj.ExecutionRunID)
-		}
-		preProj, err = readProjectRow(ctx, s.DB, envID, projectID)
-		if err != nil {
-			return Project{}, err
+			return Project{}, retryUncertain(before.ExecutionRunID)
 		}
 	}
-	preItems, err := loadPlanItemsWith(ctx, s.DB, envID, projectID)
+	// Read a single revision after syncing. Never silently retarget a retry
+	// at a different run that appeared while waiting for the project lock.
+	preProj, preItems, err := s.planSnapshot(ctx, envID, projectID, "")
 	if err != nil {
 		return Project{}, err
+	}
+	if preProj.ExecutionRunID != before.ExecutionRunID {
+		return Project{}, retryUncertain(before.ExecutionRunID)
 	}
 	// B19 #1: Block retry with HTTP 409 listing ALL unconfirmed items before attempting any re-dispatch.
 	if err := checkUnconfirmedItems(preItems); err != nil {
@@ -1402,6 +1396,14 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	}
 	if len(preToRetry) == 0 {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "当前没有可重试的失败或已取消计划项"}
+	}
+	// beginPlanChange compares these exact rows again under lock. Reject a
+	// drifted plan before probing any external job, even for a new run.
+	if err := checkPlanIssues(preToRetry); err != nil {
+		return Project{}, err
+	}
+	if _, err := checkedPlanDigest(preProj, preItems); err != nil {
+		return Project{}, err
 	}
 	if err := s.validateExecutionHosts(ctx, preProj, preToRetry); err != nil {
 		return Project{}, err
@@ -2404,7 +2406,7 @@ func reasonOrDefault(reason string) string {
 	return defaultActionReason
 }
 
-// checkPlanIssues refuses to start while a plan row that cannot be executed is
+// checkPlanIssues refuses to dispatch while a plan row that cannot be executed is
 // neither fixed by replanning nor skipped (D-11).
 func checkPlanIssues(items []PlanItem) error {
 	var violations []httpx.GateViolation
