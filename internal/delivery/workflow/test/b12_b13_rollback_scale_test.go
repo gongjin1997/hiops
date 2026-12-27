@@ -1224,6 +1224,11 @@ func TestB13MixedVersionRemovalAndMissingServicesPostgres(t *testing.T) {
 		t.Errorf("selection=%v GeneratePlan=%v GetProject=%v want=%v", project.SelectedServices, plan.Warnings, project.Warnings, want)
 	}
 	checkStoredNotices(t, h, plan)
+	// The missing-service notices have no resource spec. Reopening the
+	// plan must not change its digest before confirmation and execution.
+	if got := workflow.ComputePlanDigest(project.Product, project.Scenario, project.TargetVersionID, project.PlanItems); got != plan.PlanDigest {
+		t.Error("persisted missing-service notices changed the plan digest")
+	}
 	if _, warnings, _ := workflow.SummarizePlanNotices(workflow.ScenarioUpgrade, append(slices.Clone(plan.Items), plan.Items...)); !slices.Equal(warnings, want) {
 		t.Errorf("duplicate warnings %v", warnings)
 	}

@@ -640,6 +640,21 @@ func TestDeliveryAdvanceConcurrentPostgres(t *testing.T) {
 	}
 }
 
+func TestDeliveryPlanSpecDigest(t *testing.T) {
+	digest := func(spec map[string]string) string {
+		return workflow.ComputePlanDigest("sample", workflow.ScenarioDeploy, "v1", []workflow.PlanItem{{
+			ServiceName: "api", TargetKey: "node-1", Seq: 1, Spec: spec,
+		}})
+	}
+	empty := digest(map[string]string{})
+	if digest(nil) != empty {
+		t.Error("omitting an empty spec on the wire changed the stored digest")
+	}
+	if digest(map[string]string{"cpu": "1"}) == empty || digest(map[string]string{"cpu": "1"}) == digest(map[string]string{"cpu": "2"}) {
+		t.Error("changing an effective resource spec must change the plan digest")
+	}
+}
+
 func TestDeliveryPlanPersistencePostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	h := f.h

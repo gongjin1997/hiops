@@ -63,7 +63,9 @@ func ComputePlanDigest(product, scenario, targetVersionID string, items []PlanIt
 			RenderDigest:       it.RenderDigest,
 			ArtifactDigest:     it.ArtifactDigest,
 			Replicas:           it.Replicas,
-			Spec:               it.Spec,
+			// Empty resource specs are absent on the wire and stored as
+			// {}. Both describe the same execution input.
+			Spec: nonNilMap(it.Spec),
 		})
 	}
 	slices.SortFunc(canon, func(a, b canonicalItem) int {

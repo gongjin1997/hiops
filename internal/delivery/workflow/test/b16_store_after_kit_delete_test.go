@@ -505,8 +505,11 @@ func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 		}
 	}
 	snapshotReopen(t, h, path, plan)
-	// The HTTP projection omits empty spec maps. Use the persisted items
-	// exactly as the frozen-plan check does.
+	// The HTTP projection omits empty specs. Reopening the preview or
+	// reading the database must give exactly the same execution digest.
+	if workflow.ComputePlanDigest(plan.Product, plan.Scenario, plan.TargetVersionID, plan.Items) != plan.PlanDigest {
+		t.Error("plan preview does not reproduce the persisted digest")
+	}
 	saved, err := h.Server.WorkflowService().GetPlan(t.Context(), h.EnvID, plan.ProjectID)
 	if err != nil {
 		t.Fatal(err)
