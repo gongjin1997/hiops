@@ -3,6 +3,7 @@ set -euo pipefail
 umask 077
 if [[ $# != 1 ]];then echo '用法：scripts/backup 输出目录' >&2;exit 2;fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
+source "$root/scripts/content-queries.sh"
 state="$(cd "${HIOPS_STATE_DIR:-$root/.local}" && pwd)"
 dest="$(realpath -m "$1")"
 if [[ -e "$dest" || "$dest/" == "$state/"* ]];then echo "请指定实例状态目录外的新目录" >&2;exit 2;fi
@@ -39,110 +40,10 @@ backup_items=(database.dump node.tar)
 # uploads (.upload-*, .incoming-*), locks, and in-progress staging.
 software_root="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/host-software"}}{{.Source}}{{end}}{{end}}' "$api")"
 if [[ -n "$software_root" ]];then
- sql_hiops(){ docker exec "$db" psql -X -Atq -v ON_ERROR_STOP=1 -U hiops -d hiops -c "$1"; }
  meta_ready="$(mktemp)"
  meta_importing="$(mktemp)"
  meta_release="$(mktemp)"
- version_schema="$(sql_hiops "SELECT CASE
-  WHEN to_regclass('public.delivery_product_versions') IS NULL OR to_regclass('public.delivery_version_artifacts') IS NULL THEN 'none'
-  WHEN EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='delivery_product_versions' AND column_name='status') THEN 'with_status'
-  ELSE 'legacy_no_status'
- END")"
- if [[ "$version_schema" == with_status ]];then
-  sql_hiops "SELECT coalesce(json_agg(json_build_object(
-   'product', v.product, 'version', v.version, 'artifactId', a.artifact_id,
-   'relPath', a.rel_path, 'sha256', lower(a.sha256), 'sizeBytes', a.size_bytes,
-   'storageLocation', a.storage_location
-  ) ORDER BY v.product, v.version, a.artifact_id), '[]'::json)
-  FROM delivery_product_versions v
-  JOIN delivery_version_artifacts a ON a.version_id = v.id
-  WHERE v.scope='platform' AND v.env_id='' AND v.format_version=2 AND v.status='ready' AND a.transferred=true" > "$meta_ready"
-  sql_hiops "SELECT coalesce(json_agg(json_build_object(
-   'product', product, 'version', version
-  ) ORDER BY product, version), '[]'::json)
-  FROM delivery_product_versions
-  WHERE scope='platform' AND env_id='' AND format_version=2 AND status='importing'" > "$meta_importing"
- elif [[ "$version_schema" == legacy_no_status ]];then
-  sql_hiops "SELECT coalesce(json_agg(json_build_object(
-   'product', v.product, 'version', v.version, 'artifactId', a.artifact_id,
-   'relPath', a.rel_path, 'sha256', lower(a.sha256), 'sizeBytes', a.size_bytes,
-   'storageLocation', a.storage_location
-  ) ORDER BY v.product, v.version, a.artifact_id), '[]'::json)
-  FROM delivery_product_versions v
-  JOIN delivery_version_artifacts a ON a.version_id = v.id
-  WHERE v.scope='platform' AND v.env_id='' AND v.format_version=2 AND a.transferred=true" > "$meta_ready"
-  printf '[]\n' > "$meta_importing"
- else
-  printf '[]\n' > "$meta_ready"
-  printf '[]\n' > "$meta_importing"
- fi
- docker exec -i "$db" psql -X -Atq -v ON_ERROR_STOP=1 -U hiops -d hiops <<'SQL' > "$meta_release"
-CREATE TEMP TABLE _hiops_rel_art (
-  schema_name text NOT NULL,
-  env_id text NOT NULL,
-  project_id text NOT NULL,
-  id text NOT NULL,
-  digest text NOT NULL,
-  size_bytes bigint NOT NULL,
-  storage_location text NOT NULL,
-  has_body boolean NOT NULL
-);
-DO $$
-DECLARE
-  rec record;
-BEGIN
-  IF to_regclass('public.env_storages') IS NOT NULL THEN
-    FOR rec IN
-      SELECT e.environment_id, e.namespace
-      FROM public.env_storages e
-      JOIN pg_namespace n ON n.nspname = e.namespace
-      ORDER BY e.environment_id
-    LOOP
-      IF to_regclass(format('%I.software_artifacts', rec.namespace)) IS NOT NULL
-         AND EXISTS (
-           SELECT 1 FROM information_schema.columns
-           WHERE table_schema = rec.namespace
-             AND table_name = 'software_artifacts'
-             AND column_name = 'storage_kind'
-         ) THEN
-        EXECUTE format($q$
-          INSERT INTO _hiops_rel_art(schema_name, env_id, project_id, id, digest, size_bytes, storage_location, has_body)
-          SELECT %L, %L, coalesce(project_id, ''), id, lower(coalesce(digest, '')),
-                 coalesce(size_bytes, -1), coalesce(storage_location, ''), (body IS NOT NULL)
-          FROM %I.software_artifacts
-          WHERE artifact_type = 'release' AND storage_kind = 'local'
-        $q$, rec.namespace, rec.environment_id, rec.namespace);
-      END IF;
-    END LOOP;
-  END IF;
-  IF to_regclass('public.software_artifacts') IS NOT NULL
-     AND (to_regclass('public.env_storages') IS NULL
-          OR NOT EXISTS (SELECT 1 FROM public.env_storages WHERE namespace = 'public'))
-     AND EXISTS (
-       SELECT 1 FROM information_schema.columns
-       WHERE table_schema = 'public'
-         AND table_name = 'software_artifacts'
-         AND column_name = 'storage_kind'
-     ) THEN
-    INSERT INTO _hiops_rel_art(schema_name, env_id, project_id, id, digest, size_bytes, storage_location, has_body)
-    SELECT 'public', coalesce(project_id, ''), coalesce(project_id, ''), id, lower(coalesce(digest, '')),
-           coalesce(size_bytes, -1), coalesce(storage_location, ''), (body IS NOT NULL)
-    FROM public.software_artifacts
-    WHERE artifact_type = 'release' AND storage_kind = 'local';
-  END IF;
-END $$;
-SELECT coalesce(json_agg(json_build_object(
-  'schema', schema_name,
-  'envId', env_id,
-  'projectId', project_id,
-  'id', id,
-  'digest', digest,
-  'sizeBytes', size_bytes,
-  'storageLocation', storage_location,
-  'hasBody', has_body
-) ORDER BY env_id, id), '[]'::json)
-FROM _hiops_rel_art;
-SQL
+ write_content_metadata hiops "$meta_ready" "$meta_importing" "$meta_release"
  python3 - "$software_root" "$staging/software.tar" "$meta_ready" "$meta_importing" "$meta_release" "$root/scripts/restore-host-content" <<'PY'
 import pathlib, runpy, sys
 software_root, archive_path, ready_file, importing_file, release_file, helper = sys.argv[1:7]

@@ -9,7 +9,7 @@ const stamp = createHash("sha256").update(state).digest("hex").slice(0, 12);
 export const origin = process.env.HIOPS_TEST_URL;
 const port = Number(process.env.HIOPS_PORT);
 assert.match(state, /\/hiops-verify\.[\w-]+\/source$/);
-assert.equal(process.env.HIOPS_TEST_Z7_INSTANCE, stamp, "expected private verification instance");
+assert.equal(process.env.HIOPS_TEST_INSTANCE, stamp, "expected private verification instance");
 assert.ok(Number.isInteger(port) && port > 1023 && port <= 65535 && port !== 17880);
 assert.equal(origin, "http://127.0.0.1:" + port);
 assert.ok(process.env.HIOPS_ADMIN_PASSWORD);
@@ -91,63 +91,4 @@ export function checkInstalled(detail, first) {
   assert.equal(task.progress, 100);
   assert.equal(task.resultUncertain, false);
   assert.ok(detail.events.some(e => e.taskId === task.id && e.status === "succeeded"));
-}
-
-// Insert only archival rows. Refuse incomplete, cross-environment or mismatched real batches.
-// These decisions are synthetic history, never evidence of approval or a way to execute work.
-export async function archive(c, environment, spec, releases, requester, reviewer) {
-  const id = "verify-z7-" + randomUUID();
-  assert.equal(releases.length, 2);
-  assert.equal(spec.batches.length, 2);
-  assert.equal(new Set(spec.batches.flat()).size, 2);
-  assert.equal(new Set(releases).size, 2);
-  assert.notEqual(requester.id, reviewer.id);
-  const actions = ["submit", "approve", "start", "check", "start", "check", "accept"];
-  const decisions = actions.map((action, i) => ({
-    action, revision: i + 1, actor: [1, 6].includes(i) ? reviewer.id : requester.id,
-  }));
-  const data = JSON.stringify({ id, project: environment.id, spec, releases, decisions, requester: requester.id });
-  execFileSync("docker", ["exec", "-i", db, "psql", "-Xq", "-U", "hiops", "-d", "hiops",
-    "-v", "ON_ERROR_STOP=1", "-v", "fixture=" + data], { input: `
-BEGIN;
-WITH f AS (SELECT :'fixture'::jsonb AS j), matched AS (
- SELECT r.id
- FROM f, jsonb_array_elements_text(j->'releases') WITH ORDINALITY AS b(rid,ordinality)
- JOIN release_records r ON r.id=b.rid
- JOIN release_tasks t ON t.release_id=r.id
- WHERE r.project_id=j->>'project' AND r.requested_by=j->>'requester'
-   AND r.status='succeeded' AND t.status='succeeded' AND NOT t.result_uncertain
-   AND (SELECT count(*) FROM release_tasks WHERE release_id=r.id)=1
-   AND EXISTS (SELECT 1 FROM release_receipts WHERE task_id=t.id AND attempt=t.attempt)
-   AND r.application=j->'spec'->>'application' AND r.environment=j->'spec'->>'environment'
-   AND r.artifact_id=j->'spec'->>'artifactId' AND r.config_version_id=j->'spec'->>'configVersionId'
-   AND j->'spec'->'batches'->(b.ordinality::int-1)=jsonb_build_array(t.node_id)
-)
-INSERT INTO release_change_plans(id,project_id,requester,intent_key,fingerprint,spec,state,revision,next_batch)
-SELECT j->>'id',j->>'project',j->>'requester',j->>'id',encode(sha256(convert_to((j->'spec')::text,'UTF8')),'hex'),j->'spec','accepted',7,2
-FROM f WHERE (SELECT count(DISTINCT id) FROM matched)=2;
--- The foreign keys below abort the entire transaction if the guarded insert found no matching pair.
-INSERT INTO release_change_batches(plan_id,batch,release_id)
-SELECT :'fixture'::jsonb->>'id',ordinality-1,value
-FROM jsonb_array_elements_text(:'fixture'::jsonb->'releases') WITH ORDINALITY;
-INSERT INTO release_change_decisions(plan_id,actor,action,reason,revision)
-SELECT :'fixture'::jsonb->>'id',actor,action,'隔离验收历史样例',revision
-FROM jsonb_to_recordset(:'fixture'::jsonb->'decisions') AS d(actor text,action text,revision integer);
-COMMIT;
-` });
-  const path = "/environments/" + environment.id + "/changes";
-  const view = await c(path + "/" + id);
-  const list = await c(path);
-  assert.deepEqual(list.filter(row => row.id === id), [view.plan]);
-  assert.equal(view.plan.id, id);
-  assert.equal(view.plan.state, "accepted");
-  assert.equal(view.plan.requester, requester.id);
-  assert.equal(view.plan.revision, 7);
-  assert.equal(view.plan.nextBatch, 2);
-  assert.deepEqual(view.plan.spec, spec);
-  assert.deepEqual(view.history.map(({ action, revision, actor }) => ({ action, revision, actor })),
-    decisions.map(d => ({ ...d, actor: d.actor === requester.id ? requester.name : reviewer.name })));
-  assert.deepEqual(view.batches, releases.map((releaseId, index) => ({ index, releaseId, state: "succeeded" })));
-  console.log("PASS historical fixture", id, "decisions=7 batches=2 releases", ...releases);
-  return view;
 }
