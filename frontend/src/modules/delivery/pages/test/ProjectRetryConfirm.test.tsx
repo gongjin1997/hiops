@@ -167,6 +167,8 @@ afterEach(() => {
 describe('P5-22 重试确认计划项统计与界面回归', () => {
   it('全取消 6 项且 summary.failedItems 为 0 时显示 6 个已取消计划项，并保留默认沿用原参数快照选项', async () => {
     const { posts } = mount(makeProject())
+    const summary = screen.getByRole('heading', { name: '断网恢复验证工程' }).parentElement!
+    expect(summary.querySelector('[data-tone="warning"] svg')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: DT.actions.retry }))
     const dialog = await screen.findByRole('dialog')

@@ -461,7 +461,7 @@
 
 ### 状态与进度
 
-状态一律来自字典 `frontend/src/lib/status`，页面只写 `<Status domain="stack" value="running" />`，不写颜色和文字。字典里没有的值按中性显示原值。
+状态一律来自字典 `frontend/src/lib/status`，页面只写 `<Status domain="execution" value="running" />`，不写颜色和文字。字典里没有的值按中性显示原值。
 
 | 类别 | 颜色 | 归进来的状态 |
 |---|---|---|

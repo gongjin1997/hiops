@@ -23,6 +23,24 @@ describe('statusOf 与 labelOf（W08 / DESIGN.md「状态与进度」）', () =>
     expect(warn).not.toHaveBeenCalled()
   })
 
+  it('工程筛选项与详情使用同一组交付状态，计划和验收互不混淆', () => {
+    const options = statusOptions('project')
+    expect(options.map(({ value }) => value)).toEqual([
+      'draft',
+      'planned',
+      'running',
+      'stopped',
+      'verifying',
+      'verify_failed',
+      'pending_acceptance',
+      'accepted',
+      'failed',
+      'abandoned',
+    ])
+    expect(statusOf('project', 'planned')).toEqual({ tone: 'neutral', label: '已生成计划' })
+    expect(statusOf('project', 'accepted')).toEqual({ tone: 'success', label: '已验收' })
+  })
+
   it('交付调测区分未调测、待配置、已跳过和已豁免，只有通过标绿', () => {
     expect(statusOf('check', 'pending')).toEqual({ tone: 'neutral', label: '未调测' })
     expect(statusOf('check', 'unconfigured')).toEqual({ tone: 'warning', label: '待配置' })
@@ -123,9 +141,18 @@ describe('statusOf 与 labelOf（W08 / DESIGN.md「状态与进度」）', () =>
     expect(statusOf('upgrade', 'fail')).toEqual({ tone: 'error', label: '失败' })
   })
 
+  it.each([
+    ['stackCommandJob', 'timeout', '超时'],
+    ['stackCheck', 'timeout', '超时'],
+    ['nodeMaintenance', 'expired', '超时未回执'],
+    ['peerProbe', 'expired', '超时未回执'],
+  ] as const)('%s 的 %s 属于错误终态，保留具体原因', (domain, value, label) => {
+    expect(statusOf(domain, value)).toEqual({ tone: 'error', label })
+    expect(isTerminal(domain, value)).toBe(true)
+  })
+
   it('新增堆栈命令作业、状态检查和脚本节点同步状态域全部归口 lib/status，环境角色支持三级代码', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect(statusOf('stackCommandJob', 'timeout')).toEqual({ tone: 'warning', label: '超时' })
     expect(statusOf('stackCommandJob', 'fail')).toEqual({ tone: 'error', label: '失败' })
     expect(statusOf('stackCommandJob', 'unknown')).toEqual({ tone: 'neutral', label: '未知' })
     expect(statusOf('stackCheck', 'missing')).toEqual({ tone: 'neutral', label: '没有结果' })

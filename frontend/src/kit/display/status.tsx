@@ -80,7 +80,7 @@ export function StatusDot({
   )
 }
 
-/** 按状态字典显示状态点：<Status domain="stack" value="running" /> */
+/** 按状态字典显示状态点：<Status domain="execution" value="running" /> */
 export function Status({
   domain,
   value,

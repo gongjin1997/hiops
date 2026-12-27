@@ -50,7 +50,7 @@ import {
   PaneSection,
   Person,
   SplitPanel,
-  Status,
+  StatusBadge,
   Tag,
   Time,
   useConfirm,
@@ -332,7 +332,7 @@ function ProjectWorkspace({
               meta={
                 <div className="flex flex-wrap items-center gap-2">
                   <Tag>{D.scenario[project.scenario] ?? project.scenarioLabel}</Tag>
-                  <Status domain="project" value={project.status} />
+                  <StatusBadge domain="project" value={project.status} />
                 </div>
               }
               facts={[

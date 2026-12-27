@@ -51,7 +51,8 @@ import {
   SideList,
   SplitPanel,
   Status,
-  StatusDot,
+  StatusBadge,
+  StatusTag,
   Tag,
   Time,
   useConfirm,
@@ -308,9 +309,9 @@ function StackDetail({
             name={stack.name}
             meta={
               opsOnly ? (
-                <StatusDot tone="neutral">{Ops.unknown}</StatusDot>
+                <StatusTag tone="neutral">{Ops.unknown}</StatusTag>
               ) : (
-                <Status domain="execution" value={stack.status} />
+                <StatusBadge domain="execution" value={stack.status} />
               )
             }
             facts={

@@ -21,7 +21,7 @@ import {
 } from '../api'
 import { inProgress } from '@/lib/overview/projects'
 import summary from '@/lib/overview/summary.json'
-import { labelOf } from '@/lib/status'
+import { labelOf, statusOptions } from '@/lib/status'
 import { projectAllows, projectStageLabel, projectStageProgress } from '../util'
 import {
   Button,
@@ -113,9 +113,9 @@ export function ProjectsPage() {
   }, [projects.data, projects.error, list.q, list.filters])
 
   const scenarioOptions = Object.entries(D.scenario).map(([value, label]) => ({ value, label }))
-  const statusOptions = [
+  const projectStatuses = [
     { value: 'in_progress', label: summary.active },
-    ...Object.entries(D.status).map(([value, label]) => ({ value, label })),
+    ...statusOptions('project'),
   ]
 
   const projectCols: Column<DeliveryProject>[] = [
@@ -240,7 +240,7 @@ export function ProjectsPage() {
               label: L.status,
               value: list.filters.status,
               onChange: (v) => list.setFilter('status', v),
-              options: statusOptions,
+              options: projectStatuses,
             },
           ],
           filtered: list.filtered,

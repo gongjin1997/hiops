@@ -61,7 +61,6 @@ it('进行中与停止、待验收及验证失败分开', () => {
       'draft',
       'pending_acceptance',
       'accepted',
-      'approved',
       'abandoned',
     ].filter(inProgress),
   ).toEqual(['running', 'verifying'])

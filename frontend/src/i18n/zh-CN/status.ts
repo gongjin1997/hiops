@@ -1,20 +1,10 @@
 // 状态文案（DESIGN.md「状态与进度」）。页面显示的文字以这里为准，不另起名字；类别（颜色与形状）在 lib/status。
-// 同一个业务状态在所有页面用同一个词；库里的拼写差异在这里归并（工程成功在库里是 sucess）。
 export const status = {
-  /** 交付工程：原接口（第 1 轨）与新接口（第 2 轨）两套取值 */
+  /** 交付工程 */
   project: {
-    create: '未开始',
-    preparation: '准备中',
-    deploy: '部署中',
-    check: '调测中',
-    sucess: '成功',
-    success: '成功',
-    fail: '失败',
     draft: '未开始',
-    planned: '已计划',
-    approved: '已计划',
+    planned: '已生成计划',
     running: '执行中',
-    paused: '已暂停',
     stopped: '已停止',
     verifying: '验证中',
     verify_failed: '验证失败',
@@ -23,40 +13,7 @@ export const status = {
     failed: '失败',
     abandoned: '已放弃',
   },
-  /** 工程的步骤（后端判定） */
-  projectStep: {
-    pending: '未开始',
-    active: '进行中',
-    done: '已完成',
-    blocked: '未满足条件',
-    skipped: '已跳过',
-    failed: '失败',
-    waived: '已豁免',
-  },
-  /** 工程里的服务与计划项 */
-  projectService: {
-    suspend: '未开始',
-    inplan: '已计划',
-    create: '已创建',
-    run: '执行中',
-    success: '成功',
-    fail: '失败',
-    cancel: '已取消',
-    skipped: '已跳过',
-    skipped_dependency: '因依赖失败跳过',
-    dependency_failed: '因依赖失败跳过',
-  },
-  /** 工程的执行项 */
-  projectItem: {
-    waiting: '等待',
-    dispatch: '派发中',
-    watch: '执行中',
-    held: '等待继续',
-    success: '成功',
-    fail: '失败',
-    cancel: '已取消',
-  },
-  /** 执行内核的统一状态（模板部署、交付第 2 轨、运维作业） */
+  /** 执行内核的统一状态（模板部署、交付、运维作业） */
   execution: {
     pending: '待执行',
     queued: '排队中',
@@ -78,29 +35,6 @@ export const status = {
     cancelling: '终止中',
     timeout: '超时',
     timed_out: '超时',
-  },
-  /** 部署堆栈与步骤 */
-  stack: {
-    running: '执行中',
-    success: '成功',
-    fail: '失败',
-    timeout: '超时',
-    stop: '已终止',
-    create: '已创建',
-    dispatching: '派发中',
-    unconfirmed: '结果待确认',
-    waiting: '等待',
-  },
-  /** 数据库脚本步骤 */
-  sqlStep: { success: '执行成功', skipped: '版本已执行，已跳过', fail: '失败' },
-  /** 基础运维作业与目标主机 */
-  opsJob: {
-    running: '执行中',
-    success: '成功',
-    fail: '失败',
-    queued: '排队中',
-    canceled: '已取消',
-    cancelled: '已取消',
   },
   /** 应用堆栈运维命令作业（含超时与未知态） */
   stackCommandJob: {
@@ -366,9 +300,4 @@ export const status = {
     superseded: '历史修订',
     ignored: '已忽略',
   },
-  /** 现网台账来源核实状态 */
-  /** 通用的启停 */
-  toggle: { enabled: '已启用', disabled: '已停用' },
-  /** 在线与连通 */
-  online: { online: '在线', offline: '离线', unknown: '未知' },
 }

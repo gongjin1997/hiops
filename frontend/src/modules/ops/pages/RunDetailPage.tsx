@@ -52,7 +52,8 @@ import {
   type SegmentPart,
   SplitPanel,
   Status,
-  StatusDot,
+  StatusBadge,
+  StatusTag,
   Tag,
   Time,
   useConfirm,
@@ -273,9 +274,9 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
               name={run.name}
               meta={
                 missing ? (
-                  <StatusDot tone="warning">{T.incomplete}</StatusDot>
+                  <StatusTag tone="warning">{T.incomplete}</StatusTag>
                 ) : (
-                  <Status domain="execution" value={run.status} />
+                  <StatusBadge domain="execution" value={run.status} />
                 )
               }
               facts={[

@@ -1,6 +1,5 @@
 import { msg } from '@/i18n'
-import { KindTag } from '@/kit'
-import { statusOf } from '@/lib/status'
+import { Status } from '@/kit'
 import { hasAgent, hostAgentState, type PickerHost } from './hosts'
 
 const T = msg.assets.hostPicker
@@ -13,12 +12,11 @@ export function ChannelTags({
 }) {
   if (!hasAgent(host)) return <span className="text-muted-foreground">{T.channelNone}</span>
   const state = hostAgentState(host)
-  const { tone, label } = statusOf('agent', state)
   const title =
     state === 'disabled' ? T.agentDisabled : state === 'online' ? T.agentOnline : T.agentOffline
   return (
-    <KindTag kind="agent" tone={tone} title={title}>
-      {label}
-    </KindTag>
+    <span className="inline-flex min-w-0" title={title}>
+      <Status domain="agent" value={state} />
+    </span>
   )
 }

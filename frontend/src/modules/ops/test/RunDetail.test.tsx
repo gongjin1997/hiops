@@ -100,6 +100,8 @@ afterEach(() => {
 it('成功的作业：类型写中文，卡片头没有按钮，左栏目标表只有目标和状态', async () => {
   const { container } = mount(run('succeeded'))
   expect(await screen.findByText('文件分发', { selector: '[data-tag] *' })).toBeTruthy()
+  const summary = screen.getByRole('heading', { name: '分发配置' }).parentElement!
+  expect(summary.querySelector('[data-tone="success"] svg')).toBeTruthy()
   expect(screen.getByText('主机')).toBeTruthy()
   expect(screen.queryByText('ops_job')).toBeNull()
   expect(screen.queryByText('host')).toBeNull()

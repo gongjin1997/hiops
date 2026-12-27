@@ -57,7 +57,6 @@ export function projectStageProgress(p: StageProgressInput): StageProgress {
         done = execStage
         break
       case 'planned':
-      case 'approved':
         done = Math.min(total - 1, 1)
         break
       default:

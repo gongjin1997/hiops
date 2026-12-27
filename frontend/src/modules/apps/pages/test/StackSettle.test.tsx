@@ -117,6 +117,8 @@ it('待核对的堆栈直接给出核对、确认成功、确认失败，确认�
 it('带警告完成的堆栈可以重新执行带警告的步骤（P-07）', async () => {
   mount('succeeded_with_warnings', 'succeeded_with_warnings')
   expect(await screen.findByRole('button', { name: S.retryWarned })).toBeTruthy()
+  const summary = screen.getByRole('heading', { name: 'redis-deploy' }).parentElement!
+  expect(summary.querySelector('[data-tone="warning"] svg')).toBeTruthy()
   expect(screen.queryByRole('button', { name: S.confirmSucceeded })).toBeNull()
 })
 
