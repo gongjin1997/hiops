@@ -1700,22 +1700,6 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		return AcceptanceReport{}, err
 	}
 
-	// Only projects without a frozen snapshot need the site plan.
-	var fallbackRedacted []site.ParamSnapshotEntry
-	if preProj.Scenario != ScenarioRollback && preProj.ParamSnapshotID == "" && s.SiteService != nil {
-		if sp, perr := s.SiteService.GetSitePlan(ctx, envID, preProj.Product, preProj.TargetVersionID); perr == nil {
-			for _, p := range sp.Parameters {
-				fallbackRedacted = append(fallbackRedacted, site.ParamSnapshotEntry{
-					Scope:       p.Scope,
-					ServiceName: p.Service,
-					Key:         p.Key,
-					Value:       p.Value,
-					Sensitive:   p.Sensitive,
-				})
-			}
-		}
-	}
-
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return AcceptanceReport{}, err
@@ -1734,7 +1718,9 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		return AcceptanceReport{}, err
 	}
 	if proj.Scenario != preProj.Scenario || proj.Product != preProj.Product || proj.PlanDigest != preProj.PlanDigest ||
-		proj.TargetVersionID != preProj.TargetVersionID || proj.TargetVersion != preProj.TargetVersion || proj.ParamSnapshotID != preProj.ParamSnapshotID {
+		proj.TargetVersionID != preProj.TargetVersionID || proj.TargetVersion != preProj.TargetVersion ||
+		proj.ParamSnapshotID != preProj.ParamSnapshotID || proj.PlanFrozen != preProj.PlanFrozen ||
+		proj.ExecutionRunID != preProj.ExecutionRunID || proj.VerifyRunID != preProj.VerifyRunID {
 		return AcceptanceReport{}, &GateError{Status: http.StatusConflict, Message: "验收期间工程计划已变更，请重新核对"}
 	}
 	decorateProjectMeta(&proj)
@@ -1766,7 +1752,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		}
 	}
 
-	redactedParams, err := reportParamsTx(ctx, tx, proj, items, fallbackRedacted)
+	redactedParams, err := reportParamsTx(ctx, tx, proj, items)
 	if err != nil {
 		return AcceptanceReport{}, err
 	}
@@ -1923,6 +1909,8 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 		sum.AcceptBlocker = withDetail(fmt.Sprintf("存在 %d 项服务健康检查未通过，请修复重测或带理由豁免", sum.ChecksFailed), firstCheckFailure(items))
 	case sum.ChecksPending > 0:
 		sum.AcceptBlocker = fmt.Sprintf("仍有 %d 项服务尚未执行健康检查（请先运行调测）", sum.ChecksPending)
+	case missingExecutionSnapshot(proj, items):
+		sum.AcceptBlocker = "未找到执行时的参数快照，不能验收"
 	default:
 		sum.CanAccept = true
 	}

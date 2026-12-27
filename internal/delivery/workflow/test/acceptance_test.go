@@ -139,6 +139,37 @@ func TestConcurrentReportSignoffPostgres(t *testing.T) {
 	}
 }
 
+func TestDeliveryAcceptanceWithoutExecutionPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,env_id,product,scope,param_key,value_text)
+ VALUES ('new-plan',$1,'sample','environment','FEATURE','changed after planning')`, h.EnvID)
+	id, path := readyAcceptance(t, h, "无执行项")
+	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET action='skip',execution_status='skipped' WHERE project_id=$1`, id)
+	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='planned' WHERE id=$1`, id)
+	var report workflow.AcceptanceReport
+	h.API(http.MethodPost, path+"/actions/accept", map[string]any{}, 200, &report)
+	if len(report.Snapshot.RedactedParams) != 0 {
+		t.Fatalf("report copied %d current site values without executing", len(report.Snapshot.RedactedParams))
+	}
+	frozen, frozenPath := readyAcceptance(t, h, "冻结后丢失快照")
+	planExec(t, h.DB, "UPDATE delivery_v2_projects SET plan_frozen=true WHERE id=$1", frozen)
+	resp := h.DoRaw(http.MethodPost, frozenPath+"/actions/accept", map[string]any{}, nil)
+	resp.Body.Close()
+	if resp.StatusCode != 422 {
+		t.Fatalf("frozen project returned %d", resp.StatusCode)
+	}
+	checkProjectClosure(t, h, frozen, workflow.StatusPendingAcceptance)
+	orphan, orphanPath := readyAcceptance(t, h, "项目缺失关联执行")
+	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_id='old-run' WHERE project_id=$1", orphan)
+	var project workflow.Project
+	h.API("GET", orphanPath, nil, 200, &project)
+	if project.Summary == nil || project.Summary.CanAccept || !strings.Contains(project.Summary.AcceptBlocker, "参数快照") {
+		t.Fatalf("unexpected snapshot gate: %+v", project.Summary)
+	}
+	h.API("POST", orphanPath+"/actions/accept", map[string]any{}, 422, nil)
+	checkProjectClosure(t, h, orphan, workflow.StatusPendingAcceptance)
+}
+
 func TestDeliveryAcceptanceParametersPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	original, _ := readyAcceptance(t, h, "快照归属")

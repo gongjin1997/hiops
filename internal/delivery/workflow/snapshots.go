@@ -228,14 +228,22 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 	}, nil
 }
 
-// Only older projects without a binding may fall back to their site plan.
-// A failed read must never be recorded as a legitimate empty snapshot.
-func reportParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem, legacy []site.ParamSnapshotEntry) ([]RedactedParamEntry, error) {
+func missingExecutionSnapshot(proj Project, items []PlanItem) bool {
+	return proj.ParamSnapshotID == "" && (proj.PlanFrozen || proj.ExecutionRunID != "" || proj.VerifyRunID != "" ||
+		slices.ContainsFunc(items, func(it PlanItem) bool { return it.ExecutionID != "" || it.ExecutionStepID != "" }))
+}
+
+// Only the bound snapshot can describe the parameters used for execution.
+// An unexecuted plan (for example, all skipped) has no parameters to report.
+func reportParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem) ([]RedactedParamEntry, error) {
 	if proj.ParamSnapshotID == "" {
 		if proj.Scenario == ScenarioRollback {
 			return nil, rollbackEvidenceError()
 		}
-		return projectDisplayParamsTx(ctx, tx, proj, items, legacy)
+		if missingExecutionSnapshot(proj, items) {
+			return nil, paramsUnavailableError(sql.ErrNoRows)
+		}
+		return []RedactedParamEntry{}, nil
 	}
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT redacted_json FROM delivery_v2_param_snapshots

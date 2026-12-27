@@ -181,6 +181,21 @@ func TestDeliveryClosureExecutionEvidencePostgres(t *testing.T) {
 	planExec(t, h.DB, `INSERT INTO exec_runs(id,env_id,kind,source_ref,status) VALUES
  ('plan-1',$1,'delivery_plan',$2,'succeeded_with_warnings'), ('verify-1',$1,'delivery_verify',$2,'succeeded')`, h.EnvID, id)
 	planExec(t, h.DB, `UPDATE delivery_v2_projects SET execution_run_id='plan-1',verify_run_id='verify-1' WHERE id=$1`, id)
+	// The project and both runs are real, but their parameters are not.
+	// Repair only the binding and verify that acceptance becomes available.
+	var before workflow.Project
+	h.API("GET", path, nil, 200, &before)
+	if before.Summary == nil || before.Summary.CanAccept {
+		t.Error("offered acceptance without the executed snapshot")
+	}
+	resp := h.DoRaw("POST", path+"/actions/accept", map[string]any{}, nil)
+	resp.Body.Close()
+	if resp.StatusCode != 422 {
+		t.Fatalf("missing snapshot status=%d", resp.StatusCode)
+	}
+	checkProjectClosure(t, h, id, workflow.StatusPendingAcceptance)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json) VALUES ($1,$1,'snapshot-digest','','[]')`, id)
+	planExec(t, h.DB, "UPDATE delivery_v2_projects SET param_snapshot_id=$1 WHERE id=$1", id)
 	h.API("POST", path+"/actions/accept", map[string]any{}, 200, nil)
 	checkProjectClosure(t, h, id, workflow.StatusAccepted)
 }
