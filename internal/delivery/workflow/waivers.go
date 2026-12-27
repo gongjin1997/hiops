@@ -19,7 +19,31 @@ import (
 // legacy "failed" status. A waiver of a failed deployment never approves
 // its later health check. Only that check's own "waived" status does.
 func (it *PlanItem) checkFailed() bool {
-	return it.CheckStatus == "failed" && (!it.Waived || it.Action != ActionCheck && it.ExecutionStatus == execution.StatusFailed)
+	return checkNeedsDecision(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived)
+}
+
+func checkNeedsDecision(action, status, check string, waived bool) bool {
+	return check == "failed" && (!waived || action != ActionCheck && status == execution.StatusFailed)
+}
+
+// B21 applies to each plan item, not the project's failure count. Old
+// plans can contain the single-l spelling of cancelled.
+func canSkipItem(action, status string, waived bool) bool {
+	if action == ActionSkip || waived {
+		return false
+	}
+	switch status {
+	case execution.StatusPending, execution.StatusFailed, execution.StatusCancelled, "canceled":
+		return true
+	}
+	return false
+}
+
+func canWaiveItem(action, status, check string, waived bool) bool {
+	if action == ActionSkip || status == execution.StatusRunning {
+		return false
+	}
+	return !waived && status == execution.StatusFailed || checkNeedsDecision(action, status, check, waived)
 }
 
 type waiverItem struct {
@@ -167,8 +191,8 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 	}
 
 	skipped := target.action == ActionSkip || target.execStatus == execution.StatusSkipped
-	alreadyWaived := target.waived && (target.action == ActionCheck ||
-		!skipped && target.chkStatus != "failed" && (target.execStatus == execution.StatusFailed || target.chkStatus == "waived"))
+	waivable := canWaiveItem(target.action, target.execStatus, target.chkStatus, target.waived)
+	alreadyWaived := target.waived && (!skipped || target.action == ActionCheck) && !waivable
 	if mode == "skip" && skipped || mode == "waive" && alreadyWaived {
 		// A replay must not rewrite the original actor or reason.
 		if err := tx.Rollback(); err != nil {
@@ -179,10 +203,10 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 
 	var affectedDownstream []string
 	if mode == "skip" {
-		switch target.execStatus {
-		case execution.StatusPending, execution.StatusFailed, execution.StatusCancelled, "canceled":
-			// allowed by B21
-		default:
+		if target.waived {
+			return Project{}, &GateError{Status: http.StatusConflict, Message: "该计划项已豁免，请刷新工程后核对"}
+		}
+		if !canSkipItem(target.action, target.execStatus, target.waived) {
 			return Project{}, &GateError{
 				Status:  http.StatusConflict,
 				Message: fmt.Sprintf("只能跳过待执行、失败或已取消的计划项（当前状态：%s）", target.execStatus),
@@ -205,7 +229,7 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 		}
 	} else {
 		// B21: waive is ONLY allowed when execution_status == 'failed' or check_status == 'failed'.
-		if target.execStatus != execution.StatusFailed && target.chkStatus != "failed" {
+		if !waivable {
 			return Project{}, &GateError{
 				Status:  http.StatusConflict,
 				Message: fmt.Sprintf("只能豁免执行失败或检查失败的计划项（当前执行状态：%s，检查状态：%s）", target.execStatus, target.chkStatus),

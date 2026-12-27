@@ -2565,11 +2565,23 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 	if commandAllowedStatuses["retry"][proj.Status] && sum.UnconfirmedItems == 0 && (sum.FailedItems > 0 || proj.Status == StatusStopped && !pendingRemoval(proj.PlanItems)) {
 		actions = append(actions, "retry")
 	}
-	if sum.FailedItems > 0 && commandAllowedStatuses["skip"][proj.Status] {
-		actions = append(actions, "skip")
+	if commandAllowedStatuses["skip"][proj.Status] {
+		for i := range proj.PlanItems {
+			it := &proj.PlanItems[i]
+			if canSkipItem(it.Action, it.ExecutionStatus, it.Waived) {
+				actions = append(actions, "skip")
+				break
+			}
+		}
 	}
-	if (sum.FailedItems > 0 || sum.ChecksFailed > 0) && commandAllowedStatuses["waive"][proj.Status] {
-		actions = append(actions, "waive")
+	if commandAllowedStatuses["waive"][proj.Status] {
+		for i := range proj.PlanItems {
+			it := &proj.PlanItems[i]
+			if canWaiveItem(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived) {
+				actions = append(actions, "waive")
+				break
+			}
+		}
 	}
 	if sum.CanAccept && commandAllowedStatuses["accept"][proj.Status] {
 		actions = append(actions, "accept")
@@ -2669,6 +2681,9 @@ FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 ORDER BY seq ASC, 
 			&it.Waived, &it.WaiveReason, &it.WaivedBy, &wAt, &it.LastError, &it.DurationMS, &it.Reason, &sAt, &fAt, &it.PlanIssue,
 		); err != nil {
 			return nil, err
+		}
+		if it.ExecutionStatus == "canceled" {
+			it.ExecutionStatus = execution.StatusCancelled
 		}
 		_ = json.Unmarshal(diffCatsRaw, &it.DiffCategories)
 		_ = json.Unmarshal(depsRaw, &it.DependsOn)

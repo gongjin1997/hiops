@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -462,5 +463,53 @@ func TestDeliverySkipDependenciesPostgres(t *testing.T) {
  (SELECT count(*)=1 AND bool_and(jsonb_array_length(payload->'affectedDownstreamServices')=240)
  FROM delivery_v2_events WHERE event_type='item.skip' AND project_id='p')`).Scan(&ok); err != nil || !ok {
 		t.Fatalf("warnings, write count or event mismatch: ok=%t err=%v", ok, err)
+	}
+}
+
+func TestDeliverySkipEligibilityPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx, svc := t.Context(), h.Server.WorkflowService()
+	id, path := readyAcceptance(t, h, "跳过状态")
+	planExec(t, h.DB, "UPDATE delivery_v2_projects SET scenario='deploy',current_step='deploy_run' WHERE id=$1", id)
+	for _, tc := range []struct {
+		project, status string
+		waived, want    bool
+	}{
+		{"planned", "pending", false, true},
+		{"stopped", "cancelled", false, true},
+		{"stopped", "canceled", false, true},
+		{"failed", "failed", false, true},
+		{"failed", "failed", true, false},
+		{"pending_acceptance", "succeeded", false, false},
+		{"running", "pending", false, false},
+		{"stopped", "manual_intervention", false, false},
+		{"failed", "unconfirmed", false, false},
+	} {
+		t.Run(tc.project+"/"+tc.status, func(t *testing.T) {
+			planExec(t, h.DB, "UPDATE delivery_v2_projects SET status=$2 WHERE id=$1", id, tc.project)
+			planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install',execution_status=$2,waived=$3,check_status='pending' WHERE id=$1", id, tc.status, tc.waived)
+			p, err := svc.GetProject(ctx, h.EnvID, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.Contains(p.AllowedActions, "skip") != tc.want {
+				t.Errorf("skip want=%t got actions=%v", tc.want, p.AllowedActions)
+			}
+			if slices.Contains(p.AllowedActions, "waive") != (tc.status == "failed" && !tc.waived) {
+				t.Errorf("wrong waive action for %s: %v", tc.status, p.AllowedActions)
+			}
+			if tc.status == "canceled" && (p.PlanItems[0].ExecutionStatus != "cancelled" || p.Summary.FailedItems != 1) {
+				t.Errorf("legacy cancellation: status=%s failed=%d", p.PlanItems[0].ExecutionStatus, p.Summary.FailedItems)
+			}
+			want := http.StatusConflict
+			if tc.want {
+				want = http.StatusOK
+			}
+			resp := h.DoRaw(http.MethodPost, path+"/actions/skip", map[string]string{"planItemId": id}, nil)
+			resp.Body.Close()
+			if resp.StatusCode != want {
+				t.Errorf("skip command status=%d want=%d", resp.StatusCode, want)
+			}
+		})
 	}
 }
