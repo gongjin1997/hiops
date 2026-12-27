@@ -18,8 +18,6 @@ const row = (n: number) => ({
   envId: 'main',
   name: n === 1 ? '边界_100%' : '账号 ' + n,
   username: n <= 2 ? 'shared' : 'runner-' + n,
-  hasSecret: n === 1,
-  authKind: 'os_user',
   updatedAt: '2026-12-02T00:00:00Z',
 })
 const all = Array.from({ length: 201 }, (_, i) => row(201 - i))
@@ -226,21 +224,20 @@ it.each(['换搜索', '换人', '换环境', '撤写权', '撤读权', '换应�
   },
 )
 
-it.each(['环境', '页码', '总数', '同号', '标记', '附加凭据', '旧列表'])(
+it.each(['环境', '页码', '总数', '同号', '更新时间', '缺总数'])(
   '拒绝无效响应 %s，原值不进缓存',
   async (kind) => {
     const { client } = mount(() => {
       if (kind === '页码') return page([row(1)], 2, 21)
       if (kind === '总数') return page([row(1)], 1, 2)
       if (kind === '同号') return page([row(1), row(1)])
-      if (kind === '旧列表') return Response.json({ items: all.slice(0, 200) })
+      if (kind === '缺总数') return Response.json({ items: all.slice(0, 200) })
       return page([
         {
           ...row(1),
           ...{
             环境: { envId: 'lab' },
-            标记: { hasSecret: 'unsafe-marker' },
-            附加凭据: { secret: 'unsafe-marker' },
+            更新时间: { updatedAt: 1, description: 'unsafe-marker' },
           }[kind],
         },
       ])
@@ -271,7 +268,7 @@ it('只读成员点击同用户名记录时按原号重读，展示服务端详�
   expect(screen.queryByText('新建执行账号')).toBeNull()
 })
 
-it.each(['异环境', '异号', '包含凭据'])('拒绝账号详情 %s，异常字段不进入缓存', async (kind) => {
+it.each(['异环境', '异号'])('拒绝账号详情 %s，异常字段不进入缓存', async (kind) => {
   const { client } = mount((url) =>
     url.pathname === path
       ? page([row(1)])
@@ -281,7 +278,6 @@ it.each(['异环境', '异号', '包含凭据'])('拒绝账号详情 %s，异常
           ...{
             异环境: { envId: 'lab' },
             异号: { id: 'record-2' },
-            包含凭据: { secret: 'unsafe-marker' },
           }[kind],
         }),
   )

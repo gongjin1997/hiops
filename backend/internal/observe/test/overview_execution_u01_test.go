@@ -558,7 +558,7 @@ func u01CollectWithReceipt(t *testing.T, h *sampleproduct.ClusterHarness, envID 
 	node := local.Agents[0]
 	account := sampleproduct.CurrentOSUser(t)
 	base := "/api/v1/environments/" + envID + "/ops"
-	local.API("POST", base+"/accounts", map[string]any{"name": "u01-service", "username": account, "authKind": "os_user"}, 201, nil)
+	local.API("POST", base+"/accounts", map[string]any{"name": "u01-service", "username": account}, 201, nil)
 	dir := filepath.Join(node.ExchangeDir, local.EnvServer().LegacyAppID(), node.Environment, "collect")
 	sample := []byte("u01 synthetic exchange record\n")
 	if os.MkdirAll(dir, 0700) != nil || os.WriteFile(filepath.Join(dir, "report.txt"), sample, 0600) != nil {

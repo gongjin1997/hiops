@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -21,7 +20,6 @@ import (
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
-	"hiops/internal/keyring"
 	"hiops/internal/openapi"
 	"hiops/internal/ops/collect"
 	"hiops/internal/store"
@@ -42,9 +40,6 @@ func init() {
 					"id":          map[string]any{"type": "string"},
 					"name":        map[string]any{"type": "string"},
 					"username":    map[string]any{"type": "string"},
-					"authKind":    map[string]any{"type": "string", "enum": []string{"os_user", "password", "ssh_key"}},
-					"secret":      map[string]any{"type": "string", "writeOnly": true},
-					"hasSecret":   map[string]any{"type": "boolean"},
 					"description": map[string]any{"type": "string"},
 				},
 			},
@@ -56,7 +51,7 @@ func init() {
 			"POST /environments/{project}/ops/file-dispatch":                               {SuccessStatus: "202", ResponseSchema: "ExecutionRun"},
 			"POST /environments/{project}/ops/accounts":                                    {SuccessStatus: "201"},
 			"GET /environments/{project}/ops/accounts": {
-				Description: "无分页条件时保留原前 200 条。指定 page、pageSize 或 q 查询管理记录及筛选总数，同用户名按各自编号列出。",
+				Description: "分页列出执行账号和总数，同用户名按各自编号列出。",
 				QueryParameters: []map[string]any{
 					{"name": "page", "in": "query", "description": "页码", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 100000, "default": 1}},
 					{"name": "pageSize", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
@@ -91,14 +86,12 @@ func NewService(opts Options) *Service {
 	return &Service{Options: opts}
 }
 
-// ExecutionAccountView is returned by GET /ops/accounts (writeOnly secret redacted!).
+// ExecutionAccountView is a system user that jobs may run as. The node switches to it, so there is no credential.
 type ExecutionAccountView struct {
 	ID          string    `json:"id"`
 	EnvID       string    `json:"envId"`
 	Name        string    `json:"name"`
 	Username    string    `json:"username"`
-	AuthKind    string    `json:"authKind"`
-	HasSecret   bool      `json:"hasSecret"`
 	Description string    `json:"description,omitempty"`
 	CreatedBy   string    `json:"createdBy,omitempty"`
 	UpdatedAt   time.Time `json:"updatedAt"`
@@ -369,9 +362,9 @@ func (s *Service) handleFileCollect(w http.ResponseWriter, r *http.Request) {
 // distinguishes a real zero after filtering from an absent legacy total.
 type ExecutionAccountPage struct {
 	Items    []ExecutionAccountView `json:"items" required:"true" label:"执行账号记录"`
-	Total    *int64                 `json:"total,omitempty" label:"筛选后的记录总数"`
-	Page     int                    `json:"page,omitempty" label:"页码"`
-	PageSize int                    `json:"pageSize,omitempty" label:"每页条数"`
+	Total    int64                  `json:"total" required:"true" label:"筛选后的记录总数"`
+	Page     int                    `json:"page" required:"true" label:"页码"`
+	PageSize int                    `json:"pageSize" required:"true" label:"每页条数"`
 }
 
 func (s *Service) handleListAccounts(w http.ResponseWriter, r *http.Request) {
@@ -394,16 +387,11 @@ func (s *Service) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	paged := values.Has("page") || values.Has("pageSize") || values.Has("q")
-	p := httpx.PageParams{Page: 1, PageSize: httpx.MaxPageSize}
-	if paged {
-		var ok bool
-		p, ok = httpx.ReadPageParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
-		if !ok {
-			return
-		}
+	p, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
+	if !ok {
+		return
 	}
-	page, err := s.readAccounts(r.Context(), r.PathValue("project"), p, paged)
+	page, err := s.readAccounts(r.Context(), r.PathValue("project"), p)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -411,12 +399,11 @@ func (s *Service) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
-// Never load credential material into the list or detail response.
-const accountColumns = `SELECT id,env_id,name,username,auth_kind,secret_enc<>'',description,created_by,updated_at`
+const accountColumns = `SELECT id,env_id,name,username,description,created_by,updated_at`
 
 func scanAccount(row interface{ Scan(...any) error }) (ExecutionAccountView, error) {
 	var a ExecutionAccountView
-	err := row.Scan(&a.ID, &a.EnvID, &a.Name, &a.Username, &a.AuthKind, &a.HasSecret, &a.Description, &a.CreatedBy, &a.UpdatedAt)
+	err := row.Scan(&a.ID, &a.EnvID, &a.Name, &a.Username, &a.Description, &a.CreatedBy, &a.UpdatedAt)
 	return a, err
 }
 
@@ -446,27 +433,20 @@ func (s *Service) handleGetAccount(w http.ResponseWriter, r *http.Request) {
 
 // Read the total and rows from one snapshot, even when the requested page
 // is past the end. Candidates intentionally have different identity rules.
-func (s *Service) readAccounts(ctx context.Context, env string, p httpx.PageParams, paged bool) (ExecutionAccountPage, error) {
+func (s *Service) readAccounts(ctx context.Context, env string, p httpx.PageParams) (ExecutionAccountPage, error) {
 	const scope = ` FROM ops_execution_accounts WHERE env_id=$1 AND deleted_at IS NULL AND
  ($2='' OR strpos(lower(name),lower($2))>0 OR strpos(lower(username),lower($2))>0)`
 	result := ExecutionAccountPage{Items: make([]ExecutionAccountView, 0, p.PageSize)}
-	query := s.ControlDB.QueryContext
-	var tx *sql.Tx
-	if paged {
-		var err error
-		tx, err = s.ControlDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-		if err != nil {
-			return result, err
-		}
-		defer tx.Rollback()
-		query = tx.QueryContext
-		var total int64
-		if err = tx.QueryRowContext(ctx, "SELECT count(*)"+scope, env, p.Query).Scan(&total); err != nil {
-			return result, err
-		}
-		result.Total, result.Page, result.PageSize = &total, p.Page, p.PageSize
+	tx, err := s.ControlDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return result, err
 	}
-	rows, err := query(ctx, accountColumns+
+	defer tx.Rollback()
+	if err = tx.QueryRowContext(ctx, "SELECT count(*)"+scope, env, p.Query).Scan(&result.Total); err != nil {
+		return result, err
+	}
+	result.Page, result.PageSize = p.Page, p.PageSize
+	rows, err := tx.QueryContext(ctx, accountColumns+
 		scope+` ORDER BY created_at DESC,id DESC LIMIT $3 OFFSET $4`, env, p.Query, p.PageSize, p.Offset())
 	if err != nil {
 		return result, err
@@ -482,10 +462,7 @@ func (s *Service) readAccounts(ctx context.Context, env string, p httpx.PagePara
 	if err = rows.Err(); err != nil {
 		return result, err
 	}
-	if tx != nil {
-		err = tx.Commit()
-	}
-	return result, err
+	return result, tx.Commit()
 }
 
 func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
@@ -500,10 +477,6 @@ func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(req.Name)
 	username := strings.TrimSpace(req.Username)
-	authKind := strings.TrimSpace(req.AuthKind)
-	if authKind == "" {
-		authKind = "os_user"
-	}
 	desc := strings.TrimSpace(req.Description)
 	var fe httpx.FieldErrors
 	if name == "" {
@@ -516,11 +489,6 @@ func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 	} else if !utf8.ValidString(username) || strings.ContainsRune(username, 0) {
 		fe.Add("username", "系统用户名包含无效字符")
 	}
-	switch authKind {
-	case "os_user", "password", "ssh_key":
-	default:
-		fe.Add("authKind", "凭据类型仅支持 os_user、password 或 ssh_key")
-	}
 	if !utf8.ValidString(desc) || strings.ContainsRune(desc, 0) {
 		fe.Add("description", "说明包含无效字符")
 	}
@@ -530,24 +498,11 @@ func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	envID := r.PathValue("project")
 	id := store.UID()
-	var secretEnc string
-	if strings.TrimSpace(req.Secret) != "" {
-		if strings.TrimSpace(s.CredentialKey) == "" {
-			httpx.Fail(w, http.StatusInternalServerError, "平台未配置凭据加密密钥")
-			return
-		}
-		sealed, err := keyring.SealCredential(s.CredentialKey, "ops_account:"+envID+":"+id, req.Secret)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		secretEnc = "sealed:" + base64.StdEncoding.EncodeToString(sealed)
-	}
 	now := time.Now().UTC()
 	if _, err := s.ControlDB.ExecContext(r.Context(), `INSERT INTO ops_execution_accounts(
- id, env_id, name, username, auth_kind, secret_enc, description, created_by, created_at, updated_at
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)`,
-		id, envID, name, username, authKind, secretEnc, desc, actor.ID, now); err != nil {
+ id, env_id, name, username, description, created_by, created_at, updated_at
+) VALUES($1,$2,$3,$4,$5,$6,$7,$7)`,
+		id, envID, name, username, desc, actor.ID, now); err != nil {
 		var pgErr *pq.Error
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			httpx.Fail(w, http.StatusConflict, "执行账号名称已存在")
@@ -556,14 +511,12 @@ func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	s.recordEnvAudit(r.Context(), envID, actor, "ops.account.create", id, map[string]any{"name": name, "username": username, "authKind": authKind})
+	s.recordEnvAudit(r.Context(), envID, actor, "ops.account.create", id, map[string]any{"name": name, "username": username})
 	httpx.WriteJSON(w, http.StatusCreated, ExecutionAccountView{
 		ID:          id,
 		EnvID:       envID,
 		Name:        name,
 		Username:    username,
-		AuthKind:    authKind,
-		HasSecret:   secretEnc != "",
 		Description: desc,
 		CreatedBy:   actor.ID,
 		UpdatedAt:   now,
@@ -581,8 +534,8 @@ func (s *Service) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusNotFound, "执行账号不存在")
 		return
 	}
-	// D61: keep the row for history and audit; clear the secret, free the name.
-	res, err := s.ControlDB.ExecContext(r.Context(), `UPDATE ops_execution_accounts SET deleted_at=now(), deleted_by=$3, secret_enc=''
+	// D61: keep the row for history and audit, free the name.
+	res, err := s.ControlDB.ExecContext(r.Context(), `UPDATE ops_execution_accounts SET deleted_at=now(), deleted_by=$3
  WHERE env_id=$1 AND id=$2 AND deleted_at IS NULL`, envID, id, actor.ID)
 	if err != nil {
 		httpx.InternalError(w, err)

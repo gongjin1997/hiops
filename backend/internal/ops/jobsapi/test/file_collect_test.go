@@ -150,7 +150,7 @@ func TestOpsCollectProductionPostgres(t *testing.T) {
 func collectAccount(t *testing.T, h *sampleproduct.ClusterHarness, username string) string {
 	t.Helper()
 	var record struct{ ID string }
-	collectRequest(t, h, "POST", "/api/v1/environments/"+h.EnvID+"/ops/accounts", collectMap{"name": "test-service", "username": username, "authKind": "os_user"}, nil, 201, &record)
+	collectRequest(t, h, "POST", "/api/v1/environments/"+h.EnvID+"/ops/accounts", collectMap{"name": "test-service", "username": username}, nil, 201, &record)
 	return record.ID
 }
 

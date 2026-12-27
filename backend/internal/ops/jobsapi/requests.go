@@ -6,8 +6,6 @@ import "hiops/internal/execution"
 type CreateOpsAccountRequest struct {
 	Name        string `json:"name" label:"账号名称" required:"true" minLength:"1"`
 	Username    string `json:"username" label:"系统用户名" required:"true" minLength:"1"`
-	AuthKind    string `json:"authKind,omitempty" label:"凭据类型" desc:"认证方式，留空默认 os_user" enum:"os_user,password,ssh_key"`
-	Secret      string `json:"secret,omitempty" label:"凭据内容" desc:"仅写入不回显，加密存储" writeOnly:"true"`
 	Description string `json:"description,omitempty" label:"说明"`
 }
 

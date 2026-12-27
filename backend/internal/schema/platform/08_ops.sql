@@ -1,13 +1,11 @@
 -- 运维作业里全平台共用的部分。
 
--- 执行账号，口令和私钥加密。
+-- 执行账号：作业在主机上用哪个系统用户跑。
 CREATE TABLE ops_execution_accounts (
  id text PRIMARY KEY,
  env_id text NOT NULL,
  name text NOT NULL,
  username text NOT NULL,
- auth_kind text NOT NULL DEFAULT 'os_user' CHECK (auth_kind IN ('os_user','password','ssh_key')),
- secret_enc text NOT NULL DEFAULT '',
  description text NOT NULL DEFAULT '',
  created_by text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now(),

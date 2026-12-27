@@ -911,11 +911,8 @@ export interface CreateHostUsageRequest {
 }
 
 export interface CreateOpsAccountRequest {
-  authKind?: "os_user" | "password" | "ssh_key";
   description?: string;
   name: string;
-  /** @writeOnly */
-  secret?: string;
   username: string;
 }
 
@@ -1479,17 +1476,15 @@ export interface Event {
 
 export interface ExecutionAccountPage {
   items: ExecutionAccountView[];
-  page?: number;
-  pageSize?: number;
-  total?: number;
+  page: number;
+  pageSize: number;
+  total: number;
 }
 
 export interface ExecutionAccountView {
-  authKind: string;
   createdBy?: string;
   description?: string;
   envId: string;
-  hasSecret: boolean;
   id: string;
   name: string;
   updatedAt: string;
@@ -2547,13 +2542,9 @@ export interface OpsCommandRequest {
 }
 
 export interface OpsExecutionAccount {
-  authKind?: "os_user" | "password" | "ssh_key";
   description?: string;
-  hasSecret?: boolean;
   id?: string;
   name?: string;
-  /** @writeOnly */
-  secret?: string;
   username?: string;
 }
 

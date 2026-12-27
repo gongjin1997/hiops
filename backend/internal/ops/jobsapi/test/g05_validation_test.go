@@ -510,7 +510,7 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 		label, path, body string
 		want              int
 	}{
-		{"accountOK", account, `{"name":"lab","username":"runner","authKind":"password","secret":"PRIVATE_FORM_SENTINEL","legacy":true}`, 201},
+		{"accountOK", account, `{"name":"lab","username":"runner"}`, 201},
 		{"executionOK", run, `{"envId":"other","actor":"spoof","actorType":"spoof","kind":"template","steps":[{"stepKey":"x","executorType":"startStep"}]}`, 202},
 		{"commandOK", command, `{"hosts":["lab-host"],"scriptDigest":"fixture","policy":{"retryCount":1},"legacy":true}`, 202},
 	} {
@@ -526,9 +526,8 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 			}
 		} else {
 			var a jobsapi.ExecutionAccountView
-			var sealed string
-			if json.Unmarshal(first, &a) != nil || !a.HasSecret || a.ID == "" || db.QueryRow("SELECT secret_enc FROM ops_execution_accounts WHERE id=$1", a.ID).Scan(&sealed) != nil || !strings.HasPrefix(sealed, "sealed:") || strings.Contains(sealed, marker) {
-				t.Fatal("account credential")
+			if json.Unmarshal(first, &a) != nil || a.ID == "" || a.Username != "runner" {
+				t.Fatal("account")
 			}
 		}
 	}

@@ -117,44 +117,31 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 		t.Fatalf("expected dispatched file content on agent exchange dir, got %q err=%v", string(landed), err)
 	}
 
-	// 3) Execution accounts: secret encrypted in DB & never echoed in GET!
-	const secretVal = "SuperSecretOpsPass#2026!"
+	// 3) Execution accounts
 	var acct jobsapi.ExecutionAccountView
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/accounts", map[string]any{
 		"name":        "部署执行账号",
 		"username":    "hiops-deploy",
-		"authKind":    "password",
-		"secret":      secretVal,
 		"description": "标准运维执行账号",
 	}, http.StatusCreated, &acct)
-	if !acct.HasSecret {
-		t.Fatalf("expected hasSecret=true, got %+v", acct)
-	}
-	var encInDB string
-	if err := h.DB.QueryRowContext(ctx, `SELECT secret_enc FROM ops_execution_accounts WHERE id=$1`, acct.ID).Scan(&encInDB); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(encInDB, "sealed:") || strings.Contains(encInDB, secretVal) {
-		t.Fatalf("expected sealed encrypted secret in DB, got %q", encInDB)
-	}
 	var listResp struct {
 		Items []jobsapi.ExecutionAccountView `json:"items"`
 	}
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/ops/accounts", nil, http.StatusOK, &listResp)
-	if len(listResp.Items) != 1 || !listResp.Items[0].HasSecret {
-		t.Fatalf("expected 1 listed account with hasSecret=true, got %+v", listResp.Items)
+	if len(listResp.Items) != 1 || listResp.Items[0].ID != acct.ID {
+		t.Fatalf("expected the new account in the list, got %+v", listResp.Items)
 	}
 	h.API(http.MethodDelete, "/api/v1/environments/"+h.EnvID+"/ops/accounts/"+acct.ID, nil, http.StatusOK, nil)
 
-	// D61: the row stays with who and when, the sealed secret is cleared, the
-	// list no longer shows it, a second delete finds nothing, the name is free.
+	// D61: the row stays with who and when, the list
+	// no longer shows it, a second delete finds nothing, the name is free.
 	var deletedAt sql.NullTime
-	var deletedBy, encAfter string
-	if err := h.DB.QueryRowContext(ctx, `SELECT deleted_at, deleted_by, secret_enc FROM ops_execution_accounts WHERE id=$1`, acct.ID).Scan(&deletedAt, &deletedBy, &encAfter); err != nil {
+	var deletedBy string
+	if err := h.DB.QueryRowContext(ctx, `SELECT deleted_at, deleted_by FROM ops_execution_accounts WHERE id=$1`, acct.ID).Scan(&deletedAt, &deletedBy); err != nil {
 		t.Fatalf("deleted account row should stay: %v", err)
 	}
-	if !deletedAt.Valid || deletedBy == "" || deletedBy != acct.CreatedBy || encAfter != "" {
-		t.Fatalf("expected deleted_at, deleted_by=%q and a cleared secret, got at=%v by=%q cleared=%v", acct.CreatedBy, deletedAt, deletedBy, encAfter == "")
+	if !deletedAt.Valid || deletedBy == "" || deletedBy != acct.CreatedBy {
+		t.Fatalf("expected deleted_at and deleted_by=%q, got at=%v by=%q", acct.CreatedBy, deletedAt, deletedBy)
 	}
 	var afterDelete struct {
 		Items []jobsapi.ExecutionAccountView `json:"items"`
@@ -168,7 +155,7 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/accounts", map[string]any{
 		"name": "部署执行账号", "username": "hiops-deploy",
 	}, http.StatusCreated, &again)
-	if again.ID == "" || again.ID == acct.ID || again.HasSecret {
+	if again.ID == "" || again.ID == acct.ID {
 		t.Fatalf("expected a new account under the freed name, got %+v", again)
 	}
 }
