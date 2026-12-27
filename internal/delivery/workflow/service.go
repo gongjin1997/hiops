@@ -1539,7 +1539,8 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 
 func (s *Service) applyVerifyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execution.Run) error {
 	projectID := strings.TrimSpace(run.SourceRef)
-	if projectID == "" {
+	if projectID == "" || run.EnvID == "" || run.ID == "" ||
+		(!execution.IsTerminalStatus(run.Status) && run.Status != execution.StatusManualIntervention) {
 		return nil
 	}
 	proj, err := s.lockProjectRowTx(ctx, tx, run.EnvID, projectID)
@@ -1552,49 +1553,27 @@ func (s *Service) applyVerifyRunTerminalTx(ctx context.Context, tx *sql.Tx, run 
 	if proj.VerifyRunID != run.ID || (proj.Status != StatusVerifying && proj.Status != StatusVerifyFailed) {
 		return nil
 	}
-	var failedChecks, passedChecks, unconfigChecks int
-	rows, err := tx.QueryContext(ctx, `SELECT check_status, waived, action FROM delivery_v2_plan_items WHERE project_id=$1`, projectID)
-	if err != nil {
+	// Once the run ends, an unfinished check is a missing result, even if
+	// the kernel reports success. Match computeProjectSummary for exemptions.
+	var total, passedChecks, unconfigChecks int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*),
+ count(*) FILTER (WHERE check_status IN ('passed','waived') OR (check_status='failed' AND waived)),
+ count(*) FILTER (WHERE check_status='unconfigured')
+ FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 AND action<>'skip'`,
+		run.EnvID, projectID).Scan(&total, &passedChecks, &unconfigChecks); err != nil {
 		return err
 	}
-	for rows.Next() {
-		var cs, act string
-		var waived bool
-		if err := rows.Scan(&cs, &waived, &act); err != nil {
-			rows.Close()
-			return err
-		}
-		if act == ActionSkip {
-			continue
-		}
-		switch cs {
-		case "passed", "waived":
-			passedChecks++
-		case "unconfigured":
-			unconfigChecks++
-		case "failed":
-			if !waived {
-				failedChecks++
-			} else {
-				passedChecks++
-			}
-		default:
-			if !execution.IsSuccessLikeStatus(run.Status) {
-				failedChecks++
-			}
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-
+	failedChecks := total - passedChecks - unconfigChecks
 	nextStatus := StatusPendingAcceptance
 	nextStep := "accept"
-	if failedChecks > 0 || !execution.IsSuccessLikeStatus(run.Status) {
+	if total == 0 || failedChecks > 0 || !execution.IsSuccessLikeStatus(run.Status) {
 		nextStatus = StatusVerifyFailed
 		nextStep = "verify"
+	}
+	// Reconciliation may replay the same terminal callback. Keep the
+	// previous failure, but allow a late completed check to resolve it.
+	if proj.Status == nextStatus {
+		return nil
 	}
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, current_step=$4, updated_at=now()
