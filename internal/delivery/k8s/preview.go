@@ -77,7 +77,7 @@ func missingParameters(raw string, params map[string]string) []missingParameter 
 		last, col := 0, 1
 		for _, m := range manifestParamPlaceholderRe.FindAllStringSubmatchIndex(line, -1) {
 			key := line[m[2]:m[3]]
-			if value, ok := params[key]; ok && strings.TrimSpace(value) != "" {
+			if _, ok := manifestParamValue(params, key); ok {
 				continue
 			}
 			col += utf8.RuneCountInString(line[last:m[0]])

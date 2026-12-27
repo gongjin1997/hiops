@@ -66,18 +66,19 @@ func ResourceCollectionPath(kind, ns string) (string, error) {
 
 var manifestParamPlaceholderRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
+func manifestParamValue(params map[string]string, key string) (string, bool) {
+	value := params[key]
+	return value, strings.TrimSpace(value) != ""
+}
+
 // SubstituteManifestParams replaces every ${KEY} placeholder with values from params.
 // Missing keys fail closed and are reported in deterministic order (P5-20 #4 / B24).
 func SubstituteManifestParams(raw string, params map[string]string) (string, error) {
 	var missing []string
 	seenMissing := map[string]bool{}
 	replaced := manifestParamPlaceholderRe.ReplaceAllStringFunc(raw, func(match string) string {
-		sub := manifestParamPlaceholderRe.FindStringSubmatch(match)
-		if len(sub) < 2 {
-			return match
-		}
-		key := sub[1]
-		if val, ok := params[key]; ok {
+		key := match[2 : len(match)-1] // The regexp already matched ${KEY}.
+		if val, ok := manifestParamValue(params, key); ok {
 			return val
 		}
 		if !seenMissing[key] {
@@ -88,7 +89,7 @@ func SubstituteManifestParams(raw string, params map[string]string) (string, err
 	})
 	if len(missing) > 0 {
 		sort.Strings(missing)
-		return "", fmt.Errorf("容器清单引用了未定义的参数：%s", strings.Join(missing, "、"))
+		return "", fmt.Errorf("容器清单引用了未定义或为空的参数：%s", strings.Join(missing, "、"))
 	}
 	return replaced, nil
 }
@@ -159,6 +160,16 @@ func RenderManifests(rawYAML []byte, opts RenderOptions) (RenderedBundle, error)
 	if err != nil {
 		return RenderedBundle{}, err
 	}
+	bundle, err := renderSubstituted(substituted, opts)
+	if err != nil && manifestParamPlaceholderRe.Match(rawYAML) {
+		// Parser diagnostics can quote the expanded input. Plan issues
+		// and execution records may only contain the parameter names.
+		return RenderedBundle{}, errors.New("代入参数后容器清单无效，请核对参数值、YAML 格式与资源类型")
+	}
+	return bundle, err
+}
+
+func renderSubstituted(substituted string, opts RenderOptions) (RenderedBundle, error) {
 	docs, err := ParseMultiYAMLManifest([]byte(substituted))
 	if err != nil {
 		return RenderedBundle{}, err
