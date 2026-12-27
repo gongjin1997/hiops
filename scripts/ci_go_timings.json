@@ -70,7 +70,7 @@
   },
   "split": {
     "hiops/internal/app/test": 2,
-    "hiops/internal/delivery/workflow/test": 2
+    "hiops/internal/delivery/workflow/test": 4
   },
   "tests": {
     "hiops/internal/app/test": {

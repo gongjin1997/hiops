@@ -1,6 +1,7 @@
 """Tests for scripts/ci_shard.py. Run: python3 -B scripts/test_ci_shard.py"""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -195,6 +196,27 @@ class InputTest(unittest.TestCase):
             self.assertIn(pkg, seconds)
         for pkg in tests:
             self.assertIn(pkg, split)
+
+    def test_configured_parts_cover_package_sources(self):
+        root = Path(__file__).resolve().parent.parent
+        _, split, weights = ci_shard.load_table(ci_shard.TIMINGS)
+        for pkg, parts in split.items():
+            with self.subTest(package=pkg):
+                folder = root / pkg.removeprefix("hiops/")
+                names = ci_shard.test_names(p.read_text(encoding="utf-8") for p in folder.glob("*_test.go"))
+                self.assertGreaterEqual(len(names), parts)
+                # Run the actual filters against the package and one name
+                # missed by the scanner. Only the last part should pick it up.
+                expected = [*names, "TestNotInSourceScan"]
+                selected = []
+                for i in range(1, parts + 1):
+                    flag, pattern = ci_shard.part_flags(names, i, parts, weights.get(pkg))
+                    rx = re.compile(pattern)
+                    group = [name for name in expected if bool(rx.fullmatch(name)) == (flag == "-run")]
+                    self.assertTrue(group)
+                    self.assertEqual("TestNotInSourceScan" in group, i == parts)
+                    selected.extend(group)
+                self.assertCountEqual(selected, expected)
 
 
 if __name__ == "__main__":
