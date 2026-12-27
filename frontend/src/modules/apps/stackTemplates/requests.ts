@@ -1,14 +1,9 @@
+import { hasUnsupportedType } from '../stepInputs'
 import { useQuery } from '@tanstack/react-query'
 import { envApi } from '@/lib/env'
 import { api } from '@/lib/request/client'
 import { appsKeys, type DeployTemplate, type TemplateStep } from '../api'
-import {
-  hasCommon,
-  hasRevision,
-  templateOptions,
-  useAppId,
-  validVersion,
-} from '../versions/requests'
+import { hasRevision, templateOptions, useAppId, validVersion } from '../versions/requests'
 import M from './messages.json'
 
 type Scoped = { envId?: string; environmentId?: string; appId?: string }
@@ -119,6 +114,6 @@ export async function checkCurrent(
     !signal.aborted &&
     inScope(row, env, app) &&
     row.revision === choice.revision &&
-    !hasCommon(row.steps)
+    !hasUnsupportedType(row.steps)
   )
 }

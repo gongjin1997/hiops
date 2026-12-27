@@ -252,16 +252,58 @@ it('版本模板只能以已存参数另存，另存错误保留字段路径', a
   expect(sent[0].body).not.toHaveProperty('parameters')
 })
 
-it('导入旧格式原样发送，保留后端字段路径', async () => {
+function importText(text: () => Promise<string>) {
+  fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [{ text }] } })
+}
+
+it('列表导入提取模板内容，不携带文件编号、只读标记和修订，保留后端字段路径', async () => {
   mount('templates', (path) =>
-    path.endsWith('/import') ? failure('stepParams[0].value') : undefined,
+    path.endsWith('/import') ? failure('parameters[0].defaultValue') : undefined,
   )
-  const old = { amName: '旧模板', stepParams: [{ name: 'flag', type: 'boolean', value: 'yes' }] }
-  const file = { text: async () => JSON.stringify(old) }
-  fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [file] } })
-  await screen.findByText(/stepParams\[0\].value/)
-  expect(sent[0].body).toEqual({ template: old })
-  expect(screen.queryByText('所选文件不是有效的部署模板文件')).toBeNull()
+  const content = {
+    name: '新模板',
+    version: 'v2',
+    steps: [step],
+    parameters: [{ key: 'flag', type: 'bool', defaultValue: 'yes' }],
+    description: '样例',
+  }
+  const file = {
+    formatVersion: 2,
+    template: {
+      ...content,
+      id: 'source',
+      readOnly: true,
+      revision: 'old',
+      sourceVersionId: 'other',
+    },
+  }
+  importText(async () => '\uFEFF' + JSON.stringify(file))
+  await screen.findByText(/parameters\[0\].defaultValue/)
+  expect(sent.map((s) => s.body)).toEqual([{ template: content }])
+})
+
+it.each([
+  '{"name":"x","steps":[{"type":"startStep","stepId":9007199254740993}]}',
+  '{"name":"x","steps":[{"type":"unknown","disable":true}]}',
+  '{"name":"x","steps":[{"stepType":"common"}]}',
+  '{"name":"x","steps":[]}',
+  '{"name":"x","steps":[{"type":"startStep","stepType":"startStep"}]}',
+])('列表导入拒绝不完整、类型不支持或会丢精度的文件 %#', async (raw) => {
+  mount('templates')
+  await act(async () => importText(async () => raw))
+  expect(sent).toEqual([])
+})
+
+it('离开列表后完成的文件读取不提交', async () => {
+  const router = mount('templates')
+  let done!: (value: string) => void
+  const file = new Promise<string>((resolve) => {
+    done = resolve
+  })
+  importText(() => file)
+  await act(() => router.navigate('/console/env/a/apps/templates/t/edit'))
+  await act(async () => done(JSON.stringify(tpl)))
+  expect(sent).toEqual([])
 })
 
 it('必填布尔不静默填否，显式 false 满足必填并覆盖 true', async () => {

@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { envApi, envHref, useCurrentEnvironment } from '@/lib/env'
 import { api, enc, newIdempotencyKey, type RequestOptions } from '@/lib/request/client'
 import { appsKeys, type DeployTemplate, type TemplateParam, type TemplateStep } from '../api'
+import { hasUnsupportedType } from '../stepInputs'
 import L from './messages.json'
 
 export type TemplateVersion = {
@@ -36,8 +37,6 @@ export type Draft = {
 export type VersionEdit = Draft & { expectedRevision: string; baseVersion: string }
 export type Selection = { version?: string; revision?: string }
 
-export const hasCommon = (steps?: TemplateStep[]) =>
-  !!steps?.some((s) => s.type?.trim().toLowerCase() === 'common')
 export const product = (row?: { readOnly?: boolean; sourceVersionId?: string }) =>
   !!(row?.readOnly || row?.sourceVersionId)
 export const hasRevision = (value: unknown): value is string =>
@@ -159,7 +158,7 @@ export async function createVersion(
     !hasRevision(edit.expectedRevision) ||
     !edit.baseVersion ||
     !validVersion(edit.version) ||
-    hasCommon(edit.steps)
+    hasUnsupportedType(edit.steps)
   )
     throw new Error(L.unverified)
   const saved = await api.post<DeployTemplate>(path(env, id) + '/versions', edit, {

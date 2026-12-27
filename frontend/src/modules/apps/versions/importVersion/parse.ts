@@ -1,3 +1,4 @@
+import { editableType } from '../../stepInputs'
 import { hostAction } from '../../hostOperations/declarations'
 import type { TemplateParam, TemplateStep } from '../../api'
 import V from '../messages.json'
@@ -78,7 +79,7 @@ export type Imported = {
   description: string
 }
 
-export function parseTemplate(text: string): Imported {
+function readTemplate(text: string) {
   let data: unknown
   // JSON 数字进入浏览器后可能已被舍入。整个文件检查通过后才允许预览和提交。
   let unsafe = false
@@ -116,11 +117,29 @@ export function parseTemplate(text: string): Imported {
       [step, step.config].some((v) => object(v) && ('password' in v || 'passwordSet' in v))
     )
       throw new Error(L.invalid)
-    if (type.trim().toLowerCase() === 'common') throw new Error(V.common)
+    if (!editableType(type)) throw new Error(V.unsupported)
   }
   const description = tpl.description ?? tpl.descInfo ?? ''
   const version = tpl.version ?? tpl.amVersion ?? ''
   if (typeof description !== 'string' || typeof version !== 'string') throw new Error(L.invalid)
   // 文件中的编号、修订、名称、归属及读写标记均不能作为目标凭据。
-  return { version, steps, parameters: parameters(tpl), description }
+  const content: Imported = { version, steps, parameters: parameters(tpl), description }
+  return { name: tpl.name ?? tpl.amName, content }
+}
+
+export function parseTemplate(text: string) {
+  return readTemplate(text).content
+}
+
+export function parseNewTemplate(text: string) {
+  const { name, content } = readTemplate(text)
+  if (typeof name !== 'string' || !name.trim()) throw new Error(L.invalid)
+  return { ...content, name: name.trim() }
+}
+
+export function importError(error: unknown, fallback = L.invalid) {
+  return error instanceof Error &&
+    [L.legacy, L.invalidParams, L.unsafe, V.unsupported].includes(error.message)
+    ? error.message
+    : fallback
 }

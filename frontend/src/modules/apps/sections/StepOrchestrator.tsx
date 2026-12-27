@@ -18,15 +18,12 @@ import type { ApiStepState } from '../apiStep/useApiStep'
 import L from '../apiStep/messages.json'
 import { ConfigUpdateFields } from './ConfigUpdateFields'
 import Q from '../configMessages.json'
-import { CommonPanel } from '../commonStep/Panel'
-import { common } from '../commonStep/plan'
-import G from '../commonStep/messages.json'
 import { fixPath, hostAction, initialConfig, unique } from '../hostOperations/declarations'
 import { HostActionNotice } from '../hostOperations/RegistrationGuidance'
 import { group } from '../hostOperations/validate'
 import O from '../hostOperations/messages.json'
 import { StepLibrary } from './StepLibrary'
-import { custom } from '../legacySteps/model'
+import { custom, oldType } from '../legacySteps/model'
 import W from '../legacySteps/messages.json'
 import { StepFields } from './StepFields'
 import { declaredFields, editableType, fieldError, fieldPath } from '../stepInputs'
@@ -67,7 +64,6 @@ export interface StepOrchestratorProps {
   onChange: (next: TemplateStep[]) => void
   readOnly?: boolean
   allowInsertComponent?: boolean
-  onConvert?: (next: TemplateStep[]) => void
   errors?: FieldError[]
   reserved?: string[]
 }
@@ -82,7 +78,6 @@ export function StepOrchestrator({
   onChange,
   readOnly,
   allowInsertComponent = true,
-  onConvert,
   errors = [],
   reserved = [],
 }: StepOrchestratorProps) {
@@ -99,8 +94,7 @@ export function StepOrchestrator({
   const state = configState ?? fallback
   const apiReady = apiState && !apiState.problem
   const protectedStep = (st: TemplateStep) =>
-    custom(st) ||
-    common(st) ||
+    oldType(st) ||
     state.protectedStep(st) ||
     (st.type === SEND && (!apiState || !!apiState.guard(st)))
   const editor = useRef<HTMLDivElement>(null)
@@ -138,7 +132,7 @@ export function StepOrchestrator({
   })
 
   const addStep = (type: string, displayName: string) => {
-    if (readOnly || type === 'common' || (hostAction(type) && !unique(registry, type))) return
+    if (readOnly || !editableType(type) || (hostAction(type) && !unique(registry, type))) return
     let nextNum = steps.length + 1
     let key = `step-${nextNum}`
     const used = new Set([...reserved, ...keyed.map((x) => x.key)])
@@ -159,8 +153,7 @@ export function StepOrchestrator({
   }
 
   const insertComponent = (comp: ComponentRecord, added: TemplateStep[]) => {
-    if (!canInsert || added.some((st) => common(st) || custom(st) || reserved.includes(st.key)))
-      return
+    if (!canInsert || added.some((st) => oldType(st) || reserved.includes(st.key))) return
     onChange([...keyed.slice(0, position), ...added, ...keyed.slice(position)])
     setSelectedIdx(position + added.length - 1)
     setCompOpen(false)
@@ -178,18 +171,10 @@ export function StepOrchestrator({
   const canSwap = (first: number) => {
     const a = keyed[first]
     const b = keyed[first + 1]
-    return (
-      a &&
-      b &&
-      !common(a) &&
-      !custom(a) &&
-      !common(b) &&
-      !custom(b) &&
-      !b.dependsOn?.includes(a.key)
-    )
+    return a && b && !oldType(a) && !oldType(b) && !b.dependsOn?.includes(a.key)
   }
   const updateActive = (patch: Partial<TemplateStep>) => {
-    if (activeIdx < 0 || readOnly || (activeStep && custom(activeStep))) return
+    if (activeIdx < 0 || readOnly || (activeStep && oldType(activeStep))) return
     const next = steps.map((st, i) => (i === activeIdx ? { ...st, ...patch } : st))
     onChange(next)
   }
@@ -217,7 +202,6 @@ export function StepOrchestrator({
     const term = search.trim().toLowerCase()
     const list = (reliable ?? []).filter(
       (d) =>
-        d.type !== 'common' &&
         declaredFields(d) !== undefined &&
         (!hostAction(d.type) ||
           (unique(registry, d.type) && (allowInsertComponent || d.type !== 'addUser'))) &&
@@ -515,18 +499,13 @@ export function StepOrchestrator({
                       <span className="text-13 text-destructive">
                         {W.title} · {W.read}
                       </span>
-                    ) : common(st) ? (
-                      <span className="text-13 text-destructive">
-                        {G.title} · {G.retired}
-                      </span>
                     ) : (
                       <span className="text-13 text-muted-foreground">
                         {typeLabelMap.get(st.type) ?? st.type}
                       </span>
                     )}
-                    {!common(st) &&
-                    (!editableType(st.type) ||
-                      registry?.some((d) => d.type === st.type && d.deprecated)) ? (
+                    {!editableType(st.type) ||
+                    registry?.some((d) => d.type === st.type && d.deprecated) ? (
                       <span className="text-13 text-destructive">{O.retired}</span>
                     ) : (
                       hostAction(st.type) &&
@@ -622,23 +601,6 @@ export function StepOrchestrator({
                 {W.warning}
               </Notice>
             </div>
-          ) : common(activeStep) ? (
-            <CommonPanel
-              key={JSON.stringify([env, activeIdx, !!onConvert, canInsert])}
-              steps={steps}
-              index={activeIdx}
-              params={params}
-              registry={stepTypes.isError ? undefined : stepTypes.data}
-              apply={
-                canInsert && onConvert
-                  ? (next) => {
-                      onConvert(next)
-                      setSelectedIdx(activeIdx)
-                      void toast.success(G.draft)
-                    }
-                  : undefined
-              }
-            />
           ) : (
             <div ref={panel} className={s.stepPanel}>
               <SectionTitle

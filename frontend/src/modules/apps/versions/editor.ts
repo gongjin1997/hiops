@@ -1,4 +1,5 @@
 import { checkRemoval, containsCustom, removal } from '../legacySteps/model'
+import { hasUnsupportedType } from '../stepInputs'
 import { hostAction } from '../hostOperations/declarations'
 import { changes, forWrite, readHostSteps } from '../hostOperations/accounts'
 import { useEffect, useState } from 'react'
@@ -7,7 +8,6 @@ import { useNavigation } from '@/lib/auth'
 import { saveAsTemplate as copy, createTemplate, updateTemplate, type DeployTemplate } from '../api'
 import {
   checkSaved,
-  hasCommon,
   hasRevision,
   product,
   useDetail,
@@ -46,7 +46,7 @@ export function useTemplate(env: string, id?: string) {
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const intent = useIntent()
   const source = snapshot?.source
-  const common = hasCommon(source?.steps)
+  const unsupported = hasUnsupportedType(source?.steps)
   const head = list.data?.items.find((item) => item.current)
   const record = detail.data
   const selected = list.data?.items.find((item) => item.version === record?.version)
@@ -94,11 +94,8 @@ export function useTemplate(env: string, id?: string) {
     hasRevision(list.data?.revision) &&
     expectedRevision !== list.data.revision
   const canBranch =
-    authorized && !!expectedRevision && !snapshot?.protectedSource && !common && !revision
-  // 未版本化的旧通用模板只能经专用转换流程新建独立副本，普通保存始终要求 revision。
-  const editable =
-    !!snapshot?.current || (common && version === undefined && !snapshot?.expectedRevision)
-  const readOnly = !authorized || !editable || snapshot?.protectedSource
+    authorized && !!expectedRevision && !snapshot?.protectedSource && !unsupported && !revision
+  const readOnly = !authorized || !snapshot?.current || snapshot.protectedSource || unsupported
   const data = source && { ...source, readOnly: !!readOnly }
 
   async function saveTemplate(
@@ -107,12 +104,11 @@ export function useTemplate(env: string, id?: string) {
     draft: Draft,
     confirmed: string[] = [],
   ) {
-    if (environment !== env || !authorized || hasCommon(draft.steps)) throw new Error(L.unverified)
+    if (environment !== env || !authorized || hasUnsupportedType(draft.steps))
+      throw new Error(L.unverified)
     const disposition = removal(source, draft.steps, confirmed)
     if (!target) {
-      if (disposition) throw new Error(L.unverified)
-      if (id && (!common || readOnly || !source || draft.name.trim() === source.name.trim()))
-        throw new Error(L.common)
+      if (disposition || id) throw new Error(L.unverified)
       if (!validVersion(draft.version)) throw new Error(L.invalid)
       const saved = await createTemplate(
         env,
@@ -123,14 +119,8 @@ export function useTemplate(env: string, id?: string) {
       intent.reset()
       return readHostSteps(saved)
     }
-    if (
-      common ||
-      target !== id ||
-      readOnly ||
-      !expectedRevision ||
-      source?.version !== draft.version
-    )
-      throw new Error(common ? L.common : L.unverified)
+    if (target !== id || readOnly || !expectedRevision || source?.version !== draft.version)
+      throw new Error(L.unverified)
     const base = draft.steps.some((st) => hostAction(st.type))
       ? { baseVersion: source.version }
       : {}
@@ -152,7 +142,7 @@ export function useTemplate(env: string, id?: string) {
       !authorized ||
       env !== environment ||
       target !== id ||
-      common ||
+      unsupported ||
       !source ||
       containsCustom(source.steps) ||
       !hasRevision(source.revision)
@@ -174,7 +164,7 @@ export function useTemplate(env: string, id?: string) {
   return {
     data,
     list,
-    common,
+    unsupported,
     canBranch,
     expectedRevision,
     stale,

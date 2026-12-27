@@ -31,6 +31,13 @@ const known = new Set([
 ])
 export const editableType = (type: string) =>
   known.has(type) || type === SEND || type === UPDATE || hostAction(type)
+export const hasUnsupportedType = (steps?: (TemplateStep | { stepType: string })[]) =>
+  !!steps?.some((step) => {
+    // 产品文件用 stepType 加直接属性。编辑器用 type 和 config，禁止两者混用。
+    if ('stepType' in step)
+      return 'type' in step || typeof step.stepType !== 'string' || !editableType(step.stepType)
+    return !editableType(step.type)
+  })
 export function declaredFields(d?: StepTypeDescriptor) {
   if (d && hostAction(d.type)) return supported(d) ? d.inputFields : undefined
   if (d?.type === SEND) return apiRegistered(d) ? d.inputFields : undefined

@@ -40,10 +40,7 @@ export function hostIssues(
     const add = (key: string, message: string) =>
       errors.push({ field: 'steps[' + i + '].' + key, message })
     if (st.legacyCustom) return add('type', M.retired)
-    if (
-      (!editableType(type) && type !== 'common') ||
-      registry?.some((d) => d.type === type && d.deprecated)
-    )
+    if (!editableType(type) || registry?.some((d) => d.type === type && d.deprecated))
       return add('type', M.retired)
     if (!hostAction(type)) return
     const fields = unique(registry, type)?.inputFields

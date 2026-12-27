@@ -32,7 +32,6 @@ import { StackTemplateCard } from '../stackTemplates/StackTemplateCard'
 import { checkCurrent, inScope, type StackChoice } from '../stackTemplates/requests'
 import M from '../stackTemplates/messages.json'
 import {
-  hasCommon,
   hasRevision,
   product,
   useDetail,
@@ -42,6 +41,7 @@ import {
 } from '../versions/requests'
 import L from '../versions/messages.json'
 import W from '../legacySteps/messages.json'
+import { hasUnsupportedType } from '../stepInputs'
 import { containsCustom } from '../legacySteps/model'
 import { fixPath, hostAction } from '../hostOperations/declarations'
 import { missingConditions, stackScope, useStackConditions } from '../stackTemplates/conditions'
@@ -185,7 +185,8 @@ function StackForm({
   }, [template?.steps])
   const operations = steps.some((st) => hostAction(st.type) && !st.disable)
   const empty = !steps.some((st) => !st.disable)
-  const unknown = !hasCommon(steps) && missingConditions(steps, registry)
+  const unsupported = hasUnsupportedType(steps)
+  const unknown = !unsupported && missingConditions(steps, registry)
   const unmetSteps = steps.filter((st) => !st.disable && typeOf.get(st.type)?.available === false)
   const blocked =
     !verified ||
@@ -193,7 +194,7 @@ function StackForm({
     templateDetail.isFetching ||
     templateDetail.isError ||
     !template ||
-    hasCommon(template.steps) ||
+    unsupported ||
     empty ||
     unknown ||
     unmetSteps.length > 0
@@ -605,7 +606,7 @@ function StackForm({
             ) : null)}
           {templateId && !scopeOK && <Notice type="error">{M.unavailable}</Notice>}
           {templateId && template && !verified && <Notice type="warning">{L.changed}</Notice>}
-          {templateId && hasCommon(template?.steps) && <Notice type="warning">{L.common}</Notice>}
+          {templateId && unsupported && <Notice type="warning">{L.unsupported}</Notice>}
           {verified && !!ordinary?.parameters.length && (
             <SourceFields
               env={env}

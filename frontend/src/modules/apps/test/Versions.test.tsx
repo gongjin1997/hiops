@@ -351,17 +351,17 @@ it('无写权不显示新版本与副本入口', async () => {
   await field(original.name)
   expect(screen.queryByRole('button', { name: /^保存|另存/ })).toBeNull()
 })
-it('旧通用步骤的原件不允许通过版本入口写回', async () => {
-  mount(edit, undefined, access, { ...current, steps: [{ ...current.steps[0], type: 'common' }] })
-  await field(current.name)
-  expect(screen.queryByText('另存为新版本')).toBeNull()
-  const attempt = screen.queryByRole('button', { name: '保存模板' })
-  if (attempt)
-    await act(async () => {
-      fireEvent.click(attempt)
-    })
-  expect(writes()).toEqual([])
-})
+it.each(['common', 'unknownType', ''])(
+  '不支持的步骤 %s 即使禁用也不能保存、复制或另存版本',
+  async (type) => {
+    const step = { ...current.steps[0], type, disable: true }
+    mount(edit, undefined, access, { ...current, steps: [step] })
+    await field(current.name)
+    await screen.findByText('模板含不支持的步骤，无法保存、复制或创建堆栈。')
+    expect(screen.queryByRole('button', { name: /^保存模板|另存/ })).toBeNull()
+    expect(writes()).toEqual([])
+  },
+)
 it('显式版本缺失不取默认详情', async () => {
   mount('templates/t/versions/missing')
   await screen.findByText('无法读取指定版本')

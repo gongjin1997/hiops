@@ -202,6 +202,17 @@ it('用目标名称、版本与修订创建一次同号新版本，原版和新�
   expect(writes).toHaveLength(1)
 })
 
+it('将产品格式的步骤作为新版本提交时保留直接属性', async () => {
+  const { writes } = mount()
+  await open()
+  const flat = [{ key: 'start', stepType: 'startStep', stepName: '入口', stepId: 123 }]
+  upload({ version: 'v2', steps: flat })
+  await panel().findByDisplayValue('v2')
+  submit()
+  await waitFor(() => expect(writes).toHaveLength(1))
+  expect(writes[0].body).toMatchObject({ steps: flat })
+})
+
 it('本地读取后取消不写，已用版本号不能提交', async () => {
   const { writes } = mount()
   await choose()
@@ -218,6 +229,7 @@ it.each([
   { record: { readOnly: true } },
   { record: { sourceVersionId: 'from-product' } },
   { record: { steps: [{ key: 'old', name: '旧步骤', type: 'common' }] } },
+  { record: { steps: [{ key: 'off', name: '禁用步骤', type: 'unknownType', disable: true }] } },
 ])('禁止在受限目标导入 %#', async (opts) => {
   const { writes } = mount(opts)
   await versionTab()
@@ -322,6 +334,7 @@ it.each([
   {},
   { steps: null },
   { steps: [] },
+  { steps: [{ type: 'unknownType', disable: true }] },
   { steps: [{ type: 'common' }] },
   { steps: [{ stepType: 'common' }] },
   { steps, stepParams: [{ name: 'x', key: 'y' }] },

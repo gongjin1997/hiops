@@ -18,7 +18,7 @@ import {
   type useVersions,
 } from '../requests'
 import V from '../messages.json'
-import { parseTemplate, type Imported } from './parse'
+import { importError, parseTemplate, type Imported } from './parse'
 import L from './messages.json'
 import { Button, FileButton, Form, FormModal, Hint, Input, Notice, toast } from '@/kit'
 
@@ -119,12 +119,7 @@ function ImportAction({
       setFile(data)
       setVersion(data.version)
     } catch (e) {
-      if (token === sequence.current)
-        setError(
-          e instanceof Error && [L.legacy, L.invalidParams, L.unsafe, V.common].includes(e.message)
-            ? e.message
-            : L.invalid,
-        )
+      if (token === sequence.current) setError(importError(e))
     } finally {
       if (token === sequence.current) setReading(false)
     }

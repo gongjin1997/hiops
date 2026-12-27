@@ -1,9 +1,10 @@
+import { hasUnsupportedType } from '../stepInputs'
 import { useState } from 'react'
 
 import { msg } from '@/i18n'
 import type { DeployTemplate } from '../api'
 import { VersionSelect } from '../versions/VersionControls'
-import { hasCommon, hasRevision, useDetail, useVersions, validVersion } from '../versions/requests'
+import { hasRevision, useDetail, useVersions, validVersion } from '../versions/requests'
 import { selectable, useCandidates } from './candidates'
 import type { DraftMember } from './draft'
 import M from './messages.json'
@@ -53,7 +54,7 @@ export function MemberPicker({ env, member, cancel, confirm }: Props) {
     (!visible || (visible.version === row.version && visible.revision === row.revision)) &&
     detail.isSuccess &&
     !detail.isFetching &&
-    !hasCommon(detail.data.steps)
+    !hasUnsupportedType(detail.data.steps)
   const choose = (item: DeployTemplate) => {
     if (choice?.row.id === item.id && choice.row.revision === item.revision) return
     const prior = member.templateId === item.id && member.templateVersion

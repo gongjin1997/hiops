@@ -324,7 +324,7 @@ export const exportTemplate = (
     { query },
   )
 
-export const importTemplate = (env: string, template: DeployTemplate) =>
+export const importTemplate = (env: string, template: Draft) =>
   api.post<DeployTemplate>(
     envApi(env, '/deploy/templates/import'),
     { template },

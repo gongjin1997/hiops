@@ -1,7 +1,8 @@
+import { hasUnsupportedType } from '../stepInputs'
 import { useQueries } from '@tanstack/react-query'
 import type { DeployTemplate, RunGroupMember } from '../api'
 import { groupPreview } from '../groupGraph'
-import { hasCommon, hasRevision, templateOptions, useAppId } from '../versions/requests'
+import { hasRevision, templateOptions, useAppId } from '../versions/requests'
 
 // 模板名和修订只用于本地显示与核验。原运行组契约只接受成员标识、模板编号、版本号和依赖。
 export type DraftMember = RunGroupMember & {
@@ -38,7 +39,7 @@ export function useMemberPreview(env: string, members: DraftMember[]) {
   let changed = false
   for (const detail of details) {
     const row = detail.data
-    if (!detail.isSuccess || !hasRevision(row?.revision) || hasCommon(row?.steps)) continue
+    if (!detail.isSuccess || !hasRevision(row?.revision) || hasUnsupportedType(row?.steps)) continue
     // 还没记下修订的是刚打开编辑的已保存成员，由成员字段补上，不算冲突；保存前仍要求修订齐全。
     const conflict = members.some(
       (m) =>

@@ -1,5 +1,5 @@
 // 部署模板（页面设计「部署模板」，列表模式）：模板导入导出、产品版本只读另存为、一键部署。运行组是“运行分组”菜单（D51）。
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from '@/lib/router'
 
 import { Plus, Upload } from 'lucide-react'
@@ -17,16 +17,17 @@ import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { appsKeys, importTemplate, saveAsTemplate, type DeployTemplate } from '../api'
 import { parameterError } from '../parameters'
-import { blocked, containsCustom } from '../legacySteps/model'
+import { blocked, oldType } from '../legacySteps/model'
+import { importError, parseNewTemplate } from '../versions/importVersion/parse'
 import { TemplateBatchTable } from '../batchExport/BatchTemplateExport'
 import { TemplateExportDialog } from '../templateExport/TemplateExportDialog'
 import {
   deployHref,
-  hasCommon,
   hasRevision,
   product,
   useIntent,
   validVersion,
+  type Draft,
 } from '../versions/requests'
 import V from '../versions/messages.json'
 import {
@@ -148,13 +149,13 @@ function EnvironmentTemplates({ env }: { env: string }) {
     'templates',
     canWrite,
   )
-  // 读文件期间切换环境或离开页面，丢弃这次导入
+  // 读文件期间切换环境、撤销写权限或离开页面，丢弃这次导入
   const importing = useRef(0)
-  useEffect(
+  useLayoutEffect(
     () => () => {
       importing.current++
     },
-    [env],
+    [env, canWrite],
   )
 
   const [exportTarget, setExportTarget] = useState<DeployTemplate>()
@@ -167,8 +168,7 @@ function EnvironmentTemplates({ env }: { env: string }) {
         !canWrite ||
         !saveAsTarget?.version ||
         !hasRevision(saveAsTarget.revision) ||
-        hasCommon(saveAsTarget.steps) ||
-        containsCustom(saveAsTarget.steps)
+        saveAsTarget.steps?.some(oldType)
       )
         throw new Error(V.unverified)
       const { id, version, revision } = saveAsTarget
@@ -194,7 +194,7 @@ function EnvironmentTemplates({ env }: { env: string }) {
     },
   )
 
-  const doImport = useAction((tpl: DeployTemplate) => importTemplate(env, tpl), {
+  const doImport = useAction((tpl: Draft) => importTemplate(env, tpl), {
     invalidate: [appsKeys.templates(env)],
     success: T.imported,
     errorToast: false,
@@ -207,20 +207,9 @@ function EnvironmentTemplates({ env }: { env: string }) {
     try {
       const text = await file.text()
       if (seq !== importing.current) return
-      // 兼容旧 amName / declaredVars / stepParams。导入原始字段，由后端统一校验和规范化。
-      const parsed = JSON.parse(text)
-      const tpl = parsed?.template ?? parsed
-      if (
-        !tpl ||
-        (!tpl.name && !tpl.amName) ||
-        (Array.isArray(tpl.steps) && containsCustom(tpl.steps))
-      ) {
-        void toast.error(T.importInvalid)
-        return
-      }
-      doImport.mutate(tpl)
-    } catch {
-      void toast.error(T.importInvalid)
+      doImport.mutate(parseNewTemplate(text))
+    } catch (error) {
+      if (seq === importing.current) void toast.error(importError(error, T.importInvalid))
     }
   }
 
@@ -316,18 +305,14 @@ function EnvironmentTemplates({ env }: { env: string }) {
       render: (_, r) => (
         <RowActions
           actions={[
-            canExec && r.version && !hasCommon(r.steps) && !blocked(r.steps ?? [])
+            canExec && r.version && !blocked(r.steps ?? [])
               ? {
                   key: 'dep',
                   label: T.deploy,
                   onClick: () => navigate(deployHref(env, r.id, r.version)),
                 }
               : false,
-            canWrite &&
-            !!r.version &&
-            hasRevision(r.revision) &&
-            !hasCommon(r.steps) &&
-            !containsCustom(r.steps)
+            canWrite && !!r.version && hasRevision(r.revision) && !r.steps?.some(oldType)
               ? {
                   key: 'saveAs',
                   label: T.saveAs,

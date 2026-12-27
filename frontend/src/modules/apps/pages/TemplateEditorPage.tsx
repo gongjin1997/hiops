@@ -47,8 +47,6 @@ import { CommandRow } from '../stackMappings/CommandRow'
 import { useCommands } from '../stackMappings/commands'
 import { sameVersion } from '../stackMappings/model'
 import O from '../stackMappings/messages.json'
-import { common, copyIssue } from '../commonStep/plan'
-import G from '../commonStep/messages.json'
 import { StepOrchestrator } from '../sections/StepOrchestrator'
 import { hasDependencyCycle } from '../util'
 import { ParameterFields } from '../sections/ParameterFields'
@@ -57,7 +55,6 @@ import P from '../parameterMessages.json'
 import {
   createVersion,
   deleteVersion,
-  hasCommon as containsCommon,
   useAppId,
   useIntent,
   versionHref,
@@ -81,10 +78,8 @@ import {
   DescriptionList,
   ErrorState,
   Field,
-  Form,
   FormColumns,
   FormLock,
-  FormModal,
   Hint,
   Input,
   Loading,
@@ -159,9 +154,6 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   const [params, setParams] = useState<TemplateParam[]>([])
   const [initialized, setInitialized] = useState(isNew)
 
-  const [converted, setConverted] = useState(false)
-  const [copyOpen, setCopyOpen] = useState(false)
-  const hasCommon = steps.some(common)
   const [paramsDirty, setParamsDirty] = useState(false)
 
   const [opsCommands, setOpsCommands] = useState<StackOpsCommand[]>([])
@@ -216,11 +208,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     }
   }, [stackOpsQuery.data, verifiedOps, opsLoaded])
 
-  const readOnly =
-    !canWrite ||
-    !!query.data?.readOnly ||
-    !!query.data?.sourceVersionId ||
-    ((hasCommon || converted) && (!id || query.data?.id !== id || nav.data?.environmentId !== env))
+  const readOnly = !canWrite || !!query.data?.readOnly || !!query.data?.sourceVersionId
   const legacy = containsCustom(query.data?.steps)
   const mayRemove =
     legacy &&
@@ -230,8 +218,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     !query.stale &&
     !query.list.error &&
     nav.data?.environmentId === env &&
-    canWrite &&
-    !hasCommon
+    canWrite
   const stepReadOnly = legacy ? !mayRemove || !confirmed.length : readOnly
   const configState = useConfigUpdates(
     env,
@@ -260,29 +247,22 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
 
   const issues = () => [
     ...removalIssues(query.data, steps, confirmed),
-    ...hostIssues(
-      steps,
-      params,
-      stepTypes.isError ? undefined : stepTypes.data,
-      converted ? [] : query.data?.steps,
-    ),
+    ...hostIssues(steps, params, stepTypes.isError ? undefined : stepTypes.data, query.data?.steps),
   ]
   const safeError = (err: unknown) => {
     const safe = hostError(apiSaveError(err, steps), steps)
     return legacy && query.data ? legacyFailure(safe, query.data.steps) : safe
   }
   const save = useAction(
-    (copyName?: string) => {
-      // V1 的旧模板 GET 不是完整原件。转换后的草稿只新建本地副本，绝不 PUT 回旧记录。
-      if (readOnly || stepReadOnly || hasCommon || converted !== !!copyName)
-        throw new Error(G.locked)
+    () => {
+      if (readOnly || stepReadOnly) throw new Error(L.unverified)
       const problem = issues()[0]
       if (problem) throw new Error(problem.message)
       return saveTemplate(
         env,
-        converted ? undefined : id,
+        id,
         {
-          name: copyName || name.trim(),
+          name: name.trim(),
           version: version.trim() || '1.0.0',
           description: description.trim(),
           steps,
@@ -315,14 +295,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
 
   const branch = useAction(
     async (fields: VersionFields) => {
-      if (
-        !id ||
-        !query.data ||
-        !query.canBranch ||
-        !query.expectedRevision ||
-        opsDirty ||
-        containsCommon(steps)
-      )
+      if (!id || !query.data || !query.canBranch || !query.expectedRevision || opsDirty)
         throw new Error(L.unverified)
       if (legacy && !mayRemove) throw new Error(W.conflict)
       const disposition = removal(query.data, steps, confirmed)
@@ -372,11 +345,6 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   const dirty = inserted || paramsDirty
   useUnsavedGuard(dirty && !save.isPending)
   // 等待草稿状态和离开保护同步，快速返回的创建请求也无需二次确认。
-  const createdId = converted && save.isSuccess && !dirty ? save.data.id : undefined
-  useEffect(() => {
-    if (createdId)
-      navigate(envHref(env, `apps/templates/${enc(createdId)}/edit`), { replace: true })
-  }, [createdId, env, navigate])
 
   const saveAs = useAction(
     () =>
@@ -395,7 +363,6 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
 
   const opsLocked =
     readOnly ||
-    query.common ||
     query.frozen ||
     !canReadOps ||
     query.stale ||
@@ -461,8 +428,8 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     if (save.isError) save.reset()
   }
 
-  const handleSave = (copyName?: string) => {
-    if (readOnly || stepReadOnly || hasCommon || save.isPending) return
+  const handleSave = () => {
+    if (readOnly || stepReadOnly || busy) return
     setStepErrors([])
     if (!name.trim()) {
       setBasicError(E.required(E.name))
@@ -470,22 +437,9 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
       setTab('basic')
       return
     }
-    const problem =
-      converted && copyIssue(steps, stepTypes.isError ? undefined : stepTypes.data, params)
-    if (problem) {
-      setCopyOpen(false)
-      void toast.error(problem)
-      setTab('steps')
-      return
-    }
     if (hasDependencyCycle(steps)) {
       void toast.error(E.cycleError)
       setTab('steps')
-      return
-    }
-    if (busy || readOnly) return
-    if (query.common && containsCommon(steps)) {
-      void toast.error(L.common)
       return
     }
     const errors = [
@@ -493,7 +447,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
       ...apiState.validate(params),
       ...issues(),
     ]
-    if (!errors.length && id && !query.common) {
+    if (!errors.length && id) {
       void confirm({
         title: name + ' · ' + version,
         content: L.overwrite,
@@ -510,12 +464,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
       setTab('steps')
       return
     }
-    if (converted && !copyName) {
-      setCopyOpen(true)
-      return
-    }
-    setCopyOpen(false)
-    save.mutate(copyName, { onError: reject })
+    save.mutate(undefined, { onError: reject })
   }
 
   const select = (value: string) => {
@@ -564,7 +513,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     if (save.isError) save.reset()
   }
   const reload = async () => {
-    if (busy || query.common) return
+    if (busy) return
     if (
       dirty &&
       !(await confirm({
@@ -598,10 +547,8 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   // 堆栈运维是单独保存的配置：在这个页签里页脚的主操作换成“保存运维配置”，一个视图只有一个主按钮（DESIGN.md「按钮」，D45）
   const opsFooter =
     tab === 'ops' &&
-    !converted &&
     !isNew &&
     !readOnly &&
-    !query.common &&
     !query.frozen &&
     canReadOps &&
     !stackOpsQuery.error &&
@@ -615,7 +562,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
         onChange: setTab,
         extra: id && (
           <>
-            {readOnly && canWrite && !hasCommon && !legacy && (
+            {readOnly && canWrite && !query.unsupported && !legacy && (
               <Button loading={saveAs.isPending} onClick={() => saveAs.mutate()}>
                 {T.saveAs}
               </Button>
@@ -627,7 +574,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
               disabled={busy}
               frozen={query.frozen}
             />
-            {query.canBranch && !containsCommon(steps) && (
+            {query.canBranch && (
               <Button
                 variant="outline"
                 onClick={openBranch}
@@ -700,18 +647,14 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
           ) : (
             !readOnly && (
               <Button
-                aria-label={converted ? G.copy : E.save}
+                aria-label={E.save}
                 disabled={
-                  stepReadOnly ||
-                  hasCommon ||
-                  configState.unavailable ||
-                  configState.busy ||
-                  !!apiState.warning
+                  stepReadOnly || configState.unavailable || configState.busy || !!apiState.warning
                 }
                 loading={save.isPending}
                 onClick={() => void handleSave()}
               >
-                {converted ? G.copy : E.save}
+                {E.save}
               </Button>
             )
           )}
@@ -737,10 +680,8 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
             }
           />
         )}
-        {hasCommon && <Notice type="warning">{G.locked}</Notice>}
-        {converted && !hasCommon && <Notice>{G.copyHelp}</Notice>}
-        {readOnly && query.data && !legacy && (
-          <Notice type="info">{canWrite && !hasCommon ? E.readonlyNotice : P.readonly}</Notice>
+        {readOnly && query.data && !query.unsupported && !legacy && (
+          <Notice type="info">{canWrite ? E.readonlyNotice : P.readonly}</Notice>
         )}
         {!readOnly && tab !== 'steps' && apiState.warning && (
           <Notice type="warning">{apiState.warning}</Notice>
@@ -754,7 +695,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
           ) && <Notice type="error">{errorText(save.error)}</Notice>}
         {!!saveAs.error && <Notice type="error">{parameterError(saveAs.error)}</Notice>}
 
-        {id && !query.expectedRevision && !query.common && !dirty && (
+        {id && !query.expectedRevision && !query.unsupported && !dirty && (
           <Notice
             type="warning"
             action={
@@ -766,7 +707,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
             {query.list.error ? errorText(query.list.error) : L.unverified}
           </Notice>
         )}
-        {conflict && !query.common && (
+        {conflict && (
           <Notice
             type="warning"
             action={
@@ -778,26 +719,19 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
             {L.stale}
           </Notice>
         )}
-        {query.common && <Notice type="info">{L.common}</Notice>}
+        {query.unsupported && <Notice type="warning">{L.unsupported}</Notice>}
         {!apiState.hasApi && !!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         {!!branchError && !branchOpen && <Notice type="error">{errorText(branchError)}</Notice>}
-        {id &&
-          tab === 'versions' &&
-          query.data &&
-          query.canBranch &&
-          !legacy &&
-          !readOnly &&
-          !converted &&
-          !containsCommon(steps) && (
-            <ImportVersion
-              env={env}
-              record={query.data}
-              list={query.list}
-              dirty={dirty}
-              disabled={busy || query.stale}
-              reload={() => void reload()}
-            />
-          )}
+        {id && tab === 'versions' && query.data && query.canBranch && !legacy && !readOnly && (
+          <ImportVersion
+            env={env}
+            record={query.data}
+            list={query.list}
+            dirty={dirty}
+            disabled={busy || query.stale}
+            reload={() => void reload()}
+          />
+        )}
         {id && tab === 'versions' && (
           <VersionTable
             list={query.list}
@@ -1030,19 +964,8 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
             env={env}
             reserved={confirmed}
             addHostParam={
-              !readOnly && !busy && !hasCommon && !converted && nav.data?.environmentId === env
+              !readOnly && !busy && nav.data?.environmentId === env
                 ? (param) => changeParameters([...params, param])
-                : undefined
-            }
-            onConvert={
-              !legacy && !readOnly && !save.isPending && id && query.data?.id === id
-                ? (next) => {
-                    setSteps(next)
-                    setConverted(true)
-                    setInserted(true)
-                    setStepErrors([])
-                    if (save.isError) save.reset()
-                  }
                 : undefined
             }
             steps={steps}
@@ -1077,9 +1000,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
         )}
 
         {tab === 'ops' &&
-          (converted ? (
-            <Notice>{G.operation}</Notice>
-          ) : isNew ? (
+          (isNew ? (
             <Notice type="info">{E.ops.needSaveFirst}</Notice>
           ) : (
             <div className="flex flex-col gap-5">
@@ -1191,64 +1112,13 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
                       </Button>
                     )}
 
-                    {!readOnly && !query.common && commands.error && (
-                      <Notice type="error">{commands.error}</Notice>
-                    )}
+                    {!readOnly && commands.error && <Notice type="error">{commands.error}</Notice>}
                   </div>
                 </FormLock>
               )}
             </div>
           ))}
       </div>
-      {converted && copyOpen && !readOnly && !hasCommon && (
-        <SaveCopy
-          original={query.data?.name ?? name}
-          onClose={() => setCopyOpen(false)}
-          onSave={handleSave}
-        />
-      )}
     </Panel>
-  )
-}
-
-function SaveCopy({
-  original,
-  onClose,
-  onSave,
-}: {
-  original: string
-  onClose: () => void
-  onSave: (name: string) => void
-}) {
-  const [form] = Form.useForm<{ name: string }>()
-  return (
-    <FormModal
-      open
-      title={G.copyTitle}
-      onClose={onClose}
-      onSubmit={() => form.submit()}
-      submitText={G.copy}
-    >
-      <div className="flex flex-col gap-4">
-        <Notice>{G.copyHelp}</Notice>
-        <Form form={form} onFinish={(v) => onSave(v.name.trim())}>
-          <Form.Item
-            name="name"
-            label={G.copyName}
-            rules={[
-              { required: true, whitespace: true, message: G.distinct },
-              {
-                validator: (_, v?: string) =>
-                  v?.trim() === original.trim()
-                    ? Promise.reject(new Error(G.distinct))
-                    : Promise.resolve(),
-              },
-            ]}
-          >
-            <Input />
-          </Form.Item>
-        </Form>
-      </div>
-    </FormModal>
   )
 }

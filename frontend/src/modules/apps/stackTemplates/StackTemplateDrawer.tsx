@@ -1,16 +1,10 @@
+import { hasUnsupportedType } from '../stepInputs'
 import { useState } from 'react'
 
 import { msg } from '@/i18n'
 import type { DeployTemplate } from '../api'
 import { VersionSelect } from '../versions/VersionControls'
-import {
-  hasCommon,
-  hasRevision,
-  useAppId,
-  useDetail,
-  useVersions,
-  validVersion,
-} from '../versions/requests'
+import { hasRevision, useAppId, useDetail, useVersions, validVersion } from '../versions/requests'
 import L from '../versions/messages.json'
 import { inScope, useStackTemplates, type StackChoice } from './requests'
 import M from './messages.json'
@@ -74,7 +68,7 @@ export function StackTemplateDrawer({ env, id, version, manual, bound, close, ap
     detail.isSuccess &&
     !loading &&
     inScope(detail.data, env, app) &&
-    !hasCommon(detail.data.steps)
+    !hasUnsupportedType(detail.data.steps)
   const submit = () => {
     if (ready) apply({ id: item.id, version: entry.version, revision: entry.revision })
   }
