@@ -373,6 +373,33 @@ func pendingRemoval(items []PlanItem) bool {
 	})
 }
 
+func (ec EvalContext) nextStep(expected string) (string, error) {
+	cur := ec.Project.CurrentStep
+	if cur == "deploy_run" || cur == "verify" {
+		cur = "execute"
+	}
+	if expected != "" && expected != cur && expected != ec.Project.CurrentStep {
+		return "", &GateError{Status: http.StatusConflict, Message: "工程步骤已被其他操作改变，请刷新后再试"}
+	}
+	steps := EvaluateStepTree(ec)
+	for i, node := range steps {
+		if node.Key != cur {
+			continue
+		}
+		if i+1 == len(steps) {
+			return "", &GateError{Status: http.StatusConflict, Message: "工程已到最后一步，不能继续推进"}
+		}
+		if !node.GateSatisfied {
+			return "", &GateError{
+				Status: http.StatusUnprocessableEntity, Message: "当前步骤门控未满足，不能进入下一步",
+				Violations: []httpx.GateViolation{{Code: "step_gate_blocked", Message: node.GateReason}},
+			}
+		}
+		return steps[i+1].Key, nil
+	}
+	return "", &GateError{Status: http.StatusConflict, Message: "当前步骤不属于工程场景，请刷新后再试"}
+}
+
 // EvaluateStepTree evaluates the scenario's step tree purely from backend evidence.
 func EvaluateStepTree(ec EvalContext) []StepNode {
 	def, ok := scenarioRegistryMap[ec.Project.Scenario]

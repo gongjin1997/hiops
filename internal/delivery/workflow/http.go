@@ -465,7 +465,7 @@ func (s *Service) projectAction(w http.ResponseWriter, r *http.Request, action s
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
 	case "next":
-		proj, err := s.AdvanceNextStep(r.Context(), envID, projectID, actor.ID)
+		proj, err := s.AdvanceNextStep(r.Context(), envID, projectID, req.StepKey, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return

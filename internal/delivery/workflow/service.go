@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -291,6 +292,12 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 	if err != nil {
 		return Project{}, err
 	}
+	ec := s.projectEvaluation(ctx, proj, stopReason)
+	return projectView(ec, s.loadServiceSpecsForPlan(ctx, proj, proj.PlanItems, nil)), nil
+}
+
+func (s *Service) projectEvaluation(ctx context.Context, proj Project, stopReason string) EvalContext {
+	envID := proj.EnvID
 	var violations []httpx.GateViolation
 	var reasons []string
 	paramsValid := true
@@ -304,10 +311,10 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 			paramsValid = err == nil && len(sp.ValidationErrors) == 0
 		}
 	}
-	return projectView(EvalContext{
+	return EvalContext{
 		Project: proj, ParamsValid: paramsValid, PrecheckOK: len(violations) == 0,
 		PrecheckReason: strings.Join(reasons, "；"), StopReason: stopReason,
-	}, s.loadServiceSpecsForPlan(ctx, proj, proj.PlanItems, nil)), nil
+	}
 }
 
 // Read the project, items, attempts, waivers and report at one revision.
@@ -1998,55 +2005,58 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, plan
 	return s.GetProject(ctx, envID, projectID)
 }
 
-// AdvanceNextStep advances currentStep ONLY when the current step's backend gate is satisfied.
-func (s *Service) AdvanceNextStep(ctx context.Context, envID, projectID, actorID string) (Project, error) {
-	proj, err := s.GetProject(ctx, envID, projectID)
+// AdvanceNextStep moves one top-level step of the registered scenario.
+// Work on a snapshot while reading the external gates. A concurrent replan,
+// stop or receipt can invalidate the result without moving current_step.
+func (s *Service) AdvanceNextStep(ctx context.Context, envID, projectID, expectedStep, actorID, actorName, actorType string) (Project, error) {
+	before, stopReason, err := s.projectSnapshot(ctx, envID, projectID, true)
 	if err != nil {
 		return Project{}, err
 	}
-	if proj.ReadOnly {
+	if before.Status == StatusAccepted || before.Status == StatusAbandoned {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已只读结束，不可推进步骤"}
 	}
-	order := []string{"scene_confirm", "prepare", "execute", "accept"}
-	if proj.Scenario == ScenarioDialingTest {
-		order = []string{"scene_confirm", "execute", "accept"}
-	}
-	cur := proj.CurrentStep
-	if cur == "deploy_run" || cur == "verify" {
-		cur = "execute"
-	}
-	// Find current step node gate status.
-	for _, n := range proj.StepTree {
-		if n.Key == cur && !n.GateSatisfied {
-			return Project{}, &GateError{
-				Status:  http.StatusUnprocessableEntity,
-				Message: "当前步骤门控未满足，不能进入下一步",
-				Violations: []httpx.GateViolation{{
-					Code:    "step_gate_blocked",
-					Message: n.GateReason,
-				}},
-			}
-		}
-	}
-	next := cur
-	for i, k := range order {
-		if k == cur && i+1 < len(order) {
-			next = order[i+1]
-			break
-		}
-	}
-	// D-10: compare-and-set on the step that was read, so two concurrent
-	// "next" requests cannot each move the project one step further.
-	res, err := s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET current_step=$3, updated_at=now()
- WHERE env_id=$1 AND id=$2 AND current_step=$4 AND status NOT IN ('accepted','abandoned')`, envID, projectID, next, proj.CurrentStep)
+	ec := s.projectEvaluation(ctx, before, stopReason)
+	ec.PlanItems = before.PlanItems
+	ec.Summary = computeProjectSummary(before, before.PlanItems)
+	next, err := ec.nextStep(expectedStep)
 	if err != nil {
 		return Project{}, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程步骤已被其他操作改变，请刷新后再试"}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Project{}, err
 	}
-	s.appendEvent(ctx, projectID, envID, "step.advanced", next, proj.Status, "已进入步骤："+next, actorID, nil)
-	return s.GetProject(ctx, envID, projectID)
+	defer tx.Rollback()
+	current, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	if err != nil {
+		return Project{}, err
+	}
+	if err := loadProjectDetails(ctx, tx, &current); err != nil {
+		return Project{}, planWriteError()
+	}
+	if !reflect.DeepEqual(current, before) {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程步骤或计划内容已被其他操作改变，请刷新后再试"}
+	}
+	if next == "accept" {
+		if err := lockTerminalProjectRuns(ctx, tx, current, false); err != nil {
+			return Project{}, err
+		}
+	}
+	if err := tx.QueryRowContext(ctx, `UPDATE delivery_v2_projects SET current_step=$3,updated_at=now()
+ WHERE env_id=$1 AND id=$2 AND current_step=$4 AND status=$5 RETURNING current_step,updated_at`,
+		envID, projectID, next, before.CurrentStep, before.Status).Scan(&current.CurrentStep, &current.UpdatedAt); err != nil || current.CurrentStep != next {
+		return Project{}, planWriteError()
+	}
+	detail := map[string]any{"previousStep": before.CurrentStep, "stepKey": next}
+	if err := s.appendEventTx(ctx, tx, projectID, envID, "step.advanced", next, current.Status, "已进入步骤："+next, actorID, detail); err != nil {
+		return Project{}, planWriteError()
+	}
+	if err := commitProjectAction(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.next", projectID, detail); err != nil {
+		return Project{}, err
+	}
+	ec.Project = current
+	return projectView(ec, s.loadServiceSpecsForPlan(ctx, current, current.PlanItems, nil)), nil
 }
 
 // CancelProject abandons a Track-2 project under FOR UPDATE lock, ALWAYS rejecting
@@ -2543,17 +2553,6 @@ FROM delivery_v2_step_waivers WHERE project_id=$1 AND env_id=$2 ORDER BY created
 		return nil, err
 	}
 	return out, nil
-}
-
-func (s *Service) appendEvent(ctx context.Context, projectID, envID, eventType, stepKey, status, message, actorID string, payload any) {
-	raw := []byte("{}")
-	if payload != nil {
-		if b, err := json.Marshal(payload); err == nil {
-			raw = b
-		}
-	}
-	_, _ = s.DB.ExecContext(ctx, `INSERT INTO delivery_v2_events(project_id, env_id, event_type, step_key, status, message, payload, actor_id)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, projectID, envID, eventType, stepKey, status, message, raw, actorID)
 }
 
 func (s *Service) appendEventTx(ctx context.Context, tx *sql.Tx, projectID, envID, eventType, stepKey, status, message, actorID string, payload any) error {

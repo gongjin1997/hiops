@@ -513,3 +513,129 @@ func TestDeliverySkipEligibilityPostgres(t *testing.T) {
 		})
 	}
 }
+
+func seedAdvance(t *testing.T, h *sampleproduct.ClusterHarness, id, scenario, step string) string {
+	t.Helper()
+	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,plan_digest)
+ VALUES ($1,$2,$1,'sample',$3,'planned',$4,'plan')`, id, h.EnvID, scenario, step)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,execution_status,check_status)
+ VALUES ($1,$1,$2,'svc','host:'||$1,'check','skipped','passed')`, id, h.EnvID)
+	return "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id + "/actions/next"
+}
+
+func TestDeliveryAdvancePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	for _, table := range []string{"delivery_v2_projects", "delivery_v2_events", "audit_env_events"} {
+		t.Run(table, func(t *testing.T) {
+			path := seedAdvance(t, h, table, workflow.ScenarioDeploy, "scene_confirm")
+			op := "INSERT"
+			if table == "delivery_v2_projects" {
+				op = "UPDATE"
+			}
+			defer omitProjectWrite(t, h.DB, op, table)()
+			before := planState(t, h)
+			resp := h.DoRaw(http.MethodPost, path, map[string]string{}, nil)
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusInternalServerError || before != planState(t, h) {
+				t.Errorf("omitted %s: http=%d changed=%t", table, resp.StatusCode, before != planState(t, h))
+			}
+		})
+	}
+	for _, tc := range []struct {
+		id, scenario, step, expect, next string
+		code                             int
+	}{
+		{"deploy", workflow.ScenarioDeploy, "scene_confirm", "", "prepare", 200},
+		{"dial", workflow.ScenarioDialingTest, "scene_confirm", "scene_confirm", "execute", 200},
+		{"verify", workflow.ScenarioDialingTest, "verify", "execute", "accept", 200},
+		{"live", workflow.ScenarioDialingTest, "verify", "verify", "", 409},
+		{"blocked", workflow.ScenarioDeploy, "prepare", "", "", 422},
+		{"stale", workflow.ScenarioDeploy, "scene_confirm", "prepare", "", 409},
+		{"unknown", workflow.ScenarioDeploy, "old-step", "", "", 409},
+		{"last", workflow.ScenarioDialingTest, "accept", "", "", 409},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			path := seedAdvance(t, h, tc.id, tc.scenario, tc.step)
+			if tc.id == "live" {
+				planExec(t, h.DB, "UPDATE delivery_v2_projects SET verify_run_id=$1 WHERE id=$1", tc.id)
+				planExec(t, h.DB, "INSERT INTO exec_runs(id,env_id,source_ref,kind,status) VALUES($1,$2,$1,'delivery_verify','running')", tc.id, h.EnvID)
+			}
+			before := planState(t, h)
+			req := map[string]string{}
+			if tc.expect != "" {
+				req["stepKey"] = tc.expect
+			}
+			if tc.code != 200 {
+				resp := h.DoRaw(http.MethodPost, path, req, nil)
+				defer resp.Body.Close()
+				if resp.StatusCode != tc.code || before != planState(t, h) {
+					t.Errorf("http=%d want=%d changed=%t", resp.StatusCode, tc.code, before != planState(t, h))
+				}
+				return
+			}
+			var out workflow.Project
+			h.API(http.MethodPost, path, req, tc.code, &out)
+			var events, audits int
+			err := h.DB.QueryRowContext(t.Context(), `SELECT
+ (SELECT count(*) FROM delivery_v2_events WHERE env_id=$1 AND project_id=$2 AND event_type='step.advanced' AND step_key=$3),
+ (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='delivery.project.next')`,
+				h.EnvID, tc.id, tc.next).Scan(&events, &audits)
+			if err != nil || events != 1 || audits != 1 || out.CurrentStep != tc.next {
+				t.Errorf("step=%s want=%s events=%d audits=%d err=%v", out.CurrentStep, tc.next, events, audits, err)
+			}
+		})
+	}
+}
+
+// Two writers can leave the step key unchanged while invalidating the
+// evidence that allowed a transition. Freeze the writer at the row lock.
+func TestDeliveryAdvanceConcurrentPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	for _, tc := range []struct{ id, query string }{
+		{"status", "UPDATE delivery_v2_projects SET status='verifying' WHERE id=$1"},
+		{"review", "UPDATE delivery_v2_plan_items SET check_status='failed' WHERE id=$1"},
+		{"replace", "UPDATE delivery_v2_plan_items SET id='replacement' WHERE id=$1"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			path := seedAdvance(t, h, tc.id, workflow.ScenarioDialingTest, "execute")
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			tx, err := h.DB.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err = tx.ExecContext(ctx, `SELECT id FROM delivery_v2_projects WHERE id=$1 FOR UPDATE`, tc.id); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan int, 1)
+			go func() {
+				resp := h.DoRaw(http.MethodPost, path, map[string]string{}, nil)
+				resp.Body.Close()
+				done <- resp.StatusCode
+			}()
+			waitForLockWaiterOnTable(t, h.DB, "delivery_v2_projects", 8*time.Second)
+			if _, err = tx.ExecContext(ctx, tc.query, tc.id); err != nil {
+				t.Fatal(err)
+			}
+			if err = tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case code := <-done:
+				if code != http.StatusConflict {
+					t.Errorf("changed gate: http=%d", code)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			var step string
+			var events int
+			err = h.DB.QueryRowContext(ctx, `SELECT current_step,(SELECT count(*) FROM delivery_v2_events WHERE project_id=$1)
+ FROM delivery_v2_projects WHERE id=$1`, tc.id).Scan(&step, &events)
+			if err != nil || step != "execute" || events != 0 || countProjectAudit(t, h.DB, h.EnvID, "delivery.project.next") != 0 {
+				t.Errorf("stale advance changed step=%s events=%d err=%v", step, events, err)
+			}
+		})
+	}
+}
