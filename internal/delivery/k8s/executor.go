@@ -242,18 +242,26 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 		}, nil
 	}
 
+	receipt := k8sRolloutReceipt{
+		EnvID:             envID,
+		Product:           in.Product,
+		ServiceName:       in.ServiceName,
+		VersionID:         in.VersionID,
+		Version:           in.Version,
+		RevisionID:        rev.ID,
+		RenderDigest:      bundle.RenderDigest,
+		Namespace:         ns,
+		AppliedResources:  appliedRes,
+		RewrittenImages:   bundle.RewrittenImages,
+		Workloads:         workloads,
+		RenderedDocs:      bundle.Docs,
+		ManagedByWorkflow: in.ManagedByWorkflow,
+		RunID:             req.RunID,
+	}
 	// Non-workload manifests (ConfigMap/Service/Ingress only) settle immediately.
 	if len(workloads) == 0 {
-		if err := SaveAppliedSnapshot(ctx, e.DB, AppliedSnapshot{
-			EnvID:        envID,
-			ServiceName:  in.ServiceName,
-			RevisionID:   rev.ID,
-			RenderDigest: bundle.RenderDigest,
-			Namespace:    ns,
-			RenderedDocs: bundle.Docs,
-			AppliedRunID: req.RunID,
-		}); err != nil {
-			return execution.DispatchResult{}, fmt.Errorf("保存容器应用快照失败: %w", err)
+		if err := e.recordApplied(ctx, receipt, in.Replicas, in.Spec); err != nil {
+			return execution.DispatchResult{}, err
 		}
 		rawOut, _ := json.Marshal(ApplyResult{
 			AppliedResources: appliedRes,
@@ -261,21 +269,6 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 			RenderDigest:     bundle.RenderDigest,
 			RevisionID:       rev.ID,
 		})
-		if !in.ManagedByWorkflow && e.SiteService != nil {
-			_ = e.SiteService.RecordExecutionSuccess(ctx, site.LiveInventoryEntry{
-				EnvID:           envID,
-				ServiceName:     in.ServiceName,
-				TargetKey:       "container:" + in.ServiceName,
-				TargetKind:      "container",
-				Product:         in.Product,
-				Version:         in.Version,
-				VersionID:       in.VersionID,
-				ArtifactDigest:  bundle.RenderDigest,
-				RunningReplicas: max(1, in.Replicas),
-				RunningSpec:     in.Spec,
-				LastExecutionID: req.RunID,
-			})
-		}
 		return execution.DispatchResult{
 			Done:    true,
 			Status:  execution.StatusSucceeded,
@@ -293,23 +286,7 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 	if rolloutTimeout <= 0 {
 		rolloutTimeout = 180 * time.Second
 	}
-	receipt := k8sRolloutReceipt{
-		EnvID:             envID,
-		Product:           in.Product,
-		ServiceName:       in.ServiceName,
-		VersionID:         in.VersionID,
-		Version:           in.Version,
-		RevisionID:        rev.ID,
-		RenderDigest:      bundle.RenderDigest,
-		Namespace:         ns,
-		AppliedResources:  appliedRes,
-		RewrittenImages:   bundle.RewrittenImages,
-		Workloads:         workloads,
-		RenderedDocs:      bundle.Docs,
-		DeadlineUnixMilli: time.Now().Add(rolloutTimeout).UnixMilli(),
-		ManagedByWorkflow: in.ManagedByWorkflow,
-		RunID:             req.RunID,
-	}
+	receipt.DeadlineUnixMilli = time.Now().Add(rolloutTimeout).UnixMilli()
 	rawReceipt, _ := json.Marshal(receipt)
 	shortDigest := bundle.RenderDigest
 	if len(shortDigest) > 12 {
@@ -322,6 +299,38 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 		Receipt:     rawReceipt,
 		Message:     fmt.Sprintf("已通过服务端应用提交 %d 个 Kubernetes 对象，等待工作负载滚动就绪", len(appliedRes)),
 	}, nil
+}
+
+// For a standalone deployment the rollback snapshot and live inventory
+// must describe the same successful apply. Workflow deployments publish
+// their inventory with the plan item in the kernel callback instead.
+func (e *ContainerDeployExecutor) recordApplied(ctx context.Context, r k8sRolloutReceipt, replicas int, spec map[string]string) error {
+	snap := AppliedSnapshot{
+		EnvID: r.EnvID, ServiceName: r.ServiceName, RevisionID: r.RevisionID, RenderDigest: r.RenderDigest,
+		Namespace: r.Namespace, RenderedDocs: r.RenderedDocs, AppliedRunID: r.RunID,
+	}
+	if r.ManagedByWorkflow || e.SiteService == nil {
+		if err := SaveAppliedSnapshot(ctx, e.DB, snap); err != nil {
+			return fmt.Errorf("保存容器应用快照失败: %w", err)
+		}
+		return nil
+	}
+	tx, err := e.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := SaveAppliedSnapshot(ctx, tx, snap); err != nil {
+		return fmt.Errorf("保存容器应用快照失败: %w", err)
+	}
+	if err := e.SiteService.RecordExecutionSuccessTx(ctx, tx, site.LiveInventoryEntry{
+		EnvID: r.EnvID, ServiceName: r.ServiceName, TargetKey: "container:" + r.ServiceName, TargetKind: "container",
+		Product: r.Product, Version: r.Version, VersionID: r.VersionID, ArtifactDigest: r.RenderDigest,
+		RunningReplicas: max(1, replicas), RunningSpec: spec, LastExecutionID: r.RunID,
+	}); err != nil {
+		return fmt.Errorf("保存容器现网台账失败: %w", err)
+	}
+	return tx.Commit()
 }
 
 // HasPendingRollout distinguishes a pollable rollout from a lost or finished
@@ -401,16 +410,12 @@ func (e *ContainerDeployExecutor) Query(ctx context.Context, req execution.Query
 
 	ready, failedErr, live := CheckWorkloadsReadiness(ctx, cluster, receipt.Workloads)
 	if ready {
-		if err := SaveAppliedSnapshot(ctx, e.DB, AppliedSnapshot{
-			EnvID:        envID,
-			ServiceName:  receipt.ServiceName,
-			RevisionID:   receipt.RevisionID,
-			RenderDigest: receipt.RenderDigest,
-			Namespace:    receipt.Namespace,
-			RenderedDocs: receipt.RenderedDocs,
-			AppliedRunID: receipt.RunID,
-		}); err != nil {
-			return execution.QueryResult{}, fmt.Errorf("保存容器应用快照失败: %w", err)
+		if live == nil {
+			return execution.QueryResult{}, errors.New("容器部署没有可核对的工作负载")
+		}
+		receipt.EnvID = envID
+		if err := e.recordApplied(ctx, receipt, live.ReadyReplicas, live.RunningSpec); err != nil {
+			return execution.QueryResult{}, err
 		}
 		res := ApplyResult{
 			AppliedResources: receipt.AppliedResources,
@@ -420,21 +425,6 @@ func (e *ContainerDeployExecutor) Query(ctx context.Context, req execution.Query
 			LiveWorkload:     live,
 		}
 		rawOut, _ := json.Marshal(res)
-		if !receipt.ManagedByWorkflow && e.SiteService != nil && live != nil {
-			_ = e.SiteService.RecordExecutionSuccess(ctx, site.LiveInventoryEntry{
-				EnvID:           envID,
-				ServiceName:     receipt.ServiceName,
-				TargetKey:       "container:" + receipt.ServiceName,
-				TargetKind:      "container",
-				Product:         receipt.Product,
-				Version:         receipt.Version,
-				VersionID:       receipt.VersionID,
-				ArtifactDigest:  receipt.RenderDigest,
-				RunningReplicas: live.ReadyReplicas,
-				RunningSpec:     live.RunningSpec,
-				LastExecutionID: receipt.RunID,
-			})
-		}
 		return execution.QueryResult{
 			Done:    true,
 			Status:  execution.StatusSucceeded,

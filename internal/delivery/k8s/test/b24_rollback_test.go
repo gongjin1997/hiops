@@ -206,3 +206,91 @@ func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
 		t.Errorf("synchronous snapshot write failure ignored: %s err=%v", saved.Status, err)
 	}
 }
+
+// Standalone container deployments publish the rollback snapshot and live
+// inventory together. The workflow has a separate inventory callback.
+func TestContainerAppliedInventoryPostgres(t *testing.T) {
+	ctx := t.Context()
+	fake := newFakeK8sServer("test-only")
+	defer fake.close()
+	h := newRolloutHarness(t, fake.srv.URL)
+	executor, _ := h.Server.ExecutionService().Registry.Get("containerDeploy")
+	cfg, _, _ := strings.Cut(manifestV1, "---")
+	input := func(content, version string, managed bool) json.RawMessage {
+		t.Helper()
+		var data map[string]any
+		if err := json.Unmarshal(rolloutInput(t, h, content), &data); err != nil {
+			t.Fatal(err)
+		}
+		data["managedByWorkflow"], data["product"], data["version"], data["versionId"] = managed, "rollout", version, "id-"+version
+		raw, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	immediate := input(cfg, "v1", false)
+	next := input(strings.Replace(cfg, "ver: v1", "ver: v2", 1), "v2", false)
+	async := input(strings.Replace(manifestV1, "ver: v1", "ver: v3", 1), "v3", false)
+	run := func(t *testing.T, id string, in json.RawMessage, isAsync bool) (string, error) {
+		t.Helper()
+		dispatch, err := executor.Dispatch(ctx, execution.DispatchRequest{EnvID: h.EnvID, RunID: id, StepInput: in})
+		if !isAsync {
+			return dispatch.Status, err
+		}
+		if err != nil || dispatch.Done {
+			t.Fatalf("dispatch status=%s err=%v", dispatch.Status, err)
+		}
+		result, err := executor.Query(ctx, execution.QueryRequest{EnvID: h.EnvID, RunID: id, Receipt: dispatch.Receipt, StepInput: in})
+		return result.Status, err
+	}
+	read := func(t *testing.T, snapshot, ledger, version string) {
+		t.Helper()
+		var ok bool
+		if err := h.DB.QueryRowContext(ctx, `SELECT s.applied_run_id=$2 AND l.last_execution_id=$3 AND l.version=$4 AND l.version_id='id-'||$4
+ AND l.product='rollout' AND l.target_kind='container' AND (s.applied_run_id<>l.last_execution_id OR l.artifact_digest=s.render_digest)
+ FROM delivery_k8s_applied_snapshots s JOIN delivery_live_inventory l USING(env_id,service_name)
+ WHERE s.env_id=$1 AND s.service_name='web-a' AND l.target_key='container:web-a'`, h.EnvID, snapshot, ledger, version).Scan(&ok); err != nil || !ok {
+			t.Fatalf("snapshot=%s ledger=%s version=%s match=%t err=%v", snapshot, ledger, version, ok, err)
+		}
+	}
+	if st, err := run(t, "first", immediate, false); err != nil || st != execution.StatusSucceeded {
+		t.Fatalf("seed status=%s err=%v", st, err)
+	}
+	read(t, "first", "first", "v1")
+	for _, tc := range []struct {
+		name, table string
+		in          json.RawMessage
+		async       bool
+	}{
+		{"sync-ledger", "delivery_live_inventory", next, false},
+		{"rollout-ledger", "delivery_live_inventory", async, true},
+		{"sync-snapshot", "delivery_k8s_applied_snapshots", next, false},
+		{"rollout-snapshot", "delivery_k8s_applied_snapshots", async, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := h.DB.ExecContext(ctx, `CREATE OR REPLACE FUNCTION omit_container_write() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RETURN NULL; END $$;
+ CREATE TRIGGER omit_write BEFORE UPDATE OR INSERT ON `+tc.table+` FOR EACH ROW EXECUTE FUNCTION omit_container_write()`); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if _, err := h.DB.ExecContext(ctx, "DROP TRIGGER omit_write ON "+tc.table); err != nil {
+					t.Error(err)
+				}
+			}()
+			if st, err := run(t, tc.name, tc.in, tc.async); err == nil || st == execution.StatusSucceeded {
+				t.Errorf("ignored missing write: status=%s err=%v", st, err)
+			}
+			read(t, "first", "first", "v1")
+		})
+	}
+	if st, err := run(t, "ready", async, true); err != nil || st != execution.StatusSucceeded {
+		t.Fatalf("rollout status=%s err=%v", st, err)
+	}
+	read(t, "ready", "ready", "v3")
+	if st, err := run(t, "managed", input(cfg, "v4", true), false); err != nil || st != execution.StatusSucceeded {
+		t.Fatalf("workflow status=%s err=%v", st, err)
+	}
+	read(t, "managed", "ready", "v3")
+}

@@ -808,15 +808,17 @@ FROM delivery_k8s_manifest_revisions WHERE id=$1 AND env_id=$2 AND service_name=
 }
 
 // SaveAppliedSnapshot persists the last-known-good rendered Kubernetes objects for (envID, serviceName).
-func SaveAppliedSnapshot(ctx context.Context, db *sql.DB, snap AppliedSnapshot) error {
+func SaveAppliedSnapshot(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, snap AppliedSnapshot) error {
 	if db == nil || strings.TrimSpace(snap.EnvID) == "" || strings.TrimSpace(snap.ServiceName) == "" {
-		return nil
+		return errors.New("容器应用快照缺少数据库、环境或服务")
 	}
 	rawDocs, err := json.Marshal(snap.RenderedDocs)
 	if err != nil {
 		return err
 	}
-	_, err = db.ExecContext(ctx, `INSERT INTO delivery_k8s_applied_snapshots(
+	result, err := db.ExecContext(ctx, `INSERT INTO delivery_k8s_applied_snapshots(
  env_id, service_name, revision_id, render_digest, namespace, rendered_docs, applied_run_id, updated_at
 ) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,now())
 ON CONFLICT(env_id, service_name) DO UPDATE SET
@@ -827,7 +829,17 @@ ON CONFLICT(env_id, service_name) DO UPDATE SET
  applied_run_id=excluded.applied_run_id,
  updated_at=now()`,
 		snap.EnvID, snap.ServiceName, snap.RevisionID, snap.RenderDigest, snap.Namespace, string(rawDocs), snap.AppliedRunID)
-	return err
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errors.New("容器应用快照未写入")
+	}
+	return nil
 }
 
 // LoadAppliedSnapshot loads the last-known-good rendered Kubernetes objects for (envID, serviceName).
