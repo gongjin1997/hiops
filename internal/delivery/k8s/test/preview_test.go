@@ -18,6 +18,24 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
+func readPlanRevision(t *testing.T, h *sampleproduct.ClusterHarness, env, service string) k8s.PlanRevision {
+	t.Helper()
+	tx, err := h.DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	revisions, err := k8s.PlanRevisionsTx(t.Context(), tx, env, []string{service})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, ok := revisions[service]
+	if !ok {
+		t.Fatalf("missing plan revision for %s", service)
+	}
+	return rev
+}
+
 func seedCatalogService(t *testing.T, h *sampleproduct.ClusterHarness, id, name, mode, env string) {
 	t.Helper()
 	scope := "env_local"
@@ -378,7 +396,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	}
 	requirePreviewField(t, h, path, in, "service")
 	requirePreviewField(t, h, route+"/revisions", map[string]string{"content": manifestV1}, "service")
-	if active, ok, e := k8s.GetActiveRevision(ctx, h.DB, h.EnvID, "local"); e != nil || !ok || active.ID != rev.ID {
+	if active := readPlanRevision(t, h, h.EnvID, "local"); active.ID != rev.ID {
 		t.Fatal("rejected service changed active revision")
 	}
 	if calls.Load() != 0 {
@@ -459,9 +477,8 @@ func TestManifestPreviewReadBoundaryPostgres(t *testing.T) {
 		}
 		digests[out.RenderDigest] = true
 	}
-	active, ok, err := k8s.GetActiveRevision(ctx, h.DB, h.EnvID, "local")
-	cnt, e := k8s.CountPendingProposals(ctx, h.DB, h.EnvID, "local")
-	if !ok || err != nil || active.ID != current.ID || e != nil || cnt != 1 || hits.Load() != 0 {
+	active := readPlanRevision(t, h, h.EnvID, "local")
+	if active.ID != current.ID || active.Pending != 1 || hits.Load() != 0 {
 		t.Fatal("preview changed state")
 	}
 	t.Log("anonymous 401, viewer read 200, write 403, nonmember 404, foreign revision 422, active, superseded and pending previewed with zero cluster calls")

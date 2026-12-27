@@ -90,9 +90,9 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 
 	// Importing unrelated prod-beta with the same service name MUST NOT create a pending proposal for envID.
 	_ = importProd("p520-4a-b1", "prod-beta", "1.0.0", mB1)
-	pendingAfterBeta, err := k8s.CountPendingProposals(t.Context(), h.DB, envID, "shared-web")
-	if err != nil || pendingAfterBeta != 0 {
-		t.Fatalf("P5-20 #4a: unrelated product import created spurious pending proposals: count=%d err=%v", pendingAfterBeta, err)
+	afterBeta := readPlanRevision(t, h, envID, "shared-web")
+	if afterBeta.Pending != 0 || afterBeta.ID != activeA1.ID {
+		t.Fatalf("P5-20 #4a: unrelated product changed proposal state: active=%s pending=%d", afterBeta.ID, afterBeta.Pending)
 	}
 
 	// Importing prod-alpha 1.1.0 creates a pending proposal. D-12: with activeA1 adopted the
@@ -121,9 +121,9 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 	if ignored.Status != k8s.RevisionStatusIgnored {
 		t.Fatalf("expected ignored status, got %s", ignored.Status)
 	}
-	stillActive, ok, err := k8s.GetActiveRevision(t.Context(), h.DB, envID, "shared-web")
-	if err != nil || !ok || stillActive.ID != activeA1.ID {
-		t.Fatalf("ignoring proposal must keep activeA1 (%s), got %+v err=%v", activeA1.ID, stillActive, err)
+	stillActive := readPlanRevision(t, h, envID, "shared-web")
+	if stillActive.ID != activeA1.ID || stillActive.Pending != 0 {
+		t.Fatalf("ignoring proposal must keep activeA1 (%s), got active=%s pending=%d", activeA1.ID, stillActive.ID, stillActive.Pending)
 	}
 	rPCPass, bPCPass := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": vA2.ID})
 	if rPCPass.StatusCode != http.StatusCreated || !strings.Contains(string(bPCPass), `"gateSatisfied":true`) || strings.Contains(string(bPCPass), "待确认的修订提议") {

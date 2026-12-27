@@ -548,21 +548,6 @@ ORDER BY revision DESC`, envID, serviceName)
 	return out, nil
 }
 
-// GetActiveRevision returns the currently adopted active manifest revision for (envID, serviceName).
-func GetActiveRevision(ctx context.Context, db *sql.DB, envID, serviceName string) (ManifestRevision, bool, error) {
-	rev, err := scanManifestRevision(db.QueryRowContext(ctx, `SELECT `+manifestRevisionCols+`
-FROM delivery_k8s_manifest_revisions
-WHERE env_id=$1 AND service_name=$2 AND status='active'
-LIMIT 1`, envID, serviceName))
-	if errors.Is(err, sql.ErrNoRows) {
-		return ManifestRevision{}, false, nil
-	}
-	if err != nil {
-		return ManifestRevision{}, false, err
-	}
-	return rev, true, nil
-}
-
 // LockActiveRevisionsTx pins the adopted revisions while a workflow
 // binds its execution. A pending proposal never replaces the active one.
 func LockActiveRevisionsTx(ctx context.Context, tx *sql.Tx, envID string, services []string) (map[string]ManifestRevision, error) {
@@ -600,14 +585,6 @@ func GetRevisionByID(ctx context.Context, db interface {
 		return ManifestRevision{}, sql.ErrNoRows
 	}
 	return rev, err
-}
-
-// CountPendingProposals returns the number of unhandled 'pending' manifest proposals for (envID, serviceName).
-func CountPendingProposals(ctx context.Context, db *sql.DB, envID, serviceName string) (int, error) {
-	var cnt int
-	err := db.QueryRowContext(ctx, `SELECT count(*) FROM delivery_k8s_manifest_revisions
-WHERE env_id=$1 AND service_name=$2 AND status='pending'`, envID, serviceName).Scan(&cnt)
-	return cnt, err
 }
 
 // CreateManualRevision validates content against the 12-kind namespace-scoped whitelist and

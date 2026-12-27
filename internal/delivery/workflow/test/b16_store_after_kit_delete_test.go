@@ -749,8 +749,14 @@ func TestDeliveryContainerRetryBindingPostgres(t *testing.T) {
 	recheckContainer(t, h, p.TargetVersionID, p.ID)
 	reject(409, "K8S_RENDER_DIGEST_MISMATCH")
 	configureContainerCluster(t, h, server, "snap")
-	old, ok, err := k8s.GetActiveRevision(t.Context(), h.DB, h.EnvID, "worker")
-	if err != nil || !ok {
+	tx, err := h.DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revisions, err := k8s.PlanRevisionsTx(t.Context(), tx, h.EnvID, []string{"worker"})
+	tx.Rollback()
+	old := revisions["worker"]
+	if err != nil || old.ID == "" {
 		t.Fatal("missing adopted manifest", err)
 	}
 	changed := strings.Replace(old.Content, "worker:1.0.0", "worker:1.0.1", 1)
