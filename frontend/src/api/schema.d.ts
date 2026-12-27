@@ -3064,6 +3064,21 @@ export interface ProjectSummary {
   waivedItems: number;
 }
 
+export interface RecentDeployment {
+  id: string;
+  kind: "template" | "run-group";
+  name: string;
+  serviceName?: string;
+  startedAt: string;
+  status: string;
+}
+
+export interface RecentDeployments {
+  envId: string;
+  hasStacks: boolean;
+  items: RecentDeployment[];
+}
+
 export interface ReclassifyHostDiff {
   address: string;
   after?: Record<string, unknown>;
@@ -4783,6 +4798,9 @@ export interface APIPaths {
   };
   "/environments/{environment}/deploy/components/{id}/export": {
     get: { operationId: "exportDeployComponent"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/deploy/recent-deployments": {
+    get: { operationId: "recentDeployments"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/deploy/run-groups": {
     get: { operationId: "listDeployRunGroups"; scope: "environment"; error: ErrorEnvelope };

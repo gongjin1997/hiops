@@ -429,6 +429,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleStackParameterPreview)
 
 	// Stacks (backed by Execution Kernel with retry failed steps & logs)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/recent-deployments", Response: RecentDeployments{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "recentDeployments", Summary: "按执行开始时间读取最近八次部署摘要"}, s.handleRecentDeployments)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks", Response: StackPage{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "listDeployStacks", Summary: "查询部署堆栈列表（按创建倒序分页，q 按名称或服务查找，kind 为 run-group 或 template，status 按当前执行状态筛选）"}, s.handleListStacks)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks", Response: StackRecord{}, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "createDeployStack", Summary: "创建并经统一执行内核启动部署堆栈", Request: stackparams.CreateInput{}}, s.handleCreateStack)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}", Response: StackRecord{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getDeployStack", Summary: "获取部署堆栈详情与内核运行状态"}, s.handleGetStack)

@@ -13,86 +13,72 @@ const env = 'lab',
   stackRead = 'deploy.stack:read',
   projectRead = 'delivery.project:read'
 const start = '2026-06-15T01:23:45.123456Z'
-const sample = (id: string, startedAt: string | null = start) => ({
+const sample = (id: string, startedAt = start) => ({
   id,
   name: '部署' + id,
-  executionRunId: 'run' + id,
-  createdAt: '2026-12-01T00:00:00Z',
   status: 'succeeded',
+  kind: 'template' as const,
+  startedAt,
   parameters: { key: 'private' },
-  run: {
-    id: 'run' + id,
-    envId: env,
-    kind: 'template',
-    name: '执行',
-    createdAt: '2026-10-09T11:30:00Z',
-    startedAt,
-    status: 'running',
-  },
 })
+const response = { envId: env, hasStacks: true, items: [sample('a')] }
 const rows = (...items: Parameters<typeof recentDeployments>[1]['items']) =>
-  recentDeployments(env, { items }).rows
-describe('最近部署按实际执行排序', () => {
-  it('按开始时间与微秒排序，包含运行组，状态与堆栈相同，只留下展示字段', () => {
+  recentDeployments(env, { ...response, items }).rows
+describe('最近部署摘要', () => {
+  it('保留服务端微秒和同刻顺序、运行组和执行状态，只缓存展示字段', () => {
     const first = sample('a', '2026-06-15T09:23:45.123457+08:00')
-    const list = rows(sample('z'), {
-      ...first,
-      createdAt: '2026-01-01T00:00:00Z',
-      runGroupId: 'group',
-      status: 'failed',
-    })
-    expect(list.map((i) => i.key)).toEqual(['a', 'z'])
+    const list = rows({ ...first, kind: 'run-group', status: 'failed' }, sample('z'), sample('b'))
+    expect(list.map((i) => i.key)).toEqual(['a', 'z', 'b'])
     expect(list[0]).toMatchObject({
       kind: '运行组堆栈',
       label: '失败',
       tone: 'error',
-      at: first.run.startedAt,
+      at: first.startedAt,
     })
     expect(JSON.stringify(list)).not.toContain('private')
   })
-  it('先排序再截取 8 条，链接用堆栈编号并编码', () => {
-    const list = rows(
-      ...Array.from({ length: 10 }, (_, i) => sample('n' + i, '2026-01-02T00:00:0' + i + 'Z')),
-      sample('id +#'),
-    )
+  it('八条结果的详情链接使用编码后的堆栈编号', () => {
+    const list = rows(sample('id +#'), ...Array.from({ length: 7 }, (_, i) => sample('n' + i)))
     expect(list).toHaveLength(8)
     expect(list[0].to).toBe('/console/env/lab/apps/stacks/id%20%2B%23')
-    expect(list.at(-1)?.key).toBe('n3')
   })
   it.each([null, '', '0001-01-01T00:00:00Z', '2026-02-30T00:00:00Z', '2026-06-15', 'bad'])(
     '缺少可信时间 %s 时绝不以创建或结束时间代替',
     (at) => {
-      const stack = sample('a', at)
-      const finished = { ...stack, run: { ...stack.run, finishedAt: start } }
+      const finished = { ...sample('a', at!), createdAt: start, finishedAt: start }
       expect(rows(finished)).toEqual([])
     },
   )
-  it('空列表、无法确认和失败各自呈现', () => {
-    expect(recentDeployments(env, { items: [] })).toEqual({ rows: [], hasStacks: false })
-    expect(recentDeployments(env, { items: [{ ...sample('a'), run: undefined }] })).toEqual({
-      rows: [],
-      hasStacks: true,
-    })
-    expect(() => recentDeployments(env, { items: null! })).toThrow(/部署堆栈列表/)
+  it('空列表和没有可核实执行各自呈现', () => {
+    for (const hasStacks of [true, false]) {
+      expect(recentDeployments(env, { envId: env, items: [], hasStacks })).toEqual({
+        rows: [],
+        hasStacks,
+      })
+    }
   })
-  it('拒绝跨环境、错配执行、其他类型以及与页面冲突的编号', () => {
-    const s = sample('s')
-    expect(
-      rows(
-        { ...s, envId: 'b' },
-        { ...s, run: { ...s.run, envId: 'b' } },
-        { ...s, executionRunId: 'bad' },
-        { ...s, run: { ...s.run, kind: 'job' } },
-        ...['new', 'App', 'run-groups', '..', 'a/b', ''].map((id) => sample(id)),
-      ),
-    ).toEqual([])
+  it.each([
+    { envId: 'other' },
+    { items: null! },
+    { hasStacks: false },
+    { hasStacks: undefined! },
+    { items: Array.from({ length: 9 }, (_, i) => sample('n' + i)) },
+  ])('拒绝跨环境、缺标记、超出约定上限或矛盾结果 %#', (patch) => {
+    expect(() => recentDeployments(env, { ...response, ...patch })).toThrow(/最近部署数据/)
+  })
+  it('拒绝错误类型、重复堆栈以及与页面冲突的编号', () => {
+    const other = { ...sample('other'), kind: 'job' } as unknown as ReturnType<typeof sample>
+    expect(rows(other, sample('s'), sample('s')).map((r) => r.key)).toEqual(['s'])
+    expect(rows(...['new', 'App', 'run-groups', '..', 'a/b', ''].map((id) => sample(id)))).toEqual(
+      [],
+    )
   })
 })
 
-const endpoint = '/api/v1/environments/lab/deploy/stacks'
+const endpoint = '/api/v1/environments/lab/deploy/recent-deployments'
 const calls = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === endpoint)
 const deployment = () => screen.getByRole('tab', { name: '最近部署' })
-function mount(permissions: string[], reply = () => Response.json({ items: [sample('a')] })) {
+function mount(permissions: string[], reply = () => Response.json(response)) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
@@ -143,6 +129,17 @@ describe('运维总览按环境授权', () => {
     fireEvent.click(screen.getByRole('tab', { name: '最近的工程' }))
     expect(screen.queryByText('部署a')).toBeNull()
     expect(calls()).toHaveLength(1)
+    expect(
+      vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/deploy/stacks')),
+    ).toBe(false)
+  })
+  it.each([
+    [false, '本环境还没有部署堆栈'],
+    [true, '暂无可核实开始时间的部署'],
+  ] as const)('按可见堆栈呈现空状态 %s', async (hasStacks, label) => {
+    mount([stackRead], () => Response.json({ envId: env, hasStacks, items: [] }))
+    await screen.findByText(label)
+    expect(calls()).toHaveLength(1)
   })
   it('无权时不出现部署入口也不取数', () => {
     mount([projectRead])
@@ -163,7 +160,7 @@ describe('运维总览按环境授权', () => {
     let allowed = true
     mount([stackRead], () =>
       allowed
-        ? Response.json({ items: [sample('a')] })
+        ? Response.json(response)
         : Response.json({ error: { message: '无权' } }, { status: 403 }),
     )
     await screen.findByText('部署a')
@@ -208,11 +205,12 @@ describe('运维总览按环境授权', () => {
       try {
         mount([projectRead, stackRead], () =>
           Response.json({
+            ...response,
             items: [
               {
                 ...sample('a', '2026-12-15T08:12:42.917234Z'),
                 serviceName: 'redis-cluster',
-                runGroupId: 'rg-1',
+                kind: 'run-group',
               },
             ],
           }),

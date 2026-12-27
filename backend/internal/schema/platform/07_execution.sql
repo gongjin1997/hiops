@@ -27,6 +27,7 @@ CREATE TABLE exec_runs (
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX ON exec_runs (environment_id, created_at DESC, id DESC);
+CREATE INDEX ON exec_runs (environment_id, started_at DESC) WHERE kind='template' AND started_at IS NOT NULL;
 CREATE UNIQUE INDEX ON exec_runs (environment_id, idempotency_key) WHERE idempotency_key <> '';
 CREATE INDEX ON exec_runs (environment_id, status, due) WHERE status IN ('pending','running','unconfirmed');
 CREATE INDEX ON exec_runs (environment_id, source_ref) WHERE source_ref <> '';

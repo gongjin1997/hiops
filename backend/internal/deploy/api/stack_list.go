@@ -69,6 +69,13 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	readStackSnapshot(s, w, r, func(ctx context.Context, tx *sql.Tx, scope templateScope) (StackPage, error) {
+		return s.stackPage(ctx, tx, scope, f)
+	})
+}
+
+// 分批读取时，同一响应内的堆栈绑定和执行状态必须属于同一快照。
+func readStackSnapshot[T any](s *Service, w http.ResponseWriter, r *http.Request, read func(context.Context, *sql.Tx, templateScope) (T, error)) {
 	env := r.PathValue("environment")
 	db, app, err := s.OpenEnvDB(r.Context(), env)
 	if err != nil {
@@ -81,7 +88,7 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	page, err := s.stackPage(r.Context(), tx, templateScope{env, app}, f)
+	page, err := read(r.Context(), tx, templateScope{env, app})
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
