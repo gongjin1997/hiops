@@ -172,19 +172,20 @@ func (a API) parameterWrite(kind string, batch bool) http.HandlerFunc {
 			return
 		}
 
-		for _, row := range changes {
+		history := make([]ParamHistoryItem, len(changes))
+		for i, row := range changes {
 			action := row.action
 			if batch {
 				action = "import"
 			}
-			a.recordHistory(r.Context(), ParamHistoryItem{
-				EnvID: project, Category: kind, Scope: row.AppID, ServiceName: row.Mapping, ParamKey: row.Key, Action: action,
-				OldValue: row.oldDisplay, NewValue: row.display(), Sensitive: row.Sensitive,
-				Description: row.Description, ActorID: actor.ID, ActorName: actorDisplayName(actor),
-			})
+			history[i] = ParamHistoryItem{
+				Category: kind, Scope: row.AppID, ServiceName: row.Mapping, ParamKey: row.Key, Action: action,
+				OldValue: row.oldDisplay, NewValue: row.Value, Sensitive: row.Sensitive,
+				Description: row.Description,
+			}
 		}
 		if batch {
-			a.recordAudit(r.Context(), project, actor, "delivery.param."+kind+".import", project, map[string]any{"count": len(changes)})
+			a.recordEvent(r.Context(), project, actor, "delivery.param."+kind+".import", project, map[string]any{"count": len(changes)}, history...)
 			httpx.WriteJSON(w, http.StatusOK, map[string]any{"imported": len(changes)})
 			return
 		}
@@ -195,7 +196,7 @@ func (a API) parameterWrite(kind string, batch bool) http.HandlerFunc {
 			status = http.StatusOK
 			detail["id"] = row.ID
 		}
-		a.recordAudit(r.Context(), project, actor, "delivery.param."+kind+"."+row.action, edits[0].owner(), detail)
+		a.recordEvent(r.Context(), project, actor, "delivery.param."+kind+"."+row.action, edits[0].owner(), detail, history...)
 		value := row.Value
 		if row.Sensitive {
 			value = ""

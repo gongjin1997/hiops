@@ -6,21 +6,18 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"hiops/internal/openapi"
-	"log"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
-	"hiops/internal/audit"
 	"hiops/internal/delivery/specification"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
-	hiopsstore "hiops/internal/store"
+	"hiops/internal/openapi"
 )
 
 const redactedSecretLabel = "已设置"
@@ -340,63 +337,6 @@ func capParamList[T any](items []T) ([]T, bool) {
 	return items, false
 }
 
-func (a API) recordHistory(ctx context.Context, item ParamHistoryItem) {
-	if a.ControlDB == nil {
-		return
-	}
-	if item.ID == "" {
-		item.ID = hiopsstore.UID()
-	}
-	if item.Sensitive {
-		if item.OldValue != "" {
-			item.OldValue = redactedSecretLabel
-		}
-		if item.NewValue != "" {
-			item.NewValue = redactedSecretLabel
-		}
-	}
-	// D-02: the change itself has committed by now; a lost history row is
-	// logged instead of silently dropped (values never reach the log).
-	if _, err := a.ControlDB.ExecContext(ctx, `INSERT INTO delivery_param_history(
- id, env_id, category, scope, service_name, param_key, action, old_value, new_value, sensitive, description, actor_id, actor_name, created_at
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now())`,
-		item.ID, item.EnvID, item.Category, item.Scope, item.ServiceName, item.ParamKey,
-		item.Action, item.OldValue, item.NewValue, item.Sensitive, item.Description, item.ActorID, item.ActorName); err != nil {
-		log.Printf("delivery param history not recorded: env=%s category=%s key=%s (type=%T)", item.EnvID, item.Category, item.ParamKey, err)
-	}
-}
-
-func (a API) recordAudit(ctx context.Context, project string, actor httpx.Actor, action, resourceID string, detail map[string]any) {
-	if a.ControlDB == nil {
-		return
-	}
-	actorName := strings.TrimSpace(actor.Name)
-	if actorName == "" {
-		actorName = actor.Username
-	}
-	_ = audit.RecordEnv(ctx, a.ControlDB, audit.Event{
-		ProjectID:    project,
-		ActorType:    actor.SubjectType,
-		ActorID:      actor.ID,
-		ActorName:    actorName,
-		Action:       action,
-		ResourceType: "delivery.param",
-		ResourceID:   resourceID,
-		Outcome:      "success",
-		Detail:       detail,
-	})
-}
-
-func actorDisplayName(actor httpx.Actor) string {
-	if s := strings.TrimSpace(actor.Name); s != "" {
-		return s
-	}
-	if s := strings.TrimSpace(actor.Username); s != "" {
-		return s
-	}
-	return actor.ID
-}
-
 func (a API) sealValue(owner, plain string) (string, error) {
 	if strings.TrimSpace(a.CredentialKey) == "" {
 		return "", httpx.Rejection("加密参数需要本地凭据密钥")
@@ -498,16 +438,10 @@ func (a API) handleDeleteGlobal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sens := wire.ParameterValueSensitive(rawVal, encTag)
-	oldHist := rawVal
-	if sens && rawVal != "" {
-		oldHist = redactedSecretLabel
-	}
-	a.recordHistory(r.Context(), ParamHistoryItem{
-		EnvID: project, Category: "global", Scope: appID, ParamKey: key,
-		Action: "delete", OldValue: oldHist, Sensitive: sens,
-		ActorID: actor.ID, ActorName: actorDisplayName(actor),
+	a.recordEvent(r.Context(), project, actor, "delivery.param.global.delete", appID+"/"+key, map[string]any{"id": id}, ParamHistoryItem{
+		Category: "global", Scope: appID, ParamKey: key,
+		Action: "delete", OldValue: rawVal, Sensitive: sens,
 	})
-	a.recordAudit(r.Context(), project, actor, "delivery.param.global.delete", appID+"/"+key, map[string]any{"id": id})
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 
@@ -543,7 +477,7 @@ func (a API) handleRevealGlobal(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "无法读取环境参数明文"))
 		return
 	}
-	a.recordAudit(r.Context(), project, actor, "delivery.param.reveal", appID+"/"+key, map[string]any{"category": "global", "id": id, "reason": strings.TrimSpace(req.Reason)})
+	a.recordEvent(r.Context(), project, actor, "delivery.param.reveal", appID+"/"+key, map[string]any{"category": "global", "id": id, "reason": strings.TrimSpace(req.Reason)})
 	httpx.WriteJSON(w, http.StatusOK, RevealParamResponse{ID: id, Key: key, Value: plain})
 }
 
@@ -626,16 +560,10 @@ func (a API) handleDeleteService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sens := wire.ParameterValueSensitive(rawVal, encTag)
-	oldHist := rawVal
-	if sens && rawVal != "" {
-		oldHist = redactedSecretLabel
-	}
-	a.recordHistory(r.Context(), ParamHistoryItem{
-		EnvID: project, Category: "service", Scope: appID, ServiceName: mapping, ParamKey: key,
-		Action: "delete", OldValue: oldHist, Sensitive: sens,
-		ActorID: actor.ID, ActorName: actorDisplayName(actor),
+	a.recordEvent(r.Context(), project, actor, "delivery.param.service.delete", mapping+"/"+key, map[string]any{"id": id}, ParamHistoryItem{
+		Category: "service", Scope: appID, ServiceName: mapping, ParamKey: key,
+		Action: "delete", OldValue: rawVal, Sensitive: sens,
 	})
-	a.recordAudit(r.Context(), project, actor, "delivery.param.service.delete", mapping+"/"+key, map[string]any{"id": id})
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 
@@ -671,7 +599,7 @@ func (a API) handleRevealService(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "无法读取服务参数明文"))
 		return
 	}
-	a.recordAudit(r.Context(), project, actor, "delivery.param.reveal", mapping+"/"+key, map[string]any{"category": "service", "id": id, "reason": strings.TrimSpace(req.Reason)})
+	a.recordEvent(r.Context(), project, actor, "delivery.param.reveal", mapping+"/"+key, map[string]any{"category": "service", "id": id, "reason": strings.TrimSpace(req.Reason)})
 	httpx.WriteJSON(w, http.StatusOK, RevealParamResponse{ID: id, Key: key, Value: plain})
 }
 
@@ -815,12 +743,10 @@ RETURNING id, service_name, coalesce(app_id,''), coalesce(template_match,''), co
 		return
 	}
 	summary := fmt.Sprintf("CPU %s/%s · 内存 %s/%s · 实例 %d", in.CPUApply, in.CPULimit, in.MemoryApply, in.MemoryLimit, in.NodeApply)
-	a.recordHistory(r.Context(), ParamHistoryItem{
-		EnvID: project, Category: "spec", Scope: in.AppID, ServiceName: in.ServiceName, ParamKey: in.ParameterName,
+	a.recordEvent(r.Context(), project, actor, "delivery.param.spec.create", in.ServiceName+"/"+in.ParameterName, map[string]any{"id": view.ID}, ParamHistoryItem{
+		Category: "spec", Scope: in.AppID, ServiceName: in.ServiceName, ParamKey: in.ParameterName,
 		Action: "create", NewValue: summary, Description: in.Description,
-		ActorID: actor.ID, ActorName: actorDisplayName(actor),
 	})
-	a.recordAudit(r.Context(), project, actor, "delivery.param.spec.create", in.ServiceName+"/"+in.ParameterName, map[string]any{"id": view.ID})
 	httpx.WriteJSON(w, http.StatusCreated, view)
 }
 
@@ -874,12 +800,10 @@ func (a API) handleUpdateSpec(w http.ResponseWriter, r *http.Request) {
 	}
 	oldSummary := fmt.Sprintf("CPU %s/%s · 内存 %s/%s · 实例 %d", oldCPU, oldCPULim, oldMem, oldMemLim, oldNodes)
 	newSummary := fmt.Sprintf("CPU %s/%s · 内存 %s/%s · 实例 %d", in.CPUApply, in.CPULimit, in.MemoryApply, in.MemoryLimit, in.NodeApply)
-	a.recordHistory(r.Context(), ParamHistoryItem{
-		EnvID: project, Category: "spec", Scope: in.AppID, ServiceName: in.ServiceName, ParamKey: in.ParameterName,
+	a.recordEvent(r.Context(), project, actor, "delivery.param.spec.update", in.ServiceName+"/"+in.ParameterName, map[string]any{"id": view.ID}, ParamHistoryItem{
+		Category: "spec", Scope: in.AppID, ServiceName: in.ServiceName, ParamKey: in.ParameterName,
 		Action: "update", OldValue: oldSummary, NewValue: newSummary, Description: in.Description,
-		ActorID: actor.ID, ActorName: actorDisplayName(actor),
 	})
-	a.recordAudit(r.Context(), project, actor, "delivery.param.spec.update", in.ServiceName+"/"+in.ParameterName, map[string]any{"id": view.ID})
 	httpx.WriteJSON(w, http.StatusOK, view)
 }
 
@@ -906,11 +830,10 @@ func (a API) handleDeleteSpec(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	a.recordHistory(r.Context(), ParamHistoryItem{
-		EnvID: project, Category: "spec", Scope: appID, ServiceName: svcName, ParamKey: paramName,
-		Action: "delete", ActorID: actor.ID, ActorName: actorDisplayName(actor),
+	a.recordEvent(r.Context(), project, actor, "delivery.param.spec.delete", svcName+"/"+paramName, map[string]any{"id": id}, ParamHistoryItem{
+		Category: "spec", Scope: appID, ServiceName: svcName, ParamKey: paramName,
+		Action: "delete",
 	})
-	a.recordAudit(r.Context(), project, actor, "delivery.param.spec.delete", svcName+"/"+paramName, map[string]any{"id": id})
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 
