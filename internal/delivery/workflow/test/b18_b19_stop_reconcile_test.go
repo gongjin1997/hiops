@@ -632,12 +632,12 @@ func TestGateReasonNamesTheFailingServiceAndStop(t *testing.T) {
 	if run == nil {
 		t.Fatal("deploy_run node missing")
 	}
-	for _, want := range []string{"执行已停止（现场要求暂停）", "存在 2 项失败与 0 项待核对", "服务「db」（host-a）：端口 5432 已被占用"} {
+	for _, want := range []string{"执行已停止（现场要求暂停）", "存在 2 项失败", "服务「db」（host-a）：端口 5432 已被占用"} {
 		if !strings.Contains(run.GateReason, want) {
 			t.Fatalf("deploy_run gateReason %q missing %q", run.GateReason, want)
 		}
 	}
-	if strings.Contains(run.GateReason, "waived") || strings.Contains(run.GateReason, "later") {
+	if strings.Contains(run.GateReason, "0 项") || strings.Contains(run.GateReason, "waived") || strings.Contains(run.GateReason, "later") {
 		t.Fatalf("gateReason should name only the first non-waived failure: %q", run.GateReason)
 	}
 	if exec := findNode(tree, "execute"); exec == nil || !strings.Contains(exec.GateReason, "服务「db」") {
@@ -649,6 +649,23 @@ func TestGateReasonNamesTheFailingServiceAndStop(t *testing.T) {
 	run = findNode(workflow.EvaluateStepTree(ec), "deploy_run")
 	if strings.Contains(run.GateReason, "已停止") {
 		t.Fatalf("a failed (not stopped) run must not say it was stopped: %q", run.GateReason)
+	}
+
+	ec.PlanItems = append(items, workflow.PlanItem{Seq: 0, ServiceName: "skipped-dependency", Action: workflow.ActionInstall, ExecutionStatus: execution.StatusCancelled})
+	ec.Summary.CancelledItems++
+	ec.Summary.ExecutableItems++
+	run = findNode(workflow.EvaluateStepTree(ec), "deploy_run")
+	if run.Status != workflow.StepStatusFailed || !strings.Contains(run.GateReason, "2 项失败、1 项已取消") || !strings.Contains(run.GateReason, "服务「db」") || strings.Contains(run.GateReason, "豁免") {
+		t.Fatalf("a cancellation eclipsed the original failure: %+v", run)
+	}
+	ec.PlanItems = append(ec.PlanItems, workflow.PlanItem{Seq: 4, ServiceName: "queue", Action: workflow.ActionInstall, ExecutionStatus: execution.StatusManualIntervention})
+	ec.Summary.UnconfirmedItems++
+	ec.Summary.ExecutableItems++
+	for _, key := range []string{"execute", "deploy_run"} {
+		step := findNode(workflow.EvaluateStepTree(ec), key)
+		if !strings.Contains(step.GateReason, "1 项待核对、2 项失败、1 项已取消") || !strings.Contains(step.GateReason, "服务「queue」") || strings.Contains(step.GateReason, "重试") {
+			t.Fatalf("reconciliation must take priority over retry: %+v", step)
+		}
 	}
 
 	// 没有错误信息时给出状态说明；超长错误截断。

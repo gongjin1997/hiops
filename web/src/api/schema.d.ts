@@ -2978,6 +2978,7 @@ export interface Project {
 export interface ProjectSummary {
   acceptBlocker?: string;
   canAccept: boolean;
+  cancelledItems: number;
   checksFailed: number;
   checksPassed: number;
   checksPending: number;

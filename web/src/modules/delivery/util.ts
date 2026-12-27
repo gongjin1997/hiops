@@ -207,7 +207,15 @@ function unfinished(item: PlanItem): boolean {
 }
 
 export function awaitingManualRemoval(project: DeliveryProject): boolean {
-  if (project.summary?.failedItems || project.summary?.checksFailed) return false
+  const summary = project.summary
+  if (
+    summary?.failedItems ||
+    summary?.cancelledItems ||
+    summary?.unconfirmedItems ||
+    summary?.checksFailed
+  ) {
+    return false
+  }
   const remaining = scopedItems(project).filter(unfinished)
   return (
     remaining.length > 0 &&
@@ -230,28 +238,22 @@ export interface RetryPlanSummary {
 /**
  * 对照后端 RetryFailed 与 checkUnconfirmedItems 统计本次重试覆盖的计划项范围：
  * 排除 skip、check 与 waived，按 failed、cancelled、pending 计数；
- * 计划项缺失、含错属项或与 summary.totalItems 不一致时标记 complete=false，不编造数量。
+ * 计划项缺失、含错属项或与汇总数量不一致时标记 complete=false，不编造数量。
  */
 export function retryPlanSummary(project: DeliveryProject): RetryPlanSummary {
   const rawItems = project.planItems
   const scoped = scopedItems(project)
   const summary = project.summary
-  const complete =
-    Array.isArray(rawItems) &&
-    scoped.length === rawItems.length &&
-    (summary !== undefined
-      ? scoped.length === summary.totalItems &&
-        scoped.length >= summary.executableItems &&
-        scoped.length >= summary.failedItems + summary.unconfirmedItems
-      : scoped.length > 0)
-
+  let executable = 0
   let failed = 0
   let cancelled = 0
   let pending = 0
   let unconfirmed = 0
 
   for (const it of scoped) {
-    if (it.action === 'skip' || it.action === 'check' || it.waived) continue
+    if (it.action === 'skip' || it.action === 'check') continue
+    executable++
+    if (it.waived) continue
     if (it.executionStatus === 'unconfirmed' || it.executionStatus === 'manual_intervention') {
       unconfirmed++
     } else if (it.executionStatus === 'failed') {
@@ -263,7 +265,16 @@ export function retryPlanSummary(project: DeliveryProject): RetryPlanSummary {
     }
   }
 
-  const summaryUnconfirmed = summary?.unconfirmedItems ?? 0
+  const complete =
+    Array.isArray(rawItems) &&
+    scoped.length === rawItems.length &&
+    (summary
+      ? scoped.length === summary.totalItems &&
+        executable === summary.executableItems &&
+        failed === summary.failedItems &&
+        cancelled === summary.cancelledItems &&
+        unconfirmed === summary.unconfirmedItems
+      : scoped.length > 0)
   return {
     complete,
     total: failed + cancelled + pending,
@@ -271,7 +282,7 @@ export function retryPlanSummary(project: DeliveryProject): RetryPlanSummary {
     cancelled,
     pending,
     unconfirmed,
-    hasUnconfirmed: unconfirmed > 0 || summaryUnconfirmed > 0,
+    hasUnconfirmed: unconfirmed > 0 || (summary?.unconfirmedItems ?? 0) > 0,
   }
 }
 
@@ -280,13 +291,7 @@ export function retryConfirmMessage(project: DeliveryProject): string {
   const DT = msg.delivery.detail
   const info = retryPlanSummary(project)
   if (info.hasUnconfirmed) {
-    const exactUnconfirmed =
-      info.complete &&
-      info.unconfirmed > 0 &&
-      (project.summary === undefined || info.unconfirmed === project.summary.unconfirmedItems)
-        ? info.unconfirmed
-        : undefined
-    return DT.retryBlockedUnconfirmed(exactUnconfirmed)
+    return DT.retryBlockedUnconfirmed(info.complete ? info.unconfirmed : undefined)
   }
   if (!info.complete) return DT.retryIncomplete
   if (info.total === 0) return DT.retryEmpty

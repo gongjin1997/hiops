@@ -344,9 +344,10 @@ describe('交付工程计划项', () => {
             executableItems: 5,
             skippedItems: 1,
             succeededItems: 0,
-            failedItems: 2,
+            failedItems: 1,
+            cancelledItems: 1,
             runningItems: 0,
-            unconfirmedItems: 2,
+            unconfirmedItems: 1,
             waivedItems: 1,
             checksPassed: 1,
             checksFailed: 0,
@@ -709,6 +710,35 @@ describe('验收步骤报告同版本关联回读', () => {
         gateSatisfied: true,
       })),
     })
+
+  it('验收页分列显示已取消与失败，取消项不计入失败', () => {
+    const data = project([item('abort', { executionStatus: 'cancelled' })], {
+      status: 'stopped',
+      currentStep: 'accept',
+      stepTree: accepted().stepTree,
+      summary: {
+        totalItems: 1,
+        executableItems: 1,
+        skippedItems: 0,
+        succeededItems: 0,
+        failedItems: 0,
+        cancelledItems: 1,
+        runningItems: 0,
+        unconfirmedItems: 0,
+        waivedItems: 0,
+        checksPassed: 0,
+        checksFailed: 0,
+        checksPending: 1,
+        checksUnconfigured: 0,
+        canAccept: false,
+        acceptBlocker: '存在 1 项已取消，请重试或核实后跳过',
+      },
+    })
+    renderProject(data, 'accept')
+    expect(descValue('失败')).toBe('0')
+    expect(descValue('已取消')).toBe('1')
+    expect(screen.queryByRole('button', { name: '验收' })).toBeNull()
+  })
 
   function signoffFixture(alreadySigned = false) {
     const data = accepted()

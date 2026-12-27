@@ -1259,7 +1259,12 @@ func (s *Service) syncVerifyRunTx(ctx context.Context, tx *sql.Tx, envID string,
 	return tx.Commit()
 }
 
-// RetryFailed re-dispatches ONLY failed/cancelled items (NEVER unconfirmed items!),
+// The retry command and the displayed action must select the same items.
+func retryableItem(it PlanItem) bool {
+	return it.Action != ActionCheck && canSkipItem(it.Action, it.ExecutionStatus, it.Waived)
+}
+
+// RetryFailed re-dispatches failed, cancelled and pending items,
 // preferring the original kernel run to preserve attempt history,
 // and falling back to a new kernel run when latest params or overrides are requested (B05/B06/B19).
 func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useLatestParams bool, actorID, actorName, actorType string, opts ...ExecutionOverrides) (Project, error) {
@@ -1298,16 +1303,12 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	hasOverrides := ov.OverallTimeoutSeconds != 0 || ov.BatchSize != nil || ov.MaxConcurrency != nil || ov.FailureTolerancePercent != nil
 	var preToRetry []PlanItem
 	for _, it := range preItems {
-		if it.Action == ActionSkip || it.Action == ActionCheck || it.Waived {
-			continue
-		}
-		switch it.ExecutionStatus {
-		case execution.StatusFailed, execution.StatusCancelled, execution.StatusPending:
+		if retryableItem(it) {
 			preToRetry = append(preToRetry, it)
 		}
 	}
 	if len(preToRetry) == 0 {
-		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "当前没有可重试的失败或已取消计划项"}
+		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "当前没有可重试的失败、已取消或待执行计划项"}
 	}
 	// beginPlanChange compares these exact rows again under lock. Reject a
 	// drifted plan before probing any external job, even for a new run.
@@ -1932,8 +1933,10 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 					sum.RunningItems++
 				case execution.StatusUnconfirmed, execution.StatusManualIntervention:
 					sum.UnconfirmedItems++
-				case execution.StatusFailed, execution.StatusCancelled:
+				case execution.StatusFailed:
 					sum.FailedItems++
+				case execution.StatusCancelled:
+					sum.CancelledItems++
 				}
 			}
 		}
@@ -1962,10 +1965,8 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 		sum.AcceptBlocker = "尚未启动回滚并冻结交付计划"
 	case sum.RunningItems > 0:
 		sum.AcceptBlocker = fmt.Sprintf("仍有 %d 项服务在执行中", sum.RunningItems)
-	case sum.UnconfirmedItems > 0:
-		sum.AcceptBlocker = withDetail(fmt.Sprintf("存在 %d 项待核对/需人工处理服务", sum.UnconfirmedItems), firstExecFailure(items))
-	case sum.FailedItems > 0:
-		sum.AcceptBlocker = withDetail(fmt.Sprintf("存在 %d 项执行失败服务，请重试或带理由豁免", sum.FailedItems), firstExecFailure(items))
+	case sum.hasExecutionBlocker():
+		sum.AcceptBlocker = sum.executionBlocker(items)
 	case pendingRemoval(items):
 		sum.AcceptBlocker = manualRemovalReason
 	case sum.ExecutableItems > 0 && sum.SucceededItems+sum.WaivedItems < sum.ExecutableItems:
@@ -2000,7 +2001,7 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 	if proj.Status == StatusRunning || proj.Status == StatusVerifying {
 		actions = append(actions, "stop")
 	}
-	if commandAllowedStatuses["retry"][proj.Status] && sum.UnconfirmedItems == 0 && (sum.FailedItems > 0 || proj.Status == StatusStopped && !pendingRemoval(proj.PlanItems)) {
+	if commandAllowedStatuses["retry"][proj.Status] && sum.UnconfirmedItems == 0 && slices.ContainsFunc(proj.PlanItems, retryableItem) {
 		actions = append(actions, "retry")
 	}
 	if commandAllowedStatuses["skip"][proj.Status] {

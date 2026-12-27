@@ -9,6 +9,7 @@ import type {
   SignoffRequest,
   ParamDefinition,
   ParamSuggestion,
+  ProjectSummary,
 } from '@/api/schema'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useProjectIndex } from '@/lib/overview/projects'
@@ -70,22 +71,7 @@ export interface ScenarioDef {
   steps?: { key: string; label: string; children?: { key: string }[] }[]
 }
 
-export interface ProjectSummary {
-  totalItems: number
-  executableItems: number
-  skippedItems: number
-  succeededItems: number
-  failedItems: number
-  runningItems: number
-  unconfirmedItems: number
-  waivedItems: number
-  checksPassed: number
-  checksFailed: number
-  checksPending: number
-  checksUnconfigured: number
-  canAccept: boolean
-  acceptBlocker?: string
-}
+export type { ProjectSummary }
 
 export interface PlanItemAttempt {
   attemptNo: number

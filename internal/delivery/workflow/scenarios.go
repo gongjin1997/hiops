@@ -275,23 +275,62 @@ type EvalContext struct {
 	StopReason string
 }
 
-// firstExecFailure names the first non-waived plan item whose execution failed,
-// was cancelled or needs checking, with its last error, so the page can say which
-// service stopped the run and why instead of only a count.
+func (sum ProjectSummary) hasExecutionBlocker() bool {
+	return sum.UnconfirmedItems > 0 || sum.FailedItems > 0 || sum.CancelledItems > 0
+}
+
+func (sum ProjectSummary) executionBlocker(items []PlanItem) string {
+	var reasons []string
+	if sum.UnconfirmedItems > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d 项待核对", sum.UnconfirmedItems))
+	}
+	if sum.FailedItems > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d 项失败", sum.FailedItems))
+	}
+	if sum.CancelledItems > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d 项已取消", sum.CancelledItems))
+	}
+	hint := "请重试或带理由豁免"
+	switch {
+	case sum.UnconfirmedItems > 0:
+		hint = "请先核对执行结果"
+	case sum.CancelledItems > 0:
+		hint = "请重试或核实后跳过"
+	}
+	return withDetail("存在 "+strings.Join(reasons, "、")+"，"+hint, firstExecFailure(items))
+}
+
+func (ec EvalContext) blockExecution(node *StepNode) {
+	node.Status = StepStatusBlocked
+	if ec.Summary.FailedItems > 0 {
+		node.Status = StepStatusFailed
+	}
+	node.GateReason = prefixStopped(ec, ec.Summary.executionBlocker(ec.PlanItems))
+}
+
+// Reconcile unknown outcomes first. Prefer the original failure to
+// downstream cancellations, then the earliest item in plan order.
 func firstExecFailure(items []PlanItem) string {
 	var first *PlanItem
+	var best int
 	for i := range items {
 		it := &items[i]
 		if it.Waived || it.Action == ActionSkip || it.Action == ActionCheck {
 			continue
 		}
+		var priority int
 		switch it.ExecutionStatus {
-		case execution.StatusFailed, execution.StatusCancelled, execution.StatusUnconfirmed, execution.StatusManualIntervention:
+		case execution.StatusUnconfirmed, execution.StatusManualIntervention:
+			priority = 3
+		case execution.StatusFailed:
+			priority = 2
+		case execution.StatusCancelled:
+			priority = 1
 		default:
 			continue
 		}
-		if first == nil || it.Seq < first.Seq {
-			first = it
+		if priority > best || (priority == best && it.Seq < first.Seq) {
+			first, best = it, priority
 		}
 	}
 	if first == nil {
@@ -345,7 +384,7 @@ func withDetail(reason, detail string) string {
 	if detail == "" {
 		return reason
 	}
-	return reason + "；首个是" + detail
+	return reason + "。先看" + detail
 }
 
 func stoppedNote(ec EvalContext) string {
@@ -360,7 +399,7 @@ func stoppedNote(ec EvalContext) string {
 
 func prefixStopped(ec EvalContext, reason string) string {
 	if note := stoppedNote(ec); note != "" {
-		return note + "；" + reason
+		return note + "。" + reason
 	}
 	return reason
 }
@@ -432,10 +471,8 @@ func evalStepTemplates(tpls []StepTemplate, ec EvalContext) []StepNode {
 
 func applyStepEvaluation(node *StepNode, ec EvalContext) {
 	hasPlan := len(ec.PlanItems) > 0 && ec.Project.PlanDigest != ""
-	// Z5: version scripts are auto-registered without approval gating.
-	scriptsOK := true
 	precheckOK := ec.Project.Scenario == ScenarioDialingTest || ec.PrecheckOK
-	execDone := ec.Summary.RunningItems == 0 && ec.Summary.FailedItems == 0 && ec.Summary.UnconfirmedItems == 0 &&
+	execDone := ec.Summary.RunningItems == 0 && !ec.Summary.hasExecutionBlocker() &&
 		(ec.Summary.ExecutableItems == 0 || ec.Summary.SucceededItems+ec.Summary.WaivedItems >= ec.Summary.ExecutableItems)
 	checksDone := ec.Summary.ChecksFailed == 0 && ec.Summary.ChecksPending == 0
 	if ec.Project.Status == StatusAccepted {
@@ -511,7 +548,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.GateReason = "尚未执行部署前预检"
 		}
 	case "prepare":
-		if hasPlan && scriptsOK && ec.ParamsValid && precheckOK {
+		if hasPlan && ec.ParamsValid && precheckOK {
 			node.Status = StepStatusDone
 			node.GateSatisfied = true
 		} else if !hasPlan {
@@ -535,9 +572,8 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 		case ec.Summary.RunningItems > 0:
 			node.Status = StepStatusActive
 			node.GateReason = fmt.Sprintf("仍有 %d 个服务实例在执行中", ec.Summary.RunningItems)
-		case ec.Summary.FailedItems > 0 || ec.Summary.UnconfirmedItems > 0:
-			node.Status = StepStatusFailed
-			node.GateReason = prefixStopped(ec, withDetail(fmt.Sprintf("存在 %d 项失败与 %d 项待核对", ec.Summary.FailedItems, ec.Summary.UnconfirmedItems), firstExecFailure(ec.PlanItems)))
+		case ec.Summary.hasExecutionBlocker():
+			ec.blockExecution(node)
 		case pendingRemoval(ec.PlanItems):
 			node.Status = StepStatusActive
 			node.GateReason = manualRemovalReason
@@ -592,13 +628,11 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 		} else if ec.Summary.RunningItems > 0 {
 			node.Status = StepStatusActive
 			node.GateReason = "服务部署或调测进行中"
-		} else if ec.Summary.FailedItems > 0 || ec.Summary.UnconfirmedItems > 0 || ec.Summary.ChecksFailed > 0 {
+		} else if ec.Summary.hasExecutionBlocker() {
+			ec.blockExecution(node)
+		} else if ec.Summary.ChecksFailed > 0 {
 			node.Status = StepStatusFailed
-			detail := firstExecFailure(ec.PlanItems)
-			if detail == "" {
-				detail = firstCheckFailure(ec.PlanItems)
-			}
-			node.GateReason = prefixStopped(ec, withDetail("存在未通过的部署项或检查项，请重试或带理由豁免", detail))
+			node.GateReason = prefixStopped(ec, withDetail(fmt.Sprintf("存在 %d 项服务检查失败，请修复重测或带理由豁免", ec.Summary.ChecksFailed), firstCheckFailure(ec.PlanItems)))
 		} else if pendingRemoval(ec.PlanItems) {
 			node.Status = StepStatusActive
 			node.GateReason = manualRemovalReason

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -478,6 +479,11 @@ func TestDeliverySkipEligibilityPostgres(t *testing.T) {
 		{"planned", "pending", false, true},
 		{"stopped", "cancelled", false, true},
 		{"stopped", "canceled", false, true},
+		{"stopped", "succeeded", false, false},
+		{"stopped", "pending", false, true},
+		{"failed", "pending", false, true},
+		{"failed", "cancelled", false, true},
+		{"stopped", "cancelled", true, false},
 		{"failed", "failed", false, true},
 		{"failed", "failed", true, false},
 		{"pending_acceptance", "succeeded", false, false},
@@ -498,8 +504,21 @@ func TestDeliverySkipEligibilityPostgres(t *testing.T) {
 			if slices.Contains(p.AllowedActions, "waive") != (tc.status == "failed" && !tc.waived) {
 				t.Errorf("wrong waive action for %s: %v", tc.status, p.AllowedActions)
 			}
-			if tc.status == "canceled" && (p.PlanItems[0].ExecutionStatus != "cancelled" || p.Summary.FailedItems != 1) {
-				t.Errorf("legacy cancellation: status=%s failed=%d", p.PlanItems[0].ExecutionStatus, p.Summary.FailedItems)
+			retry := (tc.project == "failed" || tc.project == "stopped") && tc.want
+			if slices.Contains(p.AllowedActions, "retry") != retry {
+				t.Errorf("retry want=%t got actions=%v", retry, p.AllowedActions)
+			}
+			if (tc.status == "cancelled" || tc.status == "canceled") && !tc.waived {
+				if p.PlanItems[0].ExecutionStatus != "cancelled" || p.Summary.FailedItems != 0 || p.Summary.CancelledItems != 1 ||
+					p.Summary.CanAccept || !strings.Contains(p.Summary.AcceptBlocker, "已取消") || strings.Contains(p.Summary.AcceptBlocker, "豁免") {
+					t.Errorf("cancelled item cannot be treated as failed or waivable: %+v", p.Summary)
+				}
+				for _, key := range []string{"execute", "deploy_run"} {
+					step := findNode(p.StepTree, key)
+					if step == nil || step.Status != workflow.StepStatusBlocked || !strings.Contains(step.GateReason, "已取消") || strings.Contains(step.GateReason, "失败") || strings.Contains(step.GateReason, "豁免") {
+						t.Errorf("%s: misleading cancellation status %+v", key, step)
+					}
+				}
 			}
 			want := http.StatusConflict
 			if tc.want {

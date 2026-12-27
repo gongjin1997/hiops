@@ -46,6 +46,7 @@ function makeSummary(overrides: Partial<ProjectSummary> = {}): ProjectSummary {
     skippedItems: 0,
     succeededItems: 0,
     failedItems: 0,
+    cancelledItems: 0,
     runningItems: 0,
     unconfirmedItems: 0,
     waivedItems: 0,
@@ -81,7 +82,7 @@ function makeProject(overrides: Partial<DeliveryProject> = {}): DeliveryProject 
     executionRunId: 'run-orig-1',
     paramSnapshotId: 'snap-1',
     allowedActions: ['retry', 'replan'],
-    summary: makeSummary(),
+    summary: makeSummary({ cancelledItems: 6 }),
     planItems: defaultItems,
     stepTree: ['scene_confirm', 'prepare', 'deploy_run', 'verify', 'accept'].map((key) => ({
       key,
@@ -232,6 +233,7 @@ describe('P5-22 重试确认计划项统计与界面回归', () => {
         skippedItems: 1,
         succeededItems: 1,
         failedItems: 1,
+        cancelledItems: 2,
         waivedItems: 1,
       }),
     })
@@ -269,6 +271,7 @@ describe('P5-22 重试确认计划项统计与界面回归', () => {
         totalItems: 4,
         executableItems: 4,
         unconfirmedItems: 1,
+        cancelledItems: 2,
         waivedItems: 1,
       }),
     })
@@ -311,6 +314,13 @@ describe('P5-22 重试确认计划项统计与界面回归', () => {
     })
     expect(retryConfirmMessage(partialItemsProj)).toBe(DT.retryIncomplete)
     expect(retryConfirmMessage(partialItemsProj)).not.toMatch(/\d/)
+
+    // 数量相同但执行结果已漂移，也不能声称确定了重试范围。
+    const staleSummary = makeProject({
+      summary: makeSummary({ failedItems: 1, cancelledItems: 5 }),
+    })
+    expect(retryConfirmMessage(staleSummary)).toBe(DT.retryIncomplete)
+    expect(retryConfirmMessage(staleSummary)).not.toMatch(/\d/)
 
     const foreignItemsProj = makeProject({
       planItems: [planItem(1, { projectId: 'other-project', executionStatus: 'failed' })],

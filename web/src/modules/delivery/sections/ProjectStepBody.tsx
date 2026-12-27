@@ -1548,6 +1548,7 @@ function AcceptStep({
     },
   )
   const sum = project.summary
+  const manualOnly = awaitingManualRemoval(project)
   const canAccept = !!sum?.canAccept && canExec && projectAllows(project, 'accept')
   // 报告签收是验收后独立的接口，只补充签收信息，不再更改已封存的工程。
   const canSign =
@@ -1569,13 +1570,21 @@ function AcceptStep({
       {/* 汇总数和其他步骤一样用描述列表，不画成一排小框（D39） */}
       {sum && (
         <DescriptionList
-          columns={awaitingManualRemoval(project) ? 4 : 5}
+          columns={manualOnly || sum.unconfirmedItems > 0 ? 4 : 3}
           items={[
             { label: D.accept.summary.total, value: sum.totalItems },
             { label: D.accept.summary.succeeded, value: sum.succeededItems },
-            !awaitingManualRemoval(project) && {
+            !manualOnly && {
               label: D.accept.summary.failed,
               value: sum.failedItems,
+            },
+            sum.cancelledItems > 0 && {
+              label: D.run.exec.cancelled,
+              value: sum.cancelledItems,
+            },
+            sum.unconfirmedItems > 0 && {
+              label: D.run.exec.unconfirmed,
+              value: sum.unconfirmedItems,
             },
             { label: D.accept.summary.waived, value: sum.waivedItems },
             { label: D.accept.summary.checksPassed, value: sum.checksPassed },

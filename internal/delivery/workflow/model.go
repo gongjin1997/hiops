@@ -150,6 +150,7 @@ type ProjectSummary struct {
 	SkippedItems     int    `json:"skippedItems"`
 	SucceededItems   int    `json:"succeededItems"`
 	FailedItems      int    `json:"failedItems"`
+	CancelledItems   int    `json:"cancelledItems"`
 	RunningItems     int    `json:"runningItems"`
 	UnconfirmedItems int    `json:"unconfirmedItems"`
 	WaivedItems      int    `json:"waivedItems"`

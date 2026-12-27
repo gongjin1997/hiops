@@ -61,6 +61,7 @@ const summary = {
   skippedItems: 0,
   succeededItems: 0,
   failedItems: 0,
+  cancelledItems: 0,
   runningItems: 0,
   unconfirmedItems: 0,
   waivedItems: 0,
