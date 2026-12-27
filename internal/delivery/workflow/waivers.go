@@ -15,6 +15,12 @@ import (
 	"hiops/internal/store"
 )
 
+// Waiving a health check does not change a successful deployment or
+// remove its receipt from the rollback report.
+func (it PlanItem) executionWaived() bool {
+	return it.Waived && (it.ExecutionStatus == execution.StatusFailed || it.ExecutionStatus == execution.StatusSkipped)
+}
+
 // A failure waived on an older check-only item can still carry the
 // legacy "failed" status. A waiver of a failed deployment never approves
 // its later health check. Only that check's own "waived" status does.

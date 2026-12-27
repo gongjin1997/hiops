@@ -1053,6 +1053,14 @@ func TestB12RollbackHistoryAndDriftPostgres(t *testing.T) {
 			t.Errorf("untrusted rollback should skip: %s %v", skipped.Items[0].Reason, skipped.SkippedRollbackDatabases)
 		}
 	}
+	t.Run("only_health_check_waived", func(t *testing.T) {
+		planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET waived=true,check_status='waived' WHERE service_name='db-ok' AND to_version_id=$1 AND action='upgrade'", pv[1].ID)
+		checked := makeRegressionPlan(t, h, pv[0], "waived-check", workflow.ScenarioRollback, "db-ok")
+		if checked.ExecutableCount != 1 {
+			t.Error("a check waiver dropped a successful SQL migration from the rollback chain")
+		}
+		planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET waived=false,check_status='pending' WHERE service_name='db-ok' AND to_version_id=$1 AND action='upgrade'", pv[1].ID)
+	})
 	t.Run("missing_successful_edge", func(t *testing.T) {
 		if _, err := h.DB.Exec(`UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE service_name='db-ok' AND to_version_id=$1 AND action='upgrade'`, pv[1].ID); err != nil {
 			t.Fatal(err)
@@ -1688,6 +1696,18 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	}
 	verifyAndWaitSettled(t, h, plan.ProjectID, 30*time.Second)
 	projectPath := base + "/delivery/projects/" + plan.ProjectID
+	// Only the health check failed on the sole instance of the second version.
+	// Its successful rollback still needs the receipt, artifacts and export.
+	reviewed := ""
+	if err := h.DB.QueryRow("SELECT id FROM delivery_v2_plan_items WHERE project_id=$1 AND target_key=$2", plan.ProjectID, hosts[2]).Scan(&reviewed); err != nil {
+		t.Fatal(err)
+	}
+	update("UPDATE delivery_v2_plan_items SET check_status='failed' WHERE id=$1", reviewed)
+	var decision workflow.Project
+	h.API(http.MethodPost, projectPath+"/actions/waive", map[string]any{"planItemId": reviewed, "reason": "仅豁免健康检查"}, http.StatusOK, &decision)
+	if decision.Summary == nil || decision.Summary.SucceededItems != 3 || decision.Summary.WaivedItems != 0 || !decision.Summary.CanAccept || len(decision.Waivers) != 1 {
+		t.Errorf("check waiver changed the execution summary: %+v", decision.Summary)
+	}
 	rejectAcceptance := func() {
 		t.Helper()
 		h.API(http.MethodPost, projectPath+"/actions/accept", map[string]any{}, http.StatusUnprocessableEntity, nil)

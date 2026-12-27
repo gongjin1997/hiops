@@ -731,7 +731,7 @@ func checkRollbackReport(t *testing.T, h *sampleproduct.ClusterHarness, report w
 		var ids []string
 		refs := map[string]bool{}
 		for _, it := range snap.Items {
-			if it.Action != workflow.ActionRollback || it.ToVersionID != pv.ID || it.Waived || (it.ExecutionStatus != "succeeded" && it.ExecutionStatus != "succeeded_with_warnings") {
+			if it.Action != workflow.ActionRollback || it.ToVersionID != pv.ID || (it.ExecutionStatus != "succeeded" && it.ExecutionStatus != "succeeded_with_warnings") {
 				continue
 			}
 			ids = append(ids, it.ID)

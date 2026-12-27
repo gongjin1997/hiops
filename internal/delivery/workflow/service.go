@@ -1860,7 +1860,7 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 		}
 		if it.Action != ActionCheck {
 			sum.ExecutableItems++
-			if it.Waived {
+			if it.executionWaived() {
 				sum.WaivedItems++
 			} else {
 				switch it.ExecutionStatus {

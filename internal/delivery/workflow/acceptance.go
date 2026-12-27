@@ -171,7 +171,7 @@ func sealRollbackVersions(ctx context.Context, tx *sql.Tx, p Project, snapshot *
 	seen := make(map[[2]string]bool)
 	var names []string
 	for _, it := range snapshot.Items {
-		if it.Action == ActionSkip || it.Action == ActionCheck || it.Waived || it.ExecutionStatus == execution.StatusSkipped {
+		if it.Action == ActionSkip || it.Action == ActionCheck || it.executionWaived() || it.ExecutionStatus == execution.StatusSkipped {
 			continue
 		}
 		if it.Action != ActionRollback || !execution.IsSuccessLikeStatus(it.ExecutionStatus) || it.ToVersionID == "" ||

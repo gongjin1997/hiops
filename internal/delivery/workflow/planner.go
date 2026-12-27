@@ -922,8 +922,8 @@ func (p Project) matchesTargetVersion(id, label string) bool {
 }
 
 // Collect prior deployments for all selected instances in one read.
-// Only an exact previous version or a successful, non-waived action
-// on the same instance can suppress a rollback warning.
+// Only an exact previous version or a successful execution on the same
+// instance counts. A waiver must refer to the check, not the action.
 func (s *Service) deployedRollbackTargets(ctx context.Context, p Project, live []site.LiveInventoryEntry, selected map[string]bool) (map[instanceKey]bool, error) {
 	known := make(map[instanceKey]bool)
 	var services, targets pq.StringArray
@@ -944,7 +944,8 @@ func (s *Service) deployedRollbackTargets(ctx context.Context, p Project, live [
  FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.env_id=i.env_id
  WHERE i.env_id=$1 AND p.product=$2
    AND (i.service_name,i.target_key) IN (SELECT * FROM unnest($3::text[], $4::text[]))
-   AND i.action IN ('install','upgrade','rollback','scale_out') AND NOT i.waived
+   AND i.action IN ('install','upgrade','rollback','scale_out')
+   AND (NOT i.waived OR i.check_status='waived')
    AND i.execution_status IN ('succeeded','succeeded_with_warnings')
    AND ((i.to_version_id=$5 AND i.to_version IN ('',$6)) OR (i.to_version_id='' AND i.to_version=$6))`,
 		p.EnvID, p.Product, services, targets, p.TargetVersionID, p.TargetVersion)

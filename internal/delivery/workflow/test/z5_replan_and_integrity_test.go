@@ -1895,4 +1895,10 @@ func TestDeliveryRollbackVersionIdentityPostgres(t *testing.T) {
 			t.Errorf("%s action=%s warned=%t, want rollback warned=%t", key, it.Action, warned, !known)
 		}
 	}
+	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET check_status='waived' WHERE id='waived'")
+	checked := makeRegressionPlan(t, h, target, "only-check-waived", workflow.ScenarioRollback, "lab")
+	it := findPlanItem(t, checked.Items, "lab", "waived")
+	if it.Action != workflow.ActionRollback || strings.HasPrefix(it.Reason, "警告：") || len(checked.Warnings) != warnings-1 {
+		t.Error("successful execution was lost after waiving just the health check")
+	}
 }

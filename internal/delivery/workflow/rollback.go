@@ -88,7 +88,8 @@ func (s *Service) rollbackHistory(ctx context.Context, live site.LiveInventoryEn
  FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.env_id=i.env_id
  JOIN delivery_product_versions v ON v.id=i.to_version_id AND v.product=p.product AND v.version=i.to_version
  WHERE i.env_id=$1 AND p.product=$2 AND i.service_name=$3 AND i.target_key=$4 AND i.target_kind='database'
- AND i.execution_status IN ('succeeded','succeeded_with_warnings') AND NOT i.waived
+ AND i.execution_status IN ('succeeded','succeeded_with_warnings')
+ AND (NOT i.waived OR i.check_status='waived')
  AND ((i.action IN ('install','upgrade','scale_out') AND i.from_version<>'' AND i.from_version<>i.to_version)
  OR (i.action='rollback' AND $5<>'' AND i.execution_id=$5))`,
 		live.EnvID, live.Product, live.ServiceName, live.TargetKey, live.LastExecutionID)
