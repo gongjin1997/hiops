@@ -1673,18 +1673,22 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		return Project{}, err
 	}
 
-	// Check if we can reuse the original kernel run (B19 #3).
+	// A new snapshot or rollout policy changes how we submit the retry,
+	// not whether the previous external jobs must be checked.
 	hasOverrides := ov.OverallTimeoutSeconds != 0 || ov.BatchSize != nil || ov.MaxConcurrency != nil || ov.FailureTolerancePercent != nil
-	canReuseRun := !useLatestParams && !hasOverrides && preProj.ExecutionRunID != "" && s.ExecutionService != nil
-	var preToRetry []PlanItem
+	var preToRetry, previouslyBound []PlanItem
 	for _, it := range preItems {
 		if it.Action == ActionSkip || it.Action == ActionCheck || it.Waived {
 			continue
 		}
-		if it.ExecutionStatus == execution.StatusFailed || it.ExecutionStatus == execution.StatusCancelled || it.ExecutionStatus == "pending" {
+		switch it.ExecutionStatus {
+		case execution.StatusFailed, execution.StatusCancelled, execution.StatusPending:
 			preToRetry = append(preToRetry, it)
-			if it.ExecutionID != preProj.ExecutionRunID {
-				canReuseRun = false
+			if it.ExecutionID != "" {
+				if it.ExecutionID != preProj.ExecutionRunID || s.ExecutionService == nil {
+					return Project{}, retryUncertain(it.ExecutionID)
+				}
+				previouslyBound = append(previouslyBound, it)
 			}
 		}
 	}
@@ -1715,9 +1719,10 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	}
 	// No project, registry or run lock may be held during external queries.
 	// The kernel verifies the observed attempts again before resetting them.
-	var reuse *execution.PreparedRetry
-	if canReuseRun {
-		reuse, err = s.prepareReusedRun(ctx, preProj, actorID, actorName, actorType)
+	var prior *execution.PreparedRetry
+	canReuseRun := !useLatestParams && !hasOverrides && len(previouslyBound) == len(preToRetry)
+	if len(previouslyBound) > 0 {
+		prior, err = s.preparePreviousRetry(ctx, preProj, previouslyBound, pvCache, actorID, actorName, actorType)
 		if err != nil {
 			return Project{}, err
 		}
@@ -1739,17 +1744,14 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 			return Project{}, retryUncertain(proj.ExecutionRunID)
 		}
 	}
-	if reuse != nil {
-		if err := checkOriginalScripts(ctx, tx, proj, toRetry, pvCache); err != nil {
-			return Project{}, err
-		}
+	if canReuseRun && !prior.RequiresNewRun() {
 		if err := s.validateFrozenParams(ctx, tx, proj); err != nil {
 			return Project{}, err
 		}
 		if err := precheckGate(""); err != nil {
 			return Project{}, err
 		}
-		run, err := reuse.ApplyTx(ctx, tx)
+		run, err := prior.ApplyTx(ctx, tx)
 		if err != nil || run.ID != proj.ExecutionRunID {
 			return Project{}, retryUncertain(proj.ExecutionRunID)
 		}
@@ -1785,7 +1787,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	}
 	snapID := proj.ParamSnapshotID
 	var oldSnapID, oldDigest, newDigest string
-	if useLatestParams || snapID == "" {
+	if useLatestParams || snapID == "" && !canReuseRun {
 		oldSnapID = proj.ParamSnapshotID
 		if oldSnapID != "" {
 			_ = tx.QueryRowContext(ctx, `SELECT digest FROM delivery_v2_param_snapshots WHERE id=$1`, oldSnapID).Scan(&oldDigest)
@@ -1804,7 +1806,14 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		return Project{}, err
 	}
 
-	_, overallTimeout, err := s.dispatchKernelRunTx(ctx, tx, proj, toRetry, pvCache, chains, snapID, actorID, ov)
+	if prior != nil {
+		// A new run must also use the same attempts that passed the live
+		// probe. Leave the original results and attempt history intact.
+		if _, err := prior.RecheckTx(ctx, tx); err != nil {
+			return Project{}, retryUncertain(proj.ExecutionRunID)
+		}
+	}
+	newRun, overallTimeout, err := s.dispatchKernelRunTx(ctx, tx, proj, toRetry, pvCache, chains, snapID, actorID, ov)
 	if err != nil {
 		return Project{}, err
 	}
@@ -1820,42 +1829,22 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 			return Project{}, planWriteError()
 		}
 	}
+	detail := map[string]any{
+		"retryCount": len(toRetry), "useLatestParams": useLatestParams, "paramSnapshotId": snapID,
+		"overallTimeoutSeconds": overallTimeout, "runId": newRun.ID, "previousRunId": proj.ExecutionRunID,
+		"reusedRun": false, "scopeChanged": prior != nil && prior.RequiresNewRun(),
+	}
 	if err := s.appendEventTx(ctx, tx, projectID, envID, "execution.retried", "deploy_run", StatusRunning,
-		fmt.Sprintf("已对 %d 个失败/未完成项发起重试（整体超时 %d 秒）", len(toRetry), overallTimeout), actorID, map[string]any{
-			"retryCount":            len(toRetry),
-			"useLatestParams":       useLatestParams,
-			"paramSnapshotId":       snapID,
-			"overallTimeoutSeconds": overallTimeout,
-		}); err != nil {
+		fmt.Sprintf("已对 %d 个失败/未完成项发起重试（整体超时 %d 秒）", len(toRetry), overallTimeout), actorID, detail); err != nil {
 		return Project{}, planWriteError()
 	}
-	if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.retry", projectID, map[string]any{
-		"retryCount":      len(toRetry),
-		"useLatestParams": useLatestParams,
-		"paramSnapshotId": snapID,
-	}); err != nil {
+	if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.retry", projectID, detail); err != nil {
 		return Project{}, planWriteError()
 	}
 	if err := tx.Commit(); err != nil {
 		return Project{}, planWriteError()
 	}
 	return s.GetProject(ctx, envID, projectID)
-}
-
-func (s *Service) prepareReusedRun(ctx context.Context, p Project, actorID, actorName, actorType string) (*execution.PreparedRetry, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	run, err := s.ExecutionService.GetRun(ctx, p.EnvID, p.ExecutionRunID)
-	if err != nil || run.Kind != execution.KindDeliveryPlan || run.SourceRef != p.ID || !execution.IsTerminalStatus(run.Status) {
-		return nil, retryUncertain(p.ExecutionRunID)
-	}
-	retry, err := s.ExecutionService.PrepareRetry(ctx, run, execution.ResolutionInput{
-		ActorID: actorID, ActorName: actorName, ActorType: actorType,
-	})
-	if err != nil {
-		return nil, retryUncertain(p.ExecutionRunID)
-	}
-	return retry, nil
 }
 
 func retryUncertain(runID string) error {

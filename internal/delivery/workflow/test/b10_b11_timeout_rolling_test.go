@@ -433,3 +433,139 @@ WHERE s.run_id=$1 AND s.executor_type='script' ORDER BY ordinal ASC`, startedB2.
 		t.Fatalf("B11 Case 3: expected batch_index=%v, got %v", wantBatches, batches)
 	}
 }
+
+// Both script targets share a step, with another merged step for staging.
+// An operator decision only affects one host, never the whole service.
+func failedRollingGroup(t *testing.T) (planRegistryFixture, workflow.Project) {
+	t.Helper()
+	f := newPlanRegistry(t, false)
+	h := f.h
+	planExec(t, h.DB, `UPDATE delivery_live_inventory SET previous_version=$2,previous_version_id=$3
+ WHERE env_id=$1 AND target_key='lab-b'`, h.EnvID, f.versions[0].Version, f.versions[0].ID)
+	f.register(t, 0, "lab-runner")
+	h.API("POST", f.path+"/plan", map[string]any{}, 200, nil)
+	f.stageAdmission(t)
+	var out workflow.Project
+	h.API("POST", f.path+"/actions/start", map[string]any{}, 202, &out)
+	if len(out.PlanItems) != 2 || out.PlanItems[0].ExecutionStepID == "" || out.PlanItems[0].ExecutionStepID != out.PlanItems[1].ExecutionStepID {
+		t.Fatal("expected one rolling service step")
+	}
+	for _, q := range []string{
+		"UPDATE exec_targets SET status='failed',attempt_count=1 WHERE run_id=$1",
+		"UPDATE exec_steps SET status='failed' WHERE run_id=$1",
+		"UPDATE exec_runs SET status='failed' WHERE id=$1",
+		"DELETE FROM exec_target_locks WHERE run_id=$1",
+		"UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE execution_id=$1",
+		"UPDATE delivery_v2_projects SET status='failed' WHERE execution_run_id=$1",
+	} {
+		planExec(t, h.DB, q, out.ExecutionRunID)
+	}
+	return f, out
+}
+
+func TestDeliveryRetryScopePostgres(t *testing.T) {
+	for _, mode := range []string{"waive", "skip", "warnings", "full"} {
+		t.Run(mode, func(t *testing.T) {
+			f, first := failedRollingGroup(t)
+			h := f.h
+			keep := first.PlanItems[1]
+			switch mode {
+			case "waive", "skip":
+				h.API("POST", f.path+"/actions/"+mode, map[string]string{"planItemId": keep.ID, "reason": "此节点不重试"}, 200, nil)
+			case "warnings":
+				planExec(t, h.DB, "UPDATE exec_targets SET status='succeeded_with_warnings' WHERE run_id=$1 AND target_key=$2", first.ExecutionRunID, keep.TargetKey)
+				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_status='succeeded_with_warnings' WHERE id=$1", keep.ID)
+			}
+			var retry workflow.Project
+			h.API("POST", f.path+"/actions/retry", map[string]any{}, 202, &retry)
+			if retry.ParamSnapshotID != first.ParamSnapshotID || retry.ExecutionRunID == "" || len(retry.PlanItems) != 2 {
+				t.Fatal("retry lost original frozen parameters or plan bindings")
+			}
+			remaining := 2
+			if mode == "full" {
+				remaining = 4
+				if retry.ExecutionRunID != first.ExecutionRunID {
+					t.Error("exact retry did not preserve the original run")
+				}
+			}
+			for _, it := range retry.PlanItems {
+				if mode != "full" && it.ID == keep.ID {
+					if it.ExecutionID != first.ExecutionRunID || it.AttemptCount != 1 || it.ExecutionStatus == "pending" || (mode != "warnings" && !it.Waived) {
+						t.Errorf("changed excluded host: status=%s attempt=%d", it.ExecutionStatus, it.AttemptCount)
+					}
+				} else if it.ExecutionID != retry.ExecutionRunID || it.ExecutionStatus != "pending" || it.AttemptCount != 2 {
+					t.Errorf("unbound retry: status=%s attempt=%d", it.ExecutionStatus, it.AttemptCount)
+				}
+			}
+			var pending, excluded, locks int
+			if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FILTER (WHERE t.status='pending'),
+ count(*) FILTER (WHERE t.status='pending' AND t.target_key=$2),
+ (SELECT count(*) FROM exec_target_locks WHERE target_key=$2 AND run_id=$1)
+ FROM exec_targets t WHERE t.run_id=$1`, retry.ExecutionRunID, keep.TargetKey).Scan(&pending, &excluded, &locks); err != nil {
+				t.Fatal(err)
+			}
+			if pending != remaining || mode != "full" && (excluded != 0 || locks != 0) {
+				t.Errorf("kernel pending=%d excluded=%d locked=%d want=%d", pending, excluded, locks, remaining)
+			}
+		})
+	}
+}
+
+// Changing parameters or narrowing the plan is not permission to duplicate a
+// job that a node still reports as active. Probe only the selected hosts.
+func TestDeliveryRetryReplacementPostgres(t *testing.T) {
+	f, first := failedRollingGroup(t)
+	h := f.h
+	retry, ignore := first.PlanItems[0], first.PlanItems[1]
+	h.API("POST", f.path+"/actions/waive", map[string]string{"planItemId": ignore.ID, "reason": "本轮排除"}, 200, nil)
+	reg := h.Server.ExecutionService().Registry
+	original, ok := reg.Get("script")
+	if !ok {
+		t.Fatal("missing script executor")
+	}
+	probe := &planQueryProbe{StepExecutor: original}
+	reg.MustRegister(probe)
+	defer reg.MustRegister(original)
+	setRef := func(target, ref string) {
+		planExec(t, h.DB, `UPDATE exec_targets SET external_ref=$3 WHERE step_id=$1 AND target_key=$2`, retry.ExecutionStepID, target, ref)
+	}
+	setRef(retry.TargetKey, "active")
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{"subset", nil}, {"parameters", map[string]any{"useLatestParams": true}}, {"policy", map[string]any{"batchSize": 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probe.seen = false
+			f.expectRollback(t, "/actions/retry", tc.body, 409)
+			if !probe.seen {
+				t.Error("retry did not check the external job")
+			}
+		})
+	}
+	setRef(retry.TargetKey, "")
+	setRef(ignore.TargetKey, "excluded")
+	probe.seen = false
+	planExec(t, h.DB, `UPDATE exec_targets SET status='succeeded' WHERE step_id=$1 AND target_key=$2`, retry.ExecutionStepID, retry.TargetKey)
+	f.expectRollback(t, "/actions/retry", nil, 409)
+	planExec(t, h.DB, `UPDATE exec_targets SET status='failed' WHERE step_id=$1 AND target_key=$2`, retry.ExecutionStepID, retry.TargetKey)
+	for _, tc := range []struct{ table, action string }{
+		{"delivery_v2_events", "execution.retried"}, {"audit_env_events", "delivery.project.retry"},
+	} {
+		restore := f.failWrites(t, tc.table, tc.action)
+		f.expectRollback(t, "/actions/retry", nil, 500)
+		restore()
+	}
+	var out workflow.Project
+	h.API("POST", f.path+"/actions/retry", map[string]any{}, 202, &out)
+	if probe.seen || out.ExecutionRunID == first.ExecutionRunID || out.ParamSnapshotID != first.ParamSnapshotID {
+		t.Fatalf("wrong scoped retry: excluded job probed=%t original run reused=%t", probe.seen, out.ExecutionRunID == first.ExecutionRunID)
+	}
+	var bound bool
+	if err := h.DB.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT FROM delivery_v2_events
+ WHERE project_id=$1 AND event_type='execution.retried' AND payload->>'runId'=$2 AND payload->>'previousRunId'=$3
+ AND payload->>'scopeChanged'='true' AND payload->>'retryCount'='1')`, out.ID, out.ExecutionRunID, first.ExecutionRunID).Scan(&bound); err != nil || !bound {
+		t.Fatalf("retry event did not identify both executions: %v", err)
+	}
+}

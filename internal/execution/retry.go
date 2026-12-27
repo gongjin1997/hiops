@@ -175,7 +175,7 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 // never a request body. Probe external jobs outside the run lock, then
 // revalidate the same selection, inputs and attempts under the lock.
 func (s *Service) RetryObservedRun(ctx context.Context, cur Run, in ResolutionInput) (Run, error) {
-	retry, err := s.PrepareRetry(ctx, cur, in)
+	retry, err := s.PrepareRetry(ctx, cur, in, nil)
 	if err != nil {
 		return Run{}, err
 	}
@@ -187,7 +187,11 @@ func (s *Service) RetryObservedRun(ctx context.Context, cur Run, in ResolutionIn
 	if err := LockRunTx(ctx, tx, cur.EnvID, cur.ID); err != nil {
 		return Run{}, err
 	}
-	updated, err := retry.applyLockedTx(ctx, tx)
+	run, err := retry.observedRunTx(ctx, tx)
+	if err != nil {
+		return Run{}, err
+	}
+	updated, err := retry.applyLockedTx(ctx, tx, run)
 	if err != nil {
 		return Run{}, err
 	}
@@ -204,11 +208,18 @@ type PreparedRetry struct {
 	observed Run
 	input    ResolutionInput
 	selected map[string]bool
+	partial  bool
 }
 
 // PrepareRetry queries the previous jobs before taking any database locks.
 // Always use an observed run from GetRun, never client-supplied state.
-func (s *Service) PrepareRetry(ctx context.Context, cur Run, in ResolutionInput) (*PreparedRetry, error) {
+// Delivery can supply the exact target IDs still in its plan. A different
+// whole-run selection requires a new, scoped run. Never revive an excluded
+// target or ask an excluded executor to validate a job that won't be rerun.
+func (s *Service) PrepareRetry(ctx context.Context, cur Run, in ResolutionInput, targets map[string]bool) (*PreparedRetry, error) {
+	if targets != nil && (cur.Kind != KindDeliveryPlan || len(targets) == 0 || in.StepID != "" || !IsTerminalStatus(cur.Status)) {
+		return nil, ErrRetryStateChanged
+	}
 	if in.TargetID != "" {
 		return nil, httpx.Rejection("重试时只能指定步骤，不能指定单个目标")
 	}
@@ -220,6 +231,7 @@ func (s *Service) PrepareRetry(ctx context.Context, cur Run, in ResolutionInput)
 		return nil, httpx.Rejection("执行尚在运行中，不能重复重试")
 	}
 	selected := RetryStepIDs(cur, in.StepID)
+	partial, matched := false, 0
 	for _, st := range cur.Steps {
 		if in.StepID != "" && !selected[st.ID] {
 			continue
@@ -229,7 +241,21 @@ func (s *Service) PrepareRetry(ctx context.Context, cur Run, in ResolutionInput)
 			if tgt.Status == StatusUnconfirmed || tgt.Status == StatusManualIntervention {
 				return nil, httpx.Rejection(fmt.Sprintf("目标 %s 处于待核对状态，先对待核对项做核对、确认成功或放弃", tgt.TargetKey))
 			}
-			if !selected[st.ID] || !retryableState(tgt.Status, true) {
+			reset := selected[st.ID] && retryableState(tgt.Status, true)
+			if targets != nil {
+				if tgt.Status == StatusRunning {
+					return nil, ErrRetryStateChanged
+				}
+				wanted := targets[tgt.ID]
+				partial = partial || wanted != reset
+				if !wanted {
+					continue
+				}
+				if tgt.Status != StatusFailed && tgt.Status != StatusCancelled && tgt.Status != StatusPending {
+					return nil, ErrRetryStateChanged
+				}
+				matched++
+			} else if !reset {
 				continue
 			}
 			if st.ExecutorType == APICallType && tgt.ExternalRef != "" {
@@ -265,12 +291,18 @@ func (s *Service) PrepareRetry(ctx context.Context, cur Run, in ResolutionInput)
 		}
 	}
 
-	return &PreparedRetry{service: s, observed: cur, input: in, selected: selected}, nil
+	if targets != nil && matched != len(targets) {
+		return nil, ErrRetryStateChanged
+	}
+	return &PreparedRetry{service: s, observed: cur, input: in, selected: selected, partial: partial}, nil
 }
 
-// ApplyTx joins a business transaction that already holds its project lock.
-// No external executor I/O or commit. On any error roll back the transaction.
-func (retry *PreparedRetry) ApplyTx(ctx context.Context, tx *sql.Tx) (Run, error) {
+// RequiresNewRun means a whole-run retry would change the requested scope.
+func (retry *PreparedRetry) RequiresNewRun() bool { return retry.partial }
+
+// RecheckTx binds the probe to the exact run while a project lock is held.
+// An owner replacing a run must also perform this check before dispatch.
+func (retry *PreparedRetry) RecheckTx(ctx context.Context, tx *sql.Tx) (Run, error) {
 	locked, err := tryLockRunTx(ctx, tx, retry.observed.EnvID, retry.observed.ID)
 	if err != nil {
 		return Run{}, err
@@ -278,20 +310,36 @@ func (retry *PreparedRetry) ApplyTx(ctx context.Context, tx *sql.Tx) (Run, error
 	if !locked {
 		return Run{}, ErrRetryStateChanged
 	}
-	return retry.applyLockedTx(ctx, tx)
+	return retry.observedRunTx(ctx, tx)
 }
 
-func (retry *PreparedRetry) applyLockedTx(ctx context.Context, tx *sql.Tx) (Run, error) {
-	s, cur, in, selected := retry.service, retry.observed, retry.input, retry.selected
-	envID, runID := cur.EnvID, cur.ID
-	run, err := s.loadRunTx(ctx, tx, runID, runWithHistory)
+func (retry *PreparedRetry) observedRunTx(ctx context.Context, tx *sql.Tx) (Run, error) {
+	run, err := retry.service.loadRunTx(ctx, tx, retry.observed.ID, runWithHistory)
 	if err != nil {
 		return Run{}, err
 	}
-
-	if !sameRetryObservation(cur, run) {
+	if !sameRetryObservation(retry.observed, run) {
 		return Run{}, ErrRetryStateChanged
 	}
+	return run, nil
+}
+
+// ApplyTx joins a business transaction that already holds its project lock.
+// No external executor I/O or commit. On any error roll back the transaction.
+func (retry *PreparedRetry) ApplyTx(ctx context.Context, tx *sql.Tx) (Run, error) {
+	run, err := retry.RecheckTx(ctx, tx)
+	if err != nil {
+		return Run{}, err
+	}
+	return retry.applyLockedTx(ctx, tx, run)
+}
+
+func (retry *PreparedRetry) applyLockedTx(ctx context.Context, tx *sql.Tx, run Run) (Run, error) {
+	if retry.partial {
+		return Run{}, ErrRetryStateChanged
+	}
+	s, in, selected := retry.service, retry.input, retry.selected
+	envID, runID := run.EnvID, run.ID
 	if err := s.checkAPIRetry(ctx, tx, run, selected); err != nil {
 		return Run{}, err
 	}

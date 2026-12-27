@@ -271,29 +271,6 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 	return nil
 }
 
-// A reused run keeps its serialized input. Never let an old task account
-// override an empty registration, or retry a different script or snapshot.
-func checkOriginalScripts(ctx context.Context, tx *sql.Tx, p Project, items []PlanItem, versions map[string]version.ProductVersion) error {
-	for _, it := range items {
-		if it.TargetKind != "host" {
-			continue
-		}
-		sc := version.SelectScriptForAction(versions[it.ToVersionID].Scripts, it.ServiceName, it.Action)
-		if sc == nil {
-			return retryUncertain(p.ExecutionRunID)
-		}
-		var valid bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exec_steps s JOIN exec_targets t ON t.step_id=s.id AND t.run_id=s.run_id
- WHERE s.run_id=$1 AND s.id=$2 AND s.executor_type='script' AND t.target_key=$3
- AND s.input_json->>'scriptName'=$4 AND s.input_json->>'scriptDigest'=$5
- AND s.input_json->>'serviceName'=$6 AND s.input_json->>'paramSnapshotId'=$7
- AND coalesce(s.input_json->>'executeUser','')='')`, p.ExecutionRunID, it.ExecutionStepID, it.TargetKey, sc.Name, sc.SHA256, it.ServiceName, p.ParamSnapshotID).Scan(&valid); err != nil || !valid {
-			return retryUncertain(p.ExecutionRunID)
-		}
-	}
-	return nil
-}
-
 func checkRollbackSource(ctx context.Context, tx *sql.Tx, batch *version.PlanRegistration, p Project, it PlanItem) error {
 	var id, ver, priorID, prior string
 	err := tx.QueryRowContext(ctx, `SELECT version_id,version,previous_version_id,previous_version FROM delivery_live_inventory

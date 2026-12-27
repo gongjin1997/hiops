@@ -335,7 +335,10 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		t.Fatalf("Case 4: expected successful initial execution with a snapshot, got %s", done.Status)
 	}
 
-	// Mark one kernel step + plan item + project failed to test RetryFailed with useLatestParams=true.
+	// Model a failed deployment, including the concrete target. A successful
+	// target with a failed plan item is conflicting evidence, not a retry.
+	planExec(t, h.DB, `UPDATE exec_targets SET status='failed',external_ref='' WHERE step_id IN
+ (SELECT execution_step_id FROM delivery_v2_plan_items WHERE project_id=$1 AND service_name='cfg-core')`, projRetry.ID)
 	if _, err := h.DB.ExecContext(ctx, `UPDATE exec_steps SET status='failed' WHERE id IN (SELECT execution_step_id FROM delivery_v2_plan_items WHERE project_id=$1 AND service_name='cfg-core')`, projRetry.ID); err != nil {
 		t.Fatal(err)
 	}
