@@ -82,12 +82,15 @@ func sealSnapshotValues(credKey, snapshotID string, plain map[string]string) (st
 	if strings.TrimSpace(credKey) == "" {
 		return "", errors.New("未配置凭据密钥，无法加密保存参数快照")
 	}
-	sealed, err := keyring.SealCredential(credKey, "delivery_param_snapshot:"+snapshotID, string(raw))
+	sealed, err := keyring.SealCredential(credKey, SnapshotSecretOwner(snapshotID), string(raw))
 	if err != nil {
 		return "", fmt.Errorf("加密参数快照失败: %w", err)
 	}
 	return sealedSnapshotPrefix + base64.StdEncoding.EncodeToString(sealed), nil
 }
+
+// SnapshotSecretOwner binds the values of a parameter snapshot to the snapshot.
+func SnapshotSecretOwner(snapshotID string) string { return "delivery_param_snapshot:" + snapshotID }
 
 func openSnapshotValues(credKey, snapshotID, valuesEnc string) (map[string]string, error) {
 	if valuesEnc == "" {
@@ -102,7 +105,7 @@ func openSnapshotValues(credKey, snapshotID, valuesEnc string) (map[string]strin
 		if err != nil {
 			return nil, fmt.Errorf("参数快照密文格式无效: %w", err)
 		}
-		plainStr, err := keyring.OpenCredential(credKey, "delivery_param_snapshot:"+snapshotID, decoded)
+		plainStr, err := keyring.OpenCredential(credKey, SnapshotSecretOwner(snapshotID), decoded)
 		if err != nil {
 			return nil, fmt.Errorf("解密参数快照失败: %w", err)
 		}

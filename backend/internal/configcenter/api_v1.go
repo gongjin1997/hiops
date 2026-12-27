@@ -956,7 +956,7 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 			plain = in.Value
 		}
 		if plain != "" {
-			sealed, serr := keyring.SealCredential(a.CredentialKey, "config_item/"+envID+"/"+id, plain)
+			sealed, serr := keyring.SealCredential(a.CredentialKey, ItemSecretOwner(envID, id), plain)
 			if serr != nil {
 				field := "secretValue"
 				if in.SecretValue == "" {
@@ -1146,7 +1146,7 @@ func (a V1API) handleRevealItem(w http.ResponseWriter, r *http.Request) {
 			httpx.InternalError(w, derr)
 			return
 		}
-		opened, oerr := keyring.OpenCredential(a.CredentialKey, "config_item/"+envID+"/"+id, cipherBytes)
+		opened, oerr := keyring.OpenCredential(a.CredentialKey, ItemSecretOwner(envID, id), cipherBytes)
 		if oerr != nil {
 			httpx.Fail(w, http.StatusInternalServerError, "无法解密敏感配置项")
 			return

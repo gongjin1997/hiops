@@ -20,6 +20,15 @@ CREATE TABLE deploy_template_versions (
 );
 CREATE INDEX ON deploy_template_versions ((payload->>'appId'), seq DESC);
 
+-- 模板步骤里的主机用户口令。步骤里只写编号；step_digest 是步骤、用户和主机的摘要，换了其中一样就要重新填。
+CREATE TABLE deploy_template_passwords (
+ id text PRIMARY KEY,
+ template_id text NOT NULL,
+ step_digest text NOT NULL,
+ sealed bytea NOT NULL
+);
+CREATE INDEX ON deploy_template_passwords (template_id);
+
 -- 模板给组件准备的常用命令。
 CREATE TABLE deploy_template_stack_commands (
  id text PRIMARY KEY,

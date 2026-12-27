@@ -748,19 +748,19 @@ func TestNotificationSMTPModesErrorsPolicyAndKeyringPostgres(t *testing.T) {
 
 	// Keyring rotation from k1 -> k2 must re-encrypt SMTP target & password seamlessly.
 	k1, k2 := strings.Repeat("38", 32), strings.Repeat("4c", 32)
-	both, err := keyring.New("k2", map[string]string{"k1": k1, "k2": k2}, "k1")
+	both, err := keyring.New("k2", map[string]string{"k1": k1, "k2": k2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = rotate.RotateAll(t.Context(), f.s.DB, both, 2); err != nil {
 		t.Fatal(err)
 	}
-	fresh, err := keyring.New("k2", map[string]string{"k2": k2}, "")
+	fresh, err := keyring.New("k2", map[string]string{"k2": k2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	report, err := rotate.VerifyAll(t.Context(), f.s.DB, fresh)
-	if err != nil || report.FailedCount != 0 || report.LegacyCount != 0 {
+	if err != nil || !report.OK() || report.Old != 0 {
 		t.Fatalf("smtp keyring verify failed: %+v err=%v", report, err)
 	}
 	var plainSigningIsNull bool

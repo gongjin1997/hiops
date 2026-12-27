@@ -148,6 +148,11 @@ func (e *paramReadError) Error() string {
 
 func (e *paramReadError) Unwrap() error { return e.cause }
 
+// ParamSecretOwner binds a sensitive site parameter to its environment, product and key.
+func ParamSecretOwner(env, product, key string) string {
+	return env + ":" + product + ":" + key
+}
+
 func (s *Service) encryptSecret(owner, plain string) (string, error) {
 	if plain == "" || strings.TrimSpace(s.CredentialKey) == "" {
 		return plain, nil
@@ -367,7 +372,7 @@ ON CONFLICT(env_id, product, service_name) DO UPDATE SET
 		existed := priorErr == nil
 		storedVal := p.Value
 		if isSens && storedVal != "" {
-			enc, eerr := s.encryptSecret(envID+":"+req.Product+":"+p.Key, storedVal)
+			enc, eerr := s.encryptSecret(ParamSecretOwner(envID, req.Product, p.Key), storedVal)
 			if eerr != nil {
 				return SitePlanView{}, fmt.Errorf("加密密文参数 %s 失败: %w", p.Key, eerr)
 			}
@@ -459,7 +464,7 @@ FROM delivery_site_param_values WHERE env_id=$1 AND product=$2 ORDER BY scope, s
 		}
 		plainVal := val
 		if sens && val != "" {
-			dec, derr := s.decryptSecret(envID+":"+product+":"+key, val)
+			dec, derr := s.decryptSecret(ParamSecretOwner(envID, product, key), val)
 			if derr != nil {
 				return nil, nil, fmt.Errorf("解密敏感参数 %s 失败: %w", key, derr)
 			}
@@ -623,7 +628,7 @@ FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER 
 			pvItem.Value = val
 			plainForVal[paramLookupKey(sc, svc, key)] = val
 		} else if val != "" {
-			if dec, derr := s.decryptSecret(envID+":"+product+":"+key, val); derr == nil {
+			if dec, derr := s.decryptSecret(ParamSecretOwner(envID, product, key), val); derr == nil {
 				plainForVal[paramLookupKey(sc, svc, key)] = dec
 			} else {
 				decryptErrs = append(decryptErrs, fmt.Sprintf("敏感参数 %s 无法解密，请检查凭据密钥或重新填写", key))

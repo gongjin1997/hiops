@@ -129,10 +129,6 @@ func safeIntegrationProbeMessage(kind string, err error) string {
 	}
 }
 
-func integrationSecretOwner(scope, kind string) string {
-	return "integration/" + scope + "/" + kind
-}
-
 func validIntegrationKind(kind string) bool {
 	_, ok := integrationKindNames[kind]
 	return ok
@@ -896,7 +892,7 @@ func validateObjectStoreIntegration(
 		if err != nil {
 			return nil, nil, err
 		}
-		sealed, err = keyring.SealCredential(credKey, integrationSecretOwner(scope, kind), string(plain))
+		sealed, err = keyring.SealCredential(credKey, filestore.SecretOwner(scope, kind), string(plain))
 		if err != nil {
 			return nil, nil, newEnvValidationError("", "凭据加密密钥未配置，无法保存对象存储凭据")
 		}
@@ -981,7 +977,7 @@ func validateOCIRegistryIntegration(
 		if err != nil {
 			return nil, nil, newEnvValidationError("credentials", safeEnvValidationMessage(err, "镜像仓库凭据无效"))
 		}
-		sealed, err = keyring.SealCredential(credKey, integrationSecretOwner(scope, kind), wireStr)
+		sealed, err = keyring.SealCredential(credKey, filestore.SecretOwner(scope, kind), wireStr)
 		if err != nil {
 			return nil, nil, newEnvValidationError("", "凭据加密密钥未配置，无法保存镜像仓库凭据")
 		}
@@ -1111,7 +1107,7 @@ func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) e
 		var creds string
 		if cfg.Mode != "anonymous" && len(row.secretEnc) > 0 {
 			var err error
-			creds, err = keyring.OpenCredential(credKey, integrationSecretOwner(row.scope, row.kind), row.secretEnc)
+			creds, err = keyring.OpenCredential(credKey, filestore.SecretOwner(row.scope, row.kind), row.secretEnc)
 			if err != nil {
 				return newIntegrationProbeError("无法解密镜像仓库凭据")
 			}
@@ -1184,7 +1180,7 @@ func objectStoreFromRow(row integrationRow, credKey string) (objectstore.ObjectS
 	if strings.TrimSpace(cfg.Endpoint) == "" || strings.TrimSpace(cfg.Bucket) == "" {
 		return objectstore.ObjectStore{}, newIntegrationProbeError("对象存储端点或默认桶未配置")
 	}
-	plain, err := keyring.OpenCredential(credKey, integrationSecretOwner(row.scope, row.kind), row.secretEnc)
+	plain, err := keyring.OpenCredential(credKey, filestore.SecretOwner(row.scope, row.kind), row.secretEnc)
 	if err != nil {
 		return objectstore.ObjectStore{}, newIntegrationProbeError("无法解密对象存储凭据")
 	}

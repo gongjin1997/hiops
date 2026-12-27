@@ -16,7 +16,7 @@ import (
 
 func connectionRing(t *testing.T, active string, keys map[string]string) (string, *keyring.Keyring) {
 	t.Helper()
-	spec, err := keyring.EncodeSpec(active, keys, "")
+	spec, err := keyring.EncodeSpec(active, keys)
 	if err != nil {
 		t.Fatal("encode temporary keyring")
 	}
@@ -36,17 +36,6 @@ func randomKey(t *testing.T) string {
 	return hex.EncodeToString(key[:])
 }
 
-func TestDatabaseConnectionsBefore177Postgres(t *testing.T) {
-	db := testkit.Platform(t)
-	_, ring := connectionRing(t, "new", map[string]string{"new": randomKey(t)})
-	if r, err := rotate.RotateAll(t.Context(), db, ring, 1); err != nil || r.TotalRotated != 0 {
-		t.Fatal("missing optional table broke rotation")
-	}
-	if v, err := rotate.VerifyAll(t.Context(), db, ring); err != nil || !v.OK() || v.TotalChecked != 0 {
-		t.Fatal("missing optional table broke verification")
-	}
-}
-
 func TestDatabaseConnectionsResumeAndBindingPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := testkit.Platform(t)
@@ -57,9 +46,9 @@ func TestDatabaseConnectionsResumeAndBindingPostgres(t *testing.T) {
 		}
 	}
 	exec(`INSERT INTO env_environments(id,name) VALUES ('east','east'),('west','west')`)
-	old, newKey := randomKey(t), randomKey(t)
-	before, _ := connectionRing(t, "old", map[string]string{"old": old})
-	_, both := connectionRing(t, "new", map[string]string{"old": old, "new": newKey})
+	oldKey, newKey := randomKey(t), randomKey(t)
+	before, _ := connectionRing(t, "old", map[string]string{"old": oldKey})
+	_, both := connectionRing(t, "new", map[string]string{"old": oldKey, "new": newKey})
 	after, fresh := connectionRing(t, "new", map[string]string{"new": newKey})
 	for _, id := range []string{"a", "b", "c"} {
 		env := "east"
@@ -74,15 +63,15 @@ func TestDatabaseConnectionsResumeAndBindingPostgres(t *testing.T) {
 		exec(`INSERT INTO env_database_connections(id,env_id,name,dbname,revision,sealed,updated_by,last_test)
  VALUES($1,$2,$3,$4,$5,$6,'operator','{"revision":7,"status":"success"}')`, c.ID, c.Env, c.Name, c.DBName, c.Revision, sealed)
 	}
-	verify := func(ring *keyring.Keyring, active, legacy, failed int64) {
+	verify := func(ring *keyring.Keyring, active, old, failed int64) {
 		t.Helper()
 		r, err := rotate.VerifyAll(ctx, db, ring)
-		if err != nil || r.TotalChecked != 3 || r.ActiveCount != active || r.LegacyCount != legacy || r.FailedCount != failed || int64(len(r.Failures)) != failed {
-			t.Fatalf("unexpected counts checked=%d active=%d old=%d failed=%d", r.TotalChecked, r.ActiveCount, r.LegacyCount, r.FailedCount)
+		if err != nil || r.Checked != 3 || r.Active != active || r.Old != old || r.Failed != failed || int64(len(r.Failures)) != failed {
+			t.Fatalf("unexpected counts checked=%d active=%d old=%d failed=%d", r.Checked, r.Active, r.Old, r.Failed)
 		}
 		var found bool
 		for _, sc := range r.Stores {
-			if sc.Store == "env_database_connections" && sc.Scope == "platform" && sc.Checked == 3 && sc.Active == active && sc.Legacy == legacy {
+			if sc.Store == "env_database_connections.sealed" && sc.Scope == "platform" && sc.Checked == 3 && sc.Active == active && sc.Old == old {
 				found = true
 			}
 		}
@@ -90,7 +79,7 @@ func TestDatabaseConnectionsResumeAndBindingPostgres(t *testing.T) {
 			t.Fatal("missing platform counts")
 		}
 		body, _ := json.Marshal(r.Failures)
-		if strings.Contains(string(body), "private-") || strings.Contains(string(body), old) || strings.Contains(string(body), newKey) {
+		if strings.Contains(string(body), "private-") || strings.Contains(string(body), oldKey) || strings.Contains(string(body), newKey) {
 			t.Fatal("private data in diagnostics")
 		}
 	}

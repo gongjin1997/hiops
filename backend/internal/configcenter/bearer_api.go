@@ -99,7 +99,7 @@ ORDER BY f.file_name, f.id`, scoped.AppID, group, fileFilter)
 			httpx.InternalError(w, err)
 			return
 		}
-		plain, err := keyring.OpenCredential(scoped.CredentialKey, "config/"+f.ID, sealed)
+		plain, err := keyring.OpenCredential(scoped.CredentialKey, FileSecretOwner(f.ID), sealed)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return

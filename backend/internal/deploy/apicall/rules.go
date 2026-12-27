@@ -73,7 +73,8 @@ type APICallRuleInput struct {
 	Credentials APICallCredentials `json:"credentials" label:"认证凭据"`
 }
 
-func apiCallRuleAAD(app, ruleID string) string {
+// RuleSecretOwner binds the credentials of an API call rule to the rule.
+func RuleSecretOwner(app, ruleID string) string {
 	return "hiops-api-call-rule-v1:" + app + ":" + ruleID
 }
 
@@ -151,7 +152,7 @@ func SealCredentials(credentialKey, app, ruleID, authType string, creds APICallC
 	if err != nil {
 		return "", err
 	}
-	sealed, err := keyring.SealCredential(credentialKey, apiCallRuleAAD(app, ruleID), string(raw))
+	sealed, err := keyring.SealCredential(credentialKey, RuleSecretOwner(app, ruleID), string(raw))
 	if err != nil {
 		return "", ErrCredentialSealFailed
 	}
@@ -168,7 +169,7 @@ func OpenCredentials(credentialKey, app, ruleID, authType, encoded string) (APIC
 	if err != nil {
 		return creds, ErrCredentialCiphertext
 	}
-	clearJSON, err := keyring.OpenCredential(credentialKey, apiCallRuleAAD(app, ruleID), rawSealed)
+	clearJSON, err := keyring.OpenCredential(credentialKey, RuleSecretOwner(app, ruleID), rawSealed)
 	if err != nil {
 		return creds, ErrCredentialDecryptFailed
 	}

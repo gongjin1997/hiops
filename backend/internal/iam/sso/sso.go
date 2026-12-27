@@ -59,7 +59,9 @@ func (s Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http
 func (s Service) actor(w http.ResponseWriter, r *http.Request) (Actor, bool) {
 	return s.ActorAuth(w, r)
 }
-func ssoSecretOwner(kind string) string {
+
+// SecretOwner binds the client secret of a sign-in source to its kind.
+func SecretOwner(kind string) string {
 	return "iam-sso-provider:" + kind
 }
 func (s Service) RegisterRoutes(m *http.ServeMux) { s.registerSSORoutes(m) }
@@ -159,7 +161,7 @@ FROM iam_sso_providers WHERE kind=$1`, kind).
 	rec.Config = map[string]any{}
 	_ = json.Unmarshal(cfgRaw, &rec.Config)
 	if len(secretCipher) > 0 {
-		plain, err := s.OpenSecret(ssoSecretOwner(kind), secretCipher)
+		plain, err := s.OpenSecret(SecretOwner(kind), secretCipher)
 		if err != nil {
 			return nil, fmt.Errorf("解密单点登录凭据失败：%w", err)
 		}
@@ -247,7 +249,7 @@ func (s Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request)
 		if *in.Secret == "" {
 			secretCipher = nil
 		} else {
-			sealed, err := s.SealSecret(ssoSecretOwner(kind), []byte(*in.Secret))
+			sealed, err := s.SealSecret(SecretOwner(kind), []byte(*in.Secret))
 			if err != nil {
 				internalError(w, err)
 				return

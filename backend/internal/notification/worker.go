@@ -7,10 +7,11 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/lib/pq"
 	"hiops/internal/notification/channelinput"
 	"hiops/internal/notification/robot"
 	"hiops/internal/scheduler"
+
+	"github.com/lib/pq"
 )
 
 const KindWebhook = "notification.webhook"

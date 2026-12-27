@@ -32,7 +32,8 @@ type Service struct {
 	IsAdminMFARequired   func(ctx context.Context, userID string) bool
 }
 
-func totpSecretOwner(userID string) string {
+// SecretOwner binds an authenticator secret to its account.
+func SecretOwner(userID string) string {
 	return "iam-mfa-totp:" + userID
 }
 
@@ -163,7 +164,7 @@ FROM iam_mfa WHERE user_id=$1 FOR UPDATE`, userID).
 		return false, false, err
 	}
 	if strings.TrimSpace(totpCode) != "" {
-		secretBytes, err := s.OpenSecret(totpSecretOwner(userID), ciphertext)
+		secretBytes, err := s.OpenSecret(SecretOwner(userID), ciphertext)
 		if err != nil {
 			return true, false, err
 		}
@@ -263,7 +264,7 @@ func (s Service) HandleSetupMyMFA(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	sealed, err := s.SealSecret(totpSecretOwner(actor.ID), []byte(secret))
+	sealed, err := s.SealSecret(SecretOwner(actor.ID), []byte(secret))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -331,7 +332,7 @@ func (s Service) HandleEnableMyMFA(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, "双因素认证已处于开启状态")
 		return
 	}
-	secretBytes, err := s.OpenSecret(totpSecretOwner(actor.ID), ciphertext)
+	secretBytes, err := s.OpenSecret(SecretOwner(actor.ID), ciphertext)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -423,7 +424,7 @@ FROM iam_mfa WHERE user_id=$1 FOR UPDATE`, actor.ID).
 	}
 	verified := false
 	if strings.TrimSpace(in.Code) != "" {
-		secretBytes, err := s.OpenSecret(totpSecretOwner(actor.ID), ciphertext)
+		secretBytes, err := s.OpenSecret(SecretOwner(actor.ID), ciphertext)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return

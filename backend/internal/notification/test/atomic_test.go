@@ -167,7 +167,7 @@ func TestNotificationKeyringAndRedactionPostgres(t *testing.T) {
 		t.Fatal("sensitive server log")
 	}
 	k1, k2 := strings.Repeat("38", 32), strings.Repeat("4c", 32)
-	both, err := keyring.New("k2", map[string]string{"k1": k1, "k2": k2}, "k1")
+	both, err := keyring.New("k2", map[string]string{"k1": k1, "k2": k2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,18 +180,18 @@ func TestNotificationKeyringAndRedactionPostgres(t *testing.T) {
 	if _, err = rotate.RotateAll(t.Context(), f.s.DB, both, 1); err != nil {
 		t.Fatal(err)
 	}
-	fresh, err := keyring.New("k2", map[string]string{"k2": k2}, "")
+	fresh, err := keyring.New("k2", map[string]string{"k2": k2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	report, err := rotate.VerifyAll(t.Context(), f.s.DB, fresh)
-	if err != nil || report.FailedCount != 0 || report.LegacyCount != 0 {
+	if err != nil || !report.OK() || report.Old != 0 {
 		t.Fatalf("verify failed %v", err)
 	}
 	var checked int64
 	for _, sc := range report.Stores {
-		if sc.Store == "notification_channels" {
-			checked = sc.Active
+		if strings.HasPrefix(sc.Store, "notification_channels.") {
+			checked += sc.Active
 		}
 	}
 	if checked != 2 {

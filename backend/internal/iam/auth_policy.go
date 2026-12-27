@@ -138,7 +138,7 @@ func (s *Service) openSecret(owner string, ciphertext []byte) ([]byte, error) {
 	if err := keyring.ValidateRequiredCredentialKey(s.CredentialKey); err != nil {
 		return nil, err
 	}
-	return keyring.OpenBytesWithLegacyNoAAD(s.CredentialKey, owner, ciphertext)
+	return keyring.OpenBytes(s.CredentialKey, owner, ciphertext)
 }
 
 func clientIP(r *http.Request) string {

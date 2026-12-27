@@ -7,12 +7,13 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/notification/channelinput"
+
+	"github.com/lib/pq"
 )
 
 type source struct {

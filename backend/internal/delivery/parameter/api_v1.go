@@ -331,6 +331,20 @@ func actorDisplayName(actor httpx.Actor) string {
 	return actor.ID
 }
 
+const (
+	scopeGlobal  = "global"
+	scopeService = "service"
+)
+
+// SecretOwner binds a sensitive parameter to its scope and key: the
+// environment for a global parameter, the service for a service parameter.
+func SecretOwner(scope, appID, service, key string) string {
+	if scope == scopeGlobal {
+		return "delivery-parameter/" + scope + "/" + appID + "/" + key
+	}
+	return "delivery-parameter/" + scope + "/" + service + "/" + key
+}
+
 func (a API) sealValue(owner, plain string) (string, error) {
 	if strings.TrimSpace(a.CredentialKey) == "" {
 		return "", httpx.Rejection("加密参数需要本地凭据密钥")
@@ -465,7 +479,7 @@ func (a API) upsertGlobalTx(ctx context.Context, tx *sql.Tx, actor httpx.Actor, 
 		if storedVal == "" && exists && wasSens {
 			storedVal = priorVal
 		} else if storedVal != "" {
-			sealed, err := a.sealValue(in.AppID+"/"+in.Key, storedVal)
+			sealed, err := a.sealValue(SecretOwner(scopeGlobal, in.AppID, "", in.Key), storedVal)
 			if err != nil {
 				return GlobalParamView{}, "", "", err
 			}
@@ -744,7 +758,7 @@ func (a API) handleRevealGlobal(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	plain, err := a.openValue(appID+"/"+key, rawVal, encTag)
+	plain, err := a.openValue(SecretOwner(scopeGlobal, appID, "", key), rawVal, encTag)
 	if err != nil {
 		httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "无法读取环境参数明文"))
 		return
@@ -867,7 +881,7 @@ func (a API) upsertServiceTx(ctx context.Context, tx *sql.Tx, actor httpx.Actor,
 		if storedVal == "" && exists && wasSens {
 			storedVal = priorVal
 		} else if storedVal != "" {
-			sealed, err := a.sealValue(in.Mapping+"/"+in.Key, storedVal)
+			sealed, err := a.sealValue(SecretOwner(scopeService, "", in.Mapping, in.Key), storedVal)
 			if err != nil {
 				return ServiceParamView{}, "", "", err
 			}
@@ -1147,7 +1161,7 @@ func (a API) handleRevealService(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	plain, err := a.openValue(mapping+"/"+key, rawVal, encTag)
+	plain, err := a.openValue(SecretOwner(scopeService, "", mapping, key), rawVal, encTag)
 	if err != nil {
 		httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "无法读取服务参数明文"))
 		return

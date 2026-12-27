@@ -1209,8 +1209,8 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	}
 	identityRequest(t, h, "DELETE", testNativeAPI+"/environments/main/integrations/oci_registry", nil, admin, 200, nil)
 
-	// 5. Keyring rotation (P4-18 store #14): rotate env_integrations from k1 -> k2 and verify with k2 only!
-	ringSpec := `{"active":"k2","legacy":"k1","keys":{"k1":"` + k1 + `","k2":"` + k2 + `"}}`
+	// 5. Keyring rotation: rotate env_integrations from k1 -> k2 and verify with k2 only!
+	ringSpec := `{"active":"k2","keys":{"k1":"` + k1 + `","k2":"` + k2 + `"}}`
 	krBoth, err := keyring.ParseSpec(ringSpec)
 	if err != nil {
 		t.Fatal(err)
@@ -1221,7 +1221,7 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	}
 	foundEnvIntRotated := false
 	for _, sc := range rotReport.Stores {
-		if sc.Store == "env_integrations" && sc.Rotated >= 2 {
+		if sc.Store == "env_integrations.secret_enc" && sc.Rotated >= 2 {
 			foundEnvIntRotated = true
 		}
 	}
@@ -1233,7 +1233,7 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 		t.Fatal(err)
 	}
 	verReport, err := rotate.VerifyAll(context.Background(), s.DB, krNewOnly)
-	if err != nil || verReport.FailedCount != 0 || verReport.LegacyCount != 0 {
+	if err != nil || !verReport.OK() || verReport.Old != 0 {
 		t.Fatalf("VerifyAll with k2-only failed: err=%v report=%+v", err, verReport)
 	}
 	if liveStore, ok := environment.ResolveObjectStore(context.Background(), s.DB, `{"active":"k2","keys":{"k2":"`+k2+`"}}`, "main"); !ok || liveStore.AccessKey != s3AK || liveStore.SecretKey != s3SK {

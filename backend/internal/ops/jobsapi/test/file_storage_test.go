@@ -207,14 +207,14 @@ func TestFileStoreCredentialRotationPostgres(t *testing.T) {
 	a := h.UseCollectionStore()
 	ctx := t.Context()
 	newKey := store.UID() + store.UID()
-	ring, err := keyring.New("new", map[string]string{"k1": h.Server.OpsService().CredentialKey, "new": newKey}, "k1")
+	ring, err := keyring.New("new", map[string]string{"k1": h.Server.OpsService().CredentialKey, "new": newKey})
 	if err != nil {
 		t.Fatal("invalid synthetic keyring")
 	}
 	if _, err = rotate.RotateAll(ctx, h.DB, ring, 1); err != nil {
 		t.Fatal("rotate named credentials failed")
 	}
-	spec, err := keyring.EncodeSpec("new", map[string]string{"new": newKey}, "")
+	spec, err := keyring.EncodeSpec("new", map[string]string{"new": newKey})
 	if err != nil {
 		t.Fatal("invalid active key")
 	}

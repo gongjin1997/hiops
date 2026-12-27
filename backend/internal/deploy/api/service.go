@@ -152,12 +152,12 @@ type TemplateStep struct {
 	Disable         bool                 `json:"disable" label:"是否禁用"`
 	SourceComponent *ComponentOrigin     `json:"sourceComponent,omitempty" label:"来源组件快照"`
 
-	sealedPassword string
-	fromStore      bool
-	flat           bool
-	inputErrors    []httpx.FieldError
-	aliases        map[string]string
-	extra          map[string]any
+	passwordRef string // deploy_template_passwords
+	fromStore   bool
+	flat        bool
+	inputErrors []httpx.FieldError
+	aliases     map[string]string
+	extra       map[string]any
 }
 
 // TemplateParam represents one template input parameter (D26: string, host, bool).

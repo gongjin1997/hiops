@@ -59,11 +59,14 @@ func (s FileStoreEntry) ownerScope() string {
 	return "store/" + s.ID + "/" + store.TokenDigest(string(data))
 }
 
+// SecretOwner binds the secret of an integration to its scope and kind.
+func SecretOwner(scope, kind string) string { return "integration/" + scope + "/" + kind }
+
 func (s row) credentials(key string) (FileStoreCredentials, error) {
 	if s.scope != s.ownerScope() || s.Config.SignatureVersion != objectstore.SignatureV4 {
 		return FileStoreCredentials{}, errInvalid
 	}
-	plain, err := keyring.OpenCredential(key, "integration/"+s.scope+"/"+Kind, s.sealed)
+	plain, err := keyring.OpenCredential(key, SecretOwner(s.scope, Kind), s.sealed)
 	var c FileStoreCredentials
 	if err != nil || json.Unmarshal([]byte(plain), &c) != nil || c.AccessKey == "" || c.SecretKey == "" {
 		return FileStoreCredentials{}, errInvalid

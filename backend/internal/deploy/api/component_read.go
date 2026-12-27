@@ -218,7 +218,7 @@ func oldSource(raw []byte) *ComponentSource {
 	if json.Unmarshal(raw, &h) == nil && h.Content != nil {
 		src.ContentType, src.Content = h.ContentType, *h.Content
 	}
-	if strings.Contains(src.Content, credentialField) || componentSecret.MatchString(src.Content) || hasCredentialKey(src.Content) || strings.Contains(src.Content, "sendAPI") || strings.Contains(src.Content, storedAPIKey) ||
+	if componentSecret.MatchString(src.Content) || hasCredentialKey(src.Content) || strings.Contains(src.Content, "sendAPI") || strings.Contains(src.Content, storedAPIKey) ||
 		strings.Contains(src.Content, "updateConfig") && strings.Contains(src.Content, "configs") {
 		src.Content = ""
 		src.Redacted = true

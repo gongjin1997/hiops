@@ -979,7 +979,7 @@ func (s templateWriter) persist(w http.ResponseWriter, r *http.Request, tx *sql.
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	req.UpdatedAt = now
-	if !s.sealHostCredentials(w, base, req) {
+	if !s.storeHostPasswords(w, r, tx, base, req) {
 		return
 	}
 	doc, err := parseDoc(encodeTemplatePayload(s.app, req))

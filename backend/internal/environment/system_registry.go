@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"hiops/internal/httpx"
@@ -71,17 +72,9 @@ func readRegisteredRegistry(scanner interface{ Scan(...any) error }) (registryRo
 const selectEnvironmentRegistry = `SELECT registry_url,registry_namespace,token_realm,auth_mode,ca_cert_pem,allow_insecure_http,revision,sealed_credentials
 FROM env_registries WHERE environment_id=$1`
 
-func registrySecretBinding(env string, cfg EnvRegistryConfiguration) string {
-	parts := []string{recordformat.V1().Envelope.Registry, env, cfg.URL, cfg.Namespace, cfg.TokenRealm, cfg.Mode}
-	// Preserve exact legacy AAD for existing rows when private Harbor extensions are unset.
-	if cfg.CACertPEM != "" || cfg.AllowInsecureHTTP {
-		flag := "0"
-		if cfg.AllowInsecureHTTP {
-			flag = "1"
-		}
-		parts = append(parts, cfg.CACertPEM, flag)
-	}
-	return strings.Join(parts, "\x00")
+// RegistrySecretOwner binds registry credentials to the exact address and trust settings they were entered for.
+func RegistrySecretOwner(env string, cfg EnvRegistryConfiguration) string {
+	return strings.Join([]string{"environment-registry", env, cfg.URL, cfg.Namespace, cfg.TokenRealm, cfg.Mode, cfg.CACertPEM, strconv.FormatBool(cfg.AllowInsecureHTTP)}, "\x00")
 }
 
 // inheritedRegistry is what an environment without its own registry uses.
@@ -224,7 +217,7 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if in.Mode != "anonymous" {
-			sealed, err = keyring.SealCredential(s.Delivery.CredentialKey, registrySecretBinding(env, in.EnvRegistryConfiguration), wire)
+			sealed, err = keyring.SealCredential(s.Delivery.CredentialKey, RegistrySecretOwner(env, in.EnvRegistryConfiguration), wire)
 			if err != nil {
 				httpx.Fail(w, 422, "环境的加密密钥未配置")
 				return

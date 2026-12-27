@@ -7,9 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -416,27 +417,17 @@ func runAdminVerify(args []string, stdout io.Writer) error {
 	}
 
 	_, _ = fmt.Fprintf(stdout, "Hand Infra OPS 数据校验报告:\n")
-	_, _ = fmt.Fprintf(stdout, "  凭据密文: activeKeyId=%s total=%d active=%d legacy=%d failed=%d\n",
-		credReport.ActiveKeyID, credReport.TotalChecked, credReport.ActiveCount, credReport.LegacyCount, credReport.FailedCount)
+	_, _ = fmt.Fprintf(stdout, "  凭据密文: activeKeyId=%s total=%d active=%d old=%d failed=%d\n",
+		credReport.ActiveKeyID, credReport.Checked, credReport.Active, credReport.Old, credReport.Failed)
 	for _, f := range credReport.Failures {
-		_, _ = fmt.Fprintf(stdout, "    [失败] [%s] %s row=%s owner=%s: %s\n", f.Scope, f.Store, f.RowID, f.Owner, f.Error)
+		_, _ = fmt.Fprintf(stdout, "    [失败] [%s] %s 记录 %s 无法解开\n", f.Scope, f.Store, f.RowID)
 	}
-	var inFlightTotal int64
-	if len(credReport.InFlightWorkInputs) > 0 {
-		keys := make([]string, 0, len(credReport.InFlightWorkInputs))
-		for k, n := range credReport.InFlightWorkInputs {
-			keys = append(keys, k)
-			inFlightTotal += n
-		}
-		sort.Strings(keys)
-		parts := make([]string, 0, len(keys))
-		for _, k := range keys {
-			parts = append(parts, fmt.Sprintf("%s=%d", k, credReport.InFlightWorkInputs[k]))
-		}
-		_, _ = fmt.Fprintf(stdout, "  在途加密暂存任务: total=%d (%s)（移除旧密钥前请确认在途任务为 0）\n", inFlightTotal, strings.Join(parts, ", "))
-	} else {
-		_, _ = fmt.Fprintf(stdout, "  在途加密暂存任务: total=0\n")
+	var inFlight int64
+	for _, name := range slices.Sorted(maps.Keys(credReport.InFlight)) {
+		_, _ = fmt.Fprintf(stdout, "    [在途] %s=%d\n", name, credReport.InFlight[name])
+		inFlight += credReport.InFlight[name]
 	}
+	_, _ = fmt.Fprintf(stdout, "  没做完、仍用当时密钥的任务: total=%d（撤下旧密钥前要等它变成 0）\n", inFlight)
 	_, _ = fmt.Fprintf(stdout, "  平台审计 (audit_platform_logs): total=%d verified=%d unsigned=%d invalid=%d\n",
 		auditReport.Platform.Total, auditReport.Platform.Verified, auditReport.Platform.Unsigned, auditReport.Platform.Invalid)
 	if auditReport.Platform.FirstFailure != "" {
@@ -450,7 +441,7 @@ func runAdminVerify(args []string, stdout io.Writer) error {
 
 	if !credReport.OK() || auditReport.HasInvalid() {
 		return fmt.Errorf("数据校验未通过：凭据解开失败 %d 条，审计签名无效 %d 条",
-			credReport.FailedCount, auditReport.Platform.Invalid+auditReport.Env.Invalid)
+			credReport.Failed, auditReport.Platform.Invalid+auditReport.Env.Invalid)
 	}
 	_, _ = fmt.Fprintln(stdout, "PASS 数据校验全部通过")
 	return nil
