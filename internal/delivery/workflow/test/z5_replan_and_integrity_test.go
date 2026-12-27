@@ -603,6 +603,9 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 	if !slices.Equal(patchedProj.SelectedServices, []string{svcA, svcB}) {
 		t.Fatalf("normalized partial selection = %v, want [%s %s]", patchedProj.SelectedServices, svcA, svcB)
 	}
+	if patchedProj.Status != workflow.StatusDraft || patchedProj.PlanDigest != "" || len(patchedProj.PlanItems) != 0 || patchedProj.CurrentStep != "scene_confirm" {
+		t.Error("saving a subset must remove the previous full plan before it can be started")
+	}
 	rawClearPartial := doWFRequest(t, op, http.MethodPatch, base+"/"+omittedProj.ID, map[string]any{
 		"selectedServices": []string{},
 		"description":      "overwrite-attempt",

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"path"
 	"reflect"
@@ -174,7 +175,7 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 	if err != nil {
 		return Project{}, err
 	}
-	if proj.PlanFrozen || proj.Status == StatusRunning || proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
+	if !proj.editablePlan() {
 		return Project{}, &GateError{
 			Status:  http.StatusConflict,
 			Message: "计划已冻结或工程已进入执行/终态，不可再修改工程配置",
@@ -187,27 +188,38 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 	if req.Description != nil {
 		proj.Description = strings.TrimSpace(*req.Description)
 	}
+	scopeChanged := false
 	if req.SelectedServices != nil {
 		normSel, serr := ValidateSelectedServices(req.SelectedServices, true)
 		if serr != nil {
 			return Project{}, serr
 		}
+		scopeChanged = !maps.Equal(toStringSet(proj.SelectedServices), toStringSet(normSel))
 		proj.SelectedServices = normSel
 	}
 	if req.ForceReinstallServices != nil {
+		scopeChanged = scopeChanged || !maps.Equal(toStringSet(proj.ForceReinstall), toStringSet(req.ForceReinstallServices))
 		proj.ForceReinstall = req.ForceReinstallServices
+	}
+	invalidate := scopeChanged && (proj.Status == StatusPlanned || proj.PlanDigest != "")
+	if invalidate {
+		if err := s.invalidatePlanTx(ctx, tx, proj, actorID); err != nil {
+			return Project{}, err
+		}
+		proj.Status, proj.CurrentStep, proj.PlanDigest = StatusDraft, "scene_confirm", ""
 	}
 	selJSON, _ := json.Marshal(nonNilSlice(proj.SelectedServices))
 	forceJSON, _ := json.Marshal(nonNilSlice(proj.ForceReinstall))
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
- SET description=$3, selected_services=$4, force_reinstall_services=$5, updated_at=now()
+ SET description=$3, selected_services=$4, force_reinstall_services=$5,
+     status=$6,current_step=$7,plan_digest=$8,updated_at=now()
  WHERE env_id=$1 AND id=$2 AND plan_frozen=false`,
-		envID, projectID, proj.Description, selJSON, forceJSON,
+		envID, projectID, proj.Description, selJSON, forceJSON, proj.Status, proj.CurrentStep, proj.PlanDigest,
 	); err != nil {
 		return Project{}, planWriteError()
 	}
 	if err := commitProjectAction(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.update", projectID, map[string]any{
-		"selectedCount": len(proj.SelectedServices),
+		"selectedCount": len(proj.SelectedServices), "planInvalidated": invalidate,
 	}); err != nil {
 		return Project{}, err
 	}
@@ -1902,7 +1914,7 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 		return []string{}
 	}
 	var actions []string
-	if !proj.PlanFrozen {
+	if proj.editablePlan() {
 		actions = append(actions, "plan")
 	}
 	if proj.PlanDigest != "" && (proj.Status == StatusPlanned || proj.Status == StatusFailed || proj.Status == StatusStopped) {

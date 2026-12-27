@@ -2,6 +2,8 @@ package workflow
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -139,4 +141,34 @@ func readProjectFields(w http.ResponseWriter, r *http.Request) (map[string]json.
 		return invalid()
 	}
 	return raw, true
+}
+
+// A replan can be unfrozen and still carry successful work from a previous
+// run. Only proposals without execution evidence can be replaced by an edit.
+func (p Project) editablePlan() bool {
+	return commandAllowedStatuses["plan"][p.Status] && !p.PlanFrozen &&
+		p.ExecutionRunID == "" && p.VerifyRunID == "" && p.ParamSnapshotID == ""
+}
+
+// Caller holds the project lock. Examine only the evidence columns, without
+// decoding specs and check details for every proposed instance.
+func (s *Service) invalidatePlanTx(ctx context.Context, tx *sql.Tx, p Project, actorID string) error {
+	var total, replaceable int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE proposed) FROM (
+ SELECT execution_id='' AND execution_step_id='' AND attempt_count=0
+ AND execution_status IN ('pending','skipped','pending_manual_confirm')
+ AND check_status IN ('pending','skipped') AND started_at IS NULL AND finished_at IS NULL AS proposed
+ FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 ORDER BY seq,id FOR UPDATE
+ ) items`, p.EnvID, p.ID).Scan(&total, &replaceable); err != nil {
+		return planWriteError()
+	}
+	if replaceable != total {
+		return &GateError{Status: http.StatusConflict, Message: "计划已有执行或调测记录，不能修改范围，请重新规划或新建工程"}
+	}
+	if err := writePlanRows(ctx, tx, total, `DELETE FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2`, p.EnvID, p.ID); err != nil {
+		return planWriteError()
+	}
+	return s.appendEventTx(ctx, tx, p.ID, p.EnvID, "plan.invalidated", "scene_confirm", StatusDraft,
+		"服务范围或强制重装选择已更改，请重新生成计划", actorID,
+		map[string]any{"previousPlanDigest": p.PlanDigest, "itemCount": total})
 }

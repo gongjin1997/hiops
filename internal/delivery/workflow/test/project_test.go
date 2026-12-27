@@ -868,3 +868,157 @@ func TestDeliveryProjectParameterReadinessPostgres(t *testing.T) {
 		t.Errorf("expected one lookup for the planning form, got %d", opens)
 	}
 }
+
+func TestDeliveryScopeResetPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	seedCheckVersion(t, h)
+	svc, ctx := h.Server.WorkflowService(), t.Context()
+	seed := func(t *testing.T) (string, string) {
+		t.Helper()
+		id, path := prepareVerification(t, h, t.Name(), false)
+		planExec(t, h.DB, `UPDATE delivery_v2_projects SET current_step='execute', selected_services='["web","worker"]', force_reinstall_services='["web"]' WHERE id=$1`, id)
+		return id, strings.TrimSuffix(path, "/actions/verify")
+	}
+	selection := map[string]any{"selectedServices": []string{"worker"}}
+	for _, field := range []string{"selectedServices", "forceReinstallServices"} {
+		t.Run(field, func(t *testing.T) {
+			id, path := seed(t)
+			prior, err := svc.GetProject(ctx, h.EnvID, id)
+			if err != nil || prior.ExecutionRevision == "" || len(prior.PlanItems) != 1 || prior.PlanItems[0].ServiceName != "web" {
+				t.Fatal("missing planned scope", err)
+			}
+			change := selection
+			if field == "forceReinstallServices" {
+				change = map[string]any{"forceReinstallServices": []string{}}
+			}
+			var saved workflow.Project
+			h.API("PATCH", path, change, 200, &saved)
+			if saved.PlanDigest != "" || saved.Status != workflow.StatusDraft || saved.CurrentStep != "scene_confirm" ||
+				saved.ExecutionRevision != "" || len(saved.PlanItems) != 0 || saved.Summary.CanAccept || !slices.Contains(saved.AllowedActions, "plan") {
+				t.Errorf("previous plan remained active: status=%s step=%s items=%d actions=%v", saved.Status, saved.CurrentStep, len(saved.PlanItems), saved.AllowedActions)
+			}
+			if field == "selectedServices" && !slices.Equal(saved.SelectedServices, []string{"worker"}) ||
+				field == "forceReinstallServices" && len(saved.ForceReinstall) != 0 {
+				t.Error("updated scope was not saved")
+			}
+			var preview workflow.DeliveryPlan
+			h.API("GET", path+"/plan", nil, 200, &preview)
+			if len(preview.Items) != 0 || preview.PlanDigest != "" {
+				t.Error("obsolete preview still visible")
+			}
+			before := planState(t, h)
+			for _, action := range []string{"start", "verify", "accept"} {
+				if slices.Contains(saved.AllowedActions, action) {
+					t.Errorf("saved scope still advertises %s", action)
+				}
+				resp := h.DoRaw("POST", path+"/actions/"+action, map[string]any{}, nil)
+				resp.Body.Close()
+				if resp.StatusCode != 409 || before != planState(t, h) {
+					t.Fatalf("obsolete plan command %s returned %d or wrote data", action, resp.StatusCode)
+				}
+			}
+			var events int
+			if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND event_type='plan.invalidated'
+ AND step_key='scene_confirm' AND status='draft' AND payload->>'previousPlanDigest'=$2`, id, prior.PlanDigest).Scan(&events); err != nil || events != 1 {
+				t.Fatalf("plan invalidation events=%d err=%v", events, err)
+			}
+		})
+	}
+	t.Run("same scope", func(t *testing.T) {
+		id, path := seed(t)
+		first, err := svc.GetProject(ctx, h.EnvID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, change := range []map[string]any{
+			{"description": "说明修订"},
+			{"selectedServices": []string{" worker ", "web", "worker"}, "forceReinstallServices": []string{"web"}},
+		} {
+			var saved workflow.Project
+			h.API("PATCH", path, change, 200, &saved)
+			if saved.Status != workflow.StatusPlanned || saved.Description != "说明修订" || saved.ExecutionRevision != first.ExecutionRevision ||
+				saved.PlanDigest != first.PlanDigest || len(saved.PlanItems) != 1 || saved.PlanItems[0].ID != first.PlanItems[0].ID {
+				t.Fatal("equivalent selection invalidated the plan")
+			}
+		}
+	})
+	for _, table := range []string{"delivery_v2_plan_items", "delivery_v2_projects", "delivery_v2_events", "audit_env_events"} {
+		t.Run(table, func(t *testing.T) {
+			_, path := seed(t)
+			op := map[string]string{"delivery_v2_plan_items": "DELETE", "delivery_v2_projects": "UPDATE", "delivery_v2_events": "INSERT", "audit_env_events": "INSERT"}[table]
+			before := planState(t, h)
+			defer omitProjectWrite(t, h.DB, op, table)()
+			resp := h.DoRaw("PATCH", path, selection, nil)
+			resp.Body.Close()
+			if resp.StatusCode != 500 || before != planState(t, h) {
+				t.Errorf("suppressed %s write: HTTP=%d", table, resp.StatusCode)
+			}
+		})
+	}
+	for _, mode := range []string{"retained", "attempted", "verifying", "verify_failed", "pending_acceptance", "running", "failed", "stopped", "bound"} {
+		t.Run(mode, func(t *testing.T) {
+			id, path := seed(t)
+			switch mode {
+			case "retained":
+				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install',execution_status='succeeded' WHERE project_id=$1", id)
+			case "attempted":
+				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET attempt_count=1 WHERE project_id=$1", id)
+			case "bound":
+				planExec(t, h.DB, "UPDATE delivery_v2_projects SET param_snapshot_id='prior' WHERE id=$1", id)
+			default:
+				planExec(t, h.DB, "UPDATE delivery_v2_projects SET status=$2 WHERE id=$1", id, mode)
+			}
+			before := planState(t, h)
+			resp := h.DoRaw("PATCH", path, selection, nil)
+			resp.Body.Close()
+			if resp.StatusCode != 409 || before != planState(t, h) {
+				t.Errorf("displaced plan evidence in %s: HTTP=%d", mode, resp.StatusCode)
+			}
+		})
+	}
+}
+
+func TestDeliveryScopeRebuildPostgres(t *testing.T) {
+	f := newPlanRegistry(t, false)
+	h := f.h
+	plan := makeRegressionPlan(t, h, f.versions[2], "保存后重做调测计划", workflow.ScenarioDialingTest)
+	path := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + plan.ProjectID
+	read := func() workflow.Project {
+		t.Helper()
+		var p workflow.Project
+		h.API("GET", path, nil, 200, &p)
+		return p
+	}
+	prior := read()
+	if prior.ExecutionRevision == "" || len(prior.PlanItems) != 2 {
+		t.Fatal("missing first confirmation")
+	}
+	// The same effective services can be the default today and an explicit subset tomorrow.
+	h.API("PATCH", path, map[string]any{"selectedServices": []string{"lab"}}, 200, nil)
+	if draft := read(); draft.Status != workflow.StatusDraft || len(draft.PlanItems) != 0 || draft.PlanDigest != "" {
+		t.Fatal("explicit scope did not reset the default plan")
+	}
+	h.API("POST", path+"/plan", map[string]any{}, 200, nil)
+	updated := read()
+	if updated.ExecutionRevision == "" || prior.ExecutionRevision == updated.ExecutionRevision || prior.PlanDigest != updated.PlanDigest ||
+		len(updated.PlanItems) != 2 || !slices.Equal(updated.SelectedServices, []string{"lab"}) {
+		t.Fatal("equivalent plans need distinct confirmations")
+	}
+	start := func(revision string, code int) {
+		t.Helper()
+		resp := h.DoRaw("POST", path+"/actions/start", map[string]string{"expectedExecutionRevision": revision}, nil)
+		resp.Body.Close()
+		if resp.StatusCode != code {
+			t.Fatalf("start HTTP %d, want %d", resp.StatusCode, code)
+		}
+	}
+	before := planState(t, h)
+	start(prior.ExecutionRevision, 409)
+	if before != planState(t, h) {
+		t.Fatal("obsolete confirmation changed the plan")
+	}
+	start(updated.ExecutionRevision, 202)
+	if active := read(); !active.PlanFrozen || active.Status != workflow.StatusPendingAcceptance {
+		t.Fatal("new scope cannot be started")
+	}
+}
