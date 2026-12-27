@@ -3,13 +3,14 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"time"
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 )
 
-func (s *Service) preparePreviousRetry(ctx context.Context, p Project, items []PlanItem, versions map[string]version.ProductVersion, actorID, actorName, actorType string) (*execution.PreparedRetry, error) {
+func (s *Service) preparePreviousRetry(ctx context.Context, p Project, items []PlanItem, versions map[string]version.ProductVersion, chains map[string][]SQLRollbackStep, actorID, actorName, actorType string) (*execution.PreparedRetry, error) {
 	hasBindings := false
 	for _, it := range items {
 		if it.ExecutionID == "" {
@@ -29,7 +30,7 @@ func (s *Service) preparePreviousRetry(ctx context.Context, p Project, items []P
 	if err != nil || run.Kind != execution.KindDeliveryPlan || run.SourceRef != p.ID || !execution.IsTerminalStatus(run.Status) {
 		return nil, retryUncertain(p.ExecutionRunID)
 	}
-	targets, err := retryTargets(&run, p, items, versions)
+	targets, err := retryTargets(&run, p, items, versions, chains)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +46,7 @@ func (s *Service) preparePreviousRetry(ctx context.Context, p Project, items []P
 // Match the exact script, SQL or rollout target and the staging targets of
 // the same host. A service can have multiple versions and many rolling
 // targets. A service name alone cannot identify the work to restart.
-func retryTargets(run *execution.Run, p Project, items []PlanItem, versions map[string]version.ProductVersion) (map[string]bool, error) {
+func retryTargets(run *execution.Run, p Project, items []PlanItem, versions map[string]version.ProductVersion, chains map[string][]SQLRollbackStep) (map[string]bool, error) {
 	receipts := indexPlanReceipts(run)
 	targets := make(map[string]bool, len(items))
 	artifacts := make(map[receiptKey]bool)
@@ -61,6 +62,9 @@ func retryTargets(run *execution.Run, p Project, items []PlanItem, versions map[
 		}
 		targets[r.target.ID] = true
 		if it.TargetKind != "host" {
+			if !matchesPlatformStep(p, *it, r.step, versions[it.ToVersionID], chains[it.ID]) {
+				return nil, retryUncertain(p.ExecutionRunID)
+			}
 			continue
 		}
 		want := scriptBinding{it.ServiceName, it.ToVersionID, it.Action}
@@ -101,6 +105,28 @@ func retryTargets(run *execution.Run, p Project, items []PlanItem, versions map[
 		return nil, retryUncertain(p.ExecutionRunID)
 	}
 	return targets, nil
+}
+
+// A matching service name alone cannot identify a container revision,
+// SQL migration or ordered rollback chain. Rebuild the original command
+// using its own frozen snapshot, including for a retry that will replace it.
+// PostgreSQL jsonb may reorder fields and normalize whitespace.
+func matchesPlatformStep(p Project, it PlanItem, step *execution.Step, pv version.ProductVersion, chain []SQLRollbackStep) bool {
+	if it.TargetKind != "container" && it.TargetKind != "database" {
+		return false
+	}
+	svc, ok := serviceSpec(pv, it.ServiceName)
+	if !ok {
+		return false
+	}
+	executor, input, err := buildStepSpecForItem(p, it, pv, svc, chain, p.ParamSnapshotID)
+	if err != nil || executor != step.ExecutorType {
+		return false
+	}
+	raw, err := json.Marshal(input)
+	var expected, stored map[string]any
+	return err == nil && json.Unmarshal(raw, &expected) == nil && json.Unmarshal(step.Input, &stored) == nil &&
+		reflect.DeepEqual(expected, stored)
 }
 
 type scriptBinding struct{ service, version, action string }

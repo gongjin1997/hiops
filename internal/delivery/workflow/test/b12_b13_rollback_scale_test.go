@@ -1667,3 +1667,62 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	}
 	checkRollbackReport(t, h, report, "b12-private-value", pv[0], pv[1])
 }
+
+// Match a failed non-host step to its frozen plan before even querying
+// whether it can be retried. A new snapshot cannot repair a lost binding.
+func TestDeliveryRetryDispatchInputsPostgres(t *testing.T) {
+	for _, kind := range []string{"container", "database"} {
+		t.Run(kind, func(t *testing.T) {
+			var h *sampleproduct.ClusterHarness
+			var projectID string
+			var changes []string
+			if kind == "container" {
+				var p workflow.Project
+				h, _, _, p = admittedContainerPlan(t)
+				projectID = p.ID
+				changes = []string{"manifestRevisionId", "expectedRenderDigest", "namespace", "versionId", "paramSnapshotId"}
+			} else {
+				env, _, pv := setupRollbackChain(t)
+				h = env
+				plan := makeRegressionPlan(t, h, pv[0], "retry-binding", workflow.ScenarioRollback, "db-ok")
+				projectID = plan.ProjectID
+				changes = []string{"versionId", "sqlFile", "rollbackChain", "connectionRef", "paramSnapshotId"}
+			}
+			first := runRegressionAction(t, h, projectID, "start", map[string]any{})
+			if len(first.PlanItems) != 1 || first.PlanItems[0].TargetKind != kind {
+				t.Fatal("expected a single matching step")
+			}
+			failRollingAttempt(t, h, first)
+			stepID := first.PlanItems[0].ExecutionStepID
+			var original string
+			if err := h.DB.QueryRowContext(t.Context(), "SELECT input_json FROM exec_steps WHERE id=$1", stepID).Scan(&original); err != nil {
+				t.Fatal(err)
+			}
+			for _, field := range changes {
+				if field == "rollbackChain" {
+					// The same two valid hops in the wrong order are not the same action.
+					planExec(t, h.DB, `UPDATE exec_steps SET input_json=jsonb_set($1::jsonb,'{rollbackChain}',
+ jsonb_build_array($1::jsonb->'rollbackChain'->1,$1::jsonb->'rollbackChain'->0)) WHERE id=$2`, original, stepID)
+				} else {
+					planExec(t, h.DB, `UPDATE exec_steps SET input_json=jsonb_set($1::jsonb,ARRAY[$2::text],'"different"'::jsonb) WHERE id=$3`, original, field, stepID)
+				}
+				before := planState(t, h)
+				for _, latest := range []bool{false, true} {
+					response := h.DoRaw("POST", snapshotPath(h)+"/delivery/projects/"+projectID+"/actions/retry", map[string]any{"useLatestParams": latest}, nil)
+					var result workflowGateResponse
+					err := json.NewDecoder(response.Body).Decode(&result)
+					response.Body.Close()
+					if response.StatusCode != 409 || err != nil || len(result.Error.Details.Violations) != 1 ||
+						result.Error.Details.Violations[0].Code != "retry_requires_reconciliation" || before != planState(t, h) {
+						t.Fatalf("different %s, latest=%t: status=%d changed=%t", field, latest, response.StatusCode, before != planState(t, h))
+					}
+				}
+			}
+			planExec(t, h.DB, "UPDATE exec_steps SET input_json=$1::jsonb WHERE id=$2", original, stepID)
+			next := runRegressionAction(t, h, projectID, "retry", map[string]any{})
+			if next.ExecutionRunID != first.ExecutionRunID || len(next.PlanItems) != 1 || next.PlanItems[0].AttemptCount != 2 {
+				t.Fatal("unchanged step was not retried in place")
+			}
+		})
+	}
+}

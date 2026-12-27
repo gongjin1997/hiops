@@ -449,7 +449,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	if err != nil {
 		return Project{}, err
 	}
-	prior, err := s.preparePreviousRetry(ctx, preProj, execItems, pvCache, actorID, actorName, actorType)
+	prior, err := s.preparePreviousRetry(ctx, preProj, execItems, pvCache, chains, actorID, actorName, actorType)
 	if err != nil {
 		return Project{}, err
 	}
@@ -1329,7 +1329,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	}
 	// No project, registry or run lock may be held during external queries.
 	// The kernel verifies the observed attempts again before resetting them.
-	prior, err := s.preparePreviousRetry(ctx, preProj, preToRetry, pvCache, actorID, actorName, actorType)
+	prior, err := s.preparePreviousRetry(ctx, preProj, preToRetry, pvCache, chains, actorID, actorName, actorType)
 	if err != nil {
 		return Project{}, err
 	}
