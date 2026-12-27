@@ -68,8 +68,8 @@
   },
   "split": {
     "hiops/internal/app/test": 2,
-    "hiops/internal/delivery/workflow/test": 4,
-    "hiops/internal/deploy/api/test": 2
+    "hiops/internal/delivery/workflow/test": 6,
+    "hiops/internal/deploy/api/test": 3
   },
   "tests": {
     "hiops/internal/app/test": {
