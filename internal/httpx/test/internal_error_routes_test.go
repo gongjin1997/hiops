@@ -66,10 +66,10 @@ func (c *e03Conn) fault() error {
 }
 func (c *e03Conn) Begin() (driver.Tx, error) { return nil, c.fault() }
 func (c *e03Conn) BeginTx(_ context.Context, o driver.TxOptions) (driver.Tx, error) {
-	if c.mode == "locked" {
-		return nil, execution.TargetLockConflict{HolderRunID: "existing", ServiceName: "service", TargetKey: "host"}
-	}
-	if c.mode == "input" || c.mode == "terminal" {
+	// Let each business case reach its statement. A transaction setup
+	// failure has no execution lock, validation result or unique constraint.
+	switch c.mode {
+	case "input", "terminal", "draft", "frozen", "unique", "locked", "admit", "read":
 		return c, nil
 	}
 	return nil, c.fault()
@@ -77,6 +77,9 @@ func (c *e03Conn) BeginTx(_ context.Context, o driver.TxOptions) (driver.Tx, err
 func (*e03Conn) Commit() error   { panic("no commit") }
 func (*e03Conn) Rollback() error { return nil }
 func (c *e03Conn) ExecContext(_ context.Context, _ string, _ []driver.NamedValue) (driver.Result, error) {
+	if c.mode == "locked" {
+		return nil, execution.TargetLockConflict{HolderRunID: "existing", ServiceName: "service", TargetKey: "host"}
+	}
 	if c.mode == "signed" || c.mode == "terminal" {
 		return driver.RowsAffected(0), nil
 	}
@@ -115,15 +118,19 @@ func TestE03BusinessResponses(t *testing.T) {
 		code, contains, field           string
 	}{
 		{"account-conflict", "POST", "ops/accounts", `{"name":"test","username":"runner"}`, "unique", 409, "CONFLICT", "", ""},
-		{"dispatch-begin", "POST", "ops/file-dispatch", `{"hosts":["host"],"path":"/srv/example"}`, "plain", 409, "CONFLICT", "", ""},
-		{"command-begin", "POST", "ops/commands", `{"hosts":["host"],"scriptDigest":"fixture"}`, "query", 409, "CONFLICT", "", ""},
+		{"dispatch-begin", "POST", "ops/file-dispatch", `{"hosts":["host"],"path":"/srv/example"}`, "plain", 500, httpx.ErrCodeInternal, "", ""},
+		{"dispatch-admission", "POST", "ops/file-dispatch", `{"hosts":["host"],"path":"/srv/example"}`, "admit", 409, "CONFLICT", "", ""},
+		{"command-begin", "POST", "ops/commands", `{"hosts":["host"],"scriptDigest":"fixture"}`, "query", 500, httpx.ErrCodeInternal, "", ""},
+		{"command-admission", "POST", "ops/commands", `{"hosts":["host"],"scriptDigest":"fixture"}`, "admit", 409, "CONFLICT", "", ""},
 		{"create-unique", "POST", "delivery/projects", create, "unique", 409, "CONFLICT", "", ""},
-		{"create-error", "POST", "delivery/projects", create, "query", 422, validation, "", ""},
-		{"config-read", "PATCH", p, `{}`, "query", 422, validation, "", ""},
-		{"stream-read", "GET", p + "/events", "", "query", 422, validation, "", ""},
+		{"create-error", "POST", "delivery/projects", create, "query", 500, httpx.ErrCodeInternal, "", ""},
+		{"config-begin", "PATCH", p, `{}`, "query", 500, httpx.ErrCodeInternal, "", ""},
+		{"config-read", "PATCH", p, `{}`, "read", 422, validation, "", ""},
+		{"stream-read", "GET", p + "/events", "", "query", 500, httpx.ErrCodeInternal, "", ""},
 		{"report-read", "GET", report, "", "query", 422, validation, "", ""},
 		{"report-sign", "POST", report + "/signoff", `{"signedBy":"fixture"}`, "query", 422, validation, "", ""},
-		{"run-create", "POST", "executions", validRun, "query", 400, validation, "", ""},
+		{"run-begin", "POST", "executions", validRun, "query", 500, httpx.ErrCodeInternal, "", ""},
+		{"run-create", "POST", "executions", validRun, "admit", 400, validation, "", ""},
 		{"run-cancel", "POST", "executions/run/actions/cancel", `{}`, "query", 409, "GATE_UNSATISFIED", "", ""},
 		{"missing-input", "POST", "executions", `{}`, "input", 422, validation, "缺少执行类型", ""},
 		{"empty-steps", "POST", "executions", `{"kind":"template"}`, "input", 422, validation, "执行步骤不能为空", ""},
