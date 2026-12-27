@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
-import { matchPath, useBlocker, useLocation, useNavigate, type Location } from '@/lib/router'
+import { useLayoutEffect, useRef } from 'react'
+import { useLocation, useNavigate, type Location } from '@/lib/router'
 import type { CheckDefinition } from '../api'
 
 // Never offer an operation against an ambiguous ID, even if only one copy
@@ -31,29 +31,8 @@ export function checkHref(location: Location, id?: string) {
   const next = new URLSearchParams(location.search)
   if (id === undefined) next.delete('check')
   else next.set('check', id)
-  // URLSearchParams.size 要 Chrome 113，基线是 92，所以用 toString() 判断是否为空。
   const qs = next.toString()
   return location.pathname + (qs ? '?' + qs : '') + location.hash
-}
-
-// The shell copies list queries when switching environments. Drop only the
-// carried selection before loading the next environment, including a cold cache.
-// Direct links and browser history entries each own their selection.
-export function useCheckSwitch() {
-  const navigate = useNavigate()
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation, historyAction }) =>
-      historyAction !== 'POP' &&
-      currentLocation.pathname !== nextLocation.pathname &&
-      !!matchPath('/console/env/:env/monitor/checks', nextLocation.pathname) &&
-      checkSelection(currentLocation.search) === checkSelection(nextLocation.search),
-  )
-  useEffect(() => {
-    if (blocker.state !== 'blocked') return
-    const target = blocker.location
-    blocker.reset()
-    void navigate(checkHref(target), { state: target.state })
-  }, [blocker, navigate])
 }
 
 export function useCheckLink() {

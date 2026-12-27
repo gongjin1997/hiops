@@ -2,7 +2,6 @@ import { msg } from '@/i18n'
 import { useMedia } from '@/lib/compat/useMedia'
 import { isApiError } from '@/lib/request/errors'
 import { useCheckRuns, type CheckDefinition, type CheckRun, type useChecks } from '../api'
-import { useCheckSwitch } from './checkLink'
 import T from '../incidentMessages.json'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { formatActorName, formatDuration, secondsBetween } from '@/lib/format'
@@ -240,7 +239,6 @@ interface Props {
 }
 
 export function CheckDetail({ env, id, checks, row, onClose }: Props) {
-  useCheckSwitch()
   const compact = useMedia('(max-width: 767px)')
   let content
   let title = L.title

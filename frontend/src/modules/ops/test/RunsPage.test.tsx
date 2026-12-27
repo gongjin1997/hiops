@@ -321,7 +321,7 @@ it('切换环境只清除执行列表的日期与分页，保留类型、状态�
   )
 })
 
-it('Chrome 92 没有 URLSearchParams.size 时清空日期不留下多余的问号', () => {
+it('Chrome 88 没有 URLSearchParams.size 时清空日期不留下多余的问号', () => {
   const desc = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, 'size')
   Object.defineProperty(URLSearchParams.prototype, 'size', {
     configurable: true,

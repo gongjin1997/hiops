@@ -108,36 +108,46 @@ export function sortEnvironments(list: Environment[]): Environment[] {
   })
 }
 
-/**
- * 切换环境后的地址：停留在同一个页面；对象详情页的对象不跨环境，回到所属列表（导航项的路径）。
- * listPath 是当前页所属导航项的完整路径（不含环境前缀），如 delivery/projects。
- */
+// 只有页签和分区在切换环境时仍有意义。对象标识可能是任意短名称，不能根据长度或数字判断。
+const sharedSections = new Set(['assets/nodes/inspection', 'config/files/manifests'])
+const environmentFilters: Record<string, readonly string[]> = {
+  'api/apis': ['appId'],
+  'api/calls': ['ruleId'],
+  'assets/hosts': ['tree', 'node', 'treeEnv', 'region'],
+  'config/items': ['label'],
+  'monitor/alerts': ['checkId'],
+  'monitor/checks': ['check'],
+  'monitor/metrics': ['route'],
+  'ops/commands': ['scriptId'],
+  'ops/runs': ['range', 'from', 'to'],
+  'release/releases': ['application'],
+}
+
+/** 切换环境保留所在列表和通用筛选。详情与新建页回到所属列表，游标和对象标识不跨环境。 */
 export function switchEnvPath(
   pathname: string,
   search: string,
   toEnv: string,
   listPath: string | null,
 ): string {
-  const m = pathname.match(/^\/console\/env\/[^/]+(\/.*)?$/)
-  const enc = encodeURIComponent(toEnv)
-  if (!m) return `/console/env/${enc}/home`
-  const rest = (m[1] ?? '/home').replace(/^\//, '')
-  if (listPath && rest !== listPath && rest.startsWith(`${listPath}/`)) {
-    // 子路径：页签和分区（如 params/certs）可以保留；对象详情（含数字或编号的段）回到列表
-    const tail = rest.slice(listPath.length + 1)
-    const first = tail.split('/')[0] ?? ''
-    const isObject = first === 'new' || /\d/.test(first) || first.length > 24
-    if (isObject) return `/console/env/${enc}/${listPath}`
+  const match = pathname.match(/^\/console\/env\/([^/]+)(?:\/(.*))?$/)
+  const root = envHref(toEnv)
+  if (!match) return root + '/home'
+  if (match[1] === enc(toEnv)) return pathname + search
+  const rest = match[2]?.replace(/\/+$/, '') || 'home'
+  if (listPath && rest.startsWith(listPath + '/')) {
+    if (rest.startsWith('config/files/manifests/')) return root + '/config/files/manifests'
+    const tab = listPath === 'delivery/params' || listPath === 'assets/topology'
+    if (!tab && !sharedSections.has(rest)) return root + '/' + listPath
   }
-  if (rest === 'ops/runs' && pathname !== `/console/env/${enc}/ops/runs`) {
-    // 总览带入的日期只属于原环境，切换时同时清掉该批次的分页位置。
+  if (search && listPath && rest !== 'home') {
     const query = new URLSearchParams(search)
-    if (query.has('range') || query.has('from') || query.has('to')) {
-      for (const key of ['range', 'from', 'to', 'page', 'before']) query.delete(key)
-      // URLSearchParams.size 要 Chrome 113，基线是 92。
+    const keys = ['page', 'before', ...(environmentFilters[rest] ?? [])]
+    if (keys.some((key) => query.has(key))) {
+      for (const key of keys) query.delete(key)
       const qs = query.toString()
       search = qs ? '?' + qs : ''
     }
   }
-  return `/console/env/${enc}/${rest}${search}`
+  return root + '/' + rest + search
 }

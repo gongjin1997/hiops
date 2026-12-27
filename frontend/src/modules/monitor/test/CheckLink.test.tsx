@@ -374,17 +374,24 @@ it.each([
   },
 )
 
-it('浏览器重新进入可直接查看明确指向另一环境的不同检查', async () => {
-  const { go, location, unexpected } = mount('?check=one')
-  await screen.findByText('history-a-one')
-  await go(path('b') + '?check=two&tag=b')
-  await screen.findByText('history-b-two')
-  expect(location().search).toBe('?check=two&tag=b')
-  expect(screen.queryByText('history-a-one')).toBeNull()
-  expect(unexpected).toEqual([])
-})
+it.each(['one', 'two'])(
+  '直接打开另一环境的检查 %s 不当作切换环境，前进和后退保留选择',
+  async (id) => {
+    const { go, location, unexpected } = mount('?check=one')
+    await screen.findByText('history-a-one')
+    await go(path('b') + '?check=' + id + '&tag=b')
+    await screen.findByText('history-b-' + id)
+    expect(location().search).toBe('?check=' + id + '&tag=b')
+    expect(screen.queryByText('history-a-one')).toBeNull()
+    await go(-1)
+    await screen.findByText('history-a-one')
+    await go(1)
+    await screen.findByText('history-b-' + id)
+    expect(unexpected).toEqual([])
+  },
+)
 
-it('Chrome 92 没有 URLSearchParams.size 时关闭详情不留下多余的问号', () => {
+it('Chrome 88 没有 URLSearchParams.size 时关闭详情不留下多余的问号', () => {
   const desc = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, 'size')
   Object.defineProperty(URLSearchParams.prototype, 'size', {
     configurable: true,
