@@ -22,6 +22,7 @@ import (
 
 type scheduleTestHTTP struct {
 	t   *testing.T
+	ctx context.Context
 	mux http.Handler
 }
 
@@ -31,7 +32,7 @@ func (a scheduleTestHTTP) request(method, path, user, key string, payload any, s
 	if payload != nil {
 		raw, _ = json.Marshal(payload)
 	}
-	r := httptest.NewRequest(method, httpx.APIV1Prefix+"/environments/main"+path, bytes.NewReader(raw))
+	r := httptest.NewRequestWithContext(a.ctx, method, httpx.APIV1Prefix+"/environments/main"+path, bytes.NewReader(raw))
 	r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "schedule-fixture-" + user})
 	if key != "" {
 		r.Header.Set("Idempotency-Key", key)
@@ -54,14 +55,15 @@ func TestSchedulePostgres(t *testing.T) {
 		t.Skip("set HIOPS_TEST_DATABASE_URL for isolated PostgreSQL integration")
 	}
 	db := freshIntegrationDB(t, dsn)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	s, err := New(ctx, db, Options{AdminPassword: "fixture-password-for-schedule"})
+	s, err := New(t.Context(), db, Options{AdminPassword: "fixture-password-for-schedule"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
+	// 建库和启动服务不占用调度测试的时间。HTTP 操作和直接推进共用同一截止时间。
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if _, err := db.ExecContext(ctx, query, args...); err != nil {
@@ -116,7 +118,7 @@ func TestSchedulePostgres(t *testing.T) {
 	artifact, config := "artifact-2", "config-2"
 	in := scheduleInput{Name: "once", TemplateID: "fixture", Revision: 1, Kind: "once", Timezone: "UTC", LocalStart: start.Format(scheduleLocalLayout), MissedPolicy: "latest",
 		Bindings: map[string]scheduleBinding{"deploy": {ArtifactID: &artifact, ConfigVersionID: &config, NodeIDs: []string{"node-2"}}}}
-	a := scheduleTestHTTP{t, s.Handler(nil)}
+	a := scheduleTestHTTP{t: t, ctx: ctx, mux: s.Handler(nil)}
 	var once, same scheduleRecord
 	a.request("POST", "/schedules", "operator-a", "once-key", in, 201, &once)
 	a.request("POST", "/schedules", "operator-a", "once-key", in, 200, &same)
