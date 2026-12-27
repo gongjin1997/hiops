@@ -58,24 +58,37 @@ func SitePlanVersionTx(ctx context.Context, tx *sql.Tx, envID, id string, forSav
 	return plan, nil
 }
 
-// PrecheckInputsTx reads only the version metadata used by the gate. Do
-// not load script bodies, artifacts or default values on a project read.
-func PrecheckInputsTx(ctx context.Context, tx *sql.Tx, envID, id string) (string, []ConnectionSpec, error) {
+// PrecheckVersion is an internal projection for recomputing the gate. It
+// can contain sensitive defaults and must not be returned in a project.
+type PrecheckVersion struct {
+	Product     string
+	Connections []ConnectionSpec
+	Defaults    []ParamDefinition
+}
+
+// PrecheckInputsTx reads just the declared connections and nonempty
+// defaults in one scoped query. It never loads script bodies or artifacts.
+func PrecheckInputsTx(ctx context.Context, tx *sql.Tx, envID, id string) (PrecheckVersion, error) {
 	if envID == "" || !validVersionID(id) {
-		return "", nil, sql.ErrNoRows
+		return PrecheckVersion{}, sql.ErrNoRows
 	}
-	var product string
-	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT product,coalesce(connections,'[]'::jsonb)
- FROM delivery_product_versions WHERE id=$2 AND `+environmentVersionFilter, envID, id).Scan(&product, &raw)
+	var v PrecheckVersion
+	var connections, defaults []byte
+	err := tx.QueryRowContext(ctx, `SELECT product,coalesce(connections,'[]'::jsonb),
+ coalesce((SELECT jsonb_agg(jsonb_build_object('scope',p.scope,'service',p.service_name,
+  'key',p.param_key,'defaultValue',p.default_value))
+ FROM delivery_version_params p WHERE p.version_id=v.id AND p.default_value<>''),'[]'::jsonb)
+ FROM delivery_product_versions v WHERE id=$2 AND `+environmentVersionFilter, envID, id).Scan(&v.Product, &connections, &defaults)
 	if err != nil {
-		return "", nil, err
+		return PrecheckVersion{}, err
 	}
-	var connections []ConnectionSpec
-	if err := json.Unmarshal(raw, &connections); err != nil {
-		return "", nil, err
+	if err := json.Unmarshal(connections, &v.Connections); err != nil {
+		return PrecheckVersion{}, err
 	}
-	return product, connections, nil
+	if err := json.Unmarshal(defaults, &v.Defaults); err != nil {
+		return PrecheckVersion{}, err
+	}
+	return v, nil
 }
 
 // ProjectVersion is the part of the imported version needed to bind a

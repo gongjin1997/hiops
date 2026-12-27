@@ -44,7 +44,7 @@ func connectionTarget(params map[string]string, service string, conn version.Con
 // databases. Reuse a probe only for an identical URL and credentials within
 // this precheck. Never put those values or driver errors in the report.
 func (in *precheckInputs) checkDatabases(ctx context.Context, pv version.ProductVersion, addItem func(category, host, svc, name, status, message string, details any)) {
-	params := ResolveParamDefaults(in.plan.params, pv.Parameters)
+	params := in.plan.params
 	services := make(map[string][]string)
 	var fallback version.ConnectionSpec
 	var legacy []string

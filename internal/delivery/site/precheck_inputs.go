@@ -82,6 +82,7 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 	if err != nil {
 		return precheckInputs{}, err
 	}
+	in.plan.params = ResolveParamDefaults(in.plan.params, pv.Parameters)
 	if projectID != "" {
 		in.scope, err = projectPrecheckServices(ctx, tx, envID, projectID, pv.ID)
 		if err != nil {
@@ -147,27 +148,31 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 	if s.VersionService == nil {
 		return "", "", errors.New("未挂载产品版本服务")
 	}
-	product, connections, err := version.PrecheckInputsTx(ctx, tx, envID, versionID)
+	v, err := version.PrecheckInputsTx(ctx, tx, envID, versionID)
 	if err != nil {
 		return "", "", err
 	}
-	plan, err := s.readPrecheckPlanTx(ctx, tx, envID, product)
+	plan, err := s.readPrecheckPlanTx(ctx, tx, envID, v.Product)
 	if err != nil {
 		return "", "", err
 	}
+	// Several versions can share one project. Compare their common site
+	// values at admission, but check each report against its own defaults.
+	sourceDigest := computeParamDigest(plan.params)
+	plan.params = ResolveParamDefaults(plan.params, v.Defaults)
 	hosts, err := readPrecheckHosts(ctx, tx, envID, plan.bindings, scope)
 	if err != nil {
 		return "", "", err
 	}
-	plan.databases, err = databaseRevisions(ctx, tx, envID, registeredNames(connections), false)
+	plan.databases, err = databaseRevisions(ctx, tx, envID, registeredNames(v.Connections), false)
 	if err != nil {
 		return "", "", err
 	}
-	input, _, err := precheckDigest(ctx, tx, envID, versionID, connections, plan, scope, hosts)
+	input, _, err := precheckDigest(ctx, tx, envID, versionID, v.Connections, plan, scope, hosts)
 	if err != nil {
 		return "", "", err
 	}
-	return input, computeParamDigest(plan.params), nil
+	return input, sourceDigest, nil
 }
 
 // Use the same planning and certificate snapshot for checks and for the
@@ -237,6 +242,10 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string,
 		if name := conn.RegisteredName(); name != "" {
 			c := plan.databases[name]
 			_, _ = fmt.Fprintf(h, "database:%q|%s|%d\n", name, c.ID, c.Revision)
+		} else {
+			// An older probe checked just one environment-level connection.
+			// Require the named parameter mapping to have been checked per service.
+			_, _ = fmt.Fprintf(h, "database-params:%q|%q|%q|%q\n", conn.Name, conn.URLParam, conn.UserParam, conn.PasswordParam)
 		}
 	}
 	// K8s cluster integration revision (environment scope only per Decision D1 / P5-20 #4).
