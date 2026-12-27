@@ -21,6 +21,15 @@ func (s *Service) ApplyTargetResultsTx(ctx context.Context, tx *sql.Tx, run exec
 	if run.Kind != execution.KindDeliveryVerify && run.Kind != execution.KindDeliveryPlan {
 		return nil
 	}
+	if run.Kind == execution.KindDeliveryPlan && len(items) == 1 {
+		it := items[0]
+		if !ownsTarget(&run, it.Step, it.Target) {
+			return nil
+		}
+		if !transferStep(it.Step.StepKey) {
+			return s.applyOneReceiptTx(ctx, tx, run, planReceipt{it.Step, it.Target})
+		}
+	}
 	proj, err := s.lockProjectRowTx(ctx, tx, run.EnvID, strings.TrimSpace(run.SourceRef))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -47,7 +56,7 @@ func (s *Service) ApplyTargetResultsTx(ctx context.Context, tx *sql.Tx, run exec
 		if kind == "" || key == "" {
 			continue
 		}
-		if strings.HasPrefix(step.StepKey, "artsvc:") || strings.HasPrefix(step.StepKey, "art:") {
+		if transferStep(step.StepKey) {
 			if tgt.Status != execution.StatusFailed && tgt.Status != execution.StatusUnconfirmed {
 				continue
 			}
@@ -69,6 +78,56 @@ func (s *Service) ApplyTargetResultsTx(ctx context.Context, tx *sql.Tx, run exec
 		return err
 	}
 	return s.applyReceiptBatchTx(ctx, tx, proj, b)
+}
+
+func transferStep(key string) bool {
+	return strings.HasPrefix(key, "artsvc:") || strings.HasPrefix(key, "art:")
+}
+
+// One target is the common callback path. Materialize the project before
+// locking its item, then read the same project's frozen digest only for a
+// successful install. This also avoids loading the full plan selection.
+func (s *Service) applyOneReceiptTx(ctx context.Context, tx *sql.Tx, run execution.Run, r planReceipt) error {
+	kind, key := planTarget(r.step, r.target)
+	if kind == "" || key == "" {
+		return nil
+	}
+	const query = `WITH owner AS MATERIALIZED (
+ SELECT id AS pid,product,param_snapshot_id FROM delivery_v2_projects
+ WHERE env_id=$1 AND id=$2 AND execution_run_id=$3 AND status IN ('running','failed','stopped') FOR UPDATE
+ ), matched AS MATERIALIZED (
+ SELECT ` + receiptItemColumns + `,p.product,p.param_snapshot_id
+ FROM delivery_v2_plan_items i JOIN owner p ON p.pid=i.project_id
+ WHERE i.env_id=$1 AND i.project_id=$2 AND i.execution_id=$3
+ AND i.execution_step_id=$4 AND i.target_kind=$5 AND i.target_key=$6
+ AND i.execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')
+ ORDER BY i.id LIMIT 2 FOR UPDATE OF i
+ )
+ SELECT m.*, count(*) OVER (),
+ CASE WHEN $7 AND count(*) OVER ()=1 AND m.action NOT IN ('skip','check','remove') AND m.param_snapshot_id<>''
+ THEN (SELECT digest FROM delivery_v2_param_snapshots ps WHERE ps.id=m.param_snapshot_id
+ AND ps.project_id=m.project_id AND btrim(ps.digest)<>'' FOR SHARE) END
+ FROM matched m`
+	proj := Project{ID: strings.TrimSpace(run.SourceRef), EnvID: run.EnvID, ExecutionRunID: run.ID}
+	var matches int
+	var digest sql.NullString
+	wantsDigest := s.SiteService != nil && (r.target.Status == execution.StatusSucceeded || r.target.Status == execution.StatusSucceededWithWarnings)
+	it, err := scanReceiptItem(tx.QueryRowContext(ctx, query, proj.EnvID, proj.ID, run.ID, r.step.ID, kind, key, wantsDigest),
+		&proj.Product, &proj.ParamSnapshotID, &matches, &digest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if matches != 1 {
+		return planWriteError()
+	}
+	change := r.change(&it, r.target.Status, r.target.ErrorMessage)
+	if s.SiteService != nil && change.updatesInventory() && it.Action != ActionRemove && proj.ParamSnapshotID != "" && !digest.Valid {
+		return paramsUnavailableError(sql.ErrNoRows)
+	}
+	return s.persistPlanChangesTx(ctx, tx, proj, []planChange{change}, true, digest.String)
 }
 
 // Merged staging binds by service, legacy staging by plan item. Match both
@@ -161,18 +220,10 @@ func (b receiptBatch) changesTx(ctx context.Context, tx *sql.Tx, proj Project) (
 	const selection = `SELECT ` + receiptItemColumns + ` FROM delivery_v2_plan_items i `
 	const bind = ` WHERE i.env_id=$1 AND i.project_id=$2 AND i.execution_id=$3
    AND i.execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`
-	var rows *sql.Rows
-	var err error
-	if len(b.steps) == 1 {
-		rows, err = tx.QueryContext(ctx, selection+bind+`
-   AND i.execution_step_id=$4 AND i.target_kind=$5 AND i.target_key=$6 ORDER BY i.id FOR UPDATE OF i`,
-			proj.EnvID, proj.ID, proj.ExecutionRunID, b.steps[0], b.kinds[0], b.keys[0])
-	} else {
-		rows, err = tx.QueryContext(ctx, selection+`
+	rows, err := tx.QueryContext(ctx, selection+`
  JOIN unnest($4::text[],$5::text[],$6::text[]) WITH ORDINALITY AS t(step,kind,ref,ord)
    ON i.execution_step_id=t.step AND i.target_kind=t.kind AND i.target_key=t.ref`+bind+`
  ORDER BY t.ord,i.id FOR UPDATE OF i`, proj.EnvID, proj.ID, proj.ExecutionRunID, b.steps, b.kinds, b.keys)
-	}
 	if err != nil {
 		return nil, err
 	}

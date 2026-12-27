@@ -233,6 +233,10 @@ func (s *Service) writePlanChangesTx(ctx context.Context, tx *sql.Tx, proj Proje
 			return err
 		}
 	}
+	return s.persistPlanChangesTx(ctx, tx, proj, changes, publish, paramHash)
+}
+
+func (s *Service) persistPlanChangesTx(ctx context.Context, tx *sql.Tx, proj Project, changes []planChange, publish bool, paramHash string) error {
 	if err := updateReceiptRows(ctx, tx, proj, changes, publish); err != nil {
 		return err
 	}
@@ -293,13 +297,14 @@ const receiptItemColumns = `id,project_id,env_id,service_name,target_key,target_
  from_version,to_version,to_version_id,template_ref,coalesce(template_version,''),coalesce(render_digest,''),
  artifact_digest,replicas,spec,execution_status,last_error,execution_id,execution_step_id,duration_ms,started_at,finished_at`
 
-func scanReceiptItem(row rowScanner) (PlanItem, error) {
+func scanReceiptItem(row rowScanner, extra ...any) (PlanItem, error) {
 	var it PlanItem
 	var spec []byte
-	err := row.Scan(&it.ID, &it.ProjectID, &it.EnvID, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action,
+	dest := []any{&it.ID, &it.ProjectID, &it.EnvID, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action,
 		&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.TemplateRef, &it.TemplateVersion, &it.RenderDigest,
 		&it.ArtifactDigest, &it.Replicas, &spec, &it.ExecutionStatus, &it.LastError, &it.ExecutionID, &it.ExecutionStepID,
-		&it.DurationMS, &it.StartedAt, &it.FinishedAt)
+		&it.DurationMS, &it.StartedAt, &it.FinishedAt}
+	err := row.Scan(append(dest, extra...)...)
 	if err != nil {
 		return PlanItem{}, err
 	}

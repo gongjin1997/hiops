@@ -292,3 +292,90 @@ func TestDeliveryTransferFailureBatchPostgres(t *testing.T) {
 		t.Fatalf("writes=%d failed=%d cancelled=%d events=%d err=%v", writes, failed, skipped, events, err)
 	}
 }
+
+// A successful install consumes the frozen digest. Failures, pure checks,
+// stale bindings and absent targets must not depend on that snapshot.
+func TestDeliveryReceiptOneBindingPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	svc, ctx := h.Server.WorkflowService(), t.Context()
+	run, items := completedReceipts(t, h, 2)
+	for _, name := range []string{"install", "failed", "check", "finished", "stale", "missing", "ambiguous"} {
+		t.Run(name, func(t *testing.T) {
+			tx, err := h.DB.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			exec := func(sql string, args ...any) {
+				t.Helper()
+				if _, err := tx.ExecContext(ctx, sql, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tgt := *items[0].Target
+			state := "pending"
+			wantEvent := 0
+			switch name {
+			case "install":
+				state = "succeeded"
+				wantEvent = 1
+			case "failed", "check":
+				exec("UPDATE delivery_v2_projects SET param_snapshot_id='missing' WHERE id=$1", run.ID)
+				if name == "failed" {
+					tgt.Status = execution.StatusFailed
+					tgt.ErrorMessage = "下发失败"
+				} else {
+					exec("UPDATE delivery_v2_plan_items SET action='check' WHERE target_key=$1", tgt.TargetKey)
+				}
+				state = tgt.Status
+				wantEvent = 1
+			case "stale":
+				exec("UPDATE delivery_v2_projects SET execution_run_id='stale' WHERE id=$1", run.ID)
+			case "missing":
+				tgt.TargetKey = "absent"
+			case "finished":
+				exec("UPDATE delivery_v2_projects SET status='accepted' WHERE id=$1", run.ID)
+			case "ambiguous":
+				exec(`INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,execution_id,execution_step_id)
+ SELECT 'copy',project_id,env_id,'other',target_key,action,execution_id,execution_step_id
+ FROM delivery_v2_plan_items WHERE target_key=$1`, tgt.TargetKey)
+			}
+			err = svc.ApplyTargetResultsTx(ctx, tx, run, []execution.TerminalTarget{{Step: items[0].Step, Target: &tgt}})
+			if name == "ambiguous" {
+				if err == nil {
+					t.Fatal("ambiguous target changed multiple services")
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			var got string
+			var events, inventory int
+			err = tx.QueryRowContext(ctx, `SELECT execution_status,
+ (SELECT count(*) FROM delivery_v2_events WHERE project_id=$1),
+ (SELECT count(*) FROM delivery_live_inventory WHERE last_execution_id=$1)
+ FROM delivery_v2_plan_items WHERE project_id=$1 AND target_key=$2 AND service_name='svc'`, run.ID, items[0].Target.TargetKey).Scan(&got, &events, &inventory)
+			wantInventory := 0
+			if name == "install" {
+				wantInventory = 1
+			}
+			if err != nil || got != state || events != wantEvent || inventory != wantInventory {
+				t.Fatalf("state=%s events=%d inventory=%d err=%v", got, events, inventory, err)
+			}
+			// Observe the actual snapshot lock from another transaction.
+			other, err := h.DB.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer other.Rollback()
+			_, err = other.ExecContext(ctx, "SELECT id FROM delivery_v2_param_snapshots WHERE project_id=$1 FOR UPDATE NOWAIT", run.ID)
+			var pgErr *pq.Error
+			if name == "install" {
+				if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+					t.Fatalf("frozen digest unlocked: %v", err)
+				}
+			} else if err != nil {
+				t.Fatalf("unneeded snapshot lock: %v", err)
+			}
+		})
+	}
+}
