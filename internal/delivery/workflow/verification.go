@@ -17,7 +17,7 @@ import (
 )
 
 type verificationChanges struct {
-	removed, unconfigured, running pq.StringArray
+	removed, unconfigured, running, previousCheckWaivers pq.StringArray
 }
 
 // The project lock serializes verification with other commands and receipts.
@@ -26,6 +26,15 @@ func (v verificationChanges) applyTx(ctx context.Context, tx *sql.Tx, envID, pro
 	n := len(v.removed) + len(v.unconfigured) + len(v.running)
 	if n == 0 {
 		return nil
+	}
+	// Retain the original evidence in delivery_v2_step_waivers. A new
+	// check gets a new decision, without revoking an execution waiver.
+	if len(v.previousCheckWaivers) > 0 {
+		if err := writePlanRows(ctx, tx, len(v.previousCheckWaivers), `UPDATE delivery_v2_plan_items
+ SET waived=false,waive_reason='',waived_by='',waived_at=NULL
+ WHERE env_id=$1 AND project_id=$2 AND id=ANY($3::text[]) AND waived`, envID, projectID, v.previousCheckWaivers); err != nil {
+			return err
+		}
 	}
 	return writePlanRows(ctx, tx, n, `UPDATE delivery_v2_plan_items AS i
  SET check_status=q.state, check_details=q.details
@@ -125,8 +134,11 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 	groupCount := make(map[string]int)
 	for i := range items {
 		it := &items[i]
-		if it.Action == ActionSkip {
+		if it.Action == ActionSkip || it.Waived && it.ExecutionStatus == execution.StatusSkipped {
 			continue
+		}
+		if it.Waived && (it.Action == ActionCheck || execution.IsSuccessLikeStatus(it.ExecutionStatus)) {
+			writes.previousCheckWaivers = append(writes.previousCheckWaivers, it.ID)
 		}
 		if it.Action == ActionRemove {
 			writes.removed = append(writes.removed, it.ID)

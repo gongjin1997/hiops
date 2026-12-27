@@ -15,6 +15,13 @@ import (
 	"hiops/internal/store"
 )
 
+// A failure waived on an older check-only item can still carry the
+// legacy "failed" status. A waiver of a failed deployment never approves
+// its later health check. Only that check's own "waived" status does.
+func (it *PlanItem) checkFailed() bool {
+	return it.CheckStatus == "failed" && (!it.Waived || it.Action != ActionCheck && it.ExecutionStatus == execution.StatusFailed)
+}
+
 type waiverItem struct {
 	id, service, action, execStatus, chkStatus, reason string
 	waived                                             bool
@@ -150,7 +157,7 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode, p
 	}
 
 	skipped := target.action == ActionSkip || target.execStatus == execution.StatusSkipped
-	alreadyWaived := target.waived && !skipped && (target.execStatus == execution.StatusFailed || target.chkStatus == "waived")
+	alreadyWaived := target.waived && !skipped && target.chkStatus != "failed" && (target.execStatus == execution.StatusFailed || target.chkStatus == "waived")
 	if mode == "skip" && skipped || mode == "waive" && alreadyWaived {
 		// A replay must not rewrite the original actor or reason.
 		if err := tx.Rollback(); err != nil {

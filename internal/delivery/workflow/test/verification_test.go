@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/execution"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -223,5 +225,98 @@ func TestDeliveryVerifyGroupsPostgres(t *testing.T) {
 	}
 	if steps != 4 || total != 6 || first != 1 || second != 4 || container != 1 || idle != 1 {
 		t.Fatalf("steps=%d targets=%d first=%d second=%d container=%d unconfigured=%d", steps, total, first, second, container, idle)
+	}
+}
+
+func TestDeliveryVerifyManualSkipPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	seedCheckVersion(t, h)
+	id, _ := prepareVerification(t, h, "手工跳过", true)
+	svc, ctx := h.Server.WorkflowService(), t.Context()
+	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,seq,action,to_version_id,to_version)
+ VALUES('second',$1,$2,'web','node-b',2,'check','checks','1.0')`, id, h.EnvID)
+	if _, err := svc.SkipOrWaiveItem(ctx, h.EnvID, id, "skip", id, "", "本次跳过", "tester", "核对人", "user"); err != nil {
+		t.Fatal(err)
+	}
+	project, err := svc.VerifyProject(ctx, h.EnvID, id, "tester", "核对人", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, project.VerifyRunID)
+	if err != nil || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 || run.Steps[0].Targets[0].TargetKey != "node-b" {
+		t.Fatalf("wanted one active target, got %+v err=%v", project.Summary, err)
+	}
+	var preserved bool
+	if err := h.DB.QueryRowContext(ctx, `SELECT execution_status='skipped' AND check_status='waived' AND waived AND waive_reason='本次跳过'
+ FROM delivery_v2_plan_items WHERE id=$1`, id).Scan(&preserved); err != nil || !preserved {
+		t.Fatalf("skip preserved=%t err=%v", preserved, err)
+	}
+}
+
+// A previous exception can be for the install or for a previous check.
+// It cannot approve a failure which has not happened yet.
+func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	seedCheckVersion(t, h)
+	svc, ctx := h.Server.WorkflowService(), t.Context()
+	for _, mode := range []string{"execution", "check"} {
+		t.Run(mode, func(t *testing.T) {
+			id, _ := prepareVerification(t, h, mode, true)
+			if mode == "execution" {
+				planExec(t, h.DB, "UPDATE delivery_v2_projects SET scenario='deploy',status='failed' WHERE id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install',execution_status='failed' WHERE id=$1", id)
+			} else {
+				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET check_status='failed' WHERE id=$1", id)
+			}
+			waive := func(reason string) workflow.Project {
+				t.Helper()
+				project, err := svc.SkipOrWaiveItem(ctx, h.EnvID, id, "waive", id, "", reason, "tester", "核对人", "user")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return project
+			}
+			waive("已有决定")
+			project, err := svc.VerifyProject(ctx, h.EnvID, id, "tester", "核对人", "user")
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, project.VerifyRunID)
+			if err != nil || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 {
+				t.Fatalf("no verification: %v", err)
+			}
+			run.Status = execution.StatusSucceededWithWarnings
+			step := &run.Steps[0]
+			tgt := &step.Targets[0]
+			tgt.Status, tgt.ErrorMessage = execution.StatusFailed, "本次未通过"
+			tx, err := h.DB.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err := tx.ExecContext(ctx, "UPDATE exec_runs SET status=$2,finished_at=now() WHERE id=$1", run.ID, run.Status); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.ApplyTargetResultsTx(ctx, tx, run, []execution.TerminalTarget{{Step: step, Target: tgt}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.ApplyRunTerminalTx(ctx, tx, run); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			project, err = svc.GetProject(ctx, h.EnvID, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if project.Status != workflow.StatusVerifyFailed || project.Summary.CanAccept || project.Summary.ChecksFailed != 1 || !slices.Contains(project.AllowedActions, "waive") || len(project.Waivers) != 1 || project.PlanItems[0].Waived != (mode == "execution") {
+				t.Fatalf("old %s decision covered new failure: status=%s summary=%+v actions=%v", mode, project.Status, project.Summary, project.AllowedActions)
+			}
+			project = waive("本次调测单独确认")
+			if !project.Summary.CanAccept || project.PlanItems[0].CheckStatus != "waived" || len(project.Waivers) != 2 || project.Waivers[0].Reason != "已有决定" || project.Waivers[1].Reason != "本次调测单独确认" {
+				t.Fatalf("missing separate decisions: summary=%+v waivers=%+v", project.Summary, project.Waivers)
+			}
+		})
 	}
 }
