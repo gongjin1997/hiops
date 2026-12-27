@@ -14,13 +14,14 @@ import (
 // ResolutionInput carries actor identity and optional target selector and rationale
 // for audited manual intervention actions (方案 6.7 / P5-15).
 type ResolutionInput struct {
-	TargetID  string        `json:"targetId,omitempty" label:"目标编号"`
-	StepID    string        `json:"stepId,omitempty" label:"步骤编号"`
-	Rationale string        `json:"rationale,omitempty" label:"处理依据"`
-	ActorID   string        `json:"-"`
-	ActorName string        `json:"-"`
-	ActorType string        `json:"-"`
-	Origin    *ActionOrigin `json:"-"`
+	ConfirmEnvironment string        `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境重试执行时须填写当前环境名称"`
+	TargetID           string        `json:"targetId,omitempty" label:"目标编号"`
+	StepID             string        `json:"stepId,omitempty" label:"步骤编号"`
+	Rationale          string        `json:"rationale,omitempty" label:"处理依据"`
+	ActorID            string        `json:"-"`
+	ActorName          string        `json:"-"`
+	ActorType          string        `json:"-"`
+	Origin             *ActionOrigin `json:"-"`
 }
 
 // ActionOrigin names the business record that initiated a kernel command.

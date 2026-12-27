@@ -16,6 +16,8 @@ import (
 )
 
 const executionFixtureSchema = execution.Schema + `
+ CREATE TABLE env_environments (id text PRIMARY KEY, name text NOT NULL, environment_class text NOT NULL);
+ INSERT INTO env_environments VALUES ('main', '演练环境', 'staging');
  CREATE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'immutable'; END $$;` + audit.UnifiedAuditSchema + audit.SignKeyIDSchema
 
 func admissionService(t testing.TB) *execution.Service {

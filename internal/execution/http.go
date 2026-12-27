@@ -127,7 +127,7 @@ func (s *Service) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	req, ok := decodeExecution(w, r)
+	req, confirmEnvironment, ok := decodeExecution(w, r)
 	if !ok {
 		return
 	}
@@ -138,6 +138,10 @@ func (s *Service) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	project := r.PathValue("project")
+	if err := httpx.RequireProductionConfirm(r.Context(), s.DB, project, confirmEnvironment); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
 	req.EnvID = project
 	req.Actor = actor.ID
 	if st := store.SubjectTypeFromContext(r.Context()); st != "" {
@@ -200,9 +204,10 @@ func (s *Service) handleGetRun(w http.ResponseWriter, r *http.Request) {
 
 // ReadActionInput decodes both execution and stack commands. Only an
 // omitted selector may mean "all". A null, duplicate or misspelled
-// selector must never expand the scope of a command. Stack endpoints
-// additionally take the environment name for production confirmation.
-func ReadActionInput(w http.ResponseWriter, r *http.Request, action string, confirmEnvironment *string) (ResolutionInput, bool) {
+// selector must never expand the scope of a command. Direct execution
+// actions take an environment name only for retry. Stack commands keep
+// their existing request shape for older clients.
+func ReadActionInput(w http.ResponseWriter, r *http.Request, action string, stack bool) (ResolutionInput, bool) {
 	obj, ok := httpx.ReadJSONObject(w, r, 64<<10, true)
 	if !ok {
 		return ResolutionInput{}, false
@@ -218,9 +223,9 @@ func ReadActionInput(w http.ResponseWriter, r *http.Request, action string, conf
 		allowed = append(allowed, "stepId")
 		in.StepID = obj.Label("stepId", "步骤编号", obj.Has("stepId"))
 	}
-	if confirmEnvironment != nil {
+	if stack || action == "retry" {
 		allowed = append(allowed, "confirmEnvironment")
-		*confirmEnvironment = obj.Label("confirmEnvironment", "生产环境确认名称", false)
+		in.ConfirmEnvironment = obj.Label("confirmEnvironment", "生产环境确认名称", false)
 	}
 	in.Rationale = obj.Label("rationale", "处理依据", false)
 	obj.Only(allowed...)
@@ -236,7 +241,7 @@ func (s *Service) handleRunAction(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	action := strings.ToLower(strings.TrimSpace(r.PathValue("action")))
 
-	in, ok := ReadActionInput(w, r, action, nil)
+	in, ok := ReadActionInput(w, r, action, false)
 	if !ok {
 		return
 	}
@@ -256,6 +261,10 @@ func (s *Service) handleRunAction(w http.ResponseWriter, r *http.Request) {
 	case "cancel":
 		updated, err = s.CancelRun(r.Context(), project, id, in)
 	case "retry":
+		if err := httpx.RequireProductionConfirm(r.Context(), s.DB, project, in.ConfirmEnvironment); err != nil {
+			httpx.RespondReleaseError(w, err)
+			return
+		}
 		updated, err = s.RetryRun(r.Context(), project, id, in)
 	case "reconcile":
 		updated, err = s.ReconcileTarget(r.Context(), project, id, in)

@@ -1796,13 +1796,12 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "不支持的堆栈操作: "+action)
 		return
 	}
-	var confirmEnvironment string
-	in, ok := execution.ReadActionInput(w, r, action, &confirmEnvironment)
+	in, ok := execution.ReadActionInput(w, r, action, true)
 	if !ok {
 		return
 	}
 	if action == "retry" || action == "resume" {
-		if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, confirmEnvironment); err != nil {
+		if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, in.ConfirmEnvironment); err != nil {
 			httpx.RespondReleaseError(w, err)
 			return
 		}

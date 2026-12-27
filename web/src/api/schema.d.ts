@@ -1616,6 +1616,7 @@ export interface ExecutionAccountView {
 }
 
 export interface ExecutionCreateRequest {
+  confirmEnvironment?: string;
   idempotencyKey?: string;
   inputs?: Record<string, unknown>;
   kind: string;
@@ -3332,6 +3333,7 @@ export interface Request {
 }
 
 export interface ResolutionInput {
+  confirmEnvironment?: string;
   rationale?: string;
   stepId?: string;
   targetId?: string;

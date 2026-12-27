@@ -573,6 +573,16 @@ func TestZ6ProductionConfirmAcrossAllExecutionEndpointsPostgres(t *testing.T) {
 	}
 	endpoints := []endpointCase{
 		{
+			name:     "execution.create",
+			pathFn:   func(e string) string { return "/api/v1/environments/" + e + "/executions" },
+			baseBody: map[string]any{"kind": "template", "name": "执行确认", "steps": []map[string]string{{"stepKey": "start", "executorType": "startStep"}}},
+		},
+		{
+			name:     "execution.retry",
+			pathFn:   func(e string) string { return "/api/v1/environments/" + e + "/executions/run-z6/actions/retry" },
+			baseBody: map[string]any{"rationale": "确认后重试"},
+		},
+		{
 			name:     "delivery.start",
 			pathFn:   func(e string) string { return "/api/v1/environments/" + e + "/delivery/projects/proj-z6/actions/start" },
 			baseBody: map[string]any{},

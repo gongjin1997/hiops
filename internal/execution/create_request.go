@@ -15,15 +15,16 @@ import (
 // ExecutionCreateRequest exposes only operator-supplied input. Neither
 // principal identity nor the template service's preparation flags are input.
 type ExecutionCreateRequest struct {
-	Kind           string                `json:"kind" label:"执行类型" required:"true" minLength:"1"`
-	Name           string                `json:"name,omitempty" label:"执行名称"`
-	ServiceName    string                `json:"serviceName,omitempty" label:"服务名称"`
-	SourceRef      string                `json:"sourceRef,omitempty" label:"来源引用"`
-	ParentRunID    string                `json:"parentRunId,omitempty" label:"父运行编号"`
-	IdempotencyKey string                `json:"idempotencyKey,omitempty" label:"幂等键" desc:"省略时使用请求头 Idempotency-Key"`
-	Policy         RunPolicy             `json:"policy,omitempty" label:"运行策略"`
-	Inputs         json.RawMessage       `json:"inputs,omitempty" label:"运行输入"`
-	Steps          []ExecutionCreateStep `json:"steps" label:"执行步骤" required:"true" desc:"至少一个步骤，依赖关系不可成环"`
+	ConfirmEnvironment string                `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行须填写当前环境名称"`
+	Kind               string                `json:"kind" label:"执行类型" required:"true" minLength:"1"`
+	Name               string                `json:"name,omitempty" label:"执行名称"`
+	ServiceName        string                `json:"serviceName,omitempty" label:"服务名称"`
+	SourceRef          string                `json:"sourceRef,omitempty" label:"来源引用"`
+	ParentRunID        string                `json:"parentRunId,omitempty" label:"父运行编号"`
+	IdempotencyKey     string                `json:"idempotencyKey,omitempty" label:"幂等键" desc:"省略时使用请求头 Idempotency-Key"`
+	Policy             RunPolicy             `json:"policy,omitempty" label:"运行策略"`
+	Inputs             json.RawMessage       `json:"inputs,omitempty" label:"运行输入"`
+	Steps              []ExecutionCreateStep `json:"steps" label:"执行步骤" required:"true" desc:"至少一个步骤，依赖关系不可成环"`
 }
 
 type ExecutionCreateStep struct {
@@ -39,7 +40,7 @@ type ExecutionCreateStep struct {
 // routes that reflect the kernel's StepPolicy.
 type ExecutionCreateStepPolicy StepPolicy
 
-func decodeExecution(w http.ResponseWriter, r *http.Request) (CreateRunRequest, bool) {
+func decodeExecution(w http.ResponseWriter, r *http.Request) (CreateRunRequest, string, bool) {
 	// Older clients send these three strings. Continue accepting and ignoring
 	// them, while rejecting unknown fields including all preparation flags.
 	var body struct {
@@ -51,7 +52,7 @@ func decodeExecution(w http.ResponseWriter, r *http.Request) (CreateRunRequest, 
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
 	if err != nil {
 		httpx.Fail(w, 400, "请求内容无效")
-		return CreateRunRequest{}, false
+		return CreateRunRequest{}, "", false
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -61,18 +62,18 @@ func decodeExecution(w http.ResponseWriter, r *http.Request) (CreateRunRequest, 
 		} else {
 			httpx.Fail(w, 400, "请求内容无效")
 		}
-		return CreateRunRequest{}, false
+		return CreateRunRequest{}, "", false
 	}
 	if dec.Decode(new(json.RawMessage)) != io.EOF {
 		httpx.Fail(w, 400, "请求包含额外内容")
-		return CreateRunRequest{}, false
+		return CreateRunRequest{}, "", false
 	}
 	req := CreateRunRequest{Kind: body.Kind, Name: body.Name, ServiceName: body.ServiceName, SourceRef: body.SourceRef, ParentRunID: body.ParentRunID,
 		IdempotencyKey: body.IdempotencyKey, Policy: body.Policy, Inputs: body.Inputs, Steps: make([]StepSpec, len(body.Steps))}
 	for j, s := range body.Steps {
 		req.Steps[j] = StepSpec{Key: s.Key, Name: s.Name, ExecutorType: s.ExecutorType, DependsOn: s.DependsOn, Input: s.Input, Policy: StepPolicy(s.Policy)}
 	}
-	return req, true
+	return req, body.ConfirmEnvironment, true
 }
 
 // encoding/json omits array indices from UnmarshalTypeError.Field. Recover
