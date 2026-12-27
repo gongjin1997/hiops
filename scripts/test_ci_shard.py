@@ -1,5 +1,7 @@
 """Tests for scripts/ci_shard.py. Run: python3 -B scripts/test_ci_shard.py"""
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -115,6 +117,46 @@ func helper() {}
         shards, sums = ci_shard.assign(packages, {"big": 300, "small": 100}, 3)
         self.assertEqual(sorted(sums), [100.0, 150.0, 150.0])
         self.assertEqual(sorted(p for s in shards for p in s), ["big@1/2", "big@2/2", "small"])
+
+
+class FullRunTest(unittest.TestCase):
+    def test_all_parts_and_whole_quick_packages(self):
+        # Run the package-selection block of scripts/ci against a synthetic
+        # go list. Check default, explicit shards and the non-isolated quick run.
+        script = Path(__file__).with_name("ci").read_text(encoding="utf-8")
+        start = script.index("go_pkgs=(./...)")
+        end = script.index('if [[ "$quick" == 1 ]]; then\n  begin_step', start)
+        select = script[start:end] + '\nprintf "%s\\n" "${go_pkgs[@]}"\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            go = Path(tmp, "go")
+            go.write_text(
+                "#!/bin/sh\n"
+                'test "$1" = list || exit 9\n'
+                'echo "hiops/internal/app/test 0 2"\n'
+                'echo "hiops/internal/delivery/workflow/test 1 1"\n'
+                'echo "hiops/cmd/cli 0 0"\n'
+                'echo "hiops/other/test 2 0"\n',
+                encoding="utf-8",
+            )
+            go.chmod(0o700)
+
+            def packages(shard="", quick=False):
+                res = subprocess.run(
+                    ["bash", "-euc", select], capture_output=True, text=True, check=True,
+                    cwd=Path(__file__).resolve().parent.parent,
+                    env=dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
+                             shard=shard, quick="1" if quick else "0"),
+                )
+                return res.stdout.splitlines()
+
+            whole = ["hiops/internal/app/test", "hiops/internal/delivery/workflow/test",
+                     "hiops/cmd/cli", "hiops/other/test"]
+            _, split, _ = ci_shard.load_table(ci_shard.TIMINGS)
+            expected = list(ci_shard.units({p: p.endswith("/test") for p in whole}, split))
+            self.assertCountEqual(packages(), expected)
+            self.assertCountEqual(packages("1/2") + packages("2/2"), expected)
+            self.assertEqual(packages(quick=True), ["./..."])
+            self.assertCountEqual(packages("1/2", True) + packages("2/2", True), whole)
 
 
 class InputTest(unittest.TestCase):

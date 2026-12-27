@@ -260,20 +260,25 @@ if ! want go-test; then
   exit 0
 fi
 
-# 分片时只跑本片的包；分配见 scripts/ci_shard.py。耗时表里登记拆分的包按测试名分成几份，
-# 每份写成“包路径@K/M”，由 scripts/ci_go_test.py 用 -run/-skip 只跑这一份；--quick 不分份，整包跑。
+# 全量跑和分片跑都按耗时表拆分大包，每份使用独立空库和同样的超时。
+# 全量相当于唯一一片。--quick 整包跑，避免向 go test 传入 @K/M。
 go_pkgs=(./...)
 shard_label="all"
-if [[ -n "$shard" ]]; then
-  shard_args=(--shard "$shard")
+if [[ "$quick" != 1 || -n "$shard" ]]; then
+  shard_args=(--shard "${shard:-1/1}")
   if [[ "$quick" == 1 ]]; then shard_args+=(--whole); fi
   shard_list="$(python3 -B scripts/ci_shard.py "${shard_args[@]}")"
   if [[ -z "$shard_list" ]]; then
+    if [[ -z "$shard" ]]; then
+      echo "全量 Go 测试没有枚举到包" >&2
+      exit 1
+    fi
     echo "分片 $shard 没有分到包，跳过 Go 测试"
     exit 0
   fi
   mapfile -t go_pkgs <<< "$shard_list"
-  shard_label="shard $shard, ${#go_pkgs[@]} packages"
+  if [[ -n "$shard" ]]; then shard_label="shard $shard"; fi
+  shard_label+=", ${#go_pkgs[@]} units"
 fi
 
 if [[ "$quick" == 1 ]]; then
