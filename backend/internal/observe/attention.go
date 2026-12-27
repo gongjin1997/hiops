@@ -157,6 +157,18 @@ const precheckVersionLabelSQL = `coalesce((SELECT btrim(v.version)
 // Align with site.latestCoveringPrecheck (D-05): a newer run supersedes an older
 // run for the same (environment_id, version_id) only when the newer run covers all
 // services checked by the older run (empty services = whole version).
+const precheckNotSuperseded = `NOT EXISTS (
+  SELECT 1 FROM precheck_runs n
+  WHERE n.environment_id=r.environment_id
+    AND n.version_id=r.version_id
+    AND (r.version_id<>'' OR n.product=r.product)
+    AND (n.created_at,n.id)>(r.created_at,r.id)
+    AND (
+     jsonb_array_length(n.services)=0
+     OR (jsonb_array_length(r.services)>0 AND n.services @> r.services)
+    )
+ )`
+
 const attentionSQL = `WITH precheck_runs AS (
  SELECT id,environment_id,product,version_id,created_at,gate_satisfied,
         CASE WHEN jsonb_typeof(services)='array' THEN services ELSE '[]'::jsonb END AS services
@@ -164,15 +176,7 @@ const attentionSQL = `WITH precheck_runs AS (
 ), latest AS (
  SELECT r.id,r.environment_id,r.product,r.version_id,r.created_at,r.gate_satisfied,r.services
  FROM precheck_runs r
- WHERE NOT EXISTS (
-  SELECT 1 FROM precheck_runs n
-  WHERE n.version_id=r.version_id
-    AND (n.created_at,n.id)>(r.created_at,r.id)
-    AND (
-     jsonb_array_length(n.services)=0
-     OR (jsonb_array_length(r.services)>0 AND n.services @> r.services)
-    )
- )
+ WHERE ` + precheckNotSuperseded + `
 ), tasks AS MATERIALIZED (
  SELECT 'manifest_revision'::text AS kind, m.id, m.service_name, m.created_at AS at,
         m.revision, ''::text AS project_id, ''::text AS project_name, ''::text AS target_key,
