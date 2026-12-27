@@ -45,6 +45,22 @@ describe('组件总览', () => {
     expect(screen.getByText(T.intro)).toBeTruthy()
   })
 
+  it('分区示例能切换当前项并只给连接显示状态', async () => {
+    mount()
+    const nav = within(screen.getByRole('navigation', { name: T.sections.navigation }))
+    const tabs = msg.admin.integrations.tabs
+    expect(nav.getByRole('link', { name: tabs.security }).getAttribute('aria-current')).toBe('page')
+    fireEvent.click(nav.getByRole('link', { name: tabs.registry }))
+    await waitFor(() =>
+      expect(nav.getByRole('link', { name: tabs.registry }).getAttribute('aria-current')).toBe(
+        'page',
+      ),
+    )
+    fireEvent.click(screen.getByLabelText(T.connectionStatus))
+    expect(nav.getAllByRole('img', { name: T.tones.success })).toHaveLength(4)
+    expect(nav.getByRole('link', { name: tabs.security }).querySelector('[role=img]')).toBeNull()
+  })
+
   it('标志有四档尺寸，每个输入都有名称，没有空链接', () => {
     const { container } = mount()
     expect(

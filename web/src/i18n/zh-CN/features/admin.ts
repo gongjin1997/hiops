@@ -483,7 +483,7 @@ export const admin = {
     saved: '菜单设置已保存并立即生效',
   },
   integrations: {
-    statusUnavailable: '暂时无法读取平台连接状态。',
+    statusUnavailable: '平台连接状态读取失败。',
     tabs: {
       storage: '对象存储',
       registry: '镜像仓库',

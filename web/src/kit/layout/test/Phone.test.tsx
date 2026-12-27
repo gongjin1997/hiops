@@ -269,6 +269,60 @@ it('分区导航在手机上是横向一行链接：选中项带 aria-current，
   expect(screen.getByText('资源')).toBeTruthy()
 })
 
+it('异步补齐分区和状态点后选中项仍可见，普通刷新保留手动滚动位置', () => {
+  let resize = () => {}
+  const disconnect = vi.fn()
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(cb: () => void) {
+        resize = cb
+      }
+      observe() {}
+      disconnect = disconnect
+    },
+  )
+  const sample = (added: boolean) => (
+    <SectionNav
+      label="连接"
+      active="security"
+      groups={[
+        {
+          items: [
+            { key: 'storage', label: '对象存储', to: '/storage' },
+            ...(added ? [{ key: 'notify', label: '通知渠道', to: '/notify' }] : []),
+            { key: 'security', label: '安全策略', to: '/security' },
+          ],
+        },
+      ]}
+    />
+  )
+  const view = render(sample(false))
+  const nav = screen.getByRole('navigation', { name: '连接' })
+  const active = screen.getByRole('link', { name: '安全策略' })
+  let left = 310
+  let width = 300
+  Object.defineProperty(nav, 'clientWidth', { get: () => width })
+  Object.defineProperties(active, {
+    offsetWidth: { value: 90 },
+    offsetLeft: { get: () => left },
+  })
+  view.rerender(sample(true))
+  expect(nav.scrollLeft).toBe(205)
+  left += 64
+  resize()
+  expect(nav.scrollLeft).toBe(269)
+  width = 260
+  resize()
+  expect(nav.scrollLeft).toBe(289)
+  nav.scrollLeft = 33
+  view.rerender(sample(true))
+  resize()
+  expect(nav.scrollLeft).toBe(33)
+  view.unmount()
+  expect(disconnect).toHaveBeenCalled()
+})
+
 it('描述列表在手机上一律一列、标签在左', () => {
   const items = ['甲', '乙', '丙', '丁'].map((k) => ({ label: k, value: k + '值' }))
   const grid = () => document.querySelector('dl')!.className

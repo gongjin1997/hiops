@@ -45,20 +45,34 @@ export function SectionNav({
 }) {
   const phone = usePhone()
   const strip = React.useRef<HTMLElement>(null)
+  const list = groups.filter((g) => g.items.length > 0)
+  const itemKeys = phone && JSON.stringify(list.map((g) => g.items.map((it) => it.key)))
   React.useLayoutEffect(() => {
     const el = strip.current
-    const on = el?.querySelector<HTMLElement>('[aria-current="page"]')
-    // 只横向滚动这一行，不用 scrollIntoView（它会带着整个内容区一起滚）
-    if (phone && el && on)
-      el.scrollLeft = Math.max(0, on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2)
-  }, [active, phone])
-  const list = groups.filter((g) => g.items.length > 0)
+    if (!phone || !el) return
+    const on = el.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!on) return
+    // 只滚动当前行。宽度不变时保留用户手动选择的滚动位置。
+    let last: number | undefined
+    const align = () => {
+      const target = Math.max(0, on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2)
+      if (last !== target) el.scrollLeft = target
+      last = target
+    }
+    align()
+    // 状态点、字体等稍后加载时，即使导航本身没变宽，前面的链接也可能变宽。
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(align)
+    observer.observe(el)
+    el.querySelectorAll('a').forEach((link) => observer.observe(link))
+    return () => observer.disconnect()
+  }, [active, phone, itemKeys])
   if (phone)
     return (
       <nav
         ref={strip}
         aria-label={label}
-        className="scrollbar-none flex items-center gap-1 overflow-x-auto border-b px-3 py-2"
+        className="scrollbar-none relative flex items-center gap-1 overflow-x-auto border-b px-3 py-2"
       >
         {list.map((g, gi) => (
           <React.Fragment key={gi}>

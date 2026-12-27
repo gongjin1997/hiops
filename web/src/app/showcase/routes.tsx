@@ -32,6 +32,7 @@ import {
   Panel,
   PasswordInput,
   RowActions,
+  SectionNav,
   Segmented,
   Select,
   StatusDot,
@@ -44,6 +45,7 @@ import {
 } from '@/kit'
 import { useMe } from '@/lib/auth'
 import { usePageCrumbs } from '@/lib/page/meta'
+import { useSearchParams } from '@/lib/router'
 import { DropSample, EditorSample, KindSamples, ObjectSamples } from './objects'
 
 const T = msg.showcase
@@ -143,6 +145,38 @@ function Overlays() {
         {O.body}
       </Drawer>
     </Line>
+  )
+}
+
+function NavigationSample() {
+  const [query] = useSearchParams()
+  const [ready, setReady] = useState(false)
+  const tabs = msg.admin.integrations.tabs
+  const sections = Object.entries(tabs)
+  const active = sections.find(([key]) => key === query.get('section'))?.[0] ?? 'security'
+  const items = sections.map(([key, label]) => ({
+    key,
+    label,
+    to: `?section=${key}`,
+    status:
+      ready && key !== 'security' && key !== 'runtime'
+        ? { tone: 'success' as const, label: T.tones.success }
+        : undefined,
+  }))
+  return (
+    <>
+      <Line>
+        <Switch aria-label={T.connectionStatus} checked={ready} onChange={setReady} />
+        {T.connectionStatus}
+      </Line>
+      <div className="min-w-0 md:max-w-72">
+        <SectionNav
+          label={T.sections.navigation}
+          active={active}
+          groups={[{ items: items.slice(0, 3) }, { items: items.slice(3) }]}
+        />
+      </div>
+    </>
   )
 }
 
@@ -339,6 +373,10 @@ export function Component() {
         <Notice type="error" title={T.states.error}>
           {T.overlay.confirmBody}
         </Notice>
+      </Section>
+
+      <Section title={T.sections.navigation}>
+        <NavigationSample />
       </Section>
 
       <Section title={T.sections.data}>
