@@ -2845,7 +2845,9 @@ func (s *Service) CancelProject(ctx context.Context, envID, projectID, reason, a
 	if strings.TrimSpace(reason) == "" {
 		reason = "操作员放弃工程"
 	}
-	_ = s.SyncExecution(ctx, envID, projectID)
+	if err := s.SyncExecution(ctx, envID, projectID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return Project{}, planWriteError()
+	}
 
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -2870,21 +2872,8 @@ func (s *Service) CancelProject(ctx context.Context, envID, projectID, reason, a
 	if err := ValidateProjectCommandState("cancel", proj.Status, proj.PlanFrozen); err != nil {
 		return Project{}, err
 	}
-	for _, runID := range []string{proj.ExecutionRunID, proj.VerifyRunID} {
-		if runID == "" {
-			continue
-		}
-		var runStatus string
-		if qerr := tx.QueryRowContext(ctx, `SELECT status FROM exec_runs WHERE id=$1`, runID).Scan(&runStatus); qerr == nil && !execution.IsTerminalStatus(runStatus) {
-			return Project{}, &GateError{
-				Status:  http.StatusConflict,
-				Message: "工程存在在途执行，请先停止执行",
-				Violations: []httpx.GateViolation{{
-					Code:    "execution_in_flight",
-					Message: "执行 " + runID + " 尚未结束（状态：" + runStatus + "），请先停止执行或处理待核对项",
-				}},
-			}
-		}
+	if err := lockClosureRuns(ctx, tx, proj, false); err != nil {
+		return Project{}, err
 	}
 	abandoned, err := scanProjectRow(tx.QueryRowContext(ctx, `UPDATE delivery_v2_projects
  SET status=$3, finished_at=now(), updated_at=now() WHERE env_id=$1 AND id=$2 RETURNING `+projectColumns,
@@ -2912,7 +2901,9 @@ func (s *Service) CancelProject(ctx context.Context, envID, projectID, reason, a
 // AcceptProject verifies ALL evidence gates under a FOR UPDATE project row lock and atomically seals
 // the project as accepted while generating a single immutable AcceptanceReport snapshot (P5-03 / P5-18 / B06).
 func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, actorName, actorType string) (AcceptanceReport, error) {
-	_ = s.SyncExecution(ctx, envID, projectID)
+	if err := s.SyncExecution(ctx, envID, projectID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return AcceptanceReport{}, planWriteError()
+	}
 	preProj, err := s.loadProjectRow(ctx, envID, projectID)
 	if err != nil {
 		return AcceptanceReport{}, err
@@ -2983,23 +2974,9 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 	}
 	decorateProjectMeta(&proj)
 
-	// Reject if kernel execution is still running (Issue 39c).
-	if proj.ExecutionRunID != "" {
-		var runStatus string
-		if qerr := tx.QueryRowContext(ctx, `SELECT status FROM exec_runs WHERE id=$1 AND env_id=$2 AND source_ref=$3`, proj.ExecutionRunID, envID, projectID).Scan(&runStatus); qerr != nil && proj.Scenario == ScenarioRollback {
-			return AcceptanceReport{}, rollbackEvidenceError()
-		} else if qerr == nil && !execution.IsTerminalStatus(runStatus) {
-			return AcceptanceReport{}, &GateError{
-				Status:  http.StatusConflict,
-				Message: "工程仍有在途执行尚未结束，不能验收",
-				Violations: []httpx.GateViolation{{
-					Code:    "execution_in_flight",
-					Message: "请等待执行 " + proj.ExecutionRunID + " 完成后再验收",
-				}},
-			}
-		}
+	if err := lockClosureRuns(ctx, tx, proj, true); err != nil {
+		return AcceptanceReport{}, err
 	}
-
 	items, err := loadPlanItemsWith(ctx, tx, envID, projectID)
 	if err != nil {
 		return AcceptanceReport{}, err

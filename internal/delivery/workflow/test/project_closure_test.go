@@ -130,3 +130,57 @@ func TestConcurrentProjectClosurePostgres(t *testing.T) {
 		})
 	}
 }
+
+func TestDeliveryClosureExecutionEvidencePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	for _, action := range []string{"accept", "cancel"} {
+		for _, tc := range []struct{ name, binding, kind, state string }{
+			{"missing plan", "execution_run_id", "delivery_plan", ""},
+			{"missing check", "verify_run_id", "delivery_verify", ""},
+			{"wrong plan type", "execution_run_id", "delivery_verify", "succeeded"},
+			{"wrong check type", "verify_run_id", "delivery_plan", "succeeded"},
+			{"other project", "execution_run_id", "delivery_plan", "succeeded"},
+			{"other environment", "verify_run_id", "delivery_verify", "succeeded"},
+			{"late check", "verify_run_id", "delivery_verify", "unconfirmed"},
+			{"pending plan", "execution_run_id", "delivery_plan", "running"},
+			{"check updating", "verify_run_id", "delivery_verify", "succeeded"},
+		} {
+			t.Run(action+"/"+tc.name, func(t *testing.T) {
+				id, path := readyAcceptance(t, h, action+" "+tc.name)
+				env, ref := h.EnvID, id
+				if tc.name == "other project" {
+					ref = "different"
+				}
+				if tc.name == "other environment" {
+					env = "different"
+				}
+				if tc.state != "" {
+					planExec(t, h.DB, `INSERT INTO exec_runs(id,env_id,kind,source_ref,status) VALUES($1,$2,$3,$4,$5)`, id, env, tc.kind, ref, tc.state)
+				}
+				planExec(t, h.DB, `UPDATE delivery_v2_projects SET `+tc.binding+`=$1 WHERE id=$1`, id)
+				if tc.name == "check updating" {
+					blocker, err := h.DB.BeginTx(t.Context(), nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer blocker.Rollback()
+					if _, err := blocker.ExecContext(t.Context(), `UPDATE exec_runs SET status='running' WHERE id=$1`, id); err != nil {
+						t.Fatal(err)
+					}
+				}
+				resp := h.DoRaw("POST", path+"/actions/"+action, map[string]any{}, nil)
+				defer resp.Body.Close()
+				if resp.StatusCode != http.StatusConflict {
+					t.Errorf("response=%d, want 409", resp.StatusCode)
+				}
+				checkProjectClosure(t, h, id, workflow.StatusPendingAcceptance)
+			})
+		}
+	}
+	id, path := readyAcceptance(t, h, "已结束的执行和调测")
+	planExec(t, h.DB, `INSERT INTO exec_runs(id,env_id,kind,source_ref,status) VALUES
+ ('plan-1',$1,'delivery_plan',$2,'succeeded_with_warnings'), ('verify-1',$1,'delivery_verify',$2,'succeeded')`, h.EnvID, id)
+	planExec(t, h.DB, `UPDATE delivery_v2_projects SET execution_run_id='plan-1',verify_run_id='verify-1' WHERE id=$1`, id)
+	h.API("POST", path+"/actions/accept", map[string]any{}, 200, nil)
+	checkProjectClosure(t, h, id, workflow.StatusAccepted)
+}

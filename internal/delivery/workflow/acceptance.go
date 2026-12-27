@@ -6,16 +6,59 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
+	"hiops/internal/httpx"
 )
 
 func rollbackEvidenceError() error {
 	return &GateError{Status: http.StatusUnprocessableEntity, Message: "回滚计划、执行记录或交付版本证据缺失或不一致，不能验收"}
+}
+
+// Call with the project locked. A kernel writer can hold its run while
+// waiting for the same project, so never wait for that run. Requiring
+// both rows to stay terminal prevents a concurrent retry during closure.
+func lockClosureRuns(ctx context.Context, tx *sql.Tx, p Project, accepting bool) error {
+	for _, ref := range []struct{ id, kind string }{
+		{p.ExecutionRunID, execution.KindDeliveryPlan},
+		{p.VerifyRunID, execution.KindDeliveryVerify},
+	} {
+		if ref.id == "" {
+			continue
+		}
+		var status string
+		err := tx.QueryRowContext(ctx, `SELECT status FROM exec_runs
+ WHERE id=$1 AND env_id=$2 AND source_ref=$3 AND kind=$4 FOR SHARE NOWAIT`,
+			ref.id, p.EnvID, p.ID, ref.kind).Scan(&status)
+		if errors.Is(err, sql.ErrNoRows) {
+			if accepting && p.Scenario == ScenarioRollback {
+				return rollbackEvidenceError()
+			}
+			return &GateError{Status: http.StatusConflict, Message: "工程关联的执行或调测记录缺失或不一致，请核对后再操作"}
+		}
+		if err != nil {
+			var state interface{ SQLState() string }
+			if errors.As(err, &state) && state.SQLState() == "55P03" {
+				return &GateError{Status: http.StatusConflict, Message: "执行或调测记录正在更新，请稍后重试"}
+			}
+			return planWriteError()
+		}
+		if !execution.IsTerminalStatus(status) {
+			return &GateError{
+				Status: http.StatusConflict, Message: "工程仍有在途执行尚未结束",
+				Violations: []httpx.GateViolation{{
+					Code:    "execution_in_flight",
+					Message: "执行 " + ref.id + " 尚未结束（状态：" + status + "），请先停止执行或处理待核对项",
+				}},
+			}
+		}
+	}
+	return nil
 }
 
 func validSHA256(value string) bool {
