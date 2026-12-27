@@ -435,3 +435,26 @@ it.each([
   expect(screen.queryByText('重试同步模板和清单')).toBeNull()
   expect(posts).toHaveLength(0)
 })
+
+it('1280 宽版本详情的默认脚本列放在可用宽度内', async () => {
+  mount({
+    detail: true,
+    scripts: () => Response.json({ ...pending, allApproved: true, items: [bound] }),
+  })
+  const table = (await screen.findByText('qa-actual')).closest('table')!
+  expect(within(table).getByText(R.account)).toBeTruthy()
+  expect(parseInt(table.style.minWidth, 10)).toBeLessThanOrEqual(690)
+})
+
+it.each([true, false])('脚本为空时明确提示且不显示账号说明，允许同步 %s', async (writable) => {
+  mount({
+    detail: true,
+    emptyScripts: true,
+    permissions: writable ? permissions : ['ops.record:read'],
+    scripts: () => Response.json({ ...pending, allApproved: true, items: [] }),
+  })
+  await screen.findByText('这个版本没有脚本')
+  expect(screen.queryByText(R.intro, { exact: false })).toBeNull()
+  expect(!!screen.queryByText(R.retrySync)).toBe(writable)
+  expect(!!screen.queryByText(R.retryHelp, { exact: false })).toBe(writable)
+})

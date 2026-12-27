@@ -180,6 +180,7 @@ const columns: Column<Row>[] = [
   {
     key: 'name',
     title: D.cols.name,
+    width: 136,
     render: (_, row) => (
       <span title={row.path ? `${row.name} ${row.path}` : row.name}>
         {row.name}
@@ -192,7 +193,7 @@ const columns: Column<Row>[] = [
       </span>
     ),
   },
-  { key: 'svc', title: D.cols.service, width: 104, dataIndex: 'service' },
+  { key: 'svc', title: D.cols.service, width: 96, dataIndex: 'service' },
   {
     key: 'type',
     title: D.cols.type,
@@ -202,11 +203,11 @@ const columns: Column<Row>[] = [
   {
     key: 'sha',
     title: D.cols.digest,
-    width: 120,
+    width: 116,
     render: (_, row) => <CopyText value={row.sha256} head={5} tail={3} />,
   },
-  { key: 'st', title: D.cols.status, width: 128, render: (_, row) => status(row.registration) },
-  { key: 'account', title: R.account, width: 128, render: (_, row) => identity(row.registration) },
+  { key: 'st', title: D.cols.status, width: 120, render: (_, row) => status(row.registration) },
+  { key: 'account', title: R.account, width: 144, render: (_, row) => identity(row.registration) },
 ]
 
 export function VersionScripts({
@@ -263,13 +264,16 @@ export function VersionScripts({
     view?.allApproved === true &&
     matches &&
     rows?.every((row) => row.registration?.status === 'approved')
+  const noScripts = !!view && !view.items.length && !rows?.length
   return (
     <div className="flex flex-col gap-4">
-      <Notice type="info">
-        {canRead ? R.intro : R.noRead}
-        {pending && artifacts && R.artifactHelp}
-        {canSync && R.retryHelp}
-      </Notice>
+      {(!noScripts || canSync) && (
+        <Notice type="info">
+          {!noScripts && (canRead ? R.intro : R.noRead)}
+          {pending && artifacts && R.artifactHelp}
+          {canSync && R.retryHelp}
+        </Notice>
+      )}
       {view && (artifacts || (writable && pending) || canSync) && (
         <div className="flex flex-wrap items-center justify-end gap-2">
           {artifacts}
@@ -293,7 +297,7 @@ export function VersionScripts({
         data={canRead && !view ? undefined : rows}
         rowKey={(r) => `${r.service}:${r.name}`}
         query={canRead ? scripts : LOADED}
-        empty={{ title: msg.common.empty }}
+        empty={{ title: noScripts ? R.noScripts : msg.common.empty }}
       />
     </div>
   )
