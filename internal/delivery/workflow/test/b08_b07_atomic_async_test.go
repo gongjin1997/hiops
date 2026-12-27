@@ -1032,3 +1032,61 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 		}
 	})
 }
+
+// A cancelled response read must not leave a committed retry behind. Block
+// the last projection read until another connection can inspect visibility.
+func TestDeliveryRetrySnapshotPostgres(t *testing.T) {
+	for _, latest := range []bool{false, true} {
+		t.Run(fmt.Sprintf("latest=%t", latest), func(t *testing.T) {
+			f, first := failedRollingGroup(t)
+			h := f.h
+			before := planState(t, h)
+			lock, err := h.DB.BeginTx(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Rollback()
+			if _, err := lock.ExecContext(t.Context(), "LOCK TABLE delivery_acceptance_reports IN ACCESS EXCLUSIVE MODE"); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, err := h.Server.WorkflowService().RetryFailed(ctx, h.EnvID, first.ID, latest, first.CreatedBy, "admin", "user")
+				done <- err
+			}()
+			waitForLockWaiterOnTable(t, h.DB, "delivery_acceptance_reports", 8*time.Second)
+			var visible string
+			if err := lock.QueryRowContext(ctx, "SELECT status FROM delivery_v2_projects WHERE id=$1", first.ID).Scan(&visible); err != nil {
+				t.Fatal(err)
+			}
+			cancel()
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Error("response snapshot succeeded while blocked")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("read did not stop on cancellation")
+			}
+			if err := lock.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			if visible != workflow.StatusFailed || before != planState(t, h) {
+				t.Fatalf("cancelled retry committed before its response was readable: visible=%s", visible)
+			}
+			// The same failed attempt must remain eligible after rollback.
+			var next workflow.Project
+			h.API("POST", f.path+"/actions/retry", map[string]any{"useLatestParams": latest}, 202, &next)
+			if next.Status != workflow.StatusRunning || len(next.PlanItems) != 2 || next.ExecutionRunID == "" || (first.ExecutionRunID != next.ExecutionRunID) != latest {
+				t.Fatalf("unexpected retry response: status=%s items=%d", next.Status, len(next.PlanItems))
+			}
+			for _, it := range next.PlanItems {
+				if it.ExecutionID != next.ExecutionRunID || it.AttemptCount != 2 || it.ExecutionStatus != "pending" {
+					t.Fatalf("unexpected admitted attempt: status=%s attempt=%d", it.ExecutionStatus, it.AttemptCount)
+				}
+			}
+		})
+	}
+}

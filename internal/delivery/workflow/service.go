@@ -669,14 +669,19 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	}); err != nil {
 		return Project{}, planWriteError()
 	}
-	started, err := commitProjectSnapshot(ctx, tx, envID, projectID)
+	return s.commitDispatchTx(ctx, tx, proj, pvCache)
+}
+
+// Start and both retry paths have checked the inputs of this dispatch.
+// Build their response from the same revision as the newly bound attempts.
+// Only a later GET polls the scheduler or re-evaluates current site inputs.
+func (s *Service) commitDispatchTx(ctx context.Context, tx *sql.Tx, proj Project, versions map[string]version.ProductVersion) (Project, error) {
+	admitted, err := commitProjectSnapshot(ctx, tx, proj.EnvID, proj.ID)
 	if err != nil {
 		return Project{}, err
 	}
-	// The start gate already checked the plan and non-waivable parameters.
-	// Later GETs evaluate the then-current inputs independently.
-	specs := s.loadServiceSpecsForPlan(ctx, started, started.PlanItems, pvCache)
-	return projectView(EvalContext{Project: started, ParamsValid: true, PrecheckOK: true}, specs), nil
+	specs := s.loadServiceSpecsForPlan(ctx, admitted, admitted.PlanItems, versions)
+	return projectView(EvalContext{Project: admitted, ParamsValid: true, PrecheckOK: true}, specs), nil
 }
 
 // Return exactly what the command admitted. A subsequent GetProject
@@ -1485,10 +1490,11 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.retry", projectID, detail); err != nil {
 			return Project{}, retryUncertain(run.ID)
 		}
-		if err := tx.Commit(); err != nil {
+		retried, err := s.commitDispatchTx(ctx, tx, proj, pvCache)
+		if err != nil {
 			return Project{}, retryUncertain(run.ID)
 		}
-		return s.GetProject(ctx, envID, projectID)
+		return retried, nil
 	}
 	snapID := proj.ParamSnapshotID
 	var oldSnapID, oldDigest, newDigest string
@@ -1546,10 +1552,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.retry", projectID, detail); err != nil {
 		return Project{}, planWriteError()
 	}
-	if err := tx.Commit(); err != nil {
-		return Project{}, planWriteError()
-	}
-	return s.GetProject(ctx, envID, projectID)
+	return s.commitDispatchTx(ctx, tx, proj, pvCache)
 }
 
 func retryUncertain(runID string) error {
