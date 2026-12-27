@@ -211,7 +211,7 @@ func TestConfigCenterCandidatesOpenAPI(t *testing.T) {
 // TestConfigCenterCandidatesOver200PaginationAndSearchPostgres verifies >200
 // cursor pagination with zero duplication/skips, labelName->name precedence,
 // literal q search without leaking config values, UpdateDeploymentConfigs ID
-// compatibility, and unchanged original endpoints on real PG16.
+// compatibility, and complete list totals on real PG16.
 func TestConfigCenterCandidatesOver200PaginationAndSearchPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	env, err := h.Server.OpenEnvironment(t.Context(), h.EnvID)
@@ -454,17 +454,40 @@ func TestConfigCenterCandidatesOver200PaginationAndSearchPostgres(t *testing.T) 
 		t.Fatalf("normalized q cursor page 2 failed: %+v", qPad2)
 	}
 
-	// 6. Original GET /config-center/labels and /config-center/items remain intact (still capped at 200).
-	var origLabels, origItems struct {
-		Items []map[string]any `json:"items"`
-		Total int              `json:"total"`
+	// 6. The full label index and the last numbered page cover rows outside
+	// the first 200. Neither is a cursor candidate response.
+	var labels struct {
+		Items []struct {
+			ID, Name string
+			Count    int
+		}
+		Total, ItemCount, DefaultCount int
 	}
-	doCandidateGET(t, h, "/api/v1/environments/"+h.EnvID+"/config-center/labels", http.StatusOK, &origLabels)
-	doCandidateGET(t, h, "/api/v1/environments/"+h.EnvID+"/config-center/items", http.StatusOK, &origItems)
-	if origLabels.Total != 200 || origItems.Total != 200 {
-		t.Fatalf("original endpoints changed unexpectedly: labels=%d items=%d", origLabels.Total, origItems.Total)
+	rawLabels, _ := doCandidateGET(t, h, "/api/v1/environments/"+h.EnvID+"/config-center/labels", 200, &labels)
+	if labels.Total != totalLabels || len(labels.Items) != totalLabels || labels.ItemCount != totalItems || labels.DefaultCount != 0 || strings.Contains(string(rawLabels), "never-leak-body-secret") {
+		t.Fatalf("label index: total %d, rows %d, item count %d", labels.Total, len(labels.Items), labels.ItemCount)
 	}
-	t.Log("235 labels & 240 items (>200) cursor-paginated cleanly with zero duplicates, literal q search, zero value leakage, UpdateDeploymentConfigs ID match, and original endpoints preserved")
+	for i, label := range labels.Items {
+		if !wantLabelIDs[label.ID] || label.Name == "" || (label.ID == "lbl-001" && label.Name != "优先标签名") || (i >= totalLabels-2 && label.Count != 120) || (i < totalLabels-2 && label.Count != 0) {
+			t.Fatalf("unexpected label at %d: %+v", i, label)
+		}
+		delete(wantLabelIDs, label.ID)
+	}
+	for page, size := range []int{200, 40, 0} {
+		var result struct {
+			Items                 []struct{ ID string }
+			Total, Page, PageSize int
+		}
+		raw, _ := doCandidateGET(t, h, fmt.Sprintf("%s?page=%d&pageSize=200", itemPath(h.EnvID), page+1), 200, &result)
+		if result.Total != totalItems || len(result.Items) != size || result.Page != page+1 || result.PageSize != 200 || result.Items == nil {
+			t.Fatalf("page %d: total=%d rows=%d size=%d body size=%d", page+1, result.Total, len(result.Items), result.PageSize, len(raw))
+		}
+		for n, item := range result.Items {
+			if want := fmt.Sprintf("itm-%03d", totalItems-page*200-n); item.ID != want {
+				t.Fatalf("page %d row %d = %q, want %q", page+1, n, item.ID, want)
+			}
+		}
+	}
 }
 
 // TestConfigCenterCandidatesIsolationOwnershipSensitivityAndUnknownsPostgres verifies

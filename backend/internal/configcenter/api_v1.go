@@ -28,20 +28,6 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "config_center_v1",
 		Schemas: map[string]any{
-			"ConfigCenterItem": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id":          map[string]any{"type": "string"},
-					"labelId":     map[string]any{"type": "string"},
-					"key":         map[string]any{"type": "string"},
-					"value":       map[string]any{"type": "string"},
-					"secretValue": map[string]any{"type": "string", "writeOnly": true},
-					"sensitive":   map[string]any{"type": "boolean"},
-					"hasValue":    map[string]any{"type": "boolean"},
-					"revision":    map[string]any{"type": "integer", "minimum": 0, "description": "列表快照中的修订号。更新时可用 If-Match 携带加双引号的修订号。"},
-					"description": map[string]any{"type": "string"},
-				},
-			},
 			"MasterDataItem": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -178,12 +164,12 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 		register(method, sub, permission, summary, h, nil, nil)
 	}
 	// Config Center labels
-	reg(http.MethodGet, "/config-center/labels", perm.PermConfigItemRead, "查询配置中心标签分组", a.handleListLabels)
+	register(http.MethodGet, "/config-center/labels", perm.PermConfigItemRead, "查询配置中心标签分组", a.handleListLabels, nil, ConfigLabelListResponse{})
 	register(http.MethodPost, "/config-center/labels", perm.PermConfigItemWrite, "新建配置中心标签分组", a.handleCreateLabel, ConfigLabelCreateRequest{}, ConfigLabelCreateResponse{})
 	reg(http.MethodDelete, "/config-center/labels/{id}", perm.PermConfigItemWrite, "删除配置中心标签分组", a.handleDeleteLabel)
 
 	// Config Center items, history & encrypted reveal
-	reg(http.MethodGet, "/config-center/items", perm.PermConfigItemRead, "查询配置中心配置项（密文自动脱敏）", a.handleListItems)
+	register(http.MethodGet, "/config-center/items", perm.PermConfigItemRead, "查询配置中心配置项（密文自动脱敏）", a.handleListItems, nil, ConfigItemListResponse{})
 	register(http.MethodPost, "/config-center/items", perm.PermConfigItemWrite, "新建配置项并写入不可变版本历史", a.handleUpsertItem, ConfigItemCreateRequest{}, ConfigItemWriteResponse{})
 	register(http.MethodPut, "/config-center/items/{id}", perm.PermConfigItemWrite, "更新配置项并写入不可变版本历史（可用 If-Match 指定带双引号的修订号，过期返回 409）", a.handleUpsertItem, ConfigItemUpdateRequest{}, ConfigItemWriteResponse{})
 	reg(http.MethodDelete, "/config-center/items/{id}", perm.PermConfigItemWrite, "删除配置项", a.handleDeleteItem)
@@ -228,44 +214,6 @@ func (a V1API) recordAudit(ctx context.Context, envID string, actor httpx.Actor,
 		Detail:       detail,
 	})
 	_ = tx.Commit()
-}
-
-func (a V1API) handleListLabels(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	envDB, _, err := a.OpenEnvDB(r.Context(), r.PathValue("project"))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	rows, err := envDB.QueryContext(r.Context(), `SELECT id, payload FROM config_labels ORDER BY sequence DESC LIMIT 200`)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	items := []map[string]any{}
-	for rows.Next() {
-		var id string
-		var raw []byte
-		if err := rows.Scan(&id, &raw); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		var doc map[string]any
-		_ = json.Unmarshal(raw, &doc)
-		if doc == nil {
-			doc = map[string]any{}
-		}
-		doc["id"] = id
-		items = append(items, doc)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
 func (a V1API) handleCreateLabel(w http.ResponseWriter, r *http.Request) {
@@ -376,38 +324,6 @@ func isSensitiveConfigDoc(doc map[string]any) bool {
 	return false
 }
 
-func sanitizeConfigItem(id string, doc map[string]any) map[string]any {
-	out := map[string]any{}
-	for k, v := range doc {
-		if k == "secretEncB64" || k == "secretValue" {
-			continue
-		}
-		if k == "type" {
-			if _, ok := v.(string); !ok {
-				continue
-			}
-		}
-		out[k] = v
-	}
-	out["id"] = id
-	if lbl, ok := out["labelId"].(string); !ok || strings.TrimSpace(lbl) == "" {
-		if conf, ok := doc["confId"].(string); ok && strings.TrimSpace(conf) != "" {
-			out["labelId"] = strings.TrimSpace(conf)
-		}
-	}
-	if isSensitiveConfigDoc(doc) {
-		out["sensitive"] = true
-		out["value"] = ""
-		out["hasValue"] = hasNonEmptyJSONField(doc, "secretEncB64") ||
-			hasNonEmptyJSONField(doc, "secretValue") ||
-			hasNonEmptyJSONField(doc, "value")
-	} else {
-		v, _ := doc["value"].(string)
-		out["hasValue"] = v != ""
-	}
-	return out
-}
-
 func sanitizeConfigItemHistoryBody(body map[string]any, forceSensitive bool) map[string]any {
 	if body == nil {
 		return nil
@@ -437,52 +353,6 @@ func sanitizeConfigItemHistoryBody(body map[string]any, forceSensitive bool) map
 		}
 	}
 	return out
-}
-
-func (a V1API) handleListItems(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	envDB, _, err := a.OpenEnvDB(r.Context(), r.PathValue("project"))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	labelID := strings.TrimSpace(r.URL.Query().Get("labelId"))
-	rows, err := envDB.QueryContext(r.Context(), `SELECT i.id, i.payload,
- coalesce((SELECT max(h.revision) FROM config_item_histories h
- WHERE h.project_id=$2 AND h.conf_id=i.id),0)
- FROM config_items i
-WHERE ($1='' OR payload->>'confId'=$1 OR payload->>'labelId'=$1)
-ORDER BY sequence DESC LIMIT 200`, labelID, r.PathValue("project"))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	items := []map[string]any{}
-	for rows.Next() {
-		var id string
-		var raw []byte
-		var revision int
-		if err := rows.Scan(&id, &raw, &revision); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		var doc map[string]any
-		_ = json.Unmarshal(raw, &doc)
-		if doc == nil {
-			doc = map[string]any{}
-		}
-		item := sanitizeConfigItem(id, doc)
-		item["revision"] = revision
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
 const (
@@ -550,30 +420,15 @@ func lockConfigItem(ctx context.Context, tx *sql.Tx, id, appID, envID string) (l
  coalesce(jsonb_typeof(i.payload->'secretEncB64')='string' AND i.payload->>'secretEncB64'<>'',false),
  coalesce(i.payload ? 'secretValue' AND jsonb_typeof(i.payload->'secretValue')<>'null' AND NOT (jsonb_typeof(i.payload->'secretValue')='string' AND i.payload->>'secretValue'=''),false),
  coalesce(i.payload ? 'value' AND jsonb_typeof(i.payload->'value')<>'null' AND NOT (jsonb_typeof(i.payload->'value')='string' AND i.payload->>'value'=''),false),
- coalesce(
-   nullif(CASE WHEN jsonb_typeof(i.payload->'labelId')='string' THEN btrim(i.payload->>'labelId') ELSE '' END,''),
-   nullif(CASE WHEN jsonb_typeof(i.payload->'confId')='string' THEN btrim(i.payload->>'confId') ELSE '' END,''),
-   ''
- ),
+ `+configBucket+`,
  CASE WHEN jsonb_typeof(i.payload->'key')='string' THEN btrim(i.payload->>'key') ELSE '' END,
  CASE WHEN jsonb_typeof(i.payload->'name')='string' THEN btrim(i.payload->>'name') ELSE '' END,
  coalesce(i.payload ? 'type',false),
  coalesce(jsonb_typeof(i.payload->'type'),''),
  CASE WHEN jsonb_typeof(i.payload->'type')='string' THEN i.payload->>'type' ELSE '' END
- FROM config_items i WHERE i.id=$1
- AND (i.payload->>'appId'=$2 OR (
-   coalesce(i.payload->>'appId','')='' AND NOT (i.payload ? 'secretEncB64')
-   AND EXISTS (SELECT 1 FROM config_labels l WHERE l.id=i.payload->>'confId' AND l.payload->>'appId'=$2)))
- AND coalesce(i.payload->>'envId',$3)=$3 AND coalesce(i.payload->>'environmentId',$3)=$3
- AND coalesce(i.payload->>'projectId',$3)=$3
- AND coalesce(i.payload->>'id',$1)=$1 AND coalesce(i.payload->>'paramsId',$1)=$1
- AND NOT EXISTS (SELECT 1 FROM config_labels l
-   WHERE l.id IN (i.payload->>'confId',i.payload->>'labelId')
-   AND (l.payload->>'appId' IS DISTINCT FROM $2
-     OR coalesce(nullif(l.payload->>'envId',''),$3)<>$3
-     OR coalesce(nullif(l.payload->>'environmentId',''),$3)<>$3
-     OR coalesce(nullif(l.payload->>'projectId',''),$3)<>$3))
- FOR UPDATE OF i`, id, appID, envID).Scan(
+ FROM config_items i WHERE i.id=$3
+ AND `+configItemScope+`
+ FOR UPDATE OF i`, appID, envID, id).Scan(
 		&cur.sensitive,
 		&cur.invalidSensitive,
 		&cur.invalidSealedSecret,
@@ -1016,7 +871,7 @@ VALUES($1, $2, $3, $4, $5, $6::jsonb, $7)`, envID, id, envID, labelID, nextRev, 
 	a.recordAudit(r.Context(), envID, actor, "config.item.save", id, auditDetail)
 	saved := sanitizeConfigItem(id, doc)
 	if sensitive {
-		saved["hasValue"] = hasSecret
+		saved.HasValue = hasSecret
 	}
 	httpx.WriteJSON(w, status, saved)
 }

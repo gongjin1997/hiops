@@ -743,16 +743,21 @@ export interface Components {
 }
 
 export interface ConfigCenterItem {
-  description?: string;
-  hasValue?: boolean;
-  id?: string;
-  key?: string;
-  labelId?: string;
-  revision?: number;
-  /** @writeOnly */
-  secretValue?: string;
-  sensitive?: boolean;
-  value?: string;
+  appId: string;
+  confId: string;
+  description: string;
+  hasValue: boolean;
+  id: string;
+  key: string;
+  labelId: string;
+  name: string;
+  paramsId: string;
+  revision: number;
+  sensitive: boolean;
+  type: string;
+  updatedAt: string;
+  updatedBy: string;
+  value: string;
 }
 
 export interface ConfigDictionaryCreateRequest {
@@ -818,6 +823,13 @@ export interface ConfigItemCreateRequest {
   value?: unknown;
 }
 
+export interface ConfigItemListResponse {
+  items: ConfigCenterItem[];
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
 export interface ConfigItemUpdateRequest {
   description?: unknown;
   key: string;
@@ -874,6 +886,20 @@ export interface ConfigLabelCreateResponse {
   id: string;
   lastUpdatedBy: string;
   lastUpdatedDate: string;
+  name: string;
+}
+
+export interface ConfigLabelListResponse {
+  defaultCount: number;
+  itemCount: number;
+  items: ConfigLabelSummary[];
+  total: number;
+}
+
+export interface ConfigLabelSummary {
+  count: number;
+  description: string;
+  id: string;
   name: string;
 }
 
