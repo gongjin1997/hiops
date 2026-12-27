@@ -10,6 +10,7 @@ import {
   deliveryKeys,
   registerVersionScripts,
   useVersionScripts,
+  versionSyncKeys,
   type ScriptEntry,
   type VersionScriptStatus,
 } from '../api'
@@ -40,6 +41,7 @@ function RegisterDialog({ env, versionId, projectId, onClose }: Scope & { onClos
   const check = useRegistrationCheck(env, 'executeUser')
   const scripts = deliveryKeys.versionScripts(env, versionId)
   const project = projectId ? [deliveryKeys.project(env, projectId)] : []
+  const invalidate = [scripts, ...project, ...versionSyncKeys(env), [env, 'ops', 'scripts']]
   const action = useAction(
     async (value?: ImportScriptRegistration) => {
       const choice = await check(value)
@@ -51,12 +53,12 @@ function RegisterDialog({ env, versionId, projectId, onClose }: Scope & { onClos
         )
       } catch (error) {
         // 另一位操作人可能刚完成登记。拒绝后也要重读本环境，以真实回读为准。
-        for (const queryKey of [scripts, ...project]) void client.invalidateQueries({ queryKey })
+        for (const queryKey of invalidate) void client.invalidateQueries({ queryKey })
         throw error
       }
     },
     {
-      invalidate: [scripts, ...project],
+      invalidate,
       form,
       errorToast: false,
       success: D.registeredAll,
@@ -97,6 +99,28 @@ function RegisterButton({ primary, ...props }: Scope & { primary: boolean }) {
       </Button>
       {open && <RegisterDialog {...props} onClose={() => setOpen(false)} />}
     </>
+  )
+}
+
+function SyncButton({ env, versionId }: Scope) {
+  const client = useQueryClient()
+  const invalidate = [deliveryKeys.versionScripts(env, versionId), ...versionSyncKeys(env)]
+  const action = useAction(
+    async () => {
+      try {
+        return await registerVersionScripts(env, versionId, { syncOnly: true })
+      } catch (error) {
+        // A failed sync may still have filled some gaps or encountered a stale registration.
+        for (const queryKey of invalidate) void client.invalidateQueries({ queryKey })
+        throw error
+      }
+    },
+    { invalidate, success: R.syncComplete },
+  )
+  return (
+    <Button variant="outline" loading={action.isPending} onClick={() => action.mutate()}>
+      {R.retrySync}
+    </Button>
   )
 }
 
@@ -230,19 +254,28 @@ export function VersionScripts({
         registration,
       }))
   const writable = canRegister && canRead && perms.has('ops.script:write')
-  const pending =
-    view?.allApproved === false &&
-    !!view.items.length &&
-    (!manifest || (view.items.length === rows?.length && rows.every((row) => row.registration)))
+  const matches = view?.items.length === rows?.length && rows?.every((row) => row.registration)
+  const pending = view?.allApproved === false && !!view.items.length && (!manifest || matches)
+  const canSync =
+    writable &&
+    !projectId &&
+    !!manifest &&
+    view?.allApproved === true &&
+    matches &&
+    rows?.every((row) => row.registration?.status === 'approved')
   return (
     <div className="flex flex-col gap-4">
       <Notice type="info">
         {canRead ? R.intro : R.noRead}
         {pending && artifacts && R.artifactHelp}
+        {canSync && R.retryHelp}
       </Notice>
-      {view && (artifacts || (writable && pending)) && (
+      {view && (artifacts || (writable && pending) || canSync) && (
         <div className="flex flex-wrap items-center justify-end gap-2">
           {artifacts}
+          {canSync && (
+            <SyncButton key={JSON.stringify([env, versionId])} env={env} versionId={versionId} />
+          )}
           {writable && pending && (
             <RegisterButton
               key={JSON.stringify([env, versionId, projectId])}

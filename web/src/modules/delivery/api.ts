@@ -687,10 +687,19 @@ export const useVersionScripts = (env: string, versionId: string | undefined, en
     retry: false,
   })
 
+// A version sync can create templates and pending revisions independently.
+export const versionSyncKeys = (env: string) =>
+  [
+    [env, 'apps', 'templates'],
+    [env, 'apps', 'step-types'],
+    [env, 'config', 'k8s-manifests'],
+    [env, 'home', 'attention'],
+  ] as const
+
 export const registerVersionScripts = (
   env: string,
   versionId: string,
-  body: Pick<RegisterVersionScriptsRequest, 'executeUser'> = {},
+  body: Pick<RegisterVersionScriptsRequest, 'executeUser' | 'syncOnly'> = {},
 ) =>
   api.post<VersionScriptsView>(
     envApi(env, `/product-versions/${enc(versionId)}/scripts/register`),

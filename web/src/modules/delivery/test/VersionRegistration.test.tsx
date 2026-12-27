@@ -37,6 +37,7 @@ const calls: URL[] = []
 function mount(
   options: {
     detail?: boolean
+    emptyScripts?: boolean
     permissions?: string[]
     stale?: boolean
     read?: (url: URL, signal: AbortSignal) => Response | Promise<Response>
@@ -63,7 +64,7 @@ function mount(
     id: 'v',
     product: 'qa',
     version: '1',
-    scripts: [script],
+    scripts: options.emptyScripts ? [] : [script],
   })
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     const u = new URL(path, 'http://localhost')
@@ -385,4 +386,52 @@ it('关闭再打开引入表单不复用旧账号', async () => {
   click('开始引入')
   await waitFor(() => expect(posts).toHaveLength(1))
   expect(posts[0].body).not.toHaveProperty('scriptRegistration')
+})
+
+it.each([true, false])(
+  '版本脚本页重试同步时只补本环境模板和清单，无脚本 %s',
+  async (emptyScripts) => {
+    const view = { versionId: 'v', allApproved: true, items: emptyScripts ? [] : [bound] }
+    mount({
+      detail: true,
+      emptyScripts,
+      scripts: () => Response.json(view),
+      write: () => Response.json(view),
+    })
+    fireEvent.click(await screen.findByRole('button', { name: '重试同步模板和清单' }))
+    await waitFor(() => expect(calls.filter((u) => u.pathname === scriptPath)).toHaveLength(2))
+    expect(posts).toEqual([{ path: scriptPath + '/register', body: { syncOnly: true } }])
+    expect(candidates()).toHaveLength(0)
+    expect(screen.queryByText('一键登记全部脚本')).toBeNull()
+    if (!emptyScripts) expect(await screen.findByText('qa-actual')).toBeTruthy()
+  },
+)
+
+it('同步遇到登记状态变化会重新核对，不能自动登记', async () => {
+  mount({
+    detail: true,
+    scripts: () =>
+      Response.json(posts.length ? pending : { ...pending, allApproved: true, items: [bound] }),
+    write: () => fail(409, '请先核对脚本登记状态'),
+  })
+  fireEvent.click(await screen.findByText('重试同步模板和清单'))
+  await screen.findByText('一键登记全部脚本')
+  expect(screen.queryByText('重试同步模板和清单')).toBeNull()
+  expect(posts).toEqual([{ path: scriptPath + '/register', body: { syncOnly: true } }])
+  expect(candidates()).toHaveLength(0)
+})
+
+it.each([
+  { name: '只读', permissions: ['ops.record:read'], row: bound, text: 'qa-actual' },
+  { name: '摘要不一致', permissions, row: { ...bound, sha256: 'changed' }, text: R.statusUnknown },
+  { name: '状态不一致', permissions, row: item, text: R.unregistered },
+])('$name 时不能重试同步', async ({ permissions, row, text }) => {
+  mount({
+    detail: true,
+    permissions,
+    scripts: () => Response.json({ ...pending, allApproved: true, items: [row] }),
+  })
+  await screen.findByText(text)
+  expect(screen.queryByText('重试同步模板和清单')).toBeNull()
+  expect(posts).toHaveLength(0)
 })
