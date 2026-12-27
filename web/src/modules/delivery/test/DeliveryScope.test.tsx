@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from '@/lib/router'
 
+import type { UpdateProjectConfigRequest } from '@/api/schema'
 import { TestShell } from '@/testing/shell'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
@@ -23,7 +24,7 @@ const services = [
   { name: 'p-report', tier: 'M3', dependsOn: ['a-view'] },
   { name: 'root', tier: 'M1' },
 ]
-const writes: { method: string; body: { selectedServices?: string[] } }[] = []
+const writes: { method: string; body: UpdateProjectConfigRequest }[] = []
 function item(name: string, dep?: string, env = 'lab'): PlanItem {
   return {
     id: name + env,
@@ -96,7 +97,7 @@ function mount(
       const body = JSON.parse(String(init.body))
       writes.push({ method, body })
       if (method === 'PATCH' && reject) return reject
-      if (method === 'PATCH') saved = { ...project, selectedServices: body.selectedServices }
+      if (method === 'PATCH') saved = { ...project, ...body }
       return Response.json(saved)
     }
     if (path.endsWith('/projects/test')) return Response.json(mismatch ? project : saved)
@@ -218,6 +219,69 @@ it('部分选择未保存时不能按旧范围生成，保存与回读匹配后�
   ])
   click('生成计划')
   await waitFor(() => expect(writes[1]?.method).toBe('POST'))
+})
+
+const forceBox = () => screen.getByRole<HTMLInputElement>('combobox', { name: '强制重装服务' })
+
+it('补丁升级只从已选服务中指定重装，保存后重新读取，取消后再选不会复活旧重装', async () => {
+  const selectedServices = ['z-core', 'root']
+  mount({ scenario: 'upgrade', selectedServices })
+  fireEvent.keyDown(forceBox(), { key: 'ArrowDown' })
+  const service = await screen.findByRole('option', { name: 'z-core' })
+  expect(screen.queryByRole('option', { name: 'a-view' })).toBeNull()
+  fireEvent.click(service)
+  fireEvent.keyDown(forceBox(), { key: 'Escape' })
+  expect(btn('生成计划').disabled && btn('重新规划').disabled).toBe(true)
+  click('保存选择')
+  await waitFor(() => expect(btn('生成计划').disabled).toBe(false))
+  expect(writes).toEqual([
+    { method: 'PATCH', body: { selectedServices, forceReinstallServices: ['z-core'] } },
+  ])
+  expect(screen.getByRole('button', { name: /z-core$/ })).toBeTruthy()
+  fireEvent.click(check('z-core'))
+  fireEvent.click(check('z-core'))
+  expect(screen.queryByRole('button', { name: /z-core$/ })).toBeNull()
+  click('保存选择')
+  await waitFor(() => expect(btn('生成计划').disabled).toBe(false))
+  expect(writes[1]).toEqual({
+    method: 'PATCH',
+    body: { selectedServices: ['root', 'z-core'], forceReinstallServices: [] },
+  })
+  click('生成计划')
+  await waitFor(() => expect(writes[2]).toEqual({ method: 'POST', body: {} }))
+})
+
+it('补丁升级清空重装后仍读到旧值，保留草稿并允许恢复', async () => {
+  mount({ scenario: 'upgrade', selectedServices: ['root'], forceReinstallServices: ['root'] }, true)
+  fireEvent.keyDown(forceBox(), { key: 'Backspace' })
+  click('保存选择')
+  await screen.findByText(L.mismatch)
+  expect(btn('生成计划').disabled).toBe(true)
+  expect(writes[0].body.forceReinstallServices).toEqual([])
+  expect(screen.queryByRole('button', { name: /root$/ })).toBeNull()
+  click(L.restore)
+  expect(screen.getByRole('button', { name: /root$/ })).toBeTruthy()
+  expect(btn('生成计划').disabled).toBe(false)
+})
+
+it.each([{ planFrozen: true }, { allowedActions: ['replan'] }, { readOnly: true }])(
+  '补丁升级已冻结或无法改计划时只显示已保存重装范围 %j',
+  (overrides) => {
+    mount({
+      scenario: 'upgrade',
+      selectedServices: ['root'],
+      forceReinstallServices: ['root'],
+      ...overrides,
+    })
+    expect(forceBox().disabled && check('root').disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: /保存选择|生成计划/ })).toBeNull()
+    expect(writes).toHaveLength(0)
+  },
+)
+
+it('仅补丁升级提供重装选择', () => {
+  mount()
+  expect(screen.queryByRole('combobox', { name: '强制重装服务' })).toBeNull()
 })
 
 it('PATCH 之后回读不一致仍保留选择并阻止计划', async () => {

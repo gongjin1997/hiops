@@ -12,6 +12,7 @@ import type {
   ParamSuggestion,
   ProjectSummary,
   ServiceRolloutSummary,
+  UpdateProjectConfigRequest,
   VersionScriptsView,
 } from '@/api/schema'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
@@ -342,11 +343,8 @@ export const createProject = (
   },
 ) => api.post<DeliveryProject>(envApi(env, '/delivery/projects'), body, { idempotent: true })
 
-export const updateProjectConfig = (
-  env: string,
-  id: string,
-  body: { selectedServices?: string[]; forceReinstallServices?: string[] },
-) => api.patch<DeliveryProject>(envApi(env, `/delivery/projects/${enc(id)}`), body)
+export const updateProjectConfig = (env: string, id: string, body: UpdateProjectConfigRequest) =>
+  api.patch<DeliveryProject>(envApi(env, `/delivery/projects/${enc(id)}`), body)
 
 export const generateProjectPlan = (env: string, id: string, forceReinstallServices?: string[]) =>
   api.post<DeliveryPlan>(

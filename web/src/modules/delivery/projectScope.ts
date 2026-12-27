@@ -30,52 +30,71 @@ export function outsideDependencies(rows: Edge[]) {
   return Array.from(missing, ([name, deps]) => ({ name, deps: [...deps] }))
 }
 
-export function selectionMatches(selected: string[], stored?: string[]) {
-  const expected = new Set(selected)
+type ScopeChoice = {
+  selectedServices: string[]
+  forceReinstallServices?: string[]
+}
+
+function sameNames(expected: string[], stored: string[] = []) {
+  const names = new Set(expected)
   return (
-    !!stored?.length &&
-    stored.length === expected.size &&
-    new Set(stored).size === expected.size &&
-    stored.every((s) => expected.has(s))
+    stored.length === names.size &&
+    new Set(stored).size === names.size &&
+    stored.every((name) => names.has(name))
   )
 }
 
-// 工程的旧空列表代表默认范围。仅当前工程的未保存草稿可表示“明确取消全部”。
-// 状态放在工程工作台，两处生成计划入口及跨步骤切换共用。
+export function selectionMatches(selected: string[], stored?: string[]) {
+  return !!stored?.length && sameNames(selected, stored)
+}
+
+function matchesScope(choice: ScopeChoice, project: DeliveryProject) {
+  return (
+    selectionMatches(choice.selectedServices, project.selectedServices) &&
+    (choice.forceReinstallServices === undefined ||
+      sameNames(choice.forceReinstallServices, project.forceReinstallServices))
+  )
+}
+
+// 未指定范围默认全选。明确取消全部时保留空草稿，不能提交或生成计划。
+// 服务范围和强制重装共用一份草稿，切换步骤时两处生成计划入口都要检查。
 export function useProjectScope(env: string, id: string) {
   const client = useQueryClient()
-  const [draft, setDraft] = useState<string[] | null>(null)
+  const [draft, setDraft] = useState<ScopeChoice | null>(null)
   const [issue, setIssue] = useState('')
+  const invalidate = [deliveryKeys.prechecks(env, id), deliveryKeys.projects(env)]
   const save = useProjectAction(
     env,
     id,
-    (selectedServices: string[]) => updateProjectConfig(env, id, { selectedServices }),
-    { errorToast: false },
+    (choice: ScopeChoice) => updateProjectConfig(env, id, choice),
+    { errorToast: false, invalidate },
   )
   const generate = useProjectAction(env, id, () => generateProjectPlan(env, id), {
-    invalidate: [deliveryKeys.prechecks(env, id)],
+    invalidate,
     success: msg.delivery.detail.actionDone.plan,
   })
   const busy = save.isPending || generate.isPending
   const blocked = draft !== null || busy
-  const select = (names: string[] | null) => {
+  const select = (choice: ScopeChoice | null) => {
     if (busy) return
     setIssue('')
-    setDraft(names)
+    setDraft(choice)
   }
-  const persist = (names: string[]) => {
+  const persist = (choice: ScopeChoice) => {
+    const names = choice.selectedServices
     if (busy || !names.length || names.some((name) => !name.trim())) return
-    select(names)
-    save.mutate(names, {
+    select(choice)
+    save.mutate(choice, {
       onError: (error) => setIssue(errorText(error)),
       onSuccess: (result) => {
         // useProjectAction 成功后已等待工程详情刷新。两次返回均须对应当前提交。
         const refreshed = client.getQueryData<DeliveryProject>(deliveryKeys.project(env, id))
         if (
-          result.id !== id ||
-          result.envId !== env ||
-          !selectionMatches(names, result.selectedServices) ||
-          !selectionMatches(names, refreshed?.selectedServices)
+          !refreshed ||
+          ![result, refreshed].every(
+            (project) =>
+              project.id === id && project.envId === env && matchesScope(choice, project),
+          )
         ) {
           setIssue(L.mismatch)
           return
@@ -99,10 +118,10 @@ export function useProjectScope(env: string, id: string) {
         ? L.checking
         : draft === null
           ? ''
-          : draft.length
+          : draft.selectedServices.length
             ? L.saveFirst
             : L.emptySelection),
-    error: !!issue || draft?.length === 0,
+    error: !!issue || draft?.selectedServices.length === 0,
     plan: () => {
       if (!blocked) generate.mutate()
     },

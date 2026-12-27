@@ -64,6 +64,7 @@ import {
   EmptyState,
   ErrorState,
   errorContent,
+  Field,
   Form,
   FormDrawer,
   FormModal,
@@ -78,6 +79,7 @@ import {
   SectionTitle,
   SegmentBar,
   Segmented,
+  Select,
   Status,
   StatusDot,
   Tag,
@@ -187,12 +189,23 @@ function SceneConfirmStep({
     [version.data],
   )
   const saved = project.selectedServices
-  const selected = scope.draft ?? (saved?.length ? saved : allNames)
+  const selected = scope.draft?.selectedServices ?? (saved?.length ? saved : allNames)
+  const selectedSet = useMemo(() => new Set(selected), [selected])
+  const forced =
+    project.scenario === 'upgrade'
+      ? (scope.draft?.forceReinstallServices ?? project.forceReinstallServices ?? [])
+      : undefined
   const editable = canWrite && !project.readOnly && !project.planFrozen
-  const hasAll = allNames.length > 0 && allNames.every((name) => selected.includes(name))
+  const hasAll = allNames.length > 0 && allNames.every((name) => selectedSet.has(name))
+  const selectServices = (next: Set<string>) => {
+    scope.select({
+      selectedServices: [...next],
+      forceReinstallServices: forced?.filter((name) => next.has(name)),
+    })
+  }
   const missing = outsideDependencies(
     (version.data?.services ?? [])
-      .filter((sv) => selected.includes(sv.name))
+      .filter((sv) => selectedSet.has(sv.name))
       .map((sv) => ({ serviceName: sv.name, dependsOn: sv.dependsOn })),
   )
 
@@ -213,7 +226,7 @@ function SceneConfirmStep({
     const set = new Set(selected)
     if (set.has(name)) set.delete(name)
     else set.add(name)
-    scope.select([...set])
+    selectServices(set)
   }
 
   if (rollback && projectReadOnly(project)) {
@@ -349,7 +362,7 @@ function SceneConfirmStep({
             <Button
               variant="outline"
               disabled={scope.busy}
-              onClick={() => scope.select(hasAll ? [] : allNames)}
+              onClick={() => selectServices(new Set(hasAll ? [] : allNames))}
             >
               {hasAll ? L.clearAll : D.scene.selectAll}
             </Button>
@@ -377,7 +390,7 @@ function SceneConfirmStep({
                 <Checkbox
                   key={name}
                   disabled={!editable || scope.busy}
-                  checked={selected.includes(name)}
+                  checked={selectedSet.has(name)}
                   onChange={() => toggle(name)}
                 >
                   {name}
@@ -388,18 +401,41 @@ function SceneConfirmStep({
         ))
       )}
 
-      {canWrite && !project.readOnly && (
+      {forced && (editable || forced.length > 0) && (
+        <Field label={L.reinstall} help={L.reinstallHelp}>
+          <Select<string>
+            aria-label={L.reinstall}
+            multiple
+            searchable
+            clearable
+            maxTags={3}
+            placeholder={L.reinstallPlaceholder}
+            disabled={!editable || scope.busy || !selected.length || !allNames.length}
+            options={allNames
+              .filter((name) => selectedSet.has(name))
+              .map((name) => ({ value: name, label: name }))}
+            value={forced}
+            onChange={(names) =>
+              scope.select({ selectedServices: selected, forceReinstallServices: names })
+            }
+          />
+        </Field>
+      )}
+
+      {editable && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-13 text-muted-foreground">
             {selected.length > 0 && D.scene.consequence(selected.length)}
           </span>
           <div className="flex flex-wrap items-center gap-2">
-            {editable && allNames.length > 0 && (
+            {allNames.length > 0 && (
               <Button
                 variant="outline"
                 loading={scope.saving}
                 disabled={!selected.length || scope.busy}
-                onClick={() => scope.persist(selected)}
+                onClick={() =>
+                  scope.persist({ selectedServices: selected, forceReinstallServices: forced })
+                }
               >
                 {D.scene.save}
               </Button>
