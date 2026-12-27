@@ -639,3 +639,101 @@ func TestDeliveryAdvanceConcurrentPostgres(t *testing.T) {
 		})
 	}
 }
+
+func TestDeliveryPlanPersistencePostgres(t *testing.T) {
+	f := newPlanRegistry(t, false)
+	h := f.h
+	f.plan(t, "/plan")
+	planExec(t, h.DB, `CREATE FUNCTION omit_plan_row() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RETURN NULL; END $$`)
+	for _, action := range []string{"/plan", "/actions/replan"} {
+		for _, tc := range []struct{ name, trigger, table string }{
+			{"item", "INSERT ON delivery_v2_plan_items FOR EACH ROW WHEN (NEW.seq=2)", "delivery_v2_plan_items"},
+			{"project", "UPDATE OF plan_digest ON delivery_v2_projects FOR EACH ROW", "delivery_v2_projects"},
+			{"deletion", "DELETE ON delivery_v2_plan_items FOR EACH ROW WHEN (OLD.target_key='obsolete')", "delivery_v2_plan_items"},
+		} {
+			t.Run(action+"/"+tc.name, func(t *testing.T) {
+				if tc.name == "deletion" {
+					// A missing delete must be detected even when there is no
+					// unique-key conflict with the replacement items.
+					planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,env_id,project_id,seq,service_name,target_key,action)
+ VALUES('obsolete',$1,$2,99,'old','obsolete','skip')`, h.EnvID, f.project.ID)
+					defer planExec(t, h.DB, "DELETE FROM delivery_v2_plan_items WHERE project_id=$1 AND id='obsolete'", f.project.ID)
+				}
+				planExec(t, h.DB, "CREATE TRIGGER omit_plan BEFORE "+tc.trigger+" EXECUTE FUNCTION omit_plan_row()")
+				defer planExec(t, h.DB, "DROP TRIGGER omit_plan ON "+tc.table)
+				f.expectRollback(t, action, nil, 500)
+			})
+		}
+	}
+	planExec(t, h.DB, `INSERT INTO delivery_live_inventory
+ (env_id,product,service_name,target_key,target_kind,version,version_id,previous_version,previous_version_id)
+ SELECT env_id,product,service_name,'bulk-'||n||E'\\t组',target_kind,version,version_id,previous_version,previous_version_id
+ FROM delivery_live_inventory CROSS JOIN generate_series(1,62) n WHERE env_id=$1 AND target_key='lab-a'`, h.EnvID)
+	planExec(t, h.DB, `CREATE TABLE plan_statement_count(n int);
+ CREATE FUNCTION count_plan_writes() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN INSERT INTO plan_statement_count VALUES(1); RETURN NULL; END $$;
+ CREATE TRIGGER count_plan AFTER INSERT ON delivery_v2_plan_items FOR EACH STATEMENT EXECUTE FUNCTION count_plan_writes()`)
+	for i, action := range []string{"/plan", "/actions/replan"} {
+		var saved workflow.DeliveryPlan
+		h.API("POST", f.path+action, map[string]any{}, 200, &saved)
+		stored, err := h.Server.WorkflowService().GetPlan(t.Context(), h.EnvID, f.project.ID)
+		if err != nil || len(stored.Items) != 64 || len(saved.Items) != 64 || saved.PlanDigest != workflow.ComputePlanDigest(stored.Product, stored.Scenario, stored.TargetVersionID, stored.Items) {
+			t.Fatalf("saved=%d stored=%d err=%v", len(saved.Items), len(stored.Items), err)
+		}
+		for j, it := range stored.Items {
+			if it.ID != saved.Items[j].ID || it.TargetKey != saved.Items[j].TargetKey || it.Seq != j+1 || it.ScriptName != saved.Items[j].ScriptName {
+				t.Fatalf("row %d did not survive persistence", j)
+			}
+		}
+		var count int
+		if err := h.DB.QueryRowContext(t.Context(), "SELECT count(*) FROM plan_statement_count").Scan(&count); err != nil || count != i+1 {
+			t.Errorf("insert statements=%d want=%d err=%v", count, i+1, err)
+		}
+	}
+}
+
+// A concurrent replan must not mix an old digest with replacement rows.
+func TestDeliveryPlanReadSnapshotPostgres(t *testing.T) {
+	h, _, _ := callbackFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	svc := h.Server.WorkflowService()
+	planExec(t, h.DB, "UPDATE delivery_v2_projects SET plan_digest='old' WHERE id='p'")
+	writer, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Rollback()
+	if _, err := writer.ExecContext(ctx, `LOCK TABLE delivery_v2_plan_items IN ACCESS EXCLUSIVE MODE;
+ UPDATE delivery_v2_projects SET plan_digest='new',plan_frozen=true WHERE id='p';
+ UPDATE delivery_v2_plan_items SET service_name='replacement' WHERE id='i'`); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		p   workflow.DeliveryPlan
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		p, err := svc.GetPlan(ctx, h.EnvID, "p")
+		done <- result{p, err}
+	}()
+	waitForLockWaiterOnTable(t, h.DB, "delivery_v2_plan_items", 8*time.Second)
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	check := func(p workflow.DeliveryPlan, err error, digest, service string, frozen bool) {
+		t.Helper()
+		if err != nil || len(p.Items) != 1 {
+			t.Fatalf("items=%d err=%v", len(p.Items), err)
+		}
+		if p.PlanDigest != digest || p.Frozen != frozen || p.Items[0].ServiceName != service {
+			t.Errorf("digest=%s frozen=%t service=%s, want %s/%t/%s", p.PlanDigest, p.Frozen, p.Items[0].ServiceName, digest, frozen, service)
+		}
+	}
+	before := <-done
+	check(before.p, before.err, "old", "svc", false)
+	after, err := svc.GetPlan(ctx, h.EnvID, "p")
+	check(after, err, "new", "replacement", true)
+}

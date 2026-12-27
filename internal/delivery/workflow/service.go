@@ -327,8 +327,7 @@ func (s *Service) projectSnapshot(ctx context.Context, envID, projectID string, 
 		return Project{}, "", err
 	}
 	defer tx.Rollback()
-	proj, err := scanProjectRow(tx.QueryRowContext(ctx, `SELECT `+projectColumns+`
- FROM delivery_v2_projects WHERE env_id=$1 AND id=$2`, envID, projectID))
+	proj, err := readProjectRow(ctx, tx, envID, projectID)
 	if err != nil {
 		return Project{}, "", err
 	}
@@ -392,296 +391,6 @@ func projectView(ec EvalContext, specs map[string]version.ServiceSpec) Project {
 	proj.RolloutPolicies = ComputeRolloutPolicies(proj.Scenario, proj.PlanItems, specs, ExecutionOverrides{})
 	proj.SkippedRollbackDatabases, proj.Warnings, proj.ReinstallItems = SummarizePlanNotices(proj.Scenario, proj.PlanItems)
 	return proj
-}
-
-// GeneratePlan computes and persists the deterministic delivery plan for a project.
-func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, forceReinstall []string, actorID, actorName, actorType string) (DeliveryPlan, error) {
-	proj, err := s.loadProjectRow(ctx, envID, projectID)
-	if err != nil {
-		return DeliveryPlan{}, err
-	}
-	if err := ValidateProjectCommandState("plan", proj.Status, proj.PlanFrozen); err != nil {
-		return DeliveryPlan{}, err
-	}
-	before := proj
-	old, err := loadPlanItemsWith(ctx, s.DB, envID, projectID)
-	if err != nil {
-		return DeliveryPlan{}, err
-	}
-	for _, it := range old {
-		if it.ExecutionStatus == execution.StatusSucceeded || it.ExecutionStatus == execution.StatusSucceededWithWarnings {
-			return DeliveryPlan{}, &GateError{Status: http.StatusConflict, Message: "已有成功记录，请使用重新规划保留历史"}
-		}
-	}
-	if len(forceReinstall) > 0 {
-		proj.ForceReinstall = forceReinstall
-	}
-	items, pv, err := s.buildPlanItems(ctx, proj)
-	if err != nil {
-		return DeliveryPlan{}, err
-	}
-	targetVerID := proj.TargetVersionID
-	targetVer := proj.TargetVersion
-	if targetVerID == "" && pv.ID != "" && proj.Scenario != ScenarioRollback && proj.Scenario != ScenarioDialingTest {
-		targetVerID = pv.ID
-		targetVer = pv.Version
-	}
-	digest := ComputePlanDigest(proj.Product, proj.Scenario, targetVerID, items)
-	forceJSON, _ := json.Marshal(nonNilSlice(proj.ForceReinstall))
-
-	tx, batch, err := s.beginPlanChange(ctx, before, old, "plan", actorID, actorName, actorType)
-	if err != nil {
-		return DeliveryPlan{}, err
-	}
-	defer tx.Rollback()
-	if err := resolvePlanScripts(ctx, tx, batch, before, items, false, nil); err != nil {
-		return DeliveryPlan{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM delivery_v2_plan_items WHERE project_id=$1 AND env_id=$2`, projectID, envID); err != nil {
-		return DeliveryPlan{}, err
-	}
-	for _, it := range items {
-		depsJSON, _ := json.Marshal(nonNilSlice(it.DependsOn))
-		specJSON, _ := json.Marshal(nonNilMap(it.Spec))
-		diffCatsJSON, _ := json.Marshal(nonNilSlice(it.DiffCategories))
-		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(
- id, project_id, env_id, seq, service_name, target_key, target_kind, action, reinstall, diff_categories,
- from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, script_name,
- manifest_revision_id, render_digest, artifact_ref, artifact_digest, replicas, spec, execution_status, check_status, reason, template_version, plan_issue
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)`,
-			it.ID, projectID, envID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.Reinstall, diffCatsJSON,
-			it.FromVersion, it.ToVersion, it.ToVersionID, it.Tier, depsJSON, it.DeployMode, it.TemplateRef, it.ScriptName,
-			it.ManifestRevisionID, it.RenderDigest, it.ArtifactRef, it.ArtifactDigest, it.Replicas, specJSON, it.ExecutionStatus, it.CheckStatus, it.Reason, it.TemplateVersion, it.PlanIssue,
-		); err != nil {
-			return DeliveryPlan{}, err
-		}
-	}
-	nextStep := "prepare"
-	if proj.Scenario == ScenarioDialingTest {
-		nextStep = "execute"
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
- SET status=$3, current_step=$4, target_version_id=$5, target_version=$6, plan_digest=$7,
-  force_reinstall_services=$8, updated_at=now()
- WHERE env_id=$1 AND id=$2`,
-		envID, projectID, StatusPlanned, nextStep, targetVerID, targetVer, digest, forceJSON,
-	); err != nil {
-		return DeliveryPlan{}, err
-	}
-	execCount, skipCount := countPlanActions(items)
-	if err := s.appendEventTx(ctx, tx, projectID, envID, "plan.generated", "scene_confirm", StatusPlanned,
-		fmt.Sprintf("已生成交付计划（待执行 %d 项，跳过 %d 项，摘要 %s）", execCount, skipCount, shortDigest(digest)), actorID,
-		map[string]any{"planDigest": digest, "executable": execCount, "skipped": skipCount}); err != nil {
-		return DeliveryPlan{}, planWriteError()
-	}
-	if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.plan.generate", projectID, map[string]any{
-		"planDigest": digest,
-		"scenario":   proj.Scenario,
-		"executable": execCount,
-		"skipped":    skipCount,
-	}); err != nil {
-		return DeliveryPlan{}, planWriteError()
-	}
-	if err := tx.Commit(); err != nil {
-		return DeliveryPlan{}, planWriteError()
-	}
-	svcSpecs := s.loadServiceSpecsForPlan(ctx, proj, items, map[string]version.ProductVersion{pv.ID: pv})
-	skippedDBs, planWarnings, reinstallItems := SummarizePlanNotices(proj.Scenario, items)
-	return DeliveryPlan{
-		ProjectID:                projectID,
-		EnvID:                    envID,
-		Product:                  proj.Product,
-		Scenario:                 proj.Scenario,
-		TargetVersionID:          targetVerID,
-		TargetVersion:            targetVer,
-		PlanDigest:               digest,
-		Frozen:                   false,
-		ExecutableCount:          execCount,
-		SkippedCount:             skipCount,
-		SuggestedTimeoutSeconds:  ComputeOverallTimeoutSeconds(proj.Scenario, items, svcSpecs, 0),
-		RolloutPolicies:          ComputeRolloutPolicies(proj.Scenario, items, svcSpecs, ExecutionOverrides{}),
-		SkippedRollbackDatabases: skippedDBs,
-		ReinstallItems:           reinstallItems,
-		Warnings:                 planWarnings,
-		Items:                    items,
-	}, nil
-}
-
-// GetPlan returns the persisted plan preview and canonical digest for a project.
-func (s *Service) GetPlan(ctx context.Context, envID, projectID string) (DeliveryPlan, error) {
-	proj, err := s.loadProjectRow(ctx, envID, projectID)
-	if err != nil {
-		return DeliveryPlan{}, err
-	}
-	items, err := loadPlanItemsWith(ctx, s.DB, envID, projectID)
-	if err != nil {
-		return DeliveryPlan{}, err
-	}
-	execCount, skipCount := countPlanActions(items)
-	svcSpecs := s.loadServiceSpecsForPlan(ctx, proj, items, nil)
-	skippedDBs, planWarnings, reinstallItems := SummarizePlanNotices(proj.Scenario, items)
-	return DeliveryPlan{
-		ProjectID:                projectID,
-		EnvID:                    envID,
-		Product:                  proj.Product,
-		Scenario:                 proj.Scenario,
-		TargetVersionID:          proj.TargetVersionID,
-		TargetVersion:            proj.TargetVersion,
-		PlanDigest:               proj.PlanDigest,
-		Frozen:                   proj.PlanFrozen,
-		ExecutableCount:          execCount,
-		SkippedCount:             skipCount,
-		SuggestedTimeoutSeconds:  ComputeOverallTimeoutSeconds(proj.Scenario, items, svcSpecs, 0),
-		RolloutPolicies:          ComputeRolloutPolicies(proj.Scenario, items, svcSpecs, ExecutionOverrides{}),
-		SkippedRollbackDatabases: skippedDBs,
-		ReinstallItems:           reinstallItems,
-		Warnings:                 planWarnings,
-		Items:                    items,
-	}, nil
-}
-
-// ReplanProject discards non-succeeded plan items while preserving already-succeeded items as
-// historical evidence, regenerates remaining items from live inventory and site planning, and
-// unfreezes the plan back to "planned" status under a FOR UPDATE row lock (任务书 Z5 第 2 条).
-func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, forceReinstall []string, actorID, actorName, actorType string) (DeliveryPlan, error) {
-	preProj, err := s.loadProjectRow(ctx, envID, projectID)
-	if err != nil {
-		return DeliveryPlan{}, err
-	}
-	if err := ValidateProjectCommandState("replan", preProj.Status, preProj.PlanFrozen); err != nil {
-		return DeliveryPlan{}, err
-	}
-	before := preProj
-	existingItems, err := loadPlanItemsWith(ctx, s.DB, envID, projectID)
-	if err != nil {
-		return DeliveryPlan{}, err
-	}
-	if err := checkUnconfirmedItems(existingItems); err != nil {
-		return DeliveryPlan{}, err
-	}
-	if len(forceReinstall) > 0 {
-		preProj.ForceReinstall = forceReinstall
-	}
-	freshItems, pv, err := s.buildPlanItems(ctx, preProj)
-	if err != nil {
-		return DeliveryPlan{}, err
-	}
-	targetVerID := preProj.TargetVersionID
-	targetVer := preProj.TargetVersion
-	if targetVerID == "" && pv.ID != "" && preProj.Scenario != ScenarioRollback && preProj.Scenario != ScenarioDialingTest {
-		targetVerID = pv.ID
-		targetVer = pv.Version
-	}
-
-	tx, batch, err := s.beginPlanChange(ctx, before, existingItems, "replan", actorID, actorName, actorType)
-	if err != nil {
-		return DeliveryPlan{}, err
-	}
-	defer tx.Rollback()
-	if err := lockTerminalProjectRuns(ctx, tx, before, false); err != nil {
-		return DeliveryPlan{}, err
-	}
-	// Keep successful items and their original receipts. A previous run may
-	// be detached only after it can no longer post a pending result.
-	var keptItems []PlanItem
-	succeededKey := map[string]bool{}
-	for _, it := range existingItems {
-		if it.ExecutionStatus == execution.StatusSucceeded || it.ExecutionStatus == execution.StatusSucceededWithWarnings {
-			keptItems = append(keptItems, it)
-			succeededKey[it.ServiceName+"|"+it.TargetKey] = true
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM delivery_v2_plan_items
- WHERE project_id=$1 AND env_id=$2 AND execution_status NOT IN ('succeeded','succeeded_with_warnings')`, projectID, envID); err != nil {
-		return DeliveryPlan{}, err
-	}
-
-	// Keep original IDs, sequence numbers and execution receipts untouched.
-	seq := 0
-	for _, kept := range keptItems {
-		seq = max(seq, kept.Seq)
-	}
-	allItems := keptItems
-	for _, fresh := range freshItems {
-		if succeededKey[fresh.ServiceName+"|"+fresh.TargetKey] {
-			continue
-		}
-		seq++
-		fresh.Seq = seq
-		if fresh.ID == "" {
-			fresh.ID = store.UID()
-		}
-		depsJSON, _ := json.Marshal(nonNilSlice(fresh.DependsOn))
-		specJSON, _ := json.Marshal(nonNilMap(fresh.Spec))
-		diffCatsJSON, _ := json.Marshal(nonNilSlice(fresh.DiffCategories))
-		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(
- id, project_id, env_id, seq, service_name, target_key, target_kind, action, reinstall, diff_categories,
- from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, script_name,
- manifest_revision_id, render_digest, artifact_ref, artifact_digest, replicas, spec, execution_status, check_status, reason, template_version, plan_issue
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)`,
-			fresh.ID, projectID, envID, fresh.Seq, fresh.ServiceName, fresh.TargetKey, fresh.TargetKind, fresh.Action, fresh.Reinstall, diffCatsJSON,
-			fresh.FromVersion, fresh.ToVersion, fresh.ToVersionID, fresh.Tier, depsJSON, fresh.DeployMode, fresh.TemplateRef, fresh.ScriptName,
-			fresh.ManifestRevisionID, fresh.RenderDigest, fresh.ArtifactRef, fresh.ArtifactDigest, fresh.Replicas, specJSON, fresh.ExecutionStatus, fresh.CheckStatus, fresh.Reason, fresh.TemplateVersion, fresh.PlanIssue,
-		); err != nil {
-			return DeliveryPlan{}, err
-		}
-		allItems = append(allItems, fresh)
-	}
-
-	if err := resolvePlanScripts(ctx, tx, batch, before, allItems, false, nil); err != nil {
-		return DeliveryPlan{}, err
-	}
-	digest := ComputePlanDigest(preProj.Product, preProj.Scenario, targetVerID, allItems)
-	forceJSON, _ := json.Marshal(nonNilSlice(preProj.ForceReinstall))
-	nextStep := "prepare"
-	if preProj.Scenario == ScenarioDialingTest {
-		nextStep = "execute"
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
- SET status=$3, plan_frozen=false, current_step=$4, target_version_id=$5, target_version=$6,
-     plan_digest=$7, force_reinstall_services=$8, execution_run_id='', verify_run_id='', updated_at=now()
- WHERE env_id=$1 AND id=$2`,
-		envID, projectID, StatusPlanned, nextStep, targetVerID, targetVer, digest, forceJSON,
-	); err != nil {
-		return DeliveryPlan{}, err
-	}
-	execCount, skipCount := countPlanActions(allItems)
-	if err := s.appendEventTx(ctx, tx, projectID, envID, "plan.replanned", nextStep, StatusPlanned,
-		fmt.Sprintf("已重新规划交付计划（保留已完成 %d 项，当前待执行 %d 项，摘要 %s）", len(keptItems), execCount, shortDigest(digest)), actorID,
-		map[string]any{"planDigest": digest, "keptSucceeded": len(keptItems), "executable": execCount, "skipped": skipCount}); err != nil {
-		return DeliveryPlan{}, planWriteError()
-	}
-	if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.plan.replan", projectID, map[string]any{
-		"planDigest":    digest,
-		"keptSucceeded": len(keptItems),
-		"executable":    execCount,
-		"skipped":       skipCount,
-	}); err != nil {
-		return DeliveryPlan{}, planWriteError()
-	}
-	if err := tx.Commit(); err != nil {
-		return DeliveryPlan{}, planWriteError()
-	}
-	svcSpecs := s.loadServiceSpecsForPlan(ctx, preProj, allItems, map[string]version.ProductVersion{pv.ID: pv})
-	skippedDBs, planWarnings, reinstallItems := SummarizePlanNotices(preProj.Scenario, allItems)
-	return DeliveryPlan{
-		ProjectID:                projectID,
-		EnvID:                    envID,
-		Product:                  preProj.Product,
-		Scenario:                 preProj.Scenario,
-		TargetVersionID:          targetVerID,
-		TargetVersion:            targetVer,
-		PlanDigest:               digest,
-		Frozen:                   false,
-		ExecutableCount:          execCount,
-		SkippedCount:             skipCount,
-		SuggestedTimeoutSeconds:  ComputeOverallTimeoutSeconds(preProj.Scenario, allItems, svcSpecs, 0),
-		RolloutPolicies:          ComputeRolloutPolicies(preProj.Scenario, allItems, svcSpecs, ExecutionOverrides{}),
-		SkippedRollbackDatabases: skippedDBs,
-		ReinstallItems:           reinstallItems,
-		Warnings:                 planWarnings,
-		Items:                    allItems,
-	}, nil
 }
 
 // StartExecution enforces ALL backend gates (row-locked state transition, precheck gate,
@@ -1289,6 +998,10 @@ func writePlanRows(ctx context.Context, tx *sql.Tx, expected int, query string, 
 	if err != nil {
 		return err
 	}
+	return checkPlanRows(result, expected)
+}
+
+func checkPlanRows(result sql.Result, expected int) error {
 	written, err := result.RowsAffected()
 	if err != nil {
 		return err
@@ -2424,7 +2137,11 @@ FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 FOR UPDATE`, envID, projectI
 }
 
 func (s *Service) loadProjectRow(ctx context.Context, envID, projectID string) (Project, error) {
-	row := s.DB.QueryRowContext(ctx, `SELECT `+projectColumns+`
+	return readProjectRow(ctx, s.DB, envID, projectID)
+}
+
+func readProjectRow(ctx context.Context, q queryRunner, envID, projectID string) (Project, error) {
+	row := q.QueryRowContext(ctx, `SELECT `+projectColumns+`
 FROM delivery_v2_projects WHERE env_id=$1 AND id=$2`, envID, projectID)
 	return scanProjectRow(row)
 }
