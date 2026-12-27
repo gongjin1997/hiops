@@ -1741,3 +1741,60 @@ func TestDeliveryRetryHostGatePostgres(t *testing.T) {
 		})
 	}
 }
+
+// Rows can share a version but never share a source identity. A change to
+// one target while the registry is busy must roll back the whole replan.
+func TestDeliveryRollbackSourcesPostgres(t *testing.T) {
+	f := newPlanRegistry(t, false)
+	h := f.h
+	planExec(t, h.DB, `INSERT INTO delivery_live_inventory
+ (env_id,product,service_name,target_key,target_kind,version,version_id,previous_version,previous_version_id)
+ SELECT env_id,product,service_name,'cluster,'||n,target_kind,version,
+ CASE WHEN n=2 THEN '' ELSE version_id END,
+ CASE WHEN n=3 THEN '' ELSE previous_version END,
+ CASE WHEN n=4 THEN '' ELSE previous_version_id END
+ FROM delivery_live_inventory CROSS JOIN generate_series(1,64) n WHERE env_id=$1 AND target_key='lab-a'`, h.EnvID)
+	var p workflow.DeliveryPlan
+	h.API("POST", f.path+"/plan", map[string]any{}, 200, &p)
+	if len(p.Items) != 66 || p.ExecutableCount != 66 {
+		t.Fatalf("items=%d executable=%d", len(p.Items), p.ExecutableCount)
+	}
+	for _, it := range p.Items {
+		want := f.versions[0].ID
+		if it.TargetKey == "lab-b" {
+			want = f.versions[1].ID
+		}
+		if it.ToVersionID != want || it.Action != workflow.ActionRollback || it.TargetKind != "host" {
+			t.Fatalf("incorrect previous version for %s", it.TargetKey)
+		}
+	}
+	for _, tc := range []struct{ name, change string }{
+		{"kind", "target_kind='container'"},
+		{"label", "previous_version='not-the-previous'"},
+		{"priorID", "previous_version_id='wrong-id'"},
+		{"current", "version='changed'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer planExec(t, h.DB, `UPDATE delivery_live_inventory SET target_kind='host',version=$1,previous_version=$2,previous_version_id=$3
+ WHERE target_key='cluster,64'`, f.versions[2].Version, f.versions[0].Version, f.versions[0].ID)
+			var before string
+			codes := f.behindWriter(t, h, "/actions/replan", 1, func() {
+				planExec(t, h.DB, "UPDATE delivery_live_inventory SET "+tc.change+" WHERE target_key='cluster,64'")
+				before = planState(t, h)
+			})
+			if codes[0] != 409 || before != planState(t, h) {
+				t.Fatalf("changed source accepted or partial write: %v", codes)
+			}
+		})
+	}
+	t.Run("missing", func(t *testing.T) {
+		var before string
+		codes := f.behindWriter(t, h, "/actions/replan", 1, func() {
+			planExec(t, h.DB, "DELETE FROM delivery_live_inventory WHERE target_key='cluster,64'")
+			before = planState(t, h)
+		})
+		if codes[0] != 409 || before != planState(t, h) {
+			t.Fatalf("missing source accepted or partial write: %v", codes)
+		}
+	})
+}

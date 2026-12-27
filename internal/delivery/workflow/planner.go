@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -119,10 +120,10 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	if err != nil {
 		return nil, version.ProductVersion{}, err
 	}
-	liveByKey := make(map[string]site.LiveInventoryEntry, len(liveEntries))
+	liveByKey := make(map[instanceKey]site.LiveInventoryEntry, len(liveEntries))
 	liveBySvc := make(map[string][]site.LiveInventoryEntry)
 	for _, e := range liveEntries {
-		liveByKey[e.ServiceName+"|"+e.TargetKey] = e
+		liveByKey[instanceKey{e.ServiceName, e.TargetKey}] = e
 		liveBySvc[e.ServiceName] = append(liveBySvc[e.ServiceName], e)
 	}
 
@@ -132,8 +133,9 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	if targetPV.ID != "" {
 		verCache[targetPV.ID] = targetPV
 	}
+	unavailable := map[string]bool{}
 	loadVersionCached := func(verID string) (version.ProductVersion, bool) {
-		if verID == "" {
+		if verID == "" || unavailable[verID] {
 			return version.ProductVersion{}, false
 		}
 		if pv, ok := verCache[verID]; ok {
@@ -141,6 +143,9 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		}
 		pv, gerr := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, verID)
 		if gerr != nil {
+			if errors.Is(gerr, sql.ErrNoRows) {
+				unavailable[verID] = true
+			}
 			return version.ProductVersion{}, false
 		}
 		verCache[verID] = pv
@@ -220,6 +225,30 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 
 	// Index artifacts & scripts of target version by service for digest calculation.
 	serviceArtifactDigest := computeVersionServiceDigests(targetPV)
+	digests := map[string]map[string]string{targetPV.ID: serviceArtifactDigest}
+	// Only legacy entries need a unique lookup by label. An explicit
+	// ID always wins and must agree with any supplied label.
+	legacyPrevious := map[string]string{}
+	previousVersion := func(live site.LiveInventoryEntry) (version.ProductVersion, bool) {
+		id := live.PreviousVersionID
+		if id == "" {
+			var ok bool
+			id, ok = legacyPrevious[live.PreviousVersion]
+			if !ok {
+				var err error
+				id, err = s.instanceVersionID(ctx, proj.EnvID, proj.Product, "", live.PreviousVersion)
+				if err != nil {
+					return version.ProductVersion{}, false
+				}
+				legacyPrevious[live.PreviousVersion] = id
+			}
+		}
+		pv, ok := loadVersionCached(id)
+		if !ok || pv.Product != proj.Product || live.PreviousVersion != "" && live.PreviousVersion != pv.Version {
+			return version.ProductVersion{}, false
+		}
+		return pv, true
+	}
 	orderedServices := OrderServicesByTierAndDAG(candidateServices, proj.Scenario == ScenarioRollback)
 
 	// Precompute version diff sets & diff categories for upgrade scenario (from liveVersionID -> changed services, B14).
@@ -298,7 +327,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 
 		for _, tgt := range targets {
 			seq++
-			live, hasLive := liveByKey[svc.Name+"|"+tgt.key]
+			live, hasLive := liveByKey[instanceKey{svc.Name, tgt.key}]
 			item := PlanItem{
 				ID:              store.UID(),
 				ProjectID:       proj.ID,
@@ -470,10 +499,9 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 						item.Reason = "无可回滚的版本"
 						break
 					}
-					prevID, perr := s.instanceVersionID(ctx, proj.EnvID, proj.Product, live.PreviousVersionID, live.PreviousVersion)
-					prevPV, ok := loadVersionCached(prevID)
-					if perr != nil || !ok {
-						if isDatabaseSvc(svc, tgt.kind, live.VersionID, prevID) {
+					prevPV, ok := previousVersion(live)
+					if !ok {
+						if isDatabaseSvc(svc, tgt.kind, live.VersionID, prevPV.ID) {
 							item.TargetKind = "database"
 							item.Action, item.ExecutionStatus, item.CheckStatus = ActionSkip, "skipped", "passed"
 							item.Reason = databaseSkipPrefix + "上一版本不存在或无法唯一确定"
@@ -491,7 +519,11 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					break
 				}
 
-				prevDigests := computeVersionServiceDigests(rbTargetPV)
+				prevDigests := digests[rbTargetPV.ID]
+				if prevDigests == nil {
+					prevDigests = computeVersionServiceDigests(rbTargetPV)
+					digests[rbTargetPV.ID] = prevDigests
+				}
 				item.Action = ActionRollback
 				item.ToVersion = rbTargetPV.Version
 				item.ToVersionID = rbTargetPV.ID

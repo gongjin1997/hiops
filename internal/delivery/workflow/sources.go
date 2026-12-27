@@ -16,6 +16,8 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+
+	"github.com/lib/pq"
 )
 
 func missingServiceWarning(name string) string {
@@ -212,9 +214,12 @@ func (s *Service) beginPlanChange(ctx context.Context, before Project, old []Pla
 // executable plan items select versions (including live removal sources).
 func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegistration, p Project, items []PlanItem, verifyOnly bool, cache map[string]version.ProductVersion) error {
 	var ids []string
-	for _, it := range items {
+	seen := map[string]bool{}
+	var rollback []*PlanItem
+	for i := range items {
+		it := &items[i]
 		// D-11: a row the planner marked cannot run, so it registers no script.
-		if !needsExecution(it) || it.PlanIssue != "" {
+		if !needsExecution(*it) || it.PlanIssue != "" {
 			continue
 		}
 		if it.EnvID != p.EnvID || it.ProjectID != p.ID || it.ToVersionID == "" {
@@ -223,7 +228,7 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 		if it.Action == ActionRemove && it.ScriptName == "" {
 			// Manual removal is evidence only. Validate the live source even
 			// though it has no executable script to register.
-			if err := lockSourceTx(ctx, tx, p, it, it.ToVersionID, it.ArtifactDigest); err != nil {
+			if err := lockSourceTx(ctx, tx, p, *it, it.ToVersionID, it.ArtifactDigest); err != nil {
 				return err
 			}
 			if err := batch.CheckSource(ctx, p.Product, it.ToVersionID, it.ToVersion); err != nil {
@@ -231,7 +236,13 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 			}
 			continue
 		}
-		ids = append(ids, it.ToVersionID)
+		if !seen[it.ToVersionID] {
+			seen[it.ToVersionID] = true
+			ids = append(ids, it.ToVersionID)
+		}
+		if it.Action == ActionRollback && !isDatabaseRollback(*it) {
+			rollback = append(rollback, it)
+		}
 	}
 	if len(ids) == 0 {
 		return nil
@@ -254,11 +265,6 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 				return planChanged()
 			}
 		}
-		if it.Action == ActionRollback && !isDatabaseRollback(it) {
-			if err := checkRollbackSource(ctx, tx, batch, p, it); err != nil {
-				return err
-			}
-		}
 		if it.Action == ActionRemove && cache == nil {
 			if err := lockSourceTx(ctx, tx, p, it, pv.ID, it.ArtifactDigest); err != nil {
 				return err
@@ -268,34 +274,77 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 			cache[it.ToVersionID] = pv
 		}
 	}
-	return nil
+	return checkRollbackSources(ctx, tx, batch, p, rollback)
 }
 
-func checkRollbackSource(ctx context.Context, tx *sql.Tx, batch *version.PlanRegistration, p Project, it PlanItem) error {
-	var id, ver, priorID, prior string
-	err := tx.QueryRowContext(ctx, `SELECT version_id,version,previous_version_id,previous_version FROM delivery_live_inventory
- WHERE env_id=$1 AND product=$2 AND service_name=$3 AND target_key=$4 FOR SHARE`, p.EnvID, p.Product, it.ServiceName, it.TargetKey).Scan(&id, &ver, &priorID, &prior)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return planWriteError()
-	}
-	if err != nil || ver != it.FromVersion {
-		return staleSource(it, "回滚来源已改变")
-	}
-	if err := batch.CheckSource(ctx, p.Product, id, ver); err != nil {
-		return registrationGate(err)
-	}
-	if p.TargetVersionID != "" {
-		if it.ToVersionID != p.TargetVersionID {
-			return planChanged()
-		}
+// Lock only the live rows that made it into this rollback, in stable
+// order. Versions may be shared by many instances. Their ledger entries,
+// including the previous versions, must still be checked one by one.
+func checkRollbackSources(ctx context.Context, tx *sql.Tx, batch *version.PlanRegistration, p Project, items []*PlanItem) error {
+	if len(items) == 0 {
 		return nil
 	}
-	if priorID == "" && prior == "" || priorID != "" && priorID != it.ToVersionID || prior != "" && prior != it.ToVersion {
-		return staleSource(it, "上一版本已改变")
+	services, targets := make(pq.StringArray, len(items)), make(pq.StringArray, len(items))
+	for i, it := range items {
+		services[i], targets[i] = it.ServiceName, it.TargetKey
 	}
-	if priorID == "" {
-		if err := batch.CheckSource(ctx, p.Product, "", prior); err != nil {
+	rows, err := tx.QueryContext(ctx, `SELECT service_name,target_key,target_kind,version_id,version,previous_version_id,previous_version
+ FROM delivery_live_inventory WHERE env_id=$1 AND product=$2
+ AND (service_name,target_key) IN (SELECT * FROM unnest($3::text[], $4::text[]))
+ ORDER BY service_name,target_key FOR SHARE`, p.EnvID, p.Product, services, targets)
+	if err != nil {
+		return planWriteError()
+	}
+	defer rows.Close()
+	type source struct {
+		kind              string
+		current, previous planVersionRef
+	}
+	locked := make(map[instanceKey]source, len(items))
+	for rows.Next() {
+		var k instanceKey
+		var v source
+		if err := rows.Scan(&k.service, &k.target, &v.kind, &v.current.id, &v.current.label, &v.previous.id, &v.previous.label); err != nil {
+			return planWriteError()
+		}
+		locked[k] = v
+	}
+	if err := rows.Err(); err != nil {
+		return planWriteError()
+	}
+	checked := map[planVersionRef]bool{}
+	check := func(ref planVersionRef) error {
+		if checked[ref] {
+			return nil
+		}
+		if err := batch.CheckSource(ctx, p.Product, ref.id, ref.label); err != nil {
 			return registrationGate(err)
+		}
+		checked[ref] = true
+		return nil
+	}
+	for _, it := range items {
+		v, ok := locked[instanceKey{it.ServiceName, it.TargetKey}]
+		if !ok || v.current.label != it.FromVersion || v.kind != it.TargetKind {
+			return staleSource(*it, "回滚来源已改变")
+		}
+		if err := check(v.current); err != nil {
+			return err
+		}
+		if p.TargetVersionID != "" {
+			if it.ToVersionID != p.TargetVersionID {
+				return planChanged()
+			}
+			continue
+		}
+		prev := v.previous
+		if prev == (planVersionRef{}) || prev.id != "" && prev.id != it.ToVersionID || prev.label != "" && prev.label != it.ToVersion {
+			return staleSource(*it, "上一版本已改变")
+		}
+		if prev.id == "" {
+			if err := check(prev); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

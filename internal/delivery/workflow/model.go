@@ -161,6 +161,11 @@ type ProjectSummary struct {
 	AcceptBlocker    string `json:"acceptBlocker,omitempty"`
 }
 
+// The database uses separate columns. A separator inside a name or target
+// must never make two instances share an inventory record.
+type instanceKey struct{ service, target string }
+type planVersionRef struct{ id, label string }
+
 // PlanItem describes one planned service-instance action derived from scenario x version x inventory x site plan.
 type PlanItem struct {
 	ID                 string            `json:"id" label:"计划项编号"`

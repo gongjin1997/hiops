@@ -147,15 +147,14 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 // Retain the original order and sequence of successful rows, including
 // gaps. New work starts after the largest retained sequence.
 func retainPlanHistory(kept, fresh []PlanItem) []PlanItem {
-	type key struct{ service, target string }
-	done := make(map[key]bool, len(kept))
+	done := make(map[instanceKey]bool, len(kept))
 	seq := 0
 	for _, it := range kept {
-		done[key{it.ServiceName, it.TargetKey}] = true
+		done[instanceKey{it.ServiceName, it.TargetKey}] = true
 		seq = max(seq, it.Seq)
 	}
 	for _, it := range fresh {
-		if done[key{it.ServiceName, it.TargetKey}] {
+		if done[instanceKey{it.ServiceName, it.TargetKey}] {
 			continue
 		}
 		seq++

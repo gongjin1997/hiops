@@ -140,10 +140,8 @@ func (d verificationDetails) status(expected int) string {
 	return "running"
 }
 
-type verifyKey struct{ service, target string }
-
 type verifyItem struct {
-	verifyKey
+	instanceKey
 	id, kind, versionID, version, status string
 	details                              verificationDetails
 }
@@ -166,9 +164,9 @@ type verifyEvent struct {
 // The kernel shares a step (including its full target list) across its
 // receipts. Parse it once. Group reads by plan key, but keep the original
 // order for recording checks and publishing intermediate status events.
-func verificationInputs(proj Project, run *execution.Run, items []execution.TerminalTarget) ([]verifyRecord, map[verifyKey]*verifyItem) {
+func verificationInputs(proj Project, run *execution.Run, items []execution.TerminalTarget) ([]verifyRecord, map[instanceKey]*verifyItem) {
 	records := make([]verifyRecord, 0, len(items))
-	plans := make(map[verifyKey]*verifyItem, len(items))
+	plans := make(map[instanceKey]*verifyItem, len(items))
 	metas := make(map[*execution.Step]*verifyStepInputMeta)
 	for _, it := range items {
 		step, tgt := it.Step, it.Target
@@ -193,10 +191,10 @@ func verificationInputs(proj Project, run *execution.Run, items []execution.Term
 		if service == "" || label != "" && label != proj.Product && label != service {
 			continue
 		}
-		key := verifyKey{service, tgt.TargetKey}
+		key := instanceKey{service, tgt.TargetKey}
 		item := plans[key]
 		if item == nil {
-			item = &verifyItem{verifyKey: key}
+			item = &verifyItem{instanceKey: key}
 			plans[key] = item
 		}
 		records = append(records, verifyRecord{item, meta, tgt})
@@ -204,7 +202,7 @@ func verificationInputs(proj Project, run *execution.Run, items []execution.Term
 	return records, plans
 }
 
-func lockVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, plans map[verifyKey]*verifyItem) error {
+func lockVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, plans map[instanceKey]*verifyItem) error {
 	const base = `SELECT i.service_name,i.target_key,i.id,i.target_kind,i.to_version_id,i.to_version,i.check_details
  FROM delivery_v2_plan_items i WHERE i.env_id=$1 AND i.project_id=$2 AND i.action NOT IN ('skip','remove')
  AND NOT (i.waived AND i.execution_status='skipped') AND `
@@ -243,7 +241,7 @@ func lockVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, plans map[
 		if v.versionID == "" && v.version == "" {
 			v.versionID, v.version = proj.TargetVersionID, proj.TargetVersion
 		}
-		*plans[v.verifyKey] = v
+		*plans[v.instanceKey] = v
 	}
 	return rows.Err()
 }
