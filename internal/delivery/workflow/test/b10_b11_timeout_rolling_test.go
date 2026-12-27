@@ -394,7 +394,7 @@ WHERE s.run_id=$1 AND s.executor_type='script' ORDER BY t.ordinal ASC`, startedR
 
 	// ---- Case 3: Manifest batchSize=2 runs 2 hosts per batch (batch_index 0,0,1,1) ----
 	art130 := "order-api-1.3.0\n"
-	sc130 := "#!/bin/sh\nset -eu\necho ok-1.3.0\n"
+	sc130 := fmt.Sprintf("#!/bin/sh\nset -eu\nprintf '%%s\\n' \"$HIOPS_FROM_VERSION\" > %s/from-$HIOPS_HOST\necho ok-1.3.0\n", markerDir)
 	rel130 := writeManifestFixture(t, h.KitRoot, "b11/1.3.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b11-prod",
@@ -433,6 +433,18 @@ WHERE s.run_id=$1 AND s.executor_type='script' ORDER BY t.ordinal ASC`, startedR
 	settledB2 := waitProjectSettled(t, h, pB2.ID, 45*time.Second)
 	if settledB2.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("B11 Case 3: batchSize=2 upgrade failed: %+v", settledB2.PlanItems)
+	}
+	// Only the first host got 1.2.0 in case 2. All four still share
+	// one upgrade step, but their scripts must see different sources.
+	for i, host := range hosts {
+		want := v110.Version
+		if i == 0 {
+			want = v120.Version
+		}
+		got, err := os.ReadFile(filepath.Join(markerDir, "from-"+host))
+		if err != nil || strings.TrimSpace(string(got)) != want {
+			t.Errorf("HIOPS_FROM_VERSION for %s = %q, want %q (err=%v)", host, string(got), want, err)
+		}
 	}
 	bRows, err := h.DB.QueryContext(ctx, `SELECT batch_index FROM exec_targets t JOIN exec_steps s ON s.id=t.step_id
 WHERE s.run_id=$1 AND s.executor_type='script' ORDER BY ordinal ASC`, startedB2.ExecutionRunID)
@@ -809,5 +821,68 @@ func TestDeliveryRetryRunChangePostgres(t *testing.T) {
 	if !ok || gate.Status != 409 || len(gate.Violations) != 1 || gate.Violations[0].Code != "retry_requires_reconciliation" ||
 		gate.Violations[0].Target != first.ExecutionRunID || want != planState(t, h) {
 		t.Fatal("a queued request followed the replacement run or lost the original reference")
+	}
+}
+
+// The rolling step is shared, but each host retains its own source for
+// both an in-place retry and a retry taking a fresh parameter snapshot.
+func TestDeliveryMixedScriptSourcesPostgres(t *testing.T) {
+	for _, latest := range []bool{false, true} {
+		t.Run(fmt.Sprintf("latest=%t", latest), func(t *testing.T) {
+			f := newPlanRegistry(t, false)
+			h := f.h
+			planExec(t, h.DB, `UPDATE delivery_live_inventory SET version=$1,version_id=$2,previous_version=$3,previous_version_id=$4
+ WHERE target_key='lab-b'`, f.versions[1].Version, f.versions[1].ID, f.versions[0].Version, f.versions[0].ID)
+			f.register(t, 0, "lab-runner")
+			h.API("POST", f.path+"/plan", map[string]any{}, 200, nil)
+			f.stageAdmission(t)
+			var start workflow.Project
+			h.API("POST", f.path+"/actions/start", map[string]any{}, 202, &start)
+			check := func(p workflow.Project) string {
+				t.Helper()
+				if len(p.PlanItems) != 2 || p.PlanItems[0].ExecutionStepID == "" || p.PlanItems[0].ExecutionStepID != p.PlanItems[1].ExecutionStepID {
+					t.Fatal("expected a merged script")
+				}
+				var raw string
+				err := h.DB.QueryRowContext(t.Context(), `SELECT input_json FROM exec_steps WHERE id=$1`, p.PlanItems[0].ExecutionStepID).Scan(&raw)
+				var input workflow.ScriptSourceVersions
+				if err != nil || json.Unmarshal([]byte(raw), &input) != nil {
+					t.Fatal("script input missing", err)
+				}
+				for host, want := range map[string]string{"lab-a": "2.0", "lab-b": "1.1"} {
+					if got, ok := input.VersionForHost(host); !ok || got != want {
+						t.Fatalf("source on %s: %q, want %q", host, got, want)
+					}
+				}
+				if _, ok := input.VersionForHost("other"); ok {
+					t.Fatal("unrelated host received a source")
+				}
+				return raw
+			}
+			original := check(start)
+			failRollingAttempt(t, h, start)
+			step := start.PlanItems[0].ExecutionStepID
+			body := map[string]any{"useLatestParams": latest}
+			for _, mutation := range []string{
+				`input_json #- '{fromVersionByHost,lab-b}'`,
+				`jsonb_set(input_json,'{fromVersionByHost,lab-b}','"2.0"')`,
+				`input_json || '{"fromVersion":"2.0"}'`,
+			} {
+				planExec(t, h.DB, "UPDATE exec_steps SET input_json="+mutation+" WHERE id=$1", step)
+				before := planState(t, h)
+				resp := h.DoRaw("POST", f.path+"/actions/retry", body, nil)
+				resp.Body.Close()
+				if resp.StatusCode != 409 || before != planState(t, h) {
+					t.Fatalf("changed source: %d", resp.StatusCode)
+				}
+				planExec(t, h.DB, "UPDATE exec_steps SET input_json=$1::jsonb WHERE id=$2", original, step)
+			}
+			var retry workflow.Project
+			h.API("POST", f.path+"/actions/retry", body, 202, &retry)
+			check(retry)
+			if (retry.ExecutionRunID == start.ExecutionRunID) == latest {
+				t.Fatal("wrong retry path")
+			}
+		})
 	}
 }

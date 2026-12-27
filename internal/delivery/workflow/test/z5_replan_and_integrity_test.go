@@ -1262,7 +1262,7 @@ func (f planRegistryFixture) checkReuse(t *testing.T, id string, code int, runSt
 }
 
 func TestPlanRegistrationReusePostgres(t *testing.T) {
-	t.Run("scriptVersionAndLegacy", func(t *testing.T) {
+	t.Run("scriptVersionAndAction", func(t *testing.T) {
 		f := newPlanRegistry(t, false)
 		id := f.failedRun(t)
 		var count int
@@ -1271,19 +1271,19 @@ func TestPlanRegistrationReusePostgres(t *testing.T) {
  WHERE i.execution_id=$1 AND s.executor_type='script' AND s.input_json->>'versionId'=i.to_version_id`, id).Scan(&count); err != nil || count != 2 {
 			t.Errorf("two instances of one service require distinct script version bindings, got %d, err=%v", count, err)
 		}
-		planExec(t, f.h.DB, `UPDATE exec_steps SET input_json=input_json||'{"versionId":"another-version"}'::jsonb
- WHERE run_id=$1 AND executor_type='script'`, id)
-		before := planState(t, f.h)
-		f.checkReuse(t, id, 409, "failed", "failed")
-		if before != planState(t, f.h) {
-			t.Fatal("different script version changed the failed run")
+		planExec(t, f.h.DB, `CREATE TABLE retry_script_inputs AS SELECT id,input_json FROM exec_steps WHERE run_id=$1 AND executor_type='script'`, id)
+		for _, field := range []string{"versionId", "version", "action", "scriptName", "scriptType", "scriptDigest", "serviceName", "fromVersion", "paramSnapshotId"} {
+			for _, change := range []string{"remove", "replace"} {
+				planExec(t, f.h.DB, `UPDATE exec_steps s SET input_json=CASE WHEN $2='remove' THEN original.input_json-$1::text
+ ELSE jsonb_set(original.input_json,ARRAY[$1::text],'"different"') END FROM retry_script_inputs original WHERE original.id=s.id`, field, change)
+				before := planState(t, f.h)
+				f.checkReuse(t, id, 409, "failed", "failed")
+				if before != planState(t, f.h) {
+					t.Fatalf("%s %s changed the failed run", change, field)
+				}
+			}
 		}
-		// Older steps only stored the display version and script binding.
-		planExec(t, f.h.DB, `UPDATE exec_steps SET input_json=(input_json-'versionId')||'{"version":"0.0"}'::jsonb
- WHERE run_id=$1 AND executor_type='script'`, id)
-		f.checkReuse(t, id, 409, "failed", "failed")
-		planExec(t, f.h.DB, `UPDATE exec_steps s SET input_json=jsonb_set(s.input_json,'{version}',to_jsonb(i.to_version))
- FROM delivery_v2_plan_items i WHERE s.run_id=$1 AND s.executor_type='script' AND s.id=i.execution_step_id`, id)
+		planExec(t, f.h.DB, `UPDATE exec_steps s SET input_json=original.input_json FROM retry_script_inputs original WHERE original.id=s.id`)
 		f.checkReuse(t, id, 202, "running", "running")
 	})
 	t.Run("kernelRefusalNeverFallsBack", func(t *testing.T) {

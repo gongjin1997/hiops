@@ -441,10 +441,10 @@ WHERE project_id=$1 AND id=$2 AND name=$3 AND disabled_at IS NULL AND retired_at
 
 func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
-		ServiceName     string            `json:"serviceName"`
-		VersionID       string            `json:"versionId"`
-		Version         string            `json:"version"`
-		FromVersion     string            `json:"fromVersion"`
+		ServiceName string `json:"serviceName"`
+		VersionID   string `json:"versionId"`
+		Version     string `json:"version"`
+		workflow.ScriptSourceVersions
 		Action          string            `json:"action"`
 		ArtifactDir     string            `json:"artifactDir"`
 		ParamSnapshotID string            `json:"paramSnapshotId"`
@@ -472,6 +472,10 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		return execution.DispatchResult{}, errors.New("script 步骤缺少已登记脚本摘要（scriptDigest）")
 	}
 
+	fromVersion, bound := in.VersionForHost(host)
+	if !bound && (in.ByHost != nil || in.VersionID != "" && in.ParamSnapshotID != "") {
+		return execution.DispatchResult{}, errors.New("交付脚本缺少当前主机的来源版本，请重新核对计划")
+	}
 	if in.Action == "uninstall" {
 		if err := s.WorkflowService().CheckRemovalDispatch(ctx, req); err != nil {
 			return execution.DispatchResult{}, err
@@ -568,7 +572,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 		"HIOPS_ACTION":       normAction,
 		"HIOPS_SERVICE":      strings.TrimSpace(in.ServiceName),
 		"HIOPS_VERSION":      strings.TrimSpace(in.Version),
-		"HIOPS_FROM_VERSION": strings.TrimSpace(in.FromVersion),
+		"HIOPS_FROM_VERSION": strings.TrimSpace(fromVersion),
 		"HIOPS_HOST":         nodeName,
 		"HIOPS_ARTIFACT_DIR": strings.TrimSpace(in.ArtifactDir),
 	}

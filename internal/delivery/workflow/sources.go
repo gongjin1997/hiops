@@ -354,7 +354,8 @@ func checkRollbackSources(ctx context.Context, tx *sql.Tx, batch *version.PlanRe
 // automatic kernel retries. It runs before either staging or sending a script.
 func (s *Service) CheckRemovalDispatch(ctx context.Context, req execution.DispatchRequest) error {
 	var in struct {
-		ServiceName, Version, FromVersion, VersionID, Product, ArtifactID, ScriptName, ScriptDigest, ParamSnapshotID string
+		ScriptSourceVersions
+		ServiceName, Version, VersionID, Product, ArtifactID, ScriptName, ScriptDigest, ParamSnapshotID string
 	}
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return err
@@ -389,7 +390,8 @@ func (s *Service) CheckRemovalDispatch(ctx context.Context, req execution.Dispat
 	}
 	if req.StepID == it.ExecutionStepID {
 		sc := version.SelectScriptForAction(pv.Scripts, in.ServiceName, ActionRemove)
-		if sc == nil || in.ScriptName != sc.Name || !strings.EqualFold(in.ScriptDigest, sc.SHA256) || in.FromVersion != live.Version || in.ParamSnapshotID != snapshotID {
+		source, ok := in.VersionForHost(req.TargetKey)
+		if !ok || sc == nil || in.VersionID != live.VersionID || in.ScriptName != sc.Name || !strings.EqualFold(in.ScriptDigest, sc.SHA256) || source != live.Version || in.ParamSnapshotID != snapshotID {
 			return staleSource(it, "卸载脚本与现网版本不符")
 		}
 	} else {
@@ -423,4 +425,49 @@ func (s *Service) loadPlanVersions(ctx context.Context, proj Project, items []Pl
 		cache[id] = pv
 	}
 	return cache, nil
+}
+
+// ScriptSourceVersions is part of the frozen script input. Uniform groups
+// carry a single value, including an explicit empty value for fresh installs.
+// A mixed rolling group must select the old version by its exact target key.
+type ScriptSourceVersions struct {
+	FromVersion *string           `json:"fromVersion"`
+	ByHost      map[string]string `json:"fromVersionByHost"`
+}
+
+func (s ScriptSourceVersions) VersionForHost(host string) (string, bool) {
+	if s.ByHost != nil {
+		version, ok := s.ByHost[host]
+		return version, ok && s.FromVersion == nil
+	}
+	if s.FromVersion == nil {
+		return "", false
+	}
+	return *s.FromVersion, true
+}
+
+func bindScriptSources(input map[string]any, items []PlanItem) {
+	for i := 1; i < len(items); i++ {
+		if items[i].FromVersion == items[0].FromVersion {
+			continue
+		}
+		sources := make(map[string]string, len(items))
+		for j := range items {
+			sources[items[j].TargetKey] = items[j].FromVersion
+		}
+		delete(input, "fromVersion")
+		input["fromVersionByHost"] = sources
+		return
+	}
+}
+
+func scriptAction(action string) string {
+	switch action {
+	case ActionScaleOut:
+		return "install"
+	case ActionRemove:
+		return "uninstall"
+	default:
+		return action
+	}
 }

@@ -66,16 +66,15 @@ func retryTargets(run *execution.Run, p Project, items []PlanItem, versions map[
 			}
 			continue
 		}
-		want := scriptBinding{it.ServiceName, it.ToVersionID, it.Action}
-		if prior, ok := checked[r.step.ID]; ok {
-			if prior != want {
+		binding, ok := checked[r.step.ID]
+		if !ok {
+			if !binding.read(r.step, p, it, versions[it.ToVersionID]) {
 				return nil, retryUncertain(p.ExecutionRunID)
 			}
-		} else {
-			if !want.matches(r.step, p.ParamSnapshotID, versions[it.ToVersionID]) {
-				return nil, retryUncertain(p.ExecutionRunID)
-			}
-			checked[r.step.ID] = want
+			checked[r.step.ID] = binding
+		}
+		if !binding.matches(it) {
+			return nil, retryUncertain(p.ExecutionRunID)
 		}
 		for _, key := range r.step.DependsOn {
 			if !transferStep(key) {
@@ -115,27 +114,33 @@ func matchesPlatformStep(p Project, it PlanItem, step *execution.Step, pv versio
 		reflect.DeepEqual(expected, stored)
 }
 
-type scriptBinding struct{ service, version, action string }
+// Decode and verify the shared script once, then check the exact original
+// version for each requested host. A version label cannot replace the ID
+// used for frozen parameters and script registration.
+type scriptBinding struct {
+	ScriptSourceVersions
+	EnvID        string `json:"envId"`
+	ScriptName   string `json:"scriptName"`
+	ScriptType   string `json:"scriptType"`
+	ScriptDigest string `json:"scriptDigest"`
+	ServiceName  string `json:"serviceName"`
+	VersionID    string `json:"versionId"`
+	Version      string `json:"version"`
+	Snapshot     string `json:"paramSnapshotId"`
+	User         string `json:"executeUser"`
+	Action       string `json:"action"`
+}
 
-// Decode each frozen step only once, even for thousands of hosts. The
-// execution kernel rechecks the serialized input and targets under lock.
-func (b scriptBinding) matches(step *execution.Step, snapshot string, pv version.ProductVersion) bool {
-	sc := version.SelectScriptForAction(pv.Scripts, b.service, b.action)
-	if sc == nil || step.ExecutorType != "script" {
-		return false
-	}
-	var input struct {
-		ScriptName   string  `json:"scriptName"`
-		ScriptDigest string  `json:"scriptDigest"`
-		ServiceName  string  `json:"serviceName"`
-		VersionID    *string `json:"versionId"`
-		Version      string  `json:"version"`
-		Snapshot     string  `json:"paramSnapshotId"`
-		User         string  `json:"executeUser"`
-	}
-	// Older steps only had the display version. If a version ID is
-	// present it must select the same frozen parameters as the plan item.
-	return json.Unmarshal(step.Input, &input) == nil && input.ScriptName == sc.Name && input.ScriptDigest == sc.SHA256 &&
-		(input.VersionID == nil || *input.VersionID == b.version) && (input.Version == "" || input.Version == pv.Version) &&
-		input.ServiceName == b.service && input.Snapshot == snapshot && input.User == ""
+func (b *scriptBinding) read(step *execution.Step, p Project, it *PlanItem, pv version.ProductVersion) bool {
+	sc := version.SelectScriptForAction(pv.Scripts, it.ServiceName, it.Action)
+	return sc != nil && step.ExecutorType == "script" && json.Unmarshal(step.Input, b) == nil &&
+		b.ScriptName == sc.Name && b.ScriptType == sc.Type && b.ScriptDigest == sc.SHA256 &&
+		b.EnvID == p.EnvID && b.Snapshot == p.ParamSnapshotID && b.User == "" &&
+		b.VersionID != "" && b.VersionID == pv.ID && b.Version == pv.Version
+}
+
+func (b scriptBinding) matches(it *PlanItem) bool {
+	from, ok := b.VersionForHost(it.TargetKey)
+	return ok && from == it.FromVersion && b.ServiceName == it.ServiceName && b.Action == scriptAction(it.Action) &&
+		b.VersionID == it.ToVersionID && b.Version == it.ToVersion
 }

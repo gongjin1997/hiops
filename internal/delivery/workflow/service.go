@@ -702,6 +702,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		stepDeps := deps
 		if stepType == "script" {
 			inputObj["hosts"] = groupHosts
+			bindScriptSources(inputObj, g.Items)
 			artifactDir := path.Join(stageRoot, proj.Product, pv.Version, g.ServiceName)
 			inputObj["artifactDir"] = artifactDir
 
@@ -924,13 +925,6 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 	// B03: Select action-specific script from product version (install/upgrade/rollback/uninstall with fallback).
 	matchedScript := version.SelectScriptForAction(pv.Scripts, it.ServiceName, it.Action)
 	if matchedScript != nil {
-		scriptAction := it.Action
-		switch scriptAction {
-		case ActionScaleOut:
-			scriptAction = "install"
-		case "remove":
-			scriptAction = "uninstall"
-		}
 		timeoutSec := svcSpec.DeployTimeoutSeconds
 		if timeoutSec <= 0 {
 			timeoutSec = 300
@@ -941,7 +935,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"versionId":       pv.ID,
 			"version":         it.ToVersion,
 			"fromVersion":     it.FromVersion,
-			"action":          scriptAction,
+			"action":          scriptAction(it.Action),
 			"scriptName":      matchedScript.Name,
 			"scriptType":      matchedScript.Type,
 			"scriptDigest":    matchedScript.SHA256,
