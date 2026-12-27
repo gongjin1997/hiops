@@ -34,6 +34,7 @@ import {
   PasswordInput,
   RowActions,
   SectionNav,
+  SideList,
   Segmented,
   Select,
   StatusDot,
@@ -152,6 +153,8 @@ function Overlays() {
 function NavigationSample() {
   const [query] = useSearchParams()
   const [ready, setReady] = useState(false)
+  const [picked, setPicked] = useState(ROWS[ROWS.length - 1].id)
+  const [hostSearch, setHostSearch] = useState('')
   const tabs = msg.admin.integrations.tabs
   const sections = Object.entries(tabs)
   const active = sections.find(([key]) => key === query.get('section'))?.[0] ?? 'security'
@@ -170,12 +173,36 @@ function NavigationSample() {
         <Switch aria-label={T.connectionStatus} checked={ready} onChange={setReady} />
         {T.connectionStatus}
       </Line>
-      <div className="min-w-0 md:max-w-72">
-        <SectionNav
-          label={T.sections.navigation}
-          active={active}
-          groups={[{ items: items.slice(0, 3) }, { items: items.slice(3) }]}
-        />
+      <div className="flex flex-wrap gap-4">
+        <div className="w-full min-w-0 md:max-w-72">
+          <SectionNav
+            label={T.sections.navigation}
+            active={active}
+            groups={[{ items: items.slice(0, 3) }, { items: items.slice(3) }]}
+          />
+        </div>
+        <div className="flex w-full min-w-0 flex-col md:h-44 md:max-w-72">
+          <SideList
+            label={T.hostList}
+            search={{
+              value: hostSearch,
+              onChange: setHostSearch,
+              placeholder: T.hostSearch,
+              filter: (item) => item.key.toLowerCase().includes(hostSearch.trim().toLowerCase()),
+            }}
+            groups={[
+              {
+                label: T.hostList,
+                items: ROWS.map(({ id, owner }) => ({ key: id, label: id, hint: owner })),
+              },
+            ]}
+            selected={picked}
+            onSelect={(key) => {
+              setPicked(key)
+              setHostSearch('')
+            }}
+          />
+        </div>
       </div>
     </>
   )

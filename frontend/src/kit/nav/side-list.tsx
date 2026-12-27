@@ -33,7 +33,13 @@ export interface SideListProps {
   label: string
   /** 顶部的层级切换：分段或下拉 */
   head?: React.ReactNode
-  search?: { value: string; onChange: (v: string) => void; placeholder: string }
+  search?: {
+    value: string
+    onChange: (v: string) => void
+    placeholder: string
+    /** 本地筛选只影响可选项。手机收起时仍从完整列表取当前项。 */
+    filter?: (item: SideItem) => boolean
+  }
   groups: SideGroup[]
   selected: string | undefined
   onSelect: (key: string) => void
@@ -129,9 +135,24 @@ export function SideList(props: SideListProps) {
 }
 
 function Body({ label, head, search, groups, selected, onSelect, empty, create }: SideListProps) {
-  const total = groups.reduce((n, g) => n + g.items.length, 0)
+  const filter = search?.filter
+  if (filter) groups = groups.map((group) => ({ ...group, items: group.items.filter(filter) }))
+  const items = groups.flatMap((group) => group.items)
+  const position = items.findIndex((item) => item.key === selected)
+  const scroller = React.useRef<HTMLDivElement>(null)
+  const active = React.useRef<HTMLLIElement>(null)
+  React.useLayoutEffect(() => {
+    const pane = scroller.current
+    const row = active.current
+    if (!pane || !row) return
+    // 只滚动左栏。滚动整个页面会把右侧内容或当前搜索框带出视口。
+    const bounds = pane.getBoundingClientRect()
+    const target = row.getBoundingClientRect()
+    if (target.top < bounds.top) pane.scrollTop += target.top - bounds.top
+    else if (target.bottom > bounds.bottom) pane.scrollTop += target.bottom - bounds.bottom
+  }, [position, selected])
   // 有的行带菜单、有的不带时，不带的也留出菜单的宽度，计数才对得齐
-  const menus = groups.some((g) => g.items.some((it) => it.menu?.some(Boolean)))
+  const menus = items.some((it) => it.menu?.some(Boolean))
   const note = 'px-2.5 py-2 text-13 text-muted-foreground'
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -142,9 +163,10 @@ function Body({ label, head, search, groups, selected, onSelect, empty, create }
         </div>
       )}
       <div
+        ref={scroller}
         className={cn('min-h-0 flex-1 overflow-auto px-2 pb-2', head || search ? 'pt-1' : 'pt-3')}
       >
-        {total === 0 && empty ? <p className={note}>{empty}</p> : null}
+        {items.length === 0 && empty ? <p className={note}>{empty}</p> : null}
         {groups.map((g, gi) =>
           g.items.length === 0 ? null : (
             <div key={gi} className="mt-3 first:mt-0">
@@ -160,6 +182,7 @@ function Body({ label, head, search, groups, selected, onSelect, empty, create }
                   return (
                     <li
                       key={it.key}
+                      ref={on ? active : undefined}
                       className={cn('group/item', sideRow, on && sideRowOn, menus && 'pr-1')}
                     >
                       <button

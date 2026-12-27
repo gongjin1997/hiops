@@ -80,6 +80,8 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
   const label = useCatalogEditor<true>(env, 'config.item:write')
   const paste = useCatalogEditor<true>(env, 'config.item:write')
   const selectedLabel = list.filters.label || ALL_LABEL
+  const [labelSearch, setLabelSearch] = useState('')
+  const keyword = labelSearch.trim().toLowerCase()
   const items = useConfigItems(env, {
     page: list.page,
     pageSize: list.pageSize,
@@ -122,8 +124,8 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
     success: T.groups.deleted,
     invalidate: [configKeys.center(env)],
     errorToast: false,
-    onSuccess: () => {
-      if (selectedLabel && selectedLabel !== ALL_LABEL && selectedLabel !== DEFAULT_LABEL) {
+    onSuccess: (_, deletedId) => {
+      if (selectedLabel === deletedId) {
         list.setFilter('label', undefined)
       }
     },
@@ -245,6 +247,16 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
         side={
           <SideList
             label={T.items.group}
+            search={{
+              value: labelSearch,
+              onChange: setLabelSearch,
+              placeholder: T.groups.search,
+              filter: (item) =>
+                !keyword ||
+                (typeof item.label === 'string' && item.label.toLowerCase().includes(keyword)) ||
+                (item.title ?? '').toLowerCase().includes(keyword),
+            }}
+            empty={T.groups.noMatch}
             groups={[
               {
                 label: T.items.group,
@@ -282,7 +294,10 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
               },
             ]}
             selected={selectedLabel}
-            onSelect={(k) => list.setFilter('label', k === ALL_LABEL ? undefined : k)}
+            onSelect={(k) => {
+              setLabelSearch('')
+              list.setFilter('label', k === ALL_LABEL ? undefined : k)
+            }}
             create={
               label.allowed
                 ? { label: T.groups.create, onClick: () => label.show(true) }

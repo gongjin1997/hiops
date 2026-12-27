@@ -152,3 +152,49 @@ it('分享地址从服务端加载第 21 页，分组计数不随当前页变化
   expect(document.activeElement).toBe(input)
   expect(screen.getByText('订单').closest('button')?.textContent).toContain('230')
 })
+
+it('按标签说明找旧分组，不发配置查询，选中后恢复完整标签并保留右侧搜索词', async () => {
+  const queries: URLSearchParams[] = []
+  const router = mount('?q=order', async (url) => {
+    const { pathname, searchParams } = new URL(url, 'http://local')
+    if (pathname.endsWith('/labels'))
+      return Response.json({
+        total: 2,
+        defaultCount: 0,
+        itemCount: 1,
+        items: [
+          { id: 'new', name: '物流', description: '仓储', count: 0 },
+          { id: 'old', name: '历史订单', description: 'Legacy-App', count: 1 },
+        ],
+      })
+    queries.push(searchParams)
+    return Response.json({
+      total: 1,
+      items: [
+        {
+          id: 'k',
+          key: 'order.pool',
+          labelId: 'old',
+          value: '64',
+          sensitive: false,
+          hasValue: true,
+          revision: 2,
+        },
+      ],
+    })
+  })
+  await screen.findByText('order.pool')
+  const input = screen.getByPlaceholderText(msg.config.groups.search)
+  input.focus()
+  fireEvent.change(input, { target: { value: 'missing' } })
+  await screen.findByText(msg.config.groups.noMatch)
+  expect(screen.getByText('order.pool')).toBeTruthy()
+  fireEvent.change(input, { target: { value: 'legacy' } })
+  fireEvent.click(await screen.findByText('历史订单'))
+  await waitFor(() => expect(queries).toHaveLength(2))
+  expect(queries[1].get('labelId')).toBe('old')
+  expect(queries[1].get('q')).toBe('order')
+  expect(router.state.location.search).toContain('label=old')
+  expect((input as HTMLInputElement).value).toBe('')
+  expect(screen.getByText('物流')).toBeTruthy()
+})

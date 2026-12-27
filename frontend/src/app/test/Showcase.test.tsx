@@ -45,6 +45,22 @@ describe('组件总览', () => {
     expect(screen.getByText(T.intro)).toBeTruthy()
   })
 
+  it('主机列表从末项开始，搜索选中后清空筛选并显示全部', async () => {
+    mount()
+    const list = within(screen.getByRole('list', { name: T.hostList }))
+    const rows = list.getAllByRole('button')
+    expect(rows.at(-1)?.getAttribute('aria-current')).toBe('true')
+    const search = screen.getByPlaceholderText(T.hostSearch)
+    fireEvent.change(search, { target: { value: 'WEB-01' } })
+    await waitFor(() => expect(list.getAllByRole('button')).toHaveLength(1))
+    fireEvent.click(list.getByRole('button', { name: /web-01/ }))
+    await waitFor(() => expect((search as HTMLInputElement).value).toBe(''))
+    const all = list.getAllByRole('button')
+    expect(all).toHaveLength(rows.length)
+    expect(all[0].getAttribute('aria-current')).toBe('true')
+    expect(all.at(-1)?.hasAttribute('aria-current')).toBe(false)
+  })
+
   it('操作行能查看完整原因，退出后仍可执行右侧操作', async () => {
     mount()
     const trigger = screen.getByRole('button', { name: T.panelReason })

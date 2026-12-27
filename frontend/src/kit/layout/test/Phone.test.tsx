@@ -374,3 +374,35 @@ it('分栏写了 phoneSideLabel 时，手机上侧栏默认收起成一行，点
   fireEvent.click(toggle)
   expect(screen.getByText('目录树').closest('[hidden]')).toBeNull()
 })
+
+it('侧栏本地搜索未命中当前项时，只过滤抽屉，手机标题仍是当前项和它的计数', async () => {
+  const onSelect = vi.fn()
+  render(
+    <SideList
+      label="标签"
+      groups={[
+        {
+          items: [
+            { key: 'all', label: '全部标签', count: 13 },
+            { key: 'db', label: '数据库连接', count: 5 },
+          ],
+        },
+      ]}
+      search={{
+        value: '数据库',
+        onChange: vi.fn(),
+        placeholder: '搜索标签',
+        filter: (item) => item.key === 'db',
+      }}
+      selected="all"
+      onSelect={onSelect}
+    />,
+  )
+  const picker = screen.getByRole('button', { name: /标签.*全部标签.*13/ })
+  fireEvent.click(picker)
+  const sheet = within(await screen.findByRole('dialog'))
+  expect(sheet.queryByText('全部标签')).toBeNull()
+  expect(sheet.getByRole('button', { name: /数据库连接.*5/ })).toBeTruthy()
+  expect(picker.textContent).toContain('全部标签13')
+  expect(onSelect).not.toHaveBeenCalled()
+})

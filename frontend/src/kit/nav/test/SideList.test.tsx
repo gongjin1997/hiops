@@ -176,3 +176,46 @@ it('回调已经转移焦点时不抢回', async () => {
   await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
   expect(document.activeElement).toBe(screen.getByText('下一处'))
 })
+
+it('按选中项在左栏内向下、向上滚动，保留焦点和手动位置', () => {
+  const items = ['首行', '中间', '末行'].map((label) => ({ key: label, label }))
+  const view = (selected: string, rows = items) => (
+    <SideList label="配置分组" groups={[{ items: rows }]} selected={selected} onSelect={select} />
+  )
+  const { rerender } = render(view('末行', []))
+  const rect = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.tagName === 'LI') {
+        const top = this.textContent === '末行' ? 160 : 40
+        return { top, bottom: top + 40 } as DOMRect
+      }
+      return { top: 80, bottom: 175 } as DOMRect
+    })
+  try {
+    rerender(view('末行'))
+    const list = screen.getByRole('list', { name: '配置分组' })
+    const pane = list.parentElement!.parentElement!
+    expect(pane.scrollTop).toBe(25)
+    pane.scrollTop = 0
+    rerender(view('末行', items.slice(0, 2)))
+    list.querySelector('button')!.focus()
+    const focused = document.activeElement
+    rerender(view('末行'))
+    expect(pane.scrollTop).toBe(25)
+    expect(document.activeElement).toBe(focused)
+    pane.scrollTop = 100
+    rerender(
+      view(
+        '末行',
+        items.map((i) => ({ ...i })),
+      ),
+    )
+    expect(pane.scrollTop).toBe(100)
+    rerender(view('首行'))
+    expect(pane.scrollTop).toBe(60)
+    expect(document.activeElement).toBe(focused)
+  } finally {
+    rect.mockRestore()
+  }
+})

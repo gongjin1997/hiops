@@ -64,6 +64,8 @@ export const config = {
   },
   groups: {
     create: '新建标签',
+    search: '搜索标签名称或说明',
+    noMatch: '未找到匹配的标签',
     deleteLabel: '删除标签',
     cols: {
       description: '说明',
