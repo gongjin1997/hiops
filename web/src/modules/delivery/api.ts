@@ -5,6 +5,7 @@ import type {
   LiveWorkloadSpec,
   OverviewAttention,
   RegisterVersionScriptsRequest,
+  SignoffRequest,
   ParamSuggestion,
 } from '@/api/schema'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
@@ -413,11 +414,7 @@ export const useAcceptanceReport = (env: string, id: string | undefined, enabled
 export const acceptanceReportUrl = (env: string, id: string, format: 'json' | 'xlsx' | 'pdf') =>
   apiUrl(envApi(env, `/delivery/projects/${enc(id)}/acceptance-report`), { format })
 
-export const signoffAcceptanceReport = (
-  env: string,
-  id: string,
-  body: { signedBy: string; note?: string },
-) =>
+export const signoffAcceptanceReport = (env: string, id: string, body: SignoffRequest) =>
   api.post<AcceptanceReport>(
     envApi(env, `/delivery/projects/${enc(id)}/acceptance-report/signoff`),
     body,

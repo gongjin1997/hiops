@@ -1867,7 +1867,12 @@ func TestP604ReportExportKeepsExecutionAndBothDigests(t *testing.T) {
 		TemplateVersion: "tpl-2.1.0", ExecutionID: strings.Repeat("ab", 16),
 		ArtifactDigest: strings.Repeat("c", 64), RenderDigest: strings.Repeat("e", 64),
 	}
-	r := workflow.AcceptanceReport{Snapshot: workflow.AcceptanceSnapshot{Items: []workflow.PlanItem{item}}}
+	signedAt := time.Date(2026, 12, 22, 15, 41, 9, 0, time.FixedZone("UTC+8", 8*3600))
+	r := workflow.AcceptanceReport{
+		Snapshot: workflow.AcceptanceSnapshot{Items: []workflow.PlanItem{item}},
+		SignedBy: "客户甲", SignedAt: &signedAt,
+		SignoffNote: "完成回归\n" + strings.Repeat("核对一致", 90) + "\n第二天复查",
+	}
 	pdf := string(workflow.RenderReportPDF(r))
 	// D-18: report text is written as UCS-2 hex, so decode each line to check
 	// its content and its printed width.
@@ -1890,9 +1895,13 @@ func TestP604ReportExportKeepsExecutionAndBothDigests(t *testing.T) {
 		}
 		text.WriteString(line.String())
 	}
-	for _, val := range []string{"执行编号 " + item.ExecutionID, "模板版本 " + item.TemplateVersion, item.ArtifactDigest, item.RenderDigest} {
+	const utc = "2026-12-22T07:41:09Z"
+	for _, val := range []string{
+		"执行编号 " + item.ExecutionID, "模板版本 " + item.TemplateVersion, item.ArtifactDigest, item.RenderDigest,
+		"客户签收人：" + r.SignedBy, "签收时间：" + utc, "签收备注：" + strings.ReplaceAll(r.SignoffNote, "\n", ""),
+	} {
 		if !strings.Contains(text.String(), val) {
-			t.Errorf("PDF missing %q", val)
+			t.Errorf("PDF missing %.45q", val)
 		}
 	}
 	raw, err := workflow.RenderReportXLSX(r)
@@ -1904,6 +1913,16 @@ func TestP604ReportExportKeepsExecutionAndBothDigests(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer book.Close()
+	overview, err := book.GetRows("交付总览")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"客户签收人": r.SignedBy, "签收时间": utc, "签收备注": r.SignoffNote} {
+		i := slices.IndexFunc(overview, func(row []string) bool { return len(row) > 0 && row[0] == name })
+		if i < 0 || len(overview[i]) < 2 || overview[i][1] != want {
+			t.Errorf("%s missing or mismatched", name)
+		}
+	}
 	rows, err := book.GetRows("服务部署与检查明细")
 	if err != nil || len(rows) < 2 {
 		t.Fatalf("detail sheet: %v", err)

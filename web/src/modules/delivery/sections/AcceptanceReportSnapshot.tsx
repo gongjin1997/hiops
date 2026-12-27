@@ -13,11 +13,13 @@ import {
   type Column,
   CopyText,
   DataTable,
+  type DescItem,
   DescriptionList,
   Hint,
   LOADED,
   Mono,
   NameLink,
+  Person,
   rowExpansion,
   SectionTitle,
   Status,
@@ -27,6 +29,24 @@ import {
 } from '@/kit'
 
 const D = msg.delivery
+
+export function acceptanceSignoffItems(report: AcceptanceReport): DescItem[] {
+  const items: DescItem[] = [
+    {
+      label: D.accept.signedBy,
+      value: report.signedBy ? <Person name={report.signedBy} /> : D.ledger.notSigned,
+    },
+  ]
+  if (report.signedAt)
+    items.push({ label: D.accept.signedAt, value: <Time value={report.signedAt} /> })
+  if (report.signoffNote)
+    items.push({
+      label: D.accept.signoffNote,
+      value: <span className="whitespace-pre-wrap">{report.signoffNote}</span>,
+      span: 'all',
+    })
+  return items
+}
 
 export function AcceptanceReportExportButton({
   env,

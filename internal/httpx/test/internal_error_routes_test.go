@@ -69,7 +69,7 @@ func (c *e03Conn) BeginTx(_ context.Context, o driver.TxOptions) (driver.Tx, err
 	// Let each business case reach its statement. A transaction setup
 	// failure has no execution lock, validation result or unique constraint.
 	switch c.mode {
-	case "input", "terminal", "draft", "frozen", "unique", "locked", "admit", "read":
+	case "input", "terminal", "draft", "frozen", "unique", "locked", "admit", "read", "signed":
 		return c, nil
 	}
 	return nil, c.fault()
@@ -80,7 +80,7 @@ func (c *e03Conn) ExecContext(_ context.Context, _ string, _ []driver.NamedValue
 	if c.mode == "locked" {
 		return nil, execution.TargetLockConflict{HolderRunID: "existing", ServiceName: "service", TargetKey: "host"}
 	}
-	if c.mode == "signed" || c.mode == "terminal" {
+	if c.mode == "terminal" {
 		return driver.RowsAffected(0), nil
 	}
 	return nil, c.fault()
@@ -91,6 +91,8 @@ func (c *e03Conn) QueryContext(_ context.Context, q string, _ []driver.NamedValu
 	}
 	now := time.Unix(1, 0)
 	switch c.mode {
+	case "signed":
+		return e03Row(true)
 	case "empty":
 		return &e03Rows{n: 1}, nil
 	case "draft", "frozen":
@@ -128,7 +130,7 @@ func TestE03BusinessResponses(t *testing.T) {
 		{"config-read", "PATCH", p, `{}`, "read", 422, validation, "", ""},
 		{"stream-read", "GET", p + "/events", "", "query", 500, httpx.ErrCodeInternal, "", ""},
 		{"report-read", "GET", report, "", "query", 422, validation, "", ""},
-		{"report-sign", "POST", report + "/signoff", `{"signedBy":"fixture"}`, "query", 422, validation, "", ""},
+		{"report-sign", "POST", report + "/signoff", `{"signedBy":"fixture"}`, "query", 500, httpx.ErrCodeInternal, "", ""},
 		{"run-begin", "POST", "executions", validRun, "query", 500, httpx.ErrCodeInternal, "", ""},
 		{"run-create", "POST", "executions", validRun, "admit", 400, validation, "", ""},
 		{"run-cancel", "POST", "executions/run/actions/cancel", `{}`, "query", 409, "GATE_UNSATISFIED", "", ""},

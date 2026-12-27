@@ -544,6 +544,109 @@ describe('首页人工下线定位', () => {
 })
 
 describe('验收步骤报告同版本关联回读', () => {
+  const accepted = () =>
+    project([], {
+      status: 'accepted',
+      readOnly: true,
+      currentStep: 'accept',
+      acceptanceReportId: 'rep-1',
+      stepTree: ['scene_confirm', 'prepare', 'deploy_run', 'verify', 'accept'].map((key) => ({
+        key,
+        label: key,
+        stage: '',
+        description: '',
+        dataSource: '',
+        actionHint: '',
+        status: 'done',
+        gateSatisfied: true,
+      })),
+    })
+
+  function signoffFixture(alreadySigned = false) {
+    const data = accepted()
+    const report = {
+      id: 'rep-1',
+      projectId: 'p1',
+      envId: 'lab',
+      product: 'sample',
+      scenario: 'upgrade',
+      version: '9.9.9',
+      planDigest: 'sample-digest',
+      reportDigest: 'report-digest',
+      acceptedBy: '验收人',
+      snapshot: { items: [] },
+    }
+    const requests: RequestInit[] = []
+    let signature = {}
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const path = String(input)
+      if (path === url + '/acceptance-report/signoff' && init?.method === 'POST') {
+        requests.push(init)
+        const { signedBy, signoffNote } = JSON.parse(String(init.body))
+        const signedAt = '2026-12-20T07:10:00Z'
+        if (alreadySigned) {
+          signature = { signedBy: '客户乙', signoffNote: '同事已签收', signedAt }
+          return Response.json({ error: '已完成客户签收' }, { status: 422 })
+        }
+        signature = { signedBy, signoffNote, signedAt }
+        return Response.json({ ...report, ...signature })
+      }
+      if (path === url + '/acceptance-report') return Response.json({ ...report, ...signature })
+      if (path === url) return Response.json(data)
+      return Response.json({ items: [] })
+    })
+    renderProject(data, 'accept')
+    return requests
+  }
+
+  it('签收按接口字段提交备注，重新打开的报告能读到备注，不能重复签收', async () => {
+    const requests = signoffFixture()
+    fireEvent.click(await screen.findByRole('button', { name: '记录签收' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    const name = dialog.getByRole('textbox', { name: /签收人/ })
+    const note = dialog.getByRole('textbox', { name: /签收说明/ })
+    const submit = dialog.getByRole('button', { name: '记录签收' })
+    expect(name.getAttribute('maxlength')).toBe('128')
+    expect(note.getAttribute('maxlength')).toBe('500')
+    fireEvent.change(name, { target: { value: '   ' } })
+    fireEvent.click(submit)
+    await dialog.findByText('请输入签收人')
+    expect(requests).toHaveLength(0)
+    fireEvent.change(name, { target: { value: '  客户甲 ' } })
+    fireEvent.change(note, { target: { value: ' 业务回归已核对\n确认签收  ' } })
+    fireEvent.click(submit)
+    fireEvent.click(submit)
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(JSON.parse(String(requests[0].body))).toEqual({
+      signedBy: '客户甲',
+      signoffNote: '业务回归已核对\n确认签收',
+    })
+    expect(new Headers(requests[0].headers).get('Idempotency-Key')).toBeTruthy()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const savedNote = await screen.findByText('业务回归已核对 确认签收')
+    expect(savedNote.textContent).toBe('业务回归已核对\n确认签收')
+    expect(savedNote.classList.contains('whitespace-pre-wrap')).toBe(true)
+    screen.getByText('签收时间')
+    expect(requests).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: '记录签收' })).toBeNull()
+  })
+
+  it('另一位操作员先签收时回读当前报告，关闭表单且不重发', async () => {
+    const requests = signoffFixture(true)
+    fireEvent.click(await screen.findByRole('button', { name: '记录签收' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialog.getByRole('textbox', { name: /签收人/ }), {
+      target: { value: '客户甲' },
+    })
+    fireEvent.click(dialog.getByRole('button', { name: '记录签收' }))
+    await screen.findByText('同事已签收')
+    screen.getByText('客户乙')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(requests).toHaveLength(1)
+    expect(JSON.parse(String(requests[0].body))).toEqual({ signedBy: '客户甲' })
+    expect(screen.queryByRole('button', { name: '记录签收' })).toBeNull()
+  })
+
   it('验收步骤展示台账/现网入口、计划与清单摘要及固化服务部署明细', async () => {
     vi.mocked(fetch).mockImplementation(async (input) => {
       const path = String(input)
@@ -584,25 +687,7 @@ describe('验收步骤报告同版本关联回读', () => {
       return Response.json({ items: [] })
     })
 
-    renderProject(
-      project([], {
-        status: 'accepted',
-        readOnly: true,
-        currentStep: 'accept',
-        acceptanceReportId: 'rep-1',
-        stepTree: ['scene_confirm', 'prepare', 'deploy_run', 'verify', 'accept'].map((key) => ({
-          key,
-          label: key,
-          stage: '',
-          description: '',
-          dataSource: '',
-          actionHint: '',
-          status: 'done',
-          gateSatisfied: true,
-        })),
-      }),
-      'accept',
-    )
+    renderProject(accepted(), 'accept')
 
     expect(await screen.findByText('升级验收通过')).toBeTruthy()
     expect(screen.getByRole('link', { name: '查看交付台账' }).getAttribute('href')).toBe(

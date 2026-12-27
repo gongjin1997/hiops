@@ -10,6 +10,7 @@ import { labelOf } from '@/lib/status'
 import { isApiError } from '@/lib/request/errors'
 import { useLedger, useLedgerReport, useLedgerSystemEnvironments, type LedgerEntry } from '../api'
 import {
+  acceptanceSignoffItems,
   AcceptanceReportExportButton,
   AcceptanceReportSnapshot,
 } from '../sections/AcceptanceReportSnapshot'
@@ -413,16 +414,7 @@ function LedgerReport({
                 : false,
               { label: D.accept.acceptedBy, value: <Person name={report.acceptedBy} /> },
               { label: D.accept.acceptedAt, value: <Time value={report.acceptedAt} /> },
-              {
-                label: D.accept.signedBy,
-                value: report.signedBy ? <Person name={report.signedBy} /> : G.notSigned,
-              },
-              report.signedAt
-                ? { label: D.accept.signedAt, value: <Time value={report.signedAt} /> }
-                : false,
-              report.signoffNote
-                ? { label: D.accept.signoffNote, value: report.signoffNote, span: 'all' }
-                : false,
+              ...acceptanceSignoffItems(report),
             ]}
           />
           <AcceptanceReportSnapshot env={report.envId} report={report} showWaivers />

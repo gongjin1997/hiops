@@ -1,5 +1,9 @@
 // 交付工程步骤工作台右侧内容（页面设计「工程详情」）：按当前步骤键渲染场景确认、脚本核对、现场规划、部署前检查、分层部署、服务调测和验收报告。
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import type { SignoffRequest } from '@/api/schema'
+import { useAction } from '@/lib/query/action'
+import { isApiError } from '@/lib/request/errors'
 import { Link, useNavigate, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
@@ -9,7 +13,11 @@ import { envHref } from '@/lib/env'
 import { outsideDependencies, type ProjectScope } from '../projectScope'
 import L from '../planMessages.json'
 import { useProjectAction } from '../projectActions'
-import { AcceptanceReportExportButton, AcceptanceReportSnapshot } from './AcceptanceReportSnapshot'
+import {
+  acceptanceSignoffItems,
+  AcceptanceReportExportButton,
+  AcceptanceReportSnapshot,
+} from './AcceptanceReportSnapshot'
 import { BindingHosts } from './BindingHosts'
 import { VersionScripts } from './VersionScripts'
 import { planItemExpansion } from './PlanItemDetails'
@@ -54,6 +62,7 @@ import {
   Duration,
   EmptyState,
   ErrorState,
+  errorContent,
   Form,
   FormDrawer,
   FormModal,
@@ -1638,7 +1647,6 @@ function AcceptStep({
 }) {
   const confirm = useConfirm()
   const [signOpen, setSignOpen] = useState(false)
-  const [signForm] = Form.useForm<{ signedBy: string; note?: string }>()
   const report = useAcceptanceReport(
     env,
     project.id,
@@ -1655,21 +1663,17 @@ function AcceptStep({
       success: D.detail.actionDone.accept,
     },
   )
-  const sign = useProjectAction(
-    env,
-    project.id,
-    (v: { signedBy: string; note?: string }) => signoffAcceptanceReport(env, project.id, v),
-    {
-      invalidate: [deliveryKeys.report(env, project.id), deliveryKeys.envLedger(env)],
-      success: D.accept.signed,
-      onSuccess: () => setSignOpen(false),
-    },
-  )
-
   const sum = project.summary
   const canAccept = !!sum?.canAccept && canExec && projectAllows(project, 'accept')
   // 报告签收是验收后独立的接口，只补充签收信息，不再更改已封存的工程。
-  const canSign = canExec && project.status === 'accepted' && !!report.data && !report.data.signedBy
+  const canSign =
+    canExec &&
+    project.status === 'accepted' &&
+    !!report.data &&
+    !report.error &&
+    (!project.acceptanceReportId || report.data.id === project.acceptanceReportId) &&
+    !report.data.signedBy &&
+    !report.data.signedAt
 
   return (
     <div className="flex flex-col gap-4">
@@ -1770,17 +1774,7 @@ function AcceptStep({
               },
               { label: D.accept.acceptedBy, value: <Person name={report.data.acceptedBy} /> },
               { label: D.accept.acceptedAt, value: <Time value={report.data.acceptedAt} /> },
-              {
-                label: D.accept.signedBy,
-                value: report.data.signedBy ? (
-                  <StatusDot tone="success">{report.data.signedBy}</StatusDot>
-                ) : (
-                  D.ledger.notSigned
-                ),
-              },
-              report.data.signoffNote
-                ? { label: D.accept.signoffNote, value: report.data.signoffNote, span: 'all' }
-                : false,
+              ...acceptanceSignoffItems(report.data),
             ]}
           />
           <AcceptanceReportSnapshot env={env} report={report.data} showWaivers={false} />
@@ -1822,32 +1816,87 @@ function AcceptStep({
         </>
       )}
 
-      <FormModal
-        open={signOpen && canSign}
-        title={D.accept.signoff}
-        submitText={D.accept.signoff}
-        submitting={sign.isPending}
-        onClose={() => setSignOpen(false)}
-        onSubmit={() => signForm.submit()}
-      >
-        <Form
-          form={signForm}
-          onFinish={(v) => {
-            if (canSign) sign.mutate(v)
-          }}
-        >
-          <Form.Item
-            name="signedBy"
-            label={D.accept.signedBy}
-            rules={[{ required: true, message: D.accept.signedByRequired }]}
-          >
-            <Input />
-          </Form.Item>
-          <Form.Item name="note" label={D.accept.signoffNote}>
-            <Textarea rows={3} />
-          </Form.Item>
-        </Form>
-      </FormModal>
+      {signOpen && canSign && (
+        <SignoffModal env={env} projectId={project.id} onClose={() => setSignOpen(false)} />
+      )}
     </div>
+  )
+}
+
+function SignoffModal({
+  env,
+  projectId,
+  onClose,
+}: {
+  env: string
+  projectId: string
+  onClose: () => void
+}) {
+  const client = useQueryClient()
+  const [form] = Form.useForm<SignoffRequest>()
+  const submitting = useRef(false)
+  const report = deliveryKeys.report(env, projectId)
+  const ledgers = [deliveryKeys.envLedger(env), deliveryKeys.platformLedger()]
+  const sign = useAction(
+    async (values: SignoffRequest) => {
+      try {
+        return await signoffAcceptanceReport(env, projectId, {
+          signedBy: values.signedBy.trim(),
+          signoffNote: values.signoffNote?.trim() || undefined,
+        })
+      } catch (err) {
+        // 另一位操作员可能已签收，或者写入后连接中断。先回读报告，不自动重发。
+        if (!isApiError(err) || err.fieldErrors.length === 0) {
+          await Promise.all(
+            [report, ...ledgers].map((queryKey) => client.invalidateQueries({ queryKey })),
+          )
+        }
+        throw err
+      }
+    },
+    {
+      form,
+      errorToast: false,
+      success: D.accept.signed,
+      invalidate: [report, deliveryKeys.project(env, projectId), ...ledgers],
+      onSuccess: onClose,
+    },
+  )
+  return (
+    <FormModal
+      open
+      title={D.accept.signoff}
+      submitText={D.accept.signoff}
+      submitting={sign.isPending}
+      onClose={() => {
+        if (!submitting.current) onClose()
+      }}
+      onSubmit={() => form.submit()}
+      error={sign.error ? errorContent(sign.error) : undefined}
+    >
+      <Form
+        form={form}
+        onFinish={(values) => {
+          if (submitting.current) return
+          submitting.current = true
+          sign.mutate(values, {
+            onSettled: () => {
+              submitting.current = false
+            },
+          })
+        }}
+      >
+        <Form.Item
+          name="signedBy"
+          label={D.accept.signedBy}
+          rules={[{ required: true, whitespace: true, message: D.accept.signedByRequired }]}
+        >
+          <Input maxLength={128} />
+        </Form.Item>
+        <Form.Item name="signoffNote" label={D.accept.signoffNote}>
+          <Textarea rows={3} maxLength={500} />
+        </Form.Item>
+      </Form>
+    </FormModal>
   )
 }

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -17,15 +18,21 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
+const reportColumns = `id, project_id, env_id, product, scenario, version_id, version,
+ manifest_digest, plan_digest, report_digest, snapshot_json, executor, accepted_by, accepted_at,
+ signed_by, signed_at, signoff_note`
+
 // GetAcceptanceReport loads the immutable acceptance report for a project.
 func (s *Service) GetAcceptanceReport(ctx context.Context, envID, projectID string) (AcceptanceReport, error) {
+	return scanAcceptanceReport(s.DB.QueryRowContext(ctx, `SELECT `+reportColumns+`
+FROM delivery_acceptance_reports WHERE env_id=$1 AND project_id=$2`, envID, projectID))
+}
+
+func scanAcceptanceReport(row rowScanner) (AcceptanceReport, error) {
 	var r AcceptanceReport
 	var rawSnap []byte
 	var signedAt sql.NullTime
-	err := s.DB.QueryRowContext(ctx, `SELECT id, project_id, env_id, product, scenario, version_id, version,
- manifest_digest, plan_digest, report_digest, snapshot_json, executor, accepted_by, accepted_at,
- signed_by, signed_at, signoff_note
-FROM delivery_acceptance_reports WHERE env_id=$1 AND project_id=$2`, envID, projectID).Scan(
+	err := row.Scan(
 		&r.ID, &r.ProjectID, &r.EnvID, &r.Product, &r.Scenario, &r.VersionID, &r.Version,
 		&r.ManifestDigest, &r.PlanDigest, &r.ReportDigest, &rawSnap,
 		&r.Executor, &r.AcceptedBy, &r.AcceptedAt,
@@ -35,11 +42,11 @@ FROM delivery_acceptance_reports WHERE env_id=$1 AND project_id=$2`, envID, proj
 		return AcceptanceReport{}, err
 	}
 	if signedAt.Valid {
-		t := signedAt.Time
+		t := signedAt.Time.UTC()
 		r.SignedAt = &t
 	}
-	if len(rawSnap) > 0 {
-		_ = json.Unmarshal(rawSnap, &r.Snapshot)
+	if err := json.Unmarshal(rawSnap, &r.Snapshot); err != nil {
+		return AcceptanceReport{}, err
 	}
 	return r, nil
 }
@@ -50,25 +57,56 @@ var errReportNotSignable = errors.New("验收报告不存在或已完成客户�
 // without mutating snapshot_json (enforced by PostgreSQL trigger).
 func (s *Service) RecordReportSignoff(ctx context.Context, envID, projectID string, req SignoffRequest, actorID, actorName, actorType string) (AcceptanceReport, error) {
 	signedBy := strings.TrimSpace(req.SignedBy)
+	note := strings.TrimSpace(req.SignoffNote)
+	var fields httpx.FieldErrors
 	if signedBy == "" {
-		return AcceptanceReport{}, errors.New("客户签收人（signedBy）不能为空")
+		fields.Add("signedBy", "签收人不能为空")
+	} else if utf8.RuneCountInString(signedBy) > 128 || strings.ContainsRune(signedBy, 0) {
+		fields.Add("signedBy", "签收人不能包含空字符或超过 128 个字符")
 	}
-	res, err := s.DB.ExecContext(ctx, `UPDATE delivery_acceptance_reports
- SET signed_by=$3, signed_at=now(), signoff_note=$4
- WHERE env_id=$1 AND project_id=$2 AND signed_by=''`,
-		envID, projectID, signedBy, strings.TrimSpace(req.SignoffNote),
-	)
+	if utf8.RuneCountInString(note) > 500 || strings.ContainsRune(note, 0) {
+		fields.Add("signoffNote", "签收备注不能包含空字符或超过 500 个字符")
+	}
+	if fields.Any() {
+		return AcceptanceReport{}, fields.Err()
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return AcceptanceReport{}, err
+		return AcceptanceReport{}, planWriteError()
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
+	defer tx.Rollback()
+
+	// The row lock distinguishes a completed signoff from an UPDATE that
+	// unexpectedly wrote nothing. Concurrent signers cannot both succeed.
+	var signed bool
+	err = tx.QueryRowContext(ctx, `SELECT signed_by<>'' OR signed_at IS NOT NULL
+ FROM delivery_acceptance_reports WHERE env_id=$1 AND project_id=$2 FOR UPDATE`, envID, projectID).Scan(&signed)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && signed {
 		return AcceptanceReport{}, errReportNotSignable
 	}
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.report.signoff", projectID, map[string]any{
+	if err != nil {
+		return AcceptanceReport{}, planWriteError()
+	}
+	report, err := scanAcceptanceReport(tx.QueryRowContext(ctx, `UPDATE delivery_acceptance_reports
+ SET signed_by=$3, signed_at=now(), signoff_note=$4
+ WHERE env_id=$1 AND project_id=$2 AND signed_by='' AND signed_at IS NULL RETURNING `+reportColumns,
+		envID, projectID, signedBy, note))
+	if err != nil || report.SignedBy != signedBy || report.SignedAt == nil || report.SignoffNote != note {
+		return AcceptanceReport{}, planWriteError()
+	}
+	if err := commitProjectAction(ctx, tx, envID, actorID, actorName, actorType, "delivery.report.signoff", projectID, map[string]any{
 		"signedBy": signedBy,
-	})
-	return s.GetAcceptanceReport(ctx, envID, projectID)
+	}); err != nil {
+		return AcceptanceReport{}, err
+	}
+	return report, nil
+}
+
+func (r AcceptanceReport) signoffTime() string {
+	if r.SignedAt == nil {
+		return ""
+	}
+	return r.SignedAt.UTC().Format(time.RFC3339)
 }
 
 // RenderReportXLSX builds an Excel (.xlsx) workbook from an immutable AcceptanceReport.
@@ -95,6 +133,7 @@ func RenderReportXLSX(r AcceptanceReport) ([]byte, error) {
 		{"验收时间", r.AcceptedAt.UTC().Format(time.RFC3339)},
 		{"客户签收人", r.SignedBy},
 		{"签收备注", r.SignoffNote},
+		{"签收时间", r.signoffTime()},
 	}
 	for i, row := range overviewRows {
 		cell, _ := excelize.CoordinatesToCellName(1, i+1)
@@ -186,6 +225,13 @@ func RenderReportPDF(r AcceptanceReport) []byte {
 	}
 	if r.SignedBy != "" {
 		lines = append(lines, "客户签收人："+r.SignedBy)
+	}
+	if signedAt := r.signoffTime(); signedAt != "" {
+		lines = append(lines, "签收时间："+signedAt)
+	}
+	if r.SignoffNote != "" {
+		note := strings.ReplaceAll(r.SignoffNote, "\r\n", "\n")
+		lines = append(lines, strings.Split("签收备注："+strings.ReplaceAll(note, "\r", "\n"), "\n")...)
 	}
 	lines = append(lines, "------------------------------------------------------------", "服务交付与检查结果：")
 	for _, it := range r.Snapshot.Items {

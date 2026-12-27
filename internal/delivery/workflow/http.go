@@ -689,22 +689,27 @@ func (s *Service) handleSignoffAcceptanceReport(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	var req SignoffRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
+	body, ok := httpx.ReadJSONObject(w, r, 2<<20, false)
+	if !ok {
 		return
 	}
-	if strings.TrimSpace(req.SignedBy) == "" {
-		httpx.FailField(w, "signedBy", "签收人不能为空")
+	// Reject an unknown or repeated field before recording the only
+	// permitted signature. Silently dropping the note cannot be repaired.
+	body.Only("signedBy", "signoffNote")
+	req := SignoffRequest{
+		SignedBy:    body.Label("signedBy", "签收人", true),
+		SignoffNote: body.Label("signoffNote", "签收备注", false),
+	}
+	if !body.OK(w) {
 		return
 	}
 	report, err := s.RecordReportSignoff(r.Context(), r.PathValue("project"), r.PathValue("id"), req, actor.ID, actor.Username, actor.SubjectType)
 	if err != nil {
-		msg := "验收报告签收未能确认，请重新读取报告"
 		if errors.Is(err, errReportNotSignable) {
-			msg = errReportNotSignable.Error()
+			httpx.Fail(w, http.StatusUnprocessableEntity, errReportNotSignable.Error())
+		} else {
+			writeWorkflowErr(w, err)
 		}
-		httpx.Fail(w, http.StatusUnprocessableEntity, msg)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, report)
