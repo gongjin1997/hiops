@@ -16,13 +16,15 @@ func needsExecution(it PlanItem) bool {
 }
 
 // precheckServices lists the services this plan deploys from versionID, the
-// same set site.ProjectPrecheckServices reads (D-05).
+// same set used by the site precheck (D-05).
 func precheckServices(items []PlanItem, versionID string) []string {
 	var out []string
+	seen := map[string]bool{}
 	for _, it := range items {
-		if it.ToVersionID != versionID || it.Action == ActionSkip || it.Action == ActionCheck || slices.Contains(out, it.ServiceName) {
+		if it.ToVersionID != versionID || it.Action == ActionSkip || it.Action == ActionCheck || seen[it.ServiceName] {
 			continue
 		}
+		seen[it.ServiceName] = true
 		out = append(out, it.ServiceName)
 	}
 	slices.Sort(out)

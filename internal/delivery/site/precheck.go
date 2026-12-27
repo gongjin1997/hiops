@@ -262,7 +262,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	}
 	var scope []string
 	if projectID = strings.TrimSpace(projectID); projectID != "" {
-		if scope, err = s.ProjectPrecheckServices(ctx, envID, projectID, versionID); err != nil {
+		if scope, err = projectPrecheckServices(ctx, s.DB, envID, projectID, versionID); err != nil {
 			return PrecheckRun{}, err
 		}
 	}
@@ -663,24 +663,23 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 
 // GetLatestPrecheck returns the most recent PrecheckRun for (envID, versionID).
 func (s *Service) GetLatestPrecheck(ctx context.Context, envID, versionID string) (PrecheckRun, error) {
-	var id string
-	err := s.DB.QueryRowContext(ctx, `SELECT id FROM delivery_precheck_runs
- WHERE env_id=$1 AND ($2='' OR version_id=$2) ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID).Scan(&id)
-	if err != nil {
-		return PrecheckRun{}, err
-	}
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return PrecheckRun{}, err
 	}
 	defer tx.Rollback()
+	var id string
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM delivery_precheck_runs
+ WHERE env_id=$1 AND ($2='' OR version_id=$2) ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID).Scan(&id); err != nil {
+		return PrecheckRun{}, err
+	}
 	return s.loadPrecheckRunTx(ctx, tx, id)
 }
 
-// ProjectPrecheckServices lists the services that projectID deploys from
+// projectPrecheckServices lists the services that projectID deploys from
 // versionID, sorted (D-05). Skipped and check-only items need no precheck.
-func (s *Service) ProjectPrecheckServices(ctx context.Context, envID, projectID, versionID string) ([]string, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT service_name FROM delivery_v2_plan_items
+func projectPrecheckServices(ctx context.Context, q siteQueryer, envID, projectID, versionID string) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT DISTINCT service_name FROM delivery_v2_plan_items
  WHERE env_id=$1 AND project_id=$2 AND to_version_id=$3 AND action NOT IN ('skip','check') ORDER BY service_name`,
 		envID, projectID, versionID)
 	if err != nil {
@@ -698,24 +697,6 @@ func (s *Service) ProjectPrecheckServices(ctx context.Context, envID, projectID,
 	return out, rows.Err()
 }
 
-// coversScope reports whether a run that checked runScope also checked every
-// service in need. An empty runScope checked the whole version; an empty need
-// asks for the whole version, which only such a run covers.
-func coversScope(runScope, need []string) bool {
-	if len(runScope) == 0 {
-		return true
-	}
-	if len(need) == 0 {
-		return false
-	}
-	for _, svc := range need {
-		if !slices.Contains(runScope, svc) {
-			return false
-		}
-	}
-	return true
-}
-
 func scopeOrEmpty(scope []string) []string {
 	if scope == nil {
 		return []string{}
@@ -731,48 +712,33 @@ func (s *Service) GetLatestProjectPrecheck(ctx context.Context, envID, versionID
 	if projectID == "" {
 		return s.GetLatestPrecheck(ctx, envID, versionID)
 	}
-	need, err := s.ProjectPrecheckServices(ctx, envID, projectID, versionID)
-	if err != nil {
-		return PrecheckRun{}, err
-	}
-	return s.latestCoveringPrecheck(ctx, envID, versionID, need)
+	return s.latestCoveringPrecheck(ctx, envID, versionID, projectID, nil)
 }
 
-func (s *Service) latestCoveringPrecheck(ctx context.Context, envID, versionID string, need []string) (PrecheckRun, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, services FROM delivery_precheck_runs
- WHERE env_id=$1 AND version_id=$2 ORDER BY created_at DESC,id DESC LIMIT 50`, envID, versionID)
-	if err != nil {
-		return PrecheckRun{}, err
-	}
-	var id string
-	for rows.Next() {
-		var runID string
-		var raw []byte
-		if err := rows.Scan(&runID, &raw); err != nil {
-			rows.Close()
-			return PrecheckRun{}, err
-		}
-		var scope []string
-		_ = json.Unmarshal(raw, &scope)
-		if coversScope(scope, need) {
-			id = runID
-			break
-		}
-	}
-	if err := rows.Close(); err != nil {
-		return PrecheckRun{}, err
-	}
-	if err := rows.Err(); err != nil {
-		return PrecheckRun{}, err
-	}
-	if id == "" {
-		return PrecheckRun{}, sql.ErrNoRows
-	}
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+// Read the selection, summary and waiver details from one snapshot. A run
+// with [] covers the whole version. For a whole-version request it is the
+// only acceptable scope. Newer runs for other services do not hide it.
+func (s *Service) latestCoveringPrecheck(ctx context.Context, envID, versionID, projectID string, need []string) (PrecheckRun, error) {
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return PrecheckRun{}, err
 	}
 	defer tx.Rollback()
+	if projectID != "" {
+		need, err = projectPrecheckServices(ctx, tx, envID, projectID, versionID)
+		if err != nil {
+			return PrecheckRun{}, err
+		}
+	}
+	scope, _ := json.Marshal(scopeOrEmpty(need))
+	var id string
+	err = tx.QueryRowContext(ctx, `SELECT id FROM delivery_precheck_runs
+ WHERE env_id=$1 AND version_id=$2
+ AND (services='[]'::jsonb OR ($3::jsonb<>'[]'::jsonb AND services @> $3::jsonb))
+ ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID, scope).Scan(&id)
+	if err != nil {
+		return PrecheckRun{}, err
+	}
 	return s.loadPrecheckRunTx(ctx, tx, id)
 }
 
@@ -788,7 +754,7 @@ func (s *Service) CheckServicesPrecheckGate(ctx context.Context, envID, versionI
 // matched against the stored precheck. Admission compares it with the frozen
 // execution snapshot, even when the project lock had to wait.
 func (s *Service) ApprovedPrecheckParams(ctx context.Context, envID, versionID string, services []string) (string, []httpx.GateViolation) {
-	run, err := s.latestCoveringPrecheck(ctx, envID, versionID, services)
+	run, err := s.latestCoveringPrecheck(ctx, envID, versionID, "", services)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", []httpx.GateViolation{{
 			Gate:    "precheck",
@@ -877,7 +843,9 @@ FROM delivery_precheck_runs WHERE id=$1`, runID).Scan(
 	if err != nil {
 		return PrecheckRun{}, err
 	}
-	_ = json.Unmarshal(scopeRaw, &run.Services)
+	if err := json.Unmarshal(scopeRaw, &run.Services); err != nil {
+		return PrecheckRun{}, err
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, run_id, category, target_host, service_name, check_name, status, message, details, waived_by, waive_reason, waived_at, checked_at
 FROM delivery_precheck_items WHERE run_id=$1 ORDER BY checked_at ASC, id ASC`, runID)
 	if err != nil {

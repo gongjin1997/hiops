@@ -1,7 +1,9 @@
 package site_test
 
 import (
+	"context"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -202,4 +204,111 @@ func hasFailedNode(run site.PrecheckRun, host string) bool {
 		}
 	}
 	return false
+}
+
+// Other projects can run many narrower prechecks on the same version.
+// Coverage, not a fixed page of recent runs, determines which one applies.
+func TestPrecheckCoveringHistoryPostgres(t *testing.T) {
+	h, pv, other := scopedPrecheckPlan(t)
+	ctx, svc := t.Context(), h.Server.SiteService()
+	run, err := svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "u", "操作员", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := []string{"cfg-core"}
+	ok, issues := svc.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, scope)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := h.DB.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("UPDATE delivery_precheck_runs SET created_at=now()-interval '5 min' WHERE id=$1", run.ID)
+	exec(`INSERT INTO delivery_precheck_runs(id,env_id,version_id,services,created_at)
+ SELECT 'narrow-'||n,$1,$2,jsonb_build_array($3::text),now()-n*interval '1 second' FROM generate_series(1,75) n`, h.EnvID, pv.ID, other)
+	latest := func(project, want string) {
+		t.Helper()
+		got, err := svc.GetLatestProjectPrecheck(ctx, h.EnvID, pv.ID, project)
+		if err != nil || got.ID != want {
+			t.Errorf("latest for %q = %q want %q err=%v", project, got.ID, want, err)
+		}
+	}
+	latest("", "narrow-1")
+	latest("d05-proj", run.ID)
+	after, current := svc.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, scope)
+	if after != ok || !reflect.DeepEqual(issues, current) {
+		t.Errorf("unrelated runs changed gate: passed=%v -> %v, violations=%d -> %d", ok, after, len(issues), len(current))
+	}
+	if _, violations := svc.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, nil); len(violations) != 1 || violations[0].Code != "PRECHECK_REQUIRED" {
+		t.Error("a partial scope must never cover the whole version")
+	}
+	// A more recent failed run covering both services supersedes the
+	// older result even though it belongs to another project.
+	exec(`INSERT INTO delivery_precheck_runs(id,env_id,version_id,project_id,services,created_at)
+ VALUES('wider',$1,$2,'other',jsonb_build_array($3::text,'cfg-core'),now()),
+       ('other-env','different',$2,'other','[]',now()+interval '1 minute')`, h.EnvID, pv.ID, other)
+	latest("d05-proj", "wider")
+	if _, violations := svc.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, scope); len(violations) != 1 || violations[0].Code != "precheck_stale" {
+		t.Error("a newer stale run must not be bypassed")
+	}
+}
+
+func TestPrecheckReadSnapshotPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_precheck_runs(id,env_id,version_id,failed_count) VALUES('run',$1,'v1',1)`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_precheck_items(id,run_id,category,check_name,status) VALUES('i','run','node_online','在线','failed')`); err != nil {
+		t.Fatal(err)
+	}
+	svc := h.Server.SiteService()
+	writer, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Rollback()
+	if _, err := writer.ExecContext(ctx, `LOCK TABLE delivery_precheck_items IN ACCESS EXCLUSIVE MODE;
+ UPDATE delivery_precheck_runs SET status='waived',gate_satisfied=true,failed_count=0,waived_count=1 WHERE id='run';
+ UPDATE delivery_precheck_items SET status='waived' WHERE id='i'`); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		run site.PrecheckRun
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		r, e := svc.GetLatestProjectPrecheck(ctx, h.EnvID, "v1", "")
+		done <- result{r, e}
+	}()
+	for {
+		var waiting bool
+		if err := writer.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM pg_locks
+ WHERE relation='delivery_precheck_items'::regclass AND mode='AccessShareLock' AND NOT granted)`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case early := <-done:
+			t.Fatalf("read did not reach precheck items: %v", early.err)
+		case <-time.After(10 * time.Millisecond):
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	before := <-done
+	if before.err != nil || len(before.run.Items) != 1 || before.run.GateSatisfied || before.run.FailedCount != 1 || before.run.Items[0].Status != "failed" {
+		t.Errorf("reader mixed the pre-waiver summary with newer results: %v", before.err)
+	}
+	after, err := svc.GetLatestProjectPrecheck(ctx, h.EnvID, "v1", "")
+	if err != nil || len(after.Items) != 1 || !after.GateSatisfied || after.WaivedCount != 1 || after.Items[0].Status != "waived" {
+		t.Errorf("committed waiver not visible: %v", err)
+	}
 }
