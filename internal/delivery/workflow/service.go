@@ -360,7 +360,7 @@ func loadProjectDetails(ctx context.Context, q queryRunner, proj *Project) error
 	if err := populatePlanItemAttempts(ctx, q, proj.EnvID, proj.ID, items); err != nil {
 		return err
 	}
-	waivers, err := loadWaiversWith(ctx, q, proj.ID)
+	waivers, err := loadWaiversWith(ctx, q, proj.EnvID, proj.ID)
 	if err != nil {
 		return err
 	}
@@ -2020,210 +2020,6 @@ func populatePlanItemAttempts(ctx context.Context, q queryRunner, envID, project
 	return rows.Err()
 }
 
-func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode, planItemID, stepKey, reason, actorID, actorName, actorType string) (Project, error) {
-	reason = reasonOrDefault(reason)
-	if strings.TrimSpace(planItemID) == "" {
-		return Project{}, httpx.Rejection("planItemId 不能为空")
-	}
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return Project{}, err
-	}
-	defer tx.Rollback()
-
-	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
-	if err := ValidateProjectCommandState(mode, proj.Status, proj.PlanFrozen); err != nil {
-		return Project{}, err
-	}
-	if mode == "skip" && (proj.Status == StatusRunning || proj.Status == StatusVerifying) {
-		return Project{}, &GateError{
-			Status:  http.StatusConflict,
-			Message: "工程正在执行或验证中，不能跳过计划项",
-			Violations: []httpx.GateViolation{{
-				Code:    "project_running",
-				Message: "请等待执行结束或先停止执行后再跳过",
-			}},
-		}
-	}
-
-	// B21: Lock project plan items in deterministic seq order so we can validate item state
-	// and mark downstream dependent items atomically in the same transaction.
-	type lockedPlanItem struct {
-		id         string
-		service    string
-		action     string
-		execStatus string
-		chkStatus  string
-		dependsOn  []string
-		reason     string
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT id, service_name, action, execution_status, check_status,
- coalesce(depends_on,'[]'::jsonb), coalesce(reason,'')
-FROM delivery_v2_plan_items WHERE project_id=$1 ORDER BY seq ASC FOR UPDATE`, projectID)
-	if err != nil {
-		return Project{}, err
-	}
-	var allItems []lockedPlanItem
-	var target *lockedPlanItem
-	for rows.Next() {
-		var it lockedPlanItem
-		var depRaw []byte
-		if err := rows.Scan(&it.id, &it.service, &it.action, &it.execStatus, &it.chkStatus, &depRaw, &it.reason); err != nil {
-			rows.Close()
-			return Project{}, err
-		}
-		_ = json.Unmarshal(depRaw, &it.dependsOn)
-		allItems = append(allItems, it)
-		if it.id == planItemID {
-			target = &allItems[len(allItems)-1]
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return Project{}, err
-	}
-	rows.Close()
-	if target == nil {
-		return Project{}, sql.ErrNoRows
-	}
-	if target.execStatus == execution.StatusRunning {
-		return Project{}, &GateError{
-			Status:  http.StatusConflict,
-			Message: "该计划项正在执行中，不能跳过或豁免",
-			Violations: []httpx.GateViolation{{
-				Code:    "item_running",
-				Message: "请等待执行结束或先停止执行后再操作",
-			}},
-		}
-	}
-
-	var affectedDownstream []string
-	if mode == "skip" {
-		if target.action == ActionSkip || target.execStatus == execution.StatusSkipped {
-			// Already skipped: a repeated click or retried request gets the same result.
-			if err := tx.Rollback(); err != nil {
-				return Project{}, err
-			}
-			return s.GetProject(ctx, envID, projectID)
-		}
-		switch target.execStatus {
-		case execution.StatusPending, execution.StatusFailed, execution.StatusCancelled, "canceled":
-			// allowed by B21
-		default:
-			return Project{}, &GateError{
-				Status:  http.StatusConflict,
-				Message: fmt.Sprintf("只能跳过待执行、失败或已取消的计划项（当前状态：%s）", target.execStatus),
-				Violations: []httpx.GateViolation{{
-					Code:    "skip_status_disallowed",
-					Message: fmt.Sprintf("计划项 %s 当前状态为 %s，不允许跳过", target.service, target.execStatus),
-				}},
-			}
-		}
-
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
- SET execution_status='skipped', check_status='waived', waived=true, waive_reason=$3, waived_by=$4, waived_at=now()
- WHERE id=$1 AND project_id=$2`, planItemID, projectID, reason, actorID); err != nil {
-			return Project{}, err
-		}
-
-		// Find direct and transitive downstream services depending on target.service.
-		skippedSet := map[string]bool{target.service: true}
-		changed := true
-		for changed {
-			changed = false
-			for _, it := range allItems {
-				if skippedSet[it.service] {
-					continue
-				}
-				for _, dep := range it.dependsOn {
-					if skippedSet[dep] {
-						skippedSet[it.service] = true
-						changed = true
-						break
-					}
-				}
-			}
-		}
-		delete(skippedSet, target.service)
-
-		warningText := fmt.Sprintf("依赖的服务已跳过（%s）", target.service)
-		seenDownstream := map[string]bool{}
-		for _, it := range allItems {
-			if !skippedSet[it.service] {
-				continue
-			}
-			if !seenDownstream[it.service] {
-				seenDownstream[it.service] = true
-				affectedDownstream = append(affectedDownstream, it.service)
-			}
-			newReason := strings.TrimSpace(it.reason)
-			if !strings.Contains(newReason, warningText) {
-				if newReason == "" {
-					newReason = warningText
-				} else {
-					newReason = newReason + "；" + warningText
-				}
-				if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET reason=$2 WHERE id=$1 AND project_id=$3`, it.id, newReason, projectID); err != nil {
-					return Project{}, err
-				}
-			}
-		}
-	} else {
-		// B21: waive is ONLY allowed when execution_status == 'failed' or check_status == 'failed'.
-		if target.execStatus != execution.StatusFailed && target.chkStatus != "failed" {
-			return Project{}, &GateError{
-				Status:  http.StatusConflict,
-				Message: fmt.Sprintf("只能豁免执行失败或检查失败的计划项（当前执行状态：%s，检查状态：%s）", target.execStatus, target.chkStatus),
-				Violations: []httpx.GateViolation{{
-					Code:    "waive_status_disallowed",
-					Message: "该计划项当前未处于失败状态，不能豁免",
-				}},
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
- SET waived=true, waive_reason=$3, waived_by=$4, waived_at=now(),
-  check_status=CASE WHEN check_status='failed' THEN 'waived' ELSE check_status END
- WHERE id=$1 AND project_id=$2`, planItemID, projectID, reason, actorID); err != nil {
-			return Project{}, err
-		}
-	}
-	if stepKey == "" {
-		stepKey = proj.CurrentStep
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_step_waivers(
- id, project_id, env_id, step_key, plan_item_id, reason, actor_id, actor_name
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
-		store.UID(), projectID, envID, stepKey, planItemID, reason, actorID, actorName,
-	); err != nil {
-		return Project{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return Project{}, err
-	}
-	eventPayload := map[string]any{"planItemId": planItemID, "serviceName": target.service, "reason": reason}
-	if len(affectedDownstream) > 0 {
-		eventPayload["affectedDownstreamServices"] = affectedDownstream
-	}
-	s.appendEvent(ctx, projectID, envID, "item."+mode, stepKey, proj.Status,
-		fmt.Sprintf("已%s计划项 %s，理由：%s", mode, planItemID, reason), actorID,
-		eventPayload)
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.item."+mode, planItemID, map[string]any{
-		"projectId":                  projectID,
-		"serviceName":                target.service,
-		"reason":                     reason,
-		"affectedDownstreamServices": affectedDownstream,
-	})
-	out, err := s.GetProject(ctx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
-	out.AffectedDownstreamServices = affectedDownstream
-	return out, nil
-}
-
 // ConfirmItemRemoved completes a manual scale-in removal item (pending_manual_confirm),
 // archives the removed instance into delivery_live_inventory_events (source_kind='delivery_remove'),
 // deletes it from delivery_live_inventory, and advances the project if all items are finished (B13).
@@ -2562,7 +2358,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 	if err != nil {
 		return AcceptanceReport{}, err
 	}
-	waivers, err := loadWaiversWith(ctx, tx, projectID)
+	waivers, err := loadWaiversWith(ctx, tx, envID, projectID)
 	if err != nil {
 		return AcceptanceReport{}, err
 	}
@@ -2896,9 +2692,9 @@ FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 ORDER BY seq ASC, 
 	return out, nil
 }
 
-func loadWaiversWith(ctx context.Context, q queryRunner, projectID string) ([]StepWaiver, error) {
+func loadWaiversWith(ctx context.Context, q queryRunner, envID, projectID string) ([]StepWaiver, error) {
 	rows, err := q.QueryContext(ctx, `SELECT id, project_id, env_id, step_key, plan_item_id, reason, actor_id, actor_name, created_at
-FROM delivery_v2_step_waivers WHERE project_id=$1 ORDER BY created_at ASC`, projectID)
+FROM delivery_v2_step_waivers WHERE project_id=$1 AND env_id=$2 ORDER BY created_at,id`, projectID, envID)
 	if err != nil {
 		return nil, err
 	}

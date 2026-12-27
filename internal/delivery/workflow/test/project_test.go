@@ -313,3 +313,133 @@ func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 		}
 	})
 }
+
+func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx, svc := t.Context(), h.Server.WorkflowService()
+	seed := func(t *testing.T, id, execution, check string) {
+		t.Helper()
+		planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step)
+ VALUES($1,$2,$1,'sample','deploy','failed','deploy_run')`, id, h.EnvID)
+		planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,execution_status,check_status)
+ VALUES($1,$1,$2,'svc','node','install',$3,$4)`, id, h.EnvID, execution, check)
+	}
+	apply := func(id, mode, reason string) error {
+		_, err := svc.SkipOrWaiveItem(ctx, h.EnvID, id, mode, id, "", reason, "tester", "操作员", "user")
+		return err
+	}
+	read := func(t *testing.T, id, mode string, done bool) {
+		t.Helper()
+		var waived bool
+		var reason string
+		var waivers, events, audits int
+		if err := h.DB.QueryRowContext(ctx, `SELECT waived,waive_reason,
+ (SELECT count(*) FROM delivery_v2_step_waivers WHERE project_id=$1 AND env_id=$2 AND plan_item_id=$1),
+ (SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND env_id=$2 AND event_type='item.'||$3),
+ (SELECT count(*) FROM audit_env_events WHERE project_id=$2 AND resource_id=$1 AND action='delivery.item.'||$3)
+ FROM delivery_v2_plan_items WHERE id=$1`, id, h.EnvID, mode).Scan(&waived, &reason, &waivers, &events, &audits); err != nil {
+			t.Fatal(err)
+		}
+		want, wantReason := 0, ""
+		if done {
+			want, wantReason = 1, "首次说明"
+		}
+		if waived != done || reason != wantReason || waivers != want || events != want || audits != want {
+			t.Fatalf("waived=%t reason=%q waivers=%d events=%d audits=%d want=%d", waived, reason, waivers, events, audits, want)
+		}
+	}
+	for _, mode := range []string{"skip", "waive"} {
+		for _, tc := range []struct{ op, table string }{
+			{"UPDATE", "delivery_v2_plan_items"}, {"INSERT", "delivery_v2_step_waivers"}, {"INSERT", "delivery_v2_events"}, {"INSERT", "audit_env_events"},
+		} {
+			id := mode + tc.table
+			t.Run(id, func(t *testing.T) {
+				seed(t, id, "failed", "pending")
+				defer omitProjectWrite(t, h.DB, tc.op, tc.table)()
+				if err := apply(id, mode, "首次说明"); err == nil {
+					t.Error("accepted suppressed write")
+				}
+				read(t, id, mode, false)
+			})
+		}
+		for _, state := range []string{"execution", "check", "foreign"} {
+			if mode == "skip" && state == "check" {
+				continue
+			}
+			id := mode + state
+			t.Run(id, func(t *testing.T) {
+				if state == "check" {
+					seed(t, id, "succeeded", "failed")
+				} else {
+					seed(t, id, "failed", "pending")
+				}
+				if state == "foreign" {
+					planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET env_id='other' WHERE id=$1", id)
+					if err := apply(id, mode, "首次说明"); err == nil {
+						t.Error("accepted another environment's item")
+					}
+					read(t, id, mode, false)
+					return
+				}
+				for _, reason := range []string{"首次说明", "重放不能覆盖"} {
+					if err := apply(id, mode, reason); err != nil {
+						t.Fatal(err)
+					}
+					read(t, id, mode, true)
+				}
+			})
+		}
+	}
+}
+
+func TestDeliverySkipDependenciesPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx, svc := t.Context(), h.Server.WorkflowService()
+	// Store the chain in reverse order. A second target of the same service
+	// must carry the same warning, but only one service name is returned.
+	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step)
+ VALUES('p',$1,'test','sample','deploy','planned','plan')`, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,seq,service_name,target_key,action,depends_on,reason)
+ SELECT 'item-'||n,'p',$1,240-n,'svc-'||n,'node-'||n,'install',jsonb_build_array('svc-'||(n-1)),'原提示'
+ FROM generate_series(0,240)n`, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,seq,service_name,target_key,action,depends_on,reason)
+ VALUES('dup','p',$1,241,'svc-1','node-x','install','["svc-0"]',''),
+ ('other','p',$1,242,'isolated','node','install','[]',''),
+ ('foreign','p','other',243,'foreign','node','install','["svc-0"]','')`, h.EnvID)
+	apply := func() (workflow.Project, error) {
+		return svc.SkipOrWaiveItem(ctx, h.EnvID, "p", "skip", "item-0", "", "已确认", "tester", "操作员", "user")
+	}
+	planExec(t, h.DB, `CREATE FUNCTION omit_dependent() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN IF NEW.id='item-200' THEN RETURN NULL; END IF; RETURN NEW; END $$;
+ CREATE TRIGGER omit_dependent BEFORE UPDATE ON delivery_v2_plan_items FOR EACH ROW EXECUTE FUNCTION omit_dependent()`)
+	if _, err := apply(); err == nil {
+		t.Fatal("accepted a missing dependency warning")
+	}
+	var changed int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_plan_items WHERE waived OR reason LIKE '%依赖%'`).Scan(&changed); err != nil || changed != 0 {
+		t.Fatalf("changed=%d err=%v", changed, err)
+	}
+	planExec(t, h.DB, "DROP TRIGGER omit_dependent ON delivery_v2_plan_items")
+	trackReceiptWrites(t, h.DB)
+	project, err := apply()
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := project.AffectedDownstreamServices
+	if len(names) != 240 || names[0] != "svc-240" || names[239] != "svc-1" {
+		t.Fatalf("services=%d, expected 240 in plan order", len(names))
+	}
+	if _, err := apply(); err != nil {
+		t.Fatal(err)
+	}
+	var ok bool
+	if err := h.DB.QueryRowContext(ctx, `SELECT
+ (SELECT count(*)=240 FROM delivery_v2_plan_items WHERE reason='原提示；依赖的服务已跳过（svc-0）') AND
+ (SELECT reason='依赖的服务已跳过（svc-0）' FROM delivery_v2_plan_items WHERE id='dup') AND
+ (SELECT bool_and(reason='') FROM delivery_v2_plan_items WHERE id IN ('other','foreign')) AND
+ (SELECT sum(n)=242 AND count(*)<=2 FROM receipt_writes WHERE name='delivery_v2_plan_items') AND
+ (SELECT count(*)=1 AND bool_and(jsonb_array_length(payload->'affectedDownstreamServices')=240)
+ FROM delivery_v2_events WHERE event_type='item.skip' AND project_id='p')`).Scan(&ok); err != nil || !ok {
+		t.Fatalf("warnings, write count or event mismatch: ok=%t err=%v", ok, err)
+	}
+}
