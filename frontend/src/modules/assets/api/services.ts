@@ -8,7 +8,6 @@ export interface InstalledService {
   nodeId: string
   nodeName: string
   application: string
-  environment: string
   releaseId: string
   taskId: string
   packageFormat: string

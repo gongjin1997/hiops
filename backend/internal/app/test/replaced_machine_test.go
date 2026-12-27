@@ -28,7 +28,7 @@ func TestReplacedMachinePostgres(t *testing.T) {
 	}
 	enroll := func(secret string) string {
 		t.Helper()
-		record := issueEnrollmentFixture(t, h, enrollmentTestPath, admin, nodeEnrollmentInput{Name: name, Address: address, Environment: "staging"})
+		record := issueEnrollmentFixture(t, h, enrollmentTestPath, admin, nodeEnrollmentInput{Name: name, Address: address})
 		expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, record.NodeID, record.Token, enrollmentClaim(record, digest, secret)), 200)
 		if _, err := s.DB.Exec(`UPDATE node_agents SET token_hash=$2,last_seen=now() WHERE id=$1`, record.NodeID, tokenDigest(secret)); err != nil {
 			t.Fatal(err)

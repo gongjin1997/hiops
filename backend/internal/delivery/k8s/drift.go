@@ -53,8 +53,8 @@ func RunK8sDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, serviceFi
 		return K8sDriftReport{}, err
 	}
 
-	q := `SELECT env_id, service_name, revision_id, render_digest, namespace, rendered_docs, applied_run_id, updated_at
-FROM delivery_k8s_applied_snapshots WHERE env_id=$1`
+	q := `SELECT environment_id, service_name, revision_id, render_digest, namespace, rendered_docs, applied_run_id, updated_at
+FROM delivery_k8s_applied_snapshots WHERE environment_id=$1`
 	args := []any{envID}
 	if strings.TrimSpace(serviceFilter) != "" {
 		q += ` AND service_name=$2`
@@ -131,7 +131,7 @@ FROM delivery_k8s_applied_snapshots WHERE env_id=$1`
 		targetKey := "container:" + svc
 		summary := strings.Join(msgs, "；")
 		if _, err := db.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(
- id, env_id, target_key, source_kind, run_id, summary, actor
+ id, environment_id, target_key, source_kind, run_id, summary, actor
 ) VALUES($1,$2,$3,'k8s_drift',$4,$5,$6)`,
 			store.UID(), envID, targetKey, "k8s-drift-check", summary, actorID); err != nil {
 			return K8sDriftReport{}, err

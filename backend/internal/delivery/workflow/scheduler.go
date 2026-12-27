@@ -22,7 +22,7 @@ func (s *Service) RegisterScheduledTasks(r *scheduler.Runner) error {
 		Name:         KindDeliverySync,
 		PollInterval: 5 * time.Second,
 		Lease:        30 * time.Second,
-		ReadyQuery: `SELECT env_id FROM delivery_v2_projects
+		ReadyQuery: `SELECT environment_id FROM delivery_v2_projects
  WHERE status IN ('running','verifying') AND (execution_run_id <> '' OR coalesce(verify_run_id,'') <> '')`,
 		Run: func(ctx context.Context, envID string) (bool, error) {
 			// Active does not mean more work is immediately available. A
@@ -62,7 +62,7 @@ func (s *Service) SyncActiveProjects(ctx context.Context, envID string) (bool, e
 
 func (s *Service) activeProjectPage(ctx context.Context, envID, after string, limit int) ([]string, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM delivery_v2_projects
- WHERE env_id=$1 AND id>$2 AND status IN ('running','verifying')
+ WHERE environment_id=$1 AND id>$2 AND status IN ('running','verifying')
  AND (execution_run_id <> '' OR coalesce(verify_run_id,'') <> '')
  ORDER BY id LIMIT $3`, envID, after, limit)
 	if err != nil {

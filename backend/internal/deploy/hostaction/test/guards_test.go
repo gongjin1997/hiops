@@ -218,7 +218,7 @@ func TestD27AuthorizationPostgres(t *testing.T) {
 	f.count("SELECT count(*) FROM exec_targets WHERE status='failed'", 1)
 	f.count("SELECT count(*) FROM ops_basic_targets WHERE lease_hash IS NOT NULL", 1)
 	f.api("", "POST", "stacks", doc{"templateId": tpl["id"]}, 404)
-	f.sql("INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES('main','initial-admin','viewer','read')")
+	f.sql("INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','initial-admin','viewer','read')")
 	f.api("", "POST", "stacks", doc{"templateId": tpl["id"]}, 403)
 	f.count("SELECT count(*) FROM exec_runs", 1)
 	t.Log("evidence original principal revoked after dispatch, second claim denied without lease, no second run")

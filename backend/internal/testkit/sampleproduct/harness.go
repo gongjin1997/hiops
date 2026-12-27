@@ -123,7 +123,6 @@ type ManagedAgent struct {
 	NodeID      string
 	Name        string
 	Address     string
-	Environment string
 	TokenFile   string
 	RootDir     string
 	ExchangeDir string
@@ -333,9 +332,8 @@ func (h *ClusterHarness) StartRealAgents(n int) {
 			Token string `json:"token"`
 		}
 		h.API("POST", "/api/v1/environments/"+h.EnvID+"/nodes", map[string]any{
-			"name":        name,
-			"environment": "staging",
-			"address":     addr,
+			"name":    name,
+			"address": addr,
 		}, http.StatusCreated, &node)
 
 		baseDir := filepath.Join(h.T.TempDir(), name)
@@ -359,7 +357,6 @@ func (h *ClusterHarness) StartRealAgents(n int) {
 			NodeID:      node.ID,
 			Name:        name,
 			Address:     addr,
-			Environment: "staging",
 			TokenFile:   tokFile,
 			RootDir:     rootDir,
 			ExchangeDir: exchDir,

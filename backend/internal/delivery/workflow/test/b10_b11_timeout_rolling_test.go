@@ -127,9 +127,9 @@ func TestB10DynamicOverallTimeoutAndOverridePostgres(t *testing.T) {
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b10-prod", "versionId": ver.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "svc-m1", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
-			{"serviceName": "svc-m2", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
-			{"serviceName": "svc-m3", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "svc-m1", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "svc-m2", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "svc-m3", "hosts": []string{nodeName}, "replicas": 1},
 		},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
@@ -231,7 +231,7 @@ func TestB11RollingBatchesFailStopAndBatchSize2Postgres(t *testing.T) {
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b11-prod", "versionId": v100.ID,
 		"bindings": []map[string]any{{
-			"serviceName": "order-api", "targetEnvironment": "staging", "hosts": hosts, "replicas": 4,
+			"serviceName": "order-api", "hosts": hosts, "replicas": 4,
 		}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v100.ID}, http.StatusCreated, nil)
@@ -474,7 +474,7 @@ func failedRollingGroup(t *testing.T) (planRegistryFixture, workflow.Project) {
 	f := newPlanRegistry(t, false)
 	h := f.h
 	planExec(t, h.DB, `UPDATE delivery_live_inventory SET previous_version=$2,previous_version_id=$3
- WHERE env_id=$1 AND target_key='lab-b'`, h.EnvID, f.versions[0].Version, f.versions[0].ID)
+ WHERE environment_id=$1 AND target_key='lab-b'`, h.EnvID, f.versions[0].Version, f.versions[0].ID)
 	f.register(t, 0, "lab-runner")
 	h.API("POST", f.path+"/plan", map[string]any{}, 200, nil)
 	f.stageAdmission(t)
@@ -668,12 +668,12 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
 					codes := f.behindWriter(t, h, path, 1, func() {
 						switch change {
 						case "newlyFailed":
-							planExec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,env_id,product,version_id,input_digest,status,gate_satisfied,created_at)
- SELECT 'new-failure',env_id,product,version_id,input_digest,'failed',false,now() FROM delivery_precheck_runs WHERE env_id=$1 AND version_id=$2`, h.EnvID, pv.ID)
+							planExec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,input_digest,status,gate_satisfied,created_at)
+ SELECT 'new-failure',environment_id,product,version_id,input_digest,'failed',false,now() FROM delivery_precheck_runs WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv.ID)
 						case "expired":
-							planExec(t, h.DB, "UPDATE delivery_precheck_runs SET created_at=now()-interval '2 days' WHERE env_id=$1 AND version_id=$2", h.EnvID, pv.ID)
+							planExec(t, h.DB, "UPDATE delivery_precheck_runs SET created_at=now()-interval '2 days' WHERE environment_id=$1 AND version_id=$2", h.EnvID, pv.ID)
 						case "bindingChanged":
-							planExec(t, h.DB, `INSERT INTO delivery_site_service_bindings(id,env_id,product,service_name,hosts) VALUES('changed',$1,$2,'unrelated','["lab-b"]')`, h.EnvID, pv.Product)
+							planExec(t, h.DB, `INSERT INTO delivery_site_service_bindings(id,environment_id,product,service_name,hosts) VALUES('changed',$1,$2,'unrelated','["lab-b"]')`, h.EnvID, pv.Product)
 						}
 					})
 					if len(codes) != 1 || codes[0] != http.StatusUnprocessableEntity || before != planState(t, h) {
@@ -683,7 +683,7 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
 					case "newlyFailed":
 						planExec(t, h.DB, "DELETE FROM delivery_precheck_runs WHERE id='new-failure'")
 					case "expired":
-						planExec(t, h.DB, "UPDATE delivery_precheck_runs SET created_at=now() WHERE env_id=$1 AND version_id=$2", h.EnvID, pv.ID)
+						planExec(t, h.DB, "UPDATE delivery_precheck_runs SET created_at=now() WHERE environment_id=$1 AND version_id=$2", h.EnvID, pv.ID)
 					case "bindingChanged":
 						planExec(t, h.DB, "DELETE FROM delivery_site_service_bindings WHERE id='changed'")
 					}
@@ -707,7 +707,7 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
 			if group.ID == "" {
 				t.Fatal("missing group ID")
 			}
-			planExec(t, h.DB, `INSERT INTO delivery_site_service_bindings(id,env_id,product,service_name,dynamic_group_id)
+			planExec(t, h.DB, `INSERT INTO delivery_site_service_bindings(id,environment_id,product,service_name,dynamic_group_id)
  VALUES('dynamic',$1,$2,'aux',$3)`, h.EnvID, f.versions[0].Product, group.ID)
 			refresh := func() string {
 				t.Helper()
@@ -717,7 +717,7 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					planExec(t, h.DB, "UPDATE delivery_precheck_runs SET input_digest=$1 WHERE env_id=$2 AND version_id=$3", digest, h.EnvID, pv.ID)
+					planExec(t, h.DB, "UPDATE delivery_precheck_runs SET input_digest=$1 WHERE environment_id=$2 AND version_id=$3", digest, h.EnvID, pv.ID)
 					last = digest
 				}
 				return last

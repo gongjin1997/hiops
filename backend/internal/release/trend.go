@@ -14,7 +14,7 @@ import (
 func OverviewCountsTx(ctx context.Context, tx *sql.Tx, w execution.TrendWindow) (total, active int64, links []string, err error) {
 	err = tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE status IN ('queued','running')),
  array_agg(execution_run_id) FILTER (WHERE execution_run_id<>'' AND created_at>=$2 AND created_at<$3)
- FROM release_records WHERE project_id=$1`, w.EnvID, w.From, w.Until).Scan(&total, &active, pq.Array(&links))
+ FROM release_records WHERE environment_id=$1`, w.EnvID, w.From, w.Until).Scan(&total, &active, pq.Array(&links))
 	return total, active, links, err
 }
 
@@ -28,8 +28,8 @@ func VisitReleasesTx(ctx context.Context, tx *sql.Tx, w execution.TrendWindow, r
  (SELECT 1 FROM release_tasks t WHERE t.release_id=release_records.id AND t.result_uncertain)
  THEN 'unconfirmed' ELSE status END,created_at,
  CASE WHEN status IN ('succeeded','failed','cancelled') THEN updated_at END,
- name,application || COALESCE('@'||NULLIF(artifact_version,''),''),environment,requested_by,operation
- FROM release_records WHERE project_id=$1
+ name,application || COALESCE('@'||NULLIF(artifact_version,''),''),requested_by,operation
+ FROM release_records WHERE environment_id=$1
  AND ((created_at>=$2 AND created_at<$3) OR (execution_run_id<>'' AND execution_run_id=ANY($4)))`, w.EnvID, w.From, w.Until, pq.Array(runIDs))
 	if err != nil {
 		return err
@@ -38,10 +38,10 @@ func VisitReleasesTx(ctx context.Context, tx *sql.Tx, w execution.TrendWindow, r
 	for rows.Next() {
 		var r execution.TrendRecord
 		var runID, key, operation string
-		if err := rows.Scan(&r.ID, &runID, &key, &r.Status, &r.StartedAt, &r.FinishedAt, &r.Name, &r.Object, &r.Environment, &r.Actor, &operation); err != nil {
+		if err := rows.Scan(&r.ID, &runID, &key, &r.Status, &r.StartedAt, &r.FinishedAt, &r.Name, &r.Object, &r.Actor, &operation); err != nil {
 			return err
 		}
-		r.Summary = operation + " -> " + r.Environment
+		r.Summary = operation
 		visit(r, runID, key)
 	}
 	return rows.Err()

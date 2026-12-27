@@ -38,7 +38,7 @@ func TestPlanStartsWithoutApprovalPostgres(t *testing.T) {
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+			{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
 		},
 		"parameters": []map[string]any{
 			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
@@ -69,14 +69,14 @@ func TestPlanStartsWithoutApprovalPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 
 	// Z4: Plan B targeting a disabled host in the environment MUST be rejected with 422 (node.RequireHostsInEnvironment)!
-	if _, err := h.DB.Exec(`UPDATE node_agents SET disabled_at=now() WHERE project_id=$1 AND name=$2`, h.EnvID, h.Agents[1].Name); err != nil {
+	if _, err := h.DB.Exec(`UPDATE node_agents SET disabled_at=now() WHERE environment_id=$1 AND name=$2`, h.EnvID, h.Agents[1].Name); err != nil {
 		t.Fatal(err)
 	}
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
+			{"serviceName": "cfg-core", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
 		},
 	}, http.StatusOK, nil)
 	var projB workflow.Project
@@ -112,9 +112,8 @@ func TestIssue28bConcurrencyCapsAndIssue30aRetryBatchAbandonRemainingPostgres(t 
 			Token string `json:"token"`
 		}
 		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/nodes", map[string]any{
-			"name":        "cap-node-" + string(rune('1'+i)),
-			"environment": "staging",
-			"address":     "192.0.2." + string(rune('1'+i)) + "0",
+			"name":    "cap-node-" + string(rune('1'+i)),
+			"address": "192.0.2." + string(rune('1'+i)) + "0",
 		}, http.StatusCreated, &n)
 		nodeIDs[i] = n.ID
 		nodeToks[i] = n.Token
@@ -127,7 +126,7 @@ func TestIssue28bConcurrencyCapsAndIssue30aRetryBatchAbandonRemainingPostgres(t 
 	artID := store.UID()
 	envDB := h.EnvDB()
 	if _, err := envDB.ExecContext(ctx, `INSERT INTO software_artifacts(
- id, project_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
+ id, environment_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
 ) VALUES($1,$2,$3,'release','cap-svc','1.0.0','cap-svc.tar.gz','inline',$4,$5,$6,'admin')`,
 		artID, h.EnvID, h.EnvServer().LegacyAppID(), artDigest, len(payload), payload); err != nil {
 		t.Fatal(err)
@@ -136,9 +135,8 @@ func TestIssue28bConcurrencyCapsAndIssue30aRetryBatchAbandonRemainingPostgres(t 
 		VersionID string `json:"versionId"`
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{
-		"name":        "cap-svc-cfg",
-		"environment": "staging",
-		"content":     "PORT=8080\n",
+		"name":    "cap-svc-cfg",
+		"content": "PORT=8080\n",
 	}, http.StatusCreated, &cfg)
 
 	// 1) Issue 28b: create release with maxConcurrentInstalls=1 across 3 nodes!
@@ -146,7 +144,6 @@ func TestIssue28bConcurrencyCapsAndIssue30aRetryBatchAbandonRemainingPostgres(t 
 	relResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/releases", map[string]any{
 		"name":                   "限流并发安装发布",
 		"application":            "cap-svc",
-		"environment":            "staging",
 		"artifactId":             artID,
 		"configVersionId":        cfg.VersionID,
 		"nodeIds":                nodeIDs,

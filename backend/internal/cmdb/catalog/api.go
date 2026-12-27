@@ -25,11 +25,11 @@ type API struct {
 	OpenEnvDB   func(context.Context, string) (*sql.DB, string, error)
 }
 
-// Handle 在 /environments/{project} 下注册一条资产接口。
+// Handle 在 /environments/{environment} 下注册一条资产接口。
 func (a API) Handle(m *http.ServeMux, method, pattern, permission, summary string, h http.HandlerFunc, request, response any) {
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
-		Method: method, Pattern: "/environments/{project}" + pattern, Permission: permission,
-		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: summary,
+		Method: method, Pattern: "/environments/{environment}" + pattern, Permission: permission,
+		Scope: httpx.ScopeEnvironment, Tag: "cmdb", Summary: summary,
 		Request: request, Response: response,
 	}, h)
 }
@@ -49,7 +49,7 @@ func (a API) open(w http.ResponseWriter, r *http.Request, role string) (Scope, b
 	if !ok {
 		return Scope{}, false
 	}
-	env := strings.TrimSpace(r.PathValue("project"))
+	env := strings.TrimSpace(r.PathValue("environment"))
 	db, app, err := a.OpenEnvDB(r.Context(), env)
 	if err != nil {
 		httpx.ReadError(w, r, err)
@@ -138,8 +138,8 @@ func (a API) Exports(m *http.ServeMux, c SheetRoutes) {
 	a.Handle(m, http.MethodPost, c.Path+"/export", c.Read, "导出"+c.Label+"表格", c.Export, sheet.SheetExportRequest{}, nil)
 	a.Handle(m, http.MethodGet, c.Path+"/import-template", c.Read, "下载"+c.Label+"导入模板", c.Template, nil, nil)
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/environments/{project}" + c.Path + "/import", Permission: c.Write,
-		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "预览或写入" + c.Label + "导入表格",
+		Method: http.MethodPost, Pattern: "/environments/{environment}" + c.Path + "/import", Permission: c.Write,
+		Scope: httpx.ScopeEnvironment, Tag: "cmdb", Summary: "预览或写入" + c.Label + "导入表格",
 		Request: sheet.SheetImportRequest{}, RequestMediaType: "multipart/form-data", Response: sheet.SheetImportResult{},
 	}, c.Import)
 }
@@ -243,7 +243,7 @@ func (c Contract) Schema(name string) (schema, properties map[string]any) {
 
 // Sheets 补全一类记录导入导出接口的说明，接口由 API.Exports 注册。
 func (c Contract) Sheets(path, label string) {
-	base := "/environments/{project}" + path
+	base := "/environments/{environment}" + path
 	file := []string{sheet.MediaType}
 	c.Ops["POST "+base+"/export"] = openapi.OperationOverride{SuccessStatus: "200", RequestBodyOptional: true, SuccessMediaTypes: file,
 		Description: "把" + label + "导出成 xlsx。传 ids 时只导出这些，省略时导出全部。导出的文件改完可以直接再导入；灰色表头的列只供查看。"}

@@ -64,7 +64,7 @@ func TestScheduleCancelPostgres(t *testing.T) {
 	}
 	// R-18: the reason given for a manual run is kept on the started workflow run.
 	var triggerReason string
-	if err := db.QueryRowContext(ctx, "SELECT reason FROM flow_events WHERE project_id='main' AND run_id=$1 AND action='trigger'", manual.WorkflowRunID).Scan(&triggerReason); err != nil || triggerReason != "上线前手工补跑" {
+	if err := db.QueryRowContext(ctx, "SELECT reason FROM flow_events WHERE environment_id='main' AND run_id=$1 AND action='trigger'", manual.WorkflowRunID).Scan(&triggerReason); err != nil || triggerReason != "上线前手工补跑" {
 		t.Fatalf("manual run reason not saved: %q err=%v", triggerReason, err)
 	}
 
@@ -92,7 +92,7 @@ func TestScheduleCancelPostgres(t *testing.T) {
 		t.Fatalf("cancelled schedule lost its history: %+v", detail)
 	}
 	var runs int
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM flow_runs WHERE project_id='main' AND id=$1", manual.WorkflowRunID).Scan(&runs); err != nil || runs != 1 {
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM flow_runs WHERE environment_id='main' AND id=$1", manual.WorkflowRunID).Scan(&runs); err != nil || runs != 1 {
 		t.Fatalf("started run removed: runs=%d err=%v", runs, err)
 	}
 
@@ -121,8 +121,8 @@ func TestScheduleCancelPostgres(t *testing.T) {
 	}
 	var occurrences, audits int
 	err := db.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM flow_schedule_occurrences WHERE project_id='main' AND schedule_id=$1),
- (SELECT count(*) FROM audit_env_events WHERE project_id='main' AND action='schedule.cancel' AND resource_id=$1 AND actor_id='operator')`,
+ (SELECT count(*) FROM flow_schedule_occurrences WHERE environment_id='main' AND schedule_id=$1),
+ (SELECT count(*) FROM audit_env_events WHERE environment_id='main' AND action='schedule.cancel' AND resource_id=$1 AND actor_id='operator')`,
 		plan.ID).Scan(&occurrences, &audits)
 	if err != nil || occurrences != 1 || audits != 1 {
 		t.Fatalf("occurrences=%d audits=%d err=%v", occurrences, audits, err)
@@ -144,23 +144,22 @@ func TestScheduleCancelPostgres(t *testing.T) {
 
 func TestCancelledScheduleRowsPostgres(t *testing.T) {
 	ctx := t.Context()
-	db := testkit.Postgres(t)
-	migrateSchedules(t, db)
+	db := testkit.Platform(t)
 	seedScheduleTemplate(t, db)
 	insert := func(id, name, state string, next any) error {
 		_, err := db.ExecContext(ctx, `
-INSERT INTO flow_schedules(project_id,id,name,owner_id,template_id,revision,bindings,execution_spec,
+INSERT INTO flow_schedules(environment_id,id,name,owner_id,template_id,revision,bindings,execution_spec,
  kind,timezone,local_start,missed_policy,state,next_run_at,request_key,fingerprint)
 VALUES('weekly-test',$1,$2,'owner','review',1,'{}',
- (SELECT spec FROM flow_versions WHERE project_id='weekly-test' AND template='review' AND revision=1),
+ (SELECT spec FROM flow_versions WHERE environment_id='weekly-test' AND template='review' AND revision=1),
  'daily','Asia/Tokyo','2032-01-05T00:15','skip',$3,$4,'key-'||$1,'hash-'||$1)`, id, name, state, next)
 		return err
 	}
 	if err := insert("active", "active", "active", "2032-01-04 15:15Z"); err != nil {
 		t.Fatal(err)
 	}
-	requireScheduleViolation(t, insert("future", "future", "cancelled", "2032-01-04 15:15Z"), "project_schedules_check")
-	requireScheduleViolation(t, insert("unknown", "unknown", "deleted", "2032-01-04 15:15Z"), "project_schedules_state_check")
+	requireScheduleViolation(t, insert("future", "future", "cancelled", "2032-01-04 15:15Z"), "flow_schedules_check")
+	requireScheduleViolation(t, insert("unknown", "unknown", "deleted", "2032-01-04 15:15Z"), "flow_schedules_state_check")
 	var pg *pq.Error
 	if err := insert("again", "active", "active", "2032-01-04 15:15Z"); !errors.As(err, &pg) || pg.Code != "23505" || pg.Constraint != "flow_schedules_live_name" {
 		t.Fatalf("want live name conflict, got %v", err)

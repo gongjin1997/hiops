@@ -73,7 +73,7 @@ func topologyState(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	t.Helper()
 	var result string
 	if err := h.EnvDB().QueryRow(`SELECT md5(coalesce(string_agg(seq::text||payload::text,',' ORDER BY id),''))||':'||
- (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action IN('cmdb.topology.create','cmdb.topology.delete'))::text
+ (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action IN('cmdb.topology.create','cmdb.topology.delete'))::text
  FROM cmdb_topology_nodes`, h.EnvID).Scan(&result); err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestTopologyWriteTreePostgres(t *testing.T) {
 	}
 	denyParent(t, h, parent)
 	var ok bool
-	if h.DB.QueryRow(`SELECT count(*)=6 AND count(DISTINCT resource_id)=3 AND count(*) FILTER(WHERE action='cmdb.topology.delete')=3 FROM audit_env_events WHERE project_id=$1 AND action LIKE 'cmdb.topology.%'`, h.EnvID).Scan(&ok) != nil || !ok {
+	if h.DB.QueryRow(`SELECT count(*)=6 AND count(DISTINCT resource_id)=3 AND count(*) FILTER(WHERE action='cmdb.topology.delete')=3 FROM audit_env_events WHERE environment_id=$1 AND action LIKE 'cmdb.topology.%'`, h.EnvID).Scan(&ok) != nil || !ok {
 		t.Fatal("unexpected audit count")
 	}
 	t.Log("root/child/leaf 201, parent removal 409, leaf-first 200, repeated delete 404, missing parent 422, six audited changes")
@@ -199,7 +199,7 @@ func TestTopologyWriteReferencesPostgres(t *testing.T) {
 	})
 	t.Run("region-rule", func(t *testing.T) {
 		topoSeed(t, h, "rule", nil)
-		topoExec(t, h.DB, `INSERT INTO cmdb_region_rules(id,project_id,name,target_topology_node,enabled) VALUES('r',$1,'r','name-rule',false)`, h.EnvID)
+		topoExec(t, h.DB, `INSERT INTO cmdb_region_rules(id,environment_id,name,target_topology_node,enabled) VALUES('r',$1,'r','name-rule',false)`, h.EnvID)
 		denyRemoval(t, h, "rule", "topology_referenced")
 	})
 	t.Run("dynamic", func(t *testing.T) {
@@ -275,7 +275,7 @@ func TestTopologyWriteScopePostgres(t *testing.T) {
 	// Text in other applications and references in a different environment
 	// cannot turn an unreferenced local record into a group.
 	topoExec(t, h.EnvDB(), `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','foreign','{"id":"foreign","appid":"other","business_group":"name-same"}')`)
-	topoExec(t, h.DB, `INSERT INTO cmdb_region_rules(id,project_id,name,target_topology_node) VALUES('other',$1,'other','same')`, other.EnvID)
+	topoExec(t, h.DB, `INSERT INTO cmdb_region_rules(id,environment_id,name,target_topology_node) VALUES('other',$1,'other','same')`, other.EnvID)
 	topoCall(t, h, "DELETE", topoURL(h)+"/same", nil, 200)
 	if topologyState(t, &other) != otherBefore {
 		t.Fatal("cross-environment change")

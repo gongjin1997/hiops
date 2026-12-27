@@ -43,7 +43,7 @@ func TestNotificationRuntimeContractPostgres(t *testing.T) {
 		if current["responses"].(map[string]any)[status] == nil {
 			t.Fatalf("missing %s response", status)
 		}
-		if spec.Scope == httpx.ScopeEnvironment && spec.EnvParam != "project" {
+		if spec.Scope == httpx.ScopeEnvironment && !strings.Contains(spec.Pattern, "{environment}") {
 			t.Fatal("missing environment parameter")
 		}
 		if method == "get" {

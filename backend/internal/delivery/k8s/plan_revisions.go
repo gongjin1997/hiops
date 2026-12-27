@@ -20,7 +20,7 @@ func PlanRevisionsTx(ctx context.Context, tx *sql.Tx, envID string, services []s
  coalesce(max(content) FILTER (WHERE status='active'),''),
  count(*) FILTER (WHERE status='pending')
  FROM delivery_k8s_manifest_revisions
- WHERE env_id=$1 AND service_name=ANY($2) AND status IN ('active','pending')
+ WHERE environment_id=$1 AND service_name=ANY($2) AND status IN ('active','pending')
  GROUP BY service_name`, envID, pq.Array(services))
 	if err != nil {
 		return nil, err

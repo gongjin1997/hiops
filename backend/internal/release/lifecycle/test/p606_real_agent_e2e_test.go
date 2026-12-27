@@ -40,14 +40,14 @@ type diskInstallSnapshot struct {
 	Config      string `json:"config"`
 }
 
-func readDiskInstall(t *testing.T, root, appName, targetEnv string) diskInstallSnapshot {
+func readDiskInstall(t *testing.T, root, appName string) diskInstallSnapshot {
 	t.Helper()
-	envDir := filepath.Join(root, appName, targetEnv)
-	link, err := os.Readlink(filepath.Join(envDir, "current"))
+	appDir := filepath.Join(root, appName)
+	link, err := os.Readlink(filepath.Join(appDir, "current"))
 	if err != nil {
-		t.Fatalf("readlink %s/current: %v", envDir, err)
+		t.Fatalf("readlink %s/current: %v", appDir, err)
 	}
-	curDir := filepath.Join(envDir, link)
+	curDir := filepath.Join(appDir, link)
 	payload, err := os.ReadFile(filepath.Join(curDir, "payload"))
 	if err != nil {
 		t.Fatalf("read payload %s: %v", curDir, err)
@@ -103,7 +103,7 @@ func waitForReleaseTerminal(t *testing.T, doJSON func(string, string, any, map[s
 
 // TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres exercises all four P6-06
 // areas end-to-end against isolated PostgreSQL 16 and dedicated real hiops-agent loops:
-//  1. Candidates, R-10 optional name/config inheritance, node scope (A-03 maintenance/disabled/wrong target), permissions & PAT;
+//  1. Candidates, R-10 optional name/config inheritance, node scope (A-03 maintenance/disabled), permissions & PAT;
 //  2. Real hiops-agent installation of inline and >64 KiB local-file artifacts with on-disk symlink/SHA-256/config verification;
 //  3. Real hiops-agent failure, R-11 partial-node retry, live PAT SSE disconnect & Last-Event-ID resume;
 //  4. Real hiops-agent in-flight + queued cancel without modifying on-disk symlink;
@@ -251,17 +251,13 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 		t.Fatalf("decode PAT response failed")
 	}
 
-	// Register applications via environment settings command and verify candidates APIs.
+	// Register applications and verify the candidates API.
 	for _, appSpec := range []struct{ slug, name string }{
 		{"orders", "订单核心服务"},
 		{"orders-rb", "订单回滚演练服务"},
 		{"billing", "计费服务"},
 	} {
-		r, b := doJSON(http.MethodPost, "/api/v1/environments/main/settings/commands", map[string]any{
-			"action": "app",
-			"slug":   appSpec.slug,
-			"name":   appSpec.name,
-		}, map[string]string{"Idempotency-Key": "p606-app-" + appSpec.slug})
+		r, b := doJSON(http.MethodPut, "/api/v1/environments/main/applications/"+appSpec.slug, map[string]any{"name": appSpec.name}, nil)
 		if r.StatusCode != http.StatusOK && r.StatusCode != http.StatusCreated {
 			t.Fatalf("create app %s failed: %d %s", appSpec.slug, r.StatusCode, string(b))
 		}
@@ -270,21 +266,17 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	if appCandResp.StatusCode != http.StatusOK || !strings.Contains(string(appCandRaw), `"orders"`) || !strings.Contains(string(appCandRaw), `"orders-rb"`) {
 		t.Fatalf("applications candidate check failed: %d %s", appCandResp.StatusCode, string(appCandRaw))
 	}
-	tgtCandResp, tgtCandRaw := doJSON(http.MethodGet, "/api/v1/environments/main/deployment-targets?q=staging", nil, nil)
-	if tgtCandResp.StatusCode != http.StatusOK || !strings.Contains(string(tgtCandRaw), `"staging"`) {
-		t.Fatalf("deployment-targets candidate check failed: %d %s", tgtCandResp.StatusCode, string(tgtCandRaw))
-	}
 
-	// Register 3 active staging nodes (for real hiops-agent nodes) + 1 disabled + 1 wrong-target + 1 maintenance node.
+	// Register 3 active nodes (for real hiops-agent nodes) + 1 disabled + 1 maintenance node.
 	type nodeCred struct {
 		ID    string `json:"id"`
 		Name  string `json:"name"`
 		Token string `json:"token"`
 	}
-	regNode := func(name, env, addr string) nodeCred {
+	regNode := func(name, addr string) nodeCred {
 		t.Helper()
 		r, b := doJSON(http.MethodPost, "/api/v1/environments/main/nodes", map[string]any{
-			"name": name, "environment": env, "address": addr,
+			"name": name, "address": addr,
 		}, nil)
 		if r.StatusCode != http.StatusCreated {
 			t.Fatalf("register node %s failed: %d", name, r.StatusCode)
@@ -296,14 +288,13 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 		return nc
 	}
 	agents := []nodeCred{
-		regNode("p606-agent-1", "staging", "192.0.2.21"),
-		regNode("p606-agent-2", "staging", "192.0.2.22"),
-		regNode("p606-agent-3", "staging", "192.0.2.23"),
+		regNode("p606-agent-1", "192.0.2.21"),
+		regNode("p606-agent-2", "192.0.2.22"),
+		regNode("p606-agent-3", "192.0.2.23"),
 	}
 	sort.Slice(agents, func(i, j int) bool { return agents[i].ID < agents[j].ID })
-	nodeDisabled := regNode("p606-disabled", "staging", "192.0.2.24")
-	nodeDev := regNode("p606-dev", "development", "192.0.2.25")
-	nodeMaint := regNode("p606-maint", "staging", "192.0.2.26")
+	nodeDisabled := regNode("p606-disabled", "192.0.2.24")
+	nodeMaint := regNode("p606-maint", "192.0.2.26")
 
 	// Disable nodeDisabled via API, and bind nodeMaint to a CMDB host in maintenance (A-03).
 	if r, b := doJSON(http.MethodPost, "/api/v1/environments/main/nodes/"+nodeDisabled.ID+"/offline", nil, nil); r.StatusCode != http.StatusOK {
@@ -362,7 +353,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	// Wait until all 3 real hiops-agent nodes have polled at least once (status=online).
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		r, b := doJSON(http.MethodGet, "/api/v1/environments/main/nodes?environment=staging", nil, nil)
+		r, b := doJSON(http.MethodGet, "/api/v1/environments/main/nodes", nil, nil)
 		if r.StatusCode == http.StatusOK {
 			var nl struct {
 				Items []struct {
@@ -400,7 +391,6 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	// Create config bound to orders (rev 1 & rev 2) and unbound shared config for orders-rb / billing.
 	cfgCreateResp, cfgCreateRaw := doJSON(http.MethodPost, "/api/v1/environments/main/configs", map[string]any{
 		"name":        "orders.conf",
-		"environment": "staging",
 		"application": "orders",
 		"content":     "PORT=8080\nVER=1\n",
 	}, nil)
@@ -432,9 +422,8 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	}
 
 	sharedCfgResp, sharedCfgRaw := doJSON(http.MethodPost, "/api/v1/environments/main/configs", map[string]any{
-		"name":        "shared.conf",
-		"environment": "staging",
-		"content":     "MODE=v1\n",
+		"name":    "shared.conf",
+		"content": "MODE=v1\n",
 	}, nil)
 	if sharedCfgResp.StatusCode != http.StatusCreated {
 		t.Fatalf("create shared.conf failed: %d %s", sharedCfgResp.StatusCode, string(sharedCfgRaw))
@@ -471,7 +460,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	}
 	fetchInstallations := func(appName string) map[string]nodeInst {
 		t.Helper()
-		r, b := doJSON(http.MethodGet, "/api/v1/environments/main/nodes?environment=staging&application="+url.QueryEscape(appName), nil, nil)
+		r, b := doJSON(http.MethodGet, "/api/v1/environments/main/nodes?application="+url.QueryEscape(appName), nil, nil)
 		if r.StatusCode != http.StatusOK {
 			t.Fatalf("list node installations for %s failed: %d %s", appName, r.StatusCode, string(b))
 		}
@@ -497,10 +486,9 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 		t.Fatalf("disabled node state = %q, want unavailable", initInst[nodeDisabled.ID].Installation.State)
 	}
 
-	// Verify node scope guards: disabled node rejected by RequireHosts, and only the wrong target is rejected by ReadReleaseTargets.
+	// A-03: a disabled node blocks the selection. A host in maintenance is eligible with an advisory.
 	disResp, disRaw := doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 		"application":     "orders",
-		"environment":     "staging",
 		"artifactId":      artV1,
 		"configVersionId": cfgRev1.VersionID,
 		"nodeIds":         []string{agents[0].ID, nodeDisabled.ID},
@@ -510,20 +498,21 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	}
 	scopeResp, scopeRaw := doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 		"application":     "orders",
-		"environment":     "staging",
 		"artifactId":      artV1,
 		"configVersionId": cfgRev1.VersionID,
-		"nodeIds":         []string{agents[0].ID, nodeDev.ID, nodeMaint.ID},
-	}, map[string]string{"Idempotency-Key": "p606-scope-reject"})
-	if scopeResp.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("node scope rejection status=%d want 422: %s", scopeResp.StatusCode, string(scopeRaw))
+		"nodeIds":         []string{nodeMaint.ID},
+	}, map[string]string{"Idempotency-Key": "p606-scope-maintenance"})
+	var advisory release.ReleaseRecord
+	if scopeResp.StatusCode != http.StatusCreated || json.Unmarshal(scopeRaw, &advisory) != nil ||
+		len(advisory.Nodes) != 1 || advisory.Nodes[0].NodeID != nodeMaint.ID || !advisory.Nodes[0].Maintenance || advisory.Nodes[0].ReleaseBlockedReason != "" ||
+		len(advisory.Events) != 2 || advisory.Events[1].Kind != "release.maintenance" || !strings.Contains(advisory.Events[1].Message, nodeMaint.Name) {
+		t.Fatalf("expected maintenance advisory on created release: %d %s", scopeResp.StatusCode, scopeRaw)
 	}
-	if !strings.Contains(string(scopeRaw), "p606-dev（属于 development 环境）") || strings.Contains(string(scopeRaw), "p606-maint") {
-		t.Fatalf("only the development node should be rejected: %s", scopeRaw)
+	if r, b := doJSON(http.MethodPost, "/api/v1/environments/main/releases/"+advisory.ID+"/cancel", nil, nil); r.StatusCode != http.StatusOK {
+		t.Fatalf("cancel maintenance test release: %d %s", r.StatusCode, b)
 	}
 	firstNoCfgResp, firstNoCfgRaw := doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 		"application": "orders",
-		"environment": "staging",
 		"artifactId":  artV1,
 		"nodeIds":     []string{agents[0].ID},
 	}, map[string]string{"Idempotency-Key": "p606-first-nocfg"})
@@ -536,7 +525,6 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	// =========================================================================
 	v1Req := map[string]any{
 		"application":     "orders",
-		"environment":     "staging",
 		"artifactId":      artV1,
 		"configVersionId": cfgRev1.VersionID,
 		"nodeIds":         []string{agents[0].ID, agents[1].ID, agents[2].ID},
@@ -555,7 +543,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 		t.Fatalf("idempotent replay failed: %d %s", repR.StatusCode, string(repB))
 	}
 	if confR, _ := doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
-		"application": "orders", "environment": "staging", "artifactId": artV2, "configVersionId": cfgRev1.VersionID, "nodeIds": []string{agents[0].ID},
+		"application": "orders", "artifactId": artV2, "configVersionId": cfgRev1.VersionID, "nodeIds": []string{agents[0].ID},
 	}, map[string]string{"Idempotency-Key": "p606-orders-v1"}); confR.StatusCode != http.StatusConflict {
 		t.Fatalf("conflicting idempotency key status=%d want 409", confR.StatusCode)
 	}
@@ -565,7 +553,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 		t.Fatalf("orders v1 status=%s want succeeded: %+v", relV1.Status, relV1)
 	}
 	for i, ag := range agents {
-		snap := readDiskInstall(t, agentRoots[i], "orders", "staging")
+		snap := readDiskInstall(t, agentRoots[i], "orders")
 		if snap.ReleaseID != relV1.ID || snap.ArtifactID != artV1 || snap.PayloadSHA != sumHex(payloadV1) || snap.Config != "PORT=8080\nVER=1\n" {
 			t.Fatalf("agent %s disk v1 mismatch: %+v", ag.Name, snap)
 		}
@@ -583,7 +571,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	// =========================================================================
 	// Force real permanent staging failure (EACCES) on agent-2 and agent-3 while agent-1 succeeds.
 	for _, idx := range []int{1, 2} {
-		vDir := filepath.Join(agentRoots[idx], "orders", "staging", "versions")
+		vDir := filepath.Join(agentRoots[idx], "orders", "versions")
 		if err := os.Chmod(vDir, 0500); err != nil {
 			t.Fatal(err)
 		}
@@ -593,7 +581,6 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	rV2Resp, rV2Raw := doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 		"name":            "订单升级 v2（双机实测失败）",
 		"application":     "orders",
-		"environment":     "staging",
 		"artifactId":      artV2,
 		"configVersionId": cfgRev2.VersionID,
 		"nodeIds":         []string{agents[0].ID, agents[1].ID, agents[2].ID},
@@ -667,11 +654,11 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 		t.Fatalf("unexpected v2 node statuses: %v", nodeStatusV2)
 	}
 	// Disk check: agent-1 switched to large v2.0.0 + cfgRev2; failed agent-2 & agent-3 stayed cleanly on v1.0.0!
-	if snap := readDiskInstall(t, agentRoots[0], "orders", "staging"); snap.ArtifactID != artV2 || snap.PayloadSHA != sumHex(payloadV2) || snap.PayloadSize != len(payloadV2) || snap.Config != "PORT=8081\nVER=2\n" {
+	if snap := readDiskInstall(t, agentRoots[0], "orders"); snap.ArtifactID != artV2 || snap.PayloadSHA != sumHex(payloadV2) || snap.PayloadSize != len(payloadV2) || snap.Config != "PORT=8081\nVER=2\n" {
 		t.Fatalf("agent-1 disk after v2 mismatch: %+v", snap)
 	}
 	for _, idx := range []int{1, 2} {
-		if snap := readDiskInstall(t, agentRoots[idx], "orders", "staging"); snap.ArtifactID != artV1 || snap.PayloadSHA != sumHex(payloadV1) {
+		if snap := readDiskInstall(t, agentRoots[idx], "orders"); snap.ArtifactID != artV1 || snap.PayloadSHA != sumHex(payloadV1) {
 			t.Fatalf("failed agent-%d disk was unexpectedly modified: %+v", idx+1, snap)
 		}
 	}
@@ -706,7 +693,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	// 3. Real hiops-agent R-11 Partial-Node Failure Retry ([agent-2] ONLY, then [agent-3])
 	// =========================================================================
 	for _, idx := range []int{1, 2} {
-		if err := os.Chmod(filepath.Join(agentRoots[idx], "orders", "staging", "versions"), 0700); err != nil {
+		if err := os.Chmod(filepath.Join(agentRoots[idx], "orders", "versions"), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -726,10 +713,10 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 		t.Fatalf("retry2 status=%s want succeeded", retry2.Status)
 	}
 	// Verify disk: agent-2 upgraded to v2.0.0; unpicked agent-3 is STILL untouched on v1.0.0!
-	if snap := readDiskInstall(t, agentRoots[1], "orders", "staging"); snap.ArtifactID != artV2 || snap.PayloadSHA != sumHex(payloadV2) || snap.Config != "PORT=8081\nVER=2\n" {
+	if snap := readDiskInstall(t, agentRoots[1], "orders"); snap.ArtifactID != artV2 || snap.PayloadSHA != sumHex(payloadV2) || snap.Config != "PORT=8081\nVER=2\n" {
 		t.Fatalf("agent-2 disk after partial retry mismatch: %+v", snap)
 	}
-	if snap := readDiskInstall(t, agentRoots[2], "orders", "staging"); snap.ArtifactID != artV1 || snap.PayloadSHA != sumHex(payloadV1) {
+	if snap := readDiskInstall(t, agentRoots[2], "orders"); snap.ArtifactID != artV1 || snap.PayloadSHA != sumHex(payloadV1) {
 		t.Fatalf("unpicked agent-3 was touched during agent-2 partial retry: %+v", snap)
 	}
 	// Now retry remaining agent-3.
@@ -745,14 +732,13 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	if retry3.Status != "succeeded" {
 		t.Fatalf("retry3 status=%s want succeeded", retry3.Status)
 	}
-	if snap := readDiskInstall(t, agentRoots[2], "orders", "staging"); snap.ArtifactID != artV2 || snap.PayloadSHA != sumHex(payloadV2) {
+	if snap := readDiskInstall(t, agentRoots[2], "orders"); snap.ArtifactID != artV2 || snap.PayloadSHA != sumHex(payloadV2) {
 		t.Fatalf("agent-3 disk after retry3 mismatch: %+v", snap)
 	}
 
 	// Verify R-10 config inheritance with real Agent install on orders (omit both name and configVersionId -> inherits cfgRev2!).
 	inhResp, inhRaw := doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 		"application": "orders",
-		"environment": "staging",
 		"artifactId":  artV3,
 		"nodeIds":     []string{agents[0].ID},
 	}, map[string]string{"Idempotency-Key": "p606-orders-inherit-v3"})
@@ -768,7 +754,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	if relInherit.Status != "succeeded" {
 		t.Fatalf("inherited release status=%s want succeeded", relInherit.Status)
 	}
-	if snap := readDiskInstall(t, agentRoots[0], "orders", "staging"); snap.ArtifactID != artV3 || snap.PayloadSHA != sumHex(payloadV3) || snap.Config != "PORT=8081\nVER=2\n" {
+	if snap := readDiskInstall(t, agentRoots[0], "orders"); snap.ArtifactID != artV3 || snap.PayloadSHA != sumHex(payloadV3) || snap.Config != "PORT=8081\nVER=2\n" {
 		t.Fatalf("agent-1 disk after inherited release mismatch: %+v", snap)
 	}
 
@@ -780,7 +766,6 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 		r, b := doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 			"name":            "演练-" + key,
 			"application":     appName,
-			"environment":     "staging",
 			"artifactId":      artID,
 			"configVersionId": cfgID,
 			"nodeIds":         ids,
@@ -819,12 +804,12 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 
 	// On-disk verification: agent-1 & agent-3 restored to v1.0.0 + MODE=v1; agent-2 STILL untouched on v2.0.0 + MODE=v2!
 	for _, idx := range []int{0, 2} {
-		snap := readDiskInstall(t, agentRoots[idx], "orders-rb", "staging")
+		snap := readDiskInstall(t, agentRoots[idx], "orders-rb")
 		if snap.ReleaseID != rbPartial.ID || snap.ArtifactID != artV1 || snap.PayloadSHA != sumHex(payloadV1) || snap.Config != "MODE=v1\n" {
 			t.Fatalf("agent-%d disk after partial rollback mismatch: %+v", idx+1, snap)
 		}
 	}
-	if snap := readDiskInstall(t, agentRoots[1], "orders-rb", "staging"); snap.ArtifactID != artV2 || snap.PayloadSHA != sumHex(payloadV2) || snap.Config != "MODE=v2\n" {
+	if snap := readDiskInstall(t, agentRoots[1], "orders-rb"); snap.ArtifactID != artV2 || snap.PayloadSHA != sumHex(payloadV2) || snap.Config != "MODE=v2\n" {
 		t.Fatalf("unpicked agent-2 disk changed during partial rollback: %+v", snap)
 	}
 
@@ -854,7 +839,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	if rbN2.Status != "succeeded" {
 		t.Fatalf("rbN2 status=%s want succeeded", rbN2.Status)
 	}
-	if snap := readDiskInstall(t, agentRoots[1], "orders-rb", "staging"); snap.ArtifactID != artV1 || snap.PayloadSHA != sumHex(payloadV1) || snap.Config != "MODE=v1\n" {
+	if snap := readDiskInstall(t, agentRoots[1], "orders-rb"); snap.ArtifactID != artV1 || snap.PayloadSHA != sumHex(payloadV1) || snap.Config != "MODE=v1\n" {
 		t.Fatalf("agent-2 disk after remaining rollback mismatch: %+v", snap)
 	}
 
@@ -867,7 +852,6 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	cRelResp, cRelRaw := doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 		"name":                  "实时在途取消演练",
 		"application":           "orders-rb",
-		"environment":           "staging",
 		"artifactId":            artV3,
 		"configVersionId":       sharedCfgV2.VersionID,
 		"nodeIds":               []string{agents[0].ID, agents[1].ID},
@@ -918,7 +902,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	}
 	// Disk check: BOTH agent-1 & agent-2 remain untouched on v1.0.0 + MODE=v1!
 	for _, idx := range []int{0, 1} {
-		snap := readDiskInstall(t, agentRoots[idx], "orders-rb", "staging")
+		snap := readDiskInstall(t, agentRoots[idx], "orders-rb")
 		if snap.ArtifactID != artV1 || snap.PayloadSHA != sumHex(payloadV1) || snap.Config != "MODE=v1\n" {
 			t.Fatalf("cancelled release modified agent-%d disk: %+v", idx+1, snap)
 		}
@@ -930,7 +914,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	var pagedIDs []string
 	beforeCursor := ""
 	for page := 0; page < 10; page++ {
-		q := "/api/v1/environments/main/releases?paged=1&limit=2&application=orders&environment=staging"
+		q := "/api/v1/environments/main/releases?paged=1&limit=2&application=orders"
 		if beforeCursor != "" {
 			q += "&before=" + url.QueryEscape(beforeCursor)
 		}
@@ -946,7 +930,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, it := range pg.Items {
-			if it.Application != "orders" || it.Environment != "staging" {
+			if it.Application != "orders" {
 				t.Fatalf("filter leak in paged release list: %+v", it)
 			}
 			if slices.Contains(pagedIDs, it.ID) {
@@ -959,9 +943,10 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 		}
 		beforeCursor = pg.Next
 	}
-	// orders has 5 releases: relV1, relV2, retry2, retry3, relInherit.
-	if len(pagedIDs) != 5 {
-		t.Fatalf("expected 5 paged orders releases, got %d (%v)", len(pagedIDs), pagedIDs)
+	// A canceled maintenance release remains visible after two full pages.
+	wantIDs := []string{relInherit.ID, retry3.ID, retry2.ID, relV2.ID, relV1.ID, advisory.ID}
+	if !slices.Equal(pagedIDs, wantIDs) {
+		t.Fatalf("paged orders releases = %v, want %v", pagedIDs, wantIDs)
 	}
 
 	// =========================================================================
@@ -1040,8 +1025,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 		"/api/v1/environments/main/releases/" + relV1.ID,
 		"/api/v1/environments/main/releases/" + relV1.ID + "/events?after=0",
 		"/api/v1/environments/main/applications",
-		"/api/v1/environments/main/deployment-targets",
-		"/api/v1/environments/main/nodes?environment=staging&application=orders",
+		"/api/v1/environments/main/nodes?application=orders",
 	} {
 		if st := doAs(roClient, http.MethodGet, rp, nil); st != http.StatusOK {
 			t.Fatalf("read-only GET %s status=%d want 200", rp, st)
@@ -1067,15 +1051,13 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 		}
 	}
 
-	// Maintenance is visible in the durable release events, including for API clients.
-	maintResp, maintRaw := doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
-		"application": "orders", "environment": "staging", "artifactId": artV1,
-		"configVersionId": cfgRev1.VersionID, "nodeIds": []string{nodeMaint.ID},
-	}, map[string]string{"Idempotency-Key": "p606-maintenance"})
-	var maint release.ReleaseRecord
-	if maintResp.StatusCode != http.StatusCreated || json.Unmarshal(maintRaw, &maint) != nil ||
-		len(maint.Nodes) != 1 || maint.Nodes[0].NodeID != nodeMaint.ID || len(maint.Events) != 2 ||
-		maint.Events[1].Kind != "release.maintenance" || !strings.Contains(maint.Events[1].Message, nodeMaint.Name) {
-		t.Fatalf("maintenance release must queue and warn: %d %s", maintResp.StatusCode, maintRaw)
+	// Cancellation must preserve the original maintenance warning for API clients.
+	read, raw := doJSON(http.MethodGet, "/api/v1/environments/main/releases/"+advisory.ID, nil, nil)
+	var canceled release.ReleaseRecord
+	if read.StatusCode != http.StatusOK || json.Unmarshal(raw, &canceled) != nil || canceled.ID != advisory.ID ||
+		canceled.Status != "cancelled" || !slices.ContainsFunc(canceled.Events, func(e release.ReleaseEvent) bool {
+		return e.Kind == "release.maintenance" && strings.Contains(e.Message, nodeMaint.Name)
+	}) {
+		t.Fatalf("missing maintenance event on canceled release: %d %s", read.StatusCode, raw)
 	}
 }

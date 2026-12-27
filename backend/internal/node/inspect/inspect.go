@@ -35,7 +35,7 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "node_inspection",
 		Operations: map[string]openapi.OperationOverride{
-			"POST /environments/{project}/nodes/inspect": {RequestBodyOptional: true, ResponseSchema: "NodeInspectionReport",
+			"POST /environments/{environment}/nodes/inspect": {RequestBodyOptional: true, ResponseSchema: "NodeInspectionReport",
 				Description: "空正文或空对象返回节点心跳的分页汇总。candidates 按资产编号续取可巡检的主机，check 按候选返回的编号和归属逐台检查。文件只在本次应答正常且归属没变的主机上核对。"},
 		},
 		Schemas: map[string]any{
@@ -79,8 +79,8 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		return
 	}
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/environments/{project}/nodes/inspect", Permission: perm.PermNodeInspectExecute,
-		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", OperationID: "inspectNodes",
+		Method: http.MethodPost, Pattern: "/environments/{environment}/nodes/inspect", Permission: perm.PermNodeInspectExecute,
+		Scope: httpx.ScopeEnvironment, Tag: "node", OperationID: "inspectNodes",
 		Summary: "只读巡检节点心跳、主机应答和文件摘要", Request: Request{},
 	}, s.handle)
 }
@@ -226,7 +226,7 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeLimit)
 	defer cancel()
 	r = r.WithContext(ctx)
-	i := inspection{Service: s, actor: actor, env: r.PathValue("project"), now: time.Now().UTC()}
+	i := inspection{Service: s, actor: actor, env: r.PathValue("environment"), now: time.Now().UTC()}
 	if r.Body != nil && r.ContentLength != 0 && !httpx.DecodeLimit(w, r, &i.Request, 64<<10) {
 		return
 	}

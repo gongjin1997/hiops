@@ -3,6 +3,7 @@ package app_test
 import (
 	"errors"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"hiops/internal/agentproto"
@@ -19,8 +20,8 @@ func TestNodeManagedFilesPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{})
 	env := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
-	if _, err := env.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES
- ('files-node','main','files-host','staging','192.0.2.61',$1),('silent-node','main','silent-host','staging','192.0.2.62',$2)`,
+	if _, err := env.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES
+ ('files-node','main','files-host','192.0.2.61',$1),('silent-node','main','silent-host','192.0.2.62',$2)`,
 		store.TokenDigest("files"), store.TokenDigest("silent")); err != nil {
 		t.Fatal(err)
 	}
@@ -31,9 +32,8 @@ func TestNodeManagedFilesPostgres(t *testing.T) {
 	defer tx.Rollback()
 	if err := collect.RecordNodeInventory(t.Context(), tx, "main", "files-node", "files-host", "192.0.2.61", agentproto.InventorySnapshot{
 		Hostname: "files-host", OS: "linux", Arch: "amd64", CPUCount: 2, ManagedFiles: []agentproto.ManagedFiles{
-			{Application: "main", Environment: "staging", Status: "present", ArtifactBytes: 19, ConfigurationBytes: 7},
-			{Application: "main", Environment: "production", Status: "present", ArtifactBytes: 23},
-			{Application: "other", Environment: "staging", Status: "absent"},
+			{Application: "orders", Status: "present", ArtifactBytes: 19, ConfigurationBytes: 7},
+			{Application: "other", Status: "absent"},
 		}}); err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestNodeManagedFilesPostgres(t *testing.T) {
 	const url = "/api/v1/environments/main/nodes/"
 	var got node.NodeManagedFileList
 	identityRequest(t, h, "GET", url+"files-node/managed-files", nil, admin, 200, &got)
-	if want := (node.NodeManagedFileView{Application: "main", Environment: "staging", Status: "present", ArtifactBytes: 19, ConfigurationBytes: 7}); got.NodeID != "files-node" || len(got.Files) != 1 || got.Files[0] != want {
+	if want := (node.NodeManagedFileView{Application: "orders", Status: "present", ArtifactBytes: 19, ConfigurationBytes: 7}); got.NodeID != "files-node" || len(got.Files) != 2 || !slices.Contains(got.Files, want) {
 		t.Fatalf("%+v", got)
 	}
 	identityRequest(t, h, "GET", url+"silent-node/managed-files", nil, admin, 404, nil)

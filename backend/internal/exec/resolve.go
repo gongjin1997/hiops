@@ -47,32 +47,26 @@ func ResolveHostBatchTx(ctx context.Context, tx *sql.Tx, project string, targets
 	for i, t := range targets {
 		names[i], addresses[i] = t.HostName, t.Address
 	}
-	var hasCMDB bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasCMDB); err != nil {
-		return nil, err
-	}
-	if hasCMDB {
-		rows, err := tx.QueryContext(ctx, `SELECT w.ord-1 FROM `+wantedHosts+`
+	rows, err := tx.QueryContext(ctx, `SELECT w.ord-1 FROM `+wantedHosts+`
  JOIN cmdb_instances h ON h.kind='cmdb_host_t' AND h.payload->>'host_name'=w.name
  AND (w.address='' OR h.payload->>'host_innerip'=w.address)
  GROUP BY w.ord HAVING bool_and(`+hostref.Retired("h")+`)`, pq.Array(names), pq.Array(addresses))
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var i int
-			if err := rows.Scan(&i); err != nil {
-				return nil, err
-			}
-			matches[i].Err = ErrHostRetired
-		}
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
+	if err != nil {
+		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT w.ord-1,n.id,coalesce(n.address,''),n.environment,n.token_hash,n.disabled_at IS NOT NULL,`+hostref.NodeRetired("n")+`
- FROM `+wantedHosts+` JOIN node_agents n ON n.project_id=$3 AND n.name=w.name AND (w.address='' OR n.address=w.address)
+	defer rows.Close()
+	for rows.Next() {
+		var i int
+		if err := rows.Scan(&i); err != nil {
+			return nil, err
+		}
+		matches[i].Err = ErrHostRetired
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = tx.QueryContext(ctx, `SELECT w.ord-1,n.id,coalesce(n.address,''),n.token_hash,n.disabled_at IS NOT NULL,`+hostref.NodeRetired("n")+`
+ FROM `+wantedHosts+` JOIN node_agents n ON n.environment_id=$3 AND n.name=w.name AND (w.address='' OR n.address=w.address)
  ORDER BY n.id FOR SHARE OF n`, pq.Array(names), pq.Array(addresses), project)
 	if err != nil {
 		return nil, err
@@ -84,7 +78,7 @@ func ResolveHostBatchTx(ctx context.Context, tx *sql.Tx, project string, targets
 		var i int
 		var n Target
 		var disabled, retired bool
-		if err := rows.Scan(&i, &n.NodeID, &n.Address, &n.NodeEnvironment, &n.CredentialHash, &disabled, &retired); err != nil {
+		if err := rows.Scan(&i, &n.NodeID, &n.Address, &n.CredentialHash, &disabled, &retired); err != nil {
 			return nil, err
 		}
 		if retired {
@@ -108,16 +102,12 @@ func ResolveHostBatchTx(ctx context.Context, tx *sql.Tx, project string, targets
 			matches[i] = HostMatch{Err: ErrHostRetired}
 		case count.enabled != 1 || n.CredentialHash == "" || t.HostName == "" ||
 			t.NodeID != "" && t.NodeID != n.NodeID ||
-			t.NodeEnvironment != "" && t.NodeEnvironment != n.NodeEnvironment ||
 			t.CredentialHash != "" && t.CredentialHash != n.CredentialHash:
 			matches[i] = HostMatch{Err: ErrHostUnregistered}
 		default:
-			n.HostID, n.HostName, n.Environment = t.HostID, t.HostName, t.Environment
+			n.HostID, n.HostName = t.HostID, t.HostName
 			if n.HostID == "" {
 				n.HostID = n.NodeID
-			}
-			if n.Environment == "" {
-				n.Environment = project
 			}
 			matches[i].Target = n
 		}

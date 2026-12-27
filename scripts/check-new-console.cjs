@@ -84,7 +84,7 @@ function expectedMenus(env) {
       leaf("records", "执行记录", "columnheader", "执行名称", { route: "runs", shot: "10-ops-records.png" }),
       leaf("scripts", "脚本仓库", "columnheader", "脚本名称"),
       leaf("software", "软件仓库", "columnheader", "软件名称", { route: "packages" }),
-      leaf("accounts", "执行账号", "columnheader", "凭据类型"),
+      leaf("accounts", "执行账号", "columnheader", "系统用户名"),
     ]),
     group("gateway", "接口管理", "api", [
       leaf("apis", "接口列表", "columnheader", "请求路径"),

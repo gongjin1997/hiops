@@ -10,27 +10,6 @@ import (
 	"unicode"
 )
 
-// Schema retains the initial migration DDL (v15) for schema checksum compatibility;
-// Migration v119 (UnifiedGatewayEnvSchema) consolidates all gateway tables into
-// gateway_upstreams, gateway_rules, gateway_calls, and gateway_rate_counters.
-const Schema = `
-CREATE TABLE legacy_limit_config (
-  id text PRIMARY KEY, create_date text COLLATE "C", last_update_date text COLLATE "C", payload jsonb NOT NULL
-);
-CREATE INDEX legacy_limit_config_order ON legacy_limit_config(last_update_date DESC NULLS LAST,id);
-CREATE TABLE legacy_request_data (
-  id text PRIMARY KEY, api_id text, create_date text COLLATE "C", payload jsonb NOT NULL
-);
-CREATE INDEX legacy_request_data_lookup ON legacy_request_data(api_id,create_date,id);
-CREATE TABLE legacy_request_monitor (
-  id text PRIMARY KEY, api_id text, create_date text COLLATE "C", status text, response_info text
-);
-CREATE INDEX legacy_request_monitor_lookup ON legacy_request_monitor(api_id,create_date,id);
-CREATE TABLE legacy_runtime_router (
-  id text PRIMARY KEY, is_default boolean, url_type text, domain_name text
-);
-`
-
 type LimitConfig struct {
 	ID             string                `json:"id"`
 	AppKey         *string               `json:"appKey,omitempty"`

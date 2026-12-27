@@ -24,10 +24,10 @@ func TestP610ConfigCenterOwnershipRedactionRevealAndRevocationPostgres(t *testin
 		ID string `json:"id"`
 	}
 	h.API(http.MethodPost, labelsURL, map[string]any{
-		"name": "p610-1221-lbl-core", "environment": "p610-1221-staging", "description": "核心配置组",
+		"name": "p610-1221-lbl-core", "description": "核心配置组",
 	}, http.StatusCreated, &lblCore)
 	h.API(http.MethodPost, labelsURL, map[string]any{
-		"name": "p610-1221-lbl-extra", "environment": "p610-1221-staging", "description": "临时配置组",
+		"name": "p610-1221-lbl-extra", "description": "临时配置组",
 	}, http.StatusCreated, &lblExtra)
 
 	secretV1 := "P610-Secret-" + rand.Text()

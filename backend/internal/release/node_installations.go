@@ -25,43 +25,42 @@ type nodeInstallation struct {
 // pointer, but cannot establish a version. A later definite failure does
 // not replace a confirmed installation. Each task joins at most one node.
 var nodeInstallationQuery = `WITH history AS (
- SELECT t.node_id,r.environment,max(t.queue_seq) FILTER (
+ SELECT t.node_id,max(t.queue_seq) FILTER (
    WHERE t.status='succeeded' OR t.result_uncertain) AS last_evidence
  FROM release_records r JOIN release_tasks t ON t.release_id=r.id
- WHERE r.project_id=$1 AND r.application=$2 AND ($3='' OR r.environment=$3)
- GROUP BY t.node_id,r.environment
+ WHERE r.environment_id=$1 AND r.application=$2
+ GROUP BY t.node_id
 )
-SELECT n.id,n.project_id,n.name,n.environment,n.address,n.last_seen,n.disabled_at,coalesce(n.reported_version,''),
+SELECT n.id,n.environment_id,n.name,n.address,n.last_seen,n.disabled_at,coalesce(n.reported_version,''),
  ` + hostref.AgentResponding("n") + `,` + hostref.NodeRetired("n") + `,n.token_hash='',
  i.node_id IS NOT NULL OR h.node_id IS NOT NULL,
  coalesce(r.id,''),coalesce(t.id,''),coalesce(r.operation,''),
  coalesce(r.artifact_id,''),coalesce(r.artifact_name,''),coalesce(r.artifact_version,''),
  coalesce(prev.artifact_id,''),coalesce(prev.artifact_version,'')
 FROM node_agents n
-LEFT JOIN history h ON h.node_id=n.id AND h.environment=n.environment
-LEFT JOIN release_installations i ON i.node_id=n.id AND i.environment=n.environment AND i.application=$2
-LEFT JOIN release_records r ON r.id=i.release_id AND r.project_id=n.project_id
- AND r.environment=n.environment AND r.application=i.application
+LEFT JOIN history h ON h.node_id=n.id
+LEFT JOIN release_installations i ON i.node_id=n.id AND i.application=$2
+LEFT JOIN release_records r ON r.id=i.release_id AND r.environment_id=n.environment_id AND r.application=i.application
 LEFT JOIN release_tasks t ON t.id=i.task_id AND t.release_id=r.id AND t.node_id=n.id
  AND t.queue_seq=i.queue_seq AND t.status='succeeded' AND NOT t.result_uncertain
  AND h.last_evidence=i.queue_seq
-LEFT JOIN release_records prev ON prev.id=t.previous_release_id AND prev.project_id=n.project_id
- AND prev.environment=n.environment AND prev.application=i.application
+LEFT JOIN release_records prev ON prev.id=t.previous_release_id AND prev.environment_id=n.environment_id
+ AND prev.application=i.application
  AND EXISTS (SELECT 1 FROM release_tasks prior WHERE prior.release_id=prev.id AND prior.node_id=n.id
    AND prior.status='succeeded' AND NOT prior.result_uncertain AND prior.queue_seq<t.queue_seq)
-WHERE n.project_id=$1 AND ($3='' OR n.environment=$3)
-ORDER BY n.environment,n.name,n.id`
+WHERE n.environment_id=$1
+ORDER BY n.name,n.id`
 
 // The candidate list and installation history use the same snapshot and the
 // same eligibility check. Maintenance is independent of online status.
-func readCatalogNodes(ctx context.Context, tx *sql.Tx, project, application, target string) ([]CatalogNode, error) {
+func readCatalogNodes(ctx context.Context, tx *sql.Tx, project, application string) ([]CatalogNode, error) {
 	var rows *sql.Rows
 	var err error
 	if application == "" {
 		rows, err = tx.QueryContext(ctx, `SELECT `+catalogNodeColumns+`,`+hostref.NodeRetired("node_agents")+`,token_hash='' FROM node_agents
- WHERE project_id=$1 AND ($2='' OR environment=$2) ORDER BY environment,name,id`, project, target)
+ WHERE environment_id=$1 ORDER BY name,id`, project)
 	} else {
-		rows, err = tx.QueryContext(ctx, nodeInstallationQuery, project, application, target)
+		rows, err = tx.QueryContext(ctx, nodeInstallationQuery, project, application)
 	}
 	if err != nil {
 		return nil, err

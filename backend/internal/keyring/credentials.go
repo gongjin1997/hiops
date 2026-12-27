@@ -35,8 +35,7 @@ func SealCredential(keySpec, owner, value string) ([]byte, error) {
 	return SealBytes(keySpec, owner, []byte(value))
 }
 
-// OpenCredential decrypts a credential string using any matching key in keySpec,
-// including pre-envelope legacy ciphertexts sealed with the legacy key.
+// OpenCredential decrypts a credential string with the key in keySpec that sealed it.
 func OpenCredential(keySpec, owner string, raw []byte) (string, error) {
 	buf, err := OpenBytes(keySpec, owner, raw)
 	if err != nil {
@@ -61,20 +60,6 @@ func OpenBytes(keySpec, owner string, raw []byte) ([]byte, error) {
 		return nil, ErrCredentialKey
 	}
 	buf, err := kr.Open(owner, raw)
-	if err != nil {
-		return nil, ErrCredentialKey
-	}
-	return buf, nil
-}
-
-// OpenBytesWithLegacyNoAAD opens bytes sealed with owner AAD or legacy headerless
-// IAM ciphertexts sealed without AAD prior to P4-18.
-func OpenBytesWithLegacyNoAAD(keySpec, owner string, raw []byte) ([]byte, error) {
-	kr, err := ParseSpec(keySpec)
-	if err != nil {
-		return nil, ErrCredentialKey
-	}
-	buf, err := kr.OpenWithLegacyNoAAD(owner, raw)
 	if err != nil {
 		return nil, ErrCredentialKey
 	}

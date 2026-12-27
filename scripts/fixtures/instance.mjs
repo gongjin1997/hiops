@@ -62,7 +62,7 @@ export async function requireConfirmation(c, path, body, environment) {
 // Use the current execution API. Two separate one-node requests preserve the wave boundary.
 export function releaseInput(spec, node, environment) {
   const { name, application, artifactId, configVersionId } = spec;
-  return { name, application, environment: spec.environment, artifactId, configVersionId,
+  return { name, application, artifactId, configVersionId,
     nodeIds: [node.id], confirmEnvironment: environment.name };
 }
 
@@ -71,7 +71,7 @@ export async function issue(c, path, input) {
   const first = await c(path, "POST", input, key, 201);
   const replay = await c(path, "POST", input, key);
   assert.ok(first.id && first.nodes[0].id);
-  for (const field of ["name", "application", "environment", "artifactId", "configVersionId"])
+  for (const field of ["name", "application", "artifactId", "configVersionId"])
     assert.equal(first[field], input[field]);
   assert.equal(replay.id, first.id);
   assert.deepEqual(replay.nodes.map(t => t.id), [first.nodes[0].id]);

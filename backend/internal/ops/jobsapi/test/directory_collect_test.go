@@ -254,7 +254,7 @@ func TestCollectionDirectoryRolesPostgres(t *testing.T) {
 	var ok bool
 	if err := h.DB.QueryRow(`SELECT count(*)=2 AND count(*) FILTER (WHERE action='ops.file_collect.directory.grant')=1
  AND count(*) FILTER (WHERE action='ops.file_collect.directory.revoke')=1 AND bool_and(position('private-marker' in row_to_json(a)::text)=0)
- FROM audit_env_events a WHERE project_id=$1 AND resource_id=$2`, h.EnvID, g.ID).Scan(&ok); err != nil || !ok {
+ FROM audit_env_events a WHERE environment_id=$1 AND resource_id=$2`, h.EnvID, g.ID).Scan(&ok); err != nil || !ok {
 		t.Fatal("unexpected directory audit", err)
 	}
 	t.Log("two environments; admin-only CRUD, operation candidates masked, viewer denied, cross-env 404, stale revision and duplicate 409, revoke race 200/409, two safe audits")

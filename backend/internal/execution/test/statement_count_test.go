@@ -10,7 +10,6 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/execution"
-	"hiops/internal/testkit"
 )
 
 // Count calls made to the real PostgreSQL driver. Transaction boundaries
@@ -45,16 +44,14 @@ func (c *queryConn) QueryContext(ctx context.Context, query string, args []drive
 
 func countedExecution(t testing.TB) (*execution.Service, *queryCounter) {
 	t.Helper()
-	c, err := pq.NewConnector(testkit.PostgresDSN(t))
+	_, dsn := admissionDB(t)
+	c, err := pq.NewConnector(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	counter := &queryCounter{Connector: c}
 	db := sql.OpenDB(counter)
 	t.Cleanup(func() { db.Close() })
-	if _, err := db.ExecContext(t.Context(), executionFixtureSchema); err != nil {
-		t.Fatal(err)
-	}
 	s := execution.NewService(execution.Options{DB: db})
 	s.Registry.MustRegister(&customProbeExecutor{typ: "admissionProbe", hosts: true})
 	return s, counter

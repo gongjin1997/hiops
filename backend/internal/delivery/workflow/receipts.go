@@ -135,7 +135,7 @@ const planReceiptTargets = `
  FROM exec_targets t
  JOIN exec_steps s ON s.id=t.step_id AND s.run_id=t.run_id
  JOIN exec_runs r ON r.id=t.run_id
- WHERE t.step_id=ANY($1::text[]) AND r.env_id=$2 AND r.source_ref=$3 AND r.kind='delivery_plan'
+ WHERE t.step_id=ANY($1::text[]) AND r.environment_id=$2 AND r.source_ref=$3 AND r.kind='delivery_plan'
    AND (s.executor_type<>'sqlTool' OR
      (t.target_kind='external' AND coalesce(s.input_json->>'serviceName','')<>''
       AND t.target_key IN ('database:'||(s.input_json->>'serviceName'),'sqlTool:'||s.step_key)
@@ -249,14 +249,14 @@ func updateReceiptRows(ctx context.Context, tx *sql.Tx, proj Project, changes []
      reason=coalesce(nullif(q.summary,''),item.reason)
  FROM `
 	const bind = ` AS q(id,state,msg,duration,started,finished,summary,ord)
- WHERE item.env_id=$1 AND item.project_id=$2 AND item.execution_id=$3 AND item.id=q.id
+ WHERE item.environment_id=$1 AND item.project_id=$2 AND item.execution_id=$3 AND item.id=q.id
    AND item.execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`
 	const single = update + `(VALUES ($4::text,$5::text,$6::text,$7::bigint,$8::timestamptz,$9::timestamptz,$10::text,1))` + bind
 	const batch = update + `unnest($4::text[],$5::text[],$6::text[],$7::bigint[],$8::timestamptz[],$9::timestamptz[],$10::text[]) WITH ORDINALITY` + bind
 	const prefix = `WITH changed AS (`
 	const events = `
  RETURNING q.ord,item.id,item.service_name AS svc,item.target_key AS ref,item.execution_status AS state,item.last_error AS msg)
- INSERT INTO delivery_v2_events(project_id,env_id,event_type,step_key,status,message,payload,actor_id)
+ INSERT INTO delivery_v2_events(project_id,environment_id,event_type,step_key,status,message,payload,actor_id)
  SELECT $2,$1,'item.updated','deploy_run',state,svc||' ['||ref||'] 执行状态更新为 '||state,
         jsonb_build_object('planItemId',id,'serviceName',svc,'targetKey',ref,'status',state,'error',msg),''
  FROM changed ORDER BY ord`
@@ -289,7 +289,7 @@ func updateReceiptRows(ctx context.Context, tx *sql.Tx, proj Project, changes []
 // Polling only needs the binding, progress and inventory inputs. Do not
 // decode check details, dependency graphs or waived history on each poll.
 // Callbacks use this same projection for their inventory writes.
-const receiptItemColumns = `id,project_id,env_id,service_name,target_key,target_kind,action,
+const receiptItemColumns = `id,project_id,environment_id,service_name,target_key,target_kind,action,
  from_version,to_version,to_version_id,template_ref,coalesce(template_version,''),coalesce(render_digest,''),
  artifact_digest,replicas,spec,execution_status,last_error,execution_id,execution_step_id,duration_ms,started_at,finished_at`
 
@@ -313,7 +313,7 @@ func scanReceiptItem(row rowScanner, extra ...any) (PlanItem, error) {
 func openReceiptItemsTx(ctx context.Context, tx *sql.Tx, proj Project) ([]PlanItem, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT `+receiptItemColumns+`
  FROM delivery_v2_plan_items
- WHERE env_id=$1 AND project_id=$2 AND execution_id=$3 AND execution_step_id<>''
+ WHERE environment_id=$1 AND project_id=$2 AND execution_id=$3 AND execution_step_id<>''
    AND execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')
  ORDER BY seq,id FOR UPDATE`, proj.EnvID, proj.ID, proj.ExecutionRunID)
 	if err != nil {

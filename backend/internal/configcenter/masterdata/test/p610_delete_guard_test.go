@@ -262,7 +262,7 @@ func TestP610MasterDataDeleteGuardsCrossPageTreeHostRuleAndRevocationPostgres(t 
 
 	// Verify audit trail recorded master_data delete events.
 	var delAuditCount int
-	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action='config.master_data.delete'`, envID).Scan(&delAuditCount); err != nil || delAuditCount < 3 {
+	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='config.master_data.delete'`, envID).Scan(&delAuditCount); err != nil || delAuditCount < 3 {
 		t.Fatalf("expected config.master_data.delete audit events >= 3, got %d err=%v", delAuditCount, err)
 	}
 }

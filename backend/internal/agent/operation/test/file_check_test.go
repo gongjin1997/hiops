@@ -16,7 +16,7 @@ import (
 
 func TestNodeFileCheck(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
-	exchange := filepath.Join(root, "exchange", "app", "zone")
+	exchange := filepath.Join(root, "exchange", "zone")
 	write := func(name, content string) string {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
@@ -37,14 +37,14 @@ func TestNodeFileCheck(t *testing.T) {
 	if err := syscall.Mkfifo(pipe, 0600); err != nil {
 		t.Fatal(err)
 	}
-	secret := write(filepath.Join(root, "exchange", "app", "other-zone", "x.conf"), "same")
+	secret := write(filepath.Join(root, "exchange", "other-zone", "x.conf"), "same")
 	if err := os.Symlink(secret, filepath.Join(exchange, "escape.conf")); err != nil {
 		t.Fatal(err)
 	}
 	digest := func(s string) string { sum := sha256.Sum256([]byte(s)); return hex.EncodeToString(sum[:]) }
 	a := newTestAgent(Options{Root: root}, "http://127.0.0.1:0", nil)
 	check := func(ctx context.Context, path, sum string) agentproto.OperationResult {
-		return a.RunServiceCheck(ctx, &agentproto.OperationWork{Kind: "check", Application: "app", Environment: "zone", Timeout: 20,
+		return a.RunServiceCheck(ctx, &agentproto.OperationWork{Kind: "check", Environment: "zone", Timeout: 20,
 			ServiceCheck: &agentproto.ServiceCheckWork{CheckID: "c", CheckType: "file", FilePath: path, FileSHA256: sum, TimeoutSeconds: 5}})
 	}
 	for _, tc := range []struct{ name, path, sum, state, message string }{

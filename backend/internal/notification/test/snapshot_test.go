@@ -19,7 +19,7 @@ func TestSnapshotReplayAfterEditsPostgres(t *testing.T) {
 	path, healthy := f.check()
 	f.bind(path, c.ID, []string{"triggered", "recovered"}, "operator")
 	f.call("POST", path+"/run", "operator", "", nil, 200, nil)
-	f.exec(`UPDATE observe_checks SET name='变更后' WHERE project_id='main';
+	f.exec(`UPDATE observe_checks SET name='变更后' WHERE environment_id='main';
  UPDATE system_settings SET value='"新站点"' WHERE key='site.name';
  UPDATE system_settings SET value='""' WHERE key='server.external_url'`)
 	f.response.Store(503)

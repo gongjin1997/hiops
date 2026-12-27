@@ -15,6 +15,9 @@ import (
 
 const sealedSnapshotPrefix = "sealed:"
 
+// SnapshotSecretOwner identifies the snapshot for storage, reads and key rotation.
+func SnapshotSecretOwner(id string) string { return "delivery_param_snapshot:" + id }
+
 // SealSnapshotValues stores the exact effective values, including version
 // defaults. An empty parameter set still has a sealed object and a digest.
 func SealSnapshotValues(credKey, id string, plain map[string]string) (string, string, error) {
@@ -28,7 +31,7 @@ func SealSnapshotValues(credKey, id string, plain map[string]string) (string, st
 	if err != nil {
 		return "", "", err
 	}
-	sealed, err := keyring.SealCredential(credKey, "delivery_param_snapshot:"+id, string(raw))
+	sealed, err := keyring.SealCredential(credKey, SnapshotSecretOwner(id), string(raw))
 	if err != nil {
 		return "", "", errors.New("无法加密参数快照")
 	}
@@ -46,7 +49,7 @@ func OpenSnapshotValues(credKey, id, encoded, digest string) (map[string]string,
 	if err != nil {
 		return nil, errors.New("参数快照格式无效")
 	}
-	raw, err := keyring.OpenCredential(credKey, "delivery_param_snapshot:"+id, data)
+	raw, err := keyring.OpenCredential(credKey, SnapshotSecretOwner(id), data)
 	if err != nil {
 		return nil, errors.New("无法解密参数快照")
 	}

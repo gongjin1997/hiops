@@ -128,8 +128,8 @@ func importState(t *testing.T, h *sampleproduct.ClusterHarness) [3]string {
 		t.Fatal(err)
 	}
 	err = h.DB.QueryRowContext(t.Context(), `SELECT
- (SELECT coalesce(jsonb_agg(to_jsonb(p) ORDER BY id),'[]')::text FROM delivery_param_history p WHERE env_id=$1),
- (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY id),'[]')::text FROM audit_env_events a WHERE project_id=$1 AND action IN ('delivery.param.global.import','delivery.param.service.import'))`, h.EnvID).Scan(&state[1], &state[2])
+ (SELECT coalesce(jsonb_agg(to_jsonb(p) ORDER BY id),'[]')::text FROM delivery_param_history p WHERE environment_id=$1),
+ (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY id),'[]')::text FROM audit_env_events a WHERE environment_id=$1 AND action IN ('delivery.param.global.import','delivery.param.service.import'))`, h.EnvID).Scan(&state[1], &state[2])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,8 +211,8 @@ func TestParamImportReservedValuePostgres(t *testing.T) {
 			var history, masked, audits int
 			err := h.DB.QueryRowContext(t.Context(), `SELECT count(*),count(*) FILTER(WHERE sensitive AND param_key='SEALED'
       AND old_value IN ('','已设置') AND new_value='已设置'),
-      (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action=$3 AND outcome='success')
-      FROM delivery_param_history WHERE env_id=$1 AND category=$2 AND action='import'`, h.EnvID, category, "delivery.param."+category+".import").Scan(&history, &masked, &audits)
+      (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action=$3 AND outcome='success')
+      FROM delivery_param_history WHERE environment_id=$1 AND category=$2 AND action='import'`, h.EnvID, category, "delivery.param."+category+".import").Scan(&history, &masked, &audits)
 			if err != nil || history != len(rows)+1 || masked != 2 || audits != 2 {
 				t.Fatalf("history=%d masked=%d audits=%d err=%v", history, masked, audits, err)
 			}

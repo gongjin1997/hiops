@@ -242,7 +242,7 @@ func TestDBIntegrationObjectStoreLiveWithoutFileSettings(t *testing.T) {
 	if err := db.QueryRow(`SELECT namespace FROM env_storages WHERE environment_id='main'`).Scan(&space); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO `+space+`.software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source)
+	if _, err := db.Exec(`INSERT INTO `+space+`.software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source)
  VALUES('sample','main','main','release','sample','1.0','sample.txt',$1,$2,'object_store','deploy-bucket/main/files/sample.txt','Release')`, digest, len(payload)); err != nil {
 		t.Fatal(err)
 	}
@@ -368,20 +368,5 @@ func TestDBIntegrationUpstreamsGatewayForwardLiveWithoutFileSettings(t *testing.
 	invOut2 := doJSON(t, client, http.MethodGet, httpSrv.URL+"/api/v1/environments/main/gateway/invoke/default?env=prod", nil, http.StatusOK)
 	if hitsB.Load() != 1 || invOut2["upstream"] != "env-override" {
 		t.Fatalf("expected updated platform upstream hit, hitsB=%d resp=%+v", hitsB.Load(), invOut2)
-	}
-}
-
-func TestMigrateOnlyOffersRegularSchemaUpdates(t *testing.T) {
-	var out bytes.Buffer
-	if err := run([]string{"migrate", "--help"}, &out); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out.String(), "0.9") || !strings.Contains(out.String(), "--config") || strings.Count(out.String(), "\n  --") != 1 {
-		t.Fatalf("unexpected migration help: %s", out.String())
-	}
-	out.Reset()
-	err := run([]string{"migrate", "--config", "/missing.yaml", "--obsolete=private-value"}, &out)
-	if err == nil || !strings.Contains(err.Error(), "0.9") || strings.Contains(err.Error(), "private-value") || out.Len() != 0 {
-		t.Fatalf("invalid arguments must fail before config is loaded: %v", err)
 	}
 }

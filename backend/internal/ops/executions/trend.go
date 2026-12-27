@@ -114,7 +114,7 @@ func (s TrendService) visitIndependent(ctx context.Context, tx *sql.Tx, w execut
 		}
 		row := ExecutionRecordView{ID: r.ID, Type: typ, Status: NormalizeExecutionStatus(r.Status), RawStatus: r.Status, StartedAt: r.StartedAt.UTC()}
 		if w.WithDetails {
-			row.Name, row.Object, row.Environment, row.Actor, row.Summary = r.Name, r.Object, r.Environment, r.Actor, r.Summary
+			row.Name, row.Object, row.Actor, row.Summary = r.Name, r.Object, r.Actor, r.Summary
 			row.TypeLabel = validExecutionTypes[typ]
 			if route == "/check-runs/" {
 				row.TypeLabel = "服务检查"

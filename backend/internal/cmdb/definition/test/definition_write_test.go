@@ -47,7 +47,7 @@ func definitionState(t *testing.T, db *sql.DB, env string) string {
 	err := db.QueryRowContext(t.Context(), `SELECT jsonb_build_array(
  (SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM cmdb_processes p WHERE kind='cmdb_process_t'),
  (SELECT jsonb_agg(to_jsonb(g) ORDER BY id) FROM cmdb_dynamic_groups g),
- (SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM audit_env_events a WHERE project_id=$1
+ (SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM audit_env_events a WHERE environment_id=$1
  AND action IN ('cmdb.process.save','cmdb.dynamic_group.save') AND outcome='success'))::text`, env).Scan(&state)
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +143,7 @@ func assertDefinitionSaved(t *testing.T, h *sampleproduct.ClusterHarness, resour
 		}
 	}
 	var count int
-	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action=$2 AND resource_id=$3 AND resource_type='cmdb' AND actor_id=$4 AND outcome='success' AND detail->>'name'=$5`, h.EnvID, action, id, doc["updatedBy"], doc["name"]).Scan(&count); err != nil || count != expectedAudits {
+	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action=$2 AND resource_id=$3 AND resource_type='cmdb' AND actor_id=$4 AND outcome='success' AND detail->>'name'=$5`, h.EnvID, action, id, doc["updatedBy"], doc["name"]).Scan(&count); err != nil || count != expectedAudits {
 		t.Fatalf("unexpected %s audit count %d, err=%v", resource, count, err)
 	}
 }
@@ -222,7 +222,7 @@ func TestCMDBProcessObservedStatePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
 	id := addHost(t, h, "node-one", "192.0.2.11", nil)
-	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO node_agents(id,project_id,name,address,environment,host_asset_id,token_hash) VALUES('agent-1',$1,'node-one','192.0.2.11','staging',$2,'process-state')`, h.EnvID, id); err != nil {
+	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO node_agents(id,environment_id,name,address,host_asset_id,token_hash) VALUES('agent-1',$1,'node-one','192.0.2.11',$2,'process-state')`, h.EnvID, id); err != nil {
 		t.Fatal(err)
 	}
 	report := func(at time.Time, names ...string) {

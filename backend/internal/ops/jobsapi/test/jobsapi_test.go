@@ -22,54 +22,24 @@ import (
 	"github.com/lib/pq"
 )
 
-// TestExecutionAccountSoftDeleteMigrationPostgres: migration 194 (D61) on a
-// table that already holds accounts keeps every row live, replaces the name
-// constraint with a unique index over accounts that are not deleted, and can
-// run again.
-func TestExecutionAccountSoftDeleteMigrationPostgres(t *testing.T) {
-	db := testkit.Postgres(t)
-	if _, err := db.Exec(jobsapi.Schema); err != nil {
-		t.Fatal(err)
-	}
-	var named int
-	if err := db.QueryRow(`SELECT count(*) FROM pg_constraint WHERE conrelid='ops_execution_accounts'::regclass AND conname='ops_execution_accounts_env_id_name_key'`).Scan(&named); err != nil || named != 1 {
-		t.Fatalf("name constraint before upgrade=%d err=%v", named, err)
-	}
+// A deleted account gives its name back; two live accounts never share one.
+func TestDeletedExecutionAccountFreesItsNamePostgres(t *testing.T) {
+	db := testkit.Platform(t)
 	insert := func(id, name string) error {
-		_, err := db.Exec(`INSERT INTO ops_execution_accounts(id,env_id,name,username) VALUES($1,'main',$2,'runner')`, id, name)
+		_, err := db.Exec(`INSERT INTO ops_execution_accounts(id,environment_id,name,username) VALUES($1,'main',$2,'runner')`, id, name)
 		return err
 	}
-	for _, id := range []string{"a1", "a2"} {
-		if err := insert(id, "account-"+id); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for range 2 {
-		if _, err := db.Exec(jobsapi.SoftDeleteSchema); err != nil {
-			t.Fatalf("migration 194: %v", err)
-		}
-	}
-	var live int
-	if err := db.QueryRow(`SELECT count(*) FROM ops_execution_accounts WHERE deleted_at IS NULL AND deleted_by=''`).Scan(&live); err != nil || live != 2 {
-		t.Fatalf("existing accounts after upgrade=%d err=%v", live, err)
-	}
-	var constraints int
-	if err := db.QueryRow(`SELECT count(*) FROM pg_constraint WHERE conrelid='ops_execution_accounts'::regclass AND contype='u'`).Scan(&constraints); err != nil || constraints != 0 {
-		t.Fatalf("name constraint still there: %d err=%v", constraints, err)
-	}
-	var partial string
-	if err := db.QueryRow(`SELECT indexdef FROM pg_indexes WHERE schemaname=current_schema() AND tablename='ops_execution_accounts' AND indexname='ops_execution_accounts_env_id_name_key'`).Scan(&partial); err != nil ||
-		!strings.Contains(partial, "UNIQUE") || !strings.Contains(partial, "deleted_at IS NULL") {
-		t.Fatalf("partial unique index=%q err=%v", partial, err)
+	if err := insert("a1", "account"); err != nil {
+		t.Fatal(err)
 	}
 	var pqErr *pq.Error
-	if err := insert("a3", "account-a1"); !errors.As(err, &pqErr) || pqErr.Code != "23505" {
+	if err := insert("a2", "account"); !errors.As(err, &pqErr) || pqErr.Code != "23505" {
 		t.Fatalf("two live accounts share a name: %v", err)
 	}
 	if _, err := db.Exec(`UPDATE ops_execution_accounts SET deleted_at=now(), deleted_by='admin' WHERE id='a1'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := insert("a3", "account-a1"); err != nil {
+	if err := insert("a2", "account"); err != nil {
 		t.Fatalf("deleted account still holds its name: %v", err)
 	}
 }
@@ -142,49 +112,36 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 	if fileRun.Status != execution.StatusSucceeded {
 		t.Fatalf("expected real hiops-agent file dispatch via kernel to succeed, got %+v", fileRun)
 	}
-	landed, err := os.ReadFile(filepath.Join(h.Agents[0].ExchangeDir, h.EnvServer().LegacyAppID(), h.Agents[0].Environment, "p509-dispatched.txt"))
+	landed, err := os.ReadFile(filepath.Join(h.Agents[0].ExchangeDir, h.EnvServer().LegacyAppID(), "p509-dispatched.txt"))
 	if err != nil || string(landed) != "hello-from-p509-kernel\n" {
 		t.Fatalf("expected dispatched file content on agent exchange dir, got %q err=%v", string(landed), err)
 	}
 
-	// 3) Execution accounts: secret encrypted in DB & never echoed in GET!
-	const secretVal = "SuperSecretOpsPass#2026!"
+	// 3) Execution accounts
 	var acct jobsapi.ExecutionAccountView
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/accounts", map[string]any{
 		"name":        "部署执行账号",
 		"username":    "hiops-deploy",
-		"authKind":    "password",
-		"secret":      secretVal,
 		"description": "标准运维执行账号",
 	}, http.StatusCreated, &acct)
-	if !acct.HasSecret {
-		t.Fatalf("expected hasSecret=true, got %+v", acct)
-	}
-	var encInDB string
-	if err := h.DB.QueryRowContext(ctx, `SELECT secret_enc FROM ops_execution_accounts WHERE id=$1`, acct.ID).Scan(&encInDB); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(encInDB, "sealed:") || strings.Contains(encInDB, secretVal) {
-		t.Fatalf("expected sealed encrypted secret in DB, got %q", encInDB)
-	}
 	var listResp struct {
 		Items []jobsapi.ExecutionAccountView `json:"items"`
 	}
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/ops/accounts", nil, http.StatusOK, &listResp)
-	if len(listResp.Items) != 1 || !listResp.Items[0].HasSecret {
-		t.Fatalf("expected 1 listed account with hasSecret=true, got %+v", listResp.Items)
+	if len(listResp.Items) != 1 || listResp.Items[0].ID != acct.ID {
+		t.Fatalf("expected the new account in the list, got %+v", listResp.Items)
 	}
 	h.API(http.MethodDelete, "/api/v1/environments/"+h.EnvID+"/ops/accounts/"+acct.ID, nil, http.StatusOK, nil)
 
-	// D61: the row stays with who and when, the sealed secret is cleared, the
-	// list no longer shows it, a second delete finds nothing, the name is free.
+	// D61: the row stays with who and when, the list
+	// no longer shows it, a second delete finds nothing, the name is free.
 	var deletedAt sql.NullTime
-	var deletedBy, encAfter string
-	if err := h.DB.QueryRowContext(ctx, `SELECT deleted_at, deleted_by, secret_enc FROM ops_execution_accounts WHERE id=$1`, acct.ID).Scan(&deletedAt, &deletedBy, &encAfter); err != nil {
+	var deletedBy string
+	if err := h.DB.QueryRowContext(ctx, `SELECT deleted_at, deleted_by FROM ops_execution_accounts WHERE id=$1`, acct.ID).Scan(&deletedAt, &deletedBy); err != nil {
 		t.Fatalf("deleted account row should stay: %v", err)
 	}
-	if !deletedAt.Valid || deletedBy == "" || deletedBy != acct.CreatedBy || encAfter != "" {
-		t.Fatalf("expected deleted_at, deleted_by=%q and a cleared secret, got at=%v by=%q cleared=%v", acct.CreatedBy, deletedAt, deletedBy, encAfter == "")
+	if !deletedAt.Valid || deletedBy == "" || deletedBy != acct.CreatedBy {
+		t.Fatalf("expected deleted_at and deleted_by=%q, got at=%v by=%q", acct.CreatedBy, deletedAt, deletedBy)
 	}
 	var afterDelete struct {
 		Items []jobsapi.ExecutionAccountView `json:"items"`
@@ -198,7 +155,7 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/accounts", map[string]any{
 		"name": "部署执行账号", "username": "hiops-deploy",
 	}, http.StatusCreated, &again)
-	if again.ID == "" || again.ID == acct.ID || again.HasSecret {
+	if again.ID == "" || again.ID == acct.ID {
 		t.Fatalf("expected a new account under the freed name, got %+v", again)
 	}
 }
@@ -206,7 +163,7 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 // 真实节点程序：选了备份就先留原文件再覆盖；原来没有文件时说明没有备份；不选不留。
 func TestOpsFileDispatchBackupWithRealAgentPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
-	dir := filepath.Join(h.Agents[0].ExchangeDir, h.EnvServer().LegacyAppID(), h.Agents[0].Environment)
+	dir := filepath.Join(h.Agents[0].ExchangeDir, h.EnvServer().LegacyAppID())
 	file := filepath.Join(dir, "backup.conf")
 	backups := func() []string {
 		t.Helper()

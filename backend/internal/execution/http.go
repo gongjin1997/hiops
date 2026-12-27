@@ -52,15 +52,15 @@ func init() {
 			},
 		},
 		Operations: map[string]openapi.OperationOverride{
-			"POST /environments/{project}/executions": {
+			"POST /environments/{environment}/executions": {
 				Summary:        "创建统一执行内核运行实例（异步返回 202）",
 				ResponseSchema: "ExecutionRun", SuccessStatus: "202",
 			},
-			"GET /environments/{project}/executions/{id}": {
+			"GET /environments/{environment}/executions/{id}": {
 				Summary:        "获取统一执行内核运行详情（含步骤 DAG、目标与尝试记录）",
 				ResponseSchema: "ExecutionRun",
 			},
-			"POST /environments/{project}/executions/{id}/actions/{action}": {
+			"POST /environments/{environment}/executions/{id}/actions/{action}": {
 				Summary:        "执行控制命令（cancel / retry / reconcile / confirm-succeeded / abandon）",
 				ResponseSchema: "CommandResult",
 			},
@@ -69,36 +69,34 @@ func init() {
 }
 
 // RegisterRoutes mounts execution kernel HTTP routes onto mux.
-// Note: GET /environments/{project}/executions and GET /environments/{project}/executions/{type}/{id}
+// Note: GET /environments/{environment}/executions and GET /environments/{environment}/executions/{type}/{id}
 // (including .../events SSE delegation) are served cooperatively with internal/ops/executions.
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodPost,
-		Pattern: "/environments/{project}/executions", Request: ExecutionCreateRequest{},
+		Pattern: "/environments/{environment}/executions", Request: ExecutionCreateRequest{},
 		Permission: perm.PermDeployStackExecute,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "创建统一执行内核运行实例（异步返回 202）",
 	}, s.handleCreateRun)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
-		Pattern:    "/environments/{project}/executions/{id}",
+		Pattern:    "/environments/{environment}/executions/{id}",
 		Permission: perm.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Summary:    "获取统一执行内核运行详情（含步骤 DAG、目标与尝试记录）",
 	}, s.handleGetRun)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodPost,
-		Pattern: "/environments/{project}/executions/{id}/actions/{action}", Request: ResolutionInput{}, RequestOptional: true,
-		Permission: perm.PermDeployStackExecute,
-		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
-		Idempotent: true,
-		Summary:    "执行控制命令（cancel / retry / reconcile / confirm-succeeded / abandon）",
+		Pattern: "/environments/{environment}/executions/{id}/actions/{action}", Request: ResolutionInput{}, RequestOptional: true,
+		DuringMaintenance: []string{"cancel", "reconcile", "confirm-succeeded", "abandon"},
+		Permission:        perm.PermDeployStackExecute,
+		Scope:             httpx.ScopeEnvironment,
+		Idempotent:        true,
+		Summary:           "执行控制命令（cancel / retry / reconcile / confirm-succeeded / abandon）",
 	}, s.handleRunAction)
 }
 
@@ -138,7 +136,7 @@ func (s *Service) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	if err := httpx.RequireProductionConfirm(r.Context(), s.DB, project, confirmEnvironment); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -189,7 +187,7 @@ func (s *Service) handleGetRun(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	id := r.PathValue("id")
 	run, err := s.GetRun(r.Context(), project, id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -238,7 +236,7 @@ func (s *Service) handleRunAction(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	id := r.PathValue("id")
 	action := strings.ToLower(strings.TrimSpace(r.PathValue("action")))
 
@@ -314,8 +312,8 @@ func (s *Service) runEventPosition(ctx context.Context, envID, runID string) (st
 	var status string
 	var last int64
 	err := s.DB.QueryRowContext(ctx, `SELECT r.status, coalesce((
- SELECT seq FROM exec_events WHERE run_id=r.id AND env_id=r.env_id ORDER BY seq DESC LIMIT 1
- ),0) FROM exec_runs r WHERE r.env_id=$1 AND r.id=$2`, envID, runID).Scan(&status, &last)
+ SELECT seq FROM exec_events WHERE run_id=r.id AND environment_id=r.environment_id ORDER BY seq DESC LIMIT 1
+ ),0) FROM exec_runs r WHERE r.environment_id=$1 AND r.id=$2`, envID, runID).Scan(&status, &last)
 	return status, last, err
 }
 

@@ -233,40 +233,25 @@ const releaseGrant = (id: string) => ({
   envPermissions: ['env.settings:write'],
 })
 const data = (env: string) => ({
-  environments: [{ slug: 'same', name: env + '目标', revision: 1 }],
   applications: [
     { slug: 'same', name: env + '应用', description: '', revision: 1, archived: false },
   ],
 })
 const E = msg.admin.env
 
-it.each(['targets', 'apps'])(
-  '管理级直达 %s 只请求本环境设置，切换页签时清空抽屉',
-  async (section) => {
-    const { router } = mount(
-      (c) => (c.path === settings('a') ? Response.json(data('甲')) : undefined),
-      releaseGrant('a'),
-      section,
-    )
-    const targets = section === 'targets'
-    await screen.findByText(targets ? '甲目标' : '甲应用')
-    expect(screen.queryByText(E.sections.basic)).toBeNull()
-    expect(screen.queryByText(E.sections.members)).toBeNull()
-    await click(targets ? E.targets.add : E.apps.add)
-    const drawer = await screen.findByRole('dialog')
-    fireEvent.change(
-      within(drawer).getByLabelText(targets ? E.targets.slugLabel : E.apps.slugLabel),
-      { target: { value: 'draft-a' } },
-    )
-    const next = targets ? 'apps' : 'targets'
-    fireEvent.click(screen.getByRole('tab', { name: E.sections[next], hidden: true }))
-    await screen.findByText(targets ? '甲应用' : '甲目标')
-    expect(router.state.location.pathname).toBe('/console/admin/environments/a/' + next)
-    expect(screen.queryByRole('dialog')).toBeNull()
-    expect(screen.queryByDisplayValue('draft-a')).toBeNull()
-    expect(calls.every((c) => c.path === settings('a') && c.method === 'GET')).toBe(true)
-  },
-)
+it('管理级直达应用分区，只请求本环境设置', async () => {
+  mount(
+    (c) => (c.path === settings('a') ? Response.json(data('甲')) : undefined),
+    releaseGrant('a'),
+    'apps',
+  )
+  await screen.findByText('甲应用')
+  expect(screen.queryByText(E.sections.basic)).toBeNull()
+  expect(screen.queryByText(E.sections.members)).toBeNull()
+  await click(E.apps.add)
+  await screen.findByRole('dialog')
+  expect(calls.every((c) => c.path === settings('a') && c.method === 'GET')).toBe(true)
+})
 
 it.each([
   grant('a'),
@@ -275,9 +260,7 @@ it.each([
   { ...releaseGrant('a'), envPermissions: [] },
   { ...releaseGrant('a'), permissions: [] },
 ])('管理成员权、只读、其他环境和不完整授权均不能读取发布设置 %#', async (nav) => {
-  const { router } = mount(undefined, nav, 'targets')
-  await screen.findByText(msg.shell.states.forbiddenBlockTitle)
-  await act(() => router.navigate('/console/admin/environments/a/apps'))
+  mount(undefined, nav, 'apps')
   await screen.findByText(msg.shell.states.forbiddenBlockTitle)
   expect(calls).toHaveLength(0)
   expect(screen.queryByText(E.apps.add)).toBeNull()
@@ -302,21 +285,21 @@ it('同标识跨环境切换只显示新环境，旧环境迟回不得覆盖', a
           ? Response.json(data('乙'))
           : undefined,
     releaseGrant('a'),
-    'targets',
+    'apps',
   )
   await waitFor(() => expect(calls.some((c) => c.path === settings('a'))).toBe(true))
   act(() => {
     client.setQueryData(authKeys.navigation('b'), releaseGrant('b'))
   })
-  await act(() => router.navigate('/console/admin/environments/b/targets'))
-  await screen.findByText('乙目标')
+  await act(() => router.navigate('/console/admin/environments/b/apps'))
+  await screen.findByText('乙应用')
   expect(calls.find((c) => c.path === settings('a'))?.signal?.aborted).toBe(true)
   await act(async () => {
     finish(Response.json(data('甲')))
     await slow
   })
-  expect(screen.queryByText('甲目标')).toBeNull()
-  expect(screen.getByText('乙目标')).toBeTruthy()
+  expect(screen.queryByText('甲应用')).toBeNull()
+  expect(screen.getByText('乙应用')).toBeTruthy()
   expect(calls.map((c) => c.path)).toEqual([settings('a'), settings('b')])
 })
 
@@ -345,53 +328,47 @@ it.each(['降级', '移出环境', '换到无权环境'])('%s 时卸载原应用
   expect(calls.map((c) => c.path)).toEqual([settings('a')])
 })
 
-it.each(['targets', 'apps'])(
-  '重开 %s 抽屉清除上次失败提示，保存只刷新本环境的候选',
-  async (section) => {
-    let failed = true
-    const { client } = mount(
-      (c) => {
-        if (c.path === settings('a')) return Response.json(data('甲'))
-        if (c.path === settings('a') + '/commands')
-          return failed
-            ? Response.json({ error: { message: '标识已存在' } }, { status: 409 })
-            : Response.json({ id: 'another' })
-      },
-      releaseGrant('a'),
-      section,
-    )
-    const targets = section === 'targets'
-    const field = targets ? 'environment' : 'application'
-    const keys = (id: string) => [
-      [id, 'config', 'settings'],
-      [id, 'candidates', field, ''],
-    ]
-    for (const key of [...keys('a'), ...keys('b')]) client.setQueryData(key, [])
-    const editor = targets ? E.targets : E.apps
-    const fill = async () => {
-      await click(editor.add)
-      const box = within(await screen.findByRole('dialog'))
-      const slug = box.getByLabelText(editor.slugLabel)
-      expect((slug as HTMLInputElement).value).toBe('')
-      expect(box.queryByText('标识已存在')).toBeNull()
-      fireEvent.change(slug, { target: { value: 'another' } })
-      fireEvent.change(box.getByLabelText(editor.nameLabel), { target: { value: '新名称' } })
-      fireEvent.click(box.getByRole('button', { name: C.save }))
-    }
-    await fill()
-    await screen.findByText('标识已存在')
-    await click(C.cancel)
-    failed = false
-    await fill()
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(2)
-    for (const key of keys('a')) expect(client.getQueryState(key)?.isInvalidated).toBe(true)
-    for (const key of keys('b')) expect(client.getQueryState(key)?.isInvalidated).toBe(false)
-  },
-)
+it('重开应用抽屉清除上次失败提示，保存只刷新本环境的候选', async () => {
+  let failed = true
+  const { client } = mount(
+    (c) => {
+      if (c.path === settings('a')) return Response.json(data('甲'))
+      if (c.path === '/api/v1/environments/a/applications/another')
+        return failed
+          ? Response.json({ error: { message: '标识已存在' } }, { status: 409 })
+          : Response.json({ slug: 'another', name: '新名称', revision: 1 })
+    },
+    releaseGrant('a'),
+    'apps',
+  )
+  const keys = (id: string) => [
+    [id, 'config', 'settings'],
+    [id, 'candidates', 'application', ''],
+  ]
+  for (const key of [...keys('a'), ...keys('b')]) client.setQueryData(key, [])
+  const fill = async () => {
+    await click(E.apps.add)
+    const box = within(await screen.findByRole('dialog'))
+    const slug = box.getByLabelText(E.apps.slugLabel)
+    expect((slug as HTMLInputElement).value).toBe('')
+    expect(box.queryByText('标识已存在')).toBeNull()
+    fireEvent.change(slug, { target: { value: 'another' } })
+    fireEvent.change(box.getByLabelText(E.apps.nameLabel), { target: { value: '新名称' } })
+    fireEvent.click(box.getByRole('button', { name: C.save }))
+  }
+  await fill()
+  await screen.findByText('标识已存在')
+  await click(C.cancel)
+  failed = false
+  await fill()
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2)
+  for (const key of keys('a')) expect(client.getQueryState(key)?.isInvalidated).toBe(true)
+  for (const key of keys('b')) expect(client.getQueryState(key)?.isInvalidated).toBe(false)
+})
 
 it('平台读权限沿用原详情和分区，读取权限不产生编辑入口', async () => {
-  const { client } = mount(undefined, grant('a', false), 'targets')
+  const { client } = mount(undefined, grant('a', false), 'apps')
   await screen.findByText(msg.shell.states.forbiddenBlockTitle)
   act(() => {
     client.setQueryData(adminKeys.env('a'), { id: 'a', name: '甲区', class: 'staging' })
@@ -406,9 +383,9 @@ it('平台读权限沿用原详情和分区，读取权限不产生编辑入口'
       items: [],
     })
   })
-  await screen.findByText('甲目标')
+  await screen.findByText('甲应用')
   expect(screen.getByText(E.sections.basic)).toBeTruthy()
-  expect(screen.queryByText(E.targets.add)).toBeNull()
+  expect(screen.queryByText(E.apps.add)).toBeNull()
   expect(screen.queryByText(C.edit)).toBeNull()
   expect(calls).toHaveLength(0)
 })

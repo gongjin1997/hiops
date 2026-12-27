@@ -3,23 +3,20 @@ package observe_test
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"hiops/internal/observe"
+	"hiops/internal/testkit"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/outbound"
-	"hiops/internal/store"
 
 	_ "github.com/lib/pq"
 )
@@ -406,36 +403,7 @@ func TestPlatformRunnerLocalHTTPAndTCP(t *testing.T) {
 }
 
 func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
-	dsn := strings.TrimSpace(os.Getenv("HIOPS_TEST_DATABASE_URL"))
-	if dsn == "" {
-		t.Skip("HIOPS_TEST_DATABASE_URL not set")
-	}
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-
-	schema := "chk_test_" + store.UID()[:12]
-	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _, _ = db.Exec("DROP SCHEMA IF EXISTS " + schema + " CASCADE") }()
-
-	// Use dedicated connection pinned to the temp schema.
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec("SET search_path TO " + schema + ", public"); err != nil {
-		t.Fatal(err)
-	}
-	const frozenFn = `CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'frozen'; END $$;`
-	for _, ddl := range []string{store.BaseSchema, frozenFn, auditpkg.UnifiedAuditSchema, observe.TelemetrySchema, observe.ServiceCheckSchema, observe.CheckMetricsSchema, store.ControlTableRenamesDDL} {
-		if _, err := db.Exec(ddl); err != nil {
-			t.Fatalf("apply schema: %v", err)
-		}
-	}
-	if err := auditpkg.RefreshPartitionState(t.Context(), db); err != nil {
-		t.Fatal(err)
-	}
+	db := testkit.Platform(t)
 	if _, err := db.Exec(`INSERT INTO env_environments(id,name) VALUES('env-check','检查测试环境')`); err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +511,7 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 	// 3. Run HTTP check twice while unhealthy -> consecutive failures reach 2 -> auto-opens ops_incidents!
 	callAPI("POST", "/api/v1/environments/env-check/checks/"+httpDef.ID+"/run", nil, 200)
 	var openIncidents int
-	if err := db.QueryRow(`SELECT count(*) FROM observe_incidents WHERE project_id='env-check' AND kind='service_check' AND source_id=$1 AND state='open'`, httpDef.ID).Scan(&openIncidents); err != nil || openIncidents != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM observe_incidents WHERE environment_id='env-check' AND kind='service_check' AND source_id=$1 AND state='open'`, httpDef.ID).Scan(&openIncidents); err != nil || openIncidents != 0 {
 		t.Fatalf("incident should not open after 1 failure: count=%d err=%v", openIncidents, err)
 	}
 	rawFail2 := callAPI("POST", "/api/v1/environments/env-check/checks/"+httpDef.ID+"/run", nil, 200)
@@ -551,7 +519,7 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 	if err := json.Unmarshal(rawFail2, &failRun2); err != nil || failRun2.Status != observe.VerdictFailed {
 		t.Fatalf("expected 2nd HTTP run fail, got %s", string(rawFail2))
 	}
-	if err := db.QueryRow(`SELECT count(*) FROM observe_incidents WHERE project_id='env-check' AND kind='service_check' AND source_id=$1 AND state='open'`, httpDef.ID).Scan(&openIncidents); err != nil || openIncidents != 1 {
+	if err := db.QueryRow(`SELECT count(*) FROM observe_incidents WHERE environment_id='env-check' AND kind='service_check' AND source_id=$1 AND state='open'`, httpDef.ID).Scan(&openIncidents); err != nil || openIncidents != 1 {
 		t.Fatalf("expected incident to open after 2 consecutive failures: count=%d err=%v", openIncidents, err)
 	}
 
@@ -563,7 +531,7 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 		t.Fatalf("expected recovered HTTP run pass, got %s", string(rawPass))
 	}
 	var resolvedIncidents int
-	if err := db.QueryRow(`SELECT count(*) FROM observe_incidents WHERE project_id='env-check' AND kind='service_check' AND source_id=$1 AND state='resolved'`, httpDef.ID).Scan(&resolvedIncidents); err != nil || resolvedIncidents != 1 {
+	if err := db.QueryRow(`SELECT count(*) FROM observe_incidents WHERE environment_id='env-check' AND kind='service_check' AND source_id=$1 AND state='resolved'`, httpDef.ID).Scan(&resolvedIncidents); err != nil || resolvedIncidents != 1 {
 		t.Fatalf("expected incident to resolve on recovery: count=%d err=%v", resolvedIncidents, err)
 	}
 
@@ -587,7 +555,7 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 		var count int
 		err := db.QueryRow(`SELECT count(*) FROM observe_incidents i JOIN observe_incident_histories h
  ON i.id=h.incident AND h.revision=i.revision AND h.action='resolve' AND h.at=i.source_resolved_at
- WHERE i.project_id='env-check' AND i.source_id=$1 AND i.state=$2 AND i.revision=$3`,
+ WHERE i.environment_id='env-check' AND i.source_id=$1 AND i.state=$2 AND i.revision=$3`,
 			httpDef.ID, state, revision).Scan(&count)
 		if err != nil || count != 1 {
 			t.Errorf("expected one recovery for %s at revision %d, got %d (%v)", state, revision, count, err)
@@ -598,7 +566,7 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 		t.Fatalf("unexpected manual check actor %s", detail.StartedBy)
 	}
 	var recorded int
-	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id='env-check' AND actor_id=$1 AND action='observe.check.run' AND resource_id=$2`, detail.StartedBy, detail.ID).Scan(&recorded); err != nil || recorded != 1 {
+	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id='env-check' AND actor_id=$1 AND action='observe.check.run' AND resource_id=$2`, detail.StartedBy, detail.ID).Scan(&recorded); err != nil || recorded != 1 {
 		t.Errorf("manual check audit records=%d err=%v", recorded, err)
 	}
 	healthy.Store(false)

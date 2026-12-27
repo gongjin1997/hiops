@@ -107,7 +107,7 @@ func assertRegistration(t *testing.T, h *sampleproduct.ClusterHarness, pv versio
 	if _, err := rand.Read(key); err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, h.EnvServer().LegacyAppID(), "synthetic", h.EnvID, key, 1)
+	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, h.EnvServer().LegacyAppID(), "synthetic", key, 1)
 	if err != nil || agentproto.VerifyScriptRegistry(&bundle, "synthetic", key, 1) != nil {
 		t.Fatal("offline registry signature failed")
 	}
@@ -143,7 +143,7 @@ func assertRegistration(t *testing.T, h *sampleproduct.ClusterHarness, pv versio
 		}
 		var matches int
 		if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_version_scripts s JOIN delivery_version_script_approvals a USING (version_id,script_name,sha256)
-   WHERE a.env_id=$1 AND a.version_id=$2 AND s.script_name=$3 AND a.ops_script_id=$4 AND s.sha256=$5`, h.EnvID, pv.ID, item.ScriptName, item.OpsScriptID, sha).Scan(&matches); err != nil || matches != 1 {
+   WHERE a.environment_id=$1 AND a.version_id=$2 AND s.script_name=$3 AND a.ops_script_id=$4 AND s.sha256=$5`, h.EnvID, pv.ID, item.ScriptName, item.OpsScriptID, sha).Scan(&matches); err != nil || matches != 1 {
 			t.Fatal("lost version link")
 		}
 	}
@@ -357,8 +357,8 @@ func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 	before, otherBefore := registrationSnapshot(t, h), registrationSnapshot(t, &other)
 	registrationExec(t, h.DB, `CREATE FUNCTION fail_late_registration() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN
- IF NEW.env_id=(SELECT max(id) FROM env_environments)
-    AND EXISTS(SELECT 1 FROM delivery_version_script_approvals WHERE env_id=NEW.env_id AND version_id=NEW.version_id)
+ IF NEW.environment_id=(SELECT max(id) FROM env_environments)
+    AND EXISTS(SELECT 1 FROM delivery_version_script_approvals WHERE environment_id=NEW.environment_id AND version_id=NEW.version_id)
  THEN RAISE EXCEPTION 'private-marker'; END IF;
  RETURN NEW; END $$;
  CREATE TRIGGER fail_late BEFORE INSERT ON delivery_version_script_approvals FOR EACH ROW EXECUTE FUNCTION fail_late_registration()`)
@@ -379,7 +379,7 @@ func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 	registrationExec(t, h.DB, `CREATE TRIGGER fail_late BEFORE INSERT ON delivery_version_script_approvals FOR EACH ROW EXECUTE FUNCTION fail_late_registration()`)
 	// Target a known environment irrespective of generated ID sort order.
 	registrationExec(t, h.DB, `CREATE OR REPLACE FUNCTION fail_late_registration() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN IF EXISTS(SELECT 1 FROM delivery_version_script_approvals WHERE env_id=NEW.env_id AND version_id=NEW.version_id)
+ BEGIN IF EXISTS(SELECT 1 FROM delivery_version_script_approvals WHERE environment_id=NEW.environment_id AND version_id=NEW.version_id)
  THEN RAISE EXCEPTION 'private-marker'; END IF; RETURN NEW; END $$`)
 	for _, suffix := range []string{"/scripts/register", "/register-artifacts"} {
 		t.Run(strings.TrimPrefix(suffix, "/"), func(t *testing.T) {
@@ -489,7 +489,7 @@ func TestVersionRegistrationB01Postgres(t *testing.T) {
 	var oldID, newID string
 	for _, v := range []version.ProductVersion{v1, v2} {
 		var id string
-		if err := h.DB.QueryRow(`SELECT ops_script_id FROM delivery_version_script_approvals WHERE version_id=$1 AND env_id=$2 AND script_name='cfg-core-deploy'`, v.ID, h.EnvID).Scan(&id); err != nil {
+		if err := h.DB.QueryRow(`SELECT ops_script_id FROM delivery_version_script_approvals WHERE version_id=$1 AND environment_id=$2 AND script_name='cfg-core-deploy'`, v.ID, h.EnvID).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		if v.ID == v1.ID {
@@ -555,7 +555,7 @@ func TestVersionRegistrationConcurrentPostgres(t *testing.T) {
 		assertRegistration(t, h, pv, user)
 	}
 	var audits, total int
-	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE action='script.register.from_version' AND project_id=$1 AND resource_id=$2`, h.EnvID, pv.ID).Scan(&audits); err != nil || audits != 1 {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE action='script.register.from_version' AND environment_id=$1 AND resource_id=$2`, h.EnvID, pv.ID).Scan(&audits); err != nil || audits != 1 {
 		t.Fatal("expected one success audit", err)
 	}
 	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM ops_scripts WHERE appid=$1`, h.EnvServer().LegacyAppID()).Scan(&total); err != nil || total != 4 {
@@ -597,7 +597,7 @@ func TestVersionRegistrationPermissionsAfterWaitPostgres(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	registrationExec(t, h.DB, `UPDATE iam_memberships SET level='read',role='viewer' WHERE project_id=$1 AND user_id=$2`, h.EnvID, uid)
+	registrationExec(t, h.DB, `UPDATE iam_memberships SET level='read',role='viewer' WHERE environment_id=$1 AND user_id=$2`, h.EnvID, uid)
 	if err := holder.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -687,7 +687,7 @@ func TestVersionRegistrationSyncOnlyPostgres(t *testing.T) {
 	registrationAPI(t, h, "POST", path, map[string]string{"executeUser": "sample-runner"}, 200, nil)
 	// A matching live script is reusable even before an explicit version link
 	// exists. Retrying template/manifest sync must not recreate this link.
-	if _, err := h.DB.ExecContext(t.Context(), `DELETE FROM delivery_version_script_approvals WHERE env_id=$1 AND version_id=$2`, h.EnvID, pv.ID); err != nil {
+	if _, err := h.DB.ExecContext(t.Context(), `DELETE FROM delivery_version_script_approvals WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv.ID); err != nil {
 		t.Fatal(err)
 	}
 	before = registrationSnapshot(t, h)

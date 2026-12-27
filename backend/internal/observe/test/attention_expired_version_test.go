@@ -50,13 +50,13 @@ func TestOverviewAttentionExpiredPrecheckTitleAndOwnershipPostgres(t *testing.T)
 
 	// Attach a unique delivery project to platVerID so projectId jump target is preserved.
 	const projID = "proj-redis-cluster-205"
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,target_version_id)
+	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,target_version_id)
 		VALUES($1,$2,'Redis 交付工程','redis-cluster-native','deploy','planned','precheck',$3)`,
 		projID, env, platVerID)
 
 	// Seed expired prechecks (> 24h default PrecheckMaxAge; backdate by 48h).
 	baseAt := time.Now().UTC().Add(-48 * time.Hour)
-	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,env_id,product,version_id,status,gate_satisfied,created_at) VALUES
+	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,created_at) VALUES
 		('pre-plat',$1,'redis-cluster-native',$3,'passed',true,$8),
 		('pre-second',$1,'sample-erp',$4,'passed',true,$9),
 		('pre-wrong-prod',$1,'redis-wrong-ref',$5,'passed',true,$10),

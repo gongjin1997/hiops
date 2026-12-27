@@ -100,7 +100,7 @@ func TestParameterProtectedEditPostgres(t *testing.T) {
 				t.Fatal("ordinary replacement not returned")
 			}
 			var count int
-			if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_param_history WHERE env_id=$1
+			if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_param_history WHERE environment_id=$1
  AND (old_value LIKE '%private-marker%' OR new_value LIKE '%private-marker%')`, h.EnvID).Scan(&count); err != nil || count != 0 {
 				t.Errorf("invalid history entries=%d err=%v", count, err)
 			}

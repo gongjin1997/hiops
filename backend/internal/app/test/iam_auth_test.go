@@ -41,6 +41,7 @@ import (
 	"hiops/internal/keyring"
 	"hiops/internal/openapi"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 
 	// --- from auth_security_test.go ---
 	"hiops/internal/delivery/wire"
@@ -863,7 +864,7 @@ func TestAuthOIDCSSOWithLocalMockIdP(t *testing.T) {
 	if readResp.StatusCode != 200 {
 		t.Fatalf("expected OIDC auto-provisioned user to read configs (200), got %d", readResp.StatusCode)
 	}
-	cfgReq, _ := http.NewRequest("POST", appSrv.URL+"/api/v1/environments/main/configs", strings.NewReader(`{"name":"sso-cfg","environment":"staging","content":"ok"}`))
+	cfgReq, _ := http.NewRequest("POST", appSrv.URL+"/api/v1/environments/main/configs", strings.NewReader(`{"name":"sso-cfg","content":"ok"}`))
 	cfgReq.Header.Set("Content-Type", "application/json")
 	attachTestCSRF(browser, cfgReq)
 	cfgResp, err := browser.Do(cfgReq)
@@ -1249,7 +1250,7 @@ func TestSystemMemberLevelRecoveryPostgres(t *testing.T) {
 	user = loginProjectionUser(t, h, target.Username)
 	check("operate")
 	var changes int
-	if err := s.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND actor_id=$2 AND action IN ('environment.member.set','environment.member.remove')`, env, manager.ID).Scan(&changes); err != nil || changes != 5 {
+	if err := s.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND actor_id=$2 AND action IN ('environment.member.set','environment.member.remove')`, env, manager.ID).Scan(&changes); err != nil || changes != 5 {
 		t.Fatalf("expected five effective changes, got %d (%v)", changes, err)
 	}
 }
@@ -1329,7 +1330,7 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 	do(b, "GET", "/accounts", nil, 403)
 	do(b, "GET", fmt.Sprintf("/environments/%s/configs", newP), nil, 404)
 	do(a, "PUT", readerRolePath, map[string]string{"role": "operator"}, 200)
-	do(b, "POST", "/environments/main/configs", map[string]string{"name": "feature", "environment": "staging", "content": "{}"}, 201)
+	do(b, "POST", "/environments/main/configs", map[string]string{"name": "feature", "content": "{}"}, 201)
 	c := client()
 	do(c, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
 	do(b, "POST", "/logout", nil, 200)
@@ -1622,7 +1623,7 @@ func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 	callBearer("GET", "/api/v1/accounts", nil, pat.Token, "10.1.2.3", 403, nil)
 	// Write with Bearer works even with StrictCSRF: true!
 	callBearer("POST", "/api/v1/environments/main/configs", map[string]any{
-		"name": "pat-cfg", "environment": "staging", "content": "ok",
+		"name": "pat-cfg", "content": "ok",
 	}, pat.Token, "10.1.2.4", 201, nil)
 
 	callCookie("GET", "/api/v1/me/tokens", nil, opSess, opCSRF, 200, &listResp)
@@ -1637,7 +1638,7 @@ func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 	// 4. Live owner level sync: downgrading pat-op to read immediately revokes PAT's config.file:write!
 	callCookie("PUT", "/api/v1/system/environments/main/members/"+opUser.Account.ID, map[string]string{"level": "read"}, adminSess, adminCSRF, 200, nil)
 	callBearer("POST", "/api/v1/environments/main/configs", map[string]any{
-		"name": "pat-cfg-denied", "environment": "staging", "content": "no",
+		"name": "pat-cfg-denied", "content": "no",
 	}, pat.Token, "10.1.2.4", 403, nil)
 	// Read still works because read member holds release.release:read.
 	callBearer("GET", "/api/v1/environments/main/releases", nil, pat.Token, "10.1.2.4", 200, nil)
@@ -1760,7 +1761,7 @@ func substituteMatrixPath(pattern string) string {
 	return routeParamPattern.ReplaceAllStringFunc(pattern, func(match string) string {
 		name := strings.TrimSuffix(strings.TrimPrefix(match, "{"), "}")
 		switch name {
-		case "project", "env":
+		case "environment":
 			return "main"
 		case "app":
 			return "matrix-app"
@@ -1839,7 +1840,7 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 		}
 		switch spec.Scope {
 		case httpx.ScopePublic, httpx.ScopeAuthenticated:
-		case httpx.ScopePlatform, httpx.ScopeEnvironment, httpx.ScopeApplication, httpx.ScopeResource:
+		case httpx.ScopePlatform, httpx.ScopeEnvironment:
 			if spec.Permission == "" && len(spec.AnyOf) == 0 {
 				t.Fatalf("route %s %s has no declared permission", spec.Method, spec.Pattern)
 			}
@@ -2014,7 +2015,7 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 			verb = "POST"
 		}
 		if !slices.ContainsFunc(specs, func(spec httpx.RouteSpec) bool {
-			return spec.Method == verb && spec.Pattern == "/environments/{project}"+path
+			return spec.Method == verb && spec.Pattern == "/environments/{environment}"+path
 		}) {
 			t.Errorf("missing script route in matrix %s %s", verb, path)
 		}
@@ -2350,7 +2351,7 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	identityRequest(t, h, "DELETE", "/api/v1/environments/main/bindings/any", nil, adminCookie, 404, nil)
 	identityRequest(t, h, "DELETE", "/api/v1/system/environments/main/members/"+u1ID, nil, adminCookie, 200, nil)
 	var viewRows int
-	if err := db.QueryRow(`SELECT count(*) FROM iam_memberships WHERE project_id='main' AND user_id=$1`, u1ID).Scan(&viewRows); err != nil || viewRows != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM iam_memberships WHERE environment_id='main' AND user_id=$1`, u1ID).Scan(&viewRows); err != nil || viewRows != 0 {
 		t.Fatalf("expected 0 rows in iam_memberships after removing member, got %d (err=%v)", viewRows, err)
 	}
 	u1Cookie = loginAs("ss-user1", u1Pass)
@@ -2394,7 +2395,7 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 		"level": "operate",
 	}, adminCookie, 200, nil)
 	var u3ViewRole, u3ViewLevel string
-	if err := db.QueryRow(`SELECT role, level FROM iam_memberships WHERE project_id='main' AND user_id=$1`, u3ID).Scan(&u3ViewRole, &u3ViewLevel); err != nil || u3ViewRole != "operator" || u3ViewLevel != "operate" {
+	if err := db.QueryRow(`SELECT role, level FROM iam_memberships WHERE environment_id='main' AND user_id=$1`, u3ID).Scan(&u3ViewRole, &u3ViewLevel); err != nil || u3ViewRole != "operator" || u3ViewLevel != "operate" {
 		t.Fatalf("expected iam_memberships role=operator level=operate, got %q/%q (err=%v)", u3ViewRole, u3ViewLevel, err)
 	}
 	u3Cookie := loginAs("ss-user3", u3Pass)
@@ -2408,7 +2409,7 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 		"name": "新业务环境", "class": "staging",
 	}, adminCookie, 201, &createdEnv)
 	var envCreatorRole string
-	if err := db.QueryRow(`SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id='initial-admin'`, createdEnv.ID).Scan(&envCreatorRole); err != nil || envCreatorRole != "admin" {
+	if err := db.QueryRow(`SELECT role FROM iam_memberships WHERE environment_id=$1 AND user_id='initial-admin'`, createdEnv.ID).Scan(&envCreatorRole); err != nil || envCreatorRole != "admin" {
 		t.Fatalf("expected env creator admin binding, got %q (err=%v)", envCreatorRole, err)
 	}
 	u4ID, u4Pass := provisionUser("ss-padmin", true)
@@ -2419,24 +2420,13 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	identityRequest(t, h, "GET", "/api/v1/accounts", nil, u4Cookie, http.StatusForbidden, nil)
 
 	// iam.AdminInitAccount creates a platform admin who also manages the default environment.
-	initDB := openTestDB(t)
-	txInit, err := initDB.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := applySchema(t.Context(), txInit); err != nil {
-		txInit.Rollback()
-		t.Fatal(err)
-	}
-	if err := txInit.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	initDB := testkit.Platform(t)
 	initRes, err := iam.AdminInitAccount(t.Context(), initDB, "bootadmin", "初始平台管理员")
 	if err != nil {
 		t.Fatalf("AdminInitAccount: %v", err)
 	}
 	var initLevel string
-	if err := initDB.QueryRow(`SELECT m.level FROM iam_users u JOIN iam_memberships m ON m.user_id=u.id AND m.project_id='main' WHERE u.id=$1 AND u.is_admin`, initRes.UserID).Scan(&initLevel); err != nil || initLevel != perm.MemberLevelManage {
+	if err := initDB.QueryRow(`SELECT m.level FROM iam_users u JOIN iam_memberships m ON m.user_id=u.id AND m.environment_id='main' WHERE u.id=$1 AND u.is_admin`, initRes.UserID).Scan(&initLevel); err != nil || initLevel != perm.MemberLevelManage {
 		t.Fatalf("AdminInitAccount: level %q in the default environment (err=%v)", initLevel, err)
 	}
 
@@ -2860,7 +2850,7 @@ func TestWritesByMembersAndTokensPostgres(t *testing.T) {
 	}
 
 	// 4. Write operation via personal_token on /api/v1 must record signed audit with exact subject, object, action.
-	patCfgReq := httptest.NewRequest("POST", "/api/v1/environments/main/configs", bytes.NewReader([]byte(`{"name":"pat-audit-cfg","environment":"staging","content":"KEY=pat"}`)))
+	patCfgReq := httptest.NewRequest("POST", "/api/v1/environments/main/configs", bytes.NewReader([]byte(`{"name":"pat-audit-cfg","content":"KEY=pat"}`)))
 	patCfgReq.Header.Set("Content-Type", "application/json")
 	patCfgReq.Header.Set("Authorization", "Bearer "+patWrite.Token)
 	patCfgRec := httptest.NewRecorder()
@@ -2873,7 +2863,7 @@ func TestWritesByMembersAndTokensPostgres(t *testing.T) {
 	if err := db.QueryRow(`
 SELECT actor_type, action, coalesce(detail->>'authSubjectType','')
 FROM audit_env_events
-WHERE project_id='main' AND actor_id=$1
+WHERE environment_id='main' AND actor_id=$1
 ORDER BY id DESC LIMIT 1`, opID).Scan(&patAuditActorType, &patAuditAction, &patAuditSubj); err != nil {
 		t.Fatalf("expected env audit row for PAT write: %v", err)
 	}
@@ -2944,9 +2934,9 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		"/system/groups",
 		"/system/service-accounts",
 		"/system/bindings",
-		"/environments/{project}/bindings",
-		"/environments/{project}/policies",
-		"/system/environments/{env}/policies",
+		"/environments/{environment}/bindings",
+		"/environments/{environment}/policies",
+		"/system/environments/{environment}/policies",
 		"/apps/{app}/access",
 		"/scripts/approve",
 		"/actions/approve",
@@ -2957,8 +2947,8 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		"/software-artifacts",
 		"/scripts/import-legacy",
 		"/template-attachments",
-		"/environments/{project}/inventory",
-		"/environments/{project}/operations",
+		"/environments/{environment}/inventory",
+		"/environments/{environment}/operations",
 	}
 	for path := range doc.Paths {
 		for _, sub := range forbiddenPathSubstrings {
@@ -3045,35 +3035,6 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 	if topCount != 11 || childCount != 43 {
 		t.Errorf("Z7: expected 11 top-level + 43 second-level menus, got %d + %d", topCount, childCount)
 	}
-}
-
-// Accounts that waited for activation in an old release have no usable password. They stay on
-// the list of upgrade leftovers until an administrator issues a temporary password (P5-20 item 2).
-func TestPendingAccountLeavesUpgradeListOnTemporaryPassword(t *testing.T) {
-	db := openTestDB(t)
-	s, err := New(context.Background(), db, Options{AdminPassword: "TempMigAdmin-Pass!2026"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := s.Handler(nil)
-	if _, err := db.Exec(`INSERT INTO iam_users(id,username,name,password_hash,is_admin,account_status,must_change_password)
-VALUES ('legacy-pending','legacy-pending','待激活历史账号','pending-activation',false,'pending',true);
-INSERT INTO upgrade_leftovers(migration,source,item_key,reason,payload,category) VALUES (172,'iam_users','legacy-pending','没有可用的密码','{}','pending_account')`); err != nil {
-		t.Fatal(err)
-	}
-	admin := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
-		"username": "admin", "password": "TempMigAdmin-Pass!2026",
-	}, nil, 200, nil))
-	var issued struct{ TemporaryPassword string }
-	identityRequest(t, h, "POST", "/api/v1/accounts/legacy-pending/credential", nil, admin, 200, &issued)
-	var resolved bool
-	if err := db.QueryRow(`SELECT resolved_at IS NOT NULL FROM upgrade_leftovers WHERE category='pending_account' AND item_key='legacy-pending'`).Scan(&resolved); err != nil || !resolved {
-		t.Fatalf("issuing a temporary password must resolve the leftover: %v %v", resolved, err)
-	}
-	setFirstPassword(t, h, "legacy-pending", issued.TemporaryPassword, "LegacyPending-Pass!2026")
-	identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
-		"username": "legacy-pending", "password": "LegacyPending-Pass!2026",
-	}, nil, 200, nil)
 }
 
 // TestP520Item2PasswordStatusReadFailureFailClosedPostgres verifies P5-20 #2 fail-closed protection
@@ -3376,8 +3337,8 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 	t.Log("evidence: fail-closed 500 on FaultA(password_updated_at)/FaultB(iam_mfa)/FaultC(iam_auth_settings) across AuthorizeMiddleware, /session, /me, /login (0 cookies, 0 sessions, 0 success audits); logout works; necessary exemptions & post-change recovery verified")
 }
 
-// /readyz reports not ready while the database schema version differs from this build's.
-func TestReadyzChecksSchemaVersion(t *testing.T) {
+// /readyz reports not ready while the database structure differs from the one this build creates.
+func TestReadyzChecksSchema(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{AdminPassword: "ReadyAdmin-Pass!2026"})
 	if err != nil {
@@ -3392,14 +3353,13 @@ func TestReadyzChecksSchemaVersion(t *testing.T) {
 	if code, body := ready(); code != 200 {
 		t.Fatalf("readyz on a current schema = %d %s", code, body)
 	}
-	// A newer schema than this build knows, as after an upgrade with an old build still serving.
-	if _, err := db.Exec(`INSERT INTO store_schema_versions(version,name,checksum) VALUES (999999,'future','x')`); err != nil {
+	if _, err := db.Exec(`UPDATE schema_version SET checksum='x'||checksum`); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := ready(); code != 503 || !strings.Contains(body, "999999") {
-		t.Fatalf("readyz on a newer schema = %d %s, want 503 naming the version", code, body)
+	if code, body := ready(); code != 503 || !strings.Contains(body, "数据库结构") {
+		t.Fatalf("readyz on another structure = %d %s", code, body)
 	}
-	if _, err := db.Exec(`DELETE FROM store_schema_versions WHERE version=999999`); err != nil {
+	if _, err := db.Exec(`UPDATE schema_version SET checksum=substr(checksum,2)`); err != nil {
 		t.Fatal(err)
 	}
 	if code, body := ready(); code != 200 {

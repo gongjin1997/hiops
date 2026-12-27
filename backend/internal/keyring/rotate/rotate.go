@@ -1,823 +1,334 @@
-// Package rotate implements resumable batched credential key rotation and
-// full-database decryption verification across all control-plane and
-// per-environment credential stores (P4-18).
+// Package rotate re-encrypts every stored secret with the active credential
+// key, and checks that every stored secret opens.
 package rotate
 
 import (
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"errors"
 	"fmt"
-	"hiops/internal/recordformat"
-	"hiops/internal/store"
+	"slices"
+	"strconv"
 	"strings"
 
-	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 
 	"github.com/lib/pq"
 )
 
-const DefaultBatchSize = 100
+const (
+	DefaultBatchSize = 100
+	platformScope    = "platform"
+	maxFailures      = 20
+)
 
-// StoreCount reports rotated or checked row counts for one credential store.
+// StoreCount reports the rotated or checked values of one sealed column.
 type StoreCount struct {
 	Scope   string `json:"scope"`
 	Store   string `json:"store"`
 	Rotated int64  `json:"rotated,omitempty"`
 	Checked int64  `json:"checked,omitempty"`
 	Active  int64  `json:"active,omitempty"`
-	Legacy  int64  `json:"legacy,omitempty"`
+	Old     int64  `json:"old,omitempty"`
 }
 
-// RotateReport summarizes a completed credential key rotation run.
+// RotateReport summarizes a rotation.
 type RotateReport struct {
 	ActiveKeyID  string       `json:"activeKeyId"`
 	TotalRotated int64        `json:"totalRotated"`
 	Stores       []StoreCount `json:"stores"`
 }
 
-type envScope struct {
-	envID  string
-	schema string
-}
-
-func discoverEnvScopes(ctx context.Context, db *sql.DB) (string, []envScope, error) {
-	var rootSchema string
-	if err := db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&rootSchema); err != nil {
-		return "", nil, err
-	}
-	var scopes []envScope
-	seenNS := map[string]bool{}
-	hasInstalled := false
-
-	envTable := "env_storages"
-	if ok, err := tableExists(ctx, db, envTable); err != nil {
-		return "", nil, err
-	} else if ok {
-		rows, err := db.QueryContext(ctx, `SELECT environment_id, namespace FROM `+envTable+` ORDER BY environment_id`)
-		if err != nil {
-			return "", nil, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var envID, ns string
-			if err := rows.Scan(&envID, &ns); err != nil {
-				return "", nil, err
-			}
-			if ns == "" || seenNS[ns] {
-				continue
-			}
-			var nsExists bool
-			if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname=$1)`, ns).Scan(&nsExists); err != nil {
-				return "", nil, err
-			}
-			if !nsExists {
-				continue
-			}
-			seenNS[ns] = true
-			if envID == store.InstalledEnvironment {
-				hasInstalled = true
-			}
-			scopes = append(scopes, envScope{envID: envID, schema: ns})
-		}
-		if err := rows.Err(); err != nil {
-			return "", nil, err
-		}
-	}
-	if !hasInstalled && !seenNS[rootSchema] {
-		scopes = append([]envScope{{envID: store.InstalledEnvironment, schema: rootSchema}}, scopes...)
-	}
-	return rootSchema, scopes, nil
-}
-
-func tableExists(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, name string) (bool, error) {
-	var ok bool
-	err := q.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, name).Scan(&ok)
-	return ok, err
-}
-
-func beginScopedTx(ctx context.Context, db *sql.DB, schema string, readOnly bool) (*sql.Tx, error) {
-	var opts *sql.TxOptions
-	if readOnly {
-		opts = &sql.TxOptions{ReadOnly: true}
-	}
-	tx, err := db.BeginTx(ctx, opts)
-	if err != nil {
-		return nil, err
-	}
-	if schema != "" {
-		if _, err := tx.ExecContext(ctx, `SET LOCAL search_path TO `+pq.QuoteIdentifier(schema)); err != nil {
-			_ = tx.Rollback()
-			return nil, err
-		}
-	}
-	return tx, nil
-}
-
-func registrySecretBinding(env, regURL, namespace, tokenRealm, authMode, caCertPEM string, allowInsecureHTTP bool) string {
-	parts := []string{recordformat.V1().Envelope.Registry, env, regURL, namespace, tokenRealm, authMode}
-	if caCertPEM != "" || allowInsecureHTTP {
-		flag := "0"
-		if allowInsecureHTTP {
-			flag = "1"
-		}
-		parts = append(parts, caCertPEM, flag)
-	}
-	return strings.Join(parts, "\x00")
-}
-
-func apiCallRuleOwner(app, ruleID string) string {
-	return "hiops-api-call-rule-v1:" + app + ":" + ruleID
-}
-
-func parameterOwner(paramType, appID, mapping, keyName string) string {
-	if paramType == "global" {
-		return appID + "/" + keyName
-	}
-	return "service/" + mapping + "/" + keyName
-}
-
-// RotateAll re-encrypts every encrypted credential across all control-plane and
-// environment schemas using kr's active key in resumable batches.
-// If any single row cannot be decrypted, rotation stops immediately and names
-// the exact schema, table, row ID, and owner so no unreadable record is skipped.
-func RotateAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, batchSize int) (RotateReport, error) {
-	if kr == nil {
-		return RotateReport{}, keyring.ErrNoKey
-	}
-	if batchSize <= 0 {
-		batchSize = DefaultBatchSize
-	}
-	rootSchema, scopes, err := discoverEnvScopes(ctx, db)
-	if err != nil {
-		return RotateReport{}, err
-	}
-	report := RotateReport{ActiveKeyID: kr.Active()}
-
-	addCount := func(scopeName, storeName string, n int64) {
-		report.TotalRotated += n
-		report.Stores = append(report.Stores, StoreCount{Scope: scopeName, Store: storeName, Rotated: n})
-	}
-
-	// 1. Control-plane credential stores (root schema).
-	controlTasks := []struct {
-		name string
-		fn   func(context.Context, *sql.DB, string, *keyring.Keyring, int) (int64, error)
-	}{
-		{"environment_registry", rotateEnvironmentRegistry},
-		{"iam_sso_providers", rotateIAMSSOProviders},
-		{"iam_mfa", rotateIAMMFA},
-		{"nodes.script_signing_keys", rotateNodeScriptKeys},
-		{"notification_channels", rotateNotificationChannels},
-		{"env_integrations", rotateEnvIntegrations},
-		{databaseConnectionStore, rotateDatabaseConnections},
-	}
-	for _, task := range controlTasks {
-		n, err := task.fn(ctx, db, rootSchema, kr, batchSize)
-		if err != nil {
-			return report, err
-		}
-		addCount("platform", task.name, n)
-	}
-	root := envScope{envID: store.InstalledEnvironment, schema: rootSchema}
-	for _, st := range textStores {
-		if !st.control {
-			continue
-		}
-		n, err := rotateTextStore(ctx, db, root, st, kr, batchSize)
-		if err != nil {
-			return report, err
-		}
-		addCount("platform", st.name, n)
-	}
-
-	// 2. Per-environment credential stores (installed env + every isolated env schema).
-	for _, sc := range scopes {
-		envTasks := []struct {
-			name string
-			fn   func(context.Context, *sql.DB, envScope, *keyring.Keyring, int) (int64, error)
-		}{
-			{"env_api_call_rules", rotateAPICallRules},
-			{"delivery_parameter_versions", rotateDeployParameters},
-			{"config_revision", rotateConfigRevisions},
-		}
-		for _, task := range envTasks {
-			n, err := task.fn(ctx, db, sc, kr, batchSize)
-			if err != nil {
-				return report, err
-			}
-			addCount("env:"+sc.envID, task.name, n)
-		}
-		for _, st := range textStores {
-			if st.control {
-				continue
-			}
-			n, err := rotateTextStore(ctx, db, sc, st, kr, batchSize)
-			if err != nil {
-				return report, err
-			}
-			addCount("env:"+sc.envID, st.name, n)
-		}
-	}
-	return report, nil
-}
-
-func runBatches(ctx context.Context, fn func() (int, error)) (int64, error) {
-	var total int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return total, err
-		}
-		n, err := fn()
-		total += int64(n)
-		if err != nil || n == 0 {
-			return total, err
-		}
-	}
-}
-
-func rotateEnvironmentRegistry(ctx context.Context, db *sql.DB, schema string, kr *keyring.Keyring, batch int) (int64, error) {
-	table := "env_registries"
-	hdr := keyring.Header(kr.Active())
-	return runBatches(ctx, func() (int, error) {
-		tx, err := beginScopedTx(ctx, db, schema, false)
-		if err != nil {
-			return 0, err
-		}
-		defer tx.Rollback()
-		if ok, err := tableExists(ctx, tx, table); err != nil || !ok {
-			return 0, err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT environment_id, registry_url, registry_namespace, token_realm, auth_mode,
- coalesce(ca_cert_pem,''), coalesce(allow_insecure_http,false), sealed_credentials
-FROM `+table+`
-WHERE sealed_credentials IS NOT NULL AND octet_length(sealed_credentials) > 0
-  AND substring(sealed_credentials FROM 1 FOR $1) IS DISTINCT FROM $2
-ORDER BY environment_id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
-		if err != nil {
-			return 0, err
-		}
-		type item struct {
-			envID, url, ns, realm, mode, ca string
-			insecure                        bool
-			sealed                          []byte
-		}
-		var todo []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.envID, &it.url, &it.ns, &it.realm, &it.mode, &it.ca, &it.insecure, &it.sealed); err != nil {
-				rows.Close()
-				return 0, err
-			}
-			todo = append(todo, it)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return 0, err
-		}
-		for _, it := range todo {
-			owner := registrySecretBinding(it.envID, it.url, it.ns, it.realm, it.mode, it.ca, it.insecure)
-			plain, err := kr.Open(owner, it.sealed)
-			if err != nil {
-				return 0, fmt.Errorf("表 %s.%s 记录 environment_id=%s 凭据无法解开，轮换已停止: %w", schema, table, it.envID, err)
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET sealed_credentials=$2 WHERE environment_id=$1`, it.envID, kr.Seal(owner, plain)); err != nil {
-				return 0, err
-			}
-		}
-		return len(todo), tx.Commit()
-	})
-}
-
-func rotateIAMSSOProviders(ctx context.Context, db *sql.DB, schema string, kr *keyring.Keyring, batch int) (int64, error) {
-	hdr := keyring.Header(kr.Active())
-	return runBatches(ctx, func() (int, error) {
-		tx, err := beginScopedTx(ctx, db, schema, false)
-		if err != nil {
-			return 0, err
-		}
-		defer tx.Rollback()
-		if ok, err := tableExists(ctx, tx, "iam_sso_providers"); err != nil || !ok {
-			return 0, err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT kind, secret_ciphertext FROM iam_sso_providers
-WHERE secret_ciphertext IS NOT NULL AND octet_length(secret_ciphertext) > 0
-  AND substring(secret_ciphertext FROM 1 FOR $1) IS DISTINCT FROM $2
-ORDER BY kind LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
-		if err != nil {
-			return 0, err
-		}
-		type item struct {
-			kind   string
-			sealed []byte
-		}
-		var todo []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.kind, &it.sealed); err != nil {
-				rows.Close()
-				return 0, err
-			}
-			todo = append(todo, it)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return 0, err
-		}
-		for _, it := range todo {
-			owner := "iam-sso-provider:" + it.kind
-			plain, err := kr.OpenWithLegacyNoAAD(owner, it.sealed)
-			if err != nil {
-				return 0, fmt.Errorf("表 %s.iam_sso_providers 记录 kind=%s（%s）无法解开，轮换已停止: %w", schema, it.kind, owner, err)
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE iam_sso_providers SET secret_ciphertext=$2 WHERE kind=$1`, it.kind, kr.Seal(owner, plain)); err != nil {
-				return 0, err
-			}
-		}
-		return len(todo), tx.Commit()
-	})
-}
-
-func rotateIAMMFA(ctx context.Context, db *sql.DB, schema string, kr *keyring.Keyring, batch int) (int64, error) {
-	hdr := keyring.Header(kr.Active())
-	return runBatches(ctx, func() (int, error) {
-		tx, err := beginScopedTx(ctx, db, schema, false)
-		if err != nil {
-			return 0, err
-		}
-		defer tx.Rollback()
-		if ok, err := tableExists(ctx, tx, "iam_mfa"); err != nil || !ok {
-			return 0, err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT user_id, secret_ciphertext FROM iam_mfa
-WHERE secret_ciphertext IS NOT NULL AND octet_length(secret_ciphertext) > 0
-  AND substring(secret_ciphertext FROM 1 FOR $1) IS DISTINCT FROM $2
-ORDER BY user_id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
-		if err != nil {
-			return 0, err
-		}
-		type item struct {
-			userID string
-			sealed []byte
-		}
-		var todo []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.userID, &it.sealed); err != nil {
-				rows.Close()
-				return 0, err
-			}
-			todo = append(todo, it)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return 0, err
-		}
-		for _, it := range todo {
-			owner := "iam-mfa-totp:" + it.userID
-			plain, err := kr.OpenWithLegacyNoAAD(owner, it.sealed)
-			if err != nil {
-				return 0, fmt.Errorf("表 %s.iam_mfa 记录 user_id=%s（%s）无法解开，轮换已停止: %w", schema, it.userID, owner, err)
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE iam_mfa SET secret_ciphertext=$2 WHERE user_id=$1`, it.userID, kr.Seal(owner, plain)); err != nil {
-				return 0, err
-			}
-		}
-		return len(todo), tx.Commit()
-	})
-}
-
-func rotateNodeScriptKeys(ctx context.Context, db *sql.DB, schema string, kr *keyring.Keyring, batch int) (int64, error) {
-	hdr := keyring.Header(kr.Active())
-	return runBatches(ctx, func() (int, error) {
-		tx, err := beginScopedTx(ctx, db, schema, false)
-		if err != nil {
-			return 0, err
-		}
-		defer tx.Rollback()
-		var hasCol bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='node_agents' AND column_name='script_signing_key_enc')`).Scan(&hasCol); err != nil || !hasCol {
-			return 0, err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, script_signing_key_enc, script_signing_key_prev_enc FROM node_agents
-WHERE (script_signing_key_enc IS NOT NULL AND octet_length(script_signing_key_enc) > 0 AND substring(script_signing_key_enc FROM 1 FOR $1) IS DISTINCT FROM $2)
-   OR (script_signing_key_prev_enc IS NOT NULL AND octet_length(script_signing_key_prev_enc) > 0 AND substring(script_signing_key_prev_enc FROM 1 FOR $1) IS DISTINCT FROM $2)
-ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
-		if err != nil {
-			return 0, err
-		}
-		type item struct {
-			id      string
-			curEnc  []byte
-			prevEnc []byte
-		}
-		var todo []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.id, &it.curEnc, &it.prevEnc); err != nil {
-				rows.Close()
-				return 0, err
-			}
-			todo = append(todo, it)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return 0, err
-		}
-		for _, it := range todo {
-			nextCur := it.curEnc
-			if len(it.curEnc) > 0 && !kr.HasActiveHeader(it.curEnc) {
-				owner := "node-script-signing-key:" + it.id
-				plain, err := kr.Open(owner, it.curEnc)
-				if err != nil {
-					return 0, fmt.Errorf("表 %s.node_agents 记录 id=%s（%s）脚本签名密钥无法解开，轮换已停止: %w", schema, it.id, owner, err)
-				}
-				nextCur = kr.Seal(owner, plain)
-			}
-			nextPrev := it.prevEnc
-			if len(it.prevEnc) > 0 && !kr.HasActiveHeader(it.prevEnc) {
-				owner := "node-script-signing-key-prev:" + it.id
-				plain, err := kr.Open(owner, it.prevEnc)
-				if err != nil {
-					return 0, fmt.Errorf("表 %s.node_agents 记录 id=%s（%s）旧脚本签名密钥无法解开，轮换已停止: %w", schema, it.id, owner, err)
-				}
-				nextPrev = kr.Seal(owner, plain)
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE node_agents SET script_signing_key_enc=$2, script_signing_key_prev_enc=$3 WHERE id=$1`, it.id, nextCur, nextPrev); err != nil {
-				return 0, err
-			}
-		}
-		return len(todo), tx.Commit()
-	})
-}
-
-func rotateNotificationChannels(ctx context.Context, db *sql.DB, schema string, kr *keyring.Keyring, batch int) (int64, error) {
-	hdr := keyring.Header(kr.Active())
-	return runBatches(ctx, func() (int, error) {
-		tx, err := beginScopedTx(ctx, db, schema, false)
-		if err != nil {
-			return 0, err
-		}
-		defer tx.Rollback()
-		if ok, err := tableExists(ctx, tx, "notification_channels"); err != nil || !ok {
-			return 0, err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id,url_enc,signing_enc FROM notification_channels
- WHERE (url_enc IS NOT NULL AND octet_length(url_enc) > 0 AND substring(url_enc FROM 1 FOR $1) IS DISTINCT FROM $2)
- OR (signing_enc IS NOT NULL AND octet_length(signing_enc) > 0 AND substring(signing_enc FROM 1 FOR $1) IS DISTINCT FROM $2)
- ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
-		if err != nil {
-			return 0, err
-		}
-		type item struct {
-			id              string
-			target, signing []byte
-		}
-		var todo []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.id, &it.target, &it.signing); err != nil {
-				rows.Close()
-				return 0, err
-			}
-			todo = append(todo, it)
-		}
-		rows.Close()
-		if err = rows.Err(); err != nil {
-			return 0, err
-		}
-		for _, it := range todo {
-			for prefix, sealed := range map[string]*[]byte{"notification-url:": &it.target, "notification-signing:": &it.signing} {
-				if len(*sealed) == 0 || kr.HasActiveHeader(*sealed) {
-					continue
-				}
-				owner := prefix + it.id
-				plain, err := kr.Open(owner, *sealed)
-				if err != nil {
-					return 0, fmt.Errorf("表 %s.notification_channels 记录 id=%s 无法解开，轮换已停止", schema, it.id)
-				}
-				*sealed = kr.Seal(owner, plain)
-			}
-			var targetArg, signingArg any
-			if len(it.target) > 0 {
-				targetArg = it.target
-			}
-			if len(it.signing) > 0 {
-				signingArg = it.signing
-			}
-			if _, err = tx.ExecContext(ctx, `UPDATE notification_channels SET url_enc=$2,signing_enc=$3 WHERE id=$1`, it.id, targetArg, signingArg); err != nil {
-				return 0, err
-			}
-		}
-		return len(todo), tx.Commit()
-	})
-}
-
-func rotateEnvIntegrations(ctx context.Context, db *sql.DB, schema string, kr *keyring.Keyring, batch int) (int64, error) {
-	hdr := keyring.Header(kr.Active())
-	return runBatches(ctx, func() (int, error) {
-		tx, err := beginScopedTx(ctx, db, schema, false)
-		if err != nil {
-			return 0, err
-		}
-		defer tx.Rollback()
-		if ok, err := tableExists(ctx, tx, "env_integrations"); err != nil || !ok {
-			return 0, err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT scope, kind, secret_enc FROM env_integrations
-WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0
-  AND substring(secret_enc FROM 1 FOR $1) IS DISTINCT FROM $2
-ORDER BY scope, kind LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
-		if err != nil {
-			return 0, err
-		}
-		type item struct {
-			scope, kind string
-			sealed      []byte
-		}
-		var todo []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.scope, &it.kind, &it.sealed); err != nil {
-				rows.Close()
-				return 0, err
-			}
-			todo = append(todo, it)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return 0, err
-		}
-		for _, it := range todo {
-			owner := "integration/" + it.scope + "/" + it.kind
-			plain, err := kr.Open(owner, it.sealed)
-			if err != nil {
-				return 0, fmt.Errorf("表 %s.env_integrations 记录 %s/%s（%s）无法解开，轮换已停止: %w", schema, it.scope, it.kind, owner, err)
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE env_integrations SET secret_enc=$3 WHERE scope=$1 AND kind=$2`, it.scope, it.kind, kr.Seal(owner, plain)); err != nil {
-				return 0, err
-			}
-		}
-		return len(todo), tx.Commit()
-	})
-}
-
-func rotateAPICallRules(ctx context.Context, db *sql.DB, sc envScope, kr *keyring.Keyring, batch int) (int64, error) {
-	var total int64
-	cursor := ""
-	for {
-		if err := ctx.Err(); err != nil {
-			return total, err
-		}
-		tx, err := beginScopedTx(ctx, db, sc.schema, false)
-		if err != nil {
-			return total, err
-		}
-		ok, err := tableExists(ctx, tx, "env_api_call_rules")
-		if err != nil || !ok {
-			_ = tx.Rollback()
-			return total, err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, app_id, credentials_encrypted FROM env_api_call_rules
-WHERE auth_type <> 'none' AND credentials_encrypted <> '' AND id > $1
-ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED`, cursor, batch)
-		if err != nil {
-			_ = tx.Rollback()
-			return total, err
-		}
-		type item struct{ id, appID, enc string }
-		var page []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.id, &it.appID, &it.enc); err != nil {
-				rows.Close()
-				_ = tx.Rollback()
-				return total, err
-			}
-			page = append(page, it)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			_ = tx.Rollback()
-			return total, err
-		}
-		if len(page) == 0 {
-			_ = tx.Rollback()
-			return total, nil
-		}
-		var updated int64
-		for _, it := range page {
-			cursor = it.id
-			raw, err := base64.StdEncoding.DecodeString(it.enc)
-			if err != nil {
-				_ = tx.Rollback()
-				return total, fmt.Errorf("表 %s.env_api_call_rules 记录 id=%s 密文 Base64 损坏，轮换已停止: %w", sc.schema, it.id, err)
-			}
-			if kr.HasActiveHeader(raw) {
-				continue
-			}
-			owner := apiCallRuleOwner(it.appID, it.id)
-			plain, err := kr.Open(owner, raw)
-			if err != nil {
-				_ = tx.Rollback()
-				return total, fmt.Errorf("表 %s.env_api_call_rules 记录 id=%s（%s）无法解开，轮换已停止: %w", sc.schema, it.id, owner, err)
-			}
-			rewrapped := base64.StdEncoding.EncodeToString(kr.Seal(owner, plain))
-			if _, err := tx.ExecContext(ctx, `UPDATE env_api_call_rules SET credentials_encrypted=$2 WHERE id=$1`, it.id, rewrapped); err != nil {
-				_ = tx.Rollback()
-				return total, err
-			}
-			updated++
-		}
-		if err := tx.Commit(); err != nil {
-			return total, err
-		}
-		total += updated
-		if len(page) < batch {
-			return total, nil
-		}
-	}
-}
-
-func rotateDeployParameters(ctx context.Context, db *sql.DB, sc envScope, kr *keyring.Keyring, batch int) (int64, error) {
-	prefix := httpx.LegacySecretPrefix
-	var total int64
-	cursor := ""
-	for {
-		if err := ctx.Err(); err != nil {
-			return total, err
-		}
-		tx, err := beginScopedTx(ctx, db, sc.schema, false)
-		if err != nil {
-			return total, err
-		}
-		ok, err := tableExists(ctx, tx, "delivery_parameter_versions")
-		if err != nil || !ok {
-			_ = tx.Rollback()
-			return total, err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, parameter_type, coalesce(appid,''), coalesce(mapping,''), key_name, key_value
-FROM delivery_parameter_versions
-WHERE key_value IS NOT NULL AND key_value ~ $1 AND id > $2
-ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, recordformat.ProtectedPattern(), cursor, batch)
-		if err != nil {
-			_ = tx.Rollback()
-			return total, err
-		}
-		type item struct{ id, ptype, appID, mapping, keyName, val string }
-		var page []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.id, &it.ptype, &it.appID, &it.mapping, &it.keyName, &it.val); err != nil {
-				rows.Close()
-				_ = tx.Rollback()
-				return total, err
-			}
-			page = append(page, it)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			_ = tx.Rollback()
-			return total, err
-		}
-		if len(page) == 0 {
-			_ = tx.Rollback()
-			return total, nil
-		}
-		var updated int64
-		for _, it := range page {
-			cursor = it.id
-			encoded, recognized := recordformat.CutParameter(it.val)
-			if !recognized {
-				_ = tx.Rollback()
-				return total, fmt.Errorf("表 %s.delivery_parameter_versions 记录 id=%s 密文版本未知，轮换已停止", sc.schema, it.id)
-			}
-			raw, err := base64.RawStdEncoding.DecodeString(encoded)
-			if err != nil {
-				_ = tx.Rollback()
-				return total, fmt.Errorf("表 %s.delivery_parameter_versions 记录 id=%s 密文 Base64 损坏，轮换已停止: %w", sc.schema, it.id, err)
-			}
-			if kr.HasActiveHeader(raw) {
-				continue
-			}
-			owner := parameterOwner(it.ptype, it.appID, it.mapping, it.keyName)
-			plain, err := kr.Open(owner, raw)
-			if err != nil {
-				_ = tx.Rollback()
-				return total, fmt.Errorf("表 %s.delivery_parameter_versions 记录 id=%s（%s）无法解开，轮换已停止: %w", sc.schema, it.id, owner, err)
-			}
-			rewrapped := prefix + base64.RawStdEncoding.EncodeToString(kr.Seal(owner, plain))
-			if _, err := tx.ExecContext(ctx, `UPDATE delivery_parameter_versions SET key_value=$2 WHERE id=$1`, it.id, rewrapped); err != nil {
-				_ = tx.Rollback()
-				return total, err
-			}
-			updated++
-		}
-		if err := tx.Commit(); err != nil {
-			return total, err
-		}
-		total += updated
-		if len(page) < batch {
-			return total, nil
-		}
-	}
-}
-
-func rotateConfigRevisions(ctx context.Context, db *sql.DB, sc envScope, kr *keyring.Keyring, batch int) (int64, error) {
-	table := "config_file_revisions"
-	hdr := keyring.Header(kr.Active())
-	return runBatches(ctx, func() (int, error) {
-		tx, err := beginScopedTx(ctx, db, sc.schema, false)
-		if err != nil {
-			return 0, err
-		}
-		defer tx.Rollback()
-		if ok, err := tableExists(ctx, tx, table); err != nil || !ok {
-			return 0, err
-		}
-		var hasEncCol bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=$1 AND column_name='content_encoding')`, table).Scan(&hasEncCol); err != nil {
-			return 0, err
-		}
-		filter := `octet_length(contents) > 0 AND substring(contents FROM 1 FOR $1) IS DISTINCT FROM $2`
-		if hasEncCol {
-			filter = `coalesce(content_encoding,'sealed') = 'sealed' AND ` + filter
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT file_id, revision, contents FROM `+table+`
-WHERE `+filter+`
-ORDER BY file_id, revision LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
-		if err != nil {
-			return 0, err
-		}
-		type item struct {
-			fileID   string
-			revision int
-			sealed   []byte
-		}
-		var todo []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.fileID, &it.revision, &it.sealed); err != nil {
-				rows.Close()
-				return 0, err
-			}
-			todo = append(todo, it)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return 0, err
-		}
-		if len(todo) == 0 {
-			return 0, nil
-		}
-		if _, err := tx.ExecContext(ctx, `SET LOCAL hiops.key_rotate_rewrap = 'on'`); err != nil {
-			return 0, err
-		}
-		for _, it := range todo {
-			owner := "config/" + it.fileID
-			plain, err := kr.Open(owner, it.sealed)
-			if err != nil {
-				return 0, fmt.Errorf("表 %s.%s 记录 file_id=%s revision=%d（%s）无法解开，轮换已停止: %w", sc.schema, table, it.fileID, it.revision, owner, err)
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET contents=$3 WHERE file_id=$1 AND revision=$2`, it.fileID, it.revision, kr.Seal(owner, plain)); err != nil {
-				return 0, err
-			}
-		}
-		return len(todo), tx.Commit()
-	})
-}
-
-// VerifyFailure names one encrypted record that could not be opened during verification.
+// VerifyFailure names a value that does not open. Owners can contain names,
+// so they stay out of it.
 type VerifyFailure struct {
-	Scope string `json:"scope"`
-	Store string `json:"store"`
-	RowID string `json:"rowId"`
-	Owner string `json:"owner"`
-	Error string `json:"error"`
+	Scope string
+	Store string
+	RowID string
 }
 
-// VerifyReport summarizes full-database credential decryption verification (P4-18).
+// VerifyReport summarizes a check of every stored secret.
 type VerifyReport struct {
-	ActiveKeyID        string           `json:"activeKeyId"`
-	TotalChecked       int64            `json:"totalChecked"`
-	ActiveCount        int64            `json:"activeCount"`
-	LegacyCount        int64            `json:"legacyCount"`
-	FailedCount        int64            `json:"failedCount"`
-	InFlightWorkInputs map[string]int64 `json:"inFlightWorkInputs,omitempty"`
-	Stores             []StoreCount     `json:"stores"`
-	Failures           []VerifyFailure  `json:"failures,omitempty"`
+	ActiveKeyID string
+	Checked     int64
+	Active      int64 // sealed with the active key
+	Old         int64 // sealed with a previous key
+	Failed      int64
+	InFlight    map[string]int64 // unfinished work that holds sealed input
+	Stores      []StoreCount
+	Failures    []VerifyFailure // the first few
 }
 
-func (r VerifyReport) OK() bool { return r.FailedCount == 0 }
+func (r VerifyReport) OK() bool { return r.Failed == 0 }
 
-// ValidateBatchSize checks a CLI-provided batch size.
+// ValidateBatchSize checks a batch size given on the command line.
 func ValidateBatchSize(batch int) error {
 	if batch < 1 || batch > 10000 {
 		return errors.New("--batch 必须介于 1 与 10000 之间")
 	}
 	return nil
+}
+
+// RotateAll re-encrypts everything not yet sealed with the active key, one
+// transaction per batch, so an interrupted run continues where it stopped. A
+// value that does not open stops the run and is named in the error.
+func RotateAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, batch int) (RotateReport, error) {
+	report := RotateReport{ActiveKeyID: kr.Active()}
+	err := eachColumn(ctx, db, func(sc scope, col sealedColumn) error {
+		n, err := rotateColumn(ctx, db, kr, sc, col, batch)
+		report.TotalRotated += n
+		report.Stores = append(report.Stores, StoreCount{Scope: sc.name, Store: col.name, Rotated: n})
+		return err
+	})
+	return report, err
+}
+
+// VerifyAll opens every stored secret without changing anything.
+func VerifyAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring) (VerifyReport, error) {
+	report := VerifyReport{ActiveKeyID: kr.Active(), InFlight: map[string]int64{}}
+	err := eachColumn(ctx, db, func(sc scope, col sealedColumn) error {
+		count := StoreCount{Scope: sc.name, Store: col.name}
+		err := inScope(ctx, db, sc, true, func(tx *sql.Tx) error {
+			return col.scan(ctx, tx, sc.env, page{}, func(v sealedValue) error {
+				count.Checked++
+				plain, err := v.open(kr)
+				clear(plain)
+				switch {
+				case err != nil:
+					report.Failed++
+					if len(report.Failures) < maxFailures {
+						report.Failures = append(report.Failures, VerifyFailure{Scope: sc.name, Store: col.name, RowID: v.row()})
+					}
+				case kr.HasActiveHeader(v.sealed):
+					count.Active++
+				default:
+					count.Old++
+				}
+				return nil
+			})
+		})
+		report.Checked += count.Checked
+		report.Active += count.Active
+		report.Old += count.Old
+		report.Stores = append(report.Stores, count)
+		return err
+	})
+	if err != nil {
+		return report, err
+	}
+	for _, work := range inFlight {
+		var n int64
+		if err := db.QueryRowContext(ctx, work.query).Scan(&n); err != nil {
+			return report, err
+		}
+		if n > 0 {
+			report.InFlight[work.name] = n
+		}
+	}
+	return report, nil
+}
+
+// scope is the platform or one environment, each with its own schema.
+type scope struct {
+	name   string // in reports
+	env    string
+	schema string // empty: the platform
+}
+
+func eachColumn(ctx context.Context, db *sql.DB, visit func(scope, sealedColumn) error) error {
+	scopes := []scope{{name: platformScope}}
+	rows, err := db.QueryContext(ctx, `SELECT environment_id, namespace FROM env_storages ORDER BY environment_id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sc scope
+		if err := rows.Scan(&sc.env, &sc.schema); err != nil {
+			return err
+		}
+		sc.name = "env:" + sc.env
+		scopes = append(scopes, sc)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, sc := range scopes {
+		for _, col := range sealedColumns {
+			if col.env != (sc.schema != "") {
+				continue
+			}
+			if err := visit(sc, col); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func inScope(ctx context.Context, db *sql.DB, sc scope, readOnly bool, fn func(*sql.Tx) error) error {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: readOnly})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if sc.schema != "" {
+		if _, err := tx.ExecContext(ctx, `SET LOCAL search_path TO `+pq.QuoteIdentifier(sc.schema)); err != nil {
+			return err
+		}
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func rotateColumn(ctx context.Context, db *sql.DB, kr *keyring.Keyring, sc scope, col sealedColumn, batch int) (int64, error) {
+	var total int64
+	next := page{limit: batch, skip: keyring.Header(kr.Active())}
+	for {
+		var rows []sealedValue
+		var changed int64
+		err := inScope(ctx, db, sc, false, func(tx *sql.Tx) error {
+			err := col.scan(ctx, tx, sc.env, next, func(v sealedValue) error {
+				rows = append(rows, v)
+				return nil
+			})
+			if err != nil || len(rows) == 0 {
+				return err
+			}
+			// Published revisions are otherwise immutable.
+			if _, err := tx.ExecContext(ctx, `SET LOCAL hiops.key_rotate_rewrap = 'on'`); err != nil {
+				return err
+			}
+			for _, v := range rows {
+				if kr.HasActiveHeader(v.sealed) {
+					continue
+				}
+				plain, err := v.open(kr)
+				if err != nil {
+					return fmt.Errorf("[%s] %s 记录 %s 无法解开，轮换已停止: %w", sc.name, col.name, v.row(), err)
+				}
+				sealed := kr.Seal(v.owner, plain)
+				clear(plain)
+				if err := col.store(ctx, tx, v.id, sealed); err != nil {
+					return err
+				}
+				changed++
+			}
+			return nil
+		})
+		if err != nil {
+			return total, err
+		}
+		total += changed
+		if len(rows) < batch {
+			return total, nil
+		}
+		next.after = rows[len(rows)-1].id
+	}
+}
+
+// page selects the rows to read. The zero page is every row, unlocked.
+type page struct {
+	after []string // key of the last row already seen
+	limit int      // also locks the rows for the update
+	skip  []byte   // leaves out bytea values that start with this header
+}
+
+type sealedValue struct {
+	id     []string
+	owner  string
+	sealed []byte
+	bad    error // the stored text is not a sealed value
+}
+
+func (v sealedValue) row() string { return strings.Join(v.id, "/") }
+
+func (v sealedValue) open(kr *keyring.Keyring) ([]byte, error) {
+	if v.bad != nil {
+		return nil, v.bad
+	}
+	return kr.Open(v.owner, v.sealed)
+}
+
+func (col sealedColumn) scan(ctx context.Context, tx *sql.Tx, env string, p page, visit func(sealedValue) error) error {
+	columns := slices.Concat(col.id, col.extra)
+	q := `SELECT coalesce(` + strings.Join(columns, `::text, ''), coalesce(`) + `::text, ''), ` + col.value +
+		` FROM ` + col.table + ` WHERE octet_length(` + col.value + `) > 0`
+	if col.where != "" {
+		q += ` AND ` + col.where
+	}
+	var args []any
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
+	}
+	if len(p.after) > 0 {
+		after := make([]string, len(p.after))
+		for i, v := range p.after {
+			after[i] = arg(v)
+		}
+		q += ` AND (` + strings.Join(col.id, ", ") + `) > (` + strings.Join(after, ", ") + `)`
+	}
+	if len(p.skip) > 0 && col.text == nil {
+		q += ` AND substring(` + col.value + ` FROM 1 FOR ` + strconv.Itoa(len(p.skip)) + `) IS DISTINCT FROM ` + arg(p.skip)
+	}
+	q += ` ORDER BY ` + strings.Join(col.id, ", ")
+	if p.limit > 0 {
+		// Wait for a concurrent edit. Skipping a locked row would report success with an old value left.
+		q += ` LIMIT ` + strconv.Itoa(p.limit) + ` FOR UPDATE`
+	}
+	rows, err := tx.QueryContext(ctx, q, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		text := make([]string, len(columns))
+		var raw []byte
+		dst := make([]any, 0, len(columns)+1)
+		for i := range text {
+			dst = append(dst, &text[i])
+		}
+		if err := rows.Scan(append(dst, &raw)...); err != nil {
+			return err
+		}
+		v := sealedValue{id: text[:len(col.id)], owner: col.owner(env, text), sealed: raw}
+		if col.text != nil {
+			v.sealed, v.bad = col.text.decode(string(raw))
+		}
+		if err := visit(v); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func (col sealedColumn) store(ctx context.Context, tx *sql.Tx, id []string, sealed []byte) error {
+	args := []any{sealed}
+	if col.text != nil {
+		args[0] = col.text.encode(sealed)
+	}
+	set := col.set
+	if set == "" {
+		set = col.value + ` = $1`
+	}
+	where := make([]string, len(id))
+	for i, v := range id {
+		args = append(args, v)
+		where[i] = col.id[i] + ` = $` + strconv.Itoa(len(args))
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE `+col.table+` SET `+set+` WHERE `+strings.Join(where, " AND "), args...)
+	return err
+}
+
+func (f *textForm) encode(sealed []byte) string { return f.prefix + f.encoding.EncodeToString(sealed) }
+
+func (f *textForm) decode(text string) ([]byte, error) {
+	body, ok := strings.CutPrefix(text, f.prefix)
+	if !ok {
+		return nil, errors.New("密文格式无效")
+	}
+	return f.encoding.DecodeString(body)
 }

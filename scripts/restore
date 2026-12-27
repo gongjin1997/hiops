@@ -98,13 +98,9 @@ if [[ "$(sql postgres "SELECT EXISTS(SELECT FROM public.hiops_restore_receipts W
  docker exec "$db" dropdb --if-exists -U hiops hiops_restore_candidate
  docker exec "$db" createdb -U hiops --template=template0 hiops_restore_candidate
  docker exec -i "$db" pg_restore --exit-on-error --no-owner -U hiops -d hiops_restore_candidate < "$backup/database.dump"
- schema_version=0
- if [[ "$(sql hiops_restore_candidate "SELECT to_regclass('public.store_schema_versions') IS NOT NULL")" == t ]];then
-  schema_version="$(sql hiops_restore_candidate 'SELECT coalesce(max(version),0) FROM public.store_schema_versions')"
- fi
- if (( schema_version < 197 ));then
+ if [[ "$(sql hiops_restore_candidate "SELECT to_regclass('public.schema_version') IS NOT NULL")" != t ]];then
   docker exec "$db" dropdb --if-exists -U hiops hiops_restore_candidate >/dev/null 2>&1 || true
-  echo '备份来自 V197 之前的版本，请先用 0.9 过渡版恢复并升级' >&2;exit 1
+  echo '备份里不是本程序的数据库' >&2;exit 1
  fi
  sql hiops_restore_candidate "TRUNCATE iam_sessions,iam_oidc_states"
  # A live one-time invitation must not be redeemable again on an independent restored instance.

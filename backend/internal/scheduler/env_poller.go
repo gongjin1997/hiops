@@ -11,7 +11,7 @@ import (
 
 // EnvPollerConfig describes a per-environment polling task kind backed by
 // scheduler_tasks. Each completed poll task prunes older done rows for the
-// same (kind, env, dedupe_key) so active poll loops never grow scheduler_tasks
+// same (kind, environment_id, dedupe_key) so active poll loops never grow scheduler_tasks
 // unboundedly while retaining the latest completion record for status queries.
 type EnvPollerConfig struct {
 	Name         string
@@ -104,17 +104,17 @@ func RegisterEnvPoller(r *Runner, cfg EnvPollerConfig) error {
 // order and the active-task unique index handle concurrent producers.
 // Only a successful insert needs a wake-up, delivered on commit.
 func enqueueReadyPolls(ctx context.Context, db *sql.DB, kind, readyQuery string) error {
-	_, err := db.ExecContext(ctx, `WITH ready(env) AS (`+readyQuery+`),
- candidates AS (SELECT DISTINCT btrim(env) AS env FROM ready WHERE btrim(env)<>''),
+	_, err := db.ExecContext(ctx, `WITH ready(environment_id) AS (`+readyQuery+`),
+ candidates AS (SELECT DISTINCT btrim(environment_id) AS environment_id FROM ready WHERE btrim(environment_id)<>''),
  ins AS (
- INSERT INTO scheduler_tasks(kind,env,dedupe_key,state,run_after)
- SELECT $1,c.env,'poll:'||c.env,'queued',statement_timestamp()
+ INSERT INTO scheduler_tasks(kind,environment_id,dedupe_key,state,run_after)
+ SELECT $1,c.environment_id,'poll:'||c.environment_id,'queued',statement_timestamp()
  FROM candidates c
  WHERE NOT EXISTS (SELECT 1 FROM scheduler_tasks active
-   WHERE active.kind=$1 AND active.env=c.env AND active.dedupe_key='poll:'||c.env
+   WHERE active.kind=$1 AND active.environment_id=c.environment_id AND active.dedupe_key='poll:'||c.environment_id
     AND active.state IN ('queued','running','reconcile'))
- ORDER BY c.env
- ON CONFLICT (kind,env,dedupe_key) WHERE dedupe_key IS NOT NULL AND state IN ('queued','running','reconcile')
+ ORDER BY c.environment_id
+ ON CONFLICT (kind,environment_id,dedupe_key) WHERE dedupe_key IS NOT NULL AND state IN ('queued','running','reconcile')
  DO NOTHING RETURNING id
  )
  SELECT pg_notify('`+NotifyChannel+`',$1::text) FROM ins LIMIT 1`, kind)
@@ -122,13 +122,13 @@ func enqueueReadyPolls(ctx context.Context, db *sql.DB, kind, readyQuery string)
 }
 
 // PruneOlderDonePolls removes previously completed rows sharing the same
-// (kind, env, dedupe_key) while retaining task.ID as the latest completion row.
+// (kind, environment_id, dedupe_key) while retaining task.ID as the latest completion row.
 func PruneOlderDonePolls(ctx context.Context, db *sql.DB, task *Task) {
 	if db == nil || task == nil || task.DedupeKey == "" {
 		return
 	}
 	if _, err := db.ExecContext(ctx, `DELETE FROM scheduler_tasks
-WHERE kind=$1 AND env=$2 AND dedupe_key=$3 AND state='done' AND id <> $4`,
+WHERE kind=$1 AND environment_id=$2 AND dedupe_key=$3 AND state='done' AND id <> $4`,
 		task.Kind, task.Env, task.DedupeKey, task.ID); err != nil {
 		log.Printf("scheduler %s env=%s prune older done polls: %v", task.Kind, task.Env, err)
 	}

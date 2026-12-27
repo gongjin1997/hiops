@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"hiops/internal/httpx"
@@ -22,22 +23,6 @@ import (
 	"hiops/internal/outbound"
 	"hiops/internal/store"
 )
-
-var EnvironmentRegistrySchema = `
-CREATE TABLE ` + store.BootstrapTablePrefix + `environment_registry (
- environment_id text PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
- registry_url text NOT NULL, registry_namespace text NOT NULL, token_realm text NOT NULL,
- auth_mode text NOT NULL CHECK (auth_mode IN ('anonymous','basic','bearer','` + recordformat.V1().Reference.RegistryMode + `')),
- sealed_credentials bytea,
- revision integer NOT NULL CHECK (revision>0),
- CHECK ((auth_mode='anonymous' AND sealed_credentials IS NULL) OR (auth_mode<>'anonymous' AND sealed_credentials IS NOT NULL))
-);
-`
-
-const EnvironmentRegistryPrivateTLSSchema = `
-ALTER TABLE ` + store.BootstrapTablePrefix + `environment_registry ADD COLUMN IF NOT EXISTS ca_cert_pem text NOT NULL DEFAULT '';
-ALTER TABLE ` + store.BootstrapTablePrefix + `environment_registry ADD COLUMN IF NOT EXISTS allow_insecure_http boolean NOT NULL DEFAULT false;
-`
 
 type EnvRegistryConfiguration struct {
 	URL               string `json:"url" label:"镜像仓库地址" required:"true" maxLength:"1024"`
@@ -64,7 +49,7 @@ type EnvRegistryCredentialsInput struct {
 	SecretKey       string `json:"secretKey,omitempty" label:"访问密钥（SecretKey）" writeOnly:"true" maxLength:"4096"`
 }
 
-// EnvRegistrySettingsRequest is the request payload for PUT /api/v1/system/environments/{env}/registry.
+// EnvRegistrySettingsRequest is the request payload for PUT /api/v1/system/environments/{environment}/registry.
 type EnvRegistrySettingsRequest struct {
 	EnvRegistryConfiguration
 	Revision    *int                         `json:"revision" label:"当前修订号" required:"true" minimum:"0"`
@@ -87,17 +72,9 @@ func readRegisteredRegistry(scanner interface{ Scan(...any) error }) (registryRo
 const selectEnvironmentRegistry = `SELECT registry_url,registry_namespace,token_realm,auth_mode,ca_cert_pem,allow_insecure_http,revision,sealed_credentials
 FROM env_registries WHERE environment_id=$1`
 
-func registrySecretBinding(env string, cfg EnvRegistryConfiguration) string {
-	parts := []string{recordformat.V1().Envelope.Registry, env, cfg.URL, cfg.Namespace, cfg.TokenRealm, cfg.Mode}
-	// Preserve exact legacy AAD for existing rows when private Harbor extensions are unset.
-	if cfg.CACertPEM != "" || cfg.AllowInsecureHTTP {
-		flag := "0"
-		if cfg.AllowInsecureHTTP {
-			flag = "1"
-		}
-		parts = append(parts, cfg.CACertPEM, flag)
-	}
-	return strings.Join(parts, "\x00")
+// RegistrySecretOwner binds registry credentials to the exact address and trust settings they were entered for.
+func RegistrySecretOwner(env string, cfg EnvRegistryConfiguration) string {
+	return strings.Join([]string{"environment-registry", env, cfg.URL, cfg.Namespace, cfg.TokenRealm, cfg.Mode, cfg.CACertPEM, strconv.FormatBool(cfg.AllowInsecureHTTP)}, "\x00")
 }
 
 // inheritedRegistry is what an environment without its own registry uses.
@@ -109,9 +86,9 @@ func (s *Service) inheritedRegistry(ctx context.Context, env string) RegistrySet
 }
 
 func (s *Service) registerRegistrySettings(m *http.ServeMux) {
-	const endpoint = "/system/environments/{env}/registry"
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: endpoint, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "查询指定环境的镜像仓库配置"}, s.readRegistrySettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: endpoint, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "保存指定环境的镜像仓库配置", Request: EnvRegistrySettingsRequest{}}, s.writeRegistrySettings)
+	const endpoint = "/system/environments/{environment}/registry"
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: endpoint, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, DenyStatus: 404, Summary: "查询指定环境的镜像仓库配置"}, s.readRegistrySettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: endpoint, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, DenyStatus: 404, Summary: "保存指定环境的镜像仓库配置", Request: EnvRegistrySettingsRequest{}}, s.writeRegistrySettings)
 }
 
 func (s *Service) readRegistrySettings(w http.ResponseWriter, r *http.Request) {
@@ -119,7 +96,7 @@ func (s *Service) readRegistrySettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	env := r.PathValue("env")
+	env := r.PathValue("environment")
 	row, err := readRegisteredRegistry(s.DB.QueryRowContext(r.Context(), selectEnvironmentRegistry, env))
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -178,7 +155,7 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 		httpx.FailField(w, "mode", "请选择有效的仓库认证方式")
 		return
 	}
-	ctx, env := r.Context(), r.PathValue("env")
+	ctx, env := r.Context(), r.PathValue("environment")
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -207,7 +184,7 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 	// Hold the membership while a scoped admin changes repository settings.
 	if !admin {
 		var role string
-		err = tx.QueryRowContext(ctx, `SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, env, actor.ID).Scan(&role)
+		err = tx.QueryRowContext(ctx, `SELECT role FROM iam_memberships WHERE environment_id=$1 AND user_id=$2`, env, actor.ID).Scan(&role)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && role != "admin" {
 			httpx.Fail(w, 404, "环境不存在或尚未授权管理")
 			return
@@ -240,7 +217,7 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if in.Mode != "anonymous" {
-			sealed, err = keyring.SealCredential(s.Delivery.CredentialKey, registrySecretBinding(env, in.EnvRegistryConfiguration), wire)
+			sealed, err = keyring.SealCredential(s.Delivery.CredentialKey, RegistrySecretOwner(env, in.EnvRegistryConfiguration), wire)
 			if err != nil {
 				httpx.Fail(w, 422, "环境的加密密钥未配置")
 				return

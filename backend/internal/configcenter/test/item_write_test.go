@@ -88,7 +88,7 @@ func checkStoredItem(t *testing.T, h *sampleproduct.ClusterHarness, id string, r
  AND h.body->>'value'=CASE WHEN i.payload->'sensitive'='false'::jsonb THEN i.payload->>'value'
                           WHEN coalesce(i.payload->>'secretEncB64','')<>'' THEN '已设置' ELSE '未设置' END
  FROM config_items i JOIN config_item_histories h ON h.conf_id=i.id
- WHERE i.id=$1 AND h.project_id=$2 ORDER BY h.revision DESC LIMIT 1`, id, h.EnvID, rev, sensitive, set, description).Scan(&stateOK, &historyOK)
+ WHERE i.id=$1 AND h.environment_id=$2 ORDER BY h.revision DESC LIMIT 1`, id, h.EnvID, rev, sensitive, set, description).Scan(&stateOK, &historyOK)
 	if err != nil {
 		t.Fatal("cannot check stored state and latest history")
 	}
@@ -269,7 +269,7 @@ func TestConfigItemOwnershipPostgres(t *testing.T) {
 		var unset, history bool
 		if other.DB.QueryRow(`SELECT NOT (i.payload ? 'secretEncB64'), h.body->>'value'='未设置'
  FROM config_items i JOIN config_item_histories h ON h.conf_id=i.id
- WHERE i.id=$1 AND h.project_id=$2 AND h.revision=1`, id, env.ID).Scan(&unset, &history) != nil || !unset || !history || saved.HasValue == nil || *saved.HasValue {
+ WHERE i.id=$1 AND h.environment_id=$2 AND h.revision=1`, id, env.ID).Scan(&unset, &history) != nil || !unset || !history || saved.HasValue == nil || *saved.HasValue {
 			t.Errorf("same ID, different environment: unset=%t history agrees=%t", unset, history)
 		}
 		checkItemChanges(t, db, id)

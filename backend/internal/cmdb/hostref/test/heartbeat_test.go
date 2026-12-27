@@ -22,7 +22,7 @@ func TestHeartbeatBoundaryPostgres(t *testing.T) {
   ('retired',now(),NULL,'agent',now())
  )
  SELECT n.id,`+hostref.NodeOnline("n")+`,`+hostref.NodeStale("n")+`
- FROM (SELECT nodes.*,'env' project_id FROM nodes) n`)
+ FROM (SELECT nodes.*,'env' environment_id FROM nodes) n`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,8 +48,8 @@ func TestHeartbeatBeforeFirstSnapshotPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := testkit.Postgres(t)
 	if _, err := db.ExecContext(ctx, `
- CREATE TABLE node_agents (id text,project_id text,last_seen timestamptz,disabled_at timestamptz,token_hash text,retired_at timestamptz);
- INSERT INTO node_agents(id,project_id,token_hash) VALUES ('node','env','enrolled')`); err != nil {
+ CREATE TABLE node_agents (id text,environment_id text,last_seen timestamptz,disabled_at timestamptz,token_hash text,retired_at timestamptz);
+ INSERT INTO node_agents(id,environment_id,token_hash) VALUES ('node','env','enrolled')`); err != nil {
 		t.Fatal(err)
 	}
 	// The precheck starts its transaction before it reads the hosts. An agent

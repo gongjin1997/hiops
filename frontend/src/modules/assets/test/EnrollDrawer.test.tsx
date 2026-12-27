@@ -20,8 +20,6 @@ import { EnrollDrawer } from '../sections/EnrollDrawer'
 import { buildEnrollCommand } from '../util'
 
 const host = { name: 'sample-a', address: '192.0.2.10', nodeId: 'demo-node' }
-const target = { name: '合成目标', id: 'sample-target' }
-const alternate = { name: '备用目标', id: 'sample-alternate' }
 const originalError = getConfig().getElementError
 const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
 
@@ -49,7 +47,7 @@ type Options = {
   ttl?: number
   denyCopy?: boolean
   delay?: Promise<void>
-  wrongTarget?: boolean
+  wrongNode?: boolean
   failRevoke?: boolean
   arches?: string[]
 }
@@ -80,7 +78,7 @@ function mount(options: Options = {}) {
   client.getMutationCache().subscribe(inspect)
   for (const env of ['lab', 'second']) {
     client.setQueryData(authKeys.navigation(env), {
-      permissions: ['node.agent:write', 'env.settings:read'],
+      permissions: ['node.agent:write'],
     })
   }
 
@@ -95,12 +93,10 @@ function mount(options: Options = {}) {
     },
   })
 
-  const row = { ...host, id: 'record', environment: target.id, expiresAt: '', status: 'issued' }
+  const row = { ...host, id: 'record', expiresAt: '', status: 'issued' }
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     result.leaked ||= includes([url, init.body])
     const path = new URL(url, 'http://localhost').pathname
-    if (init.method === 'GET' && path.endsWith('/deployment-targets'))
-      return Response.json({ items: [target, alternate] })
     if (init.method === 'GET' && path.endsWith('/node-enrollments/agent/builds'))
       return Response.json({
         items: (options.arches ?? ['amd64', 'arm64']).map((arch) => ({
@@ -115,12 +111,11 @@ function mount(options: Options = {}) {
     if (init.method === 'POST' && path === '/api/v1/environments/lab/node-enrollments') {
       result.issues++
       const body = JSON.parse(String(init.body))
-      row.environment = body.environment
       result.arch = body.arch
       await options.delay
       row.expiresAt = new Date(Date.now() + (options.ttl ?? 900_000)).toISOString()
       return Response.json(
-        { ...row, environment: options.wrongTarget ? 'other' : target.id, token: marker },
+        { ...row, nodeId: options.wrongNode ? 'other' : row.nodeId, token: marker },
         { status: 201 },
       )
     }
@@ -177,9 +172,7 @@ function mount(options: Options = {}) {
 }
 
 async function issue() {
-  fireEvent.mouseDown(screen.getByRole('combobox'))
-  fireEvent.click(await screen.findByText(target.name))
-  fireEvent.click(screen.getByText('生成接入凭证'))
+  fireEvent.click(await screen.findByText('生成接入凭证'))
 }
 const copyButton = () => screen.getByRole('button', { name: '复制命令' })
 const confirm = (name: string) => {
@@ -206,9 +199,7 @@ it('命令按钮可键盘复制，剪贴板只有展示的固定文件路径命�
   const command = document.querySelector('pre')?.textContent
   expect(command === buildEnrollCommand(window.location.origin)).toBe(true)
   expect(command?.includes('--ticket-file ./enroll-ticket.json')).toBe(true)
-  expect([host.address, host.nodeId, host.name, target.id].some((s) => command?.includes(s))).toBe(
-    false,
-  )
+  expect([host.address, host.nodeId, host.name].some((s) => command?.includes(s))).toBe(false)
   copyButton().focus()
   await userEvent.keyboard('{Enter}')
   await screen.findByText('已复制')
@@ -283,8 +274,8 @@ it('签发迟回不能进入切换后的环境', async () => {
   f.clean()
 })
 
-it('响应部署目标与提交目标不符时不显示一次性值或命令', async () => {
-  const f = mount({ wrongTarget: true })
+it('响应的节点与提交的节点不符时不显示一次性值或命令', async () => {
+  const f = mount({ wrongNode: true })
   await issue()
   await screen.findByText('接入凭证不完整，请撤销该记录后重新生成。')
   f.clean()
@@ -329,14 +320,12 @@ it.each([false, true])('抽屉内撤销，失败为 %s，只有确认成功才�
   f.clean()
 })
 
-it('再次打开后选另一部署目标，旧状态不回填、不自动签发', async () => {
+it('再次打开后旧状态不回填、不自动签发', async () => {
   const f = await displayed()
   f.change({ open: false })
   f.change({ open: true })
-  fireEvent.mouseDown(screen.getByRole('combobox'))
-  fireEvent.click(await screen.findByText(alternate.name))
+  await screen.findByText('生成接入凭证')
   expect(f.result.issues).toBe(1)
-  expect(screen.getAllByText(alternate.name).length > 0).toBe(true)
   f.clean()
 })
 

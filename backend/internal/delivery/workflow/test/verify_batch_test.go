@@ -22,13 +22,13 @@ func verificationReceipts(t testing.TB, h *sampleproduct.ClusterHarness, n, chec
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO exec_runs(id,env_id,kind,source_ref,status) VALUES($1,$2,'delivery_verify',$1,'succeeded')`, id, h.EnvID)
-	exec(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,verify_run_id)
+	exec(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES($1,$2,'delivery_verify',$1,'succeeded')`, id, h.EnvID)
+	exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,verify_run_id)
  VALUES($1,$2,$1,'sample','deploy','verifying','verify',$1)`, id, h.EnvID)
-	exec(`INSERT INTO delivery_v2_plan_items(id,project_id,env_id,seq,service_name,target_key,action,to_version,to_version_id,execution_status,check_status,check_details)
+	exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,to_version,to_version_id,execution_status,check_status,check_details)
  SELECT $1||'-'||n,$1,$2,n,'svc',$1||'-'||n,'check','v1','one','succeeded','running',jsonb_build_object('totalChecks',$4::int,'checks','[]'::jsonb) FROM generate_series(1,$3::int)n`, id, h.EnvID, n, checks)
-	exec(`INSERT INTO delivery_live_inventory(env_id,service_name,target_key,product,version,version_id)
- SELECT env_id,service_name,target_key,'sample',to_version,to_version_id FROM delivery_v2_plan_items WHERE project_id=$1`, id)
+	exec(`INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,product,version,version_id)
+ SELECT environment_id,service_name,target_key,'sample',to_version,to_version_id FROM delivery_v2_plan_items WHERE project_id=$1`, id)
 	exec(`INSERT INTO exec_steps(id,run_id,step_key,executor_type,position,status,input_json)
  SELECT $1||'-s'||j,$1,'verify:svc:'||j,'serviceCheck',j,'succeeded',jsonb_build_object(
  'envId',$3::text,'projectId',$1::text,'serviceName','svc','targets',(SELECT jsonb_agg(target_key ORDER BY seq) FROM delivery_v2_plan_items WHERE project_id=$1),
@@ -77,7 +77,7 @@ func BenchmarkDeliveryVerifyReceiptsPostgres(b *testing.B) {
 				}
 				var got int
 				if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_plan_items i
- JOIN delivery_live_inventory l USING (env_id,service_name,target_key)
+ JOIN delivery_live_inventory l USING (environment_id,service_name,target_key)
  WHERE i.project_id=$1 AND check_status='passed' AND last_check_status='passed'
  AND (SELECT count(*) FROM delivery_v2_events WHERE project_id=$1)=$2`, run.ID, n).Scan(&got); err != nil || got != n {
 					_ = tx.Rollback()

@@ -1,8 +1,8 @@
 import L from './messages.json'
 
-export type Ownership = { application?: string; environment: string }
+export type Ownership = { application?: string }
 
-// Only absence means a legacy unassigned file. A malformed binding must never broaden eligibility.
+// 没写应用的配置文件，环境里的应用都能用。绑定值不合规时报错，不能当成没写。
 export function applicationOf(row: { application?: string }): string | undefined {
   const value = row.application
   if (value === undefined) return undefined
@@ -11,16 +11,11 @@ export function applicationOf(row: { application?: string }): string | undefined
   return value
 }
 export function sameOwner(a: Ownership, b: Ownership) {
-  return a.environment === b.environment && applicationOf(a) === applicationOf(b)
+  return applicationOf(a) === applicationOf(b)
 }
-export function eligible(row: Ownership, application: string, target: string) {
+export function eligible(row: Ownership, application: string) {
   const owner = applicationOf(row)
-  return (
-    !!target &&
-    !!application &&
-    row.environment === target &&
-    (owner === undefined || owner === application)
-  )
+  return !!application && (owner === undefined || owner === application)
 }
 export function ownerLabel(file: Ownership) {
   return applicationOf(file) ?? L.unassigned

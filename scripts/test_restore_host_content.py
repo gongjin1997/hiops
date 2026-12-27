@@ -56,23 +56,23 @@ def make_version_row(
 
 
 def make_release_row(
-    project_id: str,
+    environment_id: str,
     artifact_id: str,
     data: bytes,
     *,
     schema: str = "env_main",
-    env_id: str | None = None,
+    storage_env_id: str | None = None,
     storage_prefix: str = "/host-software",
     digest_override: str | None = None,
     size_override: int | None = None,
     storage_override: str | None = None,
     has_body: bool = False,
 ) -> dict:
-    env_hash = hashlib.sha256(project_id.encode("utf-8")).hexdigest()
+    env_hash = hashlib.sha256(environment_id.encode("utf-8")).hexdigest()
     return {
         "schema": schema,
-        "envId": project_id if env_id is None else env_id,
-        "projectId": project_id,
+        "storageEnvId": environment_id if storage_env_id is None else storage_env_id,
+        "environmentId": environment_id,
         "id": artifact_id,
         "digest": digest_override if digest_override is not None else hashlib.sha256(data).hexdigest(),
         "sizeBytes": size_override if size_override is not None else len(data),
@@ -593,7 +593,7 @@ class RestoreHostContentTest(unittest.TestCase):
         self.assertNotIn("0f1e2d3c4b5a69788796a5b4c3d2e1f0", rewrite_sql)
         # Static parameterized DO block + trigger state preservation checks.
         self.assertIn("COPY _hiops_release_rewrite_chunks (seq, chunk) FROM STDIN;", rewrite_sql)
-        self.assertIn("USING rrec.new_location, rrec.id, rrec.project_id, rrec.size_bytes, rrec.sha256, rrec.old_location;", rewrite_sql)
+        self.assertIn("USING rrec.new_location, rrec.id, rrec.environment_id, rrec.size_bytes, rrec.sha256, rrec.old_location;", rewrite_sql)
         self.assertIn("orig_tgenabled NOT IN ('O', 'A', 'R')", rewrite_sql)
         self.assertIn("ENABLE TRIGGER immutable_release_software_artifacts", rewrite_sql)
         self.assertIn("ENABLE ALWAYS TRIGGER immutable_release_software_artifacts", rewrite_sql)
@@ -701,9 +701,9 @@ class RestoreHostContentTest(unittest.TestCase):
             MOD["package_content"](sym_rel_tar, dst_sym, defer_db_content=True)
         self.assertFalse(os.path.lexists(dst_sym))
 
-        # DB row ownership mismatch (envId != projectId), hasBody=True, or storageLocation escape / non-canonical rejected.
+        # DB row ownership mismatch (storageEnvId != environmentId), hasBody=True, or storageLocation escape / non-canonical rejected.
         for bad_row in (
-            make_release_row("main", aid, rel_data, env_id="other"),
+            make_release_row("main", aid, rel_data, storage_env_id="other"),
             make_release_row("main", aid, rel_data, has_body=True),
             make_release_row("main", aid, rel_data, storage_override=f"/host-software/release-artifacts/{h_other}/{aid}"),
             make_release_row("main", aid, rel_data, storage_override="/etc/passwd"),

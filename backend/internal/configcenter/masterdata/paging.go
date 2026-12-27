@@ -317,17 +317,6 @@ func validatePageQuery(req *PageQuery, rawLimit string, hasRawLimit bool, badTyp
 	return cur, hasCursor, nil
 }
 
-func tableExists(ctx context.Context, db *sql.DB) bool {
-	if db == nil {
-		return false
-	}
-	var ok bool
-	if err := db.QueryRowContext(ctx, `SELECT to_regclass('config_master_data') IS NOT NULL`).Scan(&ok); err != nil {
-		return false
-	}
-	return ok
-}
-
 func isRootParentSentinel(parent string) bool {
 	if parent == "" || parent == "0" {
 		return true
@@ -352,10 +341,6 @@ func QueryPageForTest(ctx context.Context, envDB *sql.DB, req PageQuery) (PageRe
 }
 
 func queryPageValidated(ctx context.Context, envDB *sql.DB, req PageQuery, cur pageCursor, hasCursor bool) (PageResponse, error) {
-	if !tableExists(ctx, envDB) {
-		return PageResponse{Items: []map[string]any{}, Total: 0}, nil
-	}
-
 	visibleCond := visibleScopeSQL("m")
 	parentVisibleCond := visibleScopeSQL("p")
 	const parentExpr = `COALESCE(
@@ -500,7 +485,7 @@ func queryPageValidated(ctx context.Context, envDB *sql.DB, req PageQuery, cur p
 		})
 		items = append(items, r.doc)
 	}
-	refCounts, err := batchCountReferences(ctx, envDB, nil, req.EnvID, req.AppID, lookupKeys)
+	refCounts, err := batchCountReferences(ctx, envDB, req.EnvID, req.AppID, lookupKeys)
 	if err != nil {
 		return PageResponse{}, err
 	}
@@ -518,7 +503,7 @@ func queryPageValidated(ctx context.Context, envDB *sql.DB, req PageQuery, cur p
 }
 
 // ServePaged is the read-only G03 cursor-paginated HTTP handler intended for
-// Home to wire into GET /environments/{project}/master-data inside
+// Home to wire into GET /environments/{environment}/master-data inside
 // internal/configcenter/api_v1.go without touching any write endpoints.
 func ServePaged(
 	w http.ResponseWriter,
@@ -530,7 +515,7 @@ func ServePaged(
 	if !ok {
 		return
 	}
-	envID := strings.TrimSpace(r.PathValue("project"))
+	envID := strings.TrimSpace(r.PathValue("environment"))
 	envDB, appID, err := openEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)

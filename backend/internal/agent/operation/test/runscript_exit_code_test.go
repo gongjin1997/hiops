@@ -46,19 +46,19 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 	sleepSrc := "sleep 5\n"
 	entries := []agentproto.SignedScriptEntry{
 		{
-			ScriptID: "s-ok", ScriptName: "ok", Application: "main", Environment: "prod",
+			ScriptID: "s-ok", ScriptName: "ok", Environment: "prod",
 			ExecuteUser: currentUser.Username, ScriptType: "shell",
 			Digest: agentproto.ScriptContentDigest(okSrc), Content: okSrc,
 			Parameters: map[string]string{},
 		},
 		{
-			ScriptID: "s-42", ScriptName: "fail42", Application: "main", Environment: "prod",
+			ScriptID: "s-42", ScriptName: "fail42", Environment: "prod",
 			ExecuteUser: currentUser.Username, ScriptType: "shell",
 			Digest: agentproto.ScriptContentDigest(fail42Src), Content: fail42Src,
 			Parameters: map[string]string{},
 		},
 		{
-			ScriptID: "s-sleep", ScriptName: "sleep", Application: "main", Environment: "prod",
+			ScriptID: "s-sleep", ScriptName: "sleep", Environment: "prod",
 			ExecuteUser: currentUser.Username, ScriptType: "shell",
 			Digest: agentproto.ScriptContentDigest(sleepSrc), Content: sleepSrc,
 			Parameters: map[string]string{},
@@ -110,7 +110,7 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 
 	// 1. Normal exit 0 -> Success=true, ExitCode=0.
 	resOK, _ := a.ApplyBasicOperation(context.Background(), &agentproto.OperationWork{
-		Kind: "runscript", Application: "main", Environment: "prod",
+		Kind: "runscript", Environment: "prod",
 		User: currentUser.Username, ScriptType: "shell",
 		ScriptDigest: entries[0].Digest, Timeout: 10,
 	})
@@ -120,7 +120,7 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 
 	// 2. Normal exit 42 -> Success=false, ExitCode=42.
 	res42, _ := a.ApplyBasicOperation(context.Background(), &agentproto.OperationWork{
-		Kind: "runscript", Application: "main", Environment: "prod",
+		Kind: "runscript", Environment: "prod",
 		User: currentUser.Username, ScriptType: "shell",
 		ScriptDigest: entries[1].Digest, Timeout: 10,
 	})
@@ -132,7 +132,7 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 	tctx, cancelTimeout := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancelTimeout()
 	resTimeout, _ := a.ApplyBasicOperation(tctx, &agentproto.OperationWork{
-		Kind: "runscript", Application: "main", Environment: "prod",
+		Kind: "runscript", Environment: "prod",
 		User: currentUser.Username, ScriptType: "shell",
 		ScriptDigest: entries[2].Digest, Timeout: 1,
 	})
@@ -147,7 +147,7 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 		cancelNow()
 	}()
 	resCancel, _ := a.ApplyBasicOperation(cctx, &agentproto.OperationWork{
-		Kind: "runscript", Application: "main", Environment: "prod",
+		Kind: "runscript", Environment: "prod",
 		User: currentUser.Username, ScriptType: "shell",
 		ScriptDigest: entries[2].Digest, Timeout: 5,
 	})
@@ -157,7 +157,7 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 
 	// 5. Unregistered / never started -> Success=false, ExitCode MUST be nil.
 	resUnreg, _ := a.ApplyBasicOperation(context.Background(), &agentproto.OperationWork{
-		Kind: "runscript", Application: "main", Environment: "prod",
+		Kind: "runscript", Environment: "prod",
 		User: currentUser.Username, ScriptType: "shell",
 		ScriptDigest: agentproto.ScriptContentDigest("not-registered"), Timeout: 5,
 	})

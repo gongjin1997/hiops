@@ -26,7 +26,7 @@ import (
 
 func TestOpsAccountCandidatesOpenAPIContract(t *testing.T) {
 	doc := app.CollectOpenAPIDocument()
-	const path = "/environments/{project}/ops/accounts/candidates"
+	const path = "/environments/{environment}/ops/accounts/candidates"
 
 	methods, ok := doc.Paths[path]
 	if !ok {
@@ -66,7 +66,7 @@ func TestOpsAccountCandidatesOpenAPIContract(t *testing.T) {
 		}
 	}
 
-	// Verify 200 response schema ref and item fields (no secret fields).
+	// Verify 200 response schema ref and item fields.
 	resps, _ := op["responses"].(map[string]any)
 	resp200, _ := resps["200"].(map[string]any)
 	content, _ := resp200["content"].(map[string]any)
@@ -82,18 +82,12 @@ func TestOpsAccountCandidatesOpenAPIContract(t *testing.T) {
 			t.Fatalf("AccountCandidateItem missing field %q", field)
 		}
 	}
-	for _, forbidden := range []string{"secret", "secretEnc", "hasSecret"} {
-		if _, exists := props[forbidden]; exists {
-			t.Fatalf("AccountCandidateItem must not expose %q", forbidden)
-		}
-	}
-
 	if typos := openapi.CheckISS24Typos(doc); len(typos) > 0 {
 		t.Fatalf("ISS-24 typos found: %v", typos)
 	}
 	ts := openapi.GenerateTypeScript(doc)
 	for _, want := range []string{
-		`"/environments/{project}/ops/accounts/candidates"`,
+		`"/environments/{environment}/ops/accounts/candidates"`,
 		"export interface AccountCandidateItem",
 		"export interface AccountCandidateListResponse",
 	} {
@@ -216,8 +210,8 @@ func TestOpsAccountCandidatesG03Postgres(t *testing.T) {
 	if err := json.Unmarshal(runtimeRaw, &runtimeDoc); err != nil {
 		t.Fatal(err)
 	}
-	if runtimeDoc.Paths["/environments/{project}/ops/accounts/candidates"]["get"] == nil {
-		t.Fatal("runtime openapi.json missing GET /environments/{project}/ops/accounts/candidates")
+	if runtimeDoc.Paths["/environments/{environment}/ops/accounts/candidates"]["get"] == nil {
+		t.Fatal("runtime openapi.json missing GET /environments/{environment}/ops/accounts/candidates")
 	}
 
 	// 2. Empty state returns non-null items:[] and empty nextCursor.
@@ -235,9 +229,8 @@ func TestOpsAccountCandidatesG03Postgres(t *testing.T) {
 		ID string `json:"id"`
 	}
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/system/environments", map[string]any{
-		"name":          "账号候选隔离环境",
-		"class":         "staging",
-		"defaultTarget": "staging",
+		"name":  "账号候选隔离环境",
+		"class": "staging",
 	}, admin, nil, http.StatusCreated, &envBeta)
 	if envBeta.ID == "" {
 		t.Fatal("failed to create second environment")
@@ -247,39 +240,37 @@ func TestOpsAccountCandidatesG03Postgres(t *testing.T) {
 	operatorMain := createOpsMember(t, h, admin, "main", "ops-cand-op", "主环境实施", "OpsCandOp!2026b", "operate")
 	viewerBeta := createOpsMember(t, h, admin, envBeta.ID, "ops-cand-beta", "测试环境只读", "OpsCandBt!2026c", "read")
 
-	// Unauthenticated 401; unknown environment 404; cross-environment denied (matching legacy GET /ops/accounts).
+	// Unauthenticated 401; unknown environment 404; cross-environment denied (matching GET /ops/accounts).
 	doOpsJSON(t, h, http.MethodGet, "/api/v1/environments/main/ops/accounts/candidates", nil, nil, nil, http.StatusUnauthorized, nil)
 	doOpsJSON(t, h, http.MethodGet, "/api/v1/environments/no-such-env/ops/accounts/candidates", nil, admin, nil, http.StatusNotFound, nil)
-	checkDeniedSameAsLegacy := func(envID string, cookie *http.Cookie) {
+	checkDeniedLikeTheList := func(envID string, cookie *http.Cookie) {
 		t.Helper()
 		recCand := httptest.NewRecorder()
 		reqCand := httptest.NewRequest(http.MethodGet, "/api/v1/environments/"+envID+"/ops/accounts/candidates", nil)
 		reqCand.AddCookie(cookie)
 		h.ServeHTTP(recCand, reqCand)
 
-		recLegacy := httptest.NewRecorder()
-		reqLegacy := httptest.NewRequest(http.MethodGet, "/api/v1/environments/"+envID+"/ops/accounts", nil)
-		reqLegacy.AddCookie(cookie)
-		h.ServeHTTP(recLegacy, reqLegacy)
+		recList := httptest.NewRecorder()
+		reqList := httptest.NewRequest(http.MethodGet, "/api/v1/environments/"+envID+"/ops/accounts", nil)
+		reqList.AddCookie(cookie)
+		h.ServeHTTP(recList, reqList)
 
 		if recCand.Code != http.StatusForbidden && recCand.Code != http.StatusNotFound {
 			t.Fatalf("cross-env candidates on %s got HTTP %d, want 403 or 404", envID, recCand.Code)
 		}
-		if recCand.Code != recLegacy.Code {
-			t.Fatalf("candidates status (%d) != legacy /ops/accounts status (%d) on %s", recCand.Code, recLegacy.Code, envID)
+		if recCand.Code != recList.Code {
+			t.Fatalf("candidates status (%d) != /ops/accounts status (%d) on %s", recCand.Code, recList.Code, envID)
 		}
 	}
-	checkDeniedSameAsLegacy(envBeta.ID, viewerMain)
-	checkDeniedSameAsLegacy("main", viewerBeta)
+	checkDeniedLikeTheList(envBeta.ID, viewerMain)
+	checkDeniedLikeTheList("main", viewerBeta)
 
-	createAcct := func(envID, key, name, username, authKind, secret, desc string) jobsapi.ExecutionAccountView {
+	createAcct := func(envID, key, name, username, desc string) jobsapi.ExecutionAccountView {
 		t.Helper()
 		var created jobsapi.ExecutionAccountView
 		doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/"+envID+"/ops/accounts", map[string]any{
 			"name":        name,
 			"username":    username,
-			"authKind":    authKind,
-			"secret":      secret,
 			"description": desc,
 		}, admin, map[string]string{
 			httpx.IdempotencyKeyHeader: key,
@@ -287,24 +278,21 @@ func TestOpsAccountCandidatesG03Postgres(t *testing.T) {
 		return created
 	}
 
-	// 4. Seed 22 distinct accounts + 2 accounts sharing username "dup-exec" + 1 wildcard-char account with secret in main,
+	// 4. Seed 22 distinct accounts + 2 accounts sharing username "dup-exec" + 1 wildcard-char account in main,
 	//    plus 1 isolated account in env-beta.
-	const secretVal = "TopSecretCandidatePass!2026"
 	for i := 1; i <= 22; i++ {
 		createAcct(
 			"main",
 			fmt.Sprintf("seed-ops-acct-%02d", i),
 			fmt.Sprintf("运维账号 %02d", i),
 			fmt.Sprintf("ops-user-%02d", i),
-			"os_user",
-			"",
 			fmt.Sprintf("主机执行账号说明 %02d", i),
 		)
 	}
-	dupA := createAcct("main", "seed-dup-a", "重复用户-应用部署", "dup-exec", "os_user", "", "部署专用")
-	dupB := createAcct("main", "seed-dup-b", "重复用户-巡检账号", "dup-exec", "ssh_key", secretVal, "巡检专用")
-	wildAcct := createAcct("main", "seed-wild", "100%_核心账号", "wild_user", "password", secretVal, "包含 100%_字面量")
-	betaAcct := createAcct(envBeta.ID, "seed-beta", "仅测试环境账号", "beta-only-user", "os_user", "", "隔离验证")
+	dupA := createAcct("main", "seed-dup-a", "重复用户-应用部署", "dup-exec", "部署专用")
+	dupB := createAcct("main", "seed-dup-b", "重复用户-巡检账号", "dup-exec", "巡检专用")
+	wildAcct := createAcct("main", "seed-wild", "100%_核心账号", "wild_user", "包含 100%_字面量")
+	betaAcct := createAcct(envBeta.ID, "seed-beta", "仅测试环境账号", "beta-only-user", "隔离验证")
 
 	// 5. Default limit=20 and full multi-page traversal with limit=7 (24 unique usernames in main).
 	var defPage jobsapi.AccountCandidateListResponse
@@ -323,10 +311,7 @@ func TestOpsAccountCandidatesG03Postgres(t *testing.T) {
 			q.Set("cursor", cursor)
 		}
 		var page jobsapi.AccountCandidateListResponse
-		rawPage := doOpsJSON(t, h, http.MethodGet, "/api/v1/environments/main/ops/accounts/candidates?"+q.Encode(), nil, operatorMain, nil, http.StatusOK, &page)
-		if strings.Contains(string(rawPage), secretVal) || strings.Contains(string(rawPage), "sealed:") {
-			t.Fatalf("candidates response leaked secret material: %s", rawPage)
-		}
+		doOpsJSON(t, h, http.MethodGet, "/api/v1/environments/main/ops/accounts/candidates?"+q.Encode(), nil, operatorMain, nil, http.StatusOK, &page)
 		for _, item := range page.Items {
 			if seen[item.ID] {
 				t.Fatalf("duplicate candidate id %q across pages", item.ID)
@@ -397,8 +382,8 @@ func TestOpsAccountCandidatesG03Postgres(t *testing.T) {
 		t.Fatalf("unexpected stabP1: %+v", stabP1)
 	}
 	lastP1 := stabP1.Items[2].ID
-	insertedBefore := createAcct("main", "seed-aaa-mid", "前置插入账号", "aaa-mid-user", "os_user", "", "")
-	insertedAfter := createAcct("main", "seed-zzz-mid", "后置插入账号", "zzz-mid-user", "os_user", "", "")
+	insertedBefore := createAcct("main", "seed-aaa-mid", "前置插入账号", "aaa-mid-user", "")
+	insertedAfter := createAcct("main", "seed-zzz-mid", "后置插入账号", "zzz-mid-user", "")
 
 	var stabP2 jobsapi.AccountCandidateListResponse
 	doOpsJSON(t, h, http.MethodGet, "/api/v1/environments/main/ops/accounts/candidates?limit=3&cursor="+url.QueryEscape(stabP1.NextCursor), nil, viewerMain, nil, http.StatusOK, &stabP2)
@@ -428,20 +413,15 @@ func TestOpsAccountCandidatesG03Postgres(t *testing.T) {
 		t.Fatalf("expected 400 BAD_REQUEST field=cursor for wrong-kind cursor, got %+v", curErr)
 	}
 
-	// 9. Backward compatibility: legacy GET /ops/accounts & DELETE /ops/accounts/{id} remain intact.
-	var legacyList struct {
-		Items []jobsapi.ExecutionAccountView `json:"items"`
-	}
-	legacyRaw := doOpsJSON(t, h, http.MethodGet, "/api/v1/environments/main/ops/accounts", nil, viewerMain, nil, http.StatusOK, &legacyList)
-	if strings.Contains(string(legacyRaw), secretVal) {
-		t.Fatalf("legacy GET /ops/accounts leaked plaintext secret")
-	}
-	// 22 + dupA + dupB + wildAcct + insertedBefore + insertedAfter = 27 rows in main!
-	if len(legacyList.Items) != 27 {
-		t.Fatalf("legacy GET /ops/accounts expected 27 rows (preserving duplicate-username records), got %d", len(legacyList.Items))
+	// 9. The management list keeps every record of a username, the candidates one per username.
+	var list jobsapi.ExecutionAccountPage
+	doOpsJSON(t, h, http.MethodGet, "/api/v1/environments/main/ops/accounts?pageSize=200", nil, viewerMain, nil, http.StatusOK, &list)
+	// 22 + dupA + dupB + wildAcct + insertedBefore + insertedAfter
+	if list.Total != 27 || len(list.Items) != 27 {
+		t.Fatalf("expected 27 accounts, got %d of %d", len(list.Items), list.Total)
 	}
 
-	// Delete both inserted accounts via legacy DELETE (requires ops.account:write) and verify candidate list reflects deletion.
+	// Delete both inserted accounts and verify that the candidate list follows.
 	doOpsJSON(t, h, http.MethodDelete, "/api/v1/environments/main/ops/accounts/"+insertedBefore.ID, nil, operatorMain, nil, http.StatusForbidden, nil)
 	doOpsJSON(t, h, http.MethodDelete, "/api/v1/environments/main/ops/accounts/"+insertedBefore.ID, nil, admin, nil, http.StatusOK, nil)
 	doOpsJSON(t, h, http.MethodDelete, "/api/v1/environments/main/ops/accounts/"+insertedAfter.ID, nil, admin, nil, http.StatusOK, nil)
@@ -491,7 +471,7 @@ func TestExecutionAccountPagesPostgres(t *testing.T) {
 		if w.Code != want || !json.Valid(raw) {
 			t.Fatalf("%s got %d expected %d", label, w.Code, want)
 		}
-		for _, private := range []string{"PRIVATE_SENTINEL", `"secret"`, "secret_enc", "ops_execution_accounts", "pq:"} {
+		for _, private := range []string{"ops_execution_accounts", "pq:"} {
 			if bytes.Contains(raw, []byte(private)) {
 				t.Fatal("unsafe response", label)
 			}
@@ -508,32 +488,29 @@ func TestExecutionAccountPagesPostgres(t *testing.T) {
 		t.Helper()
 		var v jobsapi.ExecutionAccountPage
 		raw := read(label, path+query, viewer, 200)
-		if json.Unmarshal(raw, &v) != nil || v.Items == nil || v.Total == nil || *v.Total != int64(total) || v.Page != page || v.PageSize != size || len(v.Items) != rows {
+		if json.Unmarshal(raw, &v) != nil || v.Items == nil || v.Total != int64(total) || v.Page != page || v.PageSize != size || len(v.Items) != rows {
 			t.Fatalf("%s invalid page %d of %d, got %d", label, page, total, len(v.Items))
 		}
 		for _, a := range v.Items {
-			if a.EnvID != "main" || a.ID == "" || a.HasSecret != (a.ID == "record-001") {
-				t.Fatal("identity or secret flag", label)
+			if a.EnvID != "main" || a.ID == "" {
+				t.Fatal("identity", label)
 			}
 		}
 		return v.Items
 	}
 	get("empty", "?page=1", 1, 20, 0, 0)
-	exec(`INSERT INTO ops_execution_accounts(id,env_id,name,username,auth_kind,secret_enc,description,created_by,created_at,updated_at)
+	exec(`INSERT INTO ops_execution_accounts(id,environment_id,name,username,description,created_by,created_at,updated_at)
  SELECT 'record-'||k,'main',CASE WHEN i=1 THEN '边界_100%' ELSE '账号 '||i END,
  CASE WHEN i<=2 THEN 'shared' ELSE 'user-'||k END,
- CASE WHEN i=1 THEN 'password' ELSE 'os_user' END, CASE WHEN i=1 THEN 'PRIVATE_SENTINEL' ELSE '' END,
  'description-only','lab','2026-12-02T00:00:00.123456Z','2026-12-02T00:00:00Z'
  FROM generate_series(1,201) i,lateral(SELECT lpad(i::text,3,'0') k)d`)
-	exec(`INSERT INTO ops_execution_accounts(id,env_id,name,username,secret_enc) VALUES ('other',$1,'边界_100%','shared','PRIVATE_SENTINEL')`, env.ID)
-	var legacy jobsapi.ExecutionAccountPage
-	raw := read("legacy", path, viewer, 200)
-	if json.Unmarshal(raw, &legacy) != nil || len(legacy.Items) != 200 || legacy.Total != nil || legacy.Page != 0 || legacy.PageSize != 0 {
-		t.Fatal("compatibility")
+	exec(`INSERT INTO ops_execution_accounts(id,environment_id,name,username) VALUES ('other',$1,'边界_100%','shared')`, env.ID)
+	if !slices.Equal(get("default", "", 1, 20, 201, 20), get("default size", "?page=1", 1, 20, 201, 20)) {
+		t.Fatal("a request without a page is the first page")
 	}
 	first := get("first", "?page=1&pageSize=200", 1, 200, 201, 200)
 	last := get("last", "?page=2&pageSize=200", 2, 200, 201, 1)
-	if !slices.Equal(legacy.Items, first) || first[199].ID != "record-002" || last[0].ID != "record-001" {
+	if first[199].ID != "record-002" || last[0].ID != "record-001" {
 		t.Fatal("200/201")
 	}
 	all := append(first, last...)
@@ -583,9 +560,9 @@ func TestExecutionAccountPagesPostgres(t *testing.T) {
 	other := strings.Replace(path, "/main/", "/"+env.ID+"/", 1)
 	read("denied", other+"?page=1", viewer, 404)
 	read("other", other+"?page=1", admin, 200)
-	exec(`DELETE FROM iam_memberships WHERE project_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='list-reader')`)
+	exec(`DELETE FROM iam_memberships WHERE environment_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='list-reader')`)
 	read("revoked", path+"?page=11", viewer, 404)
-	exec(`INSERT INTO iam_memberships(project_id,user_id,role,level) SELECT 'main',id,'viewer','read' FROM iam_users WHERE username='list-reader'`)
+	exec(`INSERT INTO iam_memberships(environment_id,user_id,role,level) SELECT 'main',id,'viewer','read' FROM iam_users WHERE username='list-reader'`)
 	if !slices.Equal(get("restored", "?page=11", 11, 20, 201, 1), last) {
 		t.Fatal("restoration")
 	}
@@ -629,11 +606,7 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	operateMain := createOpsMember(t, h, admin, "main", "p611-operate", "实施成员", "P611Oper!2026b", "operate")
 	manageMain := createOpsMember(t, h, admin, "main", "p611-manage", "环境管理", "P611Mng!2026c", "manage")
 
-	const (
-		mainBase   = "/api/v1/environments/main/ops/accounts"
-		secretPass = "P611-PRIVATE-PASS-SENTINEL"
-		secretKey  = "P611-PRIVATE-SSH-KEY-SENTINEL"
-	)
+	const mainBase = "/api/v1/environments/main/ops/accounts"
 	envBBase := "/api/v1/environments/" + envB.ID + "/ops/accounts"
 
 	callRaw := func(label, method, uri, rawBody string, cookie *http.Cookie, headers map[string]string, want int) (*httptest.ResponseRecorder, []byte) {
@@ -654,9 +627,9 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 		if rec.Code != want {
 			t.Fatalf("%s (%s %s): HTTP %d, want %d; body=%s", label, method, uri, rec.Code, want, string(body))
 		}
-		for _, leaked := range []string{secretPass, secretKey, `"secret"`, "secret_enc", "sealed:", "ops_execution_accounts", "pq:"} {
+		for _, leaked := range []string{"ops_execution_accounts", "pq:"} {
 			if bytes.Contains(body, []byte(leaked)) {
-				t.Fatalf("%s leaked sensitive marker %q in response: %s", label, leaked, string(body))
+				t.Fatalf("%s leaked %q in response: %s", label, leaked, string(body))
 			}
 		}
 		return rec, body
@@ -674,7 +647,7 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	}
 	callRaw("manage-other-env-create", http.MethodPost, envBBase, `{"name":"跨环境创建","username":"cross"}`, manageMain, nil, http.StatusNotFound)
 
-	// 2. G05 field validation on POST /ops/accounts: invalid authKind & NUL bytes return 422 (never 409/500) with zero writes.
+	// 2. G05 field validation on POST /ops/accounts: NUL bytes return 422 (never 409/500) with zero writes.
 	assertCreate422 := func(label, rawBody string, wantFields []string) {
 		t.Helper()
 		_, raw := callRaw(label, http.MethodPost, mainBase, rawBody, manageMain, nil, http.StatusUnprocessableEntity)
@@ -700,8 +673,6 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 			t.Fatalf("%s fields=%v want %v (body=%s)", label, got, wantFields, string(raw))
 		}
 	}
-	assertCreate422("invalid-authKind", `{"name":"非法类型","username":"runner","authKind":"kerberos","secret":"`+secretPass+`"}`, []string{"authKind"})
-	assertCreate422("missing-name-and-bad-authKind", `{"name":" ","username":"runner","authKind":"root_sudo","secret":"`+secretPass+`"}`, []string{"name", "authKind"})
 	assertCreate422("nul-name", `{"name":"a\u0000b","username":"runner"}`, []string{"name"})
 	assertCreate422("nul-username", `{"name":"ok-name","username":"u\u0000x"}`, []string{"username"})
 	assertCreate422("nul-description", `{"name":"ok-name","username":"runner","description":"d\u0000e"}`, []string{"description"})
@@ -711,7 +682,7 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 		t.Fatalf("rejected creates mutated DB: count=%d err=%v", rowCount, err)
 	}
 
-	// 3. Persistence, trimmed audit, encrypted secret, same username with distinct IDs, cross-env same name, and COLLATE "C" ordering.
+	// 3. Persistence, trimmed audit, same username with distinct IDs, cross-env same name, and COLLATE "C" ordering.
 	createAccount := func(base, idemKey string, cookie *http.Cookie, headers map[string]string, payload map[string]any) jobsapi.ExecutionAccountView {
 		t.Helper()
 		hdr := map[string]string{}
@@ -734,25 +705,25 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	}
 
 	acctShared1 := createAccount(mainBase, "p611-idem-shared-1", manageMain, nil, map[string]any{
-		"name": " 共享账号甲 ", "username": " shared-runner ", "authKind": "os_user", "description": " 仅系统用户 ",
+		"name": " 共享账号甲 ", "username": " shared-runner ", "description": " 仅系统用户 ",
 	})
 	acctShared2 := createAccount(mainBase, "p611-idem-shared-2", manageMain, nil, map[string]any{
-		"name": "共享账号乙", "username": "shared-runner", "authKind": "password", "secret": secretPass, "description": "口令凭据账号",
+		"name": "共享账号乙", "username": "shared-runner", "description": "同名系统用户",
 	})
-	acctSSH := createAccount(mainBase, "p611-idem-ssh", manageMain, nil, map[string]any{
-		"name": "密钥账号", "username": "Alpha-01", "authKind": "ssh_key", "secret": secretKey, "description": "大写前缀",
+	acctUpper := createAccount(mainBase, "p611-idem-upper", manageMain, nil, map[string]any{
+		"name": "大写账号", "username": "Alpha-01", "description": "大写前缀",
 	})
 	acctDash := createAccount(mainBase, "p611-idem-dash", manageMain, nil, map[string]any{
-		"name": "连字符账号", "username": "alpha-03", "authKind": "os_user", "description": "ASCII 45",
+		"name": "连字符账号", "username": "alpha-03", "description": "ASCII 45",
 	})
 	acctUnder := createAccount(mainBase, "p611-idem-under", manageMain, nil, map[string]any{
-		"name": "下划线账号", "username": "alpha_02", "authKind": "os_user", "description": "ASCII 95",
+		"name": "下划线账号", "username": "alpha_02", "description": "ASCII 95",
 	})
 	acctEnvB := createAccount(envBBase, "p611-idem-envb", admin, nil, map[string]any{
-		"name": "共享账号甲", "username": "shared-runner", "authKind": "password", "secret": secretPass, "description": "环境B同名记录",
+		"name": "共享账号甲", "username": "shared-runner", "description": "环境B同名记录",
 	})
-	if acctShared1.ID == acctShared2.ID || acctShared1.Name != "共享账号甲" || acctShared1.Username != "shared-runner" || acctShared1.HasSecret || !acctShared2.HasSecret || !acctSSH.HasSecret {
-		t.Fatalf("unexpected created views: s1=%+v s2=%+v ssh=%+v", acctShared1, acctShared2, acctSSH)
+	if acctShared1.ID == acctShared2.ID || acctShared1.Name != "共享账号甲" || acctShared1.Username != "shared-runner" {
+		t.Fatalf("unexpected created views: %+v %+v", acctShared1, acctShared2)
 	}
 
 	// Read the exact record, not another account with the same name or username.
@@ -771,7 +742,7 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 			t.Fatal("detail differs from the requested account")
 		}
 	}
-	for _, want := range []jobsapi.ExecutionAccountView{acctShared1, acctShared2, acctSSH} {
+	for _, want := range []jobsapi.ExecutionAccountView{acctShared1, acctShared2, acctUpper} {
 		detail(want, readMain)
 	}
 	callRaw("detail-cross-env", http.MethodGet, mainBase+"/"+acctEnvB.ID, "", admin, nil, 404)
@@ -786,33 +757,20 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 		t.Fatalf("duplicate name expected CONFLICT, got %s", string(dupRaw))
 	}
 
-	// Verify DB encryption and audit cleanliness (no secret, trimmed name/username).
-	for _, id := range []string{acctShared2.ID, acctSSH.ID} {
-		var sealed string
-		if err := db.QueryRowContext(ctx, `SELECT secret_enc FROM ops_execution_accounts WHERE id=$1`, id).Scan(&sealed); err != nil {
-			t.Fatal(err)
-		}
-		if !strings.HasPrefix(sealed, "sealed:") || strings.Contains(sealed, secretPass) || strings.Contains(sealed, secretKey) {
-			t.Fatalf("bad secret_enc for %s: %q", id, sealed)
-		}
-	}
+	// The audit keeps the trimmed name and user.
 	var auditDetail string
-	if err := db.QueryRowContext(ctx, `SELECT detail::text FROM audit_env_events WHERE project_id='main' AND action='ops.account.create' AND resource_id=$1`, acctShared1.ID).Scan(&auditDetail); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT detail::text FROM audit_env_events WHERE environment_id='main' AND action='ops.account.create' AND resource_id=$1`, acctShared1.ID).Scan(&auditDetail); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(auditDetail, `"name": "共享账号甲"`) && !strings.Contains(auditDetail, `"name":"共享账号甲"`) ||
 		!strings.Contains(auditDetail, `"username": "shared-runner"`) && !strings.Contains(auditDetail, `"username":"shared-runner"`) {
 		t.Fatalf("expected trimmed name/username in audit detail, got %s", auditDetail)
 	}
-	var secretAuditHits int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE detail::text LIKE '%SENTINEL%'`).Scan(&secretAuditHits); err != nil || secretAuditHits != 0 {
-		t.Fatalf("secret leaked into audit_env_events: hits=%d err=%v", secretAuditHits, err)
-	}
 
 	// Management list distinguishes same username by ID; candidates deduplicate by username in deterministic C byte order.
 	var mgmtShared jobsapi.ExecutionAccountPage
 	doOpsJSON(t, h, http.MethodGet, mainBase+"?page=1&pageSize=20&q=shared-runner", nil, readMain, nil, http.StatusOK, &mgmtShared)
-	if mgmtShared.Total == nil || *mgmtShared.Total != 2 || len(mgmtShared.Items) != 2 || mgmtShared.Items[0].ID == mgmtShared.Items[1].ID {
+	if mgmtShared.Total != 2 || len(mgmtShared.Items) != 2 || mgmtShared.Items[0].ID == mgmtShared.Items[1].ID {
 		t.Fatalf("management list must distinguish same username by ID: %+v", mgmtShared)
 	}
 
@@ -893,7 +851,7 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	detail(acctShared2, readMain)
 	var afterOneDel jobsapi.ExecutionAccountPage
 	doOpsJSON(t, h, http.MethodGet, mainBase+"?page=1&pageSize=20&q=shared-runner", nil, readMain, nil, http.StatusOK, &afterOneDel)
-	if afterOneDel.Total == nil || *afterOneDel.Total != 1 || len(afterOneDel.Items) != 1 || afterOneDel.Items[0].ID != acctShared2.ID {
+	if afterOneDel.Total != 1 || len(afterOneDel.Items) != 1 || afterOneDel.Items[0].ID != acctShared2.ID {
 		t.Fatalf("after deleting first shared record, expected only %s, got %+v", acctShared2.ID, afterOneDel)
 	}
 	var candAfterOne jobsapi.AccountCandidateListResponse
@@ -930,7 +888,7 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	// envB record must remain intact.
 	var envBList jobsapi.ExecutionAccountPage
 	doOpsJSON(t, h, http.MethodGet, envBBase+"?page=1&pageSize=20", nil, admin, nil, http.StatusOK, &envBList)
-	if envBList.Total == nil || *envBList.Total != 1 || envBList.Items[0].ID != acctEnvB.ID {
+	if envBList.Total != 1 || envBList.Items[0].ID != acctEnvB.ID {
 		t.Fatalf("envB account unexpectedly modified: %+v", envBList)
 	}
 
@@ -972,17 +930,17 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	callRaw("revoked-pat-delete-401", http.MethodDelete, mainBase+"/"+acctDash.ID, "", nil, manageAuth, http.StatusUnauthorized)
 
 	// Downgrade manage -> operate: read/candidates remain 200; create (even replaying earlier Idempotency-Key) & delete become 403.
-	if _, err := db.ExecContext(ctx, `UPDATE iam_memberships SET level='operate', role='operator' WHERE project_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='p611-manage')`); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE iam_memberships SET level='operate', role='operator' WHERE environment_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='p611-manage')`); err != nil {
 		t.Fatal(err)
 	}
 	detail(acctDash, manageMain)
 	callRaw("downgraded-list-200", http.MethodGet, mainBase+"?page=1", "", manageMain, nil, http.StatusOK)
 	callRaw("downgraded-cand-200", http.MethodGet, mainBase+"/candidates?limit=2&cursor="+url.QueryEscape(savedCursorPage1), "", manageMain, nil, http.StatusOK)
-	callRaw("downgraded-create-replay-403", http.MethodPost, mainBase, `{"name":" 共享账号甲 ","username":" shared-runner ","authKind":"os_user","description":" 仅系统用户 "}`, manageMain, map[string]string{httpx.IdempotencyKeyHeader: "p611-idem-shared-1"}, http.StatusForbidden)
+	callRaw("downgraded-create-replay-403", http.MethodPost, mainBase, `{"name":" 共享账号甲 ","username":" shared-runner ","description":" 仅系统用户 "}`, manageMain, map[string]string{httpx.IdempotencyKeyHeader: "p611-idem-shared-1"}, http.StatusForbidden)
 	callRaw("downgraded-delete-403", http.MethodDelete, mainBase+"/"+acctDash.ID, "", manageMain, nil, http.StatusForbidden)
 
 	// Remove membership: all reads and writes are denied, even with a valid cursor.
-	if _, err := db.ExecContext(ctx, `DELETE FROM iam_memberships WHERE project_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='p611-manage')`); err != nil {
+	if _, err := db.ExecContext(ctx, `DELETE FROM iam_memberships WHERE environment_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='p611-manage')`); err != nil {
 		t.Fatal(err)
 	}
 	callRaw("removed-detail", http.MethodGet, mainBase+"/"+acctDash.ID, "", manageMain, nil, 404)
@@ -992,7 +950,7 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	callRaw("unmembered-delete-404", http.MethodDelete, mainBase+"/"+acctDash.ID, "", manageMain, nil, http.StatusNotFound)
 
 	// Restore membership and verify detail before disabling both users.
-	if _, err := db.ExecContext(ctx, `INSERT INTO iam_memberships(project_id,user_id,role,level) SELECT 'main',id,'admin','manage' FROM iam_users WHERE username='p611-manage'`); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO iam_memberships(environment_id,user_id,role,level) SELECT 'main',id,'admin','manage' FROM iam_users WHERE username='p611-manage'`); err != nil {
 		t.Fatal(err)
 	}
 	detail(acctDash, manageMain)

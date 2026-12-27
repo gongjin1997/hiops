@@ -23,11 +23,8 @@ func TestNodeCheckInterruptedRunPostgres(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			if _, err := db.ExecContext(ctx, `
- CREATE TABLE projects(id text PRIMARY KEY);
- INSERT INTO projects VALUES ('env');
- INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','asset','{"host_name":"bare","host_innerip":"192.0.2.7"}');`+
-				observe.ServiceCheckSchema+`
- INSERT INTO observe_checks(id,project_id,scope_type,name,check_type,executor)
+ INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','asset','{"id":"asset","host_name":"bare","host_innerip":"192.0.2.7"}');
+ INSERT INTO observe_checks(id,environment_id,scope_type,name,check_type,executor)
  VALUES('probe','env','periodic','probe','tcp','node')`); err != nil {
 				t.Fatal(err)
 			}
@@ -83,7 +80,7 @@ func TestNodeCheckInterruptedRunPostgres(t *testing.T) {
 			if err := db.QueryRowContext(ctx, `SELECT r.status,r.summary,r.finished_at IS NOT NULL,c.consecutive_failures,
  (SELECT count(*) FROM observe_check_results WHERE run_id=r.id)
  FROM observe_check_runs r JOIN observe_checks c ON c.id=r.check_id
- WHERE r.project_id='env' AND r.check_id='probe'`).Scan(&status, &summary, &finished, &failures, &saved); err != nil {
+ WHERE r.environment_id='env' AND r.check_id='probe'`).Scan(&status, &summary, &finished, &failures, &saved); err != nil {
 				t.Fatal(err)
 			}
 			if status != observe.VerdictFailed || !finished || summary == "" || saved != tc.saved || failures != 0 {

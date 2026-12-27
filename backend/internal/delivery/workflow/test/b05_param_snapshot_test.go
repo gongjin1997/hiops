@@ -59,7 +59,7 @@ func checkB05Rejection(t *testing.T, h *sampleproduct.ClusterHarness, id, action
 	var records string
 	if err := h.DB.QueryRow(`SELECT coalesce(string_agg(record, ''), '') FROM (
  SELECT message || payload::text AS record FROM delivery_v2_events WHERE project_id=$1
- UNION ALL SELECT detail::text FROM audit_env_events WHERE project_id=$2
+ UNION ALL SELECT detail::text FROM audit_env_events WHERE environment_id=$2
  UNION ALL SELECT detail::text FROM audit_platform_logs
 ) AS records`, id, h.EnvID).Scan(&records); err != nil {
 		t.Fatal(err)
@@ -129,10 +129,10 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 			"product":   sampleproduct.ProductCode,
 			"versionId": v100.ID,
 			"bindings": []map[string]any{
-				{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
-				{"serviceName": "auth-svc", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
-				{"serviceName": "order-api", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
-				{"serviceName": "report-worker", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
+				{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+				{"serviceName": "auth-svc", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+				{"serviceName": "order-api", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
+				{"serviceName": "report-worker", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
 			},
 			"parameters": []map[string]any{
 				{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
@@ -147,7 +147,7 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	// The previous version stored both values as ordinary text. The new
 	// version protects just the service override, without another plan save.
 	planExec(t, h.DB, `INSERT INTO delivery_site_param_values
- (id,env_id,product,scope,service_name,param_key,value_text) VALUES
+ (id,environment_id,product,scope,service_name,param_key,value_text) VALUES
  ('b05-global',$1,$2,'environment','','LEGACY_LABEL','public-label'),
  ('b05-service',$1,$2,'service','auth-svc','LEGACY_LABEL','retained-label')`, h.EnvID, sampleproduct.ProductCode)
 
@@ -171,7 +171,7 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projFail.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 
 	var encrypted string
-	if err := h.DB.QueryRow(`SELECT value_text FROM delivery_site_param_values WHERE env_id=$1 AND product=$2 AND param_key='DB_PASSWORD'`,
+	if err := h.DB.QueryRow(`SELECT value_text FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2 AND param_key='DB_PASSWORD'`,
 		h.EnvID, sampleproduct.ProductCode).Scan(&encrypted); err != nil || encrypted == "" || encrypted == pgPass {
 		t.Fatalf("expected an encrypted password fixture, err=%v", err)
 	}
@@ -460,25 +460,6 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		projRetry.ID, oldDig, newDig, oldSnapID, retried.ParamSnapshotID).Scan(&evCount); err != nil || evCount != 1 {
 		t.Fatalf("Case 4: expected retry event containing both old (%s) and new (%s) snapshot digests, got count=%d err=%v", oldDig, newDig, evCount, err)
 	}
-
-	// Verify v154 migration replay cleanly scrubs any legacy plaintext params/password from exec_steps.input_json.
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO exec_runs(id,env_id,kind,name,status) VALUES('b05-legacy-run','main','delivery_plan','legacy','succeeded')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO exec_steps(id,run_id,step_key,name,executor_type,input_json)
- VALUES('b05-legacy-step','b05-legacy-run','s1','legacy','sqlTool','{"sqlFile":"/a.sql","password":"leaked","params":{"k":"v"}}'::jsonb)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.DB.ExecContext(ctx, workflow.ParamSnapshotSchema); err != nil {
-		t.Fatalf("replay v154 ParamSnapshotSchema failed: %v", err)
-	}
-	var scrubbed string
-	if err := h.DB.QueryRowContext(ctx, `SELECT input_json::text FROM exec_steps WHERE id='b05-legacy-step'`).Scan(&scrubbed); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(scrubbed, "leaked") || strings.Contains(scrubbed, `"password"`) || strings.Contains(scrubbed, `"params"`) {
-		t.Fatalf("v154 migration failed to scrub legacy exec_steps.input_json: %s", scrubbed)
-	}
 }
 
 // The same service is rolling back on two hosts to distinct versions.
@@ -492,7 +473,7 @@ func TestSnapshotMultiVersionDefaultsPostgres(t *testing.T) {
  ($1||'b',$1,'TITLE','service','lab',$3,$4),
  ($1||'c',$1,'EXPLICIT','environment','','string','ignored')`, pv.ID, "environment-"+pv.Version, []string{"secret", "string"}[i], "private-"+pv.Version)
 	}
-	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,env_id,product,scope,service_name,param_key,value_text)
+	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,environment_id,product,scope,service_name,param_key,value_text)
  VALUES('common',$1,$2,'environment','','EXPLICIT','shared')`, h.EnvID, f.project.Product)
 	f.plan(t, "/plan")
 	f.stageAdmission(t)

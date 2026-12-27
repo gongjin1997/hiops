@@ -608,7 +608,7 @@ func (s *Service) handleRepositoryCandidates(w http.ResponseWriter, r *http.Requ
 	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
-const repositoryCandidatesPath = "/environments/{project}/deploy/software-files/candidates"
+const repositoryCandidatesPath = "/environments/{environment}/deploy/software-files/candidates"
 
 type SoftwareFileCandidates struct {
 	Items      []software.DistributionFile `json:"items" label:"可分发的仓库文件" required:"true"`

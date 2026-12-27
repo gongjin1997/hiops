@@ -9,7 +9,6 @@ import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { AccountsPage } from '../pages/AccountsPage'
 import { ConfirmProvider } from '@/kit'
-import { msg } from '@/i18n'
 
 const env = 'main'
 const home = '/console/env/main/ops/accounts'
@@ -21,9 +20,7 @@ const item = {
   envId: env,
   name: '维护账号',
   username: 'runner',
-  authKind: 'os_user',
   description: '值班',
-  hasSecret: false,
 }
 const failure = (names: string[], status = 422) =>
   Response.json(
@@ -154,7 +151,7 @@ it.each([
   expect(reads.length).toBeGreaterThanOrEqual(2)
 })
 
-it.each([[], ['secret'], ['other'], ['name', 'bad.field']].map((fields) => ({ fields })))(
+it.each([[], ['other'], ['name', 'bad.field']].map((fields) => ({ fields })))(
   '不能映射的反馈在抽屉中可见 %#',
   async ({ fields }) => {
     mount(() => failure(fields))
@@ -212,24 +209,6 @@ it('并发点击只提交一次，错环境响应不关闭或重发', async () =
   expect(field('name').value).toBe('维护账号')
   expect(writes).toHaveLength(1)
 })
-it('A-12：新建只登记系统用户，不再提供口令或私钥，提交为系统用户切换且不带凭据', async () => {
-  let body: Record<string, unknown> = {}
-  mount(() => success())
-  const stubbed = globalThis.fetch
-  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
-    if (init.method === 'POST') body = JSON.parse(String(init.body)) as Record<string, unknown>
-    return stubbed(path, init)
-  })
-  await open()
-  expect(dialog().queryByText('凭据类型')).toBeNull()
-  expect(field('secret')).toBeNull()
-  expect(dialog().getByText(msg.ops.accounts.osUserOnly)).toBeTruthy()
-  save()
-  await waitFor(() => expect(writes).toHaveLength(1))
-  expect(body.authKind).toBe('os_user')
-  expect('secret' in body).toBe(false)
-})
-
 it('在筛选后的第二页新建，清除原检索并回到首页按新编号回读', async () => {
   const { router } = mount(() => success(), grants, home + '?page=2&q=other')
   await screen.findByText('原有记录')

@@ -31,7 +31,7 @@ func TestApprovalCenterPlanSummaryDigestAndImmutabilityP513Postgres(t *testing.T
 		"product":   sampleproduct.ProductCode,
 		"versionId": v100.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+			{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
 		},
 		"parameters": []map[string]any{
 			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},

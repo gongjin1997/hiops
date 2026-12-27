@@ -201,7 +201,7 @@ func verificationInputs(proj Project, run *execution.Run, items []execution.Term
 
 func lockVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, plans map[instanceKey]*verifyItem) error {
 	const base = `SELECT i.service_name,i.target_key,i.id,i.target_kind,i.to_version_id,i.to_version,i.check_details
- FROM delivery_v2_plan_items i WHERE i.env_id=$1 AND i.project_id=$2 AND i.action NOT IN ('skip','remove')
+ FROM delivery_v2_plan_items i WHERE i.environment_id=$1 AND i.project_id=$2 AND i.action NOT IN ('skip','remove')
  AND i.check_status NOT IN ('waived','skipped') AND `
 	const single = base + `i.service_name=$3 AND i.target_key=$4 FOR UPDATE`
 	const batch = base + `(i.service_name,i.target_key) IN (SELECT * FROM unnest($3::text[], $4::text[])) ORDER BY i.id FOR UPDATE`
@@ -290,7 +290,7 @@ func verifyTargetResultsTx(ctx context.Context, tx *sql.Tx, proj Project, run ex
 	if err != nil {
 		return planWriteError()
 	}
-	return writePlanRows(ctx, tx, len(events), `INSERT INTO delivery_v2_events(project_id,env_id,event_type,step_key,status,message,payload)
+	return writePlanRows(ctx, tx, len(events), `INSERT INTO delivery_v2_events(project_id,environment_id,event_type,step_key,status,message,payload)
  SELECT $2,$1,'item.updated',$4,e->>'checkStatus',
  (e->>'serviceName')||' ['||(e->>'targetKey')||'] 检查 '||(e->>'checkName')||'：'||(e->>'message'),e
  FROM jsonb_array_elements($3) WITH ORDINALITY AS events(e,ord) ORDER BY ord`, proj.EnvID, proj.ID, raw, proj.verificationStep())
@@ -303,13 +303,13 @@ func writeVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, items []*
 	const start = `WITH changed AS (
  UPDATE delivery_v2_plan_items i SET check_status=q.state, check_details=q.details FROM `
 	const finish = ` AS q(id,state,details,version_id,version)
- WHERE i.env_id=$1 AND i.project_id=$2 AND i.id=q.id
- RETURNING i.env_id,i.service_name,i.target_key,i.execution_id,i.check_status,q.version_id,q.version,
+ WHERE i.environment_id=$1 AND i.project_id=$2 AND i.id=q.id
+ RETURNING i.environment_id,i.service_name,i.target_key,i.execution_id,i.check_status,q.version_id,q.version,
  -- Keep the two inventory kinds used by site.prepareInventoryEntryTx.
  CASE WHEN i.target_kind='container' THEN 'container' ELSE 'host' END AS target_kind
  ), tracked AS MATERIALIZED (
- SELECT l.env_id,l.service_name,l.target_key,c.check_status FROM changed c
- JOIN delivery_live_inventory l USING (env_id,service_name,target_key,target_kind)
+ SELECT l.environment_id,l.service_name,l.target_key,c.check_status FROM changed c
+ JOIN delivery_live_inventory l USING (environment_id,service_name,target_key,target_kind)
  WHERE c.check_status IN ('passed','failed') AND (l.product='' OR $3='' OR l.product=$3)
  AND (c.execution_id='' OR l.last_execution_id='' OR c.execution_id=l.last_execution_id)
  AND CASE WHEN l.version_id<>'' AND c.version_id<>'' THEN l.version_id=c.version_id
@@ -317,7 +317,7 @@ func writeVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, items []*
  ORDER BY l.service_name,l.target_key FOR UPDATE OF l
  ), stamped AS (
  UPDATE delivery_live_inventory l SET last_check_status=t.check_status,last_check_at=now(),updated_at=now()
- FROM tracked t WHERE l.env_id=t.env_id AND l.service_name=t.service_name AND l.target_key=t.target_key
+ FROM tracked t WHERE l.environment_id=t.environment_id AND l.service_name=t.service_name AND l.target_key=t.target_key
  RETURNING 1)
  SELECT (SELECT count(*) FROM changed), (SELECT count(*) FROM tracked)=(SELECT count(*) FROM stamped)`
 	const single = start + `(VALUES ($4::text,$5::text,$6::jsonb,$7::text,$8::text))` + finish

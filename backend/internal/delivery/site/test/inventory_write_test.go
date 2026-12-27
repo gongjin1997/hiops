@@ -20,7 +20,7 @@ func TestInventoryVersionPairPostgres(t *testing.T) {
 		}
 		var got, gotID string
 		if err := h.DB.QueryRowContext(ctx, `SELECT previous_version,previous_version_id FROM delivery_live_inventory
-    WHERE env_id=$1 AND service_name='api' AND target_key=$2`, h.EnvID, target).Scan(&got, &gotID); err != nil {
+    WHERE environment_id=$1 AND service_name='api' AND target_key=$2`, h.EnvID, target).Scan(&got, &gotID); err != nil {
 			t.Fatal(err)
 		}
 		if got != previous || gotID != previousID {
@@ -93,8 +93,8 @@ func TestInventoryWriteAtomicPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			var tracked, events int
-			if err := h.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM delivery_live_inventory WHERE env_id=$1 AND version_id='a'),
-                (SELECT count(*) FROM delivery_live_inventory_events WHERE env_id=$1)`, h.EnvID).Scan(&tracked, &events); err != nil || tracked != 1 || events != 0 {
+			if err := h.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM delivery_live_inventory WHERE environment_id=$1 AND version_id='a'),
+                (SELECT count(*) FROM delivery_live_inventory_events WHERE environment_id=$1)`, h.EnvID).Scan(&tracked, &events); err != nil || tracked != 1 || events != 0 {
 				t.Errorf("tracked=%d events=%d err=%v", tracked, events, err)
 			}
 		})
@@ -136,7 +136,7 @@ func TestInventorySingleBatchParityPostgres(t *testing.T) {
 		t.Helper()
 		var raw string
 		if err := tx.QueryRowContext(ctx, `SELECT jsonb_agg(to_jsonb(i) ORDER BY target_key)::text
-    FROM delivery_live_inventory i WHERE env_id=$1 AND service_name='ledger'`, h.EnvID).Scan(&raw); err != nil {
+    FROM delivery_live_inventory i WHERE environment_id=$1 AND service_name='ledger'`, h.EnvID).Scan(&raw); err != nil {
 			t.Fatal(err)
 		}
 		return raw
@@ -219,7 +219,7 @@ func TestInventoryCheckGenerationPostgres(t *testing.T) {
 			}
 			var status string
 			var at *time.Time
-			if err := tx.QueryRowContext(ctx, `SELECT last_check_status,last_check_at FROM delivery_live_inventory WHERE env_id=$1 AND service_name='api' AND target_key='node'`, h.EnvID).Scan(&status, &at); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT last_check_status,last_check_at FROM delivery_live_inventory WHERE environment_id=$1 AND service_name='api' AND target_key='node'`, h.EnvID).Scan(&status, &at); err != nil {
 				t.Fatal(err)
 			}
 			if status != wantStatus || (at == nil) != (wantAt == nil) || at != nil && !at.Equal(*wantAt) {

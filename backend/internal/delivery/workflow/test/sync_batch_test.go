@@ -23,11 +23,11 @@ func seedSyncBatch(t testing.TB, h *sampleproduct.ClusterHarness, n int) string 
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO exec_runs(id,env_id,kind,source_ref,status) VALUES ($1,$2,'delivery_plan',$1,'running')`, id, h.EnvID)
+	exec(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES ($1,$2,'delivery_plan',$1,'running')`, id, h.EnvID)
 	exec(`INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES ($1,$1,'install','script','running')`, id)
-	exec(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,execution_run_id)
+	exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,execution_run_id)
            VALUES ($1,$2,$1,'sample','deploy','running','deploy_run',$1)`, id, h.EnvID)
-	exec(`INSERT INTO delivery_v2_plan_items(id,project_id,env_id,seq,service_name,target_key,action,execution_id,execution_step_id)
+	exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,execution_id,execution_step_id)
            SELECT $1||'-'||n,$1,$2,n,'svc','node-'||n,'install',$1,$1 FROM generate_series(1,$3::int)n`, id, h.EnvID, n)
 	exec(`INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status,attempt_count,started_at)
            SELECT id,$1,$1,'host',target_key,'running',1,'2026-02-01T12:00:00.123456Z' FROM delivery_v2_plan_items WHERE project_id=$1`, id)
@@ -145,8 +145,8 @@ func completedReceipts(t testing.TB, h *sampleproduct.ClusterHarness, n int) (ex
 	exec(`UPDATE delivery_v2_projects SET param_snapshot_id=id WHERE id=$1`)
 	exec(`UPDATE delivery_v2_plan_items SET to_version='v2',to_version_id='two',template_ref='script',template_version='2',artifact_digest='digest',spec='{"key":"value"}' WHERE project_id=$1`)
 	exec(`UPDATE exec_targets SET status='succeeded',finished_at=started_at+interval '1.234 seconds' WHERE run_id=$1`)
-	exec(`INSERT INTO delivery_live_inventory(env_id,service_name,target_key,version,version_id,managed_files,expected_process)
- SELECT env_id,service_name,target_key,'v1','one','{"a":"b"}','svc' FROM delivery_v2_plan_items WHERE project_id=$1 ON CONFLICT DO NOTHING`)
+	exec(`INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,version,version_id,managed_files,expected_process)
+ SELECT environment_id,service_name,target_key,'v1','one','{"a":"b"}','svc' FROM delivery_v2_plan_items WHERE project_id=$1 ON CONFLICT DO NOTHING`)
 	run, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, id)
 	if err != nil || len(run.Steps) != 1 || len(run.Steps[0].Targets) != n {
 		t.Fatalf("fixture n=%d: %v", n, err)

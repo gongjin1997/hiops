@@ -31,7 +31,7 @@ func TestReleaseAggregate(t *testing.T) {
 }
 
 func TestReleaseIntentCanonicalTargetOrder(t *testing.T) {
-	input := release.ReleaseInput{Name: "sample", Application: "demo", Environment: "staging", ArtifactID: "a1", ConfigVersionID: "v1", NodeIDs: []string{"b", "a"}}
+	input := release.ReleaseInput{Name: "sample", Application: "demo", ArtifactID: "a1", ConfigVersionID: "v1", NodeIDs: []string{"b", "a"}}
 	if err := release.NormalizeReleaseInput(&input); err != nil {
 		t.Fatal(err)
 	}
@@ -59,14 +59,13 @@ func TestReleaseIntentCanonicalTargetOrder(t *testing.T) {
 }
 
 func TestReleaseInputNamesTheInvalidField(t *testing.T) {
-	base := release.ReleaseInput{Name: "sample", Application: "demo", Environment: "staging", ArtifactID: "a1", ConfigVersionID: "v1", NodeIDs: []string{"a"}}
+	base := release.ReleaseInput{Name: "sample", Application: "demo", ArtifactID: "a1", ConfigVersionID: "v1", NodeIDs: []string{"a"}}
 	cases := []struct {
 		edit func(*release.ReleaseInput)
 		want string
 	}{
 		{func(in *release.ReleaseInput) { in.Name = "a\x01" }, "发布名称"},
 		{func(in *release.ReleaseInput) { in.Application = "-bad" }, "应用标识"},
-		{func(in *release.ReleaseInput) { in.Environment = "a/b" }, "部署目标环境"},
 		{func(in *release.ReleaseInput) { in.ArtifactID = "" }, "制品"},
 		{func(in *release.ReleaseInput) { in.ConfigVersionID = "v\x01" }, "配置版本"},
 	}
@@ -83,7 +82,7 @@ func TestReleaseInputNamesTheInvalidField(t *testing.T) {
 
 // R-10: the name and the config version may be left out.
 func TestReleaseInputNameAndConfigOptional(t *testing.T) {
-	input := release.ReleaseInput{Name: " ", Application: "demo", Environment: "staging", ArtifactID: "a1", ConfigVersionID: " ", NodeIDs: []string{"a"}}
+	input := release.ReleaseInput{Name: " ", Application: "demo", ArtifactID: "a1", ConfigVersionID: " ", NodeIDs: []string{"a"}}
 	if err := release.NormalizeReleaseInput(&input); err != nil {
 		t.Fatalf("blank name and config should be accepted: %v", err)
 	}

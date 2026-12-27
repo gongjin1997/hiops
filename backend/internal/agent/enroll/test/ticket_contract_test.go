@@ -60,15 +60,14 @@ func assertNoSecretLeak(t *testing.T, label, text string, secrets ...string) {
 
 func makeTicketMap(overrides map[string]any) map[string]any {
 	base := map[string]any{
-		"version":     1,
-		"server":      "https://ops.example.invalid",
-		"id":          "enroll-fixture-0001",
-		"nodeId":      "node-fixture-0001",
-		"name":        "app-node-01.example.invalid",
-		"address":     "192.0.2.10",
-		"environment": "staging",
-		"expiresAt":   "2026-12-14T12:15:00Z",
-		"token":       syntheticTicketToken,
+		"version":   1,
+		"server":    "https://ops.example.invalid",
+		"id":        "enroll-fixture-0001",
+		"nodeId":    "node-fixture-0001",
+		"name":      "app-node-01.example.invalid",
+		"address":   "192.0.2.10",
+		"expiresAt": "2026-12-14T12:15:00Z",
+		"token":     syntheticTicketToken,
 	}
 	for k, v := range overrides {
 		if v == nil {
@@ -101,7 +100,7 @@ func TestSyntheticFixtureContractProjection(t *testing.T) {
 		t.Fatalf("decode synthetic-issue-response.json: %v", err)
 	}
 	if issued.ID == "" || issued.NodeID == "" || issued.Name == "" || issued.Address == "" ||
-		issued.Environment == "" || issued.Status != "issued" || issued.ExpiresAt.IsZero() || len(issued.Token) != 64 {
+		issued.Status != "issued" || issued.ExpiresAt.IsZero() || len(issued.Token) != 64 {
 		t.Fatalf("unexpected synthetic issue record: %+v", issued)
 	}
 
@@ -115,22 +114,21 @@ func TestSyntheticFixtureContractProjection(t *testing.T) {
 		gotKeys = append(gotKeys, k)
 	}
 	slices.Sort(gotKeys)
-	wantKeys := []string{"address", "environment", "expiresAt", "id", "name", "nodeId", "server", "token", "version"}
+	wantKeys := []string{"address", "expiresAt", "id", "name", "nodeId", "server", "token", "version"}
 	if !slices.Equal(gotKeys, wantKeys) {
 		t.Fatalf("ticket keys = %v, want exact %v", gotKeys, wantKeys)
 	}
 
 	// 3. Project EnrollRecord + origin -> EnrollTicket (explicitly omitting status).
 	projected := agentproto.EnrollTicket{
-		Version:     1,
-		Server:      "https://ops.example.invalid",
-		ID:          issued.ID,
-		NodeID:      issued.NodeID,
-		Name:        issued.Name,
-		Address:     issued.Address,
-		Environment: issued.Environment,
-		ExpiresAt:   issued.ExpiresAt,
-		Token:       issued.Token,
+		Version:   1,
+		Server:    "https://ops.example.invalid",
+		ID:        issued.ID,
+		NodeID:    issued.NodeID,
+		Name:      issued.Name,
+		Address:   issued.Address,
+		ExpiresAt: issued.ExpiresAt,
+		Token:     issued.Token,
 	}
 	projectedBytes := marshalJSON(t, projected)
 
@@ -344,9 +342,6 @@ func TestTicketSchemaAndProtocolDowngradeMatrix(t *testing.T) {
 		{"name_empty", map[string]any{"name": ""}, false, ""},
 		{"name_backslash", map[string]any{"name": `host\name`}, false, ""},
 		{"name_too_long", map[string]any{"name": strings.Repeat("h", 254)}, false, ""},
-		{"environment_empty", map[string]any{"environment": ""}, false, ""},
-		{"environment_slash", map[string]any{"environment": "prod/sub"}, false, ""},
-		{"environment_too_long", map[string]any{"environment": strings.Repeat("e", 129)}, false, ""},
 		{"expiresAt_missing", map[string]any{"expiresAt": nil}, false, ""},
 		{"expiresAt_zero", map[string]any{"expiresAt": "0001-01-01T00:00:00Z"}, false, ""},
 		{"expiresAt_bad_format", map[string]any{"expiresAt": "2026/12/14 12:15:00"}, false, "JSON"},
@@ -438,7 +433,6 @@ func TestEnrollForegroundAndErrorNoSecretLeak(t *testing.T) {
 		const (
 			enrollID = "enroll-ctrl-0001"
 			nodeID   = "node-ctrl-0001"
-			envSlug  = "staging"
 		)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			mu.Lock()
@@ -471,13 +465,12 @@ func TestEnrollForegroundAndErrorNoSecretLeak(t *testing.T) {
 				claimCount++
 				claimedHash = in.CredentialHash
 				_ = json.NewEncoder(w).Encode(agentproto.EnrollRecord{
-					ID:          enrollID,
-					NodeID:      nodeID,
-					Name:        hostname,
-					Address:     "127.0.0.1",
-					Environment: envSlug,
-					Status:      "claimed",
-					ExpiresAt:   time.Now().Add(15 * time.Minute).UTC(),
+					ID:        enrollID,
+					NodeID:    nodeID,
+					Name:      hostname,
+					Address:   "127.0.0.1",
+					Status:    "claimed",
+					ExpiresAt: time.Now().Add(15 * time.Minute).UTC(),
 				})
 			case agentproto.EnrollObservePath:
 				if r.Method != http.MethodPost {
@@ -505,13 +498,12 @@ func TestEnrollForegroundAndErrorNoSecretLeak(t *testing.T) {
 				observeCount++
 				observedKey = cred
 				_ = json.NewEncoder(w).Encode(agentproto.EnrollRecord{
-					ID:          enrollID,
-					NodeID:      nodeID,
-					Name:        hostname,
-					Address:     "127.0.0.1",
-					Environment: envSlug,
-					Status:      "online",
-					ExpiresAt:   time.Now().Add(15 * time.Minute).UTC(),
+					ID:        enrollID,
+					NodeID:    nodeID,
+					Name:      hostname,
+					Address:   "127.0.0.1",
+					Status:    "online",
+					ExpiresAt: time.Now().Add(15 * time.Minute).UTC(),
 				})
 			default:
 				w.WriteHeader(http.StatusNotFound)
@@ -520,15 +512,14 @@ func TestEnrollForegroundAndErrorNoSecretLeak(t *testing.T) {
 		defer srv.Close()
 
 		ticket := agentproto.EnrollTicket{
-			Version:     1,
-			Server:      srv.URL,
-			ID:          enrollID,
-			NodeID:      nodeID,
-			Name:        hostname,
-			Address:     "127.0.0.1",
-			Environment: envSlug,
-			ExpiresAt:   time.Now().Add(15 * time.Minute).UTC(),
-			Token:       syntheticTicketToken,
+			Version:   1,
+			Server:    srv.URL,
+			ID:        enrollID,
+			NodeID:    nodeID,
+			Name:      hostname,
+			Address:   "127.0.0.1",
+			ExpiresAt: time.Now().Add(15 * time.Minute).UTC(),
+			Token:     syntheticTicketToken,
 		}
 		ticketBytes := marshalJSON(t, ticket)
 		stateDir := newStateDir(t)
@@ -676,15 +667,14 @@ func TestEnrollForegroundAndErrorNoSecretLeak(t *testing.T) {
 
 			stateDir := newStateDir(t)
 			ticketBytes := marshalJSON(t, agentproto.EnrollTicket{
-				Version:     1,
-				Server:      srv.URL,
-				ID:          "enroll-err-0001",
-				NodeID:      "node-err-0001",
-				Name:        hostname,
-				Address:     "127.0.0.1",
-				Environment: "staging",
-				ExpiresAt:   time.Now().Add(15 * time.Minute).UTC(),
-				Token:       syntheticTicketToken,
+				Version:   1,
+				Server:    srv.URL,
+				ID:        "enroll-err-0001",
+				NodeID:    "node-err-0001",
+				Name:      hostname,
+				Address:   "127.0.0.1",
+				ExpiresAt: time.Now().Add(15 * time.Minute).UTC(),
+				Token:     syntheticTicketToken,
 			})
 			var out bytes.Buffer
 			err := enroll.Enroll(context.Background(), enroll.EnrollmentOptions{

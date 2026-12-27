@@ -57,7 +57,7 @@ func refSetup(t *testing.T) *refFixture {
 	sqlSeed(t, f.db, `CREATE TABLE env_storages(environment_id text,namespace text);
       CREATE TABLE env_environments(id text);
       CREATE TABLE iam_users(id text,is_admin bool,account_status text);
-      CREATE TABLE iam_memberships(project_id text,user_id text,level text);
+      CREATE TABLE iam_memberships(environment_id text,user_id text,level text);
       CREATE TABLE ops_scripts(id text PRIMARY KEY,appid text,script_status text,registry_revision bigint,sha256 text);
       CREATE TABLE deploy_templates(family text,id text,payload jsonb,seq bigserial,PRIMARY KEY(family,id));
       CREATE TABLE deploy_template_versions(id text PRIMARY KEY,payload jsonb,seq bigserial);
@@ -311,7 +311,7 @@ func TestScriptReferencesReopenPostgres(t *testing.T) {
 }
 
 func TestScriptReferencesContract(t *testing.T) {
-	const route = "/environments/{project}/ops/scripts/{scriptId}/template-references"
+	const route = "/environments/{environment}/ops/scripts/{scriptId}/template-references"
 	doc, specs := app.CollectOpenAPIWithSpecs()
 	n := 0
 	for _, s := range specs {

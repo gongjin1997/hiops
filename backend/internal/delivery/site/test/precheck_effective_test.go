@@ -27,7 +27,7 @@ func TestPrecheckEffectiveParameterDigestPostgres(t *testing.T) {
  ('first','v1','LABEL','service','counter','secret',true,'version-one-only'),
  ('second','v2','LABEL','service','counter','secret',true,'version-two-only'),
  ('shadowed','v1','LABEL','environment','','string',true,'replaced')`)
-	exec(`INSERT INTO delivery_site_param_values(id,env_id,product,scope,service_name,param_key,value_text) VALUES
+	exec(`INSERT INTO delivery_site_param_values(id,environment_id,product,scope,service_name,param_key,value_text) VALUES
  ('env',$1,'fallback','environment','','LABEL','saved'),
  ('svc',$1,'fallback','service','counter','LABEL','  ')`, h.EnvID)
 	tx, err := h.DB.BeginTx(ctx, nil)

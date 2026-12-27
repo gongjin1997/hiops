@@ -102,7 +102,7 @@ func TestCMDBAssetsV1ModelsTopologyProcessesDynamicGroupsAndAccountsP507Postgres
 	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/region-rules", envID), nil, http.StatusOK, nil)
 
 	var auditCnt int
-	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_type='cmdb'`, envID).Scan(&auditCnt); err != nil || auditCnt < 4 {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_type='cmdb'`, envID).Scan(&auditCnt); err != nil || auditCnt < 4 {
 		t.Fatalf("expected >=4 cmdb audit events, got %d err=%v", auditCnt, err)
 	}
 }

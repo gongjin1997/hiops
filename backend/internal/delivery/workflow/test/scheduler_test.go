@@ -28,12 +28,12 @@ func TestDeliveryPollerIdlePostgres(t *testing.T) {
  CREATE TRIGGER track_projects AFTER UPDATE ON delivery_v2_projects FOR EACH ROW EXECUTE FUNCTION track_sync()`)
 	insert := func(start, end int) {
 		t.Helper()
-		exec(`INSERT INTO exec_runs(id,env_id,kind,source_ref,status)
+		exec(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status)
     SELECT 'run-'||n,$1,'delivery_plan','project-'||lpad(n::text,3,'0'),'running'
     FROM generate_series($2::int,$3::int) n`, h.EnvID, start, end)
-		exec(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,execution_run_id,updated_at)
-    SELECT source_ref,env_id,source_ref,'sample','deploy','running','deploy_run',id,'2025-01-01'::timestamptz
-    FROM exec_runs WHERE env_id=$1 AND source_ref<>'' ON CONFLICT DO NOTHING`, h.EnvID)
+		exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,execution_run_id,updated_at)
+    SELECT source_ref,environment_id,source_ref,'sample','deploy','running','deploy_run',id,'2025-01-01'::timestamptz
+    FROM exec_runs WHERE environment_id=$1 AND source_ref<>'' ON CONFLICT DO NOTHING`, h.EnvID)
 	}
 	insert(1, 1)
 	r := scheduler.NewRunner(h.DB)
@@ -47,7 +47,7 @@ func TestDeliveryPollerIdlePostgres(t *testing.T) {
 	}
 	var writes, queued int
 	if err := h.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sync_probe),
-  (SELECT count(*) FROM scheduler_tasks WHERE kind=$1 AND env=$2 AND state='queued')`, workflow.KindDeliverySync, h.EnvID).Scan(&writes, &queued); err != nil {
+  (SELECT count(*) FROM scheduler_tasks WHERE kind=$1 AND environment_id=$2 AND state='queued')`, workflow.KindDeliverySync, h.EnvID).Scan(&writes, &queued); err != nil {
 		t.Fatal(err)
 	}
 	if writes != 0 || queued != 0 {

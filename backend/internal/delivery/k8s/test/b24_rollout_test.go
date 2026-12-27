@@ -101,11 +101,11 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = h.DB.Exec(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,execution_run_id)
+	if _, err = h.DB.Exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id)
         VALUES('proj',$1,'rollout','demo','deploy','running',$2)`, h.EnvID, run.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = h.DB.Exec(`INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,target_kind,action,execution_id,execution_step_id)
+	if _, err = h.DB.Exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,execution_id,execution_step_id)
         VALUES('item','proj',$1,'web-a','container:web-a','container','upgrade',$2,$3)`, h.EnvID, run.ID, run.Steps[0].ID); err != nil {
 		t.Fatal(err)
 	}
@@ -284,8 +284,8 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
 				}
 			}
 			if managed {
-				exec(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,execution_run_id) VALUES($1,$2,'pending','rollout','deploy','running',$3)`, project, h.EnvID, run.ID)
-				exec(`INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,target_kind,action,execution_id,execution_step_id,replicas,spec)
+				exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id) VALUES($1,$2,'pending','rollout','deploy','running',$3)`, project, h.EnvID, run.ID)
+				exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,execution_id,execution_step_id,replicas,spec)
  VALUES('item',$1,$2,'web-a','container:web-a','container','install',$3,$4,3,'{"setting":"a"}')`, project, h.EnvID, run.ID, run.Steps[0].ID)
 			}
 			exec(`CREATE OR REPLACE FUNCTION omit_snapshot() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -357,8 +357,8 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
 			tgt = after.Steps[0].Targets[0]
 			var ok bool
 			if err := h.DB.QueryRowContext(ctx, `SELECT s.applied_run_id=$2 AND i.last_execution_id=$2 AND s.render_digest=i.artifact_digest AND i.running_replicas=3 AND i.running_spec='{"setting":"a"}'
- FROM delivery_k8s_applied_snapshots s JOIN delivery_live_inventory i USING(env_id,service_name)
- WHERE s.env_id=$1 AND s.service_name='web-a'`, h.EnvID, run.ID).Scan(&ok); err != nil || !ok {
+ FROM delivery_k8s_applied_snapshots s JOIN delivery_live_inventory i USING(environment_id,service_name)
+ WHERE s.environment_id=$1 AND s.service_name='web-a'`, h.EnvID, run.ID).Scan(&ok); err != nil || !ok {
 				t.Fatalf("recovered=%t err=%v", ok, err)
 			}
 			if after.Status != execution.StatusSucceeded || tgt.AttemptCount != 1 || len(tgt.Attempts) != 1 || patches()-before != 1 {

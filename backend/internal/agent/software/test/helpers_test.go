@@ -25,7 +25,6 @@ type (
 	work                  = transport.Work
 	reportReply           = transport.ReportReply
 	agent                 = software.Manager
-	serviceKey            = software.ServiceKey
 	servicePolicy         = software.ServicePolicy
 	softwarePackagePolicy = software.SoftwarePackagePolicy
 	elasticPackage        = software.ElasticPackage
@@ -49,12 +48,12 @@ func savePayload(path string, reader io.Reader, size int64, expect string) error
 	return software.SavePayload(path, reader, size, expect)
 }
 func currentInstallKey(env string) (string, error) { return software.CurrentInstallKey(env) }
-func readServicePolicies(file string) (map[serviceKey]servicePolicy, error) {
+func readServicePolicies(file string) (map[string]servicePolicy, error) {
 	return software.ReadServicePolicies(file)
 }
 func validateServicePolicy(p *servicePolicy) error { return software.ValidateServicePolicy(p) }
 func localHealthClient() *http.Client              { return software.LocalHealthClient() }
-func managedFileStatus(root string, key serviceKey) agentproto.ManagedFiles {
+func managedFileStatus(root string, key string) agentproto.ManagedFiles {
 	return software.ManagedFileStatus(root, key)
 }
 func stageSoftwarePackage(ctx context.Context, dir string, policy *softwarePackagePolicy) error {

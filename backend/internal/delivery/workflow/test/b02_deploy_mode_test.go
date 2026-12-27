@@ -183,7 +183,7 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 		"product":   "b02-legacy-prod",
 		"versionId": legVer.ID,
 		"bindings": []map[string]any{{
-			"serviceName": "tpl-only-svc", "targetEnvironment": "staging", "hosts": []string{"host-a"}, "replicas": 1,
+			"serviceName": "tpl-only-svc", "hosts": []string{"host-a"}, "replicas": 1,
 		}},
 	}, http.StatusOK, nil)
 
@@ -289,7 +289,7 @@ func TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres(t *testing
 		"product":   "b02-stage-prod",
 		"versionId": ver.ID,
 		"bindings": []map[string]any{{
-			"serviceName": "report-worker", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1,
+			"serviceName": "report-worker", "hosts": []string{nodeName}, "replicas": 1,
 		}},
 	}, http.StatusOK, nil)
 	var pre site.PrecheckRun

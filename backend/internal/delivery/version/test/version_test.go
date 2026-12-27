@@ -158,7 +158,7 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 	}
 	// Verify script.register.from_version audit recorded for the environment.
 	var regAuditCount int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action='script.register.from_version'`, h.EnvID).Scan(&regAuditCount); err != nil || regAuditCount < 2 {
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='script.register.from_version'`, h.EnvID).Scan(&regAuditCount); err != nil || regAuditCount < 2 {
 		t.Fatalf("Z5: expected >=2 script.register.from_version audit records, got count=%d err=%v", regAuditCount, err)
 	}
 	// Legacy /scripts/approve endpoint must be removed (404); /scripts/register is idempotent.
@@ -177,7 +177,7 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 // TestVersionArtifactDirectReleaseOnRealAgentPostgres verifies Issue 28c:
 // A kitted artifact imported via Product Version (storage_kind='local', zero DB body)
 // can be registered into software_artifacts and directly deployed to a real hiops-agent
-// via POST /api/v1/environments/{env}/releases with streaming O(1) RAM!
+// via POST /api/v1/environments/{environment}/releases with streaming O(1) RAM!
 func TestVersionArtifactDirectReleaseOnRealAgentPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
 	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{
@@ -215,16 +215,14 @@ func TestVersionArtifactDirectReleaseOnRealAgentPostgres(t *testing.T) {
 		VersionID string `json:"versionId"`
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{
-		"name":        "report-worker-cfg",
-		"environment": "staging",
-		"content":     "WORKER_THREADS=4\n",
+		"name":    "report-worker-cfg",
+		"content": "WORKER_THREADS=4\n",
 	}, http.StatusCreated, &cfgResp)
 
 	// Trigger real release using the kitted local-file artifact!
 	resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/releases", map[string]any{
 		"name":            "release-kitted-report-worker",
 		"application":     "report-worker",
-		"environment":     "staging",
 		"artifactId":      reportArtID,
 		"configVersionId": cfgResp.VersionID,
 		"nodeIds":         []string{h.Agents[0].NodeID},

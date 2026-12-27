@@ -14,15 +14,6 @@ const (
 	ServiceCheckFingerprintPrefix = "service-check-v1/"
 )
 
-func BasicNodeOperationsSchema() string { return basicNodeOperationsSchema }
-
-// BasicTargetCancelSchema adds cancel_requested_at to ops_basic_targets so running
-// agent jobs receive cooperative cancel signals via 5s heartbeat without losing their
-// in-flight running state until the node reports back (B20).
-const BasicTargetCancelSchema = `
-ALTER TABLE ops_basic_targets ADD COLUMN IF NOT EXISTS cancel_requested_at timestamptz;
-`
-
 func (c BasicClaim) Parameters() json.RawMessage { return c.parameters }
 
 type Service struct {

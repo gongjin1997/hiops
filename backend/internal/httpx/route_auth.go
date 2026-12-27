@@ -17,20 +17,18 @@ const (
 	ScopeAuthenticated ScopeKind = "authenticated"
 	ScopePlatform      ScopeKind = "platform"
 	ScopeEnvironment   ScopeKind = "environment"
-	ScopeApplication   ScopeKind = "application"
-	ScopeResource      ScopeKind = "resource"
 )
 
 // RouteSpec declares the authorization and OpenAPI metadata for a single /api/v1 route (方案 3.4, 7.3).
 type RouteSpec struct {
 	Method             string
-	Pattern            string    // Canonical suffix under /api/v1 (e.g. "/environments/{project}/releases")
+	Pattern            string    // Canonical suffix under /api/v1 (e.g. "/environments/{environment}/releases")
 	Permission         string    // Required permission code (e.g. "release.release:read")
 	AnyOf              []string  // Optional OR-list of permission codes (any single match permits)
 	PlatformPermission string    // Optional platform-level permission that also authorizes this route (e.g. system.environment:write)
 	Scope              ScopeKind // public, authenticated, platform, environment, application, resource
-	EnvParam           string    // Path value name for environment ID (defaults to "project" for env/app/resource scopes)
 	DenyStatus         int       // Optional HTTP status when denied (defaults to 403)
+	DuringMaintenance  []string  // 环境维护只读时仍能用的 {action}；"*" 是整个路由
 
 	OperationID          string   // Optional OpenAPI operationId override
 	Tag                  string   // Optional OpenAPI domain tag override
@@ -104,7 +102,7 @@ func validateRouteSpec(spec RouteSpec) {
 	switch spec.Scope {
 	case ScopePublic, ScopeAuthenticated:
 		return
-	case ScopePlatform, ScopeEnvironment, ScopeApplication, ScopeResource:
+	case ScopePlatform, ScopeEnvironment:
 		if spec.Permission == "" && len(spec.AnyOf) == 0 && spec.PlatformPermission == "" {
 			panic(fmt.Sprintf("api route %s %s missing declared permission", spec.Method, spec.Pattern))
 		}
@@ -140,12 +138,9 @@ func RegisterEnvAPI(m *http.ServeMux, reg *RouteRegistry, spec RouteSpec, h http
 		suffix = "/" + suffix
 	}
 	canonical := spec
-	canonical.Pattern = "/environments/{project}" + suffix
+	canonical.Pattern = "/environments/{environment}" + suffix
 	if canonical.Scope == "" {
 		canonical.Scope = ScopeEnvironment
-	}
-	if canonical.EnvParam == "" {
-		canonical.EnvParam = "project"
 	}
 	RegisterAPI(m, reg, canonical, h)
 }
@@ -202,13 +197,6 @@ func normalizeRouteSpec(spec RouteSpec) RouteSpec {
 			spec.Scope = ScopeEnvironment
 		} else if strings.HasPrefix(spec.Pattern, "/system/") || strings.HasPrefix(spec.Pattern, "/accounts") {
 			spec.Scope = ScopePlatform
-		}
-	}
-	if (spec.Scope == ScopeEnvironment || spec.Scope == ScopeApplication || spec.Scope == ScopeResource) && spec.EnvParam == "" {
-		if strings.Contains(spec.Pattern, "{env}") {
-			spec.EnvParam = "env"
-		} else {
-			spec.EnvParam = "project"
 		}
 	}
 	return spec

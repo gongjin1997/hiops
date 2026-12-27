@@ -178,7 +178,7 @@ func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, actor, key string, fi
 			ids[i] = target.NodeID
 		}
 		var online int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM node_agents n WHERE n.project_id=$1 AND n.id=ANY($2)
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM node_agents n WHERE n.environment_id=$1 AND n.id=ANY($2)
  AND `+hostref.LockedHeartbeat("n"), env, pq.Array(ids)).Scan(&online); err != nil {
 			return err
 		}

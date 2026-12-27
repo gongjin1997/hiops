@@ -18,8 +18,8 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 	if err != nil {
 		return nil, err
 	}
-	if kind == "runscript" && work.ScriptDigest != "" && scriptRegistryColumnsExist(ctx, tx) {
-		if err := verifyAgentTargetsScriptSyncedTx(ctx, tx, app, work.ScriptDigest, targets); err != nil {
+	if kind == "runscript" && work.ScriptDigest != "" {
+		if err := verifyAgentTargetsScriptSyncedTx(ctx, tx, project, app, work.ScriptDigest, targets); err != nil {
 			return nil, err
 		}
 	}
@@ -42,7 +42,7 @@ func resolveBasicTargets(ctx context.Context, tx *sql.Tx, project string, server
 	}
 	input := make([]exec.Target, len(servers))
 	for i, server := range servers {
-		input[i] = exec.Target{HostName: server.HostName, Address: server.Address, Environment: project}
+		input[i] = exec.Target{HostName: server.HostName, Address: server.Address}
 	}
 	resolved, err := exec.ResolveTargetsTx(ctx, tx, project, input)
 	switch {
@@ -76,7 +76,7 @@ func insertBasicBatch(ctx context.Context, tx *sql.Tx, job string, in BasicJobIn
 	receipts := make([]exec.Receipt, n)
 	ids, links := make([]string, n), make([]string, n)
 	nodes, names := make([]string, n), make([]string, n)
-	addresses, envs, hashes := make([]string, n), make([]string, n), make([]string, n)
+	addresses, hashes := make([]string, n), make([]string, n)
 	ordinals := make([]int64, n)
 	addTask("start", "success")
 	for i, target := range targets {
@@ -86,7 +86,7 @@ func insertBasicBatch(ctx context.Context, tx *sql.Tx, job string, in BasicJobIn
 		}
 		ids[i], links[i], ordinals[i] = store.UID(), parent, order
 		nodes[i], names[i], addresses[i] = target.NodeID, target.HostName, target.Address
-		envs[i], hashes[i] = target.NodeEnvironment, target.CredentialHash
+		hashes[i] = target.CredentialHash
 		receipts[i] = exec.Receipt{HostID: target.NodeID, HostName: target.HostName, Address: target.Address,
 			TargetID: ids[i], JobID: job, Status: "queued"}
 	}
@@ -107,11 +107,11 @@ func insertBasicBatch(ctx context.Context, tx *sql.Tx, job string, in BasicJobIn
 		return nil, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO ops_basic_targets
- (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
- SELECT id,$1,task,node,host,address,env,hash,seq,'queued'
- FROM unnest($2::text[],$3::text[],$4::text[],$5::text[],$6::text[],$7::text[],$8::text[],$9::integer[])
- WITH ORDINALITY AS targets(id,task,node,host,address,env,hash,seq,ord) ORDER BY ord`,
-		job, pq.Array(ids), pq.Array(links), pq.Array(nodes), pq.Array(names), pq.Array(addresses), pq.Array(envs), pq.Array(hashes), pq.Array(ordinals))
+ (id,job,task,node_id,node_name,address,credential_hash,ordinal,status)
+ SELECT id,$1,task,node,host,address,hash,seq,'queued'
+ FROM unnest($2::text[],$3::text[],$4::text[],$5::text[],$6::text[],$7::text[],$8::integer[])
+ WITH ORDINALITY AS targets(id,task,node,host,address,hash,seq,ord) ORDER BY ord`,
+		job, pq.Array(ids), pq.Array(links), pq.Array(nodes), pq.Array(names), pq.Array(addresses), pq.Array(hashes), pq.Array(ordinals))
 	if err != nil {
 		return nil, err
 	}

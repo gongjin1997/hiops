@@ -110,8 +110,8 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 	// =========================================================================
 	// Seed a hiops-agent node with the host's name and address.
 	goToken := "p404-node-token-0123456789abcdef"
-	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen) VALUES
- ('node-p404-host','main','core-app-01','10.88.1.10','staging',$1,now())`, tokenDigest(goToken)); err != nil {
+	if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES
+ ('node-p404-host','main','core-app-01','10.88.1.10',$1,now())`, tokenDigest(goToken)); err != nil {
 		t.Fatal(err)
 	}
 	// A host without a node counts as not enrolled.
@@ -169,17 +169,17 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 
 	// Guard 3: Cannot retire while an in-flight release task exists on its Go node.
 	if _, err := envDB.Exec(`
-INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
+INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
  VALUES('art-p404','main','main','release','pay-svc','1.0.0','pay.bin','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',3,'inline','inline://art-p404','Release','abc'::bytea);
-INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version)
- VALUES('cfg-p404','main','main','staging','staging','pay-cfg','release',1);
+INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version)
+ VALUES('cfg-p404','main','main','staging','pay-cfg','release',1);
 INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
  VALUES('cfg-p404',1,'cfgv-p404',convert_to('k=v','UTF8'),'utf8');`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`
-INSERT INTO release_records(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,operation,requested_by,request_hash)
- VALUES('rel-p404','main','r1','pay-svc','staging','art-p404','pay-svc','1.0.0','pay.bin','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',3,'cfgv-p404','k=v','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','deploy','initial-admin','hash1');
+INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,operation,requested_by,request_hash)
+ VALUES('rel-p404','main','r1','pay-svc','art-p404','pay-svc','1.0.0','pay.bin','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',3,'cfgv-p404','k=v','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','deploy','initial-admin','hash1');
 INSERT INTO release_tasks(id,release_id,node_id,node_name,status)
  VALUES('relt-p404','rel-p404','node-p404-host','core-app-01','running');`); err != nil {
 		t.Fatal(err)
@@ -199,8 +199,8 @@ INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second)
  VALUES('task-p404','job-p404','running','runscript',1,300);
 INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
  VALUES('job-p404','runscript','{}','initial-admin','fp-p404',now()+interval '5 minutes');
-INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
- VALUES('bt-p404','job-p404','task-p404','node-p404-host','core-app-01','10.88.1.10','staging','h',1,'running');`); err != nil {
+INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status)
+ VALUES('bt-p404','job-p404','task-p404','node-p404-host','core-app-01','10.88.1.10','h',1,'running');`); err != nil {
 		t.Fatal(err)
 	}
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
@@ -259,7 +259,6 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 	identityRequest(t, h, "POST", "/api/v1/environments/main/releases", map[string]any{
 		"name":            "rel-retired-check",
 		"application":     "pay-svc",
-		"environment":     "staging",
 		"artifactId":      "art-p404",
 		"configVersionId": "cfgv-p404",
 		"nodeIds":         []string{"node-p404-host"},
@@ -294,13 +293,13 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 	}
 	defer checkTx.Rollback()
 	_, resolveErr := exec.ResolveTargetsTx(ctx, checkTx, "main", []exec.Target{
-		{HostName: "core-app-01", Address: "10.88.1.10", Environment: "main"},
+		{HostName: "core-app-01", Address: "10.88.1.10"},
 	})
 	if !errors.Is(resolveErr, exec.ErrHostRetired) {
 		t.Fatalf("expected exec.ErrHostRetired for retired Go host, got %v", resolveErr)
 	}
 	_, resolveOldErr := exec.ResolveTargetsTx(ctx, checkTx, "main", []exec.Target{
-		{HostName: "old-app-01", Address: "10.88.3.30", Environment: "main"},
+		{HostName: "old-app-01", Address: "10.88.3.30"},
 	})
 	if !errors.Is(resolveOldErr, exec.ErrHostRetired) {
 		t.Fatalf("expected exec.ErrHostRetired for a retired host without an agent, got %v", resolveOldErr)
@@ -394,8 +393,8 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 
 	// 3. Enroll web-01 as a hiops-agent node and run agent WITHOUT HIOPS_AGENT_REPORT_INVENTORY env var (default ON).
 	nodeToken := "p303-inventory-agent-token-0123456789"
-	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
- VALUES('p303-node-1','main','web-01','10.20.1.15','staging',$1)`, tokenDigest(nodeToken)); err != nil {
+	if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ VALUES('p303-node-1','main','web-01','10.20.1.15',$1)`, tokenDigest(nodeToken)); err != nil {
 		t.Fatal(err)
 	}
 	agentRoot := t.TempDir()
@@ -538,8 +537,8 @@ func TestRegisteredNodeInventoryReachesHostPostgres(t *testing.T) {
 		id, name, secret string
 		disabled         bool
 	}{{"registered-node", "asset-a", "fixture-node-secret", false}, {"disabled-node", "asset-disabled", "fixture-disabled-secret", true}} {
-		_, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,disabled_at)
- VALUES($1,'asset-env',$2,'192.0.2.32','staging',$3,CASE WHEN $4 THEN now() END)`, node.id, node.name, releaseHash([]byte(node.secret)), node.disabled)
+		_, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,disabled_at)
+ VALUES($1,'asset-env',$2,'192.0.2.32',$3,CASE WHEN $4 THEN now() END)`, node.id, node.name, releaseHash([]byte(node.secret)), node.disabled)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -605,7 +604,7 @@ func TestIncidentEpisodeAndIsolation(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = db.ExecContext(ctx, "INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES ('n1','main','local','staging','loopback','unused',now()-interval '10 minutes')")
+	_, e = db.ExecContext(ctx, "INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES ('n1','main','local','loopback','unused',now()-interval '10 minutes')")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -615,13 +614,13 @@ func TestIncidentEpisodeAndIsolation(t *testing.T) {
 			t.Fatal(e)
 		}
 		var actual int
-		if e := db.QueryRow("SELECT count(*) FROM observe_incidents WHERE project_id='main'").Scan(&actual); e != nil || actual != count {
+		if e := db.QueryRow("SELECT count(*) FROM observe_incidents WHERE environment_id='main'").Scan(&actual); e != nil || actual != count {
 			t.Fatalf("incidents %d want %d err %v", actual, count, e)
 		}
 	}
 	check(1)
 	check(1)
-	if _, e = db.Exec("UPDATE observe_incidents SET state='closed' WHERE project_id='main'"); e != nil {
+	if _, e = db.Exec("UPDATE observe_incidents SET state='closed' WHERE environment_id='main'"); e != nil {
 		t.Fatal(e)
 	}
 	check(1)
@@ -638,7 +637,7 @@ func TestIncidentEpisodeAndIsolation(t *testing.T) {
 	}
 	check(2)
 	var wrong int
-	if e = db.QueryRow("SELECT count(*) FROM observe_incidents WHERE project_id='other'").Scan(&wrong); e != nil || wrong != 0 {
+	if e = db.QueryRow("SELECT count(*) FROM observe_incidents WHERE environment_id='other'").Scan(&wrong); e != nil || wrong != 0 {
 		t.Fatal("scope mix")
 	}
 }
@@ -651,8 +650,8 @@ func TestHostBoundAgentBeforeFirstHeartbeat(t *testing.T) {
  ('cmdb_host_t','idle','{"id":"idle","appid":"main","host_name":"idle","host_innerip":"192.0.2.2"}')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen,host_asset_id)
- VALUES('registered','main','agent','staging','192.0.2.3','fixture',NULL,'bound')`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id)
+ VALUES('registered','main','agent','192.0.2.3','fixture',NULL,'bound')`); err != nil {
 		t.Fatal(err)
 	}
 	var result struct{ Items []host.HostAssetView }

@@ -27,8 +27,8 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen,disabled_at,retired_at)
- SELECT 'node-'||i,'main','lab-'||i,'staging','192.0.2.'||i,CASE WHEN i=36 THEN '' ELSE 'test-'||i END,now(),
+	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,disabled_at,retired_at)
+ SELECT 'node-'||i,'main','lab-'||i,'192.0.2.'||i,CASE WHEN i=36 THEN '' ELSE 'test-'||i END,now(),
  CASE WHEN i=33 THEN now() END, CASE WHEN i IN (34,35) THEN now() END FROM generate_series(1,36) i`); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
  AND j.content::jsonb=b.parameters AND t.timeout_second=j.timeout AND j.timeout>0
  AND b.parameters#>>'{serviceCheck,filePath}'=$2 AND b.parameters#>>'{serviceCheck,fileSha256}'=$3
  AND b.fingerprint LIKE $4 AND b.deadline>j.created_date AND b.requester=j.created_by
- AND n.name=h.host_name AND n.name=d.node_name AND n.address=d.address AND n.environment=d.environment
+ AND n.name=h.host_name AND n.name=d.node_name AND n.address=d.address AND n.environment_id='main'
  AND d.credential_hash=n.token_hash AND d.ordinal=1`, s.LegacyAppID(), path, digest, ops.ServiceCheckFingerprintPrefix+"inspect/%").Scan(&targets, &jobs, &origins); err != nil {
 		t.Fatal(err)
 	}
@@ -104,8 +104,8 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
 	if writes != 5 || tables != 5 {
 		t.Errorf("%d insert statements on %d tables, want one per table", writes, tables)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen)
- VALUES('reject','main','reject','staging','192.0.2.42','test-reject',now())`); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
+ VALUES('reject','main','reject','192.0.2.42','test-reject',now())`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ops.CheckNodeFiles(check, env, "main", s.LegacyAppID(), []string{"node-1", "reject"}, path, digest); err == nil || !strings.Contains(err.Error(), "reject file check") {

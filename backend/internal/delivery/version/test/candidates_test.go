@@ -206,14 +206,14 @@ func TestVersionCandidatesMetadataPostgres(t *testing.T) {
 	execFilesFixture(t, db, `CREATE TABLE delivery_product_versions(id text PRIMARY KEY,product text,version text,name text,
  created_at timestamptz,status text,disabled_at timestamptz);
  CREATE TABLE iam_users(id text,is_admin boolean,account_status text);
- CREATE TABLE iam_memberships(user_id text,project_id text,level text);
+ CREATE TABLE iam_memberships(user_id text,environment_id text,level text);
  INSERT INTO iam_users VALUES('reader',false,'active');
  INSERT INTO iam_memberships VALUES('reader','env','read');
  INSERT INTO delivery_product_versions VALUES ('x','test','1','',now(),'ready',NULL);
  SET default_transaction_read_only=on`)
 	mux := http.NewServeMux()
 	version.NewService(version.Options{DB: db, ProjectAuth: func(_ http.ResponseWriter, r *http.Request, role string) (httpx.Actor, bool) {
-		if role != "viewer" || r.PathValue("project") != "env" {
+		if role != "viewer" || r.PathValue("environment") != "env" {
 			t.Fatal("viewer gate")
 		}
 		return httpx.Actor{ID: "reader"}, true
@@ -232,12 +232,12 @@ func TestVersionCandidatesContractPostgres(t *testing.T) {
 	var live openapi.Document
 	h.API("GET", "/api/v1/openapi.json", nil, 200, &live)
 	doc, specs := app.CollectOpenAPIWithSpecs()
-	const path = "/environments/{project}/product-versions/candidates"
+	const path = "/environments/{environment}/product-versions/candidates"
 	count := 0
 	for _, s := range specs {
 		if s.Pattern == path {
 			count++
-			if s.Method != "GET" || s.Permission != perm.PermDeliveryProjectRead || s.Scope != httpx.ScopeEnvironment || s.EnvParam != "project" || s.Request != nil || s.Response == nil {
+			if s.Method != "GET" || s.Permission != perm.PermDeliveryProjectRead || s.Scope != httpx.ScopeEnvironment || s.Request != nil || s.Response == nil {
 				t.Fatal("unexpected contract")
 			}
 		}

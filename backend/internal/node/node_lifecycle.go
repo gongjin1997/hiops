@@ -16,26 +16,6 @@ import (
 	"hiops/internal/store"
 )
 
-// The queue lives in the same schema as the node identity. A queued request
-// records the registered node address, environment, name and credential hash
-// so a reassignment or token rotation cannot authorize stale work.
-const NodeLifecycleSchema = `
-CREATE TABLE relay_node_lifecycle (
- id text PRIMARY KEY, project_id text NOT NULL REFERENCES projects(id),
- node_id text NOT NULL REFERENCES nodes(id), application text NOT NULL,
- environment text NOT NULL, target_name text NOT NULL, target_address text NOT NULL,
- target_token_hash text NOT NULL, actor text NOT NULL,
- action text NOT NULL CHECK (action IN ('start','stop','reload','status')),
- status text NOT NULL CHECK (status IN ('queued','leased','succeeded','failed','unknown','expired')),
- lease_hash text, lease_until timestamptz, observed_state text,
- created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- finished_at timestamptz
-);
-CREATE UNIQUE INDEX relay_node_lifecycle_pending
- ON relay_node_lifecycle(node_id) WHERE status IN ('queued','leased');
-CREATE INDEX relay_node_lifecycle_project ON relay_node_lifecycle(project_id,created_at DESC,id);
-`
-
 var errNodeLifecycleBusy = errors.New("节点已有待处理的服务动作")
 var errNodeLifecycleAuthority = errors.New("本地服务控制需要当前环境管理员权限")
 var errNodeLifecycleUnavailable = errors.New("已登记节点停用或主机绑定不唯一")
@@ -63,7 +43,7 @@ func (s *Service) QueueNodeAction(r *http.Request, action, nodeID string) (strin
 	}
 	root := s.rootService()
 	ctx := r.Context()
-	project, app := r.PathValue("project"), r.Header.Get("ops-appid")
+	project, app := r.PathValue("environment"), r.Header.Get("ops-appid")
 	actor := r.Header.Get("userid")
 	if project == "" || app == "" || actor == "" {
 		return "", false, nil
@@ -80,13 +60,13 @@ func (s *Service) QueueNodeAction(r *http.Request, action, nodeID string) (strin
 		return "", false, err
 	}
 	var target struct {
-		id, environment, name, address, tokenHash string
-		enabled                                   bool
+		id, name, address, tokenHash string
+		enabled                      bool
 	}
-	err = tx.QueryRowContext(ctx, `SELECT id,environment,name,coalesce(address,''),token_hash,
+	err = tx.QueryRowContext(ctx, `SELECT id,name,coalesce(address,''),token_hash,
  disabled_at IS NULL AND retired_at IS NULL FROM node_agents
- WHERE project_id=$1 AND id=$2 FOR NO KEY UPDATE`, project, nodeID).
-		Scan(&target.id, &target.environment, &target.name, &target.address, &target.tokenHash, &target.enabled)
+ WHERE environment_id=$1 AND id=$2 FOR NO KEY UPDATE`, project, nodeID).
+		Scan(&target.id, &target.name, &target.address, &target.tokenHash, &target.enabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -99,7 +79,7 @@ func (s *Service) QueueNodeAction(r *http.Request, action, nodeID string) (strin
 	var isAdmin bool
 	var role string
 	err = tx.QueryRowContext(ctx, `SELECT u.is_admin, coalesce(m.role,'')
- FROM iam_users u LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
+ FROM iam_users u LEFT JOIN iam_memberships m ON m.environment_id=$1 AND m.user_id=u.id
  WHERE u.id=$2 AND u.account_status='active' FOR SHARE OF u`, project, actor).Scan(&isAdmin, &role)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && !isAdmin && role != "admin" {
 		return "", true, errNodeLifecycleAuthority
@@ -125,8 +105,8 @@ func (s *Service) QueueNodeAction(r *http.Request, action, nodeID string) (strin
 	}
 	id := store.UID()
 	_, err = tx.ExecContext(ctx, `INSERT INTO node_service_operations
- (id,project_id,node_id,application,environment,target_name,target_address,target_token_hash,actor,action,status)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'queued')`, id, project, target.id, app, target.environment, target.name, target.address, target.tokenHash, actor, action)
+ (id,environment_id,node_id,application,target_name,target_address,target_token_hash,actor,action,status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued')`, id, project, target.id, app, target.name, target.address, target.tokenHash, actor, action)
 	if err != nil {
 		return "", true, err
 	}
@@ -179,16 +159,16 @@ func (s *Service) claimNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	err = tx.QueryRowContext(ctx, `UPDATE node_service_operations d
  SET status='leased',lease_hash=$3,lease_until=clock_timestamp()+interval '45 seconds'
  FROM node_agents n,iam_users u
- WHERE d.node_id=$1 AND d.project_id=$2 AND d.status='queued' AND d.installed_task_id IS NULL
-   AND n.id=d.node_id AND n.project_id=d.project_id AND n.disabled_at IS NULL
+ WHERE d.node_id=$1 AND d.environment_id=$2 AND d.status='queued' AND d.installed_task_id IS NULL
+   AND n.id=d.node_id AND n.environment_id=d.environment_id AND n.disabled_at IS NULL
    AND n.name=d.target_name AND coalesce(n.address,'')=d.target_address
-   AND n.environment=d.environment AND n.token_hash=d.target_token_hash
+   AND n.token_hash=d.target_token_hash
    AND u.id=d.actor AND u.account_status='active'
-   AND (u.is_admin OR EXISTS(SELECT 1 FROM iam_memberships m WHERE m.project_id=d.project_id AND m.user_id=d.actor AND m.role='admin'))
+   AND (u.is_admin OR EXISTS(SELECT 1 FROM iam_memberships m WHERE m.environment_id=d.environment_id AND m.user_id=d.actor AND m.role='admin'))
    AND NOT EXISTS(SELECT 1 FROM release_tasks t WHERE t.node_id=n.id AND t.status='running')
    AND NOT EXISTS(SELECT 1 FROM node_agent_installs q WHERE q.node_id=n.id AND `+enroll.ProvisionInFlightClause+`)
- RETURNING d.id,d.action,d.application,d.environment`, agent.ID, agent.Project, release.ReleaseHash([]byte(lease))).
-		Scan(&request.ID, &request.Action, &request.Application, &request.Environment)
+ RETURNING d.id,d.action,d.application`, agent.ID, agent.Project, release.ReleaseHash([]byte(lease))).
+		Scan(&request.ID, &request.Action, &request.Application)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -227,10 +207,10 @@ func (s *Service) reportNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	var leaseActive, installed bool
 	err = tx.QueryRowContext(ctx, `SELECT action,coalesce(lease_hash,''),status,coalesce(lease_until>=clock_timestamp(),false),
  installed_task_id IS NOT NULL
- FROM node_service_operations d WHERE d.id=$1 AND d.node_id=$2 AND d.project_id=$3
- AND EXISTS(SELECT 1 FROM node_agents n WHERE n.id=d.node_id AND n.project_id=d.project_id
+ FROM node_service_operations d WHERE d.id=$1 AND d.node_id=$2 AND d.environment_id=$3
+ AND EXISTS(SELECT 1 FROM node_agents n WHERE n.id=d.node_id AND n.environment_id=d.environment_id
   AND n.name=d.target_name AND coalesce(n.address,'')=d.target_address
-  AND n.environment=d.environment AND n.token_hash=d.target_token_hash AND n.disabled_at IS NULL)
+  AND n.token_hash=d.target_token_hash AND n.disabled_at IS NULL)
  FOR UPDATE`, id, agent.ID, agent.Project).
 		Scan(&action, &hash, &status, &leaseActive, &installed)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (!installed && status != "leased" || !leaseActive ||
@@ -282,7 +262,7 @@ func (s *Service) reportNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 }
 
 // NodeLifecycleOperationRequest is the request payload for POST
-// /environments/{project}/node-lifecycle (P5-24 G01).
+// /environments/{environment}/node-lifecycle (P5-24 G01).
 type NodeLifecycleOperationRequest struct {
 	NodeID string `json:"nodeId" label:"节点编号" desc:"目标执行节点编号" required:"true" minLength:"1" maxLength:"128"`
 	Action string `json:"action" label:"服务动作" desc:"节点本地服务控制动作" required:"true" enum:"start,stop,reload,status"`
@@ -299,7 +279,7 @@ func (s *Service) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "本地服务动作无效")
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	application := project
 	if project == s.LegacyProject() {
 		application = s.LegacyAppID()
@@ -325,8 +305,8 @@ func (s *Service) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 }
 
 // NodeLifecycleOperationView is one local service action of a node, as
-// returned by GET /environments/{project}/node-lifecycle/{id} and listed by
-// GET /environments/{project}/nodes/{node}/lifecycle (P6-09).
+// returned by GET /environments/{environment}/node-lifecycle/{id} and listed by
+// GET /environments/{environment}/nodes/{node}/lifecycle (P6-09).
 type NodeLifecycleOperationView struct {
 	ID          string     `json:"id" label:"动作编号" desc:"本地服务动作的唯一编号" required:"true"`
 	NodeID      string     `json:"nodeId" label:"节点编号" desc:"执行动作的已登记节点编号" required:"true"`
@@ -340,7 +320,7 @@ type NodeLifecycleOperationView struct {
 }
 
 // NodeLifecycleOperationList is the response of GET
-// /environments/{project}/nodes/{node}/lifecycle (P6-09).
+// /environments/{environment}/nodes/{node}/lifecycle (P6-09).
 type NodeLifecycleOperationList struct {
 	NodeID string                       `json:"nodeId" label:"节点编号" desc:"所查询的已登记节点编号" required:"true"`
 	Items  []NodeLifecycleOperationView `json:"items" label:"最近动作" desc:"按提交时间倒序的最近 20 次本地服务动作，不含已安装服务的操作" required:"true"`
@@ -367,7 +347,7 @@ func (s *Service) readNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := scanNodeLifecycle(s.controlDB().QueryRowContext(r.Context(), nodeLifecycleViewSQL+`
- WHERE d.project_id=$1 AND d.id=$2 AND d.installed_task_id IS NULL`, r.PathValue("project"), r.PathValue("id")))
+ WHERE d.environment_id=$1 AND d.id=$2 AND d.installed_task_id IS NULL`, r.PathValue("environment"), r.PathValue("id")))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "本地服务动作不存在")
 		return
@@ -385,9 +365,9 @@ func (s *Service) listNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, db := r.Context(), s.controlDB()
-	project, node := r.PathValue("project"), r.PathValue("node")
+	project, node := r.PathValue("environment"), r.PathValue("node")
 	var known bool
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE project_id=$1 AND id=$2)`, project, node).Scan(&known); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE environment_id=$1 AND id=$2)`, project, node).Scan(&known); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
@@ -396,7 +376,7 @@ func (s *Service) listNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := db.QueryContext(ctx, nodeLifecycleViewSQL+`
- WHERE d.project_id=$1 AND d.node_id=$2 AND d.installed_task_id IS NULL
+ WHERE d.environment_id=$1 AND d.node_id=$2 AND d.installed_task_id IS NULL
  ORDER BY d.created_at DESC,d.id DESC LIMIT 20`, project, node)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -439,7 +419,6 @@ func (s *Service) RegisterNodeLifecycle(mux *http.ServeMux) {
 			Pattern:    read.pattern,
 			Permission: perm.PermNodeAgentRead,
 			Scope:      httpx.ScopeEnvironment,
-			EnvParam:   "project",
 			Tag:        "node",
 			Summary:    read.summary,
 			Response:   read.response,

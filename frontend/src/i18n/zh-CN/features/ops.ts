@@ -246,31 +246,19 @@ export const ops = {
     cols: {
       name: '账号名称',
       username: '系统用户名',
-      authKind: '凭据类型',
-      secret: '凭据状态',
       description: '说明',
       updatedAt: '更新时间',
       actions: '操作',
     },
-    authKinds: { os_user: '系统用户切换', password: '口令凭据', ssh_key: 'SSH 私钥' } as Record<
-      string,
-      string
-    >,
     name: '账号名称',
     username: '系统用户名',
-    authKind: '凭据类型',
-    secret: '凭据内容（只写不读）',
-    osUserOnly:
-      '执行时节点代理切换到这个系统用户运行，不需要填写口令或私钥。以前登记的口令和私钥不参与执行。',
+    usernameHint: '作业用这个系统用户在主机上运行，不需要口令。',
     description: '说明',
-    hasSecret: '已加密保存',
-    noSecret: '无附加凭据',
     created: '执行账号已创建',
     removed: '执行账号已删除',
     remove: '删除',
     removeTitle: (name: string) => `删除执行账号“${name}”？`,
-    removeBody:
-      '删除后引用该账号的新作业需要重新选择执行账号；保存的凭据会一并清掉。账号记录保留，名称可以再用。',
+    removeBody: '删除后引用该账号的新作业需要重新选择执行账号。账号记录保留，名称可以再用。',
     empty: '还没有执行账号',
     emptyDesc: '登记主机上用于执行脚本和分发文件的系统账号，执行时节点代理切换到这个用户运行。',
     noMatch: '未找到匹配的执行账号',

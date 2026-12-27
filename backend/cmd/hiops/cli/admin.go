@@ -7,9 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/keyring"
 	"hiops/internal/keyring/rotate"
+	"hiops/internal/schema"
 )
 
 const adminUsage = "用法: hiops admin <config check|init|reset-password|key rotate|verify> [--config <配置文件>]"
@@ -151,29 +153,6 @@ func writeProtectedPasswordFile(path, password string) error {
 	return nil
 }
 
-func checkSchemaUpToDate(ctx context.Context, db *sql.DB) error {
-	migs := app.SchemaMigrations()
-	want := migs[len(migs)-1].Version
-	var hasTable bool
-	if err := db.QueryRowContext(ctx, `SELECT to_regclass('store_schema_versions') IS NOT NULL`).Scan(&hasTable); err != nil {
-		return fmt.Errorf("检查数据库迁移版本失败: %w", err)
-	}
-	if !hasTable {
-		return fmt.Errorf("数据库尚未初始化（缺少 store_schema_versions，需要迁移至 v%d），请先执行迁移后再轮换凭据密钥", want)
-	}
-	var current int
-	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM store_schema_versions`).Scan(&current); err != nil {
-		return fmt.Errorf("读取当前数据库迁移版本失败: %w", err)
-	}
-	if current < want {
-		return fmt.Errorf("当前数据库架构版本为 v%d，低于当前程序要求的 v%d，请先完成数据库迁移后再轮换凭据密钥", current, want)
-	}
-	if current > want {
-		return fmt.Errorf("当前数据库架构版本为 v%d，高于当前程序支持的版本 v%d，请使用匹配版本的程序执行轮换", current, want)
-	}
-	return nil
-}
-
 func runAdminInit(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("hiops admin init", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -213,7 +192,7 @@ func runAdminInit(args []string, stdout io.Writer) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if err := app.MigrateSchema(ctx, db, ""); err != nil {
+	if err := app.CreateSchema(ctx, db); err != nil {
 		return err
 	}
 	audit.SetActiveAuditSigner(auditSigner)
@@ -268,7 +247,10 @@ func runAdminResetPassword(args []string, stdout io.Writer) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if err := audit.InitAuditStorage(ctx, db); err != nil {
+	if err := schema.Check(ctx, db); err != nil {
+		return err
+	}
+	if err := audit.EnsureUpcomingAuditPartitions(ctx, db, time.Now()); err != nil {
 		return err
 	}
 	audit.SetActiveAuditSigner(auditSigner)
@@ -333,10 +315,10 @@ func runAdminKeyRotate(args []string, stdout io.Writer) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	if err := checkSchemaUpToDate(ctx, db); err != nil {
+	if err := schema.Check(ctx, db); err != nil {
 		return err
 	}
-	if err := audit.InitAuditStorage(ctx, db); err != nil {
+	if err := audit.EnsureUpcomingAuditPartitions(ctx, db, time.Now()); err != nil {
 		return err
 	}
 	audit.SetActiveAuditSigner(auditSigner)
@@ -421,6 +403,9 @@ func runAdminVerify(args []string, stdout io.Writer) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
+	if err := schema.Check(ctx, db); err != nil {
+		return err
+	}
 
 	credReport, err := rotate.VerifyAll(ctx, db, kr)
 	if err != nil {
@@ -432,27 +417,17 @@ func runAdminVerify(args []string, stdout io.Writer) error {
 	}
 
 	_, _ = fmt.Fprintf(stdout, "Hand Infra OPS 数据校验报告:\n")
-	_, _ = fmt.Fprintf(stdout, "  凭据密文: activeKeyId=%s total=%d active=%d legacy=%d failed=%d\n",
-		credReport.ActiveKeyID, credReport.TotalChecked, credReport.ActiveCount, credReport.LegacyCount, credReport.FailedCount)
+	_, _ = fmt.Fprintf(stdout, "  凭据密文: activeKeyId=%s total=%d active=%d old=%d failed=%d\n",
+		credReport.ActiveKeyID, credReport.Checked, credReport.Active, credReport.Old, credReport.Failed)
 	for _, f := range credReport.Failures {
-		_, _ = fmt.Fprintf(stdout, "    [失败] [%s] %s row=%s owner=%s: %s\n", f.Scope, f.Store, f.RowID, f.Owner, f.Error)
+		_, _ = fmt.Fprintf(stdout, "    [失败] [%s] %s 记录 %s 无法解开\n", f.Scope, f.Store, f.RowID)
 	}
-	var inFlightTotal int64
-	if len(credReport.InFlightWorkInputs) > 0 {
-		keys := make([]string, 0, len(credReport.InFlightWorkInputs))
-		for k, n := range credReport.InFlightWorkInputs {
-			keys = append(keys, k)
-			inFlightTotal += n
-		}
-		sort.Strings(keys)
-		parts := make([]string, 0, len(keys))
-		for _, k := range keys {
-			parts = append(parts, fmt.Sprintf("%s=%d", k, credReport.InFlightWorkInputs[k]))
-		}
-		_, _ = fmt.Fprintf(stdout, "  在途加密暂存任务: total=%d (%s)（移除旧密钥前请确认在途任务为 0）\n", inFlightTotal, strings.Join(parts, ", "))
-	} else {
-		_, _ = fmt.Fprintf(stdout, "  在途加密暂存任务: total=0\n")
+	var inFlight int64
+	for _, name := range slices.Sorted(maps.Keys(credReport.InFlight)) {
+		_, _ = fmt.Fprintf(stdout, "    [在途] %s=%d\n", name, credReport.InFlight[name])
+		inFlight += credReport.InFlight[name]
 	}
+	_, _ = fmt.Fprintf(stdout, "  没做完、仍用当时密钥的任务: total=%d（撤下旧密钥前要等它变成 0）\n", inFlight)
 	_, _ = fmt.Fprintf(stdout, "  平台审计 (audit_platform_logs): total=%d verified=%d unsigned=%d invalid=%d\n",
 		auditReport.Platform.Total, auditReport.Platform.Verified, auditReport.Platform.Unsigned, auditReport.Platform.Invalid)
 	if auditReport.Platform.FirstFailure != "" {
@@ -466,7 +441,7 @@ func runAdminVerify(args []string, stdout io.Writer) error {
 
 	if !credReport.OK() || auditReport.HasInvalid() {
 		return fmt.Errorf("数据校验未通过：凭据解开失败 %d 条，审计签名无效 %d 条",
-			credReport.FailedCount, auditReport.Platform.Invalid+auditReport.Env.Invalid)
+			credReport.Failed, auditReport.Platform.Invalid+auditReport.Env.Invalid)
 	}
 	_, _ = fmt.Fprintln(stdout, "PASS 数据校验全部通过")
 	return nil

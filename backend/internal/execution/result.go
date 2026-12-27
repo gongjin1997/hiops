@@ -178,7 +178,7 @@ func acceptDispatchTx(ctx context.Context, tx *sql.Tx, envID string, work dispat
  WHERE id=$1 AND attempt_count=$2 AND status=$3 AND id IN (SELECT target_id FROM recorded)
  RETURNING run_id,step_id,id,status,external_ref
  )
- INSERT INTO exec_events(run_id,env_id,step_id,target_id,event_type,status,message,payload_json)
+ INSERT INTO exec_events(run_id,environment_id,step_id,target_id,event_type,status,message,payload_json)
  SELECT run_id,$8,step_id,id,'target.dispatched',status,$5,jsonb_build_object('externalRef',external_ref) FROM accepted`,
 		work.target.ID, work.req.AttemptNo, current, res.ExternalRef, res.Message, defaultJSON(res.Receipt, "{}"), now, envID)
 }

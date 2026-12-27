@@ -25,7 +25,7 @@ func TestSystemUpgradeCandidateCancelRetryPostgres(t *testing.T) {
 	admin := e06LoginUser(t, h, "admin", e06TestPassword)
 	member := e06CreateNonAdminUser(t, h, admin, "upgrade-member")
 	var schema int
-	if err = db.QueryRowContext(ctx, "SELECT max(version) FROM store_schema_versions").Scan(&schema); err != nil {
+	if err = db.QueryRowContext(ctx, "SELECT version FROM schema_version").Scan(&schema); err != nil {
 		t.Fatal(err)
 	}
 	source, rel := e06WriteCandidateSource(t, "9.8.7.6", schema, []byte("fixture candidate"))

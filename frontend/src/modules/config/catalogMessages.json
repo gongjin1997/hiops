@@ -1,7 +1,6 @@
 {
   "fields": {
     "name": "请检查标签名称",
-    "environment": "请重新选择部署目标",
     "sourceType": "请检查基础数据层级",
     "sourceName": "请检查基础数据名称",
     "parentId": "请检查上级节点",
@@ -15,7 +14,6 @@
   },
   "characters": {
     "name": "配置标签名称包含无效字符",
-    "environment": "目标环境包含无效字符",
     "sourceType": "基础数据类型包含无效字符",
     "sourceName": "基础数据名称包含无效字符",
     "parentId": "上级节点编号包含无效字符",
@@ -32,6 +30,5 @@
   "back": "返回列表",
   "currentParent": "保留原上级",
   "noParent": "无上级",
-  "resetParent": "层级已变更，原上级已清空。",
-  "targetError": "部署目标读取失败，可留空或重新打开表单。"
+  "resetParent": "层级已变更，原上级已清空。"
 }

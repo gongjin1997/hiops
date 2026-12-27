@@ -16,7 +16,7 @@ import (
 	"hiops/internal/store"
 )
 
-const candidatePath = "/environments/{project}/product-versions/candidates"
+const candidatePath = "/environments/{environment}/product-versions/candidates"
 
 type ProductVersionCandidate struct {
 	ID      string `json:"id" required:"true" label:"产品版本编号"`
@@ -48,7 +48,7 @@ func (s *Service) handleVersionCandidates(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	env := r.PathValue("project")
+	env := r.PathValue("environment")
 	if env == "" || actor.ID == "" {
 		httpx.Fail(w, 404, "环境不存在或尚未授权")
 		return

@@ -30,9 +30,6 @@ func (r AuditVerifyReport) HasInvalid() bool {
 // VerifyAllAuditTables streams every row in audit_platform_logs and audit_env_events
 // and validates its HMAC signature against signer (including retained historical keys).
 func VerifyAllAuditTables(ctx context.Context, db *sql.DB, signer *AuditSigner) (AuditVerifyReport, error) {
-	if err := RefreshPartitionState(ctx, db); err != nil {
-		return AuditVerifyReport{}, err
-	}
 	plat, err := verifyOneAuditTable(ctx, db, "platform", "audit_platform_logs", signer)
 	if err != nil {
 		return AuditVerifyReport{}, err
@@ -46,21 +43,14 @@ func VerifyAllAuditTables(ctx context.Context, db *sql.DB, signer *AuditSigner) 
 
 func verifyOneAuditTable(ctx context.Context, db *sql.DB, scope, table string, signer *AuditSigner) (AuditTableVerifySummary, error) {
 	out := AuditTableVerifySummary{}
-	if !auditTableExists(ctx, db, table) {
-		return out, nil
-	}
-	keyIDExpr := "''::text"
-	if auditSignKeyIDColumnPresent.Load() {
-		keyIDExpr = "coalesce(sign_key_id,'')"
-	}
 	projExpr := "''::text"
 	if scope == "environment" {
-		projExpr = "project_id"
+		projExpr = "environment_id"
 	}
 	query := fmt.Sprintf(`SELECT id, %s, occurred_at, actor_type, actor_id, actor_name,
  action, resource_type, resource_id, outcome, source_ip, request_id,
- detail, signature, sign_algorithm, %s
-FROM %s ORDER BY id ASC`, projExpr, keyIDExpr, table)
+ detail, signature, sign_algorithm, sign_key_id
+FROM %s ORDER BY id ASC`, projExpr, table)
 	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
 		return out, err

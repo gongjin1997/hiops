@@ -3,15 +3,11 @@ package ops
 import (
 	"context"
 	"database/sql"
-	_ "embed"
 	"regexp"
 
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
 )
-
-//go:embed basic_operations.sql
-var basicNodeOperationsSchema string
 
 type BasicServer struct {
 	HostName string `json:"hostName"`

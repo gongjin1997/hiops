@@ -20,7 +20,7 @@ func visibilityViewer(t *testing.T, h *sampleproduct.ClusterHarness, id, env str
 	t.Helper()
 	session := store.UID()
 	fixture(t, h.DB, `INSERT INTO iam_users(id,username,name,password_hash) VALUES($1,$1,'合成读者','fixture')`, id)
-	fixture(t, h.DB, `INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES($1,$2,'viewer','read')`, env, id)
+	fixture(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES($1,$2,'viewer','read')`, env, id)
 	fixture(t, h.DB, `INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,$2,clock_timestamp()+interval '1 hour')`, store.TokenDigest(session), id)
 	user := *h
 	user.AdminCookie = &http.Cookie{Name: httpx.SessionCookieName, Value: session}
@@ -89,7 +89,7 @@ func TestTemplateVisibilityPolicyPostgres(t *testing.T) {
 	}
 	read(t, outside, url, 404)
 	read(t, outside, url+"/y", 404)
-	fixture(t, h.DB, `DELETE FROM iam_memberships WHERE project_id=$1 AND user_id='reader-a'`, h.EnvID)
+	fixture(t, h.DB, `DELETE FROM iam_memberships WHERE environment_id=$1 AND user_id='reader-a'`, h.EnvID)
 	read(t, a, url, 404)
 	read(t, a, url+"/n", 404)
 	read(t, b, url+"/n", 200)
@@ -184,12 +184,12 @@ func TestTemplateVisibilityContractPostgres(t *testing.T) {
 	var live openapi.Document
 	h.API("GET", "/api/v1/openapi.json", nil, 200, &live)
 	offline, specs := app.CollectOpenAPIWithSpecs()
-	const base = "/environments/{project}/deploy/templates"
+	const base = "/environments/{environment}/deploy/templates"
 	count := 0
 	for _, r := range specs {
 		if r.Method == http.MethodGet && (r.Pattern == base || r.Pattern == base+"/{id}") {
 			count++
-			if r.Permission != "deploy.template:read" || r.Scope != httpx.ScopeEnvironment || r.EnvParam != "project" {
+			if r.Permission != "deploy.template:read" || r.Scope != httpx.ScopeEnvironment {
 				t.Fatal("permission change")
 			}
 		}

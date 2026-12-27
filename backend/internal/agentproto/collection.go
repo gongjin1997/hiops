@@ -82,8 +82,8 @@ func ValidCollectionPath(file string) bool {
 
 // CollectionBinding compares the exact work returned by the authenticated
 // claim with the server's current scope. It grants no permissions on its own.
-func CollectionBinding(target, application, environment, user, path string) string {
-	raw, _ := json.Marshal([]string{CollectionVersion, target, application, environment, user, path})
+func CollectionBinding(target, environment, user, path string) string {
+	raw, _ := json.Marshal([]string{CollectionVersion, target, environment, user, path})
 	h := sha256.Sum256(raw)
 	return hex.EncodeToString(h[:])
 }

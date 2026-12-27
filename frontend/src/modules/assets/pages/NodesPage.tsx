@@ -75,12 +75,6 @@ function NodeList({ env }: { env: string }) {
     },
     { key: 'addr', title: A.cols.address, width: 136, render: (_, r) => <Mono>{r.address}</Mono> },
     {
-      key: 'target',
-      title: A.cols.target,
-      width: 112,
-      render: (_, r) => r.environment || msg.common.empty,
-    },
-    {
       key: 'st',
       title: A.cols.status,
       width: 104,

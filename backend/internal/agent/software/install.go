@@ -31,7 +31,7 @@ func workManifest(w *transport.Work) Manifest {
 }
 
 func ValidateWork(w *transport.Work) error {
-	if !transport.ApplicationPattern.MatchString(w.Application) || !transport.SafeComponent(w.Environment, 80) || !transport.SafeComponent(w.TaskID, 128) ||
+	if !transport.ApplicationPattern.MatchString(w.Application) || !transport.SafeComponent(w.TaskID, 128) ||
 		!transport.SafeComponent(w.InstallKey, 128) || w.InstallKey != w.TaskID || strings.HasPrefix(w.InstallKey, ".") ||
 		!transport.SafeComponent(w.ReleaseID, 128) || w.Attempt < 1 || w.LeaseSeconds < 1 || !transport.LowercaseDigest(w.LeaseToken) || !transport.LowercaseDigest(w.SHA256) ||
 		!transport.LowercaseDigest(w.ConfigSHA256) || w.Size < 1 || w.Size > transport.MaxArtifact || len(w.Config) > transport.MaxConfig {
@@ -49,12 +49,8 @@ func (a *Manager) Locations(w *transport.Work) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	env, err := transport.ManagedDirectory(app, w.Environment)
-	if err != nil {
-		return "", "", err
-	}
-	versions, err := transport.ManagedDirectory(env, "versions")
-	return env, versions, err
+	versions, err := transport.ManagedDirectory(app, "versions")
+	return app, versions, err
 }
 
 func (a *Manager) Stage(ctx context.Context, w *transport.Work) (string, error) {
@@ -224,11 +220,11 @@ func (a *Manager) VerifyCurrent(w *transport.Work) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	env, versions, err := a.Locations(w)
+	app, versions, err := a.Locations(w)
 	if err != nil {
 		return false, err
 	}
-	key, err := CurrentInstallKey(env)
+	key, err := CurrentInstallKey(app)
 	if err != nil {
 		return false, err
 	}
@@ -246,8 +242,8 @@ func safeInstallKey(key string) bool {
 	return transport.SafeComponent(key, 128) && !strings.HasPrefix(key, ".")
 }
 
-func CurrentInstallKey(env string) (string, error) {
-	target, err := os.Readlink(filepath.Join(env, "current"))
+func CurrentInstallKey(app string) (string, error) {
+	target, err := os.Readlink(filepath.Join(app, "current"))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
@@ -269,7 +265,7 @@ func (a *Manager) Install(ctx context.Context, w *transport.Work, staged string)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	env, versions, err := a.Locations(w)
+	app, versions, err := a.Locations(w)
 	if err != nil {
 		return err
 	}
@@ -291,20 +287,20 @@ func (a *Manager) Install(ctx context.Context, w *transport.Work, staged string)
 		return err
 	}
 	if policy != nil {
-		for _, directory := range []string{a.Opts.Root, filepath.Dir(env), env, versions} {
+		for _, directory := range []string{a.Opts.Root, app, versions} {
 			if err := enableSoftwareTraversal(directory); err != nil {
 				return err
 			}
 		}
 	}
-	return SwitchCurrent(ctx, env, w.InstallKey)
+	return SwitchCurrent(ctx, app, w.InstallKey)
 }
 
-func SwitchCurrent(ctx context.Context, env, key string) error {
-	if _, err := CurrentInstallKey(env); err != nil {
+func SwitchCurrent(ctx context.Context, app, key string) error {
+	if _, err := CurrentInstallKey(app); err != nil {
 		return err
 	}
-	link := filepath.Join(env, "current")
+	link := filepath.Join(app, "current")
 	if key == "" {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -312,12 +308,12 @@ func SwitchCurrent(ctx context.Context, env, key string) error {
 		if err := os.Remove(link); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		return transport.SyncDirectory(env)
+		return transport.SyncDirectory(app)
 	}
 	if !safeInstallKey(key) {
 		return errors.New("目标版本超出受控版本目录")
 	}
-	swap, err := os.MkdirTemp(env, ".activate-")
+	swap, err := os.MkdirTemp(app, ".activate-")
 	if err != nil {
 		return err
 	}
@@ -332,5 +328,5 @@ func SwitchCurrent(ctx context.Context, env, key string) error {
 	if err := os.Rename(temporary, link); err != nil {
 		return err
 	}
-	return transport.SyncDirectory(env)
+	return transport.SyncDirectory(app)
 }

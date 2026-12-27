@@ -100,7 +100,7 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
  WHERE run_id=$1 AND id=ANY($2::text[]) AND status IN ('running','unconfirmed','manual_intervention')
  RETURNING id,step_id,attempt_count
  )
- INSERT INTO exec_events(run_id,env_id,step_id,target_id,event_type,status,message,payload_json)
+ INSERT INTO exec_events(run_id,environment_id,step_id,target_id,event_type,status,message,payload_json)
  SELECT $1,$5,w.step_id,w.id,'target.cancel_requested','unconfirmed',$3,
  jsonb_build_object('actor',$6::text,'attempt',w.attempt_count,'rationale',$7::text)
  FROM waiting w JOIN unnest($2::text[]) WITH ORDINALITY ids(id,ord) ON ids.id=w.id ORDER BY ids.ord`,
@@ -162,7 +162,7 @@ func finishCancellationTx(ctx context.Context, tx *sql.Tx, run Run, openSteps in
  UPDATE exec_runs SET status=$6,error_message=$3,
   finished_at=CASE WHEN $6='cancelled' THEN $5 ELSE NULL END,
   due=CASE WHEN $6='unconfirmed' THEN $7 ELSE due END,updated_at=$5
- WHERE id=$1 AND env_id=$8 AND status=$9 AND (SELECT count(*) FROM steps)=$10
+ WHERE id=$1 AND environment_id=$8 AND status=$9 AND (SELECT count(*) FROM steps)=$10
  RETURNING `+runColumns+`
  ), held AS (
  SELECT COALESCE(NULLIF(t.service_name,''),$11::text) AS service_name,t.target_key
@@ -176,8 +176,8 @@ func finishCancellationTx(ctx context.Context, tx *sql.Tx, run Run, openSteps in
  WHERE run_id=$1 AND (service_name,target_key) NOT IN (SELECT service_name,target_key FROM held)
  RETURNING 1
  ), logged AS (
- INSERT INTO exec_events(run_id,env_id,step_id,target_id,event_type,status,message,payload_json)
- SELECT id,env_id,'','',$12,status,error_message,jsonb_build_object('actor',$13::text,'rationale',$4::text)
+ INSERT INTO exec_events(run_id,environment_id,step_id,target_id,event_type,status,message,payload_json)
+ SELECT id,environment_id,'','',$12,status,error_message,jsonb_build_object('actor',$13::text,'rationale',$4::text)
  FROM stopped WHERE (SELECT count(*) FROM released)=(SELECT n FROM expected)
  RETURNING 1
  ) SELECT `+runColumns+` FROM stopped WHERE EXISTS(SELECT 1 FROM logged)`,

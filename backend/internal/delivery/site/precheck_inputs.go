@@ -188,15 +188,12 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string,
 	}
 
 	// Other services still participate in port conflicts. Only the services
-	// checked by this run contribute deployment targets and node state.
+	// checked by this run contribute node state.
 	bindings := append([]ServiceBinding(nil), plan.bindings...)
 	sort.Slice(bindings, func(i, j int) bool { return bindings[i].ServiceName < bindings[j].ServiceName })
 	for _, b := range bindings {
 		hosts := b.TargetHosts()
 		slices.Sort(hosts)
-		if target, checked := targets.environments[b.ServiceName]; checked && len(hosts) > 0 {
-			_, _ = fmt.Fprintf(h, "target:%q|env=%q\n", b.ServiceName, target)
-		}
 		_, _ = fmt.Fprintf(h, "bind:%s|hosts=%s|port=%d|replicas=%d\n", b.ServiceName, strings.Join(hosts, ","), b.Port, b.Replicas)
 	}
 
@@ -233,7 +230,7 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string,
 	// could approve a replacement that appeared during a slow connection test.
 	for _, name := range targets.names {
 		for _, n := range targets.nodes[name] {
-			_, _ = fmt.Fprintf(h, "node:%q|id=%q|env=%q|dis=%t|ret=%t|registered=%t\n", name, n.id, n.environment, n.disabled, n.retired, n.registered)
+			_, _ = fmt.Fprintf(h, "node:%q|id=%q|dis=%t|ret=%t|registered=%t\n", name, n.id, n.disabled, n.retired, n.registered)
 		}
 	}
 
@@ -278,7 +275,7 @@ ORDER BY scope`, envID, "env:"+envID)
 	// Container manifest revisions (active / pending proposals) affect precheck validity (P5-20 #4)
 	mRows, err := q.QueryContext(ctx, `SELECT service_name, revision, status, content_sha256
 FROM delivery_k8s_manifest_revisions
-WHERE env_id=$1 AND status IN ('active','pending')
+WHERE environment_id=$1 AND status IN ('active','pending')
 ORDER BY service_name, revision`, envID)
 	if err != nil {
 		return "", nil, err
@@ -325,7 +322,7 @@ func databaseRevisions(ctx context.Context, tx *sql.Tx, envID string, names []st
 	if len(names) == 0 {
 		return nil, nil
 	}
-	query := `SELECT name,id,revision FROM env_database_connections WHERE env_id=$1 AND name=ANY($2::text[])`
+	query := `SELECT name,id,revision FROM env_database_connections WHERE environment_id=$1 AND name=ANY($2::text[])`
 	if lock {
 		query += " ORDER BY id FOR SHARE"
 	}

@@ -51,7 +51,7 @@ func TestDeleteConfigLabelPostgres(t *testing.T) {
 			check(t, id, "default", 2)
 			var ok bool
 			if err := db.QueryRow(`SELECT count(*)=2 AND bool_and(tag=CASE WHEN revision=1 THEN $3 ELSE 'default' END)
- AND bool_and(actor<>'') FROM config_item_histories WHERE project_id=$1 AND conf_id=$2`, h.EnvID, id, label).Scan(&ok); err != nil || !ok {
+ AND bool_and(actor<>'') FROM config_item_histories WHERE environment_id=$1 AND conf_id=$2`, h.EnvID, id, label).Scan(&ok); err != nil || !ok {
 				t.Error("missing or rewritten history")
 			}
 		}

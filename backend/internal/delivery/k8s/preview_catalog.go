@@ -18,7 +18,7 @@ import (
 	"hiops/internal/store"
 )
 
-const previewRoot = "/environments/{project}/k8s/manifests/{service}/preview"
+const previewRoot = "/environments/{environment}/k8s/manifests/{service}/preview"
 
 func previewCatalogOperation(search string) openapi.OperationOverride {
 	return openapi.OperationOverride{
@@ -61,7 +61,7 @@ func previewBadQuery(w http.ResponseWriter, field string) {
 }
 
 func parsePreviewQuery(w http.ResponseWriter, r *http.Request, actor httpx.Actor, route string) (previewQuery, bool) {
-	q := previewQuery{env: r.PathValue("project"), service: r.PathValue("service")}
+	q := previewQuery{env: r.PathValue("environment"), service: r.PathValue("service")}
 	if !catalogText(q.service) {
 		previewBadQuery(w, "service")
 		return q, false
@@ -155,7 +155,7 @@ const previewVersionScope = `v.status='ready' AND v.product<>'' AND v.product=bt
 func (q *previewQuery) revisionProduct(ctx context.Context, tx *sql.Tx) error {
 	var source string
 	err := tx.QueryRowContext(ctx, `SELECT source_version_id FROM delivery_k8s_manifest_revisions
- WHERE env_id=$1 AND service_name=$2 AND id=$3 AND status IN ($4,$5)
+ WHERE environment_id=$1 AND service_name=$2 AND id=$3 AND status IN ($4,$5)
  AND EXISTS(SELECT FROM env_environments WHERE id=$1)`, q.env, q.service, q.revision, RevisionStatusActive, RevisionStatusSuperseded).Scan(&source)
 	if err != nil || source == "" {
 		return err

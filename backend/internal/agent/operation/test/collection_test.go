@@ -81,7 +81,7 @@ func collectionServer(t *testing.T, work *agentproto.OperationWork, deny string,
 			w.WriteHeader(403)
 			return
 		}
-		reply := agentproto.OperationHeartbeatResponse{Status: "running", CollectionBinding: agentproto.CollectionBinding(work.ID, work.Application, work.Environment, work.User, work.Path)}
+		reply := agentproto.OperationHeartbeatResponse{Status: "running", CollectionBinding: agentproto.CollectionBinding(work.ID, work.Environment, work.User, work.Path)}
 		switch deny {
 		case "revoked":
 			w.WriteHeader(403)
@@ -89,7 +89,7 @@ func collectionServer(t *testing.T, work *agentproto.OperationWork, deny string,
 		case "old-server":
 			reply.CollectionBinding = ""
 		case "wrong-path":
-			reply.CollectionBinding = agentproto.CollectionBinding(work.ID, work.Application, work.Environment, work.User, work.Path+"-changed")
+			reply.CollectionBinding = agentproto.CollectionBinding(work.ID, work.Environment, work.User, work.Path+"-changed")
 		case "canceled":
 			reply.Status = "canceled"
 		}
@@ -104,7 +104,7 @@ func TestCollectionRejectsInvalidScopeBeforeUpload(t *testing.T) {
 		t.Fatal("agent identity unavailable")
 	}
 	root := t.TempDir()
-	dir := filepath.Join(root, "sample", "staging")
+	dir := filepath.Join(root, "staging")
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -137,7 +137,7 @@ func TestCollectionRejectsInvalidScopeBeforeUpload(t *testing.T) {
 			if tc.name == "no-permission" && os.Geteuid() == 0 {
 				t.Skip("root reads files without read permission bits")
 			}
-			work := agentproto.OperationWork{Kind: agentproto.CollectionKind, ID: "target", Lease: strings.Repeat("a", 64), Application: "sample", Environment: "staging", Path: agentproto.CollectionRoot + "/" + tc.file, User: u.Username, Timeout: 120}
+			work := agentproto.OperationWork{Kind: agentproto.CollectionKind, ID: "target", Lease: strings.Repeat("a", 64), Environment: "staging", Path: agentproto.CollectionRoot + "/" + tc.file, User: u.Username, Timeout: 120}
 			switch tc.name {
 			case "other-identity":
 				work.User = "different-test-account"
@@ -171,7 +171,7 @@ func TestCollectionReadsAnyReadableFile(t *testing.T) {
 		t.Fatal("agent identity unavailable")
 	}
 	root, outside := t.TempDir(), t.TempDir()
-	dir := filepath.Join(root, "sample", "staging")
+	dir := filepath.Join(root, "staging")
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -199,7 +199,7 @@ func TestCollectionReadsAnyReadableFile(t *testing.T) {
 		{"colon", "gc-10:00.log", "colon"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			work := agentproto.OperationWork{Kind: agentproto.CollectionKind, ID: "target", Lease: strings.Repeat("d", 64), Application: "sample", Environment: "staging", Path: agentproto.CollectionRoot + "/" + tc.file, User: u.Username, Timeout: 120}
+			work := agentproto.OperationWork{Kind: agentproto.CollectionKind, ID: "target", Lease: strings.Repeat("d", 64), Environment: "staging", Path: agentproto.CollectionRoot + "/" + tc.file, User: u.Username, Timeout: 120}
 			var body []byte
 			server, checks, uploads := collectionServer(t, &work, "", &body)
 			defer server.Close()
@@ -213,7 +213,7 @@ func TestCollectionReadsAnyReadableFile(t *testing.T) {
 }
 
 func TestCollectionWireRejectsAmbiguousFields(t *testing.T) {
-	var w = agentproto.OperationWork{Kind: agentproto.CollectionKind, ID: "target", Lease: strings.Repeat("b", 64), Application: "sample", Environment: "staging", Path: agentproto.CollectionRoot + "/collect/report.txt", User: "sample", Timeout: 120}
+	var w = agentproto.OperationWork{Kind: agentproto.CollectionKind, ID: "target", Lease: strings.Repeat("b", 64), Environment: "staging", Path: agentproto.CollectionRoot + "/collect/report.txt", User: "sample", Timeout: 120}
 	raw, _ := json.Marshal(w)
 	for _, extra := range []string{`,"modelFile":null`, `,"group":""`, `,"credential":"test"`, `,"extra":true`} {
 		body := `{"work":` + strings.TrimSuffix(string(raw), "}") + extra + "}}"
@@ -229,7 +229,7 @@ func TestCollectionOldServerKeepsOriginalLimit(t *testing.T) {
 		t.Fatal("missing test identity")
 	}
 	root := t.TempDir()
-	dir := filepath.Join(root, "fixture", "staging")
+	dir := filepath.Join(root, "staging")
 	if os.MkdirAll(dir, 0700) != nil {
 		t.Fatal("workspace fixture")
 	}
@@ -237,7 +237,7 @@ func TestCollectionOldServerKeepsOriginalLimit(t *testing.T) {
 	if os.WriteFile(file, []byte("sample"), 0600) != nil {
 		t.Fatal("file fixture")
 	}
-	w := agentproto.OperationWork{Kind: agentproto.CollectionKind, ID: "target", Lease: strings.Repeat("c", 64), Application: "fixture", Environment: "staging", User: u.Username, Path: agentproto.CollectionRoot + "/report", Timeout: 120}
+	w := agentproto.OperationWork{Kind: agentproto.CollectionKind, ID: "target", Lease: strings.Repeat("c", 64), Environment: "staging", User: u.Username, Path: agentproto.CollectionRoot + "/report", Timeout: 120}
 	var puts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" {
@@ -245,7 +245,7 @@ func TestCollectionOldServerKeepsOriginalLimit(t *testing.T) {
 				t.Error("missing capability request")
 			}
 			// Exact v1 binding, but no new server capability.
-			_ = json.NewEncoder(out).Encode(agentproto.OperationHeartbeatResponse{Status: "running", CollectionBinding: agentproto.CollectionBinding(w.ID, w.Application, w.Environment, w.User, w.Path)})
+			_ = json.NewEncoder(out).Encode(agentproto.OperationHeartbeatResponse{Status: "running", CollectionBinding: agentproto.CollectionBinding(w.ID, w.Environment, w.User, w.Path)})
 			return
 		}
 		if r.Method != "PUT" || r.Header.Get(agentproto.CollectionStreamHeader) != "" {

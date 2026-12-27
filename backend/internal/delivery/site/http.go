@@ -15,8 +15,8 @@ import (
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Operations: map[string]openapi.OperationOverride{
-			"POST /environments/{project}/site/certificates": {SuccessStatus: "201"},
-			"POST /environments/{project}/site/prechecks":    {SuccessStatus: "201"},
+			"POST /environments/{environment}/site/certificates": {SuccessStatus: "201"},
+			"POST /environments/{environment}/site/prechecks":    {SuccessStatus: "201"},
 		},
 		Name: "delivery_site",
 		Schemas: map[string]any{
@@ -65,19 +65,17 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	// Deployment planning
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
-		Pattern:    "/environments/{project}/site/plan",
+		Pattern:    "/environments/{environment}/site/plan",
 		Permission: perm.PermDeliveryParamRead,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Response:   SitePlanView{}, Summary: "获取现场部署规划、脱敏参数值、自动生成主机参数与证书到期状态",
 	}, s.handleGetSitePlan)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPut,
-		Pattern:    "/environments/{project}/site/plan",
+		Pattern:    "/environments/{environment}/site/plan",
 		Permission: perm.PermDeliveryParamWrite,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "保存现场部署规划与参数取值（按版本参数定义强校验）",
 		Request:    SavePlanRequest{},
@@ -87,10 +85,9 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	// Certificates
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
-		Pattern:    "/environments/{project}/site/certificates",
+		Pattern:    "/environments/{environment}/site/certificates",
 		Permission: perm.PermDeliveryParamRead,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Summary:    "查询现场证书与到期提醒列表", Response: struct {
 			Items []SiteCertificate `json:"items"`
 			Total int               `json:"total"`
@@ -99,10 +96,9 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
-		Pattern:    "/environments/{project}/site/certificates",
+		Pattern:    "/environments/{environment}/site/certificates",
 		Permission: perm.PermDeliveryParamWrite,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "登记或更新现场证书到期信息",
 		Request:    UpsertCertificateRequest{},
@@ -112,10 +108,9 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	// Prechecks
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
-		Pattern:    "/environments/{project}/site/prechecks",
+		Pattern:    "/environments/{environment}/site/prechecks",
 		Permission: perm.PermDeliveryProjectExecute,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "执行部署前预检（逐主机、脚本、参数、连通性与证书检查）",
 		Request:    RunPrecheckRequest{},
@@ -124,20 +119,18 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
-		Pattern:    "/environments/{project}/site/prechecks/latest",
+		Pattern:    "/environments/{environment}/site/prechecks/latest",
 		Permission: perm.PermDeliveryProjectRead,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Summary:    "获取当前环境最近一次部署前预检结果",
 		Response:   PrecheckRun{},
 	}, s.handleGetLatestPrecheck)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
-		Pattern:    "/environments/{project}/site/prechecks/{runId}/items/{itemId}/waive",
+		Pattern:    "/environments/{environment}/site/prechecks/{runId}/items/{itemId}/waive",
 		Permission: perm.PermDeliveryProjectExecute,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "豁免单项失败的部署前预检项（理由选填，记审计）",
 		Request:    WaivePrecheckRequest{},
@@ -147,10 +140,9 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	// Live Inventory Ledger + Running Specs + Drift Check
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
-		Pattern:    "/environments/{project}/site/inventory",
+		Pattern:    "/environments/{environment}/site/inventory",
 		Permission: perm.PermDeliveryProjectRead,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Summary:    "查询现网台账（各服务实例当前版本、制品摘要、运行中规格与检查状态）", Response: struct {
 			Items []LiveInventoryEntry `json:"items"`
 			Total int                  `json:"total"`
@@ -159,24 +151,22 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodGet,
-		Pattern: "/environments/{project}/site/inventory/running-specs", Response: struct {
+		Pattern: "/environments/{environment}/site/inventory/running-specs", Response: struct {
 			Items []map[string]any `json:"items"`
 			Total int              `json:"total"`
 		}{},
 		Permission: perm.PermDeliveryProjectRead,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Summary:    "从现网台账读取各服务运行中的副本数与资源规格",
 	}, s.handleGetRunningSpecs)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodPost,
-		Pattern: "/environments/{project}/site/inventory/acknowledge", Response: struct {
+		Pattern: "/environments/{environment}/site/inventory/acknowledge", Response: struct {
 			Acknowledged int `json:"acknowledged"`
 		}{},
 		Permission: perm.PermDeliveryProjectExecute,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "确认已核对主机的台账外操作记录（B09）",
 		Request:    AcknowledgeExternalEventsRequest{},
@@ -194,7 +184,7 @@ func (s *Service) handleGetSitePlan(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	view, err := s.GetSitePlan(r.Context(), r.PathValue("project"), r.URL.Query().Get("product"), r.URL.Query().Get("versionId"))
+	view, err := s.GetSitePlan(r.Context(), r.PathValue("environment"), r.URL.Query().Get("product"), r.URL.Query().Get("versionId"))
 	if errors.Is(err, errPlanVersionMissing) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, errPlanVersionMissing.Error(), nil)
 		return
@@ -215,7 +205,7 @@ func (s *Service) handleSaveSitePlan(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeLimit(w, r, &req, 2<<20) {
 		return
 	}
-	view, err := s.SaveSitePlan(r.Context(), r.PathValue("project"), req, actor.ID, actor.Name, actorSubj(r))
+	view, err := s.SaveSitePlan(r.Context(), r.PathValue("environment"), req, actor.ID, actor.Name, actorSubj(r))
 	if err != nil {
 		if errors.Is(err, errBindingChanged) {
 			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, "服务规划已更新，请刷新后重试", nil)
@@ -235,7 +225,7 @@ func (s *Service) handleListCertificates(w http.ResponseWriter, r *http.Request)
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	items, err := listCertificates(r.Context(), s.DB, r.PathValue("project"))
+	items, err := listCertificates(r.Context(), s.DB, r.PathValue("environment"))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -263,7 +253,7 @@ func (s *Service) handleUpsertCertificate(w http.ResponseWriter, r *http.Request
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	cert, err := s.UpsertCertificate(r.Context(), r.PathValue("project"), SiteCertificate{
+	cert, err := s.UpsertCertificate(r.Context(), r.PathValue("environment"), SiteCertificate{
 		ID:          in.ID,
 		Name:        in.Name,
 		ServiceName: in.ServiceName,
@@ -290,7 +280,7 @@ func (s *Service) handleRunPrecheck(w http.ResponseWriter, r *http.Request) {
 		httpx.FailField(w, "versionId", "请选择要预检的产品版本")
 		return
 	}
-	run, err := s.RunProjectPrecheck(r.Context(), r.PathValue("project"), strings.TrimSpace(req.VersionID), req.ProjectID, actor.ID, actor.Name, actorSubj(r))
+	run, err := s.RunProjectPrecheck(r.Context(), r.PathValue("environment"), strings.TrimSpace(req.VersionID), req.ProjectID, actor.ID, actor.Name, actorSubj(r))
 	if err != nil {
 		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, httpx.PublicMessage(w, err, "预检未完成，请核对产品版本和环境配置"), nil)
 		return
@@ -302,7 +292,7 @@ func (s *Service) handleGetLatestPrecheck(w http.ResponseWriter, r *http.Request
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	run, err := s.GetLatestProjectPrecheck(r.Context(), r.PathValue("project"), r.URL.Query().Get("versionId"), r.URL.Query().Get("projectId"))
+	run, err := s.GetLatestProjectPrecheck(r.Context(), r.PathValue("environment"), r.URL.Query().Get("versionId"), r.URL.Query().Get("projectId"))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "尚未执行部署前预检", nil)
 		return
@@ -323,7 +313,7 @@ func (s *Service) handleWaivePrecheckItem(w http.ResponseWriter, r *http.Request
 	if !httpx.DecodeLimit(w, r, &req, 64<<10) {
 		return
 	}
-	run, err := s.WaivePrecheckItem(r.Context(), r.PathValue("project"), r.PathValue("runId"), r.PathValue("itemId"), req.Reason, actor.ID, actor.Name, actorSubj(r))
+	run, err := s.WaivePrecheckItem(r.Context(), r.PathValue("environment"), r.PathValue("runId"), r.PathValue("itemId"), req.Reason, actor.ID, actor.Name, actorSubj(r))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "预检记录不存在", nil)
 		return
@@ -339,7 +329,7 @@ func (s *Service) handleListInventory(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	items, err := s.ListLiveInventory(r.Context(), r.PathValue("project"), r.URL.Query().Get("product"), r.URL.Query().Get("serviceName"))
+	items, err := s.ListLiveInventory(r.Context(), r.PathValue("environment"), r.URL.Query().Get("product"), r.URL.Query().Get("serviceName"))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -351,7 +341,7 @@ func (s *Service) handleGetRunningSpecs(w http.ResponseWriter, r *http.Request) 
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	items, err := s.GetRunningSpecs(r.Context(), r.PathValue("project"), r.URL.Query().Get("product"))
+	items, err := s.GetRunningSpecs(r.Context(), r.PathValue("environment"), r.URL.Query().Get("product"))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -372,7 +362,7 @@ func (s *Service) handleAcknowledgeExternalEvents(w http.ResponseWriter, r *http
 		httpx.FailField(w, "targetKey", "目标主机不能为空")
 		return
 	}
-	n, err := s.AcknowledgeExternalEvents(r.Context(), r.PathValue("project"), req.TargetKey, actor.ID, actor.Name, actorSubj(r))
+	n, err := s.AcknowledgeExternalEvents(r.Context(), r.PathValue("environment"), req.TargetKey, actor.ID, actor.Name, actorSubj(r))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

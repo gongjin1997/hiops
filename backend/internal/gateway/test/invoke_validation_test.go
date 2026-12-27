@@ -7,9 +7,9 @@ import (
 
 func TestGatewayBatchAndInvokeFieldsPostgres(t *testing.T) {
 	h := newGatewayFixture(t)
-	if _, err := h.db.Exec(`INSERT INTO gateway_rules(id,project_id,rule_kind,name,upstream_alias,method,fixed_path,strict_query_keys)
+	if _, err := h.db.Exec(`INSERT INTO gateway_rules(id,environment_id,rule_kind,name,upstream_alias,method,fixed_path,strict_query_keys)
  VALUES ('sample','main','api','查询样例','demo68','GET','/orders',true);
- INSERT INTO gateway_rules(id,project_id,rule_kind,name,upstream_alias,method,fixed_path,parameters)
+ INSERT INTO gateway_rules(id,environment_id,rule_kind,name,upstream_alias,method,fixed_path,parameters)
  VALUES ('bad-map','main','api','旧参数样例','demo68','GET','/orders','[{"type":"private-marker"}]')`); err != nil {
 		t.Fatal(err)
 	}

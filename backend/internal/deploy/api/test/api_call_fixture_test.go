@@ -137,7 +137,7 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		}
 		return singleAPI(arg(1) == "token-id")
 	case has("FROM env_environments"):
-		if arg(1) != apiEnv || c.locked && has("maintenance_readonly") {
+		if arg(1) != apiEnv {
 			return none, nil
 		}
 		return singleAPI(c.envName, c.envClass)
@@ -265,12 +265,12 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 			return none, nil
 		}
 		return singleAPI(target.Status, target.ExternalRef)
-	case has("SELECT id FROM exec_runs WHERE env_id=$1 AND idempotency_key IN ($2,$3) LIMIT 1"):
+	case has("SELECT id FROM exec_runs WHERE environment_id=$1 AND idempotency_key IN ($2,$3) LIMIT 1"):
 		if arg(1) == r.EnvID && (arg(2) == r.IdempotencyKey || arg(3) == r.IdempotencyKey) {
 			return singleAPI(r.ID)
 		}
 		return none, nil
-	case has("SELECT id FROM exec_runs WHERE env_id=$1 AND idempotency_key=$2"):
+	case has("SELECT id FROM exec_runs WHERE environment_id=$1 AND idempotency_key=$2"):
 		if arg(1) == r.EnvID && arg(2) == r.IdempotencyKey {
 			return singleAPI(r.ID)
 		}
@@ -278,7 +278,7 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 	case has("WITH released AS (") && has("DELETE FROM exec_target_locks"):
 		// API steps have no instance locks. Still require the correct owner.
 		return singleAPI(arg(1) == r.ID)
-	case has("SELECT env_id FROM exec_runs"):
+	case has("SELECT environment_id FROM exec_runs"):
 		return singleAPI(r.EnvID)
 	// Both admission and retry return the same columns as a later read.
 	case has("RETURNING ") && (has("INSERT INTO exec_runs(") || has("UPDATE exec_runs SET status=$2,error_count=0")):
@@ -296,7 +296,7 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		if arg(1) == "read-error" || c.failCompletedRead && r.Status == execution.StatusSucceeded {
 			return nil, errors.New(testMarker)
 		}
-		if arg(1) != r.ID || has("AND env_id=$2") && arg(2) != r.EnvID {
+		if arg(1) != r.ID || has("AND environment_id=$2") && arg(2) != r.EnvID {
 			return none, nil
 		}
 		inputs := []byte(r.Inputs)

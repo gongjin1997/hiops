@@ -181,10 +181,10 @@ func assertGatewayManageDocContracts(t *testing.T, label string, doc openapi.Doc
 		respRef       string
 	}
 	wants := []routeExpect{
-		{"post", "/environments/{project}/gateway/routers", "postEnvironmentsProjectGatewayRouters", "201", "#/components/schemas/RouterInput", "#/components/schemas/UnifiedRouterView"},
-		{"put", "/environments/{project}/gateway/routers/{id}", "putEnvironmentsProjectGatewayRoutersId", "200", "#/components/schemas/RouterInput", "#/components/schemas/UnifiedRouterView"},
-		{"post", "/environments/{project}/gateway/upstreams", "postEnvironmentsProjectGatewayUpstreams", "201", "#/components/schemas/UpstreamInput", "#/components/schemas/Upstream"},
-		{"put", "/environments/{project}/gateway/upstreams/{id}", "putEnvironmentsProjectGatewayUpstreamsId", "200", "#/components/schemas/UpstreamUpdateInput", "#/components/schemas/Upstream"},
+		{"post", "/environments/{environment}/gateway/routers", "postEnvironmentsEnvironmentGatewayRouters", "201", "#/components/schemas/RouterInput", "#/components/schemas/UnifiedRouterView"},
+		{"put", "/environments/{environment}/gateway/routers/{id}", "putEnvironmentsEnvironmentGatewayRoutersId", "200", "#/components/schemas/RouterInput", "#/components/schemas/UnifiedRouterView"},
+		{"post", "/environments/{environment}/gateway/upstreams", "postEnvironmentsEnvironmentGatewayUpstreams", "201", "#/components/schemas/UpstreamInput", "#/components/schemas/Upstream"},
+		{"put", "/environments/{environment}/gateway/upstreams/{id}", "putEnvironmentsEnvironmentGatewayUpstreamsId", "200", "#/components/schemas/UpstreamUpdateInput", "#/components/schemas/Upstream"},
 	}
 	for _, w := range wants {
 		item, ok := doc.Paths[w.path]
@@ -290,10 +290,10 @@ func TestGatewayManageOpenAPIOfflineAndRuntimeContracts(t *testing.T) {
 	doc, specs := app.CollectOpenAPIWithSpecs()
 	matchFour := func(spec httpx.RouteSpec) bool {
 		return (spec.Method == http.MethodPost || spec.Method == http.MethodPut) &&
-			(spec.Pattern == "/environments/{project}/gateway/routers" ||
-				spec.Pattern == "/environments/{project}/gateway/routers/{id}" ||
-				spec.Pattern == "/environments/{project}/gateway/upstreams" ||
-				spec.Pattern == "/environments/{project}/gateway/upstreams/{id}")
+			(spec.Pattern == "/environments/{environment}/gateway/routers" ||
+				spec.Pattern == "/environments/{environment}/gateway/routers/{id}" ||
+				spec.Pattern == "/environments/{environment}/gateway/upstreams" ||
+				spec.Pattern == "/environments/{environment}/gateway/upstreams/{id}")
 	}
 	matched := 0
 	for _, s := range specs {

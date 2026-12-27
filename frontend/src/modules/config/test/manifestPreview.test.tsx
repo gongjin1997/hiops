@@ -23,8 +23,7 @@ const revision: K8sManifestRevision = {
   contentSha256: '',
   createdAt: '',
 }
-const path =
-  '/api/v1/environments/lab/k8s/manifests/' + encodeURIComponent(service) + '/preview'
+const path = '/api/v1/environments/lab/k8s/manifests/' + encodeURIComponent(service) + '/preview'
 const answer = {
   objects: [
     {
@@ -114,7 +113,8 @@ beforeEach(() => {
     const u = new URL(uri, 'http://localhost')
     if (u.pathname === path + '/versions') return Response.json({ items: [version] })
     if (u.pathname === path + '/snapshots') return Response.json({ items: [] })
-    if (u.pathname === '/api/v1/system/product-versions/v1') return Response.json({
+    if (u.pathname === '/api/v1/system/product-versions/v1')
+      return Response.json({
         ...version,
         services: [{ name: service, deployMode: 'container' }],
       })

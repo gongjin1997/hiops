@@ -52,7 +52,7 @@ func validCollectionWork(w *agentproto.OperationWork) bool {
 		return false
 	}
 	return transport.SafeComponent(w.ID, 128) && transport.LowercaseDigest(w.Lease) &&
-		transport.SafeComponent(w.Application, 128) && transport.SafeComponent(w.Environment, 128) &&
+		transport.SafeComponent(w.Environment, 128) &&
 		agentproto.ValidCollectionUser(w.User) && agentproto.ValidCollectionSelection(w.Path, w.Collection, true) && w.Timeout > 0 && w.Timeout <= 120 &&
 		w.StageArtifact == nil && w.ServiceCheck == nil && w.Parameters == nil &&
 		w.ScriptDigest == "" && w.ScriptType == "" && w.Group == "" && w.Mode == 0 && !w.Backup && w.Size == 0 && w.SHA256 == ""
@@ -84,7 +84,7 @@ func (a *Runner) collectScopedFile(ctx context.Context, w *agentproto.OperationW
 	var ack agentproto.OperationHeartbeatResponse
 	err = json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&ack)
 	res.Body.Close()
-	if err != nil || ack.Status != "running" || ack.CollectionBinding != agentproto.CollectionReadBinding(w.ID, w.Application, w.Environment, account, w.Path, w.Collection) || ctx.Err() != nil {
+	if err != nil || ack.Status != "running" || ack.CollectionBinding != agentproto.CollectionReadBinding(w.ID, w.Environment, account, w.Path, w.Collection) || ctx.Err() != nil {
 		return errCollectionScope
 	}
 	// A pre-upgrade server only returns the original read binding. Never
@@ -115,7 +115,7 @@ func (a *Runner) collectScopedFile(ctx context.Context, w *agentproto.OperationW
 
 // collectionFile maps the work to a local path. A registered directory is
 // used as given, anywhere on the host. A workspace path maps below the
-// exchange area as <exchange>/<application>/<environment>/<file>.
+// exchange area as <exchange>/<environment>/<file>.
 func (a *Runner) collectionFile(w *agentproto.OperationWork) (string, error) {
 	if w.Collection != nil && w.Collection.DirectoryID != "" {
 		if !agentproto.ValidCollectionDirectory(w.Collection.Root) || !agentproto.ValidCollectionRelative(w.Path) {
@@ -133,7 +133,7 @@ func (a *Runner) collectionFile(w *agentproto.OperationWork) (string, error) {
 	if !filepath.IsAbs(base) {
 		return "", errCollectionMissing
 	}
-	return filepath.Join(base, w.Application, w.Environment, strings.TrimPrefix(w.Path, agentproto.CollectionRoot+"/")), nil
+	return filepath.Join(base, w.Environment, strings.TrimPrefix(w.Path, agentproto.CollectionRoot+"/")), nil
 }
 
 // uploadCollection sends the selected part of a file and its digest. A lost

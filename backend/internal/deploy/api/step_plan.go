@@ -4,9 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -53,7 +53,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 		known[d.Type] = listedStep(d)
 	}
 	var fields httpx.FieldErrors
-	env := r.PathValue("project")
+	env := r.PathValue("environment")
 	var databases map[string]bool
 	for i := range steps {
 		st := &steps[i]
@@ -90,7 +90,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 		}
 		if hoststep.Fields(st.Type) != nil {
 			c.actionInput(e, c.definitions)
-			if _, set := st.Config["password"]; set || st.sealedPassword != "" {
+			if _, set := st.Config["password"]; set || st.passwordRef != "" {
 				switch {
 				case c.component:
 					e.config("password", "组件不能保存或复用口令，请插入普通模板后设置")
@@ -553,7 +553,7 @@ func (c stepContext) actionInput(e stepErrors, group []TemplateParam) (contract.
 		e.add("policy.failureTolerancePercent", "主机操作需逐台核对，不能设置失败容忍比例")
 	}
 	hosts := c.hosts(e, st.Config["hosts"])
-	point := hostaction.Input(st.Type, st.Config, st.sealedPassword != "", resolve, e.config)
+	point := hostaction.Input(st.Type, st.Config, st.passwordRef != "", resolve, e.config)
 	if !e.fields.Any() && point != nil {
 		// Validation of a reference does not invent a host. Compile after
 		// resolution or for an already concrete selection.
@@ -599,10 +599,14 @@ func (c stepContext) prepareHost(e stepErrors, group []TemplateParam, tpl Templa
 	if p.Timeout == 0 {
 		p.Timeout = 300
 	}
-	if st.sealedPassword != "" {
-		p.CredentialOwner = hostOwner(c.env, c.app, tpl.ID, *st)
-		p.Password, err = base64.StdEncoding.DecodeString(st.sealedPassword)
-		if keyring.ValidateRequiredCredentialKey(c.key) != nil || err != nil || len(p.Password) == 0 {
+	if st.passwordRef != "" {
+		digest := stepDigest(*st)
+		p.CredentialOwner = PasswordOwner(c.env, tpl.ID, digest)
+		err := c.db.QueryRowContext(c.ctx, `SELECT sealed FROM deploy_template_passwords WHERE id=$1 AND template_id=$2 AND step_digest=$3`, st.passwordRef, tpl.ID, digest).Scan(&p.Password)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if keyring.ValidateRequiredCredentialKey(c.key) != nil || err != nil {
 			e.config("password", "原口令不可用，请核对密钥并重新设置")
 			return nil, nil
 		}

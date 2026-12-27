@@ -30,7 +30,7 @@ func (s *Service) RegisterScheduledTasks(r *scheduler.Runner) error {
 		Name:         KindExecutionAdvance,
 		PollInterval: cfg.PollInterval,
 		Lease:        30 * time.Second,
-		ReadyQuery: `SELECT env_id FROM exec_runs
+		ReadyQuery: `SELECT environment_id FROM exec_runs
  WHERE status IN ('pending','running','unconfirmed') AND due <= statement_timestamp()`,
 		Run: func(ctx context.Context, envID string) (bool, error) {
 			n, err := s.AdvanceWithBurst(ctx, envID)
@@ -64,12 +64,12 @@ type dueRun struct{ id, envID string }
 // Listing returns candidates, not a lease. Do not hold a database
 // connection while workers start, especially on small connection pools.
 func (s *Service) dueRuns(ctx context.Context, envID string, limit int, seen []string) ([]dueRun, error) {
-	query := `SELECT id, env_id FROM exec_runs
+	query := `SELECT id, environment_id FROM exec_runs
  WHERE status IN ('pending','running','unconfirmed') AND due <= statement_timestamp()`
 	args := []any{limit}
 	if envID != "" {
 		args = append(args, envID)
-		query += " AND env_id=$2"
+		query += " AND environment_id=$2"
 	}
 	if len(seen) > 0 {
 		args = append(args, pq.StringArray(seen))
@@ -164,7 +164,7 @@ func claimDueRunTx(ctx context.Context, tx *sql.Tx, envID, runID string) (Run, e
 		return Run{}, errRunNotClaimed
 	}
 	run, err := scanRun(tx.QueryRowContext(ctx, `SELECT `+runColumns+` FROM exec_runs
- WHERE id=$1 AND env_id=$2 AND status IN ('pending','running','unconfirmed')
+ WHERE id=$1 AND environment_id=$2 AND status IN ('pending','running','unconfirmed')
  AND due <= statement_timestamp() FOR UPDATE SKIP LOCKED`, runID, envID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Run{}, errRunNotClaimed

@@ -16,13 +16,13 @@ import (
 func snapshotFixture(t *testing.T) (*sampleproduct.ClusterHarness, *sampleproduct.ClusterHarness, string) {
 	t.Helper()
 	admin, h, role := catalogFixture(t)
-	catalogExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,param_snapshot_id,created_at)
+	catalogExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,param_snapshot_id,created_at)
  SELECT 'p-'||lpad(n::text,3,'0'),$1,CASE WHEN n=1 THEN 'End %_Project' WHEN n=2 THEN 'End OtherProject' WHEN n=3 THEN '测试工程' ELSE 'project '||n END,
  'sample','deploy','planned','snap-'||lpad(n::text,3,'0'),'2026-01-01 10:00:00+00'::timestamptz+(n/20)*interval '1 microsecond'
  FROM generate_series(1,221) n`, h.EnvID)
-	catalogExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,param_snapshot_id)
+	catalogExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,param_snapshot_id)
  SELECT 'foreign-'||n,'main','outside-'||n,'sample','deploy','planned','foreign-ref-'||n FROM generate_series(1,225) n`)
-	catalogExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,param_snapshot_id) VALUES
+	catalogExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,param_snapshot_id) VALUES
  ('different',$1,'other product','other','deploy','planned','different-snapshot'),
  ('empty',$1,'absent','sample','deploy','draft',''),
  ('missing',$1,'broken','sample','deploy','planned','dangling'),
@@ -164,9 +164,9 @@ func TestPreviewSnapshotsAccessPostgres(t *testing.T) {
 	anon := *h
 	anon.AdminCookie, anon.CSRFCookie = nil, nil
 	catalogGET(t, &anon, path, 401, nil)
-	catalogExec(t, h.DB, `DELETE FROM iam_memberships WHERE project_id=$1 AND user_id=(SELECT id FROM iam_users WHERE username='admin')`, h.EnvID)
+	catalogExec(t, h.DB, `DELETE FROM iam_memberships WHERE environment_id=$1 AND user_id=(SELECT id FROM iam_users WHERE username='admin')`, h.EnvID)
 	catalogGET(t, admin, path, 403, nil)
-	catalogExec(t, h.DB, `INSERT INTO iam_memberships(project_id,user_id,level,role) SELECT $1,id,'read','viewer' FROM iam_users WHERE username='admin'`, h.EnvID)
+	catalogExec(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,level,role) SELECT $1,id,'read','viewer' FROM iam_users WHERE username='admin'`, h.EnvID)
 	catalogGET(t, admin, path, 200, nil)
 	catalogGET(t, admin, path+"&cursor="+c, 400, nil)
 	catalogGET(t, h, strings.Replace(path, "v-001", "v-002", 1)+"&cursor="+c, 400, nil)
@@ -203,7 +203,7 @@ func TestPreviewSnapshotsQueryPostgres(t *testing.T) {
 
 func TestPreviewSnapshotsMetadataPostgres(t *testing.T) {
 	db, mux := minimalPreviewCatalog(t)
-	catalogExec(t, db, `CREATE TABLE delivery_v2_projects(id text,name text,env_id text,product text,param_snapshot_id text,created_at timestamptz);
+	catalogExec(t, db, `CREATE TABLE delivery_v2_projects(id text,name text,environment_id text,product text,param_snapshot_id text,created_at timestamptz);
  CREATE TABLE delivery_v2_param_snapshots(id text,project_id text);
  INSERT INTO delivery_v2_projects VALUES ('p1','a','one','sample','s1',now()),('p2','b','one','sample','s2',now());
  INSERT INTO delivery_v2_param_snapshots VALUES ('s1','p1'),('s2','p2');
@@ -224,6 +224,6 @@ func TestPreviewSnapshotsMetadataPostgres(t *testing.T) {
 }
 
 func TestPreviewSnapshotsContractPostgres(t *testing.T) {
-	checkCatalogContract(t, "/environments/{project}/k8s/manifests/{service}/preview/snapshots", "ManifestPreviewSnapshots", "ManifestPreviewSnapshot", []string{"projectId", "name", "envId", "product", "paramSnapshotId"}, []string{"revisionId", "versionId"})
+	checkCatalogContract(t, "/environments/{environment}/k8s/manifests/{service}/preview/snapshots", "ManifestPreviewSnapshots", "ManifestPreviewSnapshot", []string{"projectId", "name", "envId", "product", "paramSnapshotId"}, []string{"revisionId", "versionId"})
 	t.Log("evidence live and offline snapshot contract and original preview route")
 }

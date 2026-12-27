@@ -59,14 +59,13 @@ describe('assets/util', () => {
   })
 })
 
-it('签发响应只转换为节点可读的九字段票据', () => {
+it('签发响应只转换为节点可读的八字段票据', () => {
   const origin = 'https://ops.example.com'
   const record = {
     id: 'enrollment',
     nodeId: 'node',
     name: 'host',
     address: '192.0.2.15',
-    environment: 'staging',
     expiresAt: '2099-12-31T23:00:00Z',
     token: 'x'.repeat(48),
   }

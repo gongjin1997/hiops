@@ -12,18 +12,18 @@ func TestNodeMaintenanceIncidentEpisodesPostgres(t *testing.T) {
 	env, db := u01CreateEnv(t, h, "maintenance-notices")
 	ctx := t.Context()
 	svc := h.Server.ObserveService()
-	u01Exec(t, h.DB, `INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen,host_asset_id)
- SELECT n,$1,n,CASE WHEN n='legacy' THEN '192.0.2.12' ELSE '192.0.2.11' END,'staging','test-'||n,now()-interval '1 hour',
+	u01Exec(t, h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id)
+ SELECT n,$1,n,CASE WHEN n='legacy' THEN '192.0.2.12' ELSE '192.0.2.11' END,'test-'||n,now()-interval '1 hour',
  CASE WHEN n IN ('first','second') THEN 'asset' ELSE '' END FROM unnest(ARRAY['first','second','linked','legacy','same-name','new']) n`, env)
-	u01Exec(t, h.DB, `INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen,host_asset_id)
- VALUES ('unrelated',$1,'foreign','192.0.2.11','staging','test-unrelated',now()-interval '1 hour','asset')`, h.EnvID)
+	u01Exec(t, h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id)
+ VALUES ('unrelated',$1,'foreign','192.0.2.11','test-unrelated',now()-interval '1 hour','asset')`, h.EnvID)
 	u01Exec(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES
  ('cmdb_host_t','asset','{"id":"asset","host_name":"host","lifecycle_status":"active"}'),
  ('cmdb_host_t','direct','{"id":"direct","go_node_id":"linked","lifecycle_status":"maintenance"}'),
  ('cmdb_host_t','older','{"id":"older","host_name":"LEGACY","host_innerip":"192.0.2.12","lifecycle_status":"maintenance"}'),
  ('cmdb_host_t','different','{"id":"different","host_name":"same-name","host_innerip":"192.0.2.99","lifecycle_status":"maintenance"}'),
  ('cmdb_host_t','replacement','{"id":"replacement","go_node_id":"old","host_name":"new","host_innerip":"192.0.2.11","lifecycle_status":"maintenance"}')`)
-	u01Exec(t, h.DB, `INSERT INTO observe_api_minute_stats(project_id,minute,route,calls,client_errors,server_errors,elapsed_us,max_us)
+	u01Exec(t, h.DB, `INSERT INTO observe_api_minute_stats(environment_id,minute,route,calls,client_errors,server_errors,elapsed_us,max_us)
  VALUES ($1,now(),'fixture',5,0,3,12,4)`, env)
 	syncEnv := func(env string) {
 		t.Helper()
@@ -35,7 +35,7 @@ func TestNodeMaintenanceIncidentEpisodesPostgres(t *testing.T) {
 		t.Helper()
 		var found, open int
 		if err := h.DB.QueryRow(`SELECT count(*),count(*) FILTER(WHERE source_resolved_at IS NULL) FROM observe_incidents
- WHERE project_id=$1 AND kind='node' AND source_id=$2`, env, id).Scan(&found, &open); err != nil || found != total || open != active {
+ WHERE environment_id=$1 AND kind='node' AND source_id=$2`, env, id).Scan(&found, &open); err != nil || found != total || open != active {
 			t.Errorf("node %s: episodes=%d active=%d want %d/%d: %v", id, found, open, total, active, err)
 		}
 	}
@@ -56,11 +56,11 @@ func TestNodeMaintenanceIncidentEpisodesPostgres(t *testing.T) {
 	}
 	var reason string
 	if err := h.DB.QueryRow(`SELECT h.reason FROM observe_incident_histories h JOIN observe_incidents i ON i.id=h.incident
- WHERE i.project_id=$1 AND i.kind='node' AND i.source_id='first' AND h.action='resolve'`, env).Scan(&reason); err != nil || !strings.Contains(reason, "维护") {
+ WHERE i.environment_id=$1 AND i.kind='node' AND i.source_id='first' AND h.action='resolve'`, env).Scan(&reason); err != nil || !strings.Contains(reason, "维护") {
 		t.Errorf("must explain suppression without claiming recovery: %q %v", reason, err)
 	}
 	var count int
-	if err := h.DB.QueryRow(`SELECT count(*) FROM observe_incidents WHERE project_id=$1 AND kind='api' AND source_resolved_at IS NULL`, env).Scan(&count); err != nil || count != 1 {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM observe_incidents WHERE environment_id=$1 AND kind='api' AND source_resolved_at IS NULL`, env).Scan(&count); err != nil || count != 1 {
 		t.Errorf("other incident changed: %d %v", count, err)
 	}
 	u01Exec(t, h.DB, `UPDATE node_agents SET last_seen=now() WHERE id='second'`)

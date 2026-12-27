@@ -144,6 +144,7 @@ export function EnvironmentsPage() {
         <div className="flex flex-wrap items-center gap-2">
           <NameLink to={`/console/admin/environments/${enc(r.id)}/basic`}>{r.name}</NameLink>
           {r.selected && <Tag>{E.currentDefault}</Tag>}
+          {r.maintenanceReadOnly && <StatusTag tone="warning">{E.maintenance.on}</StatusTag>}
         </div>
       ),
     },

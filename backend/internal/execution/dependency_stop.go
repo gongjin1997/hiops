@@ -58,7 +58,7 @@ func (d *dependencyStops) writeTx(ctx context.Context, tx *sql.Tx, runID, envID 
  FROM stopped s WHERE t.step_id=s.id AND t.run_id=$1 AND t.status='pending'
  RETURNING 1
  ), logged AS (
- INSERT INTO exec_events(run_id,env_id,step_id,target_id,event_type,status,message,payload_json)
+ INSERT INTO exec_events(run_id,environment_id,step_id,target_id,event_type,status,message,payload_json)
  SELECT $1,$5,id,'','step.cancelled','cancelled',reason,'{}'::jsonb FROM stopped ORDER BY ord
  RETURNING 1
  ) SELECT (SELECT count(*) FROM stopped),(SELECT count(*) FROM closed),(SELECT count(*) FROM logged)`,

@@ -82,7 +82,6 @@ async function main() {
     const P = "/environments/" + env.id;
     const node = await req(P + "/nodes", "POST", {
       name: "release-local-" + stamp,
-      environment: "staging",
       address: "127.0.0.1",
     });
     const tokenFile = path.join(tokenDir, "agent.token");
@@ -125,7 +124,6 @@ async function main() {
     }
     const baseCfg = await req(P + "/configs", "POST", {
       name: "staging-base-" + stamp,
-      environment: "staging",
       content: JSON.stringify({ environment: "staging", logLevel: "info" }),
     });
 
@@ -146,7 +144,6 @@ async function main() {
         {
           name,
           application: "rc-" + stamp,
-          environment: "staging",
           artifactId: artifacts[version].id,
           configVersionId: baseCfg.versionId,
           nodeIds: [node.id],
@@ -175,7 +172,6 @@ async function main() {
 
     const config = await req(P + "/configs", "POST", {
       name: "check-" + stamp,
-      environment: "staging",
       content: "REV=1",
     });
     const revision = await req(P + "/configs/" + config.id, "PUT", {

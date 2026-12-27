@@ -81,7 +81,7 @@ func insertRunTx(ctx context.Context, tx *sql.Tx, runID string, req CreateRunReq
 	policyJSON, _ := json.Marshal(req.Policy)
 	deadline := deadlineAfter(time.Now().UTC(), req.Policy.OverallTimeoutSeconds)
 	run, err := scanRun(tx.QueryRowContext(ctx, `INSERT INTO exec_runs(
- id, env_id, kind, name, service_name, source_ref, parent_run_id,
+ id, environment_id, kind, name, service_name, source_ref, parent_run_id,
  actor, actor_type, status, policy_json, inputs_json, idempotency_key, deadline, due
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now()) RETURNING `+runColumns,
 		runID, req.EnvID, req.Kind, req.Name, req.ServiceName, req.SourceRef, req.ParentRunID,

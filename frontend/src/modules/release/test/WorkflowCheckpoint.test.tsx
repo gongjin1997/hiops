@@ -137,7 +137,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   for (const call of calls) {
-    if (call.method === 'POST') expect(call.path).toBe(endpoint + '/actions')
+    if (call.method === 'POST') expect(call.path).toMatch(/\/actions\/(approve|reject)$/)
     else {
       expect(call.method).toBe('GET')
       expect([endpoint, endpoint.replace('/a/', '/b/')]).toContain(call.path)
@@ -182,7 +182,8 @@ it.each(['approve', 'reject'] as const)(
     await pick(L[action])
     submit(why, L[action])
     await screen.findByText((action === 'approve' ? L.approved : L.rejected) + ' second')
-    expect(posts().map((c) => c.body)).toEqual([{ action, key: 'second', reason: why }])
+    expect(posts().map((c) => c.path)).toEqual([endpoint + '/actions/' + action])
+    expect(posts().map((c) => c.body)).toEqual([{ key: 'second', reason: why }])
     expect(calls.map((c) => c.method)).toEqual(['GET', 'POST', 'GET'])
     expect(screen.getAllByRole('button', { name: L.approve })).toHaveLength(1)
     expect(document.body.textContent).toContain(why)
@@ -323,7 +324,8 @@ it('检查点理由选填（F-13）：留空可直接通过并回读确认，提
   expect(dialog.queryByText(/至少 3 字节/)).toBeNull()
   fireEvent.click(dialog.getByRole('button', { name: L.approve }))
   await screen.findByText(L.approved + ' second')
-  expect(posts().map((c) => c.body)).toEqual([{ action: 'approve', key: 'second', reason: '' }])
+  expect(posts().map((c) => c.path)).toEqual([endpoint + '/actions/approve'])
+  expect(posts().map((c) => c.body)).toEqual([{ key: 'second', reason: '' }])
 })
 
 it('无失败/跳过步骤时不显示重试与续跑，终止中隐藏终止按钮，32 位关联发布编号截断显示并保留完整链接', async () => {

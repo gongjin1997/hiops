@@ -51,7 +51,7 @@ func TestPrecheckParameterSnapshotPostgres(t *testing.T) {
 		}
 	}
 	r, err := tx.ExecContext(ctx, `UPDATE delivery_site_param_values SET value_text='invalid-port', updated_at=now()
- WHERE env_id=$1 AND product=$2 AND param_key='SERVICE_PORT_BASE'`, h.EnvID, pv.Product)
+ WHERE environment_id=$1 AND product=$2 AND param_key='SERVICE_PORT_BASE'`, h.EnvID, pv.Product)
 	if err != nil {
 		t.Fatal(err)
 	}

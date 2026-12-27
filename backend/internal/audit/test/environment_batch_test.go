@@ -14,14 +14,7 @@ import (
 
 func TestAuditEnvironmentBatchPostgres(t *testing.T) {
 	ctx := t.Context()
-	db := testkit.Postgres(t)
-	if _, err := db.Exec(`CREATE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'immutable'; END $$;
- CREATE TABLE iam_users(id text PRIMARY KEY,name text,username text);` + audit.UnifiedAuditSchema + audit.SignKeyIDSchema); err != nil {
-		t.Fatal(err)
-	}
-	if err := audit.RefreshPartitionState(ctx, db); err != nil {
-		t.Fatal(err)
-	}
+	db := testkit.Platform(t)
 	signer, err := audit.ParseAuditSigner("test-only-audit-batch-0123456789abcdef", false, "")
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +50,7 @@ func TestAuditEnvironmentBatchPostgres(t *testing.T) {
 		return httpx.Actor{ID: "reader", Role: "admin", IsAdmin: true}, true
 	}}
 	req := httptest.NewRequest(http.MethodGet, "/audit-logs?limit=20", nil)
-	req.SetPathValue("project", "main")
+	req.SetPathValue("environment", "main")
 	rec := httptest.NewRecorder()
 	svc.ListEnvAuditLogs(rec, req)
 	var page struct{ Items []audit.UnifiedAuditEntry }
@@ -88,35 +81,18 @@ func TestAuditEnvironmentBatchPostgres(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events`).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("failed batch left a partial result: %d, %v", n, err)
 	}
-	// Older entries rely on per-event conflict handling during replay.
-	events[1].ResourceID = "legacy"
-	events[0].LegacyRef = "import-1"
-	events[1].LegacyRef = "import-2"
-	for range 2 {
-		if err := write(events, true); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events`).Scan(&n); err != nil || n != 4 {
-		t.Fatalf("unexpected replay count: %d, %v", n, err)
-	}
 }
 
 // PostgreSQL can accept a statement but drop a row via a BEFORE trigger.
 // Current writes must acknowledge every event, including COPY flushes.
-// Legacy import keeps its explicit ON CONFLICT replay contract.
 func TestAuditInsertCountPostgres(t *testing.T) {
 	ctx := t.Context()
-	db := testkit.Postgres(t)
+	db := testkit.Platform(t)
 	if _, err := db.ExecContext(ctx, `
- CREATE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'immutable'; END $$;`+audit.UnifiedAuditSchema+audit.SignKeyIDSchema+`
  CREATE FUNCTION skip_audit_test() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN IF NEW.resource_id='skip' THEN RETURN NULL; END IF; RETURN NEW; END $$;
  CREATE TRIGGER test_skip BEFORE INSERT ON audit_platform_logs FOR EACH ROW EXECUTE FUNCTION skip_audit_test();
  CREATE TRIGGER test_skip BEFORE INSERT ON audit_env_events FOR EACH ROW EXECUTE FUNCTION skip_audit_test()`); err != nil {
-		t.Fatal(err)
-	}
-	if err := audit.RefreshPartitionState(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	event := audit.Event{ProjectID: "main", Action: "cmdb.host.create", ResourceID: "skip", ActorID: "operator"}
@@ -141,7 +117,6 @@ func TestAuditInsertCountPostgres(t *testing.T) {
 			t.Errorf("missed partial write of %d events", len(events))
 		}
 	}
-	good.LegacyRef = "fixture"
 	for range 2 {
 		if err := audit.RecordPlatform(ctx, db, good); err != nil {
 			t.Fatal(err)
@@ -151,7 +126,7 @@ func TestAuditInsertCountPostgres(t *testing.T) {
 		}
 	}
 	var env, platform int
-	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM audit_env_events),(SELECT count(*) FROM audit_platform_logs)`).Scan(&env, &platform); err != nil || env != 1 || platform != 1 {
+	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM audit_env_events),(SELECT count(*) FROM audit_platform_logs)`).Scan(&env, &platform); err != nil || env != 2 || platform != 2 {
 		t.Fatalf("environment=%d platform=%d err=%v", env, platform, err)
 	}
 }

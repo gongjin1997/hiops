@@ -14,7 +14,6 @@ var confKeyIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 type auditKeyringJSON struct {
 	Active string            `json:"active"`
-	Legacy string            `json:"legacy,omitempty"`
 	Keys   map[string]string `json:"keys"`
 }
 
@@ -48,7 +47,7 @@ func composeCredentialKeySpec(activeRaw, prevRaw, activeID, prevID string) (stri
 		return activeRaw, nil
 	}
 	if prevRaw == "" {
-		return keyring.EncodeSpec(activeID, map[string]string{activeID: activeRaw}, activeID)
+		return keyring.EncodeSpec(activeID, map[string]string{activeID: activeRaw})
 	}
 	if strings.HasPrefix(prevRaw, "{") {
 		return "", errors.New("security.credential_key_previous_file 必须为单个 64 位十六进制密钥，不能嵌套密钥环 JSON")
@@ -69,7 +68,7 @@ func composeCredentialKeySpec(activeRaw, prevRaw, activeID, prevID string) (stri
 	return keyring.EncodeSpec(activeID, map[string]string{
 		prevID:   prevRaw,
 		activeID: activeRaw,
-	}, prevID)
+	})
 }
 
 func composeAuditKeySpec(label, activeRaw, prevRaw, activeID, prevID string) (string, error) {
@@ -102,7 +101,6 @@ func composeAuditKeySpec(label, activeRaw, prevRaw, activeID, prevID string) (st
 		}
 		b, err := json.Marshal(auditKeyringJSON{
 			Active: activeID,
-			Legacy: activeID,
 			Keys:   map[string]string{activeID: activeRaw},
 		})
 		return string(b), err
@@ -128,7 +126,6 @@ func composeAuditKeySpec(label, activeRaw, prevRaw, activeID, prevID string) (st
 	}
 	b, err := json.Marshal(auditKeyringJSON{
 		Active: activeID,
-		Legacy: prevID,
 		Keys: map[string]string{
 			prevID:   prevRaw,
 			activeID: activeRaw,
@@ -145,7 +142,6 @@ func validateAuditKeyringJSON(label, raw string) error {
 		return fmt.Errorf("%s 密钥环 JSON 格式无效（需包含 active 与 keys 字段）", label)
 	}
 	active := strings.TrimSpace(spec.Active)
-	legacy := strings.TrimSpace(spec.Legacy)
 	if active == "" || len(spec.Keys) == 0 {
 		return fmt.Errorf("%s 密钥环缺少 active 或 keys 字段", label)
 	}
@@ -159,11 +155,6 @@ func validateAuditKeyringJSON(label, raw string) error {
 	}
 	if _, ok := spec.Keys[active]; !ok {
 		return fmt.Errorf("%s 当前密钥 %s 不在密钥列表里", label, active)
-	}
-	if legacy != "" {
-		if _, ok := spec.Keys[legacy]; !ok {
-			return fmt.Errorf("%s 旧格式密钥 %s 不在密钥列表里", label, legacy)
-		}
 	}
 	return nil
 }

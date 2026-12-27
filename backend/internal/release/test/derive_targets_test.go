@@ -27,22 +27,22 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,disabled_at,retired_at,host_asset_id)
- SELECT n,'main',n,'staging','192.0.2.1',CASE WHEN n='pending' THEN '' ELSE 'hash-'||n END,
+	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,disabled_at,retired_at,host_asset_id)
+ SELECT n,'main',n,'192.0.2.1',CASE WHEN n='pending' THEN '' ELSE 'hash-'||n END,
  CASE WHEN n='disabled' THEN now() END, CASE WHEN n='retired' THEN now() END,
  CASE WHEN n IN ('maint-a','maint-b') THEN 'host-m' ELSE '' END
  FROM unnest(ARRAY['ready-z','disabled','retired','pending','maint-a','maint-b','ready-a']) n;
- INSERT INTO release_records(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,
+ INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
  artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,requested_by,max_concurrent_downloads,max_concurrent_installs)
- SELECT id,'main',id,app,'staging','pkg-'||v,'pkg',v,'file',repeat('a',64),1,'cfg','',repeat('b',64),state,'deploy','initial-admin',3,1
+ SELECT id,'main',id,app,'pkg-'||v,'pkg',v,'file',repeat('a',64),1,'cfg','',repeat('b',64),state,'deploy','initial-admin',3,1
  FROM (VALUES ('previous','service','1','succeeded'),('current','service','2','succeeded'),('failed','other','2','failed')) r(id,app,v,state);
  INSERT INTO release_tasks(id,release_id,node_id,node_name,status,previous_release_id)
  SELECT r.id||'-'||n,r.id,n,n,r.state,r.prior
  FROM (VALUES (1,'previous','succeeded',NULL),(2,'current','succeeded','previous'),(3,'failed','failed',NULL)) r(seq,id,state,prior)
  CROSS JOIN unnest(ARRAY['ready-z','disabled','retired','pending','maint-a','maint-b','ready-a']) WITH ORDINALITY AS a(n,ord)
  ORDER BY r.seq,ord;
- INSERT INTO release_installations(node_id,application,environment,release_id,task_id,queue_seq)
- SELECT node_id,'service','staging',release_id,id,queue_seq FROM release_tasks WHERE release_id='current'`); err != nil {
+ INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq)
+ SELECT node_id,'service',release_id,id,queue_seq FROM release_tasks WHERE release_id='current'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = env.Exec(`INSERT INTO cmdb_instances(kind,id,payload)
@@ -54,7 +54,7 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = release.ReadReleaseTargets(ctx, tx, "main", "staging", []string{"pending", "maint-a", "maint-b"})
+	_, err = release.ReadReleaseTargets(ctx, tx, "main", []string{"pending", "maint-a", "maint-b"})
 	tx.Rollback()
 	if err == nil || !strings.Contains(err.Error(), "pending（未接入）") || strings.Contains(err.Error(), "maint-") {
 		t.Errorf("new deployment should only reject the pending node: %v", err)

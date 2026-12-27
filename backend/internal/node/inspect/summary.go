@@ -35,12 +35,12 @@ func (i inspection) summary(ctx context.Context, out map[string]any) error {
 	var total, online, active int
 	var observedAt time.Time
 	if err = tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE `+hostref.NodeOnline("n")+`),statement_timestamp()
- FROM node_agents n WHERE project_id=$1`, i.env).Scan(&total, &online, &observedAt); err != nil {
+ FROM node_agents n WHERE environment_id=$1`, i.env).Scan(&total, &online, &observedAt); err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),coalesce(environment,''),last_seen,
+	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),last_seen,
  disabled_at IS NOT NULL,token_hash<>'',`+hostref.NodeRetired("n")+`,`+hostref.AgentRespondingAt("n", "$5::timestamptz")+`
- FROM node_agents n WHERE project_id=$1 AND ($3='' OR (name,id)>($2,$3)) ORDER BY name,id LIMIT $4`, i.env, c.Name, c.Node, summaryPage+1, observedAt)
+ FROM node_agents n WHERE environment_id=$1 AND ($3='' OR (name,id)>($2,$3)) ORDER BY name,id LIMIT $4`, i.env, c.Name, c.Node, summaryPage+1, observedAt)
 	if err != nil {
 		return err
 	}
@@ -51,10 +51,10 @@ func (i inspection) summary(ctx context.Context, out map[string]any) error {
 			out["nextCursor"] = i.continuation(c)
 			break
 		}
-		var addr, env string
+		var addr string
 		var seen sql.NullTime
 		var disabled, registered, retired, responding bool
-		if err = rows.Scan(&c.Node, &c.Name, &addr, &env, &seen, &disabled, &registered, &retired, &responding); err != nil {
+		if err = rows.Scan(&c.Node, &c.Name, &addr, &seen, &disabled, &registered, &retired, &responding); err != nil {
 			return err
 		}
 		status, detail := "offline", "心跳超时或未上报"
@@ -69,7 +69,7 @@ func (i inspection) summary(ctx context.Context, out map[string]any) error {
 			status, detail = "online", fmt.Sprintf("hiops-agent 心跳正常（%s）", seen.Time.UTC().Format(time.RFC3339))
 			active++
 		}
-		nodes = append(nodes, map[string]any{"nodeId": c.Node, "name": c.Name, "address": addr, "targetEnvironment": env, "status": status, "detail": detail})
+		nodes = append(nodes, map[string]any{"nodeId": c.Node, "name": c.Name, "address": addr, "status": status, "detail": detail})
 	}
 	if err = rows.Close(); err != nil {
 		return err

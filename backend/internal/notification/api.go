@@ -19,9 +19,9 @@ const (
 	channels     = "/system/notification-channels"
 	channel      = channels + "/{id}"
 	tests        = "/system/notification-tests/{testId}"
-	options      = "/environments/{project}/notification-options"
-	checkBinding = "/environments/{project}/checks/{checkId}/notification-binding"
-	taskBinding  = "/environments/{project}/schedules/{schedule}/notification-binding"
+	options      = "/environments/{environment}/notification-options"
+	checkBinding = "/environments/{environment}/checks/{checkId}/notification-binding"
+	taskBinding  = "/environments/{environment}/schedules/{schedule}/notification-binding"
 )
 
 func init() {
@@ -77,10 +77,10 @@ func (s *Service) write(permission string, fn mutation) http.HandlerFunc {
 			return
 		}
 		scope := perm.ScopePlatform
-		if r.PathValue("project") != "" {
+		if r.PathValue("environment") != "" {
 			scope = perm.ScopeEnvironment
 		}
-		decision, err := iam.Evaluate(r.Context(), tx, iam.AuthzRequest{SubjectID: a.ID, Permission: permission, ScopeType: scope, EnvID: r.PathValue("project")})
+		decision, err := iam.Evaluate(r.Context(), tx, iam.AuthzRequest{SubjectID: a.ID, Permission: permission, ScopeType: scope, EnvID: r.PathValue("environment")})
 		if err != nil {
 			respondError(w, r, err)
 			return

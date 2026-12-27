@@ -24,8 +24,8 @@ func readStopTarget(ctx context.Context, q queryRunner, envID, projectID string,
 	query := `SELECT ` + projectColumns + `,
  coalesce((SELECT e.seq FROM exec_events e
  WHERE e.run_id=CASE WHEN p.status='verifying' THEN p.verify_run_id ELSE p.execution_run_id END
- AND e.env_id=p.env_id AND e.event_type='run.retried' ORDER BY e.seq DESC LIMIT 1),0)
- FROM delivery_v2_projects p WHERE env_id=$1 AND id=$2`
+ AND e.environment_id=p.environment_id AND e.event_type='run.retried' ORDER BY e.seq DESC LIMIT 1),0)
+ FROM delivery_v2_projects p WHERE environment_id=$1 AND id=$2`
 	if lock {
 		// We own the run lock. A project writer may itself be waiting
 		// for this run, so don't create a lock cycle.
@@ -100,7 +100,7 @@ func (s *Service) StopExecution(ctx context.Context, envID, projectID, reason, a
 			return Project{}, err
 		}
 		var r execution.Run
-		err = tx.QueryRowContext(ctx, `SELECT id,env_id,kind,source_ref,status FROM exec_runs WHERE id=$1 FOR SHARE`,
+		err = tx.QueryRowContext(ctx, `SELECT id,environment_id,kind,source_ref,status FROM exec_runs WHERE id=$1 FOR SHARE`,
 			target.runID).Scan(&r.ID, &r.EnvID, &r.Kind, &r.SourceRef, &r.Status)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return Project{}, planWriteError()
@@ -149,7 +149,7 @@ func (s *Service) markStoppedTx(ctx context.Context, tx *sql.Tx, before stopTarg
 	if run == nil || execution.IsTerminalStatus(run.Status) {
 		var active bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM exec_runs
- WHERE env_id=$1 AND source_ref=$2 AND kind IN ('delivery_plan','delivery_verify')
+ WHERE environment_id=$1 AND source_ref=$2 AND kind IN ('delivery_plan','delivery_verify')
  AND status NOT IN ('succeeded','succeeded_with_warnings','failed','cancelled','skipped'))`,
 			p.EnvID, p.ID).Scan(&active); err != nil {
 			return planWriteError()
@@ -159,7 +159,7 @@ func (s *Service) markStoppedTx(ctx context.Context, tx *sql.Tx, before stopTarg
 		}
 	}
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects SET status='stopped',updated_at=now()
- WHERE env_id=$1 AND id=$2 AND status=$3`, p.EnvID, p.ID, p.Status); err != nil {
+ WHERE environment_id=$1 AND id=$2 AND status=$3`, p.EnvID, p.ID, p.Status); err != nil {
 		return planWriteError()
 	}
 	p.Status = StatusStopped

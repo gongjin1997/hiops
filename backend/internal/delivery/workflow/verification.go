@@ -33,7 +33,7 @@ func (v verificationChanges) applyTx(ctx context.Context, tx *sql.Tx, envID, pro
 	if len(v.previousCheckWaivers) > 0 {
 		if err := writePlanRows(ctx, tx, len(v.previousCheckWaivers), `UPDATE delivery_v2_plan_items
  SET waived=false,waive_reason='',waived_by='',waived_at=NULL
- WHERE env_id=$1 AND project_id=$2 AND id=ANY($3::text[]) AND waived`, envID, projectID, v.previousCheckWaivers); err != nil {
+ WHERE environment_id=$1 AND project_id=$2 AND id=ANY($3::text[]) AND waived`, envID, projectID, v.previousCheckWaivers); err != nil {
 			return err
 		}
 	}
@@ -47,7 +47,7 @@ func (v verificationChanges) applyTx(ctx context.Context, tx *sql.Tx, envID, pro
    SELECT id, 'running', jsonb_build_object('totalChecks',expected,'checks','[]'::jsonb)
    FROM unnest($5::text[],$6::bigint[]) AS planned(id,expected)
  ) AS q
- WHERE i.env_id=$1 AND i.project_id=$2 AND i.id=q.id`, envID, projectID, v.removed, v.unconfigured, v.running, v.expected)
+ WHERE i.environment_id=$1 AND i.project_id=$2 AND i.id=q.id`, envID, projectID, v.removed, v.unconfigured, v.running, v.expected)
 }
 
 // Count one outcome per plan item. Only actual successful checks contribute
@@ -82,7 +82,7 @@ func (s ProjectSummary) verificationResult() (string, map[string]any) {
 // details in a terminal callback. Use the same rules as project detail.
 func verificationSummaryTx(ctx context.Context, tx *sql.Tx, envID, projectID string) (ProjectSummary, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT action,execution_status,check_status,waived,count(*)
- FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2
+ FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2
  GROUP BY action,execution_status,check_status,waived`, envID, projectID)
 	if err != nil {
 		return ProjectSummary{}, err
@@ -349,7 +349,7 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 	// no active run, even when the project has been checked before.
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, current_step=$4, verify_run_id=$5, param_snapshot_id=$6, plan_digest=$7, plan_frozen=$8, updated_at=now()
- WHERE env_id=$1 AND id=$2`, envID, projectID, status, next, runID, snapshotID, proj.PlanDigest, proj.PlanFrozen); err != nil {
+ WHERE environment_id=$1 AND id=$2`, envID, projectID, status, next, runID, snapshotID, proj.PlanDigest, proj.PlanFrozen); err != nil {
 		return Project{}, planWriteError()
 	}
 	if err := s.appendEventTx(ctx, tx, projectID, envID, event, next, status, message, actorID, detail); err != nil {

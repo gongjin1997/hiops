@@ -8,12 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/notification/channelinput"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 // Queries always select the latest accepted test, never the latest completion.
@@ -59,11 +60,17 @@ func populateChannelView(c *storedChannel, rawTarget string) {
 	c.HasSMTPPassword = false
 }
 
+// URLOwner binds the address of a channel to the channel.
+func URLOwner(channelID string) string { return "notification-url:" + channelID }
+
+// SigningOwner binds the signing secret or password of a channel to the channel.
+func SigningOwner(channelID string) string { return "notification-signing:" + channelID }
+
 func (s *Service) openURL(c storedChannel) (string, error) {
 	if len(c.urlEnc) == 0 {
 		return "", nil
 	}
-	return keyring.OpenCredential(s.CredentialKey, "notification-url:"+c.ID, c.urlEnc)
+	return keyring.OpenCredential(s.CredentialKey, URLOwner(c.ID), c.urlEnc)
 }
 
 func (s *Service) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor string) error {
@@ -123,13 +130,13 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor
 		}
 	}
 	if n.URL != "" && (c.urlEnc == nil || n.ConnectionChanged) {
-		c.urlEnc, err = keyring.SealCredential(s.CredentialKey, "notification-url:"+c.ID, n.URL)
+		c.urlEnc, err = keyring.SealCredential(s.CredentialKey, URLOwner(c.ID), n.URL)
 		if err != nil {
 			return err
 		}
 	}
 	if n.SigningSecret != "" {
-		c.signingEnc, err = keyring.SealCredential(s.CredentialKey, "notification-signing:"+c.ID, n.SigningSecret)
+		c.signingEnc, err = keyring.SealCredential(s.CredentialKey, SigningOwner(c.ID), n.SigningSecret)
 		if err != nil {
 			return err
 		}

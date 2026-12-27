@@ -22,7 +22,6 @@ type LifecycleWork struct {
 	Lease       string                 `json:"lease"`
 	Action      string                 `json:"action"`
 	Application string                 `json:"application"`
-	Environment string                 `json:"environment"`
 	Installed   *LifecycleInstallation `json:"installed,omitempty"`
 }
 

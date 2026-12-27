@@ -180,7 +180,7 @@ func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 		t.Fatalf("deleted group still referenced: %+v", refs.Items)
 	}
 	var audits []string
-	rows, err := db.Query(`SELECT action FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 ORDER BY occurred_at,id`, h.EnvID, rg.ID)
+	rows, err := db.Query(`SELECT action FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 ORDER BY occurred_at,id`, h.EnvID, rg.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

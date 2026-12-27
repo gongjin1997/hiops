@@ -24,7 +24,6 @@ export interface NodeOpt {
   id: string
   name: string
   address: string
-  environment: string
   status: string
   disabledAt?: string | null
   maintenance?: boolean
@@ -75,7 +74,6 @@ export interface ReleaseInput {
   /** 选填，留空时服务端按“应用标识 制品版本”命名 */
   name?: string
   application: string
-  environment: string
   artifactId: string
   /** 选填，留空时沿用上次成功发布的配置 */
   configVersionId?: string
@@ -218,29 +216,18 @@ export const startWorkflowRun = (
 
 export type FlowAction =
   | { action: 'approve' | 'reject'; key: string; reason: string }
-  | { action: 'cancel' | 'retry' | 'resume'; reason: string; confirmEnvironment?: string }
+  | { action: 'cancel' | 'retry'; reason: string; confirmEnvironment?: string }
 
-export function workflowRunAction(env: string, id: string, input: FlowAction, signal: AbortSignal) {
-  const path = envApi(env, `/workflows/runs/${enc(id)}/actions`)
-  const options = { signal, expectedStatus: 200, skipAuthRedirect: true }
-  if (input.action === 'retry' || input.action === 'resume') {
-    return api.post<{ id: string }>(
-      path + '/' + input.action,
-      {
-        reason: input.reason,
-        confirmEnvironment: input.confirmEnvironment,
-      },
-      { ...options, idempotent: true },
-    )
-  }
+export function workflowRunAction(
+  env: string,
+  id: string,
+  { action, ...body }: FlowAction,
+  signal: AbortSignal,
+) {
   return api.post<{ id: string }>(
-    path,
-    {
-      action: input.action,
-      key: 'key' in input ? input.key : '',
-      reason: input.reason,
-    },
-    options,
+    envApi(env, `/workflows/runs/${enc(id)}/actions/${action}`),
+    body,
+    { signal, expectedStatus: 200, skipAuthRedirect: true, idempotent: action === 'retry' },
   )
 }
 

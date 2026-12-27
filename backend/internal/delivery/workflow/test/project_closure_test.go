@@ -17,12 +17,12 @@ func checkProjectClosure(t *testing.T, h *sampleproduct.ClusterHarness, id, want
 	var finished bool
 	var reports, accepted, abandoned, acceptAudits, abandonAudits int
 	if err := h.DB.QueryRowContext(t.Context(), `SELECT status, finished_at IS NOT NULL,
-  (SELECT count(*) FROM delivery_acceptance_reports WHERE project_id=p.id AND env_id=p.env_id),
-  (SELECT count(*) FROM delivery_v2_events WHERE project_id=p.id AND env_id=p.env_id AND event_type='project.accepted'),
-  (SELECT count(*) FROM delivery_v2_events WHERE project_id=p.id AND env_id=p.env_id AND event_type='project.abandoned'),
-  (SELECT count(*) FROM audit_env_events WHERE project_id=p.env_id AND resource_id=p.id AND action='delivery.project.accept'),
-  (SELECT count(*) FROM audit_env_events WHERE project_id=p.env_id AND resource_id=p.id AND action='delivery.project.abandon')
- FROM delivery_v2_projects p WHERE env_id=$1 AND id=$2`, h.EnvID, id).Scan(&status, &finished, &reports, &accepted, &abandoned, &acceptAudits, &abandonAudits); err != nil {
+  (SELECT count(*) FROM delivery_acceptance_reports WHERE project_id=p.id AND environment_id=p.environment_id),
+  (SELECT count(*) FROM delivery_v2_events WHERE project_id=p.id AND environment_id=p.environment_id AND event_type='project.accepted'),
+  (SELECT count(*) FROM delivery_v2_events WHERE project_id=p.id AND environment_id=p.environment_id AND event_type='project.abandoned'),
+  (SELECT count(*) FROM audit_env_events WHERE environment_id=p.environment_id AND resource_id=p.id AND action='delivery.project.accept'),
+  (SELECT count(*) FROM audit_env_events WHERE environment_id=p.environment_id AND resource_id=p.id AND action='delivery.project.abandon')
+ FROM delivery_v2_projects p WHERE environment_id=$1 AND id=$2`, h.EnvID, id).Scan(&status, &finished, &reports, &accepted, &abandoned, &acceptAudits, &abandonAudits); err != nil {
 		t.Fatal(err)
 	}
 	var sealed, discarded int
@@ -156,7 +156,7 @@ func TestDeliveryClosureExecutionEvidencePostgres(t *testing.T) {
 					env = "different"
 				}
 				if tc.state != "" {
-					planExec(t, h.DB, `INSERT INTO exec_runs(id,env_id,kind,source_ref,status) VALUES($1,$2,$3,$4,$5)`, id, env, tc.kind, ref, tc.state)
+					planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES($1,$2,$3,$4,$5)`, id, env, tc.kind, ref, tc.state)
 				}
 				planExec(t, h.DB, `UPDATE delivery_v2_projects SET `+tc.binding+`=$1 WHERE id=$1`, id)
 				if tc.name == "check updating" {
@@ -183,7 +183,7 @@ func TestDeliveryClosureExecutionEvidencePostgres(t *testing.T) {
 		}
 	}
 	id, path := readyAcceptance(t, h, "已结束的执行和调测")
-	planExec(t, h.DB, `INSERT INTO exec_runs(id,env_id,kind,source_ref,status) VALUES
+	planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES
  ('plan-1',$1,'delivery_plan',$2,'succeeded_with_warnings'), ('verify-1',$1,'delivery_verify',$2,'succeeded')`, h.EnvID, id)
 	planExec(t, h.DB, `UPDATE delivery_v2_projects SET execution_run_id='plan-1',verify_run_id='verify-1' WHERE id=$1`, id)
 	// The project and both runs are real, but their parameters are not.
@@ -242,7 +242,7 @@ func TestDeliveryAbandonActionsPostgres(t *testing.T) {
 	}
 	planExec(t, h.DB, `UPDATE delivery_v2_projects SET execution_run_id='exec',verify_run_id='check' WHERE id=$1`, id)
 	offered(false)
-	planExec(t, h.DB, `INSERT INTO exec_runs(id,env_id,kind,source_ref,status) VALUES
+	planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES
  ('exec',$1,'delivery_plan',$2,'failed'),('check',$1,'delivery_verify',$2,'unconfirmed')`, h.EnvID, id)
 	offered(false)
 	planExec(t, h.DB, `UPDATE exec_runs SET status='cancelled',source_ref='other' WHERE id='check'`)

@@ -131,7 +131,7 @@ func queryBusinessMetricsTx(ctx context.Context, tx *sql.Tx, envID string) (Busi
  COUNT(*) FILTER (WHERE status='unconfirmed'),
  COUNT(*) FILTER (WHERE status='manual_intervention')
 FROM exec_runs
-WHERE ($1='' OR env_id=$1)`+activeEnvFilter("exec_runs.env_id"), envID).Scan(
+WHERE ($1='' OR environment_id=$1)`+activeEnvFilter("exec_runs.environment_id"), envID).Scan(
 			&rep.PendingExecutions,
 			&rep.RunningExecutions,
 			&rep.AvgPendingWaitSeconds,
@@ -143,7 +143,7 @@ WHERE ($1='' OR env_id=$1)`+activeEnvFilter("exec_runs.env_id"), envID).Scan(
 		}
 
 		rows, err := tx.QueryContext(ctx, `SELECT
- env_id,
+ environment_id,
  COUNT(*) FILTER (WHERE status='pending'),
  COUNT(*) FILTER (WHERE status='running'),
  COALESCE(AVG(EXTRACT(EPOCH FROM (now() - created_at))) FILTER (WHERE status='pending'), 0)::double precision,
@@ -151,9 +151,9 @@ WHERE ($1='' OR env_id=$1)`+activeEnvFilter("exec_runs.env_id"), envID).Scan(
  COUNT(*) FILTER (WHERE status='unconfirmed'),
  COUNT(*) FILTER (WHERE status='manual_intervention')
 FROM exec_runs
-WHERE ($1='' OR env_id=$1)`+activeEnvFilter("exec_runs.env_id")+`
-GROUP BY env_id
-ORDER BY env_id ASC`, envID)
+WHERE ($1='' OR environment_id=$1)`+activeEnvFilter("exec_runs.environment_id")+`
+GROUP BY environment_id
+ORDER BY environment_id ASC`, envID)
 		if err != nil {
 			return rep, err
 		}
@@ -182,16 +182,16 @@ ORDER BY env_id ASC`, envID)
 		// keeping top-level totals and per-environment breakdown consistent in the same snapshot.
 		if hasExecTargets {
 			tRows, err := tx.QueryContext(ctx, `SELECT
- r.env_id,
+ r.environment_id,
  COUNT(*) FILTER (WHERE t.status='unconfirmed'),
  COUNT(*) FILTER (WHERE t.status='manual_intervention')
 FROM exec_targets t
 JOIN exec_runs r ON r.id=t.run_id
-WHERE ($1='' OR r.env_id=$1)`+activeEnvFilter("r.env_id")+`
+WHERE ($1='' OR r.environment_id=$1)`+activeEnvFilter("r.environment_id")+`
   AND r.status NOT IN ('unconfirmed','manual_intervention')
   AND t.status IN ('unconfirmed','manual_intervention')
-GROUP BY r.env_id
-ORDER BY r.env_id ASC`, envID)
+GROUP BY r.environment_id
+ORDER BY r.environment_id ASC`, envID)
 			if err != nil {
 				return rep, err
 			}
@@ -222,16 +222,16 @@ ORDER BY r.env_id ASC`, envID)
 			project = "coalesce(" + precheckProjectSQL + ",'')"
 		}
 		rows, err := tx.QueryContext(ctx, `WITH precheck_runs AS (
- SELECT id, env_id, product, version_id, gate_satisfied, failed_count, created_at,
+ SELECT id, environment_id, product, version_id, gate_satisfied, failed_count, created_at,
         CASE WHEN jsonb_typeof(services)='array' THEN services ELSE '[]'::jsonb END AS services
  FROM delivery_precheck_runs
- WHERE ($1='' OR env_id=$1)`+activeEnvFilter("delivery_precheck_runs.env_id")+`
+ WHERE ($1='' OR environment_id=$1)`+activeEnvFilter("delivery_precheck_runs.environment_id")+`
 ), latest AS (
- SELECT r.id, r.env_id, r.product, r.version_id, r.gate_satisfied, r.failed_count, r.created_at, r.services
+ SELECT r.id, r.environment_id, r.product, r.version_id, r.gate_satisfied, r.failed_count, r.created_at, r.services
  FROM precheck_runs r
  WHERE NOT EXISTS (
   SELECT 1 FROM precheck_runs n
-  WHERE n.env_id=r.env_id
+  WHERE n.environment_id=r.environment_id
     AND n.version_id=r.version_id
     AND (r.version_id<>'' OR n.product=r.product)
     AND (n.created_at,n.id)>(r.created_at,r.id)
@@ -241,7 +241,7 @@ ORDER BY r.env_id ASC`, envID)
     )
  )
 )
-SELECT id, env_id, product, version_id, failed_count, created_at, `+project+`
+SELECT id, environment_id, product, version_id, failed_count, created_at, `+project+`
 FROM latest
 WHERE gate_satisfied=false
 ORDER BY created_at DESC, id DESC LIMIT 100`, envID)
@@ -267,7 +267,7 @@ ORDER BY created_at DESC, id DESC LIMIT 100`, envID)
 
 	if hasLiveInv {
 		rows, err := tx.QueryContext(ctx, `SELECT
- env_id,
+ environment_id,
  coalesce(product,''),
  service_name,
  version,
@@ -275,9 +275,9 @@ ORDER BY created_at DESC, id DESC LIMIT 100`, envID)
  COUNT(*) AS instance_count,
  COALESCE(SUM(CASE WHEN target_kind='container' THEN GREATEST(running_replicas,0) ELSE 1 END), 0) AS total_replicas
 FROM delivery_live_inventory
-WHERE ($1='' OR env_id=$1)`+activeEnvFilter("delivery_live_inventory.env_id")+`
-GROUP BY env_id, coalesce(product,''), service_name, version, target_kind
-ORDER BY env_id ASC, coalesce(product,'') ASC, service_name ASC, version ASC, target_kind ASC`, envID)
+WHERE ($1='' OR environment_id=$1)`+activeEnvFilter("delivery_live_inventory.environment_id")+`
+GROUP BY environment_id, coalesce(product,''), service_name, version, target_kind
+ORDER BY environment_id ASC, coalesce(product,'') ASC, service_name ASC, version ASC, target_kind ASC`, envID)
 		if err != nil {
 			return rep, err
 		}
@@ -297,7 +297,7 @@ ORDER BY env_id ASC, coalesce(product,'') ASC, service_name ASC, version ASC, ta
 	}
 
 	if hasIncidents {
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM observe_incidents WHERE ($1='' OR project_id=$1)`+activeEnvFilter("observe_incidents.project_id")+` AND state IN ('open','acknowledged')`, envID).Scan(&rep.OpenIncidentsCount); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM observe_incidents WHERE ($1='' OR environment_id=$1)`+activeEnvFilter("observe_incidents.environment_id")+` AND state IN ('open','acknowledged')`, envID).Scan(&rep.OpenIncidentsCount); err != nil {
 			return rep, err
 		}
 	}
@@ -315,7 +315,7 @@ func (s *Service) handleEnvBusinessMetrics(w http.ResponseWriter, r *http.Reques
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	rep, err := s.QueryBusinessMetrics(r.Context(), r.PathValue("project"))
+	rep, err := s.QueryBusinessMetrics(r.Context(), r.PathValue("environment"))
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return

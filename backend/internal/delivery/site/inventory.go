@@ -15,7 +15,7 @@ import (
 )
 
 const inventoryInsert = `INSERT INTO delivery_live_inventory(
- env_id, service_name, target_key, target_kind, product, version, version_id,
+ environment_id, service_name, target_key, target_kind, product, version, version_id,
  previous_version, previous_version_id, template_ref, template_version, artifact_digest,
  param_snapshot_digest, running_replicas, running_spec, managed_files, expected_process,
  last_execution_id, last_check_status, last_check_at, updated_at
@@ -37,7 +37,7 @@ const replaceInventoryCheck = `(EXCLUDED.last_check_status<>'' OR EXCLUDED.last_
  OR ` + inventoryVersionChanged + `)`
 
 const inventoryConflict = `
-ON CONFLICT(env_id, service_name, target_key) DO UPDATE SET
+ON CONFLICT(environment_id, service_name, target_key) DO UPDATE SET
  target_kind=EXCLUDED.target_kind,
  product=CASE WHEN EXCLUDED.product<>'' THEN EXCLUDED.product ELSE delivery_live_inventory.product END,
  previous_version=CASE WHEN ` + inventoryVersionChanged + ` THEN delivery_live_inventory.version ELSE delivery_live_inventory.previous_version END,
@@ -160,12 +160,12 @@ func (s *Service) RecordExecutionSuccess(ctx context.Context, entry LiveInventor
 // event history. Planning and running-spec summaries need only these rows.
 func ListInventoryInstances(ctx context.Context, q siteQueryer, envID, product, serviceName string) ([]LiveInventoryEntry, error) {
 	rows, err := q.QueryContext(ctx, `SELECT
- env_id, service_name, target_key, target_kind, product, version, version_id,
+ environment_id, service_name, target_key, target_kind, product, version, version_id,
  previous_version, previous_version_id, template_ref, template_version, artifact_digest,
  param_snapshot_digest, running_replicas, running_spec, managed_files, expected_process,
  last_execution_id, last_check_status, last_check_at, updated_at
 FROM delivery_live_inventory
-WHERE env_id=$1 AND ($2='' OR product=$2) AND ($3='' OR service_name=$3)
+WHERE environment_id=$1 AND ($2='' OR product=$2) AND ($3='' OR service_name=$3)
 ORDER BY service_name ASC, target_key ASC`, envID, strings.TrimSpace(product), strings.TrimSpace(serviceName))
 	if err != nil {
 		return nil, err
@@ -221,12 +221,12 @@ func (s *Service) ListLiveInventory(ctx context.Context, envID, product, service
 	rows, err := s.DB.QueryContext(ctx, `SELECT counts.total,ev.id,ev.target_key,ev.source_kind,ev.run_id,ev.summary,ev.actor,ev.at
  FROM (
     SELECT target_key,count(*) AS total FROM delivery_live_inventory_events
-    WHERE env_id=$1 AND acknowledged_at IS NULL AND target_key=ANY($2::text[])
+    WHERE environment_id=$1 AND acknowledged_at IS NULL AND target_key=ANY($2::text[])
     GROUP BY target_key
  ) counts
  CROSS JOIN LATERAL (
     SELECT id,target_key,source_kind,run_id,summary,actor,at FROM delivery_live_inventory_events
-    WHERE env_id=$1 AND acknowledged_at IS NULL AND target_key=counts.target_key
+    WHERE environment_id=$1 AND acknowledged_at IS NULL AND target_key=counts.target_key
     ORDER BY at DESC,id DESC LIMIT 3
  ) ev
  ORDER BY ev.target_key,ev.at DESC,ev.id DESC`, envID, pq.StringArray(targets))
@@ -300,9 +300,9 @@ func (s *Service) RecordExternalChangesIfTrackedTx(ctx context.Context, tx *sql.
 	var complete bool
 	err := tx.QueryRowContext(ctx, `WITH tracked AS (
  SELECT c.* FROM unnest($1::text[], $2::text[], $3::text[]) WITH ORDINALITY AS c(id, target_key, summary, ord)
- WHERE EXISTS (SELECT FROM delivery_live_inventory i WHERE i.env_id=$4 AND i.target_key=c.target_key)
+ WHERE EXISTS (SELECT FROM delivery_live_inventory i WHERE i.environment_id=$4 AND i.target_key=c.target_key)
 ), recorded AS (
- INSERT INTO delivery_live_inventory_events(id,env_id,target_key,source_kind,run_id,summary,actor,at)
+ INSERT INTO delivery_live_inventory_events(id,environment_id,target_key,source_kind,run_id,summary,actor,at)
  SELECT id,$4,target_key,$5,$6,summary,$7,now() FROM tracked ORDER BY ord RETURNING 1
 )
 SELECT (SELECT count(*) FROM tracked)=(SELECT count(*) FROM recorded)`,
@@ -328,7 +328,7 @@ func (s *Service) DeleteLiveInventoryWithAuditTx(ctx context.Context, tx *sql.Tx
 	}
 	var prevVer, prevKind string
 	err := tx.QueryRowContext(ctx, `SELECT coalesce(version,''), coalesce(target_kind,'host')
-FROM delivery_live_inventory WHERE env_id=$1 AND service_name=$2 AND target_key=$3 FOR UPDATE`, envID, serviceName, targetKey).Scan(&prevVer, &prevKind)
+FROM delivery_live_inventory WHERE environment_id=$1 AND service_name=$2 AND target_key=$3 FOR UPDATE`, envID, serviceName, targetKey).Scan(&prevVer, &prevKind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -346,12 +346,12 @@ FROM delivery_live_inventory WHERE env_id=$1 AND service_name=$2 AND target_key=
 		who = "system"
 	}
 	if err := requireSiteWrite(tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(
- id, env_id, target_key, source_kind, run_id, summary, actor, at, acknowledged_by, acknowledged_at
+ id, environment_id, target_key, source_kind, run_id, summary, actor, at, acknowledged_by, acknowledged_at
 ) VALUES($1,$2,$3,'delivery_remove',$4,$5,$6,now(),$6,now())`,
 		store.UID(), envID, targetKey, strings.TrimSpace(runID), msg, who)); err != nil {
 		return err
 	}
-	return requireSiteWrite(tx.ExecContext(ctx, `DELETE FROM delivery_live_inventory WHERE env_id=$1 AND service_name=$2 AND target_key=$3`,
+	return requireSiteWrite(tx.ExecContext(ctx, `DELETE FROM delivery_live_inventory WHERE environment_id=$1 AND service_name=$2 AND target_key=$3`,
 		envID, serviceName, targetKey))
 }
 
@@ -391,7 +391,7 @@ func (s *Service) AcknowledgeExternalEvents(ctx context.Context, envID, targetKe
 	var pending, n int64
 	if err := tx.QueryRowContext(ctx, `WITH pending AS MATERIALIZED (
  SELECT id FROM delivery_live_inventory_events
- WHERE env_id=$1 AND target_key=$2 AND acknowledged_at IS NULL ORDER BY id FOR UPDATE
+ WHERE environment_id=$1 AND target_key=$2 AND acknowledged_at IS NULL ORDER BY id FOR UPDATE
 ), reviewed AS (
  UPDATE delivery_live_inventory_events e SET acknowledged_by=$3, acknowledged_at=now()
  FROM pending p WHERE e.id=p.id RETURNING e.id

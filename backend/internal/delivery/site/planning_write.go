@@ -56,7 +56,7 @@ func (w *planWrite) priorBindingsTx(ctx context.Context, tx *sql.Tx, bindings []
 		names[i] = b.ServiceName
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id,service_name,updated_at,replicas,spec FROM delivery_site_service_bindings
- WHERE env_id=$1 AND product=$2 AND service_name=ANY($3::text[]) ORDER BY service_name FOR UPDATE`, w.envID, w.product, names)
+ WHERE environment_id=$1 AND product=$2 AND service_name=ANY($3::text[]) ORDER BY service_name FOR UPDATE`, w.envID, w.product, names)
 	if err != nil {
 		return nil, err
 	}
@@ -101,13 +101,13 @@ func (w *planWrite) writeBindingsTx(ctx context.Context, tx *sql.Tx, versionID s
 	// now() is the transaction start, often before the lock wait. Never
 	// regress the timestamp that clients use for optimistic concurrency.
 	return w.execBatch(ctx, tx, `INSERT INTO delivery_site_service_bindings AS t(
- id,env_id,product,service_name,target_environment,hosts,dynamic_group_id,replicas,spec,port,work_path,updated_by,updated_at)
- SELECT id,$2,$3,"serviceName","targetEnvironment",coalesce(hosts,'[]'::jsonb),coalesce("dynamicGroupId",''),
+ id,environment_id,product,service_name,hosts,dynamic_group_id,replicas,spec,port,work_path,updated_by,updated_at)
+ SELECT id,$2,$3,"serviceName",coalesce(hosts,'[]'::jsonb),coalesce("dynamicGroupId",''),
  replicas,coalesce(spec,'{}'::jsonb),coalesce(port,0),coalesce("workPath",''),$4,clock_timestamp()
- FROM jsonb_to_recordset($1::jsonb) AS b(id text,"serviceName" text,"targetEnvironment" text,hosts jsonb,
+ FROM jsonb_to_recordset($1::jsonb) AS b(id text,"serviceName" text,hosts jsonb,
  "dynamicGroupId" text,replicas integer,spec jsonb,port integer,"workPath" text)
- ON CONFLICT(env_id,product,service_name) DO UPDATE SET
- target_environment=EXCLUDED.target_environment,hosts=EXCLUDED.hosts,dynamic_group_id=EXCLUDED.dynamic_group_id,
+ ON CONFLICT(environment_id,product,service_name) DO UPDATE SET
+ hosts=EXCLUDED.hosts,dynamic_group_id=EXCLUDED.dynamic_group_id,
  replicas=EXCLUDED.replicas,spec=EXCLUDED.spec,port=EXCLUDED.port,work_path=EXCLUDED.work_path,
  updated_by=EXCLUDED.updated_by,updated_at=greatest(clock_timestamp(),t.updated_at+interval '1 microsecond')
  WHERE t.id=EXCLUDED.id`, bindings, len(bindings))
@@ -126,7 +126,7 @@ func (w *planWrite) priorParametersTx(ctx context.Context, tx *sql.Tx, inputs []
 		scopes[i], services[i], keys[i] = p.Scope, p.Service, p.Key
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id,scope,service_name,param_key,value_text,sensitive FROM delivery_site_param_values
- WHERE env_id=$1 AND product=$2 AND (scope,service_name,param_key) IN
+ WHERE environment_id=$1 AND product=$2 AND (scope,service_name,param_key) IN
  (SELECT * FROM unnest($3::text[],$4::text[],$5::text[])) ORDER BY scope,service_name,param_key FOR UPDATE`, w.envID, w.product, scopes, services, keys)
 	if err != nil {
 		return nil, err
@@ -162,7 +162,7 @@ func (w *planWrite) writeParametersTx(ctx context.Context, tx *sql.Tx, s *Servic
 			p.Value = old.Value
 		}
 		if p.Sensitive && p.Value != "" {
-			p.Value, err = s.encryptSecret(w.envID+":"+w.product+":"+p.Key, p.Value)
+			p.Value, err = s.encryptSecret(ParamSecretOwner(w.envID, w.product, p.Key), p.Value)
 			if err != nil {
 				return fmt.Errorf("加密密文参数 %s 失败: %w", p.Key, err)
 			}
@@ -183,10 +183,10 @@ func (w *planWrite) writeParametersTx(ctx context.Context, tx *sql.Tx, s *Servic
 		return nil
 	}
 	return w.execBatch(ctx, tx, `INSERT INTO delivery_site_param_values AS t(
- id,env_id,product,scope,service_name,param_key,value_text,sensitive,updated_by,updated_at)
+ id,environment_id,product,scope,service_name,param_key,value_text,sensitive,updated_by,updated_at)
  SELECT id,$2,$3,scope,coalesce(service,''),key,value,coalesce(sensitive,false),$4,clock_timestamp()
  FROM jsonb_to_recordset($1::jsonb) AS p(id text,scope text,service text,key text,value text,sensitive boolean)
- ON CONFLICT(env_id,product,scope,service_name,param_key) DO UPDATE SET
+ ON CONFLICT(environment_id,product,scope,service_name,param_key) DO UPDATE SET
  value_text=EXCLUDED.value_text,sensitive=EXCLUDED.sensitive,updated_by=EXCLUDED.updated_by,
  updated_at=greatest(clock_timestamp(),t.updated_at+interval '1 microsecond')
  WHERE t.id=EXCLUDED.id`, changes, len(changes))

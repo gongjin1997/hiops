@@ -79,7 +79,7 @@ func TestPrecheckDatabaseDefaultsPostgres(t *testing.T) {
 	}
 	// A service value shadows the environment even when blank. A service
 	// default only fills a blank value in the same service scope.
-	exec(`INSERT INTO delivery_site_param_values(id,env_id,product,scope,service_name,param_key,value_text) VALUES
+	exec(`INSERT INTO delivery_site_param_values(id,environment_id,product,scope,service_name,param_key,value_text) VALUES
  ('global',$1,'checkout','environment','','LOCATION',$2),
  ('user',$1,'checkout','environment','','LOGIN',$3),
  ('override',$1,'checkout','service','reader','LOCATION','invalid-location')`, h.EnvID, jdbc, user)

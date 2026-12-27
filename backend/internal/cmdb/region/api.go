@@ -25,7 +25,7 @@ type API struct{ catalog.API }
 const missingRule = "区域规则不存在"
 
 // CMDBRegionReclassifyRequest is the optional request payload for POST
-// /environments/{project}/region-rules/reclassify/{preview,apply} (P5-24 G01).
+// /environments/{environment}/region-rules/reclassify/{preview,apply} (P5-24 G01).
 type CMDBRegionReclassifyRequest struct {
 	HostIDs       []string `json:"hostIds,omitempty" label:"指定主机编号列表" desc:"可选的待重分类主机资产编号列表，留空时覆盖当前环境全部主机"`
 	IncludeManual bool     `json:"includeManual,omitempty" label:"覆盖人工维护字段" desc:"是否覆盖已有人工维护标记的区域、安全域和业务拓扑字段"`
@@ -37,7 +37,7 @@ func init() {
 	for field, kind := range map[string]string{"id": "string", "priority": "integer", "enabled": "boolean"} {
 		props[field].(map[string]any)["type"] = []string{kind, "null"}
 	}
-	const base = "/environments/{project}/region-rules"
+	const base = "/environments/{environment}/region-rules"
 	c.Ops["POST "+base] = openapi.OperationOverride{
 		SuccessStatus: "201", RequestSchema: "RegionRuleInput", ResponseSchema: "RegionRule",
 		Description: "在当前环境新建主机区域自动归类规则；至少需配置网段 CIDR、主机名通配符或标签条件中的一项，以及目标区域、目标安全域或目标业务拓扑节点中的一项。优先级省略、为 null 或为 0 时默认 100，启用状态省略或为 null 时默认 true。",
@@ -100,13 +100,13 @@ func (r *RegionRule) checkTargets(master catalog.MasterData) error {
 	return fields.Err()
 }
 
-const insertRule = `INSERT INTO cmdb_region_rules(id,project_id,name,priority,enabled,cidrs,hostname_patterns,labels,
+const insertRule = `INSERT INTO cmdb_region_rules(id,environment_id,name,priority,enabled,cidrs,hostname_patterns,labels,
  target_region,target_security_zone,target_topology_node,description,created_by,updated_by)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13) RETURNING ` + columns
 
 const updateRule = `UPDATE cmdb_region_rules SET name=$3,priority=$4,enabled=$5,cidrs=$6,hostname_patterns=$7,labels=$8,
  target_region=$9,target_security_zone=$10,target_topology_node=$11,description=$12,updated_by=$13,updated_at=now()
- WHERE project_id=$2 AND id=$1 RETURNING ` + columns
+ WHERE environment_id=$2 AND id=$1 RETURNING ` + columns
 
 func (a API) create(w http.ResponseWriter, r *http.Request) {
 	a.save(w, r, insertRule, "cmdb.region_rule.create", http.StatusCreated)
@@ -169,7 +169,7 @@ func (a API) remove(w http.ResponseWriter, r *http.Request) {
 	id, ctx := r.PathValue("ruleId"), r.Context()
 	if scope.Write(w, r, missingRule, func(tx *sql.Tx) error {
 		var name string
-		if err := tx.QueryRowContext(ctx, `DELETE FROM cmdb_region_rules WHERE project_id=$1 AND id=$2 RETURNING name`, scope.Env, id).Scan(&name); err != nil {
+		if err := tx.QueryRowContext(ctx, `DELETE FROM cmdb_region_rules WHERE environment_id=$1 AND id=$2 RETURNING name`, scope.Env, id).Scan(&name); err != nil {
 			return err
 		}
 		return scope.Audit(ctx, tx, "cmdb.region_rule.delete", id, map[string]any{"name": name})

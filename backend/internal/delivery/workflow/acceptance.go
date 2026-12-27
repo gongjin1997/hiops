@@ -35,7 +35,7 @@ func lockTerminalProjectRuns(ctx context.Context, tx *sql.Tx, p Project, accepti
 		}
 		var status string
 		err := tx.QueryRowContext(ctx, `SELECT status FROM exec_runs
- WHERE id=$1 AND env_id=$2 AND source_ref=$3 AND kind=$4 FOR SHARE NOWAIT`,
+ WHERE id=$1 AND environment_id=$2 AND source_ref=$3 AND kind=$4 FOR SHARE NOWAIT`,
 			ref.id, p.EnvID, p.ID, ref.kind).Scan(&status)
 		if errors.Is(err, sql.ErrNoRows) {
 			if accepting && p.Scenario == ScenarioRollback {
@@ -137,10 +137,10 @@ func lockRollbackReceipts(ctx context.Context, tx *sql.Tx, p Project, targets []
  JOIN exec_runs r ON r.id=i.run_id
  JOIN exec_steps s ON s.id=i.step_id AND s.run_id=r.id AND s.step_key=i.step_key
  JOIN exec_targets t ON t.run_id=r.id AND t.step_id=s.id AND t.target_key=i.target_key
- WHERE r.env_id=$9 AND r.source_ref=$10 AND r.kind=$11 AND r.service_name=$12
+ WHERE r.environment_id=$9 AND r.source_ref=$10 AND r.kind=$11 AND r.service_name=$12
  AND r.status IN ('succeeded','succeeded_with_warnings','failed','cancelled')
  AND t.status IN ('succeeded','succeeded_with_warnings')
- AND s.input_json->>'envId'=r.env_id AND s.input_json->>'serviceName'=i.service_name
+ AND s.input_json->>'envId'=r.environment_id AND s.input_json->>'serviceName'=i.service_name
  AND ((i.kind='database' AND t.target_kind='external' AND s.executor_type='sqlTool'
        AND s.input_json->'isRollback'='true'::jsonb
        AND s.input_json#>>'{rollbackChain,-1,toVersionId}'=i.version_id)

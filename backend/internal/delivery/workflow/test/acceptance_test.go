@@ -17,8 +17,8 @@ func readyAcceptance(t *testing.T, h *sampleproduct.ClusterHarness, name string)
 	var p workflow.Project
 	h.API(http.MethodPost, base, map[string]any{"name": name, "scenario": workflow.ScenarioDialingTest, "product": "sample"}, 201, &p)
 	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='pending_acceptance', current_step='accept',
- plan_digest='plan-fixture' WHERE env_id=$1 AND id=$2`, h.EnvID, p.ID)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,check_status)
+ plan_digest='plan-fixture' WHERE environment_id=$1 AND id=$2`, h.EnvID, p.ID)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,check_status)
  VALUES($1,$1,$2,'web','target','check','passed')`, p.ID, h.EnvID)
 	return p.ID, base + "/" + p.ID
 }
@@ -38,7 +38,7 @@ func TestDeliveryReportSignoffPostgres(t *testing.T) {
 		var signer, note, digest string
 		var signedAt bool
 		if err := h.DB.QueryRowContext(t.Context(), `SELECT signed_by,signed_at IS NOT NULL,signoff_note,report_digest
- FROM delivery_acceptance_reports WHERE env_id=$1 AND project_id=$2`, h.EnvID, id).Scan(&signer, &signedAt, &note, &digest); err != nil {
+ FROM delivery_acceptance_reports WHERE environment_id=$1 AND project_id=$2`, h.EnvID, id).Scan(&signer, &signedAt, &note, &digest); err != nil {
 			t.Fatal(err)
 		}
 		if digest != report.ReportDigest || signedAt != signed || (signer != "") != signed || (note != "") != signed || count() != map[bool]int{false: 0, true: 1}[signed] {
@@ -134,14 +134,14 @@ func TestConcurrentReportSignoffPostgres(t *testing.T) {
 	}
 	var matches int
 	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events
- WHERE project_id=$1 AND action='delivery.report.signoff' AND resource_id=$2 AND actor_id=$3 AND detail->>'signedBy'=$3`, h.EnvID, id, first.signer).Scan(&matches); err != nil || matches != 1 || countProjectAudit(t, h.DB, h.EnvID, "delivery.report.signoff") != 1 {
+ WHERE environment_id=$1 AND action='delivery.report.signoff' AND resource_id=$2 AND actor_id=$3 AND detail->>'signedBy'=$3`, h.EnvID, id, first.signer).Scan(&matches); err != nil || matches != 1 || countProjectAudit(t, h.DB, h.EnvID, "delivery.report.signoff") != 1 {
 		t.Fatalf("audit attribution mismatch: matches=%d err=%v", matches, err)
 	}
 }
 
 func TestDeliveryAcceptanceWithoutExecutionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,env_id,product,scope,param_key,value_text)
+	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,environment_id,product,scope,param_key,value_text)
  VALUES ('new-plan',$1,'sample','environment','FEATURE','changed after planning')`, h.EnvID)
 	id, path := readyAcceptance(t, h, "无执行项")
 	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET action='skip',execution_status='skipped' WHERE project_id=$1`, id)

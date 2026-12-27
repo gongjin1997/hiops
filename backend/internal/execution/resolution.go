@@ -211,7 +211,7 @@ func writeResolutionsTx(ctx context.Context, tx *sql.Tx, run Run, ids []string, 
   AND a.status IN ('running','unconfirmed','manual_intervention') AND a.finished_at IS NULL
  RETURNING a.id
  ), events AS (
- INSERT INTO exec_events(run_id,env_id,step_id,target_id,event_type,status,message,payload_json)
+ INSERT INTO exec_events(run_id,environment_id,step_id,target_id,event_type,status,message,payload_json)
  SELECT $1,$6,t.step_id,t.id,$7,$3,$4,jsonb_build_object('actor',$8::text,'rationale',$9::text,'attempt',t.attempt_count)
  FROM resolved t JOIN unnest($2::text[]) WITH ORDINALITY ids(id,ord) ON ids.id=t.id ORDER BY ids.ord
  RETURNING 1

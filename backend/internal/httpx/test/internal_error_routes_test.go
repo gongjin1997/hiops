@@ -69,12 +69,19 @@ func (c *e03Conn) BeginTx(_ context.Context, o driver.TxOptions) (driver.Tx, err
 	// Let each business case reach its statement. A transaction setup
 	// failure has no execution lock, validation result or unique constraint.
 	switch c.mode {
-	case "input", "terminal", "draft", "frozen", "unique", "locked", "admit", "read", "signed":
+	case "input", "terminal", "draft", "frozen", "unique", "locked", "admit", "read", "signed", "empty":
 		return c, nil
 	}
 	return nil, c.fault()
 }
-func (*e03Conn) Commit() error   { panic("no commit") }
+
+// Commit only ends the read-only transaction of an empty list.
+func (c *e03Conn) Commit() error {
+	if c.mode != "empty" {
+		panic("no commit")
+	}
+	return nil
+}
 func (*e03Conn) Rollback() error { return nil }
 func (c *e03Conn) ExecContext(_ context.Context, _ string, _ []driver.NamedValue) (driver.Result, error) {
 	if c.mode == "locked" {
@@ -94,6 +101,9 @@ func (c *e03Conn) QueryContext(_ context.Context, q string, _ []driver.NamedValu
 	case "signed":
 		return e03Row(true)
 	case "empty":
+		if strings.HasPrefix(q, "SELECT count(*)") {
+			return e03Row(int64(0))
+		}
 		return &e03Rows{n: 1}, nil
 	case "draft", "frozen":
 		return e03Row("p", "lab", "name", "product", "deploy", "", "", "draft", "scene_confirm", []byte("[]"), []byte("[]"), "", c.mode == "frozen", "", "", "", "", "", "", now, now, nil)

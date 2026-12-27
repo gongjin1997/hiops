@@ -18,14 +18,14 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-const reportColumns = `id, project_id, env_id, product, scenario, version_id, version,
+const reportColumns = `id, project_id, environment_id, product, scenario, version_id, version,
  manifest_digest, plan_digest, report_digest, snapshot_json, executor, accepted_by, accepted_at,
  signed_by, signed_at, signoff_note`
 
 // GetAcceptanceReport loads the immutable acceptance report for a project.
 func (s *Service) GetAcceptanceReport(ctx context.Context, envID, projectID string) (AcceptanceReport, error) {
 	return scanAcceptanceReport(s.DB.QueryRowContext(ctx, `SELECT `+reportColumns+`
-FROM delivery_acceptance_reports WHERE env_id=$1 AND project_id=$2`, envID, projectID))
+FROM delivery_acceptance_reports WHERE environment_id=$1 AND project_id=$2`, envID, projectID))
 }
 
 func scanAcceptanceReport(row rowScanner) (AcceptanceReport, error) {
@@ -80,7 +80,7 @@ func (s *Service) RecordReportSignoff(ctx context.Context, envID, projectID stri
 	// unexpectedly wrote nothing. Concurrent signers cannot both succeed.
 	var signed bool
 	err = tx.QueryRowContext(ctx, `SELECT signed_by<>'' OR signed_at IS NOT NULL
- FROM delivery_acceptance_reports WHERE env_id=$1 AND project_id=$2 FOR UPDATE`, envID, projectID).Scan(&signed)
+ FROM delivery_acceptance_reports WHERE environment_id=$1 AND project_id=$2 FOR UPDATE`, envID, projectID).Scan(&signed)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && signed {
 		return AcceptanceReport{}, errReportNotSignable
 	}
@@ -89,7 +89,7 @@ func (s *Service) RecordReportSignoff(ctx context.Context, envID, projectID stri
 	}
 	report, err := scanAcceptanceReport(tx.QueryRowContext(ctx, `UPDATE delivery_acceptance_reports
  SET signed_by=$3, signed_at=now(), signoff_note=$4
- WHERE env_id=$1 AND project_id=$2 AND signed_by='' AND signed_at IS NULL RETURNING `+reportColumns,
+ WHERE environment_id=$1 AND project_id=$2 AND signed_by='' AND signed_at IS NULL RETURNING `+reportColumns,
 		envID, projectID, signedBy, note))
 	if err != nil || report.SignedBy != signedBy || report.SignedAt == nil || report.SignoffNote != note {
 		return AcceptanceReport{}, planWriteError()
@@ -387,13 +387,13 @@ func (s *Service) ledgerPage(ctx context.Context, q ledgerFilter, after ledgerCu
 	}
 	// Preserve the original NULLS LAST ordering for historical rows without a
 	// timestamp. A NULL cursor time resumes inside that tail by id alone.
-	rows, err := s.DB.QueryContext(ctx, `SELECT r.id, r.env_id, r.project_id, coalesce(p.name,''),
+	rows, err := s.DB.QueryContext(ctx, `SELECT r.id, r.environment_id, r.project_id, coalesce(p.name,''),
  r.product, r.version, r.scenario, coalesce(p.status,'accepted'), r.plan_digest, r.report_digest,
  r.accepted_by, r.accepted_at, r.signed_by, r.signed_at
 FROM delivery_acceptance_reports r
 LEFT JOIN delivery_v2_projects p ON p.id=r.project_id
-WHERE (p.id IS NULL OR p.env_id=r.env_id)
- AND ($1='' OR r.env_id=$1) AND ($2='' OR r.product=$2) AND ($4='' OR r.scenario=$4)
+WHERE (p.id IS NULL OR p.environment_id=r.environment_id)
+ AND ($1='' OR r.environment_id=$1) AND ($2='' OR r.product=$2) AND ($4='' OR r.scenario=$4)
  AND ($3='' OR r.version=$3 OR (r.scenario='rollback' AND r.snapshot_json->'rollbackVersions' @> jsonb_build_array(jsonb_build_object('version',$3::text))))
  AND ($5::text='' OR strpos(lower(r.product),lower($5))>0 OR strpos(lower(r.version),lower($5))>0 OR strpos(lower(p.name),lower($5))>0)
  AND ($6::text='' OR (r.accepted_at,r.id)<($7::timestamptz,$6)

@@ -2,7 +2,7 @@ package api
 
 import (
 	"bytes"
-	"encoding/base64"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -219,11 +219,11 @@ func (st TemplateStep) property(k string) string {
 }
 
 const (
-	credentialField        = "v1HostCredential"
+	passwordRefField       = "passwordRef"
 	legacyPlainPasswordMsg = "旧口令需要重新设置"
 )
 
-// Only the storage decoder can supply an encrypted credential. A submitted
+// Only the storage decoder can supply a password reference. A submitted
 // marker is resolved separately against the revision-checked source.
 func (st *TemplateStep) readHostCredential() {
 	if hoststep.Fields(st.Type) == nil {
@@ -233,12 +233,12 @@ func (st *TemplateStep) readHostCredential() {
 		delete(st.Config, "password")
 		st.issue(st.property("password"), legacyPlainPasswordMsg)
 	}
-	if v, ok := st.Config[credentialField]; ok {
-		st.sealedPassword, _ = v.(string)
-		if st.sealedPassword == "" || (st.Type != "addUser" && st.Type != "updateUser") {
+	if v, ok := st.Config[passwordRefField]; ok {
+		st.passwordRef, _ = v.(string)
+		if st.passwordRef == "" || (st.Type != "addUser" && st.Type != "updateUser") {
 			st.issue(st.property("password"), "口令记录无效")
 		}
-		delete(st.Config, credentialField)
+		delete(st.Config, passwordRefField)
 	}
 }
 
@@ -296,7 +296,7 @@ func (st TemplateStep) legacyCustom() bool {
 		declared[f.Key] = f
 	}
 	for k, v := range st.Config {
-		if k == credentialField {
+		if k == passwordRefField {
 			continue
 		}
 		f, ok := declared[k]
@@ -367,7 +367,7 @@ func (st TemplateStep) MarshalJSON() ([]byte, error) {
 		}{display(st), true})
 	}
 	if hoststep.Fields(st.Type) != nil || st.Type == "fileOps" || st.Type == "userOps" {
-		st.Config = hostaction.Public(st.Type, st.Config, st.sealedPassword != "")
+		st.Config = hostaction.Public(st.Type, st.Config, st.passwordRef != "")
 		st.extra = nil
 	}
 	// Never expose an old connection string or secret as a newly visible
@@ -429,8 +429,8 @@ func storedSteps(steps []TemplateStep) []map[string]any {
 					obj["hosts"] = strings.Split(text, ",")
 				}
 			}
-			if st.sealedPassword != "" {
-				obj[credentialField] = st.sealedPassword
+			if st.passwordRef != "" {
+				obj[passwordRefField] = st.passwordRef
 			}
 		}
 		rename := func(k, old string) {
@@ -467,25 +467,25 @@ func storedSteps(steps []TemplateStep) []map[string]any {
 	return out
 }
 
-// Bind a retained password to a specific account and host selection. The
-// model revision covers the sealed bytes. A new version of the same template
-// can retain them without decrypting them during an edit.
-func credentialBinding(st TemplateStep) string {
+// stepDigest binds a stored password to one step, account and host selection.
+// The template revision covers the reference, so a new password is a new
+// revision, and a new version of the same template can keep the old one.
+func stepDigest(st TemplateStep) string {
 	hosts, _, _ := contract.FormatHostParamValue(st.Config["hosts"])
 	b, _ := json.Marshal([]any{st.Key, st.Type, st.Config["execUser"], st.Config["userName"], hosts})
 	return store.TokenDigest(string(b))
 }
 
-func hostOwner(env, app, id string, st TemplateStep) string {
-	b, _ := json.Marshal([]string{env, app, id, credentialBinding(st)})
-	return "deploy-host-v1/" + store.TokenDigest(string(b))
+// PasswordOwner binds a host account password to its environment, template and step.
+func PasswordOwner(env, templateID, stepDigest string) string {
+	return "deploy-host-password/" + env + "/" + templateID + "/" + stepDigest
 }
 
 func preserveHostCredentials(steps, source []TemplateStep) {
 	byBinding := map[string]string{}
 	for _, st := range source {
-		if st.sealedPassword != "" && len(st.inputErrors) == 0 {
-			byBinding[credentialBinding(st)] = st.sealedPassword
+		if st.passwordRef != "" && len(st.inputErrors) == 0 {
+			byBinding[stepDigest(st)] = st.passwordRef
 		}
 	}
 	for i := range steps {
@@ -496,30 +496,36 @@ func preserveHostCredentials(steps, source []TemplateStep) {
 		if _, exists := st.Config["password"]; exists {
 			continue
 		}
-		if sealed := byBinding[credentialBinding(*st)]; sealed != "" {
-			st.sealedPassword = sealed
+		if ref := byBinding[stepDigest(*st)]; ref != "" {
+			st.passwordRef = ref
 			delete(st.Config, "passwordSet")
 		}
 	}
 }
 
-func (s templateWriter) sealHostCredentials(w http.ResponseWriter, base templateSnapshot, req TemplateRecord) bool {
+func (s templateWriter) storeHostPasswords(w http.ResponseWriter, r *http.Request, tx *sql.Tx, base templateSnapshot, req TemplateRecord) bool {
 	for i := range req.Steps {
 		st := &req.Steps[i]
 		if hoststep.Fields(st.Type) == nil {
 			continue
 		}
-		if st.sealedPassword != "" && (base.ID != req.ID || base.storedApp != s.app) {
+		if st.passwordRef != "" && (base.ID != req.ID || base.storedApp != s.app) {
 			httpx.FailField(w, fmt.Sprintf("steps[%d].config.password", i), "复制模板时请重新设置口令")
 			return false
 		}
 		if pass, ok := st.Config["password"].(string); ok {
-			raw, err := keyring.SealCredential(s.key, hostOwner(s.env, s.app, req.ID, *st), pass)
+			digest := stepDigest(*st)
+			sealed, err := keyring.SealCredential(s.key, PasswordOwner(s.env, req.ID, digest), pass)
 			if err != nil {
 				httpx.FailField(w, fmt.Sprintf("steps[%d].config.password", i), hoststep.MissingKey)
 				return false
 			}
-			st.sealedPassword = base64.StdEncoding.EncodeToString(raw)
+			st.passwordRef = store.UID()
+			if _, err := tx.ExecContext(r.Context(), `INSERT INTO deploy_template_passwords(id,template_id,step_digest,sealed) VALUES($1,$2,$3,$4)`,
+				st.passwordRef, req.ID, digest, sealed); err != nil {
+				versionFailure(w, err)
+				return false
+			}
 			delete(st.Config, "password")
 		}
 	}

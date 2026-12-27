@@ -15,7 +15,6 @@ const clean = (v: unknown) => text(v).replace(/^\p{White_Space}+|\p{White_Space}
 export function labelBody(v: ConfigLabelCreateRequest) {
   return {
     name: clean(v.name),
-    environment: clean(v.environment),
     description: clean(v.description),
   }
 }

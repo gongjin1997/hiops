@@ -41,7 +41,7 @@ const art = await owner(p + "/artifacts", "POST", f, null, 201);
 const cfg = await owner(
   p + "/configs",
   "POST",
-  { name: "env", environment: "production", content: "MODE=prod" },
+  { name: "env", content: "MODE=prod" },
   null,
   201,
 );
@@ -51,7 +51,7 @@ for (const [name, address] of [["node-a", "192.0.2.11"], ["node-b", "192.0.2.12"
     await manager(
       p + "/nodes",
       "POST",
-      { name, address, environment: "production" },
+      { name, address },
       null,
       201,
     ),
@@ -59,7 +59,6 @@ for (const [name, address] of [["node-a", "192.0.2.11"], ["node-b", "192.0.2.12"
 const spec = {
   name: "验证生产发布",
   application: "release-test",
-  environment: "production",
   artifactId: art.id,
   configVersionId: cfg.versionId,
 };
@@ -233,28 +232,26 @@ await waitForFlow((d) =>
   d.steps.some((s) => s.key === "start" && s.state === "waiting"),
 );
 await reader(
-  endpoint + "/actions",
+  endpoint + "/actions/approve",
   "POST",
-  { action: "approve", key: "start", reason: "只读成员不能确认编排" },
+  { key: "start", reason: "只读成员不能确认编排" },
   null,
   403,
 );
-await peer(endpoint + "/actions", "POST", {
-  action: "approve",
+await peer(endpoint + "/actions/approve", "POST", {
   key: "start",
   // F-13: an operation reason is optional.
 });
-await peer(endpoint + "/actions", "POST",
-  { action: "approve", key: "start", reason: "已确认的步骤不能重放" }, null, 409);
+await peer(endpoint + "/actions/approve", "POST",
+  { key: "start", reason: "已确认的步骤不能重放" }, null, 409);
 await waitForFlow((d) =>
   d.steps.some((s) => s.key === "verify" && s.state === "waiting"),
 );
-await peer(endpoint + "/actions", "POST", { action: "approve", key: "verify" });
+await peer(endpoint + "/actions/approve", "POST", { key: "verify" });
 await waitForFlow((d) =>
   d.steps.some((s) => s.key === "done" && s.state === "waiting"),
 );
-await peer(endpoint + "/actions", "POST", {
-  action: "approve",
+await peer(endpoint + "/actions/approve", "POST", {
   key: "done",
   reason: "完成验收",
 });
@@ -277,12 +274,11 @@ const rejectedId = (
 const rejectedPath = wf + "/runs/" + rejectedId;
 await waitForFlow(d => d.steps[0].state === "waiting", rejectedPath);
 // A supplied reason is bounded in UTF-8 bytes. Invalid input must not advance the step.
-const invalidReason = await owner(rejectedPath + "/actions", "POST",
-  { action: "reject", key: "replace", reason: "界".repeat(800) + "!" }, null, 422);
+const invalidReason = await owner(rejectedPath + "/actions/reject", "POST",
+  { key: "replace", reason: "界".repeat(800) + "!" }, null, 422);
 assert.ok(invalidReason.error.details.fields.some(f => f.field === "reason"));
 assert.equal((await reader(rejectedPath)).steps[0].state, "waiting");
-await owner(rejectedPath + "/actions", "POST", {
-  action: "reject",
+await owner(rejectedPath + "/actions/reject", "POST", {
   key: "replace",
   reason: "隔离验收驳回",
 });
@@ -294,92 +290,56 @@ const rejection = rejectedFlow.events.find(e => e.action === "reject");
 assert.equal(rejection.actor, requester.name);
 assert.equal(rejection.reason, "隔离验收驳回");
 console.log("PASS workflow", runId, "other environment 404, rejection", rejectedId);
-const settings = p + "/settings",
-  mut = (c, b, k = randomUUID(), code = 200) =>
-    c(settings + "/commands", "POST", b, k, code);
-await mut(manager, { action: "environment", slug: "staging", name: "验收预发布目标" });
-const custom = "green";
-await mut(
-  owner,
-  { action: "environment", slug: custom, name: "隔离生产", protected: true },
-  randomUUID(),
-  403,
-);
-await mut(manager, {
-  action: "environment",
-  slug: custom,
-  name: "隔离生产",
-  protected: true,
-});
-await mut(
-  manager,
-  {
-    action: "environment",
-    slug: custom,
-    name: "取消保护",
-    protected: false,
-    revision: 1,
-  },
-  randomUUID(),
-  409,
-);
-// 配置文件：同一目标只归一份，改一次多一个修订，拿旧修订保存要报冲突。
-const service = await owner(p + "/configs", "POST", { name: "service", environment: custom, content: "port=9090\n" }, randomUUID(), 201);
+const saveApp = (c, slug, body, code = 200) => c(p + "/applications/" + slug, "PUT", body, null, code);
+await saveApp(owner, "orders", { name: "订单" }, 403);
+assert.equal((await saveApp(manager, "orders", { name: "订单" })).revision, 1);
+await saveApp(manager, "orders", { name: "重复登记" }, 409);
+assert.equal((await saveApp(manager, "orders", { name: "订单服务", revision: 1 })).revision, 2);
+await saveApp(manager, "orders", { name: "拿旧修订保存", revision: 1 }, 409);
+// 配置文件：同名只有一份，改一次多一个修订，拿旧修订保存要报冲突。
+const service = await owner(p + "/configs", "POST", { name: "service", content: "port=9090\n" }, randomUUID(), 201);
+await owner(p + "/configs", "POST", { name: "service", content: "port=1\n" }, randomUUID(), 409);
 const revised = await owner(p + "/configs/" + service.id, "PUT", { expectedVersion: 1, content: "port=9091\n" });
 await owner(p + "/configs/" + service.id, "PUT", { expectedVersion: 1, content: "port=4\n" }, randomUUID(), 409);
-const stagingConfig = await owner(p + "/configs", "POST", { name: "service", environment: "staging", content: service.content }, randomUUID(), 201);
 const history = (await reader(p + "/configs/" + service.id + "/versions")).items;
 assert.deepEqual(history.map((v) => v.version).sort(), [1, 2]);
 const configs = (await reader(p + "/configs")).items;
 assert.equal(configs.find((v) => v.versionId === revised.versionId).content, "port=9091\n");
-const green = await manager(
-  p + "/nodes",
-  "POST",
-  { name: "node-green", address: "local-green", environment: custom },
-  null,
-  201,
-);
-const protectedInput = {
-  name: "保护环境校验",
+const target = await manager(p + "/nodes", "POST", { name: "node-c", address: "192.0.2.13" }, null, 201);
+const confirmedInput = {
+  name: "生产确认校验",
   application: "guard-check",
-  environment: custom,
   artifactId: art.id,
   configVersionId: revised.versionId,
-  nodeIds: [green.id],
+  nodeIds: [target.id],
   confirmEnvironment: environment.name,
 };
-await requireConfirmation(owner, releases, protectedInput, environment);
-await owner(releases, "POST", { ...protectedInput, confirmEnvironment: custom }, randomUUID(), 422);
-const protectedJob = await owner(releases, "POST", protectedInput, randomUUID(), 201);
-assert.equal((await owner(releases + "/" + protectedJob.id + "/cancel", "POST", {})).status, "cancelled");
-await mut(manager, {
-  action: "app",
-  slug: "retired-app",
-  name: "归档应用",
-  archived: true,
-});
-const staging = await manager(
-  p + "/nodes",
-  "POST",
-  { name: "staging-check", address: "staging-local", environment: "staging" },
-  null,
-  201,
-);
-await owner(
-  p + "/releases",
-  "POST",
-  {
-    name: "归档应用校验",
-    confirmEnvironment: environment.name,
-    application: "retired-app",
-    environment: "staging",
-    artifactId: art.id,
-    configVersionId: stagingConfig.versionId,
-    nodeIds: [staging.id],
-  },
-  randomUUID(),
-  409,
-);
+await requireConfirmation(owner, releases, confirmedInput, environment);
+const cancelledJob = await owner(releases, "POST", confirmedInput, randomUUID(), 201);
+assert.equal((await owner(releases + "/" + cancelledJob.id + "/cancel", "POST", {})).status, "cancelled");
+await saveApp(manager, "retired-app", { name: "归档应用", archived: true });
+await owner(releases, "POST", { ...confirmedInput, name: "归档应用校验", application: "retired-app" }, randomUUID(), 409);
+
+// 维护只读：查看照常，发起和修改都被拒绝，结束维护后恢复。
+const maintain = async (on) => {
+  const { revision } = await manager("/system" + p);
+  return manager("/system" + p, "PATCH", { revision, maintenanceReadOnly: on });
+};
+await maintain(true);
+for (const [method, path, body] of [
+  ["POST", releases, confirmedInput],
+  ["POST", wf + "/runs", arg],
+  ["POST", p + "/nodes", { name: "node-d", address: "192.0.2.14" }],
+  ["PUT", p + "/applications/orders", { name: "维护中改名", revision: 2 }],
+  ["PUT", p + "/configs/" + service.id, { expectedVersion: 2, content: "port=2\n" }],
+]) {
+  const refused = await manager(path, method, body, randomUUID(), 409);
+  assert.equal(refused.error.code, "environment_maintenance", path);
+}
+assert.equal((await reader(releases)).length, 3);
+await maintain(false);
+await saveApp(manager, "orders", { name: "订单", revision: 2 });
+console.log("PASS maintenance: reads stay open, release, workflow, node, application and configuration writes 409 until it ends");
 await reader(p + "/configs");
 const metrics = await reader(p + "/telemetry?hours=1");
 assert.ok(
@@ -390,7 +350,7 @@ assert.ok(
     (r) => !r.route.includes(environment.id) && !r.route.includes("/telemetry"),
   ),
 );
-await mut(manager, { action: "app", slug: "limited", name: "受限应用" });
+await saveApp(manager, "limited", { name: "受限应用" });
 const policyURI = "/system" + p + "/apps/limited/access";
 await manager(policyURI, "GET", undefined, null, 404);
 await manager(policyURI, "PUT", { restricted: true, users: [requester.id] }, null, 404);
@@ -407,15 +367,7 @@ async function changeMembership(previous, level) {
   console.log("PASS membership", level ?? "removed", "old session 401, current session 200");
   return current;
 }
-const manifest = {
-  name: "受限发布",
-  application: "limited",
-  environment: "staging",
-  artifactId: art.id,
-  configVersionId: stagingConfig.versionId,
-  nodeIds: [staging.id],
-  confirmEnvironment: environment.name,
-};
+const manifest = { ...confirmedInput, name: "受限发布", application: "limited" };
 const downgraded = await changeMembership(owner, "read");
 assert.equal((await downgraded(releases)).length, 3);
 await downgraded(releases, "POST", manifest, randomUUID(), 403);
@@ -452,7 +404,7 @@ const page2 = await reader(
 );
 assert.equal(page2.items.length, 1);
 assert.equal(page1.items[0].id, issued.id);
-assert.equal(page2.items[0].id, protectedJob.id);
+assert.equal(page2.items[0].id, cancelledJob.id);
 assert.notEqual(page1.items[0].id, page2.items[0].id);
 const totals = await reader(p + "/overview?days=7&timezone=Asia%2FTokyo");
 // U01 keeps all-time release counts separate from the daily independent executions.
@@ -460,11 +412,11 @@ const published = await reader(releases);
 assert.equal(totals.total, 4);
 assert.equal(totals.active, 0);
 assert.equal(totals.total, published.length);
-assert.deepEqual(published.map(r => r.id).sort(), [...jobs, protectedJob.id, issued.id].sort());
+assert.deepEqual(published.map(r => r.id).sort(), [...jobs, cancelledJob.id, issued.id].sort());
 const records = await reader(p + "/executions");
 const expected = [
   ...jobs.map(job => [job, "release", "succeeded"]),
-  [protectedJob.id, "release", "cancelled"],
+  [cancelledJob.id, "release", "cancelled"],
   [issued.id, "release", "cancelled"],
   [runId, "workflow_run", "succeeded"],
   [rejectedId, "workflow_run", "failed"],
@@ -489,7 +441,7 @@ console.log(
   "PASS retired app grants 404, membership downgrade, activation and revocation, invalidated sessions, release cancellation, terminal feed cursor, keyset release pages, full-project chart counts and audit paging",
 );
 console.log(
-  "PASS protected environments, configuration file revisions, stale writes, application lifecycle and scoped API metrics",
+  "PASS production confirmation, configuration file revisions, stale writes, application lifecycle and scoped API metrics",
 );
 console.log(
   "PASS immutable workflow revisions, graph cycle rejection, stale writes, read-only denial and peer checkpoint confirmation, idempotent runs and rejection",

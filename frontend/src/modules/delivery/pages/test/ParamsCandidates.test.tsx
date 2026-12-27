@@ -1,4 +1,4 @@
-// W09 回归测试：工程参数部署规划目标环境接入 RemoteSelect /deployment-targets 候选，服务参数与证书服务字段提供已知服务候选并保留 G05 表单绑定与自定义兼容。
+// 服务参数和证书的服务字段给出已知服务候选，也能手填。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fieldEl } from '@/testing/field'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -7,7 +7,6 @@ import { TestShell } from '@/testing/shell'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { msg } from '@/i18n'
-import { candidates as C } from '@/i18n/zh-CN/features/candidates'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { groupListKey } from '@/lib/query/hosts'
@@ -24,10 +23,8 @@ function mount(
   options: {
     tab?: 'plan' | 'environment' | 'service' | 'spec' | 'certs'
     grants?: string[]
-    withBinding?: boolean
     withVersion?: boolean
     withCustomParams?: boolean
-    targetsStatus?: number
   } = {},
 ) {
   const qc = new QueryClient({
@@ -57,17 +54,7 @@ function mount(
       envId: e,
       product: 'erp',
       versionId: 'pv-1',
-      bindings: options.withBinding
-        ? [
-            {
-              product: 'erp',
-              serviceName: 'order-api',
-              targetEnvironment: 'legacy-zone',
-              hosts: [],
-              replicas: 2,
-            },
-          ]
-        : [],
+      bindings: [],
       parameters: [],
       certificates: [],
     })
@@ -135,8 +122,6 @@ function mount(
 
   const reads: string[] = []
   const writes: WriteReq[] = []
-  let forceTargets403 = options.targetsStatus === 403
-  let forcePlan422Field: { field: string; message: string } | null = null
 
   vi.stubGlobal(
     'fetch',
@@ -146,62 +131,10 @@ function mount(
       const path = url.pathname + url.search
       if (method === 'GET') {
         reads.push(path)
-        if (url.pathname.endsWith('/deployment-targets')) {
-          if (forceTargets403) {
-            return Response.json(
-              { error: { code: 'FORBIDDEN', message: 'denied' } },
-              { status: 403 },
-            )
-          }
-          const cursor = url.searchParams.get('cursor') ?? ''
-          const q = url.searchParams.get('q') ?? ''
-          if (url.pathname.includes('/environments/prod/')) {
-            return Response.json({
-              items: [{ id: 'prod-only', name: '生产专有目标', disabled: false }],
-              nextCursor: '',
-            })
-          }
-          if (q === 'east') {
-            return Response.json({
-              items: [{ id: 'east', name: '东区集群', description: '受保护目标', disabled: false }],
-              nextCursor: '',
-            })
-          }
-          if (!cursor) {
-            return Response.json({
-              items: [
-                { id: 'staging', name: '预发布', disabled: false },
-                {
-                  id: 'archived-target',
-                  name: '已归档目标',
-                  disabled: true,
-                  disabledReason: '目标已停用',
-                },
-              ],
-              nextCursor: 'tgt-page-2',
-            })
-          }
-          return Response.json({
-            items: [{ id: 'east', name: '东区集群', description: '受保护目标', disabled: false }],
-            nextCursor: '',
-          })
-        }
         return Response.json({ items: [] })
       }
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
       writes.push({ method, path, body })
-      if (forcePlan422Field && url.pathname.endsWith('/site/plan')) {
-        return Response.json(
-          {
-            error: {
-              code: 'VALIDATION_FAILED',
-              message: forcePlan422Field.message,
-              details: { fields: [forcePlan422Field] },
-            },
-          },
-          { status: 422 },
-        )
-      }
       if (url.pathname.endsWith('/delivery/params/services') && body.key === 'bad key!') {
         return Response.json(
           {
@@ -236,12 +169,6 @@ function mount(
     router,
     reads,
     writes,
-    setTargets403: (v: boolean) => {
-      forceTargets403 = v
-    },
-    setPlan422Field: (f: { field: string; message: string } | null) => {
-      forcePlan422Field = f
-    },
   }
 }
 
@@ -256,8 +183,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('P5-25 W09 工程参数部署规划与服务候选回归', () => {
-  it('仅调规格沿用版本默认实例数，未选目标不代填生产环境', async () => {
+describe('工程参数的部署规划与服务候选', () => {
+  it('仅调规格沿用版本默认实例数', async () => {
     const { writes } = mount({ tab: 'spec' })
     const row = (await screen.findByText('order-api')).closest('tr')!
     fireEvent.click(within(row).getByRole('button', { name: P.editSpec }))
@@ -274,7 +201,6 @@ describe('P5-25 W09 工程参数部署规划与服务候选回归', () => {
         {
           serviceName: 'order-api',
           replicas: 2,
-          targetEnvironment: '',
           spec: { cpuApply: '375m' },
         },
       ],
@@ -316,165 +242,6 @@ describe('P5-25 W09 工程参数部署规划与服务候选回归', () => {
     await screen.findByText(cert.name)
     expect(screen.queryByRole('button', { name: P.addCert })).toBeNull()
     expect(screen.queryByRole('button', { name: msg.common.edit })).toBeNull()
-  })
-
-  it('部署规划目标环境从 /deployment-targets 分页检索选择并按 slug 提交，不静默预填 production，禁用项不可选', async () => {
-    const { reads, writes } = mount({ tab: 'plan', withBinding: false })
-
-    const editBtns = await screen.findAllByRole('button', { name: P.editBinding })
-    fireEvent.click(editBtns[0]!)
-    const dialog = await screen.findByRole('dialog')
-
-    // 未规划服务不静默预填 production，展开下拉前不发请求
-    expect(within(dialog).queryByText('production')).toBeNull()
-    expect(reads.some((r) => r.includes('/deployment-targets'))).toBe(false)
-
-    const targetInput = fieldEl('targetEnvironment') as HTMLInputElement
-    fireEvent.mouseDown(targetInput)
-    expect(await screen.findByRole('option', { name: '预发布' })).toBeTruthy()
-    expect(screen.getByText('目标已停用')).toBeTruthy()
-    const disabledOpt = document.querySelector('[role="option"][title="已归档目标"]') as HTMLElement
-    expect(disabledOpt?.getAttribute('aria-disabled')).toBe('true')
-    fireEvent.click(disabledOpt)
-
-    // 游标翻页并选中第二页受保护目标
-    fireEvent.click(await screen.findByRole('button', { name: msg.common.select.more }))
-    await waitFor(() =>
-      expect(document.querySelector('[role="option"][title="东区集群"]')).toBeTruthy(),
-    )
-    fireEvent.click(document.querySelector('[role="option"][title="东区集群"]') as HTMLElement)
-
-    fireEvent.click(within(dialog).getByRole('button', { name: msg.common.save }))
-    await waitFor(() => expect(writes).toHaveLength(1))
-    expect(writes[0]!.method).toBe('PUT')
-    expect(writes[0]!.path).toBe('/api/v1/environments/lab/site/plan')
-    expect(writes[0]!.body).toMatchObject({
-      product: 'erp',
-      versionId: 'pv-1',
-      bindings: [expect.objectContaining({ serviceName: 'order-api', targetEnvironment: 'east' })],
-    })
-  })
-
-  it('缺少 env.settings:read 时回显既有目标且零越权请求，403 与切环境清空陈旧候选', async () => {
-    const { qc, router, reads, setTargets403 } = mount({
-      tab: 'plan',
-      withBinding: true,
-      grants: ['delivery.param:read', 'delivery.param:write', 'cmdb.asset:read'],
-    })
-
-    const editBtns = await screen.findAllByRole('button', { name: P.editBinding })
-    fireEvent.click(editBtns[0]!)
-    const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByText('legacy-zone')).toBeTruthy()
-
-    fireEvent.mouseDown(fieldEl('targetEnvironment')!)
-    expect(await screen.findByText(C.forbidden)).toBeTruthy()
-    expect(reads.some((r) => r.includes('/deployment-targets'))).toBe(false)
-
-    // 授予 env.settings:read 后读出测试环境目标，再模拟服务端 403 与切环境清空旧候选
-    const beforeInput = fieldEl('targetEnvironment')
-    await act(async () => {
-      qc.setQueryData(authKeys.navigation('lab'), {
-        environmentId: 'lab',
-        permissions: [
-          'delivery.param:read',
-          'delivery.param:write',
-          'cmdb.asset:read',
-          'env.settings:read',
-        ],
-        platformPermissions: [],
-        envPermissions: [
-          'delivery.param:read',
-          'delivery.param:write',
-          'cmdb.asset:read',
-          'env.settings:read',
-        ],
-      })
-    })
-    await waitFor(() => expect(screen.queryByText(C.forbidden)).toBeNull())
-    expect(fieldEl('targetEnvironment')).not.toBe(beforeInput)
-    fireEvent.mouseDown(fieldEl('targetEnvironment')!)
-    expect(await screen.findByText('预发布')).toBeTruthy()
-
-    // 翻页遇到服务端 403 立刻清空前页陈旧候选并提示无权限
-    setTargets403(true)
-    fireEvent.click(await screen.findByRole('button', { name: msg.common.select.more }))
-    expect(await screen.findByText(C.forbidden)).toBeTruthy()
-    expect(screen.queryByText('预发布')).toBeNull()
-
-    // 撤销本地 env.settings:read 后立刻回到阻断态，不再发越权请求
-    const countBeforeRevoke = reads.filter((r) => r.includes('/deployment-targets')).length
-    setTargets403(false)
-    await act(async () => {
-      qc.setQueryData(authKeys.navigation('lab'), {
-        environmentId: 'lab',
-        permissions: ['delivery.param:read', 'delivery.param:write', 'cmdb.asset:read'],
-        platformPermissions: [],
-        envPermissions: ['delivery.param:read', 'delivery.param:write', 'cmdb.asset:read'],
-      })
-    })
-    fireEvent.mouseDown(fieldEl('targetEnvironment')!)
-    expect(await screen.findByText(C.forbidden)).toBeTruthy()
-    expect(reads.filter((r) => r.includes('/deployment-targets')).length).toBe(countBeforeRevoke)
-
-    await act(async () => {
-      qc.setQueryData(authKeys.navigation('prod'), {
-        environmentId: 'prod',
-        permissions: [
-          'delivery.param:read',
-          'delivery.param:write',
-          'cmdb.asset:read',
-          'env.settings:read',
-        ],
-        platformPermissions: [],
-        envPermissions: [
-          'delivery.param:read',
-          'delivery.param:write',
-          'cmdb.asset:read',
-          'env.settings:read',
-        ],
-      })
-      await router.navigate('/console/env/prod/delivery/params/plan')
-    })
-    const prodEditBtns = await screen.findAllByRole('button', { name: P.editBinding })
-    fireEvent.click(prodEditBtns[0]!)
-    fireEvent.mouseDown(fieldEl('targetEnvironment')!)
-    expect(await screen.findByText('生产专有目标')).toBeTruthy()
-    expect(screen.queryByText('预发布')).toBeNull()
-  })
-
-  it('部署规划抽屉保留 G05 bindings[0].targetEnvironment 422 字段定位且保留已选目标，并支持按关键字检索', async () => {
-    const { reads, writes, setPlan422Field } = mount({ tab: 'plan', withBinding: false })
-
-    const editBtns = await screen.findAllByRole('button', { name: P.editBinding })
-    fireEvent.click(editBtns[0]!)
-    const dialog = await screen.findByRole('dialog')
-
-    const targetInput = fieldEl('targetEnvironment') as HTMLInputElement
-    fireEvent.mouseDown(targetInput)
-    expect(await screen.findByText('预发布')).toBeTruthy()
-    fireEvent.change(targetInput, { target: { value: 'east' } })
-    await waitFor(() =>
-      expect(reads.some((r) => r.includes('/deployment-targets') && r.includes('q=east'))).toBe(
-        true,
-      ),
-    )
-    expect(reads.filter((r) => r.includes('q=east')).every((r) => !r.includes('cursor='))).toBe(
-      true,
-    )
-    await waitFor(() =>
-      expect(document.querySelector('[role="option"][title="东区集群"]')).toBeTruthy(),
-    )
-    fireEvent.click(document.querySelector('[role="option"][title="东区集群"]') as HTMLElement)
-
-    setPlan422Field({ field: 'bindings[0].targetEnvironment', message: '目标环境尚未完成接入' })
-    fireEvent.click(within(dialog).getByRole('button', { name: msg.common.save }))
-    await waitFor(() => expect(writes).toHaveLength(1))
-    await waitFor(() => {
-      const explain = document.querySelector('[data-field-error]')
-      expect(explain?.textContent).toContain('目标环境尚未完成接入')
-    })
-    expect(dialog.querySelector('[data-select][title="东区集群"]')).toBeTruthy()
   })
 
   it('服务参数抽屉与证书抽屉均提供已知服务候选选择，同时保留无版本自定义资源栈输入能力', async () => {

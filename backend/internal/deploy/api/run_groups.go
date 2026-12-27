@@ -17,7 +17,7 @@ import (
 	"hiops/internal/store"
 )
 
-const runGroupBase = "/environments/{project}/deploy/run-groups/{id}"
+const runGroupBase = "/environments/{environment}/deploy/run-groups/{id}"
 
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "deploy_run_groups", Operations: map[string]openapi.OperationOverride{
@@ -32,7 +32,7 @@ func init() {
 	}})
 }
 
-// DeployRunGroupUpdateRequest is the request payload for PUT /environments/{project}/deploy/run-groups/{id}.
+// DeployRunGroupUpdateRequest is the request payload for PUT /environments/{environment}/deploy/run-groups/{id}.
 // It overwrites the current version; the name belongs to the whole group.
 type DeployRunGroupUpdateRequest struct {
 	ExpectedRevision string           `json:"expectedRevision" label:"期望当前修订" required:"true" minLength:"1" desc:"读取运行组时返回的修订"`
@@ -41,7 +41,7 @@ type DeployRunGroupUpdateRequest struct {
 	Members          []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
 }
 
-// DeployRunGroupVersionCreateRequest is the request payload for POST /environments/{project}/deploy/run-groups/{id}/versions.
+// DeployRunGroupVersionCreateRequest is the request payload for POST /environments/{environment}/deploy/run-groups/{id}/versions.
 // The new version becomes current; earlier versions stay readable and startable.
 type DeployRunGroupVersionCreateRequest struct {
 	Version          string           `json:"version" label:"新版本号" required:"true" minLength:"1" maxLength:"64"`
@@ -174,7 +174,7 @@ func (s *Service) handleGetRunGroup(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	env := r.PathValue("project")
+	env := r.PathValue("environment")
 	db, app, err := s.OpenEnvDB(r.Context(), env)
 	if err != nil {
 		versionFailure(w, err)
@@ -226,7 +226,7 @@ func (s *Service) writeRunGroup(w http.ResponseWriter, r *http.Request, branch b
 		httpx.FailFields(w, fields.List())
 		return
 	}
-	env, id := r.PathValue("project"), r.PathValue("id")
+	env, id := r.PathValue("environment"), r.PathValue("id")
 	db, app, err := s.OpenEnvDB(r.Context(), env)
 	if err != nil {
 		versionFailure(w, err)
@@ -289,7 +289,7 @@ func (s *Service) handleRunGroupVersions(w http.ResponseWriter, r *http.Request)
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	env, id := r.PathValue("project"), r.PathValue("id")
+	env, id := r.PathValue("environment"), r.PathValue("id")
 	db, app, err := s.OpenEnvDB(r.Context(), env)
 	if err != nil {
 		versionFailure(w, err)
@@ -349,7 +349,7 @@ func (s *Service) handleDeleteRunGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	env, id := r.PathValue("project"), r.PathValue("id")
+	env, id := r.PathValue("environment"), r.PathValue("id")
 	db, app, err := s.OpenEnvDB(r.Context(), env)
 	if err != nil {
 		versionFailure(w, err)

@@ -105,7 +105,7 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b15-orders", "versionId": pv.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "orders-app", "targetEnvironment": "staging", "hosts": []string{"offline-ghost"}, "replicas": 1},
+			{"serviceName": "orders-app", "hosts": []string{"offline-ghost"}, "replicas": 1},
 		},
 		"parameters": []map[string]any{
 			{"key": "ORDERS_PG_URL", "scope": "environment", "value": jdbcURL},
@@ -143,7 +143,7 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b15-orders", "versionId": pv.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "orders-app", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "orders-app", "hosts": []string{nodeName}, "replicas": 1},
 		},
 	}, http.StatusOK, nil)
 	var okRun site.PrecheckRun
@@ -191,7 +191,7 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 	}
 
 	// Case 2: Backdate precheck created_at by 25 hours -> StartExecution MUST fail with code "precheck_expired"!
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_precheck_runs SET created_at = now() - interval '25 hours' WHERE env_id=$1 AND version_id=$2`, h.EnvID, pv.ID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_precheck_runs SET created_at = now() - interval '25 hours' WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv.ID); err != nil {
 		t.Fatal(err)
 	}
 	expResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/start", map[string]any{}, nil)
@@ -352,7 +352,7 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 		t.Fatal("missing declarations")
 	}
 	base := "/api/v1/environments/" + h.EnvID
-	h.API("PUT", base+"/site/plan", map[string]any{"product": "d26", "versionId": pv.ID, "bindings": []map[string]any{{"serviceName": "orders", "targetEnvironment": "staging", "replicas": 1}}}, 200, nil)
+	h.API("PUT", base+"/site/plan", map[string]any{"product": "d26", "versionId": pv.ID, "bindings": []map[string]any{{"serviceName": "orders", "replicas": 1}}}, 200, nil)
 	probe := func(missing int) site.PrecheckRun {
 		t.Helper()
 		var check site.PrecheckRun
@@ -459,7 +459,7 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 	base := "/api/v1/environments/" + h.EnvID
 	h.API(http.MethodPut, base+"/site/plan", map[string]any{
 		"product": "term-freeze-prod", "versionId": pv.ID,
-		"bindings":   []map[string]any{{"serviceName": "cache-node", "targetEnvironment": h.Agents[0].Environment, "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings":   []map[string]any{{"serviceName": "cache-node", "hosts": []string{nodeName}, "replicas": 1}},
 		"parameters": []map[string]any{{"key": "CLUSTER_REGION", "scope": "environment", "value": "cn-east"}},
 	}, http.StatusOK, nil)
 
@@ -497,7 +497,7 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 	h.API(http.MethodPost, base+"/delivery/projects/"+activeProj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
 
 	// Expire the precheck (>24h): verify active project gets exact "precheck_expired" 422 BEFORE mutating params!
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_precheck_runs SET created_at = now() - interval '25 hours' WHERE env_id=$1 AND version_id=$2`, h.EnvID, pv.ID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_precheck_runs SET created_at = now() - interval '25 hours' WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv.ID); err != nil {
 		t.Fatal(err)
 	}
 	var startErr struct {
@@ -541,7 +541,7 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 		"product": "term-freeze-prod", "versionId": pv.ID,
 		"parameters": []map[string]any{{"key": "CLUSTER_REGION", "scope": "environment", "value": "cn-west"}},
 	}, http.StatusOK, nil)
-	if _, err := h.DB.ExecContext(ctx, `DELETE FROM delivery_site_param_values WHERE env_id=$1 AND product='term-freeze-prod' AND param_key='CLUSTER_REGION'`, h.EnvID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `DELETE FROM delivery_site_param_values WHERE environment_id=$1 AND product='term-freeze-prod' AND param_key='CLUSTER_REGION'`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -667,7 +667,7 @@ func TestD26PrecheckConnectionSnapshotPostgres(t *testing.T) {
 		t.Fatalf("concurrent edit accepted: %v", result.err)
 	}
 	var runs int
-	if err := h.DB.QueryRowContext(ctx, "SELECT count(*) FROM delivery_precheck_runs WHERE env_id=$1 AND version_id='v'", h.EnvID).Scan(&runs); err != nil || runs != 1 {
+	if err := h.DB.QueryRowContext(ctx, "SELECT count(*) FROM delivery_precheck_runs WHERE environment_id=$1 AND version_id='v'", h.EnvID).Scan(&runs); err != nil || runs != 1 {
 		t.Fatalf("reports=%d err=%v", runs, err)
 	}
 }

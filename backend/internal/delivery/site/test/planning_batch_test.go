@@ -49,10 +49,10 @@ func TestSitePlanBatchInputPostgres(t *testing.T) {
 	}
 	var n int
 	if err := h.DB.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM delivery_site_service_bindings WHERE env_id=$1 AND product='local')+
- (SELECT count(*) FROM delivery_site_param_values WHERE env_id=$1 AND product='local')+
- (SELECT count(*) FROM delivery_param_history WHERE env_id=$1 AND (description='local' OR scope='local'))+
- (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id='local' AND action='site.plan.save')`, h.EnvID).Scan(&n); err != nil || n != 0 {
+ (SELECT count(*) FROM delivery_site_service_bindings WHERE environment_id=$1 AND product='local')+
+ (SELECT count(*) FROM delivery_site_param_values WHERE environment_id=$1 AND product='local')+
+ (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND (description='local' OR scope='local'))+
+ (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id='local' AND action='site.plan.save')`, h.EnvID).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("invalid batch left %d rows: %v", n, err)
 	}
 }
@@ -64,8 +64,8 @@ func TestSitePlanBatchScopePostgres(t *testing.T) {
 	var callbacks int
 	svc.OnSitePlanSaved = func(_ context.Context, env, product, _ string, bindings []site.ServiceBinding, _ string) {
 		callbacks++
-		if env != h.EnvID || product != "local" || len(bindings) != 1 || bindings[0].ServiceName != "api" || bindings[0].Replicas != 2 || bindings[0].TargetEnvironment != "staging" {
-			t.Error("callback must use the saved service identity, target and replica count")
+		if env != h.EnvID || product != "local" || len(bindings) != 1 || bindings[0].ServiceName != "api" || bindings[0].Replicas != 2 {
+			t.Error("callback must use the saved service identity and replica count")
 		}
 	}
 	req := site.SavePlanRequest{
@@ -145,7 +145,7 @@ func TestSitePlanBatchStatementsPostgres(t *testing.T) {
 	if err := h.DB.QueryRowContext(ctx, `SELECT (SELECT count(DISTINCT tab) FROM planning_statements),
  (SELECT count(*) FROM planning_statements),count(*),count(*) FILTER (WHERE action='update'),
  count(*) FILTER (WHERE sensitive AND param_key='LOGIN' AND new_value='已设置' AND old_value='')
- FROM delivery_param_history WHERE env_id=$1 AND (description='app' OR scope='app')`, h.EnvID).Scan(&types, &statements, &history, &updates, &hidden); err != nil {
+ FROM delivery_param_history WHERE environment_id=$1 AND (description='app' OR scope='app')`, h.EnvID).Scan(&types, &statements, &history, &updates, &hidden); err != nil {
 		t.Fatal(err)
 	}
 	if history != 8 || updates != 2 || hidden != 1 {
@@ -193,10 +193,10 @@ func TestSitePlanBatchShortPostgres(t *testing.T) {
 			}
 			var changes, events int
 			if err := h.DB.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM delivery_site_service_bindings WHERE env_id=$1 AND product=$2 AND replicas>3)+
- (SELECT count(*) FROM delivery_site_param_values WHERE env_id=$1 AND product=$2 AND value_text='updated')+
- (SELECT count(*) FROM delivery_param_history WHERE env_id=$1 AND (description=$2 OR scope=$2) AND action='update'),
- (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='site.plan.save')`, h.EnvID, req.Product).Scan(&changes, &events); err != nil || changes != 0 || events != 1 {
+ (SELECT count(*) FROM delivery_site_service_bindings WHERE environment_id=$1 AND product=$2 AND replicas>3)+
+ (SELECT count(*) FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2 AND value_text='updated')+
+ (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND (description=$2 OR scope=$2) AND action='update'),
+ (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='site.plan.save')`, h.EnvID, req.Product).Scan(&changes, &events); err != nil || changes != 0 || events != 1 {
 				t.Fatalf("after rollback changes=%d events=%d err=%v", changes, events, err)
 			}
 		})
@@ -245,10 +245,10 @@ func TestSitePlanWaitRevisionPostgres(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	var prior time.Time
-	if err := tx.QueryRowContext(ctx, `UPDATE delivery_site_service_bindings SET replicas=4,updated_at=clock_timestamp() WHERE env_id=$1 AND product=$2 RETURNING updated_at`, h.EnvID, req.Product).Scan(&prior); err != nil {
+	if err := tx.QueryRowContext(ctx, `UPDATE delivery_site_service_bindings SET replicas=4,updated_at=clock_timestamp() WHERE environment_id=$1 AND product=$2 RETURNING updated_at`, h.EnvID, req.Product).Scan(&prior); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_site_param_values SET value_text='intermediate',updated_at=$3 WHERE env_id=$1 AND product=$2`, h.EnvID, req.Product, prior); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_site_param_values SET value_text='intermediate',updated_at=$3 WHERE environment_id=$1 AND product=$2`, h.EnvID, req.Product, prior); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -266,7 +266,7 @@ func TestSitePlanWaitRevisionPostgres(t *testing.T) {
 		t.Fatal("save still blocked")
 	}
 	var n int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_param_history WHERE env_id=$1 AND category='site_plan' AND description=$2 AND old_value='intermediate' AND new_value='new' AND created_at>$3`, h.EnvID, req.Product, prior).Scan(&n); err != nil || n != 1 {
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND category='site_plan' AND description=$2 AND old_value='intermediate' AND new_value='new' AND created_at>$3`, h.EnvID, req.Product, prior).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("history following prior save=%d err=%v", n, err)
 	}
 }

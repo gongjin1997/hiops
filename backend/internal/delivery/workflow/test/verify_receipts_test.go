@@ -15,8 +15,8 @@ func checkFixture(t *testing.T) (*sampleproduct.ClusterHarness, execution.Run) {
 	h, run, _ := callbackFixture(t)
 	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='verifying',current_step='verify' WHERE id='p';
  UPDATE delivery_v2_plan_items SET check_status='running',check_details='{"totalChecks":1,"checks":[]}',to_version='v1',to_version_id='one' WHERE id='i';
- INSERT INTO delivery_live_inventory(env_id,service_name,target_key,version,version_id)
- SELECT env_id,service_name,target_key,to_version,to_version_id FROM delivery_v2_plan_items WHERE id='i'`)
+ INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,version,version_id)
+ SELECT environment_id,service_name,target_key,to_version,to_version_id FROM delivery_v2_plan_items WHERE id='i'`)
 	run.ID, run.Kind = "v", execution.KindDeliveryVerify
 	return h, run
 }
@@ -51,7 +51,7 @@ func TestDeliveryCheckSlotsPostgres(t *testing.T) {
 		var n int
 		var raw []byte
 		if err := tx.QueryRowContext(ctx, `SELECT check_status,check_details,
- (SELECT last_check_status FROM delivery_live_inventory WHERE env_id=$1 AND service_name='svc' AND target_key='host:h'),
+ (SELECT last_check_status FROM delivery_live_inventory WHERE environment_id=$1 AND service_name='svc' AND target_key='host:h'),
  (SELECT count(*) FROM delivery_v2_events WHERE project_id='p' AND event_type='item.updated')
  FROM delivery_v2_plan_items WHERE id='i' AND check_details->>'totalChecks'='2'
  AND check_details#>>'{checks,0,checkIndex}'='0' AND check_details#>>'{checks,1,checkIndex}'='1'`, run.EnvID).Scan(&state, &raw, &inventory, &n); err != nil {

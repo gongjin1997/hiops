@@ -81,60 +81,8 @@ audit:
 	}
 }
 
-func TestMovedOutboundSettingsAndWarnings(t *testing.T) {
+func TestSummaryWarnsWithoutAuditKey(t *testing.T) {
 	dir := t.TempDir()
-	// 1. All moved/removed keys in hiops.yaml MUST fail with actionable UI tab guidance (P4-15).
-	yamlMovedCases := []struct {
-		name     string
-		body     string
-		wantHint string
-	}{
-		{"outbound_strict", "security:\n  outbound_strict: true\n", "系统管理 › 集成配置 › 安全"},
-		{"outbound_allowlist", "security:\n  outbound_allowlist: \"10.0.0.0/8\"\n", "系统管理 › 集成配置 › 安全"},
-		{"sensitive_words", "security:\n  sensitive_words: \"mysecret\"\n", "系统管理 › 集成配置 › 安全"},
-		{"session_ttl", "security:\n  session_ttl: \"12h\"\n", "系统管理 › 集成配置 › 安全"},
-		{"salt_error_keywords", "exec:\n  salt_error_keywords: \"fatal\"\n", "平台不再使用 Salt，请删掉这一项"},
-		{"external_url", "server:\n  external_url: \"https://ops.example.internal\"\n", "系统管理 › 集成配置 › 运行与保留"},
-		{"encrypt_algorithm", "security:\n  encrypt_algorithm: \"sm4\"\n", "配置密钥固定用 AES 加密，请删掉这一项"},
-		{"sm4_work_key_file", "security:\n  sm4_work_key_file: \"/run/secrets/sm4.key\"\n", "配置密钥固定用 AES 加密，请删掉这一项"},
-		{"parameter_archive_months", "delivery:\n  parameter_archive_months: 6\n", "这一项不起作用，请删掉"},
-		{"manual_upload", "software:\n  manual_upload: true\n", "这一项不起作用，请删掉"},
-		{"maintenance_timezone", "maintenance:\n  timezone: \"Asia/Shanghai\"\n", "这一项不起作用，请删掉"},
-		{"operation_log_days", "audit:\n  operation_log_days: 90\n", "操作记录随审计一起保留"},
-	}
-	for _, tc := range yamlMovedCases {
-		p := filepath.Join(dir, tc.name+".yaml")
-		if err := os.WriteFile(p, []byte(tc.body), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if _, _, err := conf.Load(p, nil); err == nil || !strings.Contains(err.Error(), tc.wantHint) {
-			t.Fatalf("YAML moved key %s: got %v, want hint containing %q", tc.name, err, tc.wantHint)
-		}
-	}
-	// 2. All moved/removed env vars MUST fail with actionable UI tab guidance.
-	envMovedCases := []struct {
-		kv       string
-		wantHint string
-	}{
-		{"HIOPS_SECURITY_OUTBOUND_STRICT=true", "系统管理 › 集成配置 › 安全"},
-		{"HIOPS_SECURITY_OUTBOUND_ALLOWLIST=10.0.0.0/8", "系统管理 › 集成配置 › 安全"},
-		{"HIOPS_SECURITY_SENSITIVE_WORDS=secret", "系统管理 › 集成配置 › 安全"},
-		{"HIOPS_SECURITY_SESSION_TTL=12h", "系统管理 › 集成配置 › 安全"},
-		{"HIOPS_EXEC_SALT_ERROR_KEYWORDS=fatal", "平台不再使用 Salt，请删掉这一项"},
-		{"HIOPS_SERVER_EXTERNAL_URL=https://ops.example.internal", "系统管理 › 集成配置 › 运行与保留"},
-		{"HIOPS_SECURITY_ENCRYPT_ALGORITHM=sm4", "配置密钥固定用 AES 加密，请删掉这一项"},
-		{"HIOPS_SECURITY_SM4_WORK_KEY_FILE=/run/secrets/sm4.key", "配置密钥固定用 AES 加密，请删掉这一项"},
-		{"HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS=6", "这一项不起作用，请删掉"},
-		{"HIOPS_SOFTWARE_MANUAL_UPLOAD=true", "这一项不起作用，请删掉"},
-		{"HIOPS_MAINTENANCE_TIMEZONE=Asia/Shanghai", "这一项不起作用，请删掉"},
-		{"HIOPS_AUDIT_OPERATION_LOG_DAYS=90", "操作记录随审计一起保留"},
-	}
-	for _, tc := range envMovedCases {
-		if _, _, err := conf.Load("", []string{tc.kv}); err == nil || !strings.Contains(err.Error(), tc.wantHint) {
-			t.Fatalf("env moved key %s: got %v, want hint containing %q", tc.kv, err, tc.wantHint)
-		}
-	}
-	// 3. Missing audit HMAC key emits clear warning in summary.
 	yamlWarn := filepath.Join(dir, "warn.yaml")
 	if err := os.WriteFile(yamlWarn, []byte("server:\n  listen: \"127.0.0.1:17880\"\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -146,27 +94,6 @@ func TestMovedOutboundSettingsAndWarnings(t *testing.T) {
 	summary := cfg.Summary(sec)
 	if !strings.Contains(summary, "audit.hmac_key_file") {
 		t.Fatalf("expected warning for missing audit HMAC key, got:\n%s", summary)
-	}
-}
-
-func TestRetiredSettingsFailBeforeReadingSecrets(t *testing.T) {
-	for _, tc := range []struct {
-		yaml string
-		env  []string
-	}{
-		{"transition: {}\n", nil},
-		{"transition:\n  installed_environment: private-value\n", nil},
-		{"", []string{"HIOPS_TRANSITION_INSTALLED_ENVIRONMENT=private-value"}},
-		{"", []string{"HIOPS_TRANSITION_UNKNOWN=private-value"}},
-	} {
-		p := filepath.Join(t.TempDir(), "config.yaml")
-		if err := os.WriteFile(p, []byte("database:\n  url_file: /missing\n"+tc.yaml), 0600); err != nil {
-			t.Fatal(err)
-		}
-		_, _, err := conf.Load(p, tc.env)
-		if err == nil || !strings.Contains(err.Error(), "0.9") || strings.Contains(err.Error(), "private-value") {
-			t.Fatalf("want safe upgrade guidance, got %v", err)
-		}
 	}
 }
 
@@ -225,19 +152,6 @@ func TestValidateRequiredForRun(t *testing.T) {
 	}
 	if err := conf.ValidateRequiredForRun(sec); err != nil {
 		t.Fatalf("ValidateRequiredForRun unexpectedly failed: %v", err)
-	}
-}
-
-// A node keeps its old settings file when hiops-agent is upgraded. The retired
-// script file and stack status settings must not stop it from starting.
-func TestRetiredNodeSettingStillLoads(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "node.yaml")
-	if err := os.WriteFile(p, []byte("agent:\n  node_id: node-01\n  operations_file: /etc/hiops/ops.json\n  stack_status_file: /etc/hiops/stacks.json\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, _, err := conf.Load(p, []string{"HIOPS_AGENT_OPERATIONS_FILE=/etc/hiops/ops.json", "HIOPS_AGENT_STACK_STATUS_FILE=/etc/hiops/stacks.json"})
-	if err != nil || cfg.Agent.NodeID != "node-01" {
-		t.Fatalf("node settings rejected: %v", err)
 	}
 }
 
@@ -341,10 +255,10 @@ func TestKeyringRotationConfigFilesAndSummary(t *testing.T) {
 	// Direct JSON keyring file in security.credential_key_file and audit.hmac_key_file.
 	jsonCred := filepath.Join(dir, "cred-ring.json")
 	jsonAudit := filepath.Join(dir, "audit-ring.json")
-	if err := os.WriteFile(jsonCred, []byte(`{"active":"k2","legacy":"k1","keys":{"k1":"`+k1+`","k2":"`+k2+`"}}`), 0600); err != nil {
+	if err := os.WriteFile(jsonCred, []byte(`{"active":"k2","keys":{"k1":"`+k1+`","k2":"`+k2+`"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(jsonAudit, []byte(`{"active":"ak2","legacy":"ak1","keys":{"ak1":"audit-secret-k1","ak2":"audit-secret-k2"}}`), 0600); err != nil {
+	if err := os.WriteFile(jsonAudit, []byte(`{"active":"ak2","keys":{"ak1":"audit-secret-k1","ak2":"audit-secret-k2"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cfg2, sec2, err := conf.Load("", []string{

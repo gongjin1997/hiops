@@ -20,7 +20,7 @@ import (
 	"strings"
 )
 
-type ReleaseAgentIdentity struct{ ID, Project, Environment string }
+type ReleaseAgentIdentity struct{ ID, Project string }
 
 type ReleaseWork struct {
 	PackageFormat string `json:"packageFormat,omitempty"`
@@ -30,7 +30,6 @@ type ReleaseWork struct {
 	LeaseToken    string `json:"leaseToken"`
 	LeaseSeconds  int    `json:"leaseSeconds"`
 	Application   string `json:"application"`
-	Environment   string `json:"environment"`
 	ArtifactID    string `json:"artifactId"`
 	Filename      string `json:"filename"`
 	SHA256        string `json:"sha256"`
@@ -75,7 +74,7 @@ func (s *Service) ReleaseAgentTransaction(ctx context.Context, r *http.Request) 
 	}
 	a.ID = id
 	var expected string
-	err := s.DB.QueryRowContext(ctx, `SELECT project_id,token_hash FROM node_agents WHERE id=$1 AND disabled_at IS NULL`, id).Scan(&a.Project, &expected)
+	err := s.DB.QueryRowContext(ctx, `SELECT environment_id,token_hash FROM node_agents WHERE id=$1 AND disabled_at IS NULL`, id).Scan(&a.Project, &expected)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && subtle.ConstantTimeCompare([]byte(expected), []byte(hash)) != 1 {
 		return nil, a, denied
 	}
@@ -90,7 +89,7 @@ func (s *Service) ReleaseAgentTransaction(ctx context.Context, r *http.Request) 
 		tx.Rollback()
 		return nil, a, err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT environment,token_hash FROM node_agents WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL FOR NO KEY UPDATE`, id, a.Project).Scan(&a.Environment, &expected)
+	err = tx.QueryRowContext(ctx, `SELECT token_hash FROM node_agents WHERE id=$1 AND environment_id=$2 AND disabled_at IS NULL FOR NO KEY UPDATE`, id, a.Project).Scan(&expected)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && subtle.ConstantTimeCompare([]byte(expected), []byte(hash)) != 1 {
 		tx.Rollback()
 		return nil, a, denied
@@ -103,7 +102,7 @@ func (s *Service) ReleaseAgentTransaction(ctx context.Context, r *http.Request) 
 }
 
 func TouchReleaseAgent(ctx context.Context, tx *sql.Tx, a ReleaseAgentIdentity) error {
-	_, err := tx.ExecContext(ctx, `UPDATE node_agents SET last_seen=clock_timestamp() WHERE id=$1 AND project_id=$2`, a.ID, a.Project)
+	_, err := tx.ExecContext(ctx, `UPDATE node_agents SET last_seen=clock_timestamp() WHERE id=$1 AND environment_id=$2`, a.ID, a.Project)
 	return err
 }
 
@@ -261,23 +260,23 @@ func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent Release
 	var maxConcInstalls int
 	var err error
 	err = tx.QueryRowContext(ctx, `
-SELECT r.id,t.id,t.attempt,r.application,r.environment,r.artifact_id,r.artifact_filename,r.artifact_sha256,r.artifact_size,r.config_content,r.config_sha256,
+SELECT r.id,t.id,t.attempt,r.application,r.artifact_id,r.artifact_filename,r.artifact_sha256,r.artifact_size,r.config_content,r.config_sha256,
 r.cancel_requested,t.status,t.available_at<=clock_timestamp(),t.result_uncertain,
 COALESCE(i.task_id,''),COALESCE(t.expected_task_id,''),COALESCE(i.release_id,''),
-t.result_uncertain AND (r.cancel_requested OR t.expires_at<=clock_timestamp() OR t.attempt >= $4),r.package_format,r.max_concurrent_installs
+t.result_uncertain AND (r.cancel_requested OR t.expires_at<=clock_timestamp() OR t.attempt >= $3),r.package_format,r.max_concurrent_installs
 FROM release_tasks t JOIN release_records r ON r.id=t.release_id
-LEFT JOIN release_installations i ON i.node_id=t.node_id AND i.application=r.application AND i.environment=r.environment
-WHERE t.node_id=$1 AND r.project_id=$2 AND r.environment=$3 AND t.status='queued' AND t.available_at<=clock_timestamp()
-AND ($5 OR r.package_format='')
+LEFT JOIN release_installations i ON i.node_id=t.node_id AND i.application=r.application
+WHERE t.node_id=$1 AND r.environment_id=$2 AND t.status='queued' AND t.available_at<=clock_timestamp()
+AND ($4 OR r.package_format='')
 AND (r.max_concurrent_installs<=0 OR r.cancel_requested OR
  (SELECT count(*) FROM release_tasks c WHERE c.release_id=r.id AND c.status='running') < r.max_concurrent_installs)
 AND NOT EXISTS (SELECT 1 FROM release_tasks e JOIN release_records er ON er.id=e.release_id
- WHERE e.node_id=t.node_id AND er.project_id=r.project_id AND er.environment=r.environment AND er.application=r.application
+ WHERE e.node_id=t.node_id AND er.environment_id=r.environment_id AND er.application=r.application
  AND e.status IN ('queued','running') AND e.queue_seq<t.queue_seq)
 AND NOT EXISTS (SELECT 1 FROM release_tasks b JOIN release_records br ON br.id=b.release_id
- WHERE b.node_id=t.node_id AND br.project_id=r.project_id AND br.environment=r.environment AND b.status='running')
-ORDER BY t.queue_seq LIMIT 1`, agent.ID, agent.Project, agent.Environment, maxReleaseAttempts, softwareInstall).
-		Scan(&work.ReleaseID, &work.TaskID, &work.Attempt, &work.Application, &work.Environment, &work.ArtifactID, &work.Filename, &work.SHA256, &work.Size,
+ WHERE b.node_id=t.node_id AND br.environment_id=r.environment_id AND b.status='running')
+ORDER BY t.queue_seq LIMIT 1`, agent.ID, agent.Project, maxReleaseAttempts, softwareInstall).
+		Scan(&work.ReleaseID, &work.TaskID, &work.Attempt, &work.Application, &work.ArtifactID, &work.Filename, &work.SHA256, &work.Size,
 			&work.Config, &work.ConfigSHA256, &work.Cancel, &status, &available, &uncertain, &installedTask, &expectedTask, &previous, &work.Reconcile, &work.PackageFormat, &maxConcInstalls)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (status != "queued" || !available || work.PackageFormat != "" && !softwareInstall) {
 		return nil, nil
@@ -346,9 +345,9 @@ const releaseNodeGone = "COALESCE(n.last_seen,'-infinity'::timestamptz)<=clock_t
 func keepPollingNodeTasksQueued(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) error {
 	_, err := tx.ExecContext(ctx, `UPDATE release_tasks t SET expires_at=clock_timestamp()+interval '`+releaseQueueWait+`'
 FROM release_records r
-WHERE r.id=t.release_id AND t.node_id=$1 AND r.project_id=$2 AND r.environment=$3 AND t.status='queued'
-AND NOT r.cancel_requested AND (r.package_format='' OR $4)
-AND t.expires_at<clock_timestamp()+interval '30 minutes'`, agent.ID, agent.Project, agent.Environment, softwareInstall)
+WHERE r.id=t.release_id AND t.node_id=$1 AND r.environment_id=$2 AND t.status='queued'
+AND NOT r.cancel_requested AND (r.package_format='' OR $3)
+AND t.expires_at<clock_timestamp()+interval '30 minutes'`, agent.ID, agent.Project, softwareInstall)
 	return err
 }
 
@@ -379,8 +378,8 @@ func (s *Service) downloadReleaseArtifact(w http.ResponseWriter, r *http.Request
 	var maxConcDownloads int
 	err = tx.QueryRowContext(ctx, `
 SELECT r.id,r.artifact_id,r.artifact_sha256,r.artifact_size,r.max_concurrent_downloads FROM release_tasks t JOIN release_records r ON r.id=t.release_id
-WHERE t.id=$1 AND t.node_id=$2 AND r.project_id=$3 AND r.environment=$4 AND t.status='running'
-AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT r.cancel_requested`, task, agent.ID, agent.Project, agent.Environment, ReleaseHash([]byte(lease))).Scan(&release, &artifact, &expected, &size, &maxConcDownloads)
+WHERE t.id=$1 AND t.node_id=$2 AND r.environment_id=$3 AND t.status='running'
+AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_requested`, task, agent.ID, agent.Project, ReleaseHash([]byte(lease))).Scan(&release, &artifact, &expected, &size, &maxConcDownloads)
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -406,7 +405,7 @@ AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 			return readTx.QueryRowContext(ctx, `SELECT coalesce(storage_kind,'inline'), coalesce(storage_location,''),
  CASE WHEN storage_kind='inline' AND body IS NOT NULL THEN octet_length(body) ELSE size_bytes END,
  lower(coalesce(digest,'')), CASE WHEN storage_kind='inline' THEN body ELSE NULL END
- FROM software_artifacts WHERE id=$1 AND project_id=$2 AND artifact_type IN ('release','kitting')`, artifact, agent.Project).
+ FROM software_artifacts WHERE id=$1 AND environment_id=$2 AND artifact_type IN ('release','kitting')`, artifact, agent.Project).
 				Scan(&storageKind, &storageLocation, &storedSize, &storedDigest, &body)
 		})
 		if err == nil {
@@ -537,7 +536,7 @@ func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIden
 SELECT r.id,r.application,t.status,t.attempt,t.progress,t.message,t.queue_seq,
 COALESCE(t.lease_until>clock_timestamp(),false),r.cancel_requested,t.result_uncertain
 FROM release_tasks t JOIN release_records r ON r.id=t.release_id
-WHERE t.id=$1 AND t.node_id=$2 AND r.project_id=$3 AND r.environment=$4 AND t.lease_hash=$5`, task, agent.ID, agent.Project, agent.Environment, ReleaseHash([]byte(report.LeaseToken))).
+WHERE t.id=$1 AND t.node_id=$2 AND r.environment_id=$3 AND t.lease_hash=$4`, task, agent.ID, agent.Project, ReleaseHash([]byte(report.LeaseToken))).
 		Scan(&release, &application, &current, &attempt, &progress, &currentMessage, &queue, &active, &result.CancelRequested, &uncertain)
 	if err != nil {
 		return result, ReleaseConflictIfMissing(err, "任务不可用或租约已失效")
@@ -582,9 +581,9 @@ RETURNING GREATEST(0,FLOOR(EXTRACT(EPOCH FROM lease_until-clock_timestamp())))::
 result_uncertain=false,updated_at=clock_timestamp() WHERE id=$1`, task, next, report.Progress, report.Message)
 		if err == nil && next == "succeeded" {
 			_, err = tx.ExecContext(ctx, `
-INSERT INTO release_installations(node_id,application,environment,release_id,task_id,queue_seq) VALUES($1,$2,$3,$4,$5,$6)
-ON CONFLICT (node_id,application,environment) DO UPDATE SET release_id=EXCLUDED.release_id,task_id=EXCLUDED.task_id,queue_seq=EXCLUDED.queue_seq
-WHERE release_installations.queue_seq <= EXCLUDED.queue_seq`, agent.ID, application, agent.Environment, release, task, queue)
+INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq) VALUES($1,$2,$3,$4,$5)
+ON CONFLICT (node_id,application) DO UPDATE SET release_id=EXCLUDED.release_id,task_id=EXCLUDED.task_id,queue_seq=EXCLUDED.queue_seq
+WHERE release_installations.queue_seq <= EXCLUDED.queue_seq`, agent.ID, application, release, task, queue)
 		}
 	}
 	if err != nil {
@@ -620,25 +619,25 @@ WHERE release_installations.queue_seq <= EXCLUDED.queue_seq`, agent.ID, applicat
 func RecoverReleaseTasks(ctx context.Context, tx *sql.Tx, project, node string) error {
 	rows, err := tx.QueryContext(ctx, `
 SELECT t.id,t.release_id,t.node_id,t.status,t.attempt,t.progress,r.cancel_requested,t.result_uncertain,
-	t.expires_at<=clock_timestamp(),n.environment<>r.environment
+	t.expires_at<=clock_timestamp()
 FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id
-WHERE r.project_id=$1 AND ($2='' OR t.node_id=$2) AND
+WHERE r.environment_id=$1 AND ($2='' OR t.node_id=$2) AND
 	((t.status='running' AND t.lease_until<=clock_timestamp()) OR
-	 (t.status='queued' AND ((t.expires_at<=clock_timestamp() AND (NOT t.result_uncertain OR `+releaseNodeGone+`)) OR n.environment<>r.environment)))
+	 (t.status='queued' AND t.expires_at<=clock_timestamp() AND (NOT t.result_uncertain OR `+releaseNodeGone+`)))
 ORDER BY t.queue_seq LIMIT 200`, project, node)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	type expiredTask struct {
-		id, release, node, status         string
-		attempt, progress                 int
-		cancel, uncertain, expired, moved bool
+		id, release, node, status  string
+		attempt, progress          int
+		cancel, uncertain, expired bool
 	}
 	var expired []expiredTask
 	for rows.Next() {
 		var t expiredTask
-		if err := rows.Scan(&t.id, &t.release, &t.node, &t.status, &t.attempt, &t.progress, &t.cancel, &t.uncertain, &t.expired, &t.moved); err != nil {
+		if err := rows.Scan(&t.id, &t.release, &t.node, &t.status, &t.attempt, &t.progress, &t.cancel, &t.uncertain, &t.expired); err != nil {
 			return err
 		}
 		expired = append(expired, t)
@@ -657,18 +656,16 @@ ORDER BY t.queue_seq LIMIT 200`, project, node)
 		// selected here once its expiry passed and its node has not polled for releaseQueueWait
 		// (releaseNodeGone), so it fails instead of keeping the release, its cancel, retry and
 		// rollback blocked forever (R-02).
-		reconcileWait := t.uncertain && !t.moved && !(t.status == "queued" && t.expired)
+		reconcileWait := t.uncertain && !(t.status == "queued" && t.expired)
 		switch {
 		case reconcileWait:
 			message = "待节点核对已安装版本"
 		case t.cancel && !t.uncertain:
 			state, message = "cancelled", "取消意图已生效"
-		case t.expired || t.attempt >= maxReleaseAttempts || t.moved:
+		case t.expired || t.attempt >= maxReleaseAttempts:
 			state, message = "failed", "节点等待或执行已超时"
 			if t.uncertain {
 				message = "节点回报超时，安装结果尚待核对"
-			} else if t.moved {
-				message = "节点环境已变更"
 			}
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE release_tasks SET status=$2,message=$3,lease_hash=NULL,lease_until=NULL,attempt_deadline=NULL,

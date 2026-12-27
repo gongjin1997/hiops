@@ -64,13 +64,7 @@ func TestE02RequestContext(t *testing.T) {
 }
 
 func TestE02AuditAndFailurePostgres(t *testing.T) {
-	db := testkit.Postgres(t)
-	if _, err := db.Exec(`CREATE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'immutable'; END $$;` + audit.UnifiedAuditSchema); err != nil {
-		t.Fatal("cannot prepare synthetic audit tables")
-	}
-	if err := audit.RefreshPartitionState(t.Context(), db); err != nil {
-		t.Fatal("cannot initialize audit state")
-	}
+	db := testkit.Platform(t)
 	var out bytes.Buffer
 	old := log.Writer()
 	log.SetOutput(httpx.NewLiveSensitiveLogWriter(&out))

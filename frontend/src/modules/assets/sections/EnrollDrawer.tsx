@@ -3,9 +3,6 @@ import { useLayoutEffect, useState } from 'react'
 
 import { Copy, Download } from 'lucide-react'
 import { msg } from '@/i18n'
-import { EnvironmentCandidate } from '@/domain/EnvironmentCandidate/EnvironmentCandidate'
-import { useCandidateCheck, type Selection } from '@/domain/EnvironmentCandidate/api'
-import { usePermissions } from '@/lib/auth'
 import { formatTime } from '@/lib/format'
 import { errorText, useAction } from '@/lib/query/action'
 import {
@@ -60,7 +57,6 @@ interface EnrollProps {
 interface EnrollValues {
   name: string
   address: string
-  environment: Selection
   arch: AgentArch
 }
 
@@ -124,7 +120,6 @@ function TargetCommand() {
 
 function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
   const confirm = useConfirm()
-  const perms = usePermissions(env)
   const [form] = Form.useForm<EnrollValues>()
   const [issued, setIssued] = useState<{
     id: string
@@ -136,10 +131,6 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
   const enrollments = useEnrollments(env, open)
   const builds = useAgentBuilds(env, open)
   const missing = (arch: AgentArch) => !!builds.data && !builds.data.some((b) => b.arch === arch)
-  const checkCandidates = useCandidateCheck(
-    env,
-    open && perms.all('node.agent:write', 'env.settings:read'),
-  )
 
   const origin = window.location.origin
   const issuedId = issued?.id
@@ -169,18 +160,14 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
 
   const issue = useAction(
     async (vals: EnrollValues) => {
-      await checkCandidates(vals.environment)
       const record = await issueEnrollment(env, {
         name: vals.name.trim(),
         address: vals.address.trim(),
-        environment: vals.environment.id,
         arch: vals.arch,
         nodeId: prefill?.nodeId,
       })
       // 票据仅留在当前抽屉，不把签发响应存入共享的 mutation 缓存。
-      const bound =
-        record.environment === vals.environment.id &&
-        (!prefill?.nodeId || record.nodeId === prefill.nodeId)
+      const bound = !prefill?.nodeId || record.nodeId === prefill.nodeId
       setExpired(false)
       setIssued({
         id: record.id,
@@ -231,12 +218,6 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
       render: (_, r) => <span className="font-semibold">{r.name}</span>,
     },
     { key: 'addr', title: E.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
-    {
-      key: 'target',
-      title: E.cols.target,
-      width: 112,
-      render: (_, r) => r.environment || msg.common.empty,
-    },
     {
       key: 'status',
       title: E.cols.status,
@@ -319,7 +300,6 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
             >
               <Input maxLength={64} />
             </Form.Item>
-            <EnvironmentCandidate env={env} field="environment" />
             <Form.Item name="arch" label={E.arch} extra={E.archHint}>
               <Segmented<AgentArch>
                 aria-label={E.arch}

@@ -348,10 +348,10 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mainDB.Exec(`INSERT INTO gateway_rules(id,project_id,rule_kind,name) VALUES ('orders','main','api','订单查询')`); err != nil {
+	if _, err := mainDB.Exec(`INSERT INTO gateway_rules(id,environment_id,rule_kind,name) VALUES ('orders','main','api','订单查询')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := otherDB.Exec(`INSERT INTO gateway_rules(id,project_id,rule_kind,name) VALUES ('orders','other','api','他环境订单')`); err != nil {
+	if _, err := otherDB.Exec(`INSERT INTO gateway_rules(id,environment_id,rule_kind,name) VALUES ('orders','other','api','他环境订单')`); err != nil {
 		t.Fatal(err)
 	}
 	// Seed calls inside 2025-02-01 +08:00 (2025-01-31T16:00:00Z .. 2025-02-01T15:59:59Z) plus one before the window and sensitive migrated rows.

@@ -392,7 +392,7 @@ func (retry *PreparedRetry) applyLockedTx(ctx context.Context, tx *sql.Tx, run R
 		return Run{}, err
 	}
 	updated, err := scanRun(tx.QueryRowContext(ctx, `UPDATE exec_runs SET status=$2,error_count=0,error_message='',manual_reason='',
- summary_json='{}',finished_at=NULL,due=$3,updated_at=$3,deadline=$6 WHERE id=$1 AND env_id=$4 AND status=$5
+ summary_json='{}',finished_at=NULL,due=$3,updated_at=$3,deadline=$6 WHERE id=$1 AND environment_id=$4 AND status=$5
  RETURNING `+runColumns, runID, StatusRunning, now, envID, run.Status, deadlineAfter(now, run.Policy.OverallTimeoutSeconds)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Run{}, errors.New("未能重置重试任务")

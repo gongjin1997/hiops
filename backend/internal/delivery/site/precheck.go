@@ -223,7 +223,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	}
 	scopeJSON, _ := json.Marshal(scopeOrEmpty(run.Services))
 	if err := requireSiteWrite(tx.ExecContext(ctx, `INSERT INTO delivery_precheck_runs(
- id, env_id, product, version_id, input_digest, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
+ id, environment_id, product, version_id, input_digest, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
  project_id, services
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 		run.ID, run.EnvID, run.Product, run.VersionID, run.InputDigest, run.Status, run.GateSatisfied,
@@ -309,7 +309,7 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 	defer tx.Rollback()
 
 	var ownerEnv string
-	if err := tx.QueryRowContext(ctx, `SELECT env_id FROM delivery_precheck_runs WHERE id=$1 FOR UPDATE`, runID).Scan(&ownerEnv); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT environment_id FROM delivery_precheck_runs WHERE id=$1 FOR UPDATE`, runID).Scan(&ownerEnv); err != nil {
 		return PrecheckRun{}, err
 	}
 	if ownerEnv != envID {
@@ -367,7 +367,7 @@ func (s *Service) GetLatestPrecheck(ctx context.Context, envID, versionID string
 	}
 	defer tx.Rollback()
 	row := tx.QueryRowContext(ctx, precheckSelect+`
- WHERE env_id=$1 AND ($2='' OR version_id=$2) ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID)
+ WHERE environment_id=$1 AND ($2='' OR version_id=$2) ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID)
 	return readPrecheckRun(ctx, tx, row, false)
 }
 
@@ -375,7 +375,7 @@ func (s *Service) GetLatestPrecheck(ctx context.Context, envID, versionID string
 // versionID, sorted (D-05). Skipped and check-only items need no precheck.
 func projectPrecheckServices(ctx context.Context, q siteQueryer, envID, projectID, versionID string) ([]string, error) {
 	rows, err := q.QueryContext(ctx, `SELECT DISTINCT service_name FROM delivery_v2_plan_items
- WHERE env_id=$1 AND project_id=$2 AND to_version_id=$3 AND action NOT IN ('skip','check') ORDER BY service_name`,
+ WHERE environment_id=$1 AND project_id=$2 AND to_version_id=$3 AND action NOT IN ('skip','check') ORDER BY service_name`,
 		envID, projectID, versionID)
 	if err != nil {
 		return nil, err
@@ -424,7 +424,7 @@ func (s *Service) GetLatestProjectPrecheck(ctx context.Context, envID, versionID
 func coveringPrecheckTx(ctx context.Context, tx *sql.Tx, envID, versionID string, need []string, gate bool) (PrecheckRun, error) {
 	scope, _ := json.Marshal(scopeOrEmpty(need))
 	row := tx.QueryRowContext(ctx, precheckSelect+`
- WHERE env_id=$1 AND version_id=$2
+ WHERE environment_id=$1 AND version_id=$2
  AND (services='[]'::jsonb OR ($3::jsonb<>'[]'::jsonb AND services @> $3::jsonb))
  ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID, scope)
 	return readPrecheckRun(ctx, tx, row, gate)
@@ -543,7 +543,7 @@ func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID,
 	return paramDigest, nil
 }
 
-const precheckSelect = `SELECT id, env_id, product, version_id, coalesce(input_digest,''), status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
+const precheckSelect = `SELECT id, environment_id, product, version_id, coalesce(input_digest,''), status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
  project_id, services
 FROM delivery_precheck_runs`
 

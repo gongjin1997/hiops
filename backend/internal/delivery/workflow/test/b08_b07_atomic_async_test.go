@@ -56,7 +56,7 @@ func TestB08AtomicInventoryCallbackRollbackAndConsistentReadPostgres(t *testing.
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b08-prod", "versionId": ver.ID,
-		"bindings": []map[string]any{{"serviceName": "svc-atom", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings": []map[string]any{{"serviceName": "svc-atom", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
 
@@ -94,7 +94,7 @@ func TestB08AtomicInventoryCallbackRollbackAndConsistentReadPostgres(t *testing.
 WHERE pi.project_id=$1 AND pi.execution_status='succeeded'
   AND NOT EXISTS (
     SELECT 1 FROM delivery_live_inventory inv
-    WHERE inv.env_id=pi.env_id AND inv.service_name=pi.service_name AND inv.target_key=pi.target_key
+    WHERE inv.environment_id=pi.environment_id AND inv.service_name=pi.service_name AND inv.target_key=pi.target_key
   )`, proj.ID).Scan(&gap); err == nil {
 				reads.Add(1)
 				if gap > 0 {
@@ -121,7 +121,7 @@ WHERE pi.project_id=$1 AND pi.execution_status='succeeded'
 		t.Fatalf("expected settled project pending_acceptance with succeeded item, got status=%s items=%+v", settled.Status, settled.PlanItems)
 	}
 	var invVer, invSnapDigest string
-	if err := h.DB.QueryRowContext(ctx, `SELECT version, param_snapshot_digest FROM delivery_live_inventory WHERE env_id=$1 AND service_name='svc-atom' AND target_key=$2`,
+	if err := h.DB.QueryRowContext(ctx, `SELECT version, param_snapshot_digest FROM delivery_live_inventory WHERE environment_id=$1 AND service_name='svc-atom' AND target_key=$2`,
 		h.EnvID, nodeName).Scan(&invVer, &invSnapDigest); err != nil {
 		t.Fatalf("expected live inventory row after atomic commit: %v", err)
 	}
@@ -366,8 +366,8 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "p522-race", "versionId": ver.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
-			{"serviceName": "report-worker", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "cfg-core", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "report-worker", "hosts": []string{nodeName}, "replicas": 1},
 		},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
@@ -563,7 +563,7 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "p522-guard", "versionId": ver.ID,
-		"bindings": []map[string]any{{"serviceName": "guard-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings": []map[string]any{{"serviceName": "guard-svc", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
 
@@ -665,7 +665,7 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 		defer txCancel.Rollback()
 
 		now := time.Now().UTC()
-		if _, err := txCancel.ExecContext(ctx, `UPDATE delivery_v2_projects SET status='stopped', updated_at=$2 WHERE env_id=$1 AND id=$3`, h.EnvID, now, proj.ID); err != nil {
+		if _, err := txCancel.ExecContext(ctx, `UPDATE delivery_v2_projects SET status='stopped', updated_at=$2 WHERE environment_id=$1 AND id=$3`, h.EnvID, now, proj.ID); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := txCancel.ExecContext(ctx, `UPDATE exec_targets SET status='cancelled', error_message='操作员停止执行', finished_at=$2 WHERE step_id=$1`, stepID, now); err != nil {
@@ -801,7 +801,7 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "p522-lockorder", "versionId": ver.ID,
-		"bindings": []map[string]any{{"serviceName": "lock-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings": []map[string]any{{"serviceName": "lock-svc", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
 
@@ -937,7 +937,7 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 		}
 		// Step 1 of SyncExecution order: lock delivery_v2_projects FOR UPDATE first.
 		var lockedStatus string
-		if err := txWorkflow.QueryRowContext(ctx, `SELECT status FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 FOR UPDATE`, h.EnvID, projID).Scan(&lockedStatus); err != nil {
+		if err := txWorkflow.QueryRowContext(ctx, `SELECT status FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2 FOR UPDATE`, h.EnvID, projID).Scan(&lockedStatus); err != nil {
 			t.Fatal(err)
 		}
 

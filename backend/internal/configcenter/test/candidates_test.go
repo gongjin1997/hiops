@@ -136,13 +136,13 @@ func TestConfigCenterCandidatesOpenAPI(t *testing.T) {
 		params    []string
 	}{
 		{
-			path:      "/environments/{project}/config-center/labels/candidates",
+			path:      "/environments/{environment}/config-center/labels/candidates",
 			opID:      "listConfigCenterLabelCandidates",
 			schemaRef: "#/components/schemas/ConfigLabelCandidateListResponse",
 			params:    []string{"q", "limit", "cursor"},
 		},
 		{
-			path:      "/environments/{project}/config-center/items/candidates",
+			path:      "/environments/{environment}/config-center/items/candidates",
 			opID:      "listConfigCenterItemCandidates",
 			schemaRef: "#/components/schemas/ConfigItemCandidateListResponse",
 			params:    []string{"labelId", "q", "limit", "cursor"},
@@ -201,7 +201,7 @@ func TestConfigCenterCandidatesOpenAPI(t *testing.T) {
 	}
 
 	// Existing list endpoints remain registered.
-	for _, existing := range []string{"/environments/{project}/config-center/labels", "/environments/{project}/config-center/items"} {
+	for _, existing := range []string{"/environments/{environment}/config-center/labels", "/environments/{environment}/config-center/items"} {
 		if doc.Paths[existing] == nil || doc.Paths[existing]["get"] == nil {
 			t.Fatalf("existing endpoint GET %s missing from OpenAPI", existing)
 		}

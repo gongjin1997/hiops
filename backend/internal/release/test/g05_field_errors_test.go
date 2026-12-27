@@ -68,15 +68,15 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 			name:       "createNodeBlankFieldsParallel",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/nodes",
-			body:       `{"name":"","environment":"","address":""}`,
-			wantFields: []string{"name", "environment", "address"},
+			body:       `{"name":"","address":""}`,
+			wantFields: []string{"name", "address"},
 		},
 		{
 			name:       "createConfigMissingFieldsAndBadAppParallel",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/configs",
-			body:       `{"name":"","environment":"","application":"-bad"}`,
-			wantFields: []string{"name", "environment", "application", "content"},
+			body:       `{"name":"","application":"-bad"}`,
+			wantFields: []string{"name", "application", "content"},
 		},
 		{
 			name:       "updateConfigInvalidVersionAndMissingContentParallel",
@@ -89,63 +89,56 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 			name:       "createReleaseAllInvalidFieldsParallel",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
-			body:       `{"packageFormat":"bad","maxConcurrentDownloads":-1,"maxConcurrentInstalls":-2,"name":"r\u0001","application":"-bad","environment":"a/b","artifactId":"","configVersionId":"c\u0001","nodeIds":[]}`,
-			wantFields: []string{"packageFormat", "maxConcurrentDownloads", "maxConcurrentInstalls", "name", "application", "environment", "artifactId", "configVersionId", "nodeIds"},
+			body:       `{"packageFormat":"bad","maxConcurrentDownloads":-1,"maxConcurrentInstalls":-2,"name":"r\u0001","application":"-bad","artifactId":"","configVersionId":"c\u0001","nodeIds":[]}`,
+			wantFields: []string{"packageFormat", "maxConcurrentDownloads", "maxConcurrentInstalls", "name", "application", "artifactId", "configVersionId", "nodeIds"},
 		},
 		{
 			name:       "createReleaseInvalidPackageFormat",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
-			body:       `{"packageFormat":"bad","name":"r1","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"]}`,
+			body:       `{"packageFormat":"bad","name":"r1","application":"demo","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"]}`,
 			wantFields: []string{"packageFormat"},
 		},
 		{
 			name:       "createReleaseNegativeConcurrency",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
-			body:       `{"name":"r1","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"],"maxConcurrentDownloads":-1,"maxConcurrentInstalls":-2}`,
+			body:       `{"name":"r1","application":"demo","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"],"maxConcurrentDownloads":-1,"maxConcurrentInstalls":-2}`,
 			wantFields: []string{"maxConcurrentDownloads", "maxConcurrentInstalls"},
 		},
 		{
 			name:       "createReleaseControlCharName",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
-			body:       `{"name":"r\u0001","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"]}`,
+			body:       `{"name":"r\u0001","application":"demo","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"]}`,
 			wantFields: []string{"name"},
 		},
 		{
 			name:       "createReleaseBadApplication",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
-			body:       `{"name":"r1","application":"-bad","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"]}`,
+			body:       `{"name":"r1","application":"-bad","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"]}`,
 			wantFields: []string{"application"},
-		},
-		{
-			name:       "createReleaseBadEnvironment",
-			method:     http.MethodPost,
-			path:       "/api/v1/environments/main/releases",
-			body:       `{"name":"r1","application":"demo","environment":"a/b","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"]}`,
-			wantFields: []string{"environment"},
 		},
 		{
 			name:       "createReleaseMissingArtifact",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
-			body:       `{"name":"r1","application":"demo","environment":"staging","artifactId":"","configVersionId":"c1","nodeIds":["n1"]}`,
+			body:       `{"name":"r1","application":"demo","artifactId":"","configVersionId":"c1","nodeIds":["n1"]}`,
 			wantFields: []string{"artifactId"},
 		},
 		{
 			name:       "createReleaseBadConfigVersion",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
-			body:       `{"name":"r1","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"c\u0001","nodeIds":["n1"]}`,
+			body:       `{"name":"r1","application":"demo","artifactId":"a1","configVersionId":"c\u0001","nodeIds":["n1"]}`,
 			wantFields: []string{"configVersionId"},
 		},
 		{
 			name:       "createReleaseEmptyNodes",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
-			body:       `{"name":"r1","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":[]}`,
+			body:       `{"name":"r1","application":"demo","artifactId":"a1","configVersionId":"c1","nodeIds":[]}`,
 			wantFields: []string{"nodeIds"},
 		},
 	}
@@ -175,9 +168,9 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 		body   string
 	}{
 		{"malformedJSONNode", http.MethodPost, "/api/v1/environments/main/nodes", `{bad`},
-		{"unknownFieldNode", http.MethodPost, "/api/v1/environments/main/nodes", `{"name":"n1","environment":"staging","address":"192.0.2.10","extra":1}`},
+		{"unknownFieldNode", http.MethodPost, "/api/v1/environments/main/nodes", `{"name":"n1","address":"192.0.2.10","extra":1}`},
 		{"wrongTypeConfigVersion", http.MethodPut, "/api/v1/environments/main/configs/c1", `{"expectedVersion":"one","content":"a"}`},
-		{"unknownFieldRelease", http.MethodPost, "/api/v1/environments/main/releases", `{"name":"r1","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"],"extra":1}`},
+		{"unknownFieldRelease", http.MethodPost, "/api/v1/environments/main/releases", `{"name":"r1","application":"demo","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"],"extra":1}`},
 		{"badQueryNodes", http.MethodGet, "/api/v1/environments/main/nodes?application=-bad", ``},
 		{"badQueryConfigs", http.MethodGet, "/api/v1/environments/main/configs?application=-bad", ``},
 		{"badQueryReleasesStatus", http.MethodGet, "/api/v1/environments/main/releases?status=bogus", ``},
@@ -250,34 +243,21 @@ func TestReleaseG05DatabaseFieldValidationPostgres(t *testing.T) {
 		t.Fatal("missing admin cookie")
 	}
 
-	// 1. POST /nodes unregistered target environment -> 422 environment
-	rec := doReq(http.MethodPost, "/api/v1/environments/main/nodes", map[string]any{
-		"name":        "node-g05",
-		"environment": "no-such-target",
-		"address":     "192.0.2.10",
-	}, admin)
-	code, fields := decodeG05Envelope(t, rec, http.StatusUnprocessableEntity)
-	if code != httpx.ErrCodeValidationFailed || fields["environment"] == "" {
-		t.Fatalf("POST /nodes unregistered env: code=%q fields=%v", code, fields)
-	}
-
-	// 2. POST /configs unregistered environment + unknown application -> 422 collecting BOTH environment & application
-	rec = doReq(http.MethodPost, "/api/v1/environments/main/configs", map[string]any{
+	// 1. POST /configs with an unknown application -> 422 application
+	rec := doReq(http.MethodPost, "/api/v1/environments/main/configs", map[string]any{
 		"name":        "app.conf",
-		"environment": "no-such-target",
 		"application": "missing-app",
 		"content":     "k=v",
 	}, admin)
-	code, fields = decodeG05Envelope(t, rec, http.StatusUnprocessableEntity)
-	if code != httpx.ErrCodeValidationFailed || fields["environment"] == "" || fields["application"] == "" {
-		t.Fatalf("POST /configs unregistered env+app: code=%q fields=%v", code, fields)
+	code, fields := decodeG05Envelope(t, rec, http.StatusUnprocessableEntity)
+	if code != httpx.ErrCodeValidationFailed || fields["application"] == "" {
+		t.Fatalf("POST /configs unknown application: code=%q fields=%v", code, fields)
 	}
 
-	// 3. POST /releases valid staging env + missing artifactId, configVersionId, and nodeIds -> 422 collecting ALL THREE!
+	// 2. POST /releases with missing artifactId, configVersionId, and nodeIds -> 422 collecting ALL THREE!
 	rec = doReq(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 		"name":            "rel-missing-refs",
 		"application":     "demo",
-		"environment":     "staging",
 		"artifactId":      "missing-artifact",
 		"configVersionId": "missing-cfg-ver",
 		"nodeIds":         []string{"missing-node-1"},
@@ -287,24 +267,7 @@ func TestReleaseG05DatabaseFieldValidationPostgres(t *testing.T) {
 		t.Fatalf("POST /releases missing refs: code=%q fields=%v body=%s", code, fields, rec.Body.String())
 	}
 
-	// 4. POST /releases unregistered environment -> 422 environment without spurious configVersionId/nodeIds errors
-	rec = doReq(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
-		"name":            "rel-bad-env",
-		"application":     "demo",
-		"environment":     "no-such-target",
-		"artifactId":      "missing-artifact",
-		"configVersionId": "missing-cfg-ver",
-		"nodeIds":         []string{"missing-node-1"},
-	}, admin)
-	code, fields = decodeG05Envelope(t, rec, http.StatusUnprocessableEntity)
-	if code != httpx.ErrCodeValidationFailed || fields["environment"] == "" || fields["artifactId"] == "" {
-		t.Fatalf("POST /releases bad env+artifact: code=%q fields=%v", code, fields)
-	}
-	if _, spurious := fields["configVersionId"]; spurious {
-		t.Fatalf("unregistered env should not report spurious configVersionId: %v", fields)
-	}
-
-	// 5. POST /artifacts invalid name + invalid version + empty file -> 422 VALIDATION_FAILED collecting all three fields and writing 0 rows.
+	// 3. POST /artifacts invalid name + invalid version + empty file -> 422 VALIDATION_FAILED collecting all three fields and writing 0 rows.
 	var mpBuf bytes.Buffer
 	mw := multipart.NewWriter(&mpBuf)
 	_ = mw.WriteField("name", strings.Repeat("软", 60))

@@ -45,7 +45,7 @@ func TestSoftwareHealthTLSAndClusterState(t *testing.T) {
 	if err := os.WriteFile(authorization, []byte("Bearer synthetic-fixture\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	p := servicePolicy{Application: "search", Environment: "test", Unit: "search.service",
+	p := servicePolicy{Application: "search", Unit: "search.service",
 		HealthURL: station.URL + "/_cluster/health", HealthCAFile: ca, HealthAuthorizationFile: authorization,
 		RestartSeconds: 1, HealthSeconds: 1, Package: &softwarePackagePolicy{Format: softwareElasticTar, CacheDir: dir}}
 	if err := validateServicePolicy(&p); err != nil {

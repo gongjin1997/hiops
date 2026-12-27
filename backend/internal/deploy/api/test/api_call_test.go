@@ -32,7 +32,7 @@ func (f *apiFixture) routes() (*http.ServeMux, *execution.Service) {
 	reg.MustRegister(f.platform)
 	routes := httpx.NewRouteRegistry(nil)
 	auth := func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {
-		if r.PathValue("project") != apiEnv {
+		if r.PathValue("environment") != apiEnv {
 			httpx.Fail(w, 404, "environment")
 			return httpx.Actor{}, false
 		}
@@ -172,7 +172,6 @@ func TestPlatformAPIRuleIdentityAndCapability(t *testing.T) {
 		{"member-revoked", func(f *apiFixture, _ *execution.DispatchRequest) { f.level = "read" }},
 		{"user-disabled", func(f *apiFixture, _ *execution.DispatchRequest) { f.disabled = true }},
 		{"token-revoked", func(f *apiFixture, _ *execution.DispatchRequest) { f.revoked = true }},
-		{"environment-locked", func(f *apiFixture, _ *execution.DispatchRequest) { f.locked = true }},
 		{"wrong-namespace", func(f *apiFixture, _ *execution.DispatchRequest) { f.ns = "other" }},
 		{"new-production-name", func(f *apiFixture, _ *execution.DispatchRequest) { f.envClass = "production"; f.envName = "changed" }},
 		{"foreign-rule", func(f *apiFixture, _ *execution.DispatchRequest) { f.ruleApp = "other" }},

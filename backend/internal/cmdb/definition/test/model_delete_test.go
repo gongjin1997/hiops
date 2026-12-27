@@ -52,7 +52,7 @@ func modelDeleteState(t *testing.T, h *sampleproduct.ClusterHarness, id string) 
 		t.Fatal(err)
 	}
 	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*),coalesce(max(actor_id),'') FROM audit_env_events
- WHERE project_id=$1 AND action='cmdb.model.delete' AND resource_type='cmdb' AND resource_id=$2 AND outcome='success'`, h.EnvID, id).Scan(&successes, &actor); err != nil {
+ WHERE environment_id=$1 AND action='cmdb.model.delete' AND resource_type='cmdb' AND resource_id=$2 AND outcome='success'`, h.EnvID, id).Scan(&successes, &actor); err != nil {
 		t.Fatal(err)
 	}
 	return row, successes, actor
@@ -326,7 +326,7 @@ func TestModelDeleteReadFailuresPG16(t *testing.T) {
 	defer db.Close()
 	// 审计和改动写在同一个事务里，所以这个库也要有审计表。
 	if _, err = db.Exec(`CREATE TABLE cmdb_models(id text PRIMARY KEY,payload jsonb NOT NULL);
- CREATE TABLE audit_env_events(id bigserial,project_id text,occurred_at timestamptz,actor_type text,actor_id text,actor_name text,action text,resource_type text,
+ CREATE TABLE audit_env_events(id bigserial,environment_id text,occurred_at timestamptz,actor_type text,actor_id text,actor_name text,action text,resource_type text,
  resource_id text,outcome text,source_ip text,request_id text,detail jsonb,signature text,sign_algorithm text,sign_key_id text,legacy_ref text)`); err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +403,7 @@ func TestModelDeleteReadFailuresPG16(t *testing.T) {
 	run(db, "123", nil, "number", 500)
 	var total, actual int
 	if err = db.QueryRowContext(t.Context(), `SELECT count(*),count(*) FILTER (WHERE resource_id='target' AND actor_id='actor')
- FROM audit_env_events WHERE project_id=$1 AND action='cmdb.model.delete' AND outcome='success'`, h.EnvID).Scan(&total, &actual); err != nil || total != 1 || actual != 1 {
+ FROM audit_env_events WHERE environment_id=$1 AND action='cmdb.model.delete' AND outcome='success'`, h.EnvID).Scan(&total, &actual); err != nil || total != 1 || actual != 1 {
 		t.Fatal("only the confirmed delete may be audited as successful", err)
 	}
 	t.Log("open, execution, RowsAffected and deferred commit errors sanitized; failures rolled back, only the successful deletion audited")

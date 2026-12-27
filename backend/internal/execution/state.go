@@ -37,10 +37,10 @@ func (r *Run) transitionTx(ctx context.Context, tx *sql.Tx, status string, now t
 	err := writeTransitionTx(ctx, tx, `WITH changed AS (
  UPDATE exec_runs SET status=$4,updated_at=$5,finished_at=$6,
  started_at=CASE WHEN $4='running' THEN COALESCE(started_at,$5) ELSE started_at END
- WHERE id=$1 AND env_id=$2 AND status=$3 RETURNING id,env_id,status
+ WHERE id=$1 AND environment_id=$2 AND status=$3 RETURNING id,environment_id,status
  )
- INSERT INTO exec_events(run_id,env_id,step_id,target_id,event_type,status,message,payload_json)
- SELECT id,env_id,'','',$7,status,$8,'{}'::jsonb FROM changed`, r.ID, r.EnvID, r.Status, status, now, finished, event, message)
+ INSERT INTO exec_events(run_id,environment_id,step_id,target_id,event_type,status,message,payload_json)
+ SELECT id,environment_id,'','',$7,status,$8,'{}'::jsonb FROM changed`, r.ID, r.EnvID, r.Status, status, now, finished, event, message)
 	if err != nil {
 		return err
 	}
@@ -69,7 +69,7 @@ func (st *Step) transitionTx(ctx context.Context, tx *sql.Tx, envID, status, mes
  started_at=CASE WHEN $4='running' THEN COALESCE(started_at,$5) ELSE started_at END
  WHERE id=$1 AND run_id=$2 AND status=$3 RETURNING id,run_id,status
  )
- INSERT INTO exec_events(run_id,env_id,step_id,target_id,event_type,status,message,payload_json)
+ INSERT INTO exec_events(run_id,environment_id,step_id,target_id,event_type,status,message,payload_json)
  SELECT run_id,$7,id,'',$8,status,$9,'{}'::jsonb FROM changed`, st.ID, st.RunID, st.Status, status, now, finished, envID, event, message)
 	if err != nil {
 		return err

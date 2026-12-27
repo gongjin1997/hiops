@@ -310,7 +310,6 @@ export const delivery = {
     errors: '下列问题需要先处理',
     cols: {
       service: '服务',
-      target: '目标',
       hosts: '目标主机',
       replicas: '实例数',
       port: '端口',
@@ -651,7 +650,6 @@ export const delivery = {
     },
     editBinding: '编辑规划',
     bindingTitle: (svc: string) => `部署规划 · ${svc}`,
-    target: '目标环境',
     hosts: '目标主机',
     group: '动态分组',
     replicas: '实例数',

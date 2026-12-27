@@ -1,4 +1,4 @@
-// 执行账号（页面设计「执行账号」，列表模式）：管理环境执行账号，凭据加密保存只写不读。
+// 执行账号（页面设计「执行账号」，列表模式）：登记作业能用哪些系统用户运行。
 import { useLayoutEffect, useRef, useState } from 'react'
 
 import { Plus } from 'lucide-react'
@@ -9,7 +9,6 @@ import { envKeys, useEnvironments, useRequiredEnvId, type Environment } from '@/
 import { ApiError, isApiError } from '@/lib/request/errors'
 import { useDisplayedPage, useListState } from '@/lib/list'
 import { useAction, errorText } from '@/lib/query/action'
-import { labelOf } from '@/lib/status'
 import {
   createExecutionAccount,
   deleteExecutionAccount,
@@ -33,8 +32,6 @@ import {
   Notice,
   PageLoading,
   RowActions,
-  StatusDot,
-  Tag,
   Textarea,
   Time,
   TIME_WIDTH,
@@ -47,16 +44,12 @@ const A = msg.ops.accounts
 interface AccountFormValues {
   name: string
   username: string
-  authKind: string
-  secret?: string
   description?: string
 }
 
 const labels = {
   name: A.name,
   username: A.username,
-  authKind: A.authKind,
-  secret: A.secret,
   description: A.description,
 }
 type Field = keyof AccountFormValues
@@ -76,13 +69,13 @@ function access(env: string, nav?: Navigation, me?: Me, envs?: Environment[]) {
   return { canWrite, key: JSON.stringify([env, app, user.subjectType, user.id, canWrite]) }
 }
 
-// 仅允许当前表单实际可见的键。响应原文、未知字段名及凭据都不进入 mutation 状态。
-function feedback(err: unknown, authKind: string) {
+// 只认表单里有的字段，响应原文和未知字段名不进 mutation 状态。
+function feedback(err: unknown) {
   const status = isApiError(err) ? err.status : 0
   const issues = isApiError(err) && status === 422 ? err.fieldErrors : []
   const fields = issues.flatMap((issue) => {
     const field = issue.field
-    if (!Object.hasOwn(labels, field) || (field === 'secret' && authKind === 'os_user')) return []
+    if (!Object.hasOwn(labels, field)) return []
     const label = labels[field as Field]
     return [
       {
@@ -173,7 +166,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
     }
   }, [denied, open, form])
 
-  // 不把表单值传给 mutate。失败只保留非敏感草稿，成功后重新读取本环境账号。
+  // 失败时留着草稿，成功后重新读取本环境账号。
   const create = useAction(
     async () => {
       if (!current() || !canWrite || !open) throw new Error(msg.ops.accountChoice.changed)
@@ -184,8 +177,6 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
         const account = await createExecutionAccount(env, {
           name,
           username,
-          authKind: v.authKind,
-          secret: v.authKind === 'os_user' ? undefined : v.secret || undefined,
           description: v.description?.trim() || undefined,
         })
         if (!current()) throw new Error(msg.ops.accountChoice.changed)
@@ -193,16 +184,13 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
           !account?.id ||
           account.envId !== env ||
           account.name !== name ||
-          account.username !== username ||
-          account.authKind !== v.authKind ||
-          'secret' in account
+          account.username !== username
         )
           throw new ApiError(409, '')
         return account.id
       } catch (err) {
         if (!current()) throw new Error(msg.ops.accountChoice.changed)
-        form.resetFields(['secret'])
-        throw feedback(err, v.authKind)
+        throw feedback(err)
       }
     },
     {
@@ -262,22 +250,6 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
       title: A.cols.username,
       width: 136,
       render: (_, r) => <Mono>{r.username}</Mono>,
-    },
-    {
-      key: 'kind',
-      title: A.cols.authKind,
-      width: 116,
-      render: (_, r) => <Tag>{labelOf(A.authKinds, r.authKind, 'ops.authKind')}</Tag>,
-    },
-    {
-      key: 'sec',
-      title: A.cols.secret,
-      width: 116,
-      render: (_, r) => (
-        <StatusDot tone={r.hasSecret ? 'success' : 'neutral'}>
-          {r.hasSecret ? A.hasSecret : A.noSecret}
-        </StatusDot>
-      ),
     },
     {
       key: 'desc',
@@ -399,11 +371,9 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
           form={form}
           disabled={create.isPending}
           clearOnDestroy
-          initialValues={{ authKind: 'os_user' }}
           onFinish={submit}
           scrollToFirstError={{ block: 'center', focus: true }}
-          onValuesChange={(changed) => {
-            if (Object.hasOwn(changed, 'authKind')) form.resetFields(['secret'])
+          onValuesChange={() => {
             if (banner) setBanner('')
           }}
         >
@@ -422,12 +392,8 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
             rules={[
               { required: true, whitespace: true, message: msg.common.fieldRequired(A.username) },
             ]}
-            extra={A.osUserOnly}
+            extra={A.usernameHint}
           >
-            <Input />
-          </Form.Item>
-          {/* A-12：执行时节点代理切换到这个系统用户，口令和 SSH 私钥从来没被用到，新建时不再提供 */}
-          <Form.Item name="authKind" hidden>
             <Input />
           </Form.Item>
           <Form.Item name="description" label={A.description}>
@@ -474,8 +440,6 @@ function AccountDetail({
             { label: A.id, value: <CopyText value={account.id} /> },
             { label: A.name, value: account.name },
             { label: A.username, value: <Mono>{account.username}</Mono> },
-            { label: A.authKind, value: labelOf(A.authKinds, account.authKind, 'ops.authKind') },
-            { label: A.cols.secret, value: account.hasSecret ? A.hasSecret : A.noSecret },
             { label: A.description, value: account.description || msg.common.empty },
             { label: A.cols.updatedAt, value: <Time value={account.updatedAt} /> },
           ]}

@@ -132,7 +132,7 @@ func reserveBatchTx(ctx context.Context, tx *sql.Tx, work []dispatchWork, now ti
  SELECT attempt_id,$6,$7,id,attempt_count,idem,'running',$8 FROM reserved
  RETURNING 1
  ), events AS (
- INSERT INTO exec_events(run_id,env_id,step_id,target_id,event_type,status,message,payload_json)
+ INSERT INTO exec_events(run_id,environment_id,step_id,target_id,event_type,status,message,payload_json)
  SELECT $6,$11,$7,id,'target.retry','running','开始第 '||(attempt_count-1)::text||' 次重试','{}'::jsonb
  FROM reserved WHERE state='failed' ORDER BY ord
  RETURNING 1

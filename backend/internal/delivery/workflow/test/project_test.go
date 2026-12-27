@@ -35,8 +35,8 @@ func TestDeliveryProjectWriteAtomicPostgres(t *testing.T) {
 		t.Helper()
 		var p, e int
 		if err := h.DB.QueryRowContext(ctx, `SELECT
-      (SELECT count(*) FROM delivery_v2_projects WHERE env_id=$1),
-      (SELECT count(*) FROM delivery_v2_events WHERE env_id=$1 AND event_type='project.created')`, h.EnvID).Scan(&p, &e); err != nil {
+      (SELECT count(*) FROM delivery_v2_projects WHERE environment_id=$1),
+      (SELECT count(*) FROM delivery_v2_events WHERE environment_id=$1 AND event_type='project.created')`, h.EnvID).Scan(&p, &e); err != nil {
 			t.Fatal(err)
 		}
 		a := countProjectAudit(t, h.DB, h.EnvID, "delivery.project.create")
@@ -87,7 +87,7 @@ func TestDeliveryProjectLockedEditPostgres(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
-			planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step) VALUES ($1,$2,$1,'sample','dialingTest','draft','scene_confirm')`, mode, h.EnvID)
+			planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step) VALUES ($1,$2,$1,'sample','dialingTest','draft','scene_confirm')`, mode, h.EnvID)
 			tx, err := h.DB.BeginTx(ctx, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -145,7 +145,7 @@ func TestProjectVersionIdentityPostgres(t *testing.T) {
 			resp := h.DoRaw(http.MethodPost, base, body, nil)
 			defer resp.Body.Close()
 			var count int
-			if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_v2_projects WHERE env_id=$1 AND name=$2`, h.EnvID, body["name"]).Scan(&count); err != nil {
+			if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_v2_projects WHERE environment_id=$1 AND name=$2`, h.EnvID, body["name"]).Scan(&count); err != nil {
 				t.Fatal(err)
 			}
 			if resp.StatusCode != 422 || count != 0 || countProjectAudit(t, h.DB, h.EnvID, "delivery.project.create") != before {
@@ -255,11 +255,11 @@ func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 	}
 	seed := func(t *testing.T, id string) {
 		t.Helper()
-		planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,plan_frozen)
+		planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,plan_frozen)
  VALUES($1,$2,$1,'sample','upgrade','running','deploy_run',true)`, id, h.EnvID)
-		planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,from_version,to_version,to_version_id,artifact_digest,execution_status)
+		planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,from_version,to_version,to_version_id,artifact_digest,execution_status)
  VALUES($1,$1,$2,'svc',$1,'remove','v1','v1','one','digest','pending_manual_confirm')`, id, h.EnvID)
-		planExec(t, h.DB, `INSERT INTO delivery_live_inventory(env_id,service_name,target_key,product,version,version_id,artifact_digest)
+		planExec(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,product,version,version_id,artifact_digest)
  VALUES($2,'svc',$1,'sample','v1','one','digest')`, id, h.EnvID)
 	}
 	read := func(t *testing.T, id string, done bool) {
@@ -267,15 +267,15 @@ func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 		var state, step, item string
 		var live, archive, events int
 		if err := h.DB.QueryRowContext(ctx, `SELECT p.status,p.current_step,i.execution_status,
- (SELECT count(*) FROM delivery_live_inventory WHERE env_id=$2 AND target_key=$1),
- (SELECT count(*) FROM delivery_live_inventory_events WHERE env_id=$2 AND target_key=$1 AND source_kind='delivery_remove'),
- (SELECT count(*) FROM delivery_v2_events WHERE env_id=$2 AND project_id=$1 AND event_type='item.removed_confirmed')
- FROM delivery_v2_projects p JOIN delivery_v2_plan_items i ON p.id=i.project_id WHERE p.id=$1 AND p.env_id=$2`, id, h.EnvID).Scan(&state, &step, &item, &live, &archive, &events); err != nil {
+ (SELECT count(*) FROM delivery_live_inventory WHERE environment_id=$2 AND target_key=$1),
+ (SELECT count(*) FROM delivery_live_inventory_events WHERE environment_id=$2 AND target_key=$1 AND source_kind='delivery_remove'),
+ (SELECT count(*) FROM delivery_v2_events WHERE environment_id=$2 AND project_id=$1 AND event_type='item.removed_confirmed')
+ FROM delivery_v2_projects p JOIN delivery_v2_plan_items i ON p.id=i.project_id WHERE p.id=$1 AND p.environment_id=$2`, id, h.EnvID).Scan(&state, &step, &item, &live, &archive, &events); err != nil {
 			t.Fatal(err)
 		}
 		var audit int
 		if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events
- WHERE project_id=$1 AND resource_id=$2 AND action='delivery.item.confirm_removed'`, h.EnvID, id).Scan(&audit); err != nil {
+ WHERE environment_id=$1 AND resource_id=$2 AND action='delivery.item.confirm_removed'`, h.EnvID, id).Scan(&audit); err != nil {
 			t.Fatal(err)
 		}
 		if done {
@@ -301,7 +301,7 @@ func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 	}
 	t.Run("foreign item", func(t *testing.T) {
 		seed(t, "foreign")
-		planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET env_id='other' WHERE id='foreign'")
+		planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET environment_id='other' WHERE id='foreign'")
 		if err := confirm("foreign"); err == nil {
 			t.Error("accepted another environment's item")
 		}
@@ -346,9 +346,9 @@ func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
 	ctx, svc := t.Context(), h.Server.WorkflowService()
 	seed := func(t *testing.T, id, execution, check string) {
 		t.Helper()
-		planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step)
+		planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step)
  VALUES($1,$2,$1,'sample','deploy','failed','deploy_run')`, id, h.EnvID)
-		planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,execution_status,check_status)
+		planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_status,check_status)
  VALUES($1,$1,$2,'svc','node','install',$3,$4)`, id, h.EnvID, execution, check)
 	}
 	apply := func(id, mode, reason string) error {
@@ -361,9 +361,9 @@ func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
 		var reason string
 		var waivers, events, audits int
 		if err := h.DB.QueryRowContext(ctx, `SELECT waived,waive_reason,
- (SELECT count(*) FROM delivery_v2_step_waivers WHERE project_id=$1 AND env_id=$2 AND plan_item_id=$1),
- (SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND env_id=$2 AND event_type='item.'||$3),
- (SELECT count(*) FROM audit_env_events WHERE project_id=$2 AND resource_id=$1 AND action='delivery.item.'||$3)
+ (SELECT count(*) FROM delivery_v2_step_waivers WHERE project_id=$1 AND environment_id=$2 AND plan_item_id=$1),
+ (SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND environment_id=$2 AND event_type='item.'||$3),
+ (SELECT count(*) FROM audit_env_events WHERE environment_id=$2 AND resource_id=$1 AND action='delivery.item.'||$3)
  FROM delivery_v2_plan_items WHERE id=$1`, id, h.EnvID, mode).Scan(&waived, &reason, &waivers, &events, &audits); err != nil {
 			t.Fatal(err)
 		}
@@ -401,7 +401,7 @@ func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
 					seed(t, id, "failed", "pending")
 				}
 				if state == "foreign" {
-					planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET env_id='other' WHERE id=$1", id)
+					planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET environment_id='other' WHERE id=$1", id)
 					if err := apply(id, mode, "首次说明"); err == nil {
 						t.Error("accepted another environment's item")
 					}
@@ -445,12 +445,12 @@ func TestDeliverySkipDependenciesPostgres(t *testing.T) {
 	ctx, svc := t.Context(), h.Server.WorkflowService()
 	// Store the chain in reverse order. A second target of the same service
 	// must carry the same warning, but only one service name is returned.
-	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step)
  VALUES('p',$1,'test','sample','deploy','planned','plan')`, h.EnvID)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,seq,service_name,target_key,action,depends_on,reason)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,depends_on,reason)
  SELECT 'item-'||n,'p',$1,240-n,'svc-'||n,'node-'||n,'install',jsonb_build_array('svc-'||(n-1)),'原提示'
  FROM generate_series(0,240)n`, h.EnvID)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,seq,service_name,target_key,action,depends_on,reason)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,depends_on,reason)
  VALUES('dup','p',$1,241,'svc-1','node-x','install','["svc-0"]',''),
  ('other','p',$1,242,'isolated','node','install','[]',''),
  ('foreign','p','other',243,'foreign','node','install','["svc-0"]','')`, h.EnvID)
@@ -569,9 +569,9 @@ func TestDeliverySkipEligibilityPostgres(t *testing.T) {
 
 func seedAdvance(t *testing.T, h *sampleproduct.ClusterHarness, id, scenario, step string) string {
 	t.Helper()
-	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,plan_digest)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,plan_digest)
  VALUES ($1,$2,$1,'sample',$3,'planned',$4,'plan')`, id, h.EnvID, scenario, step)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,execution_status,check_status)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_status,check_status)
  VALUES ($1,$1,$2,'svc','host:'||$1,'check','skipped','passed')`, id, h.EnvID)
 	return "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id + "/actions/next"
 }
@@ -629,7 +629,7 @@ func TestDeliveryAdvancePostgres(t *testing.T) {
 					}
 				}
 				planExec(t, h.DB, "UPDATE delivery_v2_projects SET current_step='execute',verify_run_id=$1 WHERE id=$1", tc.id)
-				planExec(t, h.DB, "INSERT INTO exec_runs(id,env_id,source_ref,kind,status) VALUES($1,$2,$1,'delivery_verify','running')", tc.id, h.EnvID)
+				planExec(t, h.DB, "INSERT INTO exec_runs(id,environment_id,source_ref,kind,status) VALUES($1,$2,$1,'delivery_verify','running')", tc.id, h.EnvID)
 			}
 			var detail workflow.Project
 			h.API(http.MethodGet, strings.TrimSuffix(path, "/actions/next"), nil, 200, &detail)
@@ -664,8 +664,8 @@ func TestDeliveryAdvancePostgres(t *testing.T) {
 			h.API(http.MethodPost, path, req, tc.code, &out)
 			var events, audits int
 			err := h.DB.QueryRowContext(t.Context(), `SELECT
- (SELECT count(*) FROM delivery_v2_events WHERE env_id=$1 AND project_id=$2 AND event_type='step.advanced' AND step_key=$3),
- (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='delivery.project.next')`,
+ (SELECT count(*) FROM delivery_v2_events WHERE environment_id=$1 AND project_id=$2 AND event_type='step.advanced' AND step_key=$3),
+ (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='delivery.project.next')`,
 				h.EnvID, tc.id, tc.next).Scan(&events, &audits)
 			if err != nil || events != 1 || audits != 1 || out.CurrentStep != tc.next {
 				t.Errorf("step=%s want=%s events=%d audits=%d err=%v", out.CurrentStep, tc.next, events, audits, err)
@@ -758,7 +758,7 @@ func TestDeliveryPlanPersistencePostgres(t *testing.T) {
 				if tc.name == "deletion" {
 					// A missing delete must be detected even when there is no
 					// unique-key conflict with the replacement items.
-					planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,env_id,project_id,seq,service_name,target_key,action)
+					planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,environment_id,project_id,seq,service_name,target_key,action)
  VALUES('obsolete',$1,$2,99,'old','obsolete','skip')`, h.EnvID, f.project.ID)
 					defer planExec(t, h.DB, "DELETE FROM delivery_v2_plan_items WHERE project_id=$1 AND id='obsolete'", f.project.ID)
 				}
@@ -769,9 +769,9 @@ func TestDeliveryPlanPersistencePostgres(t *testing.T) {
 		}
 	}
 	planExec(t, h.DB, `INSERT INTO delivery_live_inventory
- (env_id,product,service_name,target_key,target_kind,version,version_id,previous_version,previous_version_id)
- SELECT env_id,product,service_name,'bulk-'||n||E'\\t组',target_kind,version,version_id,previous_version,previous_version_id
- FROM delivery_live_inventory CROSS JOIN generate_series(1,62) n WHERE env_id=$1 AND target_key='lab-a'`, h.EnvID)
+ (environment_id,product,service_name,target_key,target_kind,version,version_id,previous_version,previous_version_id)
+ SELECT environment_id,product,service_name,'bulk-'||n||E'\\t组',target_kind,version,version_id,previous_version,previous_version_id
+ FROM delivery_live_inventory CROSS JOIN generate_series(1,62) n WHERE environment_id=$1 AND target_key='lab-a'`, h.EnvID)
 	planExec(t, h.DB, `CREATE TABLE plan_statement_count(n int);
  CREATE FUNCTION count_plan_writes() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN INSERT INTO plan_statement_count VALUES(1); RETURN NULL; END $$;
@@ -874,7 +874,7 @@ func TestDeliveryProjectParameterReadinessPostgres(t *testing.T) {
 		}
 	}
 	check(true)
-	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,env_id,product,scope,service_name,param_key,value_text)
+	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,environment_id,product,scope,service_name,param_key,value_text)
  VALUES('invalid',$1,'sample','environment','','COUNT','not an integer')`, h.EnvID)
 	check(false)
 	planExec(t, h.DB, `UPDATE delivery_site_param_values SET value_text='8' WHERE id='invalid'`)
@@ -1053,8 +1053,8 @@ func TestDeliveryScopeRebuildPostgres(t *testing.T) {
 func TestDeliveryReinstallScopePostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	h, pv := f.h, f.versions[2]
-	planExec(t, h.DB, `UPDATE delivery_live_inventory SET artifact_digest=$2 WHERE env_id=$1 AND target_key='lab-a'`, h.EnvID, version.ComputeServiceComponentDigests(pv)["lab"].Combined)
-	planExec(t, h.DB, `INSERT INTO delivery_site_service_bindings(id,env_id,product,service_name,hosts)
+	planExec(t, h.DB, `UPDATE delivery_live_inventory SET artifact_digest=$2 WHERE environment_id=$1 AND target_key='lab-a'`, h.EnvID, version.ComputeServiceComponentDigests(pv)["lab"].Combined)
+	planExec(t, h.DB, `INSERT INTO delivery_site_service_bindings(id,environment_id,product,service_name,hosts)
  VALUES('mixed',$1,$2,'lab','["lab-a","lab-c"]')`, h.EnvID, pv.Product)
 	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
 	var p workflow.Project

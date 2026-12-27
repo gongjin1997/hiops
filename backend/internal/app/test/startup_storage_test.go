@@ -11,7 +11,7 @@ import (
 )
 
 // Every business table lives in the schema of its environment. The control
-// schema holds none of them, and nothing keeps a name of the old releases.
+// schema holds none of them.
 func assertStorageSplit(t *testing.T, db *sql.DB, env string) {
 	t.Helper()
 	names := func(schema string) map[string]bool {
@@ -28,9 +28,6 @@ func assertStorageSplit(t *testing.T, db *sql.DB, env string) {
 				t.Fatal(err)
 			}
 			out[name] = true
-			if strings.HasPrefix(name, store.BootstrapTablePrefix) || strings.HasPrefix(name, "legacy_") || strings.HasPrefix(name, "relay_") || strings.HasSuffix(name, "_t") {
-				t.Errorf("%s keeps the old table name %s", schema, name)
-			}
 		}
 		if err := rows.Err(); err != nil {
 			t.Fatal(err)
@@ -61,7 +58,7 @@ func TestFreshInstallStorageAtStartup(t *testing.T) {
 		t.Fatal("cold startup without credentials unexpectedly succeeded")
 	}
 	var clean bool
-	if err := fresh.QueryRow("SELECT to_regclass('store_schema_versions') IS NULL AND to_regclass('relay_schema_versions') IS NULL").Scan(&clean); err != nil || !clean {
+	if err := fresh.QueryRow("SELECT to_regclass('schema_version') IS NULL").Scan(&clean); err != nil || !clean {
 		t.Fatalf("failed startup leaked database changes: %v", err)
 	}
 	var workers sync.WaitGroup

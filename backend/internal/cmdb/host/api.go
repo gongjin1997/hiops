@@ -27,8 +27,8 @@ func (a API) Register(m *http.ServeMux) {
 
 	one := func(method, sub, permission, summary string, h http.HandlerFunc, request, response any) {
 		httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
-			Method: method, Pattern: "/environments/{project}/hosts/{hostId}" + sub, Permission: permission,
-			Scope: httpx.ScopeResource, EnvParam: "project", Tag: "cmdb", Summary: summary,
+			Method: method, Pattern: "/environments/{environment}/hosts/{hostId}" + sub, Permission: permission,
+			Scope: httpx.ScopeEnvironment, Tag: "cmdb", Summary: summary,
 			Request: request, Response: response,
 		}, h)
 	}

@@ -33,8 +33,8 @@ func (item resolutionItem) target(ctx context.Context, q queryRunner, lock bool)
     AND t.target_kind=i.target_kind AND t.target_key=i.target_key
  LEFT JOIN pending x ON x.script_id=t.step_id AND x.run_id=t.run_id
     AND x.target_kind=t.target_kind AND x.target_key=t.target_key
- JOIN delivery_v2_projects p ON p.id=i.project_id AND p.env_id=i.env_id AND p.execution_run_id=i.execution_id
- WHERE i.id=$4 AND i.env_id=$2 AND i.project_id=$3 AND t.run_id=$5
+ JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id AND p.execution_run_id=i.execution_id
+ WHERE i.id=$4 AND i.environment_id=$2 AND i.project_id=$3 AND t.run_id=$5
  AND i.target_key=$6 AND i.service_name=$7 AND i.target_kind=$8 AND p.status NOT IN ('accepted','abandoned','verifying')`
 	if lock {
 		query += " FOR UPDATE OF i"
@@ -76,8 +76,8 @@ func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode st
 	}
 	var before Project
 	err := s.DB.QueryRowContext(ctx, `SELECT p.status,p.current_step,p.execution_run_id,p.verify_run_id,i.execution_id,i.execution_step_id,i.service_name,i.target_key,i.target_kind
- FROM delivery_v2_projects p JOIN delivery_v2_plan_items i ON i.env_id=p.env_id AND i.project_id=p.id
- WHERE p.env_id=$1 AND p.id=$2 AND i.id=$3`, envID, projectID, item.id).Scan(
+ FROM delivery_v2_projects p JOIN delivery_v2_plan_items i ON i.environment_id=p.environment_id AND i.project_id=p.id
+ WHERE p.environment_id=$1 AND p.id=$2 AND i.id=$3`, envID, projectID, item.id).Scan(
 		&before.Status, &before.CurrentStep, &before.ExecutionRunID, &before.VerifyRunID, &item.run, &item.step, &item.service, &item.key, &item.kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Project{}, &GateError{Status: http.StatusNotFound, Message: "计划项不存在"}
@@ -176,7 +176,7 @@ func (s *Service) finishResolutionTx(ctx context.Context, tx *sql.Tx, proj *Proj
 	// leave an active script on a failed project with a new Start button.
 	if proj.Status == StatusFailed && (run.Status == execution.StatusRunning || run.Status == execution.StatusPending) {
 		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects SET status=$3,current_step='deploy_run',updated_at=now()
- WHERE env_id=$1 AND id=$2 AND status=$4 AND execution_run_id=$5`, proj.EnvID, proj.ID, StatusRunning, proj.Status, run.ID); err != nil {
+ WHERE environment_id=$1 AND id=$2 AND status=$4 AND execution_run_id=$5`, proj.EnvID, proj.ID, StatusRunning, proj.Status, run.ID); err != nil {
 			return err
 		}
 		proj.Status, proj.CurrentStep = StatusRunning, "deploy_run"
@@ -188,11 +188,11 @@ func (s *Service) finishResolutionTx(ctx context.Context, tx *sql.Tx, proj *Proj
 	}
 	var ready bool
 	if err := tx.QueryRowContext(ctx, `SELECT coalesce(bool_and(waived OR execution_status IN ('succeeded','succeeded_with_warnings')),false)
- FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 AND action NOT IN ('skip','check')`, proj.EnvID, proj.ID).Scan(&ready); err != nil || !ready {
+ FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2 AND action NOT IN ('skip','check')`, proj.EnvID, proj.ID).Scan(&ready); err != nil || !ready {
 		return err
 	}
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects SET status=$3,current_step='verify',updated_at=now()
- WHERE env_id=$1 AND id=$2 AND status=$4 AND execution_run_id=$5`, proj.EnvID, proj.ID, StatusPendingAcceptance, proj.Status, run.ID); err != nil {
+ WHERE environment_id=$1 AND id=$2 AND status=$4 AND execution_run_id=$5`, proj.EnvID, proj.ID, StatusPendingAcceptance, proj.Status, run.ID); err != nil {
 		return err
 	}
 	proj.Status = StatusPendingAcceptance

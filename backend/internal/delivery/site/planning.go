@@ -156,6 +156,11 @@ func (e *paramReadError) Error() string {
 
 func (e *paramReadError) Unwrap() error { return e.cause }
 
+// ParamSecretOwner binds a sensitive site parameter to its environment, product and key.
+func ParamSecretOwner(env, product, key string) string {
+	return env + ":" + product + ":" + key
+}
+
 func (s *Service) encryptSecret(owner, plain string) (string, error) {
 	if strings.TrimSpace(s.CredentialKey) == "" {
 		return "", httpx.Rejection("保存敏感参数需要配置凭据密钥")
@@ -294,7 +299,7 @@ type ParamSnapshotEntry struct {
 
 func (s *Service) loadPlainParamMapTx(ctx context.Context, tx *sql.Tx, envID, product string, includeEntries bool) (map[string]string, []ParamSnapshotEntry, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT scope, service_name, param_key, value_text, sensitive
-FROM delivery_site_param_values WHERE env_id=$1 AND product=$2 ORDER BY scope, service_name, param_key`, envID, product)
+FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2 ORDER BY scope, service_name, param_key`, envID, product)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -309,7 +314,7 @@ FROM delivery_site_param_values WHERE env_id=$1 AND product=$2 ORDER BY scope, s
 		}
 		plainVal := val
 		if sens && val != "" {
-			dec, derr := s.decryptSecret(envID+":"+product+":"+key, val)
+			dec, derr := s.decryptSecret(ParamSecretOwner(envID, product, key), val)
 			if derr != nil {
 				return nil, nil, fmt.Errorf("解密敏感参数 %s 失败: %w", key, derr)
 			}
@@ -413,8 +418,8 @@ func (s *Service) LoadPlanningTargets(ctx context.Context, envID, product string
 }
 
 func (s *Service) loadSiteBindingsTx(ctx context.Context, tx *sql.Tx, envID, product string) ([]ServiceBinding, error) {
-	bRows, err := tx.QueryContext(ctx, `SELECT id, env_id, product, service_name, target_environment, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
-FROM delivery_site_service_bindings WHERE env_id=$1 AND ($2='' OR product=$2) ORDER BY service_name`, envID, product)
+	bRows, err := tx.QueryContext(ctx, `SELECT id, environment_id, product, service_name, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
+FROM delivery_site_service_bindings WHERE environment_id=$1 AND ($2='' OR product=$2) ORDER BY service_name`, envID, product)
 	if err != nil {
 		return nil, err
 	}
@@ -423,7 +428,7 @@ FROM delivery_site_service_bindings WHERE env_id=$1 AND ($2='' OR product=$2) OR
 	for bRows.Next() {
 		var b ServiceBinding
 		var hostsRaw, specRaw []byte
-		if err := bRows.Scan(&b.ID, &b.EnvID, &b.Product, &b.ServiceName, &b.TargetEnvironment, &hostsRaw, &b.DynamicGroupID, &b.Replicas, &specRaw, &b.Port, &b.WorkPath, &b.UpdatedBy, &b.UpdatedAt); err != nil {
+		if err := bRows.Scan(&b.ID, &b.EnvID, &b.Product, &b.ServiceName, &hostsRaw, &b.DynamicGroupID, &b.Replicas, &specRaw, &b.Port, &b.WorkPath, &b.UpdatedBy, &b.UpdatedAt); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(hostsRaw, &b.Hosts)
@@ -502,7 +507,7 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product
 	}
 
 	pRows, err := tx.QueryContext(ctx, `SELECT product, scope, service_name, param_key, value_text, sensitive, updated_at
-FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER BY scope, service_name, param_key`, envID, product)
+FROM delivery_site_param_values WHERE environment_id=$1 AND ($2='' OR product=$2) ORDER BY scope, service_name, param_key`, envID, product)
 	if err != nil {
 		return SitePlanView{}, &paramReadError{err}
 	}
@@ -532,7 +537,7 @@ FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER 
 			}
 			plainForVal[lookup] = val
 		} else if val != "" {
-			if dec, derr := s.decryptSecret(envID+":"+owner+":"+key, val); derr == nil {
+			if dec, derr := s.decryptSecret(ParamSecretOwner(envID, owner, key), val); derr == nil {
 				plainForVal[lookup] = dec
 			} else if submitted != nil && pv != nil {
 				pRows.Close()
@@ -580,9 +585,9 @@ func (s *Service) UpsertCertificate(ctx context.Context, envID string, in SiteCe
 		return SiteCertificate{}, err
 	}
 	defer tx.Rollback()
-	saved, err := scanCertificate(tx.QueryRowContext(ctx, `INSERT INTO delivery_site_certificates(id, env_id, name, service_name, subject, expires_at, updated_by, updated_at)
+	saved, err := scanCertificate(tx.QueryRowContext(ctx, `INSERT INTO delivery_site_certificates(id, environment_id, name, service_name, subject, expires_at, updated_by, updated_at)
 VALUES($1,$2,$3,$4,$5,$6,$7,now())
-ON CONFLICT(env_id, name) DO UPDATE SET
+ON CONFLICT(environment_id, name) DO UPDATE SET
  service_name=EXCLUDED.service_name, subject=EXCLUDED.subject, expires_at=EXCLUDED.expires_at, updated_by=EXCLUDED.updated_by, updated_at=now()
 RETURNING `+certificateColumns, store.UID(), envID, in.Name, strings.TrimSpace(in.ServiceName), strings.TrimSpace(in.Subject), in.ExpiresAt.UTC(), actorID), time.Now().UTC())
 	if err != nil {
@@ -599,7 +604,7 @@ RETURNING `+certificateColumns, store.UID(), envID, in.Name, strings.TrimSpace(i
 	return saved, nil
 }
 
-const certificateColumns = "id, env_id, name, service_name, subject, expires_at, updated_by, updated_at"
+const certificateColumns = "id, environment_id, name, service_name, subject, expires_at, updated_by, updated_at"
 
 func scanCertificate(row interface{ Scan(...any) error }, now time.Time) (SiteCertificate, error) {
 	var c SiteCertificate
@@ -622,7 +627,7 @@ func scanCertificate(row interface{ Scan(...any) error }, now time.Time) (SiteCe
 // Use the caller’s connection so expiry checks can share a precheck snapshot.
 func listCertificates(ctx context.Context, q siteQueryer, envID string) ([]SiteCertificate, error) {
 	rows, err := q.QueryContext(ctx, `SELECT `+certificateColumns+`
-FROM delivery_site_certificates WHERE env_id=$1 ORDER BY expires_at ASC, name ASC`, envID)
+FROM delivery_site_certificates WHERE environment_id=$1 ORDER BY expires_at ASC, name ASC`, envID)
 	if err != nil {
 		return nil, err
 	}
@@ -672,10 +677,6 @@ func (s *Service) environmentParamSuggestions(ctx context.Context, envID, produc
 	}
 	envDB, appID, err := s.OpenEnvDB(ctx, envID)
 	if err != nil || envDB == nil {
-		return nil
-	}
-	var exists bool
-	if err := envDB.QueryRowContext(ctx, `SELECT to_regclass('delivery_parameter_versions') IS NOT NULL`).Scan(&exists); err != nil || !exists {
 		return nil
 	}
 	usable := func(value, tag string) bool {

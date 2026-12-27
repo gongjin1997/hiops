@@ -24,12 +24,12 @@ func (s *Service) readPlatformUpgrade() (Release, error) {
 
 func checkLatestPlatformUpgrade(r *http.Request, tx *sql.Tx, rel Release) error {
 	var schema int
-	err := tx.QueryRowContext(r.Context(), `SELECT max(version) FROM store_schema_versions`).Scan(&schema)
+	err := tx.QueryRowContext(r.Context(), `SELECT version FROM schema_version`).Scan(&schema)
 	if err != nil {
 		return err
 	}
-	if rel.SchemaVersion < schema {
-		return &httpx.ReleaseError{Status: 409, Message: "升级包数据库版本低于当前系统"}
+	if rel.SchemaVersion != schema {
+		return &httpx.ReleaseError{Status: 409, Message: "升级包的数据库结构和现在的库不一致，不能直接换程序"}
 	}
 	var digest string
 	err = tx.QueryRowContext(r.Context(), `SELECT digest FROM upgrade_platform_installs ORDER BY seq DESC LIMIT 1`).Scan(&digest)

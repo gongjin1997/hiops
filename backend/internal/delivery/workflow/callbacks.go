@@ -94,11 +94,11 @@ func (s *Service) applyOneReceiptTx(ctx context.Context, tx *sql.Tx, run executi
 	}
 	const query = `WITH owner AS MATERIALIZED (
  SELECT id AS pid,product,param_snapshot_id FROM delivery_v2_projects
- WHERE env_id=$1 AND id=$2 AND execution_run_id=$3 AND status IN ('running','failed','stopped') FOR UPDATE
+ WHERE environment_id=$1 AND id=$2 AND execution_run_id=$3 AND status IN ('running','failed','stopped') FOR UPDATE
  ), matched AS MATERIALIZED (
  SELECT ` + receiptItemColumns + `,p.product,p.param_snapshot_id
  FROM delivery_v2_plan_items i JOIN owner p ON p.pid=i.project_id
- WHERE i.env_id=$1 AND i.project_id=$2 AND i.execution_id=$3
+ WHERE i.environment_id=$1 AND i.project_id=$2 AND i.execution_id=$3
  AND i.execution_step_id=$4 AND i.target_kind=$5 AND i.target_key=$6
  AND i.execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')
  ORDER BY i.id LIMIT 2 FOR UPDATE OF i
@@ -164,7 +164,7 @@ func (f *transferFailures) flush(ctx context.Context, tx *sql.Tx, proj Project) 
  JOIN exec_steps stage ON stage.id=t.step AND stage.run_id=i.execution_id AND stage.executor_type='sendArtifact'
  JOIN exec_steps script ON script.id=i.execution_step_id AND script.run_id=i.execution_id
   AND script.executor_type='script' AND script.depends_on ? stage.step_key
- WHERE i.env_id=$1 AND i.project_id=$2 AND i.execution_id=$3
+ WHERE i.environment_id=$1 AND i.project_id=$2 AND i.execution_id=$3
    AND i.execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')
  ORDER BY i.seq,i.id FOR UPDATE OF i
 ), selected AS (
@@ -210,7 +210,7 @@ func (b *receiptBatch) add(k receiptKey, r planReceipt) {
 
 func (b receiptBatch) changesTx(ctx context.Context, tx *sql.Tx, proj Project) ([]planChange, error) {
 	const selection = `SELECT ` + receiptItemColumns + ` FROM delivery_v2_plan_items i `
-	const bind = ` WHERE i.env_id=$1 AND i.project_id=$2 AND i.execution_id=$3
+	const bind = ` WHERE i.environment_id=$1 AND i.project_id=$2 AND i.execution_id=$3
    AND i.execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`
 	rows, err := tx.QueryContext(ctx, selection+`
  JOIN unnest($4::text[],$5::text[],$6::text[]) WITH ORDINALITY AS t(step,kind,ref,ord)

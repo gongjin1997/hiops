@@ -100,7 +100,7 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b20-sleep",
 		"versionId": v1.ID,
-		"bindings":  []map[string]any{{"serviceName": "sleep-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings":  []map[string]any{{"serviceName": "sleep-svc", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 
 	var p1 workflow.Project
@@ -193,7 +193,7 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b20-race",
 		"versionId": v2.ID,
-		"bindings":  []map[string]any{{"serviceName": "race-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings":  []map[string]any{{"serviceName": "race-svc", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 
 	var p2 workflow.Project
@@ -285,7 +285,7 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b20-offline",
 		"versionId": v3.ID,
-		"bindings":  []map[string]any{{"serviceName": "off-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings":  []map[string]any{{"serviceName": "off-svc", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 
 	var p3 workflow.Project
@@ -593,8 +593,8 @@ func TestB22RealAgentNetworkDisconnectReconcileAndSameRunRecoverPostgres(t *test
 		"product":   "b22-net",
 		"versionId": ver.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "net-a", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
-			{"serviceName": "net-b", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "net-a", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "net-b", "hosts": []string{nodeName}, "replicas": 1},
 		},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
@@ -880,7 +880,7 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b20-mid-sleep",
 		"versionId": vA.ID,
-		"bindings":  []map[string]any{{"serviceName": "mid-sleep-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings":  []map[string]any{{"serviceName": "mid-sleep-svc", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 
 	var pA workflow.Project
@@ -1040,7 +1040,7 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b20-mid-done",
 		"versionId": vB.ID,
-		"bindings":  []map[string]any{{"serviceName": "mid-done-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings":  []map[string]any{{"serviceName": "mid-done-svc", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 
 	var pB workflow.Project

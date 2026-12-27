@@ -20,7 +20,7 @@ type parameterEdit struct {
 
 // Keep the two wire schemas distinct. A global request must not accept a mapping.
 func readParameterEdits(w http.ResponseWriter, r *http.Request, kind string, batch bool) ([]parameterEdit, bool) {
-	if kind == "global" {
+	if kind == scopeGlobal {
 		var req GlobalParamImportRequest
 		if batch {
 			if !httpx.DecodeLimit(w, r, &req, 4<<20) {
@@ -87,7 +87,7 @@ func validateParameterEdits(project, kind string, batch bool, edits []parameterE
 		} else {
 			p.appID = scope
 		}
-		if kind == "service" {
+		if kind == scopeService {
 			if p.mapping == "" {
 				add("mapping", "所属服务或资源栈不能为空")
 			} else if utf8.RuneCountInString(p.mapping) > 64 || !wire.CJKIdentifier.MatchString(p.mapping) {
@@ -97,9 +97,9 @@ func validateParameterEdits(project, kind string, batch bool, edits []parameterE
 		switch {
 		case p.key == "":
 			add("key", "参数名不能为空")
-		case kind == "global" && !wire.RuleVariable.MatchString(p.key):
+		case kind == scopeGlobal && !wire.RuleVariable.MatchString(p.key):
 			add("key", "参数名须为 1 到 64 位英文、数字、点、下划线或短横线")
-		case kind == "service" && (utf8.RuneCountInString(p.key) > 64 || !wire.CJKIdentifier.MatchString(p.key)):
+		case kind == scopeService && (utf8.RuneCountInString(p.key) > 64 || !wire.CJKIdentifier.MatchString(p.key)):
 			add("key", "参数名格式不正确")
 		case batch:
 			owner := p.owner()
@@ -128,7 +128,7 @@ func (a API) parameterWrite(kind string, batch bool) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		project := r.PathValue("project")
+		project := r.PathValue("environment")
 		edits, ok := readParameterEdits(w, r, kind, batch)
 		if !ok {
 			return
@@ -201,7 +201,7 @@ func (a API) parameterWrite(kind string, batch bool) http.HandlerFunc {
 		if row.Sensitive {
 			value = ""
 		}
-		if kind == "global" {
+		if kind == scopeGlobal {
 			httpx.WriteJSON(w, status, GlobalParamView{ID: row.ID, AppID: row.AppID, Key: row.Key, Value: value, Sensitive: row.Sensitive, HasValue: row.Value != "", Description: row.Description, UpdatedBy: actor.ID, UpdatedAt: row.updatedAt})
 		} else {
 			httpx.WriteJSON(w, status, ServiceParamView{ID: row.ID, AppID: row.AppID, Mapping: row.Mapping, Key: row.Key, Value: value, Sensitive: row.Sensitive, HasValue: row.Value != "", Description: row.Description, UpdatedBy: actor.ID, UpdatedAt: row.updatedAt})

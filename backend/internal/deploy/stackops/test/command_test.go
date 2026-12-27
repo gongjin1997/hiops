@@ -38,15 +38,6 @@ func commandFixture(t *testing.T, timeout int) *fixture {
 	t.Helper()
 	f := setup(t)
 	seed(t, f.db, `
-    ALTER TABLE iam_memberships ADD role text DEFAULT 'operator';
-    CREATE TABLE config_dictionaries(namespace text,parent_code text,ext_value1 text,value text,code text,order_num int,dic_id int,name text);
-    ALTER TABLE ops_jobs ADD job_name text,ADD job_group text,ADD status text,ADD content text,ADD timeout int,ADD apply_type int,ADD last_updated_by text,ADD created_date timestamp,ADD last_updated_date timestamp,ADD start_time timestamp;
-    ALTER TABLE ops_basic_jobs ADD payload bytea,ADD size_bytes bigint,ADD digest text,ADD deadline timestamptz;
-    ALTER TABLE ops_basic_targets ADD task text,ADD finished_at timestamptz;
-    CREATE TABLE ops_job_logs(id text,job_oid text,running_log text,created_date timestamp,created_by text);
-    CREATE TABLE ops_tasks(id text,job_oid text,task_type text);
-    CREATE TABLE ops_task_hosts(task_oid text,host_name text);
-    CREATE TABLE cmdb_instances(kind text,id text,payload jsonb);
     UPDATE deploy_templates SET payload=jsonb_set(payload,'{parameters}','[{"key":"nodes","type":"host","label":"nodes"},{"key":"envTag","type":"string","label":"envTag"},{"key":"secretKey","type":"string","sensitive":true,"label":"secret"}]'::jsonb) WHERE id='tpl-demo';
     UPDATE ops_scripts SET param_rules='{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb WHERE id='script-demo';`)
 
@@ -67,18 +58,18 @@ func commandFixture(t *testing.T, timeout int) *fixture {
 		}
 		f.calls.Add(1)
 		taskID := "task-" + job
-		if _, err := tx.ExecContext(ctx, "INSERT INTO ops_tasks VALUES($1,$2,'runscript')", taskID, job); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO ops_tasks(id,job_oid,task_type) VALUES($1,$2,'runscript')", taskID, job); err != nil {
 			return nil, err
 		}
 		receipts := make([]exec.Receipt, len(in.Servers))
 		for i, srv := range in.Servers {
 			nodeID := fmt.Sprintf("node-%d", i+1)
 			targetID := fmt.Sprintf("mtgt-%s-%d", job, i+1)
-			if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts VALUES($1,$2)", taskID, srv.HostName); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)", taskID, srv.HostName); err != nil {
 				return nil, err
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,status)
-				VALUES($1,$2,$3,$4,$5,$6,'site','fixture','queued')`, targetID, job, taskID, nodeID, srv.HostName, srv.Address); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,status,ordinal)
+				VALUES($1,$2,$3,$4,$5,$6,'fixture','queued',$7)`, targetID, job, taskID, nodeID, srv.HostName, srv.Address, i+1); err != nil {
 				return nil, err
 			}
 			receipts[i] = exec.Receipt{
@@ -358,13 +349,13 @@ func TestStackCommandInputValidationAndAuthPostgres(t *testing.T) {
 	}
 	seed(t, f.db, `UPDATE deploy_template_stack_commands SET param_mappings='{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"}'::jsonb WHERE id='cmd-1'`)
 
-	// 5. Members whose last deployment has no node (rows from before Salt was retired): whole group unavailable, zero checkBinding pollution, 409 on run.
+	// 5. Members whose node is no longer registered here: whole group unavailable, zero checkBinding pollution, 409 on run.
 	for _, tc := range []struct {
 		name string
 		sql  string
 	}{
-		{"one-member-without-a-node", "UPDATE ops_basic_targets SET node_id=NULL WHERE id='t-2'"},
-		{"all-members-without-a-node", "UPDATE ops_basic_targets SET node_id=NULL WHERE id IN ('t-1','t-2')"},
+		{"one-member-without-a-node", "UPDATE ops_basic_targets SET node_id='gone' WHERE id='t-2'"},
+		{"all-members-without-a-node", "UPDATE ops_basic_targets SET node_id='gone-'||id WHERE id IN ('t-1','t-2')"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := commandFixture(t, 60)
@@ -410,9 +401,10 @@ func TestStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 		{"wrong-host", `UPDATE ops_basic_targets SET node_name='host-3' WHERE id LIKE 'mtgt-%-2'`},
 		{"other-node", `UPDATE ops_basic_targets SET node_id='node-3' WHERE id LIKE 'mtgt-%-2'`},
 		{"missing-target", `DELETE FROM ops_basic_targets WHERE id LIKE 'mtgt-%-2'`},
-		{"extra-target", `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,status,receipt,finished_at) SELECT id||'-x',job,task,node_id,node_name,address,environment,credential_hash,status,receipt,finished_at FROM ops_basic_targets WHERE id LIKE 'mtgt-%-1'`},
-		{"node-cleared", `UPDATE ops_basic_targets SET node_id=NULL WHERE id LIKE 'mtgt-%-2'`},
-		{"moved-task", `UPDATE ops_tasks SET job_oid='other' WHERE id LIKE 'task-%'`},
+		{"extra-target", `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,status,receipt,finished_at,ordinal) SELECT id||'-x',job,task,'node-3',node_name,address,credential_hash,status,receipt,finished_at,3 FROM ops_basic_targets WHERE id LIKE 'mtgt-%-1'`},
+		{"node-gone", `UPDATE ops_basic_targets SET node_id='gone' WHERE id LIKE 'mtgt-%-2'`},
+		{"moved-task", `INSERT INTO ops_jobs SELECT (jsonb_populate_record(j,'{"job_oid":"other"}')).* FROM ops_jobs j WHERE created_by='operator';
+			UPDATE ops_tasks SET job_oid='other' WHERE id LIKE 'task-%'`},
 		{"missing-task-host", `DELETE FROM ops_task_hosts WHERE host_name='host-2'`},
 		{"other-mapping", `UPDATE deploy_template_stack_commands SET param_mappings='{"zone":"staging-1","fixed":"steady","sid":"${stackId}"}'::jsonb WHERE id='cmd-1'`},
 		{"renamed-command", `UPDATE deploy_template_stack_commands SET command_name='other' WHERE id='cmd-1'`},
@@ -490,7 +482,7 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 		deadline := time.Now().Add(15 * time.Second)
 		for {
 			var synced int
-			if err := db.QueryRow(`SELECT count(*) FROM ops_node_script_sync WHERE project_id=$1 AND node_name IN ($2,$3) AND synced_digests @> jsonb_build_array($4::text)`,
+			if err := db.QueryRow(`SELECT count(*) FROM ops_node_script_sync WHERE environment_id=$1 AND node_name IN ($2,$3) AND synced_digests @> jsonb_build_array($4::text)`,
 				h.EnvID, node1, node2, reg.SHA256).Scan(&synced); err == nil && synced == 2 {
 				return reg.ID, reg.SHA256
 			}
@@ -681,13 +673,13 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 		VALUES($1,$2,'running','runscript',1,60,clock_timestamp())`, synTask, synJob); err != nil {
 		t.Fatal(err)
 	}
-	var envName, credHash, node1Addr string
-	if err := h.DB.QueryRow(`SELECT environment,token_hash,coalesce(address,'') FROM node_agents WHERE id=$1`, node1ID).Scan(&envName, &credHash, &node1Addr); err != nil {
+	var credHash, node1Addr string
+	if err := h.DB.QueryRow(`SELECT token_hash,coalesce(address,'') FROM node_agents WHERE id=$1`, node1ID).Scan(&credHash, &node1Addr); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,lease_hash)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'running',$9)`,
-		synTarget, synJob, synTask, node1ID, node1, node1Addr, envName, credHash, store.TokenDigest(synLease)); err != nil {
+	if _, err := db.Exec(`INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status,lease_hash)
+		VALUES($1,$2,$3,$4,$5,$6,$7,1,'running',$8)`,
+		synTarget, synJob, synTask, node1ID, node1, node1Addr, credHash, store.TokenDigest(synLease)); err != nil {
 		t.Fatal(err)
 	}
 	postAgentResult := func(payload map[string]any) *http.Response {
@@ -758,18 +750,18 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 		}
 		f.calls.Add(1)
 		taskID := "task-" + job
-		if _, err := tx.ExecContext(ctx, "INSERT INTO ops_tasks VALUES($1,$2,'runscript')", taskID, job); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO ops_tasks(id,job_oid,task_type) VALUES($1,$2,'runscript')", taskID, job); err != nil {
 			return nil, err
 		}
 		receipts := make([]exec.Receipt, len(in.Servers))
 		for i, srv := range in.Servers {
 			nodeID := fmt.Sprintf("node-%d", i+1)
 			targetID := fmt.Sprintf("mtgt-%s-%d", job, i+1)
-			if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts VALUES($1,$2)", taskID, srv.HostName); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)", taskID, srv.HostName); err != nil {
 				return nil, err
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,status)
-				VALUES($1,$2,$3,$4,$5,$6,'site','fixture','queued')`, targetID, job, taskID, nodeID, srv.HostName, srv.Address); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,status,ordinal)
+				VALUES($1,$2,$3,$4,$5,$6,'fixture','queued',$7)`, targetID, job, taskID, nodeID, srv.HostName, srv.Address, i+1); err != nil {
 				return nil, err
 			}
 			receipts[i] = exec.Receipt{

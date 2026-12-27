@@ -24,10 +24,10 @@ type CollectionBinding struct {
 
 func (a API) selection(_ http.ResponseWriter, r *http.Request, tx *sql.Tx, _ httpx.Actor) (any, error) {
 	out := CollectionBinding{Function: Function, Stores: []FileStoreSummary{}}
-	env, ctx := r.PathValue("project"), r.Context()
+	env, ctx := r.PathValue("environment"), r.Context()
 	rows, err := tx.QueryContext(ctx, `SELECT coalesce(b.revision,0),coalesce(b.store_id,''),coalesce(s.id,''),coalesce(s.name,''),coalesce(s.revision,0)
- FROM env_environments e LEFT JOIN env_storage_bindings b ON b.env_id=e.id AND b.function=$2
- LEFT JOIN env_file_stores s ON s.env_id=e.id WHERE e.id=$1 ORDER BY s.name,s.id`, env, Function)
+ FROM env_environments e LEFT JOIN env_storage_bindings b ON b.environment_id=e.id AND b.function=$2
+ LEFT JOIN env_file_stores s ON s.environment_id=e.id WHERE e.id=$1 ORDER BY s.name,s.id`, env, Function)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +57,7 @@ func (a API) selectStore(w http.ResponseWriter, r *http.Request, tx *sql.Tx, act
 		httpx.FailField(w, "storeId", "请选择本环境的存储和当前修订，解绑请传空编号与修订 0")
 		return nil, nil
 	}
-	env, ctx := r.PathValue("project"), r.Context()
+	env, ctx := r.PathValue("environment"), r.Context()
 	id, rev, version := *in.StoreID, *in.StoreRevision, *in.Revision
 	if id != "" {
 		s, err := load(ctx, tx, id, false)
@@ -78,11 +78,11 @@ func (a API) selectStore(w http.ResponseWriter, r *http.Request, tx *sql.Tx, act
 	var next int64
 	var err error
 	if version == 0 {
-		err = tx.QueryRowContext(ctx, `INSERT INTO env_storage_bindings(env_id,function,revision,store_id,store_revision)
+		err = tx.QueryRowContext(ctx, `INSERT INTO env_storage_bindings(environment_id,function,revision,store_id,store_revision)
  VALUES($1,$2,1,nullif($3,''),nullif($4::bigint,0)) ON CONFLICT DO NOTHING RETURNING revision`, env, Function, id, rev).Scan(&next)
 	} else {
 		err = tx.QueryRowContext(ctx, `UPDATE env_storage_bindings SET revision=revision+1,store_id=nullif($3,''),store_revision=nullif($4::bigint,0)
- WHERE env_id=$1 AND function=$2 AND revision=$5 RETURNING revision`, env, Function, id, rev, version).Scan(&next)
+ WHERE environment_id=$1 AND function=$2 AND revision=$5 RETURNING revision`, env, Function, id, rev, version).Scan(&next)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errConflict

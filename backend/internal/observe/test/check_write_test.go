@@ -54,7 +54,7 @@ func savedCheck(t *testing.T, h *sampleproduct.ClusterHarness, id string, input 
 		t.Fatal("response does not match stored definition")
 	}
 	var ok bool
-	err = h.DB.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action=$3 AND actor_id=$4 AND outcome='success')`, h.EnvID, got.ID, action, got.UpdatedBy).Scan(&ok)
+	err = h.DB.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action=$3 AND actor_id=$4 AND outcome='success')`, h.EnvID, got.ID, action, got.UpdatedBy).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatal("missing check audit")
 	}
@@ -158,13 +158,13 @@ func TestCheckWriteCompatibilityPostgres(t *testing.T) {
 		t.Fatal("default values changed")
 	}
 	// Simulate an existing subscription without creating a live channel.
-	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO notification_bindings(project_id,purpose,source_id,revision,channel_ids,events)
+	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO notification_bindings(environment_id,purpose,source_id,revision,channel_ids,events)
    VALUES($1,'alert',$2,7,ARRAY['fixture'],ARRAY['triggered','recovered'])`, h.EnvID, saved.ID); err != nil {
 		t.Fatal(err)
 	}
 	binding := func() string {
 		var value string
-		if err := h.DB.QueryRowContext(t.Context(), `SELECT to_jsonb(b)::text FROM notification_bindings b WHERE project_id=$1 AND check_id=$2`, h.EnvID, saved.ID).Scan(&value); err != nil {
+		if err := h.DB.QueryRowContext(t.Context(), `SELECT to_jsonb(b)::text FROM notification_bindings b WHERE environment_id=$1 AND check_id=$2`, h.EnvID, saved.ID).Scan(&value); err != nil {
 			t.Fatal(err)
 		}
 		return value

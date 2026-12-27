@@ -44,28 +44,17 @@ func jobSQL(t *testing.T, db *sql.DB, q string, args ...any) {
 // rows are only inspected inside this test database.
 func newJobFixture(t *testing.T) *jobFixture {
 	t.Helper()
-	f := &jobFixture{db: testkit.Postgres(t), env: testkit.Postgres(t), mux: http.NewServeMux(), app: "app-demo", actor: "alice"}
-	var control, local string
-	for pool, dst := range map[*sql.DB]*string{f.db: &control, f.env: &local} {
-		if err := pool.QueryRow("SELECT current_schema()").Scan(dst); err != nil {
-			t.Fatal(err)
-		}
-	}
+	db := testkit.Platform(t)
+	f := &jobFixture{db: db, env: testkit.AddEnvironment(t, db, "main"), mux: http.NewServeMux(), app: "app-demo", actor: "alice"}
 	f.env.SetMaxOpenConns(1)
-	jobSQL(t, f.env, "SET search_path="+local+","+control)
-	jobSQL(t, f.db, execution.Schema+httpx.IdempotencySchema+jobsapi.Schema+jobsapi.SoftDeleteSchema+`
-     CREATE TABLE env_storages(environment_id text,namespace text);
-     CREATE TABLE env_environments(id text,name text,environment_class text,maintenance_readonly bool);
-     CREATE TABLE iam_users(id text,is_admin bool,account_status text);
-     CREATE TABLE iam_memberships(project_id text,user_id text,level text);
-     CREATE TABLE audit_env_events(id bigserial,project_id text,occurred_at timestamptz,actor_type text,actor_id text,actor_name text,
-         action text,resource_type text,resource_id text,outcome text,source_ip text,request_id text,
-         detail jsonb,signature text,sign_algorithm text,legacy_ref text,sign_key_id text);
-     INSERT INTO env_environments VALUES ('main','Demo','development',false),('other','Other','development',false);
-     INSERT INTO iam_users VALUES ('alice',false,'active'),('admin',true,'active'),('bob',false,'active');
-     INSERT INTO iam_memberships VALUES ('main','alice','operate'),('main','bob','operate'),('other','alice','operate');
-     INSERT INTO ops_execution_accounts(id,env_id,name,username) VALUES ('a','main','local','local'),('b','other','other','away');`)
-	jobSQL(t, f.db, "INSERT INTO env_storages VALUES ('main',$1)", local)
+	testkit.AddEnvironment(t, db, "other")
+	testkit.AddAdmin(t, db, "admin")
+	testkit.AddUser(t, db, "alice", "main", perm.LevelOperate)
+	testkit.AddUser(t, db, "bob", "main", perm.LevelOperate)
+	jobSQL(t, db, `
+     UPDATE env_environments SET environment_class='development';
+     INSERT INTO iam_memberships(environment_id,user_id,level,role) SELECT 'other',user_id,level,role FROM iam_memberships WHERE user_id='alice';
+     INSERT INTO ops_execution_accounts(id,environment_id,name,username) VALUES ('a','main','local','local'),('b','other','other','away')`)
 	routes := httpx.NewRouteRegistry(nil)
 	auth := func(w http.ResponseWriter, _ *http.Request, _ string) (httpx.Actor, bool) {
 		if f.actor == "" {
@@ -89,11 +78,9 @@ func newJobFixture(t *testing.T) *jobFixture {
 
 func commandFixture(t *testing.T) *jobFixture {
 	f := newJobFixture(t)
-	jobSQL(t, f.env, `CREATE TABLE ops_scripts(id text,appid text,script_name text,type text,execute_user text,content text,
-        sha256 text,param_rules jsonb,script_status text,registry_revision bigint,created_date timestamp)`)
-	jobSQL(t, f.env, `INSERT INTO ops_scripts VALUES ('script-300','app-demo','demo-300','shell','runner','synthetic-script-300',
+	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) VALUES ('script-300','app-demo','demo-300','shell','runner','synthetic-script-300',
         $1,$2,'approved',3,now())`, commandRequest().ScriptDigest, sampleRules)
-	jobSQL(t, f.env, `INSERT INTO ops_scripts SELECT 'foreign','foreign',script_name,type,execute_user,content,sha256,param_rules,script_status,99,now() FROM ops_scripts`)
+	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'foreign','foreign',script_name,type,execute_user,content,sha256,param_rules,script_status,99,now() FROM ops_scripts`)
 	return f
 }
 
@@ -295,7 +282,7 @@ func TestCommandParamsLimitsPostgres(t *testing.T) {
 
 func TestCommandRegistrationByAccountPostgres(t *testing.T) {
 	f := commandFixture(t)
-	jobSQL(t, f.env, `INSERT INTO ops_scripts SELECT 'second',appid,'demo-second',type,'other',content,sha256,param_rules,script_status,4,now()
+	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'second',appid,'demo-second',type,'other',content,sha256,param_rules,script_status,4,now()
  FROM ops_scripts WHERE id='script-300'`)
 	f.expect(t, withParams, "mismatch", strings.Replace(sampleCommand, "runner", "other", 1), 409, "")
 	f.expect(t, withParams, "first", sampleCommand, 202, "")
@@ -327,7 +314,7 @@ func TestCommandParamsRegistrationPostgres(t *testing.T) {
 	f.expect(t, withParams, "key", sampleCommand, 409, "")
 	f.app = "app-demo"
 	f.expect(t, strings.Replace(withParams, "main", "other", 1), "key", sampleCommand, 403, "")
-	jobSQL(t, f.env, `INSERT INTO ops_scripts SELECT 'newer',appid,'second',type,'runner',content,sha256,param_rules,script_status,4,created_date-interval '2 days'
+	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'newer',appid,'second',type,'runner',content,sha256,param_rules,script_status,4,created_date-interval '2 days'
  FROM ops_scripts WHERE id='script-300'`)
 	f.expect(t, withParams, "key", sampleCommand, 409, "")
 	jobSQL(t, f.env, `UPDATE ops_scripts SET registry_revision=3,created_date=now()+interval '1 hour' WHERE id='newer'`)
@@ -364,14 +351,12 @@ func TestCommandParamsAccessPostgres(t *testing.T) {
 	f.actor = "admin"
 	f.expect(t, withParams, "key", sampleCommand, 404, "")
 	f.actor = "alice"
-	jobSQL(t, f.db, `UPDATE iam_users SET account_status='inactive' WHERE id='alice'`)
+	jobSQL(t, f.db, `UPDATE iam_users SET account_status='disabled' WHERE id='alice'`)
 	f.expect(t, withParams, "key", sampleCommand, 403, "")
-	jobSQL(t, f.db, `UPDATE iam_users SET account_status='active';UPDATE env_environments SET maintenance_readonly=true`)
-	f.expect(t, withParams, "key", sampleCommand, 403, "")
-	jobSQL(t, f.db, `UPDATE env_environments SET maintenance_readonly=false,environment_class='production'`)
+	jobSQL(t, f.db, `UPDATE iam_users SET account_status='active';UPDATE env_environments SET environment_class='production'`)
 	f.expect(t, withParams, "key", sampleCommand, 422, "")
 	f.counts(t, 0)
-	confirmed := `{"confirmEnvironment":"Demo",` + sampleCommand[1:]
+	confirmed := `{"confirmEnvironment":"main",` + sampleCommand[1:]
 	f.expect(t, withParams, "key", confirmed, 202, "")
 	jobSQL(t, f.db, `UPDATE iam_memberships SET level='read'`)
 	f.expect(t, withParams, "key", confirmed, 403, "")
@@ -420,15 +405,14 @@ func TestCommandParamsRevokeWhileWaitingPostgres(t *testing.T) {
 	t.Log("evidence membership removed while waiting for registry lock, zero writes")
 }
 
-func TestCommandParamsWrongSchemaPostgres(t *testing.T) {
+func TestCommandParamsWrongConnectionPostgres(t *testing.T) {
 	f := commandFixture(t)
-	jobSQL(t, f.env, "DROP TABLE ops_scripts")
-	jobSQL(t, f.db, "CREATE TABLE ops_scripts(id text)")
-	f.expect(t, withParams, "key", sampleCommand, 404, "")
+	f.env = testkit.AddEnvironment(t, f.db, "third")
+	f.expect(t, withParams, "key", sampleCommand, 403, "")
 	f.env = f.db
 	f.expect(t, withParams, "key", sampleCommand, 500, "")
 	f.counts(t, 0)
-	t.Log("evidence control fallback and mismatched connection rejected")
+	t.Log("evidence connection to another environment and to the platform tables rejected")
 }
 
 func TestCommandParamsRollbackPostgres(t *testing.T) {
@@ -443,7 +427,7 @@ func TestCommandParamsRollbackPostgres(t *testing.T) {
 }
 
 func TestCommandParamsContract(t *testing.T) {
-	const path = "/environments/{project}/ops/commands/with-params"
+	const path = "/environments/{environment}/ops/commands/with-params"
 	doc, specs := app.CollectOpenAPIWithSpecs()
 	if p := openapi.ValidateDomainWriteContracts(specs, doc, func(s httpx.RouteSpec) bool { return s.Pattern == path }); len(p) != 0 {
 		t.Fatal(p)

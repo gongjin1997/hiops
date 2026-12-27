@@ -9,30 +9,18 @@ import (
 	"hiops/internal/store"
 )
 
-// NodeTrendSchema stores aggregate observations, never individual heartbeats.
-const NodeTrendSchema = `
-CREATE TABLE IF NOT EXISTS observe_node_minute_stats (
- project_id text NOT NULL REFERENCES env_environments(id) ON DELETE CASCADE,
- minute timestamptz NOT NULL,
- online bigint NOT NULL,
- nodes bigint NOT NULL,
- PRIMARY KEY (project_id, minute)
-);
-CREATE INDEX IF NOT EXISTS observe_node_minute_retention ON observe_node_minute_stats(minute);
-`
-
 // The scheduler can tick twice in one minute. The last sample is authoritative.
 // Use the same denominator and heartbeat boundary as ProjectOverview.
 func (s *Service) sampleOnlineNodes(ctx context.Context) error {
 	_, err := s.DB.ExecContext(ctx, `WITH expired AS (
  DELETE FROM observe_node_minute_stats WHERE minute<now()-interval '8 days'
  )
- INSERT INTO observe_node_minute_stats(project_id,minute,online,nodes)
+ INSERT INTO observe_node_minute_stats(environment_id,minute,online,nodes)
  SELECT p.id,date_trunc('minute',now()),
  count(n.id) FILTER (WHERE `+hostref.AgentResponding("n")+`), count(n.id)
- FROM env_environments p JOIN node_agents n ON n.project_id=p.id AND NOT `+hostref.NodeRetired("n")+`
+ FROM env_environments p JOIN node_agents n ON n.environment_id=p.id AND NOT `+hostref.NodeRetired("n")+`
  WHERE p.deleted_at IS NULL GROUP BY p.id
- ON CONFLICT(project_id,minute) DO UPDATE SET online=EXCLUDED.online,nodes=EXCLUDED.nodes`)
+ ON CONFLICT(environment_id,minute) DO UPDATE SET online=EXCLUDED.online,nodes=EXCLUDED.nodes`)
 	return err
 }
 
@@ -41,6 +29,6 @@ func (s *Service) sampleOnlineNodes(ctx context.Context) error {
 func nodeTimeline(ctx context.Context, tx *sql.Tx, project string, hours int) ([]json.RawMessage, error) {
 	return store.ProjectRows(ctx, tx, `SELECT date_trunc('hour', minute, 'UTC') AS hour,
  round(100.0*sum(online)/NULLIF(sum(nodes),0),2) AS "onlineRate",count(*) AS samples
- FROM observe_node_minute_stats WHERE project_id=$1 AND minute>date_trunc('minute',now())-($2::integer*interval '1 hour')
+ FROM observe_node_minute_stats WHERE environment_id=$1 AND minute>date_trunc('minute',now())-($2::integer*interval '1 hour')
  AND minute<=now() GROUP BY 1 ORDER BY 1`, project, hours)
 }

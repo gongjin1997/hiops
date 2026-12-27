@@ -207,15 +207,15 @@ func TestDeployG01OpenAPIContractsAndTitles(t *testing.T) {
 		schema   string
 		required bool
 	}{
-		"POST /environments/{project}/deploy/templates":                    {schema: "DeployTemplateCreateRequest", required: true},
-		"PUT /environments/{project}/deploy/templates/{id}":                {schema: "DeployTemplateUpdateRequest", required: true},
-		"POST /environments/{project}/deploy/templates/{id}/versions":      {schema: "DeployTemplateVersionCreateRequest", required: true},
-		"POST /environments/{project}/deploy/templates/{id}/save-as":       {schema: "DeployTemplateSaveAsRequest", required: false},
-		"POST /environments/{project}/deploy/templates/import":             {schema: "DeployTemplateImportRequest", required: true},
-		"POST /environments/{project}/deploy/run-groups":                   {schema: "DeployRunGroupCreateRequest", required: true},
-		"POST /environments/{project}/deploy/run-groups/{id}/execute":      {schema: "DeployRunGroupExecuteRequest", required: false},
-		"POST /environments/{project}/deploy/stacks":                       {schema: "DeployStackCreateRequest", required: true},
-		"POST /environments/{project}/deploy/stacks/{id}/actions/{action}": {schema: "DeployStackActionRequest", required: false},
+		"POST /environments/{environment}/deploy/templates":                    {schema: "DeployTemplateCreateRequest", required: true},
+		"PUT /environments/{environment}/deploy/templates/{id}":                {schema: "DeployTemplateUpdateRequest", required: true},
+		"POST /environments/{environment}/deploy/templates/{id}/versions":      {schema: "DeployTemplateVersionCreateRequest", required: true},
+		"POST /environments/{environment}/deploy/templates/{id}/save-as":       {schema: "DeployTemplateSaveAsRequest", required: false},
+		"POST /environments/{environment}/deploy/templates/import":             {schema: "DeployTemplateImportRequest", required: true},
+		"POST /environments/{environment}/deploy/run-groups":                   {schema: "DeployRunGroupCreateRequest", required: true},
+		"POST /environments/{environment}/deploy/run-groups/{id}/execute":      {schema: "DeployRunGroupExecuteRequest", required: false},
+		"POST /environments/{environment}/deploy/stacks":                       {schema: "DeployStackCreateRequest", required: true},
+		"POST /environments/{environment}/deploy/stacks/{id}/actions/{action}": {schema: "DeployStackActionRequest", required: false},
 	}
 
 	for _, spec := range matched {

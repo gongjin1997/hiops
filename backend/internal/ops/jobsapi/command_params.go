@@ -19,7 +19,7 @@ import (
 	"hiops/internal/openapi"
 )
 
-const commandParamsPath = "/environments/{project}/ops/commands/with-params"
+const commandParamsPath = "/environments/{environment}/ops/commands/with-params"
 
 func init() {
 	schemas := jobSchemas(OpsCommandParamsRequest{})
@@ -45,7 +45,7 @@ type OpsCommandParamsRequest struct {
 
 func (s *Service) commandParamsRoute(reg func(httpx.RouteSpec, http.HandlerFunc)) {
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: commandParamsPath, Permission: perm.PermOpsCommandExecute,
-		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", AsyncAccepted: true, OperationID: "executeOpsCommandWithParams",
+		Scope: httpx.ScopeEnvironment, Tag: "ops", AsyncAccepted: true, OperationID: "executeOpsCommandWithParams",
 		Summary: "按已登记脚本声明提交带参命令", Request: OpsCommandParamsRequest{}},
 		s.sourceJob(perm.PermOpsCommandExecute, s.admitCommand))
 }
@@ -138,7 +138,7 @@ func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.T
 		httpx.InternalError(w, err)
 		return
 	}
-	if !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) || !src.bound(w, ctx, tx, "ops_scripts") {
+	if !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) || !src.bound(w, ctx, tx) {
 		return
 	}
 	digest := strings.ToLower(req.ScriptDigest)

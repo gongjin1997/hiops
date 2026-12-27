@@ -51,14 +51,14 @@ func TestExecutionEventCatchupPostgres(t *testing.T) {
 			if tc.appendOnFlush {
 				status = execution.StatusRunning
 			}
-			retrySQL(t, s, "INSERT INTO exec_runs(id,env_id,kind,status) VALUES('r','test','template',$1)", status)
+			retrySQL(t, s, "INSERT INTO exec_runs(id,environment_id,kind,status) VALUES('r','test','template',$1)", status)
 			// Global sequence numbers are not contiguous within one execution.
 			seed := func(from, to int) {
-				retrySQL(t, s, `INSERT INTO exec_events(seq,run_id,env_id,event_type,message)
+				retrySQL(t, s, `INSERT INTO exec_events(seq,run_id,environment_id,event_type,message)
  SELECT i*2,'r','test','target.progress',i::text FROM generate_series($1::int,$2::int) i`, from, to)
 			}
 			seed(1, tc.initial)
-			retrySQL(t, s, "INSERT INTO exec_events(seq,run_id,env_id,event_type) VALUES (1211,'r','other','foreign')")
+			retrySQL(t, s, "INSERT INTO exec_events(seq,run_id,environment_id,event_type) VALUES (1211,'r','other','foreign')")
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			req := httptest.NewRequestWithContext(ctx, "GET", "/events"+tc.query, nil)

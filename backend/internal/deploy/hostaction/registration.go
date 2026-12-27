@@ -33,14 +33,14 @@ func authorize(ctx context.Context, tx *sql.Tx, p hoststep.Plan) error {
 	if tx.QueryRowContext(ctx, `SELECT is_admin FROM iam_users WHERE id=$1 AND account_status='active' FOR SHARE NOWAIT`, p.Actor).Scan(&admin) != nil {
 		return errDenied
 	}
-	if !admin && tx.QueryRowContext(ctx, `SELECT true FROM iam_memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE NOWAIT`, p.Env, p.Actor).Scan(&ok) != nil {
+	if !admin && tx.QueryRowContext(ctx, `SELECT true FROM iam_memberships WHERE environment_id=$1 AND user_id=$2 FOR SHARE NOWAIT`, p.Env, p.Actor).Scan(&ok) != nil {
 		return errDenied
 	}
 	if p.TokenID != "" && tx.QueryRowContext(ctx, `SELECT true FROM iam_tokens WHERE id=$1 AND owner_type='user' AND owner_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE NOWAIT`, p.TokenID, p.Actor).Scan(&ok) != nil {
 		return errDenied
 	}
 	var envName, class string
-	if tx.QueryRowContext(ctx, `SELECT name,environment_class FROM env_environments WHERE id=$1 AND NOT maintenance_readonly FOR SHARE NOWAIT`, p.Env).Scan(&envName, &class) != nil || httpx.CheckProductionConfirm(class, envName, p.Confirm) != nil {
+	if tx.QueryRowContext(ctx, `SELECT name,environment_class FROM env_environments WHERE id=$1 FOR SHARE NOWAIT`, p.Env).Scan(&envName, &class) != nil || httpx.CheckProductionConfirm(class, envName, p.Confirm) != nil {
 		return errDenied
 	}
 	decision, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: p.Actor, EnvID: p.Env, ScopeType: perm.ScopeEnvironment, Permission: perm.PermDeployStackExecute})
@@ -99,8 +99,8 @@ func registration(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, initial boo
 	return re, nil
 }
 
-func nodeStamp(id, env, credential, name, address string) string {
-	raw, _ := json.Marshal([]string{id, env, credential, name, address})
+func nodeStamp(id, credential, name, address string) string {
+	raw, _ := json.Marshal([]string{id, credential, name, address})
 	return store.TokenDigest(string(raw))
 }
 
@@ -109,7 +109,7 @@ func nodeStamp(id, env, credential, name, address string) string {
 func resolve(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, names []string, initial bool) ([]exec.Target, error) {
 	targets := make([]exec.Target, len(names))
 	for i, h := range names {
-		targets[i] = exec.Target{HostName: h, Environment: p.Env}
+		targets[i] = exec.Target{HostName: h}
 	}
 	nodes, err := exec.ResolveTargetsTx(ctx, tx, p.Env, targets)
 	if err != nil || len(nodes) == 0 || len(nodes) != len(names) {
@@ -125,8 +125,8 @@ func resolve(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, names []string, 
 	// The resolver already locked the nodes. Wait for concurrent sync ACKs in
 	// the same deterministic order instead of rejecting ordinary heartbeats.
 	rows, err := tx.QueryContext(ctx, `SELECT n.id FROM node_agents n JOIN ops_node_script_sync s
- ON s.project_id=n.project_id AND s.node_id=n.id AND s.node_name=n.name
- WHERE n.project_id=$1 AND n.id=ANY($2) AND `+hostref.LockedHeartbeat("n")+`
+ ON s.environment_id=n.environment_id AND s.node_id=n.id AND s.node_name=n.name
+ WHERE n.environment_id=$1 AND n.id=ANY($2) AND `+hostref.LockedHeartbeat("n")+`
  AND s.synced_revision>=$3 AND s.synced_digests @> jsonb_build_array($4::text)
  ORDER BY n.id FOR SHARE OF s`, p.Env, pq.Array(ids), p.Revision, p.Digest)
 	if err != nil {
@@ -148,7 +148,7 @@ func resolve(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, names []string, 
 		if !synced[n.NodeID] {
 			return nil, errTarget
 		}
-		stamp := nodeStamp(n.NodeID, n.NodeEnvironment, n.CredentialHash, n.HostName, n.Address)
+		stamp := nodeStamp(n.NodeID, n.CredentialHash, n.HostName, n.Address)
 		if initial {
 			p.Nodes[n.HostName] = stamp
 		}

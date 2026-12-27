@@ -24,7 +24,7 @@ async function wait(read) {
   throw Error("node rollout timeout");
 }
 function installedAt(n) {
-  const here = join(root, n, "orders", "production", "current");
+  const here = join(root, n, "orders", "current");
   return existsSync(here)
     ? {
         file: readFileSync(join(here, "payload"), "utf8"),
@@ -56,7 +56,6 @@ try {
   for (const name of ["canary", "general"]) {
     const x = await admin(p + "/nodes", "POST", {
       name,
-      environment: "production",
       address: name + ".local",
     }, null, 201);
     nodes.push(x);
@@ -95,7 +94,6 @@ try {
       rev === 1
         ? await op(p + "/configs", "POST", {
             name: "orders",
-            environment: "production",
             content: JSON.stringify({ revision: rev }),
           }, null, 201)
         : await op(p + "/configs/" + cfg.id, "PUT", {
@@ -113,7 +111,6 @@ try {
     const spec = {
       name: "订单生产发布 " + v.rev,
       application: "orders",
-      environment: "production",
       artifactId: v.artifactId,
       configVersionId: v.versionId,
     };

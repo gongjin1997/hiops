@@ -9,12 +9,7 @@ import (
 )
 
 func TestDeploymentConfigWriteLocksPerEnvironmentPostgres(t *testing.T) {
-	a, b := testkit.Postgres(t), testkit.Postgres(t)
-	for _, db := range []*sql.DB{a, b} {
-		if _, err := db.Exec(configcenter.SplitSchema); err != nil {
-			t.Fatal(err)
-		}
-	}
+	a, b := testkit.Environment(t), testkit.Environment(t)
 	begin := func(db *sql.DB) *sql.Tx {
 		t.Helper()
 		tx, err := db.BeginTx(t.Context(), nil)

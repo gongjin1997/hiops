@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +20,6 @@ func TestW12CLIHelpAndVersion(t *testing.T) {
 		{"-h"},
 		{"help"},
 		{"serve", "--help"},
-		{"migrate", "--help"},
 		{"admin", "--help"},
 		{"admin", "init", "--help"},
 		{"admin", "config", "check", "--help"},
@@ -79,22 +79,19 @@ func TestW12AdminInitAllowsMissingInitialAdminPasswordFile(t *testing.T) {
 		t.Fatalf("expected empty InitialAdminPassword before file exists, got %q", sec.InitialAdminPassword)
 	}
 
-	// Verify `hiops migrate` also tolerates a not-yet-created HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE
-	// (it should proceed past config loading and fail only on DB connection, not on missing password file).
-	t.Setenv("HIOPS_DATABASE_URL_FILE", dbFile)
-	t.Setenv("HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE", targetPassFile)
-	// Use a bogus unreachable port so migrate does not touch any real DB.
+	// The command itself gets past config loading too: with nothing listening
+	// on the port it fails on the database connection.
 	badDBFile := filepath.Join(tmp, "bad-db.url")
 	if err := os.WriteFile(badDBFile, []byte("postgres://user:pass@127.0.0.1:1/hiops?sslmode=disable&connect_timeout=1\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HIOPS_DATABASE_URL_FILE", badDBFile)
-	var out bytes.Buffer
-	migErr := cli.Run([]string{"migrate"}, &out)
-	if migErr == nil {
-		t.Fatal("expected migrate against closed port to fail connecting to DB")
+	t.Setenv("HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE", targetPassFile)
+	err = cli.Run([]string{"admin", "init"}, io.Discard)
+	if err == nil {
+		t.Fatal("admin init against a closed port must fail")
 	}
-	if strings.Contains(migErr.Error(), "initial_admin_password_file") {
-		t.Fatalf("hiops migrate must not reject missing initial_admin_password_file before admin init, got: %v", migErr)
+	if strings.Contains(err.Error(), "initial_admin_password_file") {
+		t.Fatalf("admin init rejected the missing password file: %v", err)
 	}
 }

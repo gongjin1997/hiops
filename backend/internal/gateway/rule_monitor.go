@@ -88,7 +88,7 @@ func (s *NativeService) getRuleMonitor(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	var result RuleMonitor
-	err = s.runEnvTx(ctx, tx, r.PathValue("project"), false, func(_ string) error {
+	err = s.runEnvTx(ctx, tx, r.PathValue("environment"), false, func(_ string) error {
 		var present bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM gateway_rules WHERE rule_kind='api' AND id=$1)`, id).Scan(&present); err != nil {
 			return err

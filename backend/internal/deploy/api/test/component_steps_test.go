@@ -177,7 +177,7 @@ func TestD26ComponentArrayLifecyclePostgres(t *testing.T) {
 		t.Fatal("deleted component blocked its name and code")
 	}
 	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action LIKE 'deploy.component.%'`, h.EnvID, c.ID).Scan(&count); err != nil || count != 3 {
+	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action LIKE 'deploy.component.%'`, h.EnvID, c.ID).Scan(&count); err != nil || count != 3 {
 		t.Fatalf("audit count=%d err=%v", count, err)
 	}
 	t.Log("array storage, idempotent replay, 64-character limits, conflict, field locations, file import/export, revision, pagination, soft delete frees name and code, three audit events")
@@ -355,7 +355,7 @@ func TestD26ComponentExpansionPostgres(t *testing.T) {
 
 func TestD26ComponentOpenAPI(t *testing.T) {
 	doc := app.CollectOpenAPIDocument()
-	base := "/environments/{project}/deploy/components"
+	base := "/environments/{environment}/deploy/components"
 	for _, op := range []struct{ method, suffix, permission, status string }{
 		{"get", "", "deploy.template:read", "200"}, {"get", "/{id}", "deploy.template:read", "200"}, {"get", "/{id}/export", "deploy.template:read", "200"},
 		{"post", "", "deploy.component:write", "201"}, {"post", "/import", "deploy.component:write", "201"}, {"put", "/{id}", "deploy.component:write", "200"},
@@ -484,7 +484,7 @@ func TestD26ComponentAuditRollbackAndBindingPostgres(t *testing.T) {
 	input["steps"] = []stepMap{{"name": "db", "type": "sqlTool", "config": stepMap{"connectionRef": "本地测试库", "sqlContent": "SELECT 1"}}}
 	componentReply(t, h, "POST", base, input, 201, &comp)
 	path := base + "/" + comp.ID
-	writeFixture(t, h.DB, `UPDATE env_database_connections SET name='another' WHERE env_id=$1 AND name='本地测试库'`, h.EnvID)
+	writeFixture(t, h.DB, `UPDATE env_database_connections SET name='another' WHERE environment_id=$1 AND name='本地测试库'`, h.EnvID)
 	// A dangling reference must be repairable, but cannot be expanded.
 	var get deployapi.ComponentRecord
 	componentReply(t, h, "GET", path, nil, 200, &get)

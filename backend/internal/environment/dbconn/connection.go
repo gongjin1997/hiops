@@ -26,22 +26,6 @@ import (
 	"github.com/lib/pq"
 )
 
-const Schema = `
-CREATE TABLE IF NOT EXISTS env_database_connections (
- id text PRIMARY KEY,
- env_id text NOT NULL REFERENCES env_environments(id) ON DELETE CASCADE,
- name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 128 AND btrim(name)=name),
- dbname text NOT NULL,
- sealed bytea NOT NULL CHECK(octet_length(sealed)>0),
- revision bigint NOT NULL CHECK(revision>0),
- last_test jsonb,
- updated_at timestamptz NOT NULL DEFAULT now(),
- updated_by text NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS env_database_connections_name_idx
- ON env_database_connections(env_id,lower(name));
-`
-
 type Setting struct {
 	Key   string `json:"key" label:"连接参数" required:"true"`
 	Value string `json:"value" label:"参数值" required:"true"`
@@ -172,11 +156,14 @@ func (c Connection) endpoint() string {
 	return net.JoinHostPort(c.Config.Host, strconv.Itoa(c.Config.Port))
 }
 
-// CredentialBinding authenticates the exact registered row during normal
-// lookup, rotation and verification. It includes metadata and must not be logged.
-func (c Connection) CredentialBinding() string {
-	b, _ := json.Marshal([]string{"database-connection", c.Env, c.ID, c.Name, c.DBName, strconv.FormatInt(c.Revision, 10)})
+// SecretOwner binds the credentials to the exact registered row. It contains names and must not be logged.
+func SecretOwner(env, id, name, dbName, revision string) string {
+	b, _ := json.Marshal([]string{"database-connection", env, id, name, dbName, revision})
 	return string(b)
+}
+
+func (c Connection) secretOwner() string {
+	return SecretOwner(c.Env, c.ID, c.Name, c.DBName, strconv.FormatInt(c.Revision, 10))
 }
 
 type credential struct {
@@ -195,7 +182,7 @@ func (c *Connection) Seal(key, password string, previous *Connection) ([]byte, e
 	if err != nil {
 		return nil, ErrUnavailable
 	}
-	return keyring.SealBytes(key, c.CredentialBinding(), raw)
+	return keyring.SealBytes(key, c.secretOwner(), raw)
 }
 
 type Querier interface {
@@ -210,7 +197,7 @@ func Lookup(ctx context.Context, db Querier, key, env, id, name string) (Connect
 		return Connection{Env: env}, sql.ErrNoRows
 	}
 	row := db.QueryRowContext(ctx, `SELECT `+connectionColumns+` FROM env_database_connections
- WHERE env_id=$1 AND (($2<>'' AND id=$2) OR ($3<>'' AND name=$3))`, env, id, name)
+ WHERE environment_id=$1 AND (($2<>'' AND id=$2) OR ($3<>'' AND name=$3))`, env, id, name)
 	return scanConnection(row, key, env)
 }
 
@@ -224,7 +211,7 @@ func LookupNames(ctx context.Context, tx *sql.Tx, key, env string, names []strin
 		return nil, ErrUnavailable
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT `+connectionColumns+` FROM env_database_connections
- WHERE env_id=$1 AND name=ANY($2::text[])`, env, pq.Array(names))
+ WHERE environment_id=$1 AND name=ANY($2::text[])`, env, pq.Array(names))
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +236,7 @@ func scanConnection(row interface{ Scan(...any) error }, key, env string) (Conne
 	if last != nil && json.Unmarshal(last, &c.LastTest) != nil {
 		return c, ErrUnavailable
 	}
-	clear, err := keyring.OpenBytes(key, c.CredentialBinding(), sealed)
+	clear, err := keyring.OpenBytes(key, c.secretOwner(), sealed)
 	var secret credential
 	if err != nil || json.Unmarshal(clear, &secret) != nil || secret.Password == "" {
 		return c, ErrUnavailable

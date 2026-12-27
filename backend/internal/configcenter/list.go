@@ -41,7 +41,7 @@ type ConfigLabelListResponse struct {
 }
 
 func init() {
-	const items = "GET /environments/{project}/config-center/items"
+	const items = "GET /environments/{environment}/config-center/items"
 	param := func(name, desc string, schema map[string]any) map[string]any {
 		p := openapi.StringParameter("query", name, desc, false)
 		p["schema"] = schema
@@ -107,7 +107,7 @@ func (a V1API) handleListLabels(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	env := r.PathValue("project")
+	env := r.PathValue("environment")
 	db, app, err := a.OpenEnvDB(r.Context(), env)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -155,7 +155,7 @@ const configPage = `WITH matches AS (
  SELECT id,sequence FROM matches ORDER BY sequence DESC,id LIMIT $7 OFFSET $8
 )
 SELECT t.n,i.id,i.payload,
- coalesce((SELECT max(h.revision) FROM config_item_histories h WHERE h.project_id=$2 AND h.conf_id=i.id),0)
+ coalesce((SELECT max(h.revision) FROM config_item_histories h WHERE h.environment_id=$2 AND h.conf_id=i.id),0)
 FROM (SELECT count(*) AS n FROM matches) t
 LEFT JOIN page p ON true LEFT JOIN config_items i ON i.id=p.id
 ORDER BY p.sequence DESC,p.id`
@@ -184,7 +184,7 @@ func (a V1API) handleListItems(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	env := r.PathValue("project")
+	env := r.PathValue("environment")
 	db, app, err := a.OpenEnvDB(r.Context(), env)
 	if err != nil {
 		httpx.InternalError(w, err)

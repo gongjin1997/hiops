@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/audit"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/ops/jobsapi"
@@ -18,10 +17,8 @@ import (
 
 func committedJobService(t *testing.T, dispatch func(context.Context, string, execution.DispatchRequest) (execution.DispatchResult, error)) (*execution.Service, *http.ServeMux) {
 	t.Helper()
-	db := testkit.Postgres(t)
-	if _, err := db.ExecContext(t.Context(), execution.Schema+`CREATE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'immutable'; END $$;`+audit.UnifiedAuditSchema+audit.SignKeyIDSchema+`
- CREATE TABLE env_environments(id text PRIMARY KEY,name text,environment_class text);
- INSERT INTO env_environments VALUES ('test','local','staging')`); err != nil {
+	db := testkit.Platform(t)
+	if _, err := db.ExecContext(t.Context(), "INSERT INTO env_environments(id,name,environment_class) VALUES ('test','local','staging')"); err != nil {
 		t.Fatal(err)
 	}
 	reg := execution.NewRegistry()
@@ -97,7 +94,7 @@ func assertJobAudit(t *testing.T, db *sql.DB, action, runID string) {
 	want := map[string]string{"commands": "ops.command.execute", "file-dispatch": "ops.file_dispatch.create"}[action]
 	var count int
 	err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events
-  WHERE project_id='test' AND actor_id='operator' AND actor_type='user' AND action=$1
+  WHERE environment_id='test' AND actor_id='operator' AND actor_type='user' AND action=$1
     AND resource_id=$2 AND resource_type='ops_job' AND outcome='success'
     AND detail->'hosts'='["node"]'::jsonb AND NOT detail ? 'content'`, want, runID).Scan(&count)
 	if err != nil || count != 1 {
@@ -146,8 +143,8 @@ func TestOpsAccountAuditAtomicPostgres(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			svc, mux := committedJobService(t, nil)
 			ctx := t.Context()
-			ddl := jobsapi.Schema + jobsapi.SoftDeleteSchema + `
-   INSERT INTO ops_execution_accounts(id,env_id,name,username,secret_enc) VALUES('held','test','prior','operator','fixture');
+			ddl := `
+   INSERT INTO ops_execution_accounts(id,environment_id,name,username) VALUES('held','test','prior','operator');
    CREATE FUNCTION skip_test_record() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
    CREATE FUNCTION deny_test_record() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic audit write'; END $$;`
 			switch mode {
@@ -179,7 +176,7 @@ func TestOpsAccountAuditAtomicPostgres(t *testing.T) {
 				w := httptest.NewRecorder()
 				mux.ServeHTTP(w, req)
 				var total, live, audits int
-				if err := svc.DB.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE id='held' AND deleted_at IS NULL AND secret_enc='fixture'),
+				if err := svc.DB.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE id='held' AND deleted_at IS NULL AND username='operator' AND name='prior'),
      (SELECT count(*) FROM audit_env_events) FROM ops_execution_accounts`).Scan(&total, &live, &audits); err != nil {
 					t.Fatal(err)
 				}

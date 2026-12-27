@@ -50,7 +50,7 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 
 	// Verify script.register.from_version audit was recorded automatically upon import.
 	var regAudit int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action='script.register.from_version'`, h.EnvID).Scan(&regAudit); err != nil || regAudit < 1 {
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='script.register.from_version'`, h.EnvID).Scan(&regAudit); err != nil || regAudit < 1 {
 		t.Fatalf("expected script.register.from_version audit on import, got count=%d err=%v", regAudit, err)
 	}
 
@@ -59,10 +59,10 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 		"product":   sampleproduct.ProductCode,
 		"versionId": v100.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
-			{"serviceName": "auth-svc", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
-			{"serviceName": "order-api", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
-			{"serviceName": "report-worker", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
+			{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+			{"serviceName": "auth-svc", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+			{"serviceName": "order-api", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
+			{"serviceName": "report-worker", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
 		},
 		"parameters": []map[string]any{
 			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
@@ -136,10 +136,10 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 		"product":   sampleproduct.ProductCode,
 		"versionId": v100.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
-			{"serviceName": "auth-svc", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
-			{"serviceName": "order-api", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
-			{"serviceName": "report-worker", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+			{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+			{"serviceName": "auth-svc", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+			{"serviceName": "order-api", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
+			{"serviceName": "report-worker", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
 		},
 	}, http.StatusOK, nil)
 
@@ -168,7 +168,7 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 			keptFound1, keptFound2, failedStillPresent, movedWorker, replanned.Items)
 	}
 	var replanAudit int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action='delivery.plan.replan' AND resource_id=$2`, h.EnvID, projReplan.ID).Scan(&replanAudit); err != nil || replanAudit != 1 {
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='delivery.plan.replan' AND resource_id=$2`, h.EnvID, projReplan.ID).Scan(&replanAudit); err != nil || replanAudit != 1 {
 		t.Fatalf("Z5: expected 1 delivery.plan.replan audit, got count=%d err=%v", replanAudit, err)
 	}
 
@@ -185,10 +185,10 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 		"product":   sampleproduct.ProductCode,
 		"versionId": v110.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1, "spec": map[string]string{"cpu": "1", "memory": "512Mi"}},
-			{"serviceName": "auth-svc", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "2Gi"}},
-			{"serviceName": "order-api", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
-			{"serviceName": "report-worker", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
+			{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name}, "replicas": 1, "spec": map[string]string{"cpu": "1", "memory": "512Mi"}},
+			{"serviceName": "auth-svc", "hosts": []string{h.Agents[0].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "2Gi"}},
+			{"serviceName": "order-api", "hosts": []string{h.Agents[1].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
+			{"serviceName": "report-worker", "hosts": []string{h.Agents[1].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
 		},
 		"parameters": []map[string]any{
 			{"key": "ORDER_RATE_LIMIT", "scope": "service", "service": "order-api", "value": "300"},
@@ -333,13 +333,13 @@ func queryProjectSelectionRow(t *testing.T, db *sql.DB, envID, projID string) (s
 	t.Helper()
 	var selRaw []byte
 	if err := db.QueryRowContext(context.Background(), `SELECT selected_services, description, status, current_step
- FROM delivery_v2_projects WHERE env_id=$1 AND id=$2`, envID, projID).Scan(&selRaw, &desc, &status, &step); err != nil {
+ FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2`, envID, projID).Scan(&selRaw, &desc, &status, &step); err != nil {
 		t.Fatalf("query project %s: %v", projID, err)
 	}
 	if err := json.Unmarshal(selRaw, &sel); err != nil {
 		t.Fatalf("unmarshal selected_services %q: %v", string(selRaw), err)
 	}
-	if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2`, envID, projID).Scan(&planItems); err != nil {
+	if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2`, envID, projID).Scan(&planItems); err != nil {
 		t.Fatalf("count plan items %s: %v", projID, err)
 	}
 	return sel, desc, status, step, planItems
@@ -349,7 +349,7 @@ func countProjectAudit(t *testing.T, db *sql.DB, envID, action string) int {
 	t.Helper()
 	var n int
 	if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM audit_env_events
- WHERE project_id=$1 AND action=$2`, envID, action).Scan(&n); err != nil {
+ WHERE environment_id=$1 AND action=$2`, envID, action).Scan(&n); err != nil {
 		t.Fatalf("count audit %s: %v", action, err)
 	}
 	return n
@@ -461,10 +461,9 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 	bindings := make([]map[string]any, 0, len(pv.Services))
 	for i, sv := range pv.Services {
 		bindings = append(bindings, map[string]any{
-			"serviceName":       sv.Name,
-			"targetEnvironment": "staging",
-			"hosts":             []string{"lab-node-" + string(rune('1'+i))},
-			"replicas":          1,
+			"serviceName": sv.Name,
+			"hosts":       []string{"lab-node-" + string(rune('1'+i))},
+			"replicas":    1,
 		})
 	}
 	op.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -524,7 +523,7 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 		t.Fatalf("direct CreateProject error = %v, want FieldErrors[selectedServices]", err)
 	}
 	var rejProjCnt int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_projects WHERE env_id=$1`, h.EnvID).Scan(&rejProjCnt); err != nil || rejProjCnt != 0 {
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_projects WHERE environment_id=$1`, h.EnvID).Scan(&rejProjCnt); err != nil || rejProjCnt != 0 {
 		t.Fatalf("expected 0 project rows after rejected creates, got %d err=%v", rejProjCnt, err)
 	}
 	if gotAudit := countProjectAudit(t, h.DB, h.EnvID, "delivery.project.create"); gotAudit != createAuditBefore {
@@ -661,7 +660,7 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 	// 5. Legacy DB row preservation & planner fail-closed guards (no silent expansion on corrupted/unmatched selections).
 	legacyID := store.UID()
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(
- id, env_id, name, product, scenario, target_version_id, target_version, status, current_step,
+ id, environment_id, name, product, scenario, target_version_id, target_version, status, current_step,
  selected_services, force_reinstall_services, description, created_by
 ) VALUES($1,$2,'legacy-unspecified',$3,'deploy',$4,$5,'draft','scene_confirm','[]'::jsonb,'[]'::jsonb,'pre-existing','seed')`,
 		legacyID, h.EnvID, sampleproduct.ProductCode, pv.ID, pv.Version); err != nil {
@@ -679,7 +678,7 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 
 	corruptID := store.UID()
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(
- id, env_id, name, product, scenario, target_version_id, target_version, status, current_step,
+ id, environment_id, name, product, scenario, target_version_id, target_version, status, current_step,
  selected_services, force_reinstall_services, description, created_by
 ) VALUES($1,$2,'legacy-blank-only',$3,'deploy',$4,$5,'draft','scene_confirm','["","   "]'::jsonb,'[]'::jsonb,'corrupted','seed')`,
 		corruptID, h.EnvID, sampleproduct.ProductCode, pv.ID, pv.Version); err != nil {
@@ -709,7 +708,7 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 
 	// 6. Missing project -> 404; frozen project -> 409 (status priority preserved even when selectedServices=[]).
 	doWFRequest(t, op, http.MethodPatch, base+"/no-such-project-160", map[string]any{"selectedServices": []string{}}, http.StatusNotFound)
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET plan_frozen=true WHERE env_id=$1 AND id=$2`, h.EnvID, createdPartial.ID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET plan_frozen=true WHERE environment_id=$1 AND id=$2`, h.EnvID, createdPartial.ID); err != nil {
 		t.Fatal(err)
 	}
 	doWFRequest(t, op, http.MethodPatch, base+"/"+createdPartial.ID, map[string]any{"selectedServices": []string{}}, http.StatusConflict)
@@ -736,7 +735,7 @@ func TestDeliveryProjectSelectionPermissionsAndCrossEnvPostgres(t *testing.T) {
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,
-		"bindings":  []map[string]any{{"serviceName": svcA, "targetEnvironment": "staging", "hosts": []string{"h1"}, "replicas": 1}},
+		"bindings":  []map[string]any{{"serviceName": svcA, "hosts": []string{"h1"}, "replicas": 1}},
 		"parameters": []map[string]any{
 			{"key": "DB_JDBC_URL", "scope": "environment", "value": "jdbc:postgresql://127.0.0.1:5432/demo"},
 			{"key": "DB_USERNAME", "scope": "environment", "value": "hiops"},
@@ -798,7 +797,7 @@ func TestDeliveryProjectSelectionPermissionsAndCrossEnvPostgres(t *testing.T) {
 		t.Fatalf("expected 1 plan item for %s in envA, got %+v", svcA, planA.Items)
 	}
 	var envBCount int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_projects WHERE env_id=$1`, envB.ID).Scan(&envBCount); err != nil || envBCount != 0 {
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_projects WHERE environment_id=$1`, envB.ID).Scan(&envBCount); err != nil || envBCount != 0 {
 		t.Fatalf("expected 0 projects in envB, got %d err=%v", envBCount, err)
 	}
 
@@ -896,7 +895,7 @@ func (f planRegistryFixture) injectSecond(t *testing.T) {
 	planExec(t, f.h.DB, `CREATE SEQUENCE second_version_hits;
  CREATE FUNCTION fail_second_plan_version() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN
- IF EXISTS(SELECT 1 FROM delivery_version_script_approvals WHERE env_id=NEW.env_id AND version_id<>NEW.version_id)
+ IF EXISTS(SELECT 1 FROM delivery_version_script_approvals WHERE environment_id=NEW.environment_id AND version_id<>NEW.version_id)
  THEN
  PERFORM nextval('second_version_hits');
  RAISE EXCEPTION 'private-marker';
@@ -920,7 +919,7 @@ func (f planRegistryFixture) rejected(t *testing.T, action string, status int) {
 	identical := before == planState(t, f.h)
 	if res.StatusCode != status || !identical || current.PlanDigest != old.PlanDigest || len(current.Items) != len(old.Items) {
 		var n int
-		if err := f.h.DB.QueryRow(`SELECT count(DISTINCT version_id) FROM delivery_version_script_approvals WHERE env_id=$1`, f.h.EnvID).Scan(&n); err != nil {
+		if err := f.h.DB.QueryRow(`SELECT count(DISTINCT version_id) FROM delivery_version_script_approvals WHERE environment_id=$1`, f.h.EnvID).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		t.Fatalf("expected HTTP %d with no changes, got %d, identical=%t, plan rows %d -> %d, registered versions=%d", status, res.StatusCode, identical, len(old.Items), len(current.Items), n)
@@ -937,7 +936,7 @@ func (f planRegistryFixture) rejected(t *testing.T, action string, status int) {
 	if status == http.StatusInternalServerError {
 		var hits, links int
 		if err := f.h.DB.QueryRowContext(t.Context(), `SELECT CASE WHEN is_called THEN last_value ELSE 0 END,
- (SELECT count(*) FROM delivery_version_script_approvals WHERE env_id=$1)
+ (SELECT count(*) FROM delivery_version_script_approvals WHERE environment_id=$1)
  FROM second_version_hits`, f.h.EnvID).Scan(&hits, &links); err != nil || hits != 1 || links != 0 {
 			t.Fatalf("expected exactly one second-version fault and no remaining links, hits=%d links=%d err=%v", hits, links, err)
 		}
@@ -1064,21 +1063,21 @@ func (f planRegistryFixture) stageAdmission(t *testing.T) {
 	t.Helper()
 	h := f.h
 	for i, host := range []string{"lab-a", "lab-b"} {
-		planExec(t, h.DB, `INSERT INTO node_agents(id,project_id,name,address,environment,token_hash) VALUES($1,$2,$1,$3,'staging',$1)`,
+		planExec(t, h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES($1,$2,$1,$3,$1)`,
 			host, h.EnvID, fmt.Sprintf("192.0.2.%d", i+1))
 		pv := f.versions[i]
 		digest, err := h.Server.SiteService().PrecheckInputDigestForTest(t.Context(), h.EnvID, pv.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		planExec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,env_id,product,version_id,input_digest,status,gate_satisfied) VALUES($1,$2,$3,$4,$5,'passed',true)`, store.UID(), h.EnvID, pv.Product, pv.ID, digest)
+		planExec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,input_digest,status,gate_satisfied) VALUES($1,$2,$3,$4,$5,'passed',true)`, store.UID(), h.EnvID, pv.Product, pv.ID, digest)
 	}
 }
 
 func (f planRegistryFixture) clearFixtureRegistrations(t *testing.T) {
 	t.Helper()
 	// Model a pre-fix plan saved without registrations in the current environment.
-	planExec(t, f.h.DB, `DELETE FROM delivery_version_script_approvals WHERE env_id=$1`, f.h.EnvID)
+	planExec(t, f.h.DB, `DELETE FROM delivery_version_script_approvals WHERE environment_id=$1`, f.h.EnvID)
 	planExec(t, f.h.EnvDB(), `DELETE FROM ops_scripts WHERE appid=$1`, f.h.EnvServer().LegacyAppID())
 }
 
@@ -1651,7 +1650,7 @@ func TestPlanRegistrationConcurrentPostgres(t *testing.T) {
 	t.Run("revokedWhileWaiting", func(t *testing.T) {
 		before := planState(t, h)
 		codes := f.behindWriter(t, op, "/plan", 1, func() {
-			planExec(t, h.DB, `UPDATE iam_memberships SET level='read',role='viewer' WHERE user_id=$1 AND project_id=$2`, uid, h.EnvID)
+			planExec(t, h.DB, `UPDATE iam_memberships SET level='read',role='viewer' WHERE user_id=$1 AND environment_id=$2`, uid, h.EnvID)
 		})
 		if codes[0] != 403 || planState(t, h) != before {
 			t.Fatal("member revocation ignored", codes)
@@ -1677,7 +1676,7 @@ func TestPlanRegistrationConcurrentPostgres(t *testing.T) {
 	t.Run("sourceChangedWhileWaiting", func(t *testing.T) {
 		var before string
 		codes := f.behindWriter(t, h, "/actions/replan", 1, func() {
-			planExec(t, h.DB, `UPDATE delivery_live_inventory SET previous_version_id=$1,previous_version=$2 WHERE env_id=$3 AND target_key='lab-a'`, f.versions[1].ID, f.versions[1].Version, h.EnvID)
+			planExec(t, h.DB, `UPDATE delivery_live_inventory SET previous_version_id=$1,previous_version=$2 WHERE environment_id=$3 AND target_key='lab-a'`, f.versions[1].ID, f.versions[1].Version, h.EnvID)
 			before = planState(t, h)
 		})
 		if codes[0] != 409 || before != planState(t, h) {
@@ -1711,13 +1710,13 @@ func TestPlanRegistrationRemovalPostgres(t *testing.T) {
 	f.path = base + "/delivery/projects/" + p.ID
 	var before string
 	codes := f.behindWriter(t, h, "/plan", 1, func() {
-		planExec(t, h.DB, `UPDATE delivery_live_inventory SET version_id=$1 WHERE env_id=$2 AND target_key='lab-b'`, f.versions[1].ID, h.EnvID)
+		planExec(t, h.DB, `UPDATE delivery_live_inventory SET version_id=$1 WHERE environment_id=$2 AND target_key='lab-b'`, f.versions[1].ID, h.EnvID)
 		before = planState(t, h)
 	})
 	if codes[0] != 409 || before != planState(t, h) {
 		t.Fatal("changed removal source was accepted", codes)
 	}
-	planExec(t, h.DB, `UPDATE delivery_live_inventory SET version_id=$1 WHERE env_id=$2 AND target_key='lab-b'`, f.versions[2].ID, h.EnvID)
+	planExec(t, h.DB, `UPDATE delivery_live_inventory SET version_id=$1 WHERE environment_id=$2 AND target_key='lab-b'`, f.versions[2].ID, h.EnvID)
 	plan := f.plan(t, "/plan")
 	if it := findPlanItem(t, plan.Items, "lab", "lab-b"); it.Action != workflow.ActionRemove || it.ScriptName != "remove-lab" || it.ToVersionID != f.versions[2].ID {
 		t.Fatal("removal script did not bind live version")
@@ -1740,7 +1739,7 @@ func TestDeliveryNewPlanInFlightPostgres(t *testing.T) {
 			planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='unconfirmed' WHERE project_id=$1`, f.project.ID)
 			f.expectRollback(t, "/actions/"+action, nil, 409)
 			planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE project_id=$1`, f.project.ID)
-			planExec(t, h.DB, `INSERT INTO exec_runs(id,env_id,source_ref,kind,status) VALUES ('prior-verify',$1,$2,'delivery_verify','unconfirmed')`, h.EnvID, f.project.ID)
+			planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,source_ref,kind,status) VALUES ('prior-verify',$1,$2,'delivery_verify','unconfirmed')`, h.EnvID, f.project.ID)
 			planExec(t, h.DB, `UPDATE delivery_v2_projects SET verify_run_id='prior-verify' WHERE id=$1`, f.project.ID)
 			f.expectRollback(t, "/actions/"+action, nil, 409)
 			planExec(t, h.DB, `UPDATE exec_runs SET status='cancelled' WHERE id='prior-verify'`)
@@ -1784,8 +1783,8 @@ func TestDeliveryRetryHostGatePostgres(t *testing.T) {
 	h.API("POST", f.path+"/actions/waive", map[string]string{"planItemId": first.PlanItems[1].ID, "reason": "排除此项"}, 200, nil)
 	service := *h.Server.WorkflowService()
 	var checked []string
-	service.VerifyProtectedTargets = func(_ context.Context, env, project, digest string, hosts []string) error {
-		if env != h.EnvID || project != first.ID || digest != first.PlanDigest {
+	service.VerifyHosts = func(_ context.Context, env string, hosts []string) error {
+		if env != h.EnvID {
 			t.Error("wrong target scope")
 		}
 		checked = hosts
@@ -1815,12 +1814,12 @@ func TestDeliveryRollbackSourcesPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	h := f.h
 	planExec(t, h.DB, `INSERT INTO delivery_live_inventory
- (env_id,product,service_name,target_key,target_kind,version,version_id,previous_version,previous_version_id)
- SELECT env_id,product,service_name,'cluster,'||n,target_kind,version,
+ (environment_id,product,service_name,target_key,target_kind,version,version_id,previous_version,previous_version_id)
+ SELECT environment_id,product,service_name,'cluster,'||n,target_kind,version,
  CASE WHEN n=2 THEN '' ELSE version_id END,
  CASE WHEN n=3 THEN '' ELSE previous_version END,
  CASE WHEN n=4 THEN '' ELSE previous_version_id END
- FROM delivery_live_inventory CROSS JOIN generate_series(1,64) n WHERE env_id=$1 AND target_key='lab-a'`, h.EnvID)
+ FROM delivery_live_inventory CROSS JOIN generate_series(1,64) n WHERE environment_id=$1 AND target_key='lab-a'`, h.EnvID)
 	var p workflow.DeliveryPlan
 	h.API("POST", f.path+"/plan", map[string]any{}, 200, &p)
 	if len(p.Items) != 66 || p.ExecutableCount != 66 {
@@ -1875,15 +1874,15 @@ func TestDeliveryRollbackVersionIdentityPostgres(t *testing.T) {
 	planExec(t, h.DB, `UPDATE delivery_live_inventory SET previous_version=$1,previous_version_id=$2 WHERE target_key='lab-a'`, other.Version, other.ID)
 	planExec(t, h.DB, `UPDATE delivery_live_inventory SET version=$1,version_id=$2,previous_version=$3,previous_version_id=$4 WHERE target_key='lab-b'`, other.Version, other.ID, different.Version, different.ID)
 	planExec(t, h.DB, `INSERT INTO delivery_live_inventory
- (env_id,product,service_name,target_key,target_kind,version,version_id,previous_version,previous_version_id)
- SELECT env_id,product,service_name,n,target_kind,version,version_id,
+ (environment_id,product,service_name,target_key,target_kind,version,version_id,previous_version,previous_version_id)
+ SELECT environment_id,product,service_name,n,target_kind,version,version_id,
  CASE WHEN n IN ('prior','label-prior') THEN $2 ELSE previous_version END,
  CASE WHEN n IN ('prior','bad-prior') THEN $1 WHEN n='label-prior' THEN '' ELSE previous_version_id END
  FROM delivery_live_inventory CROSS JOIN unnest(ARRAY['prior','label-prior','bad-prior','history','bad-history','label','waived','other','same']) n WHERE target_key='lab-b'`, target.ID, target.Version)
 	planExec(t, h.DB, "UPDATE delivery_live_inventory SET version=$1,version_id=$2 WHERE target_key='same'", target.Version, target.ID)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status)
  VALUES('past',$1,'past',$2,'deploy','accepted')`, h.EnvID, target.Product)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,seq,service_name,target_key,action,to_version,to_version_id,execution_status,waived)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,to_version,to_version_id,execution_status,waived)
  SELECT n,'past',$1,k,'lab',n,'install',CASE WHEN n='bad-history' THEN $5 ELSE $2 END,
  CASE n WHEN 'label' THEN '' WHEN 'other' THEN $3 ELSE $4 END, 'succeeded',n='waived'
  FROM unnest(ARRAY['history','bad-history','label','waived','other']) WITH ORDINALITY v(n,k)`, h.EnvID, target.Version, different.ID, target.ID, different.Version)

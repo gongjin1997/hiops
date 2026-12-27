@@ -136,9 +136,8 @@ async function open(action: '新建标签' | '新建企业' | '编辑' | '复制
 }
 
 it('可选 unknown 仅收窄为文本，兼容空值，不强转对象', () => {
-  expect(labelBody({ name: ' 组 ', environment: {}, description: null })).toEqual({
+  expect(labelBody({ name: ' 组 ', description: null })).toEqual({
     name: '组',
-    environment: '',
     description: '',
   })
   expect(
@@ -219,7 +218,7 @@ it.each(['新建标签', '新建企业', '复制', '编辑', '新增下级'] as 
     const child = action === '新增下级'
     const fresh = action === '新建企业'
     const body = label
-      ? { name: '修改后', environment: '', description: '' }
+      ? { name: '修改后', description: '' }
       : {
           sourceName: '修改后',
           sourceType: child ? 'region' : fresh ? 'enterprise' : 'custom',
@@ -241,7 +240,7 @@ it.each(['新建标签', '编辑'] as const)(
   async (action) => {
     const label = action === '新建标签'
     const { writes } = mount(label ? 'labels' : 'master', [
-      invalid(label ? 'environment' : 'code', 'description', label ? 'name' : 'sourceName'),
+      label ? invalid('description', 'name') : invalid('code', 'description', 'sourceName'),
       failure(500, { requestId: id }),
       invalid('description'),
     ])
@@ -252,11 +251,10 @@ it.each(['新建标签', '编辑'] as const)(
     await waitFor(() => expect(document.activeElement === field(name)).toBe(true))
     fill(name, '改后')
     expect(document.activeElement === field(name)).toBe(true)
-    if (label) expect(modal.queryByText(msg.config.groups.environmentHint)).toBeNull()
     submit()
     await modal.findByText(msg.common.errors.copyRequestId)
     await waitFor(() => expect(modal.queryByText(T.fields.description)).toBeNull())
-    expect(field(label ? 'environment' : 'code').hasAttribute('aria-invalid')).toBe(false)
+    if (!label) expect(field('code').hasAttribute('aria-invalid')).toBe(false)
     submit()
     await modal.findByText(T.fields.description)
     await waitFor(() => expect(document.activeElement === field('description')).toBe(true))

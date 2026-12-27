@@ -18,6 +18,7 @@ import (
 	"hiops/internal/deploy/stackops"
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 	"hiops/internal/observe"
 	"hiops/internal/testkit"
 )
@@ -56,38 +57,33 @@ func seed(t *testing.T, db *sql.DB, q string, args ...any) {
 // listeners or background workers. The injected callback stops at validation.
 func setup(t *testing.T) *fixture {
 	t.Helper()
-	f := &fixture{db: testkit.Postgres(t), mux: http.NewServeMux(), actor: "operator"}
-	seed(t, f.db, stack.StackOpsSchema+`
-    CREATE TABLE iam_users(id text,is_admin bool,account_status text);
-    INSERT INTO iam_users VALUES ('operator',false,'active'),('reader',false,'active');
-    CREATE TABLE iam_memberships(project_id text,user_id text,level text);
-    INSERT INTO iam_memberships VALUES ('main','operator','operate'),('main','reader','read');
-    CREATE TABLE env_environments(id text,name text,environment_class text,maintenance_readonly bool);
-    INSERT INTO env_environments VALUES ('main','Main','development',false);
-    CREATE TABLE env_storages(environment_id text,namespace text);
-    INSERT INTO env_storages VALUES ('main',current_schema());
-    CREATE TABLE deploy_template_versions(id text,payload jsonb);
-    CREATE TABLE deploy_templates(id text,family text,payload jsonb);
-    INSERT INTO deploy_templates VALUES ('tpl-demo','dp_appmodel_t','{"appId":"app-demo","version":"v1","name":"demo","parameters":[{"key":"nodes","type":"host","label":"nodes"}],"steps":[{"key":"install","type":"script","config":{"hosts":"${nodes}","scriptId":"script-demo"}},{"key":"side","type":"script","config":{"hosts":["aux"],"scriptId":"script-demo"}}]}');
-    CREATE TABLE deploy_stacks(id text PRIMARY KEY,family text,payload jsonb);
-    CREATE TABLE node_agents(id text,project_id text,name text,address text,environment text,token_hash text,disabled_at timestamptz,retired_at timestamptz);
-    INSERT INTO node_agents SELECT 'node-'||i,'main','host-'||i,'192.0.2.'||i,'site','fixture',null,null FROM generate_series(1,3)i;
-    CREATE TABLE ops_scripts(id text,appid text,script_name text,type text,content text,sha256 text,script_status text,execute_user text,param_rules jsonb,registry_revision bigint);
-    INSERT INTO ops_scripts VALUES ('script-demo','app-demo','demo','shell','SYNTHETIC',encode(sha256('SYNTHETIC'::bytea),'hex'),'approved','runner','{"zone":".*"}',7);
-    CREATE TABLE exec_runs(id text,env_id text,kind text,source_ref text,actor text,status text,inputs_json jsonb);
-    CREATE TABLE exec_steps(id text,run_id text,step_key text,executor_type text,status text,input_json jsonb);
-    INSERT INTO exec_steps SELECT 'step','run','install','script','succeeded',jsonb_build_object('hosts',jsonb_build_array('host-1','host-2'),'scriptName','demo','scriptDigest',sha256) FROM ops_scripts;
-    INSERT INTO exec_steps SELECT 'aux','run','side','script','succeeded',jsonb_build_object('hosts',jsonb_build_array('host-3'),'scriptName','demo','scriptDigest',sha256) FROM ops_scripts;
-    CREATE TABLE exec_targets AS SELECT 'target-'||i AS id,'run'::text run_id,CASE WHEN i=3 THEN 'aux' ELSE 'step' END step_id,'host'::text target_kind,
-        'host-'||i target_key,'succeeded'::text status,1 attempt_count,'basic:main:t-'||i external_ref FROM generate_series(1,3)i;
-    CREATE TABLE exec_attempts AS SELECT id target_id,step_id,run_id,1 attempt_no,external_ref,status,'attempt-'||id idempotency_key FROM exec_targets;
-    CREATE TABLE ops_basic_targets AS SELECT 't-'||i AS id,'job-'||i job,'node-'||i node_id,'host-'||i node_name,'192.0.2.'||i address,'site'::text environment,
-        'fixture'::text credential_hash,'success'::text status,'{"success":true}'::jsonb receipt FROM generate_series(1,3)i;
-    CREATE TABLE ops_basic_jobs AS SELECT job,'runscript'::text kind,'execution-kernel'::text requester,jsonb_build_object('scriptDigest',sha256) AS parameters,
-        encode(sha256(convert_to('kernel:'||t.run_id||':'||t.step_id||':'||t.target_key||':attempt-'||t.id,'UTF8')),'hex') AS fingerprint
-        FROM ops_basic_targets b JOIN exec_targets t ON t.external_ref='basic:main:'||b.id CROSS JOIN ops_scripts;
-    CREATE TABLE ops_jobs AS SELECT job job_oid,'app-demo'::text appid,'run'::text four_name,'execution-kernel'::text created_by FROM ops_basic_targets;
-    CREATE TABLE observe_checks(id text PRIMARY KEY,project_id text,scope_type text,scope_id text,stage text,name text,check_type text,executor text,status text,config jsonb,startup_delay_seconds int,attempts int,interval_seconds int,timeout_seconds int,pass_threshold_percent int,period_seconds int,alert_after_failures int,created_by text,updated_by text,updated_at timestamptz);`)
+	f := &fixture{db: testkit.Environment(t), mux: http.NewServeMux(), actor: "operator"}
+	testkit.AddUser(t, f.db, "operator", "main", perm.LevelOperate)
+	testkit.AddUser(t, f.db, "reader", "main", perm.LevelRead)
+	seed(t, f.db, `
+    UPDATE env_environments SET name='Main',environment_class='development';
+    INSERT INTO deploy_templates(id,family,payload) VALUES ('tpl-demo','dp_appmodel_t','{"appId":"app-demo","version":"v1","name":"demo","parameters":[{"key":"nodes","type":"host","label":"nodes"}],"steps":[{"key":"install","type":"script","config":{"hosts":"${nodes}","scriptId":"script-demo"}},{"key":"side","type":"script","config":{"hosts":["aux"],"scriptId":"script-demo"}}]}');
+    INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+        SELECT 'node-'||i,'main','host-'||i,'192.0.2.'||i,'fixture' FROM generate_series(1,3)i;
+    INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
+        VALUES ('script-demo','app-demo','demo','shell','SYNTHETIC',encode(sha256('SYNTHETIC'::bytea),'hex'),'approved','runner','{"zone":".*"}',7);
+    INSERT INTO exec_runs(id,environment_id,kind,source_ref,actor,status) VALUES ('run','main','template','tpl-demo','operator','succeeded');
+    INSERT INTO exec_steps(id,run_id,step_key,executor_type,status,input_json)
+        SELECT 'step','run','install','script','succeeded',jsonb_build_object('hosts',jsonb_build_array('host-1','host-2'),'scriptName','demo','scriptDigest',sha256) FROM ops_scripts;
+    INSERT INTO exec_steps(id,run_id,step_key,executor_type,status,input_json)
+        SELECT 'aux','run','side','script','succeeded',jsonb_build_object('hosts',jsonb_build_array('host-3'),'scriptName','demo','scriptDigest',sha256) FROM ops_scripts;
+    INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status,attempt_count,external_ref)
+        SELECT 'target-'||i,'run',CASE WHEN i=3 THEN 'aux' ELSE 'step' END,'host','host-'||i,'succeeded',1,'basic:main:t-'||i FROM generate_series(1,3)i;
+    INSERT INTO exec_attempts(id,target_id,step_id,run_id,attempt_no,external_ref,status,idempotency_key)
+        SELECT 'attempt-'||id,id,step_id,run_id,1,external_ref,status,'attempt-'||id FROM exec_targets;
+    INSERT INTO ops_jobs(job_oid,appid,four_name,created_by,status,timeout,apply_type)
+        SELECT 'job-'||i,'app-demo','run','execution-kernel','success',300,0 FROM generate_series(1,3)i;
+    INSERT INTO ops_tasks(id,job_oid,task_type) SELECT 'kernel-task-'||i,'job-'||i,'runscript' FROM generate_series(1,3)i;
+    INSERT INTO ops_basic_jobs(job,kind,requester,deadline,parameters,fingerprint)
+        SELECT 'job-'||substr(t.id,8),'runscript','execution-kernel',now(),jsonb_build_object('scriptDigest',sha256),
+        encode(sha256(convert_to('kernel:'||t.run_id||':'||t.step_id||':'||t.target_key||':attempt-'||t.id,'UTF8')),'hex') FROM exec_targets t CROSS JOIN ops_scripts;
+    INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status,receipt)
+        SELECT 't-'||i,'job-'||i,'kernel-task-'||i,'node-'||i,'host-'||i,'192.0.2.'||i,'fixture',1,'success','{"success":true}' FROM generate_series(1,3)i`)
 	routes := httpx.NewRouteRegistry(nil)
 	auth := func(w http.ResponseWriter, r *http.Request, role string) (httpx.Actor, bool) {
 		if f.actor == "" {
@@ -107,9 +103,8 @@ func setup(t *testing.T) *fixture {
 	f.svc.RegisterRoutes(f.mux)
 	tpl := f.read(t, stackBase+"templates/tpl-demo/versions/v1")
 	rev := tpl["revision"].(string)
-	seed(t, f.db, `INSERT INTO exec_runs VALUES ('run','main','template','tpl-demo','operator','succeeded',
-        jsonb_build_object('templateId','tpl-demo','templateVersion','v1','templateRevision',$1::text))`, rev)
-	seed(t, f.db, `INSERT INTO deploy_stacks SELECT 'stack-new','dp_stack_v1',inputs_json||'{"id":"stack-new","name":"Synthetic","status":"succeeded","parameters":{"nodes":"host-1,host-2"},"appId":"app-demo","executionRunId":"run","createdBy":"operator"}' FROM exec_runs`)
+	seed(t, f.db, `UPDATE exec_runs SET inputs_json=jsonb_build_object('templateId','tpl-demo','templateVersion','v1','templateRevision',$1::text)`, rev)
+	seed(t, f.db, `INSERT INTO deploy_stacks(id,family,payload) SELECT 'stack-new','dp_stack_v1',inputs_json||'{"id":"stack-new","name":"Synthetic","status":"succeeded","parameters":{"nodes":"host-1,host-2"},"appId":"app-demo","executionRunId":"run","createdBy":"operator"}' FROM exec_runs`)
 	return f
 }
 

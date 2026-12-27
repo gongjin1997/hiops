@@ -22,14 +22,14 @@ func TestExecutionRecordsUseStableHostIdentityPostgres(t *testing.T) {
  ('cmdb_host_t','old','{"id":"old","host_name":"web","host_innerip":"192.0.2.1","lifecycle_status":"retired"}'),
  ('cmdb_host_t','new','{"id":"new","host_name":"web","host_innerip":"192.0.2.1","go_node_id":"node-new"}'),
  ('cmdb_host_t','alone','{"id":"alone","host_name":"other","host_innerip":"192.0.2.2"}');
- INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,host_asset_id)
- VALUES ('node-old','main','web-retired','staging','192.0.2.1','a','old'),
-        ('node-new','main','web','staging','192.0.2.1','b',''),
-        ('node-alone','main','other','staging','192.0.2.2','c','');
+ INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id)
+ VALUES ('node-old','main','web-retired','192.0.2.1','a','old'),
+        ('node-new','main','web','192.0.2.1','b',''),
+        ('node-alone','main','other','192.0.2.2','c','');
  UPDATE node_agents SET retired_at=now() WHERE id='node-old';
- INSERT INTO release_records(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,
+ INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
   artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,requested_by)
- SELECT 'release-'||k,'main',k,k,'staging','pkg','app','1','file',repeat('a',64),1,'cfg','',repeat('b',64),'succeeded','deploy','initial-admin'
+ SELECT 'release-'||k,'main',k,k,'pkg','app','1','file',repeat('a',64),1,'cfg','',repeat('b',64),'succeeded','deploy','initial-admin'
  FROM unnest(ARRAY['old','new','alone']) k;
  INSERT INTO release_tasks(id,release_id,node_id,node_name,status)
  SELECT 'rt-'||k,'release-'||k,'node-'||k,'web','succeeded' FROM unnest(ARRAY['old','new','alone']) k`)
@@ -43,10 +43,10 @@ func TestExecutionRecordsUseStableHostIdentityPostgres(t *testing.T) {
  SELECT id,CASE WHEN job_oid IN ('legacy','release-old','transport') THEN 'other' ELSE 'web' END FROM ops_tasks;
  INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
  SELECT job_oid,'runscript','{}','initial-admin',job_oid,now() FROM ops_jobs WHERE job_oid IN ('job-old','job-new','transport');
- INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
- SELECT 'target-'||job,job,'task-'||job,CASE WHEN job='job-new' THEN 'node-new' ELSE 'node-old' END,'web','192.0.2.1','staging','hash',1,'success'
+ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status)
+ SELECT 'target-'||job,job,'task-'||job,CASE WHEN job='job-new' THEN 'node-new' ELSE 'node-old' END,'web','192.0.2.1','hash',1,'success'
  FROM ops_basic_jobs;
- INSERT INTO exec_runs(id,env_id,kind,parent_run_id) VALUES
+ INSERT INTO exec_runs(id,environment_id,kind,parent_run_id) VALUES
  ('parent','main','operation',''),('child','main','operation','parent'),('bare','main','operation',''),
  ('by-id','main','operation',''),('by-asset','main','operation',''),('container','main','operation','');
  INSERT INTO exec_steps(id,run_id,step_key,executor_type)

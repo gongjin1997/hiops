@@ -27,9 +27,9 @@ func matchThreeOpsPostContracts(spec httpx.RouteSpec) bool {
 		return false
 	}
 	switch spec.Pattern {
-	case "/environments/{project}/ops/accounts",
-		"/environments/{project}/ops/file-dispatch",
-		"/environments/{project}/ops/file-collect":
+	case "/environments/{environment}/ops/accounts",
+		"/environments/{environment}/ops/file-dispatch",
+		"/environments/{environment}/ops/file-collect":
 		return true
 	default:
 		return false
@@ -44,17 +44,17 @@ func assertOpsPostDocContracts(t *testing.T, doc openapi.Document) {
 		perm       string
 		opID       string
 	}{
-		"/environments/{project}/ops/accounts": {
+		"/environments/{environment}/ops/accounts": {
 			schemaName: "CreateOpsAccountRequest",
 			perm:       perm.PermOpsAccountWrite,
 			opID:       "createOpsAccount",
 		},
-		"/environments/{project}/ops/file-dispatch": {
+		"/environments/{environment}/ops/file-dispatch": {
 			schemaName: "FileDispatchRequest",
 			perm:       perm.PermOpsDispatchExecute,
 			opID:       "dispatchOpsFile",
 		},
-		"/environments/{project}/ops/file-collect": {
+		"/environments/{environment}/ops/file-collect": {
 			schemaName: "FileCollectRequest",
 			perm:       perm.PermOpsCollectExecute,
 			opID:       "collectOpsFile",
@@ -124,19 +124,11 @@ func assertOpsPostDocContracts(t *testing.T, doc openapi.Document) {
 	// 1. CreateOpsAccountRequest
 	acctSchema, _ := doc.Components.Schemas["CreateOpsAccountRequest"].(map[string]any)
 	acctProps, _ := acctSchema["properties"].(map[string]any)
-	if len(acctProps) != 5 {
-		t.Fatalf("CreateOpsAccountRequest expected 5 properties, got %d: %#v", len(acctProps), acctProps)
+	if len(acctProps) != 3 {
+		t.Fatalf("CreateOpsAccountRequest expected 3 properties, got %d: %#v", len(acctProps), acctProps)
 	}
 	if req := asStrings(acctSchema["required"]); !slices.Equal(req, []string{"name", "username"}) {
 		t.Fatalf("CreateOpsAccountRequest required = %v, want [name username]", req)
-	}
-	authKindProp, _ := acctProps["authKind"].(map[string]any)
-	if enumVals := asStrings(authKindProp["enum"]); !slices.Equal(enumVals, []string{"os_user", "password", "ssh_key"}) {
-		t.Fatalf("CreateOpsAccountRequest.authKind enum = %v, want [os_user password ssh_key]", enumVals)
-	}
-	secretProp, _ := acctProps["secret"].(map[string]any)
-	if wo, _ := secretProp["writeOnly"].(bool); !wo {
-		t.Fatalf("CreateOpsAccountRequest.secret must declare writeOnly=true, got %#v", secretProp)
 	}
 
 	// 2. FileDispatchRequest + OpsStepPolicy
@@ -215,8 +207,8 @@ func assertOpsPostDocContracts(t *testing.T, doc openapi.Document) {
 	if doc.Components.Schemas["OpsExecutionAccount"] == nil {
 		t.Fatal("existing OpsExecutionAccount schema must remain intact")
 	}
-	if doc.Paths["/environments/{project}/ops/accounts/candidates"]["get"] == nil {
-		t.Fatal("prerequisite #69 GET /environments/{project}/ops/accounts/candidates must remain intact")
+	if doc.Paths["/environments/{environment}/ops/accounts/candidates"]["get"] == nil {
+		t.Fatal("prerequisite #69 GET /environments/{environment}/ops/accounts/candidates must remain intact")
 	}
 }
 
@@ -314,49 +306,31 @@ func TestOpsPostContractsRuntimeAndWriteCompatPostgres(t *testing.T) {
 	}
 	assertOpsPostDocContracts(t, runtimeDoc)
 
-	// 2. POST /ops/accounts existing write compatibility (default authKind, encrypted writeOnly secret,
-	//    unknown legacy extra fields ignored, idempotency replay, 422/409/403/401 preservation).
+	// 2. POST /ops/accounts: idempotency replay and 422/409/403/401.
 	var defaultAcct jobsapi.ExecutionAccountView
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/accounts", map[string]any{
 		"name":     "默认系统账号",
 		"username": "ops-default",
 	}, admin, nil, http.StatusCreated, &defaultAcct)
-	if defaultAcct.AuthKind != "os_user" || defaultAcct.HasSecret || defaultAcct.Username != "ops-default" {
+	if defaultAcct.Username != "ops-default" {
 		t.Fatalf("unexpected default account: %+v", defaultAcct)
 	}
 
-	const sampleSecret = "SamplePass#OnlyLocal2026"
-	var passAcct jobsapi.ExecutionAccountView
-	passRaw := doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/accounts", map[string]any{
-		"name":        "口令执行账号",
-		"username":    "ops-pass",
-		"authKind":    "password",
-		"secret":      sampleSecret,
-		"description": "兼容测试账号",
-		"legacyExtra": "ignored-field",
-	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "ops-acct-idem-1"}, http.StatusCreated, &passAcct)
-	if !passAcct.HasSecret || passAcct.AuthKind != "password" || strings.Contains(string(passRaw), sampleSecret) {
-		t.Fatalf("password account mismatch or leaked secret: %+v raw=%s", passAcct, passRaw)
-	}
-	var sealedInDB string
-	if err := db.QueryRowContext(ctx, `SELECT secret_enc FROM ops_execution_accounts WHERE id=$1`, passAcct.ID).Scan(&sealedInDB); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(sealedInDB, "sealed:") || strings.Contains(sealedInDB, sampleSecret) {
-		t.Fatalf("expected encrypted secret_enc in DB, got %q", sealedInDB)
-	}
+	var deployAcct jobsapi.ExecutionAccountView
+	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/accounts", map[string]any{
+		"name":        "部署执行账号",
+		"username":    "ops-deploy",
+		"description": "部署用",
+	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "ops-acct-idem-1"}, http.StatusCreated, &deployAcct)
 	// Same Idempotency-Key replays exact created account without duplicating rows.
 	var replayedAcct jobsapi.ExecutionAccountView
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/accounts", map[string]any{
-		"name":        "口令执行账号",
-		"username":    "ops-pass",
-		"authKind":    "password",
-		"secret":      sampleSecret,
-		"description": "兼容测试账号",
-		"legacyExtra": "ignored-field",
+		"name":        "部署执行账号",
+		"username":    "ops-deploy",
+		"description": "部署用",
 	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "ops-acct-idem-1"}, http.StatusCreated, &replayedAcct)
-	if replayedAcct.ID != passAcct.ID {
-		t.Fatalf("idempotency replay returned %q, want %q", replayedAcct.ID, passAcct.ID)
+	if replayedAcct.ID != deployAcct.ID {
+		t.Fatalf("idempotency replay returned %q, want %q", replayedAcct.ID, deployAcct.ID)
 	}
 	// Duplicate name -> 409; missing required fields or invalid JSON -> 422; viewer -> 403; anon -> 401.
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/accounts", map[string]any{

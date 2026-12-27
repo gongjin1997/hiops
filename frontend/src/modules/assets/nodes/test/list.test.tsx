@@ -13,7 +13,6 @@ const node = (id: string, extra: object = {}) => ({
   projectId: 'lab',
   name: id,
   address: '10.0.0.1',
-  environment: 'staging',
   status: 'online',
   agentVersion: '1.0.1',
   ...extra,
@@ -70,7 +69,7 @@ it('不到 20 个节点没有蜂窝视图', async () => {
   expect(screen.queryByText(msg.assets.hosts.viewHex)).toBeNull()
 })
 
-it('蜂窝视图按部署目标分组，图例写数量，回车进详情', async () => {
+it('蜂窝视图的图例写数量，回车进详情', async () => {
   const { at } = mount('assets/nodes?view=hex', many(20))
   const grid = await screen.findByRole('grid')
   expect(within(grid).getAllByRole('gridcell')).toHaveLength(20)

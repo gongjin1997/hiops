@@ -92,7 +92,7 @@ func p611CreateMember(t *testing.T, h http.Handler, admin *http.Cookie, adminCSR
 //   - same-username distinct-ID records: management list distinguishes by ID (does not match description),
 //     candidate list deduplicates deterministically by COLLATE "C" while description search surfaces matching alias,
 //     and mid-pagination insert/delete of duplicate-username rows keeps cursor traversal duplicate-free
-//   - 422 field positioning across malformed JSON, wrong types, combined invalid fields, and NUL bytes (zero writes, zero secret echo)
+//   - 422 field positioning across malformed JSON, wrong types, combined invalid fields, and NUL bytes (zero writes)
 //   - downgrade (manage->operate->read) & revocation (member delete 404, PAT revoke 401) across all endpoints.
 func TestP611AccountManagementAndCandidateAdversarialPostgres(t *testing.T) {
 	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
@@ -101,10 +101,7 @@ func TestP611AccountManagementAndCandidateAdversarialPostgres(t *testing.T) {
 	}
 	ctx := t.Context()
 	db := testkit.FreshDB(t, dsn)
-	const (
-		adminPass = "P611QaAdmin!2026"
-		secretVal = "P611-QA-SECRET-CANARY-9941"
-	)
+	const adminPass = "P611QaAdmin!2026"
 	srv, err := app.New(ctx, db, app.Options{
 		AdminPassword:  adminPass,
 		EnvironmentDSN: dsn,
@@ -142,7 +139,7 @@ func TestP611AccountManagementAndCandidateAdversarialPostgres(t *testing.T) {
 		if rec.Code != want {
 			t.Fatalf("%s (%s %s): HTTP %d, want %d; body=%s", label, method, uri, rec.Code, want, string(body))
 		}
-		for _, bad := range []string{secretVal, `"secret"`, "secret_enc", "sealed:", "pq:", "ops_execution_accounts"} {
+		for _, bad := range []string{"pq:", "ops_execution_accounts"} {
 			if bytes.Contains(body, []byte(bad)) {
 				t.Fatalf("%s leaked %q in body=%s", label, bad, string(body))
 			}
@@ -193,7 +190,7 @@ func TestP611AccountManagementAndCandidateAdversarialPostgres(t *testing.T) {
 	assert422("non-object-array", `[]`, []string{"body"})
 	assert422("trailing-json", `{"name":"a","username":"u"}{"extra":1}`, []string{"body"})
 	assert422("wrong-type-name", `{"name":123,"username":"u"}`, []string{"name"})
-	assert422("all-four-invalid", `{"name":" ","username":"u\u0000x","authKind":"kerberos","description":"d\u0000e","secret":"`+secretVal+`"}`, []string{"name", "username", "authKind", "description"})
+	assert422("all-three-invalid", `{"name":" ","username":"u\u0000x","description":"d\u0000e"}`, []string{"name", "username", "description"})
 
 	var countBefore int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM ops_execution_accounts`).Scan(&countBefore); err != nil || countBefore != 0 {
@@ -212,13 +209,13 @@ func TestP611AccountManagementAndCandidateAdversarialPostgres(t *testing.T) {
 		return v
 	}
 
-	dupA := createAcc(mainBase, map[string]any{"name": "AA-共享甲", "username": "dup-user", "authKind": "os_user", "description": "ONLY_DESC_ALPHA"})
-	dupB := createAcc(mainBase, map[string]any{"name": "ZZ-共享乙", "username": "dup-user", "authKind": "password", "secret": secretVal, "description": "ONLY_DESC_BETA"})
-	createAcc(mainBase, map[string]any{"name": "A大写", "username": "Alpha-01", "authKind": "os_user", "description": "alpha-tag"})
-	createAcc(mainBase, map[string]any{"name": "a连字符", "username": "alpha-02", "authKind": "os_user", "description": "alpha-tag"})
-	createAcc(mainBase, map[string]any{"name": "a下划线", "username": "alpha_03", "authKind": "os_user", "description": "alpha-tag"})
-	createAcc(mainBase, map[string]any{"name": "末尾账号", "username": "zulu-09", "authKind": "os_user", "description": "tail"})
-	createAcc(envBBase, map[string]any{"name": "环境B同名", "username": "dup-user", "authKind": "os_user", "description": "envB"})
+	dupA := createAcc(mainBase, map[string]any{"name": "AA-共享甲", "username": "dup-user", "description": "ONLY_DESC_ALPHA"})
+	dupB := createAcc(mainBase, map[string]any{"name": "ZZ-共享乙", "username": "dup-user", "description": "ONLY_DESC_BETA"})
+	createAcc(mainBase, map[string]any{"name": "A大写", "username": "Alpha-01", "description": "alpha-tag"})
+	createAcc(mainBase, map[string]any{"name": "a连字符", "username": "alpha-02", "description": "alpha-tag"})
+	createAcc(mainBase, map[string]any{"name": "a下划线", "username": "alpha_03", "description": "alpha-tag"})
+	createAcc(mainBase, map[string]any{"name": "末尾账号", "username": "zulu-09", "description": "tail"})
+	createAcc(envBBase, map[string]any{"name": "环境B同名", "username": "dup-user", "description": "envB"})
 
 	if dupA.ID == dupB.ID {
 		t.Fatal("same-username records must have distinct IDs")
@@ -227,12 +224,12 @@ func TestP611AccountManagementAndCandidateAdversarialPostgres(t *testing.T) {
 	// Management list: distinguishes same username by ID & does NOT match description-only query.
 	_, mgmtRaw := doReq("mgmt-same-user", http.MethodGet, mainBase+"?page=1&pageSize=20&q=dup-user", "", rdCookie, "", nil, http.StatusOK)
 	var mgmtPage jobsapi.ExecutionAccountPage
-	if err := json.Unmarshal(mgmtRaw, &mgmtPage); err != nil || mgmtPage.Total == nil || *mgmtPage.Total != 2 || len(mgmtPage.Items) != 2 || mgmtPage.Items[0].ID == mgmtPage.Items[1].ID {
+	if err := json.Unmarshal(mgmtRaw, &mgmtPage); err != nil || mgmtPage.Total != 2 || len(mgmtPage.Items) != 2 || mgmtPage.Items[0].ID == mgmtPage.Items[1].ID {
 		t.Fatalf("management list must distinguish same username by ID: %s", string(mgmtRaw))
 	}
 	_, mgmtDescRaw := doReq("mgmt-desc-nomatch", http.MethodGet, mainBase+"?page=1&pageSize=20&q=ONLY_DESC_BETA", "", rdCookie, "", nil, http.StatusOK)
 	var mgmtDesc jobsapi.ExecutionAccountPage
-	if err := json.Unmarshal(mgmtDescRaw, &mgmtDesc); err != nil || mgmtDesc.Total == nil || *mgmtDesc.Total != 0 {
+	if err := json.Unmarshal(mgmtDescRaw, &mgmtDesc); err != nil || mgmtDesc.Total != 0 {
 		t.Fatalf("management list should match name/username only, not description: %s", string(mgmtDescRaw))
 	}
 
@@ -253,7 +250,7 @@ func TestP611AccountManagementAndCandidateAdversarialPostgres(t *testing.T) {
 	if p1.Items[3].ID != "dup-user" || p1.Items[3].Name != "AA-共享甲" {
 		t.Fatalf("expected deduplicated AA-共享甲 at index 3, got %+v", p1.Items)
 	}
-	dupC := createAcc(mainBase, map[string]any{"name": "00-共享丙", "username": "dup-user", "authKind": "os_user", "description": "mid-page-dup"})
+	dupC := createAcc(mainBase, map[string]any{"name": "00-共享丙", "username": "dup-user", "description": "mid-page-dup"})
 	// "before" alias works with valid scoped cursor and returns ONLY zulu-09 (never re-emitting dup-user!).
 	_, p2Raw := doReq("cand-p2-before-alias", http.MethodGet, mainBase+"/candidates?limit=4&before="+url.QueryEscape(p1.NextCursor), "", mgrCookie, "", nil, http.StatusOK)
 	var p2 jobsapi.AccountCandidateListResponse

@@ -159,6 +159,21 @@ export interface AgentRuntimeReport {
   version?: string;
 }
 
+export interface Application {
+  archived: boolean;
+  description: string;
+  name: string;
+  revision: number;
+  slug: string;
+}
+
+export interface ApplicationSaveRequest {
+  archived?: boolean;
+  description?: string;
+  name: string;
+  revision?: number;
+}
+
 export interface ArtifactEntry {
   checksum_sha256: string;
   id: string;
@@ -476,7 +491,6 @@ export interface CatalogArtifactList {
 export interface CatalogConfig {
   application?: string;
   content: string;
-  environment: string;
   id: string;
   name: string;
   version: number;
@@ -491,7 +505,6 @@ export interface CatalogNode {
   address: string;
   agentVersion?: string;
   disabledAt?: string;
-  environment: string;
   id: string;
   installation?: nodeInstallation;
   lastSeen?: string;
@@ -506,7 +519,6 @@ export interface CatalogNodeCredential {
   address: string;
   agentVersion?: string;
   disabledAt?: string;
-  environment: string;
   id: string;
   installation?: nodeInstallation;
   lastSeen?: string;
@@ -874,7 +886,6 @@ export interface ConfigLabelCandidateListResponse {
 
 export interface ConfigLabelCreateRequest {
   description?: unknown;
-  environment?: unknown;
   name: string;
 }
 
@@ -882,7 +893,6 @@ export interface ConfigLabelCreateResponse {
   appId: string;
   confId: string;
   description: string;
-  environment: string;
   id: string;
   lastUpdatedBy: string;
   lastUpdatedDate: string;
@@ -950,11 +960,8 @@ export interface CreateHostUsageRequest {
 }
 
 export interface CreateOpsAccountRequest {
-  authKind?: "os_user" | "password" | "ssh_key";
   description?: string;
   name: string;
-  /** @writeOnly */
-  secret?: string;
   username: string;
 }
 
@@ -1353,7 +1360,6 @@ export interface Document {
 
 export interface EnrollRecord {
   address: string;
-  environment: string;
   expiresAt: string;
   id: string;
   name: string;
@@ -1422,36 +1428,22 @@ export interface EnvSessionSelectRequest {
   environmentId: string;
 }
 
-export interface EnvSettingsCommandRequest {
-  action: "environment" | "app";
-  archived?: boolean;
-  description?: string;
-  name?: string;
-  protected?: boolean;
-  revision?: number;
-  slug?: string;
-}
-
 export interface EnvSystemCreateRequest {
   class?: "development" | "staging" | "production" | "custom";
-  defaultTarget?: "development" | "staging" | "production" | "default";
   description?: string;
   localDeploymentParameters?: boolean;
   maintenanceReadOnly?: boolean;
   name: string;
-  protected?: boolean;
   revision?: number;
   stageRoot?: string;
 }
 
 export interface EnvSystemUpdateRequest {
   class?: "development" | "staging" | "production" | "custom";
-  defaultTarget?: "development" | "staging" | "production" | "default";
   description?: string;
   localDeploymentParameters?: boolean;
   maintenanceReadOnly?: boolean;
   name?: string;
-  protected?: boolean;
   revision?: number;
   stageRoot?: string;
 }
@@ -1483,11 +1475,15 @@ export interface EnvironmentMember {
   username: string;
 }
 
+export interface EnvironmentSettings {
+  applications?: Application[];
+}
+
 export interface EnvironmentView {
   appId: string;
   class: string;
-  defaultTarget: string;
   id: string;
+  maintenanceReadOnly: boolean;
   name: string;
   role: string;
   selected: boolean;
@@ -1518,17 +1514,15 @@ export interface Event {
 
 export interface ExecutionAccountPage {
   items: ExecutionAccountView[];
-  page?: number;
-  pageSize?: number;
-  total?: number;
+  page: number;
+  pageSize: number;
+  total: number;
 }
 
 export interface ExecutionAccountView {
-  authKind: string;
   createdBy?: string;
   description?: string;
   envId: string;
-  hasSecret: boolean;
   id: string;
   name: string;
   updatedAt: string;
@@ -1572,7 +1566,6 @@ export interface ExecutionCreateStepPolicy {
 export interface ExecutionRecordView {
   actor: string;
   detailPath: string;
-  environment?: string;
   finishedAt?: string;
   id: string;
   name: string;
@@ -1735,13 +1728,6 @@ export interface FileStoreTestResult {
 }
 
 export interface FlowRunActionRequest {
-  action: "cancel" | "retry" | "resume" | "approve" | "reject";
-  confirmEnvironment?: string;
-  key?: string;
-  reason?: string;
-}
-
-export interface FlowRunNamedActionRequest {
   confirmEnvironment?: string;
   key?: string;
   reason?: string;
@@ -1859,7 +1845,6 @@ export interface HostAssetView {
   enterpriseId?: string;
   fieldSources?: Record<string, unknown>;
   goNodeDisabled?: boolean;
-  goNodeEnvironment?: string;
   goNodeId?: string;
   goNodeOnline: boolean;
   hostName: string;
@@ -2067,7 +2052,6 @@ export interface Info {
 
 export interface InstalledService {
   application: string;
-  environment: string;
   lastOperation?: InstalledServiceOperation;
   nodeId: string;
   nodeName: string;
@@ -2457,7 +2441,6 @@ export interface NodeAgentMaintenanceView {
 export interface NodeEnrollmentRequest {
   address: string;
   arch?: "amd64" | "arm64";
-  environment?: string;
   name: string;
   nodeId?: string;
   replaceCredential?: boolean;
@@ -2526,7 +2509,6 @@ export interface NodeManagedFileView {
   application: string;
   artifactBytes?: number;
   configurationBytes?: number;
-  environment: string;
   status: "present" | "absent" | "unavailable";
 }
 
@@ -2588,13 +2570,9 @@ export interface OpsCommandRequest {
 }
 
 export interface OpsExecutionAccount {
-  authKind?: "os_user" | "password" | "ssh_key";
   description?: string;
-  hasSecret?: boolean;
   id?: string;
   name?: string;
-  /** @writeOnly */
-  secret?: string;
   username?: string;
 }
 
@@ -2928,7 +2906,6 @@ export interface PlatformUpgradeStatus {
   currentVersionSource: "release" | "installation" | "runtime" | "unrecorded";
   history: PlatformUpgradeHistoryItem[];
   schemaVersion: number;
-  unresolvedLeftovers: number;
 }
 
 export interface PrecheckItem {
@@ -3152,7 +3129,6 @@ export interface ReleaseArtifactUpload {
 export interface ReleaseConfigCreateRequest {
   application?: string;
   content: string;
-  environment: string;
   name: string;
 }
 
@@ -3177,7 +3153,6 @@ export interface ReleaseInput {
   artifactId: string;
   configVersionId?: string;
   confirmEnvironment?: string;
-  environment: string;
   maxConcurrentDownloads?: number;
   maxConcurrentInstalls?: number;
   name?: string;
@@ -3201,7 +3176,6 @@ export interface ReleaseNode {
 
 export interface ReleaseNodeCreateRequest {
   address: string;
-  environment: string;
   name: string;
 }
 
@@ -3213,7 +3187,6 @@ export interface ReleaseRecord {
   cancelRequested: boolean;
   configVersionId: string;
   createdAt: string;
-  environment: string;
   events: ReleaseEvent[];
   id: string;
   maxConcurrentDownloads?: number;
@@ -3634,7 +3607,6 @@ export interface ServiceBinding {
   replicas?: number;
   serviceName: string;
   spec?: Record<string, unknown>;
-  targetEnvironment?: string;
   updatedAt?: string;
   updatedBy?: string;
   workPath?: string;
@@ -4055,13 +4027,11 @@ export interface SystemEnvironmentView {
   appId: string;
   builtin: boolean;
   class: string;
-  defaultTarget: string;
   description: string;
   id: string;
   localDeploymentParameters: boolean;
   maintenanceReadOnly: boolean;
   name: string;
-  protected: boolean;
   revision: number;
   role: string;
   selected: boolean;
@@ -4265,23 +4235,6 @@ export interface UpdateProjectConfigRequest {
   expectedProjectUpdatedAt?: string;
   forceReinstallServices?: string[];
   selectedServices?: string[];
-}
-
-export interface UpgradeLeftoverItem {
-  category: string;
-  environmentId?: string;
-  id: number;
-  itemKey: string;
-  migration: number;
-  payload?: Record<string, unknown>;
-  reason: string;
-  resolutionNote?: string;
-  resolvedBy?: string;
-  source: string;
-}
-
-export interface UpgradeLeftoverResolveRequest {
-  note?: string;
 }
 
 export interface UpsertCertificateRequest {
@@ -4583,780 +4536,771 @@ export interface APIPaths {
   "/environments": {
     get: { operationId: "getEnvironments"; scope: "authenticated"; error: ErrorEnvelope };
   };
-  "/environments/{project}/api-call-rules": {
-    get: { operationId: "getEnvironmentsProjectApiCallRules"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectApiCallRules"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/api-call-rules": {
+    get: { operationId: "getEnvironmentsEnvironmentApiCallRules"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentApiCallRules"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/api-call-rules/{ruleId}": {
-    delete: { operationId: "deleteEnvironmentsProjectApiCallRulesRuleId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectApiCallRulesRuleId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/api-call-rules/{ruleId}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentApiCallRulesRuleId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentApiCallRulesRuleId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/applications": {
-    get: { operationId: "getEnvironmentsProjectApplications"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/applications": {
+    get: { operationId: "getEnvironmentsEnvironmentApplications"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/artifacts": {
-    get: { operationId: "getEnvironmentsProjectArtifacts"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectArtifacts"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/applications/{slug}": {
+    put: { operationId: "putEnvironmentsEnvironmentApplicationsSlug"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/artifacts/{artifact}/download": {
-    get: { operationId: "getEnvironmentsProjectArtifactsArtifactDownload"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/artifacts": {
+    get: { operationId: "getEnvironmentsEnvironmentArtifacts"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentArtifacts"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/audit-logs": {
-    get: { operationId: "getEnvironmentsProjectAuditLogs"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/artifacts/{artifact}/download": {
+    get: { operationId: "getEnvironmentsEnvironmentArtifactsArtifactDownload"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/check-metrics": {
-    get: { operationId: "getEnvironmentsProjectCheckMetrics"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/audit-logs": {
+    get: { operationId: "getEnvironmentsEnvironmentAuditLogs"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/check-runs": {
-    get: { operationId: "getEnvironmentsProjectCheckRuns"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/check-metrics": {
+    get: { operationId: "getEnvironmentsEnvironmentCheckMetrics"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/check-runs/{runId}": {
-    get: { operationId: "getEnvironmentsProjectCheckRunsRunId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/check-runs": {
+    get: { operationId: "getEnvironmentsEnvironmentCheckRuns"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/checks": {
-    get: { operationId: "getEnvironmentsProjectChecks"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectChecks"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/check-runs/{runId}": {
+    get: { operationId: "getEnvironmentsEnvironmentCheckRunsRunId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/checks/{checkId}": {
-    delete: { operationId: "deleteEnvironmentsProjectChecksCheckId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectChecksCheckId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/checks": {
+    get: { operationId: "getEnvironmentsEnvironmentChecks"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentChecks"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/checks/{checkId}/notification-binding": {
+  "/environments/{environment}/checks/{checkId}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentChecksCheckId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentChecksCheckId"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/checks/{checkId}/notification-binding": {
     get: { operationId: "readCheckNotificationBinding"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "updateCheckNotificationBinding"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/checks/{checkId}/run": {
-    post: { operationId: "postEnvironmentsProjectChecksCheckIdRun"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/checks/{checkId}/run": {
+    post: { operationId: "postEnvironmentsEnvironmentChecksCheckIdRun"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/cmdb/dynamic-groups": {
-    get: { operationId: "getEnvironmentsProjectCmdbDynamicGroups"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectCmdbDynamicGroups"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/cmdb/dynamic-groups": {
+    get: { operationId: "getEnvironmentsEnvironmentCmdbDynamicGroups"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentCmdbDynamicGroups"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/cmdb/dynamic-groups/preview": {
-    post: { operationId: "postEnvironmentsProjectCmdbDynamicGroupsPreview"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/cmdb/dynamic-groups/preview": {
+    post: { operationId: "postEnvironmentsEnvironmentCmdbDynamicGroupsPreview"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/cmdb/dynamic-groups/{id}": {
-    delete: { operationId: "deleteEnvironmentsProjectCmdbDynamicGroupsId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectCmdbDynamicGroupsId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/cmdb/dynamic-groups/{id}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentCmdbDynamicGroupsId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentCmdbDynamicGroupsId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/cmdb/models": {
-    get: { operationId: "getEnvironmentsProjectCmdbModels"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectCmdbModels"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/cmdb/models": {
+    get: { operationId: "getEnvironmentsEnvironmentCmdbModels"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentCmdbModels"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/cmdb/models/{id}": {
-    delete: { operationId: "deleteEnvironmentsProjectCmdbModelsId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectCmdbModelsId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/cmdb/models/{id}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentCmdbModelsId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentCmdbModelsId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/cmdb/processes": {
-    get: { operationId: "getEnvironmentsProjectCmdbProcesses"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectCmdbProcesses"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/cmdb/processes": {
+    get: { operationId: "getEnvironmentsEnvironmentCmdbProcesses"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentCmdbProcesses"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/cmdb/processes/export": {
-    post: { operationId: "postEnvironmentsProjectCmdbProcessesExport"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/cmdb/processes/export": {
+    post: { operationId: "postEnvironmentsEnvironmentCmdbProcessesExport"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/cmdb/processes/import": {
-    post: { operationId: "postEnvironmentsProjectCmdbProcessesImport"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/cmdb/processes/import": {
+    post: { operationId: "postEnvironmentsEnvironmentCmdbProcessesImport"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/cmdb/processes/import-template": {
-    get: { operationId: "getEnvironmentsProjectCmdbProcessesImportTemplate"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/cmdb/processes/import-template": {
+    get: { operationId: "getEnvironmentsEnvironmentCmdbProcessesImportTemplate"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/cmdb/processes/{id}": {
-    delete: { operationId: "deleteEnvironmentsProjectCmdbProcessesId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectCmdbProcessesId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/cmdb/processes/{id}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentCmdbProcessesId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentCmdbProcessesId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/cmdb/topology": {
-    get: { operationId: "getEnvironmentsProjectCmdbTopology"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectCmdbTopology"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/cmdb/topology": {
+    get: { operationId: "getEnvironmentsEnvironmentCmdbTopology"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentCmdbTopology"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/cmdb/topology/{id}": {
-    delete: { operationId: "deleteEnvironmentsProjectCmdbTopologyId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectCmdbTopologyId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/cmdb/topology/{id}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentCmdbTopologyId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentCmdbTopologyId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/config-center/items": {
-    get: { operationId: "getEnvironmentsProjectConfigCenterItems"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectConfigCenterItems"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/config-center/items": {
+    get: { operationId: "getEnvironmentsEnvironmentConfigCenterItems"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentConfigCenterItems"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/config-center/items/candidates": {
+  "/environments/{environment}/config-center/items/candidates": {
     get: { operationId: "listConfigCenterItemCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/config-center/items/{id}": {
-    delete: { operationId: "deleteEnvironmentsProjectConfigCenterItemsId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectConfigCenterItemsId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/config-center/items/{id}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentConfigCenterItemsId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentConfigCenterItemsId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/config-center/items/{id}/history": {
-    get: { operationId: "getEnvironmentsProjectConfigCenterItemsIdHistory"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/config-center/items/{id}/history": {
+    get: { operationId: "getEnvironmentsEnvironmentConfigCenterItemsIdHistory"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/config-center/items/{id}/reveal": {
-    post: { operationId: "postEnvironmentsProjectConfigCenterItemsIdReveal"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/config-center/items/{id}/reveal": {
+    post: { operationId: "postEnvironmentsEnvironmentConfigCenterItemsIdReveal"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/config-center/labels": {
-    get: { operationId: "getEnvironmentsProjectConfigCenterLabels"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectConfigCenterLabels"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/config-center/labels": {
+    get: { operationId: "getEnvironmentsEnvironmentConfigCenterLabels"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentConfigCenterLabels"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/config-center/labels/candidates": {
+  "/environments/{environment}/config-center/labels/candidates": {
     get: { operationId: "listConfigCenterLabelCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/config-center/labels/{id}": {
-    delete: { operationId: "deleteEnvironmentsProjectConfigCenterLabelsId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/config-center/labels/{id}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentConfigCenterLabelsId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/config-files/fetch": {
-    get: { operationId: "getEnvironmentsProjectConfigFilesFetch"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/config-files/fetch": {
+    get: { operationId: "getEnvironmentsEnvironmentConfigFilesFetch"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/configs": {
-    get: { operationId: "getEnvironmentsProjectConfigs"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectConfigs"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/configs": {
+    get: { operationId: "getEnvironmentsEnvironmentConfigs"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentConfigs"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/configs/{config}": {
-    put: { operationId: "putEnvironmentsProjectConfigsConfig"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/configs/{config}": {
+    put: { operationId: "putEnvironmentsEnvironmentConfigsConfig"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/configs/{config}/versions": {
-    get: { operationId: "getEnvironmentsProjectConfigsConfigVersions"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/configs/{config}/versions": {
+    get: { operationId: "getEnvironmentsEnvironmentConfigsConfigVersions"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/database-connections": {
+  "/environments/{environment}/database-connections": {
     get: { operationId: "listDatabaseConnections"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDatabaseConnection"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/database-connections/candidates": {
+  "/environments/{environment}/database-connections/candidates": {
     get: { operationId: "listDatabaseConnectionCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/database-connections/{id}": {
+  "/environments/{environment}/database-connections/{id}": {
     get: { operationId: "getDatabaseConnection"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "updateDatabaseConnection"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/database-connections/{id}/test": {
+  "/environments/{environment}/database-connections/{id}/test": {
     post: { operationId: "testDatabaseConnection"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/ledger": {
+  "/environments/{environment}/delivery/ledger": {
     get: { operationId: "listEnvDeliveryLedger"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/params/global": {
+  "/environments/{environment}/delivery/params/global": {
     get: { operationId: "listDeliveryGlobalParams"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeliveryGlobalParam"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/params/global/import": {
+  "/environments/{environment}/delivery/params/global/import": {
     post: { operationId: "importDeliveryGlobalParams"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/params/global/{id}": {
+  "/environments/{environment}/delivery/params/global/{id}": {
     delete: { operationId: "deleteDeliveryGlobalParam"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "updateDeliveryGlobalParam"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/params/global/{id}/reveal": {
+  "/environments/{environment}/delivery/params/global/{id}/reveal": {
     post: { operationId: "revealDeliveryGlobalParam"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/params/history": {
+  "/environments/{environment}/delivery/params/history": {
     get: { operationId: "listDeliveryParamHistory"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/params/services": {
+  "/environments/{environment}/delivery/params/services": {
     get: { operationId: "listDeliveryServiceParams"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeliveryServiceParam"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/params/services/import": {
+  "/environments/{environment}/delivery/params/services/import": {
     post: { operationId: "importDeliveryServiceParams"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/params/services/{id}": {
+  "/environments/{environment}/delivery/params/services/{id}": {
     delete: { operationId: "deleteDeliveryServiceParam"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "updateDeliveryServiceParam"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/params/services/{id}/reveal": {
+  "/environments/{environment}/delivery/params/services/{id}/reveal": {
     post: { operationId: "revealDeliveryServiceParam"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/projects": {
+  "/environments/{environment}/delivery/projects": {
     get: { operationId: "listDeliveryProjectsV2"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeliveryProjectV2"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/projects/{id}": {
+  "/environments/{environment}/delivery/projects/{id}": {
     get: { operationId: "getDeliveryProjectV2"; scope: "environment"; error: ErrorEnvelope };
     patch: { operationId: "updateDeliveryProjectConfigV2"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/projects/{id}/acceptance-report": {
+  "/environments/{environment}/delivery/projects/{id}/acceptance-report": {
     get: { operationId: "getDeliveryAcceptanceReport"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/projects/{id}/acceptance-report/signoff": {
+  "/environments/{environment}/delivery/projects/{id}/acceptance-report/signoff": {
     post: { operationId: "signoffDeliveryAcceptanceReport"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/projects/{id}/actions/{action}": {
+  "/environments/{environment}/delivery/projects/{id}/actions/{action}": {
     post: { operationId: "executeDeliveryProjectAction"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/projects/{id}/events": {
+  "/environments/{environment}/delivery/projects/{id}/events": {
     get: { operationId: "streamDeliveryProjectEvents"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/projects/{id}/plan": {
+  "/environments/{environment}/delivery/projects/{id}/plan": {
     get: { operationId: "getDeliveryPlan"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "generateDeliveryPlan"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/delivery/scenarios": {
+  "/environments/{environment}/delivery/scenarios": {
     get: { operationId: "listDeliveryScenarios"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/components": {
+  "/environments/{environment}/deploy/components": {
     get: { operationId: "listDeployComponents"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployComponent"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/components/import": {
+  "/environments/{environment}/deploy/components/import": {
     post: { operationId: "importDeployComponent"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/components/{id}": {
+  "/environments/{environment}/deploy/components/{id}": {
     delete: { operationId: "deleteDeployComponent"; scope: "environment"; error: ErrorEnvelope };
     get: { operationId: "getDeployComponent"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "updateDeployComponent"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/components/{id}/expand": {
+  "/environments/{environment}/deploy/components/{id}/expand": {
     post: { operationId: "expandDeployComponent"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/components/{id}/export": {
+  "/environments/{environment}/deploy/components/{id}/export": {
     get: { operationId: "exportDeployComponent"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/run-groups": {
+  "/environments/{environment}/deploy/run-groups": {
     get: { operationId: "listDeployRunGroups"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/run-groups/{id}": {
+  "/environments/{environment}/deploy/run-groups/{id}": {
     delete: { operationId: "deleteDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
     get: { operationId: "getDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "updateDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/run-groups/{id}/execute": {
+  "/environments/{environment}/deploy/run-groups/{id}/execute": {
     post: { operationId: "executeDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/run-groups/{id}/graph": {
+  "/environments/{environment}/deploy/run-groups/{id}/graph": {
     get: { operationId: "getDeployRunGroupGraph"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/run-groups/{id}/versions": {
+  "/environments/{environment}/deploy/run-groups/{id}/versions": {
     get: { operationId: "listDeployRunGroupVersions"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployRunGroupVersion"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/software-files/candidates": {
+  "/environments/{environment}/deploy/software-files/candidates": {
     get: { operationId: "listDeploySoftwareFileCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/sql-files/candidates": {
+  "/environments/{environment}/deploy/sql-files/candidates": {
     get: { operationId: "listDeploySQLFileCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/sql-files/kitting-check": {
+  "/environments/{environment}/deploy/sql-files/kitting-check": {
     get: { operationId: "checkDeployKittingSQLFile"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/stacks": {
+  "/environments/{environment}/deploy/stacks": {
     get: { operationId: "listDeployStacks"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployStack"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/stacks/parameter-preview": {
+  "/environments/{environment}/deploy/stacks/parameter-preview": {
     post: { operationId: "previewDeployStackParameters"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/stacks/{id}": {
+  "/environments/{environment}/deploy/stacks/{id}": {
     get: { operationId: "getDeployStack"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/stacks/{id}/actions/{action}": {
+  "/environments/{environment}/deploy/stacks/{id}/actions/{action}": {
     post: { operationId: "executeDeployStackAction"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/stacks/{id}/logs": {
+  "/environments/{environment}/deploy/stacks/{id}/logs": {
     get: { operationId: "getDeployStackLogs"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/stacks/{stackId}/ops": {
-    get: { operationId: "getEnvironmentsProjectDeployStacksStackIdOps"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/deploy/stacks/{stackId}/ops": {
+    get: { operationId: "getEnvironmentsEnvironmentDeployStacksStackIdOps"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/stacks/{stackId}/ops/commands/{commandName}/jobs/{jobId}": {
+  "/environments/{environment}/deploy/stacks/{stackId}/ops/commands/{commandName}/jobs/{jobId}": {
     get: { operationId: "getStackCommandJob"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/stacks/{stackId}/ops/commands/{commandName}/run": {
-    post: { operationId: "postEnvironmentsProjectDeployStacksStackIdOpsCommandsCommandNameRun"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/deploy/stacks/{stackId}/ops/commands/{commandName}/run": {
+    post: { operationId: "postEnvironmentsEnvironmentDeployStacksStackIdOpsCommandsCommandNameRun"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/stacks/{stackId}/ops/status/check": {
-    post: { operationId: "postEnvironmentsProjectDeployStacksStackIdOpsStatusCheck"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/deploy/stacks/{stackId}/ops/status/check": {
+    post: { operationId: "postEnvironmentsEnvironmentDeployStacksStackIdOpsStatusCheck"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/step-types": {
+  "/environments/{environment}/deploy/step-types": {
     get: { operationId: "listDeployStepTypes"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/templates": {
+  "/environments/{environment}/deploy/templates": {
     get: { operationId: "listDeployTemplates"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/templates/import": {
+  "/environments/{environment}/deploy/templates/import": {
     post: { operationId: "importDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/templates/{id}": {
+  "/environments/{environment}/deploy/templates/{id}": {
     get: { operationId: "getDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "updateDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/templates/{id}/export": {
+  "/environments/{environment}/deploy/templates/{id}/export": {
     get: { operationId: "exportDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/templates/{id}/graph": {
+  "/environments/{environment}/deploy/templates/{id}/graph": {
     get: { operationId: "getDeployTemplateGraph"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/templates/{id}/save-as": {
+  "/environments/{environment}/deploy/templates/{id}/save-as": {
     post: { operationId: "saveAsDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/templates/{id}/versions": {
+  "/environments/{environment}/deploy/templates/{id}/versions": {
     get: { operationId: "listDeployTemplateVersions"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployTemplateVersion"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/templates/{id}/versions/{version}": {
+  "/environments/{environment}/deploy/templates/{id}/versions/{version}": {
     delete: { operationId: "deleteDeployTemplateVersion"; scope: "environment"; error: ErrorEnvelope };
     get: { operationId: "getDeployTemplateVersion"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deploy/templates/{templateId}/stack-ops": {
-    get: { operationId: "getEnvironmentsProjectDeployTemplatesTemplateIdStackOps"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectDeployTemplatesTemplateIdStackOps"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/deploy/templates/{templateId}/stack-ops": {
+    get: { operationId: "getEnvironmentsEnvironmentDeployTemplatesTemplateIdStackOps"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentDeployTemplatesTemplateIdStackOps"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/deployment-targets": {
-    get: { operationId: "getEnvironmentsProjectDeploymentTargets"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/dictionaries": {
+    get: { operationId: "getEnvironmentsEnvironmentDictionaries"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentDictionaries"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/dictionaries": {
-    get: { operationId: "getEnvironmentsProjectDictionaries"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectDictionaries"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/dictionaries/export": {
+    get: { operationId: "getEnvironmentsEnvironmentDictionariesExport"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/dictionaries/export": {
-    get: { operationId: "getEnvironmentsProjectDictionariesExport"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/dictionaries/import": {
+    post: { operationId: "postEnvironmentsEnvironmentDictionariesImport"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/dictionaries/import": {
-    post: { operationId: "postEnvironmentsProjectDictionariesImport"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/dictionaries/{id}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentDictionariesId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentDictionariesId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/dictionaries/{id}": {
-    delete: { operationId: "deleteEnvironmentsProjectDictionariesId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectDictionariesId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/executions": {
+    get: { operationId: "getEnvironmentsEnvironmentExecutions"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentExecutions"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/executions": {
-    get: { operationId: "getEnvironmentsProjectExecutions"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectExecutions"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/executions/{id}": {
+    get: { operationId: "getEnvironmentsEnvironmentExecutionsId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/executions/{id}": {
-    get: { operationId: "getEnvironmentsProjectExecutionsId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/executions/{id}/actions/{action}": {
+    post: { operationId: "postEnvironmentsEnvironmentExecutionsIdActionsAction"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/executions/{id}/actions/{action}": {
-    post: { operationId: "postEnvironmentsProjectExecutionsIdActionsAction"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/executions/{type}/{id}": {
+    get: { operationId: "getEnvironmentsEnvironmentExecutionsTypeId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/executions/{type}/{id}": {
-    get: { operationId: "getEnvironmentsProjectExecutionsTypeId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/gateway/calls": {
+    get: { operationId: "getEnvironmentsEnvironmentGatewayCalls"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/gateway/calls": {
-    get: { operationId: "getEnvironmentsProjectGatewayCalls"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/gateway/calls/{id}": {
+    get: { operationId: "getEnvironmentsEnvironmentGatewayCallsId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/gateway/calls/{id}": {
-    get: { operationId: "getEnvironmentsProjectGatewayCallsId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/gateway/invoke/{rule}": {
+    get: { operationId: "getEnvironmentsEnvironmentGatewayInvokeRule"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentGatewayInvokeRule"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/gateway/invoke/{rule}": {
-    get: { operationId: "getEnvironmentsProjectGatewayInvokeRule"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectGatewayInvokeRule"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/gateway/routers": {
+    get: { operationId: "getEnvironmentsEnvironmentGatewayRouters"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentGatewayRouters"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/gateway/routers": {
-    get: { operationId: "getEnvironmentsProjectGatewayRouters"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectGatewayRouters"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/gateway/routers/{id}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentGatewayRoutersId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentGatewayRoutersId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/gateway/routers/{id}": {
-    delete: { operationId: "deleteEnvironmentsProjectGatewayRoutersId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectGatewayRoutersId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/gateway/rules": {
+    get: { operationId: "getEnvironmentsEnvironmentGatewayRules"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentGatewayRules"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/gateway/rules": {
-    get: { operationId: "getEnvironmentsProjectGatewayRules"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectGatewayRules"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/gateway/rules/batch": {
+    post: { operationId: "postEnvironmentsEnvironmentGatewayRulesBatch"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/gateway/rules/batch": {
-    post: { operationId: "postEnvironmentsProjectGatewayRulesBatch"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/gateway/rules/{id}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentGatewayRulesId"; scope: "environment"; error: ErrorEnvelope };
+    get: { operationId: "getEnvironmentsEnvironmentGatewayRulesId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentGatewayRulesId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/gateway/rules/{id}": {
-    delete: { operationId: "deleteEnvironmentsProjectGatewayRulesId"; scope: "environment"; error: ErrorEnvelope };
-    get: { operationId: "getEnvironmentsProjectGatewayRulesId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectGatewayRulesId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/gateway/rules/{id}/auth": {
+    put: { operationId: "putEnvironmentsEnvironmentGatewayRulesIdAuth"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/gateway/rules/{id}/auth": {
-    put: { operationId: "putEnvironmentsProjectGatewayRulesIdAuth"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/gateway/rules/{id}/monitor": {
+    get: { operationId: "getEnvironmentsEnvironmentGatewayRulesIdMonitor"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/gateway/rules/{id}/monitor": {
-    get: { operationId: "getEnvironmentsProjectGatewayRulesIdMonitor"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/gateway/upstreams": {
+    get: { operationId: "getEnvironmentsEnvironmentGatewayUpstreams"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentGatewayUpstreams"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/gateway/upstreams": {
-    get: { operationId: "getEnvironmentsProjectGatewayUpstreams"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectGatewayUpstreams"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/gateway/upstreams/{id}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentGatewayUpstreamsId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentGatewayUpstreamsId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/gateway/upstreams/{id}": {
-    delete: { operationId: "deleteEnvironmentsProjectGatewayUpstreamsId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectGatewayUpstreamsId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/host-services": {
+    get: { operationId: "getEnvironmentsEnvironmentHostServices"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/host-services": {
-    get: { operationId: "getEnvironmentsProjectHostServices"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/host-services/{node}/operations": {
+    get: { operationId: "getEnvironmentsEnvironmentHostServicesNodeOperations"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentHostServicesNodeOperations"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/host-services/{node}/operations": {
-    get: { operationId: "getEnvironmentsProjectHostServicesNodeOperations"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectHostServicesNodeOperations"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts": {
+    get: { operationId: "getEnvironmentsEnvironmentHosts"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentHosts"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/hosts": {
-    get: { operationId: "getEnvironmentsProjectHosts"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectHosts"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts/batch-assign": {
+    post: { operationId: "postEnvironmentsEnvironmentHostsBatchAssign"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/hosts/batch-assign": {
-    post: { operationId: "postEnvironmentsProjectHostsBatchAssign"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts/batch-delete": {
+    post: { operationId: "postEnvironmentsEnvironmentHostsBatchDelete"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/hosts/batch-delete": {
-    post: { operationId: "postEnvironmentsProjectHostsBatchDelete"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts/batch-lifecycle": {
+    post: { operationId: "postEnvironmentsEnvironmentHostsBatchLifecycle"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/hosts/batch-lifecycle": {
-    post: { operationId: "postEnvironmentsProjectHostsBatchLifecycle"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts/export": {
+    post: { operationId: "postEnvironmentsEnvironmentHostsExport"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/hosts/export": {
-    post: { operationId: "postEnvironmentsProjectHostsExport"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts/import": {
+    post: { operationId: "postEnvironmentsEnvironmentHostsImport"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/hosts/import": {
-    post: { operationId: "postEnvironmentsProjectHostsImport"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts/import-template": {
+    get: { operationId: "getEnvironmentsEnvironmentHostsImportTemplate"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/hosts/import-template": {
-    get: { operationId: "getEnvironmentsProjectHostsImportTemplate"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts/{hostId}": {
+    get: { operationId: "getEnvironmentsEnvironmentHostsHostId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentHostsHostId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/hosts/{hostId}": {
-    get: { operationId: "getEnvironmentsProjectHostsHostId"; scope: "resource"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectHostsHostId"; scope: "resource"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts/{hostId}/history": {
+    get: { operationId: "getEnvironmentsEnvironmentHostsHostIdHistory"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/hosts/{hostId}/history": {
-    get: { operationId: "getEnvironmentsProjectHostsHostIdHistory"; scope: "resource"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts/{hostId}/lifecycle": {
+    put: { operationId: "putEnvironmentsEnvironmentHostsHostIdLifecycle"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/hosts/{hostId}/lifecycle": {
-    put: { operationId: "putEnvironmentsProjectHostsHostIdLifecycle"; scope: "resource"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts/{hostId}/requests": {
+    get: { operationId: "getEnvironmentsEnvironmentHostsHostIdRequests"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentHostsHostIdRequests"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/hosts/{hostId}/requests": {
-    get: { operationId: "getEnvironmentsProjectHostsHostIdRequests"; scope: "resource"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectHostsHostIdRequests"; scope: "resource"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts/{hostId}/requests/{requestId}/return": {
+    post: { operationId: "postEnvironmentsEnvironmentHostsHostIdRequestsRequestIdReturn"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/hosts/{hostId}/requests/{requestId}/return": {
-    post: { operationId: "postEnvironmentsProjectHostsHostIdRequestsRequestIdReturn"; scope: "resource"; error: ErrorEnvelope };
+  "/environments/{environment}/incidents": {
+    get: { operationId: "getEnvironmentsEnvironmentIncidents"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/incidents": {
-    get: { operationId: "getEnvironmentsProjectIncidents"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/incidents/{incident}": {
+    get: { operationId: "getEnvironmentsEnvironmentIncidentsIncident"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/incidents/{incident}": {
-    get: { operationId: "getEnvironmentsProjectIncidentsIncident"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/incidents/{incident}/actions": {
+    post: { operationId: "postEnvironmentsEnvironmentIncidentsIncidentActions"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/incidents/{incident}/actions": {
-    post: { operationId: "postEnvironmentsProjectIncidentsIncidentActions"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/integrations": {
+    get: { operationId: "getEnvironmentsEnvironmentIntegrations"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/integrations": {
-    get: { operationId: "getEnvironmentsProjectIntegrations"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/integrations/storage-bindings/file_collect": {
+  "/environments/{environment}/integrations/storage-bindings/file_collect": {
     get: { operationId: "getFileCollectionBinding"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "setFileCollectionBinding"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/integrations/{kind}": {
-    delete: { operationId: "deleteEnvironmentsProjectIntegrationsKind"; scope: "environment"; error: ErrorEnvelope };
-    get: { operationId: "getEnvironmentsProjectIntegrationsKind"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectIntegrationsKind"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/integrations/{kind}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentIntegrationsKind"; scope: "environment"; error: ErrorEnvelope };
+    get: { operationId: "getEnvironmentsEnvironmentIntegrationsKind"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentIntegrationsKind"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/integrations/{kind}/test": {
-    post: { operationId: "postEnvironmentsProjectIntegrationsKindTest"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/integrations/{kind}/test": {
+    post: { operationId: "postEnvironmentsEnvironmentIntegrationsKindTest"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/k8s/drift-check": {
+  "/environments/{environment}/k8s/drift-check": {
     post: { operationId: "runK8sDriftCheck"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/k8s/manifests": {
+  "/environments/{environment}/k8s/manifests": {
     get: { operationId: "listEnvK8sManifests"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/k8s/manifests/{service}/preview": {
+  "/environments/{environment}/k8s/manifests/{service}/preview": {
     post: { operationId: "previewServiceK8sManifestRevision"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/k8s/manifests/{service}/preview/snapshots": {
+  "/environments/{environment}/k8s/manifests/{service}/preview/snapshots": {
     get: { operationId: "listManifestPreviewSnapshots"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/k8s/manifests/{service}/preview/versions": {
+  "/environments/{environment}/k8s/manifests/{service}/preview/versions": {
     get: { operationId: "listManifestPreviewVersions"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/k8s/manifests/{service}/revisions": {
+  "/environments/{environment}/k8s/manifests/{service}/revisions": {
     get: { operationId: "listServiceK8sManifestRevisions"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createServiceK8sManifestRevision"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/k8s/manifests/{service}/revisions/{id}/adopt": {
+  "/environments/{environment}/k8s/manifests/{service}/revisions/{id}/adopt": {
     post: { operationId: "adoptServiceK8sManifestRevision"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/k8s/manifests/{service}/revisions/{id}/ignore": {
+  "/environments/{environment}/k8s/manifests/{service}/revisions/{id}/ignore": {
     post: { operationId: "ignoreServiceK8sManifestProposal"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/k8s/workloads/{name}/live-spec": {
+  "/environments/{environment}/k8s/workloads/{name}/live-spec": {
     get: { operationId: "getK8sLiveWorkloadSpec"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/master-data": {
-    get: { operationId: "getEnvironmentsProjectMasterData"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectMasterData"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/master-data": {
+    get: { operationId: "getEnvironmentsEnvironmentMasterData"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentMasterData"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/master-data/{id}": {
-    delete: { operationId: "deleteEnvironmentsProjectMasterDataId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectMasterDataId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/master-data/{id}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentMasterDataId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentMasterDataId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/members": {
-    get: { operationId: "getEnvironmentsProjectMembers"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/members": {
+    get: { operationId: "getEnvironmentsEnvironmentMembers"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/metrics/business": {
+  "/environments/{environment}/metrics/business": {
     get: { operationId: "getEnvBusinessMetrics"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/node-enrollments": {
-    get: { operationId: "getEnvironmentsProjectNodeEnrollments"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectNodeEnrollments"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/node-enrollments": {
+    get: { operationId: "getEnvironmentsEnvironmentNodeEnrollments"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentNodeEnrollments"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/node-enrollments/agent": {
-    get: { operationId: "getEnvironmentsProjectNodeEnrollmentsAgent"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/node-enrollments/agent": {
+    get: { operationId: "getEnvironmentsEnvironmentNodeEnrollmentsAgent"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/node-enrollments/agent/builds": {
+  "/environments/{environment}/node-enrollments/agent/builds": {
     get: { operationId: "listEnrollmentAgentBuilds"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/node-enrollments/{id}": {
-    get: { operationId: "getEnvironmentsProjectNodeEnrollmentsId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/node-enrollments/{id}": {
+    get: { operationId: "getEnvironmentsEnvironmentNodeEnrollmentsId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/node-enrollments/{id}/revoke": {
-    post: { operationId: "postEnvironmentsProjectNodeEnrollmentsIdRevoke"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/node-enrollments/{id}/revoke": {
+    post: { operationId: "postEnvironmentsEnvironmentNodeEnrollmentsIdRevoke"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/node-lifecycle": {
-    post: { operationId: "postEnvironmentsProjectNodeLifecycle"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/node-lifecycle": {
+    post: { operationId: "postEnvironmentsEnvironmentNodeLifecycle"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/node-lifecycle/{id}": {
-    get: { operationId: "getEnvironmentsProjectNodeLifecycleId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/node-lifecycle/{id}": {
+    get: { operationId: "getEnvironmentsEnvironmentNodeLifecycleId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/nodes": {
-    get: { operationId: "getEnvironmentsProjectNodes"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectNodes"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/nodes": {
+    get: { operationId: "getEnvironmentsEnvironmentNodes"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentNodes"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/nodes/inspect": {
+  "/environments/{environment}/nodes/inspect": {
     post: { operationId: "inspectNodes"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/nodes/{node}/lifecycle": {
-    get: { operationId: "getEnvironmentsProjectNodesNodeLifecycle"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/nodes/{node}/lifecycle": {
+    get: { operationId: "getEnvironmentsEnvironmentNodesNodeLifecycle"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/nodes/{node}/managed-files": {
-    get: { operationId: "getEnvironmentsProjectNodesNodeManagedFiles"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/nodes/{node}/managed-files": {
+    get: { operationId: "getEnvironmentsEnvironmentNodesNodeManagedFiles"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/nodes/{node}/offline": {
-    post: { operationId: "postEnvironmentsProjectNodesNodeOffline"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/nodes/{node}/offline": {
+    post: { operationId: "postEnvironmentsEnvironmentNodesNodeOffline"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/nodes/{node}/provision": {
-    get: { operationId: "getEnvironmentsProjectNodesNodeProvision"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectNodesNodeProvision"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/nodes/{node}/provision": {
+    get: { operationId: "getEnvironmentsEnvironmentNodesNodeProvision"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentNodesNodeProvision"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/nodes/{node}/provision/{id}": {
-    get: { operationId: "getEnvironmentsProjectNodesNodeProvisionId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/nodes/{node}/provision/{id}": {
+    get: { operationId: "getEnvironmentsEnvironmentNodesNodeProvisionId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/nodes/{node}/rotate": {
-    post: { operationId: "postEnvironmentsProjectNodesNodeRotate"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/nodes/{node}/rotate": {
+    post: { operationId: "postEnvironmentsEnvironmentNodesNodeRotate"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/nodes/{node}/runtime": {
+  "/environments/{environment}/nodes/{node}/runtime": {
     get: { operationId: "getNodeRuntimeReport"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/nodes/{source}/peer-permits": {
-    delete: { operationId: "deleteEnvironmentsProjectNodesSourcePeerPermits"; scope: "environment"; error: ErrorEnvelope };
-    get: { operationId: "getEnvironmentsProjectNodesSourcePeerPermits"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectNodesSourcePeerPermits"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/nodes/{source}/peer-permits": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentNodesSourcePeerPermits"; scope: "environment"; error: ErrorEnvelope };
+    get: { operationId: "getEnvironmentsEnvironmentNodesSourcePeerPermits"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentNodesSourcePeerPermits"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/nodes/{source}/peer-probes": {
-    post: { operationId: "postEnvironmentsProjectNodesSourcePeerProbes"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/nodes/{source}/peer-probes": {
+    post: { operationId: "postEnvironmentsEnvironmentNodesSourcePeerProbes"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/notification-options": {
+  "/environments/{environment}/notification-options": {
     get: { operationId: "listNotificationOptions"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/accounts": {
+  "/environments/{environment}/ops/accounts": {
     get: { operationId: "listOpsAccounts"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createOpsAccount"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/accounts/candidates": {
+  "/environments/{environment}/ops/accounts/candidates": {
     get: { operationId: "listOpsAccountCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/accounts/{id}": {
+  "/environments/{environment}/ops/accounts/{id}": {
     delete: { operationId: "deleteOpsAccount"; scope: "environment"; error: ErrorEnvelope };
     get: { operationId: "getOpsAccount"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/commands": {
+  "/environments/{environment}/ops/commands": {
     post: { operationId: "executeOpsCommand"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/commands/with-params": {
+  "/environments/{environment}/ops/commands/with-params": {
     post: { operationId: "executeOpsCommandWithParams"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/file-collect": {
+  "/environments/{environment}/ops/file-collect": {
     post: { operationId: "collectOpsFile"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/file-collect/directories": {
+  "/environments/{environment}/ops/file-collect/directories": {
     get: { operationId: "listCollectionDirectories"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createCollectionDirectory"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/file-collect/directories/candidates": {
+  "/environments/{environment}/ops/file-collect/directories/candidates": {
     get: { operationId: "listCollectionDirectoryCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/file-collect/directories/{id}": {
+  "/environments/{environment}/ops/file-collect/directories/{id}": {
     delete: { operationId: "revokeCollectionDirectory"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/file-collect/{run}/targets/{target}/download": {
+  "/environments/{environment}/ops/file-collect/{run}/targets/{target}/download": {
     get: { operationId: "downloadOpsCollectedFile"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/file-dispatch": {
+  "/environments/{environment}/ops/file-dispatch": {
     post: { operationId: "dispatchOpsFile"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/file-dispatch/from-repository": {
+  "/environments/{environment}/ops/file-dispatch/from-repository": {
     post: { operationId: "dispatchOpsRepositoryFile"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/file-dispatch/repository-files": {
+  "/environments/{environment}/ops/file-dispatch/repository-files": {
     get: { operationId: "listOpsRepositoryFiles"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/scripts": {
-    get: { operationId: "getEnvironmentsProjectOpsScripts"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectOpsScripts"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/ops/scripts": {
+    get: { operationId: "getEnvironmentsEnvironmentOpsScripts"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentOpsScripts"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/scripts/candidates": {
+  "/environments/{environment}/ops/scripts/candidates": {
     get: { operationId: "listOpsScriptCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/scripts/nodes/{nodeId}/rotate-key": {
-    post: { operationId: "postEnvironmentsProjectOpsScriptsNodesNodeIdRotateKey"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/ops/scripts/nodes/{nodeId}/rotate-key": {
+    post: { operationId: "postEnvironmentsEnvironmentOpsScriptsNodesNodeIdRotateKey"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/scripts/precheck": {
-    post: { operationId: "postEnvironmentsProjectOpsScriptsPrecheck"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/ops/scripts/precheck": {
+    post: { operationId: "postEnvironmentsEnvironmentOpsScriptsPrecheck"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/scripts/{scriptId}": {
-    get: { operationId: "getEnvironmentsProjectOpsScriptsScriptId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectOpsScriptsScriptId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/ops/scripts/{scriptId}": {
+    get: { operationId: "getEnvironmentsEnvironmentOpsScriptsScriptId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentOpsScriptsScriptId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/scripts/{scriptId}/actions/revoke": {
-    post: { operationId: "postEnvironmentsProjectOpsScriptsScriptIdActionsRevoke"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/ops/scripts/{scriptId}/actions/revoke": {
+    post: { operationId: "postEnvironmentsEnvironmentOpsScriptsScriptIdActionsRevoke"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/scripts/{scriptId}/node-status": {
+  "/environments/{environment}/ops/scripts/{scriptId}/node-status": {
     get: { operationId: "listOpsScriptNodeStatus"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/scripts/{scriptId}/template-references": {
+  "/environments/{environment}/ops/scripts/{scriptId}/template-references": {
     get: { operationId: "listOpsScriptTemplateReferences"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/overview": {
-    get: { operationId: "getEnvironmentsProjectOverview"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/overview": {
+    get: { operationId: "getEnvironmentsEnvironmentOverview"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/overview/attention": {
+  "/environments/{environment}/overview/attention": {
     get: { operationId: "getEnvironmentOverviewAttention"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/peer-probes/{id}": {
-    get: { operationId: "getEnvironmentsProjectPeerProbesId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/peer-probes/{id}": {
+    get: { operationId: "getEnvironmentsEnvironmentPeerProbesId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/product-versions": {
-    get: { operationId: "getEnvironmentsProjectProductVersions"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/product-versions": {
+    get: { operationId: "getEnvironmentsEnvironmentProductVersions"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/product-versions/candidates": {
+  "/environments/{environment}/product-versions/candidates": {
     get: { operationId: "listEnvironmentProductVersionCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/product-versions/{id}/files": {
+  "/environments/{environment}/product-versions/{id}/files": {
     get: { operationId: "listEnvironmentProductVersionFiles"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/product-versions/{id}/register-artifacts": {
-    post: { operationId: "postEnvironmentsProjectProductVersionsIdRegisterArtifacts"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/product-versions/{id}/register-artifacts": {
+    post: { operationId: "postEnvironmentsEnvironmentProductVersionsIdRegisterArtifacts"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/product-versions/{id}/scripts": {
-    get: { operationId: "getEnvironmentsProjectProductVersionsIdScripts"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/product-versions/{id}/scripts": {
+    get: { operationId: "getEnvironmentsEnvironmentProductVersionsIdScripts"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/product-versions/{id}/scripts/register": {
-    post: { operationId: "postEnvironmentsProjectProductVersionsIdScriptsRegister"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/product-versions/{id}/scripts/register": {
+    post: { operationId: "postEnvironmentsEnvironmentProductVersionsIdScriptsRegister"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/region-rules": {
-    get: { operationId: "getEnvironmentsProjectRegionRules"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectRegionRules"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/region-rules": {
+    get: { operationId: "getEnvironmentsEnvironmentRegionRules"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentRegionRules"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/region-rules/reclassify/apply": {
-    post: { operationId: "postEnvironmentsProjectRegionRulesReclassifyApply"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/region-rules/reclassify/apply": {
+    post: { operationId: "postEnvironmentsEnvironmentRegionRulesReclassifyApply"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/region-rules/reclassify/preview": {
-    post: { operationId: "postEnvironmentsProjectRegionRulesReclassifyPreview"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/region-rules/reclassify/preview": {
+    post: { operationId: "postEnvironmentsEnvironmentRegionRulesReclassifyPreview"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/region-rules/{ruleId}": {
-    delete: { operationId: "deleteEnvironmentsProjectRegionRulesRuleId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectRegionRulesRuleId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/region-rules/{ruleId}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentRegionRulesRuleId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentRegionRulesRuleId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/releases": {
-    get: { operationId: "getEnvironmentsProjectReleases"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectReleases"; scope: "application"; error: ErrorEnvelope };
+  "/environments/{environment}/releases": {
+    get: { operationId: "getEnvironmentsEnvironmentReleases"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentReleases"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/releases/{release}": {
-    get: { operationId: "getEnvironmentsProjectReleasesRelease"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/releases/{release}": {
+    get: { operationId: "getEnvironmentsEnvironmentReleasesRelease"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/releases/{release}/cancel": {
-    post: { operationId: "postEnvironmentsProjectReleasesReleaseCancel"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/releases/{release}/cancel": {
+    post: { operationId: "postEnvironmentsEnvironmentReleasesReleaseCancel"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/releases/{release}/events": {
-    get: { operationId: "getEnvironmentsProjectReleasesReleaseEvents"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/releases/{release}/events": {
+    get: { operationId: "getEnvironmentsEnvironmentReleasesReleaseEvents"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/releases/{release}/retry": {
-    post: { operationId: "postEnvironmentsProjectReleasesReleaseRetry"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/releases/{release}/retry": {
+    post: { operationId: "postEnvironmentsEnvironmentReleasesReleaseRetry"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/releases/{release}/rollback": {
-    post: { operationId: "postEnvironmentsProjectReleasesReleaseRollback"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/releases/{release}/rollback": {
+    post: { operationId: "postEnvironmentsEnvironmentReleasesReleaseRollback"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/schedules": {
-    get: { operationId: "getEnvironmentsProjectSchedules"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectSchedules"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/schedules": {
+    get: { operationId: "getEnvironmentsEnvironmentSchedules"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentSchedules"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/schedules/{schedule}": {
-    get: { operationId: "getEnvironmentsProjectSchedulesSchedule"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectSchedulesSchedule"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/schedules/{schedule}": {
+    get: { operationId: "getEnvironmentsEnvironmentSchedulesSchedule"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentSchedulesSchedule"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/schedules/{schedule}/cancel": {
-    post: { operationId: "postEnvironmentsProjectSchedulesScheduleCancel"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/schedules/{schedule}/cancel": {
+    post: { operationId: "postEnvironmentsEnvironmentSchedulesScheduleCancel"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/schedules/{schedule}/notification-binding": {
+  "/environments/{environment}/schedules/{schedule}/notification-binding": {
     get: { operationId: "readScheduleNotificationBinding"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "updateScheduleNotificationBinding"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/schedules/{schedule}/pause": {
-    post: { operationId: "postEnvironmentsProjectSchedulesSchedulePause"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/schedules/{schedule}/pause": {
+    post: { operationId: "postEnvironmentsEnvironmentSchedulesSchedulePause"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/schedules/{schedule}/resume": {
-    post: { operationId: "postEnvironmentsProjectSchedulesScheduleResume"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/schedules/{schedule}/resume": {
+    post: { operationId: "postEnvironmentsEnvironmentSchedulesScheduleResume"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/schedules/{schedule}/runs": {
-    post: { operationId: "postEnvironmentsProjectSchedulesScheduleRuns"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/schedules/{schedule}/runs": {
+    post: { operationId: "postEnvironmentsEnvironmentSchedulesScheduleRuns"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/schedules/{schedule}/runs/{occurrence}/replay": {
-    post: { operationId: "postEnvironmentsProjectSchedulesScheduleRunsOccurrenceReplay"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/schedules/{schedule}/runs/{occurrence}/replay": {
+    post: { operationId: "postEnvironmentsEnvironmentSchedulesScheduleRunsOccurrenceReplay"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/settings": {
-    get: { operationId: "getEnvironmentsProjectSettings"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/settings": {
+    get: { operationId: "getEnvironmentsEnvironmentSettings"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/settings/commands": {
-    post: { operationId: "postEnvironmentsProjectSettingsCommands"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/site/certificates": {
+    get: { operationId: "getEnvironmentsEnvironmentSiteCertificates"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentSiteCertificates"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/site/certificates": {
-    get: { operationId: "getEnvironmentsProjectSiteCertificates"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectSiteCertificates"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/site/inventory": {
+    get: { operationId: "getEnvironmentsEnvironmentSiteInventory"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/site/inventory": {
-    get: { operationId: "getEnvironmentsProjectSiteInventory"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/site/inventory/acknowledge": {
+    post: { operationId: "postEnvironmentsEnvironmentSiteInventoryAcknowledge"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/site/inventory/acknowledge": {
-    post: { operationId: "postEnvironmentsProjectSiteInventoryAcknowledge"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/site/inventory/running-specs": {
+    get: { operationId: "getEnvironmentsEnvironmentSiteInventoryRunningSpecs"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/site/inventory/running-specs": {
-    get: { operationId: "getEnvironmentsProjectSiteInventoryRunningSpecs"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/site/plan": {
+    get: { operationId: "getEnvironmentsEnvironmentSitePlan"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentSitePlan"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/site/plan": {
-    get: { operationId: "getEnvironmentsProjectSitePlan"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectSitePlan"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/site/prechecks": {
+    post: { operationId: "postEnvironmentsEnvironmentSitePrechecks"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/site/prechecks": {
-    post: { operationId: "postEnvironmentsProjectSitePrechecks"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/site/prechecks/latest": {
+    get: { operationId: "getEnvironmentsEnvironmentSitePrechecksLatest"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/site/prechecks/latest": {
-    get: { operationId: "getEnvironmentsProjectSitePrechecksLatest"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/site/prechecks/{runId}/items/{itemId}/waive": {
+    post: { operationId: "postEnvironmentsEnvironmentSitePrechecksRunIdItemsItemIdWaive"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/site/prechecks/{runId}/items/{itemId}/waive": {
-    post: { operationId: "postEnvironmentsProjectSitePrechecksRunIdItemsItemIdWaive"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/software-packages/{sha512}": {
+    put: { operationId: "putEnvironmentsEnvironmentSoftwarePackagesSha512"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/software-packages/{sha512}": {
-    put: { operationId: "putEnvironmentsProjectSoftwarePackagesSha512"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/telemetry": {
+    get: { operationId: "getEnvironmentsEnvironmentTelemetry"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/telemetry": {
-    get: { operationId: "getEnvironmentsProjectTelemetry"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/workflows": {
+    get: { operationId: "getEnvironmentsEnvironmentWorkflows"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/workflows": {
-    get: { operationId: "getEnvironmentsProjectWorkflows"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/workflows/runs": {
+    post: { operationId: "postEnvironmentsEnvironmentWorkflowsRuns"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/workflows/runs": {
-    post: { operationId: "postEnvironmentsProjectWorkflowsRuns"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/workflows/runs/{run}": {
+    get: { operationId: "getEnvironmentsEnvironmentWorkflowsRunsRun"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/workflows/runs/{run}": {
-    get: { operationId: "getEnvironmentsProjectWorkflowsRunsRun"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/workflows/runs/{run}/actions/{action}": {
+    post: { operationId: "actOnWorkflowRun"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/workflows/runs/{run}/actions": {
-    post: { operationId: "postEnvironmentsProjectWorkflowsRunsRunActions"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/workflows/runs/{run}/actions/resume": {
-    post: { operationId: "resumeWorkflowRun"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/workflows/runs/{run}/actions/retry": {
-    post: { operationId: "retryWorkflowRun"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/workflows/templates": {
-    post: { operationId: "postEnvironmentsProjectWorkflowsTemplates"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/workflows/templates": {
+    post: { operationId: "postEnvironmentsEnvironmentWorkflowsTemplates"; scope: "environment"; error: ErrorEnvelope };
   };
   "/login": {
     post: { operationId: "postLogin"; scope: "public"; error: ErrorEnvelope };
@@ -5433,32 +5377,32 @@ export interface APIPaths {
     get: { operationId: "getSystemEnvironments"; scope: "platform"; error: ErrorEnvelope };
     post: { operationId: "postSystemEnvironments"; scope: "platform"; error: ErrorEnvelope };
   };
-  "/system/environments/{env}": {
-    delete: { operationId: "deleteSystemEnvironmentsEnv"; scope: "platform"; error: ErrorEnvelope };
-    get: { operationId: "getSystemEnvironmentsEnv"; scope: "environment"; error: ErrorEnvelope };
-    patch: { operationId: "patchSystemEnvironmentsEnv"; scope: "platform"; error: ErrorEnvelope };
+  "/system/environments/{environment}": {
+    delete: { operationId: "deleteSystemEnvironmentsEnvironment"; scope: "platform"; error: ErrorEnvelope };
+    get: { operationId: "getSystemEnvironmentsEnvironment"; scope: "environment"; error: ErrorEnvelope };
+    patch: { operationId: "patchSystemEnvironmentsEnvironment"; scope: "platform"; error: ErrorEnvelope };
   };
-  "/system/environments/{env}/delivery-files": {
-    get: { operationId: "getSystemEnvironmentsEnvDeliveryFiles"; scope: "environment"; error: ErrorEnvelope };
+  "/system/environments/{environment}/delivery-files": {
+    get: { operationId: "getSystemEnvironmentsEnvironmentDeliveryFiles"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/system/environments/{env}/delivery-files/content": {
-    delete: { operationId: "deleteSystemEnvironmentsEnvDeliveryFilesContent"; scope: "environment"; error: ErrorEnvelope };
-    get: { operationId: "getSystemEnvironmentsEnvDeliveryFilesContent"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putSystemEnvironmentsEnvDeliveryFilesContent"; scope: "environment"; error: ErrorEnvelope };
+  "/system/environments/{environment}/delivery-files/content": {
+    delete: { operationId: "deleteSystemEnvironmentsEnvironmentDeliveryFilesContent"; scope: "environment"; error: ErrorEnvelope };
+    get: { operationId: "getSystemEnvironmentsEnvironmentDeliveryFilesContent"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putSystemEnvironmentsEnvironmentDeliveryFilesContent"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/system/environments/{env}/members": {
-    get: { operationId: "getSystemEnvironmentsEnvMembers"; scope: "environment"; error: ErrorEnvelope };
+  "/system/environments/{environment}/members": {
+    get: { operationId: "getSystemEnvironmentsEnvironmentMembers"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/system/environments/{env}/members/lookup": {
-    get: { operationId: "getSystemEnvironmentsEnvMembersLookup"; scope: "environment"; error: ErrorEnvelope };
+  "/system/environments/{environment}/members/lookup": {
+    get: { operationId: "getSystemEnvironmentsEnvironmentMembersLookup"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/system/environments/{env}/members/{user}": {
-    delete: { operationId: "deleteSystemEnvironmentsEnvMembersUser"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putSystemEnvironmentsEnvMembersUser"; scope: "environment"; error: ErrorEnvelope };
+  "/system/environments/{environment}/members/{user}": {
+    delete: { operationId: "deleteSystemEnvironmentsEnvironmentMembersUser"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putSystemEnvironmentsEnvironmentMembersUser"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/system/environments/{env}/registry": {
-    get: { operationId: "getSystemEnvironmentsEnvRegistry"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putSystemEnvironmentsEnvRegistry"; scope: "environment"; error: ErrorEnvelope };
+  "/system/environments/{environment}/registry": {
+    get: { operationId: "getSystemEnvironmentsEnvironmentRegistry"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putSystemEnvironmentsEnvironmentRegistry"; scope: "environment"; error: ErrorEnvelope };
   };
   "/system/integrations": {
     get: { operationId: "getSystemIntegrations"; scope: "platform"; error: ErrorEnvelope };
@@ -5556,12 +5500,6 @@ export interface APIPaths {
   };
   "/system/tokens/{token}": {
     delete: { operationId: "deleteSystemTokensToken"; scope: "platform"; error: ErrorEnvelope };
-  };
-  "/system/upgrade-leftovers": {
-    get: { operationId: "getSystemUpgradeLeftovers"; scope: "platform"; error: ErrorEnvelope };
-  };
-  "/system/upgrade-leftovers/{id}/resolve": {
-    post: { operationId: "postSystemUpgradeLeftoversIdResolve"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/upgrades": {
     get: { operationId: "getSystemUpgrades"; scope: "platform"; error: ErrorEnvelope };

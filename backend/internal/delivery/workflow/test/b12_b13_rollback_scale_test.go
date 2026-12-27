@@ -97,8 +97,8 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b12-prod", "versionId": v100.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "svc-stay", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
-			{"serviceName": "svc-upg", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "svc-stay", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "svc-upg", "hosts": []string{nodeName}, "replicas": 1},
 		},
 		"parameters": []map[string]any{
 			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
@@ -259,7 +259,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	// Initial deploy on all 3 hosts.
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b13-prod", "versionId": v100.ID,
-		"bindings": []map[string]any{{"serviceName": "web-svc", "targetEnvironment": "staging", "hosts": hosts, "replicas": 3}},
+		"bindings": []map[string]any{{"serviceName": "web-svc", "hosts": hosts, "replicas": 3}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v100.ID}, http.StatusCreated, nil)
 
@@ -292,7 +292,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	// Case 2: Remove hosts[2] from site plan -> scaleOut warns, full deploy generates manual-confirm remove!
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b13-prod", "versionId": v100.ID,
-		"bindings": []map[string]any{{"serviceName": "web-svc", "targetEnvironment": "staging", "hosts": hosts[:2], "replicas": 2}},
+		"bindings": []map[string]any{{"serviceName": "web-svc", "hosts": hosts[:2], "replicas": 2}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v100.ID}, http.StatusCreated, nil)
 
@@ -397,7 +397,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 		t.Fatalf("B13 Case 2: expected 2 live inventory entries after manual removal, got %d (%+v)", len(invAfter2.Items), invAfter2.Items)
 	}
 	var rmEvtCnt int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_live_inventory_events WHERE env_id=$1 AND target_key=$2 AND source_kind='delivery_remove'`,
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_live_inventory_events WHERE environment_id=$1 AND target_key=$2 AND source_kind='delivery_remove'`,
 		h.EnvID, hosts[2]).Scan(&rmEvtCnt); err != nil || rmEvtCnt != 1 {
 		t.Fatalf("B13 Case 2: expected 1 delivery_remove history event for %s, got %d err=%v", hosts[2], rmEvtCnt, err)
 	}
@@ -405,7 +405,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	// Case 3: The upgrade target has uninstall but node-2 still runs 1.0.0 without it.
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b13-prod", "versionId": v110.ID,
-		"bindings": []map[string]any{{"serviceName": "web-svc", "targetEnvironment": "staging", "hosts": hosts[:1], "replicas": 1}},
+		"bindings": []map[string]any{{"serviceName": "web-svc", "hosts": hosts[:1], "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v110.ID}, http.StatusCreated, nil)
 	var pAutoRM workflow.Project
@@ -542,7 +542,7 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b23-digest", "versionId": v1.ID,
-		"bindings": []map[string]any{{"serviceName": "db-main", "targetEnvironment": "staging", "replicas": 1}},
+		"bindings": []map[string]any{{"serviceName": "db-main", "replicas": 1}},
 		"parameters": []map[string]any{
 			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
 			{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
@@ -601,7 +601,7 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	vSlow := importDBVer("b23-timeout", "1.0.0", "db-slow", "V_SLOW_1", sqlSlow, 2)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b23-timeout", "versionId": vSlow.ID,
-		"bindings":   []map[string]any{{"serviceName": "db-slow", "targetEnvironment": "staging", "replicas": 1}},
+		"bindings":   []map[string]any{{"serviceName": "db-slow", "replicas": 1}},
 		"parameters": dbParams,
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vSlow.ID}, http.StatusCreated, nil)
@@ -631,12 +631,12 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	vConcB := importDBVer("b23-conc-b", "1.0.0", "db-conc-b", "V_CONC_B", sqlConcB, 30)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b23-conc-a", "versionId": vConcA.ID,
-		"bindings":   []map[string]any{{"serviceName": "db-conc-a", "targetEnvironment": "staging", "replicas": 1}},
+		"bindings":   []map[string]any{{"serviceName": "db-conc-a", "replicas": 1}},
 		"parameters": dbParams,
 	}, http.StatusOK, nil)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b23-conc-b", "versionId": vConcB.ID,
-		"bindings":   []map[string]any{{"serviceName": "db-conc-b", "targetEnvironment": "staging", "replicas": 1}},
+		"bindings":   []map[string]any{{"serviceName": "db-conc-b", "replicas": 1}},
 		"parameters": dbParams,
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vConcA.ID}, http.StatusCreated, nil)
@@ -743,7 +743,7 @@ func findPlanItem(t *testing.T, items []workflow.PlanItem, svc, key string) work
 
 func setLiveVersion(t *testing.T, h *sampleproduct.ClusterHarness, svc, key string, pv version.ProductVersion) {
 	t.Helper()
-	res, err := h.DB.Exec(`UPDATE delivery_live_inventory SET version=$4,version_id=$5 WHERE env_id=$1 AND service_name=$2 AND target_key=$3`, h.EnvID, svc, key, pv.Version, pv.ID)
+	res, err := h.DB.Exec(`UPDATE delivery_live_inventory SET version=$4,version_id=$5 WHERE environment_id=$1 AND service_name=$2 AND target_key=$3`, h.EnvID, svc, key, pv.Version, pv.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -756,8 +756,8 @@ func checkRemovalState(t *testing.T, h *sampleproduct.ClusterHarness, svc, key, 
 	t.Helper()
 	var gotID string
 	var events int
-	if err := h.DB.QueryRow(`SELECT coalesce((SELECT version_id FROM delivery_live_inventory WHERE env_id=$1 AND target_key=$2 AND service_name=$3),''),
- (SELECT count(*) FROM delivery_live_inventory_events WHERE env_id=$1 AND target_key=$2 AND source_kind='delivery_remove'
+	if err := h.DB.QueryRow(`SELECT coalesce((SELECT version_id FROM delivery_live_inventory WHERE environment_id=$1 AND target_key=$2 AND service_name=$3),''),
+ (SELECT count(*) FROM delivery_live_inventory_events WHERE environment_id=$1 AND target_key=$2 AND source_kind='delivery_remove'
  AND strpos(summary, '服务 '||$3||'，')>0)`, h.EnvID, key, svc).Scan(&gotID, &events); err != nil {
 		t.Fatal(err)
 	}
@@ -1083,10 +1083,10 @@ func TestB12RollbackHistoryAndDriftPostgres(t *testing.T) {
 		}
 	})
 	t.Run("conflicting_successful_edges", func(t *testing.T) {
-		if _, err := h.DB.Exec(`INSERT INTO delivery_v2_projects (id,env_id,name,product,scenario,status) VALUES ('ambiguous',$1,'conflict','b12-chain','upgrade','pending_acceptance')`, h.EnvID); err != nil {
+		if _, err := h.DB.Exec(`INSERT INTO delivery_v2_projects (id,environment_id,name,product,scenario,status) VALUES ('ambiguous',$1,'conflict','b12-chain','upgrade','pending_acceptance')`, h.EnvID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := h.DB.Exec(`INSERT INTO delivery_v2_plan_items (id,project_id,env_id,service_name,target_key,target_kind,action,from_version,to_version,to_version_id,execution_status,finished_at)
+		if _, err := h.DB.Exec(`INSERT INTO delivery_v2_plan_items (id,project_id,environment_id,service_name,target_key,target_kind,action,from_version,to_version,to_version_id,execution_status,finished_at)
  VALUES ('extra','ambiguous',$1,'db-ok','database:db-ok','database','upgrade','1.1.5','1.1.0',$2,'succeeded',now())`, h.EnvID, pv[1].ID); err != nil {
 			t.Fatal(err)
 		}
@@ -1172,7 +1172,7 @@ func setupRemoval(t *testing.T, mixed bool) (*sampleproduct.ClusterHarness, []ve
 		}
 	}
 	base := "/api/v1/environments/" + h.EnvID + "/site/"
-	h.API(http.MethodPut, base+"plan", map[string]any{"product": "b13-up", "versionId": versions[2].ID, "bindings": []map[string]any{{"serviceName": "web", "targetEnvironment": "staging", "hosts": hosts[:1], "replicas": 1}}}, http.StatusOK, nil)
+	h.API(http.MethodPut, base+"plan", map[string]any{"product": "b13-up", "versionId": versions[2].ID, "bindings": []map[string]any{{"serviceName": "web", "hosts": hosts[:1], "replicas": 1}}}, http.StatusOK, nil)
 	h.API(http.MethodPost, base+"prechecks", map[string]any{"versionId": versions[2].ID}, http.StatusCreated, nil)
 	return h, versions, allow
 }
@@ -1232,7 +1232,7 @@ func TestB13MixedVersionRemovalAndMissingServicesPostgres(t *testing.T) {
 	hosts := h.AgentNames()
 	clearRegistration := func(v version.ProductVersion) {
 		t.Helper()
-		if _, err := h.DB.Exec(`DELETE FROM delivery_version_script_approvals WHERE env_id=$1 AND version_id=$2`, h.EnvID, v.ID); err != nil {
+		if _, err := h.DB.Exec(`DELETE FROM delivery_version_script_approvals WHERE environment_id=$1 AND version_id=$2`, h.EnvID, v.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1240,7 +1240,7 @@ func TestB13MixedVersionRemovalAndMissingServicesPostgres(t *testing.T) {
 		t.Helper()
 		var n int
 		sc := version.SelectScriptForAction(v.Scripts, "web", workflow.ActionRemove)
-		if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_version_script_approvals WHERE env_id=$1 AND version_id=$2 AND status='approved' AND script_name=$3 AND sha256=$4`, h.EnvID, v.ID, sc.Name, sc.SHA256).Scan(&n); err != nil || n != 1 {
+		if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_version_script_approvals WHERE environment_id=$1 AND version_id=$2 AND status='approved' AND script_name=$3 AND sha256=$4`, h.EnvID, v.ID, sc.Name, sc.SHA256).Scan(&n); err != nil || n != 1 {
 			t.Errorf("unregistered uninstall for %s: %d %v", v.Version, n, err)
 		}
 	}
@@ -1499,7 +1499,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 		}
 	}
 	expire := func(id string) {
-		update(`UPDATE delivery_precheck_runs SET created_at=now()-interval '25 hours' WHERE env_id=$1 AND version_id=$2`, h.EnvID, id)
+		update(`UPDATE delivery_precheck_runs SET created_at=now()-interval '25 hours' WHERE environment_id=$1 AND version_id=$2`, h.EnvID, id)
 	}
 	expire(pv[2].ID)
 	// There is no previous version yet. Neither the expired current version nor a
@@ -1601,7 +1601,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 		}
 	}
 	reject("NODE_ONLINE", pv[0], pv[1])
-	update(`UPDATE delivery_precheck_runs SET env_id='other' WHERE env_id=$1 AND version_id=$2`, h.EnvID, pv[1].ID)
+	update(`UPDATE delivery_precheck_runs SET environment_id='other' WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv[1].ID)
 	h.API(http.MethodPut, base+"/site/plan", map[string]any{
 		"product": auto.Product, "versionId": pv[1].ID,
 		"bindings": []map[string]any{{"serviceName": "web", "hosts": hosts[:1]}},
@@ -1618,7 +1618,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 		update(`UPDATE delivery_v2_plan_items SET waived=false, execution_status='pending', action='rollback' WHERE id=$1`, lastID)
 	}
 	precheck(pv[1])
-	update(`UPDATE delivery_precheck_runs SET env_id='other' WHERE env_id=$1 AND version_id=$2`, h.EnvID, pv[1].ID)
+	update(`UPDATE delivery_precheck_runs SET environment_id='other' WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv[1].ID)
 	reject("PRECHECK_REQUIRED", pv[1])
 	precheck(pv[1])
 	expire(pv[0].ID)
@@ -1644,7 +1644,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	update(`ALTER TABLE b12_broken_prechecks RENAME TO delivery_precheck_runs`)
 	// Only the failed version needs the item table. A SQL error on the
 	// first read must not turn the other valid version into a second error.
-	update(`UPDATE delivery_precheck_runs SET gate_satisfied=false,status='failed',failed_count=1 WHERE env_id=$1 AND version_id=$2`, h.EnvID, pv[0].ID)
+	update(`UPDATE delivery_precheck_runs SET gate_satisfied=false,status='failed',failed_count=1 WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv[0].ID)
 	update(`ALTER TABLE delivery_precheck_items RENAME TO b12_broken_items`)
 	reject("PRECHECK_ERROR", pv[0])
 	update(`ALTER TABLE b12_broken_items RENAME TO delivery_precheck_items`)
@@ -1665,16 +1665,16 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	// Replace the plan between the real precheck and the project row lock.
 	// The logical digest is identical but the admitted plan item IDs changed.
 	svc := h.Server.WorkflowService()
-	guard := svc.VerifyProtectedTargets
-	svc.VerifyProtectedTargets = func(ctx context.Context, env, id, digest string, targets []string) error {
-		if err := guard(ctx, env, id, digest, targets); err != nil {
+	guard := svc.VerifyHosts
+	svc.VerifyHosts = func(ctx context.Context, env string, hosts []string) error {
+		if err := guard(ctx, env, hosts); err != nil {
 			return err
 		}
-		_, err := svc.GeneratePlan(ctx, env, id, workflow.ActionRequest{}, "initial-admin", "admin", "user")
+		_, err := svc.GeneratePlan(ctx, env, plan.ProjectID, workflow.ActionRequest{}, "initial-admin", "admin", "user")
 		return err
 	}
 	h.API(http.MethodPost, path, map[string]any{}, http.StatusConflict, nil)
-	svc.VerifyProtectedTargets = guard
+	svc.VerifyHosts = guard
 	checkNoStart(t, h, plan.ProjectID)
 	checkStartGate(t, h, plan.ProjectID, true)
 	started := runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
@@ -1772,7 +1772,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	}
 	expire(pv[0].ID)
 	update(`UPDATE delivery_product_versions SET version='changed', manifest_sha256='' WHERE id=$1`, pv[1].ID)
-	update(`UPDATE delivery_site_param_values SET value_text='sealed:invalid' WHERE env_id=$1`, h.EnvID)
+	update(`UPDATE delivery_site_param_values SET value_text='sealed:invalid' WHERE environment_id=$1`, h.EnvID)
 	var again workflow.AcceptanceReport
 	h.API(http.MethodPost, projectPath+"/actions/accept", map[string]any{}, http.StatusOK, &again)
 	if again.ID != report.ID || again.ReportDigest != report.ReportDigest || again.Version != report.Version {

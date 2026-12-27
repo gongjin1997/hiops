@@ -69,7 +69,7 @@ func (s *Service) prepareSMTP(ctx context.Context, d delivery) (*preparedSMTP, e
 	}
 	var password string
 	if len(d.channel.signingEnc) > 0 {
-		password, err = keyring.OpenCredential(s.CredentialKey, "notification-signing:"+d.channel.ID, d.channel.signingEnc)
+		password, err = keyring.OpenCredential(s.CredentialKey, SigningOwner(d.channel.ID), d.channel.signingEnc)
 		if err != nil || password == "" {
 			return nil, errors.New("邮件认证密码不可用，请检查凭据密钥")
 		}

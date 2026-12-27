@@ -160,10 +160,10 @@ func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
 	// 2. Offline & disabled hiops-agent linked to active host ledger entries, plus an orphan online node_agents-only row.
 	offlineHostID := createHost(envA, "pool82-offline", "192.0.2.110", "active")
 	disabledHostID := createHost(envA, "pool82-disabled", "192.0.2.111", "active")
-	if _, err := h.DB.Exec(`INSERT INTO node_agents(id, project_id, name, address, environment, token_hash, host_asset_id, last_seen, disabled_at, retired_at) VALUES
-		('na-offline-82', $1, 'pool82-offline', '192.0.2.110', 'staging', '', $2, now() - interval '2 hours', NULL, NULL),
-		('na-disabled-82', $1, 'pool82-disabled', '192.0.2.111', 'staging', '', $3, now(), now(), NULL),
-		('na-orphan-82', $1, 'pool82-agent-only', '192.0.2.112', 'staging', '', '', now(), NULL, NULL)`,
+	if _, err := h.DB.Exec(`INSERT INTO node_agents(id, environment_id, name, address, token_hash, host_asset_id, last_seen, disabled_at, retired_at) VALUES
+		('na-offline-82', $1, 'pool82-offline', '192.0.2.110', '', $2, now() - interval '2 hours', NULL, NULL),
+		('na-disabled-82', $1, 'pool82-disabled', '192.0.2.111', '', $3, now(), now(), NULL),
+		('na-orphan-82', $1, 'pool82-agent-only', '192.0.2.112', '', '', now(), NULL, NULL)`,
 		envA, offlineHostID, disabledHostID); err != nil {
 		t.Fatalf("insert node_agents fixtures: %v", err)
 	}
@@ -180,8 +180,8 @@ func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
 	}, http.StatusOK, nil)
 
 	retCMDBOnlyID := createHost(envA, "ret82-cmdb-only", "192.0.2.121", "active")
-	if _, err := h.DB.Exec(`INSERT INTO node_agents(id, project_id, name, address, environment, token_hash, host_asset_id, last_seen, retired_at)
-		VALUES ('na-ret-cmdb-only-82', $1, 'ret82-cmdb-only', '192.0.2.121', 'staging', '', $2, now(), NULL)`, envA, retCMDBOnlyID); err != nil {
+	if _, err := h.DB.Exec(`INSERT INTO node_agents(id, environment_id, name, address, token_hash, host_asset_id, last_seen, retired_at)
+		VALUES ('na-ret-cmdb-only-82', $1, 'ret82-cmdb-only', '192.0.2.121', '', $2, now(), NULL)`, envA, retCMDBOnlyID); err != nil {
 		t.Fatalf("insert active agent for cmdb-retired host: %v", err)
 	}
 	if _, err := envADB.Exec(`UPDATE cmdb_instances SET payload = payload || '{"lifecycle_status":"retired","retired_at":"2026-12-13T00:00:00Z"}'::jsonb WHERE kind='cmdb_host_t' AND id=$1`, retCMDBOnlyID); err != nil {
@@ -189,8 +189,8 @@ func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
 	}
 
 	retNodeOnlyID := createHost(envA, "ret82-node-only", "192.0.2.122", "active")
-	if _, err := h.DB.Exec(`INSERT INTO node_agents(id, project_id, name, address, environment, token_hash, host_asset_id, last_seen, retired_at)
-		VALUES ('na-ret-node-only-82', $1, 'ret82-node-only', '192.0.2.122', 'staging', '', $2, now(), now())`, envA, retNodeOnlyID); err != nil {
+	if _, err := h.DB.Exec(`INSERT INTO node_agents(id, environment_id, name, address, token_hash, host_asset_id, last_seen, retired_at)
+		VALUES ('na-ret-node-only-82', $1, 'ret82-node-only', '192.0.2.122', '', $2, now(), now())`, envA, retNodeOnlyID); err != nil {
 		t.Fatalf("insert retired agent for host: %v", err)
 	}
 
@@ -215,8 +215,8 @@ func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
 		('cmdb_host_t', 'same82-dup-2',   jsonb_build_object('id','same82-dup-2','appid',$1::text,'host_name','same82-two-active','host_innerip','192.0.2.143','lifecycle_status','active'))`, envA); err != nil {
 		t.Fatalf("insert same-name host ledger rows: %v", err)
 	}
-	if _, err := h.DB.Exec(`INSERT INTO node_agents(id, project_id, name, address, environment, token_hash, host_asset_id, retired_at)
-		VALUES ('na-same-ret-82', $1, 'same82-ret-act', '192.0.2.140', 'staging', '', 'same82-ret-row', now())`, envA); err != nil {
+	if _, err := h.DB.Exec(`INSERT INTO node_agents(id, environment_id, name, address, token_hash, host_asset_id, retired_at)
+		VALUES ('na-same-ret-82', $1, 'same82-ret-act', '192.0.2.140', '', 'same82-ret-row', now())`, envA); err != nil {
 		t.Fatalf("insert retired node for same82-ret-row: %v", err)
 	}
 

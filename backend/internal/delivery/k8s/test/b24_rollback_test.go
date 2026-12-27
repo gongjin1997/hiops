@@ -164,13 +164,13 @@ func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
 	if canceled.Status != execution.StatusCancelled || json.Unmarshal(canceled.Output, &restored) != nil || !restored.RolledBack || cm["data"].(map[string]any)["ver"] != "old" {
 		t.Fatal("stop did not settle as cancelled with the previous ConfigMap")
 	}
-	if _, err := h.DB.Exec(`DELETE FROM delivery_k8s_applied_snapshots WHERE env_id=$1 AND service_name='web-a'`, h.EnvID); err != nil {
+	if _, err := h.DB.Exec(`DELETE FROM delivery_k8s_applied_snapshots WHERE environment_id=$1 AND service_name='web-a'`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 
 	for _, cancel := range []bool{false, true} {
 		run := start()
-		if _, err := h.DB.Exec(`INSERT INTO delivery_k8s_applied_snapshots(env_id,service_name,rendered_docs) VALUES($1,'web-a','{}')`, h.EnvID); err != nil {
+		if _, err := h.DB.Exec(`INSERT INTO delivery_k8s_applied_snapshots(environment_id,service_name,rendered_docs) VALUES($1,'web-a','{}')`, h.EnvID); err != nil {
 			t.Fatal(err)
 		}
 		target := finish(run, cancel)
@@ -183,7 +183,7 @@ func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
 			!strings.Contains(target.Attempts[0].Message, "回滚失败") || !strings.Contains(target.Attempts[0].Message, "快照") {
 			t.Errorf("cancel=%t status=%s rollback=%v message=%s", cancel, target.Status, out.RolledBack, target.Attempts[0].Message)
 		}
-		if _, err := h.DB.Exec(`DELETE FROM delivery_k8s_applied_snapshots WHERE env_id=$1 AND service_name='web-a'`, h.EnvID); err != nil {
+		if _, err := h.DB.Exec(`DELETE FROM delivery_k8s_applied_snapshots WHERE environment_id=$1 AND service_name='web-a'`, h.EnvID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -249,8 +249,8 @@ func TestContainerAppliedInventoryPostgres(t *testing.T) {
 		var ok bool
 		if err := h.DB.QueryRowContext(ctx, `SELECT s.applied_run_id=$2 AND l.last_execution_id=$3 AND l.version=$4 AND l.version_id='id-'||$4
  AND l.product='rollout' AND l.target_kind='container' AND (s.applied_run_id<>l.last_execution_id OR l.artifact_digest=s.render_digest)
- FROM delivery_k8s_applied_snapshots s JOIN delivery_live_inventory l USING(env_id,service_name)
- WHERE s.env_id=$1 AND s.service_name='web-a' AND l.target_key='container:web-a'`, h.EnvID, snapshot, ledger, version).Scan(&ok); err != nil || !ok {
+ FROM delivery_k8s_applied_snapshots s JOIN delivery_live_inventory l USING(environment_id,service_name)
+ WHERE s.environment_id=$1 AND s.service_name='web-a' AND l.target_key='container:web-a'`, h.EnvID, snapshot, ledger, version).Scan(&ok); err != nil || !ok {
 			t.Fatalf("snapshot=%s ledger=%s version=%s match=%t err=%v", snapshot, ledger, version, ok, err)
 		}
 	}

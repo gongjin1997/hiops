@@ -459,14 +459,14 @@ func scanManifestRevision(scanner interface{ Scan(...any) error }) (ManifestRevi
 	return r, nil
 }
 
-const manifestRevisionCols = `id, env_id, service_name, revision, status, content, content_sha256,
+const manifestRevisionCols = `id, environment_id, service_name, revision, status, content, content_sha256,
  source_kind, source_version_id, source_version, summary, created_by, decided_by, decided_at, created_at`
 
 // ListEnvManifests returns per-service summaries of active & pending container manifests in envID.
 func ListEnvManifests(ctx context.Context, db *sql.DB, envID string) ([]EnvServiceManifestSummary, error) {
 	rows, err := db.QueryContext(ctx, `SELECT `+manifestRevisionCols+`
 FROM delivery_k8s_manifest_revisions
-WHERE env_id=$1
+WHERE environment_id=$1
 ORDER BY service_name ASC, revision DESC`, envID)
 	if err != nil {
 		return nil, err
@@ -503,7 +503,7 @@ ORDER BY service_name ASC, revision DESC`, envID)
 		return nil, err
 	}
 
-	snapRows, err := db.QueryContext(ctx, `SELECT service_name, render_digest FROM delivery_k8s_applied_snapshots WHERE env_id=$1`, envID)
+	snapRows, err := db.QueryContext(ctx, `SELECT service_name, render_digest FROM delivery_k8s_applied_snapshots WHERE environment_id=$1`, envID)
 	if err == nil {
 		defer snapRows.Close()
 		for snapRows.Next() {
@@ -528,7 +528,7 @@ ORDER BY service_name ASC, revision DESC`, envID)
 func ListServiceRevisions(ctx context.Context, db *sql.DB, envID, serviceName string) ([]ManifestRevision, error) {
 	rows, err := db.QueryContext(ctx, `SELECT `+manifestRevisionCols+`
 FROM delivery_k8s_manifest_revisions
-WHERE env_id=$1 AND service_name=$2
+WHERE environment_id=$1 AND service_name=$2
 ORDER BY revision DESC`, envID, serviceName)
 	if err != nil {
 		return nil, err
@@ -553,7 +553,7 @@ ORDER BY revision DESC`, envID, serviceName)
 func LockActiveRevisionsTx(ctx context.Context, tx *sql.Tx, envID string, services []string) (map[string]ManifestRevision, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT `+manifestRevisionCols+`
  FROM delivery_k8s_manifest_revisions
- WHERE env_id=$1 AND service_name=ANY($2) AND status='active'
+ WHERE environment_id=$1 AND service_name=ANY($2) AND status='active'
  ORDER BY service_name FOR SHARE`, envID, pq.Array(services))
 	if err != nil {
 		return nil, err
@@ -574,7 +574,7 @@ func LockActiveRevisionsTx(ctx context.Context, tx *sql.Tx, envID string, servic
 func GetRevisionByID(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, envID, serviceName, revisionID string) (ManifestRevision, error) {
-	q := `SELECT ` + manifestRevisionCols + ` FROM delivery_k8s_manifest_revisions WHERE id=$1 AND env_id=$2`
+	q := `SELECT ` + manifestRevisionCols + ` FROM delivery_k8s_manifest_revisions WHERE id=$1 AND environment_id=$2`
 	args := []any{revisionID, envID}
 	if strings.TrimSpace(serviceName) != "" {
 		q += ` AND service_name=$3`
@@ -621,12 +621,12 @@ func CreateManualRevision(ctx context.Context, db *sql.DB, envID, serviceName, c
 		return ManifestRevision{}, err
 	}
 	var maxRev int
-	if err = tx.QueryRowContext(ctx, `SELECT coalesce(max(revision), 0) FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2`, envID, serviceName).Scan(&maxRev); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT coalesce(max(revision), 0) FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name=$2`, envID, serviceName).Scan(&maxRev); err != nil {
 		return ManifestRevision{}, err
 	}
 
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_k8s_manifest_revisions
- SET status='superseded' WHERE env_id=$1 AND service_name=$2 AND status='active'`, envID, serviceName); err != nil {
+ SET status='superseded' WHERE environment_id=$1 AND service_name=$2 AND status='active'`, envID, serviceName); err != nil {
 		return ManifestRevision{}, err
 	}
 
@@ -636,7 +636,7 @@ func CreateManualRevision(ctx context.Context, db *sql.DB, envID, serviceName, c
 		summary = fmt.Sprintf("手工保存容器清单修订 R%d", nextRev)
 	}
 	rev, err := scanManifestRevision(tx.QueryRowContext(ctx, `INSERT INTO delivery_k8s_manifest_revisions(
- id, env_id, service_name, revision, status, content, content_sha256, source_kind, summary, created_by, decided_by, decided_at
+ id, environment_id, service_name, revision, status, content, content_sha256, source_kind, summary, created_by, decided_by, decided_at
 ) VALUES($1,$2,$3,$4,'active',$5,$6,'manual',$7,$8,$8,now())
 RETURNING `+manifestRevisionCols,
 		id, envID, serviceName, nextRev, content, digest, strings.TrimSpace(summary), actorID))
@@ -695,7 +695,7 @@ func createVersionProposal(ctx context.Context, db *sql.DB, envID, serviceName, 
 	// decisions. A new version can still propose previously ignored content.
 	existing, err := scanManifestRevision(tx.QueryRowContext(ctx, `SELECT `+manifestRevisionCols+`
 FROM delivery_k8s_manifest_revisions
-WHERE env_id=$1 AND service_name=$2 AND ($4 OR (content_sha256=$3
+WHERE environment_id=$1 AND service_name=$2 AND ($4 OR (content_sha256=$3
  AND (status IN ('active','pending') OR (source_version_id<>'' AND source_version_id=$5))))
 ORDER BY revision DESC LIMIT 1`, envID, serviceName, digest, initial, versionID))
 	if err == nil {
@@ -706,14 +706,14 @@ ORDER BY revision DESC LIMIT 1`, envID, serviceName, digest, initial, versionID)
 	}
 
 	var maxRev int
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(revision), 0) FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2`, envID, serviceName).Scan(&maxRev); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(revision), 0) FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name=$2`, envID, serviceName).Scan(&maxRev); err != nil {
 		return ManifestRevision{}, false, err
 	}
 	nextRev := maxRev + 1
 	id := store.UID()
 	summary := fmt.Sprintf("产品版本 %s 基线容器清单提议（待环境确认）", versionStr)
 	rev, err := scanManifestRevision(tx.QueryRowContext(ctx, `INSERT INTO delivery_k8s_manifest_revisions(
- id, env_id, service_name, revision, status, content, content_sha256, source_kind, source_version_id, source_version, summary, created_by
+ id, environment_id, service_name, revision, status, content, content_sha256, source_kind, source_version_id, source_version, summary, created_by
 ) VALUES($1,$2,$3,$4,'pending',$5,$6,'version_baseline',$7,$8,$9,$10)
 RETURNING `+manifestRevisionCols,
 		id, envID, serviceName, nextRev, content, digest, versionID, versionStr, summary, actorID))
@@ -787,13 +787,13 @@ func syncVersionProposals(ctx context.Context, db *sql.DB, envID string, pv vers
 }
 
 func proposalTargets(ctx context.Context, db *sql.DB, envID, product string, services []string) (map[string][]string, error) {
-	rows, err := db.QueryContext(ctx, `SELECT service_name,env_id FROM (
- SELECT service_name,env_id FROM delivery_site_service_bindings WHERE product=$1 AND service_name=ANY($2::text[])
+	rows, err := db.QueryContext(ctx, `SELECT service_name,environment_id FROM (
+ SELECT service_name,environment_id FROM delivery_site_service_bindings WHERE product=$1 AND service_name=ANY($2::text[])
  UNION
- SELECT r.service_name,r.env_id FROM delivery_k8s_manifest_revisions r
+ SELECT r.service_name,r.environment_id FROM delivery_k8s_manifest_revisions r
   LEFT JOIN delivery_product_versions v ON v.id=r.source_version_id
   WHERE r.service_name=ANY($2::text[]) AND (r.source_version_id='' OR v.product=$1)
-) t WHERE ($3='' OR env_id=$3) AND env_id<>'' ORDER BY service_name,env_id`, product, pq.Array(services), envID)
+) t WHERE ($3='' OR environment_id=$3) AND environment_id<>'' ORDER BY service_name,environment_id`, product, pq.Array(services), envID)
 	if err != nil {
 		return nil, err
 	}
@@ -822,7 +822,7 @@ func AdoptRevision(ctx context.Context, db *sql.DB, envID, serviceName, revision
 		return ManifestRevision{}, err
 	}
 	target, err := scanManifestRevision(tx.QueryRowContext(ctx, `SELECT `+manifestRevisionCols+`
-FROM delivery_k8s_manifest_revisions WHERE id=$1 AND env_id=$2 AND service_name=$3 FOR UPDATE`,
+FROM delivery_k8s_manifest_revisions WHERE id=$1 AND environment_id=$2 AND service_name=$3 FOR UPDATE`,
 		revisionID, envID, serviceName))
 	if err != nil {
 		return ManifestRevision{}, err
@@ -835,13 +835,13 @@ FROM delivery_k8s_manifest_revisions WHERE id=$1 AND env_id=$2 AND service_name=
 		return target, nil
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_k8s_manifest_revisions
- SET status='superseded' WHERE env_id=$1 AND service_name=$2 AND status='active' AND id<>$3`,
+ SET status='superseded' WHERE environment_id=$1 AND service_name=$2 AND status='active' AND id<>$3`,
 		envID, serviceName, revisionID); err != nil {
 		return ManifestRevision{}, err
 	}
 	updated, err := scanManifestRevision(tx.QueryRowContext(ctx, `UPDATE delivery_k8s_manifest_revisions
  SET status='active', decided_by=$4, decided_at=now()
- WHERE id=$1 AND env_id=$2 AND service_name=$3
+ WHERE id=$1 AND environment_id=$2 AND service_name=$3
  RETURNING `+manifestRevisionCols,
 		revisionID, envID, serviceName, actorID))
 	if err != nil {
@@ -865,7 +865,7 @@ func IgnoreProposal(ctx context.Context, db *sql.DB, envID, serviceName, revisio
 		return ManifestRevision{}, err
 	}
 	target, err := scanManifestRevision(tx.QueryRowContext(ctx, `SELECT `+manifestRevisionCols+`
-FROM delivery_k8s_manifest_revisions WHERE id=$1 AND env_id=$2 AND service_name=$3 FOR UPDATE`,
+FROM delivery_k8s_manifest_revisions WHERE id=$1 AND environment_id=$2 AND service_name=$3 FOR UPDATE`,
 		revisionID, envID, serviceName))
 	if err != nil {
 		return ManifestRevision{}, err
@@ -875,7 +875,7 @@ FROM delivery_k8s_manifest_revisions WHERE id=$1 AND env_id=$2 AND service_name=
 	}
 	updated, err := scanManifestRevision(tx.QueryRowContext(ctx, `UPDATE delivery_k8s_manifest_revisions
  SET status='`+RevisionStatusIgnored+`', decided_by=$4, decided_at=now()
- WHERE id=$1 AND env_id=$2 AND service_name=$3
+ WHERE id=$1 AND environment_id=$2 AND service_name=$3
  RETURNING `+manifestRevisionCols,
 		revisionID, envID, serviceName, actorID))
 	if err != nil {
@@ -899,9 +899,9 @@ func SaveAppliedSnapshot(ctx context.Context, db interface {
 		return err
 	}
 	result, err := db.ExecContext(ctx, `INSERT INTO delivery_k8s_applied_snapshots(
- env_id, service_name, revision_id, render_digest, namespace, rendered_docs, applied_run_id, updated_at
+ environment_id, service_name, revision_id, render_digest, namespace, rendered_docs, applied_run_id, updated_at
 ) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,now())
-ON CONFLICT(env_id, service_name) DO UPDATE SET
+ON CONFLICT(environment_id, service_name) DO UPDATE SET
  revision_id=excluded.revision_id,
  render_digest=excluded.render_digest,
  namespace=excluded.namespace,
@@ -929,8 +929,8 @@ func LoadAppliedSnapshot(ctx context.Context, db *sql.DB, envID, serviceName str
 	}
 	var snap AppliedSnapshot
 	var rawDocs []byte
-	err := db.QueryRowContext(ctx, `SELECT env_id, service_name, revision_id, render_digest, namespace, rendered_docs, applied_run_id, updated_at
-FROM delivery_k8s_applied_snapshots WHERE env_id=$1 AND service_name=$2`, envID, serviceName).Scan(
+	err := db.QueryRowContext(ctx, `SELECT environment_id, service_name, revision_id, render_digest, namespace, rendered_docs, applied_run_id, updated_at
+FROM delivery_k8s_applied_snapshots WHERE environment_id=$1 AND service_name=$2`, envID, serviceName).Scan(
 		&snap.EnvID, &snap.ServiceName, &snap.RevisionID, &snap.RenderDigest, &snap.Namespace, &rawDocs, &snap.AppliedRunID, &snap.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {

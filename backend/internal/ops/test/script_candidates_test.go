@@ -115,9 +115,9 @@ func createUserSession(t *testing.T, h http.Handler, admin *http.Cookie, usernam
 
 func TestOpsScriptCandidatesOpenAPIAndRouteContractOffline(t *testing.T) {
 	doc := app.CollectOpenAPIDocument()
-	item, ok := doc.Paths["/environments/{project}/ops/scripts/candidates"]
+	item, ok := doc.Paths["/environments/{environment}/ops/scripts/candidates"]
 	if !ok {
-		t.Fatal("OpenAPI missing /environments/{project}/ops/scripts/candidates")
+		t.Fatal("OpenAPI missing /environments/{environment}/ops/scripts/candidates")
 	}
 	op, ok := item["get"].(map[string]any)
 	if !ok {
@@ -171,9 +171,8 @@ func TestOpsScriptCandidatesResolutionEdgeCasesPaginationAndRevocationPostgres(t
 
 	// Create second environment envB to verify strict isolation and cross-env cursor rejection.
 	envRec := doScriptReq(t, h, http.MethodPost, "/api/v1/system/environments", map[string]any{
-		"name":          "脚本候选隔离环境",
-		"class":         "staging",
-		"defaultTarget": "staging",
+		"name":  "脚本候选隔离环境",
+		"class": "staging",
 	}, []*http.Cookie{adminSess}, nil)
 	if envRec.Code != http.StatusCreated {
 		t.Fatalf("create envB failed: %d %s", envRec.Code, envRec.Body.String())

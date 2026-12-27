@@ -15,7 +15,7 @@ import (
 	"hiops/internal/httpx"
 )
 
-const Route = "/environments/{project}/deploy/stacks/parameter-preview"
+const Route = "/environments/{environment}/deploy/stacks/parameter-preview"
 
 type StackParameterPreviewRequest struct {
 	TemplateID       string   `json:"templateId" required:"true" label:"模板编号"`

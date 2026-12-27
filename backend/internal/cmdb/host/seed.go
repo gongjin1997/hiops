@@ -81,9 +81,6 @@ func SeedAssetCatalog(ctx context.Context, tx *sql.Tx, project, app, actor strin
 	if err := assignLegacyAccountIDs(ctx, tx, app); err != nil {
 		return false, err
 	}
-	if err := restoreLegacyAssetAccounts(ctx, tx, app); err != nil {
-		return false, err
-	}
 
 	if previous == nil {
 		previous = catalog.Doc{"id": catalog.NewID(true), "appid": app}

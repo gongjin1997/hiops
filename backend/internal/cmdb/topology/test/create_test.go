@@ -21,7 +21,7 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-const topologyCreatePath = "/environments/{project}/cmdb/topology"
+const topologyCreatePath = "/environments/{environment}/cmdb/topology"
 
 func checkTopologyCreateContract(t *testing.T, specs []httpx.RouteSpec, doc openapi.Document) {
 	t.Helper()
@@ -38,7 +38,7 @@ func checkTopologyCreateContract(t *testing.T, specs []httpx.RouteSpec, doc open
 			continue
 		}
 		count++
-		if s.Scope != httpx.ScopeEnvironment || s.EnvParam != "project" || s.Permission != "cmdb.asset:write" || s.Idempotent ||
+		if s.Scope != httpx.ScopeEnvironment || s.Permission != "cmdb.asset:write" || s.Idempotent ||
 			s.Request == nil || s.Response == nil || reflect.TypeOf(s.Request).Name() != req || reflect.TypeOf(s.Response).Name() != res {
 			t.Fatal("wrong topology create registration")
 		}
@@ -52,7 +52,7 @@ func checkTopologyCreateContract(t *testing.T, specs []httpx.RouteSpec, doc open
 	op := doc.Paths[topologyCreatePath]["post"].(definitionDoc)
 	body := op["requestBody"].(definitionDoc)
 	replies := op["responses"].(definitionDoc)
-	if op["operationId"] != "postEnvironmentsProjectCmdbTopology" || body["required"] != true ||
+	if op["operationId"] != "postEnvironmentsEnvironmentCmdbTopology" || body["required"] != true ||
 		ref(body) != "#/components/schemas/"+req || replies["200"] != nil || ref(replies["201"]) != "#/components/schemas/"+res {
 		t.Fatal("wrong request or create response")
 	}
@@ -165,7 +165,7 @@ func TestTopologyCreateCompatibilityPostgres(t *testing.T) {
 				t.Fatal("stored payload differs from 201")
 			}
 			if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events
- WHERE project_id=$1 AND resource_type='cmdb' AND resource_id=$2 AND actor_id=$3
+ WHERE environment_id=$1 AND resource_type='cmdb' AND resource_id=$2 AND actor_id=$3
  AND action='cmdb.topology.create' AND outcome='success' AND detail->>'name'=$4`, h.EnvID, id, uid, tc.name).Scan(&audits); err != nil || audits != 1 {
 				t.Fatal("expected one matching create audit")
 			}

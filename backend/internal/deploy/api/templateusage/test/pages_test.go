@@ -190,7 +190,7 @@ func TestDeployPagingAccessPostgres(t *testing.T) {
 			}
 		}
 	}
-	fixture(t, h.DB, `DELETE FROM iam_memberships WHERE project_id=$1 AND user_id='page-viewer'`, h.EnvID)
+	fixture(t, h.DB, `DELETE FROM iam_memberships WHERE environment_id=$1 AND user_id='page-viewer'`, h.EnvID)
 	for _, endpoint := range []string{path(h), runGroupPath(h)} {
 		read(t, viewer, endpoint+"?page=2&pageSize=1", 404)
 	}
@@ -313,12 +313,12 @@ func TestDeployPagingContractPostgres(t *testing.T) {
 	h.API("GET", "/api/v1/openapi.json", nil, 200, &live)
 	offline, specs := app.CollectOpenAPIWithSpecs()
 	for path, schema := range map[string]string{"templates": "DeployTemplateList", "run-groups": "DeployRunGroupList"} {
-		route := "/environments/{project}/deploy/" + path
+		route := "/environments/{environment}/deploy/" + path
 		n := 0
 		for _, spec := range specs {
 			if spec.Pattern == route && spec.Method == "GET" {
 				n++
-				if spec.Scope != httpx.ScopeEnvironment || spec.Permission != "deploy.template:read" || spec.EnvParam != "project" {
+				if spec.Scope != httpx.ScopeEnvironment || spec.Permission != "deploy.template:read" {
 					t.Fatal("route authorization changed")
 				}
 			}

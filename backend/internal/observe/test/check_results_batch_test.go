@@ -13,11 +13,10 @@ import (
 
 func checkResultDB(t testing.TB) *sql.DB {
 	t.Helper()
-	db := testkit.Postgres(t)
+	db := testkit.Platform(t)
 	if _, err := db.ExecContext(t.Context(), `
- CREATE TABLE projects(id text PRIMARY KEY);
- INSERT INTO projects VALUES ('env');`+observe.ServiceCheckSchema+`
- INSERT INTO observe_check_runs(id,project_id,trigger_type,status) VALUES('run','env','periodic','running')`); err != nil {
+ INSERT INTO env_environments(id,name) VALUES('env','env');
+ INSERT INTO observe_check_runs(id,environment_id,trigger_type,status) VALUES('run','env','periodic','running')`); err != nil {
 		t.Fatal(err)
 	}
 	return db

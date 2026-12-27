@@ -2,6 +2,7 @@ package execution_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,22 +11,22 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/audit"
 	"hiops/internal/execution"
 	"hiops/internal/testkit"
 )
 
-const executionFixtureSchema = execution.Schema + `
- CREATE TABLE env_environments (id text PRIMARY KEY, name text NOT NULL, environment_class text NOT NULL);
- INSERT INTO env_environments VALUES ('main', '演练环境', 'staging');
- CREATE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'immutable'; END $$;` + audit.UnifiedAuditSchema + audit.SignKeyIDSchema
+func admissionDB(t testing.TB) (*sql.DB, string) {
+	t.Helper()
+	db, dsn := testkit.PlatformDSN(t)
+	if _, err := db.ExecContext(t.Context(), "INSERT INTO env_environments(id,name,environment_class) VALUES ('main','演练环境','staging')"); err != nil {
+		t.Fatal(err)
+	}
+	return db, dsn
+}
 
 func admissionService(t testing.TB) *execution.Service {
 	t.Helper()
-	db := testkit.Postgres(t)
-	if _, err := db.ExecContext(t.Context(), executionFixtureSchema); err != nil {
-		t.Fatal(err)
-	}
+	db, _ := admissionDB(t)
 	s := execution.NewService(execution.Options{DB: db})
 	s.Registry.MustRegister(&customProbeExecutor{typ: "admissionProbe", hosts: true})
 	return s
@@ -208,7 +209,7 @@ func TestTargetLockBatchWaitsForConcurrentOwnerPostgres(t *testing.T) {
 				}
 			}
 			var owned int
-			if err := waiter.QueryRowContext(ctx, `SELECT count(*) FROM exec_target_locks WHERE env_id=$1 AND run_id='new'`, key.EnvID).Scan(&owned); err != nil {
+			if err := waiter.QueryRowContext(ctx, `SELECT count(*) FROM exec_target_locks WHERE environment_id=$1 AND run_id='new'`, key.EnvID).Scan(&owned); err != nil {
 				t.Fatal(err)
 			}
 			if commit && owned != 0 || !commit && owned != 2 {

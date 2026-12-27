@@ -9,26 +9,24 @@ const (
 )
 
 type EnrollRecord struct {
-	ID          string    `json:"id"`
-	NodeID      string    `json:"nodeId"`
-	Name        string    `json:"name"`
-	Address     string    `json:"address"`
-	Environment string    `json:"environment"`
-	Status      string    `json:"status"`
-	ExpiresAt   time.Time `json:"expiresAt"`
-	Token       string    `json:"token,omitempty" readOnly:"true"`
+	ID        string    `json:"id"`
+	NodeID    string    `json:"nodeId"`
+	Name      string    `json:"name"`
+	Address   string    `json:"address"`
+	Status    string    `json:"status"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	Token     string    `json:"token,omitempty" readOnly:"true"`
 }
 
 type EnrollTicket struct {
-	Version     int       `json:"version"`
-	Server      string    `json:"server"`
-	ID          string    `json:"id"`
-	NodeID      string    `json:"nodeId"`
-	Name        string    `json:"name"`
-	Address     string    `json:"address"`
-	Environment string    `json:"environment"`
-	ExpiresAt   time.Time `json:"expiresAt"`
-	Token       string    `json:"token"`
+	Version   int       `json:"version"`
+	Server    string    `json:"server"`
+	ID        string    `json:"id"`
+	NodeID    string    `json:"nodeId"`
+	Name      string    `json:"name"`
+	Address   string    `json:"address"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	Token     string    `json:"token"`
 }
 
 type EnrollClaim struct {

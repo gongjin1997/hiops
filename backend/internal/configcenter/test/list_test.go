@@ -97,7 +97,7 @@ func TestConfigListFiltersAndScopePostgres(t *testing.T) {
 func TestConfigListOpenAPI(t *testing.T) {
 	doc := app.CollectOpenAPIDocument()
 	for route, model := range map[string]string{"items": "ConfigItemListResponse", "labels": "ConfigLabelListResponse"} {
-		op := doc.Paths["/environments/{project}/config-center/"+route]["get"].(map[string]any)
+		op := doc.Paths["/environments/{environment}/config-center/"+route]["get"].(map[string]any)
 		ok := op["responses"].(map[string]any)["200"].(map[string]any)
 		content := ok["content"].(map[string]any)["application/json"].(map[string]any)
 		if got := content["schema"].(map[string]any)["$ref"]; got != "#/components/schemas/"+model {

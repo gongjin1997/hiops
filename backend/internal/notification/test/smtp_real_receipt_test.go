@@ -357,7 +357,7 @@ func TestNotificationU03OwnershipBindingAndLocalRealReceiptsPostgres(t *testing.
 
 	// Add an environment admin user (manage level) to verify full RBAC matrix on schedule bindings.
 	f.exec(`INSERT INTO iam_users(id,username,name,password_hash) VALUES('envadmin','envadmin','环境管理员','fixture');
- INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES('main','envadmin','admin','manage')`)
+ INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','envadmin','admin','manage')`)
 	f.exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,'envadmin',clock_timestamp()+interval '1 hour')`, store.TokenDigest("fixture-envadmin"))
 
 	// Configure site metadata & external URL so rendered links and site footer are verified end-to-end.
@@ -748,19 +748,19 @@ func TestNotificationSMTPModesErrorsPolicyAndKeyringPostgres(t *testing.T) {
 
 	// Keyring rotation from k1 -> k2 must re-encrypt SMTP target & password seamlessly.
 	k1, k2 := strings.Repeat("38", 32), strings.Repeat("4c", 32)
-	both, err := keyring.New("k2", map[string]string{"k1": k1, "k2": k2}, "k1")
+	both, err := keyring.New("k2", map[string]string{"k1": k1, "k2": k2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = rotate.RotateAll(t.Context(), f.s.DB, both, 2); err != nil {
 		t.Fatal(err)
 	}
-	fresh, err := keyring.New("k2", map[string]string{"k2": k2}, "")
+	fresh, err := keyring.New("k2", map[string]string{"k2": k2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	report, err := rotate.VerifyAll(t.Context(), f.s.DB, fresh)
-	if err != nil || report.FailedCount != 0 || report.LegacyCount != 0 {
+	if err != nil || !report.OK() || report.Old != 0 {
 		t.Fatalf("smtp keyring verify failed: %+v err=%v", report, err)
 	}
 	var plainSigningIsNull bool

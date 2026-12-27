@@ -51,7 +51,7 @@ func TestHostRecoveryHistoryAndStaleRevisionPG16(t *testing.T) {
 			Revision         int
 		}
 		var raw []byte
-		err := h.DB.QueryRow(`SELECT detail FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action=$3 ORDER BY id DESC LIMIT 1`, h.EnvID, v.ID, c.action).Scan(&raw)
+		err := h.DB.QueryRow(`SELECT detail FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action=$3 ORDER BY id DESC LIMIT 1`, h.EnvID, v.ID, c.action).Scan(&raw)
 		if err != nil || json.Unmarshal(raw, &details) != nil || details.From != c.from || details.To != c.to || details.Revision != i+2 || details.Reason != c.reason {
 			t.Errorf("missing authoritative transition %d", i+2)
 		}
@@ -163,7 +163,7 @@ func TestHostUsageIdempotencyAndIdentityPG16(t *testing.T) {
 	}
 	for action, actor := range map[string]string{"cmdb.host.usage.register": aID, "cmdb.host.usage.return": bID} {
 		var n int
-		if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND detail->>'hostId'=$3 AND actor_id=$4 AND action=$5`, h.EnvID, first.ID, v.ID, actor, action).Scan(&n); err != nil || n != 1 {
+		if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND detail->>'hostId'=$3 AND actor_id=$4 AND action=$5`, h.EnvID, first.ID, v.ID, actor, action).Scan(&n); err != nil || n != 1 {
 			t.Fatal("expected one audit per operation", action)
 		}
 	}
@@ -171,11 +171,11 @@ func TestHostUsageIdempotencyAndIdentityPG16(t *testing.T) {
 		t.Fatal("duplicate records")
 	}
 	var returnedBy sql.NullString
-	if err := h.DB.QueryRow(`SELECT actor FROM approval_resource_requests WHERE project_id=$1 AND id=$2`, h.EnvID, first.ID).Scan(&returnedBy); err != nil || returnedBy.String != bID {
+	if err := h.DB.QueryRow(`SELECT actor FROM approval_resource_requests WHERE environment_id=$1 AND id=$2`, h.EnvID, first.ID).Scan(&returnedBy); err != nil || returnedBy.String != bID {
 		t.Fatal("wrong return operator")
 	}
 	// Historical pending records also prevent a new exclusive registration.
-	if _, err := h.DB.Exec(`INSERT INTO approval_resource_requests(project_id,id,asset_id,asset_name,requester,purpose,state,actor,reason)
+	if _, err := h.DB.Exec(`INSERT INTO approval_resource_requests(environment_id,id,asset_id,asset_name,requester,purpose,state,actor,reason)
  VALUES($1,$2,$3,'usage-qa',$4,'历史申请','requested',$4,'历史申请')`, h.EnvID, store.UID(), v.ID, aID); err != nil {
 		t.Fatal(err)
 	}

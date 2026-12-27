@@ -1,4 +1,4 @@
-import { readCandidates, type CandidateField } from '@/domain/EnvironmentCandidate/api'
+import { readApplications } from '@/domain/ApplicationSelect/api'
 import { envApi } from '@/lib/env'
 import { api, enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
@@ -27,12 +27,11 @@ function unique<T>(items: T[], key: (t: T) => string) {
   return items
 }
 
-async function list<T>(env: string, path: string, signal: AbortSignal, environment?: string) {
+async function list<T>(env: string, path: string, signal: AbortSignal) {
   const data = await api.get<(T & Scoped)[] | (Scoped & { items: (T & Scoped)[] })>(
     envApi(env, path),
     {
       signal,
-      query: { environment },
       expectedStatus: 200,
       headers: { 'Cache-Control': 'no-store' },
       get skipAuthRedirect() {
@@ -50,12 +49,12 @@ async function list<T>(env: string, path: string, signal: AbortSignal, environme
   return rows
 }
 
-async function choices(env: string, field: CandidateField, signal: AbortSignal) {
+async function applications(env: string, signal: AbortSignal) {
   const items: { id: string; name: string }[] = []
   const seen = new Set<string>()
   let cursor = ''
   do {
-    const page = await readCandidates(env, field, '', cursor, signal)
+    const page = await readApplications(env, '', cursor, signal)
     if (!Array.isArray(page?.items) || signal.aborted || !belongs(page as Scoped, env))
       throw new Error(L.unavailable)
     for (const row of page.items) {
@@ -75,17 +74,15 @@ async function choices(env: string, field: CandidateField, signal: AbortSignal) 
 export async function versions(
   env: string,
   file: string,
-  target: string,
   signal: AbortSignal,
   application?: string,
 ) {
-  if (!validId(file) || !validId(target)) throw new Error(L.invalid)
+  if (!validId(file)) throw new Error(L.invalid)
   const rows = await list<Version>(env, '/configs/' + enc(file) + '/versions', signal)
   return unique(
     rows.map((r) => {
       if (
         r.id !== file ||
-        r.environment !== target ||
         applicationOf(r) !== application ||
         !Number.isSafeInteger(r.version) ||
         r.version < 1 ||
@@ -95,7 +92,6 @@ export async function versions(
       return {
         id: r.id,
         name: r.name,
-        environment: r.environment,
         application,
         version: r.version,
         versionId: r.versionId,
@@ -106,9 +102,8 @@ export async function versions(
 }
 
 export async function sources(env: string, signal: AbortSignal) {
-  const [apps, targets, raw] = await Promise.all([
-    choices(env, 'application', signal),
-    choices(env, 'environment', signal),
+  const [apps, raw] = await Promise.all([
+    applications(env, signal),
     list<ArtifactOpt>(env, '/artifacts', signal),
   ])
   const artifacts = unique(
@@ -118,25 +113,19 @@ export async function sources(env: string, signal: AbortSignal) {
     }),
     (r) => r.id,
   )
-  return { apps, targets, artifacts }
+  return { apps, artifacts }
 }
 
-export async function inputs(
-  env: string,
-  target: string,
-  signal: AbortSignal,
-  application?: string,
-) {
+export async function inputs(env: string, signal: AbortSignal, application?: string) {
   const [raw, files] = await Promise.all([
-    list<NodeOpt & { retiredAt?: string }>(env, '/nodes', signal, target),
-    list<ConfigOpt & Ownership>(env, '/configs', signal, target),
+    list<NodeOpt & { retiredAt?: string }>(env, '/nodes', signal),
+    list<ConfigOpt & Ownership>(env, '/configs', signal),
   ])
   const nodes = unique(
     raw
       .filter(
         (n) =>
           n.projectId === env &&
-          n.environment === target &&
           !n.disabledAt &&
           !n.retiredAt &&
           !n.releaseBlockedReason &&
@@ -145,18 +134,14 @@ export async function inputs(
       .map((n) => ({ id: n.id, name: n.name, ...(n.maintenance ? { maintenance: true } : {}) })),
     (r) => r.id,
   )
-  const configs = unique(files, (f) => f.id).filter(
-    (f) =>
-      f.environment === target &&
-      (application ? eligible(f, application, target) : applicationOf(f) === undefined),
+  const configs = unique(files, (f) => f.id).filter((f) =>
+    application ? eligible(f, application) : applicationOf(f) === undefined,
   )
   const history: Awaited<ReturnType<typeof versions>> = []
   for (let i = 0; i < configs.length; i += 4) {
     if (signal.aborted) throw new Error(L.unavailable)
     const batch = await Promise.all(
-      configs
-        .slice(i, i + 4)
-        .map((file) => versions(env, file.id, target, signal, file.application)),
+      configs.slice(i, i + 4).map((file) => versions(env, file.id, signal, file.application)),
     )
     history.push(...batch.flat())
   }
@@ -169,12 +154,9 @@ export function validRelease(r: ReleaseInput, base: Sources, data: Inputs) {
   const ids = new Set(data.nodes.map((n) => n.id))
   return (
     base.apps.some((a) => a.id === r.application) &&
-    base.targets.some((t) => t.id === r.environment) &&
     base.artifacts.some((a) => a.id === r.artifactId) &&
     (!r.configVersionId ||
-      data.history.some(
-        (v) => v.versionId === r.configVersionId && eligible(v, r.application, r.environment),
-      )) &&
+      data.history.some((v) => v.versionId === r.configVersionId && eligible(v, r.application))) &&
     r.nodeIds.every((id) => ids.has(id))
   )
 }

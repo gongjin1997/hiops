@@ -30,7 +30,6 @@ type Profile struct {
 	NodeID      string `json:"nodeId"`
 	Name        string `json:"name"`
 	Address     string `json:"address"`
-	Environment string `json:"environment"`
 	Credential  string `json:"credential"`
 	AgentSHA256 string `json:"agentSHA256"`
 	AllowHTTP   bool   `json:"allowHTTP,omitempty"`
@@ -107,7 +106,7 @@ func readTicket(name string, stdin io.Reader, allowHTTP bool) (agentproto.Enroll
 	if err != nil {
 		return t, err
 	}
-	if t.Version != 1 || !transport.SafeComponent(t.ID, 128) || !transport.SafeComponent(t.NodeID, 128) || !transport.SafeComponent(t.Name, 253) || !transport.SafeComponent(t.Environment, 128) || t.ExpiresAt.IsZero() || len(t.Token) < 32 || len(t.Token) > 512 || strings.IndexFunc(t.Token, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
+	if t.Version != 1 || !transport.SafeComponent(t.ID, 128) || !transport.SafeComponent(t.NodeID, 128) || !transport.SafeComponent(t.Name, 253) || t.ExpiresAt.IsZero() || len(t.Token) < 32 || len(t.Token) > 512 || strings.IndexFunc(t.Token, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
 		return t, errors.New("接入文件缺少节点、有效期或一次性凭证")
 	}
 	if _, err = netip.ParseAddr(t.Address); err != nil {
@@ -168,7 +167,7 @@ func newEnrollmentProfile(t agentproto.EnrollTicket, digest string, allowHTTP bo
 	if _, err := rand.Read(private); err != nil {
 		return Profile{}, err
 	}
-	return Profile{Version: 1, Server: t.Server, ID: t.ID, NodeID: t.NodeID, Name: t.Name, Address: t.Address, Environment: t.Environment, Credential: hex.EncodeToString(private), AgentSHA256: digest, AllowHTTP: allowHTTP, Phase: "prepared"}, nil
+	return Profile{Version: 1, Server: t.Server, ID: t.ID, NodeID: t.NodeID, Name: t.Name, Address: t.Address, Credential: hex.EncodeToString(private), AgentSHA256: digest, AllowHTTP: allowHTTP, Phase: "prepared"}, nil
 }
 func ReadProfile(dir string) (Profile, error) {
 	var p Profile
@@ -179,7 +178,7 @@ func ReadProfile(dir string) (Profile, error) {
 	if err = decodeEnrollmentJSON(raw, &p); err != nil {
 		return p, err
 	}
-	if p.Version != 1 || !transport.SafeComponent(p.ID, 128) || !transport.SafeComponent(p.NodeID, 128) || !transport.SafeComponent(p.Name, 253) || !transport.SafeComponent(p.Environment, 128) || !transport.LowercaseDigest(p.Credential) || !transport.LowercaseDigest(p.AgentSHA256) || p.Phase != "prepared" && p.Phase != "claimed" && p.Phase != "online" {
+	if p.Version != 1 || !transport.SafeComponent(p.ID, 128) || !transport.SafeComponent(p.NodeID, 128) || !transport.SafeComponent(p.Name, 253) || !transport.LowercaseDigest(p.Credential) || !transport.LowercaseDigest(p.AgentSHA256) || p.Phase != "prepared" && p.Phase != "claimed" && p.Phase != "online" {
 		return p, errors.New("节点接入状态无效")
 	}
 	if _, err = Origin(p.Server, p.AllowHTTP); err != nil {
@@ -222,7 +221,7 @@ func writeEnrollmentFile(dir, name string, data []byte, mode os.FileMode) error 
 func matchEnrollmentRecord(p Profile, r agentproto.EnrollRecord) error {
 	ip1, e1 := netip.ParseAddr(p.Address)
 	ip2, e2 := netip.ParseAddr(r.Address)
-	if r.ID != p.ID || r.NodeID != p.NodeID || r.Name != p.Name || r.Environment != p.Environment || e1 != nil || e2 != nil || ip1.Unmap() != ip2.Unmap() {
+	if r.ID != p.ID || r.NodeID != p.NodeID || r.Name != p.Name || e1 != nil || e2 != nil || ip1.Unmap() != ip2.Unmap() {
 		return errors.New("平台返回的接入回执与登记主机不一致")
 	}
 	return nil

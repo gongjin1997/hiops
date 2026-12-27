@@ -50,8 +50,8 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 		hostIP    = "192.0.2.151"
 		nodeToken = "agent-reg-flow-secret-token"
 	)
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
- VALUES($1,'main',$2,'staging',$3,$4)`, nodeID, hostName, hostIP, tokenDigest(nodeToken)); err != nil {
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ VALUES($1,'main',$2,$3,$4)`, nodeID, hostName, hostIP, tokenDigest(nodeToken)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -187,7 +187,7 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 		Revision:   99,
 		IssuedAt:   time.Now().UTC(),
 		Scripts: []agentproto.SignedScriptEntry{
-			{ScriptID: "evil", ScriptName: "evil", Application: "main", ScriptType: "shell", Content: "echo pwned\n"},
+			{ScriptID: "evil", ScriptName: "evil", ScriptType: "shell", Content: "echo pwned\n"},
 		},
 	}
 	if err := agentproto.SignScriptRegistry(&forgedBundle, forgedMac.Sum(nil)); err != nil {
@@ -209,7 +209,6 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 			{
 				ScriptID:    created.ID,
 				ScriptName:  created.Name,
-				Application: "main",
 				Environment: "staging",
 				ExecuteUser: currentUser.Username,
 				ScriptType:  "shell",
@@ -357,8 +356,8 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 		hostIP    = "192.0.2.155"
 		nodeToken = "agent-guard-secret-token-1234"
 	)
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
- VALUES($1,'main',$2,'staging',$3,$4)`, nodeID, hostName, hostIP, tokenDigest(nodeToken)); err != nil {
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ VALUES($1,'main',$2,$3,$4)`, nodeID, hostName, hostIP, tokenDigest(nodeToken)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -555,15 +554,15 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 	}
 
 	// 1. One host has hiops-agent, the other is only a registered asset.
-	execSQL(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
- VALUES($1,'main',$2,$3,'staging',$4)`, agentNodeID, agentHost, agentIP, tokenDigest(agentToken))
+	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ VALUES($1,'main',$2,$3,$4)`, agentNodeID, agentHost, agentIP, tokenDigest(agentToken))
 	seedHostAsset(t, s, "main", "asset-unified-bare", bareHost, bareIP)
 
 	// Seed an approved script in ops_script_t with matching SHA-256 digest and synced node cache.
 	scriptDigest := releaseHash([]byte(scriptBody))
 	execSQL(`INSERT INTO ops_scripts(id,appid,script_name,script_desc,type,content,sha256,parameters,grade,script_status,created_by,created_date,approved_by,approved_at)
  VALUES($1,'main','统一重启脚本','测试','shell',$2,$3,'[]','1','approved','initial-admin',now(),'initial-admin',now())`, scriptID, scriptBody, scriptDigest)
-	execSQL(`INSERT INTO ops_node_script_sync(node_id,project_id,node_name,synced_revision,synced_digests)
+	execSQL(`INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests)
  VALUES($1,'main',$2,1,jsonb_build_array($3::text))`, agentNodeID, agentHost, scriptDigest)
 
 	// 2. The target without hiops-agent ends as failed and says why; nothing is queued for it.
@@ -575,22 +574,6 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 	var targets int
 	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM ops_basic_targets`).Scan(&targets); err != nil || targets != 0 {
 		t.Fatalf("a refused target must queue nothing, got %d %v", targets, err)
-	}
-
-	// A target left by the retired Salt channel has no node and ends as failed once its job is overdue.
-	execSQL(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by)
- VALUES('old-salt-job','old','main','runscript','running','{}',300,0,'initial-admin','initial-admin')`)
-	execSQL(`INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second) VALUES('old-salt-task','old-salt-job','running','runscript',1,300)`)
-	execSQL(`INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
- VALUES('old-salt-job','runscript','{}','initial-admin','old-salt',now()-interval '1 minute')`)
-	execSQL(`INSERT INTO ops_basic_targets(id,job,task,node_name,address,environment,ordinal,status)
- VALUES('old-salt-target','old-salt-job','old-salt-task',$1,$2,'staging',1,'running')`, bareHost, bareIP)
-	if _, err := s.SchedulerRunner().DrainKindForTest(ctx, ops.KindExpireJobs, 5); err != nil {
-		t.Fatal(err)
-	}
-	var oldJob, oldTarget string
-	if err := envDB.QueryRowContext(ctx, `SELECT j.status,t.status FROM ops_jobs j JOIN ops_basic_targets t ON t.job=j.job_oid WHERE j.job_oid='old-salt-job'`).Scan(&oldJob, &oldTarget); err != nil || oldTarget != "fail" || oldJob == "running" {
-		t.Fatalf("an overdue Salt target must be closed, got job=%s target=%s %v", oldJob, oldTarget, err)
 	}
 }
 
@@ -651,21 +634,21 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
  VALUES('exec-ops-1','巡检脚本作业','main','runscript','success','{}',60,0,'initial-admin','initial-admin',$1,$1,$1)`, tOld)
 	execSQL(`INSERT INTO ops_job_logs(id,job_oid,running_log,created_date,created_by)
  VALUES('exec-ops-1','exec-ops-1','[{"taskType":"done","message":"ok"}]',$1,'initial-admin')`, tOld)
-	execSQL(`INSERT INTO exec_runs(id,env_id,kind,source_ref,status,actor,started_at,finished_at) VALUES('exec-stack-1','main','template','pay-template','failed','initial-admin',$1,$1)`, tMid)
-	execSQL(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
+	execSQL(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status,actor,started_at,finished_at) VALUES('exec-stack-1','main','template','pay-template','failed','initial-admin',$1,$1)`, tMid)
+	execSQL(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
  VALUES('exec-art-1','main','main','release','billing-svc','1.2.3','billing.bin',$1,octet_length($2::bytea),'inline','inline://exec-art-1','Release',$2::bytea)`, releaseHash(bodyBytes), bodyBytes)
-	execSQL(`INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version)
- VALUES('exec-cfg-1','main','main','staging','staging','billing.conf','release',1),
-       ('exec-cfg-prod','main','main','production','production','billing-prod.conf','release',1)`)
+	execSQL(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version)
+ VALUES('exec-cfg-1','main','main','staging','billing.conf','release',1),
+       ('exec-cfg-prod','main','main','production','billing-prod.conf','release',1)`)
 	execSQL(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
  VALUES('exec-cfg-1',1,'exec-cfgv-1',convert_to('PORT=8080','UTF8'),'utf8'),
        ('exec-cfg-prod',1,'exec-cfgv-prod',convert_to('PORT=8443','UTF8'),'utf8')`)
-	execSQL(`INSERT INTO release_records(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,requested_by,request_hash,created_at)
- VALUES('exec-rel-1','main','账单灰度发布','billing-svc','staging','exec-art-1','billing-svc','1.2.3','billing.bin',$1,octet_length($2::bytea),'exec-cfgv-1','PORT=8080',$1,'running','deploy','initial-admin','exec-rel-hash',$3)`, releaseHash(bodyBytes), bodyBytes, tNew)
-	execSQL(`INSERT INTO exec_runs(id,env_id,kind,source_ref,status,actor,started_at,finished_at) VALUES('exec-eng-1','main','delivery_plan','核心交付工程','failed','initial-admin',$1,$1)`, tNew)
-	execSQL(`INSERT INTO flow_templates(project_id,id,name,revision) VALUES('main','exec-flow-tpl','夜间编排',1)`)
-	execSQL(`INSERT INTO flow_versions(project_id,template,revision,spec) VALUES('main','exec-flow-tpl',1,'{"name":"夜间编排","steps":[]}'::jsonb)`)
-	execSQL(`INSERT INTO flow_runs(project_id,id,template,revision,owner_id,state,intent_key,fingerprint,created_at)
+	execSQL(`INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,requested_by,request_hash,created_at)
+ VALUES('exec-rel-1','main','账单灰度发布','billing-svc','exec-art-1','billing-svc','1.2.3','billing.bin',$1,octet_length($2::bytea),'exec-cfgv-1','PORT=8080',$1,'running','deploy','initial-admin','exec-rel-hash',$3)`, releaseHash(bodyBytes), bodyBytes, tNew)
+	execSQL(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status,actor,started_at,finished_at) VALUES('exec-eng-1','main','delivery_plan','核心交付工程','failed','initial-admin',$1,$1)`, tNew)
+	execSQL(`INSERT INTO flow_templates(environment_id,id,name,revision) VALUES('main','exec-flow-tpl','夜间编排',1)`)
+	execSQL(`INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES('main','exec-flow-tpl',1,'{"name":"夜间编排","steps":[]}'::jsonb)`)
+	execSQL(`INSERT INTO flow_runs(environment_id,id,template,revision,owner_id,state,intent_key,fingerprint,created_at)
  VALUES('main','exec-flow-1','exec-flow-tpl',1,'initial-admin','succeeded','ik-exec-1','fp-exec-1',$1)`, tNew)
 
 	var allExec struct {
@@ -729,7 +712,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
  ('cmdb_host_t','exec-host-10','{"id":"exec-host-10","host_name":"web-10","host_innerip":"10.9.0.10"}')`)
 	execSQL(`INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date) VALUES('exec-ops-1-t','exec-ops-1','success','runscript',1,60,$1)`, tOld)
 	execSQL(`INSERT INTO ops_task_hosts(task_oid,host_name) VALUES('exec-ops-1-t','web-10')`)
-	execSQL(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('exec-node-1','main','web-1','staging','10.9.0.1','')`)
+	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('exec-node-1','main','web-1','10.9.0.1','')`)
 	execSQL(`INSERT INTO release_tasks(id,release_id,node_id,node_name) VALUES('exec-rel-1-t','exec-rel-1','exec-node-1','web-1')`)
 	for host, want := range map[string]string{"exec-host-1": "exec-rel-1", "exec-host-10": "exec-ops-1"} {
 		var onHost struct {
@@ -768,15 +751,13 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	// =========================================================================
 	// 2. Direct Deploy Paths
 	// =========================================================================
-	execSQL(`INSERT INTO env_targets(project_id,slug,name,protected) VALUES('main','production','生产',true)
- ON CONFLICT(project_id,slug) DO UPDATE SET protected=true`)
-	execSQL(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES
-  ('p409-prod-node','main','prod-host-01','production','10.49.0.10',$1,now()),
-  ('p409-stg-node','main','stg-host-01','staging','10.49.0.20',$2,now())`, releaseHash([]byte("tok-prod-p409")), releaseHash([]byte("tok-stg-p409")))
+	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES
+  ('p409-prod-node','main','prod-host-01','10.49.0.10',$1,now()),
+  ('p409-stg-node','main','stg-host-01','10.49.0.20',$2,now())`, releaseHash([]byte("tok-prod-p409")), releaseHash([]byte("tok-stg-p409")))
 
 	// Path 1 (Release): direct release targeting "production" succeeds without a change plan.
 	relOK := doJSON("POST", "/api/v1/environments/main/releases", map[string]any{
-		"name": "direct-prod-release", "application": "billing-svc", "environment": "production",
+		"name": "direct-prod-release", "application": "billing-svc",
 		"artifactId": "exec-art-1", "configVersionId": "exec-cfgv-prod", "nodeIds": []string{"p409-prod-node"},
 	}, opCookie, map[string]string{"Idempotency-Key": "p409-prod-direct-rel"})
 	if relOK.Code != 201 {
@@ -801,13 +782,13 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 
 	// Seed an approved script and a file in the software repository.
 	const approvedScript = "echo p409-approved-ok"
-	execSQL(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
+	execSQL(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
  VALUES('p409-file','main','main','release','demo-config','1','demo.cfg',$1,5,'inline','inline://p409-file','Release','cfg=1')`, releaseHash([]byte("cfg=1")))
 	approvedDigest := releaseHash([]byte(approvedScript))
 	execSQL(`INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,created_by,created_date,approved_by,approved_at)
  VALUES('p409-script-1','main','p409-ok','shell',$1,$2,'approved','initial-admin',now(),'initial-admin',now())`, approvedScript, approvedDigest)
-	execSQL(`INSERT INTO ops_node_script_sync(node_id,project_id,node_name,synced_revision,synced_digests)
- SELECT id, project_id, name, 1, jsonb_build_array($1::text) FROM node_agents WHERE project_id='main'`, approvedDigest)
+	execSQL(`INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests)
+ SELECT id, environment_id, name, 1, jsonb_build_array($1::text) FROM node_agents WHERE environment_id='main'`, approvedDigest)
 
 	// Send a file, collect a file, run a command: nobody has to approve them.
 	current := s.Handler(nil)
@@ -860,7 +841,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}
 }
 
-func TestProtectedTargetActualHostEnforcementOnReleasesAndFlows(t *testing.T) {
+func TestDisabledHostsRefusedOnReleasesAndFlows(t *testing.T) {
 	s, h := projectionServer(t, Options{
 		Delivery: wire.Options{CredentialKey: strings.Repeat("51", 32)},
 	})
@@ -900,41 +881,34 @@ func TestProtectedTargetActualHostEnforcementOnReleasesAndFlows(t *testing.T) {
 		}
 	}
 
-	// Environment main has the unprotected default target "staging" and the protected target "production".
-	execSQL(`UPDATE env_environments SET environment_default_target='staging', default_target_protected=false WHERE id='main'`)
-	execSQL(`INSERT INTO env_targets(project_id,slug,name,protected) VALUES
-	  ('main','staging','预发布',false),
-	  ('main','production','生产',true)
-	 ON CONFLICT(project_id,slug) DO UPDATE SET protected=excluded.protected`)
-	execSQL(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES
-	  ('p10-prod-node','main','prod-srv-1','production','10.10.1.10',$1,now()),
-	  ('p10-stg-node','main','stg-srv-1','staging','10.10.1.20',$2,now())`, releaseHash([]byte("p10-tok-prod")), releaseHash([]byte("p10-tok-stg")))
-	execSQL(`INSERT INTO env_apps(project_id,slug,name) VALUES('main','pay-svc','支付服务') ON CONFLICT DO NOTHING`)
-	execSQL(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
+	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES
+	  ('p10-prod-node','main','prod-srv-1','10.10.1.10',$1,now()),
+	  ('p10-stg-node','main','stg-srv-1','10.10.1.20',$2,now())`, releaseHash([]byte("p10-tok-prod")), releaseHash([]byte("p10-tok-stg")))
+	execSQL(`INSERT INTO env_apps(environment_id,slug,name) VALUES('main','pay-svc','支付服务') ON CONFLICT DO NOTHING`)
+	execSQL(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
 	 VALUES('p10-art-1','main','main','release','pay-svc','1.0.0','pay.bin',$1,12,'inline','inline://p10-art-1','Release','pay-binary-1')`,
 		releaseHash([]byte("pay-binary-1")))
-	execSQL(`INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES
-	  ('p10-cfg-stg','main','main','staging','staging','app.env','release',1),
-	  ('p10-cfg-prod','main','main','production','production','app.env','release',1)`)
+	execSQL(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES
+	  ('p10-cfg-stg','main','main','staging','app.env','release',1),
+	  ('p10-cfg-prod','main','main','production','app.env','release',1)`)
 	execSQL(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES
 	  ('p10-cfg-stg',1,'p10-cfgv-stg',convert_to('ENV=staging','UTF8'),'utf8'),
 	  ('p10-cfg-prod',1,'p10-cfgv-prod',convert_to('ENV=production','UTF8'),'utf8')`)
 
 	// Seed a disabled node in main to verify that disabled hosts are refused.
-	execSQL(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,disabled_at) VALUES
-	  ('p10-disabled-node','main','disabled-srv-1','staging','10.10.1.30',$1,now())`, releaseHash([]byte("p10-tok-dis")))
+	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,disabled_at) VALUES
+	  ('p10-disabled-node','main','disabled-srv-1','10.10.1.30',$1,now())`, releaseHash([]byte("p10-tok-dis")))
 
-	// 1. Direct production release: succeeds WITHOUT change plan (Migration v157 drops relay_production_change trigger!),
-	// while disabled or foreign host is rejected with 422!
+	// 1. A release goes out directly; one that names a disabled host is refused.
 	relOK := doJSON("POST", "/api/v1/environments/main/releases", map[string]any{
-		"name": "z4-prod-direct-rel", "application": "pay-svc", "environment": "production",
+		"name": "z4-prod-direct-rel", "application": "pay-svc",
 		"artifactId": "p10-art-1", "configVersionId": "p10-cfgv-prod", "nodeIds": []string{"p10-prod-node"},
 	}, opCookie, map[string]string{"Idempotency-Key": "z4-rel-prod-ok"})
 	if relOK.Code != 201 {
-		t.Fatalf("expected direct production release without change plan to succeed (201), got HTTP %d: %s", relOK.Code, relOK.Body.String())
+		t.Fatalf("expected a direct release to succeed (201), got HTTP %d: %s", relOK.Code, relOK.Body.String())
 	}
 	relDis := doJSON("POST", "/api/v1/environments/main/releases", map[string]any{
-		"name": "z4-dis-rel", "application": "pay-svc", "environment": "staging",
+		"name": "z4-dis-rel", "application": "pay-svc",
 		"artifactId": "p10-art-1", "configVersionId": "p10-cfgv-stg", "nodeIds": []string{"p10-disabled-node"},
 	}, opCookie, map[string]string{"Idempotency-Key": "z4-rel-dis"})
 	if relDis.Code != 422 {
@@ -949,7 +923,7 @@ func TestProtectedTargetActualHostEnforcementOnReleasesAndFlows(t *testing.T) {
 			"steps": []map[string]any{{
 				"key": "deploy", "kind": "deploy", "after": []string{},
 				"release": map[string]any{
-					"name": "wf-deploy", "application": "pay-svc", "environment": "staging",
+					"name": "wf-deploy", "application": "pay-svc",
 					"artifactId": "p10-art-1", "configVersionId": "p10-cfgv-stg", "nodeIds": []string{"p10-disabled-node"},
 				},
 			}},
@@ -969,7 +943,7 @@ func TestProtectedTargetActualHostEnforcementOnReleasesAndFlows(t *testing.T) {
 			"steps": []map[string]any{{
 				"key": "deploy", "kind": "deploy", "after": []string{},
 				"release": map[string]any{
-					"name": "wf-deploy", "application": "pay-svc", "environment": "staging",
+					"name": "wf-deploy", "application": "pay-svc",
 					"artifactId": "p10-art-1", "configVersionId": "p10-cfgv-stg", "nodeIds": []string{"p10-stg-node"},
 				},
 			}},

@@ -134,7 +134,7 @@ func newFixture(t *testing.T, mode string) *fixture {
 }
 
 func registerName(t *testing.T, h *sampleproduct.ClusterHarness) {
-	execFixture(t, h.DB, `INSERT INTO env_database_connections(id,env_id,name,dbname,sealed,revision,updated_by)
+	execFixture(t, h.DB, `INSERT INTO env_database_connections(id,environment_id,name,dbname,sealed,revision,updated_by)
  VALUES($1,$2,'demo-db','demo','unusable'::bytea,1,'fixture')`, store.UID(), h.EnvID)
 }
 func file(t *testing.T, h *sampleproduct.ClusterHarness, key, value string) {
@@ -225,7 +225,7 @@ func TestSQLObjectMembershipWaitPostgres(t *testing.T) {
 		name, mutation string
 		status         int
 	}{
-		{"revoke", `DELETE FROM iam_memberships WHERE project_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='sql-editor')`, 403},
+		{"revoke", `DELETE FROM iam_memberships WHERE environment_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='sql-editor')`, 403},
 		{"remove", `DELETE FROM software_transfer_files WHERE pathname='/delivery/migrations/upgrade.sql'`, 409},
 		{"override", `INSERT INTO env_integrations(scope,kind) VALUES('platform','object_store')`, 409},
 	} {

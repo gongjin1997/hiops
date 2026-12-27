@@ -18,55 +18,6 @@ const (
 	Function = "file_collect"
 )
 
-// Keep credentials in env_integrations for existing rotation and verification.
-// The new kind is deliberately absent from the singleton CRUD API. Bindings
-// and retained objects reference exact revisions. Unbinding retains the counter.
-const Schema = `
-ALTER TABLE env_integrations DROP CONSTRAINT IF EXISTS env_integrations_kind_check;
-ALTER TABLE env_integrations ADD CONSTRAINT env_integrations_kind_check
- CHECK (kind IN ('object_store','software_object_store','oci_registry','delivery_storage','upstream_defaults','k8s_cluster','named_object_store'));
-
-CREATE TABLE IF NOT EXISTS env_file_stores (
- id text PRIMARY KEY,
- env_id text NOT NULL REFERENCES env_environments(id),
- name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 128 AND name=btrim(name)),
- revision bigint NOT NULL CHECK (revision>0),
- scope text UNIQUE NOT NULL,
- kind text NOT NULL DEFAULT 'named_object_store' CHECK (kind='named_object_store'),
- FOREIGN KEY (scope,kind) REFERENCES env_integrations(scope,kind),
- UNIQUE(env_id,id,revision)
-);
-CREATE UNIQUE INDEX IF NOT EXISTS env_file_stores_name_idx ON env_file_stores(env_id,lower(name));
-
-CREATE TABLE IF NOT EXISTS env_storage_bindings (
- env_id text NOT NULL REFERENCES env_environments(id) ON DELETE CASCADE,
- function text NOT NULL CHECK (function='file_collect'),
- revision bigint NOT NULL CHECK (revision>0),
- store_id text,
- store_revision bigint,
- PRIMARY KEY (env_id,function),
- CHECK ((store_id IS NULL)=(store_revision IS NULL)),
- FOREIGN KEY (env_id,store_id,store_revision) REFERENCES env_file_stores(env_id,id,revision)
-);
-
-CREATE TABLE IF NOT EXISTS ops_collection_objects (
- env_id text NOT NULL,
- job text NOT NULL,
- target_id text NOT NULL,
- store_id text NOT NULL,
- store_revision bigint NOT NULL,
- object_key text NOT NULL UNIQUE CHECK (object_key ~ '^collect/[0-9a-f]{32}$'),
- archive_pin text NOT NULL CHECK (archive_pin ~ '^[0-9a-f]{64}$'),
- expires_at timestamptz NOT NULL,
- last_failure_at timestamptz,
- PRIMARY KEY (env_id,job),
- UNIQUE (env_id,target_id),
- FOREIGN KEY (env_id,store_id,store_revision) REFERENCES env_file_stores(env_id,id,revision)
-);
-CREATE INDEX IF NOT EXISTS ops_collection_objects_expiry_idx ON ops_collection_objects(expires_at,env_id,job);
-CREATE INDEX IF NOT EXISTS ops_collection_objects_usage_idx ON ops_collection_objects(env_id,store_id,store_revision);
-`
-
 type FileStoreConfig struct {
 	Endpoint         string `json:"endpoint" label:"对象存储端点地址" required:"true"`
 	Bucket           string `json:"bucket" label:"存储桶名称" required:"true"`
@@ -108,11 +59,14 @@ func (s FileStoreEntry) ownerScope() string {
 	return "store/" + s.ID + "/" + store.TokenDigest(string(data))
 }
 
+// SecretOwner binds the secret of an integration to its scope and kind.
+func SecretOwner(scope, kind string) string { return "integration/" + scope + "/" + kind }
+
 func (s row) credentials(key string) (FileStoreCredentials, error) {
 	if s.scope != s.ownerScope() || s.Config.SignatureVersion != objectstore.SignatureV4 {
 		return FileStoreCredentials{}, errInvalid
 	}
-	plain, err := keyring.OpenCredential(key, "integration/"+s.scope+"/"+Kind, s.sealed)
+	plain, err := keyring.OpenCredential(key, SecretOwner(s.scope, Kind), s.sealed)
 	var c FileStoreCredentials
 	if err != nil || json.Unmarshal([]byte(plain), &c) != nil || c.AccessKey == "" || c.SecretKey == "" {
 		return FileStoreCredentials{}, errInvalid
@@ -133,7 +87,7 @@ func (s row) remote(key string) (objectstore.ObjectStore, error) {
 	return client, nil
 }
 
-const selectEntry = `SELECT s.id,s.env_id,s.name,s.revision,s.scope,i.config,i.secret_enc
+const selectEntry = `SELECT s.id,s.environment_id,s.name,s.revision,s.scope,i.config,i.secret_enc
  FROM env_file_stores s JOIN env_integrations i USING(scope,kind)
  WHERE i.enabled AND i.kind='named_object_store'`
 
@@ -182,7 +136,7 @@ func (ref Ref) Resolve(ctx context.Context, tx *sql.Tx, env, key string) (object
 func Selection(ctx context.Context, tx *sql.Tx, env, key string) (Ref, error) {
 	var ref Ref
 	err := tx.QueryRowContext(ctx, `SELECT coalesce(store_id,''),coalesce(store_revision,0) FROM env_storage_bindings
- WHERE env_id=$1 AND function=$2 FOR SHARE`, env, Function).Scan(&ref.ID, &ref.Revision)
+ WHERE environment_id=$1 AND function=$2 FOR SHARE`, env, Function).Scan(&ref.ID, &ref.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Ref{}, errInvalid
 	}

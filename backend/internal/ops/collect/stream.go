@@ -61,7 +61,7 @@ func EnableStream(ctx context.Context, tx *sql.Tx, env, target, job string) erro
 	var id string
 	err := tx.QueryRowContext(ctx, `WITH reserved AS (
  UPDATE ops_collection_objects o SET expires_at=least(o.expires_at,j.deadline+interval '3 minutes')
- FROM ops_basic_jobs j WHERE o.env_id=$1 AND o.job=$2 AND o.target_id=$3 AND j.job=o.job
+ FROM ops_basic_jobs j WHERE o.environment_id=$1 AND o.job=$2 AND o.target_id=$3 AND j.job=o.job
  AND j.parameters->>'archivePin'=o.archive_pin AND o.expires_at>clock_timestamp()
  RETURNING o.job)
  UPDATE ops_basic_jobs j SET parameters=j.parameters||jsonb_build_object('collectionStream',$4::text)
@@ -169,7 +169,7 @@ func (t *Transfer) Finalize(r *http.Request, tx *sql.Tx, complete func(agentprot
 	if _, err = b.location(ctx, tx, t.key); err != nil {
 		return err
 	}
-	return b.publish(ctx, tx, t.file.Digest, t.file.Length, nil, complete)
+	return b.publish(ctx, tx, t.file.Digest, t.file.Length, complete)
 }
 
 func (l location) verifyStream(ctx context.Context, key string, file frames.Identity, copyTo io.Writer) error {

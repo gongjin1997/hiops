@@ -238,7 +238,7 @@ func TestTemplateListUsageContractPostgres(t *testing.T) {
 	var live openapi.Document
 	h.API("GET", "/api/v1/openapi.json", nil, 200, &live)
 	offline := app.CollectOpenAPIDocument()
-	const route = "/environments/{project}/deploy/templates"
+	const route = "/environments/{environment}/deploy/templates"
 	for _, doc := range []openapi.Document{live, offline} {
 		raw, _ := json.Marshal(doc.Paths[route]["get"])
 		if !bytes.Contains(raw, []byte("#/components/schemas/DeployTemplateList")) || !bytes.Contains(raw, []byte("deploy.template:read")) {

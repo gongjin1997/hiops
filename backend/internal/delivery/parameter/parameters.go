@@ -14,8 +14,20 @@ import (
 	"hiops/internal/httpx"
 )
 
-// Service identities use the mapping across scopes. Global identities use
-// the application scope. Both are also the binding used by sealValue.
+const (
+	scopeGlobal  = "global"
+	scopeService = "service"
+)
+
+// SecretOwner binds a stored value to its global or service scope and key.
+func SecretOwner(scope, appID, service, key string) string {
+	if scope == scopeGlobal {
+		return "delivery-parameter/" + scope + "/" + appID + "/" + key
+	}
+	return "delivery-parameter/" + scope + "/" + service + "/" + key
+}
+
+// owner identifies one parameter within a batch and in its audit log.
 func (p parameterEdit) owner() string {
 	if p.mapping != "" {
 		return p.mapping + "/" + p.key
@@ -51,12 +63,12 @@ func existingParameters(ctx context.Context, tx *sql.Tx, kind, target string, ed
 	}
 	owners, keys := make(pq.StringArray, len(edits)), make(pq.StringArray, len(edits))
 	column := "appid"
-	if kind == "service" {
+	if kind == scopeService {
 		column = "mapping"
 	}
 	for i, p := range edits {
 		owners[i], keys[i] = p.appID, p.key
-		if kind == "service" {
+		if kind == scopeService {
 			owners[i] = p.mapping
 		}
 	}
@@ -76,7 +88,7 @@ func existingParameters(ctx context.Context, tx *sql.Tx, kind, target string, ed
 		if err := rows.Scan(&p.ID, &p.AppID, &p.Mapping, &p.Key, &p.Value, &tag); err != nil {
 			return nil, err
 		}
-		if kind == "global" {
+		if kind == scopeGlobal {
 			p.Mapping = ""
 		}
 		p.Sensitive = wire.ParameterValueSensitive(p.Value, tag)
@@ -157,7 +169,7 @@ func (a API) writeParametersTx(ctx context.Context, tx *sql.Tx, kind, target str
 				row.Value = prior.Value
 			}
 			if row.Value != "" && !(p.value == "" && prior.Sensitive) {
-				row.Value, err = a.sealValue(owner, row.Value)
+				row.Value, err = a.sealValue(SecretOwner(kind, p.appID, p.mapping, p.key), row.Value)
 				if err != nil {
 					add("value", "无法加密参数，请检查凭据密钥")
 					continue

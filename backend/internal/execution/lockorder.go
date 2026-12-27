@@ -18,7 +18,7 @@ import (
 //
 //   Level 0: Delivery project row (delivery_v2_projects row FOR UPDATE, when invoked by delivery workflow)
 //   Level 1: Execution run lock (per-execution advisory lock / exec_runs row FOR UPDATE)
-//   Level 2: Service-instance target locks (exec_target_locks rows sorted by (env_id, service_name, target_key))
+//   Level 2: Service-instance target locks (exec_target_locks rows sorted by (environment_id, service_name, target_key))
 //   Level 3: Node agent rows (node_agents rows sorted by id via FOR SHARE)
 //
 // Template definition writes use a completely independent advisory lock key
@@ -27,7 +27,7 @@ import (
 
 var (
 	// ErrTargetLocked is returned when another unfinished execution already owns
-	// the target lock for (env_id, service_name, target_key).
+	// the target lock for (environment_id, service_name, target_key).
 	ErrTargetLocked = errors.New("同一服务实例已有未结束的执行任务")
 )
 
@@ -141,11 +141,11 @@ func insertTargetLocksTx(ctx context.Context, tx *sql.Tx, runID, ownerKind strin
 		envs[i], services[i], targets[i] = k.EnvID, k.ServiceName, k.TargetKey
 	}
 	// Preserve Go's canonical lock order independently of database collation.
-	const requested = `unnest($1::text[], $2::text[], $3::text[]) WITH ORDINALITY AS k(env_id, service_name, target_key, ord)`
+	const requested = `unnest($1::text[], $2::text[], $3::text[]) WITH ORDINALITY AS k(environment_id, service_name, target_key, ord)`
 	args := []any{pq.Array(envs), pq.Array(services), pq.Array(targets), runID}
-	res, err := tx.ExecContext(ctx, `INSERT INTO exec_target_locks(env_id, service_name, target_key, run_id, owner_kind)
- SELECT env_id, service_name, target_key, $4, $5 FROM `+requested+`
- ORDER BY k.ord ON CONFLICT (env_id, service_name, target_key) DO NOTHING`, append(args, ownerKind)...)
+	res, err := tx.ExecContext(ctx, `INSERT INTO exec_target_locks(environment_id, service_name, target_key, run_id, owner_kind)
+ SELECT environment_id, service_name, target_key, $4, $5 FROM `+requested+`
+ ORDER BY k.ord ON CONFLICT (environment_id, service_name, target_key) DO NOTHING`, append(args, ownerKind)...)
 	if err != nil {
 		return err
 	}
@@ -159,7 +159,7 @@ func insertTargetLocksTx(ctx context.Context, tx *sql.Tx, runID, ownerKind strin
 	// ownership: keep the conflict even if its holder has since disappeared.
 	var conflict TargetLockConflict
 	err = tx.QueryRowContext(ctx, `SELECT k.service_name, k.target_key, coalesce(l.run_id,''), coalesce(l.owner_kind,'')
- FROM `+requested+` LEFT JOIN exec_target_locks l USING (env_id, service_name, target_key)
+ FROM `+requested+` LEFT JOIN exec_target_locks l USING (environment_id, service_name, target_key)
  WHERE l.run_id IS DISTINCT FROM $4 ORDER BY k.ord LIMIT 1`, args...).Scan(
 		&conflict.ServiceName, &conflict.TargetKey, &conflict.HolderRunID, &conflict.OwnerKind)
 	if errors.Is(err, sql.ErrNoRows) {

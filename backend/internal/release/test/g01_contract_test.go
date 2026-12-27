@@ -24,21 +24,21 @@ func hasHan(s string) bool {
 
 func isReleaseRoute(spec httpx.RouteSpec) bool {
 	switch spec.Pattern {
-	case "/environments/{project}/software-packages/{sha512}",
-		"/environments/{project}/releases",
-		"/environments/{project}/releases/{release}",
-		"/environments/{project}/releases/{release}/events",
-		"/environments/{project}/releases/{release}/cancel",
-		"/environments/{project}/releases/{release}/retry",
-		"/environments/{project}/releases/{release}/rollback",
-		"/environments/{project}/nodes",
-		"/environments/{project}/nodes/{node}/offline",
-		"/environments/{project}/nodes/{node}/rotate",
-		"/environments/{project}/configs",
-		"/environments/{project}/configs/{config}",
-		"/environments/{project}/configs/{config}/versions",
-		"/environments/{project}/artifacts",
-		"/environments/{project}/artifacts/{artifact}/download":
+	case "/environments/{environment}/software-packages/{sha512}",
+		"/environments/{environment}/releases",
+		"/environments/{environment}/releases/{release}",
+		"/environments/{environment}/releases/{release}/events",
+		"/environments/{environment}/releases/{release}/cancel",
+		"/environments/{environment}/releases/{release}/retry",
+		"/environments/{environment}/releases/{release}/rollback",
+		"/environments/{environment}/nodes",
+		"/environments/{environment}/nodes/{node}/offline",
+		"/environments/{environment}/nodes/{node}/rotate",
+		"/environments/{environment}/configs",
+		"/environments/{environment}/configs/{config}",
+		"/environments/{environment}/configs/{config}/versions",
+		"/environments/{environment}/artifacts",
+		"/environments/{environment}/artifacts/{artifact}/download":
 		return true
 	}
 	return false
@@ -61,21 +61,21 @@ func TestReleaseG01OpenAPIContractsAndTitles(t *testing.T) {
 		schema   string
 		required bool
 	}{
-		"POST /environments/{project}/releases":                    {schema: "ReleaseInput", required: true},
-		"POST /environments/{project}/releases/{release}/retry":    {schema: "ReleaseActionConfirmRequest", required: false},
-		"POST /environments/{project}/releases/{release}/rollback": {schema: "ReleaseActionConfirmRequest", required: false},
-		"POST /environments/{project}/nodes":                       {schema: "ReleaseNodeCreateRequest", required: true},
-		"POST /environments/{project}/configs":                     {schema: "ReleaseConfigCreateRequest", required: true},
-		"PUT /environments/{project}/configs/{config}":             {schema: "ReleaseConfigUpdateRequest", required: true},
+		"POST /environments/{environment}/releases":                    {schema: "ReleaseInput", required: true},
+		"POST /environments/{environment}/releases/{release}/retry":    {schema: "ReleaseActionConfirmRequest", required: false},
+		"POST /environments/{environment}/releases/{release}/rollback": {schema: "ReleaseActionConfirmRequest", required: false},
+		"POST /environments/{environment}/nodes":                       {schema: "ReleaseNodeCreateRequest", required: true},
+		"POST /environments/{environment}/configs":                     {schema: "ReleaseConfigCreateRequest", required: true},
+		"PUT /environments/{environment}/configs/{config}":             {schema: "ReleaseConfigUpdateRequest", required: true},
 	}
 
 	// Genuine no-body POST and non-JSON upload routes must NOT fabricate Request structs.
 	noJSONBody := map[string]bool{
-		"POST /environments/{project}/releases/{release}/cancel": true,
-		"POST /environments/{project}/nodes/{node}/offline":      true,
-		"POST /environments/{project}/nodes/{node}/rotate":       true,
-		"PUT /environments/{project}/software-packages/{sha512}": true,
-		"POST /environments/{project}/artifacts":                 true,
+		"POST /environments/{environment}/releases/{release}/cancel": true,
+		"POST /environments/{environment}/nodes/{node}/offline":      true,
+		"POST /environments/{environment}/nodes/{node}/rotate":       true,
+		"PUT /environments/{environment}/software-packages/{sha512}": true,
+		"POST /environments/{environment}/artifacts":                 true,
 	}
 
 	jsonWriteMatch := func(spec httpx.RouteSpec) bool {
@@ -151,21 +151,21 @@ func TestReleaseG01RequestDecodeSemanticsOffline(t *testing.T) {
 			name:       "createNodeUnknownFieldRejected",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/nodes",
-			body:       `{"name":"n1","environment":"staging","address":"192.0.2.10","unknown":true}`,
+			body:       `{"name":"n1","address":"192.0.2.10","unknown":true}`,
 			wantStatus: http.StatusBadRequest,
 		},
 		{
 			name:       "createNodeMissingRequiredFields",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/nodes",
-			body:       `{"name":"","environment":"staging","address":"192.0.2.10"}`,
+			body:       `{"name":"","address":"192.0.2.10"}`,
 			wantStatus: http.StatusUnprocessableEntity,
 		},
 		{
 			name:       "createConfigMissingContentRejected",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/configs",
-			body:       `{"name":"app.conf","environment":"staging"}`,
+			body:       `{"name":"app.conf"}`,
 			wantStatus: http.StatusUnprocessableEntity,
 		},
 		{
@@ -186,21 +186,21 @@ func TestReleaseG01RequestDecodeSemanticsOffline(t *testing.T) {
 			name:       "createReleaseInvalidPackageFormat",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
-			body:       `{"packageFormat":"invalid-fmt","name":"r1","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"]}`,
+			body:       `{"packageFormat":"invalid-fmt","name":"r1","application":"demo","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"]}`,
 			wantStatus: http.StatusUnprocessableEntity,
 		},
 		{
 			name:       "createReleaseNegativeConcurrency",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
-			body:       `{"name":"r1","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"],"maxConcurrentDownloads":-1}`,
+			body:       `{"name":"r1","application":"demo","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"],"maxConcurrentDownloads":-1}`,
 			wantStatus: http.StatusUnprocessableEntity,
 		},
 		{
 			name:       "createReleaseUnknownFieldRejected",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
-			body:       `{"name":"r1","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"],"extraField":1}`,
+			body:       `{"name":"r1","application":"demo","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"],"extraField":1}`,
 			wantStatus: http.StatusBadRequest,
 		},
 	}

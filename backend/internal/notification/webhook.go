@@ -107,7 +107,7 @@ func (s *Service) prepare(ctx context.Context, d delivery) (*http.Client, *http.
 	}
 	var secret string
 	if len(d.channel.signingEnc) > 0 {
-		secret, err = keyring.OpenCredential(s.CredentialKey, "notification-signing:"+d.channel.ID, d.channel.signingEnc)
+		secret, err = keyring.OpenCredential(s.CredentialKey, SigningOwner(d.channel.ID), d.channel.signingEnc)
 		if err != nil || secret == "" {
 			return nil, nil, errors.New("签名配置不可用，请检查凭据密钥")
 		}

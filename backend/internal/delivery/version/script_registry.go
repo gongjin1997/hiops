@@ -45,7 +45,7 @@ func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, pv Product
 		return links, scripts, nil
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT script_name,ops_script_id,lower(sha256),status,approval_source,reused_existing
- FROM delivery_version_script_approvals WHERE env_id=$1 AND version_id=$2`, t.env, pv.ID)
+ FROM delivery_version_script_approvals WHERE environment_id=$1 AND version_id=$2`, t.env, pv.ID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -237,7 +237,7 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, pv P
 	for _, name := range added {
 		link := links[name]
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_script_approvals
-  (env_id,version_id,script_name,sha256,status,reused_existing,ops_script_id,approval_source,decided_by,comment,updated_at)
+  (environment_id,version_id,script_name,sha256,status,reused_existing,ops_script_id,approval_source,decided_by,comment,updated_at)
   VALUES($1,$2,$3,$4,'approved',$5,$6,$7,$8,$9,now())`, t.env, pv.ID, name, link.digest, link.reused, link.id, link.source, actor.id, comment); err != nil {
 			return err
 		}

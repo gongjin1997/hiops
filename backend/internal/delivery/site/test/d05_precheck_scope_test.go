@@ -42,8 +42,8 @@ func scopedPrecheckPlan(t *testing.T) (*sampleproduct.ClusterHarness, version.Pr
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
-			{"serviceName": other, "targetEnvironment": "staging", "hosts": []string{"ghost-offline-host"}, "replicas": 1},
+			{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
+			{"serviceName": other, "hosts": []string{"ghost-offline-host"}, "replicas": 1},
 		},
 		"parameters": []map[string]any{
 			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
@@ -54,12 +54,12 @@ func scopedPrecheckPlan(t *testing.T) (*sampleproduct.ClusterHarness, version.Pr
 	}, http.StatusOK, nil)
 
 	// A project that only installs cfg-core from this version.
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,target_version_id,target_version,status)
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,target_version_id,target_version,status)
  VALUES('d05-proj',$1,'只装配置中心',$2,'deploy',$3,'1.0.0','planned')`, h.EnvID, sampleproduct.ProductCode, pv.ID); err != nil {
 		t.Fatal(err)
 	}
 	for i, row := range [][]string{{"cfg-core", "install"}, {other, "skip"}} {
-		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,seq,service_name,target_key,action,to_version,to_version_id)
+		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,to_version,to_version_id)
  VALUES($1,'d05-proj',$2,$3,$4,$5,$6,'1.0.0',$7)`, "d05-item-"+row[0], h.EnvID, i, row[0], h.Agents[0].Name, row[1], pv.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -162,7 +162,7 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 	}
 	save := func(cpu string, count int) {
 		h.API(http.MethodPut, api+"plan", map[string]any{"product": pv.Product, "versionId": pv.ID, "bindings": []site.ServiceBinding{{
-			ServiceName: "cfg-core", TargetEnvironment: "staging", Hosts: []string{h.Agents[0].Name}, Replicas: count, Spec: map[string]string{"cpuApply": cpu, "extension": "omit-from-history"},
+			ServiceName: "cfg-core", Hosts: []string{h.Agents[0].Name}, Replicas: count, Spec: map[string]string{"cpuApply": cpu, "extension": "omit-from-history"},
 		}}}, http.StatusOK, nil)
 	}
 	save("250m", 1)
@@ -224,7 +224,7 @@ func TestPrecheckCoveringHistoryPostgres(t *testing.T) {
 		}
 	}
 	exec("UPDATE delivery_precheck_runs SET created_at=now()-interval '5 min' WHERE id=$1", run.ID)
-	exec(`INSERT INTO delivery_precheck_runs(id,env_id,version_id,services,created_at)
+	exec(`INSERT INTO delivery_precheck_runs(id,environment_id,version_id,services,created_at)
  SELECT 'narrow-'||n,$1,$2,jsonb_build_array($3::text),now()-n*interval '1 second' FROM generate_series(1,75) n`, h.EnvID, pv.ID, other)
 	latest := func(project, want string) {
 		t.Helper()
@@ -244,7 +244,7 @@ func TestPrecheckCoveringHistoryPostgres(t *testing.T) {
 	}
 	// A more recent failed run covering both services supersedes the
 	// older result even though it belongs to another project.
-	exec(`INSERT INTO delivery_precheck_runs(id,env_id,version_id,project_id,services,created_at)
+	exec(`INSERT INTO delivery_precheck_runs(id,environment_id,version_id,project_id,services,created_at)
  VALUES('wider',$1,$2,'other',jsonb_build_array($3::text,'cfg-core'),now()),
        ('other-env','different',$2,'other','[]',now()+interval '1 minute')`, h.EnvID, pv.ID, other)
 	latest("d05-proj", "wider")
@@ -257,7 +257,7 @@ func TestPrecheckReadSnapshotPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_precheck_runs(id,env_id,version_id,failed_count) VALUES('run',$1,'v1',1)`, h.EnvID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_precheck_runs(id,environment_id,version_id,failed_count) VALUES('run',$1,'v1',1)`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_precheck_items(id,run_id,category,check_name,status) VALUES('i','run','node_online','在线','failed')`); err != nil {

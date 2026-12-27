@@ -9,17 +9,17 @@ import (
 
 func inventoryWithHistory(t testing.TB, entries int) *site.Service {
 	t.Helper()
-	db := testkit.Postgres(t)
-	if _, err := db.ExecContext(t.Context(), site.Schema+site.ExternalEventsSchema+`
- INSERT INTO delivery_live_inventory(env_id,service_name,target_key,product)
+	db := testkit.Platform(t)
+	if _, err := db.ExecContext(t.Context(), `
+ INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,product)
  VALUES('env','app','host-1','sample'),('env','db','host-1','sample'),
        ('env','app','host-2','sample'),('env','other','host-3','unrelated');
- INSERT INTO delivery_live_inventory_events(id,env_id,target_key,source_kind,at,acknowledged_at)
+ INSERT INTO delivery_live_inventory_events(id,environment_id,target_key,source_kind,at,acknowledged_at)
  VALUES('elsewhere','other','host-1','ops_job',now(),NULL),('seen','env','host-1','ops_job',now(),now()),
        ('before','env','host-1','ops_job','2025-10-01',NULL);`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(t.Context(), `INSERT INTO delivery_live_inventory_events(id,env_id,target_key,source_kind,at,summary)
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO delivery_live_inventory_events(id,environment_id,target_key,source_kind,at,summary)
  SELECT host||'-'||lpad(n::text,6,'0'),'env',host,'ops_job','2025-12-01',repeat('note ',20)
  FROM generate_series(1,$1::int) n CROSS JOIN (VALUES('host-1'),('host-3')) h(host)`, entries); err != nil {
 		t.Fatal(err)

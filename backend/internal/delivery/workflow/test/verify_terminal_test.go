@@ -54,7 +54,7 @@ func TestDeliveryCheckIncompletePostgres(t *testing.T) {
 	h, run := checkFixture(t)
 	ctx := t.Context()
 	svc := h.Server.WorkflowService()
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,check_status,waived)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,check_status,waived)
  SELECT label,'p',$1,'svc',label,action,state,waived FROM (VALUES
  ('skip','skip','pending',false), ('missing','check','pending',false),
  ('ready','check','passed',false), ('waived','check','waived',true),
@@ -142,7 +142,7 @@ func TestDeliveryCheckTerminalScopePostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET check_status='passed',env_id=$1 WHERE id='i'`, tc.env); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET check_status='passed',environment_id=$1 WHERE id='i'`, tc.env); err != nil {
 				t.Fatal(err)
 			}
 			run.Status = tc.status

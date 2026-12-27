@@ -86,7 +86,7 @@ func (s *Service) ResolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, proje
 			continue
 		}
 		byName[m.Name] = len(resolved)
-		resolved = append(resolved, execpkg.Target{HostID: m.ID, HostName: m.Name, Address: m.Address, Environment: project, NodeID: m.NodeID})
+		resolved = append(resolved, execpkg.Target{HostID: m.ID, HostName: m.Name, Address: m.Address, NodeID: m.NodeID})
 	}
 	return resolved, nil
 }
@@ -411,7 +411,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 		detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if _, closeErr := s.DB.ExecContext(detached, `UPDATE observe_check_runs SET status='failed',finished_at=clock_timestamp(),
- summary=$3 WHERE project_id=$1 AND id=$2 AND status='running'`, project, run.ID, summary); closeErr != nil {
+ summary=$3 WHERE environment_id=$1 AND id=$2 AND status='running'`, project, run.ID, summary); closeErr != nil {
 			slog.ErrorContext(detached, "无法结束已中断的服务检查", "runId", run.ID, "errorType", fmt.Sprintf("%T", closeErr))
 		}
 	}()

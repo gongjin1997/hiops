@@ -11,24 +11,23 @@ import (
 
 func channelFixture(t *testing.T) *sql.Tx {
 	t.Helper()
-	db := testkit.Postgres(t)
+	db := testkit.AddEnvironment(t, testkit.Platform(t), "env")
 	tx, err := db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { tx.Rollback() })
 	_, err = tx.Exec(`
-CREATE TABLE node_agents(id text PRIMARY KEY,project_id text,name text,address text,environment text,token_hash text,disabled_at timestamptz,retired_at timestamptz);
-INSERT INTO node_agents VALUES
- ('node-a','env','alpha','a','live','a-hash',null,null),
- ('foreign','other','alpha','a','live','other-hash',null,null),
- ('old','env','alpha','a','live','old-hash',null,now()),
- ('node-b','env','beta','b','test','b-hash',null,null),
- ('pending','env','pending','c','test','',null,null),
- ('off','env','disabled','d','test','off-hash',now(),null),
- ('retired','env','gone','e','test','retired-hash',null,now()),
- ('left','env','shared','left','live','left-hash',null,null),
- ('right','env','shared','right','test','right-hash',null,null);`)
+INSERT INTO env_environments(id,name) VALUES ('other','other');
+INSERT INTO node_agents(id,environment_id,name,address,token_hash,disabled_at,retired_at) VALUES
+ ('node-a','env','alpha','a','a-hash',null,null),
+ ('foreign','other','alpha','a','other-hash',null,null),
+ ('node-b','env','beta','b','b-hash',null,null),
+ ('pending','env','pending','c','',null,null),
+ ('off','env','disabled','d','off-hash',now(),null),
+ ('retired','env','gone','e','retired-hash',null,now()),
+ ('left','other','shared','left','left-hash',null,null),
+ ('right','env','shared','right','right-hash',null,null);`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,16 +44,16 @@ func TestResolveTargetsBatchPostgres(t *testing.T) {
 	if err != nil || len(got) != len(in) {
 		t.Fatalf("resolve: %v (%d)", err, len(got))
 	}
-	for i, want := range []struct{ node, address, zone string }{{"node-b", "b", "test"}, {"node-a", "a", "live"}, {"right", "right", "test"}, {"node-a", "a", "live"}} {
+	for i, want := range []struct{ node, address string }{{"node-b", "b"}, {"node-a", "a"}, {"right", "right"}, {"node-a", "a"}} {
 		n := got[i]
-		if n.Address != want.address || n.NodeID != want.node || n.NodeEnvironment != want.zone || n.HostName != in[i].HostName || n.Environment != "env" || n.CredentialHash == "" {
-			t.Errorf("target %d got %s / %s / %s", i, n.NodeID, n.Address, n.NodeEnvironment)
+		if n.Address != want.address || n.NodeID != want.node || n.HostName != in[i].HostName || n.CredentialHash == "" {
+			t.Errorf("target %d got %s / %s", i, n.NodeID, n.Address)
 		}
 	}
 	if got[0].HostID != "asset-id" || got[1].HostID != "node-a" || in[1].NodeID != "" || in[1].Address != "" {
 		t.Error("lost host id or mutated input")
 	}
-	for _, bad := range []exec.Target{{HostName: "missing"}, {HostName: "pending"}, {HostName: "disabled"}, {HostName: "shared"}, {HostName: "alpha", Address: "wrong"}, {HostName: "alpha", NodeID: "old"}} {
+	for _, bad := range []exec.Target{{HostName: "missing"}, {HostName: "pending"}, {HostName: "disabled"}, {HostName: "shared", Address: "left"}, {HostName: "alpha", Address: "wrong"}, {HostName: "alpha", NodeID: "old"}} {
 		if out, err := exec.ResolveTargetsTx(ctx, tx, "env", []exec.Target{in[0], bad}); !errors.Is(err, exec.ErrHostUnregistered) || out != nil {
 			t.Errorf("invalid %s/%s should reject the whole job: %v", bad.HostName, bad.NodeID, err)
 		}
@@ -67,13 +66,12 @@ func TestResolveTargetsBatchPostgres(t *testing.T) {
 func TestResolveTargetsReusedNamesPostgres(t *testing.T) {
 	tx := channelFixture(t)
 	if _, err := tx.Exec(`
-CREATE TABLE cmdb_instances(kind text,payload jsonb);
-INSERT INTO cmdb_instances VALUES
- ('cmdb_host_t','{"host_name":"alpha","host_innerip":"a","lifecycle_status":"retired"}'),
- ('cmdb_host_t','{"host_name":"alpha","host_innerip":"a","lifecycle_status":"active"}'),
- ('cmdb_host_t','{"host_name":"shared","host_innerip":"left","retired_at":"yesterday"}'),
- ('cmdb_host_t','{"host_name":"shared","host_innerip":"right","lifecycle_status":"active"}'),
- ('cmdb_host_t','{"host_name":"removed","lifecycle_status":"RETIRED"}')`); err != nil {
+INSERT INTO cmdb_instances(kind,id,payload) VALUES
+ ('cmdb_host_t','h1','{"id":"h1","host_name":"alpha","host_innerip":"a","lifecycle_status":"retired"}'),
+ ('cmdb_host_t','h2','{"id":"h2","host_name":"alpha","host_innerip":"a","lifecycle_status":"active"}'),
+ ('cmdb_host_t','h3','{"id":"h3","host_name":"shared","host_innerip":"left","retired_at":"yesterday"}'),
+ ('cmdb_host_t','h4','{"id":"h4","host_name":"shared","host_innerip":"right","lifecycle_status":"active"}'),
+ ('cmdb_host_t','h5','{"id":"h5","host_name":"removed","lifecycle_status":"RETIRED"}')`); err != nil {
 		t.Fatal(err)
 	}
 	input := []exec.Target{{HostName: "alpha"}, {HostName: "shared", Address: "right"}}
@@ -91,7 +89,7 @@ func TestHostBatchIndependentCheckResultsPostgres(t *testing.T) {
 	tx := channelFixture(t)
 	in := []exec.Target{
 		{HostName: "missing"}, {HostName: "alpha", NodeID: "node-a"},
-		{HostName: "gone"}, {HostName: "beta", NodeEnvironment: "old"},
+		{HostName: "gone"}, {HostName: "beta", NodeID: "foreign"},
 		{HostName: "beta", CredentialHash: "expired"}, {HostName: "pending"},
 	}
 	results, err := exec.ResolveHostBatchTx(t.Context(), tx, "env", in)

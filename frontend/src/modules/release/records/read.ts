@@ -22,7 +22,6 @@ export function readPage(s: Access, value: Page, { filters, before }: Filters) {
         !belongs(r, s.env) ||
         r.projectId !== s.env ||
         (filters.application && filters.application !== r.application) ||
-        (filters.environment && filters.environment !== r.environment) ||
         (filters.status && filters.status !== r.status),
     )
   )

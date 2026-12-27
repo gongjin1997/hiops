@@ -49,7 +49,6 @@ func Record(ctx context.Context, tx *sql.Tx, projectID, actorID, action, target 
 // for multi-key signing rotation (P4-18).
 type AuditKeyringSpec struct {
 	Active string            `json:"active"`
-	Legacy string            `json:"legacy,omitempty"`
 	Keys   map[string]string `json:"keys"`
 }
 
@@ -63,7 +62,6 @@ type auditSigningKey struct {
 type AuditSigner struct {
 	algorithm string
 	activeID  string
-	legacyID  string
 	keys      map[string]auditSigningKey
 }
 
@@ -80,7 +78,6 @@ func parseAuditKeyMaterial(alg, raw string) (*AuditSigner, error) {
 			return nil, errors.New("审计签名密钥环 JSON 格式无效（需包含 active 与 keys 字段）")
 		}
 		active := strings.TrimSpace(spec.Active)
-		legacy := strings.TrimSpace(spec.Legacy)
 		if active == "" || len(spec.Keys) == 0 {
 			return nil, errors.New("审计签名密钥环缺少 active 或 keys 字段")
 		}
@@ -97,17 +94,11 @@ func parseAuditKeyMaterial(alg, raw string) (*AuditSigner, error) {
 		if _, ok := keys[active]; !ok {
 			return nil, fmt.Errorf("当前审计签名密钥 %s 不在密钥列表里", active)
 		}
-		if legacy != "" {
-			if _, ok := keys[legacy]; !ok {
-				return nil, fmt.Errorf("旧审计签名密钥 %s 不在密钥列表里", legacy)
-			}
-		}
-		return &AuditSigner{algorithm: alg, activeID: active, legacyID: legacy, keys: keys}, nil
+		return &AuditSigner{algorithm: alg, activeID: active, keys: keys}, nil
 	}
 	return &AuditSigner{
 		algorithm: alg,
 		activeID:  DefaultAuditKeyID,
-		legacyID:  DefaultAuditKeyID,
 		keys: map[string]auditSigningKey{
 			DefaultAuditKeyID: {algorithm: alg, secret: []byte(raw)},
 		},
@@ -184,41 +175,16 @@ func (s *AuditSigner) Sign(payload string) string {
 	return computeAuditMAC(k, payload)
 }
 
-// VerifyWithKeyID verifies signature against payload using the specified key ID
-// (or legacy/active keys when keyID is empty for pre-P4-18 audit records).
+// VerifyWithKeyID verifies signature against payload using the key that signed it.
 func (s *AuditSigner) VerifyWithKeyID(payload, algorithm, keyID, signature string) bool {
 	if s == nil {
 		return false
 	}
-	sig := strings.ToUpper(strings.TrimSpace(signature))
-	if sig == "" {
+	k, ok := s.keys[keyID]
+	if !ok || k.algorithm != algorithm {
 		return false
 	}
-	keyID = strings.TrimSpace(keyID)
-	if keyID != "" {
-		k, ok := s.keys[keyID]
-		if !ok || len(k.secret) == 0 || k.algorithm != algorithm {
-			return false
-		}
-		return hmac.Equal([]byte(computeAuditMAC(k, payload)), []byte(sig))
-	}
-	// Legacy records written before sign_key_id existed: check legacy key first,
-	// then active key if different.
-	if s.legacyID != "" {
-		if k, ok := s.keys[s.legacyID]; ok && len(k.secret) > 0 && k.algorithm == algorithm {
-			if hmac.Equal([]byte(computeAuditMAC(k, payload)), []byte(sig)) {
-				return true
-			}
-		}
-	}
-	if s.activeID != "" && s.activeID != s.legacyID {
-		if k, ok := s.keys[s.activeID]; ok && len(k.secret) > 0 && k.algorithm == algorithm {
-			if hmac.Equal([]byte(computeAuditMAC(k, payload)), []byte(sig)) {
-				return true
-			}
-		}
-	}
-	return false
+	return hmac.Equal([]byte(computeAuditMAC(k, payload)), []byte(strings.ToUpper(strings.TrimSpace(signature))))
 }
 
 // FormatSignedAuditRecord emits a structured security audit JSON entry with a

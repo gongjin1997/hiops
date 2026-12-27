@@ -90,7 +90,7 @@ func (a API) handlePreview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx, env, svc := r.Context(), r.PathValue("project"), strings.TrimSpace(r.PathValue("service"))
+	ctx, env, svc := r.Context(), r.PathValue("environment"), strings.TrimSpace(r.PathValue("service"))
 	for _, p := range []string{perm.PermDeliveryProjectRead, perm.PermDeliveryParamRead} {
 		d, err := iam.Evaluate(ctx, a.DB, iam.AuthzRequest{SubjectID: actor.ID, Permission: p, ScopeType: perm.ScopeEnvironment, EnvID: env})
 		if err != nil {
@@ -229,7 +229,7 @@ func (a API) previewInputs(ctx context.Context, env, svc string, in ManifestPrev
 	// Same precedence as the delivery planner. A nonempty site specification replaces the defaults.
 	var planned int
 	err = tx.QueryRowContext(ctx, `SELECT replicas,spec FROM delivery_site_service_bindings
- WHERE env_id=$1 AND product=$2 AND service_name=$3`, env, product, svc).Scan(&planned, &spec)
+ WHERE environment_id=$1 AND product=$2 AND service_name=$3`, env, product, svc).Scan(&planned, &spec)
 	if err == nil {
 		var plan map[string]string
 		if err = json.Unmarshal(spec, &plan); err != nil {
@@ -286,7 +286,7 @@ func (a API) previewParams(ctx context.Context, tx *sql.Tx, env, product, svc, v
 		var redacted []byte
 		err := tx.QueryRowContext(ctx, `SELECT s.values_enc,s.digest,s.redacted_json FROM delivery_v2_param_snapshots s
     JOIN delivery_v2_projects p ON p.id=s.project_id
-    WHERE s.id=$1 AND p.env_id=$2 AND p.product=$3`, ref, env, product).Scan(&sealed, &digest, &redacted)
+    WHERE s.id=$1 AND p.environment_id=$2 AND p.product=$3`, ref, env, product).Scan(&sealed, &digest, &redacted)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil, previewError("paramsRef", "请选择本环境同产品的工程参数快照")
 		}

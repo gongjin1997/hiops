@@ -52,7 +52,7 @@ alias AS (
  WHERE ref<>'' AND NOT EXISTS (SELECT 1 FROM other WHERE ref=name OR ref=lower(address))
 ),
 node AS (
- SELECT n.id FROM node_agents n WHERE n.project_id=$1 AND (
+ SELECT n.id FROM node_agents n WHERE n.environment_id=$1 AND (
   n.host_asset_id=$2 OR (coalesce(n.host_asset_id,'')='' AND (
    n.id=$5 OR ($5='' AND $3<>'' AND $4<>'' AND lower(n.name)=lower($3) AND n.address=$4
     AND NOT EXISTS (SELECT 1 FROM other o WHERE o.node=n.id OR (o.name=lower($3) AND o.address=$4))))))
@@ -67,7 +67,7 @@ job AS (
  )
 ),
 run AS (
- SELECT r.id,r.parent_run_id FROM exec_runs r WHERE r.env_id=$1 AND (
+ SELECT r.id,r.parent_run_id FROM exec_runs r WHERE r.environment_id=$1 AND (
   r.id IN (SELECT four_name FROM job WHERE created_by='execution-kernel')
   OR r.id IN (
    SELECT t.run_id FROM exec_targets t WHERE t.target_kind='host' AND (
@@ -82,12 +82,12 @@ run AS (
    )
   )
  )
- UNION SELECT p.id,p.parent_run_id FROM exec_runs p JOIN run ON run.parent_run_id=p.id WHERE p.env_id=$1
+ UNION SELECT p.id,p.parent_run_id FROM exec_runs p JOIN run ON run.parent_run_id=p.id WHERE p.environment_id=$1
 )
 SELECT 'ops_job',job_oid FROM job WHERE created_by IS DISTINCT FROM 'execution-kernel'
 UNION ALL SELECT 'kernel',id FROM run
 UNION ALL SELECT 'deploy_stack',id FROM deploy_stacks WHERE payload->>'executionRunId' IN (SELECT id FROM run)
-UNION ALL SELECT 'release',r.id FROM release_records r WHERE r.project_id=$1 AND (
+UNION ALL SELECT 'release',r.id FROM release_records r WHERE r.environment_id=$1 AND (
  EXISTS (SELECT 1 FROM release_tasks t WHERE t.release_id=r.id AND t.node_id IN (SELECT id FROM node))
  OR (r.execution_run_id IN (SELECT id FROM run) AND NOT EXISTS (SELECT 1 FROM release_tasks t WHERE t.release_id=r.id))
 )`

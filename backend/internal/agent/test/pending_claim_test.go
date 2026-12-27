@@ -62,7 +62,7 @@ func TestAgentPollsOnlyPendingClaimPaths(t *testing.T) {
 				t.Fatal(err)
 			}
 			profile := enrollmentProfile{Version: 1, Phase: "online", ID: "enroll-pending", NodeID: "pending-node",
-				Name: "host", Address: "127.0.0.1", Environment: "staging", AgentSHA256: strings.Repeat("a", 64),
+				Name: "host", Address: "127.0.0.1", AgentSHA256: strings.Repeat("a", 64),
 				Server: api.URL, Credential: strings.Repeat("e", 64)}
 			if err := saveEnrollmentProfile(p, profile); err != nil {
 				t.Fatal(err)

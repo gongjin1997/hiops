@@ -42,11 +42,10 @@ export function Registry({ inspect }: { inspect: ReturnType<typeof useRegistry> 
     if (!report?.nodeFindings.length || !inspect.allowed()) return
     saveCsv(
       INS.exportFile,
-      [INS.cols.name, INS.cols.address, INS.cols.target, INS.cols.status, INS.cols.detail],
+      [INS.cols.name, INS.cols.address, INS.cols.status, INS.cols.detail],
       report.nodeFindings.map((n) => [
         n.name,
         n.address,
-        n.targetEnvironment,
         inspectNodeStatus(n.status).label,
         n.detail,
       ]),
@@ -135,12 +134,6 @@ export function Registry({ inspect }: { inspect: ReturnType<typeof useRegistry> 
                   title: INS.cols.address,
                   width: 132,
                   render: (_, r) => <Mono>{r.address}</Mono>,
-                },
-                {
-                  key: 'target',
-                  title: INS.cols.target,
-                  width: 112,
-                  render: (_, r) => r.targetEnvironment || msg.common.empty,
                 },
                 {
                   key: 'st',

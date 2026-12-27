@@ -18,7 +18,6 @@ const application = 'orders'
 const make = (id: string, artifactId: string, previous?: string): Option => ({
   name: 'same',
   address: id,
-  environment: 'east',
   id,
   installation: {
     state: 'known',
@@ -86,7 +85,7 @@ it('DEF-FE-04：未选节点升级或增删不误拒已选节点，已选节点�
   const beforeUpgrade = [make('n1', 'prior'), prior, rollback, other]
   expect(stableNodes(['n2'], beforeUpgrade, all, 'target')).toBe(true)
   expect(stableNodes(['n2'], all, [...all, make('n5', 'target', 'different')], 'target')).toBe(true)
-  // 已选节点自身现装制品、地址、环境或消失发生变化，必须拦截
+  // 已选节点自身现装制品、地址或消失发生变化，必须拦截
   expect(stableNodes(['n1'], all, [make('n1', 'prior')], 'target')).toBe(false)
   expect(
     stableNodes(['n2'], all, [now, make('n2', 'target', 'prior'), rollback, other], 'target'),
@@ -94,23 +93,21 @@ it('DEF-FE-04：未选节点升级或增删不误拒已选节点，已选节点�
   expect(stableNodes(['n1'], all, [{ ...now, address: 'changed' }], 'target')).toBe(false)
   expect(stableNodes(['n1'], all, [{ ...now, maintenance: true }], 'target')).toBe(false)
   expect(stableNodes(['n1'], all, [{ ...now, name: 'renamed' }], 'target')).toBe(false)
-  expect(stableNodes(['n1'], all, [{ ...now, environment: 'west' }], 'target')).toBe(false)
   expect(stableNodes(['n1'], all, [prior], 'target')).toBe(false)
 })
-it('only requests the selected application and target, excluding unavailable and disabled', async () => {
+it('only requests the selected application, excluding unavailable and disabled', async () => {
   const read = vi.spyOn(api, 'get').mockResolvedValue({
     items: [
       { ...now, projectId: 'env' },
       { ...prior, projectId: 'env', disabledAt: 'now' },
       { ...other, projectId: 'env', installation: { application, state: 'unavailable' } },
-      { ...rollback, projectId: 'env', environment: 'other' },
     ],
   })
   const session = { env: 'env', current: () => true, create: true } as Access
-  const result = await nodes(session, 'east', new AbortController().signal, application)
+  const result = await nodes(session, new AbortController().signal, application)
   expect(read).toHaveBeenCalledWith(
     '/environments/env/nodes',
-    expect.objectContaining({ query: { environment: 'east', application } }),
+    expect.objectContaining({ query: { application } }),
   )
   expect(result.map((x) => x.id)).toEqual(['n1'])
 })

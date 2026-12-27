@@ -15,37 +15,6 @@ import (
 	"hiops/internal/store"
 )
 
-const NativeAccountsSchema = `
-ALTER TABLE users ADD COLUMN account_status text NOT NULL DEFAULT 'active' CHECK (account_status IN ('active','pending','disabled'));
-CREATE TABLE account_credentials (
-  user_id text PRIMARY KEY REFERENCES users(id), digest text NOT NULL UNIQUE,
-  purpose text NOT NULL CHECK(purpose IN ('activate','reset')), expires_at timestamptz NOT NULL
-);
-CREATE TABLE account_events (
-  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, actor text NOT NULL REFERENCES users(id),
-  subject text NOT NULL REFERENCES users(id), action text NOT NULL, at timestamptz NOT NULL DEFAULT now()
-);
-`
-
-// Historical migration 9 remains part of the installed schema history.
-const SSOSchema = `
-CREATE TABLE IF NOT EXISTS oidc_pending(state_hash text PRIMARY KEY,nonce text NOT NULL,verifier text NOT NULL,browser_hash text NOT NULL,expires_at timestamptz NOT NULL);
-CREATE INDEX IF NOT EXISTS oidc_pending_expiry ON oidc_pending(expires_at);
-CREATE TABLE IF NOT EXISTS external_identities(issuer text NOT NULL,subject text NOT NULL,user_id text NOT NULL REFERENCES users(id),PRIMARY KEY(issuer,subject),UNIQUE(issuer,user_id));
-`
-
-const IdentityDirectorySchema = `
-DELETE FROM sessions;
-DELETE FROM oidc_pending;
-DELETE FROM legacy_portal_identity_key;
-DELETE FROM account_credentials;
-UPDATE users SET password_hash='pending-reset',
- account_status=CASE WHEN account_status='disabled' THEN 'disabled' ELSE 'pending' END
- WHERE password_hash='external-only';
-UPDATE users SET password_hash='disabled',account_status='disabled',is_admin=false WHERE id='demo-user';
-DELETE FROM memberships WHERE user_id='demo-user';
-`
-
 type NativeAccount struct {
 	ID             string `json:"id"`
 	Username       string `json:"username"`
@@ -474,11 +443,6 @@ RETURNING temp_password_expires_at`, a.ID, hash, TemporaryPasswordValidity.Secon
 		return AccountCredential{}, err
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM iam_sessions WHERE user_id=$1`, a.ID); err != nil {
-		return AccountCredential{}, err
-	}
-	if _, err = tx.ExecContext(ctx, `
-UPDATE upgrade_leftovers SET resolved_at = clock_timestamp(), resolved_by = $2, resolution_note = '已重设临时密码'
- WHERE category = 'pending_account' AND item_key = $1 AND resolved_at IS NULL`, a.ID, actor); err != nil {
 		return AccountCredential{}, err
 	}
 	if a.Status != "disabled" {

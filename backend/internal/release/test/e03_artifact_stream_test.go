@@ -76,10 +76,10 @@ func (c *releaseArtifactFaultConn) ExecContext(context.Context, string, []driver
 
 func (c *releaseArtifactFaultConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
 	switch {
-	case strings.Contains(q, "SELECT project_id,token_hash FROM node_agents"):
-		return &releaseStubRows{cols: []string{"project_id", "token_hash"}, values: [][]driver.Value{{"main", c.tokenHash}}}, nil
-	case strings.Contains(q, "SELECT environment,token_hash FROM node_agents"):
-		return &releaseStubRows{cols: []string{"environment", "token_hash"}, values: [][]driver.Value{{"prod", c.tokenHash}}}, nil
+	case strings.Contains(q, "SELECT environment_id,token_hash FROM node_agents"):
+		return &releaseStubRows{cols: []string{"environment_id", "token_hash"}, values: [][]driver.Value{{"main", c.tokenHash}}}, nil
+	case strings.Contains(q, "SELECT token_hash FROM node_agents"):
+		return &releaseStubRows{cols: []string{"token_hash"}, values: [][]driver.Value{{c.tokenHash}}}, nil
 	case strings.Contains(q, "FROM release_tasks t JOIN release_records r"):
 		return &releaseStubRows{
 			cols:   []string{"id", "artifact_id", "artifact_sha256", "artifact_size", "max_concurrent_downloads"},
@@ -289,10 +289,10 @@ func TestReleaseArtifactStreamPostgres(t *testing.T) {
 
 	ddl := `
 CREATE TABLE env_storages(environment_id text, namespace text);
-CREATE TABLE node_agents(id text PRIMARY KEY, project_id text, environment text, token_hash text, disabled_at timestamptz);
-CREATE TABLE release_records(id text PRIMARY KEY, project_id text, environment text, artifact_id text, artifact_sha256 text, artifact_size bigint, max_concurrent_downloads int, cancel_requested bool);
+CREATE TABLE node_agents(id text PRIMARY KEY, environment_id text, environment text, token_hash text, disabled_at timestamptz);
+CREATE TABLE release_records(id text PRIMARY KEY, environment_id text, environment text, artifact_id text, artifact_sha256 text, artifact_size bigint, max_concurrent_downloads int, cancel_requested bool);
 CREATE TABLE release_tasks(id text PRIMARY KEY, release_id text, node_id text, status text, lease_hash text, lease_until timestamptz);
-CREATE TABLE software_artifacts(id text PRIMARY KEY, project_id text, artifact_type text, storage_kind text, storage_location text, size_bytes bigint, digest text, body bytea);
+CREATE TABLE software_artifacts(id text PRIMARY KEY, environment_id text, artifact_type text, storage_kind text, storage_location text, size_bytes bigint, digest text, body bytea);
 `
 	if _, err := db.Exec(ddl); err != nil {
 		t.Fatal(err)

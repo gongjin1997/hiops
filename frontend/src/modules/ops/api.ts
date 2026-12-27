@@ -294,14 +294,11 @@ export function readAccountCandidates(env: string, q: string, cursor: string, si
 }
 
 export type ExecutionAccount = Required<
-  Pick<
-    ExecutionAccountView,
-    'id' | 'envId' | 'name' | 'username' | 'authKind' | 'hasSecret' | 'updatedAt'
-  >
+  Pick<ExecutionAccountView, 'id' | 'envId' | 'name' | 'username' | 'updatedAt'>
 > &
   Pick<ExecutionAccountView, 'description'>
 
-// 管理列表、按号详情共用脱敏投影。凭据及未声明字段均不得进入查询缓存。
+// 管理列表、按号详情共用这份核对，未声明的字段不进查询缓存。
 function accountView(row: ExecutionAccountView, env: string): ExecutionAccount {
   if (
     !row ||
@@ -310,17 +307,12 @@ function accountView(row: ExecutionAccountView, env: string): ExecutionAccount {
     row.envId !== env ||
     typeof row.name !== 'string' ||
     typeof row.username !== 'string' ||
-    typeof row.authKind !== 'string' ||
-    typeof row.hasSecret !== 'boolean' ||
-    'secret' in row ||
-    'secret_enc' in row ||
-    'secretEnc' in row ||
     typeof row.updatedAt !== 'string' ||
     (row.description !== undefined && typeof row.description !== 'string')
   )
     throw new Error(msg.ops.accountChoice.failed)
-  const { id, envId, name, username, authKind, hasSecret, description, updatedAt } = row
-  return { id, envId, name, username, authKind, hasSecret, description, updatedAt }
+  const { id, envId, name, username, description, updatedAt } = row
+  return { id, envId, name, username, description, updatedAt }
 }
 
 export function useExecutionAccount(env: string, scope: string, id: string) {
@@ -426,7 +418,7 @@ export function useExecutionAccountPage(
 
 export const createExecutionAccount = (
   env: string,
-  body: { name: string; username: string; authKind: string; secret?: string; description?: string },
+  body: { name: string; username: string; description?: string },
 ) => api.post<ExecutionAccount>(envApi(env, '/ops/accounts'), body, { idempotent: true })
 
 export const deleteExecutionAccount = (env: string, id: string) =>

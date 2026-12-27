@@ -3,9 +3,7 @@ package cli_test
 import (
 	"strings"
 	"testing"
-	"time"
 
-	"hiops/cmd/hiops/cli"
 	"hiops/internal/conf"
 )
 
@@ -72,12 +70,4 @@ func TestStartupRejectsMalformedSecurityConfig(t *testing.T) {
 			t.Fatalf("options not populated cleanly: signer=%v", opts.AuditSigner)
 		}
 	})
-}
-
-// F-06: startup migrates the schema before serving, so a short connect-style
-// deadline would abort an upgrade on a large database.
-func TestStartupTimeoutFitsSchemaMigration(t *testing.T) {
-	if cli.StartupTimeout < 10*time.Minute {
-		t.Fatalf("StartupTimeout = %s, want at least 10m for schema migration", cli.StartupTimeout)
-	}
 }

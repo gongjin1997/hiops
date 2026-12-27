@@ -342,7 +342,7 @@ func TestCreateRunAuditAtomicPostgres(t *testing.T) {
 		mux.ServeHTTP(w, req)
 		var runs, locks, audits int
 		if err := s.DB.QueryRowContext(t.Context(), `SELECT (SELECT count(*) FROM exec_runs),(SELECT count(*) FROM exec_target_locks),
-    (SELECT count(*) FROM audit_env_events a JOIN exec_runs r ON a.resource_id=r.id AND a.project_id=r.env_id
+    (SELECT count(*) FROM audit_env_events a JOIN exec_runs r ON a.resource_id=r.id AND a.environment_id=r.environment_id
      WHERE a.action='execution.create' AND a.actor_id='operator' AND a.resource_type='execution')`).Scan(&runs, &locks, &audits); err != nil {
 			t.Fatal(err)
 		}

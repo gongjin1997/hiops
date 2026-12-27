@@ -1,7 +1,6 @@
 package catalog
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -164,10 +163,4 @@ func HostInt64(v any) int64 {
 		return n
 	}
 	return 0
-}
-
-// TableExists 查一张表在不在。查不了要报错：把“查不了”当成“没有”，会漏掉在途作业的检查。
-func TableExists(ctx context.Context, q Reader, name string) (ok bool, err error) {
-	err = q.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, name).Scan(&ok)
-	return ok, err
 }

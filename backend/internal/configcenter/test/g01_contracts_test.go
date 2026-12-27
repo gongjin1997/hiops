@@ -52,11 +52,11 @@ func TestConfigCenterDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		schema   string
 		required []string
 	}{
-		"POST /environments/{project}/dictionaries": {
+		"POST /environments/{environment}/dictionaries": {
 			schema:   "ConfigDictionaryCreateRequest",
 			required: []string{"namespace", "code"},
 		},
-		"PUT /environments/{project}/dictionaries/{id}": {
+		"PUT /environments/{environment}/dictionaries/{id}": {
 			schema: "ConfigDictionaryUpdateRequest",
 		},
 	}
@@ -72,14 +72,14 @@ func TestConfigCenterDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	routes := []struct {
 		method, path string
 	}{
-		{"GET", "/environments/{project}/config-files/fetch"},
-		{"POST", "/environments/{project}/config-center/items/{id}/reveal"},
-		{"GET", "/environments/{project}/dictionaries"},
-		{"GET", "/environments/{project}/dictionaries/export"},
-		{"POST", "/environments/{project}/dictionaries/import"},
-		{"POST", "/environments/{project}/dictionaries"},
-		{"PUT", "/environments/{project}/dictionaries/{id}"},
-		{"DELETE", "/environments/{project}/dictionaries/{id}"},
+		{"GET", "/environments/{environment}/config-files/fetch"},
+		{"POST", "/environments/{environment}/config-center/items/{id}/reveal"},
+		{"GET", "/environments/{environment}/dictionaries"},
+		{"GET", "/environments/{environment}/dictionaries/export"},
+		{"POST", "/environments/{environment}/dictionaries/import"},
+		{"POST", "/environments/{environment}/dictionaries"},
+		{"PUT", "/environments/{environment}/dictionaries/{id}"},
+		{"DELETE", "/environments/{environment}/dictionaries/{id}"},
 	}
 
 	for _, rt := range routes {
@@ -112,8 +112,8 @@ func TestConfigCenterDomainG01ContractsAndTitlesOffline(t *testing.T) {
 
 	// Verify bodyless reveal and multipart binary import routes do NOT declare fabricated JSON schemas.
 	for _, p := range []string{
-		"/environments/{project}/config-center/items/{id}/reveal",
-		"/environments/{project}/dictionaries/import",
+		"/environments/{environment}/config-center/items/{id}/reveal",
+		"/environments/{environment}/dictionaries/import",
 	} {
 		op := doc.Paths[p]["post"].(map[string]any)
 		if strings.HasSuffix(p, "/reveal") {
@@ -142,7 +142,7 @@ func TestDictionaryCreateAndImportSemanticsG05Synthetic(t *testing.T) {
 		Code:      "0",
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/env-synth/dictionaries", bytes.NewReader(raw))
-	req.SetPathValue("project", "env-synth")
+	req.SetPathValue("environment", "env-synth")
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	svc.Create(w, req)
@@ -175,7 +175,7 @@ func TestDictionaryCreateAndImportSemanticsG05Synthetic(t *testing.T) {
 
 	// 2. Import rejects non-multipart JSON body with field=file, proving multipart .xlsx semantics.
 	impReq := httptest.NewRequest(http.MethodPost, "/api/v1/environments/env-synth/dictionaries/import?namespace=platform", strings.NewReader(`{}`))
-	impReq.SetPathValue("project", "env-synth")
+	impReq.SetPathValue("environment", "env-synth")
 	impReq.Header.Set("Content-Type", "application/json")
 	impW := httptest.NewRecorder()
 	svc.Import(impW, impReq)

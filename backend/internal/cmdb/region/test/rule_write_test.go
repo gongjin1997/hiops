@@ -127,14 +127,14 @@ func regionRulesDBState(t *testing.T, h *sampleproduct.ClusterHarness, envID str
 	t.Helper()
 	var state string
 	if err := h.DB.QueryRow(`SELECT md5(coalesce(string_agg(
- id||'|'||project_id||'|'||name||'|'||priority::text||'|'||enabled::text||'|'||
+ id||'|'||environment_id||'|'||name||'|'||priority::text||'|'||enabled::text||'|'||
  cidrs::text||'|'||hostname_patterns::text||'|'||labels::text||'|'||
  target_region||'|'||target_security_zone||'|'||target_topology_node||'|'||description||'|'||
  created_by||'|'||updated_by,
  ',' ORDER BY id),''))||':'||
- (SELECT count(*) FROM cmdb_region_rules WHERE project_id=$1)::text||':'||
- (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action IN('cmdb.region_rule.create','cmdb.region_rule.update'))::text
- FROM cmdb_region_rules WHERE project_id=$1`, envID).Scan(&state); err != nil {
+ (SELECT count(*) FROM cmdb_region_rules WHERE environment_id=$1)::text||':'||
+ (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action IN('cmdb.region_rule.create','cmdb.region_rule.update'))::text
+ FROM cmdb_region_rules WHERE environment_id=$1`, envID).Scan(&state); err != nil {
 		t.Fatalf("query region rules DB state: %v", err)
 	}
 	return state
@@ -173,8 +173,8 @@ func loginRegionRuleTestUser(t *testing.T, h *sampleproduct.ClusterHarness, user
 }
 
 func matchRegionRuleWriteRoutes(spec httpx.RouteSpec) bool {
-	return (spec.Method == http.MethodPost && spec.Pattern == "/environments/{project}/region-rules") ||
-		(spec.Method == http.MethodPut && spec.Pattern == "/environments/{project}/region-rules/{ruleId}")
+	return (spec.Method == http.MethodPost && spec.Pattern == "/environments/{environment}/region-rules") ||
+		(spec.Method == http.MethodPut && spec.Pattern == "/environments/{environment}/region-rules/{ruleId}")
 }
 
 func schemaNum(v any) (int, bool) {
@@ -226,8 +226,8 @@ func assertRegionRulesDocContracts(t *testing.T, label string, doc openapi.Docum
 	wants := []routeExpect{
 		{
 			method:        "post",
-			path:          "/environments/{project}/region-rules",
-			opID:          "postEnvironmentsProjectRegionRules",
+			path:          "/environments/{environment}/region-rules",
+			opID:          "postEnvironmentsEnvironmentRegionRules",
 			successStatus: "201",
 			absentStatus:  "200",
 			reqRef:        "#/components/schemas/RegionRuleInput",
@@ -235,8 +235,8 @@ func assertRegionRulesDocContracts(t *testing.T, label string, doc openapi.Docum
 		},
 		{
 			method:        "put",
-			path:          "/environments/{project}/region-rules/{ruleId}",
-			opID:          "putEnvironmentsProjectRegionRulesRuleId",
+			path:          "/environments/{environment}/region-rules/{ruleId}",
+			opID:          "putEnvironmentsEnvironmentRegionRulesRuleId",
 			successStatus: "200",
 			absentStatus:  "201",
 			reqRef:        "#/components/schemas/RegionRuleInput",
@@ -297,7 +297,7 @@ func assertRegionRulesDocContracts(t *testing.T, label string, doc openapi.Docum
 	}
 
 	// Ensure DELETE /region-rules/{ruleId} remained untouched (no body declaration added).
-	if delItem, ok := doc.Paths["/environments/{project}/region-rules/{ruleId}"]; ok {
+	if delItem, ok := doc.Paths["/environments/{environment}/region-rules/{ruleId}"]; ok {
 		if delOp, ok := delItem["delete"].(map[string]any); ok {
 			if _, hasBody := delOp["requestBody"]; hasBody {
 				t.Fatalf("%s: DELETE /region-rules/{ruleId} unexpectedly gained requestBody", label)
@@ -437,8 +437,8 @@ func TestRegionRulesOpenAPIOfflineContracts(t *testing.T) {
 	for _, want := range []string{
 		"export interface RegionRule {",
 		"export interface RegionRuleInput {",
-		`post: { operationId: "postEnvironmentsProjectRegionRules"; scope: "environment"; error: ErrorEnvelope };`,
-		`put: { operationId: "putEnvironmentsProjectRegionRulesRuleId"; scope: "environment"; error: ErrorEnvelope };`,
+		`post: { operationId: "postEnvironmentsEnvironmentRegionRules"; scope: "environment"; error: ErrorEnvelope };`,
+		`put: { operationId: "putEnvironmentsEnvironmentRegionRulesRuleId"; scope: "environment"; error: ErrorEnvelope };`,
 	} {
 		if !strings.Contains(ts, want) {
 			t.Fatalf("generated TS missing expected declaration %q", want)
@@ -479,8 +479,8 @@ func TestRegionRulesOpenAPIRuntimeContractsPG16(t *testing.T) {
 		label string
 		a, b  any
 	}{
-		{"POST /region-rules", offlineDoc.Paths["/environments/{project}/region-rules"]["post"], runtimeDoc.Paths["/environments/{project}/region-rules"]["post"]},
-		{"PUT /region-rules/{ruleId}", offlineDoc.Paths["/environments/{project}/region-rules/{ruleId}"]["put"], runtimeDoc.Paths["/environments/{project}/region-rules/{ruleId}"]["put"]},
+		{"POST /region-rules", offlineDoc.Paths["/environments/{environment}/region-rules"]["post"], runtimeDoc.Paths["/environments/{environment}/region-rules"]["post"]},
+		{"PUT /region-rules/{ruleId}", offlineDoc.Paths["/environments/{environment}/region-rules/{ruleId}"]["put"], runtimeDoc.Paths["/environments/{environment}/region-rules/{ruleId}"]["put"]},
 		{"RegionRuleInput", offlineDoc.Components.Schemas["RegionRuleInput"], runtimeDoc.Components.Schemas["RegionRuleInput"]},
 		{"RegionRule", offlineDoc.Components.Schemas["RegionRule"], runtimeDoc.Components.Schemas["RegionRule"]},
 	} {
@@ -633,7 +633,7 @@ func TestRegionRulesCreateUpdateG05CompatAndMasterDataPG16(t *testing.T) {
 	if err := h.DB.QueryRow(`SELECT
  count(*) FILTER (WHERE action='cmdb.region_rule.create'),
  count(*) FILTER (WHERE action='cmdb.region_rule.update')
- FROM audit_env_events WHERE project_id=$1`, h.EnvID).Scan(&createAudits, &updateAudits); err != nil {
+ FROM audit_env_events WHERE environment_id=$1`, h.EnvID).Scan(&createAudits, &updateAudits); err != nil {
 		t.Fatalf("count audit events: %v", err)
 	}
 	if createAudits != 4 || updateAudits != 2 {
@@ -1125,7 +1125,7 @@ func TestRegionRulesPermissionsEnvIsolationAndConcurrencyPG16(t *testing.T) {
 	if err := h.DB.QueryRow(`SELECT
  count(*) FILTER (WHERE action='cmdb.region_rule.create'),
  count(*) FILTER (WHERE action='cmdb.region_rule.update')
- FROM audit_env_events WHERE project_id=$1`, envB).Scan(&envBCreate, &envBUpdate); err != nil {
+ FROM audit_env_events WHERE environment_id=$1`, envB).Scan(&envBCreate, &envBUpdate); err != nil {
 		t.Fatalf("count envB audits: %v", err)
 	}
 	if envBCreate != 6 || envBUpdate != 6 {

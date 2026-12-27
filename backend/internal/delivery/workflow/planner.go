@@ -941,8 +941,8 @@ func (s *Service) deployedRollbackTargets(ctx context.Context, p Project, live [
 		return known, nil
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT i.service_name, i.target_key
- FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.env_id=i.env_id
- WHERE i.env_id=$1 AND p.product=$2
+ FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
+ WHERE i.environment_id=$1 AND p.product=$2
    AND (i.service_name,i.target_key) IN (SELECT * FROM unnest($3::text[], $4::text[]))
    AND i.action IN ('install','upgrade','rollback','scale_out')
    AND (NOT i.waived OR i.check_status='waived')

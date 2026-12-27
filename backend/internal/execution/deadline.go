@@ -94,7 +94,7 @@ func timeoutTargetsTx(ctx context.Context, tx *sql.Tx, runID, envID string, ids 
   AND a.finished_at IS NULL AND a.status IN ('running','unconfirmed')
  RETURNING e.id,e.step_id,e.ord
  )
- INSERT INTO exec_events(run_id,env_id,step_id,target_id,event_type,status,message,payload_json)
+ INSERT INTO exec_events(run_id,environment_id,step_id,target_id,event_type,status,message,payload_json)
  SELECT $1,$5,step_id,id,'target.unconfirmed','unconfirmed','等待超时转待核对（不取消其他目标）','{}'::jsonb
  FROM observed ORDER BY ord`, runID, pq.StringArray(ids), timeoutMessage, now, envID, TargetContainer)
 	if err != nil {

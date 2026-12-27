@@ -250,7 +250,6 @@ export const assets = {
     services: {
       cols: {
         app: '应用与版本',
-        target: '部署目标',
         format: '包格式',
         last: '最近一次操作',
         actions: '操作',
@@ -350,7 +349,6 @@ export const assets = {
     cols: {
       host: '主机',
       address: 'IP 地址',
-      target: '部署目标',
       status: '状态',
       expires: '凭证到期',
       actions: '操作',
@@ -373,7 +371,6 @@ export const assets = {
       cols: {
         name: '名称',
         address: '地址',
-        target: '部署目标',
         status: '状态',
         version: 'Agent 版本',
         seen: '最近心跳',
@@ -392,7 +389,7 @@ export const assets = {
         offline: (t: string) => `2 分钟内没有心跳，最后一次 ${t}`,
         offlineNever: '2 分钟内没有心跳',
       },
-      noTarget: '未指定',
+      all: '全部节点',
 
       rotate: '轮换凭据',
       rotateTitle: (name: string) => `轮换 ${name} 的节点凭据？`,
@@ -536,7 +533,6 @@ export const assets = {
       cols: {
         name: '名称',
         address: '地址',
-        target: '部署目标',
         status: '状态',
         detail: '说明',
       },

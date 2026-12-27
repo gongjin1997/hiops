@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
 
 	"hiops/internal/httpx"
 	iamperm "hiops/internal/iam/perm"
@@ -88,15 +89,15 @@ type AuthzQueryer interface {
 
 // UserEnvLevel reads a user's single environment level directly from iam_memberships (任务书 Z3 第 3 条).
 func UserEnvLevel(ctx context.Context, q AuthzQueryer, envID, userID string) (iamperm.Level, bool, error) {
-	return memberEnvLevel(ctx, q, `SELECT level FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, envID, userID)
+	return memberEnvLevel(ctx, q, `SELECT level FROM iam_memberships WHERE environment_id=$1 AND user_id=$2`, envID, userID)
 }
 
 // liveUserEnvLevel is UserEnvLevel for the route authorizer: a membership in a
 // deleted environment (P6-15) no longer opens that environment's routes.
 func liveUserEnvLevel(ctx context.Context, q AuthzQueryer, envID, userID string) (iamperm.Level, bool, error) {
 	return memberEnvLevel(ctx, q, `SELECT m.level FROM iam_memberships m
- JOIN env_environments e ON e.id=m.project_id AND e.deleted_at IS NULL
- WHERE m.project_id=$1 AND m.user_id=$2`, envID, userID)
+ JOIN env_environments e ON e.id=m.environment_id AND e.deleted_at IS NULL
+ WHERE m.environment_id=$1 AND m.user_id=$2`, envID, userID)
 }
 
 func memberEnvLevel(ctx context.Context, q AuthzQueryer, query, envID, userID string) (iamperm.Level, bool, error) {
@@ -348,7 +349,7 @@ SELECT
   COALESCE((
     SELECT string_agg(e.id || '=' || m.level || ':' || e.environment_class || ':' || e.name, ',' ORDER BY e.id)
     FROM iam_memberships m
-    JOIN env_environments e ON e.id = m.project_id AND e.deleted_at IS NULL
+    JOIN env_environments e ON e.id = m.environment_id AND e.deleted_at IS NULL
     WHERE m.user_id = $1
   ), ''),
   COALESCE((
@@ -362,7 +363,7 @@ SELECT
 		if err != nil {
 			// Minimal test schemas may omit env_environments or iam_menu_settings.
 			if fallbackErr := s.DB.QueryRowContext(ctx, `
-SELECT COALESCE((SELECT string_agg(project_id || '=' || role, ',' ORDER BY project_id) FROM iam_memberships WHERE user_id=$1), '')`,
+SELECT COALESCE((SELECT string_agg(environment_id || '=' || role, ',' ORDER BY environment_id) FROM iam_memberships WHERE user_id=$1), '')`,
 				actor.ID,
 			).Scan(&envState); fallbackErr != nil {
 				return ""
@@ -424,6 +425,20 @@ func (s *Service) EnforcePasswordGate(w http.ResponseWriter, r *http.Request, ac
 	}
 	if blocked {
 		httpx.Fail(w, http.StatusForbidden, "密码须修改后方可继续操作，请先完成改密")
+		return false
+	}
+	return true
+}
+
+// writable 拦住维护只读环境的写操作：不是读取、又需要实施以上级别的请求都算写。
+// 停止、核对正在跑的执行不受影响，由路由的 DuringMaintenance 写明。
+func (s *Service) writable(w http.ResponseWriter, r *http.Request, spec httpx.RouteSpec, level iamperm.Level, envID string) bool {
+	if spec.Method == http.MethodGet || level < iamperm.LevelOperate ||
+		slices.Contains(spec.DuringMaintenance, "*") || slices.Contains(spec.DuringMaintenance, r.PathValue("action")) {
+		return true
+	}
+	if err := httpx.RequireWritable(r.Context(), s.DB, envID); err != nil {
+		httpx.RespondReleaseError(w, err)
 		return false
 	}
 	return true
@@ -558,17 +573,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 			return
 		}
 
-		// Resolve environment ID for environment-scoped routes.
-		envID := ""
-		if spec.EnvParam != "" {
-			envID = r.PathValue(spec.EnvParam)
-		}
-		if envID == "" {
-			envID = r.PathValue("project")
-		}
-		if envID == "" {
-			envID = r.PathValue("env")
-		}
+		envID := r.PathValue("environment")
 		if envID == "" {
 			s.writePermVersionHeader(w, r, actor)
 			httpx.Fail(w, http.StatusNotFound, "环境不存在")
@@ -589,6 +594,9 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 					httpx.Fail(w, http.StatusNotFound, "环境不存在")
 					return
 				}
+			}
+			if !s.writable(w, r, spec, routeLevel, envID) {
+				return
 			}
 			httpx.ObserveProject(r, envID)
 			actor.Role = "admin"
@@ -629,6 +637,9 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 			}
 			s.writePermVersionHeader(w, r, actor)
 			httpx.Fail(w, status, "当前成员级别无此操作权限")
+			return
+		}
+		if !s.writable(w, r, spec, routeLevel, envID) {
 			return
 		}
 		actor.Role = iamperm.LevelToLegacyRole(memberLv)

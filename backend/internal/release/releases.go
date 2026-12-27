@@ -59,90 +59,6 @@ func (s *Service) withEnvTables(ctx context.Context, tx *sql.Tx, project string,
 	return store.WithEnvironmentTablesIfScoped(ctx, tx, project, fn)
 }
 
-const ReleaseSchema = `
-CREATE TABLE IF NOT EXISTS relay_releases (
-    id text PRIMARY KEY,
-    project_id text NOT NULL REFERENCES projects(id),
-    name text NOT NULL,
-    application text NOT NULL,
-    environment text NOT NULL,
-    artifact_id text NOT NULL REFERENCES artifacts(id),
-    artifact_name text NOT NULL,
-    artifact_version text NOT NULL,
-    artifact_filename text NOT NULL,
-    artifact_sha256 text NOT NULL,
-    artifact_size bigint NOT NULL CHECK (artifact_size > 0),
-    config_version_id text NOT NULL REFERENCES config_versions(id),
-    config_content text NOT NULL,
-    config_sha256 text NOT NULL,
-    status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','succeeded','failed','cancelled')),
-    operation text NOT NULL DEFAULT 'deploy' CHECK (operation IN ('deploy','retry','rollback')),
-    source_release_id text REFERENCES relay_releases(id),
-    requested_by text NOT NULL,
-    idempotency_key text,
-    request_hash text NOT NULL DEFAULT '',
-    cancel_requested boolean NOT NULL DEFAULT false,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
-);
-CREATE INDEX IF NOT EXISTS relay_releases_project_recent ON relay_releases (project_id, created_at DESC, id DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS relay_releases_request_key ON relay_releases (project_id, requested_by, idempotency_key)
-    WHERE idempotency_key IS NOT NULL;
-CREATE TABLE IF NOT EXISTS relay_release_tasks (
-    id text PRIMARY KEY,
-    release_id text NOT NULL REFERENCES relay_releases(id),
-    node_id text NOT NULL REFERENCES nodes(id),
-    node_name text NOT NULL,
-    queue_seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
-    status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','succeeded','failed','cancelled')),
-    attempt integer NOT NULL DEFAULT 0 CHECK (attempt >= 0),
-    progress integer NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 100),
-    message text NOT NULL DEFAULT '',
-    lease_hash text,
-    lease_until timestamptz,
-    attempt_deadline timestamptz,
-    expires_at timestamptz NOT NULL DEFAULT clock_timestamp() + interval '45 minutes',
-    available_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    previous_release_id text REFERENCES relay_releases(id),
-    expected_task_id text REFERENCES relay_release_tasks(id),
-    result_uncertain boolean NOT NULL DEFAULT false,
-    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    UNIQUE (release_id, node_id)
-);
-CREATE INDEX IF NOT EXISTS relay_tasks_node_queue ON relay_release_tasks (node_id, queue_seq)
-    WHERE status IN ('queued','running');
-CREATE UNIQUE INDEX IF NOT EXISTS relay_tasks_one_active_node ON relay_release_tasks (node_id) WHERE status = 'running';
-CREATE INDEX IF NOT EXISTS relay_tasks_lease ON relay_release_tasks (lease_until) WHERE status = 'running';
-CREATE INDEX IF NOT EXISTS relay_tasks_queue_expiry ON relay_release_tasks (expires_at) WHERE status = 'queued';
-CREATE TABLE IF NOT EXISTS relay_release_events (
-    seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    release_id text NOT NULL REFERENCES relay_releases(id),
-    task_id text REFERENCES relay_release_tasks(id),
-    node_id text,
-    kind text NOT NULL,
-    status text NOT NULL,
-    progress integer NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 100),
-    message text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
-);
-CREATE INDEX IF NOT EXISTS relay_events_release ON relay_release_events (release_id, seq DESC);
-CREATE TABLE IF NOT EXISTS relay_release_receipts (
-    task_id text NOT NULL REFERENCES relay_release_tasks(id),
-    attempt integer NOT NULL,
-    receipt_hash text NOT NULL,
-    PRIMARY KEY (task_id, attempt, receipt_hash)
-);
-CREATE TABLE IF NOT EXISTS relay_release_installations (
-    node_id text NOT NULL REFERENCES nodes(id),
-    application text NOT NULL,
-    environment text NOT NULL,
-    release_id text NOT NULL REFERENCES relay_releases(id),
-    task_id text NOT NULL REFERENCES relay_release_tasks(id),
-    queue_seq bigint NOT NULL,
-    PRIMARY KEY (node_id, application, environment)
-);
-`
-
 const (
 	MaxReleaseNodes    = 1000
 	maxReleasePayload  = 10 << 30 // 10 GiB configurable ceiling for streamed unified artifacts (问题 28)
@@ -156,9 +72,8 @@ type ReleaseInput struct {
 	PackageFormat          string   `json:"packageFormat,omitempty" label:"软件包格式" enum:"executable,elasticsearch-tar,generic-tar" desc:"留空按默认格式处理；支持 executable（Linux 可执行文件）、elasticsearch-tar 或 generic-tar"`
 	Name                   string   `json:"name,omitempty" label:"发布名称" maxLength:"160" desc:"选填；留空时按“应用标识 制品版本”自动生成"`
 	Application            string   `json:"application" label:"应用标识" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
-	Environment            string   `json:"environment" label:"目标部署环境" required:"true" minLength:"1" maxLength:"80"`
 	ArtifactID             string   `json:"artifactId" label:"制品编号" required:"true" minLength:"1" maxLength:"128"`
-	ConfigVersionID        string   `json:"configVersionId,omitempty" label:"配置版本编号" maxLength:"128" desc:"选填；留空时沿用该应用在该环境最近一次成功发布的配置，首次发布须选择"`
+	ConfigVersionID        string   `json:"configVersionId,omitempty" label:"配置版本编号" maxLength:"128" desc:"选填；留空时沿用该应用最近一次成功发布的配置，首次发布须选择"`
 	NodeIDs                []string `json:"nodeIds" label:"目标节点编号列表" required:"true" desc:"选择 1 至 1000 个属于当前环境的执行节点"`
 	MaxConcurrentDownloads int      `json:"maxConcurrentDownloads,omitempty" label:"最大并发下载数" minimum:"0" desc:"0 表示不限制并发下载数"`
 	MaxConcurrentInstalls  int      `json:"maxConcurrentInstalls,omitempty" label:"最大并发安装数" minimum:"0" desc:"0 表示不限制并发安装数"`
@@ -171,7 +86,6 @@ type ReleaseRecord struct {
 	ProjectID              string         `json:"projectId"`
 	Name                   string         `json:"name"`
 	Application            string         `json:"application"`
-	Environment            string         `json:"environment"`
 	ArtifactID             string         `json:"artifactId"`
 	ArtifactName           string         `json:"artifactName"`
 	ArtifactVersion        string         `json:"artifactVersion"`
@@ -235,14 +149,14 @@ type ReleaseTarget struct {
 }
 
 func (s *Service) RegisterRoutes(mux *http.ServeMux) {
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: []byte{}, RequestMediaType: "application/octet-stream", AdditionalMediaTypes: []string{"application/gzip"}, Method: "PUT", Pattern: "/environments/{project}/software-packages/{sha512}", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "上传主机软件包归档文件"}, s.uploadHostSoftwareArchive)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: []byte{}, RequestMediaType: "application/octet-stream", AdditionalMediaTypes: []string{"application/gzip"}, Method: "PUT", Pattern: "/environments/{environment}/software-packages/{sha512}", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "上传主机软件包归档文件"}, s.uploadHostSoftwareArchive)
 	httpx.HandleAgentRoute(mux, "GET", agentproto.TaskPattern+agentproto.TaskSoftwarePackage, s.downloadHostSoftwareArchive)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/releases", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询软件发布列表"}, s.listReleases)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{project}/releases", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeApplication, EnvParam: "project", Summary: "发起软件发布", Request: ReleaseInput{}}, s.createRelease)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "GET", Pattern: "/environments/{project}/releases/{release}", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取软件发布详情"}, s.getRelease)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, NoRequestBody: true, Method: "POST", Pattern: "/environments/{project}/releases/{release}/cancel", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "取消软件发布"}, s.cancelRelease)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{project}/releases/{release}/retry", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "重试软件发布失败或已取消节点", Request: ReleaseActionConfirmRequest{}}, s.retryRelease)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{project}/releases/{release}/rollback", Permission: perm.PermReleaseRollback, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "回滚软件发布到上一安装版本", Request: ReleaseActionConfirmRequest{}}, s.rollbackRelease)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/releases", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, Summary: "查询软件发布列表"}, s.listReleases)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{environment}/releases", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, Summary: "发起软件发布", Request: ReleaseInput{}}, s.createRelease)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "GET", Pattern: "/environments/{environment}/releases/{release}", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, Summary: "获取软件发布详情"}, s.getRelease)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, NoRequestBody: true, Method: "POST", Pattern: "/environments/{environment}/releases/{release}/cancel", DuringMaintenance: []string{"*"}, Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, Summary: "取消软件发布"}, s.cancelRelease)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{environment}/releases/{release}/retry", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, Summary: "重试软件发布失败或已取消节点", Request: ReleaseActionConfirmRequest{}}, s.retryRelease)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{environment}/releases/{release}/rollback", Permission: perm.PermReleaseRollback, Scope: httpx.ScopeEnvironment, Summary: "回滚软件发布到上一安装版本", Request: ReleaseActionConfirmRequest{}}, s.rollbackRelease)
 	httpx.HandleAgentRoute(mux, "POST", agentproto.ReleaseClaimPath, s.claimReleaseTask)
 	httpx.HandleAgentRoute(mux, "POST", agentproto.HeartbeatPath, s.heartbeatReleaseAgent)
 	httpx.HandleAgentRoute(mux, "POST", agentproto.InventoryPath, s.RecordAgentInventory)
@@ -250,7 +164,7 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	httpx.HandleAgentRoute(mux, "POST", agentproto.TaskPattern+agentproto.TaskReport, s.reportReleaseTask)
 }
 
-const releaseColumns = `id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,
+const releaseColumns = `id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
 config_version_id,status,operation,COALESCE(source_release_id,''),cancel_requested,created_at,updated_at,package_format,max_concurrent_downloads,max_concurrent_installs`
 
 type ReleaseScanner interface{ Scan(...any) error }
@@ -258,7 +172,7 @@ type ReleaseScanner interface{ Scan(...any) error }
 func readRelease(row ReleaseScanner) (ReleaseRecord, error) {
 	var x ReleaseRecord
 	x.Nodes, x.Events = []ReleaseNode{}, []ReleaseEvent{}
-	err := row.Scan(&x.ID, &x.ProjectID, &x.Name, &x.Application, &x.Environment, &x.ArtifactID, &x.ArtifactName,
+	err := row.Scan(&x.ID, &x.ProjectID, &x.Name, &x.Application, &x.ArtifactID, &x.ArtifactName,
 		&x.ArtifactVersion, &x.ConfigVersionID, &x.Status, &x.Operation, &x.SourceReleaseID, &x.CancelRequested, &x.CreatedAt, &x.UpdatedAt, &x.PackageFormat, &x.MaxConcurrentDownloads, &x.MaxConcurrentInstalls)
 	return x, err
 }
@@ -273,7 +187,7 @@ func loadReleaseNodes(ctx context.Context, tx *sql.Tx, releases []ReleaseRecord)
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT t.release_id,t.id,t.node_id,t.node_name,t.status,t.attempt,t.progress,t.message,t.result_uncertain,t.updated_at
 FROM release_tasks t JOIN release_records r ON r.id=t.release_id
-WHERE r.project_id=$1 AND t.release_id=ANY($2) ORDER BY t.queue_seq`, releases[0].ProjectID, pq.Array(releaseIDs(releases)))
+WHERE r.environment_id=$1 AND t.release_id=ANY($2) ORDER BY t.queue_seq`, releases[0].ProjectID, pq.Array(releaseIDs(releases)))
 	if err != nil {
 		return err
 	}
@@ -309,12 +223,9 @@ WHERE r.project_id=$1 AND t.release_id=ANY($2) ORDER BY t.queue_seq`, releases[0
 			node := &r.Nodes[j]
 			st, ok := states[node.NodeID]
 			node.Maintenance = st.maintenance
-			switch {
-			case !ok:
+			if !ok {
 				node.ReleaseBlockedReason = "节点不存在"
-			case st.environment != r.Environment:
-				node.ReleaseBlockedReason = "节点环境已改变"
-			default:
+			} else {
 				node.ReleaseBlockedReason = st.unavailable()
 			}
 		}
@@ -353,7 +264,7 @@ func (s *Service) ReadReleaseDetail(ctx context.Context, project, id string) (Re
 		return ReleaseRecord{}, err
 	}
 	defer tx.Rollback()
-	release, err := readRelease(tx.QueryRowContext(ctx, `SELECT `+releaseColumns+` FROM release_records WHERE project_id=$1 AND id=$2`, project, id))
+	release, err := readRelease(tx.QueryRowContext(ctx, `SELECT `+releaseColumns+` FROM release_records WHERE environment_id=$1 AND id=$2`, project, id))
 	if err != nil {
 		return release, err
 	}
@@ -386,13 +297,9 @@ func (s *Service) listReleases(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	application, environment := q.Get("application"), q.Get("environment")
+	application := q.Get("application")
 	if len(q["application"]) > 1 || application != "" && !ApplicationSlug.MatchString(application) {
 		httpx.Fail(w, 400, "发布应用筛选无效")
-		return
-	}
-	if len(q["environment"]) > 1 || environment != "" && !ValidReleaseEnvironment(environment) {
-		httpx.Fail(w, 400, "发布部署目标筛选无效")
 		return
 	}
 	status := q.Get("status")
@@ -414,7 +321,7 @@ func (s *Service) listReleases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	page, err := loadReleasePage(ctx, tx, r.PathValue("project"), limit, before, status, term, application, environment)
+	page, err := loadReleasePage(ctx, tx, r.PathValue("environment"), limit, before, status, term, application)
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -436,7 +343,7 @@ func (s *Service) getRelease(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) writeReleaseDetail(w http.ResponseWriter, r *http.Request, id string, status int) {
-	release, err := s.ReadReleaseDetail(r.Context(), r.PathValue("project"), id)
+	release, err := s.ReadReleaseDetail(r.Context(), r.PathValue("environment"), id)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -446,10 +353,6 @@ func (s *Service) writeReleaseDetail(w http.ResponseWriter, r *http.Request, id 
 
 func ValidReleaseText(text string, size int) bool {
 	return utf8.ValidString(text) && len(text) > 0 && len(text) <= size && strings.IndexFunc(text, unicode.IsControl) == -1
-}
-
-func ValidReleaseEnvironment(environment string) bool {
-	return ValidReleaseText(environment, 80) && environment != "." && environment != ".." && !strings.ContainsAny(environment, `/\`)
 }
 
 func releaseFieldsError(fe httpx.FieldErrors) error {
@@ -479,23 +382,19 @@ func releaseFieldError(field, message string) error {
 	return releaseFieldsError(fe)
 }
 
-func appendReleaseErrorFields(dst *httpx.FieldErrors, err error) (bool, bool) {
+func appendReleaseErrorFields(dst *httpx.FieldErrors, err error) bool {
 	var re *httpx.ReleaseError
 	if !errors.As(err, &re) || re.Status != http.StatusUnprocessableEntity || re.Details == nil {
-		return false, false
+		return false
 	}
 	list, ok := re.Details["fields"].([]httpx.FieldError)
 	if !ok || len(list) == 0 {
-		return false, false
+		return false
 	}
-	hasEnvErr := false
 	for _, f := range list {
-		if f.Field == "environment" {
-			hasEnvErr = true
-		}
 		dst.Add(f.Field, f.Message)
 	}
-	return true, hasEnvErr
+	return true
 }
 
 func NormalizeReleaseInput(input *ReleaseInput) error {
@@ -511,7 +410,6 @@ func NormalizeReleaseInput(input *ReleaseInput) error {
 	}
 	input.Name = strings.TrimSpace(input.Name)
 	input.Application = strings.TrimSpace(input.Application)
-	input.Environment = strings.TrimSpace(input.Environment)
 	input.ArtifactID = strings.TrimSpace(input.ArtifactID)
 	input.ConfigVersionID = strings.TrimSpace(input.ConfigVersionID)
 	if input.Name != "" && !ValidReleaseText(input.Name, 160) {
@@ -519,9 +417,6 @@ func NormalizeReleaseInput(input *ReleaseInput) error {
 	}
 	if !ApplicationSlug.MatchString(input.Application) {
 		fe.Add("application", "应用标识须以字母或数字开头，只含字母、数字、下划线和短横线，最长 64 个字符")
-	}
-	if !ValidReleaseEnvironment(input.Environment) {
-		fe.Add("environment", "请选择有效的部署目标环境")
 	}
 	if !ValidReleaseText(input.ArtifactID, 128) {
 		fe.Add("artifactId", "请选择要发布的制品")
@@ -573,7 +468,7 @@ func findReleaseRequest(ctx context.Context, tx *sql.Tx, project, actor, key, fi
 		return "", nil
 	}
 	var id, existing string
-	err := tx.QueryRowContext(ctx, `SELECT id,request_hash FROM release_records WHERE project_id=$1 AND requested_by=$2 AND idempotency_key=$3`, project, actor, key).Scan(&id, &existing)
+	err := tx.QueryRowContext(ctx, `SELECT id,request_hash FROM release_records WHERE environment_id=$1 AND requested_by=$2 AND idempotency_key=$3`, project, actor, key).Scan(&id, &existing)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -590,16 +485,6 @@ func findReleaseRequest(ctx context.Context, tx *sql.Tx, project, actor, key, fi
 // (config_revision joined with config_file) for a release (方案 6.5).
 func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, input ReleaseInput, credentialKey string) (ReleasePayload, error) {
 	var fe httpx.FieldErrors
-	envValid := true
-	if err := requireTargetEnvironment(ctx, tx, project, input.Environment); err != nil {
-		var re *httpx.ReleaseError
-		if errors.As(err, &re) && re.Status == http.StatusBadRequest {
-			fe.Add("environment", re.Message)
-			envValid = false
-		} else {
-			return ReleasePayload{}, err
-		}
-	}
 	x := ReleasePayload{PackageFormat: input.PackageFormat, ArtifactID: input.ArtifactID, ConfigVersionID: input.ConfigVersionID}
 	var header []byte
 	var storageKind, storageLocation string
@@ -607,7 +492,7 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 		if err := tx.QueryRowContext(ctx, `SELECT name,version::text,filename,digest,
  CASE WHEN storage_kind='inline' AND body IS NOT NULL THEN octet_length(body) ELSE size_bytes END,
  coalesce(storage_kind,'inline'), coalesce(storage_location,'')
- FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type IN ('release','kitting')`, project, input.ArtifactID).
+ FROM software_artifacts WHERE environment_id=$1 AND id=$2 AND artifact_type IN ('release','kitting')`, project, input.ArtifactID).
 			Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &storageKind, &storageLocation); err != nil {
 			return err
 		}
@@ -626,7 +511,7 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 				header = buf[:n]
 			} else if storageKind == "inline" {
 				if err := tx.QueryRowContext(ctx, `SELECT substring(body from 1 for 4097)
- FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type IN ('release','kitting')`, project, x.ArtifactID).Scan(&header); err != nil {
+ FROM software_artifacts WHERE environment_id=$1 AND id=$2 AND artifact_type IN ('release','kitting')`, project, x.ArtifactID).Scan(&header); err != nil {
 					return err
 				}
 			}
@@ -651,18 +536,18 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 			}
 		}
 	}
-	if envValid && input.ConfigVersionID == "" {
+	if input.ConfigVersionID == "" {
 		// R-10: no config version chosen -> keep the config of the latest successful
-		// release of this application in this environment.
+		// release of this application.
 		err = tx.QueryRowContext(ctx, `SELECT config_version_id,config_content,config_sha256 FROM release_records
- WHERE project_id=$1 AND application=$2 AND environment=$3 AND status='succeeded'
- ORDER BY created_at DESC, id DESC LIMIT 1`, project, input.Application, input.Environment).Scan(&x.ConfigVersionID, &x.Config, &x.ConfigSHA256)
+ WHERE environment_id=$1 AND application=$2 AND status='succeeded'
+ ORDER BY created_at DESC, id DESC LIMIT 1`, project, input.Application).Scan(&x.ConfigVersionID, &x.Config, &x.ConfigSHA256)
 		if errors.Is(err, sql.ErrNoRows) {
-			fe.Add("configVersionId", "这个应用在该环境还没有成功的发布，首次发布请选择配置版本")
+			fe.Add("configVersionId", "这个应用还没有成功的发布，首次发布请选择配置版本")
 		} else if err != nil {
 			return x, err
 		}
-	} else if envValid {
+	} else {
 		var fileID, encoding string
 		var rawConfig []byte
 		err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
@@ -671,13 +556,13 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
  JOIN config_files f ON f.id = r.file_id
  WHERE r.version_id = $1
    AND (
-     (f.file_kind = 'release' AND f.project_id = $2 AND f.environment = $3
-      AND (f.release_application='' OR f.release_application=$4))
-     OR (f.file_kind = 'appcfg' AND (f.project_id = $2 OR f.project_id = '' OR f.appid = $2))
-   )`, input.ConfigVersionID, project, input.Environment, input.Application).Scan(&fileID, &rawConfig, &encoding)
+     (f.file_kind = 'release' AND f.environment_id = $2
+      AND (f.release_application='' OR f.release_application=$3))
+     OR (f.file_kind = 'appcfg' AND (f.environment_id = $2 OR f.environment_id = '' OR f.appid = $2))
+   )`, input.ConfigVersionID, project, input.Application).Scan(&fileID, &rawConfig, &encoding)
 		})
 		if errors.Is(err, sql.ErrNoRows) {
-			fe.Add("configVersionId", "找不到当前环境下该部署目标的配置版本")
+			fe.Add("configVersionId", "当前环境里没有这个配置版本")
 		} else if err != nil {
 			return x, err
 		} else {
@@ -698,7 +583,7 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 }
 
 type releaseNodeState struct {
-	name, environment                       string
+	name                                    string
 	disabled, retired, pending, maintenance bool
 }
 
@@ -721,9 +606,9 @@ func releaseNodeStates(ctx context.Context, tx *sql.Tx, project string, ids []st
 	if len(ids) == 0 {
 		return found, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,n.environment,n.disabled_at IS NOT NULL,
+	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,n.disabled_at IS NOT NULL,
  `+hostref.NodeRetired("n")+`,n.token_hash=''
- FROM node_agents n WHERE n.project_id=$1 AND n.id=ANY($2)`, project, pq.Array(ids))
+ FROM node_agents n WHERE n.environment_id=$1 AND n.id=ANY($2)`, project, pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}
@@ -731,7 +616,7 @@ func releaseNodeStates(ctx context.Context, tx *sql.Tx, project string, ids []st
 	for rows.Next() {
 		var id string
 		var st releaseNodeState
-		if err := rows.Scan(&id, &st.name, &st.environment, &st.disabled, &st.retired, &st.pending); err != nil {
+		if err := rows.Scan(&id, &st.name, &st.disabled, &st.retired, &st.pending); err != nil {
 			return nil, err
 		}
 		found[id] = st
@@ -753,7 +638,7 @@ func releaseNodeStates(ctx context.Context, tx *sql.Tx, project string, ids []st
 }
 
 // ReadReleaseTargets rejects the whole selection and names the unavailable nodes.
-func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment string, ids []string) ([]ReleaseTarget, error) {
+func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project string, ids []string) ([]ReleaseTarget, error) {
 	found, err := releaseNodeStates(ctx, tx, project, ids)
 	if err != nil {
 		return nil, err
@@ -766,11 +651,7 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment st
 			problems = append(problems, id+"（节点不存在）")
 			continue
 		}
-		reason := st.unavailable()
-		if st.environment != environment {
-			reason = "属于 " + st.environment + " 环境"
-		}
-		if reason != "" {
+		if reason := st.unavailable(); reason != "" {
 			problems = append(problems, st.name+"（"+reason+"）")
 			continue
 		}
@@ -800,8 +681,8 @@ func (s *Service) InsertRelease(ctx context.Context, tx *sql.Tx, project, actor,
 	}
 	id := store.UID()
 	_, err := tx.ExecContext(ctx, `INSERT INTO release_records
-(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,operation,source_release_id,requested_by,idempotency_key,request_hash,package_format,max_concurrent_downloads,max_concurrent_installs)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULLIF($16,''),$17,NULLIF($18,''),$19,$20,$21,$22)`, id, project, input.Name, input.Application, input.Environment, payload.ArtifactID, payload.ArtifactName, payload.ArtifactVersion, payload.Filename, payload.SHA256,
+(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,operation,source_release_id,requested_by,idempotency_key,request_hash,package_format,max_concurrent_downloads,max_concurrent_installs)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NULLIF($15,''),$16,NULLIF($17,''),$18,$19,$20,$21)`, id, project, input.Name, input.Application, payload.ArtifactID, payload.ArtifactName, payload.ArtifactVersion, payload.Filename, payload.SHA256,
 		payload.Size, payload.ConfigVersionID, payload.Config, payload.ConfigSHA256, operation, source, actor, key, fingerprint, payload.PackageFormat, input.MaxConcurrentDownloads, input.MaxConcurrentInstalls)
 	if err != nil {
 		return "", err
@@ -856,7 +737,7 @@ func (s *Service) createRelease(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	ctx, project := r.Context(), r.PathValue("project")
+	ctx, project := r.Context(), r.PathValue("environment")
 	if err := httpx.RequireProductionConfirm(ctx, s.DB, project, input.ConfirmEnvironment); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -913,34 +794,26 @@ func (s *Service) reserveRelease(ctx context.Context, tx *sql.Tx, project, actor
 	}
 	var fe httpx.FieldErrors
 	payload, err := ReadReleasePayloadWithKey(ctx, tx, project, input, s.CredentialKey)
-	hasEnvErr := false
-	if err != nil {
-		var ok bool
-		if ok, hasEnvErr = appendReleaseErrorFields(&fe, err); !ok {
-			return "", false, err
-		}
+	if err != nil && !appendReleaseErrorFields(&fe, err) {
+		return "", false, err
 	}
 	var targets []ReleaseTarget
-	if !hasEnvErr {
-		hostErrRecorded := false
-		if s.RequireHosts != nil {
-			if err := s.RequireHosts(ctx, tx, project, input.NodeIDs); err != nil {
-				var re *httpx.ReleaseError
-				if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity {
-					fe.Add("nodeIds", re.Message)
-					hostErrRecorded = true
-				} else {
-					return "", false, err
-				}
+	hostErrRecorded := false
+	if s.RequireHosts != nil {
+		if err := s.RequireHosts(ctx, tx, project, input.NodeIDs); err != nil {
+			var re *httpx.ReleaseError
+			if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity {
+				fe.Add("nodeIds", re.Message)
+				hostErrRecorded = true
+			} else {
+				return "", false, err
 			}
 		}
-		if !hostErrRecorded {
-			targets, err = ReadReleaseTargets(ctx, tx, project, input.Environment, input.NodeIDs)
-			if err != nil {
-				if ok, _ := appendReleaseErrorFields(&fe, err); !ok {
-					return "", false, err
-				}
-			}
+	}
+	if !hostErrRecorded {
+		targets, err = ReadReleaseTargets(ctx, tx, project, input.NodeIDs)
+		if err != nil && !appendReleaseErrorFields(&fe, err) {
+			return "", false, err
 		}
 	}
 	if fe.Any() {
@@ -961,27 +834,16 @@ VALUES ($1,NULLIF($2,''),NULLIF($3,''),$4,$5,$6,$7)`, release, task, node, kind,
 
 type inventoryRecorder func(ctx context.Context, tx *sql.Tx, envID, targetKey, sourceKind, runID, summary, actor string) error
 
-// F-20: these two checks read release tables, so they live with releases and
-// not in the generic HTTP package.
-
-// requireTargetEnvironment verifies that env is registered as a target
-// environment under project p.
-func requireTargetEnvironment(ctx context.Context, tx *sql.Tx, p, env string) error {
-	var ok bool
-	err := tx.QueryRowContext(ctx, "SELECT true FROM env_targets WHERE project_id=$1 AND slug=$2", p, env).Scan(&ok)
-	if errors.Is(err, sql.ErrNoRows) {
-		return httpx.ChangeBad("请先在本环境登记目标环境")
-	}
-	return err
-}
+// F-20: this check reads release tables, so it lives with releases and not in
+// the generic HTTP package.
 
 // bindApplication ensures an application slug exists under project p and is not archived.
 func bindApplication(ctx context.Context, tx *sql.Tx, p, app string) error {
-	if _, err := tx.ExecContext(ctx, "INSERT INTO env_apps(project_id,slug,name) VALUES($1,$2,$2) ON CONFLICT DO NOTHING", p, app); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO env_apps(environment_id,slug,name) VALUES($1,$2,$2) ON CONFLICT DO NOTHING", p, app); err != nil {
 		return err
 	}
 	var archived bool
-	err := tx.QueryRowContext(ctx, "SELECT archived FROM env_apps WHERE project_id=$1 AND slug=$2 FOR SHARE", p, app).Scan(&archived)
+	err := tx.QueryRowContext(ctx, "SELECT archived FROM env_apps WHERE environment_id=$1 AND slug=$2 FOR SHARE", p, app).Scan(&archived)
 	if err == nil && archived {
 		return httpx.ReleaseConflict("该应用已归档")
 	}

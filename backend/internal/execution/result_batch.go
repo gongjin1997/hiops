@@ -127,7 +127,7 @@ func writeBatchResultsTx(ctx context.Context, tx *sql.Tx, runID, envID string, d
  FROM recorded r WHERE t.id=r.id AND t.run_id=$1
  RETURNING t.id,t.step_id,t.external_ref,t.status,r.late,r.msg,r.ord
  ), logged AS (
- INSERT INTO exec_events(run_id,env_id,step_id,target_id,event_type,status,message,payload_json)
+ INSERT INTO exec_events(run_id,environment_id,step_id,target_id,event_type,status,message,payload_json)
  SELECT $1,$2,step_id,id,
   CASE WHEN late THEN 'target.late_writeback' WHEN status='running' THEN 'target.dispatched' ELSE 'target.'||status END,
   status,msg,CASE WHEN status='running' THEN jsonb_build_object('externalRef',external_ref) ELSE '{}'::jsonb END

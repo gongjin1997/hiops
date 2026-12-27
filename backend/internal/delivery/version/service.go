@@ -771,7 +771,7 @@ func queryVersions(ctx context.Context, db versionQueryer, envID, product string
 		query += `, live AS (
  SELECT p.id, count(DISTINCT l.service_name) AS deployed
  FROM page p JOIN delivery_live_inventory l
-   ON l.env_id=$3 AND l.product=p.product AND l.version_id=p.id AND l.version=p.version
+   ON l.environment_id=$3 AND l.product=p.product AND l.version_id=p.id AND l.version=p.version
  JOIN delivery_version_services s ON s.version_id=p.id AND s.service_name=l.service_name
  WHERE l.running_replicas>0
    AND btrim(l.target_key)<>'' AND btrim(l.service_name)<>''
@@ -785,10 +785,10 @@ func queryVersions(ctx context.Context, db versionQueryer, envID, product string
 		// rollbacks. A draft, verify run or manual removal is not a deploy.
 		query += `, active AS (
  SELECT DISTINCT p.id
- FROM page p JOIN delivery_v2_plan_items i ON i.env_id=$3 AND i.to_version_id=p.id AND i.to_version=p.version
+ FROM page p JOIN delivery_v2_plan_items i ON i.environment_id=$3 AND i.to_version_id=p.id AND i.to_version=p.version
  JOIN delivery_version_services s ON s.version_id=p.id AND s.service_name=i.service_name
- JOIN delivery_v2_projects j ON j.id=i.project_id AND j.env_id=i.env_id AND j.product=p.product
- JOIN exec_runs r ON r.id=j.execution_run_id AND r.id=i.execution_id AND r.env_id=j.env_id AND r.source_ref=j.id
+ JOIN delivery_v2_projects j ON j.id=i.project_id AND j.environment_id=i.environment_id AND j.product=p.product
+ JOIN exec_runs r ON r.id=j.execution_run_id AND r.id=i.execution_id AND r.environment_id=j.environment_id AND r.source_ref=j.id
  JOIN exec_steps st ON st.run_id=r.id AND st.id=i.execution_step_id
  WHERE j.status='running' AND j.scenario IN ('deploy','upgrade','scaleOut','rollback')
    AND r.kind='delivery_plan' AND (r.service_name='' OR r.service_name=p.product) AND r.status IN ('pending','running') AND r.finished_at IS NULL
@@ -1171,7 +1171,7 @@ func CompareVersions(from, to ProductVersion) VersionDiff {
 }
 
 // RegisterArtifactsIntoEnv registers transferred package/release artifacts from versionID into
-// envID's unified software_artifacts table (storage_kind='local') so POST /environments/{env}/releases
+// envID's unified software_artifacts table (storage_kind='local') so POST /environments/{environment}/releases
 // can deploy them directly to real hiops-agent nodes with O(1) RAM streaming (问题 28c / P5-16).
 func (s *Service) RegisterArtifactsIntoEnv(ctx context.Context, envID, versionID, actorID, actorName, actorType string) ([]map[string]any, error) {
 	actor := registrationActor{actorID, actorName, actorType}
@@ -1235,7 +1235,7 @@ func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, env
 		}
 		// Check if already registered for this (project_id, name, version, digest).
 		var existingID string
-		if tx.QueryRowContext(ctx, `SELECT id FROM software_artifacts WHERE project_id=$1 AND name=$2 AND version=$3 AND lower(digest)=$4 LIMIT 1`,
+		if tx.QueryRowContext(ctx, `SELECT id FROM software_artifacts WHERE environment_id=$1 AND name=$2 AND version=$3 AND lower(digest)=$4 LIMIT 1`,
 			envID, name, ver, strings.ToLower(a.ChecksumSHA256)).Scan(&existingID) == nil && existingID != "" {
 			registered = append(registered, map[string]any{
 				"artifactId": existingID,
@@ -1249,7 +1249,7 @@ func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, env
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO software_artifacts(
- id, project_id, app_id, artifact_type, name, version, filename, digest, size_bytes,
+ id, environment_id, app_id, artifact_type, name, version, filename, digest, size_bytes,
  storage_kind, storage_location, source, created_by, updated_by
 ) VALUES($1,$2,$3,'kitting',$4,$5,$6,$7,$8,'local',$9,'ProductVersion',$10,$11)`,
 			artID, envID, appID, name, ver, filepath.Base(a.Path), strings.ToLower(a.ChecksumSHA256), a.Size, a.StorageLocation, actorID, actorID,

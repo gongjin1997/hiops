@@ -25,7 +25,7 @@ import verify_restore_versions as vrv  # noqa: E402
 
 class CiE2EScriptTest(unittest.TestCase):
     def test_bash_syntax_valid(self):
-        for name in ("ci-e2e", "verify", "package", "check-platform-upgrade", "check-migration"):
+        for name in ("ci-e2e", "verify", "package", "check-platform-upgrade"):
             proc = subprocess.run(
                 ["bash", "-n", str(SCRIPTS_DIR / name)],
                 capture_output=True,
@@ -38,7 +38,7 @@ class CiE2EScriptTest(unittest.TestCase):
         package = str(SCRIPTS_DIR / "package")
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
-            for version in ("0.8.9", "0.9.0", "0.9.0.0", "0.0.0", "0.0.0.0", "0.09.0", "0.9", "0.9.0.00", "0.9.1000", "0.9.0.0.1", "../0.9.0"):
+            for version in ("0.0.0", "0.0.0.0", "0.09.0", "0.9", "0.9.0.00", "0.9.1000", "0.9.0.0.1", "../0.9.0"):
                 with self.subTest(version=version):
                     proc = subprocess.run([package, d, version], capture_output=True, timeout=5)
                     self.assertEqual(proc.returncode, 2)

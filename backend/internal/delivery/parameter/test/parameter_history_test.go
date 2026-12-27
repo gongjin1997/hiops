@@ -38,8 +38,8 @@ func TestParameterHistoryBatchPostgres(t *testing.T) {
  count(*) FILTER (WHERE param_key='SECOND' AND old_value='已设置' AND new_value='已设置' AND sensitive),
  count(*) FILTER (WHERE param_key='FIRST' AND old_value='first' AND new_value='changed' AND description='sample' AND NOT sensitive),
  count(*) FILTER (WHERE param_key='SECOND' AND old_value='' AND new_value='已设置' AND sensitive),
- (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action='delivery.param.'||$2||'.import')
- FROM delivery_param_history WHERE env_id=$1 AND category=$2 AND action='import' AND scope=$1
+ (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='delivery.param.'||$2||'.import')
+ FROM delivery_param_history WHERE environment_id=$1 AND category=$2 AND action='import' AND scope=$1
  AND service_name=$3 AND actor_id<>'' AND actor_name<>''`, h.EnvID, category, map[string]string{"service": "sample-api"}[category]).Scan(&n, &txs, &kept, &ordinary, &masked, &imports); err != nil {
 				t.Fatal(err)
 			}
@@ -115,8 +115,8 @@ func TestParameterHistoryCanceledAfterCommitPostgres(t *testing.T) {
 	}
 	var history, events int
 	if err := h.DB.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM delivery_param_history WHERE env_id=$1 AND param_key='SAVED'),
- (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action='delivery.param.global.import')`, h.EnvID).Scan(&history, &events); err != nil || history != 1 || events != 1 {
+ (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND param_key='SAVED'),
+ (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='delivery.param.global.import')`, h.EnvID).Scan(&history, &events); err != nil || history != 1 || events != 1 {
 		t.Fatalf("after cancel history=%d audits=%d err=%v", history, events, err)
 	}
 }
@@ -140,9 +140,9 @@ func TestParameterHistoryShortWritePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := h.DB.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM delivery_param_history WHERE env_id=$1 AND param_key IN ('SAVE_ME','SKIP_ME')),
+ (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND param_key IN ('SAVE_ME','SKIP_ME')),
  count(*),count(*) FILTER (WHERE detail @> '{"count":2,"historyRecorded":false}' AND detail::text NOT LIKE '%private-marker%')
- FROM audit_env_events WHERE project_id=$1 AND action='delivery.param.global.import'`, h.EnvID).Scan(&history, &events, &warnings); err != nil {
+ FROM audit_env_events WHERE environment_id=$1 AND action='delivery.param.global.import'`, h.EnvID).Scan(&history, &events, &warnings); err != nil {
 		t.Fatal(err)
 	}
 	if saved != 2 || history != 0 || events != 1 || warnings != 1 {

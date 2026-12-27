@@ -171,7 +171,7 @@ func TestMasterDataPagingCompatOver200AndIsolationPostgres(t *testing.T) {
 		}
 		return target.DB, target.LegacyAppID(), nil
 	}
-	pagedMux.HandleFunc("GET /api/v1/environments/{project}/master-data", func(w http.ResponseWriter, r *http.Request) {
+	pagedMux.HandleFunc("GET /api/v1/environments/{environment}/master-data", func(w http.ResponseWriter, r *http.Request) {
 		masterdata.ServePaged(w, r, srv.IAMService().Project, openEnvDB)
 	})
 
@@ -592,7 +592,7 @@ func TestMasterDataPagingOwnershipConflictMissingSeqAndPGTextPostgres(t *testing
 		}
 		return target.DB, target.LegacyAppID(), nil
 	}
-	pagedMux.HandleFunc("GET /api/v1/environments/{project}/master-data", func(w http.ResponseWriter, r *http.Request) {
+	pagedMux.HandleFunc("GET /api/v1/environments/{environment}/master-data", func(w http.ResponseWriter, r *http.Request) {
 		masterdata.ServePaged(w, r, srv.IAMService().Project, openEnvDB)
 	})
 
@@ -806,14 +806,7 @@ func TestMasterDataPagingOwnershipConflictMissingSeqAndPGTextPostgres(t *testing
 }
 
 func TestQueryMasterDataPageDirectEdgeCases(t *testing.T) {
-	resp, err := masterdata.QueryPageForTest(context.Background(), nil, masterdata.PageQuery{EnvID: "main", AppID: "main"})
-	if err != nil {
-		t.Fatalf("nil DB query failed: %v", err)
-	}
-	if resp.Total != 0 || resp.Items == nil || len(resp.Items) != 0 || resp.NextCursor != "" {
-		t.Fatalf("unexpected nil DB response: %#v", resp)
-	}
-	_, err = masterdata.QueryPageForTest(context.Background(), nil, masterdata.PageQuery{Limit: -1})
+	_, err := masterdata.QueryPageForTest(context.Background(), nil, masterdata.PageQuery{Limit: -1})
 	fe, ok := httpx.AsFieldErrors(err)
 	if !ok || len(fe.List()) != 1 || fe.List()[0].Field != "limit" {
 		t.Fatalf("expected limit field error, got err=%v", err)

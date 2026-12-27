@@ -24,41 +24,40 @@ import (
 	"hiops/internal/store"
 )
 
-const EnrollmentPath = "/environments/{project}/node-enrollments"
+const EnrollmentPath = "/environments/{environment}/node-enrollments"
 
 var enrollmentHostName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,252}$`)
 
 // NodeEnrollmentRequest is the request payload for POST
-// /environments/{project}/node-enrollments (P5-24 G01/G05).
+// /environments/{environment}/node-enrollments (P5-24 G01/G05).
 type NodeEnrollmentRequest struct {
 	Name              string `json:"name" label:"主机名" desc:"待接入节点的主机名，须以字母或数字开头" required:"true" minLength:"1" maxLength:"253" pattern:"^[A-Za-z0-9][A-Za-z0-9_.-]{0,252}$"`
 	Address           string `json:"address" label:"主机 IP 地址" desc:"待接入节点的确切 IPv4 或 IPv6 地址" required:"true"`
-	Environment       string `json:"environment" label:"部署目标" desc:"目标部署目标标识；当前环境仅有唯一非受保护部署目标时可省略" maxLength:"80"`
 	Arch              string `json:"arch,omitempty" label:"主机 CPU 架构" desc:"amd64 即 x86_64，arm64 即 aarch64；省略时用平台自带的主程序" enum:"amd64,arm64"`
 	NodeID            string `json:"nodeId,omitempty" label:"已有节点编号" desc:"重新签发已有节点接入票据时指定" maxLength:"128"`
 	ReplaceCredential bool   `json:"replaceCredential,omitempty" label:"更换节点凭据" desc:"接入已登记节点时明确确认更换节点凭据"`
 }
 
 type enrollmentNode struct {
-	id, name, address, environment, version, credential string
-	disabled, retired, seen                             bool
+	id, name, address, version, credential string
+	disabled, retired, seen                bool
 }
 
 type enrollmentBinding struct {
 	project, actor, actorVersion, membershipVersion string
-	projectRevision, targetRevision                 int
+	projectRevision                                 int
 	nodeVersion                                     string
 }
 
 func (s *Service) RegisterEnrollment(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: EnrollmentPath, Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "签发节点首次接入票据", Request: NodeEnrollmentRequest{}}, s.createNodeEnrollment)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: EnrollmentPath, Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Tag: "node", Summary: "签发节点首次接入票据", Request: NodeEnrollmentRequest{}}, s.createNodeEnrollment)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath, Response: struct {
 		Items []agentproto.EnrollRecord `json:"items"`
-	}{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "查询节点首次接入票据列表"}, s.listNodeEnrollments)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath + "/{id}", Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "查询节点首次接入票据详情"}, s.getNodeEnrollment)
-	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: EnrollmentPath + "/{id}/revoke", Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "撤销节点首次接入票据"}, s.revokeNodeEnrollment)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath + "/agent", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "下载节点首次接入的 hiops-agent 程序"}, s.downloadEnrollmentAgent)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath + "/agent/builds", Response: AgentBuildList{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", OperationID: "listEnrollmentAgentBuilds", Summary: "查询可下载的 hiops-agent 程序和 CPU 架构"}, s.listEnrollmentAgents)
+	}{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, Tag: "node", Summary: "查询节点首次接入票据列表"}, s.listNodeEnrollments)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath + "/{id}", Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, Tag: "node", Summary: "查询节点首次接入票据详情"}, s.getNodeEnrollment)
+	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: EnrollmentPath + "/{id}/revoke", Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Tag: "node", Summary: "撤销节点首次接入票据"}, s.revokeNodeEnrollment)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath + "/agent", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, Tag: "node", Summary: "下载节点首次接入的 hiops-agent 程序"}, s.downloadEnrollmentAgent)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath + "/agent/builds", Response: AgentBuildList{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, Tag: "node", OperationID: "listEnrollmentAgentBuilds", Summary: "查询可下载的 hiops-agent 程序和 CPU 架构"}, s.listEnrollmentAgents)
 	s.handleAgentRoute(m, "POST", agentproto.EnrollClaimPath, s.claimNodeEnrollment)
 	s.handleAgentRoute(m, "POST", agentproto.EnrollObservePath, s.observeNodeEnrollment)
 }
@@ -68,15 +67,11 @@ func ValidateNodeEnrollmentRequest(in NodeEnrollmentRequest) *httpx.FieldErrors 
 	var fe httpx.FieldErrors
 	name := strings.TrimSpace(in.Name)
 	address := strings.TrimSpace(in.Address)
-	env := strings.TrimSpace(in.Environment)
 	if !enrollmentHostName.MatchString(name) {
 		fe.Add("name", "请提供有效的主机名")
 	}
 	if _, ok := enrollmentIP(address); !ok {
 		fe.Add("address", "请提供确切的主机 IP 地址")
-	}
-	if env != "" && !release.ValidReleaseEnvironment(env) {
-		fe.Add("environment", "部署目标格式无效")
 	}
 	if !validEnrollmentArchitecture(in.Arch) {
 		fe.Add("arch", "CPU 架构仅支持 amd64 或 arm64")
@@ -126,7 +121,7 @@ func sameEnrollmentIP(first, second string) bool {
 }
 
 func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input NodeEnrollmentRequest) (agentproto.EnrollRecord, error) {
-	input.Name, input.Address, input.Environment = strings.TrimSpace(input.Name), strings.TrimSpace(input.Address), strings.TrimSpace(input.Environment)
+	input.Name, input.Address = strings.TrimSpace(input.Name), strings.TrimSpace(input.Address)
 	ip, validIP := enrollmentIP(input.Address)
 	var fe httpx.FieldErrors
 	if !enrollmentHostName.MatchString(input.Name) {
@@ -138,14 +133,11 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input NodeE
 	if (input.NodeID != "" && !release.ValidReleaseText(input.NodeID, 128)) || (input.ReplaceCredential && input.NodeID == "") {
 		fe.Add("nodeId", "请提供有效的节点编号")
 	}
-	if input.Environment != "" && !release.ValidReleaseEnvironment(input.Environment) {
-		fe.Add("environment", "请选择有效的部署目标")
-	}
 	if fe.Any() {
 		return agentproto.EnrollRecord{}, &httpx.ReleaseError{
 			Status:  http.StatusUnprocessableEntity,
 			Code:    httpx.ErrCodeValidationFailed,
-			Message: "请提供确切的主机名、主机 IP 和有效的部署目标",
+			Message: "请提供确切的主机名和主机 IP",
 			Details: map[string]any{"fields": fe.List()},
 		}
 	}
@@ -167,7 +159,7 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input NodeE
 		return agentproto.EnrollRecord{}, err
 	}
 	defer tx.Rollback()
-	binding := enrollmentBinding{project: r.PathValue("project"), actor: actor}
+	binding := enrollmentBinding{project: r.PathValue("environment"), actor: actor}
 	if _, _, err = iam.LockLocalSession(r, tx, actor, false); err != nil {
 		return agentproto.EnrollRecord{}, err
 	}
@@ -194,10 +186,6 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input NodeE
 			(input.NodeID != "" && node.id != input.NodeID) || node.disabled || node.retired || node.seen {
 			return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 409, Message: "主机身份冲突，或节点已纳管、停用或存在历史心跳"}
 		}
-		if input.Environment != "" && input.Environment != node.environment {
-			return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 409, Message: "节点的部署目标已登记为其他值"}
-		}
-		input.Environment = node.environment
 		input.Address = node.address
 		if err = reissueEnrollmentNode(ctx, tx, binding, node, input); err != nil {
 			return agentproto.EnrollRecord{}, err
@@ -205,19 +193,17 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input NodeE
 	} else if input.NodeID != "" {
 		return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 404, Message: "当前环境中不存在匹配此主机的节点"}
 	}
-	input.Environment, binding.projectRevision, binding.targetRevision, err =
-		resolveEnrollmentEnvironment(ctx, tx, binding.project, input.Environment)
-	if err != nil {
+	if binding.projectRevision, err = lockEnvironmentRevision(ctx, tx, binding.project); err != nil {
 		return agentproto.EnrollRecord{}, err
 	}
 	if node.id == "" {
 		node.id = store.UID()
 		// The normal node API compares a SHA-256 digest. An empty stored value
 		// cannot authenticate, including when the submitted bearer is empty.
-		err = tx.QueryRowContext(ctx, `INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
- VALUES($1,$2,$3,$4,$5,'') RETURNING xmin::text`, node.id, binding.project, input.Name, input.Address, input.Environment).Scan(&node.version)
+		err = tx.QueryRowContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ VALUES($1,$2,$3,$4,'') RETURNING xmin::text`, node.id, binding.project, input.Name, input.Address).Scan(&node.version)
 		if release.CatalogConflict(err) {
-			return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 409, Message: "当前部署目标已登记同名节点"}
+			return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 409, Message: "当前环境已登记同名节点"}
 		}
 		if err != nil {
 			return agentproto.EnrollRecord{}, err
@@ -225,13 +211,13 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input NodeE
 	}
 	binding.nodeVersion = node.version
 	record := agentproto.EnrollRecord{ID: store.UID(), NodeID: node.id, Name: input.Name, Address: input.Address,
-		Environment: input.Environment, Status: "issued", Token: token}
+		Status: "issued", Token: token}
 	err = tx.QueryRowContext(ctx, `INSERT INTO node_enrollments
- (id,project_id,node_id,actor,actor_version,membership_version,project_revision,target_revision,node_version,
- node_name,node_address,node_environment,token_hash,agent_sha256)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING expires_at`, record.ID, binding.project, record.NodeID, binding.actor, binding.actorVersion, binding.membershipVersion,
-		binding.projectRevision, binding.targetRevision, binding.nodeVersion, record.Name, record.Address,
-		record.Environment, store.TokenDigest(token), build.SHA256).Scan(&record.ExpiresAt)
+ (id,environment_id,node_id,actor,actor_version,membership_version,project_revision,node_version,
+ node_name,node_address,token_hash,agent_sha256)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING expires_at`, record.ID, binding.project, record.NodeID, binding.actor, binding.actorVersion, binding.membershipVersion,
+		binding.projectRevision, binding.nodeVersion, record.Name, record.Address,
+		store.TokenDigest(token), build.SHA256).Scan(&record.ExpiresAt)
 	if err == nil {
 		err = auditpkg.Record(ctx, tx, binding.project, actor, "node.enrollment.issue", record.ID)
 	}
@@ -247,10 +233,10 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input NodeE
 func readEnrollmentAuthority(ctx context.Context, tx *sql.Tx, binding *enrollmentBinding) error {
 	err := tx.QueryRowContext(ctx, `SELECT u.xmin::text, CASE
  WHEN u.is_admin THEN 'platform:' || u.xmin::text
- ELSE m.project_id || ':' || m.level || ':' || m.xmin::text
+ ELSE m.environment_id || ':' || m.level || ':' || m.xmin::text
  END
  FROM iam_users u
- LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id AND m.level='manage'
+ LEFT JOIN iam_memberships m ON m.environment_id=$1 AND m.user_id=u.id AND m.level='manage'
  WHERE u.id=$2 AND `+iam.ActiveLocalAccount+` AND (u.is_admin OR m.user_id IS NOT NULL)
  FOR SHARE OF u`, binding.project, binding.actor).
 		Scan(&binding.actorVersion, &binding.membershipVersion)
@@ -261,9 +247,9 @@ func readEnrollmentAuthority(ctx context.Context, tx *sql.Tx, binding *enrollmen
 }
 
 func matchingEnrollmentNodes(ctx context.Context, tx *sql.Tx, project, name, address string) ([]enrollmentNode, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),environment,xmin::text,token_hash,
+	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),xmin::text,token_hash,
  n.disabled_at IS NOT NULL,`+hostref.NodeRetired("n")+`,n.last_seen IS NOT NULL FROM node_agents n
- WHERE n.project_id=$1 AND (lower(n.name)=lower($2) OR n.address=$3 OR strpos(n.address,':')>0)
+ WHERE n.environment_id=$1 AND (lower(n.name)=lower($2) OR n.address=$3 OR strpos(n.address,':')>0)
  ORDER BY id FOR NO KEY UPDATE`, project, name, address)
 	if err != nil {
 		return nil, err
@@ -272,7 +258,7 @@ func matchingEnrollmentNodes(ctx context.Context, tx *sql.Tx, project, name, add
 	var nodes []enrollmentNode
 	for rows.Next() {
 		var node enrollmentNode
-		if err := rows.Scan(&node.id, &node.name, &node.address, &node.environment, &node.version,
+		if err := rows.Scan(&node.id, &node.name, &node.address, &node.version,
 			&node.credential, &node.disabled, &node.retired, &node.seen); err != nil {
 			return nil, err
 		}
@@ -352,44 +338,11 @@ func ensureEnrollmentNodeIdle(ctx context.Context, tx *sql.Tx, project string, n
 	return nil
 }
 
-func resolveEnrollmentEnvironment(ctx context.Context, tx *sql.Tx, project, target string) (string, int, int, error) {
-	if target == "" {
-		err := tx.QueryRowContext(ctx, `WITH deployed AS (
- SELECT DISTINCT n.environment AS slug FROM node_agents n JOIN env_targets e
- ON (e.project_id,e.slug)=(n.project_id,n.environment)
- WHERE n.project_id=$1 AND n.disabled_at IS NULL AND n.token_hash<>''
- ), available AS (
- SELECT slug FROM deployed UNION ALL SELECT slug FROM env_targets WHERE project_id=$1
- AND NOT EXISTS (SELECT 1 FROM deployed)
- )
- SELECT min(a.slug) FROM available a JOIN env_targets e ON (e.project_id,e.slug)=($1,a.slug)
- HAVING count(*)=1 AND NOT bool_or(e.protected OR lower(e.slug)='production')`, project).Scan(&target)
-		if errors.Is(err, sql.ErrNoRows) {
-			const msg = "请明确选择此主机的部署目标"
-			return "", 0, 0, &httpx.ReleaseError{
-				Status:  http.StatusUnprocessableEntity,
-				Code:    httpx.ErrCodeValidationFailed,
-				Message: msg,
-				Details: map[string]any{"fields": []httpx.FieldError{{Field: "environment", Message: msg}}},
-			}
-		}
-		if err != nil {
-			return "", 0, 0, err
-		}
-	}
-	var projectRevision, targetRevision int
-	err := tx.QueryRowContext(ctx, `SELECT p.environment_revision,e.revision FROM env_environments p
- JOIN env_targets e ON e.project_id=p.id AND e.slug=$2 WHERE p.id=$1 FOR SHARE OF p,e`, project, target).Scan(&projectRevision, &targetRevision)
-	if errors.Is(err, sql.ErrNoRows) {
-		const msg = "部署目标未登记在当前环境"
-		return "", 0, 0, &httpx.ReleaseError{
-			Status:  http.StatusUnprocessableEntity,
-			Code:    httpx.ErrCodeValidationFailed,
-			Message: msg,
-			Details: map[string]any{"fields": []httpx.FieldError{{Field: "environment", Message: msg}}},
-		}
-	}
-	return target, projectRevision, targetRevision, err
+// lockEnvironmentRevision 锁住环境这一行，返回它现在的修订号。
+func lockEnvironmentRevision(ctx context.Context, tx *sql.Tx, id string) (int, error) {
+	var revision int
+	err := tx.QueryRowContext(ctx, `SELECT environment_revision FROM env_environments WHERE id=$1 FOR SHARE`, id).Scan(&revision)
+	return revision, err
 }
 
 func enrollmentHashEqual(expected, incoming string) bool {
@@ -409,11 +362,11 @@ func init() {
 		"POST " + EnrollmentPath: {SuccessStatus: "201"},
 		"GET " + EnrollmentPath + "/agent": {QueryParameters: []map[string]any{{"name": "arch", "in": "query", "description": "CPU 架构，省略时下载主程序",
 			"schema": map[string]any{"type": "string", "enum": []string{"amd64", "arm64"}}}}, SuccessMediaTypes: []string{"application/octet-stream"}, ResponseHeaders: map[string]any{"X-HiOPS-Agent-SHA256": map[string]any{"description": "节点程序 SHA-256 摘要", "schema": map[string]any{"type": "string"}}}},
-		"POST /environments/{project}" + NodeProvisionPath: {SuccessStatus: "202", ResponseTypes: []any{struct {
+		"POST /environments/{environment}" + NodeProvisionPath: {SuccessStatus: "202", ResponseTypes: []any{struct {
 			Id     string `json:"id"`
 			Status string `json:"status"`
 		}{}}},
-		"GET /environments/{project}" + NodeProvisionPath + "/{id}": {ResponseTypes: []any{struct {
+		"GET /environments/{environment}" + NodeProvisionPath + "/{id}": {ResponseTypes: []any{struct {
 			Action         string `json:"action"`
 			Status         string `json:"status"`
 			Version        string `json:"version"`

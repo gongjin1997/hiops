@@ -19,11 +19,11 @@ func TestStackLogsLatestWindowPostgres(t *testing.T) {
 	if err := h.DB.QueryRow("SELECT coalesce(max(seq),0) FROM exec_events WHERE run_id=$1", runID).Scan(&initial); err != nil {
 		t.Fatal(err)
 	}
-	writeFixture(t, h.DB, `INSERT INTO exec_events(run_id,env_id,event_type,status,message)
+	writeFixture(t, h.DB, `INSERT INTO exec_events(run_id,environment_id,event_type,status,message)
  SELECT $1,$2,CASE WHEN i=205 THEN 'run.succeeded' ELSE 'target.started' END,
  CASE WHEN i=205 THEN 'succeeded' ELSE 'running' END,i::text
  FROM generate_series(1,205) AS generated(i) ORDER BY generated.i`, runID, h.EnvID)
-	writeFixture(t, h.DB, `INSERT INTO exec_events(run_id,env_id,event_type,message)
+	writeFixture(t, h.DB, `INSERT INTO exec_events(run_id,environment_id,event_type,message)
  VALUES($1,'other','target.started','foreign')`, runID)
 	var page struct {
 		StackID, ExecutionRunID string

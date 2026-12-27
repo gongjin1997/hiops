@@ -18,10 +18,10 @@ import (
 type NodeCheck struct {
 	App, Name, Actor, Parent string
 	// Origin 接在服务检查的指纹前缀后面，说明这次检查从哪来。
-	Origin                                   string
-	NodeID, HostName, Address, Zone, KeyHash string
-	Work                                     agentproto.OperationWork
-	Deadline                                 time.Duration
+	Origin                             string
+	NodeID, HostName, Address, KeyHash string
+	Work                               agentproto.OperationWork
+	Deadline                           time.Duration
 }
 
 // QueueNodeCheckTx 登记一次节点检查，返回目标编号。节点下次轮询时领取。
@@ -54,7 +54,6 @@ func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]s
 		Node        string  `json:"node"`
 		Host        string  `json:"host"`
 		Address     string  `json:"address"`
-		Zone        string  `json:"zone"`
 		KeyHash     string  `json:"key_hash"`
 	}
 	rows := make([]row, len(checks))
@@ -68,7 +67,7 @@ func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]s
 		rows[i] = row{Job: store.UID(), Task: store.UID(), Target: ids[i], App: c.App, Name: c.Name,
 			Actor: c.Actor, Parent: c.Parent, Fingerprint: ServiceCheckFingerprintPrefix + c.Origin,
 			Params: string(params), Timeout: c.Work.Timeout, Seconds: c.Deadline.Seconds(),
-			Node: c.NodeID, Host: c.HostName, Address: c.Address, Zone: c.Zone, KeyHash: c.KeyHash}
+			Node: c.NodeID, Host: c.HostName, Address: c.Address, KeyHash: c.KeyHash}
 	}
 	data, err := json.Marshal(rows)
 	if err != nil {
@@ -77,7 +76,7 @@ func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]s
 	res, err := tx.ExecContext(ctx, `WITH checks AS (
  SELECT * FROM jsonb_to_recordset($1::jsonb) AS c(
    job text,task text,target text,app text,name text,actor text,parent text,fingerprint text,
-   params text,timeout int,seconds double precision,node text,host text,address text,zone text,key_hash text)
+   params text,timeout int,seconds double precision,node text,host text,address text,key_hash text)
 ), jobs AS (
  INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
  SELECT job,name,app,'runscript','running',params,timeout,1,parent,actor,actor,clock_timestamp(),clock_timestamp(),clock_timestamp()
@@ -94,8 +93,8 @@ func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]s
  INSERT INTO ops_task_hosts(task_oid,host_name)
  SELECT task,host FROM checks JOIN tasks ON id=task RETURNING task_oid
 )
- INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
- SELECT target,job,task,node,host,address,zone,key_hash,1,'queued'
+ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status)
+ SELECT target,job,task,node,host,address,key_hash,1,'queued'
  FROM checks JOIN hosts ON task_oid=task`, string(data))
 	if err != nil {
 		return nil, err
@@ -177,8 +176,8 @@ func queueNodeFiles(ctx context.Context, db *sql.DB, env, app string, nodes []st
 		return nil, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,coalesce(n.address,''),n.environment,n.token_hash FROM node_agents n
- WHERE n.project_id=$1 AND n.id=ANY($2) AND n.disabled_at IS NULL AND n.token_hash<>''
+	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,coalesce(n.address,''),n.token_hash FROM node_agents n
+ WHERE n.environment_id=$1 AND n.id=ANY($2) AND n.disabled_at IS NULL AND n.token_hash<>''
  AND NOT `+hostref.NodeRetired("n")+` ORDER BY n.id FOR SHARE OF n`, env, pq.Array(nodes))
 	if err != nil {
 		return nil, err
@@ -189,7 +188,7 @@ func queueNodeFiles(ctx context.Context, db *sql.DB, env, app string, nodes []st
 	for rows.Next() {
 		c := NodeCheck{App: app, Name: "节点巡检：核对文件", Actor: "node-inspect", Origin: "inspect/" + store.UID(), Deadline: wait,
 			Work: agentproto.OperationWork{Timeout: seconds, ServiceCheck: &agentproto.ServiceCheckWork{CheckType: "file", FilePath: path, FileSHA256: sum, TimeoutSeconds: seconds}}}
-		if err = rows.Scan(&c.NodeID, &c.HostName, &c.Address, &c.Zone, &c.KeyHash); err != nil {
+		if err = rows.Scan(&c.NodeID, &c.HostName, &c.Address, &c.KeyHash); err != nil {
 			return nil, err
 		}
 		checks = append(checks, c)

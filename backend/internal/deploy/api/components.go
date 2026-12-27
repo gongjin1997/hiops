@@ -15,7 +15,7 @@ import (
 	"hiops/internal/store"
 )
 
-const componentBase = "/environments/{project}/deploy/components"
+const componentBase = "/environments/{environment}/deploy/components"
 
 // ComponentOrigin is a display snapshot. Neither admission nor dispatch follows
 // this link; later component edits or removal cannot change a saved template.
@@ -121,7 +121,7 @@ func init() {
 func (s *Service) registerComponentRoutes(register func(httpx.RouteSpec, http.HandlerFunc)) {
 	route := func(method, suffix, permission, operation, summary string, request, response any, h http.HandlerFunc) {
 		register(httpx.RouteSpec{Method: method, Pattern: componentBase + suffix,
-			Permission: permission, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy",
+			Permission: permission, Scope: httpx.ScopeEnvironment, Tag: "deploy",
 			OperationID: operation, Summary: summary, Request: request, Response: response,
 			Idempotent: method == http.MethodPost && permission == perm.PermDeployComponentWrt}, h)
 	}
@@ -148,7 +148,7 @@ func (s *Service) componentScope(w http.ResponseWriter, r *http.Request, role st
 	if !ok {
 		return componentScope{}, false
 	}
-	env := r.PathValue("project")
+	env := r.PathValue("environment")
 	db, app, err := s.OpenEnvDB(r.Context(), env)
 	if err != nil {
 		httpx.InternalError(w, err)

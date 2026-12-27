@@ -172,7 +172,6 @@ type OperationWork struct {
 	ID            string             `json:"id"`
 	Lease         string             `json:"lease"`
 	Kind          string             `json:"kind"`
-	Application   string             `json:"application"`
 	Environment   string             `json:"environment"`
 	Path          string             `json:"path,omitempty"`
 	Size          int64              `json:"size,omitempty"`

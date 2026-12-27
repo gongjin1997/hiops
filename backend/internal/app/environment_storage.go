@@ -4,20 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 
 	"github.com/lib/pq"
 
 	"hiops/internal/configcenter"
-
 	"hiops/internal/delivery/wire"
-
 	"hiops/internal/objectstore"
+	"hiops/internal/schema"
 	"hiops/internal/store"
 )
-
-const environmentStorageSchema = `CREATE TABLE ` + store.BootstrapTablePrefix + `environment_storage (
- environment_id text PRIMARY KEY REFERENCES projects(id), namespace text NOT NULL UNIQUE, schema_version integer NOT NULL);`
 
 type legacyEnvironment struct {
 	db     *sql.DB
@@ -193,97 +188,38 @@ func prepareEnvironmentStorage(ctx context.Context, tx *sql.Tx, id string) (stri
 	if err := tx.QueryRowContext(ctx, "SELECT current_schema()").Scan(&base); err != nil {
 		return "", "", err
 	}
-	namespace := environmentNamespace(base, id)
+	namespace := store.EnvironmentNamespace(base, id)
 	return base, namespace, ensureEnvironmentStorageTx(ctx, tx, id, namespace)
 }
 
-func environmentNamespace(base, id string) string {
-	return store.EnvSchemaPrefix + store.TokenDigest(base + "\x00" + id)[:32]
+// ensureEnvironmentStorageTx creates the tables of one environment the first
+// time it is used. The registry row and the tables appear together.
+func ensureEnvironmentStorageTx(ctx context.Context, tx *sql.Tx, id, namespace string) error {
+	if found, err := environmentRegistered(ctx, tx, id, namespace); err != nil || found {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "hiops:env-storage:"+namespace); err != nil {
+		return err
+	}
+	if found, err := environmentRegistered(ctx, tx, id, namespace); err != nil || found {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO env_storages(environment_id,namespace) VALUES($1,$2)", id, namespace); err != nil {
+		return err
+	}
+	return schema.CreateEnvironment(ctx, tx, namespace)
 }
 
-func upgradeRegisteredEnvironmentStoragesTx(ctx context.Context, tx *sql.Tx) error {
-	migrations := SchemaMigrations()
-	latest := migrations[len(migrations)-1].Version
-	rows, err := tx.QueryContext(ctx, "SELECT environment_id, namespace FROM env_storages WHERE schema_version < $1 ORDER BY environment_id", latest)
-	if err != nil {
-		return err
-	}
-	type entry struct{ id, ns string }
-	var pending []entry
-	for rows.Next() {
-		var e entry
-		if err := rows.Scan(&e.id, &e.ns); err != nil {
-			rows.Close()
-			return err
-		}
-		pending = append(pending, e)
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, e := range pending {
-		if err := ensureEnvironmentStorageTx(ctx, tx, e.id, e.ns); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func environmentStorageVersion(ctx context.Context, tx *sql.Tx, id, namespace string) (int, error) {
-	var prior int
+func environmentRegistered(ctx context.Context, tx *sql.Tx, id, namespace string) (bool, error) {
 	var registered string
-	err := tx.QueryRowContext(ctx, "SELECT namespace,schema_version FROM env_storages WHERE environment_id=$1", id).
-		Scan(&registered, &prior)
+	err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", id).Scan(&registered)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
+		return false, nil
 	}
 	if err == nil && registered != namespace {
-		return 0, errors.New("环境数据命名空间与登记记录不符")
+		return false, errors.New("环境数据命名空间与登记记录不符")
 	}
-	return prior, err
-}
-
-func ensureEnvironmentStorageTx(ctx context.Context, tx *sql.Tx, id, namespace string) error {
-	migrations := SchemaMigrations()
-	latest := migrations[len(migrations)-1].Version
-	prior, err := environmentStorageVersion(ctx, tx, id, namespace)
-	if err != nil || prior == latest {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "hiops:env-storage:"+namespace); err != nil {
-		return err
-	}
-	prior, err = environmentStorageVersion(ctx, tx, id, namespace)
-	if err != nil || prior == latest {
-		return err
-	}
-	if prior > latest {
-		return errors.New("环境数据版本高于当前服务支持版本")
-	}
-	schema := pq.QuoteIdentifier(namespace)
-	// Register in the central schema before changing the transaction search path.
-	_, err = tx.ExecContext(ctx, `INSERT INTO env_storages(environment_id,namespace,schema_version) VALUES($1,$2,$3)
-	 ON CONFLICT(environment_id) DO UPDATE SET schema_version=EXCLUDED.schema_version`, id, namespace, latest)
-	if err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+schema); err != nil {
-		return err
-	}
-	return store.WithEnvironmentTables(ctx, tx, namespace, func() error {
-		for _, m := range migrations {
-			if m.Version <= prior || !m.PerEnvironment {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, m.DDL); err != nil {
-				return fmt.Errorf("环境业务存储迁移 %d: %w", m.Version, err)
-			}
-		}
-		return nil
-	})
+	return err == nil, err
 }
 
 func (s *Server) roleEnvironmentSQL(ctx context.Context, tx *sql.Tx, project string, fn func() error) error {
@@ -307,14 +243,7 @@ func (s *Server) withEnvTablesTx(ctx context.Context, tx *sql.Tx, project string
 	err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", project).Scan(&namespace)
 	if errors.Is(err, sql.ErrNoRows) {
 		if !createIfMissing {
-			var hasTables bool
-			if qErr := tx.QueryRowContext(ctx, `SELECT to_regclass('config_files') IS NOT NULL`).Scan(&hasTables); qErr != nil {
-				return qErr
-			}
-			if !hasTables {
-				return nil
-			}
-			return fn()
+			return nil
 		}
 		_, namespace, err = prepareEnvironmentStorage(ctx, tx, project)
 		if err != nil {

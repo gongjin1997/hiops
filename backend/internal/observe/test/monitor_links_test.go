@@ -77,9 +77,9 @@ func TestIncidentJobSourceAndRecoveryPostgres(t *testing.T) {
 func TestTelemetryPeriodTotalsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	env, _ := u01CreateEnv(t, h, "metrics-scope")
-	if _, err := h.DB.Exec(`INSERT INTO observe_api_minute_stats(project_id,minute,route,calls,client_errors,server_errors,elapsed_us,max_us)
- VALUES($1,date_trunc('hour',now())-interval '2 hours','GET /api/v1/environments/{project}/checks',4,1,1,60000,40000),
- ($1,date_trunc('hour',now())-interval '119 minutes','GET /api/v1/environments/{project}/checks',2,0,1,6000,4000),
+	if _, err := h.DB.Exec(`INSERT INTO observe_api_minute_stats(environment_id,minute,route,calls,client_errors,server_errors,elapsed_us,max_us)
+ VALUES($1,date_trunc('hour',now())-interval '2 hours','GET /api/v1/environments/{environment}/checks',4,1,1,60000,40000),
+ ($1,date_trunc('hour',now())-interval '119 minutes','GET /api/v1/environments/{environment}/checks',2,0,1,6000,4000),
  ($1,now()-interval '7 hours','outside',5,0,0,0,0),
  ($1,now()+interval '1 hour','future',5,0,0,0,0),
  ('main',now(),'other',10,0,0,0,0)`, env); err != nil {
@@ -111,8 +111,8 @@ func TestNodeOnlineSamplePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	env, _ := u01CreateEnv(t, h, "node-trend")
 	ctx := t.Context()
-	if _, err := h.DB.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen,disabled_at,retired_at)
- SELECT k,$1,k,'127.0.0.1','staging','fixture-'||k,CASE WHEN k!='pending' THEN now() END,
+	if _, err := h.DB.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,disabled_at,retired_at)
+ SELECT k,$1,k,'127.0.0.1','fixture-'||k,CASE WHEN k!='pending' THEN now() END,
  CASE WHEN k='disabled' THEN now() END,CASE WHEN k='retired' THEN now() END
  FROM unnest(ARRAY['active','disabled','pending','retired']) k`, env); err != nil {
 		t.Fatal(err)
@@ -126,7 +126,7 @@ func TestNodeOnlineSamplePostgres(t *testing.T) {
 		}
 	}
 	var n int
-	if err := h.DB.QueryRow(`SELECT count(*) FROM observe_node_minute_stats WHERE project_id=$1 AND
+	if err := h.DB.QueryRow(`SELECT count(*) FROM observe_node_minute_stats WHERE environment_id=$1 AND
  (online<>1 OR nodes<>3 OR minute<now()-interval '2 minutes')`, env).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("sample mismatch %d %v", n, err)
 	}
@@ -156,7 +156,7 @@ func TestJobDayBreakdownPostgres(t *testing.T) {
 	u01SeedExecRun(t, h.DB, env, "job-before", execution.KindOpsJob, "", execution.StatusFailed, midnight.Add(-time.Second))
 	u01SeedRelease(t, h.DB, env, "release-not-job", "failed", "", midnight)
 	u01SeedKernelOpsSubJob(t, db, env, "child", "job-ok", "fail", midnight)
-	u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,project_id,trigger_type,status,started_by,summary,started_at,finished_at)
+	u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,environment_id,trigger_type,status,started_by,summary,started_at,finished_at)
  VALUES('independent',$1,'manual','failed','initial-admin','fixture',$2,$2)`, env, midnight)
 	var result struct {
 		Days []struct {
@@ -191,7 +191,7 @@ func TestMonitorActiveAndCheckDrillDownPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	env, _ := u01CreateEnv(t, h, "monitor-active")
 	path := "/api/v1/environments/" + env
-	u01Exec(t, h.DB, `INSERT INTO observe_checks(id,project_id,scope_type,name,check_type,executor,alert_after_failures,consecutive_failures)
+	u01Exec(t, h.DB, `INSERT INTO observe_checks(id,environment_id,scope_type,name,check_type,executor,alert_after_failures,consecutive_failures)
  SELECT id,$1,'periodic','相同名称','http','platform',2,2
  FROM unnest(ARRAY['case-1','case-11','case-closed']) id`, env)
 	first := seedSyntheticIncident(t, h.DB, env, "service_check", "case-1", "相同名称", "acknowledged", false)
@@ -199,7 +199,7 @@ func TestMonitorActiveAndCheckDrillDownPostgres(t *testing.T) {
 	seedSyntheticIncident(t, h.DB, env, "service_check", "case-closed", "相同名称", "closed", false)
 	seedSyntheticIncident(t, h.DB, env, "node", "case-1", "相同名称", "resolved", true)
 	seedSyntheticIncident(t, h.DB, "main", "service_check", "case-1", "其他环境", "resolved", true)
-	u01Exec(t, h.DB, `INSERT INTO observe_incidents(project_id,kind,source_id,name,state,source_resolved_at)
+	u01Exec(t, h.DB, `INSERT INTO observe_incidents(environment_id,kind,source_id,name,state,source_resolved_at)
  SELECT $1,'service_check','previous-'||n,'相同名称','resolved',now() FROM generate_series(1,301) n`, env)
 	type incident struct {
 		ID                    int64
@@ -238,7 +238,7 @@ func TestMonitorActiveAndCheckDrillDownPostgres(t *testing.T) {
 	if got := get("?state=unresolved"); len(got) != 3 || slices.ContainsFunc(got, func(v incident) bool { return v.State == "resolved" }) {
 		t.Errorf("unresolved incidents = %+v", got)
 	}
-	u01Exec(t, h.DB, `UPDATE observe_checks SET consecutive_failures=0 WHERE project_id=$1 AND id='case-1'`, env)
+	u01Exec(t, h.DB, `UPDATE observe_checks SET consecutive_failures=0 WHERE environment_id=$1 AND id='case-1'`, env)
 	if got := get("?state=active"); len(got) != 1 || got[0].ID != second {
 		t.Error("recovered incident remained active")
 	}
@@ -250,10 +250,10 @@ func TestMonitorActiveAndCheckDrillDownPostgres(t *testing.T) {
 func TestMonitorRefreshKeepsLastCheckOccurrencePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	env, _ := u01CreateEnv(t, h, "monitor-last-failure")
-	u01Exec(t, h.DB, `INSERT INTO observe_checks(id,project_id,scope_type,name,check_type,executor,alert_after_failures,consecutive_failures,last_verdict,last_run_at)
+	u01Exec(t, h.DB, `INSERT INTO observe_checks(id,environment_id,scope_type,name,check_type,executor,alert_after_failures,consecutive_failures,last_verdict,last_run_at)
  VALUES ('local-health',$1,'periodic','回环','http','platform',2,2,'failed',now()-interval '1 minute')`, env)
-	u01Exec(t, h.DB, `INSERT INTO observe_incidents(project_id,kind,source_id,name,state,first_seen,last_seen)
- SELECT project_id,'service_check',id,name,'acknowledged',last_run_at,last_run_at FROM observe_checks WHERE project_id=$1`, env)
+	u01Exec(t, h.DB, `INSERT INTO observe_incidents(environment_id,kind,source_id,name,state,first_seen,last_seen)
+ SELECT environment_id,'service_check',id,name,'acknowledged',last_run_at,last_run_at FROM observe_checks WHERE environment_id=$1`, env)
 	path := "/api/v1/environments/" + env + "/incidents"
 	var rows []struct {
 		ID                  int64

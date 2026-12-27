@@ -13,8 +13,8 @@ func TestNodeStatusAcrossViewsPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 	ctx := t.Context()
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen,host_asset_id,disabled_at,retired_at)
- SELECT 'n'||i,'main','lab-'||i,'staging','192.0.2.'||i,CASE WHEN i IN (5,10) THEN '' ELSE 'test-'||i END,
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id,disabled_at,retired_at)
+ SELECT 'n'||i,'main','lab-'||i,'192.0.2.'||i,CASE WHEN i IN (5,10) THEN '' ELSE 'test-'||i END,
  CASE WHEN i=6 THEN now()+interval '5 minutes' WHEN i IN (7,8,10) THEN now()-interval '3 minutes' WHEN i=9 THEN NULL ELSE now() END,
  'asset-'||i,CASE WHEN i=2 THEN now() END,CASE WHEN i IN (3,4,8) THEN now() END FROM generate_series(1,10) i`); err != nil {
 		t.Fatal(err)
@@ -90,14 +90,14 @@ func TestNodeStatusAcrossViewsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var online, total int
-	if err := s.DB.QueryRowContext(ctx, `SELECT online,nodes FROM observe_node_minute_stats WHERE project_id='main' ORDER BY minute DESC LIMIT 1`).Scan(&online, &total); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT online,nodes FROM observe_node_minute_stats WHERE environment_id='main' ORDER BY minute DESC LIMIT 1`).Scan(&online, &total); err != nil {
 		t.Fatal(err)
 	}
 	if online != 1 || total != 7 {
 		t.Errorf("趋势在线 %d/%d，预期 1/7", online, total)
 	}
 	var incidents string
-	if err := s.DB.QueryRowContext(ctx, `SELECT coalesce(string_agg(source_id,',' ORDER BY source_id),'') FROM observe_incidents WHERE project_id='main' AND kind='node' AND source_resolved_at IS NULL`).Scan(&incidents); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT coalesce(string_agg(source_id,',' ORDER BY source_id),'') FROM observe_incidents WHERE environment_id='main' AND kind='node' AND source_resolved_at IS NULL`).Scan(&incidents); err != nil {
 		t.Fatal(err)
 	}
 	if incidents != "n7" {

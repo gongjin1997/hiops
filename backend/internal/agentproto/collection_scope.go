@@ -78,8 +78,8 @@ func ValidCollectionSelection(file string, opt *CollectionOptions, wire bool) bo
 	return opt.Root == ""
 }
 
-func CollectionReadBinding(target, app, env, user, path string, opt *CollectionOptions) string {
-	base := CollectionBinding(target, app, env, user, path)
+func CollectionReadBinding(target, env, user, path string, opt *CollectionOptions) string {
+	base := CollectionBinding(target, env, user, path)
 	if opt == nil {
 		return base
 	}

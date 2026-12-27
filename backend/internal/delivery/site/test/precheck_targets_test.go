@@ -38,15 +38,6 @@ func TestPrecheckTargetIdentityPostgres(t *testing.T) {
 			t.Errorf("%s: stale = %t, want %t", why, got, want)
 		}
 	}
-	checkPlanning := func(pre site.PrecheckRun, reason string) {
-		t.Helper()
-		if pre.GateSatisfied || !slices.ContainsFunc(pre.Items, func(it site.PrecheckItem) bool {
-			return it.TargetHost == host && it.ServiceName == "cfg-core" && it.Category == "planning_hosts" &&
-				it.Status == site.PrecheckFailed && strings.Contains(it.Message, reason)
-		}) {
-			t.Errorf("expected a blocking planning error for %s (%s), passed = %t", host, reason, pre.GateSatisfied)
-		}
-	}
 	checkOnline := func(pre site.PrecheckRun) {
 		t.Helper()
 		if !pre.GateSatisfied || !slices.ContainsFunc(pre.Items, func(it site.PrecheckItem) bool {
@@ -59,24 +50,23 @@ func TestPrecheckTargetIdentityPostgres(t *testing.T) {
 	checkOnline(run())
 	checkStale(false, "new result")
 	// The check is scoped to cfg-core. Another service coming online does not change its targets.
-	exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen)
- VALUES('unrelated-agent',$1,'ghost-offline-host','staging','192.0.2.20','test',now())`, h.EnvID)
+	exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
+ VALUES('unrelated-agent',$1,'ghost-offline-host','192.0.2.20','test',now())`, h.EnvID)
 	checkStale(false, "unrelated service")
-	exec(`INSERT INTO env_targets(project_id,slug,name,protected) VALUES($1,'alt','其他目标',false) ON CONFLICT DO NOTHING`, h.EnvID)
-	// The planner emits host names. Even if one of two active agents has the
-	// right deployment target, the dispatcher cannot bind that name uniquely.
-	exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen)
- VALUES('same-name',$1,$2,'alt','192.0.2.21','test',now())`, h.EnvID, host)
-	checkStale(true, "ambiguous name")
-	checkPlanning(run(), "多个")
-	exec(`UPDATE node_agents SET disabled_at=now() WHERE id='same-name'`)
-	checkStale(true, "disabled duplicate")
+	// A node with the same name in another environment cannot satisfy or invalidate the check.
+	exec("INSERT INTO env_environments(id,name) VALUES ('other-scope','other-scope')")
+	exec("INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES('same-name','other-scope',$1,'192.0.2.21','test',now())", host)
+	checkStale(false, "same name in another environment")
 	checkOnline(run())
-	// An edit that changes only the deployment target must also invalidate the check.
-	exec(`UPDATE delivery_site_service_bindings SET target_environment='alt' WHERE env_id=$1 AND service_name='cfg-core'`, h.EnvID)
-	checkStale(true, "deployment target changed")
-	checkPlanning(run(), "alt")
-	exec(`UPDATE delivery_site_service_bindings SET target_environment='staging' WHERE env_id=$1 AND service_name='cfg-core'`, h.EnvID)
+	exec("UPDATE node_agents SET disabled_at=now() WHERE id=$1", h.Agents[0].NodeID)
+	checkStale(true, "current node disabled")
+	disabled := run()
+	if disabled.GateSatisfied || !slices.ContainsFunc(disabled.Items, func(it site.PrecheckItem) bool {
+		return it.TargetHost == host && it.Status == site.PrecheckFailed && it.Category == "node_online" && strings.Contains(it.Message, "停用")
+	}) {
+		t.Fatal("a node in another environment must not replace a disabled node")
+	}
+	exec("UPDATE node_agents SET disabled_at=NULL,last_seen=now() WHERE id=$1", h.Agents[0].NodeID)
 	checkOnline(run())
 }
 
@@ -103,8 +93,8 @@ func TestPrecheckMaintenanceWarningPostgres(t *testing.T) {
 	if !before.GateSatisfied {
 		t.Fatalf("initial precheck has %d failed items", before.FailedCount)
 	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen)
- VALUES('unrelated-agent',$1,'ghost-offline-host','staging','192.0.2.20','test',now())`, h.EnvID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
+ VALUES('unrelated-agent',$1,'ghost-offline-host','192.0.2.20','test',now())`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	db := h.EnvDB()

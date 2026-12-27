@@ -60,7 +60,7 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b18-prod",
 		"versionId": ver.ID,
-		"bindings":  []map[string]any{{"serviceName": "b18-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings":  []map[string]any{{"serviceName": "b18-svc", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
 
@@ -178,7 +178,7 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 	}
 	// D-06: a retry passes the same precheck gate as a start. With the
 	// precheck withdrawn it is refused and nothing is dispatched.
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_precheck_runs SET status='failed', gate_satisfied=false WHERE env_id=$1 AND version_id=$2`, h.EnvID, ver.ID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_precheck_runs SET status='failed', gate_satisfied=false WHERE environment_id=$1 AND version_id=$2`, h.EnvID, ver.ID); err != nil {
 		t.Fatal(err)
 	}
 	gateResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/retry", map[string]any{}, nil)
@@ -193,31 +193,6 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 	finalProj := waitProjectSettled(t, h, proj.ID, 30*time.Second)
 	if finalProj.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("B18: expected project to succeed into pending_acceptance after retry from stopped, got %q", finalProj.Status)
-	}
-
-	// 4. Data migration v171: paused project WITH active exec_runs -> running; WITHOUT -> stopped.
-	if _, err := h.DB.ExecContext(ctx, `ALTER TABLE delivery_v2_projects DROP CONSTRAINT IF EXISTS delivery_v2_projects_status_chk`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO exec_runs(id, env_id, kind, name, status, actor)
- VALUES('run-b18-active', $1, 'delivery_plan', 'active-run', 'running', 'admin'),
-       ('run-b18-done',   $1, 'delivery_plan', 'done-run',   'failed',  'admin')`, h.EnvID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id, env_id, name, product, scenario, status, execution_run_id, created_by)
- VALUES('proj-b18-p-active', $1, 'p-active', 'b18-prod', 'deploy', 'paused', 'run-b18-active', 'admin'),
-       ('proj-b18-p-idle',   $1, 'p-idle',   'b18-prod', 'deploy', 'paused', 'run-b18-done',   'admin')`, h.EnvID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.DB.ExecContext(ctx, workflow.StopExecutionSchema); err != nil {
-		t.Fatalf("replay StopExecutionSchema: %v", err)
-	}
-	var stActive, stIdle string
-	if err := h.DB.QueryRowContext(ctx, `SELECT status FROM delivery_v2_projects WHERE id='proj-b18-p-active'`).Scan(&stActive); err != nil || stActive != workflow.StatusRunning {
-		t.Fatalf("B18 migration: paused with active run should become running, got %q err=%v", stActive, err)
-	}
-	if err := h.DB.QueryRowContext(ctx, `SELECT status FROM delivery_v2_projects WHERE id='proj-b18-p-idle'`).Scan(&stIdle); err != nil || stIdle != workflow.StatusStopped {
-		t.Fatalf("B18 migration: paused without active run should become stopped, got %q err=%v", stIdle, err)
 	}
 }
 
@@ -264,7 +239,7 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b19-prod",
 		"versionId": ver.ID,
-		"bindings":  []map[string]any{{"serviceName": "b19-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings":  []map[string]any{{"serviceName": "b19-svc", "hosts": []string{nodeName}, "replicas": 1}},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
 
@@ -472,9 +447,9 @@ func TestB21SkipWaiveStateGuardsAndDownstreamWarningPostgres(t *testing.T) {
 		"product":   "b21-prod",
 		"versionId": ver.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "svc-a", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
-			{"serviceName": "svc-b", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
-			{"serviceName": "svc-c", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "svc-a", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "svc-b", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "svc-c", "hosts": []string{nodeName}, "replicas": 1},
 		},
 	}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
@@ -713,11 +688,11 @@ func assertStop(t *testing.T, h *sampleproduct.ClusterHarness, id, wantProject, 
 	var status, run string
 	var events, audit, kernel int
 	err := h.DB.QueryRowContext(t.Context(), `SELECT p.status,r.status,
- (SELECT count(*) FROM delivery_v2_events WHERE env_id=$1 AND project_id=$2 AND event_type='project.stopped'
+ (SELECT count(*) FROM delivery_v2_events WHERE environment_id=$1 AND project_id=$2 AND event_type='project.stopped'
  AND status='stopped' AND payload->>'runId'=$2 AND payload->>'reason'='停止测试'),
- (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='delivery.project.stop'),
- (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='execution.cancel')
- FROM delivery_v2_projects p JOIN exec_runs r ON r.id=p.id WHERE p.env_id=$1 AND p.id=$2`,
+ (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='delivery.project.stop'),
+ (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='execution.cancel')
+ FROM delivery_v2_projects p JOIN exec_runs r ON r.id=p.id WHERE p.environment_id=$1 AND p.id=$2`,
 		h.EnvID, id).Scan(&status, &run, &events, &audit, &kernel)
 	if err != nil || status != wantProject || run != wantRun || events != successes || audit != successes || kernel != successes {
 		t.Errorf("%s project=%s run=%s events=%d audit=%d kernel=%d want=%s/%s/%d err=%v",
@@ -793,7 +768,7 @@ func TestDeliveryStopAtomicPostgres(t *testing.T) {
 				err := h.DB.QueryRowContext(ctx, `SELECT
  count(*) FILTER (WHERE event_type='item.updated' AND status=$3 AND payload->>'planItemId'=$2),
  count(*) FILTER (WHERE event_type='execution.terminal') FROM delivery_v2_events
- WHERE env_id=$1 AND project_id=$2`, h.EnvID, id, wantRun).Scan(&updated, &terminal)
+ WHERE environment_id=$1 AND project_id=$2`, h.EnvID, id, wantRun).Scan(&updated, &terminal)
 				if err != nil || updated != 1 || terminal != 0 {
 					t.Errorf("wrong stop notifications item=%d terminal=%d err=%v", updated, terminal, err)
 				}
@@ -807,8 +782,8 @@ func TestDeliveryStopInterleavePostgres(t *testing.T) {
 	ctx, svc := t.Context(), h.Server.WorkflowService()
 	for _, tc := range []struct{ name, update string }{
 		{"new-run", "UPDATE delivery_v2_projects SET execution_run_id='next' WHERE id=$1"},
-		{"same-run-retry", `INSERT INTO exec_events(run_id,env_id,event_type)
- SELECT id,env_id,'run.retried' FROM exec_runs WHERE id=$1`},
+		{"same-run-retry", `INSERT INTO exec_events(run_id,environment_id,event_type)
+ SELECT id,environment_id,'run.retried' FROM exec_runs WHERE id=$1`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id := tc.name
@@ -888,10 +863,10 @@ func TestDeliveryStopIdlePostgres(t *testing.T) {
 				t.Fatalf("idle stop: project=%s err=%v", out.Status, err)
 			}
 			if err := h.DB.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM delivery_v2_events WHERE env_id=$1 AND project_id=$2
+ (SELECT count(*) FROM delivery_v2_events WHERE environment_id=$1 AND project_id=$2
     AND event_type='project.stopped' AND payload->>'reason'='操作员停止执行'),
- (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='delivery.project.stop'),
- (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='execution.cancel')`,
+ (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='delivery.project.stop'),
+ (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='execution.cancel')`,
 				h.EnvID, id).Scan(&stopped, &business, &cancelled); err != nil || stopped != 1 || business != 1 || cancelled != 0 {
 				t.Errorf("idle stop evidence=%d/%d/%d err=%v", stopped, business, cancelled, err)
 			}

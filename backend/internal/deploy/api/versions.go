@@ -358,7 +358,7 @@ func (s *Service) readTemplate(w http.ResponseWriter, r *http.Request) (Template
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return TemplateRecord{}, false
 	}
-	env := r.PathValue("project")
+	env := r.PathValue("environment")
 	db, app, err := s.OpenEnvDB(r.Context(), env)
 	if err != nil {
 		versionFailure(w, err)
@@ -506,7 +506,7 @@ func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request)
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	env, id := r.PathValue("project"), r.PathValue("id")
+	env, id := r.PathValue("environment"), r.PathValue("id")
 	db, app, err := s.OpenEnvDB(r.Context(), env)
 	if err != nil {
 		versionFailure(w, err)
@@ -556,7 +556,7 @@ func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	env, id, version := r.PathValue("project"), r.PathValue("id"), r.PathValue("version")
+	env, id, version := r.PathValue("environment"), r.PathValue("id"), r.PathValue("version")
 	db, app, err := s.OpenEnvDB(r.Context(), env)
 	if err != nil {
 		versionFailure(w, err)
@@ -662,12 +662,12 @@ func (s templateScope) authorized(r *http.Request, tx *sql.Tx, actor httpx.Actor
 	}
 	if !admin {
 		var level string
-		if tx.QueryRowContext(ctx, `SELECT level FROM iam_memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE`, s.env, actor.ID).Scan(&level) != nil {
+		if tx.QueryRowContext(ctx, `SELECT level FROM iam_memberships WHERE environment_id=$1 AND user_id=$2 FOR SHARE`, s.env, actor.ID).Scan(&level) != nil {
 			return false
 		}
 	}
 	var name, class string
-	if tx.QueryRowContext(ctx, `SELECT name,environment_class FROM env_environments WHERE id=$1 AND NOT maintenance_readonly FOR SHARE`, s.env).Scan(&name, &class) != nil {
+	if tx.QueryRowContext(ctx, `SELECT name,environment_class FROM env_environments WHERE id=$1 FOR SHARE`, s.env).Scan(&name, &class) != nil {
 		return false
 	}
 	if confirm != nil && httpx.CheckProductionConfirm(class, name, *confirm) != nil {
@@ -727,7 +727,7 @@ func validVersion(v string) bool {
 	return strings.TrimSpace(v) == v && v != "" && v != "." && v != ".." && utf8.RuneCountInString(v) <= 64 && !strings.ContainsAny(v, "/\\?#") && strings.IndexFunc(v, unicode.IsControl) < 0
 }
 
-// DeployTemplateUpdateRequest is the request payload for PUT /environments/{project}/deploy/templates/{id} (G01).
+// DeployTemplateUpdateRequest is the request payload for PUT /environments/{environment}/deploy/templates/{id} (G01).
 type DeployTemplateUpdateRequest struct {
 	Name                  string          `json:"name,omitempty" label:"模板名称"`
 	Version               string          `json:"version,omitempty" label:"模板版本号" maxLength:"64" desc:"省略时沿用当前版本"`
@@ -740,7 +740,7 @@ type DeployTemplateUpdateRequest struct {
 	Parameters            []TemplateParam `json:"parameters,omitempty" label:"模板参数列表"`
 }
 
-// DeployTemplateVersionCreateRequest is the request payload for POST /environments/{project}/deploy/templates/{id}/versions (G01).
+// DeployTemplateVersionCreateRequest is the request payload for POST /environments/{environment}/deploy/templates/{id}/versions (G01).
 type DeployTemplateVersionCreateRequest struct {
 	Name                  string          `json:"name,omitempty" label:"模板名称"`
 	Version               string          `json:"version" label:"新模板版本号" required:"true" minLength:"1" maxLength:"64"`
@@ -815,7 +815,7 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 	if !ok {
 		return
 	}
-	env, id := r.PathValue("project"), r.PathValue("id")
+	env, id := r.PathValue("environment"), r.PathValue("id")
 	db, app, err := s.OpenEnvDB(r.Context(), env)
 	if err != nil {
 		versionFailure(w, err)
@@ -979,7 +979,7 @@ func (s templateWriter) persist(w http.ResponseWriter, r *http.Request, tx *sql.
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	req.UpdatedAt = now
-	if !s.sealHostCredentials(w, base, req) {
+	if !s.storeHostPasswords(w, r, tx, base, req) {
 		return
 	}
 	doc, err := parseDoc(encodeTemplatePayload(s.app, req))

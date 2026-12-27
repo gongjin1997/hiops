@@ -67,39 +67,6 @@ const (
 	maxTokenLifetimeDays = 365
 )
 
-// TokensSchema defines service accounts and personal/service-account access tokens (Migration v107, 方案 7.4/7.7).
-const TokensSchema = `
-CREATE TABLE IF NOT EXISTS iam_service_accounts(
- id text PRIMARY KEY,
- name text NOT NULL UNIQUE,
- description text NOT NULL DEFAULT '',
- enabled boolean NOT NULL DEFAULT true,
- created_by text NOT NULL DEFAULT '',
- created_at timestamptz NOT NULL DEFAULT now(),
- updated_by text NOT NULL DEFAULT '',
- updated_at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS iam_tokens(
- id text PRIMARY KEY,
- name text NOT NULL,
- owner_type text NOT NULL CHECK (owner_type IN ('user','service_account')),
- owner_id text NOT NULL,
- token_prefix text NOT NULL,
- token_hash text NOT NULL UNIQUE,
- scope_envs jsonb NOT NULL DEFAULT '[]'::jsonb,
- scope_permissions jsonb NOT NULL DEFAULT '[]'::jsonb,
- expires_at timestamptz NOT NULL,
- last_used_at timestamptz,
- last_used_ip text NOT NULL DEFAULT '',
- revoked_at timestamptz,
- revoked_by text NOT NULL DEFAULT '',
- created_by text NOT NULL DEFAULT '',
- created_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS iam_tokens_owner ON iam_tokens(owner_type, owner_id, created_at DESC);
-`
-
 type TokenView struct {
 	ID               string     `json:"id"`
 	Name             string     `json:"name"`

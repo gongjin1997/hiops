@@ -186,7 +186,7 @@ func (s *Service) releaseFeed(ctx context.Context, project, release string, cred
 		return nil, 0, e
 	}
 	var latest int64
-	e = tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT max(seq) FROM release_events WHERE release_id=r.id),0) FROM release_records r WHERE r.project_id=$1 AND r.id=$2", project, release).Scan(&latest)
+	e = tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT max(seq) FROM release_events WHERE release_id=r.id),0) FROM release_records r WHERE r.environment_id=$1 AND r.id=$2", project, release).Scan(&latest)
 	if e != nil {
 		return nil, 0, e
 	}
@@ -246,7 +246,7 @@ func (s *Service) ReleaseEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	project, id := r.PathValue("project"), r.PathValue("release")
+	project, id := r.PathValue("environment"), r.PathValue("release")
 	batch, latest, e := s.releaseFeed(r.Context(), project, id, cred, after)
 	if e != nil {
 		httpx.ChangeHTTP(w, e)

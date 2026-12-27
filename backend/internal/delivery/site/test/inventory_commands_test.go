@@ -31,8 +31,8 @@ func TestInventoryDecisionAtomicPostgres(t *testing.T) {
 			var touched int
 			if readErr := h.DB.QueryRowContext(ctx, `SELECT
 
- (SELECT count(*) FROM delivery_live_inventory_events WHERE env_id=$1 AND target_key=$2 AND acknowledged_at IS NOT NULL)+
- (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action LIKE 'site.inventory.%' AND resource_id=$2)`, h.EnvID, part.name).Scan(&touched); readErr != nil {
+ (SELECT count(*) FROM delivery_live_inventory_events WHERE environment_id=$1 AND target_key=$2 AND acknowledged_at IS NOT NULL)+
+ (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action LIKE 'site.inventory.%' AND resource_id=$2)`, h.EnvID, part.name).Scan(&touched); readErr != nil {
 				t.Fatal(readErr)
 			}
 			if err == nil || n != 0 || touched != 0 {

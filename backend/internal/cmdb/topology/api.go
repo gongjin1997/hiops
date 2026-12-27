@@ -86,7 +86,7 @@ func init() {
 		field := props[key].(map[string]any)
 		field["type"], field["default"] = []string{"string", "null"}, ""
 	}
-	const base = "/environments/{project}/cmdb/topology"
+	const base = "/environments/{environment}/cmdb/topology"
 	c.Ops["POST "+base] = openapi.OperationOverride{
 		RequestSchema: "CMDBTopologyNodeRequest", ResponseSchema: "CMDBTopologyNodeResult", SuccessStatus: "201",
 		Description: "新建当前环境的业务拓扑节点。请求体最多 64 KiB，字符串不能含空字符。可选文本省略或为 null 时按空串处理。每个主机编号须为非空白字符串。创建不保证幂等，结果未确认时请先查询。",

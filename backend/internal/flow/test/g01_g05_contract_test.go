@@ -25,19 +25,17 @@ func hasHan(s string) bool {
 
 func isFlowRoute(spec httpx.RouteSpec) bool {
 	switch spec.Pattern {
-	case "/environments/{project}/workflows",
-		"/environments/{project}/workflows/templates",
-		"/environments/{project}/workflows/runs",
-		"/environments/{project}/workflows/runs/{run}",
-		"/environments/{project}/workflows/runs/{run}/actions",
-		"/environments/{project}/workflows/runs/{run}/actions/retry",
-		"/environments/{project}/workflows/runs/{run}/actions/resume",
-		"/environments/{project}/schedules",
-		"/environments/{project}/schedules/{schedule}",
-		"/environments/{project}/schedules/{schedule}/pause",
-		"/environments/{project}/schedules/{schedule}/resume",
-		"/environments/{project}/schedules/{schedule}/runs",
-		"/environments/{project}/schedules/{schedule}/runs/{occurrence}/replay":
+	case "/environments/{environment}/workflows",
+		"/environments/{environment}/workflows/templates",
+		"/environments/{environment}/workflows/runs",
+		"/environments/{environment}/workflows/runs/{run}",
+		"/environments/{environment}/workflows/runs/{run}/actions/{action}",
+		"/environments/{environment}/schedules",
+		"/environments/{environment}/schedules/{schedule}",
+		"/environments/{environment}/schedules/{schedule}/pause",
+		"/environments/{environment}/schedules/{schedule}/resume",
+		"/environments/{environment}/schedules/{schedule}/runs",
+		"/environments/{environment}/schedules/{schedule}/runs/{occurrence}/replay":
 		return true
 	}
 	return false
@@ -52,23 +50,21 @@ func TestFlowG01OpenAPIContractsAndTitles(t *testing.T) {
 			matched = append(matched, spec)
 		}
 	}
-	if len(matched) != 15 {
-		t.Fatalf("expected 15 flow/schedule routes, got %d", len(matched))
+	if len(matched) != 13 {
+		t.Fatalf("expected 13 flow/schedule routes, got %d", len(matched))
 	}
 
 	wantJSONWrite := map[string]string{
-		"POST /environments/{project}/workflows/templates":                 "FlowTemplateSaveRequest",
-		"POST /environments/{project}/workflows/runs":                      "FlowRunStartRequest",
-		"POST /environments/{project}/workflows/runs/{run}/actions":        "FlowRunActionRequest",
-		"POST /environments/{project}/workflows/runs/{run}/actions/retry":  "FlowRunNamedActionRequest",
-		"POST /environments/{project}/workflows/runs/{run}/actions/resume": "FlowRunNamedActionRequest",
-		"POST /environments/{project}/schedules":                           "FlowScheduleCreateRequest",
-		"PUT /environments/{project}/schedules/{schedule}":                 "FlowScheduleCreateRequest",
+		"POST /environments/{environment}/workflows/templates":                   "FlowTemplateSaveRequest",
+		"POST /environments/{environment}/workflows/runs":                        "FlowRunStartRequest",
+		"POST /environments/{environment}/workflows/runs/{run}/actions/{action}": "FlowRunActionRequest",
+		"POST /environments/{environment}/schedules":                             "FlowScheduleCreateRequest",
+		"PUT /environments/{environment}/schedules/{schedule}":                   "FlowScheduleCreateRequest",
 	}
 
 	noBodyRoutes := map[string]bool{
-		"POST /environments/{project}/schedules/{schedule}/pause":  true,
-		"POST /environments/{project}/schedules/{schedule}/resume": true,
+		"POST /environments/{environment}/schedules/{schedule}/pause":  true,
+		"POST /environments/{environment}/schedules/{schedule}/resume": true,
 	}
 
 	jsonWriteMatch := func(spec httpx.RouteSpec) bool {
@@ -160,7 +156,7 @@ func TestFlowG01DecodeAndG05ActionFieldErrorsOffline(t *testing.T) {
 	}
 
 	t.Run("actionInvalidReturns422FieldError", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/workflows/runs/run-1/actions", strings.NewReader(`{"action":"bogus","reason":"合理由说明"}`))
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/workflows/runs/run-1/actions/bogus", strings.NewReader(`{"reason":"合理由说明"}`))
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
 		if w.Code != http.StatusUnprocessableEntity {
@@ -180,9 +176,8 @@ func TestFlowG01DecodeAndG05ActionFieldErrorsOffline(t *testing.T) {
 		path string
 		body string
 	}{
-		{"actionsNulReason", "/api/v1/environments/main/workflows/runs/run-1/actions", `{"action":"cancel","reason":"o\u0000k"}`},
+		{"actionsNulReason", "/api/v1/environments/main/workflows/runs/run-1/actions/cancel", `{"reason":"o\u0000k"}`},
 		{"retryOverlongReason", "/api/v1/environments/main/workflows/runs/run-1/actions/retry", `{"key":"s1","reason":"` + strings.Repeat("z", 2401) + `"}`},
-		{"resumeNulReason", "/api/v1/environments/main/workflows/runs/run-1/actions/resume", `{"reason":"n\u0000o"}`},
 	} {
 		t.Run(endpoint.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, endpoint.path, strings.NewReader(endpoint.body))
@@ -242,7 +237,7 @@ func TestFlowG01DecodeAndG05ActionFieldErrorsOffline(t *testing.T) {
 		}{
 			{"/api/v1/environments/main/workflows/templates", `{"unknown":1,"spec":{"name":"a","steps":[]}}`},
 			{"/api/v1/environments/main/workflows/runs", `{"template":"t","revision":1,"unknown":1}`},
-			{"/api/v1/environments/main/workflows/runs/r1/actions", `{"action":"cancel","reason":"原因足够长","unknown":1}`},
+			{"/api/v1/environments/main/workflows/runs/r1/actions/cancel", `{"reason":"原因足够长","unknown":1}`},
 			{"/api/v1/environments/main/workflows/runs/r1/actions/retry", `{"reason":"原因足够长","unknown":1}`},
 			{"/api/v1/environments/main/schedules", `{"name":"s","unknown":1}`},
 		} {

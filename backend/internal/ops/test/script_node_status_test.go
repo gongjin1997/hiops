@@ -40,7 +40,7 @@ func insertAcks(t *testing.T, db *sql.DB) {
 	statusSQL(t, db, `INSERT INTO ops_script_registry_meta(app_id,revision) VALUES ('app-demo',9);
       INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,registry_revision,approved_at)
       VALUES ('script-demo','app-demo','sample','shell','registry-demo',encode(sha256('registry-demo'::bytea),'hex'),'approved',7,'2026-10-01Z');
-      INSERT INTO ops_node_script_sync(node_id,project_id,node_name,synced_revision,synced_at,synced_digests)
+      INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_at,synced_digests)
       SELECT id,'main',name,CASE WHEN id='node-003' THEN 6 ELSE 7 END,'2026-10-02 03:04:05+00',
           CASE WHEN id='node-002' THEN jsonb_build_array(repeat('b',64))
           ELSE jsonb_build_array(repeat('b',64),encode(sha256('registry-demo'::bytea),'hex')) END
@@ -58,17 +58,17 @@ func newStatusFixture(t *testing.T) *statusFixture {
 	statusSQL(t, f.db, `CREATE TABLE env_storages(environment_id text,namespace text);
       CREATE TABLE env_environments(id text);
       CREATE TABLE iam_users(id text,is_admin bool,account_status text);
-      CREATE TABLE iam_memberships(project_id text,user_id text,level text);
+      CREATE TABLE iam_memberships(environment_id text,user_id text,level text);
       CREATE TABLE ops_scripts(id text PRIMARY KEY,appid text,script_name text,type text,content text,sha256 text,script_status text,registry_revision bigint,approved_at timestamptz);
       CREATE TABLE ops_script_registry_meta(app_id text PRIMARY KEY,revision bigint);
-      CREATE TABLE node_agents(id text PRIMARY KEY,project_id text,name text,disabled_at timestamptz,retired_at timestamptz,script_signing_key_rotated_at timestamptz);
-      CREATE TABLE ops_node_script_sync(node_id text PRIMARY KEY,project_id text,node_name text,synced_revision bigint,synced_digests jsonb,synced_at timestamptz);
+      CREATE TABLE node_agents(id text PRIMARY KEY,environment_id text,name text,disabled_at timestamptz,retired_at timestamptz,script_signing_key_rotated_at timestamptz);
+      CREATE TABLE ops_node_script_sync(node_id text PRIMARY KEY,environment_id text,node_name text,synced_revision bigint,synced_digests jsonb,synced_at timestamptz);
       INSERT INTO env_storages VALUES ('main',current_schema());
       INSERT INTO env_environments VALUES ('main'),('foreign');
       INSERT INTO iam_users VALUES ('viewer',false,'active'),('other',false,'active'),('admin',true,'active');
       INSERT INTO iam_memberships VALUES ('main','viewer','read'),('main','other','read'),('foreign','viewer','read');
-      INSERT INTO node_agents(id,project_id,name)`+nodesSelect+` FROM generate_series(1,221) i;
-      INSERT INTO node_agents(id,project_id,name) SELECT 'bad-'||i::text,'foreign','Set %_01' FROM generate_series(1,225) i;
+      INSERT INTO node_agents(id,environment_id,name)`+nodesSelect+` FROM generate_series(1,221) i;
+      INSERT INTO node_agents(id,environment_id,name) SELECT 'bad-'||i::text,'foreign','Set %_01' FROM generate_series(1,225) i;
       INSERT INTO node_agents VALUES ('a','main','disabled',now(),null,null),('b','main','retired',null,now(),null)`)
 	insertAcks(t, f.db)
 	a := ops.ScriptRegistryAPI{Routes: httpx.NewRouteRegistry(nil),
@@ -135,7 +135,7 @@ func TestScriptNodeStatesPostgres(t *testing.T) {
 		t.Fatal("wrong acknowledgement")
 	}
 	statusSQL(t, f.db, `UPDATE node_agents SET name='Set %_01' WHERE id='node-004';
-     UPDATE ops_node_script_sync SET project_id='foreign' WHERE node_id='node-002';
+     UPDATE ops_node_script_sync SET environment_id='foreign' WHERE node_id='node-002';
      UPDATE ops_node_script_sync SET node_name='old' WHERE node_id='node-003'`)
 	p = f.get(t, statesPath)
 	for _, row := range p.Items[1:] {
@@ -247,7 +247,7 @@ func TestScriptNodeInvalidRegistrationPostgres(t *testing.T) {
 }
 
 func TestScriptNodeContract(t *testing.T) {
-	const path = "/environments/{project}/ops/scripts/{scriptId}/node-status"
+	const path = "/environments/{environment}/ops/scripts/{scriptId}/node-status"
 	doc, specs := app.CollectOpenAPIWithSpecs()
 	n := 0
 	for _, s := range specs {

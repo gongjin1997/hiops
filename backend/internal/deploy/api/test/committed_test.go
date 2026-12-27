@@ -82,8 +82,8 @@ func TestStackActionAuditAtomicPostgres(t *testing.T) {
 		}
 		var count int
 		if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events d
-   JOIN audit_env_events e ON e.project_id=d.project_id AND e.actor_id=d.actor_id AND e.resource_id=d.detail->>'executionRunId'
-   WHERE d.project_id=$1 AND d.action=$2 AND d.resource_id=$3 AND d.resource_type='deploy'
+   JOIN audit_env_events e ON e.environment_id=d.environment_id AND e.actor_id=d.actor_id AND e.resource_id=d.detail->>'executionRunId'
+   WHERE d.environment_id=$1 AND d.action=$2 AND d.resource_id=$3 AND d.resource_type='deploy'
     AND e.action=$4 AND e.resource_id=$5 AND e.resource_type='execution'`, h.EnvID, "deploy.stack."+action, st.ID, "execution."+action, st.ExecutionRunID).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("linked %s audits=%d err=%v", action, count, err)
 		}

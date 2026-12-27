@@ -25,7 +25,7 @@ func TestReflectRequestAndResponseSchemas(t *testing.T) {
 	specs := []httpx.RouteSpec{
 		{
 			Method:   "POST",
-			Pattern:  "/environments/{project}/delivery/sample",
+			Pattern:  "/environments/{environment}/delivery/sample",
 			Scope:    httpx.ScopeEnvironment,
 			Summary:  "创建交付样例",
 			Request:  sampleCreateReq{},
@@ -38,7 +38,7 @@ func TestReflectRequestAndResponseSchemas(t *testing.T) {
 		t.Fatalf("expected valid contract, got problems: %v", problems)
 	}
 
-	op := doc.Paths["/environments/{project}/delivery/sample"]["post"].(map[string]any)
+	op := doc.Paths["/environments/{environment}/delivery/sample"]["post"].(map[string]any)
 	rb := op["requestBody"].(map[string]any)
 	content := rb["content"].(map[string]any)
 	appJSON := content["application/json"].(map[string]any)
@@ -73,7 +73,7 @@ func TestReflectRequestAndResponseSchemas(t *testing.T) {
 	badSpecs := []httpx.RouteSpec{
 		{
 			Method:  "POST",
-			Pattern: "/environments/{project}/delivery/missing",
+			Pattern: "/environments/{environment}/delivery/missing",
 			Scope:   httpx.ScopeEnvironment,
 		},
 	}

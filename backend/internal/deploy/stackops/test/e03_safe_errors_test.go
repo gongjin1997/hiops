@@ -161,14 +161,14 @@ func TestStackOpsSafeErrorsOffline(t *testing.T) {
 			wantSubstr: stack.ErrInvalidTemplateID.Error(),
 		},
 		{
-			name:       "saveWrappedUninitializedSentinelStripsOuterCanary",
+			name:       "saveWrappedSentinelStripsOuterCanary",
 			method:     http.MethodPut,
 			path:       "/api/v1/environments/main/deploy/templates/tpl-1/stack-ops?version=v1",
 			body:       validSaveBody,
-			saveErr:    fmt.Errorf("pq: %s: %w", stackOpsSQLCanary, stack.ErrStackOpsNotInitialized),
+			saveErr:    fmt.Errorf("pq: %s: %w", stackOpsSQLCanary, stack.ErrCheckConfig),
 			wantStatus: http.StatusUnprocessableEntity,
 			wantCode:   httpx.ErrCodeValidationFailed,
-			wantSubstr: stack.ErrStackOpsNotInitialized.Error(),
+			wantSubstr: stack.ErrCheckConfig.Error(),
 		},
 		{
 			name:       "saveCommitErrorReturns500WithRequestID",
@@ -324,7 +324,7 @@ CREATE TRIGGER trg_fail_stackops_e03 BEFORE INSERT ON deploy_template_stack_comm
 
 	// runStackOpsCommand: DB error inside ops.CheckBasicScriptRules (corrupt config_dictionaries) MUST return 500, NOT leak DB error in 422!
 	// First verify script risk rule rejection returns 422 business error.
-	seed(t, f.db, `INSERT INTO config_dictionaries(dic_id,namespace,parent_code,code,name,value,ext_value1,order_num) VALUES (1,'platform','script_risk_patterns','synthetic','禁止样例脚本','^SYNTHETIC$','^SYNTHETIC$',1)`)
+	seed(t, f.db, `INSERT INTO config_dictionaries(id,dic_id,namespace,parent_code,code,name,value,ext_value1,order_num) VALUES ('risk',1,'platform','script_risk_patterns','synthetic','禁止样例脚本','^SYNTHETIC$','^SYNTHETIC$',1)`)
 	run := func() string {
 		raw, _ := json.Marshal(map[string]any{"expectedBinding": f.read(t, newURL)["commandBinding"]})
 		return string(raw)

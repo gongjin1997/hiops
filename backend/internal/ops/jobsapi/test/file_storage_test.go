@@ -195,8 +195,8 @@ func TestFileStoreConcurrentBindingPostgres(t *testing.T) {
 		}
 	}
 	var ok bool
-	if err := h.DB.QueryRow(`SELECT (SELECT count(*)=2 FROM audit_env_events WHERE project_id=$1 AND action='env.integration.store.select')
- AND (SELECT revision=2 FROM env_storage_bindings WHERE env_id=$1)`, h.EnvID).Scan(&ok); err != nil || !ok {
+	if err := h.DB.QueryRow(`SELECT (SELECT count(*)=2 FROM audit_env_events WHERE environment_id=$1 AND action='env.integration.store.select')
+ AND (SELECT revision=2 FROM env_storage_bindings WHERE environment_id=$1)`, h.EnvID).Scan(&ok); err != nil || !ok {
 		t.Fatal("wrong audit or CAS count")
 	}
 	t.Log("first-selection and update races: one 200 and one 409 each, two committed audits")
@@ -207,14 +207,14 @@ func TestFileStoreCredentialRotationPostgres(t *testing.T) {
 	a := h.UseCollectionStore()
 	ctx := t.Context()
 	newKey := store.UID() + store.UID()
-	ring, err := keyring.New("new", map[string]string{"k1": h.Server.OpsService().CredentialKey, "new": newKey}, "k1")
+	ring, err := keyring.New("new", map[string]string{"k1": h.Server.OpsService().CredentialKey, "new": newKey})
 	if err != nil {
 		t.Fatal("invalid synthetic keyring")
 	}
 	if _, err = rotate.RotateAll(ctx, h.DB, ring, 1); err != nil {
 		t.Fatal("rotate named credentials failed")
 	}
-	spec, err := keyring.EncodeSpec("new", map[string]string{"new": newKey}, "")
+	spec, err := keyring.EncodeSpec("new", map[string]string{"new": newKey})
 	if err != nil {
 		t.Fatal("invalid active key")
 	}
@@ -279,7 +279,7 @@ func TestFileStoreEditCASAndAuditRollbackPostgres(t *testing.T) {
 	if bytes.Contains(raw, []byte("synthetic")) || s.Leaks(raw) {
 		t.Fatal("unsafe server error")
 	}
-	if err = h.DB.QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM env_storage_bindings WHERE env_id=$1)`, h.EnvID).Scan(&ok); err != nil || !ok {
+	if err = h.DB.QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM env_storage_bindings WHERE environment_id=$1)`, h.EnvID).Scan(&ok); err != nil || !ok {
 		t.Fatal("binding survived audit rejection")
 	}
 	if _, err = h.DB.Exec("DROP TRIGGER deny_selection ON audit_env_events"); err != nil {

@@ -28,7 +28,6 @@ type Props = {
   rows: Option[]
   artifact: Artifact
   application: string
-  target: string
   initial: string[]
   cancel: () => void
   confirm: (ids: string[]) => void
@@ -36,15 +35,7 @@ type Props = {
 const labels = T.versions
 /** 图例只列选节点时真能出现的状态；“上一版本”按节点写在各自的行和悬停卡片里，不作为全局状态 */
 const LEGEND = ['v1', 'v3', 'idle']
-export function NodePicker({
-  rows,
-  artifact,
-  application,
-  target,
-  initial,
-  cancel,
-  confirm,
-}: Props) {
+export function NodePicker({ rows, artifact, application, initial, cancel, confirm }: Props) {
   const [selected, setSelected] = useState(() => new Set(initial))
   const [q, setQ] = useState('')
   const [state, setState] = useState<string>()
@@ -164,7 +155,7 @@ export function NodePicker({
   return (
     <FormDrawer
       open
-      title={T.choose + ' · ' + application + ' · ' + target}
+      title={T.choose + ' · ' + application}
       size={720}
       onClose={cancel}
       submitText={msg.common.ok}
@@ -302,7 +293,7 @@ export function NodePicker({
                 groups={[
                   {
                     key: 'known',
-                    name: application + ' · ' + target,
+                    name: application,
                     items: items.filter((it) => it.state !== 'unknown'),
                   },
                   {

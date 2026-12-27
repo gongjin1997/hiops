@@ -59,10 +59,10 @@ func (a *Runner) openCheckedFile(w *agentproto.OperationWork, name string) (*os.
 		return nil, err
 	}
 	if rest, inside := strings.CutPrefix(name, prefix+"/"); inside {
-		if !transport.SafeComponent(w.Application, 128) || !transport.SafeComponent(w.Environment, 128) {
+		if !transport.SafeComponent(w.Environment, 128) {
 			return nil, basicFileError("环境或节点文件路径无效")
 		}
-		root, err := os.OpenRoot(filepath.Join(base, w.Application, w.Environment))
+		root, err := os.OpenRoot(filepath.Join(base, w.Environment))
 		if err != nil {
 			return nil, err
 		}

@@ -45,7 +45,6 @@ type Work struct {
 	LeaseToken    string `json:"leaseToken"`
 	LeaseSeconds  int    `json:"leaseSeconds"`
 	Application   string `json:"application"`
-	Environment   string `json:"environment"`
 	ArtifactID    string `json:"artifactId"`
 	Filename      string `json:"filename"`
 	SHA256        string `json:"sha256"`

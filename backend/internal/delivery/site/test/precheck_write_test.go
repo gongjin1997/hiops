@@ -39,7 +39,7 @@ func TestPrecheckWriteAtomicPostgres(t *testing.T) {
 		var v [3]int
 		if err := h.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM delivery_precheck_runs),
  (SELECT count(*) FROM delivery_precheck_items),
- (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action LIKE 'site.precheck.%')`,
+ (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action LIKE 'site.precheck.%')`,
 			h.EnvID).Scan(&v[0], &v[1], &v[2]); err != nil {
 			t.Fatal(err)
 		}
@@ -104,7 +104,7 @@ func TestPrecheckWriteAtomicPostgres(t *testing.T) {
 	}
 	var audits int
 	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events
- WHERE project_id=$1 AND resource_id=$2 AND actor_type='user' AND detail->>'authSubjectType'=$3
+ WHERE environment_id=$1 AND resource_id=$2 AND actor_type='user' AND detail->>'authSubjectType'=$3
  AND (action='site.precheck.run' OR (action='site.precheck.waive' AND detail->>'itemId'=$4 AND detail->>'reason'='现场核对'))`,
 		h.EnvID, r.ID, store.SubjectTypePersonalToken, id).Scan(&audits); err != nil || audits != 2 {
 		t.Fatalf("precheck and waiver audits=%d err=%v", audits, err)

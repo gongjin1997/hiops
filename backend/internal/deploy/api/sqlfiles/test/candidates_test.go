@@ -111,7 +111,7 @@ func TestSQLObjectAuthorizationPostgres(t *testing.T) {
 	anon := *h
 	anon.AdminCookie, anon.CSRFCookie = nil, nil
 	request(t, &anon, "GET", base(h)+candidates, nil, 401, nil, nil)
-	execFixture(t, h.DB, `DELETE FROM iam_memberships WHERE user_id=(SELECT id FROM iam_users WHERE username='admin') AND project_id='main'`)
+	execFixture(t, h.DB, `DELETE FROM iam_memberships WHERE user_id=(SELECT id FROM iam_users WHERE username='admin') AND environment_id='main'`)
 	request(t, f.admin, "GET", "/api/v1/system/environments/main/delivery-files", nil, 200, nil, nil)
 	before := state(t, h)
 	deny := func(who *sampleproduct.ClusterHarness) {
@@ -212,7 +212,7 @@ func TestSQLObjectContractPostgres(t *testing.T) {
 			continue
 		}
 		n++
-		if r.Method != "GET" || r.Scope != httpx.ScopeEnvironment || r.EnvParam != "project" || r.Permission != "deploy.template:write" || r.Request != nil || r.Response == nil {
+		if r.Method != "GET" || r.Scope != httpx.ScopeEnvironment || r.Permission != "deploy.template:write" || r.Request != nil || r.Response == nil {
 			t.Fatal("unexpected SQL file route")
 		}
 	}
@@ -266,7 +266,7 @@ func TestSQLObjectTraversalPostgres(t *testing.T) {
 			t.Fatal("lookahead missing or excessive")
 		}
 		if seen == 1 {
-			execFixture(t, h.DB, `INSERT INTO iam_memberships(project_id,user_id,level,role) SELECT 'main',id,'manage','admin' FROM iam_users WHERE username='admin' ON CONFLICT(project_id,user_id) DO UPDATE SET level='manage'`)
+			execFixture(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,level,role) SELECT 'main',id,'manage','admin' FROM iam_users WHERE username='admin' ON CONFLICT(environment_id,user_id) DO UPDATE SET level='manage'`)
 			if page := list(t, f.admin, "?limit=1"); len(page.Items) != 1 {
 				t.Fatal("admin with membership")
 			}

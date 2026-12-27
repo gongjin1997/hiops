@@ -146,7 +146,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	// 2. 配置文件每次保存都是新修订，写进去就不能改。
 	var cfg map[string]any
 	identityRequest(t, h, "POST", "/api/v1/environments/main/configs", map[string]any{
-		"name": "payments-config", "environment": "staging", "content": "db_pool=32\n",
+		"name": "payments-config", "content": "db_pool=32\n",
 	}, admin, 201, &cfg)
 	cfgVersionID, _ := cfg["versionId"].(string)
 	if cfgVersionID == "" {
@@ -155,31 +155,21 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	if _, err := envDB.Exec(`UPDATE config_file_revisions SET contents='tampered'::bytea WHERE version_id=$1`, cfgVersionID); err == nil {
 		t.Fatal("expected config_file_revisions UPDATE to be blocked by immutability trigger")
 	}
-	// 部署目标和应用之外的动作已经没有了。
-	raw, _ := json.Marshal(map[string]any{"action": "parameters", "slug": "payments", "name": "payments"})
-	req, _ := http.NewRequest("POST", "/api/v1/environments/main/settings/commands", bytes.NewReader(raw))
-	req.Header.Set("Idempotency-Key", "retired-action")
-	req.AddCookie(admin)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("retired settings action got HTTP %d: %s", rec.Code, rec.Body.String())
-	}
 
 	// 3. Releases reference unified config file versions (BOTH release configs AND encrypted appcfg config files!).
 	nodeTok := strings.Repeat("77", 16)
 	body := []byte("#!/bin/sh\necho converged-release\n")
-	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('p407-node','main','converge-node','staging','10.47.0.10',$1)`, releaseHash([]byte(nodeTok))); err != nil {
+	if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('p407-node','main','converge-node','10.47.0.10',$1)`, releaseHash([]byte(nodeTok))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('p407-art','main','main','release','pay-app','1.0.0','pay.sh',$1,octet_length($2::bytea),'inline','inline://p407-art','Release',$2::bytea)`, releaseHash(body), body); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('p407-art','main','main','release','pay-app','1.0.0','pay.sh',$1,octet_length($2::bytea),'inline','inline://p407-art','Release',$2::bytea)`, releaseHash(body), body); err != nil {
 		t.Fatal(err)
 	}
 
 	// 3a. Create release referencing the release config revision.
 	var rel1 map[string]any
 	identityRequest(t, h, "POST", "/api/v1/environments/main/releases", map[string]any{
-		"name": "release-from-config", "application": "pay-app", "environment": "staging",
+		"name": "release-from-config", "application": "pay-app",
 		"artifactId": "p407-art", "configVersionId": cfgVersionID, "nodeIds": []string{"p407-node"},
 	}, admin, 201, &rel1)
 	if rel1["id"] == "" {
@@ -192,7 +182,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,appid,project_id,group_name,file_name,current_version) VALUES('p407-appcfg','main','main','pay-group','application.properties',0)`); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,current_version) VALUES('p407-appcfg','main','main','pay-group','application.properties',0)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents) VALUES('p407-appcfg',0,$1,$2)`, appCfgVersionID, sealedCfg); err != nil {
@@ -201,7 +191,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 
 	var rel2 map[string]any
 	identityRequest(t, h, "POST", "/api/v1/environments/main/releases", map[string]any{
-		"name": "release-from-appcfg", "application": "pay-app", "environment": "staging",
+		"name": "release-from-appcfg", "application": "pay-app",
 		"artifactId": "p407-art", "configVersionId": appCfgVersionID, "nodeIds": []string{"p407-node"},
 	}, admin, 201, &rel2)
 	var deliveredCfg string
@@ -224,11 +214,10 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		"name":                      "显式配置环境",
 		"class":                     "staging",
 		"description":               "仅显式设置项",
-		"protected":                 true,
 		"maintenanceReadOnly":       true,
 		"localDeploymentParameters": true,
 	}, admin, 201, &envView)
-	if !envView.Protected || !envView.MaintenanceReadOnly || !envView.LocalDeploymentParameters {
+	if !envView.MaintenanceReadOnly || !envView.LocalDeploymentParameters {
 		t.Fatalf("explicit environment settings mismatch: %+v", envView)
 	}
 	identityRequest(t, h, "PATCH", testSystemEnvironments+"/"+envView.ID, map[string]any{
@@ -762,10 +751,10 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 
 	call := identityRequest(t, h, "GET", gatewayPath(blue)+"/invoke/"+blueRule.ID, nil, admin, 200, nil).Header().Get("X-Relay-Call")
 	var isolated bool
-	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.gateway_calls WHERE id=$1 AND project_id=$2 AND rule_id=$3 AND status=200 AND ended_at IS NOT NULL AND has_preview AND has_monitor AND outcome='success')
+	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.gateway_calls WHERE id=$1 AND environment_id=$2 AND rule_id=$3 AND status=200 AND ended_at IS NOT NULL AND has_preview AND has_monitor AND outcome='success')
  AND NOT EXISTS(SELECT 1 FROM `+mainSchema+`.gateway_calls WHERE id=$1)
  AND NOT EXISTS(SELECT 1 FROM `+greenSchema+`.gateway_calls WHERE id=$1)
- AND EXISTS(SELECT 1 FROM audit_env_events WHERE project_id=$2 AND action='gateway.rule' AND resource_id=$3)`,
+ AND EXISTS(SELECT 1 FROM audit_env_events WHERE environment_id=$2 AND action='gateway.rule' AND resource_id=$3)`,
 		call, blue, blueRule.ID).Scan(&isolated)
 	if err != nil || !isolated {
 		t.Fatalf("gateway call, preview, monitoring or central audit escaped its scope: %v", err)
@@ -776,7 +765,7 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed := identityRequest(t, h, "GET", gatewayPath(blue)+"/invoke/"+blueRule.ID, nil, admin, 500, nil).Header().Get("X-Relay-Call")
-	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.gateway_calls WHERE id=$1 AND project_id=$2 AND ended_at IS NULL AND NOT has_preview AND NOT has_monitor)`, failed, blue).Scan(&isolated)
+	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.gateway_calls WHERE id=$1 AND environment_id=$2 AND ended_at IS NULL AND NOT has_preview AND NOT has_monitor)`, failed, blue).Scan(&isolated)
 	if err != nil || !isolated {
 		t.Fatalf("gateway completion or preview was partly committed: %v", err)
 	}
@@ -1074,10 +1063,8 @@ func TestGatewayBoundCallerPostgres(t *testing.T) {
 	if pat.Token == "" || pat.Item.ID == "" {
 		t.Fatal("missing test token")
 	}
-	req := httptest.NewRequest(http.MethodPost, testNativeAPI+"/environments/main/settings/commands",
-		strings.NewReader(`{"action":"app","slug":"orders","name":"订单","archived":false,"revision":0}`))
+	req := httptest.NewRequest(http.MethodPut, testNativeAPI+"/environments/main/applications/orders", strings.NewReader(`{"name":"订单"}`))
 	req.AddCookie(admin)
-	req.Header.Set(httpx.IdempotencyKeyHeader, "register-orders-706")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	if w.Code != 200 {

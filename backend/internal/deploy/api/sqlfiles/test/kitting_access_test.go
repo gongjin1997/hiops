@@ -26,7 +26,7 @@ func TestKittingSQLAccessPostgres(t *testing.T) {
 	anon := *h
 	anon.AdminCookie, anon.CSRFCookie = nil, nil
 	checkKit(t, &anon, endpoint, 401)
-	execFixture(t, h.DB, `DELETE FROM iam_memberships WHERE project_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='admin')`)
+	execFixture(t, h.DB, `DELETE FROM iam_memberships WHERE environment_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='admin')`)
 	checkKit(t, f.admin, endpoint, 403)
 	verifyKit(t, h, kitID, kitPath, sampleBody)
 	var other struct{ ID string }
@@ -44,7 +44,7 @@ func TestKittingSQLAccessPostgres(t *testing.T) {
 	checkKit(t, h, endpoint, 403)
 	request(t, f.admin, "PUT", f.role, document{"level": "operate"}, 200, nil, nil)
 	verifyKit(t, h, kitID, kitPath, sampleBody)
-	execFixture(t, h.DB, `DELETE FROM iam_memberships WHERE project_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='sql-editor')`)
+	execFixture(t, h.DB, `DELETE FROM iam_memberships WHERE environment_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='sql-editor')`)
 	checkKit(t, h, endpoint, 404)
 	if state(t, h) != before {
 		t.Fatal("read mutated template state")
@@ -135,14 +135,14 @@ func TestKittingSQLContractPostgres(t *testing.T) {
 	var live openapi.Document
 	f.admin.API("GET", "/api/v1/openapi.json", nil, 200, &live)
 	doc, specs := app.CollectOpenAPIWithSpecs()
-	const route = "/environments/{project}/deploy" + kitRoute
+	const route = "/environments/{environment}/deploy" + kitRoute
 	n := 0
 	for _, r := range specs {
 		if r.Pattern != route {
 			continue
 		}
 		n++
-		if r.Method != "GET" || r.Scope != httpx.ScopeEnvironment || r.Permission != "deploy.template:write" || r.EnvParam != "project" || r.Response == nil || r.Request != nil {
+		if r.Method != "GET" || r.Scope != httpx.ScopeEnvironment || r.Permission != "deploy.template:write" || r.Response == nil || r.Request != nil {
 			t.Fatal("route")
 		}
 	}

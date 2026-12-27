@@ -76,7 +76,7 @@ func init() {
 			"新建动态分组。conditions 里的条件要同时满足；省略 conditions 时按兼容字段 matchField 包含 matchPattern 匹配。",
 			"按路径参数 {id} 更新动态分组，整条替换。记录不存在时返回 404，不会新建。"},
 	} {
-		base := "/environments/{project}/cmdb/" + path
+		base := "/environments/{environment}/cmdb/" + path
 		op := openapi.OperationOverride{RequestSchema: text[0] + "Request", ResponseSchema: text[0] + "Result", Description: text[2]}
 		c.Ops["PUT "+base+"/{id}"] = op
 		op.SuccessStatus, op.Description = "201", text[1]
@@ -98,7 +98,7 @@ var (
 	modelKind = kind{table: "cmdb_models", label: "资产模型", action: "cmdb.model", guard: editableModel}
 	processes = kind{table: "cmdb_processes", partition: "cmdb_process_t", label: "进程记录", action: "cmdb.process"}
 	groups    = kind{table: "cmdb_dynamic_groups", label: "动态分组", action: "cmdb.dynamic_group",
-		usedBy: `SELECT service_name FROM delivery_site_service_bindings WHERE env_id=$1 AND dynamic_group_id=$2 ORDER BY service_name LIMIT 1`}
+		usedBy: `SELECT service_name FROM delivery_site_service_bindings WHERE environment_id=$1 AND dynamic_group_id=$2 ORDER BY service_name LIMIT 1`}
 )
 
 func (k kind) missing() string { return k.label + "不存在" }

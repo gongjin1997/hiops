@@ -39,7 +39,7 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 
 	h.API(http.MethodPut, env+"/site/plan", map[string]any{
 		"product": sampleproduct.ProductCode, "versionId": pv.ID,
-		"bindings": []map[string]any{{"serviceName": "auth-svc", "targetEnvironment": "staging", "hosts": []string{"other-1", "auth-1"}, "dynamicGroupId": group.ID, "replicas": 3}},
+		"bindings": []map[string]any{{"serviceName": "auth-svc", "hosts": []string{"other-1", "auth-1"}, "dynamicGroupId": group.ID, "replicas": 3}},
 		"parameters": []map[string]any{
 			{"key": "DB_JDBC_URL", "scope": "environment", "value": "jdbc:postgresql://127.0.0.1:5432/demo"},
 			{"key": "DB_USERNAME", "scope": "environment", "value": "hiops"},

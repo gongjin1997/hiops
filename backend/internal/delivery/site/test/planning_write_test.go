@@ -57,10 +57,10 @@ func TestSitePlanWriteAtomicPostgres(t *testing.T) {
 			got, saveErr := svc.SaveSitePlan(ctx, h.EnvID, req, "operator", "operator", "user")
 			var remaining int
 			if err := h.DB.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM delivery_site_service_bindings WHERE env_id=$1 AND product=$2)+
- (SELECT count(*) FROM delivery_site_param_values WHERE env_id=$1 AND product=$2)+
- (SELECT count(*) FROM delivery_param_history WHERE env_id=$1 AND (description=$2 OR scope=$2))+
- (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='site.plan.save')`,
+ (SELECT count(*) FROM delivery_site_service_bindings WHERE environment_id=$1 AND product=$2)+
+ (SELECT count(*) FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2)+
+ (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1 AND (description=$2 OR scope=$2))+
+ (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='site.plan.save')`,
 				h.EnvID, req.Product).Scan(&remaining); err != nil {
 				t.Fatal(err)
 			}
@@ -85,14 +85,14 @@ func TestSitePlanCommandSnapshotPostgres(t *testing.T) {
 	}
 	svc.GroupHosts = func(context.Context, *sql.Tx, string) (map[string][]string, error) {
 		if reading {
-			write("UPDATE delivery_site_param_values SET value_text='9090' WHERE env_id=$1 AND product=$2")
+			write("UPDATE delivery_site_param_values SET value_text='9090' WHERE environment_id=$1 AND product=$2")
 		}
 		return map[string][]string{"servers": {"db-2"}}, nil
 	}
 	// Model another edit immediately after commit and a different one
 	// between the reader's bindings and parameters queries.
 	svc.OnSitePlanSaved = func(context.Context, string, string, string, []site.ServiceBinding, string) {
-		write("UPDATE delivery_site_service_bindings SET replicas=9 WHERE env_id=$1 AND product=$2")
+		write("UPDATE delivery_site_service_bindings SET replicas=9 WHERE environment_id=$1 AND product=$2")
 	}
 	saved, err := svc.SaveSitePlan(ctx, h.EnvID, req, "actor", "actor", "user")
 	if err != nil || len(saved.Bindings) != 1 || saved.Bindings[0].Replicas != 2 || len(saved.Bindings[0].TargetHosts()) != 2 {
@@ -134,8 +134,8 @@ func TestSitePlanCertificateWritePostgres(t *testing.T) {
 			var subject string
 			var events int
 			if err := h.DB.QueryRowContext(ctx, `SELECT subject,
- (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action='site.certificate.upsert' AND resource_id=$2)
- FROM delivery_site_certificates WHERE env_id=$1 AND name=$2`, h.EnvID, input.Name).Scan(&subject, &events); err != nil {
+ (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='site.certificate.upsert' AND resource_id=$2)
+ FROM delivery_site_certificates WHERE environment_id=$1 AND name=$2`, h.EnvID, input.Name).Scan(&subject, &events); err != nil {
 				t.Fatal(err)
 			}
 			if writeErr == nil || got.ID != "" || subject != initial.Subject || events != 1 {
@@ -187,9 +187,9 @@ func TestSitePlanVersionSelectionPostgres(t *testing.T) {
 	}
 	var count int
 	if err := h.DB.QueryRowContext(t.Context(), `SELECT
- (SELECT count(*) FROM delivery_site_service_bindings WHERE env_id=$1)+
- (SELECT count(*) FROM delivery_site_param_values WHERE env_id=$1)+
- (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action='site.plan.save')`, h.EnvID).Scan(&count); err != nil || count != 0 {
+ (SELECT count(*) FROM delivery_site_service_bindings WHERE environment_id=$1)+
+ (SELECT count(*) FROM delivery_site_param_values WHERE environment_id=$1)+
+ (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='site.plan.save')`, h.EnvID).Scan(&count); err != nil || count != 0 {
 		t.Errorf("inapplicable version made %d writes: %v", count, err)
 	}
 	for _, id := range []string{"shared", "next"} {
@@ -281,9 +281,9 @@ func TestSitePlanSensitiveEditPostgres(t *testing.T) {
 	check(save("next", "", "local-b", "sales"), "global-b", "local-b", "sales")
 	var stored, history, unsafe int
 	if err := h.DB.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM delivery_site_param_values WHERE env_id=$1 AND product='app' AND param_key='LOGIN' AND sensitive AND value_text LIKE 'sealed:%'),
+ (SELECT count(*) FROM delivery_site_param_values WHERE environment_id=$1 AND product='app' AND param_key='LOGIN' AND sensitive AND value_text LIKE 'sealed:%'),
  count(*),count(*) FILTER (WHERE NOT sensitive OR old_value NOT IN ('','已设置') OR new_value<>'已设置')
- FROM delivery_param_history WHERE env_id=$1 AND category='site_plan' AND param_key='LOGIN'`, h.EnvID).Scan(&stored, &history, &unsafe); err != nil || stored != 2 || history != 4 || unsafe != 0 {
+ FROM delivery_param_history WHERE environment_id=$1 AND category='site_plan' AND param_key='LOGIN'`, h.EnvID).Scan(&stored, &history, &unsafe); err != nil || stored != 2 || history != 4 || unsafe != 0 {
 		t.Errorf("protected=%d history=%d invalid=%d err=%v", stored, history, unsafe, err)
 	}
 }
@@ -330,7 +330,7 @@ func TestSitePlanSensitiveDefinitionPostgres(t *testing.T) {
 	}
 	var sealed bool
 	if err := h.DB.QueryRowContext(ctx, `SELECT sensitive AND value_text LIKE 'sealed:%'
- FROM delivery_site_param_values WHERE env_id=$1 AND product='app' AND param_key='LABEL'`, h.EnvID).Scan(&sealed); err != nil || !sealed {
+ FROM delivery_site_param_values WHERE environment_id=$1 AND product='app' AND param_key='LABEL'`, h.EnvID).Scan(&sealed); err != nil || !sealed {
 		t.Errorf("retained value was not sealed: %v", err)
 	}
 }
@@ -346,9 +346,9 @@ func TestSitePlanSensitiveStoragePostgres(t *testing.T) {
 	}
 	var n int
 	if err := h.DB.QueryRowContext(t.Context(), `SELECT
- (SELECT count(*) FROM delivery_site_service_bindings WHERE env_id=$1 AND product='missing')+
- (SELECT count(*) FROM delivery_site_param_values WHERE env_id=$1 AND product='missing')+
- (SELECT count(*) FROM delivery_param_history WHERE env_id=$1)`, h.EnvID).Scan(&n); err != nil || n != 0 {
+ (SELECT count(*) FROM delivery_site_service_bindings WHERE environment_id=$1 AND product='missing')+
+ (SELECT count(*) FROM delivery_site_param_values WHERE environment_id=$1 AND product='missing')+
+ (SELECT count(*) FROM delivery_param_history WHERE environment_id=$1)`, h.EnvID).Scan(&n); err != nil || n != 0 {
 		t.Errorf("writes after failed save=%d err=%v", n, err)
 	}
 }

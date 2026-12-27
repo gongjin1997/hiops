@@ -138,7 +138,7 @@ func TestHostSheetIdentityAndRuleSnapshotPostgres(t *testing.T) {
 	var manual, automatic struct{ ID string }
 	h.API(http.MethodPost, env+"/cmdb/topology", map[string]string{"name": "手工分组"}, http.StatusCreated, &manual)
 	h.API(http.MethodPost, env+"/cmdb/topology", map[string]string{"name": "自动分组"}, http.StatusCreated, &automatic)
-	if _, err := h.DB.Exec(`INSERT INTO cmdb_region_rules(id,project_id,name,hostname_patterns,target_topology_node)
+	if _, err := h.DB.Exec(`INSERT INTO cmdb_region_rules(id,environment_id,name,hostname_patterns,target_topology_node)
  VALUES('sheet-rule',$1,'导入归类','["web-*"]',$2)`, h.EnvID, automatic.ID); err != nil {
 		t.Fatal(err)
 	}

@@ -80,7 +80,7 @@ func (s *Service) uploadHostSoftwareArchive(w http.ResponseWriter, r *http.Reque
 		httpx.Fail(w, 413, "软件包超过 1 GiB")
 		return
 	}
-	directory, err := s.hostSoftwareDirectory(r.PathValue("project"), true)
+	directory, err := s.hostSoftwareDirectory(r.PathValue("environment"), true)
 	if err != nil {
 		httpx.Fail(w, 503, "本环境的软件包存储目录不可用")
 		return
@@ -157,10 +157,10 @@ func (s *Service) downloadHostSoftwareArchive(w http.ResponseWriter, r *http.Req
 	defer tx.Rollback()
 	// Read only the small immutable manifest owned by this live release lease.
 	const query = `SELECT rel.artifact_id,rel.artifact_sha256 FROM release_tasks t JOIN release_records rel ON rel.id=t.release_id
- WHERE t.id=$1 AND t.node_id=$2 AND rel.project_id=$3 AND rel.environment=$4 AND rel.package_format='elasticsearch-tar'
- AND t.status='running' AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT rel.cancel_requested`
+ WHERE t.id=$1 AND t.node_id=$2 AND rel.environment_id=$3 AND rel.package_format='elasticsearch-tar'
+ AND t.status='running' AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT rel.cancel_requested`
 	var artifactID, expected string
-	err = tx.QueryRowContext(ctx, query, r.PathValue("task"), agent.ID, agent.Project, agent.Environment, ReleaseHash([]byte(lease))).Scan(&artifactID, &expected)
+	err = tx.QueryRowContext(ctx, query, r.PathValue("task"), agent.ID, agent.Project, ReleaseHash([]byte(lease))).Scan(&artifactID, &expected)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.RespondReleaseError(w, httpx.ReleaseConflict("安装任务不可领取或租约已失效"))
 		return
@@ -171,7 +171,7 @@ func (s *Service) downloadHostSoftwareArchive(w http.ResponseWriter, r *http.Req
 	}
 	var raw []byte
 	err = store.WithEnvironmentTablesIfScoped(ctx, tx, agent.Project, func() error {
-		return tx.QueryRowContext(ctx, `SELECT body FROM software_artifacts WHERE id=$1 AND project_id=$2 AND artifact_type='release' AND octet_length(body)<=4096`, artifactID, agent.Project).Scan(&raw)
+		return tx.QueryRowContext(ctx, `SELECT body FROM software_artifacts WHERE id=$1 AND environment_id=$2 AND artifact_type='release' AND octet_length(body)<=4096`, artifactID, agent.Project).Scan(&raw)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.RespondReleaseError(w, httpx.ReleaseConflict("安装任务不可领取或租约已失效"))

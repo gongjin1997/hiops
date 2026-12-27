@@ -403,7 +403,6 @@ func (d *kernelPQDialer) DialTimeout(network, address string, timeout time.Durat
 
 type kernelAgentTarget struct {
 	nodeID    string
-	nodeEnv   string
 	nodeName  string
 	nodeAddr  string
 	tokenHash string
@@ -412,7 +411,7 @@ type kernelAgentTarget struct {
 // resolveKernelAgentTargetTx enforces unified host-channel resolution (hiops-agent only,
 // fail-closed on hosts without hiops-agent, retired CMDB/inventory/node assets, or duplicate nodes).
 func resolveKernelAgentTargetTx(ctx context.Context, tx *sql.Tx, envID, host string) (kernelAgentTarget, error) {
-	resolved, err := execpkg.ResolveTargetsTx(ctx, tx, envID, []execpkg.Target{{HostName: host, Environment: envID}})
+	resolved, err := execpkg.ResolveTargetsTx(ctx, tx, envID, []execpkg.Target{{HostName: host}})
 	if err != nil {
 		if errors.Is(err, execpkg.ErrHostRetired) {
 			return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 已停用或退役，拒绝执行", host)
@@ -427,12 +426,11 @@ func resolveKernelAgentTargetTx(ctx context.Context, tx *sql.Tx, envID, host str
 	}
 	t := kernelAgentTarget{
 		nodeID:    resolved[0].NodeID,
-		nodeEnv:   resolved[0].NodeEnvironment,
 		nodeName:  resolved[0].HostName,
 		tokenHash: resolved[0].CredentialHash,
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT coalesce(address,'') FROM node_agents
-WHERE project_id=$1 AND id=$2 AND name=$3 AND disabled_at IS NULL AND retired_at IS NULL`,
+WHERE environment_id=$1 AND id=$2 AND name=$3 AND disabled_at IS NULL AND retired_at IS NULL`,
 		envID, t.nodeID, t.nodeName).Scan(&t.nodeAddr); err != nil {
 		return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 没有接入 hiops-agent，或者匹配到多个节点，拒绝执行", host)
 	}
@@ -516,7 +514,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
-	nodeID, nodeEnv, nodeName, nodeAddr, tokenHash := agentTarget.nodeID, agentTarget.nodeEnv, agentTarget.nodeName, agentTarget.nodeAddr, agentTarget.tokenHash
+	nodeID, nodeName, nodeAddr, tokenHash := agentTarget.nodeID, agentTarget.nodeName, agentTarget.nodeAddr, agentTarget.tokenHash
 
 	// Verify script is registered in ops_scripts (latest revision wins), matches digest,
 	// satisfies environment script risk rules, and read its registered param_rules (B01/Z5/W05).
@@ -625,9 +623,9 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)`, taskID, nodeName); err != nil {
 		return execution.DispatchResult{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued')`,
-		targetID, jobID, taskID, nodeID, nodeName, nodeAddr, nodeEnv, tokenHash,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,1,'queued')`,
+		targetID, jobID, taskID, nodeID, nodeName, nodeAddr, tokenHash,
 	); err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -713,7 +711,7 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
-	nodeID, nodeEnv, nodeName, nodeAddr, tokenHash := agentTarget.nodeID, agentTarget.nodeEnv, agentTarget.nodeName, agentTarget.nodeAddr, agentTarget.tokenHash
+	nodeID, nodeName, nodeAddr, tokenHash := agentTarget.nodeID, agentTarget.nodeName, agentTarget.nodeAddr, agentTarget.tokenHash
 	fp, publicContent, message := fileDispatchProjection(req.StepKey, hex.EncodeToString(fpSum[:]), nodeName, in.Path, paramsJSON)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
  VALUES($1,$2,$3,'sendfile','running',$4,$5,1,$6,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
@@ -732,9 +730,9 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)`, taskID, nodeName); err != nil {
 		return execution.DispatchResult{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued')`,
-		targetID, jobID, taskID, nodeID, nodeName, nodeAddr, nodeEnv, tokenHash); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,1,'queued')`,
+		targetID, jobID, taskID, nodeID, nodeName, nodeAddr, tokenHash); err != nil {
 		return execution.DispatchResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -832,7 +830,7 @@ FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 LIMIT 1`,
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
-	nodeID, nodeEnv, nodeName, nodeAddr, tokenHash := agentTarget.nodeID, agentTarget.nodeEnv, agentTarget.nodeName, agentTarget.nodeAddr, agentTarget.tokenHash
+	nodeID, nodeName, nodeAddr, tokenHash := agentTarget.nodeID, agentTarget.nodeName, agentTarget.nodeAddr, agentTarget.tokenHash
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
  VALUES($1,$2,$3,'sendfile','running',$4,$5,1,$6,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
 		jobID, "kernel:sendArtifact:"+filename, target.LegacyAppID(), string(paramsJSON), timeout, req.RunID); err != nil {
@@ -850,9 +848,9 @@ FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 LIMIT 1`,
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)`, taskID, nodeName); err != nil {
 		return execution.DispatchResult{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued')`,
-		targetID, jobID, taskID, nodeID, nodeName, nodeAddr, nodeEnv, tokenHash); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,1,'queued')`,
+		targetID, jobID, taskID, nodeID, nodeName, nodeAddr, tokenHash); err != nil {
 		return execution.DispatchResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1349,7 +1347,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.
 	targetID, err := ops.QueueNodeCheckTx(ctx, tx, ops.NodeCheck{
 		App: envTarget.LegacyAppID(), Name: "kernel:serviceCheck:" + spec.Name, Actor: "execution-kernel", Parent: req.RunID,
 		Origin: req.RunID + "/" + req.StepID + "/" + req.TargetID + "/" + strconv.Itoa(req.AttemptNo),
-		NodeID: agentTarget.nodeID, HostName: agentTarget.nodeName, Address: agentTarget.nodeAddr, Zone: agentTarget.nodeEnv, KeyHash: agentTarget.tokenHash,
+		NodeID: agentTarget.nodeID, HostName: agentTarget.nodeName, Address: agentTarget.nodeAddr, KeyHash: agentTarget.tokenHash,
 		Work: opWork, Deadline: time.Duration(opTimeout+30) * time.Second,
 	})
 	if err != nil {

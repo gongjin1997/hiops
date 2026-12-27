@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/schema"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -18,8 +19,8 @@ func TestSystemUpgradesAndMeEndpointsP502Postgres(t *testing.T) {
 		History            []any `json:"history"`
 	}
 	h.API(http.MethodGet, "/api/v1/system/upgrades", nil, http.StatusOK, &upList)
-	if upList.SchemaVersion < 152 {
-		t.Fatalf("expected schemaVersion >= 152, got %d", upList.SchemaVersion)
+	if upList.SchemaVersion != schema.Version {
+		t.Fatalf("expected schemaVersion %d, got %d", schema.Version, upList.SchemaVersion)
 	}
 
 	// 2. Starting upgrade when no offline candidate package exists returns 404.
@@ -44,7 +45,6 @@ func TestSystemUpgradesAndMeEndpointsP502Postgres(t *testing.T) {
 		"/api/v1/system/integrations/status",
 		"/api/v1/system/settings",
 		"/api/v1/system/audit-logs",
-		"/api/v1/system/upgrade-leftovers",
 	} {
 		var raw any
 		h.API(http.MethodGet, ep, nil, http.StatusOK, &raw)

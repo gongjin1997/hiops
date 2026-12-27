@@ -80,7 +80,7 @@ const distributionColumns = `SELECT id,name,version,filename,lower(digest),size_
  coalesce(metadata->>'distributionMtime',''),`
 
 const distributionRows = ` FROM software_artifacts
- WHERE project_id=$1 AND artifact_type='release' AND size_bytes BETWEEN 1 AND $2
+ WHERE environment_id=$1 AND artifact_type='release' AND size_bytes BETWEEN 1 AND $2
  AND digest ~ '^[0-9a-fA-F]{64}$'
  AND metadata->'distributionText' IS DISTINCT FROM 'false'::jsonb
  AND ((storage_kind='inline' AND octet_length(body)=size_bytes)

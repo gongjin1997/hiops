@@ -145,12 +145,12 @@ func checkActor(ctx context.Context, tx *sql.Tx, s Scope, tokenID, confirm strin
 	}
 	if !admin && lock {
 		var level string
-		if tx.QueryRowContext(ctx, `SELECT level FROM iam_memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE NOWAIT`, s.Env, s.Actor).Scan(&level) != nil {
+		if tx.QueryRowContext(ctx, `SELECT level FROM iam_memberships WHERE environment_id=$1 AND user_id=$2 FOR SHARE NOWAIT`, s.Env, s.Actor).Scan(&level) != nil {
 			return unavailable
 		}
 	}
 	var name, class string
-	if tx.QueryRowContext(ctx, `SELECT name,environment_class FROM env_environments WHERE id=$1 AND NOT maintenance_readonly`+suffix, s.Env).Scan(&name, &class) != nil {
+	if tx.QueryRowContext(ctx, `SELECT name,environment_class FROM env_environments WHERE id=$1`+suffix, s.Env).Scan(&name, &class) != nil {
 		return unavailable
 	}
 	permission := perm.PermDeployTemplateWrite

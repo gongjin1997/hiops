@@ -52,7 +52,7 @@ func TestOverviewAgentDispatchU01Postgres(t *testing.T) {
 		t.Fatalf("dispatch status=%s finished=%t", run.Status, run.FinishedAt != nil)
 	}
 	agent := h.Agents[0]
-	data, err := os.ReadFile(filepath.Join(agent.ExchangeDir, h.EnvServer().LegacyAppID(), agent.Environment, name))
+	data, err := os.ReadFile(filepath.Join(agent.ExchangeDir, h.EnvServer().LegacyAppID(), name))
 	if err != nil || string(data) != content {
 		t.Fatalf("agent content mismatch, err=%v", err)
 	}
@@ -74,14 +74,14 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 	t.Run("UnpagedAndStartTimes", func(t *testing.T) {
 		env, db := u01CreateEnv(t, h, "u01-volume")
 		// The unified HTTP list reads at most 300 kernel rows and 500 domain rows.
-		u01Exec(t, h.DB, `INSERT INTO exec_runs(id,env_id,kind,source_ref,status,created_at,started_at)
+		u01Exec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status,created_at,started_at)
  SELECT 'batch-'||n, $1, 'ops_job', 'same-object', CASE WHEN n<=500 THEN 'succeeded' ELSE 'failed' END,
  $2::timestamptz - interval '20 days', $2 FROM generate_series(1,503) n`, env, when)
 		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,appid,status,timeout,apply_type,created_date,start_time)
  SELECT 'job-'||n,'app','success',60,0,$1::timestamp - interval '20 days',$1 FROM generate_series(1,501) n`, when)
 		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,appid,status,timeout,apply_type,created_date)
  VALUES('no-start','app','timed_out',60,0,$1)`, when)
-		u01Exec(t, h.DB, `INSERT INTO exec_runs(id,env_id,kind,status,created_at)
+		u01Exec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,status,created_at)
  VALUES('no-start',$1,'ops_job','pending',$2)`, env, when)
 		ov, _ := u01GetOverview(t, h, env, "")
 		u01AssertDay(t, "unpaged", u01DayIndex(ov.Days), when.Format(time.DateOnly), 1006, 1001, 4)
@@ -89,16 +89,16 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 
 	t.Run("WorkflowReleaseAndRetry", func(t *testing.T) {
 		env, _ := u01CreateEnv(t, h, "u01-workflow")
-		u01Exec(t, h.DB, `INSERT INTO flow_templates(project_id,id,name,revision) VALUES($1,'tpl','U01',1)`, env)
-		u01Exec(t, h.DB, `INSERT INTO flow_versions(project_id,template,revision,spec) VALUES($1,'tpl',1,'{}')`, env)
-		u01Exec(t, h.DB, `INSERT INTO flow_runs(project_id,id,template,revision,owner_id,state,intent_key,fingerprint,created_at)
+		u01Exec(t, h.DB, `INSERT INTO flow_templates(environment_id,id,name,revision) VALUES($1,'tpl','U01',1)`, env)
+		u01Exec(t, h.DB, `INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES($1,'tpl',1,'{}')`, env)
+		u01Exec(t, h.DB, `INSERT INTO flow_runs(environment_id,id,template,revision,owner_id,state,intent_key,fingerprint,created_at)
  VALUES($1,'wf','tpl',1,'initial-admin','succeeded','wf','a',$2),
  ($1,'wf-old','tpl',1,'initial-admin','failed','old','b',$2::timestamptz-interval '20 days'),
  ($1,'wf-fail','tpl',1,'initial-admin','failed','fail','c',$2)`, env, when)
 		u01SeedExecRun(t, h.DB, env, "flow-kernel", execution.KindRelease, "flow-child", "succeeded", when)
 		u01SeedRelease(t, h.DB, env, "flow-child", "succeeded", "flow-kernel", when)
 		u01SeedRelease(t, h.DB, env, "late-child", "failed", "", when)
-		u01Exec(t, h.DB, `INSERT INTO flow_steps(project_id,run_id,key,kind,state,release_id)
+		u01Exec(t, h.DB, `INSERT INTO flow_steps(environment_id,run_id,key,kind,state,release_id)
  VALUES($1,'wf','step-a','deploy','succeeded','flow-child'),($1,'wf-old','step-a','deploy','failed','late-child')`, env)
 		// AdvanceFlow replaces release_id on retry. The former attempt still
 		// has the exact workflow key and request hash generated on dispatch.
@@ -113,7 +113,7 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 
 	t.Run("ChecksAndChildJobs", func(t *testing.T) {
 		env, db := u01CreateEnv(t, h, "u01-checks")
-		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,project_id,trigger_type,trigger_ref,status,started_at) VALUES
+		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,environment_id,trigger_type,trigger_ref,status,started_at) VALUES
  ('manual',$1,'manual','','passed',$2), ('periodic',$1,'periodic','periodic','timeout',$2),
  ('stack-check',$1,'stack','deployed-stack','failed',$2), ('pending',$1,'manual','','pending_config',$2),
  ('delivery-start',$1,'delivery_start','eng:svc','failed',$2),('delivery-test',$1,'delivery_test','eng:svc','passed',$2)`, env, when)
@@ -137,7 +137,7 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 			u01SeedExecRun(t, h.DB, env, "run-"+kind, kind, "same-source", "succeeded", when)
 			u01SeedExecRun(t, h.DB, env, "child-"+kind, kind, "same-source", "failed", when)
 		}
-		u01Exec(t, h.DB, `UPDATE exec_runs SET parent_run_id='run-workflow' WHERE env_id=$1 AND id LIKE 'child-%'`, env)
+		u01Exec(t, h.DB, `UPDATE exec_runs SET parent_run_id='run-workflow' WHERE environment_id=$1 AND id LIKE 'child-%'`, env)
 		u01SeedExecRun(t, h.DB, env, "old-linked", execution.KindRelease, "old-release", "failed", when)
 		u01SeedRelease(t, h.DB, env, "old-release", "failed", "old-linked", when.AddDate(0, 0, -16))
 		u01SeedRelease(t, h.DB, env, "queued-rel", "queued", "", when)

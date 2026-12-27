@@ -55,12 +55,12 @@ func TestNotificationScheduledFlowPostgres(t *testing.T) {
 	c := f.create("定时", "task")
 	path := f.schedule()
 	f.bind(path, c.ID, []string{"succeeded", "failed"}, admin)
-	f.exec(`UPDATE flow_schedules SET next_run_at=clock_timestamp()-interval '1 second' WHERE project_id='main'`)
+	f.exec(`UPDATE flow_schedules SET next_run_at=clock_timestamp()-interval '1 second' WHERE environment_id='main'`)
 	f.drain(flow.KindFlowSchedule, 1)
 	f.drain(flow.KindFlowSchedule, 0)
 	f.drain(flow.KindFlowReconcile, 1)
 	var run flow.ScheduleOccurrence
-	if err := f.s.DB.QueryRow(`SELECT id,workflow_run_id FROM flow_schedule_occurrences WHERE project_id='main' AND trigger_kind='scheduled' AND state='started'`).Scan(&run.ID, &run.WorkflowRunID); err != nil {
+	if err := f.s.DB.QueryRow(`SELECT id,workflow_run_id FROM flow_schedule_occurrences WHERE environment_id='main' AND trigger_kind='scheduled' AND state='started'`).Scan(&run.ID, &run.WorkflowRunID); err != nil {
 		t.Fatal(err)
 	}
 	f.finish(run, "approve")

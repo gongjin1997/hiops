@@ -11,26 +11,6 @@ import (
 	"hiops/internal/httpx"
 )
 
-// CheckMetricsSchema defines minute-level service check metrics rolled up from
-// periodic, manual, delivery, and stack check runs (方案 5.1, P4-16).
-const CheckMetricsSchema = `
-CREATE TABLE IF NOT EXISTS observe_check_minute_stats (
- project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
- minute timestamptz NOT NULL,
- check_id text NOT NULL,
- check_name text NOT NULL DEFAULT '',
- runs bigint NOT NULL DEFAULT 0,
- passed bigint NOT NULL DEFAULT 0,
- failed bigint NOT NULL DEFAULT 0,
- timed_out bigint NOT NULL DEFAULT 0,
- total_duration_ms bigint NOT NULL DEFAULT 0,
- max_duration_ms bigint NOT NULL DEFAULT 0,
- PRIMARY KEY (project_id, minute, check_id)
-);
-CREATE INDEX IF NOT EXISTS observe_check_minute_stats_retention
- ON observe_check_minute_stats (minute);
-`
-
 // CheckMetricSummary summarizes one check's execution metrics over the query window.
 type CheckMetricSummary struct {
 	CheckID       string  `json:"checkId"`
@@ -53,7 +33,7 @@ type CheckMetricPoint struct {
 	TimedOut int64     `json:"timedOut"`
 }
 
-// CheckMetricsReport is returned by GET /api/v1/environments/{project}/check-metrics.
+// CheckMetricsReport is returned by GET /api/v1/environments/{environment}/check-metrics.
 type CheckMetricsReport struct {
 	Hours    int                  `json:"hours"`
 	Checks   []CheckMetricSummary `json:"checks"`
@@ -143,9 +123,9 @@ func recordCheckRunMetricsTx(ctx context.Context, tx *sql.Tx, run CheckRun) erro
 			passedInc, failedInc, timeoutInc = a.passed, a.failed, a.timedOut
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO observe_check_minute_stats
- (project_id, minute, check_id, check_name, runs, passed, failed, timed_out, total_duration_ms, max_duration_ms)
+ (environment_id, minute, check_id, check_name, runs, passed, failed, timed_out, total_duration_ms, max_duration_ms)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-ON CONFLICT (project_id, minute, check_id) DO UPDATE SET
+ON CONFLICT (environment_id, minute, check_id) DO UPDATE SET
  check_name = CASE WHEN EXCLUDED.check_name <> '' THEN EXCLUDED.check_name ELSE observe_check_minute_stats.check_name END,
  runs = observe_check_minute_stats.runs + EXCLUDED.runs,
  passed = observe_check_minute_stats.passed + EXCLUDED.passed,
@@ -183,7 +163,7 @@ func (s *Service) QueryCheckMetrics(ctx context.Context, project, checkID string
  round(SUM(total_duration_ms)::numeric / GREATEST(SUM(runs), 1), 2)::double precision AS average_ms,
  MAX(max_duration_ms) AS max_duration_ms
 FROM observe_check_minute_stats
-WHERE project_id=$1
+WHERE environment_id=$1
   AND minute >= date_trunc('minute', now()) - ($2::integer * interval '1 hour')
   AND ($3='' OR check_id=$3)
 GROUP BY check_id
@@ -214,7 +194,7 @@ ORDER BY SUM(runs) DESC, check_id ASC`, project, hours, checkID)
  SUM(failed) AS failed,
  SUM(timed_out) AS timed_out
 FROM observe_check_minute_stats
-WHERE project_id=$1
+WHERE environment_id=$1
   AND minute >= date_trunc('minute', now()) - ($2::integer * interval '1 hour')
   AND ($3='' OR check_id=$3)
 GROUP BY 1
@@ -256,7 +236,7 @@ func (s *Service) handleReadCheckMetrics(w http.ResponseWriter, r *http.Request)
 		}
 		hours = n
 	}
-	report, err := s.QueryCheckMetrics(r.Context(), r.PathValue("project"), r.URL.Query().Get("checkId"), hours)
+	report, err := s.QueryCheckMetrics(r.Context(), r.PathValue("environment"), r.URL.Query().Get("checkId"), hours)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

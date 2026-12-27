@@ -115,7 +115,7 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 		t.Fatal(err)
 	}
 	var incState string
-	if err := db.QueryRowContext(ctx, `SELECT state FROM observe_incidents WHERE project_id='main' AND kind='service_check' AND source_id=$1`, created.ID).Scan(&incState); err != nil || incState != "open" {
+	if err := db.QueryRowContext(ctx, `SELECT state FROM observe_incidents WHERE environment_id='main' AND kind='service_check' AND source_id=$1`, created.ID).Scan(&incState); err != nil || incState != "open" {
 		t.Fatalf("expected open service_check incident after 2 consecutive failures, got state=%q err=%v", incState, err)
 	}
 
@@ -138,7 +138,7 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 	if err := db.QueryRowContext(ctx, `SELECT consecutive_failures, last_verdict FROM observe_checks WHERE id=$1`, created.ID).Scan(&consec, &lastVerdict); err != nil || consec != 0 || lastVerdict != observe.VerdictPassed {
 		t.Fatalf("after recovery: consec=%d verdict=%q err=%v", consec, lastVerdict, err)
 	}
-	if err := db.QueryRowContext(ctx, `SELECT state FROM observe_incidents WHERE project_id='main' AND kind='service_check' AND source_id=$1`, created.ID).Scan(&incState); err != nil || incState != "resolved" {
+	if err := db.QueryRowContext(ctx, `SELECT state FROM observe_incidents WHERE environment_id='main' AND kind='service_check' AND source_id=$1`, created.ID).Scan(&incState); err != nil || incState != "resolved" {
 		t.Fatalf("expected service_check incident resolved after recovery, got state=%q err=%v", incState, err)
 	}
 	identityRequest(t, h, http.MethodGet, "/api/v1/environments/main/check-metrics?hours=24&checkId="+created.ID, nil, admin, http.StatusOK, &metrics)
@@ -300,7 +300,7 @@ func TestRetentionSettingsAndPurgeAllCategoriesPostgres(t *testing.T) {
 VALUES ($1, 'system', 'sys', 'sys', 'retention.test.old', 'test', 'old-1', 'success')`, oldMonth.Add(24*time.Hour)); err != nil {
 		t.Fatalf("seed old platform audit row: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO audit_env_events (project_id, occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id, outcome)
+	if _, err := db.ExecContext(ctx, `INSERT INTO audit_env_events (environment_id, occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id, outcome)
 VALUES ('main', $1, 'system', 'sys', 'sys', 'retention.test.env.old', 'test', 'old-1', 'success')`, oldMonth.Add(24*time.Hour)); err != nil {
 		t.Fatalf("seed old env audit row: %v", err)
 	}
@@ -326,18 +326,18 @@ VALUES ('jlog-fresh', 'job-ret-1', 'fresh log', now() - interval '2 days', 'test
 
 	// 4c. Gateway calls: 3 expired + 1 fresh.
 	for i := 1; i <= 3; i++ {
-		if _, err := envDB.ExecContext(ctx, `INSERT INTO gateway_calls (id, project_id, rule_id, rule_name, caller_id, method, request_path, created_at)
+		if _, err := envDB.ExecContext(ctx, `INSERT INTO gateway_calls (id, environment_id, rule_id, rule_name, caller_id, method, request_path, created_at)
 VALUES ($1, 'main', 'r1', 'rule-1', 'u1', 'GET', '/v1/test', now() - interval '20 days')`, fmt.Sprintf("gw-old-%d", i)); err != nil {
 			t.Fatalf("seed old gateway_calls: %v", err)
 		}
 	}
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO gateway_calls (id, project_id, rule_id, rule_name, caller_id, method, request_path, created_at)
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO gateway_calls (id, environment_id, rule_id, rule_name, caller_id, method, request_path, created_at)
 VALUES ('gw-fresh', 'main', 'r1', 'rule-1', 'u1', 'GET', '/v1/test', now() - interval '2 days')`); err != nil {
 		t.Fatal(err)
 	}
 
 	// 4d. Service check runs (cascades to observe_check_results) + observe_check_minute_stats.
-	if _, err := db.ExecContext(ctx, `INSERT INTO observe_check_runs (id, project_id, trigger_type, status, total_items, passed_items, pass_rate, started_at, finished_at)
+	if _, err := db.ExecContext(ctx, `INSERT INTO observe_check_runs (id, environment_id, trigger_type, status, total_items, passed_items, pass_rate, started_at, finished_at)
 VALUES ('chk-old-1', 'main', 'periodic', 'passed', 2, 2, 100, now() - interval '20 days', now() - interval '20 days'),
        ('chk-fresh-1', 'main', 'periodic', 'passed', 1, 1, 100, now() - interval '1 day', now() - interval '1 day')`); err != nil {
 		t.Fatalf("seed observe_check_runs: %v", err)
@@ -348,7 +348,7 @@ VALUES ('chk-old-1', 'http-1', 'http', 'passed', now() - interval '20 days'),
        ('chk-fresh-1', 'http-1', 'http', 'passed', now() - interval '1 day')`); err != nil {
 		t.Fatalf("seed observe_check_results: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO observe_check_minute_stats (project_id, check_id, minute, runs, passed, failed, total_duration_ms)
+	if _, err := db.ExecContext(ctx, `INSERT INTO observe_check_minute_stats (environment_id, check_id, minute, runs, passed, failed, total_duration_ms)
 VALUES ('main', 'c-ret', date_trunc('minute', now() - interval '20 days'), 1, 1, 0, 10),
        ('main', 'c-ret', date_trunc('minute', now() - interval '1 day'), 1, 1, 0, 12)`); err != nil {
 		t.Fatalf("seed observe_check_minute_stats: %v", err)
@@ -357,19 +357,13 @@ VALUES ('main', 'c-ret', date_trunc('minute', now() - interval '20 days'), 1, 1,
 	// 4e. Notification history.
 	if _, err := db.ExecContext(ctx, `INSERT INTO notification_channels(id,name,name_key,kind,enabled,purposes)
  VALUES('retention','保留策略','保留策略','webhook',false,'{}');
- INSERT INTO notification_deliveries(id,project_id,purpose,source_id,event,event_version,channel_id,channel_revision,status,finished_at)
+ INSERT INTO notification_deliveries(id,environment_id,purpose,source_id,event,event_version,channel_id,channel_revision,status,finished_at)
  VALUES ('past-ok','main','alert','rule','triggered','1','retention',1,'succeeded',now()-interval '10 days'),
  ('past-error','main','alert','rule','triggered','2','retention',1,'failed',now()-interval '10 days'),
  ('queued','main','alert','rule','triggered','3','retention',1,'pending',NULL),
  ('fresh','main','alert','rule','triggered','4','retention',1,'succeeded',now()-interval '1 day'),
  ('latest','','test','retention','test','5','retention',1,'succeeded',now()-interval '10 days')`); err != nil {
 		t.Fatal(err)
-	}
-
-	// Verify cmdb_instances_host_lookup_idx exists .
-	var hostIdxExists bool
-	if err := envDB.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances_host_lookup_idx') IS NOT NULL`).Scan(&hostIdxExists); err != nil || !hostIdxExists {
-		t.Fatalf("cmdb_instances_host_lookup_idx missing: exists=%v err=%v", hostIdxExists, err)
 	}
 
 	// 5. Execute retention purge with small batchSize=2 to exercise non-blocking batched loops.

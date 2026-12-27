@@ -1,7 +1,6 @@
 package app_test
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -12,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 
 	"hiops/internal/app"
 	auditpkg "hiops/internal/audit"
+	"hiops/internal/schema"
 
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
@@ -44,7 +45,6 @@ import (
 	"hiops/internal/observe"
 	"hiops/internal/openapi"
 	"hiops/internal/outbound"
-	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 	"hiops/internal/upgrade"
 	"hiops/internal/web"
@@ -365,9 +365,8 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		Token string `json:"token"`
 	}
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/nodes", map[string]string{
-		"name":        "prefix-node-01",
-		"environment": "development",
-		"address":     "10.10.0.11",
+		"name":    "prefix-node-01",
+		"address": "10.10.0.11",
 	}, cookie, http.StatusCreated, &created)
 	if created.ID == "" || created.Token == "" {
 		t.Fatalf("expected created node id and token, got %+v", created)
@@ -437,7 +436,7 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 	}
 }
 
-func TestMigrationsReplayAndFrozenRows(t *testing.T) {
+func TestRestartKeepsDataAndFrozenRows(t *testing.T) {
 	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set HIOPS_TEST_DATABASE_URL")
@@ -448,15 +447,8 @@ func TestMigrationsReplayAndFrozenRows(t *testing.T) {
 	if _, e := New(ctx, db, opts); e != nil {
 		t.Fatal(e)
 	}
-	var a, b int
-	if e := db.QueryRow("select count(*) from store_schema_versions").Scan(&a); e != nil {
-		t.Fatal(e)
-	}
 	if _, e := New(ctx, db, opts); e != nil {
 		t.Fatal(e)
-	}
-	if e := db.QueryRow("select count(*) from store_schema_versions").Scan(&b); e != nil || a != b || b < 10 {
-		t.Fatalf("migration replay %d/%d %v", a, b, e)
 	}
 	if _, e := db.Exec("UPDATE audit_platform_logs SET resource_id='rewrite' WHERE action='environment.create'"); e == nil {
 		t.Fatal("platform audit overwritten")
@@ -464,112 +456,63 @@ func TestMigrationsReplayAndFrozenRows(t *testing.T) {
 	if err := auditpkg.RecordEnvSimple(ctx, db, "main", "initial-admin", "deploy.stack.create", "stk-freeze"); err != nil {
 		t.Fatal(err)
 	}
-	if _, e := db.Exec("UPDATE audit_env_events SET resource_id='rewrite' WHERE project_id='main'"); e == nil {
+	if _, e := db.Exec("UPDATE audit_env_events SET resource_id='rewrite' WHERE environment_id='main'"); e == nil {
 		t.Fatal("env audit overwritten")
 	}
-	if _, e := db.Exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('x','main','x','missing','test','x')"); e == nil {
+	if _, e := db.Exec("INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('x','no-such-env','x','test','x')"); e == nil {
 		t.Fatal("unknown environment accepted")
 	}
-	if _, e := db.Exec("UPDATE store_schema_versions SET checksum='wrong' WHERE version=1"); e != nil {
+	if _, e := db.Exec("UPDATE schema_version SET checksum='wrong'"); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := New(ctx, db, opts); e == nil {
-		t.Fatal("mismatching schema hash accepted")
+	if _, e := New(ctx, db, opts); !errors.Is(e, schema.ErrMismatch) {
+		t.Fatal("database of another structure accepted", e)
 	}
 }
 
-func TestFreshInstallExcludesDemoRecords(t *testing.T) {
-	db := environmentTestDB(t)
-	if _, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword}); err != nil {
-		t.Fatal(err)
-	}
-	var demoProjects, demoNodes int
-	var hasBootstrapKeys bool
-	if err := db.QueryRow(`SELECT
- (SELECT count(*) FROM env_environments WHERE id='demo' OR name='演示环境'),
- (SELECT count(*) FROM node_agents WHERE id='demo-local'),
- to_regclass('bootstrap_keys') IS NOT NULL`).Scan(&demoProjects, &demoNodes, &hasBootstrapKeys); err != nil {
-		t.Fatal(err)
-	}
-	if demoProjects != 0 || demoNodes != 0 || hasBootstrapKeys {
-		t.Fatalf("fresh install leaked retired artifacts: demoProjects=%d demoNodes=%d bootstrapKeys=%t",
-			demoProjects, demoNodes, hasBootstrapKeys)
-	}
-}
-
-func TestBuiltInSeedDataIntegrity(t *testing.T) {
+// A new installation holds only what it needs to be used: the administrator,
+// one environment and the built-in host catalog.
+func TestFreshInstallRowsPostgres(t *testing.T) {
 	db := environmentTestDB(t)
 	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	envDB := mainEnvDB(t, s)
-
-	// 2. Built-in dictionary: single config_dictionaries table only (legacy tables dropped), exact row count, unique codes, referential integrity, neutral labels, no retired product catalog.
-	var oldPlatExists, oldDelivExists bool
-	if err := envDB.QueryRow(`SELECT to_regclass('sys_data_dictionary_t') IS NOT NULL, to_regclass('legacy_deploy_config') IS NOT NULL`).Scan(&oldPlatExists, &oldDelivExists); err != nil {
-		t.Fatal(err)
-	}
-	if oldPlatExists || oldDelivExists {
-		t.Fatalf("legacy dictionary tables must be dropped after v112: sys_data_dictionary_t=%t legacy_deploy_config=%t", oldPlatExists, oldDelivExists)
-	}
-	dictRows, err := envDB.Query(`SELECT code, name, parent_code, coalesce(description,''), coalesce(ext_value1,'') FROM config_dictionaries WHERE namespace='platform' ORDER BY dic_id`)
+	rows, err := mainEnvDB(t, s).Query(`SELECT relname FROM pg_class
+ WHERE relnamespace=ANY(SELECT unnest(current_schemas(false))::regnamespace) AND relkind IN ('r','p') AND NOT relispartition ORDER BY 1`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer dictRows.Close()
-	type dictEntry struct {
-		code, name, parent, desc, ext1 string
-	}
-	entries := map[string]dictEntry{}
-	totalDict := 0
-	for dictRows.Next() {
-		var e dictEntry
-		if err := dictRows.Scan(&e.code, &e.name, &e.parent, &e.desc, &e.ext1); err != nil {
+	defer rows.Close()
+	var tables, filled []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
 			t.Fatal(err)
 		}
-		if _, dup := entries[e.code]; dup {
-			t.Fatalf("duplicate dictionary code %q", e.code)
-		}
-		entries[e.code] = e
-		totalDict++
+		tables = append(tables, name)
 	}
-	if err := dictRows.Err(); err != nil {
+	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	// 52 rows from dictionary.sql + 3 filePermission modes (0600, 0640, 0644) from migration 94
-	// - the Salt error type (0103) dropped by migration 200.
-	if totalDict != 54 {
-		t.Fatalf("expected 54 built-in dictionary rows, got %d", totalDict)
-	}
-	if _, left := entries["0103"]; left {
-		t.Fatal("the Salt error type must be gone")
-	}
-	if _, hasRetiredGroup := entries["PROD_CONFIG"]; hasRetiredGroup {
-		t.Fatal("retired product catalog group must not be seeded")
-	}
-	wantRoots := map[string]bool{
-		"filePermission": true, "taskStatus": true, "task": true, "shellType": true,
-		"serviceType": true, "instructionType": true, "scriptType": true, "hostStatus": true,
-		"FileTypeWhiteListGroup": true,
-	}
-	for code, e := range entries {
-		if e.parent == "0" {
-			if !wantRoots[code] {
-				t.Fatalf("unexpected built-in dictionary root %q (%q)", code, e.name)
-			}
-			continue
+	for _, name := range tables {
+		var any bool
+		if err := mainEnvDB(t, s).QueryRow("SELECT EXISTS(SELECT 1 FROM " + name + ")").Scan(&any); err != nil {
+			t.Fatal(err)
 		}
-		if _, ok := entries[e.parent]; !ok {
-			t.Fatalf("dictionary code %q references missing parent %q", code, e.parent)
+		if any {
+			filled = append(filled, name)
 		}
 	}
-	if e := entries["0102"]; e.name != "执行通道异常" || e.desc != "执行通道异常" || e.ext1 != "channelErrorJob" {
-		t.Fatalf("serviceType 0102 not neutralized: %+v", e)
+	want := []string{
+		"audit_platform_logs", "cmdb_association_types", "cmdb_associations", "cmdb_instances",
+		"cmdb_model_columns", "cmdb_model_groups", "cmdb_models", "cmdb_topology_levels", "cmdb_topology_nodes",
+		"config_master_data", "env_environments", "env_storages",
+		"iam_auth_settings", "iam_memberships", "iam_users", "schema_version",
 	}
-	if e := entries["0104"]; e.name != "执行超时" || e.desc != "执行通道超时" || e.ext1 != "timeOutJob" {
-		t.Fatalf("serviceType 0104 not neutralized: %+v", e)
+	if !slices.Equal(filled, want) {
+		t.Fatalf("a new installation has rows in %v, want %v", filled, want)
 	}
 }
 
@@ -721,7 +664,7 @@ func TestSystemDeliveryImportAndDispatchPostgres(t *testing.T) {
 				t.Fatalf("file dispatch status %s", result.Status)
 			}
 			agent := h.Agents[0]
-			got, err := os.ReadFile(filepath.Join(agent.ExchangeDir, appID, agent.Environment, "review.sql"))
+			got, err := os.ReadFile(filepath.Join(agent.ExchangeDir, appID, "review.sql"))
 			if err != nil || !bytes.Equal(got, data) {
 				t.Fatal("agent did not receive the selected bytes")
 			}
@@ -910,7 +853,7 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 		t.Fatal("file affected another environment")
 	}
 	var auditCount int
-	if err := db.QueryRow("SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action LIKE 'delivery.file.%'", first).Scan(&auditCount); err != nil || auditCount != 3 {
+	if err := db.QueryRow("SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action LIKE 'delivery.file.%'", first).Scan(&auditCount); err != nil || auditCount != 3 {
 		t.Fatal("unexpected audit count", auditCount, err)
 	}
 	var adminUID string
@@ -1267,8 +1210,8 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	}
 	identityRequest(t, h, "DELETE", testNativeAPI+"/environments/main/integrations/oci_registry", nil, admin, 200, nil)
 
-	// 5. Keyring rotation (P4-18 store #14): rotate env_integrations from k1 -> k2 and verify with k2 only!
-	ringSpec := `{"active":"k2","legacy":"k1","keys":{"k1":"` + k1 + `","k2":"` + k2 + `"}}`
+	// 5. Keyring rotation: rotate env_integrations from k1 -> k2 and verify with k2 only!
+	ringSpec := `{"active":"k2","keys":{"k1":"` + k1 + `","k2":"` + k2 + `"}}`
 	krBoth, err := keyring.ParseSpec(ringSpec)
 	if err != nil {
 		t.Fatal(err)
@@ -1279,7 +1222,7 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	}
 	foundEnvIntRotated := false
 	for _, sc := range rotReport.Stores {
-		if sc.Store == "env_integrations" && sc.Rotated >= 2 {
+		if sc.Store == "env_integrations.secret_enc" && sc.Rotated >= 2 {
 			foundEnvIntRotated = true
 		}
 	}
@@ -1291,7 +1234,7 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 		t.Fatal(err)
 	}
 	verReport, err := rotate.VerifyAll(context.Background(), s.DB, krNewOnly)
-	if err != nil || verReport.FailedCount != 0 || verReport.LegacyCount != 0 {
+	if err != nil || !verReport.OK() || verReport.Old != 0 {
 		t.Fatalf("VerifyAll with k2-only failed: err=%v report=%+v", err, verReport)
 	}
 	if liveStore, ok := environment.ResolveObjectStore(context.Background(), s.DB, `{"active":"k2","keys":{"k2":"`+k2+`"}}`, "main"); !ok || liveStore.AccessKey != s3AK || liveStore.SecretKey != s3SK {
@@ -1532,75 +1475,6 @@ ON CONFLICT(scope,kind) DO UPDATE SET enabled=true, config=excluded.config, secr
 	}, "alice", "pass")
 	if !errors.Is(ldapErr, outbound.ErrDenied) {
 		t.Fatalf("expected unregistered loopback LDAP dial to be denied in strict mode, got: %v", ldapErr)
-	}
-}
-
-// 已经发布的迁移不能再改：启动时按 DDL 原文的摘要核对已执行的记录，
-// 改了一个字，已经装好的现场就会报“数据库迁移 N 的校验值与已应用记录不符”而无法启动。
-// 要改表结构，只能追加新的迁移（ALTER TABLE ... ADD COLUMN IF NOT EXISTS 之类）。
-//
-// testdata/migration_digests.txt 是正式 0.9 的不可变账本。
-// testdata/bootstrap_digests.txt 冻结新装步骤和 0.9 之后的增量。新增迁移后执行
-//
-//	HIOPS_APPEND_MIGRATION_DIGESTS=1 go test ./internal/app/test -run TestMigrationDigestsFrozen
-//
-// 只会追加新版本的行，不会改写已有的行。
-func TestMigrationDigestsFrozen(t *testing.T) {
-	released, err := os.ReadFile("testdata/migration_digests.txt")
-	if err != nil || store.TokenDigest(string(released)) != store.Release09LedgerDigest {
-		t.Fatalf("正式 0.9 的历史校验基线已改变：%v", err)
-	}
-	const path = "testdata/bootstrap_digests.txt"
-	frozen := map[int]string{}
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatalf("读取 %s：%v", path, err)
-	}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		parts := strings.Fields(line)
-		if len(parts) != 2 {
-			t.Fatalf("%s 格式不对：%q", path, line)
-		}
-		v, err := strconv.Atoi(parts[0])
-		if err != nil {
-			t.Fatalf("%s 版本号不对：%q", path, line)
-		}
-		frozen[v] = parts[1]
-	}
-	_ = f.Close()
-
-	var missing []string
-	for _, m := range app.SchemaMigrations() {
-		sum := store.TokenDigest(m.DDL)
-		want, ok := frozen[m.Version]
-		if !ok {
-			missing = append(missing, fmt.Sprintf("%d %s", m.Version, sum))
-			continue
-		}
-		if want != sum {
-			t.Errorf("迁移 %d（%s）的内容被改了：已经发布的迁移不能修改，请恢复原文，把改动写成新的迁移", m.Version, m.Name)
-		}
-	}
-	if len(missing) == 0 {
-		return
-	}
-	if os.Getenv("HIOPS_APPEND_MIGRATION_DIGESTS") != "1" {
-		t.Fatalf("新增的迁移还没有登记摘要：%s。确认无误后执行 HIOPS_APPEND_MIGRATION_DIGESTS=1 go test ./internal/app/test -run TestMigrationDigestsFrozen", strings.Join(missing, "；"))
-	}
-	out, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		t.Fatalf("追加 %s：%v", path, err)
-	}
-	defer out.Close()
-	for _, line := range missing {
-		if _, err := fmt.Fprintln(out, line); err != nil {
-			t.Fatalf("追加 %s：%v", path, err)
-		}
 	}
 }
 
@@ -1895,11 +1769,11 @@ func TestAllRouteContracts(t *testing.T) {
 func TestUploadContractsUseActualWireFormat(t *testing.T) {
 	doc := app.CollectOpenAPIDocument()
 	for _, tc := range []struct{ method, path, media, field string }{
-		{"post", "/environments/{project}/dictionaries/import", "multipart/form-data", "file"},
-		{"post", "/environments/{project}/artifacts", "multipart/form-data", "file"},
-		{"put", "/system/environments/{env}/delivery-files/content", "application/octet-stream", ""},
-		{"put", "/environments/{project}/software-packages/{sha512}", "application/gzip", ""},
-		{"put", "/environments/{project}/software-packages/{sha512}", "application/octet-stream", ""},
+		{"post", "/environments/{environment}/dictionaries/import", "multipart/form-data", "file"},
+		{"post", "/environments/{environment}/artifacts", "multipart/form-data", "file"},
+		{"put", "/system/environments/{environment}/delivery-files/content", "application/octet-stream", ""},
+		{"put", "/environments/{environment}/software-packages/{sha512}", "application/gzip", ""},
+		{"put", "/environments/{environment}/software-packages/{sha512}", "application/octet-stream", ""},
 	} {
 		op := doc.Paths[tc.path][tc.method].(map[string]any)
 		content := op["requestBody"].(map[string]any)["content"].(map[string]any)
@@ -1952,14 +1826,14 @@ func TestRetentionPurgesOldExecutionAndDeliveryEventsPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO exec_runs(id, env_id, kind, status, started_at, finished_at) VALUES
+	exec(`INSERT INTO exec_runs(id, environment_id, kind, status, started_at, finished_at) VALUES
  ('f12-old','main','ops.command','succeeded',$1,$1), ('f12-new','main','ops.command','succeeded',now(),now()),
  ('f12-live','main','ops.command','running',$1,NULL)`, old)
-	exec(`INSERT INTO exec_events(run_id, env_id, event_type) VALUES
+	exec(`INSERT INTO exec_events(run_id, environment_id, event_type) VALUES
  ('f12-old','main','run.started'), ('f12-old','main','run.finished'), ('f12-new','main','run.started'), ('f12-live','main','run.started')`)
-	exec(`INSERT INTO delivery_v2_projects(id, env_id, name, product, scenario, status, finished_at) VALUES
+	exec(`INSERT INTO delivery_v2_projects(id, environment_id, name, product, scenario, status, finished_at) VALUES
  ('f12-done','main','f12 done','sample-erp','deploy','accepted',$1), ('f12-open','main','f12 open','sample-erp','deploy','planned',NULL)`, old)
-	exec(`INSERT INTO delivery_v2_events(project_id, env_id, event_type) VALUES
+	exec(`INSERT INTO delivery_v2_events(project_id, environment_id, event_type) VALUES
  ('f12-done','main','project.accepted'), ('f12-open','main','plan.generated')`)
 	if _, err := s.RunRetentionPurgeOnceForTest(t.Context(), time.Now(), 50); err != nil {
 		t.Fatal(err)

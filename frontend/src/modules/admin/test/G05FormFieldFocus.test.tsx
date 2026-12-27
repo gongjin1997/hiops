@@ -8,7 +8,7 @@ import { MemoryRouter } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
 import { ApiError } from '@/lib/request/errors'
 import { adminApi, adminKeys } from '../api'
-import { EnvTargetsSection } from '../sections/EnvTargetsAppsSection'
+import { EnvAppsSection } from '../sections/EnvAppsSection'
 import { msg } from '@/i18n'
 import { IntegrationsSecuritySection } from '../sections/IntegrationsSecurityRuntimeSection'
 import { ConfirmProvider } from '@/kit'
@@ -88,7 +88,7 @@ describe('P5-24 G05 非重叠业务表单 422 字段绑定与聚焦', () => {
     expect(allowlist.value).toBe('http://bad-entry.invalid')
   })
 
-  it('目标环境抽屉在 422 时将 slug 错误标到输入框下、不关闭抽屉且保留输入', async () => {
+  it('应用抽屉在 422 时将 slug 错误标到输入框下、不关闭抽屉且保留输入', async () => {
     const qc = new QueryClient({
       defaultOptions: {
         queries: { retry: false, staleTime: Infinity },
@@ -102,15 +102,15 @@ describe('P5-24 G05 非重叠业务表单 422 字段绑定与聚焦', () => {
       platformPermissions: [],
       envPermissions: perms,
     })
-    qc.setQueryData(adminKeys.envSettings('main'), { environments: [], applications: [] })
+    qc.setQueryData(adminKeys.envSettings('main'), { applications: [] })
 
-    const cmd = vi.spyOn(adminApi, 'settingsCommand').mockRejectedValue(
+    const cmd = vi.spyOn(adminApi, 'saveApplication').mockRejectedValue(
       new ApiError(422, '字段错误', 'VALIDATION_FAILED', {
-        fields: [{ field: 'slug', message: '目标环境标识仅支持小写字母和连字符' }],
+        fields: [{ field: 'slug', message: '应用标识仅支持字母、数字和连字符' }],
       }),
     )
 
-    renderWithProviders(<EnvTargetsSection envId="main" />, qc)
+    renderWithProviders(<EnvAppsSection envId="main" />, qc)
 
     fireEvent.click(screen.getByRole('button', { name: /新建|添加/ }))
     const slugInput = await waitFor(() => {
@@ -120,15 +120,15 @@ describe('P5-24 G05 非重叠业务表单 422 字段绑定与聚焦', () => {
     })
     const nameInput = fieldEl('name') as HTMLInputElement
     fireEvent.change(slugInput, { target: { value: 'Bad_Slug!' } })
-    fireEvent.change(nameInput, { target: { value: '测试目标' } })
+    fireEvent.change(nameInput, { target: { value: '测试应用' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
 
     await waitFor(() => expect(cmd).toHaveBeenCalledTimes(1))
     await waitFor(() => {
       const explain = document.querySelector('[data-field-error]')
-      expect(explain?.textContent).toContain('目标环境标识仅支持小写字母和连字符')
+      expect(explain?.textContent).toContain('应用标识仅支持字母、数字和连字符')
     })
     expect(slugInput.value).toBe('Bad_Slug!')
-    expect(nameInput.value).toBe('测试目标')
+    expect(nameInput.value).toBe('测试应用')
   })
 })

@@ -402,8 +402,8 @@ func TestDeliveryReceiptOneBindingPostgres(t *testing.T) {
 			case "finished":
 				exec("UPDATE delivery_v2_projects SET status='accepted' WHERE id=$1", run.ID)
 			case "ambiguous":
-				exec(`INSERT INTO delivery_v2_plan_items(id,project_id,env_id,service_name,target_key,action,execution_id,execution_step_id)
- SELECT 'copy',project_id,env_id,'other',target_key,action,execution_id,execution_step_id
+				exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_id,execution_step_id)
+ SELECT 'copy',project_id,environment_id,'other',target_key,action,execution_id,execution_step_id
  FROM delivery_v2_plan_items WHERE target_key=$1`, tgt.TargetKey)
 			}
 			err = svc.ApplyTargetResultsTx(ctx, tx, run, []execution.TerminalTarget{{Step: items[0].Step, Target: &tgt}})

@@ -120,13 +120,13 @@ func TestFlowScheduleG05FieldErrorsContractOffline(t *testing.T) {
 		{
 			name:       "workflowTemplateDeployStepReleasePathsPrefixed",
 			path:       "/api/v1/environments/main/workflows/templates",
-			body:       `{"expectedRevision":0,"spec":{"name":"wf-g05","steps":[{"key":"deploy","kind":"deploy","after":[],"release":{"name":"r\u0001","application":"-bad","environment":"a/b","artifactId":"","configVersionId":"c\u0001","nodeIds":[]}}]}}`,
-			wantFields: []string{"spec.steps[0].release.name", "spec.steps[0].release.application", "spec.steps[0].release.environment", "spec.steps[0].release.artifactId", "spec.steps[0].release.configVersionId", "spec.steps[0].release.nodeIds"},
+			body:       `{"expectedRevision":0,"spec":{"name":"wf-g05","steps":[{"key":"deploy","kind":"deploy","after":[],"release":{"name":"r\u0001","application":"-bad","artifactId":"","configVersionId":"c\u0001","nodeIds":[]}}]}}`,
+			wantFields: []string{"spec.steps[0].release.name", "spec.steps[0].release.application", "spec.steps[0].release.artifactId", "spec.steps[0].release.configVersionId", "spec.steps[0].release.nodeIds"},
 		},
 		{
 			name:       "workflowTemplateParallelSpecNameStepKeyKindAfterAndRelease",
 			path:       "/api/v1/environments/main/workflows/templates",
-			body:       `{"expectedRevision":0,"spec":{"name":"","steps":[{"key":"-bad","kind":"bogus","after":["ghost"]},{"key":"deploy","kind":"deploy","after":["deploy"],"release":{"name":"r\u0001","application":"app","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":[]}}]}}`,
+			body:       `{"expectedRevision":0,"spec":{"name":"","steps":[{"key":"-bad","kind":"bogus","after":["ghost"]},{"key":"deploy","kind":"deploy","after":["deploy"],"release":{"name":"r\u0001","application":"app","artifactId":"a1","configVersionId":"c1","nodeIds":[]}}]}}`,
 			wantFields: []string{"spec.name", "spec.steps[0].key", "spec.steps[0].kind", "spec.steps[0].after", "spec.steps[1].after", "spec.steps[1].release.name", "spec.steps[1].release.nodeIds"},
 		},
 		{
@@ -269,10 +269,10 @@ func TestFlowScheduleG05DatabaseFieldValidationPostgres(t *testing.T) {
 		ID       string
 		Revision int
 	}{"g05-change-old", 1}
-	if _, err := db.ExecContext(ctx, `INSERT INTO flow_templates(project_id,id,name,revision) VALUES('main',$1,'g05-change-tpl',1)`, chgTpl.ID); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO flow_templates(environment_id,id,name,revision) VALUES('main',$1,'g05-change-tpl',1)`, chgTpl.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO flow_versions(project_id,template,revision,spec) VALUES('main',$1,1,$2)`, chgTpl.ID, `{"name":"g05-change-tpl","steps":[{"key":"chg","kind":"change","after":[]}]}`); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES('main',$1,1,$2)`, chgTpl.ID, `{"name":"g05-change-tpl","steps":[{"key":"chg","kind":"change","after":[]}]}`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -343,7 +343,6 @@ func TestFlowScheduleG05DatabaseFieldValidationPostgres(t *testing.T) {
 					"release": map[string]any{
 						"name":            "rel-one",
 						"application":     "demo",
-						"environment":     "staging",
 						"artifactId":      "missing-art-1",
 						"configVersionId": "missing-cfg-1",
 						"nodeIds":         []string{"missing-node-1"},
@@ -392,7 +391,7 @@ func TestFlowScheduleG05ReleaseNodeLimit(t *testing.T) {
 				ids[i] = "node-" + strconv.Itoa(i)
 			}
 			ids = append(ids, " node-0 ")
-			in := release.ReleaseInput{Name: "release", Application: "app", Environment: "prod", ArtifactID: "a", ConfigVersionID: "c", NodeIDs: slices.Clone(ids)}
+			in := release.ReleaseInput{Name: "release", Application: "app", ArtifactID: "a", ConfigVersionID: "c", NodeIDs: slices.Clone(ids)}
 			err := release.NormalizeReleaseInput(&in)
 			over := n > 1000
 			if (err != nil) != over || len(in.NodeIDs) != n {

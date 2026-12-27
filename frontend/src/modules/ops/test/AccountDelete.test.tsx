@@ -1,4 +1,4 @@
-// 删除执行账号（D61，页面设计「执行账号」）：每行只有删除一个操作，直接显示（D74），确认框写明凭据清掉、记录保留、
+// 删除执行账号（D61，页面设计「执行账号」）：每行只有删除一个操作，直接显示（D74），确认框写明记录保留、
 // 名称可再用；失败原因留在确认框，成功后这一行消失；只读成员没有删除。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -23,9 +23,7 @@ afterEach(() => {
 
 const base = {
   envId: env,
-  authKind: 'password',
   description: '',
-  hasSecret: true,
   updatedAt: '2026-12-01T00:00:00Z',
 }
 const initial = [
@@ -35,8 +33,6 @@ const initial = [
     id: 'a2',
     name: '值班账号',
     username: 'oncall',
-    authKind: 'os_user',
-    hasSecret: false,
   },
 ]
 
@@ -84,16 +80,14 @@ const rowOf = async (name: string) =>
   within((await screen.findByText(name)).closest('tr') as HTMLElement)
 
 describe('删除执行账号（D61）', () => {
-  it('确认框写明凭据清掉、记录保留；失败留在确认框，成功后行消失', async () => {
+  it('确认框写明记录保留；失败留在确认框，成功后行消失', async () => {
     const refuse = { value: true }
     const deletes = mount(['ops.record:read', 'ops.account:write'], refuse)
     fireEvent.click((await rowOf('部署账号')).getByRole('button', { name: A.remove }))
 
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText(A.removeTitle('部署账号'))).toBeTruthy()
-    expect(
-      within(dialog).getByText(/保存的凭据会一并清掉。账号记录保留，名称可以再用/),
-    ).toBeTruthy()
+    expect(within(dialog).getByText(/账号记录保留，名称可以再用/)).toBeTruthy()
 
     fireEvent.click(within(dialog).getByRole('button', { name: A.remove }))
     expect(await within(dialog).findByText('执行账号不存在')).toBeTruthy()

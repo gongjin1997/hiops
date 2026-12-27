@@ -28,7 +28,7 @@ var lookupNodes = `SELECT m.ref,m.priority,n.id,n.name,coalesce(n.address,''),n.
  ` + NodeRetired("n") + ` AS retired,n.disabled_at IS NOT NULL AS disabled
  FROM node_agents n CROSS JOIN LATERAL (VALUES (n.id,0),(n.name,1),(n.address,2)) m(ref,priority)
  JOIN unnest($1::text[]) AS wanted(ref) ON wanted.ref=m.ref
- WHERE n.project_id=$2 AND (n.id=ANY($1) OR n.name=ANY($1) OR n.address=ANY($1))
+ WHERE n.environment_id=$2 AND (n.id=ANY($1) OR n.name=ANY($1) OR n.address=ANY($1))
  ORDER BY m.ref,m.priority,retired,disabled,n.id`
 
 var lookupCMDB = `SELECT m.ref,m.priority,h.id,coalesce(h.payload->>'host_name',''),coalesce(h.payload->>'host_innerip',''),
@@ -90,14 +90,8 @@ func Lookup(ctx context.Context, q Querier, envID string, hosts []string, envDB 
 		return nil, err
 	}
 	if len(missing) > 0 && envDB != nil {
-		var hasTable bool
-		if err := envDB.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasTable); err != nil {
+		if _, err := lookupSource(ctx, envDB, found, missing, lookupCMDB); err != nil {
 			return nil, err
-		}
-		if hasTable {
-			if _, err := lookupSource(ctx, envDB, found, missing, lookupCMDB); err != nil {
-				return nil, err
-			}
 		}
 	}
 	out := make([]Match, len(refs))

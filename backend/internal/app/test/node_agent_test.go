@@ -17,6 +17,7 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/node/enroll"
 	"hiops/internal/release"
+	"hiops/internal/testkit"
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -56,8 +57,8 @@ func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
 	const secret = "provision-fixture-node-token"
-	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
- VALUES('provision-fixture','main','provision-node','staging','127.0.0.8',$1)`, releaseHash([]byte(secret))); err != nil {
+	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ VALUES('provision-fixture','main','provision-node','127.0.0.8',$1)`, releaseHash([]byte(secret))); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := envDB.Exec(`INSERT INTO cmdb_instances(kind,id,payload)
@@ -308,9 +309,9 @@ func exercisePeerSource(t *testing.T, check func(*testing.T, peerSample)) {
 	}
 	const sourceToken = "controlled-source-node-token"
 	const targetToken = "controlled-target-node-token"
-	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
- VALUES ('peer-source','main','source','staging','127.0.0.2',$1),
- ('peer-target','main','target','staging','127.0.0.1',$2)`, releaseHash([]byte(sourceToken)), releaseHash([]byte(targetToken))); err != nil {
+	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ VALUES ('peer-source','main','source','127.0.0.2',$1),
+ ('peer-target','main','target','127.0.0.1',$2)`, releaseHash([]byte(sourceToken)), releaseHash([]byte(targetToken))); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
@@ -378,7 +379,7 @@ func exercisePeerSource(t *testing.T, check func(*testing.T, peerSample)) {
 	defer tick.Stop()
 	for {
 		var alive int
-		if err = db.QueryRowContext(ctx, `SELECT count(*) FROM node_agents WHERE project_id='main' AND id IN ('peer-source','peer-target') AND last_seen IS NOT NULL`).Scan(&alive); err != nil {
+		if err = db.QueryRowContext(ctx, `SELECT count(*) FROM node_agents WHERE environment_id='main' AND id IN ('peer-source','peer-target') AND last_seen IS NOT NULL`).Scan(&alive); err != nil {
 			t.Fatal(err)
 		}
 		if alive == 2 {
@@ -462,7 +463,7 @@ func checkCurrentPeerSource(t *testing.T, f peerSample) {
 		var match bool
 		err := f.db.QueryRowContext(f.ctx, `SELECT host(source_address)='127.0.0.2' AND host(target_address)='127.0.0.1'
    AND source_node='peer-source' AND target_node='peer-target' AND target_port=$2 AND status=$3 AND finished_at IS NOT NULL
-   FROM node_peer_probes WHERE project_id='main' AND id=$1`, id, port, want).Scan(&match)
+   FROM node_peer_probes WHERE environment_id='main' AND id=$1`, id, port, want).Scan(&match)
 		if err != nil || !match {
 			t.Fatal("mismatched source or target", id, err)
 		}
@@ -482,7 +483,7 @@ func checkCurrentPeerSource(t *testing.T, f peerSample) {
 	}
 	probe(f.port, "unreachable")
 	var count int
-	if err := f.db.QueryRow("SELECT count(*) FROM node_peer_probes WHERE project_id='main' AND source_node='peer-source'").Scan(&count); err != nil || count != 3 {
+	if err := f.db.QueryRow("SELECT count(*) FROM node_peer_probes WHERE environment_id='main' AND source_node='peer-source'").Scan(&count); err != nil || count != 3 {
 		t.Fatal(count, err)
 	}
 }
@@ -503,9 +504,9 @@ func TestNodeLocalServiceClaimedByAgentLoopPostgres(t *testing.T) {
 	}
 	const serviceToken = "local-service-node-token"
 	const plainToken = "plain-node-token"
-	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
- VALUES ('service-node','main','service','staging','127.0.0.2',$1),
- ('plain-node','main','plain','staging','127.0.0.3',$2)`, releaseHash([]byte(serviceToken)), releaseHash([]byte(plainToken))); err != nil {
+	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ VALUES ('service-node','main','service','127.0.0.2',$1),
+ ('plain-node','main','plain','127.0.0.3',$2)`, releaseHash([]byte(serviceToken)), releaseHash([]byte(plainToken))); err != nil {
 		t.Fatal(err)
 	}
 	h := s.Handler(nil)
@@ -517,7 +518,7 @@ func TestNodeLocalServiceClaimedByAgentLoopPostgres(t *testing.T) {
 	unit := "hiops-lifecycle-fixture-" + strconv.FormatInt(time.Now().UnixNano(), 36) + ".service"
 	policyFile := filepath.Join(t.TempDir(), "services.json")
 	policy, err := json.Marshal(portalInput{"services": []portalInput{{
-		"application": "main", "environment": "staging", "unit": unit, "healthURL": "http://127.0.0.1:9/health",
+		"application": "main", "unit": unit, "healthURL": "http://127.0.0.1:9/health",
 	}}})
 	if err != nil {
 		t.Fatal(err)
@@ -560,7 +561,7 @@ func TestNodeLocalServiceClaimedByAgentLoopPostgres(t *testing.T) {
 	}
 	wait("two agents did not register heartbeats", func() bool {
 		var alive int
-		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM node_agents WHERE project_id='main' AND id IN ('service-node','plain-node') AND last_seen IS NOT NULL`).Scan(&alive); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM node_agents WHERE environment_id='main' AND id IN ('service-node','plain-node') AND last_seen IS NOT NULL`).Scan(&alive); err != nil {
 			t.Fatal(err)
 		}
 		return alive == 2
@@ -629,10 +630,10 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	const spare = "spare-install-node"
 	const token = "test-installed-service-node-credential"
 	for _, node := range []string{host, spare} {
-		exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
- VALUES($1,'main',$1,'staging','192.0.2.20',$2)`, node, releaseHash([]byte(token)))
+		exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ VALUES($1,'main',$1,'192.0.2.20',$2)`, node, releaseHash([]byte(token)))
 	}
-	envExec(`INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('svc-config','main','main','staging','staging','config','release',1);
+	envExec(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES('svc-config','main','main','staging','config','release',1);
  INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
  VALUES('svc-config',1,'svc-config-v1',convert_to('node.name: managed','UTF8'),'utf8')`)
 	manifest := []byte(`{"kind":"elasticsearch","version":"8.19.25","sha512":"` + strings.Repeat("a", 128) + `"}`)
@@ -644,13 +645,13 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		{"search-v2", "8.19.26", []byte(strings.ReplaceAll(string(manifest), "8.19.25", "8.19.26"))},
 		{"elf-fixture", "1.1", []byte("\x7fELF test release fixture")},
 	} {
-		envExec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES ($1,'main','main','release',$1,$2,'package',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`,
+		envExec(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES ($1,'main','main','release',$1,$2,'package',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`,
 			artifact.ID, artifact.Version, releaseHash(artifact.Body), artifact.Body)
 	}
 	release := func(node, app, artifact, format string) releaseRecord {
 		t.Helper()
 		var out releaseRecord
-		in := releaseInput{PackageFormat: format, Name: artifact, Application: app, Environment: "staging",
+		in := releaseInput{PackageFormat: format, Name: artifact, Application: app,
 			ArtifactID: artifact, ConfigVersionID: "svc-config-v1", NodeIDs: []string{node}}
 		identityRequest(t, h, "POST", testNativeAPI+"/environments/main/releases", in, admin, 201, &out)
 		return out
@@ -760,7 +761,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	elf := release(spare, "elf", "elf-fixture", "executable")
 	installFinish(spare, elf, installClaim(spare))
 	got := list(testInstalledServices, viewer, 200)
-	if len(got) != 2 || got[0] != (installedService{NodeID: host, NodeName: host, Application: "search", Environment: "staging",
+	if len(got) != 2 || got[0] != (installedService{NodeID: host, NodeName: host, Application: "search",
 		ReleaseID: v1.ID, TaskID: v1.Nodes[0].ID, PackageFormat: "elasticsearch-tar", Version: "8.19.25"}) ||
 		got[1].TaskID != elf.Nodes[0].ID || got[1].PackageFormat != "executable" {
 		t.Fatalf("unexpected installed software list: %+v", got)
@@ -993,13 +994,12 @@ func assertEnrollmentNodeState(t *testing.T, db *sql.DB, node, digest string, on
 
 func TestExistingHostNativeEnrollmentPostgres(t *testing.T) {
 	s, h, admin, digest := enrollmentFixture(t)
-	input := nodeEnrollmentInput{Name: "lan-node", Address: "192.0.2.81", Environment: "staging"}
+	input := nodeEnrollmentInput{Name: "lan-node", Address: "192.0.2.81"}
 	member := grantProjectionUser(t, h, admin, "main", "enrollment-operator", "operator")
 	operator := loginProjectionUser(t, h, member.Username)
 	identityRequest(t, h, "POST", enrollmentTestPath, input, nil, 401, nil)
 	identityRequest(t, h, "POST", enrollmentTestPath, input, operator, 403, nil)
-	identityRequest(t, h, "POST", enrollmentTestPath, nodeEnrollmentInput{Name: input.Name, Address: input.Address}, admin, 422, nil)
-	identityRequest(t, h, "POST", enrollmentTestPath, nodeEnrollmentInput{Name: input.Name, Address: "not-an-ip", Environment: input.Environment}, admin, 422, nil)
+	identityRequest(t, h, "POST", enrollmentTestPath, nodeEnrollmentInput{Name: input.Name, Address: "not-an-ip"}, admin, 422, nil)
 	record := issueEnrollmentFixture(t, h, enrollmentTestPath, admin, input)
 	assertEnrollmentNodeState(t, s.DB, record.NodeID, "", false)
 	identityRequest(t, h, "POST", enrollmentTestPath, input, admin, 409, nil)
@@ -1068,7 +1068,7 @@ func TestExistingHostNativeEnrollmentPostgres(t *testing.T) {
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentAPIPrefix+"/claim", record.NodeID, secret, nil), 200)
 	identityRequest(t, h, "POST", enrollmentTestPath+"/"+record.ID+"/revoke", nil, admin, 409, nil)
 	identityRequest(t, h, "POST", enrollmentTestPath, nodeEnrollmentInput{Name: input.Name, Address: input.Address, NodeID: record.NodeID,
-		Environment: input.Environment, ReplaceCredential: true}, admin, 409, nil)
+		ReplaceCredential: true}, admin, 409, nil)
 	var auditCount int
 	if err := s.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE resource_id=$1
  AND action IN ('node.enrollment.issue','node.enrollment.claimed','node.enrollment.online')`, record.ID).Scan(&auditCount); err != nil || auditCount != 3 {
@@ -1081,7 +1081,7 @@ func TestHostEnrollmentRejectsChangedAuthorityAndTargetPostgres(t *testing.T) {
 	requester := grantProjectionUser(t, h, admin, "main", "enrollment-issuer", "admin")
 	issuer := loginProjectionUser(t, h, requester.Username)
 	issue := func(name, address string, cookie *http.Cookie) agentproto.EnrollRecord {
-		return issueEnrollmentFixture(t, h, enrollmentTestPath, cookie, nodeEnrollmentInput{Name: name, Address: address, Environment: "staging"})
+		return issueEnrollmentFixture(t, h, enrollmentTestPath, cookie, nodeEnrollmentInput{Name: name, Address: address})
 	}
 	const secret = "node-generated-recovery-secret-fixture"
 	claim := func(ticket agentproto.EnrollRecord, code int) {
@@ -1129,10 +1129,6 @@ func TestHostEnrollmentRejectsChangedAuthorityAndTargetPostgres(t *testing.T) {
 	observe(membershipChanged, 403)
 	assertEnrollmentNodeState(t, s.DB, membershipChanged.NodeID, "", false)
 
-	targetChanged := issue("target-node", "192.0.2.87", admin)
-	claim(targetChanged, 200)
-	exec("UPDATE env_targets SET revision=revision+1 WHERE project_id='main' AND slug='staging'")
-	observe(targetChanged, 409)
 	identityChanged := issue("identity-node", "192.0.2.88", admin)
 	claim(identityChanged, 200)
 	exec("UPDATE node_agents SET address='192.0.2.89' WHERE id=$1", identityChanged.NodeID)
@@ -1142,16 +1138,16 @@ func TestHostEnrollmentRejectsChangedAuthorityAndTargetPostgres(t *testing.T) {
 func TestEnrollmentKeepsExistingNodeCredentialsAndCandidatePostgres(t *testing.T) {
 	s, h, admin, digest := enrollmentFixture(t)
 	const oldNode, oldSecret = "historical-node", "already-configured-agent-credential"
-	if _, err := s.DB.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
- VALUES($1,'main','preexisting-host','192.0.2.107','staging',$2)`, oldNode, tokenDigest(oldSecret)); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ VALUES($1,'main','preexisting-host','192.0.2.107',$2)`, oldNode, tokenDigest(oldSecret)); err != nil {
 		t.Fatal(err)
 	}
-	input := nodeEnrollmentInput{Name: "preexisting-host", Address: "192.0.2.107", Environment: "staging"}
+	input := nodeEnrollmentInput{Name: "preexisting-host", Address: "192.0.2.107"}
 	identityRequest(t, h, "POST", enrollmentTestPath, input, admin, 409, nil)
 	input.NodeID = oldNode
 	identityRequest(t, h, "POST", enrollmentTestPath, input, admin, 409, nil)
 	input.ReplaceCredential = true
-	if _, err := s.DB.Exec(`INSERT INTO node_agent_candidates(node_id,project_id,token_hash,version,digest)
+	if _, err := s.DB.Exec(`INSERT INTO node_agent_candidates(node_id,environment_id,token_hash,version,digest)
  VALUES($1,'main',$2,'1.0.0',$3)`, oldNode, tokenDigest(oldSecret), digest); err != nil {
 		t.Fatal(err)
 	}
@@ -1172,23 +1168,12 @@ func TestEnrollmentKeepsExistingNodeCredentialsAndCandidatePostgres(t *testing.T
 }
 
 func TestNodeLifecycleLeasesPostgres(t *testing.T) {
-	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("HIOPS_TEST_DATABASE_URL is unset")
-	}
-	db := freshIntegrationDB(t, dsn)
+	db := testkit.Platform(t)
 	tx, err := db.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err := applySchema(t.Context(), tx); err != nil {
-		t.Fatal(err)
-	}
-	var installed bool
-	if err := tx.QueryRow("SELECT to_regclass('node_service_operations') IS NOT NULL").Scan(&installed); err != nil || !installed {
-		t.Fatalf("migration 61 did not create the lifecycle queue: installed=%t, error=%v", installed, err)
-	}
 	if _, err := tx.Exec(`INSERT INTO env_environments(id,name) VALUES('managed','Managed'),('outside','Outside');
 INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','lifecycle-test','Lifecycle test','fixture',false);`); err != nil {
 		t.Fatal(err)
@@ -1201,8 +1186,8 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 		{"node-b", "managed", "different-name", "192.0.2.22"},
 		{"node-outside", "outside", "managed-name", "192.0.2.21"},
 	} {
-		if _, err := tx.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
- VALUES($1,$2,$3,$4,'staging',$5)`, node.id, node.project, node.name, node.address, releaseHash([]byte("fixture-node-token"))); err != nil {
+		if _, err := tx.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ VALUES($1,$2,$3,$4,$5)`, node.id, node.project, node.name, node.address, releaseHash([]byte("fixture-node-token"))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1227,7 +1212,7 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 	}
 	queueByID := func(action, node string) (string, bool, error) {
 		req := httptest.NewRequest(http.MethodPost, "/", nil)
-		req.SetPathValue("project", "managed")
+		req.SetPathValue("environment", "managed")
 		req.Header.Set("ops-appid", "fixture-application")
 		req.Header.Set("userid", "actor")
 		return s.NodeService().QueueNodeAction(req, action, node)
@@ -1307,7 +1292,7 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 	out := call("node-a", agentproto.LifecycleClaimPath, "", 200)
 	var task struct{ Work *agentproto.LifecycleWork }
 	if err := json.Unmarshal(out.Body.Bytes(), &task); err != nil || task.Work == nil || task.Work.ID != id ||
-		task.Work.Application != "fixture-application" || task.Work.Action != "start" || task.Work.Environment != "staging" {
+		task.Work.Application != "fixture-application" || task.Work.Action != "start" {
 		t.Fatalf("queued lifecycle work: %s (%v)", out.Body, err)
 	}
 	finish := func(node, state string, want int) {
@@ -1381,7 +1366,7 @@ func TestCatalogToken(t *testing.T) {
 }
 
 func TestCatalogCredentialResponse(t *testing.T) {
-	node := catalogNode{ID: "example-node", Environment: "staging"}
+	node := catalogNode{ID: "example-node"}
 	list, err := json.Marshal(catalogItems[catalogNode]{Items: []catalogNode{node}})
 	if err != nil {
 		t.Fatal(err)
@@ -1417,48 +1402,6 @@ func TestCatalogRouteRegistration(t *testing.T) {
 	}
 }
 
-func TestCatalogPostgresConstraints(t *testing.T) {
-	dsn := os.Getenv("HIOPS_TEST_CATALOG_DSN")
-	if dsn == "" {
-		t.Skip("HIOPS_TEST_CATALOG_DSN is not set")
-	}
-	db := freshIntegrationDB(t, dsn)
-	ctx := context.Background()
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	for _, statement := range []string{"CREATE TABLE projects (id text PRIMARY KEY, name text)", "CREATE TABLE nodes (id text PRIMARY KEY, project_id text, name text, environment text, address text, token_hash text, last_seen timestamptz)", "CREATE TABLE artifacts (id text PRIMARY KEY, project_id text, name text, version text, filename text, sha256 text, body bytea)",
-		"CREATE TABLE config_sets (id text PRIMARY KEY, project_id text, name text, environment text, current_version integer, UNIQUE(project_id,environment,name))",
-		"CREATE TABLE config_versions (id text PRIMARY KEY, project_id text, config_id text, name text, version integer, content text, environment text)",
-	} {
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for range 2 {
-		for _, statement := range strings.Split(catalogSchema, ";") {
-			if strings.TrimSpace(statement) == "" {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, statement); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO artifacts VALUES ('a','x','same','v1','a.bin','digest',decode('0001ff','hex')),('b','y','same','v1','b.bin','digest',decode('0001ff','hex'))"); err != nil {
-		t.Fatal(err)
-	}
-	var body []byte
-	if err := tx.QueryRowContext(ctx, "SELECT body FROM artifacts WHERE project_id=$1 AND id=$2", "x", "a").Scan(&body); err != nil || hex.EncodeToString(body) != "0001ff" {
-		t.Fatalf("unexpected artifact bytes %x: %v", body, err)
-	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO artifacts VALUES ('c','x','same','v1','c.bin','digest',decode('00','hex'))"); !catalogConflict(err) {
-		t.Fatalf("expected same-project artifact conflict, got %v", err)
-	}
-}
-
 // A heartbeat is not evidence of a build unless that authenticated client
 // actually supplied one. Installation records and registration are separate.
 func TestNodeRuntimeReportPostgres(t *testing.T) {
@@ -1467,7 +1410,7 @@ func TestNodeRuntimeReportPostgres(t *testing.T) {
 	other := createProjectionEnvironment(t, h, admin, "runtime-other")
 	var reg struct{ ID, Token string }
 	const base = "/api/v1/environments/main/nodes"
-	identityRequest(t, h, "POST", base, portalInput{"name": "runtime", "address": "192.0.2.213", "environment": "staging"}, admin, 201, &reg)
+	identityRequest(t, h, "POST", base, portalInput{"name": "runtime", "address": "192.0.2.213"}, admin, 201, &reg)
 	path := base + "/" + reg.ID + "/runtime"
 	identityRequest(t, h, "GET", path, nil, nil, 401, nil)
 	identityRequest(t, h, "GET", strings.Replace(path, "/main/", "/"+other+"/", 1), nil, admin, 404, nil)
@@ -1591,10 +1534,10 @@ func TestEnrollmentServesEachArchitecturePostgres(t *testing.T) {
 		}
 	}
 	identityRequest(t, h, "GET", enrollmentTestPath+"/agent?arch=loong64", nil, admin, 400, nil)
-	identityRequest(t, h, "POST", enrollmentTestPath, nodeEnrollmentInput{Name: "arch-bad", Address: "192.0.2.90", Environment: "staging", Arch: "loong64"}, admin, 422, nil)
+	identityRequest(t, h, "POST", enrollmentTestPath, nodeEnrollmentInput{Name: "arch-bad", Address: "192.0.2.90", Arch: "loong64"}, admin, 422, nil)
 
 	// ARM 的凭证只认 ARM 程序，拿 x86 程序来领会被拒绝。
-	record := issueEnrollmentFixture(t, h, enrollmentTestPath, admin, nodeEnrollmentInput{Name: "arch-arm", Address: "192.0.2.91", Environment: "staging", Arch: "arm64"})
+	record := issueEnrollmentFixture(t, h, enrollmentTestPath, admin, nodeEnrollmentInput{Name: "arch-arm", Address: "192.0.2.91", Arch: "arm64"})
 	secret := strings.Repeat("7", 64)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, enrollmentClaim(record, tokenDigest(string(x86)), secret)), 409)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, enrollmentClaim(record, tokenDigest(string(arm)), secret)), 200)
@@ -1608,5 +1551,5 @@ func TestEnrollmentServesEachArchitecturePostgres(t *testing.T) {
 		t.Fatalf("没有的架构不该列出：%+v", builds.Items)
 	}
 	identityRequest(t, h, "GET", enrollmentTestPath+"/agent?arch=arm64", nil, admin, 404, nil)
-	identityRequest(t, h, "POST", enrollmentTestPath, nodeEnrollmentInput{Name: "arch-none", Address: "192.0.2.92", Environment: "staging", Arch: "arm64"}, admin, 422, nil)
+	identityRequest(t, h, "POST", enrollmentTestPath, nodeEnrollmentInput{Name: "arch-none", Address: "192.0.2.92", Arch: "arm64"}, admin, 422, nil)
 }

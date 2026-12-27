@@ -294,11 +294,11 @@ func TestAdvanceBatchConcurrentPostgres(t *testing.T) {
 // starve the following ones or cost two extra round trips per environment.
 func TestExecutionPollerBacklogPostgres(t *testing.T) {
 	s, count := countedExecution(t)
-	retrySQL(t, s, scheduler.Schema+`
- INSERT INTO exec_runs(id,env_id,kind)
+	retrySQL(t, s, `
+ INSERT INTO exec_runs(id,environment_id,kind)
  SELECT 'run-'||i,'busy-'||i,'template' FROM generate_series(1,128) AS i;
- INSERT INTO scheduler_tasks(kind,env,dedupe_key,state)
- SELECT 'execution.advance',env_id,'poll:'||env_id,'reconcile' FROM exec_runs;`)
+ INSERT INTO scheduler_tasks(kind,environment_id,dedupe_key,state)
+ SELECT 'execution.advance',environment_id,'poll:'||environment_id,'reconcile' FROM exec_runs;`)
 	ready := dueProbe(t, s, "first", "z-ready", 1)
 	also := dueProbe(t, s, "second", "z-ready", 1)
 	later := dueProbe(t, s, "later", "z-later", -60)
@@ -322,7 +322,7 @@ func TestExecutionPollerBacklogPostgres(t *testing.T) {
 	}
 	var all, active, finished int
 	if err := s.DB.QueryRowContext(t.Context(), `SELECT count(*),count(*) FILTER(WHERE state='reconcile'),
-   count(*) FILTER(WHERE env='z-ready' AND state='done' AND dedupe_key='poll:z-ready' AND kind='execution.advance') FROM scheduler_tasks`).Scan(&all, &active, &finished); err != nil || all != 129 || active != 128 || finished != 1 {
+   count(*) FILTER(WHERE environment_id='z-ready' AND state='done' AND dedupe_key='poll:z-ready' AND kind='execution.advance') FROM scheduler_tasks`).Scan(&all, &active, &finished); err != nil || all != 129 || active != 128 || finished != 1 {
 		t.Fatalf("tasks=%d active=%d finished=%d err=%v", all, active, finished, err)
 	}
 }

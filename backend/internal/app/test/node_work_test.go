@@ -23,9 +23,9 @@ func nodeWorkFixture(t *testing.T) (*Server, http.Handler, *http.Cookie, string)
 	admin := loginProjectionUser(t, h, "admin")
 	var asset host.HostAssetView
 	identityRequest(t, h, "POST", workHosts, map[string]string{"hostName": "work-host", "address": "192.0.2.63"}, admin, 201, &asset)
-	if _, err := s.DB.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,host_asset_id) VALUES
- ('work-node','main','work-host','192.0.2.63','staging','work-hash',$1),
- ('peer','main','peer-host','192.0.2.64','staging','peer-hash','')`, asset.ID); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id) VALUES
+ ('work-node','main','work-host','192.0.2.63','work-hash',$1),
+ ('peer','main','peer-host','192.0.2.64','peer-hash','')`, asset.ID); err != nil {
 		t.Fatal(err)
 	}
 	return s, h, admin, asset.ID
@@ -40,7 +40,7 @@ func queueWork(t *testing.T, tx *sql.Tx, app string) string {
 	n := targets[0]
 	id, err := ops.QueueNodeCheckTx(t.Context(), tx, ops.NodeCheck{
 		App: app, Name: "在途检查", Actor: "initial-admin", Origin: "inspect/" + uid(), Deadline: time.Minute,
-		NodeID: n.NodeID, HostName: n.HostName, Address: "192.0.2.63", Zone: n.NodeEnvironment, KeyHash: n.CredentialHash,
+		NodeID: n.NodeID, HostName: n.HostName, Address: "192.0.2.63", KeyHash: n.CredentialHash,
 		Work: agentproto.OperationWork{Timeout: 60},
 	})
 	if err != nil {
@@ -68,18 +68,18 @@ func TestNodeWorkBlocksOfflineAndRetirementPostgres(t *testing.T) {
 		identityRequest(t, h, "POST", workHosts+"/batch-delete", map[string]any{"ids": []string{asset}}, admin, 409, nil)
 	}
 	// An offline node can no longer claim work. Expired queues must not lock it forever.
-	run(`INSERT INTO node_service_operations(id,project_id,node_id,application,environment,target_name,target_address,target_token_hash,actor,action,status)
- VALUES ('service','main','work-node','test','staging','work-host','192.0.2.63','work-hash','initial-admin','status','queued')`)
+	run(`INSERT INTO node_service_operations(id,environment_id,node_id,application,target_name,target_address,target_token_hash,actor,action,status)
+ VALUES ('service','main','work-node','test','work-host','192.0.2.63','work-hash','initial-admin','status','queued')`)
 	blocked("服务操作")
 	run(`UPDATE node_service_operations SET status='leased',lease_until=now()+interval '1 minute' WHERE id='service'`)
 	blocked("服务操作")
 	run(`UPDATE node_service_operations SET lease_until=now()-interval '1 second' WHERE id='service';
- INSERT INTO node_agent_installs(id,node_id,project_id,actor,node_name,node_address,node_environment,node_token_hash,action,status)
- VALUES ('install','work-node','main','initial-admin','work-host','192.0.2.63','staging','work-hash','uninstall','queued')`)
+ INSERT INTO node_agent_installs(id,node_id,environment_id,actor,node_name,node_address,node_token_hash,action,status)
+ VALUES ('install','work-node','main','initial-admin','work-host','192.0.2.63','work-hash','uninstall','queued')`)
 	blocked("节点维护")
 	run(`UPDATE node_agent_installs SET created_at=now()-interval '16 minutes' WHERE id='install';
- INSERT INTO node_peer_probes(id,project_id,actor,source_node,source_token_hash,source_address,source_environment,target_node,target_address,target_port,status)
- VALUES ('probe','main','initial-admin','peer','peer-hash','192.0.2.64','staging','work-node','192.0.2.63',443,'queued')`)
+ INSERT INTO node_peer_probes(id,environment_id,actor,source_node,source_token_hash,source_address,target_node,target_address,target_port,status)
+ VALUES ('probe','main','initial-admin','peer','peer-hash','192.0.2.64','work-node','192.0.2.63',443,'queued')`)
 	blocked("节点互通检查")
 	identityRequest(t, h, "POST", "/api/v1/environments/main/nodes/peer/offline", nil, admin, 409, nil)
 	run(`UPDATE node_peer_probes SET status='expired' WHERE id='probe'`)

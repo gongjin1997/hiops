@@ -201,7 +201,7 @@ func waitForDualAgentSync(t *testing.T, db *sql.DB, envID, node1, node2 string, 
 		for _, digest := range digests {
 			var synced int
 			if err := db.QueryRow(
-				`SELECT count(*) FROM ops_node_script_sync WHERE project_id=$1 AND node_name IN ($2,$3) AND synced_digests @> jsonb_build_array($4::text)`,
+				`SELECT count(*) FROM ops_node_script_sync WHERE environment_id=$1 AND node_name IN ($2,$3) AND synced_digests @> jsonb_build_array($4::text)`,
 				envID, node1, node2, digest,
 			).Scan(&synced); err != nil || synced != 2 {
 				allSynced = false
@@ -566,7 +566,7 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 	}
 	// Verify ACTUAL files written on BOTH real hiops-agent ExchangeDirs (bytes + octal permissions!).
 	for _, ma := range h.Agents {
-		inlinePath := filepath.Join(ma.ExchangeDir, appID, ma.Environment, "w04", "inline.conf")
+		inlinePath := filepath.Join(ma.ExchangeDir, appID, "w04", "inline.conf")
 		b, err := os.ReadFile(inlinePath)
 		if err != nil || string(b) != inlineContent {
 			t.Fatalf("agent %s inline file mismatch: content=%q err=%v", ma.Name, string(b), err)
@@ -574,7 +574,7 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 		if fi, err := os.Stat(inlinePath); err != nil || fi.Mode().Perm() != 0o640 {
 			t.Fatalf("agent %s inline mode=%o want 0640 err=%v", ma.Name, fi.Mode().Perm(), err)
 		}
-		storedPath := filepath.Join(ma.ExchangeDir, appID, ma.Environment, "w04", "stored.conf")
+		storedPath := filepath.Join(ma.ExchangeDir, appID, "w04", "stored.conf")
 		b, err = os.ReadFile(storedPath)
 		if err != nil || string(b) != storedContent {
 			t.Fatalf("agent %s stored file mismatch: content=%q err=%v", ma.Name, string(b), err)
@@ -825,11 +825,11 @@ WHERE o.four_name=$1 AND o.content='{}' AND t.status='success' AND coalesce(t.le
 	digestsJSON, _ := json.Marshal(digs)
 	for idx, isoName := range []string{isoNode1, isoNode2} {
 		isoID := "id-" + isoName
-		if _, err := h.DB.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen)
-			VALUES($1,$2,$3,$4,'staging',$5,now())`, isoID, h.EnvID, isoName, fmt.Sprintf("192.0.2.%d", 81+idx), store.TokenDigest("iso-"+isoName)); err != nil {
+		if _, err := h.DB.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
+			VALUES($1,$2,$3,$4,$5,now())`, isoID, h.EnvID, isoName, fmt.Sprintf("192.0.2.%d", 81+idx), store.TokenDigest("iso-"+isoName)); err != nil {
 			t.Fatalf("seed synthetic agent %s: %v", isoName, err)
 		}
-		if _, err := db.Exec(`INSERT INTO ops_node_script_sync(project_id,node_id,node_name,synced_revision,synced_digests,synced_at)
+		if _, err := db.Exec(`INSERT INTO ops_node_script_sync(environment_id,node_id,node_name,synced_revision,synced_digests,synced_at)
 			VALUES($1,$2,$3,$4,$5::jsonb,now())`, h.EnvID, isoID, isoName, maxRev, string(digestsJSON)); err != nil {
 			t.Fatalf("seed synthetic sync %s: %v", isoName, err)
 		}

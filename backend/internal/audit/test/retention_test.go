@@ -24,12 +24,12 @@ func TestAuditRetentionValidationBounds(t *testing.T) {
 }
 
 func TestAuditWriteFailsWhenTablesMissingInsteadOfSilentSkip(t *testing.T) {
-	db := testkit.Postgres(t)
+	db := testkit.Platform(t)
 	ctx := t.Context()
-
-	if err := auditpkg.RefreshPartitionState(ctx, db); err != nil {
+	if _, err := db.Exec("DROP TABLE audit_platform_logs, audit_env_events"); err != nil {
 		t.Fatal(err)
 	}
+
 	if err := auditpkg.RecordPlatform(ctx, db, auditpkg.Event{
 		ActorID:      "tester",
 		Action:       "platform.missing_table",
@@ -52,18 +52,10 @@ func TestAuditWriteFailsWhenTablesMissingInsteadOfSilentSkip(t *testing.T) {
 }
 
 func TestIndependentPartitionPrecreationAndPurgeAuditTrail(t *testing.T) {
-	db := testkit.Postgres(t)
+	db := testkit.Platform(t)
 	ctx := t.Context()
 
-	// Initialize standalone schema: deny_frozen_overwrite + unified audit + partitioning.
-	if _, err := db.ExecContext(ctx, `
-CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
- RAISE EXCEPTION 'immutable';
-END $$;
-`+auditpkg.UnifiedAuditSchema+"\n"+auditpkg.PartitionRetentionSchema); err != nil {
-		t.Fatal(err)
-	}
-	if err := auditpkg.InitAuditStorage(ctx, db); err != nil {
+	if err := auditpkg.EnsureUpcomingAuditPartitions(ctx, db, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -128,17 +120,10 @@ END $$;
 }
 
 func TestAuditPartitionPurgeDoesNotBlockConcurrentWritersAndResumesFinalize(t *testing.T) {
-	db := testkit.Postgres(t)
+	db := testkit.Platform(t)
 	ctx := t.Context()
 
-	if _, err := db.ExecContext(ctx, `
-CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
- RAISE EXCEPTION 'immutable';
-END $$;
-`+auditpkg.UnifiedAuditSchema+"\n"+auditpkg.PartitionRetentionSchema); err != nil {
-		t.Fatal(err)
-	}
-	if err := auditpkg.InitAuditStorage(ctx, db); err != nil {
+	if err := auditpkg.EnsureUpcomingAuditPartitions(ctx, db, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -304,17 +289,10 @@ WHERE i.inhrelid='audit_platform_logs_y2025m03'::regclass`).Scan(&detachPending)
 }
 
 func TestAuditPartitionPurgeCrashRecoveryBetweenDetachAuditAndDrop(t *testing.T) {
-	db := testkit.Postgres(t)
+	db := testkit.Platform(t)
 	ctx := t.Context()
 
-	if _, err := db.ExecContext(ctx, `
-CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
- RAISE EXCEPTION 'immutable';
-END $$;
-`+auditpkg.UnifiedAuditSchema+"\n"+auditpkg.PartitionRetentionSchema); err != nil {
-		t.Fatal(err)
-	}
-	if err := auditpkg.InitAuditStorage(ctx, db); err != nil {
+	if err := auditpkg.EnsureUpcomingAuditPartitions(ctx, db, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -407,16 +385,9 @@ END $$;
 }
 
 func TestVerifyAllAuditTablesFlagsUnsignedAfterSigningEnabledPostgres(t *testing.T) {
-	db := testkit.Postgres(t)
+	db := testkit.Platform(t)
 	ctx := t.Context()
-	if _, err := db.ExecContext(ctx, `
-CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
- RAISE EXCEPTION 'immutable';
-END $$;
-`+auditpkg.UnifiedAuditSchema+"\n"+auditpkg.PartitionRetentionSchema+"\n"+auditpkg.SignKeyIDSchema); err != nil {
-		t.Fatal(err)
-	}
-	if err := auditpkg.InitAuditStorage(ctx, db); err != nil {
+	if err := auditpkg.EnsureUpcomingAuditPartitions(ctx, db, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 

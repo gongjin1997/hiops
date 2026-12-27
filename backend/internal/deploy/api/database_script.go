@@ -24,7 +24,7 @@ import (
 // Read only names. Both the deployment group and stack use one environment
 // snapshot, not one DB query per step. Runtime does a fresh exact lookup.
 func databaseNames(ctx context.Context, db *sql.DB, env string) (map[string]bool, error) {
-	rows, err := db.QueryContext(ctx, "SELECT name FROM env_database_connections WHERE env_id=$1", env)
+	rows, err := db.QueryContext(ctx, "SELECT name FROM env_database_connections WHERE environment_id=$1", env)
 	if err != nil {
 		return nil, err
 	}

@@ -15,9 +15,9 @@ Hand Infra OPS（界面简称“运维平台”）以 Go 提供服务端、后�
 
 | 任务 | 从这里开始 |
 | --- | --- |
-| 正式发行与升级须知 | [1.0.0 发行说明](docs/releases/1.0.0.md)（标签 `v1.0.0`，Linux amd64，离线候选 `1.0.0.0`）· [发行包使用说明](docs/发行包使用.md) |
+| 用离线包安装 | [发行包使用说明](docs/发行包使用.md) |
 | 学习菜单与操作 | [用户手册](docs/用户手册.md) · 登录后打开“帮助 → 使用手册” `/console/help`，按菜单和关键字检索 |
-| 新装、升级和故障恢复 | [运维手册](docs/运维手册.md) · [配置说明](docs/配置说明.md) |
+| 安装、换程序和故障恢复 | [运维手册](docs/运维手册.md) · [配置说明](docs/配置说明.md) |
 | 调用平台接口 | [接口文档](docs/接口文档.md) · 认证后读取 `GET /api/v1/openapi.json` |
 | 弄清系统怎么搭起来的 | [系统架构](docs/架构.md)，带五张图 |
 | 构建、测试与贡献 | [开发指南](docs/开发指南.md) |
@@ -36,7 +36,7 @@ go build -o ../bin/hiops-agent ./cmd/hiops-agent
 go build -o ../bin/hiops-upgrader ./cmd/hiops-upgrader
 ```
 
-- `hiops`：平台服务端，支持 `serve`（默认，同时运行 API 与后台调度）、`api`、`worker`、`admin config check`、`migrate`、`version`。
+- `hiops`：平台服务端，支持 `serve`（默认，同时运行 API 与后台调度）、`api`、`worker`、`admin`、`version`。
 - `hiops-agent`：目标主机独立节点程序，仅主动出站连接平台 `/agent/v1/...`，负责制品安装、配置下发与受控运维执行。
 - `hiops-upgrader`：平台受控升级器。
 
@@ -92,27 +92,27 @@ npm run lint --prefix frontend
 npm run build --prefix frontend
 ```
 
-## 构建与升级验证
+## 打离线包与验收
 
-正式发行版为 `1.0.0`（GitHub 标签 `v1.0.0`，受控离线候选 `1.0.0.0`，Linux amd64），支持全新安装和从正式版 `0.9.0` 及以后版本常规升级，详见 [1.0.0 发行说明](docs/releases/1.0.0.md) 与 [发行包使用说明](docs/发行包使用.md)。上一代安装须先使用 [0.9.0 过渡发行说明](docs/releases/0.9.0.md) 对应的 `v0.9.0` 正式包完成一次性转换并核对遗留记录，再升级至 `1.0.0`；当前程序已移除一次性转换工具，仅提供常规迁移。
+平台处在开发阶段，现在这份就是初版：只有一份建库脚本，没有从旧版本升级的代码。程序启动时遇到不是自己建的库，会拒绝启动，不动里面的数据。
 
 `admin init` 和 `admin reset-password` 的 `--password-file` 都指定一个尚不存在的新输出文件。命令会以 `0600` 创建文件并写入随机口令，拒绝覆盖已有文件和符号链接。重置会吊销该账号的活跃会话。
 
-在 Linux amd64 的干净 Git 仓中使用当前提交和锁定依赖，准备仓外空目录。将 `VERSION` 设为高于已发布 `1.0.0` 的新三段或四段候选号（如 `1.0.1` 或 `1.0.0.1`，切勿重用已发布的 `0.9.0` 或 `1.0.0`）。打包不会创建标签或发布版本。构建会检查前端产物与已提交内容是否一致。程序以提交时间标记构建时间，包内 `REVISION` 和三个程序的 Go VCS 信息指向同一份源码。
+在 Linux amd64 的干净 Git 仓中使用当前提交和锁定依赖，准备仓外空目录。将 `VERSION` 设为三段或四段版本号，不要和已有的标签重复。打包不会创建标签或发布版本。构建会检查前端产物与已提交内容是否一致。程序以提交时间标记构建时间，包内 `REVISION` 和三个程序的 Go VCS 信息指向同一份源码。
 
 ```sh
 npm ci --prefix frontend
 OUT=$(mktemp -d)
-./scripts/package "$OUT" "${VERSION:?请指定高于 1.0.0 的新候选号}"
+./scripts/package "$OUT" "${VERSION:?请指定版本号}"
 (cd "$OUT" && sha256sum -c SHA256SUMS && sha256sum -c "hiops-$VERSION-linux-amd64.tar.gz.sha256")
 ```
 
 发布材料为归档 `hiops-<版本>-linux-amd64.tar.gz`、同名 `.sha256` 文件、`release.json` 和 `SHA256SUMS`。包内 `hiops/MANIFEST.sha256` 校验解包内容。服务端、节点和升级器均支持离线 `version` 和 `--version`。受控升级协议使用四段版本号，三段版本会在末尾补零。
 
-仅对已经确认来源的本地构建做以下隔离验收。将 `TRUSTED_SHA256` 设为经独立渠道确认的候选归档摘要，`BASE_ARCHIVE` 指向已下载的正式 `0.9.0` Linux amd64 原包。脚本从源码仓执行，使用临时 PostgreSQL 16、两个隔离数据库和本机回环端口，覆盖原版初始化、常规迁移、受信候选、损坏拒绝、恢复重试和运行版本核对。
+下面的验收只用于自己刚打的包。`TRUSTED_SHA256` 是另行确认过的归档摘要。脚本从源码仓执行，用临时的 PostgreSQL 16 和本机回环端口，走一遍空库安装、认出候选包、拒绝损坏的包、换程序和核对运行版本。
 
 ```sh
-./scripts/check-platform-upgrade "$OUT/hiops-$VERSION-linux-amd64.tar.gz" "$TRUSTED_SHA256" "${BASE_ARCHIVE:?请提供正式版归档路径}"
+./scripts/check-platform-upgrade "$OUT/hiops-$VERSION-linux-amd64.tar.gz" "$TRUSTED_SHA256"
 ```
 
 ## 备份与恢复

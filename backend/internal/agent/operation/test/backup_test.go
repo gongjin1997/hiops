@@ -21,9 +21,9 @@ func TestSendFileBackupSurvivesRetry(t *testing.T) {
 	defer server.Close()
 	a := newTestAgent(Options{Root: root}, server.URL, server.Client())
 	digest := sha256.Sum256(wanted)
-	work := &agentproto.OperationWork{ID: "target-1", Lease: strings.Repeat("1", 64), Kind: "sendfile", Application: "app", Environment: "zone",
+	work := &agentproto.OperationWork{ID: "target-1", Lease: strings.Repeat("1", 64), Kind: "sendfile", Environment: "zone",
 		Path: "/opt/hiops/files/a.conf", Size: int64(len(wanted)), SHA256: hex.EncodeToString(digest[:]), Mode: 0600, Backup: true, Timeout: 30}
-	file := filepath.Join(root, "exchange", "app", "zone", "a.conf")
+	file := filepath.Join(root, "exchange", "zone", "a.conf")
 	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
 		t.Fatal(err)
 	}

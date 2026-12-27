@@ -39,9 +39,9 @@ func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error 
 			MaxAttempts:  5,
 		},
 		Produce: func(ctx context.Context, db *sql.DB) error {
-			rows, err := db.QueryContext(ctx, `SELECT project_id, id FROM flow_schedules
+			rows, err := db.QueryContext(ctx, `SELECT environment_id, id FROM flow_schedules
 WHERE state='active' AND next_run_at <= clock_timestamp()`+liveScheduleEnvironment+`
-ORDER BY next_run_at ASC, project_id ASC, id ASC LIMIT 200`)
+ORDER BY next_run_at ASC, environment_id ASC, id ASC LIMIT 200`)
 			if err != nil {
 				return err
 			}
@@ -95,8 +95,8 @@ ORDER BY next_run_at ASC, project_id ASC, id ASC LIMIT 200`)
 			Workers:      2,
 		},
 		Produce: func(ctx context.Context, db *sql.DB) error {
-			rows, err := db.QueryContext(ctx, `SELECT project_id, id FROM flow_runs
-WHERE state IN ('running', 'cancelling') ORDER BY project_id, id LIMIT 200`)
+			rows, err := db.QueryContext(ctx, `SELECT environment_id, id FROM flow_runs
+WHERE state IN ('running', 'cancelling') ORDER BY environment_id, id LIMIT 200`)
 			if err != nil {
 				return err
 			}

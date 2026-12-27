@@ -1,5 +1,5 @@
 // 配置文件（页面设计「配置文件」，主从模式）：左栏顶部切换“配置文件”“容器清单”。
-// 配置文件按部署目标分组，右栏是选中文件的内容：标题行右侧用修订下拉切换查看旧修订，内容铺满右栏（PaneFill）。
+// 配置文件按绑定的应用分组，右栏是选中文件的内容：标题行右侧用修订下拉切换查看旧修订，内容铺满右栏（PaneFill）。
 // 第一次保存是 V1，内容变化生成下一修订；保存前显示“当前修改差异”；可以选回旧修订（另存为新修订）。没选文件时打开第一个。
 // 容器清单按服务列出（sections/ContainerManifestsPane.tsx）。
 // 地址：config/files、config/files/{id}（查看旧修订用 ?rev=）；config/files/manifests、config/files/manifests/{服务}。
@@ -17,9 +17,9 @@ import { isApiError } from '@/lib/request/errors'
 import {
   configKeys,
   fileApi,
+  useApplications,
   useConfigFiles,
   useConfigFileVersions,
-  useDeployTargets,
   type ConfigFile,
 } from '../api'
 import { useManifestCluster } from '@/lib/env/manifestCluster'
@@ -159,7 +159,7 @@ function ConfigFileList({
   const navigate = useNavigate()
   const location = useLocation()
   const files = useConfigFiles(env)
-  const targets = useDeployTargets(env)
+  const apps = useApplications(env)
   const [q, setQ] = useState('')
   const [creating, setCreating] = useState(false)
   const all = useMemo(
@@ -169,18 +169,17 @@ function ConfigFileList({
   const selected = all.find((f) => f.id === id)
   usePageCrumbs([selected && { label: selected.name }])
 
-  const targetName = (slug: string) =>
-    targets.data?.environments.find((t) => t.slug === slug)?.name ?? slug
-  const appName = (slug: string) =>
-    targets.data?.applications.find((a) => a.slug === slug)?.name || slug
+  const appName = (slug?: string) =>
+    slug ? apps.data?.find((a) => a.slug === slug)?.name || slug : F.shared
   const groups = useMemo(() => {
     const kw = q.trim().toLowerCase()
     const m = new Map<string, ConfigFile[]>()
     for (const f of all) {
       if (kw && !f.name.toLowerCase().includes(kw)) continue
-      const list = m.get(f.environment) ?? []
+      const app = f.application ?? ''
+      const list = m.get(app) ?? []
       list.push(f)
-      m.set(f.environment, list)
+      m.set(app, list)
     }
     return [...m.entries()].sort(([a], [b]) => a.localeCompare(b))
   }, [all, q])
@@ -226,8 +225,7 @@ function ConfigFileList({
           key={selected.id}
           env={env}
           file={selected}
-          targetName={targetName(selected.environment)}
-          appName={selected.application && appName(selected.application)}
+          appName={appName(selected.application)}
           canWrite={canWrite}
         />
       </ConfirmProvider>
@@ -242,8 +240,8 @@ function ConfigFileList({
             label={F.listLabel}
             head={head}
             search={{ value: q, onChange: setQ, placeholder: F.search }}
-            groups={groups.map(([target, list]) => ({
-              label: targetName(target),
+            groups={groups.map(([app, list]) => ({
+              label: appName(app),
               items: list.map((f) => ({
                 key: f.id,
                 label: f.name,
@@ -267,8 +265,7 @@ function ConfigFileList({
         <CreateFileDrawer
           env={env}
           open={creating}
-          targets={targets.data?.environments ?? []}
-          applications={(targets.data?.applications ?? []).filter((a) => !a.archived)}
+          applications={(apps.data ?? []).filter((a) => !a.archived)}
           onClose={() => setCreating(false)}
           onCreated={(f) => {
             setCreating(false)
@@ -290,14 +287,12 @@ interface EditBase {
 function FileDetail({
   env,
   file,
-  targetName,
   appName,
   canWrite,
 }: {
   env: string
   file: ConfigFile
-  targetName: string
-  appName?: string
+  appName: string
   canWrite: boolean
 }) {
   const [sp, setSp] = useSearchParams()
@@ -485,8 +480,7 @@ function FileDetail({
         >
           <span className="flex flex-wrap items-center gap-2">
             {file.name}
-            <Tag>{targetName}</Tag>
-            {appName && <Tag title={F.application}>{appName}</Tag>}
+            <Tag title={F.application}>{appName}</Tag>
           </span>
         </SectionTitle>
         {versions.error && (
@@ -621,7 +615,6 @@ function FileDetail({
 
 interface NewFile {
   name: string
-  environment: string
   application?: string
   content: string
 }
@@ -631,14 +624,12 @@ type Choice = { slug: string; name: string }
 function CreateFileDrawer({
   env,
   open,
-  targets,
   applications,
   onClose,
   onCreated,
 }: {
   env: string
   open: boolean
-  targets: Choice[]
   applications: Choice[]
   onClose: () => void
   onCreated: (f: ConfigFile) => void
@@ -650,7 +641,6 @@ function CreateFileDrawer({
     (v: NewFile) =>
       fileApi.create(env, {
         name: v.name.trim(),
-        environment: v.environment,
         ...(v.application ? { application: v.application } : {}),
         content: v.content,
       }),
@@ -699,13 +689,6 @@ function CreateFileDrawer({
         >
           <Input placeholder={F.namePlaceholder} maxLength={128} autoFocus spellCheck={false} />
         </Form.Item>
-        <Form.Item
-          name="environment"
-          label={F.target}
-          rules={[{ required: true, message: F.targetRequired }]}
-        >
-          <Select options={targets.map((t) => ({ value: t.slug, label: t.name || t.slug }))} />
-        </Form.Item>
         <Form.Item name="application" label={F.application} extra={F.applicationHint}>
           <Select
             clearable
@@ -713,7 +696,7 @@ function CreateFileDrawer({
             placeholder={F.applicationAny}
             options={applications.map((a) => ({
               value: a.slug,
-              label: a.name ? F.targetOption(a.name, a.slug) : a.slug,
+              label: a.name ? F.appOption(a.name, a.slug) : a.slug,
             }))}
           />
         </Form.Item>

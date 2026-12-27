@@ -453,7 +453,7 @@ func defaultTagDescriptions() map[string]string {
 	return map[string]string{
 		"auth":        "认证、会话与个人账号",
 		"system":      "系统管理（用户、集成、升级、环境）",
-		"environment": "环境设置、成员、目标与策略",
+		"environment": "环境设置、成员与维护",
 		"delivery":    "交付工程、产品版本、规划、预检、台账与验收",
 		"deploy":      "应用部署模板、组件、运行组与堆栈",
 		"release":     "软件发布与制品",

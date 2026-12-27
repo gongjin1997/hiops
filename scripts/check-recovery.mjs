@@ -125,7 +125,6 @@ try {
     flow = p + "/workflows";
   const node = await req(p + "/nodes", "POST", {
     name: "recover-node-" + tag,
-    environment: "staging",
     address: "127.0.0.1",
   });
   const tokenFile = join(tokenDir, "agent.token");
@@ -145,7 +144,6 @@ try {
   const art = await req(p + "/artifacts", "POST", form);
   const cfg = await req(p + "/configs", "POST", {
     name: "recover-cfg-" + tag,
-    environment: "staging",
     content: JSON.stringify({ environment: "staging", logLevel: "info" }),
   });
 
@@ -161,7 +159,6 @@ try {
           release: {
             name: "故障恢复部署 " + tag,
             application: "recover-" + tag,
-            environment: "staging",
             artifactId: art.id,
             configVersionId: cfg.versionId,
             nodeIds: [node.id],
@@ -197,8 +194,7 @@ try {
   await until(async () => (await fetch(base + "/readyz")).ok);
   assert.equal((await req(flow + "/runs", "POST", body, key)).id, r.id);
   await req("/login", "POST", { username: "admin", password: pw });
-  await req(flow + "/runs/" + r.id + "/actions", "POST", {
-    action: "approve",
+  await req(flow + "/runs/" + r.id + "/actions/approve", "POST", {
     key: "review",
     reason: "已核对恢复点、软件版本与目标环境",
   });

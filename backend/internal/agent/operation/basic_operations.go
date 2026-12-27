@@ -151,7 +151,7 @@ func DecodeBasicOperationClaim(reader io.Reader) (*agentproto.OperationWork, err
 				if w.Kind != agentproto.ScopedCollectionKind {
 					return nil, errCollectionScope
 				}
-			case "id", "lease", "kind", "application", "environment", "user", "path", "timeout":
+			case "id", "lease", "kind", "environment", "user", "path", "timeout":
 			default:
 				return nil, errCollectionScope
 			}
@@ -258,7 +258,7 @@ func (a *Runner) exchangeLocation() (prefix, base string, err error) {
 }
 
 func (a *Runner) basicExchange(w *agentproto.OperationWork) (*os.Root, string, error) {
-	if !transport.SafeComponent(w.Application, 128) || !transport.SafeComponent(w.Environment, 128) || !agentproto.ValidOperationPath(w.Path) {
+	if !transport.SafeComponent(w.Environment, 128) || !agentproto.ValidOperationPath(w.Path) {
 		return nil, "", basicFileError("环境或节点文件路径无效")
 	}
 	prefix, base, err := a.exchangeLocation()
@@ -279,11 +279,10 @@ func (a *Runner) basicExchange(w *agentproto.OperationWork) (*os.Root, string, e
 		return nil, "", e
 	}
 	defer store.Close()
-	scope := filepath.Join(w.Application, w.Environment)
-	if e = store.MkdirAll(scope, 0700); e != nil {
+	if e = store.MkdirAll(w.Environment, 0700); e != nil {
 		return nil, "", e
 	}
-	sub, e := store.OpenRoot(scope)
+	sub, e := store.OpenRoot(w.Environment)
 	return sub, filepath.FromSlash(strings.TrimPrefix(w.Path, prefix+"/")), e
 }
 

@@ -14,7 +14,7 @@ import (
 	"hiops/internal/store"
 )
 
-const enrollmentRecordColumns = `id,node_id,node_name,node_address,node_environment,
+const enrollmentRecordColumns = `id,node_id,node_name,node_address,
  CASE WHEN status IN ('issued','claimed') AND expires_at<=clock_timestamp() THEN 'expired' ELSE status END,expires_at`
 
 type storedNodeEnrollment struct {
@@ -28,7 +28,7 @@ type storedNodeEnrollment struct {
 
 func scanEnrollmentRecord(row release.CatalogScanner) (agentproto.EnrollRecord, error) {
 	var r agentproto.EnrollRecord
-	err := row.Scan(&r.ID, &r.NodeID, &r.Name, &r.Address, &r.Environment, &r.Status, &r.ExpiresAt)
+	err := row.Scan(&r.ID, &r.NodeID, &r.Name, &r.Address, &r.Status, &r.ExpiresAt)
 	return r, err
 }
 
@@ -37,7 +37,7 @@ func (s *Service) listNodeEnrollments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+enrollmentRecordColumns+` FROM node_enrollments
- WHERE project_id=$1 ORDER BY created_at DESC,id LIMIT 200`, r.PathValue("project"))
+ WHERE environment_id=$1 ORDER BY created_at DESC,id LIMIT 200`, r.PathValue("environment"))
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -64,7 +64,7 @@ func (s *Service) getNodeEnrollment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record, err := scanEnrollmentRecord(s.DB.QueryRowContext(r.Context(), `SELECT `+enrollmentRecordColumns+`
- FROM node_enrollments WHERE project_id=$1 AND id=$2`, r.PathValue("project"), r.PathValue("id")))
+ FROM node_enrollments WHERE environment_id=$1 AND id=$2`, r.PathValue("environment"), r.PathValue("id")))
 	if errors.Is(err, sql.ErrNoRows) {
 		err = &httpx.ReleaseError{Status: 404, Message: "当前环境不存在该首次接入票据"}
 	}
@@ -89,7 +89,7 @@ func (s *Service) revokeNodeEnrollment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) revokeEnrollment(r *http.Request, actor string) (agentproto.EnrollRecord, error) {
-	ctx, project, id := r.Context(), r.PathValue("project"), r.PathValue("id")
+	ctx, project, id := r.Context(), r.PathValue("environment"), r.PathValue("id")
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return agentproto.EnrollRecord{}, err
@@ -102,7 +102,7 @@ func (s *Service) revokeEnrollment(r *http.Request, actor string) (agentproto.En
 		return agentproto.EnrollRecord{}, err
 	}
 	record, err := scanEnrollmentRecord(tx.QueryRowContext(ctx, `SELECT `+enrollmentRecordColumns+`
- FROM node_enrollments WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id))
+ FROM node_enrollments WHERE environment_id=$1 AND id=$2 FOR UPDATE`, project, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return record, &httpx.ReleaseError{Status: 404, Message: "当前环境不存在该首次接入票据"}
 	}
@@ -177,7 +177,7 @@ func (s *Service) completeEnrollment(r *http.Request, id, name, address, agentSH
 	}
 	ctx := r.Context()
 	var project, actor, nodeID, expected string
-	err := s.DB.QueryRowContext(ctx, `SELECT project_id,actor,node_id,
+	err := s.DB.QueryRowContext(ctx, `SELECT environment_id,actor,node_id,
  CASE WHEN $2 THEN coalesce(credential_hash,'') ELSE token_hash END
  FROM node_enrollments WHERE id=$1`, id, observe).Scan(&project, &actor, &nodeID, &expected)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (!enrollmentHashEqual(expected, token) || observe && presentedNode != nodeID) {
@@ -262,13 +262,13 @@ func (s *Service) completeEnrollment(r *http.Request, id, name, address, agentSH
 func loadLockedEnrollment(ctx context.Context, tx *sql.Tx, project, id string) (storedNodeEnrollment, error) {
 	var record storedNodeEnrollment
 	record.binding.project = project
-	err := tx.QueryRowContext(ctx, `SELECT id,node_id,node_name,node_address,node_environment,status,expires_at,
- actor,actor_version,membership_version,project_revision,target_revision,node_version,
+	err := tx.QueryRowContext(ctx, `SELECT id,node_id,node_name,node_address,status,expires_at,
+ actor,actor_version,membership_version,project_revision,node_version,
  token_hash,agent_sha256,coalesce(credential_hash,''),expires_at<=clock_timestamp()
- FROM node_enrollments WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).
-		Scan(&record.ID, &record.NodeID, &record.Name, &record.Address, &record.Environment, &record.Status, &record.ExpiresAt,
+ FROM node_enrollments WHERE environment_id=$1 AND id=$2 FOR UPDATE`, project, id).
+		Scan(&record.ID, &record.NodeID, &record.Name, &record.Address, &record.Status, &record.ExpiresAt,
 			&record.binding.actor, &record.binding.actorVersion, &record.binding.membershipVersion, &record.binding.projectRevision,
-			&record.binding.targetRevision, &record.binding.nodeVersion, &record.tokenHash,
+			&record.binding.nodeVersion, &record.tokenHash,
 			&record.agentSHA256, &record.credential, &record.expired)
 	return record, err
 }
@@ -284,12 +284,12 @@ func (s *Service) revalidateEnrollment(ctx context.Context, tx *sql.Tx, record s
 	if record.Status != "online" && (current.actorVersion != binding.actorVersion || current.membershipVersion != binding.membershipVersion) {
 		return enrollmentNode{}, &httpx.ReleaseError{Status: 403, Message: "签发账号或环境授权已经变更"}
 	}
-	_, projectRevision, targetRevision, err := resolveEnrollmentEnvironment(ctx, tx, binding.project, record.Environment)
+	projectRevision, err := lockEnvironmentRevision(ctx, tx, binding.project)
 	if err != nil {
 		return enrollmentNode{}, err
 	}
-	if record.Status != "online" && (projectRevision != binding.projectRevision || targetRevision != binding.targetRevision) {
-		return enrollmentNode{}, &httpx.ReleaseError{Status: 409, Message: "签发绑定的环境或部署目标已经变更"}
+	if record.Status != "online" && projectRevision != binding.projectRevision {
+		return enrollmentNode{}, &httpx.ReleaseError{Status: 409, Message: "签发绑定的环境设置已经变更"}
 	}
 	nodes, err := matchingEnrollmentNodes(ctx, tx, binding.project, record.Name, record.Address)
 	if err != nil {
@@ -300,7 +300,7 @@ func (s *Service) revalidateEnrollment(ctx context.Context, tx *sql.Tx, record s
 	}
 	node := nodes[0]
 	if node.id != record.NodeID || node.name != record.Name || node.address != record.Address ||
-		node.environment != record.Environment || node.disabled || node.retired {
+		node.disabled || node.retired {
 		return enrollmentNode{}, &httpx.ReleaseError{Status: 409, Message: "签发绑定的节点属性或状态已经变更"}
 	}
 	if record.Status == "online" {

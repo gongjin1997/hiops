@@ -174,7 +174,7 @@ func w05WaitSync(t *testing.T, db *sql.DB, envID string, nodes, digests []string
 		okAll := true
 		for _, node := range nodes {
 			var raw []byte
-			err := db.QueryRow(`SELECT synced_digests FROM ops_node_script_sync WHERE project_id=$1 AND node_name=$2`, envID, node).Scan(&raw)
+			err := db.QueryRow(`SELECT synced_digests FROM ops_node_script_sync WHERE environment_id=$1 AND node_name=$2`, envID, node).Scan(&raw)
 			if err != nil {
 				okAll = false
 				break
@@ -639,8 +639,8 @@ spec:
 	tDB := hTamper.EnvDB()
 	tEnvBase := "/api/v1/environments/" + hTamper.EnvID
 	tBase := tEnvBase + "/deploy"
-	writeFixture(t, hTamper.DB, `INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen)
-		VALUES('w05-t-node',$1,'t-node-1','192.0.2.71','staging','w05-tok-hash',now())`, hTamper.EnvID)
+	writeFixture(t, hTamper.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
+		VALUES('w05-t-node',$1,'t-node-1','192.0.2.71','w05-tok-hash',now())`, hTamper.EnvID)
 	var tCopyScript ops.ScriptRecord
 	hTamper.API(http.MethodPost, tEnvBase+"/ops/scripts", stepMap{
 		"scriptName":  "w05-tamper-copy",
@@ -648,7 +648,7 @@ spec:
 		"content":     compiledCopy,
 		"executeUser": execUser,
 	}, http.StatusCreated, &tCopyScript)
-	writeFixture(t, tDB, `INSERT INTO ops_node_script_sync(project_id,node_id,node_name,synced_revision,synced_digests,synced_at)
+	writeFixture(t, tDB, `INSERT INTO ops_node_script_sync(environment_id,node_id,node_name,synced_revision,synced_digests,synced_at)
 		VALUES($1,'w05-t-node','t-node-1',$2,jsonb_build_array(lower($3)),now())`, hTamper.EnvID, tCopyScript.Revision, tCopyScript.Digest)
 	var tCopyTpl deployapi.TemplateRecord
 	hTamper.API(http.MethodPost, tBase+"/templates", stepMap{
@@ -664,18 +664,14 @@ spec:
 	}, http.StatusCreated, &tCopyTpl)
 	var tStack deployapi.StackRecord
 	hTamper.API(http.MethodPost, tBase+"/stacks", stepMap{"templateId": tCopyTpl.ID}, http.StatusAccepted, &tStack)
-	// Layer 1: the table refuses a target that lost its node but kept the credential.
-	if _, err := tDB.Exec(`UPDATE ops_basic_targets SET node_id=NULL WHERE node_name='t-node-1'`); err == nil {
-		t.Fatal("expected basic_target_node_identity to reject a target without a node")
-	}
-	// Layer 2: a row the table accepts, marked successful without any node, is still
+	// A row marked successful for a node that is not the one it was given to is
 	// refused by hostaction.Query and never counts as success.
-	writeFixture(t, tDB, `UPDATE ops_basic_targets SET node_id=NULL, credential_hash=NULL, lease_hash=NULL, status='success', finished_at=now(), receipt='{"success":true,"message":"spoofed"}' WHERE node_name='t-node-1'`)
+	writeFixture(t, tDB, `UPDATE ops_basic_targets SET node_id='other', status='success', finished_at=now(), receipt='{"success":true,"message":"spoofed"}' WHERE node_name='t-node-1'`)
 	tFinal := w05WaitStack(t, hTamper, tBase, tStack.ID, 10*time.Second)
 	if tFinal.Status != execution.StatusFailed {
 		t.Fatalf("tampered host-action expected failed, got %s", tFinal.Status)
 	}
-	t.Log("W05 Part 3B passed: a host without an agent is refused; DB CHECK constraint + hostaction.Query both reject a target without its node")
+	t.Log("W05 Part 3B passed: a host without an agent is refused; hostaction.Query rejects a target moved to another node")
 
 	// =========================================================================
 	// PART 3C: Unified execution_adapter guards (CMDB retired, duplicate active
@@ -735,26 +731,7 @@ spec:
 	}
 	writeFixture(t, db, `DELETE FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='cmdb-ret-n2'`)
 
-	// 3C-2. Duplicate active node_agents for the same host name must fail closed for script & sendFile (no ORDER BY id LIMIT 1 pick).
-	writeFixture(t, h.DB, `INSERT INTO env_targets(project_id,slug,name,protected) VALUES($1,'w05-dup-env','W05重复校验',false) ON CONFLICT DO NOTHING`, h.EnvID)
-	writeFixture(t, h.DB, `INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen)
-		VALUES('w05-dup-n2',$1,$2,'192.0.2.99','w05-dup-env','w05-dup-hash',now())`, h.EnvID, node2)
-	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_basic_targets`)
-	for _, tpl := range []deployapi.TemplateRecord{n2ScriptTpl, n2FileTpl} {
-		var st deployapi.StackRecord
-		h.API(http.MethodPost, base+"/stacks", stepMap{"templateId": tpl.ID}, http.StatusAccepted, &st)
-		fin := w05WaitStack(t, h, base, st.ID, 10*time.Second)
-		if fin.Status != execution.StatusFailed {
-			t.Fatalf("duplicate active node_agents %s expected failed, got %s", tpl.Name, fin.Status)
-		}
-	}
-	if w05CountTable(t, db, `SELECT count(*) FROM ops_basic_targets`) != targetsBefore {
-		t.Fatal("duplicate active node_agents dispatched ops_basic_targets")
-	}
-	writeFixture(t, h.DB, `DELETE FROM node_agents WHERE id='w05-dup-n2'`)
-	writeFixture(t, h.DB, `DELETE FROM env_targets WHERE project_id=$1 AND slug='w05-dup-env'`, h.EnvID)
-
-	// 3C-3. Script risk rules (config_dictionaries.script_risk_patterns) block BOTH hostaction (422) AND script (dispatch fail-closed).
+	// 3C-2. Script risk rules (config_dictionaries.script_risk_patterns) block BOTH hostaction (422) AND script (dispatch fail-closed).
 	var riskyScript ops.ScriptRecord
 	h.API(http.MethodPost, envBase+"/ops/scripts", stepMap{
 		"scriptName":  "w05-risky-script",

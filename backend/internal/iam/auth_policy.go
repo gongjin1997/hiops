@@ -33,12 +33,6 @@ const (
 	lockoutDuration              = 15 * time.Minute
 )
 
-// MFASecurityHardeningSchema adds monotonic TOTP time-step tracking to prevent
-// OTP replay within the ±1 validation window (P4-02 audit fix, Migration v124).
-const MFASecurityHardeningSchema = `
-ALTER TABLE iam_mfa ADD COLUMN IF NOT EXISTS last_used_step bigint NOT NULL DEFAULT 0;
-`
-
 // AuthSettings represents platform-wide authentication security settings (方案 7.2).
 type AuthSettings struct {
 	EnforceAdminMFA       bool `json:"enforceAdminMfa"`
@@ -144,7 +138,7 @@ func (s *Service) openSecret(owner string, ciphertext []byte) ([]byte, error) {
 	if err := keyring.ValidateRequiredCredentialKey(s.CredentialKey); err != nil {
 		return nil, err
 	}
-	return keyring.OpenBytesWithLegacyNoAAD(s.CredentialKey, owner, ciphertext)
+	return keyring.OpenBytes(s.CredentialKey, owner, ciphertext)
 }
 
 func clientIP(r *http.Request) string {

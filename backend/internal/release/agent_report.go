@@ -12,15 +12,6 @@ import (
 	"hiops/internal/httpx"
 )
 
-// No backfill: a prior heartbeat, enrollment binary or release installation
-// cannot establish which Agent build actually sent a request.
-const AgentReportSchema = `ALTER TABLE node_agents
- ADD COLUMN IF NOT EXISTS reported_version text,
- ADD COLUMN IF NOT EXISTS reported_revision text,
- ADD COLUMN IF NOT EXISTS poll_protocol text,
- ADD COLUMN IF NOT EXISTS poll_observed_at timestamptz,
- ADD COLUMN IF NOT EXISTS last_legacy_poll_at timestamptz;`
-
 type AgentRuntimeReport struct {
 	EnvID      string     `json:"envId" label:"环境编号"`
 	NodeID     string     `json:"nodeId" label:"节点编号"`
@@ -59,12 +50,12 @@ func (s *Service) agentRuntimeReport(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	out := AgentRuntimeReport{EnvID: r.PathValue("project"), NodeID: r.PathValue("node")}
+	out := AgentRuntimeReport{EnvID: r.PathValue("environment"), NodeID: r.PathValue("node")}
 	var disabled, fresh bool
 	err := s.DB.QueryRowContext(r.Context(), `SELECT coalesce(reported_version,''),coalesce(reported_revision,''),
  poll_observed_at,disabled_at IS NOT NULL OR `+hostref.NodeRetired("n")+` OR token_hash='',
  coalesce(poll_observed_at>statement_timestamp()-`+agentproto.OnlineWindowSQL+` AND last_seen>=poll_observed_at AND last_seen<=statement_timestamp(),false)
- FROM node_agents n WHERE project_id=$1 AND id=$2`, out.EnvID, out.NodeID).Scan(&out.Version, &out.Revision, &out.ObservedAt, &disabled, &fresh)
+ FROM node_agents n WHERE environment_id=$1 AND id=$2`, out.EnvID, out.NodeID).Scan(&out.Version, &out.Revision, &out.ObservedAt, &disabled, &fresh)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "当前环境未登记此节点")
 		return

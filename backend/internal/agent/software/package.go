@@ -68,7 +68,7 @@ func (a *Manager) SoftwarePolicyFor(w *transport.Work) (*SoftwarePackagePolicy, 
 	if w.PackageFormat == "" {
 		return nil, nil
 	}
-	policy, ok := a.Policies()[ServiceKey{w.Application, w.Environment}]
+	policy, ok := a.Policies()[w.Application]
 	if !ok || policy.Package == nil || policy.Package.Format != w.PackageFormat ||
 		!serviceUnitPattern.MatchString(policy.Unit) || validateSoftwarePackagePolicy(policy.Package) != nil {
 		return nil, ErrSoftwarePolicy

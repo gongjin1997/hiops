@@ -18,7 +18,7 @@ import (
 	"hiops/internal/store"
 )
 
-const referencesPath = "/environments/{project}/ops/scripts/{scriptId}/template-references"
+const referencesPath = "/environments/{environment}/ops/scripts/{scriptId}/template-references"
 
 type ScriptTemplateReference struct {
 	TemplateID      string   `json:"templateId" label:"模板编号" required:"true"`
@@ -62,7 +62,7 @@ func (q referenceQuery) cursor(id, v, stamp string) string {
 }
 
 func parseReferenceQuery(w http.ResponseWriter, r *http.Request, a httpx.Actor, app string) (referenceQuery, bool) {
-	q := referenceQuery{env: r.PathValue("project"), app: app, script: r.PathValue("scriptId")}
+	q := referenceQuery{env: r.PathValue("environment"), app: app, script: r.PathValue("scriptId")}
 	bad := func(field string) (referenceQuery, bool) {
 		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "脚本引用查询参数无效", map[string]any{"field": field})
 		return q, false
@@ -124,11 +124,7 @@ func (q referenceQuery) authorized(w http.ResponseWriter, ctx context.Context, t
 		}
 	}
 	var bound bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages e JOIN pg_namespace n ON n.nspname=e.namespace
-       WHERE e.environment_id=$1 AND e.namespace=current_schema() AND
-       (SELECT count(*) FROM pg_class WHERE relnamespace=n.oid AND oid IN
-        (to_regclass('ops_scripts'),to_regclass('deploy_templates'),to_regclass('deploy_template_versions'),
-         to_regclass('deploy_template_stack_commands'),to_regclass('deploy_template_stack_checks')))=5)`, q.env).Scan(&bound)
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, q.env).Scan(&bound)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return false
@@ -221,8 +217,7 @@ func (q referenceQuery) read(w http.ResponseWriter, ctx context.Context, tx *sql
 func RegisterReferences(reg func(httpx.RouteSpec, http.HandlerFunc),
 	auth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool),
 	open func(context.Context, string) (*sql.DB, string, error), history History) {
-	spec := httpx.RouteSpec{Method: "GET", Pattern: referencesPath, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "ops", OperationID: "listOpsScriptTemplateReferences", Summary: "查询直接引用脚本的普通模板版本", Response: ScriptTemplateReferences{}}
+	spec := httpx.RouteSpec{Method: "GET", Pattern: referencesPath, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "listOpsScriptTemplateReferences", Summary: "查询直接引用脚本的普通模板版本", Response: ScriptTemplateReferences{}}
 	reg(spec, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		a, ok := auth(w, r, "viewer")
@@ -230,7 +225,7 @@ func RegisterReferences(reg func(httpx.RouteSpec, http.HandlerFunc),
 			return
 		}
 		ctx := r.Context()
-		db, app, err := open(ctx, r.PathValue("project"))
+		db, app, err := open(ctx, r.PathValue("environment"))
 		if err != nil || db == nil || strings.TrimSpace(app) == "" {
 			httpx.InternalError(w, err)
 			return

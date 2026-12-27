@@ -19,8 +19,8 @@ import (
 
 func setupSchedulerDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db := testkit.Postgres(t)
-	if _, err := db.Exec(scheduler.Schema + `CREATE TABLE test_results (task bigint NOT NULL, worker text NOT NULL);`); err != nil {
+	db := testkit.Platform(t)
+	if _, err := db.Exec(`CREATE TABLE test_results (task bigint NOT NULL, worker text NOT NULL);`); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -515,7 +515,7 @@ func TestEnvPollerPrunesOlderDoneRows(t *testing.T) {
 		t.Fatalf("expected 5 poll executions, got processed=%d runs=%d", processed, runs.Load())
 	}
 	var doneCount int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM scheduler_tasks WHERE kind='test.poller' AND env='main' AND state='done'`).Scan(&doneCount); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM scheduler_tasks WHERE kind='test.poller' AND environment_id='main' AND state='done'`).Scan(&doneCount); err != nil {
 		t.Fatal(err)
 	}
 	if doneCount != 1 {
@@ -524,15 +524,7 @@ func TestEnvPollerPrunesOlderDoneRows(t *testing.T) {
 }
 
 func TestIdleWorkersWakeOnNewWorkNotice(t *testing.T) {
-	dsn := testkit.PostgresDSN(t)
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.Exec(scheduler.Schema); err != nil {
-		t.Fatal(err)
-	}
+	db, dsn := testkit.PlatformDSN(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
@@ -665,18 +657,14 @@ func TestNextIdleWaitBacksOffOnlyWithNotices(t *testing.T) {
 }
 
 func TestEnvPollerReadyQueryPostgres(t *testing.T) {
-	dsn := testkit.PostgresDSN(t)
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db, dsn := testkit.PlatformDSN(t)
+	var err error
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	const kind = "test.batch.ready"
-	if _, err := db.ExecContext(ctx, scheduler.Schema+`
-  ALTER TABLE scheduler_tasks ADD CHECK(env<>'reject');
-  INSERT INTO scheduler_tasks(kind,env,dedupe_key,state,run_after,lease_until)
+	if _, err := db.ExecContext(ctx, `
+  ALTER TABLE scheduler_tasks ADD CHECK(environment_id<>'reject');
+  INSERT INTO scheduler_tasks(kind,environment_id,dedupe_key,state,run_after,lease_until)
    SELECT 'test.batch.ready',s,'poll:'||s,s,now()+interval '1 day',now()+interval '1 day'
    FROM unnest(ARRAY['queued','running','reconcile']) s`); err != nil {
 		t.Fatal(err)

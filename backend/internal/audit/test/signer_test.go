@@ -69,15 +69,7 @@ func TestAuditSignerRotationVerifiesOldAndNewRecordsByKeyID(t *testing.T) {
 		}
 	}
 
-	// 1. Pre-rotation legacy record (sign_key_id="") signed with k1.
-	eLegacy := mkEntry("admin.legacy")
-	canonLegacy := auditpkg.CanonicalAuditPayload("platform", "", eLegacy.OccurredAt, eLegacy.ActorType, eLegacy.ActorID,
-		eLegacy.Action, eLegacy.ResourceType, eLegacy.ResourceID, eLegacy.Outcome, eLegacy.SourceIP, eLegacy.RequestID, []byte(`{"step":"admin.legacy"}`))
-	eLegacy.Signature = signerK1.Sign(canonLegacy)
-	eLegacy.SignAlgorithm = "HmacSHA256"
-	eLegacy.SignKeyID = ""
-
-	// 2. Record signed with explicit key id k1.
+	// 1. Record signed with explicit key id k1.
 	eK1 := mkEntry("admin.k1")
 	canonK1 := auditpkg.CanonicalAuditPayload("platform", "", eK1.OccurredAt, eK1.ActorType, eK1.ActorID,
 		eK1.Action, eK1.ResourceType, eK1.ResourceID, eK1.Outcome, eK1.SourceIP, eK1.RequestID, []byte(`{"step":"admin.k1"}`))
@@ -85,8 +77,8 @@ func TestAuditSignerRotationVerifiesOldAndNewRecordsByKeyID(t *testing.T) {
 	eK1.SignAlgorithm = "HmacSHA256"
 	eK1.SignKeyID = signerK1.ActiveKeyID()
 
-	// 3. Rotate to k2 while retaining k1 as legacy verification key.
-	spec := `{"active":"k2","legacy":"k1","keys":{"k1":"audit-hmac-secret-k1","k2":"audit-hmac-secret-k2"}}`
+	// 2. Rotate to k2 while keeping k1 for verification.
+	spec := `{"active":"k2","keys":{"k1":"audit-hmac-secret-k1","k2":"audit-hmac-secret-k2"}}`
 	signerRotated, err := auditpkg.ParseAuditSigner(spec, false, "")
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +87,7 @@ func TestAuditSignerRotationVerifiesOldAndNewRecordsByKeyID(t *testing.T) {
 		t.Fatalf("expected active key id k2, got %q", signerRotated.ActiveKeyID())
 	}
 
-	// 4. New record signed with k2.
+	// 3. New record signed with k2.
 	eK2 := mkEntry("admin.k2")
 	canonK2 := auditpkg.CanonicalAuditPayload("platform", "", eK2.OccurredAt, eK2.ActorType, eK2.ActorID,
 		eK2.Action, eK2.ResourceType, eK2.ResourceID, eK2.Outcome, eK2.SourceIP, eK2.RequestID, []byte(`{"step":"admin.k2"}`))
@@ -103,11 +95,10 @@ func TestAuditSignerRotationVerifiesOldAndNewRecordsByKeyID(t *testing.T) {
 	eK2.SignAlgorithm = "HmacSHA256"
 	eK2.SignKeyID = signerRotated.ActiveKeyID()
 
-	// All three verify as "verified" under rotated keyring.
+	// Both verify as "verified" under rotated keyring.
 	for name, entry := range map[string]auditpkg.UnifiedAuditEntry{
-		"legacy_empty_key_id": eLegacy,
-		"explicit_k1":         eK1,
-		"new_k2":              eK2,
+		"explicit_k1": eK1,
+		"new_k2":      eK2,
 	} {
 		if got := auditpkg.VerifyEntryStatusWithSigner("platform", entry, signerRotated); got != auditpkg.VerifyStatusVerified {
 			t.Fatalf("%s: expected verified, got %q", name, got)

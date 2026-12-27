@@ -171,7 +171,7 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 		return DeliveryPlan{}, err
 	}
 	if err := writePlanRows(ctx, tx, len(old)-len(kept), `DELETE FROM delivery_v2_plan_items
- WHERE project_id=$1 AND env_id=$2 AND execution_status NOT IN ('succeeded','succeeded_with_warnings')`, projectID, envID); err != nil {
+ WHERE project_id=$1 AND environment_id=$2 AND execution_status NOT IN ('succeeded','succeeded_with_warnings')`, projectID, envID); err != nil {
 		return DeliveryPlan{}, planWriteError()
 	}
 	if err := insertPlanItems(ctx, tx, p, items[len(kept):]); err != nil {
@@ -180,7 +180,7 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, plan_frozen=false, current_step=$4, target_version_id=$5, target_version=$6,
      plan_digest=$7, force_reinstall_services=$8, execution_run_id='', verify_run_id='', param_snapshot_id=$9, updated_at=now()
- WHERE env_id=$1 AND id=$2`, envID, projectID, StatusPlanned, p.CurrentStep, p.TargetVersionID, p.TargetVersion, p.PlanDigest, forceJSON, p.ParamSnapshotID); err != nil {
+ WHERE environment_id=$1 AND id=$2`, envID, projectID, StatusPlanned, p.CurrentStep, p.TargetVersionID, p.TargetVersion, p.PlanDigest, forceJSON, p.ParamSnapshotID); err != nil {
 		return DeliveryPlan{}, planWriteError()
 	}
 	execCount, skipCount := countPlanActions(items)
@@ -234,7 +234,7 @@ func insertPlanItems(ctx context.Context, tx *sql.Tx, p Project, items []PlanIte
 		return nil
 	}
 	stmt, err := tx.PrepareContext(ctx, pq.CopyIn("delivery_v2_plan_items",
-		"id", "project_id", "env_id", "seq", "service_name", "target_key", "target_kind", "action", "reinstall", "diff_categories",
+		"id", "project_id", "environment_id", "seq", "service_name", "target_key", "target_kind", "action", "reinstall", "diff_categories",
 		"from_version", "to_version", "to_version_id", "tier", "depends_on", "deploy_mode", "template_ref", "script_name",
 		"manifest_revision_id", "render_digest", "artifact_ref", "artifact_digest", "replicas", "spec", "execution_status",
 		"check_status", "reason", "template_version", "plan_issue", "rollback_timeout_seconds"))

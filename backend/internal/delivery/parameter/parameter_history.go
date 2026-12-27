@@ -68,7 +68,7 @@ func InsertHistoryTx(ctx context.Context, tx *sql.Tx, items []ParamHistoryItem) 
 		return err
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO delivery_param_history(
- id,env_id,category,scope,service_name,param_key,action,old_value,new_value,sensitive,description,actor_id,actor_name,created_at)
+ id,environment_id,category,scope,service_name,param_key,action,old_value,new_value,sensitive,description,actor_id,actor_name,created_at)
  SELECT id,"envId",category,scope,coalesce("serviceName",''),"paramKey",action,coalesce("oldValue",''),
  coalesce("newValue",''),sensitive,coalesce(description,''),coalesce("actorId",''),coalesce("actorName",''),clock_timestamp()
  FROM jsonb_to_recordset($1::jsonb) AS p(id text,"envId" text,category text,scope text,"serviceName" text,"paramKey" text,

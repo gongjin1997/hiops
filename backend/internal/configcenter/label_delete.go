@@ -27,7 +27,7 @@ func (a V1API) handleDeleteLabel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	env, id := r.PathValue("project"), strings.TrimSpace(r.PathValue("id"))
+	env, id := r.PathValue("environment"), strings.TrimSpace(r.PathValue("id"))
 	db, app, err := a.OpenEnvDB(ctx, env)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -115,9 +115,9 @@ func moveConfigItems(ctx context.Context, tx *sql.Tx, app, env, label, actor str
 	}
 	// One insert for all moved items. The UPDATE holds their row locks, so
 	// revision numbering follows the same rule as handleUpsertItem.
-	_, err = tx.ExecContext(ctx, `INSERT INTO config_item_histories(project_id,conf_id,environment,tag,revision,body,actor)
- SELECT $1, m.id,$1,'default',
- coalesce((SELECT max(h.revision) FROM config_item_histories h WHERE h.project_id=$1 AND h.conf_id=m.id),0)+1,
+	_, err = tx.ExecContext(ctx, `INSERT INTO config_item_histories(environment_id,conf_id,revision,body,actor)
+ SELECT $1, m.id,
+ coalesce((SELECT max(h.revision) FROM config_item_histories h WHERE h.environment_id=$1 AND h.conf_id=m.id),0)+1,
  m.body::jsonb,$2 FROM unnest($3::text[],$4::text[]) m(id,body)`, env, actor, pq.Array(ids), pq.Array(bodies))
 	return len(ids), err
 }

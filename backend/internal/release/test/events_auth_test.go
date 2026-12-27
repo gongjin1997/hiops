@@ -86,9 +86,8 @@ func newEventsAuthHarness(t *testing.T) *eventsAuthHarness {
 
 	// Create peer environment envB.
 	resp, raw := h.doClient(h.adminCli, http.MethodPost, "/api/v1/system/environments", map[string]any{
-		"name":          "事件鉴权隔离环境B",
-		"class":         "staging",
-		"defaultTarget": "staging",
+		"name":  "事件鉴权隔离环境B",
+		"class": "staging",
 	}, nil)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create envB failed: %d %s", resp.StatusCode, string(raw))
@@ -256,9 +255,8 @@ func (h *eventsAuthHarness) createPAT(cli *http.Client, name string) (rawToken, 
 func (h *eventsAuthHarness) seedRelease(envID, appName, idemKey string, addProgress bool) string {
 	h.t.Helper()
 	nodeResp, nodeRaw := h.doClient(h.adminCli, http.MethodPost, "/api/v1/environments/"+envID+"/nodes", map[string]any{
-		"name":        "node-" + idemKey,
-		"environment": "staging",
-		"address":     "192.0.2.77",
+		"name":    "node-" + idemKey,
+		"address": "192.0.2.77",
 	}, nil)
 	if nodeResp.StatusCode != http.StatusCreated {
 		h.t.Fatalf("register node %s failed: %d %s", idemKey, nodeResp.StatusCode, string(nodeRaw))
@@ -302,9 +300,8 @@ func (h *eventsAuthHarness) seedRelease(envID, appName, idemKey string, addProgr
 	_ = json.Unmarshal(artRaw, &art)
 
 	cfgResp, cfgRaw := h.doClient(h.adminCli, http.MethodPost, "/api/v1/environments/"+envID+"/configs", map[string]any{
-		"name":        "cfg-" + idemKey,
-		"environment": "staging",
-		"content":     "KEY=" + idemKey + "\n",
+		"name":    "cfg-" + idemKey,
+		"content": "KEY=" + idemKey + "\n",
 	}, nil)
 	if cfgResp.StatusCode != http.StatusCreated {
 		h.t.Fatalf("create config %s failed: %d %s", idemKey, cfgResp.StatusCode, string(cfgRaw))
@@ -317,7 +314,6 @@ func (h *eventsAuthHarness) seedRelease(envID, appName, idemKey string, addProgr
 	relResp, relRaw := h.doClient(h.adminCli, http.MethodPost, "/api/v1/environments/"+envID+"/releases", map[string]any{
 		"name":            "发布-" + idemKey,
 		"application":     appName,
-		"environment":     "staging",
 		"artifactId":      art.ID,
 		"configVersionId": cfg.VersionID,
 		"nodeIds":         []string{node.ID},
@@ -678,7 +674,7 @@ func TestReleaseEventsAuthMatrixJSONAndSSEPostgres(t *testing.T) {
 	// 6. Direct handler invocation via Service.Project (without AuthorizeMiddleware) also recognizes PAT SubjectType.
 	t.Run("direct-project-auth-pat", func(t *testing.T) {
 		mux := http.NewServeMux()
-		mux.HandleFunc("GET /api/v1/environments/{project}/releases/{release}/events", h.srv.ReleaseService().ReleaseEvents)
+		mux.HandleFunc("GET /api/v1/environments/{environment}/releases/{release}/events", h.srv.ReleaseService().ReleaseEvents)
 
 		req := httptest.NewRequest(http.MethodGet, evPathA+"?after=0", nil)
 		req.Header.Set("Authorization", "Bearer "+operatorAPAT)

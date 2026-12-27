@@ -173,13 +173,13 @@ func (f *fixture) register(list []doc) {
 		}
 	}
 	for i, h := range []string{"node-a", "node-b"} {
-		f.sql(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen) VALUES($1,'main',$1,$2,'staging',$3,now())`, h, fmt.Sprintf("192.0.2.%d", i+1), store.TokenDigest("fixture-"+h))
+		f.sql(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES($1,'main',$1,$2,$3,now())`, h, fmt.Sprintf("192.0.2.%d", i+1), store.TokenDigest("fixture-"+h))
 		key := bytes.Repeat([]byte{byte(i + 1)}, agentproto.ScriptSigningKeyBytes)
 		tx, err := f.db.BeginTx(f.t.Context(), nil)
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		bundle, err := ops.BuildSignedScriptRegistryTx(f.t.Context(), tx, "main", "main", h, "staging", key, 1)
+		bundle, err := ops.BuildSignedScriptRegistryTx(f.t.Context(), tx, "main", "main", h, key, 1)
 		tx.Rollback()
 		if err != nil || agentproto.VerifyScriptRegistry(&bundle, h, key, 1) != nil {
 			f.t.Fatal("signature")

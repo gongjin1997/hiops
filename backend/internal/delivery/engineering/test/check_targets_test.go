@@ -14,12 +14,8 @@ import (
 
 func checkTargetDB(t testing.TB) *sql.DB {
 	t.Helper()
-	db := testkit.Postgres(t)
-	if _, err := db.ExecContext(t.Context(), `
- CREATE TABLE node_agents (
-   id text PRIMARY KEY,project_id text,name text,address text,environment text DEFAULT 'staging',
-   token_hash text DEFAULT 'enrolled',disabled_at timestamptz,retired_at timestamptz);
- CREATE TABLE cmdb_instances (kind text,id text,payload jsonb,PRIMARY KEY(kind,id))`); err != nil {
+	db := testkit.AddEnvironment(t, testkit.Platform(t), "env")
+	if _, err := db.Exec("INSERT INTO env_environments(id,name) VALUES ('other','other')"); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -39,19 +35,20 @@ func TestNodeCheckTargetsPostgres(t *testing.T) {
 	ctx := t.Context()
 	tx := checkTargetTx(t)
 	if _, err := tx.ExecContext(ctx, `
- INSERT INTO node_agents(id,project_id,name,address,disabled_at,retired_at) VALUES
- ('n1','env','alpha','a',NULL,NULL), ('n2','env','n1','b',NULL,NULL),
- ('n3','env','shared','c',NULL,NULL), ('n4','env','shared','d',NULL,NULL),
- ('old','env','alpha','a',NULL,now()), ('disabled','env','off','e',now(),NULL),
- ('retired','env','retired-host','f',NULL,now()), ('foreign','other','foreign','g',NULL,NULL);
- INSERT INTO cmdb_instances VALUES
- ('cmdb_host_t','asset','{"host_name":"bare","host_innerip":"h"}'),
- ('cmdb_host_t','linked','{"host_name":"alpha","host_innerip":"a","go_node_id":"n1"}'),
- ('cmdb_host_t','off-key','{"host_name":"off"}'),
- ('cmdb_host_t','doc','{"host_name":"record","host_innerip":"i","go_node_id":"pinned"}'),
- ('cmdb_host_t','retired-doc','{"host_name":"old-record","host_innerip":"j","lifecycle_status":"retired"}'),
- ('cmdb_host_t','current-doc','{"host_name":"old-record","host_innerip":"j"}'),
- ('cmdb_service_t','not-host','{"host_name":"not-host"}')`); err != nil {
+ INSERT INTO node_agents(id,environment_id,name,address,token_hash,disabled_at,retired_at) VALUES
+ ('n1','env','alpha','a','hash1',NULL,NULL), ('n2','env','n1','b','hash2',NULL,NULL),
+ ('n3','env','third','shared','hash3',NULL,NULL), ('n4','env','fourth','shared','hash4',NULL,NULL),
+ ('old','env','old-alpha','a','old',NULL,now()), ('disabled','env','off','e','off',now(),NULL),
+ ('retired','env','retired-host','f','retired',NULL,now()), ('foreign','other','foreign','g','other',NULL,NULL);
+ INSERT INTO cmdb_instances(kind,id,payload) VALUES
+ ('cmdb_host_t','double','{"id":"double","host_name":"third","host_innerip":"alt"}'),
+ ('cmdb_host_t','asset','{"id":"asset","host_name":"bare","host_innerip":"h"}'),
+ ('cmdb_host_t','linked','{"id":"linked","host_name":"alpha","host_innerip":"a","go_node_id":"n1"}'),
+ ('cmdb_host_t','off-key','{"id":"off-key","host_name":"off"}'),
+ ('cmdb_host_t','doc','{"id":"doc","host_name":"record","host_innerip":"i","go_node_id":"pinned"}'),
+ ('cmdb_host_t','retired-doc','{"id":"retired-doc","host_name":"old-record","host_innerip":"j","lifecycle_status":"retired"}'),
+ ('cmdb_host_t','current-doc','{"id":"current-doc","host_name":"old-record","host_innerip":"j"}'),
+ ('cmdb_service_t','not-host','{"id":"not-host","host_name":"not-host"}')`); err != nil {
 		t.Fatal(err)
 	}
 	svc := &engineering.Service{}
@@ -67,18 +64,13 @@ func TestNodeCheckTargetsPostgres(t *testing.T) {
 			got[2].HostID != "doc" || got[2].NodeID != "pinned" || got[3].HostID != "current-doc" {
 			t.Fatal("lost host identity, order or address")
 		}
-		for _, tgt := range got {
-			if tgt.Environment != "env" {
-				t.Fatal("incorrect environment")
-			}
-		}
 	})
 	for _, tc := range []struct {
 		refs []string
 		want string
 	}{
 		{[]string{"shared"}, "多个"},
-		{[]string{"n3", "n4"}, "同名"},
+		{[]string{"n3", "double"}, "同名"},
 		{[]string{"off"}, "停用"},
 		{[]string{"retired-host"}, "退役"},
 		{[]string{"old"}, "退役"},
@@ -102,8 +94,8 @@ func TestNodeCheckTargetsPostgres(t *testing.T) {
 	if err != nil || len(got) != 2 {
 		t.Fatalf("resolve before replacement: %v", err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE node_agents SET retired_at=now() WHERE id='n1';
- INSERT INTO node_agents(id,project_id,name,address) VALUES('replacement','env','alpha','a')`); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE node_agents SET retired_at=now(),name='retired-alpha' WHERE id='n1';
+ INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('replacement','env','alpha','a','new')`); err != nil {
 		t.Fatal(err)
 	}
 	matches, err := exec.ResolveHostBatchTx(ctx, tx, "env", got)
@@ -121,10 +113,10 @@ func BenchmarkNodeCheckTargetsPostgres(b *testing.B) {
 			tx := checkTargetTx(b)
 			ctx := b.Context()
 			for _, query := range []string{
-				`INSERT INTO node_agents(id,project_id,name,address)
- SELECT 'n-'||i,'env','host-'||i,'addr-'||i FROM generate_series(1,$1::int) i WHERE i%2=1`,
-				`INSERT INTO cmdb_instances
- SELECT 'cmdb_host_t','c-'||i,jsonb_build_object('host_name','host-'||i,'host_innerip','addr-'||i)
+				`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ SELECT 'n-'||i,'env','host-'||i,'addr-'||i,'hash-'||i FROM generate_series(1,$1::int) i WHERE i%2=1`,
+				`INSERT INTO cmdb_instances(kind,id,payload)
+ SELECT 'cmdb_host_t','c-'||i,jsonb_build_object('id','c-'||i,'host_name','host-'||i,'host_innerip','addr-'||i)
  FROM generate_series(1,$1::int) i WHERE i%2=0`,
 			} {
 				if _, err := tx.ExecContext(ctx, query, size); err != nil {

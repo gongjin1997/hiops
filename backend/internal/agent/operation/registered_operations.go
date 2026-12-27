@@ -56,7 +56,7 @@ func (a *Runner) RunRegisteredOperationForTest(ctx context.Context, w *agentprot
 }
 
 func (a *Runner) runRegisteredOperation(ctx context.Context, w *agentproto.OperationWork) (string, *int, error) {
-	signed, source, e := a.resolveSignedScript(ctx, w.Application, w.Environment, w.User, w.ScriptType, w.ScriptDigest)
+	signed, source, e := a.resolveSignedScript(ctx, w.Environment, w.User, w.ScriptType, w.ScriptDigest)
 	if e != nil {
 		return "", nil, e
 	}
@@ -68,7 +68,7 @@ func (a *Runner) runRegisteredOperation(ctx context.Context, w *agentproto.Opera
 				if slices.Contains(reg.RevokedDigests, w.ScriptDigest) {
 					return "", nil, basicFileError("该脚本已在平台撤销，节点拒绝执行")
 				}
-				if refreshed, refreshedSrc, ferr := findSignedScriptInBundle(reg, w.Application, w.Environment, w.User, w.ScriptType, w.ScriptDigest); ferr == nil && refreshed != nil {
+				if refreshed, refreshedSrc, ferr := findSignedScriptInBundle(reg, w.Environment, w.User, w.ScriptType, w.ScriptDigest); ferr == nil && refreshed != nil {
 					signed, source = refreshed, refreshedSrc
 				}
 			}

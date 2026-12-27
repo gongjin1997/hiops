@@ -79,7 +79,7 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 		u01SeedExecRun(t, h.DB, env, "failed", execution.KindOpsJob, "shared", "failed", at)
 		u01SeedKernelOpsSubJob(t, db, env, "sub-pass", "sent", "success", at)
 		u01SeedKernelOpsSubJob(t, db, env, "sub-fail", "failed", "fail", at)
-		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,project_id,trigger_type,status,started_at,finished_at) VALUES
+		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,environment_id,trigger_type,status,started_at,finished_at) VALUES
  ('manual',$1,'manual','failed',$2,$2),('periodic',$1,'periodic','timeout',$2,$2),
  ('eng-child',$1,'delivery_start','failed',$2,$2)`, env, at)
 		u01Exec(t, h.DB, `INSERT INTO observe_check_results(run_id,attempt,verdict) VALUES('manual',1,'failed'),('manual',2,'failed')`)
@@ -119,7 +119,7 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 		u01SeedExecRun(t, h.DB, env, "tomorrow", execution.KindOpsJob, "", "failed", today.AddDate(0, 0, 1))
 		u01SeedExecRun(t, h.DB, env, "kernel-child", "service_check", "", "failed", at)
 		u01Exec(t, h.DB, `UPDATE exec_runs SET parent_run_id='last' WHERE id='kernel-child'`)
-		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,project_id,trigger_type,status,started_at) VALUES
+		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,environment_id,trigger_type,status,started_at) VALUES
  ('passed',$1,'manual','passed',$2),('stack',$1,'stack','failed',$2)`, env, at)
 		u01SeedExecRun(t, h.DB, env, "manual-stack", execution.KindTemplate, "", "manual_intervention", at)
 		query := n02Window(t, h, env, 14, 5, 3)
@@ -138,12 +138,12 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 
 	t.Run("WorkflowDetailAndCrossTypeChildren", func(t *testing.T) {
 		env, _ := u01CreateEnv(t, h, "n02-flow")
-		u01Exec(t, h.DB, `INSERT INTO flow_templates(project_id,id,name,revision) VALUES($1,'tpl','sample',1)`, env)
-		u01Exec(t, h.DB, `INSERT INTO flow_versions(project_id,template,revision,spec) VALUES($1,'tpl',1,'{}')`, env)
-		u01Exec(t, h.DB, `INSERT INTO flow_runs(project_id,id,template,revision,owner_id,state,intent_key,fingerprint,created_at)
+		u01Exec(t, h.DB, `INSERT INTO flow_templates(environment_id,id,name,revision) VALUES($1,'tpl','sample',1)`, env)
+		u01Exec(t, h.DB, `INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES($1,'tpl',1,'{}')`, env)
+		u01Exec(t, h.DB, `INSERT INTO flow_runs(environment_id,id,template,revision,owner_id,state,intent_key,fingerprint,created_at)
  VALUES($1,'wf','tpl',1,'initial-admin','succeeded','wf','a',$2)`, env, at)
 		u01SeedRelease(t, h.DB, env, "sub-release", "failed", "", at)
-		u01Exec(t, h.DB, `INSERT INTO flow_steps(project_id,run_id,key,kind,state,release_id)
+		u01Exec(t, h.DB, `INSERT INTO flow_steps(environment_id,run_id,key,kind,state,release_id)
  VALUES($1,'wf','step','deploy','failed','sub-release')`, env)
 		n02IDs(t, n02List(t, h, env, "type=release&status=failed"))
 		p := n02List(t, h, env, "type=workflow_run&object=tpl")
@@ -171,7 +171,7 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 
 	t.Run("UncappedStablePages", func(t *testing.T) {
 		env, db := u01CreateEnv(t, h, "n02-paging")
-		u01Exec(t, h.DB, `INSERT INTO exec_runs(id,env_id,kind,status,created_at,started_at)
+		u01Exec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,status,created_at,started_at)
  SELECT 'run-'||lpad(n::text,4,'0'),$1,'ops_job','failed',$2::timestamptz-interval '30 days',$2 FROM generate_series(1,503)n`, env, at)
 		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,appid,status,timeout,apply_type,created_date)
  SELECT 'job-'||lpad(n::text,4,'0'),'app','fail',60,0,$1 FROM generate_series(1,501)n`, at)
@@ -223,7 +223,7 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 		env, db := u01CreateEnv(t, h, "n02-history")
 		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,appid,status,timeout,apply_type,created_date) VALUES
  ('undated','app','success',60,0,NULL),('shared','app','fail',60,0,$1)`, at)
-		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,project_id,trigger_type,status,started_at)
+		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,environment_id,trigger_type,status,started_at)
  VALUES('shared',$1,'manual','passed',$2)`, env, at)
 		u01SeedExecRun(t, h.DB, env, "shared", execution.KindOpsJob, "", "succeeded", at)
 		n02IDs(t, n02List(t, h, env, ""), "undated", "shared", "shared", "shared")

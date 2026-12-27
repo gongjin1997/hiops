@@ -24,7 +24,7 @@ func (s *Service) cancelRelease(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project, id := r.PathValue("project"), r.PathValue("release")
+	project, id := r.PathValue("environment"), r.PathValue("release")
 	if err := s.CancelReleaseTransaction(r.Context(), project, id, actor.ID); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -56,7 +56,7 @@ func (s *Service) CancelReleaseTransaction(ctx context.Context, project, id, act
 func RequestReleaseCancelTx(ctx context.Context, tx *sql.Tx, project, id, actor string) error {
 	var status string
 	var already bool
-	if err := tx.QueryRowContext(ctx, `SELECT status,cancel_requested FROM release_records WHERE id=$1 AND project_id=$2`, id, project).Scan(&status, &already); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT status,cancel_requested FROM release_records WHERE id=$1 AND environment_id=$2`, id, project).Scan(&status, &already); err != nil {
 		return err
 	}
 	if already {
@@ -193,7 +193,7 @@ func (s *Service) deriveRelease(w http.ResponseWriter, r *http.Request, operatio
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	project, source := r.PathValue("project"), r.PathValue("release")
+	project, source := r.PathValue("environment"), r.PathValue("release")
 	if err := httpx.RequireProductionConfirm(r.Context(), s.DB, project, body.ConfirmEnvironment); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -254,7 +254,7 @@ func (s *Service) deriveReleaseTx(ctx context.Context, tx *sql.Tx, project, sour
 	if existing, err := findReleaseRequest(ctx, tx, project, actor, key, fingerprint); err != nil || existing != "" {
 		return existing, false, err
 	}
-	parent, err := readRelease(tx.QueryRowContext(ctx, `SELECT `+releaseColumns+` FROM release_records WHERE project_id=$1 AND id=$2`, project, source))
+	parent, err := readRelease(tx.QueryRowContext(ctx, `SELECT `+releaseColumns+` FROM release_records WHERE environment_id=$1 AND id=$2`, project, source))
 	if err != nil {
 		return "", false, err
 	}
@@ -282,7 +282,7 @@ func (s *Service) deriveReleaseTx(ctx context.Context, tx *sql.Tx, project, sour
 		name = name[:len(name)-size]
 	}
 	input := ReleaseInput{
-		Name: name, Application: parent.Application, Environment: parent.Environment,
+		Name: name, Application: parent.Application,
 		MaxConcurrentDownloads: parent.MaxConcurrentDownloads, MaxConcurrentInstalls: parent.MaxConcurrentInstalls,
 	}
 	id, err := s.InsertRelease(ctx, tx, project, actor, key, fingerprint, operation, source, input, payload, targets)
@@ -300,7 +300,7 @@ func (s *Service) deriveReleaseTx(ctx context.Context, tx *sql.Tx, project, sour
 func storedReleasePayload(ctx context.Context, tx *sql.Tx, project, id string) (ReleasePayload, error) {
 	var p ReleasePayload
 	err := tx.QueryRowContext(ctx, `SELECT artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,package_format
-FROM release_records WHERE project_id=$1 AND id=$2`, project, id).Scan(&p.ArtifactID, &p.ArtifactName, &p.ArtifactVersion, &p.Filename, &p.SHA256, &p.Size, &p.ConfigVersionID, &p.Config, &p.ConfigSHA256, &p.PackageFormat)
+FROM release_records WHERE environment_id=$1 AND id=$2`, project, id).Scan(&p.ArtifactID, &p.ArtifactName, &p.ArtifactVersion, &p.Filename, &p.SHA256, &p.Size, &p.ConfigVersionID, &p.Config, &p.ConfigSHA256, &p.PackageFormat)
 	return p, err
 }
 
@@ -308,7 +308,7 @@ FROM release_records WHERE project_id=$1 AND id=$2`, project, id).Scan(&p.Artifa
 type skippedTarget struct{ Name, Reason string }
 
 // deriveTargets picks the nodes a retry or rollback can act on. Nodes that cannot take part
-// (environment changed, a newer release of the same application is pending or installed,
+// (taken out of service, a newer release of the same application is pending or installed,
 // the installed version moved on, or a different previous version) are skipped instead of
 // failing the whole action; only when no node is left does the action fail.
 func deriveTargets(ctx context.Context, tx *sql.Tx, source ReleaseRecord, operation string, subset bool, picked []string) ([]ReleaseTarget, string, []skippedTarget, error) {
@@ -319,11 +319,11 @@ func deriveTargets(ctx context.Context, tx *sql.Tx, source ReleaseRecord, operat
 	rows, err := tx.QueryContext(ctx, `
 SELECT t.node_id,t.id,t.status,COALESCE(t.previous_release_id,''),COALESCE(i.task_id,''),
        EXISTS(SELECT 1 FROM release_tasks q JOIN release_records qr ON qr.id=q.release_id
-          WHERE q.node_id=t.node_id AND q.queue_seq>t.queue_seq AND qr.project_id=$4 AND qr.application=$2 AND qr.environment=$3
+          WHERE q.node_id=t.node_id AND q.queue_seq>t.queue_seq AND qr.environment_id=$3 AND qr.application=$2
             AND (q.status IN ('queued','running','succeeded') OR q.result_uncertain))
-FROM release_tasks t JOIN release_records r ON r.id=t.release_id AND r.project_id=$4
-LEFT JOIN release_installations i ON i.node_id=t.node_id AND i.application=$2 AND i.environment=$3
-WHERE t.release_id=$1 ORDER BY t.queue_seq`, source.ID, source.Application, source.Environment, source.ProjectID)
+FROM release_tasks t JOIN release_records r ON r.id=t.release_id AND r.environment_id=$3
+LEFT JOIN release_installations i ON i.node_id=t.node_id AND i.application=$2
+WHERE t.release_id=$1 ORDER BY t.queue_seq`, source.ID, source.Application, source.ProjectID)
 	if err != nil {
 		return nil, "", nil, err
 	}
@@ -378,10 +378,6 @@ WHERE t.release_id=$1 ORDER BY t.queue_seq`, source.ID, source.Application, sour
 			continue
 		}
 		skip := func(reason string) { skipped = append(skipped, skippedTarget{Name: target.Name, Reason: reason}) }
-		if st.environment != source.Environment {
-			skip("节点环境已改变")
-			continue
-		}
 		if reason := st.unavailable(); reason != "" {
 			skip(reason)
 			continue

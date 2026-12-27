@@ -32,30 +32,25 @@ var keyIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 // Spec is the JSON keyring serialization accepted by ParseSpec and key files.
 type Spec struct {
 	Active string            `json:"active"`
-	Legacy string            `json:"legacy,omitempty"`
 	Keys   map[string]string `json:"keys"`
 }
 
-// Keyring holds the active encryption key used for sealing and older keys kept
-// for opening existing rows during and before key rotation (P4-18).
+// Keyring holds the active key used for sealing, and older keys kept to open
+// values that are not rotated yet.
 type Keyring struct {
 	active string
-	legacy string
 	keys   map[string]cipher.AEAD
 }
 
 // New builds a keyring from key IDs and 64-hex (32-byte) keys.
-// active names the key used to seal new values. legacy, if non-empty, names
-// the key that also opens pre-envelope ciphertexts without a key-ID header.
-func New(active string, keys map[string]string, legacy string) (*Keyring, error) {
+// active names the key used to seal new values.
+func New(active string, keys map[string]string) (*Keyring, error) {
 	active = strings.TrimSpace(active)
-	legacy = strings.TrimSpace(legacy)
 	if active == "" || len(keys) == 0 {
 		return nil, ErrNoKey
 	}
 	kr := &Keyring{
 		active: active,
-		legacy: legacy,
 		keys:   make(map[string]cipher.AEAD, len(keys)),
 	}
 	for id, hexKey := range keys {
@@ -70,9 +65,6 @@ func New(active string, keys map[string]string, legacy string) (*Keyring, error)
 	}
 	if kr.keys[active] == nil {
 		return nil, fmt.Errorf("当前密钥 %s 不在密钥列表里", active)
-	}
-	if legacy != "" && kr.keys[legacy] == nil {
-		return nil, fmt.Errorf("旧格式密钥 %s 不在密钥列表里", legacy)
 	}
 	return kr, nil
 }
@@ -94,8 +86,8 @@ var (
 	parsedSpecCache = map[[32]byte]*Keyring{}
 )
 
-// ParseSpec parses either a single 64-hex key (mapped to active="k1", legacy="k1")
-// or a JSON Spec keyring (`{"active":"k2","legacy":"k1","keys":{...}}`).
+// ParseSpec parses either a single 64-hex key (mapped to active="k1")
+// or a JSON Spec keyring (`{"active":"k2","keys":{...}}`).
 // Parsed keyrings are cached by SHA-256 digest of the normalized spec so hot
 // encrypt/decrypt paths do not repeatedly decode hex keys or allocate AES ciphers.
 func ParseSpec(raw string) (*Keyring, error) {
@@ -122,9 +114,9 @@ func ParseSpec(raw string) (*Keyring, error) {
 		if derr := dec.Decode(&s); derr != nil {
 			return nil, errors.New("凭据密钥环 JSON 格式无效（需包含 active 与 keys 字段）")
 		}
-		kr, err = New(s.Active, s.Keys, s.Legacy)
+		kr, err = New(s.Active, s.Keys)
 	} else {
-		kr, err = New(DefaultKeyID, map[string]string{DefaultKeyID: trimmed}, DefaultKeyID)
+		kr, err = New(DefaultKeyID, map[string]string{DefaultKeyID: trimmed})
 	}
 	if err != nil {
 		return nil, err
@@ -139,8 +131,8 @@ func ParseSpec(raw string) (*Keyring, error) {
 }
 
 // EncodeSpec validates and encodes a multi-key Spec as JSON for internal injection.
-func EncodeSpec(active string, keys map[string]string, legacy string) (string, error) {
-	if _, err := New(active, keys, legacy); err != nil {
+func EncodeSpec(active string, keys map[string]string) (string, error) {
+	if _, err := New(active, keys); err != nil {
 		return "", err
 	}
 	normalized := make(map[string]string, len(keys))
@@ -149,7 +141,6 @@ func EncodeSpec(active string, keys map[string]string, legacy string) (string, e
 	}
 	raw, err := json.Marshal(Spec{
 		Active: strings.TrimSpace(active),
-		Legacy: strings.TrimSpace(legacy),
 		Keys:   normalized,
 	})
 	if err != nil {
@@ -204,54 +195,24 @@ func (k *Keyring) HasActiveHeader(sealed []byte) bool {
 
 // Seal encrypts plaintext for owner with the active key and prepends Header(Active()).
 func (k *Keyring) Seal(owner string, plaintext []byte) []byte {
-	header := Header(k.active)
-	aad := make([]byte, 0, len(header)+len(owner))
-	aad = append(aad, header...)
-	aad = append(aad, owner...)
-	return k.keys[k.active].Seal(header, nil, plaintext, aad)
+	return k.keys[k.active].Seal(Header(k.active), nil, plaintext, additionalData(k.active, owner))
 }
 
 // Open decrypts a value sealed for owner with whichever configured key sealed it.
 func (k *Keyring) Open(owner string, sealed []byte) ([]byte, error) {
-	return k.openInternal(owner, sealed, false)
-}
-
-// OpenWithLegacyNoAAD opens values sealed with owner AAD or legacy pre-P4-18
-// IAM values sealed with AES-GCM and empty AAD (so rotation can rewrap them
-// with proper key-ID envelope and owner AAD).
-func (k *Keyring) OpenWithLegacyNoAAD(owner string, sealed []byte) ([]byte, error) {
-	return k.openInternal(owner, sealed, true)
-}
-
-func (k *Keyring) openInternal(owner string, sealed []byte, allowLegacyNoAAD bool) ([]byte, error) {
-	unknown := false
-	if id, body, ok := SplitHeader(sealed); ok {
-		if aead := k.keys[id]; aead != nil {
-			header := Header(id)
-			aad := make([]byte, 0, len(header)+len(owner))
-			aad = append(aad, header...)
-			aad = append(aad, owner...)
-			if plaintext, err := aead.Open(nil, nil, body, aad); err == nil {
-				return plaintext, nil
-			}
-		} else {
-			unknown = true
-		}
+	id, body, ok := SplitHeader(sealed)
+	if !ok {
+		return nil, ErrOpen
 	}
-	if k.legacy != "" {
-		if aead := k.keys[k.legacy]; aead != nil {
-			if plaintext, err := aead.Open(nil, nil, sealed, []byte(owner)); err == nil {
-				return plaintext, nil
-			}
-			if allowLegacyNoAAD {
-				if plaintext, err := aead.Open(nil, nil, sealed, nil); err == nil {
-					return plaintext, nil
-				}
-			}
-		}
-	}
-	if unknown {
+	aead := k.keys[id]
+	if aead == nil {
 		return nil, ErrUnknownKey
 	}
-	return nil, ErrOpen
+	plaintext, err := aead.Open(nil, nil, body, additionalData(id, owner))
+	if err != nil {
+		return nil, ErrOpen
+	}
+	return plaintext, nil
 }
+
+func additionalData(id, owner string) []byte { return append(Header(id), owner...) }

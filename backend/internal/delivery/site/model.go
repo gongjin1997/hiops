@@ -16,23 +16,22 @@ const (
 )
 
 // ServiceBinding maps one service in an environment to hosts (or a dynamic CMDB group),
-// replica count, resource specs, and deployment target.
+// replica count and resource specs.
 type ServiceBinding struct {
-	ID                string            `json:"id" label:"绑定编号"`
-	EnvID             string            `json:"envId" label:"环境编号"`
-	Product           string            `json:"product" label:"产品名称"`
-	ServiceName       string            `json:"serviceName" label:"服务名称" required:"true"`
-	TargetEnvironment string            `json:"targetEnvironment" label:"部署目标"` // staging / production
-	Hosts             []string          `json:"hosts" label:"目标主机"`
-	DynamicGroupID    string            `json:"dynamicGroupId,omitempty" label:"动态分组"`
-	GroupHosts        []string          `json:"groupHosts,omitempty" label:"分组主机" desc:"动态分组现在匹配到的主机名，读取时算出来，保存时忽略"`
-	GroupMissing      bool              `json:"groupMissing,omitempty" label:"分组不存在" desc:"选的动态分组已经被删除"`
-	Replicas          int               `json:"replicas" label:"期望副本数"`
-	Spec              map[string]string `json:"spec,omitempty" label:"资源规格"`
-	Port              int               `json:"port,omitempty" label:"服务端口"`
-	WorkPath          string            `json:"workPath,omitempty" label:"工作目录"`
-	UpdatedBy         string            `json:"updatedBy,omitempty" label:"更新人"`
-	UpdatedAt         time.Time         `json:"updatedAt" label:"更新时间"`
+	ID             string            `json:"id" label:"绑定编号"`
+	EnvID          string            `json:"envId" label:"环境编号"`
+	Product        string            `json:"product" label:"产品名称"`
+	ServiceName    string            `json:"serviceName" label:"服务名称" required:"true"`
+	Hosts          []string          `json:"hosts" label:"目标主机"`
+	DynamicGroupID string            `json:"dynamicGroupId,omitempty" label:"动态分组"`
+	GroupHosts     []string          `json:"groupHosts,omitempty" label:"分组主机" desc:"动态分组现在匹配到的主机名，读取时算出来，保存时忽略"`
+	GroupMissing   bool              `json:"groupMissing,omitempty" label:"分组不存在" desc:"选的动态分组已经被删除"`
+	Replicas       int               `json:"replicas" label:"期望副本数"`
+	Spec           map[string]string `json:"spec,omitempty" label:"资源规格"`
+	Port           int               `json:"port,omitempty" label:"服务端口"`
+	WorkPath       string            `json:"workPath,omitempty" label:"工作目录"`
+	UpdatedBy      string            `json:"updatedBy,omitempty" label:"更新人"`
+	UpdatedAt      time.Time         `json:"updatedAt" label:"更新时间"`
 }
 
 // TargetHosts 是服务实际要装到的主机：直接选的，加上动态分组现在匹配到的。

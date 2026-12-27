@@ -11,7 +11,7 @@ import (
 
 func assertHostBodyPresence(t *testing.T, doc openapi.Document) {
 	t.Helper()
-	const hosts = "/environments/{project}/hosts"
+	const hosts = "/environments/{environment}/hosts"
 	for _, route := range []struct {
 		method, path, model string
 		required            bool

@@ -168,7 +168,7 @@ func streamNode(t *testing.T, h *sampleproduct.ClusterHarness, name string, size
 	root := t.TempDir()
 	p.client.Opts.Root = t.TempDir()
 	p.client.Opts.ExchangeRoot = root
-	dir := filepath.Join(root, p.app, "staging", "collect")
+	dir := filepath.Join(root, p.app, "collect")
 	if os.MkdirAll(dir, 0700) != nil {
 		t.Fatal("synthetic workspace")
 	}

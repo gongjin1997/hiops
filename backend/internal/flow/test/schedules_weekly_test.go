@@ -194,7 +194,7 @@ func TestWeeklySchedulePostgres(t *testing.T) {
 		}
 		var runs, pinned int
 		err := db.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE id=$1 AND template=$2 AND revision=1
- AND execution_spec #>> '{steps,0,key}'='original') FROM flow_runs WHERE project_id='main'`, x.WorkflowRunID, template).Scan(&runs, &pinned)
+ AND execution_spec #>> '{steps,0,key}'='original') FROM flow_runs WHERE environment_id='main'`, x.WorkflowRunID, template).Scan(&runs, &pinned)
 		if err != nil || runs != 1 || pinned != 1 {
 			t.Fatalf("runs=%d pinned=%d err=%v", runs, pinned, err)
 		}
@@ -251,11 +251,11 @@ func TestWeeklySchedulePostgres(t *testing.T) {
 		// and a saved schedule's local start is immutable.
 		var due time.Time
 		err := db.QueryRowContext(ctx, `WITH slot AS (SELECT date_trunc('minute',clock_timestamp())-interval '2 minutes' AS at)
-INSERT INTO flow_schedules(project_id,id,name,owner_id,template_id,revision,bindings,execution_spec,kind,
+INSERT INTO flow_schedules(environment_id,id,name,owner_id,template_id,revision,bindings,execution_spec,kind,
  timezone,local_start,missed_policy,state,next_run_at,fingerprint)
-SELECT project_id,'due','到期任务',owner_id,template_id,revision,bindings,execution_spec,kind,
+SELECT environment_id,'due','到期任务',owner_id,template_id,revision,bindings,execution_spec,kind,
  'UTC',to_char(slot.at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI'),'latest','active',slot.at,'fixture'
-FROM flow_schedules CROSS JOIN slot WHERE project_id='main' AND id=$1 RETURNING next_run_at`, created.ID).Scan(&due)
+FROM flow_schedules CROSS JOIN slot WHERE environment_id='main' AND id=$1 RETURNING next_run_at`, created.ID).Scan(&due)
 		if err != nil {
 			t.Fatal(err)
 		}

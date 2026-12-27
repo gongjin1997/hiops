@@ -17,7 +17,7 @@ const (
 )
 
 func init() {
-	const canonicalPath = "/environments/{project}" + PermitPath
+	const canonicalPath = "/environments/{environment}" + PermitPath
 	schemas := map[string]any{}
 	openapi.ReflectSchema(PeerProbePermitRequest{}, schemas)
 	openapi.ReflectSchema(PeerProbePermitView{}, schemas)
@@ -41,12 +41,12 @@ func init() {
 				ResponseSchema: "PeerProbePermitList",
 				Description:    "列出当前环境源节点的全部连通性探测许可，附源节点是否在线和每条许可最近一次检查的状态与时间；源节点不在当前环境时返回 404。",
 			},
-			"POST /environments/{project}" + peerProbeStartPath: {
+			"POST /environments/{environment}" + peerProbeStartPath: {
 				RequestSchema:  "PeerProbePermitRequest",
 				ResponseSchema: "PeerProbeStatusView",
 				Description:    "按已授予的许可让源节点连接目标节点的 TCP 端口一次，受理后返回 202 和探测编号，用 GET /peer-probes/{id} 读结果；没有许可返回 404，源节点不在线、队列已满或登记刚变更返回 409。",
 			},
-			"GET /environments/{project}" + StatusPath: {
+			"GET /environments/{environment}" + StatusPath: {
 				ResponseSchema: "PeerProbeStatusView",
 				Description:    "读取一次节点间连通性探测的状态；排队超过 30 秒没人领取或领取后租约过期的显示为 expired。",
 			},
@@ -55,14 +55,14 @@ func init() {
 }
 
 // PeerProbePermitRequest is the request payload for PUT and DELETE
-// /environments/{project}/nodes/{source}/peer-permits (P5-24 G01/G05).
+// /environments/{environment}/nodes/{source}/peer-permits (P5-24 G01/G05).
 type PeerProbePermitRequest struct {
 	TargetNode string `json:"targetNode" label:"目标节点编号" desc:"同环境内的目标节点编号（不能与源节点相同），须以字母或数字开头并仅含字母、数字、点、下划线或短横线，长度 1 至 128 个字符" required:"true" minLength:"1" maxLength:"128" pattern:"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"`
 	Port       int    `json:"port" label:"目标端口" desc:"允许或撤销连通性探测的目标 TCP 端口号，范围 1 至 65535" required:"true" minimum:"1" maximum:"65535"`
 }
 
 // PeerProbePermitView is the response payload for PUT and DELETE
-// /environments/{project}/nodes/{source}/peer-permits (P5-24 G01).
+// /environments/{environment}/nodes/{source}/peer-permits (P5-24 G01).
 type PeerProbePermitView struct {
 	SourceNode string `json:"sourceNode" label:"源节点编号" desc:"发起连通性探测的源节点唯一编号" required:"true"`
 	TargetNode string `json:"targetNode" label:"目标节点编号" desc:"被允许或撤销探测的目标节点唯一编号" required:"true"`

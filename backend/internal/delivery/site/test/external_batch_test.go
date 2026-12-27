@@ -15,7 +15,7 @@ import (
 func trackedHosts(t testing.TB, n int) *sampleproduct.ClusterHarness {
 	t.Helper()
 	h := sampleproduct.NewClusterHarness(t, 0)
-	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_live_inventory(env_id,service_name,target_key)
+	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_live_inventory(environment_id,service_name,target_key)
  SELECT $1,service,'node-'||lpad(i::text,4,'0') FROM generate_series(1,$2::int) i CROSS JOIN (VALUES('api'),('web')) s(service)`, h.EnvID, n); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestExternalInventoryBatchPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO delivery_live_inventory(env_id,service_name,target_key) VALUES('another','api','node-0076');
+	exec(`INSERT INTO delivery_live_inventory(environment_id,service_name,target_key) VALUES('another','api','node-0076');
  CREATE TABLE external_batches(n int);
  CREATE FUNCTION count_external() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN INSERT INTO external_batches SELECT count(*) FROM changed; RETURN NULL; END $$;
@@ -88,7 +88,7 @@ func TestExternalInventoryBatchPostgres(t *testing.T) {
 			var calls, inserts, events, keys, matched int
 			err := h.DB.QueryRowContext(t.Context(), `SELECT (SELECT count(*) FROM external_batches),
  (SELECT coalesce(sum(n),0) FROM external_batches),count(*),count(DISTINCT target_key),
- count(*) FILTER(WHERE env_id=$2 AND source_kind=$3 AND actor='operator' AND summary=$4 AND target_key BETWEEN 'node-0001' AND 'node-0075')
+ count(*) FILTER(WHERE environment_id=$2 AND source_kind=$3 AND actor='operator' AND summary=$4 AND target_key BETWEEN 'node-0001' AND 'node-0075')
  FROM delivery_live_inventory_events WHERE run_id=$1`, run.ID, h.EnvID, tc.source, tc.summary).Scan(&calls, &inserts, &events, &keys, &matched)
 			if err != nil || calls != 1 || inserts != 75 || events != 75 || keys != 75 || matched != 75 {
 				t.Fatalf("100 hosts, 75 tracked twice: statements=%d writes=%d events=%d keys=%d matched=%d err=%v", calls, inserts, events, keys, matched, err)

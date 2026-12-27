@@ -33,13 +33,13 @@ func writeFixture(t *testing.T, db *sql.DB, query string, args ...any) {
 // nothing claims the work these tests admit.
 func registerOnlineNode(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
-	writeFixture(t, h.DB, `INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen)
-		VALUES('idle-node',$1,'idle-node','192.0.2.90','staging','fixture',now())`, h.EnvID)
+	writeFixture(t, h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
+		VALUES('idle-node',$1,'idle-node','192.0.2.90','fixture',now())`, h.EnvID)
 }
 
 func markNodesOffline(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
-	writeFixture(t, h.DB, `UPDATE node_agents SET last_seen=now()-interval '3 minutes' WHERE project_id=$1`, h.EnvID)
+	writeFixture(t, h.DB, `UPDATE node_agents SET last_seen=now()-interval '3 minutes' WHERE environment_id=$1`, h.EnvID)
 }
 
 // The first step stays pending dispatch. These tests cover admission and cancellation
@@ -72,7 +72,7 @@ func stepLibrary(t *testing.T, h *sampleproduct.ClusterHarness, env string, host
 		registration, scriptPath = channel, nodePath
 	}
 	var hasDatabase bool
-	if err := h.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM env_database_connections WHERE env_id=$1)", env).Scan(&hasDatabase); err != nil {
+	if err := h.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM env_database_connections WHERE environment_id=$1)", env).Scan(&hasDatabase); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []struct {
@@ -204,11 +204,11 @@ func TestU02AgentHeartbeatPostgres(t *testing.T) {
 		{"未完成接入", "last_seen=now(),token_hash=''"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			writeFixture(t, h.DB, "UPDATE node_agents SET "+tc.adjust+" WHERE project_id=$1", h.EnvID)
+			writeFixture(t, h.DB, "UPDATE node_agents SET "+tc.adjust+" WHERE environment_id=$1", h.EnvID)
 			stepLibrary(t, h, h.EnvID, false, false, false)
 		})
 	}
-	writeFixture(t, h.DB, `UPDATE node_agents SET last_seen=now(),token_hash='fixture',retired_at=now() WHERE project_id=$1`, h.EnvID)
+	writeFixture(t, h.DB, `UPDATE node_agents SET last_seen=now(),token_hash='fixture',retired_at=now() WHERE environment_id=$1`, h.EnvID)
 	stepLibrary(t, h, h.EnvID, false, false, false)
 }
 
@@ -333,11 +333,11 @@ func TestU02RetryUsesExecutionStepsAndLiveConditionsPostgres(t *testing.T) {
 	rejectDeployment(t, h, db, actions+"retry", map[string]string{"stepId": "start"},
 		stepIssue{"steps[1].type", 1, d["sendFile"]}, stepIssue{"steps[3].type", 3, d["script"]},
 		stepIssue{"steps[4].type", 4, d["containerDeploy"]})
-	writeFixture(t, h.DB, `UPDATE node_agents SET last_seen=now(),disabled_at=now() WHERE project_id=$1`, h.EnvID)
+	writeFixture(t, h.DB, `UPDATE node_agents SET last_seen=now(),disabled_at=now() WHERE environment_id=$1`, h.EnvID)
 	stepLibrary(t, h, h.EnvID, false, true, false)
-	writeFixture(t, h.DB, `UPDATE node_agents SET disabled_at=NULL,retired_at=now() WHERE project_id=$1`, h.EnvID)
+	writeFixture(t, h.DB, `UPDATE node_agents SET disabled_at=NULL,retired_at=now() WHERE environment_id=$1`, h.EnvID)
 	stepLibrary(t, h, h.EnvID, false, true, false)
-	writeFixture(t, h.DB, `UPDATE node_agents SET retired_at=NULL,last_seen=now() WHERE project_id=$1`, h.EnvID)
+	writeFixture(t, h.DB, `UPDATE node_agents SET retired_at=NULL,last_seen=now() WHERE environment_id=$1`, h.EnvID)
 	writeFixture(t, h.DB, `UPDATE env_integrations SET enabled=true WHERE scope=$1 AND kind='k8s_cluster'`, h.EnvID)
 	h.API(http.MethodPost, env+"/ops/scripts/"+script.ID+"/actions/revoke", nil, http.StatusOK, nil)
 	d = stepLibrary(t, h, h.EnvID, true, false, true)

@@ -5,8 +5,8 @@ import { useNavigate } from '@/lib/router'
 
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
-import { EnvironmentCandidate } from '@/domain/EnvironmentCandidate/EnvironmentCandidate'
-import { useCandidateCheck, type Selection } from '@/domain/EnvironmentCandidate/api'
+import { ApplicationSelect } from '@/domain/ApplicationSelect/ApplicationSelect'
+import { useApplicationCheck, type Selection } from '@/domain/ApplicationSelect/api'
 import { usePermissions } from '@/lib/auth'
 import {
   envApi,
@@ -63,7 +63,6 @@ const R = msg.release.releases
 interface ReleaseFormValues {
   name?: string
   application: Selection
-  environment: Selection
   artifactId: string
   configId?: string
   configVersionId?: string
@@ -75,7 +74,7 @@ interface ReleaseFormValues {
 export function ReleasesPage() {
   const env = useRequiredEnvId()
   const s = useAccess(env)
-  const list = useListState({ filterKeys: ['status', 'application', 'environment'] })
+  const list = useListState({ filterKeys: ['status', 'application'] })
   if (!s) return <ForbiddenState />
   return (
     <ConfirmProvider key={s.key}>
@@ -124,22 +123,16 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     },
   }
   const pickedApplication = Form.useWatch('application', form)
-  const pickedTarget = Form.useWatch('environment', form)
   const pickedArtifact = Form.useWatch('artifactId', form)
   const [chooser, setChooser] = useState(false)
   const [upload, setUpload] = useState(false)
-  const catalog = useCatalog(s, createOpen, pickedApplication?.id, pickedTarget?.id, pickedConfigId)
+  const catalog = useCatalog(s, createOpen, pickedApplication?.id, pickedConfigId)
   const { a: artifacts, n: nodes, v: configVersions } = catalog
   const targetArtifact = !artifacts.error && artifacts.data?.find((a) => a.id === pickedArtifact)
   const [outdated, setOutdated] = useState(false)
   const canPick =
-    !outdated &&
-    !!pickedApplication &&
-    !!pickedTarget &&
-    !!targetArtifact &&
-    !catalog.failed &&
-    !catalog.busy
-  const checkCandidates = useCandidateCheck(env, createOpen && s.create)
+    !outdated && !!pickedApplication && !!targetArtifact && !catalog.failed && !catalog.busy
+  const checkApplication = useApplicationCheck(env, createOpen && s.create)
   const request = useRef<AbortController | null>(null)
   const last = useRef<{ body: string; key: string } | null>(null)
   useLayoutEffect(() => {
@@ -165,13 +158,12 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
       )
         throw new Error(L.invalid)
       check(s, signal)
-      await checkCandidates(v.environment, v.application)
+      await checkApplication(v.application)
       const selected = artifacts.data?.find((r) => r.id === v.artifactId)
       const payload: ReleaseInput = {
         ...(selected?.packageFormat ? { packageFormat: selected.packageFormat } : {}),
         ...(v.name?.trim() ? { name: v.name.trim() } : {}),
         application: v.application.id,
-        environment: v.environment.id,
         artifactId: v.artifactId,
         ...(v.configVersionId ? { configVersionId: v.configVersionId } : {}),
         nodeIds: v.nodeIds,
@@ -201,8 +193,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
         result.projectId !== env ||
         result.artifactId !== v.artifactId ||
         (!!v.configVersionId && result.configVersionId !== v.configVersionId) ||
-        result.application !== payload.application ||
-        result.environment !== payload.environment
+        result.application !== payload.application
       )
         throw new Error(L.unknown)
       return result
@@ -274,12 +265,6 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
       ),
     },
     { key: 'app', title: R.cols.app, width: 120, render: (_, r) => <Mono>{r.application}</Mono> },
-    {
-      key: 'env',
-      title: R.cols.targetEnv,
-      width: 104,
-      render: (_, r) => <Tag>{r.environment}</Tag>,
-    },
     {
       key: 'art',
       title: R.cols.artifact,
@@ -367,19 +352,21 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
         variant="bare"
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: L.nameSearch },
-          moreFields: (['application', 'environment'] as const).map((key) => ({
-            key,
-            label: key === 'application' ? L.appFilter : L.targetFilter,
-            active: !!list.filters[key],
-            node: (
-              <SearchInput
-                width="100%"
-                value={list.filters[key] ?? ''}
-                placeholder={key === 'application' ? L.appFilter : L.targetFilter}
-                onChange={(v) => list.setFilter(key, v.trim())}
-              />
-            ),
-          })),
+          moreFields: [
+            {
+              key: 'application',
+              label: L.appFilter,
+              active: !!list.filters.application,
+              node: (
+                <SearchInput
+                  width="100%"
+                  value={list.filters.application ?? ''}
+                  placeholder={L.appFilter}
+                  onChange={(v) => list.setFilter('application', v.trim())}
+                />
+              ),
+            },
+          ],
           filters: [
             {
               key: 'status',
@@ -459,7 +446,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           disabled={submitRelease.isPending}
           onFinish={handleSubmit}
           onValuesChange={(changed) => {
-            if ('application' in changed || 'environment' in changed) {
+            if ('application' in changed) {
               setOutdated(false)
               setChooser(false)
               form.setFields([
@@ -490,7 +477,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
                       })
                       void artifacts.refetch()
                       void catalog.c.refetch()
-                      if (pickedTarget && pickedApplication) void nodes.refetch()
+                      if (pickedApplication) void nodes.refetch()
                     }}
                   >
                     {L.retry}
@@ -505,21 +492,18 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
             {!catalog.busy &&
               !catalog.failed &&
               (!artifacts.data?.length ||
-                (pickedApplication &&
-                  pickedTarget &&
-                  (!catalog.visible.length || !nodes.data?.length))) && (
+                (pickedApplication && (!catalog.visible.length || !nodes.data?.length))) && (
                 <Notice type="warning">{L.missing}</Notice>
               )}
           </div>
-          <Form.Item name="name" label={R.name}>
-            <Input placeholder={R.nameHint} />
-          </Form.Item>
           <div className="grid grid-cols-12 gap-x-6">
             <div className="col-span-12 min-w-0 lg:col-span-6">
-              <EnvironmentCandidate env={env} field="application" />
+              <ApplicationSelect env={env} />
             </div>
             <div className="col-span-12 min-w-0 lg:col-span-6">
-              <EnvironmentCandidate env={env} field="environment" />
+              <Form.Item name="name" label={R.name}>
+                <Input placeholder={R.nameHint} />
+              </Form.Item>
             </div>
           </div>
           <Form.Item
@@ -556,12 +540,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
                   onChange={() =>
                     form.setFields([{ name: 'configVersionId', value: undefined, errors: [] }])
                   }
-                  disabled={
-                    !pickedTarget ||
-                    !pickedApplication ||
-                    submitRelease.isPending ||
-                    catalog.c.isFetching
-                  }
+                  disabled={!pickedApplication || submitRelease.isPending || catalog.c.isFetching}
                   options={catalog.visible.map((c) => ({
                     value: c.id,
                     label: [c.name, ownerLabel(c)].join(' · '),
@@ -608,12 +587,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
                 </Button>
                 <Button
                   variant="link"
-                  disabled={
-                    !pickedTarget ||
-                    !pickedApplication ||
-                    submitRelease.isPending ||
-                    nodes.isFetching
-                  }
+                  disabled={!pickedApplication || submitRelease.isPending || nodes.isFetching}
                   onClick={() => {
                     form.setFieldValue('nodeIds', [])
                     setOutdated(false)
@@ -622,9 +596,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
                 >
                   {T.refetch}
                 </Button>
-                {!pickedApplication || !pickedTarget || !targetArtifact ? (
-                  <span>{T.missing}</span>
-                ) : null}
+                {!pickedApplication || !targetArtifact ? <span>{T.missing}</span> : null}
               </span>
             }
           >
@@ -636,7 +608,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
               options={(outdated || nodes.error || nodes.isFetching ? [] : (nodes.data ?? [])).map(
                 (n) => ({
                   value: n.id,
-                  label: `${n.maintenance ? R.maintenanceLabel(n.name) : n.name} (${n.address} · ${n.environment})`,
+                  label: `${n.maintenance ? R.maintenanceLabel(n.name) : n.name} (${n.address})`,
                 }),
               )}
             />
@@ -663,13 +635,12 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           choose={(id) => form.setFieldsValue({ artifactId: id, nodeIds: [] })}
         />
       )}
-      {chooser && createOpen && canPick && pickedApplication && pickedTarget && targetArtifact && (
+      {chooser && createOpen && canPick && pickedApplication && targetArtifact && (
         <NodePicker
-          key={JSON.stringify([pickedApplication.id, pickedTarget.id, targetArtifact.id])}
+          key={JSON.stringify([pickedApplication.id, targetArtifact.id])}
           rows={nodes.data ?? []}
           artifact={targetArtifact}
           application={pickedApplication.id}
-          target={pickedTarget.id}
           initial={form.getFieldValue('nodeIds') ?? []}
           cancel={() => setChooser(false)}
           confirm={(ids) => {

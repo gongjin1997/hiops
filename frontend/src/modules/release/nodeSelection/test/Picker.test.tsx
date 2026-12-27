@@ -26,7 +26,6 @@ const node = (
   id,
   name: 'node-' + id,
   address: '10.0.0.' + id,
-  environment: 'east',
   installation: {
     state: 'known',
     application,
@@ -52,7 +51,6 @@ function mount(list = rows, path = '/') {
         rows={list}
         artifact={artifact}
         application={application}
-        target="east"
         initial={[]}
         cancel={() => undefined}
         confirm={() => undefined}

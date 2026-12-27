@@ -32,10 +32,6 @@ func normalizePlanInputs(envID string, req *SavePlanRequest, fe *httpx.FieldErro
 		} else {
 			bindings[b.ServiceName] = i
 		}
-		b.TargetEnvironment = strings.TrimSpace(b.TargetEnvironment)
-		if b.TargetEnvironment == "" {
-			b.TargetEnvironment = "staging"
-		}
 		if b.Replicas <= 0 {
 			b.Replicas = max(1, len(b.Hosts))
 		}

@@ -28,12 +28,12 @@ func insertFlowRun(ctx context.Context, tx *sql.Tx, p, owner, template string, r
 	if len(executionSpec) > 0 {
 		override = string(executionSpec)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO flow_runs(project_id,id,template,revision,owner_id,state,intent_key,fingerprint,execution_spec)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO flow_runs(environment_id,id,template,revision,owner_id,state,intent_key,fingerprint,execution_spec)
 VALUES($1,$2,$3,$4,$5,'running',$6,$7,$8)`, p, id, template, revision, owner, key, fingerprint, override); err != nil {
 		return "", err
 	}
 	for _, n := range spec.Steps {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO flow_steps(project_id,run_id,key,kind,state)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO flow_steps(environment_id,run_id,key,kind,state)
 VALUES($1,$2,$3,$4,'pending')`, p, id, n.Key, n.Kind); err != nil {
 			return "", err
 		}
@@ -117,7 +117,7 @@ func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, proje
 		}
 		input := *node.Release
 		var archived bool
-		err := tx.QueryRowContext(ctx, `SELECT archived FROM env_apps WHERE project_id=$1 AND slug=$2`, project, input.Application).Scan(&archived)
+		err := tx.QueryRowContext(ctx, `SELECT archived FROM env_apps WHERE environment_id=$1 AND slug=$2`, project, input.Application).Scan(&archived)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -157,7 +157,7 @@ func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, proje
 				}
 			}
 			if !hostErrRecorded {
-				if _, err := release.ReadReleaseTargets(ctx, tx, project, input.Environment, input.NodeIDs); err != nil {
+				if _, err := release.ReadReleaseTargets(ctx, tx, project, input.NodeIDs); err != nil {
 					var re *httpx.ReleaseError
 					if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity {
 						fe.Add(prefix+"nodeIds", re.Message)

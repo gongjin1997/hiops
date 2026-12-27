@@ -69,7 +69,7 @@ func BenchmarkRunHistoryPostgres(b *testing.B) {
 	s := admissionService(b)
 	ctx := b.Context()
 	if _, err := s.DB.ExecContext(ctx, `
- INSERT INTO exec_runs(id,env_id,kind,status)
+ INSERT INTO exec_runs(id,environment_id,kind,status)
   SELECT 'r'||i,'main','template','succeeded' FROM generate_series(1,5000) AS i;
  INSERT INTO exec_steps(id,run_id,step_key,executor_type,status)
   SELECT 's'||id,id,'old','admissionProbe','succeeded' FROM exec_runs;

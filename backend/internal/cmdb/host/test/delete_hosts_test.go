@@ -42,8 +42,8 @@ func TestHostBatchDeleteSoftPG16(t *testing.T) {
 	// A Go node linked to host A must be retired together with the host.
 	nodeID := "del-node-" + store.UID()[:6]
 	sum := sha256.Sum256([]byte("del-token-" + nodeID))
-	if _, err := h.DB.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen,host_asset_id)
- VALUES($1,$2,'del-host-a','10.77.1.10','staging',$3,now(),$4)`, nodeID, envID, hex.EncodeToString(sum[:]), hostA.ID); err != nil {
+	if _, err := h.DB.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id)
+ VALUES($1,$2,'del-host-a','10.77.1.10',$3,now(),$4)`, nodeID, envID, hex.EncodeToString(sum[:]), hostA.ID); err != nil {
 		t.Fatalf("seed node: %v", err)
 	}
 	rowsBefore := countHostRows(t, envDB)
@@ -155,7 +155,7 @@ func TestHostBatchDeleteSoftPG16(t *testing.T) {
 		t.Fatalf("delete audits: %d, want 2", got)
 	}
 	var auditTarget string
-	if err := h.DB.QueryRow(`SELECT resource_id FROM audit_env_events WHERE project_id=$1 AND action='cmdb.host.delete' ORDER BY id LIMIT 1`, envID).Scan(&auditTarget); err != nil || auditTarget != "del-host-a" {
+	if err := h.DB.QueryRow(`SELECT resource_id FROM audit_env_events WHERE environment_id=$1 AND action='cmdb.host.delete' ORDER BY id LIMIT 1`, envID).Scan(&auditTarget); err != nil || auditTarget != "del-host-a" {
 		t.Fatalf("delete audit target: %q %v", auditTarget, err)
 	}
 

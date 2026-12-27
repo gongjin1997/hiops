@@ -35,8 +35,8 @@ func newHostBatch(t testing.TB) hostBatch {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen)
- SELECT 'node-'||i,'main','host-'||i,'staging','addr-'||i,'test-'||i,now() FROM generate_series(1,1000) i;
+	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
+ SELECT 'node-'||i,'main','host-'||i,'addr-'||i,'test-'||i,now() FROM generate_series(1,1000) i;
  ANALYZE node_agents`); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func newHostBatch(t testing.TB) hostBatch {
  FROM generate_series(1,1000) i; ANALYZE cmdb_instances`); err != nil {
 		t.Fatal(err)
 	}
-	input := release.ReleaseInput{Application: "test", Environment: "staging"}
+	input := release.ReleaseInput{Application: "test"}
 	payload := release.ReleasePayload{ArtifactID: "pkg", ArtifactName: "pkg", ArtifactVersion: "1", Filename: "demo", SHA256: strings.Repeat("a", 64), Size: 1, ConfigVersionID: "cfg", ConfigSHA256: strings.Repeat("b", 64)}
 	var ids []string
 	var hosts []exec.Target
@@ -75,7 +75,7 @@ func TestReleaseBatchQueueOrderPostgres(t *testing.T) {
 	if err = node.RequireHostsInEnvironment(ctx, tx, "main", batch.ids); err != nil {
 		t.Fatal(err)
 	}
-	targets, err := release.ReadReleaseTargets(ctx, tx, "main", "staging", batch.ids)
+	targets, err := release.ReadReleaseTargets(ctx, tx, "main", batch.ids)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func BenchmarkHostBatchPostgres(b *testing.B) {
 			if err := node.RequireHostsInEnvironment(ctx, tx, "main", batch.ids[:size]); err != nil {
 				return err
 			}
-			targets, err := release.ReadReleaseTargets(ctx, tx, "main", "staging", batch.ids[:size])
+			targets, err := release.ReadReleaseTargets(ctx, tx, "main", batch.ids[:size])
 			if err != nil {
 				return err
 			}

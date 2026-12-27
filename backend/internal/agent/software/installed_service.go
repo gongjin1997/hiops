@@ -34,7 +34,7 @@ func (a *Manager) HasInstalledServicePolicies() bool {
 
 func validInstalledWork(item *agentproto.LifecycleWork) bool {
 	installation := item.Installed
-	if installation == nil || !transport.LowercaseDigest(item.Lease) || !transport.ApplicationPattern.MatchString(item.Application) || !transport.SafeComponent(item.Environment, 80) ||
+	if installation == nil || !transport.LowercaseDigest(item.Lease) || !transport.ApplicationPattern.MatchString(item.Application) ||
 		!safeInstallKey(installation.TaskID) || !transport.SafeComponent(installation.ReleaseID, 128) ||
 		!transport.LowercaseDigest(installation.ArtifactSHA256) || !transport.LowercaseDigest(installation.ConfigSHA256) ||
 		len(SoftwareExecutablePaths(installation.PackageFormat)) == 0 {
@@ -50,7 +50,7 @@ func (a *Manager) ApplyInstalledService(ctx context.Context, item *agentproto.Li
 		return out
 	}
 
-	policy, ok := a.Policies()[ServiceKey{item.Application, item.Environment}]
+	policy, ok := a.Policies()[item.Application]
 	if !ok || policy.Package == nil || policy.Package.Format != item.Installed.PackageFormat {
 		return fail(agentproto.ReasonPolicyUnavailable)
 	}
@@ -63,13 +63,13 @@ func (a *Manager) ApplyInstalledService(ctx context.Context, item *agentproto.Li
 		return fail(agentproto.ReasonServiceUnavailable)
 	}
 
-	env := filepath.Join(a.Opts.Root, policy.Application, policy.Environment)
+	app := filepath.Join(a.Opts.Root, policy.Application)
 	readState := func(ctx context.Context) (installedUnitState, error) {
 		state, err := controller.installedState(ctx, policy.Unit, executable)
 		if err != nil {
 			return installedUnitState{}, err
 		}
-		if key, err := CurrentInstallKey(env); err != nil || key != item.Installed.TaskID {
+		if key, err := CurrentInstallKey(app); err != nil || key != item.Installed.TaskID {
 			return installedUnitState{}, errInstalledServiceBinding
 		}
 		return state, nil
@@ -224,15 +224,15 @@ func UnconfirmedInstalledService(lease string) agentproto.LifecycleResult {
 }
 
 func (a *Manager) verifyInstalledService(policy ServicePolicy, installation *agentproto.LifecycleInstallation) (string, error) {
-	env := filepath.Join(a.Opts.Root, policy.Application, policy.Environment)
-	dir := filepath.Join(env, "versions", installation.TaskID)
-	receiptPath := filepath.Join(env, activationOutcomesName, installation.TaskID+".json")
+	app := filepath.Join(a.Opts.Root, policy.Application)
+	dir := filepath.Join(app, "versions", installation.TaskID)
+	receiptPath := filepath.Join(app, activationOutcomesName, installation.TaskID+".json")
 	for _, path := range []string{filepath.Join(dir, "manifest.json"), receiptPath} {
 		if !trustedInstalledPath(a.Opts.Root, path) {
 			return "", errInstalledServiceBinding
 		}
 	}
-	if key, err := CurrentInstallKey(env); err != nil || key != installation.TaskID {
+	if key, err := CurrentInstallKey(app); err != nil || key != installation.TaskID {
 		return "", errInstalledServiceBinding
 	}
 	data, err := versionManifest(dir)
@@ -241,7 +241,7 @@ func (a *Manager) verifyInstalledService(policy ServicePolicy, installation *age
 		data.PackageFormat != installation.PackageFormat {
 		return "", errInstalledServiceBinding
 	}
-	receipt, err := readActivationReceipt(env, data)
+	receipt, err := readActivationReceipt(app, data)
 	if err != nil || receipt.Result.Status != "succeeded" || receipt.Policy != PolicyHash(policy) {
 		return "", errInstalledServiceBinding
 	}
@@ -277,10 +277,10 @@ func (a *Manager) verifyInstalledService(policy ServicePolicy, installation *age
 		// fetching or rehashing the vendor archive.
 		return "", errInstalledServiceBinding
 	}
-	if key, err := CurrentInstallKey(env); err != nil || key != installation.TaskID {
+	if key, err := CurrentInstallKey(app); err != nil || key != installation.TaskID {
 		return "", errInstalledServiceBinding
 	}
-	return filepath.Join(env, "current", "software", executables[0]), nil
+	return filepath.Join(app, "current", "software", executables[0]), nil
 }
 
 func trustedInstalledPath(root, path string) bool {

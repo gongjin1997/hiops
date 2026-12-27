@@ -55,7 +55,7 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 		var count int
 		var id, source string
 		if err := h.DB.QueryRowContext(ctx, `SELECT count(*),coalesce(min(id),''),coalesce(min(source_version_id),'')
- FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2`, h.EnvID, name).Scan(&count, &id, &source); err != nil {
+ FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name=$2`, h.EnvID, name).Scan(&count, &id, &source); err != nil {
 			t.Fatal(err)
 		}
 		if count != want || source != versionID {
@@ -100,7 +100,7 @@ func TestManifestProposalRecoveryPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO delivery_site_service_bindings(id,env_id,product,service_name) VALUES
+	exec(`INSERT INTO delivery_site_service_bindings(id,environment_id,product,service_name) VALUES
  ('web-primary',$1,'proposal','web'), ('cache-primary',$1,'proposal','cache'),('web-secondary',$2,'proposal','web')`, h.EnvID, secondary.ID)
 	exec(`CREATE FUNCTION suppress_web_proposal() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
  CREATE TRIGGER suppress_web_proposal BEFORE INSERT ON delivery_k8s_manifest_revisions
@@ -131,7 +131,7 @@ func TestManifestProposalRecoveryPostgres(t *testing.T) {
 		var got, n int
 		var id string
 		if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE status='pending'),count(*),coalesce(min(id),'')
- FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2 AND source_version_id=$3`, env, name, pv.ID).Scan(&got, &n, &id); err != nil {
+ FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name=$2 AND source_version_id=$3`, env, name, pv.ID).Scan(&got, &n, &id); err != nil {
 			t.Fatal(err)
 		}
 		if got != pending || n != total {

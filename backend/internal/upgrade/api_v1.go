@@ -104,18 +104,13 @@ func (s *Service) handleV1UpgradeList(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	var unresolvedLeftovers int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM upgrade_leftovers WHERE resolved_at IS NULL`).Scan(&unresolvedLeftovers); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
 
 	runningVersion := s.evidencedRunningVersion()
 	runningDigest := s.evidencedRunningDigest()
 
 	result := PlatformUpgradeStatus{
 		SchemaVersion: schemaVer, CurrentVersionSource: VersionSourceUnrecorded,
-		UnresolvedLeftovers: unresolvedLeftovers, CandidateMessage: "未检测到离线升级包",
+		CandidateMessage: "未检测到离线升级包",
 	}
 	latestInstall, hasInstall, err := loadLatestPlatformInstall(ctx, tx, schemaVer, runningVersion, runningDigest)
 	if err != nil {

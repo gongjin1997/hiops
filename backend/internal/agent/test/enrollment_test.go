@@ -28,7 +28,7 @@ func ticketForHost(t *testing.T, origin string) agentproto.EnrollTicket {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return agentproto.EnrollTicket{Version: 1, Server: origin, ID: "single-use-id", NodeID: "permanent-node", Name: name, Address: "127.0.0.1", Environment: "staging", Token: strings.Repeat("12", 32), ExpiresAt: time.Now().Add(time.Minute).UTC()}
+	return agentproto.EnrollTicket{Version: 1, Server: origin, ID: "single-use-id", NodeID: "permanent-node", Name: name, Address: "127.0.0.1", Token: strings.Repeat("12", 32), ExpiresAt: time.Now().Add(time.Minute).UTC()}
 }
 
 func TestEnrollmentProtectsTicketAndLocalBinding(t *testing.T) {
@@ -80,7 +80,7 @@ func TestEnrollmentLostClaimAndConfirmedFirstBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	tkt := ticketForHost(t, "http://127.0.0.1")
-	record := agentproto.EnrollRecord{ID: tkt.ID, NodeID: tkt.NodeID, Name: tkt.Name, Address: tkt.Address, Environment: tkt.Environment, ExpiresAt: tkt.ExpiresAt}
+	record := agentproto.EnrollRecord{ID: tkt.ID, NodeID: tkt.NodeID, Name: tkt.Name, Address: tkt.Address, ExpiresAt: tkt.ExpiresAt}
 	var mu sync.Mutex
 	secretHash := ""
 	attempts := 0
@@ -232,7 +232,6 @@ func TestExistingEnrolledNodeUsesHostLocalPaths(t *testing.T) {
 		NodeID:      "node-existing-01",
 		Name:        "existing-host",
 		Address:     "192.0.2.91",
-		Environment: "staging",
 		Credential:  strings.Repeat("b", 64),
 		AgentSHA256: strings.Repeat("a", 64),
 		Phase:       "online",

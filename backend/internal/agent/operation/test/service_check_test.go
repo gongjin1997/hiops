@@ -214,13 +214,12 @@ func TestNodeServiceCheckRegisteredScript(t *testing.T) {
 	}
 	scriptBody := "#!/bin/sh\necho \"ok-$SVC\"\nexit ${WANT_CODE}\n"
 	digest := agentproto.ScriptContentDigest(scriptBody)
-	a := registeredScripts(t, agentproto.SignedScriptEntry{ScriptID: "check", ScriptName: "check", Application: "main", Environment: "prod",
+	a := registeredScripts(t, agentproto.SignedScriptEntry{ScriptID: "check", ScriptName: "check", Environment: "prod",
 		ExecuteUser: cur.Username, ScriptType: "shell", Content: scriptBody,
 		Parameters: map[string]string{"SVC": `[a-z0-9-]+`, "WANT_CODE": `[0-9]+`}})
 	zero := 0
 	out := a.RunServiceCheck(context.Background(), &agentproto.OperationWork{
 		Kind:        "check",
-		Application: "main",
 		Environment: "prod",
 		User:        cur.Username,
 		Timeout:     10,
@@ -242,7 +241,6 @@ func TestNodeServiceCheckRegisteredScript(t *testing.T) {
 	// Non-zero exit fails when expecting 0
 	out = a.RunServiceCheck(context.Background(), &agentproto.OperationWork{
 		Kind:        "check",
-		Application: "main",
 		Environment: "prod",
 		User:        cur.Username,
 		Timeout:     10,
@@ -264,7 +262,6 @@ func TestNodeServiceCheckRegisteredScript(t *testing.T) {
 	// Unregistered digest rejected
 	out = a.RunServiceCheck(context.Background(), &agentproto.OperationWork{
 		Kind:        "check",
-		Application: "main",
 		Environment: "prod",
 		User:        cur.Username,
 		Timeout:     10,

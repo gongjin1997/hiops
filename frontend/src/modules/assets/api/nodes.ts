@@ -162,7 +162,6 @@ export interface Enrollment {
   nodeId: string
   name: string
   address: string
-  environment: string
   status: 'issued' | 'claimed' | 'online' | 'revoked' | 'expired' | string
   expiresAt: string
   /** 只在签发时返回一次 */
@@ -184,7 +183,6 @@ export const issueEnrollment = (
   body: {
     name: string
     address: string
-    environment: string
     arch?: AgentArch
     nodeId?: string
     replaceCredential?: boolean

@@ -59,7 +59,7 @@ func (src jobSource) allowed(w http.ResponseWriter, r *http.Request, q iam.Authz
 func (s *Service) openJobSource(w http.ResponseWriter, r *http.Request, permission string) (jobSource, bool) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	actor, ok := s.ProjectAuth(w, r, "operator")
-	src := jobSource{actor: actor, env: r.PathValue("project"), permission: permission}
+	src := jobSource{actor: actor, env: r.PathValue("environment"), permission: permission}
 	if !ok || !src.allowed(w, r, s.ControlDB) {
 		return src, false
 	}
@@ -76,13 +76,10 @@ func (s *Service) openJobSource(w http.ResponseWriter, r *http.Request, permissi
 	return src, true
 }
 
-// An environment pool resolves environment tables first, then platform
-// tables. Never let a missing local table fall through to a control copy.
-func (src jobSource) bound(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, table string) bool {
+// bound reports whether the transaction runs on the tables of this environment.
+func (src jobSource) bound(w http.ResponseWriter, ctx context.Context, tx *sql.Tx) bool {
 	var ok bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages e JOIN pg_namespace n ON n.nspname=e.namespace
-        JOIN pg_class c ON c.relnamespace=n.oid AND c.oid=to_regclass($2)
-        WHERE e.environment_id=$1 AND e.namespace=current_schema())`, src.env, table).Scan(&ok)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, src.env).Scan(&ok)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return false
@@ -101,8 +98,8 @@ func (src jobSource) authorizeWrite(w http.ResponseWriter, r *http.Request, tx *
 	var name, class string
 	err := tx.QueryRowContext(ctx, `SELECT e.name,e.environment_class FROM env_environments e
         JOIN env_storages s ON s.environment_id=e.id AND s.namespace=current_schema()
-        JOIN iam_memberships m ON m.project_id=e.id JOIN iam_users u ON u.id=m.user_id
-        WHERE e.id=$1 AND u.id=$2 AND u.account_status='active' AND NOT e.maintenance_readonly
+        JOIN iam_memberships m ON m.environment_id=e.id JOIN iam_users u ON u.id=m.user_id
+        WHERE e.id=$1 AND u.id=$2 AND u.account_status='active'
         FOR SHARE OF e,s,m,u`, src.env, src.actor.ID).Scan(&name, &class)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 403, "当前环境或成员不可用")
@@ -144,7 +141,7 @@ func (src jobSource) checkAccount(w http.ResponseWriter, ctx context.Context, tx
 	}
 	var id string
 	err := tx.QueryRowContext(ctx, `SELECT id FROM ops_execution_accounts
-        WHERE env_id=$1 AND username=$2 AND deleted_at IS NULL ORDER BY id LIMIT 1 FOR SHARE`, src.env, user).Scan(&id)
+        WHERE environment_id=$1 AND username=$2 AND deleted_at IS NULL ORDER BY id LIMIT 1 FOR SHARE`, src.env, user).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) || strings.TrimSpace(user) != user {
 		httpx.FailField(w, "executeUser", "请重新选择本环境的执行账号")
 		return false

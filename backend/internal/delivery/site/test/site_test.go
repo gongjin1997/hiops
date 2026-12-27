@@ -67,7 +67,7 @@ func TestSitePlanningValidationAutoHostParamsAndCertificatesPostgres(t *testing.
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "order-api", "targetEnvironment": "staging", "hosts": []string{"node-a", "node-b"}, "replicas": 2, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}, "port": 18080},
+			{"serviceName": "order-api", "hosts": []string{"node-a", "node-b"}, "replicas": 2, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}, "port": 18080},
 		},
 		"parameters": []map[string]any{
 			{"key": "DB_JDBC_URL", "scope": "environment", "value": "jdbc:postgresql://127.0.0.1:5432/demo"},
@@ -133,7 +133,7 @@ func TestPrecheckGateWaiverAndLiveInventoryPostgres(t *testing.T) {
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name, "ghost-offline-host"}, "replicas": 2, "spec": map[string]string{"cpu": "1", "memory": "1Gi"}},
+			{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name, "ghost-offline-host"}, "replicas": 2, "spec": map[string]string{"cpu": "1", "memory": "1Gi"}},
 		},
 		"parameters": []map[string]any{
 			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
@@ -173,8 +173,8 @@ func TestPrecheckGateWaiverAndLiveInventoryPostgres(t *testing.T) {
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "port": 18081, "replicas": 1},
-			{"serviceName": "auth-svc", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "port": 18081, "replicas": 1},
+			{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name}, "port": 18081, "replicas": 1},
+			{"serviceName": "auth-svc", "hosts": []string{h.Agents[0].Name}, "port": 18081, "replicas": 1},
 		},
 	}, http.StatusOK, nil)
 	var portConflictRun site.PrecheckRun
@@ -202,9 +202,9 @@ func TestPrecheckGateWaiverAndLiveInventoryPostgres(t *testing.T) {
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,
 		"bindings": []map[string]any{
-			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1, "spec": map[string]string{"cpu": "1", "memory": "1Gi"}},
-			{"serviceName": "auth-svc", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "2Gi"}},
-			{"serviceName": "order-api", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name, h.Agents[2].Name}, "replicas": 2, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
+			{"serviceName": "cfg-core", "hosts": []string{h.Agents[0].Name}, "replicas": 1, "spec": map[string]string{"cpu": "1", "memory": "1Gi"}},
+			{"serviceName": "auth-svc", "hosts": []string{h.Agents[1].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "2Gi"}},
+			{"serviceName": "order-api", "hosts": []string{h.Agents[1].Name, h.Agents[2].Name}, "replicas": 2, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
 		},
 	}, http.StatusOK, nil)
 

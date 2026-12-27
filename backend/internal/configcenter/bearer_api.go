@@ -36,14 +36,13 @@ type BearerFetchAPI struct {
 func (a BearerFetchAPI) RegisterRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:  http.MethodGet,
-		Pattern: "/environments/{project}/config-files/fetch", Response: struct {
+		Pattern: "/environments/{environment}/config-files/fetch", Response: struct {
 			Environment string        `json:"environment"`
 			Group       string        `json:"group"`
 			Items       []fetchedFile `json:"items"`
 		}{},
 		Permission: a.ReadPermission,
 		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
 		Tag:        "config",
 		Summary:    "按配置分组获取解密后的配置文件内容",
 	}, a.handleFetchConfigFiles)
@@ -53,7 +52,7 @@ func (a BearerFetchAPI) handleFetchConfigFiles(w http.ResponseWriter, r *http.Re
 	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	project := r.PathValue("project")
+	project := r.PathValue("environment")
 	group := strings.TrimSpace(r.URL.Query().Get("group"))
 	fileFilter := strings.TrimSpace(r.URL.Query().Get("file"))
 	if group == "" {
@@ -99,7 +98,7 @@ ORDER BY f.file_name, f.id`, scoped.AppID, group, fileFilter)
 			httpx.InternalError(w, err)
 			return
 		}
-		plain, err := keyring.OpenCredential(scoped.CredentialKey, "config/"+f.ID, sealed)
+		plain, err := keyring.OpenCredential(scoped.CredentialKey, FileSecretOwner(f.ID), sealed)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return

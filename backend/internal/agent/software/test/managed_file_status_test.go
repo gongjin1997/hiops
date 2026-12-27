@@ -8,11 +8,11 @@ import (
 
 func TestManagedFileStatusUsesActiveInstallation(t *testing.T) {
 	root := t.TempDir()
-	key := serviceKey{Application: "fixture", Environment: "staging"}
+	const key = "fixture"
 	if got := managedFileStatus(root, key); got.Status != "absent" {
 		t.Fatalf("missing installation: %+v", got)
 	}
-	path := filepath.Join(root, key.Application, key.Environment)
+	path := filepath.Join(root, key)
 	revision := filepath.Join(path, "versions", "task-1")
 	if err := os.MkdirAll(revision, 0700); err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestManagedFileStatusUsesActiveInstallation(t *testing.T) {
 	if err := os.Symlink("fixture", filepath.Join(root, "foreign")); err != nil {
 		t.Fatal(err)
 	}
-	if got := managedFileStatus(root, serviceKey{Application: "foreign", Environment: key.Environment}); got.Status != "unavailable" {
+	if got := managedFileStatus(root, "foreign"); got.Status != "unavailable" {
 		t.Fatalf("linked application directory: %+v", got)
 	}
 }

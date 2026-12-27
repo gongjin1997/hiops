@@ -263,7 +263,7 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 	// Idempotent deduplication inside admission tx.
 	if req.IdempotencyKey != "" {
 		var existingID string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM exec_runs WHERE env_id=$1 AND idempotency_key=$2`, req.EnvID, req.IdempotencyKey).Scan(&existingID)
+		err := tx.QueryRowContext(ctx, `SELECT id FROM exec_runs WHERE environment_id=$1 AND idempotency_key=$2`, req.EnvID, req.IdempotencyKey).Scan(&existingID)
 		if err == nil && existingID != "" {
 			// Normal replays are handled by the actor-scoped HTTP cache.
 			// A cache miss after a committed API operation must not start
@@ -359,7 +359,7 @@ func appendEventTx(ctx context.Context, tx *sql.Tx, runID, envID, stepID, target
 	if len(raw) == 0 {
 		raw = []byte("{}")
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO exec_events(run_id, env_id, step_id, target_id, event_type, status, message, payload_json)
+	result, err := tx.ExecContext(ctx, `INSERT INTO exec_events(run_id, environment_id, step_id, target_id, event_type, status, message, payload_json)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, runID, envID, stepID, targetID, eventType, status, message, raw)
 	if err != nil {
 		return err
@@ -397,7 +397,7 @@ func (s *Service) advanceRun(ctx context.Context, runID, scheduledEnv string) (b
 		run, err = claimDueRunTx(ctx, tx, scheduledEnv, runID)
 		runEnvID = scheduledEnv
 	} else {
-		if err := tx.QueryRowContext(ctx, `SELECT env_id FROM exec_runs WHERE id=$1`, runID).Scan(&runEnvID); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT environment_id FROM exec_runs WHERE id=$1`, runID).Scan(&runEnvID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return false, nil
 			}
@@ -1045,7 +1045,7 @@ func (s *Service) recomputeLoadedRunTx(ctx context.Context, tx *sql.Tx, run Run,
 	return nil
 }
 
-const eventColumns = `seq, run_id, env_id, step_id, target_id, event_type, status, message, payload_json, created_at`
+const eventColumns = `seq, run_id, environment_id, step_id, target_id, event_type, status, message, payload_json, created_at`
 
 func eventLimit(limit int) int {
 	if limit <= 0 || limit > 500 {
@@ -1057,14 +1057,14 @@ func eventLimit(limit int) int {
 // ListEventsAfter returns the first page after a cursor for lossless SSE resume.
 func (s *Service) ListEventsAfter(ctx context.Context, envID, runID string, afterSeq int64, limit int) ([]Event, error) {
 	return scanEvents(s.DB.QueryContext(ctx, `SELECT `+eventColumns+`
-FROM exec_events WHERE run_id=$1 AND env_id=$2 AND seq>$3 ORDER BY seq ASC LIMIT $4`, runID, envID, afterSeq, eventLimit(limit)))
+FROM exec_events WHERE run_id=$1 AND environment_id=$2 AND seq>$3 ORDER BY seq ASC LIMIT $4`, runID, envID, afterSeq, eventLimit(limit)))
 }
 
 // ListRecentEvents returns the latest page in display order. PostgreSQL
 // can walk the (run_id, seq) index backwards and stop at the page size.
 func (s *Service) ListRecentEvents(ctx context.Context, envID, runID string, limit int) ([]Event, error) {
 	events, err := scanEvents(s.DB.QueryContext(ctx, `SELECT `+eventColumns+`
-FROM exec_events WHERE run_id=$1 AND env_id=$2 ORDER BY seq DESC LIMIT $3`, runID, envID, eventLimit(limit)))
+FROM exec_events WHERE run_id=$1 AND environment_id=$2 ORDER BY seq DESC LIMIT $3`, runID, envID, eventLimit(limit)))
 	if err != nil {
 		return nil, err
 	}

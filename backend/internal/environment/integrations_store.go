@@ -36,8 +36,8 @@ func init() {
 		Name:    "environment_integration_requests",
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
-			"PUT /system/integrations/{kind}":                 {RequestSchema: "EnvIntegrationWriteRequest"},
-			"PUT /environments/{project}/integrations/{kind}": {RequestSchema: "EnvIntegrationWriteRequest"},
+			"PUT /system/integrations/{kind}":                     {RequestSchema: "EnvIntegrationWriteRequest"},
+			"PUT /environments/{environment}/integrations/{kind}": {RequestSchema: "EnvIntegrationWriteRequest"},
 		},
 	})
 }
@@ -49,26 +49,6 @@ const (
 	IntegrationKindOCIRegistry      = "oci_registry"
 	IntegrationKindUpstreamDefaults = "upstream_defaults"
 )
-
-// EnvIntegrationsSchema creates the control-plane connection configuration table
-// storing platform-wide defaults (scope='platform') and per-environment overrides
-// (scope='<project_id>') with encrypted credentials and live test results (Migration v133, P4-13).
-const EnvIntegrationsSchema = `
-CREATE TABLE IF NOT EXISTS env_integrations (
- scope text NOT NULL,
- kind text NOT NULL CHECK (kind IN ('object_store','software_object_store','oci_registry','delivery_storage','upstream_defaults')),
- enabled boolean NOT NULL DEFAULT true,
- config jsonb NOT NULL DEFAULT '{}'::jsonb,
- secret_enc bytea,
- last_test_status text NOT NULL DEFAULT 'untested' CHECK (last_test_status IN ('untested','passed','failed')),
- last_test_message text NOT NULL DEFAULT '',
- last_tested_at timestamptz,
- updated_by text NOT NULL DEFAULT '',
- updated_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY (scope, kind)
-);
-CREATE INDEX IF NOT EXISTS env_integrations_kind_idx ON env_integrations(kind, scope);
-`
 
 var (
 	integrationKindsOrdered = []string{
@@ -149,10 +129,6 @@ func safeIntegrationProbeMessage(kind string, err error) string {
 	}
 }
 
-func integrationSecretOwner(scope, kind string) string {
-	return "integration/" + scope + "/" + kind
-}
-
 func validIntegrationKind(kind string) bool {
 	_, ok := integrationKindNames[kind]
 	return ok
@@ -209,7 +185,7 @@ type integrationRow struct {
 }
 
 // EnvIntegrationWriteRequest is the request payload for PUT /api/v1/system/integrations/{kind}
-// and PUT /api/v1/environments/{project}/integrations/{kind}.
+// and PUT /api/v1/environments/{environment}/integrations/{kind}.
 type EnvIntegrationWriteRequest struct {
 	Enabled     *bool          `json:"enabled,omitempty" label:"是否启用"`
 	Config      map[string]any `json:"config,omitempty" label:"集成连接配置"`
@@ -278,15 +254,15 @@ func (s *Service) registerIntegrationCRUD(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/system/integrations/{kind}/test", Response: IntegrationTestResult{}, Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "测试已保存的平台级默认集成连接"}, s.testPlatformIntegration)
 
 	// Per-environment integration overrides (环境管理 › 资源).
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/integrations", Response: IntegrationList{}, Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境的集成配置列表"}, s.listEnvIntegrations)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/integrations/{kind}", Response: IntegrationView{}, Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境指定类型的集成配置"}, s.getEnvIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/integrations/{kind}", Response: IntegrationView{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "保存当前环境指定类型的集成配置", Request: EnvIntegrationWriteRequest{}}, s.putEnvIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/integrations/{kind}", Response: struct {
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/integrations", Response: IntegrationList{}, Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, Summary: "查询当前环境的集成配置列表"}, s.listEnvIntegrations)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/integrations/{kind}", Response: IntegrationView{}, Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, Summary: "查询当前环境指定类型的集成配置"}, s.getEnvIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{environment}/integrations/{kind}", Response: IntegrationView{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, Summary: "保存当前环境指定类型的集成配置", Request: EnvIntegrationWriteRequest{}}, s.putEnvIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{environment}/integrations/{kind}", Response: struct {
 		Deleted bool   `json:"deleted"`
 		Scope   string `json:"scope"`
 		Kind    string `json:"kind"`
-	}{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "删除当前环境指定类型的集成配置"}, s.deleteEnvIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/environments/{project}/integrations/{kind}/test", Response: IntegrationTestResult{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "测试当前环境已保存的集成连接"}, s.testEnvIntegration)
+	}{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, Summary: "删除当前环境指定类型的集成配置"}, s.deleteEnvIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/environments/{environment}/integrations/{kind}/test", Response: IntegrationTestResult{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, Summary: "测试当前环境已保存的集成连接"}, s.testEnvIntegration)
 }
 
 func (s *Service) credentialKey() string {
@@ -321,14 +297,6 @@ func isNilIntegrationQuerier(q IntegrationQuerier) bool {
 func loadIntegrationRow(ctx context.Context, q IntegrationQuerier, scope, kind string) (integrationRow, bool, error) {
 	if isNilIntegrationQuerier(q) {
 		return integrationRow{}, false, nil
-	}
-	// When running inside a transaction, check table existence with to_regclass first
-	// so minimal unit-test schemas without v133 never abort the caller's transaction.
-	if _, inTx := q.(*sql.Tx); inTx {
-		var reg sql.NullString
-		if err := q.QueryRowContext(ctx, `SELECT to_regclass('env_integrations')`).Scan(&reg); err != nil || !reg.Valid {
-			return integrationRow{}, false, nil
-		}
 	}
 	var row integrationRow
 	err := q.QueryRowContext(ctx, `SELECT scope, kind, enabled, config, secret_enc, last_test_status, last_test_message, last_tested_at, updated_by, updated_at
@@ -489,7 +457,7 @@ func (s *Service) listEnvIntegrations(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Actor(w, r); !ok {
 		return
 	}
-	project := strings.TrimSpace(r.PathValue("project"))
+	project := strings.TrimSpace(r.PathValue("environment"))
 	if !s.projectExists(r.Context(), project) {
 		httpx.Fail(w, 404, "环境不存在")
 		return
@@ -501,7 +469,7 @@ func (s *Service) getEnvIntegration(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Actor(w, r); !ok {
 		return
 	}
-	project := strings.TrimSpace(r.PathValue("project"))
+	project := strings.TrimSpace(r.PathValue("environment"))
 	if !s.projectExists(r.Context(), project) {
 		httpx.Fail(w, 404, "环境不存在")
 		return
@@ -514,7 +482,7 @@ func (s *Service) putEnvIntegration(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project := strings.TrimSpace(r.PathValue("project"))
+	project := strings.TrimSpace(r.PathValue("environment"))
 	if !s.projectExists(r.Context(), project) {
 		httpx.Fail(w, 404, "环境不存在")
 		return
@@ -527,7 +495,7 @@ func (s *Service) deleteEnvIntegration(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project := strings.TrimSpace(r.PathValue("project"))
+	project := strings.TrimSpace(r.PathValue("environment"))
 	if !s.projectExists(r.Context(), project) {
 		httpx.Fail(w, 404, "环境不存在")
 		return
@@ -540,7 +508,7 @@ func (s *Service) testEnvIntegration(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project := strings.TrimSpace(r.PathValue("project"))
+	project := strings.TrimSpace(r.PathValue("environment"))
 	if !s.projectExists(r.Context(), project) {
 		httpx.Fail(w, 404, "环境不存在")
 		return
@@ -924,7 +892,7 @@ func validateObjectStoreIntegration(
 		if err != nil {
 			return nil, nil, err
 		}
-		sealed, err = keyring.SealCredential(credKey, integrationSecretOwner(scope, kind), string(plain))
+		sealed, err = keyring.SealCredential(credKey, filestore.SecretOwner(scope, kind), string(plain))
 		if err != nil {
 			return nil, nil, newEnvValidationError("", "凭据加密密钥未配置，无法保存对象存储凭据")
 		}
@@ -1009,7 +977,7 @@ func validateOCIRegistryIntegration(
 		if err != nil {
 			return nil, nil, newEnvValidationError("credentials", safeEnvValidationMessage(err, "镜像仓库凭据无效"))
 		}
-		sealed, err = keyring.SealCredential(credKey, integrationSecretOwner(scope, kind), wireStr)
+		sealed, err = keyring.SealCredential(credKey, filestore.SecretOwner(scope, kind), wireStr)
 		if err != nil {
 			return nil, nil, newEnvValidationError("", "凭据加密密钥未配置，无法保存镜像仓库凭据")
 		}
@@ -1139,7 +1107,7 @@ func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) e
 		var creds string
 		if cfg.Mode != "anonymous" && len(row.secretEnc) > 0 {
 			var err error
-			creds, err = keyring.OpenCredential(credKey, integrationSecretOwner(row.scope, row.kind), row.secretEnc)
+			creds, err = keyring.OpenCredential(credKey, filestore.SecretOwner(row.scope, row.kind), row.secretEnc)
 			if err != nil {
 				return newIntegrationProbeError("无法解密镜像仓库凭据")
 			}
@@ -1212,7 +1180,7 @@ func objectStoreFromRow(row integrationRow, credKey string) (objectstore.ObjectS
 	if strings.TrimSpace(cfg.Endpoint) == "" || strings.TrimSpace(cfg.Bucket) == "" {
 		return objectstore.ObjectStore{}, newIntegrationProbeError("对象存储端点或默认桶未配置")
 	}
-	plain, err := keyring.OpenCredential(credKey, integrationSecretOwner(row.scope, row.kind), row.secretEnc)
+	plain, err := keyring.OpenCredential(credKey, filestore.SecretOwner(row.scope, row.kind), row.secretEnc)
 	if err != nil {
 		return objectstore.ObjectStore{}, newIntegrationProbeError("无法解密对象存储凭据")
 	}

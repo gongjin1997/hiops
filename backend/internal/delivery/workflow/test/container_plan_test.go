@@ -18,14 +18,14 @@ func seedContainerProject(t *testing.T, h *sampleproduct.ClusterHarness, count i
  VALUES('container-v','container-product','1.0','sample')`)
 	planExec(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name,position,deploy_mode,container_manifest)
  SELECT 'svc-'||n,'container-v','svc-'||n,n,'container','/config.yaml' FROM generate_series(1,$1::int) n`, count)
-	planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(id,env_id,service_name,revision,status,content,content_sha256)
+	planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(id,environment_id,service_name,revision,status,content,content_sha256)
  SELECT 'active-'||n,$1,'svc-'||n,1,'active',
  'apiVersion: v1
 kind: ConfigMap
 metadata: {name: config-'||n||'}
 data:
   title: "${TITLE}"','fixture' FROM generate_series(1,$2::int) n`, h.EnvID, count)
-	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,env_id,product,scope,service_name,param_key,value_text)
+	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,environment_id,product,scope,service_name,param_key,value_text)
  VALUES('title',$1,'container-product','environment','','TITLE','initial')`, h.EnvID)
 	var p workflow.Project
 	h.API("POST", snapshotPath(h)+"/delivery/projects", map[string]any{
@@ -38,7 +38,7 @@ func TestPlanContainerInputSnapshotPostgres(t *testing.T) {
 	h, _ := containerPlanHarness(t)
 	p := seedContainerProject(t, h, 3)
 	planExec(t, h.DB, `UPDATE delivery_k8s_manifest_revisions SET status='pending' WHERE id='active-3'`)
-	planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(id,env_id,service_name,revision,status,content,content_sha256)
+	planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(id,environment_id,service_name,revision,status,content,content_sha256)
  SELECT 'pending-'||n,$1,'svc-1',n,'pending','unused','fixture' FROM generate_series(2,3) n`, h.EnvID)
 	ctx, stop := context.WithTimeout(t.Context(), 35*time.Second)
 	defer stop()
@@ -73,8 +73,8 @@ func TestPlanContainerInputSnapshotPostgres(t *testing.T) {
 	go func() { plan, err := generate(); done <- result{plan, err} }()
 	waitForLockWaiterOnTable(t, h.DB, "env_integrations", 10*time.Second)
 	if _, err := edit.ExecContext(ctx, `UPDATE delivery_k8s_manifest_revisions SET status='superseded' WHERE id='active-2';
- INSERT INTO delivery_k8s_manifest_revisions(id,env_id,service_name,revision,status,content,content_sha256)
- SELECT 'adopted-2',env_id,service_name,2,'active',content,content_sha256 FROM delivery_k8s_manifest_revisions WHERE id='active-2';
+ INSERT INTO delivery_k8s_manifest_revisions(id,environment_id,service_name,revision,status,content,content_sha256)
+ SELECT 'adopted-2',environment_id,service_name,2,'active',content,content_sha256 FROM delivery_k8s_manifest_revisions WHERE id='active-2';
  UPDATE delivery_site_param_values SET value_text='edited' WHERE id='title'`); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
 	planExec(t, h.DB, `INSERT INTO delivery_version_params(id,version_id,param_key,scope,service_name,param_type,default_value) VALUES
  ('environment','container-v','TITLE','environment','','secret','initial'),
  ('override','container-v','TITLE','service','svc-2','secret','service-default')`)
-	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,env_id,product,scope,service_name,param_key,value_text)
+	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,environment_id,product,scope,service_name,param_key,value_text)
  VALUES('override',$1,'container-product','service','svc-2','TITLE','service-default')`, h.EnvID)
 	generate := func() workflow.DeliveryPlan {
 		t.Helper()

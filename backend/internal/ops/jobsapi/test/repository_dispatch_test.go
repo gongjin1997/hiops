@@ -33,7 +33,7 @@ const sampleSHA = "3debe225f3a056bc7c87533886dae7e954b290235801ee292bbfca842673b
 // 小文件的内容在数据库里，大文件在软件包目录里。
 func addRepositoryText(t *testing.T, db *sql.DB) {
 	t.Helper()
-	jobSQL(t, db, `INSERT INTO software_artifacts(id,project_id,artifact_type,name,version,filename,storage_kind,body,size_bytes,digest)
+	jobSQL(t, db, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,storage_kind,body,size_bytes,digest)
     SELECT id,'main','release',CASE WHEN n=221 THEN 'Demo Settings' ELSE 'demo' END,'v'||n,
         CASE WHEN n=221 THEN 'End %_demo.conf' ELSE 'file-'||n END,'inline',x,octet_length(x),encode(sha256(x),'hex')
     FROM (SELECT 'repo-'||lpad(i::text,3,'0') id,i n,
@@ -43,10 +43,11 @@ func addRepositoryText(t *testing.T, db *sql.DB) {
 func repoFixture(t *testing.T) *jobFixture {
 	t.Helper()
 	f := newJobFixture(t)
-	jobSQL(t, f.db, `INSERT INTO ops_execution_accounts(id,env_id,name,username) VALUES ('c','main','runner','runner')`)
-	jobSQL(t, f.env, `CREATE TABLE software_artifacts(id text PRIMARY KEY,project_id text,artifact_type text,name text,version text,
-        filename text,digest text,size_bytes bigint,storage_kind text,storage_location text NOT NULL DEFAULT '',body bytea,metadata jsonb NOT NULL DEFAULT '{}')`)
+	jobSQL(t, f.db, `INSERT INTO ops_execution_accounts(id,environment_id,name,username) VALUES ('c','main','runner','runner')`)
 	addRepositoryText(t, f.env)
+	// A stored release never changes. The tests below change one, to see that
+	// admission still compares the digest it was shown.
+	jobSQL(t, f.env, "ALTER TABLE software_artifacts DISABLE TRIGGER immutable_release_software_artifacts")
 	return f
 }
 
@@ -66,8 +67,8 @@ func repoPage(t *testing.T, f *jobFixture, url string) jobsapi.OpsRepositoryFile
 
 func TestOpsRepositoryPagesPostgres(t *testing.T) {
 	f := repoFixture(t)
-	jobSQL(t, f.env, `INSERT INTO software_artifacts(id,project_id,artifact_type,name,version,filename,storage_kind,body,size_bytes,digest)
-    SELECT 'bad-'||i,'main','release','demo','v'||i,'PRIVATE_MARK','inline','\x0001',2,encode(sha256('\x0001'),'hex') FROM generate_series(1,225) i`)
+	jobSQL(t, f.env, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,storage_kind,body,size_bytes,digest)
+    SELECT 'bad-'||i,'main','release','binary','v'||i,'PRIVATE_MARK','inline','\x0001',2,encode(sha256('\x0001'),'hex') FROM generate_series(1,225) i`)
 	jobSQL(t, f.env, "SET default_transaction_read_only=on")
 	path := repoFiles
 	n := 0
@@ -145,7 +146,7 @@ func TestOpsRepositoryAdmissionPostgres(t *testing.T) {
 	jobSQL(t, f.db, `UPDATE env_environments SET environment_class='production'`)
 	f.expect(t, repoPost, "key", req, 422, "")
 	f.counts(t, 0)
-	req = `{"confirmEnvironment":"Demo",` + req[1:]
+	req = `{"confirmEnvironment":"main",` + req[1:]
 	w := f.expect(t, repoPost, "key", req, 202, "")
 	step := f.inspect(t, w)
 	var in struct {
@@ -180,9 +181,9 @@ func TestOpsRepositoryInvalidationPostgres(t *testing.T) {
 		"/opt/hiops/files/demo.conf": {"/tmp/../PRIVATE_MARK", "path"}, "runner": {"away", "executeUser"}, `"group":"ops"`: {`"group":"a/b"`, "group"}, "420": {"512", "mode"}} {
 		f.expect(t, repoPost, "bad", strings.Replace(repoRequest, old, bad[0], 1), 422, bad[1])
 	}
-	const restore = `UPDATE software_artifacts SET project_id='main',artifact_type='release',storage_kind='inline',filename='End %_demo.conf',
+	const restore = `UPDATE software_artifacts SET environment_id='main',artifact_type='release',storage_kind='inline',filename='End %_demo.conf',
         body=x,size_bytes=octet_length(x),digest=encode(sha256(x),'hex') FROM (SELECT convert_to(E'demo=ready\n','UTF8') x) d WHERE id='repo-221'`
-	for _, change := range []string{"project_id='other'", "artifact_type='kitting'", "storage_kind='object_store'", "storage_kind='local'",
+	for _, change := range []string{"environment_id='other'", "artifact_type='kitting'", "storage_kind='object_store'", "storage_kind='local'",
 		"body=NULL", "body=''", "size_bytes=91", "filename='../bad'"} {
 		jobSQL(t, f.env, "UPDATE software_artifacts SET "+change+" WHERE id='repo-221'")
 		f.expect(t, repoPost, "bad", repoRequest, 409, "")
@@ -350,7 +351,7 @@ func TestOpsRepositoryPublicReceipt(t *testing.T) {
 }
 
 func TestOpsRepositoryContract(t *testing.T) {
-	const base = "/environments/{project}/ops/file-dispatch/"
+	const base = "/environments/{environment}/ops/file-dispatch/"
 	doc, specs := app.CollectOpenAPIWithSpecs()
 	if p := openapi.ValidateDomainWriteContracts(specs, doc, func(s httpx.RouteSpec) bool { return s.Pattern == base+"from-repository" }); len(p) != 0 {
 		t.Fatal(p)

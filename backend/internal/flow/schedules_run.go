@@ -26,7 +26,7 @@ func (s *Service) scheduleStateAction(w http.ResponseWriter, r *http.Request, st
 	if !ok {
 		return
 	}
-	ctx, project, id := r.Context(), r.PathValue("project"), r.PathValue("schedule")
+	ctx, project, id := r.Context(), r.PathValue("environment"), r.PathValue("schedule")
 	result, err := s.ChangeScheduleState(ctx, project, id, actor.ID, state, action)
 	if err != nil {
 		httpx.StoreError(w, err)
@@ -66,7 +66,7 @@ func (s *Service) ChangeScheduleState(ctx context.Context, project, id, actor, s
 		}
 	}
 	err = tx.QueryRowContext(ctx, `UPDATE flow_schedules SET state=$3,updated_at=clock_timestamp()
-WHERE project_id=$1 AND id=$2 RETURNING updated_at`, project, id, state).Scan(&schedule.UpdatedAt)
+WHERE environment_id=$1 AND id=$2 RETURNING updated_at`, project, id, state).Scan(&schedule.UpdatedAt)
 	if err != nil {
 		return schedule, err
 	}
@@ -91,7 +91,7 @@ func (s *Service) manuallyRunSchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	x, created, err := s.RunScheduleManually(r.Context(), r.PathValue("project"), r.PathValue("schedule"), actor.ID, key, reason)
+	x, created, err := s.RunScheduleManually(r.Context(), r.PathValue("environment"), r.PathValue("schedule"), actor.ID, key, reason)
 	if err != nil {
 		httpx.StoreError(w, err)
 		return
@@ -147,7 +147,7 @@ func (s *Service) RunScheduleManually(ctx context.Context, project, id, actor, r
 		return empty, false, err
 	}
 	prior, err := scanScheduleOccurrence(tx.QueryRowContext(ctx, `SELECT `+occurrenceFields+` FROM flow_schedule_occurrences
-WHERE project_id=$1 AND schedule_id=$2 AND requested_by=$3 AND request_key=$4`, project, id, actor, requestKey))
+WHERE environment_id=$1 AND schedule_id=$2 AND requested_by=$3 AND request_key=$4`, project, id, actor, requestKey))
 	if err == nil {
 		return prior, false, tx.Commit()
 	}
@@ -180,7 +180,7 @@ func (s *Service) replaySchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	x, err := s.ReplayScheduleOccurrence(r.Context(), r.PathValue("project"), r.PathValue("schedule"), r.PathValue("occurrence"), actor.ID, reason)
+	x, err := s.ReplayScheduleOccurrence(r.Context(), r.PathValue("environment"), r.PathValue("schedule"), r.PathValue("occurrence"), actor.ID, reason)
 	if err != nil {
 		httpx.StoreError(w, err)
 		return
@@ -208,7 +208,7 @@ func (s *Service) ReplayScheduleOccurrence(ctx context.Context, project, id, occ
 	if schedule.State == "cancelled" {
 		return empty, scheduleCancelled()
 	}
-	x, err := scanScheduleOccurrence(tx.QueryRowContext(ctx, `SELECT `+occurrenceFields+` FROM flow_schedule_occurrences WHERE project_id=$1 AND schedule_id=$2 AND id=$3 FOR UPDATE`, project, id, occurrence))
+	x, err := scanScheduleOccurrence(tx.QueryRowContext(ctx, `SELECT `+occurrenceFields+` FROM flow_schedule_occurrences WHERE environment_id=$1 AND schedule_id=$2 AND id=$3 FOR UPDATE`, project, id, occurrence))
 	if err != nil {
 		return empty, err
 	}
@@ -224,7 +224,7 @@ func (s *Service) ReplayScheduleOccurrence(ctx context.Context, project, id, occ
 	}
 	x.State, x.WorkflowRunID, x.Reason = "started", run, "已重新核验并受理编排"
 	if err := tx.QueryRowContext(ctx, `UPDATE flow_schedule_occurrences SET state=$3,workflow_run_id=$4,reason=$5,updated_at=clock_timestamp()
-WHERE project_id=$1 AND id=$2 RETURNING updated_at`, project, x.ID, x.State, x.WorkflowRunID, x.Reason).Scan(&x.UpdatedAt); err != nil {
+WHERE environment_id=$1 AND id=$2 RETURNING updated_at`, project, x.ID, x.State, x.WorkflowRunID, x.Reason).Scan(&x.UpdatedAt); err != nil {
 		return x, err
 	}
 	if err := audit.Record(ctx, tx, project, actor, "schedule.replay", x.ID); err != nil {
@@ -252,7 +252,7 @@ func (s *Service) launchScheduleOccurrence(ctx context.Context, tx *sql.Tx, sche
 }
 
 func insertScheduleOccurrence(ctx context.Context, tx *sql.Tx, project string, x *ScheduleOccurrence, key string) error {
-	err := tx.QueryRowContext(ctx, `INSERT INTO flow_schedule_occurrences(project_id,id,schedule_id,requested_by,trigger_kind,scheduled_at,skipped_through,request_key,state,workflow_run_id,reason,blocked_reason)
+	err := tx.QueryRowContext(ctx, `INSERT INTO flow_schedule_occurrences(environment_id,id,schedule_id,requested_by,trigger_kind,scheduled_at,skipped_through,request_key,state,workflow_run_id,reason,blocked_reason)
 VALUES($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,NULLIF($10,''),$11,$12) RETURNING created_at,updated_at`, project, x.ID, x.ScheduleID,
 		x.RequestedBy, x.Trigger, x.ScheduledAt, x.SkippedThrough, key, x.State, x.WorkflowRunID, x.Reason, x.BlockedReason).Scan(&x.CreatedAt, &x.UpdatedAt)
 	if err != nil {
@@ -264,7 +264,7 @@ VALUES($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,NULLIF($10,''),$11,$12) RETURNING c
 // liveScheduleEnvironment keeps the schedules of a deleted environment (P6-15)
 // from firing. They stay as they were; they are just never due again.
 const liveScheduleEnvironment = `
- AND NOT EXISTS(SELECT 1 FROM env_environments gone WHERE gone.id=flow_schedules.project_id AND gone.deleted_at IS NOT NULL)`
+ AND NOT EXISTS(SELECT 1 FROM env_environments gone WHERE gone.id=flow_schedules.environment_id AND gone.deleted_at IS NOT NULL)`
 
 func (s *Service) ExecuteDueSchedule(ctx context.Context, project, id string, now time.Time) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -322,7 +322,7 @@ func (s *Service) ExecuteDueSchedule(ctx context.Context, project, id string, no
 	} else {
 		next = &decision.Next
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE flow_schedules SET state=$3,next_run_at=$4,updated_at=clock_timestamp() WHERE project_id=$1 AND id=$2`, project, id, state, next); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE flow_schedules SET state=$3,next_run_at=$4,updated_at=clock_timestamp() WHERE environment_id=$1 AND id=$2`, project, id, state, next); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -334,7 +334,7 @@ func scheduledOccurrence(schedule ScheduleRecord, at time.Time) ScheduleOccurren
 
 func (s *Service) saveScheduledSlot(ctx context.Context, tx *sql.Tx, schedule ScheduleRecord, x *ScheduleOccurrence) error {
 	var exists bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM flow_schedule_occurrences WHERE project_id=$1 AND schedule_id=$2 AND scheduled_at=$3)`, schedule.ProjectID, schedule.ID, x.ScheduledAt).Scan(&exists)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM flow_schedule_occurrences WHERE environment_id=$1 AND schedule_id=$2 AND scheduled_at=$3)`, schedule.ProjectID, schedule.ID, x.ScheduledAt).Scan(&exists)
 	if err != nil || exists {
 		return err
 	}
@@ -344,16 +344,21 @@ func (s *Service) saveScheduledSlot(ctx context.Context, tx *sql.Tx, schedule Sc
 		// the plans this one replaced by an edit count too (ScheduleLineageSchema).
 		var busy bool
 		if err := tx.QueryRowContext(ctx, `WITH root AS (
- SELECT COALESCE((SELECT lineage_id FROM flow_schedule_lineage WHERE project_id=$1 AND schedule_id=$2),$2) AS id)
+ SELECT COALESCE((SELECT lineage_id FROM flow_schedule_lineage WHERE environment_id=$1 AND schedule_id=$2),$2) AS id)
 SELECT EXISTS(SELECT 1 FROM flow_schedule_occurrences o
- JOIN flow_runs r ON r.project_id=o.project_id AND r.id=o.workflow_run_id
- LEFT JOIN flow_schedule_lineage l ON l.project_id=o.project_id AND l.schedule_id=o.schedule_id
- WHERE o.project_id=$1 AND r.state IN ('running','cancelling')
+ JOIN flow_runs r ON r.environment_id=o.environment_id AND r.id=o.workflow_run_id
+ LEFT JOIN flow_schedule_lineage l ON l.environment_id=o.environment_id AND l.schedule_id=o.schedule_id
+ WHERE o.environment_id=$1 AND r.state IN ('running','cancelling')
  AND COALESCE(l.lineage_id,o.schedule_id)=(SELECT id FROM root))`, schedule.ProjectID, schedule.ID).Scan(&busy); err != nil {
 			return err
 		}
 		if busy {
 			x.State, x.Reason = "skipped", "上一次运行尚未结束，跳过本次"
+		} else if err := httpx.RequireWritable(ctx, tx, schedule.ProjectID); err != nil {
+			if _, maintenance := errors.AsType[*httpx.ReleaseError](err); !maintenance {
+				return err
+			}
+			x.State, x.Reason = "skipped", "环境正在维护，跳过本次"
 		}
 	}
 	if x.State != "skipped" {

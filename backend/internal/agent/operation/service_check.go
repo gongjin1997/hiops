@@ -304,7 +304,7 @@ func (a *Runner) runNodeScriptCheck(ctx context.Context, w *agentproto.Operation
 	if wantUser == "" {
 		wantUser = w.User
 	}
-	signed, source, policyErr := a.resolveSignedScript(ctx, w.Application, w.Environment, wantUser, spec.ScriptType, spec.ScriptDigest)
+	signed, source, policyErr := a.resolveSignedScript(ctx, w.Environment, wantUser, spec.ScriptType, spec.ScriptDigest)
 	if policyErr != nil {
 		res.Verdict = agentproto.CheckVerdictFailed
 		res.Message = policyErr.Error()
@@ -417,7 +417,7 @@ func readProcFile(path string, max int64) ([]byte, error) {
 func validServiceCheckWireFields(fields map[string]json.RawMessage) bool {
 	for field := range fields {
 		switch field {
-		case "id", "lease", "kind", "application", "environment", "timeout", "user", "serviceCheck":
+		case "id", "lease", "kind", "environment", "timeout", "user", "serviceCheck":
 		default:
 			return false
 		}

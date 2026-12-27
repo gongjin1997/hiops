@@ -20,8 +20,8 @@ import (
 func seedLifecycleNode(t *testing.T, h *sampleproduct.ClusterHarness, id, address string) {
 	t.Helper()
 	sum := sha256.Sum256([]byte("lifecycle-token-" + h.EnvID + "-" + id))
-	if _, err := h.DB.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen)
- VALUES($1,$2,$1,$3,'staging',$4,now())`, id, h.EnvID, address, hex.EncodeToString(sum[:])); err != nil {
+	if _, err := h.DB.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
+ VALUES($1,$2,$1,$3,$4,now())`, id, h.EnvID, address, hex.EncodeToString(sum[:])); err != nil {
 		t.Fatalf("seed node %s: %v", id, err)
 	}
 }
@@ -139,7 +139,7 @@ func TestNodeLifecycleSubmitReadAndListPG16(t *testing.T) {
 	// 没登记的节点 404；停用的节点说明原因。
 	h.API(http.MethodGet, base+"/nodes/lc-missing/lifecycle", nil, http.StatusNotFound, nil)
 	lifecycleFailure(t, h, map[string]string{"nodeId": "lc-missing", "action": "start"}, http.StatusNotFound, "当前环境没有此登记节点")
-	if _, err := h.DB.Exec(`UPDATE node_agents SET disabled_at=clock_timestamp() WHERE project_id=$1 AND id='lc-b'`, h.EnvID); err != nil {
+	if _, err := h.DB.Exec(`UPDATE node_agents SET disabled_at=clock_timestamp() WHERE environment_id=$1 AND id='lc-b'`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	lifecycleFailure(t, h, map[string]string{"nodeId": "lc-b", "action": "start"}, http.StatusConflict, "已登记节点停用")
@@ -166,7 +166,7 @@ func TestNodeLifecyclePermissionsPG16(t *testing.T) {
 	operator := lifecycleMember(t, h, "operator")
 	lifecycleFailure(t, operator, map[string]string{"nodeId": "lc-p", "action": "status"}, http.StatusForbidden, "本地服务控制需要当前环境管理员权限")
 	var count int
-	if err := h.DB.QueryRow(`SELECT count(*) FROM node_service_operations WHERE project_id=$1`, h.EnvID).Scan(&count); err != nil || count != 1 {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM node_service_operations WHERE environment_id=$1`, h.EnvID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("operations after refused submit: %d (%v)", count, err)
 	}
 }

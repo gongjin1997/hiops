@@ -79,11 +79,7 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 		return nil, sql.ErrNoRows
 	}
 	var local bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages e JOIN pg_namespace n ON n.nspname=e.namespace
-       WHERE e.environment_id=$1 AND e.namespace=current_schema() AND
-         (SELECT count(*) FROM pg_class WHERE relnamespace=n.oid AND oid IN
-          (to_regclass('deploy_stacks'),to_regclass('deploy_template_stack_checks'),
-           to_regclass('deploy_template_stack_commands'),to_regclass('deploy_templates'),to_regclass('deploy_template_versions')))=5)`, s.Env).Scan(&local); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, s.Env).Scan(&local); err != nil {
 		return nil, err
 	}
 	if !local {
@@ -123,10 +119,8 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 	}
 	b.Config = contract.StackOpsConfig{TemplateID: template, TemplateVersion: version, Commands: []contract.StackOpsCommand{}, StatusChecks: []contract.StackOpsCheck{}}
 	if lock {
-		if contract.ScriptTableExists(ctx, tx) {
-			if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+s.App); err != nil {
-				return nil, err
-			}
+		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+s.App); err != nil {
+			return nil, err
 		}
 		if _, err = tx.ExecContext(ctx, `SELECT id FROM deploy_template_stack_checks
                WHERE app_id=$1 AND template_id=$2 AND template_version=$3 ORDER BY id FOR SHARE`, s.App, template, version); err != nil {
@@ -164,8 +158,7 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 				NodeID:   m.NodeID,
 				Address:  m.Address,
 			}
-			// 末尾的 "agent" 是摘要格式的一部分，去掉会让页面已经拿到的绑定摘要全部失效。
-			cmdIDs = append(cmdIDs, m.MemberID, m.NodeID, m.HostName, m.Address, "agent")
+			cmdIDs = append(cmdIDs, m.MemberID, m.NodeID, m.HostName, m.Address)
 		}
 		cmdSpecs, err := buildCommandBindingSnapshotTx(ctx, tx, s.App, b.Config.Commands, lock)
 		if err != nil {
@@ -204,7 +197,7 @@ const opsMembersSQL = `SELECT t.id,t.target_key,n.id,coalesce(n.address,'')
   AND j.parameters->>'scriptDigest'=$5 AND a.idempotency_key<>''
   AND j.fingerprint=encode(sha256(convert_to('kernel:'||t.run_id||':'||t.step_id||':'||t.target_key||':'||a.idempotency_key,'UTF8')),'hex')
  JOIN ops_jobs o ON o.job_oid=b.job AND o.appid=$2 AND o.four_name=$3 AND o.created_by='execution-kernel'
- JOIN node_agents n ON n.id=b.node_id AND n.project_id=$1 AND n.name=b.node_name AND n.environment=b.environment
+ JOIN node_agents n ON n.id=b.node_id AND n.environment_id=$1 AND n.name=b.node_name
   AND coalesce(n.address,'')=b.address AND n.token_hash=b.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL
  WHERE t.run_id=$3 AND t.step_id=$4 AND t.target_kind='host' AND t.status='succeeded'
  ORDER BY t.target_key COLLATE "C",t.id`
@@ -217,7 +210,7 @@ func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v string) 
 	}
 	var ready bool
 	err := tx.QueryRowContext(ctx, `SELECT r.status IN ('succeeded','succeeded_with_warnings') FROM exec_runs r
-       WHERE r.id=$1 AND r.env_id=$2 AND r.kind='template' AND r.source_ref=$3 AND r.actor=$6
+       WHERE r.id=$1 AND r.environment_id=$2 AND r.kind='template' AND r.source_ref=$3 AND r.actor=$6
        AND r.inputs_json=jsonb_build_object('templateId',$3::text,'templateVersion',$4::text,'templateRevision',$5::text)
        AND NOT EXISTS(SELECT FROM deploy_stacks WHERE family='dp_stack_v1' AND id<>$7 AND payload->>'executionRunId'=$1)`,
 		run, b.Env, tpl, v, revision, doc.String("createdBy"), b.ID).Scan(&ready)
@@ -358,45 +351,43 @@ func buildCommandBindingSnapshotTx(ctx context.Context, tx *sql.Tx, app string, 
 	slices.Sort(uniqueScripts)
 
 	scripts := make(map[string]commandScriptSnapshot, len(uniqueScripts))
-	if contract.ScriptTableExists(ctx, tx) {
-		suffix := ""
-		if lock {
-			suffix = " FOR SHARE"
-		}
-		q := `SELECT coalesce(script_status,''), coalesce(registry_revision,0),
+	suffix := ""
+	if lock {
+		suffix = " FOR SHARE"
+	}
+	q := `SELECT coalesce(script_status,''), coalesce(registry_revision,0),
 			lower(trim(coalesce(type,'shell'))), lower(trim(coalesce(sha256,''))),
 			coalesce(content,''), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
 			FROM ops_scripts WHERE appid=$1 AND id=$2` + suffix
-		for _, sid := range uniqueScripts {
-			var (
-				rawStatus, scriptType, storedDigest, content, execUser string
-				rev                                                    int64
-				paramRulesRaw                                          []byte
-			)
-			err := tx.QueryRowContext(ctx, q, app, sid).Scan(
-				&rawStatus, &rev, &scriptType, &storedDigest, &content, &execUser, &paramRulesRaw,
-			)
-			if errors.Is(err, sql.ErrNoRows) {
-				scripts[sid] = commandScriptSnapshot{exists: false, status: "missing"}
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			if scriptType == "" {
-				scriptType = "shell"
-			}
-			sum := sha256.Sum256([]byte(content))
-			scripts[sid] = commandScriptSnapshot{
-				exists:       true,
-				status:       normalizeStackScriptStatus(rawStatus),
-				revision:     rev,
-				scriptType:   scriptType,
-				storedDigest: storedDigest,
-				actualDigest: hex.EncodeToString(sum[:]),
-				execUser:     strings.TrimSpace(execUser),
-				paramRules:   canonicalParamRules(paramRulesRaw),
-			}
+	for _, sid := range uniqueScripts {
+		var (
+			rawStatus, scriptType, storedDigest, content, execUser string
+			rev                                                    int64
+			paramRulesRaw                                          []byte
+		)
+		err := tx.QueryRowContext(ctx, q, app, sid).Scan(
+			&rawStatus, &rev, &scriptType, &storedDigest, &content, &execUser, &paramRulesRaw,
+		)
+		if errors.Is(err, sql.ErrNoRows) {
+			scripts[sid] = commandScriptSnapshot{exists: false, status: "missing"}
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if scriptType == "" {
+			scriptType = "shell"
+		}
+		sum := sha256.Sum256([]byte(content))
+		scripts[sid] = commandScriptSnapshot{
+			exists:       true,
+			status:       normalizeStackScriptStatus(rawStatus),
+			revision:     rev,
+			scriptType:   scriptType,
+			storedDigest: storedDigest,
+			actualDigest: hex.EncodeToString(sum[:]),
+			execUser:     strings.TrimSpace(execUser),
+			paramRules:   canonicalParamRules(paramRulesRaw),
 		}
 	}
 

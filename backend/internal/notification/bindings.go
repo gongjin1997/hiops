@@ -7,12 +7,13 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/notification/channelinput"
+
+	"github.com/lib/pq"
 )
 
 type source struct {
@@ -40,7 +41,7 @@ func (s *Service) listOptions(w http.ResponseWriter, r *http.Request) {
 	if purpose == channelinput.PurposeTask {
 		read = perm.PermFlowWorkflowRead
 	}
-	decision, err := iam.Evaluate(ctx, s.DB, iam.AuthzRequest{SubjectID: actor.ID, EnvID: r.PathValue("project"), ScopeType: perm.ScopeEnvironment, Permission: read})
+	decision, err := iam.Evaluate(ctx, s.DB, iam.AuthzRequest{SubjectID: actor.ID, EnvID: r.PathValue("environment"), ScopeType: perm.ScopeEnvironment, Permission: read})
 	if err != nil {
 		respondError(w, r, err)
 		return
@@ -90,7 +91,7 @@ func (s *Service) binding(ctx context.Context, tx *sql.Tx, src source, project, 
 		return b, err
 	}
 	err = tx.QueryRowContext(ctx, `SELECT revision,channel_ids,events FROM notification_bindings
- WHERE project_id=$1 AND purpose=$2 AND source_id=$3`, project, src.purpose, id).Scan(&b.Revision, pq.Array(&b.ChannelIDs), pq.Array(&b.Events))
+ WHERE environment_id=$1 AND purpose=$2 AND source_id=$3`, project, src.purpose, id).Scan(&b.Revision, pq.Array(&b.ChannelIDs), pq.Array(&b.Events))
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, nil
 	}
@@ -105,7 +106,7 @@ func (s *Service) getBinding(src source) http.HandlerFunc {
 			return
 		}
 		defer tx.Rollback()
-		b, err := s.binding(r.Context(), tx, src, r.PathValue("project"), r.PathValue(src.param), "")
+		b, err := s.binding(r.Context(), tx, src, r.PathValue("environment"), r.PathValue(src.param), "")
 		if err != nil {
 			respondError(w, r, err)
 			return
@@ -144,7 +145,7 @@ func (s *Service) putBinding(src source) mutation {
 		in.Events = slices.Compact(in.Events)
 		slices.Sort(in.ChannelIDs)
 		in.ChannelIDs = slices.Compact(in.ChannelIDs)
-		ctx, project, id := r.Context(), r.PathValue("project"), r.PathValue(src.param)
+		ctx, project, id := r.Context(), r.PathValue("environment"), r.PathValue(src.param)
 		old, err := s.binding(ctx, tx, src, project, id, actor)
 		if err != nil {
 			return err
@@ -158,9 +159,9 @@ func (s *Service) putBinding(src source) mutation {
 			return err
 		}
 		b := NotificationBinding{Revision: old.Revision + 1, ChannelIDs: in.ChannelIDs, Events: in.Events}
-		_, err = tx.ExecContext(ctx, `INSERT INTO notification_bindings(project_id,purpose,source_id,revision,channel_ids,events)
+		_, err = tx.ExecContext(ctx, `INSERT INTO notification_bindings(environment_id,purpose,source_id,revision,channel_ids,events)
  VALUES($1,$2,$3,$4,$5,$6)
- ON CONFLICT(project_id,purpose,source_id) DO UPDATE SET revision=excluded.revision,channel_ids=excluded.channel_ids,events=excluded.events`, project, src.purpose, id, b.Revision, pq.Array(b.ChannelIDs), pq.Array(b.Events))
+ ON CONFLICT(environment_id,purpose,source_id) DO UPDATE SET revision=excluded.revision,channel_ids=excluded.channel_ids,events=excluded.events`, project, src.purpose, id, b.Revision, pq.Array(b.ChannelIDs), pq.Array(b.Events))
 		if err != nil {
 			return err
 		}

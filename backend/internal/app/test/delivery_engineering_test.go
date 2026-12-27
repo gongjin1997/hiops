@@ -10,7 +10,6 @@ import (
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/observe"
-	"hiops/internal/store"
 
 	delivwire "hiops/internal/delivery/wire"
 	"net"
@@ -96,8 +95,8 @@ func TestServiceChecksWithRealAgent(t *testing.T) {
 
 	// Enroll a real hiops-agent node.
 	nodeToken := "svc-check-agent-token-0123456789abcdef"
-	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
- VALUES('check-node-1','main','app-node-1','127.0.0.1','staging',$1)`, tokenDigest(nodeToken)); err != nil {
+	if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ VALUES('check-node-1','main','app-node-1','127.0.0.1',$1)`, tokenDigest(nodeToken)); err != nil {
 		t.Fatal(err)
 	}
 	agentCtx, stopAgent := context.WithCancel(ctx)
@@ -216,8 +215,8 @@ func TestServiceChecksReportHostsWithoutAgent(t *testing.T) {
 		agentToken  = "mix-check-agent-token-0123456789abcdef"
 		bareHost    = "mix-bare-host"
 	)
-	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
- VALUES($1,'main',$2,'127.0.0.1','staging',$3)`, agentNodeID, agentHost, tokenDigest(agentToken)); err != nil {
+	if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ VALUES($1,'main',$2,'127.0.0.1',$3)`, agentNodeID, agentHost, tokenDigest(agentToken)); err != nil {
 		t.Fatal(err)
 	}
 	seedHostAsset(t, s, "main", "asset-mix-chk-bare", bareHost, "10.33.0.20")
@@ -291,8 +290,8 @@ func TestServiceChecksReportHostsWithoutAgent(t *testing.T) {
 	// into a timeout at the end of the synchronous wait.
 	t.Run("keep completed receipts when another agent does not reply", func(t *testing.T) {
 		const waitingHost = "mix-waiting-host"
-		if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
- VALUES('mix-check-waiting','main',$1,'192.0.2.31','staging','enrolled')`, waitingHost); err != nil {
+		if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ VALUES('mix-check-waiting','main',$1,'192.0.2.31','enrolled')`, waitingHost); err != nil {
 			t.Fatal(err)
 		}
 		var partial observe.CheckRun
@@ -377,22 +376,5 @@ func TestAPICallRuleAddressIsNormalized(t *testing.T) {
 	}, admin, http.StatusCreated, &rule)
 	if rule.HTTPSPrefix != "https://api.example.com" {
 		t.Fatalf("expected normalized prefix https://api.example.com, got %q", rule.HTTPSPrefix)
-	}
-}
-
-func TestFreshInstallHasNoOldObjectNamesPostgres(t *testing.T) {
-	s, _ := projectionServer(t, Options{})
-	var retired int
-	err := s.DB.QueryRowContext(t.Context(), `WITH scopes AS (
- SELECT oid FROM pg_namespace WHERE nspname=current_schema() OR nspname IN (SELECT namespace FROM env_storages)
-), objects AS (
- SELECT relname AS name FROM pg_class WHERE relnamespace IN (SELECT oid FROM scopes)
- UNION ALL SELECT proname FROM pg_proc WHERE pronamespace IN (SELECT oid FROM scopes)
- UNION ALL SELECT tgname FROM pg_trigger JOIN pg_class ON tgrelid=pg_class.oid
- WHERE NOT tgisinternal AND relnamespace IN (SELECT oid FROM scopes)
-)
-SELECT count(*) FROM objects WHERE name ~ $1`, "^("+store.BootstrapTablePrefix+"|legacy_|relay_)").Scan(&retired)
-	if err != nil || retired != 0 {
-		t.Fatalf("objects with old prefixes=%d err=%v", retired, err)
 	}
 }
