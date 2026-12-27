@@ -26,6 +26,35 @@ func validVersionID(id string) bool {
 	return id != "" && utf8.ValidString(id) && !strings.ContainsRune(id, 0)
 }
 
+// SitePlanVersion contains the inputs required to validate planned values.
+// Reading a plan never requires materializing scripts, files or artifacts.
+type SitePlanVersion struct {
+	Product    string
+	Parameters []ParamDefinition
+}
+
+// SitePlanVersionTx applies the environment picker rules in the caller's
+// snapshot. Keep the selected version stable throughout a save.
+func SitePlanVersionTx(ctx context.Context, tx *sql.Tx, envID, id string, forSave bool) (SitePlanVersion, error) {
+	if envID == "" || !validVersionID(id) {
+		return SitePlanVersion{}, sql.ErrNoRows
+	}
+	query := "SELECT product FROM delivery_product_versions WHERE id=$2 AND " + environmentVersionFilter
+	if forSave {
+		query += " FOR SHARE"
+	}
+	var plan SitePlanVersion
+	if err := tx.QueryRowContext(ctx, query, envID, id).Scan(&plan.Product); err != nil {
+		return SitePlanVersion{}, err
+	}
+	params, err := loadParamDefinitions(ctx, tx, id)
+	if err != nil {
+		return SitePlanVersion{}, err
+	}
+	plan.Parameters = params
+	return plan, nil
+}
+
 // PrecheckInputsTx reads only the version metadata used by the gate. Do
 // not load script bodies, artifacts or default values on a project read.
 func PrecheckInputsTx(ctx context.Context, tx *sql.Tx, envID, id string) (string, []ConnectionSpec, error) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -135,5 +136,87 @@ func TestSitePlanCertificateWritePostgres(t *testing.T) {
 	updated, err := save(input)
 	if err != nil || updated.ID != initial.ID || updated.Subject != input.Subject || updated.ExpiryStatus != "ok" || !updated.ExpiresAt.Equal(input.ExpiresAt) {
 		t.Errorf("update: id=%q expiry=%q err=%v", updated.ID, updated.ExpiryStatus, err)
+	}
+}
+
+func sitePlanVersions(t *testing.T) *sampleproduct.ClusterHarness {
+	t.Helper()
+	h := sampleproduct.NewClusterHarness(t, 0)
+	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_product_versions(id,product,version,format_version,scope,env_id,status,manifest_sha256) VALUES
+ ('shared','app','1',2,'platform','','ready',repeat('a',64)),
+ ('local','app','2',1,'env_local',$1,'ready',repeat('b',64)),
+ ('unready','app','3',1,'env_local',$1,'importing',repeat('c',64)),
+ ('unrelated','app','4',1,'env_local','another','ready',repeat('d',64))`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_version_params(id,version_id,param_key,param_type,required)
+ VALUES('p1','shared','PORT','int',true),('p2','local','PORT','int',true)`); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func TestSitePlanVersionSelectionPostgres(t *testing.T) {
+	h := sitePlanVersions(t)
+	url := "/api/v1/environments/" + h.EnvID + "/site/plan"
+	for _, tc := range []struct{ id, product string }{{"unrelated", "app"}, {"unready", "app"}, {"absent", "app"}, {"shared", "different"}} {
+		t.Run(tc.id, func(t *testing.T) {
+			r := h.DoRaw(http.MethodGet, url+"?product="+tc.product+"&versionId="+tc.id, nil, nil)
+			r.Body.Close()
+			if r.StatusCode != http.StatusNotFound {
+				t.Errorf("read unavailable version: status=%d", r.StatusCode)
+			}
+			req := sitePlanInput(tc.product)
+			req.VersionID = tc.id
+			r = h.DoRaw(http.MethodPut, url, req, nil)
+			r.Body.Close()
+			if r.StatusCode != http.StatusUnprocessableEntity {
+				t.Errorf("saved unavailable version: status=%d", r.StatusCode)
+			}
+		})
+	}
+	var count int
+	if err := h.DB.QueryRowContext(t.Context(), `SELECT
+ (SELECT count(*) FROM delivery_site_service_bindings WHERE env_id=$1)+
+ (SELECT count(*) FROM delivery_site_param_values WHERE env_id=$1)+
+ (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action='site.plan.save')`, h.EnvID).Scan(&count); err != nil || count != 0 {
+		t.Errorf("inapplicable version made %d writes: %v", count, err)
+	}
+	for _, id := range []string{"shared", "local"} {
+		req := sitePlanInput("")
+		req.VersionID = id
+		var plan site.SitePlanView
+		h.API(http.MethodPut, url, req, http.StatusOK, &plan)
+		if plan.Product != "app" || plan.VersionID != id || len(plan.Parameters) != 1 {
+			t.Fatalf("save for %s: %+v", id, plan)
+		}
+		h.API(http.MethodGet, url+"?versionId="+id, nil, http.StatusOK, &plan)
+		if plan.Product != "app" || plan.VersionID != id || len(plan.ValidationErrors) != 0 {
+			t.Fatalf("read for %s: %+v", id, plan)
+		}
+	}
+}
+
+func TestSitePlanVersionInputsPostgres(t *testing.T) {
+	h := sitePlanVersions(t)
+	svc := h.Server.SiteService()
+	tx, err := h.DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(t.Context(), `LOCK TABLE delivery_version_scripts, delivery_version_artifacts, delivery_version_files IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	view, err := svc.GetSitePlan(ctx, h.EnvID, "", "local")
+	if err != nil || view.Product != "app" || len(view.ValidationErrors) != 1 {
+		t.Fatalf("planning projection lost version requirements: product=%q validation=%d err=%v", view.Product, len(view.ValidationErrors), err)
+	}
+	req := site.SavePlanRequest{VersionID: "local", Parameters: []site.ParamValueInput{{Key: "PORT", Value: "8080"}}}
+	view, err = svc.SaveSitePlan(ctx, h.EnvID, req, "actor", "actor", "user")
+	if err != nil || view.Product != "app" || len(view.ValidationErrors) != 0 || len(view.Parameters) != 1 {
+		t.Fatalf("save projection failed: product=%q err=%v", view.Product, err)
 	}
 }

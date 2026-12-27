@@ -694,6 +694,30 @@ type versionQueryer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
+func loadParamDefinitions(ctx context.Context, db versionQueryer, versionID string) ([]ParamDefinition, error) {
+	var params []ParamDefinition
+	pRows, err := db.QueryContext(ctx, `SELECT param_key, scope, service_name, param_type, required, default_value, sensitive, description
+FROM delivery_version_params WHERE version_id=$1 ORDER BY scope, service_name, param_key`, versionID)
+	if err != nil {
+		return nil, err
+	}
+	for pRows.Next() {
+		var p ParamDefinition
+		if err := pRows.Scan(&p.Key, &p.Scope, &p.Service, &p.Type, &p.Required, &p.DefaultValue, &p.Sensitive, &p.Description); err != nil {
+			pRows.Close()
+			return nil, err
+		}
+		params = append(params, p)
+	}
+	if err := pRows.Close(); err != nil {
+		return nil, err
+	}
+	if err := pRows.Err(); err != nil {
+		return nil, err
+	}
+	return params, nil
+}
+
 func loadVersion(ctx context.Context, db versionQueryer, versionID string) (ProductVersion, error) {
 	var pv ProductVersion
 	var upRaw, connRaw []byte
@@ -744,23 +768,8 @@ FROM delivery_version_services WHERE version_id=$1 ORDER BY position ASC, servic
 		return ProductVersion{}, err
 	}
 
-	pRows, err := db.QueryContext(ctx, `SELECT param_key, scope, service_name, param_type, required, default_value, sensitive, description
-FROM delivery_version_params WHERE version_id=$1 ORDER BY scope, service_name, param_key`, versionID)
+	pv.Parameters, err = loadParamDefinitions(ctx, db, versionID)
 	if err != nil {
-		return ProductVersion{}, err
-	}
-	for pRows.Next() {
-		var p ParamDefinition
-		if err := pRows.Scan(&p.Key, &p.Scope, &p.Service, &p.Type, &p.Required, &p.DefaultValue, &p.Sensitive, &p.Description); err != nil {
-			pRows.Close()
-			return ProductVersion{}, err
-		}
-		pv.Parameters = append(pv.Parameters, p)
-	}
-	if err := pRows.Close(); err != nil {
-		return ProductVersion{}, err
-	}
-	if err := pRows.Err(); err != nil {
 		return ProductVersion{}, err
 	}
 

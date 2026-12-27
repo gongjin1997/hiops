@@ -198,15 +198,22 @@ func resourceRevision(replicas int, spec map[string]string) string {
 }
 
 var errBindingChanged = errors.New("服务规划已变更")
+var errPlanVersionMissing = errors.New("未找到当前环境可用的产品版本")
 
 // SaveSitePlan validates and persists service->host bindings and typed parameter values for an environment.
 func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRequest, actorID, actorName, actorType string) (SitePlanView, error) {
 	req.Product = strings.TrimSpace(req.Product)
 	req.VersionID = strings.TrimSpace(req.VersionID)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return SitePlanView{}, err
+	}
+	defer tx.Rollback()
+
 	var fe httpx.FieldErrors
-	var pv *version.ProductVersion
-	if req.VersionID != "" && s.VersionService != nil {
-		loaded, err := s.VersionService.GetVersion(ctx, req.VersionID)
+	var pv *version.SitePlanVersion
+	if req.VersionID != "" {
+		loaded, err := version.SitePlanVersionTx(ctx, tx, envID, req.VersionID, true)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				fe.Add("versionId", "指定的产品版本不存在")
@@ -268,12 +275,6 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 			}
 		}
 	}
-
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return SitePlanView{}, err
-	}
-	defer tx.Rollback()
 
 	if len(req.Bindings) > 0 || len(req.Parameters) > 0 {
 		// Serialize first inserts as well as updates for the same product.
@@ -574,20 +575,27 @@ FROM delivery_site_service_bindings WHERE env_id=$1 AND ($2='' OR product=$2) OR
 
 // GetSitePlan reads the current deployment plan (bindings, redacted parameters, auto-generated host params, certificates).
 func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID string) (SitePlanView, error) {
-	var pv *version.ProductVersion
-	if versionID != "" && s.VersionService != nil {
-		if v, err := s.VersionService.GetVersion(ctx, versionID); err == nil {
-			pv = &v
-			if product == "" {
-				product = v.Product
-			}
-		}
-	}
+	product = strings.TrimSpace(product)
+	versionID = strings.TrimSpace(versionID)
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return SitePlanView{}, err
 	}
 	defer tx.Rollback()
+	var pv *version.SitePlanVersion
+	if versionID != "" {
+		selected, err := version.SitePlanVersionTx(ctx, tx, envID, versionID, false)
+		if errors.Is(err, sql.ErrNoRows) {
+			return SitePlanView{}, errPlanVersionMissing
+		}
+		if err != nil {
+			return SitePlanView{}, err
+		}
+		if product != "" && product != selected.Product {
+			return SitePlanView{}, errPlanVersionMissing
+		}
+		pv, product = &selected, selected.Product
+	}
 	view, err := s.readSitePlanTx(ctx, tx, envID, product, versionID, pv, nil)
 	if err != nil {
 		return SitePlanView{}, err
@@ -606,7 +614,7 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 // A non-nil submitted index marks a save. Validate its merged values before
 // committing and build the response from the same rows. A read-only view
 // instead reports validation errors so the operator can correct them.
-func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product, versionID string, pv *version.ProductVersion, submitted map[string]int) (SitePlanView, error) {
+func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product, versionID string, pv *version.SitePlanVersion, submitted map[string]int) (SitePlanView, error) {
 	view := SitePlanView{
 		EnvID:              envID,
 		Product:            product,

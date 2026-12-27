@@ -220,6 +220,10 @@ func (s *Service) handleGetSitePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := s.GetSitePlan(r.Context(), r.PathValue("project"), r.URL.Query().Get("product"), r.URL.Query().Get("versionId"))
+	if errors.Is(err, errPlanVersionMissing) {
+		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, errPlanVersionMissing.Error(), nil)
+		return
+	}
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
