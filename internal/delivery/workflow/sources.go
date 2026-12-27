@@ -93,7 +93,8 @@ func (s *Service) prepareSources(ctx context.Context, proj Project, items []Plan
 			if err != nil {
 				return nil, staleSource(it, "无法校验数据库回退链："+err.Error())
 			}
-			if rollbackDigest(chain) != it.ArtifactDigest || chain[0].SQLFile != it.ScriptName || chain[0].ArtifactRef != it.ArtifactRef || cache[it.ToVersionID].Version != it.ToVersion {
+			if rollbackDigest(chain) != it.ArtifactDigest || rollbackTimeout(chain) != it.rollbackTimeoutSeconds ||
+				chain[0].SQLFile != it.ScriptName || chain[0].ArtifactRef != it.ArtifactRef || cache[it.ToVersionID].Version != it.ToVersion {
 				return nil, staleSource(it, "数据库回退链与计划不符")
 			}
 			chains[it.ID] = chain

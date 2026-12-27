@@ -290,6 +290,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 202, Name: "删掉控制库里没有程序在用的表和列，旧资产清单的退役状态记到节点上", DDL: store.DropUnusedControl, PerEnvironment: false},
 		{Version: 203, Name: "删掉环境库里没有程序在用的表和列", DDL: store.DropUnusedEnvironment, PerEnvironment: true},
 		{Version: 204, Name: "现网台账按环境和目标查找服务实例", DDL: site.InventoryTargetIndex, PerEnvironment: false},
+		{Version: 205, Name: "交付计划记录数据库回退链的累计超时", DDL: workflow.RollbackTimeoutSchema, PerEnvironment: false},
 	}
 }
 

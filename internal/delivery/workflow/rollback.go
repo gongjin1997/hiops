@@ -253,6 +253,7 @@ func (s *Service) planDatabaseRollback(ctx context.Context, it *PlanItem, live s
 	it.ScriptName = chain[0].SQLFile
 	it.ArtifactRef = chain[0].ArtifactRef
 	it.ArtifactDigest = rollbackDigest(chain)
+	it.rollbackTimeoutSeconds = rollbackTimeout(chain)
 	steps := make([]string, 0, len(chain))
 	for _, step := range chain {
 		steps = append(steps, step.Version+"（"+step.SQLFile+"）")

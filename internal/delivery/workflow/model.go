@@ -198,21 +198,23 @@ type PlanItem struct {
 	Spec               map[string]string `json:"spec,omitempty" label:"资源规格"`
 	ExecutionStatus    string            `json:"executionStatus" label:"执行状态"`
 	CheckStatus        string            `json:"checkStatus" label:"检查状态"`
-	PlanIssue          string            `json:"planIssue,omitempty" label:"计划问题" desc:"这一行不能执行的原因；修好后重新规划或跳过这一行才能启动"`
-	CheckDetails       json.RawMessage   `json:"checkDetails,omitempty" label:"检查明细"`
-	ExecutionID        string            `json:"executionId,omitempty" label:"内核执行编号"`
-	ExecutionStepID    string            `json:"executionStepId,omitempty" label:"内核步骤编号"`
-	AttemptCount       int               `json:"attemptCount" label:"尝试次数"`
-	Waived             bool              `json:"waived" label:"是否豁免"`
-	WaiveReason        string            `json:"waiveReason,omitempty" label:"豁免理由"`
-	WaivedBy           string            `json:"waivedBy,omitempty" label:"豁免人"`
-	WaivedAt           *time.Time        `json:"waivedAt,omitempty" label:"豁免时间"`
-	LastError          string            `json:"lastError,omitempty" label:"最近错误"`
-	DurationMS         int64             `json:"durationMs" label:"耗时毫秒"`
-	StartedAt          *time.Time        `json:"startedAt,omitempty" label:"开始时间"`
-	FinishedAt         *time.Time        `json:"finishedAt,omitempty" label:"结束时间"`
-	Reason             string            `json:"reason,omitempty" label:"说明"`
-	Attempts           []PlanItemAttempt `json:"attempts,omitempty" label:"尝试历史"`
+	// The rollback chain digest already covers all hop timeouts.
+	rollbackTimeoutSeconds int
+	PlanIssue              string            `json:"planIssue,omitempty" label:"计划问题" desc:"这一行不能执行的原因；修好后重新规划或跳过这一行才能启动"`
+	CheckDetails           json.RawMessage   `json:"checkDetails,omitempty" label:"检查明细"`
+	ExecutionID            string            `json:"executionId,omitempty" label:"内核执行编号"`
+	ExecutionStepID        string            `json:"executionStepId,omitempty" label:"内核步骤编号"`
+	AttemptCount           int               `json:"attemptCount" label:"尝试次数"`
+	Waived                 bool              `json:"waived" label:"是否豁免"`
+	WaiveReason            string            `json:"waiveReason,omitempty" label:"豁免理由"`
+	WaivedBy               string            `json:"waivedBy,omitempty" label:"豁免人"`
+	WaivedAt               *time.Time        `json:"waivedAt,omitempty" label:"豁免时间"`
+	LastError              string            `json:"lastError,omitempty" label:"最近错误"`
+	DurationMS             int64             `json:"durationMs" label:"耗时毫秒"`
+	StartedAt              *time.Time        `json:"startedAt,omitempty" label:"开始时间"`
+	FinishedAt             *time.Time        `json:"finishedAt,omitempty" label:"结束时间"`
+	Reason                 string            `json:"reason,omitempty" label:"说明"`
+	Attempts               []PlanItemAttempt `json:"attempts,omitempty" label:"尝试历史"`
 }
 
 // PlanItemAttempt summarizes one historical kernel execution attempt for a plan item (B19).

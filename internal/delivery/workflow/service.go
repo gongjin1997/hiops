@@ -756,7 +756,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		if stepType == "script" {
 			stepTimeout = timeoutSec + 60
 		}
-		fp := effectivePolicy(proj.Scenario, len(groupHosts), svcSpec.FailurePolicy, ov)
+		fp := effectivePolicy(proj.Scenario, len(groupHosts), svcSpec.FailurePolicy, ov, len(chain) > 0)
 		budget.add(g.Tier, timeoutSec, len(groupHosts), fp.BatchSize)
 		// Within a single merged step, exceeding failure tolerance stops subsequent batches by default (B11).
 		cancelOthers := true
@@ -766,16 +766,12 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		pol := execution.StepPolicy{
 			RetryCount:              svcSpec.FailurePolicy.RetryCount,
 			RetryIntervalSeconds:    svcSpec.FailurePolicy.RetryIntervalSeconds,
-			OnFailure:               svcSpec.FailurePolicy.OnFailure,
+			OnFailure:               fp.OnFailure,
 			BatchSize:               fp.BatchSize,
 			MaxConcurrency:          fp.MaxConcurrency,
 			FailureTolerancePercent: fp.FailureTolerancePercent,
 			CancelOthersOnFailure:   &cancelOthers,
 			TimeoutSeconds:          stepTimeout,
-		}
-		if len(chain) > 0 {
-			pol.OnFailure = execution.OnFailureFail
-			pol.FailureTolerancePercent = 0
 		}
 		stepTitle := fmt.Sprintf("%s [%s] (%s)", g.ServiceName, first.TargetKey, g.Action)
 		if len(groupHosts) > 1 {
@@ -2044,7 +2040,7 @@ func queryPlanItems(ctx context.Context, q queryRunner, envID, projectID, lock s
  from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, template_version, coalesce(script_name,''),
  coalesce(manifest_revision_id,''), coalesce(render_digest,''), artifact_ref, artifact_digest,
  replicas, spec, execution_status, check_status, check_details, execution_id, execution_step_id, attempt_count,
- waived, waive_reason, waived_by, waived_at, last_error, duration_ms, reason, started_at, finished_at, plan_issue
+ waived, waive_reason, waived_by, waived_at, last_error, duration_ms, reason, started_at, finished_at, plan_issue, rollback_timeout_seconds
 FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 ORDER BY seq ASC, id ASC`+lock, envID, projectID)
 	if err != nil {
 		return nil, err
@@ -2060,7 +2056,7 @@ FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 ORDER BY seq ASC, 
 			&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.Tier, &depsRaw, &it.DeployMode, &it.TemplateRef, &it.TemplateVersion, &it.ScriptName,
 			&it.ManifestRevisionID, &it.RenderDigest, &it.ArtifactRef, &it.ArtifactDigest, &it.Replicas, &specRaw, &it.ExecutionStatus, &it.CheckStatus,
 			&it.CheckDetails, &it.ExecutionID, &it.ExecutionStepID, &it.AttemptCount,
-			&it.Waived, &it.WaiveReason, &it.WaivedBy, &wAt, &it.LastError, &it.DurationMS, &it.Reason, &sAt, &fAt, &it.PlanIssue,
+			&it.Waived, &it.WaiveReason, &it.WaivedBy, &wAt, &it.LastError, &it.DurationMS, &it.Reason, &sAt, &fAt, &it.PlanIssue, &it.rollbackTimeoutSeconds,
 		); err != nil {
 			return nil, err
 		}

@@ -813,7 +813,10 @@ func setupRollbackChain(t *testing.T) (*sampleproduct.ClusterHarness, string, []
 			ref := "art-" + svc + "-" + v
 			files[up] = fmt.Sprintf("CREATE TABLE IF NOT EXISTS changes(svc text,v text); INSERT INTO changes VALUES ('%s','%s');", svc, v)
 			arts = append(arts, map[string]any{"id": ref, "type": "sql", "name": up[1:], "service_name": svc, "version": v, "path": up, "checksum_sha256": sha256Hex(files[up]), "size": len(files[up])})
-			spec := map[string]any{"name": svc, "app": "b12-chain", "tier": "M1", "deployMode": "template", "artifactRefs": []string{ref}, "sqlFile": up, "sqlVersion": svc + "-sql-" + v, "deployTimeoutSeconds": 120 + idx}
+			spec := map[string]any{"name": svc, "app": "b12-chain", "tier": "M1", "deployMode": "template", "artifactRefs": []string{ref}, "sqlFile": up, "sqlVersion": svc + "-sql-" + v, "deployTimeoutSeconds": 1500 + idx}
+			if idx == 0 && svc == "db-ok" {
+				spec["failurePolicy"] = map[string]any{"failureTolerancePercent": 25}
+			}
 			if !(svc == "db-current" && idx == 2 || svc == "db-middle" && idx == 1) {
 				spec["sqlRollbackFile"] = down
 				files[down] = fmt.Sprintf("INSERT INTO undo_log(v) VALUES ('%s-%s'); DELETE FROM changes WHERE svc='%s' AND v='%s';", svc, v, svc, v)
@@ -894,7 +897,13 @@ func checkRollbackInputs(t *testing.T, h *sampleproduct.ClusterHarness, runID st
 	if len(run.Steps) != 1 {
 		t.Errorf("expected one atomic SQL step, got %d", len(run.Steps))
 	}
+	if run.Policy.OverallTimeoutSeconds != 4505 {
+		t.Errorf("rollback run budget=%d want=4505", run.Policy.OverallTimeoutSeconds)
+	}
 	for _, step := range run.Steps {
+		if step.Policy.TimeoutSeconds != 3003 || step.Policy.FailureTolerancePercent != 0 {
+			t.Errorf("unexpected rollback policy %+v", step.Policy)
+		}
 		var in struct {
 			ServiceName   string
 			IsRollback    bool
@@ -917,7 +926,7 @@ func checkRollbackInputs(t *testing.T, h *sampleproduct.ClusterHarness, runID st
 		for j, hop := range in.RollbackChain {
 			idx := 2 - j
 			v := pv[idx]
-			if hop.VersionID != v.ID || hop.SQLFile != "/undo-db-ok-"+v.Version+".sql" || hop.RollbackFromSQLVersion != "db-ok-sql-"+v.Version || hop.SQLVersion != "db-ok-sql-"+pv[idx-1].Version || hop.ArtifactRef != "art-db-ok-"+v.Version || hop.ArtifactDigest != version.ComputeServiceComponentDigests(v)["db-ok"].Combined || hop.TimeoutSeconds != 120+idx {
+			if hop.VersionID != v.ID || hop.SQLFile != "/undo-db-ok-"+v.Version+".sql" || hop.RollbackFromSQLVersion != "db-ok-sql-"+v.Version || hop.SQLVersion != "db-ok-sql-"+pv[idx-1].Version || hop.ArtifactRef != "art-db-ok-"+v.Version || hop.ArtifactDigest != version.ComputeServiceComponentDigests(v)["db-ok"].Combined || hop.TimeoutSeconds != 1500+idx {
 				t.Errorf("wrong SQL source/order at %d: %+v", j, hop)
 			}
 		}
@@ -927,6 +936,20 @@ func checkRollbackInputs(t *testing.T, h *sampleproduct.ClusterHarness, runID st
 func TestB12RollbackChainSourcesAndNoticesPostgres(t *testing.T) {
 	h, schema, pv := setupRollbackChain(t)
 	plan := makeRegressionPlan(t, h, pv[0], "rollback-all", workflow.ScenarioRollback)
+	// The actual rollback uses 1.2 then 1.1, not 1.0's deployment timeout
+	// and tolerance. The policy must survive the read back from the plan.
+	checkBudget := func(where string, timeout int, policies []workflow.ServiceRolloutSummary) {
+		t.Helper()
+		if timeout != 4505 || len(policies) != 1 || policies[0].ServiceName != "db-ok" || policies[0].FailureTolerancePercent != 0 {
+			t.Errorf("%s rollback timeout=%d want=4505 policies=%+v", where, timeout, policies)
+		}
+	}
+	checkBudget("plan", plan.SuggestedTimeoutSeconds, plan.RolloutPolicies)
+	view, err := h.Server.WorkflowService().GetProject(t.Context(), h.EnvID, plan.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkBudget("detail", view.SuggestedTimeoutSeconds, view.RolloutPolicies)
 	if !slices.Equal(plan.SkippedRollbackDatabases, []string{"db-current", "db-middle"}) || len(plan.Warnings) != 0 || plan.ExecutableCount != 1 {
 		t.Errorf("unexpected rollback summary: skipped %v warnings %v executable %d", plan.SkippedRollbackDatabases, plan.Warnings, plan.ExecutableCount)
 	}
@@ -947,6 +970,7 @@ func TestB12RollbackChainSourcesAndNoticesPostgres(t *testing.T) {
 		t.Errorf("duplicate notices %v %v", db, w)
 	}
 	started := runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
+	checkBudget("start", started.SuggestedTimeoutSeconds, started.RolloutPolicies)
 	checkRollbackInputs(t, h, started.ExecutionRunID, pv)
 	if p := waitProjectSettled(t, h, plan.ProjectID, 20*time.Second); p.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("rollback: %s %v", p.Status, p.PlanItems)

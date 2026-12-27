@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"hiops/internal/delivery/version"
+	"hiops/internal/execution"
 )
 
 // Read only the settings used in a preview. Reuse versions already read
@@ -53,7 +54,7 @@ func rolloutItem(it *PlanItem) bool {
 	return it.Action != ActionSkip && it.Action != ActionCheck && !(it.Action == ActionRemove && it.ScriptName == "")
 }
 
-func effectivePolicy(scenario string, count int, fp version.FailurePolicySpec, ov ExecutionOverrides) version.FailurePolicySpec {
+func effectivePolicy(scenario string, count int, fp version.FailurePolicySpec, ov ExecutionOverrides, databaseRollback bool) version.FailurePolicySpec {
 	override := 0
 	if ov.BatchSize != nil {
 		override = *ov.BatchSize
@@ -64,6 +65,10 @@ func effectivePolicy(scenario string, count int, fp version.FailurePolicySpec, o
 	}
 	if ov.FailureTolerancePercent != nil && *ov.FailureTolerancePercent >= 0 {
 		fp.FailureTolerancePercent = *ov.FailureTolerancePercent
+	}
+	if databaseRollback {
+		fp.OnFailure = execution.OnFailureFail
+		fp.FailureTolerancePercent = 0
 	}
 	return fp
 }
@@ -104,7 +109,11 @@ func ComputeRollout(scenario string, items []PlanItem, inputs map[version.Servic
 		action string
 	}
 	indexes := make(map[groupKey]int)
-	var summaries []ServiceRolloutSummary
+	type group struct {
+		first *PlanItem
+		count int
+	}
+	var groups []group
 	for i := range items {
 		it := &items[i]
 		if !rolloutItem(it) {
@@ -113,23 +122,37 @@ func ComputeRollout(scenario string, items []PlanItem, inputs map[version.Servic
 		key := groupKey{version.ServiceKey{VersionID: it.ToVersionID, Name: it.ServiceName}, it.Action}
 		idx, ok := indexes[key]
 		if !ok {
-			idx = len(summaries)
+			idx = len(groups)
 			indexes[key] = idx
-			summaries = append(summaries, ServiceRolloutSummary{
-				ServiceName: it.ServiceName, ToVersionID: it.ToVersionID, Action: it.Action, Tier: normalizeTier(it.Tier),
-			})
+			groups = append(groups, group{first: it})
 		}
-		summaries[idx].InstanceCount++
+		groups[idx].count++
+	}
+	var summaries []ServiceRolloutSummary
+	if len(groups) > 0 {
+		summaries = make([]ServiceRolloutSummary, len(groups))
 	}
 	budget := rolloutBudget{}
-	for i := range summaries {
-		summary := &summaries[i]
-		input, ok := inputs[version.ServiceKey{VersionID: summary.ToVersionID, Name: summary.ServiceName}]
+	for i, g := range groups {
+		it := g.first
+		input, ok := inputs[version.ServiceKey{VersionID: it.ToVersionID, Name: it.ServiceName}]
 		if !ok {
 			return 0, nil
 		}
-		fp := effectivePolicy(scenario, summary.InstanceCount, input.FailurePolicy, ov)
-		budget.add(summary.Tier, input.DeployTimeoutSeconds, summary.InstanceCount, fp.BatchSize)
+		dbRollback := isDatabaseRollback(*it)
+		if dbRollback {
+			if it.rollbackTimeoutSeconds <= 0 {
+				return 0, nil
+			}
+			input.DeployTimeoutSeconds = it.rollbackTimeoutSeconds
+		}
+		fp := effectivePolicy(scenario, g.count, input.FailurePolicy, ov, dbRollback)
+		summary := &summaries[i]
+		*summary = ServiceRolloutSummary{
+			ServiceName: it.ServiceName, ToVersionID: it.ToVersionID, Action: it.Action,
+			Tier: normalizeTier(it.Tier), InstanceCount: g.count,
+		}
+		budget.add(summary.Tier, input.DeployTimeoutSeconds, g.count, fp.BatchSize)
 		summary.BatchSize = fp.BatchSize
 		if summary.BatchSize <= 0 || summary.BatchSize > summary.InstanceCount {
 			summary.BatchSize = summary.InstanceCount

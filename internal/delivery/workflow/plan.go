@@ -192,7 +192,7 @@ func insertPlanItems(ctx context.Context, tx *sql.Tx, p Project, items []PlanIte
 		"id", "project_id", "env_id", "seq", "service_name", "target_key", "target_kind", "action", "reinstall", "diff_categories",
 		"from_version", "to_version", "to_version_id", "tier", "depends_on", "deploy_mode", "template_ref", "script_name",
 		"manifest_revision_id", "render_digest", "artifact_ref", "artifact_digest", "replicas", "spec", "execution_status",
-		"check_status", "reason", "template_version", "plan_issue"))
+		"check_status", "reason", "template_version", "plan_issue", "rollback_timeout_seconds"))
 	if err != nil {
 		return err
 	}
@@ -205,7 +205,7 @@ func insertPlanItems(ctx context.Context, tx *sql.Tx, p Project, items []PlanIte
 			it.ID, p.ID, p.EnvID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.Reinstall, string(diff),
 			it.FromVersion, it.ToVersion, it.ToVersionID, it.Tier, string(deps), it.DeployMode, it.TemplateRef, it.ScriptName,
 			it.ManifestRevisionID, it.RenderDigest, it.ArtifactRef, it.ArtifactDigest, it.Replicas, string(spec), it.ExecutionStatus,
-			it.CheckStatus, it.Reason, it.TemplateVersion, it.PlanIssue); err != nil {
+			it.CheckStatus, it.Reason, it.TemplateVersion, it.PlanIssue, it.rollbackTimeoutSeconds); err != nil {
 			return err
 		}
 	}

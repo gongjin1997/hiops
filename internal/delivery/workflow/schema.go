@@ -327,3 +327,10 @@ ALTER TABLE delivery_v2_plan_items ADD COLUMN IF NOT EXISTS template_version tex
 const PlanIssueSchema = `
 ALTER TABLE delivery_v2_plan_items ADD COLUMN IF NOT EXISTS plan_issue text NOT NULL DEFAULT '';
 `
+
+// RollbackTimeoutSchema stores the sum of the planned SQL rollback hops.
+// The target version's forward timeout is unrelated to this chain.
+const RollbackTimeoutSchema = `
+ALTER TABLE delivery_v2_plan_items ADD COLUMN IF NOT EXISTS rollback_timeout_seconds int NOT NULL DEFAULT 0
+ CHECK (rollback_timeout_seconds BETWEEN 0 AND 86400);
+`
