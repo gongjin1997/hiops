@@ -135,6 +135,7 @@ class FullRunTest(unittest.TestCase):
                 'test "$1" = list || exit 9\n'
                 'echo "hiops/internal/app/test 0 2"\n'
                 'echo "hiops/internal/delivery/workflow/test 1 1"\n'
+                'echo "hiops/internal/deploy/api/test 0 3"\n'
                 'echo "hiops/cmd/cli 0 0"\n'
                 'echo "hiops/other/test 2 0"\n',
                 encoding="utf-8",
@@ -151,7 +152,7 @@ class FullRunTest(unittest.TestCase):
                 return res.stdout.splitlines()
 
             whole = ["hiops/internal/app/test", "hiops/internal/delivery/workflow/test",
-                     "hiops/cmd/cli", "hiops/other/test"]
+                     "hiops/internal/deploy/api/test", "hiops/cmd/cli", "hiops/other/test"]
             _, split, _ = ci_shard.load_table(ci_shard.TIMINGS)
             expected = list(ci_shard.units({p: p.endswith("/test") for p in whole}, split))
             self.assertCountEqual(packages(), expected)
