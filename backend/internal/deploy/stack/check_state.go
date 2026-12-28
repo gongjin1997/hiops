@@ -64,7 +64,7 @@ func (s CheckScope) Start(ctx context.Context, db *sql.DB, expected string, expe
 		return nil, err
 	}
 	defer tx.Rollback()
-	b, err := s.Read(ctx, tx, true)
+	b, err := s.Read(ctx, tx, runChecks)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +149,7 @@ func (b *OpsBinding) Finish(ctx context.Context, db *sql.DB, results []observe.C
 		return err
 	}
 	defer tx.Rollback()
-	cur, err := b.CheckScope.Read(ctx, tx, true)
+	cur, err := b.CheckScope.Read(ctx, tx, runChecks)
 	if err != nil {
 		return err
 	}

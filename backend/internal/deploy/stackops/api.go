@@ -240,7 +240,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		statusError(w, err)
 		return
 	}
-	bound, err := scope.Read(r.Context(), tx, true)
+	bound, err := scope.Read(r.Context(), tx, stack.RunCommand)
 	if err != nil {
 		statusError(w, err)
 		return

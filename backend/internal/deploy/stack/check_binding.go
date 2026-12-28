@@ -56,17 +56,24 @@ const RunJoin = `r.id=d.execution_run_id AND r.kind='template' AND r.actor=d.cre
    THEN jsonb_build_object('templateId',d.template_id,'templateVersion',d.template_version,'templateRevision',d.template_revision)
    ELSE jsonb_build_object('runGroupId',d.run_group_id,'runGroupVersion',d.run_group_version,'members',d.members) END`
 
-func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBinding, error) {
+// 运维详情需要完整配置。单独的命令、回执和状态检查只读取各自用到的行。
+type OpsRead uint8
+
+const (
+	OpsOverview OpsRead = iota
+	CommandReceipt
+	RunCommand
+	runChecks
+)
+
+func (mode OpsRead) locks() bool  { return mode == RunCommand || mode == runChecks }
+func (mode OpsRead) checks() bool { return mode == OpsOverview || mode == runChecks }
+
+func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, mode OpsRead) (*OpsBinding, error) {
 	if s.ID == "" || s.Env == "" {
 		return nil, sql.ErrNoRows
 	}
-	var local bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, s.Env).Scan(&local); err != nil {
-		return nil, err
-	}
-	if !local {
-		return nil, sql.ErrNoRows
-	}
+	lock := mode.locks()
 	suffix := ""
 	if lock {
 		if err := contract.LockModelWrites(ctx, tx); err != nil {
@@ -75,11 +82,12 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 		suffix = " FOR UPDATE"
 	}
 	// Stacks of a run group have no template of their own and no operations.
-	b := &OpsBinding{CheckScope: s, Members: []CheckMember{}}
+	b := &OpsBinding{CheckScope: s}
 	var template, version, creator string
 	var state []byte
-	err := tx.QueryRowContext(ctx, `SELECT template_id,template_version,template_revision,execution_run_id,created_by,ops_check
- FROM deploy_stacks WHERE id=$1 AND template_id<>''`+suffix, s.ID).Scan(&template, &version, &b.Revision, &b.Run, &creator, &state)
+	err := tx.QueryRowContext(ctx, `SELECT template_id,template_version,template_revision,execution_run_id,created_by,CASE WHEN $3 THEN ops_check END
+ FROM deploy_stacks WHERE id=$1 AND template_id<>'' AND EXISTS(
+ SELECT FROM env_storages WHERE environment_id=$2 AND namespace=current_schema())`+suffix, s.ID, s.Env, mode.checks()).Scan(&template, &version, &b.Revision, &b.Run, &creator, &state)
 	if err != nil {
 		return nil, err
 	}
@@ -100,28 +108,34 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 			return nil, err
 		}
 	}
-	b.Config, err = readTemplateStackOps(ctx, tx, s.Env, template, version, lock)
+	b.Config, err = readTemplateStackOps(ctx, tx, s.Env, template, version, mode)
 	if err != nil {
 		return nil, err
 	}
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+	if mode == OpsOverview {
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(
          SELECT FROM deploy_template_stack_commands WHERE environment_id=$1 AND template_id=$2 AND template_version <>$3
          UNION ALL SELECT FROM deploy_template_stack_checks WHERE environment_id=$1 AND template_id=$2 AND template_version <>$3)`, s.Env, template, version).Scan(&b.Config.HasNewerOpsConfig); err != nil {
-		return nil, err
-	}
-	if len(b.Members) > 0 {
-		ids := []string{s.Env, s.ID, template, version, b.Run, b.Revision}
-		for _, m := range b.Members {
-			ids = append(ids, m.MemberID, m.NodeID, m.HostName, m.Address)
+			return nil, err
 		}
+	}
+	if len(b.Members) == 0 {
+		b.UnavailableReason = noMembers
+		return b, nil
+	}
+	ids := []string{s.Env, s.ID, template, version, b.Run, b.Revision}
+	for _, m := range b.Members {
+		ids = append(ids, m.MemberID, m.NodeID, m.HostName, m.Address)
+	}
+	if mode.checks() {
 		data, _ := json.Marshal([]any{ids, b.Config.StatusChecks})
 		b.Binding = store.TokenDigest(string(data))
+	}
+	if mode != runChecks {
 		b.CommandBinding, err = b.commandBinding(ctx, tx, ids, lock)
 		if err != nil {
 			return nil, err
 		}
-	} else {
-		b.UnavailableReason = noMembers
 	}
 	return b, nil
 }

@@ -81,7 +81,7 @@ func (s *Service) getStackCommandJob(w http.ResponseWriter, r *http.Request) {
 		statusError(w, stack.ErrCheckDenied)
 		return
 	}
-	b, err := scope.Read(ctx, tx, false)
+	b, err := scope.Read(ctx, tx, stack.CommandReceipt)
 	if err != nil {
 		statusError(w, err)
 		return

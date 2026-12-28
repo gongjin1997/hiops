@@ -25,6 +25,7 @@ import (
 	"hiops/internal/deploy/stack"
 	"hiops/internal/deploy/stackops"
 	"hiops/internal/exec"
+	"hiops/internal/observe"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -717,6 +718,8 @@ VALUES($1,'exitcode-validation',$2,'runscript','{}',convert_to('echo hi','UTF8')
 
 func TestStackCommandLocksSelectionPostgres(t *testing.T) {
 	f := commandFixture(t, 60)
+	seed(t, f.db, `INSERT INTO deploy_template_stack_checks(id,environment_id,template_id,template_version,name,check_type,config)
+ VALUES ('tcp','main','tpl-demo','v1','tcp','tcp','{"host":"localhost","port":8123}')`)
 	dispatch := f.svc.DispatchStackTargets
 	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, job, script string, hosts []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
 		for _, query := range []string{
@@ -730,6 +733,9 @@ func TestStackCommandLocksSelectionPostgres(t *testing.T) {
 				t.Fatalf("expected locked row during handoff, got %q %v", id, err)
 			}
 		}
+		if _, err := f.db.ExecContext(ctx, "SELECT id FROM deploy_template_stack_checks WHERE id='tcp' FOR UPDATE NOWAIT"); err != nil {
+			t.Fatalf("unrelated status check locked by command: %v", err)
+		}
 		return dispatch(ctx, tx, env, job, script, hosts, work)
 	}
 	binding := f.read(t, newURL)["commandBinding"]
@@ -737,6 +743,12 @@ func TestStackCommandLocksSelectionPostgres(t *testing.T) {
 	if f.calls.Load() != 1 {
 		t.Fatal("missing handoff")
 	}
+	f.hook = func(b *stack.OpsBinding, _ observe.CheckDefinition) {
+		if len(b.Config.Commands) > 0 || b.CommandBinding != "" {
+			t.Fatal("check loaded unrelated commands")
+		}
+	}
+	f.expect(t, "POST", newURL+checkSuffix, "{}", 200)
 }
 
 func TestStackCommandBindingReferencedScriptsPostgres(t *testing.T) {

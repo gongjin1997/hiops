@@ -172,7 +172,7 @@ func (b *OpsBinding) validateDispatch(ctx context.Context, tx *sql.Tx, project, 
 	if b.Env != project || b.Actor != actor || b.ID != stackID || len(targets) != len(b.Members) {
 		return ErrCheckUnbound
 	}
-	cur, err := b.CheckScope.Read(ctx, tx, true)
+	cur, err := b.CheckScope.Read(ctx, tx, runChecks)
 	if err != nil {
 		return err
 	}

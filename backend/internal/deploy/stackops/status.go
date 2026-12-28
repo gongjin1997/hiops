@@ -59,7 +59,7 @@ func (s *Service) getStackOpsView(w http.ResponseWriter, r *http.Request) {
 		statusError(w, err)
 		return
 	}
-	b, err := scope.Read(ctx, tx, false)
+	b, err := scope.Read(ctx, tx, stack.OpsOverview)
 	if err != nil {
 		statusError(w, err)
 		return
