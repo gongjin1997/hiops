@@ -213,8 +213,8 @@ func (a API) sealValue(owner, plain string) (string, error) {
 	return wire.ProtectedGlobalPrefix + base64.RawStdEncoding.EncodeToString(raw), nil
 }
 
-func (a API) openValue(owner, stored, encryptTag string) (string, error) {
-	clear, problem := wire.VisibleParameterValue(stored, encryptTag, owner, a.CredentialKey)
+func (a API) openValue(owner, stored string, sensitive bool) (string, error) {
+	clear, problem := wire.VisibleParameterValue(stored, sensitive, owner, a.CredentialKey)
 	if problem != "" {
 		return "", httpx.Rejection(problem)
 	}
@@ -238,7 +238,7 @@ func (a API) parameterList(kind string) http.HandlerFunc {
 			owner = "mapping"
 		}
 		args := []any{project, kind}
-		where := " WHERE appid IN ($1,'ALL') AND parameter_type=$2 AND version_tag='last'"
+		where := " WHERE appid IN ($1,'ALL') AND parameter_type=$2"
 		if filter := strings.TrimSpace(query.Get(owner)); filter != "" {
 			if kind == scopeGlobal && strings.EqualFold(filter, "ALL") {
 				filter = "ALL"
@@ -255,9 +255,8 @@ func (a API) parameterList(kind string) http.HandlerFunc {
 			}
 			where += ")"
 		}
-		rows, err := db.QueryContext(r.Context(), `SELECT id,appid,coalesce(mapping,''),key_name,
- coalesce(key_value,''),coalesce(encrypt_tag,''),coalesce(description,''),coalesce(last_updated_by,''),coalesce(last_updated_time,created_time,now())
- FROM delivery_parameter_versions`+where+" ORDER BY "+owner+", key_name, id LIMIT "+paramListFetch, args...)
+		rows, err := db.QueryContext(r.Context(), `SELECT id,appid,mapping,key_name,key_value,sensitive,description,updated_by,updated_at
+ FROM delivery_parameters`+where+" ORDER BY "+owner+", key_name, id LIMIT "+paramListFetch, args...)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -266,12 +265,11 @@ func (a API) parameterList(kind string) http.HandlerFunc {
 		items := make([]DeliveryParamView, 0)
 		for rows.Next() {
 			var it DeliveryParamView
-			var tag string
-			if err := rows.Scan(&it.ID, &it.AppID, &it.Mapping, &it.Key, &it.Value, &tag, &it.Description, &it.UpdatedBy, &it.UpdatedAt); err != nil {
+			if err := rows.Scan(&it.ID, &it.AppID, &it.Mapping, &it.Key, &it.Value, &it.Sensitive, &it.Description, &it.UpdatedBy, &it.UpdatedAt); err != nil {
 				httpx.InternalError(w, err)
 				return
 			}
-			it.Sensitive = wire.ParameterValueSensitive(it.Value, tag)
+			it.Sensitive = wire.ParameterValueSensitive(it.Value, it.Sensitive)
 			items = append(items, it.redacted())
 		}
 		if err := rows.Err(); err != nil {
@@ -309,15 +307,15 @@ func (a API) parameterByID(kind, label string) http.HandlerFunc {
 			return
 		}
 
-		const columns = `appid,coalesce(mapping,''),key_name,coalesce(key_value,''),coalesce(encrypt_tag,'')`
-		const from = ` FROM delivery_parameter_versions WHERE id=$1 AND parameter_type=$2 AND version_tag='last' AND appid IN ($3,'ALL')`
+		const columns = `appid,mapping,key_name,key_value,sensitive`
+		const from = ` FROM delivery_parameters WHERE id=$1 AND parameter_type=$2 AND appid IN ($3,'ALL')`
 		stmt := "DELETE" + from + " RETURNING " + columns
 		if reveal {
 			stmt = "SELECT " + columns + from
 		}
 		var p parameterEdit
-		var tag string
-		err := db.QueryRowContext(r.Context(), stmt, id, kind, project).Scan(&p.appID, &p.mapping, &p.key, &p.value, &tag)
+		var sensitive bool
+		err := db.QueryRowContext(r.Context(), stmt, id, kind, project).Scan(&p.appID, &p.mapping, &p.key, &p.value, &sensitive)
 		if errors.Is(err, sql.ErrNoRows) {
 			httpx.Fail(w, http.StatusNotFound, label+"不存在")
 			return
@@ -327,7 +325,7 @@ func (a API) parameterByID(kind, label string) http.HandlerFunc {
 			return
 		}
 		if reveal {
-			plain, err := a.openValue(SecretOwner(kind, p.appID, p.mapping, p.key), p.value, tag)
+			plain, err := a.openValue(SecretOwner(kind, p.appID, p.mapping, p.key), p.value, sensitive)
 			if err != nil {
 				httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "无法读取"+label+"明文"))
 				return
@@ -338,7 +336,7 @@ func (a API) parameterByID(kind, label string) http.HandlerFunc {
 		}
 		a.recordEvent(r.Context(), project, actor, "delivery.param."+kind+".delete", p.owner(), map[string]any{"id": id}, ParamHistoryItem{
 			Category: kind, Scope: p.appID, ServiceName: p.mapping, ParamKey: p.key,
-			Action: "delete", OldValue: p.value, Sensitive: wire.ParameterValueSensitive(p.value, tag),
+			Action: "delete", OldValue: p.value, Sensitive: wire.ParameterValueSensitive(p.value, sensitive),
 		})
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 	}

@@ -22,22 +22,27 @@ func TestSitePlanSuggestsEnvironmentParamsPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
 		"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
-	// A legacy declaration can rely on the type without the separate flag.
+	// The declared secret type must be honored even without the separate flag.
 	if _, err := h.DB.Exec(`UPDATE delivery_version_params SET param_type=' Secret ',sensitive=false
  WHERE version_id=$1 AND param_key='DB_PASSWORD'`, pv.ID); err != nil {
 		t.Fatal(err)
 	}
 	app := h.EnvID
-	for _, row := range []struct{ id, key, value, kind, appid, mapping, tag string }{
-		{"g-user", "DB_USERNAME", "env-user", "global", "ALL", "", ""},
-		{"g-port-all", "SERVICE_PORT_BASE", "1", "global", "ALL", "", ""},
-		{"g-port-app", "SERVICE_PORT_BASE", "19090", "global", app, "", ""},
-		{"g-pass", "DB_PASSWORD", "not-offered", "global", app, "", ""},
-		{"g-jdbc", "DB_JDBC_URL", "c2VjcmV0", "global", app, "", "1"},
-		{"s-rate", "ORDER_RATE_LIMIT", "350", "service", app, "order-api", ""},
+	for _, row := range []struct {
+		id, key, value, kind, appid, mapping string
+		sensitive                            bool
+	}{
+		{"g-user", "DB_USERNAME", "env-user", "global", "ALL", "", false},
+		{"g-user-foreign", "DB_USERNAME", "other-user", "global", sampleproduct.ProductCode, "", false},
+		{"g-port-all", "SERVICE_PORT_BASE", "1", "global", "ALL", "", false},
+		{"g-port-app", "SERVICE_PORT_BASE", "19090", "global", app, "", false},
+		{"g-pass", "DB_PASSWORD", "not-offered", "global", app, "", false},
+		{"g-jdbc-all", "DB_JDBC_URL", "shadowed", "global", "ALL", "", false},
+		{"g-jdbc", "DB_JDBC_URL", "c2VjcmV0", "global", app, "", true},
+		{"s-rate", "ORDER_RATE_LIMIT", "350", "service", app, "order-api", false},
 	} {
-		if _, err := h.EnvDB().Exec(`INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,appid,mapping,version_tag,version_time,encrypt_tag)
- VALUES($1,$2,$3,$4,$5,nullif($6,''),'last',1,$7)`, row.id, row.key, row.value, row.kind, row.appid, row.mapping, row.tag); err != nil {
+		if _, err := h.EnvDB().Exec(`INSERT INTO delivery_parameters(id,key_name,key_value,parameter_type,appid,mapping,sensitive)
+ VALUES($1,$2,$3,$4,$5,$6,$7)`, row.id, row.key, row.value, row.kind, row.appid, row.mapping, row.sensitive); err != nil {
 			t.Fatal(err)
 		}
 	}

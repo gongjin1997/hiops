@@ -116,7 +116,7 @@ func TestParameterWriteAtomicPostgres(t *testing.T) {
    IF NEW.key_name='OMIT' AND NEW.description='blocked' THEN RETURN NULL; END IF;
    RETURN NEW;
  END $$;
- CREATE TRIGGER omit_parameter_change BEFORE UPDATE OR INSERT ON delivery_parameter_versions
+ CREATE TRIGGER omit_parameter_change BEFORE UPDATE OR INSERT ON delivery_parameters
  FOR EACH ROW EXECUTE FUNCTION omit_parameter_change()`); err != nil {
 		t.Fatal(err)
 	}
@@ -143,9 +143,9 @@ func TestParameterWriteAtomicPostgres(t *testing.T) {
 			importBatch(t, h, kind, kind+"-final", rows, 200)
 			var stored int
 			category := strings.TrimSuffix(kind, "s")
-			if err := h.EnvDB().QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_parameter_versions
- WHERE version_tag='last' AND parameter_type=$1 AND
- ((key_name='OLD' AND key_value='updated') OR (key_name='NEW' AND encrypt_tag='1') OR (key_name='OMIT' AND key_value='other'))`, category).Scan(&stored); err != nil || stored != 3 {
+			if err := h.EnvDB().QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_parameters
+ WHERE parameter_type=$1 AND
+ ((key_name='OLD' AND key_value='updated') OR (key_name='NEW' AND sensitive) OR (key_name='OMIT' AND key_value='other'))`, category).Scan(&stored); err != nil || stored != 3 {
 				t.Fatalf("mixed batch writes=%d err=%v", stored, err)
 			}
 		})
@@ -164,9 +164,9 @@ func TestParameterWriteWaitPostgres(t *testing.T) {
 			}
 			defer tx.Rollback()
 			category := strings.TrimSuffix(kind, "s")
-			if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_parameter_versions
- (id,key_name,key_value,parameter_type,appid,mapping,version_tag,version_time,encrypt_tag)
- VALUES($1,'CHANGED','opaque',$1,$2,'sample-api','last',1,'1')`, category, h.EnvID); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_parameters
+ (id,key_name,key_value,parameter_type,appid,mapping,sensitive)
+ VALUES('changed-'||$1::text,'CHANGED','opaque',$1,$2,CASE WHEN $1='service' THEN 'sample-api' ELSE '' END,true)`, category, h.EnvID); err != nil {
 				t.Fatal(err)
 			}
 			reply := make(chan *http.Response, 1)
@@ -179,7 +179,7 @@ func TestParameterWriteWaitPostgres(t *testing.T) {
 			for {
 				var waiting bool
 				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM pg_locks l WHERE l.locktype='relation' AND l.relation='delivery_parameter_versions'::regclass AND NOT l.granted AND pg_backend_pid()=ANY(pg_blocking_pids(l.pid)))`).Scan(&waiting); err != nil {
+ SELECT 1 FROM pg_locks l WHERE l.locktype='relation' AND l.relation='delivery_parameters'::regclass AND NOT l.granted AND pg_backend_pid()=ANY(pg_blocking_pids(l.pid)))`).Scan(&waiting); err != nil {
 					t.Fatal(err)
 				}
 				if waiting {
@@ -205,8 +205,8 @@ func TestParameterWriteWaitPostgres(t *testing.T) {
 				t.Fatal("parameter request did not resume after commit")
 			}
 			var n int
-			if err := h.EnvDB().QueryRowContext(ctx, `SELECT count(*) FROM delivery_parameter_versions
- WHERE parameter_type=$1 AND (key_name='NEW' OR (key_name='CHANGED' AND (encrypt_tag<>'1' OR key_value<>'opaque')))`, category).Scan(&n); err != nil || n != 0 {
+			if err := h.EnvDB().QueryRowContext(ctx, `SELECT count(*) FROM delivery_parameters
+ WHERE parameter_type=$1 AND (key_name='NEW' OR (key_name='CHANGED' AND (NOT sensitive OR key_value<>'opaque')))`, category).Scan(&n); err != nil || n != 0 {
 				t.Fatalf("stale preview changed rows=%d err=%v", n, err)
 			}
 		})

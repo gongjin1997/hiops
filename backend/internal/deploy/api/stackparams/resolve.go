@@ -61,7 +61,7 @@ func (b Binding) allow(ctx context.Context, tx *sql.Tx, grant string) error {
 // short, nonwaiting SHARE lock on the relevant environment tables only for
 // final admission. A concurrent writer asks the caller to refresh.
 func stabilize(ctx context.Context, tx *sql.Tx, labels bool) error {
-	query := "LOCK TABLE delivery_parameter_versions IN SHARE MODE NOWAIT"
+	query := "LOCK TABLE delivery_parameters IN SHARE MODE NOWAIT"
 	if labels {
 		query = "LOCK TABLE config_labels,config_items IN SHARE MODE NOWAIT"
 	}

@@ -98,7 +98,7 @@ func TestParameterHistoryCanceledAfterCommitPostgres(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	var saved int
-	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_parameter_versions WHERE key_name='SAVED' AND key_value='sample'`).Scan(&saved); err != nil || saved != 1 {
+	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_parameters WHERE key_name='SAVED' AND key_value='sample'`).Scan(&saved); err != nil || saved != 1 {
 		t.Fatalf("committed values=%d err=%v", saved, err)
 	}
 	cancel()
@@ -136,7 +136,7 @@ func TestParameterHistoryShortWritePostgres(t *testing.T) {
 		importBatch(t, h, "global", "history-suppressed", batch, 200)
 	}
 	var saved, history, events, warnings int
-	if err := h.EnvDB().QueryRowContext(ctx, `SELECT count(*) FROM delivery_parameter_versions WHERE key_name IN ('SAVE_ME','SKIP_ME')`).Scan(&saved); err != nil {
+	if err := h.EnvDB().QueryRowContext(ctx, `SELECT count(*) FROM delivery_parameters WHERE key_name IN ('SAVE_ME','SKIP_ME')`).Scan(&saved); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.DB.QueryRowContext(ctx, `SELECT

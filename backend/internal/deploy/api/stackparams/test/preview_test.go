@@ -44,7 +44,7 @@ func call(t *testing.T, h *sampleproduct.ClusterHarness, method, path string, in
 		t.Fatal("cacheable preview")
 	}
 	if !strings.HasSuffix(path, "templates") {
-		for _, bad := range []string{"private-marker", "secretEncB64", "config_items", "delivery_parameter_versions", "secretValue", "encryptedValue", "password_hash", "credentialKey"} {
+		for _, bad := range []string{"private-marker", "secretEncB64", "config_items", "delivery_parameters", "secretValue", "encryptedValue", "password_hash", "credentialKey"} {
 			if bytes.Contains(data, []byte(bad)) {
 				t.Fatal("sensitive data in response")
 			}
@@ -81,10 +81,10 @@ func item(t *testing.T, h *sampleproduct.ClusterHarness, id, l, key, value strin
 	exec(t, h.EnvDB(), `INSERT INTO config_items(id,label_id,key,value) VALUES($1,$2,$3,$4)
  ON CONFLICT(id) DO UPDATE SET value=excluded.value,sensitive=false,secret=NULL`, id, l, key, value)
 }
-func global(t *testing.T, h *sampleproduct.ClusterHarness, key, value, encrypt string) {
+func global(t *testing.T, h *sampleproduct.ClusterHarness, key, value string, sensitive bool) {
 	t.Helper()
-	exec(t, h.EnvDB(), `INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,appid,version_tag,version_time,encrypt_tag)
- VALUES($1,$1,$2,'global',$3,'last',1,$4) ON CONFLICT(id) DO UPDATE SET key_value=excluded.key_value,encrypt_tag=excluded.encrypt_tag`, key, value, h.EnvID, encrypt)
+	exec(t, h.EnvDB(), `INSERT INTO delivery_parameters(id,key_name,key_value,parameter_type,appid,sensitive)
+ VALUES($1,$1,$2,'global',$3,$4) ON CONFLICT(id) DO UPDATE SET key_value=excluded.key_value,sensitive=excluded.sensitive`, key, value, h.EnvID, sensitive)
 }
 func local(t *testing.T, h *sampleproduct.ClusterHarness, on bool) {
 	exec(t, h.DB, `UPDATE env_environments SET local_deployment_parameters=$1 WHERE id=$2`, on, h.EnvID)
@@ -141,11 +141,11 @@ func TestStackSourcesPrecedencePostgres(t *testing.T) {
 	item(t, h, "r2", "L2", "region", "west")
 	item(t, h, "node", "L1", "nodes", "node1;node2")
 	item(t, h, "skip", "L1", "unrelated", "private-marker")
-	global(t, h, "region", "global", "0")
-	global(t, h, "enabled", "false", "0")
-	global(t, h, "nodes", "a;b c", "0")
-	global(t, h, "local.cfg", "dot", "0")
-	global(t, h, "local-cfg", "dash", "0")
+	global(t, h, "region", "global", false)
+	global(t, h, "enabled", "false", false)
+	global(t, h, "nodes", "a;b c", false)
+	global(t, h, "local.cfg", "dot", false)
+	global(t, h, "local-cfg", "dash", false)
 	local(t, h, false)
 	before := count(t, h)
 	p := read(t, h, in)
@@ -205,13 +205,13 @@ func TestStackSourcesProtectedPostgres(t *testing.T) {
 	}
 	in.ConfigLabelIDs = []string{}
 	local(t, h, true)
-	global(t, h, "region", "private-marker", "1")
-	global(t, h, "enabled", "not-bool", "0")
+	global(t, h, "region", "private-marker", true)
+	global(t, h, "enabled", "not-bool", false)
 	p := read(t, h, in)
 	expect(t, p, "region", "conflict", "")
 	expect(t, p, "enabled", "conflict", "")
 	for _, prefix := range []string{httpx.LegacySecretPrefix, recordformat.V1().Envelope.Parameter, "hiops:v27:"} {
-		global(t, h, "region", prefix+"private-marker", "0")
+		global(t, h, "region", prefix+"private-marker", false)
 		expect(t, read(t, h, in), "region", "conflict", "")
 	}
 	if before != count(t, h) {
@@ -250,7 +250,7 @@ func TestStackSourcesSnapshotPostgres(t *testing.T) {
 	if err = tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	exec(t, h.EnvDB(), `ALTER TABLE delivery_parameter_versions RENAME TO unavailable_parameters`)
+	exec(t, h.EnvDB(), `ALTER TABLE delivery_parameters RENAME TO unavailable_parameters`)
 	local(t, h, false)
 	in.ConfigLabelIDs = []string{}
 	expect(t, read(t, h, in), "region", "default", "default")

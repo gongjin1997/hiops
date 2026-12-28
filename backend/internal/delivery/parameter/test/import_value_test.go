@@ -118,12 +118,12 @@ func TestParamImportBeforeOpeningEnvironment(t *testing.T) {
 	}
 }
 
-// Snapshot all versions including values, plus the control database's
+// Snapshot the parameter rows including values, plus the control database's
 // history and import audit rows. Never print the snapshot on failure.
 func importState(t *testing.T, h *sampleproduct.ClusterHarness) [3]string {
 	t.Helper()
 	var state [3]string
-	err := h.EnvDB().QueryRowContext(t.Context(), `SELECT coalesce(jsonb_agg(to_jsonb(v) ORDER BY id),'[]')::text FROM delivery_parameter_versions v`).Scan(&state[0])
+	err := h.EnvDB().QueryRowContext(t.Context(), `SELECT coalesce(jsonb_agg(to_jsonb(v) ORDER BY id),'[]')::text FROM delivery_parameters v`).Scan(&state[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,23 +169,24 @@ func TestParamImportReservedValuePostgres(t *testing.T) {
 			const marker = "private-marker-clear"
 			rows = append(rows, paramRow(kind, "SEALED", marker, true))
 			importBatch(t, h, kind, kind+"-create", rows, 200)
-			read := func(key string) (string, string) {
+			read := func(key string) (string, bool) {
 				t.Helper()
-				var value, tag string
-				if err := h.EnvDB().QueryRowContext(t.Context(), `SELECT key_value,encrypt_tag FROM delivery_parameter_versions
-      WHERE parameter_type=$1 AND key_name=$2 AND version_tag='last'`, category, key).Scan(&value, &tag); err != nil {
+				var value string
+				var sensitive bool
+				if err := h.EnvDB().QueryRowContext(t.Context(), `SELECT key_value,sensitive FROM delivery_parameters
+      WHERE parameter_type=$1 AND key_name=$2`, category, key).Scan(&value, &sensitive); err != nil {
 					t.Fatal(err)
 				}
-				return value, tag
+				return value, sensitive
 			}
 			for i, value := range ordinary {
-				got, tag := read(fmt.Sprintf("ORDINARY_%d", i))
-				if got != value || tag != "0" {
+				got, sensitive := read(fmt.Sprintf("ORDINARY_%d", i))
+				if got != value || sensitive {
 					t.Fatalf("ordinary value %d changed", i)
 				}
 			}
-			sealed, tag := read("SEALED")
-			if tag != "1" || !strings.HasPrefix(sealed, wire.ProtectedGlobalPrefix) || len(sealed) == len(wire.ProtectedGlobalPrefix) || strings.Contains(sealed, marker) {
+			sealed, sensitive := read("SEALED")
+			if !sensitive || !strings.HasPrefix(sealed, wire.ProtectedGlobalPrefix) || len(sealed) == len(wire.ProtectedGlobalPrefix) || strings.Contains(sealed, marker) {
 				t.Fatal("sensitive input not sealed")
 			}
 			before := importState(t, h)
@@ -205,7 +206,7 @@ func TestParamImportReservedValuePostgres(t *testing.T) {
 				}
 			}
 			importBatch(t, h, kind, kind+"-preserve", []importItem{paramRow(kind, "SEALED", "", true)}, 200)
-			if current, tag := read("SEALED"); tag != "1" || current != sealed {
+			if current, sensitive := read("SEALED"); !sensitive || current != sealed {
 				t.Fatal("empty sensitive value replaced stored value")
 			}
 			var history, masked, audits int
@@ -226,9 +227,9 @@ func TestParamImportExistingPostgres(t *testing.T) {
 	for _, kind := range []string{"global", "services"} {
 		t.Run(kind, func(t *testing.T) {
 			category := strings.TrimSuffix(kind, "s")
-			if _, err := h.EnvDB().ExecContext(t.Context(), `INSERT INTO delivery_parameter_versions
- (id,key_name,key_value,parameter_type,appid,mapping,version_tag,version_time,encrypt_tag)
- SELECT $1||i::text,'BASE_'||i::text,'old',$1,$2,'sample-api','last',1,'0' FROM generate_series(1,5001) i`, category, h.EnvID); err != nil {
+			if _, err := h.EnvDB().ExecContext(t.Context(), `INSERT INTO delivery_parameters
+ (id,key_name,key_value,parameter_type,appid,mapping)
+ SELECT $1||i::text,'BASE_'||i::text,'old',$1,$2,CASE WHEN $1='service' THEN 'sample-api' ELSE '' END FROM generate_series(1,5001) i`, category, h.EnvID); err != nil {
 				t.Fatal(err)
 			}
 			importBatch(t, h, kind, kind+"-initial", []importItem{
@@ -273,8 +274,8 @@ func TestParamImportExistingPostgres(t *testing.T) {
 			}
 			importBatch(t, h, kind, kind+"-scoped", []importItem{first, second}, 200)
 			var count int
-			err := h.EnvDB().QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_parameter_versions
- WHERE parameter_type=$1 AND key_name='SAME' AND version_tag='last'`, category).Scan(&count)
+			err := h.EnvDB().QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_parameters
+ WHERE parameter_type=$1 AND key_name='SAME'`, category).Scan(&count)
 			if err != nil || count != 2 {
 				t.Errorf("independent definitions=%d err=%v", count, err)
 			}

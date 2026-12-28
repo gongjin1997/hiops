@@ -147,25 +147,23 @@ CREATE INDEX ON deploy_stacks (template_id, template_version) WHERE template_id 
 CREATE INDEX ON deploy_stacks (run_group_id, run_group_version) WHERE run_group_id <> '';
 CREATE INDEX ON deploy_stacks USING gin (members jsonb_path_ops);
 
--- 工程参数的版本。
-CREATE TABLE delivery_parameter_versions (
+-- 环境内的当前参数。变更历史另记在平台库的 delivery_param_history。
+CREATE TABLE delivery_parameters (
  id varchar(64) PRIMARY KEY,
- key_name varchar(64) NOT NULL,
- key_value text,
- encrypt_tag varchar(64),
- parameter_type varchar(64) NOT NULL,
- appid varchar(64),
- mapping varchar(64),
- version_tag varchar(64) NOT NULL,
- version_time bigint NOT NULL,
- created_by varchar(64),
- created_time timestamp,
- last_updated_by varchar(64),
- last_updated_time timestamp,
- description varchar(255)
+ parameter_type text NOT NULL,
+ appid varchar(64) NOT NULL CHECK (appid <> ''),
+ mapping varchar(64) NOT NULL DEFAULT '',
+ key_name varchar(64) NOT NULL CHECK (key_name <> ''),
+ key_value text NOT NULL DEFAULT '',
+ sensitive boolean NOT NULL DEFAULT false,
+ description varchar(255) NOT NULL DEFAULT '',
+ updated_by varchar(64) NOT NULL DEFAULT '',
+ updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ CHECK ((parameter_type = 'global' AND mapping = '') OR (parameter_type = 'service' AND mapping <> ''))
 );
-CREATE INDEX ON delivery_parameter_versions (appid, translate(key_name,'.-','__') COLLATE "C", key_name COLLATE "C", last_updated_time DESC NULLS LAST, id) WHERE parameter_type = 'global' AND version_tag = 'last' AND key_value IS NOT NULL;
-CREATE INDEX ON delivery_parameter_versions (parameter_type, version_tag, mapping, key_name);
+CREATE UNIQUE INDEX ON delivery_parameters (appid,key_name) WHERE parameter_type = 'global';
+CREATE UNIQUE INDEX ON delivery_parameters (mapping,key_name) WHERE parameter_type = 'service';
+CREATE INDEX ON delivery_parameters (appid, translate(key_name,'.-','__') COLLATE "C", key_name COLLATE "C") WHERE parameter_type = 'global';
 
 -- 部署步骤能调用的外部接口。
 CREATE TABLE env_api_call_rules (

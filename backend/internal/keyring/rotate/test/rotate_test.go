@@ -89,8 +89,8 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 			`INSERT INTO deploy_template_passwords(id,template_id,step_digest,sealed) VALUES('pw1','tpl','digest',$1)`},
 		"env_api_call_rules.credentials_encrypted": {apicall.RuleSecretOwner("east", "r1"), plain,
 			`INSERT INTO env_api_call_rules(id,app_id,name,https_prefix,auth_type,credentials_encrypted) VALUES('r1','east','r1','https://api.invalid/','bearer',$1)`},
-		"delivery_parameter_versions.key_value": {parameter.SecretOwner("service", "", "orders", "DB_PASSWORD"), param,
-			`INSERT INTO delivery_parameter_versions(id,key_name,key_value,encrypt_tag,parameter_type,mapping,version_tag,version_time) VALUES('v1','DB_PASSWORD',$1,'1','service','orders','last',1)`},
+		"delivery_parameters.key_value": {parameter.SecretOwner("service", "east", "orders", "DB_PASSWORD"), param,
+			`INSERT INTO delivery_parameters(id,key_name,key_value,sensitive,parameter_type,appid,mapping) VALUES('v1','DB_PASSWORD',$1,true,'service','east','orders')`},
 		"config_items.secret": {configcenter.ItemSecretOwner("east", "i1"), bytea,
 			`INSERT INTO config_items(id,key,sensitive,secret) VALUES('i1','K',true,$1)`},
 		"config_file_revisions.contents": {configcenter.FileSecretOwner("f1"), bytea,
@@ -108,7 +108,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 	// Values that are not sealed are not touched.
 	for _, q := range []string{
 		`INSERT INTO delivery_site_param_values(id,environment_id,product,param_key,value_text) VALUES('p2','east','prod','PORT','8080')`,
-		`INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,appid,version_tag,version_time) VALUES('v2','PORT','8080','global','east','last',1)`,
+		`INSERT INTO delivery_parameters(id,key_name,key_value,parameter_type,appid) VALUES('v2','PORT','8080','global','east')`,
 		`INSERT INTO config_items(id,key,value) VALUES('i2','PORT','8080')`,
 	} {
 		if _, err := env.ExecContext(ctx, q); err != nil {

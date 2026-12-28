@@ -3,11 +3,11 @@ package parameter
 import (
 	"context"
 	"database/sql"
-	"hiops/internal/recordformat"
 
 	"github.com/lib/pq"
 
 	"hiops/internal/keyring"
+	"hiops/internal/recordformat"
 )
 
 // StackDefault is a read-only projection for stack admission. A NULL
@@ -17,21 +17,19 @@ type StackDefault struct {
 	Value sql.NullString
 }
 
-// ReadStackDefaults preserves ReadDeploymentGlobalDefaults' current-row,
-// raw spelling and normalized-key precedence without opening protected data.
+// ReadStackDefaults picks the first raw key for each normalized spelling.
+// A protected winner must still shadow any lower priority ordinary value.
 func ReadStackDefaults(ctx context.Context, tx *sql.Tx, app string, keys []string) ([]StackDefault, error) {
 	if len(keys) == 0 {
 		return nil, nil
 	}
 	const query = `SELECT DISTINCT ON (translate(key_name,'.-','__') COLLATE "C")
  translate(key_name,'.-','__'),
- CASE WHEN coalesce(encrypt_tag,'') IN ('','0','false') THEN
- CASE WHEN key_value !~ $3 AND NOT starts_with(key_value,$4) AND NOT starts_with(key_value,$5)
- THEN key_value END END
- FROM delivery_parameter_versions
- WHERE parameter_type='global' AND version_tag='last' AND appid=$1 AND key_value IS NOT NULL
- AND translate(key_name,'.-','__') COLLATE "C"=ANY($2::text[])
- ORDER BY translate(key_name,'.-','__') COLLATE "C",key_name COLLATE "C",last_updated_time DESC NULLS LAST,id`
+ CASE WHEN NOT sensitive AND key_value !~ $3 AND NOT starts_with(key_value,$4) AND NOT starts_with(key_value,$5)
+ THEN key_value END
+ FROM delivery_parameters
+ WHERE parameter_type='global' AND appid=$1 AND translate(key_name,'.-','__') COLLATE "C"=ANY($2::text[])
+ ORDER BY translate(key_name,'.-','__') COLLATE "C",key_name COLLATE "C"`
 	rows, err := tx.QueryContext(ctx, query, app, pq.Array(keys), recordformat.ProtectedPattern(), keyring.AESValuePrefix, keyring.SM4ValuePrefix)
 	if err != nil {
 		return nil, err

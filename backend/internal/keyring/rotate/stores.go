@@ -106,7 +106,7 @@ var sealedColumns = []sealedColumn{
 		owner: func(_ string, c []string) string { return apicall.RuleSecretOwner(c[1], c[0]) },
 	},
 	{
-		name: "delivery_parameter_versions.key_value", env: true, table: "delivery_parameter_versions", id: []string{"id"}, value: "key_value",
+		name: "delivery_parameters.key_value", env: true, table: "delivery_parameters", id: []string{"id"}, value: "key_value",
 		where: "key_value LIKE '" + recordformat.ParameterPrefix + "%'", extra: []string{"parameter_type", "appid", "mapping", "key_name"}, text: paramText,
 		owner: func(_ string, c []string) string { return parameter.SecretOwner(c[1], c[2], c[3], c[4]) },
 	},

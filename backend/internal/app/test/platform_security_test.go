@@ -1780,8 +1780,8 @@ func TestDeliveryGlobalParamsListBeyondOldCapPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 	mainDB := mainEnvDB(t, s)
-	if _, err := mainDB.Exec(`INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,version_tag,appid,version_time)
-SELECT 'd02-'||g, 'KEY_'||lpad(g::text,4,'0'), 'v', 'global', 'last', 'main', 1 FROM generate_series(1,620) g`); err != nil {
+	if _, err := mainDB.Exec(`INSERT INTO delivery_parameters(id,key_name,key_value,parameter_type,appid)
+SELECT 'd02-'||g, 'KEY_'||lpad(g::text,4,'0'), 'v', 'global', 'main' FROM generate_series(1,620) g`); err != nil {
 		t.Fatal(err)
 	}
 	var out struct {

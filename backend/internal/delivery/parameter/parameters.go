@@ -58,7 +58,7 @@ func (p parameterRow) display() string {
 // Read the exact import identities and (for an edit by ID) its former row.
 // Serialize edits within this environment, including inserts that have no row to lock.
 func existingParameters(ctx context.Context, tx *sql.Tx, kind, target string, edits []parameterEdit) ([]parameterRow, error) {
-	if _, err := tx.ExecContext(ctx, `LOCK TABLE delivery_parameter_versions IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE delivery_parameters IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 		return nil, err
 	}
 	owners, keys := make(pq.StringArray, len(edits)), make(pq.StringArray, len(edits))
@@ -72,9 +72,8 @@ func existingParameters(ctx context.Context, tx *sql.Tx, kind, target string, ed
 			owners[i] = p.mapping
 		}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,coalesce(appid,''),coalesce(mapping,''),key_name,coalesce(key_value,''),coalesce(encrypt_tag,'')
- FROM delivery_parameter_versions
- WHERE parameter_type=$1 AND version_tag='last'
+	rows, err := tx.QueryContext(ctx, `SELECT id,appid,mapping,key_name,key_value,sensitive
+FROM delivery_parameters WHERE parameter_type=$1
  AND (($2<>'' AND id=$2) OR (`+column+`,key_name) IN (SELECT * FROM unnest($3::text[],$4::text[])))`, kind, target, owners, keys)
 	if err != nil {
 		return nil, err
@@ -83,14 +82,10 @@ func existingParameters(ctx context.Context, tx *sql.Tx, kind, target string, ed
 	var found []parameterRow
 	for rows.Next() {
 		var p parameterRow
-		var tag string
-		if err := rows.Scan(&p.ID, &p.AppID, &p.Mapping, &p.Key, &p.Value, &tag); err != nil {
+		if err := rows.Scan(&p.ID, &p.AppID, &p.Mapping, &p.Key, &p.Value, &p.Sensitive); err != nil {
 			return nil, err
 		}
-		if kind == scopeGlobal {
-			p.Mapping = ""
-		}
-		p.Sensitive = wire.ParameterValueSensitive(p.Value, tag)
+		p.Sensitive = wire.ParameterValueSensitive(p.Value, p.Sensitive)
 		found = append(found, p)
 	}
 	return found, rows.Err()
@@ -102,7 +97,6 @@ func (a API) writeParametersTx(ctx context.Context, tx *sql.Tx, kind, target str
 		return nil, err
 	}
 	byOwner := make(map[string]parameterRow, len(found))
-	duplicates := map[string]bool{}
 	var current parameterRow
 	for _, row := range found {
 		if target != "" && target == row.ID {
@@ -110,11 +104,7 @@ func (a API) writeParametersTx(ctx context.Context, tx *sql.Tx, kind, target str
 			continue
 		}
 		binding := parameterEdit{appID: row.AppID, mapping: row.Mapping, key: row.Key}
-		owner := binding.owner()
-		if _, ok := byOwner[owner]; ok {
-			duplicates[owner] = true
-		}
-		byOwner[owner] = row
+		byOwner[binding.owner()] = row
 	}
 	if target != "" && current.ID == "" {
 		return nil, sql.ErrNoRows
@@ -127,7 +117,7 @@ func (a API) writeParametersTx(ctx context.Context, tx *sql.Tx, kind, target str
 		owner := p.owner()
 		prior := byOwner[owner]
 		add := func(field, message string) { fe.Add(editField(batch, i, field), message) }
-		if duplicates[owner] || target != "" && prior.ID != "" {
+		if target != "" && prior.ID != "" {
 			add("key", "同一范围内已有同名参数，请核对后再保存")
 			continue
 		}
@@ -205,7 +195,7 @@ func storeParameters(ctx context.Context, tx *sql.Tx, kind, actor string, now ti
 		if err != nil {
 			return err
 		}
-		result, err := tx.ExecContext(ctx, query, string(data), kind, actor, now, now.UnixMilli())
+		result, err := tx.ExecContext(ctx, query, string(data), kind, actor, now)
 		if err != nil {
 			return err
 		}
@@ -218,17 +208,14 @@ func storeParameters(ctx context.Context, tx *sql.Tx, kind, actor string, now ti
 		}
 		return nil
 	}
-	if err := write(`UPDATE delivery_parameter_versions AS t SET
- key_name=p.key_name,key_value=p.key_value,appid=p.appid,mapping=nullif(p.mapping,''),
- version_time=$5,encrypt_tag=CASE WHEN p.sensitive THEN '1' ELSE '0' END,
- last_updated_by=$3,last_updated_time=$4,description=p.description
+	if err := write(`UPDATE delivery_parameters AS t SET
+ key_name=p.key_name,key_value=p.key_value,appid=p.appid,mapping=p.mapping,sensitive=p.sensitive,
+ updated_by=$3,updated_at=$4,description=p.description
  FROM `+parameterSource+`
- WHERE t.id=p.id AND t.parameter_type=$2 AND t.version_tag='last'`, updates); err != nil {
+ WHERE t.id=p.id AND t.parameter_type=$2`, updates); err != nil {
 		return err
 	}
-	return write(`INSERT INTO delivery_parameter_versions(
- id,key_name,key_value,parameter_type,appid,mapping,version_tag,version_time,encrypt_tag,
- created_by,created_time,last_updated_by,last_updated_time,description)
- SELECT p.id,p.key_name,p.key_value,$2,p.appid,nullif(p.mapping,''),'last',$5,
- CASE WHEN p.sensitive THEN '1' ELSE '0' END,$3,$4,$3,$4,p.description FROM `+parameterSource, creates)
+	return write(`INSERT INTO delivery_parameters(
+ id,key_name,key_value,parameter_type,appid,mapping,sensitive,updated_by,updated_at,description)
+ SELECT p.id,p.key_name,p.key_value,$2,p.appid,p.mapping,p.sensitive,$3,$4,p.description FROM `+parameterSource, creates)
 }

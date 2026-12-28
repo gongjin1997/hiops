@@ -252,7 +252,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 		s.OnSitePlanSaved(ctx, envID, req.Product, req.VersionID, req.Bindings, actorID)
 	}
 	if pv != nil {
-		view.Suggestions = s.environmentParamSuggestions(ctx, envID, req.Product, pv.Parameters, view.Parameters)
+		view.Suggestions = s.environmentParamSuggestions(ctx, envID, pv.Parameters, view.Parameters)
 	}
 	return view, nil
 }
@@ -460,7 +460,7 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 	// Optional suggestions use the environment pool. Release the control
 	// connection first, including when both pools are the same.
 	if pv != nil {
-		view.Suggestions = s.environmentParamSuggestions(ctx, envID, product, pv.Parameters, view.Parameters)
+		view.Suggestions = s.environmentParamSuggestions(ctx, envID, pv.Parameters, view.Parameters)
 	}
 	return view, nil
 }
@@ -629,7 +629,7 @@ FROM delivery_site_certificates WHERE environment_id=$1 ORDER BY expires_at ASC,
 // form; nothing is saved until the user saves the plan. Sensitive definitions
 // and protected values are never suggested, and a failed read only means no
 // suggestions.
-func (s *Service) environmentParamSuggestions(ctx context.Context, envID, product string, defs []version.ParamDefinition, params []ParamValueView) []ParamSuggestion {
+func (s *Service) environmentParamSuggestions(ctx context.Context, envID string, defs []version.ParamDefinition, params []ParamValueView) []ParamSuggestion {
 	if s.OpenEnvDB == nil {
 		return nil
 	}
@@ -637,7 +637,7 @@ func (s *Service) environmentParamSuggestions(ctx context.Context, envID, produc
 	for _, p := range params {
 		saved[paramLookupKey(p.Scope, p.Service, p.Key)] = true
 	}
-	var globalKeys, serviceKeys []string
+	var services, keys []string
 	for _, d := range defs {
 		if d.IsSensitive() {
 			continue
@@ -645,56 +645,50 @@ func (s *Service) environmentParamSuggestions(ctx context.Context, envID, produc
 		if saved[paramLookupKey(d.Scope, d.Service, d.Key)] {
 			continue
 		}
+		service := ""
 		if d.Scope == "service" {
-			serviceKeys = append(serviceKeys, strings.TrimSpace(d.Service)+"|"+strings.TrimSpace(d.Key))
-		} else {
-			globalKeys = append(globalKeys, strings.TrimSpace(d.Key))
+			service = strings.TrimSpace(d.Service)
+			if service == "" {
+				continue
+			}
 		}
+		services = append(services, service)
+		keys = append(keys, strings.TrimSpace(d.Key))
 	}
-	if len(globalKeys) == 0 && len(serviceKeys) == 0 {
+	if len(keys) == 0 {
 		return nil
 	}
 	envDB, appID, err := s.OpenEnvDB(ctx, envID)
 	if err != nil || envDB == nil {
 		return nil
 	}
-	usable := func(value, tag string) bool {
-		return value != "" && tag != "1" && !strings.EqualFold(tag, "true") && !recordformat.Protected(value)
+	// Pick the environment override before suppressing protected and blank values.
+	rows, err := envDB.QueryContext(ctx, `SELECT DISTINCT ON (mapping,key_name) mapping,key_name,key_value,sensitive
+ FROM delivery_parameters
+ WHERE appid IN ($1,'ALL') AND (mapping,key_name) IN (SELECT * FROM unnest($2::text[],$3::text[]))
+ ORDER BY mapping,key_name,(appid=$1) DESC`, appID, pq.Array(services), pq.Array(keys))
+	if err != nil {
+		return nil
 	}
+	defer rows.Close()
 	var out []ParamSuggestion
-	if len(globalKeys) > 0 {
-		rows, err := envDB.QueryContext(ctx, `SELECT DISTINCT ON (key_name) key_name,coalesce(key_value,''),coalesce(encrypt_tag,'')
- FROM delivery_parameter_versions WHERE parameter_type='global' AND version_tag='last' AND appid IN ($1,$3,'ALL') AND key_name=ANY($2::text[])
- ORDER BY key_name,(appid=$3) DESC,(appid=$1) DESC,last_updated_time DESC NULLS LAST,version_time DESC,id`, product, pq.Array(globalKeys), appID)
-		if err != nil {
+	for rows.Next() {
+		var service, key, value string
+		var sensitive bool
+		if err := rows.Scan(&service, &key, &value, &sensitive); err != nil {
 			return nil
 		}
-		for rows.Next() {
-			var key, value, tag string
-			if rows.Scan(&key, &value, &tag) == nil && usable(value, tag) {
-				out = append(out, ParamSuggestion{Key: key, Scope: "environment", Value: value, Source: "environment"})
-			}
+		if value == "" || sensitive || recordformat.Protected(value) {
+			continue
 		}
-		if rows.Close() != nil || rows.Err() != nil {
-			return nil
+		scope := "environment"
+		if service != "" {
+			scope = "service"
 		}
+		out = append(out, ParamSuggestion{Key: key, Scope: scope, Service: service, Value: value, Source: scope})
 	}
-	if len(serviceKeys) > 0 {
-		rows, err := envDB.QueryContext(ctx, `SELECT DISTINCT ON (mapping,key_name) coalesce(mapping,''),key_name,coalesce(key_value,''),coalesce(encrypt_tag,'')
- FROM delivery_parameter_versions WHERE parameter_type='service' AND version_tag='last' AND coalesce(mapping,'')||'|'||key_name=ANY($1::text[])
- ORDER BY mapping,key_name,last_updated_time DESC NULLS LAST,version_time DESC,id`, pq.Array(serviceKeys))
-		if err != nil {
-			return out
-		}
-		for rows.Next() {
-			var svc, key, value, tag string
-			if rows.Scan(&svc, &key, &value, &tag) == nil && usable(value, tag) {
-				out = append(out, ParamSuggestion{Key: key, Scope: "service", Service: svc, Value: value, Source: "service"})
-			}
-		}
-		if rows.Close() != nil || rows.Err() != nil {
-			return out
-		}
+	if rows.Err() != nil {
+		return nil
 	}
 	return out
 }

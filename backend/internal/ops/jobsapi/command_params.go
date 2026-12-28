@@ -12,11 +12,11 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/delivery/version"
-	"hiops/internal/delivery/wire"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
+	"hiops/internal/recordformat"
 )
 
 const commandPath = "/environments/{environment}/ops/commands"
@@ -96,7 +96,7 @@ func checkScriptParams(w http.ResponseWriter, raw []byte, given map[string]strin
 		case len(value) > 2048 || strings.ContainsRune(value, 0):
 			fe.Add("params."+k, "参数不能包含空字符或超过 2048 字节")
 		case credentialParam.MatchString(strings.ReplaceAll(k, "_", "")) || credentialText.MatchString(value) ||
-			wire.ParameterValueSensitive(value, "") || httpx.RedactSensitiveText(value) != value:
+			recordformat.Protected(value) || httpx.RedactSensitiveText(value) != value:
 			fe.Add("params."+k, "仅可填写普通非敏感文本")
 		case !rule.MatchString(value):
 			fe.Add("params."+k, "参数不符合登记规则")

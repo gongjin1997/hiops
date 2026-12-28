@@ -17,17 +17,17 @@ var RuleVariable = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 type Object = map[string]any
 
-func ParameterValueSensitive(value, tag string) bool {
-	return tag == "1" || tag == "true" || recordformat.Protected(value)
+func ParameterValueSensitive(value string, sensitive bool) bool {
+	return sensitive || recordformat.Protected(value)
 }
 
-func VisibleParameterValue(value, tag, scope, credential string) (string, string) {
-	if !ParameterValueSensitive(value, tag) {
+func VisibleParameterValue(value string, sensitive bool, scope, credential string) (string, string) {
+	if !ParameterValueSensitive(value, sensitive) {
 		return value, ""
 	}
 	payload, ok := recordformat.CutParameter(value)
 	if !ok {
-		return "", "历史加密参数需先迁入本地密钥"
+		return "", "参数密文格式无效"
 	}
 	raw, err := base64.RawStdEncoding.DecodeString(payload)
 	if err != nil {
