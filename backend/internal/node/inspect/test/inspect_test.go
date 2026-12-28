@@ -170,7 +170,7 @@ func TestInspectionWithRealAgentPostgres(t *testing.T) {
 		h.API("POST", base+"/nodes/inspect", obj{"hostIds": ids, "file": obj{"path": path, "sha256": sum}}, 200, &got)
 		if took := time.Since(started); took > 10*time.Second {
 			var state string
-			_ = h.EnvDB().QueryRowContext(t.Context(), `SELECT string_agg(node_name||' '||status||' '||coalesce(receipt::text,''),'; ') FROM ops_basic_targets`).Scan(&state)
+			_ = h.EnvDB().QueryRowContext(t.Context(), `SELECT string_agg(node_name||' '||status||' '||coalesce(receipt::text,''),'; ') FROM ops_job_targets`).Scan(&state)
 			t.Fatalf("节点在线却等了 %s：%s；%s", took, state, h.Agents[0].StderrText())
 		}
 		out := map[string]string{}

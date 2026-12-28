@@ -992,7 +992,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 
 	// Verify unproven/incomplete receipt boundary: wipe success boolean on one target's receipt in isolated DB
 	// and prove GET /jobs/{jobId} reports status="unknown", empty finishedAt, nil exitCode, closed-set diagnostic.
-	if _, err := mainEnvSrv.DB.ExecContext(t.Context(), `UPDATE ops_basic_targets SET receipt='{}'::jsonb WHERE id=$1`, failJob.Targets[0].TargetID); err != nil {
+	if _, err := mainEnvSrv.DB.ExecContext(t.Context(), `UPDATE ops_job_targets SET receipt='{}'::jsonb WHERE id=$1`, failJob.Targets[0].TargetID); err != nil {
 		t.Fatal(err)
 	}
 	unprovenResp, unprovenRaw := doJSON(adminClient, http.MethodGet, "/api/v1/environments/main/deploy/stacks/"+primaryStack.ID+"/ops/commands/fail-check/jobs/"+failAck.JobID, nil, nil)

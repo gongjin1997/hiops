@@ -9,10 +9,7 @@ import (
 	"hiops/internal/httpx"
 )
 
-const (
-	ModelFileFingerprintPrefix    = "model-send-file-v1/"
-	ServiceCheckFingerprintPrefix = "service-check-v1/"
-)
+const ServiceCheckFingerprintPrefix = "service-check-v1/"
 
 func (c BasicClaim) Parameters() json.RawMessage { return c.parameters }
 

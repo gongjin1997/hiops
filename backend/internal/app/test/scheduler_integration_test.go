@@ -307,16 +307,17 @@ VALUES ('main', $1, 'system', 'sys', 'sys', 'retention.test.env.old', 'test', 'o
 
 	// 4b. Execution logs: 5 expired (multi-batch w/ batchSize=2) + 1 fresh.
 	envDB := mainEnvDB(t, s)
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_jobs (job_oid, job_name, appid, status, timeout, apply_type) VALUES ('job-ret-1', 'ret-job', 'main', 'SUCCESS', 60, 0)`); err != nil {
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_jobs(id,name,app_id,kind,status,parameters,requester,fingerprint,deadline)
+ VALUES('job-ret-1','ret-job','main','runscript','success','{}','initial-admin','retention',now())`); err != nil {
 		t.Fatalf("seed ops_jobs: %v", err)
 	}
 	for i := 1; i <= 5; i++ {
-		if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_job_logs (id, job_oid, running_log, created_date, created_by)
+		if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_job_logs (id, job, running_log, created_date, created_by)
 VALUES ($1, 'job-ret-1', 'old log', now() - interval '30 days', 'tester')`, fmt.Sprintf("jlog-old-%d", i)); err != nil {
 			t.Fatalf("seed old ops_job_logs: %v", err)
 		}
 	}
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_job_logs (id, job_oid, running_log, created_date, created_by)
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_job_logs (id, job, running_log, created_date, created_by)
 VALUES ('jlog-fresh', 'job-ret-1', 'fresh log', now() - interval '2 days', 'tester')`); err != nil {
 		t.Fatal(err)
 	}

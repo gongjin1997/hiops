@@ -184,7 +184,7 @@ func TestOpsCollectRequiresStreamPostgres(t *testing.T) {
 	req["hosts"] = []string{node.host, "unregistered"}
 	collectRequest(t, h, "POST", collectURL(h), req, nil, 422, nil)
 	var clean bool
-	if h.EnvDB().QueryRow(`SELECT NOT EXISTS (SELECT 1 FROM ops_basic_jobs WHERE kind='pushfile')`).Scan(&clean) != nil || !clean || snapshotOpsDB(t, t.Context(), h.DB) != before {
+	if h.EnvDB().QueryRow(`SELECT NOT EXISTS (SELECT 1 FROM ops_jobs WHERE kind='pushfile')`).Scan(&clean) != nil || !clean || snapshotOpsDB(t, t.Context(), h.DB) != before {
 		t.Fatal("node without streaming received a collection request")
 	}
 	t.Log("online node without streaming: 409, zero runs, jobs and success audits")
@@ -201,7 +201,7 @@ func TestOpsCollectAtomicReceiptPostgres(t *testing.T) {
 	jobSQL(t, db, "ALTER TABLE api_idempotency_keys ADD CONSTRAINT reject_receipt CHECK (false) NOT VALID")
 	collectRequest(t, h, "POST", collectURL(h), body, key, 500, nil)
 	var clean bool
-	err := db.QueryRow(`SELECT NOT EXISTS (SELECT FROM ops_basic_jobs WHERE kind='pushfile')
+	err := db.QueryRow(`SELECT NOT EXISTS (SELECT FROM ops_jobs WHERE kind='pushfile')
 AND NOT EXISTS (SELECT FROM ops_collection_objects)
 AND NOT EXISTS (SELECT FROM exec_target_locks)`).Scan(&clean)
 	if err != nil || !clean || before != snapshotOpsDB(t, t.Context(), db) || p.claim(t) != nil {
@@ -336,7 +336,7 @@ func TestOpsCollectPeerFilesPostgres(t *testing.T) {
 	for _, target := range run.Steps[0].Targets {
 		want := map[string]string{a.host: a.client.Opts.NodeID, b.host: b.client.Opts.NodeID}
 		var node string
-		if err := h.EnvDB().QueryRow(`SELECT node_id FROM ops_basic_targets WHERE id=$1`, target.ID).Scan(&node); err != nil || node != want[target.TargetKey] {
+		if err := h.EnvDB().QueryRow(`SELECT node_id FROM ops_job_targets WHERE id=$1`, target.ID).Scan(&node); err != nil || node != want[target.TargetKey] {
 			t.Fatalf("wrong node for %s: %s %v", target.TargetKey, node, err)
 		}
 	}
@@ -376,7 +376,7 @@ func TestOpsCollectPeerFilesPostgres(t *testing.T) {
 		t.Fatal("acceptance audit misses the file, nodes or node accounts")
 	}
 	if err := db.QueryRow(`SELECT count(*)=2 AND bool_and(j.kind='pushfile' AND j.payload IS NULL AND j.parameters->>'archivePin'<>'')
- AND NOT EXISTS(SELECT 1 FROM software_transfer_files) FROM ops_basic_jobs j WHERE starts_with(j.fingerprint,$1)`, collectionPrefix).Scan(&safe); err != nil || !safe {
+ AND NOT EXISTS(SELECT 1 FROM software_transfer_files) FROM ops_jobs j WHERE starts_with(j.fingerprint,$1)`, collectionPrefix).Scan(&safe); err != nil || !safe {
 		t.Fatal("unsafe storage or replay created duplicates")
 	}
 	links := map[string]string{}
@@ -409,7 +409,7 @@ func TestOpsCollectPeerFilesPostgres(t *testing.T) {
 	reader := collectionMember(t, h, "collect-reader", "read")
 	collectRequest(t, reader, "GET", links[a.host], nil, nil, 403, nil)
 	collectRequest(t, reader, "POST", collectURL(h), collectMap{"hosts": []string{a.host}, "path": collectPath}, nil, 403, nil)
-	if _, err := db.Exec(`UPDATE ops_basic_targets SET finished_at=now()-interval '25 hours' WHERE node_name=$1`, a.host); err != nil {
+	if _, err := db.Exec(`UPDATE ops_job_targets SET finished_at=now()-interval '25 hours' WHERE node_name=$1`, a.host); err != nil {
 		t.Fatal(err)
 	}
 	collectRequest(t, h, "GET", links[a.host], nil, nil, 410, nil)
@@ -549,7 +549,7 @@ func TestOpsCollectInvalidationPostgres(t *testing.T) {
 		t.Fatalf("revoked run=%s", run.Status)
 	}
 	var clean bool
-	if h.EnvDB().QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM ops_basic_jobs WHERE payload IS NOT NULL)`).Scan(&clean) != nil || !clean {
+	if h.EnvDB().QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM ops_jobs WHERE payload IS NOT NULL)`).Scan(&clean) != nil || !clean {
 		t.Fatal("archive after revocation")
 	}
 	t.Log("after claim read check 200, revocation read check 403, no upload or archive")
@@ -628,7 +628,7 @@ func TestOpsCollectStaleAndForeignPostgres(t *testing.T) {
 	}
 	collectRequest(t, h, "POST", collectURL(h), req, nil, 409, nil)
 	var clean bool
-	if err := h.EnvDB().QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM ops_basic_jobs WHERE kind='pushfile') AND NOT EXISTS(SELECT 1 FROM exec_steps WHERE executor_type='opsFileCollect')`).Scan(&clean); err != nil || !clean {
+	if err := h.EnvDB().QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM ops_jobs WHERE kind='pushfile') AND NOT EXISTS(SELECT 1 FROM exec_steps WHERE executor_type='opsFileCollect')`).Scan(&clean); err != nil || !clean {
 		t.Fatal("invalid batch created tasks")
 	}
 	t.Log("foreign node, stale heartbeat and a node without the collection declaration create no work")
@@ -643,7 +643,7 @@ func TestOpsCollectExpiredHandoffPostgres(t *testing.T) {
 	if work == nil {
 		t.Fatal("no work before deadline")
 	}
-	if _, err := h.EnvDB().Exec(`UPDATE ops_basic_jobs SET deadline=clock_timestamp()-interval '1 minute' WHERE starts_with(fingerprint,$1)`, collectionPrefix); err != nil {
+	if _, err := h.EnvDB().Exec(`UPDATE ops_jobs SET deadline=clock_timestamp()-interval '1 minute' WHERE starts_with(fingerprint,$1)`, collectionPrefix); err != nil {
 		t.Fatal(err)
 	}
 	if a.claim(t) != nil {
@@ -758,7 +758,7 @@ func TestOpsCollectRealAgentsPostgres(t *testing.T) {
 		var bound bool
 		if err := h.EnvDB().QueryRow(`SELECT j.requester=$1 AND t.receipt->>'fileUser'=$2 AND j.digest=$3 AND t.status='success'
   AND t.lease_hash IS NOT NULL AND t.finished_at IS NOT NULL AND t.node_name=$4 AND j.payload IS NULL AND j.parameters->>'archivePin'<>''
-  FROM ops_basic_jobs j JOIN ops_basic_targets t ON t.job=j.job WHERE t.id=$5`, run.Actor, user, result.SHA256, target.TargetKey, target.ID).Scan(&bound); err != nil || !bound {
+  FROM ops_jobs j JOIN ops_job_targets t ON t.job=j.id WHERE t.id=$5`, run.Actor, user, result.SHA256, target.TargetKey, target.ID).Scan(&bound); err != nil || !bound {
 			t.Fatal("missing authenticated agent receipt or sealed bytes")
 		}
 		delete(expected, target.TargetKey)

@@ -147,12 +147,12 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 const opsMembersSQL = `SELECT t.id,t.target_key,n.id,coalesce(n.address,'')
  FROM exec_targets t JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=t.step_id AND a.run_id=t.run_id
   AND a.attempt_no=t.attempt_count AND a.external_ref=t.external_ref AND a.status='succeeded'
- JOIN ops_basic_targets b ON t.external_ref='basic:'||$1||':'||b.id
+ JOIN ops_job_targets b ON t.external_ref='basic:'||$1||':'||b.id
   AND b.status='success' AND b.receipt->'success'='true'::jsonb AND b.node_name=t.target_key
- JOIN ops_basic_jobs j ON j.job=b.job AND j.kind='runscript' AND j.requester='execution-kernel'
+ JOIN ops_jobs j ON j.id=b.job AND j.kind='runscript' AND j.requester='execution-kernel'
   AND j.parameters->>'scriptDigest'=$5 AND a.idempotency_key<>''
   AND j.fingerprint=encode(sha256(convert_to('kernel:'||t.run_id||':'||t.step_id||':'||t.target_key||':'||a.idempotency_key,'UTF8')),'hex')
- JOIN ops_jobs o ON o.job_oid=b.job AND o.appid=$2 AND o.four_name=$3 AND o.created_by='execution-kernel'
+ AND j.app_id=$2 AND j.run_id=$3
  JOIN node_agents n ON n.id=b.node_id AND n.environment_id=$1 AND n.name=b.node_name
   AND coalesce(n.address,'')=b.address AND n.token_hash=b.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL
  WHERE t.run_id=$3 AND t.step_id=$4 AND t.target_kind='host' AND t.status='succeeded'

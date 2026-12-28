@@ -40,20 +40,19 @@ func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]s
 		return nil, nil
 	}
 	type row struct {
-		Job         string  `json:"job"`
-		Target      string  `json:"target"`
-		App         string  `json:"app"`
-		Name        string  `json:"name"`
-		Actor       string  `json:"actor"`
-		Parent      string  `json:"parent"`
-		Fingerprint string  `json:"fingerprint"`
-		Params      string  `json:"params"`
-		Timeout     int     `json:"timeout"`
-		Seconds     float64 `json:"seconds"`
-		Node        string  `json:"node"`
-		Host        string  `json:"host"`
-		Address     string  `json:"address"`
-		KeyHash     string  `json:"key_hash"`
+		Job         string          `json:"job"`
+		Target      string          `json:"target"`
+		App         string          `json:"app"`
+		Name        string          `json:"name"`
+		Actor       string          `json:"actor"`
+		Parent      string          `json:"parent"`
+		Fingerprint string          `json:"fingerprint"`
+		Params      json.RawMessage `json:"params"`
+		Seconds     float64         `json:"seconds"`
+		Node        string          `json:"node"`
+		Host        string          `json:"host"`
+		Address     string          `json:"address"`
+		KeyHash     string          `json:"key_hash"`
 	}
 	rows := make([]row, len(checks))
 	ids := make([]string, len(checks))
@@ -65,7 +64,7 @@ func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]s
 		ids[i] = store.UID()
 		rows[i] = row{Job: store.UID(), Target: ids[i], App: c.App, Name: c.Name,
 			Actor: c.Actor, Parent: c.Parent, Fingerprint: ServiceCheckFingerprintPrefix + c.Origin,
-			Params: string(params), Timeout: c.Work.Timeout, Seconds: c.Deadline.Seconds(),
+			Params: params, Seconds: c.Deadline.Seconds(),
 			Node: c.NodeID, Host: c.HostName, Address: c.Address, KeyHash: c.KeyHash}
 	}
 	data, err := json.Marshal(rows)
@@ -75,19 +74,15 @@ func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]s
 	res, err := tx.ExecContext(ctx, `WITH checks AS (
  SELECT * FROM jsonb_to_recordset($1::jsonb) AS c(
    job text,target text,app text,name text,actor text,parent text,fingerprint text,
-   params text,timeout int,seconds double precision,node text,host text,address text,key_hash text)
+ params jsonb,seconds double precision,node text,host text,address text,key_hash text)
 ), jobs AS (
- INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
- SELECT job,name,app,'runscript','running',params,timeout,1,parent,actor,actor,clock_timestamp(),clock_timestamp(),clock_timestamp()
- FROM checks RETURNING job_oid
-), basic AS (
- INSERT INTO ops_basic_jobs(job,kind,parameters,requester,request_key,fingerprint,deadline)
- SELECT job,'runscript',params::jsonb,actor,NULL,fingerprint,clock_timestamp()+make_interval(secs=>seconds)
- FROM checks JOIN jobs ON job_oid=job RETURNING job
+ INSERT INTO ops_jobs(id,name,app_id,kind,run_id,parameters,requester,fingerprint,deadline)
+ SELECT job,name,app,'runscript',NULLIF(parent,''),params,actor,fingerprint,clock_timestamp()+make_interval(secs=>seconds)
+ FROM checks RETURNING id AS job
 )
-INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status)
+INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status)
 SELECT target,job,node,host,address,key_hash,'queued'
-FROM checks JOIN basic USING(job)`, string(data))
+FROM checks JOIN jobs USING(job)`, string(data))
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +127,7 @@ func CheckNodeFiles(ctx context.Context, db *sql.DB, env string, nodes []string,
 		for target := range queued {
 			targets = append(targets, target)
 		}
-		rows, err := db.QueryContext(ctx, `SELECT id,coalesce(receipt::text,'') FROM ops_basic_targets WHERE id=ANY($1) AND status NOT IN ('queued','running')`, pq.Array(targets))
+		rows, err := db.QueryContext(ctx, `SELECT id,coalesce(receipt::text,'') FROM ops_job_targets WHERE id=ANY($1) AND status NOT IN ('queued','running')`, pq.Array(targets))
 		if err != nil {
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				return answers, nil

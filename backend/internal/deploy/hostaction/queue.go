@@ -113,11 +113,10 @@ func Dispatch(ctx context.Context, db *sql.DB, app, kind string, r execution.Dis
 	b := binding{r.RunID, r.StepID, r.TargetID, r.TargetKey, r.IdempotencyKey, store.UID(), store.UID()}
 	fp := b.fingerprint(p)
 	params, _ := json.Marshal(agentproto.OperationWork{User: p.User, Timeout: p.Timeout, ScriptType: "shell", ScriptDigest: p.Digest})
-	if !one(ctx, tx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,$2,$3,'runscript','running','{}',$4,1,$5,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`, b.Job, "kernel:"+kind, p.App, p.Timeout, b.Run) ||
-		!one(ctx, tx, `INSERT INTO ops_basic_jobs(job,kind,parameters,requester,request_key,fingerprint,deadline)
- VALUES($1,'runscript',$2,'execution-kernel',$3,$4,clock_timestamp()+make_interval(secs=>$5))`, b.Job, string(params), Prefix+b.Attempt, fp, p.Timeout+30) ||
-		!one(ctx, tx, `INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status)
+	if !one(ctx, tx, `INSERT INTO ops_jobs(id,name,app_id,kind,run_id,parameters,requester,request_key,fingerprint,deadline)
+ VALUES($1,$2,$3,'runscript',$4,$5,'execution-kernel',$6,$7,clock_timestamp()+make_interval(secs=>$8))`,
+		b.Job, "kernel:"+kind, p.App, b.Run, string(params), Prefix+b.Attempt, fp, p.Timeout+30) ||
+		!one(ctx, tx, `INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status)
 VALUES($1,$2,$3,$4,$5,$6,'queued')`, b.TransportID, b.Job, n.NodeID, b.Host, n.Address, n.CredentialHash) ||
 		!one(ctx, tx, `UPDATE exec_targets SET external_ref=$1 WHERE id=$2 AND external_ref=''`, fp, b.Target) ||
 		!one(ctx, tx, `UPDATE exec_attempts SET external_ref=$1 WHERE target_id=$2 AND attempt_no=$3 AND external_ref=''`, fp, b.Target, r.AttemptNo) {
@@ -131,17 +130,16 @@ VALUES($1,$2,$3,$4,$5,$6,'queued')`, b.TransportID, b.Job, n.NodeID, b.Host, n.A
 
 // The claim and query paths share an exact join through the active attempt.
 // A substituted reference, target, host, run or revision cannot match.
-const boundJob = ` FROM ops_basic_jobs j JOIN ops_basic_targets b ON b.job=j.job
- JOIN ops_jobs o ON o.job_oid=j.job AND o.appid=$2 AND o.job_group='runscript'
- JOIN exec_runs r ON r.id=o.four_name AND r.kind='template' AND r.environment_id=$1
+const boundJob = ` FROM ops_jobs j JOIN ops_job_targets b ON b.job=j.id
+ JOIN exec_runs r ON r.id=j.run_id AND r.kind='template' AND r.environment_id=$1
  JOIN exec_steps s ON s.run_id=r.id
  JOIN exec_targets t ON t.run_id=r.id AND t.step_id=s.id AND t.external_ref=j.fingerprint
  JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=s.id AND a.run_id=r.id AND a.attempt_no=t.attempt_count AND a.external_ref=t.external_ref
- WHERE j.fingerprint=$3 AND j.requester='execution-kernel' AND j.kind='runscript'
+ WHERE j.app_id=$2 AND j.fingerprint=$3 AND j.requester='execution-kernel' AND j.kind='runscript'
  AND j.parameters->>'scriptDigest'=s.input_json->>'Digest' AND j.parameters->>'user'=s.input_json->>'User'
  AND j.parameters->>'scriptType'='shell' AND j.parameters->>'timeout'=s.input_json->>'Timeout'
  AND j.request_key=$4||a.idempotency_key AND b.node_name=t.target_key AND t.target_kind='host'
- AND NOT EXISTS(SELECT 1 FROM ops_basic_targets x WHERE x.job=j.job AND x.id<>b.id)`
+ AND NOT EXISTS(SELECT 1 FROM ops_job_targets x WHERE x.job=j.id AND x.id<>b.id)`
 
 // Claim is called only after BasicAgentTx has authenticated the exact node
 // and the queue has locked its pending job. Rebuild work from the kernel.
@@ -149,7 +147,7 @@ func Claim(ctx context.Context, tx *sql.Tx, key, env, app, node, host, id, job, 
 	var b binding
 	var input, raw []byte
 	var kind, source, actor, step string
-	err := tx.QueryRowContext(ctx, `SELECT r.id,s.id,t.id,t.target_key,a.idempotency_key,j.job,b.id,
+	err := tx.QueryRowContext(ctx, `SELECT r.id,s.id,t.id,t.target_key,a.idempotency_key,j.id,b.id,
  r.source_ref,r.inputs_json,r.actor,s.step_key,s.executor_type,s.input_json`+boundJob+`
  AND b.id=$5 AND b.job=$6 AND b.node_id=$7 AND b.node_name=$8 AND b.status='queued'
  AND r.status='running' AND s.status='running' AND t.status='running' AND a.status='running'
@@ -192,7 +190,7 @@ func Query(ctx context.Context, db *sql.DB, app, kind string, r execution.QueryR
 	var state, source, node, tokenHash, address string
 	var input, receipt []byte
 	var finished bool
-	err = db.QueryRowContext(ctx, `SELECT a.idempotency_key,j.job,b.id,b.status,b.receipt,b.finished_at IS NOT NULL AND coalesce(b.lease_hash,'')<>'',r.source_ref,r.inputs_json,b.node_id,b.credential_hash,b.address`+boundJob+`
+	err = db.QueryRowContext(ctx, `SELECT a.idempotency_key,j.id,b.id,b.status,b.receipt,b.finished_at IS NOT NULL AND coalesce(b.lease_hash,'')<>'',r.source_ref,r.inputs_json,b.node_id,b.credential_hash,b.address`+boundJob+`
  AND r.id=$5 AND s.id=$6 AND t.id=$7 AND t.target_key=$8 AND s.executor_type=$9
  AND s.input_json=$10::jsonb AND r.actor=$11 AND s.step_key=$12`, p.Env, app, r.ExternalRef, Prefix, b.Run, b.Step, b.Target, b.Host, kind, string(r.StepInput), p.Actor, p.Step).Scan(&b.Attempt, &b.Job, &b.TransportID, &state, &receipt, &finished, &source, &input, &node, &tokenHash, &address)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -226,7 +224,7 @@ func Cancel(ctx context.Context, db *sql.DB, app string, r execution.CancelReque
 	if !strings.HasPrefix(r.ExternalRef, Prefix) {
 		return errQueue
 	}
-	_, err := db.ExecContext(ctx, `UPDATE ops_basic_targets SET
+	_, err := db.ExecContext(ctx, `UPDATE ops_job_targets SET
  status=CASE WHEN status='queued' THEN 'canceled' ELSE status END,
  finished_at=CASE WHEN status='queued' THEN clock_timestamp() ELSE finished_at END,
  cancel_requested_at=coalesce(cancel_requested_at,clock_timestamp())

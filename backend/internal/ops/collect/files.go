@@ -29,7 +29,7 @@ type binding struct {
 func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
 	b := binding{Env: env, Target: id}
 	var raw, rangeData []byte
-	err := tx.QueryRowContext(ctx, `SELECT r.id,s.id,j.job,r.actor,t.node_id,t.node_name,t.credential_hash,k.status,t.status,s.input_json,
+	err := tx.QueryRowContext(ctx, `SELECT r.id,s.id,j.id,r.actor,t.node_id,t.node_name,t.credential_hash,k.status,t.status,s.input_json,
  j.parameters->>'user',coalesce(t.receipt->>'message',''),
  j.parameters->'collectionRange',coalesce(j.parameters->>'archivePin',''),
  coalesce(j.digest,''),coalesce(j.size_bytes,0),j.deadline>clock_timestamp(),t.cancel_requested_at IS NOT NULL,
@@ -39,14 +39,14 @@ func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
  AND n.name=t.node_name AND n.address=t.address
  AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL
  AND NOT `+hostref.NodeRetired("n")+`)
- FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
- JOIN ops_jobs o ON o.job_oid=j.job JOIN exec_targets k ON k.id=t.id
+ FROM ops_job_targets t JOIN ops_jobs j ON j.id=t.job
+ JOIN exec_targets k ON k.id=t.id
  JOIN exec_steps s ON s.id=k.step_id AND s.run_id=k.run_id JOIN exec_runs r ON r.id=s.run_id
- WHERE t.id=$1 AND r.environment_id=$2 AND o.appid=r.environment_id AND r.kind='ops_job' AND s.executor_type=$3 AND s.step_key='file-collect'
- AND k.target_kind='host' AND k.target_key=t.node_name AND r.id=o.four_name AND j.requester=r.actor
+ WHERE t.id=$1 AND r.environment_id=$2 AND j.app_id=r.environment_id AND r.kind='ops_job' AND s.executor_type=$3 AND s.step_key='file-collect'
+ AND k.target_kind='host' AND k.target_key=t.node_name AND r.id=j.run_id AND j.requester=r.actor
  AND j.fingerprint=$4 AND j.kind='pushfile'
  AND j.parameters->'collection'=s.input_json->'collection'
- AND o.created_by='execution-kernel' AND j.parameters->>'path'=s.input_json->>'path'
+ AND j.parameters->>'path'=s.input_json->>'path'
  AND j.parameters->>'user'=s.input_json->'nodeUsers'->>t.node_name
  AND (t.status NOT IN ('queued','running') OR EXISTS (
    SELECT 1 FROM ops_collection_objects a WHERE a.environment_id=r.environment_id AND a.job=t.job
@@ -128,7 +128,7 @@ func (b binding) publish(ctx context.Context, tx *sql.Tx, digest string, size in
 	// The transport finish time, not the admission deadline, starts the 24 h window.
 	var saved string
 	if err = tx.QueryRowContext(ctx, `UPDATE ops_collection_objects o SET expires_at=t.finished_at+interval '24 hours'
- FROM ops_basic_targets t WHERE o.environment_id=$1 AND o.job=$2 AND o.target_id=$3
+ FROM ops_job_targets t WHERE o.environment_id=$1 AND o.job=$2 AND o.target_id=$3
  AND t.id=o.target_id AND t.job=o.job AND t.status='success' RETURNING o.job`, b.Env, b.Job, b.Target).Scan(&saved); err != nil {
 		return err
 	}
@@ -136,9 +136,9 @@ func (b binding) publish(ctx context.Context, tx *sql.Tx, digest string, size in
 	if err != nil {
 		return err
 	}
-	return tx.QueryRowContext(ctx, `UPDATE ops_basic_jobs SET payload=NULL,digest=$2,size_bytes=$3,
+	return tx.QueryRowContext(ctx, `UPDATE ops_jobs SET payload=NULL,digest=$2,size_bytes=$3,
  parameters=jsonb_set(parameters,'{collectionRange}',$4::jsonb)
- WHERE job=$1 AND deadline>clock_timestamp() RETURNING job`, b.Job, digest, size, raw).Scan(&saved)
+ WHERE id=$1 AND deadline>clock_timestamp() RETURNING id`, b.Job, digest, size, raw).Scan(&saved)
 }
 
 func (b binding) verifyArchive(ctx context.Context, tx *sql.Tx, key string, spool io.Writer) error {

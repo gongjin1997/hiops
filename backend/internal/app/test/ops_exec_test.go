@@ -565,7 +565,7 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 		t.Fatalf("expected the refusal to name hiops-agent, got %s %q", done.Status, refused)
 	}
 	var targets int
-	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM ops_basic_targets`).Scan(&targets); err != nil || targets != 0 {
+	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM ops_job_targets`).Scan(&targets); err != nil || targets != 0 {
 		t.Fatalf("a refused target must queue nothing, got %d %v", targets, err)
 	}
 }
@@ -623,9 +623,9 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		}
 	}
 	bodyBytes := []byte("exec-view-payload")
-	execSQL(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES('exec-ops-1','巡检脚本作业','main','runscript','success','{}',60,0,'initial-admin','initial-admin',$1,$1,$1)`, tOld)
-	execSQL(`INSERT INTO ops_job_logs(id,job_oid,running_log,created_date,created_by)
+	execSQL(`INSERT INTO ops_jobs(id,name,app_id,kind,status,parameters,requester,fingerprint,started_at,deadline,finished_at)
+ VALUES('exec-ops-1','巡检脚本作业','main','runscript','success','{"parameters":{"private":"job-private-parameter"}}','initial-admin','sample',$1,$1,$1)`, tOld)
+	execSQL(`INSERT INTO ops_job_logs(id,job,running_log,created_date,created_by)
  VALUES('exec-ops-1','exec-ops-1','[{"taskType":"done","message":"ok"}]',$1,'initial-admin')`, tOld)
 	execSQL(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status,actor,started_at,finished_at) VALUES('exec-stack-1','main','template','pay-template','failed','initial-admin',$1,$1)`, tMid)
 	execSQL(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
@@ -702,8 +702,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	// 按主机筛选：看执行目标，不看名称里有没有主机名；名称相近的 web-10 不算进 web-1。
 	host1, host10 := testkit.SeedHost(t, mainEnvDB(t, s), "web-1", "10.9.0.1"), testkit.SeedHost(t, mainEnvDB(t, s), "web-10", "10.9.0.10")
 	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id) VALUES('exec-node-10','main','web-10','10.9.0.10','example-10',$1)`, host10)
-	execSQL(`INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline) VALUES('exec-ops-1','runscript','{}','initial-admin','sample',now())`)
-	execSQL(`INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status) VALUES('exec-target-10','exec-ops-1','exec-node-10','web-10','10.9.0.10','example-10','success')`)
+	execSQL(`INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status) VALUES('exec-target-10','exec-ops-1','exec-node-10','web-10','10.9.0.10','example-10','success')`)
 	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id) VALUES('exec-node-1','main','web-1','10.9.0.1','',$1)`, host1)
 	execSQL(`INSERT INTO release_tasks(id,release_id,node_id,node_name) VALUES('exec-rel-1-t','exec-rel-1','exec-node-1','web-1')`)
 	for host, want := range map[string]string{host1: "exec-rel-1", host10: "exec-ops-1"} {
@@ -727,6 +726,9 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		identityRequest(t, h, "GET", "/api/v1/environments/main/executions/"+probe.typ+"/"+probe.id, nil, viewerCookie, 200, &det)
 		if det["id"] != probe.id || det["type"] != probe.typ {
 			t.Fatalf("unexpected detail for %s/%s: %+v", probe.typ, probe.id, det)
+		}
+		if probe.typ == executions.ExecTypeOpsJob && (strings.Contains(fmt.Sprint(det), "job-private-parameter") || !strings.Contains(fmt.Sprint(det), "巡检脚本作业")) {
+			t.Fatalf("job detail must expose its title and omit execution parameters: %+v", det)
 		}
 	}
 

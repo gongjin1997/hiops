@@ -256,10 +256,9 @@ func hasActiveCommandJobTx(ctx context.Context, tx *sql.Tx, app, stackID, comman
 	var active bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
 		SELECT 1
-		FROM ops_jobs o
-		JOIN ops_basic_jobs j ON j.job=o.job_oid AND j.kind='runscript'
-		JOIN ops_basic_targets t ON t.job=j.job
-		WHERE o.appid=$1 AND o.job_group='runscript' AND o.job_name=$2
+ FROM ops_jobs j
+		JOIN ops_job_targets t ON t.job=j.id
+		WHERE j.run_id IS NULL AND j.app_id=$1 AND j.kind='runscript' AND j.name=$2
 		  AND starts_with(j.fingerprint, $3)
 		  AND j.deadline > clock_timestamp()
 		  AND t.status IN ('queued', 'running')
@@ -296,15 +295,9 @@ func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req commandReq
 		return nil, err
 	}
 	fp := stackCommandFingerprintPrefix + req.StackID + "/" + req.JobID
-	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,$2,$3,'runscript','running','{}',$4,0,$5,$5,clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-		req.JobID, "堆栈运维:"+req.CommandName, req.App, timeout, req.Actor); err != nil {
-		return nil, err
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
- VALUES($1,'runscript',$2,$3,$4,$5,$6,$7,$8)`,
-		req.JobID, string(wire), []byte(req.Script), len(req.Script), req.Digest, req.Actor, fp, deadline); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(id,name,app_id,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
+ VALUES($1,$2,$3,'runscript',$4,$5,$6,$7,$8,$9,clock_timestamp()+make_interval(secs=>$10))`,
+		req.JobID, "堆栈运维:"+req.CommandName, req.App, string(wire), []byte(req.Script), len(req.Script), req.Digest, req.Actor, fp, timeout); err != nil {
 		return nil, err
 	}
 	targets := make([]exec.Target, len(req.Targets))
@@ -326,7 +319,7 @@ func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req commandReq
 	if len(receipts) != len(req.Targets) {
 		return nil, deploy.IACScriptRejection("堆栈运维命令未返回完整的主机回执")
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_logs(id,job_oid,running_log,created_date,created_by)
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_logs(id,job,running_log,created_date,created_by)
  VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message','已登记整栈运维命令，等待各主机的 hiops-agent 执行'))::text,clock_timestamp(),$2)`,
 		req.JobID, req.Actor); err != nil {
 		return nil, err
@@ -341,18 +334,17 @@ const commandJobSQL = `SELECT j.fingerprint, t.id, t.node_id, t.node_name, t.add
    x.registry_revision, x.execute_user, x.type,
 t.id,t.job,t.node_id,t.node_name,t.address,t.credential_hash
  )::text,'UTF8')),'hex')
- FROM ops_jobs o
- JOIN ops_basic_jobs j ON j.job=o.job_oid AND j.kind='runscript' AND j.requester=o.created_by
- JOIN ops_basic_targets t ON t.job=j.job
- JOIN ops_scripts x ON x.appid=o.appid AND x.id=$4 AND x.script_status='approved'
+ FROM ops_jobs j
+ JOIN ops_job_targets t ON t.job=j.id
+ JOIN ops_scripts x ON x.appid=j.app_id AND x.id=$4 AND x.script_status='approved'
    AND lower(x.sha256)=j.digest AND coalesce(x.execute_user,'')=$5 AND x.execute_user<>''
  JOIN node_agents n ON n.environment_id=$6 AND n.id=t.node_id AND n.name=t.node_name
    AND coalesce(n.address,'')=t.address
    AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL
- WHERE o.job_oid=$1 AND o.appid=$2 AND o.job_group='runscript' AND o.job_name=$3
+ WHERE j.id=$1 AND j.run_id IS NULL AND j.app_id=$2 AND j.kind='runscript' AND j.name=$3
    AND j.parameters->>'scriptDigest'=j.digest
-   AND (SELECT count(*) FROM ops_basic_targets WHERE job=j.job)=$7
-AND (SELECT count(DISTINCT node_name) FROM ops_basic_targets WHERE job=j.job)=$7
+   AND (SELECT count(*) FROM ops_job_targets WHERE job=j.id)=$7
+AND (SELECT count(DISTINCT node_name) FROM ops_job_targets WHERE job=j.id)=$7
  ORDER BY t.node_name COLLATE "C", t.id`
 
 func (s *Service) readCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, cmd deploy.StackOpsCommand, job string) (StackCommandJob, string, string, error) {
@@ -544,7 +536,7 @@ func bindCommandJob(
 			Status:   t.Status,
 		}
 	}
-	res, err := tx.ExecContext(ctx, "UPDATE ops_basic_jobs SET fingerprint=$3 WHERE job=$1 AND fingerprint=$2", job, fp, expected)
+	res, err := tx.ExecContext(ctx, "UPDATE ops_jobs SET fingerprint=$3 WHERE id=$1 AND fingerprint=$2", job, fp, expected)
 	if err != nil {
 		return nil, err
 	}

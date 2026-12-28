@@ -43,7 +43,7 @@ func queueCommandFixture(ctx context.Context, tx *sql.Tx, env, app, job string, 
 			return nil, fmt.Errorf("unexpected node: %s", srv.NodeID)
 		}
 		targetID := fmt.Sprintf("mtgt-%s-%d", job, i+1)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status) VALUES($1,$2,$3,$4,$5,'fixture','queued')`, targetID, job, srv.NodeID, srv.HostName, srv.Address); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status) VALUES($1,$2,$3,$4,$5,'fixture','queued')`, targetID, job, srv.NodeID, srv.HostName, srv.Address); err != nil {
 			return nil, err
 		}
 		receipts[i] = exec.Receipt{JobID: job, TargetID: targetID, HostID: srv.NodeID, HostName: srv.HostName, Address: srv.Address, Status: "queued"}
@@ -75,7 +75,7 @@ func commandFixture(t *testing.T, timeout int) *fixture {
 
 func (f *fixture) finishTarget(t *testing.T, targetID, status, receipt string) {
 	t.Helper()
-	seed(t, f.db, "UPDATE ops_basic_targets SET status=$2,receipt=$3::jsonb,finished_at=clock_timestamp() WHERE id=$1", targetID, status, receipt)
+	seed(t, f.db, "UPDATE ops_job_targets SET status=$2,receipt=$3::jsonb,finished_at=clock_timestamp() WHERE id=$1", targetID, status, receipt)
 }
 
 func TestProjectCommandReceiptMissingAndIncompleteOffline(t *testing.T) {
@@ -169,12 +169,12 @@ func TestStackCommandDualMemberLifecycleAndExitCodesPostgres(t *testing.T) {
 	t1ID := receipts[0].(map[string]any)["targetId"].(string)
 	t2ID := receipts[1].(map[string]any)["targetId"].(string)
 
-	// Verify DB public content is empty and v2 fingerprint is stored.
+	// The command stores its binding and worker parameters together.
 	var storedOK bool
-	if err := f.db.QueryRow(`SELECT o.content='{}' AND j.fingerprint LIKE 'stack-cmd/stack-new/'||j.job||'/%'
+	if err := f.db.QueryRow(`SELECT j.run_id IS NULL AND j.fingerprint LIKE 'stack-cmd/stack-new/'||j.id||'/%'
 		AND j.parameters#>>'{parameters,zone}'='staging-1' AND j.parameters#>>'{parameters,fixed}'='steady'
 		AND j.parameters#>>'{parameters,sid}'='stack-new' AND j.parameters->>'user'='runner'
-		FROM ops_jobs o JOIN ops_basic_jobs j ON j.job=o.job_oid WHERE j.job=$1`, jobID).Scan(&storedOK); err != nil || !storedOK {
+		FROM ops_jobs j WHERE j.id=$1`, jobID).Scan(&storedOK); err != nil || !storedOK {
 		t.Fatalf("unexpected persisted job state: ok=%v err=%v", storedOK, err)
 	}
 
@@ -192,7 +192,7 @@ func TestStackCommandDualMemberLifecycleAndExitCodesPostgres(t *testing.T) {
 
 	// 5. Partial completion: host-1 succeeds with exitCode=0, host-2 still running -> overall status=running.
 	f.finishTarget(t, t1ID, "success", `{"success":true,"exitCode":0,"message":"PRIVATE_MARK"}`)
-	seed(t, f.db, "UPDATE ops_basic_targets SET status='running' WHERE id=$1", t2ID)
+	seed(t, f.db, "UPDATE ops_job_targets SET status='running' WHERE id=$1", t2ID)
 	partView := f.read(t, jobsURL+jobID)
 	partTargets := partView["targets"].([]any)
 	if partView["status"] != "running" || partView["finishedAt"] != nil {
@@ -244,7 +244,7 @@ func TestStackCommandDualMemberLifecycleAndExitCodesPostgres(t *testing.T) {
 	}
 	f.finishTarget(t, r2[0].(map[string]any)["targetId"].(string), "success", `{"success":true,"exitCode":0}`)
 	for _, incomplete := range []string{"NULL", "'null'::jsonb", "'{}'::jsonb", `'{"message":"PRIVATE_MARK"}'::jsonb`, `'{"success":null}'::jsonb`} {
-		seed(t, f.db, "UPDATE ops_basic_targets SET status='fail',receipt="+incomplete+",finished_at=clock_timestamp() WHERE id=$1", r2[1].(map[string]any)["targetId"].(string))
+		seed(t, f.db, "UPDATE ops_job_targets SET status='fail',receipt="+incomplete+",finished_at=clock_timestamp() WHERE id=$1", r2[1].(map[string]any)["targetId"].(string))
 		vInc := f.read(t, jobsURL+job2)
 		tg1 := vInc["targets"].([]any)[1].(map[string]any)
 		if vInc["status"] != "unknown" || vInc["finishedAt"] != nil || tg1["status"] != "unknown" || tg1["finishedAt"] != nil || tg1["exitCode"] != nil {
@@ -336,8 +336,8 @@ func TestStackCommandInputValidationAndAuthPostgres(t *testing.T) {
 		name string
 		sql  string
 	}{
-		{"one-member-without-a-node", "UPDATE ops_basic_targets SET node_id='gone' WHERE id='t-2'"},
-		{"all-members-without-a-node", "UPDATE ops_basic_targets SET node_id='gone-'||id WHERE id IN ('t-1','t-2')"},
+		{"one-member-without-a-node", "UPDATE ops_job_targets SET node_id='gone' WHERE id='t-2'"},
+		{"all-members-without-a-node", "UPDATE ops_job_targets SET node_id='gone-'||id WHERE id IN ('t-1','t-2')"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := commandFixture(t, 60)
@@ -378,15 +378,15 @@ func TestStackCommandInputValidationAndAuthPostgres(t *testing.T) {
 
 func TestStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 	for _, tc := range []struct{ name, change string }{
-		{"prior-fingerprint", `UPDATE ops_basic_jobs SET fingerprint='stack-cmd/stack-new/'||job WHERE requester='operator'`},
-		{"wrong-app", `UPDATE ops_jobs SET appid='other' WHERE created_by='operator'`},
-		{"wrong-host", `UPDATE ops_basic_targets SET node_name='host-3' WHERE id LIKE 'mtgt-%-2'`},
-		{"other-node", `UPDATE ops_basic_targets SET node_id='node-3' WHERE id LIKE 'mtgt-%-2'`},
-		{"missing-target", `DELETE FROM ops_basic_targets WHERE id LIKE 'mtgt-%-2'`},
-		{"extra-target", `INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status,receipt,finished_at) SELECT id||'-x',job,'node-3',node_name,address,credential_hash,status,receipt,finished_at FROM ops_basic_targets WHERE id LIKE 'mtgt-%-1'`},
-		{"node-gone", `UPDATE ops_basic_targets SET node_id='gone' WHERE id LIKE 'mtgt-%-2'`},
-		{"duplicate-host", `UPDATE ops_basic_targets SET node_name='host-1' WHERE id LIKE 'mtgt-%-2'`},
-		{"replaced-target-id", `UPDATE ops_basic_targets SET id=id||'-changed' WHERE id LIKE 'mtgt-%-2'`},
+		{"prior-fingerprint", `UPDATE ops_jobs SET fingerprint='stack-cmd/stack-new/'||id WHERE requester='operator'`},
+		{"wrong-app", `UPDATE ops_jobs SET app_id='other' WHERE requester='operator'`},
+		{"wrong-host", `UPDATE ops_job_targets SET node_name='host-3' WHERE id LIKE 'mtgt-%-2'`},
+		{"other-node", `UPDATE ops_job_targets SET node_id='node-3' WHERE id LIKE 'mtgt-%-2'`},
+		{"missing-target", `DELETE FROM ops_job_targets WHERE id LIKE 'mtgt-%-2'`},
+		{"extra-target", `INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status,receipt,finished_at) SELECT id||'-x',job,'node-3',node_name,address,credential_hash,status,receipt,finished_at FROM ops_job_targets WHERE id LIKE 'mtgt-%-1'`},
+		{"node-gone", `UPDATE ops_job_targets SET node_id='gone' WHERE id LIKE 'mtgt-%-2'`},
+		{"duplicate-host", `UPDATE ops_job_targets SET node_name='host-1' WHERE id LIKE 'mtgt-%-2'`},
+		{"replaced-target-id", `UPDATE ops_job_targets SET id=id||'-changed' WHERE id LIKE 'mtgt-%-2'`},
 		{"other-mapping", `UPDATE deploy_template_stack_commands SET param_mappings='{"zone":"staging-1","fixed":"steady","sid":"${stackId}"}'::jsonb WHERE id='cmd-1'`},
 		{"renamed-command", `UPDATE deploy_template_stack_commands SET command_name='other' WHERE id='cmd-1'`},
 		{"other-account", `UPDATE deploy_template_stack_commands SET exec_user='other' WHERE id='cmd-1'`},
@@ -428,9 +428,8 @@ func TestStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 	}
 	rb.expect(t, "POST", runURL, fmt.Sprintf(`{"expectedBinding":%q}`, rbBind), 409)
 	var leftover int
-	if err := rb.db.QueryRow(`SELECT (SELECT count(*) FROM ops_jobs WHERE created_by='operator')+
-		(SELECT count(*) FROM ops_basic_jobs WHERE requester='operator')+
-		(SELECT count(*) FROM ops_basic_targets WHERE id LIKE 'mtgt-%')+
+	if err := rb.db.QueryRow(`SELECT (SELECT count(*) FROM ops_jobs WHERE requester='operator')+
+		(SELECT count(*) FROM ops_job_targets WHERE id LIKE 'mtgt-%')+
 		(SELECT count(*) FROM ops_job_logs)`).Scan(&leftover); err != nil || leftover != 0 {
 		t.Fatalf("failed admission must roll back completely: leftover=%d err=%v", leftover, err)
 	}
@@ -620,9 +619,9 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 	}
 	for job, want := range map[string]string{runOK.JobID: "success", run42.JobID: "fail"} {
 		var settled bool
-		if err := db.QueryRow(`SELECT o.status=$2 AND b.payload IS NULL AND jsonb_array_length(l.running_log::jsonb)=2
+		if err := db.QueryRow(`SELECT o.status=$2 AND o.payload IS NULL AND o.finished_at IS NOT NULL AND jsonb_array_length(l.running_log::jsonb)=2
  AND l.running_log::jsonb#>>'{1,taskType}'='end' AND l.running_log::jsonb#>>'{1,message}'=$2
- FROM ops_jobs o JOIN ops_basic_jobs b ON b.job=o.job_oid JOIN ops_job_logs l ON l.job_oid=o.job_oid WHERE b.job=$1`, job, want).Scan(&settled); err != nil || !settled {
+ FROM ops_jobs o JOIN ops_job_logs l ON l.job=o.id WHERE o.id=$1`, job, want).Scan(&settled); err != nil || !settled {
 			t.Fatalf("expected %s with payload cleared and one terminal entry for %s: %v", want, job, err)
 		}
 	}
@@ -648,19 +647,15 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 	synJob := "0123456789abcdef0123456789abcdef"
 	synTarget := "tgt-" + synJob
 	synLease := strings.Repeat("a", 64)
-	if _, err := db.Exec(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
-		VALUES($1,'exitcode-validation',$2,'runscript','running','{}',60,0,'initial-admin','initial-admin',clock_timestamp(),clock_timestamp(),clock_timestamp())`, synJob, h.EnvID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO ops_basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
-		VALUES($1,'runscript','{}',convert_to('echo hi','UTF8'),7,$2,'initial-admin','exitcode-check',clock_timestamp()+interval '5 minutes')`, synJob, agentproto.ScriptContentDigest("echo hi")); err != nil {
+	if _, err := db.Exec(`INSERT INTO ops_jobs(id,name,app_id,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
+VALUES($1,'exitcode-validation',$2,'runscript','{}',convert_to('echo hi','UTF8'),7,$3,'initial-admin','exitcode-check',clock_timestamp()+interval '5 minutes')`, synJob, h.EnvID, agentproto.ScriptContentDigest("echo hi")); err != nil {
 		t.Fatal(err)
 	}
 	var credHash, node1Addr string
 	if err := h.DB.QueryRow(`SELECT token_hash,coalesce(address,'') FROM node_agents WHERE id=$1`, node1ID).Scan(&credHash, &node1Addr); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status,lease_hash)
+	if _, err := db.Exec(`INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status,lease_hash)
  VALUES($1,$2,$3,$4,$5,$6,'running',$7)`,
 		synTarget, synJob, node1ID, node1, node1Addr, credHash, store.TokenDigest(synLease)); err != nil {
 		t.Fatal(err)
@@ -704,7 +699,7 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 		t.Fatalf("old agent receipt without exitCode: got HTTP %d want 200", respOld.StatusCode)
 	}
 	var storedReceipt []byte
-	if err := db.QueryRow(`SELECT receipt FROM ops_basic_targets WHERE id=$1`, synTarget).Scan(&storedReceipt); err != nil {
+	if err := db.QueryRow(`SELECT receipt FROM ops_job_targets WHERE id=$1`, synTarget).Scan(&storedReceipt); err != nil {
 		t.Fatal(err)
 	}
 	var parsed agentproto.OperationResult
@@ -745,9 +740,8 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 
 	queuedCount := func() int {
 		var n int
-		if err := f.db.QueryRow(`SELECT (SELECT count(*) FROM ops_jobs WHERE created_by='operator')+
-			(SELECT count(*) FROM ops_basic_jobs WHERE requester='operator')+
-			(SELECT count(*) FROM ops_basic_targets WHERE id LIKE 'mtgt-%')+
+		if err := f.db.QueryRow(`SELECT (SELECT count(*) FROM ops_jobs WHERE requester='operator')+
+			(SELECT count(*) FROM ops_job_targets WHERE id LIKE 'mtgt-%')+
 			(SELECT count(*) FROM ops_job_logs)`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
@@ -856,8 +850,8 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 			jobID := ack["jobId"].(string)
 			var gotDigest, gotUser, gotZone string
 			var gotTimeout int
-			if err := f.db.QueryRow(`SELECT j.digest, j.parameters->>'user', j.parameters#>>'{parameters,zone}', o.timeout
-				FROM ops_jobs o JOIN ops_basic_jobs j ON j.job=o.job_oid WHERE j.job=$1`, jobID).
+			if err := f.db.QueryRow(`SELECT j.digest, j.parameters->>'user', j.parameters#>>'{parameters,zone}', (j.parameters->>'timeout')::int
+				FROM ops_jobs j WHERE j.id=$1`, jobID).
 				Scan(&gotDigest, &gotUser, &gotZone, &gotTimeout); err != nil {
 				t.Fatal(err)
 			}
@@ -894,7 +888,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 	expWork.timeout = 120
 	ackV2 := f.expect(t, "POST", runURL, fmt.Sprintf(`{"expectedBinding":%q}`, bindAfterScriptV2), 200)
 	var dispatchedDigest string
-	if err := f.db.QueryRow(`SELECT digest FROM ops_basic_jobs WHERE job=$1`, ackV2["jobId"].(string)).Scan(&dispatchedDigest); err != nil || dispatchedDigest != v2Digest {
+	if err := f.db.QueryRow(`SELECT digest FROM ops_jobs WHERE id=$1`, ackV2["jobId"].(string)).Scan(&dispatchedDigest); err != nil || dispatchedDigest != v2Digest {
 		t.Fatalf("expected updated script digest %s, got %s err=%v", v2Digest, dispatchedDigest, err)
 	}
 	finishJob(ackV2["receipts"].([]any))
@@ -1028,7 +1022,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 	expWork.timeout = 60
 	ackConc := f.expect(t, "POST", runURL, fmt.Sprintf(`{"expectedBinding":%q}`, concBind3), 200)
 	var concDigest string
-	if err := f.db.QueryRow(`SELECT digest FROM ops_basic_jobs WHERE job=$1`, ackConc["jobId"].(string)).Scan(&concDigest); err != nil || concDigest != altV2Digest {
+	if err := f.db.QueryRow(`SELECT digest FROM ops_jobs WHERE id=$1`, ackConc["jobId"].(string)).Scan(&concDigest); err != nil || concDigest != altV2Digest {
 		t.Fatalf("expected post-concurrent digest %s, got %s err=%v", altV2Digest, concDigest, err)
 	}
 	finishJob(ackConc["receipts"].([]any))

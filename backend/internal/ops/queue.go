@@ -25,18 +25,15 @@ func QueueNodeJob(ctx context.Context, tx *sql.Tx, job NodeJob) error {
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,$6,$2,$7,'running',$3,$4,0,$5,$5,clock_timestamp(),clock_timestamp(),clock_timestamp())`, job.ID, job.App, string(work), job.Work.Timeout, job.Actor, job.Name, job.Kind); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
- VALUES($1,$2,$3,$4,$5,clock_timestamp()+make_interval(secs=>$6))`, job.ID, job.Kind, string(work), job.Actor, job.Fingerprint, job.Work.Timeout); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(id,name,app_id,kind,parameters,requester,fingerprint,deadline)
+ VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp()+make_interval(secs=>$8))`,
+		job.ID, job.Name, job.App, job.Kind, string(work), job.Actor, job.Fingerprint, job.Work.Timeout); err != nil {
 		return err
 	}
 	if _, err = insertBasicBatch(ctx, tx, job.ID, job.Targets); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO ops_job_logs(id,job_oid,running_log,created_date,created_by)
+	_, err = tx.ExecContext(ctx, `INSERT INTO ops_job_logs(id,job,running_log,created_date,created_by)
  VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message',$3::text))::text,clock_timestamp(),$2)`, job.ID, job.Actor, job.Message)
 	return err
 }

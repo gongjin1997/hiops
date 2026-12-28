@@ -281,8 +281,8 @@ func exerciseSize(t *testing.T, size int64) {
 	var ok bool
 	if err := h.EnvDB().QueryRow(`SELECT j.payload IS NULL AND j.size_bytes=$1 AND j.digest=$2 AND t.status='success'
 AND t.receipt->>'sha256'=$2 AND NOT EXISTS(SELECT 1 FROM software_transfer_files)
-AND EXISTS(SELECT 1 FROM ops_collection_objects a WHERE a.job=j.job AND a.target_id=t.id AND a.archive_pin=j.parameters->>'archivePin')
-FROM ops_basic_jobs j JOIN ops_basic_targets t USING(job) WHERE t.id=$3`, size, digest, id).Scan(&ok); err != nil || !ok {
+AND EXISTS(SELECT 1 FROM ops_collection_objects a WHERE a.job=j.id AND a.target_id=t.id AND a.archive_pin=j.parameters->>'archivePin')
+FROM ops_jobs j JOIN ops_job_targets t ON t.job=j.id WHERE t.id=$3`, size, digest, id).Scan(&ok); err != nil || !ok {
 		t.Fatal("missing stream metadata or SQL payload", err)
 	}
 	f, err := os.Open(a.path(key))

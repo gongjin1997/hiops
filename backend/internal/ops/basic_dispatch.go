@@ -49,7 +49,7 @@ func insertBasicBatch(ctx context.Context, tx *sql.Tx, job string, targets []exe
 		ids[i], nodes[i], names[i], addresses[i], hashes[i] = store.UID(), t.NodeID, t.HostName, t.Address, t.CredentialHash
 		receipts[i] = exec.Receipt{HostID: t.NodeID, HostName: t.HostName, Address: t.Address, TargetID: ids[i], JobID: job, Status: "queued"}
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status)
+	result, err := tx.ExecContext(ctx, `INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status)
 SELECT id,$1,node,host,address,hash,'queued'
 FROM unnest($2::text[],$3::text[],$4::text[],$5::text[],$6::text[]) AS targets(id,node,host,address,hash)`,
 		job, pq.Array(ids), pq.Array(nodes), pq.Array(names), pq.Array(addresses), pq.Array(hashes))

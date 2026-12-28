@@ -187,8 +187,8 @@ func (s *Service) readNodeServiceCheckJob(ctx context.Context, job dispatchedNod
 	if !atLimit {
 		var waiting bool
 		if err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM ops_basic_jobs j JOIN ops_basic_targets t ON t.job=j.job
- WHERE j.job=$1 AND j.deadline>statement_timestamp() AND t.status IN ('queued','running'))`, job.JobID).Scan(&waiting); err != nil {
+ SELECT 1 FROM ops_jobs j JOIN ops_job_targets t ON t.job=j.id
+ WHERE j.id=$1 AND j.deadline>statement_timestamp() AND t.status IN ('queued','running'))`, job.JobID).Scan(&waiting); err != nil {
 			return false, nil, err
 		}
 		if waiting {
@@ -196,7 +196,7 @@ func (s *Service) readNodeServiceCheckJob(ctx context.Context, job dispatchedNod
 		}
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT node_name,status,coalesce(receipt,'{}'::jsonb)
- FROM ops_basic_targets WHERE job=$1`, job.JobID)
+ FROM ops_job_targets WHERE job=$1`, job.JobID)
 	if err != nil {
 		return false, nil, err
 	}

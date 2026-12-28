@@ -168,7 +168,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	var fingerprint string
 	var deadline time.Time
 	e = tx.QueryRowContext(ctx, `SELECT t.id,j.kind,t.job,j.parameters,coalesce(j.digest,''),coalesce(j.size_bytes,0),j.fingerprint,j.deadline
- FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
+ FROM ops_job_targets t JOIN ops_jobs j ON j.id=t.job
  WHERE t.node_id=$1 AND t.node_name=$2 AND t.address=$3 AND t.credential_hash=$4 AND t.status='queued' AND j.deadline>clock_timestamp()
  AND (NOT starts_with(j.fingerprint,$5) OR $6)
  AND (NOT starts_with(j.fingerprint,$7) OR ($8::text<>'' AND j.parameters->>'user'=$8
@@ -253,7 +253,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
-	res, e := tx.ExecContext(ctx, "UPDATE ops_basic_targets SET status='running',lease_hash=$2 WHERE id=$1 AND status='queued'", id, store.TokenDigest(work.Lease))
+	res, e := tx.ExecContext(ctx, "UPDATE ops_job_targets SET status='running',lease_hash=$2 WHERE id=$1 AND status='queued'", id, store.TokenDigest(work.Lease))
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
@@ -291,7 +291,7 @@ func LoadBasicClaim(r *http.Request, tx *sql.Tx, a BasicNodeIdentity) (BasicClai
 	var hash string
 	var timely bool
 	e := tx.QueryRowContext(r.Context(), `SELECT t.job,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),t.receipt,coalesce(j.parameters,'{}'::jsonb),j.fingerprint
- FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
+ FROM ops_job_targets t JOIN ops_jobs j ON j.id=t.job
  WHERE t.id=$1 AND t.node_id=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5 FOR UPDATE OF j`, c.id, a.id, a.name, a.address, a.hash).Scan(&c.job, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.receipt, &c.parameters, &c.fingerprint)
 	if errors.Is(e, sql.ErrNoRows) {
 		return c, &httpx.ReleaseError{Status: 404, Message: "该节点没有此作业"}
@@ -334,7 +334,7 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		for offset := int64(0); offset < c.size; offset += 1 << 20 {
 			var chunk []byte
-			if e = tx.QueryRowContext(ctx, "SELECT substring(payload FROM $2::integer FOR 1048576) FROM ops_basic_jobs WHERE job=$1", c.job, offset+1).Scan(&chunk); e != nil {
+			if e = tx.QueryRowContext(ctx, "SELECT substring(payload FROM $2::integer FOR 1048576) FROM ops_jobs WHERE id=$1", c.job, offset+1).Scan(&chunk); e != nil {
 				return
 			}
 			if _, e = w.Write(chunk); e != nil {
@@ -387,7 +387,7 @@ func (s *Service) heartbeatBasicOperation(w http.ResponseWriter, r *http.Request
 	var status, hash string
 	var cancelReq sql.NullTime
 	e = tx.QueryRowContext(r.Context(), `SELECT t.status, coalesce(t.lease_hash,''), t.cancel_requested_at
- FROM ops_basic_targets t
+ FROM ops_job_targets t
  WHERE t.id=$1 AND t.node_id=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5`,
 		targetID, a.id, a.name, a.address, a.hash).Scan(&status, &hash, &cancelReq)
 	if errors.Is(e, sql.ErrNoRows) {
@@ -515,7 +515,7 @@ func completeBasicTarget(ctx context.Context, tx *sql.Tx, c BasicClaim, out agen
 	if e != nil {
 		return e
 	}
-	if _, e = tx.ExecContext(ctx, "UPDATE ops_basic_targets SET status=$2,receipt=$3,finished_at=clock_timestamp() WHERE id=$1", c.id, state, string(raw)); e != nil {
+	if _, e = tx.ExecContext(ctx, "UPDATE ops_job_targets SET status=$2,receipt=$3,finished_at=clock_timestamp() WHERE id=$1", c.id, state, string(raw)); e != nil {
 		return e
 	}
 	return finishBasicJob(ctx, tx, c.job)
@@ -525,18 +525,16 @@ func completeBasicTarget(ctx context.Context, tx *sql.Tx, c BasicClaim, out agen
 // is already running. Only the last completion releases the payload and logs.
 func finishBasicJob(ctx context.Context, tx *sql.Tx, job string) error {
 	_, err := tx.ExecContext(ctx, `WITH updated AS (
- UPDATE ops_jobs SET status=CASE WHEN EXISTS (
-   SELECT 1 FROM ops_basic_targets WHERE job=$1 AND status<>'success'
- ) THEN 'fail' ELSE 'success' END,last_updated_date=clock_timestamp()
- WHERE job_oid=$1 AND status='running' AND NOT EXISTS (
-   SELECT 1 FROM ops_basic_targets WHERE job=$1 AND status IN ('queued','running')
- ) RETURNING job_oid,status
-), cleanup AS (
- UPDATE ops_basic_jobs j SET payload=NULL FROM updated u WHERE j.job=u.job_oid AND j.payload IS NOT NULL
+ UPDATE ops_jobs SET status=CASE WHEN (
+   SELECT bool_and(status='success') FROM ops_job_targets WHERE job=$1
+ ) THEN 'success' ELSE 'fail' END,finished_at=clock_timestamp(),payload=NULL
+ WHERE id=$1 AND status='running' AND NOT EXISTS (
+   SELECT 1 FROM ops_job_targets WHERE job=$1 AND status IN ('queued','running')
+ ) RETURNING id,status
 )
 UPDATE ops_job_logs l SET running_log=(l.running_log::jsonb||jsonb_build_array(jsonb_build_object(
  'taskType','end','time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS'),'message',u.status)))::text
-FROM updated u WHERE l.job_oid=u.job_oid`, job)
+FROM updated u WHERE l.job=u.id`, job)
 	return err
 }
 
@@ -547,16 +545,16 @@ func (s *Service) ExpireBasicJob(ctx context.Context) (bool, error) {
 	}
 	defer tx.Rollback()
 	var job string
-	e = tx.QueryRowContext(ctx, `SELECT j.job FROM ops_basic_jobs j
- WHERE j.deadline<=clock_timestamp() AND EXISTS
- (SELECT 1 FROM ops_basic_targets t WHERE t.job=j.job AND t.status IN ('queued','running')) ORDER BY j.deadline LIMIT 1 FOR UPDATE OF j SKIP LOCKED`).Scan(&job)
+	e = tx.QueryRowContext(ctx, `SELECT id FROM ops_jobs
+ WHERE status='running' AND deadline<=statement_timestamp()
+ ORDER BY deadline,id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&job)
 	if errors.Is(e, sql.ErrNoRows) {
 		return false, nil
 	}
 	if e != nil {
 		return false, e
 	}
-	_, e = tx.ExecContext(ctx, `UPDATE ops_basic_targets SET status='fail',finished_at=clock_timestamp(),receipt='{"success":false,"message":"作业超时，节点结果未确认"}' WHERE job=$1 AND status IN ('queued','running')`, job)
+	_, e = tx.ExecContext(ctx, `UPDATE ops_job_targets SET status='fail',finished_at=clock_timestamp(),receipt='{"success":false,"message":"作业超时，节点结果未确认"}' WHERE job=$1 AND status IN ('queued','running')`, job)
 	if e != nil {
 		return false, e
 	}

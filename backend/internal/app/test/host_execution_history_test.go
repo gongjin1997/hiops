@@ -33,17 +33,14 @@ func TestExecutionRecordsUseStableHostIdentityPostgres(t *testing.T) {
  FROM unnest(ARRAY['old','new','alone']) k;
  INSERT INTO release_tasks(id,release_id,node_id,node_name,status)
  SELECT 'rt-'||k,'release-'||k,'node-'||k,'web','succeeded' FROM unnest(ARRAY['old','new','alone']) k`)
-	seed(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,four_name)
- SELECT job,job,'main','runscript','success','{}',60,0,CASE WHEN job='transport' THEN 'execution-kernel' ELSE 'initial-admin' END,
- 'initial-admin',now(),CASE WHEN job='transport' THEN 'child' ELSE '' END
+	seed(`INSERT INTO ops_jobs(id,name,app_id,kind,status,parameters,requester,fingerprint,deadline,run_id)
+ SELECT job,job,'main','runscript','success','{}','initial-admin',job,now(),CASE WHEN job='transport' THEN 'child' END
  FROM unnest(ARRAY['job-old','job-new','ambiguous','transport','job-alone','release-old']) job;
- INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
- SELECT job_oid,'runscript','{}','initial-admin',job_oid,now() FROM ops_jobs WHERE job_oid<>'ambiguous';
-INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status)
-SELECT 'target-'||job,job,
- CASE WHEN job='job-new' THEN 'node-new' WHEN job IN ('job-old','transport') THEN 'node-old' ELSE 'node-alone' END,
- CASE WHEN job IN ('job-alone','release-old') THEN 'other' ELSE 'web' END,'192.0.2.1','hash','success'
-FROM ops_basic_jobs;
+INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status)
+SELECT 'target-'||id,id,
+ CASE WHEN id='job-new' THEN 'node-new' WHEN id IN ('job-old','transport') THEN 'node-old' ELSE 'node-alone' END,
+ CASE WHEN id IN ('job-alone','release-old') THEN 'other' ELSE 'web' END,'192.0.2.1','hash','success'
+ FROM ops_jobs WHERE id<>'ambiguous';
  INSERT INTO exec_runs(id,environment_id,kind,parent_run_id) VALUES
  ('parent','main','operation',''),('child','main','operation','parent'),('bare','main','operation',''),
  ('by-id','main','operation',''),('by-asset','main','operation',''),('container','main','operation','');

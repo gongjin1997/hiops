@@ -105,7 +105,7 @@ func TestP608F3RestrictedPythonHintInStepLibraryAndExecutionPostgres(t *testing.
 			t.Fatalf("target %v missing restricted python3 diagnostic: %q", tg["targetKey"], errMsg)
 		}
 	}
-	for _, table := range []string{"deploy_templates", "exec_steps", "exec_runs", "exec_targets", "exec_attempts", "ops_jobs", "ops_basic_jobs", "ops_basic_targets"} {
+	for _, table := range []string{"deploy_templates", "exec_steps", "exec_runs", "exec_targets", "exec_attempts", "ops_jobs", "ops_job_targets"} {
 		var count int
 		if err := f.db.QueryRow("SELECT count(*) FROM "+table+" m WHERE strpos(to_jsonb(m)::text,$1)>0 OR strpos(to_jsonb(m)::text,$2)>0", secret, private).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("private/secret leaked into %s: count=%d err=%v", table, count, err)

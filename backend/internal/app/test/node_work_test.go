@@ -94,7 +94,7 @@ func TestNodeWorkBlocksOfflineAndRetirementPostgres(t *testing.T) {
 	}
 	blocked("运维作业")
 	for _, status := range []string{"running", "success"} {
-		if _, err = env.Exec("UPDATE ops_basic_targets SET status=$1 WHERE id=$2", status, id); err != nil {
+		if _, err = env.Exec("UPDATE ops_job_targets SET status=$1 WHERE id=$2", status, id); err != nil {
 			t.Fatal(err)
 		}
 		if status == "running" {

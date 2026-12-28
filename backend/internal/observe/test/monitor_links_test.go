@@ -16,8 +16,8 @@ func TestIncidentJobSourceAndRecoveryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	env, db := u01CreateEnv(t, h, "incident-jobs")
 	path := "/api/v1/environments/" + env + "/incidents"
-	if _, err := db.Exec(`INSERT INTO ops_jobs(job_oid,appid,job_name,status,timeout,apply_type,created_date,last_updated_date)
- VALUES ('standalone',$1,'巡检前置','fail',20,0,now() AT TIME ZONE 'UTC',now() AT TIME ZONE 'UTC')`, env); err != nil {
+	if _, err := db.Exec(`INSERT INTO ops_jobs(id,app_id,name,kind,status,parameters,requester,fingerprint,deadline,finished_at)
+ VALUES('standalone',$1,'巡检前置','runscript','fail','{}','initial-admin','monitor',now(),now())`, env); err != nil {
 		t.Fatal(err)
 	}
 	u01SeedKernelOpsSubJob(t, db, env, "internal-child", "kernel", "fail", time.Now())
@@ -51,7 +51,7 @@ func TestIncidentJobSourceAndRecoveryPostgres(t *testing.T) {
 	if ack.Handler == "" || ack.State != "acknowledged" {
 		t.Fatal("missing handler")
 	}
-	if _, err := db.Exec("UPDATE ops_jobs SET status='success' WHERE job_oid='standalone'"); err != nil {
+	if _, err := db.Exec("UPDATE ops_jobs SET status='success' WHERE id='standalone'"); err != nil {
 		t.Fatal(err)
 	}
 	recovered := load(1)
@@ -66,7 +66,7 @@ func TestIncidentJobSourceAndRecoveryPostgres(t *testing.T) {
 	if len(detail.History) != 2 || detail.History[0].Action != "ack" || detail.History[1].Action != "resolve" || detail.Incident.Handler != ack.Handler {
 		t.Fatal("missing history or operator")
 	}
-	if _, err := db.Exec("UPDATE ops_jobs SET status='fail' WHERE job_oid='standalone'"); err != nil {
+	if _, err := db.Exec("UPDATE ops_jobs SET status='fail' WHERE id='standalone'"); err != nil {
 		t.Fatal(err)
 	}
 	if load(2).ID == first.ID {

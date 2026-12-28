@@ -49,8 +49,8 @@ func PublicStackConfigResult(fingerprint string, out agentproto.OperationResult)
 func ReadServiceCheckWork(ctx context.Context, tx *sql.Tx, job string) (agentproto.ServiceCheckWork, error) {
 	var raw []byte
 	var meta agentproto.ServiceCheckWork
-	err := tx.QueryRowContext(ctx, `SELECT parameters->'serviceCheck' FROM ops_basic_jobs
- WHERE job=$1 AND starts_with(fingerprint,$2)`, job, ServiceCheckFingerprintPrefix).Scan(&raw)
+	err := tx.QueryRowContext(ctx, `SELECT parameters->'serviceCheck' FROM ops_jobs
+ WHERE id=$1 AND starts_with(fingerprint,$2)`, job, ServiceCheckFingerprintPrefix).Scan(&raw)
 	if err != nil {
 		return meta, err
 	}

@@ -111,7 +111,7 @@ func (t *Transfer) Finalize(r *http.Request, tx *sql.Tx, complete func(agentprot
 		return ErrDenied
 	}
 	var id string
-	if err = tx.QueryRowContext(ctx, `SELECT k.id FROM exec_targets k JOIN ops_basic_targets t ON t.id=k.id
+	if err = tx.QueryRowContext(ctx, `SELECT k.id FROM exec_targets k JOIN ops_job_targets t ON t.id=k.id
  WHERE k.id=$1 AND k.status='running' AND t.status='running' AND t.cancel_requested_at IS NULL
  FOR SHARE OF k FOR UPDATE OF t`, b.Target).Scan(&id); err != nil {
 		return ErrDenied

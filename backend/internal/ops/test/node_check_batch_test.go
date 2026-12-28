@@ -41,7 +41,7 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
  DO $$
  DECLARE tbl text;
  BEGIN
-   FOREACH tbl IN ARRAY ARRAY['ops_jobs','ops_basic_jobs','ops_basic_targets'] LOOP
+   FOREACH tbl IN ARRAY ARRAY['ops_jobs','ops_job_targets'] LOOP
      EXECUTE format('CREATE TRIGGER count_batch AFTER INSERT ON %I FOR EACH STATEMENT EXECUTE FUNCTION count_file_checks()',tbl);
    END LOOP;
  END $$;
@@ -53,7 +53,7 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
      CASE WHEN NEW.status='fail' THEN 'mismatch' ELSE 'match' END,'message',NEW.node_id));
    RETURN NEW;
  END $$;
- CREATE TRIGGER reply BEFORE INSERT ON ops_basic_targets FOR EACH ROW EXECUTE FUNCTION answer_file_check();`); err != nil {
+ CREATE TRIGGER reply BEFORE INSERT ON ops_job_targets FOR EACH ROW EXECUTE FUNCTION answer_file_check();`); err != nil {
 		t.Fatal(err)
 	}
 	const path = "/etc/设备/app,web.conf"
@@ -82,13 +82,13 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
 		}
 	}
 	var targets, jobs, origins int
-	if err := env.QueryRowContext(ctx, `SELECT count(*),count(DISTINCT j.job_oid),count(DISTINCT b.fingerprint)
- FROM ops_basic_targets d JOIN ops_jobs j ON j.job_oid=d.job JOIN ops_basic_jobs b ON b.job=d.job
+	if err := env.QueryRowContext(ctx, `SELECT count(*),count(DISTINCT j.id),count(DISTINCT j.fingerprint)
+ FROM ops_job_targets d JOIN ops_jobs j ON j.id=d.job
  JOIN node_agents n ON n.id=d.node_id
- WHERE j.appid=$1 AND j.created_by='node-inspect' AND j.job_name='节点巡检：核对文件'
- AND j.content::jsonb=b.parameters AND (b.parameters->>'timeout')::int=j.timeout AND j.timeout>0
- AND b.parameters#>>'{serviceCheck,filePath}'=$2 AND b.parameters#>>'{serviceCheck,fileSha256}'=$3
- AND b.fingerprint LIKE $4 AND b.deadline>j.created_date AND b.requester=j.created_by
+ WHERE j.app_id=$1 AND j.requester='node-inspect' AND j.name='节点巡检：核对文件'
+ AND (j.parameters->>'timeout')::int>0 AND j.kind='runscript' AND j.run_id IS NULL
+ AND j.parameters#>>'{serviceCheck,filePath}'=$2 AND j.parameters#>>'{serviceCheck,fileSha256}'=$3
+ AND j.fingerprint LIKE $4 AND j.deadline>j.started_at
  AND n.name=d.node_name AND n.address=d.address AND n.environment_id='main'
  AND d.credential_hash=n.token_hash`, s.EnvironmentID(), path, digest, ops.ServiceCheckFingerprintPrefix+"inspect/%").Scan(&targets, &jobs, &origins); err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
 	if err := env.QueryRowContext(ctx, `SELECT count(*),count(DISTINCT name) FROM check_inserts`).Scan(&writes, &tables); err != nil {
 		t.Fatal(err)
 	}
-	if writes != 3 || tables != 3 {
+	if writes != 2 || tables != 2 {
 		t.Errorf("%d insert statements on %d tables, want one per table", writes, tables)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
@@ -111,7 +111,7 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
 		t.Fatalf("want rollback on rejected target, err=%v", err)
 	}
 	var remaining int
-	if err := env.QueryRowContext(ctx, `SELECT count(*) FROM ops_jobs WHERE created_by='node-inspect'`).Scan(&remaining); err != nil || remaining != jobs {
+	if err := env.QueryRowContext(ctx, `SELECT count(*) FROM ops_jobs WHERE requester='node-inspect'`).Scan(&remaining); err != nil || remaining != jobs {
 		t.Errorf("partial jobs after rollback: %d, before %d, err=%v", remaining, jobs, err)
 	}
 }

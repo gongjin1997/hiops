@@ -557,28 +557,20 @@ func commitKernelJob(ctx context.Context, tx *sql.Tx, req execution.DispatchRequ
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
-	content := string(params)
-	if req.StepKey == execution.StepOpsCommand || req.StepKey == execution.StepOpsFile {
-		content = "{}"
-	}
 	lease := job.work.Timeout
 	if job.kind == "runscript" {
 		// Allow the node to deliver its timeout receipt before server expiry.
 		lease += 30
 	}
 	var targetID string
-	err = tx.QueryRowContext(ctx, `WITH created AS (
-INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
-VALUES($1,$2,$3,$4,'running',$5,$6,1,$7,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())
-RETURNING job_oid,job_group
-), queued AS (
-INSERT INTO ops_basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
-SELECT job_oid,job_group,$8::jsonb,$9,CASE WHEN job_group='sendfile' THEN $10::bigint END,NULLIF($11,''),
-'execution-kernel',$12,clock_timestamp()+make_interval(secs=>$13) FROM created RETURNING job
+	err = tx.QueryRowContext(ctx, `WITH queued AS (
+INSERT INTO ops_jobs(id,name,app_id,kind,run_id,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
+VALUES($1,$2,$3,$4,$5,$6,$7,CASE WHEN $4='sendfile' THEN $8::bigint END,NULLIF($9,''),
+ 'execution-kernel',$10,clock_timestamp()+make_interval(secs=>$11)) RETURNING id
 )
-INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status)
-SELECT $14,job,$15,$16,$17,$18,'queued' FROM queued RETURNING id`,
-		store.UID(), job.name, req.EnvID, job.kind, content, job.work.Timeout, req.RunID,
+INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status)
+SELECT $12,id,$13,$14,$15,$16,'queued' FROM queued RETURNING id`,
+		store.UID(), job.name, req.EnvID, job.kind, req.RunID,
 		string(params), job.payload, job.size, job.digest, job.fingerprint, lease,
 		store.UID(), node.NodeID, node.HostName, node.Address, node.CredentialHash).Scan(&targetID)
 	if err != nil {
@@ -790,7 +782,7 @@ func (s *Server) queryKernelBasicTarget(ctx context.Context, extRef string) (exe
 		return execution.QueryResult{}, err
 	}
 	var status, receipt string
-	if err := target.DB.QueryRowContext(ctx, `SELECT status, coalesce(receipt::text,'') FROM ops_basic_targets WHERE id=$1`, targetID).Scan(&status, &receipt); err != nil {
+	if err := target.DB.QueryRowContext(ctx, `SELECT status, coalesce(receipt::text,'') FROM ops_job_targets WHERE id=$1`, targetID).Scan(&status, &receipt); err != nil {
 		return execution.QueryResult{}, err
 	}
 	var parsed agentproto.OperationResult
@@ -845,7 +837,7 @@ func (s *Server) cancelKernelBasicTarget(ctx context.Context, extRef string) err
 		return err
 	}
 	// Queued targets not yet claimed by Agent can be canceled immediately.
-	res, err := target.DB.ExecContext(ctx, `UPDATE ops_basic_targets SET status='canceled', finished_at=clock_timestamp() WHERE id=$1 AND status='queued'`, parts[2])
+	res, err := target.DB.ExecContext(ctx, `UPDATE ops_job_targets SET status='canceled', finished_at=clock_timestamp() WHERE id=$1 AND status='queued'`, parts[2])
 	if err != nil {
 		return err
 	}
@@ -854,7 +846,7 @@ func (s *Server) cancelKernelBasicTarget(ctx context.Context, extRef string) err
 	}
 	// Running targets already claimed by Agent receive cancel_requested_at so the Agent's
 	// 5s heartbeat picks up "canceled", kills the process group, and reports the true final receipt (B20).
-	_, err = target.DB.ExecContext(ctx, `UPDATE ops_basic_targets SET cancel_requested_at=COALESCE(cancel_requested_at, clock_timestamp()) WHERE id=$1 AND status='running'`, parts[2])
+	_, err = target.DB.ExecContext(ctx, `UPDATE ops_job_targets SET cancel_requested_at=COALESCE(cancel_requested_at, clock_timestamp()) WHERE id=$1 AND status='running'`, parts[2])
 	return err
 }
 

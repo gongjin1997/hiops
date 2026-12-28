@@ -100,26 +100,22 @@ func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t exec
 	if err != nil {
 		return err
 	}
-	// The overview counts the parent execution once. The transport actor
-	// identifies the kernel, while ops_basic_jobs.requester keeps the user.
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,'kernel:collect',$2,'pushfile','running','{}',120,1,$3,'execution-kernel','execution-kernel',now(),now(),now())`, job, run.EnvID, run.ID); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
- VALUES($1,'pushfile',$2,$3,$4,clock_timestamp()+interval '150 seconds')`, job, work, run.Actor, Prefix+t.ID); err != nil {
+	// Keep the real requester for collection and link it to its parent run.
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(id,name,app_id,kind,run_id,parameters,requester,fingerprint,deadline)
+ VALUES($1,'kernel:collect',$2,'pushfile',$3,$4,$5,$6,clock_timestamp()+interval '150 seconds')`,
+		job, run.EnvID, run.ID, work, run.Actor, Prefix+t.ID); err != nil {
 		return err
 	}
 	// Failed or abandoned uploads remain reserved until three minutes after
 	// the lease. A verified receipt extends retention to 24 hours from completion.
 	var reserved string
 	if err = tx.QueryRowContext(ctx, `INSERT INTO ops_collection_objects(environment_id,job,target_id,store_id,store_revision,object_key,archive_pin,expires_at)
- SELECT $1,job,$3,$4,$5,$6,$7,deadline+interval '3 minutes' FROM ops_basic_jobs WHERE job=$2 RETURNING job`,
+ SELECT $1,id,$3,$4,$5,$6,$7,deadline+interval '3 minutes' FROM ops_jobs WHERE id=$2 RETURNING job`,
 		run.EnvID, job, t.ID, loc.ID, loc.Revision, loc.Object, pin).Scan(&reserved); err != nil {
 		return err
 	}
 	var id string
-	return tx.QueryRowContext(ctx, `INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status)
+	return tx.QueryRowContext(ctx, `INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status)
 SELECT $1,$2,id,name,address,token_hash,'queued' FROM node_agents
 WHERE environment_id=$3 AND name=$4 AND id=$5 AND disabled_at IS NULL AND retired_at IS NULL RETURNING id`, t.ID, job, run.EnvID, t.TargetKey, nodeID).Scan(&id)
 }
@@ -198,9 +194,9 @@ func (e Executor) Query(ctx context.Context, r execution.QueryRequest) (executio
 }
 
 func stop(ctx context.Context, tx *sql.Tx, job string) error {
-	_, err := tx.ExecContext(ctx, `WITH stopped AS (UPDATE ops_basic_targets SET status='canceled',cancel_requested_at=now(),finished_at=now()
+	_, err := tx.ExecContext(ctx, `WITH stopped AS (UPDATE ops_job_targets SET status='canceled',cancel_requested_at=now(),finished_at=now()
 WHERE job=$1 AND status IN ('queued','running') RETURNING id)
- UPDATE ops_jobs SET status='fail',last_updated_date=now() WHERE job_oid=$1 AND EXISTS(SELECT 1 FROM stopped)`, job)
+ UPDATE ops_jobs SET status='fail',finished_at=now() WHERE id=$1 AND EXISTS(SELECT 1 FROM stopped)`, job)
 	return err
 }
 

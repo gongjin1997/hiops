@@ -211,7 +211,7 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 	var started2 workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p2.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &started2)
 
-	// Wait until script step has been claimed by Agent (ops_basic_targets status='running'), then cancel immediately
+	// Wait until script step has been claimed by Agent (ops_job_targets status='running'), then cancel immediately
 	// while the 1.5s script is still running (so it finishes cleanly BEFORE the 5s cancel heartbeat!).
 	envTarget, err := h.Server.OpenEnvironment(ctx, h.EnvID)
 	if err != nil {
@@ -227,7 +227,7 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 					parts := strings.SplitN(st.Targets[0].ExternalRef, ":", 3)
 					if len(parts) == 3 {
 						var btStatus string
-						if envTarget.DB.QueryRowContext(ctx, `SELECT status FROM ops_basic_targets WHERE id=$1`, parts[2]).Scan(&btStatus) == nil && btStatus == "running" {
+						if envTarget.DB.QueryRowContext(ctx, `SELECT status FROM ops_job_targets WHERE id=$1`, parts[2]).Scan(&btStatus) == nil && btStatus == "running" {
 							claimedRace = true
 						}
 					}
@@ -975,18 +975,18 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 	}
 	partsA := strings.SplitN(extRefA, ":", 3)
 	var cancelReqAt *time.Time
-	if err := envTarget.DB.QueryRowContext(ctx, `SELECT cancel_requested_at FROM ops_basic_targets WHERE id=$1`, partsA[2]).Scan(&cancelReqAt); err != nil {
-		t.Fatalf("Case A: query ops_basic_targets cancel_requested_at: %v", err)
+	if err := envTarget.DB.QueryRowContext(ctx, `SELECT cancel_requested_at FROM ops_job_targets WHERE id=$1`, partsA[2]).Scan(&cancelReqAt); err != nil {
+		t.Fatalf("Case A: query ops_job_targets cancel_requested_at: %v", err)
 	}
 	if cancelReqAt == nil {
-		t.Fatal("Case A: late Cancel did not set ops_basic_targets.cancel_requested_at")
+		t.Fatal("Case A: late Cancel did not set ops_job_targets.cancel_requested_at")
 	}
 
 	// Wait <= 10s for real hiops-agent to terminate sleep 120 and report canceled receipt.
 	deadlineA := stopStartA.Add(12 * time.Second)
 	for time.Now().Before(deadlineA) {
 		var btStatus string
-		if envTarget.DB.QueryRowContext(ctx, `SELECT status FROM ops_basic_targets WHERE id=$1`, partsA[2]).Scan(&btStatus) == nil && btStatus == "canceled" && !processAlive(pidA) {
+		if envTarget.DB.QueryRowContext(ctx, `SELECT status FROM ops_job_targets WHERE id=$1`, partsA[2]).Scan(&btStatus) == nil && btStatus == "canceled" && !processAlive(pidA) {
 			break
 		}
 		time.Sleep(150 * time.Millisecond)
@@ -1091,7 +1091,7 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 	doneOnNode := false
 	for range 80 {
 		var btStatus string
-		if envTarget.DB.QueryRowContext(ctx, `SELECT status FROM ops_basic_targets WHERE id=$1`, partsB[2]).Scan(&btStatus) == nil && btStatus == "success" {
+		if envTarget.DB.QueryRowContext(ctx, `SELECT status FROM ops_job_targets WHERE id=$1`, partsB[2]).Scan(&btStatus) == nil && btStatus == "success" {
 			doneOnNode = true
 			break
 		}

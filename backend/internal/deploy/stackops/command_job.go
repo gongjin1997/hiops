@@ -157,7 +157,7 @@ func parseReceiptExitCode(raw json.RawMessage) (int, bool, bool) {
 	return code, true, true
 }
 
-// ProjectCommandReceipt projects a stored ops_basic_targets receipt into safe
+// ProjectCommandReceipt projects a stored ops_job_targets receipt into safe
 // terminal status, trusted finish timestamp, optional credible exitCode and
 // closed-set diagnostic. Missing, NULL, empty, or non-boolean success receipts
 // always project to unknown with no finish timestamp and no exitCode.

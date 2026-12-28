@@ -300,7 +300,7 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	btIDA := strings.SplitN(extRefA, ":", 3)[2]
-	if _, err := envTarget.DB.ExecContext(ctx, `UPDATE ops_basic_targets SET status='success', receipt='{"success":true,"message":"node-finished-ok"}', finished_at=clock_timestamp() WHERE id=$1`, btIDA); err != nil {
+	if _, err := envTarget.DB.ExecContext(ctx, `UPDATE ops_job_targets SET status='success', receipt='{"success":true,"message":"node-finished-ok"}', finished_at=clock_timestamp() WHERE id=$1`, btIDA); err != nil {
 		t.Fatal(err)
 	}
 	var reconciledA workflow.Project
@@ -366,7 +366,7 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	btIDB := strings.SplitN(extRefB, ":", 3)[2]
-	if _, err := envTarget.DB.ExecContext(ctx, `UPDATE ops_basic_targets SET status='fail', receipt='{"success":false,"message":"node-crash-fail"}', finished_at=clock_timestamp() WHERE id=$1`, btIDB); err != nil {
+	if _, err := envTarget.DB.ExecContext(ctx, `UPDATE ops_job_targets SET status='fail', receipt='{"success":false,"message":"node-crash-fail"}', finished_at=clock_timestamp() WHERE id=$1`, btIDB); err != nil {
 		t.Fatal(err)
 	}
 	var reconciledB workflow.Project

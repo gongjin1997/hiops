@@ -69,20 +69,20 @@ func TestFileStreamFailureRetryAndTamperPostgres(t *testing.T) {
 	s.failRead.Store(false)
 	var ok bool
 	if err := h.EnvDB().QueryRow(`SELECT t.status='running' AND j.payload IS NULL AND j.digest IS NULL AND t.receipt IS NULL
- FROM ops_basic_jobs j JOIN ops_basic_targets t USING(job) WHERE t.id=$1`, w.ID).Scan(&ok); err != nil || !ok || !archived(t, h, w.ID) {
+ FROM ops_jobs j JOIN ops_job_targets t ON t.job=j.id WHERE t.id=$1`, w.ID).Scan(&ok); err != nil || !ok || !archived(t, h, w.ID) {
 		t.Fatal("failed attempt published partial state")
 	}
 	db := h.EnvDB()
 	if _, err := db.Exec(`CREATE FUNCTION fail_stream_metadata() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RAISE EXCEPTION 'fixture'; END; $$;
- CREATE TRIGGER fail_stream_metadata BEFORE UPDATE OF digest ON ops_basic_jobs
+ CREATE TRIGGER fail_stream_metadata BEFORE UPDATE OF digest ON ops_jobs
  FOR EACH ROW WHEN (NEW.digest IS NOT NULL) EXECUTE FUNCTION fail_stream_metadata()`); err != nil {
 		t.Fatal(err)
 	}
 	if code := putStream(t.Context(), p, w, data, false); code != 500 {
 		t.Fatalf("metadata rollback status %d", code)
 	}
-	if _, err := db.Exec("DROP TRIGGER fail_stream_metadata ON ops_basic_jobs"); err != nil {
+	if _, err := db.Exec("DROP TRIGGER fail_stream_metadata ON ops_jobs"); err != nil {
 		t.Fatal(err)
 	}
 	if code := putStream(t.Context(), p, w, data, false); code != 200 {
@@ -132,7 +132,7 @@ func TestFileStreamFailureRetryAndTamperPostgres(t *testing.T) {
 	if err := h.DB.QueryRow(`SELECT count(*)=1 FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='ops.file_collect.download'`, h.EnvID, w.ID).Scan(&ok); err != nil || !ok {
 		t.Fatal("bad download audit count")
 	}
-	if _, err := db.Exec("UPDATE ops_basic_targets SET finished_at=now()-interval '25 hours' WHERE id=$1", w.ID); err != nil {
+	if _, err := db.Exec("UPDATE ops_job_targets SET finished_at=now()-interval '25 hours' WHERE id=$1", w.ID); err != nil {
 		t.Fatal(err)
 	}
 	collectRequest(t, h, "GET", link, nil, nil, 410, nil)
@@ -177,7 +177,7 @@ func TestFileStreamCancelDuringPutPostgres(t *testing.T) {
 		t.Fatalf("canceled transfer status %d", code)
 	}
 	var clean bool
-	if err = h.EnvDB().QueryRow(`SELECT t.status='canceled' AND j.digest IS NULL AND j.payload IS NULL FROM ops_basic_targets t JOIN ops_basic_jobs j USING(job) WHERE t.id=$1`, w.ID).Scan(&clean); err != nil || !clean {
+	if err = h.EnvDB().QueryRow(`SELECT t.status='canceled' AND j.digest IS NULL AND j.payload IS NULL FROM ops_job_targets t JOIN ops_jobs j ON j.id=t.job WHERE t.id=$1`, w.ID).Scan(&clean); err != nil || !clean {
 		t.Fatal("canceled receipt exposed")
 	}
 	collectRequest(t, h, "GET", collectURL(h)+"/"+run.ID+"/targets/"+w.ID+"/download", nil, nil, 404, nil)

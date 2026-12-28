@@ -77,7 +77,7 @@ func TestFileStoreFrozenAcrossSwitchPostgres(t *testing.T) {
 	l1, l2 := receiptLink(t, h, first), receiptLink(t, h, second)
 	var ok bool
 	if err := h.EnvDB().QueryRow(`SELECT count(*)=2 AND bool_and(payload IS NULL) AND NOT EXISTS(SELECT 1 FROM software_transfer_files)
- FROM ops_basic_jobs WHERE starts_with(fingerprint,$1)`, collectionPrefix).Scan(&ok); err != nil || !ok {
+ FROM ops_jobs WHERE starts_with(fingerprint,$1)`, collectionPrefix).Scan(&ok); err != nil || !ok {
 		t.Fatal("file persisted in SQL")
 	}
 	if !bytes.Equal(collectRequest(t, h, "GET", l1, nil, nil, 200, nil), one) || !bytes.Equal(collectRequest(t, h, "GET", l2, nil, nil, 200, nil), two) {
@@ -120,7 +120,7 @@ func TestFileStoreFrozenAcrossSwitchPostgres(t *testing.T) {
 	}
 	b.Replace(k1, nil)
 	collectRequest(t, h, "DELETE", path, v, nil, 409, nil)
-	if _, err := h.EnvDB().Exec("UPDATE ops_basic_targets SET finished_at=now()-interval '25 hours' WHERE id=$1", id); err != nil {
+	if _, err := h.EnvDB().Exec("UPDATE ops_job_targets SET finished_at=now()-interval '25 hours' WHERE id=$1", id); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.DB.Exec("UPDATE ops_collection_objects SET expires_at=now()-interval '1 hour' WHERE target_id=$1", id); err != nil {
@@ -164,7 +164,7 @@ func TestFileStorePutAndReceiptRollbackPostgres(t *testing.T) {
 	db := h.EnvDB()
 	if _, err := db.Exec(`CREATE FUNCTION fail_file_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RAISE EXCEPTION 'simulated receipt rollback'; END; $$;
- CREATE TRIGGER fail_file_receipt BEFORE UPDATE OF digest ON ops_basic_jobs
+ CREATE TRIGGER fail_file_receipt BEFORE UPDATE OF digest ON ops_jobs
  FOR EACH ROW WHEN (NEW.digest IS NOT NULL) EXECUTE FUNCTION fail_file_receipt()`); err != nil {
 		t.Fatal(err)
 	}
@@ -173,11 +173,11 @@ func TestFileStorePutAndReceiptRollbackPostgres(t *testing.T) {
 	}
 	prior := s.Read(key)
 	var clean bool
-	if err := db.QueryRow(`SELECT t.status='running' AND j.digest IS NULL AND j.payload IS NULL FROM ops_basic_targets t
- JOIN ops_basic_jobs j USING(job) WHERE t.id=$1`, work.ID).Scan(&clean); err != nil || !clean || len(prior) == 0 || !archived(t, h, work.ID) {
+	if err := db.QueryRow(`SELECT t.status='running' AND j.digest IS NULL AND j.payload IS NULL FROM ops_job_targets t
+ JOIN ops_jobs j ON j.id=t.job WHERE t.id=$1`, work.ID).Scan(&clean); err != nil || !clean || len(prior) == 0 || !archived(t, h, work.ID) {
 		t.Fatal("partial receipt, fallback, or lost locator")
 	}
-	if _, err := db.Exec("DROP TRIGGER fail_file_receipt ON ops_basic_jobs"); err != nil {
+	if _, err := db.Exec("DROP TRIGGER fail_file_receipt ON ops_jobs"); err != nil {
 		t.Fatal(err)
 	}
 	if p.file(t, work, []byte("private-marker-different"), false) != 422 || !bytes.Equal(s.Read(key), prior) {
@@ -212,7 +212,7 @@ func TestFileStorePendingCleanupPostgres(t *testing.T) {
 	// after the job deadline. Exercise the actual schedule without changing the rows.
 	var correct bool
 	if err := h.EnvDB().QueryRow(`SELECT count(*)=2 AND bool_and(o.expires_at=j.deadline+interval '3 minutes')
-FROM ops_collection_objects o JOIN ops_basic_jobs j USING(job) WHERE o.environment_id=$1`, h.EnvID).Scan(&correct); err != nil || !correct {
+FROM ops_collection_objects o JOIN ops_jobs j ON j.id=o.job WHERE o.environment_id=$1`, h.EnvID).Scan(&correct); err != nil || !correct {
 		t.Fatal("pending expiry mismatch", err)
 	}
 	if err := collect.PurgeExpired(t.Context(), h.DB, h.Server.OpsService().CredentialKey, time.Now().Add(10*time.Minute), 10); err != nil {

@@ -11,11 +11,9 @@ func TestSchedulersEndOverdueNodeJobPostgres(t *testing.T) {
 	s, _ := projectionServer(t, Options{})
 	env := mainEnvDB(t, s)
 	if _, err := env.Exec(`
- INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by)
- VALUES('silent','silent','main','runscript','running','{}',300,0,'initial-admin','initial-admin');
- INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
- VALUES('silent','runscript','{}','initial-admin','silent',now()-interval '1 minute');
-INSERT INTO ops_basic_targets(id,job,node_id,node_name,credential_hash,address,status)
+ INSERT INTO ops_jobs(id,name,app_id,kind,parameters,requester,fingerprint,deadline)
+ VALUES('silent','silent','main','runscript','{}','initial-admin','silent',now()-interval '1 minute');
+INSERT INTO ops_job_targets(id,job,node_id,node_name,credential_hash,address,status)
 VALUES('silent-target','silent','node-a','node-a','hash','192.0.2.9','running')`); err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +22,7 @@ VALUES('silent-target','silent','node-a','node-a','hash','192.0.2.9','running')`
 	go func() { defer close(stopped); s.RunSchedulers(ctx) }()
 	var job, target string
 	for deadline := time.Now().Add(20 * time.Second); target != "fail" && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-		if err := env.QueryRow(`SELECT j.status,t.status FROM ops_jobs j JOIN ops_basic_targets t ON t.job=j.job_oid WHERE j.job_oid='silent'`).Scan(&job, &target); err != nil {
+		if err := env.QueryRow(`SELECT j.status,t.status FROM ops_jobs j JOIN ops_job_targets t ON t.job=j.id WHERE j.id='silent'`).Scan(&job, &target); err != nil {
 			t.Fatal(err)
 		}
 	}

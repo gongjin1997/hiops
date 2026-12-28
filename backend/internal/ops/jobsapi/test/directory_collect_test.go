@@ -163,7 +163,7 @@ func TestCollectionDirectoryWindowsPostgres(t *testing.T) {
 	}
 	var clean bool
 	if err = h.EnvDB().QueryRow(`SELECT count(*)=7 AND bool_and(payload IS NULL AND parameters->>'archivePin' IS NOT NULL
- AND parameters->'collectionRange' IS NOT NULL AND position('private-marker' in parameters::text)=0) FROM ops_basic_jobs`).Scan(&clean); err != nil || !clean {
+ AND parameters->'collectionRange' IS NOT NULL AND position('private-marker' in parameters::text)=0) FROM ops_jobs`).Scan(&clean); err != nil || !clean {
 		t.Fatal("physical root or payload in transport")
 	}
 	if err = collect.PurgeExpired(t.Context(), h.DB, h.Server.OpsService().CredentialKey, time.Now().Add(25*time.Hour), 10); err != nil || s.Calls("DELETE") != 7 {

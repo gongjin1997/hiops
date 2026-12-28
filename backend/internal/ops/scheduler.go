@@ -27,8 +27,7 @@ func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error 
 		ListEnvs:     deps.ListEnvs,
 		HasWork: func(ctx context.Context, envID string) bool {
 			db, err := deps.OpenEnvDB(ctx, envID)
-			return err == nil && scheduler.QueryExists(ctx, db, `SELECT 1 FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
- WHERE t.status IN ('queued','running') AND j.deadline<=clock_timestamp()`)
+			return err == nil && scheduler.QueryExists(ctx, db, `SELECT 1 FROM ops_jobs WHERE status='running' AND deadline<=statement_timestamp()`)
 		},
 		Run: deps.Expire,
 	})

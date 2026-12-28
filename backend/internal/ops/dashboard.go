@@ -3,26 +3,18 @@ package ops
 import (
 	"context"
 	"database/sql"
-	_ "embed"
 	"time"
 
 	"hiops/internal/execution"
 )
 
-// VisitStandaloneJobsTx reads the scoped environment, where appid identifies
-// an application, not the environment. Transport jobs belong to their parent
-// execution. Direct stack commands and stack configuration pushes are jobs.
+// VisitStandaloneJobsTx counts direct jobs. The parent run or service check
+// supplies the top-level record for all other dispatches.
 func VisitStandaloneJobsTx(ctx context.Context, tx *sql.Tx, w execution.TrendWindow, visit func(execution.TrendRecord)) error {
-	rows, err := tx.QueryContext(ctx, `SELECT j.job_oid,COALESCE(COALESCE(j.start_time,j.created_date) AT TIME ZONE 'UTC',now()),j.status,
- CASE WHEN lower(j.status) IN ('success','succeeded','fail','failed','cancel','cancelled') THEN j.last_updated_date AT TIME ZONE 'UTC' END,
- COALESCE(j.job_name,''),concat_ws('/',NULLIF(j.appid,''),NULLIF(j.job_group,'')),COALESCE(j.created_by,''),COALESCE(j.job_group,'')
- FROM ops_jobs j
- WHERE ($5 OR (COALESCE(j.start_time,j.created_date) >= ($1::timestamptz AT TIME ZONE 'UTC')
- AND COALESCE(j.start_time,j.created_date) < ($2::timestamptz AT TIME ZONE 'UTC')))
- AND j.created_by IS DISTINCT FROM 'execution-kernel'
- AND NOT EXISTS (SELECT 1 FROM ops_basic_jobs b WHERE b.job=j.job_oid AND
-    (starts_with(b.fingerprint,$3) OR starts_with(b.fingerprint,$4) OR b.parameters ? 'modelScript'))`,
-		w.From, w.Until, ServiceCheckFingerprintPrefix, ModelFileFingerprintPrefix, w.IncludeUndated)
+	rows, err := tx.QueryContext(ctx, `SELECT id,started_at,status,finished_at,name,concat_ws('/',NULLIF(app_id,''),kind),requester,kind
+ FROM ops_jobs WHERE run_id IS NULL AND NOT starts_with(fingerprint,$3)
+ AND ($4 OR (started_at >= $1 AND started_at < $2))`,
+		w.From, w.Until, ServiceCheckFingerprintPrefix, w.IncludeUndated)
 	if err != nil {
 		return err
 	}
@@ -41,17 +33,16 @@ func VisitStandaloneJobsTx(ctx context.Context, tx *sql.Tx, w execution.TrendWin
 // their inclusion in the top-level list.
 func ReadJobDetailTx(ctx context.Context, tx *sql.Tx, id string) (execution.RecordDetail, error) {
 	var result execution.RecordDetail
-	var name, app, group, actor, content, log string
+	var name, app, group, actor, log string
 	var start time.Time
 	var end sql.NullTime
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(job_name,''),appid,COALESCE(job_group,''),status,COALESCE(created_by,''),COALESCE(content,''),
- COALESCE(COALESCE(start_time,created_date) AT TIME ZONE 'UTC',now()),
- CASE WHEN lower(status) IN ('success','succeeded','fail','failed','cancel','cancelled') THEN last_updated_date AT TIME ZONE 'UTC' END,
- COALESCE((SELECT running_log FROM ops_job_logs WHERE job_oid=$1 ORDER BY created_date DESC LIMIT 1),'')
- FROM ops_jobs WHERE job_oid=$1`, id).Scan(&name, &app, &group, &result.Status, &actor, &content, &start, &end, &log)
+	// Execution parameters and payloads are private to the worker.
+	err := tx.QueryRowContext(ctx, `SELECT name,app_id,kind,status,requester,started_at,finished_at,
+ COALESCE((SELECT running_log FROM ops_job_logs WHERE job=$1 ORDER BY created_date DESC LIMIT 1),'')
+ FROM ops_jobs WHERE id=$1`, id).Scan(&name, &app, &group, &result.Status, &actor, &start, &end, &log)
 	if err != nil {
 		return result, err
 	}
-	result.Fields = map[string]any{"name": name, "appId": app, "jobGroup": group, "actor": actor, "startedAt": start, "endedAt": end.Time, "content": content, "runningLog": log}
+	result.Fields = map[string]any{"name": name, "appId": app, "jobGroup": group, "actor": actor, "startedAt": start, "endedAt": end.Time, "runningLog": log}
 	return result, nil
 }

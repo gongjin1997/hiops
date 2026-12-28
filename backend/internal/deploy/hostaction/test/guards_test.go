@@ -136,7 +136,7 @@ func TestD27ParametersPostgres(t *testing.T) {
 	}
 	f.count("SELECT count(*) FROM exec_runs", 0)
 	f.api("", "POST", "stacks", doc{"templateId": item["id"], "templateVersion": "1", "parameters": doc{"nodes": "node-a,node-b", "dir": "/srv/demo"}}, 202)
-	f.count("SELECT count(*) FROM ops_basic_targets WHERE status='queued'", 2)
+	f.count("SELECT count(*) FROM ops_job_targets WHERE status='queued'", 2)
 }
 
 func TestD27DriftPostgres(t *testing.T) {
@@ -170,7 +170,7 @@ func TestD27DriftPostgres(t *testing.T) {
 	for range 3 {
 		f.advance(ack["executionRunId"].(string))
 	}
-	f.count("SELECT count(*) FROM ops_basic_jobs", 2)
+	f.count("SELECT count(*) FROM ops_jobs", 2)
 	f.count("SELECT count(*) FROM exec_targets WHERE status='failed'", 2)
 	t.Log("evidence partial sync, wrong user, revoked, revision ahead, retired or disabled node: no run; second-step account drift rejected without dispatch")
 }
@@ -194,7 +194,7 @@ func TestD27AuthorizationPostgres(t *testing.T) {
 	}
 	f.advance(st["executionRunId"].(string))
 	f.count("SELECT count(*) FROM exec_targets WHERE status='failed'", 1)
-	f.count("SELECT count(*) FROM ops_basic_targets WHERE lease_hash IS NOT NULL", 1)
+	f.count("SELECT count(*) FROM ops_job_targets WHERE lease_hash IS NOT NULL", 1)
 	f.api("", "POST", "stacks", doc{"templateId": tpl["id"]}, 404)
 	f.sql("INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','initial-admin','viewer','read')")
 	f.api("", "POST", "stacks", doc{"templateId": tpl["id"]}, 403)
@@ -245,12 +245,12 @@ func TestD27MixedPostgres(t *testing.T) {
 	f.receipt("node-a", work, true)
 	// No lease or validated receipt exists on B. A state string alone must
 	// not become a successful target, even if the message resembles a receipt.
-	f.sql(`UPDATE ops_basic_targets SET status='success',finished_at=now(),receipt='{"success":true,"message":"主机操作已完成"}' WHERE node_name='node-b'`)
+	f.sql(`UPDATE ops_job_targets SET status='success',finished_at=now(),receipt='{"success":true,"message":"主机操作已完成"}' WHERE node_name='node-b'`)
 	f.advance(run)
 	checkMixed(t, f.api("", "GET", path, nil, 200))
 	f.sql("UPDATE ops_scripts SET execute_user='changed' WHERE script_name='act-0'")
 	f.api("", "POST", path+"/actions/retry", doc{"rationale": "check"}, 422)
-	f.count("SELECT count(*) FROM ops_basic_targets", 2)
+	f.count("SELECT count(*) FROM ops_job_targets", 2)
 	f.sql("UPDATE ops_scripts SET execute_user='runner' WHERE script_name='act-0'")
 	f.api("", "POST", path+"/actions/retry", doc{"rationale": "check"}, 200)
 	work = f.claim("node-b")
@@ -262,7 +262,7 @@ func TestD27MixedPostgres(t *testing.T) {
 	f.count("SELECT count(*) FROM exec_runs WHERE status='succeeded'", 1)
 	f.count("SELECT count(*) FROM exec_attempts", 3)
 	// The old attempt cannot replace the retry or make its result ambiguous.
-	f.sql(`UPDATE ops_basic_targets SET status='fail' WHERE node_name='node-b' AND lease_hash IS NULL`)
+	f.sql(`UPDATE ops_job_targets SET status='fail' WHERE node_name='node-b' AND lease_hash IS NULL`)
 	if f.api("", "GET", path, nil, 200)["status"] != "succeeded" {
 		t.Fatal("old result overwrote retry")
 	}
@@ -277,7 +277,7 @@ func TestD27BindingPostgres(t *testing.T) {
 	tpl := f.api("", "POST", "templates", doc{"name": "binding", "steps": list}, 201)
 	for i, q := range []string{
 		`UPDATE exec_runs SET inputs_json=jsonb_set(inputs_json,'{templateRevision}','"other"') WHERE id=$1`,
-		`UPDATE ops_basic_jobs SET parameters=jsonb_set(parameters,'{user}','"other"') WHERE job IN (SELECT job_oid FROM ops_jobs WHERE four_name=$1)`,
+		`UPDATE ops_jobs SET parameters=jsonb_set(parameters,'{user}','"other"') WHERE run_id=$1`,
 		`UPDATE exec_steps SET input_json=jsonb_set(input_json,'{sealed}','"YWJj"') WHERE run_id=$1`,
 	} {
 		st := f.api("", "POST", "stacks", doc{"templateId": tpl["id"]}, 202)
@@ -289,7 +289,7 @@ func TestD27BindingPostgres(t *testing.T) {
 			}
 		}
 		f.advance(run)
-		f.count("SELECT count(*) FROM ops_basic_targets WHERE lease_hash IS NOT NULL", 0)
+		f.count("SELECT count(*) FROM ops_job_targets WHERE lease_hash IS NOT NULL", 0)
 		f.count("SELECT count(*) FROM exec_runs WHERE status='failed'", i+1)
 	}
 	st := f.api("", "POST", "stacks", doc{"templateId": tpl["id"]}, 202)

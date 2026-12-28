@@ -46,55 +46,44 @@ CREATE TABLE ops_node_script_sync (
 );
 CREATE INDEX ON ops_node_script_sync (environment_id, node_name);
 
--- 作业。
+-- 一次派发对应一份作业。执行内核派发时，run_id 指向所属运行。
 CREATE TABLE ops_jobs (
- job_oid varchar(64) PRIMARY KEY,
- job_name varchar(128),
- appid varchar(100) NOT NULL,
- job_group varchar(64),
- status varchar(32) NOT NULL,
- content text,
- timeout integer NOT NULL,
- start_time timestamp(6),
- created_by varchar(32),
- created_date timestamp(6),
- last_updated_by varchar(50),
- last_updated_date timestamp(6),
- apply_type smallint NOT NULL,
- four_name varchar(50)
+ id text PRIMARY KEY,
+ app_id text NOT NULL,
+ name text NOT NULL,
+ kind text NOT NULL CHECK (kind IN ('sendfile','pushfile','runscript')),
+ status text NOT NULL DEFAULT 'running' CHECK (status IN ('running','success','fail')),
+ run_id text CHECK (run_id <> ''),
+ requester text NOT NULL,
+ request_key text,
+ fingerprint text NOT NULL,
+ parameters jsonb NOT NULL,
+ payload bytea,
+ digest text,
+ size_bytes bigint,
+ started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ deadline timestamptz NOT NULL,
+ finished_at timestamptz,
+ UNIQUE (requester, request_key)
 );
-CREATE INDEX ON ops_jobs (appid, created_date DESC);
+CREATE INDEX ON ops_jobs (run_id) WHERE run_id IS NOT NULL;
+CREATE INDEX ON ops_jobs (started_at DESC) WHERE run_id IS NULL;
+CREATE INDEX ON ops_jobs (deadline, id) WHERE status='running';
 
 -- 作业的日志。
 CREATE TABLE ops_job_logs (
  id text PRIMARY KEY,
- job_oid text NOT NULL REFERENCES ops_jobs ON DELETE CASCADE,
+ job text NOT NULL REFERENCES ops_jobs ON DELETE CASCADE,
  running_log text,
  created_date timestamp,
  created_by text
 );
 CREATE INDEX ON ops_job_logs (created_date, id);
-CREATE INDEX ON ops_job_logs (job_oid, created_date, id);
+CREATE INDEX ON ops_job_logs (job, created_date, id);
 
--- 交给节点执行的一份工作。
-CREATE TABLE ops_basic_jobs (
- job text PRIMARY KEY REFERENCES ops_jobs ON DELETE CASCADE,
- kind text NOT NULL CHECK (kind IN ('sendfile','pushfile','runscript')),
- parameters jsonb NOT NULL,
- payload bytea,
- digest text,
- size_bytes bigint,
- requester text NOT NULL,
- request_key text,
- fingerprint text NOT NULL,
- deadline timestamptz NOT NULL,
- UNIQUE (requester, request_key)
-);
-
--- 这份工作在每台节点上的结果。
-CREATE TABLE ops_basic_targets (
+CREATE TABLE ops_job_targets (
  id text PRIMARY KEY,
- job text NOT NULL REFERENCES ops_basic_jobs ON DELETE CASCADE,
+ job text NOT NULL REFERENCES ops_jobs ON DELETE CASCADE,
  node_id text NOT NULL,
  node_name text NOT NULL,
  address text NOT NULL,
@@ -106,5 +95,5 @@ CREATE TABLE ops_basic_targets (
  cancel_requested_at timestamptz,
  UNIQUE (job, node_id)
 );
-CREATE INDEX ON ops_basic_targets (node_id, status, id);
-CREATE INDEX ON ops_basic_targets (job) WHERE status IN ('queued','running');
+CREATE INDEX ON ops_job_targets (node_id, status, id);
+CREATE INDEX ON ops_job_targets (job) WHERE status IN ('queued','running');

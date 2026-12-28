@@ -52,20 +52,20 @@ node AS (
  SELECT id FROM node_agents WHERE environment_id=$1 AND host_asset_id=$2
 ),
 job AS (
- SELECT j.job_oid,j.created_by,j.four_name FROM ops_jobs j WHERE j.job_oid IN (
-   SELECT b.job FROM ops_basic_targets b WHERE b.node_id IN (SELECT id FROM node)
+ SELECT j.id,j.run_id FROM ops_jobs j WHERE j.id IN (
+   SELECT b.job FROM ops_job_targets b WHERE b.node_id IN (SELECT id FROM node)
  )
 ),
 run AS (
  SELECT r.id,r.parent_run_id FROM exec_runs r WHERE r.environment_id=$1 AND (
-  r.id IN (SELECT four_name FROM job WHERE created_by='execution-kernel')
+ r.id IN (SELECT run_id FROM job)
   OR r.id IN (
    SELECT t.run_id FROM exec_targets t WHERE t.target_kind='host' AND (
     t.target_key=$2 OR t.target_key IN (SELECT id FROM node)
     OR (lower(t.target_key) IN (SELECT ref FROM alias)
       AND NOT EXISTS (
-       SELECT 1 FROM ops_basic_targets b JOIN ops_jobs j ON j.job_oid=b.job
-       WHERE j.created_by='execution-kernel' AND j.four_name=t.run_id AND b.node_id IS NOT NULL
+       SELECT 1 FROM ops_job_targets b JOIN ops_jobs j ON j.id=b.job
+       WHERE j.run_id=t.run_id
         AND (t.id=b.id OR t.external_ref='basic:'||$1||':'||b.id
          OR lower(t.target_key) IN (lower(b.node_name),lower(b.address)))
       ))
@@ -74,7 +74,7 @@ run AS (
  )
  UNION SELECT p.id,p.parent_run_id FROM exec_runs p JOIN run ON run.parent_run_id=p.id WHERE p.environment_id=$1
 )
-SELECT 'ops_job',job_oid FROM job WHERE created_by IS DISTINCT FROM 'execution-kernel'
+SELECT 'ops_job',id FROM job WHERE run_id IS NULL
 UNION ALL SELECT 'kernel',id FROM run
 UNION ALL SELECT 'deploy_stack',id FROM deploy_stacks WHERE execution_run_id IN (SELECT id FROM run)
 UNION ALL SELECT 'release',r.id FROM release_records r WHERE r.environment_id=$1 AND (

@@ -25,19 +25,19 @@ func TestBoundStackScopePostgres(t *testing.T) {
 		want         int
 	}{
 		{"hosts-drift", `UPDATE deploy_stacks SET parameters='{"nodes":"host-1"}'`, 409},
-		{"receipt-failed", `UPDATE ops_basic_targets SET receipt='{"success":false}' WHERE id='t-2'`, 409},
-		{"receipt-other-step", `UPDATE ops_basic_jobs SET fingerprint='other' WHERE job='job-2'`, 409},
+		{"receipt-failed", `UPDATE ops_job_targets SET receipt='{"success":false}' WHERE id='t-2'`, 409},
+		{"receipt-other-step", `UPDATE ops_jobs SET fingerprint='other' WHERE id='job-2'`, 409},
 		{"wrong-env", "UPDATE exec_runs SET environment_id='outside'", 404},
 		{"revision", "UPDATE exec_runs SET inputs_json=inputs_json-'templateRevision'", 404},
 		{"other-kind", "UPDATE exec_runs SET kind='ops_job'", 404},
 		{"group", `UPDATE deploy_stacks SET run_group_id='bad',template_id=''`, 404},
 		{"partial", `DELETE FROM exec_targets WHERE id='target-2'`, 409},
 		{"attempt", `UPDATE exec_attempts SET status='failed' WHERE target_id='target-2'`, 409},
-		{"foreign-receipt", `UPDATE ops_jobs SET four_name='another' WHERE job_oid='job-1'`, 409},
+		{"foreign-receipt", `UPDATE ops_jobs SET run_id='another' WHERE id='job-1'`, 409},
 		{"node-replaced", `UPDATE node_agents SET id='replacement' WHERE id='node-2'`, 409},
 		{"inactive", `UPDATE node_agents SET disabled_at=now() WHERE id='node-2'`, 409},
 		{"asset-retired", `UPDATE node_agents SET retired_at=now() WHERE id='node-1'`, 409},
-		{"digest-drift", `UPDATE ops_basic_jobs SET parameters='{}' WHERE job='job-2'`, 409},
+		{"digest-drift", `UPDATE ops_jobs SET parameters='{}' WHERE id='job-2'`, 409},
 		{"pending", `UPDATE exec_runs SET status='pending'`, 409},
 		{"side-only", `UPDATE exec_steps SET step_key='missing' WHERE step_key='install'`, 409},
 	} {

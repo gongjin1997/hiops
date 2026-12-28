@@ -71,7 +71,7 @@ func TestCollectionDirectoryRevocationPostgres(t *testing.T) {
 		t.Fatal("failed authorization uploaded data")
 	}
 	var safe bool
-	if err := h.EnvDB().QueryRow(`SELECT bool_and(payload IS NULL AND digest IS NULL) FROM ops_basic_jobs`).Scan(&safe); err != nil || !safe {
+	if err := h.EnvDB().QueryRow(`SELECT bool_and(payload IS NULL AND digest IS NULL) FROM ops_jobs`).Scan(&safe); err != nil || !safe {
 		t.Fatal("published data after revocation")
 	}
 	t.Log("revoked before claim or before read and changed handoff rejected; unsupported claim after admission received no work")
@@ -164,7 +164,7 @@ func TestCollectionDirectoryRangeForgeryPostgres(t *testing.T) {
 		t.Fatal("changed range did not conflict or wrote another object")
 	}
 	link := expectBytes(t, h, run, 12, 4, data)
-	if _, err := h.EnvDB().Exec(`UPDATE ops_basic_jobs SET parameters=jsonb_set(parameters,'{collectionRange}', '{"mode":"tail","sourceSize":15,"offset":11,"length":4,"tailBytes":4}') WHERE fingerprint=$1`, collectionPrefix+w.ID); err != nil {
+	if _, err := h.EnvDB().Exec(`UPDATE ops_jobs SET parameters=jsonb_set(parameters,'{collectionRange}', '{"mode":"tail","sourceSize":15,"offset":11,"length":4,"tailBytes":4}') WHERE fingerprint=$1`, collectionPrefix+w.ID); err != nil {
 		t.Fatal(err)
 	}
 	raw := collectRequest(t, h, "GET", link, nil, nil, 404, nil)

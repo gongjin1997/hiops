@@ -331,10 +331,10 @@ func TestD27FlowPostgres(t *testing.T) {
 	}
 	f.api("logs", "GET", path+"/logs", nil, 200)
 	var count int
-	if err := f.db.QueryRow(`SELECT count(*) FROM ops_jobs o JOIN ops_basic_jobs j ON j.job=o.job_oid WHERE o.content='{}' AND o.four_name=$1`, run).Scan(&count); err != nil || count != 20 {
+	if err := f.db.QueryRow(`SELECT count(*) FROM ops_jobs WHERE run_id=$1 AND requester='execution-kernel'`, run).Scan(&count); err != nil || count != 20 {
 		t.Fatal("private jobs", count, err)
 	}
-	for _, table := range []string{"deploy_template_versions", "deploy_stacks", "exec_steps", "exec_runs", "exec_targets", "exec_attempts", "ops_jobs", "ops_basic_jobs", "ops_basic_targets"} {
+	for _, table := range []string{"deploy_template_versions", "deploy_stacks", "exec_steps", "exec_runs", "exec_targets", "exec_attempts", "ops_jobs", "ops_job_targets"} {
 		if err := f.db.QueryRow("SELECT count(*) FROM "+table+" m WHERE strpos(to_jsonb(m)::text,$1)>0 OR strpos(to_jsonb(m)::text,$2)>0", secret, private).Scan(&count); err != nil || count != 0 {
 			t.Fatal("private text in", table, err)
 		}

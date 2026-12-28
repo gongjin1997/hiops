@@ -173,8 +173,8 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 		env, db := u01CreateEnv(t, h, "n02-paging")
 		u01Exec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,status,created_at,started_at)
  SELECT 'run-'||lpad(n::text,4,'0'),$1,'ops_job','failed',$2::timestamptz-interval '30 days',$2 FROM generate_series(1,503)n`, env, at)
-		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,appid,status,timeout,apply_type,created_date)
- SELECT 'job-'||lpad(n::text,4,'0'),'app','fail',60,0,$1 FROM generate_series(1,501)n`, at)
+		u01Exec(t, db, `INSERT INTO ops_jobs(id,name,app_id,kind,status,parameters,requester,fingerprint,started_at,deadline)
+SELECT 'job-'||lpad(n::text,4,'0'),'bulk','app','runscript','fail','{}','initial-admin','job-'||n,$1,$1 FROM generate_series(1,501)n`, at)
 		q := n02Window(t, h, env, 7, 1004, 1004) + "&status=failed"
 		for offset := 0; offset <= 1200; offset += 200 {
 			p := n02List(t, h, env, q+fmt.Sprintf("&offset=%d&limit=200", offset))
@@ -211,7 +211,7 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 		if res.StatusCode != 500 {
 			t.Errorf("kernel read error got HTTP %d", res.StatusCode)
 		}
-		u01Exec(t, db, `ALTER TABLE ops_jobs RENAME COLUMN start_time TO unavailable`)
+		u01Exec(t, db, `ALTER TABLE ops_jobs RENAME COLUMN started_at TO unavailable`)
 		res = h.DoRaw("GET", path, nil, nil)
 		res.Body.Close()
 		if res.StatusCode != 500 {
@@ -221,12 +221,13 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 
 	t.Run("HistoricDetailsAndIDCollisions", func(t *testing.T) {
 		env, db := u01CreateEnv(t, h, "n02-history")
-		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,appid,status,timeout,apply_type,created_date) VALUES
- ('undated','app','success',60,0,NULL),('shared','app','fail',60,0,$1)`, at)
+		u01Exec(t, db, `INSERT INTO ops_jobs(id,name,app_id,kind,status,parameters,requester,fingerprint,started_at,deadline) VALUES
+ ('older','older','app','runscript','success','{}','initial-admin','older',$1::timestamptz-interval '30 days',$1),
+ ('shared','shared','app','runscript','fail','{}','initial-admin','shared',$1,$1)`, at)
 		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,environment_id,trigger_type,status,started_at)
  VALUES('shared',$1,'manual','passed',$2)`, env, at)
 		u01SeedExecRun(t, h.DB, env, "shared", execution.KindOpsJob, "", "succeeded", at)
-		n02IDs(t, n02List(t, h, env, ""), "undated", "shared", "shared", "shared")
+		n02IDs(t, n02List(t, h, env, ""), "older", "shared", "shared", "shared")
 		query := n02Window(t, h, env, 7, 3, 1)
 		n02IDs(t, n02List(t, h, env, query+"&status=failed"), "shared")
 		base := "/api/v1/environments/" + env
@@ -237,10 +238,10 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 			}
 			h.API("GET", base+suffix, nil, 200, nil)
 		}
-		res := h.DoRaw("GET", base+"/executions/ops_job/undated", nil, nil)
+		res := h.DoRaw("GET", base+"/executions/ops_job/older", nil, nil)
 		defer res.Body.Close()
 		if res.StatusCode != 200 {
-			t.Fatalf("undated job detail returned %d", res.StatusCode)
+			t.Fatalf("older job detail returned %d", res.StatusCode)
 		}
 	})
 }

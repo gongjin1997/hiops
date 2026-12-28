@@ -109,7 +109,7 @@ func count(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	var s string
 	err := h.EnvDB().QueryRow(`SELECT jsonb_build_array((SELECT count(*) FROM deploy_stacks),(SELECT count(*) FROM exec_runs),
  (SELECT count(*) FROM audit_env_events WHERE action='deploy.stack.create' AND outcome='success'),
- (SELECT count(*) FROM ops_basic_jobs),(SELECT count(*) FROM api_idempotency_keys))::text`).Scan(&s)
+ (SELECT count(*) FROM ops_jobs),(SELECT count(*) FROM api_idempotency_keys))::text`).Scan(&s)
 	if err != nil {
 		t.Fatal(err)
 	}

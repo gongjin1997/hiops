@@ -18,9 +18,8 @@ func TestBasicDispatchBatchPostgres(t *testing.T) {
 	if _, err := db.Exec(`
  INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  SELECT 'node-'||i,'env','host-'||i,'addr-'||i,'hash-'||i FROM generate_series(1,32) i;
-INSERT INTO ops_jobs(job_oid,appid,status,timeout,apply_type) VALUES('job','app','running',180,0);
-INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
-VALUES ('job','runscript','{}','actor','test',now()+interval '3 min');`); err != nil {
+INSERT INTO ops_jobs(id,name,app_id,kind,parameters,requester,fingerprint,deadline)
+VALUES('job','test','app','runscript','{}','actor','test',now()+interval '3 min');`); err != nil {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
@@ -40,7 +39,7 @@ VALUES ('job','runscript','{}','actor','test',now()+interval '3 min');`); err !=
 			t.Fatal("missing script digest accepted")
 		}
 		var count int
-		if err := tx.QueryRow("SELECT count(*) FROM ops_basic_targets").Scan(&count); err != nil || count != 0 {
+		if err := tx.QueryRow("SELECT count(*) FROM ops_job_targets").Scan(&count); err != nil || count != 0 {
 			t.Fatalf("validation left %d staged targets: %v", count, err)
 		}
 	})
@@ -91,7 +90,7 @@ SELECT n.id,n.environment_id,n.name,jsonb_build_array(s.sha256) FROM node_agents
 		if err != nil || len(receipts) != len(targets) {
 			t.Fatalf("receipts %d: %v", len(receipts), err)
 		}
-		rows, err := tx.Query(`SELECT t.id,t.node_id,t.node_name,t.address FROM ops_basic_targets t
+		rows, err := tx.Query(`SELECT t.id,t.node_id,t.node_name,t.address FROM ops_job_targets t
  JOIN node_agents n ON n.id=t.node_id AND n.name=t.node_name AND n.token_hash=t.credential_hash AND n.address=t.address
  WHERE t.job='job' AND t.status='queued' ORDER BY split_part(t.node_id,'-',2)::int DESC`)
 		if err != nil {
@@ -124,7 +123,7 @@ SELECT n.id,n.environment_id,n.name,jsonb_build_array(s.sha256) FROM node_agents
 		}
 		defer tx.Rollback()
 		if _, err = tx.Exec(`CREATE FUNCTION pg_temp.skip_target() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NULL; END$$;
- CREATE TRIGGER skip_target BEFORE INSERT ON ops_basic_targets FOR EACH ROW WHEN(NEW.node_id='node-2') EXECUTE FUNCTION pg_temp.skip_target()`); err != nil {
+ CREATE TRIGGER skip_target BEFORE INSERT ON ops_job_targets FOR EACH ROW WHEN(NEW.node_id='node-2') EXECUTE FUNCTION pg_temp.skip_target()`); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := ops.DispatchScriptTargets(ctx, tx, "env", "app", "job", targets, work); err == nil || len(got) != 0 {

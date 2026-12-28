@@ -249,11 +249,11 @@ func w05CountTable(t *testing.T, db *sql.DB, query string, args ...any) int {
 //     - Environment without an agent: all 10 host-action steps plus script & sendFile unavailable + rejected 422 on
 //     stack/run-group with zero runs and jobs.
 //     - Environment with agents: a host-action naming one host without an agent rejects the entire stack 422; script &
-//     sendFile to that host fail at dispatch with a safe Chinese error and zero ops_basic_targets;
+//     sendFile to that host fail at dispatch with a safe Chinese error and zero ops_job_targets;
 //     a target marked successful without a node fails hostaction.Query.
 //     - Unified guards in execution_adapter: CMDB-retired host rejected across script/sendFile/hostaction;
 //     duplicate active node_agents rejected fail-closed; script_risk_patterns blocks both hostaction and script;
-//     tampered ops_scripts content/digest mismatch fails closed with zero ops_basic_targets.
+//     tampered ops_scripts content/digest mismatch fails closed with zero ops_job_targets.
 func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testing.T) {
 	ctx := context.Background()
 	curUser, err := user.Current()
@@ -548,7 +548,7 @@ spec:
 		}, http.StatusCreated, &group)
 		badStep(t, hBare, http.MethodPost, bareBase+"/run-groups/"+group.ID+"/execute", stepMap{}, "members[0].steps[0].type")
 	}
-	for _, table := range []string{"exec_runs", "ops_jobs", "ops_basic_targets"} {
+	for _, table := range []string{"exec_runs", "ops_jobs", "ops_job_targets"} {
 		if n := w05CountTable(t, bareDB, `SELECT count(*) FROM `+table); n != 0 {
 			t.Fatalf("refused stacks created %d rows in %s", n, table)
 		}
@@ -593,13 +593,13 @@ spec:
 		}},
 	}, http.StatusCreated, &mixedCopyTpl)
 	runsBefore := w05CountTable(t, db, `SELECT count(*) FROM exec_runs`)
-	targetsBefore := w05CountTable(t, db, `SELECT count(*) FROM ops_basic_targets`)
+	targetsBefore := w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`)
 	status, reply := readFieldErrors(t, h.DoRaw(http.MethodPost, base+"/stacks", stepMap{"templateId": mixedCopyTpl.ID}, nil))
 	if status != http.StatusUnprocessableEntity || reply.Error.Code != httpx.ErrCodeValidationFailed {
 		t.Fatalf("host-action with one bare host expected 422, got %d %+v", status, reply)
 	}
-	if w05CountTable(t, db, `SELECT count(*) FROM exec_runs`) != runsBefore || w05CountTable(t, db, `SELECT count(*) FROM ops_basic_targets`) != targetsBefore {
-		t.Fatal("the refused host-action leaked exec_runs or ops_basic_targets")
+	if w05CountTable(t, db, `SELECT count(*) FROM exec_runs`) != runsBefore || w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`) != targetsBefore {
+		t.Fatal("the refused host-action leaked exec_runs or ops_job_targets")
 	}
 
 	// Script and file steps name their hosts at run time: the step to the bare host fails, nothing is queued.
@@ -622,8 +622,8 @@ spec:
 			t.Fatalf("dispatch leaked raw SQL/driver error: %s", raw)
 		}
 	}
-	if w05CountTable(t, db, `SELECT count(*) FROM ops_basic_targets`) != targetsBefore {
-		t.Fatal("steps to a host without an agent queued ops_basic_targets")
+	if w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`) != targetsBefore {
+		t.Fatal("steps to a host without an agent queued ops_job_targets")
 	}
 
 	// 2. A target that lost its node never counts as success:
@@ -660,7 +660,7 @@ spec:
 	hTamper.API(http.MethodPost, tBase+"/stacks", stepMap{"templateId": tCopyTpl.ID}, http.StatusAccepted, &tStack)
 	// A row marked successful for a node that is not the one it was given to is
 	// refused by hostaction.Query and never counts as success.
-	writeFixture(t, tDB, `UPDATE ops_basic_targets SET node_id='other', status='success', finished_at=now(), receipt='{"success":true,"message":"spoofed"}' WHERE node_name='t-node-1'`)
+	writeFixture(t, tDB, `UPDATE ops_job_targets SET node_id='other', status='success', finished_at=now(), receipt='{"success":true,"message":"spoofed"}' WHERE node_name='t-node-1'`)
 	tFinal := w05WaitStack(t, hTamper, tBase, tStack.ID, 10*time.Second)
 	if tFinal.Status != execution.StatusFailed {
 		t.Fatalf("tampered host-action expected failed, got %s", tFinal.Status)
@@ -696,10 +696,10 @@ spec:
 		}},
 	}, http.StatusCreated, &n2CopyTpl)
 
-	// 3C-1. CMDB retired host must block script, sendFile, AND host-action (zero new ops_basic_targets).
+	// 3C-1. CMDB retired host must block script, sendFile, AND host-action (zero new ops_job_targets).
 	retired := testkit.SeedHost(t, db, node2, h.Agents[1].Address)
 	writeFixture(t, db, `UPDATE cmdb_hosts SET lifecycle='retired',retired_at=now() WHERE id=$1`, retired)
-	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_basic_targets`)
+	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`)
 	// Host-action fails at admission (422).
 	stRetHA, _ := readFieldErrors(t, h.DoRaw(http.MethodPost, base+"/stacks", stepMap{"templateId": n2CopyTpl.ID}, nil))
 	if stRetHA != http.StatusUnprocessableEntity {
@@ -718,8 +718,8 @@ spec:
 			t.Fatalf("CMDB retired host %s expected Chinese retired message, got %s", tpl.Name, raw)
 		}
 	}
-	if w05CountTable(t, db, `SELECT count(*) FROM ops_basic_targets`) != targetsBefore {
-		t.Fatal("CMDB retired host dispatched ops_basic_targets")
+	if w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`) != targetsBefore {
+		t.Fatal("CMDB retired host dispatched ops_job_targets")
 	}
 	writeFixture(t, db, `DELETE FROM cmdb_hosts WHERE id=$1`, retired)
 
@@ -745,13 +745,13 @@ spec:
 		VALUES('w05-risk-root','platform','0','script_risk_patterns','脚本高危规则','true','true',1),
 		      ('w05-risk-rule-1','platform','script_risk_patterns','w05_block_token','禁止高危标记','W05_FORBIDDEN_DANGER_TOKEN','W05_FORBIDDEN_DANGER_TOKEN',10),
 		      ('w05-risk-rule-2','platform','script_risk_patterns','w05_block_copy','禁止复制路径','/srv/w05-src','/srv/w05-src',9)`)
-	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_basic_targets`)
+	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`)
 	// Host-action matching compiled script content blocked at admission (422).
 	stRiskHA, _ := readFieldErrors(t, h.DoRaw(http.MethodPost, base+"/stacks", stepMap{"templateId": n2CopyTpl.ID}, nil))
 	if stRiskHA != http.StatusUnprocessableEntity {
 		t.Fatalf("script_risk_patterns host-action expected 422, got %d", stRiskHA)
 	}
-	// script matching risk rule blocked at dispatch (0 ops_basic_targets).
+	// script matching risk rule blocked at dispatch (0 ops_job_targets).
 	var riskyStack deployapi.StackRecord
 	h.API(http.MethodPost, base+"/stacks", stepMap{"templateId": riskyTpl.ID}, http.StatusAccepted, &riskyStack)
 	riskyFinal := w05WaitStack(t, h, base, riskyStack.ID, 10*time.Second)
@@ -761,14 +761,14 @@ spec:
 	if raw, _ := json.Marshal(riskyFinal); !strings.Contains(string(raw), "风险规则") {
 		t.Fatalf("script_risk_patterns script expected Chinese risk rule error, got %s", raw)
 	}
-	if w05CountTable(t, db, `SELECT count(*) FROM ops_basic_targets`) != targetsBefore {
-		t.Fatal("script_risk_patterns dispatched ops_basic_targets")
+	if w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`) != targetsBefore {
+		t.Fatal("script_risk_patterns dispatched ops_job_targets")
 	}
 	writeFixture(t, db, `DELETE FROM config_dictionaries WHERE id IN ('w05-risk-root','w05-risk-rule-1','w05-risk-rule-2')`)
 
-	// 3C-4. Tampered ops_scripts content/sha256 mismatch fails closed in dispatchKernelHostScript with zero ops_basic_targets.
+	// 3C-4. Tampered ops_scripts content/sha256 mismatch fails closed in dispatchKernelHostScript with zero ops_job_targets.
 	writeFixture(t, db, `UPDATE ops_scripts SET content='#!/bin/sh\necho TAMPERED\n' WHERE id=$1`, baseScript.ID)
-	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_basic_targets`)
+	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`)
 	var tamperScriptStack deployapi.StackRecord
 	h.API(http.MethodPost, base+"/stacks", stepMap{"templateId": n2ScriptTpl.ID}, http.StatusAccepted, &tamperScriptStack)
 	tamperScriptFinal := w05WaitStack(t, h, base, tamperScriptStack.ID, 10*time.Second)
@@ -778,8 +778,8 @@ spec:
 	if raw, _ := json.Marshal(tamperScriptFinal); !strings.Contains(string(raw), "摘要不一致") {
 		t.Fatalf("tampered ops_scripts expected digest mismatch error, got %s", raw)
 	}
-	if w05CountTable(t, db, `SELECT count(*) FROM ops_basic_targets`) != targetsBefore {
-		t.Fatal("tampered ops_scripts dispatched ops_basic_targets")
+	if w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`) != targetsBefore {
+		t.Fatal("tampered ops_scripts dispatched ops_job_targets")
 	}
-	t.Log("W05 Part 3C passed: CMDB retired host, duplicate active node_agents, script_risk_patterns, and ops_scripts digest tamper all fail closed across script/sendFile/hostaction with zero ops_basic_targets")
+	t.Log("W05 Part 3C passed: CMDB retired host, duplicate active node_agents, script_risk_patterns, and ops_scripts digest tamper all fail closed across script/sendFile/hostaction with zero ops_job_targets")
 }

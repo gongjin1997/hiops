@@ -288,8 +288,7 @@ func b1OpsJobCounts(t *testing.T, envDB *sql.DB) string {
 	var s string
 	err := envDB.QueryRow(`SELECT jsonb_build_array(
 		(SELECT count(*) FROM ops_jobs),
-		(SELECT count(*) FROM ops_basic_jobs),
-		(SELECT count(*) FROM ops_basic_targets))::text`).Scan(&s)
+		(SELECT count(*) FROM ops_job_targets))::text`).Scan(&s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -785,10 +784,10 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 		{"fail", `{"success":false,"exitCode":1.5}`, false},
 	} {
 		if badCase.setNull {
-			b1ExecSQL(t, envDB, `UPDATE ops_basic_targets SET status=$1, receipt=NULL WHERE job=$2 AND node_name='node-a'`,
+			b1ExecSQL(t, envDB, `UPDATE ops_job_targets SET status=$1, receipt=NULL WHERE job=$2 AND node_name='node-a'`,
 				badCase.rawStatus, run2.JobID)
 		} else {
-			b1ExecSQL(t, envDB, `UPDATE ops_basic_targets SET status=$1, receipt=$2::jsonb WHERE job=$3 AND node_name='node-a'`,
+			b1ExecSQL(t, envDB, `UPDATE ops_job_targets SET status=$1, receipt=$2::jsonb WHERE job=$3 AND node_name='node-a'`,
 				badCase.rawStatus, badCase.receipt, run2.JobID)
 		}
 		var jBad stackops.StackCommandJob
@@ -800,7 +799,7 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 	}
 
 	// 3c. Natural deadline expiry (timeoutSeconds=1) -> status="timeout", exitCode=nil, safe timeout diagnostic;
-	// tampering with ops_basic_jobs.deadline breaks fingerprint proof -> 404 fail-closed.
+	// tampering with ops_jobs.deadline breaks fingerprint proof -> 404 fail-closed.
 	var run3 stackops.DeployStackOpsCommandRunResponse
 	shortRunPath := envBase + "/stacks/" + stack1.ID + "/ops/commands/cmd-short/run"
 	h.API(http.MethodPost, shortRunPath, b1Map{"expectedBinding": opsView.CommandBinding}, http.StatusOK, &run3)
@@ -813,7 +812,7 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 		t.Fatalf("expired job3 timeout projection mismatch: %+v", j3)
 	}
 	// Tampering deadline in DB must invalidate fingerprint proof -> 404.
-	b1ExecSQL(t, envDB, `UPDATE ops_basic_jobs SET deadline=deadline - interval '10 seconds' WHERE job=$1`, run3.JobID)
+	b1ExecSQL(t, envDB, `UPDATE ops_jobs SET deadline=deadline - interval '10 seconds' WHERE id=$1`, run3.JobID)
 	if codeTamper, _, _ := b1ReadRaw(t, h.DoRaw(http.MethodGet, job3URL, nil, nil)); codeTamper != http.StatusNotFound {
 		t.Fatalf("tampered deadline job read got HTTP %d, want 404", codeTamper)
 	}
@@ -927,7 +926,7 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 	}
 
 	// 6. The node of one member is no longer registered here: the whole group is refused.
-	b1ExecSQL(t, envDB, `UPDATE ops_basic_targets b SET node_id='gone'
+	b1ExecSQL(t, envDB, `UPDATE ops_job_targets b SET node_id='gone'
 		FROM exec_targets t WHERE t.run_id=$1 AND t.target_key='node-b' AND t.external_ref='basic:'||$2||':'||b.id`,
 		stack2.ExecutionRunID, h.EnvID)
 	var opsMixed b1OpsView

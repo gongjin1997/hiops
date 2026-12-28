@@ -125,7 +125,7 @@ func newFixture(t *testing.T, mode string) *fixture {
 	registerName(t, admin)
 	t.Cleanup(func() {
 		var clean bool
-		err := admin.EnvDB().QueryRow(`SELECT NOT EXISTS(SELECT FROM deploy_stacks) AND NOT EXISTS(SELECT FROM exec_runs) AND NOT EXISTS(SELECT FROM ops_basic_jobs)`).Scan(&clean)
+		err := admin.EnvDB().QueryRow(`SELECT NOT EXISTS(SELECT FROM deploy_stacks) AND NOT EXISTS(SELECT FROM exec_runs) AND NOT EXISTS(SELECT FROM ops_jobs)`).Scan(&clean)
 		if err != nil || !clean {
 			t.Error("unexpected execution state")
 		}

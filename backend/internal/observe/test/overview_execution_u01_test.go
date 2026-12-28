@@ -179,10 +179,8 @@ func u01SeedDeliveryProject(t *testing.T, db *sql.DB, envID, projID, status, exe
 func u01SeedKernelOpsSubJob(t *testing.T, envDB *sql.DB, envID, jobID, runID, status string, at time.Time) {
 	t.Helper()
 	ts := at.UTC()
-	if _, err := envDB.Exec(`INSERT INTO ops_jobs(
- job_oid, job_name, appid, job_group, status, content, timeout, apply_type, four_name,
- created_by, last_updated_by, created_date, last_updated_date, start_time
-) VALUES($1,$2,$3,'runscript',$4,'{}',60,1,$5,'execution-kernel','execution-kernel',$6,$6,$6)`,
+	if _, err := envDB.Exec(`INSERT INTO ops_jobs(id,name,app_id,kind,status,parameters,requester,run_id,fingerprint,started_at,deadline,finished_at)
+VALUES($1,$2,$3,'runscript',$4,'{}','execution-kernel',$5,$1,$6,$6,$6)`,
 		jobID, "kernel:"+jobID, envID, status, runID, ts); err != nil {
 		t.Fatalf("seed kernel ops_jobs %s: %v", jobID, err)
 	}
@@ -382,8 +380,8 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 		u01SeedExecRun(t, h.DB, envBeta, "u01-beta-ops-fail", execution.KindOpsJob, "", execution.StatusFailed, ts)
 
 		// envGamma: env-scoped standalone tables must never leak into envAlpha or envBeta.
-		if _, err := envDBGamma.Exec(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES('u01-gamma-ops','他环境作业',$1,'runscript','fail','{}',60,0,'initial-admin','initial-admin',$2,$2,$2)`, envGamma, ts); err != nil {
+		if _, err := envDBGamma.Exec(`INSERT INTO ops_jobs(id,name,app_id,kind,status,parameters,requester,fingerprint,started_at,deadline,finished_at)
+ VALUES('u01-gamma-ops','他环境作业',$1,'runscript','fail','{}','initial-admin','gamma',$2,$2,$2)`, envGamma, ts); err != nil {
 			t.Fatalf("seed gamma ops_jobs: %v", err)
 		}
 
@@ -523,9 +521,9 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 		utcToday := u01DBTodayDate(t, h.DB, "UTC")
 		ts := utcToday.AddDate(0, 0, -1).Add(12 * time.Hour)
 		dayKey := ts.Format("2006-01-02")
-		if _, err := envDB.Exec(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time) VALUES
- ('u01-ops-ok','堆栈运维:重启',$1,'runscript','success','{}',60,0,'initial-admin','initial-admin',$2,$2,$2),
- ('u01-ops-fail','堆栈运维:巡检',$1,'runscript','fail','{}',60,0,'initial-admin','initial-admin',$2,$2,$2)`, envID, ts); err != nil {
+		if _, err := envDB.Exec(`INSERT INTO ops_jobs(id,name,app_id,kind,status,parameters,requester,fingerprint,started_at,deadline,finished_at) VALUES
+ ('u01-ops-ok','堆栈运维:重启',$1,'runscript','success','{}','initial-admin','ok',$2,$2,$2),
+ ('u01-ops-fail','堆栈运维:巡检',$1,'runscript','fail','{}','initial-admin','fail',$2,$2,$2)`, envID, ts); err != nil {
 			t.Fatalf("seed standalone ops_jobs: %v", err)
 		}
 
@@ -606,9 +604,9 @@ func u01CollectWithReceipt(t *testing.T, h *sampleproduct.ClusterHarness, envID 
 		t.Fatal("target or receipt mismatch")
 	}
 	var linked bool
-	if err := envDB.QueryRow(`SELECT count(*)=1 AND bool_and(o.created_by='execution-kernel' AND t.id=$2 AND t.node_id=$3 AND t.status='success'
+	if err := envDB.QueryRow(`SELECT count(*)=1 AND bool_and(j.kind='pushfile' AND t.id=$2 AND t.node_id=$3 AND t.status='success'
  AND t.finished_at IS NOT NULL AND t.receipt->>'sha256'=$4 AND t.receipt->>'fileUser'=$5 AND j.payload IS NULL AND j.parameters->>'archivePin'<>'' AND j.requester=$6)
- FROM ops_jobs o JOIN ops_basic_jobs j ON j.job=o.job_oid JOIN ops_basic_targets t ON t.job=j.job WHERE o.four_name=$1`, run.ID, target.ID, node.NodeID, output.SHA256, account, run.Actor).Scan(&linked); err != nil || !linked {
+ FROM ops_jobs j JOIN ops_job_targets t ON t.job=j.id WHERE j.run_id=$1`, run.ID, target.ID, node.NodeID, output.SHA256, account, run.Actor).Scan(&linked); err != nil || !linked {
 		t.Fatal("missing kernel transport or live node receipt")
 	}
 	response := local.DoRaw("GET", url, nil, nil)
