@@ -191,7 +191,7 @@ func TestVersionImportG05FieldErrorsZeroWriteAndNormalImportPostgres(t *testing.
 	if got := sendRawWithAuth(t, platformImportPath, `{"manifestRelPath":"`+validV2Path+`"}`, false); got != http.StatusUnauthorized {
 		t.Fatalf("platform unauthenticated status=%d want 401", got)
 	}
-	viewer, _ := n06Account(t, h, "g05-import-viewer", h.EnvID, "viewer")
+	viewer, _ := n06Account(t, h, "g05-import-viewer", h.EnvID, "read")
 	if resp := viewer.h.DoRaw(http.MethodPost, platformImportPath, map[string]any{
 		"manifestRelPath": "../escape/manifest-v2.json",
 		"publicKeyBase64": "not-base64!!!",

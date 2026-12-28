@@ -132,7 +132,7 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndReplayPostgres(t *testing.T) {
 
 	h := srv.Handler(nil)
 	admin := loginOpsUser(t, h, "admin", adminPass)
-	viewer := createOpsMember(t, h, admin, "main", "ops-g05-viewer", "只读成员", "ViewerPass!2026", "viewer")
+	viewer := createOpsMember(t, h, admin, "main", "ops-g05-viewer", "只读成员", "ViewerPass!2026", "read")
 
 	const (
 		secretContent = "G05-SECRET-FILE-CONTENT-DO-NOT-ECHO"
@@ -461,7 +461,7 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = srv.Close() })
 	admin := loginOpsUser(t, srv.Handler(nil), "admin", pass)
-	viewer := createOpsMember(t, srv.Handler(nil), admin, "main", "ops-form-read", "只读成员", "ReadOnly-Form!27", "viewer")
+	viewer := createOpsMember(t, srv.Handler(nil), admin, "main", "ops-form-read", "只读成员", "ReadOnly-Form!27", "read")
 	iam := srv.IAMService()
 	routes := httpx.NewRouteRegistry(iam.AuthorizeMiddleware)
 	routes.SetIdempotency(db, httpx.DefaultIdempotencyTTL, func(r *http.Request) string { a, _ := iam.SessionActor(r); return a.ID })

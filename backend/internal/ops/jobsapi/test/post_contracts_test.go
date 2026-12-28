@@ -270,7 +270,7 @@ func TestOpsPostContractsAndAdmissionPostgres(t *testing.T) {
 
 	h := srv.Handler(nil)
 	admin := loginOpsUser(t, h, "admin", adminPass)
-	viewer := createOpsMember(t, h, admin, "main", "ops-post-viewer", "只读成员", "ViewerPass!2026", "viewer")
+	viewer := createOpsMember(t, h, admin, "main", "ops-post-viewer", "只读成员", "ViewerPass!2026", "read")
 
 	// 1. Runtime /api/v1/openapi.json matches offline CollectOpenAPIDocument() byte-for-byte and satisfies G01 contracts.
 	runtimeRaw := doOpsJSON(t, h, http.MethodGet, "/api/v1/openapi.json", nil, admin, nil, http.StatusOK, nil)
