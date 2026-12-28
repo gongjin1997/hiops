@@ -250,7 +250,7 @@ func TestB24P520GuardPendingRollout(t *testing.T) {
 // A successful PATCH followed by a failed storage write must be recoverable
 // through Query. Sending the manifest again is a second external action.
 func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
-	for _, kind := range []string{execution.KindContainerDeploy, execution.KindDeliveryPlan} {
+	for _, kind := range []string{execution.KindTemplate, execution.KindDeliveryPlan} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
 			fake := newFakeK8sServer("test-only")

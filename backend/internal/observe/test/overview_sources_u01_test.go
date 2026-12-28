@@ -114,11 +114,11 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 
 	t.Run("IndependentKindsAndParentIDs", func(t *testing.T) {
 		env, _ := u01CreateEnv(t, h, "u01-kinds")
-		for _, kind := range []string{execution.KindWorkflow, "service_check", execution.KindRelease, execution.KindDeliveryVerify, execution.KindContainerDeploy} {
+		for _, kind := range []string{execution.KindTemplate, execution.KindOpsJob, execution.KindDeliveryVerify, execution.KindDeliveryPlan} {
 			u01SeedExecRun(t, h.DB, env, "run-"+kind, kind, "same-source", "succeeded", when)
 			u01SeedExecRun(t, h.DB, env, "child-"+kind, kind, "same-source", "failed", when)
 		}
-		u01Exec(t, h.DB, `UPDATE exec_runs SET parent_run_id='run-workflow' WHERE environment_id=$1 AND id LIKE 'child-%'`, env)
+		u01Exec(t, h.DB, `UPDATE exec_runs SET parent_run_id='run-template' WHERE environment_id=$1 AND id LIKE 'child-%'`, env)
 		u01SeedRelease(t, h.DB, env, "old-release", "failed", "", when.AddDate(0, 0, -16))
 		u01SeedRelease(t, h.DB, env, "queued-rel", "queued", "", when)
 		u01SeedRelease(t, h.DB, env, "done-rel", "succeeded", "", when)
@@ -126,7 +126,7 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 			u01SeedExecRun(t, h.DB, env, "status-"+status, execution.KindDeliveryPlan, "proj", status, when)
 		}
 		ov, _ := u01GetOverview(t, h, env, "")
-		u01AssertDay(t, "independent kernel executions", u01DayIndex(ov.Days), when.Format(time.DateOnly), 13, 6, 0)
+		u01AssertDay(t, "independent kernel executions", u01DayIndex(ov.Days), when.Format(time.DateOnly), 12, 5, 0)
 		if ov.Total != 3 || ov.Active != 1 {
 			t.Errorf("top-level release counters changed: total=%d active=%d", ov.Total, ov.Active)
 		}
@@ -134,10 +134,10 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 
 	t.Run("LinkedChildrenAcrossDaysAndWarning", func(t *testing.T) {
 		env, _ := u01CreateEnv(t, h, "u01-parents")
-		u01SeedExecRun(t, h.DB, env, "outer", execution.KindWorkflow, "tpl", execution.StatusSucceededWithWarnings, when)
+		u01SeedExecRun(t, h.DB, env, "outer", execution.KindTemplate, "tpl", execution.StatusSucceededWithWarnings, when)
 		for i, stamp := range []time.Time{when, when.AddDate(0, 0, -15)} {
-			id := fmt.Sprintf("sub-release-%d", i)
-			u01SeedExecRun(t, h.DB, env, id, execution.KindRelease, "", "failed", stamp)
+			id := fmt.Sprintf("sub-job-%d", i)
+			u01SeedExecRun(t, h.DB, env, id, execution.KindOpsJob, "", "failed", stamp)
 			u01Exec(t, h.DB, `UPDATE exec_runs SET parent_run_id='outer' WHERE id=$1`, id)
 		}
 		u01SeedRelease(t, h.DB, env, "direct-release", "succeeded", "", when)

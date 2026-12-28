@@ -122,7 +122,7 @@ func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
 	input := rolloutInput(t, h, manifestV1)
 	start := func() execution.Run {
 		t.Helper()
-		run, err := svc.CreateRun(ctx, execution.CreateRunRequest{EnvID: h.EnvID, Kind: execution.KindContainerDeploy, Steps: []execution.StepSpec{{Key: "web-a", ExecutorType: "containerDeploy", Input: input}}})
+		run, err := svc.CreateRun(ctx, execution.CreateRunRequest{EnvID: h.EnvID, Kind: execution.KindTemplate, Steps: []execution.StepSpec{{Key: "web-a", ExecutorType: "containerDeploy", Input: input}}})
 		if err != nil {
 			t.Fatal(err)
 		}

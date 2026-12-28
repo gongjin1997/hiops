@@ -195,12 +195,20 @@ SELECT 'job-'||lpad(n::text,4,'0'),'bulk','app','runscript','fail','{}','initial
 		env, _ := u01CreateEnv(t, h, "n02-selected")
 		u01SeedExecRun(t, h.DB, env, "verify", execution.KindDeliveryVerify, "project", "failed", at)
 		u01SeedExecRun(t, h.DB, env, "plan", execution.KindDeliveryPlan, "project", "succeeded", at)
-		u01SeedExecRun(t, h.DB, env, "container", execution.KindContainerDeploy, "", "succeeded", at)
-		u01SeedExecRun(t, h.DB, env, "custom", "service_check", "", "failed", at)
+		u01SeedExecRun(t, h.DB, env, "container", execution.KindTemplate, "", "succeeded", at)
+		u01SeedExecRun(t, h.DB, env, "custom", execution.KindOpsJob, "", "failed", at)
 		u01SeedRelease(t, h.DB, env, "manual-rel", "failed", "", at)
 		n02IDs(t, n02List(t, h, env, "type=delivery_plan"), "plan", "verify")
 		n02IDs(t, n02List(t, h, env, "type=ops_job,release"), "custom", "manual-rel")
 		n02IDs(t, n02List(t, h, env, "type=deploy_stack,delivery_plan&status=succeeded"), "container", "plan")
+		// 模糊匹配按字面量处理 % 和 _，计数与返回的分页应用同一组条件。
+		u01Exec(t, h.DB, `UPDATE exec_runs SET name='账单 Beta_5%' WHERE id='verify' AND environment_id=$1`, env)
+		u01Exec(t, h.DB, `UPDATE exec_runs SET name='账单 Beta-50' WHERE id='plan' AND environment_id=$1`, env)
+		n02IDs(t, n02List(t, h, env, "q="+url.QueryEscape("bETA_5%")), "verify")
+		p := n02List(t, h, env, "type=delivery_plan&object="+url.QueryEscape("账单")+"&limit=1&offset=1")
+		if p.Total != 2 || p.CountsByType["delivery_plan"] != 2 || len(p.Items) != 1 || p.Items[0].ID != "plan" {
+			t.Fatalf("筛选后翻页不一致 %+v", p)
+		}
 	})
 
 	t.Run("SourceReadErrors", func(t *testing.T) {
@@ -221,7 +229,12 @@ SELECT 'job-'||lpad(n::text,4,'0'),'bulk','app','runscript','fail','{}','initial
 		u01Exec(t, h.DB, `ALTER TABLE exec_runs RENAME COLUMN parent_run_id TO unavailable`)
 		res = h.DoRaw("GET", path, nil, nil)
 		res.Body.Close()
+		filtered = h.DoRaw("GET", path+"&type=release,workflow_run", nil, nil)
+		filtered.Body.Close()
 		u01Exec(t, h.DB, `ALTER TABLE exec_runs RENAME COLUMN unavailable TO parent_run_id`)
+		if filtered.StatusCode != 200 {
+			t.Errorf("发布与编排不应读取内核表，实际 HTTP %d", filtered.StatusCode)
+		}
 		if res.StatusCode != 500 {
 			t.Errorf("kernel read error got HTTP %d", res.StatusCode)
 		}

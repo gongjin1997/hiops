@@ -1,19 +1,14 @@
 package executions
 
 import (
-	"container/heap"
-	"context"
 	"database/sql"
 	"errors"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"hiops/internal/environment"
-	"hiops/internal/execution"
-	"hiops/internal/flow"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
@@ -25,9 +20,8 @@ type Service struct {
 	DB     *sql.DB
 	Routes *httpx.RouteRegistry
 
-	ProjectAuth   func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	ReadJobDetail func(context.Context, *sql.Tx, string) (execution.RecordDetail, error)
-	KernelEvents  func(w http.ResponseWriter, r *http.Request, project, runID string)
+	ProjectAuth  func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	KernelEvents func(w http.ResponseWriter, r *http.Request, project, runID string)
 }
 
 const (
@@ -59,17 +53,6 @@ var validExecutionStatuses = map[string]bool{
 	"failed":                  true,
 	"skipped":                 true,
 	"cancelled":               true,
-}
-
-// 运维作业和检查各有自己的结果值。排队、待执行、待配置、终止中保留各自的含义。
-func NormalizeExecutionStatus(raw string) string {
-	switch raw {
-	case "success", "passed":
-		return execution.StatusSucceeded
-	case "fail", "timeout":
-		return execution.StatusFailed
-	}
-	return raw
 }
 
 type ExecutionRecordPage struct {
@@ -119,31 +102,19 @@ func executionBound(raw string, endOfDay bool, loc *time.Location) (*time.Time, 
 	return &t, err
 }
 
-func executionFilter[T any](raw string, choices map[string]T) (map[string]bool, bool) {
+func executionFilter[T any](raw string, choices map[string]T) ([]string, bool) {
 	if raw == "" {
 		return nil, true
 	}
-	values := map[string]bool{}
+	var values []string
 	for v := range strings.SplitSeq(raw, ",") {
 		v = strings.TrimSpace(v)
 		if _, ok := choices[v]; !ok {
 			return nil, false
 		}
-		values[v] = true
+		values = append(values, v)
 	}
 	return values, true
-}
-
-func containsText(filter string, fields ...string) bool {
-	if filter == "" {
-		return true
-	}
-	for _, v := range fields {
-		if strings.Contains(strings.ToLower(v), filter) {
-			return true
-		}
-	}
-	return false
 }
 
 func (s Service) RegisterRoutes(m *http.ServeMux) {
@@ -161,7 +132,6 @@ func (s Service) RegisterRoutes(m *http.ServeMux) {
 			Type   string         `json:"type"`
 			Id     string         `json:"id"`
 			Status string         `json:"status"`
-			Family string         `json:"family,omitempty"`
 			Detail map[string]any `json:"detail"`
 		}{},
 		Permission: perm.PermOpsRecordRead,
@@ -169,31 +139,6 @@ func (s Service) RegisterRoutes(m *http.ServeMux) {
 		Tag:        "ops",
 		Summary:    "查询统一执行记录详情",
 	}, s.getUnifiedExecutionDetail)
-}
-
-// Keep only the newest offset+limit rows. Counts still see every independent
-// execution. DetailPath breaks ties between distinct sources with the same ID.
-type executionPage []ExecutionRecordView
-
-func (p executionPage) Len() int           { return len(p) }
-func (p executionPage) Swap(i, j int)      { p[i], p[j] = p[j], p[i] }
-func (p executionPage) Less(i, j int) bool { return earlier(p[i], p[j]) }
-func earlier(a, b ExecutionRecordView) bool {
-	if !a.StartedAt.Equal(b.StartedAt) {
-		return a.StartedAt.Before(b.StartedAt)
-	}
-	if a.ID != b.ID {
-		return a.ID < b.ID
-	}
-	return a.DetailPath < b.DetailPath
-}
-func (p *executionPage) Push(value any) { *p = append(*p, value.(ExecutionRecordView)) }
-func (p *executionPage) Pop() any {
-	i := len(*p) - 1
-	row := (*p)[i]
-	(*p)[i] = ExecutionRecordView{}
-	*p = (*p)[:i]
-	return row
 }
 
 func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
@@ -239,8 +184,6 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	objectFilter := strings.ToLower(strings.TrimSpace(q.Get("object")))
-	keyword := strings.ToLower(strings.TrimSpace(q.Get("q")))
 	host := strings.TrimSpace(q.Get("host"))
 
 	limit := 50
@@ -263,12 +206,14 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 数据库时间精确到微秒，将两端都包含的查询区间转成左闭右开。
-	window := execution.TrendWindow{EnvID: project, WithDetails: true, Until: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}
+	selection := recordQuery{env: project, types: selectedTypes, statuses: selectedStatuses,
+		object: strings.TrimSpace(q.Get("object")), keyword: strings.TrimSpace(q.Get("q")),
+		until: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}
 	if fromTime != nil {
-		window.From = fromTime.Add(time.Microsecond - time.Nanosecond).Truncate(time.Microsecond)
+		selection.from = fromTime.Add(time.Microsecond - time.Nanosecond).Truncate(time.Microsecond)
 	}
 	if toTime != nil {
-		window.Until = toTime.Truncate(time.Microsecond).Add(time.Microsecond)
+		selection.until = toTime.Truncate(time.Microsecond).Add(time.Microsecond)
 	}
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -277,7 +222,6 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	selection := recordSelection{types: selectedTypes}
 	if host != "" {
 		var found bool
 		if selection.host, found, err = s.Trends.hostRuns(ctx, tx, project, host); err != nil {
@@ -289,29 +233,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	filtered := make(executionPage, 0, limit)
-	total := 0
-	countsByType := make(map[string]int, len(validExecutionTypes))
-	for typ := range validExecutionTypes {
-		countsByType[typ] = 0
-	}
-	err = s.Trends.visitIndependent(ctx, tx, window, selection, func(it ExecutionRecordView) {
-		if selectedStatuses != nil && !selectedStatuses[it.Status] {
-			return
-		}
-		if !containsText(objectFilter, it.ID, it.Name, it.Object) || !containsText(keyword, it.ID, it.Name, it.Object, it.Actor, it.Summary) {
-			return
-		}
-		countsByType[it.Type]++
-		total++
-		// 满页后只替换旧记录，避免每行都分配一次入堆和出堆对象。用减法防止偏移量溢出。
-		if len(filtered)-offset < limit {
-			heap.Push(&filtered, it)
-		} else if earlier(filtered[0], it) {
-			filtered[0] = it
-			heap.Fix(&filtered, 0)
-		}
-	})
+	page, err := s.Trends.page(ctx, tx, selection, limit, offset)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
@@ -321,12 +243,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sort.Sort(sort.Reverse(filtered))
-	page := filtered[min(offset, len(filtered)):]
-
-	httpx.WriteJSON(w, http.StatusOK, ExecutionRecordPage{
-		Items: page, Total: total, Limit: limit, Offset: offset, CountsByType: countsByType,
-	})
+	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
 func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Request) {
@@ -357,13 +274,13 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	defer tx.Rollback()
-	var detail execution.RecordDetail
+	var detail recordDetail
 	if execType == ExecTypeWorkflowRun {
-		detail, err = flow.ReadExecutionDetailTx(ctx, tx, project, id)
+		detail, err = readFlow(ctx, tx, project, id)
 	} else {
 		err = s.Trends.InEnvironment(ctx, tx, project, func() error {
 			var readErr error
-			detail, readErr = s.ReadJobDetail(ctx, tx, id)
+			detail, readErr = readJob(ctx, tx, id)
 			return readErr
 		})
 	}
@@ -380,11 +297,7 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		httpx.ReadError(w, r, err)
 		return
 	}
-	out := map[string]any{"type": execType, "id": id, "status": NormalizeExecutionStatus(detail.Status), "detail": detail.Fields}
-	if detail.Family != "" {
-		out["family"] = detail.Family
-	}
-	httpx.WriteJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"type": execType, "id": id, "status": detail.Status, "detail": detail.Fields})
 }
 
 func init() {

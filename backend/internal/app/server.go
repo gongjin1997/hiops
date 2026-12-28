@@ -629,9 +629,8 @@ func (s *Server) ObserveService() *observe.Service {
 	return &observe.Service{
 		PrecheckMaxAge: root.SiteService().EffectivePrecheckMaxAge,
 		Trends: executions.TrendService{
-			InEnvironment: root.roleEnvironmentSQL,
-			Jobs:          ops.VisitStandaloneJobsTx,
-			Checks:        observe.VisitCheckRunsTx,
+			InEnvironment:  root.roleEnvironmentSQL,
+			CheckJobPrefix: ops.ServiceCheckFingerprintPrefix,
 		},
 		DB:              s.DB,
 		OpenEnvDB:       root.OpenEnvironmentDB,
@@ -874,12 +873,11 @@ func (s *Server) buildHandler() http.Handler {
 		ProjectAuth:      iamSvc.Project,
 	}).RegisterRoutes(m)
 	executions.Service{
-		Trends:        observeSvc.Trends,
-		DB:            s.DB,
-		Routes:        s.routes,
-		ProjectAuth:   iamSvc.Project,
-		ReadJobDetail: ops.ReadJobDetailTx,
-		KernelEvents:  execSvc.ServeEventsSSE,
+		Trends:       observeSvc.Trends,
+		DB:           s.DB,
+		Routes:       s.routes,
+		ProjectAuth:  iamSvc.Project,
+		KernelEvents: execSvc.ServeEventsSSE,
 	}.RegisterRoutes(m)
 	ops.ScriptRegistryAPI{
 		Ops:         s.OpsService(),

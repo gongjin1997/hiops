@@ -17,7 +17,6 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/cmdb/hostref"
-	"hiops/internal/execution"
 	"hiops/internal/httpx"
 
 	"hiops/internal/iam/perm"
@@ -213,30 +212,9 @@ func (s *Service) SyncIncidents(ctx context.Context, p string) error {
 	if _, e = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "hiops:incident:"+p); e != nil {
 		return e
 	}
-	// Use the execution list's scoped job reader so transport jobs do not
-	// become separate alerts. Do not resolve incidents if the read failed.
-	var ids, names []string
-	jobsRead := false
-	if s.Trends.Jobs != nil && s.Trends.InEnvironment != nil {
-		var now time.Time
-		if e = tx.QueryRowContext(ctx, "SELECT now()").Scan(&now); e != nil {
-			return e
-		}
-		window := execution.TrendWindow{EnvID: p, From: now.Add(-7 * 24 * time.Hour), Until: now}
-		e = s.Trends.InEnvironment(ctx, tx, p, func() error {
-			return s.Trends.Jobs(ctx, tx, window, func(r execution.TrendRecord) {
-				if executions.NormalizeExecutionStatus(r.Status) == execution.StatusFailed {
-					ids = append(ids, r.ID)
-					names = append(names, r.Name)
-				}
-			})
-		})
-		if errors.Is(e, sql.ErrNoRows) {
-			ids, names = nil, nil
-		} else if e != nil {
-			return e
-		}
-		jobsRead = e == nil
+	ids, names, jobsRead, e := s.Trends.FailedJobsTx(ctx, tx, p)
+	if e != nil {
+		return e
 	}
 	// Maintenance pauses only node disconnect incidents. Do not alter heartbeat
 	// evidence, failed releases, failed jobs or service checks on the same host.

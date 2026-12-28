@@ -27,10 +27,7 @@ const categories = {
     release: 'plum',
     delivery_plan: 'blue',
     delivery_verify: 'olive',
-    workflow: 'ochre',
     workflow_run: 'ochre',
-    service_check: 'moss',
-    container_deploy: 'slate',
   },
   /** 告警从哪里来：和执行种类、对象种类同色 */
   alert: {

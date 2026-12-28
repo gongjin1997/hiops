@@ -133,12 +133,8 @@ export const ops = {
       kinds: {
         template: '部署堆栈',
         delivery_plan: '交付工程执行',
-        delivery_verify: '交付验收检查',
-        release: '发布',
-        workflow: '编排运行',
+        delivery_verify: '交付调测',
         ops_job: '运维作业',
-        service_check: '服务检查',
-        container_deploy: '容器部署',
       } as Record<string, string>,
       jobKinds: { script: '命令执行', sendFile: '文件分发', opsFileCollect: '文件收集' } as Record<
         string,
