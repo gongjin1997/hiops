@@ -1,5 +1,6 @@
 // 接口详情（页面设计「接口列表」，对象详情模式）：左栏对象面板，右栏四页签“概览”“授权”“监控”“测试”；测试请求用表格式键值输入（R1）。
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { DailyCallMetrics as DayMetrics, RuleMonitor } from '@/api/schema'
 import { hueOf } from '@/lib/kind'
 import { Link, useParams, useSearchParams } from '@/lib/router'
 
@@ -26,8 +27,6 @@ import {
   useGatewayRule,
   useGatewayRuleMonitor,
   useGatewayUpstreams,
-  type GatewayCallMetrics,
-  type GatewayRuleMonitor,
   type GatewayParameter,
   type GatewayRule,
 } from '../api'
@@ -414,7 +413,6 @@ function AuthTab({
   )
 }
 
-type DayMetrics = GatewayCallMetrics & { day: string }
 /** 补齐的天数上限（约十年）：地址里手写了极早的起点时，只画有调用的日子。 */
 const MAX_DAYS = 3660
 
@@ -423,7 +421,7 @@ const MAX_DAYS = 3660
  * 没调用的日子也占一格。日期在现场时区换算，和接口分组一致。
  */
 function trendDays(
-  m: GatewayRuleMonitor & { window: { from?: string; to?: string }; readAt: number },
+  m: RuleMonitor & { window: { from?: string; to?: string }; readAt: number },
 ): DayMetrics[] {
   if (!zoneId(m.timezone)) return m.trend
   const siteDay = (at: number) => (Number.isFinite(at) ? wallTime(at, m.timezone).slice(0, 10) : '')

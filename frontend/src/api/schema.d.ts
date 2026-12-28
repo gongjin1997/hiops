@@ -1645,6 +1645,19 @@ export interface GateViolation {
 
 export type GatewayInvokeJSON = { [key: string]: GatewayInvokeJSON } | GatewayInvokeJSON[] | string | number | boolean | null;
 
+export interface GatewayRuleDetail {
+  callerAppId: string;
+  envId: string;
+  rule: UnifiedRuleView;
+}
+
+export interface GatewayRuleList {
+  callerAppId: string;
+  envId: string;
+  items: UnifiedRuleView[];
+  total: number;
+}
+
 export interface GlobalParamImportRequest {
   items: GlobalParamInput[];
 }
@@ -3201,7 +3214,7 @@ export interface RuleMonitor {
   ruleId: string;
   successCount: number;
   timezone: string;
-  trend?: DailyCallMetrics[];
+  trend: DailyCallMetrics[];
 }
 
 export interface RuleSaveResult {
@@ -4189,6 +4202,35 @@ export interface UnifiedRouterView {
   name: string;
   updatedAt: string;
   urlType: string;
+}
+
+export interface UnifiedRuleView {
+  appId?: string;
+  appKey?: string;
+  authAppIds: string[];
+  createdAt: string;
+  createdBy?: string;
+  default: boolean;
+  description?: string;
+  enabled: boolean;
+  id: string;
+  isLimit: boolean;
+  method: string;
+  name: string;
+  needAuthorize: boolean;
+  parameters?: Parameter[];
+  path: string;
+  perDay: number;
+  perHour: number;
+  perMinute: number;
+  queryKeys: string[];
+  revision: number;
+  routerId?: string;
+  service?: string;
+  strictQueryKeys: boolean;
+  tags?: string[];
+  updatedAt: string;
+  updatedBy?: string;
 }
 
 export interface UpdateChannelRequest {

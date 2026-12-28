@@ -33,7 +33,7 @@ type RuleMonitor struct {
 	RuleID   string `json:"ruleId" label:"接口编号"`
 	Timezone string `json:"timezone" label:"现场时区"`
 	CallMetrics
-	Trend []DailyCallMetrics `json:"trend" label:"每日趋势"`
+	Trend []DailyCallMetrics `json:"trend" required:"true" label:"每日趋势"`
 }
 
 func (s *NativeService) monitorLocation(ctx context.Context) (*time.Location, error) {
@@ -98,7 +98,7 @@ func (s *NativeService) getRuleMonitor(w http.ResponseWriter, r *http.Request) {
 			return sql.ErrNoRows
 		}
 		var queryErr error
-		result, queryErr = loadRuleMonitor(ctx, tx, id, loc.String(), from, to, nil)
+		result, queryErr = loadRuleMonitor(ctx, tx, id, loc.String(), from, to)
 		return queryErr
 	})
 	if errors.Is(err, ErrEnvNotInitialized) || errors.Is(err, sql.ErrNoRows) {
@@ -116,8 +116,7 @@ func (s *NativeService) getRuleMonitor(w http.ResponseWriter, r *http.Request) {
 // Use the same created_at interval and rule as GET /calls. Delivery of a
 // response by the proxy may mark an HTTP error as outcome=success. Grouping
 // sets compute the overall mean directly, without averaging daily means.
-// For the fixed charts, discard old day buckets only after computing totals.
-func loadRuleMonitor(ctx context.Context, tx *sql.Tx, id, zone string, from, to *time.Time, chartStart *time.Time) (RuleMonitor, error) {
+func loadRuleMonitor(ctx context.Context, tx *sql.Tx, id, zone string, from, to *time.Time) (RuleMonitor, error) {
 	result := RuleMonitor{RuleID: id, Timezone: zone, Trend: []DailyCallMetrics{}}
 	rows, err := tx.QueryContext(ctx, `
  WITH calls AS (
@@ -133,8 +132,7 @@ func loadRuleMonitor(ctx context.Context, tx *sql.Tx, id, zone string, from, to 
   count(*) FILTER (WHERE elapsed_ms>=0),avg(elapsed_ms) FILTER (WHERE elapsed_ms>=0)
  FROM calls
  GROUP BY GROUPING SETS ((day),())
- HAVING grouping(day)=1 OR $5::timestamptz IS NULL OR day>=($5 AT TIME ZONE $2)::date
- ORDER BY day`, id, zone, from, to, chartStart)
+ ORDER BY day`, id, zone, from, to)
 	if err != nil {
 		return result, err
 	}
@@ -152,30 +150,4 @@ func loadRuleMonitor(ctx context.Context, tx *sql.Tx, id, zone string, from, to 
 		}
 	}
 	return result, rows.Err()
-}
-
-func ruleHistory(ctx context.Context, tx *sql.Tx, id string, today time.Time) (*MonitorStats, error) {
-	start := time.Date(today.Year(), today.Month()-11, 1, 0, 0, 0, 0, today.Location())
-	totals, err := loadRuleMonitor(ctx, tx, id, today.Location().String(), nil, nil, &start)
-	if err != nil {
-		return nil, err
-	}
-	stats := newMonitorStats(today)
-	stats.HistoryCount = totals.CallCount
-	stats.HistorySuccessCount = totals.SuccessCount
-	for _, bucket := range totals.Trend {
-		date := strings.ReplaceAll(bucket.Day, "-", "")
-		if date == today.Format("20060102") {
-			stats.TodayCount = bucket.CallCount
-			stats.SuccessCount = bucket.SuccessCount
-		}
-		if _, ok := stats.SevenDayChart.counts[date]; ok {
-			stats.SevenDayChart.add(date, bucket.CallCount)
-		}
-		month := date[:6] + "01"
-		if _, ok := stats.OneYearChart.counts[month]; ok {
-			stats.OneYearChart.add(month, bucket.CallCount)
-		}
-	}
-	return stats, nil
 }

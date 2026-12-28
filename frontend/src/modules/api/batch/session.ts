@@ -1,9 +1,10 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query'
-import { boundCaller, callerOptions, type CallerBinding } from '../caller'
+import { boundCaller, callerOptions } from '../caller'
+import type { GatewayRuleList } from '@/api/schema'
 import { authKeys, type Me, type Navigation } from '@/lib/auth'
 import { api, type Query } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
-import { gatewayKeys, type GatewayRule } from '../api'
+import { gatewayKeys } from '../api'
 import { labels } from '../tags/value'
 import { validate, type Receipt, type payload } from './model'
 import L from './messages.json'
@@ -48,17 +49,14 @@ export async function verify(s: Session, signal: AbortSignal) {
 }
 
 export async function readRules(s: Session, signal: AbortSignal, query?: Query) {
-  const result = await api.get<CallerBinding & { items: GatewayRule[]; total: number }>(
-    envApi(s.env, '/gateway/rules'),
-    {
-      query,
-      signal,
-      expectedStatus: 200,
-      get skipAuthRedirect() {
-        return signal.aborted
-      },
+  const result = await api.get<GatewayRuleList>(envApi(s.env, '/gateway/rules'), {
+    query,
+    signal,
+    expectedStatus: 200,
+    get skipAuthRedirect() {
+      return signal.aborted
     },
-  )
+  })
   if (result?.envId !== undefined && result.envId !== s.env) throw new Error(L.invalid)
   validate(result)
   result.items.forEach((row) => labels(row.tags))

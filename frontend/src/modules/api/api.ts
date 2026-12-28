@@ -1,11 +1,19 @@
-// 接口管理分组的接口封装（只调用 /api/v1；类型严格对照 backend/internal/gateway/{native_gateway,upstreams,monitor,store}.go）。
+// 接口管理使用公开接口生成的参数、规则、列表和统计类型。
 import { useQuery } from '@tanstack/react-query'
-import type { NativeRuleInput, Parameter, RuleAuthInput, RuleAuthResult } from '@/api/schema'
+import type {
+  NativeRuleInput,
+  Parameter,
+  RuleAuthInput,
+  RuleAuthResult,
+  UnifiedRuleView,
+  RuleMonitor,
+  GatewayRuleList,
+  GatewayRuleDetail,
+} from '@/api/schema'
 import { api, enc, requestRaw, type Query } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
 import { currentSiteTimezone } from '@/lib/format/site'
 import { rangeToQuery } from '@/kit'
-import type { CallerBinding } from './caller'
 import M from './gatewayMessages.json'
 
 /** 转发到上游的调用在响应头里带调用记录编号（backend/internal/httpx 的 CanonicalCallIDHeader）；平台直接拒绝的请求没有。 */
@@ -13,62 +21,9 @@ export const CALL_ID_HEADER = 'X-HiOPS-Call-ID'
 
 export type GatewayParameter = Parameter
 
-export interface GatewayRule {
-  id: string
-  name: string
-  appId?: string
-  appKey?: string
-  service?: string
-  routerId?: string
-  method: string
-  path: string
-  tags?: string[]
-  queryKeys?: string[]
-  strictQueryKeys?: boolean
-  parameters?: GatewayParameter[]
-  description?: string
-  isLimit: boolean
-  perMinute: number
-  perHour: number
-  perDay: number
-  needAuthorize: boolean
-  authAppIds: string[]
-  enabled: boolean
-  default: boolean
-  revision: number
-  createdBy?: string
-  updatedBy?: string
-  createdAt: string
-  updatedAt: string
-}
+export type GatewayRule = UnifiedRuleView
 
 export type GatewayRuleInput = NativeRuleInput
-
-export interface GatewayMonitorStats {
-  historyCount: number
-  historySuccessCount: number
-  todayCount: number
-  successCount: number
-  sevenDayChartPara?: Record<string, number>
-  oneYearChartPara?: Record<string, number>
-}
-
-/** 调用统计（backend/internal/gateway/rule_monitor.go 的 CallMetrics）：没结束的调用只计入调用数；平均耗时只按有耗时的调用算。 */
-export interface GatewayCallMetrics {
-  callCount: number
-  successCount: number
-  failureCount: number
-  elapsedCount: number
-  /** 没有耗时样本时没有这个字段，和 0 毫秒不同 */
-  avgElapsedMs?: number
-}
-
-/** GET …/gateway/rules/{id}/monitor：按现场时区分日（day 是现场日期 YYYY-MM-DD），只返回有调用的日子。 */
-export interface GatewayRuleMonitor extends GatewayCallMetrics {
-  ruleId: string
-  timezone: string
-  trend: (GatewayCallMetrics & { day: string })[]
-}
 
 export interface GatewayRouter {
   id: string
@@ -153,8 +108,7 @@ export const gatewayKeys = {
 export function useGatewayRules(env: string, enabled = true) {
   return useQuery({
     queryKey: gatewayKeys.rules(env),
-    queryFn: ({ signal }) =>
-      api.get<Listed<GatewayRule>>(envApi(env, '/gateway/rules'), { signal }),
+    queryFn: ({ signal }) => api.get<GatewayRuleList>(envApi(env, '/gateway/rules'), { signal }),
     enabled,
     gcTime: 0,
     staleTime: 0,
@@ -163,16 +117,13 @@ export function useGatewayRules(env: string, enabled = true) {
 }
 
 export function readRule(env: string, id: string, signal: AbortSignal) {
-  return api.get<CallerBinding & { rule: GatewayRule; monitor?: GatewayMonitorStats }>(
-    envApi(env, `/gateway/rules/${enc(id)}`),
-    {
-      signal,
-      expectedStatus: 200,
-      get skipAuthRedirect() {
-        return signal.aborted
-      },
+  return api.get<GatewayRuleDetail>(envApi(env, `/gateway/rules/${enc(id)}`), {
+    signal,
+    expectedStatus: 200,
+    get skipAuthRedirect() {
+      return signal.aborted
     },
-  )
+  })
 }
 
 export function useGatewayRule(env: string, id: string, session?: string) {
@@ -202,10 +153,10 @@ export function useGatewayRuleMonitor(
     queryFn: async ({ signal }) => {
       const window = rangeToQuery(range.range, range.from, range.to, '7d', zone)
       const readAt = Date.now()
-      const data = await api.get<GatewayRuleMonitor>(
-        envApi(env, `/gateway/rules/${enc(id)}/monitor`),
-        { query: window, signal },
-      )
+      const data = await api.get<RuleMonitor>(envApi(env, `/gateway/rules/${enc(id)}/monitor`), {
+        query: window,
+        signal,
+      })
       return { ...data, window, readAt }
     },
     gcTime: 0,

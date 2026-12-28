@@ -32,15 +32,6 @@ var safeGatewayFieldName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 func init() {
 	const base = "/environments/{environment}/gateway"
 	schemas := map[string]any{}
-	openapi.ReflectSchema(RouterInput{}, schemas)
-	openapi.ReflectSchema(UnifiedRouterView{}, schemas)
-	openapi.ReflectSchema(UpstreamInput{}, schemas)
-	openapi.ReflectSchema(UpstreamUpdateInput{}, schemas)
-	openapi.ReflectSchema(Upstream{}, schemas)
-	openapi.ReflectSchema(NativeRuleInput{}, schemas)
-	openapi.ReflectSchema(RuleSaveResult{}, schemas)
-	openapi.ReflectSchema(RuleAuthInput{}, schemas)
-	openapi.ReflectSchema(RuleAuthResult{}, schemas)
 	// gatewayInvoke validates the raw body with json.Valid. The schema must
 	// describe an arbitrary JSON value without adding a wrapper property.
 	schemas["GatewayInvokeJSON"] = map[string]any{
@@ -71,41 +62,27 @@ func init() {
 				},
 			},
 			"POST " + base + "/routers": {
-				SuccessStatus:  "201",
-				RequestSchema:  "RouterInput",
-				ResponseSchema: "UnifiedRouterView",
-				Description:    "在当前环境新建接口路由；urlType 支持 https、http、https://、http:// 并统一归一化为带 :// 的形式保存。",
+				SuccessStatus: "201",
+				Description:   "在当前环境新建接口路由；urlType 支持 https、http、https://、http:// 并统一归一化为带 :// 的形式保存。",
 			},
 			"PUT " + base + "/routers/{id}": {
-				RequestSchema:  "RouterInput",
-				ResponseSchema: "UnifiedRouterView",
-				Description:    "更新当前环境指定接口路由；启用默认路由时会在同一事务内取消同环境原默认路由。",
+				Description: "更新当前环境指定接口路由；启用默认路由时会在同一事务内取消同环境原默认路由。",
 			},
 			"POST " + base + "/upstreams": {
-				SuccessStatus:  "201",
-				RequestSchema:  "UpstreamInput",
-				ResponseSchema: "Upstream",
-				Description:    "在当前环境登记固定 HTTPS 上游服务；受出站安全策略约束，超时省略或为 0 时默认 15000 毫秒。",
+				SuccessStatus: "201",
+				Description:   "在当前环境登记固定 HTTPS 上游服务；受出站安全策略约束，超时省略或为 0 时默认 15000 毫秒。",
 			},
 			"PUT " + base + "/upstreams/{id}": {
-				RequestSchema:  "UpstreamUpdateInput",
-				ResponseSchema: "Upstream",
-				Description:    "更新当前环境指定上游服务；省略 alias、name、baseUrl、timeoutMs(0) 或 enabled 时沿用原值，已被接口规则引用的上游不可修改别名。",
+				Description: "更新当前环境指定上游服务；省略 alias、name、baseUrl、timeoutMs(0) 或 enabled 时沿用原值，已被接口规则引用的上游不可修改别名。",
 			},
 			"POST " + base + "/rules": {
-				RequestSchema:  "NativeRuleInput",
-				ResponseSchema: "RuleSaveResult",
-				Description:    "新建或按 revision 乐观锁更新当前环境接口规则；新建时 revision 须为 0，更新时须传入规则 id 与当前 revision。",
+				Description: "新建接口规则，省略 revision 或传 0。",
 			},
 			"PUT " + base + "/rules/{id}": {
-				RequestSchema:  "NativeRuleInput",
-				ResponseSchema: "RuleSaveResult",
-				Description:    "按路径规则编号 {id} 更新当前环境接口规则；若显式传入非零 revision，将按乐观锁校验当前修订版本。",
+				Description: "按路径编号和当前修订号更新接口，不回写授权名单。",
 			},
 			"PUT " + base + "/rules/{id}/auth": {
-				RequestSchema:  "RuleAuthInput",
-				ResponseSchema: "RuleAuthResult",
-				Description:    "更新当前环境指定接口规则的调用授权开关及应用、服务账号白名单，并递增规则修订版本号。",
+				Description: "按当前修订号修改授权状态和应用名单，返回新修订号。",
 			},
 		},
 	})

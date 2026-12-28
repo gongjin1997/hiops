@@ -10,6 +10,7 @@ const rule: GatewayRule = {
   name: '无标签',
   description: 'blue',
   queryKeys: ['blue'],
+  strictQueryKeys: false,
   method: 'GET',
   path: '/blue',
   service: 'blue',

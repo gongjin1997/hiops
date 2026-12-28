@@ -2,7 +2,7 @@ import type { GatewayRule } from './api'
 import M from './gatewayMessages.json'
 
 // 来自网关读取规则时所在的环境事务。不能从接口归属、部署应用、路由参数或名单推导。
-export interface CallerBinding {
+interface CallerBinding {
   envId?: string
   callerAppId?: string
 }

@@ -9,7 +9,6 @@ import (
 	"os"
 	"slices"
 	"testing"
-	"time"
 
 	"hiops/internal/app"
 	"hiops/internal/environment"
@@ -215,21 +214,21 @@ func TestGatewayRuleMonitorPostgres(t *testing.T) {
 	if refreshed.Total != len(original)+1 || len(refreshed.Items) == 0 || refreshed.Items[0].ID != "today" {
 		t.Fatal("head not visible on refresh")
 	}
-	var d struct {
-		Monitor struct {
-			HistoryCount, HistorySuccessCount, TodayCount, SuccessCount int
-			SevenDayChartPara, OneYearChartPara                         map[string]int
-		}
-	}
-	get(detail, 200, &d)
-	loc, err := time.LoadLocation("Asia/Shanghai")
-	if err != nil {
+	// Opening details must not depend on the size or availability of the call log.
+	if _, err = main.Exec("ALTER TABLE gateway_calls RENAME TO archived_calls"); err != nil {
 		t.Fatal(err)
 	}
-	today := time.Now().In(loc)
-	m := d.Monitor
-	if m.HistoryCount != 10008 || m.HistorySuccessCount != 10004 || m.TodayCount != 1 || m.SuccessCount != 1 || len(m.SevenDayChartPara) != 7 || len(m.OneYearChartPara) != 12 || m.SevenDayChartPara[today.Format("20060102")] != 1 || m.OneYearChartPara[today.Format("200601")+"01"] != 1 {
-		t.Fatalf("history %+v", m)
+	var d map[string]json.RawMessage
+	get(detail, 200, &d)
+	if _, ok := d["monitor"]; ok || len(d["rule"]) == 0 {
+		t.Fatal("detail response must contain just the rule and environment binding")
+	}
+	if _, err = main.Exec("ALTER TABLE archived_calls RENAME TO gateway_calls"); err != nil {
+		t.Fatal(err)
+	}
+	get(path, 200, &all)
+	if all.CallCount != 10008 || all.SuccessCount != 10004 || all.FailureCount != 3 {
+		t.Fatalf("refreshed monitor: %+v", all)
 	}
 	grant("main", perm.LevelNone)
 	get(path+period, 404, nil)

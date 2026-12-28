@@ -123,8 +123,8 @@ type UnifiedRuleView struct {
 	Service         string      `json:"service,omitempty"`
 	RouterID        string      `json:"routerId,omitempty"`
 	Method          string      `json:"method"`
-	Path            string      `json:"path,omitempty"`
-	QueryKeys       []string    `json:"queryKeys"`
+	Path            string      `json:"path"`
+	QueryKeys       []string    `json:"queryKeys" required:"true"`
 	StrictQueryKeys bool        `json:"strictQueryKeys"`
 	Parameters      []Parameter `json:"parameters,omitempty"`
 	Description     string      `json:"description,omitempty"`
@@ -141,6 +141,18 @@ type UnifiedRuleView struct {
 	UpdatedBy       string      `json:"updatedBy,omitempty"`
 	CreatedAt       time.Time   `json:"createdAt"`
 	UpdatedAt       time.Time   `json:"updatedAt"`
+}
+
+type GatewayRuleList struct {
+	EnvID       string            `json:"envId" required:"true"`
+	CallerAppID string            `json:"callerAppId" required:"true"`
+	Items       []UnifiedRuleView `json:"items" required:"true"`
+	Total       int               `json:"total" required:"true"`
+}
+type GatewayRuleDetail struct {
+	EnvID       string          `json:"envId" required:"true"`
+	CallerAppID string          `json:"callerAppId" required:"true"`
+	Rule        UnifiedRuleView `json:"rule" required:"true"`
 }
 
 // UnifiedRouterView represents a gateway router entry stored in gateway_rules (rule_kind='router').
@@ -225,8 +237,8 @@ func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/upstreams/{id}", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "删除环境上游服务"}, s.deleteUpstream)
 
 	// Unified rules & external API authorization
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "查询环境接口规则列表"}, s.listRules)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "查看接口规则及历史统计"}, s.getRule)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "查询环境接口规则列表", Response: GatewayRuleList{}}, s.listRules)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "查看接口规则", Response: GatewayRuleDetail{}}, s.getRule)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules/{id}/monitor", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "按时段查询接口调用统计与每日趋势", Response: RuleMonitor{}}, s.getRuleMonitor)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/rules", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "保存环境接口规则", Request: NativeRuleInput{}, Response: RuleSaveResult{}}, s.saveRule)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "更新环境接口规则", Request: NativeRuleInput{}, Response: RuleSaveResult{}}, s.saveRule)
@@ -554,7 +566,7 @@ func (s *NativeService) listRules(w http.ResponseWriter, r *http.Request) {
 	}
 	// This is the platform binding used by gatewayInvoke for sessions and
 	// personal tokens. Deployment slugs and rule owners are separate data.
-	httpx.WriteJSON(w, 200, map[string]any{"envId": p, "callerAppId": callerAppID, "items": items, "total": len(items)})
+	httpx.WriteJSON(w, 200, GatewayRuleList{EnvID: p, CallerAppID: callerAppID, Items: items, Total: len(items)})
 }
 
 func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
@@ -566,33 +578,26 @@ func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 404, "接口规则不存在")
 		return
 	}
-	loc, e := s.monitorLocation(ctx)
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
 	}
 	defer tx.Rollback()
-	var item UnifiedRuleView
-	var monitor *MonitorStats
-	found := false
-	var callerAppID string
+	result := GatewayRuleDetail{EnvID: p}
 	e = s.runEnvTx(ctx, tx, p, false, func(appID string) error {
-		callerAppID = appID
-		list, err := scanUnifiedRules(ctx, tx, " AND id = $1", id)
-		if err != nil || len(list) == 0 {
+		list, err := scanUnifiedRules(ctx, tx, " AND id=$1", id)
+		if err != nil {
 			return err
 		}
-		item = list[0]
-		found = true
-		monitor, err = ruleHistory(ctx, tx, id, time.Now().In(loc))
-		return err
+		if len(list) == 0 {
+			return sql.ErrNoRows
+		}
+		result.CallerAppID = appID
+		result.Rule = list[0]
+		return nil
 	})
-	if errors.Is(e, ErrEnvNotInitialized) || (!found && e == nil) {
+	if errors.Is(e, ErrEnvNotInitialized) || errors.Is(e, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "接口规则不存在")
 		return
 	}
@@ -600,7 +605,7 @@ func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"envId": p, "callerAppId": callerAppID, "rule": item, "monitor": monitor})
+	httpx.WriteJSON(w, http.StatusOK, result)
 }
 
 func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
