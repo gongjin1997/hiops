@@ -17,8 +17,7 @@ func (s TrendService) hostRuns(ctx context.Context, tx *sql.Tx, env, asset strin
 	var name, address string
 	var jobs []string
 	err = s.InEnvironment(ctx, tx, env, func() error {
-		err := tx.QueryRowContext(ctx, `SELECT coalesce(payload->>'host_name',''),coalesce(payload->>'host_innerip','')
- FROM cmdb_instances WHERE kind='cmdb_host_t' AND id=$1`, asset).Scan(&name, &address)
+		err := tx.QueryRowContext(ctx, `SELECT name,address FROM cmdb_hosts WHERE id=$1 AND deleted_at IS NULL`, asset).Scan(&name, &address)
 		if err != nil {
 			return err
 		}
@@ -36,7 +35,7 @@ func (s TrendService) hostRuns(ctx context.Context, tx *sql.Tx, env, asset strin
 	}
 	// 目标在子执行里时，列表显示的是上层那条，一起算上
 	rows, err := tx.QueryContext(ctx, `WITH RECURSIVE node AS (
- SELECT id FROM node_agents WHERE environment_id=$1 AND (host_asset_id=$2 OR (name=$3 AND address=$4))),
+ SELECT id FROM node_agents WHERE environment_id=$1 AND host_asset_id=$2),
 run AS (
  SELECT r.id,r.parent_run_id FROM exec_runs r WHERE r.environment_id=$1 AND EXISTS(SELECT 1 FROM exec_targets t WHERE t.run_id=r.id
   AND (lower(t.target_key) IN (lower($3),lower($4),lower($2)) OR t.target_key IN (SELECT id FROM node)) AND t.target_key<>'')

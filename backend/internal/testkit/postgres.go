@@ -6,9 +6,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"maps"
 	"net/url"
 	"os"
 	"strings"
@@ -215,25 +213,11 @@ func DropEnvironmentSchemas(admin *sql.DB, name string) error {
 	return nil
 }
 
-// SeedHost registers one host asset straight in an environment's CMDB tables and
-// returns its id. extra adds or overrides payload fields such as pip.
-func SeedHost(t testing.TB, db *sql.DB, app, name, address string, extra map[string]any) string {
+// SeedHost 直接在环境的主机台账里登记一台使用中的主机，返回编号。
+func SeedHost(t testing.TB, db *sql.DB, name, address string) string {
 	t.Helper()
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		t.Fatal(err)
-	}
-	id := hex.EncodeToString(raw[:])
-	payload := map[string]any{
-		"id": id, "appid": app, "host_name": name, "host_innerip": address,
-		"lifecycle_status": "active", "channel_type": "none", "revision": 1,
-	}
-	maps.Copy(payload, extra)
-	doc, err := json.Marshal(payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.Exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,$2)`, id, string(doc)); err != nil {
+	id := store.UID()
+	if _, err := db.Exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES($1,$2,$3,'active')`, id, name, address); err != nil {
 		t.Fatal(err)
 	}
 	return id

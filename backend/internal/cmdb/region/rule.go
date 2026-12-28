@@ -3,86 +3,138 @@ package region
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"fmt"
+	"maps"
+	"net/netip"
+	"slices"
+	"strings"
 	"time"
+	"unicode"
 
-	"hiops/internal/cmdb/catalog"
+	"github.com/lib/pq"
+
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
-// RegionRuleInput is the request payload for creating or updating an environment region classification rule (P5-24 G01/G05).
+const (
+	maxPriority   = 100000
+	maxConditions = 64
+	maxLabels     = 32
+	maxText       = 255
+)
+
+// RegionRuleInput 是规则能改的内容，修改时整条替换。写了的几种条件要同时满足，
+// 同一种条件里有一个满足就行，标签要全部满足。
 type RegionRuleInput struct {
-	ID                 string            `json:"id,omitempty" label:"规则编号" desc:"可选规则编号；新建时省略、为 null 或为空串由服务端自动生成（不超过 128 个字符，不含换行或空字符，不可仅为空白），更新时以路径参数 {ruleId} 为准" maxLength:"128"`
-	Name               string            `json:"name" label:"规则名称" desc:"区域自动归类规则名称，去首尾空白后不能为空，长度不超过 128 个字符，不含空字符" required:"true" minLength:"1" maxLength:"128"`
-	Priority           int               `json:"priority,omitempty" label:"优先级" desc:"匹配优先级（数值越小越优先），有效范围 1 至 100000；省略、为 null 或为 0 时默认 100" minimum:"0" maximum:"100000"`
-	Enabled            *bool             `json:"enabled,omitempty" label:"启用状态" desc:"是否启用该区域自动归类规则；省略或为 null 时默认 true"`
-	CIDRs              []string          `json:"cidrs,omitempty" label:"网段 CIDR 列表" desc:"匹配主机的 IPv4/IPv6 网段 CIDR 列表，最多 64 条非空项，保存时归一化为规范网段前缀；与主机名通配符、标签条件至少配置一项"`
-	HostnamePatterns   []string          `json:"hostnamePatterns,omitempty" label:"主机名通配符列表" desc:"匹配主机名的通配符列表（支持 * 与 ?），最多 64 条非空项，单条去首尾空白后 UTF-8 不超过 255 字节且不含换行或空字符"`
-	Labels             map[string]string `json:"labels,omitempty" label:"标签条件" desc:"匹配主机标签的键值条件，最多 32 项，键值去首尾空白后均非空且不含换行或空字符，键 UTF-8 不超过 64 字节、值 UTF-8 不超过 255 字节"`
-	TargetRegion       string            `json:"targetRegion,omitempty" label:"目标区域" desc:"命中后归属的目标区域标识（基础数据里区域的编号；也可以写编码或名称，保存时换成编号）；与目标安全域、目标业务拓扑节点至少配置一项"`
-	TargetSecurityZone string            `json:"targetSecurityZone,omitempty" label:"目标安全域" desc:"命中后归属的目标安全域标识（基础数据里安全域的编号；也可以写编码或名称，保存时换成编号）"`
-	TargetTopologyNode string            `json:"targetTopologyNode,omitempty" label:"目标业务拓扑节点" desc:"命中后归属的目标业务拓扑节点标识（不含换行或空字符）"`
-	Description        string            `json:"description,omitempty" label:"规则说明" desc:"规则用途或备注说明，长度不超过 500 个字符，不含空字符" maxLength:"500"`
+	Name             string            `json:"name" label:"规则名称" required:"true" minLength:"1" maxLength:"128"`
+	Priority         int               `json:"priority" label:"优先级" required:"true" minimum:"1" maximum:"100000" desc:"数字小的先匹配，命中一条就不再往下看。"`
+	Enabled          bool              `json:"enabled" label:"启用" required:"true"`
+	CIDRs            []string          `json:"cidrs" label:"网段" desc:"例如 10.18.0.0/16，最多 64 个。空行跳过。"`
+	HostnamePatterns []string          `json:"hostnamePatterns" label:"主机名" desc:"可以用 * 和 ?，不区分大小写，最多 64 个。空行跳过。"`
+	Labels           map[string]string `json:"labels" label:"标签" desc:"最多 32 个。"`
+	RegionID         string            `json:"regionId" label:"归到哪个区域" desc:"区域、安全域和业务节点至少填一项，不填的那一项不改。"`
+	SecurityZoneID   string            `json:"securityZoneId" label:"归到哪个安全域" desc:"只填安全域时，区域跟着安全域走。"`
+	TopologyNodeID   string            `json:"topologyNodeId" label:"归到哪个业务节点"`
+	Description      string            `json:"description" label:"说明" maxLength:"500"`
 }
 
-// RegionRule describes an ordered host classification rule (conditions -> region, security zone, topology node).
+// RegionRule 是一条区域规则。
 type RegionRule struct {
-	ID                 string            `json:"id" label:"规则编号" desc:"区域自动归类规则唯一编号" required:"true"`
-	ProjectID          string            `json:"projectId" label:"环境编号" desc:"所属环境标识" required:"true"`
-	Name               string            `json:"name" label:"规则名称" desc:"区域自动归类规则名称" required:"true" minLength:"1" maxLength:"128"`
-	Priority           int               `json:"priority" label:"优先级" desc:"匹配优先级（数值越小越优先），范围 1 至 100000" required:"true" minimum:"1" maximum:"100000"`
-	Enabled            *bool             `json:"enabled,omitempty" label:"启用状态" desc:"是否启用该区域自动归类规则"`
-	CIDRs              []string          `json:"cidrs,omitempty" label:"网段 CIDR 列表" desc:"匹配主机的 IPv4/IPv6 网段 CIDR 列表，最多 64 项"`
-	HostnamePatterns   []string          `json:"hostnamePatterns,omitempty" label:"主机名通配符列表" desc:"匹配主机名的通配符列表，单条 UTF-8 不超过 255 字节，最多 64 项"`
-	Labels             map[string]string `json:"labels,omitempty" label:"标签条件" desc:"匹配主机标签的键值条件，最多 32 项，键不超过 64 字节、值不超过 255 字节"`
-	TargetRegion       string            `json:"targetRegion,omitempty" label:"目标区域" desc:"命中后归属的目标区域标识"`
-	TargetSecurityZone string            `json:"targetSecurityZone,omitempty" label:"目标安全域" desc:"命中后归属的目标安全域标识"`
-	TargetTopologyNode string            `json:"targetTopologyNode,omitempty" label:"目标业务拓扑节点" desc:"命中后归属的目标业务拓扑节点标识"`
-	Description        string            `json:"description,omitempty" label:"规则说明" desc:"规则用途或备注说明，不超过 500 个字符" maxLength:"500"`
-	CreatedBy          string            `json:"createdBy,omitempty" label:"创建人" desc:"创建规则的操作者编号"`
-	CreatedAt          time.Time         `json:"createdAt" label:"创建时间" desc:"规则创建时间（RFC3339）" required:"true"`
-	UpdatedBy          string            `json:"updatedBy,omitempty" label:"更新人" desc:"最近一次修改规则的操作者编号"`
-	UpdatedAt          time.Time         `json:"updatedAt" label:"更新时间" desc:"规则最近更新时间（RFC3339）" required:"true"`
+	ID string `json:"id" label:"规则编号"`
+	RegionRuleInput
+	UpdatedBy string    `json:"updatedBy" label:"更新人编号"`
+	UpdatedAt time.Time `json:"updatedAt" label:"更新时间"`
 }
 
-const columns = `id,environment_id,name,priority,enabled,cidrs,hostname_patterns,labels,
- target_region,target_security_zone,target_topology_node,description,created_by,created_at,updated_by,updated_at`
+type RegionRuleList struct {
+	Items []RegionRule `json:"items" label:"全部规则" required:"true" desc:"按匹配顺序：优先级小的在前，相同时先建的在前。"`
+}
 
-// scan 读一条规则，列的顺序是 columns。
+const columns = `id,name,priority,enabled,cidrs,hostname_patterns,labels,
+ coalesce(region_id,''),coalesce(zone_id,''),coalesce(topology_node_id,''),description,updated_by,updated_at`
+
 func (r *RegionRule) scan(row interface{ Scan(...any) error }) error {
-	var enabled bool
-	var cidrs, patterns, labels []byte
-	if err := row.Scan(&r.ID, &r.ProjectID, &r.Name, &r.Priority, &enabled, &cidrs, &patterns, &labels,
-		&r.TargetRegion, &r.TargetSecurityZone, &r.TargetTopologyNode, &r.Description,
-		&r.CreatedBy, &r.CreatedAt, &r.UpdatedBy, &r.UpdatedAt); err != nil {
+	var labels []byte
+	if err := row.Scan(&r.ID, &r.Name, &r.Priority, &r.Enabled, pq.Array(&r.CIDRs), pq.Array(&r.HostnamePatterns), &labels,
+		&r.RegionID, &r.SecurityZoneID, &r.TopologyNodeID, &r.Description, &r.UpdatedBy, &r.UpdatedAt); err != nil {
 		return err
 	}
-	r.Enabled, r.CIDRs, r.HostnamePatterns, r.Labels = &enabled, []string{}, []string{}, map[string]string{}
-	for _, part := range []struct {
-		raw []byte
-		dst any
-	}{{cidrs, &r.CIDRs}, {patterns, &r.HostnamePatterns}, {labels, &r.Labels}} {
-		if err := json.Unmarshal(part.raw, part.dst); err != nil {
-			return err
-		}
-	}
-	return nil
+	return json.Unmarshal(labels, &r.Labels)
 }
 
-// Rules 按匹配顺序读出一个环境的规则：优先级小的在前，相同时先建的在前。
-func Rules(ctx context.Context, q catalog.Reader, env string, enabledOnly bool) ([]RegionRule, error) {
-	rows, err := q.QueryContext(ctx, `SELECT `+columns+` FROM cmdb_region_rules
- WHERE environment_id=$1 AND (enabled OR NOT $2) ORDER BY priority,created_at,id`, env, enabledOnly)
-	if err != nil {
-		return nil, err
+// Rules 按匹配顺序读出规则。
+func Rules(ctx context.Context, q store.Queryer, enabledOnly bool) ([]RegionRule, error) {
+	return store.Rows(ctx, q, func(row *sql.Rows, r *RegionRule) error { return r.scan(row) },
+		`SELECT `+columns+` FROM cmdb_region_rules WHERE enabled OR NOT $1 ORDER BY priority,created_at,id`, enabledOnly)
+}
+
+// check 检查并整理一条规则，所有字段的问题一次报全。
+func (in *RegionRuleInput) check() error {
+	var fields httpx.FieldErrors
+	in.Name = fields.Name("name", "规则名称", in.Name, 128)
+	in.Description = fields.Note("description", "说明", in.Description, 500)
+	if in.Priority < 1 || in.Priority > maxPriority {
+		fields.Add("priority", "优先级要在 1 到 100000 之间")
 	}
-	defer rows.Close()
-	out := []RegionRule{}
-	for rows.Next() {
-		var rule RegionRule
-		if err = rule.scan(rows); err != nil {
-			return nil, err
+	in.CIDRs = list(&fields, "cidrs", "网段", in.CIDRs, func(text string) (string, string) {
+		prefix, err := netip.ParsePrefix(text)
+		if err != nil {
+			return "", "网段格式不对，例如 10.18.0.0/16"
 		}
-		out = append(out, rule)
+		return prefix.Masked().String(), ""
+	})
+	in.HostnamePatterns = list(&fields, "hostnamePatterns", "主机名", in.HostnamePatterns, func(text string) (string, string) {
+		if len(text) > maxText || strings.IndexFunc(text, unicode.IsControl) >= 0 {
+			return "", "主机名不能超过 255 字节，也不能含控制字符"
+		}
+		return text, ""
+	})
+	in.Labels = labels(&fields, in.Labels)
+	if !fields.Any() && len(in.CIDRs)+len(in.HostnamePatterns)+len(in.Labels) == 0 {
+		fields.Add("cidrs", "网段、主机名和标签至少填一项")
 	}
-	return out, rows.Err()
+	if in.RegionID+in.SecurityZoneID+in.TopologyNodeID == "" {
+		fields.Add("regionId", "区域、安全域和业务节点至少填一项")
+	}
+	return fields.Err()
+}
+
+// list 整理一组条件，空的跳过。clean 返回规范后的值，或者这一项哪里不对。
+func list(fields *httpx.FieldErrors, field, label string, items []string, clean func(string) (string, string)) []string {
+	out := []string{}
+	for i, item := range items {
+		if item = strings.TrimSpace(item); item == "" {
+			continue
+		}
+		value, wrong := clean(item)
+		if wrong != "" {
+			fields.Add(fmt.Sprintf("%s[%d]", field, i), fmt.Sprintf("第 %d 项%s", i+1, wrong))
+		}
+		out = append(out, value)
+	}
+	if len(out) > maxConditions {
+		fields.Add(field, fmt.Sprintf("%s最多 %d 个", label, maxConditions))
+	}
+	return out
+}
+
+func labels(fields *httpx.FieldErrors, in map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, key := range slices.Sorted(maps.Keys(in)) {
+		name := fields.Line("labels", "标签名", key, 64)
+		value := fields.Line("labels", "标签值", in[key], maxText)
+		if name == "" || value == "" {
+			fields.Add("labels", "标签的名称和值都要填")
+		} else if _, taken := out[name]; taken {
+			fields.Add("labels", "标签“"+name+"”写了两次")
+		}
+		out[name] = value
+	}
+	if len(out) > maxLabels {
+		fields.Add("labels", fmt.Sprintf("标签最多 %d 个", maxLabels))
+	}
+	return out
 }

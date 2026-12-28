@@ -102,11 +102,9 @@ func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand stri
 		return nodeMatches[0], nil
 	}
 
-	// 2. CMDB host assets (cmdb_host_t)
-	cmdbRows, err := tx.QueryContext(ctx, `SELECT id, coalesce(payload->>'host_name',''), coalesce(payload->>'host_innerip','')
- FROM cmdb_instances
- WHERE `+hostref.InUse("cmdb_instances")+`
-   AND (id=$1 OR payload->>'host_name'=$1 OR payload->>'host_innerip'=$1)
+	// 2. Host assets
+	cmdbRows, err := tx.QueryContext(ctx, `SELECT id,name,address FROM cmdb_hosts h
+ WHERE `+hostref.InUse("h")+` AND (id=$1 OR name=$1 OR address=$1)
  ORDER BY id ASC LIMIT 2`, cand)
 	if err != nil {
 		return execpkg.Target{}, err
@@ -126,7 +124,7 @@ func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand stri
 	}
 	cmdbRows.Close()
 	if len(cmdbMatches) > 1 {
-		return execpkg.Target{}, fmt.Errorf("目标主机标识 %s 匹配到多个 CMDB 主机资产，请使用唯一主机名或编号", cand)
+		return execpkg.Target{}, fmt.Errorf("目标主机标识 %s 匹配到多台主机资产，请使用唯一主机名或编号", cand)
 	}
 	if len(cmdbMatches) == 1 {
 		return cmdbMatches[0], nil

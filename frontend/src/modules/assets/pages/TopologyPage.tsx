@@ -1,5 +1,5 @@
 // 业务拓扑（页面设计「业务拓扑」，主从模式）：左栏的树选中一个节点，右栏看它的下级节点或主机。
-import { type Key, useMemo, useState } from 'react'
+import { type Key, useState } from 'react'
 import { ChevronDown, Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import {
@@ -24,14 +24,13 @@ import { envHref, useRequiredEnvId } from '@/lib/env'
 import { useListState } from '@/lib/list'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { useNavigate, useSearchParams } from '@/lib/router'
+import { matchesHost, splitHostList } from '@/domain/HostPicker/hosts'
 import type { Host } from '../api'
 import { ALL, type AssetNode, levelName, UNASSIGNED } from '../assetTree'
-import { AssignModal } from '../hosts/AssignModal'
 import { hostColumns } from '../hosts/columns'
-import { levelKind } from '../places'
+import { useHostActions } from '../hosts/useHostActions'
 import { AssetSidebar, type TreeState, useAssetTree } from '../sections/AssetSidebar'
 import { type NodeActions, useNodeActions } from '../topology/useNodeActions'
-import M from '../treeMessages.json'
 
 const T = msg.assets.topology
 const B = T.business
@@ -139,7 +138,7 @@ function TreeView({ env }: { env: string }) {
             {show === 'children' ? (
               <Children key={key} state={state} rows={children} nodes={nodes} />
             ) : (
-              <NodeHosts key={key} state={state} canWrite={nodes.canWrite} />
+              <NodeHosts key={key} state={state} />
             )}
           </>
         )}
@@ -155,7 +154,7 @@ function Totals({ state }: { state: TreeState }) {
   if (denied || query.isError || !hosts.isSuccess || !query.isSuccess) return null
   const counts = new Map<string, { node: AssetNode; count: number }>()
   for (const node of tree.nodes) {
-    const name = levelName(node)
+    const name = levelName(node) ?? ''
     const entry = counts.get(name) ?? { node, count: 0 }
     entry.count++
     counts.set(name, entry)
@@ -178,9 +177,11 @@ function Totals({ state }: { state: TreeState }) {
   )
 }
 
+const descriptionOf = ({ business, resource }: AssetNode) => (business ?? resource)?.description
+
 function Facts({ state, node }: { state: TreeState; node: AssetNode }) {
   if (node.key === UNASSIGNED) return null
-  const parent = node.parent && state.tree.byKey.get(node.parent)
+  const { parent } = node
   return (
     <DescriptionList
       columns={3}
@@ -188,9 +189,7 @@ function Facts({ state, node }: { state: TreeState; node: AssetNode }) {
         { label: B.facts.level, value: levelName(node) },
         {
           label: B.facts.parent,
-          value: node.unresolved ? (
-            M.unresolved
-          ) : parent ? (
+          value: parent ? (
             <NameLink
               icon={parent.kind && <KindIcon kind={parent.kind} />}
               onClick={() => state.select(parent.key)}
@@ -201,15 +200,11 @@ function Facts({ state, node }: { state: TreeState; node: AssetNode }) {
             B.root
           ),
         },
-        ...(node.resource
-          ? [
-              {
-                label: T.resource.code,
-                value: <Mono>{node.resource.code || msg.common.empty}</Mono>,
-              },
-            ]
-          : []),
-        { label: B.description, value: node.description },
+        node.resource && {
+          label: T.resource.code,
+          value: <Mono>{node.resource.code || msg.common.empty}</Mono>,
+        },
+        { label: B.description, value: descriptionOf(node) },
       ]}
     />
   )
@@ -260,7 +255,7 @@ function Children({
       title: B.description,
       ellipsis: true,
       showFrom: 900,
-      render: (_, r) => r.description || msg.common.empty,
+      render: (_, r) => descriptionOf(r) || msg.common.empty,
     },
   ]
   if (nodes.canWrite)
@@ -298,26 +293,14 @@ function Children({
   )
 }
 
-function NodeHosts({ state, canWrite }: { state: TreeState; canWrite: boolean }) {
+function NodeHosts({ state }: { state: TreeState }) {
   const { env, hosts, topology, filtered } = state
   const list = useListState()
   const [selected, setSelected] = useState<Key[]>([])
-  const [assigning, setAssigning] = useState<Host[]>()
-  const k = list.q.trim().toLowerCase()
-  const rows = filtered.filter(
-    (h) => !k || h.hostName.toLowerCase().includes(k) || h.address.includes(k),
-  )
-  const picked = rows.filter((h) => selected.includes(h.id) && h.lifecycleStatus !== 'retired')
-  const kinds = useMemo(
-    () => new Map((topology.data ?? []).map((n) => [n.id, levelKind(n.level)])),
-    [topology.data],
-  )
-  const columns = hostColumns({
-    env,
-    canWrite: false,
-    kindOfNode: (id) => kinds.get(id) ?? 'other',
-    start: () => undefined,
-  })
+  const terms = splitHostList(list.q)
+  const rows = filtered.filter((h) => matchesHost(h, terms))
+  const picked = rows.filter((h) => selected.includes(h.id))
+  const actions = useHostActions(env, () => setSelected([]))
   return (
     <>
       <DataTable<Host>
@@ -332,21 +315,14 @@ function NodeHosts({ state, canWrite }: { state: TreeState; canWrite: boolean })
           refreshing: hosts.isFetching,
         }}
         rowKey={(r) => r.id}
-        columns={columns}
+        columns={hostColumns({ env, topology: topology.data })}
         selection={
-          canWrite
+          actions.canWrite
             ? {
-                selected,
+                selected: picked.map((h) => h.id),
                 onChange: setSelected,
                 unit: msg.assets.hosts.unit,
-                actions: [
-                  {
-                    key: 'assign',
-                    label: msg.assets.hosts.assign.action,
-                    disabled: !picked.length,
-                    onClick: () => setAssigning(picked),
-                  },
-                ],
+                actions: actions.batch(picked),
               }
             : undefined
         }
@@ -359,16 +335,7 @@ function NodeHosts({ state, canWrite }: { state: TreeState; canWrite: boolean })
         empty={{ title: B.noHosts }}
         noMatch={list.filtered && { title: msg.assets.hosts.noMatch, onClear: list.reset }}
       />
-      {assigning && (
-        <AssignModal
-          env={env}
-          hosts={assigning}
-          master={state.canRead ? state.master.data : undefined}
-          topology={topology.data}
-          onClose={() => setAssigning(undefined)}
-          onDone={() => setSelected([])}
-        />
-      )}
+      {actions.dialog}
     </>
   )
 }

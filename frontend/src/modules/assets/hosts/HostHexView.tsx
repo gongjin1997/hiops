@@ -4,18 +4,18 @@ import { HexGrid, HexLegend, hexSizeFor } from '@/domain/Hex/HexGrid'
 import { msg } from '@/i18n'
 import { Select, Switch } from '@/kit'
 import { labels, summarize, type useHealth } from '@/lib/overview/health'
-import { labelOf } from '@/lib/status'
+import { labelOptions } from '@/lib/status'
 import s from '../assets.module.css'
 import type { Host } from '../api'
 
 const H = msg.assets.hosts
-type GroupBy = 'module' | 'region' | 'zone' | 'channel'
+type GroupBy = keyof typeof H.groupBy
 
 const groupName: Record<GroupBy, (h: Host) => string> = {
-  module: (h) => h.topologyNodeName || h.businessGroup || H.noGroup,
+  module: (h) => h.topologyNodeName || H.noGroup,
   region: (h) => h.regionName || H.noGroup,
   zone: (h) => h.securityZoneName || H.noGroup,
-  channel: (h) => labelOf(msg.assets.channel, h.channelType, 'assets.channel'),
+  access: (h) => msg.assets.access[h.nodeId ? 'connected' : 'none'],
 }
 
 export function HostHexView({
@@ -44,7 +44,7 @@ export function HostHexView({
           aria-label={H.group}
           value={groupBy}
           onChange={(v) => setGroupBy(v as GroupBy)}
-          options={Object.entries(H.groupBy).map(([value, label]) => ({ value, label }))}
+          options={labelOptions(H.groupBy)}
         />
         <label className="flex items-center gap-2 text-13 text-muted-foreground">
           {H.badFirst}

@@ -1,13 +1,12 @@
-// 主机列表的列。窄屏只留名称、IP、状态、通道和操作；宽屏自动多出业务节点、系统、配置和使用人。
-import { ChannelTags } from '@/domain/HostPicker/ChannelTags'
+// 主机列表的列。窄屏只留名称、IP、生命周期、接入状态和操作；宽屏自动多出业务节点、系统、配置和使用人。
+import { AgentState } from '@/domain/HostPicker/AgentState'
 import { msg } from '@/i18n'
-import { type Column, Hint, KindName, Mono, NameLink, RowActions, Status } from '@/kit'
+import { type Column, KindName, Mono, NameLink, type RowActionDef, RowActions, Status } from '@/kit'
 import { envHref } from '@/lib/env'
-import type { Kind } from '@/lib/kind'
 import { enc } from '@/lib/request/client'
-import type { Host } from '../api'
+import type { Host, TopologyNode } from '../api'
+import { nodeKinds } from '../places'
 import { formatMemoryBytes } from '../util'
-import { hostActions, type HostIntent } from './hostActions'
 
 const H = msg.assets.hosts
 const C = H.cols
@@ -15,18 +14,15 @@ const or = (v: string | undefined) => v || msg.common.empty
 
 export function hostColumns({
   env,
-  canWrite,
-  production,
-  kindOfNode,
-  start,
+  topology = [],
+  actions,
 }: {
   env: string
-  canWrite: boolean
-  production?: string
-  /** 业务节点是业务、集群还是模块 */
-  kindOfNode: (id: string) => Kind
-  start: (host: Host, intent: HostIntent) => void
+  topology?: TopologyNode[]
+  /** 不传时没有操作列 */
+  actions?: (host: Host) => RowActionDef[]
 }): Column<Host>[] {
+  const kinds = new Map(topology.map((n) => [n.id, nodeKinds[n.level]]))
   const columns: Column<Host>[] = [
     {
       key: 'name',
@@ -38,32 +34,26 @@ export function hostColumns({
     { key: 'ip', title: C.ip, width: 132, render: (_, r) => <Mono>{r.address}</Mono> },
     {
       key: 'node',
-      title: C.node,
+      title: msg.assets.places.node,
       width: 148,
       showFrom: 860,
       render: (_, r) =>
         r.topologyNodeId ? (
-          <KindName kind={kindOfNode(r.topologyNodeId)}>
-            {r.topologyNodeName || r.businessGroup}
-          </KindName>
-        ) : r.businessGroup ? (
-          <Hint>
-            <span title={H.looseNode}>{r.businessGroup}</span>
-          </Hint>
+          <KindName kind={kinds.get(r.topologyNodeId) ?? 'module'}>{r.topologyNodeName}</KindName>
         ) : (
           msg.common.empty
         ),
     },
     {
       key: 'region',
-      title: C.region,
+      title: msg.assets.places.region,
       width: 112,
       showFrom: 1100,
       render: (_, r) => or(r.regionName),
     },
     {
       key: 'zone',
-      title: C.zone,
+      title: msg.assets.places.zone,
       width: 112,
       showFrom: 1480,
       render: (_, r) => or(r.securityZoneName),
@@ -81,7 +71,7 @@ export function hostColumns({
       title: C.user,
       width: 104,
       showFrom: 1480,
-      render: (_, r) => or(r.activeRequest?.requesterName || r.activeRequest?.requester),
+      render: (_, r) => or(r.activeUse?.userName),
     },
     {
       key: 'lc',
@@ -89,16 +79,14 @@ export function hostColumns({
       width: 92,
       render: (_, r) => <Status domain="hostLifecycle" value={r.lifecycleStatus} />,
     },
-    { key: 'ch', title: C.channel, width: 128, render: (_, r) => <ChannelTags host={r} /> },
+    { key: 'access', title: C.access, width: 128, render: (_, r) => <AgentState host={r} /> },
   ]
-  if (canWrite)
+  if (actions)
     columns.push({
       key: 'ops',
       title: C.actions,
       width: 156,
-      render: (_, r) => (
-        <RowActions actions={hostActions(r, (intent) => start(r, intent), production)} />
-      ),
+      render: (_, r) => <RowActions actions={actions(r)} />,
     })
   return columns
 }

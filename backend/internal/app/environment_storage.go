@@ -234,22 +234,10 @@ func (s *Server) roleEnvironmentSQL(ctx context.Context, tx *sql.Tx, project str
 	return store.WithEnvironmentScope(ctx, tx, namespace, fn)
 }
 
-func (s *Server) withEnvTablesTx(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error {
-	root := s.platformServer()
-	if project == "" {
-		project = root.LegacyProject()
-	}
-	var namespace string
-	err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", project).Scan(&namespace)
-	if errors.Is(err, sql.ErrNoRows) {
-		if !createIfMissing {
-			return nil
-		}
-		_, namespace, err = prepareEnvironmentStorage(ctx, tx, project)
-		if err != nil {
-			return err
-		}
-	} else if err != nil {
+// withEnvTablesTx runs fn with the tables of one environment in the search path.
+func (s *Server) withEnvTablesTx(ctx context.Context, tx *sql.Tx, id string, fn func() error) error {
+	_, namespace, err := prepareEnvironmentStorage(ctx, tx, id)
+	if err != nil {
 		return err
 	}
 	return store.WithEnvironmentScope(ctx, tx, namespace, fn)

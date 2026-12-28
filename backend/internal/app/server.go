@@ -15,7 +15,6 @@ import (
 	"time"
 
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/cmdb"
 	"hiops/internal/cmdb/definition"
 	"hiops/internal/cmdb/host"
 	"hiops/internal/cmdb/masterdata"
@@ -183,7 +182,8 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 }
 
 // seed adds what a started server needs in the database: the first
-// administrator, the first environment and the built-in catalogs.
+// administrator, the first environment and the templates bundled with product
+// versions.
 func (s *Server) seed(ctx context.Context, tx *sql.Tx) error {
 	var exists bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM iam_users WHERE is_admin)").Scan(&exists); err != nil {
@@ -203,15 +203,15 @@ func (s *Server) seed(ctx context.Context, tx *sql.Tx) error {
 		if _, err = tx.ExecContext(ctx, "INSERT INTO env_environments(id,name) VALUES ('main','默认环境')"); err != nil {
 			return err
 		}
+		if _, _, err = prepareEnvironmentStorage(ctx, tx, "main"); err != nil {
+			return err
+		}
 		if err = iam.SetUserEnvLevelTx(ctx, tx, "main", "initial-admin", perm.LevelManage); err != nil {
 			return fmt.Errorf("授予初始环境管理级别失败：%w", err)
 		}
 		if err = auditpkg.Record(ctx, tx, "main", "initial-admin", "environment.create", "默认环境"); err != nil {
 			return err
 		}
-	}
-	if err := s.backfillEnvironmentAssetCatalogsTx(ctx, tx); err != nil {
-		return fmt.Errorf("初始化环境资产目录失败：%w", err)
 	}
 	if err := s.backfillBundledVersionTemplatesTx(ctx, tx); err != nil {
 		return fmt.Errorf("同步产品版本自带模板失败：%w", err)
@@ -344,60 +344,13 @@ func (s *Server) EnvironmentService() *environment.Service {
 		},
 		OnCreated: []func(ctx context.Context, tx *sql.Tx, envID string) error{
 			func(ctx context.Context, tx *sql.Tx, envID string) error {
-				if _, err := root.seedEnvironmentAssetCatalogTx(ctx, tx, envID); err != nil {
+				if _, _, err := prepareEnvironmentStorage(ctx, tx, envID); err != nil {
 					return err
 				}
 				return root.syncReadyVersionTemplatesToEnvTx(ctx, tx, envID, "system")
 			},
 		},
 	}
-}
-
-func (s *Server) seedEnvironmentAssetCatalogTx(ctx context.Context, tx *sql.Tx, envID string) (bool, error) {
-	root := s.platformServer()
-	appID := envID
-	if envID == root.LegacyProject() {
-		appID = root.LegacyAppID()
-	}
-	var seeded bool
-	err := root.withEnvTablesTx(ctx, tx, envID, true, func() error {
-		var seedErr error
-		seeded, seedErr = cmdb.SeedAssetCatalog(ctx, tx, envID, appID, "system")
-		return seedErr
-	})
-	return seeded, err
-}
-
-func (s *Server) backfillEnvironmentAssetCatalogsTx(ctx context.Context, tx *sql.Tx) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM env_environments ORDER BY id`)
-	if err != nil {
-		return err
-	}
-	var envIDs []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		envIDs = append(envIDs, id)
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, envID := range envIDs {
-		seeded, err := s.seedEnvironmentAssetCatalogTx(ctx, tx, envID)
-		if err != nil {
-			return fmt.Errorf("环境 %s 出错：%w", envID, err)
-		}
-		if seeded {
-			slog.Info("initialized environment asset catalog", "environment", envID)
-		}
-	}
-	return nil
 }
 
 func (s *Server) IAMService() *iam.Service {
@@ -481,7 +434,6 @@ func (s *Server) ReleaseService() *release.Service {
 		Routes:              s.routes,
 		SoftwarePackageRoot: s.options.SoftwarePackageRoot,
 		CredentialKey:       s.options.Delivery.CredentialKey,
-		WithEnvTables:       s.withEnvTablesTx,
 		ProjectAuth:         s.IAMService().Project,
 		RecordAgentInventory: func(w http.ResponseWriter, r *http.Request) {
 			s.NodeService().RecordReleaseAgentInventory(w, r)
@@ -660,7 +612,7 @@ func (s *Server) SiteService() *site.Service {
 				if err != nil {
 					return nil, err
 				}
-				return definition.GroupHosts(ctx, envapi.Scope{Env: envID, App: target.LegacyAppID(), DB: target.DB})
+				return definition.GroupHosts(ctx, target.DB, envID)
 			},
 		})
 		root.siteSvc.OnSitePlanSaved = func(ctx context.Context, envID, product, versionID string, bindings []site.ServiceBinding, actorID string) {

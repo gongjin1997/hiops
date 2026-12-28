@@ -1,435 +1,362 @@
 package host
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
-	"maps"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
-	"slices"
-	"time"
+	"strings"
 
 	"github.com/lib/pq"
 
-	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/masterdata"
 	"hiops/internal/cmdb/region"
 	"hiops/internal/cmdb/topology"
 	"hiops/internal/envapi"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/token"
+	"hiops/internal/store"
 )
 
-// belonging 是要把主机放到哪里。nil 表示不动，空串表示清空。
-type belonging struct{ region, zone, node *string }
-
-func readBelonging(body *httpx.JSONObject) belonging {
-	return belonging{
-		region: readReference(body, "regionId", "区域标识"),
-		zone:   readReference(body, "securityZoneId", "安全域标识"),
-		node:   readReference(body, "topologyNodeId", "业务节点编号"),
-	}
+// editor 在一个事务里改主机。
+type editor struct {
+	ctx    context.Context
+	tx     *sql.Tx
+	scope  envapi.Scope
+	master masterdata.Data
+	tree   topology.Directory
 }
 
-// placement 是对过基础数据和业务拓扑的归属，可以直接写到主机上。
-type placement struct {
-	belonging
-	places
-	regionFields, zoneFields map[string]any
-	zoneNode                 *masterdata.Node
-	nodeID                   string
+// begin 让改主机的请求排队：发布、退役、删除、登记使用拿的是同一把锁。等到锁以后重新核对权限和登录状态，
+// 不用排队之前看到的结果。
+func begin(r *http.Request, tx *sql.Tx, scope envapi.Scope) (*editor, error) {
+	ctx := r.Context()
+	err := store.AuthorizeChange(ctx, tx, scope.Env, scope.Actor.ID, "operator", httpx.Reject(http.StatusForbidden, "当前成员无权修改主机"))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, httpx.Reject(http.StatusForbidden, "当前环境或账号不可用")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err = token.Recheck(r, tx, scope.Actor.ID); err != nil {
+		return nil, err
+	}
+	e := &editor{ctx: ctx, tx: tx, scope: scope}
+	if e.master, err = masterdata.Load(ctx, tx); err != nil {
+		return nil, err
+	}
+	e.tree, err = topology.Load(ctx, tx)
+	return e, err
 }
 
-// places 是基础数据和业务拓扑，用来核对归属。
-type places struct {
-	master   masterdata.Data
-	topology topology.Directory
-}
-
-func loadPlaces(ctx context.Context, q catalog.Reader, scope envapi.Scope) (p places, err error) {
-	if p.master, err = masterdata.Load(ctx, q); err == nil {
-		p.topology, err = topology.Load(ctx, q, scope.Env, scope.App)
-	}
-	return p, err
-}
-
-func (b belonging) resolve(in places) (placement, error) {
-	p := placement{belonging: b, places: in}
-	var fields httpx.FieldErrors
-	var region *masterdata.Node
-	if b.region != nil && *b.region != "" {
-		if region = p.master.Find(masterdata.Region, *b.region); region != nil {
-			p.regionFields = masterdata.RegionFields(region)
-		} else if p.master.Count(masterdata.Region) > 0 {
-			fields.Add("regionId", "区域在基础数据中不存在")
-		} else {
-			p.regionFields = map[string]any{"region_code": *b.region}
-		}
-	}
-	if b.zone != nil && *b.zone != "" {
-		p.zoneNode = p.master.Find(masterdata.Zone, *b.zone)
-		if p.zoneNode == nil && region != nil {
-			p.zoneNode = p.master.FindIn(region.ID, *b.zone)
-		}
-		switch {
-		case p.zoneNode == nil && p.master.Count(masterdata.Zone) > 0:
-			fields.Add("securityZoneId", "安全域在基础数据中不存在")
-		case p.zoneNode == nil:
-			p.zoneFields = map[string]any{"group_id": *b.zone, "security_area": *b.zone}
-		case region != nil && p.zoneNode.ParentID != region.ID:
-			fields.Add("securityZoneId", "安全域不在所选区域里")
-		default:
-			p.zoneFields = masterdata.ZoneFields(p.zoneNode)
-		}
-	}
-	if b.node != nil && *b.node != "" {
-		if node, ok := p.topology.Find(*b.node); ok {
-			p.nodeID = node.ID
-		} else {
-			fields.Add("topologyNodeId", "业务节点不存在")
-		}
-	}
-	if fields.Any() {
-		return p, &fields
-	}
-	return p, nil
-}
-
-// put 把主机放到指定的地方，记成人工填的。区域和安全域要对得上：只给了安全域时区域跟着走，
-// 换了区域、原来的安全域不在里面时把安全域清掉。
-func (p placement) put(host catalog.Doc, now time.Time) {
-	replace := func(keys []string, values map[string]any) {
-		for _, key := range keys {
-			delete(host, key)
-		}
-		catalog.ForgetHostFieldSources(host, keys)
-		maps.Copy(host, values)
-		catalog.RecordHostFieldSources(host, slices.Collect(maps.Keys(values)), catalog.FieldSourceManual, now)
-	}
-	if p.region != nil {
-		replace(masterdata.RegionKeys, p.regionFields)
-		old := p.master.Find(masterdata.Zone, cmp.Or(host.Str("security_area_id"), host.Str("group_id")))
-		if p.zone == nil && old != nil && *p.region != "" && old.ParentID != host.Str("region_id") {
-			replace(masterdata.ZoneKeys, nil)
-		}
-	}
-	if p.zone != nil {
-		replace(masterdata.ZoneKeys, p.zoneFields)
-		if p.zoneNode != nil && p.regionFields == nil {
-			replace(masterdata.RegionKeys, masterdata.RegionFields(p.master.Find(masterdata.Region, p.zoneNode.ParentID)))
-		}
-	}
-	if p.node != nil {
-		topology.Put(host, p.nodeID)
-		catalog.ForgetHostFieldSources(host, []string{"topology_node", "business_group"})
-		catalog.RecordHostFieldSources(host, []string{"topology_node"}, catalog.FieldSourceManual, now)
-	}
-}
-
-// cleared 表示有一处归属被清空，要按区域规则重新归类。
-func (b belonging) cleared() bool {
-	return slices.ContainsFunc([]*string{b.region, b.zone, b.node}, func(ref *string) bool { return ref != nil && *ref == "" })
-}
-
-func (b belonging) empty() bool { return b.region == nil && b.zone == nil && b.node == nil }
-
-func (a API) create(w http.ResponseWriter, r *http.Request) {
+// edit 检查请求内容，再在事务里执行 do。返回 false 时响应已经写好。
+func (a API) edit(w http.ResponseWriter, r *http.Request, body any, check func(*httpx.FieldErrors), do func(*editor) error) bool {
 	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
+	if !ok || !httpx.DecodeLimit(w, r, body, envapi.MaxBodyBytes) {
+		return false
 	}
-	body, ok := httpx.ReadJSONObject(w, r, maxBodyBytes, false)
-	if !ok {
-		return
+	var fields httpx.FieldErrors
+	if check(&fields); fields.Any() {
+		httpx.FailFields(w, fields.List())
+		return false
 	}
-	in := readEdit(body, true)
-	raw, _ := body.Text("lifecycleStatus", "生命周期必须为字符串")
-	lifecycle := catalog.NormalizeHostLifecycle(raw)
-	if !body.Bad("lifecycleStatus") && (lifecycle == "" || lifecycle == catalog.HostLifecycleRetired) {
-		body.Reject("lifecycleStatus", "新建主机的生命周期状态只能为 planned、active 或 maintenance")
-	}
-	group := readReference(body, "businessGroup", "业务节点名称")
-	body.Only("hostName", "address", "lifecycleStatus", "regionId", "securityZoneId", "businessGroup", "description", "labels")
-	if !body.OK(w) {
-		return
-	}
-	var host catalog.Doc
-	if change(w, r, scope, func(tx *sql.Tx) error {
-		at, err := loadPlaces(r.Context(), tx, scope)
+	return scope.Write(w, r, missing, func(tx *sql.Tx) error {
+		e, err := begin(r, tx, scope)
 		if err != nil {
 			return err
 		}
-		text := ""
-		if group != nil {
-			// 旧调用传的是节点名称。对得上唯一节点就挂上去，对不上按文字留着。
-			if node, ok := at.topology.Find(*group); ok {
-				in.to.node = &node.ID
-			} else {
-				text = *group
+		return do(e)
+	})
+}
+
+// hosts 锁住并读出这些主机，顺序和 ids 一样。有一台不存在就整批不做。
+func (e *editor) hosts(ids ...string) ([]HostAssetView, error) {
+	// 先锁再读：读的那条语句要连着别的表，等锁期间别人改的内容它看不全。
+	if _, err := e.tx.ExecContext(e.ctx, `SELECT 1 FROM cmdb_hosts WHERE id=ANY($1) ORDER BY id FOR UPDATE`, pq.Array(ids)); err != nil {
+		return nil, err
+	}
+	hosts, err := store.Rows(e.ctx, e.tx, scanHost, selectHosts, e.scope.Env, pq.Array(ids), true)
+	if err != nil {
+		return nil, err
+	}
+	if gone := len(ids) - len(hosts); gone > 0 && len(ids) > 1 {
+		return nil, httpx.Reject(http.StatusNotFound, fmt.Sprintf("有 %d 台主机不存在或已删除，请刷新后重试", gone))
+	} else if gone > 0 {
+		return nil, sql.ErrNoRows
+	}
+	found := map[string]HostAssetView{}
+	for _, host := range hosts {
+		found[host.ID] = host
+	}
+	for i, id := range ids {
+		hosts[i] = found[id]
+	}
+	return hosts, nil
+}
+
+// save 写回主机的登记内容，修订号加一。
+func (e *editor) save(v HostAssetView) error {
+	labels, err := json.Marshal(v.Labels)
+	if err != nil {
+		return err
+	}
+	_, err = e.tx.ExecContext(e.ctx, `UPDATE cmdb_hosts SET name=$2,address=$3,lifecycle=$4,retired_at=$5,retire_reason=$6,
+ region_id=nullif($7,''),zone_id=nullif($8,''),location_manual=$9,topology_node_id=nullif($10,''),topology_manual=$11,
+ description=$12,labels=$13,revision=revision+1,updated_at=now() WHERE id=$1`,
+		v.ID, v.HostName, v.Address, v.LifecycleStatus, v.RetiredAt, v.RetireReason,
+		v.RegionID, v.SecurityZoneID, v.LocationManual, v.TopologyNodeID, v.TopologyManual, v.Description, labels)
+	return err
+}
+
+// put 把改动写到主机上，还没有保存。区域和安全域要对得上：只写了安全域时区域跟着走，换了区域时
+// 原来的安全域不再算数。写了的归属算人工定的，清空后又归区域规则管。
+func (e *editor) put(p patch, v *HostAssetView) error {
+	for _, text := range [][2]*string{{p.name, &v.HostName}, {p.address, &v.Address}, {p.description, &v.Description}} {
+		if text[0] != nil {
+			*text[1] = *text[0]
+		}
+	}
+	if p.labels != nil {
+		v.Labels = p.labels
+	}
+	if p.region != nil || p.zone != nil {
+		region, zone := v.RegionID, v.SecurityZoneID
+		if p.region != nil && *p.region != region {
+			region, zone = *p.region, ""
+		}
+		if p.zone != nil {
+			if zone = *p.zone; zone != "" && p.region == nil {
+				region = ""
 			}
 		}
-		host, err = in.create(r.Context(), tx, scope, at, lifecycle, text)
-		return err
-	}) {
-		respond(w, r, scope, http.StatusCreated, host)
-	}
-}
-
-// edit 是对一台主机的改动，nil 的不动。
-type edit struct {
-	name, address, description *string
-	labels                     *map[string]string
-	to                         belonging
-}
-
-// readEdit 读出改动。create 为真时主机名和地址必填。
-func readEdit(body *httpx.JSONObject, create bool) edit {
-	return edit{
-		name: readHostName(body, create), address: readAddress(body, create), description: readDescription(body),
-		labels: readLabels(body), to: readBelonging(body),
-	}
-}
-
-// create 登记一台主机。group 是对应不到节点的业务分组文字，没有时为空。
-func (e edit) create(ctx context.Context, tx *sql.Tx, scope envapi.Scope, at places, lifecycle, group string) (catalog.Doc, error) {
-	place, err := e.to.resolve(at)
-	if err != nil {
-		return nil, err
-	}
-	host := catalog.Doc{"host_name": *e.name, "host_innerip": *e.address, "lifecycle_status": lifecycle}
-	setText(host, "description", e.description)
-	setLabels(host, e.labels)
-	if group != "" {
-		setText(host, "business_group", &group)
-	}
-	place.put(host, time.Now().UTC())
-	if host, err = SaveManagedHost(ctx, tx, scope.Env, scope.App, scope.Actor.ID, host); err != nil {
-		return nil, err
-	}
-	return host, scope.Audit(ctx, tx, "cmdb.host.create", host.Str("id"), map[string]any{"name": *e.name, "address": *e.address})
-}
-
-// apply 改一台已经锁住的主机并保存。
-func (e edit) apply(ctx context.Context, tx *sql.Tx, scope envapi.Scope, at places, host catalog.Doc) error {
-	if catalog.IsHostDocRetired(host) {
-		return httpx.ReleaseConflict("已退役主机不能修改，请先恢复")
-	}
-	place, err := e.to.resolve(at)
-	if err != nil {
-		return err
-	}
-	before := maps.Clone(host)
-	renamed, err := rename(ctx, tx, scope, host, e.name, e.address)
-	if err != nil {
-		return err
-	}
-	setText(host, "description", e.description)
-	setLabels(host, e.labels)
-	place.put(host, time.Now().UTC())
-	if e.to.cleared() || renamed || e.labels != nil {
-		if _, err = region.ApplyTo(ctx, tx, scope.Env, host, time.Now().UTC()); err != nil {
-			return err
-		}
-	}
-	if e.to.node != nil {
-		if err = topology.Detach(ctx, tx, scope.Env, scope.App, []string{host.Str("id")}); err != nil {
-			return err
-		}
-	}
-	if err = saveHost(ctx, tx, scope.Actor.ID, host); err != nil {
-		return err
-	}
-	return scope.Audit(ctx, tx, "cmdb.host.update", host.Str("id"), map[string]any{"name": host.Str("host_name"), "changes": differences(before, host)})
-}
-
-func setText(host catalog.Doc, key string, text *string) {
-	if text == nil {
-		return
-	}
-	if *text == "" {
-		delete(host, key)
-	} else {
-		host[key] = *text
-	}
-	catalog.RecordHostFieldSources(host, []string{key}, catalog.FieldSourceManual, time.Now().UTC())
-}
-
-func setLabels(host catalog.Doc, labels *map[string]string) {
-	if labels == nil {
-		return
-	}
-	stored := map[string]any{}
-	for key, value := range *labels {
-		stored[key] = value
-	}
-	if len(stored) == 0 {
-		delete(host, "labels")
-	} else {
-		host["labels"] = stored
-	}
-	catalog.RecordHostFieldSources(host, []string{"labels"}, catalog.FieldSourceManual, time.Now().UTC())
-}
-
-func (a API) update(w http.ResponseWriter, r *http.Request) {
-	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
-	}
-	body, ok := httpx.ReadJSONObject(w, r, maxBodyBytes, false)
-	if !ok {
-		return
-	}
-	revision, in := readRevision(body, true), readEdit(body, false)
-	body.Only("revision", "hostName", "address", "regionId", "securityZoneId", "topologyNodeId", "description", "labels")
-	if !body.OK(w) {
-		return
-	}
-	var host catalog.Doc
-	if change(w, r, scope, func(tx *sql.Tx) error {
-		hosts, err := lockHosts(r.Context(), tx, scope.App, []string{r.PathValue("hostId")})
+		at, err := e.master.Locate(region, zone, "regionId", "securityZoneId")
 		if err != nil {
 			return err
 		}
-		host = hosts[0]
-		if err = checkRevision(host, revision); err != nil {
-			return err
-		}
-		at, err := loadPlaces(r.Context(), tx, scope)
-		if err != nil {
-			return err
-		}
-		return in.apply(r.Context(), tx, scope, at, host)
-	}) {
-		respond(w, r, scope, http.StatusOK, host)
+		v.RegionID, v.SecurityZoneID, v.LocationManual = at.RegionID, at.ZoneID, at.RegionID != ""
 	}
+	if p.node != nil {
+		if _, ok := e.tree[*p.node]; *p.node != "" && !ok {
+			return httpx.OneField("topologyNodeId", "业务节点不存在，请刷新后重新选择")
+		}
+		v.TopologyNodeID, v.TopologyManual = *p.node, *p.node != ""
+	}
+	return nil
 }
 
-// shown 是审计里会写明前后变化的字段。
-var shown = map[string]string{
-	"host_name": "主机名", "host_innerip": "IP 地址", "region_name": "区域", "region_code": "区域编码", "group_name": "安全域",
-	"topology_node": "业务节点", "description": "说明",
+// create 登记一台主机，再连上同名同地址的节点、按区域规则归类。
+func (e *editor) create(p patch, lifecycle string) (HostAssetView, error) {
+	v := HostAssetView{ID: store.UID(), LifecycleStatus: lifecycle, Labels: map[string]string{}}
+	if err := e.put(p, &v); err != nil {
+		return v, err
+	}
+	if err := e.free(v, true, true); err != nil {
+		return v, err
+	}
+	if _, err := e.tx.ExecContext(e.ctx, `INSERT INTO cmdb_hosts(id,name,address,lifecycle,revision) VALUES($1,$2,$3,$4,0)`, v.ID, v.HostName, v.Address, lifecycle); err != nil {
+		return v, err
+	}
+	v, err := e.settle(v)
+	if err != nil {
+		return v, err
+	}
+	return v, e.audit("cmdb.host.create", v, map[string]any{"name": v.HostName, "address": v.Address})
 }
 
-func differences(before, after catalog.Doc) map[string]any {
-	out := map[string]any{}
-	for key, label := range shown {
-		if from, to := before.Str(key), after.Str(key); from != to {
-			out[label] = map[string]string{"from": from, "to": to}
+// apply 改一台主机，返回改完的样子。
+func (e *editor) apply(p patch, before HostAssetView, action string) (HostAssetView, error) {
+	if before.LifecycleStatus == Retired {
+		return before, httpx.ReleaseConflict("已退役主机不能修改，请先恢复")
+	}
+	v := before
+	if err := e.put(p, &v); err != nil {
+		return v, err
+	}
+	if err := e.rename(before, v); err != nil {
+		return v, err
+	}
+	v, err := e.settle(v)
+	if err != nil {
+		return v, err
+	}
+	return v, e.audit(action, v, map[string]any{"name": v.HostName, "changes": differences(before, v)})
+}
+
+// settle 保存主机，连上节点、按规则归类，再读出最新的样子。
+func (e *editor) settle(v HostAssetView) (HostAssetView, error) {
+	if err := e.save(v); err != nil {
+		return v, err
+	}
+	if err := Link(e.ctx, e.tx, e.scope.Env, "", v.ID); err != nil {
+		return v, err
+	}
+	if err := region.Apply(e.ctx, e.tx, e.scope.Env, v.ID); err != nil {
+		return v, err
+	}
+	return one(e.ctx, e.tx, e.scope.Env, v.ID)
+}
+
+func (e *editor) audit(action string, v HostAssetView, detail map[string]any) error {
+	return e.scope.Audit(e.ctx, e.tx, action, v.ID, detail)
+}
+
+// differences 是审计里写明的前后变化。
+func differences(before, after HostAssetView) map[string]HistoryChange {
+	out := map[string]HistoryChange{}
+	for label, text := range map[string]func(HostAssetView) string{
+		"主机名": func(v HostAssetView) string { return v.HostName }, "IP 地址": func(v HostAssetView) string { return v.Address },
+		"区域": func(v HostAssetView) string { return v.RegionName }, "安全域": func(v HostAssetView) string { return v.SecurityZoneName },
+		"业务节点": func(v HostAssetView) string { return v.TopologyNodeName }, "说明": func(v HostAssetView) string { return v.Description },
+		"标签": func(v HostAssetView) string { return labelText(v.Labels) },
+	} {
+		if from, to := text(before), text(after); from != to {
+			out[label] = HistoryChange{From: from, To: to}
 		}
 	}
 	return out
 }
 
-// rename 改主机名和 IP。已经接入 hiops-agent 的主机不能改：节点靠名称和地址认主机，改了就对不上。
-// 写进部署规划的主机不能改名，规划里记的是主机名。
-func rename(ctx context.Context, tx *sql.Tx, scope envapi.Scope, host catalog.Doc, name, address *string) (bool, error) {
-	newName, newAddress := host.Str("host_name"), host.Str("host_innerip")
-	if name != nil {
-		newName = *name
+// rename 检查能不能改主机名和 IP。写进部署规划的主机不能改名，规划里记的是主机名。
+func (e *editor) rename(before, after HostAssetView) error {
+	name, address := before.HostName != after.HostName, before.Address != after.Address
+	if !name && !address {
+		return nil
 	}
-	if address != nil {
-		newAddress = *address
+	if before.NodeID != "" {
+		return onChanged(name, address, "主机已接入 hiops-agent，名称和 IP 不能改")
 	}
-	nameChanged, addressChanged := newName != host.Str("host_name"), newAddress != host.Str("host_innerip")
-	if !nameChanged && !addressChanged {
-		return false, nil
-	}
-	var fields httpx.FieldErrors
-	reject := func(message string) (bool, error) {
-		if nameChanged {
-			fields.Add("hostName", message)
-		}
-		if addressChanged {
-			fields.Add("address", message)
-		}
-		return false, &fields
-	}
-	nodes, err := hostNodes(ctx, tx, scope.Env, host)
-	if err != nil {
-		return false, err
-	}
-	if len(nodes) > 0 || catalog.ComputeHostChannelType(host) != catalog.HostChannelNone {
-		return reject("主机已接入 hiops-agent，名称和 IP 不能改")
-	}
-	if nameChanged {
+	if name {
 		var planned bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_site_service_bindings WHERE environment_id=$1 AND hosts ?| $2)`,
-			scope.Env, pq.Array([]string{host.Str("host_name")})).Scan(&planned); err != nil {
-			return false, err
+		if err := e.tx.QueryRowContext(e.ctx, `SELECT EXISTS(SELECT 1 FROM delivery_site_service_bindings WHERE environment_id=$1 AND hosts ? $2)`,
+			e.scope.Env, before.HostName).Scan(&planned); err != nil {
+			return err
 		}
 		if planned {
-			fields.Add("hostName", "主机写在部署规划里，请先在规划里换掉再改名")
-			return false, &fields
+			return httpx.OneField("hostName", "主机写在部署规划里，请先在规划里换掉再改名")
 		}
 	}
-	other, err := otherHost(ctx, tx, scope.App, newName, newAddress, host.Str("id"))
-	if err != nil {
-		return false, err
-	}
-	if other != nil {
-		return reject(hostTaken)
-	}
-	host["host_name"], host["host_innerip"] = newName, newAddress
-	return true, nil
+	return e.free(after, name, address)
 }
 
-func (a API) batchAssign(w http.ResponseWriter, r *http.Request) {
-	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
+func onChanged(name, address bool, message string) error {
+	var fields httpx.FieldErrors
+	if name {
+		fields.Add("hostName", message)
 	}
-	body, ok := httpx.ReadJSONObject(w, r, maxBodyBytes, false)
-	if !ok {
-		return
+	if address {
+		fields.Add("address", message)
 	}
-	ids, to := readIDs(body, "调整"), readBelonging(body)
-	body.Only("ids", "regionId", "securityZoneId", "topologyNodeId")
-	if to.empty() && !body.Errors.Any() {
-		body.Reject("body", "请至少选择一项要调整的归属")
+	return fields.Err()
+}
+
+// free 检查主机名和地址没被别的在用主机占着。
+func (e *editor) free(v HostAssetView, name, address bool) error {
+	sameName, sameAddress, err := e.taken(v)
+	if err != nil {
+		return err
 	}
-	if !body.OK(w) {
-		return
+	return onChanged(name && sameName, address && sameAddress, "已有在用的主机用着它")
+}
+
+func (e *editor) taken(v HostAssetView) (name, address bool, err error) {
+	err = e.tx.QueryRowContext(e.ctx, `SELECT coalesce(bool_or(name=$2),false),coalesce(bool_or(address=$3),false)
+ FROM cmdb_hosts WHERE lifecycle<>'retired' AND deleted_at IS NULL AND id<>$1`, v.ID, v.HostName, v.Address).Scan(&name, &address)
+	return name, address, err
+}
+
+// each 对一批主机做同一件事，返回变了几台。有主机现在不能做时收齐原因一起报，整批都不改；
+// undone 是“都没有退役”这样的结尾。
+func (e *editor) each(ids []string, undone string, do func(HostAssetView) (changed bool, err error)) (HostBatchResult, error) {
+	var result HostBatchResult
+	hosts, err := e.hosts(ids...)
+	if err != nil {
+		return result, err
 	}
-	result := HostBatchResult{IDs: ids}
-	if change(w, r, scope, func(tx *sql.Tx) error {
-		ctx := r.Context()
-		hosts, err := lockHosts(ctx, tx, scope.App, ids)
+	var blocked []string
+	for _, host := range hosts {
+		changed, err := do(host)
+		var refused *httpx.ReleaseError
+		if errors.As(err, &refused) && refused.Status == http.StatusConflict {
+			blocked = append(blocked, host.HostName+"："+refused.Message)
+			continue
+		}
 		if err != nil {
-			return err
+			return result, err
 		}
-		at, err := loadPlaces(ctx, tx, scope)
-		if err != nil {
-			return err
-		}
-		place, err := to.resolve(at)
-		if err != nil {
-			return err
-		}
-		if to.node != nil {
-			if err = topology.Detach(ctx, tx, scope.Env, scope.App, ids); err != nil {
-				return err
-			}
-		}
-		return eachHost(hosts, "都没有调整", func(host catalog.Doc) error {
-			if catalog.IsHostDocRetired(host) {
-				return httpx.ReleaseConflict("已退役，请先恢复")
-			}
-			before := maps.Clone(host)
-			place.put(host, time.Now().UTC())
-			if to.cleared() {
-				if _, err := region.ApplyTo(ctx, tx, scope.Env, host, time.Now().UTC()); err != nil {
-					return err
-				}
-			}
-			changes := differences(before, host)
-			if len(changes) == 0 {
-				return nil
-			}
+		if changed {
 			result.Changed++
-			if err := saveHost(ctx, tx, scope.Actor.ID, host); err != nil {
-				return err
-			}
-			return scope.Audit(ctx, tx, "cmdb.host.assign", host.Str("id"), map[string]any{"name": host.Str("host_name"), "changes": changes})
+		}
+	}
+	switch total := len(blocked); {
+	case total == 0:
+		return result, nil
+	case len(ids) == 1:
+		return result, httpx.ReleaseConflict(blocked[0])
+	case total > 5:
+		blocked = append(blocked[:5], fmt.Sprintf("等 %d 台", total))
+	}
+	return result, httpx.ReleaseConflict(strings.Join(blocked, "；") + "。这一批" + undone)
+}
+
+func (a API) create(w http.ResponseWriter, r *http.Request) {
+	var in CreateHostRequest
+	var host HostAssetView
+	var p patch
+	if a.edit(w, r, &in, func(fields *httpx.FieldErrors) {
+		p = in.patch()
+		p.check(fields)
+		if in.LifecycleStatus != Planned && in.LifecycleStatus != Active && in.LifecycleStatus != Maintenance {
+			fields.Add("lifecycleStatus", "新主机的生命周期只能是规划中、使用中或维护中")
+		}
+	}, func(e *editor) (err error) {
+		host, err = e.create(p, in.LifecycleStatus)
+		return err
+	}) {
+		httpx.WriteJSON(w, http.StatusCreated, host)
+	}
+}
+
+func (a API) update(w http.ResponseWriter, r *http.Request) {
+	var in UpdateHostRequest
+	var host HostAssetView
+	var p patch
+	if a.edit(w, r, &in, func(fields *httpx.FieldErrors) {
+		p = in.patch()
+		p.check(fields)
+	}, func(e *editor) error {
+		hosts, err := e.hosts(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		if hosts[0].Revision != in.Revision {
+			return httpx.ReleaseConflict("主机修订已变化，请刷新后重试")
+		}
+		host, err = e.apply(p, hosts[0], "cmdb.host.update")
+		return err
+	}) {
+		httpx.WriteJSON(w, http.StatusOK, host)
+	}
+}
+
+func (a API) assign(w http.ResponseWriter, r *http.Request) {
+	var in AssignHostsRequest
+	var result HostBatchResult
+	var p patch
+	if a.edit(w, r, &in, func(fields *httpx.FieldErrors) {
+		p = in.patch()
+		p.check(fields)
+		checkIDs(fields, in.IDs, "调整")
+		if p.empty() {
+			fields.Add("body", "请至少选择一项要调整的归属")
+		}
+	}, func(e *editor) (err error) {
+		result, err = e.each(in.IDs, "都没有调整", func(host HostAssetView) (bool, error) {
+			after, err := e.apply(p, host, "cmdb.host.assign")
+			return len(differences(host, after)) > 0, err
 		})
+		return err
 	}) {
 		httpx.WriteJSON(w, http.StatusOK, result)
 	}

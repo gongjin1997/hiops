@@ -1,217 +1,145 @@
 package host
 
 import (
-	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
+	"regexp"
 	"slices"
 	"strings"
 
-	"hiops/internal/cmdb/catalog"
 	"hiops/internal/httpx"
 )
 
 const (
-	maxBodyBytes  = 2 << 20
 	maxBatch      = 100
-	maxHostName   = 32
-	maxAddress    = 64
-	maxReference  = 128
-	maxDesc       = 500
 	maxLabels     = 64
-	maxLabelKey   = 64
 	maxLabelValue = 256
-	maxReason     = 2400
-	maxExpiry     = 64
 )
 
-// optional 取一个可以不写的字符串：没写或 null 返回 nil，写了就是值，空串也算写了。
-func optional(body *httpx.JSONObject, field, typeMessage string) *string {
-	text, ok := body.Text(field, typeMessage)
-	if !ok {
-		return nil
-	}
-	return &text
+// CreateHostRequest 是登记一台主机。
+type CreateHostRequest struct {
+	HostName        string            `json:"hostName" label:"主机名" required:"true" maxLength:"32" desc:"字母、数字、点、下划线和短横线。在用的主机不能重名。"`
+	Address         string            `json:"address" label:"IP 地址" required:"true"`
+	LifecycleStatus string            `json:"lifecycleStatus" label:"生命周期" required:"true" enum:"planned,active,maintenance"`
+	RegionID        string            `json:"regionId" label:"区域编号" desc:"不填时按区域规则归类"`
+	SecurityZoneID  string            `json:"securityZoneId" label:"安全域编号" desc:"只填安全域时，区域跟着安全域走"`
+	TopologyNodeID  string            `json:"topologyNodeId" label:"业务节点编号"`
+	Description     string            `json:"description" label:"说明" maxLength:"500"`
+	Labels          map[string]string `json:"labels" label:"标签" desc:"最多 64 项"`
 }
 
-func readHostName(body *httpx.JSONObject, required bool) *string {
-	const charset = "主机名只能由字母、数字、点、下划线和短横线组成"
-	raw := optional(body, "hostName", "主机名必须为字符串")
-	if body.Bad("hostName") || raw == nil && !required {
-		return nil
-	}
-	name := ""
-	if raw != nil {
-		name = strings.TrimSpace(*raw)
-	}
-	switch {
-	case raw != nil && strings.ContainsAny(*raw, "\r\n\x00"):
-		body.Reject("hostName", charset)
-	case name == "":
-		body.Reject("hostName", "请填写主机名")
-	case catalog.JavaLength(name) > maxHostName:
-		body.Reject("hostName", "主机名长度不能超过 32 个字符")
-	case !catalog.HostNamePattern.MatchString(name):
-		body.Reject("hostName", charset)
-	}
-	return &name
+// UpdateHostRequest 是对一台主机的改动。没写的不动，空字符串是清空；labels 整组替换。
+type UpdateHostRequest struct {
+	Revision       int               `json:"revision" label:"修订号" required:"true" desc:"读到的修订号，过期返回冲突"`
+	HostName       *string           `json:"hostName" label:"主机名" maxLength:"32" desc:"接入了 hiops-agent 或者写进了部署规划就不能改"`
+	Address        *string           `json:"address" label:"IP 地址" desc:"接入了 hiops-agent 就不能改"`
+	RegionID       *string           `json:"regionId" label:"区域编号" desc:"清空后按区域规则重新归类"`
+	SecurityZoneID *string           `json:"securityZoneId" label:"安全域编号" desc:"只填安全域时，区域跟着安全域走"`
+	TopologyNodeID *string           `json:"topologyNodeId" label:"业务节点编号" desc:"清空后按区域规则重新归类"`
+	Description    *string           `json:"description" label:"说明" maxLength:"500"`
+	Labels         map[string]string `json:"labels" label:"标签" desc:"最多 64 项"`
 }
 
-func readAddress(body *httpx.JSONObject, required bool) *string {
-	raw := optional(body, "address", "IP 地址必须为字符串")
-	if body.Bad("address") || raw == nil && !required {
-		return nil
-	}
-	address := ""
-	if raw != nil {
-		address = strings.TrimSpace(*raw)
-	}
-	switch {
-	case raw != nil && strings.ContainsAny(*raw, "\r\n\x00"):
-		body.Reject("address", "请输入有效的 IP 地址")
-	case address == "":
-		body.Reject("address", "请填写 IP 地址")
-	case len(address) > maxAddress || net.ParseIP(address) == nil:
-		body.Reject("address", "请输入有效的 IP 地址")
-	}
-	return &address
+// AssignHostsRequest 是批量调整归属。没写的不动，空字符串是清空。
+type AssignHostsRequest struct {
+	IDs            []string `json:"ids" label:"主机编号" required:"true" desc:"最多 100 台"`
+	RegionID       *string  `json:"regionId" label:"区域编号"`
+	SecurityZoneID *string  `json:"securityZoneId" label:"安全域编号"`
+	TopologyNodeID *string  `json:"topologyNodeId" label:"业务节点编号"`
 }
 
-func readReference(body *httpx.JSONObject, field, label string) *string {
-	raw := optional(body, field, label+"必须为字符串")
-	if raw == nil {
-		return nil
-	}
-	if len(*raw) > maxReference || strings.ContainsAny(*raw, "\r\n\x00") {
-		body.Reject(field, label+"格式无效或长度超过 128 字符")
-	}
-	ref := strings.TrimSpace(*raw)
-	return &ref
+// HostsLifecycleRequest 是变更一批主机的生命周期。已退役改成别的状态就是恢复。
+type HostsLifecycleRequest struct {
+	IDs    []string `json:"ids" label:"主机编号" required:"true" desc:"最多 100 台"`
+	Status string   `json:"status" label:"改成" required:"true" enum:"planned,active,maintenance,retired"`
+	Reason string   `json:"reason" label:"原因" desc:"可以不填"`
 }
 
-func readDescription(body *httpx.JSONObject) *string {
-	raw := optional(body, "description", "说明必须为字符串")
-	if raw == nil {
-		return nil
-	}
-	if strings.IndexByte(*raw, 0) >= 0 {
-		body.Reject("description", "说明不能包含非法控制字符")
-	} else if catalog.JavaLength(*raw) > maxDesc {
-		body.Reject("description", "说明长度不能超过 500 个字符")
-	}
-	text := strings.TrimSpace(*raw)
-	return &text
+// HostsRequest 指定一批主机。
+type HostsRequest struct {
+	IDs []string `json:"ids" label:"主机编号" required:"true" desc:"最多 100 台"`
 }
 
-func readLabels(body *httpx.JSONObject) *map[string]string {
-	raw, ok := body.Value("labels")
-	if !ok {
-		return nil
-	}
-	members, duplicate, ok := httpx.JSONMembers(raw)
-	if !ok {
-		body.Reject("labels", "标签必须为键值字符串对象")
-		return nil
-	}
-	if len(members) > maxLabels {
-		body.Reject("labels", "标签数量不能超过 64 项")
-		return nil
-	}
-	keys := make([]string, 0, len(members))
-	for key := range members {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	out, badKey := map[string]string{}, false
-	for _, key := range keys {
-		path := "labels"
-		if httpx.SafeFieldName.MatchString(key) {
-			path = "labels." + key
-		}
-		var value string
-		switch {
-		case duplicate[key]:
-			body.RejectAt("labels", path, "标签包含重复键名")
-		case strings.TrimSpace(key) == "" || len(key) > maxLabelKey || strings.ContainsAny(key, "\r\n\x00"):
-			if !badKey {
-				body.Reject("labels", "标签键名不能为空、不能超过 64 字符且不能包含控制字符")
-			}
-			badKey = true
-		case httpx.JSONNull(members[key]) || json.Unmarshal(members[key], &value) != nil:
-			body.RejectAt("labels", path, "标签值必须为字符串")
-		case len(value) > maxLabelValue || strings.IndexByte(value, 0) >= 0:
-			body.RejectAt("labels", path, "标签值长度不能超过 256 字节且不能包含非法控制字符")
-		default:
-			out[key] = value
+// HostBatchResult 是批量操作的结果。
+type HostBatchResult struct {
+	Changed int `json:"changed" label:"变了的主机数" desc:"本来就是这样的不算"`
+}
+
+// patch 是对一台主机的改动，nil 的不动，空串是清空。
+type patch struct {
+	name, address, description *string
+	region, zone, node         *string
+	labels                     map[string]string
+}
+
+func (r CreateHostRequest) patch() patch {
+	return patch{&r.HostName, &r.Address, &r.Description, &r.RegionID, &r.SecurityZoneID, &r.TopologyNodeID, r.Labels}
+}
+
+func (r UpdateHostRequest) patch() patch {
+	return patch{r.HostName, r.Address, r.Description, r.RegionID, r.SecurityZoneID, r.TopologyNodeID, r.Labels}
+}
+
+func (r AssignHostsRequest) patch() patch {
+	return patch{region: r.RegionID, zone: r.SecurityZoneID, node: r.TopologyNodeID}
+}
+
+func (p patch) empty() bool {
+	return p.labels == nil && !slices.ContainsFunc([]*string{p.name, p.address, p.description, p.region, p.zone, p.node}, func(text *string) bool { return text != nil })
+}
+
+var hostName = regexp.MustCompile(`^[A-Za-z0-9._-]*$`)
+
+// check 检查并整理写了的内容，所有字段的问题一次报全。归属存不存在到 place 里查。
+func (p *patch) check(fields *httpx.FieldErrors) {
+	if p.name != nil {
+		*p.name = fields.Name("hostName", "主机名", *p.name, 32)
+		if !hostName.MatchString(*p.name) {
+			fields.Add("hostName", "主机名只能由字母、数字、点、下划线和短横线组成")
 		}
 	}
-	return &out
+	if p.address != nil {
+		*p.address = strings.TrimSpace(*p.address)
+		if *p.address == "" {
+			fields.Add("address", "请填写 IP 地址")
+		} else if net.ParseIP(*p.address) == nil {
+			fields.Add("address", "请输入有效的 IP 地址")
+		}
+	}
+	if p.description != nil {
+		*p.description = fields.Note("description", "说明", *p.description, 500)
+	}
+	for _, ref := range []*string{p.region, p.zone, p.node} {
+		if ref != nil {
+			*ref = strings.TrimSpace(*ref)
+		}
+	}
+	if len(p.labels) > maxLabels {
+		fields.Add("labels", fmt.Sprintf("标签最多 %d 项", maxLabels))
+	}
+	for _, key := range slices.Sorted(maps.Keys(p.labels)) {
+		if fields.Name("labels", "标签名", key, 64) != key {
+			fields.Add("labels", "标签名“"+key+"”首尾不能有空格")
+		}
+		if value := p.labels[key]; len(value) > maxLabelValue || strings.ContainsRune(value, 0) {
+			fields.Add("labels", fmt.Sprintf("标签“%s”的值不能超过 %d 字节，也不能含空字符", key, maxLabelValue))
+		}
+	}
 }
 
-// readIDs 读一批主机编号。verb 是要做的事，用在提示里。
-func readIDs(body *httpx.JSONObject, verb string) []string {
-	raw, ok := body.Value("ids")
-	var ids []string
+// checkIDs 检查一批主机编号。verb 是要做的事，用在提示里。
+func checkIDs(fields *httpx.FieldErrors, ids []string, verb string) {
+	seen := map[string]bool{}
+	for _, id := range ids {
+		seen[id] = true
+	}
 	switch {
-	case body.Bad("ids"):
-	case ok && json.Unmarshal(raw, &ids) != nil:
-		body.Reject("ids", "主机编号必须为字符串数组")
 	case len(ids) == 0:
-		body.Reject("ids", "请选择要"+verb+"的主机")
+		fields.Add("ids", "请选择要"+verb+"的主机")
 	case len(ids) > maxBatch:
-		body.Reject("ids", fmt.Sprintf("一次最多%s %d 台主机", verb, maxBatch))
-	default:
-		seen := make(map[string]bool, len(ids))
-		for i, id := range ids {
-			id = strings.TrimSpace(id)
-			if id == "" || len(id) > maxReference || strings.ContainsRune(id, 0) {
-				body.RejectAt("ids", fmt.Sprintf("ids[%d]", i), "主机编号无效")
-			} else if seen[id] {
-				body.RejectAt("ids", fmt.Sprintf("ids[%d]", i), "主机编号重复")
-			}
-			seen[id] = true
-			ids[i] = id
-		}
+		fields.Add("ids", fmt.Sprintf("一次最多%s %d 台主机", verb, maxBatch))
+	case len(seen) < len(ids):
+		fields.Add("ids", "同一台主机选了两次")
 	}
-	return ids
-}
-
-func readLifecycle(body *httpx.JSONObject) string {
-	raw, _ := body.Text("status", "生命周期状态必须为字符串")
-	if body.Bad("status") {
-		return ""
-	}
-	if strings.TrimSpace(raw) == "" {
-		body.Reject("status", "请选择目标生命周期状态")
-		return ""
-	}
-	status := catalog.NormalizeHostLifecycle(raw)
-	if status == "" || strings.ContainsAny(raw, "\r\n\x00") {
-		body.Reject("status", "无效的主机生命周期状态，可选 planned、active、maintenance 或 retired")
-	}
-	return status
-}
-
-func readReason(body *httpx.JSONObject, retiring bool) string {
-	raw, _ := body.Text("reason", "变更原因必须为字符串")
-	switch {
-	case body.Bad("reason"):
-	case retiring && !httpx.ChangeReason(raw):
-		body.Reject("reason", "退役原因不能超过 2400 字节，也不能含空字符")
-	case len(raw) > maxReason || strings.IndexByte(raw, 0) >= 0:
-		body.Reject("reason", "变更原因长度不能超过 2400 字节且不能包含非法控制字符")
-	}
-	return strings.TrimSpace(raw)
-}
-
-func readRevision(body *httpx.JSONObject, required bool) int {
-	if !required && !body.Has("revision") {
-		return 0
-	}
-	raw, ok := body.Value("revision")
-	var revision int
-	if !body.Bad("revision") && (!ok || json.Unmarshal(raw, &revision) != nil || revision <= 0) {
-		body.Reject("revision", "请提供当前主机的有效修订号")
-	}
-	return revision
 }

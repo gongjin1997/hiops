@@ -211,7 +211,7 @@ func bundlesTemplate(svc version.ServiceSpec) bool {
 // syncVersionTemplatesToEnvTx adds the templates that the environment does not
 // have yet. A template of a product version never changes afterwards.
 func (s *Server) syncVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, envID string, pv version.ProductVersion, actorID string) error {
-	return s.platformServer().withEnvTablesTx(ctx, tx, envID, true, func() error {
+	return s.platformServer().withEnvTablesTx(ctx, tx, envID, func() error {
 		for _, svc := range pv.Services {
 			if !bundlesTemplate(svc) {
 				continue

@@ -18,7 +18,7 @@ export function ProcessEditor({
   const [form] = Form.useForm<ProcessInput>()
   return (
     <FormEditor
-      title={record ? P.editTitle : P.addTitle}
+      title={record ? P.editTitle : P.add}
       form={form}
       initial={{
         name: record?.name ?? '',

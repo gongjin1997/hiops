@@ -1,32 +1,31 @@
-// 进程、动态分组、资产模型（backend/internal/cmdb/definition）。
+// 进程、动态分组、资产模型（backend/internal/cmdb/definition）。动态分组的列表在 lib/query/hosts。
 import { useQuery } from '@tanstack/react-query'
 import type {
+  CMDBDynamicGroupInput,
   CMDBDynamicGroupPreview,
   CMDBDynamicGroupPreviewRequest,
-  CMDBDynamicGroupRequest,
-  CMDBDynamicGroupResult,
   CMDBGroupCondition,
-  CMDBModelItem,
+  CMDBModel,
   CMDBModelList,
-  CMDBModelResult,
+  CMDBProcess,
   CMDBProcessHost,
-  CMDBProcessRequest,
-  CMDBProcessResult,
+  CMDBProcessInput,
+  CMDBProcessList,
 } from '@/api/schema'
 import { envApi } from '@/lib/env'
-import { groupListQuery } from '@/lib/query/hosts'
-import { api, enc, itemsOf } from '@/lib/request/client'
+import type { DynamicGroup } from '@/lib/query/hosts'
+import { api, enc } from '@/lib/request/client'
 import { assetKeys } from './keys'
 
-export type ProcessDef = CMDBProcessResult
+export type ProcessDef = CMDBProcess
 export type ProcessHost = CMDBProcessHost
-export type ProcessInput = Required<Omit<CMDBProcessRequest, 'hostNames'>>
+export type ProcessInput = Required<CMDBProcessInput>
 
 export const useProcesses = (env: string) =>
   useQuery({
     queryKey: assetKeys.processes(env),
-    queryFn: () => api.get<{ items: ProcessDef[] }>(envApi(env, '/cmdb/processes')),
-    select: (d) => itemsOf(d),
+    queryFn: async ({ signal }) =>
+      (await api.get<CMDBProcessList>(envApi(env, '/cmdb/processes'), { signal })).items,
   })
 
 export const saveProcess = (env: string, id: string | undefined, body: ProcessInput) =>
@@ -37,14 +36,9 @@ export const saveProcess = (env: string, id: string | undefined, body: ProcessIn
 export const deleteProcess = (env: string, id: string) =>
   api.delete<unknown>(envApi(env, `/cmdb/processes/${enc(id)}`))
 
-export type DynamicGroup = CMDBDynamicGroupResult
+export { type DynamicGroup, useDynamicGroups } from '@/lib/query/hosts'
 export type GroupCondition = CMDBGroupCondition
-export type DynamicGroupInput = Required<
-  Pick<CMDBDynamicGroupRequest, 'name' | 'description' | 'conditions'>
->
-
-export const useDynamicGroups = (env: string, enabled = true) =>
-  useQuery({ ...groupListQuery(env), select: (d) => itemsOf(d), enabled })
+export type DynamicGroupInput = Required<CMDBDynamicGroupInput>
 
 export const saveDynamicGroup = (env: string, id: string | undefined, body: DynamicGroupInput) =>
   id
@@ -59,43 +53,23 @@ export const useGroupPreview = (env: string, conditions: GroupCondition[] | null
   useQuery({
     enabled: !!conditions,
     queryKey: [...assetKeys.all(env), 'group-preview', conditions],
-    queryFn: ({ signal }) =>
-      api.post<CMDBDynamicGroupPreview>(
-        envApi(env, '/cmdb/dynamic-groups/preview'),
-        { conditions: conditions ?? [] } satisfies CMDBDynamicGroupPreviewRequest,
-        { signal },
-      ),
+    queryFn: async ({ signal }) =>
+      (
+        await api.post<CMDBDynamicGroupPreview>(
+          envApi(env, '/cmdb/dynamic-groups/preview'),
+          { conditions: conditions ?? [] } satisfies CMDBDynamicGroupPreviewRequest,
+          { signal },
+        )
+      ).hostIds,
     retry: false,
     placeholderData: (previous) => previous,
   })
 
-export type AssetModel = CMDBModelItem
-export type AssetModelInput = { code: string; name: string; groupName: string; description: string }
-
-/** 模型一页最多 200 个，全部读完再给页面。 */
-async function allModels(env: string, signal: AbortSignal) {
-  const items: AssetModel[] = []
-  for (let page = 1; ; page++) {
-    const d = await api.get<CMDBModelList>(envApi(env, '/cmdb/models'), {
-      signal,
-      query: { page, pageSize: 200 },
-    })
-    const rows = itemsOf(d as { items: AssetModel[] })
-    items.push(...rows)
-    if (!rows.length || items.length >= d.total) return items
-  }
-}
+export type AssetModel = CMDBModel
 
 export const useModels = (env: string) =>
   useQuery({
     queryKey: assetKeys.models(env),
-    queryFn: ({ signal }) => allModels(env, signal),
+    queryFn: async ({ signal }) =>
+      (await api.get<CMDBModelList>(envApi(env, '/cmdb/models'), { signal })).items,
   })
-
-export const saveModel = (env: string, id: string | undefined, body: AssetModelInput) =>
-  id
-    ? api.put<CMDBModelResult>(envApi(env, `/cmdb/models/${enc(id)}`), body)
-    : api.post<CMDBModelResult>(envApi(env, '/cmdb/models'), body)
-
-export const deleteModel = (env: string, id: string) =>
-  api.delete<unknown>(envApi(env, `/cmdb/models/${enc(id)}`))

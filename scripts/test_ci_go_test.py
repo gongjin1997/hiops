@@ -325,7 +325,7 @@ sys.exit(97)
             "hiops/internal/alpha/test",
             "hiops/internal/tools/empty",
             "hiops/internal/app/test",
-            "hiops/internal/cmdb/catalog/test",
+            "hiops/internal/deploy/api/test",
         ]
         audits = {}
         for workers in (1, 2):
@@ -382,7 +382,7 @@ sys.exit(90)
                 self.assertEqual(res.returncode, 0, res.stderr)
                 audit = json.loads(audit_path.read_text(encoding="utf-8"))
                 audits[workers] = audit
-                self.assertEqual(audit["ordered_packages"][:2], ["hiops/internal/app/test", "hiops/internal/cmdb/catalog/test"])
+                self.assertEqual(audit["ordered_packages"][:2], ["hiops/internal/app/test", "hiops/internal/deploy/api/test"])
                 self.assertEqual(set(audit["enumerated_packages"]), set(pkgs))
                 self.assertEqual(set(audit["completed_packages"]), set(pkgs))
                 self.assertEqual(audit["missing_packages"], [])

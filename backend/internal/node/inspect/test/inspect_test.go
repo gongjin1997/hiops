@@ -30,7 +30,7 @@ type obj = map[string]any
 
 type response struct {
 	Items []struct {
-		AssetID, NodeID, Binding, BlockedReason, Status, FileStatus, Reason string
+		AssetID, NodeID, Binding, Status, FileStatus, Reason string
 	}
 	Total, NodeTotal, OnlineTotal, TotalNodes, OnlineNodes int
 	NodeFindings                                           []struct{ NodeID, Status, Detail string }
@@ -134,10 +134,9 @@ func newFixture(t *testing.T) *fixture {
 func (f *fixture) seed() {
 	f.exec(f.db, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id)
  SELECT 'node-'||k,'main','lab-'||k,'192.0.2.'||i,'hash-'||k,now(),'asset-'||k FROM generate_series(1,201) i,lateral(SELECT lpad(i::text,3,'0') k)d`)
-	f.exec(f.env, `INSERT INTO cmdb_instances(kind,id,payload) SELECT 'cmdb_host_t','asset-'||k,jsonb_build_object(
- 'id','asset-'||k,'appid','main','host_name','lab-'||k,'host_innerip','192.0.2.'||i,'go_node_id','node-'||k)
+	f.exec(f.env, `INSERT INTO cmdb_hosts(id,name,address,lifecycle) SELECT 'asset-'||k,'lab-'||k,'192.0.2.'||i,'active'
  FROM generate_series(1,201) i,lateral(SELECT lpad(i::text,3,'0') k)d`)
-	f.exec(f.env, `INSERT INTO cmdb_instances(kind,id,payload) VALUES ('cmdb_host_t','retired','{"id":"retired","appid":"main","lifecycle_status":"retired"}'),('cmdb_host_t','other','{"id":"other","appid":"other"}')`)
+	f.exec(f.env, `INSERT INTO cmdb_hosts(id,name,address,lifecycle,retired_at,deleted_at) VALUES('retired','gone-1','198.51.100.1','retired',now(),NULL),('deleted','gone-2','198.51.100.2','active',NULL,now())`)
 }
 
 func selections(p response, n int) []obj {
@@ -191,10 +190,9 @@ func TestInspectionPagesPostgres(t *testing.T) {
 
 	f.exec(f.db, `UPDATE node_agents SET last_seen=now()-interval '3 min' WHERE id='node-003'`)
 	f.exec(f.db, `UPDATE node_agents SET disabled_at=now() WHERE id='node-004'`)
-	f.exec(f.db, `UPDATE node_agents SET last_seen=now()+interval '5 minutes' WHERE id='node-005'`)
 	// 按候选的顺序分批查完，逐台核对回答的是同一台。
 	all.Items = append(all.Items, tail.Items...)
-	want := map[int]string{2: "timeout", 3: "disabled", 4: "timeout"}
+	want := map[int]string{2: "timeout", 3: "disabled"}
 	for offset := 0; offset < len(all.Items); offset += 32 {
 		chunk := selections(all, min(offset+32, len(all.Items)))[offset:]
 		got := f.call("分批", obj{"mode": "check", "targets": chunk}, 200)
@@ -214,7 +212,7 @@ func TestInspectionPagesPostgres(t *testing.T) {
 	if f.files.asked != nil {
 		t.Fatal("没选文件核对，不该问节点")
 	}
-	f.exec(f.env, "ALTER TABLE cmdb_instances RENAME TO hidden_assets")
+	f.exec(f.env, "ALTER TABLE cmdb_hosts RENAME TO hidden_assets")
 	if r := f.call("读不到登记", obj{"mode": "candidates"}, 500); r.Error.Details["requestId"] == "" {
 		t.Fatal("request ID")
 	}
@@ -258,13 +256,8 @@ func TestInspectionFilePostgres(t *testing.T) {
 
 	f.files.during = func() { f.exec(f.db, `UPDATE node_agents SET host_asset_id='someone-else' WHERE id='node-001'`) }
 	f.call("等节点期间归属变了", obj{"mode": "check", "targets": selections(p, 1), "file": file("/etc/app/a.conf")}, 409)
-	blocked := f.call("归属冲突", obj{"mode": "candidates", "limit": 1}, 200).Items[0]
-	if blocked.BlockedReason == "" || blocked.NodeID != "" || blocked.Binding != "" {
-		t.Fatalf("归属冲突的主机不能巡检：%+v", blocked)
-	}
 	// 主机名和地址一样也不能当关联依据。
 	f.exec(f.db, "UPDATE node_agents SET host_asset_id='' WHERE id='node-002'")
-	f.exec(f.env, "UPDATE cmdb_instances SET payload=payload-'go_node_id' WHERE id='asset-002'")
 	fresh := f.call("没有关联", obj{"mode": "candidates", "limit": 2}, 200)
 	if v := f.call("没有接入", obj{"mode": "check", "targets": selections(fresh, 2)[1:]}, 200).Items[0]; v.Status != "unregistered" || v.NodeID != "" {
 		t.Fatalf("不能按名称猜节点：%+v", v)
@@ -278,7 +271,7 @@ func TestInspectionRevocationPostgres(t *testing.T) {
 	f.seed()
 	p := f.call("候选", obj{"mode": "candidates", "limit": 3}, 200)
 	req := obj{"mode": "check", "targets": selections(p, 1), "file": file("/etc/a.conf")}
-	f.exec(f.env, `UPDATE cmdb_instances SET payload=payload||'{"lifecycle_status":"retired"}'::jsonb WHERE id='asset-003'`)
+	f.exec(f.env, `UPDATE cmdb_hosts SET lifecycle='retired',retired_at=now() WHERE id='asset-003'`)
 	f.call("已退役", obj{"mode": "check", "targets": selections(p, 3)[2:]}, 403)
 	role := func(name, level string) func() {
 		return func() {
@@ -312,11 +305,7 @@ func TestInspectionWithRealAgentPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, a := range h.Agents {
-		if _, err := h.EnvServer().DB.ExecContext(t.Context(), `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
- 'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text,'go_node_id',$5::text))`,
-			"real-"+a.NodeID, h.EnvServer().LegacyAppID(), a.Name, a.Address, a.NodeID); err != nil {
-			t.Fatal(err)
-		}
+		h.API("POST", base+"/hosts", obj{"hostName": a.Name, "address": a.Address, "lifecycleStatus": "active"}, 201, nil)
 	}
 	var p response
 	h.API("POST", base+"/nodes/inspect", obj{"mode": "candidates"}, 200, &p)

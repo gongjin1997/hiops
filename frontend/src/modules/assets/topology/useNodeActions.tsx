@@ -21,25 +21,24 @@ export interface NodeActions {
   canWrite: boolean
   add: (parent?: TopologyNode) => void
   addHosts: (node: TopologyNode) => void
-  /** 这个节点能做的操作；不能改的（旧版内嵌的、别的应用的）返回空 */
+  /** 这个节点能做的操作，不能改时返回空 */
   of: (node: TopologyNode | undefined) => (ActionDef | false)[]
   dialog: ReactNode
 }
 
 export function useNodeActions(state: TreeState): NodeActions {
-  const { env, key, select, topology } = state
+  const { env, select, topology } = state
   const confirm = useConfirm()
-  const perms = usePermissions(env)
   const canWrite =
-    state.kind === 'business' && !perms.error && perms.has('cmdb.asset:write') && topology.isSuccess
+    usePermissions(env).has('cmdb.asset:write') && state.kind === 'business' && topology.isSuccess
   const [task, setTask] = useState<Task>()
   // 能不能删由服务端在锁内核对，拒绝时原因留在确认框里
   const remove = useAction((node: TopologyNode) => deleteTopologyNode(env, node.id), {
     success: B.removed,
     errorToast: false,
-    invalidate: [assetKeys.topology(env)],
+    invalidate: [assetKeys.all(env)],
     onSuccess: (_, node) => {
-      if (state.selected?.business?.id === node.id || key === ALL) select(ALL)
+      if (state.key === node.id) select(ALL)
     },
   })
   const close = () => setTask(undefined)
@@ -49,9 +48,9 @@ export function useNodeActions(state: TreeState): NodeActions {
     add: (parent) => setTask({ type: 'add', parent }),
     addHosts: (node) => setTask({ type: 'hosts', node }),
     of: (node) =>
-      canWrite && node?.editable
+      canWrite && node
         ? [
-            { key: 'edit', label: B.edit, onClick: () => setTask({ type: 'edit', node }) },
+            { key: 'edit', label: msg.common.edit, onClick: () => setTask({ type: 'edit', node }) },
             node.level !== 'module' && {
               key: 'child',
               label: B.addChild,

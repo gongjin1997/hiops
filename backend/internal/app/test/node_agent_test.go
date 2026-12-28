@@ -61,10 +61,7 @@ func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
  VALUES('provision-fixture','main','provision-node','127.0.0.8',$1)`, releaseHash([]byte(secret))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO cmdb_instances(kind,id,payload)
-VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main","host_name":"provision-node","host_innerip":"127.0.0.8"}')`); err != nil {
-		t.Fatal(err)
-	}
+	asset := testkit.SeedHost(t, envDB, "provision-node", "127.0.0.8")
 	router := s.Handler(nil)
 	server := httptest.NewServer(router)
 	defer server.Close()
@@ -221,9 +218,8 @@ VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main",
 	installedID := submit("install", "1.0.0")
 	awaitReceipt(installedID, "succeeded", "1.0.0")
 	wait("local inventory from installed hiops-agent", func() bool {
-		var state string
-		return envDB.QueryRowContext(ctx, `SELECT coalesce(payload->>'agent_status','')
-FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='provision-asset'`).Scan(&state) == nil && state == "true"
+		var linked string
+		return db.QueryRowContext(ctx, `SELECT n.host_asset_id FROM node_agents n JOIN node_reports r ON r.node_id=n.id`).Scan(&linked) == nil && linked == asset
 	})
 	active := filepath.Join(state, "hiops-agent")
 	if digest(active) != trust["1.0.0"] {

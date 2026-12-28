@@ -21,7 +21,7 @@ export type { CandidateLike, RemoteSelectSingleProps } from './select/remote-sel
 
 // 表单
 export { Form } from './form/form'
-export type { FormInstance } from './form/form'
+export type { FormInstance, Rule } from './form/form'
 export {
   AsideSection,
   Field,

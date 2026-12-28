@@ -2,7 +2,6 @@ package agentproto
 
 import (
 	"bufio"
-	"errors"
 	"io"
 	"io/fs"
 	"net"
@@ -15,21 +14,17 @@ import (
 )
 
 type HostDisk struct {
-	Device     string `json:"device,omitempty"`
 	MountPoint string `json:"mountPoint"`
-	FSType     string `json:"fsType,omitempty"`
 	TotalBytes int64  `json:"totalBytes"`
 	FreeBytes  int64  `json:"freeBytes,omitempty"`
 }
 
 type HostInterface struct {
 	Name      string   `json:"name"`
-	MAC       string   `json:"mac,omitempty"`
 	Addresses []string `json:"addresses,omitempty"`
 }
 
 type InventorySnapshot struct {
-	Hostname     string          `json:"hostname"`
 	OS           string          `json:"os"`
 	Arch         string          `json:"arch"`
 	CPUCount     int             `json:"cpuCount"`
@@ -38,7 +33,6 @@ type InventorySnapshot struct {
 	Disks        []HostDisk      `json:"disks,omitempty"`
 	Interfaces   []HostInterface `json:"interfaces,omitempty"`
 	Processes    []string        `json:"processes,omitempty"`
-	Accounts     []HostAccount   `json:"accounts,omitempty"`
 	ManagedFiles []ManagedFiles  `json:"managedFiles,omitempty"`
 }
 
@@ -49,33 +43,18 @@ type ManagedFiles struct {
 	ConfigurationBytes int64  `json:"configurationBytes,omitempty"`
 }
 
-type HostAccount struct {
-	Name string `json:"name"`
-	UID  int    `json:"uid"`
-	GID  int    `json:"gid"`
-	Home string `json:"home"`
-}
-
 const MaxInventoryEntries = 4096
 
 // CollectLocalInventory reads bounded local operating-system metadata.
-func CollectLocalInventory() (InventorySnapshot, error) {
-	hostname, err := os.Hostname()
-	if err != nil {
-		return InventorySnapshot{}, err
-	}
-	if strings.TrimSpace(hostname) == "" {
-		return InventorySnapshot{}, errors.New("本机主机名为空")
-	}
-	out := InventorySnapshot{Hostname: hostname, OS: runtime.GOOS, Arch: runtime.GOARCH, CPUCount: runtime.NumCPU()}
+func CollectLocalInventory() InventorySnapshot {
+	out := InventorySnapshot{OS: runtime.GOOS, Arch: runtime.GOARCH, CPUCount: runtime.NumCPU()}
 	if runtime.GOOS == "linux" {
 		out.MemoryBytes = localMemory(os.DirFS("/proc"))
 		out.Disks, out.DiskBytes = localDisks(os.DirFS("/proc"))
 		out.Processes = localProcesses(os.DirFS("/proc"))
-		out.Accounts = localAccounts(os.DirFS("/etc"))
 	}
 	out.Interfaces = localInterfaces()
-	return out, nil
+	return out
 }
 
 func localDisks(proc fs.FS) ([]HostDisk, int64) {
@@ -122,9 +101,7 @@ func localDisks(proc fs.FS) ([]HostDisk, int64) {
 			seenDev[device] = true
 		}
 		disks = append(disks, HostDisk{
-			Device:     device,
 			MountPoint: mountPoint,
-			FSType:     fsType,
 			TotalBytes: total,
 			FreeBytes:  free,
 		})
@@ -164,13 +141,12 @@ func localInterfaces() []HostInterface {
 			}
 			ips = append(ips, ip.String())
 		}
-		if len(ips) == 0 && len(iface.HardwareAddr) == 0 {
+		if len(ips) == 0 {
 			continue
 		}
 		sort.Strings(ips)
 		out = append(out, HostInterface{
 			Name:      iface.Name,
-			MAC:       iface.HardwareAddr.String(),
 			Addresses: ips,
 		})
 		if len(out) >= 128 {
@@ -181,9 +157,8 @@ func localInterfaces() []HostInterface {
 	return out
 }
 
-func LocalMemoryForTest(proc fs.FS) int64          { return localMemory(proc) }
-func LocalProcessesForTest(proc fs.FS) []string    { return localProcesses(proc) }
-func LocalAccountsForTest(etc fs.FS) []HostAccount { return localAccounts(etc) }
+func LocalMemoryForTest(proc fs.FS) int64       { return localMemory(proc) }
+func LocalProcessesForTest(proc fs.FS) []string { return localProcesses(proc) }
 
 func localMemory(proc fs.FS) int64 {
 	file, err := proc.Open("meminfo")
@@ -239,30 +214,4 @@ func localProcesses(proc fs.FS) []string {
 		}
 	}
 	return names
-}
-
-func localAccounts(etc fs.FS) []HostAccount {
-	file, err := etc.Open("passwd")
-	if err != nil {
-		return nil
-	}
-	defer file.Close()
-	out := []HostAccount{}
-	scan := bufio.NewScanner(io.LimitReader(file, 2<<20))
-	for scan.Scan() {
-		fields := strings.Split(scan.Text(), ":")
-		if len(fields) != 7 || fields[0] == "" || len(fields[0]) > 64 || len(fields[5]) > 512 {
-			continue
-		}
-		uid, uidErr := strconv.ParseUint(fields[2], 10, 31)
-		gid, gidErr := strconv.ParseUint(fields[3], 10, 31)
-		if uidErr != nil || gidErr != nil {
-			continue
-		}
-		out = append(out, HostAccount{Name: fields[0], UID: int(uid), GID: int(gid), Home: fields[5]})
-		if len(out) >= MaxInventoryEntries {
-			break
-		}
-	}
-	return out
 }

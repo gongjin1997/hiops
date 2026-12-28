@@ -287,45 +287,48 @@ export interface BusinessMetricsReport {
   versionDistribution?: VersionDistributionItem[];
 }
 
+export interface CMDBDynamicGroup {
+  conditions: CMDBGroupCondition[];
+  description: string;
+  hostIds: string[];
+  id: string;
+  name: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface CMDBDynamicGroupInput {
+  conditions: CMDBGroupCondition[];
+  description?: string;
+  name: string;
+}
+
 export interface CMDBDynamicGroupList {
-  items?: CMDBDynamicGroupResult[];
-  total: number;
+  items: CMDBDynamicGroup[];
 }
 
 export interface CMDBDynamicGroupPreview {
-  hostIds?: string[];
-  total: number;
+  hostIds: string[];
 }
 
 export interface CMDBDynamicGroupPreviewRequest {
   conditions: CMDBGroupCondition[];
 }
 
-export interface CMDBDynamicGroupRequest {
-  conditions?: CMDBGroupCondition[];
-  description?: string;
-  matchField?: "" | "hostName" | "host_name" | "address" | "host_innerip" | "regionCode" | "region_code" | "regionName" | "region_name" | "securityZoneName" | "group_name" | "businessGroup" | "business_group" | "topologyNode" | "topology_node" | "lifecycleStatus" | "lifecycle_status";
-  matchPattern?: string;
-  name: string;
-}
-
-export interface CMDBDynamicGroupResult {
-  appid: string;
-  conditions: CMDBGroupCondition[];
-  description: string;
-  id: string;
-  matchedHostIds: string[];
-  matchedHosts: string[];
-  name: string;
-  updatedAt: string;
-  updatedBy: string;
-}
-
 export interface CMDBGroupCondition {
-  field: "hostName" | "address" | "region" | "securityZone" | "topologyNode" | "lifecycleStatus" | "channelType" | "label";
+  field: "hostName" | "address" | "label" | "region" | "securityZone" | "topologyNode" | "lifecycleStatus" | "access";
   key?: string;
   op: "contains" | "equals" | "notEquals";
   value?: string;
+}
+
+export interface CMDBModel {
+  code: string;
+  count: number;
+  description: string;
+  fields: CMDBModelField[];
+  name: string;
+  relations: CMDBModelRelation[];
 }
 
 export interface CMDBModelField {
@@ -334,25 +337,8 @@ export interface CMDBModelField {
   name: string;
 }
 
-export interface CMDBModelItem {
-  appid: string;
-  builtin: boolean;
-  code: string;
-  description: string;
-  fields?: CMDBModelField[];
-  groupName: string;
-  id: string;
-  instances?: number;
-  name: string;
-  relations?: CMDBModelRelation[];
-  uniqueId: string;
-  updatedAt: string;
-  updatedBy: string;
-}
-
 export interface CMDBModelList {
-  items?: CMDBModelItem[];
-  total: number;
+  items: CMDBModel[];
 }
 
 export interface CMDBModelRelation {
@@ -360,51 +346,7 @@ export interface CMDBModelRelation {
   name: string;
 }
 
-export interface CMDBModelRequest {
-  code: string;
-  description?: unknown;
-  groupName?: unknown;
-  name: string;
-}
-
-export interface CMDBModelResult {
-  appid: string;
-  code: string;
-  description: string;
-  groupName: string;
-  id: string;
-  name: string;
-  uniqueId: string;
-  updatedAt: string;
-  updatedBy: string;
-}
-
-export interface CMDBProcessHost {
-  address: string;
-  hostName: string;
-  id: string;
-  lifecycleStatus: string;
-  observedAt: string;
-  state: "running" | "missing" | "unknown";
-}
-
-export interface CMDBProcessList {
-  items?: CMDBProcessResult[];
-  total: number;
-}
-
-export interface CMDBProcessRequest {
-  hostIds?: string[];
-  hostNames?: string[];
-  name: string;
-  port?: number;
-  processName?: string;
-  workDir?: string;
-}
-
-export interface CMDBProcessResult {
-  appid: string;
-  hostNames: string[];
+export interface CMDBProcess {
   hosts: CMDBProcessHost[];
   id: string;
   name: string;
@@ -415,48 +357,46 @@ export interface CMDBProcessResult {
   workDir: string;
 }
 
-export interface CMDBRegionReclassifyRequest {
-  hostIds?: string[];
-  includeManual?: boolean;
-}
-
-export interface CMDBTopologyNodeRequest {
-  description?: unknown;
-  hostIds?: unknown;
-  level?: unknown;
-  name: string;
-  parentId?: unknown;
-}
-
-export interface CMDBTopologyNodeResult {
-  appid: string;
-  description: string;
-  hostIds: unknown;
+export interface CMDBProcessHost {
+  address: string;
+  hostName: string;
   id: string;
-  level: string;
+  lifecycleStatus: "planned" | "active" | "maintenance" | "retired";
+  observedAt?: string;
+  state: "running" | "missing" | "unknown";
+}
+
+export interface CMDBProcessInput {
+  hostIds?: string[];
+  name: string;
+  port?: number;
+  processName?: string;
+  workDir?: string;
+}
+
+export interface CMDBProcessList {
+  items: CMDBProcess[];
+}
+
+export interface CMDBTopologyNode {
+  description: string;
+  id: string;
+  level: "business" | "cluster" | "module";
   name: string;
   parentId: string;
   updatedAt: string;
   updatedBy: string;
 }
 
-export interface CMDBTopologyUpdateRequest {
+export interface CMDBTopologyNodeInput {
   description?: string;
-  expectedName: string;
-  level?: string;
+  level: "business" | "cluster" | "module";
   name: string;
   parentId?: string;
 }
 
-export interface CMDBTopologyUpdateResult {
-  appid: string;
-  description: string;
-  id: string;
-  level: string;
-  name: string;
-  parentId: string;
-  updatedAt: string;
-  updatedBy: string;
+export interface CMDBTopologyNodeList {
+  items: CMDBTopologyNode[];
 }
 
 export interface CandidateItem {
@@ -891,20 +831,13 @@ export interface CreateChannelRequest {
 
 export interface CreateHostRequest {
   address: string;
-  businessGroup?: string;
   description?: string;
   hostName: string;
   labels?: { [key: string]: string };
-  lifecycleStatus?: "planned" | "active" | "maintenance";
+  lifecycleStatus: "planned" | "active" | "maintenance";
   regionId?: string;
   securityZoneId?: string;
-}
-
-export interface CreateHostUsageRequest {
-  expiresAt?: string;
-  purpose?: string;
-  reason?: string;
-  user?: string;
+  topologyNodeId?: string;
 }
 
 export interface CreateOpsAccountRequest {
@@ -981,15 +914,6 @@ export interface DatabaseConnectionTest {
 
 export interface DatabaseConnectionTestInput {
   revision: number;
-}
-
-export interface DeleteHostsRequest {
-  ids: string[];
-}
-
-export interface DeleteHostsResult {
-  deleted: number;
-  ids?: string[];
 }
 
 export interface DeliveryAcceptanceReport {
@@ -1730,60 +1654,50 @@ export interface HistoryChange {
 
 export interface HistoryEntry {
   action: string;
-  actor: string;
-  actorDisplayName: string;
-  actorId: string;
   actorName: string;
-  actorUsername: string;
   at: string;
   changes?: { [key: string]: HistoryChange };
-  reason: string;
-  revision: number;
-  seq: number;
+  id: number;
+  reason?: string;
 }
 
 export interface HistoryList {
-  items?: HistoryEntry[];
+  items: HistoryEntry[];
 }
 
 export interface HostAssetView {
-  activeRequest?: HostReqView;
+  activeUse?: HostUse;
   address: string;
   arch?: string;
-  businessGroup?: string;
-  channelType: string;
   cpu?: number;
   description?: string;
   diskBytes?: number;
   disks?: HostDisk[];
-  enterpriseId?: string;
-  fieldSources?: Record<string, unknown>;
-  goNodeId?: string;
-  goNodeOnline: boolean;
   hostName: string;
   id: string;
   interfaces?: HostInterface[];
-  labels?: { [key: string]: string };
-  lifecycleStatus: string;
+  labels: { [key: string]: string };
+  lifecycleStatus: "planned" | "active" | "maintenance" | "retired";
+  locationManual: boolean;
   memoryBytes?: number;
-  nativeAssetId?: string;
+  nodeId?: string;
+  nodeOnline: boolean;
   osInfo?: string;
-  regionCode?: string;
   regionId?: string;
   regionName?: string;
   retireReason?: string;
   retiredAt?: string;
   revision: number;
+  ruleName?: string;
   securityZoneId?: string;
   securityZoneName?: string;
-  topologyNode?: string;
+  topologyManual: boolean;
   topologyNodeId?: string;
   topologyNodeName?: string;
 }
 
 export interface HostBatchResult {
   changed: number;
-  ids?: string[];
 }
 
 export interface HostDisk {
@@ -1797,33 +1711,32 @@ export interface HostInterface {
   name: string;
 }
 
-export interface HostListResult {
-  items?: HostAssetView[];
-  total: number;
+export interface HostList {
+  items: HostAssetView[];
 }
 
-export interface HostReqView {
-  assetId: string;
-  assetName: string;
-  createdAt: string;
+export interface HostUse {
   id: string;
   purpose: string;
-  reason: string;
-  requester: string;
-  requesterName: string;
-  revision: number;
-  state: string;
-  updatedAt: string;
+  returnNote?: string;
+  returnedAt?: string;
+  startedAt: string;
+  userId: string;
+  userName: string;
 }
 
-export interface HostUsageList {
-  items?: HostReqView[];
+export interface HostUseList {
+  items: HostUse[];
 }
 
 export interface HostsLifecycleRequest {
   ids: string[];
   reason?: string;
   status: "planned" | "active" | "maintenance" | "retired";
+}
+
+export interface HostsRequest {
+  ids: string[];
 }
 
 export interface HttpxActor {
@@ -2246,6 +2159,7 @@ export interface MasterDataInput {
 export interface MasterDataItem {
   code: string;
   description: string;
+  groupCount: number;
   hostCount: number;
   id: string;
   level: "enterprise" | "region" | "security_domain";
@@ -2378,8 +2292,7 @@ export interface NodeEnrollmentRequest {
 
 export interface NodeInspectionFinding {
   assetId: string;
-  binding?: string;
-  blockedReason?: string;
+  binding: string;
   fileStatus?: "match" | "mismatch" | "missing" | "unchecked";
   hostIp: string;
   hostName: string;
@@ -2705,6 +2618,12 @@ export interface PermissionResponse {
   platformPermissions?: string[];
 }
 
+export interface PlaceNames {
+  region: string;
+  securityZone: string;
+  topologyNode: string;
+}
+
 export interface PlanItem {
   action: string;
   artifactDigest?: string;
@@ -2928,26 +2847,19 @@ export interface ProjectSummary {
   waivedItems: number;
 }
 
-export interface ReclassifyHostDiff {
+export interface ReclassifyItem {
   address: string;
-  after?: { [key: string]: string };
-  before?: { [key: string]: string };
-  changedFields?: string[];
+  after: PlaceNames;
+  before: PlaceNames;
   hostId: string;
   hostName: string;
-  matchedRuleId?: string;
-  matchedRuleName?: string;
-  skippedManualFields?: string[];
-  willChange: boolean;
+  ruleName: string;
 }
 
 export interface ReclassifyReport {
-  items?: ReclassifyHostDiff[];
+  items: ReclassifyItem[];
   matchedHosts: number;
-  names?: { [key: string]: string };
-  preview: boolean;
   totalHosts: number;
-  updatedHosts: number;
 }
 
 export interface RedactedParamEntry {
@@ -2960,35 +2872,35 @@ export interface RedactedParamEntry {
 
 export interface RegionRule {
   cidrs?: string[];
-  createdAt: string;
-  createdBy?: string;
-  description?: string;
-  enabled?: boolean;
+  description: string;
+  enabled: boolean;
   hostnamePatterns?: string[];
   id: string;
   labels?: { [key: string]: string };
   name: string;
   priority: number;
-  projectId: string;
-  targetRegion?: string;
-  targetSecurityZone?: string;
-  targetTopologyNode?: string;
+  regionId: string;
+  securityZoneId: string;
+  topologyNodeId: string;
   updatedAt: string;
-  updatedBy?: string;
+  updatedBy: string;
 }
 
 export interface RegionRuleInput {
   cidrs?: string[];
   description?: string;
-  enabled?: unknown;
+  enabled: boolean;
   hostnamePatterns?: string[];
-  id?: unknown;
   labels?: { [key: string]: string };
   name: string;
-  priority?: unknown;
-  targetRegion?: string;
-  targetSecurityZone?: string;
-  targetTopologyNode?: string;
+  priority: number;
+  regionId?: string;
+  securityZoneId?: string;
+  topologyNodeId?: string;
+}
+
+export interface RegionRuleList {
+  items: RegionRule[];
 }
 
 export interface RegisterArtifactsRequest {
@@ -3107,8 +3019,8 @@ export interface ResolutionInput {
   targetId?: string;
 }
 
-export interface ReturnHostUsageRequest {
-  reason?: string;
+export interface ReturnHostUseRequest {
+  note?: string;
 }
 
 export interface RevealParamRequest {
@@ -3885,6 +3797,10 @@ export interface StackRecord {
   templateVersion?: string;
 }
 
+export interface StartHostUseRequest {
+  purpose: string;
+}
+
 export interface StatusReport {
   generatedAt: string;
   kinds?: KindStatus[];
@@ -4175,12 +4091,6 @@ export interface UpdateChannelRequest {
   smtpUsername?: string;
   /** @writeOnly */
   url?: string;
-}
-
-export interface UpdateHostLifecycleRequest {
-  reason?: string;
-  revision?: number;
-  status: "planned" | "active" | "maintenance" | "retired";
 }
 
 export interface UpdateHostRequest {
@@ -4528,11 +4438,6 @@ export interface APIPaths {
   };
   "/environments/{environment}/cmdb/models": {
     get: { operationId: "getEnvironmentsEnvironmentCmdbModels"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsEnvironmentCmdbModels"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/cmdb/models/{id}": {
-    delete: { operationId: "deleteEnvironmentsEnvironmentCmdbModelsId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsEnvironmentCmdbModelsId"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/cmdb/processes": {
     get: { operationId: "getEnvironmentsEnvironmentCmdbProcesses"; scope: "environment"; error: ErrorEnvelope };
@@ -4876,22 +4781,19 @@ export interface APIPaths {
   "/environments/{environment}/hosts/import-template": {
     get: { operationId: "getEnvironmentsEnvironmentHostsImportTemplate"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/hosts/{hostId}": {
-    get: { operationId: "getEnvironmentsEnvironmentHostsHostId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsEnvironmentHostsHostId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts/{id}": {
+    get: { operationId: "getEnvironmentsEnvironmentHostsId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentHostsId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/hosts/{hostId}/history": {
-    get: { operationId: "getEnvironmentsEnvironmentHostsHostIdHistory"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts/{id}/history": {
+    get: { operationId: "getEnvironmentsEnvironmentHostsIdHistory"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/hosts/{hostId}/lifecycle": {
-    put: { operationId: "putEnvironmentsEnvironmentHostsHostIdLifecycle"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts/{id}/uses": {
+    get: { operationId: "getEnvironmentsEnvironmentHostsIdUses"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentHostsIdUses"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/hosts/{hostId}/requests": {
-    get: { operationId: "getEnvironmentsEnvironmentHostsHostIdRequests"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsEnvironmentHostsHostIdRequests"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/hosts/{hostId}/requests/{requestId}/return": {
-    post: { operationId: "postEnvironmentsEnvironmentHostsHostIdRequestsRequestIdReturn"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts/{id}/uses/{use}/return": {
+    post: { operationId: "postEnvironmentsEnvironmentHostsIdUsesUseReturn"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/incidents": {
     get: { operationId: "getEnvironmentsEnvironmentIncidents"; scope: "environment"; error: ErrorEnvelope };
@@ -5126,9 +5028,9 @@ export interface APIPaths {
   "/environments/{environment}/region-rules/reclassify/preview": {
     post: { operationId: "postEnvironmentsEnvironmentRegionRulesReclassifyPreview"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/region-rules/{ruleId}": {
-    delete: { operationId: "deleteEnvironmentsEnvironmentRegionRulesRuleId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsEnvironmentRegionRulesRuleId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/region-rules/{id}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentRegionRulesId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentRegionRulesId"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/releases": {
     get: { operationId: "getEnvironmentsEnvironmentReleases"; scope: "environment"; error: ErrorEnvelope };

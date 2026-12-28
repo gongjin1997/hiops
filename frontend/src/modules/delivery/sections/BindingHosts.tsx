@@ -1,6 +1,7 @@
 // 部署规划里一个服务装到哪些主机：直接选的主机，加上动态分组现在命中的主机。
 import { msg } from '@/i18n'
 import { Hint, KindTag, Mono, StatusTag } from '@/kit'
+import { type DynamicGroup, useHosts } from '@/lib/query/hosts'
 import type { ServiceBinding } from '../api'
 
 const H = msg.delivery.sitePlan.bindingHosts
@@ -42,7 +43,9 @@ export function BindingHosts({
 }
 
 /** 选分组时看到的说明：现在命中哪几台。 */
-export function groupHint(hosts: string[] | undefined) {
-  if (!hosts) return H.help
-  return hosts.length ? H.now(hosts.length, names(hosts)) : H.none
+export function GroupHint({ env, group }: { env: string; group: DynamicGroup | undefined }) {
+  const hosts = useHosts(env, !!group)
+  if (!group || !hosts.data) return <>{H.help}</>
+  const matched = hosts.data.filter((h) => group.hostIds.includes(h.id)).map((h) => h.hostName)
+  return <>{matched.length ? H.now(matched.length, names(matched)) : H.none}</>
 }

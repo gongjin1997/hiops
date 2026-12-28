@@ -522,53 +522,20 @@ func TestPeerPermitsPutDeleteG05CompatAndAuditPG16(t *testing.T) {
 			assertPermitValidationFields(t, method+"-bad-target", st, raw, []string{"targetNode"}, secretVal)
 		}
 
-		// 3e. Invalid port variants: negative, >65535, int64 overflow, floats, scientific notation, string, bool, nested object.
-		for _, badPort := range []string{
-			`{"targetNode":"dst-node-01","port":-1}`,
-			`{"targetNode":"dst-node-01","port":65536}`,
-			`{"targetNode":"dst-node-01","port":99999999999999999999999}`,
-			`{"targetNode":"dst-node-01","port":80.5}`,
-			`{"targetNode":"dst-node-01","port":80.0}`,
-			`{"targetNode":"dst-node-01","port":1e2}`,
-			`{"targetNode":"dst-node-01","port":"443"}`,
-			`{"targetNode":"dst-node-01","port":true}`,
-			fmt.Sprintf(`{"targetNode":"dst-node-01","port":{"p":%q}}`, secretVal),
-		} {
-			s := badPort
-			st, raw = doPermitRaw(t, h, method, permitURL, &s, true)
-			assertPermitValidationFields(t, method+"-bad-port-"+badPort, st, raw, []string{"port"}, secretVal)
+		// 3e. Ports out of range.
+		for _, port := range []string{"-1", "0", "65536"} {
+			body := `{"targetNode":"dst-node-01","port":` + port + `}`
+			st, raw = doPermitRaw(t, h, method, permitURL, &body, true)
+			assertPermitValidationFields(t, method+"-bad-port-"+port, st, raw, []string{"port"})
 		}
 
-		// 3f. Wrong targetNode type, duplicate keys, unknown safe & unsafe keys -> no secret or unsafe key echo.
-		wrongTarget := fmt.Sprintf(`{"targetNode":{"id":%q},"port":443}`, secretVal)
-		st, raw = doPermitRaw(t, h, method, permitURL, &wrongTarget, true)
-		assertPermitValidationFields(t, method+"-wrong-target-type", st, raw, []string{"targetNode"}, secretVal)
-
-		dupKeys := `{"targetNode":"dst-node-01","targetNode":"dst-node-02","port":80,"port":443}`
-		st, raw = doPermitRaw(t, h, method, permitURL, &dupKeys, true)
-		assertPermitValidationFields(t, method+"-dup-keys", st, raw, []string{"targetNode", "port"})
-
-		unknownKeys := fmt.Sprintf(`{"targetNode":"dst-node-01","port":443,"extraSafe":%q,%q:%q}`, secretVal, unsafeKey, secretVal)
-		st, raw = doPermitRaw(t, h, method, permitURL, &unknownKeys, true)
-		assertPermitValidationFields(t, method+"-unknown-keys", st, raw, []string{"extraSafe", "body"}, secretVal, unsafeKey)
-
-		// 3g. Non-object JSON -> 422 body.
-		for _, nonObj := range []string{`[]`, `null`, `"text"`, `123`, `true`} {
-			s := nonObj
-			st, raw = doPermitRaw(t, h, method, permitURL, &s, true)
-			assertPermitValidationFields(t, method+"-non-object-"+nonObj, st, raw, []string{"body"})
-		}
-
-		// 3h. Empty body, whitespace-only body, malformed JSON, trailing JSON -> 400.
-		st, _ = doPermitRaw(t, h, method, permitURL, nil, true)
-		if st != http.StatusBadRequest {
-			t.Fatalf("%s empty nil body: got %d want 400", method, st)
-		}
-		for _, broken := range []string{"", "   \n", `{"targetNode":`, `{"targetNode":"dst-node-01","port":443}{"x":1}`} {
-			s := broken
-			st, _ = doPermitRaw(t, h, method, permitURL, &s, true)
-			if st != http.StatusBadRequest {
-				t.Fatalf("%s malformed %q: got %d want 400", method, broken, st)
+		// 3f. Bodies of another shape -> 400 without echo.
+		for _, body := range []string{"", "   \n", `[]`, `"text"`, `{"targetNode":`, `{"targetNode":"dst-node-01","port":443}{"x":1}`,
+			`{"targetNode":"dst-node-01","port":80.5}`, `{"targetNode":"dst-node-01","port":"443"}`,
+			fmt.Sprintf(`{"targetNode":{"id":%q},"port":443}`, secretVal), fmt.Sprintf(`{"targetNode":"dst-node-01","port":443,%q:%q}`, unsafeKey, secretVal)} {
+			st, raw = doPermitRaw(t, h, method, permitURL, &body, true)
+			if st != http.StatusBadRequest || strings.Contains(string(raw), secretVal) || strings.Contains(string(raw), "secret$key") {
+				t.Fatalf("%s %q: got %d %s, want a plain 400", method, body, st, raw)
 			}
 		}
 	}

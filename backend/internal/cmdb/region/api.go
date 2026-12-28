@@ -4,67 +4,62 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/lib/pq"
 
-	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/masterdata"
 	"hiops/internal/cmdb/topology"
 	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
-	"hiops/internal/openapi"
 	"hiops/internal/store"
 )
 
 // API 提供区域规则接口。
 type API struct{ envapi.API }
 
-const missingRule = "区域规则不存在"
+const missing = "区域规则不存在"
 
-// CMDBRegionReclassifyRequest is the optional request payload for POST
-// /environments/{environment}/region-rules/reclassify/{preview,apply} (P5-24 G01).
-type CMDBRegionReclassifyRequest struct {
-	HostIDs       []string `json:"hostIds,omitempty" label:"指定主机编号列表" desc:"可选的待重分类主机资产编号列表，留空时覆盖当前环境全部主机"`
-	IncludeManual bool     `json:"includeManual,omitempty" label:"覆盖人工维护字段" desc:"是否覆盖已有人工维护标记的区域、安全域和业务拓扑字段"`
+// ReclassifyReport 是按规则重新归类的结果，预览和应用算法一样。
+type ReclassifyReport struct {
+	TotalHosts   int              `json:"totalHosts" label:"检查的主机数"`
+	MatchedHosts int              `json:"matchedHosts" label:"命中规则的主机数"`
+	Items        []ReclassifyItem `json:"items" label:"归属会变的主机" required:"true"`
+}
+
+// ReclassifyItem 是一台归属会变的主机。
+type ReclassifyItem struct {
+	HostID   string     `json:"hostId" label:"主机编号"`
+	HostName string     `json:"hostName" label:"主机名"`
+	Address  string     `json:"address" label:"IP 地址"`
+	RuleName string     `json:"ruleName" label:"命中的规则"`
+	Before   PlaceNames `json:"before" label:"原来的归属"`
+	After    PlaceNames `json:"after" label:"归类后的归属"`
+}
+
+// PlaceNames 是归属的名称，没有归到的为空。
+type PlaceNames struct {
+	Region       string `json:"region" label:"区域"`
+	SecurityZone string `json:"securityZone" label:"安全域"`
+	TopologyNode string `json:"topologyNode" label:"业务节点" desc:"从最上层写起"`
 }
 
 func init() {
-	c := envapi.NewContract("cmdb_region_rules_v1", RegionRuleInput{}, RegionRule{}, CMDBRegionReclassifyRequest{}, ReclassifyReport{})
-	_, props := c.Schema("RegionRuleInput")
-	for field, kind := range map[string]string{"id": "string", "priority": "integer", "enabled": "boolean"} {
-		props[field].(map[string]any)["type"] = []string{kind, "null"}
-	}
-	const base = "/environments/{environment}/region-rules"
-	c.Ops["POST "+base] = openapi.OperationOverride{
-		SuccessStatus: "201", RequestSchema: "RegionRuleInput", ResponseSchema: "RegionRule",
-		Description: "在当前环境新建主机区域自动归类规则；至少需配置网段 CIDR、主机名通配符或标签条件中的一项，以及目标区域、目标安全域或目标业务拓扑节点中的一项。优先级省略、为 null 或为 0 时默认 100，启用状态省略或为 null 时默认 true。",
-	}
-	c.Ops["PUT "+base+"/{ruleId}"] = openapi.OperationOverride{
-		SuccessStatus: "200", RequestSchema: "RegionRuleInput", ResponseSchema: "RegionRule",
-		Description: "按路径参数 {ruleId} 更新当前环境已有区域自动归类规则，保留原创建人与创建时间；至少需配置一项匹配条件与一项归类目标。优先级省略、为 null 或为 0 时默认 100，启用状态省略或为 null 时默认 true。",
-	}
-	for _, verb := range []string{"preview", "apply"} {
-		c.Ops["POST "+base+"/reclassify/"+verb] = openapi.OperationOverride{
-			RequestSchema: "CMDBRegionReclassifyRequest", RequestBodyOptional: true, ResponseSchema: "ReclassifyReport",
-		}
-	}
+	c := envapi.NewContract("cmdb_region_rules", RegionRule{}, RegionRuleList{}, RegionRuleInput{}, ReclassifyReport{})
 	c.Register()
 }
 
 // Register 注册区域规则接口。
 func (a API) Register(m *http.ServeMux) {
 	const base = "/region-rules"
-	a.Handle(m, http.MethodGet, base, perm.PermCMDBAssetRead, "查询区域自动归类规则列表", a.list, nil, nil)
-	a.Handle(m, http.MethodPost, base, perm.PermCMDBRegionWrite, "新建区域自动归类规则", a.create, RegionRuleInput{}, RegionRule{})
-	a.Handle(m, http.MethodPut, base+"/{ruleId}", perm.PermCMDBRegionWrite, "更新区域自动归类规则", a.update, RegionRuleInput{}, RegionRule{})
-	a.Handle(m, http.MethodDelete, base+"/{ruleId}", perm.PermCMDBRegionWrite, "删除区域自动归类规则", a.remove, nil, nil)
-	a.Handle(m, http.MethodPost, base+"/reclassify/preview", perm.PermCMDBRegionWrite, "预览区域规则批量重分类", a.preview, CMDBRegionReclassifyRequest{}, ReclassifyReport{})
-	a.Handle(m, http.MethodPost, base+"/reclassify/apply", perm.PermCMDBRegionWrite, "应用区域规则批量重分类", a.apply, CMDBRegionReclassifyRequest{}, ReclassifyReport{})
+	a.Handle(m, http.MethodGet, base, perm.PermCMDBAssetRead, "查询区域规则", a.list, nil, RegionRuleList{})
+	a.Handle(m, http.MethodPost, base, perm.PermCMDBRegionWrite, "新建区域规则", a.create, RegionRuleInput{}, RegionRule{})
+	a.Handle(m, http.MethodPut, base+"/{id}", perm.PermCMDBRegionWrite, "修改区域规则", a.update, RegionRuleInput{}, RegionRule{})
+	a.Handle(m, http.MethodDelete, base+"/{id}", perm.PermCMDBRegionWrite, "删除区域规则（已经归好的主机不变）", a.remove, nil, nil)
+	a.Handle(m, http.MethodPost, base+"/reclassify/preview", perm.PermCMDBRegionWrite, "预览按规则重新归类全部主机", a.preview, nil, ReclassifyReport{})
+	a.Handle(m, http.MethodPost, base+"/reclassify/apply", perm.PermCMDBRegionWrite, "按规则重新归类全部主机，人工定过的归属不变", a.apply, nil, ReclassifyReport{})
 }
 
 func (a API) list(w http.ResponseWriter, r *http.Request) {
@@ -72,98 +67,76 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rules, err := Rules(r.Context(), scope.DB, scope.Env, false)
+	rules, err := Rules(r.Context(), scope.DB, false)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": rules})
+	httpx.WriteJSON(w, http.StatusOK, RegionRuleList{Items: rules})
 }
-
-// checkTargets 环境启用了基础数据时，目标必须是其中的一个，并换成它的编号。
-func (r *RegionRule) checkTargets(master masterdata.Data) error {
-	var fields httpx.FieldErrors
-	for _, target := range []struct {
-		field, label, level string
-		value               *string
-	}{
-		{"targetRegion", "目标区域", masterdata.Region, &r.TargetRegion},
-		{"targetSecurityZone", "目标安全域", masterdata.Zone, &r.TargetSecurityZone},
-	} {
-		if *target.value == "" || master.Count(target.level) == 0 {
-			continue
-		}
-		if node := master.Find(target.level, *target.value); node != nil {
-			*target.value = node.ID
-		} else {
-			fields.Add(target.field, target.label+"在基础数据中不存在或不唯一")
-		}
-	}
-	if zone := master.Find(masterdata.Zone, r.TargetSecurityZone); zone != nil && r.TargetRegion != "" && zone.ParentID != r.TargetRegion {
-		fields.Add("targetSecurityZone", "目标安全域不在目标区域里")
-	}
-	return fields.Err()
-}
-
-const insertRule = `INSERT INTO cmdb_region_rules(id,environment_id,name,priority,enabled,cidrs,hostname_patterns,labels,
- target_region,target_security_zone,target_topology_node,description,created_by,updated_by)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13) RETURNING ` + columns
-
-const updateRule = `UPDATE cmdb_region_rules SET name=$3,priority=$4,enabled=$5,cidrs=$6,hostname_patterns=$7,labels=$8,
- target_region=$9,target_security_zone=$10,target_topology_node=$11,description=$12,updated_by=$13,updated_at=now()
- WHERE environment_id=$2 AND id=$1 RETURNING ` + columns
 
 func (a API) create(w http.ResponseWriter, r *http.Request) {
-	a.save(w, r, insertRule, "cmdb.region_rule.create", http.StatusCreated)
+	a.save(w, r, http.StatusCreated, store.UID(), `INSERT INTO cmdb_region_rules(id,name,priority,enabled,cidrs,hostname_patterns,labels,
+ region_id,zone_id,topology_node_id,description,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,nullif($8,''),nullif($9,''),nullif($10,''),$11,$12) RETURNING `+columns,
+		"cmdb.region_rule.create")
 }
 
 func (a API) update(w http.ResponseWriter, r *http.Request) {
-	if id := r.PathValue("ruleId"); strings.TrimSpace(id) == "" || strings.ContainsAny(id, "\x00\r\n") {
-		httpx.FailField(w, "ruleId", "规则编号无效")
-		return
-	}
-	a.save(w, r, updateRule, "cmdb.region_rule.update", http.StatusOK)
+	a.save(w, r, http.StatusOK, r.PathValue("id"), `UPDATE cmdb_region_rules SET name=$2,priority=$3,enabled=$4,cidrs=$5,hostname_patterns=$6,labels=$7,
+ region_id=nullif($8,''),zone_id=nullif($9,''),topology_node_id=nullif($10,''),description=$11,updated_by=$12,updated_at=now() WHERE id=$1 RETURNING `+columns,
+		"cmdb.region_rule.update")
 }
 
-func (a API) save(w http.ResponseWriter, r *http.Request, statement, action string, status int) {
+func (a API) save(w http.ResponseWriter, r *http.Request, status int, id, statement, action string) {
 	scope, ok := a.Edit(w, r)
 	if !ok {
 		return
 	}
-	rule, ok := readRule(w, r)
-	if !ok {
+	var in RegionRuleInput
+	if !httpx.DecodeLimit(w, r, &in, envapi.MaxBodyBytes) {
 		return
 	}
-	if id := r.PathValue("ruleId"); id != "" {
-		rule.ID = id // 修改时以地址里的编号为准
-	} else if rule.ID == "" {
-		rule.ID = "rr_" + store.UID()[:16]
-	}
-	ctx := r.Context()
-	if scope.Write(w, r, missingRule, func(tx *sql.Tx) error {
-		master, err := masterdata.Load(ctx, tx)
+	ctx, rule := r.Context(), RegionRule{}
+	if scope.Write(w, r, missing, func(tx *sql.Tx) error {
+		if err := in.check(); err != nil {
+			return err
+		}
+		if err := in.checkTargets(ctx, tx); err != nil {
+			return err
+		}
+		labels, err := json.Marshal(in.Labels)
 		if err != nil {
 			return err
 		}
-		if err = rule.checkTargets(master); err != nil {
+		if err = rule.scan(tx.QueryRowContext(ctx, statement, id, in.Name, in.Priority, in.Enabled, pq.Array(in.CIDRs), pq.Array(in.HostnamePatterns),
+			labels, in.RegionID, in.SecurityZoneID, in.TopologyNodeID, in.Description, scope.Actor.ID)); err != nil {
 			return err
 		}
-		cidrs, _ := json.Marshal(rule.CIDRs)
-		patterns, _ := json.Marshal(rule.HostnamePatterns)
-		labels, _ := json.Marshal(rule.Labels)
-		err = rule.scan(tx.QueryRowContext(ctx, statement, rule.ID, scope.Env, rule.Name, rule.Priority, *rule.Enabled,
-			cidrs, patterns, labels, rule.TargetRegion, rule.TargetSecurityZone, rule.TargetTopologyNode, rule.Description, scope.Actor.ID))
-		var duplicate *pq.Error
-		if errors.As(err, &duplicate) && duplicate.Code == "23505" {
-			return httpx.Reject(http.StatusConflict, "规则编号已存在")
-		}
-		if err != nil {
-			return err
-		}
-		return scope.Audit(ctx, tx, action, rule.ID, map[string]any{"name": rule.Name})
+		return scope.Audit(ctx, tx, action, id, map[string]any{"name": rule.Name})
 	}) {
 		httpx.WriteJSON(w, status, rule)
 	}
+}
+
+// checkTargets 检查要归到的地方都存在。只填了安全域时补上它所在的区域。
+func (in *RegionRuleInput) checkTargets(ctx context.Context, tx *sql.Tx) error {
+	master, err := masterdata.Load(ctx, tx)
+	if err != nil {
+		return err
+	}
+	at, err := master.Locate(strings.TrimSpace(in.RegionID), strings.TrimSpace(in.SecurityZoneID), "regionId", "securityZoneId")
+	if err != nil {
+		return err
+	}
+	in.RegionID, in.SecurityZoneID, in.TopologyNodeID = at.RegionID, at.ZoneID, strings.TrimSpace(in.TopologyNodeID)
+	if in.TopologyNodeID == "" {
+		return nil
+	}
+	tree, err := topology.Load(ctx, tx)
+	if _, ok := tree[in.TopologyNodeID]; err == nil && !ok {
+		return httpx.OneField("topologyNodeId", "业务节点不存在，请刷新后重新选择")
+	}
+	return err
 }
 
 func (a API) remove(w http.ResponseWriter, r *http.Request) {
@@ -171,10 +144,10 @@ func (a API) remove(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id, ctx := r.PathValue("ruleId"), r.Context()
-	if scope.Write(w, r, missingRule, func(tx *sql.Tx) error {
+	id, ctx := r.PathValue("id"), r.Context()
+	if scope.Write(w, r, missing, func(tx *sql.Tx) error {
 		var name string
-		if err := tx.QueryRowContext(ctx, `DELETE FROM cmdb_region_rules WHERE environment_id=$1 AND id=$2 RETURNING name`, scope.Env, id).Scan(&name); err != nil {
+		if err := tx.QueryRowContext(ctx, `DELETE FROM cmdb_region_rules WHERE id=$1 RETURNING name`, id).Scan(&name); err != nil {
 			return err
 		}
 		return scope.Audit(ctx, tx, "cmdb.region_rule.delete", id, map[string]any{"name": name})
@@ -183,100 +156,50 @@ func (a API) remove(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a API) preview(w http.ResponseWriter, r *http.Request) { a.reclassify(w, r, true) }
+func (a API) preview(w http.ResponseWriter, r *http.Request) { a.reclassify(w, r, false) }
 
-func (a API) apply(w http.ResponseWriter, r *http.Request) { a.reclassify(w, r, false) }
+func (a API) apply(w http.ResponseWriter, r *http.Request) { a.reclassify(w, r, true) }
 
-// readScope 读重新归类的范围。请求写错时拒绝，不能当成“全部主机”。
-func readScope(w http.ResponseWriter, r *http.Request) (CMDBRegionReclassifyRequest, bool) {
-	var in CMDBRegionReclassifyRequest
-	body, ok := httpx.ReadJSONObject(w, r, 256<<10, true)
-	if !ok {
-		return in, false
-	}
-	if raw, ok := body.Value("hostIds"); ok && json.Unmarshal(raw, &in.HostIDs) != nil {
-		body.Reject("hostIds", "主机编号列表须为字符串数组")
-	}
-	if raw, ok := body.Value("includeManual"); ok && json.Unmarshal(raw, &in.IncludeManual) != nil {
-		body.Reject("includeManual", "是否覆盖须为布尔值")
-	}
-	body.Only("hostIds", "includeManual")
-	return in, body.OK(w)
-}
-
-func (a API) reclassify(w http.ResponseWriter, r *http.Request, preview bool) {
+func (a API) reclassify(w http.ResponseWriter, r *http.Request, save bool) {
 	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
-	}
-	in, ok := readScope(w, r)
 	if !ok {
 		return
 	}
 	ctx := r.Context()
 	var report ReclassifyReport
-	if !scope.Write(w, r, "环境不可用", func(tx *sql.Tx) error {
-		if !preview {
-			if err := catalog.CatalogLock(ctx, tx, scope.App); err != nil {
-				return err
-			}
-		}
-		rules, err := Rules(ctx, tx, scope.Env, true)
+	if scope.Write(w, r, missing, func(tx *sql.Tx) error {
+		out, err := classify(ctx, tx, scope.Env, nil, save)
 		if err != nil {
 			return err
 		}
-		master, err := masterdata.Load(ctx, tx)
-		if err != nil {
+		if report, err = describe(ctx, tx, out); err != nil || !save {
 			return err
 		}
-		filter := catalog.Where(catalog.HostKind)
-		filter.Match("appid", scope.App)
-		if len(in.HostIDs) > 0 {
-			filter.Add("id=ANY(?)", pq.Array(in.HostIDs))
-		}
-		filter.Lock = !preview
-		hosts, err := catalog.All(ctx, tx, filter, "seq")
-		if err != nil {
-			return err
-		}
-		var moved []catalog.Doc
-		report, moved = Reclassify(hosts, rules, master, in.IncludeManual, time.Now().UTC())
-		if report.Names, err = names(ctx, tx, scope, report, master); err != nil || preview {
-			return err
-		}
-		report.Preview = false
-		for _, host := range moved {
-			catalog.AssetChanges(host, scope.Actor.ID, false)
-			if err = catalog.Persist(ctx, tx, catalog.HostKind, host); err != nil {
-				return err
-			}
-		}
-		return scope.Audit(ctx, tx, "cmdb.region_rule.reclassify", "", map[string]any{"updated": report.UpdatedHosts, "includeManual": in.IncludeManual})
+		return scope.Audit(ctx, tx, "cmdb.region_rule.reclassify", "", map[string]any{"updated": len(out.moved)})
 	}) {
-		return
+		httpx.WriteJSON(w, http.StatusOK, report)
 	}
-	httpx.WriteJSON(w, http.StatusOK, report)
 }
 
-// names 给出报告里用到的区域、安全域、业务节点的名称。
-func names(ctx context.Context, tx *sql.Tx, scope envapi.Scope, report ReclassifyReport, master masterdata.Data) (map[string]string, error) {
-	nodes, err := topology.Load(ctx, tx, scope.Env, scope.App)
+func describe(ctx context.Context, tx *sql.Tx, out outcome) (ReclassifyReport, error) {
+	report := ReclassifyReport{TotalHosts: out.total, MatchedHosts: out.matched, Items: make([]ReclassifyItem, len(out.moved))}
+	master, err := masterdata.Load(ctx, tx)
 	if err != nil {
-		return nil, err
+		return report, err
 	}
-	out := map[string]string{}
-	for _, item := range report.Items {
-		for _, side := range []map[string]string{item.Before, item.After} {
-			if node := master.Find(masterdata.Region, side["region_code"]); node != nil {
-				out[side["region_code"]] = node.Name
-			}
-			if node := master.Find(masterdata.Zone, side["security_area"]); node != nil {
-				out[side["security_area"]] = node.Name
-			}
-			if node, ok := nodes.Find(side["topology_node"]); ok {
-				out[side["topology_node"]] = node.Name
-			}
+	tree, err := topology.Load(ctx, tx)
+	names := func(p place) PlaceNames {
+		out := PlaceNames{TopologyNode: tree.Label(p.topologyNodeID)}
+		if region := master.Find(masterdata.Region, p.regionID); region != nil {
+			out.Region = region.Name
 		}
+		if zone := master.Find(masterdata.Zone, p.zoneID); zone != nil {
+			out.SecurityZone = zone.Name
+		}
+		return out
 	}
-	return out, nil
+	for i, m := range out.moved {
+		report.Items[i] = ReclassifyItem{HostID: m.id, HostName: m.subject.name, Address: m.address, RuleName: m.rule.Name, Before: names(m.at), After: names(m.to)}
+	}
+	return report, err
 }

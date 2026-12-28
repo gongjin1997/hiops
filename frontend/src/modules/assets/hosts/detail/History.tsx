@@ -2,7 +2,7 @@
 import { ArrowRight } from 'lucide-react'
 import { msg } from '@/i18n'
 import { type Column, DataTable, Hint, Time, TIME_WIDTH } from '@/kit'
-import { formatAuditAction, formatAuditActor } from '@/lib/audit/format'
+import { formatAuditAction } from '@/lib/audit/format'
 import { type HistoryEntry, useHostHistory } from '../../api'
 
 const H = msg.assets.hostDetail.history
@@ -37,7 +37,7 @@ export function History({ env, id }: { env: string; id: string }) {
       title: H.cols.actor,
       width: 112,
       ellipsis: true,
-      render: (_, r) => r.actorDisplayName || r.actorName || formatAuditActor(r.actor || r.actorId),
+      render: (_, r) => r.actorName,
     },
     {
       key: 'action',
@@ -52,9 +52,9 @@ export function History({ env, id }: { env: string; id: string }) {
     <DataTable<HistoryEntry>
       variant="bare"
       noFoot
-      rowKey={(r) => String(r.seq)}
+      rowKey={(r) => String(r.id)}
       columns={columns}
-      data={[...(history.data ?? [])].reverse()}
+      data={history.data}
       query={history}
       empty={{ title: H.empty }}
     />

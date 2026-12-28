@@ -3,334 +3,191 @@ package definition
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"net/http"
-	"path"
 	"slices"
-	"strings"
+	"strconv"
 	"time"
 
 	"github.com/lib/pq"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/cmdb/catalog"
-	"hiops/internal/cmdb/collect"
-	"hiops/internal/cmdb/host"
 	"hiops/internal/envapi"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
-// CMDBProcessRequest 登记一个进程和它应该跑在哪些主机上。
-type CMDBProcessRequest struct {
-	Name        string   `json:"name" label:"进程名称" required:"true" minLength:"1" pattern:"\\S"`
-	ProcessName string   `json:"processName" label:"进程名" desc:"系统里看到的进程名，用来核对主机上有没有在跑"`
-	Port        int      `json:"port" label:"端口" minimum:"0" maximum:"65535" desc:"未指定时为 0"`
-	WorkDir     string   `json:"workDir" label:"工作目录"`
-	HostIDs     []string `json:"hostIds" label:"主机编号列表" desc:"可省略或传空数组，重复的只留一个"`
-	HostNames   []string `json:"hostNames" label:"主机名列表" desc:"兼容按主机名指定；对应不到主机的名称按文字保留"`
+const processMissing = "进程不存在"
+
+// CMDBProcessBase 是进程登记的基本内容。
+type CMDBProcessBase struct {
+	Name        string `json:"name" label:"进程名称" required:"true" minLength:"1" maxLength:"128"`
+	ProcessName string `json:"processName" label:"进程名" maxLength:"255" desc:"系统里看到的进程名，用来核对主机上有没有在跑"`
+	Port        int    `json:"port" label:"端口" minimum:"0" maximum:"65535" desc:"没有固定端口时为 0"`
+	WorkDir     string `json:"workDir" label:"工作目录" maxLength:"500"`
 }
 
-// CMDBProcessResult 是一条进程登记，主机带上现在的名称、地址和有没有在跑。
-type CMDBProcessResult struct {
-	Name        string            `json:"name" label:"进程名称"`
-	ProcessName string            `json:"processName" label:"进程名"`
-	Port        int               `json:"port" label:"端口"`
-	WorkDir     string            `json:"workDir" label:"工作目录"`
-	Hosts       []CMDBProcessHost `json:"hosts" label:"主机" desc:"台账里找得到的主机"`
-	HostNames   []string          `json:"hostNames" label:"主机名列表" desc:"全部主机名，台账里找不到的也在内"`
-	catalog.Meta
+// CMDBProcessInput 登记一个进程和它应该跑在哪些主机上，修改时整条替换。
+type CMDBProcessInput struct {
+	CMDBProcessBase
+	HostIDs []string `json:"hostIds" label:"主机编号" desc:"重复的只留一个"`
+}
+
+// CMDBProcess 是一条进程登记，主机带上现在的名称、地址和有没有在跑。
+type CMDBProcess struct {
+	ID string `json:"id" label:"编号"`
+	CMDBProcessBase
+	Hosts     []CMDBProcessHost `json:"hosts" label:"主机" required:"true" desc:"按主机名排序，已删除的不在内"`
+	UpdatedBy string            `json:"updatedBy" label:"更新人编号"`
+	UpdatedAt time.Time         `json:"updatedAt" label:"更新时间"`
 }
 
 // CMDBProcessHost 是进程所在的一台主机。
 type CMDBProcessHost struct {
-	ID              string `json:"id" label:"主机编号"`
-	HostName        string `json:"hostName" label:"主机名"`
-	Address         string `json:"address" label:"IP 地址"`
-	LifecycleStatus string `json:"lifecycleStatus" label:"生命周期"`
-	State           string `json:"state" label:"运行情况" enum:"running,missing,unknown" desc:"running 最近一次采集看到了这个进程，missing 没看到，unknown 没法判断：没填进程名、主机没接入 hiops-agent 或采集已过期"`
-	ObservedAt      string `json:"observedAt" label:"采集时间" desc:"判断依据的采集时间，没有时为空"`
+	process         string
+	ID              string     `json:"id" label:"主机编号"`
+	HostName        string     `json:"hostName" label:"主机名"`
+	Address         string     `json:"address" label:"IP 地址"`
+	LifecycleStatus string     `json:"lifecycleStatus" label:"生命周期" enum:"planned,active,maintenance,retired"`
+	State           string     `json:"state" label:"运行情况" enum:"running,missing,unknown" desc:"running 最近一次采集看到了这个进程，missing 没看到，unknown 没法判断：没填进程名、主机没接入 hiops-agent 或采集已过期"`
+	ObservedAt      *time.Time `json:"observedAt,omitempty" label:"采集时间" desc:"判断依据的采集时间，没有采集过时没有"`
 }
 
-// CMDBProcessList 是一页进程登记。
 type CMDBProcessList struct {
-	Items []CMDBProcessResult `json:"items" label:"进程"`
-	Total int                 `json:"total" label:"总数"`
+	Items []CMDBProcess `json:"items" label:"全部进程" required:"true"`
 }
 
-// storedProcess 是写进库里的样子。hostIds 是台账主机，hostNames 只留对应不到主机的名称。
-type storedProcess struct {
-	Name        string   `json:"name"`
-	ProcessName string   `json:"processName"`
-	Port        int      `json:"port"`
-	WorkDir     string   `json:"workDir"`
-	HostIDs     []string `json:"hostIds"`
-	HostNames   []string `json:"hostNames"`
-	catalog.Meta
-}
+// 采集到的进程名是内核里的短名：不带路径和参数，只有前 15 个字符。超过 10 分钟的采集说明不了现在；
+// 一个也没采到，或者多得没报全时，没看到也不能算没在跑。
+var selectProcessHosts = `SELECT x.process_id,h.id,h.name,h.address,h.lifecycle,CASE
+ WHEN c.name='' OR r.observed_at IS NULL OR r.observed_at<now()-interval '10 minutes' THEN 'unknown'
+ WHEN r.processes ? c.name THEN 'running'
+ WHEN jsonb_array_length(r.processes) IN (0,` + strconv.Itoa(agentproto.MaxInventoryEntries) + `) THEN 'unknown' ELSE 'missing' END,r.observed_at
+ FROM cmdb_process_hosts x JOIN cmdb_processes p ON p.id=x.process_id JOIN cmdb_hosts h ON h.id=x.host_id AND h.deleted_at IS NULL
+ CROSS JOIN LATERAL (SELECT left(substring(split_part(p.process_name,' ',1) FROM '[^/]*$'),15) AS name) c
+ LEFT JOIN node_agents n ON n.environment_id=$1 AND n.host_asset_id=h.id AND n.retired_at IS NULL LEFT JOIN node_reports r ON r.node_id=n.id
+ WHERE $2='' OR p.id=$2 ORDER BY h.name,h.id`
 
-// hostBook 是当前环境全部主机的索引。
-type hostBook struct {
-	byID   map[string]host.HostAssetView
-	byName map[string]host.HostAssetView // 同名时在用的优先
-}
-
-func loadHosts(ctx context.Context, q catalog.Reader, scope envapi.Scope) (hostBook, error) {
-	book := hostBook{byID: map[string]host.HostAssetView{}, byName: map[string]host.HostAssetView{}}
-	all, err := host.All(ctx, q, scope.Env, scope.App)
-	for _, h := range all {
-		book.byID[h.ID] = h
-		if held, taken := book.byName[h.HostName]; !taken || held.LifecycleStatus == catalog.HostLifecycleRetired {
-			book.byName[h.HostName] = h
+// loadProcesses 读出进程登记，id 为空时是全部。
+func loadProcesses(ctx context.Context, q store.Queryer, env, id string) ([]CMDBProcess, error) {
+	items, err := store.Rows(ctx, q, func(row *sql.Rows, p *CMDBProcess) error {
+		p.Hosts = []CMDBProcessHost{}
+		return row.Scan(&p.ID, &p.Name, &p.ProcessName, &p.Port, &p.WorkDir, &p.UpdatedBy, &p.UpdatedAt)
+	}, `SELECT id,name,process_name,port,work_dir,updated_by,updated_at FROM cmdb_processes WHERE $1='' OR id=$1 ORDER BY name,id`, id)
+	if err != nil {
+		return nil, err
+	}
+	hosts, err := store.Rows(ctx, q, func(row *sql.Rows, h *CMDBProcessHost) error {
+		return row.Scan(&h.process, &h.ID, &h.HostName, &h.Address, &h.LifecycleStatus, &h.State, &h.ObservedAt)
+	}, selectProcessHosts, env, id)
+	index := make(map[string]int, len(items))
+	for i, p := range items {
+		index[p.ID] = i
+	}
+	for _, h := range hosts {
+		if i, ok := index[h.process]; ok {
+			items[i].Hosts = append(items[i].Hosts, h)
 		}
 	}
-	return book, err
+	return items, err
 }
 
-// readTexts 读一个字符串数组，去掉重复的。
-func readTexts(body *httpx.JSONObject, field, listLabel, label string) []string {
-	raw, ok := body.Value(field)
-	if !ok {
-		return []string{}
+func (in *CMDBProcessInput) check(fields *httpx.FieldErrors) {
+	in.Name = fields.Name("name", "进程名称", in.Name, 128)
+	in.ProcessName = fields.Line("processName", "进程名", in.ProcessName, 255)
+	in.WorkDir = fields.Line("workDir", "工作目录", in.WorkDir, 500)
+	if in.Port < 0 || in.Port > 65535 {
+		fields.Add("port", "端口应在 0 到 65535 之间")
 	}
-	var items []json.RawMessage
-	if json.Unmarshal(raw, &items) != nil {
-		body.Reject(field, listLabel+"须为字符串数组")
-		return nil
-	}
-	out := []string{}
-	for i, item := range items {
-		var text string
-		at := fmt.Sprintf("%s[%d]", field, i)
-		switch {
-		case httpx.JSONNull(item) || json.Unmarshal(item, &text) != nil:
-			body.RejectAt(field, at, label+"须为字符串")
-		case strings.TrimSpace(text) == "":
-			body.RejectAt(field, at, label+"必填")
-		case strings.ContainsRune(text, 0):
-			body.RejectAt(field, at, label+"不能包含空字符")
-		case !slices.Contains(out, strings.TrimSpace(text)):
-			out = append(out, strings.TrimSpace(text))
-		}
-	}
-	return out
+	in.HostIDs = append([]string{}, in.HostIDs...) // 没写时也要是空数组，才会清空
+	slices.Sort(in.HostIDs)
+	in.HostIDs = slices.Compact(in.HostIDs)
 }
 
-func readPort(body *httpx.JSONObject) (port int) {
-	raw, ok := body.Value("port")
-	if ok && json.Unmarshal(raw, &port) != nil {
-		body.Reject("port", "端口须为整数")
-	} else if port < 0 || port > 65535 {
-		body.Reject("port", "端口应在 0 到 65535 之间")
+// save 写入一条进程登记和它的主机，返回写完的样子。
+func (in CMDBProcessInput) save(ctx context.Context, tx *sql.Tx, scope envapi.Scope, id, statement, action string) (CMDBProcess, error) {
+	var saved string
+	if err := tx.QueryRowContext(ctx, statement, id, in.Name, in.ProcessName, in.Port, in.WorkDir, scope.Actor.ID).Scan(&saved); err != nil {
+		return CMDBProcess{}, err
 	}
-	return port
+	if _, err := tx.ExecContext(ctx, `DELETE FROM cmdb_process_hosts WHERE process_id=$1 AND host_id<>ALL($2)`, id, pq.Array(in.HostIDs)); err != nil {
+		return CMDBProcess{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO cmdb_process_hosts(process_id,host_id) SELECT $1,id FROM cmdb_hosts WHERE id=ANY($2) AND deleted_at IS NULL
+ ON CONFLICT DO NOTHING`, id, pq.Array(in.HostIDs)); err != nil {
+		return CMDBProcess{}, err
+	}
+	items, err := loadProcesses(ctx, tx, scope.Env, id)
+	if err != nil {
+		return CMDBProcess{}, err
+	}
+	if missing := len(in.HostIDs) - len(items[0].Hosts); missing > 0 {
+		return items[0], httpx.OneField("hostIds", fmt.Sprintf("有 %d 台主机不存在或已删除，请刷新后重新选择", missing))
+	}
+	return items[0], scope.Audit(ctx, tx, action, id, map[string]any{"name": in.Name})
 }
 
-// readProcess 读出一条进程登记。names 是按主机名指定的主机。
-func readProcess(body *httpx.JSONObject, meta catalog.Meta) (in storedProcess, names []string) {
-	in = storedProcess{
-		Name: body.Label("name", "进程名称", true), ProcessName: body.Label("processName", "进程名", false),
-		Port: readPort(body), WorkDir: body.Label("workDir", "工作目录", false),
-		HostIDs: readTexts(body, "hostIds", "主机编号列表", "主机编号"), HostNames: []string{}, Meta: meta,
-	}
-	return in, readTexts(body, "hostNames", "主机名列表", "主机名")
+const (
+	insertProcess = `INSERT INTO cmdb_processes(id,name,process_name,port,work_dir,updated_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`
+	updateProcess = `UPDATE cmdb_processes SET name=$2,process_name=$3,port=$4,work_dir=$5,updated_by=$6,updated_at=now() WHERE id=$1 RETURNING id`
+)
+
+func (a API) createProcess(w http.ResponseWriter, r *http.Request) {
+	a.saveProcess(w, r, http.StatusCreated, store.UID(), insertProcess, "cmdb.process.create")
 }
 
-// place 把主机名对到台账主机上，对不上的按文字留着。
-func (in *storedProcess) place(book hostBook, names []string) {
-	for _, name := range names {
-		if found, ok := book.byName[name]; !ok {
-			in.HostNames = append(in.HostNames, name)
-		} else if !slices.Contains(in.HostIDs, found.ID) {
-			in.HostIDs = append(in.HostIDs, found.ID)
-		}
-	}
+func (a API) updateProcess(w http.ResponseWriter, r *http.Request) {
+	a.saveProcess(w, r, http.StatusOK, r.PathValue("id"), updateProcess, "cmdb.process.update")
 }
 
-func (a API) saveProcess(w http.ResponseWriter, r *http.Request) {
+func (a API) saveProcess(w http.ResponseWriter, r *http.Request, status int, id, statement, action string) {
 	scope, ok := a.Edit(w, r)
 	if !ok {
 		return
 	}
-	body, ok := httpx.ReadJSONObject(w, r, envapi.MaxBodyBytes, false)
-	if !ok {
+	var in CMDBProcessInput
+	if !httpx.DecodeLimit(w, r, &in, envapi.MaxBodyBytes) {
 		return
 	}
-	id, status := target(r, body)
-	in, names := readProcess(body, catalog.NewMeta(scope, id))
-	body.Only("name", "processName", "port", "workDir", "hostIds", "hostNames")
-	if !body.OK(w) {
-		return
-	}
-	var result []CMDBProcessResult
-	if scope.Write(w, r, processes.missing(), func(tx *sql.Tx) error {
-		ctx := r.Context()
-		book, err := loadHosts(ctx, tx, scope)
-		if err != nil {
-			return err
+	var process CMDBProcess
+	if scope.Write(w, r, processMissing, func(tx *sql.Tx) (err error) {
+		var fields httpx.FieldErrors
+		if in.check(&fields); fields.Any() {
+			return &fields
 		}
-		for i, ref := range in.HostIDs {
-			if _, ok := book.byID[ref]; !ok {
-				body.RejectAt("hostIds", fmt.Sprintf("hostIds[%d]", i), "主机不存在")
-			}
-		}
-		if body.Errors.Any() {
-			return &body.Errors
-		}
-		in.place(book, names)
-		if err = processes.save(ctx, tx, scope, id, status == http.StatusCreated, in, map[string]any{"name": in.Name}); err != nil {
-			return err
-		}
-		result, err = describe(ctx, tx, book, []storedProcess{in})
+		process, err = in.save(r.Context(), tx, scope, id, statement, action)
 		return err
 	}) {
-		httpx.WriteJSON(w, status, result[0])
+		httpx.WriteJSON(w, status, process)
 	}
 }
-
-func (a API) deleteProcess(w http.ResponseWriter, r *http.Request) { a.remove(w, r, processes) }
 
 func (a API) listProcesses(w http.ResponseWriter, r *http.Request) {
 	scope, ok := a.Read(w, r)
 	if !ok {
 		return
 	}
-	page, ok := httpx.ReadPageParams(w, r, httpx.MaxPageSize, httpx.MaxPageSize)
-	if !ok {
-		return
-	}
-	out, err := processPage(r.Context(), scope, page.PageSize, page.Offset())
+	items, err := loadProcesses(r.Context(), scope.DB, scope.Env, "")
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, CMDBProcessList{Items: items})
 }
 
-func processPage(ctx context.Context, scope envapi.Scope, size, offset int) (out CMDBProcessList, err error) {
-	stored, total, err := readProcesses(ctx, scope.DB, scope, size, offset)
-	if err != nil {
-		return out, err
+func (a API) removeProcess(w http.ResponseWriter, r *http.Request) {
+	scope, ok := a.Edit(w, r)
+	if !ok {
+		return
 	}
-	book, err := loadHosts(ctx, scope.DB, scope)
-	if err != nil {
-		return out, err
-	}
-	out.Total = total
-	out.Items, err = describe(ctx, scope.DB, book, stored)
-	return out, err
-}
-
-func readProcesses(ctx context.Context, q catalog.Reader, scope envapi.Scope, size, offset int) ([]storedProcess, int, error) {
-	docs, total, err := processes.rows(ctx, q, scope, catalog.Visible("payload", "$1"), size, offset)
-	stored := make([]storedProcess, len(docs))
-	for i, doc := range docs {
-		stored[i] = storedProcess{
-			Name: catalog.FirstText(doc.payload, "name"), ProcessName: catalog.FirstText(doc.payload, "processName"),
-			Port: int(catalog.HostInt64(doc.payload["port"])), WorkDir: catalog.FirstText(doc.payload, "workDir"),
-			HostIDs: doc.texts("hostIds"), HostNames: doc.texts("hostNames"), Meta: doc.meta(),
+	id, ctx := r.PathValue("id"), r.Context()
+	if scope.Write(w, r, processMissing, func(tx *sql.Tx) error {
+		var name string
+		if err := tx.QueryRowContext(ctx, `DELETE FROM cmdb_processes WHERE id=$1 RETURNING name`, id).Scan(&name); err != nil {
+			return err
 		}
+		return scope.Audit(ctx, tx, "cmdb.process.delete", id, map[string]any{"name": name})
+	}) {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": id})
 	}
-	return stored, total, err
-}
-
-// describe 把登记对到现在的主机上，并核对主机上有没有这个进程在跑。
-func describe(ctx context.Context, q catalog.Reader, book hostBook, stored []storedProcess) ([]CMDBProcessResult, error) {
-	items := make([]CMDBProcessResult, len(stored))
-	nodes := []string{}
-	for i, in := range stored {
-		item := CMDBProcessResult{Name: in.Name, ProcessName: in.ProcessName, Port: in.Port, WorkDir: in.WorkDir, Meta: in.Meta,
-			Hosts: []CMDBProcessHost{}, HostNames: []string{}}
-		seen := map[string]bool{}
-		add := func(h host.HostAssetView) {
-			if !seen[h.ID] {
-				seen[h.ID] = true
-				item.Hosts = append(item.Hosts, CMDBProcessHost{ID: h.ID, HostName: h.HostName, Address: h.Address, LifecycleStatus: h.LifecycleStatus, State: "unknown"})
-				item.HostNames = append(item.HostNames, h.HostName)
-				if h.GoNodeID != "" {
-					nodes = append(nodes, h.GoNodeID)
-				}
-			}
-		}
-		for _, id := range in.HostIDs {
-			if h, ok := book.byID[id]; ok {
-				add(h)
-			}
-		}
-		for _, name := range in.HostNames {
-			if h, ok := book.byName[name]; ok {
-				add(h)
-			} else {
-				item.HostNames = append(item.HostNames, name)
-			}
-		}
-		items[i] = item
-	}
-	seen, err := observe(ctx, q, nodes)
-	if err != nil {
-		return nil, err
-	}
-	for i := range items {
-		for j := range items[i].Hosts {
-			h := &items[i].Hosts[j]
-			h.State, h.ObservedAt = seen[book.byID[h.ID].GoNodeID].state(items[i].ProcessName, time.Now())
-		}
-	}
-	return items, nil
-}
-
-// observation 是一个节点最近一次采集到的进程名。
-type observation struct {
-	at    string
-	names []string
-}
-
-func observe(ctx context.Context, q catalog.Reader, nodes []string) (map[string]observation, error) {
-	out := map[string]observation{}
-	if len(nodes) == 0 {
-		return out, nil
-	}
-	rows, err := q.QueryContext(ctx, `SELECT id,coalesce(payload->>'observedAt',''),coalesce(payload->'snapshot'->'processes','[]')
- FROM cmdb_instances WHERE kind=$1 AND id=ANY($2)`, collect.NodeInventoryKind, pq.Array(nodes))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var node string
-		var raw []byte
-		var seen observation
-		if err = rows.Scan(&node, &seen.at, &raw); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(raw, &seen.names); err != nil {
-			return nil, err
-		}
-		out[node] = seen
-	}
-	return out, rows.Err()
-}
-
-const (
-	commLength  = 15               // 内核只留进程名的前 15 个字节
-	staleReport = 10 * time.Minute // 比这更早的采集说明不了现在
-)
-
-func (o observation) state(process string, now time.Time) (state, at string) {
-	fields := strings.Fields(process)
-	observed, err := time.Parse(time.RFC3339Nano, o.at)
-	if err != nil || len(fields) == 0 || now.Sub(observed) > staleReport {
-		return "unknown", o.at
-	}
-	name := path.Base(fields[0])
-	if len(name) > commLength {
-		name = name[:commLength]
-	}
-	switch {
-	case slices.Contains(o.names, name):
-		return "running", o.at
-	case len(o.names) == 0 || len(o.names) >= agentproto.MaxInventoryEntries: // 没采到，或者太多没报全
-		return "unknown", o.at
-	}
-	return "missing", o.at
 }

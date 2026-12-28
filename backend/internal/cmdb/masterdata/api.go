@@ -4,14 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/lib/pq"
 
-	"hiops/internal/cmdb/catalog"
 	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -32,6 +30,7 @@ type MasterDataItem struct {
 	Description string    `json:"description" label:"说明"`
 	HostCount   int       `json:"hostCount" label:"主机数" desc:"归在这里的主机"`
 	RuleCount   int       `json:"ruleCount" label:"区域规则数" desc:"把主机归到这里的区域规则"`
+	GroupCount  int       `json:"groupCount" label:"动态分组数" desc:"条件里用到它的动态分组"`
 	UpdatedBy   string    `json:"updatedBy" label:"更新人编号"`
 	UpdatedAt   time.Time `json:"updatedAt" label:"更新时间"`
 }
@@ -60,20 +59,22 @@ func (a API) Register(m *http.ServeMux) {
 	a.Handle(m, http.MethodDelete, base+"/{id}", perm.PermConfigMasterdataWrite, "删除基础数据", a.remove, nil, nil)
 }
 
-// used 数出每个节点被多少台主机、多少条区域规则用着。主机一次读完再归类。
+// used 数出每个节点被多少台主机、多少条区域规则和多少个动态分组用着。
 const used = `WITH hosts AS (
- SELECT ref,count(*) AS n FROM cmdb_instances h
- CROSS JOIN LATERAL (VALUES (h.payload->>'enterprise_id'),(h.payload->>'region_id'),(h.payload->>'security_area_id')) v(ref)
- WHERE h.kind='cmdb_host_t' GROUP BY ref
+ SELECT ref,count(*) AS n FROM cmdb_hosts h CROSS JOIN LATERAL (VALUES (h.region_id),(h.zone_id)) v(ref)
+ WHERE h.deleted_at IS NULL GROUP BY ref
 ), rules AS (
- SELECT ref,count(*) AS n FROM cmdb_region_rules r
- CROSS JOIN LATERAL (VALUES (r.target_region),(r.target_security_zone)) v(ref)
- WHERE r.environment_id=$1 GROUP BY ref
-) SELECT m.id,coalesce(m.parent_id,''),m.level,m.name,m.code,m.description,coalesce(hosts.n,0),coalesce(rules.n,0),m.updated_by,m.updated_at
- FROM config_master_data m LEFT JOIN hosts ON hosts.ref=m.id LEFT JOIN rules ON rules.ref=m.id`
+ SELECT ref,count(*) AS n FROM cmdb_region_rules r CROSS JOIN LATERAL (VALUES (r.region_id),(r.zone_id)) v(ref) GROUP BY ref
+), groups AS (
+ SELECT c->>'value' AS ref,count(DISTINCT g.id) AS n FROM cmdb_dynamic_groups g CROSS JOIN LATERAL jsonb_array_elements(g.conditions) c
+ WHERE c->>'field' IN ('region','securityZone') GROUP BY 1
+) SELECT m.id,coalesce(m.parent_id,''),m.level,m.name,m.code,m.description,
+ CASE WHEN m.level='enterprise' THEN (SELECT count(*) FROM cmdb_hosts h JOIN config_master_data r ON r.id=h.region_id WHERE h.deleted_at IS NULL AND r.parent_id=m.id) ELSE coalesce(hosts.n,0) END,
+ coalesce(rules.n,0),coalesce(groups.n,0),m.updated_by,m.updated_at
+ FROM config_master_data m LEFT JOIN hosts ON hosts.ref=m.id LEFT JOIN rules ON rules.ref=m.id LEFT JOIN groups ON groups.ref=m.id`
 
 func (n *MasterDataItem) scan(row interface{ Scan(...any) error }) error {
-	return row.Scan(&n.ID, &n.ParentID, &n.Level, &n.Name, &n.Code, &n.Description, &n.HostCount, &n.RuleCount, &n.UpdatedBy, &n.UpdatedAt)
+	return row.Scan(&n.ID, &n.ParentID, &n.Level, &n.Name, &n.Code, &n.Description, &n.HostCount, &n.RuleCount, &n.GroupCount, &n.UpdatedBy, &n.UpdatedAt)
 }
 
 func (a API) list(w http.ResponseWriter, r *http.Request) {
@@ -81,7 +82,7 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	items, err := store.Rows(r.Context(), scope.DB, func(row *sql.Rows, item *MasterDataItem) error { return item.scan(row) }, used+` ORDER BY m.name,m.id`, scope.Env)
+	items, err := store.Rows(r.Context(), scope.DB, func(row *sql.Rows, item *MasterDataItem) error { return item.scan(row) }, used+` ORDER BY m.name,m.id`)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -186,7 +187,7 @@ func (a API) update(w http.ResponseWriter, r *http.Request) {
 
 // saved 读回刚写的节点并记审计。节点不存在时返回 sql.ErrNoRows。
 func saved(ctx context.Context, tx *sql.Tx, scope envapi.Scope, item *MasterDataItem, action string) error {
-	if err := item.scan(tx.QueryRowContext(ctx, used+` WHERE m.id=$2`, scope.Env, item.ID)); err != nil {
+	if err := item.scan(tx.QueryRowContext(ctx, used+` WHERE m.id=$1`, item.ID)); err != nil {
 		return err
 	}
 	return scope.Audit(ctx, tx, action, item.ID, map[string]any{"name": item.Name, "level": item.Level})
@@ -200,22 +201,21 @@ func (a API) remove(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	item := MasterDataItem{ID: r.PathValue("id")}
 	if scope.Write(w, r, missing, func(tx *sql.Tx) error {
-		// 和改主机、改区域规则排队，数完以后不会再有新的引用。
-		if err := catalog.CatalogLock(ctx, tx, scope.App); err != nil {
+		// 先锁住再数：主机和规则引用它要等这把锁，数完以后不会再有新的引用。
+		var id string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM config_master_data WHERE id=$1 FOR UPDATE`, item.ID).Scan(&id); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `LOCK TABLE cmdb_region_rules IN SHARE MODE`); err != nil {
-			return err
-		}
-		if err := item.scan(tx.QueryRowContext(ctx, used+` WHERE m.id=$2 FOR UPDATE OF m`, scope.Env, item.ID)); err != nil {
+		if err := item.scan(tx.QueryRowContext(ctx, used+` WHERE m.id=$1`, item.ID)); err != nil {
 			return err
 		}
 		var children int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM config_master_data WHERE parent_id=$1`, item.ID).Scan(&children); err != nil {
 			return err
 		}
-		if uses := item.uses(children); uses != "" {
-			return envapi.Blocked{Gate: "master_data", Code: "in_use", Message: "“" + item.Name + "”还有" + uses + "，不能删除"}
+		if err := envapi.InUse("master_data", item.Name, envapi.Use{N: children, Text: "%d 个下级"}, envapi.Use{N: item.HostCount, Text: "%d 台主机"},
+			envapi.Use{N: item.RuleCount, Text: "%d 条区域规则"}, envapi.Use{N: item.GroupCount, Text: "%d 个动态分组"}); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM config_master_data WHERE id=$1`, item.ID); err != nil {
 			return err
@@ -224,17 +224,4 @@ func (a API) remove(w http.ResponseWriter, r *http.Request) {
 	}) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": item.ID})
 	}
-}
-
-func (n MasterDataItem) uses(children int) string {
-	var parts []string
-	for _, use := range []struct {
-		n    int
-		text string
-	}{{children, "%d 个下级"}, {n.HostCount, "%d 台主机"}, {n.RuleCount, "%d 条区域规则"}} {
-		if use.n > 0 {
-			parts = append(parts, fmt.Sprintf(use.text, use.n))
-		}
-	}
-	return strings.Join(parts, "、")
 }

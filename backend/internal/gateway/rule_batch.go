@@ -112,24 +112,6 @@ func decodeRuleBatchInput(w http.ResponseWriter, r *http.Request) (RuleBatchInpu
 	return in, true
 }
 
-// Recheck the original credential after waiting for the write locks.
-func ruleBatchCredential(r *http.Request, tx *sql.Tx, actor string) error {
-	ctx := r.Context()
-	var n int
-	err := sql.ErrNoRows
-	if raw, ok := token.IsIAMBearerToken(r.Header.Get("Authorization")); ok {
-		err = tx.QueryRowContext(ctx, `SELECT 1 FROM iam_tokens WHERE token_hash=$1 AND owner_id=$2 AND owner_type='user'
- AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`, store.TokenDigest(raw), actor).Scan(&n)
-	} else if c, e := r.Cookie(httpx.SessionCookieName); e == nil {
-		err = tx.QueryRowContext(ctx, `SELECT 1 FROM iam_sessions WHERE token_hash=$1 AND user_id=$2 AND expires_at>clock_timestamp()
- AND last_seen_at>clock_timestamp()-(COALESCE((SELECT idle_timeout_minutes FROM iam_auth_settings WHERE id='default'),30)*interval '1 minute') FOR SHARE`, store.TokenDigest(c.Value), actor).Scan(&n)
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return &httpx.ReleaseError{Status: 401, Message: "会话已失效，请重新登录"}
-	}
-	return err
-}
-
 func (s *NativeService) batchRules(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
@@ -232,7 +214,7 @@ func lockRuleBatchActor(r *http.Request, tx *sql.Tx, env, user string) error {
 	if !d.Allowed {
 		return &httpx.ReleaseError{Status: 403, Message: "当前成员级别无此操作权限"}
 	}
-	return ruleBatchCredential(r, tx, user)
+	return token.Recheck(r, tx, user)
 }
 
 type lockedRule struct {

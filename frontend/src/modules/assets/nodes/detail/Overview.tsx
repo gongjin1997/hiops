@@ -41,7 +41,7 @@ function StateNote({ node }: { node: AgentNode }) {
 export function Overview({ env, node }: { env: string; node: AgentNode }) {
   const canReadHosts = usePermissions(env).has('cmdb.asset:read')
   const hosts = useHosts(env, canReadHosts)
-  const host = hosts.data?.find((h) => h.goNodeId === node.id)
+  const host = hosts.data?.find((h) => h.nodeId === node.id)
   const runtime = useNodeRuntime(env, node.id)
   // 运行信息只认最近几分钟的上报，停了一阵的节点用列表里记下的最后一次版本
   const version = runtime.data?.version || node.agentVersion

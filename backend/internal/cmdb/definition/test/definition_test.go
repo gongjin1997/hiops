@@ -1,0 +1,211 @@
+package definition_test
+
+import (
+	"net/http"
+	"slices"
+	"testing"
+
+	"hiops/internal/agentproto"
+	"hiops/internal/cmdb/definition"
+	"hiops/internal/cmdb/host"
+	"hiops/internal/testkit/assettest"
+	"hiops/internal/testkit/sampleproduct"
+)
+
+type setup struct {
+	*testing.T
+	*sampleproduct.ClusterHarness
+	env string
+}
+
+func newSetup(t *testing.T) setup {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	return setup{t, h, "/api/v1/environments/" + h.EnvID}
+}
+
+func (s setup) post(path string, body map[string]any) (out struct{ ID string }) {
+	s.Helper()
+	s.API(http.MethodPost, s.env+path, body, http.StatusCreated, &out)
+	return out
+}
+
+func (s setup) host(name, address string, more map[string]any) string {
+	s.Helper()
+	body := map[string]any{"hostName": name, "address": address, "lifecycleStatus": host.Active}
+	for key, value := range more {
+		body[key] = value
+	}
+	return s.post("/hosts", body).ID
+}
+
+func when(field, op, value string) map[string]string {
+	return map[string]string{"field": field, "op": op, "value": value}
+}
+
+// 动态分组：每种条件都按现在的主机算，填错的逐项说明，被部署规划用着时不能删。
+func TestDynamicGroupsPostgres(t *testing.T) {
+	s := newSetup(t)
+	base := s.env + "/cmdb/dynamic-groups"
+	corp := s.post("/master-data", map[string]any{"name": "集团"}).ID
+	east := s.post("/master-data", map[string]any{"name": "华东", "parentId": corp}).ID
+	core := s.post("/master-data", map[string]any{"name": "核心区", "parentId": east}).ID
+	shop := s.post("/cmdb/topology", map[string]any{"level": "business", "name": "电商"}).ID
+	order := s.post("/cmdb/topology", map[string]any{"level": "cluster", "name": "订单", "parentId": shop}).ID
+	assettest.Node(t, s.ClusterHarness, "web-1", "192.0.2.1")
+	web := s.host("web-1", "192.0.2.1", map[string]any{"securityZoneId": core, "topologyNodeId": order, "labels": map[string]string{"用途": "网关"}})
+	db := s.host("DB-1", "198.51.100.1", map[string]any{"topologyNodeId": shop, "lifecycleStatus": host.Maintenance})
+	gone := s.host("web-9", "192.0.2.9", nil)
+	s.API(http.MethodPost, s.env+"/hosts/batch-lifecycle", map[string]any{"ids": []string{gone}, "status": host.Retired}, http.StatusOK, nil)
+
+	label := func(op, value string) map[string]string {
+		c := when("label", op, value)
+		c["key"] = "用途"
+		return c
+	}
+	for i, tc := range []struct {
+		conditions []map[string]string
+		want       []string
+	}{
+		{[]map[string]string{}, []string{db, web}},
+		{[]map[string]string{when("hostName", "contains", "WEB")}, []string{web}},
+		{[]map[string]string{when("hostName", "equals", "db-1")}, []string{db}},
+		{[]map[string]string{when("address", "notEquals", "192.0.2.1")}, []string{db}},
+		{[]map[string]string{label("equals", "网关")}, []string{web}},
+		{[]map[string]string{label("notEquals", "网关")}, []string{db}},
+		{[]map[string]string{when("region", "equals", east)}, []string{web}},
+		{[]map[string]string{when("securityZone", "notEquals", core)}, []string{db}},
+		{[]map[string]string{when("topologyNode", "equals", shop)}, []string{db, web}},
+		{[]map[string]string{when("topologyNode", "notEquals", order)}, []string{db}},
+		{[]map[string]string{when("lifecycleStatus", "equals", host.Maintenance)}, []string{db}},
+		{[]map[string]string{when("access", "equals", "connected"), when("lifecycleStatus", "equals", host.Active)}, []string{web}},
+		{[]map[string]string{when("access", "equals", "connected"), when("hostName", "contains", "db")}, []string{}},
+	} {
+		var out definition.CMDBDynamicGroupPreview
+		s.API(http.MethodPost, base+"/preview", map[string]any{"conditions": tc.conditions}, http.StatusOK, &out)
+		if !slices.Equal(out.HostIDs, tc.want) {
+			t.Errorf("第 %d 组条件匹配到 %v，应为 %v", i, out.HostIDs, tc.want)
+		}
+	}
+
+	wrong := []map[string]string{when("rack", "equals", "x"), when("region", "contains", core), when("access", "equals", "ssh"), label("matches", ""),
+		{"field": "label", "op": "equals"}, {"field": "hostName", "key": "x", "op": "equals"}}
+	assettest.Refuse(t, s.ClusterHarness, http.MethodPost, base, map[string]any{"name": "", "conditions": wrong}, http.StatusUnprocessableEntity,
+		`"name"`, `"conditions[0].field"`, `"conditions[1].op"`, `"conditions[1].value"`, "区域不存在", `"conditions[2].value"`, `"conditions[3].op"`, `"conditions[4].key"`, `"conditions[5].key"`, `"conditions[5].value"`)
+	assettest.Refuse(t, s.ClusterHarness, http.MethodPost, base, map[string]any{"name": "x"}, http.StatusUnprocessableEntity, `"conditions"`)
+
+	var group definition.CMDBDynamicGroup
+	s.API(http.MethodPost, base, map[string]any{"name": "网关", "conditions": []map[string]string{when("hostName", "contains", "web")}}, http.StatusCreated, &group)
+	if !slices.Equal(group.HostIDs, []string{web}) || group.UpdatedBy == "" {
+		t.Fatalf("新建的分组不对：%+v", group)
+	}
+	s.API(http.MethodPut, base+"/"+group.ID, map[string]any{"name": "全部", "conditions": []map[string]string{}, "description": "都在"}, http.StatusOK, &group)
+	var list definition.CMDBDynamicGroupList
+	s.API(http.MethodGet, base, nil, http.StatusOK, &list)
+	if len(list.Items) != 1 || list.Items[0].Name != "全部" || list.Items[0].Description != "都在" || len(list.Items[0].HostIDs) != 2 {
+		t.Fatalf("修改没有整条替换：%+v", list.Items)
+	}
+	if _, err := s.DB.Exec(`INSERT INTO delivery_site_service_bindings(id,environment_id,service_name,dynamic_group_id) VALUES('b',$1,'认证',$2)`, s.EnvID, group.ID); err != nil {
+		t.Fatal(err)
+	}
+	assettest.Refuse(t, s.ClusterHarness, http.MethodDelete, base+"/"+group.ID, nil, http.StatusConflict, "服务“认证”正在用这个动态分组")
+	if _, err := s.DB.Exec(`DELETE FROM delivery_site_service_bindings`); err != nil {
+		t.Fatal(err)
+	}
+	s.API(http.MethodDelete, base+"/"+group.ID, nil, http.StatusOK, nil)
+	s.API(http.MethodPut, base+"/"+group.ID, map[string]any{"name": "x", "conditions": []map[string]string{}}, http.StatusNotFound, nil)
+	if n := assettest.Audits(t, s.ClusterHarness, "cmdb.dynamic_group.%"); n != 3 {
+		t.Fatalf("审计 %d 条，应为 3", n)
+	}
+	reader := assettest.Member(t, s.ClusterHarness, "group-reader", "read")
+	reader.API(http.MethodPost, base+"/preview", map[string]any{"conditions": []map[string]string{}}, http.StatusOK, nil)
+	reader.API(http.MethodPost, base, map[string]any{"name": "x", "conditions": []map[string]string{}}, http.StatusForbidden, nil)
+}
+
+// 进程登记：主机带上现在的名称和有没有在跑，采不全或采集过期时不乱说。
+func TestProcessesPostgres(t *testing.T) {
+	s := newSetup(t)
+	base := s.env + "/cmdb/processes"
+	node, token := assettest.Node(t, s.ClusterHarness, "a", "192.0.2.1")
+	a, b := s.host("a", "192.0.2.1", nil), s.host("b", "192.0.2.2", nil)
+	var process definition.CMDBProcess
+	save := func(name, processName string, status int, method, path string, hosts ...string) definition.CMDBProcess {
+		t.Helper()
+		process = definition.CMDBProcess{}
+		s.API(method, path, map[string]any{"name": name, "processName": processName, "port": 80, "workDir": "/srv", "hostIds": hosts}, status, &process)
+		return process
+	}
+	nginx := save("网关", "/usr/sbin/nginx -g daemon", http.StatusCreated, http.MethodPost, base, b, a, a)
+	java := save("订单", "java", http.StatusCreated, http.MethodPost, base, a)
+	if len(nginx.Hosts) != 2 || nginx.Hosts[0].HostName != "a" || nginx.Hosts[0].State != "unknown" || nginx.Port != 80 {
+		t.Fatalf("登记 %+v", nginx)
+	}
+
+	states := func() map[string]string {
+		t.Helper()
+		var list definition.CMDBProcessList
+		s.API(http.MethodGet, base, nil, http.StatusOK, &list)
+		out := map[string]string{}
+		for _, p := range list.Items {
+			for _, h := range p.Hosts {
+				out[p.Name+"@"+h.HostName] = h.State
+			}
+		}
+		return out
+	}
+	assettest.Report(t, s.ClusterHarness, node, token, agentproto.InventorySnapshot{OS: "linux", Arch: "amd64", CPUCount: 1, Processes: []string{"nginx", "sshd"}}, http.StatusOK)
+	if got := states(); got["网关@a"] != "running" || got["订单@a"] != "missing" || got["网关@b"] != "unknown" {
+		t.Fatalf("运行情况 %v", got)
+	}
+	if _, err := s.DB.Exec(`UPDATE node_reports SET observed_at=now()-interval '11 minutes'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := states(); got["网关@a"] != "unknown" {
+		t.Fatalf("采集过期后 %v", got)
+	}
+
+	assettest.Refuse(t, s.ClusterHarness, http.MethodPost, base, map[string]any{"name": "x", "port": 70000, "workDir": "a\nb"}, http.StatusUnprocessableEntity, `"port"`, `"workDir"`)
+	assettest.Refuse(t, s.ClusterHarness, http.MethodPost, base, map[string]any{"name": "x", "hostIds": []string{a, "none"}}, http.StatusUnprocessableEntity, `"hostIds"`, "有 1 台主机不存在")
+	assettest.Refuse(t, s.ClusterHarness, http.MethodPut, base+"/none", map[string]any{"name": "x"}, http.StatusNotFound)
+	if save("订单", "java", http.StatusOK, http.MethodPut, base+"/"+java.ID); len(process.Hosts) != 0 {
+		t.Fatalf("清空主机后 %+v", process)
+	}
+
+	// 删掉的主机从登记里消失，退役的还在。
+	s.API(http.MethodPost, s.env+"/hosts/batch-delete", map[string]any{"ids": []string{b}}, http.StatusOK, nil)
+	if got := states(); len(got) != 1 {
+		t.Fatalf("删除主机后 %v", got)
+	}
+	s.API(http.MethodDelete, base+"/"+java.ID, nil, http.StatusOK, nil)
+	s.API(http.MethodDelete, base+"/"+java.ID, nil, http.StatusNotFound, nil)
+	if n := assettest.Audits(t, s.ClusterHarness, "cmdb.process.%"); n != 4 {
+		t.Fatalf("审计 %d 条，应为 4", n)
+	}
+}
+
+// 资产模型只读：八类资产，字段名称取自接口，数量按当前环境数。
+func TestModelsPostgres(t *testing.T) {
+	s := newSetup(t)
+	s.host("a", "192.0.2.1", nil)
+	s.post("/cmdb/topology", map[string]any{"level": "business", "name": "电商"})
+	corp := s.post("/master-data", map[string]any{"name": "集团"}).ID
+	s.post("/master-data", map[string]any{"name": "华东", "parentId": corp})
+	var list definition.CMDBModelList
+	s.API(http.MethodGet, s.env+"/cmdb/models", nil, http.StatusOK, &list)
+	counts, codes := map[string]int{}, map[string]bool{}
+	for _, m := range list.Items {
+		counts[m.Code], codes[m.Code] = m.Count, true
+	}
+	if len(list.Items) != 8 || counts["host"] != 1 || counts["business"] != 1 || counts["enterprise"] != 1 || counts["region"] != 1 || counts["zone"] != 0 {
+		t.Fatalf("模型 %v", counts)
+	}
+	for _, m := range list.Items {
+		if len(m.Fields) == 0 || m.Fields[0].Name == "" {
+			t.Errorf("%s 没有字段", m.Name)
+		}
+		for _, r := range m.Relations {
+			if !codes[r.Model] {
+				t.Errorf("%s 的关系指向不存在的 %s", m.Name, r.Model)
+			}
+		}
+	}
+}

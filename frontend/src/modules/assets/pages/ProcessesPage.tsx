@@ -140,7 +140,7 @@ function Processes({ env, canWrite }: { env: string; canWrite: boolean }) {
       title: P.cols.updated,
       width: TIME_WIDTH,
       showFrom: 960,
-      render: (_, r) => (r.updatedAt ? <Time value={r.updatedAt} /> : msg.common.empty),
+      render: (_, r) => <Time value={r.updatedAt} />,
     },
   ]
   if (canWrite)
@@ -151,16 +151,16 @@ function Processes({ env, canWrite }: { env: string; canWrite: boolean }) {
       render: (_, r) => (
         <RowActions
           actions={[
-            { key: 'edit', label: P.edit, onClick: () => setEditing(r) },
+            { key: 'edit', label: msg.common.edit, onClick: () => setEditing(r) },
             {
               key: 'remove',
-              label: P.remove,
+              label: msg.common.delete,
               danger: true,
               onClick: () =>
                 void confirm({
                   title: P.removeTitle(r.name),
                   content: P.removeBody,
-                  okText: P.remove,
+                  okText: msg.common.delete,
                   danger: true,
                   onOk: () => remove.mutateAsync(r.id),
                 }),

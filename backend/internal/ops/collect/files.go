@@ -42,7 +42,7 @@ func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
  EXISTS(SELECT 1 FROM node_agents n WHERE n.environment_id=r.environment_id AND n.id=t.node_id
  AND n.name=t.node_name AND n.address=t.address
  AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL
- AND NOT `+hostref.NodeRetired("n")+` AND NOT `+hostref.OnlyRetired("t.node_name", "''")+`)
+ AND NOT `+hostref.NodeRetired("n")+`)
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
  JOIN ops_jobs o ON o.job_oid=j.job JOIN exec_targets k ON k.id=t.id
  JOIN exec_steps s ON s.id=k.step_id AND s.run_id=k.run_id JOIN exec_runs r ON r.id=s.run_id

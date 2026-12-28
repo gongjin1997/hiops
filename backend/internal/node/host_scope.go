@@ -62,12 +62,11 @@ LIMIT 1`, envID, ref).Scan(&nodeID, &disabled, &retired)
 			return err
 		}
 
-		// Fallback to environment-scoped CMDB host instances when envQ is provided.
+		// Fallback to the environment's host ledger when envQ is provided.
 		if envScoped != nil {
 			var known, usable bool
 			if err := envScoped.QueryRowContext(ctx, `
-SELECT count(*)>0, coalesce(bool_or(`+hostref.InUse("h")+`),false) FROM cmdb_instances h
-WHERE kind='cmdb_host_t' AND (id=$1 OR payload->>'host_name'=$1 OR payload->>'host_innerip'=$1)`, ref).Scan(&known, &usable); err != nil {
+SELECT count(*)>0, coalesce(bool_or(lifecycle<>'retired'),false) FROM cmdb_hosts WHERE deleted_at IS NULL AND (id=$1 OR name=$1 OR address=$1)`, ref).Scan(&known, &usable); err != nil {
 				return err
 			}
 			if known && !usable {

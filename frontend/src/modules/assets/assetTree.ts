@@ -1,9 +1,9 @@
-import { msg } from '@/i18n'
+// 左栏的树：业务拓扑（业务、集群、模块）或资源分组（企业、区域、安全域），和每个节点下有哪些主机。
 import type { MasterDataItem } from '@/api/schema'
-import { type Host, type TopologyBranch, type TopologyNode } from './api'
-import M from './treeMessages.json'
-import { levelKind, masterKinds } from './places'
-import { type TreeItem } from '@/kit'
+import { msg } from '@/i18n'
+import type { TreeItem } from '@/kit'
+import type { Host, TopologyNode } from './api'
+import { nodeKinds, placeKinds } from './places'
 
 export type TreeKind = 'business' | 'resource'
 export const ALL = 'all'
@@ -11,40 +11,24 @@ export const UNASSIGNED = 'unassigned'
 
 export interface AssetNode extends TreeItem {
   children: AssetNode[]
+  /** 这个节点和它全部下级的主机 */
   hostIds: Set<string>
-  parent?: string
-  level?: string
-  description?: string
+  parent?: AssetNode
   business?: TopologyNode
   resource?: MasterDataItem
-  unresolved?: boolean
 }
 
-function node(key: string, label: string): AssetNode {
-  return { key, label, children: [], hostIds: new Set() }
+export function levelName({ business, resource }: AssetNode) {
+  if (business) return msg.assets.topology.business.levels[business.level]
+  return resource && msg.config.masterData.levels[resource.level]
 }
 
-const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
-const T = msg.assets.topology
-
-export function levelName(item: AssetNode) {
-  if (item.resource) return msg.config.masterData.levels[item.resource.level]
-  if (!item.level) return T.business.noLevel
-  const kind = levelKind(item.level)
-  return T.business.levels[item.level] || (kind === 'other' ? item.level : msg.kinds[kind])
-}
-
-// 同名的节点不能靠名称确定唯一归属。保留原始记录 ID 和旧 instId 的独立索引。
-function index() {
-  const records = new Map<string, AssetNode | null>()
-  return {
-    add: (raw: unknown, item: AssetNode) => {
-      const key = str(raw)
-      if (key) records.set(key, records.has(key) && records.get(key) !== item ? null : item)
-    },
-    get: (raw: unknown) => records.get(str(raw)),
-  }
-}
+const node = (key: string, label: string): AssetNode => ({
+  key,
+  label,
+  children: [],
+  hostIds: new Set(),
+})
 
 export function assetTree(
   kind: TreeKind,
@@ -54,140 +38,40 @@ export function assetTree(
 ) {
   const root = node(ALL, msg.assets.hosts.allHosts)
   const loose = node(UNASSIGNED, msg.assets.hosts.unassigned)
-  const byKey = new Map<string, AssetNode>([
+  const byKey = new Map([
     [ALL, root],
     [UNASSIGNED, loose],
   ])
-  const ids = index()
-  const parents = new Map<AssetNode, string>()
-  const nodes: AssetNode[] = []
+  const nodes =
+    kind === 'business'
+      ? business.map((row) => ({
+          ...node(row.id, row.name),
+          kind: nodeKinds[row.level],
+          business: row,
+        }))
+      : resources.map((row) => ({
+          ...node(row.id, row.name),
+          kind: placeKinds[row.level],
+          keywords: row.code,
+          resource: row,
+        }))
+  for (const item of nodes) byKey.set(item.key, item)
 
-  function addBranch(record: TopologyBranch, key: string, parent?: AssetNode) {
-    const label = str(record.name) || str(record.objName) || str(record.instName)
-    const item = node(key, label || record.id || record.instId || M.unlabelled)
-    nodes.push(item)
-    byKey.set(key, item)
-    item.level = str(record.level)
-    item.kind = levelKind(item.level)
-    item.description = str(record.description) || undefined
-    item.keywords = [record.instName, record.objName].filter(Boolean).join(' ')
-    ids.add(record.id, item)
-    ids.add(record.instId, item)
-    if (parent) item.parent = parent.key
-    else if (str(record.parentId)) parents.set(item, str(record.parentId))
-    // 内嵌节点的定位符只用于地址，绝不把它提交为可写记录 ID。
-    const used = new Set<string>()
-    if (Array.isArray(record.child))
-      record.child.forEach((child, i) => {
-        if (!child || typeof child !== 'object') return
-        const identity = str(child.id) || str(child.instId)
-        const part =
-          identity && !used.has(identity) ? 'id:' + encodeURIComponent(identity) : 'index:' + i
-        used.add(identity)
-        addBranch(child, key + '/' + part, item)
-      })
-    return item
+  root.children.push(loose)
+  for (const item of nodes as AssetNode[]) {
+    const record = (item.business ?? item.resource)!
+    item.parent = byKey.get(record.parentId)
+    item.title = [item.label, levelName(item), record.description].filter(Boolean).join(' · ')
+    ;(item.parent ?? root).children.push(item)
   }
 
-  if (kind === 'business') {
-    for (const row of business) {
-      const item = addBranch(row, 'biz:' + encodeURIComponent(row.id))
-      item.business = row
-    }
-  } else {
-    for (const row of resources) {
-      const item = node('res:' + encodeURIComponent(row.id), row.name)
-      item.resource = row
-      item.kind = masterKinds[row.level]
-      item.keywords = row.code
-      item.description = row.description || undefined
-      nodes.push(item)
-      byKey.set(item.key, item)
-      ids.add(row.id, item)
-      if (row.parentId) parents.set(item, row.parentId)
-    }
-  }
-  for (const [item, parent] of parents) {
-    item.parent = ids.get(parent)?.key
-    if (!item.parent) item.unresolved = true
-  }
-
-  // 保留接口遍历次序。父级不存在、指向自身或成环时不按名称或类型编造关系。
-  const done = new Set<AssetNode>()
-  for (const item of nodes) {
-    const path = new Map<AssetNode, number>()
-    let current: AssetNode | undefined = item
-    while (current && !done.has(current)) {
-      if (path.has(current)) {
-        for (const [entry, i] of path)
-          if (i >= path.get(current)!) {
-            entry.parent = undefined
-            entry.unresolved = true
-          }
-        break
-      }
-      path.set(current, path.size)
-      current = current.parent ? byKey.get(current.parent) : undefined
-    }
-    path.forEach((_, entry) => done.add(entry))
-  }
-  for (const item of nodes) {
-    const parent = item.parent && byKey.get(item.parent)
-    ;(parent || root).children.push(item)
-    item.title = [
-      item.label,
-      levelName(item),
-      item.unresolved && M.unresolved,
-      !item.business && !item.resource && M.legacy,
-      item.description,
-    ]
-      .filter(Boolean)
-      .join(' · ')
-  }
-
-  let ambiguous = false
   for (const host of hosts) {
     root.hostIds.add(host.id)
-    let conflict = false
-    const targets = new Set<AssetNode>()
-    const attach = (item?: AssetNode | null) => {
-      if (item) targets.add(item)
-      if (item === null) conflict = true
-    }
-    if (kind === 'business') {
-      // 归在哪个节点由服务端定；只写了名称又对不上的，算未归入并提示
-      if (host.topologyNodeId) attach(ids.get(host.topologyNodeId))
-      else if (host.businessGroup) conflict = true
-    } else {
-      for (const id of [host.enterpriseId, host.regionId, host.securityZoneId]) attach(ids.get(id))
-    }
-    // 缺少可见节点并不表示主机未归入任何分组。
-    const hasReference =
-      kind === 'business'
-        ? host.topologyNodeId || host.businessGroup
-        : host.enterpriseId || host.regionId || host.securityZoneId
-    if (!targets.size) {
-      if (conflict) ambiguous = true
-      if (conflict || !hasReference) loose.hostIds.add(host.id)
-    }
-    targets.forEach((target) => target.hostIds.add(host.id))
+    // 归在最细的一层，再往上算进每一级
+    const at = kind === 'business' ? host.topologyNodeId : host.securityZoneId || host.regionId
+    let item: AssetNode | undefined = byKey.get(at ?? '') ?? loose
+    for (; item; item = item.parent) item.hostIds.add(host.id)
   }
-  function rollup(item: AssetNode) {
-    for (const child of item.children) {
-      rollup(child)
-      if (item !== root) child.hostIds.forEach((id) => item.hostIds.add(id))
-    }
-    item.count = item.hostIds.size
-  }
-  root.children.unshift(loose)
-  rollup(root)
-  return {
-    root,
-    byKey,
-    nodes,
-    ambiguous,
-    unresolved: nodes.some((x) => x.unresolved),
-    /** 按记录编号找节点：别的页面只知道编号，不知道树里的地址 */
-    find: (id: string) => ids.get(id) ?? undefined,
-  }
+  for (const item of byKey.values()) item.count = item.hostIds.size
+  return { root, byKey, nodes: nodes as AssetNode[] }
 }

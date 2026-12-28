@@ -18,7 +18,7 @@ alias backend/internal/store 1
 forwarder backend/cmd/hiops/cli 1
 forwarder backend/internal/agent 1
 forwarder backend/internal/agent/enroll 1
-forwarder backend/internal/agentproto 8
+forwarder backend/internal/agentproto 7
 forwarder backend/internal/audit 2
 forwarder backend/internal/delivery/wire 2
 forwarder backend/internal/deploy/apicall 1

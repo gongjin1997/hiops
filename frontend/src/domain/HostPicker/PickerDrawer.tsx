@@ -1,7 +1,6 @@
-// 选择主机的抽屉（页面设计「主机资产」）：按名称、通道、业务节点、动态分组筛选，筛出来的可以一次全选；
+// 选择主机的抽屉（页面设计「主机资产」）：按名称、接入状态、业务节点、动态分组筛选，筛出来的可以一次全选；
 // 也可以粘贴一串 IP。选择跨页、跨筛选保留。已退役的主机不能选。
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { ClipboardList } from 'lucide-react'
 import { msg } from '@/i18n'
 import {
@@ -16,20 +15,20 @@ import {
   SearchInput,
   Textarea,
 } from '@/kit'
-import { groupListQuery } from '@/lib/query/hosts'
-import { itemsOf } from '@/lib/request/client'
-import { ChannelTags } from './ChannelTags'
-import { hasAgent, keyOf, type PickerHost, splitHostList, type ValueKey } from './hosts'
+import { type Host, useDynamicGroups } from '@/lib/query/hosts'
+import { labelOptions } from '@/lib/status'
+import { AgentState } from './AgentState'
+import { keyOf, matchesHost, splitHostList, type ValueKey } from './hosts'
 
 const T = msg.assets.hostPicker
 
 interface Filters {
   q: string
-  channel?: string
+  access?: string
   group?: string
   node?: string
 }
-const NO_FILTER: Filters = { q: '', channel: undefined, group: undefined, node: undefined }
+const NO_FILTER: Filters = { q: '', access: undefined, group: undefined, node: undefined }
 
 export function PickerDrawer({
   env,
@@ -42,7 +41,7 @@ export function PickerDrawer({
   onConfirm,
 }: {
   env: string
-  hosts: PickerHost[]
+  hosts: Host[]
   query: { isLoading: boolean; isFetching: boolean; error: unknown; refetch: () => unknown }
   initial: string[]
   valueKey: ValueKey
@@ -58,33 +57,30 @@ export function PickerDrawer({
   const [paste, setPaste] = useState('')
   const [pasteResult, setPasteResult] = useState<{ matched: number; missing: string[] }>()
   // 分组读不到不妨碍选主机，只是少一个筛选
-  const groups = useQuery({ ...groupListQuery(env), select: (d) => itemsOf(d) })
+  const groups = useDynamicGroups(env)
   const nodes = useMemo(
     () => [...new Set(hosts.map((h) => h.topologyNodeName ?? '').filter(Boolean))].sort(),
     [hosts],
   )
 
-  const { q, channel, group, node } = filters
-  const narrowed = !!(q.trim() || channel || group || node)
+  const { q, access, group, node } = filters
+  const narrowed = !!(q.trim() || access || group || node)
   const filter = (next: Partial<Filters>) => {
     setFilters((cur) => ({ ...cur, ...next }))
     setPage(1)
   }
-  const usable = (h: PickerHost) =>
-    h.lifecycleStatus !== 'retired' && (!requireAgent || hasAgent(h))
+  const usable = (h: Host) => h.lifecycleStatus !== 'retired' && (!requireAgent || !!h.nodeId)
 
   const matched = useMemo(() => {
-    const terms = splitHostList(q.toLowerCase())
-    const inGroup = group && new Set(groups.data?.find((g) => g.id === group)?.matchedHostIds)
+    const terms = splitHostList(q)
+    const inGroup = group && new Set(groups.data?.find((g) => g.id === group)?.hostIds)
     return hosts.filter((h) => {
-      if (channel && h.channelType !== channel) return false
+      if (access && access !== (h.nodeId ? 'connected' : 'none')) return false
       if (node && h.topologyNodeName !== node) return false
       if (inGroup && !inGroup.has(h.id)) return false
-      if (!terms.length) return true
-      const name = h.hostName.toLowerCase()
-      return terms.some((t) => name.includes(t) || h.address.includes(t))
+      return matchesHost(h, terms)
     })
-  }, [hosts, q, channel, group, node, groups.data])
+  }, [hosts, q, access, group, node, groups.data])
 
   const picked = new Set(selected)
   const add = (keys: string[]) => setSelected((cur) => [...new Set([...cur, ...keys])])
@@ -93,7 +89,7 @@ export function PickerDrawer({
     setSelected((cur) => cur.filter((k) => !gone.has(k)))
   }
   const toggle = (keys: string[], on: boolean) => (on ? add(keys) : drop(keys))
-  const keys = (rows: PickerHost[]) => rows.filter(usable).map((h) => keyOf(h, valueKey))
+  const keys = (rows: Host[]) => rows.filter(usable).map((h) => keyOf(h, valueKey))
 
   const rows = matched.slice((page - 1) * pageSize, page * pageSize)
   const onPage = keys(rows)
@@ -113,14 +109,14 @@ export function PickerDrawer({
     setPasteResult({ matched: hits.length, missing })
   }
 
-  const note = (h: PickerHost) => {
+  const note = (h: Host) => {
     if (h.lifecycleStatus === 'retired') return T.retired
     if (!usable(h)) return T.noAgent
     return h.lifecycleStatus === 'maintenance' ? T.maintenance : msg.common.empty
   }
 
   // 勾选列自己画：选择跨页保留，也不需要表格的批量操作条
-  const columns: Column<PickerHost>[] = [
+  const columns: Column<Host>[] = [
     {
       key: 'pick',
       selection: true,
@@ -158,10 +154,10 @@ export function PickerDrawer({
       render: (_, h) => h.topologyNodeName || msg.common.empty,
     },
     {
-      key: 'channel',
-      title: T.cols.channel,
+      key: 'access',
+      title: T.access,
       width: 148,
-      render: (_, h) => <ChannelTags host={h} />,
+      render: (_, h) => <AgentState host={h} />,
     },
     { key: 'note', title: T.cols.note, width: 96, render: (_, h) => note(h) },
   ]
@@ -203,13 +199,10 @@ export function PickerDrawer({
             />
           )}
           <FilterSelect
-            label={T.channel}
-            value={channel}
-            onChange={(v) => filter({ channel: v })}
-            options={[
-              { value: 'agent', label: T.agent },
-              { value: 'none', label: T.channelNone },
-            ]}
+            label={T.access}
+            value={access}
+            onChange={(v) => filter({ access: v })}
+            options={labelOptions(msg.assets.access)}
           />
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -255,7 +248,7 @@ export function PickerDrawer({
           </div>
         )}
         {requireAgent && <Notice type="info">{T.agentOnlyNote}</Notice>}
-        <DataTable<PickerHost>
+        <DataTable<Host>
           columns={columns}
           rowKey={(h) => h.id}
           data={rows}

@@ -1,25 +1,14 @@
 // 主机选择（DESIGN.md「输入与选择」）：已选的主机排成标签，点“选择主机”打开抽屉（PickerDrawer）。
 // 数据来自本环境的主机资产，和资产管理的主机列表共用一份缓存。
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { msg } from '@/i18n'
 import { Button, Mono, Tag } from '@/kit'
-import { hostListQuery } from '@/lib/query/hosts'
-import { itemsOf } from '@/lib/request/client'
-import { ChannelTags } from './ChannelTags'
+import { useHosts } from '@/lib/query/hosts'
+import { AgentState } from './AgentState'
 import { PickerDrawer } from './PickerDrawer'
-import { keyOf, type PickerHost, type ValueKey } from './hosts'
+import { keyOf, type ValueKey } from './hosts'
 
 const T = msg.assets.hostPicker
-
-/** 本环境的主机资产（与资产管理的主机列表共用缓存）。 */
-function useEnvHosts(env: string, enabled: boolean) {
-  return useQuery({
-    ...hostListQuery<PickerHost>(env),
-    select: (d) => itemsOf(d),
-    enabled: enabled && !!env,
-  })
-}
 
 /** 清单最多列出这么多台，其余只写数量 */
 const SHOWN = 8
@@ -37,14 +26,14 @@ export function TargetHostList({
   value: string[]
   valueKey?: ValueKey
 }) {
-  const hosts = useEnvHosts(env, value.length > 0)
+  const hosts = useHosts(env, value.length > 0)
   const byKey = useMemo(
     () => new Map((hosts.data ?? []).map((h) => [keyOf(h, valueKey), h])),
     [hosts.data, valueKey],
   )
   if (value.length === 0) return <span className="text-13 text-muted-foreground">{T.noTarget}</span>
   const rows = value.map((v) => ({ key: v, host: byKey.get(v) }))
-  const online = rows.filter((r) => r.host?.goNodeOnline).length
+  const online = rows.filter((r) => r.host?.nodeOnline).length
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <span
@@ -58,7 +47,7 @@ export function TargetHostList({
           {host?.address && <Mono>{host.address}</Mono>}
           <span className="ml-auto flex-none">
             {host ? (
-              <ChannelTags host={host} />
+              <AgentState host={host} />
             ) : (
               <span className="text-muted-foreground">{T.unknownHost}</span>
             )}
@@ -79,7 +68,7 @@ export interface HostPickerProps {
   onChange?: (value: string[]) => void
   /** 值用主机编号（默认）还是主机名（作业按节点名称找主机，用主机名） */
   valueKey?: ValueKey
-  /** 只能选有 hiops-agent 通道的主机（运维作业经 hiops-agent 执行） */
+  /** 只能选接入了 hiops-agent 的主机（运维作业经 hiops-agent 执行） */
   requireAgent?: boolean
   disabled?: boolean
   /** 表单校验失败时的状态 */
@@ -102,7 +91,7 @@ export function HostPicker({
   'aria-invalid': invalid,
 }: HostPickerProps) {
   const [open, setOpen] = useState(false)
-  const hosts = useEnvHosts(env, true)
+  const hosts = useHosts(env)
   const byKey = useMemo(
     () => new Map((hosts.data ?? []).map((h) => [keyOf(h, valueKey), h])),
     [hosts.data, valueKey],

@@ -265,13 +265,7 @@ export const status = {
     fail: '失败',
   },
   /** 主机使用登记 */
-  resourceRequest: {
-    requested: '待审批',
-    assigned: '使用中',
-    returned: '已归还',
-    withdrawn: '已撤回',
-    rejected: '已驳回',
-  },
+  hostUse: { using: '使用中', returned: '已归还' },
   /** 账号 */
   account: {
     active: '正常',

@@ -4,23 +4,10 @@ import type { HexGroup } from '@/domain/Hex/HexGrid'
 import { msg } from '@/i18n'
 import { useMe, useNavigation } from '@/lib/auth'
 import { envApi } from '@/lib/env'
+import type { Host } from '@/lib/query/hosts'
 import { api } from '@/lib/request/client'
 
 import L from './summary.json'
-
-export interface HomeHost {
-  id: string
-  hostName: string
-  address: string
-  lifecycleStatus: string
-  channelType: string
-  goNodeId?: string
-  goNodeOnline: boolean
-  /** 服务端按业务拓扑查出来的名称 */
-  topologyNodeName?: string
-  /** 拓扑里找不到节点时，旧记录里写的名称 */
-  businessGroup?: string
-}
 
 export interface HomeIncident {
   id: number
@@ -84,32 +71,28 @@ export function evidence(incidents?: HomeIncident[]) {
       )
       .map((i) => i.sourceId),
   )
-  return (h: HomeHost): { state: State; why: string } => {
+  return (h: Host): { state: State; why: string } => {
     if (h.lifecycleStatus === 'retired') return { state: 'unknown', why: L.retired }
-    if (h.goNodeId && h.goNodeOnline === true) {
-      if (alerts.has(h.goNodeId)) return { state: 'warn', why: H.whyWarn }
-      if (!incidents) return { state: 'unknown', why: L.alarmUnknown }
-      return { state: 'ok', why: H.whyOk }
-    }
-    if (h.goNodeId && h.goNodeOnline === false)
-      return { state: 'err', why: alerts.has(h.goNodeId) ? L.lostAlert : H.whyErr }
-    if (h.goNodeId || h.channelType === 'agent') return { state: 'unknown', why: L.agentUnknown }
-    if (h.channelType === 'none') return { state: 'idle', why: H.whyIdle }
-    return { state: 'unknown', why: L.channelUnknown }
+    if (!h.nodeId) return { state: 'idle', why: H.whyIdle }
+    const alert = alerts.has(h.nodeId)
+    if (!h.nodeOnline) return { state: 'err', why: alert ? L.lostAlert : H.whyErr }
+    if (alert) return { state: 'warn', why: H.whyWarn }
+    if (!incidents) return { state: 'unknown', why: L.alarmUnknown }
+    return { state: 'ok', why: H.whyOk }
   }
 }
 
-export function summarize<T extends HomeHost>(
-  list: T[],
+export function summarize(
+  list: Host[],
   classify: ReturnType<typeof evidence>,
-  group?: (h: T) => string,
+  group?: (h: Host) => string,
 ) {
   const counts = { ok: 0, warn: 0, err: 0, idle: 0, unknown: 0 }
   const groups = new Map<string, HexGroup>()
   for (const h of list) {
     const { state, why } = classify(h)
     counts[state]++
-    const key = group?.(h) || h.topologyNodeName || h.businessGroup || H.ungrouped
+    const key = group?.(h) || h.topologyNodeName || H.ungrouped
     const entry: HexGroup = groups.get(key) ?? { key, name: key, items: [] }
     entry.items.push({ id: h.id, state, name: h.hostName, ip: h.address, why })
     groups.set(key, entry)
@@ -122,7 +105,7 @@ export function summarize<T extends HomeHost>(
   }
 }
 
-export function useHealth(env: string, hosts: HomeHost[] | undefined, enabled = true) {
+export function useHealth(env: string, hosts: Host[] | undefined, enabled = true) {
   const me = useMe(),
     nav = useNavigation(env)
   const valid =
@@ -142,7 +125,7 @@ export function useHealth(env: string, hosts: HomeHost[] | undefined, enabled = 
   const alarmData = observe && !incidents.error ? incidents.data : undefined
   const classify = useMemo(() => evidence(alarmData), [alarmData])
   const issues = []
-  if (hosts?.some((h) => h.goNodeId)) {
+  if (hosts?.some((h) => h.nodeId)) {
     if (!observe) issues.push(L.noAlarm)
     else if (incidents.error) issues.push(L.alarmFailure)
   }

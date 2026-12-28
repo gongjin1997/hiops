@@ -24,7 +24,6 @@ import { msg } from '@/i18n'
 import { api, apiUrl, enc, itemsOf } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { envApi } from '@/lib/env'
-import { groupListQuery } from '@/lib/query/hosts'
 import R from './registrationMessages.json'
 import type { RawStepNode } from './util'
 
@@ -1129,6 +1128,3 @@ export const readLiveWorkload = (
   api.get<LiveWorkloadSpec>(envApi(env, `/k8s/workloads/${enc(name)}/live-spec`), {
     query: { kind, namespace: namespace || undefined },
   })
-
-export const useDynamicGroupOptions = (env: string) =>
-  useQuery({ ...groupListQuery(env), select: (d) => itemsOf(d), retry: false })

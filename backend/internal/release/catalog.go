@@ -349,7 +349,7 @@ func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	items := make([]CatalogConfig, 0)
-	err = s.withEnvTables(ctx, tx, projectID, false, func() error {
+	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
 		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.release_application, r.revision, r.version_id, r.contents, r.content_encoding
  FROM config_files f
  JOIN config_file_revisions r ON r.file_id=f.id AND r.revision=f.current_version
@@ -393,7 +393,7 @@ func (s *Service) catalogConfigHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	items := make([]CatalogConfig, 0)
-	err = s.withEnvTables(ctx, tx, projectID, false, func() error {
+	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
 		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.release_application, r.revision, r.version_id, r.contents, r.content_encoding
  FROM config_files f
  JOIN config_file_revisions r ON r.file_id=f.id
@@ -485,7 +485,7 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 	config := CatalogConfig{ID: store.UID(), Application: input.Application, Name: input.Name, Version: 1,
 		VersionID: store.UID(), Content: *input.Content}
 	var conflict bool
-	err = s.withEnvTables(ctx, tx, projectID, true, func() error {
+	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
 		row, err := tx.ExecContext(ctx, `INSERT INTO config_files
 			(id,appid,environment_id,group_name,file_name,file_kind,description,current_version,created_by,updated_by,release_application)
 			SELECT $1,$2,$2,'',$3,'release','',1,$4,$4,$5 WHERE NOT EXISTS
@@ -556,7 +556,7 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	statusCode := 0
 	statusMsg := ""
 	unchanged := false
-	err = s.withEnvTables(ctx, tx, projectID, true, func() error {
+	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
 		var current int
 		err := tx.QueryRowContext(ctx, `SELECT file_name, current_version, release_application
 			FROM config_files
@@ -670,7 +670,7 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	items := make([]catalogArtifact, 0)
-	err = s.withEnvTables(ctx, tx, project, false, func() error {
+	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
 		rows, err := tx.QueryContext(ctx, `SELECT id,name,version,filename,digest,coalesce(octet_length(body),size_bytes),
  created_by,created_at,coalesce(storage_kind,'inline'),coalesce(storage_location,''),
  CASE WHEN storage_kind='inline' THEN substring(body from 1 for 4097) END
@@ -802,7 +802,7 @@ func (s *Service) insertCatalogArtifact(w http.ResponseWriter, r *http.Request, 
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	err = s.withEnvTables(ctx, tx, projectID, true, func() error {
+	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
 		var created time.Time
 		err := tx.QueryRowContext(ctx, `INSERT INTO software_artifacts (
 			id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,
@@ -840,7 +840,7 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 	var filename, hash, kind, location string
 	var size int64
 	var body []byte
-	err = s.withEnvTables(ctx, tx, project, false, func() error {
+	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
 		return tx.QueryRowContext(ctx, `SELECT filename,digest,coalesce(storage_kind,'inline'),coalesce(storage_location,''),
  coalesce(octet_length(body),size_bytes,0),CASE WHEN coalesce(storage_kind,'inline')='inline' THEN body END
  FROM software_artifacts WHERE environment_id=$1 AND id=$2 AND artifact_type='release'`, project, artifactID).

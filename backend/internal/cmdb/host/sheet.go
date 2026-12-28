@@ -2,7 +2,6 @@ package host
 
 import (
 	"cmp"
-	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -11,34 +10,25 @@ import (
 	"strconv"
 	"strings"
 
-	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/masterdata"
+	"hiops/internal/cmdb/topology"
 	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/sheet"
 )
 
-const retiredName = "已退役"
-
 // 表格里写中文，存的时候换成编码。
-var (
-	lifecycleNames = map[string]string{
-		"planned": "规划中", "active": "使用中", "maintenance": "维护中", catalog.HostLifecycleRetired: retiredName,
-	}
-	channelNames = map[string]string{
-		catalog.HostChannelAgent: "已接入", catalog.HostChannelNone: "未接入",
-	}
-)
+var lifecycleNames = map[string]string{Planned: "规划中", Active: "使用中", Maintenance: "维护中", Retired: "已退役"}
 
 // hostTable 是主机表格的列。可选值取自当前环境的基础数据和业务拓扑。
-func hostTable(at places) sheet.Table {
+func hostTable(master masterdata.Data, tree topology.Directory) sheet.Table {
 	return sheet.Table{Name: "主机资产", Limit: 2000, Columns: []sheet.Column{
 		{Key: "hostName", Title: "主机名", Width: 24, Must: true, Note: "字母、数字、点、下划线和短横线，不超过 32 个字符，在用的主机不能重名。"},
 		{Key: "address", Title: "IP 地址", Width: 18, Must: true, Note: "一个地址只能登记一台在用的主机。"},
 		{Key: "lifecycleStatus", Title: "生命周期", Width: 12, Options: []string{"规划中", "使用中", "维护中"}, Note: "不填按“使用中”登记。退役和恢复请在主机资产里操作。"},
-		{Key: "regionId", Title: "区域", Width: 18, Options: at.master.Names(masterdata.Region), Note: "不填时按区域规则自动归类。"},
-		{Key: "securityZoneId", Title: "安全域", Width: 18, Options: at.master.Names(masterdata.Zone), Note: "要在所填的区域里。"},
-		{Key: "topologyNodeId", Title: "业务节点", Width: 32, Options: at.topology.Labels(), Note: "从最上层写起，用斜杠隔开，比如“电商 / 订单 / 网关”；没有重名时只写节点名称也行。"},
+		{Key: "regionId", Title: "区域", Width: 18, Options: master.Names(masterdata.Region), Note: "不填时按区域规则自动归类。"},
+		{Key: "securityZoneId", Title: "安全域", Width: 18, Options: master.Names(masterdata.Zone), Note: "要在所填的区域里。"},
+		{Key: "topologyNodeId", Title: "业务节点", Width: 32, Options: tree.Labels(), Note: "从最上层写起，用斜杠隔开，比如“电商 / 订单 / 网关”；没有重名时只写节点名称也行。"},
 		{Key: "description", Title: "说明", Width: 32, Note: "不超过 500 个字符。"},
 		{Key: "labels", Title: "标签", Width: 28, Note: "写成“名称=值”，几个标签用分号隔开，比如“用途=压测；机房=A2”。填了就整组替换。"},
 		{Key: "id", Title: "主机编号", Width: 36, Note: "新增时空着。改已有主机的主机名时，靠它认出是哪一台；不改名可以不填。"},
@@ -53,20 +43,18 @@ func hostTable(at places) sheet.Table {
 }
 
 // cells 是一台主机在表格里的样子。
-func cells(v HostAssetView, at places) sheet.Values {
-	node := v.BusinessGroup
-	if v.TopologyNodeID != "" {
-		node = at.topology.Label(v.TopologyNodeID)
-	}
+func cells(v HostAssetView, tree topology.Directory) sheet.Values {
 	out := sheet.Values{
-		"id": v.ID, "hostName": v.HostName, "address": v.Address, "lifecycleStatus": cmp.Or(lifecycleNames[v.LifecycleStatus], v.LifecycleStatus),
-		"regionId": cmp.Or(v.RegionName, v.RegionCode, v.RegionID), "securityZoneId": cmp.Or(v.SecurityZoneName, v.SecurityZoneID),
-		"topologyNodeId": node, "description": v.Description, "labels": labelText(v.Labels),
-		"channel": cmp.Or(channelNames[v.ChannelType], v.ChannelType), "osInfo": v.OSInfo, "arch": v.Arch,
+		"id": v.ID, "hostName": v.HostName, "address": v.Address, "lifecycleStatus": lifecycleNames[v.LifecycleStatus],
+		"regionId": v.RegionName, "securityZoneId": v.SecurityZoneName, "topologyNodeId": tree.Label(v.TopologyNodeID),
+		"description": v.Description, "labels": labelText(v.Labels), "channel": "未接入", "osInfo": v.OSInfo, "arch": v.Arch,
 		"cpu": count(v.CPU), "memory": gib(v.MemoryBytes), "disk": gib(v.DiskBytes),
 	}
-	if v.ActiveRequest != nil {
-		out["user"] = v.ActiveRequest.RequesterName
+	if v.NodeID != "" {
+		out["channel"] = "已接入"
+	}
+	if v.ActiveUse != nil {
+		out["user"] = v.ActiveUse.UserName
 	}
 	return out
 }
@@ -122,23 +110,14 @@ func (a API) export(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	views, err := All(r.Context(), scope.DB, scope.Env, scope.App)
+	hosts, err := All(r.Context(), scope.DB, scope.Env)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	at, err := loadPlaces(r.Context(), scope.DB, scope)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	table := hostTable(at)
-	book, err := table.Export(sheet.Pick(views, ids, all, func(v HostAssetView) string { return v.ID }, func(v HostAssetView) sheet.Values { return cells(v, at) }))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	table.Send(w, "", book)
+	a.send(w, r, scope, "", func(table sheet.Table, tree topology.Directory) ([]byte, error) {
+		return table.Export(sheet.Pick(hosts, ids, all, func(v HostAssetView) string { return v.ID }, func(v HostAssetView) sheet.Values { return cells(v, tree) }))
+	})
 }
 
 func (a API) template(w http.ResponseWriter, r *http.Request) {
@@ -146,18 +125,26 @@ func (a API) template(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	at, err := loadPlaces(r.Context(), scope.DB, scope)
+	a.send(w, r, scope, "导入模板", func(table sheet.Table, _ topology.Directory) ([]byte, error) { return table.Template() })
+}
+
+// send 读出基础数据和业务拓扑，做好表格发出去。
+func (a API) send(w http.ResponseWriter, r *http.Request, scope envapi.Scope, suffix string, build func(sheet.Table, topology.Directory) ([]byte, error)) {
+	master, err := masterdata.Load(r.Context(), scope.DB)
+	var tree topology.Directory
+	if err == nil {
+		tree, err = topology.Load(r.Context(), scope.DB)
+	}
+	var book []byte
+	table := hostTable(master, tree)
+	if err == nil {
+		book, err = build(table, tree)
+	}
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	table := hostTable(at)
-	book, err := table.Template()
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	table.Send(w, "导入模板", book)
+	table.Send(w, suffix, book)
 }
 
 func (a API) importHosts(w http.ResponseWriter, r *http.Request) {
@@ -165,171 +152,142 @@ func (a API) importHosts(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	scope.Import(w, r, hostTable(places{}), "cmdb.host.import", func(tx *sql.Tx) (func(sheet.Row) (sheet.Outcome, error), error) {
-		if err := admit(r, tx, scope); err != nil {
+	scope.Import(w, r, hostTable(nil, nil), "cmdb.host.import", func(tx *sql.Tx) (func(sheet.Row) (sheet.Outcome, error), error) {
+		e, err := begin(r, tx, scope)
+		if err != nil {
 			return nil, err
 		}
-		in, err := newImporter(r.Context(), tx, scope)
-		return in.save, err
+		in := importer{editor: e, byName: map[string]string{}, rows: map[string]int{}}
+		hosts, err := All(r.Context(), tx, scope.Env)
+		for _, v := range hosts {
+			if v.LifecycleStatus != Retired {
+				in.byName[v.HostName] = v.ID
+			}
+		}
+		return in.row, err
 	})
 }
 
 // importer 处理一份主机表格。
 type importer struct {
-	ctx    context.Context
-	tx     *sql.Tx
-	scope  envapi.Scope
-	facts  facts
-	at     places
+	*editor
 	byName map[string]string // 在用主机的主机名到编号
 	rows   map[string]int    // 已经处理过的主机编号到行号
 }
 
-func newImporter(ctx context.Context, tx *sql.Tx, scope envapi.Scope) (*importer, error) {
-	in := &importer{ctx: ctx, tx: tx, scope: scope, byName: map[string]string{}, rows: map[string]int{}}
-	views, err := All(ctx, tx, scope.Env, scope.App)
-	if err != nil {
-		return nil, err
-	}
-	for _, v := range views {
-		if v.LifecycleStatus != catalog.HostLifecycleRetired {
-			in.byName[v.HostName] = v.ID
-		}
-	}
-	if in.facts, err = loadFacts(ctx, tx, scope.Env, scope.App); err != nil {
-		return nil, err
-	}
-	in.at = places{master: in.facts.master, topology: in.facts.topology}
-	return in, nil
-}
-
-func (in *importer) cells(host catalog.Doc) sheet.Values { return cells(in.facts.view(host), in.at) }
-
-func (in *importer) save(row sheet.Row) (out sheet.Outcome, err error) {
+func (in *importer) row(row sheet.Row) (out sheet.Outcome, err error) {
 	name, _ := row.Text("hostName")
 	out.Name = cmp.Or(name, row.Values["address"], row.Values["id"])
 	id := cmp.Or(row.Values["id"], in.byName[name])
-	if id == "" {
-		host, err := in.create(row)
-		if err != nil {
-			return out, err
-		}
-		in.byName[name], in.rows[host.Str("id")] = host.Str("id"), row.Number
-		out.After = in.cells(host)
-		out.After["id"] = "" // 编号是写入时发的，预览里没有意义
-		return out, nil
-	}
 	if earlier := in.rows[id]; earlier > 0 {
 		return out, httpx.Reject(http.StatusConflict, fmt.Sprintf("和第 %d 行是同一台主机，请只留一行", earlier))
 	}
-	in.rows[id] = row.Number
-	hosts, err := lockHosts(in.ctx, in.tx, in.scope.App, []string{id})
-	if errors.Is(err, sql.ErrNoRows) {
-		var fields httpx.FieldErrors
-		fields.Add("id", "没有这台主机。新增主机时这一格要空着")
-		return out, &fields
+	var host HostAssetView
+	if id == "" {
+		p, lifecycle, err := in.read(row, HostAssetView{})
+		if err != nil {
+			return out, err
+		}
+		if host, err = in.create(p, cmp.Or(lifecycle, Active)); err != nil {
+			return out, err
+		}
+		out.After = cells(host, in.tree)
+		out.After["id"] = "" // 编号是写入时发的，预览里没有意义
+	} else {
+		hosts, err := in.hosts(id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return out, httpx.OneField("id", "没有这台主机。新增主机时这一格要空着")
+		}
+		if err != nil {
+			return out, err
+		}
+		out.Before = cells(hosts[0], in.tree)
+		if host, err = in.update(row, hosts[0]); err != nil {
+			return out, err
+		}
+		out.After = cells(host, in.tree)
+		if in.byName[hosts[0].HostName] == id {
+			delete(in.byName, hosts[0].HostName)
+		}
 	}
-	if err != nil {
-		return out, err
-	}
-	host := hosts[0]
-	out.Before = in.cells(host)
-	if err = in.update(row, host, out.Before); err != nil {
-		return out, err
-	}
-	out.After = in.cells(host)
-	if renamed := host.Str("host_name"); renamed != out.Before["hostName"] {
-		delete(in.byName, out.Before["hostName"])
-		in.byName[renamed] = id
-	}
+	in.byName[host.HostName], in.rows[host.ID] = host.ID, row.Number
 	return out, nil
 }
 
-func (in *importer) create(row sheet.Row) (catalog.Doc, error) {
-	body, lifecycle, err := in.read(row, sheet.Values{"lifecycleStatus": lifecycleNames[catalog.HostLifecycleActive]})
+func (in *importer) update(row sheet.Row, host HostAssetView) (HostAssetView, error) {
+	p, lifecycle, err := in.read(row, host)
 	if err != nil {
-		return nil, err
+		return host, err
 	}
-	change := readEdit(body, true)
-	if lifecycle == "" {
-		lifecycle = catalog.HostLifecycleActive
-	}
-	if body.Errors.Any() {
-		return nil, &body.Errors
-	}
-	return change.create(in.ctx, in.tx, in.scope, in.at, lifecycle, "")
-}
-
-// update 只动和现在不一样的格子：没改的格子不算人工填写，之后采集和规则还能更新它。
-func (in *importer) update(row sheet.Row, host catalog.Doc, now sheet.Values) error {
-	body, lifecycle, err := in.read(row, now)
-	if err != nil {
-		return err
-	}
-	change := readEdit(body, false)
-	if body.Errors.Any() {
-		return &body.Errors
+	if host.LifecycleStatus == Retired && (lifecycle != "" || !p.empty()) {
+		return host, httpx.ReleaseConflict("已退役主机不能修改，请先恢复")
 	}
 	if lifecycle != "" {
-		if catalog.IsHostDocRetired(host) {
-			return httpx.ReleaseConflict("已退役主机不能修改，请先恢复")
+		if _, err = in.move(host, lifecycle, "表格导入"); err != nil {
+			return host, err
 		}
-		if _, err = move(in.ctx, in.tx, in.scope, host, lifecycle, "表格导入"); err != nil {
-			return err
-		}
+		host.LifecycleStatus = lifecycle
 	}
-	if change.empty() {
+	if p.empty() {
+		return host, nil
+	}
+	return in.apply(p, host, "cmdb.host.update")
+}
+
+// read 读出一行里和主机现在不一样的格子。没改的格子不算人工填写，归属之后规则还能更新。
+func (in *importer) read(row sheet.Row, host HostAssetView) (p patch, lifecycle string, err error) {
+	var fields httpx.FieldErrors
+	now := cells(host, in.tree)
+	changed := func(key string) *string {
+		if text, written := row.Text(key); written && text != now[key] || host.ID == "" && (key == "hostName" || key == "address") {
+			return &text
+		}
 		return nil
 	}
-	return change.apply(in.ctx, in.tx, in.scope, in.at, host)
-}
-
-func (e edit) empty() bool {
-	return e.name == nil && e.address == nil && e.description == nil && e.labels == nil && e.to.empty()
-}
-
-// read 把一行里和 now 不一样的格子换成接口的字段。
-func (in *importer) read(row sheet.Row, now sheet.Values) (body *httpx.JSONObject, lifecycle string, err error) {
-	var fields httpx.FieldErrors
-	values := map[string]any{}
-	for _, key := range []string{"hostName", "address", "regionId", "securityZoneId", "description"} {
-		if text, written := row.Text(key); written && text != now[key] {
-			values[key] = text
-		}
+	p.name, p.address, p.description = changed("hostName"), changed("address"), changed("description")
+	region := host.RegionID
+	if p.region = changed("regionId"); p.region != nil {
+		region = in.named(&fields, "regionId", "区域", masterdata.Region, p.region, "")
 	}
 	// 换了区域时，安全域要重新对一遍：两个区域里可以有同名的安全域。
-	if zone, written := row.Text("securityZoneId"); written && values["regionId"] != nil {
-		values["securityZoneId"] = zone
+	if zone, written := row.Text("securityZoneId"); written && (p.region != nil || zone != now["securityZoneId"]) {
+		p.zone = &zone
+		in.named(&fields, "securityZoneId", "安全域", masterdata.Zone, p.zone, region)
 	}
-	if text, written := row.Text("topologyNodeId"); written && text != now["topologyNodeId"] {
-		values["topologyNodeId"] = ""
-		if text != "" {
-			node, missing := in.at.topology.Locate(text)
-			fields.Add("topologyNodeId", missing)
-			values["topologyNodeId"] = node.ID
-		}
+	if p.node = changed("topologyNodeId"); p.node != nil && *p.node != "" {
+		id, wrong := in.tree.Locate(*p.node)
+		fields.Add("topologyNodeId", wrong)
+		p.node = &id
 	}
-	if text, written := row.Text("labels"); written && text != now["labels"] {
-		labels, wrong := readLabelText(text)
+	if text := changed("labels"); text != nil {
+		var wrong string
+		p.labels, wrong = readLabelText(*text)
 		fields.Add("labels", wrong)
-		values["labels"] = labels
 	}
-	if text := row.Values["lifecycleStatus"]; text != "" && text != now["lifecycleStatus"] {
+	if text := changed("lifecycleStatus"); text != nil {
 		for status, name := range lifecycleNames {
-			if text == name || text == status {
+			if *text == name && status != Retired {
 				lifecycle = status
 			}
 		}
-		switch lifecycle {
-		case "":
-			fields.Add("lifecycleStatus", "只能填“规划中”“使用中”或“维护中”")
-		case catalog.HostLifecycleRetired:
-			fields.Add("lifecycleStatus", "退役请在主机资产里操作，这里不能填“已退役”")
+		if lifecycle == "" {
+			fields.Add("lifecycleStatus", "只能填“规划中”“使用中”或“维护中”。退役请在主机资产里操作")
 		}
 	}
-	if fields.Any() {
-		return nil, "", &fields
+	p.check(&fields)
+	return p, lifecycle, fields.Err()
+}
+
+// named 把表格里写的名称换成编号，返回编号。
+func (in *importer) named(fields *httpx.FieldErrors, field, label, level string, text *string, region string) string {
+	if *text == "" {
+		return ""
 	}
-	body, err = httpx.JSONObjectOf(values)
-	return body, lifecycle, err
+	node := in.master.Named(level, *text, region)
+	if node == nil {
+		fields.Add(field, "基础数据里没有这个"+label+"，或者有重名的")
+		return ""
+	}
+	*text = node.ID
+	return node.ID
 }

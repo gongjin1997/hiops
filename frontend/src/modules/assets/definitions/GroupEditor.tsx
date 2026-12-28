@@ -27,15 +27,13 @@ import {
   saveDynamicGroup,
   useGroupPreview,
 } from '../api'
+import { labelOptions } from '@/lib/status'
 import { type Choices, cleanCondition, conditionReady } from './conditions'
 
 const G = msg.assets.groups
 const MAX = 10
 const PREVIEW = 20
 const blank: GroupCondition = { field: 'hostName', op: 'contains', value: '' }
-
-const optionsOf = <V extends string>(labels: Record<V, string>) =>
-  Object.entries(labels).map(([value, label]) => ({ value: value as V, label: String(label) }))
 
 export function GroupEditor({
   env,
@@ -59,7 +57,7 @@ export function GroupEditor({
   const conditions = (Form.useWatch('conditions', form) ?? initial.conditions) as GroupCondition[]
   return (
     <FormEditor
-      title={record ? G.editTitle : G.addTitle}
+      title={record ? G.editTitle : G.add}
       size={720}
       form={form}
       initial={initial}
@@ -79,10 +77,10 @@ export function GroupEditor({
         label={G.name}
         rules={[{ required: true, whitespace: true, message: G.required }]}
       >
-        <Input autoFocus={!record} />
+        <Input autoFocus={!record} maxLength={128} />
       </Form.Item>
       <Form.Item name="description" label={G.description}>
-        <Textarea rows={2} />
+        <Textarea rows={2} maxLength={500} />
       </Form.Item>
       <FormSection>{G.conditions}</FormSection>
       <p className="mb-3 text-13 text-muted-foreground">{G.conditionsHelp}</p>
@@ -148,7 +146,7 @@ function ConditionRow({
       <div className="col-span-4 min-w-0 max-md:col-span-7">
         <Form.Item name={[at, 'field']} label={G.field}>
           <Select
-            options={optionsOf(G.fields)}
+            options={labelOptions(G.fields)}
             // 换字段以后原来的值没有意义；能选的字段默认用“是”，要填的默认用“包含”
             onChange={(next) =>
               set({
@@ -173,7 +171,7 @@ function ConditionRow({
       )}
       <div className="col-span-2 min-w-0 max-md:col-span-5">
         <Form.Item name={[at, 'op']} label={G.op}>
-          <Select options={optionsOf(G.ops).filter((o) => !options || o.value !== 'contains')} />
+          <Select options={labelOptions(G.ops).filter((o) => !options || o.value !== 'contains')} />
         </Form.Item>
       </div>
       <div
@@ -221,7 +219,7 @@ function Preview({
   const settled = useSettled(ready ? conditions.map(cleanCondition) : null)
   const preview = useGroupPreview(env, settled)
   const names = useMemo(() => new Map(hosts.map((h) => [h.id, h.hostName])), [hosts])
-  const ids = preview.data?.hostIds ?? []
+  const ids = preview.data ?? []
   return (
     <section
       aria-label={G.preview}
@@ -230,7 +228,7 @@ function Preview({
     >
       <div className="flex items-baseline gap-2">
         <h4 className="text-15 font-semibold">{G.preview}</h4>
-        {ready && preview.data && <Hint>{G.previewCount(preview.data.total)}</Hint>}
+        {ready && preview.data && <Hint>{G.matched(ids.length)}</Hint>}
       </div>
       {!ready ? (
         <Hint>{G.previewWait}</Hint>

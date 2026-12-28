@@ -109,8 +109,7 @@ type Finding struct {
 	Name       string `json:"hostName" label:"主机名" required:"true"`
 	IP         string `json:"hostIp" label:"主机地址" required:"true"`
 	Node       string `json:"nodeId,omitempty" label:"节点编号"`
-	Binding    string `json:"binding,omitempty" label:"归属标记"`
-	Blocked    string `json:"blockedReason,omitempty" label:"不可用原因"`
+	Binding    string `json:"binding" label:"归属标记"`
 	Status     string `json:"status,omitempty" label:"登记与应答" enum:"ok,timeout,disabled,unregistered"`
 	FileStatus string `json:"fileStatus,omitempty" label:"文件核对" enum:"match,mismatch,missing,unchecked"`
 	Reason     string `json:"reason,omitempty" label:"未核对原因"`
@@ -183,23 +182,11 @@ func (i inspection) authorize(r *http.Request) error {
 	if i.actor.ID == "" || i.env == "" {
 		return denied
 	}
-	var valid bool
-	var err error
-	if raw, ok := token.IsIAMBearerToken(r.Header.Get("Authorization")); ok {
-		err = i.ControlDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM iam_tokens WHERE token_hash=$1 AND owner_type='user' AND owner_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp())`, store.TokenDigest(raw), i.actor.ID).Scan(&valid)
-	} else {
-		c, e := r.Cookie(httpx.SessionCookieName)
-		if e != nil || i.actor.SubjectType == store.SubjectTypePersonalToken {
+	if err := token.Recheck(r, i.ControlDB, i.actor.ID); err != nil {
+		if refused := new(httpx.ReleaseError); errors.As(err, &refused) {
 			return denied
 		}
-		err = i.ControlDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM iam_sessions WHERE token_hash=$1 AND user_id=$2 AND expires_at>clock_timestamp()
- AND last_seen_at>clock_timestamp()-(COALESCE((SELECT idle_timeout_minutes FROM iam_auth_settings WHERE id='default'),30)*interval '1 minute'))`, store.TokenDigest(c.Value), i.actor.ID).Scan(&valid)
-	}
-	if err != nil {
 		return err
-	}
-	if !valid {
-		return denied
 	}
 	perms := []string{perm.PermNodeAgentRead, perm.PermNodeInspectExecute}
 	if i.Mode != "" {

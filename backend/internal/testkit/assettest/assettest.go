@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
@@ -199,4 +200,52 @@ func RequireFields(t *testing.T, status int, raw []byte, forbiddenEcho []string,
 		}
 	}
 	return env.Error.Details.Fields
+}
+
+// Refuse 发一次应当被拒绝的请求，检查状态码，并且响应里有这些文字。
+func Refuse(t *testing.T, h *sampleproduct.ClusterHarness, method, path string, payload any, status int, wants ...string) {
+	t.Helper()
+	got, raw := JSON(t, h, method, path, payload)
+	if got != status {
+		t.Fatalf("%s %s：HTTP %d，应为 %d：%s", method, path, got, status, raw)
+	}
+	for _, want := range wants {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("%s %s 没有说明“%s”：%s", method, path, want, raw)
+		}
+	}
+}
+
+// Audits 数出当前环境某个动作的审计条数，action 可以带 LIKE 的通配符。
+func Audits(t *testing.T, h *sampleproduct.ClusterHarness, action string) (n int) {
+	t.Helper()
+	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action LIKE $2`, h.EnvID, action).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// Node 登记一个已经领到凭据的执行节点，返回编号和凭据。
+func Node(t *testing.T, h *sampleproduct.ClusterHarness, name, address string) (id, token string) {
+	t.Helper()
+	id, token = store.UID(), store.UID()
+	if _, err := h.DB.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES($1,$2,$3,$4,$5,now())`,
+		id, h.EnvID, name, address, store.TokenDigest(token)); err != nil {
+		t.Fatal(err)
+	}
+	return id, token
+}
+
+// Report 以节点的身份上报一次主机情况。
+func Report(t *testing.T, h *sampleproduct.ClusterHarness, id, token string, snapshot agentproto.InventorySnapshot, status int) {
+	t.Helper()
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := *h
+	node.AdminCookie, node.CSRFCookie = nil, nil
+	if got, body := Raw(t, &node, http.MethodPost, agentproto.InventoryPath, raw, map[string]string{"X-Node-ID": id, "Authorization": "Bearer " + token}); got != status {
+		t.Fatalf("上报返回 HTTP %d，应为 %d：%s", got, status, body)
+	}
 }

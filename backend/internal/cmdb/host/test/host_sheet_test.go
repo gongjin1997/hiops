@@ -29,7 +29,7 @@ func TestHostSheetPostgres(t *testing.T) {
 	env := "/api/v1/environments/" + h.EnvID
 	hosts := func() map[string]host.HostAssetView {
 		t.Helper()
-		var list host.HostListResult
+		var list host.HostList
 		h.API(http.MethodGet, env+"/hosts", nil, http.StatusOK, &list)
 		out := map[string]host.HostAssetView{}
 		for _, v := range list.Items {
@@ -38,8 +38,8 @@ func TestHostSheetPostgres(t *testing.T) {
 		return out
 	}
 	var shop, order struct{ ID string }
-	h.API(http.MethodPost, env+"/cmdb/topology", map[string]any{"name": "电商"}, http.StatusCreated, &shop)
-	h.API(http.MethodPost, env+"/cmdb/topology", map[string]any{"name": "订单", "parentId": shop.ID}, http.StatusCreated, &order)
+	h.API(http.MethodPost, env+"/cmdb/topology", map[string]any{"level": "business", "name": "电商"}, http.StatusCreated, &shop)
+	h.API(http.MethodPost, env+"/cmdb/topology", map[string]any{"level": "cluster", "name": "订单", "parentId": shop.ID}, http.StatusCreated, &order)
 
 	// 新增：先预览，数据不变；带着凭据再传一次才写入。
 	const first = "主机名,IP 地址,生命周期,业务节点,标签,说明\n" +
@@ -96,8 +96,8 @@ func TestHostSheetPostgres(t *testing.T) {
 		t.Fatalf("bad import %+v", bad)
 	}
 	text := problems(bad)
-	for _, want := range []string{"3|主机名|主机名只能由", "3|IP 地址|请输入有效的 IP 地址", "4||主机名或 IP 地址在当前环境已存在", "5|业务节点|业务拓扑里没有这个节点",
-		"5|标签|“压测”要写成“名称=值”", "5|生命周期|退役请在主机资产里操作", "6||和第 2 行是同一台主机"} {
+	for _, want := range []string{"3|主机名|主机名只能由", "3|IP 地址|请输入有效的 IP 地址", "4|IP 地址|已有在用的主机用着它", "5|业务节点|业务拓扑里没有这个节点",
+		"5|标签|“压测”要写成“名称=值”", "5|生命周期|只能填“规划中”", "6||和第 2 行是同一台主机"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing problem %q in\n%s", want, text)
 		}

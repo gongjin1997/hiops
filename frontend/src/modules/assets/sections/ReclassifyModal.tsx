@@ -1,97 +1,82 @@
-// 区域规则重新归类预览与确认弹窗（页面设计「主机资产」业务拓扑 › 区域规则）。
+// 重新归类：先列出按区域规则会改哪几台、从哪到哪，看过再应用。
 import { useEffect, useState } from 'react'
+import type { ReclassifyItem, ReclassifyReport } from '@/api/schema'
 import { msg } from '@/i18n'
-import { errorText, useAction } from '@/lib/query/action'
-import { assetKeys, reclassify, type ReclassifyItem, type ReclassifyReport } from '../api'
 import { type Column, DataTable, FormModal, Hint, KindName, Notice } from '@/kit'
+import { errorText, useAction } from '@/lib/query/action'
+import { assetKeys, reclassify } from '../api'
 
 const R = msg.assets.topology.rules
+const P = msg.assets.places
+const parts = [
+  { key: 'region', label: P.region, kind: 'region' },
+  { key: 'securityZone', label: P.zone, kind: 'zone' },
+  { key: 'topologyNode', label: P.node, kind: 'module' },
+] as const
 
-export function ReclassifyModal({
-  env,
-  open,
-  onClose,
-}: {
-  env: string
-  open: boolean
-  onClose: () => void
-}) {
-  const [report, setReport] = useState<ReclassifyReport | null>(null)
+/** 只写会变的几项。 */
+const places = (row: ReclassifyItem, side: 'before' | 'after') => (
+  <span className="flex flex-col gap-1 whitespace-normal py-1">
+    {parts
+      .filter(({ key }) => row.before[key] !== row.after[key])
+      .map(({ key, kind, label }) => (
+        <KindName key={key} kind={kind} label={label} title={label}>
+          {row[side][key] || <Hint>{R.blank}</Hint>}
+        </KindName>
+      ))}
+  </span>
+)
 
-  const preview = useAction(() => reclassify(env, false), {
+const columns: Column<ReclassifyItem>[] = [
+  {
+    key: 'host',
+    title: R.previewCols.host,
+    render: (_, r) => <span className="font-semibold">{r.hostName}</span>,
+  },
+  { key: 'rule', title: R.previewCols.rule, width: 148, render: (_, r) => r.ruleName },
+  {
+    key: 'before',
+    title: R.previewCols.before,
+    width: 168,
+    render: (_, r) => places(r, 'before'),
+  },
+  { key: 'after', title: R.previewCols.after, width: 168, render: (_, r) => places(r, 'after') },
+]
+
+export function ReclassifyModal({ env, onClose }: { env: string; onClose: () => void }) {
+  const [report, setReport] = useState<ReclassifyReport>()
+  const preview = useAction(() => reclassify(env, 'preview'), {
     errorToast: false,
-    onSuccess: (res) => setReport(res),
+    onSuccess: setReport,
   })
-
-  const apply = useAction(() => reclassify(env, true), {
+  const apply = useAction(() => reclassify(env, 'apply'), {
     invalidate: [assetKeys.all(env)],
-    success: (res) => R.applied(res.updatedHosts),
+    success: (res) => R.applied(res.items.length),
     errorToast: false,
     onSuccess: onClose,
   })
-
   useEffect(() => {
-    if (!open) return
-    setReport(null)
     preview.mutate()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, env])
+  }, [env])
 
-  const changedItems = (report?.items ?? []).filter((it) => it.willChange)
-
-  // 只写会变的几项；服务端给的是编号，名称在 names 里
-  const places = (row: ReclassifyItem, side: 'before' | 'after') => (
-    <span className="flex flex-col gap-1 whitespace-normal py-1">
-      {Object.entries(R.fields).map(([key, { label, kind }]) => {
-        const id = String(row[side]?.[key] ?? '')
-        if (id === String(row[side === 'before' ? 'after' : 'before']?.[key] ?? '')) return null
-        return (
-          <KindName key={key} kind={kind} label={label} title={label}>
-            {String(report?.names?.[id] ?? id) || <Hint>{R.blank}</Hint>}
-          </KindName>
-        )
-      })}
-    </span>
-  )
-
-  const cols: Column<ReclassifyItem>[] = [
-    {
-      key: 'host',
-      title: R.previewCols.host,
-      render: (_, r) => <span className="font-semibold">{r.hostName}</span>,
-    },
-    {
-      key: 'rule',
-      title: R.previewCols.rule,
-      width: 148,
-      render: (_, r) => r.matchedRuleName || msg.common.empty,
-    },
-    {
-      key: 'before',
-      title: R.previewCols.before,
-      width: 168,
-      render: (_, r) => places(r, 'before'),
-    },
-    { key: 'after', title: R.previewCols.after, width: 168, render: (_, r) => places(r, 'after') },
-  ]
-
+  const items = report?.items ?? []
   return (
     <FormModal
-      open={open}
+      open
       width={800}
-      title={R.previewTitle}
+      title={R.reclassify}
       submitText={R.apply}
-      readOnly={changedItems.length === 0}
+      readOnly={!items.length}
       submitting={apply.isPending}
       onClose={onClose}
       onSubmit={() => apply.mutate()}
+      error={apply.error ? errorText(apply.error) : undefined}
     >
       <div className="flex flex-col gap-4">
-        {!!preview.error && <Notice type="error">{errorText(preview.error)}</Notice>}
-        {!!apply.error && <Notice type="error">{errorText(apply.error)}</Notice>}
         {report && (
           <Notice type="info">
-            {R.previewIntro(report.totalHosts, report.matchedHosts, changedItems.length)}
+            {R.previewIntro(report.totalHosts, report.matchedHosts, items.length)}
           </Notice>
         )}
         <DataTable<ReclassifyItem>
@@ -99,8 +84,8 @@ export function ReclassifyModal({
           noFoot
           density="compact"
           rowKey={(r) => r.hostId}
-          columns={cols}
-          data={changedItems}
+          columns={columns}
+          data={items}
           query={{
             isLoading: preview.isPending,
             isFetching: preview.isPending,

@@ -6,7 +6,7 @@ export const assetKeys = {
   all: (env: string) => [env, 'assets'] as const,
   hosts: hostListKey,
   host: (env: string, id: string) => [env, 'assets', 'hosts', id] as const,
-  hostRequests: (env: string, id: string) => [env, 'assets', 'hosts', id, 'requests'] as const,
+  hostUses: (env: string, id: string) => [env, 'assets', 'hosts', id, 'uses'] as const,
   history: (env: string, id: string) => [env, 'assets', 'history', id] as const,
   topology: (env: string) => [env, 'assets', 'topology'] as const,
   regionRules: (env: string) => [env, 'assets', 'region-rules'] as const,

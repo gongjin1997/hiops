@@ -1,7 +1,5 @@
 // 运维总览分组接口（只调用 /api/v1；按有效权限按需拉取，不产生意外 403）。
 import { counts, type AttentionItem, type OverviewAttention } from './taskTypes'
-import L from '@/lib/overview/summary.json'
-import type { HomeHost } from '@/lib/overview/health'
 export { useHomeIncidents, type HomeIncident } from '@/lib/overview/health'
 import { msg } from '@/i18n'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
@@ -56,7 +54,6 @@ export interface HomeExecution {
 export const homeKeys = {
   business: (env: string) => [env, 'home', 'business'] as const,
   executions: (env: string) => [env, 'home', 'executions'] as const,
-  hosts: (env: string) => [env, 'home', 'hosts'] as const,
 }
 
 export function useHomeBusiness(env: string, enabled: boolean, actor: string) {
@@ -141,31 +138,4 @@ export async function pendingRevision(env: string, item: AttentionItem, signal: 
       r.serviceName === item.serviceName &&
       r.status === 'pending',
   )
-}
-
-export function useHomeHosts(env: string, enabled: boolean, actor: string) {
-  return useQuery({
-    queryKey: [...homeKeys.hosts(env), actor],
-    queryFn: async ({ signal }) => {
-      const result = await api.get<{ items: HomeHost[]; total?: number }>(envApi(env, '/hosts'), {
-        signal,
-        get skipAuthRedirect() {
-          return signal.aborted
-        },
-      })
-      const items = result?.items
-      if (
-        !Array.isArray(items) ||
-        (result.total !== undefined && items.length !== result.total) ||
-        items.some((h) => !h?.id || typeof h.hostName !== 'string') ||
-        new Set(items.map((h) => h.id)).size !== items.length
-      )
-        throw new Error(L.hostsFailure)
-      return items
-    },
-    enabled,
-    gcTime: 0,
-    staleTime: 0,
-    retry: false,
-  })
 }

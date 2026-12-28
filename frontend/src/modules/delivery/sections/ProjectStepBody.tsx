@@ -1,5 +1,6 @@
 // 交付工程步骤工作台右侧内容（页面设计「工程详情」）：按当前步骤键渲染场景确认、脚本核对、现场规划、部署前检查、分层部署、服务调测和验收报告。
 import { useEffect, useId, useMemo, useState } from 'react'
+import { useDynamicGroups } from '@/lib/query/hosts'
 import { Link, useNavigate, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
@@ -24,7 +25,6 @@ import {
   useLiveInventory,
   useRemovalEligibility,
   useProductVersion,
-  useDynamicGroupOptions,
   useSitePlan,
   type DeliveryProject,
   type PlanItem,
@@ -480,7 +480,7 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
     project.targetVersionId,
     !!project.product || !!project.targetVersionId,
   )
-  const groups = useDynamicGroupOptions(env)
+  const groups = useDynamicGroups(env)
   const errors = plan.data?.validationErrors ?? []
 
   return (

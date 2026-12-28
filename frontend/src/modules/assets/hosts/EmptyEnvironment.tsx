@@ -2,7 +2,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { ChevronDown } from 'lucide-react'
 import { msg } from '@/i18n'
-import { ActionMenu, Button, EmptyState, ErrorState, toast } from '@/kit'
+import { ActionMenu, Button, EmptyState, toast } from '@/kit'
 import {
   envKeys,
   selectSessionEnvironment,
@@ -11,24 +11,16 @@ import {
   useEnvironments,
 } from '@/lib/env'
 import { useLocation, useNavigate } from '@/lib/router'
-import { assetKeys } from '../api'
 import E from '../hostEmpty.json'
 
 const H = msg.assets.hosts
 const P = msg.shell.envPanel
 
-export function EmptyEnvironment({ env, onRetry }: { env: string; onRetry: () => void }) {
+export function EmptyEnvironment({ env }: { env: string }) {
   const environments = useEnvironments()
   const client = useQueryClient()
   const location = useLocation()
   const navigate = useNavigate()
-  // 明细缺失或总数对不上时，不能说这个环境是空的
-  const raw = client.getQueryData<{ items?: unknown; total?: number }>(assetKeys.hosts(env))
-  if (
-    !Array.isArray(raw) &&
-    (!Array.isArray(raw?.items) || (raw.total !== undefined && raw.total !== 0))
-  )
-    return <ErrorState error={new Error(E.incomplete)} onRetry={onRetry} />
 
   const choices = environments.isSuccess ? environments.data : []
   const current = choices.find((e) => e.id === env)

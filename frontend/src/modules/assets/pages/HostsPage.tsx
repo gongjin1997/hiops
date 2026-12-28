@@ -1,14 +1,13 @@
 // 主机资产（页面设计「主机资产」，主从模式）：左栏按业务拓扑或资源分组，右栏表格和蜂窝两种视图。
-import { type Key, useEffect, useMemo, useState } from 'react'
+import { type Key, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Hexagon, List, Plus } from 'lucide-react'
-import { splitHostList } from '@/domain/HostPicker/hosts'
+import { matchesHost, splitHostList } from '@/domain/HostPicker/hosts'
 import { useSheet } from '@/domain/Sheet/useSheet'
 import { msg } from '@/i18n'
 import {
   ActionMenu,
   Button,
-  ConfirmProvider,
   DataTable,
   EmptyState,
   ErrorState,
@@ -23,29 +22,26 @@ import {
   type ToolbarProps,
 } from '@/kit'
 import { usePermissions } from '@/lib/auth'
-import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
+import { envHref, useRequiredEnvId } from '@/lib/env'
 import { useListState } from '@/lib/list'
 import { abnormal, useHealth } from '@/lib/overview/health'
 import L from '@/lib/overview/summary.json'
+import { useMasterData } from '@/lib/query/config'
 import { enc } from '@/lib/request/client'
 import { useNavigate, useSearchParams } from '@/lib/router'
-import { statusOptions } from '@/lib/status'
+import { labelOptions, statusOptions } from '@/lib/status'
 import { assetKeys, type Host } from '../api'
 import s from '../assets.module.css'
 import { ALL } from '../assetTree'
-import { useHostWriteAccess } from '../hostForms'
 import { hostColumns } from '../hosts/columns'
 import { EmptyEnvironment } from '../hosts/EmptyEnvironment'
-import { HostDrawer } from '../hosts/HostDrawer'
 import { HostHexView } from '../hosts/HostHexView'
-import { useHostBatch } from '../hosts/useHostBatch'
-import { useHostIntent } from '../hosts/useHostIntent'
-import { levelKind, masterPlaces } from '../places'
+import { useHostActions } from '../hosts/useHostActions'
+import { regionPlaces } from '../places'
 import { useNodeActions } from '../topology/useNodeActions'
 import { AssetSidebar, useAssetTree } from '../sections/AssetSidebar'
 import { EnrollDrawer } from '../sections/EnrollDrawer'
 import { ReclassifyModal } from '../sections/ReclassifyModal'
-import T from '../treeMessages.json'
 
 const H = msg.assets.hosts
 const SHEET = { path: '/hosts', label: H.sheet }
@@ -56,19 +52,17 @@ export function HostsPage() {
 }
 
 function EnvironmentHosts({ env }: { env: string }) {
-  const { env: environment } = useCurrentEnvironment()
   const navigate = useNavigate()
   const client = useQueryClient()
-  const list = useListState({ filterKeys: ['channel', 'lifecycle', 'region', 'health'] })
-  const canWrite = useHostWriteAccess(env)
-  const canEnroll = usePermissions(env).has('node.agent:write')
-  const production =
-    normalizeEnvClass(environment?.class) === 'production' ? environment?.name || env : undefined
+  const list = useListState({ filterKeys: ['access', 'lifecycle', 'region', 'health'] })
+  const perms = usePermissions(env)
+  const canEnroll = perms.has('node.agent:write')
+  const canReclassify = perms.has('cmdb.region:write')
 
   const state = useAssetTree(env)
   const nodes = useNodeActions(state)
   const { hosts, topology, filtered: scoped } = state
-  const master = state.canRead ? state.master.data : undefined
+  const master = useMasterData(env, perms.has('config.item:read'))
   const [params, setParams] = useSearchParams()
   const hex = params.get('view') === 'hex'
   const bad = list.filters.health === 'abnormal'
@@ -78,44 +72,26 @@ function EnvironmentHosts({ env }: { env: string }) {
   const checking = showHealth && (health.loading || hosts.isFetching)
 
   const rows = useMemo(() => {
-    const terms = splitHostList(list.q.toLowerCase())
-    const { channel, lifecycle, region } = list.filters
+    const terms = splitHostList(list.q)
+    const { access, lifecycle, region } = list.filters
     return scoped.filter((h) => {
       if (bad && !abnormal(classify(h).state)) return false
-      if (channel && h.channelType !== channel) return false
+      if (access && access !== (h.nodeId ? 'connected' : 'none')) return false
       if (lifecycle && h.lifecycleStatus !== lifecycle) return false
       if (region && h.regionId !== region) return false
-      return (
-        !terms.length ||
-        terms.some((t) => h.hostName.toLowerCase().includes(t) || h.address.includes(t))
-      )
+      return matchesHost(h, terms)
     })
   }, [scoped, list.q, list.filters, bad, classify])
 
   const [selected, setSelected] = useState<Key[]>([])
-  useEffect(() => {
-    if (!canWrite) setSelected([])
-  }, [canWrite])
   // 批量操作只作用于看得见的勾选行：筛选藏起来的不算，筛选放开后仍是勾选的
   const picked = useMemo(() => rows.filter((h) => selected.includes(h.id)), [rows, selected])
   const refreshAll = () => void client.invalidateQueries({ queryKey: assetKeys.all(env) })
 
-  const batch = useHostBatch({
-    env,
-    environment,
-    picked,
-    clear: (ids) => setSelected((prev) => prev.filter((k) => !ids.includes(String(k)))),
-    master,
-    topology: topology.data,
-  })
-  const intent = useHostIntent({
-    env,
-    hosts: hosts.data,
-    readable: !hosts.error,
-    canWrite,
-    master,
-    topology: topology.data,
-  })
+  const actions = useHostActions(env, (ids) =>
+    setSelected((prev) => prev.filter((k) => !ids.includes(String(k)))),
+  )
+  const { canWrite } = actions
   const sheet = useSheet({
     env,
     source: SHEET,
@@ -123,43 +99,41 @@ function EnvironmentHosts({ env }: { env: string }) {
     canImport: canWrite,
     onDone: refreshAll,
   })
-  const [open, setOpen] = useState<'add' | 'enroll' | 'reclassify'>()
+  const [open, setOpen] = useState<'enroll' | 'reclassify'>()
 
-  const levels = useMemo(
-    () => new Map((topology.data ?? []).map((n) => [n.id, levelKind(n.level)])),
-    [topology.data],
-  )
   const columns = hostColumns({
     env,
-    canWrite,
-    production,
-    kindOfNode: (id) => levels.get(id) ?? 'other',
-    start: intent.start,
+    topology: topology.data,
+    actions: canWrite || actions.canUse ? actions.of : undefined,
   })
 
   const narrowed = list.filtered || state.key !== ALL
   const more = [
     ...sheet.menu(narrowed ? rows.map((h) => h.id) : undefined),
     canEnroll && { key: 'enroll', label: H.enroll, onClick: () => setOpen('enroll') },
-    canWrite && { key: 'reclassify', label: H.reclassify, onClick: () => setOpen('reclassify') },
+    canReclassify && {
+      key: 'reclassify',
+      label: H.reclassify,
+      onClick: () => setOpen('reclassify'),
+    },
   ]
-  const regions = masterPlaces(master, 'region')
+  const regions = regionPlaces(master.data)
   const toolbar: ToolbarProps = {
     search: { value: list.q, onChange: list.setQ, placeholder: H.search, width: 232 },
     filters: [
       {
         key: 'lifecycle',
-        label: H.lifecycle,
+        label: H.cols.lifecycle,
         value: list.filters.lifecycle,
         onChange: (v) => list.setFilter('lifecycle', v),
         options: statusOptions('hostLifecycle'),
       },
       {
-        key: 'channel',
-        label: H.channel,
-        value: list.filters.channel,
-        onChange: (v) => list.setFilter('channel', v),
-        options: Object.entries(msg.assets.channel).map(([value, label]) => ({ value, label })),
+        key: 'access',
+        label: H.cols.access,
+        value: list.filters.access,
+        onChange: (v) => list.setFilter('access', v),
+        options: labelOptions(msg.assets.access),
       },
       {
         key: 'health',
@@ -172,7 +146,7 @@ function EnvironmentHosts({ env }: { env: string }) {
         ? [
             {
               key: 'region',
-              label: H.region,
+              label: msg.assets.places.region,
               value: list.filters.region,
               onChange: (v: string | undefined) => list.setFilter('region', v),
               options: regions,
@@ -187,7 +161,7 @@ function EnvironmentHosts({ env }: { env: string }) {
       void hosts.refetch()
       health.refresh()
       void topology.refetch()
-      if (state.canRead) void state.master.refetch()
+      if (!state.denied) void master.refetch()
     },
     refreshing: hosts.isFetching || state.query.isFetching || health.loading,
     tools: (
@@ -224,7 +198,7 @@ function EnvironmentHosts({ env }: { env: string }) {
           </Button>
         </ActionMenu>
         {canWrite && (
-          <Button onClick={() => setOpen('add')}>
+          <Button onClick={actions.add}>
             <Plus aria-hidden />
             {H.add}
           </Button>
@@ -243,7 +217,7 @@ function EnvironmentHosts({ env }: { env: string }) {
     if (state.missing)
       return (
         <EmptyState
-          title={T.missing}
+          title={msg.assets.topology.missing}
           action={
             <Button variant="outline" size="sm" onClick={() => state.select(ALL)}>
               {H.allHosts}
@@ -253,7 +227,7 @@ function EnvironmentHosts({ env }: { env: string }) {
       )
     if (list.filtered) return <NoMatchState title={H.noMatch} onClear={list.reset} />
     if (state.key !== ALL) return <EmptyState title={msg.assets.topology.business.noHosts} />
-    return <EmptyEnvironment env={env} onRetry={() => void hosts.refetch()} />
+    return <EmptyEnvironment env={env} />
   }
 
   const uncertain = bad && scoped.some((h) => classify(h).state === 'unknown')
@@ -285,7 +259,7 @@ function EnvironmentHosts({ env }: { env: string }) {
                     selected: picked.map((h) => h.id),
                     onChange: setSelected,
                     unit: H.unit,
-                    actions: [...batch.actions, sheet.batch(picked.map((h) => h.id))],
+                    actions: [...actions.batch(picked), sheet.batch(picked.map((h) => h.id))],
                   }
                 : undefined
             }
@@ -317,21 +291,12 @@ function EnvironmentHosts({ env }: { env: string }) {
           </div>
         )}
       </SplitPanel>
-      {canWrite && open === 'add' && (
-        <ConfirmProvider>
-          <HostDrawer
-            env={env}
-            master={master}
-            topology={topology.data}
-            onClose={() => setOpen(undefined)}
-          />
-        </ConfirmProvider>
-      )}
       <EnrollDrawer env={env} open={open === 'enroll'} onClose={() => setOpen(undefined)} />
-      <ReclassifyModal env={env} open={open === 'reclassify'} onClose={() => setOpen(undefined)} />
+      {canReclassify && open === 'reclassify' && (
+        <ReclassifyModal env={env} onClose={() => setOpen(undefined)} />
+      )}
       {nodes.dialog}
-      {intent.dialog}
-      {batch.dialog}
+      {actions.dialog}
       {sheet.dialog}
     </>
   )

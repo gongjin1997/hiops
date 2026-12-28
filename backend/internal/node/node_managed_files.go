@@ -55,25 +55,12 @@ func (s *Service) readManagedNodeFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) managedNodeFiles(ctx context.Context, project, node string) ([]agentproto.ManagedFiles, error) {
-	database := s.DB
-	if s.OpenScopedDB != nil {
-		scopedDB, err := s.OpenScopedDB(ctx, project)
-		if err != nil {
-			return nil, err
-		}
-		database = scopedDB
-	}
-	var snapshot []byte
-	err := database.QueryRowContext(ctx, `SELECT coalesce((SELECT jsonb_agg(entry ORDER BY entry->>'application')
- FROM jsonb_array_elements(p.payload->'snapshot'->'managedFiles') files(entry)),'[]'::jsonb)
- FROM node_agents n JOIN cmdb_instances p ON p.id=n.id AND p.kind='node_asset_inventory'
- WHERE n.id=$1 AND n.environment_id=$2 AND n.disabled_at IS NULL
- AND p.payload->>'registeredName'=n.name AND coalesce(p.payload->>'registeredAddress','')=coalesce(n.address,'')
- AND (p.payload->>'observedAt')::timestamptz >= now()-interval '5 minutes'`, node, project).Scan(&snapshot)
-	if err != nil {
+	var raw []byte
+	if err := s.DB.QueryRowContext(ctx, `SELECT coalesce((SELECT jsonb_agg(entry ORDER BY entry->>'application') FROM jsonb_array_elements(p.managed_files) f(entry)),'[]')
+ FROM node_agents n JOIN node_reports p ON p.node_id=n.id
+ WHERE n.id=$1 AND n.environment_id=$2 AND n.disabled_at IS NULL AND p.observed_at>=now()-interval '5 minutes'`, node, project).Scan(&raw); err != nil {
 		return nil, err
 	}
 	var files []agentproto.ManagedFiles
-	err = json.Unmarshal(snapshot, &files)
-	return files, err
+	return files, json.Unmarshal(raw, &files)
 }

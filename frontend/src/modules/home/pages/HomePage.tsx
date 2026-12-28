@@ -20,7 +20,8 @@ import {
   useProjectIndex,
 } from '@/lib/overview/projects'
 import { summarize, useHealth, labels } from '@/lib/overview/health'
-import { useHomeHosts, type HomeProject } from '../api'
+import { useHosts } from '@/lib/query/hosts'
+import { type HomeProject } from '../api'
 import L from '@/lib/overview/summary.json'
 import {
   dayLink,
@@ -68,10 +69,10 @@ export function HomePage() {
     return <ForbiddenState />
   const actor = me.data.user.id
   const scope = JSON.stringify([env, actor, me.data.user.subjectType, nav.data.permissions])
-  return <Summary key={scope} env={env} actor={actor} scope={scope} />
+  return <Summary key={scope} env={env} actor={actor} />
 }
 
-function Summary({ env, actor, scope }: { env: string; actor: string; scope: string }) {
+function Summary({ env, actor }: { env: string; actor: string }) {
   const navigate = useNavigate()
   const perms = usePermissions(env)
   const narrowProjects = useMedia('(max-width: 1359px)')
@@ -85,7 +86,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
   const canExecRead = perms.has('ops.record:read')
   const overview = useExecutionOverview(env, canObserve)
   const projects = useProjectIndex<HomeProject>(env, [env, 'delivery', 'projects'])
-  const hosts = useHomeHosts(env, canHosts, scope)
+  const hosts = useHosts(env, canHosts)
   // 退役的主机不算在健康状态里
   const list = useMemo(
     () =>

@@ -1,103 +1,45 @@
 // 业务拓扑、区域规则（backend/internal/cmdb/topology、region）。
 import { useQuery } from '@tanstack/react-query'
 import type {
-  CMDBTopologyNodeResult,
-  CMDBTopologyUpdateRequest,
-  CMDBTopologyUpdateResult,
-  ReclassifyHostDiff,
+  CMDBTopologyNode,
+  CMDBTopologyNodeInput,
+  CMDBTopologyNodeList,
   ReclassifyReport,
+  RegionRule,
   RegionRuleInput,
+  RegionRuleList,
 } from '@/api/schema'
 import { envApi } from '@/lib/env'
-import { api, enc, itemsOf } from '@/lib/request/client'
-import { loadTreePages } from '../treePages'
+import { api, enc } from '@/lib/request/client'
 import { assetKeys } from './keys'
 
-export interface TopologyBranch {
-  id?: string
-  instId?: string
-  appid?: string
-  child?: TopologyBranch[]
-  name?: string
-  instName?: string
-  objName?: string
-  parentId?: string
-  level?: string
-  hostIds?: string[]
-  description?: string
-}
+export type TopologyNode = CMDBTopologyNode
+export type TopologyNodeInput = Required<CMDBTopologyNodeInput>
+export type { RegionRule }
 
-export interface TopologyNode extends TopologyBranch {
-  id: string
-  name: string
-  /** 能不能改名、移动、删除；旧版内嵌的、内置的、归别的应用的不能 */
-  editable?: boolean
-  updatedAt?: string
-}
-
-/** 空的 parentId 是最上层 */
-export interface TopologyNodeInput {
-  name: string
-  parentId: string
-  level: string
-  description: string
-}
-
-export const useTopology = (env: string, enabled = true) =>
+/** 整棵树一次读完。 */
+export const useTopology = (env: string) =>
   useQuery({
     queryKey: assetKeys.topology(env),
-    enabled,
-    queryFn: ({ signal }) =>
-      loadTreePages<TopologyNode>((cursor) =>
-        api.get(envApi(env, '/cmdb/topology'), { signal, query: { cursor, limit: 200 } }),
-      ),
-    select: (d) => itemsOf(d),
+    queryFn: async ({ signal }) =>
+      (await api.get<CMDBTopologyNodeList>(envApi(env, '/cmdb/topology'), { signal })).items,
     staleTime: 60_000,
   })
 
-export const createTopologyNode = (env: string, body: TopologyNodeInput) =>
-  api.post<CMDBTopologyNodeResult>(envApi(env, '/cmdb/topology'), body)
+export const saveTopologyNode = (env: string, id: string | undefined, body: TopologyNodeInput) =>
+  id
+    ? api.put<TopologyNode>(envApi(env, `/cmdb/topology/${enc(id)}`), body)
+    : api.post<TopologyNode>(envApi(env, '/cmdb/topology'), body)
 
-/** 一次改名称、上级、层级和说明；expectedName 是打开时看到的名称，已经被别人改了就不保存。 */
-export const updateTopologyNode = (
-  env: string,
-  id: string,
-  expectedName: string,
-  body: TopologyNodeInput,
-) =>
-  api.put<CMDBTopologyUpdateResult>(envApi(env, `/cmdb/topology/${enc(id)}`), {
-    ...body,
-    expectedName,
-  } satisfies CMDBTopologyUpdateRequest)
-
-/** 删除业务拓扑节点：服务端在锁内核对子节点、旧版嵌套数据和主机、业务引用，有的话 409 说明原因。 */
+/** 还有下级、主机、规则或分组用着时服务端返回 409，写明是哪些。 */
 export const deleteTopologyNode = (env: string, id: string) =>
-  api.delete<{ deleted: boolean; id: string }>(envApi(env, `/cmdb/topology/${enc(id)}`))
-
-export interface RegionRule {
-  id: string
-  name: string
-  priority: number
-  enabled?: boolean
-  cidrs?: string[]
-  hostnamePatterns?: string[]
-  labels?: Record<string, string>
-  targetRegion?: string
-  targetSecurityZone?: string
-  targetTopologyNode?: string
-  description?: string
-  updatedBy?: string
-  updatedAt?: string
-}
-
-export type ReclassifyItem = ReclassifyHostDiff
-export type { ReclassifyReport }
+  api.delete<unknown>(envApi(env, `/cmdb/topology/${enc(id)}`))
 
 export const useRegionRules = (env: string) =>
   useQuery({
     queryKey: assetKeys.regionRules(env),
-    queryFn: () => api.get<{ items: RegionRule[] }>(envApi(env, '/region-rules')),
-    select: (d) => itemsOf(d),
+    queryFn: async ({ signal }) =>
+      (await api.get<RegionRuleList>(envApi(env, '/region-rules'), { signal })).items,
   })
 
 export const saveRegionRule = (env: string, id: string | undefined, body: RegionRuleInput) =>
@@ -108,8 +50,5 @@ export const saveRegionRule = (env: string, id: string | undefined, body: Region
 export const deleteRegionRule = (env: string, id: string) =>
   api.delete<unknown>(envApi(env, `/region-rules/${enc(id)}`))
 
-export const reclassify = (env: string, apply: boolean, hostIds: string[] = []) =>
-  api.post<ReclassifyReport>(
-    envApi(env, `/region-rules/reclassify/${apply ? 'apply' : 'preview'}`),
-    { hostIds, includeManual: false },
-  )
+export const reclassify = (env: string, step: 'preview' | 'apply') =>
+  api.post<ReclassifyReport>(envApi(env, `/region-rules/reclassify/${step}`))

@@ -1,13 +1,14 @@
 package app_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"slices"
 	"testing"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/cmdb/collect"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/node"
@@ -18,27 +19,22 @@ import (
 // for five minutes.
 func TestNodeManagedFilesPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{})
-	env := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
-	if _, err := env.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES
+	if _, err := s.DB.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES
  ('files-node','main','files-host','192.0.2.61',$1),('silent-node','main','silent-host','192.0.2.62',$2)`,
 		store.TokenDigest("files"), store.TokenDigest("silent")); err != nil {
 		t.Fatal(err)
 	}
-	tx, err := env.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if err := collect.RecordNodeInventory(t.Context(), tx, "main", "files-node", "files-host", "192.0.2.61", agentproto.InventorySnapshot{
-		Hostname: "files-host", OS: "linux", Arch: "amd64", CPUCount: 2, ManagedFiles: []agentproto.ManagedFiles{
-			{Application: "orders", Status: "present", ArtifactBytes: 19, ConfigurationBytes: 7},
-			{Application: "other", Status: "absent"},
-		}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
+	report, _ := json.Marshal(agentproto.InventorySnapshot{OS: "linux", Arch: "amd64", CPUCount: 2, ManagedFiles: []agentproto.ManagedFiles{
+		{Application: "orders", Status: "present", ArtifactBytes: 19, ConfigurationBytes: 7},
+		{Application: "other", Status: "absent"},
+	}})
+	r := httptest.NewRequest("POST", "https://hiops.invalid"+agentproto.InventoryPath, bytes.NewReader(report))
+	r.Header.Set("X-Node-ID", "files-node")
+	r.Header.Set("Authorization", "Bearer files")
+	w := httptest.NewRecorder()
+	if h.ServeHTTP(w, r); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
 	}
 	const url = "/api/v1/environments/main/nodes/"
 	var got node.NodeManagedFileList
@@ -47,7 +43,7 @@ func TestNodeManagedFilesPostgres(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	identityRequest(t, h, "GET", url+"silent-node/managed-files", nil, admin, 404, nil)
-	if _, err := env.Exec(`UPDATE cmdb_instances SET payload=payload||jsonb_build_object('observedAt',now()-interval '6 minutes') WHERE id='files-node'`); err != nil {
+	if _, err := s.DB.Exec(`UPDATE node_reports SET observed_at=now()-interval '6 minutes'`); err != nil {
 		t.Fatal(err)
 	}
 	identityRequest(t, h, "GET", url+"files-node/managed-files", nil, admin, 404, nil)

@@ -39,7 +39,7 @@ func assertStorageSplit(t *testing.T, db *sql.DB, env string) {
 		t.Fatal(err)
 	}
 	control, business := names(base), names(env)
-	for _, name := range []string{"cmdb_instances", "config_files", "deploy_stacks", "gateway_rules", "ops_jobs", "software_artifacts"} {
+	for _, name := range []string{"cmdb_hosts", "config_files", "deploy_stacks", "gateway_rules", "ops_jobs", "software_artifacts"} {
 		if !business[name] {
 			t.Errorf("%s has no table %s", env, name)
 		}

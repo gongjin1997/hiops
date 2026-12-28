@@ -1,22 +1,19 @@
 // 新建、编辑区域规则。写了的几种条件要同时满足：网段、主机名各有一个对上，标签全部对上。
 import { msg } from '@/i18n'
-import { Form, FormEditor, FormSection, Input, NumberInput, Select, Switch, Textarea } from '@/kit'
+import { Form, FormEditor, FormSection, Input, NumberInput, Switch, Textarea } from '@/kit'
 import { assetKeys, type RegionRule, saveRegionRule } from '../api'
 import { labelLines, readLabels } from '../hosts/labels'
-import { type Targets, targetValues } from './targets'
+import { PlaceFields, type PlaceValues } from '../PlaceFields'
 
 const R = msg.assets.topology.rules
 
-interface Values {
+interface Values extends PlaceValues {
   name: string
   priority?: number
   enabled: boolean
   cidrs: string
   hostnamePatterns: string
   labels: string
-  targetRegion?: string
-  targetSecurityZone?: string
-  targetTopologyNode?: string
   description: string
 }
 
@@ -26,18 +23,17 @@ const lines = (text: string) => text.split(/\r?\n/).map((line) => line.trim())
 const fail = (text: string | undefined) =>
   text ? Promise.reject(new Error(text)) : Promise.resolve()
 
-/** 服务端按 cidrs[2]、labels.env 报错，页面上是一整个输入框。 */
-const fieldOf = (field: string) => /^(cidrs|hostnamePatterns|labels)\b/.exec(field)?.[1] ?? field
+/** 服务端按 cidrs[2] 报错，页面上是一整个输入框。 */
+const fieldOf = (field: string) => field.replace(/\[.*/, '')
 
 export function RuleEditor({
   env,
   record,
-  targets,
   onClose,
 }: {
   env: string
+  /** 不传是新建 */
   record?: RegionRule
-  targets: Targets
   onClose: () => void
 }) {
   const [form] = Form.useForm<Values>()
@@ -45,16 +41,18 @@ export function RuleEditor({
     fail(keys.some((k) => String(form.getFieldValue(k) ?? '').trim()) ? undefined : text)
   return (
     <FormEditor
-      title={record ? R.editTitle : R.addTitle}
+      title={record ? R.editTitle : R.add}
       form={form}
       initial={{
         name: record?.name ?? '',
         priority: record?.priority ?? 100,
-        enabled: record?.enabled !== false,
+        enabled: record?.enabled ?? true,
         cidrs: record?.cidrs?.join('\n') ?? '',
         hostnamePatterns: record?.hostnamePatterns?.join('\n') ?? '',
         labels: labelLines(record?.labels),
-        ...targetValues(record, targets),
+        topologyNodeId: record?.topologyNodeId || undefined,
+        regionId: record?.regionId || undefined,
+        securityZoneId: record?.securityZoneId || undefined,
         description: record?.description ?? '',
       }}
       save={(v) =>
@@ -65,9 +63,9 @@ export function RuleEditor({
           cidrs: lines(v.cidrs),
           hostnamePatterns: lines(v.hostnamePatterns),
           labels: readLabels(v.labels).labels,
-          targetRegion: v.targetRegion ?? '',
-          targetSecurityZone: v.targetSecurityZone ?? '',
-          targetTopologyNode: v.targetTopologyNode ?? '',
+          regionId: v.regionId,
+          securityZoneId: v.securityZoneId,
+          topologyNodeId: v.topologyNodeId,
           description: v.description.trim(),
         })
       }
@@ -91,7 +89,7 @@ export function RuleEditor({
       >
         <NumberInput clampOnBlur={false} />
       </Form.Item>
-      <Form.Item name="enabled" label={R.enabled} valuePropName="checked">
+      <Form.Item name="enabled" label={R.enable} valuePropName="checked">
         <Switch />
       </Form.Item>
       <FormSection>{R.condition}</FormSection>
@@ -117,27 +115,11 @@ export function RuleEditor({
         <Textarea rows={2} spellCheck={false} />
       </Form.Item>
       <FormSection>{R.cols.target}</FormSection>
-      <Form.Item
-        name="targetRegion"
-        label={R.region}
-        dependencies={['targetSecurityZone', 'targetTopologyNode']}
-        rules={[
-          {
-            validator: any(
-              ['targetRegion', 'targetSecurityZone', 'targetTopologyNode'],
-              R.needTarget,
-            ),
-          },
-        ]}
-      >
-        <Select clearable searchable placeholder={R.keep} options={targets.regions} />
-      </Form.Item>
-      <Form.Item name="targetSecurityZone" label={R.zone}>
-        <Select clearable searchable placeholder={R.keep} options={targets.zones} />
-      </Form.Item>
-      <Form.Item name="targetTopologyNode" label={R.node}>
-        <Select clearable searchable placeholder={R.keep} options={targets.nodes} />
-      </Form.Item>
+      <PlaceFields
+        env={env}
+        placeholder={{ node: R.keep, place: R.keep }}
+        rules={[{ validator: any(['regionId', 'securityZoneId', 'topologyNodeId'], R.needTarget) }]}
+      />
       <Form.Item name="description" label={R.description}>
         <Textarea rows={2} maxLength={500} />
       </Form.Item>

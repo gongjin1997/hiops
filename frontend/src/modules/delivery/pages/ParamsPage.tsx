@@ -23,7 +23,6 @@ import {
   useDeliveryGlobalParams,
   useDeliveryParamHistory,
   useDeliveryServiceParams,
-  useDynamicGroupOptions,
   useEnvVersions,
   useProductVersion,
   useRunningSpecs,
@@ -38,8 +37,9 @@ import {
 } from '../api'
 import L from '../paramImport/messages.json'
 import { ParamImport } from '../paramImport/ParamImport'
+import { useDynamicGroups } from '@/lib/query/hosts'
 import { labelOf } from '@/lib/status'
-import { BindingHosts, groupHint } from '../sections/BindingHosts'
+import { BindingHosts, GroupHint } from '../sections/BindingHosts'
 import { SpecEditor, type SpecDraft } from '../sections/SpecEditor'
 import {
   Button,
@@ -119,7 +119,7 @@ function ParamsWorkspace({ env }: { env: string }) {
   const plan = useSitePlan(env, product, activeVersionId, !!activeVersionId)
   const certs = useSiteCerts(env, tab === 'certs')
   const runningSpecs = useRunningSpecs(env, product, tab === 'spec' && !!product)
-  const dynamicGroups = useDynamicGroupOptions(env)
+  const dynamicGroups = useDynamicGroups(env)
   const globalParams = useDeliveryGlobalParams(env, tab === 'environment')
   const serviceParams = useDeliveryServiceParams(env, tab === 'service')
 
@@ -1197,7 +1197,7 @@ function ParamsWorkspace({ env }: { env: string }) {
           <Form.Item
             name="dynamicGroupId"
             label={P.group}
-            extra={groupHint(groupById.get(pickedGroup ?? '')?.matchedHosts)}
+            extra={<GroupHint env={env} group={groupById.get(pickedGroup ?? '')} />}
           >
             <Select
               clearable

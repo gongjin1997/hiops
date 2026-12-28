@@ -3,7 +3,6 @@ package sheet
 import (
 	"bytes"
 	"encoding/csv"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -68,19 +67,15 @@ const maxSelection = 20000
 
 // ReadSelection 读出要导出的编号。all 为真时导出全部。返回 ok 为假时响应已经写好。
 func ReadSelection(w http.ResponseWriter, r *http.Request) (ids []string, all, ok bool) {
-	body, ok := httpx.ReadJSONObject(w, r, 2<<20, true)
-	if !ok {
+	var in SheetExportRequest
+	if !httpx.Decode(w, r, &in) {
 		return nil, false, false
 	}
-	raw, chosen := body.Value("ids")
-	switch {
-	case chosen && json.Unmarshal(raw, &ids) != nil:
-		body.Reject("ids", "记录编号须为字符串数组")
-	case len(ids) > maxSelection:
-		body.Reject("ids", fmt.Sprintf("一次最多导出 %d 条", maxSelection))
+	if len(in.IDs) > maxSelection {
+		httpx.FailField(w, "ids", fmt.Sprintf("一次最多导出 %d 条", maxSelection))
+		return nil, false, false
 	}
-	body.Only("ids")
-	return ids, !chosen, body.OK(w)
+	return in.IDs, in.IDs == nil, true
 }
 
 // Receive 读出上传的表格。返回 false 时响应已经写好。

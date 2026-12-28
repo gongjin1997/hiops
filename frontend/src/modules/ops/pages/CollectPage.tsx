@@ -5,11 +5,11 @@ import { Link, useNavigate } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import { HostPicker, TargetHostList } from '@/domain/HostPicker/HostPicker'
-import type { PickerHost } from '@/domain/HostPicker/hosts'
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from '@/lib/auth'
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { validRunId } from '@/lib/executions/links'
-import { enc, itemsOf } from '@/lib/request/client'
+import { useHosts } from '@/lib/query/hosts'
+import { enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { collectOpsFile } from '../api'
 import { parseTail, validCollectionPath, validHosts, validRelativeFile } from '../collection'
@@ -94,6 +94,7 @@ function CollectForm({
   const confirm = useConfirm()
   const [name, setName] = useState('')
   const [hosts, setHosts] = useState<string[]>([])
+  const inventory = useHosts(env)
   const [path, setPath] = useState('')
   const directories = useCollectionChoices(env, actor, canRead)
   const [directory, setDirectory] = useState<DirectoryChoice>()
@@ -183,16 +184,10 @@ function CollectForm({
     const signal = active.current?.signal
     if (locked.current || blocked || !signal || signal.aborted) return
     const fields: CollectErrors = {}
-    // HostPicker 只要求有通道。提交前排除当前快照中的离线项，服务端再核节点和能力。
-    const snapshot = client.getQueryData<{ items: PickerHost[] }>([env, 'assets', 'hosts'])
+    // 选主机时不管在不在线；提交前先排除现在离线的，服务端再核节点和能力
     const online = new Set(
-      itemsOf(snapshot)
-        .filter(
-          (h) =>
-            h.goNodeOnline &&
-            h.lifecycleStatus !== 'retired' &&
-            (h.goNodeId || h.channelType === 'agent'),
-        )
+      (inventory.data ?? [])
+        .filter((h) => h.nodeOnline && h.lifecycleStatus !== 'retired')
         .map((h) => h.hostName),
     )
     if (!validHosts(hosts) || hosts.some((h) => !online.has(h))) fields.hosts = T.hostError

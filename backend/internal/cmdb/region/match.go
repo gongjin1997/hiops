@@ -4,36 +4,31 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
-
-	"hiops/internal/cmdb/catalog"
 )
 
-// HostMatchInput carries host attributes evaluated against RegionRules.
-type HostMatchInput struct {
-	Hostname  string
-	Addresses []string
-	Labels    map[string]string
+// subject 是归类时要看的主机内容。
+type subject struct {
+	name      string
+	addresses []string // 登记的地址和采集到的网卡地址
+	labels    map[string]string
 }
 
-// MatchHostnamePattern performs case-insensitive glob matching (* matches any sequence, ? matches any single rune).
-func MatchHostnamePattern(pattern, value string) bool {
-	p := []rune(strings.ToLower(strings.TrimSpace(pattern)))
-	s := []rune(strings.ToLower(strings.TrimSpace(value)))
-	pi, si := 0, 0
-	starIdx, matchIdx := -1, 0
+// MatchHostname 按通配符比较主机名，* 是任意一段，? 是一个字符，不区分大小写。
+func MatchHostname(pattern, name string) bool {
+	p, s := []rune(strings.ToLower(pattern)), []rune(strings.ToLower(name))
+	pi, si, star, mark := 0, 0, -1, 0
 	for si < len(s) {
-		if pi < len(p) && (p[pi] == '?' || p[pi] == s[si]) {
+		switch {
+		case pi < len(p) && (p[pi] == '?' || p[pi] == s[si]):
 			pi++
 			si++
-		} else if pi < len(p) && p[pi] == '*' {
-			starIdx = pi
-			matchIdx = si
+		case pi < len(p) && p[pi] == '*':
+			star, mark = pi, si
 			pi++
-		} else if starIdx != -1 {
-			pi = starIdx + 1
-			matchIdx++
-			si = matchIdx
-		} else {
+		case star >= 0: // 上一个 * 多吃一个字符再试
+			mark++
+			pi, si = star+1, mark
+		default:
 			return false
 		}
 	}
@@ -43,21 +38,15 @@ func MatchHostnamePattern(pattern, value string) bool {
 	return pi == len(p)
 }
 
-// matches 判断一条规则是否命中：写了的条件都要满足，同一种条件里有一个满足就行。
-func (r *RegionRule) matches(host HostMatchInput) bool {
-	if r.Enabled != nil && !*r.Enabled || len(r.CIDRs)+len(r.HostnamePatterns)+len(r.Labels) == 0 {
+func (r *RegionRule) matches(host subject) bool {
+	if len(r.CIDRs) > 0 && !slices.ContainsFunc(host.addresses, r.covers) {
 		return false
 	}
-	if len(r.CIDRs) > 0 && !slices.ContainsFunc(host.Addresses, r.covers) {
-		return false
-	}
-	if len(r.HostnamePatterns) > 0 && !slices.ContainsFunc(r.HostnamePatterns, func(pattern string) bool {
-		return MatchHostnamePattern(pattern, host.Hostname)
-	}) {
+	if len(r.HostnamePatterns) > 0 && !slices.ContainsFunc(r.HostnamePatterns, func(pattern string) bool { return MatchHostname(pattern, host.name) }) {
 		return false
 	}
 	for key, want := range r.Labels {
-		if got, ok := host.Labels[key]; !ok || !strings.EqualFold(strings.TrimSpace(got), want) {
+		if got, ok := host.labels[key]; !ok || !strings.EqualFold(got, want) {
 			return false
 		}
 	}
@@ -65,80 +54,19 @@ func (r *RegionRule) matches(host HostMatchInput) bool {
 }
 
 func (r *RegionRule) covers(address string) bool {
-	addr, err := netip.ParseAddr(strings.TrimSpace(address))
-	if err != nil {
-		return false
-	}
-	return slices.ContainsFunc(r.CIDRs, func(cidr string) bool {
+	addr, err := netip.ParseAddr(address)
+	return err == nil && slices.ContainsFunc(r.CIDRs, func(cidr string) bool {
 		prefix, err := netip.ParsePrefix(cidr)
 		return err == nil && prefix.Contains(addr.Unmap())
 	})
 }
 
-// Match 返回第一条命中的规则。rules 不要求排好序。
-func Match(rules []RegionRule, host HostMatchInput) *RegionRule {
-	ordered := slices.Clone(rules)
-	slices.SortStableFunc(ordered, func(a, b RegionRule) int {
-		if a.Priority != b.Priority {
-			return a.Priority - b.Priority
-		}
-		if order := a.CreatedAt.Compare(b.CreatedAt); order != 0 {
-			return order
-		}
-		return strings.Compare(a.ID, b.ID)
-	})
-	for i := range ordered {
-		if ordered[i].matches(host) {
-			return &ordered[i]
+// match 返回第一条命中的规则，rules 已经按匹配顺序排好。
+func match(rules []RegionRule, host subject) *RegionRule {
+	for i := range rules {
+		if rules[i].matches(host) {
+			return &rules[i]
 		}
 	}
 	return nil
-}
-
-// ExtractHostMatchInput extracts hostname, IP addresses (primary + interfaces), and labels from a host catalog.Doc.
-func ExtractHostMatchInput(host catalog.Doc) HostMatchInput {
-	in := HostMatchInput{
-		Hostname: host.Str("host_name"),
-		Labels:   map[string]string{},
-	}
-	seenAddr := map[string]bool{}
-	addAddr := func(raw string) {
-		raw = strings.TrimSpace(raw)
-		if raw != "" && !seenAddr[raw] {
-			seenAddr[raw] = true
-			in.Addresses = append(in.Addresses, raw)
-		}
-	}
-	addAddr(host.Str("host_innerip"))
-	if ifaces, ok := host["interfaces"].([]any); ok {
-		for _, item := range ifaces {
-			m, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			if addrs, ok := m["addresses"].([]any); ok {
-				for _, a := range addrs {
-					if s, ok := a.(string); ok {
-						addAddr(s)
-					}
-				}
-			}
-		}
-	}
-	if rawLabels, ok := host["labels"].(map[string]any); ok {
-		for k, v := range rawLabels {
-			if s, ok := v.(string); ok && strings.TrimSpace(k) != "" {
-				in.Labels[strings.TrimSpace(k)] = strings.TrimSpace(s)
-			}
-		}
-	}
-	// Also expose common flat host tags if not present in labels.
-	for _, key := range []string{"env", "environment", "role", "idc", "cluster", "os_info", "uname"} {
-		if _, exists := in.Labels[key]; !exists {
-			if val := strings.TrimSpace(host.Str(key)); val != "" {
-				in.Labels[key] = val
-			}
-		}
-	}
-	return in
 }

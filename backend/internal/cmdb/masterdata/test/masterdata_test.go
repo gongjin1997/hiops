@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/masterdata"
 	"hiops/internal/testkit/assettest"
 	"hiops/internal/testkit/sampleproduct"
@@ -70,10 +69,10 @@ func TestMasterDataTreePostgres(t *testing.T) {
 
 	// 主机归到安全域，区域跟着走；改名后主机上看到新名称。
 	var host struct {
-		ID, RegionID, RegionName, SecurityZoneID, SecurityZoneName, EnterpriseID string
+		ID, RegionID, RegionName, SecurityZoneID, SecurityZoneName string
 	}
-	h.API(http.MethodPost, env+"/hosts", map[string]any{"hostName": "md-1", "address": "10.9.0.1", "securityZoneId": core.ID}, http.StatusCreated, &host)
-	if host.RegionID != east.ID || host.SecurityZoneID != core.ID || host.EnterpriseID != corp.ID {
+	h.API(http.MethodPost, env+"/hosts", map[string]any{"hostName": "md-1", "address": "10.9.0.1", "lifecycleStatus": "active", "securityZoneId": core.ID}, http.StatusCreated, &host)
+	if host.RegionID != east.ID || host.SecurityZoneID != core.ID {
 		t.Fatalf("主机归属不对：%+v", host)
 	}
 	var renamed masterdata.MasterDataItem
@@ -87,18 +86,19 @@ func TestMasterDataTreePostgres(t *testing.T) {
 	}
 
 	// 区域规则的目标要对得上。
-	rule := map[string]any{"name": "按网段", "cidrs": []string{"10.10.0.0/16"}, "targetRegion": "east", "targetSecurityZone": westCore.ID}
-	refused(http.MethodPost, env+"/region-rules", rule, "targetSecurityZone")
-	rule["targetSecurityZone"] = core.ID
+	rule := map[string]any{"name": "按网段", "priority": 100, "enabled": true, "cidrs": []string{"10.10.0.0/16"}, "regionId": east.ID, "securityZoneId": westCore.ID}
+	refused(http.MethodPost, env+"/region-rules", rule, "securityZoneId")
+	rule["securityZoneId"] = core.ID
 	status(http.MethodPost, env+"/region-rules", rule, http.StatusCreated)
+	h.API(http.MethodPost, env+"/cmdb/dynamic-groups", map[string]any{"name": "核心", "conditions": []map[string]string{{"field": "securityZone", "op": "equals", "value": core.ID}}}, http.StatusCreated, nil)
 
 	got := list()
-	if len(got) != 5 || got[corp.ID].HostCount != 1 || got[east.ID].HostCount != 1 || got[core.ID].HostCount != 1 || got[core.ID].RuleCount != 1 || got[east.ID].RuleCount != 1 || got[west.ID].HostCount != 0 {
+	if len(got) != 5 || got[corp.ID].HostCount != 1 || got[east.ID].HostCount != 1 || got[core.ID].HostCount != 1 || got[core.ID].RuleCount != 1 || got[core.ID].GroupCount != 1 || got[east.ID].RuleCount != 1 || got[west.ID].HostCount != 0 {
 		t.Fatalf("数量不对：%+v", got)
 	}
 
 	// 有下级、有主机、有规则的不能删，说清楚还有什么。
-	for id, reasons := range map[string][]string{corp.ID: {"2 个下级", "1 台主机"}, core.ID: {"1 台主机", "1 条区域规则"}, west.ID: {"1 个下级"}} {
+	for id, reasons := range map[string][]string{corp.ID: {"2 个下级", "1 台主机"}, core.ID: {"1 台主机", "1 条区域规则", "1 个动态分组"}, west.ID: {"1 个下级"}} {
 		body := status(http.MethodDelete, base+"/"+id, nil, http.StatusConflict)
 		for _, reason := range reasons {
 			if !strings.Contains(body, reason) {
@@ -123,34 +123,39 @@ func TestMasterDataTreePostgres(t *testing.T) {
 	status(http.MethodDelete, "/api/v1/environments/"+other+"/master-data/"+core.ID, nil, http.StatusNotFound)
 }
 
-func TestFindAndNormalize(t *testing.T) {
+func TestNamedAndLocate(t *testing.T) {
 	data := masterdata.Data{
 		{ID: "c", Level: masterdata.Enterprise, Name: "集团"},
-		{ID: "r1", ParentID: "c", Level: masterdata.Region, Name: "华东", Code: "east"},
+		{ID: "r1", ParentID: "c", Level: masterdata.Region, Name: "华东"},
 		{ID: "r2", ParentID: "c", Level: masterdata.Region, Name: "华西"},
 		{ID: "z1", ParentID: "r1", Level: masterdata.Zone, Name: "核心区"},
 		{ID: "z2", ParentID: "r2", Level: masterdata.Zone, Name: "核心区"},
 	}
-	id := func(n *masterdata.Node) string {
-		if n == nil {
-			return ""
-		}
-		return n.ID
-	}
-	for _, tc := range []struct{ got, want string }{
-		{id(data.Find(masterdata.Region, "r1")), "r1"}, {id(data.Find(masterdata.Region, " east ")), "r1"}, {id(data.Find(masterdata.Region, "华西")), "r2"},
-		{id(data.Find(masterdata.Zone, "核心区")), ""}, {id(data.FindIn("r2", "核心区")), "z2"}, {id(data.Find(masterdata.Zone, "r1")), ""}, {id(data.Find(masterdata.Region, "")), ""},
+	for _, tc := range []struct{ level, name, region, want string }{
+		{masterdata.Region, " 华西 ", "", "r2"}, {masterdata.Zone, "核心区", "", ""}, {masterdata.Zone, "核心区", "r2", "z2"}, {masterdata.Region, "", "", ""},
 	} {
-		if tc.got != tc.want {
-			t.Errorf("找到 %q，应为 %q", tc.got, tc.want)
+		got := ""
+		if n := data.Named(tc.level, tc.name, tc.region); n != nil {
+			got = n.ID
+		}
+		if got != tc.want {
+			t.Errorf("%+v 找到 %q", tc, got)
 		}
 	}
-	host := catalog.Doc{"security_area_id": "z2"}
-	data.Normalize(host)
-	if host.Str("region_id") != "r2" || host.Str("region_code") != "华西" || host.Str("enterprise_id") != "c" || host.Str("group_name") != "核心区" {
-		t.Errorf("归属没有补全：%v", host)
+	if names := data.Names(masterdata.Zone); len(names) != 1 {
+		t.Errorf("重名的安全域列了 %v", names)
 	}
-	if names := strings.Join(data.Names(masterdata.Zone), ","); names != "核心区" || data.Count(masterdata.Zone) != 2 {
-		t.Errorf("名称 %q，数量 %d", names, data.Count(masterdata.Zone))
+	for _, tc := range []struct {
+		region, zone string
+		want         masterdata.Location
+		wrong        string
+	}{
+		{"", "", masterdata.Location{}, ""}, {"r1", "", masterdata.Location{RegionID: "r1"}, ""}, {"", "z2", masterdata.Location{RegionID: "r2", ZoneID: "z2"}, ""},
+		{"r1", "z2", masterdata.Location{}, "不在所选区域里"}, {"z1", "", masterdata.Location{}, "区域不存在"}, {"r1", "r2", masterdata.Location{}, "安全域不存在"},
+	} {
+		at, err := data.Locate(tc.region, tc.zone, "a", "b")
+		if at != tc.want || (err == nil) != (tc.wrong == "") || err != nil && !strings.Contains(err.Error(), tc.wrong) {
+			t.Errorf("%+v 得到 %+v %v", tc, at, err)
+		}
 	}
 }

@@ -23,6 +23,7 @@ import (
 
 	"hiops/internal/httpx"
 	"hiops/internal/release"
+	"hiops/internal/testkit"
 )
 
 func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
@@ -466,8 +467,12 @@ func TestReleaseTargetsNameRejectedNodesPostgres(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('t-maint','main','maint node','fixture',$1)`, releaseHash([]byte("t4"))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mainEnvDB(t, s).ExecContext(ctx, `INSERT INTO cmdb_instances(kind,id,payload) VALUES ('cmdb_host_t','h-maint',jsonb_build_object('id','h-maint','appid','main','host_name','maint node','host_innerip','10.0.0.9','lifecycle_status','maintenance','go_node_id','t-maint'))`); err != nil {
-		t.Fatal(err)
+	envDB := mainEnvDB(t, s)
+	asset := testkit.SeedHost(t, envDB, "maint", "10.0.0.9")
+	for _, statement := range []string{`UPDATE cmdb_hosts SET lifecycle='maintenance' WHERE id=$1`, `UPDATE node_agents SET host_asset_id=$1 WHERE id='t-maint'`} {
+		if _, err := envDB.ExecContext(ctx, statement, asset); err != nil {
+			t.Fatal(err)
+		}
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

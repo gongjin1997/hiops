@@ -25,6 +25,24 @@ CREATE UNIQUE INDEX ON node_agents (environment_id, name);
 CREATE INDEX ON node_agents (environment_id, id);
 CREATE UNIQUE INDEX ON node_agents (environment_id, id);
 CREATE INDEX ON node_agents (environment_id, host_asset_id) WHERE host_asset_id <> '';
+-- 一台主机同时只有一个在用的节点，退役的节点留着记录。
+CREATE UNIQUE INDEX ON node_agents (environment_id, host_asset_id) WHERE host_asset_id <> '' AND retired_at IS NULL;
+
+-- 节点最近一次上报的主机情况。内容没变时只更新时间。
+CREATE TABLE node_reports (
+ node_id text PRIMARY KEY REFERENCES node_agents ON DELETE CASCADE,
+ observed_at timestamptz NOT NULL,
+ digest text NOT NULL,
+ os text NOT NULL,
+ arch text NOT NULL,
+ cpu_count integer NOT NULL,
+ memory_bytes bigint NOT NULL,
+ disk_bytes bigint NOT NULL,
+ disks jsonb NOT NULL,
+ interfaces jsonb NOT NULL,
+ processes jsonb NOT NULL,
+ managed_files jsonb NOT NULL
+);
 
 -- 主机接入凭证，一次性。
 CREATE TABLE node_enrollments (

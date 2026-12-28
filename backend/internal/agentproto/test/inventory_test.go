@@ -22,10 +22,4 @@ func TestLocalInventoryReadsOnlyFixedFields(t *testing.T) {
 	if got := agentproto.LocalMemoryForTest(proc); got != 536870912 {
 		t.Fatalf("memory bytes = %d", got)
 	}
-	etc := fstest.MapFS{
-		"passwd": {Data: []byte("fixture:x:1234:2345:discarded comment:/home/fixture:/bin/false\ninvalid:x:abc:1234::/:/bin/false\n")},
-	}
-	if got := agentproto.LocalAccountsForTest(etc); !reflect.DeepEqual(got, []agentproto.HostAccount{{Name: "fixture", UID: 1234, GID: 2345, Home: "/home/fixture"}}) {
-		t.Fatalf("local accounts: %v", got)
-	}
 }

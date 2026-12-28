@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/lib/pq"
 
@@ -51,107 +50,23 @@ func (i inspection) candidates(ctx context.Context, out map[string]any) error {
 	return nil
 }
 
-var hostScope = ` FROM cmdb_instances h WHERE ` + hostref.InUse("h") + ` AND h.payload->>'appid'=$1`
-
-func (i inspection) hosts(ctx context.Context, after string, limit int, ids []string) ([]*host, int, error) {
-	tx, err := i.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return nil, 0, err
-	}
-	defer tx.Rollback()
-	var total int
+// hosts 按编号顺序读出在用的主机和它们的节点。ids 不为空时只要这些，不数总数。
+func (i inspection) hosts(ctx context.Context, after string, limit int, ids []string) (hosts []*host, total int, err error) {
 	if ids == nil {
-		if err = tx.QueryRowContext(ctx, "SELECT count(*)"+hostScope, i.app).Scan(&total); err != nil {
+		if err = i.db.QueryRowContext(ctx, "SELECT count(*) FROM cmdb_hosts h WHERE "+hostref.InUse("h")).Scan(&total); err != nil {
 			return nil, 0, err
 		}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT h.id,coalesce(h.payload->>'host_name',''),coalesce(h.payload->>'host_innerip',''),coalesce(h.payload->>'go_node_id',''),
- coalesce(h.payload->>'go_node_id','')='' OR NOT EXISTS(SELECT 1 FROM cmdb_instances x WHERE `+hostref.InUse("x")+`
- AND x.id<>h.id AND x.payload->>'appid'=$1 AND x.payload->>'go_node_id'=h.payload->>'go_node_id')`+hostScope+`
- AND h.id>$2 AND ($4::text[] IS NULL OR h.id=ANY($4::text[])) ORDER BY h.id LIMIT $3`, i.app, after, limit, pq.Array(ids))
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	var hosts, owned []*host
-	for rows.Next() {
-		h, unique := &host{}, false
-		if err = rows.Scan(&h.Asset, &h.Name, &h.IP, &h.Node, &unique); err != nil {
-			return nil, 0, err
-		}
-		hosts = append(hosts, h)
-		if unique {
-			owned = append(owned, h)
-		} else {
-			h.Node, h.Blocked = "", "节点归属有冲突，请核对资产关联"
-		}
-	}
-	if err = rows.Err(); err != nil {
-		return nil, 0, err
-	}
-	if err = tx.Commit(); err != nil {
-		return nil, 0, err
-	}
-	if len(owned) > 0 {
-		err = i.nodesOf(ctx, owned)
-	}
+	hosts, err = store.Rows(ctx, i.db, func(row *sql.Rows, h **host) error {
+		*h = &host{}
+		err := row.Scan(&(*h).Asset, &(*h).Name, &(*h).IP, &(*h).Node, &(*h).status)
+		(*h).Binding = store.TokenDigest(i.key + "\x00" + httpx.EncodeCursor((*h).Finding))
+		return err
+	}, `SELECT h.id,h.name,h.address,coalesce(n.id,''),CASE WHEN n.id IS NULL THEN 'unregistered' WHEN n.disabled_at IS NOT NULL THEN 'disabled'
+ WHEN n.last_seen>=statement_timestamp()-`+agentproto.OnlineWindowSQL+` THEN 'ok' ELSE 'timeout' END
+ FROM cmdb_hosts h LEFT JOIN node_agents n ON n.environment_id=$1 AND n.host_asset_id=h.id AND n.retired_at IS NULL
+ WHERE `+hostref.InUse("h")+` AND h.id>$2 AND ($4::text[] IS NULL OR h.id=ANY($4)) ORDER BY h.id LIMIT $3`, i.env, after, limit, pq.Array(ids))
 	return hosts, total, err
-}
-
-// nodesOf 找出主机对应的节点。两边存的编号有一个能证明关联就算；主机名和地址不能当依据。
-// 编号互相矛盾，或登记已退役，就不能巡检。
-func (i inspection) nodesOf(ctx context.Context, hosts []*host) error {
-	assets, nodes := []string{}, []string{}
-	for _, h := range hosts {
-		assets, nodes = append(assets, h.Asset), append(nodes, h.Node)
-	}
-	// 在线与否按读到心跳那一刻的数据库时间算，不按巡检开始时间。
-	rows, err := i.ControlDB.QueryContext(ctx, `SELECT statement_timestamp(),a.asset,a.node,n.id,n.host_asset_id,n.last_seen,n.disabled_at,
- n.retired_at IS NOT NULL
- FROM unnest($2::text[],$3::text[]) a(asset,node)
- JOIN node_agents n ON n.environment_id=$1 AND ((a.node<>'' AND n.id=a.node) OR n.host_asset_id=a.asset)`, i.env, pq.Array(assets), pq.Array(nodes))
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	type node struct {
-		id, status string
-		conflict   bool
-	}
-	found := map[string]node{}
-	for rows.Next() {
-		var asset, wanted, id, linked string
-		var observed time.Time
-		var seen, disabled sql.NullTime
-		var retired bool
-		if err = rows.Scan(&observed, &asset, &wanted, &id, &linked, &seen, &disabled, &retired); err != nil {
-			return err
-		}
-		_, duplicate := found[asset]
-		n := node{id: id, status: "timeout", conflict: duplicate || wanted != "" && wanted != id || linked != "" && asset != linked || retired}
-		if disabled.Valid {
-			n.status = "disabled"
-		} else if recent(observed, seen) {
-			n.status = "ok"
-		}
-		found[asset] = n
-	}
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	for _, h := range hosts {
-		n, exists := found[h.Asset]
-		if n.conflict || !exists && h.Node != "" {
-			h.Node, h.Blocked = "", "节点归属未确认，请复核登记与授权"
-			continue
-		}
-		h.Node, h.status = n.id, n.status
-		if !exists {
-			h.status = "unregistered"
-		}
-		h.Binding = store.TokenDigest(i.key + "\x00" + httpx.EncodeCursor(h.Finding))
-	}
-	return nil
 }
 
 // resolve 核对整批主机还是选择时的那些。下发文件核对前、返回结果前各核对一次。
@@ -184,7 +99,7 @@ func (i inspection) resolve(r *http.Request) ([]*host, error) {
 		if h == nil {
 			return nil, denied
 		}
-		if h.Blocked != "" || h.Binding != t.Binding {
+		if h.Binding != t.Binding {
 			return nil, changed
 		}
 		hosts[j] = h
