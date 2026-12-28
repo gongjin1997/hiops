@@ -832,7 +832,8 @@ function ParamsWorkspace({ env }: { env: string }) {
 
   const validationErrors = plan.data?.validationErrors ?? []
   const warnings = [
-    validationErrors.length > 0 && `${P.validation} (${validationErrors.join(msg.common.listSep)})`,
+    validationErrors.length > 0 &&
+      `${P.validation}（${validationErrors.join(msg.common.listSep)}）`,
     customParams?.data?.truncated && P.partial,
   ].filter(Boolean)
   const validationNotice = warnings.length ? (
@@ -1085,12 +1086,18 @@ function ParamsWorkspace({ env }: { env: string }) {
               title: P.specCols.running,
               ellipsis: true,
               render: (_, r) => {
-                const run = runningBySvc.get(r.name)?.runningSpec
-                const entries = Object.entries(run ?? {}).filter(([, v]) => !!v)
-                return entries.length > 0 ? (
-                  <Mono>{entries.map(([k, v]) => `${k}=${v}`).join(' · ')}</Mono>
-                ) : (
-                  <span className="text-muted-foreground">{P.noRunningSpec}</span>
+                if (runningSpecs.error)
+                  return <span className="text-destructive">{R.runningFailed}</span>
+                if (runningSpecs.isPending) return msg.common.loading
+                const run = runningBySvc.get(r.name)
+                if (!run) return <span className="text-muted-foreground">{P.noRunningSpec}</span>
+                const summary = run.mixed ? R.mixed : resourceSummary(run.runningSpec)
+                const count = P.instances(run.runningReplicas)
+                const text = summary ? count + msg.common.titleSep + summary : count
+                return (
+                  <span className={run.mixed ? 'text-warning' : undefined} title={text}>
+                    {text}
+                  </span>
                 )
               },
             },

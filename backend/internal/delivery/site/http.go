@@ -152,8 +152,8 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodGet,
 		Pattern: "/environments/{environment}/site/inventory/running-specs", Response: struct {
-			Items []map[string]any `json:"items"`
-			Total int              `json:"total"`
+			Items []RunningSpecItem `json:"items"`
+			Total int               `json:"total"`
 		}{},
 		Permission: perm.PermDeliveryProjectRead,
 		Scope:      httpx.ScopeEnvironment,

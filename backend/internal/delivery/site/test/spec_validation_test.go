@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"hiops/internal/delivery/site"
+	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
@@ -135,9 +136,6 @@ func loginSiteUser(t *testing.T, h *sampleproduct.ClusterHarness, username strin
 	return &member, person.Account.ID
 }
 
-// TestSpecQuantityParseAndValidate verifies unit parsing, exact rational dimension
-// conversions (cores/millicores and Mi/Gi with 1Gi=1024Mi), apply<=limit comparisons,
-// legacy field precedence, non-resource preservation, UTF-8/NUL guards, and anti-echo.
 func TestSpecQuantityParseAndValidate(t *testing.T) {
 	// CPU unified dimension checks (cores vs millicores).
 	cpuPairs := []struct {
@@ -159,11 +157,11 @@ func TestSpecQuantityParseAndValidate(t *testing.T) {
 		{"2", "1500m", 1},
 	}
 	for _, tc := range cpuPairs {
-		qa, err := site.ParseSpecCPU(tc.a)
+		qa, err := version.ParseResourceQuantity("cpu", tc.a)
 		if err != nil {
 			t.Fatalf("ParseSpecCPU(%q) unexpected error: %v", tc.a, err)
 		}
-		qb, err := site.ParseSpecCPU(tc.b)
+		qb, err := version.ParseResourceQuantity("cpu", tc.b)
 		if err != nil {
 			t.Fatalf("ParseSpecCPU(%q) unexpected error: %v", tc.b, err)
 		}
@@ -193,11 +191,11 @@ func TestSpecQuantityParseAndValidate(t *testing.T) {
 		{"256.6Mi", "256.5Mi", 1},
 	}
 	for _, tc := range memPairs {
-		qa, err := site.ParseSpecMemory(tc.a)
+		qa, err := version.ParseResourceQuantity("memory", tc.a)
 		if err != nil {
 			t.Fatalf("ParseSpecMemory(%q) unexpected error: %v", tc.a, err)
 		}
-		qb, err := site.ParseSpecMemory(tc.b)
+		qb, err := version.ParseResourceQuantity("memory", tc.b)
 		if err != nil {
 			t.Fatalf("ParseSpecMemory(%q) unexpected error: %v", tc.b, err)
 		}
@@ -213,7 +211,7 @@ func TestSpecQuantityParseAndValidate(t *testing.T) {
 		"2.", ".5", "500 m", "1\n", "1\r", "1\t", "1\x00", string([]byte{0xff, 0xfe}),
 		strings.Repeat("9", 65),
 	} {
-		if _, err := site.ParseSpecCPU(bad); err == nil {
+		if _, err := version.ParseResourceQuantity("cpu", bad); err == nil {
 			t.Fatalf("ParseSpecCPU(%q) expected error, got nil", bad)
 		}
 	}
@@ -225,47 +223,15 @@ func TestSpecQuantityParseAndValidate(t *testing.T) {
 		"1e3Mi", "1.Gi", ".5Gi", "4 Gi", "4Gi\n", "4Gi\x00", string([]byte{0xff, 0xfe}),
 		strings.Repeat("9", 63) + "Gi",
 	} {
-		if _, err := site.ParseSpecMemory(bad); err == nil {
+		if _, err := version.ParseResourceQuantity("memory", bad); err == nil {
 			t.Fatalf("ParseSpecMemory(%q) expected error, got nil", bad)
 		}
 	}
 
-	// ValidateBindingsSpec multi-binding, precedence, and anti-echo verification.
-	err := site.ValidateBindingsSpec([]site.ServiceBinding{
-		{
-			ServiceName: "a-view",
-			Spec: map[string]string{
-				"cpuApply":    "2500m",
-				"cpuLimit":    "1",
-				"memoryApply": "4Gi",
-				"memoryLimit": "2Gi",
-			},
-		},
-		{
-			ServiceName: "b-legacy",
-			Spec: map[string]string{
-				"cpu":          "2",
-				"memory":       "4Gi",
-				"cpuApply":     "500m",
-				"cpuLimit":     "1",
-				"memoryApply":  "1Gi",
-				"memoryLimit":  "2Gi",
-				"customLegacy": "keep-verbatim",
-			},
-		},
-		{
-			ServiceName: "c-bad-secret",
-			Spec: map[string]string{
-				"cpuLimit":    "SECRET_BAD_CPU_TOKEN",
-				"memoryApply": "SECRET_BAD_MEM_TOKEN",
-				"extraBad":    "val\x00nul",
-			},
-		},
-	})
-	fe, ok := httpx.AsFieldErrors(err)
-	if !ok {
-		t.Fatalf("expected *httpx.FieldErrors, got %v", err)
-	}
+	var fe httpx.FieldErrors
+	version.ValidateResourceSpec(map[string]string{"cpu": "2500m", "cpuLimit": "1", "memory": "4Gi", "memoryLimit": "2Gi"}, "bindings[0].spec", &fe)
+	version.ValidateResourceSpec(map[string]string{"cpu": "500m", "cpuLimit": "1", "memory": "1Gi", "memoryLimit": "2Gi"}, "bindings[1].spec", &fe)
+	version.ValidateResourceSpec(map[string]string{"cpuLimit": "SECRET_BAD_CPU_TOKEN", "memory": "SECRET_BAD_MEM_TOKEN", "extraBad": "val\x00nul"}, "bindings[2].spec", &fe)
 	gotFields := make([]string, 0, len(fe.List()))
 	for _, item := range fe.List() {
 		if strings.Contains(item.Message, "SECRET_BAD_CPU_TOKEN") || strings.Contains(item.Message, "SECRET_BAD_MEM_TOKEN") {
@@ -274,11 +240,11 @@ func TestSpecQuantityParseAndValidate(t *testing.T) {
 		gotFields = append(gotFields, item.Field)
 	}
 	wantFields := []string{
-		"bindings[0].spec.cpuApply",
-		"bindings[0].spec.memoryApply",
+		"bindings[0].spec.cpu",
+		"bindings[0].spec.memory",
 		"bindings[2].spec.cpuLimit",
-		"bindings[2].spec.memoryApply",
-		"bindings[2].spec.extraBad",
+		"bindings[2].spec.memory",
+		"bindings[2].spec",
 	}
 	if !slices.Equal(gotFields, wantFields) {
 		t.Fatalf("ordered fields = %v, want %v", gotFields, wantFields)
@@ -286,8 +252,8 @@ func TestSpecQuantityParseAndValidate(t *testing.T) {
 }
 
 // TestSitePlanSpecDoubleExceedAndZeroWritePostgres reproduces #164 e1423 on PG16:
-//   - authorized operate member sends cpuApply=2500m vs cpuLimit=1 and memoryApply=4Gi vs memoryLimit=2Gi;
-//   - PUT /site/plan returns 422 VALIDATION_FAILED with both bindings[0].spec.cpuApply & bindings[0].spec.memoryApply;
+//   - authorized operate member sends cpu=2500m vs cpuLimit=1 and memory=4Gi vs memoryLimit=2Gi;
+//   - PUT /site/plan returns 422 VALIDATION_FAILED with both bindings[0].spec.cpu & bindings[0].spec.memory;
 //   - both fresh service and existing valid binding remain untouched in PG (zero writes, zero param writes, zero extra audit).
 func TestSitePlanSpecDoubleExceedAndZeroWritePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -307,15 +273,15 @@ func TestSitePlanSpecDoubleExceedAndZeroWritePostgres(t *testing.T) {
 				"replicas":    1,
 				"port":        9147,
 				"spec": map[string]string{
-					"cpuApply":    "2500m",
+					"cpu":         "2500m",
 					"cpuLimit":    "1",
-					"memoryApply": "4Gi",
+					"memory":      "4Gi",
 					"memoryLimit": "2Gi",
 				},
 			},
 		},
 	}, http.StatusUnprocessableEntity)
-	assertSitePlanFieldErrors(t, rawFresh, "", "bindings[0].spec.cpuApply", "bindings[0].spec.memoryApply")
+	assertSitePlanFieldErrors(t, rawFresh, "", "bindings[0].spec.cpu", "bindings[0].spec.memory")
 	if _, exists := queryBindingSpecRow(t, h.DB, h.EnvID, product, "a-view"); exists {
 		t.Fatal("expected zero binding row inserted on 422 double-exceed rejection")
 	}
@@ -325,9 +291,9 @@ func TestSitePlanSpecDoubleExceedAndZeroWritePostgres(t *testing.T) {
 
 	// 2. Save valid baseline (matching spec160.json saved values) -> 200 OK.
 	validSpec := map[string]string{
-		"cpuApply":    "500m",
+		"cpu":         "500m",
 		"cpuLimit":    "2",
-		"memoryApply": "1Gi",
+		"memory":      "1Gi",
 		"memoryLimit": "3Gi",
 	}
 	doSitePlanPUT(t, op, h.EnvID, map[string]any{
@@ -359,9 +325,9 @@ func TestSitePlanSpecDoubleExceedAndZeroWritePostgres(t *testing.T) {
 				"replicas":    1,
 				"port":        9147,
 				"spec": map[string]string{
-					"cpuApply":    "2500m",
+					"cpu":         "2500m",
 					"cpuLimit":    "1",
-					"memoryApply": "4Gi",
+					"memory":      "4Gi",
 					"memoryLimit": "2Gi",
 				},
 			},
@@ -370,9 +336,9 @@ func TestSitePlanSpecDoubleExceedAndZeroWritePostgres(t *testing.T) {
 				"hosts":       []string{"lab-4"},
 				"replicas":    1,
 				"spec": map[string]string{
-					"cpuApply":    "500m",
+					"cpu":         "500m",
 					"cpuLimit":    "1",
-					"memoryApply": "512Mi",
+					"memory":      "512Mi",
 					"memoryLimit": "1Gi",
 				},
 			},
@@ -381,7 +347,7 @@ func TestSitePlanSpecDoubleExceedAndZeroWritePostgres(t *testing.T) {
 			{"key": "SHOULD_NOT_WRITE", "scope": "environment", "value": "atomic-check"},
 		},
 	}, http.StatusUnprocessableEntity)
-	assertSitePlanFieldErrors(t, rawUpdate, "", "bindings[0].spec.cpuApply", "bindings[0].spec.memoryApply")
+	assertSitePlanFieldErrors(t, rawUpdate, "", "bindings[0].spec.cpu", "bindings[0].spec.memory")
 
 	// Direct PG verification: a-view unchanged, b-sibling absent, parameter absent, audit unchanged.
 	gotAfterReject, exists := queryBindingSpecRow(t, h.DB, h.EnvID, product, "a-view")
@@ -408,48 +374,27 @@ func TestSitePlanSpecDoubleExceedAndZeroWritePostgres(t *testing.T) {
 	}
 }
 
-// TestSitePlanSpecUnitsEqualValidEmptyAndLegacyPostgres verifies on PG16:
-//   - equal & valid mixed units (m/core, Mi/Gi) succeed and persist verbatim;
-//   - mixed-unit exceed cases (including 1Gi > 1000Mi) reject with 422 and zero write;
-//   - empty/omitted/single-sided specs succeed;
-//   - legacy cpu/memory and cpuRequest/memoryRequest fields work, validate when exceeding, and remain unrewritten;
-//   - pre-existing out-of-range rows in PG remain readable and untouched when saving other services or params;
-//   - invalid unit formats / NUL / control chars reject with 422 without echoing raw input.
-func TestSitePlanSpecUnitsEqualValidEmptyAndLegacyPostgres(t *testing.T) {
+func TestSitePlanSpecQuantitiesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	const product = "spec166-matrix"
 
-	// 1. Equal, valid mixed-unit, single-sided, empty, and legacy specs -> ALL 200 OK & stored verbatim.
+	// 1. Equal, valid mixed-unit, single-sided, empty, and partial specs -> ALL 200 OK & stored verbatim.
 	acceptCases := []struct {
 		name string
 		spec map[string]string
 	}{
-		{"equal-cpu-m-core", map[string]string{"cpuApply": "1000m", "cpuLimit": "1", "memoryApply": "1024Mi", "memoryLimit": "1Gi"}},
-		{"equal-cpu-core-m", map[string]string{"cpuApply": "1", "cpuLimit": "1000m", "memoryApply": "1Gi", "memoryLimit": "1024Mi"}},
-		{"equal-frac", map[string]string{"cpuApply": "500m", "cpuLimit": "0.5", "memoryApply": "512Mi", "memoryLimit": "0.5Gi"}},
-		{"equal-frac-rev", map[string]string{"cpuApply": "0.5", "cpuLimit": "500m", "memoryApply": "1.5Gi", "memoryLimit": "1536Mi"}},
-		{"valid-mixed", map[string]string{"cpuApply": "1500m", "cpuLimit": "2", "memoryApply": "1000Mi", "memoryLimit": "1Gi"}},
-		{"valid-small-core", map[string]string{"cpuApply": "0.25", "cpuLimit": "500m", "memoryApply": "0.5Gi", "memoryLimit": "1024Mi"}},
-		{"only-cpu-apply", map[string]string{"cpuApply": "500m"}},
+		{"equal-cpu-m-core", map[string]string{"cpu": "1000m", "cpuLimit": "1", "memory": "1024Mi", "memoryLimit": "1Gi"}},
+		{"equal-cpu-core-m", map[string]string{"cpu": "1", "cpuLimit": "1000m", "memory": "1Gi", "memoryLimit": "1024Mi"}},
+		{"equal-frac", map[string]string{"cpu": "500m", "cpuLimit": "0.5", "memory": "512Mi", "memoryLimit": "0.5Gi"}},
+		{"equal-frac-rev", map[string]string{"cpu": "0.5", "cpuLimit": "500m", "memory": "1.5Gi", "memoryLimit": "1536Mi"}},
+		{"valid-mixed", map[string]string{"cpu": "1500m", "cpuLimit": "2", "memory": "1000Mi", "memoryLimit": "1Gi"}},
+		{"valid-small-core", map[string]string{"cpu": "0.25", "cpuLimit": "500m", "memory": "0.5Gi", "memoryLimit": "1024Mi"}},
+		{"only-cpu-apply", map[string]string{"cpu": "500m"}},
 		{"only-cpu-limit", map[string]string{"cpuLimit": "2"}},
-		{"only-mem-apply", map[string]string{"memoryApply": "512Mi"}},
+		{"only-mem-apply", map[string]string{"memory": "512Mi"}},
 		{"only-mem-limit", map[string]string{"memoryLimit": "2Gi"}},
-		{"empty-strings", map[string]string{"cpuApply": "", "cpuLimit": "", "memoryApply": "", "memoryLimit": ""}},
 		{"empty-map", map[string]string{}},
 		{"omitted-spec", nil},
-		{"legacy-cpu-mem-only", map[string]string{"cpu": "2", "memory": "4Gi"}},
-		{"legacy-cpu-mem-limits", map[string]string{"cpu": "500m", "cpuLimit": "1000m", "memory": "512Mi", "memoryLimit": "1Gi"}},
-		{"legacy-request-valid", map[string]string{"cpuRequest": "500m", "cpuLimit": "1", "memoryRequest": "512Mi", "memoryLimit": "1Gi"}},
-		// ParamsPage.tsx spreads cur.spec when saving cpuApply/cpuLimit on top of a legacy cpu/memory binding.
-		{"ui-edit-over-legacy", map[string]string{
-			"cpu":         "2",
-			"memory":      "4Gi",
-			"cpuApply":    "500m",
-			"cpuLimit":    "1",
-			"memoryApply": "1Gi",
-			"memoryLimit": "2Gi",
-			"customNote":  "keep-verbatim",
-		}},
 	}
 	for _, tc := range acceptCases {
 		binding := map[string]any{
@@ -477,28 +422,29 @@ func TestSitePlanSpecUnitsEqualValidEmptyAndLegacyPostgres(t *testing.T) {
 		}
 	}
 
-	// 2. Mixed-unit exceed, legacy exceed, invalid formats, control chars, anti-echo -> ALL 422 & zero DB write!
+	// 2. Mixed-unit exceed, invalid formats, control chars, anti-echo -> ALL 422 & zero DB write!
 	rejectCases := []struct {
 		name       string
 		spec       map[string]string
 		noEcho     string
 		wantFields []string
 	}{
-		{"cpu-1001m-gt-1", map[string]string{"cpuApply": "1001m", "cpuLimit": "1"}, "", []string{"bindings[0].spec.cpuApply"}},
-		{"cpu-1p001-gt-1000m", map[string]string{"cpuApply": "1.001", "cpuLimit": "1000m"}, "", []string{"bindings[0].spec.cpuApply"}},
-		{"cpu-2-gt-1500m", map[string]string{"cpuApply": "2", "cpuLimit": "1500m"}, "", []string{"bindings[0].spec.cpuApply"}},
-		{"mem-1025Mi-gt-1Gi", map[string]string{"memoryApply": "1025Mi", "memoryLimit": "1Gi"}, "", []string{"bindings[0].spec.memoryApply"}},
-		{"mem-1Gi-gt-1000Mi", map[string]string{"memoryApply": "1Gi", "memoryLimit": "1000Mi"}, "", []string{"bindings[0].spec.memoryApply"}},
-		{"mem-0p5Gi-gt-511Mi", map[string]string{"memoryApply": "0.5Gi", "memoryLimit": "511Mi"}, "", []string{"bindings[0].spec.memoryApply"}},
-		{"mem-1p5Gi-gt-1500Mi", map[string]string{"memoryApply": "1.5Gi", "memoryLimit": "1500Mi"}, "", []string{"bindings[0].spec.memoryApply"}},
-		{"legacy-cpu-mem-exceed", map[string]string{"cpu": "2500m", "cpuLimit": "1", "memory": "4Gi", "memoryLimit": "2Gi"}, "", []string{"bindings[0].spec.cpu", "bindings[0].spec.memory"}},
-		{"legacy-req-exceed", map[string]string{"cpuRequest": "2500m", "cpuLimit": "1", "memoryRequest": "4Gi", "memoryLimit": "2Gi"}, "", []string{"bindings[0].spec.cpuRequest", "bindings[0].spec.memoryRequest"}},
-		{"cleared-apply-falls-back-legacy", map[string]string{"cpuApply": "", "cpuRequest": "2500m", "cpuLimit": "1"}, "", []string{"bindings[0].spec.cpuRequest"}},
-		{"invalid-units-no-echo", map[string]string{"cpuApply": "2500x-RAW-SECRET", "cpuLimit": "0", "memoryApply": "4G", "memoryLimit": "0Mi"}, "2500x-RAW-SECRET", []string{
-			"bindings[0].spec.cpuApply", "bindings[0].spec.cpuLimit", "bindings[0].spec.memoryApply", "bindings[0].spec.memoryLimit",
+		{"cpu-1001m-gt-1", map[string]string{"cpu": "1001m", "cpuLimit": "1"}, "", []string{"bindings[0].spec.cpu"}},
+		{"cpu-1p001-gt-1000m", map[string]string{"cpu": "1.001", "cpuLimit": "1000m"}, "", []string{"bindings[0].spec.cpu"}},
+		{"cpu-2-gt-1500m", map[string]string{"cpu": "2", "cpuLimit": "1500m"}, "", []string{"bindings[0].spec.cpu"}},
+		{"mem-1025Mi-gt-1Gi", map[string]string{"memory": "1025Mi", "memoryLimit": "1Gi"}, "", []string{"bindings[0].spec.memory"}},
+		{"mem-1Gi-gt-1000Mi", map[string]string{"memory": "1Gi", "memoryLimit": "1000Mi"}, "", []string{"bindings[0].spec.memory"}},
+		{"mem-0p5Gi-gt-511Mi", map[string]string{"memory": "0.5Gi", "memoryLimit": "511Mi"}, "", []string{"bindings[0].spec.memory"}},
+		{"mem-1p5Gi-gt-1500Mi", map[string]string{"memory": "1.5Gi", "memoryLimit": "1500Mi"}, "", []string{"bindings[0].spec.memory"}},
+		{"unsupported-keys", map[string]string{"cpuRequest": "500m", "memoryRequest": "1Gi"}, "", []string{"bindings[0].spec"}},
+		{"conflicting-keys", map[string]string{"cpu": "1", "cpuApply": "500m", "memoryApply": "4Gi"}, "", []string{"bindings[0].spec"}},
+		{"unrecognized", map[string]string{"other": "not-in-response"}, "not-in-response", []string{"bindings[0].spec"}},
+		{"blank", map[string]string{"memory": "", "cpu": " "}, "", []string{"bindings[0].spec.cpu", "bindings[0].spec.memory"}},
+		{"invalid-units-no-echo", map[string]string{"cpu": "2500x-RAW-SECRET", "cpuLimit": "0", "memory": "4G", "memoryLimit": "0Mi"}, "2500x-RAW-SECRET", []string{
+			"bindings[0].spec.cpu", "bindings[0].spec.cpuLimit", "bindings[0].spec.memory", "bindings[0].spec.memoryLimit",
 		}},
-		{"invalid-frac-m-and-kb", map[string]string{"cpuApply": "0.5m", "memoryLimit": "1Ki"}, "", []string{"bindings[0].spec.cpuApply", "bindings[0].spec.memoryLimit"}},
-		{"invalid-control-chars", map[string]string{"cpuApply": "500m\x00", "memoryLimit": "2Gi\n"}, "", []string{"bindings[0].spec.cpuApply", "bindings[0].spec.memoryLimit"}},
+		{"invalid-frac-m-and-kb", map[string]string{"cpu": "0.5m", "memoryLimit": "1Ki"}, "", []string{"bindings[0].spec.cpu", "bindings[0].spec.memoryLimit"}},
+		{"invalid-control-chars", map[string]string{"cpu": "500m\x00", "memoryLimit": "2Gi\n"}, "", []string{"bindings[0].spec.cpu", "bindings[0].spec.memoryLimit"}},
 	}
 	for _, tc := range rejectCases {
 		raw := doSitePlanPUT(t, h, h.EnvID, map[string]any{
@@ -518,40 +464,6 @@ func TestSitePlanSpecUnitsEqualValidEmptyAndLegacyPostgres(t *testing.T) {
 		}
 	}
 
-	// 3. Pre-existing historical out-of-range row in PG stays readable & untouched when saving another service or param.
-	if _, err := h.DB.ExecContext(context.Background(), `INSERT INTO delivery_site_service_bindings(id, environment_id, product, service_name, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at) VALUES($1,$2,$3,'historical-bad','["old-host"]'::jsonb,'',1,'{"cpuApply":"2500m","cpuLimit":"1","legacyFlag":"old"}'::jsonb,8080,'','seed',now())`,
-		store.UID(), h.EnvID, product); err != nil {
-		t.Fatalf("seed historical row: %v", err)
-	}
-	doSitePlanPUT(t, h, h.EnvID, map[string]any{
-		"product": product,
-		"bindings": []map[string]any{
-			{"serviceName": "new-neighbor", "hosts": []string{"node-2"}, "replicas": 1, "spec": map[string]string{"cpuApply": "500m", "cpuLimit": "1"}},
-		},
-		"parameters": []map[string]any{
-			{"key": "UNRELATED_PARAM", "scope": "environment", "value": "ok"},
-		},
-	}, http.StatusOK)
-
-	histSpec, histExists := queryBindingSpecRow(t, h.DB, h.EnvID, product, "historical-bad")
-	wantHist := map[string]string{"cpuApply": "2500m", "cpuLimit": "1", "legacyFlag": "old"}
-	if !histExists || !maps.Equal(histSpec, wantHist) {
-		t.Fatalf("historical row altered: got %v (exists=%v), want %v", histSpec, histExists, wantHist)
-	}
-	var view site.SitePlanView
-	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/plan?product="+product, nil, http.StatusOK, &view)
-	foundHist := false
-	for _, b := range view.Bindings {
-		if b.ServiceName == "historical-bad" {
-			foundHist = true
-			if !maps.Equal(b.Spec, wantHist) {
-				t.Fatalf("GET /site/plan mutated historical row: got %v, want %v", b.Spec, wantHist)
-			}
-		}
-	}
-	if !foundHist {
-		t.Fatal("GET /site/plan dropped pre-existing historical binding")
-	}
 }
 
 // TestSitePlanSpecPermissionsAndCrossEnvPostgres verifies on PG16:
@@ -580,14 +492,14 @@ func TestSitePlanSpecPermissionsAndCrossEnvPostgres(t *testing.T) {
 		"product": product,
 		"bindings": []map[string]any{
 			{"serviceName": "svc-rbac", "hosts": []string{"h1"}, "replicas": 1,
-				"spec": map[string]string{"cpuApply": "500m", "cpuLimit": "1", "memoryApply": "512Mi", "memoryLimit": "1Gi"}},
+				"spec": map[string]string{"cpu": "500m", "cpuLimit": "1", "memory": "512Mi", "memoryLimit": "1Gi"}},
 		},
 	}
 	badPayload := map[string]any{
 		"product": product,
 		"bindings": []map[string]any{
 			{"serviceName": "svc-rbac-bad", "hosts": []string{"h1"}, "replicas": 1,
-				"spec": map[string]string{"cpuApply": "2500m", "cpuLimit": "1", "memoryApply": "4Gi", "memoryLimit": "2Gi"}},
+				"spec": map[string]string{"cpu": "2500m", "cpuLimit": "1", "memory": "4Gi", "memoryLimit": "2Gi"}},
 		},
 	}
 
@@ -616,7 +528,7 @@ func TestSitePlanSpecPermissionsAndCrossEnvPostgres(t *testing.T) {
 
 	// Authorized operator on envA: bad spec -> 422 (zero write); valid spec -> 200 (isolated to envA).
 	rawBad := doSitePlanPUT(t, opA, h.EnvID, badPayload, http.StatusUnprocessableEntity)
-	assertSitePlanFieldErrors(t, rawBad, "", "bindings[0].spec.cpuApply", "bindings[0].spec.memoryApply")
+	assertSitePlanFieldErrors(t, rawBad, "", "bindings[0].spec.cpu", "bindings[0].spec.memory")
 	if _, exists := queryBindingSpecRow(t, h.DB, h.EnvID, product, "svc-rbac-bad"); exists {
 		t.Fatal("422 must not write svc-rbac-bad in envA")
 	}

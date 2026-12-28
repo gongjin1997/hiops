@@ -31,18 +31,16 @@ func TestSitePlanningValidationAutoHostParamsAndCertificatesPostgres(t *testing.
 		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
 
-	// 1. Missing required DB_PASSWORD -> rejected (422).
-	missingResp := h.DoRaw(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
-		"product":   sampleproduct.ProductCode,
+	// A fresh site may configure resources before filling any product parameters.
+	var draft site.SitePlanView
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"versionId": pv.ID,
-		"parameters": []map[string]any{
-			{"key": "DB_JDBC_URL", "scope": "environment", "value": "jdbc:postgresql://127.0.0.1:5432/demo"},
-			{"key": "DB_USERNAME", "scope": "environment", "value": "hiops"},
+		"bindings": []map[string]any{
+			{"serviceName": "order-api", "hosts": []string{"node-a"}, "replicas": 1, "spec": map[string]string{"cpu": "500m"}},
 		},
-	}, nil)
-	_ = missingResp.Body.Close()
-	if missingResp.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422 for missing required DB_PASSWORD, got HTTP %d", missingResp.StatusCode)
+	}, http.StatusOK, &draft)
+	if len(draft.Bindings) != 1 || draft.Bindings[0].Spec["cpu"] != "500m" || len(draft.ValidationErrors) == 0 {
+		t.Fatalf("expected saved resources and outstanding parameter errors: %+v", draft)
 	}
 
 	// 2. Wrong type for SERVICE_PORT_BASE (int) & DB_JDBC_URL (jdbc) -> rejected (422).

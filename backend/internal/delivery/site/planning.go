@@ -70,57 +70,49 @@ func NewService(opts Options) *Service {
 	}
 }
 
-// ValidateParamValues checks env/service parameter values against a ProductVersion's
-// Manifest v2 parameter definitions (required keys + type constraints).
-func ValidateParamValues(defs []version.ParamDefinition, values map[string]string) []string {
-	fe := validateParamValuesFields(defs, values, nil)
-	if !fe.Any() {
-		return nil
-	}
-	list := fe.List()
-	errs := make([]string, 0, len(list))
-	for _, item := range list {
-		errs = append(errs, item.Message)
-	}
-	return errs
-}
-
-func validateParamValuesFields(defs []version.ParamDefinition, values map[string]string, submittedIdx map[string]int) httpx.FieldErrors {
+// Plans are edited one field at a time. Reject invalid submitted values as a
+// batch and report other problems for the operator and the deployment gate.
+func validateParamValues(defs []version.ParamDefinition, values map[string]string, submittedIdx map[string]int) ([]string, error) {
+	var pending []string
 	var fe httpx.FieldErrors
 	addErr := func(lookupKey, msg string) {
 		if idx, ok := submittedIdx[lookupKey]; ok {
 			fe.Add(fmt.Sprintf("parameters[%d].value", idx), msg)
 			return
 		}
-		fe.Add("parameters", msg)
+		pending = append(pending, msg)
 	}
 	for _, d := range defs {
 		k := paramLookupKey(d.Scope, d.Service, d.Key)
+		name := "环境参数 " + d.Key
+		if d.Scope == "service" {
+			name = d.Service + " 的服务参数 " + d.Key
+		}
 		val, _ := parameterValue(values[k], d)
-		if strings.TrimSpace(val) == "" {
+		v := strings.TrimSpace(val)
+		if v == "" {
 			if d.Required {
-				addErr(k, fmt.Sprintf("缺少必填参数 %s（作用域 %s）", d.Key, d.Scope))
+				addErr(k, "缺少"+name)
 			}
 			continue
 		}
-		v := strings.TrimSpace(val)
 		switch strings.ToLower(strings.TrimSpace(d.Type)) {
 		case "int", "integer":
 			if _, err := strconv.ParseInt(v, 10, 64); err != nil {
-				addErr(k, fmt.Sprintf("参数 %s 类型不符：需要整数（int）", d.Key))
+				addErr(k, name+" 需要填写整数")
 			}
 		case "bool", "boolean":
 			if v != "true" && v != "false" && v != "1" && v != "0" {
-				addErr(k, fmt.Sprintf("参数 %s 类型不符：需要布尔值（bool）", d.Key))
+				addErr(k, name+" 需要填写 true、false、1 或 0")
 			}
 		case "jdbc":
 			lv := strings.ToLower(v)
 			if !strings.HasPrefix(lv, "jdbc:postgresql://") && !strings.HasPrefix(lv, "postgres://") && !strings.HasPrefix(lv, "postgresql://") {
-				addErr(k, fmt.Sprintf("参数 %s 类型不符：需要合法的 PostgreSQL 连接串（jdbc）", d.Key))
+				addErr(k, name+" 需要填写 PostgreSQL 连接串")
 			}
 		}
 	}
-	return fe
+	return pending, fe.Err()
 }
 
 func paramLookupKey(scope, service, key string) string {
@@ -186,28 +178,14 @@ func (s *Service) decryptSecret(owner, raw string) (string, error) {
 	return keyring.OpenCredential(s.CredentialKey, owner, decoded)
 }
 
-// Keep only public resource quantities in the revision history. Custom
-// extension fields, target names and connection details never enter it.
 func resourceRevision(replicas int, spec map[string]string) string {
-	resource := make(map[string]string)
-	for k, v := range spec {
-		if !isKnownSpecResourceKey(k) || strings.TrimSpace(v) == "" {
-			continue
-		}
-		// Older rows can predate the current unit checks.
-		parse := ParseSpecCPU
-		if strings.HasPrefix(k, "memory") {
-			parse = ParseSpecMemory
-		}
-		if _, err := parse(v); err != nil {
-			return ""
-		}
-		resource[k] = v
+	if spec == nil {
+		spec = map[string]string{}
 	}
 	raw, _ := json.Marshal(struct {
 		Replicas int               `json:"replicas"`
 		Spec     map[string]string `json:"spec"`
-	}{replicas, resource})
+	}{replicas, spec})
 	return string(raw)
 }
 
@@ -247,15 +225,6 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 		fe.Add("product", "请填写产品标识或选择目标产品版本")
 	}
 	submittedParamIdx := normalizePlanInputs(envID, &req, &fe)
-	if err := ValidateBindingsSpec(req.Bindings); err != nil {
-		if specFE, ok := httpx.AsFieldErrors(err); ok {
-			for _, item := range specFE.List() {
-				fe.Add(item.Field, item.Message)
-			}
-		} else {
-			return SitePlanView{}, err
-		}
-	}
 	if fe.Any() {
 		return SitePlanView{}, fe.Err()
 	}
@@ -482,9 +451,6 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 	return view, nil
 }
 
-// A non-nil submitted index marks a save. Validate its merged values before
-// committing and build the response from the same rows. A read-only view
-// instead reports validation errors so the operator can correct them.
 func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product, versionID string, pv *version.SitePlanVersion, submitted map[string]int) (SitePlanView, error) {
 	view := SitePlanView{
 		EnvID:              envID,
@@ -556,10 +522,9 @@ FROM delivery_site_param_values WHERE environment_id=$1 AND ($2='' OR product=$2
 	}
 
 	if pv != nil {
-		if submitted == nil {
-			view.ValidationErrors = ValidateParamValues(pv.Parameters, plainForVal)
-		} else if fe := validateParamValuesFields(pv.Parameters, plainForVal, submitted); fe.Any() {
-			return SitePlanView{}, fe.Err()
+		view.ValidationErrors, err = validateParamValues(pv.Parameters, plainForVal, submitted)
+		if err != nil {
+			return SitePlanView{}, err
 		}
 	}
 	if len(decryptErrs) > 0 {

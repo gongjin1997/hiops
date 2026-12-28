@@ -11,6 +11,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"hiops/internal/delivery/version"
 	"hiops/internal/store"
 )
 
@@ -413,53 +414,48 @@ func (s *Service) AcknowledgeExternalEvents(ctx context.Context, envID, targetKe
 	return n, nil
 }
 
-// GetRunningSpecs summarizes running replica count & resource specs per service directly
-// from delivery_live_inventory (driving "规格确认" in P5-03 / P5-19 / P6-04!).
-func (s *Service) GetRunningSpecs(ctx context.Context, envID, product string) ([]map[string]any, error) {
-	items, err := ListInventoryInstances(ctx, s.DB, envID, product, "")
+type RunningSpecItem struct {
+	ServiceName     string            `json:"serviceName" label:"服务名称"`
+	RunningVersion  string            `json:"runningVersion,omitempty" label:"各实例使用相同版本时的版本号"`
+	RunningReplicas int               `json:"runningReplicas" label:"现网实例数"`
+	RunningSpec     map[string]string `json:"runningSpec,omitempty" label:"各实例一致的资源规格"`
+	Mixed           bool              `json:"mixed" label:"不同实例使用了不同的资源规格"`
+}
+
+// GetRunningSpecs reads only service totals and distinct quantities. A rolling
+// release may have several versions or resource configurations for one service.
+func (s *Service) GetRunningSpecs(ctx context.Context, envID, product string) ([]RunningSpecItem, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT service_name,
+ CASE WHEN min(version)=max(version) THEN min(version) ELSE '' END,
+ sum(CASE WHEN target_kind='container' THEN running_replicas ELSE 1 END),
+ jsonb_agg(DISTINCT (running_spec - 'image'))
+ FROM delivery_live_inventory
+ WHERE environment_id=$1 AND ($2='' OR product=$2)
+ GROUP BY service_name ORDER BY service_name`, envID, strings.TrimSpace(product))
 	if err != nil {
 		return nil, err
 	}
-	type agg struct {
-		service  string
-		kind     string
-		version  string
-		replicas int
-		hosts    []string
-		spec     map[string]string
-	}
-	bySvc := map[string]*agg{}
-	var order []string
-	for _, it := range items {
-		a, ok := bySvc[it.ServiceName]
-		if !ok {
-			a = &agg{
-				service: it.ServiceName,
-				kind:    it.TargetKind,
-				version: it.Version,
-				spec:    it.RunningSpec,
+	defer rows.Close()
+	items := []RunningSpecItem{}
+	for rows.Next() {
+		var item RunningSpecItem
+		var raw []byte
+		if err := rows.Scan(&item.ServiceName, &item.RunningVersion, &item.RunningReplicas, &raw); err != nil {
+			return nil, err
+		}
+		var specs []map[string]string
+		if err := json.Unmarshal(raw, &specs); err != nil {
+			return nil, err
+		}
+		item.RunningSpec = specs[0]
+		for _, spec := range specs[1:] {
+			if len(spec) != len(item.RunningSpec) || !version.ResourceSpecMatches(item.RunningSpec, spec) {
+				item.Mixed = true
+				item.RunningSpec = nil
+				break
 			}
-			bySvc[it.ServiceName] = a
-			order = append(order, it.ServiceName)
 		}
-		if it.TargetKind == "container" {
-			a.replicas += it.RunningReplicas
-		} else {
-			a.replicas++
-		}
-		a.hosts = append(a.hosts, it.TargetKey)
+		items = append(items, item)
 	}
-	out := make([]map[string]any, 0, len(order))
-	for _, name := range order {
-		a := bySvc[name]
-		out = append(out, map[string]any{
-			"serviceName":     a.service,
-			"targetKind":      a.kind,
-			"runningVersion":  a.version,
-			"runningReplicas": a.replicas,
-			"runningTargets":  a.hosts,
-			"runningSpec":     a.spec,
-		})
-	}
-	return out, nil
+	return items, rows.Err()
 }

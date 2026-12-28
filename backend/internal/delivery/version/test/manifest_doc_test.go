@@ -1,6 +1,7 @@
 package version_test
 
 import (
+	"encoding/json"
 	"os"
 	"reflect"
 	"regexp"
@@ -29,6 +30,24 @@ func TestManifestFormatDocument(t *testing.T) {
 	if len(manifest.Services) != 2 || len(manifest.Scripts) != 1 || len(manifest.Connections) != 1 {
 		t.Fatalf("the example lost content: %+v", manifest)
 	}
+	for _, tc := range []struct {
+		key, value string
+		ok         bool
+	}{
+		{"cpu", "500m", true}, {"memory", "1024Mi", true}, {"memory", "1Gi", true},
+		{"cpu", "500x", false}, {"cpu", "2", false}, {"cpuApply", "500m", false}, {"memoryRequest", "1Gi", false},
+	} {
+		sample := manifest
+		sample.Services = append([]version.ServiceSpec(nil), manifest.Services...)
+		sample.Services[0].DefaultSpec = map[string]string{tc.key: tc.value, "cpuLimit": "1", "memoryLimit": "1Gi"}
+		raw, err := json.Marshal(sample)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err = version.ParseAndValidateManifestV2(raw, nil, false); (err == nil) != tc.ok {
+			t.Fatalf("defaultSpec %s=%s: %v", tc.key, tc.value, err)
+		}
+	}
 	_, rules, _ := strings.Cut(doc, "<!-- /example:manifest -->")
 	seen := map[reflect.Type]bool{}
 	var check func(reflect.Type)
@@ -54,4 +73,18 @@ func TestManifestFormatDocument(t *testing.T) {
 		}
 	}
 	check(reflect.TypeFor[version.ManifestV2]())
+}
+
+func TestResourceSpecMatchesQuantities(t *testing.T) {
+	planned := map[string]string{"cpu": "0.5", "memory": "1Gi", "cpuLimit": "2", "memoryLimit": "2048Mi"}
+	running := map[string]string{"cpu": "500m", "memory": "1024Mi", "cpuLimit": "2000m", "memoryLimit": "2Gi", "image": "current"}
+	if !version.ResourceSpecMatches(running, planned) {
+		t.Fatal("equivalent values would schedule an unnecessary resize")
+	}
+	for _, v := range []string{"", "0.5000000001", "499m", "wrong"} {
+		running["cpu"] = v
+		if version.ResourceSpecMatches(running, planned) {
+			t.Fatalf("accepted %q", v)
+		}
+	}
 }

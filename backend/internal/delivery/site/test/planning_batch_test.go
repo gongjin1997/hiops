@@ -113,7 +113,7 @@ func TestSitePlanBatchStatementsPostgres(t *testing.T) {
 	}
 	seed.Bindings[0] = initial.Bindings[0]
 	seed.Bindings[0].Replicas = 3
-	seed.Bindings = append(seed.Bindings, site.ServiceBinding{ServiceName: "web", Hosts: []string{"web1", "web2"}, Port: 8081, Spec: map[string]string{"cpuApply": "500m"}}, site.ServiceBinding{ServiceName: "worker", WorkPath: " /tmp/work "})
+	seed.Bindings = append(seed.Bindings, site.ServiceBinding{ServiceName: "web", Hosts: []string{"web1", "web2"}, Port: 8081, Spec: map[string]string{"cpu": "500m"}}, site.ServiceBinding{ServiceName: "worker", WorkPath: " /tmp/work "})
 	seed.Parameters[0].Value = "9090"
 	seed.Parameters = append(seed.Parameters, site.ParamValueInput{Key: "PORT", Scope: "service", Service: "web", Value: "8081"}, site.ParamValueInput{Key: "LOGIN", Sensitive: true, Value: "synthetic-credential"}, site.ParamValueInput{Key: "OMITTED", Sensitive: true})
 	view, err := svc.SaveSitePlan(ctx, h.EnvID, seed, "actor", "operator", "user")
@@ -130,7 +130,7 @@ func TestSitePlanBatchStatementsPostgres(t *testing.T) {
 				t.Error("changed binding lost identity or revision")
 			}
 		case "web":
-			if b.Replicas != 2 || len(b.Hosts) != 2 || b.Port != 8081 || b.Spec["cpuApply"] != "500m" {
+			if b.Replicas != 2 || len(b.Hosts) != 2 || b.Port != 8081 || b.Spec["cpu"] != "500m" {
 				t.Error("batch lost service fields")
 			}
 		case "worker":

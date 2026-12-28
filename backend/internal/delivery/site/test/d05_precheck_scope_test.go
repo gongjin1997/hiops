@@ -162,7 +162,7 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 	}
 	save := func(cpu string, count int) {
 		h.API(http.MethodPut, api+"plan", map[string]any{"product": pv.Product, "versionId": pv.ID, "bindings": []site.ServiceBinding{{
-			ServiceName: "cfg-core", Hosts: []string{h.Agents[0].Name}, Replicas: count, Spec: map[string]string{"cpuApply": cpu, "extension": "omit-from-history"},
+			ServiceName: "cfg-core", Hosts: []string{h.Agents[0].Name}, Replicas: count, Spec: map[string]string{"cpu": cpu},
 		}}}, http.StatusOK, nil)
 	}
 	save("250m", 1)
@@ -192,7 +192,7 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 	if len(hist.Items) != 3 {
 		t.Fatalf("need 3 distinct capacity/spec revisions, got %d", len(hist.Items))
 	}
-	if hist.Items[0].Scope != pv.Product || hist.Items[0].OldValue != hist.Items[1].NewValue || !strings.Contains(hist.Items[0].NewValue, `"replicas":3`) || !strings.Contains(hist.Items[0].NewValue, "250m") || strings.Contains(hist.Items[0].NewValue, "omit-from-history") {
+	if hist.Items[0].Scope != pv.Product || hist.Items[0].OldValue != hist.Items[1].NewValue || !strings.Contains(hist.Items[0].NewValue, `"replicas":3`) || !strings.Contains(hist.Items[0].NewValue, `"cpu":"250m"`) {
 		t.Fatal("unexpected specification history")
 	}
 }

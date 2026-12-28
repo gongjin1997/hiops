@@ -375,23 +375,17 @@ func injectContainerResources(c map[string]any, planSpec map[string]string) {
 		lims = map[string]any{}
 		res["limits"] = lims
 	}
-	if cpu := strings.TrimSpace(planSpec["cpu"]); cpu != "" {
-		reqs["cpu"] = cpu
-		if lims["cpu"] == nil || strings.TrimSpace(planSpec["cpuLimit"]) == "" {
-			lims["cpu"] = cpu
+	for _, key := range []string{"cpu", "memory"} {
+		request, limit := planSpec[key], planSpec[key+"Limit"]
+		if request != "" {
+			reqs[key] = request
+			if limit == "" {
+				limit = request
+			}
 		}
-	}
-	if mem := strings.TrimSpace(planSpec["memory"]); mem != "" {
-		reqs["memory"] = mem
-		if lims["memory"] == nil || strings.TrimSpace(planSpec["memoryLimit"]) == "" {
-			lims["memory"] = mem
+		if limit != "" {
+			lims[key] = limit
 		}
-	}
-	if cpuLim := strings.TrimSpace(planSpec["cpuLimit"]); cpuLim != "" {
-		lims["cpu"] = cpuLim
-	}
-	if memLim := strings.TrimSpace(planSpec["memoryLimit"]); memLim != "" {
-		lims["memory"] = memLim
 	}
 }
 

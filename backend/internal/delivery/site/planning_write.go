@@ -94,7 +94,7 @@ func (w *planWrite) writeBindingsTx(ctx context.Context, tx *sql.Tx, versionID s
 		} else {
 			b.ID = store.UID()
 		}
-		if next := resourceRevision(b.Replicas, b.Spec); next != "" && next != previous {
+		if next := resourceRevision(b.Replicas, b.Spec); next != previous {
 			w.history = append(w.history, parameter.ParamHistoryItem{Category: "spec", Scope: w.product, ServiceName: b.ServiceName, ParamKey: "工程规格与容量", Action: action, OldValue: previous, NewValue: next, Description: versionID})
 		}
 	}

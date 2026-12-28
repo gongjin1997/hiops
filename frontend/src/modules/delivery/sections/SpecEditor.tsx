@@ -16,7 +16,7 @@ import {
   type SpecValues,
 } from '../specFields'
 import L from '../planMessages.json'
-import { Form, FormDrawer, Input, Notice, NumberInput, Select, useConfirm } from '@/kit'
+import { Form, FormDrawer, Input, Notice, NumberInput, Select } from '@/kit'
 
 const P = msg.delivery.params
 const cpu = [
@@ -52,9 +52,6 @@ export function SpecEditor({
     !Object.keys(current?.spec ?? {}).length && !!Object.keys(defaults ?? {}).length
   const original = (useDefaults ? defaults : current?.spec) ?? {}
   const initial = readSpec(original)
-  const invalidInput = quantities.some(
-    (f) => initial[f.name] == null && f.keys.some((k) => original[k]?.trim()),
-  )
   const count = current?.replicas || draft.defaultReplicas || 1
   const [form] = Form.useForm<SpecValues & { replicas: number }>()
   const [revision, setRevision] = useState('')
@@ -69,7 +66,6 @@ export function SpecEditor({
       : ''
   const [dirty, setDirty] = useState(false)
   const [error, setError] = useState('')
-  const confirm = useConfirm()
   const locked = useRef(false)
   const save = useAction(
     (binding: ServiceBinding) => saveSitePlan(env, { product, versionId, bindings: [binding] }),
@@ -95,9 +91,9 @@ export function SpecEditor({
     const first = quantities.find((f) => errors[f.name]?.length)
     setFirstIssue(first && { name: first.name })
   }
-  const submit = async () => {
+  const submit = () => {
     if (locked.current || stale) return
-    const { spec, errors, clear, changed } = writeSpec(original, form.getFieldsValue())
+    const { spec, errors, changed } = writeSpec(original, form.getFieldsValue())
     if (Object.keys(errors).length) {
       report(errors)
       return
@@ -112,18 +108,6 @@ export function SpecEditor({
       return
     }
     locked.current = true
-    if (
-      clear.length &&
-      !(await confirm({
-        title: L.clearTitle,
-        content: L.clearInfo + ' ' + clear.join(msg.common.listSep),
-        okText: L.clearConfirm,
-        warning: true,
-      }))
-    ) {
-      locked.current = false
-      return
-    }
     report({})
     save.mutate(
       {
@@ -159,7 +143,8 @@ export function SpecEditor({
       dirty={dirty}
       error={stale ? L.stale : error}
       onClose={close}
-      onSubmit={() => void submit()}
+      onSubmit={submit}
+      submitDisabled={stale}
     >
       <Form
         form={form}
@@ -220,7 +205,6 @@ export function SpecEditor({
             <NumberInput min={1} max={256} clampOnBlur={false} />
           </Form.Item>
           {quota && <Notice>{L.total + msg.common.titleSep + quota}</Notice>}
-          {invalidInput && <Notice type="warning">{L.invalidStored}</Notice>}
           {useDefaults && !revision && <Notice>{L.defaults}</Notice>}
           {quantities.map((f) => {
             const mem = f.initial === 'Gi'
@@ -232,7 +216,7 @@ export function SpecEditor({
                       inputMode="decimal"
                       autoComplete="off"
                       aria-label={f.label}
-                      onEnter={() => void submit()}
+                      onEnter={submit}
                     />
                   </Form.Item>
                   <div className={mem ? 'w-[6.5rem]' : 'w-[7.5rem]'}>

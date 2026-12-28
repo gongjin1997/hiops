@@ -309,7 +309,7 @@ spec:
 			{"scope": "service", "service": "all12", "key": "ALL12_SECRET", "value": "all12-secret-value-99", "sensitive": true},
 		},
 		"bindings": []map[string]any{
-			{"serviceName": "all12", "replicas": 3, "spec": map[string]string{"cpu": "600m", "memory": "768Mi"}},
+			{"serviceName": "all12", "replicas": 3, "spec": map[string]string{"cpu": "600m", "memory": "768Mi", "cpuLimit": "2", "memoryLimit": "1Gi"}},
 		},
 	}, http.StatusOK, nil)
 	adoptLatestPendingManifest(t, h, envID, "all12")
@@ -368,7 +368,8 @@ spec:
 	dep, _ := fakeK8s.currentObject("Deployment", "all12-ns", "all12-deploy")
 	rawDep, _ := json.Marshal(dep)
 	wantImg := "harbor.p520.local/apps/all12:2.0.0@sha256:" + imgDigest
-	if !strings.Contains(string(rawDep), wantImg) || !strings.Contains(string(rawDep), `"replicas":3`) || !strings.Contains(string(rawDep), `"cpu":"600m"`) || !strings.Contains(string(rawDep), `"memory":"768Mi"`) {
+	if !strings.Contains(string(rawDep), wantImg) || !strings.Contains(string(rawDep), `"replicas":3`) || !strings.Contains(string(rawDep), `"requests":{"cpu":"600m","memory":"768Mi"}`) ||
+		!strings.Contains(string(rawDep), `"limits":{"cpu":"2","memory":"1Gi"}`) {
 		t.Fatalf("P5-20 #4c: expected rewritten digest image %s, replicas=3 and spec 600m/768Mi; got %s", wantImg, string(rawDep))
 	}
 	var planDigest, liveDigest string

@@ -74,3 +74,32 @@ func BenchmarkInventoryHistoryPostgres(b *testing.B) {
 		})
 	}
 }
+
+func TestRunningSpecsMixedPostgres(t *testing.T) {
+	s := inventoryWithHistory(t, 0)
+	ctx := t.Context()
+	if _, err := s.DB.ExecContext(ctx, `UPDATE delivery_live_inventory
+ SET version='1.2', running_spec='{"cpu":"500m","memory":"1Gi"}', running_replicas=7;
+ UPDATE delivery_live_inventory SET version='1.3',running_spec='{"cpu":"0.5","memory":"1024Mi","image":"web-b"}'
+ WHERE target_key='host-2';
+ INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key,target_kind,running_replicas,running_spec)
+ VALUES ('env','sample','cache','deploy-1','container',3,'{"cpu":"500m"}'),
+        ('env','sample','cache','deploy-2','container',4,'{"cpu":"501m"}'),
+        ('other','sample','db','db-1','container',99,'{}')`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.GetRunningSpecs(ctx, "env", "sample")
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("rows=%+v, err=%v", rows, err)
+	}
+	app, cache, db := rows[0], rows[1], rows[2]
+	if app.ServiceName != "app" || app.Mixed || app.RunningVersion != "" || app.RunningReplicas != 2 || len(app.RunningSpec) != 2 || app.RunningSpec["image"] != "" {
+		t.Fatalf("same quantities, different versions: %+v", app)
+	}
+	if cache.ServiceName != "cache" || !cache.Mixed || cache.RunningReplicas != 7 || cache.RunningSpec != nil {
+		t.Fatalf("mixed specs: %+v", cache)
+	}
+	if db.ServiceName != "db" || db.RunningReplicas != 1 || db.RunningVersion != "1.2" || db.RunningSpec["cpu"] != "500m" {
+		t.Fatalf("db: %+v", db)
+	}
+}

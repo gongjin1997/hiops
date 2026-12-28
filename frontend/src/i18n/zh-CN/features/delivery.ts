@@ -644,7 +644,7 @@ export const delivery = {
     workPath: '工作目录',
     spec: '规格',
     saved: '已保存',
-    validation: '下列问题需要先处理',
+    validation: '可分次保存，请在部署前补齐或修正参数',
     paramCols: {
       key: '参数',
       service: '服务',
@@ -670,6 +670,7 @@ export const delivery = {
     search: '搜索参数',
     services: '服务',
     specCols: { service: '服务', planned: '本次规格', running: '运行中' },
+    instances: (count: number) => `${count} 个实例`,
     specCpuApply: 'CPU 申请',
     specCpuLimit: 'CPU 限制',
     specMemApply: '内存申请',

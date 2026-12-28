@@ -288,6 +288,11 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if s.Name == "" {
 			return ManifestV2{}, "", false, fmt.Errorf("services[%d] 缺少服务名", i)
 		}
+		var resourceErrors httpx.FieldErrors
+		ValidateResourceSpec(s.DefaultSpec, "defaultSpec", &resourceErrors)
+		if err := resourceErrors.Err(); err != nil {
+			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 的默认规格无效，%w", s.Name, err)
+		}
 		if svcNames[s.Name] {
 			return ManifestV2{}, "", false, fmt.Errorf("服务名重复: %s", s.Name)
 		}

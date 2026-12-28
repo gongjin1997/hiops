@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
@@ -92,16 +94,24 @@ func TestSitePlanG05FieldErrorsPostgres(t *testing.T) {
 		}
 	}
 
-	// 4. Omitted required parameter maps to parameters field.
-	f4 := decodeG05Fields(t, h.DoRaw(http.MethodPut, url, map[string]any{
-		"product":   sampleproduct.ProductCode,
+	// Save a single valid field. None of the previous batch may leak into this plan.
+	var draft site.SitePlanView
+	h.API(http.MethodPut, url, map[string]any{
 		"versionId": pv.ID,
 		"parameters": []map[string]any{
-			{"key": "DB_JDBC_URL", "scope": "environment", "value": "jdbc:postgresql://127.0.0.1:5432/demo"},
-			{"key": "DB_USERNAME", "scope": "environment", "value": "hiops"},
+			{"key": "DB_USERNAME", "scope": "environment", "value": "operator"},
 		},
-	}, nil), http.StatusUnprocessableEntity)
-	if f4["parameters"] == "" {
-		t.Fatalf("expected parameters field error for omitted required key, got %+v", f4)
+	}, http.StatusOK, &draft)
+	if len(draft.Parameters) != 1 || draft.Parameters[0].Value != "operator" || !strings.Contains(strings.Join(draft.ValidationErrors, " "), "DB_PASSWORD") {
+		t.Fatalf("expected one saved field and a password reminder: %+v", draft)
 	}
+
+	var run site.PrecheckRun
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": pv.ID}, http.StatusCreated, &run)
+	for _, item := range run.Items {
+		if item.Category == "params_valid" && item.Status == site.PrecheckFailed && !run.GateSatisfied && strings.Contains(item.Message, "DB_PASSWORD") {
+			return
+		}
+	}
+	t.Fatalf("incomplete plan must fail parameter precheck: %+v", run)
 }

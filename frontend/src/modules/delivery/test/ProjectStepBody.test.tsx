@@ -253,7 +253,7 @@ describe('交付工程计划项', () => {
       project([
         item('demo-plan', {
           replicas: 3,
-          spec: { cpuApply: '375m', memoryLimit: '2Gi' },
+          spec: { cpu: '375m', memoryLimit: '2Gi' },
           toVersion: '7.11.1',
         }),
       ]),

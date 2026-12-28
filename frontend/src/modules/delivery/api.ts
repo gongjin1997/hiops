@@ -11,6 +11,7 @@ import type {
   ParamDefinition,
   ParamSuggestion,
   ProjectSummary,
+  RunningSpecItem,
   ServiceRolloutSummary,
   UpdateProjectConfigRequest,
   VersionScriptsView,
@@ -796,14 +797,6 @@ export interface LiveInventoryEntry {
   recentExternalEvents?: InventoryExternalEvent[]
 }
 
-export interface RunningSpecItem {
-  serviceName: string
-  targetKey: string
-  version: string
-  runningReplicas: number
-  runningSpec?: Record<string, string>
-}
-
 export const useSitePlan = (env: string, product: string, versionId: string, enabled = true) =>
   useQuery({
     queryKey: deliveryKeys.sitePlan(env, product, versionId),
@@ -1050,8 +1043,9 @@ export const useLiveInventory = (env: string, product = '', serviceName = '', en
 export const useRunningSpecs = (env: string, product: string, enabled = true) =>
   useQuery({
     queryKey: deliveryKeys.runningSpecs(env, product),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.get<{ items: RunningSpecItem[] }>(envApi(env, '/site/inventory/running-specs'), {
+        signal,
         query: { product },
       }),
     select: (d) => itemsOf(d),

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
 )
 
@@ -32,6 +33,7 @@ func normalizePlanInputs(envID string, req *SavePlanRequest, fe *httpx.FieldErro
 		} else {
 			bindings[b.ServiceName] = i
 		}
+		version.ValidateResourceSpec(b.Spec, prefix+"spec", fe)
 		if b.Replicas <= 0 {
 			b.Replicas = max(1, len(b.Hosts))
 		}

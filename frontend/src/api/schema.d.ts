@@ -3427,6 +3427,14 @@ export interface RunPrecheckRequest {
   versionId: string;
 }
 
+export interface RunningSpecItem {
+  mixed: boolean;
+  runningReplicas: number;
+  runningSpec?: Record<string, unknown>;
+  runningVersion?: string;
+  serviceName: string;
+}
+
 export interface RuntimeSettingsInput {
   externalUrl?: string;
 }

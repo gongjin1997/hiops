@@ -23,6 +23,7 @@ function mount(
   options: {
     tab?: 'plan' | 'environment' | 'service' | 'spec' | 'certs'
     grants?: string[]
+    validationErrors?: string[]
     withVersion?: boolean
     withCustomParams?: boolean
   } = {},
@@ -56,6 +57,7 @@ function mount(
       versionId: 'pv-1',
       bindings: [],
       parameters: [],
+      validationErrors: options.validationErrors,
       certificates: [],
     })
     qc.setQueryData(groupListKey(e), [])
@@ -184,8 +186,32 @@ afterEach(() => {
 })
 
 describe('工程参数的部署规划与服务候选', () => {
-  it('仅调规格沿用版本默认实例数', async () => {
-    const { writes } = mount({ tab: 'spec' })
+  it('现网使用与规划相同的字段名称，多实例规格不一致时不展示单例值', async () => {
+    const { qc } = mount({ tab: 'spec' })
+    await screen.findByText('order-api')
+    await waitFor(() =>
+      expect(qc.isFetching({ queryKey: deliveryKeys.runningSpecs('lab', 'erp') })).toBe(0),
+    )
+    act(() => {
+      qc.setQueryData(deliveryKeys.runningSpecs('lab', 'erp'), {
+        items: [
+          {
+            serviceName: 'order-api',
+            runningReplicas: 2,
+            mixed: false,
+            runningSpec: { cpu: '500m', memory: '1Gi' },
+          },
+          { serviceName: 'auth-svc', runningReplicas: 7, mixed: true },
+        ],
+      })
+    })
+    expect(await screen.findByText('2 个实例 · CPU 申请 500m · 内存申请 1Gi')).toBeTruthy()
+    expect(screen.getByText('7 个实例 · 各实例规格不同')).toBeTruthy()
+  })
+
+  it('允许先改规格，提示未填参数并沿用版本默认实例数', async () => {
+    const { writes } = mount({ tab: 'spec', validationErrors: ['缺少环境参数 DB_PASSWORD'] })
+    await screen.findByText(/可分次保存.*DB_PASSWORD/)
     const row = (await screen.findByText('order-api')).closest('tr')!
     fireEvent.click(within(row).getByRole('button', { name: P.editSpec }))
     const dialog = await screen.findByRole('dialog')
@@ -201,7 +227,7 @@ describe('工程参数的部署规划与服务候选', () => {
         {
           serviceName: 'order-api',
           replicas: 2,
-          spec: { cpuApply: '375m' },
+          spec: { cpu: '375m' },
         },
       ],
     })

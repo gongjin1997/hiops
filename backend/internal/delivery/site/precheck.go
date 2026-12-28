@@ -85,7 +85,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	}
 
 	// 1. Parameter completeness & type check.
-	if problems := ValidateParamValues(pv.Parameters, plan.params); len(problems) > 0 {
+	if problems, _ := validateParamValues(pv.Parameters, plan.params, nil); len(problems) > 0 {
 		addItem("params_valid", "", "", "参数定义与取值校验", PrecheckFailed,
 			strings.Join(problems, "；"), map[string]any{"errors": problems})
 	} else {
@@ -460,10 +460,9 @@ func (s *Service) ReviewProjectInputs(ctx context.Context, tx *sql.Tx, envID, pr
 	if err != nil {
 		return false, "", []httpx.GateViolation{{Gate: "params", Code: "params_unavailable", Message: err.Error()}}
 	}
-	fields := validateParamValuesFields(v.Parameters, values, nil)
-	valid := !fields.Any()
+	problems, _ := validateParamValues(v.Parameters, values, nil)
 	digest, issues := s.approvedPrecheckParams(ctx, tx, envID, versionID, services, values)
-	return valid, digest, issues
+	return len(problems) == 0, digest, issues
 }
 
 func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID, versionID string, services []string, params map[string]string) (string, []httpx.GateViolation) {
