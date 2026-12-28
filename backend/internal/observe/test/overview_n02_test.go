@@ -15,17 +15,11 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-type n02Page struct {
-	Items                []executions.ExecutionRecordView
-	Total, Limit, Offset int
-	CountsByType         map[string]int
-}
-
-func n02List(t *testing.T, h *sampleproduct.ClusterHarness, env, query string) n02Page {
+func n02List(t *testing.T, h *sampleproduct.ClusterHarness, env, query string) executions.ExecutionRecordPage {
 	t.Helper()
 	res := h.DoRaw(http.MethodGet, "/api/v1/environments/"+env+"/executions?"+query, nil, nil)
 	defer res.Body.Close()
-	var p n02Page
+	var p executions.ExecutionRecordPage
 	if res.StatusCode != 200 {
 		t.Fatalf("list %s returned %d", query, res.StatusCode)
 	}
@@ -42,7 +36,7 @@ func n02List(t *testing.T, h *sampleproduct.ClusterHarness, env, query string) n
 	return p
 }
 
-func n02IDs(t *testing.T, p n02Page, want ...string) {
+func n02IDs(t *testing.T, p executions.ExecutionRecordPage, want ...string) {
 	t.Helper()
 	got := make([]string, 0, len(p.Items))
 	for _, row := range p.Items {
@@ -197,13 +191,30 @@ SELECT 'job-'||lpad(n::text,4,'0'),'bulk','app','runscript','fail','{}','initial
 		}
 	})
 
+	t.Run("SelectedSources", func(t *testing.T) {
+		env, _ := u01CreateEnv(t, h, "n02-selected")
+		u01SeedExecRun(t, h.DB, env, "verify", execution.KindDeliveryVerify, "project", "failed", at)
+		u01SeedExecRun(t, h.DB, env, "plan", execution.KindDeliveryPlan, "project", "succeeded", at)
+		u01SeedExecRun(t, h.DB, env, "container", execution.KindContainerDeploy, "", "succeeded", at)
+		u01SeedExecRun(t, h.DB, env, "custom", "service_check", "", "failed", at)
+		u01SeedRelease(t, h.DB, env, "manual-rel", "failed", "", at)
+		n02IDs(t, n02List(t, h, env, "type=delivery_plan"), "plan", "verify")
+		n02IDs(t, n02List(t, h, env, "type=ops_job,release"), "custom", "manual-rel")
+		n02IDs(t, n02List(t, h, env, "type=deploy_stack,delivery_plan&status=succeeded"), "container", "plan")
+	})
+
 	t.Run("SourceReadErrors", func(t *testing.T) {
 		env, db := u01CreateEnv(t, h, "n02-errors")
 		path := "/api/v1/environments/" + env + "/executions?status=failed"
 		u01Exec(t, h.DB, `ALTER TABLE observe_check_runs RENAME COLUMN trigger_type TO unavailable`)
 		res := h.DoRaw("GET", path, nil, nil)
 		res.Body.Close()
+		filtered := h.DoRaw("GET", path+"&type=release", nil, nil)
+		filtered.Body.Close()
 		u01Exec(t, h.DB, `ALTER TABLE observe_check_runs RENAME COLUMN unavailable TO trigger_type`)
+		if filtered.StatusCode != 200 {
+			t.Errorf("发布查询不应读取服务检查，实际 HTTP %d", filtered.StatusCode)
+		}
 		if res.StatusCode != 500 {
 			t.Errorf("check read error got HTTP %d", res.StatusCode)
 		}

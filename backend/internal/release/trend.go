@@ -5,6 +5,8 @@ import (
 	"database/sql"
 
 	"hiops/internal/execution"
+
+	"github.com/lib/pq"
 )
 
 // OverviewCountsTx 保留所有发布的总数和活动数，包含编排下发的发布。
@@ -23,7 +25,8 @@ func VisitReleasesTx(ctx context.Context, tx *sql.Tx, w execution.TrendWindow, v
  CASE WHEN status IN ('succeeded','failed','cancelled') THEN updated_at END,
  name,application || COALESCE('@'||NULLIF(artifact_version,''),''),requested_by,operation
  FROM release_records WHERE environment_id=$1
- AND created_at>=$2 AND created_at<$3 AND ($4 OR flow_run_id IS NULL)`, w.EnvID, w.From, w.Until, w.IncludeFlowReleases)
+ AND created_at>=$2 AND created_at<$3
+ AND (($4::text[] IS NULL AND flow_run_id IS NULL) OR id=ANY($4))`, w.EnvID, w.From, w.Until, pq.Array(w.HostIDs))
 	if err != nil {
 		return err
 	}

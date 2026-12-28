@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"hiops/internal/execution"
+
+	"github.com/lib/pq"
 )
 
 // VisitStandaloneJobsTx counts direct jobs. The parent run or service check
@@ -13,8 +15,8 @@ import (
 func VisitStandaloneJobsTx(ctx context.Context, tx *sql.Tx, w execution.TrendWindow, visit func(execution.TrendRecord)) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id,started_at,status,finished_at,name,concat_ws('/',NULLIF(app_id,''),kind),requester,kind
  FROM ops_jobs WHERE run_id IS NULL AND NOT starts_with(fingerprint,$3)
- AND started_at >= $1 AND started_at < $2`,
-		w.From, w.Until, ServiceCheckFingerprintPrefix)
+ AND started_at >= $1 AND started_at < $2 AND ($4::text[] IS NULL OR id=ANY($4))`,
+		w.From, w.Until, ServiceCheckFingerprintPrefix, pq.Array(w.HostIDs))
 	if err != nil {
 		return err
 	}

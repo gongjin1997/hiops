@@ -6,10 +6,9 @@ import (
 	"errors"
 )
 
-// hostRuns returns source-qualified record IDs. Native jobs, releases, stacks
-// and execution runs have independent ID spaces, even in one environment.
-func (s TrendService) hostRuns(ctx context.Context, tx *sql.Tx, env, asset string) (map[recordRef]bool, bool, error) {
-	ids := map[recordRef]bool{}
+// 按来源保留主机实际执行过的编号，避免同名作业、发布、内核运行互相命中。
+func (s TrendService) hostRuns(ctx context.Context, tx *sql.Tx, env, asset string) (map[string][]string, bool, error) {
+	ids := map[string][]string{}
 	err := s.InEnvironment(ctx, tx, env, func() error {
 		var name, address string
 		if err := tx.QueryRowContext(ctx, `SELECT name,address FROM cmdb_hosts WHERE id=$1 AND deleted_at IS NULL`, asset).Scan(&name, &address); err != nil {
@@ -21,11 +20,11 @@ func (s TrendService) hostRuns(ctx context.Context, tx *sql.Tx, env, asset strin
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var ref recordRef
-			if err = rows.Scan(&ref.kind, &ref.id); err != nil {
+			var source, id string
+			if err = rows.Scan(&source, &id); err != nil {
 				return err
 			}
-			ids[ref] = true
+			ids[source] = append(ids[source], id)
 		}
 		return rows.Err()
 	})

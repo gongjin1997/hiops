@@ -175,16 +175,17 @@ func (s Service) RegisterRoutes(m *http.ServeMux) {
 // execution. DetailPath breaks ties between distinct sources with the same ID.
 type executionPage []ExecutionRecordView
 
-func (p executionPage) Len() int      { return len(p) }
-func (p executionPage) Swap(i, j int) { p[i], p[j] = p[j], p[i] }
-func (p executionPage) Less(i, j int) bool {
-	if !p[i].StartedAt.Equal(p[j].StartedAt) {
-		return p[i].StartedAt.Before(p[j].StartedAt)
+func (p executionPage) Len() int           { return len(p) }
+func (p executionPage) Swap(i, j int)      { p[i], p[j] = p[j], p[i] }
+func (p executionPage) Less(i, j int) bool { return earlier(p[i], p[j]) }
+func earlier(a, b ExecutionRecordView) bool {
+	if !a.StartedAt.Equal(b.StartedAt) {
+		return a.StartedAt.Before(b.StartedAt)
 	}
-	if p[i].ID != p[j].ID {
-		return p[i].ID < p[j].ID
+	if a.ID != b.ID {
+		return a.ID < b.ID
 	}
-	return p[i].DetailPath < p[j].DetailPath
+	return a.DetailPath < b.DetailPath
 }
 func (p *executionPage) Push(value any) { *p = append(*p, value.(ExecutionRecordView)) }
 func (p *executionPage) Pop() any {
@@ -276,18 +277,16 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	var onHost map[recordRef]bool
+	selection := recordSelection{types: selectedTypes}
 	if host != "" {
 		var found bool
-		if onHost, found, err = s.Trends.hostRuns(ctx, tx, project, host); err != nil {
+		if selection.host, found, err = s.Trends.hostRuns(ctx, tx, project, host); err != nil {
 			httpx.ReadError(w, r, err)
 			return
 		} else if !found {
 			httpx.Fail(w, http.StatusNotFound, "主机不存在或已被删除")
 			return
 		}
-		// 编排里的发布平时并在编排那一条里；按主机查时要列出真正在这台主机上做的那次发布
-		window.IncludeFlowReleases = true
 	}
 
 	filtered := make(executionPage, 0, limit)
@@ -296,8 +295,8 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	for typ := range validExecutionTypes {
 		countsByType[typ] = 0
 	}
-	err = s.Trends.visitIndependent(ctx, tx, window, onHost, func(it ExecutionRecordView) {
-		if selectedTypes != nil && !selectedTypes[it.Type] || selectedStatuses != nil && !selectedStatuses[it.Status] {
+	err = s.Trends.visitIndependent(ctx, tx, window, selection, func(it ExecutionRecordView) {
+		if selectedStatuses != nil && !selectedStatuses[it.Status] {
 			return
 		}
 		if !containsText(objectFilter, it.ID, it.Name, it.Object) || !containsText(keyword, it.ID, it.Name, it.Object, it.Actor, it.Summary) {
@@ -305,10 +304,12 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 		}
 		countsByType[it.Type]++
 		total++
-		heap.Push(&filtered, it)
-		// Subtract to avoid overflowing for an extremely large offset.
-		if len(filtered)-offset > limit {
-			heap.Pop(&filtered)
+		// 满页后只替换旧记录，避免每行都分配一次入堆和出堆对象。用减法防止偏移量溢出。
+		if len(filtered)-offset < limit {
+			heap.Push(&filtered, it)
+		} else if earlier(filtered[0], it) {
+			filtered[0] = it
+			heap.Fix(&filtered, 0)
 		}
 	})
 	if err != nil {
@@ -326,21 +327,6 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, ExecutionRecordPage{
 		Items: page, Total: total, Limit: limit, Offset: offset, CountsByType: countsByType,
 	})
-}
-
-func mapKernelKindToExecType(kind string) string {
-	switch kind {
-	case execution.KindTemplate, execution.KindContainerDeploy:
-		return ExecTypeDeployStack
-	case execution.KindDeliveryPlan:
-		return ExecTypeDeliveryPlan
-	case execution.KindRelease:
-		return ExecTypeRelease
-	case execution.KindWorkflow:
-		return ExecTypeWorkflowRun
-	default:
-		return ExecTypeOpsJob
-	}
 }
 
 func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Request) {

@@ -35,7 +35,19 @@ type Overview struct {
 	Days                        []Day
 }
 
-type recordRef struct{ kind, id string }
+type recordSelection struct {
+	types map[string]bool
+	host  map[string][]string
+}
+
+func (q recordSelection) includes(typ string) bool { return q.types == nil || q.types[typ] }
+func (q recordSelection) has(source string) bool   { return q.host == nil || len(q.host[source]) != 0 }
+
+var kernelTypes = map[string]string{
+	execution.KindTemplate: ExecTypeDeployStack, execution.KindContainerDeploy: ExecTypeDeployStack,
+	execution.KindDeliveryPlan: ExecTypeDeliveryPlan, execution.KindDeliveryVerify: ExecTypeDeliveryPlan,
+	execution.KindRelease: ExecTypeRelease, execution.KindWorkflow: ExecTypeWorkflowRun,
+}
 
 // OverviewTx aggregates complete runs, without the detail list's pagination.
 // An explicit link wins over a coincident ID, name, application or source_ref.
@@ -54,7 +66,7 @@ func (s TrendService) OverviewTx(ctx context.Context, tx *sql.Tx, envID string, 
 		out.Days[i].Day = date
 		byDate[date] = &out.Days[i]
 	}
-	err := s.visitIndependent(ctx, tx, w, nil, func(row ExecutionRecordView) {
+	err := s.visitIndependent(ctx, tx, w, recordSelection{}, func(row ExecutionRecordView) {
 		day := byDate[row.StartedAt.In(loc).Format(time.DateOnly)]
 		if day == nil {
 			return
@@ -86,30 +98,23 @@ func (s TrendService) OverviewTx(ctx context.Context, tx *sql.Tx, envID string, 
 }
 
 // visitIndependent is the single selection path for the overview and list.
-func (s TrendService) visitIndependent(ctx context.Context, tx *sql.Tx, w execution.TrendWindow, onHost map[recordRef]bool, visit func(ExecutionRecordView)) error {
+func (s TrendService) visitIndependent(ctx context.Context, tx *sql.Tx, w execution.TrendWindow, q recordSelection, visit func(ExecutionRecordView)) error {
 	if w.EnvID == "" || s.InEnvironment == nil || s.Jobs == nil || s.Checks == nil {
 		return errors.New("执行记录查询未配置或环境为空")
 	}
 	base := "/api/v1/environments/" + url.PathEscape(w.EnvID)
 	emit := func(r execution.TrendRecord, typ, route string) {
-		if onHost != nil {
-			source := typ
-			switch route {
-			case "/executions/":
-				source = "kernel"
-			case "/check-runs/":
-				source = "check"
-			}
-			if !onHost[recordRef{source, r.ID}] {
-				return
-			}
-		}
 		row := ExecutionRecordView{ID: r.ID, Type: typ, Status: NormalizeExecutionStatus(r.Status), StartedAt: r.StartedAt.UTC()}
 		if w.WithDetails {
 			row.Name, row.Object, row.Actor, row.Summary = r.Name, r.Object, r.Actor, r.Summary
 			row.TypeLabel = validExecutionTypes[typ]
-			if route == "/check-runs/" {
+			switch {
+			case route == "/check-runs/":
 				row.TypeLabel = "服务检查"
+			case r.Kind == execution.KindDeliveryVerify:
+				row.TypeLabel = "交付调测"
+			case r.Kind == execution.KindContainerDeploy:
+				row.TypeLabel = "容器部署"
 			}
 			if route == "" {
 				route = "/executions/" + typ + "/"
@@ -122,19 +127,47 @@ func (s TrendService) visitIndependent(ctx context.Context, tx *sql.Tx, w execut
 		}
 		visit(row)
 	}
-	if err := s.Checks(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeOpsJob, "/check-runs/") }); err != nil {
-		return err
+	if q.includes(ExecTypeOpsJob) && q.host == nil {
+		if err := s.Checks(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeOpsJob, "/check-runs/") }); err != nil {
+			return err
+		}
 	}
-	if err := s.InEnvironment(ctx, tx, w.EnvID, func() error {
-		return s.Jobs(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeOpsJob, "") })
-	}); err != nil {
-		return err
+	if q.includes(ExecTypeOpsJob) && q.has(ExecTypeOpsJob) {
+		w.HostIDs = q.host[ExecTypeOpsJob]
+		if err := s.InEnvironment(ctx, tx, w.EnvID, func() error {
+			return s.Jobs(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeOpsJob, "") })
+		}); err != nil {
+			return err
+		}
 	}
-	if err := flow.VisitRunsTx(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeWorkflowRun, "") }); err != nil {
-		return err
+	if q.includes(ExecTypeWorkflowRun) && q.host == nil {
+		if err := flow.VisitRunsTx(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeWorkflowRun, "") }); err != nil {
+			return err
+		}
 	}
-	if err := execution.VisitRunsTx(ctx, tx, w, func(r execution.TrendRecord) { emit(r, mapKernelKindToExecType(r.Kind), "/executions/") }); err != nil {
-		return err
+	if q.has("kernel") {
+		// 普通作业还包括自定义运行。选了作业时，只排除未选中的专用类型。
+		exclude := q.includes(ExecTypeOpsJob)
+		var kinds []string
+		for kind, typ := range kernelTypes {
+			if q.includes(typ) != exclude {
+				kinds = append(kinds, kind)
+			}
+		}
+		w.HostIDs = q.host["kernel"]
+		if err := execution.VisitRunsTx(ctx, tx, w, kinds, exclude, func(r execution.TrendRecord) {
+			typ := kernelTypes[r.Kind]
+			if typ == "" {
+				typ = ExecTypeOpsJob
+			}
+			emit(r, typ, "/executions/")
+		}); err != nil {
+			return err
+		}
 	}
-	return release.VisitReleasesTx(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeRelease, "/releases/") })
+	if q.includes(ExecTypeRelease) && q.has(ExecTypeRelease) {
+		w.HostIDs = q.host[ExecTypeRelease]
+		return release.VisitReleasesTx(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeRelease, "/releases/") })
+	}
+	return nil
 }
