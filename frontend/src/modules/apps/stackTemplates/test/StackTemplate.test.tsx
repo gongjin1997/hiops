@@ -193,16 +193,15 @@ it.each(['End %_Note', 'bUiLd.TaIl'])('搜索 %s 只走分页，取消不改深�
   expect(writes).toEqual([])
 })
 
-it('同编号从默认选版进入 chooseVersion 不沿用先前当前版', async () => {
+it('同一模板显式指定空版本时不能沿用上次已选版本', async () => {
   const { router } = mount('?templateId=t-1')
   await screen.findByDisplayValue('继承Build.Tail')
   await act(async () => {
-    await router.navigate(route + '?templateId=t-1&chooseVersion=1')
+    await router.navigate(route + '?templateId=t-1&templateVersion=')
   })
-  await screen.findByText(/此堆栈未记录模板版本/)
+  await waitFor(() => expect(screen.queryByDisplayValue('继承Build.Tail')).toBeNull())
   expect(button('开始部署').disabled).toBe(true)
-  expect(screen.queryByDisplayValue('继承Build.Tail')).toBeNull()
-  expect(requests.some((r) => r.pathname === list)).toBe(false)
+  expect(writes).toEqual([])
 })
 
 it('旧端只保留返回范围，不冒充全量', async () => {

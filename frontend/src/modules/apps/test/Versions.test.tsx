@@ -407,7 +407,7 @@ it('栈只读链接固定同号旧修订，禁止修改原件', async () => {
   expect(read(tpl)).toHaveLength(0)
 })
 it.each([{ templateId: 't' }, { ...binding, templateRevision: '' }, { templateName: '同名' }])(
-  '旧栈缺绑定或缺修订不补当前 %#',
+  '堆栈信息不完整时不请求当前版本 %#',
   async (fields) => {
     mount('stacks/s', (r) => (r.path === '/stacks/s' ? json({ ...stack, ...fields }) : undefined))
     await screen.findByText(/未记录/)
@@ -639,14 +639,11 @@ it('指定版本建栈失败恢复参数，换版取消保留、确认清空', a
   expect(screen.queryByDisplayValue('手填值')).toBeNull()
   expect(writes()).toHaveLength(1)
 })
-it('栈列表与再次部署均保留原模板号，不能把当前名称和版本补到旧栈', async () => {
+it('栈列表和再次部署保留选定版本和名称', async () => {
   const { router } = mount('stacks', (r) =>
     r.path === '/stacks'
       ? json({
-          items: [
-            { ...stack, ...binding, templateVersion: 'v1' },
-            { ...stack, id: 'old', name: '未绑定', templateId: 't' },
-          ],
+          items: [{ ...stack, ...binding, templateVersion: 'v1' }],
         })
       : undefined,
   )
@@ -656,9 +653,9 @@ it('栈列表与再次部署均保留原模板号，不能把当前名称和版�
   await click('再次部署')
   await waitFor(() => expect(router.state.location.search).toContain('templateVersion=v1'))
 })
-it('应用堆栈和运行组堆栈在一张表里按类型筛选，原来的页签地址带上类型', async () => {
+it('应用堆栈和运行组堆栈按类型筛选和重置', async () => {
   // 类型筛选交给服务端：带 kind 只回该类型
-  const { router } = mount('stacks/run-groups', (r) =>
+  const { router } = mount('stacks?kind=run-group', (r) =>
     r.path === '/stacks'
       ? json({
           items: [
@@ -739,17 +736,6 @@ it('历史版本详情失效不拿同模板其他版填充未固定的成员', a
   expect(screen.getAllByText('第一版启动')).toHaveLength(1)
 })
 
-it('旧堆栈再次部署须另选版本，不沿用当前版', async () => {
-  mount('stacks', (r) =>
-    r.path === '/stacks' ? json({ items: [{ ...stack, templateId: 't' }] }) : undefined,
-  )
-  await click('选择版本后部署')
-  await screen.findByText(/此堆栈未记录模板版本/)
-  expect((await button('开始部署')).hasAttribute('disabled')).toBe(true)
-  expect(read(tpl).length + read(tpl + '/versions/v2').length).toBe(0)
-  await choose('选择模板版本', 'v1')
-  await field('v1')
-})
 it('当前草稿另存新号不重复确认，参数和步骤与修改一并提交', async () => {
   const { router } = mount(edit, (r) => {
     if (r.method === 'POST' || r.path.endsWith('/versions/v3'))

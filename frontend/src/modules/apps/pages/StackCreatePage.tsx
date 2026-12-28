@@ -114,17 +114,16 @@ function StackForm({
 
   const [name, setName] = useState(() => generateStackName())
   const templateId = sp.get('templateId') ?? ''
-  const manual = sp.has('chooseVersion')
   const requested = sp.getAll('templateVersion')
   const explicit = requested.length > 1 || sp.getAll('templateId').length > 1 ? '' : requested[0]
   const intent = useIntent()
   const [chosen, setChosen] = useState<{ id: string; version: string }>()
   const list = useVersions(env, templateId)
-  const version = explicit ?? (!manual && chosen?.id === templateId ? chosen.version : undefined)
+  const version = explicit ?? (chosen?.id === templateId ? chosen.version : undefined)
   useEffect(() => {
-    if (!manual && version === undefined && list.data?.currentVersion)
+    if (version === undefined && list.data?.currentVersion)
       setChosen({ id: templateId, version: list.data.currentVersion })
-  }, [manual, version, templateId, list.data])
+  }, [version, templateId, list.data])
   const [accepted, setAccepted] = useState<StackChoice>()
   const [checking, setChecking] = useState(false)
   const [stale, setStale] = useState(false)
@@ -343,7 +342,6 @@ function StackForm({
       const next = new URLSearchParams(sp)
       next.set('templateId', choice.id)
       next.set('templateVersion', choice.version)
-      next.delete('chooseVersion')
       setOverrides(new Map())
       setChosen(undefined)
       setAccepted(choice)
@@ -574,17 +572,12 @@ function StackForm({
             </div>
           </div>
 
-          <Field
-            label={M.title}
-            required
-            help={templateId ? (manual && !version ? L.choose : L.stackRule) : undefined}
-          >
+          <Field label={M.title} required help={templateId ? L.stackRule : undefined}>
             <StackTemplateCard
               env={env}
               id={templateId}
               version={version}
               versions={list}
-              manual={manual}
               template={verified ? template : undefined}
               loading={list.isLoading || templateDetail.isLoading}
               busy={checking || submitMutation.isPending}

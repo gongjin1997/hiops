@@ -5,7 +5,6 @@ import { msg } from '@/i18n'
 import type { DeployTemplate } from '../api'
 import { VersionSelect } from '../versions/VersionControls'
 import { hasRevision, useAppId, useDetail, useVersions, validVersion } from '../versions/requests'
-import L from '../versions/messages.json'
 import { inScope, useStackTemplates, type StackChoice } from './requests'
 import M from './messages.json'
 import {
@@ -27,18 +26,17 @@ type Props = {
   env: string
   id: string
   version?: string
-  manual: boolean
   bound: ReturnType<typeof useVersions>
   close: () => void
   apply: (choice: StackChoice) => void
 }
 
-export function StackTemplateDrawer({ env, id, version, manual, bound, close, apply }: Props) {
+export function StackTemplateDrawer({ env, id, version, bound, close, apply }: Props) {
   const app = useAppId(env)
   const [q, setQ] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
-  const [choice, setChoice] = useState<{ item: DeployTemplate; version?: string }>()
+  const [choice, setChoice] = useState<{ item: DeployTemplate; version: string }>()
   const query = useStackTemplates(env, page, pageSize, q)
   const data = query.isSuccess ? query.data : undefined
   const item = choice?.item
@@ -78,11 +76,9 @@ export function StackTemplateDrawer({ env, id, version, manual, bound, close, ap
     setPage(1)
   }
   const pick = (row: DeployTemplate) => {
-    // 从旧堆栈带入 chooseVersion 时，仍由用户选择版本。
-    const same = row.id === id
     setChoice({
       item: row,
-      version: same && (manual || version !== undefined) ? version : row.version,
+      version: row.id === id && version !== undefined ? version : row.version,
     })
   }
   const columns: Column<DeployTemplate>[] = [
@@ -195,7 +191,7 @@ export function StackTemplateDrawer({ env, id, version, manual, bound, close, ap
                 {item.name}
               </div>
               <div className="text-13 text-muted-foreground [overflow-wrap:anywhere]" role="status">
-                {loading ? M.verify : ready ? M.match : !choice?.version ? L.choose : M.changed}
+                {loading ? M.verify : ready ? M.match : M.changed}
               </div>
             </div>
             <VersionSelect

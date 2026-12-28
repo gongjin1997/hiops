@@ -15,7 +15,6 @@ import { enc } from '@/lib/request/client'
 import { appsKeys, executeStackAction, useRunGroups, useStacks, type DeployStack } from '../api'
 import { BindingSummary } from '../versions/Bindings'
 import { deployHref } from '../versions/requests'
-import L from '../versions/messages.json'
 import {
   Button,
   type Column,
@@ -140,14 +139,13 @@ export function StacksPage() {
     },
   )
 
-  // 历史失败/取消且无 templateVersion 的行直显“选择版本后部署”与“重试失败步骤”（约 219px）；按权限收窄或隐藏操作列，1280 默认列宽 884px 无横向溢出（DESIGN.md「表格」）
   const opsColumn: Column<DeployStack> = {
     key: 'ops',
     title: S.cols.actions,
     width: canRead ? 244 : 132,
     render: (_, r) => (
       <RowActions
-        max={r.status === 'succeeded_with_warnings' && !r.templateVersion ? 1 : 2}
+        max={2}
         actions={[
           canExec && canRead && r.templateId && r.templateVersion
             ? {
@@ -157,21 +155,6 @@ export function StacksPage() {
                 label: S.deployAgain,
                 onClick: () =>
                   navigate(deployHref(env, r.templateId ?? '', r.templateVersion ?? '')),
-              }
-            : false,
-          canExec && canRead && r.templateId && !r.templateVersion
-            ? {
-                key: 'choose',
-                disabled: stale,
-                disabledReason: msg.common.loading,
-                label: L.chooseNew,
-                onClick: () =>
-                  navigate(
-                    envHref(
-                      env,
-                      'apps/stacks/new?templateId=' + enc(r.templateId ?? '') + '&chooseVersion=1',
-                    ),
-                  ),
               }
             : false,
           canExec && canRetryRun(r.status, r.run?.steps)

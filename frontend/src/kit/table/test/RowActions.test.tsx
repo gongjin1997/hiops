@@ -46,8 +46,8 @@ function Harness({
           actions={[
             { key: 'detail', label: '详情', onClick: () => undefined },
             {
-              key: 'choose',
-              label: '选择版本后部署',
+              key: 'deploy',
+              label: '部署选定版本',
               onClick: () => {
                 onDeploy(r.id)
                 void navigate(`/deploy/${r.id}`)
@@ -188,7 +188,7 @@ describe('RowActions 行内更多菜单键盘回焦与不抢焦回归', () => {
       // 2. 打开后焦点进入菜单并移到下一项，按 Esc 关闭菜单并回到同一行触发器
       fireEvent.click(trigger)
       const menu2 = await screen.findByRole('menu')
-      const firstItem = within(menu2).getByRole('menuitem', { name: '选择版本后部署' })
+      const firstItem = within(menu2).getByRole('menuitem', { name: '部署选定版本' })
       const secondItem = within(menu2).getByRole('menuitem', { name: '重试失败步骤' })
       firstItem.focus()
       expect(document.activeElement).toBe(firstItem)
@@ -237,7 +237,7 @@ describe('RowActions 行内更多菜单键盘回焦与不抢焦回归', () => {
     row2More.focus()
     fireEvent.click(row2More)
     const menuForNav = await screen.findByRole('menu')
-    fireEvent.click(within(menuForNav).getByRole('menuitem', { name: '选择版本后部署' }))
+    fireEvent.click(within(menuForNav).getByRole('menuitem', { name: '部署选定版本' }))
     expect(await screen.findByText('已进入部署页')).toBeTruthy()
     expect(onDeploy).toHaveBeenCalledWith('r2')
     expect(router.state.location.pathname).toBe('/deploy/r2')

@@ -117,12 +117,12 @@ it('部署模板页只读模板列表，不分页签；末页、版本字面搜�
   expect(calls.every(isTemplate)).toBe(true)
 })
 
-it('原来的页签地址跳到独立菜单：基础模板回到部署模板，运行组去运行分组', async () => {
-  const { router } = mount(path + '/run-groups')
+it('运行组从独立菜单访问，模块首页默认打开部署模板', async () => {
+  const { router } = mount('/console/env/a/apps/run-groups')
   await screen.findByText('运行组1')
   expect(router.state.location.pathname).toBe('/console/env/a/apps/run-groups')
   await act(async () => {
-    await router.navigate(path + '/basic')
+    await router.navigate('/console/env/a/apps')
   })
   await screen.findByText('模板1')
   expect(router.state.location.pathname).toBe(path)

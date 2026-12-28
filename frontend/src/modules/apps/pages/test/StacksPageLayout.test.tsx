@@ -92,41 +92,49 @@ describe('StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
     expect(document.body.textContent).not.toContain('initial-admin')
   })
 
-  it('历史失败/取消无版本堆栈的两项长操作直接显示且操作列宽防 1280 横溢，保留权限、更多菜单与生产二次确认行为（DEF-P5-26-STACKS-HORIZ-01）', async () => {
+  it('按原版本再次部署并保留重试、权限、菜单和生产确认（DEF-P5-26-STACKS-HORIZ-01）', async () => {
     const requests: { method: string; path: string; body?: unknown }[] = []
     const stackRows = [
       {
-        id: 'stk-hist-fail',
-        name: '历史失败无版本样例堆栈',
+        id: 'stk-fail',
+        name: '失败样例堆栈',
         templateId: 'tpl-mysql',
         templateName: 'MySQL 样例模板',
+        templateVersion: 'v1.3',
+        templateRevision: 'rev-102',
         status: 'failed',
         createdBy: 'initial-admin',
         createdAt: '2026-12-14T15:30:00Z',
       },
       {
-        id: 'stk-hist-cancel',
-        name: '历史取消无版本样例堆栈',
+        id: 'stk-cancel',
+        name: '取消样例堆栈',
         templateId: 'tpl-pg',
         templateName: 'PostgreSQL 样例模板',
+        templateVersion: 'v1.3',
+        templateRevision: 'rev-111',
         status: 'cancelled',
         createdBy: 'initial-admin',
         createdAt: '2026-12-14T15:29:00Z',
       },
       {
-        id: 'stk-hist-run',
-        name: '历史运行无版本样例堆栈',
+        id: 'stk-run',
+        name: '运行样例堆栈',
         templateId: 'tpl-kafka',
         templateName: 'Kafka 样例模板',
+        templateVersion: 'v1.3',
+        templateRevision: 'rev-120',
         status: 'running',
         createdBy: 'initial-admin',
         createdAt: '2026-12-14T15:28:00Z',
       },
       {
-        id: 'stk-hist-ok',
-        name: '历史成功无版本样例堆栈',
+        id: 'stk-ok',
+        name: '成功样例堆栈',
         templateId: 'tpl-redis',
         templateName: 'Redis 样例模板',
+        templateVersion: 'v1.3',
+        templateRevision: 'rev-129',
         status: 'succeeded',
         createdBy: 'initial-admin',
         createdAt: '2026-12-14T15:31:00Z',
@@ -197,12 +205,10 @@ describe('StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
 
     // 1. 生产环境：名称就是详情链接，行内不再有“详情”；操作列宽按 244 + 8px 边缘留足空间防 11px 横溢
     const prodView = mountStacks({ envClass: 'production' })
-    const failRow = (await screen.findByRole('link', { name: '历史失败无版本样例堆栈' })).closest(
-      'tr',
-    )!
-    const cancelRow = screen.getByRole('link', { name: '历史取消无版本样例堆栈' }).closest('tr')!
-    const runRow = screen.getByRole('link', { name: '历史运行无版本样例堆栈' }).closest('tr')!
-    const okRow = screen.getByRole('link', { name: '历史成功无版本样例堆栈' }).closest('tr')!
+    const failRow = (await screen.findByRole('link', { name: '失败样例堆栈' })).closest('tr')!
+    const cancelRow = screen.getByRole('link', { name: '取消样例堆栈' }).closest('tr')!
+    const runRow = screen.getByRole('link', { name: '运行样例堆栈' }).closest('tr')!
+    const okRow = screen.getByRole('link', { name: '成功样例堆栈' }).closest('tr')!
 
     const cols = Array.from(prodView.container.querySelectorAll('colgroup col'))
     const opsWidth = parseInt(
@@ -211,20 +217,20 @@ describe('StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
     )
     expect(opsWidth).toBe(252)
 
-    // 成功行只有“选择版本后部署”
-    expect(within(okRow).getByRole('button', { name: '选择版本后部署' })).toBeTruthy()
+    // 成功行只有“再次部署”
+    expect(within(okRow).getByRole('button', { name: '再次部署' })).toBeTruthy()
     expect(within(okRow).queryByRole('button', { name: msg.common.more })).toBeNull()
     expect(within(okRow).queryByRole('button', { name: msg.apps.stacks.retry })).toBeNull()
 
     // 失败行与取消行两项长操作均直接显示，不收进“更多”
     for (const row of [failRow, cancelRow]) {
-      expect(within(row).getByRole('button', { name: '选择版本后部署' })).toBeTruthy()
+      expect(within(row).getByRole('button', { name: '再次部署' })).toBeTruthy()
       expect(within(row).getByRole('button', { name: msg.apps.stacks.retry })).toBeTruthy()
       expect(within(row).queryByRole('button', { name: msg.common.more })).toBeNull()
     }
 
-    // 运行行：“选择版本后部署”直显，“终止”危险操作收在“更多”菜单且键盘 Esc 可收起回焦
-    expect(within(runRow).getByRole('button', { name: '选择版本后部署' })).toBeTruthy()
+    // 运行行：“再次部署”直显，“终止”危险操作收在“更多”菜单且键盘 Esc 可收起回焦
+    expect(within(runRow).getByRole('button', { name: '再次部署' })).toBeTruthy()
     const moreBtn = within(runRow).getByRole('button', { name: msg.common.more })
     fireEvent.click(moreBtn)
     const cancelItem = await screen.findByRole('menuitem', { name: msg.apps.stacks.cancel })
@@ -245,28 +251,26 @@ describe('StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
     fireEvent.click(okBtn)
     await waitFor(() =>
       expect(
-        requests.some(
-          (r) => r.method === 'POST' && r.path.endsWith('/stk-hist-fail/actions/retry'),
-        ),
+        requests.some((r) => r.method === 'POST' && r.path.endsWith('/stk-fail/actions/retry')),
       ).toBe(true),
     )
     const retryReq = requests.find(
-      (r) => r.method === 'POST' && r.path.endsWith('/stk-hist-fail/actions/retry'),
+      (r) => r.method === 'POST' && r.path.endsWith('/stk-fail/actions/retry'),
     )
     expect(retryReq?.body).toEqual({ confirmEnvironment: '华东生产' })
 
-    // “选择版本后部署”跳转携带 templateId 与 chooseVersion=1
-    fireEvent.click(within(cancelRow).getByRole('button', { name: '选择版本后部署' }))
+    // 再次部署指定创建堆栈时的版本号。
+    fireEvent.click(within(cancelRow).getByRole('button', { name: '再次部署' }))
     expect(await screen.findByText('新建堆栈页')).toBeTruthy()
-    expect(prodView.router.state.location.search).toBe('?templateId=tpl-pg&chooseVersion=1')
+    expect(prodView.router.state.location.search).toBe('?templateId=tpl-pg&templateVersion=v1.3')
 
-    // 2. 仅有执行权无模板读权：隐藏“选择版本后部署”，保留“重试失败步骤”，操作列按 132 + 12px 渲染
+    // 2. 仅有执行权无模板读权：隐藏“再次部署”，保留“重试失败步骤”，操作列按 132 + 12px 渲染
     cleanup()
     const execOnlyView = mountStacks({ permissions: ['deploy.stack:read', 'deploy.stack:execute'] })
-    const execOnlyFailRow = (
-      await screen.findByRole('link', { name: '历史失败无版本样例堆栈' })
-    ).closest('tr')!
-    expect(within(execOnlyFailRow).queryByRole('button', { name: '选择版本后部署' })).toBeNull()
+    const execOnlyFailRow = (await screen.findByRole('link', { name: '失败样例堆栈' })).closest(
+      'tr',
+    )!
+    expect(within(execOnlyFailRow).queryByRole('button', { name: '再次部署' })).toBeNull()
     expect(
       within(execOnlyFailRow).getByRole('button', { name: msg.apps.stacks.retry }),
     ).toBeTruthy()
@@ -280,16 +284,14 @@ describe('StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
     // 3. 只读权限：不显示空操作列，行内没有任何操作按钮，名称链接仍可进详情
     cleanup()
     mountStacks({ permissions: ['deploy.stack:read'] })
-    const roRow = (await screen.findByRole('link', { name: '历史失败无版本样例堆栈' })).closest(
-      'tr',
-    )!
+    const roRow = (await screen.findByRole('link', { name: '失败样例堆栈' })).closest('tr')!
     expect(screen.queryByRole('columnheader', { name: msg.apps.stacks.cols.actions })).toBeNull()
-    expect(within(roRow).queryByRole('button', { name: '选择版本后部署' })).toBeNull()
+    expect(within(roRow).queryByRole('button', { name: '再次部署' })).toBeNull()
     expect(within(roRow).queryByRole('button', { name: msg.common.more })).toBeNull()
 
     cleanup()
     const shifted = mountStacks({ envClass: 'production' })
-    const row = (await screen.findByRole('link', { name: '历史失败无版本样例堆栈' })).closest('tr')!
+    const row = (await screen.findByRole('link', { name: '失败样例堆栈' })).closest('tr')!
     const posted = () => requests.filter((r) => r.method === 'POST').length
     const initial = posted()
     fireEvent.click(within(row).getByRole('button', { name: msg.apps.stacks.retry }))

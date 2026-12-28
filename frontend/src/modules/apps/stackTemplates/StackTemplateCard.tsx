@@ -14,7 +14,6 @@ type Props = {
   version?: string
   template?: DeployTemplate
   versions: ReturnType<typeof useVersions>
-  manual: boolean
   busy: boolean
   loading: boolean
   change: (choice: StackChoice) => void
@@ -26,19 +25,12 @@ export function StackTemplateCard({
   version,
   template,
   versions,
-  manual,
   busy,
   loading,
   change,
 }: Props) {
   const [open, setOpen] = useState(false)
-  const placeholder = !id
-    ? M.empty
-    : loading
-      ? M.verify
-      : manual && !version
-        ? M.manual
-        : M.unavailable
+  const placeholder = !id ? M.empty : loading ? M.verify : M.unavailable
   const selectVersion = (value: string) => {
     const row = versions.data?.items.find((v) => v.version === value)
     if (row && hasRevision(row.revision)) change({ id, version: value, revision: row.revision })
@@ -83,7 +75,6 @@ export function StackTemplateCard({
           env={env}
           id={id}
           version={version}
-          manual={manual}
           close={() => setOpen(false)}
           apply={(choice) => {
             setOpen(false)

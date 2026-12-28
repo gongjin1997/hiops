@@ -25,12 +25,6 @@ export function Component() {
           </RequirePerm>
         }
       />
-      {/* 原来的页签地址（D51）：基础模板回到部署模板，运行组去运行分组菜单 */}
-      <Route path="templates/basic" element={<Navigate replace to=".." relative="path" />} />
-      <Route
-        path="templates/run-groups"
-        element={<Navigate replace to="../../run-groups" relative="path" />}
-      />
       <Route
         path="run-groups"
         element={
@@ -85,19 +79,6 @@ export function Component() {
           <RequirePerm any={READ_STACK}>
             <StacksPage />
           </RequirePerm>
-        }
-      />
-      {/* 原来的页签地址（D51）：堆栈列表按类型筛选 */}
-      <Route
-        path="stacks/app"
-        element={
-          <Navigate replace to={{ pathname: '..', search: '?kind=template' }} relative="path" />
-        }
-      />
-      <Route
-        path="stacks/run-groups"
-        element={
-          <Navigate replace to={{ pathname: '..', search: '?kind=run-group' }} relative="path" />
         }
       />
       <Route
