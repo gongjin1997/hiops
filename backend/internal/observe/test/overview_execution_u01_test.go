@@ -428,8 +428,8 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
        ('u01-at-2',$1,'u01-st-1','u01-tg-1',2,'succeeded',$2,$2)`, stackRunID, ts); err != nil {
 			t.Fatalf("seed exec_attempts: %v", err)
 		}
-		if _, err := envDB.Exec(`INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by,created_at,initial_status)
- VALUES ('u01-dedup-stack-rec',$1,$2,'去重验证堆栈','{"templateId":"tpl-dedup","templateVersion":"one","templateRevision":"r"}','fixture',$3,'succeeded')`, envID, stackRunID, ts); err != nil {
+		if _, err := envDB.Exec(`INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by,created_at)
+ VALUES ('u01-dedup-stack-rec',$1,$2,'去重验证堆栈','{"templateId":"tpl-dedup","templateVersion":"one","templateRevision":"r"}','fixture',$3)`, envID, stackRunID, ts); err != nil {
 			t.Fatalf("seed deployment stack: %v", err)
 		}
 		u01SeedKernelOpsSubJob(t, envDB, envID, "u01-kjob-stack", stackRunID, "success", ts)

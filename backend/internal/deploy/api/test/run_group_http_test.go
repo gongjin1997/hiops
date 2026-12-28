@@ -285,17 +285,16 @@ func TestStackHistoryProtectsParametersPostgres(t *testing.T) {
 	if _, ok := stack.Parameters["privateChoice"]; ok {
 		t.Fatal("unexpected sensitive field at admission")
 	}
-	// Recreate an old payload with an already persisted private value in a disposable database.
+	// Verify both projections independently of the write-side filter.
 	db := h.EnvDB()
 	writeFixture(t, db, `UPDATE deploy_stacks SET parameters=jsonb_set(parameters,'{privateChoice}','"p608-history-only"') WHERE id=$1`, stack.ID)
-	for _, path := range []string{"/stacks", "/stacks/" + stack.ID} {
-		body := configHTTP(t, h, "GET", base+path, nil, 200, nil, nil)
-		if bytes.Contains(body, []byte("p608-history-only")) {
-			t.Errorf("%s: pre-fix sensitive value still projected", path)
-		}
-		if !bytes.Contains(body, []byte("keep-value")) {
-			t.Errorf("%s: ordinary value lost", path)
-		}
+	list := configHTTP(t, h, "GET", base+"/stacks", nil, 200, nil, nil)
+	if bytes.Contains(list, []byte("p608-history-only")) || bytes.Contains(list, []byte("keep-value")) {
+		t.Error("list exposed parameters")
+	}
+	detail := configHTTP(t, h, "GET", base+"/stacks/"+stack.ID, nil, 200, nil, nil)
+	if bytes.Contains(detail, []byte("p608-history-only")) || !bytes.Contains(detail, []byte("keep-value")) {
+		t.Error("detail must retain only the visible parameter")
 	}
 	// A missing revision must not fall back to today's declarations.
 	writeFixture(t, db, `UPDATE deploy_stacks SET binding=jsonb_set(binding,'{templateRevision}','"missing"') WHERE id=$1`, stack.ID)

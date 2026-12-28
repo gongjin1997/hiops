@@ -715,12 +715,12 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stackList struct {
-		Items []deployapi.StackRecord `json:"items"`
+		Items []deployapi.StackListItem `json:"items"`
 	}
 	if err := json.Unmarshal(listRaw, &stackList); err != nil {
 		t.Fatal(err)
 	}
-	var matchedListItem *deployapi.StackRecord
+	var matchedListItem *deployapi.StackListItem
 	for i := range stackList.Items {
 		if stackList.Items[i].ID == primaryStack.ID {
 			matchedListItem = &stackList.Items[i]
@@ -731,10 +731,8 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		t.Fatal("primary stack absent from GET /deploy/stacks")
 	}
 	if stackDetail.Status != execution.StatusSucceeded || matchedListItem.Status != execution.StatusSucceeded ||
-		stackDetail.Run == nil || matchedListItem.Run == nil ||
-		stackDetail.Run.ID != primaryStack.ExecutionRunID || matchedListItem.Run.ID != primaryStack.ExecutionRunID ||
-		stackDetail.Run.Status != execution.StatusSucceeded || matchedListItem.Run.Status != execution.StatusSucceeded ||
-		len(stackDetail.Run.Steps) != 3 || len(matchedListItem.Run.Steps) != 3 {
+		stackDetail.Run == nil || stackDetail.Run.ID != primaryStack.ExecutionRunID || matchedListItem.ExecutionRunID != primaryStack.ExecutionRunID ||
+		stackDetail.Run.Status != execution.StatusSucceeded || len(stackDetail.Run.Steps) != 3 || matchedListItem.CanRetry {
 		t.Fatalf("same-run state mismatch across detail/list/exec")
 	}
 	// Verify sendFile SHA-256, script dual-node output & exitCode=0, and sendAPI safe receipt on stack detail!

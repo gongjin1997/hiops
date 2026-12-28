@@ -123,13 +123,13 @@ func (c *apiConn) insertColumns(args []driver.NamedValue, batch bool) (string, s
 }
 
 type apiStackRow struct {
-	app, run, actor, status string
-	binding, parameters     []byte
+	app, run, actor     string
+	binding, parameters []byte
 }
 
 func (f *apiFixture) seedStack(id, run, template string) json.RawMessage {
 	raw, _ := json.Marshal(apiMap{"templateId": template, "templateVersion": "v1", "templateRevision": "rev-1"})
-	f.stacks[id] = apiStackRow{app: apiApp, run: run, actor: apiActor, status: "running", binding: raw, parameters: []byte("{}")}
+	f.stacks[id] = apiStackRow{app: apiApp, run: run, actor: apiActor, binding: raw, parameters: []byte("{}")}
 	return raw
 }
 
@@ -256,12 +256,7 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		}
 		return singleAPI(g.name, g.version, store.TokenDigest(id))
 	case has("FROM deploy_stacks d WHERE d.app_id=$1"):
-		id := "stack"
-		if has("AND d.id=$2") {
-			id = str(2)
-		} else if arg(2).(int64) > 0 {
-			return none, nil
-		}
+		id := str(2)
 		if id == "stack-read-error" {
 			return nil, errors.New(testMarker)
 		}
@@ -269,7 +264,7 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		if !ok || b.app != str(1) {
 			return none, nil
 		}
-		return singleAPI(int64(1), id, b.run, "fixture", "", b.status, b.binding, "", "", b.parameters, b.actor, now)
+		return singleAPI(id, b.run, "fixture", "", b.binding, "", "", b.actor, now, b.parameters)
 	case has("FROM exec_events WHERE run_id="):
 		if arg(1) == "events-read-error" {
 			return nil, errors.New(testMarker)
@@ -340,13 +335,6 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		fallthrough
 	case has("FROM exec_runs WHERE id="):
 		id := arg(1)
-		if has("WHERE id=ANY($1)") {
-			var ids pq.StringArray
-			if err := ids.Scan(id); err != nil || len(ids) != 1 {
-				c.t.Fatal("unexpected run ID page")
-			}
-			id = ids[0]
-		}
 		if id == "read-error" || c.failCompletedRead && r.Status == execution.StatusSucceeded {
 			return nil, errors.New(testMarker)
 		}
@@ -435,7 +423,7 @@ func (c *apiConn) ExecContext(_ context.Context, q string, args []driver.NamedVa
 		g := c.groups[str(1)]
 		g.description, g.members, g.updatedBy = str(3), arg(4).([]byte), str(5)
 	case has("INSERT INTO deploy_stacks"):
-		c.stacks[str(1)] = apiStackRow{app: str(2), run: str(3), status: str(6), actor: str(12), binding: arg(7).([]byte), parameters: arg(10).([]byte)}
+		c.stacks[str(1)] = apiStackRow{app: str(2), run: str(3), actor: str(11), binding: arg(6).([]byte), parameters: arg(9).([]byte)}
 	case has("UPDATE exec_runs SET error_count=0"):
 		// P-09: a clean pass resets the consecutive internal-error count; the
 		// synthetic run never records errors, so there is nothing to reset.

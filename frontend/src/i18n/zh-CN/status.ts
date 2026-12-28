@@ -25,6 +25,7 @@ export const status = {
     failed: '失败',
     unconfirmed: '待核对',
     manual_intervention: '需人工处理',
+    unavailable: '执行不可用',
     pending_manual_confirm: '待人工确认',
     held: '等待继续',
     waived: '已豁免',

@@ -26,9 +26,7 @@ export const hasUnresolvedTarget = (steps: Step[]) =>
 const retryable = new Set(['failed', 'cancelled', 'manual_intervention', 'succeeded_with_warnings'])
 
 // 整次重试会核对所有步骤，即使待核对目标不在失败步骤中也不能重试。
-export function canRetryRun(status: string, steps?: Step[]) {
+export function canRetryRun(status: string, steps: Step[]) {
   if (!retryable.has(status)) return false
-  // 堆栈列表只带摘要，需人工处理时必须到详情核对具体步骤。
-  if (!steps) return status !== 'manual_intervention'
   return !hasUnresolvedTarget(steps) && steps.some((step) => retryable.has(step.status))
 }

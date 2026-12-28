@@ -1,10 +1,15 @@
 import { Link } from '@/lib/router'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
-import type { DeployStack, TemplateBinding } from '../api'
+import type { StackRecord, StackListItem } from '@/api/schema'
 import { hasRevision, versionHref } from './requests'
 import L from './messages.json'
 import { CopyText, Hint } from '@/kit'
+
+type TemplateBinding = Pick<
+  StackRecord,
+  'templateName' | 'templateId' | 'templateVersion' | 'templateRevision'
+>
 
 export function bindingName(row: TemplateBinding) {
   return [row.templateName || L.unknown, row.templateVersion].filter(Boolean).join(' · ')
@@ -43,7 +48,7 @@ export function BindingSummary({
   groupName,
 }: {
   env: string
-  stack: DeployStack
+  stack: StackListItem
   groupName?: string
 }) {
   const perms = usePermissions(env)
@@ -91,7 +96,7 @@ export function BindingSummary({
   )
 }
 
-export function Bindings({ env, stack }: { env: string; stack: DeployStack }) {
+export function Bindings({ env, stack }: { env: string; stack: StackRecord }) {
   const perms = usePermissions(env)
   const canRead = !perms.error && perms.has('deploy.template:read')
   if (!stack.runGroupId) return <Binding env={env} row={stack} canRead={canRead} />

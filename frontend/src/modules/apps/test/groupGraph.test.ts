@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { DeployTemplate, ExecStep, RunGroupMember, TemplateStep } from '../api'
+import type { DeployTemplate, RunGroupMember, TemplateStep } from '../api'
 import {
   groupPreview,
   executionGraph,
@@ -29,12 +29,7 @@ const member = (key: string, ...dependsOn: string[]): RunGroupMember => ({
   dependsOn,
 })
 const chain = [member('a'), member('b', 'a')]
-const exec = (
-  stepKey: string,
-  position: number,
-  status: string,
-  dependsOn?: string[],
-): ExecStep & { dependsOn?: string[] } => ({
+const exec = (stepKey: string, position: number, status: string, dependsOn?: string[]) => ({
   id: stepKey + '-id',
   stepKey,
   position,

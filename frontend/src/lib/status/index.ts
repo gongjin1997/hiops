@@ -43,6 +43,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
     failed: E,
     unconfirmed: W,
     manual_intervention: W,
+    unavailable: W,
     pending_manual_confirm: W,
     held: W,
     waived: S,

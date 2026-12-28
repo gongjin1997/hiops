@@ -1,4 +1,5 @@
-import type { DeployTemplate, ExecStep, RunGroupMember, StackMember } from './api'
+import type { StackMember, Step } from '@/api/schema'
+import type { DeployTemplate, RunGroupMember } from './api'
 import { hasDependencyCycle, stepKeyAt } from './util'
 import L from './groupText.json'
 import V from './versions/messages.json'
@@ -131,7 +132,10 @@ export function groupPreview(
 
 // Use only the persisted run. A live template may have changed since launch.
 export function executionGraph(
-  steps: (ExecStep & { dependsOn?: string[] })[],
+  steps: Pick<
+    Step,
+    'id' | 'position' | 'stepKey' | 'name' | 'executorType' | 'status' | 'dependsOn'
+  >[],
   bindings: StackMember[] = [],
 ): GraphColumn[] {
   const columns = new Map<string, GraphColumn>()

@@ -3913,6 +3913,25 @@ export interface StackCommandReceipt {
   targetId: string;
 }
 
+export interface StackListItem {
+  canRetry: boolean;
+  createdAt?: string;
+  createdBy?: string;
+  executionRunId: string;
+  id: string;
+  members?: StackMember[];
+  name: string;
+  runGroupId?: string;
+  runGroupVersion?: string;
+  serviceName?: string;
+  sourceVersionId?: string;
+  status: string;
+  templateId?: string;
+  templateName?: string;
+  templateRevision?: string;
+  templateVersion?: string;
+}
+
 export interface StackMember {
   key: string;
   sourceVersionId?: string;
@@ -3948,7 +3967,7 @@ export interface StackOpsCommand {
 }
 
 export interface StackPage {
-  items: StackRecord[];
+  items: StackListItem[];
   nextCursor?: string;
 }
 

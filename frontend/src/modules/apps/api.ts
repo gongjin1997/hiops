@@ -8,6 +8,8 @@ import type {
   ComponentSummary,
   ComponentUpdate,
   ComponentVersion,
+  StackPage,
+  StackRecord,
   TemplateParam as WireParam,
   TemplateStep as WireStep,
 } from '@/api/schema'
@@ -103,69 +105,6 @@ export interface RunGroup {
   version?: string
   revision?: string
   updatedBy?: string
-}
-
-export interface ExecTarget {
-  id: string
-  targetKind: string
-  targetKey: string
-  serviceName?: string
-  status: string
-  attemptCount: number
-  maxAttempts: number
-  errorMessage?: string
-  receipt?: Record<string, unknown>
-  output?: Record<string, unknown>
-}
-
-export interface ExecStep {
-  id: string
-  stepKey: string
-  name: string
-  executorType: string
-  position: number
-  status: string
-  errorMessage?: string
-  startedAt?: string | null
-  finishedAt?: string | null
-  targets?: ExecTarget[]
-}
-
-export interface ExecRun {
-  id: string
-  envId: string
-  kind: string
-  name: string
-  status: string
-  errorMessage?: string
-  createdAt: string
-  startedAt?: string | null
-  finishedAt?: string | null
-  steps?: ExecStep[]
-}
-
-export interface TemplateBinding {
-  templateId?: string
-  templateName?: string
-  templateVersion?: string
-  templateRevision?: string
-  sourceVersionId?: string
-}
-export type StackMember = TemplateBinding & { key: string }
-
-export interface DeployStack extends TemplateBinding {
-  members?: StackMember[]
-  id: string
-  name: string
-  runGroupId?: string
-  runGroupVersion?: string
-  serviceName?: string
-  executionRunId: string
-  status: string
-  parameters?: Record<string, string>
-  createdBy?: string
-  createdAt?: string
-  run?: ExecRun
 }
 
 export interface StackOpsCommand {
@@ -447,7 +386,7 @@ export const executeRunGroup = (
   },
   idempotencyKey: string,
 ) =>
-  api.post<DeployStack>(envApi(env, `/deploy/run-groups/${enc(id)}/execute`), body, {
+  api.post<StackRecord>(envApi(env, `/deploy/run-groups/${enc(id)}/execute`), body, {
     idempotencyKey,
   })
 
@@ -463,7 +402,7 @@ export const useStacks = (
   return useQuery({
     queryKey: [...scope, q, kind, status, before, pageSize],
     queryFn: ({ signal }) =>
-      api.get<{ items: DeployStack[] | null; nextCursor?: string }>(envApi(env, '/deploy/stacks'), {
+      api.get<StackPage>(envApi(env, '/deploy/stacks'), {
         signal,
         query: {
           q: q || undefined,
@@ -473,7 +412,6 @@ export const useStacks = (
           before: before || undefined,
         },
       }),
-    select: (d) => ({ items: itemsOf(d), nextCursor: d.nextCursor }),
     refetchInterval: (q) => (q.state.error ? false : listInterval(q.state.data?.items)),
   })
 }
@@ -482,7 +420,7 @@ export const useStack = (env: string, id: string | undefined) =>
   useQuery({
     queryKey: useAppKey(env, appsKeys.stack(env, id ?? '')),
     queryFn: ({ signal }) =>
-      api.get<DeployStack>(envApi(env, `/deploy/stacks/${enc(id ?? '')}`), { signal }),
+      api.get<StackRecord>(envApi(env, `/deploy/stacks/${enc(id ?? '')}`), { signal }),
     enabled: !!id,
     refetchInterval: (q) => (q.state.error ? false : detailInterval(q.state.data?.status)),
   })
@@ -512,7 +450,7 @@ export const createStack = (
     confirmEnvironment?: string
   },
   idempotencyKey: string,
-) => api.post<DeployStack>(envApi(env, '/deploy/stacks'), body, { idempotencyKey })
+) => api.post<StackRecord>(envApi(env, '/deploy/stacks'), body, { idempotencyKey })
 
 /** 堆栈命令：终止、重试、续跑，以及待核对结果的核对、确认成功、确认失败（P-08）。 */
 export type StackAction =
@@ -529,7 +467,7 @@ export const executeStackAction = (
     confirmEnvironment?: string
   } = {},
 ) =>
-  api.post<DeployStack>(envApi(env, `/deploy/stacks/${enc(id)}/actions/${action}`), body, {
+  api.post<StackRecord>(envApi(env, `/deploy/stacks/${enc(id)}/actions/${action}`), body, {
     idempotent: true,
   })
 

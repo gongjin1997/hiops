@@ -247,14 +247,14 @@ func verifySameRunReadback(t *testing.T, h *sampleproduct.ClusterHarness, envBas
 	}
 
 	var listResp struct {
-		Items []deployapi.StackRecord `json:"items"`
+		Items []deployapi.StackListItem `json:"items"`
 	}
 	h.API(http.MethodGet, envBase+"/deploy/stacks", nil, http.StatusOK, &listResp)
 	foundList := false
 	for _, it := range listResp.Items {
 		if it.ID == stackID {
 			foundList = true
-			if it.ExecutionRunID != runID || it.Status != wantStatus || it.Run == nil || it.Run.ID != runID || len(it.Run.Steps) != wantSteps {
+			if it.ExecutionRunID != runID || it.Status != wantStatus {
 				t.Fatalf("GET /stacks list mismatch for %s: runId=%s status=%s", stackID, it.ExecutionRunID, it.Status)
 			}
 			break

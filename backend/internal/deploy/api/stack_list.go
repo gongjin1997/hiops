@@ -9,7 +9,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -57,7 +56,7 @@ func readStackFilter(w http.ResponseWriter, r *http.Request) (stackFilter, bool)
 	if f.kind != "" && f.kind != "run-group" && f.kind != "template" {
 		return fail("kind")
 	}
-	if f.status != "" && !execution.ValidStatus(f.status) {
+	if f.status != "" && f.status != stackUnavailable && !execution.ValidStatus(f.status) {
 		return fail("status")
 	}
 	return f, true
@@ -72,7 +71,7 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	readStackSnapshot(s, w, r, func(ctx context.Context, tx *sql.Tx, scope templateScope) (StackPage, error) {
-		return s.stackPage(ctx, tx, scope, f)
+		return stackPage(ctx, tx, scope, f)
 	})
 }
 
@@ -102,50 +101,37 @@ func readStackSnapshot[T any](s *Service, w http.ResponseWriter, r *http.Request
 	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
-// 列表和首页用同一执行绑定。按状态查询时先核对执行，再取一页。
-func (s *Service) stackPage(ctx context.Context, tx *sql.Tx, scope templateScope, f stackFilter) (StackPage, error) {
-	rows, err := tx.QueryContext(ctx, stackSelect+`
+// 列表只读展示字段与重试条件。重试前仍由执行内核重新核对当前步骤、目标和权限。
+func stackPage(ctx context.Context, tx *sql.Tx, scope templateScope, f stackFilter) (StackPage, error) {
+	const retryable = `('failed','cancelled','manual_intervention','succeeded_with_warnings')`
+	rows, err := tx.QueryContext(ctx, stackSelect+`,d.seq,coalesce(r.status,'unavailable'),
+ CASE WHEN r.status IN `+retryable+`
+ THEN EXISTS(SELECT FROM exec_steps x WHERE x.run_id=r.id AND x.status IN `+retryable+`)
+ AND NOT EXISTS(SELECT FROM exec_targets x WHERE x.run_id=r.id AND x.status IN ('unconfirmed','manual_intervention'))
+ ELSE false END
+ FROM deploy_stacks d LEFT JOIN exec_runs r ON `+stack.RunJoin+` AND r.environment_id=$6
+ WHERE d.app_id=$1
  AND ($2::bigint<=0 OR d.seq<$2)
  AND ($3='' OR strpos(lower(d.name),$3)>0 OR strpos(lower(d.service_name),$3)>0)
  AND ($4='' OR ($4='run-group')=(d.binding ? 'runGroupId'))
- AND ($5='' OR EXISTS(SELECT FROM exec_runs r WHERE `+stack.RunJoin+` AND r.environment_id=$6 AND r.status=$5))
+ AND ($5='' OR coalesce(r.status,'unavailable')=$5)
  ORDER BY d.seq DESC LIMIT $7`, scope.app, f.before, f.needle, f.kind, f.status, scope.env, f.limit+1)
 	if err != nil {
 		return StackPage{}, err
 	}
 	defer rows.Close()
-	page := StackPage{Items: make([]StackRecord, 0, f.limit)}
-	ids := make([]string, 0, f.limit)
+	page := StackPage{Items: make([]StackListItem, 0, f.limit)}
+	var seq int64
 	for rows.Next() {
 		if len(page.Items) == f.limit {
-			page.NextCursor = strconv.FormatInt(page.Items[f.limit-1].seq, 10)
+			page.NextCursor = strconv.FormatInt(seq, 10)
 			break
 		}
-		st, err := scanStack(rows)
-		if err != nil {
+		var item StackListItem
+		if err := item.scan(rows, &seq, &item.Status, &item.CanRetry); err != nil {
 			return StackPage{}, err
 		}
-		ids = append(ids, st.ExecutionRunID)
-		page.Items = append(page.Items, st)
+		page.Items = append(page.Items, item)
 	}
-	if err := rows.Close(); err != nil {
-		return StackPage{}, err
-	}
-	if err := rows.Err(); err != nil {
-		return StackPage{}, err
-	}
-	var runs map[string]*execution.Run
-	if s.ExecutionService != nil && len(ids) > 0 {
-		runs, err = s.ExecutionService.GetRunsTx(ctx, tx, scope.env, ids)
-		if err != nil {
-			return StackPage{}, err
-		}
-	}
-	cache := make(map[templateKey][]contract.TemplateParam)
-	for i := range page.Items {
-		st := &page.Items[i]
-		st.attachRun(scope.env, runs[st.ExecutionRunID])
-		scope.filterStackParameters(ctx, tx, st, cache)
-	}
-	return page, nil
+	return page, rows.Err()
 }

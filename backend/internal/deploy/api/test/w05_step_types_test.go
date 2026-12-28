@@ -461,7 +461,7 @@ spec:
 	}
 	// Cross-check same-run-ID read-back across /stacks/{id}, /stacks, /stacks/{id}/logs, /executions/{runId}.
 	var stackList struct {
-		Items []deployapi.StackRecord `json:"items"`
+		Items []deployapi.StackListItem `json:"items"`
 	}
 	h.API(http.MethodGet, base+"/stacks", nil, http.StatusOK, &stackList)
 	var listMatched bool

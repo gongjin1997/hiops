@@ -109,7 +109,7 @@ func init() {
 				openapi.StringParameter("query", "before", "上一页返回的 nextCursor", false),
 				{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": 100}},
 				{"name": "kind", "in": "query", "schema": map[string]any{"type": "string", "enum": []string{"template", "run-group"}}},
-				{"name": "status", "in": "query", "description": "按当前执行状态筛选，筛选后分页", "schema": map[string]any{"type": "string", "enum": []string{execution.StatusPending, execution.StatusRunning, execution.StatusSucceeded, execution.StatusSucceededWithWarnings, execution.StatusFailed, execution.StatusUnconfirmed, execution.StatusManualIntervention, execution.StatusSkipped, execution.StatusCancelled}}},
+				{"name": "status", "in": "query", "description": "按当前执行状态筛选，筛选后分页", "schema": map[string]any{"type": "string", "enum": []string{execution.StatusPending, execution.StatusRunning, execution.StatusSucceeded, execution.StatusSucceededWithWarnings, execution.StatusFailed, execution.StatusUnconfirmed, execution.StatusManualIntervention, execution.StatusSkipped, execution.StatusCancelled, stackUnavailable}}},
 			}},
 			"POST /environments/{environment}/deploy/stacks":                       {RequestSchema: "DeployStackCreateRequest", SuccessStatus: "202", Description: "可选来源核对需同时提交模板版本和修订、configLabelIds 与 parameterSourceRevision。parameters 只传手填键值。来源变化时 409，请刷新后重新确认。"},
 			"POST /environments/{environment}/deploy/stacks/{id}/actions/{action}": {RequestSchema: "DeployStackActionRequest", RequestBodyOptional: true},
@@ -254,22 +254,30 @@ type StackBinding struct {
 	RunGroupVersion  string        `json:"runGroupVersion,omitempty"`
 }
 
-// StackRecord represents a deployment stack executed on the P5-15 Execution Kernel.
-type StackRecord struct {
+// StackInfo 包含部署时的版本绑定和当前状态。列表不加载执行正文。
+type StackInfo struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	StackBinding
-	TemplateName    string            `json:"templateName,omitempty"`
-	SourceVersionID string            `json:"sourceVersionId,omitempty"`
-	ServiceName     string            `json:"serviceName,omitempty"`
-	ExecutionRunID  string            `json:"executionRunId"`
-	Status          string            `json:"status"`
-	Parameters      map[string]string `json:"parameters,omitempty"`
-	CreatedBy       string            `json:"createdBy,omitempty"`
-	CreatedAt       string            `json:"createdAt,omitempty"`
-	Run             *execution.Run    `json:"run,omitempty"`
-	seq             int64
+	TemplateName    string `json:"templateName,omitempty"`
+	SourceVersionID string `json:"sourceVersionId,omitempty"`
+	ServiceName     string `json:"serviceName,omitempty"`
+	ExecutionRunID  string `json:"executionRunId"`
+	Status          string `json:"status"`
+	CreatedBy       string `json:"createdBy,omitempty"`
+	CreatedAt       string `json:"createdAt,omitempty"`
 	binding         []byte
+}
+
+type StackRecord struct {
+	StackInfo
+	Parameters map[string]string `json:"parameters,omitempty"`
+	Run        *execution.Run    `json:"run,omitempty"`
+}
+
+type StackListItem struct {
+	StackInfo
+	CanRetry bool `json:"canRetry" label:"当前状态允许整次重试" required:"true"`
 }
 
 // RegisterRoutes mounts all canonical P5-04 /api/v1 application deployment routes.
@@ -750,7 +758,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		stackName = rg.Name + "-" + time.Now().UTC().Format("20060102150405")
 	}
 	plan := stackPlan{
-		stack:     StackRecord{Name: stackName, StackBinding: StackBinding{RunGroupID: rgID, RunGroupVersion: rg.Version}, ServiceName: strings.TrimSpace(in.ServiceName), Parameters: builder.stackParameters()},
+		stack:     StackRecord{StackInfo: StackInfo{Name: stackName, StackBinding: StackBinding{RunGroupID: rgID, RunGroupVersion: rg.Version}, ServiceName: strings.TrimSpace(in.ServiceName)}, Parameters: builder.stackParameters()},
 		templates: memberTemplates, groupRevision: rg.Revision, members: rg.Members, steps: steps,
 	}
 	if requiresConfirm {
@@ -761,8 +769,8 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 
 // StackPage is one page of deploy stacks, newest first.
 type StackPage struct {
-	Items      []StackRecord `json:"items" label:"部署堆栈" required:"true"`
-	NextCursor string        `json:"nextCursor,omitempty" label:"下一页游标" desc:"作为 before 传入取更早的堆栈，没有更多时省略"`
+	Items      []StackListItem `json:"items" label:"部署堆栈" required:"true"`
+	NextCursor string          `json:"nextCursor,omitempty" label:"下一页游标" desc:"作为 before 传入取更早的堆栈，没有更多时省略"`
 }
 
 type stackSelection struct {
@@ -913,36 +921,41 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	}
 	s.admitStack(w, r, envDB, scope, actor, stackPlan{
 		selection: selection,
-		stack: StackRecord{
+		stack: StackRecord{StackInfo: StackInfo{
 			Name: stackName, TemplateName: tpl.Name, SourceVersionID: tpl.SourceVersionID,
 			StackBinding: StackBinding{TemplateID: tpl.ID, TemplateVersion: tpl.Version, TemplateRevision: tpl.Revision},
-			ServiceName:  strings.TrimSpace(in.ServiceName), Parameters: public,
-		},
+			ServiceName:  strings.TrimSpace(in.ServiceName),
+		}, Parameters: public},
 		templates: []TemplateRecord{tpl},
 		members:   []RunGroupMember{{TemplateID: tpl.ID, TemplateVersion: in.TemplateVersion}},
 		steps:     steps, confirm: &in.ConfirmEnvironment,
 	})
 }
 
-const stackSelect = `SELECT d.seq,d.id,d.execution_run_id,d.name,d.service_name,d.initial_status,d.binding,
- d.template_name,d.source_version_id,d.parameters,d.created_by,d.created_at FROM deploy_stacks d WHERE d.app_id=$1`
+const stackSelect = `SELECT d.id,d.execution_run_id,d.name,d.service_name,d.binding,d.template_name,d.source_version_id,d.created_by,d.created_at`
+const stackUnavailable = "unavailable"
 
-func scanStack(row interface{ Scan(...any) error }) (StackRecord, error) {
-	var st StackRecord
-	var params []byte
+func (st *StackInfo) scan(row interface{ Scan(...any) error }, more ...any) error {
 	var created time.Time
-	if err := row.Scan(&st.seq, &st.ID, &st.ExecutionRunID, &st.Name, &st.ServiceName, &st.Status, &st.binding, &st.TemplateName, &st.SourceVersionID, &params, &st.CreatedBy, &created); err != nil {
-		return StackRecord{}, err
+	dest := []any{&st.ID, &st.ExecutionRunID, &st.Name, &st.ServiceName, &st.binding, &st.TemplateName, &st.SourceVersionID, &st.CreatedBy, &created}
+	if err := row.Scan(append(dest, more...)...); err != nil {
+		return err
 	}
-	if httpx.StrictJSON(bytes.NewReader(st.binding), &st.StackBinding) != nil || json.Unmarshal(params, &st.Parameters) != nil {
-		return StackRecord{}, errHistory
+	if httpx.StrictJSON(bytes.NewReader(st.binding), &st.StackBinding) != nil {
+		return errHistory
 	}
 	st.CreatedAt = created.UTC().Format(time.RFC3339Nano)
-	return st, nil
+	return nil
 }
 
 func readStack(w http.ResponseWriter, r *http.Request, db *sql.DB, app string) (StackRecord, bool) {
-	st, err := scanStack(db.QueryRowContext(r.Context(), stackSelect+" AND d.id=$2", app, r.PathValue("id")))
+	var st StackRecord
+	var params []byte
+	st.Status = stackUnavailable
+	err := st.scan(db.QueryRowContext(r.Context(), stackSelect+`,d.parameters FROM deploy_stacks d WHERE d.app_id=$1 AND d.id=$2`, app, r.PathValue("id")), &params)
+	if err == nil && json.Unmarshal(params, &st.Parameters) != nil {
+		err = errHistory
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "部署堆栈不存在")
 	} else if err != nil {
@@ -969,12 +982,12 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	(templateScope{envID, appID}).filterStackParameters(r.Context(), envDB, &st, nil)
+	(templateScope{envID, appID}).filterStackParameters(r.Context(), envDB, &st)
 	httpx.WriteJSON(w, http.StatusOK, st)
 }
 
 // 只展示每个成员当时的修订均允许公开的参数。
-func (s templateScope) filterStackParameters(ctx context.Context, q templateReader, st *StackRecord, cache map[templateKey][]contract.TemplateParam) {
+func (s templateScope) filterStackParameters(ctx context.Context, q templateReader, st *StackRecord) {
 	if len(st.Parameters) == 0 {
 		return
 	}
@@ -988,22 +1001,19 @@ func (s templateScope) filterStackParameters(ctx context.Context, q templateRead
 		return
 	}
 	public := make(map[string]bool)
+	seen := make(map[templateKey]bool)
 	for _, m := range members {
-		if m.TemplateID == "" || m.TemplateVersion == "" || m.TemplateRevision == "" {
-			return
-		}
 		k := templateKey{m.TemplateID, m.TemplateVersion, m.TemplateRevision}
-		x, cached := cache[k]
-		if !cached {
-			var raw []byte
-			err := q.QueryRowContext(ctx, `SELECT v.parameters FROM deploy_templates t JOIN deploy_template_versions v ON v.template_id=t.id
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		var x []contract.TemplateParam
+		var raw []byte
+		err := q.QueryRowContext(ctx, `SELECT v.parameters FROM deploy_templates t JOIN deploy_template_versions v ON v.template_id=t.id
  WHERE t.app_id=$1 AND t.id=$2 AND v.version=$3 AND v.revision=$4`, s.app, k.id, k.version, k.revision).Scan(&raw)
-			if err != nil || json.Unmarshal(raw, &x) != nil {
-				return
-			}
-			if cache != nil {
-				cache[k] = x
-			}
+		if err != nil || json.Unmarshal(raw, &x) != nil {
+			return
 		}
 		for _, param := range x {
 			key := strings.TrimSpace(param.Key)
@@ -1033,15 +1043,7 @@ func stackRunMatches(envID string, st StackRecord, run *execution.Run) bool {
 	return ref != "" && ref == run.SourceRef && len(st.binding) > 0 && bytes.Equal(st.binding, run.Inputs)
 }
 
-func (st *StackRecord) attachRun(envID string, run *execution.Run) {
-	if stackRunMatches(envID, *st, run) {
-		st.Status = run.Status
-		st.Run = run
-	}
-}
-
 func (s *Service) resolveStackRun(ctx context.Context, envID string, st *StackRecord) error {
-	st.Run = nil
 	if s.ExecutionService == nil {
 		return nil
 	}
@@ -1052,7 +1054,10 @@ func (s *Service) resolveStackRun(ctx context.Context, envID string, st *StackRe
 	if err != nil {
 		return err
 	}
-	st.attachRun(envID, &run)
+	if stackRunMatches(envID, *st, &run) {
+		st.Status = run.Status
+		st.Run = &run
+	}
 	return nil
 }
 
@@ -1275,7 +1280,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	}
 	st.Status = run.Status
 	st.Run = &run
-	(templateScope{envID, appID}).filterStackParameters(r.Context(), envDB, &st, nil)
+	(templateScope{envID, appID}).filterStackParameters(r.Context(), envDB, &st)
 	httpx.WriteJSON(w, http.StatusOK, st)
 }
 
@@ -1573,10 +1578,10 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 		return
 	}
 	_, err = (versionWriter{tx}).ExecContext(ctx, `INSERT INTO deploy_stacks
- (id,app_id,execution_run_id,name,service_name,initial_status,binding,template_name,source_version_id,
+(id,app_id,execution_run_id,name,service_name,binding,template_name,source_version_id,
  parameters,version_sql_bindings,created_by,created_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,coalesce(nullif($10::jsonb,'null'::jsonb),'{}'),$11,$12,$13)`,
-		st.ID, scope.app, run.ID, st.Name, st.ServiceName, st.Status, binding, st.TemplateName, st.SourceVersionID, params, sqlBindings, actor.ID, st.CreatedAt)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,coalesce(nullif($9::jsonb,'null'::jsonb),'{}'),$10,$11,$12)`,
+		st.ID, scope.app, run.ID, st.Name, st.ServiceName, binding, st.TemplateName, st.SourceVersionID, params, sqlBindings, actor.ID, st.CreatedAt)
 	if err != nil {
 		versionFailure(w, err)
 		return

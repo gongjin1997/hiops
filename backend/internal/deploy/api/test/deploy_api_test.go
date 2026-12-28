@@ -424,7 +424,7 @@ func (c *stackActionFaultConn) QueryContext(_ context.Context, q string, _ []dri
 	now := time.Unix(1, 0)
 	binding := []byte(`{"templateId":"tpl-1","templateVersion":"one","templateRevision":"r"}`)
 	if strings.Contains(q, "FROM deploy_stacks") {
-		return &stackActionRows{cols: make([]string, 12), values: [][]driver.Value{{int64(1), "stk-1", "run-1", "stack-demo", "order-svc", "failed", binding, "", "", []byte("{}"), "op", now}}}, nil
+		return &stackActionRows{cols: make([]string, 10), values: [][]driver.Value{{"stk-1", "run-1", "stack-demo", "order-svc", binding, "", "", "op", now, []byte("{}")}}}, nil
 	}
 	if strings.Contains(q, "FROM node_agents") && strings.Contains(q, "env_integrations") {
 		return &stackActionRows{cols: []string{"agent", "config"}, values: [][]driver.Value{{false, nil}}}, nil

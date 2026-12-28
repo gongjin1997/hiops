@@ -3,16 +3,17 @@ import { useLayoutEffect, useMemo, useRef } from 'react'
 import { useNavigate } from '@/lib/router'
 
 import { Plus } from 'lucide-react'
+import type { StackListItem } from '@/api/schema'
 import { msg } from '@/i18n'
 import { statusOptions } from '@/lib/status'
 import { usePermissions } from '@/lib/auth'
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { formatActorName } from '@/lib/format'
 import { useCursorPager, useDisplayedPage, useListState } from '@/lib/list'
-import { canRetryRun, isRunning } from '@/lib/executions/state'
+import { isRunning } from '@/lib/executions/state'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
-import { appsKeys, executeStackAction, useRunGroups, useStacks, type DeployStack } from '../api'
+import { appsKeys, executeStackAction, useRunGroups, useStacks } from '../api'
 import { BindingSummary } from '../versions/Bindings'
 import { deployHref } from '../versions/requests'
 import {
@@ -37,6 +38,7 @@ const stackStatuses = statusOptions('execution', [
   'failed',
   'unconfirmed',
   'manual_intervention',
+  'unavailable',
   'skipped',
   'cancelled',
 ])
@@ -83,7 +85,7 @@ export function StacksPage() {
     [runGroups.data],
   )
 
-  const pending = useRef<{ row: DeployStack; controller: AbortController } | null>(null)
+  const pending = useRef<{ row: StackListItem; controller: AbortController } | null>(null)
   // 翻页、撤权或执行记录变化时，不允许旧对话框继续提交。
   useLayoutEffect(
     () => () => {
@@ -102,14 +104,13 @@ export function StacksPage() {
       fresh.executionRunId !== active.row.executionRunId ||
       fresh.name !== active.row.name ||
       fresh.status !== active.row.status ||
-      canRetryRun(fresh.status, fresh.run?.steps) !==
-        canRetryRun(active.row.status, active.row.run?.steps)
+      fresh.canRetry !== active.row.canRetry
     ) {
       active.controller.abort()
       pending.current = null
     }
   }, [stacks.data, stacks.error])
-  async function confirmAction(row: DeployStack, options: Parameters<typeof confirm>[0]) {
+  async function confirmAction(row: StackListItem, options: Parameters<typeof confirm>[0]) {
     pending.current?.controller.abort()
     const controller = new AbortController()
     pending.current = { row, controller }
@@ -139,7 +140,7 @@ export function StacksPage() {
     },
   )
 
-  const opsColumn: Column<DeployStack> = {
+  const opsColumn: Column<StackListItem> = {
     key: 'ops',
     title: S.cols.actions,
     width: canRead ? 244 : 132,
@@ -157,7 +158,7 @@ export function StacksPage() {
                   navigate(deployHref(env, r.templateId ?? '', r.templateVersion ?? '')),
               }
             : false,
-          canExec && canRetryRun(r.status, r.run?.steps)
+          canExec && r.canRetry
             ? {
                 key: 'retry',
                 disabled: stale || act.isPending,
@@ -205,7 +206,7 @@ export function StacksPage() {
     ),
   }
 
-  const cols: Column<DeployStack>[] = [
+  const cols: Column<StackListItem>[] = [
     {
       key: 'name',
       title: S.cols.name,
@@ -256,7 +257,7 @@ export function StacksPage() {
   ]
 
   return (
-    <DataTable<DeployStack>
+    <DataTable<StackListItem>
       id="apps.stacks"
       columns={cols}
       data={rows}

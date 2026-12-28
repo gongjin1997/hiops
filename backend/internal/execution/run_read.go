@@ -3,8 +3,6 @@ package execution
 import (
 	"context"
 	"database/sql"
-
-	"github.com/lib/pq"
 )
 
 // GetRunHeader reads only the scoped execution row for callers that need
@@ -79,46 +77,8 @@ func (s *Service) loadRunTx(ctx context.Context, tx *sql.Tx, runID string, depth
 	return loadRunDetailsTx(ctx, tx, run, depth)
 }
 
-// GetRunsTx loads a page of complete executions from the caller's snapshot.
-// Unavailable and out-of-scope IDs never enter the child queries.
-func (s *Service) GetRunsTx(ctx context.Context, tx *sql.Tx, envID string, runIDs []string) (map[string]*Run, error) {
-	runs := make(map[string]*Run, len(runIDs))
-	if len(runIDs) == 0 {
-		return runs, nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+runColumns+` FROM exec_runs WHERE id=ANY($1) AND environment_id=$2`, pq.StringArray(runIDs), envID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	ids := make(pq.StringArray, 0, len(runIDs))
-	for rows.Next() {
-		run, err := scanRun(rows)
-		if err != nil {
-			return nil, err
-		}
-		runs[run.ID] = &run
-		ids = append(ids, run.ID)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(ids) == 0 {
-		return runs, nil
-	}
-	steps, err := readRunStepsTx(ctx, tx, ids, runWithHistory)
-	if err != nil {
-		return nil, err
-	}
-	for i := range steps {
-		run := runs[steps[i].RunID]
-		run.Steps = append(run.Steps, steps[i])
-	}
-	return runs, nil
-}
-
 func loadRunDetailsTx(ctx context.Context, tx *sql.Tx, run Run, depth runReadDepth) (Run, error) {
-	steps, err := readRunStepsTx(ctx, tx, pq.StringArray{run.ID}, depth)
+	steps, err := readRunStepsTx(ctx, tx, run.ID, depth)
 	if err != nil {
 		return Run{}, err
 	}
@@ -126,15 +86,9 @@ func loadRunDetailsTx(ctx context.Context, tx *sql.Tx, run Run, depth runReadDep
 	return run, nil
 }
 
-func readRunStepsTx(ctx context.Context, tx *sql.Tx, ids pq.StringArray, depth runReadDepth) ([]Step, error) {
-	match := "run_id=ANY($1)"
-	var arg any = ids
-	if len(ids) == 1 {
-		match = "run_id=$1"
-		arg = ids[0]
-	}
+func readRunStepsTx(ctx context.Context, tx *sql.Tx, runID string, depth runReadDepth) ([]Step, error) {
 	stepRows, err := tx.QueryContext(ctx, `SELECT `+stepColumns+`
-FROM exec_steps WHERE `+match+` ORDER BY position ASC, id ASC`, arg)
+FROM exec_steps WHERE run_id=$1 ORDER BY position ASC, id ASC`, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +98,7 @@ FROM exec_steps WHERE `+match+` ORDER BY position ASC, id ASC`, arg)
 	}
 
 	tgtRows, err := tx.QueryContext(ctx, `SELECT `+targetColumns+`
-FROM exec_targets WHERE `+match+` ORDER BY batch_index ASC, ordinal ASC, id ASC`, arg)
+FROM exec_targets WHERE run_id=$1 ORDER BY batch_index ASC, ordinal ASC, id ASC`, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -164,9 +118,9 @@ FROM exec_targets WHERE `+match+` ORDER BY batch_index ASC, ordinal ASC, id ASC`
 	// targets to avoid scanning unrelated history on every detail read.
 	attRows, err := tx.QueryContext(ctx, `SELECT
  id, run_id, step_id, target_id, attempt_no, idempotency_key, status, external_ref, message, output_json, started_at, finished_at
-FROM exec_attempts WHERE `+match+`
- AND target_id IN (SELECT id FROM exec_targets WHERE `+match+` AND attempt_count>0)
-ORDER BY attempt_no ASC`, arg)
+FROM exec_attempts WHERE run_id=$1
+ AND target_id IN (SELECT id FROM exec_targets WHERE run_id=$1 AND attempt_count>0)
+ORDER BY attempt_no ASC`, runID)
 	if err != nil {
 		return nil, err
 	}

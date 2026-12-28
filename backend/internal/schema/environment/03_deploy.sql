@@ -134,7 +134,6 @@ CREATE TABLE deploy_stacks (
  execution_run_id text NOT NULL UNIQUE CHECK (btrim(execution_run_id)<>''),
  name text NOT NULL CHECK (btrim(name)<>''),
  service_name text NOT NULL DEFAULT '',
- initial_status text NOT NULL DEFAULT 'pending',
  binding jsonb NOT NULL,
  template_name text NOT NULL DEFAULT '',
  source_version_id text NOT NULL DEFAULT '',

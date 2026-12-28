@@ -17,14 +17,8 @@ import Ops from '../stackStatus/messages.json'
 import { StackOperations } from '../stackStatus/StackOperations'
 import { Bindings } from '../versions/Bindings'
 import L from '../versions/messages.json'
-import {
-  appsKeys,
-  executeStackAction,
-  type StackAction,
-  useStack,
-  useStackLogs,
-  type ExecTarget,
-} from '../api'
+import type { Target } from '@/api/schema'
+import { appsKeys, executeStackAction, type StackAction, useStack, useStackLogs } from '../api'
 import { eventsToLogLines, hasTargetReadback, readTargetReadback } from '../util'
 import { GroupDiagram } from '../sections/GroupDiagram'
 import { executionGraph } from '../groupGraph'
@@ -195,7 +189,7 @@ function StackDetail({
     : stack.runGroupId && selectedTab === 'ops'
       ? 'execution'
       : selectedTab
-  const formatTargetSummary = (target: ExecTarget): string => {
+  const formatTargetSummary = (target: Target): string => {
     const rb = readTargetReadback(target, activeStep?.executorType)
     if (target.errorMessage) {
       const prefix =
@@ -221,7 +215,7 @@ function StackDetail({
   )
 
   const targetExpansion = showTargetReadback
-    ? rowExpansion<ExecTarget>({
+    ? rowExpansion<Target>({
         show: D.targetReadback.showDetail,
         hide: D.targetReadback.hideDetail,
         name: (r) => r.targetKey,
@@ -259,7 +253,7 @@ function StackDetail({
       })
     : undefined
 
-  const targetCols: Column<ExecTarget>[] = [
+  const targetCols: Column<Target>[] = [
     {
       key: 'tgt',
       title: D.targetCols.target,
@@ -481,7 +475,7 @@ function StackDetail({
             {activeStep && (
               <>
                 <SectionTitle>{D.targetsTitle}</SectionTitle>
-                <DataTable<ExecTarget>
+                <DataTable<Target>
                   variant="inset"
                   columns={targetCols}
                   expansion={targetExpansion}

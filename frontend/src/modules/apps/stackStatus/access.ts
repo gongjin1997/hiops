@@ -1,13 +1,14 @@
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { authKeys, useNavigation, type Me, type Navigation } from '@/lib/auth'
 import { envKeys, type Environment } from '@/lib/env'
-import { appsKeys, type DeployStack } from '../api'
+import type { StackRecord } from '@/api/schema'
+import { appsKeys } from '../api'
 
 export type Context = {
   env: string
   id: string
   app: string
-  stack: DeployStack
+  stack: StackRecord
   environment: Environment
   execute: boolean
   canLink: boolean
@@ -16,7 +17,7 @@ export type Context = {
   current: () => boolean
 }
 
-export function useOpsAccess(env: string, id: string, stack: DeployStack): Context | undefined {
+export function useOpsAccess(env: string, id: string, stack: StackRecord): Context | undefined {
   const nav = useNavigation(env)
   const client = useQueryClient()
   const me = useQuery<Me>({ queryKey: authKeys.me, queryFn: skipToken })
@@ -63,7 +64,7 @@ export function useOpsAccess(env: string, id: string, stack: DeployStack): Conte
     const grant = client.getQueryState<Navigation>(authKeys.navigation(env))
     const actor = client.getQueryState<Me>(authKeys.me)
     const environments = client.getQueryState<Environment[]>(envKeys.list)
-    const record = client.getQueryState<DeployStack>([...appsKeys.stack(env, id), app])
+    const record = client.getQueryState<StackRecord>([...appsKeys.stack(env, id), app])
     return (
       !grant?.error &&
       grant?.data === nav.data &&

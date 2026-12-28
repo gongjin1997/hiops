@@ -633,52 +633,41 @@ func TestPlatformAPIUnconfirmedCancellation(t *testing.T) {
 	}
 }
 
-func TestStackListUsesLiveRun(t *testing.T) {
+func TestStackDetailUsesLiveRun(t *testing.T) {
 	f := newAPIFixture(t)
-	// A page and its execution details must share one read transaction.
 	f.db.SetMaxOpenConns(1)
 	mux, _ := f.routes()
-	list := func() []api.StackRecord {
+	detail := func() api.StackRecord {
 		t.Helper()
-		raw := invokeAPI(t, mux, "GET", "deploy/stacks", nil, 200)
-		var page struct {
-			Items []api.StackRecord `json:"items"`
+		raw := invokeAPI(t, mux, "GET", "deploy/stacks/stack", nil, 200)
+		var got api.StackRecord
+		if json.Unmarshal(raw, &got) != nil {
+			t.Fatal("invalid detail")
 		}
-		if json.Unmarshal(raw, &page) != nil {
-			t.Fatal("invalid list")
-		}
-		return page.Items
+		return got
 	}
 	binding := f.seedStack("stack", "run", "tpl")
 	for _, state := range []string{"succeeded", "failed"} {
 		f.run = execution.Run{ID: "run", SourceRef: "tpl", Inputs: binding, Actor: apiActor, EnvID: apiEnv, Status: state, Kind: execution.KindTemplate, Steps: []execution.Step{{ID: "step", ExecutorType: "script", Status: state, Input: json.RawMessage("{}"), Targets: []execution.Target{{ID: "target", TargetKey: "host", TargetKind: "host", Status: state, Receipt: json.RawMessage("{}"), Output: json.RawMessage("{}")}}}}}
-		got := list()
-		if len(got) != 1 || got[0].Status != state || got[0].Run == nil || got[0].Run.ID != "run" || got[0].Run.Status != state {
+		got := detail()
+		if got.Status != state || got.Run == nil || got.Run.ID != "run" || got.Run.Status != state {
 			t.Fatal("stale run", state)
 		}
-		steps := got[0].Run.Steps
+		steps := got.Run.Steps
 		if len(steps) != 1 || steps[0].ID != "step" || steps[0].Status != state || len(steps[0].Targets) != 1 || steps[0].Targets[0].ID != "target" || steps[0].Targets[0].Status != state {
 			t.Fatal("stale nested state")
 		}
 	}
 	for _, missing := range []execution.Run{{ID: "run", EnvID: "other", Status: "succeeded"}, {ID: "different", EnvID: apiEnv, Status: "failed"}} {
 		f.run = missing
-		got := list()
-		if len(got) != 1 || got[0].Status != "running" || got[0].Run != nil {
+		got := detail()
+		if got.Status != "unavailable" || got.Run != nil {
 			t.Fatal("a missing execution must not expose run details")
 		}
 	}
-	other := f.stacks["stack"]
-	other.app = "other"
-	f.stacks["stack"] = other
-	if len(list()) != 0 {
-		t.Fatal("foreign row")
-	}
 	f.seedStack("stack", "read-error", "tpl")
-	for _, path := range []string{"deploy/stacks", "deploy/stacks/stack"} {
-		if raw := invokeAPI(t, mux, "GET", path, nil, 500); bytes.Contains(raw, []byte("read-error")) {
-			t.Fatal("read error returned stored snapshot")
-		}
+	if raw := invokeAPI(t, mux, "GET", "deploy/stacks/stack", nil, 500); bytes.Contains(raw, []byte("read-error")) {
+		t.Fatal("read error returned stored snapshot")
 	}
 	denied := httptest.NewRecorder()
 	mux.ServeHTTP(denied, httptest.NewRequest("GET", "/api/v1/environments/other/deploy/stacks", nil))
@@ -850,28 +839,18 @@ func TestStackRunOwnershipAndCrossReferenceBinding(t *testing.T) {
 				logsCode = 200
 			}
 
-			// List & detail projection checks.
-			for _, path := range []string{"deploy/stacks", "deploy/stacks/stack"} {
-				raw := invokeAPI(t, mux, "GET", path, nil, 200)
-				var got api.StackRecord
-				if path == "deploy/stacks" {
-					var page struct {
-						Items []api.StackRecord `json:"items"`
-					}
-					if json.Unmarshal(raw, &page) != nil || len(page.Items) != 1 {
-						t.Fatalf("unexpected list response for %s", tc.name)
-					}
-					got = page.Items[0]
-				} else if json.Unmarshal(raw, &got) != nil {
-					t.Fatalf("unexpected detail response for %s", tc.name)
+			path := "deploy/stacks/stack"
+			raw := invokeAPI(t, mux, "GET", path, nil, 200)
+			var got api.StackRecord
+			if json.Unmarshal(raw, &got) != nil {
+				t.Fatalf("unexpected detail response for %s", tc.name)
+			}
+			if tc.wantMatch {
+				if got.Run == nil || got.Run.ID != f.run.ID || got.Status != "succeeded" {
+					t.Fatalf("%s (%s): valid run not projected", tc.name, path)
 				}
-				if tc.wantMatch {
-					if got.Run == nil || got.Run.ID != f.run.ID || got.Status != "succeeded" {
-						t.Fatalf("%s (%s): valid run not projected", tc.name, path)
-					}
-				} else if got.Run != nil || got.Status == "succeeded" {
-					t.Fatalf("%s (%s): unrelated execution projected", tc.name, path)
-				}
+			} else if got.Run != nil || got.Status != "unavailable" {
+				t.Fatalf("%s (%s): unrelated execution projected", tc.name, path)
 			}
 
 			// Logs endpoint must reject or return empty events, never foreign events.

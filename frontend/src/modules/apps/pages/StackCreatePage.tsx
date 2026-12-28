@@ -21,7 +21,8 @@ import { StackParameterRow, ValueHint } from '../sections/ParameterFields'
 import { ConnectionChoice } from '../sections/StepCandidates'
 import { parameterError, stackValues, type Override } from '../parameters'
 import P from '../parameterMessages.json'
-import { appsKeys, createStack, type DeployStack, type StepTypeDescriptor } from '../api'
+import type { StackRecord } from '@/api/schema'
+import { appsKeys, createStack, type StepTypeDescriptor } from '../api'
 import { authKeys, useNavigation, type Me } from '@/lib/auth'
 import { skipToken, useQuery } from '@tanstack/react-query'
 import { SourceFields } from '../stackSources/SourceFields'
@@ -259,7 +260,7 @@ function StackForm({
       const request = enriched || body
       const create =
         enriched || operations
-          ? api.post<DeployStack>(envApi(env, '/deploy/stacks'), request, {
+          ? api.post<StackRecord>(envApi(env, '/deploy/stacks'), request, {
               idempotencyKey: intent.key(env, request),
               expectedStatus: 202,
             })

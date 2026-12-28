@@ -9,6 +9,7 @@ import { envKeys } from '@/lib/env'
 import { formatActorName } from '@/lib/format'
 import { msg } from '@/i18n'
 import { ConfirmProvider } from '@/kit'
+import { appsKeys } from '../../api'
 import { StacksPage } from '../StacksPage'
 
 afterEach(() => {
@@ -52,6 +53,7 @@ describe('StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
               templateRevision: 'abcdef1234567890abcdef1234567890',
               serviceName: 'redis-core',
               status: 'succeeded',
+              canRetry: false,
               createdBy: 'initial-admin',
               createdAt: '2026-12-17T08:00:00Z',
             },
@@ -103,6 +105,7 @@ describe('StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
         templateVersion: 'v1.3',
         templateRevision: 'rev-102',
         status: 'failed',
+        canRetry: true,
         createdBy: 'initial-admin',
         createdAt: '2026-12-14T15:30:00Z',
       },
@@ -114,6 +117,7 @@ describe('StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
         templateVersion: 'v1.3',
         templateRevision: 'rev-111',
         status: 'cancelled',
+        canRetry: true,
         createdBy: 'initial-admin',
         createdAt: '2026-12-14T15:29:00Z',
       },
@@ -125,6 +129,7 @@ describe('StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
         templateVersion: 'v1.3',
         templateRevision: 'rev-120',
         status: 'running',
+        canRetry: false,
         createdBy: 'initial-admin',
         createdAt: '2026-12-14T15:28:00Z',
       },
@@ -136,6 +141,7 @@ describe('StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
         templateVersion: 'v1.3',
         templateRevision: 'rev-129',
         status: 'succeeded',
+        canRetry: false,
         createdBy: 'initial-admin',
         createdAt: '2026-12-14T15:31:00Z',
       },
@@ -296,6 +302,21 @@ describe('StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
     const initial = posted()
     fireEvent.click(within(row).getByRole('button', { name: msg.apps.stacks.retry }))
     await screen.findByRole('dialog')
+    // 即使执行状态未变，新出现的待核对目标也会撤销重试确认。
+    async function refreshEligibility(allowed: boolean) {
+      stackRows[0]!.canRetry = allowed
+      await act(async () => {
+        await shifted.client.refetchQueries({ queryKey: appsKeys.stacks('prod') })
+      })
+    }
+    await refreshEligibility(false)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(within(row).queryByRole('button', { name: msg.apps.stacks.retry })).toBeNull()
+    expect(posted()).toBe(initial)
+
+    await refreshEligibility(true)
+    fireEvent.click(await within(row).findByRole('button', { name: msg.apps.stacks.retry }))
+    await screen.findByRole('dialog')
     await act(async () => {
       shifted.client.setQueryData(authKeys.navigation('prod'), {
         environmentId: 'prod',
@@ -304,7 +325,7 @@ describe('StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(posted()).toBe(initial)
-    expect(within(roRow).queryByRole('button', { name: msg.apps.stacks.retry })).toBeNull()
+    expect(within(row).queryByRole('button', { name: msg.apps.stacks.retry })).toBeNull()
   })
 
   it('带警告完成的堆栈在列表页也支持重新执行带警告的步骤（与详情页 P-07 一致）', async () => {
@@ -339,6 +360,7 @@ describe('StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
               templateVersion: '2.0.0',
               templateRevision: 'rev-2',
               status: 'succeeded_with_warnings',
+              canRetry: true,
               createdBy: 'initial-admin',
               createdAt: '2026-12-20T06:00:00Z',
             },
@@ -413,6 +435,7 @@ it('待核对的堆栈列表每十五秒刷新，切换绑定或环境时立即�
           id: 's',
           name: second ? '乙区新堆栈' : '甲区原堆栈',
           status: second ? 'succeeded' : 'unconfirmed',
+          canRetry: false,
           templateId: 'tpl',
           templateVersion: 'v1',
         },
@@ -444,7 +467,9 @@ it('待核对的堆栈列表每十五秒刷新，切换绑定或环境时立即�
   await screen.findByText('乙区新堆栈')
   expect(calls[2]!.signal?.aborted).toBe(true)
   await act(async () => {
-    finish(Response.json({ items: [{ id: 'old', name: '迟到堆栈', status: 'failed' }] }))
+    finish(
+      Response.json({ items: [{ id: 'old', name: '迟到堆栈', status: 'failed', canRetry: true }] }),
+    )
   })
   await act(() => vi.advanceTimersByTimeAsync(45_000))
   expect(calls).toHaveLength(4)
@@ -468,6 +493,7 @@ it('堆栈状态和类型传给服务端，翻页沿用筛选，重置后从首�
     id: name,
     name,
     status,
+    canRetry: status === 'failed',
     templateId: 'tpl',
     templateVersion: 'v1',
   })

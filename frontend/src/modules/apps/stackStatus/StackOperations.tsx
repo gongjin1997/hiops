@@ -2,7 +2,7 @@ import { Link } from '@/lib/router'
 import { msg } from '@/i18n'
 import { middleEllipsis } from '@/lib/format'
 import { labelOf } from '@/lib/status'
-import type { DeployStack } from '../api'
+import type { StackRecord } from '@/api/schema'
 import { useOpsAccess, type Context } from './access'
 import { useOperations } from './useOperations'
 import { CommandJobs } from './jobs/CommandJobs'
@@ -90,7 +90,7 @@ export function StackOperations({
 }: {
   env: string
   id: string
-  stack: DeployStack
+  stack: StackRecord
 }) {
   const access = useOpsAccess(env, id, stack)
   if (!access) return <Notice type="warning">{L.denied}</Notice>

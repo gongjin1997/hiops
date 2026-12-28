@@ -1,10 +1,10 @@
 import { hostAction } from '@/lib/executions/hostActions'
 import { hasUnresolvedTarget, needsResolution } from '@/lib/executions/state'
-import type { DeployStack } from './api'
+import type { StackRecord } from '@/api/schema'
 
 // 堆栈的人工处理按整次执行提交。弹窗打开期间有回执到达时，不能让原来的依据
 // 自动覆盖另一批目标。范围只含可处理的尝试，不包含日志和回执内容。
-export function stackResolution(stack?: DeployStack) {
+export function stackResolution(stack?: StackRecord) {
   const steps = stack?.run?.steps ?? []
   const unresolved = hasUnresolvedTarget(steps)
   const isolated = stack?.status === 'manual_intervention' && !unresolved
