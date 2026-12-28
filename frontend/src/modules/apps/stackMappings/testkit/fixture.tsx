@@ -85,7 +85,7 @@ export async function mount(options: Setup = {}) {
     name: 'Demo',
     version: 'v2',
     revision: 'rev2',
-    parameters: [{ key: 'envTag', type: 'string', label: '环境' }],
+    parameters: [{ key: 'envTag', type: 'string' }],
     steps,
     readOnly: !!options.product,
   }
