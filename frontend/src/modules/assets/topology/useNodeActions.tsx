@@ -1,7 +1,7 @@
 // 业务节点的操作：左栏的菜单、右栏的标题和下级表用同一份。
 import { type ReactNode, useState } from 'react'
 import { msg } from '@/i18n'
-import { type ActionDef, ConfirmProvider, useConfirm } from '@/kit'
+import { type ActionDef, useConfirm } from '@/kit'
 import { usePermissions } from '@/lib/auth'
 import { useAction } from '@/lib/query/action'
 import { assetKeys, deleteTopologyNode, type TopologyNode } from '../api'
@@ -21,28 +21,29 @@ export interface NodeActions {
   canWrite: boolean
   add: (parent?: TopologyNode) => void
   addHosts: (node: TopologyNode) => void
-  /** 仅有维护权限的成员可以操作业务节点。 */
+  /** 这个节点能做的操作，不能改时返回空 */
   of: (node: TopologyNode | undefined) => (ActionDef | false)[]
   dialog: ReactNode
 }
 
 export function useNodeActions(state: TreeState): NodeActions {
-  const { env, key, select, topology } = state
+  const { env, select, topology } = state
   const confirm = useConfirm()
-  const perms = usePermissions(env)
   const canWrite =
-    state.kind === 'business' && !perms.error && perms.has('cmdb.asset:write') && topology.isSuccess
+    usePermissions(env).has('cmdb.asset:write') && state.kind === 'business' && topology.isSuccess
   const [task, setTask] = useState<Task>()
   // 能不能删由服务端在锁内核对，拒绝时原因留在确认框里
   const remove = useAction((node: TopologyNode) => deleteTopologyNode(env, node.id), {
     success: B.removed,
     errorToast: false,
-    invalidate: [assetKeys.topology(env)],
+    invalidate: [assetKeys.all(env)],
     onSuccess: (_, node) => {
-      if (state.selected?.business?.id === node.id || key === ALL) select(ALL)
+      if (state.key === node.id) select(ALL)
     },
   })
   const close = () => setTask(undefined)
+  // 权限被收回时，开着的表单一起撤掉
+  if (task && !canWrite) close()
 
   return {
     canWrite,
@@ -51,7 +52,7 @@ export function useNodeActions(state: TreeState): NodeActions {
     of: (node) =>
       canWrite && node
         ? [
-            { key: 'edit', label: B.edit, onClick: () => setTask({ type: 'edit', node }) },
+            { key: 'edit', label: msg.common.edit, onClick: () => setTask({ type: 'edit', node }) },
             node.level !== 'module' && {
               key: 'child',
               label: B.addChild,
@@ -77,22 +78,19 @@ export function useNodeActions(state: TreeState): NodeActions {
             },
           ]
         : [],
-    // 权限被收回时，开着的表单一起撤掉
-    dialog: canWrite && task && (
-      <ConfirmProvider>
-        {task.type === 'hosts' ? (
-          <AddHosts env={env} node={task.node} onClose={close} />
-        ) : (
-          <NodeEditor
-            env={env}
-            rows={topology.data ?? []}
-            record={task.type === 'edit' ? task.node : undefined}
-            parent={task.type === 'add' ? task.parent : undefined}
-            onSaved={task.type === 'add' ? select : undefined}
-            onClose={close}
-          />
-        )}
-      </ConfirmProvider>
-    ),
+    dialog:
+      task &&
+      (task.type === 'hosts' ? (
+        <AddHosts env={env} node={task.node} onClose={close} />
+      ) : (
+        <NodeEditor
+          env={env}
+          rows={topology.data ?? []}
+          record={task.type === 'edit' ? task.node : undefined}
+          parent={task.type === 'add' ? task.parent : undefined}
+          onSaved={task.type === 'add' ? select : undefined}
+          onClose={close}
+        />
+      )),
   }
 }

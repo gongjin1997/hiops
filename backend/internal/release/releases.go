@@ -39,7 +39,6 @@ type Service struct {
 
 	SoftwarePackageRoot  string
 	CredentialKey        string
-	WithEnvTables        func(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error
 	ProjectAuth          func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 	RecordAgentInventory func(http.ResponseWriter, *http.Request)
 	NodeBusyCheck        func(context.Context, *sql.Tx, string) (bool, error)
@@ -50,13 +49,6 @@ type Service struct {
 	RequireHosts            func(ctx context.Context, tx *sql.Tx, envID string, hosts []string) error
 	OpenObjectStoreArtifact func(ctx context.Context, envID, location string) (io.ReadCloser, error)
 	downloads               downloadConcurrencyTracker
-}
-
-func (s *Service) withEnvTables(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error {
-	if s.WithEnvTables != nil {
-		return s.WithEnvTables(ctx, tx, project, createIfMissing, fn)
-	}
-	return store.WithEnvironmentTablesIfScoped(ctx, tx, project, fn)
 }
 
 const (

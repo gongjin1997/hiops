@@ -1,0 +1,124 @@
+package host
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"time"
+
+	"hiops/internal/envapi"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
+)
+
+// HostUse 是一次使用登记：谁在用、拿来做什么。
+type HostUse struct {
+	ID         string     `json:"id" label:"登记编号"`
+	UserID     string     `json:"userId" label:"使用人编号"`
+	UserName   string     `json:"userName" label:"使用人"`
+	Purpose    string     `json:"purpose" label:"用途"`
+	StartedAt  time.Time  `json:"startedAt" label:"开始时间"`
+	ReturnedAt *time.Time `json:"returnedAt,omitempty" label:"归还时间" desc:"还在用时没有"`
+	ReturnNote string     `json:"returnNote,omitempty" label:"归还说明"`
+}
+
+type HostUseList struct {
+	Items []HostUse `json:"items" label:"使用登记" required:"true" desc:"最近的在前，含已归还的"`
+}
+
+type StartHostUseRequest struct {
+	Purpose string `json:"purpose" label:"用途" required:"true" minLength:"1" maxLength:"500"`
+}
+
+type ReturnHostUseRequest struct {
+	Note string `json:"note" label:"归还说明" maxLength:"500"`
+}
+
+const selectUses = `SELECT u.id,u.user_id,coalesce(nullif(i.name,''),i.username,u.user_id),u.purpose,u.started_at,u.returned_at,u.return_note
+ FROM cmdb_host_uses u LEFT JOIN iam_users i ON i.id=u.user_id WHERE `
+
+func scanUse(row *sql.Rows, u *HostUse) error {
+	return row.Scan(&u.ID, &u.UserID, &u.UserName, &u.Purpose, &u.StartedAt, &u.ReturnedAt, &u.ReturnNote)
+}
+
+func (e *editor) use(id string) (HostUse, error) {
+	uses, err := store.Rows(e.ctx, e.tx, scanUse, selectUses+`u.id=$1`, id)
+	if err == nil && len(uses) == 0 {
+		err = sql.ErrNoRows
+	}
+	if err != nil {
+		return HostUse{}, err
+	}
+	return uses[0], nil
+}
+
+func (a API) listUses(w http.ResponseWriter, r *http.Request) {
+	scope, ok := a.Read(w, r)
+	if !ok {
+		return
+	}
+	ctx, id := r.Context(), r.PathValue("id")
+	if _, err := one(ctx, scope.DB, scope.Env, id); err != nil {
+		envapi.Fail(w, err, missing)
+		return
+	}
+	uses, err := store.Rows(ctx, scope.DB, scanUse, selectUses+`u.host_id=$1 ORDER BY u.started_at DESC,u.id`, id)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, HostUseList{Items: uses})
+}
+
+func (a API) startUse(w http.ResponseWriter, r *http.Request) {
+	var in StartHostUseRequest
+	var use HostUse
+	if a.edit(w, r, &in, func(fields *httpx.FieldErrors) { in.Purpose = fields.Name("purpose", "用途", in.Purpose, 500) }, func(e *editor) error {
+		hosts, err := e.hosts(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		host, id := hosts[0], store.UID()
+		if host.LifecycleStatus == Retired {
+			return httpx.ReleaseConflict("已退役主机不能登记使用")
+		}
+		if host.ActiveUse != nil {
+			return httpx.ReleaseConflict(host.ActiveUse.UserName + "正在使用这台主机，归还后才能再登记")
+		}
+		if _, err = e.tx.ExecContext(e.ctx, `INSERT INTO cmdb_host_uses(id,host_id,user_id,purpose) VALUES($1,$2,$3,$4)`, id, host.ID, e.scope.Actor.ID, in.Purpose); err != nil {
+			return err
+		}
+		if use, err = e.use(id); err != nil {
+			return err
+		}
+		return e.audit("cmdb.host.usage.register", host, map[string]any{"name": host.HostName, "reason": in.Purpose})
+	}) {
+		httpx.WriteJSON(w, http.StatusCreated, use)
+	}
+}
+
+func (a API) returnUse(w http.ResponseWriter, r *http.Request) {
+	var in ReturnHostUseRequest
+	var use HostUse
+	if a.edit(w, r, &in, func(fields *httpx.FieldErrors) { in.Note = fields.Line("note", "归还说明", in.Note, 500) }, func(e *editor) error {
+		hosts, err := e.hosts(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		var id string
+		err = e.tx.QueryRowContext(e.ctx, `UPDATE cmdb_host_uses SET returned_at=now(),return_note=$3 WHERE id=$1 AND host_id=$2 AND returned_at IS NULL RETURNING id`,
+			r.PathValue("use"), hosts[0].ID, in.Note).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return httpx.ReleaseConflict("这条使用登记不存在或已归还")
+		}
+		if err != nil {
+			return err
+		}
+		if use, err = e.use(id); err != nil {
+			return err
+		}
+		return e.audit("cmdb.host.usage.return", hosts[0], map[string]any{"name": hosts[0].HostName, "reason": in.Note})
+	}) {
+		httpx.WriteJSON(w, http.StatusOK, use)
+	}
+}

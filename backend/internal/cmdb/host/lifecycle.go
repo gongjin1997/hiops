@@ -1,276 +1,116 @@
 package host
 
 import (
-	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"hiops/internal/envapi"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/lib/pq"
-
-	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/hostref"
 	"hiops/internal/httpx"
-	"hiops/internal/iam/perm"
-	"hiops/internal/store"
 )
 
-// change 在一个事务里改主机：先拿锁、复核权限，再执行 do。
-func change(w http.ResponseWriter, r *http.Request, scope envapi.Scope, do func(*sql.Tx) error) bool {
-	return scope.Write(w, r, missingHost, func(tx *sql.Tx) error {
-		if err := admit(r, tx, scope); err != nil {
-			return err
-		}
-		return do(tx)
-	})
-}
-
-// admit 让改主机的请求排队：发布、退役、删除、登记使用拿的是同一把锁。等到锁以后重新查环境、
-// 成员和登录状态，不用排队之前看到的结果。
-func admit(r *http.Request, tx *sql.Tx, scope envapi.Scope) error {
-	if err := store.LockReleaseProject(r.Context(), tx, scope.Env); err != nil {
-		return err
-	}
-	return catalog.LockCatalog(scope, r, tx, perm.PermCMDBAssetWrite)
-}
-
-// lockHosts 锁住并读出这些主机，顺序和 ids 一样。有一台不存在就整批不做。
-func lockHosts(ctx context.Context, tx *sql.Tx, app string, ids []string) ([]catalog.Doc, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,payload FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2 AND id=ANY($3) ORDER BY id FOR UPDATE`,
-		catalog.HostKind, app, pq.Array(ids))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	found := map[string]catalog.Doc{}
-	for rows.Next() {
-		var id string
-		var raw []byte
-		var host catalog.Doc
-		if err = rows.Scan(&id, &raw); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(raw, &host); err != nil {
-			return nil, err
-		}
-		found[id] = host
-	}
-	if err = rows.Err(); err != nil {
-		return nil, err
-	}
-	hosts := make([]catalog.Doc, 0, len(ids))
-	for _, id := range ids {
-		if host := found[id]; host != nil {
-			hosts = append(hosts, host)
-		}
-	}
-	if missing := len(ids) - len(hosts); missing > 0 {
-		if len(ids) == 1 {
-			return nil, sql.ErrNoRows
-		}
-		return nil, httpx.Reject(http.StatusNotFound, fmt.Sprintf("有 %d 台主机不存在或已删除，请刷新后重试", missing))
-	}
-	return hosts, nil
-}
-
-// changeOne 编辑资料和改生命周期共用这条路径。取得行锁后才核对页面读到的修订号。
-func changeOne(w http.ResponseWriter, r *http.Request, scope envapi.Scope, body *httpx.JSONObject, apply func(*sql.Tx, catalog.Doc) error) {
-	revision := readRevision(body)
-	if !body.OK(w) {
-		return
-	}
-	var host catalog.Doc
-	if change(w, r, scope, func(tx *sql.Tx) error {
-		hosts, err := lockHosts(r.Context(), tx, scope.Env, []string{r.PathValue("hostId")})
-		if err != nil {
-			return err
-		}
-		host = hosts[0]
-		if catalog.HostRevision(host) != revision {
-			return httpx.ReleaseConflict("主机修订已变化，请刷新后重试")
-		}
-		return apply(tx, host)
-	}) {
-		respond(w, r, scope, http.StatusOK, host)
-	}
-}
-
-// eachHost 对一批主机做同一件事。有主机现在不能做时收齐原因一起报，整批都不改；
-// undone 是“都没有退役”这样的结尾。
-func eachHost(hosts []catalog.Doc, undone string, do func(catalog.Doc) error) error {
-	var blocked []string
-	for _, host := range hosts {
-		err := do(host)
-		var refused *httpx.ReleaseError
-		if errors.As(err, &refused) && refused.Status == http.StatusConflict {
-			blocked = append(blocked, host.Str("host_name")+"："+refused.Message)
-			continue
-		}
-		if err != nil {
-			return err
-		}
-	}
-	if len(blocked) == 0 {
-		return nil
-	}
-	total := len(blocked)
-	text := strings.Join(blocked[:min(total, 5)], "；")
-	if total > 5 {
-		text += fmt.Sprintf("；等 %d 台", total)
-	}
-	return httpx.ReleaseConflict(text + "。这一批" + undone)
-}
-
-// move 把主机改成 status，返回有没有变。已退役改成别的状态就是恢复。
-func move(ctx context.Context, tx *sql.Tx, scope envapi.Scope, host catalog.Doc, status, reason string) (bool, error) {
-	from := catalog.NormalizeHostLifecycle(host.Str("lifecycle_status"))
-	wasRetired, retire := catalog.IsHostDocRetired(host), status == catalog.HostLifecycleRetired
-	if retire {
-		blocked, err := busyReason(ctx, tx, scope.Env, host, "退役")
-		if err != nil {
-			return false, err
-		}
-		if blocked != "" {
-			return false, httpx.ReleaseConflict(blocked)
-		}
-	}
-	if wasRetired && !retire {
-		from = catalog.HostLifecycleRetired
-		if taken, err := hostTakenByOther(ctx, tx, scope.Env, host.Str("host_name"), host.Str("host_innerip"), host.Str("id")); err != nil {
-			return false, err
-		} else if taken {
-			return false, httpx.ReleaseConflict("已有同名或同地址的在用主机，不能恢复这台退役主机")
-		}
-	}
-	// 节点和主机一起退役、一起恢复。上一次只改成了一半的，再做一次就补齐。
-	revived, err := setChannelsRetired(ctx, tx, scope.Env, host, retire)
-	if err != nil {
-		return false, err
-	}
-	if wasRetired == retire && from == status && (retire || !revived) {
+// move 把主机改成 status，返回有没有变。已退役改成别的状态就是恢复，节点和主机一起退役、一起恢复。
+func (e *editor) move(v HostAssetView, status, reason string) (bool, error) {
+	from := v.LifecycleStatus
+	if from == status {
 		return false, nil
 	}
 	action := "cmdb.host.lifecycle." + status
-	for _, key := range []string{"retired_at", "retired_by", "retire_reason"} {
-		delete(host, key)
-	}
+	v.LifecycleStatus, v.RetiredAt, v.RetireReason = status, nil, ""
 	switch {
-	case retire:
-		action = "cmdb.host.retire"
-		host["retired_at"], host["retired_by"], host["retire_reason"] = time.Now().UTC().Format(time.RFC3339), scope.Actor.ID, reason
-	case wasRetired || revived:
-		action, from = "cmdb.host.unretire", catalog.HostLifecycleRetired
+	case status == Retired:
+		if err := e.idle(v); err != nil {
+			return false, err
+		}
+		now := time.Now()
+		action, v.RetiredAt, v.RetireReason = "cmdb.host.retire", &now, reason
+	case from == Retired:
+		if name, address, err := e.taken(v); err != nil {
+			return false, err
+		} else if name || address {
+			return false, httpx.ReleaseConflict("已有同名或同地址的在用主机，不能恢复这台退役主机")
+		}
+		action = "cmdb.host.unretire"
 	}
-	host["lifecycle_status"] = status
-	if err = catalog.SaveHost(ctx, tx, scope.Actor.ID, host); err != nil {
+	if err := e.save(v); err != nil {
 		return false, err
 	}
-	return true, scope.Audit(ctx, tx, action, host.Str("id"), map[string]any{"reason": reason, "revision": catalog.HostRevision(host), "from": from, "to": status})
+	var err error
+	switch {
+	case status == Retired:
+		err = retireNode(e.ctx, e.tx, e.scope.Env, v.ID)
+	case from == Retired:
+		err = reviveNode(e.ctx, e.tx, e.scope.Env, v)
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, e.audit(action, v, map[string]any{"name": v.HostName, "reason": reason, "from": from, "to": status})
+}
+
+// idle 检查主机现在能退役或删除。
+func (e *editor) idle(v HostAssetView) error {
+	if v.ActiveUse != nil {
+		return httpx.ReleaseConflict("还有没归还的使用登记")
+	}
+	// 已持有环境和主机锁。等派发事务放开节点后，下一条查询才能看见刚入队的任务。
+	var node string
+	err := e.tx.QueryRowContext(e.ctx, `SELECT id FROM node_agents
+ WHERE environment_id=$1 AND host_asset_id=$2 AND retired_at IS NULL FOR NO KEY UPDATE`, e.scope.Env, v.ID).Scan(&node)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	kind, err := hostref.PendingWork(e.ctx, e.tx, e.scope.Env, node)
+	if err == nil && kind != "" {
+		return httpx.ReleaseConflict("还有没跑完的" + kind)
+	}
+	return err
 }
 
 func (a API) lifecycle(w http.ResponseWriter, r *http.Request) {
-	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
-	}
-	body, ok := httpx.ReadJSONObject(w, r, maxBodyBytes, false)
-	if !ok {
-		return
-	}
-	status := readLifecycle(body)
-	reason := readReason(body, status == catalog.HostLifecycleRetired)
-	body.Only("revision", "status", "reason")
-	changeOne(w, r, scope, body, func(tx *sql.Tx, host catalog.Doc) error {
-		_, err := move(r.Context(), tx, scope, host, status, reason)
-		return err
-	})
-}
-
-func (a API) batchLifecycle(w http.ResponseWriter, r *http.Request) {
-	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
-	}
-	body, ok := httpx.ReadJSONObject(w, r, maxBodyBytes, false)
-	if !ok {
-		return
-	}
-	ids, status := readIDs(body, "变更"), readLifecycle(body)
-	reason := readReason(body, status == catalog.HostLifecycleRetired)
-	body.Only("ids", "status", "reason")
-	if !body.OK(w) {
-		return
-	}
-	result := HostBatchResult{IDs: ids}
-	if change(w, r, scope, func(tx *sql.Tx) error {
-		hosts, err := lockHosts(r.Context(), tx, scope.Env, ids)
-		if err != nil {
-			return err
+	var in HostsLifecycleRequest
+	var result HostBatchResult
+	if a.edit(w, r, &in, func(fields *httpx.FieldErrors) {
+		checkIDs(fields, in.IDs, "变更")
+		if !slices.Contains([]string{Planned, Active, Maintenance, Retired}, in.Status) {
+			fields.Add("status", "请选择要改成的生命周期")
 		}
-		return eachHost(hosts, "都没有变更", func(host catalog.Doc) error {
-			changed, err := move(r.Context(), tx, scope, host, status, reason)
-			if changed {
-				result.Changed++
-			}
-			return err
-		})
+		if in.Reason = strings.TrimSpace(in.Reason); !httpx.ChangeReason(in.Reason) {
+			fields.Add("reason", "原因不能超过 2400 字节，也不能含空字符")
+		}
+	}, func(e *editor) (err error) {
+		result, err = e.each(in.IDs, "都没有变更", func(host HostAssetView) (bool, error) { return e.move(host, in.Status, in.Reason) })
+		return err
 	}) {
 		httpx.WriteJSON(w, http.StatusOK, result)
 	}
 }
 
-// batchDelete 标记删除一批主机（页面设计「主机资产」批量操作条“删除”，决策 D59）。
-// 主机行留在 cmdb_instances，类型从 cmdb_host_t 改成 cmdb_host_deleted，内容里加删除时间和删除人。
-// 按 cmdb_host_t 读主机的地方（主机列表、业务树、执行目标、巡检、部署）都不再看到它，
-// 名称和地址可以再登记。能不能删和退役用同一套占用检查；绑定的 hiops-agent 节点和旧台账一起标记退役，
-// 免得节点还被当成执行目标。
-func (a API) batchDelete(w http.ResponseWriter, r *http.Request) {
-	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
-	}
-	body, ok := httpx.ReadJSONObject(w, r, maxBodyBytes, false)
-	if !ok {
-		return
-	}
-	ids := readIDs(body, "删除")
-	body.Only("ids")
-	if !body.OK(w) {
-		return
-	}
-	if change(w, r, scope, func(tx *sql.Tx) error {
-		hosts, err := lockHosts(r.Context(), tx, scope.Env, ids)
-		if err != nil {
-			return err
-		}
-		return eachHost(hosts, "都没有删除", func(host catalog.Doc) error { return remove(r.Context(), tx, scope, host) })
+// remove 标记删除一批主机（决策 D59）：数据留着，别处都看不到了，名称和地址可以再登记。
+func (a API) remove(w http.ResponseWriter, r *http.Request) {
+	var in HostsRequest
+	var result HostBatchResult
+	if a.edit(w, r, &in, func(fields *httpx.FieldErrors) { checkIDs(fields, in.IDs, "删除") }, func(e *editor) (err error) {
+		result, err = e.each(in.IDs, "都没有删除", func(host HostAssetView) (bool, error) {
+			if err := e.idle(host); err != nil {
+				return false, err
+			}
+			if err := retireNode(e.ctx, e.tx, e.scope.Env, host.ID); err != nil {
+				return false, err
+			}
+			if _, err := e.tx.ExecContext(e.ctx, `UPDATE cmdb_hosts SET deleted_at=now() WHERE id=$1`, host.ID); err != nil {
+				return false, err
+			}
+			return true, e.audit("cmdb.host.delete", host, map[string]any{"name": host.HostName, "address": host.Address})
+		})
+		return err
 	}) {
-		httpx.WriteJSON(w, http.StatusOK, DeleteHostsResult{Deleted: len(ids), IDs: ids})
+		httpx.WriteJSON(w, http.StatusOK, result)
 	}
-}
-
-func remove(ctx context.Context, tx *sql.Tx, scope envapi.Scope, host catalog.Doc) error {
-	blocked, err := busyReason(ctx, tx, scope.Env, host, "删除")
-	if err != nil {
-		return err
-	}
-	if blocked != "" {
-		return httpx.ReleaseConflict(blocked)
-	}
-	id := host.Str("id")
-	host["deleted_at"], host["deleted_by"] = time.Now().UTC().Format(time.RFC3339), scope.Actor.ID
-	if err = catalog.SaveHost(ctx, tx, scope.Actor.ID, host); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE cmdb_instances SET kind=$1 WHERE kind=$2 AND id=$3`, catalog.DeletedHostKind, catalog.HostKind, id); err != nil {
-		return err
-	}
-	if _, err = setChannelsRetired(ctx, tx, scope.Env, host, true); err != nil {
-		return err
-	}
-	return scope.Audit(ctx, tx, "cmdb.host.delete", host.Str("host_name"), map[string]any{"id": id, "address": host.Str("host_innerip")})
 }

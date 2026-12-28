@@ -1,19 +1,10 @@
-// 选择主机时用到的字段和判断
-import type { HostTarget } from '@/api/schema'
-export interface PickerHost extends HostTarget {
-  topologyNodeName?: string
-}
+// 选择主机时用到的判断
+import type { Host } from '@/lib/query/hosts'
 
 /** 值用主机编号还是主机名（作业按节点名称找主机，用主机名） */
 export type ValueKey = 'id' | 'hostName'
 
-export const keyOf = (h: PickerHost, key: ValueKey) => (key === 'id' ? h.id : h.hostName)
-
-export const hasAgent = (h: Pick<PickerHost, 'goNodeId' | 'channelType'>) =>
-  !!h.goNodeId || h.channelType === 'agent'
-
-export const hostAgentState = (host: Pick<PickerHost, 'goNodeOnline' | 'goNodeDisabled'>) =>
-  host.goNodeDisabled ? 'disabled' : host.goNodeOnline ? 'online' : 'offline'
+export const keyOf = (h: Host, key: ValueKey) => (key === 'id' ? h.id : h.hostName)
 
 /** 把粘贴的文本拆成主机名或 IP 列表（空白、逗号、分号分隔）。 */
 export function splitHostList(text: string): string[] {
@@ -29,11 +20,11 @@ export function splitHostList(text: string): string[] {
 
 // 同一个值可能既是名称又是另一台主机的地址。null 表示不唯一，
 // 已退役的记录不参与匹配，也不能盖过后来接替的主机。
-export type HostIndex = Map<string, PickerHost | null>
+export type HostIndex = Map<string, Host | null>
 
-export function indexHosts(hosts: PickerHost[], key: ValueKey | 'paste'): HostIndex {
+export function indexHosts(hosts: Host[], key: ValueKey | 'paste'): HostIndex {
   const lookup: HostIndex = new Map()
-  const put = (ref: string, host: PickerHost) => {
+  const put = (ref: string, host: Host) => {
     if (!ref) return
     const previous = lookup.get(ref)
     lookup.set(ref, previous === undefined || previous?.id === host.id ? host : null)
@@ -56,3 +47,12 @@ export function maintainingHosts(byKey: HostIndex, selected: string[]) {
   }
   return names
 }
+
+/** 名称里包含或者地址里包含其中一个词。没有词时都算。 */
+export const matchesHost = (h: Host, terms: string[]) =>
+  !terms.length ||
+  terms.some(
+    (t) =>
+      h.hostName.toLowerCase().includes(t.toLowerCase()) ||
+      h.address.toLowerCase().includes(t.toLowerCase()),
+  )

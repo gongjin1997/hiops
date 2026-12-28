@@ -18,14 +18,14 @@ func TestExecutionRecordsUseStableHostIdentityPostgres(t *testing.T) {
 	}
 	// The new machine has taken the name and IP. Both machines keep their
 	// own node IDs, including the old node which has been renamed by enrollment.
-	seed(`INSERT INTO cmdb_instances(kind,id,payload) VALUES
- ('cmdb_host_t','old','{"id":"old","host_name":"web","host_innerip":"192.0.2.1","lifecycle_status":"retired"}'),
- ('cmdb_host_t','new','{"id":"new","host_name":"web","host_innerip":"192.0.2.1","go_node_id":"node-new"}'),
- ('cmdb_host_t','alone','{"id":"alone","host_name":"other","host_innerip":"192.0.2.2"}');
+	seed(`INSERT INTO cmdb_hosts(id,name,address,lifecycle,retired_at) VALUES
+ ('old','web','192.0.2.1','retired',now()),
+ ('new','web','192.0.2.1','active',NULL),
+ ('alone','other','192.0.2.2','active',NULL);
  INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id)
  VALUES ('node-old','main','web-retired','192.0.2.1','a','old'),
-        ('node-new','main','web','192.0.2.1','b',''),
-        ('node-alone','main','other','192.0.2.2','c','');
+        ('node-new','main','web','192.0.2.1','b','new'),
+        ('node-alone','main','other','192.0.2.2','c','alone');
  UPDATE node_agents SET retired_at=now() WHERE id='node-old';
  INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
   artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,requested_by)
@@ -77,7 +77,7 @@ func TestExecutionRecordsUseStableHostIdentityPostgres(t *testing.T) {
 	assertHistory("alone", "ops_job/legacy", "ops_job/release-old", "release/release-alone")
 	// Soft deletion preserves history. Do not reassign ambiguous, name-only
 	// records to the remaining host just because the old one left the list.
-	seed(`UPDATE cmdb_instances SET kind='cmdb_host_deleted' WHERE id='old'`)
+	seed(`UPDATE cmdb_hosts SET deleted_at=now() WHERE id='old'`)
 	assertHistory("new", "ops_job/job-new", "ops_job/by-id", "release/release-new")
 	identityRequest(t, h, "GET", "/api/v1/environments/main/executions?host=old", nil, admin, 404, nil)
 	var global struct{ Total int }

@@ -31,11 +31,12 @@ var lookupNodes = `SELECT m.ref,m.priority,n.id,n.name,coalesce(n.address,''),n.
  WHERE n.environment_id=$2 AND (n.id=ANY($1) OR n.name=ANY($1) OR n.address=ANY($1))
  ORDER BY m.ref,m.priority,retired,disabled,n.id`
 
-var lookupCMDB = `SELECT m.ref,m.priority,h.id,coalesce(h.payload->>'host_name',''),coalesce(h.payload->>'host_innerip',''),
- coalesce(h.payload->>'go_node_id',''),` + Retired("h") + ` AS retired,false
- FROM cmdb_instances h CROSS JOIN LATERAL (VALUES (h.id,0),(h.payload->>'host_name',1),(h.payload->>'host_innerip',2)) m(ref,priority)
+const lookupCMDB = `SELECT m.ref,m.priority,h.id,h.name,h.address,coalesce(n.id,''),
+ h.lifecycle='retired' AS retired,n.disabled_at IS NOT NULL AS disabled
+ FROM cmdb_hosts h LEFT JOIN node_agents n ON n.host_asset_id=h.id AND n.environment_id=$2 AND n.retired_at IS NULL
+ CROSS JOIN LATERAL (VALUES (h.id,0),(h.name,1),(h.address,2)) m(ref,priority)
  JOIN unnest($1::text[]) AS wanted(ref) ON wanted.ref=m.ref
- WHERE h.kind='cmdb_host_t'
+ WHERE h.deleted_at IS NULL AND (h.id=ANY($1) OR h.name=ANY($1) OR h.address=ANY($1))
  ORDER BY m.ref,m.priority,retired,h.id`
 
 func lookupSource(ctx context.Context, q Querier, found map[string]Match, refs []string, query string, args ...any) ([]string, error) {
@@ -90,7 +91,7 @@ func Lookup(ctx context.Context, q Querier, envID string, hosts []string, envDB 
 		return nil, err
 	}
 	if len(missing) > 0 && envDB != nil {
-		if _, err := lookupSource(ctx, envDB, found, missing, lookupCMDB); err != nil {
+		if _, err := lookupSource(ctx, envDB, found, missing, lookupCMDB, envID); err != nil {
 			return nil, err
 		}
 	}

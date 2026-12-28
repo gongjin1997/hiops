@@ -343,20 +343,6 @@ func provisionEnvironmentMember(t *testing.T, request testJSONRequest, firstLogi
 	return id
 }
 
-func mapField(m map[string]any, key string) map[string]any {
-	v, _ := m[key].(map[string]any)
-	return v
-}
-
-// seedHostAsset registers a host asset that has no hiops-agent node.
-func seedHostAsset(t *testing.T, s *Server, appID, asset, host, ip string) {
-	t.Helper()
-	if _, err := mainEnvDB(t, s).Exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
- 'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text))`, asset, appID, host, ip); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // Wait until a competing request is blocked by this exact transaction.
 func waitBlockedWriter(ctx context.Context, tx *sql.Tx, done <-chan struct{}) error {
 	for {

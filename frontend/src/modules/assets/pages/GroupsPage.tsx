@@ -1,9 +1,10 @@
 // 动态分组（页面设计「动态分组」，列表模式）：按条件圈定主机，成员每次现算。
+import { useMasterData } from '@/lib/query/config'
 import { useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
 import type { HostTarget } from '@/api/schema'
-import { useDynamicGroups, useGroupMembers } from '@/lib/query/hosts'
-import { ChannelTags } from '@/domain/HostPicker/ChannelTags'
+import { useGroupMembers } from '@/lib/query/hosts'
+import { AgentState } from '@/domain/HostPicker/AgentState'
 import { msg } from '@/i18n'
 import {
   Button,
@@ -24,14 +25,14 @@ import {
 } from '@/kit'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { useListState, localPage } from '@/lib/list'
+import { useListState } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import {
   assetKeys,
   deleteDynamicGroup,
   type DynamicGroup,
-  useMasterData,
+  useDynamicGroups,
   useTopology,
 } from '../api'
 import { conditionChoices, conditionKind, conditionText } from '../definitions/conditions'
@@ -41,7 +42,7 @@ const G = msg.assets.groups
 
 export function GroupsPage() {
   const env = useRequiredEnvId()
-  const canWrite = usePermissions(env).has('cmdb.model:write')
+  const canWrite = usePermissions(env).has('cmdb.group:write')
   // 换环境或失去权限时重新开始，不留下已经打开的表单
   return (
     <ConfirmProvider key={JSON.stringify([env, canWrite])}>
@@ -111,7 +112,7 @@ function Groups({ env, canWrite }: { env: string; canWrite: boolean }) {
       title: G.cols.matched,
       width: 104,
       align: 'right',
-      render: (_, r) => G.matched(r.matchedCount),
+      render: (_, r) => G.matched(r.hostCount),
     },
     {
       key: 'description',
@@ -125,7 +126,7 @@ function Groups({ env, canWrite }: { env: string; canWrite: boolean }) {
       title: msg.assets.processes.cols.updated,
       width: TIME_WIDTH,
       showFrom: 1000,
-      render: (_, r) => (r.updatedAt ? <Time value={r.updatedAt} /> : msg.common.empty),
+      render: (_, r) => <Time value={r.updatedAt} />,
     },
   ]
   if (canWrite)
@@ -136,16 +137,16 @@ function Groups({ env, canWrite }: { env: string; canWrite: boolean }) {
       render: (_, r) => (
         <RowActions
           actions={[
-            { key: 'edit', label: G.edit, onClick: () => setEditing(r) },
+            { key: 'edit', label: msg.common.edit, onClick: () => setEditing(r) },
             {
               key: 'remove',
-              label: G.remove,
+              label: msg.common.delete,
               danger: true,
               onClick: () =>
                 void confirm({
                   title: G.removeTitle(r.name),
                   content: G.removeBody,
-                  okText: G.remove,
+                  okText: msg.common.delete,
                   danger: true,
                   onOk: () => remove.mutateAsync(r.id),
                 }),
@@ -160,7 +161,11 @@ function Groups({ env, canWrite }: { env: string; canWrite: boolean }) {
       <DataTable<DynamicGroup>
         id="assets.groups"
         columns={columns}
-        {...localPage(list, rows)}
+        data={rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize)}
+        total={rows.length}
+        page={list.page}
+        pageSize={list.pageSize}
+        onPageChange={list.setPage}
         rowKey={(r) => r.id}
         query={query}
         empty={{ title: G.empty, description: G.emptyDesc }}
@@ -203,23 +208,12 @@ function MatchedHosts({
   onClose: () => void
 }) {
   const hosts = useGroupMembers(env, group.id)
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(20)
-  const total = hosts.data?.length ?? 0
-  const current = Math.min(page, Math.max(1, Math.ceil(total / pageSize)))
   const C = msg.assets.hosts.cols
   return (
     <Drawer open size={720} title={G.hostsTitle(group.name)} onClose={onClose}>
       <DataTable<HostTarget>
         variant="inset"
-        total={total}
-        page={current}
-        pageSize={pageSize}
-        noFoot={total <= 20 && pageSize === 20}
-        onPageChange={(p, size) => {
-          setPage(p)
-          setPageSize(size)
-        }}
+        noFoot
         rowKey={(r) => r.id}
         columns={[
           {
@@ -236,9 +230,9 @@ function MatchedHosts({
             width: 104,
             render: (_, r) => <Status domain="hostLifecycle" value={r.lifecycleStatus} />,
           },
-          { key: 'ch', title: C.channel, width: 176, render: (_, r) => <ChannelTags host={r} /> },
+          { key: 'access', title: C.access, width: 128, render: (_, r) => <AgentState host={r} /> },
         ]}
-        data={hosts.data?.slice((current - 1) * pageSize, current * pageSize)}
+        data={hosts.data}
         query={hosts}
         empty={{ title: G.previewEmpty }}
       />

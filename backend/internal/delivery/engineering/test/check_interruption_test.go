@@ -23,7 +23,7 @@ func TestNodeCheckInterruptedRunPostgres(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			if _, err := db.ExecContext(ctx, `
- INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','asset','{"id":"asset","host_name":"bare","host_innerip":"192.0.2.7"}');
+ INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES('asset','bare','192.0.2.7','active');
  INSERT INTO observe_checks(id,environment_id,scope_type,name,check_type,executor)
  VALUES('probe','env','periodic','probe','tcp','node')`); err != nil {
 				t.Fatal(err)

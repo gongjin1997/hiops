@@ -68,9 +68,10 @@ var ErrPreview = errors.New("只预览，不写入")
 
 // Writer 逐行生成预览。通常 Save 直接写库，在每行的保存点内执行。
 // 提供 Flush 时 Save 必须只在内存中准备数据，全部行合法后才一次写库，预览也走同样的写入。
+// 批量写入时，Flush 可按行序补齐归类等由数据库决定的最终结果。
 type Writer struct {
 	Save  func(Row) (Outcome, error)
-	Flush func() error
+	Flush func([]Outcome) error
 }
 
 func (w Writer) apply(ctx context.Context, tx *sql.Tx, row Row) (Outcome, error) {
@@ -101,12 +102,11 @@ func (w Writer) apply(ctx context.Context, tx *sql.Tx, row Row) (Outcome, error)
 // reason 把业务上的拒绝变成给人看的话；它不认识的错误是系统故障，直接中止。
 func (u *Upload) Run(ctx context.Context, tx *sql.Tx, writer Writer, reason func(error) (string, bool)) (SheetImportResult, error) {
 	result := SheetImportResult{Ignored: append([]string{}, u.Ignored...), Rows: make([]SheetImportLine, 0, len(u.Rows))}
-	digest := sha256.New()
-	digest.Write(u.file)
-	preview := json.NewEncoder(digest)
-	for _, row := range u.Rows {
+	outcomes := make([]Outcome, len(u.Rows))
+	for i, row := range u.Rows {
 		line := SheetImportLine{Number: row.Number, Changes: []SheetImportChange{}, Problems: []SheetImportProblem{}}
 		outcome, err := writer.apply(ctx, tx, row)
+		outcomes[i] = outcome
 		line.Name = outcome.Name
 		if err != nil {
 			if line.Problems = u.problems(err, reason); len(line.Problems) == 0 {
@@ -114,35 +114,43 @@ func (u *Upload) Run(ctx context.Context, tx *sql.Tx, writer Writer, reason func
 			}
 			line.Action = Failed
 			result.Failed++
-		} else {
-			if err := preview.Encode(outcome.References); err != nil {
-				return result, err
-			}
-			line.Changes = u.table.changes(outcome)
-			switch {
-			case outcome.Before == nil:
-				line.Action = Create
-				result.Created++
-			case len(line.Changes) == 0:
-				line.Action = Same
-				result.Unchanged++
-			default:
-				line.Action = Update
-				result.Updated++
-			}
 		}
 		result.Rows = append(result.Rows, line)
 	}
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	if result.Failed > 0 {
-		return result, ErrPreview
-	}
-	if writer.Flush != nil {
-		if err := writer.Flush(); err != nil {
+	if result.Failed == 0 && writer.Flush != nil {
+		if err := writer.Flush(outcomes); err != nil {
 			return result, err
 		}
+	}
+	digest := sha256.New()
+	digest.Write(u.file)
+	preview := json.NewEncoder(digest)
+	for i, outcome := range outcomes {
+		line := &result.Rows[i]
+		if line.Action == Failed {
+			continue
+		}
+		if err := preview.Encode(outcome.References); err != nil {
+			return result, err
+		}
+		line.Changes = u.table.changes(outcome)
+		switch {
+		case outcome.Before == nil:
+			line.Action = Create
+			result.Created++
+		case len(line.Changes) == 0:
+			line.Action = Same
+			result.Unchanged++
+		default:
+			line.Action = Update
+			result.Updated++
+		}
+	}
+	if result.Failed > 0 {
+		return result, ErrPreview
 	}
 	if err := preview.Encode(result.Rows); err != nil {
 		return result, err

@@ -32,6 +32,7 @@ it.each([
   ['api/apis', 'appId'],
   ['api/calls', 'ruleId'],
   ['assets/hosts', 'treeEnv=a&node'],
+  ['assets/topology', 'treeEnv=a&node'],
   ['config/items', 'label'],
   ['monitor/alerts', 'checkId'],
   ['monitor/checks', 'check'],

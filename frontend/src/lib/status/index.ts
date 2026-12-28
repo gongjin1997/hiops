@@ -129,17 +129,17 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
   process: { running: S, missing: E, unknown: N },
   importRow: { create: S, update: P, same: N, error: E },
   hostLifecycle: { planned: P, active: S, maintenance: W, retired: N },
-  inspectionOutcome: {
-    ok: S,
-    timeout: E,
-    unregistered: W,
+  inspection: {
+    online: S,
+    offline: E,
+    none: W,
     disabled: N,
+    gone: N,
     pending: N,
     working: P,
     failed: E,
-    missing: N,
-    unchecked: N,
   },
+  inspectionFile: { match: S, mismatch: E, missing: E, unchecked: N },
   upgrade: {
     waiting: W,
     queued: P,
@@ -148,7 +148,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
     fail: E,
     canceled: N,
   },
-  hostUsage: { assigned: S, returned: N },
+  hostUse: { using: S, returned: N },
   account: { active: S, must_change: W, pending: W, locked: W, disabled: N },
   tokenHealth: { active: S, expiring: W, expired: E, revoked: N },
   integration: { configured_tested: S, configured_untested: W, test_failed: E, unconfigured: N },
@@ -237,6 +237,10 @@ export function labelOf(
   warnMissing(scope, v)
   return v
 }
+
+/** 把“值到名称”的对照变成下拉选项。 */
+export const labelOptions = <V extends string>(labels: Readonly<Record<V, string>>) =>
+  (Object.entries(labels) as [V, string][]).map(([value, label]) => ({ value, label }))
 
 /** 按状态字典生成下拉筛选选项，确保筛选文案与表格状态一致。 */
 export function statusOptions<D extends StatusDomain>(

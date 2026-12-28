@@ -105,6 +105,7 @@ const environmentFilters: Record<string, readonly string[]> = {
   'api/apis': ['appId'],
   'api/calls': ['ruleId'],
   'assets/hosts': ['tree', 'node', 'treeEnv', 'region'],
+  'assets/topology': ['node', 'treeEnv', 'region'],
   'config/items': ['label'],
   'monitor/alerts': ['checkId'],
   'monitor/checks': ['check'],
@@ -133,7 +134,11 @@ export function switchEnvPath(
   }
   if (search && listPath && rest !== 'home') {
     const query = new URLSearchParams(search)
-    const keys = ['page', 'before', ...(environmentFilters[rest] ?? [])]
+    const keys = [
+      'page',
+      'before',
+      ...(environmentFilters[rest] ?? environmentFilters[listPath] ?? []),
+    ]
     if (keys.some((key) => query.has(key))) {
       for (const key of keys) query.delete(key)
       const qs = query.toString()

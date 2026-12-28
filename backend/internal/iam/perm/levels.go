@@ -108,7 +108,7 @@ var permissionLevels = map[string]Level{
 	PermOpsAccountWrite:      LevelManage,
 	PermNodeAgentWrite:       LevelManage,
 	PermGatewayUpstreamWrite: LevelManage,
-	PermCMDBModelWrite:       LevelManage,
+	PermCMDBGroupWrite:       LevelManage,
 	PermCMDBRegionWrite:      LevelManage,
 	PermAuditLogRead:         LevelManage,
 
@@ -144,6 +144,7 @@ var permissionLevels = map[string]Level{
 	PermDeployStackExecute:     LevelOperate,
 	PermDeployStackOpsExec:     LevelOperate,
 	PermCMDBAssetWrite:         LevelOperate,
+	PermCMDBUseWrite:           LevelOperate,
 	PermConfigItemWrite:        LevelOperate,
 	PermConfigFileWrite:        LevelOperate,
 	PermConfigMasterdataWrite:  LevelOperate,

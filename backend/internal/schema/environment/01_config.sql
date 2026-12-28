@@ -40,6 +40,7 @@ CREATE TABLE config_master_data (
  updated_by text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT now(),
  CHECK ((level = 'enterprise') = (parent_id IS NULL)),
+ UNIQUE (id, parent_id),
  CONSTRAINT config_master_data_name UNIQUE NULLS NOT DISTINCT (parent_id, name)
 );
 CREATE UNIQUE INDEX config_master_data_code ON config_master_data (parent_id, code) NULLS NOT DISTINCT WHERE code <> '';

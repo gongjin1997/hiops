@@ -1,29 +1,28 @@
 // 资产管理纯辅助函数的单元测试。
 import { describe, expect, it } from 'vitest'
 import { statusOf } from '@/lib/status'
-import {
-  buildEnrollCommand,
-  buildEnrollTicket,
-  formatMemoryBytes,
-  isValidIpAddress,
-  isValidSha256,
-} from '../util'
+import { buildEnrollCommand, buildEnrollTicket, formatMemoryBytes, isValidIpAddress } from '../util'
 
 describe('assets/util', () => {
   it('validates IPv4 and IPv6 addresses', () => {
     expect(isValidIpAddress('10.18.0.12')).toBe(true)
     expect(isValidIpAddress('255.255.255.0')).toBe(true)
     expect(isValidIpAddress('fe80::1')).toBe(true)
+    expect(isValidIpAddress('2001:db8::ff00:42:8329')).toBe(true)
+    expect(isValidIpAddress('::ffff:192.0.2.10')).toBe(true)
+    for (const bad of [
+      ':::',
+      '1:2:3',
+      '1::2::3',
+      '127.1',
+      '010.0.0.1',
+      'fe80::1%eth0',
+      '::ffff:256.0.0.1',
+    ])
+      expect(isValidIpAddress(bad)).toBe(false)
     expect(isValidIpAddress('256.0.0.1')).toBe(false)
     expect(isValidIpAddress('not-an-ip')).toBe(false)
     expect(isValidIpAddress('')).toBe(false)
-  })
-
-  it('validates SHA-256', () => {
-    expect(isValidSha256('a'.repeat(64))).toBe(true)
-    expect(isValidSha256('A1'.repeat(32))).toBe(true)
-    expect(isValidSha256('a'.repeat(63))).toBe(false)
-    expect(isValidSha256('z'.repeat(64))).toBe(false)
   })
 
   it('formats memory bytes and status tones', () => {

@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
 import { refuse } from '@/testing/env'
 import { expectFieldFocus, fieldEl } from '@/testing/field'
-import { item, mountTree, READ, seen, WRITE } from '../../testing/tree'
+import { item, mountAssets, READ, seen, WRITE } from '../../testing/tree'
 
 const B = msg.assets.topology.business
 const main = () => within(document.querySelector<HTMLElement>('[data-split-pane=main]')!)
@@ -17,7 +17,7 @@ const menu = async (node: string, action: string) => {
 }
 
 it('没选节点时写每一层有多少，选中后写上级和说明，下级和主机分两页', async () => {
-  const { at } = mountTree('topology')
+  const { at } = mountAssets('topology')
   await seen('模块')
   const totals = document.querySelector<HTMLElement>('[data-stat-row]') ?? document.body
   expect(within(totals).getAllByText(msg.assets.hosts.unassigned).length).toBeGreaterThan(0)
@@ -34,7 +34,7 @@ it('没选节点时写每一层有多少，选中后写上级和说明，下级�
 })
 
 it('在节点下新建：层级自动往下走一层，保存后选中它', async () => {
-  const { writes, at } = mountTree('topology', WRITE, {
+  const { writes, at } = mountAssets('topology', WRITE, {
     'POST /cmdb/topology': { id: 'new', name: '支付' },
   })
   await menu('Alpha业务', B.addChild)
@@ -56,10 +56,10 @@ it('在节点下新建：层级自动往下走一层，保存后选中它', asyn
 })
 
 it('从根节点新建时换上级按新位置推荐层级，手工选择的层级不被覆盖', async () => {
-  const { writes } = mountTree('topology', WRITE, { 'POST /cmdb/topology': { id: 'new' } })
+  const { writes } = mountAssets('topology', WRITE, { 'POST /cmdb/topology': { id: 'new' } })
   await seen('Alpha业务')
   fireEvent.click(main().getByRole('button', { name: B.add }))
-  const form = await dialog(B.addTitle)
+  const form = await dialog(B.add)
   const select = async (label: string, choice: string) => {
     fireEvent.mouseDown(form.getByRole('combobox', { name: label }))
     fireEvent.click(await screen.findByRole('option', { name: choice }))
@@ -70,14 +70,14 @@ it('从根节点新建时换上级按新位置推荐层级，手工选择的层�
   expect(form.getByText(B.levels.module)).toBeTruthy()
   await select(B.level, B.levels.business)
   await select(B.facts.parent, 'Beta业务')
-  type('name', '自定义层级')
+  type('name', '手工选择层级')
   fireEvent.click(form.getByRole('button', { name: B.add }))
   await waitFor(() => expect(writes()[0]?.body).toMatchObject({ parentId: 'b', level: 'business' }))
 })
 
-it('编辑可以换上级，不能选自己和自己的下级；带上打开时看到的名称', async () => {
-  const { writes } = mountTree('topology', WRITE, { 'PUT /cmdb/topology/c': { id: 'c' } })
-  await menu('集群', B.edit)
+it('编辑可以换上级，不能选自己和自己的下级；带上打开时看到的更新时间', async () => {
+  const { writes } = mountAssets('topology', WRITE, { 'PUT /cmdb/topology/c': { id: 'c' } })
+  await menu('集群', msg.common.edit)
   const form = await dialog(B.editTitle('集群'))
   fireEvent.mouseDown(form.getByRole('combobox', { name: B.facts.parent }))
   await screen.findByRole('listbox')
@@ -95,7 +95,7 @@ it('编辑可以换上级，不能选自己和自己的下级；带上打开时�
         parentId: 'b',
         level: 'cluster',
         description: '',
-        expectedName: '集群',
+        expectedUpdatedAt: '2026-10-01T08:00:00Z',
       },
     },
   ])
@@ -103,10 +103,10 @@ it('编辑可以换上级，不能选自己和自己的下级；带上打开时�
 
 it('服务端拒绝时原因写在表单里，填的内容保留', async () => {
   const why = '同一层已经有这个名称'
-  mountTree('topology', WRITE, {
+  mountAssets('topology', WRITE, {
     'PUT /cmdb/topology/p': () => refuse(422, '名称重复', { name: why }),
   })
-  await menu('Alpha业务', B.edit)
+  await menu('Alpha业务', msg.common.edit)
   const form = await dialog(B.editTitle('Alpha业务'))
   type('name', 'Beta业务')
   fireEvent.click(form.getByRole('button', { name: msg.common.save }))
@@ -116,7 +116,7 @@ it('服务端拒绝时原因写在表单里，填的内容保留', async () => {
 })
 
 it('归入主机：按所选主机提交，写明归了几台', async () => {
-  const { writes } = mountTree('topology?node=b', WRITE, {
+  const { writes } = mountAssets('topology?node=b', WRITE, {
     'POST /hosts/batch-assign': { changed: 1 },
   })
   await seen('模块')
@@ -145,7 +145,7 @@ it('归入主机：按所选主机提交，写明归了几台', async () => {
 it('删除先确认；有主机的删不掉，原因留在确认框里，树不变', async () => {
   const why = '节点下还有 2 台主机，先移走再删除'
   let blocked = true
-  const { writes, at } = mountTree('topology?node=l', WRITE, {
+  const { writes, at } = mountAssets('topology?node=l', WRITE, {
     'DELETE /cmdb/topology/l': () => (blocked ? refuse(409, why) : { deleted: true, id: 'l' }),
   })
   await menu('模块', msg.common.delete)
@@ -161,13 +161,13 @@ it('删除先确认；有主机的删不掉，原因留在确认框里，树不�
 })
 
 it('最下层的模块没有“新建下级”；收回权限时开着的表单一起撤掉', async () => {
-  const { grant } = mountTree('topology', WRITE)
+  const { grant } = mountAssets('topology', WRITE)
   fireEvent.click(within(await seen('模块')).getByRole('button'))
   const items = within(await screen.findByRole('menu'))
     .getAllByRole('menuitem')
     .map((m) => m.textContent)
-  expect(items).toEqual([B.edit, B.addHosts, msg.common.delete])
-  fireEvent.click(screen.getByRole('menuitem', { name: B.edit }))
+  expect(items).toEqual([msg.common.edit, B.addHosts, msg.common.delete])
+  fireEvent.click(screen.getByRole('menuitem', { name: msg.common.edit }))
   await dialog(B.editTitle('模块'))
   grant(READ)
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())

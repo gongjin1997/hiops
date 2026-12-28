@@ -3,8 +3,8 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
 import { list, refuse } from '@/testing/env'
-import M from '../../treeMessages.json'
-import { hosts, item, mountTree, READ, seen, WRITE } from '../../testing/tree'
+const M = msg.assets.topology
+import { hosts, item, mountAssets, READ, seen, WRITE } from '../../testing/tree'
 
 const H = msg.assets.hosts
 const B = msg.assets.topology.business
@@ -17,7 +17,7 @@ const search = (value: string) => {
 const names = () => screen.getAllByRole('treeitem').map((n) => n.getAttribute('aria-label'))
 
 it('方向键与首字只移动焦点，回车和空格选中，左右键展开收起', async () => {
-  mountTree('topology')
+  mountAssets('topology')
   await seen('模块')
   const key = (from: string, k: string, to: string) => {
     fireEvent.keyDown(item(from), { key: k })
@@ -42,7 +42,7 @@ it('方向键与首字只移动焦点，回车和空格选中，左右键展开�
 })
 
 it('搜索只留命中的路径，清除后恢复折叠，不改变选择', async () => {
-  mountTree('topology')
+  mountAssets('topology')
   await seen('模块')
   fireEvent.click(item('Alpha业务'))
   fireEvent.keyDown(item('Alpha业务'), { key: 'ArrowLeft' })
@@ -57,15 +57,15 @@ it('搜索只留命中的路径，清除后恢复折叠，不改变选择', asyn
 })
 
 it('选中的节点写在地址里，主机的筛选和排序保留，页码回到第一页', async () => {
-  const { at } = mountTree('hosts?treeEnv=lab&node=biz%3Al&channel=none&q=two&page=4&pageSize=50')
+  const { at } = mountAssets('hosts?treeEnv=lab&node=l&access=none&q=two&page=4&pageSize=50')
   expect(await screen.findByText('host-two')).toBeTruthy()
   expect(selected('模块')).toBeTruthy()
   expect(screen.queryByText('host-one')).toBeNull()
   fireEvent.click(item('Alpha业务'))
   expect(Object.fromEntries(new URLSearchParams(at().split('?')[1]))).toEqual({
     treeEnv: 'lab',
-    node: 'biz:p',
-    channel: 'none',
+    node: 'p',
+    access: 'none',
     q: 'two',
     pageSize: '50',
   })
@@ -74,13 +74,13 @@ it('选中的节点写在地址里，主机的筛选和排序保留，页码回�
 })
 
 it('主机详情只知道节点编号，用编号的链接也能选中', async () => {
-  mountTree('topology?node=l')
+  mountAssets('topology?node=l')
   await seen('模块')
   await waitFor(() => expect(selected('模块')).toBeTruthy())
 })
 
 it('资源分组按编码查找，未归入按实际关系算', async () => {
-  const { go } = mountTree('hosts?tree=resource&treeEnv=lab&node=res%3At')
+  const { go } = mountAssets('hosts?tree=resource&treeEnv=lab&node=t')
   expect(await screen.findByText('host-one')).toBeTruthy()
   expect(screen.queryByText('host-two')).toBeNull()
   search('north')
@@ -95,16 +95,16 @@ it('资源分组按编码查找，未归入按实际关系算', async () => {
 })
 
 it('换到别的环境后不带着原来的搜索和选择，编号相同也不算', async () => {
-  const { go } = mountTree('hosts?node=biz%3Ap&treeEnv=lab')
+  const { go } = mountAssets('hosts?node=p&treeEnv=lab')
   await screen.findByText('host-two')
   search('Alpha')
-  await go('/console/env/next/assets/hosts?node=biz%3Ap&treeEnv=lab')
+  await go('/console/env/next/assets/hosts?node=p&treeEnv=lab')
   await waitFor(() => expect(selected(H.allHosts)).toBeTruthy())
   expect(names()).toContain('Beta业务')
 })
 
 it('读不到时可以重试；选中的节点不存在时说明，不悄悄换成全部主机', async () => {
-  const { answer } = mountTree('hosts?treeEnv=lab&node=biz%3Amissing', READ, {
+  const { answer } = mountAssets('hosts?treeEnv=lab&node=missing', READ, {
     '/cmdb/topology': () => refuse(503),
   })
   const retry = await screen.findAllByRole('button', { name: msg.common.retry })
@@ -117,7 +117,7 @@ it('读不到时可以重试；选中的节点不存在时说明，不悄悄换�
 })
 
 it('拓扑分页没读到主机归属时，不把它误算成未归入', async () => {
-  mountTree('hosts', READ, {
+  mountAssets('hosts', READ, {
     '/hosts': list([
       ...hosts,
       { ...hosts[2], id: 'odd', hostName: 'host-odd', topologyNodeId: 'missing' },
@@ -131,30 +131,30 @@ it('拓扑分页没读到主机归属时，不把它误算成未归入', async (
 })
 
 it('没有基础数据的查看权限时说明原因，也不去请求', async () => {
-  const { reads } = mountTree('hosts', ['cmdb.asset:read'])
+  const { reads } = mountAssets('hosts', ['cmdb.asset:read'])
   await seen('模块')
   fireEvent.click(screen.getByText(H.treeResource))
-  expect(await screen.findByText(M.noRead)).toBeTruthy()
+  expect(await screen.findByText(M.resource.denied)).toBeTruthy()
   expect(reads('/master-data')).toBe(0)
 })
 
 it('资源分组在“配置管理 › 基础数据”维护，菜单直接带过去', async () => {
-  const { at } = mountTree('topology?tree=resource', [...READ, 'config.masterdata:write'])
+  const { at } = mountAssets('topology?tree=resource', [...READ, 'config.masterdata:write'])
   const region = await seen('区域甲')
   fireEvent.click(within(region).getByRole('button'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: M.maintain }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: M.resource.maintain }))
   await waitFor(() => expect(at()).toBe(`config/master-data?q=${encodeURIComponent('区域甲')}`))
 })
 
 it('只读成员没有节点菜单和新建入口', async () => {
-  mountTree('topology')
+  mountAssets('topology')
   await seen('模块')
   expect(within(screen.getByRole('tree')).queryByRole('button')).toBeNull()
   expect(screen.queryByRole('button', { name: B.add })).toBeNull()
 })
 
 it('有维护权限时可以直接修改业务节点', async () => {
-  mountTree('topology', WRITE)
+  mountAssets('topology', WRITE)
   await seen('模块')
   expect(within(item('Alpha业务')).getByRole('button')).toBeTruthy()
 })

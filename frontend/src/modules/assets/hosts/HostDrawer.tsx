@@ -1,210 +1,209 @@
-// 添加、编辑主机。编辑只提交改过的字段；接入了 hiops-agent 或还在规划里的主机，名称和 IP 不能改。
+// 添加、编辑主机。编辑只提交改过的字段；接入了 hiops-agent 的主机，名称和 IP 不能改。
+import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { ApiError, isApiError } from '@/lib/request/errors'
 import { msg } from '@/i18n'
-import { Form, FormDrawer, FormSection, Input, Select, Textarea } from '@/kit'
+import { Button, Notice, Form, FormEditor, FormSection, Input, Select, Textarea } from '@/kit'
+import { statusOptions } from '@/lib/status'
 import {
+  assetKeys,
   createHost,
-  updateHost,
+  hostQuery,
   type Host,
   type HostInput,
   type HostPatch,
-  type MasterDataItem,
-  type TopologyNode,
+  updateHost,
 } from '../api'
-import { useHostWrite } from '../hostForms'
-import M from '../hostMessages.json'
-import { masterPlaces, topologyPlaces } from '../places'
+import { PlaceFields, type PlaceValues } from '../PlaceFields'
 import { isValidIpAddress } from '../util'
 import { labelLines, readLabels } from './labels'
 
 const H = msg.assets.hosts
 const F = H.form
 
-interface Values {
+interface Values extends PlaceValues {
   hostName: string
   address: string
-  lifecycleStatus?: HostInput['lifecycleStatus']
-  regionId?: string
-  securityZoneId?: string
-  topologyNodeId?: string
-  labels?: string
-  description?: string
+  lifecycleStatus: HostInput['lifecycleStatus']
+  labels: string
+  description: string
 }
 
-export const hasChannel = (h: Host) => !!h.goNodeId
-
-function initialValues(host: Host | undefined): Values {
-  if (!host) return { hostName: '', address: '', lifecycleStatus: 'active' }
-  return {
-    hostName: host.hostName,
-    address: host.address,
-    regionId: host.regionId || undefined,
-    securityZoneId: host.securityZoneId || undefined,
-    topologyNodeId: host.topologyNodeId || undefined,
-    labels: labelLines(host.labels),
-    description: host.description ?? '',
-  }
-}
+const valuesOf = (host: Host | undefined): Partial<Values> => ({
+  hostName: host?.hostName ?? '',
+  address: host?.address ?? '',
+  topologyNodeId: host?.topologyNodeId || undefined,
+  regionId: host?.regionId || undefined,
+  securityZoneId: host?.securityZoneId || undefined,
+  labels: labelLines(host?.labels),
+  description: host?.description ?? '',
+  ...(!host && { lifecycleStatus: 'active' }),
+})
 
 /** 和打开时相比改了哪些；没改的字段不提交，免得把别人刚改的盖掉。 */
-export function hostPatch(before: Values, now: Values): HostPatch {
+function patchOf(before: Partial<Values>, now: Values): HostPatch {
   const patch: HostPatch = {}
   for (const key of [
     'hostName',
     'address',
+    'topologyNodeId',
     'regionId',
     'securityZoneId',
-    'topologyNodeId',
     'description',
   ] as const) {
     const next = now[key]?.trim() ?? ''
-    if (next !== (before[key]?.trim() ?? '')) patch[key] = next
+    if (next !== (before[key] ?? '')) patch[key] = next
   }
-  if ((now.labels ?? '').trim() !== (before.labels ?? '').trim())
-    patch.labels = readLabels(now.labels).labels
+  if (now.labels.trim() !== before.labels) patch.labels = readLabels(now.labels).labels
   return patch
+}
+// 只把可编辑字段的校验提示放进表单，隐藏字段和原始输入不回显。
+function validationError(error: ApiError) {
+  const messages = new Map([
+    ['hostName', F.nameError],
+    ['address', F.invalidIp],
+    ['labels', F.labelsHelp],
+    ['topologyNodeId', F.placeHelp],
+    ['regionId', F.placeHelp],
+    ['securityZoneId', F.placeHelp],
+    ['description', F.invalid],
+    ['lifecycleStatus', F.invalid],
+  ])
+  const fields = error.fieldErrors.map(({ field }) => ({
+    field: messages.has(field) ? field : '',
+    message: messages.get(field) ?? F.invalid,
+  }))
+  return new ApiError(422, F.invalid, error.code, { fields })
 }
 
 export function HostDrawer({
   env,
   host,
-  master,
-  topology,
-  stale,
   onClose,
 }: {
   env: string
   /** 不传是添加 */
   host?: Host
-  master?: MasterDataItem[]
-  topology?: TopologyNode[]
-  stale?: boolean
   onClose: () => void
 }) {
   const [form] = Form.useForm<Values>()
-  const initial = initialValues(host)
-  const locked = !!host && hasChannel(host)
-  const save = useHostWrite(
-    env,
-    form,
-    host ? 'edit' : 'create',
-    async (v) => {
-      if (host) {
-        const patch = hostPatch(initial, v)
-        if (Object.keys(patch).length) await updateHost(env, host, patch)
-        return H.editDone(v.hostName.trim() || host.hostName)
-      }
-      const hostName = v.hostName.trim()
-      const { labels } = readLabels(v.labels)
-      await createHost(env, {
-        hostName,
-        address: v.address.trim(),
-        lifecycleStatus: v.lifecycleStatus,
-        ...(v.regionId && { regionId: v.regionId }),
-        ...(v.securityZoneId && { securityZoneId: v.securityZoneId }),
-        ...(v.topologyNodeId && { topologyNodeId: v.topologyNodeId }),
-        ...(Object.keys(labels).length && { labels }),
-        ...(v.description?.trim() && { description: v.description.trim() }),
+  const initial = valuesOf(host)
+  const locked = !!host?.nodeId
+  const client = useQueryClient()
+  const [issue, setIssue] = useState<'changed' | 'readError'>()
+  const refresh = async () => {
+    if (!host) return
+    try {
+      const fresh = await client.fetchQuery({
+        ...hostQuery(env, host.id),
+        retry: false,
+        staleTime: 0,
       })
-      return H.addDone(hostName)
-    },
-    onClose,
-    stale,
-  )
+      setIssue(fresh.revision === host.revision ? undefined : 'changed')
+      void client.invalidateQueries({ queryKey: assetKeys.hosts(env), exact: true })
+    } catch {
+      setIssue('readError')
+    }
+  }
   return (
-    <FormDrawer
-      open
-      size={480}
-      title={host ? H.editTitle(host.hostName) : H.addTitle}
+    <FormEditor
+      title={host ? H.editTitle(host.hostName) : H.add}
       submitText={host ? msg.common.save : H.add}
-      submitting={save.busy}
-      onClose={save.close}
-      onSubmit={() => form.submit()}
-      dirty={save.dirty}
-      extraFooter={save.error && <div className="min-w-0 flex-[0_0_100%]">{save.error}</div>}
+      form={form}
+      initial={initial}
+      save={async (v) => {
+        if (issue) throw new Error(F[issue])
+        const patch = patchOf(initial, v)
+        try {
+          if (host) return Object.keys(patch).length ? await updateHost(env, host, patch) : host
+          return await createHost(env, {
+            ...patch,
+            hostName: v.hostName.trim(),
+            address: v.address.trim(),
+            lifecycleStatus: v.lifecycleStatus,
+          })
+        } catch (error) {
+          if (isApiError(error) && error.status === 422) throw validationError(error)
+          if (
+            !isApiError(error) ||
+            error.kind === 'conflict' ||
+            error.status === 0 ||
+            error.status >= 500
+          )
+            await refresh()
+          throw error
+        }
+      }}
+      saved={(saved) => (host ? H.editDone : H.addDone)(saved.hostName)}
+      onSaved={(saved) => {
+        if (saved !== host) void client.invalidateQueries({ queryKey: assetKeys.all(env) })
+      }}
+      onClose={onClose}
     >
-      <Form {...save.formProps} initialValues={initial}>
-        <FormSection topic="basic">{msg.common.basicInfo}</FormSection>
-        <Form.Item
-          name="hostName"
-          label={F.hostName}
-          extra={save.hasError('hostName') ? undefined : locked ? F.locked : M.nameHint}
-          rules={[
-            { required: true, whitespace: true, message: F.required(F.hostName) },
-            { max: 32, message: M.nameLength },
-            { pattern: /^[A-Za-z0-9_.-]+$/, message: M.nameError },
-          ]}
+      {issue && (
+        <Notice
+          type="warning"
+          action={
+            issue === 'readError' && (
+              <Button size="sm" variant="outline" onClick={() => void refresh()}>
+                {msg.common.retry}
+              </Button>
+            )
+          }
         >
-          <Input maxLength={32} autoFocus={!locked} spellCheck={false} disabled={locked} />
+          {F[issue]}
+        </Notice>
+      )}
+      <Form.Item
+        name="hostName"
+        label={H.cols.name}
+        extra={locked ? F.locked : F.nameHint}
+        rules={[
+          { required: true, whitespace: true, message: F.nameRequired },
+          { pattern: /^[\w.-]*$/, message: F.nameError },
+        ]}
+      >
+        <Input maxLength={32} autoFocus={!locked} spellCheck={false} disabled={locked} />
+      </Form.Item>
+      <Form.Item
+        name="address"
+        label={H.cols.ip}
+        required
+        rules={[
+          {
+            validator: (_, v: string) =>
+              isValidIpAddress(v) ? Promise.resolve() : Promise.reject(new Error(F.invalidIp)),
+          },
+        ]}
+      >
+        <Input maxLength={64} spellCheck={false} disabled={locked} />
+      </Form.Item>
+      {!host && (
+        <Form.Item name="lifecycleStatus" label={H.cols.lifecycle}>
+          <Select options={statusOptions('hostLifecycle', ['active', 'maintenance', 'planned'])} />
         </Form.Item>
-        <Form.Item
-          name="address"
-          label={F.address}
-          rules={[
-            {
-              required: true,
-              validator: (_, v: string) =>
-                isValidIpAddress(v ?? '')
-                  ? Promise.resolve()
-                  : Promise.reject(new Error(F.invalidIp)),
+      )}
+      <FormSection>{F.belonging}</FormSection>
+      <PlaceFields env={env} placeholder={{ node: F.auto, place: F.auto }} help={F.placeHelp} />
+      <FormSection>{F.more}</FormSection>
+      <Form.Item
+        name="labels"
+        label={F.labels}
+        extra={F.labelsHelp}
+        rules={[
+          {
+            validator: (_, text?: string) => {
+              const { problem } = readLabels(text)
+              return problem ? Promise.reject(new Error(problem)) : Promise.resolve()
             },
-          ]}
-        >
-          <Input maxLength={64} disabled={locked} />
-        </Form.Item>
-        {!host && (
-          <Form.Item name="lifecycleStatus" label={F.lifecycle}>
-            <Select
-              options={(['active', 'maintenance', 'planned'] as const).map((value) => ({
-                value,
-                label: msg.assets.lifecycle[value],
-              }))}
-            />
-          </Form.Item>
-        )}
-        <FormSection topic="belong">{F.belonging}</FormSection>
-        <Form.Item name="topologyNodeId" label={F.business}>
-          <Select clearable searchable placeholder={F.none} options={topologyPlaces(topology)} />
-        </Form.Item>
-        <Form.Item
-          name="regionId"
-          label={F.region}
-          extra={save.hasError('regionId') ? undefined : F.regionHelp}
-        >
-          <Select
-            clearable
-            searchable
-            placeholder={F.auto}
-            options={masterPlaces(master, 'region')}
-          />
-        </Form.Item>
-        <Form.Item name="securityZoneId" label={F.zone}>
-          <Select
-            clearable
-            searchable
-            placeholder={F.auto}
-            options={masterPlaces(master, 'security_domain')}
-          />
-        </Form.Item>
-        <FormSection topic="more">{F.more}</FormSection>
-        <Form.Item
-          name="labels"
-          label={F.labels}
-          extra={F.labelsHelp}
-          rules={[
-            {
-              validator: (_, text?: string) => {
-                const { problem } = readLabels(text)
-                return problem ? Promise.reject(new Error(problem)) : Promise.resolve()
-              },
-            },
-          ]}
-        >
-          <Textarea rows={3} spellCheck={false} placeholder={F.labelsPlaceholder} />
-        </Form.Item>
-        <Form.Item name="description" label={F.description}>
-          <Textarea rows={3} maxLength={500} />
-        </Form.Item>
-      </Form>
-    </FormDrawer>
+          },
+        ]}
+      >
+        <Textarea rows={3} spellCheck={false} placeholder={F.labelsPlaceholder} />
+      </Form.Item>
+      <Form.Item name="description" label={F.description}>
+        <Textarea rows={3} maxLength={500} />
+      </Form.Item>
+    </FormEditor>
   )
 }

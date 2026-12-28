@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
 import { list, refuse } from '@/testing/env'
 import { expectFieldFocus, fieldEl } from '@/testing/field'
-import { mountTree, READ } from '../../testing/tree'
+import { mountAssets, READ } from '../../testing/tree'
 
 const R = msg.assets.topology.rules
 const WRITE = [...READ, 'cmdb.region:write']
@@ -16,11 +16,11 @@ const rule = {
   cidrs: ['10.18.0.0/16', '10.19.0.0/16'],
   hostnamePatterns: ['hd-*'],
   labels: { env: 'prod' },
-  targetRegion: 'r',
-  targetTopologyNode: 'l',
+  regionId: 'r',
+  topologyNodeId: 'l',
 }
 const mount = (perms = WRITE, routes = {}) =>
-  mountTree('topology/rules', perms, { '/region-rules': list([rule]), ...routes })
+  mountAssets('topology/rules', perms, { '/region-rules': list([rule]), ...routes })
 const type = (name: string, value: string) =>
   fireEvent.change(fieldEl(name)!, { target: { value } })
 const row = async () => within((await screen.findByText(rule.name)).closest('tr')!)
@@ -43,7 +43,7 @@ it('没写条件、没选归类到哪时不提交；标签写错指出是第几�
   const { writes } = mount()
   await row()
   fireEvent.click(screen.getByRole('button', { name: R.add }))
-  const form = await open(R.addTitle)
+  const form = await open(R.add)
   save(form)
   expect(await form.findByText(R.required)).toBeTruthy()
   expect(form.getByText(R.needCondition)).toBeTruthy()
@@ -61,10 +61,10 @@ it('新建：空行原样提交，服务端报的“第几项”就是输入框�
   })
   await row()
   fireEvent.click(screen.getByRole('button', { name: R.add }))
-  const form = await open(R.addTitle)
+  const form = await open(R.add)
   type('name', '新规则')
   type('cidrs', '10.1.0.0/16\n\n10.2')
-  fireEvent.mouseDown(form.getByRole('combobox', { name: R.region }))
+  fireEvent.mouseDown(form.getByRole('combobox', { name: msg.assets.places.region }))
   fireEvent.click(await screen.findByRole('option', { name: '区域甲' }))
   save(form)
   expect(await form.findByText(why)).toBeTruthy()
@@ -81,9 +81,7 @@ it('新建：空行原样提交，服务端报的“第几项”就是输入框�
     cidrs: ['10.1.0.0/16', '', '10.2.0.0/16'],
     hostnamePatterns: [''],
     labels: {},
-    targetRegion: 'r',
-    targetSecurityZone: '',
-    targetTopologyNode: '',
+    regionId: 'r',
     description: '',
   })
 })
@@ -91,17 +89,17 @@ it('新建：空行原样提交，服务端报的“第几项”就是输入框�
 it('编辑规则时保留目标业务节点编号', async () => {
   const { writes } = mount(WRITE, {
     '/region-rules': list([
-      { ...rule, targetRegion: undefined, targetSecurityZone: 'z', targetTopologyNode: 'l' },
+      { ...rule, regionId: undefined, securityZoneId: 'z', topologyNodeId: 'l' },
     ]),
     'PUT /region-rules/r1': rule,
   })
-  fireEvent.click((await row()).getByRole('button', { name: R.edit }))
+  fireEvent.click((await row()).getByRole('button', { name: msg.common.edit }))
   const form = await open(R.editTitle)
   save(form)
   await waitFor(() => expect(writes()).toHaveLength(1))
   expect(writes()[0]!.body).toMatchObject({
-    targetSecurityZone: 'z',
-    targetTopologyNode: 'l',
+    securityZoneId: 'z',
+    topologyNodeId: 'l',
     labels: { env: 'prod' },
   })
 })
@@ -119,36 +117,35 @@ it('启停直接生效，其他内容不变；删除先确认', async () => {
   fireEvent.click((await row()).getByRole('button', { name: R.disable }))
   expect(await screen.findByText(R.disabledDone)).toBeTruthy()
   expect(writes()[0]!.body).toMatchObject({ name: rule.name, enabled: false, cidrs: rule.cidrs })
-  await more(R.remove)
+  await more(msg.common.delete)
   const ask = await open(R.removeTitle(rule.name))
   expect(writes()).toHaveLength(1)
-  fireEvent.click(ask.getByRole('button', { name: R.remove }))
+  fireEvent.click(ask.getByRole('button', { name: msg.common.delete }))
   await waitFor(() => expect(writes()).toHaveLength(2))
   expect(writes()[1]).toMatchObject({ method: 'DELETE', path: '/region-rules/r1' })
 })
 
 it('重新归类先看清楚改哪几台、从哪到哪，应用时才写', async () => {
-  const path = 'POST /region-rules/reclassify'
+  const path = 'POST /region-rules/reclassify/preview'
+  const apply = 'POST /region-rules/reclassify/apply'
   const report = (previewId?: string) => ({
     previewId,
     totalHosts: 3,
     matchedHosts: 2,
-    updatedHosts: 1,
-    names: { r: '区域甲', l: 'Alpha业务 / 集群 / 模块' },
     items: [
       {
         hostId: 'free',
         hostName: 'host-free',
-        matchedRuleName: rule.name,
-        before: { region_id: '', topology_node: 'l' },
-        after: { region_id: 'r', topology_node: 'l' },
+        ruleName: rule.name,
+        before: { region: '', securityZone: '', topologyNode: 'Alpha业务 / 集群 / 模块' },
+        after: { region: '区域甲', securityZone: '', topologyNode: 'Alpha业务 / 集群 / 模块' },
       },
     ],
   })
   const { writes, answer } = mount(WRITE, { [path]: report('first') })
   await row()
   fireEvent.click(screen.getByRole('button', { name: R.reclassify }))
-  const modal = await open(R.previewTitle)
+  const modal = await open(R.reclassify)
   expect(await modal.findByText(R.previewIntro(3, 2, 1))).toBeTruthy()
   const changed = within(modal.getByText('host-free').closest('tr')!)
   expect(changed.getByText(R.blank)).toBeTruthy()
@@ -156,7 +153,7 @@ it('重新归类先看清楚改哪几台、从哪到哪，应用时才写', asyn
   // 没变的字段和没变的主机不列
   expect(changed.queryByText(/模块/)).toBeNull()
   expect(modal.queryByText('host-one')).toBeNull()
-  answer(path, () => refuse(409, '目标已改变'))
+  answer(apply, () => refuse(409, '目标已改变'))
   fireEvent.click(modal.getByRole('button', { name: R.apply }))
   expect(await modal.findByText('目标已改变')).toBeTruthy()
   expect(writes().map((w) => w.body)).toEqual([{}, { previewId: 'first' }])
@@ -164,7 +161,7 @@ it('重新归类先看清楚改哪几台、从哪到哪，应用时才写', asyn
   answer(path, report('new'))
   fireEvent.click(modal.getByRole('button', { name: R.previewAgain }))
   const submit = await modal.findByRole('button', { name: R.apply })
-  answer(path, report())
+  answer(apply, report())
   fireEvent.click(submit)
   expect(await screen.findByText(R.applied(1))).toBeTruthy()
   expect(writes().map((w) => w.body)).toEqual([

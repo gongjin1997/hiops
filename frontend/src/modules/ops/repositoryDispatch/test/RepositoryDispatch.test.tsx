@@ -69,7 +69,7 @@ function mount(
     calls.push({ url, init })
     if (url.pathname.endsWith('/hosts'))
       return Response.json({
-        items: [{ id: 'h', hostName: 'node-demo', channelType: 'agent', goNodeOnline: true }],
+        items: [{ id: 'h', hostName: 'node-demo', nodeId: 'n1', nodeOnline: true }],
       })
     if (url.pathname === catalog) return get(url.searchParams)
     if (url.pathname === endpoint) return send()

@@ -30,7 +30,7 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
 	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,disabled_at,retired_at,host_asset_id)
  SELECT n,'main',n,'192.0.2.1',CASE WHEN n='pending' THEN '' ELSE 'hash-'||n END,
  CASE WHEN n='disabled' THEN now() END, CASE WHEN n='retired' THEN now() END,
- CASE WHEN n IN ('maint-a','maint-b') THEN 'host-m' ELSE '' END
+ CASE WHEN n IN ('maint-a','maint-b') THEN n ELSE '' END
  FROM unnest(ARRAY['ready-z','disabled','retired','pending','maint-a','maint-b','ready-a']) n;
  INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
  artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,requested_by,max_concurrent_downloads,max_concurrent_installs)
@@ -45,8 +45,8 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
  SELECT node_id,'service',release_id,id,queue_seq FROM release_tasks WHERE release_id='current'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = env.Exec(`INSERT INTO cmdb_instances(kind,id,payload)
- VALUES ('cmdb_host_t','host-m','{"id":"host-m","appid":"main","host_name":"maint","lifecycle_status":"maintenance"}')`); err != nil {
+	if _, err = env.Exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES
+ ('maint-a','maint-a','192.0.2.1','maintenance'),('maint-b','maint-b','192.0.2.2','maintenance')`); err != nil {
 		t.Fatal(err)
 	}
 	svc := s.ReleaseService()
@@ -117,7 +117,7 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
 			}
 		})
 	}
-	if _, err = env.Exec(`UPDATE cmdb_instances SET payload=payload||'{"lifecycle_status":"active"}'::jsonb WHERE id='host-m'`); err != nil {
+	if _, err = env.Exec(`UPDATE cmdb_hosts SET lifecycle='active' WHERE id IN ('maint-a','maint-b')`); err != nil {
 		t.Fatal(err)
 	}
 	var retryID string

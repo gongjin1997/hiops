@@ -6,7 +6,7 @@ import { TestShell } from '@/testing/shell'
 import { authKeys } from '@/lib/auth'
 import { EnrollDrawer } from '../sections/EnrollDrawer'
 
-const prefill = { name: 'sample', address: '192.0.2.50', nodeId: 'sample-node' }
+const prefill = { name: 'sample', address: '192.0.2.50' }
 const posts: unknown[] = []
 
 function mount() {
@@ -48,7 +48,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('保留预填节点，刷新和提交失败后仍保留编辑内容', async () => {
+it('保留预填的主机，刷新和提交失败后仍保留编辑内容', async () => {
   const refresh = mount()
   fireEvent.change(screen.getByDisplayValue(prefill.name), { target: { value: 'sample-new' } })
   refresh()

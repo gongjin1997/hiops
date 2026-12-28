@@ -1,7 +1,6 @@
 // 主机详情（页面设计「主机资产」，对象详情模式）：左栏是这台主机的摘要、操作和分区导航，右栏是所选分区。
-import { useMemo } from 'react'
 import { ChevronDown, Pencil } from 'lucide-react'
-import { ChannelTags } from '@/domain/HostPicker/ChannelTags'
+import { AgentState } from '@/domain/HostPicker/AgentState'
 import { msg } from '@/i18n'
 import {
   ActionMenu,
@@ -19,23 +18,20 @@ import {
   SplitPanel,
   Status,
 } from '@/kit'
-import { normalizeEnvClass, envHref, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
+import { envHref, useRequiredEnvId } from '@/lib/env'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { useParams } from '@/lib/router'
-import { useHost, useMasterData, useTopology } from '../api'
-import { useHostWriteAccess } from '../hostForms'
-import M from '../hostMessages.json'
+import { useHost, useTopology } from '../api'
 import { History } from '../hosts/detail/History'
 import { Overview } from '../hosts/detail/Overview'
 import { Processes } from '../hosts/detail/Processes'
 import { Runs } from '../hosts/detail/Runs'
 import { Services } from '../hosts/detail/Services'
 import { Usage } from '../hosts/detail/Usage'
-import { hostActions } from '../hosts/hostActions'
-import { useHostIntent } from '../hosts/useHostIntent'
-import { levelKind } from '../places'
+import { useHostActions } from '../hosts/useHostActions'
+import { nodeKinds } from '../places'
 
 const D = msg.assets.hostDetail
 const SECTIONS = ['overview', 'services', 'processes', 'runs', 'usage', 'history'] as const
@@ -44,18 +40,16 @@ type Section = (typeof SECTIONS)[number]
 export function HostDetailPage() {
   const env = useRequiredEnvId()
   const { id = '', section = 'overview' } = useParams()
-  const current = SECTIONS.find((key) => key === section)
+  const current = SECTIONS.find((name) => name === section)
   if (!current) return <NotFound />
   // 换主机就重新开始，不把上一台的表单带过来
   return <HostDetail key={JSON.stringify([env, id])} env={env} id={id} current={current} />
 }
 
 function HostDetail({ env, id, current }: { env: string; id: string; current: Section }) {
-  const { env: environment } = useCurrentEnvironment()
   const query = useHost(env, id)
-  const canWrite = useHostWriteAccess(env)
   const topology = useTopology(env)
-  const master = useMasterData(env, canWrite)
+  const actions = useHostActions(env)
   const host = query.data
   const base = envHref(env, `assets/hosts/${enc(id)}`)
 
@@ -63,18 +57,7 @@ function HostDetail({ env, id, current }: { env: string; id: string; current: Se
     host && { label: host.hostName, to: `${base}/overview` },
     { label: D.tabs[current] },
   ])
-  const intent = useHostIntent({
-    env,
-    hosts: host && [host],
-    readable: !query.error,
-    canWrite,
-    master: master.data,
-    topology: topology.data,
-  })
-  const nodeKind = useMemo(
-    () => levelKind(topology.data?.find((n) => n.id === host?.topologyNodeId)?.level),
-    [topology.data, host?.topologyNodeId],
-  )
+  const level = topology.data?.find((n) => n.id === host?.topologyNodeId)?.level
 
   if (query.isLoading)
     return (
@@ -87,7 +70,7 @@ function HostDetail({ env, id, current }: { env: string; id: string; current: Se
   // 重读时网络或服务端出错，已经读到的内容和没提交的表单都留着
   const failed = query.error
   const keep = !!host && isApiError(failed) && (failed.status === 0 || failed.status >= 500)
-  if (failed ? isApiError(failed) && failed.status === 404 : host?.id !== id)
+  if (isApiError(failed) && failed.status === 404)
     return <ObjectGone what={D.what} listLabel={D.list} listTo={envHref(env, 'assets/hosts')} />
   if (failed && !keep)
     return (
@@ -97,12 +80,7 @@ function HostDetail({ env, id, current }: { env: string; id: string; current: Se
     )
   if (!host) return null
 
-  const production =
-    normalizeEnvClass(environment?.class) === 'production' ? environment?.name || env : undefined
-  const [first, ...more] = canWrite
-    ? hostActions(host, (it) => intent.start(host, it), production)
-    : []
-  const using = host.activeUsage
+  const [first, ...more] = actions.of(host)
 
   return (
     <SplitPanel
@@ -117,18 +95,13 @@ function HostDetail({ env, id, current }: { env: string; id: string; current: Se
                 label: D.overview.lifecycle,
                 value: <Status domain="hostLifecycle" value={host.lifecycleStatus} />,
               },
-              { label: msg.assets.hosts.cols.channel, value: <ChannelTags host={host} /> },
-              ...(using ? [{ label: D.usage.user, value: using.userName || using.userId }] : []),
+              { label: msg.assets.hosts.cols.access, value: <AgentState host={host} /> },
+              ...(host.activeUse ? [{ label: D.usage.user, value: host.activeUse.userName }] : []),
             ]}
             actions={
               first && (
                 <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={first.onClick}
-                    disabled={first.disabled}
-                  >
+                  <Button size="sm" variant="outline" onClick={first.onClick}>
                     {first.key === 'edit' && <Pencil aria-hidden />}
                     {first.label}
                   </Button>
@@ -160,21 +133,23 @@ function HostDetail({ env, id, current }: { env: string; id: string; current: Se
             type="error"
             action={
               <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
-                {M.load}
+                {msg.common.retry}
               </Button>
             }
           >
-            {M.readError}
+            {D.readError}
           </Notice>
         </div>
       )}
-      {current === 'overview' && <Overview env={env} host={host} nodeKind={nodeKind} />}
+      {current === 'overview' && (
+        <Overview env={env} host={host} nodeKind={level ? nodeKinds[level] : 'module'} />
+      )}
       {current === 'services' && <Services env={env} host={host} />}
       {current === 'processes' && <Processes env={env} host={host} />}
       {current === 'runs' && <Runs env={env} host={host} />}
       {current === 'usage' && <Usage env={env} host={host} />}
       {current === 'history' && <History env={env} id={host.id} />}
-      {intent.dialog}
+      {actions.dialog}
     </SplitPanel>
   )
 }

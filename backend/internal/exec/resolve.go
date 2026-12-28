@@ -48,9 +48,8 @@ func ResolveHostBatchTx(ctx context.Context, tx *sql.Tx, project string, targets
 		names[i], addresses[i] = t.HostName, t.Address
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT w.ord-1 FROM `+wantedHosts+`
- JOIN cmdb_instances h ON h.kind='cmdb_host_t' AND h.payload->>'host_name'=w.name
- AND (w.address='' OR h.payload->>'host_innerip'=w.address)
- GROUP BY w.ord HAVING bool_and(`+hostref.Retired("h")+`)`, pq.Array(names), pq.Array(addresses))
+ JOIN cmdb_hosts h ON h.deleted_at IS NULL AND h.name=w.name AND (w.address='' OR h.address=w.address)
+ GROUP BY w.ord HAVING bool_and(h.lifecycle='retired')`, pq.Array(names), pq.Array(addresses))
 	if err != nil {
 		return nil, err
 	}

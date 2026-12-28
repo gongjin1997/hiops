@@ -1,33 +1,29 @@
 // 主机列表（页面设计「主机资产」）：列、筛选、勾选以后的归类、改状态、退役、删除、导出
+import { hostOf } from '@/testing/hosts'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
 import { list, mountEnv, refuse } from '@/testing/env'
-import { nodes, master } from '../../testing/tree'
+import { nodes, master, READ, WRITE } from '../../testing/tree'
 import { Component } from '../../routes'
 
 const H = msg.assets.hosts
-const READ = ['cmdb.asset:read', 'config.item:read']
-const WRITE = [...READ, 'cmdb.asset:write']
-const host = (n: number, extra: object = {}) => ({
-  id: `h${n}`,
-  hostName: `app-${String(n).padStart(2, '0')}`,
-  address: `10.0.0.${n}`,
-  lifecycleStatus: 'active',
-  channelType: 'agent',
-  goNodeId: `n${n}`,
-  goNodeOnline: true,
-  revision: 1,
-  topologyNodeId: 'l',
-  topologyNodeName: '模块',
-  regionId: 'r',
-  regionName: '区域甲',
-  ...extra,
-})
+const host = (n: number, extra: Parameters<typeof hostOf>[1] = {}) =>
+  hostOf(`h${n}`, {
+    hostName: `app-${String(n).padStart(2, '0')}`,
+    address: `10.0.0.${n}`,
+    nodeId: `n${n}`,
+    nodeOnline: true,
+    topologyNodeId: 'l',
+    topologyNodeName: '模块',
+    regionId: 'r',
+    regionName: '区域甲',
+    ...extra,
+  })
 const three = [
   host(1),
   host(2, { lifecycleStatus: 'maintenance', regionId: '', regionName: '' }),
-  host(3, { lifecycleStatus: 'retired', channelType: 'none' }),
+  host(3, { lifecycleStatus: 'retired', nodeId: undefined, nodeOnline: false }),
 ]
 
 const mount = (at = 'hosts', perms = WRITE, routes = {}, env = {}) =>
@@ -63,11 +59,11 @@ it('名称进详情；业务节点、状态、在不在线都写明；列可以�
   expect(r.getByText(msg.status.agent.online)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: msg.common.columnSettings }))
   const columns = await screen.findByRole('list', { name: msg.common.columnSettings })
-  const region = within(columns).getByRole('checkbox', { name: H.cols.region })
-  const shown = !!screen.queryByRole('columnheader', { name: H.cols.region })
+  const region = within(columns).getByRole('checkbox', { name: msg.assets.places.region })
+  const shown = !!screen.queryByRole('columnheader', { name: msg.assets.places.region })
   fireEvent.click(region)
   await waitFor(() =>
-    expect(!!screen.queryByRole('columnheader', { name: H.cols.region })).toBe(!shown),
+    expect(!!screen.queryByRole('columnheader', { name: msg.assets.places.region })).toBe(!shown),
   )
 })
 
@@ -110,12 +106,13 @@ it('退役一批只发一次请求，写明跳过几台；非生产也要输入�
   await pick('app-01', 'app-02', 'app-03')
   fireEvent.click(bar().getByRole('button', { name: H.retire }))
   const dialog = await ask()
-  expect(dialog.getByText(H.retireBatchTitle(2, 'app-01'))).toBeTruthy()
-  expect(dialog.getByText('app-01、app-02')).toBeTruthy()
-  expect(dialog.getByText(H.batch.skipped(1))).toBeTruthy()
-  const ok = dialog.getByRole<HTMLButtonElement>('button', { name: H.retireOk })
+  expect(dialog.getByText(H.retireTitle(2, 'app-01'))).toBeTruthy()
+  expect(dialog.getByText('app-01、app-02' + H.skipped(1))).toBeTruthy()
+  const ok = dialog.getByRole<HTMLButtonElement>('button', { name: H.retire })
   expect(ok.disabled).toBe(true)
-  fireEvent.change(dialog.getByRole('textbox'), { target: { value: '实施验证' } })
+  fireEvent.change(dialog.getByRole('textbox', { name: /实施验证/ }), {
+    target: { value: '实施验证' },
+  })
   fireEvent.click(ok)
   await closed()
   expect(writes()).toEqual([
@@ -132,10 +129,40 @@ it('设为维护中：普通确认，只改需要改的', async () => {
   await pick('app-01', 'app-02')
   fireEvent.click(bar().getByRole('button', { name: H.setMaintenance }))
   const dialog = await ask()
-  expect(dialog.queryByRole('textbox')).toBeNull()
-  fireEvent.click(dialog.getByRole('button', { name: H.lifecycleOk }))
+  fireEvent.change(dialog.getByPlaceholderText(H.reasonPlaceholder), {
+    target: { value: '硬件检查' },
+  })
+  fireEvent.click(dialog.getByRole('button', { name: H.setMaintenance }))
   await closed()
-  expect(writes()[0]!.body).toEqual({ ids: ['h1'], status: 'maintenance', reason: '' })
+  expect(writes()[0]!.body).toEqual({ ids: ['h1'], status: 'maintenance', reason: '硬件检查' })
+})
+
+it('包含使用中的登记时整批不能退役或删除，仍可以维护', async () => {
+  const { writes } = mount('hosts', WRITE, {
+    '/hosts': list([
+      host(1),
+      host(2, {
+        activeUse: {
+          id: 'u',
+          userId: 'me',
+          userName: '测试',
+          startedAt: '2026-01-01T00:00:00Z',
+          purpose: '联调',
+        },
+      }),
+    ]),
+  })
+  await pick('app-01', 'app-02')
+  for (const name of [H.retire, msg.common.delete]) {
+    const action = bar().getByRole<HTMLButtonElement>('button', { name })
+    expect(action.disabled).toBe(true)
+    fireEvent.click(action)
+  }
+  expect(bar().getByRole<HTMLButtonElement>('button', { name: H.setMaintenance }).disabled).toBe(
+    false,
+  )
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(writes()).toEqual([])
 })
 
 it('删除有一台不行时整批不删，原因留在确认框里；改好以后可以再试', async () => {
@@ -144,15 +171,15 @@ it('删除有一台不行时整批不删，原因留在确认框里；改好以�
     'POST /hosts/batch-delete': () => refuse(409, why),
   })
   await pick('app-01', 'app-02')
-  fireEvent.click(bar().getByRole('button', { name: H.deleteOk }))
+  fireEvent.click(bar().getByRole('button', { name: msg.common.delete }))
   const dialog = await ask()
   expect(dialog.getByText(H.deleteTitle(2, ''))).toBeTruthy()
   fireEvent.change(dialog.getByRole('textbox'), { target: { value: '实施验证' } })
-  fireEvent.click(dialog.getByRole('button', { name: H.deleteOk }))
+  fireEvent.click(dialog.getByRole('button', { name: msg.common.delete }))
   expect(await dialog.findByText(why)).toBeTruthy()
-  answer('POST /hosts/batch-delete', { deleted: 2 })
+  answer('POST /hosts/batch-delete', { changed: 2 })
   answer('/hosts', list(three.slice(2)))
-  fireEvent.click(dialog.getByRole('button', { name: H.deleteOk }))
+  fireEvent.click(dialog.getByRole('button', { name: msg.common.delete }))
   await closed()
   await waitFor(() => expect(screen.queryByText('app-01')).toBeNull())
   expect(writes()).toHaveLength(2)
@@ -162,14 +189,14 @@ it('生产环境删一台也要输入主机名，确认框写明是生产环境'
   const { writes } = mount(
     'hosts',
     WRITE,
-    { 'POST /hosts/batch-delete': { deleted: 1 } },
+    { 'POST /hosts/batch-delete': { changed: 1 } },
     { class: 'production', name: '生产' },
   )
   await pick('app-01')
-  fireEvent.click(bar().getByRole('button', { name: H.deleteOk }))
+  fireEvent.click(bar().getByRole('button', { name: msg.common.delete }))
   const dialog = await ask()
   expect(dialog.getByText(msg.common.productionTarget('生产'))).toBeTruthy()
-  const ok = dialog.getByRole<HTMLButtonElement>('button', { name: H.deleteOk })
+  const ok = dialog.getByRole<HTMLButtonElement>('button', { name: msg.common.delete })
   expect(ok.disabled).toBe(true)
   fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'app-01' } })
   fireEvent.click(ok)
@@ -184,15 +211,15 @@ it('归类只改选了的项，退役的不参与；什么都没选时不提交'
   fireEvent.click(bar().getByRole('button', { name: A.action }))
   const dialog = await ask()
   expect(dialog.getByText(A.title(2))).toBeTruthy()
-  fireEvent.click(dialog.getByRole('button', { name: A.submit }))
+  fireEvent.click(dialog.getByRole('button', { name: A.action }))
   expect(await dialog.findByText(A.nothing)).toBeTruthy()
   const choose = async (label: string, option: string) => {
     fireEvent.mouseDown(dialog.getByRole('combobox', { name: label }))
     fireEvent.click(await screen.findByRole('option', { name: option }))
   }
-  await choose(A.node, 'Beta业务')
-  await choose(A.region, A.auto)
-  fireEvent.click(dialog.getByRole('button', { name: A.submit }))
+  await choose(msg.assets.places.node, 'Beta业务')
+  await choose(msg.assets.places.region, A.auto)
+  fireEvent.click(dialog.getByRole('button', { name: A.action }))
   await closed()
   expect(writes()).toEqual([
     {

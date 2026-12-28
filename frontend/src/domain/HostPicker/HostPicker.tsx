@@ -1,31 +1,19 @@
 // 主机选择（DESIGN.md「输入与选择」）：已选的主机排成标签，点“选择主机”打开抽屉（PickerDrawer）。
 // 数据来自本环境的主机资产，和资产管理的主机列表共用一份缓存。
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { msg } from '@/i18n'
 import { Button, Mono, Tag } from '@/kit'
-import { hostListQuery } from '@/lib/query/hosts'
-import { itemsOf } from '@/lib/request/client'
-import { ChannelTags } from './ChannelTags'
+import { useHosts } from '@/lib/query/hosts'
+import { AgentState } from './AgentState'
 import { PickerDrawer } from './PickerDrawer'
-import {
-  hostAgentState,
-  indexHosts,
-  maintainingHosts,
-  type PickerHost,
-  type ValueKey,
-} from './hosts'
+import { indexHosts, maintainingHosts, type ValueKey } from './hosts'
 import { MaintenanceNotice } from './Maintenance'
 
 const T = msg.assets.hostPicker
 
 /** 本环境的主机资产（与资产管理的主机列表共用缓存）。 */
 function useEnvHosts(env: string, enabled: boolean, valueKey: ValueKey) {
-  const hosts = useQuery({
-    ...hostListQuery<PickerHost>(env),
-    select: (d) => itemsOf(d),
-    enabled: enabled && !!env,
-  })
+  const hosts = useHosts(env, enabled)
   const byKey = useMemo(() => indexHosts(hosts.data ?? [], valueKey), [hosts.data, valueKey])
   return { hosts, byKey }
 }
@@ -50,7 +38,7 @@ export function TargetHostList({
   if (value.length === 0) return <span className="text-13 text-muted-foreground">{T.noTarget}</span>
   const rows = value.map((v) => ({ key: v, host: byKey.get(v) }))
   const maintaining = maintainingHosts(byKey, value).length
-  const online = rows.filter((r) => r.host && hostAgentState(r.host) === 'online').length
+  const online = rows.filter((r) => r.host?.nodeOnline && !r.host.nodeDisabled).length
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <span
@@ -69,7 +57,7 @@ export function TargetHostList({
           {host?.address && <Mono>{host.address}</Mono>}
           <span className="ml-auto flex-none">
             {host ? (
-              <ChannelTags host={host} />
+              <AgentState host={host} />
             ) : (
               <span className="text-muted-foreground">
                 {host === null ? T.duplicate : T.unknownHost}

@@ -72,8 +72,8 @@ function mount(reply: () => Response | Promise<Response>) {
         items: ['one', 'two'].map((id) => ({
           id,
           hostName: id,
-          channelType: 'agent',
-          goNodeOnline: true,
+          nodeId: id,
+          nodeOnline: true,
         })),
       })
     if (url.pathname === root + '/cmdb/dynamic-groups') return Response.json({ items: [] })

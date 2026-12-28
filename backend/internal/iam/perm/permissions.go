@@ -55,7 +55,8 @@ const (
 	// CMDB / Asset permissions
 	PermCMDBAssetRead   = "cmdb.asset:read"
 	PermCMDBAssetWrite  = "cmdb.asset:write"
-	PermCMDBModelWrite  = "cmdb.model:write"
+	PermCMDBGroupWrite  = "cmdb.group:write"
+	PermCMDBUseWrite    = "cmdb.use:write"
 	PermCMDBRegionWrite = "cmdb.region:write"
 
 	// Config permissions
@@ -153,7 +154,8 @@ var permissionCatalog = []PermissionDefinition{
 	// 资产
 	{PermCMDBAssetRead, "资产", "查看资产与拓扑", ScopeEnvironment},
 	{PermCMDBAssetWrite, "资产", "维护资产实例", ScopeEnvironment},
-	{PermCMDBModelWrite, "资产", "维护资产模型与分组", ScopeEnvironment},
+	{PermCMDBGroupWrite, "资产", "维护动态分组", ScopeEnvironment},
+	{PermCMDBUseWrite, "资产", "登记和归还主机", ScopeEnvironment},
 	{PermCMDBRegionWrite, "资产", "维护区域规则与归类", ScopeEnvironment},
 	// 配置
 	{PermConfigItemRead, "配置", "查看配置项与字典", ScopeEnvironment},

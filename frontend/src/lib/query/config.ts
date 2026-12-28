@@ -1,7 +1,7 @@
 // 配置中心的标签、配置项和基础数据各只有这一份查询：配置管理、资产管理和部署共用同一个查询键和缓存。
 import type { ConfigItemPage, ConfigLabelList, MasterDataItem, MasterDataList } from '@/api/schema'
 import { useQuery } from '@tanstack/react-query'
-import { assetKey } from './tree'
+import { assetKey } from './hosts'
 import { envApi } from '@/lib/env'
 import { api, type Query } from '@/lib/request/client'
 

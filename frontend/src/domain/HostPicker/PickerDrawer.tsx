@@ -15,14 +15,13 @@ import {
   SearchInput,
   Textarea,
 } from '@/kit'
-import { useDynamicGroups, useGroupMembers } from '@/lib/query/hosts'
-import { ChannelTags } from './ChannelTags'
+import { type Host, useDynamicGroups, useGroupMembers } from '@/lib/query/hosts'
+import { AgentState } from './AgentState'
 import {
-  hasAgent,
   indexHosts,
   type HostIndex,
   keyOf,
-  type PickerHost,
+  matchesHost,
   splitHostList,
   type ValueKey,
 } from './hosts'
@@ -31,11 +30,11 @@ const T = msg.assets.hostPicker
 
 interface Filters {
   q: string
-  channel?: string
+  access?: string
   group?: string
   node?: string
 }
-const NO_FILTER: Filters = { q: '', channel: undefined, group: undefined, node: undefined }
+const NO_FILTER: Filters = { q: '', access: undefined, group: undefined, node: undefined }
 
 export function PickerDrawer({
   env,
@@ -49,7 +48,7 @@ export function PickerDrawer({
   onConfirm,
 }: {
   env: string
-  hosts: PickerHost[]
+  hosts: Host[]
   byKey: HostIndex
   query: { isLoading: boolean; isFetching: boolean; error: unknown; refetch: () => unknown }
   initial: string[]
@@ -76,16 +75,15 @@ export function PickerDrawer({
     [hosts],
   )
 
-  const { q, channel, group, node } = filters
+  const { q, access, group, node } = filters
   const members = useGroupMembers(env, group)
-  const narrowed = !!(q.trim() || channel || group || node)
+  const narrowed = !!(q.trim() || access || group || node)
   const filter = (next: Partial<Filters>) => {
     setFilters((cur) => ({ ...cur, ...next }))
     setPage(1)
   }
-  const usable = (h: PickerHost) =>
-    byKey.get(keyOf(h, valueKey))?.id === h.id &&
-    (!requireAgent || (hasAgent(h) && !h.goNodeDisabled))
+  const usable = (h: Host) =>
+    byKey.get(keyOf(h, valueKey))?.id === h.id && (!requireAgent || (!!h.nodeId && !h.nodeDisabled))
   const unavailable =
     query.isLoading || query.error
       ? []
@@ -107,14 +105,12 @@ export function PickerDrawer({
     const terms = splitHostList(q.toLowerCase())
     const inGroup = group && new Set(members.data?.map((h) => h.id))
     return hosts.filter((h) => {
-      if (channel && h.channelType !== channel) return false
+      if (access && (h.nodeId ? 'connected' : 'none') !== access) return false
       if (node && h.topologyNodeName !== node) return false
       if (inGroup && !inGroup.has(h.id)) return false
-      if (!terms.length) return true
-      const name = h.hostName.toLowerCase()
-      return terms.some((t) => name.includes(t) || h.address.includes(t))
+      return matchesHost(h, terms)
     })
-  }, [hosts, q, channel, group, node, members.data])
+  }, [hosts, q, access, group, node, members.data])
 
   const picked = new Set(selected)
   const add = (keys: string[]) => setSelected((cur) => [...new Set([...cur, ...keys])])
@@ -123,7 +119,7 @@ export function PickerDrawer({
     setSelected((cur) => cur.filter((k) => !gone.has(k)))
   }
   const toggle = (keys: string[], on: boolean) => (on ? add(keys) : drop(keys))
-  const keys = (rows: PickerHost[]) => rows.filter(usable).map((h) => keyOf(h, valueKey))
+  const keys = (rows: Host[]) => rows.filter(usable).map((h) => keyOf(h, valueKey))
 
   const rows = matched.slice((page - 1) * pageSize, page * pageSize)
   const onPage = keys(rows)
@@ -146,7 +142,7 @@ export function PickerDrawer({
     setPasteResult({ matched: hits.size, missing, ambiguous })
   }
 
-  const note = (h: PickerHost) => {
+  const note = (h: Host) => {
     if (h.lifecycleStatus === 'retired') return T.retired
     if (byKey.get(keyOf(h, valueKey)) === null) return T.duplicate
     if (!usable(h)) return T.cannotPick
@@ -154,7 +150,7 @@ export function PickerDrawer({
   }
 
   // 勾选列自己画：选择跨页保留，也不需要表格的批量操作条
-  const columns: Column<PickerHost>[] = [
+  const columns: Column<Host>[] = [
     {
       key: 'pick',
       selection: true,
@@ -198,10 +194,10 @@ export function PickerDrawer({
       render: (_, h) => h.topologyNodeName || msg.common.empty,
     },
     {
-      key: 'channel',
-      title: T.cols.channel,
+      key: 'access',
+      title: T.access,
       width: 108,
-      render: (_, h) => <ChannelTags host={h} />,
+      render: (_, h) => <AgentState host={h} />,
     },
     { key: 'note', title: T.cols.note, width: 88, render: (_, h) => note(h) },
   ]
@@ -253,12 +249,12 @@ export function PickerDrawer({
             />
           )}
           <FilterSelect
-            label={T.channel}
-            value={channel}
-            onChange={(v) => filter({ channel: v })}
+            label={T.access}
+            value={access}
+            onChange={(v) => filter({ access: v })}
             options={[
-              { value: 'agent', label: T.agent },
-              { value: 'none', label: T.channelNone },
+              { value: 'connected', label: msg.assets.access.connected },
+              { value: 'none', label: msg.assets.access.none },
             ]}
           />
         </div>
@@ -313,7 +309,7 @@ export function PickerDrawer({
           </div>
         )}
         {requireAgent && <Notice type="info">{T.agentOnlyNote}</Notice>}
-        <DataTable<PickerHost>
+        <DataTable<Host>
           columns={columns}
           rowKey={(h) => h.id}
           data={rows}

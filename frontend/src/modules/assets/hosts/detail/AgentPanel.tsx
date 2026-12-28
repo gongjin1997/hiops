@@ -1,5 +1,6 @@
 // 这台主机上的 hiops-agent：有没有接入、在不在线，能接入或轮换凭据。
 import { useState } from 'react'
+import { AgentState } from '@/domain/HostPicker/AgentState'
 import { msg } from '@/i18n'
 import {
   Button,
@@ -10,34 +11,29 @@ import {
   OneTimeSecret,
   SectionTitle,
   Status,
-  StatusDot,
   Time,
   useConfirm,
 } from '@/kit'
-import { hostAgentState } from '@/domain/HostPicker/hosts'
-import { useNavigation } from '@/lib/auth'
+import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { agentStatus, assetKeys, rotateNode, useAgentNodes, type Host } from '../../api'
 import { EnrollDrawer } from '../../sections/EnrollDrawer'
-import { hasNodeAccess } from '../../access'
 
 const P = msg.assets.hostDetail.agent
 const N = msg.assets.nodes.agents
 
 export function AgentPanel({ env, host }: { env: string; host: Host }) {
-  const nav = useNavigation(env)
+  const can = usePermissions(env)
   const confirm = useConfirm()
-  const canRead = !nav.error && hasNodeAccess(nav.data, env)
-  const canWrite = canRead && hasNodeAccess(nav.data, env, 'node.agent:write')
+  const canRead = can.has('node.agent:read')
+  const canWrite = canRead && can.has('node.agent:write')
   const nodes = useAgentNodes(env, canRead)
   const [enrolling, setEnrolling] = useState(false)
   const [rotated, setRotated] = useState<{ name: string; token: string }>()
 
-  const node = canRead ? nodes.data?.find((n) => n.id === host.goNodeId) : undefined
-  // 没有读节点的权限时，在不在线看主机资料里的结论
-  const state = node ? agentStatus(node) : hostAgentState(host)
+  const node = canRead ? nodes.data?.find((n) => n.id === host.nodeId) : undefined
 
   const rotate = useAction((id: string) => rotateNode(env, id), {
     invalidate: [assetKeys.nodes(env), assetKeys.hosts(env)],
@@ -62,7 +58,7 @@ export function AgentPanel({ env, host }: { env: string; host: Host }) {
               {P.rotate}
             </Button>
           ) : (
-            !host.goNodeId &&
+            !host.nodeId &&
             host.lifecycleStatus !== 'retired' && (
               <Button variant="outline" size="sm" onClick={() => setEnrolling(true)}>
                 {P.enroll}
@@ -77,10 +73,10 @@ export function AgentPanel({ env, host }: { env: string; host: Host }) {
         items={[
           {
             label: P.status,
-            value: host.goNodeId ? (
-              <Status domain="agent" value={state} />
+            value: node ? (
+              <Status domain="agent" value={agentStatus(node)} />
             ) : (
-              <StatusDot tone="neutral">{P.notEnrolled}</StatusDot>
+              <AgentState host={host} />
             ),
           },
           {
@@ -98,7 +94,7 @@ export function AgentPanel({ env, host }: { env: string; host: Host }) {
       <EnrollDrawer
         env={env}
         open={enrolling}
-        prefill={{ name: host.hostName, address: host.address, nodeId: host.goNodeId }}
+        prefill={{ name: host.hostName, address: host.address }}
         onClose={() => setEnrolling(false)}
       />
       <Modal

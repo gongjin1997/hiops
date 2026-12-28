@@ -45,7 +45,7 @@ function mount(
       return read(u, init.signal!)
     }
     if (u.pathname.endsWith('/hosts'))
-      return list([{ id: 'h', hostName: 'local', channelType: 'agent', goNodeOnline: true }])
+      return list([{ id: 'h', hostName: 'local', nodeId: 'n1', nodeOnline: true }])
     if (u.pathname.endsWith('/ops/scripts'))
       return list(
         [

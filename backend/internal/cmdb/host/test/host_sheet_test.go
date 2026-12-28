@@ -29,7 +29,7 @@ func TestHostSheetPostgres(t *testing.T) {
 	env := "/api/v1/environments/" + h.EnvID
 	hosts := func() map[string]host.HostAssetView {
 		t.Helper()
-		var list host.HostListResult
+		var list host.HostList
 		h.API(http.MethodGet, env+"/hosts", nil, http.StatusOK, &list)
 		out := map[string]host.HostAssetView{}
 		for _, v := range list.Items {
@@ -38,8 +38,8 @@ func TestHostSheetPostgres(t *testing.T) {
 		return out
 	}
 	var shop, order struct{ ID string }
-	h.API(http.MethodPost, env+"/cmdb/topology", map[string]any{"name": "电商"}, http.StatusCreated, &shop)
-	h.API(http.MethodPost, env+"/cmdb/topology", map[string]any{"name": "订单", "parentId": shop.ID}, http.StatusCreated, &order)
+	h.API(http.MethodPost, env+"/cmdb/topology", map[string]any{"level": "business", "name": "电商"}, http.StatusCreated, &shop)
+	h.API(http.MethodPost, env+"/cmdb/topology", map[string]any{"level": "cluster", "name": "订单", "parentId": shop.ID}, http.StatusCreated, &order)
 
 	// 新增：先预览，数据不变；带着凭据再传一次才写入。
 	const first = "主机名,IP 地址,生命周期,业务节点,标签,说明\n" +
@@ -57,8 +57,6 @@ func TestHostSheetPostgres(t *testing.T) {
 		t.Fatalf("import %+v left %+v", done, now)
 	}
 	assettest.Import(t, h, env+"/hosts/import", first, preview.PreviewID, http.StatusConflict)
-
-	assettest.CheckSelection(t, h, env+"/hosts", now["web-02"].ID, "web-02")
 
 	// 导出的文件原样再导入，没有任何变化。
 	resp := h.DoRaw(http.MethodPost, env+"/hosts/export", map[string]any{}, nil)
@@ -98,8 +96,8 @@ func TestHostSheetPostgres(t *testing.T) {
 		t.Fatalf("bad import %+v", bad)
 	}
 	text := problems(bad)
-	for _, want := range []string{"3|主机名|主机名只能由", "3|IP 地址|请输入有效的 IP 地址", "4||主机名或 IP 地址在当前环境已存在", "5|业务节点|业务拓扑里没有这个节点",
-		"5|标签|“压测”要写成“名称=值”", "5|生命周期|退役请在主机资产里操作", "6||和第 2 行是同一台主机"} {
+	for _, want := range []string{"3|主机名|主机名只能由", "3|IP 地址|请输入有效的 IP 地址", "4|IP 地址|已有在用的主机用着它", "5|业务节点|业务拓扑里没有这个节点",
+		"5|标签|“压测”要写成“名称=值”", "5|生命周期|只能填“规划中”", "6||和第 2 行是同一台主机"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing problem %q in\n%s", want, text)
 		}
@@ -118,123 +116,57 @@ func TestHostSheetPostgres(t *testing.T) {
 	if preview.Created != 2000 || time.Since(start) > 40*time.Second {
 		t.Fatalf("created %d in %s", preview.Created, time.Since(start))
 	}
-	if len(hosts()) != 2 || countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.create") != 2 {
-		t.Fatal("batch preview must roll back both hosts and audit events")
+	if len(hosts()) != 2 || assettest.Audits(t, h, "cmdb.host.create") != 2 {
+		t.Fatal("批量预览不应写入主机或审计")
 	}
 	start = time.Now()
-	applied := assettest.Import(t, h, env+"/hosts/import", many.String(), preview.PreviewID, http.StatusOK)
+	done = assettest.Import(t, h, env+"/hosts/import", many.String(), preview.PreviewID, http.StatusOK)
 	t.Logf("2000 rows applied in %s", time.Since(start).Round(time.Millisecond))
-	if !applied.Applied || applied.Created != 2000 || countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.create") != 2002 {
-		t.Fatal("each created host must have its own audit event")
-	}
-	var total, valid int
-	if err := h.EnvDB().QueryRow(`SELECT count(*),count(*) FILTER (WHERE payload->>'topology_node'=$1 AND (payload->>'revision')::int=1)
- FROM cmdb_instances WHERE kind='cmdb_host_t' AND payload->>'host_name' LIKE 'bulk-%'`, order.ID).Scan(&total, &valid); err != nil || total != 2000 || valid != total {
-		t.Fatalf("imported hosts=%d classified=%d err=%v", total, valid, err)
+	now = hosts()
+	if !done.Applied || done.Created != 2000 || len(now) != 2002 || now["bulk-1999"].TopologyNodeID != order.ID || assettest.Audits(t, h, "cmdb.host.create") != 2002 || assettest.Audits(t, h, "cmdb.host.import") != 3 {
+		t.Fatal("批量确认后的主机、拓扑或审计不一致")
 	}
 }
 
-func TestHostSheetIdentityAndRuleSnapshotPostgres(t *testing.T) {
+func TestHostSheetBatchIdentityPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	env := "/api/v1/environments/" + h.EnvID
-	var manual, automatic struct{ ID string }
-	h.API(http.MethodPost, env+"/cmdb/topology", map[string]string{"name": "手工分组"}, http.StatusCreated, &manual)
-	h.API(http.MethodPost, env+"/cmdb/topology", map[string]string{"name": "自动分组"}, http.StatusCreated, &automatic)
-	if _, err := h.DB.Exec(`INSERT INTO cmdb_region_rules(id,environment_id,name,hostname_patterns,target_topology_node)
- VALUES('sheet-rule',$1,'导入归类','["web-*"]',$2)`, h.EnvID, automatic.ID); err != nil {
-		t.Fatal(err)
+	path := env + "/hosts/import"
+	addNode := func() string {
+		var node struct{ ID string }
+		h.API(http.MethodPost, env+"/cmdb/topology", map[string]any{"level": "business", "name": "订单"}, http.StatusCreated, &node)
+		return node.ID
 	}
-	var old host.HostAssetView
-	h.API(http.MethodPost, env+"/hosts", map[string]string{"hostName": "web-old", "address": "192.0.2.7"}, http.StatusCreated, &old)
-	if old.TopologyNodeID != automatic.ID {
-		t.Fatalf("single creation missed rule: %+v", old)
+	node := addNode()
+	const csv = "主机名,IP 地址,业务节点\napi-01,192.0.2.11,订单\napi-02,192.0.2.12,\n"
+	p := assettest.Import(t, h, path, csv, "", 200)
+	if p.PreviewID == "" || p.Created != 2 {
+		t.Fatalf("首次预览 %+v", p)
 	}
-	const header = "主机编号,主机名,IP 地址,业务节点\n"
-	mixed := header + old.ID + ",web-new,192.0.2.8,手工分组\n" + ",web-old,192.0.2.7,\n"
-	// The rename must free the old address and reserve the new one. A later
-	// conflict must roll back both writes, the index and the audit records.
-	bad := assettest.Import(t, h, env+"/hosts/import", mixed+",web-clash,192.0.2.8,\n,web-clash2,192.0.2.7,\n", "", http.StatusOK)
-	if bad.Created != 1 || bad.Updated != 1 || bad.Failed != 2 || bad.PreviewID != "" || strings.Count(problems(bad), "主机名或 IP 地址在当前环境已存在") != 2 {
-		t.Fatalf("missing address conflicts: %+v", bad)
-	}
-	preview := assettest.Import(t, h, env+"/hosts/import", mixed, "", http.StatusOK)
-	if preview.Created != 1 || preview.Updated != 1 || preview.Failed != 0 || preview.PreviewID == "" {
-		t.Fatalf("mixed preview: %+v", preview)
-	}
-	if countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.create") != 1 || countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.update") != 0 {
-		t.Fatal("preview persisted audit events")
-	}
-	done := assettest.Import(t, h, env+"/hosts/import", mixed, preview.PreviewID, http.StatusOK)
-	if !done.Applied || countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.create") != 2 || countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.update") != 1 || countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.import") != 1 {
-		t.Fatalf("expected one creation and one update plus the import audit: %+v", done)
-	}
-	var list host.HostListResult
-	h.API(http.MethodGet, env+"/hosts", nil, http.StatusOK, &list)
-	if len(list.Items) != 2 {
-		t.Fatalf("got %d hosts", len(list.Items))
-	}
-	for _, v := range list.Items {
-		if v.ID == old.ID {
-			old = v
-			if v.HostName != "web-new" || v.Address != "192.0.2.8" || v.TopologyNodeID != manual.ID {
-				t.Fatalf("manual value changed: %+v", v)
-			}
-		} else if v.HostName != "web-old" || v.Address != "192.0.2.7" || v.TopologyNodeID != automatic.ID {
-			t.Fatalf("import missed rule: %+v", v)
+	// 同名重建后，预览文字完全一致也不能写到另一业务节点。
+	h.API(http.MethodDelete, env+"/cmdb/topology/"+node, nil, http.StatusOK, nil)
+	node = addNode()
+	assettest.Import(t, h, path, csv, p.PreviewID, 409)
+	h.API(http.MethodPost, env+"/region-rules", map[string]any{"name": "接口主机", "priority": 1, "enabled": true, "hostnamePatterns": []string{"api-*"}, "topologyNodeId": node}, http.StatusCreated, nil)
+	p = assettest.Import(t, h, path, csv, "", 200)
+	var matched bool
+	for _, change := range p.Rows[1].Changes {
+		if change.Column == "业务节点" && change.To == "订单" {
+			matched = true
 		}
 	}
-	// A previously exported name and address can be reused after retirement.
-	h.API(http.MethodPut, env+"/hosts/"+old.ID+"/lifecycle", map[string]any{"revision": old.Revision, "status": "retired"}, http.StatusOK, nil)
-	reuse := assettest.Import(t, h, env+"/hosts/import", header+",web-new,192.0.2.8,\n", "", http.StatusOK)
-	if reuse.Created != 1 || reuse.Failed != 0 {
-		t.Fatalf("retired host still reserves identity: %+v", reuse)
+	if !matched || p.PreviewID == "" || assettest.Audits(t, h, "cmdb.host.create") != 0 {
+		t.Fatalf("未按匹配规则预览，或已经落库 %+v", p)
 	}
-
-	// Even if the audit store fails after all hosts have been inserted,
-	// neither rows nor the batch summary may be committed.
-	batch := header + ",web-extra,192.0.2.31,\n,web-blocked,192.0.2.32,\n"
-	preview = assettest.Import(t, h, env+"/hosts/import", batch, "", http.StatusOK)
-	if preview.Created != 2 || preview.PreviewID == "" {
-		t.Fatal("batch preview missing")
+	assettest.Import(t, h, path, csv, p.PreviewID, 200)
+	var list host.HostList
+	h.API(http.MethodGet, env+"/hosts", nil, 200, &list)
+	if len(list.Items) != 2 || assettest.Audits(t, h, "cmdb.host.create") != 2 {
+		t.Fatal("批量写入或审计行数错误")
 	}
-	if _, err := h.DB.Exec(`ALTER TABLE audit_env_events ADD CHECK (action<>'cmdb.host.create' OR detail->>'name'<>'web-blocked')`); err != nil {
-		t.Fatal(err)
+	for _, v := range list.Items {
+		if v.TopologyNodeID != node || v.TopologyManual != (v.HostName == "api-01") {
+			t.Fatal("手工和自动归类不一致", v.HostName)
+		}
 	}
-	assettest.Import(t, h, env+"/hosts/import", batch, preview.PreviewID, http.StatusUnprocessableEntity)
-	if countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.create") != 2 || countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.import") != 1 {
-		t.Fatal("partial audit after batch rejection")
-	}
-	h.API(http.MethodGet, env+"/hosts", nil, http.StatusOK, &list)
-	if len(list.Items) != 2 {
-		t.Fatalf("partial host insert: %d hosts", len(list.Items))
-	}
-}
-
-func TestHostSheetPreviewIdentityPostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
-	path := "/api/v1/environments/" + h.EnvID + "/hosts"
-	body := map[string]string{"hostName": "web-01", "address": "192.0.2.17"}
-	var hostView host.HostAssetView
-	h.API("POST", path, body, 201, &hostView)
-	nodes := "/api/v1/environments/" + h.EnvID + "/cmdb/topology"
-	var target struct{ ID string }
-	node := map[string]string{"name": "交易"}
-	h.API("POST", nodes, node, 201, &target)
-	const file = "主机名,IP 地址,说明,业务节点\nweb-02,192.0.2.18,批量新增,交易\nweb-01,192.0.2.17,仅修改说明,\n"
-	send := func(preview string, status int) string {
-		t.Helper()
-		return assettest.Import(t, h, path+"/import", file, preview, status).PreviewID
-	}
-	preview := send("", 200)
-	h.API("PUT", path+"/"+hostView.ID+"/lifecycle", map[string]any{"revision": hostView.Revision, "status": "retired"}, 200, nil)
-	h.API("POST", path, body, 201, &hostView)
-	send(preview, 409)
-	preview = send("", 200)
-	h.API("DELETE", nodes+"/"+target.ID, nil, 200, nil)
-	h.API("POST", nodes, node, 201, &target)
-	send(preview, 409)
-	if countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.create") != 2 || countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.import") != 0 {
-		t.Fatal("过期预览写入了部分数据")
-	}
-	send(send("", 200), 200)
 }

@@ -98,9 +98,13 @@ func TestPrecheckMaintenanceWarningPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := h.EnvDB()
-	if _, err := db.ExecContext(ctx, `INSERT INTO cmdb_instances(kind,id,payload) VALUES
- ('cmdb_host_t','in-scope',jsonb_build_object('id','in-scope','go_node_id',$1::text,'lifecycle_status','maintenance')),
- ('cmdb_host_t','out-of-scope','{"id":"out-of-scope","go_node_id":"unrelated-agent","lifecycle_status":"maintenance"}')`, target.NodeID); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO cmdb_hosts(id,name,address,lifecycle)
+ SELECT CASE WHEN id=$1 THEN 'in-scope' ELSE 'out-of-scope' END,name,address,'maintenance'
+ FROM node_agents WHERE id IN ($1,'unrelated-agent')`, target.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE node_agents SET host_asset_id=CASE WHEN id=$1 THEN 'in-scope' ELSE 'out-of-scope' END
+ WHERE id IN ($1,'unrelated-agent')`, target.NodeID); err != nil {
 		t.Fatal(err)
 	}
 	allowed := func() {
@@ -142,7 +146,7 @@ func TestPrecheckMaintenanceWarningPostgres(t *testing.T) {
 	if offline.GateSatisfied || !hasFailedNode(offline, target.Name) || !slices.ContainsFunc(offline.Items, warning) {
 		t.Fatal("maintenance must not mask an offline agent")
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE cmdb_instances SET payload=payload || '{"lifecycle_status":"active"}' WHERE id='in-scope'`); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE cmdb_hosts SET lifecycle='active' WHERE id='in-scope'`); err != nil {
 		t.Fatal(err)
 	}
 	after := check()

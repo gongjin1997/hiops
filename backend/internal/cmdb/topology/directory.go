@@ -2,107 +2,85 @@ package topology
 
 import (
 	"context"
+	"database/sql"
 	"maps"
 	"slices"
 	"strings"
 
-	"hiops/internal/cmdb/catalog"
+	"hiops/internal/store"
 )
 
-// Exists 判断编号是否属于当前应用。调用方写入引用时持有目录锁。
-func Exists(ctx context.Context, q catalog.Reader, app, id string) (bool, error) {
-	var found bool
-	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM cmdb_topology_nodes WHERE app_id=$1 AND id=$2)`, app, id).Scan(&found)
-	return found, err
-}
+// Node 是主机能挂上去的一个业务节点。
+type Node struct{ ID, ParentID, Name string }
 
-type Node struct{ ID, ParentID, Name, Level string }
-
-// Directory 用节点编号索引一棵业务树，主机和动态分组都按这个编号引用。
+// Directory 是一个环境全部业务节点的索引，键是节点编号。
 type Directory map[string]Node
 
-func Load(ctx context.Context, q catalog.Reader, app string) (Directory, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id,coalesce(parent_id,''),name,level FROM cmdb_topology_nodes WHERE app_id=$1`, app)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	d := Directory{}
-	for rows.Next() {
-		var n Node
-		if err := rows.Scan(&n.ID, &n.ParentID, &n.Name, &n.Level); err != nil {
-			return nil, err
-		}
+// Load 读出一个环境的全部业务节点。
+func Load(ctx context.Context, q store.Queryer) (Directory, error) {
+	nodes, err := store.Rows(ctx, q, func(row *sql.Rows, n *Node) error { return row.Scan(&n.ID, &n.ParentID, &n.Name) },
+		`SELECT id,coalesce(parent_id,''),name FROM cmdb_topology_nodes`)
+	d := make(Directory, len(nodes))
+	for _, n := range nodes {
 		d[n.ID] = n
 	}
-	return d, rows.Err()
+	return d, err
 }
 
-// InBranch 检查自身和全部上级。最多访问目录里的节点数，避免错误数据成环。
-func (d Directory) InBranch(id, ancestor string) bool {
-	for steps := 0; id != "" && steps < len(d); steps++ {
-		if id == ancestor {
-			return true
-		}
-		id = d[id].ParentID
+// Path 返回从最上层到这个节点的一串节点。
+func (d Directory) Path(id string) []Node {
+	var path []Node
+	for n, ok := d[id]; ok; n, ok = d[n.ParentID] {
+		path = append(path, n)
 	}
-	return false
+	slices.Reverse(path)
+	return path
 }
 
+const separator = " / "
+
+// Label 是节点的完整名称，从最上层写起，比如“电商 / 订单 / 网关”。
 func (d Directory) Label(id string) string {
 	var names []string
-	for id != "" && len(names) < len(d) {
-		node, ok := d[id]
-		if !ok {
-			break
-		}
-		names = append(names, node.Name)
-		id = node.ParentID
+	for _, n := range d.Path(id) {
+		names = append(names, n.Name)
 	}
-	slices.Reverse(names)
-	return strings.Join(names, " / ")
+	return strings.Join(names, separator)
 }
 
+// Labels 列出全部节点的完整名称，按名称排好。
 func (d Directory) Labels() []string {
-	labels := make(map[string]bool, len(d))
-	for id := range d {
-		labels[d.Label(id)] = true
+	labels := make([]string, 0, len(d))
+	for id := range maps.Keys(d) {
+		labels = append(labels, d.Label(id))
 	}
-	return slices.Sorted(maps.Keys(labels))
+	slices.Sort(labels)
+	return labels
 }
 
-// Names 仅供表格导入。整张表只建一次索引，重名处不代选。
-type Names map[string]string
-
-func tidy(text string) string {
-	parts := strings.Split(text, "/")
-	for i := range parts {
-		parts[i] = strings.TrimSpace(parts[i])
+// Locate 按人写的文字找节点：完整名称，或者没有重名的节点名称。reason 是找不到的原因。
+func (d Directory) Locate(text string) (id, reason string) {
+	tidy := func(text string) string {
+		parts := strings.Split(text, "/")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		return strings.Join(parts, "/")
 	}
-	return strings.Join(parts, "/")
-}
-
-func (d Directory) Names() Names {
-	index := make(Names, 3*len(d))
-	for id, node := range d {
-		for _, key := range []string{id, tidy(d.Label(id)), tidy(node.Name)} {
-			if prev, seen := index[key]; seen && prev != id {
-				index[key] = ""
-			} else {
-				index[key] = id
-			}
+	var named []string
+	for _, n := range d {
+		if tidy(d.Label(n.ID)) == tidy(text) {
+			return n.ID, ""
+		}
+		if n.Name == strings.TrimSpace(text) {
+			named = append(named, n.ID)
 		}
 	}
-	return index
-}
-
-func (n Names) Locate(text string) (string, string) {
-	id, ok := n[tidy(text)]
-	if !ok {
+	switch len(named) {
+	case 1:
+		return named[0], ""
+	case 0:
 		return "", "业务拓扑里没有这个节点。请先建好，或者从最上层写起，比如“电商 / 订单 / 网关”"
 	}
-	if id == "" {
-		return "", "有重名的业务节点，请写唯一的完整路径或填写业务节点编号"
-	}
-	return id, ""
+	return "", "有重名的业务节点，请从最上层写起，比如“电商 / 订单 / 网关”"
 }

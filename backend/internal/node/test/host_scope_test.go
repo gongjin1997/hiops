@@ -1,10 +1,8 @@
 package node_test
 
 import (
-	"context"
 	"errors"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 
@@ -13,107 +11,37 @@ import (
 	"hiops/internal/testkit"
 )
 
-func TestZ4RequireHostsInEnvironmentPostgres(t *testing.T) {
-	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("set HIOPS_TEST_DATABASE_URL to run PostgreSQL test")
-	}
-	db := testkit.FreshDB(t, dsn)
-	_, err := db.Exec(`
-CREATE TABLE node_agents (
-  id text PRIMARY KEY,
-  environment_id text NOT NULL,
-  name text NOT NULL,
-  address text NOT NULL DEFAULT '',
-  disabled_at timestamptz,
-  retired_at timestamptz
-);
-INSERT INTO node_agents(id, environment_id, name, address, disabled_at, retired_at) VALUES
-  ('n-ok', 'env-a', 'host-ok', '10.0.0.1', NULL, NULL),
-  ('n-dis', 'env-a', 'host-disabled', '10.0.0.2', now(), NULL),
-  ('n-ret', 'env-a', 'host-retired', '10.0.0.3', NULL, now()),
-  ('n-other', 'env-b', 'host-foreign', '10.0.0.9', NULL, NULL);
-CREATE TABLE cmdb_instances (kind text NOT NULL, id text NOT NULL, payload jsonb NOT NULL, PRIMARY KEY (kind, id));
-INSERT INTO cmdb_instances(kind, id, payload) VALUES
-  ('cmdb_host_t', 'env-asset', '{"host_name":"env-asset-host","host_innerip":"10.0.0.20","lifecycle_status":"active"}'),
-  ('cmdb_host_t', 'env-asset-gone', '{"host_name":"env-asset-retired","host_innerip":"10.0.0.21","lifecycle_status":"retired"}'),
-  ('cmdb_host_t', 'replaced-old', '{"host_name":"replaced","host_innerip":"10.0.0.22","lifecycle_status":"retired"}'),
-  ('cmdb_host_t', 'replaced-new', '{"host_name":"replaced","host_innerip":"10.0.0.22","lifecycle_status":"active"}');
-INSERT INTO node_agents(id, environment_id, name, address, retired_at) VALUES
-  ('n-1-old', 'env-a', 'reinstalled', '10.0.0.30', now()), ('n-2-new', 'env-a', 'reinstalled', '10.0.0.30', NULL);
-`)
-	if err != nil {
-		t.Fatalf("seed host scope tables: %v", err)
-	}
-
-	ctx := context.Background()
-	// 1. Active hosts in env-a (by ID, name, IP or host asset) pass.
-	if err := node.RequireHostsInEnvironment(ctx, db, "env-a", []string{"n-ok", "host-ok", "10.0.0.1", "env-asset-host", "replaced", "reinstalled"}, db); err != nil {
-		t.Fatalf("expected active hosts in env-a to pass, got %v", err)
-	}
-
-	// A retired host asset without a node is refused.
-	if err := node.RequireHostsInEnvironment(ctx, db, "env-a", []string{"env-asset-retired"}, db); err == nil || !strings.Contains(err.Error(), "已退服") {
-		t.Fatalf("retired host accepted: %v", err)
-	}
-
-	// A name can be reused, but an exact ID must never follow it.
-	if _, err := db.Exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES
- ('cmdb_host_t','alias-host','{"host_name":"replaced-old","lifecycle_status":"active"}')`); err != nil {
+// 目标主机按编号、名称、地址都认；停用、退役、别的环境和不存在的一次报全。
+func TestRequireHostsInEnvironmentPostgres(t *testing.T) {
+	db := testkit.Platform(t)
+	env := testkit.AddEnvironment(t, db, "env-a")
+	testkit.AddEnvironment(t, db, "env-b")
+	if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,disabled_at,retired_at) VALUES
+ ('n-ok','env-a','host-ok','10.0.0.1','1',NULL,NULL),('n-dis','env-a','host-disabled','10.0.0.2','2',now(),NULL),('n-ret','env-a','host-retired','10.0.0.3','3',NULL,now()),
+ ('n-other','env-b','host-foreign','10.0.0.9','4',NULL,NULL),('n-1-old','env-a','reinstalled-old','10.0.0.30','5',NULL,now()),('n-2-new','env-a','reinstalled','10.0.0.30','6',NULL,NULL)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := node.RequireHostsInEnvironment(ctx, db, "env-a", []string{"replaced", "replaced-old"}, db); err == nil || !strings.Contains(err.Error(), "replaced-old（已退服）") {
-		t.Fatalf("retired ID overridden by alias: %v", err)
+	if _, err := env.Exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle,retired_at,deleted_at) VALUES('a1','asset','10.0.0.20','active',NULL,NULL),
+ ('a2','asset-retired','10.0.0.21','retired',now(),NULL),('a3','replaced','10.0.0.22','retired',now(),NULL),('a4','replaced','10.0.0.22','active',NULL,NULL),('a6','a3','10.0.0.25','active',NULL,NULL),('a5','asset-deleted','10.0.0.23','active',NULL,now())`); err != nil {
+		t.Fatal(err)
 	}
-
-	// 2. Empty host list passes.
-	if err := node.RequireHostsInEnvironment(ctx, db, "env-a", nil); err != nil {
-		t.Fatalf("expected empty host list to pass, got %v", err)
+	if err := node.RequireHostsInEnvironment(t.Context(), db, "env-a", []string{"n-ok", "host-ok", "10.0.0.1", "asset", "replaced", "10.0.0.22", "10.0.0.30", ""}, env); err != nil {
+		t.Fatalf("在用的主机被拒绝：%v", err)
 	}
-
-	// 3. Disabled, retired, foreign-env, and unknown hosts all rejected with 422 listing every offending host.
-	err = node.RequireHostsInEnvironment(ctx, db, "env-a", []string{"host-ok", "host-disabled", "host-retired", "host-foreign", "ghost-host"})
-	if err == nil {
-		t.Fatal("expected 422 error for invalid hosts")
+	if err := node.RequireHostsInEnvironment(t.Context(), db, "env-a", nil); err != nil {
+		t.Fatal(err)
 	}
-	var relErr *httpx.ReleaseError
-	if !errors.As(err, &relErr) || relErr.Status != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422 ReleaseError, got %T %v", err, err)
+	err := node.RequireHostsInEnvironment(t.Context(), db, "env-a", []string{"host-ok", "a3", "host-disabled", "host-retired", "host-foreign", "ghost", "asset-retired", "asset-deleted"}, env)
+	var refused *httpx.ReleaseError
+	if !errors.As(err, &refused) || refused.Status != http.StatusUnprocessableEntity {
+		t.Fatalf("应当拒绝，得到 %v", err)
 	}
-	for _, want := range []string{"host-disabled", "host-retired", "host-foreign", "ghost-host", "已停用", "已退服", "不属于当前环境"} {
-		if !strings.Contains(relErr.Message, want) {
-			t.Fatalf("expected error message to mention %q, got %q", want, relErr.Message)
+	for _, want := range []string{"host-disabled（已停用）", "host-retired（已退服）", "host-foreign（不存在或不属于当前环境）", "ghost（不存在", "asset-retired（已退服）", "a3（已退服）", "asset-deleted（不存在"} {
+		if !strings.Contains(refused.Message, want) {
+			t.Errorf("没有说明 %s：%s", want, refused.Message)
 		}
 	}
-	if strings.Contains(relErr.Message, "host-ok") {
-		t.Fatalf("valid host-ok must not appear in error message: %q", relErr.Message)
-	}
-}
-
-// Check resolution precedence in a mixed batch. An active asset or an active
-// node whose name resembles an old ID cannot revive that retired ID.
-func TestHostScopeBatchPrecedencePostgres(t *testing.T) {
-	db := testkit.Postgres(t)
-	if _, err := db.Exec(`
-CREATE TABLE node_agents(id text PRIMARY KEY, environment_id text, name text, address text, disabled_at timestamptz, retired_at timestamptz);
-CREATE TABLE cmdb_instances(kind text,id text,payload jsonb);
-INSERT INTO node_agents VALUES
- ('n-old','env','reused','a',NULL,now()), ('n-new','env','reused','a',NULL,NULL),
- ('other','env','n-old','b',NULL,NULL), ('off','env','disabled','c',now(),NULL),
- ('wrong','foreign','foreign-host','d',NULL,NULL), ('decommissioned','env','inventoried','e',NULL,now());
-INSERT INTO cmdb_instances VALUES
- ('cmdb_host_t','asset-1','{"host_name":"disabled","host_innerip":"i"}'),
- ('cmdb_host_t','inventory','{"host_name":"inventoried","host_innerip":"j"}'),
- ('cmdb_service_t','asset-3','{"host_name":"foreign-host"}');
-`); err != nil {
-		t.Fatal(err)
-	}
-	err := node.RequireHostsInEnvironment(t.Context(), db, "env", []string{
-		" reused ", "n-old", "n-new", "a", "b", "disabled", "  disabled ", "", "inventory", "i", "j", "inventoried", "foreign-host", "asset-3",
-	}, db)
-	var re *httpx.ReleaseError
-	want := "n-old（已退服）、disabled（已停用）、inventoried（已退服）、foreign-host（不存在或不属于当前环境）、asset-3（不存在或不属于当前环境）"
-	if !errors.As(err, &re) || re.Status != 422 || !strings.HasSuffix(re.Message, want) {
-		t.Fatalf("wrong batch errors: %v", err)
+	if strings.Contains(refused.Message, "host-ok") {
+		t.Errorf("把正常的主机也列了进去：%s", refused.Message)
 	}
 }

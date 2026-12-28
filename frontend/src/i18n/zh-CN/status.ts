@@ -177,18 +177,18 @@ export const status = {
   process: { running: '在运行', missing: '没有找到', unknown: '未知' },
   importRow: { create: '新增', update: '修改', same: '不变', error: '有错' },
   hostLifecycle: { planned: '规划中', active: '使用中', maintenance: '维护中', retired: '已退役' },
-  /** 主机逐台巡检结果 */
-  inspectionOutcome: {
-    ok: '正常',
-    timeout: '无应答',
-    unregistered: '未登记',
+  /** 巡检一台主机的结论，和页面自己的进度 */
+  inspection: {
+    online: '在线',
+    offline: '离线',
+    none: '未接入',
     disabled: '已停用',
+    gone: '已退役或删除',
     pending: '未检查',
     working: '检查中',
-    failed: '读取失败',
-    missing: '未返回',
-    unchecked: '未检查',
+    failed: '没有读到',
   },
+  inspectionFile: { match: '一致', mismatch: '不一致', missing: '文件不存在', unchecked: '未核对' },
   /** 平台升级 */
   upgrade: {
     waiting: '待确认',
@@ -199,10 +199,7 @@ export const status = {
     canceled: '已放弃',
   },
   /** 主机使用登记 */
-  hostUsage: {
-    assigned: '使用中',
-    returned: '已归还',
-  },
+  hostUse: { using: '使用中', returned: '已归还' },
   /** 账号 */
   account: {
     active: '正常',

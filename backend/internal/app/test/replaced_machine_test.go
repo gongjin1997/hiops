@@ -19,22 +19,18 @@ func TestReplacedMachinePostgres(t *testing.T) {
 	const name, address = "app-01", "192.0.2.91"
 	register := func() (v host.HostAssetView) {
 		t.Helper()
-		identityRequest(t, h, "POST", hosts, map[string]any{"hostName": name, "address": address}, admin, 201, &v)
+		identityRequest(t, h, "POST", hosts, map[string]any{"hostName": name, "address": address, "lifecycleStatus": "active"}, admin, 201, &v)
 		return v
 	}
 	lifecycle := func(id, status string, want int) {
 		t.Helper()
-		var current host.HostAssetView
-		identityRequest(t, h, "GET", hosts+"/"+id, nil, admin, 200, &current)
-		identityRequest(t, h, "PUT", hosts+"/"+id+"/lifecycle", map[string]any{"status": status, "revision": current.Revision}, admin, want, nil)
+		identityRequest(t, h, "POST", hosts+"/batch-lifecycle", map[string]any{"ids": []string{id}, "status": status}, admin, want, nil)
 	}
 	enroll := func(secret string) string {
 		t.Helper()
 		record := issueEnrollmentFixture(t, h, enrollmentTestPath, admin, nodeEnrollmentInput{Name: name, Address: address})
 		expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, record.NodeID, record.Token, enrollmentClaim(record, digest, secret)), 200)
-		if _, err := s.DB.Exec(`UPDATE node_agents SET token_hash=$2,last_seen=now() WHERE id=$1`, record.NodeID, tokenDigest(secret)); err != nil {
-			t.Fatal(err)
-		}
+		expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, record.NodeID, secret, enrollmentObservation(record, digest)), 200)
 		return record.NodeID
 	}
 	resolve := func() ([]exec.Target, error) {
@@ -75,8 +71,8 @@ func TestReplacedMachinePostgres(t *testing.T) {
 	var views struct{ Items []host.HostAssetView }
 	identityRequest(t, h, "GET", hosts, nil, admin, 200, &views)
 	for _, v := range views.Items {
-		if v.ID == fresh.ID && v.GoNodeID != newNode || v.ID == old.ID && v.GoNodeID == newNode {
-			t.Fatalf("host %s shows node %s", v.ID, v.GoNodeID)
+		if v.ID == fresh.ID && v.NodeID != newNode || v.ID == old.ID && v.NodeID == newNode {
+			t.Fatalf("host %s shows node %s", v.ID, v.NodeID)
 		}
 	}
 

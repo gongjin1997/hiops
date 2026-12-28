@@ -2149,10 +2149,13 @@ func TestZ3SimplifiedLevelAuthzAndPortalMappingPostgres(t *testing.T) {
 		}
 		levelCount[item.Level]++
 	}
-	if levelCount["platform"] != 10 || levelCount["manage"] != 10 || levelCount["read"] != 16 || levelCount["operate"] != 27 {
+	if levelCount["platform"] != 10 || levelCount["manage"] != 10 || levelCount["read"] != 16 || levelCount["operate"] != 28 {
 		t.Fatalf("unexpected level counts in permission catalog: %v", levelCount)
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/permissions", nil, manageCookie, 403, nil)
+	if !slices.Contains(opPerms.EnvPermissions, perm.PermCMDBUseWrite) || slices.Contains(opPerms.EnvPermissions, perm.PermCMDBGroupWrite) || slices.Contains(rdPerms.EnvPermissions, perm.PermCMDBUseWrite) {
+		t.Fatal("使用登记需要操作权限，动态分组需要管理权限")
+	}
 	if opPerms.Level != "operate" || !slices.Contains(opPerms.EnvPermissions, perm.PermDeliveryProjectExecute) || slices.Contains(opPerms.EnvPermissions, perm.PermAuditLogRead) {
 		t.Fatalf("unexpected operate /me/permissions: %+v", opPerms)
 	}

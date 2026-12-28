@@ -7,6 +7,7 @@ import {
   type Column,
   ConfirmProvider,
   DataTable,
+  KindName,
   RowActions,
   StatusDot,
   Tag,
@@ -14,6 +15,7 @@ import {
   TIME_WIDTH,
   useConfirm,
 } from '@/kit'
+import { useMasterData } from '@/lib/query/config'
 import { usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
 import { usePageCrumbs } from '@/lib/page/meta'
@@ -23,13 +25,12 @@ import {
   deleteRegionRule,
   type RegionRule,
   saveRegionRule,
-  useMasterData,
   useRegionRules,
   useTopology,
 } from '../api'
 import { labelLines } from '../hosts/labels'
 import { RuleEditor } from '../region/RuleEditor'
-import { ruleTargets, TargetNames } from '../region/targets'
+import { regionPlaces, topologyPlaces, zonePlaces } from '../places'
 import { ReclassifyModal } from '../sections/ReclassifyModal'
 
 const T = msg.assets.topology
@@ -65,13 +66,41 @@ function Conditions({ rule }: { rule: RegionRule }) {
   )
 }
 
+/** 归到哪里。只定了安全域时不重复写区域：安全域的名称里带着区域。 */
+function Target({ rule, names }: { rule: RegionRule; names: Map<string, string> }) {
+  const at = [
+    ['region', rule.securityZoneId ? '' : rule.regionId],
+    ['zone', rule.securityZoneId],
+    ['module', rule.topologyNodeId],
+  ] as const
+  return (
+    <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 whitespace-normal py-1">
+      {at.map(
+        ([kind, id]) =>
+          id && (
+            <KindName key={kind} kind={kind}>
+              {names.get(id)}
+            </KindName>
+          ),
+      )}
+    </span>
+  )
+}
+
 function Rules({ env, canWrite }: { env: string; canWrite: boolean }) {
   const confirm = useConfirm()
   const rules = useRegionRules(env)
-  const master = useMasterData(env)
+  const master = useMasterData(env, usePermissions(env).has('config.item:read'))
   const topology = useTopology(env)
-  const targets = useMemo(
-    () => ruleTargets(master.data, topology.data),
+  const names = useMemo(
+    () =>
+      new Map(
+        [
+          ...regionPlaces(master.data),
+          ...zonePlaces(master.data),
+          ...topologyPlaces(topology.data),
+        ].map((p) => [p.value, p.label]),
+      ),
     [master.data, topology.data],
   )
   const [editing, setEditing] = useState<RegionRule | 'new'>()
@@ -83,20 +112,9 @@ function Rules({ env, canWrite }: { env: string; canWrite: boolean }) {
     errorToast: false,
   })
   const toggle = useAction(
-    (r: RegionRule) =>
-      saveRegionRule(env, r.id, {
-        name: r.name,
-        priority: r.priority,
-        enabled: r.enabled === false,
-        cidrs: r.cidrs,
-        hostnamePatterns: r.hostnamePatterns,
-        labels: r.labels,
-        targetRegion: r.targetRegion,
-        targetSecurityZone: r.targetSecurityZone,
-        targetTopologyNode: r.targetTopologyNode,
-        description: r.description,
-      }),
-    { invalidate, success: (r) => (r.enabled === false ? R.disabledDone : R.enabledDone) },
+    ({ id, updatedAt: _, updatedBy: __, ...rule }: RegionRule) =>
+      saveRegionRule(env, id, { ...rule, enabled: !rule.enabled }),
+    { invalidate, success: (r) => (r.enabled ? R.enabledDone : R.disabledDone) },
   )
 
   const columns: Column<RegionRule>[] = [
@@ -122,15 +140,15 @@ function Rules({ env, canWrite }: { env: string; canWrite: boolean }) {
     {
       key: 'target',
       title: R.cols.target,
-      render: (_, r) => <TargetNames rule={r} at={targets} />,
+      render: (_, r) => <Target rule={r} names={names} />,
     },
     {
       key: 'en',
       title: R.cols.enabled,
       width: 92,
       render: (_, r) => (
-        <StatusDot tone={r.enabled !== false ? 'success' : 'neutral'}>
-          {r.enabled !== false ? msg.admin.common.enabled : msg.admin.common.disabled}
+        <StatusDot tone={r.enabled ? 'success' : 'neutral'}>
+          {r.enabled ? msg.admin.common.enabled : msg.admin.common.disabled}
         </StatusDot>
       ),
     },
@@ -150,21 +168,21 @@ function Rules({ env, canWrite }: { env: string; canWrite: boolean }) {
       render: (_, r) => (
         <RowActions
           actions={[
-            { key: 'edit', label: R.edit, onClick: () => setEditing(r) },
+            { key: 'edit', label: msg.common.edit, onClick: () => setEditing(r) },
             {
               key: 'toggle',
-              label: r.enabled === false ? R.enable : R.disable,
+              label: r.enabled ? R.disable : R.enable,
               onClick: () => !toggle.isPending && toggle.mutate(r),
             },
             {
               key: 'del',
-              label: R.remove,
+              label: msg.common.delete,
               danger: true,
               onClick: () =>
                 void confirm({
                   title: R.removeTitle(r.name),
                   content: R.removeBody,
-                  okText: R.remove,
+                  okText: msg.common.delete,
                   danger: true,
                   onOk: () => remove.mutateAsync(r.id),
                 }),
@@ -205,15 +223,12 @@ function Rules({ env, canWrite }: { env: string; canWrite: boolean }) {
         <RuleEditor
           env={env}
           record={editing === 'new' ? undefined : editing}
-          targets={targets}
           onClose={() => setEditing(undefined)}
         />
       )}
-      <ReclassifyModal
-        env={env}
-        open={canWrite && reclassifying}
-        onClose={() => setReclassifying(false)}
-      />
+      {canWrite && reclassifying && (
+        <ReclassifyModal env={env} onClose={() => setReclassifying(false)} />
+      )}
     </>
   )
 }

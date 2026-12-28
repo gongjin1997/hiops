@@ -1,19 +1,11 @@
 package peerprobe
 
 import (
-	"encoding/json"
 	"net/http"
-	"strings"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
-)
-
-const (
-	maxPeerProbePermitBodyBytes = 2 << 20
-	minPeerProbePort            = 1
-	maxPeerProbePort            = 65535
 )
 
 func init() {
@@ -73,35 +65,28 @@ type PeerProbePermitView struct {
 // readPeerPermit 读出并校验一条许可；返回 false 时响应已经写好。
 func readPeerPermit(w http.ResponseWriter, r *http.Request, source string) (PeerProbePermitRequest, bool) {
 	var in PeerProbePermitRequest
-	body, ok := httpx.ReadJSONObject(w, r, maxPeerProbePermitBodyBytes, false)
-	if !ok {
+	if !httpx.Decode(w, r, &in) {
 		return in, false
 	}
-	const idRule = "格式无效，须以字母或数字开头且仅含字母、数字、点、下划线或短横线，长度 1 至 128 个字符"
-	sourceValid := agentproto.ValidPeerProbeTarget(source)
-	if strings.TrimSpace(source) == "" {
-		body.Errors.Add("source", "源节点编号不能为空")
-	} else if !sourceValid {
-		body.Errors.Add("source", "源节点编号"+idRule)
+	const idRule = "编号格式无效，须以字母或数字开头且仅含字母、数字、点、下划线或短横线，长度 1 至 128 个字符"
+	var fields httpx.FieldErrors
+	if !agentproto.ValidPeerProbeTarget(source) {
+		fields.Add("source", "源节点"+idRule)
 	}
-	target, _ := body.Text("targetNode", "目标节点编号必须为字符串")
 	switch {
-	case body.Bad("targetNode"):
-	case strings.TrimSpace(target) == "":
-		body.Reject("targetNode", "请填写目标节点编号")
-	case !agentproto.ValidPeerProbeTarget(target):
-		body.Reject("targetNode", "目标节点编号"+idRule)
-	case sourceValid && target == source:
-		body.Reject("targetNode", "目标节点不能与源节点相同")
+	case in.TargetNode == "":
+		fields.Add("targetNode", "请填写目标节点编号")
+	case !agentproto.ValidPeerProbeTarget(in.TargetNode):
+		fields.Add("targetNode", "目标节点"+idRule)
+	case in.TargetNode == source:
+		fields.Add("targetNode", "目标节点不能与源节点相同")
 	}
-	in.TargetNode = target
-	if raw, ok := body.Value("port"); ok {
-		if json.Unmarshal(raw, &in.Port) != nil || in.Port < minPeerProbePort || in.Port > maxPeerProbePort {
-			body.Reject("port", "目标端口必须为 1 至 65535 的整数")
-		}
-	} else if !body.Bad("port") {
-		body.Reject("port", "请填写目标端口")
+	if in.Port < 1 || in.Port > 65535 {
+		fields.Add("port", "目标端口必须为 1 至 65535 的整数")
 	}
-	body.Only("targetNode", "port")
-	return in, body.OK(w)
+	if fields.Any() {
+		httpx.FailFields(w, fields.List())
+		return in, false
+	}
+	return in, true
 }

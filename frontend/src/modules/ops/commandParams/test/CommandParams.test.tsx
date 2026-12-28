@@ -80,7 +80,7 @@ function mount(
     if (url.pathname.endsWith('/ops/scripts')) return Response.json({ items: scripts })
     if (url.pathname.endsWith('/hosts'))
       return Response.json({
-        items: [{ id: 'h', hostName: 'node-demo', channelType: 'agent', goNodeOnline: true }],
+        items: [{ id: 'h', hostName: 'node-demo', nodeId: 'n1', nodeOnline: true }],
       })
     if (init.method !== 'POST') return fail(404)
     requests.push({

@@ -3,30 +3,23 @@ import { useState } from 'react'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
+import type { Host } from '@/lib/query/hosts'
 import { list, mountEnv, refuse } from '@/testing/env'
+import { online } from '@/testing/hosts'
 import { HostPicker, TargetHostList } from '../HostPicker'
 import type { ValueKey } from '../hosts'
 
 const T = msg.assets.hostPicker
-const host = (id: string, extra: object = {}) => ({
-  id,
-  hostName: `host-${id}`,
-  address: `10.0.0.${id}`,
-  channelType: 'agent',
-  goNodeId: `n${id}`,
-  goNodeOnline: true,
-  lifecycleStatus: 'active',
-  topologyNodeName: '应用',
-  ...extra,
-})
+const host = (id: string, extra: Partial<Host> = {}) =>
+  online(id, { address: `10.0.0.${id}`, topologyNodeName: '应用', ...extra })
 const hosts = [
   host('1'),
   host('2', { topologyNodeName: '数据库' }),
-  host('3', { topologyNodeName: '数据库', lifecycleStatus: 'maintenance' }),
+  host('3', { topologyNodeName: '数据库', lifecycleStatus: 'maintenance', nodeOnline: false }),
   host('4', { topologyNodeName: '数据库', lifecycleStatus: 'retired' }),
-  host('5', { channelType: 'none', goNodeId: undefined, goNodeOnline: false }),
+  host('5', { nodeId: undefined, nodeOnline: false }),
 ]
-const groups = [{ id: 'g', name: '核心库', conditions: [], matchedCount: 3 }]
+const groups = [{ id: 'g', name: '核心库', conditions: [], hostCount: 3 }]
 
 async function mount(
   props: { valueKey?: ValueKey; requireAgent?: boolean } = {},
@@ -97,7 +90,17 @@ it('按业务节点筛选，换筛选后之前选的还在', async () => {
   await waitFor(() => expect(value()).toEqual(['1', '2']))
 })
 
-it('只能选有 hiops-agent 的；粘贴的列表里没找到或不能选的逐个列出', async () => {
+it('在线、离线、没接入各写各的；按接入状态筛选', async () => {
+  await mount()
+  const drawer = await open()
+  expect(drawer.getAllByText(msg.status.agent.online)).toHaveLength(3)
+  expect(drawer.getByText(msg.status.agent.offline)).toBeTruthy()
+  await filter(T.access, msg.assets.access.none)
+  await waitFor(() => expect(drawer.queryByText('host-1')).toBeNull())
+  expect(drawer.getByText('host-5')).toBeTruthy()
+})
+
+it('只能选接入了 hiops-agent 的；粘贴的列表里没找到或不能选的逐个列出', async () => {
   const value = await mount({ requireAgent: true, valueKey: 'hostName' })
   const drawer = await open()
   expect(box(drawer, '5').disabled).toBe(true)
@@ -180,8 +183,8 @@ it('停用的节点不能接作业，未停用的离线节点仍可选', async (
     { valueKey: 'hostName', requireAgent: true },
     {
       '/hosts': list([
-        host('1', { goNodeDisabled: true, goNodeOnline: false }),
-        host('2', { goNodeOnline: false }),
+        host('1', { nodeDisabled: true, nodeOnline: false }),
+        host('2', { nodeOnline: false }),
       ]),
     },
   )
@@ -200,10 +203,10 @@ it('目标清单统计折叠主机的维护状态，不把同名旧主机或已�
   const current = Array.from({ length: 10 }, (_, i) =>
     host(
       String(i + 1),
-      i === 0 ? { goNodeDisabled: true } : i === 9 ? { lifecycleStatus: 'maintenance' } : {},
+      i === 0 ? { nodeDisabled: true } : i === 9 ? { lifecycleStatus: 'maintenance' } : {},
     ),
   )
-  const old = host('old', { hostName: 'host-10', lifecycleStatus: 'retired', goNodeOnline: false })
+  const old = host('old', { hostName: 'host-10', lifecycleStatus: 'retired', nodeOnline: false })
   const names = current.map((h) => h.hostName)
   await mountEnv({
     page: () => <TargetHostList env="lab" value={names} valueKey="hostName" />,
@@ -219,7 +222,7 @@ it('目标清单统计折叠主机的维护状态，不把同名旧主机或已�
 it('选主机资产时仍可选已停用节点对应的在用主机', async () => {
   const value = await mount(
     {},
-    { '/hosts': list([host('1', { goNodeDisabled: true, goNodeOnline: false })]) },
+    { '/hosts': list([host('1', { nodeDisabled: true, nodeOnline: false })]) },
   )
   const drawer = await open()
   fireEvent.click(box(drawer, '1'))

@@ -181,7 +181,7 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 }
 
 // seed adds what a started server needs in the database: the first
-// administrator, the first environment and the built-in catalogs.
+// administrator and the first environment.
 func (s *Server) seed(ctx context.Context, tx *sql.Tx) error {
 	var exists bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM iam_users WHERE is_admin)").Scan(&exists); err != nil {
@@ -384,7 +384,6 @@ func (s *Server) ReleaseService() *release.Service {
 		Routes:              s.routes,
 		SoftwarePackageRoot: s.options.SoftwarePackageRoot,
 		CredentialKey:       s.options.Delivery.CredentialKey,
-		WithEnvTables:       s.withEnvTablesTx,
 		ProjectAuth:         s.IAMService().Project,
 		RecordAgentInventory: func(w http.ResponseWriter, r *http.Request) {
 			s.NodeService().RecordReleaseAgentInventory(w, r)
@@ -559,7 +558,7 @@ func (s *Server) SiteService() *site.Service {
 				var hosts map[string][]string
 				err := root.withEnvTablesTx(ctx, tx, envID, false, func() error {
 					var err error
-					hosts, err = definition.GroupHosts(ctx, tx, envapi.Scope{Env: envID}, ids, protect)
+					hosts, err = definition.GroupHosts(ctx, tx, envID, ids, protect)
 					return err
 				})
 				if err == nil && hosts == nil {
@@ -839,13 +838,9 @@ func (s *Server) buildHandler() http.Handler {
 	configs := assets
 	configs.Tag = "config"
 	configcenter.API{API: configs, CredentialKey: s.options.Delivery.CredentialKey}.Register(m)
-	inspect.NewService(inspect.Options{
-		ControlDB:   s.DB,
-		Routes:      s.routes,
-		ProjectAuth: iamSvc.Project,
-		OpenEnvDB:   s.OpenEnvironmentDB,
-		CheckFiles:  ops.CheckNodeFiles,
-	}).RegisterRoutes(m)
+	nodes := assets
+	nodes.Tag = "node"
+	inspect.API{API: nodes, CheckFiles: ops.CheckNodeFiles}.Register(m)
 	s.StackOpsService().RegisterRoutes(m)
 	execSvc := s.ExecutionService()
 	execSvc.RegisterRoutes(m)

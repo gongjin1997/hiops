@@ -11,10 +11,7 @@ import (
 )
 
 func (a *agent) reportLocalAssets(ctx context.Context) error {
-	snapshot, err := agentproto.CollectLocalInventory()
-	if err != nil {
-		return err
-	}
+	snapshot := agentproto.CollectLocalInventory()
 	snapshot.ManagedFiles = a.sw.LocalManagedFiles()
 	body, err := json.Marshal(snapshot)
 	if err != nil {

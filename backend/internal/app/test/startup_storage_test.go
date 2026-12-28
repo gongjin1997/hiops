@@ -39,7 +39,7 @@ func assertStorageSplit(t *testing.T, db *sql.DB, env string) {
 		t.Fatal(err)
 	}
 	control, business := names(base), names(env)
-	for _, name := range []string{"cmdb_instances", "config_files", "deploy_stacks", "gateway_rules", "ops_jobs", "software_artifacts"} {
+	for _, name := range []string{"cmdb_hosts", "config_files", "deploy_stacks", "gateway_rules", "ops_jobs", "software_artifacts"} {
 		if !business[name] {
 			t.Errorf("%s has no table %s", env, name)
 		}
@@ -87,7 +87,7 @@ func TestFreshInstallStorageAtStartup(t *testing.T) {
 	}
 	assertStorageSplit(t, fresh, freshMainNS)
 	freshMainDB := mainEnvDB(t, servers[0])
-	for _, table := range []string{"cmdb_models", "config_labels", "config_items", "config_master_data", "gateway_upstreams", "gateway_rules", "gateway_calls", "gateway_rate_counters", "config_files"} {
+	for _, table := range []string{"cmdb_hosts", "cmdb_processes", "cmdb_dynamic_groups", "config_labels", "config_items", "config_master_data", "gateway_upstreams", "gateway_rules", "gateway_calls", "gateway_rate_counters", "config_files"} {
 		var count int
 		if err := freshMainDB.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("startup of %s created %d business rows: %v", table, count, err)

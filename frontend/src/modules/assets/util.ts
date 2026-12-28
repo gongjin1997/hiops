@@ -1,18 +1,22 @@
 // 资产管理纯辅助函数：主机蜂窝状态判定、校验与字节格式化（零 UI 依赖）。
 import type { Enrollment } from './api'
 
-/** 校验简单 IPv4 或 IPv6 地址。 */
+/** IPv4 必须是四段十进制。IPv6 交给浏览器的地址解析器，拒绝端口、域名和区域标识。 */
 export function isValidIpAddress(raw: string): boolean {
   const s = raw.trim()
-  if (!s) return false
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s)
-  if (v4) return v4.slice(1).every((oct) => Number(oct) >= 0 && Number(oct) <= 255)
-  return /^[0-9a-fA-F:]+$/.test(s) && s.includes(':')
-}
-
-/** 校验 64 位小写或大写十六进制 SHA-256 摘要。 */
-export function isValidSha256(raw: string): boolean {
-  return /^[0-9a-fA-F]{64}$/.test(raw.trim())
+  if (!s.includes(':')) {
+    const parts = s.split('.')
+    return (
+      parts.length === 4 &&
+      parts.every((oct) => /^(0|[1-9]\d{0,2})$/.test(oct) && Number(oct) <= 255)
+    )
+  }
+  if (!/^[\da-f:.]+$/i.test(s)) return false
+  try {
+    return !!new URL(`http://[${s}]/`).hostname
+  } catch {
+    return false
+  }
 }
 
 /** 将字节数格式化为 GiB / MiB。 */

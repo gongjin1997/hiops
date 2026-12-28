@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"hiops/internal/agent"
+	"hiops/internal/testkit"
 	"sync/atomic"
 
 	"hiops/internal/deploy/apicall"
@@ -219,7 +220,7 @@ func TestServiceChecksReportHostsWithoutAgent(t *testing.T) {
  VALUES($1,'main',$2,'127.0.0.1',$3)`, agentNodeID, agentHost, tokenDigest(agentToken)); err != nil {
 		t.Fatal(err)
 	}
-	seedHostAsset(t, s, "main", "asset-mix-chk-bare", bareHost, "10.33.0.20")
+	testkit.SeedHost(t, mainEnvDB(t, s), bareHost, "10.33.0.20")
 
 	agentRoot := t.TempDir()
 	if err := os.Chmod(agentRoot, 0700); err != nil {

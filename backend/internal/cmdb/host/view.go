@@ -2,300 +2,142 @@ package host
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
-	"hiops/internal/cmdb/masterdata"
-	"hiops/internal/envapi"
 	"net/http"
-	"strings"
+	"time"
 
-	"hiops/internal/cmdb/catalog"
+	"github.com/lib/pq"
+
 	"hiops/internal/cmdb/hostref"
-	"hiops/internal/cmdb/topology"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
-// HostTarget 是主机身份、生命周期和接入状态。进程核对和动态分组不需要完整资产详情。
+// 主机的生命周期。
+const (
+	Planned     = "planned"
+	Active      = "active"
+	Maintenance = "maintenance"
+	Retired     = "retired"
+)
+
+// HostTarget 是分组和主机详情共用的目标信息。
 type HostTarget struct {
-	ID              string `json:"id" label:"主机编号" desc:"主机资产唯一标识"`
-	HostName        string `json:"hostName" label:"主机名" desc:"环境内唯一主机名"`
-	Address         string `json:"address" label:"IP 地址" desc:"主机内网或管理 IP 地址"`
-	LifecycleStatus string `json:"lifecycleStatus" label:"生命周期" desc:"主机当前生命周期状态（planned、active、maintenance、retired）"`
-	ChannelType     string `json:"channelType" label:"接入状态" desc:"agent 表示已接入 hiops-agent，none 表示未接入"`
-	GoNodeID        string `json:"goNodeId,omitempty" label:"hiops-agent 节点编号" desc:"关联的 hiops-agent 执行节点唯一编号"`
-	GoNodeDisabled  bool   `json:"goNodeDisabled,omitempty" label:"节点已停用" desc:"已停用的节点不能接收作业，和暂时离线的节点不同"`
-	GoNodeOnline    bool   `json:"goNodeOnline" label:"hiops-agent 在线状态" desc:"hiops-agent 节点最近两分钟内是否有有效心跳"`
+	ID              string `json:"id" label:"主机编号"`
+	HostName        string `json:"hostName" label:"主机名" desc:"在用的主机里唯一"`
+	Address         string `json:"address" label:"IP 地址" desc:"在用的主机里唯一"`
+	LifecycleStatus string `json:"lifecycleStatus" label:"生命周期" enum:"planned,active,maintenance,retired"`
+	NodeID          string `json:"nodeId,omitempty" label:"执行节点编号" desc:"接入了 hiops-agent 才有"`
+	NodeOnline      bool   `json:"nodeOnline" label:"执行节点是否在线" desc:"最近两分钟内有心跳"`
+	NodeDisabled    bool   `json:"nodeDisabled,omitempty" label:"执行节点已停用"`
 }
 
-// HostAssetView is the unified /api/v1 representation of a host asset combining
-// CMDB identity, hiops-agent state, lifecycle state, and master data.
+// HostAssetView 是一台主机：登记的内容、归属、接入的节点和最近一次采集到的配置。
 type HostAssetView struct {
 	HostTarget
-	RetiredAt        string                             `json:"retiredAt,omitempty" label:"退役时间" desc:"主机退役时间（RFC3339）"`
-	RetireReason     string                             `json:"retireReason,omitempty" label:"退役原因" desc:"主机退役原因说明"`
-	Revision         int                                `json:"revision" label:"修订版本" desc:"主机资产修订版本号"`
-	EnterpriseID     string                             `json:"enterpriseId,omitempty" label:"企业编号" desc:"基础数据中的所属企业标识"`
-	RegionID         string                             `json:"regionId,omitempty" label:"区域编号" desc:"基础数据中的所属区域标识"`
-	RegionCode       string                             `json:"regionCode,omitempty" label:"区域编码" desc:"所属区域编码"`
-	RegionName       string                             `json:"regionName,omitempty" label:"区域名称" desc:"所属区域展示名称"`
-	SecurityZoneID   string                             `json:"securityZoneId,omitempty" label:"安全域编号" desc:"基础数据中的所属安全域标识"`
-	SecurityZoneName string                             `json:"securityZoneName,omitempty" label:"安全域名称" desc:"所属安全域展示名称"`
-	TopologyNodeID   string                             `json:"topologyNodeId,omitempty" label:"业务节点编号" desc:"主机挂在业务拓扑的哪个节点上，对应不到节点时为空"`
-	TopologyNodeName string                             `json:"topologyNodeName,omitempty" label:"业务节点名称" desc:"业务拓扑节点的当前名称"`
-	Description      string                             `json:"description,omitempty" label:"说明" desc:"主机用途或备注"`
-	Labels           map[string]string                  `json:"labels,omitempty" label:"标签" desc:"自定义键值标签"`
-	OSInfo           string                             `json:"osInfo,omitempty" label:"系统版本" desc:"采集到的操作系统版本信息"`
-	Arch             string                             `json:"arch,omitempty" label:"架构" desc:"主机 CPU 架构"`
-	CPU              int64                              `json:"cpu,omitempty" label:"CPU 核数" desc:"采集到的逻辑 CPU 核数"`
-	MemoryBytes      int64                              `json:"memoryBytes,omitempty" label:"内存字节数" desc:"采集到的物理内存总容量（字节）"`
-	DiskBytes        int64                              `json:"diskBytes,omitempty" label:"磁盘字节数" desc:"采集到的磁盘总容量（字节）"`
-	Disks            []HostDisk                         `json:"disks,omitempty" label:"磁盘分区" desc:"采集到的挂载点，只在主机详情里返回"`
-	Interfaces       []HostInterface                    `json:"interfaces,omitempty" label:"网卡" desc:"采集到的网卡和地址，只在主机详情里返回"`
-	ActiveUsage      *HostUsage                         `json:"activeUsage,omitempty" label:"当前使用登记" desc:"当前生效中的主机使用登记记录"`
-	FieldSources     map[string]catalog.FieldProvenance `json:"fieldSources,omitempty" label:"字段来源" desc:"各字段值的维护来源（采集、手工、规则）"`
+	RetiredAt        *time.Time        `json:"retiredAt,omitempty" label:"退役时间"`
+	RetireReason     string            `json:"retireReason,omitempty" label:"退役原因"`
+	Revision         int               `json:"revision" label:"修订号" desc:"修改时要带上，过期返回冲突"`
+	RegionID         string            `json:"regionId,omitempty" label:"区域编号"`
+	RegionName       string            `json:"regionName,omitempty" label:"区域"`
+	SecurityZoneID   string            `json:"securityZoneId,omitempty" label:"安全域编号"`
+	SecurityZoneName string            `json:"securityZoneName,omitempty" label:"安全域"`
+	LocationManual   bool              `json:"locationManual" label:"区域是人工定的" desc:"人工定的区域和安全域，区域规则不再改"`
+	TopologyNodeID   string            `json:"topologyNodeId,omitempty" label:"业务节点编号"`
+	TopologyNodeName string            `json:"topologyNodeName,omitempty" label:"业务节点"`
+	TopologyManual   bool              `json:"topologyManual" label:"业务节点是人工定的" desc:"人工定的业务节点，区域规则不再改"`
+	RuleName         string            `json:"ruleName,omitempty" label:"命中的区域规则"`
+	Description      string            `json:"description,omitempty" label:"说明"`
+	Labels           map[string]string `json:"labels" label:"标签" required:"true"`
+	OSInfo           string            `json:"osInfo,omitempty" label:"系统"`
+	Arch             string            `json:"arch,omitempty" label:"架构"`
+	CPU              int64             `json:"cpu,omitempty" label:"CPU 核数"`
+	MemoryBytes      int64             `json:"memoryBytes,omitempty" label:"内存字节数"`
+	DiskBytes        int64             `json:"diskBytes,omitempty" label:"磁盘字节数"`
+	Disks            []HostDisk        `json:"disks,omitempty" label:"磁盘分区" desc:"只在主机详情里返回"`
+	Interfaces       []HostInterface   `json:"interfaces,omitempty" label:"网卡" desc:"只在主机详情里返回"`
+	ActiveUse        *HostUse          `json:"activeUse,omitempty" label:"当前的使用登记"`
 }
 
 // HostDisk 是采集到的一个挂载点。
 type HostDisk struct {
-	MountPoint string `json:"mountPoint" label:"挂载点" desc:"文件系统挂载路径"`
-	TotalBytes int64  `json:"totalBytes" label:"总容量" desc:"字节数"`
-	FreeBytes  int64  `json:"freeBytes" label:"剩余容量" desc:"采集时的剩余字节数"`
+	MountPoint string `json:"mountPoint" label:"挂载点"`
+	TotalBytes int64  `json:"totalBytes" label:"总字节数"`
+	FreeBytes  int64  `json:"freeBytes" label:"剩余字节数"`
 }
 
 // HostInterface 是采集到的一块网卡。
 type HostInterface struct {
-	Name      string   `json:"name" label:"网卡名" desc:"网卡在系统里的名称"`
-	Addresses []string `json:"addresses" label:"地址" desc:"网卡上的 IP 地址"`
+	Name      string   `json:"name" label:"网卡名"`
+	Addresses []string `json:"addresses" label:"IP 地址"`
 }
 
-// HostListResult 是主机列表。
-type HostListResult struct {
-	Items []HostAssetView `json:"items" label:"主机" desc:"符合条件的全部主机"`
-	Total int             `json:"total" label:"总数" desc:"符合条件的主机数量"`
+type HostList struct {
+	Items []HostAssetView `json:"items" label:"全部主机" required:"true"`
 }
 
-// facts 是主机以外、要拼到主机上的东西：节点、基础数据、业务拓扑和使用登记。
-// 读一次给一批主机用。任何一样读不出来都算失败，不把读不到当成没有。
-type facts struct {
-	nodes nodeIndex
-	places
-	usage map[string]*HostUsage
-}
+// $1 环境编号，$2 主机编号（NULL 是全部），$3 要不要分区和网卡。
+// 退役主机的节点跟着退役了，照样带上，看得到退役前的配置。
+var selectHosts = `SELECT h.id,h.name,h.address,h.lifecycle,h.retired_at,h.retire_reason,h.revision,
+ coalesce(n.id,''),` + hostref.NodeOnline("n") + `,n.disabled_at IS NOT NULL,
+ coalesce(h.region_id,''),coalesce(r.name,''),coalesce(h.zone_id,''),coalesce(z.name,''),h.location_manual,
+ coalesce(h.topology_node_id,''),coalesce(t.name,''),h.topology_manual,coalesce(l.name,''),h.description,h.labels,
+ coalesce(p.os,''),coalesce(p.arch,''),coalesce(p.cpu_count,0),coalesce(p.memory_bytes,0),coalesce(p.disk_bytes,0),
+ CASE WHEN $3 THEN p.disks END,CASE WHEN $3 THEN p.interfaces END,
+ coalesce(u.id,''),coalesce(u.user_id,''),coalesce(nullif(iu.name,''),iu.username,u.user_id,''),coalesce(u.purpose,''),u.started_at
+ FROM cmdb_hosts h
+ LEFT JOIN LATERAL (SELECT * FROM node_agents WHERE environment_id=$1 AND host_asset_id=h.id AND token_hash<>'' AND (retired_at IS NULL OR h.lifecycle='retired')
+  ORDER BY retired_at DESC NULLS FIRST,id LIMIT 1) n ON true
+ LEFT JOIN node_reports p ON p.node_id=n.id
+ LEFT JOIN config_master_data r ON r.id=h.region_id LEFT JOIN config_master_data z ON z.id=h.zone_id
+ LEFT JOIN cmdb_topology_nodes t ON t.id=h.topology_node_id LEFT JOIN cmdb_region_rules l ON l.id=h.rule_id
+ LEFT JOIN cmdb_host_uses u ON u.host_id=h.id AND u.returned_at IS NULL LEFT JOIN iam_users iu ON iu.id=u.user_id
+ WHERE h.deleted_at IS NULL AND ($2::text[] IS NULL OR h.id=ANY($2)) ORDER BY h.name,h.updated_at DESC,h.id`
 
-type liveNode struct {
-	id                        string
-	online, disabled, retired bool
-}
-
-type nodeIndex struct {
-	byID, byAsset map[string]liveNode
-	byNameIP      map[[2]string]liveNode
-}
-
-func loadFacts(ctx context.Context, q catalog.Reader, scope envapi.Scope, withUsage bool, ids ...string) (f facts, err error) {
-	if f.nodes, err = loadNodes(ctx, q, scope.Env); err != nil {
-		return f, err
+func scanHost(row *sql.Rows, v *HostAssetView) error {
+	var labels, disks, interfaces []byte
+	var use HostUse
+	var started sql.NullTime
+	if err := row.Scan(&v.ID, &v.HostName, &v.Address, &v.LifecycleStatus, &v.RetiredAt, &v.RetireReason, &v.Revision, &v.NodeID, &v.NodeOnline, &v.NodeDisabled,
+		&v.RegionID, &v.RegionName, &v.SecurityZoneID, &v.SecurityZoneName, &v.LocationManual,
+		&v.TopologyNodeID, &v.TopologyNodeName, &v.TopologyManual, &v.RuleName, &v.Description, &labels,
+		&v.OSInfo, &v.Arch, &v.CPU, &v.MemoryBytes, &v.DiskBytes, &disks, &interfaces,
+		&use.ID, &use.UserID, &use.UserName, &use.Purpose, &started); err != nil {
+		return err
 	}
-	if f.places, err = loadPlaces(ctx, q, scope); err != nil {
-		return f, err
+	if use.ID != "" {
+		use.StartedAt, v.ActiveUse = started.Time, &use
 	}
-	if withUsage {
-		f.usage, err = loadOpenUsage(ctx, q, scope.Env, ids)
-	}
-	return f, err
-}
-
-// 同一台主机能对上多个节点时，在用且启用的排在最后，盖过已退役或停用的。
-func loadNodes(ctx context.Context, q catalog.Reader, env string) (nodeIndex, error) {
-	index := nodeIndex{byID: map[string]liveNode{}, byAsset: map[string]liveNode{}, byNameIP: map[[2]string]liveNode{}}
-	rows, err := q.QueryContext(ctx, `SELECT id,name,coalesce(address,''),coalesce(host_asset_id,''),
- `+hostref.AgentResponding("n")+`,disabled_at IS NOT NULL,`+hostref.NodeRetired("n")+` AS retired
- FROM node_agents n WHERE environment_id=$1 ORDER BY retired DESC,(disabled_at IS NULL),id`, env)
-	if err != nil {
-		return index, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var node liveNode
-		var name, address, asset string
-		if err = rows.Scan(&node.id, &name, &address, &asset, &node.online, &node.disabled, &node.retired); err != nil {
-			return index, err
-		}
-		node.online = node.online && !node.retired
-		index.byID[node.id] = node
-		if asset != "" {
-			index.byAsset[asset] = node
-		} else if name != "" {
-			index.byNameIP[nameIP(name, address)] = node
+	for _, part := range []struct {
+		raw []byte
+		to  any
+	}{{labels, &v.Labels}, {disks, &v.Disks}, {interfaces, &v.Interfaces}} {
+		if part.raw != nil {
+			if err := json.Unmarshal(part.raw, part.to); err != nil {
+				return err
+			}
 		}
 	}
-	return index, rows.Err()
+	return nil
 }
 
-func nameIP(name, address string) [2]string {
-	return [2]string{strings.ToLower(strings.TrimSpace(name)), strings.TrimSpace(address)}
+// All 返回一个环境的全部主机，含已退役的，最近改过的在前。别的业务要看主机也用它。
+func All(ctx context.Context, q store.Queryer, env string) ([]HostAssetView, error) {
+	return store.Rows(ctx, q, scanHost, selectHosts, env, nil, false)
 }
 
-func (n nodeIndex) of(host catalog.Doc) (liveNode, bool) {
-	if node, ok := n.byID[host.Str("go_node_id")]; ok {
-		return node, true
+// one 读一台主机的最新样子，不存在时返回 sql.ErrNoRows。
+func one(ctx context.Context, q store.Queryer, env, id string) (HostAssetView, error) {
+	hosts, err := store.Rows(ctx, q, scanHost, selectHosts, env, pq.Array([]string{id}), true)
+	if err == nil && len(hosts) == 0 {
+		err = sql.ErrNoRows
 	}
-	if node, ok := n.byAsset[host.Str("id")]; ok {
-		return node, true
-	}
-	// 名称和地址会让给新机器：退役主机不认新机器的节点，新主机也不认旧机器的。
-	node, ok := n.byNameIP[nameIP(host.Str("host_name"), host.Str("host_innerip"))]
-	return node, ok && node.retired == catalog.IsHostDocRetired(host)
-}
-
-func (nodes nodeIndex) target(host catalog.Doc) HostTarget {
-	v := HostTarget{
-		ID: host.Str("id"), HostName: host.Str("host_name"), Address: host.Str("host_innerip"),
-		LifecycleStatus: catalog.NormalizeHostLifecycle(host.Str("lifecycle_status")),
-		GoNodeID:        host.Str("go_node_id"), ChannelType: catalog.HostChannelNone,
-	}
-	if host.Str("retired_at") != "" {
-		v.LifecycleStatus = catalog.HostLifecycleRetired
-	}
-	if node, ok := nodes.of(host); ok {
-		v.GoNodeID, v.GoNodeOnline = node.id, node.online
-		v.GoNodeDisabled = node.disabled && !node.retired
-		if node.retired {
-			v.LifecycleStatus = catalog.HostLifecycleRetired
-		}
-	}
-	if v.GoNodeID != "" {
-		v.ChannelType = catalog.HostChannelAgent
-	}
-	return v
-}
-
-func (f facts) groupView(host catalog.Doc) HostAssetView {
-	v := HostAssetView{HostTarget: f.nodes.target(host), RegionID: host.Str("region_id"), SecurityZoneID: host.Str("security_zone_id"), Labels: hostLabels(host)}
-	if zone := f.master[masterdata.Zone][v.SecurityZoneID]; zone != nil {
-		v.SecurityZoneName = zone.Name
-	}
-	if region := f.master[masterdata.Region][v.RegionID]; region != nil {
-		v.RegionName, v.RegionCode, v.EnterpriseID = region.Name, region.Code, region.ParentID
-	}
-	if node, ok := f.topology[host.Str("topology_node")]; ok {
-		v.TopologyNodeID, v.TopologyNodeName = node.ID, node.Name
-	}
-	return v
-}
-
-func (f facts) view(host catalog.Doc) HostAssetView {
-	v := f.groupView(host)
-	v.RetiredAt, v.RetireReason = host.Str("retired_at"), host.Str("retire_reason")
-	v.Description = host.Str("description")
-	v.Revision = catalog.HostRevision(host)
-	v.OSInfo, v.Arch = host.Str("os_info"), host.Str("uname")
-	v.CPU, v.MemoryBytes, v.DiskBytes = catalog.HostInt64(host["cpu"]), catalog.HostInt64(host["memory_size"]), catalog.HostInt64(host["disk_size"])
-	v.FieldSources = catalog.HostFieldSources(host)
-	v.ActiveUsage = f.usage[v.ID]
-	return v
-}
-
-func hostLabels(host catalog.Doc) map[string]string {
-	stored, _ := host["labels"].(map[string]any)
-	labels := make(map[string]string, len(stored))
-	for key, value := range stored {
-		if text, ok := value.(string); ok {
-			labels[key] = text
-		}
-	}
-	return labels
-}
-
-// detail 是主机详情，比列表多了分区和网卡。
-func (f facts) detail(host catalog.Doc) HostAssetView {
-	v := f.view(host)
-	readList(host["disks"], &v.Disks)
-	readList(host["interfaces"], &v.Interfaces)
-	return v
-}
-
-// readList 把采集时原样存下的列表读成固定结构，读不懂的旧内容当没有。
-func readList[T any](stored any, out *[]T) {
-	if stored == nil {
-		return
-	}
-	raw, err := json.Marshal(stored)
 	if err != nil {
-		return
+		return HostAssetView{}, err
 	}
-	var items []T
-	if json.Unmarshal(raw, &items) == nil {
-		*out = items
-	}
-}
-
-// ProcessHosts 不读拓扑、区域规则和使用登记，只匹配主机及其采集节点。
-func ProcessHosts(ctx context.Context, q catalog.Reader, scope envapi.Scope, ids []string) (map[string]HostTarget, error) {
-	rows, err := catalog.HostRows(ctx, q, scope.Env, ids, "id")
-	if err != nil || len(rows) == 0 {
-		return nil, err
-	}
-	nodes, err := loadNodes(ctx, q, scope.Env)
-	if err != nil {
-		return nil, err
-	}
-	book := make(map[string]HostTarget, len(rows))
-	for _, doc := range rows {
-		v := nodes.target(doc)
-		book[v.ID] = v
-	}
-	return book, nil
-}
-
-// ForGroups 用同一份拓扑展示分组成员和校验分组条件。
-func ForGroups(ctx context.Context, q catalog.Reader, scope envapi.Scope) ([]HostAssetView, topology.Directory, error) {
-	rows, err := catalog.HostRows(ctx, q, scope.Env, nil, `lower(payload->>'host_name') COLLATE "C",id COLLATE "C"`)
-	if err != nil {
-		return nil, nil, err
-	}
-	f, err := loadFacts(ctx, q, scope, false)
-	if err != nil {
-		return nil, nil, err
-	}
-	views := make([]HostAssetView, 0, len(rows))
-	for _, doc := range rows {
-		v := f.groupView(doc)
-		if v.HostName != "" && v.LifecycleStatus != catalog.HostLifecycleRetired {
-			views = append(views, v)
-		}
-	}
-	return views, f.topology, nil
-}
-
-// loadViews 按编号读取选中的主机，nil 表示全部。表格沿用生成视图时的名称和路径。
-func loadViews(ctx context.Context, q catalog.Reader, scope envapi.Scope, ids []string) ([]HostAssetView, places, error) {
-	hosts, err := catalog.HostRows(ctx, q, scope.Env, ids, "(payload->>'last_updated_date') DESC NULLS LAST, seq")
-	if err != nil || ids != nil && len(hosts) == 0 {
-		return []HostAssetView{}, places{}, err
-	}
-	if len(hosts) == 0 {
-		at, err := loadPlaces(ctx, q, scope)
-		return []HostAssetView{}, at, err
-	}
-	f, err := loadFacts(ctx, q, scope, true, ids...)
-	if err != nil {
-		return nil, places{}, err
-	}
-	views := make([]HostAssetView, len(hosts))
-	for i, host := range hosts {
-		views[i] = f.view(host)
-	}
-	return views, f.places, nil
-}
-
-type listFilter struct{ lifecycle, channel, region, zone, text string }
-
-func (f listFilter) keeps(v HostAssetView) bool {
-	return (f.lifecycle == "" || v.LifecycleStatus == f.lifecycle) &&
-		(f.channel == "" || v.ChannelType == f.channel) &&
-		(f.region == "" || v.RegionID == f.region || v.RegionCode == f.region) &&
-		(f.zone == "" || v.SecurityZoneID == f.zone) &&
-		(f.text == "" || strings.Contains(strings.ToLower(v.HostName), f.text) || strings.Contains(strings.ToLower(v.Address), f.text))
+	return hosts[0], nil
 }
 
 func (a API) list(w http.ResponseWriter, r *http.Request) {
@@ -303,23 +145,12 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	views, _, err := loadViews(r.Context(), scope.DB, scope, nil)
+	hosts, err := All(r.Context(), scope.DB, scope.Env)
 	if err != nil {
-		httpx.ReadError(w, r, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	param := func(name string) string { return strings.TrimSpace(r.URL.Query().Get(name)) }
-	filter := listFilter{
-		lifecycle: strings.ToLower(param("lifecycle")), channel: strings.ToLower(param("channel")),
-		region: param("regionId"), zone: param("securityZoneId"), text: strings.ToLower(param("q")),
-	}
-	items := make([]HostAssetView, 0, len(views))
-	for _, v := range views {
-		if filter.keeps(v) {
-			items = append(items, v)
-		}
-	}
-	httpx.WriteJSON(w, http.StatusOK, HostListResult{Items: items, Total: len(items)})
+	httpx.WriteJSON(w, http.StatusOK, HostList{Items: hosts})
 }
 
 func (a API) get(w http.ResponseWriter, r *http.Request) {
@@ -327,24 +158,10 @@ func (a API) get(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	host, err := HostRecord(r.Context(), scope.DB, scope.Env, r.PathValue("hostId"))
+	host, err := one(r.Context(), scope.DB, scope.Env, r.PathValue("id"))
 	if err != nil {
-		httpx.ReadError(w, r, err)
+		envapi.Fail(w, err, missing)
 		return
 	}
-	if host == nil {
-		httpx.Fail(w, http.StatusNotFound, missingHost)
-		return
-	}
-	respond(w, r, scope, http.StatusOK, host)
-}
-
-// respond 用一台主机的最新样子做响应。
-func respond(w http.ResponseWriter, r *http.Request, scope envapi.Scope, status int, host catalog.Doc) {
-	f, err := loadFacts(r.Context(), scope.DB, scope, true, host.Str("id"))
-	if err != nil {
-		httpx.ReadError(w, r, err)
-		return
-	}
-	httpx.WriteJSON(w, status, f.detail(host))
+	httpx.WriteJSON(w, http.StatusOK, host)
 }

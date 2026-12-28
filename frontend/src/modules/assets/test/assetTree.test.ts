@@ -1,23 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { masterPlaces } from '../places'
+import { regionPlaces, zonePlaces, topologyPlaces } from '../places'
+import type { MasterDataItem } from '@/api/schema'
 import { ALL, assetTree, levelName, UNASSIGNED } from '../assetTree'
-import type { Host, MasterDataItem, TopologyNode } from '../api'
+import type { Host, TopologyNode } from '../api'
 
 const host = (id: string, extra: Partial<Host> = {}): Host => ({
   id,
   hostName: id,
   address: '192.0.2.1',
   revision: 1,
-  channelType: 'none',
+  labels: {},
+  topologyManual: false,
+  locationManual: false,
   lifecycleStatus: 'planned',
-  goNodeOnline: false,
+  nodeOnline: false,
   ...extra,
 })
 const base = {
-  appid: 'assets',
   updatedBy: 'test',
   updatedAt: '2026-01-01T00:00:00Z',
-  level: '',
+  level: 'business' as const,
   parentId: '',
   description: '',
 }
@@ -40,6 +42,7 @@ const masterBase = {
   description: '',
   hostCount: 0,
   ruleCount: 0,
+  groupCount: 0,
   updatedBy: 'test',
   updatedAt: '2026-01-01T00:00:00Z',
 }
@@ -58,17 +61,17 @@ const resource: MasterDataItem[] = [
 describe('assetTree', () => {
   it('子在父前仍按真实关联连接，同级保持接口顺序', () => {
     const model = assetTree('business', tree, [], ledger)
-    expect(model.root.children.map((n) => n.key)).toEqual([UNASSIGNED, 'biz:b', 'biz:a'])
-    expect(model.byKey.get('biz:a')?.children.map((n) => n.key)).toEqual(['biz:c', 'biz:d'])
-    expect(model.byKey.get('biz:m')?.parent).toBe('biz:c')
+    expect(model.root.children.map((n) => n.key)).toEqual([UNASSIGNED, 'b', 'a'])
+    expect(model.byKey.get('a')?.children.map((n) => n.key)).toEqual(['c', 'd'])
+    expect(model.byKey.get('m')?.parent?.key).toBe('c')
   })
 
   it('父级只汇总台账中的实际归属，主机顺序保持不变', () => {
     const { byKey } = assetTree('business', tree, [], ledger)
     expect(byKey.get(ALL)?.count).toBe(4)
-    expect(byKey.get('biz:c')?.count).toBe(3)
-    expect(byKey.get('biz:a')?.count).toBe(3)
-    expect(ledger.filter((h) => byKey.get('biz:a')?.hostIds.has(h.id)).map((h) => h.id)).toEqual([
+    expect(byKey.get('c')?.count).toBe(3)
+    expect(byKey.get('a')?.count).toBe(3)
+    expect(ledger.filter((h) => byKey.get('a')?.hostIds.has(h.id)).map((h) => h.id)).toEqual([
       'retired',
       'two',
       'one',
@@ -91,7 +94,14 @@ describe('assetTree', () => {
     )
     expect(t.root.children.map((n) => n.label)).toEqual(['未归入', 'A', 'B', 'D', 'E'])
     expect(t.nodes.filter((n) => n.unresolved)).toHaveLength(4)
-    expect(t.nodes[0].children[0].key).toBe('biz:c')
+    expect(t.nodes[0].children[0].key).toBe('c')
+    expect(topologyPlaces(t.nodes.map((n) => n.business!)).map((p) => p.label)).toEqual([
+      'A',
+      'B',
+      'A / C',
+      'D',
+      'E',
+    ])
   })
 
   it('两个节点同名时按编号归入，不影响未分组主机', () => {
@@ -110,13 +120,13 @@ describe('assetTree', () => {
 
   it('资源树按安全域、区域和企业编号向上汇总，同一台主机只统计一次', () => {
     const t = assetTree('resource', [], resource, [
-      host('x', { securityZoneId: 'z', enterpriseId: 't' }),
+      host('x', { securityZoneId: 'z' }),
       host('y', { regionId: 'r' }),
-      host('z', { securityZoneId: 'z', regionId: 'r', enterpriseId: 't' }),
+      host('z', { securityZoneId: 'z', regionId: 'r' }),
       host('free'),
     ])
     expect(t.nodes.map((n) => n.count)).toEqual([2, 3, 3])
-    expect(t.nodes.map((n) => n.parent)).toEqual(['res:r', 'res:t', undefined])
+    expect(t.nodes.map((n) => n.parent?.key)).toEqual(['r', 't', undefined])
     expect([...t.byKey.get(UNASSIGNED)!.hostIds]).toEqual(['free'])
     expect(t.unresolved).toBe(false)
   })
@@ -150,14 +160,13 @@ describe('assetTree', () => {
     expect(t.nodes.every((n) => n.count === 0)).toBe(true)
   })
 
-  it('业务、模块和自定义层级各自显示名称和图标', () => {
+  it('业务、模块和集群各自显示名称和图标', () => {
     const { nodes } = assetTree(
       'business',
       [
         { ...base, id: 'r', name: '交易', level: 'business' },
         { ...base, id: 'm', name: '记账', level: 'module' },
-        { ...base, id: 'x', name: '其他' },
-        { ...base, id: 'y', name: '自定', level: '产品线' },
+        { ...base, id: 'x', name: '其他', level: 'cluster' },
       ],
       [],
       [],
@@ -165,8 +174,7 @@ describe('assetTree', () => {
     expect(nodes.map((n) => [levelName(n), n.kind])).toEqual([
       ['业务', 'business'],
       ['模块', 'module'],
-      ['未分层', 'other'],
-      ['产品线', 'other'],
+      ['集群', 'set'],
     ])
   })
 
@@ -175,8 +183,8 @@ describe('assetTree', () => {
       host(String(9999 - i), { topologyNodeId: 'm', hostName: '重复名称' }),
     )
     const t = assetTree('business', tree, [], list)
-    expect(t.byKey.get('biz:a')?.count).toBe(9999)
-    const matches = list.filter((h) => t.byKey.get('biz:a')!.hostIds.has(h.id))
+    expect(t.byKey.get('a')?.count).toBe(9999)
+    const matches = list.filter((h) => t.byKey.get('a')!.hostIds.has(h.id))
     expect(matches[0].id).toBe('9999')
     expect(matches.at(-1)?.id).toBe('1')
   })
@@ -189,11 +197,11 @@ it('同名区域和安全域显示各自上级，提交值仍用编号', () => {
     { ...masterBase, id: 'r2', parentId: 'b', level: 'region', name: '华东' },
     { ...masterBase, id: 'z2', parentId: 'r2', level: 'security_domain', name: '内网' },
   ]
-  expect(masterPlaces(rows, 'region')).toEqual([
+  expect(regionPlaces(rows)).toEqual([
     { value: 'r', label: '企业甲 / 华东' },
     { value: 'r2', label: '企业乙 / 华东' },
   ])
-  expect(masterPlaces(rows, 'security_domain')).toEqual([
+  expect(zonePlaces(rows)).toEqual([
     { value: 'z', label: '企业甲 / 华东 / 内网' },
     { value: 'z2', label: '企业乙 / 华东 / 内网' },
   ])

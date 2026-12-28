@@ -66,12 +66,10 @@ func TestResolveTargetsBatchPostgres(t *testing.T) {
 func TestResolveTargetsReusedNamesPostgres(t *testing.T) {
 	tx := channelFixture(t)
 	if _, err := tx.Exec(`
-INSERT INTO cmdb_instances(kind,id,payload) VALUES
- ('cmdb_host_t','h1','{"id":"h1","host_name":"alpha","host_innerip":"a","lifecycle_status":"retired"}'),
- ('cmdb_host_t','h2','{"id":"h2","host_name":"alpha","host_innerip":"a","lifecycle_status":"active"}'),
- ('cmdb_host_t','h3','{"id":"h3","host_name":"shared","host_innerip":"left","retired_at":"yesterday"}'),
- ('cmdb_host_t','h4','{"id":"h4","host_name":"shared","host_innerip":"right","lifecycle_status":"active"}'),
- ('cmdb_host_t','h5','{"id":"h5","host_name":"removed","lifecycle_status":"RETIRED"}')`); err != nil {
+ INSERT INTO cmdb_hosts(id,name,address,lifecycle,retired_at) VALUES
+ ('h1','alpha','a','retired',now()),('h2','alpha','a','active',NULL),
+ ('h3','shared','left','retired',now()),('h4','shared','right','active',NULL),
+ ('h5','removed','removed','retired',now())`); err != nil {
 		t.Fatal(err)
 	}
 	input := []exec.Target{{HostName: "alpha"}, {HostName: "shared", Address: "right"}}

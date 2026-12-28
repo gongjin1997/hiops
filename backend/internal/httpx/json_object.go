@@ -63,19 +63,6 @@ func ReadJSONObject(w http.ResponseWriter, r *http.Request, limit int64, optiona
 	return &JSONObject{raw: members, dup: dup, bad: map[string]bool{}}, true
 }
 
-// JSONObjectOf 把现成的值当成请求体来读，让表格导入和接口用同一套校验。
-func JSONObjectOf(values map[string]any) (*JSONObject, error) {
-	object := &JSONObject{raw: map[string]json.RawMessage{}, dup: map[string]bool{}, bad: map[string]bool{}}
-	for key, value := range values {
-		raw, err := json.Marshal(value)
-		if err != nil {
-			return nil, err
-		}
-		object.raw[key] = raw
-	}
-	return object, nil
-}
-
 // JSONMembers 拆开一个 JSON 对象，并指出写了不止一次的键。标准解码会悄悄用最后一个值。
 func JSONMembers(raw []byte) (members map[string]json.RawMessage, duplicate map[string]bool, ok bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -111,12 +98,6 @@ func JSONNull(raw json.RawMessage) bool { return len(raw) == 0 || bytes.Equal(ra
 // Reject 记一个字段错误，并把字段标成取错了。
 func (o *JSONObject) Reject(field, message string) {
 	o.Errors.Add(field, message)
-	o.bad[field] = true
-}
-
-// RejectAt 用在数组和键值里：错误写在具体的那一项上，比如 cidrs[1]，整个字段标成取错了。
-func (o *JSONObject) RejectAt(field, path, message string) {
-	o.Errors.Add(path, message)
 	o.bad[field] = true
 }
 

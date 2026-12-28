@@ -21,6 +21,7 @@ import (
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -499,10 +500,8 @@ spec:
 	bareDB := hBare.EnvDB()
 	bareEnvBase := "/api/v1/environments/" + hBare.EnvID
 	bareBase := bareEnvBase + "/deploy"
-	bareAppID := hBare.EnvID
 
-	barePayload, _ := json.Marshal(stepMap{"id": "bare-asset-1", "appid": bareAppID, "host_name": "bare-node", "host_innerip": "192.0.2.51"})
-	writeFixture(t, bareDB, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','bare-asset-1',$1::jsonb)`, string(barePayload))
+	testkit.SeedHost(t, bareDB, "bare-node", "192.0.2.51")
 	var bareScript ops.ScriptRecord
 	hBare.API(http.MethodPost, bareEnvBase+"/ops/scripts", stepMap{
 		"scriptName":  "w05-bare-env-script",
@@ -559,8 +558,7 @@ spec:
 	// =========================================================================
 	// PART 3B: one host without hiops-agent next to enrolled hosts
 	// =========================================================================
-	mixedPayload, _ := json.Marshal(stepMap{"id": "mixed-bare-1", "appid": appID, "host_name": "bare-mixed", "host_innerip": "192.0.2.61"})
-	writeFixture(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','mixed-bare-1',$1::jsonb)`, string(mixedPayload))
+	testkit.SeedHost(t, db, "bare-mixed", "192.0.2.61")
 
 	// Compile & register a copyFile action script and sync to both real agents.
 	copyInput := stepMap{
@@ -699,10 +697,8 @@ spec:
 	}, http.StatusCreated, &n2CopyTpl)
 
 	// 3C-1. CMDB retired host must block script, sendFile, AND host-action (zero new ops_basic_targets).
-	retiredPayload, _ := json.Marshal(stepMap{
-		"id": "cmdb-ret-n2", "appid": appID, "host_name": node2, "lifecycle_status": "retired",
-	})
-	writeFixture(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','cmdb-ret-n2',$1::jsonb)`, string(retiredPayload))
+	retired := testkit.SeedHost(t, db, node2, h.Agents[1].Address)
+	writeFixture(t, db, `UPDATE cmdb_hosts SET lifecycle='retired',retired_at=now() WHERE id=$1`, retired)
 	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_basic_targets`)
 	// Host-action fails at admission (422).
 	stRetHA, _ := readFieldErrors(t, h.DoRaw(http.MethodPost, base+"/stacks", stepMap{"templateId": n2CopyTpl.ID}, nil))
@@ -725,7 +721,7 @@ spec:
 	if w05CountTable(t, db, `SELECT count(*) FROM ops_basic_targets`) != targetsBefore {
 		t.Fatal("CMDB retired host dispatched ops_basic_targets")
 	}
-	writeFixture(t, db, `DELETE FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='cmdb-ret-n2'`)
+	writeFixture(t, db, `DELETE FROM cmdb_hosts WHERE id=$1`, retired)
 
 	// 3C-2. Script risk rules (config_dictionaries.script_risk_patterns) block BOTH hostaction (422) AND script (dispatch fail-closed).
 	var riskyScript ops.ScriptRecord

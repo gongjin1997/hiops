@@ -176,7 +176,7 @@ def create_delivery(env):
     assert all(e["projectId"] == created["id"] and e["envId"] == env for e in events)
     assert events[0]["seq"] < events[1]["seq"]
     # 业务拓扑放在每个环境自己的库里，恢复后逐库比对。
-    request("/api/v1/environments/" + env + "/cmdb/topology", {"name": "恢复验证业务"})
+    request("/api/v1/environments/" + env + "/cmdb/topology", {"level": "business", "name": "恢复验证业务"})
     return created["id"]
 
 
@@ -316,7 +316,7 @@ base=pathlib.Path(sys.argv[1]);src=base/'source';dst=base/'restored'
 def read(d,sql):
  n='hiops-db-'+hashlib.sha256(str(d).encode()).hexdigest()[:12]
  return subprocess.check_output(['docker','exec',n,'psql','-X','-U','hiops','-d','hiops','-Atqc',sql],text=True).strip()
-for table in ['env_environments','env_apps','iam_memberships','env_storages','env_registries','cmdb_host_usages','delivery_product_versions','delivery_version_artifacts','flow_runs','flow_steps','flow_events','release_records','release_tasks','audit_env_events','schema_version']:
+for table in ['env_environments','env_apps','iam_memberships','env_storages','env_registries','node_agents','delivery_product_versions','delivery_version_artifacts','flow_runs','flow_steps','flow_events','release_records','release_tasks','audit_env_events','schema_version']:
  q='select count(*) from '+table
  assert read(src,q)==read(dst,q), table
 # The restored-version check logs in/out against restored, appending auth.login/auth.logout platform audit rows.

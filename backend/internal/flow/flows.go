@@ -492,20 +492,7 @@ func checkDeliveryProjects(r *http.Request, tx *sql.Tx, env string, a httpx.Acto
 			return &httpx.ReleaseError{Status: 403, Message: "当前成员级别无此操作权限"}
 		}
 	}
-	var err error
-	if raw, ok := token.IsIAMBearerToken(r.Header.Get("Authorization")); ok {
-		err = tx.QueryRowContext(ctx, `SELECT 1 FROM iam_tokens WHERE token_hash=$1 AND owner_id=$2 AND owner_type='user'
- AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`, store.TokenDigest(raw), a.ID).Scan(&one)
-	} else if cookie, e := r.Cookie(httpx.SessionCookieName); e == nil {
-		err = tx.QueryRowContext(ctx, `SELECT 1 FROM iam_sessions WHERE token_hash=$1 AND user_id=$2 AND expires_at>clock_timestamp()
- AND last_seen_at>clock_timestamp()-(COALESCE((SELECT idle_timeout_minutes FROM iam_auth_settings WHERE id='default'),30)*interval '1 minute') FOR SHARE`, store.TokenDigest(cookie.Value), a.ID).Scan(&one)
-	} else {
-		err = sql.ErrNoRows
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return &httpx.ReleaseError{Status: 401, Message: "会话已失效，请重新登录"}
-	}
-	if err != nil {
+	if err := token.Recheck(r, tx, a.ID); err != nil {
 		return err
 	}
 	// A single lookup checks only the path environment. A concurrent removal

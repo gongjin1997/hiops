@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 
 	"hiops/internal/app"
 	"hiops/internal/openapi"
@@ -35,6 +38,12 @@ func main() {
 	if conflicts := openapi.SchemaConflicts(openapi.RegisteredFragments()); len(conflicts) > 0 {
 		for _, c := range conflicts {
 			fmt.Fprintln(os.Stderr, "组件重名，内容不同，给其中一个 Go 类型换个名字:", c)
+		}
+		os.Exit(1)
+	}
+	if missing := missingSchemas(doc); len(missing) > 0 {
+		for _, name := range missing {
+			fmt.Fprintln(os.Stderr, "引用了没有登记的组件:", name)
 		}
 		os.Exit(1)
 	}
@@ -72,4 +81,21 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Printf("generated %s (%d paths, %d schemas)\n", *outPath, len(doc.Paths), len(doc.Components.Schemas))
+}
+
+var schemaRef = regexp.MustCompile(`"#/components/schemas/([^"]+)"`)
+
+// missingSchemas 找出被引用、却没有登记的组件。生成的类型里它是个不存在的名字，前端用到时才会报错。
+func missingSchemas(doc openapi.Document) []string {
+	text, err := json.Marshal(doc)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	missing := map[string]bool{}
+	for _, m := range schemaRef.FindAllSubmatch(text, -1) {
+		if name := string(m[1]); doc.Components.Schemas[name] == nil {
+			missing[name] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(missing))
 }

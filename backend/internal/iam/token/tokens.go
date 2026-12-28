@@ -107,6 +107,27 @@ func IsIAMBearerToken(authHeader string) (string, bool) {
 	return "", false
 }
 
+// Recheck 重新核对这个请求带来的令牌或会话还有没有效。等锁、等节点之后用：等的时候它可能已经被撤销。
+// 在事务里调用时锁到提交为止，期间撤不掉。
+func Recheck(r *http.Request, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, user string) error {
+	var valid bool
+	err := sql.ErrNoRows
+	if raw, ok := IsIAMBearerToken(r.Header.Get("Authorization")); ok {
+		err = q.QueryRowContext(r.Context(), `SELECT true FROM iam_tokens WHERE token_hash=$1 AND owner_id=$2 AND owner_type='user'
+ AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`, store.TokenDigest(raw), user).Scan(&valid)
+	} else if cookie, missing := r.Cookie(httpx.SessionCookieName); missing == nil {
+		err = q.QueryRowContext(r.Context(), `SELECT true FROM iam_sessions WHERE token_hash=$1 AND user_id=$2 AND expires_at>clock_timestamp()
+ AND last_seen_at>clock_timestamp()-(coalesce((SELECT idle_timeout_minutes FROM iam_auth_settings WHERE id='default'),30)*interval '1 minute') FOR SHARE`,
+			store.TokenDigest(cookie.Value), user).Scan(&valid)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return httpx.Reject(http.StatusUnauthorized, "会话已失效，请重新登录")
+	}
+	return err
+}
+
 func generateOpaqueToken(prefix string) (raw string, shownPrefix string, digest string, err error) {
 	var b [24]byte
 	if _, err := rand.Read(b[:]); err != nil {

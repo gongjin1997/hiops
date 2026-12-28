@@ -45,7 +45,7 @@ describe('概览', () => {
   const D = N.detail
   it('写明对应的主机、版本和平台装的应用', async () => {
     await mount('src', [...READ, 'cmdb.asset:read'], {
-      '/hosts': list([{ id: 'h1', hostName: 'web-01', address: '10.0.0.1', goNodeId: 'src' }]),
+      '/hosts': list([{ id: 'h1', hostName: 'web-01', address: '10.0.0.1', nodeId: 'src' }]),
       '/nodes/src/runtime': { version: '1.0.1', revision: 'abc1234' },
       '/nodes/src/managed-files': {
         nodeId: 'src',

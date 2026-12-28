@@ -30,8 +30,8 @@ export function Services({ env, host }: { env: string; host: Host }) {
   const perms = usePermissions(env)
   const confirm = useConfirm()
   const canOperate = perms.has('node.agent:write') || perms.has('ops.command:execute')
-  const services = useHostServices(env, !!host.goNodeId)
-  const rows = (services.data ?? []).filter((s) => s.nodeId === host.goNodeId)
+  const services = useHostServices(env, !!host.nodeId)
+  const rows = (services.data ?? []).filter((s) => s.nodeId === host.nodeId)
 
   const run = useAction(
     ({ service, action }: { service: InstalledService; action: ServiceAction }) =>
@@ -116,7 +116,7 @@ export function Services({ env, host }: { env: string; host: Host }) {
       columns={columns}
       data={rows}
       query={services}
-      empty={{ title: host.goNodeId ? SV.empty : SV.emptyNoAgent }}
+      empty={{ title: host.nodeId ? SV.empty : SV.emptyNoAgent }}
     />
   )
 }

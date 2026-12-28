@@ -3,148 +3,121 @@ package region
 import (
 	"context"
 	"database/sql"
-	"hiops/internal/cmdb/masterdata"
-	"maps"
-	"time"
+	"encoding/json"
 
-	"hiops/internal/cmdb/catalog"
+	"github.com/lib/pq"
+
+	"hiops/internal/store"
 )
 
-// place 先确定相容的区域、安全域，再写入编号。预览、手工归类、自动采集共用。
-func (r *RegionRule) place(host catalog.Doc, master masterdata.Data, overwrite bool, now time.Time) (changed bool, skipped []string) {
-	regionID, zoneID := host.Str("region_id"), host.Str("security_zone_id")
-	oldZone := master[masterdata.Zone][zoneID]
-	zone := master[masterdata.Zone][r.TargetSecurityZone]
-	if target := master[masterdata.Region][r.TargetRegion]; target != nil {
-		regionID = target.ID
-	} else if zone != nil && zone.ParentID != "" {
-		regionID = zone.ParentID
-	}
+// place 是一台主机的归属。
+type place struct{ regionID, zoneID, topologyNodeID string }
 
-	// 手工区域不能带入另一区的安全域。手工安全域也不能被单独留在原区域。
-	manual := func(key string) bool { return !overwrite && catalog.IsManualHostField(host, key) }
-	if regionID != host.Str("region_id") && manual("region_id") {
-		skipped = append(skipped, "region_id")
-		regionID = host.Str("region_id")
-	}
-	if zone != nil && (zone.ParentID == "" || zone.ParentID == regionID) {
-		zoneID = zone.ID
-	} else if oldZone != nil && oldZone.ParentID != "" && oldZone.ParentID != regionID {
-		zoneID = ""
-	}
-	if zoneID != host.Str("security_zone_id") && manual("security_zone_id") {
-		skipped = append(skipped, "security_zone_id")
-		zoneID = host.Str("security_zone_id")
-		if oldZone != nil && oldZone.ParentID != "" {
-			regionID = oldZone.ParentID
-		}
-	}
-
-	set := func(field, value string) {
-		if host.Str(field) == value {
-			return
-		}
-		if value == "" {
-			delete(host, field)
-		} else {
-			host[field] = value
-		}
-		catalog.RecordHostFieldSources(host, []string{field}, catalog.FieldSourceCollected, now)
-		changed = true
-	}
-	set("region_id", regionID)
-	set("security_zone_id", zoneID)
-	if node := r.TargetTopologyNode; node != "" && node != host.Str("topology_node") {
-		if manual("topology_node") {
-			skipped = append(skipped, "topology_node")
-		} else {
-			set("topology_node", node)
-		}
-	}
-	return changed, skipped
+// member 是要归类的一台主机。人工定过的归属规则不改。
+type member struct {
+	id, address                    string
+	subject                        subject
+	at                             place
+	locationManual, topologyManual bool
+	ruleID                         string
 }
 
-// ApplyTo 在登记、接入和采集时给主机归类。没有命中规则时什么都不改，返回主机有没有变。
-func ApplyTo(ctx context.Context, tx *sql.Tx, env string, host catalog.Doc, now time.Time) (bool, error) {
-	rules, err := Rules(ctx, tx, env, true)
-	if err != nil || len(rules) == 0 {
-		return false, err
+// moved 是规则让一台主机换了归属。
+type moved struct {
+	member
+	rule *RegionRule
+	to   place
+}
+
+type outcome struct {
+	total, matched int
+	moved          []moved
+}
+
+// target 是按规则算出来的新归属。区域不变时，规则没写安全域就保留原来的。
+func (r *RegionRule) target(m member) place {
+	to := m.at
+	if r.RegionID != "" && !m.locationManual {
+		if to.regionID != r.RegionID {
+			to.zoneID = ""
+		}
+		to.regionID = r.RegionID
+		if r.SecurityZoneID != "" {
+			to.zoneID = r.SecurityZoneID
+		}
 	}
-	rule := Match(rules, ExtractHostMatchInput(host))
-	if rule == nil {
-		return false, nil
+	if r.TopologyNodeID != "" && !m.topologyManual {
+		to.topologyNodeID = r.TopologyNodeID
 	}
-	master, err := masterdata.Load(ctx, tx)
+	return to
+}
+
+// Apply 按规则给主机归类并保存：登记主机、改名、改标签、清空归属、节点上报了新内容以后调用。
+// 没有命中规则的主机不动。
+func Apply(ctx context.Context, tx *sql.Tx, env string, hosts ...string) error {
+	if len(hosts) == 0 {
+		return nil
+	}
+	out, err := classify(ctx, tx, env, hosts)
 	if err != nil {
-		return false, err
+		return err
 	}
-	return rule.Apply(host, master, now), nil
+	return out.apply(ctx, tx)
 }
 
-// Apply 根据已匹配的规则补全归属，保留人工填写的字段。表格导入时共用一份基础数据。
-func (r *RegionRule) Apply(host catalog.Doc, master masterdata.Data, now time.Time) bool {
-	changed, _ := r.place(host, master, false, now)
-	return changed
-}
-
-// ReclassifyHostDiff describes the dry-run or applied change for one host during reclassification.
-type ReclassifyHostDiff struct {
-	HostID              string            `json:"hostId" label:"主机编号"`
-	HostName            string            `json:"hostName" label:"主机名"`
-	Address             string            `json:"address" label:"IP 地址"`
-	MatchedRuleID       string            `json:"matchedRuleId,omitempty" label:"命中规则编号"`
-	MatchedRuleName     string            `json:"matchedRuleName,omitempty" label:"命中规则"`
-	Before              map[string]string `json:"before" label:"原来的归属"`
-	After               map[string]string `json:"after" label:"归类后的归属"`
-	Revision            int               `json:"revision" label:"主机修订号"`
-	SkippedManualFields []string          `json:"skippedManualFields,omitempty" label:"人工填过、保持不变的归属"`
-}
-
-// ReclassifyReport summarizes a region-rule reclassification preview or apply run.
-type ReclassifyReport struct {
-	PreviewID    string               `json:"previewId,omitempty" label:"预览编号" desc:"有变化时返回。确认时原样提交，结果有变化则重新预览"`
-	TotalHosts   int                  `json:"totalHosts" label:"检查的主机数"`
-	MatchedHosts int                  `json:"matchedHosts" label:"命中规则的主机数"`
-	UpdatedHosts int                  `json:"updatedHosts" label:"归属会变的主机数"`
-	Items        []ReclassifyHostDiff `json:"items" required:"true" label:"归属变化的主机"`
-	Names        map[string]string    `json:"names" label:"名称对照" desc:"before 和 after 里的区域、安全域、业务节点标识对应的名称"`
-}
-
-func belongs(host catalog.Doc) map[string]string {
-	return map[string]string{
-		"region_id": host.Str("region_id"), "security_zone_id": host.Str("security_zone_id"), "topology_node": host.Str("topology_node"),
+// classify 只计算并锁住主机，确认预览后才能按同一批结果写入。hosts 为 nil 表示手工重新归类全部主机。
+func classify(ctx context.Context, tx *sql.Tx, env string, hosts []string) (out outcome, err error) {
+	rules, err := Rules(ctx, tx, true)
+	if err != nil || hosts != nil && len(rules) == 0 {
+		return out, err
 	}
-}
-
-// Reclassify 按规则重新归类一批主机。预览和应用走的是同一段计算，传进来的主机不会被改，
-// 归属变了的主机以新的副本返回。
-func Reclassify(hosts []catalog.Doc, rules []RegionRule, master masterdata.Data, includeManual bool, now time.Time) (ReclassifyReport, []catalog.Doc) {
-	report := ReclassifyReport{Items: []ReclassifyHostDiff{}, Names: map[string]string{}}
-	var moved []catalog.Doc
-	for _, original := range hosts {
-		if catalog.IsHostDocRetired(original) {
-			continue
+	members, err := store.Rows(ctx, tx, func(row *sql.Rows, m *member) error {
+		var labels, seen []byte
+		if err := row.Scan(&m.id, &m.subject.name, &m.address, &labels, &seen, &m.at.regionID, &m.at.zoneID, &m.locationManual,
+			&m.at.topologyNodeID, &m.topologyManual, &m.ruleID); err != nil {
+			return err
 		}
-		report.TotalHosts++
-		rule := Match(rules, ExtractHostMatchInput(original))
+		if err := json.Unmarshal(seen, &m.subject.addresses); err != nil {
+			return err
+		}
+		m.subject.addresses = append(m.subject.addresses, m.address)
+		return json.Unmarshal(labels, &m.subject.labels)
+	}, `SELECT h.id,h.name,h.address,h.labels,coalesce((SELECT jsonb_path_query_array(p.interfaces,'$[*].addresses[*]')
+  FROM node_agents n JOIN node_reports p ON p.node_id=n.id WHERE n.environment_id=$1 AND n.host_asset_id=h.id AND n.retired_at IS NULL),'[]'),
+ coalesce(h.region_id,''),coalesce(h.zone_id,''),h.location_manual,coalesce(h.topology_node_id,''),h.topology_manual,coalesce(h.rule_id,'')
+ FROM cmdb_hosts h WHERE h.lifecycle<>'retired' AND h.deleted_at IS NULL AND ($2::text[] IS NULL OR h.id=ANY($2)) ORDER BY h.id FOR UPDATE OF h`, env, pq.Array(hosts))
+	if err != nil {
+		return out, err
+	}
+	out.total = len(members)
+	for _, m := range members {
+		rule := match(rules, m.subject)
 		if rule == nil {
 			continue
 		}
-		report.MatchedHosts++
-		host := maps.Clone(original)
-		if sources, ok := host[catalog.FieldSourcesKey].(map[string]any); ok {
-			host[catalog.FieldSourcesKey] = maps.Clone(sources)
+		out.matched++
+		to := rule.target(m)
+		if to != m.at || hosts != nil && rule.ID != m.ruleID {
+			out.moved = append(out.moved, moved{m, rule, to})
 		}
-		changed, skipped := rule.place(host, master, includeManual, now)
-		if !changed {
-			continue
-		}
-		report.Items = append(report.Items, ReclassifyHostDiff{
-			HostID: host.Str("id"), HostName: host.Str("host_name"), Address: host.Str("host_innerip"), Revision: catalog.HostRevision(original),
-			MatchedRuleID: rule.ID, MatchedRuleName: rule.Name, SkippedManualFields: skipped, Before: belongs(original), After: belongs(host),
-		})
-		moved = append(moved, host)
 	}
-	report.UpdatedHosts = len(moved)
-	return report, moved
+	return out, nil
+}
+
+func (out outcome) apply(ctx context.Context, tx *sql.Tx) error {
+	if len(out.moved) == 0 {
+		return nil
+	}
+	rows := make([][5]string, len(out.moved))
+	for i, m := range out.moved {
+		rows[i] = [5]string{m.id, m.to.regionID, m.to.zoneID, m.to.topologyNodeID, m.rule.ID}
+	}
+	data, err := json.Marshal(rows)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE cmdb_hosts AS h
+ SET region_id=nullif(v->>1,''), zone_id=nullif(v->>2,''), topology_node_id=nullif(v->>3,''), rule_id=v->>4
+ FROM jsonb_array_elements($1) AS v WHERE h.id=v->>0`, data)
+	return err
 }

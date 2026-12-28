@@ -6,7 +6,8 @@ import { TestShell } from '@/testing/shell'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
-import { evidence, summarize, type HomeHost, type HomeIncident } from '@/lib/overview/health'
+import type { HostAssetView } from '@/api/schema'
+import { evidence, summarize, type HomeIncident } from '@/lib/overview/health'
 import {
   inProgress,
   projectStageProgress,
@@ -16,14 +17,17 @@ import {
 import { HomePage } from '../pages/HomePage'
 import { Component } from '../routes'
 
-const host = (id: string, online: boolean): HomeHost => ({
+const host = (id: string, online: boolean): HostAssetView => ({
+  labels: {},
+  locationManual: false,
+  topologyManual: false,
+  revision: 1,
   id,
   hostName: id,
   address: '192.0.2.1',
   lifecycleStatus: 'active',
-  channelType: 'agent',
-  goNodeId: id,
-  goNodeOnline: online,
+  nodeId: id,
+  nodeOnline: online,
 })
 const incident = (sourceId: string, state: string, sourceResolvedAt?: string): HomeIncident => ({
   id: 1,
@@ -104,7 +108,7 @@ it('在线、有告警、失联和未接入分别判定', () => {
     incident('online', 'closed'),
     incident('resolved', 'closed', '2026-12-12T00:00:00Z'),
   ])
-  const plain = { ...host('plain', false), goNodeId: undefined, channelType: 'none' }
+  const plain = { ...host('plain', false), nodeId: undefined }
   const data = summarize(
     [host('lost', false), host('down', false), host('online', true), host('resolved', true), plain],
     classify,

@@ -13,7 +13,6 @@ import {
   Network,
   Package,
   Server,
-  Shapes,
   Shield,
   Unplug,
 } from 'lucide-react'
@@ -47,7 +46,6 @@ const kinds = {
   // 定义
   process: { icon: Activity, hue: 'olive' },
   group: { icon: Filter, hue: 'plum' },
-  model: { icon: Shapes, hue: 'violet' },
   service: { icon: Package, hue: 'ochre' },
   link: { icon: Network, hue: 'slate' },
   other: { icon: CircleDashed },

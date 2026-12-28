@@ -1,30 +1,43 @@
-// 主机、动态分组和选中分组的成员各用一份缓存。
+// 本环境的主机和动态分组各只有这一份查询：资产管理、选主机、总览、采集、部署参数共用同一个缓存。
 import { useQuery } from '@tanstack/react-query'
-import type { CMDBDynamicGroupList, CMDBGroupMembers } from '@/api/schema'
+import type {
+  CMDBDynamicGroup,
+  CMDBDynamicGroupList,
+  CMDBGroupMembers,
+  HostAssetView,
+  HostList,
+} from '@/api/schema'
 import { envApi } from '@/lib/env'
-import { api, enc, itemsOf } from '@/lib/request/client'
+import { api, enc } from '@/lib/request/client'
 
-export const hostListKey = (env: string) => [env, 'assets', 'hosts'] as const
+export type Host = HostAssetView
+export type DynamicGroup = CMDBDynamicGroup
 
-export function hostListQuery<T>(env: string) {
-  return {
+export const assetKey = (env: string) => [env, 'assets'] as const
+
+export const hostListKey = (env: string) => [...assetKey(env), 'hosts'] as const
+
+export const useHosts = (env: string, enabled = true) =>
+  useQuery({
     queryKey: hostListKey(env),
-    queryFn: ({ signal }: { signal: AbortSignal }) =>
-      api.get<{ items: T[] | null; total: number }>(envApi(env, '/hosts'), { signal }),
+    queryFn: async ({ signal }) => {
+      const { items } = await api.get<HostList>(envApi(env, '/hosts'), { signal })
+      if (!Array.isArray(items)) throw new TypeError('HostList.items')
+      return items
+    },
+    enabled: enabled && !!env,
     staleTime: 15_000,
-  }
-}
+  })
 
-export const groupListKey = (env: string) => [env, 'assets', 'dynamic-groups'] as const
+export const groupListKey = (env: string) => [...assetKey(env), 'dynamic-groups'] as const
 
+/** 列表只取分组和数量。 */
 export const useDynamicGroups = (env: string) =>
   useQuery({
     queryKey: groupListKey(env),
-    queryFn: ({ signal }) =>
-      api.get<CMDBDynamicGroupList>(envApi(env, '/cmdb/dynamic-groups'), { signal }),
-    select: (d) => itemsOf(d),
+    queryFn: async ({ signal }) =>
+      (await api.get<CMDBDynamicGroupList>(envApi(env, '/cmdb/dynamic-groups'), { signal })).items,
     staleTime: 15_000,
-    retry: false,
   })
 
 /** 仅展开选中的分组，切换期间不复用上一组的主机。 */

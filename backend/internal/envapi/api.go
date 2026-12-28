@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -77,6 +78,26 @@ type Scope struct {
 type Blocked struct{ Gate, Code, Message string }
 
 func (e Blocked) Error() string { return e.Message }
+
+// Use 是还用着一条记录的一类东西。Text 是说法，里面的 %d 是数量。
+type Use struct {
+	N    int
+	Text string
+}
+
+// InUse 在还有东西用着 name 时返回 Blocked，把它们都写明。
+func InUse(gate, name string, uses ...Use) error {
+	var parts []string
+	for _, use := range uses {
+		if use.N > 0 {
+			parts = append(parts, fmt.Sprintf(use.Text, use.N))
+		}
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return Blocked{Gate: gate, Code: "in_use", Message: "“" + name + "”还有" + strings.Join(parts, "、") + "，不能删除"}
+}
 
 // Write 在一个事务里执行 change 并提交。change 返回的错误对应到响应：字段错误 422，Blocked 409，
 // 业务拒绝按它自己的状态码，sql.ErrNoRows 404（用 missing 做说明）。返回 false 时响应已经写好，数据没有变。

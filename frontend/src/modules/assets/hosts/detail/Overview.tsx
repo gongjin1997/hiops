@@ -21,12 +21,7 @@ import { formatMemoryBytes } from '../../util'
 import { AgentPanel } from './AgentPanel'
 
 const O = msg.assets.hostDetail.overview
-
-/** 这个字段是谁写的：手工填的不会被规则和采集覆盖，要让人看得出来。 */
-function sourceOf(host: Host, key: string): string | undefined {
-  const entry = host.fieldSources?.[key]
-  return entry && O.sources[entry.source]
-}
+const P = msg.assets.places
 
 export function Overview({
   env,
@@ -38,11 +33,13 @@ export function Overview({
   /** 业务节点是业务、集群还是模块 */
   nodeKind: Kind
 }) {
-  const labels = Object.entries(host.labels ?? {}).sort(([a], [b]) => a.localeCompare(b))
+  const labels = Object.entries(host.labels).sort(([a], [b]) => a.localeCompare(b))
   const disks = host.disks ?? []
   const total = disks.reduce((n, d) => n + d.totalBytes, 0)
   const free = disks.reduce((n, d) => n + d.freeBytes, 0)
-  const measured = !!(host.cpu || host.memoryBytes || total || host.diskBytes)
+  // 归属是谁定的：人工定的不会被区域规则改掉，要让人看得出来
+  const placedBy = (manual: boolean) =>
+    manual ? O.manual : host.ruleName && O.byRule(host.ruleName)
   return (
     <PaneSection>
       {host.lifecycleStatus === 'retired' && (
@@ -55,14 +52,9 @@ export function Overview({
           )}
         </Notice>
       )}
-      {measured ? (
-        <StatRow bare>
-          <StatTile
-            label={O.cpu}
-            value={host.cpu || msg.common.empty}
-            unit={O.coreUnit}
-            sub={host.arch}
-          />
+      {host.cpu ? (
+        <StatRow>
+          <StatTile label={O.cpu} value={host.cpu} unit={O.coreUnit} sub={host.arch} />
           <StatTile
             label={O.memory}
             value={formatMemoryBytes(host.memoryBytes) || msg.common.empty}
@@ -82,28 +74,28 @@ export function Overview({
         columns={3}
         items={[
           {
-            label: O.node,
-            value: host.topologyNodeId ? (
+            label: P.node,
+            value: host.topologyNodeId && (
               <KindName
                 kind={nodeKind}
                 to={envHref(env, `assets/topology?node=${encodeURIComponent(host.topologyNodeId)}`)}
               >
                 {host.topologyNodeName}
               </KindName>
-            ) : undefined,
-            hint: sourceOf(host, 'topology_node'),
+            ),
+            hint: host.topologyNodeId && placedBy(host.topologyManual),
           },
           {
-            label: O.region,
+            label: P.region,
             value: host.regionName && <KindName kind="region">{host.regionName}</KindName>,
-            hint: sourceOf(host, 'region_id'),
+            hint: host.regionId && placedBy(host.locationManual),
           },
           {
-            label: O.zone,
+            label: P.zone,
             value: host.securityZoneName && (
               <KindName kind="zone">{host.securityZoneName}</KindName>
             ),
-            hint: sourceOf(host, 'security_zone_id'),
+            hint: host.securityZoneId && placedBy(host.locationManual),
           },
           { label: O.os, value: host.osInfo },
           {
@@ -113,7 +105,7 @@ export function Overview({
               <span className="flex flex-wrap gap-1">
                 {labels.map(([k, v]) => (
                   <Tag key={k}>
-                    {k}={String(v)}
+                    {k}={v}
                   </Tag>
                 ))}
               </span>

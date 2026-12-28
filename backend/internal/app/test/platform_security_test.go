@@ -405,7 +405,7 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 			t.Fatalf("POST %s: Cache-Control=%q want=no-store", tc.suffix, rec.Header().Get("Cache-Control"))
 		}
 	}
-	invBody := `{"hostname":"prefix-node-01","os":"linux","arch":"amd64","cpuCount":2}`
+	invBody := `{"os":"linux","arch":"amd64","cpuCount":2}`
 	if rec := callAgent(http.MethodPost, agentAPIPrefix+"/inventory", invBody); rec.Code != http.StatusOK {
 		t.Fatalf("POST /inventory: status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -470,8 +470,8 @@ func TestRestartKeepsDataAndFrozenRows(t *testing.T) {
 	}
 }
 
-// A new installation holds only what it needs to be used: the administrator,
-// one environment and the built-in host catalog.
+// A new installation holds only what it needs to be used: the administrator
+// and one environment.
 func TestFreshInstallRowsPostgres(t *testing.T) {
 	db := environmentTestDB(t)
 	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword})
@@ -506,8 +506,7 @@ func TestFreshInstallRowsPostgres(t *testing.T) {
 		}
 	}
 	want := []string{
-		"audit_platform_logs",
-		"env_environments", "env_storages",
+		"audit_platform_logs", "env_environments", "env_storages",
 		"iam_auth_settings", "iam_memberships", "iam_users", "schema_version",
 	}
 	if !slices.Equal(filled, want) {

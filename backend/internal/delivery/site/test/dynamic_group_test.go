@@ -28,19 +28,19 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 	addHost := func(name, address string) string {
 		t.Helper()
 		var v host.HostAssetView
-		h.API(http.MethodPost, env+"/hosts", map[string]any{"hostName": name, "address": address}, http.StatusCreated, &v)
+		h.API(http.MethodPost, env+"/hosts", map[string]any{"hostName": name, "address": address, "lifecycleStatus": "active"}, http.StatusCreated, &v)
 		return v.ID
 	}
 	addHost("auth-1", "192.0.2.41")
 	second := addHost("auth-2", "192.0.2.42")
 	addHost("other-1", "192.0.2.43")
-	var group definition.CMDBDynamicGroupResult
+	var group definition.CMDBDynamicGroup
 	h.API(http.MethodPost, env+"/cmdb/dynamic-groups", map[string]any{
 		"name": "认证主机", "conditions": []map[string]any{{"field": "hostName", "op": "contains", "value": "auth-"}},
 	}, http.StatusCreated, &group)
 	// Malformed, unrelated definitions must neither block this plan nor select every host.
-	if _, err := h.EnvDB().Exec(`INSERT INTO cmdb_dynamic_groups(id,app_id,name,conditions,updated_by)
- VALUES('unused',$1,'未使用的分组','[{"field":"topologyNode","op":"equals","value":"missing"}]','op')`, h.EnvID); err != nil {
+	if _, err := h.EnvDB().Exec(`INSERT INTO cmdb_dynamic_groups(id,name,conditions,updated_by)
+ VALUES('unused','未使用的分组','[{"field":"topologyNode","op":"equals","value":"missing"}]','op')`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -67,7 +67,7 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 	if !slices.Equal(binding.Hosts, []string{"other-1", "auth-1"}) || !slices.Equal(binding.GroupHosts, []string{"auth-1", "auth-2"}) || !slices.Equal(generated, []string{"other-1", "auth-1", "auth-2"}) {
 		t.Fatalf("plan %+v generated %v", binding, generated)
 	}
-	h.API(http.MethodPut, env+"/hosts/"+second+"/lifecycle", map[string]any{"revision": 1, "status": "retired"}, http.StatusOK, nil)
+	h.API(http.MethodPost, env+"/hosts/batch-lifecycle", map[string]any{"ids": []string{second}, "status": "retired"}, http.StatusOK, nil)
 	if _, generated = plan(); !slices.Equal(generated, []string{"other-1", "auth-1"}) {
 		t.Fatalf("a retired host stays in the plan: %v", generated)
 	}
@@ -111,7 +111,7 @@ func TestSitePlanConcurrentGroupDeletePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	svc := *h.Server.SiteService()
 	path := "/api/v1/environments/" + h.EnvID + "/cmdb/dynamic-groups"
-	var group definition.CMDBDynamicGroupResult
+	var group definition.CMDBDynamicGroup
 	h.API(http.MethodPost, path, map[string]any{"name": "暂无匹配", "conditions": []any{}}, http.StatusCreated, &group)
 	req := sitePlanInput("race")
 	req.Bindings[0].DynamicGroupID = group.ID

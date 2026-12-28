@@ -229,8 +229,14 @@ function mount(opts: Options = {}) {
     if (url.pathname.endsWith('/hosts'))
       return Response.json({
         items: [
-          { id: 'id', hostName: 'demo', channelType: 'agent', goNodeOnline: true },
-          { id: 'down', hostName: 'down', channelType: 'agent', goNodeOnline: false },
+          { id: 'id', hostName: 'demo', nodeId: 'n1', nodeOnline: true, lifecycleStatus: 'active' },
+          {
+            id: 'down',
+            hostName: 'down',
+            nodeId: 'n2',
+            nodeOnline: false,
+            lifecycleStatus: 'active',
+          },
         ],
       })
     if (input.includes('/directories')) {

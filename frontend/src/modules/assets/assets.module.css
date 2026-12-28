@@ -2,10 +2,6 @@
 .hintPad {
   padding: 0 1.25rem 0.75rem;
 }
-/* 名称按钮默认可折行。巡检表单行展示，完整名称可从标题和详情查看。 */
-.inspectionHost > button {
-  max-width: 100%;
-}
 .hexBody {
   padding: 1.25rem;
   display: flex;

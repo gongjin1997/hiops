@@ -1,67 +1,54 @@
-// 业务拓扑、基础数据、区域规则（backend/internal/cmdb/topology、region，backend/internal/configcenter）。
+// 业务拓扑、区域规则（backend/internal/cmdb/topology、region）。
 import { useQuery } from '@tanstack/react-query'
 import type {
-  CMDBTopologyNodeResult,
-  CMDBTopologyUpdateRequest,
-  CMDBTopologyPage,
-  ReclassifyHostDiff,
+  CMDBTopologyNode,
+  CMDBTopologyNodeInput,
+  CMDBTopologyNodeList,
+  CMDBTopologyNodeUpdate,
   ReclassifyReport,
+  ReclassifyRequest,
   RegionRule,
   RegionRuleInput,
+  RegionRuleList,
 } from '@/api/schema'
 import { envApi } from '@/lib/env'
-import { api, enc, itemsOf } from '@/lib/request/client'
-import { loadTreePages } from '@/lib/query/tree'
-import M from '../treeMessages.json'
+import { api, enc } from '@/lib/request/client'
 import { assetKeys } from './keys'
 
-export type TopologyNode = CMDBTopologyNodeResult
-export type TopologyNodeInput = Pick<TopologyNode, 'name' | 'parentId' | 'level' | 'description'>
+export type TopologyNode = CMDBTopologyNode
+export type TopologyNodeInput = Required<CMDBTopologyNodeInput>
+export type { RegionRule }
 
-export const useTopology = (env: string, enabled = true) =>
+/** 整棵树一次读完。 */
+export const useTopology = (env: string) =>
   useQuery({
     queryKey: assetKeys.topology(env),
-    enabled,
-    queryFn: ({ signal }) =>
-      loadTreePages<TopologyNode>(M.changed, (cursor) =>
-        api.get<CMDBTopologyPage>(envApi(env, '/cmdb/topology'), {
-          signal,
-          query: { cursor, limit: 200 },
-        }),
-      ),
-    select: (d) => itemsOf(d),
+    queryFn: async ({ signal }) =>
+      (await api.get<CMDBTopologyNodeList>(envApi(env, '/cmdb/topology'), { signal })).items,
     staleTime: 60_000,
   })
 
-export const createTopologyNode = (env: string, body: TopologyNodeInput) =>
-  api.post<CMDBTopologyNodeResult>(envApi(env, '/cmdb/topology'), body)
-
-/** 一次改名称、上级、层级和说明；expectedName 是打开时看到的名称，已经被别人改了就不保存。 */
-export const updateTopologyNode = (
+export const saveTopologyNode = (
   env: string,
-  id: string,
-  expectedName: string,
+  record: TopologyNode | undefined,
   body: TopologyNodeInput,
 ) =>
-  api.put<TopologyNode>(envApi(env, `/cmdb/topology/${enc(id)}`), {
-    ...body,
-    expectedName,
-  } satisfies CMDBTopologyUpdateRequest)
+  record
+    ? api.put<TopologyNode>(envApi(env, `/cmdb/topology/${enc(record.id)}`), {
+        ...body,
+        expectedUpdatedAt: record.updatedAt,
+      } satisfies CMDBTopologyNodeUpdate)
+    : api.post<TopologyNode>(envApi(env, '/cmdb/topology'), body)
 
-/** 删除业务拓扑节点：服务端在锁内核对子节点、主机、分组和规则引用，有的话 409 说明原因。 */
+/** 还有下级、主机、规则或分组用着时服务端返回 409，写明是哪些。 */
 export const deleteTopologyNode = (env: string, id: string) =>
-  api.delete<{ deleted: boolean; id: string }>(envApi(env, `/cmdb/topology/${enc(id)}`))
-
-export type { MasterDataItem } from '@/api/schema'
-export { useMasterData } from '@/lib/query/config'
-
-export type { RegionRule, ReclassifyHostDiff as ReclassifyItem }
+  api.delete<unknown>(envApi(env, `/cmdb/topology/${enc(id)}`))
 
 export const useRegionRules = (env: string) =>
   useQuery({
     queryKey: assetKeys.regionRules(env),
-    queryFn: () => api.get<{ items: RegionRule[] }>(envApi(env, '/region-rules')),
-    select: (d) => itemsOf(d),
+    queryFn: async ({ signal }) =>
+      (await api.get<RegionRuleList>(envApi(env, '/region-rules'), { signal })).items,
   })
 
 export const saveRegionRule = (env: string, id: string | undefined, body: RegionRuleInput) =>
@@ -72,6 +59,9 @@ export const saveRegionRule = (env: string, id: string | undefined, body: Region
 export const deleteRegionRule = (env: string, id: string) =>
   api.delete<unknown>(envApi(env, `/region-rules/${enc(id)}`))
 
-// 不带编号时只能预览，确认时交回展示过的编号。
 export const reclassify = (env: string, previewId?: string) =>
-  api.post<ReclassifyReport>(envApi(env, '/region-rules/reclassify'), { previewId })
+  previewId === undefined
+    ? api.post<ReclassifyReport>(envApi(env, '/region-rules/reclassify/preview'), {})
+    : api.post<ReclassifyReport>(envApi(env, '/region-rules/reclassify/apply'), {
+        previewId,
+      } satisfies ReclassifyRequest)

@@ -697,7 +697,7 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
 			base := "/api/v1/environments/" + h.EnvID
 			add := func(name, address string) {
 				t.Helper()
-				h.API("POST", base+"/hosts", map[string]string{"hostName": name, "address": address}, 201, nil)
+				h.API("POST", base+"/hosts", map[string]string{"hostName": name, "address": address, "lifecycleStatus": "active"}, 201, nil)
 			}
 			add("aux-group-1", "192.0.2.40")
 			var group struct{ ID string }

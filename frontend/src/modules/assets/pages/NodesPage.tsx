@@ -19,13 +19,12 @@ import {
   Toolbar,
   type ToolbarProps,
 } from '@/kit'
-import { useNavigation } from '@/lib/auth'
+import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { useListState, localPage } from '@/lib/list'
 import { enc } from '@/lib/request/client'
 import { useNavigate, useSearchParams } from '@/lib/router'
 import { statusOptions } from '@/lib/status'
-import { canInspect } from '../access'
 import { type AgentNode, agentStatus, useAgentNodes } from '../api'
 import { NodeHexView } from '../nodes/NodeHexView'
 import { useAgentActions } from '../nodes/useAgentActions'
@@ -43,7 +42,7 @@ export function NodesPage() {
 
 function NodeList({ env }: { env: string }) {
   const navigate = useNavigate()
-  const nav = useNavigation(env)
+  const can = usePermissions(env)
   const list = useListState({ filterKeys: ['status'] })
   const [params, setParams] = useSearchParams()
   const nodes = useAgentNodes(env)
@@ -157,12 +156,12 @@ function NodeList({ env }: { env: string }) {
     ),
     actions: (
       <>
-        {canInspect(nav.data, env) && (
+        {can.has('node.inspect:execute') && (
           <Button
             variant="outline"
             onClick={() => navigate(envHref(env, 'assets/nodes/inspection'))}
           >
-            {N.pages.inspection}
+            {N.inspection.title}
           </Button>
         )}
         {actions.canWrite && (

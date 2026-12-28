@@ -14,7 +14,6 @@ import {
   Input,
   Loading,
   Notice,
-  SectionTitle,
   Select,
   Tag,
   Textarea,
@@ -27,14 +26,13 @@ import {
   saveDynamicGroup,
   useGroupPreview,
 } from '../api'
+import { labelOptions } from '@/lib/status'
 import { type Choices, cleanCondition, conditionReady } from './conditions'
 
 const G = msg.assets.groups
 const MAX = 10
+const PREVIEW = 20
 const blank: GroupCondition = { field: 'hostName', op: 'contains', value: '' }
-
-const optionsOf = <V extends string>(labels: Record<V, string>) =>
-  Object.entries(labels).map(([value, label]) => ({ value: value as V, label: String(label) }))
 
 export function GroupEditor({
   env,
@@ -56,7 +54,7 @@ export function GroupEditor({
   const conditions = (Form.useWatch('conditions', form) ?? initial.conditions) as GroupCondition[]
   return (
     <FormEditor
-      title={record ? G.editTitle : G.addTitle}
+      title={record ? G.editTitle : G.add}
       size={720}
       form={form}
       initial={initial}
@@ -71,18 +69,17 @@ export function GroupEditor({
         })
       }
     >
-      <FormSection topic="basic">{msg.common.basicInfo}</FormSection>
       <Form.Item
         name="name"
         label={G.name}
         rules={[{ required: true, whitespace: true, message: G.required }]}
       >
-        <Input autoFocus={!record} />
+        <Input autoFocus={!record} maxLength={128} />
       </Form.Item>
       <Form.Item name="description" label={G.description}>
-        <Textarea rows={2} />
+        <Textarea rows={2} maxLength={500} />
       </Form.Item>
-      <FormSection topic="condition">{G.conditions}</FormSection>
+      <FormSection>{G.conditions}</FormSection>
       <p className="mb-3 text-13 text-muted-foreground">{G.conditionsHelp}</p>
       <Form.List name="conditions">
         {(rows, { add, remove }, { errors }) => (
@@ -146,7 +143,7 @@ function ConditionRow({
       <div className="col-span-4 min-w-0 max-md:col-span-7">
         <Form.Item name={[at, 'field']} label={G.field}>
           <Select
-            options={optionsOf(G.fields)}
+            options={labelOptions(G.fields)}
             // 换字段以后原来的值没有意义；能选的字段默认用“是”，要填的默认用“包含”
             onChange={(next) =>
               set({
@@ -171,7 +168,7 @@ function ConditionRow({
       )}
       <div className="col-span-2 min-w-0 max-md:col-span-5">
         <Form.Item name={[at, 'op']} label={G.op}>
-          <Select options={optionsOf(G.ops).filter((o) => !options || o.value !== 'contains')} />
+          <Select options={labelOptions(G.ops).filter((o) => !options || o.value !== 'contains')} />
         </Form.Item>
       </div>
       <div
@@ -210,18 +207,17 @@ function Preview({ env, conditions }: { env: string; conditions: GroupCondition[
   const ready = conditions.every(conditionReady)
   const settled = useSettled(ready ? conditions.map(cleanCondition) : null)
   const preview = useGroupPreview(env, settled)
-  const items = preview.data?.items ?? []
+  const items = preview.data ?? []
   return (
     <section
       aria-label={G.preview}
       aria-live="polite"
-      className="mt-6 flex flex-col gap-3 rounded-lg border bg-well p-4"
+      className="mt-6 flex flex-col gap-3 rounded-lg border bg-muted/40 p-4"
     >
-      <SectionTitle
-        extra={ready && preview.data && <Hint>{G.previewCount(preview.data.total)}</Hint>}
-      >
-        {G.preview}
-      </SectionTitle>
+      <div className="flex items-baseline gap-2">
+        <h4 className="text-15 font-semibold">{G.preview}</h4>
+        {ready && preview.data && <Hint>{G.matched(items.length)}</Hint>}
+      </div>
       {!ready ? (
         <Hint>{G.previewWait}</Hint>
       ) : preview.error ? (
@@ -232,12 +228,10 @@ function Preview({ env, conditions }: { env: string; conditions: GroupCondition[
         <Hint>{G.previewEmpty}</Hint>
       ) : (
         <div className="flex flex-wrap items-center gap-1.5">
-          {items.map((h) => (
+          {items.slice(0, PREVIEW).map((h) => (
             <Tag key={h.id}>{h.hostName}</Tag>
           ))}
-          {preview.data.total > items.length && (
-            <Hint>{G.previewMore(preview.data.total - items.length)}</Hint>
-          )}
+          {items.length > PREVIEW && <Hint>{G.previewMore(items.length - PREVIEW)}</Hint>}
         </div>
       )}
     </section>

@@ -1,9 +1,10 @@
 // 动态分组的条件：怎么写成一句话，每个字段的值从哪里选。
+import type { MasterDataItem } from '@/api/schema'
 import { msg } from '@/i18n'
 import type { Kind } from '@/lib/kind'
-import { labelOf, statusOptions } from '@/lib/status'
-import type { GroupCondition, MasterDataItem, TopologyNode } from '../api'
-import { masterPlaces, type Place, topologyPlaces } from '../places'
+import { labelOf, labelOptions, statusOptions } from '@/lib/status'
+import type { GroupCondition, TopologyNode } from '../api'
+import { type Place, regionPlaces, topologyPlaces, zonePlaces } from '../places'
 
 const G = msg.assets.groups
 
@@ -15,7 +16,7 @@ const kinds: Partial<Record<ConditionField, Kind>> = {
   region: 'region',
   securityZone: 'zone',
   topologyNode: 'module',
-  channelType: 'agent',
+  access: 'agent',
 }
 export const conditionKind = (field: ConditionField): Kind => kinds[field] ?? 'other'
 
@@ -27,11 +28,11 @@ export function conditionChoices(
   topology: TopologyNode[] | undefined,
 ): Choices {
   return {
-    region: masterPlaces(master, 'region'),
-    securityZone: masterPlaces(master, 'security_domain'),
+    region: regionPlaces(master),
+    securityZone: zonePlaces(master),
     topologyNode: topologyPlaces(topology),
     lifecycleStatus: statusOptions('hostLifecycle').filter((o) => o.value !== 'retired'),
-    channelType: Object.entries(msg.assets.channel).map(([value, label]) => ({ value, label })),
+    access: labelOptions(msg.assets.access),
   }
 }
 

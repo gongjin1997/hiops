@@ -12,7 +12,7 @@ import { ConfirmProvider } from '@/kit'
 
 const main = { id: 'a', name: '甲环境', class: 'production', role: 'viewer' }
 const other = { id: 'b', name: '乙环境', class: 'development', role: 'viewer' }
-const empty = () => Response.json({ items: [], total: 0 })
+const empty = () => Response.json({ items: [] })
 const action = () => screen.queryByRole('button', { name: '切换环境' })
 
 function mount({
@@ -119,7 +119,7 @@ it('只剩当前环境时撤掉入口，授权范围缺少当前环境也不列�
 
 it.each([
   ['?q=no', '未找到匹配的主机'],
-  ['?node=biz%3Ap&treeEnv=a', '这个节点下还没有主机'],
+  ['?node=p&treeEnv=a', '这个节点下还没有主机'],
   ['?tree=resource&treeEnv=a', '没有权限查看'],
 ])('局部结果 %s 不展示全环境空态', async (query, title) => {
   mount({ query })
@@ -147,8 +147,8 @@ it('主机请求被拒绝时显示权限提示', async () => {
 
 it.each([
   () => Response.json({ error: { code: 'ERROR', message: '暂不可用' } }, { status: 400 }),
-  () => Response.json({ items: [], total: 3 }),
-  () => Response.json({ total: 0 }),
+  () => Response.json({ items: null }),
+  () => Response.json({}),
 ])('读取失败或响应不完整时可重试，成功后才显示空态', async (failure) => {
   const hosts = vi.fn(empty).mockImplementationOnce(failure)
   mount({ hosts })

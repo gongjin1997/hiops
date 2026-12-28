@@ -1,4 +1,5 @@
 // 主机详情：hiops-agent 按权限显示，无效分区不发请求，各分区的空状态
+import { hostOf } from '@/testing/hosts'
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
@@ -9,16 +10,12 @@ import { Component } from '../../routes'
 const D = msg.assets.hostDetail
 const P = D.agent
 const READ = ['cmdb.asset:read']
-const host = {
-  id: 'h1',
+const host = hostOf('h1', {
   hostName: 'api_01',
   address: '192.0.2.11',
-  revision: 1,
-  channelType: 'agent',
-  goNodeId: 'n1',
-  goNodeOnline: true,
-  lifecycleStatus: 'active',
-}
+  nodeId: 'n1',
+  nodeOnline: true,
+})
 const mount = (at: string, perms = READ, routes = {}) =>
   mountEnv({
     page: Component,
@@ -65,6 +62,13 @@ it('没有节点权限时不去读节点，在不在线看主机资料，也没�
   expect(screen.queryByRole('button', { name: P.rotate })).toBeNull()
 })
 
+it('没有节点权限时，停用状态优先于最后一次心跳', async () => {
+  const { reads } = mount('overview', READ, { '/hosts/h1': { ...host, nodeDisabled: true } })
+  await panel()
+  expect(screen.getAllByText(statusOf('agent', 'disabled').label)).toHaveLength(2)
+  expect(reads('/nodes')).toBe(0)
+})
+
 it('节点名称点进节点详情；能管理节点时可以轮换凭据', async () => {
   const { at } = mount('overview', [...READ, 'node.agent:read', 'node.agent:write'])
   expect(await screen.findByRole('button', { name: P.rotate })).toBeTruthy()
@@ -73,11 +77,11 @@ it('节点名称点进节点详情；能管理节点时可以轮换凭据', asyn
 })
 
 it('没接入的主机写明并给接入入口；退役的不给', async () => {
-  const bare = { ...host, goNodeId: undefined, goNodeOnline: false }
+  const bare = { ...host, nodeId: undefined, nodeOnline: false }
   const perms = [...READ, 'node.agent:read', 'node.agent:write']
   mount('overview', perms, { '/hosts/h1': bare })
   expect(await screen.findByRole('button', { name: P.enroll })).toBeTruthy()
-  expect(screen.getByText(P.notEnrolled)).toBeTruthy()
+  expect(screen.getAllByText(msg.assets.access.none)).toHaveLength(2)
   cleanup()
   mount('overview', perms, { '/hosts/h1': { ...bare, lifecycleStatus: 'retired' } })
   await panel()
@@ -110,16 +114,16 @@ it('主机不存在、分区写错时说明，不显示空页面', async () => {
 })
 
 it('变更历史按主机读取，新的在前，写明谁改了什么', async () => {
-  const entry = (seq: number, from: string, to: string) => ({
-    seq,
+  const entry = (id: number, from: string, to: string) => ({
+    id,
     at: '2026-10-01T08:00:00Z',
-    actorDisplayName: '管理员',
+    actorName: '管理员',
     action: 'cmdb.host.update',
     changes: { 地址: { from, to } },
   })
   const { calls } = mount('history', READ, {
     '/hosts/h1/history': {
-      items: [entry(1, '192.0.2.9', '192.0.2.10'), entry(2, '', '192.0.2.11')],
+      items: [entry(2, '', '192.0.2.11'), entry(1, '192.0.2.9', '192.0.2.10')],
     },
   })
   const rows = await screen.findAllByRole('row', { name: /管理员/ })

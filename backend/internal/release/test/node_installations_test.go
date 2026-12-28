@@ -41,8 +41,8 @@ func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
 		}
 	}
 
-	_, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,disabled_at)
- SELECT n,'main',n,'192.0.2.1','test-'||n,CASE WHEN n='disabled' THEN now() END
+	_, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,disabled_at,host_asset_id)
+ SELECT n,'main',n,'192.0.2.1','test-'||n,CASE WHEN n='disabled' THEN now() END,CASE WHEN n='restored' THEN 'm' ELSE '' END
  FROM unnest(ARRAY['restored','unconfirmed','missing','wrong','disabled','old','failed','stale']) n;
  INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
  artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,package_format,requested_by)
@@ -69,8 +69,8 @@ func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.Exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES
- ('cmdb_host_t','m','{"id":"m","go_node_id":"restored","lifecycle_status":"maintenance"}')`); err != nil {
+	if _, err := env.Exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES
+ ('m','restored','192.0.2.1','maintenance')`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,retired_at)

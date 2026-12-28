@@ -54,7 +54,6 @@ HEAVY_PACKAGE_PRIORITY = {
     "hiops/internal/delivery/version/test": 5,
     "hiops/internal/app": 6,
     "hiops/internal/configcenter/test": 7,
-    "hiops/internal/cmdb/catalog/test": 8,
     "hiops/internal/observe/test": 9,
     "hiops/internal/gateway/test": 10,
     "hiops/internal/environment/test": 11,

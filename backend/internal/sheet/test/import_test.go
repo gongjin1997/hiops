@@ -83,7 +83,7 @@ func TestSheetWriterPostgres(t *testing.T) {
 					}
 					return out, nil
 				},
-				Flush: func() error { flushes++; return tc.flushError },
+				Flush: func([]sheet.Outcome) error { flushes++; return tc.flushError },
 			}
 			got, err := upload.Run(ctx, begin(t), writer, explain)
 			if !errors.Is(err, tc.wantError) || saves != tc.saves || flushes != tc.flushes || (got.PreviewID != "") != tc.token || got.Applied {

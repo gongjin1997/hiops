@@ -127,7 +127,10 @@ describe('DEF-FE-06：审计与操作日志格式化与表格列宽收口', () =
   it('将内部动作码、资源类型、initial-admin 与 32 位 ID 转为可读中文并保留完整原始标题', () => {
     expect(formatAuditAction('auth.login')).toBe('登录平台')
     expect(formatAuditAction('ops.command.execute')).toBe('执行运维命令')
-    expect(formatAuditAction('node.salt.inspect')).toBe('节点 Salt 巡检')
+    expect(formatAuditAction('cmdb.topology_node.update')).toBe('编辑业务节点')
+    expect(formatAuditAction('cmdb.master_data.create')).toBe('新建基础数据')
+    expect(formatAuditAction('cmdb.process.update')).toBe('编辑进程')
+    expect(formatAuditAction('cmdb.dynamic_group.create')).toBe('新建动态分组')
     expect(formatAuditAction('delivery.project.start')).toBe('交付 / 交付工程 · 启动')
     expect(formatAuditActor('initial-admin', 'initial-admin')).toBe('初始管理员')
     const obj = formatAuditObject('ops_job', LONG_ID)

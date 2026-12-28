@@ -21,7 +21,7 @@ export type { CandidateLike, RemoteSelectSingleProps } from './select/remote-sel
 
 // 表单
 export { Form } from './form/form'
-export type { FormInstance } from './form/form'
+export type { FormInstance, Rule } from './form/form'
 export {
   AsideSection,
   Field,
@@ -118,7 +118,7 @@ export { DataTable, LOADED } from './table/data-table'
 export type { BatchAction, DataTableProps } from './table/data-table'
 export { TIME_WIDTH } from './table/columns'
 export type { Column } from './table/columns'
-export { NameLink, RowActionButton, RowActions } from './table/row-actions'
+export { NameLink, RowActions } from './table/row-actions'
 export type { RowActionDef } from './table/row-actions'
 export { rowExpansion } from './table/expansion'
 export type { Expansion } from './table/expansion'

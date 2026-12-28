@@ -138,18 +138,17 @@ func TestAuditSigningAndSearchAcrossDomains(t *testing.T) {
 	// 2. Environment writes: hosts, dictionary, region rules.
 	var hostResp host.HostAssetView
 	identityRequest(t, h, "POST", "/api/v1/environments/main/hosts", map[string]any{
-		"hostName": "audit-web-01", "address": "10.77.1.10",
+		"hostName": "audit-web-01", "address": "10.77.1.10", "lifecycleStatus": "active",
 	}, admin, 201, &hostResp)
 
 	identityRequest(t, h, "POST", "/api/v1/environments/main/dictionaries", map[string]any{
 		"namespace": "delivery", "code": "audit_env_dict_key", "name": "审计字典项", "value": "v1",
 	}, admin, 201, nil)
 
-	var enterprise struct{ ID string }
-	identityRequest(t, h, "POST", "/api/v1/environments/main/master-data", map[string]string{"name": "审计集团"}, admin, 201, &enterprise)
-	identityRequest(t, h, "POST", "/api/v1/environments/main/master-data", map[string]string{"parentId": enterprise.ID, "name": "审计区域", "code": "cn-audit-1"}, admin, 201, nil)
+	var place struct{ ID string }
+	identityRequest(t, h, "POST", "/api/v1/environments/main/cmdb/topology", map[string]any{"level": "business", "name": "审计业务"}, admin, 201, &place)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules", map[string]any{
-		"name": "审计区域规则", "priority": 50, "cidrs": []string{"10.77.0.0/16"}, "targetRegion": "cn-audit-1",
+		"name": "审计区域规则", "priority": 50, "enabled": true, "cidrs": []string{"10.77.0.0/16"}, "topologyNodeId": place.ID,
 	}, admin, 201, nil)
 
 	// Z7: approval-policies endpoint is retired (404).

@@ -22,7 +22,7 @@ func nodeWorkFixture(t *testing.T) (*Server, http.Handler, *http.Cookie, string)
 	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 	var asset host.HostAssetView
-	identityRequest(t, h, "POST", workHosts, map[string]string{"hostName": "work-host", "address": "192.0.2.63"}, admin, 201, &asset)
+	identityRequest(t, h, "POST", workHosts, map[string]string{"hostName": "work-host", "address": "192.0.2.63", "lifecycleStatus": "active"}, admin, 201, &asset)
 	if _, err := s.DB.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id) VALUES
  ('work-node','main','work-host','192.0.2.63','work-hash',$1),
  ('peer','main','peer-host','192.0.2.64','peer-hash','')`, asset.ID); err != nil {
@@ -64,7 +64,7 @@ func TestNodeWorkBlocksOfflineAndRetirementPostgres(t *testing.T) {
 		if !strings.Contains(response.Body.String(), kind) {
 			t.Fatalf("expected %s in conflict: %s", kind, response.Body)
 		}
-		identityRequest(t, h, "PUT", workHosts+"/"+asset+"/lifecycle", map[string]any{"revision": 1, "status": "retired"}, admin, 409, nil)
+		identityRequest(t, h, "POST", workHosts+"/batch-lifecycle", map[string]any{"ids": []string{asset}, "status": "retired"}, admin, 409, nil)
 		identityRequest(t, h, "POST", workHosts+"/batch-delete", map[string]any{"ids": []string{asset}}, admin, 409, nil)
 	}
 	// An offline node can no longer claim work. Expired queues must not lock it forever.
@@ -103,7 +103,7 @@ func TestNodeWorkBlocksOfflineAndRetirementPostgres(t *testing.T) {
 	}
 	identityRequest(t, h, "POST", "/api/v1/environments/main/nodes/missing/offline", nil, admin, 404, nil)
 	identityRequest(t, h, "POST", workNode+"/offline", nil, admin, 200, nil)
-	identityRequest(t, h, "PUT", workHosts+"/"+asset+"/lifecycle", map[string]any{"revision": 1, "status": "retired"}, admin, 200, nil)
+	identityRequest(t, h, "POST", workHosts+"/batch-lifecycle", map[string]any{"ids": []string{asset}, "status": "retired"}, admin, 200, nil)
 }
 
 // A dispatch holds a shared node lock until the target is committed. The other
@@ -124,7 +124,7 @@ func TestNodeWorkConcurrentDispatchPostgres(t *testing.T) {
 			queueWork(t, tx, s.EnvironmentID())
 			req := httptest.NewRequest(http.MethodPost, workNode+"/offline", nil)
 			if action == "retire" {
-				req = httptest.NewRequest(http.MethodPut, workHosts+"/"+asset+"/lifecycle", strings.NewReader(`{"revision": 1, "status":"retired"}`))
+				req = httptest.NewRequest(http.MethodPost, workHosts+"/batch-lifecycle", strings.NewReader(`{"ids":["`+asset+`"],"status":"retired"}`))
 				req.Header.Set("Content-Type", "application/json")
 			}
 			req.AddCookie(admin)

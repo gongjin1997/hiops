@@ -12,6 +12,7 @@ import (
 	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 	"hiops/internal/execution"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 
 	"hiops/internal/ops"
@@ -548,7 +549,7 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 	// 1. One host has hiops-agent, the other is only a registered asset.
 	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  VALUES($1,'main',$2,$3,$4)`, agentNodeID, agentHost, agentIP, tokenDigest(agentToken))
-	seedHostAsset(t, s, "main", "asset-unified-bare", bareHost, bareIP)
+	testkit.SeedHost(t, mainEnvDB(t, s), bareHost, bareIP)
 
 	// Seed an approved script with its current digest.
 	scriptDigest := releaseHash([]byte(scriptBody))
@@ -699,14 +700,12 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}
 
 	// 按主机筛选：看执行目标，不看名称里有没有主机名；名称相近的 web-10 不算进 web-1。
-	execSQL(`INSERT INTO cmdb_instances(kind,id,payload) VALUES
- ('cmdb_host_t','exec-host-1','{"id":"exec-host-1","host_name":"web-1","host_innerip":"10.9.0.1"}'),
- ('cmdb_host_t','exec-host-10','{"id":"exec-host-10","host_name":"web-10","host_innerip":"10.9.0.10"}')`)
+	host1, host10 := testkit.SeedHost(t, mainEnvDB(t, s), "web-1", "10.9.0.1"), testkit.SeedHost(t, mainEnvDB(t, s), "web-10", "10.9.0.10")
 	execSQL(`INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date) VALUES('exec-ops-1-t','exec-ops-1','success','runscript',1,60,$1)`, tOld)
 	execSQL(`INSERT INTO ops_task_hosts(task_oid,host_name) VALUES('exec-ops-1-t','web-10')`)
-	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('exec-node-1','main','web-1','10.9.0.1','')`)
+	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id) VALUES('exec-node-1','main','web-1','10.9.0.1','',$1)`, host1)
 	execSQL(`INSERT INTO release_tasks(id,release_id,node_id,node_name) VALUES('exec-rel-1-t','exec-rel-1','exec-node-1','web-1')`)
-	for host, want := range map[string]string{"exec-host-1": "exec-rel-1", "exec-host-10": "exec-ops-1"} {
+	for host, want := range map[string]string{host1: "exec-rel-1", host10: "exec-ops-1"} {
 		var onHost struct {
 			Items []executions.ExecutionRecordView `json:"items"`
 			Total int                              `json:"total"`

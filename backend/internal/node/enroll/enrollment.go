@@ -324,7 +324,7 @@ func ensureEnrollmentNodeIdle(ctx context.Context, tx *sql.Tx, project string, n
 	}
 	if !blocked {
 		err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
-			kind, err := hostref.PendingWork(ctx, tx, project, []string{node.id}, "", "")
+			kind, err := hostref.PendingWork(ctx, tx, project, node.id)
 			blocked = kind != ""
 			return err
 		})

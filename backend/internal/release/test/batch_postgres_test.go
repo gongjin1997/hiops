@@ -35,8 +35,8 @@ func newHostBatch(t testing.TB) hostBatch {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
- SELECT 'node-'||i,'main','host-'||i,'addr-'||i,'test-'||i,now() FROM generate_series(1,1000) i;
+	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id)
+ SELECT 'node-'||i,'main','host-'||i,'addr-'||i,'test-'||i,now(),'host-'||i FROM generate_series(1,1000) i;
  ANALYZE node_agents`); err != nil {
 		t.Fatal(err)
 	}
@@ -44,9 +44,8 @@ func newHostBatch(t testing.TB) hostBatch {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.ExecContext(ctx, `INSERT INTO cmdb_instances(kind,id,payload)
- SELECT 'cmdb_host_t','host-'||i,jsonb_build_object('id','host-'||i,'host_name','host-'||i,'host_innerip','addr-'||i,'go_node_id','node-'||i)
- FROM generate_series(1,1000) i; ANALYZE cmdb_instances`); err != nil {
+	if _, err := env.ExecContext(ctx, `INSERT INTO cmdb_hosts(id,name,address,lifecycle)
+ SELECT 'host-'||i,'host-'||i,'addr-'||i,'active' FROM generate_series(1,1000) i; ANALYZE cmdb_hosts`); err != nil {
 		t.Fatal(err)
 	}
 	input := release.ReleaseInput{Application: "test"}

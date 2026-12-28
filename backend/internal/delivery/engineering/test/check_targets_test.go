@@ -40,15 +40,15 @@ func TestNodeCheckTargetsPostgres(t *testing.T) {
  ('n3','env','third','shared','hash3',NULL,NULL), ('n4','env','fourth','shared','hash4',NULL,NULL),
  ('old','env','old-alpha','a','old',NULL,now()), ('disabled','env','off','e','off',now(),NULL),
  ('retired','env','retired-host','f','retired',NULL,now()), ('foreign','other','foreign','g','other',NULL,NULL);
- INSERT INTO cmdb_instances(kind,id,payload) VALUES
- ('cmdb_host_t','double','{"id":"double","host_name":"third","host_innerip":"alt"}'),
- ('cmdb_host_t','asset','{"id":"asset","host_name":"bare","host_innerip":"h"}'),
- ('cmdb_host_t','linked','{"id":"linked","host_name":"alpha","host_innerip":"a","go_node_id":"n1"}'),
- ('cmdb_host_t','off-key','{"id":"off-key","host_name":"off"}'),
- ('cmdb_host_t','doc','{"id":"doc","host_name":"record","host_innerip":"i","go_node_id":"pinned"}'),
- ('cmdb_host_t','retired-doc','{"id":"retired-doc","host_name":"old-record","host_innerip":"j","lifecycle_status":"retired"}'),
- ('cmdb_host_t','current-doc','{"id":"current-doc","host_name":"old-record","host_innerip":"j"}'),
- ('cmdb_service_t','not-host','{"id":"not-host","host_name":"not-host"}')`); err != nil {
+ UPDATE node_agents SET host_asset_id='linked' WHERE id='n1';
+ INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id)
+ VALUES('pinned','env','pinned-agent','192.0.2.17','test-pinned','doc');
+ INSERT INTO cmdb_hosts(id,name,address,lifecycle,retired_at) VALUES
+ ('double','third','alt','active',NULL),('asset','bare','h','active',NULL),
+ ('linked','alpha','a','active',NULL),('off-key','off','e','active',NULL),
+ ('doc','record','i','active',NULL),('retired-doc','old-record','j','retired',now()),
+ ('current-doc','old-record','j','active',NULL);
+ INSERT INTO cmdb_topology_nodes(id,level,name) VALUES('not-host','business','not-host')`); err != nil {
 		t.Fatal(err)
 	}
 	svc := &engineering.Service{}
@@ -115,8 +115,8 @@ func BenchmarkNodeCheckTargetsPostgres(b *testing.B) {
 			for _, query := range []string{
 				`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  SELECT 'n-'||i,'env','host-'||i,'addr-'||i,'hash-'||i FROM generate_series(1,$1::int) i WHERE i%2=1`,
-				`INSERT INTO cmdb_instances(kind,id,payload)
- SELECT 'cmdb_host_t','c-'||i,jsonb_build_object('id','c-'||i,'host_name','host-'||i,'host_innerip','addr-'||i)
+				`INSERT INTO cmdb_hosts(id,name,address)
+ SELECT 'c-'||i,'host-'||i,'addr-'||i
  FROM generate_series(1,$1::int) i WHERE i%2=0`,
 			} {
 				if _, err := tx.ExecContext(ctx, query, size); err != nil {

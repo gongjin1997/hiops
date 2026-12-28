@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"hiops/internal/cmdb/host"
+	"hiops/internal/node/inspect"
 	"hiops/internal/release"
 )
 
@@ -19,8 +20,8 @@ func TestNodeStatusAcrossViewsPostgres(t *testing.T) {
  'asset-'||i,CASE WHEN i=2 THEN now() END,CASE WHEN i IN (3,4,8) THEN now() END FROM generate_series(1,10) i`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mainEnvDB(t, s).ExecContext(ctx, `INSERT INTO cmdb_instances(kind,id,payload)
- SELECT 'cmdb_host_t','asset-'||i,jsonb_build_object('id','asset-'||i,'appid','main','host_name','lab-'||i,'host_innerip','192.0.2.'||i,'go_node_id','n'||i)
+	if _, err := mainEnvDB(t, s).ExecContext(ctx, `INSERT INTO cmdb_hosts(id,name,address,lifecycle,retired_at)
+ SELECT 'asset-'||i, 'lab-'||i, '192.0.2.'||i, CASE WHEN i IN (3,4,8) THEN 'retired' ELSE 'active' END,CASE WHEN i IN (3,4,8) THEN now() END
  FROM generate_series(1,10) i`); err != nil {
 		t.Fatal(err)
 	}
@@ -60,26 +61,24 @@ func TestNodeStatusAcrossViewsPostgres(t *testing.T) {
 	}
 	var assets struct{ Items []host.HostAssetView }
 	identityRequest(t, h, "GET", base+"/hosts", nil, admin, 200, &assets)
+	ids := make([]string, 0, len(assets.Items))
 	for _, a := range assets.Items {
-		if a.GoNodeOnline != (a.GoNodeID == "n1") || (a.LifecycleStatus == "retired") != retired[a.GoNodeID] {
-			t.Errorf("主机资产 %s 在线=%t 状态=%s", a.GoNodeID, a.GoNodeOnline, a.LifecycleStatus)
+		ids = append(ids, a.ID)
+		if a.NodeOnline != (a.NodeID == "n1") || (a.LifecycleStatus == "retired") != retired[a.NodeID] {
+			t.Errorf("主机资产 %s 在线=%t 状态=%s", a.NodeID, a.NodeOnline, a.LifecycleStatus)
 		}
 	}
-	var report struct {
-		NodeTotal, OnlineTotal, OnlineNodes int
-		NodeFindings                        []struct{ NodeID, Status string }
+	var report inspect.Inspection
+	identityRequest(t, h, "POST", base+"/nodes/inspect", inspect.InspectRequest{HostIDs: ids}, admin, 200, &report)
+	want := map[string]string{"asset-1": "online", "asset-2": "disabled", "asset-3": "gone", "asset-4": "gone", "asset-5": "none", "asset-6": "offline", "asset-7": "offline", "asset-8": "gone", "asset-9": "offline", "asset-10": "none"}
+	if len(assets.Items) != len(want) || len(report.Items) != len(want) {
+		t.Fatalf("主机和巡检的数量 %d/%d", len(assets.Items), len(report.Items))
 	}
-	identityRequest(t, h, "POST", base+"/nodes/inspect", map[string]any{}, admin, 200, &report)
-	if len(assets.Items) != 10 || report.NodeTotal != 10 || len(report.NodeFindings) != 10 {
-		t.Fatalf("登记数不符 %d/%d", len(assets.Items), report.NodeTotal)
-	}
-	if report.OnlineTotal != 1 || report.OnlineNodes != 1 {
-		t.Errorf("巡检在线数 %d/%d", report.OnlineTotal, report.OnlineNodes)
-	}
-	for _, n := range report.NodeFindings {
-		if (n.Status == "online") != (n.NodeID == "n1") || (n.Status == "retired") != retired[n.NodeID] {
-			t.Errorf("巡检 %s 状态=%s", n.NodeID, n.Status)
+	for _, n := range report.Items {
+		if n.Status != want[n.HostID] {
+			t.Errorf("巡检 %s 状态=%s，预期 %s", n.HostID, n.Status, want[n.HostID])
 		}
+		delete(want, n.HostID)
 	}
 	var ov struct{ Online, Nodes int }
 	identityRequest(t, h, "GET", base+"/overview", nil, admin, 200, &ov)

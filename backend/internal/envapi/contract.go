@@ -23,17 +23,11 @@ func NewContract(name string, models ...any) Contract {
 	return c
 }
 
-// Schema 返回一个结构和它的字段表，用来补充反射拿不到的约束。
-func (c Contract) Schema(name string) (schema, properties map[string]any) {
-	schema = c.Schemas[name].(map[string]any)
-	return schema, schema["properties"].(map[string]any)
-}
-
 // Sheets 补全一类记录导入导出接口的说明，接口由 API.Exports 注册。
 func (c Contract) Sheets(path, label string) {
 	base := "/environments/{environment}" + path
 	file := []string{sheet.MediaType}
-	c.Ops["POST "+base+"/export"] = openapi.OperationOverride{SuccessStatus: "200", RequestBodyOptional: true, SuccessMediaTypes: file,
+	c.Ops["POST "+base+"/export"] = openapi.OperationOverride{SuccessStatus: "200", SuccessMediaTypes: file,
 		Description: "把" + label + "导出成 xlsx。传 ids 时只导出这些，省略时导出全部。导出的文件改完可以直接再导入；灰色表头的列只供查看。"}
 	c.Ops["GET "+base+"/import-template"] = openapi.OperationOverride{SuccessMediaTypes: file,
 		Description: "下载" + label + "的空表：带表头、下拉和填写说明，可选值取自当前环境。"}

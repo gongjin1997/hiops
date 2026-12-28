@@ -132,29 +132,32 @@ assert.equal((await reader(releases)).length, 2);
 console.log("PASS releases: read-only 403, production name missing/wrong 422, empty nodes 422, duplicate nodes deduped, replay 200, changed intent 409, two synthetic HTTP receipts, other environment 404");
 
 // 主机台账：两人同时登记只有一个成功，在用的不能退役，退役的不能再发布。
-const found = await manager(p + "/hosts", "POST", { hostName: "node-a", address: "192.0.2.11" }, null, 201);
+const found = await manager(p + "/hosts", "POST", { hostName: "node-a", address: "192.0.2.11", lifecycleStatus: "active" }, null, 201);
 const host = p + "/hosts/" + found.id;
 await manager(host.replace(p, other), "GET", undefined, null, 404);
 const use = { purpose: "核对登记与隔离约束" };
-await reader(host + "/requests", "POST", use, randomUUID(), 403);
+await reader(host + "/uses", "POST", use, null, 403);
 const claims = await Promise.allSettled(
-  [owner, peer].map((c) => c(host + "/requests", "POST", use, randomUUID(), 201)));
+  [owner, peer].map((c) => c(host + "/uses", "POST", use, null, 201)));
 assert.equal(claims.filter((x) => x.status === "fulfilled").length, 1);
 assert.equal(claims.find((x) => x.status === "rejected").reason.status, 409);
 const winner = claims.findIndex((x) => x.status === "fulfilled");
 const registration = claims[winner].value;
-const usage = async () => (await reader(host + "/requests")).items;
-assert.deepEqual((await usage()).map((x) => [x.id, x.requester, x.state]),
-  [[registration.id, [requester.id, reviewer.id][winner], "assigned"]]);
-const retire = { status: "retired", reason: "验证退役约束" };
-await manager(host + "/lifecycle", "PUT", retire, null, 409);
-const giveBack = host + "/requests/" + registration.id + "/return";
-await reader(giveBack, "POST", {}, randomUUID(), 403);
-await [owner, peer][winner](giveBack, "POST", { reason: "验证完成" }, randomUUID());
-assert.equal((await usage())[0].state, "returned");
-await reader(host + "/lifecycle", "PUT", retire, null, 403);
-assert.equal((await manager(host + "/lifecycle", "PUT", retire)).lifecycleStatus, "retired");
-assert.deepEqual((await reader(host + "/history")).items.map((x) => x.action), ["cmdb.host.create", "cmdb.host.retire"]);
+const usage = async () => (await reader(host + "/uses")).items;
+assert.deepEqual((await usage()).map((x) => [x.id, x.userId, x.returnedAt]),
+  [[registration.id, [requester.id, reviewer.id][winner], undefined]]);
+const lifecycle = p + "/hosts/batch-lifecycle";
+const retire = { ids: [found.id], status: "retired", reason: "验证退役约束" };
+await manager(lifecycle, "POST", retire, null, 409);
+const giveBack = host + "/uses/" + registration.id + "/return";
+await reader(giveBack, "POST", {}, null, 403);
+await [owner, peer][winner](giveBack, "POST", { note: "验证完成" }, null);
+assert.equal((await usage())[0].returnNote, "验证完成");
+await reader(lifecycle, "POST", retire, null, 403);
+assert.equal((await manager(lifecycle, "POST", retire)).changed, 1);
+assert.equal((await reader(host)).lifecycleStatus, "retired");
+assert.deepEqual((await reader(host + "/history")).items.map((x) => x.action),
+  ["cmdb.host.retire", "cmdb.host.usage.return", "cmdb.host.usage.register", "cmdb.host.create"]);
 const retired = await owner(releases, "POST", { ...input, name: "退役节点复用" }, randomUUID(), 422);
 assert.match(retired.error.message, /已退服/);
 assert.ok(retired.error.message.includes(nodes[0].id));

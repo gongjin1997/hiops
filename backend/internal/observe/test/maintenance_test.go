@@ -13,16 +13,15 @@ func TestNodeMaintenanceIncidentEpisodesPostgres(t *testing.T) {
 	ctx := t.Context()
 	svc := h.Server.ObserveService()
 	u01Exec(t, h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id)
- SELECT n,$1,n,CASE WHEN n='legacy' THEN '192.0.2.12' ELSE '192.0.2.11' END,'test-'||n,now()-interval '1 hour',
- CASE WHEN n IN ('first','second') THEN 'asset' ELSE '' END FROM unnest(ARRAY['first','second','linked','legacy','same-name','new']) n`, env)
+ SELECT n,$1,n,'192.0.2.11','test-'||n,now()-interval '1 hour',
+ CASE WHEN n IN ('first','second','linked','bound') THEN n ELSE '' END FROM unnest(ARRAY['first','second','linked','bound','same-name','new']) n`, env)
 	u01Exec(t, h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id)
- VALUES ('unrelated',$1,'foreign','192.0.2.11','test-unrelated',now()-interval '1 hour','asset')`, h.EnvID)
-	u01Exec(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES
- ('cmdb_host_t','asset','{"id":"asset","host_name":"host","lifecycle_status":"active"}'),
- ('cmdb_host_t','direct','{"id":"direct","go_node_id":"linked","lifecycle_status":"maintenance"}'),
- ('cmdb_host_t','older','{"id":"older","host_name":"LEGACY","host_innerip":"192.0.2.12","lifecycle_status":"maintenance"}'),
- ('cmdb_host_t','different','{"id":"different","host_name":"same-name","host_innerip":"192.0.2.99","lifecycle_status":"maintenance"}'),
- ('cmdb_host_t','replacement','{"id":"replacement","go_node_id":"old","host_name":"new","host_innerip":"192.0.2.11","lifecycle_status":"maintenance"}')`)
+ VALUES ('unrelated',$1,'foreign','192.0.2.11','test-unrelated',now()-interval '1 hour','first')`, h.EnvID)
+	u01Exec(t, db, `INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES
+ ('first','host-1','192.0.2.1','active'), ('second','host-2','192.0.2.2','active'),
+ ('linked','direct','192.0.2.3','maintenance'),('bound','bound-renamed','192.0.2.12','maintenance'),
+ ('different','same-name','192.0.2.99','maintenance'),
+ ('replacement','new','192.0.2.11','maintenance')`)
 	u01Exec(t, h.DB, `INSERT INTO observe_api_minute_stats(environment_id,minute,route,calls,client_errors,server_errors,elapsed_us,max_us)
  VALUES ($1,now(),'fixture',5,0,3,12,4)`, env)
 	syncEnv := func(env string) {
@@ -45,10 +44,10 @@ func TestNodeMaintenanceIncidentEpisodesPostgres(t *testing.T) {
 	for _, id := range []string{"first", "second", "same-name", "new"} {
 		check(env, id, 1, 1)
 	}
-	for _, id := range []string{"linked", "legacy"} {
+	for _, id := range []string{"linked", "bound"} {
 		check(env, id, 0, 0)
 	}
-	u01Exec(t, db, `UPDATE cmdb_instances SET payload=payload||'{"lifecycle_status":"maintenance"}'::jsonb WHERE id='asset'`)
+	u01Exec(t, db, `UPDATE cmdb_hosts SET lifecycle='maintenance' WHERE id IN ('first','second')`)
 	syncEnv(env)
 	syncEnv(env)
 	for _, id := range []string{"first", "second"} {
@@ -64,11 +63,11 @@ func TestNodeMaintenanceIncidentEpisodesPostgres(t *testing.T) {
 		t.Errorf("other incident changed: %d %v", count, err)
 	}
 	u01Exec(t, h.DB, `UPDATE node_agents SET last_seen=now() WHERE id='second'`)
-	u01Exec(t, db, `UPDATE cmdb_instances SET payload=payload||'{"lifecycle_status":"active"}'::jsonb`)
+	u01Exec(t, db, `UPDATE cmdb_hosts SET lifecycle='active'`)
 	syncEnv(env)
 	syncEnv(env)
 	check(env, "first", 2, 1)
 	check(env, "second", 1, 0)
 	check(env, "linked", 1, 1)
-	check(env, "legacy", 1, 1)
+	check(env, "bound", 1, 1)
 }

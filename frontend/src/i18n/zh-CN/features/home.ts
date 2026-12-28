@@ -75,7 +75,7 @@ export const home = {
     sub: (total: number | string) => `${total} 台，按业务节点分组`,
     viewAll: '查看全部',
     addHost: '添加主机',
-    ungrouped: '未分组',
+    ungrouped: '未归入',
     hint: '点击格子查看主机详情',
     badLabel: '失联',
     warnLabel: '告警',
