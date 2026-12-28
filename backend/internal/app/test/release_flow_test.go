@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	delivwire "hiops/internal/delivery/wire"
+	"hiops/internal/flow"
 	"hiops/internal/httpx"
 
 	"net/http"
@@ -136,9 +137,9 @@ func TestSchedulePostgres(t *testing.T) {
 	a.request("POST", "/schedules", "viewer", "", in, 403, nil)
 	route := "/schedules/" + once.ID
 	a.request("POST", route+"/pause", "operator-b", "", nil, 403, nil)
-	var schedules []scheduleRecord
+	var schedules flow.SchedulePage
 	a.request("GET", "/schedules", "viewer", "", nil, 200, &schedules)
-	if len(schedules) != 1 || schedules[0].OwnerID != "operator-a" {
+	if schedules.Total != 1 || len(schedules.Items) != 1 || schedules.Items[0].ID != once.ID || schedules.Items[0].OwnerID != "operator-a" {
 		t.Fatalf("wrong listing: %+v", schedules)
 	}
 	var wg sync.WaitGroup
@@ -157,10 +158,7 @@ func TestSchedulePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var detail struct {
-		Schedule    scheduleRecord
-		Occurrences []scheduleOccurrence
-	}
+	var detail flow.ScheduleDetailPage
 	a.request("GET", route, "viewer", "", nil, 200, &detail)
 	if detail.Schedule.State != "completed" || detail.Schedule.NextRunAt != nil || len(detail.Occurrences) != 1 || detail.Occurrences[0].State != "started" {
 		t.Fatalf("concurrent firing created inconsistent results: %+v", detail)
@@ -171,15 +169,10 @@ func TestSchedulePostgres(t *testing.T) {
 	if replay.WorkflowRunID != first.WorkflowRunID {
 		t.Fatal("replay cloned the work")
 	}
-	var flow struct {
-		Run struct {
-			Spec     flowSpec
-			Revision int
-		}
-	}
-	a.request("GET", "/workflows/runs/"+first.WorkflowRunID, "viewer", "", nil, 200, &flow)
-	if flow.Run.Revision != 1 || flow.Run.Spec.Steps[0].Release.Application != "demo" || flow.Run.Spec.Steps[0].Release.ArtifactID != artifact {
-		t.Fatalf("effective input not pinned: %+v", flow)
+	var started flow.WorkflowRunDetail
+	a.request("GET", "/workflows/runs/"+first.WorkflowRunID, "viewer", "", nil, 200, &started)
+	if started.Run.Revision != 1 || started.Run.Spec.Steps[0].Release.Application != "demo" || started.Run.Spec.Steps[0].Release.ArtifactID != artifact {
+		t.Fatalf("effective input not pinned: %+v", started)
 	}
 	if err := s.FlowService().AdvanceFlow(ctx, "main", first.WorkflowRunID); err != nil {
 		t.Fatal(err)
