@@ -2,9 +2,10 @@
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
+import { releasePackages, warehousePackages } from '@/domain/RepositoryFiles/catalog'
 import { applyFormFieldErrors, isApiError } from '@/lib/request/errors'
 import type { Access } from './access'
-import { base, check } from './data'
+import { check } from './data'
 import { useOperation } from './operation'
 import { acceptable, upload } from './transfers'
 import L from './messages.json'
@@ -77,10 +78,11 @@ export function Upload({
             if (!acceptable(file)) throw new Error(L.invalid)
             try {
               const result = await upload(s, name.trim(), version.trim(), file, signal)
-              const key = [...base(s), 'artifacts']
+              const key = [...releasePackages(s.env), s.key]
               await client.cancelQueries({ queryKey: key })
               check(s, signal)
               client.setQueryData(key, result.rows)
+              void client.invalidateQueries({ queryKey: warehousePackages(s.env) })
               choose?.(result.id)
               void toast.success(L.uploadSuccess)
               close()

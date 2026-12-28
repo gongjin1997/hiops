@@ -61,10 +61,11 @@ type CatalogConfig struct {
 	Content     string `json:"content"`
 }
 
-type catalogArtifact struct {
+type CatalogArtifact struct {
+	FromVersion   bool       `json:"fromVersion,omitempty" label:"来自产品版本"`
 	CreatedBy     string     `json:"createdBy,omitempty"`
 	CreatedAt     *time.Time `json:"createdAt,omitempty"`
-	PackageFormat string     `json:"packageFormat,omitempty"`
+	PackageFormat string     `json:"packageFormat,omitempty" enum:"executable,elasticsearch-tar"`
 	ID            string     `json:"id"`
 	Name          string     `json:"name"`
 	Version       string     `json:"version"`
@@ -79,7 +80,9 @@ type CatalogItems[T any] struct {
 
 type CatalogNodeList CatalogItems[CatalogNode]
 type CatalogConfigList CatalogItems[CatalogConfig]
-type CatalogArtifactList CatalogItems[catalogArtifact]
+type CatalogArtifactList struct {
+	Items []CatalogArtifact `json:"items" required:"true"`
+}
 
 type CatalogScanner interface {
 	Scan(dest ...any) error
@@ -116,7 +119,7 @@ func (s *Service) RegisterCatalog(mux *http.ServeMux) {
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: base + "/configs/{config}", Response: CatalogConfig{}, Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, Summary: "更新发布配置文件并生成新修订", Request: ReleaseConfigUpdateRequest{}}, s.catalogUpdateConfig)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs/{config}/versions", Response: CatalogConfigList{}, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, Summary: "查询发布配置文件修订历史"}, s.catalogConfigHistory)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts", Response: CatalogArtifactList{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Summary: "查询发布制品列表"}, s.catalogListArtifacts)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: ReleaseArtifactUpload{}, RequestMediaType: "multipart/form-data", Method: "POST", Pattern: base + "/artifacts", Response: catalogArtifact{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "上传发布软件制品"}, s.catalogUploadArtifact)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: ReleaseArtifactUpload{}, RequestMediaType: "multipart/form-data", Method: "POST", Pattern: base + "/artifacts", Response: CatalogArtifact{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "上传发布软件制品"}, s.catalogUploadArtifact)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts/{artifact}/download", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Summary: "下载发布软件制品"}, s.catalogDownloadArtifact)
 }
 
@@ -640,9 +643,8 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 
 // Use the same inline content checks as ReadReleasePayloadWithKey. A
 // filename or a generic archive alone cannot establish the package format.
-func (a *catalogArtifact) describe(header []byte, creator string, at time.Time) {
-	// Legacy import wrote "migration" and the import time, not upload history.
-	if creator != "" && creator != "migration" {
+func (a *CatalogArtifact) describe(header []byte, creator string, at time.Time) {
+	if creator != "" {
 		a.CreatedBy = creator
 		a.CreatedAt = &at
 	}
@@ -653,13 +655,13 @@ func (a *catalogArtifact) describe(header []byte, creator string, at time.Time) 
 	}
 }
 
-func scanCatalogArtifact(row CatalogScanner) (catalogArtifact, error) {
-	var a catalogArtifact
+func scanCatalogArtifact(row CatalogScanner) (CatalogArtifact, error) {
+	var a CatalogArtifact
 	var header []byte
 	var creator string
 	var at time.Time
 	var kind, location string
-	err := row.Scan(&a.ID, &a.Name, &a.Version, &a.Filename, &a.SHA256, &a.Size, &creator, &at, &kind, &location, &header)
+	err := row.Scan(&a.ID, &a.Name, &a.Version, &a.Filename, &a.SHA256, &a.Size, &creator, &at, &a.FromVersion, &kind, &location, &header)
 	if err == nil {
 		if kind == "local" && location != "" {
 			header = readArtifactHeader(location)
@@ -680,12 +682,12 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	items := make([]catalogArtifact, 0)
+	items := make([]CatalogArtifact, 0)
 	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
 		rows, err := tx.QueryContext(ctx, `SELECT id,name,version,filename,digest,coalesce(octet_length(body),size_bytes),
- created_by,created_at,storage_kind,storage_location,
+ created_by,created_at,artifact_type='kitting',storage_kind,storage_location,
  CASE WHEN storage_kind='inline' THEN substring(body from 1 for 4097) END
-		FROM software_artifacts WHERE environment_id=$1 AND artifact_type='release' ORDER BY name,version,id`, project)
+		FROM software_artifacts WHERE environment_id=$1 ORDER BY name,version,id`, project)
 		if err != nil {
 			return err
 		}
@@ -704,7 +706,7 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = tx.Commit()
-	httpx.WriteJSON(w, http.StatusOK, CatalogItems[catalogArtifact]{Items: items})
+	httpx.WriteJSON(w, http.StatusOK, CatalogArtifactList{Items: items})
 }
 
 // ReleaseArtifactUpload documents the fields parsed by catalogStoreArtifact.
@@ -771,7 +773,7 @@ func (s *Service) catalogStoreArtifact(w http.ResponseWriter, r *http.Request, a
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	item := catalogArtifact{ID: store.UID(), Name: name, Version: version, Filename: filename,
+	item := CatalogArtifact{ID: store.UID(), Name: name, Version: version, Filename: filename,
 		SHA256: u.sha256, Size: u.size}
 	kind, location := "inline", "inline://"+item.ID
 	var body any
@@ -801,7 +803,7 @@ func (s *Service) catalogStoreArtifact(w http.ResponseWriter, r *http.Request, a
 }
 
 // insertCatalogArtifact records an uploaded artifact and reports whether the row was committed.
-func (s *Service) insertCatalogArtifact(w http.ResponseWriter, r *http.Request, actor httpx.Actor, item *catalogArtifact, kind, location string, body any, upload *releaseUpload, saved *bool) {
+func (s *Service) insertCatalogArtifact(w http.ResponseWriter, r *http.Request, actor httpx.Actor, item *CatalogArtifact, kind, location string, body any, upload *releaseUpload, saved *bool) {
 	ctx, projectID := r.Context(), r.PathValue("environment")
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -855,7 +857,7 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
 		return tx.QueryRowContext(ctx, `SELECT filename,digest,storage_kind,storage_location,
  coalesce(octet_length(body),size_bytes),CASE WHEN storage_kind='inline' THEN body END
- FROM software_artifacts WHERE environment_id=$1 AND id=$2 AND artifact_type='release'`, project, artifactID).
+ FROM software_artifacts WHERE environment_id=$1 AND id=$2`, project, artifactID).
 			Scan(&filename, &hash, &kind, &location, &size, &body)
 	})
 	if errors.Is(err, sql.ErrNoRows) {

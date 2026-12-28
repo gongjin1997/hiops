@@ -1,5 +1,7 @@
 // 软件仓库（页面设计「软件仓库」，列表模式）：管理不可覆盖的发布软件包制品，支持 multipart 上传、SHA-256 复制与下载。
 import { useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { releasePackages } from '@/domain/RepositoryFiles/catalog'
 
 import { Upload } from 'lucide-react'
 import { msg } from '@/i18n'
@@ -42,6 +44,7 @@ export function PackagesPage() {
 }
 
 function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
+  const client = useQueryClient()
   const list = useListState()
 
   const query = useSoftwarePackages(env)
@@ -62,6 +65,12 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
 
   const cols: Column<SoftwareArtifact>[] = [
     { key: 'name', title: P.cols.name, dataIndex: 'name' },
+    {
+      key: 'source',
+      title: P.cols.source,
+      width: 108,
+      render: (_, r) => (r.fromVersion ? P.delivery : P.manual),
+    },
     { key: 'ver', title: P.cols.version, width: 124, render: (_, r) => <Mono>{r.version}</Mono> },
     { key: 'file', title: P.cols.filename, render: (_, r) => <Mono>{r.filename}</Mono> },
     {
@@ -146,6 +155,7 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
           onClose={() => setUploadOpen(false)}
           read={async () => (await query.refetch({ throwOnError: true })).data ?? []}
           onSaved={(artifact) => {
+            void client.invalidateQueries({ queryKey: releasePackages(env) })
             setSaved({ id: artifact.id, filter: list.q })
             setUploadOpen(false)
             void toast.success({ key: 'package-upload', content: P.uploaded })

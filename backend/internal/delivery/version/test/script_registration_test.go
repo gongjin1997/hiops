@@ -360,13 +360,12 @@ func TestVersionArtifactBatchPostgres(t *testing.T) {
  FROM (SELECT * FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_type IN ('package','release')
        AND transferred ORDER BY artifact_id LIMIT 1) original CROSS JOIN generate_series(0,512) i`, pv.ID)
 	path := n06List(h.EnvID) + "/" + pv.ID + "/register-artifacts"
+	registrationAPI(t, h, "POST", path, map[string]string{"comment": strings.Repeat("字", 257)}, 422, nil)
+	registrationAPI(t, h, "POST", path, map[string]string{"unexpected": "x"}, 400, nil)
 	first := map[string]string{}
 	for pass := range 2 {
-		var got struct {
-			Items []version.RegisteredArtifact
-			Total int
-		}
-		registrationAPI(t, h, "POST", path, nil, 200, &got)
+		var got version.RegisteredArtifacts
+		registrationAPI(t, h, "POST", path, map[string]string{"comment": "  制品核对  "}, 200, &got)
 		if got.Total != len(got.Items) || got.Total <= 512 {
 			t.Fatalf("incomplete receipts %d/%d", got.Total, len(got.Items))
 		}
@@ -400,6 +399,11 @@ func TestVersionArtifactBatchPostgres(t *testing.T) {
 		if n != len(ids) || copyID == "" || len(first) != got.Total || (pass == 0 && created != n) || (pass == 1 && created != 0) {
 			t.Fatalf("pass %d stored %d created %d ids %d", pass, n, created, len(ids))
 		}
+	}
+	var audits int
+	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id=$1
+ AND action='product_version.register_artifacts' AND outcome='success' AND detail->>'comment'='制品核对'`, h.EnvID).Scan(&audits); err != nil || audits != 2 {
+		t.Fatalf("audited registrations %d, err %v", audits, err)
 	}
 }
 

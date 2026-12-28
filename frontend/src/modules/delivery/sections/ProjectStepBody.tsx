@@ -10,6 +10,7 @@ import { Link, useNavigate, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import { statusOf } from '@/lib/status'
+import { softwareCatalog } from '@/domain/RepositoryFiles/catalog'
 import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from '@/domain/Hex/HexGrid'
 import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
@@ -482,8 +483,9 @@ function VersionScriptsStep({
     project.id,
     () => registerVersionArtifacts(env, versionId),
     {
-      invalidate: [deliveryKeys.versionScripts(env, versionId)],
-      success: D.scripts.registeredArtifacts,
+      invalidate: [deliveryKeys.versionScripts(env, versionId), softwareCatalog(env)],
+      success: ({ items, total }) =>
+        D.scripts.registeredArtifacts(total, items.filter((item) => item.reused).length),
     },
   )
 

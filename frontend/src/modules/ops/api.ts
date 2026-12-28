@@ -2,6 +2,8 @@
 import { useQuery } from '@tanstack/react-query'
 import type {
   AccountCandidateListResponse,
+  CatalogArtifact as SoftwareArtifact,
+  CatalogArtifactList,
   ExecutionAccountView,
   FileCollectRequest,
   FileDispatchRequest,
@@ -10,7 +12,8 @@ import type {
   ScriptRecord as OpsScript,
   ScriptPrecheckResult,
 } from '@/api/schema'
-import { api, apiUrl, enc, itemsOf, newIdempotencyKey } from '@/lib/request/client'
+import { warehousePackages } from '@/domain/RepositoryFiles/catalog'
+import { api, apiUrl, enc, newIdempotencyKey } from '@/lib/request/client'
 import { msg } from '@/i18n'
 import { ApiError, isApiError } from '@/lib/request/errors'
 import { envApi } from '@/lib/env'
@@ -21,7 +24,6 @@ export const opsKeys = {
   executions: (env: string) => [env, 'ops', 'executions'] as const,
   execution: (env: string, id: string) => [env, 'ops', 'execution', id] as const,
   scripts: (env: string) => [env, 'ops', 'scripts'] as const,
-  packages: (env: string) => [env, 'ops', 'packages'] as const,
   accounts: (env: string) => [env, 'ops', 'accounts'] as const,
 }
 
@@ -239,21 +241,13 @@ export const precheckOpsScript = (env: string, body: OpsScriptPrecheckRequest) =
 
 // ───────────── 软件仓库 ─────────────
 
-export interface SoftwareArtifact {
-  id: string
-  name: string
-  version: string
-  filename: string
-  sha256: string
-  size: number
-}
+export type { SoftwareArtifact }
 
 export const useSoftwarePackages = (env: string) =>
   useQuery({
-    queryKey: opsKeys.packages(env),
-    queryFn: () =>
-      api.get<{ items: SoftwareArtifact[] } | SoftwareArtifact[]>(envApi(env, '/artifacts')),
-    select: (d) => itemsOf(d),
+    queryKey: warehousePackages(env),
+    queryFn: ({ signal }) => api.get<CatalogArtifactList>(envApi(env, '/artifacts'), { signal }),
+    select: (data) => data.items,
   })
 
 export const uploadSoftwarePackage = (

@@ -1169,9 +1169,8 @@ func CompareVersions(from, to ProductVersion) VersionDiff {
 	return diff
 }
 
-// RegisterArtifactsIntoEnv registers a version's scripts and packages atomically.
-func (s *Service) RegisterArtifactsIntoEnv(ctx context.Context, envID, versionID, actorID, actorName, actorType string) ([]RegisteredArtifact, error) {
-	actor := registrationActor{actorID, actorName, actorType}
+// registerArtifacts registers a version's scripts and packages atomically.
+func (s *Service) registerArtifacts(ctx context.Context, envID, versionID string, actor registrationActor, comment string) ([]RegisteredArtifact, error) {
 	target, err := s.registrationTarget(ctx, envID, actor, RegisterVersionScriptsRequest{})
 	if err != nil {
 		return nil, err
@@ -1195,14 +1194,14 @@ func (s *Service) RegisterArtifactsIntoEnv(ctx context.Context, envID, versionID
 	var registered []RegisteredArtifact
 	err = store.WithEnvironmentScope(ctx, tx, target.namespace, func() error {
 		var err error
-		registered, err = registerArtifactsTx(ctx, tx, pv, envID, actorID)
+		registered, err = registerArtifactsTx(ctx, tx, pv, envID, actor.id)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err := recordEnvAudit(ctx, tx, envID, actorID, actorName, actorType, "product_version.register_artifacts", versionID, map[string]any{
-		"product": pv.Product, "version": pv.Version, "count": len(registered),
+	if err := recordEnvAudit(ctx, tx, envID, actor.id, actor.name, actor.kind, "product_version.register_artifacts", versionID, map[string]any{
+		"product": pv.Product, "version": pv.Version, "count": len(registered), "comment": comment,
 	}); err != nil {
 		return nil, err
 	}
@@ -1217,7 +1216,7 @@ func (s *Service) RegisterArtifactsIntoEnv(ctx context.Context, envID, versionID
 // A missing RETURNING row leaves a NULL id and aborts the transaction.
 func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, envID, actorID string) ([]RegisteredArtifact, error) {
 	rows, err := tx.QueryContext(ctx, `WITH files AS (
-   SELECT artifact_id,service_name,coalesce(nullif(service_name,''),name) AS name,
+   SELECT artifact_id,service_name,coalesce(nullif(service_name,''),nullif(name,''),artifact_id) AS name,
      coalesce(nullif(artifact_version,''),$2) AS version,lower(sha256) AS digest,
      regexp_replace(rel_path,'^.*/','') AS filename,size_bytes,storage_location
    FROM delivery_version_artifacts

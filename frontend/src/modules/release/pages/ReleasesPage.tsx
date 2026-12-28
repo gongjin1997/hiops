@@ -528,7 +528,15 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
               disabled={artifacts.isFetching || artifacts.isError || submitRelease.isPending}
               options={(artifacts.error ? [] : (artifacts.data ?? [])).map((a) => ({
                 value: a.id,
-                label: [a.name, a.version, formatName(a.packageFormat)].filter(Boolean).join(' · '),
+                label: [
+                  a.name,
+                  a.version,
+                  a.fromVersion && L.delivery,
+                  a.fromVersion && a.filename,
+                  formatName(a.packageFormat),
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
               }))}
             />
           </Form.Item>

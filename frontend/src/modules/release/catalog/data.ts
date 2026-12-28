@@ -1,4 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
+import type { CatalogArtifact as Artifact } from '@/api/schema'
+import { releasePackages } from '@/domain/RepositoryFiles/catalog'
 import { envApi } from '@/lib/env'
 import { api, enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
@@ -15,18 +17,7 @@ import T from '../nodeSelection/text.json'
 import L from './messages.json'
 import { MAX_RELEASE_NODES } from '../nodeLimit'
 
-type Format = 'executable' | 'elasticsearch-tar'
-export type Artifact = {
-  createdBy?: string
-  createdAt?: string
-  packageFormat?: Format
-  id: string
-  name: string
-  filename: string
-  version: string
-  size: number
-  sha256: string
-}
+export type { Artifact }
 export type Revision = Ownership & { id: string; name: string; version: number; versionId: string }
 export type Configuration = Revision & { content: string }
 type Scoped = { projectId?: string; environmentId?: string; envId?: string }
@@ -40,7 +31,7 @@ export const valid = (v: unknown): v is string =>
   v !== '..' &&
   !/[\\/\p{Cc}]/u.test(v)
 export const fresh = { gcTime: 0, staleTime: 0, retry: false, refetchOnWindowFocus: false }
-export const base = (s: Access) => [s.env, 'release', 'catalog', s.key] as const
+const base = (s: Access) => [s.env, 'release', 'catalog', s.key] as const
 export function check(s: Access, signal: AbortSignal) {
   if (!s.current() || signal.aborted) throw new Error(L.denied)
 }
@@ -59,25 +50,18 @@ export function report(error: unknown, submitted = false) {
 
 export async function list<T>(s: Access, path: string, signal: AbortSignal, application?: string) {
   check(s, signal)
-  const value = await api.get<(T & Scoped)[] | (Scoped & { items: (T & Scoped)[] })>(
-    envApi(s.env, path),
-    {
-      signal,
-      query: { application },
-      headers: { 'Cache-Control': 'no-store' },
-      expectedStatus: 200,
-      get skipAuthRedirect() {
-        return signal.aborted || !s.current()
-      },
+  const value = await api.get<Scoped & { items: (T & Scoped)[] }>(envApi(s.env, path), {
+    signal,
+    query: { application },
+    headers: { 'Cache-Control': 'no-store' },
+    expectedStatus: 200,
+    get skipAuthRedirect() {
+      return signal.aborted || !s.current()
     },
-  )
-  const rows = Array.isArray(value) ? value : value?.items
+  })
+  const rows = value?.items
   check(s, signal)
-  if (
-    !Array.isArray(rows) ||
-    !belongs(value as Scoped, s.env) ||
-    rows.some((r) => !belongs(r, s.env))
-  )
+  if (!Array.isArray(rows) || !belongs(value, s.env) || rows.some((r) => !belongs(r, s.env)))
     throw new Error(L.invalid)
   return rows
 }
@@ -104,25 +88,22 @@ export function metadata(row: Artifact) {
     row.packageFormat === 'executable' || row.packageFormat === 'elasticsearch-tar'
       ? row.packageFormat
       : undefined
-  const createdBy =
-    valid(row.createdBy) && row.createdBy !== 'migration' ? row.createdBy : undefined
+  const createdBy = valid(row.createdBy) ? row.createdBy : undefined
   const createdAt =
-    row.createdBy !== 'migration' &&
-    typeof row.createdAt === 'string' &&
-    Number.isFinite(Date.parse(row.createdAt))
+    typeof row.createdAt === 'string' && Number.isFinite(Date.parse(row.createdAt))
       ? row.createdAt
       : undefined
-  return { packageFormat, createdBy, createdAt }
+  return { packageFormat, createdBy, createdAt } as const
 }
-export const formatName = (value?: Format) =>
+export const formatName = (value?: string) =>
   value === 'executable' ? L.elf : value === 'elasticsearch-tar' ? L.manifest : undefined
 export async function artifacts(s: Access, signal: AbortSignal) {
   if (!s.artifact) throw new Error(L.denied)
   return unique(
     (await list<Artifact>(s, '/artifacts', signal)).map((a) => {
       if (!artifactOK(a)) throw new Error(L.invalid)
-      const { id, name, version, filename, size, sha256 } = a
-      return { id, name, version, filename, size, sha256, ...metadata(a) }
+      const { id, name, version, filename, size, sha256, fromVersion } = a
+      return { id, name, version, filename, size, sha256, fromVersion, ...metadata(a) }
     }),
     (a) => a.id,
   )
@@ -194,7 +175,7 @@ export async function nodes(s: Access, signal: AbortSignal, application?: string
 export function useCatalog(s: Access, open: boolean, application?: string, id?: string) {
   const a = useQuery({
     ...fresh,
-    queryKey: [...base(s), 'artifacts'],
+    queryKey: [...releasePackages(s.env), s.key],
     enabled: open && s.artifact,
     queryFn: ({ signal }) => artifacts(s, signal),
   })

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -191,6 +192,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Idempotent: true,
 		Summary:    "将版本搬运的制品登记到环境统一软件仓库以供发布直接部署",
 		Request:    RegisterArtifactsRequest{},
+		Response:   RegisteredArtifacts{},
 	}, s.handleRegisterEnvArtifacts)
 }
 
@@ -395,7 +397,16 @@ func (s *Service) handleRegisterEnvArtifacts(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	items, err := s.RegisterArtifactsIntoEnv(r.Context(), r.PathValue("environment"), r.PathValue("id"), actor.ID, actor.Name, actorSubjectType(r))
+	var req RegisterArtifactsRequest
+	if r.Body != nil && r.ContentLength != 0 && !decodeRegistration(w, r, &req, 64<<10) {
+		return
+	}
+	comment := strings.TrimSpace(req.Comment)
+	if utf8.RuneCountInString(comment) > 256 || strings.ContainsRune(comment, 0) {
+		httpx.FailField(w, "comment", "登记备注最多 256 个字符，不能包含空字符")
+		return
+	}
+	items, err := s.registerArtifacts(r.Context(), r.PathValue("environment"), r.PathValue("id"), registrationActor{actor.ID, actor.Name, actorSubjectType(r)}, comment)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
 		return
@@ -406,7 +417,7 @@ func (s *Service) handleRegisterEnvArtifacts(w http.ResponseWriter, r *http.Requ
 		}
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+	httpx.WriteJSON(w, http.StatusOK, RegisteredArtifacts{Items: items, Total: len(items)})
 }
 
 func registrationFailure(w http.ResponseWriter, err error, field string) bool {

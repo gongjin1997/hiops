@@ -253,7 +253,12 @@ export const delivery = {
     registerAll: '一键登记全部脚本',
     registeredAll: '脚本已批量登记',
     registerArtifacts: '登记制品到软件仓库',
-    registeredArtifacts: '制品已登记到软件仓库',
+    registeredArtifacts: (total: number, reused: number) =>
+      total === 0
+        ? '这个版本没有可登记的软件包'
+        : reused === 0
+          ? `已登记 ${total} 个软件包`
+          : `新增 ${total - reused} 个软件包，复用 ${reused} 项`,
   },
   sitePlan: {
     openParams: '去工程参数修改',

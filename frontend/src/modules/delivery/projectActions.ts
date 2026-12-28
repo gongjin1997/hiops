@@ -34,7 +34,7 @@ export function useProjectAction<V = void, R = unknown>(
   fn: (vars: V) => Promise<R>,
   options: {
     invalidate?: readonly QueryKey[]
-    success?: string
+    success?: string | ((result: R) => string)
     onSuccess?: () => void
     errorToast?: boolean
   } = {},

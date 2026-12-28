@@ -271,6 +271,11 @@ type RegisteredArtifact struct {
 	Reused     bool   `json:"reused" label:"复用已有制品"`
 }
 
+type RegisteredArtifacts struct {
+	Items []RegisteredArtifact `json:"items" required:"true" label:"登记结果"`
+	Total int                  `json:"total" label:"制品数量"`
+}
+
 // VersionDiff compares two ProductVersions across services, artifacts, templates, scripts, and parameters.
 type VersionDiff struct {
 	FromVersionID string            `json:"fromVersionId"`

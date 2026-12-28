@@ -104,8 +104,12 @@ async function start() {
 }
 
 it('只有读取权限时保留列表与下载，隐藏上传', async () => {
-  const { posts } = mount({ permissions: [read], get: () => list([artifact]) })
+  const { posts } = mount({
+    permissions: [read],
+    get: () => list([{ ...artifact, fromVersion: true }]),
+  })
   await screen.findByText(artifact.filename)
+  expect(screen.getByText('产品版本')).toBeTruthy()
   expect(screen.getByRole('button', { name: '下载' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: '上传软件包' })).toBeNull()
   expect(posts).toHaveLength(0)

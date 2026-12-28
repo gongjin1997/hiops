@@ -113,13 +113,15 @@ it.each(['executable', 'elasticsearch-tar'] as const)(
     )
   },
 )
-it('does not infer format from filename or credit migration', () => {
-  expect(
-    metadata({
-      ...artifact,
-      filename: 'elasticsearch.tar.gz',
-      createdBy: 'migration',
-      createdAt: '2026-12-15T00:00:00Z',
-    }),
-  ).toEqual({ createdBy: undefined, createdAt: undefined, packageFormat: undefined })
+it('保留产品版本的来源，不通过文件名猜测软件包格式', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    items: [{ ...artifact, filename: 'elasticsearch.tar.gz', fromVersion: true }],
+  })
+  expect(await artifacts(s, signal)).toMatchObject([
+    { id: artifact.id, fromVersion: true, packageFormat: undefined },
+  ])
+})
+it('制品列表必须带 items 字段', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue([artifact])
+  await expect(artifacts(s, signal)).rejects.toThrow()
 })

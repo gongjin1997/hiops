@@ -31,6 +31,7 @@ import type {
   ProductVersionList,
   ProductVersionListItem,
   Project as DeliveryProject,
+  RegisteredArtifacts,
   RegisterVersionScriptsRequest,
   RunningSpecItem,
   ScenarioDefinition as ScenarioDef,
@@ -411,7 +412,7 @@ export const registerVersionScripts = (
   )
 
 export const registerVersionArtifacts = (env: string, versionId: string) =>
-  api.post<Record<string, unknown>>(
+  api.post<RegisteredArtifacts>(
     envApi(env, `/product-versions/${enc(versionId)}/register-artifacts`),
     {},
     { idempotent: true },

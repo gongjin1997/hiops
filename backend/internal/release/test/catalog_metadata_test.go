@@ -35,13 +35,9 @@ func TestReleaseCatalogMetadataPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest := `{"kind":"elasticsearch","version":"8.7.1","sha512":"` + strings.Repeat("a", 128) + `"}`
-	for version, raw := range map[string]string{"elf": "\x7fELFfixture", "manifest": manifest, "large": manifest + strings.Repeat(" ", 4096), "legacy": "unrecognized"} {
-		creator := "initial-admin"
-		if version == "legacy" {
-			creator = "migration"
-		}
+	for version, raw := range map[string]string{"elf": "\x7fELFfixture", "manifest": manifest, "large": manifest + strings.Repeat(" ", 4096), "plain": "unrecognized"} {
 		if _, err = env.Exec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,body,storage_kind,created_by)
- VALUES($1,'main','release','fixture',$1,'misleading.tar.gz',$2,'inline',$3)`, version, []byte(raw), creator); err != nil {
+ VALUES($1,'main','release','fixture',$1,'misleading.tar.gz',$2,'inline','initial-admin')`, version, []byte(raw)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -59,11 +55,7 @@ func TestReleaseCatalogMetadataPostgres(t *testing.T) {
 		if v.PackageFormat != map[string]string{"elf": "executable", "manifest": "elasticsearch-tar"}[v.Version] {
 			t.Fatal("incorrect format", v.Version)
 		}
-		if v.Version == "legacy" {
-			if v.CreatedBy != "" || v.CreatedAt != "" {
-				t.Fatal("migration attributed as upload")
-			}
-		} else if v.CreatedBy != "initial-admin" || v.CreatedAt == "" {
+		if v.CreatedBy != "initial-admin" || v.CreatedAt == "" {
 			t.Fatal("missing upload metadata")
 		}
 	}

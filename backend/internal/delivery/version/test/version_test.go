@@ -3,6 +3,7 @@ package version_test
 import (
 	"context"
 	"encoding/base64"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
+	"hiops/internal/release"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -191,14 +193,7 @@ func TestVersionArtifactDirectReleaseOnRealAgentPostgres(t *testing.T) {
 		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
 
-	var reg struct {
-		Items []struct {
-			ArtifactID string `json:"artifactId"`
-			SourceID   string `json:"sourceId"`
-			Name       string `json:"name"`
-			SizeBytes  int64  `json:"sizeBytes"`
-		} `json:"items"`
-	}
+	var reg version.RegisteredArtifacts
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+pv.ID+"/register-artifacts", nil, http.StatusOK, &reg)
 	var reportArtID string
 	for _, it := range reg.Items {
@@ -210,6 +205,21 @@ func TestVersionArtifactDirectReleaseOnRealAgentPostgres(t *testing.T) {
 	if reportArtID == "" {
 		t.Fatalf("expected art-report-worker registered in software_artifacts, got %+v", reg.Items)
 	}
+
+	base := "/api/v1/environments/" + h.EnvID + "/artifacts"
+	var catalog release.CatalogArtifactList
+	h.API(http.MethodGet, base, nil, 200, &catalog)
+	i := slices.IndexFunc(catalog.Items, func(a release.CatalogArtifact) bool { return a.ID == reportArtID })
+	if i < 0 || !catalog.Items[i].FromVersion || catalog.Items[i].CreatedBy == "" {
+		t.Fatal("registered artifact missing from environment catalog")
+	}
+	download := h.DoRaw(http.MethodGet, base+"/"+reportArtID+"/download", nil, nil)
+	content, err := io.ReadAll(download.Body)
+	download.Body.Close()
+	if err != nil || download.StatusCode != 200 || int64(len(content)) != catalog.Items[i].Size || release.ReleaseHash(content) != catalog.Items[i].SHA256 {
+		t.Fatal("download did not match registered package")
+	}
+	h.API(http.MethodGet, "/api/v1/environments/main/artifacts/"+reportArtID+"/download", nil, 404, nil)
 
 	var cfgResp struct {
 		VersionID string `json:"versionId"`

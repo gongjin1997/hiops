@@ -433,8 +433,21 @@ export interface Capabilities {
   purposes: string[];
 }
 
+export interface CatalogArtifact {
+  createdAt?: string;
+  createdBy?: string;
+  filename: string;
+  fromVersion?: boolean;
+  id: string;
+  name: string;
+  packageFormat?: "executable" | "elasticsearch-tar";
+  sha256: string;
+  size: number;
+  version: string;
+}
+
 export interface CatalogArtifactList {
-  items?: catalogArtifact[];
+  items: CatalogArtifact[];
 }
 
 export interface CatalogConfig {
@@ -2984,6 +2997,21 @@ export interface RegisterVersionScriptsRequest {
   syncOnly?: boolean;
 }
 
+export interface RegisteredArtifact {
+  artifactId: string;
+  name: string;
+  reused: boolean;
+  sha256: string;
+  sizeBytes: number;
+  sourceId: string;
+  version: string;
+}
+
+export interface RegisteredArtifacts {
+  items: RegisteredArtifact[];
+  total: number;
+}
+
 export interface ReleaseActionConfirmRequest {
   confirmEnvironment?: string;
   nodeIds?: string[];
@@ -4394,18 +4422,6 @@ export interface accountListView {
   status: string;
   tempPasswordExpiresAt?: string;
   username: string;
-}
-
-export interface catalogArtifact {
-  createdAt?: string;
-  createdBy?: string;
-  filename: string;
-  id: string;
-  name: string;
-  packageFormat?: string;
-  sha256: string;
-  size: number;
-  version: string;
 }
 
 export interface deliveryFilePage {

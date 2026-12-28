@@ -1,5 +1,6 @@
 {
   "appFilter": "应用标识（精确）",
+  "delivery": "产品版本",
   "elf": "Linux 可执行文件",
   "manifest": "Elasticsearch 安装清单",
   "unassigned": "未指定应用",
