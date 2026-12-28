@@ -383,7 +383,7 @@ func ValidateDomainWriteContracts(specs []httpx.RouteSpec, doc Document, match f
 			problems = append(problems, fmt.Sprintf("%s %s 缺少请求体结构 schema", method, spec.Pattern))
 			continue
 		}
-		resolved := resolveSchemaRef(reqSchema, doc.Components.Schemas)
+		resolved := ResolveSchemaRef(reqSchema, doc.Components.Schemas)
 		props, _ := resolved["properties"].(map[string]any)
 		if spec.RequestMediaType == "application/octet-stream" && resolved["type"] == "string" && resolved["format"] == "binary" {
 			continue
@@ -430,7 +430,8 @@ func schemaChoices(schema map[string]any) []map[string]any {
 	return nil
 }
 
-func resolveSchemaRef(schema map[string]any, schemas map[string]any) map[string]any {
+// ResolveSchemaRef 返回当前定义指向的结构，内联结构直接返回。
+func ResolveSchemaRef(schema map[string]any, schemas map[string]any) map[string]any {
 	if schema == nil {
 		return nil
 	}
@@ -454,7 +455,7 @@ func validateSchemaPropertyTitles(route, prefix string, schema map[string]any, s
 			return
 		}
 		visited[ref] = true
-		schema = resolveSchemaRef(schema, schemas)
+		schema = ResolveSchemaRef(schema, schemas)
 		if _, missing := schema["$ref"]; missing {
 			*problems = append(*problems, fmt.Sprintf("%s 字段 %s 缺少引用的结构 %s", route, prefix, ref))
 			return

@@ -168,7 +168,6 @@ export const assets = {
     lifecycleOk: '确定',
     reason: '原因',
     reasonPlaceholder: '写明依据，会记入审计',
-    reasonRequired: '请填写原因',
     lifecycleDone: '生命周期已更新',
     addTitle: '添加主机',
     addDone: (name: string) => `已添加主机 ${name}`,
@@ -291,7 +290,6 @@ export const assets = {
       since: '登记时间',
       register: '登记使用',
       giveBack: '归还',
-      withdraw: '撤回',
       registerTitle: '登记使用',
       purposeLabel: '用途',
       purposePlaceholder: '写明用途和预计使用到什么时候',
@@ -303,7 +301,6 @@ export const assets = {
       cols: { user: '使用人', purpose: '用途', state: '状态', updated: '更新时间' },
       records: '使用记录',
       empty: '还没有使用记录',
-      giveBackReason: '使用结束',
     },
     history: {
       cols: { time: '时间', actor: '操作人', action: '动作', changes: '改动' },

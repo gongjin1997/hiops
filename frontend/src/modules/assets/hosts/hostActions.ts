@@ -15,7 +15,7 @@ export function hostActions(
   /** 生产环境的名称：退役时要核对 */
   production?: string,
 ): RowActionDef[] {
-  const { lifecycleStatus: state, activeRequest: use } = host
+  const { lifecycleStatus: state, activeUsage: use } = host
   if (state === 'retired')
     return [
       {
@@ -34,9 +34,8 @@ export function hostActions(
     use
       ? {
           key: 'return',
-          label: use.state === 'requested' ? U.withdraw : U.giveBack,
-          onClick: () =>
-            start({ kind: use.state === 'requested' ? 'withdraw' : 'return', record: use }),
+          label: U.giveBack,
+          onClick: () => start({ kind: 'return', record: use }),
         }
       : { key: 'use', label: H.registerUse, onClick: () => start({ kind: 'use' }) },
     ...(state !== 'active' ? [lifecycle('active', H.setActive, 'active')] : []),

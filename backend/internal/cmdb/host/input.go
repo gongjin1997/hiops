@@ -22,7 +22,6 @@ const (
 	maxLabelKey   = 64
 	maxLabelValue = 256
 	maxReason     = 2400
-	maxExpiry     = 64
 )
 
 // optional 取一个可以不写的字符串：没写或 null 返回 nil，写了就是值，空串也算写了。

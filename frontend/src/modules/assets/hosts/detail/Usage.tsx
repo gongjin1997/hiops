@@ -11,25 +11,23 @@ import {
   Time,
   TIME_WIDTH,
 } from '@/kit'
-import { type Host, type HostRequest, useHostRequests } from '../../api'
+import { type Host, type HostUsage, useHostUsage } from '../../api'
 import M from '../../hostMessages.json'
 
 const U = msg.assets.hostDetail.usage
 
 export function Usage({ env, host }: { env: string; host: Host }) {
-  const records = useHostRequests(env, host.id)
+  const records = useHostUsage(env, host.id)
   // 只列这台主机的登记；多出来的不显示，也不能拿去归还
-  const own = records.data?.filter(
-    (r) => r.assetId === host.id || (!!host.nativeAssetId && r.assetId === host.nativeAssetId),
-  )
-  const active = own?.find((r) => r.state === 'assigned' || r.state === 'requested')
-  const columns: Column<HostRequest>[] = [
+  const own = records.data?.filter((r) => r.hostId === host.id)
+  const active = own?.find((r) => r.state === 'assigned')
+  const columns: Column<HostUsage>[] = [
     {
       key: 'user',
       title: U.cols.user,
       width: 140,
       ellipsis: true,
-      render: (_, r) => r.requesterName || r.requester,
+      render: (_, r) => r.userName || r.userId,
     },
     {
       key: 'purpose',
@@ -41,7 +39,7 @@ export function Usage({ env, host }: { env: string; host: Host }) {
       key: 'state',
       title: U.cols.state,
       width: 112,
-      render: (_, r) => <Status domain="resourceRequest" value={r.state} />,
+      render: (_, r) => <Status domain="hostUsage" value={r.state} />,
     },
     {
       key: 'since',
@@ -66,7 +64,7 @@ export function Usage({ env, host }: { env: string; host: Host }) {
           <DescriptionList
             columns={3}
             items={[
-              { label: U.user, value: active.requesterName || active.requester },
+              { label: U.user, value: active.userName || active.userId },
               { label: U.purpose, value: active.purpose },
               { label: U.since, value: <Time value={active.createdAt} /> },
             ]}
@@ -76,7 +74,7 @@ export function Usage({ env, host }: { env: string; host: Host }) {
         )}
         <SectionTitle>{U.records}</SectionTitle>
       </PaneSection>
-      <DataTable<HostRequest>
+      <DataTable<HostUsage>
         variant="bare"
         noFoot
         rowKey={(r) => r.id}

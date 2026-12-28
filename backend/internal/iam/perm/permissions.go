@@ -53,11 +53,10 @@ const (
 	PermDeployStackOpsExec  = "deploy.stackops:execute"
 
 	// CMDB / Asset permissions
-	PermCMDBAssetRead     = "cmdb.asset:read"
-	PermCMDBAssetWrite    = "cmdb.asset:write"
-	PermCMDBModelWrite    = "cmdb.model:write"
-	PermCMDBRequestCreate = "cmdb.request:create"
-	PermCMDBRegionWrite   = "cmdb.region:write"
+	PermCMDBAssetRead   = "cmdb.asset:read"
+	PermCMDBAssetWrite  = "cmdb.asset:write"
+	PermCMDBModelWrite  = "cmdb.model:write"
+	PermCMDBRegionWrite = "cmdb.region:write"
 
 	// Config permissions
 	PermConfigItemRead        = "config.item:read"
@@ -155,7 +154,6 @@ var permissionCatalog = []PermissionDefinition{
 	{PermCMDBAssetRead, "资产", "查看资产与拓扑", ScopeEnvironment},
 	{PermCMDBAssetWrite, "资产", "维护资产实例", ScopeEnvironment},
 	{PermCMDBModelWrite, "资产", "维护资产模型与分组", ScopeEnvironment},
-	{PermCMDBRequestCreate, "资产", "提交资源申请", ScopeEnvironment},
 	{PermCMDBRegionWrite, "资产", "维护区域规则与归类", ScopeEnvironment},
 	// 配置
 	{PermConfigItemRead, "配置", "查看配置项与字典", ScopeEnvironment},

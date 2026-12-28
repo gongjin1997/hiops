@@ -44,8 +44,7 @@ type HostAssetView struct {
 	DiskBytes        int64             `json:"diskBytes,omitempty" label:"磁盘字节数" desc:"采集到的磁盘总容量（字节）"`
 	Disks            []HostDisk        `json:"disks,omitempty" label:"磁盘分区" desc:"采集到的挂载点，只在主机详情里返回"`
 	Interfaces       []HostInterface   `json:"interfaces,omitempty" label:"网卡" desc:"采集到的网卡和地址，只在主机详情里返回"`
-	NativeAssetID    string            `json:"nativeAssetId,omitempty" label:"旧资产编号" desc:"兼容迁移前的原生资产编号"`
-	ActiveRequest    *HostReqView      `json:"activeRequest,omitempty" label:"当前使用登记" desc:"当前生效中的主机使用登记记录"`
+	ActiveUsage      *HostUsage        `json:"activeUsage,omitempty" label:"当前使用登记" desc:"当前生效中的主机使用登记记录"`
 	FieldSources     map[string]any    `json:"fieldSources,omitempty" label:"字段来源" desc:"各字段值的维护来源（采集、手工、规则）"`
 }
 
@@ -73,7 +72,7 @@ type HostListResult struct {
 type facts struct {
 	nodes nodeIndex
 	places
-	usage map[string]*HostReqView
+	usage map[string]*HostUsage
 }
 
 type liveNode struct {
@@ -86,7 +85,7 @@ type nodeIndex struct {
 	byNameIP      map[[2]string]liveNode
 }
 
-func loadFacts(ctx context.Context, q catalog.Reader, scope catalog.Scope, withUsage bool) (f facts, err error) {
+func loadFacts(ctx context.Context, q catalog.Reader, scope catalog.Scope, withUsage bool, ids ...string) (f facts, err error) {
 	if f.nodes, err = loadNodes(ctx, q, scope.Env); err != nil {
 		return f, err
 	}
@@ -94,7 +93,7 @@ func loadFacts(ctx context.Context, q catalog.Reader, scope catalog.Scope, withU
 		return f, err
 	}
 	if withUsage {
-		f.usage, err = loadOpenUsage(ctx, q, scope.Env)
+		f.usage, err = loadOpenUsage(ctx, q, scope.Env, ids)
 	}
 	return f, err
 }
@@ -157,7 +156,6 @@ func (f facts) view(host catalog.Doc) HostAssetView {
 		Description:      host.Str("description"), Labels: hostLabels(host),
 		OSInfo: host.Str("os_info"), Arch: host.Str("uname"),
 		CPU: catalog.HostInt64(host["cpu"]), MemoryBytes: catalog.HostInt64(host["memory_size"]), DiskBytes: catalog.HostInt64(host["disk_size"]),
-		NativeAssetID: host.Str("native_asset_id"),
 	}
 	v.FieldSources, _ = host[catalog.FieldSourcesKey].(map[string]any)
 	if v.RetiredAt != "" {
@@ -186,10 +184,7 @@ func (f facts) view(host catalog.Doc) HostAssetView {
 	if node, ok := f.topology[host.Str("topology_node")]; ok {
 		v.TopologyNodeID, v.TopologyNodeName = node.ID, node.Name
 	}
-	v.ActiveRequest = f.usage[id]
-	if v.ActiveRequest == nil && v.NativeAssetID != "" {
-		v.ActiveRequest = f.usage[v.NativeAssetID]
-	}
+	v.ActiveUsage = f.usage[id]
 	return v
 }
 
@@ -243,7 +238,7 @@ func loadViews(ctx context.Context, q catalog.Reader, scope catalog.Scope, ids [
 		at, err := loadPlaces(ctx, q, scope)
 		return []HostAssetView{}, at, err
 	}
-	f, err := loadFacts(ctx, q, scope, withUsage)
+	f, err := loadFacts(ctx, q, scope, withUsage, ids...)
 	if err != nil {
 		return nil, places{}, err
 	}
@@ -307,7 +302,7 @@ func (a API) get(w http.ResponseWriter, r *http.Request) {
 
 // respond 用一台主机的最新样子做响应。
 func respond(w http.ResponseWriter, r *http.Request, scope catalog.Scope, status int, host catalog.Doc) {
-	f, err := loadFacts(r.Context(), scope.DB, scope, true)
+	f, err := loadFacts(r.Context(), scope.DB, scope, true, host.Str("id"))
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return

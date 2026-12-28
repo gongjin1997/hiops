@@ -75,7 +75,7 @@ export function hostColumns({
       title: C.user,
       width: 104,
       showFrom: 1480,
-      render: (_, r) => or(r.activeRequest?.requesterName || r.activeRequest?.requester),
+      render: (_, r) => or(r.activeUsage?.userName || r.activeUsage?.userId),
     },
     {
       key: 'lc',

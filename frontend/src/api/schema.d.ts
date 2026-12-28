@@ -963,10 +963,7 @@ export interface CreateHostRequest {
 }
 
 export interface CreateHostUsageRequest {
-  expiresAt?: string;
-  purpose?: string;
-  reason?: string;
-  user?: string;
+  purpose: string;
 }
 
 export interface CreateOpsAccountRequest {
@@ -1821,7 +1818,7 @@ export interface HistoryList {
 }
 
 export interface HostAssetView {
-  activeRequest?: HostReqView;
+  activeUsage?: HostUsage;
   address: string;
   arch?: string;
   channelType: string;
@@ -1840,7 +1837,6 @@ export interface HostAssetView {
   labels?: Record<string, string>;
   lifecycleStatus: string;
   memoryBytes?: number;
-  nativeAssetId?: string;
   osInfo?: string;
   regionCode?: string;
   regionId?: string;
@@ -1875,22 +1871,22 @@ export interface HostListResult {
   total: number;
 }
 
-export interface HostReqView {
-  assetId: string;
-  assetName: string;
+export interface HostUsage {
   createdAt: string;
+  hostId: string;
+  hostName: string;
   id: string;
   purpose: string;
   reason: string;
-  requester: string;
-  requesterName: string;
   revision: number;
-  state: string;
+  state: "assigned" | "returned";
   updatedAt: string;
+  userId: string;
+  userName: string;
 }
 
 export interface HostUsageList {
-  items?: HostReqView[];
+  items?: HostUsage[];
 }
 
 export interface HostsLifecycleRequest {
@@ -5016,12 +5012,12 @@ export interface APIPaths {
   "/environments/{environment}/hosts/{hostId}/lifecycle": {
     put: { operationId: "putEnvironmentsEnvironmentHostsHostIdLifecycle"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/hosts/{hostId}/requests": {
-    get: { operationId: "getEnvironmentsEnvironmentHostsHostIdRequests"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsEnvironmentHostsHostIdRequests"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts/{hostId}/usage": {
+    get: { operationId: "getEnvironmentsEnvironmentHostsHostIdUsage"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentHostsHostIdUsage"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/hosts/{hostId}/requests/{requestId}/return": {
-    post: { operationId: "postEnvironmentsEnvironmentHostsHostIdRequestsRequestIdReturn"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/hosts/{hostId}/usage/{usageId}/return": {
+    post: { operationId: "postEnvironmentsEnvironmentHostsHostIdUsageUsageIdReturn"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/incidents": {
     get: { operationId: "getEnvironmentsEnvironmentIncidents"; scope: "environment"; error: ErrorEnvelope };

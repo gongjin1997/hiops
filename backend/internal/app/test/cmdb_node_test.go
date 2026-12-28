@@ -145,10 +145,10 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 	}
 
 	// Z4: Register host usage directly on core-app-01 -> state is immediately 'assigned' (no approval step) -> blocks retirement!
-	var reqView host.HostReqView
-	identityRequest(t, h, "POST", "/api/v1/environments/main/hosts/"+hostView.ID+"/requests", map[string]any{
+	var reqView host.HostUsage
+	keyFlowRequest(t, h, "POST", "/api/v1/environments/main/hosts/"+hostView.ID+"/usage", map[string]any{
 		"purpose": "承载支付清算核心实例",
-	}, admin, 201, &reqView)
+	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "register-usage"}, 201, &reqView)
 	if reqView.ID == "" || reqView.State != "assigned" {
 		t.Fatalf("expected direct host usage registration state=assigned, got %+v", reqView)
 	}
@@ -159,10 +159,10 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 	}, admin, 409, nil)
 
 	// Return host usage via API -> state becomes 'returned'.
-	var returnedView host.HostReqView
-	identityRequest(t, h, "POST", "/api/v1/environments/main/hosts/"+hostView.ID+"/requests/"+reqView.ID+"/return", map[string]any{
+	var returnedView host.HostUsage
+	keyFlowRequest(t, h, "POST", "/api/v1/environments/main/hosts/"+hostView.ID+"/usage/"+reqView.ID+"/return", map[string]any{
 		"reason": "使用完毕归还主机",
-	}, admin, 200, &returnedView)
+	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "return-usage"}, 200, &returnedView)
 	if returnedView.State != "returned" {
 		t.Fatalf("expected host usage state=returned after return, got %+v", returnedView)
 	}
@@ -222,10 +222,10 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_h
 		"status": "retired", "reason": "主机下线退役",
 	}, admin, 200, nil)
 
-	// A retired host takes no resource request.
-	identityRequest(t, h, "POST", "/api/v1/environments/main/hosts/"+hostView.ID+"/requests", map[string]any{
-		"purpose": "已退役主机不可申请",
-	}, admin, 409, nil)
+	// A retired host cannot be registered for use.
+	keyFlowRequest(t, h, "POST", "/api/v1/environments/main/hosts/"+hostView.ID+"/usage", map[string]any{
+		"purpose": "已退役主机不可登记",
+	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "register-retired"}, 409, nil)
 	// A-01: retirement is reversible; retire it again for the target checks below.
 	var restored host.HostAssetView
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{

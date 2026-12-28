@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 
-	"github.com/lib/pq"
-
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/hostref"
 )
@@ -13,13 +11,13 @@ import (
 // busyReason 说明主机现在为什么不能退役或删除，空串表示可以。
 func busyReason(ctx context.Context, tx *sql.Tx, env string, host catalog.Doc, verb string) (string, error) {
 	var busy bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approval_resource_requests
- WHERE environment_id=$1 AND asset_id=ANY($2) AND state IN ('requested','assigned'))`,
-		env, pq.Array(assetIDs(host))).Scan(&busy); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM cmdb_host_usages
+ WHERE environment_id=$1 AND host_id=$2 AND state='assigned')`,
+		env, host.Str("id")).Scan(&busy); err != nil {
 		return "", err
 	}
 	if busy {
-		return "主机仍有未结或已分配的资源申请，无法" + verb, nil
+		return "主机还有未归还的使用登记，无法" + verb, nil
 	}
 	nodes, err := hostNodes(ctx, tx, env, host)
 	if err != nil {

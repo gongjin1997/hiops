@@ -22,20 +22,20 @@ CREATE TABLE cmdb_region_rules (
 CREATE INDEX ON cmdb_region_rules (environment_id, enabled, priority, created_at, id);
 
 -- 主机的使用登记。
-CREATE TABLE approval_resource_requests (
+CREATE TABLE cmdb_host_usages (
  environment_id text REFERENCES env_environments,
  id text,
- asset_id text NOT NULL,
- requester text NOT NULL REFERENCES iam_users,
+ host_id text NOT NULL,
+ user_id text NOT NULL REFERENCES iam_users,
  purpose text NOT NULL,
- state text NOT NULL CHECK (state IN ('requested','assigned','rejected','returned','withdrawn')),
+ state text NOT NULL CHECK (state IN ('assigned','returned')),
  revision integer NOT NULL DEFAULT 1,
  actor text NOT NULL,
- reason text NOT NULL,
+ reason text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
- asset_name text NOT NULL DEFAULT '',
+ host_name text NOT NULL,
  PRIMARY KEY (environment_id, id)
 );
-CREATE UNIQUE INDEX ON approval_resource_requests (environment_id, asset_id) WHERE state = 'assigned';
-CREATE UNIQUE INDEX ON approval_resource_requests (environment_id, asset_id, requester) WHERE state = 'requested';
+CREATE UNIQUE INDEX ON cmdb_host_usages (environment_id, host_id) WHERE state = 'assigned';
+CREATE INDEX ON cmdb_host_usages (environment_id, host_id, updated_at DESC, id);

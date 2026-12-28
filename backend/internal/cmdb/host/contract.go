@@ -69,15 +69,12 @@ type DeleteHostsResult struct {
 	IDs     []string `json:"ids" label:"主机编号" desc:"已标记删除的主机编号，顺序同请求"`
 }
 
-// CreateHostUsageRequest is the request payload for POST /environments/{environment}/hosts/{hostId}/requests (P5-24 G01/G05).
+// CreateHostUsageRequest 由当前登录用户登记。
 type CreateHostUsageRequest struct {
-	User      string `json:"user,omitempty" label:"使用人" desc:"实际使用人姓名或账号标识（可选，默认记录当前操作人）" maxLength:"128"`
-	Purpose   string `json:"purpose,omitempty" label:"使用用途" desc:"主机使用用途说明，与 reason 至少填写一项，不超过 2400 字节且不能含空字符" maxLength:"2400"`
-	ExpiresAt string `json:"expiresAt,omitempty" label:"预计到期时间" desc:"可选预计归还或使用到期时间说明" maxLength:"64"`
-	Reason    string `json:"reason,omitempty" label:"使用依据" desc:"兼容字段；当 purpose 留空时作为使用用途与审计依据" maxLength:"2400"`
+	Purpose string `json:"purpose" label:"使用用途" required:"true" desc:"不超过 2400 字节且不能含空字符" maxLength:"2400"`
 }
 
-// ReturnHostUsageRequest is the optional request payload for POST /environments/{environment}/hosts/{hostId}/requests/{requestId}/return (P5-24 G01/G05).
+// ReturnHostUsageRequest 归还时可以补充说明。
 type ReturnHostUsageRequest struct {
 	Reason string `json:"reason,omitempty" label:"归还原因" desc:"归还主机说明（可选；可省略请求体或传空对象，留空时默认记录“归还主机使用登记”，不超过 2400 字节）" maxLength:"2400"`
 }
@@ -87,8 +84,8 @@ func init() {
 	c := catalog.NewContract("cmdb_host_manage_v1", CreateHostRequest{}, UpdateHostRequest{}, AssignHostsRequest{}, HostsLifecycleRequest{},
 		HostBatchResult{}, UpdateHostLifecycleRequest{}, CreateHostUsageRequest{}, ReturnHostUsageRequest{}, HostAssetView{},
 		DeleteHostsRequest{}, DeleteHostsResult{}, HostListResult{}, HostUsageList{})
-	retryKey := []map[string]any{{"name": httpx.IdempotencyKeyHeader, "in": "header", "required": false,
-		"description": "同一用户对同一路径带同键同正文重试时返回原成功结果，换正文返回冲突。旧调用可省略。",
+	retryKey := []map[string]any{{"name": httpx.IdempotencyKeyHeader, "in": "header", "required": true,
+		"description": "同一用户对同一路径带同键同正文重试时返回原成功结果，换正文返回冲突。",
 		"schema":      map[string]any{"type": "string", "minLength": 1, "maxLength": 128}}}
 	c.Ops["POST "+base] = openapi.OperationOverride{
 		SuccessStatus: "201", RequestSchema: "CreateHostRequest", ResponseSchema: "HostAssetView",
@@ -114,12 +111,12 @@ func init() {
 		RequestSchema: "UpdateHostLifecycleRequest", ResponseSchema: "HostAssetView",
 		Description: "变更主机生命周期状态（planned、active、maintenance、retired）；退役原因选填，须无未归还使用登记或在途任务；退役主机可改回其他状态恢复使用（同名或同地址已有在用主机时不能恢复）。",
 	}
-	c.Ops["POST "+base+"/{hostId}/requests"] = openapi.OperationOverride{
-		QueryParameters: retryKey, SuccessStatus: "201", RequestSchema: "CreateHostUsageRequest", ResponseSchema: "HostReqView",
-		Description: "直接登记主机使用并即时生效为 assigned（无审批环节），已退役主机不可登记使用。",
+	c.Ops["POST "+base+"/{hostId}/usage"] = openapi.OperationOverride{
+		QueryParameters: retryKey, SuccessStatus: "201", RequestSchema: "CreateHostUsageRequest", ResponseSchema: "HostUsage",
+		Description: "当前用户登记使用即生效，已退役主机不可登记使用。",
 	}
-	c.Ops["POST "+base+"/{hostId}/requests/{requestId}/return"] = openapi.OperationOverride{
-		QueryParameters: retryKey, RequestSchema: "ReturnHostUsageRequest", RequestBodyOptional: true, ResponseSchema: "HostReqView",
+	c.Ops["POST "+base+"/{hostId}/usage/{usageId}/return"] = openapi.OperationOverride{
+		QueryParameters: retryKey, RequestSchema: "ReturnHostUsageRequest", RequestBodyOptional: true, ResponseSchema: "HostUsage",
 		Description: "归还当前主机指定的使用登记记录（状态由 assigned 转为 returned 并记审计）；请求体可选，省略或留空 reason 时记录默认归还说明。",
 	}
 	c.Sheets("/hosts", "主机资产")

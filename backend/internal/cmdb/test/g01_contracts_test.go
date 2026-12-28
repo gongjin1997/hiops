@@ -87,9 +87,9 @@ func TestCMDBDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		{"GET", "/environments/{environment}/hosts/{hostId}"},
 		{"GET", "/environments/{environment}/hosts/{hostId}/history"},
 		{"PUT", "/environments/{environment}/hosts/{hostId}/lifecycle"},
-		{"GET", "/environments/{environment}/hosts/{hostId}/requests"},
-		{"POST", "/environments/{environment}/hosts/{hostId}/requests"},
-		{"POST", "/environments/{environment}/hosts/{hostId}/requests/{requestId}/return"},
+		{"GET", "/environments/{environment}/hosts/{hostId}/usage"},
+		{"POST", "/environments/{environment}/hosts/{hostId}/usage"},
+		{"POST", "/environments/{environment}/hosts/{hostId}/usage/{usageId}/return"},
 	}
 
 	for _, rt := range cmdbRoutes {

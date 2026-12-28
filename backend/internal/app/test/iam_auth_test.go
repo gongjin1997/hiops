@@ -2122,16 +2122,16 @@ func TestZ3SimplifiedLevelAuthzAndPortalMappingPostgres(t *testing.T) {
 	identityRequest(t, h, "GET", "/api/v1/me/permissions?environment=main", nil, operateCookie, 200, &opPerms)
 	identityRequest(t, h, "GET", "/api/v1/me/permissions?environment=main", nil, readCookie, 200, &rdPerms)
 
-	if !paPerms.IsPlatformAdmin || paPerms.Level != "manage" || len(paPerms.PlatformPermissions) != 10 || len(paPerms.EnvPermissions) != 54 || !slices.Contains(paPerms.EnvPermissions, perm.PermAuditLogRead) {
+	if !paPerms.IsPlatformAdmin || paPerms.Level != "manage" || len(paPerms.PlatformPermissions) != 10 || len(paPerms.EnvPermissions) != len(perm.EnvPermissionsForLevel(perm.LevelManage)) || !slices.Contains(paPerms.EnvPermissions, perm.PermAuditLogRead) {
 		t.Fatalf("unexpected platform_admin /me/permissions: %+v", paPerms)
 	}
-	if mgrPerms.IsPlatformAdmin || mgrPerms.Level != "manage" || len(mgrPerms.PlatformPermissions) != 0 || len(mgrPerms.EnvPermissions) != 54 || !slices.Contains(mgrPerms.EnvPermissions, perm.PermAuditLogRead) {
+	if mgrPerms.IsPlatformAdmin || mgrPerms.Level != "manage" || len(mgrPerms.PlatformPermissions) != 0 || len(mgrPerms.EnvPermissions) != len(perm.EnvPermissionsForLevel(perm.LevelManage)) || !slices.Contains(mgrPerms.EnvPermissions, perm.PermAuditLogRead) {
 		t.Fatalf("unexpected manage /me/permissions: %+v", mgrPerms)
 	}
 	var permCatalog iam.PermissionCatalog
 	identityRequest(t, h, "GET", "/api/v1/system/permissions", nil, pAdminCookie, 200, &permCatalog)
-	if len(permCatalog.Items) != 64 {
-		t.Fatalf("expected 64 permissions in /api/v1/system/permissions (10 platform + 54 env), got %d", len(permCatalog.Items))
+	if want := len(perm.AllPermissions()); len(permCatalog.Items) != want {
+		t.Fatalf("permission catalog: got %d, want %d", len(permCatalog.Items), want)
 	}
 	// P6-15 级别说明：每项带服务端判权用的最低级别，与 perm.LevelOf 一致，平台项都是 platform。
 	levelCount := map[string]int{}
@@ -2145,7 +2145,7 @@ func TestZ3SimplifiedLevelAuthzAndPortalMappingPostgres(t *testing.T) {
 		}
 		levelCount[item.Level]++
 	}
-	if levelCount["platform"] != 10 || levelCount["manage"] != 10 || levelCount["read"] != 16 || levelCount["operate"] != 28 {
+	if levelCount["platform"] != 10 || levelCount["manage"] != 10 || levelCount["read"] != 16 || levelCount["operate"] != 27 {
 		t.Fatalf("unexpected level counts in permission catalog: %v", levelCount)
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/permissions", nil, manageCookie, 403, nil)
@@ -3002,12 +3002,9 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		}
 	}
 
-	// 3. Retired permissions removed from catalog (64 total = 10 platform + 54 environment).
-	allPerms := perm.AllPermissions()
-	if len(allPerms) != 64 {
-		t.Errorf("Z7: expected 64 permissions after removing the retired ones, got %d", len(allPerms))
-	}
+	// 3. Retired permissions removed from catalog.
 	for _, retiredPerm := range []string{
+		"cmdb.request:create",
 		"approval.request:create",
 		"approval.request:decide",
 		"ops.script:approve",

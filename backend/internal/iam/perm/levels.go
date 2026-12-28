@@ -144,7 +144,6 @@ var permissionLevels = map[string]Level{
 	PermDeployStackExecute:     LevelOperate,
 	PermDeployStackOpsExec:     LevelOperate,
 	PermCMDBAssetWrite:         LevelOperate,
-	PermCMDBRequestCreate:      LevelOperate,
 	PermConfigItemWrite:        LevelOperate,
 	PermConfigFileWrite:        LevelOperate,
 	PermConfigMasterdataWrite:  LevelOperate,

@@ -81,7 +81,7 @@ func (c *e03HostConn) QueryContext(_ context.Context, query string, _ []driver.N
 		return &e03HostRows{values: []driver.Value{nil}}, nil
 	case strings.Contains(query, "SELECT u.is_admin"), strings.Contains(query, "FROM iam_sessions"):
 		return &e03HostRows{values: []driver.Value{true}}, nil
-	case strings.Contains(query, "to_regclass"), strings.Contains(query, "SELECT EXISTS(SELECT 1 FROM approval_resource_requests"):
+	case strings.Contains(query, "to_regclass"), strings.Contains(query, "SELECT EXISTS(SELECT 1 FROM cmdb_host_usages"):
 		return &e03HostRows{values: []driver.Value{false}}, nil
 	case strings.Contains(query, "FROM cmdb_instances") && strings.Contains(query, "host_name"):
 		return &e03HostRows{values: []driver.Value{c.nameTaken}}, nil
@@ -89,19 +89,19 @@ func (c *e03HostConn) QueryContext(_ context.Context, query string, _ []driver.N
 		return &e03HostRows{values: []driver.Value{[]byte(`{"id":"host-1","appid":"app-demo","host_name":"web-01","host_innerip":"192.0.2.20","lifecycle_status":"active"}`)}}, nil
 	case strings.Contains(query, "FROM cmdb_region_rules"):
 		return &e03HostRows{}, nil
-	case strings.Contains(query, "INSERT INTO approval_resource_requests"):
+	case strings.Contains(query, "INSERT INTO cmdb_host_usages"):
 		if c.usageInsertErr != nil {
 			return nil, c.usageInsertErr
 		}
 		now := time.Now().UTC()
 		return &e03HostRows{values: []driver.Value{"req-1", "host-1", "web-01", "u-op", "u-op", "测试用途", "assigned", int64(1), "测试用途", now, now}}, nil
-	case strings.Contains(query, "UPDATE approval_resource_requests"):
+	case strings.Contains(query, "UPDATE cmdb_host_usages"):
 		if c.usageReturnErr != nil {
 			return nil, c.usageReturnErr
 		}
 		now := time.Now().UTC()
 		return &e03HostRows{values: []driver.Value{"req-1", "host-1", "web-01", "u-op", "u-op", "测试用途", "returned", int64(2), "归还主机使用登记", now, now}}, nil
-	case strings.Contains(query, "FROM node_agents"), strings.Contains(query, "FROM approval_resource_requests"):
+	case strings.Contains(query, "FROM node_agents"), strings.Contains(query, "FROM cmdb_host_usages"):
 		if c.controlQueryError != nil {
 			return nil, c.controlQueryError
 		}
@@ -122,7 +122,7 @@ func assertNoHostFaultLeaks(t *testing.T, label, body, logs, headers string) {
 		"/private/",
 		"host_fixture.sql",
 		"cmdb_instances",
-		"approval_resource_requests",
+		"cmdb_host_usages",
 		"duplicate key",
 		"foreign key",
 		"violates",
@@ -169,6 +169,7 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(&http.Cookie{Name: httpx.SessionCookieName, Value: "fixture"})
 		req.Header.Set(httpx.RequestIDHeader, reqID)
+		req.Header.Set(httpx.IdempotencyKeyHeader, reqID)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		return rec
@@ -288,8 +289,8 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 
 	// 4. Same-file usage register & return DB constraint/driver errors via catalog.StoreError.
 	t.Run("usage-register-and-return-db-faults", func(t *testing.T) {
-		conn.usageInsertErr = &pq.Error{Code: "23505", Message: "pq: duplicate key approval_resource_requests " + e03HostCanary + " /private/host_fixture.sql"}
-		rec := doReq(http.MethodPost, "/hosts/host-1/requests", `{"purpose":"测试登记冲突"}`, "host-usage-23505")
+		conn.usageInsertErr = &pq.Error{Code: "23505", Message: "pq: duplicate key cmdb_host_usages " + e03HostCanary + " /private/host_fixture.sql"}
+		rec := doReq(http.MethodPost, "/hosts/host-1/usage", `{"purpose":"测试登记冲突"}`, "host-usage-23505")
 		conn.usageInsertErr = nil
 		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "冲突") {
 			t.Fatalf("usage 23505 got %d body=%s", rec.Code, rec.Body.String())
@@ -299,8 +300,8 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 		}
 		assertNoHostFaultLeaks(t, "usage-23505", rec.Body.String(), logBuf.String(), fmt.Sprint(rec.Header()))
 
-		conn.usageReturnErr = &pq.Error{Code: "XX000", Message: "pq: UPDATE approval_resource_requests " + e03HostCanary + " /private/host_fixture.sql"}
-		rec = doReq(http.MethodPost, "/hosts/host-1/requests/req-1/return", `{}`, "host-return-xx000")
+		conn.usageReturnErr = &pq.Error{Code: "XX000", Message: "pq: UPDATE cmdb_host_usages " + e03HostCanary + " /private/host_fixture.sql"}
+		rec = doReq(http.MethodPost, "/hosts/host-1/usage/req-1/return", `{}`, "host-return-xx000")
 		conn.usageReturnErr = nil
 		if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), `"requestId":"host-return-xx000"`) {
 			t.Fatalf("return xx000 got %d body=%s", rec.Code, rec.Body.String())

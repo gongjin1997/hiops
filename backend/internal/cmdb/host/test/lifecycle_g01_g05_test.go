@@ -35,6 +35,9 @@ func doHostRawText(t *testing.T, h *sampleproduct.ClusterHarness, method, path s
 	if err != nil {
 		t.Fatalf("NewRequest %s %s: %v", method, path, err)
 	}
+	if method == http.MethodPost && strings.Contains(path, "/usage") {
+		req.Header.Set(httpx.IdempotencyKeyHeader, store.UID())
+	}
 	if rawBody != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -143,11 +146,11 @@ func countHostRows(t *testing.T, envDB *sql.DB) int {
 	return n
 }
 
-func countUsageRequests(t *testing.T, controlDB *sql.DB, project string) int {
+func countUsages(t *testing.T, controlDB *sql.DB, project string) int {
 	t.Helper()
 	var n int
-	if err := controlDB.QueryRow(`SELECT count(*) FROM approval_resource_requests WHERE environment_id=$1`, project).Scan(&n); err != nil {
-		t.Fatalf("count approval_resource_requests: %v", err)
+	if err := controlDB.QueryRow(`SELECT count(*) FROM cmdb_host_usages WHERE environment_id=$1`, project).Scan(&n); err != nil {
+		t.Fatalf("count cmdb_host_usages: %v", err)
 	}
 	return n
 }
@@ -241,23 +244,23 @@ func assertHostOpenAPIContracts(t *testing.T, label string, doc openapi.Document
 			summaryHint: "生命周期",
 		},
 		{
-			pattern:     "/environments/{environment}/hosts/{hostId}/requests",
+			pattern:     "/environments/{environment}/hosts/{hostId}/usage",
 			method:      "post",
-			opID:        "postEnvironmentsEnvironmentHostsHostIdRequests",
+			opID:        "postEnvironmentsEnvironmentHostsHostIdUsage",
 			reqSchema:   "CreateHostUsageRequest",
-			respSchema:  "HostReqView",
+			respSchema:  "HostUsage",
 			statusCode:  "201",
-			permission:  perm.PermCMDBRequestCreate,
+			permission:  perm.PermCMDBAssetWrite,
 			summaryHint: "使用",
 		},
 		{
-			pattern:     "/environments/{environment}/hosts/{hostId}/requests/{requestId}/return",
+			pattern:     "/environments/{environment}/hosts/{hostId}/usage/{usageId}/return",
 			method:      "post",
-			opID:        "postEnvironmentsEnvironmentHostsHostIdRequestsRequestIdReturn",
+			opID:        "postEnvironmentsEnvironmentHostsHostIdUsageUsageIdReturn",
 			reqSchema:   "ReturnHostUsageRequest",
-			respSchema:  "HostReqView",
+			respSchema:  "HostUsage",
 			statusCode:  "200",
-			permission:  perm.PermCMDBRequestCreate,
+			permission:  perm.PermCMDBAssetWrite,
 			summaryHint: "归还",
 		},
 	}
@@ -315,7 +318,7 @@ func assertHostOpenAPIContracts(t *testing.T, label string, doc openapi.Document
 		"CreateHostUsageRequest",
 		"ReturnHostUsageRequest",
 		"HostAssetView",
-		"HostReqView",
+		"HostUsage",
 	}
 	for _, name := range wantSchemas {
 		schemaObj, ok := doc.Components.Schemas[name].(map[string]any)
@@ -360,6 +363,11 @@ func assertHostOpenAPIContracts(t *testing.T, label string, doc openapi.Document
 	if string(updReqJSON) != `["status"]` {
 		t.Fatalf("%s: UpdateHostLifecycleRequest required=%s, want [status]", label, string(updReqJSON))
 	}
+	usage := doc.Components.Schemas["CreateHostUsageRequest"].(map[string]any)
+	required, _ := json.Marshal(usage["required"])
+	if string(required) != `["purpose"]` || len(usage["properties"].(map[string]any)) != 1 {
+		t.Fatalf("%s: expected only purpose, got %+v", label, usage)
+	}
 	retSchema := doc.Components.Schemas["ReturnHostUsageRequest"].(map[string]any)
 	if _, hasReq := retSchema["required"]; hasReq {
 		t.Fatalf("%s: ReturnHostUsageRequest should not require reason: %+v", label, retSchema["required"])
@@ -373,10 +381,10 @@ func TestHostManageOpenAPIOfflineContracts(t *testing.T) {
 	doc, specs := app.CollectOpenAPIWithSpecs()
 
 	targetPatterns := map[string]bool{
-		"/environments/{environment}/hosts":                                      true,
-		"/environments/{environment}/hosts/{hostId}/lifecycle":                   true,
-		"/environments/{environment}/hosts/{hostId}/requests":                    true,
-		"/environments/{environment}/hosts/{hostId}/requests/{requestId}/return": true,
+		"/environments/{environment}/hosts":                                 true,
+		"/environments/{environment}/hosts/{hostId}/lifecycle":              true,
+		"/environments/{environment}/hosts/{hostId}/usage":                  true,
+		"/environments/{environment}/hosts/{hostId}/usage/{usageId}/return": true,
 	}
 	problems := openapi.ValidateDomainWriteContracts(specs, doc, func(spec httpx.RouteSpec) bool {
 		return targetPatterns[spec.Pattern]
@@ -674,8 +682,8 @@ func TestHostCreateAndLifecycleG05PG16(t *testing.T) {
 	}
 
 	// Active usage blocks retirement with 409.
-	var activeUsage host.HostReqView
-	doHostJSON(t, h, http.MethodPost, hostsURL+"/"+hPlanned.ID+"/requests", map[string]any{
+	var activeUsage host.HostUsage
+	doHostJSON(t, h, http.MethodPost, hostsURL+"/"+hPlanned.ID+"/usage", map[string]any{
 		"purpose": "退役门控校验使用登记",
 	}, http.StatusCreated, &activeUsage)
 	doHostJSON(t, h, http.MethodPut, lifecycleURL, map[string]any{
@@ -684,7 +692,7 @@ func TestHostCreateAndLifecycleG05PG16(t *testing.T) {
 	}, http.StatusConflict, nil)
 
 	// Return usage then retire succeeds.
-	doHostJSON(t, h, http.MethodPost, hostsURL+"/"+hPlanned.ID+"/requests/"+activeUsage.ID+"/return", nil, http.StatusOK, nil)
+	doHostJSON(t, h, http.MethodPost, hostsURL+"/"+hPlanned.ID+"/usage/"+activeUsage.ID+"/return", nil, http.StatusOK, nil)
 	doHostJSON(t, h, http.MethodPut, lifecycleURL, map[string]any{
 		"status": "retired",
 		"reason": "服务器硬件下线退役",
@@ -726,11 +734,8 @@ func TestHostCreateAndLifecycleG05PG16(t *testing.T) {
 	}
 }
 
-// TestHostUsageRegisterAndReturnG05AndCompatPG16 verifies 页面设计「主机资产」 direct usage registration
-// (state=assigned without approval), optional-body return (explicit reason / empty body / whitespace / {}),
-// G05 multi-field validation, zero DB writes on error, cross-host return rejection, retired-host 409,
-// list/detail read-back, and audit events.
-func TestHostUsageRegisterAndReturnG05AndCompatPG16(t *testing.T) {
+// 核对登记、归还、主机占用、审计和跨主机隔离。
+func TestHostUsageRegisterAndReturnPG16(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	envID := h.EnvID
 	hostsURL := fmt.Sprintf("/api/v1/environments/%s/hosts", envID)
@@ -745,15 +750,14 @@ func TestHostUsageRegisterAndReturnG05AndCompatPG16(t *testing.T) {
 		"address":  "10.77.1.11",
 	}, http.StatusCreated, &hostB)
 
-	reqURLA := hostsURL + "/" + hostA.ID + "/requests"
+	reqURLA := hostsURL + "/" + hostA.ID + "/usage"
 
-	// 1. Valid usage registration (real UI format {purpose, reason: purpose}) -> immediately assigned (页面设计「主机资产」, no approval).
-	var reqUI host.HostReqView
+	// 登记只提交用途，登记人由会话确定。
+	var reqUI host.HostUsage
 	doHostJSON(t, h, http.MethodPost, reqURLA, map[string]any{
 		"purpose": "部署支付网关主节点",
-		"reason":  "部署支付网关主节点",
 	}, http.StatusCreated, &reqUI)
-	if reqUI.ID == "" || reqUI.AssetID != hostA.ID || reqUI.State != "assigned" || reqUI.Revision != 1 || reqUI.Purpose != "部署支付网关主节点" {
+	if reqUI.ID == "" || reqUI.HostID != hostA.ID || reqUI.State != "assigned" || reqUI.Revision != 1 || reqUI.Purpose != "部署支付网关主节点" {
 		t.Fatalf("UI usage register mismatch: %+v", reqUI)
 	}
 
@@ -762,48 +766,37 @@ func TestHostUsageRegisterAndReturnG05AndCompatPG16(t *testing.T) {
 		"purpose": "重复独占分配应冲突",
 	}, http.StatusConflict, nil)
 
-	// Verify GET detail shows activeRequest and GET /requests returns the assigned record.
+	// Verify GET detail shows activeUsage and GET /usage returns the assigned record.
 	var detailA host.HostAssetView
 	h.API(http.MethodGet, hostsURL+"/"+hostA.ID, nil, http.StatusOK, &detailA)
-	if detailA.ActiveRequest == nil || detailA.ActiveRequest.ID != reqUI.ID || detailA.ActiveRequest.State != "assigned" {
-		t.Fatalf("expected active assigned request on host detail, got %+v", detailA.ActiveRequest)
+	if detailA.ActiveUsage == nil || detailA.ActiveUsage.ID != reqUI.ID || detailA.ActiveUsage.State != "assigned" {
+		t.Fatalf("expected active assigned request on host detail, got %+v", detailA.ActiveUsage)
 	}
 	var reqList struct {
-		Items []host.HostReqView `json:"items"`
+		Items []host.HostUsage `json:"items"`
 	}
 	h.API(http.MethodGet, reqURLA, nil, http.StatusOK, &reqList)
 	if len(reqList.Items) != 1 || reqList.Items[0].ID != reqUI.ID {
 		t.Fatalf("expected 1 usage request, got %+v", reqList.Items)
 	}
 
-	// 2. Invalid POST /requests matrix -> 422 / 400, 0 DB writes, 0 secret echo.
-	reqCountBefore := countUsageRequests(t, h.DB, envID)
+	// 2. Invalid POST /usage matrix -> 422 / 400, 0 DB writes, 0 secret echo.
+	reqCountBefore := countUsages(t, h.DB, envID)
 	const secretUsage = "SECRET_USAGE_MARKER_7731"
 	const unsafeKey = "bad\nusageKey"
 
 	// 2a. Empty object / blank purpose.
-	for _, body := range []string{`{}`, `{"purpose":"   ","reason":"  "}`} {
+	for _, body := range []string{`{}`, `{"purpose":"   "}`, `{"reason":"单独的依据"}`} {
 		s := body
 		st, raw := doHostRawText(t, h, http.MethodPost, reqURLA, &s, true)
 		assertHostValidationFields(t, "usage-empty-"+body, st, raw, []string{"purpose"})
 	}
-	// 2b. Identical invalid purpose/reason -> single purpose error (not duplicated on reason).
-	uiShort := `{"purpose":"a\u0000b","reason":"a\u0000b"}`
-	st, raw := doHostRawText(t, h, http.MethodPost, reqURLA, &uiShort, true)
-	uiFields := assertHostValidationFields(t, "usage-ui-short", st, raw, []string{"purpose"})
-	if len(uiFields) != 1 {
-		t.Fatalf("expected single purpose error for identical UI short purpose/reason, got %+v", uiFields)
-	}
-	// 2c. Multi-field invalid across all 4 fields.
-	multiUsageBad, _ := json.Marshal(map[string]any{
-		"user":      "alice\ninject",
-		"expiresAt": strings.Repeat("9", 65),
-		"purpose":   "x\x00",
-		"reason":    "y\x00",
-	})
-	sMultiUsage := string(multiUsageBad)
-	st, raw = doHostRawText(t, h, http.MethodPost, reqURLA, &sMultiUsage, true)
-	assertHostValidationFields(t, "usage-multi-invalid", st, raw, []string{"user", "expiresAt", "purpose", "reason"})
+	badPurpose := `{"purpose":"a\u0000b"}`
+	st, raw := doHostRawText(t, h, http.MethodPost, reqURLA, &badPurpose, true)
+	assertHostValidationFields(t, "usage-purpose", st, raw, []string{"purpose"})
+	unsupported := `{"purpose":"合法用途","user":"运维","expiresAt":"2030-01-01","reason":"说明"}`
+	st, raw = doHostRawText(t, h, http.MethodPost, reqURLA, &unsupported, true)
+	assertHostValidationFields(t, "usage-unknown", st, raw, []string{"user", "expiresAt", "reason"})
 
 	// 2d. Wrong types, duplicate keys, unknown safe/unsafe keys, no secret echo.
 	badUsageTypes := fmt.Sprintf(
@@ -827,13 +820,13 @@ func TestHostUsageRegisterAndReturnG05AndCompatPG16(t *testing.T) {
 	}
 
 	// 2f. Nonexistent host -> 404.
-	doHostJSON(t, h, http.MethodPost, hostsURL+"/missing-host/requests", map[string]any{"purpose": "有效使用目的"}, http.StatusNotFound, nil)
+	doHostJSON(t, h, http.MethodPost, hostsURL+"/missing-host/usage", map[string]any{"purpose": "有效使用目的"}, http.StatusNotFound, nil)
 
-	if got := countUsageRequests(t, h.DB, envID); got != reqCountBefore {
-		t.Fatalf("invalid POST /requests inserted rows: got %d want %d", got, reqCountBefore)
+	if got := countUsages(t, h.DB, envID); got != reqCountBefore {
+		t.Fatalf("invalid POST /usage inserted rows: got %d want %d", got, reqCountBefore)
 	}
 
-	// 3. Invalid POST /requests/{requestId}/return MUST NOT mutate the assigned request.
+	// 3. Invalid POST /usage/{usageId}/return MUST NOT mutate the assigned request.
 	retURLUI := reqURLA + "/" + reqUI.ID + "/return"
 
 	badRetTypes := fmt.Sprintf(`{"reason":{"nested":%q},"extraSafe":%q,%q:%q}`, secretUsage, secretUsage, unsafeKey, secretUsage)
@@ -867,13 +860,13 @@ func TestHostUsageRegisterAndReturnG05AndCompatPG16(t *testing.T) {
 	}
 
 	// Cross-host return MUST fail with 409 and leave hostA's request assigned!
-	crossHostRetURL := hostsURL + "/" + hostB.ID + "/requests/" + reqUI.ID + "/return"
+	crossHostRetURL := hostsURL + "/" + hostB.ID + "/usage/" + reqUI.ID + "/return"
 	doHostJSON(t, h, http.MethodPost, crossHostRetURL, map[string]any{"reason": "跨主机归还测试"}, http.StatusConflict, nil)
 
 	// Confirm reqUI is still assigned @ revision 1.
 	var stateCheck string
 	var revCheck int
-	if err := h.DB.QueryRow(`SELECT state, revision FROM approval_resource_requests WHERE environment_id=$1 AND id=$2`, envID, reqUI.ID).Scan(&stateCheck, &revCheck); err != nil {
+	if err := h.DB.QueryRow(`SELECT state, revision FROM cmdb_host_usages WHERE environment_id=$1 AND id=$2`, envID, reqUI.ID).Scan(&stateCheck, &revCheck); err != nil {
 		t.Fatal(err)
 	}
 	if stateCheck != "assigned" || revCheck != 1 {
@@ -882,7 +875,7 @@ func TestHostUsageRegisterAndReturnG05AndCompatPG16(t *testing.T) {
 
 	// 4. Valid return variants paired with compatible register variants (each returned before next exclusive assignment):
 	// 4a. Explicit reason (UI format).
-	var ret1 host.HostReqView
+	var ret1 host.HostUsage
 	doHostJSON(t, h, http.MethodPost, retURLUI, map[string]any{"reason": "使用完毕归还主机"}, http.StatusOK, &ret1)
 	if ret1.State != "returned" || ret1.Revision != 2 || ret1.Reason != "使用完毕归还主机" {
 		t.Fatalf("explicit return mismatch: %+v", ret1)
@@ -892,86 +885,33 @@ func TestHostUsageRegisterAndReturnG05AndCompatPG16(t *testing.T) {
 	// Nonexistent requestId -> 409 Conflict.
 	doHostJSON(t, h, http.MethodPost, reqURLA+"/missing-req-id/return", nil, http.StatusConflict, nil)
 
-	// 4b. Full register ({user, purpose, expiresAt}) + Empty HTTP body (nil / 0 bytes) return -> default reason.
-	var reqFull host.HostReqView
-	doHostJSON(t, h, http.MethodPost, reqURLA, map[string]any{
-		"user":      "运维工程师A",
-		"purpose":   "执行数据库压测验证",
-		"expiresAt": "2026-12-31",
-	}, http.StatusCreated, &reqFull)
-	if reqFull.State != "assigned" || !strings.Contains(reqFull.Reason, "使用人：运维工程师A") ||
-		!strings.Contains(reqFull.Reason, "用途：执行数据库压测验证") || !strings.Contains(reqFull.Reason, "到期时间：2026-12-31") {
-		t.Fatalf("full usage register mismatch: %+v", reqFull)
-	}
-	st, raw = doHostRawText(t, h, http.MethodPost, reqURLA+"/"+reqFull.ID+"/return", nil, true)
-	if st != http.StatusOK {
-		t.Fatalf("empty-body return failed: %d %s", st, string(raw))
-	}
-	var ret2 host.HostReqView
-	_ = json.Unmarshal(raw, &ret2)
-	if ret2.State != "returned" || ret2.Reason != "归还主机使用登记" {
-		t.Fatalf("empty-body return mismatch: %+v", ret2)
+	// 归还说明选填。无正文、空对象、空白和空值都使用默认说明。
+	empty, spaces, null := "{}", "  \n\t", `{"reason":null}`
+	for _, body := range []*string{nil, &empty, &spaces, &null} {
+		var active host.HostUsage
+		doHostJSON(t, h, http.MethodPost, reqURLA, map[string]string{"purpose": " 测试归还 "}, http.StatusCreated, &active)
+		if active.Purpose != "测试归还" || active.Reason != "" || active.UserID == "" || active.HostName != hostA.HostName {
+			t.Fatalf("登记内容不符: %+v", active)
+		}
+		st, raw = doHostRawText(t, h, http.MethodPost, reqURLA+"/"+active.ID+"/return", body, true)
+		var ret host.HostUsage
+		if st != http.StatusOK || json.Unmarshal(raw, &ret) != nil || ret.State != "returned" || ret.Reason != "归还主机使用登记" || ret.Purpose != active.Purpose {
+			t.Fatalf("默认归还说明错误: %d %s", st, raw)
+		}
 	}
 
-	// 4c. Legacy reason-only register + Empty JSON object {} return -> default reason.
-	var reqLegacy host.HostReqView
-	doHostJSON(t, h, http.MethodPost, reqURLA, map[string]any{
-		"reason": "兼容旧客户端仅传 reason 字段",
-	}, http.StatusCreated, &reqLegacy)
-	if reqLegacy.State != "assigned" || reqLegacy.Purpose != "兼容旧客户端仅传 reason 字段" {
-		t.Fatalf("legacy reason-only register mismatch: %+v", reqLegacy)
-	}
-	emptyJSON := `{}`
-	st, raw = doHostRawText(t, h, http.MethodPost, reqURLA+"/"+reqLegacy.ID+"/return", &emptyJSON, true)
-	if st != http.StatusOK {
-		t.Fatalf("empty-json return failed: %d %s", st, string(raw))
-	}
-	var ret3 host.HostReqView
-	_ = json.Unmarshal(raw, &ret3)
-	if ret3.State != "returned" || ret3.Reason != "归还主机使用登记" {
-		t.Fatalf("empty-json return mismatch: %+v", ret3)
-	}
-
-	// 4d. Purpose-only register + Whitespace-only HTTP body return -> default reason.
-	var reqWS host.HostReqView
-	doHostJSON(t, h, http.MethodPost, reqURLA, map[string]any{"purpose": "用于空白正文归还测试"}, http.StatusCreated, &reqWS)
-	wsBody := "   \n\t "
-	st, raw = doHostRawText(t, h, http.MethodPost, reqURLA+"/"+reqWS.ID+"/return", &wsBody, true)
-	if st != http.StatusOK {
-		t.Fatalf("whitespace-body return failed: %d %s", st, string(raw))
-	}
-	var ret4 host.HostReqView
-	_ = json.Unmarshal(raw, &ret4)
-	if ret4.State != "returned" || ret4.Reason != "归还主机使用登记" {
-		t.Fatalf("whitespace-body return mismatch: %+v", ret4)
-	}
-
-	// 4e. Purpose-only register + Explicit JSON null reason return -> default reason.
-	var reqNull host.HostReqView
-	doHostJSON(t, h, http.MethodPost, reqURLA, map[string]any{"purpose": "用于空对象归还测试"}, http.StatusCreated, &reqNull)
-	nullReason := `{"reason":null}`
-	st, raw = doHostRawText(t, h, http.MethodPost, reqURLA+"/"+reqNull.ID+"/return", &nullReason, true)
-	if st != http.StatusOK {
-		t.Fatalf("null-reason return failed: %d %s", st, string(raw))
-	}
-	var ret5 host.HostReqView
-	_ = json.Unmarshal(raw, &ret5)
-	if ret5.State != "returned" || ret5.Reason != "归还主机使用登记" {
-		t.Fatalf("null-reason return mismatch: %+v", ret5)
-	}
-
-	// Confirm GET /requests returns all 5 historical usage records.
+	// Confirm GET /usage returns all 5 historical usage records.
 	h.API(http.MethodGet, reqURLA, nil, http.StatusOK, &reqList)
 	if len(reqList.Items) != 5 {
 		t.Fatalf("expected 5 historical usage requests, got %d", len(reqList.Items))
 	}
 
-	// 5. After returning all requests, host detail activeRequest is nil, host can retire,
-	// and subsequent POST /requests on retired host returns 409 Conflict.
+	// 5. After returning all requests, host detail activeUsage is nil, host can retire,
+	// and subsequent POST /usage on retired host returns 409 Conflict.
 	var detailAfter host.HostAssetView
 	h.API(http.MethodGet, hostsURL+"/"+hostA.ID, nil, http.StatusOK, &detailAfter)
-	if detailAfter.ActiveRequest != nil {
-		t.Fatalf("expected nil activeRequest after returning all requests, got %+v", detailAfter.ActiveRequest)
+	if detailAfter.ActiveUsage != nil {
+		t.Fatalf("expected nil activeUsage after returning all requests, got %+v", detailAfter.ActiveUsage)
 	}
 	doHostJSON(t, h, http.MethodPut, hostsURL+"/"+hostA.ID+"/lifecycle", map[string]any{
 		"status": "retired",
@@ -1015,13 +955,13 @@ func TestHostManagePermissionsAndEnvIsolationPG16(t *testing.T) {
 		"hostName": "iso-host-01",
 		"address":  "10.88.9.10",
 	}, http.StatusCreated, &hostA)
-	var reqA host.HostReqView
-	doHostJSON(t, h, http.MethodPost, hostsA+"/"+hostA.ID+"/requests", map[string]any{
+	var reqA host.HostUsage
+	doHostJSON(t, h, http.MethodPost, hostsA+"/"+hostA.ID+"/usage", map[string]any{
 		"purpose": "环境A隔离测试使用登记",
 	}, http.StatusCreated, &reqA)
 
 	hostCountA := countHostRows(t, envADB)
-	reqCountA := countUsageRequests(t, h.DB, envA)
+	reqCountA := countUsages(t, h.DB, envA)
 
 	// Create viewer, outsider, and operator accounts.
 	viewer, viewerID := loginHostUser(t, h, "host_view_"+store.UID()[:6])
@@ -1043,9 +983,9 @@ func TestHostManagePermissionsAndEnvIsolationPG16(t *testing.T) {
 		{"create-invalid", http.MethodPost, hostsA, `{}`},
 		{"lifecycle", http.MethodPut, hostsA + "/" + hostA.ID + "/lifecycle", `{"status":"maintenance"}`},
 		{"lifecycle-invalid", http.MethodPut, hostsA + "/" + hostA.ID + "/lifecycle", `{}`},
-		{"usage-create", http.MethodPost, hostsA + "/" + hostA.ID + "/requests", `{"purpose":"无权登记使用"}`},
-		{"usage-create-invalid", http.MethodPost, hostsA + "/" + hostA.ID + "/requests", `{}`},
-		{"usage-return", http.MethodPost, hostsA + "/" + hostA.ID + "/requests/" + reqA.ID + "/return", `{"reason":"无权归还"}`},
+		{"usage-create", http.MethodPost, hostsA + "/" + hostA.ID + "/usage", `{"purpose":"无权登记使用"}`},
+		{"usage-create-invalid", http.MethodPost, hostsA + "/" + hostA.ID + "/usage", `{}`},
+		{"usage-return", http.MethodPost, hostsA + "/" + hostA.ID + "/usage/" + reqA.ID + "/return", `{"reason":"无权归还"}`},
 	}
 
 	// 1. Unauthenticated -> 401 on all write operations.
@@ -1076,7 +1016,7 @@ func TestHostManagePermissionsAndEnvIsolationPG16(t *testing.T) {
 	}
 
 	// Confirm zero DB mutations from denied callers.
-	if countHostRows(t, envADB) != hostCountA || countUsageRequests(t, h.DB, envA) != reqCountA {
+	if countHostRows(t, envADB) != hostCountA || countUsages(t, h.DB, envA) != reqCountA {
 		t.Fatalf("denied callers mutated envA DB")
 	}
 
@@ -1084,8 +1024,8 @@ func TestHostManagePermissionsAndEnvIsolationPG16(t *testing.T) {
 	// and envB can independently register the same hostName & address.
 	doHostJSON(t, h, http.MethodGet, hostsB+"/"+hostA.ID, nil, http.StatusNotFound, nil)
 	doHostJSON(t, h, http.MethodPut, hostsB+"/"+hostA.ID+"/lifecycle", map[string]any{"status": "maintenance"}, http.StatusNotFound, nil)
-	doHostJSON(t, h, http.MethodPost, hostsB+"/"+hostA.ID+"/requests", map[string]any{"purpose": "跨环境使用登记应被拒绝"}, http.StatusNotFound, nil)
-	doHostJSON(t, h, http.MethodPost, hostsB+"/"+hostA.ID+"/requests/"+reqA.ID+"/return", map[string]any{"reason": "跨环境归还应被拒绝"}, http.StatusConflict, nil)
+	doHostJSON(t, h, http.MethodPost, hostsB+"/"+hostA.ID+"/usage", map[string]any{"purpose": "跨环境使用登记应被拒绝"}, http.StatusNotFound, nil)
+	doHostJSON(t, h, http.MethodPost, hostsB+"/"+hostA.ID+"/usage/"+reqA.ID+"/return", map[string]any{"reason": "跨环境归还应被拒绝"}, http.StatusConflict, nil)
 
 	var hostB host.HostAssetView
 	doHostJSON(t, h, http.MethodPost, hostsB, map[string]any{
@@ -1099,7 +1039,7 @@ func TestHostManagePermissionsAndEnvIsolationPG16(t *testing.T) {
 	// Confirm envA host & usage request remain untouched.
 	var checkA host.HostAssetView
 	h.API(http.MethodGet, hostsA+"/"+hostA.ID, nil, http.StatusOK, &checkA)
-	if checkA.LifecycleStatus != catalog.HostLifecycleActive || checkA.Revision != 1 || checkA.ActiveRequest == nil || checkA.ActiveRequest.ID != reqA.ID || checkA.ActiveRequest.State != "assigned" {
+	if checkA.LifecycleStatus != catalog.HostLifecycleActive || checkA.Revision != 1 || checkA.ActiveUsage == nil || checkA.ActiveUsage.ID != reqA.ID || checkA.ActiveUsage.State != "assigned" {
 		t.Fatalf("cross-env operations mutated envA host: %+v", checkA)
 	}
 
@@ -1113,11 +1053,11 @@ func TestHostManagePermissionsAndEnvIsolationPG16(t *testing.T) {
 		"status": "maintenance",
 		"reason": "操作员维护变更",
 	}, http.StatusOK, nil)
-	var opReq host.HostReqView
-	doHostJSON(t, operator, http.MethodPost, hostsA+"/"+opHost.ID+"/requests", map[string]any{
+	var opReq host.HostUsage
+	doHostJSON(t, operator, http.MethodPost, hostsA+"/"+opHost.ID+"/usage", map[string]any{
 		"purpose": "操作员登记主机使用",
 	}, http.StatusCreated, &opReq)
-	doHostJSON(t, operator, http.MethodPost, hostsA+"/"+opHost.ID+"/requests/"+opReq.ID+"/return", map[string]any{
+	doHostJSON(t, operator, http.MethodPost, hostsA+"/"+opHost.ID+"/usage/"+opReq.ID+"/return", map[string]any{
 		"reason": "操作员归还使用登记",
 	}, http.StatusOK, nil)
 }
@@ -1169,10 +1109,10 @@ func TestHostManageConcurrentConflictsPG16(t *testing.T) {
 		t.Fatalf("concurrent create expected 1x201 and %dx409, got statuses=%v", workers-1, createStatuses)
 	}
 
-	// 2. Concurrent exclusive POST /hosts/{hostId}/requests -> 1 x 201, 5 x 409.
+	// 2. Concurrent exclusive POST /hosts/{hostId}/usage -> 1 x 201, 5 x 409.
 	reqStatuses := make([]int, workers)
 	reqIDs := make([]string, workers)
-	reqURL := hostsURL + "/" + hostID + "/requests"
+	reqURL := hostsURL + "/" + hostID + "/usage"
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func(idx int) {
@@ -1181,7 +1121,7 @@ func TestHostManageConcurrentConflictsPG16(t *testing.T) {
 			st, raw := doHostRawText(t, h, http.MethodPost, reqURL, &body, true)
 			reqStatuses[idx] = st
 			if st == http.StatusCreated {
-				var rv host.HostReqView
+				var rv host.HostUsage
 				if err := json.Unmarshal(raw, &rv); err == nil {
 					reqIDs[idx] = rv.ID
 				}
@@ -1206,7 +1146,7 @@ func TestHostManageConcurrentConflictsPG16(t *testing.T) {
 		t.Fatalf("concurrent usage register expected 1x201 and %dx409, got statuses=%v", workers-1, reqStatuses)
 	}
 
-	// 3. Concurrent POST /hosts/{hostId}/requests/{requestId}/return -> 1 x 200, 5 x 409.
+	// 3. Concurrent POST /hosts/{hostId}/usage/{usageId}/return -> 1 x 200, 5 x 409.
 	retStatuses := make([]int, workers)
 	retURL := reqURL + "/" + reqID + "/return"
 	for i := 0; i < workers; i++ {

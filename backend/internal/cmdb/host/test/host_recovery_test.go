@@ -86,7 +86,7 @@ func TestHostUsageIdempotencyAndIdentityPG16(t *testing.T) {
 	}
 	grant(aID, "operate")
 	grant(bID, "operate")
-	reg := root + "/hosts/" + v.ID + "/requests"
+	reg := root + "/hosts/" + v.ID + "/usage"
 	purpose := map[string]string{"purpose": "x"}
 	reason := map[string]string{"reason": "代归还"}
 	type reply struct {
@@ -122,9 +122,10 @@ func TestHostUsageIdempotencyAndIdentityPG16(t *testing.T) {
 		}
 		return replies[0]
 	}
+	a.API(http.MethodPost, reg, purpose, http.StatusBadRequest, nil)
 	created := race(a, reg, "intent-a", purpose, 201)
-	var first host.HostReqView
-	if json.Unmarshal(created.body, &first) != nil || first.Requester != aID || first.RequesterName != name {
+	var first host.HostUsage
+	if json.Unmarshal(created.body, &first) != nil || first.UserID != aID || first.UserName != name {
 		t.Fatal("wrong registration identity")
 	}
 	if r := send(b, reg, "intent-a", purpose); r.status != 409 || r.replay {
@@ -134,14 +135,15 @@ func TestHostUsageIdempotencyAndIdentityPG16(t *testing.T) {
 		t.Fatal("key reused for changed body")
 	}
 	ret := reg + "/" + first.ID + "/return"
+	b.API(http.MethodPost, ret, reason, http.StatusBadRequest, nil)
 	returned := race(b, ret, "intent-b", reason, 200)
-	var got host.HostReqView
-	if json.Unmarshal(returned.body, &got) != nil || got.Requester != aID || got.RequesterName != name || got.State != "returned" || got.Revision != 2 {
+	var got host.HostUsage
+	if json.Unmarshal(returned.body, &got) != nil || got.UserID != aID || got.UserName != name || got.State != "returned" || got.Revision != 2 {
 		t.Fatal("return replaced the original requester")
 	}
-	var records struct{ Items []host.HostReqView }
+	var records struct{ Items []host.HostUsage }
 	h.API("GET", reg, nil, 200, &records)
-	if len(records.Items) != 1 || records.Items[0].RequesterName != got.RequesterName || records.Items[0].Requester != got.Requester {
+	if len(records.Items) != 1 || records.Items[0].UserName != got.UserName || records.Items[0].UserID != got.UserID {
 		t.Fatal("response and list disagree")
 	}
 	if r := send(a, reg, "intent-a", purpose); r.status != 201 || !r.replay || !bytes.Equal(r.body, created.body) {
@@ -167,19 +169,14 @@ func TestHostUsageIdempotencyAndIdentityPG16(t *testing.T) {
 			t.Fatal("expected one audit per operation", action)
 		}
 	}
-	if countUsageRequests(t, h.DB, h.EnvID) != 1 {
+	if countUsages(t, h.DB, h.EnvID) != 1 {
 		t.Fatal("duplicate records")
 	}
 	var returnedBy sql.NullString
-	if err := h.DB.QueryRow(`SELECT actor FROM approval_resource_requests WHERE environment_id=$1 AND id=$2`, h.EnvID, first.ID).Scan(&returnedBy); err != nil || returnedBy.String != bID {
+	if err := h.DB.QueryRow(`SELECT actor FROM cmdb_host_usages WHERE environment_id=$1 AND id=$2`, h.EnvID, first.ID).Scan(&returnedBy); err != nil || returnedBy.String != bID {
 		t.Fatal("wrong return operator")
 	}
-	// Historical pending records also prevent a new exclusive registration.
-	if _, err := h.DB.Exec(`INSERT INTO approval_resource_requests(environment_id,id,asset_id,asset_name,requester,purpose,state,actor,reason)
- VALUES($1,$2,$3,'usage-qa',$4,'历史申请','requested',$4,'历史申请')`, h.EnvID, store.UID(), v.ID, aID); err != nil {
-		t.Fatal(err)
-	}
-	if r := send(b, reg, "new-attempt", purpose); r.status != 409 {
-		t.Fatal("historical application was bypassed")
+	if r := send(b, reg, "new-attempt", purpose); r.status != 201 || r.replay {
+		t.Fatal("returned host did not become available")
 	}
 }

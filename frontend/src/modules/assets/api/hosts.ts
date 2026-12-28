@@ -9,7 +9,10 @@ import type {
   HistoryList,
   HostAssetView,
   HostBatchResult,
-  HostReqView,
+  HostUsage,
+  HostUsageList,
+  CreateHostUsageRequest,
+  ReturnHostUsageRequest,
   HostsLifecycleRequest,
   UpdateHostRequest,
 } from '@/api/schema'
@@ -23,8 +26,7 @@ export type HostInput = CreateHostRequest
 export type HostPatch = Omit<UpdateHostRequest, 'revision'>
 export type HostAssignment = Omit<AssignHostsRequest, 'ids'>
 export type HostLifecycle = HostsLifecycleRequest['status']
-export type HostRequest = HostReqView
-export type { HistoryEntry }
+export type { HistoryEntry, HostUsage }
 
 /** 批量接口一次最多这么多台（服务端同样限制）。 */
 export const HOST_BATCH_MAX = 100
@@ -85,25 +87,24 @@ export const deleteHosts = (env: string, ids: string[]) =>
     ids,
   } satisfies DeleteHostsRequest)
 
-export const useHostRequests = (env: string, id: string) =>
+export const useHostUsage = (env: string, id: string) =>
   useQuery({
-    queryKey: assetKeys.hostRequests(env, id),
-    queryFn: () => api.get<{ items: HostRequest[] }>(envApi(env, `/hosts/${enc(id)}/requests`)),
+    queryKey: assetKeys.hostUsage(env, id),
+    queryFn: () => api.get<HostUsageList>(envApi(env, `/hosts/${enc(id)}/usage`)),
     select: (d) => itemsOf(d),
   })
 
 export const registerHostUse = (env: string, id: string, purpose: string) =>
-  api.post<HostRequest>(
-    envApi(env, `/hosts/${enc(id)}/requests`),
-    { purpose, reason: purpose },
+  api.post<HostUsage>(
+    envApi(env, `/hosts/${enc(id)}/usage`),
+    { purpose } satisfies CreateHostUsageRequest,
     { idempotent: true },
   )
 
-/** 归还登记；历史上还没处理的登记也走这里，效果是撤回。 */
-export const closeHostUse = (env: string, hostId: string, req: HostRequest, reason: string) =>
-  api.post<HostRequest>(
-    envApi(env, `/hosts/${enc(hostId)}/requests/${enc(req.id)}/return`),
-    { reason },
+export const closeHostUse = (env: string, hostId: string, record: HostUsage, reason: string) =>
+  api.post<HostUsage>(
+    envApi(env, `/hosts/${enc(hostId)}/usage/${enc(record.id)}/return`),
+    { reason } satisfies ReturnHostUsageRequest,
     { idempotent: true },
   )
 

@@ -93,14 +93,14 @@ func TestHostEditAndBatchPostgres(t *testing.T) {
 	}
 
 	// 批量退役：在用的挡住整批；归还以后一起退役，节点跟着退役。
-	var usage host.HostReqView
-	doHostJSON(t, h, http.MethodPost, env+"/hosts/"+c.ID+"/requests", map[string]any{"purpose": "压测"}, http.StatusCreated, &usage)
+	var usage host.HostUsage
+	doHostJSON(t, h, http.MethodPost, env+"/hosts/"+c.ID+"/usage", map[string]any{"purpose": "压测"}, http.StatusCreated, &usage)
 	retire := map[string]any{"ids": all, "status": "retired", "reason": "下架"}
 	refused(http.MethodPost, "/hosts/batch-lifecycle", retire, http.StatusConflict, "edit-c")
 	if got := get(a.ID).LifecycleStatus; got != "active" {
 		t.Fatalf("a refused batch still set %q", got)
 	}
-	doHostJSON(t, h, http.MethodPost, fmt.Sprintf("%s/hosts/%s/requests/%s/return", env, c.ID, usage.ID), map[string]any{"reason": "用完了"}, http.StatusOK, nil)
+	doHostJSON(t, h, http.MethodPost, fmt.Sprintf("%s/hosts/%s/usage/%s/return", env, c.ID, usage.ID), map[string]any{"reason": "用完了"}, http.StatusOK, nil)
 	doHostJSON(t, h, http.MethodPost, env+"/hosts/batch-lifecycle", retire, http.StatusOK, &result)
 	var nodeRetired bool
 	if err := h.DB.QueryRow(`SELECT retired_at IS NOT NULL FROM node_agents WHERE id='edit-node'`).Scan(&nodeRetired); err != nil {

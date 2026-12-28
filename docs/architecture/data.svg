@@ -30,7 +30,7 @@
 <rect class="box" x="317" y="84" width="257" height="100" rx="10"/>
 <text class="t" x="333" y="120.0">环境与设置</text>
 <text class="s" x="333" y="140.0">环境登记、集成</text>
-<text class="s" x="333" y="159.0">系统设置</text>
+<text class="s" x="333" y="159.0">系统设置、主机使用登记</text>
 <rect class="box" x="50" y="197" width="257" height="100" rx="10"/>
 <text class="t" x="66" y="233.0">交付</text>
 <text class="s" x="66" y="253.0">产品版本、工程</text>

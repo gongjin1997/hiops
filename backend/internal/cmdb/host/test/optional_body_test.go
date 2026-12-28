@@ -18,8 +18,8 @@ func assertHostBodyPresence(t *testing.T, doc openapi.Document) {
 	}{
 		{"post", hosts, "CreateHostRequest", true},
 		{"put", hosts + "/{hostId}/lifecycle", "UpdateHostLifecycleRequest", true},
-		{"post", hosts + "/{hostId}/requests", "CreateHostUsageRequest", true},
-		{"post", hosts + "/{hostId}/requests/{requestId}/return", "ReturnHostUsageRequest", false},
+		{"post", hosts + "/{hostId}/usage", "CreateHostUsageRequest", true},
+		{"post", hosts + "/{hostId}/usage/{usageId}/return", "ReturnHostUsageRequest", false},
 	} {
 		op, _ := doc.Paths[route.path][route.method].(map[string]any)
 		body, _ := op["requestBody"].(map[string]any)

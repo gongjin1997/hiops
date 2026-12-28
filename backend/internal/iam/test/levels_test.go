@@ -77,7 +77,6 @@ func TestZ1PermissionLevelsCompletenessAndTable(t *testing.T) {
 			perm.PermDeployStackExecute,
 			perm.PermDeployStackOpsExec,
 			perm.PermCMDBAssetWrite,
-			perm.PermCMDBRequestCreate,
 			perm.PermConfigItemWrite,
 			perm.PermConfigFileWrite,
 			perm.PermConfigMasterdataWrite,

@@ -16,9 +16,9 @@ function outdated(host: Host, intent: HostIntent, latest: Host | undefined) {
     latest.lifecycleStatus !== host.lifecycleStatus
   )
     return true
-  const use = latest.activeRequest
+  const use = latest.activeUsage
   if (intent.kind === 'use' || intent.kind === 'retire') return !!use
-  if (intent.kind === 'return' || intent.kind === 'withdraw')
+  if (intent.kind === 'return')
     return (
       use?.id !== intent.record.id ||
       use.revision !== intent.record.revision ||

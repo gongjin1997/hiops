@@ -149,18 +149,13 @@ func place(name, level, description string, relations ...CMDBModelRelation) buil
 // fieldsOf 从接口结构的字段说明里取，字段改了名称这里跟着变。
 func fieldsOf(model any, keys ...string) []CMDBModelField {
 	schemas := map[string]any{}
-	openapi.ReflectSchema(model, schemas)
+	root := openapi.ResolveSchemaRef(openapi.ReflectSchema(model, schemas), schemas)
+	properties := root["properties"].(map[string]any)
 	out := make([]CMDBModelField, 0, len(keys))
-	for _, schema := range schemas {
-		properties, _ := schema.(map[string]any)["properties"].(map[string]any)
-		if properties[keys[0]] == nil {
-			continue
-		}
-		for _, key := range keys {
-			property := properties[key].(map[string]any)
-			text, _ := property["description"].(string)
-			out = append(out, CMDBModelField{Key: key, Name: property["title"].(string), Description: text})
-		}
+	for _, key := range keys {
+		property := properties[key].(map[string]any)
+		text, _ := property["description"].(string)
+		out = append(out, CMDBModelField{Key: key, Name: property["title"].(string), Description: text})
 	}
 	return out
 }

@@ -62,8 +62,8 @@ func cells(v HostAssetView, at places) sheet.Values {
 		"channel": cmp.Or(channelNames[v.ChannelType], v.ChannelType), "osInfo": v.OSInfo, "arch": v.Arch,
 		"cpu": count(v.CPU), "memory": gib(v.MemoryBytes), "disk": gib(v.DiskBytes),
 	}
-	if v.ActiveRequest != nil {
-		out["user"] = v.ActiveRequest.RequesterName
+	if v.ActiveUsage != nil {
+		out["user"] = v.ActiveUsage.UserName
 	}
 	return out
 }

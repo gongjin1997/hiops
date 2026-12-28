@@ -23,16 +23,16 @@ const host = {
 }
 const use = {
   id: 'r1',
-  assetId: 'h1',
+  hostId: 'h1',
   revision: 2,
-  requesterName: '经办人',
+  userName: '经办人',
   purpose: '联调验证',
   state: 'assigned',
 }
 
 function mount(own: object = {}, routes = {}, env = {}, at = 'hosts/h1/usage') {
   const row = { ...host, ...own }
-  const use = 'activeRequest' in row ? [row.activeRequest] : []
+  const use = 'activeUsage' in row ? [row.activeUsage] : []
   return mountEnv({
     page: Component,
     at: `assets/${at}`,
@@ -41,7 +41,7 @@ function mount(own: object = {}, routes = {}, env = {}, at = 'hosts/h1/usage') {
     routes: {
       '/hosts': list([row]),
       '/hosts/h1': row,
-      '/hosts/h1/requests': list(use),
+      '/hosts/h1/usage': list(use),
       '/cmdb/topology': list(nodes),
       '/master-data': list(master),
       ...routes,
@@ -190,50 +190,43 @@ it('生产环境退役一台要输入主机名', async () => {
 })
 
 it('登记使用：用途必填；登记以后详情写明谁在用，可以归还', async () => {
-  const { writes, answer } = mount({}, { 'POST /hosts/h1/requests': use })
+  const { writes, answer } = mount({}, { 'POST /hosts/h1/usage': use })
   await more(H.registerUse)
   submit(U.register)
   expect(await dialog().findByText(U.purposeRequired)).toBeTruthy()
   type('purpose', '联调验证')
-  answer('/hosts/h1', { ...host, activeRequest: use })
-  answer('/hosts/h1/requests', list([use]))
+  answer('/hosts/h1', { ...host, activeUsage: use })
+  answer('/hosts/h1/usage', list([use]))
   submit(U.register)
   await closed()
-  expect(writes()[0]!.body).toEqual({ purpose: '联调验证', reason: '联调验证' })
+  expect(writes()[0]!.body).toEqual({ purpose: '联调验证' })
   expect((await screen.findAllByText('经办人')).length).toBeGreaterThan(1)
-  answer('POST /hosts/h1/requests/r1/return', { ...use, state: 'returned' })
+  answer('POST /hosts/h1/usage/r1/return', { ...use, state: 'returned' })
   await more(U.giveBack)
   submit(U.giveBack)
   await closed()
   expect(writes()[1]).toEqual({
     method: 'POST',
-    path: '/hosts/h1/requests/r1/return',
+    path: '/hosts/h1/usage/r1/return',
     body: { reason: '' },
   })
 })
 
-it('有登记时退役点不动并写明原因；没批的旧登记可以撤回', async () => {
-  const { writes } = mount(
-    { activeRequest: { ...use, state: 'requested' } },
-    { 'POST /hosts/h1/requests/r1/return': use },
-  )
+it('主机有登记时只能归还，不能退役', async () => {
+  mount({ activeUsage: use })
   fireEvent.click(await screen.findByRole('button', { name: msg.common.more }))
   const retire = await screen.findByRole('menuitem', { name: new RegExp(`^${H.retire}`) })
   expect(retire.getAttribute('aria-disabled')).toBe('true')
-  fireEvent.click(screen.getByRole('menuitem', { name: U.withdraw }))
-  await screen.findByRole('dialog')
-  submit(U.withdraw)
-  await closed()
-  expect(writes()[0]!.body).toEqual({ reason: U.giveBackReason })
+  expect(screen.getByRole('menuitem', { name: U.giveBack })).toBeTruthy()
 })
 
 it('归还时登记已经变了：说明原因，不拿旧登记再提交', async () => {
   const { writes, answer } = mount(
-    { activeRequest: use },
-    { 'POST /hosts/h1/requests/r1/return': () => refuse(409, M.returned) },
+    { activeUsage: use },
+    { 'POST /hosts/h1/usage/r1/return': () => refuse(409, M.returned) },
   )
   await more(U.giveBack)
-  answer('/hosts/h1', { ...host, activeRequest: { ...use, id: 'r2' } })
+  answer('/hosts/h1', { ...host, activeUsage: { ...use, id: 'r2' } })
   submit(U.giveBack)
   expect(await dialog().findByText(M.returnConflict)).toBeTruthy()
   expect(await dialog().findByText(M.changed)).toBeTruthy()

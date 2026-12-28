@@ -146,7 +146,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
     fail: E,
     canceled: N,
   },
-  resourceRequest: { requested: W, assigned: S, returned: N, withdrawn: N, rejected: E },
+  hostUsage: { assigned: S, returned: N },
   account: { active: S, must_change: W, pending: W, locked: W, disabled: N },
   tokenHealth: { active: S, expiring: W, expired: E, revoked: N },
   integration: { configured_tested: S, configured_untested: W, test_failed: E, unconfigured: N },

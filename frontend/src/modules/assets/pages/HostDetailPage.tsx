@@ -106,7 +106,7 @@ function HostDetail({ env, id }: { env: string; id: string }) {
   const [first, ...more] = canWrite
     ? hostActions(host, (it) => intent.start(host, it), production)
     : []
-  const using = host.activeRequest
+  const using = host.activeUsage
 
   return (
     <SplitPanel
@@ -122,9 +122,7 @@ function HostDetail({ env, id }: { env: string; id: string }) {
                 value: <Status domain="hostLifecycle" value={host.lifecycleStatus} />,
               },
               { label: msg.assets.hosts.cols.channel, value: <ChannelTags host={host} /> },
-              ...(using
-                ? [{ label: D.usage.user, value: using.requesterName || using.requester }]
-                : []),
+              ...(using ? [{ label: D.usage.user, value: using.userName || using.userId }] : []),
             ]}
             actions={
               first && (

@@ -36,8 +36,8 @@ func TestHostBatchDeleteSoftPG16(t *testing.T) {
 	hostB := create("del-host-b", "10.77.1.11")
 	hostC := create("del-host-c", "10.77.1.12")
 	busy := create("del-host-busy", "10.77.1.13")
-	var usage host.HostReqView
-	doHostJSON(t, h, http.MethodPost, hostsURL+"/"+busy.ID+"/requests", map[string]any{"purpose": "删除门控校验使用登记"}, http.StatusCreated, &usage)
+	var usage host.HostUsage
+	doHostJSON(t, h, http.MethodPost, hostsURL+"/"+busy.ID+"/usage", map[string]any{"purpose": "删除门控校验使用登记"}, http.StatusCreated, &usage)
 
 	// A Go node linked to host A must be retired together with the host.
 	nodeID := "del-node-" + store.UID()[:6]
@@ -161,7 +161,7 @@ func TestHostBatchDeleteSoftPG16(t *testing.T) {
 
 	// 7. A retired host can be deleted; the busy host can after its usage returns.
 	doHostJSON(t, h, http.MethodPut, hostsURL+"/"+hostC.ID+"/lifecycle", map[string]any{"status": "retired", "reason": "下线后再删除"}, http.StatusOK, nil)
-	doHostJSON(t, h, http.MethodPost, hostsURL+"/"+busy.ID+"/requests/"+usage.ID+"/return", nil, http.StatusOK, nil)
+	doHostJSON(t, h, http.MethodPost, hostsURL+"/"+busy.ID+"/usage/"+usage.ID+"/return", nil, http.StatusOK, nil)
 	doHostJSON(t, h, http.MethodPost, deleteURL, map[string]any{"ids": []string{hostC.ID, busy.ID}}, http.StatusOK, &result)
 	if result.Deleted != 2 || countHostRows(t, envDB) != rowsBefore-4 {
 		t.Fatalf("second delete: %+v, live=%d", result, countHostRows(t, envDB))

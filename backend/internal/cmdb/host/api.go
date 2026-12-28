@@ -17,7 +17,7 @@ const missingHost = "主机资产不存在"
 // Register 注册主机资产接口。
 func (a API) Register(m *http.ServeMux) {
 	const base = "/hosts"
-	read, write, use := perm.PermCMDBAssetRead, perm.PermCMDBAssetWrite, perm.PermCMDBRequestCreate
+	read, write := perm.PermCMDBAssetRead, perm.PermCMDBAssetWrite
 	a.Handle(m, http.MethodGet, base, read, "查询环境主机资产列表", a.list, nil, HostListResult{})
 	a.Handle(m, http.MethodPost, base, write, "登记环境主机资产", a.create, CreateHostRequest{}, HostAssetView{})
 	a.Handle(m, http.MethodPost, base+"/batch-assign", write, "批量调整主机的业务节点、区域和安全域", a.batchAssign, AssignHostsRequest{}, HostBatchResult{})
@@ -36,7 +36,7 @@ func (a API) Register(m *http.ServeMux) {
 	one(http.MethodPut, "", write, "修改主机资产", a.update, UpdateHostRequest{}, HostAssetView{})
 	one(http.MethodPut, "/lifecycle", write, "变更主机生命周期状态", a.lifecycle, UpdateHostLifecycleRequest{}, HostAssetView{})
 	one(http.MethodGet, "/history", read, "查询主机资产变更历史", a.history, nil, HistoryList{})
-	one(http.MethodGet, "/requests", read, "查询主机使用登记记录", a.listUsage, nil, HostUsageList{})
-	one(http.MethodPost, "/requests", use, "登记主机使用", a.startUsage, CreateHostUsageRequest{}, HostReqView{})
-	one(http.MethodPost, "/requests/{requestId}/return", use, "归还主机使用登记", a.endUsage, ReturnHostUsageRequest{}, HostReqView{})
+	one(http.MethodGet, "/usage", read, "查询主机使用登记记录", a.listUsage, nil, HostUsageList{})
+	one(http.MethodPost, "/usage", write, "登记主机使用", a.changeUsage, CreateHostUsageRequest{}, HostUsage{})
+	one(http.MethodPost, "/usage/{usageId}/return", write, "归还主机使用登记", a.changeUsage, ReturnHostUsageRequest{}, HostUsage{})
 }

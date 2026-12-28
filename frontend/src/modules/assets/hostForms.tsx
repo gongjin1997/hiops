@@ -10,7 +10,7 @@ import {
   registerHostUse,
   setHostLifecycle,
   type Host,
-  type HostRequest,
+  type HostUsage,
 } from './api'
 import M from './hostMessages.json'
 import {
@@ -39,9 +39,9 @@ const hostFields = {
   labels: M.labels,
   description: M.description,
 }
-type Kind = 'create' | 'edit' | 'lifecycle' | 'retire' | 'use' | 'return' | 'withdraw'
+type Kind = 'create' | 'edit' | 'lifecycle' | 'retire' | 'use' | 'return'
 
-// 只认当前操作实际显示的控件。登记时 purpose 和兼容字段 reason 来自同一份输入。
+// 只标出当前操作实际显示的控件。
 function feedback(kind: Kind, error: unknown) {
   const fields = new Map<string, string>()
   let notice: ReactNode
@@ -51,19 +51,16 @@ function feedback(kind: Kind, error: unknown) {
         ? hostFields
         : kind === 'use'
           ? { purpose: M.purpose }
-          : kind === 'withdraw'
-            ? {}
-            : {
-                reason: kind === 'retire' ? M.retire : kind === 'return' ? M.returnError : M.reason,
-              }
+          : {
+              reason: kind === 'retire' ? M.retire : kind === 'return' ? M.returnError : M.reason,
+            }
     for (const { field, message } of error.fieldErrors) {
-      const name = kind === 'use' && field === 'reason' ? 'purpose' : field
-      if (Object.hasOwn(allowed, name)) {
+      if (Object.hasOwn(allowed, field)) {
         const fixed =
           kind === 'edit' ||
-          (name === 'hostName' && message === M.nameLength) ||
+          (field === 'hostName' && message === M.nameLength) ||
           (kind === 'return' && message === M.returnType)
-        fields.set(name, fixed ? message : allowed[name])
+        fields.set(field, fixed ? message : allowed[field])
       } else if (field === 'status' && (kind === 'retire' || kind === 'lifecycle')) {
         notice = M.status
       } else {
@@ -244,7 +241,7 @@ export type HostAction =
   | { kind: 'use' }
   | { kind: 'lifecycle'; to: string }
   | { kind: 'retire'; production?: string }
-  | { kind: 'return' | 'withdraw'; record: HostRequest }
+  | { kind: 'return'; record: HostUsage }
 
 type Values = { purpose?: string; reason?: string; confirmName?: string }
 interface Props {
@@ -262,7 +259,7 @@ export function HostActionModal({ env, host, action, stale, onClose }: Props) {
   const { kind } = action
   const retiring = kind === 'retire'
   const using = kind === 'use'
-  const danger = retiring || kind === 'return' || kind === 'withdraw'
+  const danger = retiring || kind === 'return'
   const production = retiring && action.production
   const typed = Form.useWatch('confirmName', form)
   const title =
@@ -272,16 +269,14 @@ export function HostActionModal({ env, host, action, stale, onClose }: Props) {
         ? H.retireTitle(host.hostName)
         : kind === 'return'
           ? U.giveBackTitle(host.hostName)
-          : (using ? U.registerTitle : M.withdraw) + msg.common.titleSep + host.hostName
+          : U.registerTitle + msg.common.titleSep + host.hostName
   const ok = using
     ? U.register
     : retiring
       ? H.retireOk
       : kind === 'return'
         ? U.giveBack
-        : kind === 'withdraw'
-          ? U.withdraw
-          : H.lifecycleOk
+        : H.lifecycleOk
   const save = useHostWrite(
     env,
     form,
@@ -302,21 +297,14 @@ export function HostActionModal({ env, host, action, stale, onClose }: Props) {
         )
         return H.lifecycleDone
       }
-      await closeHostUse(
-        env,
-        host.id,
-        action.record,
-        action.kind === 'withdraw' ? U.giveBackReason : reason,
-      )
-      return action.kind === 'withdraw' ? M.withdrawn : U.returned
+      await closeHostUse(env, host.id, action.record, reason)
+      return U.returned
     },
     onClose,
     stale,
   )
   const close = useCloseGuard(save.dirty && !danger, save.close)
   const blocked = stale || save.readFailed || (!!production && typed !== host.hostName)
-  // 只有使用用途必填；退役等变更的原因选填。
-  const required = using
   const reasonHint = using
     ? M.purpose
     : retiring
@@ -372,7 +360,7 @@ export function HostActionModal({ env, host, action, stale, onClose }: Props) {
     >
       {danger && (
         <div className="mb-4 [overflow-wrap:anywhere]">
-          {retiring ? H.retireBody : kind === 'return' ? U.giveBackBody : M.withdrawBody}
+          {retiring ? H.retireBody : U.giveBackBody}
         </div>
       )}
       <Form
@@ -387,38 +375,31 @@ export function HostActionModal({ env, host, action, stale, onClose }: Props) {
             void save.formProps.onFinish(v)
         }}
       >
-        {kind !== 'withdraw' && (
-          <Form.Item
-            name={using ? 'purpose' : 'reason'}
-            label={using ? U.purposeLabel : kind !== 'return' ? H.reason : M.returnReason}
-            required={required}
-            rules={[
-              {
-                validator: (_, raw: string = '') => {
-                  const value = raw.trim()
-                  if (required && !value)
-                    return Promise.reject(new Error(using ? U.purposeRequired : H.reasonRequired))
-                  const bytes = new TextEncoder().encode(value).length
-                  return bytes > 2400 || value.includes('\0')
-                    ? Promise.reject(new Error(reasonHint))
-                    : Promise.resolve()
-                },
+        <Form.Item
+          name={using ? 'purpose' : 'reason'}
+          label={using ? U.purposeLabel : kind !== 'return' ? H.reason : M.returnReason}
+          required={using}
+          rules={[
+            {
+              validator: (_, raw: string = '') => {
+                const value = raw.trim()
+                if (using && !value) return Promise.reject(new Error(U.purposeRequired))
+                const bytes = new TextEncoder().encode(value).length
+                return bytes > 2400 || value.includes('\0')
+                  ? Promise.reject(new Error(reasonHint))
+                  : Promise.resolve()
               },
-            ]}
-          >
-            <Textarea
-              autoFocus={!danger}
-              rows={3}
-              placeholder={
-                using
-                  ? U.purposePlaceholder
-                  : kind !== 'return'
-                    ? H.reasonPlaceholder
-                    : M.returnHint
-              }
-            />
-          </Form.Item>
-        )}
+            },
+          ]}
+        >
+          <Textarea
+            autoFocus={!danger}
+            rows={3}
+            placeholder={
+              using ? U.purposePlaceholder : kind !== 'return' ? H.reasonPlaceholder : M.returnHint
+            }
+          />
+        </Form.Item>
         {production && (
           <Form.Item name="confirmName" label={M.confirmName} required>
             <Input autoComplete="off" spellCheck={false} />

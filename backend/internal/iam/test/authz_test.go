@@ -12,10 +12,6 @@ import (
 
 func TestPermissionCatalogAndMemberLevels(t *testing.T) {
 	perms := perm.AllPermissions()
-	if len(perms) != 64 {
-		t.Fatalf("expected 64 code-defined permissions, got %d", len(perms))
-	}
-
 	seen := map[string]bool{}
 	platformCount, envCount := 0, 0
 	for _, p := range perms {
@@ -38,8 +34,8 @@ func TestPermissionCatalogAndMemberLevels(t *testing.T) {
 			t.Fatalf("unexpected scope type %q for permission %s", p.ScopeType, p.Code)
 		}
 	}
-	if platformCount != 10 || envCount != 54 {
-		t.Fatalf("expected 10 platform + 54 environment permissions, got %d + %d", platformCount, envCount)
+	if platformCount != 10 || envCount != 53 {
+		t.Fatalf("expected 10 platform + 53 environment permissions, got %d + %d", platformCount, envCount)
 	}
 	if perm.ValidPermission("custom.fake:write") {
 		t.Fatal("unknown permission must not validate")
@@ -57,7 +53,7 @@ func TestPermissionCatalogAndMemberLevels(t *testing.T) {
 	}
 
 	read, operate, manage := perm.EnvPermissionsForLevel(perm.LevelRead), perm.EnvPermissionsForLevel(perm.LevelOperate), perm.EnvPermissionsForLevel(perm.LevelManage)
-	if len(manage) != 54 {
+	if len(manage) != envCount {
 		t.Fatalf("manage must hold every environment permission, got %d", len(manage))
 	}
 	for _, p := range manage {
