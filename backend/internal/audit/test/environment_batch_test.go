@@ -2,6 +2,7 @@ package audit_test
 
 import (
 	"encoding/json"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -46,7 +47,7 @@ func TestAuditEnvironmentBatchPostgres(t *testing.T) {
 	if err := write(events, true); err != nil {
 		t.Fatal(err)
 	}
-	svc := audit.SearchService{DB: db, ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+	svc := audit.SearchService{DB: db, ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 		return httpx.Actor{ID: "reader", Role: "admin", IsAdmin: true}, true
 	}}
 	req := httptest.NewRequest(http.MethodGet, "/audit-logs?limit=20", nil)

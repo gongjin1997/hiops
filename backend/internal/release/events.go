@@ -224,7 +224,7 @@ func (s *Service) releaseFeed(ctx context.Context, project, release string, cred
 	return out, latest, e
 }
 func (s *Service) ReleaseEvents(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "viewer")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}

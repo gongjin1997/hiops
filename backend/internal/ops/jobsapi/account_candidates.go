@@ -2,6 +2,7 @@ package jobsapi
 
 import (
 	"fmt"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/url"
 	"strings"
@@ -134,7 +135,7 @@ func accountCandidateDisplayName(name, username string) string {
 }
 
 func (s *Service) handleListAccountCandidates(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "viewer")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}

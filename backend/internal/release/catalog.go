@@ -180,7 +180,7 @@ func catalogFinish(ctx context.Context, tx *sql.Tx, projectID, actorID, action, 
 }
 
 func (s *Service) catalogListNodes(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	q := r.URL.Query()
@@ -209,7 +209,7 @@ func (s *Service) catalogListNodes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "admin")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelManage)
 	if !ok {
 		return
 	}
@@ -242,7 +242,7 @@ func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, "admin"); err != nil {
+	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, perm.LevelManage); err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
@@ -262,7 +262,7 @@ func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) catalogOfflineNode(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -273,7 +273,7 @@ func (s *Service) catalogOfflineNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, "operator"); err != nil {
+	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, perm.LevelOperate); err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
@@ -319,7 +319,7 @@ func (s *Service) catalogOfflineNode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) catalogRotateNode(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "admin")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelManage)
 	if !ok {
 		return
 	}
@@ -335,7 +335,7 @@ func (s *Service) catalogRotateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, "admin"); err != nil {
+	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, perm.LevelManage); err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
@@ -404,7 +404,7 @@ func (s *Service) readConfigs(ctx context.Context, env, id, app, file string) ([
 }
 
 func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	id := r.PathValue("config")
@@ -428,7 +428,7 @@ func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) fetchConfigFiles(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	env, q := r.PathValue("environment"), r.URL.Query()
@@ -456,7 +456,7 @@ func catalogContentValid(content *string) bool {
 }
 
 func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -487,7 +487,7 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, "operator"); err != nil {
+	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, perm.LevelOperate); err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
@@ -526,7 +526,7 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -552,7 +552,7 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, "operator"); err != nil {
+	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, perm.LevelOperate); err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
@@ -655,7 +655,7 @@ func scanCatalogArtifact(row CatalogScanner) (CatalogArtifact, error) {
 }
 
 func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx, project := r.Context(), r.PathValue("environment")
@@ -699,7 +699,7 @@ type ReleaseArtifactUpload struct {
 }
 
 func (s *Service) catalogUploadArtifact(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -793,7 +793,7 @@ func (s *Service) insertCatalogArtifact(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	defer tx.Rollback()
-	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, "operator"); err != nil {
+	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, perm.LevelOperate); err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
@@ -823,7 +823,7 @@ func (s *Service) insertCatalogArtifact(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx, project, artifactID := r.Context(), r.PathValue("environment"), r.PathValue("artifact")

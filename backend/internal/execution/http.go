@@ -122,7 +122,7 @@ func AdmissionMessage(err error) string {
 }
 
 func (s *Service) handleCreateRun(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -184,7 +184,7 @@ func (s *Service) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGetRun(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	project := r.PathValue("environment")
@@ -232,7 +232,7 @@ func ReadActionInput(w http.ResponseWriter, r *http.Request, action string, stac
 }
 
 func (s *Service) handleRunAction(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -320,7 +320,7 @@ func (s *Service) runEventPosition(ctx context.Context, envID, runID string) (st
 // ServeEventsSSE streams append-only execution events over text/event-stream,
 // supporting Last-Event-ID (or ?afterSeq=) resume after disconnect (P5-01 / P5-15).
 func (s *Service) ServeEventsSSE(w http.ResponseWriter, r *http.Request, project, runID string) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx := r.Context()

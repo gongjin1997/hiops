@@ -20,7 +20,7 @@ type Service struct {
 	DB     *sql.DB
 	Routes *httpx.RouteRegistry
 
-	ProjectAuth  func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	ProjectAuth  httpx.ProjectAuth
 	KernelEvents func(w http.ResponseWriter, r *http.Request, project, runID string)
 }
 
@@ -142,7 +142,7 @@ func (s Service) RegisterRoutes(m *http.ServeMux) {
 }
 
 func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx := r.Context()
@@ -251,7 +251,7 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		s.KernelEvents(w, r, r.PathValue("environment"), strings.TrimSpace(r.PathValue("type")))
 		return
 	}
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx := r.Context()

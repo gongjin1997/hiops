@@ -2,6 +2,7 @@ package observe
 
 import (
 	"database/sql"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"strconv"
 
@@ -13,7 +14,7 @@ import (
 
 // ProjectOverview handles GET /api/v1/environments/{environment}/overview.
 func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	days := 7

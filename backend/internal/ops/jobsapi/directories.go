@@ -56,9 +56,9 @@ func (s *Service) directoryRoutes(reg func(httpx.RouteSpec, http.HandlerFunc)) {
 	add("DELETE", "/{id}", "revokeCollectionDirectory", "按修订撤销本环境收集目录", perm.PermEnvSettingsWrite, CollectionDirectoryRevision{}, DirectoryRevocation{}, s.changeDirectory)
 }
 
-func (s *Service) directoryActor(w http.ResponseWriter, r *http.Request, role string) (httpx.Actor, bool) {
+func (s *Service) directoryActor(w http.ResponseWriter, r *http.Request, minimum perm.Level) (httpx.Actor, bool) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	a, ok := s.ProjectAuth(w, r, role)
+	a, ok := s.ProjectAuth(w, r, minimum)
 	if !ok {
 		return a, false
 	}
@@ -71,11 +71,11 @@ func (s *Service) directoryActor(w http.ResponseWriter, r *http.Request, role st
 
 func (s *Service) directoryList(admin bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		role := "operator"
+		minimum := perm.LevelOperate
 		if admin {
-			role = "admin"
+			minimum = perm.LevelManage
 		}
-		if _, ok := s.directoryActor(w, r, role); !ok {
+		if _, ok := s.directoryActor(w, r, minimum); !ok {
 			return
 		}
 		rows, err := s.ControlDB.QueryContext(r.Context(), `SELECT id,name,revision,CASE WHEN $2 THEN root_path ELSE '' END
@@ -112,7 +112,7 @@ func (s *Service) directoryList(admin bool) http.HandlerFunc {
 }
 
 func (s *Service) changeDirectory(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.directoryActor(w, r, "admin")
+	actor, ok := s.directoryActor(w, r, perm.LevelManage)
 	if !ok {
 		return
 	}
@@ -149,7 +149,7 @@ func (s *Service) changeDirectory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if err = iam.LockProjectSession(r, tx, actor.ID, env, "admin"); err != nil {
+	if err = iam.LockProjectSession(r, tx, actor.ID, env, perm.LevelManage); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}

@@ -181,7 +181,7 @@ func candidateDisplayName(name, slug string) string {
 
 func (s *Service) listApplicationCandidates(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	actor, ok := s.IAM.Project(w, r, "viewer")
+	actor, ok := s.IAM.Project(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -268,7 +268,7 @@ func (s *Service) listApplicationCandidates(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Service) settingsRead(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
 	rows, err := s.DB.QueryContext(r.Context(), "SELECT slug,name,description,archived,revision FROM env_apps WHERE environment_id=$1 ORDER BY slug", r.PathValue("environment"))
@@ -346,7 +346,7 @@ func (s *Service) saveApplicationHTTP(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	a, ok := s.IAM.Project(w, r, "admin")
+	a, ok := s.IAM.Project(w, r, perm.LevelManage)
 	if !ok {
 		return
 	}
@@ -373,7 +373,7 @@ func (s *Service) saveApplicationHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	if err = store.LockReleaseProject(ctx, tx, p); err == nil {
-		err = release.AuthorizeChange(ctx, tx, p, a.ID, "admin")
+		err = release.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelManage)
 	}
 	if err != nil {
 		httpx.ChangeHTTP(w, err)
@@ -422,7 +422,7 @@ func (s *Service) registerDatabaseConnections(m *http.ServeMux) {
 func (s *Service) databaseList(candidates bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		actor, ok := s.IAM.Project(w, r, "viewer")
+		actor, ok := s.IAM.Project(w, r, perm.LevelRead)
 		if !ok {
 			return
 		}

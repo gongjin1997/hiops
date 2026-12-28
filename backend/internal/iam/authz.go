@@ -30,11 +30,13 @@ type AuthzRequest struct {
 
 // AuthzDecision is the outcome of a simplified level-based authorization evaluation.
 type AuthzDecision struct {
-	Allowed         bool
-	HasEnvBinding   bool
-	IsEnvAdmin      bool
-	MemberLevel     iamperm.Level
-	MatchedRoleCode string
+	Allowed       bool
+	HasEnvBinding bool
+	MemberLevel   iamperm.Level
+}
+
+func allowedAt(level iamperm.Level) AuthzDecision {
+	return AuthzDecision{Allowed: true, HasEnvBinding: true, MemberLevel: level}
 }
 
 type authzCtxKey struct{}
@@ -68,17 +70,6 @@ func RequestSubjectType(ctx context.Context) string {
 		return ac.subjectType
 	}
 	return iamperm.SubjectUser
-}
-
-// EffectiveRoleLabel converts an IAM role code to the compatibility role string used by handlers.
-func EffectiveRoleLabel(roleCode string, isEnvAdmin bool) string {
-	if isEnvAdmin || roleCode == iamperm.RoleEnvAdmin || roleCode == iamperm.RolePlatformAdmin {
-		return "admin"
-	}
-	if lv, ok := iamperm.LegacyRoleToLevel(roleCode); ok {
-		return iamperm.LevelToLegacyRole(lv)
-	}
-	return "viewer"
 }
 
 // AuthzQueryer abstracts *sql.DB / *sql.Tx for authorization evaluation and testing.
@@ -142,21 +133,6 @@ FROM iam_memberships WHERE user_id=$1`, userID).Scan(&rank)
 	}
 }
 
-func levelToBuiltinRoleCode(lv iamperm.Level) string {
-	switch lv {
-	case iamperm.LevelPlatform:
-		return iamperm.RolePlatformAdmin
-	case iamperm.LevelManage:
-		return iamperm.RoleEnvAdmin
-	case iamperm.LevelOperate:
-		return iamperm.RoleEnvOperator
-	case iamperm.LevelRead:
-		return iamperm.RoleEnvViewer
-	default:
-		return ""
-	}
-}
-
 // Evaluate computes a simplified level-based IAM decision (任务书 2.3 / Z3).
 func Evaluate(ctx context.Context, q AuthzQueryer, req AuthzRequest) (AuthzDecision, error) {
 	needed := make([]string, 0, 1+len(req.AnyOf))
@@ -193,13 +169,7 @@ func Evaluate(ctx context.Context, q AuthzQueryer, req AuthzRequest) (AuthzDecis
 				return AuthzDecision{Allowed: false, HasEnvBinding: false}, nil
 			}
 		}
-		return AuthzDecision{
-			Allowed:         true,
-			HasEnvBinding:   true,
-			IsEnvAdmin:      true,
-			MemberLevel:     iamperm.LevelPlatform,
-			MatchedRoleCode: iamperm.RolePlatformAdmin,
-		}, nil
+		return allowedAt(iamperm.LevelPlatform), nil
 	}
 
 	if req.ScopeType == iamperm.ScopePlatform {
@@ -211,13 +181,7 @@ func Evaluate(ctx context.Context, q AuthzQueryer, req AuthzRequest) (AuthzDecis
 			return AuthzDecision{}, err
 		}
 		if iamperm.Decide(false, maxLv, hasAny, routeLevel) {
-			return AuthzDecision{
-				Allowed:         true,
-				HasEnvBinding:   true,
-				IsEnvAdmin:      maxLv == iamperm.LevelManage,
-				MemberLevel:     maxLv,
-				MatchedRoleCode: levelToBuiltinRoleCode(maxLv),
-			}, nil
+			return allowedAt(maxLv), nil
 		}
 		return AuthzDecision{Allowed: false}, nil
 	}
@@ -232,15 +196,7 @@ func Evaluate(ctx context.Context, q AuthzQueryer, req AuthzRequest) (AuthzDecis
 	if !hasMember {
 		return AuthzDecision{Allowed: false, HasEnvBinding: false}, nil
 	}
-	allowed := iamperm.Decide(false, memberLv, true, routeLevel)
-	dec := AuthzDecision{
-		Allowed:         allowed,
-		HasEnvBinding:   true,
-		IsEnvAdmin:      memberLv == iamperm.LevelManage,
-		MemberLevel:     memberLv,
-		MatchedRoleCode: levelToBuiltinRoleCode(memberLv),
-	}
-	return dec, nil
+	return AuthzDecision{Allowed: iamperm.Decide(false, memberLv, true, routeLevel), HasEnvBinding: true, MemberLevel: memberLv}, nil
 }
 
 // HasPlatformPermission reports whether userID is an active platform administrator.
@@ -518,25 +474,17 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 			return
 		}
 
+		serve := func(envID string, level iamperm.Level) {
+			actor.Role = iamperm.LevelToLegacyRole(level)
+			ctx := withAuthorizedContext(r.Context(), authorizedContext{
+				actor: actor, subjectType: iamperm.SubjectUser, authSubjectType: authSubjectType,
+				scope: spec.Scope, envID: envID, decision: allowedAt(level),
+			})
+			next(w, r.WithContext(ctx))
+		}
 		if spec.Scope == httpx.ScopePlatform {
-			// Step 4 (platform route): platform admin always allowed; non-admin only allowed if route
-			// declares an environment-level AnyOf permission satisfied by their max env level.
-			if iamperm.Decide(actor.IsAdmin, iamperm.LevelNone, false, routeLevel) {
-				actor.Role = "admin"
-				ctx := withAuthorizedContext(r.Context(), authorizedContext{
-					actor:           actor,
-					subjectType:     iamperm.SubjectUser,
-					authSubjectType: authSubjectType,
-					scope:           httpx.ScopePlatform,
-					decision: AuthzDecision{
-						Allowed:         true,
-						HasEnvBinding:   true,
-						IsEnvAdmin:      true,
-						MemberLevel:     iamperm.LevelPlatform,
-						MatchedRoleCode: iamperm.RolePlatformAdmin,
-					},
-				})
-				next(w, r.WithContext(ctx))
+			if actor.IsAdmin {
+				serve("", iamperm.LevelPlatform)
 				return
 			}
 			if routeLevel < iamperm.LevelPlatform {
@@ -546,21 +494,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 					return
 				}
 				if iamperm.Decide(false, maxLv, hasAny, routeLevel) {
-					actor.Role = iamperm.LevelToLegacyRole(maxLv)
-					ctx := withAuthorizedContext(r.Context(), authorizedContext{
-						actor:           actor,
-						subjectType:     iamperm.SubjectUser,
-						authSubjectType: authSubjectType,
-						scope:           httpx.ScopePlatform,
-						decision: AuthzDecision{
-							Allowed:         true,
-							HasEnvBinding:   true,
-							IsEnvAdmin:      maxLv == iamperm.LevelManage,
-							MemberLevel:     maxLv,
-							MatchedRoleCode: levelToBuiltinRoleCode(maxLv),
-						},
-					})
-					next(w, r.WithContext(ctx))
+					serve("", maxLv)
 					return
 				}
 			}
@@ -582,6 +516,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 
 		// Step 4 (environment route): platform admin bypasses iam_memberships.
 		// Routes declaring PlatformPermission validate environment existence inside the handler.
+		memberLv := iamperm.LevelPlatform
 		if actor.IsAdmin {
 			if spec.PlatformPermission == "" {
 				var envExists bool
@@ -595,68 +530,34 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 					return
 				}
 			}
-			if !s.writable(w, r, spec, routeLevel, envID) {
+		} else {
+			var hasMember bool
+			var err error
+			memberLv, hasMember, err = liveUserEnvLevel(r.Context(), s.DB, envID, actor.ID)
+			if err != nil {
+				httpx.ReadError(w, r, err)
 				return
 			}
-			httpx.ObserveProject(r, envID)
-			actor.Role = "admin"
-			ctx := withAuthorizedContext(r.Context(), authorizedContext{
-				actor:           actor,
-				subjectType:     iamperm.SubjectUser,
-				authSubjectType: authSubjectType,
-				scope:           spec.Scope,
-				envID:           envID,
-				decision: AuthzDecision{
-					Allowed:         true,
-					HasEnvBinding:   true,
-					IsEnvAdmin:      true,
-					MemberLevel:     iamperm.LevelPlatform,
-					MatchedRoleCode: iamperm.RolePlatformAdmin,
-				},
-			})
-			next(w, r.WithContext(ctx))
-			return
-		}
-
-		memberLv, hasMember, err := liveUserEnvLevel(r.Context(), s.DB, envID, actor.ID)
-		if err != nil {
-			httpx.ReadError(w, r, err)
-			return
-		}
-		if !hasMember {
-			// Anti-enumeration contract: non-members receive 404 on environment routes.
-			s.writePermVersionHeader(w, r, actor)
-			httpx.Fail(w, http.StatusNotFound, "环境不存在")
-			return
-		}
-		httpx.ObserveProject(r, envID)
-		if !iamperm.Decide(false, memberLv, true, routeLevel) {
-			status := spec.DenyStatus
-			if status == 0 {
-				status = http.StatusForbidden
+			if !hasMember {
+				// Anti-enumeration contract: non-members receive 404 on environment routes.
+				s.writePermVersionHeader(w, r, actor)
+				httpx.Fail(w, http.StatusNotFound, "环境不存在")
+				return
 			}
-			s.writePermVersionHeader(w, r, actor)
-			httpx.Fail(w, status, "当前成员级别无此操作权限")
-			return
+			if !iamperm.Decide(false, memberLv, true, routeLevel) {
+				status := spec.DenyStatus
+				if status == 0 {
+					status = http.StatusForbidden
+				}
+				s.writePermVersionHeader(w, r, actor)
+				httpx.Fail(w, status, "当前成员级别无此操作权限")
+				return
+			}
 		}
 		if !s.writable(w, r, spec, routeLevel, envID) {
 			return
 		}
-		actor.Role = iamperm.LevelToLegacyRole(memberLv)
-		ctx := withAuthorizedContext(r.Context(), authorizedContext{
-			actor:           actor,
-			subjectType:     iamperm.SubjectUser,
-			authSubjectType: authSubjectType,
-			scope:           spec.Scope,
-			envID:           envID,
-			decision: AuthzDecision{
-				Allowed:         true,
-				HasEnvBinding:   true,
-				IsEnvAdmin:      memberLv == iamperm.LevelManage,
-				MemberLevel:     memberLv,
-				MatchedRoleCode: levelToBuiltinRoleCode(memberLv),
-			},
-		})
-		next(w, r.WithContext(ctx))
+		httpx.ObserveProject(r, envID)
+		serve(envID, memberLv)
 	}
 }

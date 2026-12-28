@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,7 +35,7 @@ type Options struct {
 	PrecheckMaxAge time.Duration
 	Routes         *httpx.RouteRegistry
 
-	ProjectAuth func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	ProjectAuth httpx.ProjectAuth
 	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, error)
 	// GroupHosts 只展开当前部署规划用到的动态分组。
 	GroupHosts groupResolver
@@ -50,7 +49,7 @@ type Service struct {
 	PrecheckMaxAge time.Duration
 	Routes         *httpx.RouteRegistry
 
-	ProjectAuth               func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	ProjectAuth               httpx.ProjectAuth
 	OpenEnvDB                 func(ctx context.Context, envID string) (*sql.DB, error)
 	GroupHosts                groupResolver
 	OnBeforeRecordInventoryTx func(ctx context.Context, tx *sql.Tx, entry LiveInventoryEntry) error

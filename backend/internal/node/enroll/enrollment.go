@@ -86,7 +86,7 @@ func ValidateNodeEnrollmentRequest(in NodeEnrollmentRequest) *httpx.FieldErrors 
 }
 
 func (s *Service) createNodeEnrollment(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.IAM.Project(w, r, "admin")
+	actor, ok := s.IAM.Project(w, r, perm.LevelManage)
 	if !ok {
 		return
 	}

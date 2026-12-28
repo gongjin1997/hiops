@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"strconv"
 	"strings"
@@ -85,7 +86,7 @@ type DictionaryWorkbookUpload struct {
 type UnifiedDictionaryService struct {
 	ControlDB   *sql.DB
 	EnvDB       func(ctx context.Context, project string) (*sql.DB, error)
-	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ProjectAuth httpx.ProjectAuth
 }
 
 func validDictionaryNamespace(ns string) bool {
@@ -131,7 +132,7 @@ const unifiedDictSelectCols = `id, dic_id, namespace, parent_id, parent_code, it
  created_by, created_at, updated_by, updated_at`
 
 func (s UnifiedDictionaryService) List(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	project := r.PathValue("environment")
@@ -266,7 +267,7 @@ type ConfigDictionaryUpdateRequest struct {
 }
 
 func (s UnifiedDictionaryService) Create(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -399,7 +400,7 @@ RETURNING `+unifiedDictSelectCols,
 }
 
 func (s UnifiedDictionaryService) Update(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -544,7 +545,7 @@ RETURNING `+unifiedDictSelectCols,
 }
 
 func (s UnifiedDictionaryService) Delete(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -631,7 +632,7 @@ func workbookFailure(w http.ResponseWriter, err error) {
 }
 
 func (s UnifiedDictionaryService) Export(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ns, ok := workbookScope(w, r)
@@ -694,7 +695,7 @@ func (s UnifiedDictionaryService) Export(w http.ResponseWriter, r *http.Request)
 }
 
 func (s UnifiedDictionaryService) Import(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -723,7 +724,7 @@ func (s UnifiedDictionaryService) Import(w http.ResponseWriter, r *http.Request)
 		_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(current_schema()||':dictionary',0))`)
 	}
 	if err == nil {
-		err = store.AuthorizeChange(ctx, tx, project, actor.ID, "operator", &httpx.ReleaseError{Status: 403, Message: "无权导入数据字典"})
+		err = store.AuthorizeChange(ctx, tx, project, actor.ID, perm.LevelOperate, &httpx.ReleaseError{Status: 403, Message: "无权导入数据字典"})
 	}
 	if err == nil {
 		err = token.Recheck(r, tx, actor.ID)

@@ -244,7 +244,7 @@ func (q scriptCandidateQuery) list(ctx context.Context, tx *sql.Tx, actor httpx.
 // RegisterCandidates mounts GET /environments/{environment}/ops/scripts/candidates (P5-24 G03 / W09).
 func RegisterCandidates(
 	reg func(httpx.RouteSpec, http.HandlerFunc),
-	auth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool),
+	auth httpx.ProjectAuth,
 	open func(context.Context, string) (*sql.DB, error),
 ) {
 	spec := httpx.RouteSpec{
@@ -259,7 +259,7 @@ func RegisterCandidates(
 	}
 	reg(spec, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		actor, ok := auth(w, r, "viewer")
+		actor, ok := auth(w, r, perm.LevelRead)
 		if !ok {
 			return
 		}

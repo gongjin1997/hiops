@@ -171,7 +171,7 @@ type previewPage func(context.Context, *sql.Tx, previewQuery) (any, error)
 func (a API) previewCatalogHandler(route string, page previewPage) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		actor, ok := a.ProjectAuth(w, r, "viewer")
+		actor, ok := a.ProjectAuth(w, r, perm.LevelRead)
 		if !ok {
 			return
 		}

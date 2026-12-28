@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -92,9 +93,9 @@ func TestKittingSQLReadGatePostgres(t *testing.T) {
 	calls := 0
 	svc := deployapi.NewService(deployapi.Options{
 		Routes: httpx.NewRouteRegistry(nil),
-		ProjectAuth: func(_ http.ResponseWriter, _ *http.Request, role string) (httpx.Actor, bool) {
-			if role != "operator" {
-				t.Fatal("role")
+		ProjectAuth: func(_ http.ResponseWriter, _ *http.Request, minimum perm.Level) (httpx.Actor, bool) {
+			if minimum != perm.LevelOperate {
+				t.Fatal(minimum)
 			}
 			return actor, true
 		},

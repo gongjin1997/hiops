@@ -165,7 +165,7 @@ func readComponent(ctx context.Context, q reader, id string) (ComponentRecord, e
 }
 
 // component reads the component named in the path.
-func (s *Service) component(w http.ResponseWriter, r *http.Request, level string) (envScope, ComponentRecord, bool) {
+func (s *Service) component(w http.ResponseWriter, r *http.Request, level perm.Level) (envScope, ComponentRecord, bool) {
 	scope, ok := s.open(w, r, level)
 	if !ok {
 		return scope, ComponentRecord{}, false
@@ -175,13 +175,13 @@ func (s *Service) component(w http.ResponseWriter, r *http.Request, level string
 }
 
 func (s *Service) handleGetComponent(w http.ResponseWriter, r *http.Request) {
-	if _, c, ok := s.component(w, r, "viewer"); ok {
+	if _, c, ok := s.component(w, r, perm.LevelRead); ok {
 		httpx.WriteJSON(w, 200, c)
 	}
 }
 
 func (s *Service) handleExportComponent(w http.ResponseWriter, r *http.Request) {
-	_, c, ok := s.component(w, r, "viewer")
+	_, c, ok := s.component(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -191,7 +191,7 @@ func (s *Service) handleExportComponent(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Service) handleListComponents(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "viewer")
+	scope, ok := s.open(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -255,7 +255,7 @@ func componentRevision(w http.ResponseWriter, got, want int64) bool {
 }
 
 func (s *Service) handleExpandComponent(w http.ResponseWriter, r *http.Request) {
-	scope, c, ok := s.component(w, r, "operator")
+	scope, c, ok := s.component(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -319,7 +319,7 @@ func (s *Service) componentFields(r *http.Request, actor string, in *ComponentIn
 // saveComponent returns the handler for one way of writing a component.
 func (s *Service) saveComponent(op string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		scope, ok := s.open(w, r, "operator")
+		scope, ok := s.open(w, r, perm.LevelOperate)
 		if !ok {
 			return
 		}
@@ -403,7 +403,7 @@ func componentUnique(w http.ResponseWriter, r *http.Request, tx *sql.Tx, id stri
 // handleDeleteComponent hides the component from lists and pickers (D61). The
 // row stays with who removed it and when; saved templates are not affected.
 func (s *Service) handleDeleteComponent(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "operator")
+	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}

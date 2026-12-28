@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"hiops/internal/iam/perm"
 	"hiops/internal/observe"
 	"hiops/internal/testkit"
 	"net"
@@ -446,7 +447,7 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 	svc := &observe.Service{
 		DB:          db,
 		CheckRunner: runner,
-		ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+		ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "operator-1", Username: "op", Name: "操作员", Role: "operator"}, true
 		},
 	}

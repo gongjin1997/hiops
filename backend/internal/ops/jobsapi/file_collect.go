@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 	"hiops/internal/ops/collect"
 	"hiops/internal/store"
 )
@@ -85,7 +86,7 @@ func (s *Service) admitCollection(w http.ResponseWriter, r *http.Request, tx *sq
 
 func (s *Service) downloadCollection(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}

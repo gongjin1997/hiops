@@ -3,6 +3,7 @@ package configcenter_test
 import (
 	"bytes"
 	"encoding/json"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -131,7 +132,7 @@ func TestConfigCenterDomainG01ContractsAndTitlesOffline(t *testing.T) {
 
 func TestDictionaryCreateAndImportSemanticsG05Synthetic(t *testing.T) {
 	svc := configcenter.UnifiedDictionaryService{
-		ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {
+		ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-op", Name: "合成实施员", Role: "operator"}, true
 		},
 	}

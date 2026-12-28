@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"hiops/internal/iam/perm"
 
 	"hiops/internal/audit"
 	"hiops/internal/cmdb/masterdata"
@@ -34,7 +35,7 @@ type editor struct {
 // 不用排队之前看到的结果。
 func begin(r *http.Request, tx *sql.Tx, scope envapi.Scope) (*editor, error) {
 	ctx := r.Context()
-	err := store.AuthorizeChange(ctx, tx, scope.Env, scope.Actor.ID, "operator", httpx.Reject(http.StatusForbidden, "当前成员无权修改主机"))
+	err := store.AuthorizeChange(ctx, tx, scope.Env, scope.Actor.ID, perm.LevelOperate, httpx.Reject(http.StatusForbidden, "当前成员无权修改主机"))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, httpx.Reject(http.StatusForbidden, "当前环境或账号不可用")
 	}

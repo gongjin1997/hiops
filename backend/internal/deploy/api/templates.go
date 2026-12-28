@@ -15,7 +15,7 @@ import (
 )
 
 func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "viewer")
+	scope, ok := s.open(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -77,7 +77,7 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 
 // template reads what the path and the query string select.
 func (s *Service) template(w http.ResponseWriter, r *http.Request) (TemplateRecord, bool) {
-	scope, ok := s.open(w, r, "viewer")
+	scope, ok := s.open(w, r, perm.LevelRead)
 	if !ok {
 		return TemplateRecord{}, false
 	}
@@ -102,7 +102,7 @@ func (s *Service) handleExportTemplate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "operator")
+	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -120,7 +120,7 @@ func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleImportTemplate(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "operator")
+	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -143,7 +143,7 @@ func (s *Service) handleImportTemplate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "operator")
+	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -231,7 +231,7 @@ func (s *Service) checkTemplate(w http.ResponseWriter, r *http.Request, scope en
 
 func (s *Service) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	branch := r.Method == http.MethodPost
-	scope, ok := s.open(w, r, "operator")
+	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -348,7 +348,7 @@ type TemplateVersionList struct {
 }
 
 func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "viewer")
+	scope, ok := s.open(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -405,7 +405,7 @@ func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request)
 // versions from a product and versions used by a run group stay. The content is
 // kept by revision for the stacks created from it; it cannot be deployed again.
 func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "operator")
+	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}

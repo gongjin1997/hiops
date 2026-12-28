@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/url"
 	"strings"
@@ -61,7 +62,7 @@ func monitorTime(q url.Values, key string) (*time.Time, bool) {
 }
 
 func (s *NativeService) getRuleMonitor(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, ""); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)

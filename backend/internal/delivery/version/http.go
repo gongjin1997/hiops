@@ -337,7 +337,7 @@ func (s *Service) handleSetVersionDisabled(w http.ResponseWriter, r *http.Reques
 
 func (s *Service) handleListEnvVersions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	actor, ok := s.ProjectAuth(w, r, "viewer")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -352,7 +352,7 @@ func (s *Service) handleListEnvVersions(w http.ResponseWriter, r *http.Request) 
 
 func (s *Service) handleGetEnvVersionScripts(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	view, err := s.GetVersionScriptsForEnv(r.Context(), r.PathValue("environment"), r.PathValue("id"))
@@ -368,7 +368,7 @@ func (s *Service) handleGetEnvVersionScripts(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Service) handleRegisterEnvVersionScripts(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -393,7 +393,7 @@ func (s *Service) handleRegisterEnvVersionScripts(w http.ResponseWriter, r *http
 }
 
 func (s *Service) handleRegisterEnvArtifacts(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}

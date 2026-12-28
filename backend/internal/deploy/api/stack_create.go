@@ -52,7 +52,7 @@ func stackName(name, source string) string {
 }
 
 func (s *Service) handleStackParameterPreview(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "operator")
+	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -101,7 +101,7 @@ func (s *Service) selectStackParameters(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "operator")
+	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}

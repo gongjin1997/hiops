@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"sort"
 
@@ -181,7 +182,7 @@ func (s *Service) validateBoundTargets(ctx context.Context, tx *sql.Tx, project 
 }
 
 func checkScheduleOwner(ctx context.Context, tx *sql.Tx, schedule ScheduleRecord) error {
-	if err := release.AuthorizeChange(ctx, tx, schedule.ProjectID, schedule.OwnerID, "operator"); err != nil {
+	if err := release.AuthorizeChange(ctx, tx, schedule.ProjectID, schedule.OwnerID, perm.LevelOperate); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return &httpx.ReleaseError{Status: 403, Message: "计划所有人已不属于此环境"}
 		}

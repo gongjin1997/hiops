@@ -3,6 +3,7 @@ package flow
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"strings"
 	"time"
@@ -29,7 +30,7 @@ type SchedulePage struct {
 }
 
 func (s *Service) listSchedules(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	p, ok := httpx.ReadPageParams(w, r, 20, 200)

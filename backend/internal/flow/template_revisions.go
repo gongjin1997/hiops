@@ -2,6 +2,7 @@ package flow
 
 import (
 	"encoding/json"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -59,7 +60,7 @@ type revisionCursor struct {
 }
 
 func (s *Service) revisionOptions(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, "viewer")
+	a, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -152,7 +153,7 @@ ORDER BY t.name,v.revision DESC LIMIT $8`,
 }
 
 func (s *Service) readRevision(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	value := r.PathValue("revision")

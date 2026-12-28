@@ -1,6 +1,7 @@
 package release_test
 
 import (
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -132,7 +133,7 @@ func TestReleaseG01OpenAPIContractsAndTitles(t *testing.T) {
 func TestReleaseG01RequestDecodeSemanticsOffline(t *testing.T) {
 	mux := http.NewServeMux()
 	svc := &release.Service{
-		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
+		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minimum perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-admin", Username: "admin"}, true
 		},
 		RecordAgentInventory: func(w http.ResponseWriter, r *http.Request) {},

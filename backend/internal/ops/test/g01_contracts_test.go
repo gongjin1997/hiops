@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -148,7 +149,7 @@ func TestOpsScriptMutationFormValidationG05Synthetic(t *testing.T) {
 	reg := httpx.NewRouteRegistry(nil)
 	api := ops.ScriptRegistryAPI{
 		Routes: reg,
-		ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {
+		ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-op", Username: "synthetic-op", Role: "operator"}, true
 		},
 		OpenEnvDB: func(context.Context, string) (*sql.DB, error) {

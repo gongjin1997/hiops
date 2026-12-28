@@ -72,9 +72,9 @@ func newStatusFixture(t *testing.T) *statusFixture {
       INSERT INTO node_agents VALUES ('a','main','disabled',now(),null,null),('b','main','retired',null,now(),null)`)
 	insertAcks(t, f.db)
 	a := ops.ScriptRegistryAPI{Routes: httpx.NewRouteRegistry(nil),
-		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, role string) (httpx.Actor, bool) {
-			if role != "viewer" {
-				t.Fatal("wrong role")
+		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, minimum perm.Level) (httpx.Actor, bool) {
+			if minimum != perm.LevelRead {
+				t.Fatal("wrong minimum level")
 			}
 			if f.who == "" {
 				httpx.Fail(w, 401, "请登录")

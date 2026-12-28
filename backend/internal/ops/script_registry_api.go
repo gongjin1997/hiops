@@ -45,7 +45,7 @@ type ScriptRegistryAPI struct {
 	Ops    *Service
 	Routes *httpx.RouteRegistry
 
-	ProjectAuth func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	ProjectAuth httpx.ProjectAuth
 	OpenEnvDB   func(context.Context, string) (*sql.DB, error)
 }
 
@@ -83,7 +83,7 @@ func (a ScriptRegistryAPI) begin(w http.ResponseWriter, r *http.Request, readOnl
 }
 
 func (a ScriptRegistryAPI) listOpsScripts(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := a.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	tx, ok := a.begin(w, r, true)
@@ -101,7 +101,7 @@ func (a ScriptRegistryAPI) listOpsScripts(w http.ResponseWriter, r *http.Request
 }
 
 func (a ScriptRegistryAPI) getOpsScript(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := a.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	tx, ok := a.begin(w, r, true)
@@ -118,7 +118,7 @@ func (a ScriptRegistryAPI) getOpsScript(w http.ResponseWriter, r *http.Request) 
 }
 
 func (a ScriptRegistryAPI) saveOpsScript(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
+	actor, ok := a.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -149,7 +149,7 @@ func (a ScriptRegistryAPI) saveOpsScript(w http.ResponseWriter, r *http.Request)
 }
 
 func (a ScriptRegistryAPI) revokeOpsScript(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
+	actor, ok := a.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -191,7 +191,7 @@ func writeScriptResult(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor
 }
 
 func (a ScriptRegistryAPI) precheckOpsScript(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := a.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	var body OpsScriptPrecheckRequest
@@ -212,7 +212,7 @@ func (a ScriptRegistryAPI) precheckOpsScript(w http.ResponseWriter, r *http.Requ
 }
 
 func (a ScriptRegistryAPI) rotateNodeScriptSigningKey(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "admin")
+	actor, ok := a.ProjectAuth(w, r, perm.LevelManage)
 	if !ok {
 		return
 	}

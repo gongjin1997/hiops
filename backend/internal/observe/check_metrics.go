@@ -3,6 +3,7 @@ package observe
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"strconv"
 	"strings"
@@ -224,7 +225,7 @@ ORDER BY 1 ASC`, project, hours, checkID)
 }
 
 func (s *Service) handleReadCheckMetrics(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	hours := 24

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/iam/perm"
 	"io"
 	"log"
 	"net/http"
@@ -131,7 +132,7 @@ func TestAPICallSafeErrorsOffline(t *testing.T) {
 		logBuf.Reset()
 		mux := http.NewServeMux()
 		svc := apicall.APIService{
-			ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+			ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 				return httpx.Actor{ID: "admin", IsAdmin: true}, true
 			},
 			OpenEnvScope: func(context.Context, string) (apicall.EnvScope, error) {
@@ -305,7 +306,7 @@ func TestAPICallSafeErrorsOffline(t *testing.T) {
 
 			mux := http.NewServeMux()
 			svc := apicall.APIService{
-				ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+				ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 					return httpx.Actor{ID: "admin", IsAdmin: true}, true
 				},
 				OpenEnvScope: func(context.Context, string) (apicall.EnvScope, error) {
@@ -372,7 +373,7 @@ func TestAPICallSafeErrorsOffline(t *testing.T) {
 	t.Run("permissionDeniedPreserved", func(t *testing.T) {
 		mux := http.NewServeMux()
 		svc := apicall.APIService{
-			ProjectAuth: func(w http.ResponseWriter, _ *http.Request, _ string) (httpx.Actor, bool) {
+			ProjectAuth: func(w http.ResponseWriter, _ *http.Request, _ perm.Level) (httpx.Actor, bool) {
 				httpx.Fail(w, http.StatusForbidden, "权限不足")
 				return httpx.Actor{}, false
 			},
@@ -419,7 +420,7 @@ func TestAPICallCRUDAndErrorsPostgres(t *testing.T) {
 	credKey := strings.Repeat("5a", 32)
 	mux := http.NewServeMux()
 	svc := apicall.APIService{
-		ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+		ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "admin-pg", IsAdmin: true}, true
 		},
 		OpenEnvScope: func(context.Context, string) (apicall.EnvScope, error) {

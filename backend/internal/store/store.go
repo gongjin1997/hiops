@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hiops/internal/iam/perm"
 	"strings"
 
 	"github.com/lib/pq"
@@ -44,12 +45,9 @@ func TokenDigest(v string) string {
 	return hex.EncodeToString(hash[:])
 }
 
-// RoleRanks defines the ordered RBAC precedence for environment roles.
 const EnvironmentAdministrationQuery = `SELECT EXISTS(SELECT 1 FROM env_environments p
  LEFT JOIN iam_memberships m ON m.environment_id=p.id AND m.user_id=$2
  WHERE p.id=$1 AND p.deleted_at IS NULL AND ($3 OR m.level='manage'))`
-
-var RoleRanks = map[string]int{"viewer": 1, "auditor": 1, "operator": 2, "admin": 3}
 
 // LockReleaseProject acquires a transaction-scoped advisory lock for an environment.
 func LockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
@@ -141,8 +139,8 @@ func WithEnvironmentTablesIfScoped(ctx context.Context, tx *sql.Tx, project stri
 }
 
 // AuthorizeChange locks the environment row and verifies that the user holds at least
-// the requested environment role.
-func AuthorizeChange(ctx context.Context, tx *sql.Tx, project, id, requested string, denied error) error {
+// the requested environment level.
+func AuthorizeChange(ctx context.Context, tx *sql.Tx, project, id string, minimum perm.Level, denied error) error {
 	if err := LockReleaseProject(ctx, tx, project); err != nil {
 		return err
 	}
@@ -150,16 +148,18 @@ func AuthorizeChange(ctx context.Context, tx *sql.Tx, project, id, requested str
 	if err := tx.QueryRowContext(ctx, "SELECT id FROM env_environments WHERE id=$1 FOR KEY SHARE", project).Scan(&scope); err != nil {
 		return err
 	}
-	var role string
+	var raw string
+	var isAdmin bool
 	err := tx.QueryRowContext(ctx, `
-SELECT CASE WHEN u.is_admin THEN 'admin' ELSE m.role END AS role
+SELECT u.is_admin, coalesce(m.level,'')
 FROM iam_users u
 LEFT JOIN iam_memberships m ON m.environment_id=$1 AND m.user_id=u.id
-WHERE u.id=$2 AND u.account_status='active' AND (u.is_admin OR m.user_id IS NOT NULL)`, project, id).Scan(&role)
+WHERE u.id=$2 AND u.account_status='active' AND (u.is_admin OR m.user_id IS NOT NULL)`, project, id).Scan(&isAdmin, &raw)
 	if err != nil {
 		return err
 	}
-	if RoleRanks[role] < RoleRanks[requested] {
+	level, member := perm.ParseMemberLevel(raw)
+	if !perm.Decide(isAdmin, level, member, minimum) {
 		return denied
 	}
 	return nil

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -34,7 +33,7 @@ type Options struct {
 	Registry *Registry
 	Routes   *httpx.RouteRegistry
 
-	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	ProjectAuth       httpx.ProjectAuth
 	OnTargetsTerminal TargetsTerminalFunc
 	OnRunTerminal     func(ctx context.Context, tx *sql.Tx, run Run) error
 }
@@ -46,7 +45,7 @@ type Service struct {
 	Registry *Registry
 	Routes   *httpx.RouteRegistry
 
-	ProjectAuth        func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	ProjectAuth        httpx.ProjectAuth
 	AdvanceCfg         AdvanceConfig
 	OnTargetsTerminal  TargetsTerminalFunc
 	OnRunTerminal      func(ctx context.Context, tx *sql.Tx, run Run) error

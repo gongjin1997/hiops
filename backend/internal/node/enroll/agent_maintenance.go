@@ -51,7 +51,7 @@ func (s *Service) registerMaintenance(m *http.ServeMux) {
 }
 
 func (s *Service) listNodeMaintenance(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx, db := r.Context(), s.controlDB()

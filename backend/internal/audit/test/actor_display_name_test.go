@@ -3,6 +3,7 @@ package audit_test
 import (
 	"context"
 	"encoding/json"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -76,7 +77,7 @@ func TestAuditReadResolvesDisplayNamePreservingRawIdentityAndSignaturePostgres(t
 		PlatformAuth: func(http.ResponseWriter, *http.Request) (httpx.Actor, bool) {
 			return httpx.Actor{ID: uidFull, IsAdmin: true}, true
 		},
-		ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+		ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: uidFull, Role: "admin", IsAdmin: true}, true
 		},
 	}

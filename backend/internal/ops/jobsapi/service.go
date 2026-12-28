@@ -66,7 +66,7 @@ type Options struct {
 	ExecutionService *execution.Service
 	Routes           *httpx.RouteRegistry
 
-	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ProjectAuth httpx.ProjectAuth
 }
 
 // Service exposes kernel-backed file dispatch, command execution, file collect, and execution accounts.
@@ -145,7 +145,7 @@ type ExecutionAccountPage struct {
 }
 
 func (s *Service) handleListAccounts(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -186,7 +186,7 @@ func scanAccount(row interface{ Scan(...any) error }) (ExecutionAccountView, err
 
 func (s *Service) handleGetAccount(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	id := r.PathValue("id")
@@ -243,7 +243,7 @@ func (s *Service) readAccounts(ctx context.Context, env string, p httpx.PagePara
 }
 
 func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "admin")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelManage)
 	if !ok {
 		return
 	}
@@ -316,7 +316,7 @@ func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "admin")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelManage)
 	if !ok {
 		return
 	}

@@ -1,6 +1,8 @@
 package httpx
 
 import (
+	"hiops/internal/iam/perm"
+
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -20,6 +22,9 @@ const (
 	SessionCookieName = "hiops_session"
 	CSRFCookieName    = "hiops_csrf"
 )
+
+// ProjectAuth checks the minimum level in the requested environment.
+type ProjectAuth func(http.ResponseWriter, *http.Request, perm.Level) (Actor, bool)
 
 // Actor represents an authenticated platform principal and optional environment role.
 type Actor struct {

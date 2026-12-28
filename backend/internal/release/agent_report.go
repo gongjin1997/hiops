@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"time"
 
@@ -47,7 +48,7 @@ func recordPoll(ctx context.Context, db interface {
 
 func (s *Service) agentRuntimeReport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	out := AgentRuntimeReport{EnvID: r.PathValue("environment"), NodeID: r.PathValue("node")}

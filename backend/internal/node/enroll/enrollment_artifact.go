@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 	"io"
 	"net/http"
 	"os"
@@ -118,7 +119,7 @@ func (s *Service) enrollmentAgentBuild(arch string) (AgentBuild, error) {
 }
 
 func (s *Service) listEnrollmentAgents(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
 	out := AgentBuildList{Items: []AgentBuild{}}
@@ -137,7 +138,7 @@ func (s *Service) listEnrollmentAgents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) downloadEnrollmentAgent(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
 	arch := r.URL.Query().Get("arch")

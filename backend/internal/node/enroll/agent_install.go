@@ -51,7 +51,7 @@ func ValidateNodeProvisionRequest(node string, in NodeProvisionRequest) *httpx.F
 }
 
 func (s *Service) submitNodeProvision(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.IAM.Project(w, r, "admin")
+	actor, ok := s.IAM.Project(w, r, perm.LevelManage)
 	if !ok {
 		return
 	}
@@ -83,7 +83,7 @@ func (s *Service) queueNodeProvision(r *http.Request, project, actor, node, acti
 		return "", err
 	}
 	defer tx.Rollback()
-	if err = iam.LockProjectSession(r, tx, actor, project, "admin"); err != nil {
+	if err = iam.LockProjectSession(r, tx, actor, project, perm.LevelManage); err != nil {
 		return "", err
 	}
 	if err = store.LockReleaseProject(ctx, tx, project); err != nil {
@@ -147,7 +147,7 @@ func (s *Service) QueueProvisionTx(ctx context.Context, tx *sql.Tx, project, act
 }
 
 func (s *Service) readNodeProvision(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx, id, project, node := r.Context(), r.PathValue("id"), r.PathValue("environment"), r.PathValue("node")

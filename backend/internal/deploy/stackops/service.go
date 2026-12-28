@@ -19,7 +19,7 @@ type Service struct {
 	Routes *httpx.RouteRegistry
 
 	EnvironmentID   string
-	ProjectAuth     func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	ProjectAuth     httpx.ProjectAuth
 	OpenEnvironment func(ctx context.Context, project string) (*Service, error)
 
 	DispatchStackTargets func(context.Context, *sql.Tx, string, string, string, []exec.Target, agentproto.OperationWork) ([]exec.Receipt, error)

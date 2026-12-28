@@ -118,7 +118,7 @@ func saveRunGroup(ctx context.Context, tx *sql.Tx, actor string, g RunGroupRecor
 }
 
 func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "viewer")
+	scope, ok := s.open(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -162,7 +162,7 @@ func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
 
 // runGroup reads the version named in the query string.
 func (s *Service) runGroup(w http.ResponseWriter, r *http.Request) (RunGroupRecord, bool) {
-	scope, ok := s.open(w, r, "viewer")
+	scope, ok := s.open(w, r, perm.LevelRead)
 	if !ok {
 		return RunGroupRecord{}, false
 	}
@@ -185,7 +185,7 @@ func (s *Service) handleGetRunGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleCreateRunGroup(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "operator")
+	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -210,7 +210,7 @@ func (s *Service) handleCreateRunGroup(w http.ResponseWriter, r *http.Request) {
 // new version and makes it current.
 func (s *Service) handleUpdateRunGroup(w http.ResponseWriter, r *http.Request) {
 	branch := r.Method == http.MethodPost
-	scope, ok := s.open(w, r, "operator")
+	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -310,7 +310,7 @@ func memberTemplates(w http.ResponseWriter, r *http.Request, q reader, members [
 }
 
 func (s *Service) handleRunGroupVersions(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "viewer")
+	scope, ok := s.open(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -355,7 +355,7 @@ func (s *Service) handleRunGroupVersions(w http.ResponseWriter, r *http.Request)
 // handleDeleteRunGroup hides the group with all its versions (D61). The rows
 // stay with who removed it and when; stacks already started are not affected.
 func (s *Service) handleDeleteRunGroup(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "operator")
+	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -385,7 +385,7 @@ func (s *Service) handleDeleteRunGroup(w http.ResponseWriter, r *http.Request) {
 
 // handleExecuteRunGroup starts all member templates as one run.
 func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "operator")
+	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}

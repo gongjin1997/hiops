@@ -3,6 +3,7 @@ package api
 import (
 	"database/sql"
 	"errors"
+	"hiops/internal/iam/perm"
 	"log"
 	"net/http"
 	"strings"
@@ -77,7 +78,7 @@ func writeStackActionError(w http.ResponseWriter, r *http.Request, action string
 // results that are unconfirmed or wait for a person can be settled from the
 // stack itself, as on the execution page (P-08).
 func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
-	scope, st, ok := s.stack(w, r, "operator")
+	scope, st, ok := s.stack(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}

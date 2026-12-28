@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/iam/perm"
 	"net/http"
 
 	"hiops/internal/agentproto"
@@ -34,7 +35,7 @@ func scanEnrollmentRecord(row release.CatalogScanner) (agentproto.EnrollRecord, 
 }
 
 func (s *Service) listNodeEnrollments(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
 	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+enrollmentRecordColumns+` FROM node_enrollments
@@ -61,7 +62,7 @@ func (s *Service) listNodeEnrollments(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) getNodeEnrollment(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
 	record, err := scanEnrollmentRecord(s.DB.QueryRowContext(r.Context(), `SELECT `+enrollmentRecordColumns+`
@@ -77,7 +78,7 @@ func (s *Service) getNodeEnrollment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) revokeNodeEnrollment(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.IAM.Project(w, r, "admin")
+	actor, ok := s.IAM.Project(w, r, perm.LevelManage)
 	if !ok {
 		return
 	}
@@ -99,7 +100,7 @@ func (s *Service) revokeEnrollment(r *http.Request, actor string) (agentproto.En
 	if _, _, err = iam.LockLocalSession(r, tx, actor, false); err != nil {
 		return agentproto.EnrollRecord{}, err
 	}
-	if err = release.AuthorizeChange(ctx, tx, project, actor, "admin"); err != nil {
+	if err = release.AuthorizeChange(ctx, tx, project, actor, perm.LevelManage); err != nil {
 		return agentproto.EnrollRecord{}, err
 	}
 	record, err := scanEnrollmentRecord(tx.QueryRowContext(ctx, `SELECT `+enrollmentRecordColumns+`

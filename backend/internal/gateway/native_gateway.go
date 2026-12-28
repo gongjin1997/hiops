@@ -70,7 +70,7 @@ type NativeService struct {
 	DefaultUpstreams func(ctx context.Context, envID string) map[string]*url.URL
 	TLSConfig        *tls.Config
 	Client           *http.Client
-	ProjectAuth      func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ProjectAuth      httpx.ProjectAuth
 	WithEnvTx        func(ctx context.Context, tx *sql.Tx, environment string, createIfMissing bool, fn func(appID string) error) error
 }
 
@@ -329,7 +329,7 @@ WHERE true`+where, args...)
 }
 
 func (s *NativeService) listUpstreams(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, ""); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("environment")
@@ -370,7 +370,7 @@ func (s *NativeService) listUpstreams(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *NativeService) createUpstream(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, "")
+	a, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -390,7 +390,7 @@ func (s *NativeService) createUpstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, "viewer", &httpx.ReleaseError{Status: 403, Message: "无权维护上游服务"}); e != nil {
+	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelRead, &httpx.ReleaseError{Status: 403, Message: "无权维护上游服务"}); e != nil {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
@@ -416,7 +416,7 @@ func (s *NativeService) createUpstream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *NativeService) updateUpstream(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, "")
+	a, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -437,7 +437,7 @@ func (s *NativeService) updateUpstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, "viewer", &httpx.ReleaseError{Status: 403, Message: "无权维护上游服务"}); e != nil {
+	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelRead, &httpx.ReleaseError{Status: 403, Message: "无权维护上游服务"}); e != nil {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
@@ -463,7 +463,7 @@ func (s *NativeService) updateUpstream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *NativeService) deleteUpstream(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, "")
+	a, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -475,7 +475,7 @@ func (s *NativeService) deleteUpstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, "viewer", &httpx.ReleaseError{Status: 403, Message: "无权删除上游服务"}); e != nil {
+	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelRead, &httpx.ReleaseError{Status: 403, Message: "无权删除上游服务"}); e != nil {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
@@ -498,7 +498,7 @@ func (s *NativeService) deleteUpstream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *NativeService) listRules(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, ""); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("environment")
@@ -574,7 +574,7 @@ func (s *NativeService) listRules(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, ""); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx, p, id := r.Context(), r.PathValue("environment"), r.PathValue("id")
@@ -620,7 +620,7 @@ func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *NativeService) gatewaySave(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, "operator")
+	a, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -640,7 +640,7 @@ func (s *NativeService) gatewaySave(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *NativeService) updateRuleAPI(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, "")
+	a, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -694,11 +694,11 @@ func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	defer tx.Rollback()
-	minRole := "admin"
+	minimum := perm.LevelManage
 	if allowUpdateWithoutRev {
-		minRole = "viewer"
+		minimum = perm.LevelRead
 	}
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, minRole, &httpx.ReleaseError{Status: 403, Message: "无权执行当前变更操作"}); e != nil {
+	if e = store.AuthorizeChange(ctx, tx, p, a.ID, minimum, &httpx.ReleaseError{Status: 403, Message: "无权执行当前变更操作"}); e != nil {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
@@ -896,7 +896,7 @@ RETURNING revision`,
 }
 
 func (s *NativeService) deleteRuleAPI(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, "")
+	a, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -907,7 +907,7 @@ func (s *NativeService) deleteRuleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, "viewer", &httpx.ReleaseError{Status: 403, Message: "无权删除接口规则"}); e != nil {
+	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelRead, &httpx.ReleaseError{Status: 403, Message: "无权删除接口规则"}); e != nil {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
@@ -941,7 +941,7 @@ func (s *NativeService) deleteRuleAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *NativeService) updateRuleAuthAPI(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, "")
+	a, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -974,7 +974,7 @@ func (s *NativeService) updateRuleAuthAPI(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, "viewer", &httpx.ReleaseError{Status: 403, Message: "无权配置接口授权"}); e != nil {
+	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelRead, &httpx.ReleaseError{Status: 403, Message: "无权配置接口授权"}); e != nil {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
@@ -1052,7 +1052,7 @@ ORDER BY name, id`)
 }
 
 func (s *NativeService) listRoutersAPI(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, ""); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("environment")
@@ -1079,7 +1079,7 @@ func (s *NativeService) listRoutersAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *NativeService) createRouterAPI(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, "")
+	a, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -1102,7 +1102,7 @@ func (s *NativeService) createRouterAPI(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, "viewer", &httpx.ReleaseError{Status: 403, Message: "无权维护接口路由"}); e != nil {
+	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelRead, &httpx.ReleaseError{Status: 403, Message: "无权维护接口路由"}); e != nil {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
@@ -1137,7 +1137,7 @@ RETURNING id, name, url_type, domain_name, is_default, enabled, created_at, upda
 }
 
 func (s *NativeService) updateRouterAPI(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, "")
+	a, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -1161,7 +1161,7 @@ func (s *NativeService) updateRouterAPI(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, "viewer", &httpx.ReleaseError{Status: 403, Message: "无权维护接口路由"}); e != nil {
+	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelRead, &httpx.ReleaseError{Status: 403, Message: "无权维护接口路由"}); e != nil {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
@@ -1196,7 +1196,7 @@ RETURNING id, name, url_type, domain_name, is_default, enabled, created_at, upda
 }
 
 func (s *NativeService) deleteRouterAPI(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, "")
+	a, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -1207,7 +1207,7 @@ func (s *NativeService) deleteRouterAPI(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, "viewer", &httpx.ReleaseError{Status: 403, Message: "无权删除接口路由"}); e != nil {
+	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelRead, &httpx.ReleaseError{Status: 403, Message: "无权删除接口路由"}); e != nil {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
@@ -1253,7 +1253,7 @@ func (s *NativeService) deleteRouterAPI(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -1392,7 +1392,7 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *NativeService) getCallAPI(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, ""); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx, p, id := r.Context(), r.PathValue("environment"), r.PathValue("id")
@@ -1462,11 +1462,11 @@ func authorizeExternalCaller(rule resolvedRule, envAppID string, claims []string
 }
 
 func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
-	role := "viewer"
+	minimum := perm.LevelRead
 	if r.Method == "POST" {
-		role = "operator"
+		minimum = perm.LevelOperate
 	}
-	a, ok := s.ProjectAuth(w, r, role)
+	a, ok := s.ProjectAuth(w, r, minimum)
 	if !ok {
 		return
 	}
@@ -1488,7 +1488,7 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, "viewer", &httpx.ReleaseError{Status: 403, Message: "无权执行当前变更操作"}); e != nil {
+	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelRead, &httpx.ReleaseError{Status: 403, Message: "无权执行当前变更操作"}); e != nil {
 		httpx.ChangeHTTP(w, e)
 		return
 	}

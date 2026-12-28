@@ -97,12 +97,11 @@ const (
 	// Audit permissions
 	PermAuditLogRead = "audit.log:read"
 
-	// Built-in role codes (6)
-	RolePlatformAdmin = "platform_admin"
-	RoleEnvAdmin      = "env_admin"
-	RoleEnvOperator   = "env_operator"
-	RoleEnvViewer     = "env_viewer"
-	RoleEnvAuditor    = "env_auditor"
+	// Environment membership labels.
+	RoleEnvAdmin    = "env_admin"
+	RoleEnvOperator = "env_operator"
+	RoleEnvViewer   = "env_viewer"
+	RoleEnvAuditor  = "env_auditor"
 
 	// Scope types
 	ScopePlatform    = "platform"

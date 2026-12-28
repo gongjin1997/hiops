@@ -47,7 +47,7 @@ type API struct {
 	SiteService   *site.Service
 	Routes        *httpx.RouteRegistry
 
-	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ProjectAuth httpx.ProjectAuth
 }
 
 // RegisterRoutes mounts environment-scoped K8s manifest revision, live workload, and drift check routes.
@@ -162,7 +162,7 @@ var (
 )
 
 func (a API) handleGetLiveWorkload(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := a.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	envID, name := r.PathValue("environment"), strings.TrimSpace(r.PathValue("name"))
@@ -210,7 +210,7 @@ func (a API) handleGetLiveWorkload(w http.ResponseWriter, r *http.Request) {
 
 func (a API) handleListManifests(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := a.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	items, err := ListEnvManifests(r.Context(), a.DB, r.PathValue("environment"))
@@ -227,7 +227,7 @@ func (a API) handleListManifests(w http.ResponseWriter, r *http.Request) {
 
 func (a API) handleListRevisions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := a.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	items, err := ListServiceRevisions(r.Context(), a.DB, r.PathValue("environment"), strings.TrimSpace(r.PathValue("service")))
@@ -242,7 +242,7 @@ func (a API) handleListRevisions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a API) handleCreateRevision(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
+	actor, ok := a.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -281,7 +281,7 @@ func (a API) handleCreateRevision(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a API) handleAdoptRevision(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
+	actor, ok := a.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -306,7 +306,7 @@ func (a API) handleAdoptRevision(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a API) handleIgnoreProposal(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
+	actor, ok := a.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -331,7 +331,7 @@ func (a API) handleIgnoreProposal(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a API) handleDriftCheck(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
+	actor, ok := a.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}

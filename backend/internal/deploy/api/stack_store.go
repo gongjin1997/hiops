@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -127,7 +128,7 @@ func readStackFilter(w http.ResponseWriter, r *http.Request) (stackFilter, bool)
 // handleListStacks pages by creation order (P-16). The search and the filters
 // apply to the whole list, not just to one page.
 func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "viewer")
+	scope, ok := s.open(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -173,7 +174,7 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
 }
 
 // stack reads the stack named in the path.
-func (s *Service) stack(w http.ResponseWriter, r *http.Request, level string) (envScope, StackRecord, bool) {
+func (s *Service) stack(w http.ResponseWriter, r *http.Request, level perm.Level) (envScope, StackRecord, bool) {
 	scope, ok := s.open(w, r, level)
 	if !ok {
 		return scope, StackRecord{}, false
@@ -206,7 +207,7 @@ func (s *Service) attachRun(st *StackRecord, run execution.Run) {
 }
 
 func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
-	scope, st, ok := s.stack(w, r, "viewer")
+	scope, st, ok := s.stack(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -220,7 +221,7 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
-	scope, st, ok := s.stack(w, r, "viewer")
+	scope, st, ok := s.stack(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}

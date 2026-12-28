@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/iam/perm"
 	"net/http"
 
 	"hiops/internal/agentproto"
@@ -29,7 +30,7 @@ type NodeManagedFileList struct {
 }
 
 func (s *Service) readManagedNodeFiles(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
 	project, node := r.PathValue("environment"), r.PathValue("node")

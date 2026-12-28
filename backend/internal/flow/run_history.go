@@ -3,6 +3,7 @@ package flow
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"time"
 
@@ -60,7 +61,7 @@ func readWorkflowRuns(rows *sql.Rows) ([]WorkflowRunItem, error) {
 }
 
 func (s *Service) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	p, ok := readHistoryWindow(w, r)

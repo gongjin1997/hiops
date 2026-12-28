@@ -59,7 +59,7 @@ func (f *apiFixture) routes() (*http.ServeMux, *execution.Service) {
 	}})
 	reg.MustRegister(f.platform)
 	routes := httpx.NewRouteRegistry(nil)
-	auth := func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {
+	auth := func(w http.ResponseWriter, r *http.Request, _ perm.Level) (httpx.Actor, bool) {
 		if r.PathValue("environment") != apiEnv {
 			httpx.Fail(w, 404, "environment")
 			return httpx.Actor{}, false

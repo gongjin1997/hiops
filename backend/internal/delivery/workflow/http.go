@@ -144,14 +144,14 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 }
 
 func (s *Service) handleListScenarios(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": ListScenarios()})
 }
 
 func (s *Service) handleListProjects(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "viewer")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -194,7 +194,7 @@ func (s *Service) handleListProjects(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleCreateProject(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -233,7 +233,7 @@ func (s *Service) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGetProject(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	proj, err := s.GetProject(r.Context(), r.PathValue("environment"), r.PathValue("id"))
@@ -249,7 +249,7 @@ func (s *Service) handleGetProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleUpdateProjectConfig(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -283,7 +283,7 @@ func (s *Service) handleUpdateProjectConfig(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Service) handleGetPlan(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	plan, err := s.GetPlan(r.Context(), r.PathValue("environment"), r.PathValue("id"))
@@ -303,7 +303,7 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) projectAction(w http.ResponseWriter, r *http.Request, action string) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -417,7 +417,7 @@ func (s *Service) projectEventPosition(ctx context.Context, envID, projectID str
 }
 
 func (s *Service) handleStreamEvents(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	envID, projectID := r.PathValue("environment"), r.PathValue("id")
@@ -474,7 +474,7 @@ func (s *Service) handleStreamEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGetAcceptanceReport(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	report, err := s.GetAcceptanceReport(r.Context(), r.PathValue("environment"), r.PathValue("id"))
@@ -505,7 +505,7 @@ func (s *Service) handleGetAcceptanceReport(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Service) handleSignoffAcceptanceReport(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -536,7 +536,7 @@ func (s *Service) handleSignoffAcceptanceReport(w http.ResponseWriter, r *http.R
 }
 
 func (s *Service) handleEnvLedger(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "viewer")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}

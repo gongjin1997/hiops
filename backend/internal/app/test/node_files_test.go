@@ -11,6 +11,7 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
 	"hiops/internal/node"
 	"hiops/internal/store"
 )
@@ -63,15 +64,18 @@ func TestSessionLockChecksTheLevelAgainPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
-		user, id, env, role string
-		status              int
+		user, id, env string
+		level         perm.Level
+		status        int
 	}{
-		{"admin", "initial-admin", "main", "admin", 0},
-		{"admin", "initial-admin", "absent", "admin", 404},
-		{"admin", operator.ID, "main", "viewer", 401},
-		{operator.Username, operator.ID, "main", "operator", 0},
-		{operator.Username, operator.ID, "main", "admin", 403},
-		{outsider.Username, outsider.ID, "main", "viewer", 404},
+		{"admin", "initial-admin", "main", perm.LevelManage, 0},
+		{"admin", "initial-admin", "absent", perm.LevelManage, 404},
+		{"admin", operator.ID, "main", perm.LevelRead, 401},
+		{operator.Username, operator.ID, "main", perm.LevelRead, 0},
+		{operator.Username, operator.ID, "main", perm.LevelOperate, 0},
+		{operator.Username, operator.ID, "main", perm.LevelManage, 403},
+		{operator.Username, operator.ID, "main", perm.LevelNone, 403},
+		{outsider.Username, outsider.ID, "main", perm.LevelRead, 404},
 	} {
 		tx, err := s.DB.BeginTx(t.Context(), nil)
 		if err != nil {
@@ -79,7 +83,7 @@ func TestSessionLockChecksTheLevelAgainPostgres(t *testing.T) {
 		}
 		r := httptest.NewRequest("POST", "https://hiops.invalid/", nil)
 		r.Header.Set("Cookie", sessions[c.user])
-		err = iam.LockProjectSession(r, tx, c.id, c.env, c.role)
+		err = iam.LockProjectSession(r, tx, c.id, c.env, c.level)
 		_ = tx.Rollback()
 		status := 0
 		var refused *httpx.ReleaseError
@@ -89,7 +93,7 @@ func TestSessionLockChecksTheLevelAgainPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		if status != c.status {
-			t.Errorf("%s in %s as %s: %d, want %d", c.user, c.env, c.role, status, c.status)
+			t.Errorf("%s in %s as %s: %d, want %d", c.user, c.env, c.level, status, c.status)
 		}
 	}
 }

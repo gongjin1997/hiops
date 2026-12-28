@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -43,7 +44,7 @@ func TestExecutionEventCatchupPostgres(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, count := countedExecution(t)
-			s.ProjectAuth = func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+			s.ProjectAuth = func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 				return httpx.Actor{ID: "viewer"}, true
 			}
 			s.DB.SetMaxOpenConns(1)
@@ -107,7 +108,7 @@ func TestKernelProductionConfirmPostgres(t *testing.T) {
 			t.Run(action+"/"+class, func(t *testing.T) {
 				s, run := failedProbeRun(t)
 				retrySQL(t, s, `UPDATE env_environments SET environment_class=$1 WHERE id='main'`, class)
-				s.ProjectAuth = func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+				s.ProjectAuth = func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 					return httpx.Actor{ID: "operator", Name: "operator"}, true
 				}
 				mux := http.NewServeMux()

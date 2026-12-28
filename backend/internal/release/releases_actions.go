@@ -8,6 +8,7 @@ import (
 	"errors"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 	"io"
 	"net/http"
@@ -20,7 +21,7 @@ import (
 )
 
 func (s *Service) cancelRelease(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -41,7 +42,7 @@ func (s *Service) CancelReleaseTransaction(ctx context.Context, project, id, act
 	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
 		return err
 	}
-	if err := AuthorizeChange(ctx, tx, project, actor, "operator"); err != nil {
+	if err := AuthorizeChange(ctx, tx, project, actor, perm.LevelOperate); err != nil {
 		return err
 	}
 	if err := RequestReleaseCancelTx(ctx, tx, project, id, actor); err != nil {
@@ -175,7 +176,7 @@ func normalizeDeriveNodes(explicit bool, nodes []string) ([]string, bool, error)
 }
 
 func (s *Service) deriveRelease(w http.ResponseWriter, r *http.Request, operation string) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -223,7 +224,7 @@ func (s *Service) deriveReleaseTransaction(ctx context.Context, project, source,
 	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
 		return "", false, err
 	}
-	if err := AuthorizeChange(ctx, tx, project, actor, "operator"); err != nil {
+	if err := AuthorizeChange(ctx, tx, project, actor, perm.LevelOperate); err != nil {
 		return "", false, err
 	}
 	id, created, err := s.deriveReleaseTx(ctx, tx, project, source, actor, operation, key, "", explicitNodes, nodes)

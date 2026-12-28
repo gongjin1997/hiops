@@ -212,8 +212,8 @@ func TestVersionCandidatesMetadataPostgres(t *testing.T) {
  INSERT INTO delivery_product_versions VALUES ('x','test','1','',now(),'ready',NULL);
  SET default_transaction_read_only=on`)
 	mux := http.NewServeMux()
-	version.NewService(version.Options{DB: db, ProjectAuth: func(_ http.ResponseWriter, r *http.Request, role string) (httpx.Actor, bool) {
-		if role != "viewer" || r.PathValue("environment") != "env" {
+	version.NewService(version.Options{DB: db, ProjectAuth: func(_ http.ResponseWriter, r *http.Request, minimum perm.Level) (httpx.Actor, bool) {
+		if minimum != perm.LevelRead || r.PathValue("environment") != "env" {
 			t.Fatal("viewer gate")
 		}
 		return httpx.Actor{ID: "reader"}, true

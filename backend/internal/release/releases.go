@@ -38,7 +38,7 @@ type Service struct {
 	OpenEnvDB            func(context.Context, string) (*sql.DB, error)
 	SoftwarePackageRoot  string
 	CredentialKey        string
-	ProjectAuth          func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ProjectAuth          httpx.ProjectAuth
 	RecordAgentInventory func(http.ResponseWriter, *http.Request)
 	NodeBusyCheck        func(context.Context, *sql.Tx, string) (bool, error)
 	// RecordInventoryChangeTx records a finished release task against a host
@@ -272,7 +272,7 @@ func (s *Service) ReadReleaseDetail(ctx context.Context, project, id string) (Re
 }
 
 func (s *Service) listReleases(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	q := r.URL.Query()
@@ -328,7 +328,7 @@ func (s *Service) listReleases(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func (s *Service) getRelease(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	s.writeReleaseDetail(w, r, r.PathValue("release"), http.StatusOK)
@@ -697,7 +697,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NULLIF($15,''),$16,NULLIF
 }
 
 func (s *Service) createRelease(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -755,7 +755,7 @@ func (s *Service) reserveRelease(ctx context.Context, tx *sql.Tx, project, actor
 	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
 		return "", false, err
 	}
-	if err := AuthorizeChange(ctx, tx, project, actor, "operator"); err != nil {
+	if err := AuthorizeChange(ctx, tx, project, actor, perm.LevelOperate); err != nil {
 		return "", false, err
 	}
 	if existing, err := findReleaseRequest(ctx, tx, project, actor, key, fingerprint); err != nil || existing != "" {

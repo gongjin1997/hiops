@@ -3,6 +3,7 @@ package observe
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"sort"
 	"time"
@@ -255,7 +256,7 @@ ORDER BY environment_id ASC, coalesce(product,'') ASC, service_name ASC, version
 }
 
 func (s *Service) handleEnvBusinessMetrics(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	rep, err := s.QueryBusinessMetrics(r.Context(), r.PathValue("environment"))

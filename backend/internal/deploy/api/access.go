@@ -38,7 +38,7 @@ var (
 	errReadOnly = errors.New("产品模板")
 )
 
-func (s *Service) open(w http.ResponseWriter, r *http.Request, level string) (envScope, bool) {
+func (s *Service) open(w http.ResponseWriter, r *http.Request, level perm.Level) (envScope, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	actor, ok := s.ProjectAuth(w, r, level)
 	if !ok {

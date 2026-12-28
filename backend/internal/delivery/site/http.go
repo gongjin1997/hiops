@@ -143,7 +143,7 @@ func actorSubj(r *http.Request) string {
 }
 
 func (s *Service) handleGetSitePlan(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	view, err := s.GetSitePlan(r.Context(), r.PathValue("environment"), r.URL.Query().Get("product"), r.URL.Query().Get("versionId"))
@@ -159,7 +159,7 @@ func (s *Service) handleGetSitePlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleSaveSitePlan(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -184,7 +184,7 @@ func (s *Service) handleSaveSitePlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleListCertificates(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	items, err := listCertificates(r.Context(), s.DB, r.PathValue("environment"))
@@ -196,7 +196,7 @@ func (s *Service) handleListCertificates(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Service) handleUpsertCertificate(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -230,7 +230,7 @@ func (s *Service) handleUpsertCertificate(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Service) handleRunPrecheck(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -251,7 +251,7 @@ func (s *Service) handleRunPrecheck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGetLatestPrecheck(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	run, err := s.GetLatestProjectPrecheck(r.Context(), r.PathValue("environment"), r.URL.Query().Get("versionId"), r.URL.Query().Get("projectId"))
@@ -267,7 +267,7 @@ func (s *Service) handleGetLatestPrecheck(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Service) handleWaivePrecheckItem(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -288,7 +288,7 @@ func (s *Service) handleWaivePrecheckItem(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Service) handleListInventory(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	items, err := s.ListLiveInventory(r.Context(), r.PathValue("environment"), r.URL.Query().Get("product"), r.URL.Query().Get("serviceName"))
@@ -300,7 +300,7 @@ func (s *Service) handleListInventory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGetRunningSpecs(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	items, err := s.GetRunningSpecs(r.Context(), r.PathValue("environment"), r.URL.Query().Get("product"))
@@ -312,7 +312,7 @@ func (s *Service) handleGetRunningSpecs(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Service) handleAcknowledgeExternalEvents(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}

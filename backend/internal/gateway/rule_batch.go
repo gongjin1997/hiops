@@ -113,7 +113,7 @@ func decodeRuleBatchInput(w http.ResponseWriter, r *http.Request) (RuleBatchInpu
 }
 
 func (s *NativeService) batchRules(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -181,7 +182,7 @@ func TestVersionDeploymentPageAndErrorsPostgres(t *testing.T) {
 	}
 	// No authenticated subject is available to the service for the extra projection.
 	mux := http.NewServeMux()
-	version.NewService(version.Options{DB: h.DB, ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+	version.NewService(version.Options{DB: h.DB, ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 		return httpx.Actor{ID: "missing-user"}, true
 	}}).RegisterRoutes(mux)
 	for _, table := range []string{"exec_steps", "delivery_live_inventory"} {

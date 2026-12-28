@@ -73,7 +73,7 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 }
 
 func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.IAM.Project(w, r, "admin")
+	actor, ok := s.IAM.Project(w, r, perm.LevelManage)
 	if !ok {
 		return
 	}
@@ -89,7 +89,7 @@ func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer tx.Rollback()
-	if err = iam.LockProjectSession(r, tx, actor.ID, project, "admin"); err != nil {
+	if err = iam.LockProjectSession(r, tx, actor.ID, project, perm.LevelManage); err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
@@ -132,7 +132,7 @@ func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Service) readPeerProbe(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
 	result := PeerProbeStatusView{ID: r.PathValue("id")}
@@ -255,7 +255,7 @@ func (s *Service) QueueOriginalProbe(r *http.Request, sourceID, sourceAddress st
 	}
 	defer tx.Rollback()
 	project, actor := r.PathValue("environment"), r.Header.Get("userid")
-	if err = iam.LockProjectSession(r, tx, actor, project, "admin"); err != nil {
+	if err = iam.LockProjectSession(r, tx, actor, project, perm.LevelManage); err != nil {
 		return "", err
 	}
 	if err = store.LockReleaseProject(ctx, tx, project); err != nil {

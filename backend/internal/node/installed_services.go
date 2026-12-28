@@ -114,7 +114,7 @@ func (s *Service) latestServiceOperations(ctx context.Context, project string) (
 }
 
 func (s *Service) listInstalledServices(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
 	latest, err := s.latestServiceOperations(r.Context(), r.PathValue("environment"))
@@ -148,7 +148,7 @@ func (s *Service) listInstalledServices(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx := r.Context()
@@ -194,7 +194,7 @@ func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.
 }
 
 func (s *Service) submitInstalledServiceOperation(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.IAM.Project(w, r, "operator")
+	actor, ok := s.IAM.Project(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}

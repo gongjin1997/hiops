@@ -183,12 +183,12 @@ func (q referenceQuery) read(w http.ResponseWriter, ctx context.Context, tx *sql
 }
 
 func RegisterReferences(reg func(httpx.RouteSpec, http.HandlerFunc),
-	auth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool),
+	auth httpx.ProjectAuth,
 	open func(context.Context, string) (*sql.DB, error)) {
 	spec := httpx.RouteSpec{Method: "GET", Pattern: referencesPath, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "listOpsScriptTemplateReferences", Summary: "查询直接引用脚本的普通模板版本", Response: ScriptTemplateReferences{}}
 	reg(spec, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		a, ok := auth(w, r, "viewer")
+		a, ok := auth(w, r, perm.LevelRead)
 		if !ok {
 			return
 		}

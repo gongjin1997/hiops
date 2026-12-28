@@ -6,6 +6,7 @@ import (
 	"errors"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 	"hiops/internal/release"
 	"hiops/internal/store"
 	"net/http"
@@ -22,7 +23,7 @@ func (s *Service) resumeSchedule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) scheduleStateAction(w http.ResponseWriter, r *http.Request, state, action string) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -78,7 +79,7 @@ WHERE environment_id=$1 AND id=$2 RETURNING updated_at`, project, id, state).Sca
 }
 
 func (s *Service) manuallyRunSchedule(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -172,7 +173,7 @@ WHERE environment_id=$1 AND schedule_id=$2 AND requested_by=$3 AND request_key=$
 }
 
 func (s *Service) replaySchedule(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}

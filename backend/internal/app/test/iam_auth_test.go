@@ -2839,11 +2839,20 @@ func TestWritesByMembersAndTokensPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err := store.AuthorizeChange(context.Background(), tx, "main", "nobody", "viewer", httpx.ReleaseConflict("denied")); err == nil {
+	denied := httpx.ReleaseConflict("denied")
+	if err := store.AuthorizeChange(context.Background(), tx, "main", "nobody", perm.LevelRead, denied); err == nil {
 		t.Fatal("AuthorizeChange must reject an unknown user")
 	}
-	if err := store.AuthorizeChange(store.WithSubjectType(context.Background(), store.SubjectTypeUser), tx, "main", opID, "operator", httpx.ReleaseConflict("denied")); err != nil {
-		t.Fatalf("AuthorizeChange must allow active user with operate level: %v", err)
+	ctx := store.WithSubjectType(context.Background(), store.SubjectTypeUser)
+	for _, level := range []perm.Level{perm.LevelRead, perm.LevelOperate} {
+		if err := store.AuthorizeChange(ctx, tx, "main", opID, level, denied); err != nil {
+			t.Fatalf("active operator must have %s access: %v", level, err)
+		}
+	}
+	for _, level := range []perm.Level{perm.LevelManage, perm.LevelPlatform, perm.LevelNone} {
+		if err := store.AuthorizeChange(ctx, tx, "main", opID, level, denied); err != denied {
+			t.Fatalf("unexpected decision for level %d: %v", level, err)
+		}
 	}
 	_ = tx.Rollback()
 

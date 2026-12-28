@@ -33,7 +33,7 @@ type Service struct {
 	OpenEnvDB      func(ctx context.Context, envID string) (*sql.DB, error)
 	Routes         *httpx.RouteRegistry
 
-	ProjectAuth     func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ProjectAuth     httpx.ProjectAuth
 	ActorAuth       func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
 	CheckRunner     *PlatformRunner
 	NodeCheckRunner func(ctx context.Context, project, actor string, def CheckDefinition, targetHosts []string, triggerType, triggerRef string) (CheckRun, error)
@@ -131,7 +131,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 }
 
 func (s *Service) readTelemetry(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	hours := 24
@@ -351,7 +351,7 @@ func one(q url.Values, name string, allowed []string) (string, bool) {
 }
 
 func (s *Service) readIncidents(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	q := r.URL.Query()
@@ -399,7 +399,7 @@ func (s *Service) readIncidents(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, out)
 }
 func (s *Service) incidentDetail(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("environment")
@@ -431,7 +431,7 @@ func (s *Service) incidentDetail(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, map[string]any{"incident": v[0], "history": h})
 }
 func (s *Service) handleIncident(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, "operator")
+	a, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -456,7 +456,7 @@ func (s *Service) handleIncident(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, "operator", &httpx.ReleaseError{Status: 403, Message: "无权执行当前变更操作"}); e != nil {
+	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelOperate, &httpx.ReleaseError{Status: 403, Message: "无权执行当前变更操作"}); e != nil {
 		httpx.ChangeHTTP(w, e)
 		return
 	}

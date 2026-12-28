@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"strings"
 	"time"
@@ -62,7 +63,7 @@ func viewConnection(c Connection) DatabaseConnectionDetail {
 
 func (s API) Detail(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if _, ok := s.IAM.Project(w, r, "admin"); !ok {
+	if _, ok := s.IAM.Project(w, r, perm.LevelManage); !ok {
 		return
 	}
 	c, err := Lookup(r.Context(), s.DB, s.Key, r.PathValue("environment"), r.PathValue("id"), "")
@@ -95,12 +96,12 @@ func RespondError(w http.ResponseWriter, err error) {
 var errDatabaseConflict = errors.New("连接修订冲突")
 
 func databaseAuth(ctx context.Context, tx *sql.Tx, env, user string) error {
-	return store.AuthorizeChange(ctx, tx, env, user, "admin", &httpx.ReleaseError{Status: 403, Message: "需要本环境管理权限"})
+	return store.AuthorizeChange(ctx, tx, env, user, perm.LevelManage, &httpx.ReleaseError{Status: 403, Message: "需要本环境管理权限"})
 }
 
 func (s API) Save(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	actor, ok := s.IAM.Project(w, r, "admin")
+	actor, ok := s.IAM.Project(w, r, perm.LevelManage)
 	if !ok {
 		return
 	}
@@ -191,7 +192,7 @@ func (s API) Save(w http.ResponseWriter, r *http.Request) {
 
 func (s API) Test(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	actor, ok := s.IAM.Project(w, r, "admin")
+	actor, ok := s.IAM.Project(w, r, perm.LevelManage)
 	if !ok {
 		return
 	}

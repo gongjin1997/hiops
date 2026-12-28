@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"regexp"
 	"strings"
@@ -109,7 +110,7 @@ func validateParameterEdits(project, kind string, batch bool, edits []ServicePar
 
 func (a API) parameterWrite(kind string, batch bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		actor, ok := a.ProjectAuth(w, r, "operator")
+		actor, ok := a.ProjectAuth(w, r, perm.LevelOperate)
 		if !ok {
 			return
 		}

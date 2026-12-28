@@ -2,6 +2,7 @@ package audit_test
 
 import (
 	"encoding/json"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -51,7 +52,7 @@ VALUES ('2025-01-02','test'), ('2025-01-03','test'), ('2025-01-02','test'), ('20
 	}
 	actor := "reader"
 	authorize := func(http.ResponseWriter, *http.Request) (httpx.Actor, bool) { return httpx.Actor{ID: actor}, true }
-	service := audit.SearchService{DB: db, PlatformAuth: authorize, ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) { return authorize(w, r) }}
+	service := audit.SearchService{DB: db, PlatformAuth: authorize, ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ perm.Level) (httpx.Actor, bool) { return authorize(w, r) }}
 	get := func(env, query string, status int) page {
 		t.Helper()
 		r := httptest.NewRequest("GET", "/audit-logs?limit=2&"+query, nil)

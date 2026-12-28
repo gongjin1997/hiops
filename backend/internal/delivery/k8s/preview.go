@@ -86,7 +86,7 @@ func missingParameters(raw string, params map[string]string) []missingParameter 
 
 func (a API) handlePreview(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	actor, ok := a.ProjectAuth(w, r, "viewer")
+	actor, ok := a.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}

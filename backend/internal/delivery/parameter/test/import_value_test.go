@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/iam/perm"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -68,7 +69,7 @@ func TestParamImportBeforeOpeningEnvironment(t *testing.T) {
 			mux := http.NewServeMux()
 			api := parameter.API{
 				Routes: httpx.NewRouteRegistry(nil),
-				ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+				ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 					return httpx.Actor{ID: "tester"}, true
 				},
 				EnvDB: func(context.Context, string) (*sql.DB, error) {

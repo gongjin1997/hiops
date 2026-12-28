@@ -3,6 +3,7 @@ package peerprobe
 import (
 	"database/sql"
 	"errors"
+	"hiops/internal/iam/perm"
 	"net"
 	"net/http"
 	"time"
@@ -50,7 +51,7 @@ type PeerProbePermitList struct {
 }
 
 func (s *Service) listPeerProbePermits(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
 	project, source := r.PathValue("environment"), r.PathValue("source")
@@ -104,7 +105,7 @@ func (s *Service) listPeerProbePermits(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) startPeerProbe(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.IAM.Project(w, r, "admin")
+	actor, ok := s.IAM.Project(w, r, perm.LevelManage)
 	if !ok {
 		return
 	}

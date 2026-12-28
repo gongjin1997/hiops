@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -50,7 +51,7 @@ func decodeFlowG05(t *testing.T, rec *httptest.ResponseRecorder, wantStatus int)
 func TestFlowScheduleG05FieldErrorsContractOffline(t *testing.T) {
 	mux := http.NewServeMux()
 	svc := &flow.Service{
-		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
+		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minimum perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-operator", Username: "op"}, true
 		},
 	}
@@ -385,7 +386,7 @@ func TestFlowScheduleG05DatabaseFieldValidationPostgres(t *testing.T) {
 // errors without looking up a template. A duplicate must not use another slot.
 func TestFlowScheduleG05ReleaseNodeLimit(t *testing.T) {
 	mux := http.NewServeMux()
-	svc := &flow.Service{ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+	svc := &flow.Service{ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 		return httpx.Actor{ID: "test-operator"}, true
 	}}
 	svc.RegisterSchedules(mux)

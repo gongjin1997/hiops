@@ -450,7 +450,7 @@ type repositoryCursor struct {
 }
 
 func (s *Service) handleRepositoryCandidates(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "operator")
+	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}

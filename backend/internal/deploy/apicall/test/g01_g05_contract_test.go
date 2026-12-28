@@ -3,6 +3,7 @@ package apicall_test
 import (
 	"context"
 	"encoding/json"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -173,7 +174,7 @@ func TestAPICallG05FieldErrorsAndHTTPValidation(t *testing.T) {
 	// 2) Synthetic HTTP handler verification without any database or network.
 	mux := http.NewServeMux()
 	svc := apicall.APIService{
-		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
+		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minimum perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-admin", Username: "admin"}, true
 		},
 		OpenEnvScope: func(ctx context.Context, project string) (apicall.EnvScope, error) {

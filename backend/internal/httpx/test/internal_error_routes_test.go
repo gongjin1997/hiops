@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/iam/perm"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -164,14 +165,14 @@ func TestE03BusinessResponses(t *testing.T) {
 			db := sql.OpenDB(c)
 			defer db.Close()
 			reg := httpx.NewRouteRegistry(nil)
-			auth := func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+			auth := func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 				return httpx.Actor{ID: "tester", SubjectType: "user", IsAdmin: true}, true
 			}
 			mux := http.NewServeMux()
 			ex := execution.NewService(execution.Options{DB: db, Routes: reg, ProjectAuth: auth})
 			ex.RegisterRoutes(mux)
 			jobsapi.NewService(jobsapi.Options{ControlDB: db, Routes: reg, ExecutionService: ex, ProjectAuth: auth, CredentialKey: "bad-SYNTHETIC_PRIVATE"}).RegisterRoutes(mux)
-			workflow.NewService(workflow.Options{DB: db, Routes: reg, ProjectAuth: auth, ActorAuth: func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool) { return auth(w, r, "") }}).RegisterRoutes(mux)
+			workflow.NewService(workflow.Options{DB: db, Routes: reg, ProjectAuth: auth, ActorAuth: func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool) { return auth(w, r, perm.LevelRead) }}).RegisterRoutes(mux)
 			path := "/api/v1/environments/lab/" + tc.path
 
 			req := httptest.NewRequest(tc.method, path, strings.NewReader(tc.body))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/iam/perm"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -43,7 +44,7 @@ type versionFileCursor struct {
 
 func (s *Service) handleListVersionFiles(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	actor, ok := s.ProjectAuth(w, r, "viewer")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}

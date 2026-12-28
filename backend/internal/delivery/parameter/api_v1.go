@@ -131,7 +131,7 @@ type API struct {
 	Routes        *httpx.RouteRegistry
 
 	EnvDB       func(ctx context.Context, project string) (*sql.DB, error)
-	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ProjectAuth httpx.ProjectAuth
 }
 
 // RegisterRoutes mounts all G04 delivery parameter & history /api/v1 routes.
@@ -235,7 +235,7 @@ func (a API) openValue(owner, stored string, sensitive bool) (string, error) {
 
 func (a API) parameterList(kind string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
+		if _, ok := a.ProjectAuth(w, r, perm.LevelRead); !ok {
 			return
 		}
 		project := r.PathValue("environment")
@@ -299,11 +299,11 @@ func (a API) parameterList(kind string) http.HandlerFunc {
 func (a API) parameterByID(kind, label string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		reveal := r.Method != http.MethodDelete
-		role := "operator"
+		minimum := perm.LevelOperate
 		if reveal {
-			role = "admin"
+			minimum = perm.LevelManage
 		}
-		actor, ok := a.ProjectAuth(w, r, role)
+		actor, ok := a.ProjectAuth(w, r, minimum)
 		if !ok {
 			return
 		}
@@ -355,7 +355,7 @@ func (a API) parameterByID(kind, label string) http.HandlerFunc {
 }
 
 func (a API) handleListHistory(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := a.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	project := r.PathValue("environment")

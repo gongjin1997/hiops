@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -153,7 +154,7 @@ func TestP608F4OutboundPolicyReadFailureIsFailClosedAndSanitized(t *testing.T) {
 	logBuf := captureAPICallLogs(t)
 	mux := http.NewServeMux()
 	svc := apicall.APIService{
-		ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+		ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "admin", IsAdmin: true}, true
 		},
 		ReadOutboundPolicy: func(context.Context) (outbound.Policy, error) {

@@ -296,13 +296,13 @@ func (q nodeQuery) page(ctx context.Context, tx *sql.Tx) (ScriptNodeStatusPage, 
 }
 
 func RegisterNodeStatus(reg func(httpx.RouteSpec, http.HandlerFunc),
-	auth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool),
+	auth httpx.ProjectAuth,
 	open func(context.Context, string) (*sql.DB, error)) {
 	spec := httpx.RouteSpec{Method: "GET", Pattern: nodeStatusPath, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment,
 		Tag: "ops", OperationID: "listOpsScriptNodeStatus", Summary: "查看脚本在有效节点上的最后登记确认", Response: ScriptNodeStatusPage{}}
 	reg(spec, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		a, ok := auth(w, r, "viewer")
+		a, ok := auth(w, r, perm.LevelRead)
 		if !ok {
 			return
 		}

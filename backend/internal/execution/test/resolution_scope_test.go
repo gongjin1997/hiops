@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -254,7 +255,7 @@ func TestResolutionIsolatedRunPostgres(t *testing.T) {
 func TestKernelActionScopePostgres(t *testing.T) {
 	var queries []string
 	s, run := resolutionRun(t, execution.StatusUnconfirmed, &queries)
-	s.ProjectAuth = func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+	s.ProjectAuth = func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 		return httpx.Actor{ID: "operator"}, true
 	}
 	mux := http.NewServeMux()
@@ -372,7 +373,7 @@ func TestActionAuditAtomicPostgres(t *testing.T) {
 
 func TestCreateRunAuditAtomicPostgres(t *testing.T) {
 	s := admissionService(t)
-	s.ProjectAuth = func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+	s.ProjectAuth = func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 		return httpx.Actor{ID: "operator", Name: "operator"}, true
 	}
 	mux := http.NewServeMux()

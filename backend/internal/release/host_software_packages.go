@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 	"io"
 	"mime"
 	"net/http"
@@ -67,7 +68,7 @@ func (s *Service) hostSoftwareDirectory(project string, create bool) (string, er
 }
 
 func (s *Service) uploadHostSoftwareArchive(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "operator"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelOperate); !ok {
 		return
 	}
 	sha := r.PathValue("sha512")
@@ -120,7 +121,7 @@ func (s *Service) uploadHostSoftwareArchive(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	// Recheck membership at the durable publication boundary after streaming.
-	if _, ok := s.ProjectAuth(w, r, "operator"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelOperate); !ok {
 		return
 	}
 	final := filepath.Join(directory, sha+".tar.gz")

@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"hiops/internal/iam/perm"
 	"net/http"
 
 	"hiops/internal/audit"
@@ -11,7 +12,7 @@ import (
 func scheduleCancelled() error { return httpx.ReleaseConflict("定时任务已取消") }
 
 func (s *Service) cancelSchedule(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}

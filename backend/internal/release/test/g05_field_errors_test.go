@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"hiops/internal/iam/perm"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -49,7 +50,7 @@ func decodeG05Envelope(t *testing.T, rec *httptest.ResponseRecorder, wantStatus 
 func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 	mux := http.NewServeMux()
 	svc := &release.Service{
-		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
+		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minimum perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-admin", Username: "admin"}, true
 		},
 		RecordAgentInventory: func(w http.ResponseWriter, r *http.Request) {},
@@ -306,7 +307,7 @@ func TestReleaseG05DatabaseFieldValidationPostgres(t *testing.T) {
 func TestReleaseR11DecodeAndInvalidNodeIDsZeroWriteOffline(t *testing.T) {
 	mux := http.NewServeMux()
 	svc := &release.Service{
-		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
+		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minimum perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-admin", Username: "admin"}, true
 		},
 		RecordAgentInventory: func(w http.ResponseWriter, r *http.Request) {},

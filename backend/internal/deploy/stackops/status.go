@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/iam/perm"
 	"net/http"
 
 	"hiops/internal/deploy/stack"
@@ -38,7 +39,7 @@ func (s *Service) scope(r *http.Request, actor, confirm string) stack.CheckScope
 
 func (s *Service) getStackOpsView(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	actor, ok := s.ProjectAuth(w, r, "viewer")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -139,7 +140,7 @@ type StackCheckRun struct {
 
 func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}

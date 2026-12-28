@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"strings"
 
@@ -21,7 +22,7 @@ const MaxBodyBytes = 64 << 10
 // API 是一组环境接口共用的依赖。
 type API struct {
 	Routes      *httpx.RouteRegistry
-	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ProjectAuth httpx.ProjectAuth
 	OpenEnvDB   func(context.Context, string) (*sql.DB, error)
 	// Tag 是接口文档里的分组，也是审计记录的资源类型。
 	Tag string
@@ -38,21 +39,21 @@ func (a API) Handle(m *http.ServeMux, method, pattern, permission, summary strin
 
 // Read 检查只读权限并打开环境库。
 func (a API) Read(w http.ResponseWriter, r *http.Request) (Scope, bool) {
-	return a.open(w, r, "viewer")
+	return a.open(w, r, perm.LevelRead)
 }
 
 // Edit 检查写权限并打开环境库。
 func (a API) Edit(w http.ResponseWriter, r *http.Request) (Scope, bool) {
-	return a.open(w, r, "operator")
+	return a.open(w, r, perm.LevelOperate)
 }
 
 // Manage 检查环境管理员权限并打开环境库。
 func (a API) Manage(w http.ResponseWriter, r *http.Request) (Scope, bool) {
-	return a.open(w, r, "admin")
+	return a.open(w, r, perm.LevelManage)
 }
 
-func (a API) open(w http.ResponseWriter, r *http.Request, role string) (Scope, bool) {
-	actor, ok := a.ProjectAuth(w, r, role)
+func (a API) open(w http.ResponseWriter, r *http.Request, minimum perm.Level) (Scope, bool) {
+	actor, ok := a.ProjectAuth(w, r, minimum)
 	if !ok {
 		return Scope{}, false
 	}

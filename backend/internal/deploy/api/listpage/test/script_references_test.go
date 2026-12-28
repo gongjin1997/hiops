@@ -62,9 +62,9 @@ func refSetup(t *testing.T) *refFixture {
       INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES ('main','reader','viewer','read'),('main','reader2','viewer','read'),('foreign','reader','viewer','read')`)
 	refSeed(t, f.db)
 	api.NewService(api.Options{ControlDB: f.db, Routes: httpx.NewRouteRegistry(nil),
-		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, role string) (httpx.Actor, bool) {
-			if role != "viewer" {
-				t.Fatal(role)
+		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, minimum perm.Level) (httpx.Actor, bool) {
+			if minimum != perm.LevelRead {
+				t.Fatal(minimum)
 			}
 			if f.actor == "" {
 				httpx.Fail(w, 401, "请登录")

@@ -125,7 +125,7 @@ func writeTemplateStackOpsError(w http.ResponseWriter, r *http.Request, op, fall
 }
 
 func (s *Service) getTemplateStackOps(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	project := r.PathValue("environment")
@@ -155,7 +155,7 @@ func (s *Service) getTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -205,7 +205,7 @@ func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}

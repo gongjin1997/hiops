@@ -50,7 +50,7 @@ type EnvScope struct {
 type APIService struct {
 	Routes *httpx.RouteRegistry
 
-	ProjectAuth        func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	ProjectAuth        httpx.ProjectAuth
 	OpenEnvScope       func(ctx context.Context, project string) (EnvScope, error)
 	ReadOutboundPolicy func(ctx context.Context) (outbound.Policy, error)
 	AuditPlatformEvent func(ctx context.Context, project, actor, action, target string) error
@@ -124,7 +124,7 @@ func writeAPICallRuleError(w http.ResponseWriter, r *http.Request, op, fallback 
 }
 
 func (s APIService) listAPICallRules(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	project := r.PathValue("environment")
@@ -148,7 +148,7 @@ func (s APIService) listAPICallRules(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s APIService) saveAPICallRule(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "admin")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelManage)
 	if !ok {
 		return
 	}
@@ -199,7 +199,7 @@ func (s APIService) saveAPICallRule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s APIService) deleteAPICallRule(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "admin")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelManage)
 	if !ok {
 		return
 	}

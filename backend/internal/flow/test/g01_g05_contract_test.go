@@ -2,6 +2,7 @@ package flow_test
 
 import (
 	"encoding/json"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -139,7 +140,7 @@ func TestFlowG01OpenAPIContractsAndTitles(t *testing.T) {
 func TestFlowG01DecodeAndG05ActionFieldErrorsOffline(t *testing.T) {
 	mux := http.NewServeMux()
 	svc := &flow.Service{
-		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
+		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minimum perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-op", Username: "op"}, true
 		},
 	}

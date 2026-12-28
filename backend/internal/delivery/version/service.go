@@ -38,7 +38,7 @@ type Options struct {
 
 	AccountAdmin func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 	ActorAuth    func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	ProjectAuth  func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	ProjectAuth  httpx.ProjectAuth
 	OpenEnvDB    func(ctx context.Context, envID string) (*sql.DB, error)
 
 	// OnBeforeCopyArtifact is an optional test hook invoked before copying each artifact in ImportManifestV2 (B16).
@@ -60,7 +60,7 @@ type Service struct {
 
 	AccountAdmin func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 	ActorAuth    func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	ProjectAuth  func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	ProjectAuth  httpx.ProjectAuth
 	OpenEnvDB    func(ctx context.Context, envID string) (*sql.DB, error)
 
 	// OnBeforeCopyArtifact is an optional test hook invoked before copying each artifact in ImportManifestV2 (B16).

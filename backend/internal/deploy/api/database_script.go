@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/url"
 	"strings"
@@ -52,7 +53,7 @@ func sqlFileOperation() openapi.OperationOverride {
 }
 
 func (s *Service) handleSQLFileCandidates(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "operator")
+	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -105,7 +106,7 @@ func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.
 }
 
 func (s *Service) handleKittingSQL(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "operator")
+	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}

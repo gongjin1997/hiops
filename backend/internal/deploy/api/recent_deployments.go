@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"time"
 
@@ -30,7 +31,7 @@ type RecentDeployment struct {
 }
 
 func (s *Service) handleRecentDeployments(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "viewer")
+	scope, ok := s.open(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}

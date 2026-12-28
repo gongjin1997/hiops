@@ -101,8 +101,8 @@ func TestD26VersionFilesMetadataOnlyPostgres(t *testing.T) {
 		t.Fatal("expected read-only connection")
 	}
 	mux := http.NewServeMux()
-	version.NewService(version.Options{DB: db, ProjectAuth: func(_ http.ResponseWriter, r *http.Request, role string) (httpx.Actor, bool) {
-		if role != "viewer" || r.PathValue("environment") != "sample" {
+	version.NewService(version.Options{DB: db, ProjectAuth: func(_ http.ResponseWriter, r *http.Request, minimum perm.Level) (httpx.Actor, bool) {
+		if minimum != perm.LevelRead || r.PathValue("environment") != "sample" {
 			t.Fatal("incorrect environment auth")
 		}
 		return httpx.Actor{}, true
@@ -365,7 +365,7 @@ func TestD26VersionFilesReadErrorPostgres(t *testing.T) {
 	// This isolated schema deliberately has no version tables.
 	db := testkit.Postgres(t)
 	mux := http.NewServeMux()
-	version.NewService(version.Options{DB: db, ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+	version.NewService(version.Options{DB: db, ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 		return httpx.Actor{}, true
 	}}).RegisterRoutes(mux)
 	w := httptest.NewRecorder()

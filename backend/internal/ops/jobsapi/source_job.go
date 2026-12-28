@@ -57,7 +57,7 @@ func (src jobSource) allowed(w http.ResponseWriter, r *http.Request, q iam.Authz
 
 func (s *Service) openJobSource(w http.ResponseWriter, r *http.Request, permission string) (jobSource, bool) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	src := jobSource{actor: actor, env: r.PathValue("environment"), permission: permission}
 	if !ok || !src.allowed(w, r, s.ControlDB) {
 		return src, false

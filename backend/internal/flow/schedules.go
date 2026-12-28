@@ -120,7 +120,7 @@ func scanScheduleOccurrence(row release.ReleaseScanner) (ScheduleOccurrence, err
 }
 
 func (s *Service) getSchedule(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	window, ok := readHistoryWindow(w, r)
@@ -311,7 +311,7 @@ func lockScheduleProject(ctx context.Context, tx *sql.Tx, project string) error 
 }
 
 func (s *Service) createSchedule(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -351,7 +351,7 @@ func (s *Service) CreateScheduleInProject(ctx context.Context, project, actor, k
 	if err := lockScheduleProject(ctx, tx, project); err != nil {
 		return empty, false, err
 	}
-	if err := release.AuthorizeChange(ctx, tx, project, actor, "operator"); err != nil {
+	if err := release.AuthorizeChange(ctx, tx, project, actor, perm.LevelOperate); err != nil {
 		return empty, false, err
 	}
 	body, _ := json.Marshal(in)
@@ -435,7 +435,7 @@ SELECT $1,$2,COALESCE((SELECT lineage_id FROM flow_schedule_lineage WHERE enviro
 // its notification binding, in one transaction. The editor becomes the owner.
 // A paused schedule stays paused after the edit; resuming it is a separate act.
 func (s *Service) updateSchedule(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -479,7 +479,7 @@ func (s *Service) ReplaceSchedule(ctx context.Context, project, id, actor string
 	if old.State == "completed" {
 		return empty, httpx.ReleaseConflict("一次计划已处理，其手动执行与历史仍可使用")
 	}
-	if err := release.AuthorizeChange(ctx, tx, project, actor, "operator"); err != nil {
+	if err := release.AuthorizeChange(ctx, tx, project, actor, perm.LevelOperate); err != nil {
 		return empty, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE flow_schedules SET state='cancelled',next_run_at=NULL,updated_at=clock_timestamp() WHERE environment_id=$1 AND id=$2`, project, id); err != nil {
@@ -522,11 +522,16 @@ func LockNotificationSchedule(ctx context.Context, tx *sql.Tx, project, id, writ
 
 func authorizeScheduleManager(ctx context.Context, tx *sql.Tx, schedule ScheduleRecord, actor string) error {
 	var isAdmin bool
-	var role string
-	err := tx.QueryRowContext(ctx, `SELECT u.is_admin, coalesce(m.role,'')
+	var raw string
+	err := tx.QueryRowContext(ctx, `SELECT u.is_admin, coalesce(m.level,'')
  FROM iam_users u LEFT JOIN iam_memberships m ON m.environment_id=$1 AND m.user_id=u.id
- WHERE u.id=$2 AND u.account_status='active'`, schedule.ProjectID, actor).Scan(&isAdmin, &role)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !isAdmin && (store.RoleRanks[role] < store.RoleRanks["operator"] || actor != schedule.OwnerID && role != "admin") {
+ WHERE u.id=$2 AND u.account_status='active'`, schedule.ProjectID, actor).Scan(&isAdmin, &raw)
+	required := perm.LevelManage
+	if actor == schedule.OwnerID {
+		required = perm.LevelOperate
+	}
+	level, member := perm.ParseMemberLevel(raw)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !perm.Decide(isAdmin, level, member, required) {
 		return &httpx.ReleaseError{Status: 403, Message: "需要计划所有人或环境管理员权限"}
 	}
 	return err

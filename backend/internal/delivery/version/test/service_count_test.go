@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -114,7 +115,7 @@ func TestProductVersionServiceCountLimitAndErrorPostgres(t *testing.T) {
 	mux := http.NewServeMux()
 	version.NewService(version.Options{
 		DB: db, ActorAuth: func(http.ResponseWriter, *http.Request) (httpx.Actor, bool) { return httpx.Actor{}, true },
-		ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) { return httpx.Actor{}, true },
+		ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) { return httpx.Actor{}, true },
 	}).RegisterRoutes(mux)
 	get := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()

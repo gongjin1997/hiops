@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -45,7 +46,7 @@ func newGatewayFixture(t *testing.T) *gatewayFixture {
 		DefaultUpstreams: func(context.Context, string) map[string]*url.URL {
 			return map[string]*url.URL{"demo68": {Scheme: "https", Host: "fixture.invalid"}}
 		},
-		ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+		ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "admin", IsAdmin: true}, true
 		},
 		WithEnvTx: func(_ context.Context, _ *sql.Tx, env string, _ bool, fn func(string) error) error {

@@ -3,6 +3,7 @@ package parameter_test
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -57,7 +58,7 @@ func TestParameterHistoryCanceledAfterCommitPostgres(t *testing.T) {
 	api := parameter.API{
 		ControlDB: h.DB, Routes: httpx.NewRouteRegistry(nil),
 		EnvDB: func(context.Context, string) (*sql.DB, error) { return envDB, nil },
-		ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+		ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "demo", Username: "demo", SubjectType: "user"}, true
 		},
 	}

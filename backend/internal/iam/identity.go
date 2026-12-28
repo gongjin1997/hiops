@@ -84,7 +84,6 @@ type loginAttempt struct {
 }
 
 var UsernamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,47}$`)
-var ranks = map[string]int{"viewer": 1, "auditor": 1, "operator": 2, "admin": 3}
 
 func ValidPassword(v string) bool { return len(v) >= 12 && len(v) <= 72 }
 func validLabel(v string) bool    { return strings.TrimSpace(v) != "" && len(v) <= 150 }
@@ -216,7 +215,7 @@ func LockLocalSession(r *http.Request, tx *sql.Tx, actorID string, write bool) (
 }
 
 // LockProjectSession verifies and locks the local session and checks actor's environment level in tx (Z3/Z4).
-func LockProjectSession(r *http.Request, tx *sql.Tx, actor, project, minRole string) error {
+func LockProjectSession(r *http.Request, tx *sql.Tx, actor, project string, minimum perm.Level) error {
 	_, isAdmin, err := LockLocalSession(r, tx, actor, false)
 	if err != nil {
 		return err
@@ -238,26 +237,20 @@ func LockProjectSession(r *http.Request, tx *sql.Tx, actor, project, minRole str
 	if !hasMember {
 		return &httpx.ReleaseError{Status: 404, Message: "环境不存在"}
 	}
-	role := perm.LevelToLegacyRole(lv)
-	if ranks[role] < ranks[minRole] {
+	if !perm.Decide(false, lv, true, minimum) {
 		return &httpx.ReleaseError{Status: 403, Message: "当前成员级别无此操作权限"}
 	}
 	return nil
 }
 
-func (s *Service) Project(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
+func (s *Service) Project(w http.ResponseWriter, r *http.Request, minimum perm.Level) (httpx.Actor, bool) {
 	project := r.PathValue("environment")
 	if ac, ok := authorizedFromContext(r.Context()); ok && ac.decision.Allowed && (ac.envID == project || ac.scope == httpx.ScopePlatform) {
 		a := ac.actor
-		if a.IsAdmin {
-			a.Role = "admin"
-		} else if a.Role == "" {
-			a.Role = EffectiveRoleLabel(ac.decision.MatchedRoleCode, ac.decision.IsEnvAdmin)
-		}
 		if project != "" {
 			httpx.ObserveProject(r, project)
 		}
-		if !a.IsAdmin && minRole != "" && ranks[minRole] > 0 && ranks[a.Role] > 0 && ranks[a.Role] < ranks[minRole] {
+		if !perm.Decide(a.IsAdmin, ac.decision.MemberLevel, ac.decision.HasEnvBinding, minimum) {
 			httpx.Fail(w, 403, "当前成员级别无此操作权限")
 			return a, false
 		}
@@ -312,7 +305,7 @@ func (s *Service) Project(w http.ResponseWriter, r *http.Request, minRole string
 	}
 	a.Role = perm.LevelToLegacyRole(lv)
 	httpx.ObserveProject(r, project)
-	if ranks[a.Role] < ranks[minRole] {
+	if !perm.Decide(false, lv, true, minimum) {
 		httpx.Fail(w, 403, "当前成员级别无此操作权限")
 		return a, false
 	}
@@ -598,7 +591,7 @@ func (s *Service) EndSession(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Service) listMembers(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.Project(w, r, "viewer"); !ok {
+	if _, ok := s.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
 	rows, err := s.DB.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role FROM iam_memberships m JOIN iam_users u ON m.user_id=u.id WHERE m.environment_id=$1 ORDER BY u.name`, r.PathValue("environment"))

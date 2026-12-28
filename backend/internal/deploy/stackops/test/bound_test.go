@@ -93,12 +93,12 @@ SELECT 'job-'||substr(t.id,8),'bound','main','run','success','runscript','execut
 INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status,receipt)
  SELECT 't-'||i,'job-'||i,'node-'||i,'host-'||i,'192.0.2.'||i,'fixture','success','{"success":true}' FROM generate_series(1,3)i`)
 	routes := httpx.NewRouteRegistry(nil)
-	auth := func(w http.ResponseWriter, r *http.Request, role string) (httpx.Actor, bool) {
+	auth := func(w http.ResponseWriter, r *http.Request, minimum perm.Level) (httpx.Actor, bool) {
 		if f.actor == "" {
 			httpx.Fail(w, 401, "请登录")
 			return httpx.Actor{}, false
 		}
-		return httpx.Actor{ID: f.actor, Role: role, SubjectType: "user"}, true
+		return httpx.Actor{ID: f.actor, SubjectType: "user"}, true
 	}
 	open := func(context.Context, string) (*sql.DB, error) { return f.db, nil }
 	api.NewService(api.Options{Routes: routes, ControlDB: f.db, ProjectAuth: auth, OpenEnvDB: open}).RegisterRoutes(f.mux)

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/iam/perm"
 	"io"
 	"log"
 	"net/http"
@@ -183,7 +184,7 @@ func TestStackOpsSafeErrorsOffline(t *testing.T) {
 			mux := http.NewServeMux()
 			svc := &stackops.Service{
 				DB: db,
-				ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+				ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 					return httpx.Actor{ID: "op-1", Role: "operator"}, true
 				},
 				OpenEnvironment: func(context.Context, string) (*stackops.Service, error) {

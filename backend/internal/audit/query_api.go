@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"strings"
 	"time"
@@ -17,7 +18,7 @@ import (
 type SearchService struct {
 	DB           *sql.DB
 	PlatformAuth func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
-	ProjectAuth  func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ProjectAuth  httpx.ProjectAuth
 }
 
 type auditFilter struct {
@@ -267,7 +268,7 @@ func (s SearchService) ListPlatformAuditLogs(w http.ResponseWriter, r *http.Requ
 
 // ListEnvAuditLogs handles GET /api/v1/environments/{environment}/audit-logs.
 func (s SearchService) ListEnvAuditLogs(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "viewer")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}

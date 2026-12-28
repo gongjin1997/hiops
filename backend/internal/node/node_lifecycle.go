@@ -266,7 +266,7 @@ type NodeLifecycleOperationRequest struct {
 }
 
 func (s *Service) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
-	member, ok := s.IAM.Project(w, r, "operator")
+	member, ok := s.IAM.Project(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -332,7 +332,7 @@ func scanNodeLifecycle(row interface{ Scan(...any) error }) (NodeLifecycleOperat
 }
 
 func (s *Service) readNodeLifecycle(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
 	view, err := scanNodeLifecycle(s.controlDB().QueryRowContext(r.Context(), nodeLifecycleViewSQL+`
@@ -350,7 +350,7 @@ func (s *Service) readNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) listNodeLifecycle(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx, db := r.Context(), s.controlDB()

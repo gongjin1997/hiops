@@ -72,7 +72,7 @@ type Options struct {
 	ExecutionService    *execution.Service
 	Routes              *httpx.RouteRegistry
 
-	ProjectAuth     func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ProjectAuth     httpx.ProjectAuth
 	OpenEnvDB       func(ctx context.Context, envID string) (*sql.DB, error)
 	NativeSQLFiles  sqlfiles.Native
 	CheckKittingSQL sqlfiles.KittingReader
@@ -175,7 +175,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 }
 
 func (s *Service) handleStepTypes(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, "viewer")
+	scope, ok := s.open(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}

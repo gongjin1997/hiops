@@ -321,7 +321,7 @@ func (s *Service) registerCheckRoutes(m *http.ServeMux) {
 }
 
 func (s *Service) handleListChecks(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "viewer")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
@@ -375,7 +375,7 @@ func (s *Service) checkScriptNames(ctx context.Context, env, actor string, items
 }
 
 func (s *Service) handleSaveCheck(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -397,7 +397,7 @@ func (s *Service) handleSaveCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleDeleteCheck(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -448,7 +448,7 @@ func readNodeCheckOverride(w http.ResponseWriter, r *http.Request) (ObserveCheck
 }
 
 func (s *Service) handleRunCheck(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -485,7 +485,7 @@ func (s *Service) handleRunCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleListCheckRuns(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	q := r.URL.Query()
@@ -499,7 +499,7 @@ func (s *Service) handleListCheckRuns(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGetCheckRun(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	run, err := s.GetCheckRun(r.Context(), r.PathValue("environment"), r.PathValue("runId"))

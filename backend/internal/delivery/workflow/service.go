@@ -48,7 +48,7 @@ type Options struct {
 	ExecutionService *execution.Service
 	Routes           *httpx.RouteRegistry
 
-	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ProjectAuth httpx.ProjectAuth
 	ActorAuth   func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
 	// VerifyHosts refuses hosts that do not belong to the environment or are out of service.
 	VerifyHosts func(ctx context.Context, envID string, hosts []string) error

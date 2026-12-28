@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	_ "github.com/lib/pq"
+	"hiops/internal/iam/perm"
 
 	"hiops/internal/app"
 	"hiops/internal/deploy/stackops"
@@ -107,7 +108,7 @@ func TestStackOpsG01DecodeSemanticsOffline(t *testing.T) {
 	sentinel := &httpx.ReleaseError{Status: http.StatusServiceUnavailable, Message: "synthetic-stop-after-decode"}
 	svc := &stackops.Service{
 		DB: dummyDB,
-		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
+		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minimum perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-op", Username: "op"}, true
 		},
 		OpenEnvironment: func(ctx context.Context, project string) (*stackops.Service, error) {

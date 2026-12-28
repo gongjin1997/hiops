@@ -90,7 +90,7 @@ func newP612Harness(t *testing.T) *p612Harness {
 		DB:        db,
 		TLSConfig: tlsCfg,
 		Client:    h.upstream.Client(),
-		ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {
+		ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ perm.Level) (httpx.Actor, bool) {
 			actorID := r.Header.Get("X-Test-Actor")
 			if actorID == "" {
 				actorID = "admin"

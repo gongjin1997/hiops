@@ -113,8 +113,8 @@ func minimalPreviewCatalog(t *testing.T) (*sql.DB, *http.ServeMux) {
  INSERT INTO delivery_product_versions VALUES ('v1','sample','1','','ready',now()),('v2','sample','2','','ready',now());
  INSERT INTO delivery_version_services VALUES ('v1','web','container'),('v2','web','container')`)
 	mux := http.NewServeMux()
-	a := k8s.API{DB: db, Routes: httpx.NewRouteRegistry(nil), ProjectAuth: func(_ http.ResponseWriter, _ *http.Request, role string) (httpx.Actor, bool) {
-		if role != "viewer" {
+	a := k8s.API{DB: db, Routes: httpx.NewRouteRegistry(nil), ProjectAuth: func(_ http.ResponseWriter, _ *http.Request, minimum perm.Level) (httpx.Actor, bool) {
+		if minimum != perm.LevelRead {
 			t.Fatal("viewer required")
 		}
 		return httpx.Actor{ID: "reader", SubjectType: "user"}, true

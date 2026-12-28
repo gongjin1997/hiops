@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/iam/perm"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -71,7 +72,7 @@ func TestInspectPostgres(t *testing.T) {
 	inspect.API{
 		API: envapi.API{
 			Routes: httpx.NewRouteRegistry(nil), Tag: "node",
-			ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+			ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 				return httpx.Actor{ID: "tester", Username: "tester", SubjectType: "user"}, true
 			},
 			OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return db, nil },

@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -25,7 +26,7 @@ func TestCanceledActiveReadsPostgres(t *testing.T) {
 	mux := http.NewServeMux()
 	routes := httpx.NewRouteRegistry(func(_ httpx.RouteSpec, next http.HandlerFunc) http.HandlerFunc { return next })
 	var entered int
-	auth := func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+	auth := func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 		entered++
 		return httpx.Actor{ID: "reader"}, true
 	}
@@ -33,7 +34,7 @@ func TestCanceledActiveReadsPostgres(t *testing.T) {
 	kernel.RegisterRoutes(mux)
 	executions.Service{DB: db, Routes: routes, ProjectAuth: auth}.RegisterRoutes(mux)
 	(&observe.Service{DB: db, Routes: routes, ProjectAuth: auth,
-		ActorAuth: func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool) { return auth(w, r, "") },
+		ActorAuth: func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool) { return auth(w, r, perm.LevelRead) },
 	}).RegisterRoutes(mux)
 	open := func(ctx context.Context, _ string) (*sql.DB, error) { return db, ctx.Err() }
 	host.API{API: envapi.API{Routes: routes, ProjectAuth: auth, OpenEnvDB: open}}.Register(mux)

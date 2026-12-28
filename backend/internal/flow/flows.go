@@ -74,7 +74,7 @@ type Service struct {
 	DB     *sql.DB
 	Routes *httpx.RouteRegistry
 
-	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ProjectAuth httpx.ProjectAuth
 	Releases    *release.Service
 }
 
@@ -285,7 +285,7 @@ func (s *Service) RegisterFlows(m *http.ServeMux) {
 	}, s.flowAction)
 }
 func (s *Service) listFlows(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx := r.Context()
@@ -313,7 +313,7 @@ func (s *Service) listFlows(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, map[string]any{"templates": templates, "latestRuns": runs})
 }
 func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, "operator")
+	a, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -333,7 +333,7 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	if e = store.LockReleaseProject(ctx, tx, p); e == nil {
-		e = release.AuthorizeChange(ctx, tx, p, a.ID, "operator")
+		e = release.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelOperate)
 	}
 	if e != nil {
 		httpx.StoreError(w, e)
@@ -521,7 +521,7 @@ func flowEvent(ctx context.Context, tx *sql.Tx, p, id, step, action, actor, reas
 	return e
 }
 func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, "operator")
+	a, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -562,7 +562,7 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	if e = store.LockReleaseProject(ctx, tx, p); e == nil {
-		e = release.AuthorizeChange(ctx, tx, p, a.ID, "operator")
+		e = release.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelOperate)
 	}
 	if e != nil {
 		httpx.StoreError(w, e)
@@ -618,7 +618,7 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	ctx, p, id := r.Context(), r.PathValue("environment"), r.PathValue("run")
@@ -671,7 +671,7 @@ func (s *Service) flowAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Z4 #5.1: workflow checkpoints and actions all run at operator (实施) level.
-	a, ok := s.ProjectAuth(w, r, "operator")
+	a, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
@@ -689,7 +689,7 @@ func (s *Service) flowAction(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	if e = store.LockReleaseProject(ctx, tx, p); e == nil {
-		e = release.AuthorizeChange(ctx, tx, p, a.ID, "operator")
+		e = release.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelOperate)
 	}
 	var state string
 	if e == nil {
@@ -1162,7 +1162,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 			}
 			continue
 		}
-		if e = release.AuthorizeChange(ctx, tx, p, owner, "operator"); e != nil {
+		if e = release.AuthorizeChange(ctx, tx, p, owner, perm.LevelOperate); e != nil {
 			var r *httpx.ReleaseError
 			if errors.Is(e, sql.ErrNoRows) || errors.As(e, &r) {
 				failed = true
