@@ -452,34 +452,6 @@ func TestInstalledServiceTransportSeparatesClaims(t *testing.T) {
 func TestInstalledServiceEnrollmentPolling(t *testing.T) {
 	t.Setenv("HIOPS_AGENT_SYSTEMD_SCOPE", "")
 	credential := strings.Repeat("c", 64)
-	var genericCount, typedCount atomic.Int64
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case agentproto.LifecycleClaimPath:
-			genericCount.Add(1)
-		case agentproto.InstalledServicesClaimPath:
-			typedCount.Add(1)
-		case "/agent/v1/claim", "/agent/v1/inventory":
-		default:
-			t.Errorf("unexpected endpoint %s", r.URL.Path)
-		}
-		if r.Header.Get("X-Node-ID") != "enrolled-node" || r.Header.Get("Authorization") != "Bearer "+credential {
-			t.Error("poll omitted the enrolled identity")
-		}
-		_, _ = fmt.Fprint(w, `{"work":null}`)
-	}))
-	defer api.Close()
-	root := t.TempDir()
-	p, err := enrollmentDirectory(filepath.Join(root, "enrolled"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	profile := enrollmentProfile{Version: 1, Phase: "online", ID: "enroll-fixture", NodeID: "enrolled-node",
-		Name: "host", Address: "127.0.0.1", AgentSHA256: strings.Repeat("a", 64),
-		Server: api.URL, Credential: credential}
-	if err := saveEnrollmentProfile(p, profile); err != nil {
-		t.Fatal(err)
-	}
 	// Any service policy makes the node poll for local service actions from the nodes page
 	// (页面设计「执行节点」); only a policy with a package also polls for
 	// installed-service actions. Without a services file the node polls for neither.
@@ -492,8 +464,41 @@ func TestInstalledServiceEnrollmentPolling(t *testing.T) {
 		{name: "installed policy", packageField: `,"package":{"format":"executable"}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			genericCount.Store(0)
-			typedCount.Store(0)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			var claims, genericCount, typedCount atomic.Int64
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case agentproto.LifecycleClaimPath:
+					genericCount.Add(1)
+				case agentproto.InstalledServicesClaimPath:
+					typedCount.Add(1)
+				case "/agent/v1/claim":
+					// Starting a second claim proves the first round (including all policy checks) finished.
+					if claims.Add(1) == 2 {
+						cancel()
+					}
+				case "/agent/v1/inventory":
+				default:
+					t.Errorf("unexpected endpoint %s", r.URL.Path)
+				}
+				if r.Header.Get("X-Node-ID") != "enrolled-node" || r.Header.Get("Authorization") != "Bearer "+credential {
+					t.Error("poll omitted the enrolled identity")
+				}
+				_, _ = fmt.Fprint(w, `{"work":null}`)
+			}))
+			defer api.Close()
+			root := t.TempDir()
+			p, err := enrollmentDirectory(filepath.Join(root, "enrolled"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			profile := enrollmentProfile{Version: 1, Phase: "online", ID: "enroll-fixture", NodeID: "enrolled-node",
+				Name: "host", Address: "127.0.0.1", AgentSHA256: strings.Repeat("a", 64),
+				Server: api.URL, Credential: credential}
+			if err := saveEnrollmentProfile(p, profile); err != nil {
+				t.Fatal(err)
+			}
 			policy := ""
 			if !test.noPolicy {
 				policy = filepath.Join(t.TempDir(), "services.json")
@@ -502,10 +507,11 @@ func TestInstalledServiceEnrollmentPolling(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 125*time.Millisecond)
-			defer cancel()
 			if err := Run(ctx, Options{EnrollmentDir: p, ServicesFile: policy, PollInterval: 10 * time.Millisecond}); err != nil {
 				t.Fatal(err)
+			}
+			if claims.Load() < 2 {
+				t.Fatal("agent did not finish the initial polling round")
 			}
 			if (genericCount.Load() > 0) == test.noPolicy || (typedCount.Load() > 0) != (test.packageField != "") {
 				t.Fatalf("polling did not match the services file: typed=%d generic=%d", typedCount.Load(), genericCount.Load())
