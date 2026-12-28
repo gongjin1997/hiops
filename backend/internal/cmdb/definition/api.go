@@ -103,10 +103,10 @@ var (
 
 func (k kind) missing() string { return k.label + "不存在" }
 
-// editable 是“这条记录归当前环境改”的条件，$1 应用，$2 环境。
+// editable 是“这条记录归当前环境改”的条件，$1 为应用编号。
 func (k kind) editable() string {
 	// 应用编号为空或者是系统应用时，谁的记录都分不清，一条也不给改。
-	where := localDefinition + " AND $1 NOT IN ('','" + catalog.SystemApp + "') AND " + catalog.Owned("payload", "$1", "$2")
+	where := localDefinition + " AND $1 NOT IN ('','" + catalog.SystemApp + "')"
 	if k.guard != "" {
 		where += " AND " + k.guard
 	}
@@ -136,7 +136,7 @@ func (k kind) save(ctx context.Context, tx *sql.Tx, scope catalog.Scope, id stri
 	if create {
 		_, err = tx.ExecContext(ctx, `INSERT INTO `+k.table+`(id,payload) VALUES($1,$2::jsonb)`, id, raw)
 	} else {
-		err = one(tx.ExecContext(ctx, `UPDATE `+k.table+` SET payload=$4::jsonb WHERE id=$3 AND `+k.editable(), scope.App, scope.Env, id, raw))
+		err = one(tx.ExecContext(ctx, `UPDATE `+k.table+` SET payload=$3::jsonb WHERE id=$2 AND `+k.editable(), scope.App, id, raw))
 	}
 	if err != nil {
 		return err
@@ -176,7 +176,7 @@ func (a API) remove(w http.ResponseWriter, r *http.Request, k kind) {
 				return err
 			}
 		}
-		if err := one(tx.ExecContext(r.Context(), `DELETE FROM `+k.table+` WHERE id=$3 AND `+k.editable(), scope.App, scope.Env, id)); err != nil {
+		if err := one(tx.ExecContext(r.Context(), `DELETE FROM `+k.table+` WHERE id=$2 AND `+k.editable(), scope.App, id)); err != nil {
 			return err
 		}
 		return scope.Audit(r.Context(), tx, k.action+".delete", id, nil)

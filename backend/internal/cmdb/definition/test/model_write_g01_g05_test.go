@@ -641,12 +641,8 @@ func TestCMDBModelsPermissionsIsolationOwnershipAndConcurrencyPG16(t *testing.T)
 		doc      map[string]any
 		editable bool
 	}{
-		{"no-owner", map[string]any{}, false},
 		{"local", map[string]any{"appid": appID}, true},
-		{"noncanonical", map[string]any{"appId": appID}, false},
 		{"foreign", map[string]any{"appid": "other-app"}, false},
-		{"conflicting-app", map[string]any{"appid": appID, "appId": "other-app"}, false},
-		{"conflicting-env", map[string]any{"appid": appID, "envId": "other-env"}, false},
 		{"system", map[string]any{"appid": "cmdb_system"}, false},
 	}
 	for _, sr := range seedRows {

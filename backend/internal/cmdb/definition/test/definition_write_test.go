@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"reflect"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lib/pq"
 
 	"hiops/internal/testkit/assettest"
 
@@ -469,7 +472,7 @@ func TestCMDBDefinitionAuthorityAndScopePostgres(t *testing.T) {
 	t.Log("anonymous 401, read 403, operate process only, manage both, foreign and revoked 404, same keys isolated and actor-bound audits")
 }
 
-// copyDefinition 把一条记录原样放进另一个环境，去掉归属，编号不变。
+// copyDefinition 复制到新环境，保留编号，改用目标应用。
 func copyDefinition(t *testing.T, from, to *sql.DB, resource, id, app string) {
 	t.Helper()
 	table := map[string]string{"processes": "cmdb_processes", "models": "cmdb_models", "dynamic-groups": "cmdb_dynamic_groups"}[resource]
@@ -485,32 +488,40 @@ func copyDefinition(t *testing.T, from, to *sql.DB, resource, id, app string) {
 func TestCMDBDefinitionOwnershipPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
-	for _, resource := range []string{"processes", "dynamic-groups"} {
-		insert := `INSERT INTO cmdb_processes(id,payload) VALUES($1,$2::jsonb)`
-		if resource == "dynamic-groups" {
-			insert = `INSERT INTO cmdb_dynamic_groups(id,payload) VALUES($1,$2::jsonb)`
-		}
-		for _, key := range []string{"appid", "appId", "envId", "environmentId", "projectId", "local", "missing"} {
-			doc := definitionInput(resource, "归属核对")
-			doc["id"] = key
-			switch key {
-			case "local":
-				doc["appid"] = h.EnvServer().LegacyAppID()
-			case "missing":
-			default:
-				doc["appid"] = h.EnvServer().LegacyAppID()
-				doc[key] = "foreign"
+	app := h.EnvServer().LegacyAppID()
+	for resource, table := range map[string]string{"models": "cmdb_models", "processes": "cmdb_processes", "dynamic-groups": "cmdb_dynamic_groups"} {
+		insert := `INSERT INTO ` + table + `(id,payload) VALUES($1,$2::jsonb)`
+		for name, fields := range map[string]definitionDoc{
+			"missing": {}, "blank": {"appid": " "}, "null": {"appid": nil}, "number": {"appid": 1},
+			"alias": {"appId": app}, "conflict": {"appid": app, "envId": "elsewhere"},
+		} {
+			fields["id"] = name
+			raw, err := json.Marshal(fields)
+			if err != nil {
+				t.Fatal(err)
 			}
+			_, err = db.ExecContext(t.Context(), insert, name, raw)
+			var pg *pq.Error
+			if !errors.As(err, &pg) || pg.Code != "23514" {
+				t.Fatalf("%s %s must fail the ownership constraint: %v", resource, name, err)
+			}
+		}
+		if resource == "models" {
+			continue
+		} // 模型另测内置编码、系统归属和并发转移。
+		for _, owner := range []string{app, "foreign"} {
+			doc := definitionInput(resource, "归属核对")
+			doc["id"], doc["appid"] = owner, owner
 			raw, err := json.Marshal(doc)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = db.ExecContext(t.Context(), insert, key, string(raw)); err != nil {
+			if _, err = db.ExecContext(t.Context(), insert, owner, raw); err != nil {
 				t.Fatal(err)
 			}
 			before := definitionState(t, db, h.EnvID)
-			path := definitionURL(h.EnvID, resource) + "/" + key
-			if key == "local" {
+			path := definitionURL(h.EnvID, resource) + "/" + owner
+			if owner == app {
 				saved := definitionCall(t, h, "PUT", path, definitionInput(resource, "更新记录"), 200)
 				assertDefinitionSaved(t, h, resource, saved, 1)
 			} else {

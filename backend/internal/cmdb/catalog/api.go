@@ -199,19 +199,6 @@ type Meta struct {
 	UpdatedAt string `json:"updatedAt" label:"更新时间"`
 }
 
-// Owned 是“这条记录没有写明属于别的应用或环境”的条件。归属有五种旧写法，任何一种
-// 写了别人的，都不能改。旧记录可能一个都没写，留在自己的库里，允许改。
-// payload 是列表达式，app、env 是占位符，比如 "$2"。
-func Owned(payload, app, env string) string {
-	agree := func(key, value string) string {
-		return "COALESCE(" + payload + "->'" + key + `','null') IN ('null','""',to_jsonb(` + value + `::text))`
-	}
-	return strings.Join([]string{
-		agree("appid", app), agree("appId", app),
-		agree("envId", env), agree("environmentId", env), agree("projectId", env),
-	}, " AND ")
-}
-
 // Contract 登记一组接口的请求和响应结构。
 type Contract struct {
 	Name    string
