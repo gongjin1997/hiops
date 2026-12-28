@@ -43,7 +43,7 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	control := testkit.Platform(t)
 	f := &apiFixture{t: t, db: testkit.AddEnvironment(t, control, apiEnv)}
 	testkit.AddUser(t, control, apiActor, apiEnv, perm.LevelOperate)
-	f.exec(`INSERT INTO env_api_call_rules(id,app_id,name,https_prefix,auth_type) VALUES($1,$2,'rule',$3,'none')`, apiRule, apiEnv, apiBase)
+	f.exec(`INSERT INTO env_api_call_rules(id,environment_id,name,https_prefix,auth_type) VALUES($1,$2,'rule',$3,'none')`, apiRule, apiEnv, apiBase)
 	f.platform = &apicall.Platform{DB: control, Key: strings.Repeat("8b", 32),
 		Send: func(*http.Request, time.Duration) (*http.Response, error) {
 			f.sends.Add(1)

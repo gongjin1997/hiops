@@ -44,7 +44,7 @@ func syntheticRules() []apicall.APICallRule {
 	return []apicall.APICallRule{
 		{
 			ID:             "rule-v1-root",
-			AppID:          "app-alpha",
+			EnvID:          "main",
 			Name:           "a-root",
 			HTTPSPrefix:    "https://api.example.invalid/v1",
 			AuthType:       apicall.AuthTypeNone,
@@ -52,7 +52,7 @@ func syntheticRules() []apicall.APICallRule {
 		},
 		{
 			ID:             "rule-v1-deploy",
-			AppID:          "app-alpha",
+			EnvID:          "main",
 			Name:           "b-deploy",
 			HTTPSPrefix:    "https://api.example.invalid/v1/deploy",
 			AuthType:       apicall.AuthTypeBearer,
@@ -60,7 +60,7 @@ func syntheticRules() []apicall.APICallRule {
 		},
 		{
 			ID:             "rule-v1-missing-cred",
-			AppID:          "app-alpha",
+			EnvID:          "main",
 			Name:           "c-nocred",
 			HTTPSPrefix:    "https://api.example.invalid/v1/nocred",
 			AuthType:       apicall.AuthTypeHMACSHA256,
@@ -68,7 +68,7 @@ func syntheticRules() []apicall.APICallRule {
 		},
 		{
 			ID:             "rule-beta-only",
-			AppID:          "app-beta",
+			EnvID:          "beta",
 			Name:           "beta-rule",
 			HTTPSPrefix:    "https://beta.example.invalid/v1",
 			AuthType:       apicall.AuthTypeBasic,
@@ -95,7 +95,6 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 
 	baseCtx := apicall.ValidationContext{
 		EnvID:            "main",
-		AppID:            "app-alpha",
 		Rules:            syntheticRules(),
 		AllowTemplateURL: true,
 	}
@@ -117,7 +116,7 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 	if norm.Method != http.MethodGet {
 		t.Fatalf("unexpected method: %+v", norm)
 	}
-	if norm.Rule.ID != "rule-v1-root" || norm.Rule.PreMatch || norm.IsTemplateURL {
+	if norm.Rule.ID != "rule-v1-root" || norm.IsTemplateURL {
 		t.Fatalf("unexpected matched rule: %+v", norm.Rule)
 	}
 	if norm.TimeoutSeconds != 30 || norm.SuccessCodeMode != apicall.SuccessCodeModeHTTP2xx {
@@ -153,7 +152,7 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 	if !ok2 || fe2.Any() {
 		t.Fatalf("expected valid templated JSON POST, got errors: %+v", fe2.List())
 	}
-	if norm2.Rule.ID != "rule-v1-deploy" || !norm2.Rule.PreMatch || !norm2.IsTemplateURL {
+	if norm2.Rule.ID != "rule-v1-deploy" || !norm2.IsTemplateURL {
 		t.Fatalf("expected longest-path pre-match rule-v1-deploy, got %+v", norm2.Rule)
 	}
 	if !norm2.HasDynamicBodyRefs || norm2.EncodedBody != "" || norm2.ContentType != "application/json" {
@@ -239,36 +238,17 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 func TestSendAPIStepContractCapabilitiesFailClosedAndUnsupportedModes(t *testing.T) {
 	rules := syntheticRules()
 
-	// 1. Default zero capabilities MUST stay closed.
-	availClosed := apicall.EvaluateAvailability("main", "app-alpha", rules, apicall.ExecutionCapabilities{})
-	if availClosed.Available || availClosed.UnavailableReason == "" {
-		t.Fatalf("expected fail-closed availability without safe executor, got %+v", availClosed)
+	if (&apicall.Platform{}).Available(t.Context(), "main") {
+		t.Fatal("platform without an executor is available")
 	}
-	// 2. Enabled executor without rules in current app MUST stay unavailable with fixPath.
-	availNoRules := apicall.EvaluateAvailability("main", "app-empty", rules, apicall.ExecutionCapabilities{PlatformExecutorReady: true})
-	if availNoRules.Available || availNoRules.FixPath != "/console/admin/environments/main/apicall" {
-		t.Fatalf("expected unavailable with fixPath when app has 0 rules, got %+v", availNoRules)
+	for _, env := range []string{"", "other"} {
+		var fields httpx.FieldErrors
+		ctx := apicall.ValidationContext{EnvID: env, Rules: rules}
+		if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET"}`), ctx, "", &fields); ok || !fields.Any() {
+			t.Fatal("empty or unrelated environment accepted a rule", env)
+		}
 	}
-	// 3. Enabled executor + valid current-app rules -> available.
-	availReady := apicall.EvaluateAvailability("main", "app-alpha", rules, apicall.ExecutionCapabilities{PlatformExecutorReady: true})
-	if !availReady.Available {
-		t.Fatalf("expected available when executor ready and app has rules, got %+v", availReady)
-	}
-
-	// 4. RequireExecutionReady fails closed when PlatformExecutorReady=false.
-	ctxClosed := apicall.ValidationContext{
-		EnvID:                 "main",
-		AppID:                 "app-alpha",
-		Rules:                 rules,
-		RequireExecutionReady: true,
-	}
-	var feClosed httpx.FieldErrors
-	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET"}`), ctxClosed, "", &feClosed); ok || !hasFieldError(&feClosed, "config") {
-		t.Fatalf("expected RequireExecutionReady to fail closed, got %+v", feClosed.List())
-	}
-
-	// 5. Unsupported methods and body formats are rejected.
-	ctx := apicall.ValidationContext{EnvID: "main", AppID: "app-alpha", Rules: rules, AllowTemplateURL: true}
+	ctx := apicall.ValidationContext{EnvID: "main", Rules: rules, AllowTemplateURL: true}
 	for _, tc := range []struct {
 		name      string
 		raw       string
@@ -290,12 +270,11 @@ func TestSendAPIStepContractRuleOwnershipAndStaticOutboundPolicy(t *testing.T) {
 	rules := syntheticRules()
 	ctx := apicall.ValidationContext{
 		EnvID:            "main",
-		AppID:            "app-alpha",
 		Rules:            rules,
 		AllowTemplateURL: true,
 	}
 
-	// 1. Cross-app rule isolation (beta.example.invalid belongs only to app-beta).
+	// 1. Cross-environment rule isolation (beta.example.invalid belongs only to beta).
 	var feCrossApp httpx.FieldErrors
 	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://beta.example.invalid/v1/ping","apiType":"GET"}`), ctx, "", &feCrossApp); ok || !hasFieldError(&feCrossApp, "apiUrl") {
 		t.Fatalf("expected foreign-app rule NOT to match, got %+v", feCrossApp.List())
@@ -392,7 +371,7 @@ func TestSendAPIStepContractRuleOwnershipAndStaticOutboundPolicy(t *testing.T) {
 }
 
 func TestSendAPIStepContractHeadersBodyParamsAndZeroSecretEcho(t *testing.T) {
-	ctx := apicall.ValidationContext{EnvID: "main", AppID: "app-alpha", Rules: syntheticRules(), AllowTemplateURL: true}
+	ctx := apicall.ValidationContext{EnvID: "main", Rules: syntheticRules(), AllowTemplateURL: true}
 	const sentinel = "SECRET_SENTINEL_159_DO_NOT_ECHO"
 
 	// 1. Structural JSON errors: duplicate, credential and unknown keys.
@@ -476,7 +455,6 @@ func TestSendAPIStepContractStructuredProtectionAndFixedErrorPaths(t *testing.T)
 	const prefix = "steps[0].config"
 	ctx := apicall.ValidationContext{
 		EnvID:            "main",
-		AppID:            "app-alpha",
 		Rules:            syntheticRules(),
 		AllowTemplateURL: true,
 	}
@@ -596,5 +574,24 @@ func TestSendAPIStepContractStructuredProtectionAndFixedErrorPaths(t *testing.T)
 				t.Fatalf("%s: failed ParseStepInput retained partial output: %s", tc.name, string(parsedBytes))
 			}
 		})
+	}
+}
+
+func TestSendAPIRuleChoiceIsScopedAndStable(t *testing.T) {
+	base := syntheticRules()[0]
+	rules := []apicall.APICallRule{base, base, base, base}
+	rules[0].ID, rules[0].Name = "outside", "a"
+	rules[0].EnvID = "other"
+	rules[1].ID, rules[1].Name = "b", "b"
+	rules[2].ID, rules[2].Name = "a", "b"
+	rules[3].ID, rules[3].Name = "first", "z"
+	for _, snapshot := range [][]apicall.APICallRule{rules, {rules[3], rules[2], rules[0], rules[1]}} {
+		ctx := apicall.ValidationContext{EnvID: "main", Rules: snapshot}
+		first := snapshot[0].ID
+		var fields httpx.FieldErrors
+		norm, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET"}`), ctx, "", &fields)
+		if !ok || norm.Rule.ID != "a" || snapshot[0].ID != first {
+			t.Fatalf("selected %q, first %q, errors: %v", norm.Rule.ID, snapshot[0].ID, fields.List())
+		}
 	}
 }

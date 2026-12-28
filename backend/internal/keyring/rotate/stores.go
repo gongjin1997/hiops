@@ -102,7 +102,7 @@ var sealedColumns = []sealedColumn{
 	},
 	{
 		name: "env_api_call_rules.credentials_encrypted", env: true, table: "env_api_call_rules", id: []string{"id"}, value: "credentials_encrypted",
-		extra: []string{"app_id"}, text: plainText,
+		extra: []string{"environment_id"}, text: plainText,
 		owner: func(_ string, c []string) string { return apicall.RuleSecretOwner(c[1], c[0]) },
 	},
 	{

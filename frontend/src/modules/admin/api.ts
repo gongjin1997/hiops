@@ -1,5 +1,9 @@
 // 系统管理分组的接口（只调用 /api/v1；类型逐项对照后端 Go 处理函数编写）。
-import type { SystemEnvironmentView as SystemEnvironment } from '@/api/schema'
+import type {
+  APICallRule,
+  APICallRuleInput,
+  SystemEnvironmentView as SystemEnvironment,
+} from '@/api/schema'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type {
   Application,
@@ -108,30 +112,7 @@ export interface IntegrationTestResult {
   latencyMs: number
 }
 
-export interface APICallRule {
-  id: string
-  appId: string
-  name: string
-  httpsPrefix: string
-  authType: 'none' | 'bearer' | 'basic' | 'hmac_sha256' | string
-  hasCredentials: boolean
-  createdBy?: string
-  createdAt?: string
-  updatedBy?: string
-  updatedAt?: string
-}
-
-export interface APICallRuleInput {
-  name: string
-  httpsPrefix: string
-  authType: string
-  credentials: {
-    token?: string
-    username?: string
-    password?: string
-    secret?: string
-  }
-}
+export type { APICallRule, APICallRuleInput }
 
 export interface DeliveryFileEntry {
   key: string

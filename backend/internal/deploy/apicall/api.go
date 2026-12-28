@@ -40,10 +40,9 @@ func init() {
 	})
 }
 
-// EnvScope captures the environment database, legacy app identifier, and credential key.
+// EnvScope contains resources from the environment opened for this request.
 type EnvScope struct {
 	DB            *sql.DB
-	AppID         string
 	CredentialKey string
 }
 
@@ -140,7 +139,7 @@ func (s APIService) listAPICallRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	items, err := ListAPICallRulesTx(r.Context(), tx, scoped.AppID)
+	items, err := ListAPICallRulesTx(r.Context(), tx, project)
 	if err != nil {
 		writeAPICallRuleError(w, r, "list api call rules", "查询接口调用规则失败，请稍后重试或联系管理员", err)
 		return
@@ -178,7 +177,7 @@ func (s APIService) createAPICallRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	rule, err := CreateAPICallRuleTx(r.Context(), tx, scoped.AppID, actor.ID, scoped.CredentialKey, in)
+	rule, err := CreateAPICallRuleTx(r.Context(), tx, project, actor.ID, scoped.CredentialKey, in)
 	if err != nil {
 		writeAPICallRuleError(w, r, "create api call rule", "创建接口调用规则失败，请稍后重试或联系管理员", err)
 		return
@@ -222,7 +221,7 @@ func (s APIService) updateAPICallRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	rule, err := UpdateAPICallRuleTx(r.Context(), tx, scoped.AppID, ruleID, actor.ID, scoped.CredentialKey, in)
+	rule, err := UpdateAPICallRuleTx(r.Context(), tx, project, ruleID, actor.ID, scoped.CredentialKey, in)
 	if err != nil {
 		writeAPICallRuleError(w, r, "update api call rule", "更新接口调用规则失败，请稍后重试或联系管理员", err)
 		return
@@ -253,7 +252,7 @@ func (s APIService) deleteAPICallRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if err := DeleteAPICallRuleTx(r.Context(), tx, scoped.AppID, ruleID, actor.ID); err != nil {
+	if err := DeleteAPICallRuleTx(r.Context(), tx, project, ruleID, actor.ID); err != nil {
 		writeAPICallRuleError(w, r, "delete api call rule", "删除接口调用规则失败，请稍后重试或联系管理员", err)
 		return
 	}

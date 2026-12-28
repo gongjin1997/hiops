@@ -168,7 +168,7 @@ CREATE INDEX ON delivery_parameters (appid, translate(key_name,'.-','__') COLLAT
 -- 部署步骤能调用的外部接口。
 CREATE TABLE env_api_call_rules (
  id text PRIMARY KEY,
- app_id text NOT NULL,
+ environment_id text NOT NULL CHECK (environment_id<>''),
  name text NOT NULL,
  https_prefix text NOT NULL,
  auth_type text NOT NULL CHECK (auth_type IN ('none','bearer','basic','hmac_sha256')),
@@ -180,5 +180,4 @@ CREATE TABLE env_api_call_rules (
  deleted_at timestamptz,
  deleted_by text NOT NULL DEFAULT ''
 );
-CREATE UNIQUE INDEX ON env_api_call_rules (app_id, name) WHERE deleted_at IS NULL;
-CREATE INDEX ON env_api_call_rules (app_id, https_prefix);
+CREATE UNIQUE INDEX ON env_api_call_rules (environment_id, name) WHERE deleted_at IS NULL;

@@ -80,10 +80,6 @@ func (c *apiCallFaultConn) Rollback() error { return nil }
 
 func (c *apiCallFaultConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
 	if strings.Contains(q, "SELECT EXISTS(") {
-		if c.queryErr != nil {
-			c.hits++
-			return nil, c.queryErr
-		}
 		return &apiCallStubRows{cols: []string{"exists"}, values: [][]driver.Value{{false}}}, nil
 	}
 	if strings.Contains(q, "SELECT auth_type, credentials_encrypted FROM env_api_call_rules") {
@@ -100,7 +96,7 @@ func (c *apiCallFaultConn) QueryContext(_ context.Context, q string, _ []driver.
 		c.hits++
 		return nil, c.queryErr
 	}
-	return &apiCallStubRows{cols: []string{"id", "app_id", "name", "https_prefix", "auth_type", "has_creds", "created_by", "created_at", "updated_by", "updated_at"}}, nil
+	return &apiCallStubRows{cols: []string{"id", "environment_id", "name", "https_prefix", "auth_type", "has_creds", "created_by", "created_at", "updated_by", "updated_at"}}, nil
 }
 
 func (c *apiCallFaultConn) ExecContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Result, error) {
@@ -311,7 +307,7 @@ func TestAPICallSafeErrorsOffline(t *testing.T) {
 					return httpx.Actor{ID: "admin", IsAdmin: true}, true
 				},
 				OpenEnvScope: func(context.Context, string) (apicall.EnvScope, error) {
-					return apicall.EnvScope{DB: db, AppID: "main", CredentialKey: tc.credKey}, nil
+					return apicall.EnvScope{DB: db, CredentialKey: tc.credKey}, nil
 				},
 				AuditPlatformEvent: func(context.Context, string, string, string, string) error { return nil },
 			}
@@ -397,7 +393,7 @@ func TestAPICallSafeErrorsOffline(t *testing.T) {
 func TestDeletedAPICallRuleFreesItsNamePostgres(t *testing.T) {
 	db := testkit.Environment(t)
 	insert := func(id string) error {
-		_, err := db.Exec(`INSERT INTO env_api_call_rules(id,app_id,name,https_prefix,auth_type) VALUES($1,'app','rule','https://a.example.invalid/','none')`, id)
+		_, err := db.Exec(`INSERT INTO env_api_call_rules(id,environment_id,name,https_prefix,auth_type) VALUES($1,'app','rule','https://a.example.invalid/','none')`, id)
 		return err
 	}
 	if err := insert("r1"); err != nil {
@@ -425,7 +421,7 @@ func TestAPICallCRUDAndErrorsPostgres(t *testing.T) {
 			return httpx.Actor{ID: "admin-pg", IsAdmin: true}, true
 		},
 		OpenEnvScope: func(context.Context, string) (apicall.EnvScope, error) {
-			return apicall.EnvScope{DB: db, AppID: "app-pg", CredentialKey: credKey}, nil
+			return apicall.EnvScope{DB: db, CredentialKey: credKey}, nil
 		},
 		AuditPlatformEvent: func(context.Context, string, string, string, string) error { return nil },
 	}
@@ -451,6 +447,9 @@ func TestAPICallCRUDAndErrorsPostgres(t *testing.T) {
 	}
 	if strings.Contains(createResp.Body.String(), apiCallSecretCanary) {
 		t.Fatal("create response leaked bearer token")
+	}
+	if strings.Contains(createResp.Body.String(), `"appId"`) {
+		t.Fatal("environment rule contains an application alias")
 	}
 	var created apicall.APICallRule
 	if err := json.Unmarshal(createResp.Body.Bytes(), &created); err != nil || created.ID == "" || !created.HasCredentials {
@@ -501,7 +500,7 @@ func TestAPICallCRUDAndErrorsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, loadErr := apicall.LoadAPICallRuleAuthTx(context.Background(), tx, "app-pg", created.ID, credKey)
+	_, _, loadErr := apicall.LoadAPICallRuleAuthTx(context.Background(), tx, "main", created.ID, credKey)
 	_ = tx.Rollback()
 	if !errors.Is(loadErr, apicall.ErrAPICallRuleDeleted) {
 		t.Fatalf("deleted rule still loads for a call: %v", loadErr)

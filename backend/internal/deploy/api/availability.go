@@ -79,7 +79,7 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 		d.UnavailableReason, d.FixPath = "", ""
 		switch d.Type {
 		case execution.APICallType:
-			if !s.apiPlatform().Available(ctx, envID, envID) {
+			if !s.apiPlatform().Available(ctx, envID) {
 				continue
 			}
 

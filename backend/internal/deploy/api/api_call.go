@@ -98,7 +98,7 @@ func (s *Service) prepareAPI(r *http.Request, e stepErrors, c stepContext, defs 
 		e.add("config", "请求配置无效")
 		return nil, 0
 	}
-	scope := apicall.Scope{Env: env, App: env, Actor: c.actor, Step: key}
+	scope := apicall.Scope{Env: env, Actor: c.actor, Step: key}
 	values := c.values
 	if key != "" && values == nil {
 		values = map[string]string{}

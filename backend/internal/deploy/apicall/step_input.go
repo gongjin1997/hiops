@@ -92,24 +92,13 @@ type StepInput struct {
 	explicitTimeout bool
 }
 
-// MatchedRuleInfo carries the sanitized rule match metadata without secrets.
-type MatchedRuleInfo struct {
-	ID             string `json:"id"`
-	AppID          string `json:"appId"`
-	Name           string `json:"name"`
-	HTTPSPrefix    string `json:"httpsPrefix"`
-	AuthType       string `json:"authType"`
-	HasCredentials bool   `json:"hasCredentials"`
-	PreMatch       bool   `json:"preMatch"`
-}
-
 // NormalizedStepInput is the validated, normalized, credential-free output
 // produced by ValidateStepInput / ParseAndValidateStepInput.
 type NormalizedStepInput struct {
 	APIURL             string          `json:"apiUrl"`
 	IsTemplateURL      bool            `json:"isTemplateUrl"`
 	Method             string          `json:"apiType"`
-	Rule               MatchedRuleInfo `json:"rule"`
+	Rule               APICallRule     `json:"rule"`
 	Headers            []StepHeader    `json:"header,omitempty"`
 	ReceiveParams      []StepParam     `json:"receiveParams,omitempty"`
 	BodyFormat         string          `json:"bodyFormat"`

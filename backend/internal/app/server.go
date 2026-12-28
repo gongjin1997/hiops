@@ -905,7 +905,6 @@ func (s *Server) buildHandler() http.Handler {
 			}
 			return apicall.EnvScope{
 				DB:            scoped.DB,
-				AppID:         scoped.EnvironmentID(),
 				CredentialKey: scoped.options.Delivery.CredentialKey,
 			}, nil
 		},

@@ -66,7 +66,7 @@ func (p *Platform) Dispatch(ctx context.Context, r execution.DispatchRequest) (e
 		r.RunID == "" || r.StepID == "" || r.TargetID == "" || p.IdempotencyKey(r) != r.IdempotencyKey {
 		return denied, nil
 	}
-	scope := Scope{Env: r.EnvID, App: r.EnvID, Actor: r.Actor, Step: r.StepKey}
+	scope := Scope{Env: r.EnvID, Actor: r.Actor, Step: r.StepKey}
 	pl, err := p.open(scope, r.StepInput)
 	if err != nil {
 		return denied, nil
@@ -104,7 +104,7 @@ func (p *Platform) Dispatch(ctx context.Context, r execution.DispatchRequest) (e
 				request.Header.Set("Content-Type", n.ContentType)
 			}
 			request.Header.Set("Idempotency-Key", r.IdempotencyKey)
-			kind, creds, err := LoadAPICallRuleAuthTx(ctx, tx, scope.App, n.Rule.ID, p.Key)
+			kind, creds, err := LoadAPICallRuleAuthTx(ctx, tx, scope.Env, n.Rule.ID, p.Key)
 			if err != nil || kind != n.Rule.AuthType || ApplyAPICallAuth(request, []byte(n.EncodedBody), kind, creds, time.Now().UTC()) != nil {
 				return unavailable
 			}

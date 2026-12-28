@@ -263,7 +263,7 @@ func TestAdminKeyRotateAndVerifyCommandsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	rule := base64.StdEncoding.EncodeToString(both.Seal(apicall.RuleSecretOwner("main", "rule-1"), []byte(`{"token":"api-bearer-secret"}`)))
-	if _, err := envDB.Exec(`INSERT INTO env_api_call_rules(id,app_id,name,https_prefix,auth_type,credentials_encrypted)
+	if _, err := envDB.Exec(`INSERT INTO env_api_call_rules(id,environment_id,name,https_prefix,auth_type,credentials_encrypted)
  VALUES('rule-1','main','billing','https://api.invalid/v1','bearer',$1)`, rule); err != nil {
 		t.Fatal(err)
 	}

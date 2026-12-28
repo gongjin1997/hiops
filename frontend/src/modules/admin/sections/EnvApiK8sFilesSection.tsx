@@ -179,7 +179,7 @@ export function EnvApiCallSection({ envId }: { envId: string }) {
 interface ApiRuleFormVals {
   name: string
   httpsPrefix: string
-  authType: string
+  authType: APICallRule['authType']
   token?: string
   username?: string
   password?: string

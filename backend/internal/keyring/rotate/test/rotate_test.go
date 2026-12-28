@@ -88,7 +88,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 		"deploy_template_passwords.sealed": {deployapi.PasswordOwner("east", "tpl", "digest"), bytea,
 			`INSERT INTO deploy_template_passwords(id,template_id,step_digest,sealed) VALUES('pw1','tpl','digest',$1)`},
 		"env_api_call_rules.credentials_encrypted": {apicall.RuleSecretOwner("east", "r1"), plain,
-			`INSERT INTO env_api_call_rules(id,app_id,name,https_prefix,auth_type,credentials_encrypted) VALUES('r1','east','r1','https://api.invalid/','bearer',$1)`},
+			`INSERT INTO env_api_call_rules(id,environment_id,name,https_prefix,auth_type,credentials_encrypted) VALUES('r1','east','r1','https://api.invalid/','bearer',$1)`},
 		"delivery_parameters.key_value": {parameter.SecretOwner("service", "east", "orders", "DB_PASSWORD"), param,
 			`INSERT INTO delivery_parameters(id,key_name,key_value,sensitive,parameter_type,appid,mapping) VALUES('v1','DB_PASSWORD',$1,true,'service','east','orders')`},
 		"config_items.secret": {configcenter.ItemSecretOwner("east", "i1"), bytea,

@@ -76,7 +76,6 @@ describe('环境详情页的表格分区在分栏里用 bare', () => {
       items: [
         {
           id: 'r1',
-          appId: 'a',
           name: '订单回调',
           httpsPrefix: 'https://order.example/api/',
           authType: 'none',

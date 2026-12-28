@@ -23,7 +23,6 @@ export interface APICallCredentials {
 }
 
 export interface APICallRule {
-  appId: string;
   authType: "none" | "bearer" | "basic" | "hmac_sha256";
   createdAt?: string;
   createdBy?: string;
