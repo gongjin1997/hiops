@@ -233,7 +233,7 @@ func registerPeer(t *testing.T, h *sampleproduct.ClusterHarness, name string) *c
 	var node struct{ ID, Token string }
 	collectRequest(t, h, "POST", "/api/v1/environments/"+h.EnvID+"/nodes", collectMap{"name": name, "address": "192.0.2.77"}, nil, 201, &node)
 	c := &transport.Client{Base: h.HTTP.URL, HTTP: h.HTTP.Client(), Opts: transport.Options{NodeID: node.ID, Token: node.Token}}
-	if _, err := c.Claim(t.Context()); err != nil {
+	if _, err := c.Claim(t.Context(), nil); err != nil {
 		t.Fatal("test peer heartbeat failed")
 	}
 	return &collectionPeer{client: c, username: sampleproduct.CurrentOSUser(t), host: name, app: h.EnvID}
@@ -623,7 +623,7 @@ func TestOpsCollectStaleAndForeignPostgres(t *testing.T) {
 	}
 	collectRequest(t, h, "POST", collectURL(h), req, nil, 422, nil)
 	// A claim without the collection declaration clears the capability.
-	if _, err := p.client.Claim(t.Context()); err != nil {
+	if _, err := p.client.Claim(t.Context(), nil); err != nil {
 		t.Fatal("heartbeat failed")
 	}
 	collectRequest(t, h, "POST", collectURL(h), req, nil, 409, nil)
@@ -686,7 +686,7 @@ func (p *collectionPeer) readStatus(t *testing.T, w *agentproto.OperationWork) i
 func submitRealCollection(t *testing.T, h *sampleproduct.ClusterHarness, file string) execution.Run {
 	t.Helper()
 	req := collectMap{"hosts": h.AgentNames(), "path": file, "confirmEnvironment": h.EnvName}
-	// An online heartbeat can precede the first operations claim.
+	// A node can be listed online just before its first claim publishes capabilities.
 	key := map[string]string{httpx.IdempotencyKeyHeader: store.UID()}
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {

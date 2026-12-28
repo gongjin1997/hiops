@@ -1,16 +1,17 @@
 package agentproto
 
-// N-03: an idle claim answer lists which other kinds of work wait for the
-// node, so the agent only asks for those instead of polling every claim
-// path each round. Old servers send no list; the agent then polls all of
-// them as before. The agent still polls all of them now and then, because
-// those claims also expire stale leases.
+// 发布任务有优先权。空闲时一次返回本节点待领的工作类型。
+type ClaimReply[T any] struct {
+	Work    *T       `json:"work"`
+	Pending []string `json:"pending"`
+}
+
 const (
+	PendingOperations        = "operations"
 	PendingLifecycle         = "lifecycle"
 	PendingInstalledServices = "installed-services"
 	PendingPeerProbes        = "peer-probes"
 )
 
-// FullPollEvery is how often an idle agent polls every claim path even when
-// the server reports nothing pending for it.
+// 服务控制和连通性检查在领取时清理过期租约，需定期巡检。
 const FullPollEvery = 10

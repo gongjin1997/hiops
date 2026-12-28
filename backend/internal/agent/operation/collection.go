@@ -32,12 +32,17 @@ const (
 
 // Every Linux node announces the account it runs as. The exchange area is
 // only needed for workspace paths; registered directories work without it.
-func advertiseCollection(headers http.Header, account string) {
-	if account == "" {
-		return
+func CollectionHeaders() http.Header {
+	return collectionHeaders(collectionAccount())
+}
+
+func collectionHeaders(account string) http.Header {
+	headers := make(http.Header)
+	if account != "" {
+		headers.Set(agentproto.CollectionHeader, agentproto.CollectionVersion)
+		headers.Set(agentproto.CollectionUserHeader, account)
 	}
-	headers.Set(agentproto.CollectionHeader, agentproto.CollectionVersion)
-	headers.Set(agentproto.CollectionUserHeader, account)
+	return headers
 }
 
 func validCollectionWork(w *agentproto.OperationWork) bool {
@@ -61,8 +66,7 @@ func (a *Runner) collectScopedFile(ctx context.Context, w *agentproto.OperationW
 	if account == "" || account != w.User {
 		return errCollectionScope
 	}
-	headers := make(http.Header)
-	advertiseCollection(headers, account)
+	headers := collectionHeaders(account)
 	// Recheck the lease, requester, account and exact path before opening a file.
 	check, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()

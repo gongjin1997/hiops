@@ -8,8 +8,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/lib/pq"
 	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
+	"hiops/internal/ops/collect"
 	"hiops/internal/software"
 	"hiops/internal/store"
 	"io"
@@ -114,41 +116,40 @@ func RandomReleaseLease() (string, error) {
 	return hex.EncodeToString(value), nil
 }
 
-// idleReleasePoll answers a poll from a node that has no queued or running release
-// task without taking the environment lock (R-01): most polls find nothing, and with
-// many nodes the lock made every poll wait for the others. It reports handled=false
-// when the node has work, or when its identity is invalid, so the locked path decides.
-func (s *Service) idleReleasePoll(ctx context.Context, r *http.Request) (bool, error) {
+// 没有排队或执行中的发布时跳过环境锁。其他情况由持锁的领取流程处理。
+func (s *Service) idleReleasePoll(ctx context.Context, r *http.Request) (string, error) {
 	id, hash := AgentHeader(r)
 	if id == "" {
-		return false, nil
+		return "", nil
 	}
-	var expected string
+	var project, expected string
 	var busy bool
-	err := s.DB.QueryRowContext(ctx, `SELECT n.token_hash, EXISTS(
+	err := s.DB.QueryRowContext(ctx, `SELECT n.environment_id,n.token_hash, EXISTS(
   SELECT 1 FROM release_tasks t WHERE t.node_id=n.id AND t.status IN ('queued','running'))
-FROM node_agents n WHERE n.id=$1 AND n.disabled_at IS NULL`, id).Scan(&expected, &busy)
+FROM node_agents n WHERE n.id=$1 AND n.disabled_at IS NULL`, id).Scan(&project, &expected, &busy)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return "", nil
 	}
 	if err != nil || subtle.ConstantTimeCompare([]byte(expected), []byte(hash)) != 1 || busy {
-		return false, err
+		return "", err
 	}
 	// Recheck the same binding in the update in case it was rotated while idle.
-	return recordPoll(ctx, s.DB, r)
+	if ok, err := recordPoll(ctx, s.DB, r); err != nil || !ok {
+		return "", err
+	}
+	return project, nil
 }
 
 func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if idle, err := s.idleReleasePoll(ctx, r); err != nil {
+	if project, err := s.idleReleasePoll(ctx, r); err != nil {
 		// 节点退出时会中止空闲轮询。此处还没有领取任务。
 		if !httpx.QueryCanceled(r, err) {
 			httpx.RespondReleaseError(w, err)
 		}
 		return
-	} else if idle {
-		w.Header().Set("Cache-Control", "no-store")
-		httpx.WriteJSON(w, http.StatusOK, claimAnswer{Operations: true, Pending: s.pendingAgentWork(ctx, r)})
+	} else if project != "" {
+		s.writeClaim(w, r, project, nil)
 		return
 	}
 	tx, agent, err := s.ReleaseAgentTransaction(ctx, r)
@@ -169,48 +170,45 @@ func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	answer := claimAnswer{Work: work, Operations: work == nil}
+	s.writeClaim(w, r, agent.Project, work)
+}
+
+func (s *Service) writeClaim(w http.ResponseWriter, r *http.Request, project string, work *ReleaseWork) {
+	id, hash := AgentHeader(r)
+	collect.Observe(project, id, hash, r)
+	answer := agentproto.ClaimReply[ReleaseWork]{Work: work}
 	if work == nil {
-		answer.Pending = s.pendingAgentWork(ctx, r)
+		var err error
+		answer.Pending, err = s.pendingAgentWork(r.Context(), project, id)
+		if err != nil {
+			if !httpx.QueryCanceled(r, err) {
+				httpx.RespondReleaseError(w, err)
+			}
+			return
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.WriteJSON(w, http.StatusOK, answer)
 }
 
-type claimAnswer struct {
-	Work       *ReleaseWork `json:"work"`
-	Operations bool         `json:"operations,omitempty"`
-	// Pending lists the other kinds of work queued for the node (N-03); nil
-	// when it could not be read, so the agent polls every kind.
-	Pending *[]string `json:"pending,omitempty"`
-}
-
-// pendingAgentWork reports which other claim paths have queued work for the
-// polling node, in one statement instead of one request and transaction per
-// path. Errors only mean the list is left out.
-func (s *Service) pendingAgentWork(ctx context.Context, r *http.Request) *[]string {
-	id, _ := AgentHeader(r)
-	if id == "" {
-		return nil
+// 列表只提示有待领工作。实际领取时会在事务里重新核对节点、登记和执行权限。
+func (s *Service) pendingAgentWork(ctx context.Context, project, id string) ([]string, error) {
+	if s.OpenEnvDB == nil {
+		return nil, errors.New("节点作业环境未配置")
 	}
-	var lifecycle, installed, probes bool
-	if err := s.DB.QueryRowContext(ctx, `SELECT
- EXISTS(SELECT 1 FROM node_service_operations d WHERE d.node_id=$1 AND d.status='queued' AND d.installed_task_id IS NULL),
- EXISTS(SELECT 1 FROM node_service_operations d WHERE d.node_id=$1 AND d.status='queued' AND d.installed_task_id IS NOT NULL),
- EXISTS(SELECT 1 FROM node_peer_probes q WHERE q.source_node=$1 AND q.status='queued')`, id).Scan(&lifecycle, &installed, &probes); err != nil {
-		return nil
+	db, err := s.OpenEnvDB(ctx, project)
+	if err != nil {
+		return nil, err
 	}
-	out := []string{}
-	if lifecycle {
-		out = append(out, agentproto.PendingLifecycle)
-	}
-	if installed {
-		out = append(out, agentproto.PendingInstalledServices)
-	}
-	if probes {
-		out = append(out, agentproto.PendingPeerProbes)
-	}
-	return &out
+	var out pq.StringArray
+	err = db.QueryRowContext(ctx, `SELECT array_remove(ARRAY[
+ CASE WHEN EXISTS(SELECT 1 FROM node_service_operations WHERE node_id=$1 AND environment_id=$2 AND status='queued' AND installed_task_id IS NULL) THEN $3::text END,
+ CASE WHEN EXISTS(SELECT 1 FROM node_service_operations WHERE node_id=$1 AND environment_id=$2 AND status='queued' AND installed_task_id IS NOT NULL) THEN $4::text END,
+ CASE WHEN EXISTS(SELECT 1 FROM node_peer_probes WHERE source_node=$1 AND environment_id=$2 AND status='queued') THEN $5::text END,
+ CASE WHEN EXISTS(SELECT 1 FROM ops_job_targets t JOIN ops_jobs j ON j.id=t.job
+ WHERE t.node_id=$1 AND t.status='queued' AND j.app_id=$2 AND j.deadline>statement_timestamp()) THEN $6::text END
+ ],NULL)`, id, project, agentproto.PendingLifecycle, agentproto.PendingInstalledServices, agentproto.PendingPeerProbes, agentproto.PendingOperations).Scan(&out)
+	return out, err
 }
 
 // heartbeatReleaseAgent marks the node online without claiming work (N-02). Like a poll, it

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -25,11 +24,9 @@ import (
 
 func (a *Runner) ServeBasicOperation(ctx context.Context) error {
 	claim, cancel := context.WithTimeout(ctx, 8*time.Second)
-	headers := http.Header{
-		agentproto.ServiceCheckHeader: {agentproto.ServiceCheckVersion},
-		agentproto.FileCheckHeader:    {agentproto.FileCheckVersion},
-	}
-	advertiseCollection(headers, collectionAccount())
+	headers := CollectionHeaders()
+	headers.Set(agentproto.ServiceCheckHeader, agentproto.ServiceCheckVersion)
+	headers.Set(agentproto.FileCheckHeader, agentproto.FileCheckVersion)
 	if a.HasSignedScriptCache() {
 		headers.Set(agentproto.ScriptRegistryHeader, agentproto.ScriptRegistryVersion)
 	}

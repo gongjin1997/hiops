@@ -15,18 +15,16 @@ import (
 	"hiops/internal/agentproto"
 )
 
-// N-03: an idle agent asks for peer probes only when the claim answer lists
-// them, with a full round every agentproto.FullPollEvery polls. A server that
-// sends no list (an older server) still gets a probe claim on every round.
+// 只有队列里有作业时才请求作业接口。连通性检查还要定期回收过期租约。
 func TestAgentPollsOnlyPendingClaimPaths(t *testing.T) {
 	const rounds = 2 * agentproto.FullPollEvery
 	for _, tc := range []struct {
-		name, reply string
-		everyRound  bool
+		name, reply            string
+		everyRound, operations bool
 	}{
-		{"idle", `{"work":null,"pending":[]}`, false},
-		{"pending", fmt.Sprintf(`{"work":null,"pending":[%q]}`, agentproto.PendingPeerProbes), true},
-		{"no-list", `{"work":null}`, true},
+		{"idle", `{"work":null,"pending":[]}`, false, false},
+		{"probes", fmt.Sprintf(`{"work":null,"pending":[%q]}`, agentproto.PendingPeerProbes), true, false},
+		{"operations", fmt.Sprintf(`{"work":null,"pending":[%q]}`, agentproto.PendingOperations), false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// The next claim starts only when the previous poll (including
@@ -34,7 +32,7 @@ func TestAgentPollsOnlyPendingClaimPaths(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			var claims atomic.Int32
-			var probes [rounds + 1]atomic.Int32
+			var probes, operations [rounds + 1]atomic.Int32
 			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/agent/v1/claim":
@@ -43,6 +41,13 @@ func TestAgentPollsOnlyPendingClaimPaths(t *testing.T) {
 						return
 					}
 					_, _ = fmt.Fprint(w, tc.reply)
+					return
+				case agentproto.OperationPrefix + "claim":
+					if n := claims.Load(); n <= rounds {
+						operations[n].Add(1)
+					}
+				case agentproto.ScriptRegistryKeyPath:
+					w.WriteHeader(http.StatusNotFound)
 					return
 				case agentproto.PeerProbeClaimPath:
 					if n := claims.Load(); n <= rounds {
@@ -75,6 +80,13 @@ func TestAgentPollsOnlyPendingClaimPaths(t *testing.T) {
 				t.Fatalf("got %d claims, want %d completed rounds and the next claim", n, rounds)
 			}
 			for i := range probes {
+				var jobs int32
+				if i > 0 && tc.operations {
+					jobs = 1
+				}
+				if got := operations[i].Load(); got != jobs {
+					t.Errorf("round %d: operations=%d, want %d", i, got, jobs)
+				}
 				var want int32
 				if i > 0 && (tc.everyRound || i%agentproto.FullPollEvery == 0) {
 					want = 1

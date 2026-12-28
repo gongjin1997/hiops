@@ -9,6 +9,7 @@ import (
 	"log"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -125,49 +126,50 @@ func Run(ctx context.Context, opts Options) error {
 			}
 		}
 		lastPoll.Store(time.Now().UnixNano())
-		w, err := a.Claim(ctx)
-		if err != nil && ctx.Err() == nil {
+		reply, err := a.Claim(ctx, operation.CollectionHeaders())
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
 			failures++
 			if failures == 1 || failures%10 == 0 {
 				log.Printf("hiops-agent: 领取失败: %v", err)
 			}
+		} else if reply.Work != nil {
+			failures = 0
+			a.sw.Handle(ctx, reply.Work)
+			if _, err := os.Lstat(a.sw.PendingPath()); !errors.Is(err, fs.ErrNotExist) {
+				return errors.New(software.ActivationUnconfirmed)
+			}
 		} else {
 			failures = 0
-			// N-03: ask the other claim paths only for work the server says
-			// is waiting, with a full round now and then for stale leases.
 			idleRounds++
-			full := !a.PendingKnown || idleRounds%agentproto.FullPollEvery == 0
-			wants := func(kind string) bool { return full || a.Pending[kind] }
-			if w == nil && installedLifecycle && wants(agentproto.PendingInstalledServices) {
+			full := idleRounds%agentproto.FullPollEvery == 0
+			wants := func(kind string) bool { return full || slices.Contains(reply.Pending, kind) }
+			if installedLifecycle && wants(agentproto.PendingInstalledServices) {
 				if err := a.sw.ServeInstalledServiceOnce(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("hiops-agent: 已安装服务控制: %v", err)
 				}
 			}
-			if w == nil && localLifecycle && wants(agentproto.PendingLifecycle) {
+			if localLifecycle && wants(agentproto.PendingLifecycle) {
 				if err := a.sw.ServeLifecycleOnce(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("hiops-agent: 本地服务控制: %v", err)
 				}
 			}
-			if w == nil && len(a.peerEndpoints) > 0 && wants(agentproto.PendingPeerProbes) {
+			if len(a.peerEndpoints) > 0 && wants(agentproto.PendingPeerProbes) {
 				if err := a.servePeerProbe(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("hiops-agent: 节点连接回执: %v", err)
 				}
 			}
-			if w == nil && a.Operations {
-				if !time.Now().Before(nextScriptSync) {
-					nextScriptSync = time.Now().Add(scriptSyncInterval)
-					if err := a.op.SyncScriptRegistry(ctx); err != nil && ctx.Err() == nil {
-						log.Printf("hiops-agent: 同步脚本登记: %v", err)
-					}
-				}
-				if err := a.op.ServeBasicOperation(ctx); err != nil && ctx.Err() == nil {
-					log.Printf("hiops-agent: 基础运维作业: %v", err)
+			if !time.Now().Before(nextScriptSync) {
+				nextScriptSync = time.Now().Add(scriptSyncInterval)
+				if err := a.op.SyncScriptRegistry(ctx); err != nil && ctx.Err() == nil {
+					log.Printf("hiops-agent: 同步脚本登记: %v", err)
 				}
 			}
-			if w != nil {
-				a.sw.Handle(ctx, w)
-				if _, err := os.Lstat(a.sw.PendingPath()); !errors.Is(err, fs.ErrNotExist) {
-					return errors.New(software.ActivationUnconfirmed)
+			if slices.Contains(reply.Pending, agentproto.PendingOperations) {
+				if err := a.op.ServeBasicOperation(ctx); err != nil && ctx.Err() == nil {
+					log.Printf("hiops-agent: 基础运维作业: %v", err)
 				}
 			}
 		}

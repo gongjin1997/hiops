@@ -478,6 +478,11 @@ func TestInstalledServiceEnrollmentPolling(t *testing.T) {
 					if claims.Add(1) == 2 {
 						cancel()
 					}
+					_, _ = fmt.Fprint(w, `{"work":null,"pending":["lifecycle","installed-services"]}`)
+					return
+				case agentproto.ScriptRegistryKeyPath:
+					w.WriteHeader(http.StatusNotFound)
+					return
 				case "/agent/v1/inventory":
 				default:
 					t.Errorf("unexpected endpoint %s", r.URL.Path)

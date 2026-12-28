@@ -73,14 +73,9 @@ func (err *ResponseError) Temporary() bool {
 }
 
 type Client struct {
-	Base       string
-	Opts       Options
-	HTTP       *http.Client
-	Operations bool
-	// N-03: what the last idle claim answer said waits for this node.
-	// PendingKnown is false when the server sent no list (an older server).
-	PendingKnown bool
-	Pending      map[string]bool
+	Base string
+	Opts Options
+	HTTP *http.Client
 }
 
 func NewClient(opts Options) (*Client, error) {
@@ -163,47 +158,27 @@ func (c *Client) RequestHeaders(ctx context.Context, method, path, lease string,
 	return res, nil
 }
 
-// Heartbeat tells the server the node is online. A server without the heartbeat route
-// answers 404, which is not an error: the node is then seen only when it polls.
 func (c *Client) Heartbeat(ctx context.Context) error {
 	call, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	res, err := c.Request(call, http.MethodPost, agentproto.HeartbeatPath, "", nil)
 	if err != nil {
-		var result *ResponseError
-		if errors.As(err, &result) && result.Code == http.StatusNotFound {
-			return nil
-		}
 		return err
 	}
 	return res.Body.Close()
 }
 
-func (c *Client) Claim(ctx context.Context) (*Work, error) {
+func (c *Client) Claim(ctx context.Context, headers http.Header) (agentproto.ClaimReply[Work], error) {
+	var result agentproto.ClaimReply[Work]
 	call, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	res, err := c.Request(call, http.MethodPost, agentproto.ReleaseClaimPath, "", nil)
+	res, err := c.RequestHeaders(call, http.MethodPost, agentproto.ReleaseClaimPath, "", nil, headers)
 	if err != nil {
-		return nil, err
+		return result, err
 	}
 	defer res.Body.Close()
-	var result struct {
-		Work       *Work     `json:"work"`
-		Operations bool      `json:"operations"`
-		Pending    *[]string `json:"pending"`
-	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&result); err != nil {
-		return nil, err
-	}
-	c.Operations = result.Operations
-	c.PendingKnown = result.Pending != nil
-	c.Pending = map[string]bool{}
-	if result.Pending != nil {
-		for _, kind := range *result.Pending {
-			c.Pending[kind] = true
-		}
-	}
-	return result.Work, nil
+	err = json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&result)
+	return result, err
 }
 
 func (c *Client) Report(ctx context.Context, w *Work, status string, progress int, message string) (ReportReply, error) {

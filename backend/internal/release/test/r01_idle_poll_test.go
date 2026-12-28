@@ -158,6 +158,34 @@ func TestIdleClaimListsPendingWorkPostgres(t *testing.T) {
 	if got == nil || len(*got) != 2 || (*got)[0] != "lifecycle" || (*got)[1] != "peer-probes" {
 		t.Fatalf("queued lifecycle and probe: pending = %v", got)
 	}
+	envDB, err := srv.OpenEnvironmentDB(t.Context(), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := envDB.Exec(`INSERT INTO ops_jobs(id,app_id,name,kind,requester,fingerprint,parameters,deadline) VALUES
+ ('j','main','job','runscript','initial-admin','test','{}',now()+interval '1 minute'),
+ ('expired','main','old','runscript','initial-admin','expired','{}',now()-interval '1 minute');
+ INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status) VALUES
+ ('other','j','n03-peer','n03-peer','192.0.2.21','unused','queued'),
+ ('stale','expired','n03','n03','192.0.2.20','unused','queued')`); err != nil {
+		t.Fatal(err)
+	}
+	if got := pending(); got == nil || len(*got) != 2 {
+		t.Fatalf("unexpected job for another node or expired job: %v", got)
+	}
+	if _, err := envDB.Exec(`INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status)
+VALUES ('ready','j','n03','n03','192.0.2.20',$1,'queued')`, release.ReleaseHash([]byte(tok))); err != nil {
+		t.Fatal(err)
+	}
+	if got := pending(); got == nil || len(*got) != 3 || (*got)[2] != "operations" {
+		t.Fatalf("missing operation: %v", got)
+	}
+	if _, err := envDB.Exec("UPDATE ops_job_targets SET status='running' WHERE id='ready'"); err != nil {
+		t.Fatal(err)
+	}
+	if got := pending(); got == nil || len(*got) != 2 {
+		t.Fatal("running job still advertised")
+	}
 }
 
 // TestNodeClaimSkipsTaskNotReadyYetPostgres checks R-12: a queued task that

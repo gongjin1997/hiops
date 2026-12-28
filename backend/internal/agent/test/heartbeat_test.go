@@ -12,8 +12,21 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
+
+func TestHeartbeatRequiresRegisteredRoute(t *testing.T) {
+	api := httptest.NewServer(http.NotFoundHandler())
+	defer api.Close()
+	c, err := transport.NewClient(transport.Options{ServerURL: api.URL, NodeID: "heartbeat", Token: "sample", Root: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Heartbeat(t.Context()); err == nil {
+		t.Fatal("unavailable heartbeat accepted")
+	}
+}
 
 // TestAgentHeartbeatWhileBusy checks N-02: while one call keeps the node from polling, the
 // agent sends heartbeats, and it sends none while it polls normally.
@@ -49,7 +62,7 @@ func TestAgentHeartbeatWhileBusy(t *testing.T) {
 				return
 			}
 		}
-		_, _ = fmt.Fprint(w, `{"work":null}`)
+		_, _ = fmt.Fprint(w, `{"work":null,"pending":[]}`)
 	}))
 	defer api.Close()
 	p, err := enrollmentDirectory(filepath.Join(t.TempDir(), "enrolled"))

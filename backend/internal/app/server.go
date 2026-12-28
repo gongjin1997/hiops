@@ -378,8 +378,8 @@ func (s *Server) StackOpsService() *stackops.Service {
 
 func (s *Server) ReleaseService() *release.Service {
 	return &release.Service{
-		DB: s.DB,
-
+		DB:                  s.DB,
+		OpenEnvDB:           s.OpenEnvironmentDB,
 		Routes:              s.routes,
 		SoftwarePackageRoot: s.options.SoftwarePackageRoot,
 		CredentialKey:       s.options.Delivery.CredentialKey,

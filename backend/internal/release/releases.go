@@ -33,9 +33,9 @@ import (
 
 // Service owns catalog (nodes, configs, artifacts), releases, changes, SSE events, and host software packages.
 type Service struct {
-	DB     *sql.DB
-	Routes *httpx.RouteRegistry
-
+	DB                   *sql.DB
+	Routes               *httpx.RouteRegistry
+	OpenEnvDB            func(context.Context, string) (*sql.DB, error)
 	SoftwarePackageRoot  string
 	CredentialKey        string
 	ProjectAuth          func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)

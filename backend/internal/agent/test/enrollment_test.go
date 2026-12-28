@@ -132,7 +132,7 @@ func TestEnrollmentLostClaimAndConfirmedFirstBoot(t *testing.T) {
 			case seenAgent <- struct{}{}:
 			default:
 			}
-			fmt.Fprint(w, `{"work":null}`)
+			fmt.Fprint(w, `{"work":null,"pending":[]}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}

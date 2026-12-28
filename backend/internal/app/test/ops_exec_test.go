@@ -803,7 +803,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	endpoint := httptest.NewServer(current)
 	t.Cleanup(endpoint.Close)
 	peer := transport.Client{Base: endpoint.URL, HTTP: endpoint.Client(), Opts: transport.Options{NodeID: "p409-stg-node", Token: "tok-stg-p409"}}
-	if _, err := peer.Claim(t.Context()); err != nil {
+	if _, err := peer.Claim(t.Context(), nil); err != nil {
 		t.Fatal("staging heartbeat failed")
 	}
 	headers := http.Header{}

@@ -1428,8 +1428,8 @@ func TestNodeRuntimeReportPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if work, err := c.Claim(t.Context()); err != nil || work != nil {
-		t.Fatal(work, err)
+	if reply, err := c.Claim(t.Context(), nil); err != nil || reply.Work != nil || reply.Pending == nil {
+		t.Fatal(reply, err)
 	}
 	first := read("reported")
 	if first.ObservedAt == nil || first.Revision != revision || first.Version != "1.2.3" {

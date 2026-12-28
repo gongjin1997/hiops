@@ -173,7 +173,7 @@ func TestEnrollBinaryValidTicketFileAndPipeToMockEndpoint(t *testing.T) {
 					}
 					order = append(order, "agent-claim")
 					w.Header().Set("Content-Type", "application/json")
-					_, _ = w.Write([]byte(`{"work":null,"operations":false}`))
+					_, _ = w.Write([]byte(`{"work":null,"pending":[]}`))
 					readyOnce.Do(func() { close(claimReady) })
 				default:
 					w.WriteHeader(http.StatusNotFound)
