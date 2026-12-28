@@ -5,8 +5,6 @@ import (
 	"database/sql"
 )
 
-const bizCatalog = "cmdb_biz_group_t"
-
 func CatalogLockKey(app string) string { return "cmdb-catalog:" + app }
 
 func CatalogLock(ctx context.Context, tx *sql.Tx, app string) error {

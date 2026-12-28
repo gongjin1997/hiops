@@ -224,13 +224,15 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request, preview bool) {
 		if err != nil {
 			return err
 		}
-		filter := catalog.Where(catalog.HostKind)
-		filter.Match("appid", scope.App)
-		if len(in.HostIDs) > 0 {
-			filter.Add("id=ANY(?)", pq.Array(in.HostIDs))
+		order := "seq"
+		if !preview {
+			order += " FOR UPDATE"
 		}
-		filter.Lock = !preview
-		hosts, err := catalog.All(ctx, tx, filter, "seq")
+		ids := in.HostIDs
+		if len(ids) == 0 {
+			ids = nil
+		}
+		hosts, err := catalog.HostRows(ctx, tx, scope.App, ids, order)
 		if err != nil {
 			return err
 		}

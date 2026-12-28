@@ -15,30 +15,9 @@ func TestCMDBV1ListTopologyBuiltinAndTreeCompatPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	envID := h.EnvID
 
-	// 1. Fresh environment must expose initial idle group with name="空闲分组" while keeping objName/objId/instId/groupType.
 	var list struct {
 		Items []map[string]any `json:"items"`
 		Total int              `json:"total"`
-	}
-	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/cmdb/topology", envID), nil, http.StatusOK, &list)
-	var idleNode map[string]any
-	for _, n := range list.Items {
-		if n["objName"] == "空闲分组" {
-			idleNode = n
-			break
-		}
-	}
-	if idleNode == nil {
-		t.Fatalf("expected initial seeded idle group in topology list, got %#v", list.Items)
-	}
-	if idleNode["name"] != "空闲分组" {
-		t.Fatalf("expected initial idle group name='空闲分组', got %#v", idleNode["name"])
-	}
-	if idleNode["objId"] != "m_tenant" || idleNode["appid"] != "cmdb_system" || idleNode["instId"] == "" {
-		t.Fatalf("legacy fields not preserved on idle group: %#v", idleNode)
-	}
-	if _, hasLevel := idleNode["level"]; hasLevel && idleNode["level"] != "" {
-		t.Fatalf("idle group m_tenant should not be forced into a business level, got %#v", idleNode["level"])
 	}
 
 	// 2. Create canonical v1 business -> cluster -> module nodes plus legacy migrated/nested BizGroup tree nodes.

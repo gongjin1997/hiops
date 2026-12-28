@@ -506,7 +506,7 @@ func TestFreshInstallRowsPostgres(t *testing.T) {
 		}
 	}
 	want := []string{
-		"audit_platform_logs", "cmdb_models", "cmdb_topology_nodes",
+		"audit_platform_logs", "cmdb_models",
 		"config_master_data", "env_environments", "env_storages",
 		"iam_auth_settings", "iam_memberships", "iam_users", "schema_version",
 	}

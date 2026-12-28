@@ -14,6 +14,7 @@ import (
 	"hiops/internal/cmdb/topology"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
+	"hiops/internal/store"
 )
 
 // CMDBModelRequest 描述一个自定义资产模型。
@@ -107,7 +108,7 @@ func SeedModels(ctx context.Context, tx *sql.Tx) error {
 		model := builtins[code]
 		models = append(models, CMDBModelResult{
 			CMDBModelRequest: CMDBModelRequest{Code: code, Name: model.name, GroupName: model.group, Description: model.description},
-			Meta:             scope.Stamp(catalog.NewID(true)),
+			Meta:             scope.Stamp(store.UID()),
 		})
 	}
 	raw, err := json.Marshal(models)

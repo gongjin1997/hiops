@@ -31,7 +31,6 @@ const e03HostCanary = "SYNTHETIC_HOST_FAULT_E03"
 
 type e03HostConn struct {
 	mu                sync.Mutex
-	findMatchCalls    int
 	nameTaken         bool
 	persistErr        error
 	usageInsertErr    error
@@ -85,11 +84,7 @@ func (c *e03HostConn) QueryContext(_ context.Context, query string, _ []driver.N
 	case strings.Contains(query, "to_regclass"), strings.Contains(query, "SELECT EXISTS(SELECT 1 FROM approval_resource_requests"):
 		return &e03HostRows{values: []driver.Value{false}}, nil
 	case strings.Contains(query, "FROM cmdb_instances") && strings.Contains(query, "host_name"):
-		c.findMatchCalls++
-		if c.nameTaken && c.findMatchCalls == 1 {
-			return &e03HostRows{values: []driver.Value{[]byte(`{"id":"dup-1","appid":"app-demo","host_name":"web-01","host_innerip":"192.0.2.20"}`)}}, nil
-		}
-		return &e03HostRows{}, nil
+		return &e03HostRows{values: []driver.Value{c.nameTaken}}, nil
 	case strings.Contains(query, "FROM cmdb_instances") && strings.Contains(query, "id="):
 		return &e03HostRows{values: []driver.Value{[]byte(`{"id":"host-1","appid":"app-demo","host_name":"web-01","host_innerip":"192.0.2.20","lifecycle_status":"active"}`)}}, nil
 	case strings.Contains(query, "FROM cmdb_region_rules"):
@@ -191,7 +186,6 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 
 	// 2. A duplicate found while saving is a Chinese 409, with nothing from the database.
 	t.Run("save-managed-host-duplicate-business-error", func(t *testing.T) {
-		conn.findMatchCalls = 0
 		conn.nameTaken = true
 		t.Cleanup(func() { conn.nameTaken = false })
 		rec := doReq(http.MethodPost, "/hosts", validHostBody, "host-race-dup")
@@ -257,7 +251,6 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 		},
 	} {
 		t.Run("create-host-"+tc.name, func(t *testing.T) {
-			conn.findMatchCalls = 0
 			conn.persistErr = tc.err
 			t.Cleanup(func() { conn.persistErr = nil })
 			reqID := "host-create-" + tc.name
@@ -317,7 +310,6 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 
 	// 5. Normal POST /hosts succeeds with 201 Created.
 	t.Run("create-host-normal", func(t *testing.T) {
-		conn.findMatchCalls = 0
 		conn.persistErr = nil
 		rec := doReq(http.MethodPost, "/hosts", validHostBody, "host-create-ok")
 		if rec.Code != http.StatusCreated {

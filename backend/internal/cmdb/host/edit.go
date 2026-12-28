@@ -184,11 +184,11 @@ func (a API) create(w http.ResponseWriter, r *http.Request) {
 		if host, err = in.newHost(scope, at, lifecycle, text); err != nil {
 			return err
 		}
-		other, err := otherHost(r.Context(), tx, scope.App, *in.name, *in.address, "")
+		taken, err := hostTakenByOther(r.Context(), tx, scope.App, *in.name, *in.address, "")
 		if err != nil {
 			return err
 		}
-		if other != nil {
+		if taken {
 			return catalog.NewRejected(http.StatusConflict, hostTaken)
 		}
 		return insertHost(r.Context(), tx, scope, host)
@@ -386,11 +386,11 @@ func rename(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.D
 			return false, &fields
 		}
 	}
-	other, err := otherHost(ctx, tx, scope.App, newName, newAddress, host.Str("id"))
+	taken, err := hostTakenByOther(ctx, tx, scope.App, newName, newAddress, host.Str("id"))
 	if err != nil {
 		return false, err
 	}
-	if other != nil {
+	if taken {
 		return reject(hostTaken)
 	}
 	host["host_name"], host["host_innerip"] = newName, newAddress

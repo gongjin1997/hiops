@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"hiops/internal/store"
 )
 
 // MasterDataNode represents a normalized enterprise/region/security_domain node read
@@ -248,10 +250,7 @@ func (m MasterData) ZoneFields(zone *MasterDataNode) map[string]any {
 
 // SeedIdleMasterDataGroup runs once in the transaction that creates the environment.
 func SeedIdleMasterDataGroup(ctx context.Context, tx *sql.Tx) error {
-	id := NewID(false)
-	if err := Persist(ctx, tx, bizCatalog, Doc{"id": NewID(true), "instId": id, "objId": "m_tenant", "objName": "空闲分组", "appid": SystemApp, "type": 1, "groupType": 0}); err != nil {
-		return err
-	}
+	id := store.UID()
 	now := Stamp()
 	metaDoc := Doc{
 		"sourceId":         id,

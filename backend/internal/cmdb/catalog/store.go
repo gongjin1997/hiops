@@ -2,27 +2,14 @@ package catalog
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
+
+	"github.com/lib/pq"
 )
 
 const SystemApp = "cmdb_system"
-
-// TableForKind maps a CMDB document kind to its dedicated split table and reports whether
-// that table carries a kind discriminator column (P4-12).
-func TableForKind(kind string) (table string, hasKindCol bool) {
-	switch kind {
-	case bizCatalog:
-		return "cmdb_topology_nodes", false
-	default:
-		return "cmdb_instances", true
-	}
-}
 
 type Doc map[string]any
 
@@ -39,35 +26,18 @@ type Reader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-type Predicate struct {
-	Table      string
-	Conditions []string
-	Args       []any
-	Lock       bool // 读出来要改，锁住这些行
-}
-
-func Where(kind string) Predicate {
-	table, hasKind := TableForKind(kind)
-	if hasKind {
-		return Predicate{Table: table, Conditions: []string{"kind=$1"}, Args: []any{kind}}
+// HostRows 按应用读取主机。nil 表示全部，显式空集合不查询。order 由调用方指定固定的排序和行锁。
+func HostRows(ctx context.Context, q Reader, app string, ids []string, order string) ([]Doc, error) {
+	stmt := "SELECT payload FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2"
+	args := []any{HostKind, app}
+	if ids != nil {
+		if len(ids) == 0 {
+			return []Doc{}, nil
+		}
+		stmt += " AND id=ANY($3)"
+		args = append(args, pq.Array(ids))
 	}
-	return Predicate{Table: table, Conditions: []string{"TRUE"}, Args: nil}
-}
-func (p *Predicate) Add(expression string, value any) {
-	p.Args = append(p.Args, value)
-	p.Conditions = append(p.Conditions, strings.ReplaceAll(expression, "?", fmt.Sprintf("$%d", len(p.Args))))
-}
-func (p *Predicate) Match(key, value string) { p.Add("payload->>'"+key+"'=?", value) }
-
-func (p Predicate) SQL() string { return strings.Join(p.Conditions, " AND ") }
-
-// All 读出全部符合条件的记录，不截断。
-func All(ctx context.Context, q Reader, p Predicate, sort string) ([]Doc, error) {
-	statement := "SELECT payload FROM " + p.Table + " WHERE " + p.SQL() + " ORDER BY " + sort
-	if p.Lock {
-		statement += " FOR UPDATE"
-	}
-	rows, err := q.QueryContext(ctx, statement, p.Args...)
+	rows, err := q.QueryContext(ctx, stmt+" ORDER BY "+order, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -95,14 +65,6 @@ func ScanDocument(row interface{ Scan(...any) error }) (Doc, error) {
 	return d, err
 }
 
-func First(ctx context.Context, q Reader, p Predicate) (Doc, error) {
-	d, err := ScanDocument(q.QueryRowContext(ctx, "SELECT payload FROM "+p.Table+" WHERE "+p.SQL()+" ORDER BY seq LIMIT 1", p.Args...))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	return d, err
-}
-
 func Persist(ctx context.Context, tx *sql.Tx, kind string, d Doc) error {
 	fields := make(Doc, len(d))
 	for k, v := range d {
@@ -114,25 +76,7 @@ func Persist(ctx context.Context, tx *sql.Tx, kind string, d Doc) error {
 	if err != nil {
 		return err
 	}
-	table, hasKind := TableForKind(kind)
-	if hasKind {
-		_, err = tx.ExecContext(ctx, `INSERT INTO `+table+`(kind,id,payload) VALUES($1,$2,$3)
+	_, err = tx.ExecContext(ctx, `INSERT INTO cmdb_instances(kind,id,payload) VALUES($1,$2,$3)
 ON CONFLICT(kind,id) DO UPDATE SET payload=EXCLUDED.payload`, kind, d.Str("id"), string(payload))
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO `+table+`(id,payload) VALUES($1,$2)
-ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload`, d.Str("id"), string(payload))
 	return err
-}
-
-func NewID(compact bool) string {
-	var b [16]byte
-	rand.Read(b[:])
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	s := hex.EncodeToString(b[:])
-	if compact {
-		return s
-	}
-	return s[:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:]
 }
