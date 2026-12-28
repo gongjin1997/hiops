@@ -123,6 +123,8 @@ export interface FlowTemplateRow {
 export type FlowRunRow = WorkflowRunItem
 
 export interface FlowStepRow {
+  startedAt?: string | null
+  endedAt?: string | null
   key: string
   kind: string
   state: string
@@ -147,6 +149,7 @@ export interface FlowRunDetail {
     revision: number
     spec: FlowSpec
     createdAt: string
+    endedAt?: string | null
   }
   steps: FlowStepRow[]
   events: FlowEventRow[]

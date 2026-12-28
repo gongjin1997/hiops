@@ -127,26 +127,46 @@ func TestFlowP607RetryEventOrderBranchIsolationAndSkippedGuardPostgres(t *testin
 		Action string `json:"action"`
 		Reason string `json:"reason"`
 	}
+	type interval struct{ StartedAt, EndedAt time.Time }
+	var times map[string]interval
 	readDetail := func() (string, map[string]string, []flowEvt) {
 		var det struct {
 			Run struct {
 				State string `json:"state"`
 			} `json:"run"`
 			Steps []struct {
-				Key   string `json:"key"`
-				State string `json:"state"`
+				Key                string `json:"key"`
+				StartedAt, EndedAt time.Time
+				State              string `json:"state"`
 			} `json:"steps"`
 			Events []flowEvt `json:"events"`
 		}
 		h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+runID, nil, http.StatusOK, &det)
+		times = map[string]interval{}
 		st := map[string]string{}
 		for _, s := range det.Steps {
+			times[s.Key] = interval{s.StartedAt, s.EndedAt}
+			switch s.State {
+			case "pending", "skipped":
+				if !s.StartedAt.IsZero() || !s.EndedAt.IsZero() {
+					t.Fatalf("unstarted step contains times: %+v", s)
+				}
+			case "running", "waiting":
+				if s.StartedAt.IsZero() || !s.EndedAt.IsZero() {
+					t.Fatalf("active step timestamps: %+v", s)
+				}
+			case "failed", "succeeded":
+				if s.StartedAt.IsZero() || s.EndedAt.Before(s.StartedAt) {
+					t.Fatalf("terminal step timestamps: %+v", s)
+				}
+			}
 			st[s.Key] = s.State
 		}
 		return det.Run.State, st, det.Events
 	}
 
 	rs, st, evtsBefore := readDetail()
+	firstA, firstB := times["a1"], times["b1"]
 	if rs != "failed" || st["a1"] != "failed" || st["a2"] != "skipped" || st["b1"] != "failed" || st["b2"] != "skipped" || st["join_ab"] != "skipped" {
 		t.Fatalf("unexpected initial failure state: run=%s steps=%v", rs, st)
 	}
@@ -174,6 +194,9 @@ func TestFlowP607RetryEventOrderBranchIsolationAndSkippedGuardPostgres(t *testin
 		"key": "a1", "reason": "先修复分支 A",
 	}, http.StatusOK, nil)
 	rs, st, evtsAfterA1Retry := readDetail()
+	if times["a1"].StartedAt.Before(firstA.EndedAt) || times["b1"] != firstB {
+		t.Fatalf("retry changed wrong interval: before=%v/%v after=%v", firstA, firstB, times)
+	}
 	if rs != "running" || st["a1"] != "running" || st["a2"] != "pending" || st["b1"] != "failed" || st["b2"] != "skipped" || st["join_ab"] != "skipped" {
 		t.Fatalf("single-step retry a1 corrupted unrelated branch states: run=%s steps=%v", rs, st)
 	}

@@ -115,13 +115,16 @@ type WorkflowRunDetail struct {
 		Revision  int              `json:"revision"`
 		Spec      FlowTemplateSpec `json:"spec"`
 		CreatedAt time.Time        `json:"createdAt"`
+		EndedAt   *time.Time       `json:"endedAt"`
 	} `json:"run"`
 	Steps []struct {
-		Key       string `json:"key"`
-		Kind      string `json:"kind"`
-		State     string `json:"state"`
-		ReleaseID string `json:"releaseId"`
-		Reason    string `json:"reason"`
+		Key       string     `json:"key"`
+		Kind      string     `json:"kind"`
+		State     string     `json:"state"`
+		ReleaseID string     `json:"releaseId"`
+		Reason    string     `json:"reason"`
+		StartedAt *time.Time `json:"startedAt"`
+		EndedAt   *time.Time `json:"endedAt"`
 	} `json:"steps"`
 	Events []struct {
 		Seq    int64     `json:"seq"`
@@ -665,7 +668,7 @@ func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	run, e := store.ProjectRows(ctx, tx, `SELECT r.id,COALESCE(NULLIF(u.name,''),NULLIF(u.username,''),r.owner_id) AS owner,r.state,r.revision,COALESCE(r.execution_spec,v.spec) AS spec,r.created_at AS "createdAt" FROM flow_runs r JOIN flow_versions v ON(v.environment_id,v.template,v.revision)=(r.environment_id,r.template,r.revision) LEFT JOIN iam_users u ON u.id=r.owner_id WHERE r.environment_id=$1 AND r.id=$2`, p, id)
+	run, e := store.ProjectRows(ctx, tx, `SELECT r.id,COALESCE(NULLIF(u.name,''),NULLIF(u.username,''),r.owner_id) AS owner,r.state,r.revision,COALESCE(r.execution_spec,v.spec) AS spec,r.created_at AS "createdAt",r.ended_at AS "endedAt" FROM flow_runs r JOIN flow_versions v ON(v.environment_id,v.template,v.revision)=(r.environment_id,r.template,r.revision) LEFT JOIN iam_users u ON u.id=r.owner_id WHERE r.environment_id=$1 AND r.id=$2`, p, id)
 	if e != nil {
 		httpx.StoreError(w, e)
 		return
@@ -674,7 +677,7 @@ func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 404, "编排运行不存在")
 		return
 	}
-	steps, e := store.ProjectRows(ctx, tx, `SELECT key,kind,state,release_id AS "releaseId",reason FROM flow_steps WHERE environment_id=$1 AND run_id=$2 ORDER BY key`, p, id)
+	steps, e := store.ProjectRows(ctx, tx, `SELECT key,kind,state,release_id AS "releaseId",reason,started_at AS "startedAt",ended_at AS "endedAt" FROM flow_steps WHERE environment_id=$1 AND run_id=$2 ORDER BY key`, p, id)
 	if e != nil {
 		httpx.StoreError(w, e)
 		return
@@ -786,7 +789,7 @@ func (s *Service) flowAction(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if e == nil && in.Key != "" && len(downstreamSkipped) > 0 {
-			_, e = tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', reason=''
+			_, e = tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', reason='',started_at=NULL,ended_at=NULL
  WHERE environment_id=$1 AND run_id=$2 AND state='skipped' AND release_id IS NULL AND key=ANY($3::text[])`, p, id, pq.Array(downstreamSkipped))
 		}
 		if e == nil {
@@ -808,7 +811,7 @@ func (s *Service) flowAction(w http.ResponseWriter, r *http.Request) {
 				next = "failed"
 			}
 			var key string
-			e = tx.QueryRowContext(ctx, "UPDATE flow_steps SET state=$4,reason=$5 WHERE environment_id=$1 AND run_id=$2 AND key=$3 AND state='waiting' AND kind='checkpoint' RETURNING key", p, id, in.Key, next, in.Reason).Scan(&key)
+			e = tx.QueryRowContext(ctx, "UPDATE flow_steps SET state=$4,reason=$5,ended_at=statement_timestamp() WHERE environment_id=$1 AND run_id=$2 AND key=$3 AND state='waiting' AND kind='checkpoint' RETURNING key", p, id, in.Key, next, in.Reason).Scan(&key)
 			if errors.Is(e, sql.ErrNoRows) {
 				e = httpx.ReleaseConflict("步骤未在等待确认")
 			}
@@ -988,14 +991,14 @@ func (s *Service) retryFlowStepsTx(ctx context.Context, tx *sql.Tx, p, id, key, 
 			if derr != nil {
 				return 0, nil, derr
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE flow_steps SET state='running', release_id=$4, reason=$5 WHERE environment_id=$1 AND run_id=$2 AND key=$3`,
+			if _, err := tx.ExecContext(ctx, `UPDATE flow_steps SET state='running', release_id=$4, reason=$5,started_at=statement_timestamp(),ended_at=NULL WHERE environment_id=$1 AND run_id=$2 AND key=$3`,
 				p, id, x.key, rid, "只重试未成功的节点"); err != nil {
 				return 0, nil, err
 			}
 			restarted = append(restarted, x.key)
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', release_id=NULL, reason='' WHERE environment_id=$1 AND run_id=$2 AND key=$3`, p, id, x.key); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', release_id=NULL, reason='',started_at=NULL,ended_at=NULL WHERE environment_id=$1 AND run_id=$2 AND key=$3`, p, id, x.key); err != nil {
 			return 0, nil, err
 		}
 	}
@@ -1053,7 +1056,13 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 		return e
 	}
 	set := func(k, newState, release, reason string) error {
-		_, x := tx.ExecContext(ctx, "UPDATE flow_steps SET state=$4,release_id=COALESCE(NULLIF($5,''),release_id),reason=$6 WHERE environment_id=$1 AND run_id=$2 AND key=$3", p, id, k, newState, release, reason)
+		_, x := tx.ExecContext(ctx, `UPDATE flow_steps
+ SET state=$4, release_id=COALESCE(NULLIF($5,''),release_id), reason=$6,
+     started_at=CASE WHEN state='pending' AND $4='skipped' THEN NULL
+                     ELSE COALESCE(started_at,statement_timestamp()) END,
+     ended_at=CASE WHEN $4 IN ('succeeded','failed','skipped')
+                    AND NOT (state='pending' AND $4='skipped') THEN statement_timestamp() END
+ WHERE environment_id=$1 AND run_id=$2 AND key=$3`, p, id, k, newState, release, reason)
 		if x == nil {
 			x = flowEvent(ctx, tx, p, id, k, newState, "worker", reason)
 		}
@@ -1256,7 +1265,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 		if failed {
 			next = "failed"
 		}
-		if _, e = tx.ExecContext(ctx, "UPDATE flow_runs SET state=$3,ended_at=now() WHERE environment_id=$1 AND id=$2", p, id, next); e != nil {
+		if _, e = tx.ExecContext(ctx, "UPDATE flow_runs SET state=$3,ended_at=statement_timestamp() WHERE environment_id=$1 AND id=$2", p, id, next); e != nil {
 			return e
 		}
 		if e = flowEvent(ctx, tx, p, id, "", next, "worker", "编排已终结"); e != nil {

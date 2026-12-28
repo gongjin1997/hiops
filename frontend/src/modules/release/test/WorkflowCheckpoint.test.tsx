@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { TestShell } from '@/testing/shell'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { PHONE_QUERY } from '@/lib/compat/useMedia'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { setUnauthenticatedHandler } from '@/lib/request/client'
@@ -156,6 +157,49 @@ it.each(['', '  ', 'ab', 'é', '准', 'abc', ' 😄 ', '好'.repeat(800), 'x'.re
     expect(bytes(s)).toBe(new TextEncoder().encode(s).length)
   },
 )
+
+it('手机直接显示关联发布、操作依据和时间，查看和审批无需先展开卡片', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === PHONE_QUERY, media: query }))
+  const detail = data()
+  detail.steps[2] = {
+    ...step('scheduled', 'deploy', 'failed'),
+    releaseId: 'release-1',
+    reason: '节点核对失败',
+    startedAt: '2026-12-16T12:00:01Z',
+    endedAt: '2026-12-16T12:00:08Z',
+  }
+  detail.run.spec.steps[2].kind = 'deploy'
+  mount(() => Response.json(detail))
+  const deployment = within((await screen.findByText('scheduled')).closest('li')!)
+  expect(deployment.getByRole('link', { name: 'release-1' }).getAttribute('href')).toBe(
+    '/console/env/a/release/releases/release-1',
+  )
+  expect(deployment.getByText('应用发布')).toBeTruthy()
+  expect(deployment.getByText('节点核对失败')).toBeTruthy()
+  expect(deployment.getByText('开始时间')).toBeTruthy()
+  expect(deployment.getByText('7 秒')).toBeTruthy()
+  expect(deployment.queryByRole('button', { name: /另有/ })).toBeNull()
+  const checkpoint = within(screen.getByText('first').closest('li')!)
+  expect(checkpoint.getByRole('button', { name: L.approve })).toBeTruthy()
+  expect(checkpoint.getByRole('button', { name: L.reject })).toBeTruthy()
+})
+
+it('编排步骤展示本次开始时间和耗时，没有开始的步骤不计时', async () => {
+  const detail = data()
+  detail.steps[0] = { ...detail.steps[0], startedAt: '2026-12-16T12:00:23Z' }
+  detail.steps[3] = {
+    ...detail.steps[3],
+    startedAt: '2026-12-16T12:00:01Z',
+    endedAt: '2026-12-16T12:00:08Z',
+  }
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-16T12:01:00Z'))
+  mount(() => Response.json(detail))
+  await screen.findByText('37 秒')
+  expect(screen.getByRole('row', { name: /first/ }).textContent).toContain('37 秒')
+  expect(screen.getByRole('row', { name: /old/ }).textContent).toContain('7 秒')
+  expect(screen.getByRole('row', { name: /scheduled/ }).textContent).not.toContain('秒')
+  expect(screen.getByRole('columnheader', { name: '开始时间' })).toBeTruthy()
+})
 
 it('步骤按固定修订和原键检查，先前事件不能当作新决定', () => {
   const d = data()
@@ -329,6 +373,9 @@ it('检查点理由选填（F-13）：留空可直接通过并回读确认，提
 })
 
 it('无失败/跳过步骤时不显示重试与续跑，终止中隐藏终止按钮，32 位关联发布编号截断显示并保留完整链接', async () => {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+    width: 722,
+  } as DOMRect)
   const fullReleaseId = '3ddc83e7f1df97ec49fbb8a42f234177'
   const cleanRunning = (): FlowRunDetail => ({
     run: {
@@ -378,6 +425,11 @@ it('无失败/跳过步骤时不显示重试与续跑，终止中隐藏终止按
   // 含等待检查点操作列时总列宽不超 1280 右栏 722px，且操作列宽足够容纳“通过”“拒绝”两按钮不裁切
   const cols = Array.from(document.querySelectorAll('colgroup col')).map((el) =>
     Number.parseInt((el as HTMLElement).style.width || '0', 10),
+  )
+  expect(screen.queryByRole('columnheader', { name: '开始时间' })).toBeNull()
+  expect(screen.getByRole('columnheader', { name: '耗时' })).toBeTruthy()
+  expect(screen.getByText('deploy-a').closest('[title]')?.getAttribute('title')).toContain(
+    '应用发布',
   )
   expect(cols.at(-1)).toBeGreaterThanOrEqual(112)
   expect(cols.reduce((sum, w) => sum + (w || 160), 0)).toBeLessThanOrEqual(722)

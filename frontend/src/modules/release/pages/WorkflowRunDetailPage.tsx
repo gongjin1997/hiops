@@ -1,9 +1,11 @@
-// 编排运行详情（页面设计「编排流程」，执行详情模式）：展示各步骤状态、关联发布/变更链接与事件日志，支持逐步决定人工检查点、重试失败步骤、续跑与终止。
+// 编排运行详情（页面设计「编排流程」，执行详情模式）：展示各步骤状态、关联发布链接与事件日志，支持逐步决定人工检查点、重试失败步骤、续跑与终止。
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import { formatActorName, middleEllipsis } from '@/lib/format'
+import { usePhone } from '@/lib/compat/useMedia'
+import { WorkflowDuration } from '../WorkflowDuration'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { LogViewer } from '@/domain/Log/LogViewer'
 import { envHref, productionConfirmMeta, useRequiredEnvId } from '@/lib/env'
@@ -21,6 +23,7 @@ import {
   type Column,
   CopyText,
   DataTable,
+  TIME_WIDTH,
   EmptyState,
   ErrorState,
   ForbiddenState,
@@ -73,6 +76,7 @@ function LocatedStep({ step }: { step: string }) {
 
 function RunDetail({ access }: { access: RunAccess }) {
   const { env, id, execute: canExec } = access
+  const phone = usePhone()
   const prod = productionConfirmMeta(access.current, env)
   const confirm = useConfirm()
   const [params] = useSearchParams()
@@ -119,18 +123,45 @@ function RunDetail({ access }: { access: RunAccess }) {
   const hasRetryable = steps.some((st) => st.state === 'failed' || st.state === 'skipped')
 
   const requested = canExec && keys.length === 1 && waiting(data, keys[0]) ? keys[0] : undefined
+  const hasLink = steps.some((row) => !!row.releaseId)
+  const hasActions = canExec && steps.some((row) => waiting(data, row.key))
+  // 标识、类型、状态、耗时和说明共 544 像素。没有对应任务或操作时不占列。
+  const baseWidth = 544 + (hasLink ? 128 : 0) + (hasActions ? 112 : 0)
+  const kind = (row: FlowStepRow) => labelOf(W.stepKinds, row.kind, 'release.stepKind')
+  const releaseLink = (id: string) => {
+    const shown = middleEllipsis(id, 8, 4)
+    const link = (
+      <Link to={envHref(env, `release/releases/${enc(id)}`)}>
+        <Mono>{shown}</Mono>
+      </Link>
+    )
+    return shown !== id ? <Tooltip content={id}>{link}</Tooltip> : link
+  }
   const stepCols: Column<FlowStepRow>[] = [
     {
       key: 'k',
       title: D.stepCols.key,
       width: 112,
-      render: (_, r) => (r.key === requested ? <LocatedStep step={r.key} /> : <Mono>{r.key}</Mono>),
+      render: (_, r) => {
+        const key = r.key === requested ? <LocatedStep step={r.key} /> : <Mono>{r.key}</Mono>
+        // 卡片标题带上类型和发布链接，给状态、开始、耗时和说明留出四行。
+        return phone ? (
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="min-w-0 break-all">{key}</span>
+            <Tag>{kind(r)}</Tag>
+            {r.releaseId && releaseLink(r.releaseId)}
+          </span>
+        ) : (
+          <span title={r.key + msg.common.titleSep + kind(r)}>{key}</span>
+        )
+      },
     },
     {
       key: 'kind',
       title: D.stepCols.kind,
       width: 112,
-      render: (_, r) => <Tag>{labelOf(W.stepKinds, r.kind, 'release.stepKind')}</Tag>,
+      showFrom: baseWidth,
+      render: (_, r) => <Tag>{kind(r)}</Tag>,
     },
     {
       key: 'st',
@@ -139,21 +170,30 @@ function RunDetail({ access }: { access: RunAccess }) {
       render: (_, r) => <Status domain="workflowStep" value={r.state} />,
     },
     {
+      key: 'started',
+      title: D.stepCols.started,
+      showFrom: phone ? undefined : baseWidth + TIME_WIDTH,
+      width: TIME_WIDTH,
+      render: (_, r) => <Time value={r.startedAt} />,
+    },
+    {
+      key: 'duration',
+      title: W.runCols.duration,
+      width: 116,
+      align: 'right',
+      render: (_, r) => (
+        <WorkflowDuration
+          start={r.startedAt}
+          end={r.endedAt}
+          active={running && (r.state === 'running' || r.state === 'waiting')}
+        />
+      ),
+    },
+    {
       key: 'ref',
       title: D.stepCols.ref,
       width: 128,
-      render: (_, r) => {
-        if (r.releaseId) {
-          const shown = middleEllipsis(r.releaseId, 8, 4)
-          const link = (
-            <Link to={envHref(env, `release/releases/${enc(r.releaseId)}`)}>
-              <Mono>{shown}</Mono>
-            </Link>
-          )
-          return shown !== r.releaseId ? <Tooltip content={r.releaseId}>{link}</Tooltip> : link
-        }
-        return msg.common.empty
-      },
+      render: (_, r) => (r.releaseId ? releaseLink(r.releaseId) : msg.common.empty),
     },
     {
       key: 'reason',
@@ -164,7 +204,7 @@ function RunDetail({ access }: { access: RunAccess }) {
     },
   ]
 
-  if (canExec && steps.some((row) => waiting(data, row.key))) {
+  if (hasActions) {
     stepCols.push({
       key: 'actions',
       width: 112,
@@ -190,7 +230,7 @@ function RunDetail({ access }: { access: RunAccess }) {
               </Button>
             ))}
           </div>
-        ) : (
+        ) : phone ? null : (
           msg.common.empty
         ),
     })
@@ -208,6 +248,12 @@ function RunDetail({ access }: { access: RunAccess }) {
               { label: D.facts.revision, value: <Mono>v{run.revision}</Mono> },
               { label: D.facts.owner, value: <Person name={formatActorName(run.owner)} /> },
               { label: D.facts.createdAt, value: <Time value={run.createdAt} /> },
+              {
+                label: W.runCols.duration,
+                value: (
+                  <WorkflowDuration start={run.createdAt} end={run.endedAt} active={running} />
+                ),
+              },
             ]}
           />
         }
@@ -266,7 +312,12 @@ function RunDetail({ access }: { access: RunAccess }) {
               <DataTable<FlowStepRow>
                 variant="inset"
                 noFoot
-                columns={stepCols}
+                columns={stepCols.filter((c) => {
+                  if (c.key === 'ref') return hasLink && !phone
+                  if (c.key === 'kind') return !phone
+                  return true
+                })}
+                flexMinWidth={112}
                 data={steps}
                 rowKey={(r) => r.key}
                 query={LOADED}

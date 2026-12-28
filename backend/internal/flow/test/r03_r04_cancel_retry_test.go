@@ -148,4 +148,13 @@ func TestFlowCancelStopsReleaseAndRetryOnlyFailedNodesPostgres(t *testing.T) {
 	if rs, ss, _ := state(run); rs != "cancelled" || ss != "skipped" {
 		t.Fatalf("after cancel: run=%s step=%s, want cancelled/skipped", rs, ss)
 	}
+	// A step cancelled after dispatch has elapsed time, unlike a branch
+	// skipped before dispatch. The last step must end before its run.
+	var ordered bool
+	if err := h.DB.QueryRowContext(ctx, `SELECT coalesce(
+ r.created_at<=s.started_at AND s.started_at<=s.ended_at AND s.ended_at<=r.ended_at, false)
+ FROM flow_runs r JOIN flow_steps s ON (s.environment_id,s.run_id)=(r.environment_id,r.id)
+ WHERE r.environment_id=$1 AND r.id=$2 AND s.key='d1'`, h.EnvID, run).Scan(&ordered); err != nil || !ordered {
+		t.Fatalf("dispatched step lost its timing on cancellation: ordered=%v err=%v", ordered, err)
+	}
 }

@@ -49,6 +49,8 @@ CREATE TABLE flow_steps (
  kind text NOT NULL,
  state text NOT NULL CHECK (state IN ('pending','waiting','running','succeeded','failed','skipped')),
  release_id text UNIQUE REFERENCES release_records,
+ started_at timestamptz,
+ ended_at timestamptz,
  reason text NOT NULL DEFAULT '',
  PRIMARY KEY (environment_id, run_id, key),
  FOREIGN KEY (environment_id, release_id) REFERENCES release_records(environment_id, id),
@@ -64,7 +66,7 @@ CREATE TABLE flow_events (
  action text NOT NULL,
  actor text NOT NULL,
  reason text NOT NULL,
- at timestamptz NOT NULL DEFAULT now(),
+ at timestamptz NOT NULL DEFAULT statement_timestamp(),
  FOREIGN KEY (environment_id, run_id) REFERENCES flow_runs
 );
 CREATE INDEX ON flow_events (environment_id, run_id, seq);

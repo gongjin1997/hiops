@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"testing"
+	"time"
 
 	"hiops/internal/store"
 	"hiops/internal/testkit"
@@ -183,6 +184,7 @@ func TestFlowP703OwnerDisplayNameAndAuditDetailsPostgres(t *testing.T) {
 			Revision int    `json:"revision"`
 			State    string `json:"state"`
 		} `json:"run"`
+		Steps  []struct{ StartedAt, EndedAt time.Time }
 		Events []struct {
 			Step   string `json:"step"`
 			Action string `json:"action"`
@@ -191,6 +193,9 @@ func TestFlowP703OwnerDisplayNameAndAuditDetailsPostgres(t *testing.T) {
 		} `json:"events"`
 	}
 	doAs(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+runApprove.ID, nil, nil, http.StatusOK, &det)
+	if len(det.Steps) != 1 || det.Steps[0].StartedAt.IsZero() || det.Steps[0].EndedAt.Before(det.Steps[0].StartedAt) {
+		t.Fatalf("checkpoint interval: %+v", det.Steps)
+	}
 	if det.Run.Owner != opDisplayName || det.Run.Revision != 1 || det.Run.State != "succeeded" {
 		t.Fatalf("readFlow run mismatch: %+v", det.Run)
 	}

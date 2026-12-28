@@ -5,6 +5,7 @@ import { useNavigate } from '@/lib/router'
 import { Plus, Trash2 } from 'lucide-react'
 import { msg } from '@/i18n'
 import { formatActorName } from '@/lib/format'
+import { WorkflowDuration } from '../WorkflowDuration'
 import { useQueryClient } from '@tanstack/react-query'
 import { useMe, useNavigation, usePermissions } from '@/lib/auth'
 import { isApiError, type FieldError } from '@/lib/request/errors'
@@ -49,7 +50,6 @@ import {
   Button,
   type Column,
   DataTable,
-  Duration,
   Field,
   Drawer,
   FormDrawer,
@@ -165,14 +165,13 @@ function WorkflowHistory({ session, template }: { session: Session; template: st
       key: 'dur',
       title: W.runCols.duration,
       width: 120,
-      render: (_, r) =>
-        r.endedAt ? (
-          <Duration seconds={(Date.parse(r.endedAt) - Date.parse(r.createdAt)) / 1000} />
-        ) : r.state === 'running' || r.state === 'cancelling' ? (
-          <Duration since={r.createdAt} />
-        ) : (
-          msg.common.empty
-        ),
+      render: (_, r) => (
+        <WorkflowDuration
+          start={r.createdAt}
+          end={r.endedAt}
+          active={r.state === 'running' || r.state === 'cancelling'}
+        />
+      ),
     },
   ]
 
