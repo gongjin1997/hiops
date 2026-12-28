@@ -169,24 +169,27 @@ type UnifiedRouterView struct {
 
 // UnifiedCallView represents a sanitized gateway call record from gateway_calls.
 type UnifiedCallView struct {
-	ID              string     `json:"id"`
-	RuleID          string     `json:"ruleId"`
-	RuleName        string     `json:"name,omitempty"`
-	CallerType      string     `json:"callerType"`
-	CallerID        string     `json:"callerId"`
-	AppID           string     `json:"appId,omitempty"`
-	Method          string     `json:"method"`
-	RequestPath     string     `json:"requestPath,omitempty"`
-	Status          *int       `json:"status,omitempty"`
-	UpstreamStatus  *int       `json:"upstreamStatus,omitempty"`
-	ElapsedMs       *int64     `json:"elapsedMs,omitempty"`
-	Outcome         string     `json:"outcome,omitempty"`
-	ResponseInfo    *string    `json:"responseInfo,omitempty"`
-	LimitUnit       *string    `json:"limitUnit,omitempty"`
-	ConfiguredLimit *int64     `json:"configuredLimit,omitempty"`
-	ObservedLimit   *int64     `json:"observedLimit,omitempty"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	EndedAt         *time.Time `json:"endedAt,omitempty"`
+	ID             string     `json:"id"`
+	RuleID         string     `json:"ruleId"`
+	RuleName       string     `json:"name,omitempty"`
+	CallerType     string     `json:"callerType"`
+	CallerID       string     `json:"callerId"`
+	AppID          string     `json:"appId,omitempty"`
+	Method         string     `json:"method"`
+	RequestPath    string     `json:"requestPath,omitempty"`
+	Status         *int       `json:"status,omitempty"`
+	UpstreamStatus *int       `json:"upstreamStatus,omitempty"`
+	ElapsedMs      *int64     `json:"elapsedMs,omitempty"`
+	Outcome        string     `json:"outcome,omitempty"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	EndedAt        *time.Time `json:"endedAt,omitempty"`
+}
+
+type GatewayCallPage struct {
+	Items []UnifiedCallView `json:"items" required:"true"`
+	Total int               `json:"total" required:"true"`
+	Limit int               `json:"limit" required:"true"`
+	Next  string            `json:"next,omitempty"`
 }
 
 // RuleAuthInput 是一次完整授权变更。清空授权须明确传入空数组。
@@ -253,8 +256,8 @@ func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/routers/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "删除环境接口路由"}, s.deleteRouterAPI)
 
 	// Unified calls
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/calls", Permission: perm.PermGatewayCallRead, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "按条件查询接口调用记录"}, s.listCallsAPI)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/calls/{id}", Permission: perm.PermGatewayCallRead, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "按编号查看接口调用记录"}, s.getCallAPI)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/calls", Permission: perm.PermGatewayCallRead, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "按条件查询接口调用记录", Response: GatewayCallPage{}}, s.listCallsAPI)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/calls/{id}", Permission: perm.PermGatewayCallRead, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "按编号查看接口调用记录", Response: UnifiedCallView{}}, s.getCallAPI)
 
 	// Unified invoke
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/invoke/{rule}", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "使用 GET 调用环境接口"}, s.gatewayInvoke)
@@ -296,13 +299,9 @@ WHERE rule_kind='api'`+where, args...)
 
 func scanUnifiedCalls(ctx context.Context, db database, where string, args ...any) ([]UnifiedCallView, error) {
 	rows, err := db.QueryContext(ctx, `
-SELECT c.id, c.rule_id,
- COALESCE(NULLIF(c.rule_name,''), NULLIF(r.name,''), NULLIF(r.description,''), c.rule_id) AS rule_name,
- c.caller_type, c.caller_id, c.app_id, c.method, c.request_path,
- c.status, c.upstream_status, c.elapsed_ms, c.outcome, c.response_info,
- c.limit_unit, c.configured_limit, c.observed_limit, c.created_at, c.ended_at
+SELECT c.id, c.rule_id, c.rule_name, c.caller_type, c.caller_id, c.app_id, c.method, c.request_path,
+ c.status, c.upstream_status, c.elapsed_ms, c.outcome, c.created_at, c.ended_at
 FROM gateway_calls c
-LEFT JOIN gateway_rules r ON r.id = c.rule_id AND r.rule_kind = 'api'
 WHERE true`+where, args...)
 	if err != nil {
 		return nil, err
@@ -313,12 +312,11 @@ WHERE true`+where, args...)
 		var c UnifiedCallView
 		if err := rows.Scan(
 			&c.ID, &c.RuleID, &c.RuleName, &c.CallerType, &c.CallerID, &c.AppID, &c.Method, &c.RequestPath,
-			&c.Status, &c.UpstreamStatus, &c.ElapsedMs, &c.Outcome, &c.ResponseInfo,
-			&c.LimitUnit, &c.ConfiguredLimit, &c.ObservedLimit, &c.CreatedAt, &c.EndedAt,
+			&c.Status, &c.UpstreamStatus, &c.ElapsedMs, &c.Outcome, &c.CreatedAt, &c.EndedAt,
 		); err != nil {
 			return nil, err
 		}
-		c.sanitizeSummary()
+		c.sanitizePath()
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -1094,9 +1092,14 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	for _, key := range []string{"ruleId", "caller", "outcome", "status", "from", "to", "limit", "offset", "before"} {
-		vals := q[key]
-		if len(vals) > 1 || (len(vals) == 1 && (!utf8.ValidString(vals[0]) || strings.ContainsRune(vals[0], 0))) {
+	for key, vals := range q {
+		switch key {
+		case "ruleId", "caller", "outcome", "status", "from", "to", "limit", "before":
+		default:
+			httpx.Fail(w, http.StatusBadRequest, "调用记录查询参数无效")
+			return
+		}
+		if len(vals) != 1 || !utf8.ValidString(vals[0]) || strings.ContainsRune(vals[0], 0) {
 			if key == "before" {
 				httpx.Fail(w, http.StatusBadRequest, "调用记录游标无效")
 			} else {
@@ -1112,9 +1115,8 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 		preds = append(preds, fmt.Sprintf("c.rule_id = $%d", len(args)))
 	}
 	if v := strings.TrimSpace(q.Get("caller")); v != "" {
-		args = append(args, "%"+v+"%")
-		n := len(args)
-		preds = append(preds, fmt.Sprintf("(c.caller_id ILIKE $%d OR c.app_id ILIKE $%d)", n, n))
+		args = append(args, v)
+		preds = append(preds, fmt.Sprintf("(strpos(lower(c.caller_id), lower($%[1]d))>0 OR strpos(lower(c.app_id), lower($%[1]d))>0)", len(args)))
 	}
 	if v := strings.TrimSpace(q.Get("outcome")); v != "" {
 		args = append(args, v)
@@ -1152,15 +1154,6 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = min(v, 500)
 	}
-	offset := 0
-	if q.Has("offset") {
-		v, convErr := strconv.Atoi(strings.TrimSpace(q.Get("offset")))
-		if convErr != nil || v < 0 {
-			httpx.Fail(w, http.StatusBadRequest, "偏移量参数无效")
-			return
-		}
-		offset = v
-	}
 	where := ""
 	if len(preds) > 0 {
 		where = " AND " + strings.Join(preds, " AND ")
@@ -1168,7 +1161,7 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 	var cursor callCursor
 	before := q.Get("before")
 	if q.Has("before") {
-		if before == "" || q.Has("offset") || len(before) > 4096 || httpx.DecodeCursor(before, &cursor) != nil ||
+		if before == "" || len(before) > 4096 || httpx.DecodeCursor(before, &cursor) != nil ||
 			!validGatewayPathID(cursor.ID) || cursor.At.IsZero() || cursor.Total <= 0 ||
 			cursor.encode(p, actor, where, args) != before {
 			httpx.Fail(w, http.StatusBadRequest, "调用记录游标无效")
@@ -1194,9 +1187,9 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 			query += fmt.Sprintf(" AND (c.created_at,c.id)<($%d,$%d)", len(params)+1, len(params)+2)
 			params = append(params, cursor.At, cursor.ID)
 		}
-		query += fmt.Sprintf(" ORDER BY c.created_at DESC, c.id DESC LIMIT $%d OFFSET $%d", len(params)+1, len(params)+2)
+		query += fmt.Sprintf(" ORDER BY c.created_at DESC, c.id DESC LIMIT $%d", len(params)+1)
 		var err error
-		items, err = scanUnifiedCalls(ctx, tx, query, append(params, limit+1, offset)...)
+		items, err = scanUnifiedCalls(ctx, tx, query, append(params, limit+1)...)
 		return err
 	})
 	if errors.Is(e, ErrEnvNotInitialized) {
@@ -1206,14 +1199,14 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
-	resp := map[string]any{"total": total, "limit": limit, "offset": offset}
+	resp := GatewayCallPage{Total: total, Limit: limit}
 	if len(items) > limit {
 		items = items[:limit]
 		last := items[limit-1]
 		next := callCursor{At: last.CreatedAt.UTC(), ID: last.ID, Total: total}
-		resp["next"] = next.encode(p, actor, where, args)
+		resp.Next = next.encode(p, actor, where, args)
 	}
-	resp["items"] = items
+	resp.Items = items
 	w.Header().Set("Cache-Control", "private, no-store")
 	httpx.WriteJSON(w, 200, resp)
 }
@@ -1487,9 +1480,8 @@ SET ended_at = statement_timestamp(),
     status = $2,
     upstream_status = NULLIF($3, 0),
     elapsed_ms = greatest(0, extract(epoch from statement_timestamp() - created_at) * 1000)::bigint,
-    outcome = $4,
-    response_info = $5
-WHERE id = $1 AND ended_at IS NULL`, callID, code, up, statusText, "HTTP "+strconv.Itoa(code))
+    outcome = $4
+WHERE id = $1 AND ended_at IS NULL`, callID, code, up, statusText)
 		if err != nil {
 			return err
 		}

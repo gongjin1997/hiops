@@ -1,5 +1,5 @@
 // 调用记录（页面设计「调用记录」，列表模式）：按时间倒序列出对外接口与试调请求，游标翻页（DESIGN.md「分页」）；敏感字段已脱敏。
-// 详情按地址里的编号读取（api/calls/{id}）：刷新、分享、从试调结果点过来都能打开同一条，只读抽屉查看响应摘要。
+// 详情按地址里的编号读取（api/calls/{id}）：刷新、分享、从试调结果点过来都能打开同一条，在只读抽屉核对转发状态和上游状态。
 import { useId, useMemo } from 'react'
 import { hueOf } from '@/lib/kind'
 import { useLocation, useParams } from '@/lib/router'
@@ -7,7 +7,6 @@ import { useLocation, useParams } from '@/lib/router'
 import { msg } from '@/i18n'
 import M from '../gatewayMessages.json'
 import { useMe, useNavigation, useSiteTimezone } from '@/lib/auth'
-import { CodeViewer } from '@/domain/Code/Code'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { useCursorPager, useListState, useWindowQuery } from '@/lib/list'
 import { labelOf } from '@/lib/status'
@@ -27,7 +26,6 @@ import {
   Mono,
   NameLink,
   Notice,
-  SectionTitle,
   Status,
   Tag,
   Time,
@@ -124,10 +122,6 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
       })),
     [readRules, rules.data, rules.error],
   )
-  const ruleNameMap = useMemo(
-    () => new Map(ruleOptions.map((o) => [o.value, o.label])),
-    [ruleOptions],
-  )
 
   // 详情抽屉盖在列表上（DESIGN.md「弹出层」）：从列表点开的关闭时退回那一条历史，直接打开的地址关闭时换成列表地址
   const listPath = envHref(env, 'api/calls')
@@ -147,9 +141,7 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
       key: 'rule',
       title: C.cols.rule,
       render: (_, r) => (
-        <NameLink onClick={() => openCall(r)}>
-          {r.name || ruleNameMap.get(r.ruleId) || r.ruleId || r.id}
-        </NameLink>
+        <NameLink onClick={() => openCall(r)}>{r.name || r.ruleId || r.id}</NameLink>
       ),
     },
     {
@@ -269,22 +261,14 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
         }}
       />
       <FormDrawer open={!!id} title={C.drawerTitle} onClose={close} onSubmit={close} readOnly>
-        {id && <CallDetail key={`${env}/${id}`} env={env} id={id} ruleNames={ruleNameMap} />}
+        {id && <CallDetail key={`${env}/${id}`} env={env} id={id} />}
       </FormDrawer>
     </>
   )
 }
 
 /** 只显示地址里这个编号的记录：换了编号或环境，迟到的旧响应不会显示出来。 */
-function CallDetail({
-  env,
-  id,
-  ruleNames,
-}: {
-  env: string
-  id: string
-  ruleNames: Map<string, string>
-}) {
+function CallDetail({ env, id }: { env: string; id: string }) {
   const query = useGatewayCall(env, id)
   const call = query.data?.id === id ? query.data : undefined
   if (query.error) {
@@ -307,68 +291,46 @@ function CallDetail({
     )
   if (!call) return <Loading rows={6} />
   return (
-    <div className="flex flex-col gap-6">
-      <DescriptionList
-        columns={2}
-        items={[
-          { label: C.callId, value: <CopyText value={call.id} />, span: 2 },
-          { label: C.cols.time, value: <Time value={call.createdAt} /> },
-          {
-            label: C.cols.rule,
-            value: call.name || ruleNames.get(call.ruleId) || msg.common.empty,
-          },
-          { label: C.callerType, value: labelOf(C.callerTypes, call.callerType, 'api.callerType') },
-          {
-            label: C.cols.caller,
-            value: <Mono>{call.appId || call.callerId || msg.common.empty}</Mono>,
-          },
-          call.callerId &&
-          call.appId &&
-          (call.callerType === 'user' || call.callerType === 'personal_token')
-            ? { label: M.accountId, value: <CopyText value={call.callerId} />, span: 2 }
-            : undefined,
-          { label: C.cols.method, value: <Mono>{call.method}</Mono> },
-          { label: C.requestPath, value: <Mono>{call.requestPath || msg.common.empty}</Mono> },
-          {
-            label: C.cols.status,
-            value: call.status !== undefined ? <Mono>{call.status}</Mono> : msg.common.empty,
-          },
-          {
-            label: C.upstreamStatus,
-            value:
-              call.upstreamStatus !== undefined ? (
-                <Mono>{call.upstreamStatus}</Mono>
-              ) : (
-                msg.common.empty
-              ),
-          },
-          {
-            label: C.cols.elapsed,
-            value: call.elapsedMs !== undefined ? C.ms(call.elapsedMs) : msg.common.empty,
-          },
-          { label: C.cols.outcome, value: <Status domain="gatewayCall" value={call.outcome} /> },
-        ]}
-      />
-      {call.limitUnit && (
-        <DescriptionList
-          columns={2}
-          items={[
-            {
-              label: C.limitInfo,
-              value: `${call.limitUnit}: ${call.observedLimit ?? 0} / ${call.configuredLimit ?? 0}`,
-            },
-          ]}
-        />
-      )}
-      <div className="flex flex-col gap-3">
-        <SectionTitle>{C.responseInfo}</SectionTitle>
-        <CodeViewer
-          value={call.responseInfo || msg.common.empty}
-          language="text"
-          ariaLabel={C.responseInfo}
-          minHeight={140}
-        />
-      </div>
-    </div>
+    <DescriptionList
+      columns={2}
+      items={[
+        { label: C.callId, value: <CopyText value={call.id} />, span: 2 },
+        { label: C.cols.time, value: <Time value={call.createdAt} /> },
+        {
+          label: C.cols.rule,
+          value: call.name || call.ruleId || msg.common.empty,
+        },
+        { label: C.callerType, value: labelOf(C.callerTypes, call.callerType, 'api.callerType') },
+        {
+          label: C.cols.caller,
+          value: <Mono>{call.appId || call.callerId || msg.common.empty}</Mono>,
+        },
+        call.callerId &&
+        call.appId &&
+        (call.callerType === 'user' || call.callerType === 'personal_token')
+          ? { label: M.accountId, value: <CopyText value={call.callerId} />, span: 2 }
+          : undefined,
+        { label: C.cols.method, value: <Mono>{call.method}</Mono> },
+        { label: C.requestPath, value: <Mono>{call.requestPath || msg.common.empty}</Mono> },
+        {
+          label: C.cols.status,
+          value: call.status !== undefined ? <Mono>HTTP {call.status}</Mono> : msg.common.empty,
+        },
+        {
+          label: C.upstreamStatus,
+          value:
+            call.upstreamStatus !== undefined ? (
+              <Mono>{call.upstreamStatus}</Mono>
+            ) : (
+              msg.common.empty
+            ),
+        },
+        {
+          label: C.cols.elapsed,
+          value: call.elapsedMs !== undefined ? C.ms(call.elapsedMs) : msg.common.empty,
+        },
+        { label: C.cols.outcome, value: <Status domain="gatewayCall" value={call.outcome} /> },
+      ]}
+    />
   )
 }

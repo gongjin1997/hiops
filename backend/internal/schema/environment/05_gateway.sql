@@ -84,14 +84,9 @@ CREATE TABLE gateway_calls (
  upstream_status integer,
  elapsed_ms bigint,
  outcome text NOT NULL DEFAULT '',
- response_info text,
- limit_unit text,
- configured_limit bigint,
- observed_limit bigint,
  created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
  ended_at timestamptz,
- CHECK ((ended_at IS NULL) = (status IS NULL)),
- CHECK ((limit_unit IS NULL AND configured_limit IS NULL AND observed_limit IS NULL) OR (limit_unit IN ('MINUTES','HOURS','DAYS') AND configured_limit IS NOT NULL AND observed_limit IS NOT NULL))
+ CHECK ((ended_at IS NULL) = (status IS NULL))
 );
 CREATE INDEX ON gateway_calls (caller_id, created_at DESC);
 CREATE INDEX ON gateway_calls (created_at DESC, id DESC);

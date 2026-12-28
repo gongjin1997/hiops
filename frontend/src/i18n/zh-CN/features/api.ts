@@ -119,7 +119,7 @@ export const apiMsg = {
       avgElapsed: '平均耗时',
       noElapsed: '没有耗时记录',
       noResult: (n: string) => `其中 ${n} 次没有结果`,
-      samples: (n: string) => `按 ${n} 次有耗时的调用计算`,
+      samples: (n: string) => `耗时样本 ${n} 次`,
       daily: '每日调用',
       dailyElapsed: '每日平均耗时',
       zone: (zone: string) => `按现场时区 ${zone} 分日`,
@@ -245,8 +245,6 @@ export const apiMsg = {
       user: '用户',
       personal_token: '访问令牌',
     } as Record<string, string>,
-    limitInfo: '流控触发详情',
-    responseInfo: '响应摘要（已脱敏，只读）',
     ms: (n: number) => `${n} ms`,
   },
 }

@@ -3,7 +3,6 @@ package gateway
 import (
 	"encoding/json"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 
@@ -30,14 +29,7 @@ func (c callCursor) encode(project string, actor httpx.Actor, where string, args
 	return httpx.EncodeCursor(c)
 }
 
-var httpCallSummary = regexp.MustCompile(`^HTTP [1-5][0-9]{2}$`)
-
-// Migrated previews can contain full URLs and free-form response bodies.
-// Only expose a path and the same HTTP summary produced by both dispatchers.
-func (c *UnifiedCallView) sanitizeSummary() {
-	if c.ResponseInfo != nil && *c.ResponseInfo != "" && !httpCallSummary.MatchString(*c.ResponseInfo) {
-		*c.ResponseInfo = "******"
-	}
+func (c *UnifiedCallView) sanitizePath() {
 	if c.RequestPath == "" {
 		return
 	}

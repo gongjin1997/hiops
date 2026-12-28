@@ -791,8 +791,8 @@ func TestGatewayRulesAndQuota(t *testing.T) {
 	e = envDB.QueryRow(`SELECT count(*),
  count(*) FILTER (WHERE caller_id='initial-admin' AND ended_at>=created_at
   AND elapsed_ms=(extract(epoch FROM ended_at-created_at)*1000)::bigint),
- count(*) FILTER (WHERE rule_id=$1 AND request_path='/health' AND status=200 AND upstream_status=200 AND outcome='success' AND response_info='HTTP 200'),
- count(*) FILTER (WHERE request_path='/redirect' AND status=502 AND upstream_status=302 AND outcome='fail' AND response_info='HTTP 502'),
+ count(*) FILTER (WHERE rule_id=$1 AND request_path='/health' AND status=200 AND upstream_status=200 AND outcome='success'),
+ count(*) FILTER (WHERE request_path='/redirect' AND status=502 AND upstream_status=302 AND outcome='fail'),
  (SELECT count(*) FROM gateway_rules WHERE rule_kind='api')
 FROM gateway_calls`, id).Scan(&count, &completed, &ok, &failed, &rules)
 	if e != nil || count != 2 || completed != 2 || ok != 1 || failed != 1 || rules != 2 {
@@ -867,7 +867,7 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed := identityRequest(t, h, "GET", gatewayPath(blue)+"/invoke/"+blueRule.ID, nil, admin, 500, nil).Header().Get("X-Relay-Call")
-	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.gateway_calls WHERE id=$1 AND environment_id=$2 AND ended_at IS NULL AND status IS NULL AND upstream_status IS NULL AND elapsed_ms IS NULL AND response_info IS NULL AND outcome='')`, failed, blue).Scan(&isolated)
+	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.gateway_calls WHERE id=$1 AND environment_id=$2 AND ended_at IS NULL AND status IS NULL AND upstream_status IS NULL AND elapsed_ms IS NULL AND outcome='')`, failed, blue).Scan(&isolated)
 	if err != nil || !isolated {
 		t.Fatalf("gateway completion was partly committed: %v", err)
 	}

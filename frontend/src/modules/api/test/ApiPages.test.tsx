@@ -291,7 +291,7 @@ it('换时段：选“近 30 天”后按新起点重读并写进地址；平均
   await screen.findByText('没有耗时记录')
   fireEvent.mouseDown(screen.getByRole('combobox', { name: '时间' }))
   fireEvent.click((await screen.findAllByText('近 30 天')).at(-1)!)
-  expect(await screen.findByText('按 9 次有耗时的调用计算')).toBeTruthy()
+  expect(await screen.findByText('耗时样本 9 次')).toBeTruthy()
   expect(router.state.location.search).toBe('?range=30d')
   expect(monitorCalls(requests).map((u) => u.searchParams.get('from'))).toEqual([
     '2026-12-10T04:00:00.000Z',
@@ -319,7 +319,7 @@ it('地址里的自定义时段原样传给接口，日期按现场时区补齐'
       trend: [{ day: '2026-12-03', ...metrics(1, 1, 0, 12, 1) }],
     }),
   )
-  await screen.findByText('按 1 次有耗时的调用计算')
+  await screen.findByText('耗时样本 1 次')
   const [first] = monitorCalls(requests)
   expect([first.searchParams.get('from'), first.searchParams.get('to')]).toEqual([from, to])
   expect(rows('每日调用').map((r) => r[0])).toEqual(['2026-12-02', '2026-12-03'])
@@ -359,15 +359,14 @@ const call = (id: string, extra: Record<string, unknown> = {}) => ({
   status: 200,
   elapsedMs: 12,
   outcome: 'success',
-  responseInfo: 'HTTP 200',
   createdAt: '2026-12-17T03:00:00Z',
   ...extra,
 })
 const listed = (...items: ReturnType<typeof call>[]) =>
-  Response.json({ items, total: items.length, limit: 50, offset: 0 })
+  Response.json({ items, total: items.length, limit: 50 })
 const missing = () =>
   Response.json({ error: { code: 'NOT_FOUND', message: '调用记录不存在' } }, { status: 404 })
-const summary = () => screen.getByLabelText('响应摘要（已脱敏，只读）').textContent
+const summary = () => within(screen.getByRole('dialog')).getByText(/^HTTP [0-9]{3}$/).textContent
 const opened =
   (env = 'a') =>
   (url: URL) =>
@@ -381,7 +380,6 @@ it('直接打开 calls/{id}（刷新、分享、从试调结果点来）：按�
             status: 502,
             upstreamStatus: 504,
             outcome: 'error',
-            responseInfo: 'HTTP 502',
           }),
         )
       : listed(call('c1')),
@@ -397,7 +395,7 @@ it('点行打开详情，关闭回到列表并保留筛选；浏览器返回也�
   const { router } = mount('calls?outcome=success', (url) => {
     const id = opened()(url)
     return id
-      ? Response.json(call(id, { responseInfo: `HTTP 20${id.slice(-1)}` }))
+      ? Response.json(call(id, { status: 200 + Number(id.slice(-1)) }))
       : listed(call('c1'), call('c2', { name: '库存查询' }))
   })
   const detail = async (name: string) =>
@@ -423,16 +421,14 @@ it('编号不存在时提示不存在，不显示别的记录', async () => {
   mount('calls/nope', (url) => (opened()(url) ? missing() : listed(call('c1'))))
   expect(await screen.findByText('当前环境里没有编号为 nope 的调用记录。')).toBeTruthy()
   expect(within(screen.getByRole('dialog')).queryByText('c1')).toBeNull()
-  expect(screen.queryByLabelText('响应摘要（已脱敏，只读）')).toBeNull()
+  expect(screen.queryByText(/^HTTP [0-9]{3}$/)).toBeNull()
 })
 
 it('换环境：按新环境读同一个编号，读不到就提示不存在，不留旧环境的记录', async () => {
   const { router, requests } = mount('calls/c1', (url) => {
     if (opened('b')(url)) return missing()
     if (url.pathname.startsWith('/api/v1/environments/b/')) return listed()
-    return opened()(url)
-      ? Response.json(call('c1', { responseInfo: 'HTTP 201' }))
-      : listed(call('c1'))
+    return opened()(url) ? Response.json(call('c1', { status: 201 })) : listed(call('c1'))
   })
   await waitFor(() => expect(summary()).toBe('HTTP 201'))
   await act(() => router.navigate('/console/env/b/api/calls/c1'))
@@ -450,9 +446,9 @@ it('响应迟到：先开 c1 再换到 c2，c1 的响应后到也不显示', asy
     const id = opened()(url)
     if (id === 'c1') {
       await gate
-      return Response.json(call('c1', { responseInfo: 'HTTP 500' }))
+      return Response.json(call('c1', { status: 500 }))
     }
-    return id ? Response.json(call(id, { responseInfo: 'HTTP 204' })) : listed()
+    return id ? Response.json(call(id, { status: 204 })) : listed()
   })
   await screen.findByRole('dialog')
   await act(() => router.navigate('/console/env/a/api/calls/c2'))
@@ -475,7 +471,7 @@ const PAGES: Record<string, { items: ReturnType<typeof call>[]; next?: string }>
 const paged = (url: URL) => {
   const page = PAGES[url.searchParams.get('before') ?? '']
   return page
-    ? Response.json({ ...page, total: 3, limit: 50, offset: 0 })
+    ? Response.json({ ...page, total: 3, limit: 50 })
     : Response.json({ error: { code: '', message: '调用记录游标无效' } }, { status: 400 })
 }
 const listReads = (requests: URL[]) =>
@@ -596,7 +592,7 @@ it('监控与调用记录选“今天”按现场时区换算起点、不传 to�
     READ,
     'Asia/Shanghai',
   )
-  await screen.findByText('按 1 次有耗时的调用计算')
+  await screen.findByText('耗时样本 1 次')
   const [monReq] = monitorCalls(mon.requests)
   expect(monReq.searchParams.get('from')).toBe(shanghaiToday)
   expect(monReq.searchParams.has('to')).toBe(false)
@@ -629,13 +625,11 @@ it('调用结果字典区分 fail（失败）与 error（错误）：列表和�
     callerId: 'fail-caller',
     outcome: 'fail',
     status: 502,
-    responseInfo: 'HTTP 502',
   })
   const errCall = call('ce1', {
     callerId: 'err-caller',
     outcome: 'error',
     status: 500,
-    responseInfo: 'HTTP 500',
   })
   const { requests, router } = mount('calls', (url) => {
     const id = opened()(url)

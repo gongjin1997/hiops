@@ -17,7 +17,6 @@ import (
 	"net/url"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -53,31 +52,32 @@ func TestCallHistoryPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const fixture = `INSERT INTO gateway_calls(id,rule_id,method,request_path,status,outcome,response_info,ended_at,created_at,elapsed_ms)
- SELECT 'id-'||i,'orders','GET','/orders/'||i,200,'success','HTTP 200','2026-12-01T10:00:00.000001Z','2026-12-01T10:00:00.000001Z',0
+	const fixture = `INSERT INTO gateway_calls(id,rule_id,method,request_path,status,outcome,ended_at,created_at,elapsed_ms)
+ SELECT 'id-'||i,'orders','GET','/orders/'||i,200,'success','2026-12-01T10:00:00.000001Z','2026-12-01T10:00:00.000001Z',0
  FROM generate_series(1,4) i;
- INSERT INTO gateway_calls(id,rule_id,caller_id,request_path,status,outcome,response_info,ended_at,created_at)
- VALUES ('z','orders','older','https://example.invalid/orders/5?token=private#note',429,'fail','{"password":"private"}','2026-12-01T10:00:00Z','2026-12-01T10:00:00Z')`
+ INSERT INTO gateway_calls(id,rule_id,rule_name,caller_id,request_path,status,outcome,ended_at,created_at)
+ VALUES ('z','orders','调用时名称','older_1%','https://example.invalid/orders/5?token=private#note',429,'fail','2026-12-01T10:00:00Z','2026-12-01T10:00:00Z')`
 	if _, err = env.Exec(fixture); err != nil {
 		t.Fatal(err)
 	}
 	type call struct {
-		ID, RequestPath, ResponseInfo string
-		ElapsedMs                     *int64
+		ID, Name, RequestPath string
+		Status                int
+		ElapsedMs             *int64
 	}
 	type page struct {
-		Items         []call
-		Total, Offset int
-		Next          string
+		Items        []call
+		Total, Limit int
+		Next         string
 	}
 	const path = "gateway/calls?ruleId=orders&limit=2"
-	var first, second, last, legacy page
+	var first, second, last page
 	get(path, 200, &first)
 	if first.Total != 5 || first.Next == "" || len(first.Items) != 2 || first.Items[0].ID != "id-4" || first.Items[1].ID != "id-3" {
 		t.Fatal("first", first)
 	}
-	if c := first.Items[0]; c.ElapsedMs == nil || *c.ElapsedMs != 0 || c.ResponseInfo != "HTTP 200" {
-		t.Fatal("zero elapsed or summary", c)
+	if c := first.Items[0]; first.Limit != 2 || c.ElapsedMs == nil || *c.ElapsedMs != 0 || c.Status != 200 {
+		t.Fatal("page size, zero elapsed or status", first)
 	}
 	if _, err = env.Exec(`INSERT INTO gateway_calls(id,rule_id,created_at) VALUES ('next','orders','2026-12-01T10:00:00.000001Z'),('new','orders','2026-12-01T10:00:00.000002Z')`); err != nil {
 		t.Fatal(err)
@@ -93,14 +93,23 @@ func TestCallHistoryPostgres(t *testing.T) {
 	}
 	var detail call
 	get("gateway/calls/z", 200, &detail)
-	if detail != last.Items[0] || detail.RequestPath != "/orders/5" || detail.ResponseInfo != "******" || detail.ElapsedMs != nil {
-		t.Fatal("historical call summary or missing duration")
+	if detail != last.Items[0] || detail.Name != "调用时名称" || detail.RequestPath != "/orders/5" || detail.Status != 429 || detail.ElapsedMs != nil {
+		t.Fatal("call snapshot, path or missing duration", detail)
 	}
-	get(path+"&offset=2", 200, &legacy)
-	if legacy.Total != 7 || legacy.Offset != 2 || len(legacy.Items) != 2 || legacy.Items[0].ID != "id-4" {
-		t.Fatal("legacy offset", legacy)
+	for caller, want := range map[string]int{"OLDER_1%": 1, "older_2": 0, "_": 1, "%": 1, "_1x": 0, "older%": 0} {
+		var search page
+		get(path+"&caller="+url.QueryEscape(caller), 200, &search)
+		if search.Total != want || len(search.Items) != want {
+			t.Fatalf("literal caller search %q: %+v", caller, search)
+		}
 	}
-	for _, bad := range []string{after + "&status=200", after + "&offset=1", after + after, "&before=invalid"} {
+	var raw map[string]json.RawMessage
+	get(path, 200, &raw)
+	if raw["offset"] != nil {
+		t.Fatal("unexpected offset")
+	}
+
+	for _, bad := range []string{after + "&status=200", "&offset=0", "&offset=2", "&max=25", after + "&offset=1", after + after, "&before=invalid"} {
 		var problem map[string]any
 		get(path+bad, 400, &problem)
 	}
@@ -216,7 +225,6 @@ func TestGatewayInvokeOutcomeMatchesMonitorPostgres(t *testing.T) {
 		UpstreamStatus *int   `json:"upstreamStatus"`
 		ElapsedMs      *int64 `json:"elapsedMs"`
 		Outcome        string `json:"outcome"`
-		ResponseInfo   string `json:"responseInfo"`
 	}
 	for _, tc := range cases {
 		res := do(http.MethodGet, gw+"invoke/"+created.ID+"?token=query-secret", nil, map[string]string{"action": tc.action}, tc.wantStatus)
@@ -235,8 +243,8 @@ func TestGatewayInvokeOutcomeMatchesMonitorPostgres(t *testing.T) {
 		if detail.Status == nil || *detail.Status != tc.wantStatus || detail.UpstreamStatus == nil || *detail.UpstreamStatus != tc.wantUp {
 			t.Fatalf("%s unexpected status: %+v", tc.action, detail)
 		}
-		if detail.Outcome != tc.wantOutcome || detail.ElapsedMs == nil || detail.ResponseInfo != "HTTP "+strconv.Itoa(tc.wantStatus) {
-			t.Fatalf("%s unexpected outcome/summary: %+v", tc.action, detail)
+		if detail.Outcome != tc.wantOutcome || detail.ElapsedMs == nil {
+			t.Fatalf("%s unexpected outcome or duration: %+v", tc.action, detail)
 		}
 		for _, leaked := range []string{"query-secret", "top-secret-body", "body-secret", "internal-body-secret"} {
 			if strings.Contains(dw.Body.String(), leaked) {
@@ -354,13 +362,13 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
 	if _, err := otherDB.Exec(`INSERT INTO gateway_rules(id,environment_id,rule_kind,name) VALUES ('orders','other','api','他环境订单')`); err != nil {
 		t.Fatal(err)
 	}
-	// Seed calls inside 2025-02-01 +08:00 (2025-01-31T16:00:00Z .. 2025-02-01T15:59:59Z) plus one before the window and sensitive migrated rows.
-	if _, err := mainDB.Exec(`INSERT INTO gateway_calls(id,rule_id,caller_id,method,request_path,status,outcome,response_info,ended_at,created_at,elapsed_ms) VALUES
- ('c-out','orders','u1','GET','/v1/old',200,'success','HTTP 200','2025-01-31T15:59:59Z','2025-01-31T15:59:59Z',5),
- ('c-1','orders','u1','GET','https://user:secret@example.invalid/v1/orders/1?token=qsec#frag',200,'success','HTTP 200','2025-01-31T16:00:00Z','2025-01-31T16:00:00Z',10),
- ('c-2','orders','u1','GET','/v1/tokens/hiops_pat_leak123',500,'fail','{"token":"resp-secret"}','2025-01-31T16:00:01Z','2025-01-31T16:00:01Z',20),
- ('c-3','orders','u1','GET','/v1/tokens/hiops_pat_leak456',403,'denied','raw stack password=resp-pw','2025-01-31T16:00:01Z','2025-01-31T16:00:01Z',30),
- ('c-4','orders','u1','GET','/v1/auth/password=path-secret',200,'success','HTTP 200','2025-01-31T16:00:02Z','2025-01-31T16:00:02Z',0)`); err != nil {
+	// Include the +08:00 day boundary, a call outside the window and sensitive paths.
+	if _, err := mainDB.Exec(`INSERT INTO gateway_calls(id,rule_id,caller_id,method,request_path,status,outcome,ended_at,created_at,elapsed_ms) VALUES
+ ('c-out','orders','u1','GET','/v1/old',200,'success','2025-01-31T15:59:59Z','2025-01-31T15:59:59Z',5),
+ ('c-1','orders','u1','GET','https://user:secret@example.invalid/v1/orders/1?token=qsec#frag',200,'success','2025-01-31T16:00:00Z','2025-01-31T16:00:00Z',10),
+ ('c-2','orders','u1','GET','/v1/tokens/hiops_pat_leak123',500,'fail','2025-01-31T16:00:01Z','2025-01-31T16:00:01Z',20),
+ ('c-3','orders','u1','GET','/v1/tokens/hiops_pat_leak456',403,'denied','2025-01-31T16:00:01Z','2025-01-31T16:00:01Z',30),
+ ('c-4','orders','u1','GET','/v1/auth/password=path-secret',200,'success','2025-01-31T16:00:02Z','2025-01-31T16:00:02Z',0)`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -390,9 +398,8 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
 	}
 
 	type callRow struct {
-		ID           string `json:"id"`
-		RequestPath  string `json:"requestPath"`
-		ResponseInfo string `json:"responseInfo"`
+		ID          string `json:"id"`
+		RequestPath string `json:"requestPath"`
 	}
 	type callPage struct {
 		Items []callRow `json:"items"`
@@ -410,8 +417,8 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
 		t.Fatalf("unexpected page 1: %+v err=%v", p1, err)
 	}
 	// Insert newer head inside the same window between page 1 and page 2.
-	if _, err := mainDB.Exec(`INSERT INTO gateway_calls(id,rule_id,caller_id,method,request_path,status,outcome,response_info,ended_at,created_at)
- VALUES ('c-head','orders','u1','GET','/v1/new',200,'success','HTTP 200','2025-01-31T16:00:05Z','2025-01-31T16:00:05Z')`); err != nil {
+	if _, err := mainDB.Exec(`INSERT INTO gateway_calls(id,rule_id,caller_id,method,request_path,status,outcome,ended_at,created_at)
+ VALUES ('c-head','orders','u1','GET','/v1/new',200,'success','2025-01-31T16:00:05Z','2025-01-31T16:00:05Z')`); err != nil {
 		t.Fatal(err)
 	}
 	// Resume with equivalent UTC timestamps and next cursor.
@@ -461,13 +468,13 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
 
 	// 3. Redaction parity between list and detail by ID.
 	wantSanitized := map[string]callRow{
-		"c-1": {ID: "c-1", RequestPath: "/v1/orders/1", ResponseInfo: "HTTP 200"},
-		"c-2": {ID: "c-2", RequestPath: "", ResponseInfo: "******"},
-		"c-3": {ID: "c-3", RequestPath: "", ResponseInfo: "******"},
-		"c-4": {ID: "c-4", RequestPath: "", ResponseInfo: "HTTP 200"},
+		"c-1": {ID: "c-1", RequestPath: "/v1/orders/1"},
+		"c-2": {ID: "c-2"},
+		"c-3": {ID: "c-3"},
+		"c-4": {ID: "c-4"},
 	}
 	listBody := w1.Body.String() + w2.Body.String()
-	for _, secret := range []string{"user:secret", "qsec", "hiops_pat_leak123", "hiops_pat_leak456", "path-secret", "resp-secret", "resp-pw"} {
+	for _, secret := range []string{"user:secret", "qsec", "hiops_pat_leak123", "hiops_pat_leak456", "path-secret", "responseInfo", "limitUnit", "configuredLimit", "observedLimit"} {
 		if strings.Contains(listBody, secret) {
 			t.Fatalf("calls list leaked %q", secret)
 		}
@@ -478,7 +485,7 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
 		if err := json.Unmarshal(wd.Body.Bytes(), &got); err != nil || got != want {
 			t.Fatalf("call %s got %+v want %+v err=%v", id, got, want, err)
 		}
-		for _, secret := range []string{"user:secret", "qsec", "hiops_pat_leak123", "hiops_pat_leak456", "path-secret", "resp-secret", "resp-pw"} {
+		for _, secret := range []string{"user:secret", "qsec", "hiops_pat_leak123", "hiops_pat_leak456", "path-secret", "responseInfo", "limitUnit", "configuredLimit", "observedLimit"} {
 			if strings.Contains(wd.Body.String(), secret) {
 				t.Fatalf("call %s detail leaked %q", id, secret)
 			}

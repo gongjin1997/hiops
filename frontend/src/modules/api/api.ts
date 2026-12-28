@@ -8,6 +8,8 @@ import type {
   UnifiedRuleView,
   RuleMonitor,
   GatewayRuleList,
+  GatewayCallPage,
+  UnifiedCallView,
   GatewayRuleDetail,
 } from '@/api/schema'
 import { api, enc, requestRaw, type Query } from '@/lib/request/client'
@@ -69,26 +71,7 @@ export interface GatewayUpstreamInput {
   enabled: boolean
 }
 
-export interface GatewayCall {
-  id: string
-  ruleId: string
-  name?: string
-  callerType: string
-  callerId: string
-  appId?: string
-  method: string
-  requestPath?: string
-  status?: number
-  upstreamStatus?: number
-  elapsedMs?: number
-  outcome?: string
-  responseInfo?: string
-  limitUnit?: string
-  configuredLimit?: number
-  observedLimit?: number
-  createdAt: string
-  endedAt?: string
-}
+export type GatewayCall = UnifiedCallView
 
 interface Listed<T> {
   items: T[]
@@ -206,10 +189,10 @@ export function useGatewayCalls(
       const window = query.before
         ? rangeToQuery('custom', time.from, time.to, '7d', zone)
         : rangeToQuery(time.range, time.from, time.to, '7d', zone)
-      const page = await api.get<Listed<GatewayCall> & { limit: number; next?: string }>(
-        envApi(env, '/gateway/calls'),
-        { query: { ...query, ...window }, signal },
-      )
+      const page = await api.get<GatewayCallPage>(envApi(env, '/gateway/calls'), {
+        query: { ...query, ...window },
+        signal,
+      })
       return { ...page, window }
     },
     retry: false,

@@ -1643,6 +1643,13 @@ export interface GateViolation {
   target?: string;
 }
 
+export interface GatewayCallPage {
+  items: UnifiedCallView[];
+  limit: number;
+  next?: string;
+  total: number;
+}
+
 export type GatewayInvokeJSON = { [key: string]: GatewayInvokeJSON } | GatewayInvokeJSON[] | string | number | boolean | null;
 
 export interface GatewayRuleDetail {
@@ -4169,6 +4176,23 @@ export interface TokenView {
   scopeEnvs?: string[];
   scopePermissions?: string[];
   tokenPrefix: string;
+}
+
+export interface UnifiedCallView {
+  appId?: string;
+  callerId: string;
+  callerType: string;
+  createdAt: string;
+  elapsedMs?: number;
+  endedAt?: string;
+  id: string;
+  method: string;
+  name?: string;
+  outcome?: string;
+  requestPath?: string;
+  ruleId: string;
+  status?: number;
+  upstreamStatus?: number;
 }
 
 export interface UnifiedDictionaryItem {
