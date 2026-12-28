@@ -529,12 +529,8 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 			return tx.QueryRowContext(ctx, `SELECT f.id, r.contents, r.content_encoding
  FROM config_file_revisions r
  JOIN config_files f ON f.id = r.file_id
- WHERE r.version_id = $1
-   AND (
-     (f.file_kind = 'release' AND f.environment_id = $2
-      AND (f.release_application='' OR f.release_application=$3))
-     OR (f.file_kind = 'appcfg' AND (f.environment_id = $2 OR f.environment_id = '' OR f.appid = $2))
-   )`, input.ConfigVersionID, project, input.Application).Scan(&fileID, &rawConfig, &encoding)
+WHERE r.version_id=$1 AND f.environment_id=$2
+ AND (f.application='' OR f.application=$3)`, input.ConfigVersionID, project, input.Application).Scan(&fileID, &rawConfig, &encoding)
 		})
 		if errors.Is(err, sql.ErrNoRows) {
 			fe.Add("configVersionId", "当前环境里没有这个配置版本")

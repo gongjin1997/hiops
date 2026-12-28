@@ -114,10 +114,19 @@ func (s *Service) RegisterCatalog(mux *http.ServeMux) {
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes", Response: CatalogNodeCredential{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Summary: "登记环境执行节点", Request: ReleaseNodeCreateRequest{}}, s.catalogCreateNode)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/offline", Response: CatalogNode{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Summary: "停用环境执行节点"}, s.catalogOfflineNode)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/rotate", Response: CatalogNodeCredential{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Summary: "轮换执行节点访问密钥"}, s.catalogRotateNode)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{
+		Method: http.MethodGet, Pattern: base + "/config-files/fetch", Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, Tag: "config",
+		Summary: "按应用获取当前配置文件内容",
+		Response: struct {
+			Environment string        `json:"environment"`
+			Group       string        `json:"group"`
+			Items       []fetchedFile `json:"items"`
+		}{},
+	}, s.fetchConfigFiles)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs", Response: CatalogConfigList{}, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, Summary: "查询发布配置文件列表"}, s.catalogListConfigs)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/configs", Response: CatalogConfig{}, Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, Summary: "新建发布配置文件", Request: ReleaseConfigCreateRequest{}}, s.catalogCreateConfig)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: base + "/configs/{config}", Response: CatalogConfig{}, Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, Summary: "更新发布配置文件并生成新修订", Request: ReleaseConfigUpdateRequest{}}, s.catalogUpdateConfig)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs/{config}/versions", Response: CatalogConfigList{}, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, Summary: "查询发布配置文件修订历史"}, s.catalogConfigHistory)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs/{config}/versions", Response: CatalogConfigList{}, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, Summary: "查询发布配置文件修订历史"}, s.catalogListConfigs)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts", Response: CatalogArtifactList{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Summary: "查询发布制品列表"}, s.catalogListArtifacts)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: ReleaseArtifactUpload{}, RequestMediaType: "multipart/form-data", Method: "POST", Pattern: base + "/artifacts", Response: CatalogArtifact{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "上传发布软件制品"}, s.catalogUploadArtifact)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts/{artifact}/download", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Summary: "下载发布软件制品"}, s.catalogDownloadArtifact)
@@ -345,102 +354,100 @@ func (s *Service) catalogRotateNode(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, CatalogNodeCredential{CatalogNode: node, Token: token})
 }
 
+type fetchedFile struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Version int    `json:"version"`
+	Content string `json:"content"`
+}
+
+// 文件列表、修订历史和令牌拉取都按当前环境查同一份文件，只有历史接口返回全部修订。
+func (s *Service) readConfigs(ctx context.Context, env, id, app, file string) ([]CatalogConfig, error) {
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	items := make([]CatalogConfig, 0)
+	err = store.WithEnvironmentTablesIfScoped(ctx, tx, env, func() error {
+		const query = `SELECT f.id,f.file_name,f.application,r.revision,r.version_id,r.contents,r.content_encoding
+ FROM config_files f JOIN config_file_revisions r ON r.file_id=f.id
+ WHERE f.environment_id=$1 AND `
+		var rows *sql.Rows
+		var err error
+		if id != "" {
+			rows, err = tx.QueryContext(ctx, query+`f.id=$2 ORDER BY r.revision DESC`, env, id)
+		} else {
+			rows, err = tx.QueryContext(ctx, query+`r.revision=f.current_version
+ AND ($2='' OR f.application=$2) AND ($3='' OR f.file_name=$3) ORDER BY f.file_name`, env, app, file)
+		}
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var c CatalogConfig
+			var raw []byte
+			var enc string
+			if err := rows.Scan(&c.ID, &c.Name, &c.Application, &c.Version, &c.VersionID, &raw, &enc); err != nil {
+				return err
+			}
+			c.Content, err = configcenter.DecodeConfigRevisionContent(c.ID, enc, raw, s.CredentialKey)
+			if err != nil {
+				return err
+			}
+			items = append(items, c)
+		}
+		return rows.Err()
+	})
+	return items, err
+}
+
 func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	ctx, projectID := r.Context(), r.PathValue("environment")
+	id := r.PathValue("config")
 	q := r.URL.Query()
-	appFilter := strings.TrimSpace(q.Get("application"))
-	if len(q["application"]) > 1 || appFilter != "" && !ApplicationSlug.MatchString(appFilter) {
-		httpx.Fail(w, 400, "配置筛选无效")
+	app := strings.TrimSpace(q.Get("application"))
+	if len(q["application"]) > 1 || app != "" && !ApplicationSlug.MatchString(app) {
+		httpx.Fail(w, http.StatusBadRequest, "配置筛选无效")
 		return
 	}
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	items, err := s.readConfigs(r.Context(), r.PathValue("environment"), id, app, "")
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "配置列表暂不可用")
 		return
 	}
-	defer tx.Rollback()
-	items := make([]CatalogConfig, 0)
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
-		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.release_application, r.revision, r.version_id, r.contents, r.content_encoding
- FROM config_files f
- JOIN config_file_revisions r ON r.file_id=f.id AND r.revision=f.current_version
- WHERE f.file_kind='release' AND f.environment_id=$1 AND ($2='' OR f.release_application=$2)
- ORDER BY f.file_name, f.id`, projectID, appFilter)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var c CatalogConfig
-			var raw []byte
-			var enc string
-			if err := rows.Scan(&c.ID, &c.Name, &c.Application, &c.Version, &c.VersionID, &raw, &enc); err != nil {
-				return err
-			}
-			c.Content, err = configcenter.DecodeConfigRevisionContent(c.ID, enc, raw, s.CredentialKey)
-			if err != nil {
-				return err
-			}
-			items = append(items, c)
-		}
-		return rows.Err()
-	})
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "配置列表暂不可用")
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, CatalogItems[CatalogConfig]{Items: items})
-}
-
-func (s *Service) catalogConfigHistory(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	ctx, projectID, cfgID := r.Context(), r.PathValue("environment"), r.PathValue("config")
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "无法读取配置历史")
-		return
-	}
-	defer tx.Rollback()
-	items := make([]CatalogConfig, 0)
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
-		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.release_application, r.revision, r.version_id, r.contents, r.content_encoding
- FROM config_files f
- JOIN config_file_revisions r ON r.file_id=f.id
- WHERE f.file_kind='release' AND f.environment_id=$1 AND f.id=$2
- ORDER BY r.revision DESC`, projectID, cfgID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var c CatalogConfig
-			var raw []byte
-			var enc string
-			if err := rows.Scan(&c.ID, &c.Name, &c.Application, &c.Version, &c.VersionID, &raw, &enc); err != nil {
-				return err
-			}
-			c.Content, err = configcenter.DecodeConfigRevisionContent(c.ID, enc, raw, s.CredentialKey)
-			if err != nil {
-				return err
-			}
-			items = append(items, c)
-		}
-		return rows.Err()
-	})
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "无法读取配置历史")
-		return
-	}
-	if len(items) == 0 {
+	if id != "" && len(items) == 0 {
 		httpx.Fail(w, http.StatusNotFound, "配置不存在")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, CatalogItems[CatalogConfig]{Items: items})
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, CatalogConfigList{Items: items})
+}
+
+func (s *Service) fetchConfigFiles(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	env, q := r.PathValue("environment"), r.URL.Query()
+	group := strings.TrimSpace(q.Get("group"))
+	if len(q["group"]) != 1 || !ApplicationSlug.MatchString(group) || len(q["file"]) > 1 {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "请提供一个有效的应用标识作为配置分组")
+		return
+	}
+	configs, err := s.readConfigs(r.Context(), env, "", group, strings.TrimSpace(q.Get("file")))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	items := make([]fetchedFile, len(configs))
+	for i, c := range configs {
+		items[i] = fetchedFile{ID: c.ID, Name: c.Name, Version: c.Version, Content: c.Content}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"environment": env, "group": group, "items": items})
 }
 
 func catalogContentValid(content *string) bool {
@@ -498,33 +505,16 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	config := CatalogConfig{ID: store.UID(), Application: input.Application, Name: input.Name, Version: 1,
 		VersionID: store.UID(), Content: *input.Content}
-	var conflict bool
 	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
-		row, err := tx.ExecContext(ctx, `INSERT INTO config_files
-			(id,appid,environment_id,group_name,file_name,file_kind,description,current_version,created_by,updated_by,release_application)
-			SELECT $1,$2,$2,'',$3,'release','',1,$4,$4,$5 WHERE NOT EXISTS
-			(SELECT 1 FROM config_files WHERE appid=$2 AND group_name='' AND file_name=$3)`, config.ID, projectID, config.Name, actor.ID, config.Application)
-		if CatalogConflict(err) {
-			conflict = true
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		changed, err := row.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if changed == 0 {
-			conflict = true
-			return nil
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO config_file_revisions
-			(file_id,revision,version_id,contents,content_encoding,created_by)
-			VALUES ($1,1,$2,$3,'utf8',$4)`, config.ID, config.VersionID, []byte(config.Content), actor.ID)
+		_, err := tx.ExecContext(ctx, `WITH file AS (
+ INSERT INTO config_files (id,environment_id,file_name,current_version,created_by,updated_by,application)
+ VALUES ($1,$2,$3,1,$4,$4,$5) RETURNING id,current_version
+ )
+ INSERT INTO config_file_revisions (file_id,revision,version_id,contents,content_encoding,created_by)
+ SELECT id,current_version,$6,$7,'utf8',$4 FROM file`, config.ID, projectID, config.Name, actor.ID, config.Application, config.VersionID, []byte(config.Content))
 		return err
 	})
-	if conflict {
+	if CatalogConflict(err) {
 		httpx.Fail(w, http.StatusConflict, "此环境已有同名配置")
 		return
 	}
@@ -572,9 +562,9 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	unchanged := false
 	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
 		var current int
-		err := tx.QueryRowContext(ctx, `SELECT file_name, current_version, release_application
+		err := tx.QueryRowContext(ctx, `SELECT file_name, current_version, application
 			FROM config_files
-			WHERE file_kind='release' AND environment_id=$1 AND id=$2
+			WHERE environment_id=$1 AND id=$2
 			FOR UPDATE`, projectID, id).Scan(&config.Name, &current, &config.Application)
 		if errors.Is(err, sql.ErrNoRows) {
 			statusCode = http.StatusNotFound
@@ -594,33 +584,26 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		revErr := tx.QueryRowContext(ctx, `SELECT version_id, contents, content_encoding
 			FROM config_file_revisions
 			WHERE file_id=$1 AND revision=$2`, id, current).Scan(&curVersionID, &curRaw, &curEncoding)
-		if revErr != nil && !errors.Is(revErr, sql.ErrNoRows) {
+		if revErr != nil {
 			return revErr
 		}
-		if revErr == nil {
-			curContent, decErr := configcenter.DecodeConfigRevisionContent(id, curEncoding, curRaw, s.CredentialKey)
-			if decErr != nil {
-				return decErr
-			}
-			if curContent == *input.Content {
-				unchanged = true
-				config.Version = current
-				config.VersionID = curVersionID
-				config.Content = curContent
-				return nil
-			}
+		curContent, decErr := configcenter.DecodeConfigRevisionContent(id, curEncoding, curRaw, s.CredentialKey)
+		if decErr != nil {
+			return decErr
 		}
-		err = tx.QueryRowContext(ctx, `UPDATE config_files
-			SET current_version=current_version+1, updated_by=$4, updated_at=now()
-			WHERE file_kind='release' AND environment_id=$1 AND id=$2 AND current_version=$3
-			RETURNING current_version`, projectID, id, input.ExpectedVersion, actor.ID).Scan(&config.Version)
-		if err != nil {
-			return err
+		if curContent == *input.Content {
+			unchanged = true
+			config.Version = current
+			config.VersionID = curVersionID
+			config.Content = curContent
+			return nil
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO config_file_revisions
-			(file_id,revision,version_id,contents,content_encoding,created_by)
-			VALUES ($1,$2,$3,$4,'utf8',$5)`, config.ID, config.Version, config.VersionID, []byte(config.Content), actor.ID)
-		return err
+		return tx.QueryRowContext(ctx, `WITH file AS (
+ UPDATE config_files SET current_version=current_version+1,updated_by=$4,updated_at=now()
+ WHERE environment_id=$1 AND id=$2 AND current_version=$3 RETURNING id,current_version
+ )
+ INSERT INTO config_file_revisions (file_id,revision,version_id,contents,content_encoding,created_by)
+ SELECT id,current_version,$5,$6,'utf8',$4 FROM file RETURNING revision`, projectID, id, input.ExpectedVersion, actor.ID, config.VersionID, []byte(config.Content)).Scan(&config.Version)
 	})
 	if statusCode != 0 {
 		httpx.Fail(w, statusCode, statusMsg)

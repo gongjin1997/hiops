@@ -148,14 +148,13 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 		t.Fatalf("repeat restore bumped version: got %v", repeat["version"])
 	}
 
-	// 6. Legacy V0 revision remains readable via GET /configs/{id}/versions without changing native numbering.
-	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding,created_by)
-VALUES($1,0,'p610-legacy-v0',$2,'utf8','migration')`, cfgID, []byte("legacy=true\n")); err != nil {
-		t.Fatalf("seed legacy V0 revision: %v", err)
+	// 修订从 1 开始，非法编号不得影响当前版本或历史。
+	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
+ VALUES($1,0,'invalid-revision','test','utf8')`, cfgID); err == nil {
+		t.Fatal("accepted nonpositive revision")
 	}
-	withV0 := callAs(adminSession, http.MethodGet, "configs/"+cfgID+"/versions", nil, http.StatusOK)["items"].([]any)
-	if len(withV0) != 4 {
-		t.Fatalf("expected 4 revisions including legacy V0, got %d", len(withV0))
+	if items := callAs(adminSession, http.MethodGet, "configs/"+cfgID+"/versions", nil, http.StatusOK)["items"].([]any); len(items) != 3 {
+		t.Fatalf("want three revisions, got %d", len(items))
 	}
 
 	// 7. Permission & revocation (失权): viewer 403, revoked operator blocked with zero write.

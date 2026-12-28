@@ -87,37 +87,29 @@ CREATE TABLE config_item_revisions (
 -- 配置文件。
 CREATE TABLE config_files (
  id text PRIMARY KEY,
- appid text NOT NULL,
- group_name text NOT NULL,
+ environment_id text NOT NULL CHECK (environment_id <> ''),
+ application text NOT NULL DEFAULT '',
  file_name text NOT NULL,
- description text,
- current_version integer NOT NULL,
+ current_version integer NOT NULL CHECK (current_version > 0),
  created_by text,
  updated_by text,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
- environment_id text NOT NULL DEFAULT '',
- file_kind text NOT NULL DEFAULT 'appcfg' CHECK (file_kind IN ('appcfg','release')),
- release_application text NOT NULL DEFAULT '',
- UNIQUE (appid, group_name, file_name)
+ UNIQUE (environment_id, file_name)
 );
-CREATE INDEX ON config_files (appid, created_at DESC, id);
-CREATE INDEX ON config_files (environment_id, file_name);
+CREATE INDEX ON config_files (environment_id, application, file_name);
 
 -- 配置文件的每个版本。
 CREATE TABLE config_file_revisions (
  file_id text REFERENCES config_files ON DELETE CASCADE,
- revision integer,
+ revision integer CHECK (revision > 0),
  contents bytea NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
- version_id text NOT NULL DEFAULT 'cfgv_' || md5(random()::text || clock_timestamp()::text),
+ version_id text NOT NULL UNIQUE CHECK (version_id <> ''),
  content_encoding text NOT NULL DEFAULT 'sealed' CHECK (content_encoding IN ('sealed','utf8')),
- source_kind text NOT NULL DEFAULT '',
- source_ref text NOT NULL DEFAULT '',
  created_by text NOT NULL DEFAULT '',
  PRIMARY KEY (file_id, revision)
 );
-CREATE UNIQUE INDEX ON config_file_revisions (version_id);
 
 -- 软件仓库里的制品，发布用的定下后不能改。
 CREATE TABLE software_artifacts (
@@ -165,8 +157,6 @@ BEGIN
     AND NEW.version_id = OLD.version_id
     AND NEW.content_encoding = OLD.content_encoding
     AND NEW.content_encoding = 'sealed'
-    AND NEW.source_kind = OLD.source_kind
-    AND NEW.source_ref = OLD.source_ref
     AND NEW.created_by = OLD.created_by
     AND NEW.created_at = OLD.created_at THEN
   RETURN NEW;

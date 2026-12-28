@@ -247,7 +247,7 @@ func TestAdminKeyRotateAndVerifyCommandsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,appid,group_name,file_name,current_version) VALUES('cfg-1','main','default','app.properties',1)`); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO config_files(id,environment_id,application,file_name,current_version) VALUES('cfg-1','main','default','app.properties',1)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('cfg-1',1,'cfg-1:v1',$1,'sealed')`, revision); err != nil {

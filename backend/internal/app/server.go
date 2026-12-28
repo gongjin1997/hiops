@@ -937,22 +937,6 @@ func (s *Server) buildHandler() http.Handler {
 		},
 		AuditPlatformEvent: s.auditPlatformEvent,
 	}.RegisterRoutes(m)
-	configcenter.BearerFetchAPI{
-		Routes:         s.routes,
-		ReadPermission: perm.PermConfigFileRead,
-		ProjectAuth:    iamSvc.Project,
-		OpenEnvScope: func(ctx context.Context, project string) (configcenter.BearerFetchScope, error) {
-			scoped, err := s.OpenEnvironment(ctx, project)
-			if err != nil {
-				return configcenter.BearerFetchScope{}, err
-			}
-			return configcenter.BearerFetchScope{
-				DB:            scoped.DB,
-				AppID:         scoped.EnvironmentID(),
-				CredentialKey: scoped.options.Delivery.CredentialKey,
-			}, nil
-		},
-	}.RegisterRoutes(m)
 	s.GatewayService().RegisterNativeRoutes(m)
 	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{
 		Method:  "GET",

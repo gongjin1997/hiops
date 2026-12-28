@@ -643,9 +643,9 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	execSQL(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status,actor,started_at,finished_at) VALUES('exec-stack-1','main','template','pay-template','failed','initial-admin',$1,$1)`, tMid)
 	execSQL(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body)
  VALUES('exec-art-1','main','release','billing-svc','1.2.3','billing.bin',$1,octet_length($2::bytea),'inline','inline://exec-art-1',$2::bytea)`, releaseHash(bodyBytes), bodyBytes)
-	execSQL(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version)
- VALUES('exec-cfg-1','main','main','staging','billing.conf','release',1),
-       ('exec-cfg-prod','main','main','production','billing-prod.conf','release',1)`)
+	execSQL(`INSERT INTO config_files(id,environment_id,file_name,current_version)
+ VALUES('exec-cfg-1','main','billing.conf',1),
+       ('exec-cfg-prod','main','billing-prod.conf',1)`)
 	execSQL(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
  VALUES('exec-cfg-1',1,'exec-cfgv-1',convert_to('PORT=8080','UTF8'),'utf8'),
        ('exec-cfg-prod',1,'exec-cfgv-prod',convert_to('PORT=8443','UTF8'),'utf8')`)
@@ -898,9 +898,9 @@ func TestDisabledHostsRefusedOnReleasesAndFlows(t *testing.T) {
 	execSQL(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body)
 	 VALUES('p10-art-1','main','release','pay-svc','1.0.0','pay.bin',$1,12,'inline','inline://p10-art-1','pay-binary-1')`,
 		releaseHash([]byte("pay-binary-1")))
-	execSQL(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES
-	  ('p10-cfg-stg','main','main','staging','app.env','release',1),
-	  ('p10-cfg-prod','main','main','production','app.env','release',1)`)
+	execSQL(`INSERT INTO config_files(id,environment_id,file_name,current_version) VALUES
+	  ('p10-cfg-stg','main','app.env',1),
+	  ('p10-cfg-prod','main','prod.env',1)`)
 	execSQL(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES
 	  ('p10-cfg-stg',1,'p10-cfgv-stg',convert_to('ENV=staging','UTF8'),'utf8'),
 	  ('p10-cfg-prod',1,'p10-cfgv-prod',convert_to('ENV=production','UTF8'),'utf8')`)

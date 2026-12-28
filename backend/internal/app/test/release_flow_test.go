@@ -95,7 +95,7 @@ func TestSchedulePostgres(t *testing.T) {
 		envExec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body) VALUES($1,'main','release','package',$2,'fixture',$3,octet_length($4::bytea),'inline','inline://'||$1,$4::bytea)`, "artifact-"+suffix, suffix, releaseHash(body), body)
 		exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES($1,'main',$1,'fixture',$2)`, "node-"+suffix, tokenDigest(suffix))
 	}
-	envExec(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES('settings','main','main','staging','options','release',2)`)
+	envExec(`INSERT INTO config_files(id,environment_id,file_name,current_version) VALUES('settings','main','options',2)`)
 	for i := 1; i <= 2; i++ {
 		envExec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('settings',$2,$1,convert_to($3,'UTF8'),'utf8')`, fmt.Sprint("config-", i), i, fmt.Sprint("x=", i))
 	}
@@ -448,7 +448,7 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = envDB.Exec(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES('cfg','main','main','staging','settings','release',1);
+	_, e = envDB.Exec(`INSERT INTO config_files(id,environment_id,file_name,current_version) VALUES('cfg','main','settings',1);
  INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('cfg',1,'v1',convert_to('old','UTF8'),'utf8')`)
 	if e != nil {
 		t.Fatal(e)

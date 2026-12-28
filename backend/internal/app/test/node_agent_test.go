@@ -629,7 +629,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  VALUES($1,'main',$1,'192.0.2.20',$2)`, node, releaseHash([]byte(token)))
 	}
-	envExec(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES('svc-config','main','main','staging','config','release',1);
+	envExec(`INSERT INTO config_files(id,environment_id,file_name,current_version) VALUES('svc-config','main','config',1);
  INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
  VALUES('svc-config',1,'svc-config-v1',convert_to('node.name: managed','UTF8'),'utf8')`)
 	manifest := []byte(`{"kind":"elasticsearch","version":"8.19.25","sha512":"` + strings.Repeat("a", 128) + `"}`)

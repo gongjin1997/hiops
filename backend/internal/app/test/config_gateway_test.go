@@ -156,7 +156,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		t.Fatal("expected config_file_revisions UPDATE to be blocked by immutability trigger")
 	}
 
-	// 3. Releases reference unified config file versions (BOTH release configs AND encrypted appcfg config files!).
+	// 发布只读取选中的配置修订。
 	nodeTok := strings.Repeat("77", 16)
 	body := []byte("#!/bin/sh\necho converged-release\n")
 	if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('p407-node','main','converge-node','10.47.0.10',$1)`, releaseHash([]byte(nodeTok))); err != nil {
@@ -176,22 +176,34 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		t.Fatalf("expected created release 1, got %+v", rel1)
 	}
 
-	// 3b. A release may also refer to an encrypted application config file kept from an older installation.
-	const appCfgVersionID = "p407-appcfg-v0"
-	sealedCfg, err := keyring.SealCredential(credKey, "config/p407-appcfg", "server.port=9090\npay.mode=live\n")
+	// 绑定应用的加密配置必须使用该应用，其他环境不能按版本号读取。
+	const appCfgVersionID = "p407-pay-v1"
+	sealedCfg, err := keyring.SealCredential(credKey, "config/p407-pay", "server.port=9090\npay.mode=live\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,current_version) VALUES('p407-appcfg','main','main','pay-group','application.properties',0)`); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO config_files(id,environment_id,application,file_name,current_version) VALUES('p407-pay','main','pay-app','application.properties',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents) VALUES('p407-appcfg',0,$1,$2)`, appCfgVersionID, sealedCfg); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents) VALUES('p407-pay',1,$1,$2)`, appCfgVersionID, sealedCfg); err != nil {
 		t.Fatal(err)
 	}
 
+	if _, err := envDB.Exec(`INSERT INTO config_files(id,environment_id,application,file_name,current_version) VALUES
+ ('other-env','different','pay-app','application.properties',1),
+ ('other-app','main','other','unrelated.properties',1);
+ INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES
+ ('other-env',1,'other-env-v1','env','utf8'),('other-app',1,'other-app-v1','app','utf8')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"other-env-v1", "other-app-v1"} {
+		identityRequest(t, h, "POST", "/api/v1/environments/main/releases", map[string]any{
+			"name": "reject-" + version, "application": "pay-app", "artifactId": "p407-art", "configVersionId": version, "nodeIds": []string{"p407-node"},
+		}, admin, 422, nil)
+	}
 	var rel2 map[string]any
 	identityRequest(t, h, "POST", "/api/v1/environments/main/releases", map[string]any{
-		"name": "release-from-appcfg", "application": "pay-app",
+		"name": "release-from-pay-config", "application": "pay-app",
 		"artifactId": "p407-art", "configVersionId": appCfgVersionID, "nodeIds": []string{"p407-node"},
 	}, admin, 201, &rel2)
 	var deliveredCfg string
@@ -199,7 +211,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(deliveredCfg, "server.port=9090") || !strings.Contains(deliveredCfg, "pay.mode=live") {
-		t.Fatalf("release referencing encrypted appcfg revision did not decrypt content: %q", deliveredCfg)
+		t.Fatalf("release referencing encrypted revision did not decrypt content: %q", deliveredCfg)
 	}
 
 	// 4. Explicit environment settings replace free-form JSON.

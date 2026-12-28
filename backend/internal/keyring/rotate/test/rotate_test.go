@@ -47,7 +47,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := env.ExecContext(ctx, `INSERT INTO config_files(id,appid,group_name,file_name,current_version) VALUES('f1','east','g','app.conf',1)`); err != nil {
+	if _, err := env.ExecContext(ctx, `INSERT INTO config_files(id,environment_id,application,file_name,current_version) VALUES('f1','east','g','app.conf',1)`); err != nil {
 		t.Fatal(err)
 	}
 	registry := environment.EnvRegistryConfiguration{URL: "https://registry.invalid", Namespace: "ns", TokenRealm: "realm", Mode: "basic", CACertPEM: "ca", AllowInsecureHTTP: true}

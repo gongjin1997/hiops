@@ -79,7 +79,7 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	}
 	token := "isolated-owner-node"
 	exec("INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('sw-node','main','host','127.0.0.1',$1)", releaseHash([]byte(token)))
-	envExec("INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES ('sw-config','main','main','staging','config','release',1)")
+	envExec("INSERT INTO config_files(id,environment_id,file_name,current_version) VALUES ('sw-config','main','config',1)")
 	envExec("INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('sw-config',1,'sw-conf-v1',convert_to('node.name: host','UTF8'),'utf8')")
 	body, _ := json.Marshal(map[string]string{"kind": "elasticsearch", "version": "8.19.25", "sha512": digest})
 	envExec("INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body) VALUES ('sw-manifest','main','release','search','1','package.json',$1,octet_length($2::bytea),'inline','inline://sw-manifest',$2::bytea)", releaseHash(body), body)
@@ -172,7 +172,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 		}
 	}
 	exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('r-n1','main','node one','fixture',$1),('r-n2','main','node two','fixture',$2)`, releaseHash([]byte("n1")), releaseHash([]byte("n2")))
-	envExec(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES ('r-cfg','main','main','staging','settings','release',1)`)
+	envExec(`INSERT INTO config_files(id,environment_id,file_name,current_version) VALUES ('r-cfg','main','settings',1)`)
 	envExec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES ('r-cfg',1,'r-config',convert_to('x=1','UTF8'),'utf8')`)
 	for _, version := range []string{"one", "two"} {
 		body := []byte("test payload " + version)
@@ -347,7 +347,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 		}
 	}
 	run(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('d-n1','main','node one','fixture',$1),('d-n2','main','node two','fixture',$2)`, releaseHash([]byte("d1")), releaseHash([]byte("d2")))
-	envRun(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES ('d-cfg','main','main','staging','settings','release',1)`)
+	envRun(`INSERT INTO config_files(id,environment_id,file_name,current_version) VALUES ('d-cfg','main','settings',1)`)
 	envRun(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES ('d-cfg',1,'d-config',convert_to('x=1','UTF8'),'utf8')`)
 	for _, version := range []string{"one", "two"} {
 		body := []byte("derive payload " + version)
@@ -643,7 +643,7 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 		}
 	}
 	run(db, `INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('o-n1','main','node one','fixture',$1),('o-n2','main','node two','fixture',$2)`, releaseHash([]byte("o1")), releaseHash([]byte("o2")))
-	run(envDB, `INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES ('o-cfg','main','main','staging','settings','release',1)`)
+	run(envDB, `INSERT INTO config_files(id,environment_id,file_name,current_version) VALUES ('o-cfg','main','settings',1)`)
 	run(envDB, `INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES ('o-cfg',1,'o-config',convert_to('x=1','UTF8'),'utf8')`)
 	for _, version := range []string{"one", "two"} {
 		body := []byte("optional payload " + version)

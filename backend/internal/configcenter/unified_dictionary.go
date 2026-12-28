@@ -30,7 +30,7 @@ func init() {
 		Name:    "config_dictionaries_v1",
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
-			"GET /environments/{environment}/config-files/fetch": {QueryParameters: []map[string]any{openapi.StringParameter("query", "group", "配置分组", true), openapi.StringParameter("query", "file", "文件名", false)}},
+			"GET /environments/{environment}/config-files/fetch": {QueryParameters: []map[string]any{openapi.StringParameter("query", "group", "绑定配置的应用标识", true), openapi.StringParameter("query", "file", "文件名", false)}},
 			"GET " + base:              {Tag: "config", Summary: "查询数据字典列表"},
 			"GET " + base + "/export":  {Tag: "config", Summary: "导出数据字典工作簿", QueryParameters: workbook, SuccessMediaTypes: []string{"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}},
 			"POST " + base + "/import": {Tag: "config", Summary: "导入数据字典工作簿", QueryParameters: workbook, SuccessStatus: "201"},

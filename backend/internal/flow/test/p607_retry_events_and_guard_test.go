@@ -319,8 +319,8 @@ func TestFlowEncryptedConfigRevisionDecryptedDuringSaveAndAdvancePostgres(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version)
- VALUES($1,$2,$3,'staging','enc.conf','release',1)`, fileID, h.EnvID, h.EnvID); err != nil {
+	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO config_files(id,environment_id,file_name,current_version)
+ VALUES($1,$2,'enc.conf',1)`, fileID, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)

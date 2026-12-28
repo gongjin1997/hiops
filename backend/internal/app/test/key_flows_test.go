@@ -84,7 +84,7 @@ func TestKeyFlowReleaseAndRollbackHTTPPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	mainDB := mainEnvDB(t, s)
-	if _, err := mainDB.Exec(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES('kf-cfg','main','main','staging','app-cfg','release',1)`); err != nil {
+	if _, err := mainDB.Exec(`INSERT INTO config_files(id,environment_id,file_name,current_version) VALUES('kf-cfg','main','app-cfg',1)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := mainDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('kf-cfg',1,'kf-cfg-v1',convert_to('PORT=8080','UTF8'),'utf8')`); err != nil {
@@ -178,7 +178,7 @@ func TestKeyFlowProductionDirectReleasePostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES('kf-prod-cfg',$1,$1,'production','prod-cfg','release',1)`, envID); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO config_files(id,environment_id,file_name,current_version) VALUES('kf-prod-cfg',$1,'prod-cfg',1)`, envID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('kf-prod-cfg',1,'kf-prod-cfg-1',convert_to('ENV=prod','UTF8'),'utf8')`); err != nil {

@@ -317,12 +317,11 @@ function FileDetail({
     if (remoteAdvanced) setReviewing(false)
   }, [remoteAdvanced])
 
-  // 严格区分合法 V0（?rev=0）与未传 rev，避免旧版 V0 修订被当作 0 假值忽略。
   const rawRev = sp.get('rev')
-  const hasRevParam = rawRev !== null && rawRev !== ''
-  const revParam = hasRevParam && /^\d+$/.test(rawRev) ? Number(rawRev) : undefined
+  const hasRevParam = rawRev !== null
+  const revParam = rawRev && /^[1-9]\d*$/.test(rawRev) ? Number(rawRev) : undefined
   const viewing =
-    revParam !== undefined && revParam !== file.version
+    revParam && revParam !== file.version
       ? versions.data?.items.find((v) => v.version === revParam)
       : undefined
   const revMissing = hasRevParam && revParam !== file.version && versions.isSuccess && !viewing

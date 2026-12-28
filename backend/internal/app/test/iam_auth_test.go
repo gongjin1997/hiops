@@ -1719,10 +1719,10 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	envDB := mainEnvDB(t, s)
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,appid,group_name,file_name,current_version) VALUES('cfg-file-1','main','order-svc','app.properties',1)`); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO config_files(id,environment_id,application,file_name,current_version) VALUES('cfg-file-1','main','order-svc','app.properties',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,contents) VALUES('cfg-file-1',1,$1)`, sealedFile); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents) VALUES('cfg-file-1',1,'cfg-file-1-r1',$1)`, sealedFile); err != nil {
 		t.Fatal(err)
 	}
 	// Personal access token of a read member can fetch config files via Bearer auth.
@@ -1740,6 +1740,31 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 	if len(fetched.Items) != 1 || fetched.Items[0].Name != "app.properties" || !strings.Contains(fetched.Items[0].Content, "db.host=10.0.0.10") {
 		t.Fatalf("unexpected fetched config files: %+v", fetched)
 	}
+	// 应用文件从实际配置接口写入，按应用和文件名只取本环境的当前修订。
+	if _, err := db.Exec(`INSERT INTO env_apps(environment_id,slug,name) VALUES ('main','order-svc','订单')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := envDB.Exec(`INSERT INTO config_files(id,environment_id,application,file_name,current_version) VALUES ('outside','other','order-svc','orders.yaml',1);
+ INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES ('outside',1,'outside-r1','other','utf8')`); err != nil {
+		t.Fatal(err)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	doAdmin("POST", "/api/v1/environments/main/configs", map[string]any{"name": "orders.yaml", "application": "order-svc", "content": "limit: 4"}, 201, &created)
+	doAdmin("PUT", "/api/v1/environments/main/configs/"+created.ID, map[string]any{"expectedVersion": 1, "content": "limit: 8"}, 200, nil)
+	const files = "/api/v1/environments/main/config-files/fetch?group="
+	doBearer("GET", files+"order-svc&file=orders.yaml", pat.Token, 200, &fetched)
+	if fetched.Environment != "main" || fetched.Group != "order-svc" || len(fetched.Items) != 1 || fetched.Items[0].Content != "limit: 8" {
+		t.Fatalf("wrong current revision: %+v", fetched)
+	}
+	doBearer("GET", files+"other-svc", pat.Token, 200, &fetched)
+	if len(fetched.Items) != 0 {
+		t.Fatal("unexpected files for different application")
+	}
+	doBearer("GET", files, pat.Token, 422, nil)
+	doBearer("GET", files+"order-svc&group=other", pat.Token, 422, nil)
+
 	// Platform token administration (/api/v1/system/tokens) remains active for PAT list & admin revoke.
 	var sysTokens struct {
 		Items []iamtoken.TokenView `json:"items"`
