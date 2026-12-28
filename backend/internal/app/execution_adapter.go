@@ -1303,6 +1303,6 @@ func (s *Server) openObjectStoreArtifact(ctx context.Context, envID, location st
 	if !storeCfg.Configured() {
 		return nil, errors.New("当前环境未配置可用的对象存储连接")
 	}
-	rc, _, err := storeCfg.OpenStream(ctx, parts[0], parts[1])
+	rc, _, err := storeCfg.OpenObject(ctx, parts[0], parts[1])
 	return rc, err
 }

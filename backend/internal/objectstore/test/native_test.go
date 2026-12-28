@@ -60,29 +60,26 @@ func TestNativeLibraryScopesPaths(t *testing.T) {
  VALUES('app','/old-root/historic','old',sha256('old'),'fixture-uploader')`); err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.GetLimited(ctx, objectstore.NativeBucket, key, 6)
+	got, err := readObject(ctx, store, objectstore.NativeBucket, key)
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatal("uploaded bytes differ", got, err)
 	}
-	if _, err = store.GetLimited(ctx, "", key, 5); !errors.Is(err, objectstore.ErrObjectTooLarge) {
-		t.Fatal("byte limit", err)
-	}
-	if _, err = other.GetLimited(ctx, "", key, 100); !errors.Is(err, objectstore.ErrObjectNotFound) {
+	if _, err = readObject(ctx, other, "", key); !errors.Is(err, objectstore.ErrObjectNotFound) {
 		t.Fatal("other app read", err)
 	}
-	if _, err = store.GetLimited(ctx, "", "foreign/hidden", 100); !errors.Is(err, objectstore.ErrObjectNotFound) {
+	if _, err = readObject(ctx, store, "", "foreign/hidden"); !errors.Is(err, objectstore.ErrObjectNotFound) {
 		t.Fatal("private object appears in local app", err)
 	}
-	if _, err = store.GetLimited(ctx, "other-bucket", key, 100); !errors.Is(err, objectstore.ErrStoreConfiguration) {
+	if _, err = readObject(ctx, store, "other-bucket", key); !errors.Is(err, objectstore.ErrStoreConfiguration) {
 		t.Fatal("other bucket read", err)
 	}
 	for _, wrong := range []string{"/delivery/" + key, "a/../b", "a//b", "a/./b", "a\\b", "a\x00b", "a/b/"} {
-		if _, err = store.GetLimited(ctx, "", wrong, 100); !errors.Is(err, objectstore.ErrInvalidObjectKey) {
+		if _, err = readObject(ctx, store, "", wrong); !errors.Is(err, objectstore.ErrInvalidObjectKey) {
 			t.Fatalf("%q accepted: %v", wrong, err)
 		}
 	}
 	put(t, store, "empty", nil)
-	if empty, err := store.GetLimited(ctx, "", "empty", 100); err != nil || len(empty) != 0 {
+	if empty, err := readObject(ctx, store, "", "empty"); err != nil || len(empty) != 0 {
 		t.Fatal("empty file", empty, err)
 	}
 	if roots, err := store.ListDirectory(ctx, objectstore.NativeBucket, ""); err != nil || !slices.Equal(names(roots), []string{"packages/", "empty"}) {
@@ -142,13 +139,13 @@ func TestNativeLibraryRetainsVersionAndRollsBackFailedStream(t *testing.T) {
 	if err := store.PutStream(ctx, "", "from-stream", strings.NewReader("chunked content"), -1); err != nil {
 		t.Fatal(err)
 	}
-	if raw, err := store.GetLimited(ctx, "", "from-stream", 100); err != nil || string(raw) != "chunked content" {
+	if raw, err := readObject(ctx, store, "", "from-stream"); err != nil || string(raw) != "chunked content" {
 		t.Fatal("unframed stream was not stored intact", err)
 	}
 	if err := store.PutStream(ctx, "", key, strings.NewReader(""), objectstore.NativeMaxSize+1); !errors.Is(err, objectstore.ErrObjectTooLarge) {
 		t.Fatal("large stream accepted", err)
 	}
-	if got, err := store.GetLimited(ctx, "", key, objectstore.NativeMaxSize); err != nil || !bytes.Equal(got, next) {
+	if got, err := readObject(ctx, store, "", key); err != nil || !bytes.Equal(got, next) {
 		t.Fatal("failed stream replaced committed version", err)
 	}
 	wantErr := errors.New("fixture reading failed after two chunks")
@@ -160,7 +157,7 @@ func TestNativeLibraryRetainsVersionAndRollsBackFailedStream(t *testing.T) {
 	if err := store.PutStream(ctx, "", "interrupted", pr, int64(len(old))); !errors.Is(err, wantErr) {
 		t.Fatal("interrupted stream", err)
 	}
-	if _, err := store.GetLimited(ctx, "", "interrupted", 100); !errors.Is(err, objectstore.ErrObjectNotFound) {
+	if _, err := readObject(ctx, store, "", "interrupted"); !errors.Is(err, objectstore.ErrObjectNotFound) {
 		t.Fatal("partially written file published", err)
 	}
 }
@@ -206,7 +203,7 @@ func TestNativeLibraryBorrowsAllFourTransactions(t *testing.T) {
 				done <- errors.New("failed write did not roll back to its savepoint")
 				return
 			}
-			if got, err := store.GetLimited(ctx, "", source+"-copy", objectstore.NativeMaxSize); err != nil || !bytes.Equal(got, input) {
+			if got, err := readObject(ctx, store, "", source+"-copy"); err != nil || !bytes.Equal(got, input) {
 				done <- errors.Join(errors.New("transactional object bytes changed"), err)
 				return
 			}

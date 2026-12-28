@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -223,19 +222,27 @@ func (o ObjectStore) do(ctx context.Context, method, path string, query url.Valu
 	return client.Do(req)
 }
 
-// OpenStream opens a streaming reader for (bucket, key) without buffering the full object in RAM (问题 28a).
-func (o ObjectStore) OpenStream(ctx context.Context, bucket, key string) (io.ReadCloser, int64, error) {
+var (
+	ErrObjectTooLarge = errors.New("对象大小超过配置的字节数上限")
+	ErrObjectNotFound = errors.New("对象不存在")
+)
+
+// OpenObject returns a stream and its declared size, or -1 for an unknown length.
+func (o ObjectStore) OpenObject(ctx context.Context, bucket, key string) (io.ReadCloser, int64, error) {
 	o = o.Resolve(ctx)
 	if o.IsNative() {
-		return o.nativeOpen(ctx, bucket, key, 0)
+		return o.nativeOpen(ctx, bucket, key)
 	}
 	res, err := o.send(ctx, http.MethodGet, bucket, key)
 	if err != nil {
 		return nil, 0, err
 	}
 	if res.StatusCode != http.StatusOK {
-		_ = res.Body.Close()
-		return nil, 0, fmt.Errorf("对象存储下载失败（HTTP %d）", res.StatusCode)
+		res.Body.Close()
+		if res.StatusCode == http.StatusNotFound {
+			return nil, 0, ErrObjectNotFound
+		}
+		return nil, 0, errors.New("对象下载失败")
 	}
 	return res.Body, res.ContentLength, nil
 }

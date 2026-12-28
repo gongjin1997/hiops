@@ -277,9 +277,9 @@ func TestMinIOSigV4AndSigV2Rejected(t *testing.T) {
 	if err := v4Store.PutStream(ctx, "hiops-test", "releases/v1/应用包.tar.gz", strings.NewReader("payload-v1"), 10); err != nil {
 		t.Fatalf("SigV4 PutStream failed: %v", err)
 	}
-	got, err := v4Store.GetLimited(ctx, "hiops-test", "releases/v1/应用包.tar.gz", 100)
+	got, err := readObject(ctx, v4Store, "hiops-test", "releases/v1/应用包.tar.gz")
 	if err != nil || string(got) != "payload-v1" {
-		t.Fatalf("SigV4 GetLimited mismatch: %q err=%v", string(got), err)
+		t.Fatalf("SigV4 OpenObject mismatch: %q err=%v", string(got), err)
 	}
 	// Conditional conflict check
 	if err := v4Store.CreateObject(ctx, "hiops-test", "releases/v1/应用包.tar.gz", bytes.NewReader([]byte("x")), 1); !errors.Is(err, objectstore.ErrObjectExists) {

@@ -26,7 +26,7 @@ type nativeReader struct {
 	remaining int64
 }
 
-func (o ObjectStore) nativeOpen(ctx context.Context, bucket, key string, maxSize int64) (io.ReadCloser, int64, error) {
+func (o ObjectStore) nativeOpen(ctx context.Context, bucket, key string) (io.ReadCloser, int64, error) {
 	pathname, err := o.nativePath(bucket, key, false)
 	if err != nil {
 		return nil, 0, err
@@ -54,7 +54,7 @@ func (o ObjectStore) nativeOpen(ctx context.Context, bucket, key string, maxSize
   WHERE f.appid=$1 AND f.pathname=$2
   ORDER BY chunk.position OFFSET 0
  ) ordered
- ORDER BY position`, n.app, pathname, nativeChunk, maxSize)
+ ORDER BY position`, n.app, pathname, nativeChunk, NativeMaxSize)
 	if err != nil {
 		if own {
 			_ = tx.Rollback()
@@ -67,7 +67,7 @@ func (o ObjectStore) nativeOpen(ctx context.Context, bucket, key string, maxSize
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrObjectNotFound
 	}
-	if err == nil && size > maxSize {
+	if err == nil && size > NativeMaxSize {
 		err = ErrObjectTooLarge
 	}
 	if err != nil {

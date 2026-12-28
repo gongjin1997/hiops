@@ -159,15 +159,6 @@ func (o ObjectStore) nativePut(ctx context.Context, bucket, key string, input io
 	return tx.Commit()
 }
 
-func (o ObjectStore) nativeGet(ctx context.Context, bucket, key string, limit int64) ([]byte, error) {
-	reader, _, err := o.nativeOpen(ctx, bucket, key, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-	return io.ReadAll(reader)
-}
-
 // nativeProbe reads the library once.
 func (o ObjectStore) nativeProbe(ctx context.Context) error {
 	pathname, err := o.nativePath("", "", true)
