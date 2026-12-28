@@ -3,7 +3,6 @@ package app_test
 import (
 	"context"
 	"database/sql"
-	"hiops/internal/envapi"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +10,7 @@ import (
 
 	"hiops/internal/cmdb/host"
 	"hiops/internal/deploy/api"
+	"hiops/internal/envapi"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
@@ -35,11 +35,11 @@ func TestCanceledActiveReadsPostgres(t *testing.T) {
 	(&observe.Service{DB: db, Routes: routes, ProjectAuth: auth,
 		ActorAuth: func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool) { return auth(w, r, "") },
 	}).RegisterRoutes(mux)
-	open := func(ctx context.Context, _ string) (*sql.DB, string, error) { return db, "a", ctx.Err() }
+	open := func(ctx context.Context, _ string) (*sql.DB, error) { return db, ctx.Err() }
 	host.API{API: envapi.API{Routes: routes, ProjectAuth: auth, OpenEnvDB: open}}.Register(mux)
 	api.NewService(api.Options{
 		ControlDB: db, ExecutionService: kernel, Routes: routes, ProjectAuth: auth,
-		OpenEnvDB: open,
+		OpenEnvDB: func(ctx context.Context, env string) (*sql.DB, string, error) { return db, env, ctx.Err() },
 	}).RegisterRoutes(mux)
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
