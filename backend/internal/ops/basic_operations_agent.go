@@ -431,23 +431,23 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, e)
 		return
 	}
-	var out agentproto.OperationResult
-	if !httpx.Decode(w, r, &out) {
-		return
-	}
-	if len(out.Message) > 8192 || strings.ContainsRune(out.Message, '\x00') {
-		httpx.Fail(w, 422, "回执内容无效")
+	var report agentproto.OperationReport
+	if !httpx.Decode(w, r, &report) {
 		return
 	}
 	serviceCheck := strings.HasPrefix(c.fingerprint, ServiceCheckFingerprintPrefix)
+	out, valid := report.Result(c.kind == "runscript" && !serviceCheck)
+	if !valid || len(out.Message) > 8192 || strings.ContainsRune(out.Message, '\x00') {
+		httpx.Fail(w, 422, "回执内容无效")
+		return
+	}
 	if serviceCheck {
 		checkMeta, err := ReadServiceCheckWork(r.Context(), tx, c.job)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
-		if !out.ServiceCheck.ValidFor(&checkMeta, out.Success) || out.ExitCode != nil ||
-			out.SHA256 != "" || out.FileUser != "" {
+		if !out.ServiceCheck.ValidFor(&checkMeta, out.Success) || out.SHA256 != "" || out.FileUser != "" {
 			httpx.Fail(w, 422, "回执与本次服务检查不符")
 			return
 		}
@@ -456,10 +456,6 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(c.fingerprint, hostaction.Prefix) {
-		if out.Success && out.Canceled {
-			httpx.Fail(w, 422, "主机操作状态冲突")
-			return
-		}
 		// First response and replays must have the same projection as storage.
 		out = hostaction.Project(out)
 	}
@@ -471,13 +467,6 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 		httpx.WriteJSON(w, 200, out)
 		return
-	}
-	if out.ExitCode != nil {
-		code := *out.ExitCode
-		if c.kind != "runscript" || out.Canceled || code < 0 || code > 255 || (out.Success && code != 0) || (!out.Success && code == 0) {
-			httpx.Fail(w, 422, "脚本退出码与执行状态不符")
-			return
-		}
 	}
 	if out.Success && (c.kind == "pushfile" || c.kind == "sendfile" && (out.SHA256 == "" || out.SHA256 != c.digest)) {
 		httpx.Fail(w, 422, "缺少已核验的文件回执")
@@ -505,17 +494,11 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 }
 
 func completeBasicTarget(ctx context.Context, tx *sql.Tx, c BasicClaim, out agentproto.OperationResult) error {
-	state := "fail"
-	if out.Success {
-		state = "success"
-	} else if out.Canceled {
-		state = "canceled"
-	}
 	raw, e := json.Marshal(out)
 	if e != nil {
 		return e
 	}
-	if _, e = tx.ExecContext(ctx, "UPDATE ops_job_targets SET status=$2,receipt=$3,finished_at=clock_timestamp() WHERE id=$1", c.id, state, string(raw)); e != nil {
+	if _, e = tx.ExecContext(ctx, "UPDATE ops_job_targets SET status=$2,receipt=$3,finished_at=clock_timestamp() WHERE id=$1", c.id, out.Status(), string(raw)); e != nil {
 		return e
 	}
 	return finishBasicJob(ctx, tx, c.job)

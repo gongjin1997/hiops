@@ -267,7 +267,11 @@ func p608PFClaimAgentWork(t *testing.T, h *sampleproduct.ClusterHarness, host st
 
 func p608PFReportAgentResult(t *testing.T, h *sampleproduct.ClusterHarness, host string, work *agentproto.OperationWork, success bool, msg string) {
 	t.Helper()
-	body, _ := json.Marshal(map[string]any{"success": success, "message": msg})
+	result := agentproto.OperationResult{Success: success, Message: msg}
+	if success {
+		result.ExitCode = new(int)
+	}
+	body, _ := json.Marshal(result)
 	req, err := http.NewRequest(http.MethodPost, h.HTTP.URL+agentproto.OperationPrefix+work.ID+"/result", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)

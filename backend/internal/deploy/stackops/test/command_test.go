@@ -104,6 +104,7 @@ func TestProjectCommandReceiptMissingAndIncompleteOffline(t *testing.T) {
 		{"fail-trailing-json", "fail", []byte(`{"success":false}{}`)},
 		{"success-empty-object", "success", []byte("{}")},
 		{"success-null-success", "success", []byte(`{"success":null}`)},
+		{"success-exitcode-missing", "success", []byte(`{"success":true}`)},
 		{"success-exitcode-nonzero", "success", []byte(`{"success":true,"exitCode":1}`)},
 		{"canceled-missing-success", "canceled", []byte(`{"canceled":true}`)},
 		{"canceled-missing-canceled", "canceled", []byte(`{"success":false}`)},
@@ -220,7 +221,7 @@ func TestStackCommandDualMemberLifecycleAndExitCodesPostgres(t *testing.T) {
 		t.Fatalf("unexpected mixed terminal view: %+v", termView)
 	}
 
-	// 7. After completion, a new job is allowed (old-agent missing exitCode + restricted python3 diagnostic + contradictory receipt).
+	// 7. Incomplete success and a failure before starting the interpreter.
 	ack2 := f.expect(t, "POST", runURL, runBody, 200)
 	job2 := ack2["jobId"].(string)
 	r2 := ack2["receipts"].([]any)
@@ -228,11 +229,11 @@ func TestStackCommandDualMemberLifecycleAndExitCodesPostgres(t *testing.T) {
 	f.finishTarget(t, r2[1].(map[string]any)["targetId"].(string), "fail", `{"success":false,"message":"节点运维脚本失败 /bin/sh: 1: python3: not found PRIVATE_MARK"}`)
 	v2 := f.read(t, jobsURL+job2)
 	t2List := v2["targets"].([]any)
-	if t2List[0].(map[string]any)["status"] != "success" || t2List[0].(map[string]any)["exitCode"] != nil {
-		t.Fatalf("old agent success must NOT guess exitCode=0: %+v", t2List[0])
+	if t2List[0].(map[string]any)["status"] != "unknown" || t2List[0].(map[string]any)["exitCode"] != nil || v2["finishedAt"] != nil {
+		t.Fatalf("success without exit code is unconfirmed: %+v", t2List[0])
 	}
 	if t2List[1].(map[string]any)["status"] != "fail" || t2List[1].(map[string]any)["exitCode"] != nil || t2List[1].(map[string]any)["diagnostic"] != "目标节点受限环境缺少 /usr/bin/python3" {
-		t.Fatalf("old agent fail must NOT guess exitCode=1 and should map closed-set diagnostic: %+v", t2List[1])
+		t.Fatalf("failure before start must report a bounded diagnostic: %+v", t2List[1])
 	}
 
 	// Contradictory exitCode (success with exitCode=1) and incomplete/NULL/empty fail receipts
@@ -626,8 +627,7 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 		}
 	}
 
-	// Verify server-side /agent/v1/operations/{id}/result rejects inconsistent exitCode with 422
-	// and accepts older agent receipts omitting exitCode (leaving exitCode=nil).
+	// Reject inconsistent or missing evidence, then accept one confirmed success and its replay.
 	var node1ID, node1Token string
 	for _, ag := range h.Agents {
 		if ag.Name == node1 {
@@ -678,6 +678,12 @@ VALUES($1,'exitcode-validation',$2,'runscript','{}',convert_to('echo hi','UTF8')
 		return resp
 	}
 	for _, bad := range []map[string]any{
+		{"message": "missing-status"},
+		{"success": nil},
+		{"success": true},
+		{"success": true, "exitCode": nil},
+		{"success": false, "exitCode": nil},
+		{"success": true, "canceled": true, "exitCode": 0},
 		{"success": true, "exitCode": 1, "message": "contradictory-ok"},
 		{"success": false, "exitCode": 0, "message": "contradictory-fail"},
 		{"success": false, "canceled": true, "exitCode": 1, "message": "contradictory-cancel"},
@@ -690,21 +696,20 @@ VALUES($1,'exitcode-validation',$2,'runscript','{}',convert_to('echo hi','UTF8')
 			t.Fatalf("bad agent exitCode %+v: got HTTP %d want 422", bad, resp.StatusCode)
 		}
 	}
-	// Old Agent omitting exitCode is accepted with 200 and stored without exitCode.
-	respOld := postAgentResult(map[string]any{
-		"success": true, "message": "old-agent-ok",
-	})
-	respOld.Body.Close()
-	if respOld.StatusCode != http.StatusOK {
-		t.Fatalf("old agent receipt without exitCode: got HTTP %d want 200", respOld.StatusCode)
+	for range 2 {
+		resp := postAgentResult(map[string]any{"success": true, "exitCode": 0, "message": "confirmed"})
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("confirmed receipt: got HTTP %d", resp.StatusCode)
+		}
 	}
 	var storedReceipt []byte
 	if err := db.QueryRow(`SELECT receipt FROM ops_job_targets WHERE id=$1`, synTarget).Scan(&storedReceipt); err != nil {
 		t.Fatal(err)
 	}
 	var parsed agentproto.OperationResult
-	if err := json.Unmarshal(storedReceipt, &parsed); err != nil || !parsed.Success || parsed.ExitCode != nil {
-		t.Fatalf("old agent stored receipt must keep ExitCode=nil: %s", string(storedReceipt))
+	if err := json.Unmarshal(storedReceipt, &parsed); err != nil || !parsed.Success || parsed.ExitCode == nil || *parsed.ExitCode != 0 {
+		t.Fatalf("expected confirmed success: %s", storedReceipt)
 	}
 }
 

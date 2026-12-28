@@ -714,6 +714,7 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 
 	// Forged/invalid exitCode payloads MUST be rejected by Agent report endpoint with 422.
 	for _, forged := range []b1Map{
+		{"success": true, "message": "missing exit code"},
 		{"success": true, "exitCode": 1, "message": "forged"},
 		{"success": false, "exitCode": 0, "message": "forged"},
 		{"success": false, "exitCode": 256, "message": "forged"},
@@ -723,8 +724,8 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 		b1ReportAgentResult(t, h, "node-a", wA, forged, http.StatusUnprocessableEntity)
 	}
 
-	// 3. Missing credible exitCode: node-a succeeds WITHOUT exitCode, node-b fails WITHOUT exitCode + sensitive canary stderr.
-	b1ReportAgentResult(t, h, "node-a", wA, b1Map{"success": true, "message": "raw-ok-canary"}, http.StatusOK)
+	// The successful node reports 0. The other process never started.
+	b1ReportAgentResult(t, h, "node-a", wA, b1Map{"success": true, "exitCode": 0, "message": "raw-ok-canary"}, http.StatusOK)
 	b1ReportAgentResult(t, h, "node-b", wB, b1Map{"success": false, "message": "permission denied: /etc/b1-secret-canary"}, http.StatusOK)
 
 	job1URL := envBase + "/stacks/" + stack1.ID + "/ops/commands/cmd-main/jobs/" + run1.JobID
@@ -742,8 +743,8 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 	if j1.Status != "fail" || len(j1.Targets) != 2 {
 		t.Fatalf("job1 unexpected view: %+v", j1)
 	}
-	if j1.Targets[0].HostName != "node-a" || j1.Targets[0].Status != "success" || j1.Targets[0].ExitCode != nil || j1.Targets[0].Diagnostic != "" {
-		t.Fatalf("job1 node-a missing exitCode must remain nil (no fabricated 0): %+v", j1.Targets[0])
+	if j1.Targets[0].HostName != "node-a" || j1.Targets[0].Status != "success" || j1.Targets[0].ExitCode == nil || *j1.Targets[0].ExitCode != 0 || j1.Targets[0].Diagnostic != "" {
+		t.Fatalf("node-a must retain the reported zero exit code: %+v", j1.Targets[0])
 	}
 	if j1.Targets[1].HostName != "node-b" || j1.Targets[1].Status != "fail" || j1.Targets[1].ExitCode != nil || j1.Targets[1].Diagnostic != "目标节点执行失败（未回报进程退出码）" {
 		t.Fatalf("job1 node-b missing exitCode must use closed-set diagnostic: %+v", j1.Targets[1])

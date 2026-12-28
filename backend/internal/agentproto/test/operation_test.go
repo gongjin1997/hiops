@@ -1,6 +1,7 @@
 package agentproto_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"hiops/internal/agentproto"
@@ -25,6 +26,34 @@ func TestOperationResultEqualComparesValues(t *testing.T) {
 	} {
 		if first.Equal(other) || other.Equal(first) {
 			t.Fatalf("receipts with a different %s compare equal", name)
+		}
+	}
+}
+
+func TestOperationReportRequiresEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		raw    string
+		script bool
+		want   string
+	}{
+		{`{}`, false, ""},
+		{`{"success":null}`, false, ""},
+		{`{"success":true,"canceled":true}`, false, ""},
+		{`{"success":true}`, false, "success"},
+		{`{"success":true,"exitCode":0}`, false, ""},
+		{`{"success":true}`, true, ""},
+		{`{"success":true,"exitCode":0}`, true, "success"},
+		{`{"success":false,"exitCode":255}`, true, "fail"},
+		{`{"success":false}`, true, "fail"},
+		{`{"success":false,"canceled":true}`, true, "canceled"},
+	} {
+		var report agentproto.OperationReport
+		if err := json.Unmarshal([]byte(tc.raw), &report); err != nil {
+			t.Fatal(err)
+		}
+		out, ok := report.Result(tc.script)
+		if ok != (tc.want != "") || ok && out.Status() != tc.want {
+			t.Errorf("script=%t report=%s: %+v ok=%t want=%q", tc.script, tc.raw, out, ok, tc.want)
 		}
 	}
 }

@@ -212,6 +212,9 @@ func (f *fixture) receipt(host string, work *agentproto.OperationWork, success b
 	f.t.Helper()
 	headers := map[string]string{"X-Node-ID": host, "Authorization": "Bearer fixture-" + host, "X-Lease-Token": work.Lease}
 	body := doc{"success": success, "message": private + secret}
+	if success {
+		body["exitCode"] = 0
+	}
 	for range 2 {
 		raw := f.http("POST", agentproto.OperationPrefix+work.ID+"/result", body, headers, 200).Body.Bytes()
 		clean(f.t, raw)

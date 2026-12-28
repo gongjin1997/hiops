@@ -3,6 +3,7 @@ package agentproto
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"path"
 	"reflect"
 	"strings"
@@ -204,6 +205,42 @@ type OperationResult struct {
 }
 
 func (r OperationResult) Equal(other OperationResult) bool { return reflect.DeepEqual(r, other) }
+
+// OperationReport preserves field presence when decoding a node receipt.
+// An omitted success flag is not a failure, and a missing exit code cannot
+// confirm that a registered script ran successfully.
+type OperationReport struct {
+	OperationResult
+	ReportedSuccess  *bool           `json:"success"`
+	ReportedExitCode json.RawMessage `json:"exitCode"`
+}
+
+func (r OperationReport) Result(script bool) (OperationResult, bool) {
+	out := r.OperationResult
+	if r.ReportedSuccess == nil || *r.ReportedSuccess && out.Canceled {
+		return OperationResult{}, false
+	}
+	out.Success = *r.ReportedSuccess
+	if len(r.ReportedExitCode) == 0 {
+		// A process that never started or was interrupted may have no exit code.
+		return out, !script || !out.Success
+	}
+	if !script || out.Canceled || json.Unmarshal(r.ReportedExitCode, &out.ExitCode) != nil || out.ExitCode == nil {
+		return OperationResult{}, false
+	}
+	code := *out.ExitCode
+	return out, code >= 0 && code <= 255 && out.Success == (code == 0)
+}
+
+func (r OperationResult) Status() string {
+	if r.Success {
+		return "success"
+	}
+	if r.Canceled {
+		return "canceled"
+	}
+	return "fail"
+}
 
 func ValidOperationPath(s string) bool {
 	if len(s) < 2 || len(s) > 1024 || !strings.HasPrefix(s, "/") || strings.ContainsAny(s, "\\\x00\r\n") {

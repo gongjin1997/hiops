@@ -146,13 +146,11 @@ func (a *Runner) runRegisteredOperation(ctx context.Context, w *agentproto.Opera
 		}
 		return "", exitCode, basicFileError("节点运维脚本未成功退出")
 	}
-	var exitCode *int
-	if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
-		if code := cmd.ProcessState.ExitCode(); code == 0 {
-			exitCode = &code
-		}
+	if cmd.ProcessState == nil || !cmd.ProcessState.Exited() || cmd.ProcessState.ExitCode() != 0 {
+		return "", nil, basicFileError("未收到脚本正常退出的结果")
 	}
-	return strings.TrimSpace(strings.ToValidUTF8(output.data.String(), "")), exitCode, nil
+	code := cmd.ProcessState.ExitCode()
+	return strings.TrimSpace(strings.ToValidUTF8(output.data.String(), "")), &code, nil
 }
 
 func registeredOperationCommand(ctx context.Context, file string, source []byte, env []string, interpreter string, arguments ...string) *exec.Cmd {

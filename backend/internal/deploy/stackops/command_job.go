@@ -1,16 +1,14 @@
 package stackops
 
 import (
-	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/httpx"
@@ -123,98 +121,34 @@ func stackCommand(b *stack.OpsBinding, name string) *contract.StackOpsCommand {
 	return nil
 }
 
-// receiptEnvelope checks explicit presence of boolean fields so NULL, {},
-// JSON null, or missing/null "success" can never default to false and be
-// misclassified as a confirmed failure.
-type receiptEnvelope struct {
-	Success  *bool           `json:"success"`
-	Canceled *bool           `json:"canceled"`
-	ExitCode json.RawMessage `json:"exitCode"`
-	Message  string          `json:"message"`
-}
-
-func parseReceiptExitCode(raw json.RawMessage) (int, bool, bool) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		return 0, false, true
-	}
-	// Reject JSON null, strings, floats, booleans, or non-decimal tokens.
-	if bytes.Equal(trimmed, []byte("null")) {
-		return 0, true, false
-	}
-	for i, b := range trimmed {
-		if i == 0 && b == '-' {
-			continue
-		}
-		if b < '0' || b > '9' {
-			return 0, true, false
-		}
-	}
-	code, err := strconv.Atoi(string(trimmed))
-	if err != nil {
-		return 0, true, false
-	}
-	return code, true, true
-}
-
-// ProjectCommandReceipt projects a stored ops_job_targets receipt into safe
-// terminal status, trusted finish timestamp, optional credible exitCode and
-// closed-set diagnostic. Missing, NULL, empty, or non-boolean success receipts
-// always project to unknown with no finish timestamp and no exitCode.
+// ProjectCommandReceipt uses the same rules as the report endpoint. Incomplete
+// or contradictory evidence cannot confirm a terminal state.
 func ProjectCommandReceipt(rawStatus string, receiptRaw []byte, finished sql.NullTime, expired bool) (status, finishedAt string, exitCode *int, diagnostic string) {
-	switch rawStatus {
-	case "queued", "running":
+	if rawStatus == "queued" || rawStatus == "running" {
 		if expired {
 			return "timeout", "", nil, "目标节点执行超时，未获得可靠退出码"
 		}
 		return rawStatus, "", nil, ""
-	case "success", "fail", "canceled":
-		trimmed := bytes.TrimSpace(receiptRaw)
-		if !finished.Valid || len(trimmed) == 0 || trimmed[0] != '{' {
-			return "unknown", "", nil, "未收到可核验的节点执行回执"
-		}
-		var env receiptEnvelope
-		dec := json.NewDecoder(bytes.NewReader(trimmed))
-		if dec.Decode(&env) != nil || dec.Decode(new(any)) != io.EOF || env.Success == nil {
-			return "unknown", "", nil, "未收到可核验的节点执行回执"
-		}
-		canceled := env.Canceled != nil && *env.Canceled
-		var stateOK bool
-		switch rawStatus {
-		case "success":
-			stateOK = *env.Success && !canceled
-		case "fail":
-			stateOK = !*env.Success && !canceled
-		case "canceled":
-			stateOK = !*env.Success && env.Canceled != nil && *env.Canceled
-		}
-		if !stateOK {
-			return "unknown", "", nil, "未收到可核验的节点执行回执"
-		}
-		var credibleCode *int
-		code, present, okInt := parseReceiptExitCode(env.ExitCode)
-		if present {
-			valid := okInt && code >= 0 && code <= 255 &&
-				((rawStatus == "success" && code == 0) || (rawStatus == "fail" && code > 0))
-			if !valid {
-				return "unknown", "", nil, "未收到可核验的节点执行回执"
-			}
-			credibleCode = &code
-		}
-		at := finished.Time.UTC().Format(time.RFC3339Nano)
-		switch rawStatus {
-		case "success":
-			return "success", at, credibleCode, ""
-		case "canceled":
-			return "canceled", at, nil, "目标节点作业已取消"
-		default:
-			if credibleCode != nil {
-				return "fail", at, credibleCode, "已登记脚本非零退出"
-			}
-			return "fail", at, nil, closedSetFailureDiagnostic(env.Message)
-		}
+	}
+	const unknown = "未收到可核验的节点执行回执"
+	var report agentproto.OperationReport
+	if !finished.Valid || json.Unmarshal(receiptRaw, &report) != nil {
+		return "unknown", "", nil, unknown
+	}
+	out, ok := report.Result(true)
+	if !ok || out.Status() != rawStatus {
+		return "unknown", "", nil, unknown
+	}
+	at := finished.Time.UTC().Format(time.RFC3339Nano)
+	switch {
+	case out.Success:
+		return rawStatus, at, out.ExitCode, ""
+	case out.Canceled:
+		return rawStatus, at, nil, "目标节点作业已取消"
+	case out.ExitCode != nil:
+		return rawStatus, at, out.ExitCode, "已登记脚本非零退出"
 	default:
-		return "unknown", "", nil, "未收到可核验的节点执行回执"
+		return rawStatus, at, nil, closedSetFailureDiagnostic(out.Message)
 	}
 }
 
