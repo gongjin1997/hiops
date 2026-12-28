@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -178,11 +179,13 @@ func (in *processImporter) save(row sheet.Row) (out sheet.Outcome, err error) {
 	if body.Errors.Any() {
 		return out, &body.Errors
 	}
+	// 同名主机、进程可能在预览后被替换。空串分开修改前后的主机编号。
+	out.References = slices.Concat([]string{in.scope.Env, old.ID}, old.HostIDs, []string{""}, next.HostIDs)
 	out.After = in.cells(next)
 	if !exists {
 		out.After["id"] = "" // 编号是写入时发的，预览里没有意义
 	}
-	if !exists || !same(out.Before, out.After) {
+	if !maps.Equal(out.Before, out.After) || !slices.Equal(old.HostIDs, next.HostIDs) {
 		if err = processes.save(in.ctx, in.tx, in.scope, id, !exists, next, map[string]any{"name": next.Name}); err != nil {
 			return out, err
 		}
@@ -193,10 +196,6 @@ func (in *processImporter) save(row sheet.Row) (out sheet.Outcome, err error) {
 		in.byName[next.Name] = append(in.byName[next.Name], id)
 	}
 	return out, nil
-}
-
-func same(a, b sheet.Values) bool {
-	return !slices.ContainsFunc(processTable.Columns, func(c sheet.Column) bool { return !c.View && a[c.Key] != b[c.Key] })
 }
 
 // 表格用名称录入主机，保存时和接口共用一套编号校验。
@@ -216,7 +215,7 @@ func (in *processImporter) read(row sheet.Row, now sheet.Values, held []string) 
 		}
 	}
 	ids := []string{}
-	if text, written := row.Text("hostNames"); !written || text == now["hostNames"] {
+	if text, written := row.Text("hostNames"); !written || text != "" && text == now["hostNames"] {
 		ids = append(ids, held...)
 	} else {
 		var fields httpx.FieldErrors

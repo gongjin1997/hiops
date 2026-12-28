@@ -237,10 +237,15 @@ func (in *importer) writer(rows []sheet.Row) sheet.Writer {
 	return writer
 }
 
-func (in *importer) cells(host catalog.Doc) sheet.Values { return cells(in.facts.view(host), in.at) }
+func (in *importer) cells(host catalog.Doc, out *sheet.Outcome) sheet.Values {
+	v := in.facts.view(host)
+	out.References = append(out.References, v.RegionID, v.SecurityZoneID, v.TopologyNodeID)
+	return cells(v, in.at)
+}
 
 func (in *importer) save(row sheet.Row) (out sheet.Outcome, err error) {
 	name, _ := row.Text("hostName")
+	out.References = []string{in.scope.Env}
 	out.Name = cmp.Or(name, row.Values["address"], row.Values["id"])
 	id := cmp.Or(row.Values["id"], in.byName[name])
 	if id == "" {
@@ -250,7 +255,7 @@ func (in *importer) save(row sheet.Row) (out sheet.Outcome, err error) {
 		}
 		in.byName[host.Str("host_name")], in.rows[host.Str("id")] = host.Str("id"), row.Number
 		in.byAddress[host.Str("host_innerip")]++
-		out.After = in.cells(host)
+		out.After = in.cells(host, &out)
 		out.After["id"] = "" // 编号是写入时发的，预览里没有意义
 		return out, nil
 	}
@@ -268,11 +273,12 @@ func (in *importer) save(row sheet.Row) (out sheet.Outcome, err error) {
 		return out, err
 	}
 	host := hosts[0]
-	out.Before = in.cells(host)
+	out.References = append(out.References, id, strconv.Itoa(hostRevision(host)))
+	out.Before = in.cells(host, &out)
 	if err = in.update(row, host, out.Before); err != nil {
 		return out, err
 	}
-	out.After = in.cells(host)
+	out.After = in.cells(host, &out)
 	if renamed := host.Str("host_name"); renamed != out.Before["hostName"] {
 		if in.byName[out.Before["hostName"]] == id {
 			delete(in.byName, out.Before["hostName"])

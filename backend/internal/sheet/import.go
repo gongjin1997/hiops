@@ -59,6 +59,8 @@ type SheetImportProblem struct {
 type Outcome struct {
 	Name          string
 	Before, After Values
+	// References 记录预览中只显示名称的实际对象。新增记录的随机编号不参与比较。
+	References []string
 }
 
 // ErrPreview 表示这次只是预览：调用方要回滚事务，结果照常返回。
@@ -99,6 +101,9 @@ func (w Writer) apply(ctx context.Context, tx *sql.Tx, row Row) (Outcome, error)
 // reason 把业务上的拒绝变成给人看的话；它不认识的错误是系统故障，直接中止。
 func (u *Upload) Run(ctx context.Context, tx *sql.Tx, writer Writer, reason func(error) (string, bool)) (SheetImportResult, error) {
 	result := SheetImportResult{Ignored: append([]string{}, u.Ignored...), Rows: make([]SheetImportLine, 0, len(u.Rows))}
+	digest := sha256.New()
+	digest.Write(u.file)
+	preview := json.NewEncoder(digest)
 	for _, row := range u.Rows {
 		line := SheetImportLine{Number: row.Number, Changes: []SheetImportChange{}, Problems: []SheetImportProblem{}}
 		outcome, err := writer.apply(ctx, tx, row)
@@ -110,6 +115,9 @@ func (u *Upload) Run(ctx context.Context, tx *sql.Tx, writer Writer, reason func
 			line.Action = Failed
 			result.Failed++
 		} else {
+			if err := preview.Encode(outcome.References); err != nil {
+				return result, err
+			}
 			line.Changes = u.table.changes(outcome)
 			switch {
 			case outcome.Before == nil:
@@ -136,13 +144,9 @@ func (u *Upload) Run(ctx context.Context, tx *sql.Tx, writer Writer, reason func
 			return result, err
 		}
 	}
-	seen, err := json.Marshal(result.Rows)
-	if err != nil {
+	if err := preview.Encode(result.Rows); err != nil {
 		return result, err
 	}
-	digest := sha256.New()
-	digest.Write(u.file)
-	digest.Write(seen)
 	result.PreviewID = hex.EncodeToString(digest.Sum(nil))
 	switch u.previewID {
 	case "":

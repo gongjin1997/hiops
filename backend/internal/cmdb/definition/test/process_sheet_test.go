@@ -62,3 +62,38 @@ func TestProcessSheetPostgres(t *testing.T) {
 		t.Fatalf("bad import %+v", bad)
 	}
 }
+
+func TestProcessSheetPreviewIdentityPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	procs := definitionURL(h.EnvID, "processes")
+	old := addHost(t, h, "web-01", "192.0.2.33", nil)
+	create := func() string {
+		return definitionCall(t, h, "POST", procs, definitionDoc{"name": "网关"}, 201)["id"].(string)
+	}
+	id := create()
+	const file = "进程名称,端口,主机\n采集,5555,\n网关,8080,web-01\n"
+	send := func(preview string, status int) string {
+		t.Helper()
+		return assettest.Import(t, h, procs+"/import", file, preview, status).PreviewID
+	}
+	preview := send("", 200)
+	definitionCall(t, h, "PUT", "/api/v1/environments/"+h.EnvID+"/hosts/"+old+"/lifecycle", definitionDoc{"status": "retired"}, 200)
+	fresh := addHost(t, h, "web-01", "192.0.2.33", nil)
+	send(preview, 409)
+	preview = send("", 200)
+	definitionCall(t, h, "DELETE", procs+"/"+id, nil, 200)
+	replacement := create()
+	send(preview, 409)
+	var list definition.CMDBProcessList
+	h.API("GET", procs, nil, 200, &list)
+	if len(list.Items) != 1 || list.Items[0].ID != replacement || list.Items[0].Port != 0 {
+		t.Fatalf("过期预览写入了部分数据 %+v", list.Items)
+	}
+	send(send("", 200), 200)
+	h.API("GET", procs, nil, 200, &list)
+	if len(list.Items) != 2 || !slices.ContainsFunc(list.Items, func(p definition.CMDBProcessResult) bool {
+		return p.ID == replacement && p.Port == 8080 && len(p.Hosts) == 1 && p.Hosts[0].ID == fresh
+	}) {
+		t.Fatal(list.Items)
+	}
+}
