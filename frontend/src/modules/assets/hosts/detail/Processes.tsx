@@ -1,13 +1,20 @@
 // 进程：登记在这台主机上的进程，和 hiops-agent 最近一次看到的情况。
 import { msg } from '@/i18n'
 import { type Column, DataTable, KindName, Mono, Status, Time, TIME_WIDTH } from '@/kit'
+import { useLastPage, useListState } from '@/lib/list'
 import { type Host, type ProcessDef, type ProcessHost, useProcesses } from '../../api'
 
 const P = msg.assets.hostDetail.processes
 
 export function Processes({ env, host }: { env: string; host: Host }) {
-  const processes = useProcesses(env)
-  const rows = (processes.data ?? []).flatMap((p) => {
+  const list = useListState()
+  const processes = useProcesses(env, {
+    'filter[hostId]': host.id,
+    page: list.page,
+    pageSize: list.pageSize,
+  })
+  useLastPage(list, processes.data?.total)
+  const rows = (processes.data?.items ?? []).flatMap((p) => {
     const here = p.hosts?.find((h) => h.id === host.id)
     return here ? [{ ...p, here }] : []
   })
@@ -53,7 +60,10 @@ export function Processes({ env, host }: { env: string; host: Host }) {
   return (
     <DataTable
       variant="bare"
-      noFoot
+      total={processes.data?.total}
+      page={list.page}
+      pageSize={list.pageSize}
+      onPageChange={list.setPage}
       rowKey={(r) => r.id}
       columns={columns}
       data={rows}

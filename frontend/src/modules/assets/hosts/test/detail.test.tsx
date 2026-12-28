@@ -34,6 +34,28 @@ const mount = (at: string, perms = READ, routes = {}) =>
   })
 const panel = () => screen.findByRole('heading', { name: P.title })
 
+it('进程列表按主机编号查找，翻页不受全环境前 200 条限制', async () => {
+  const path = '/cmdb/processes'
+  const { lastQuery } = mount('processes?page=22&pageSize=10', READ, {
+    [path]: {
+      items: [
+        {
+          id: 'p1',
+          name: '支付对账',
+          processName: 'settle',
+          port: 0,
+          workDir: '',
+          hosts: [{ id: 'h1', state: 'running' }],
+        },
+      ],
+      total: 211,
+    },
+  })
+  expect(await screen.findByText('支付对账')).toBeTruthy()
+  expect(screen.getByText(msg.status.process.running)).toBeTruthy()
+  expect(lastQuery(path)).toEqual({ 'filter[hostId]': 'h1', page: '22', pageSize: '10' })
+})
+
 it('没有节点权限时不去读节点，在不在线看主机资料，也没有操作', async () => {
   const { reads } = mount('overview')
   await panel()

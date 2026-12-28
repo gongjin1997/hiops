@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/host"
 	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -64,7 +65,15 @@ func (a API) exportProcesses(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := processPage(r.Context(), scope, 0, 0, ids...)
+	f := processQuery{ids: ids}
+	if ids == nil {
+		f, ok = processFilters(w, r)
+		if !ok {
+			return
+		}
+		f.size, f.offset = 0, 0
+	}
+	page, err := f.page(r.Context(), scope)
 	var book []byte
 	if err == nil {
 		book, err = processTable.Export(sheet.Pick(page.Items, ids, func(p CMDBProcessResult) string { return p.ID }, processCells))
@@ -99,7 +108,7 @@ func (a API) importProcesses(w http.ResponseWriter, r *http.Request) {
 			return sheet.Writer{}, err
 		}
 		in := &processImporter{ctx: r.Context(), tx: tx, scope: scope, byID: map[string]storedProcess{}, byName: map[string][]string{}, rows: map[string]int{}}
-		stored, _, err := readProcesses(in.ctx, tx, scope.App, 0, 0, nil)
+		stored, _, err := (processQuery{}).read(in.ctx, tx, scope.App)
 		if err != nil {
 			return sheet.Writer{}, err
 		}
@@ -107,7 +116,7 @@ func (a API) importProcesses(w http.ResponseWriter, r *http.Request) {
 			in.byID[p.ID] = p
 			in.byName[p.Name] = append(in.byName[p.Name], p.ID)
 		}
-		in.book, err = loadHosts(in.ctx, tx, scope)
+		in.book, err = host.ProcessHosts(in.ctx, tx, scope, nil)
 		if err != nil {
 			return sheet.Writer{}, err
 		}
@@ -130,7 +139,7 @@ type processImporter struct {
 	ctx     context.Context
 	tx      *sql.Tx
 	scope   envapi.Scope
-	book    hostBook
+	book    map[string]host.HostAssetView
 	hostIDs map[string]string
 	byID    map[string]storedProcess
 	byName  map[string][]string

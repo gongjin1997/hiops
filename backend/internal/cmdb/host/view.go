@@ -142,24 +142,17 @@ func (n nodeIndex) of(host catalog.Doc) (liveNode, bool) {
 	return node, ok && node.retired == catalog.IsHostDocRetired(host)
 }
 
-func (f facts) view(host catalog.Doc) HostAssetView {
-	id := host.Str("id")
+func (nodes nodeIndex) target(host catalog.Doc) HostAssetView {
 	v := HostAssetView{
-		ID: id, HostName: host.Str("host_name"), Address: host.Str("host_innerip"),
+		ID: host.Str("id"), HostName: host.Str("host_name"), Address: host.Str("host_innerip"),
 		LifecycleStatus: catalog.NormalizeHostLifecycle(host.Str("lifecycle_status")),
 		RetiredAt:       host.Str("retired_at"), RetireReason: host.Str("retire_reason"),
-		Revision: catalog.HostRevision(host), ChannelType: catalog.HostChannelNone,
-		GoNodeID: host.Str("go_node_id"),
-		RegionID: host.Str("region_id"), SecurityZoneID: host.Str("security_zone_id"),
-		Description: host.Str("description"), Labels: hostLabels(host),
-		OSInfo: host.Str("os_info"), Arch: host.Str("uname"),
-		CPU: catalog.HostInt64(host["cpu"]), MemoryBytes: catalog.HostInt64(host["memory_size"]), DiskBytes: catalog.HostInt64(host["disk_size"]),
+		GoNodeID: host.Str("go_node_id"), ChannelType: catalog.HostChannelNone,
 	}
-	v.FieldSources = catalog.HostFieldSources(host)
 	if v.RetiredAt != "" {
 		v.LifecycleStatus = catalog.HostLifecycleRetired
 	}
-	if node, ok := f.nodes.of(host); ok {
+	if node, ok := nodes.of(host); ok {
 		v.GoNodeID, v.GoNodeOnline = node.id, node.online
 		v.GoNodeDisabled = node.disabled && !node.retired
 		if node.retired {
@@ -169,6 +162,17 @@ func (f facts) view(host catalog.Doc) HostAssetView {
 	if v.GoNodeID != "" {
 		v.ChannelType = catalog.HostChannelAgent
 	}
+	return v
+}
+
+func (f facts) view(host catalog.Doc) HostAssetView {
+	v := f.nodes.target(host)
+	v.Revision = catalog.HostRevision(host)
+	v.RegionID, v.SecurityZoneID = host.Str("region_id"), host.Str("security_zone_id")
+	v.Description, v.Labels = host.Str("description"), hostLabels(host)
+	v.OSInfo, v.Arch = host.Str("os_info"), host.Str("uname")
+	v.CPU, v.MemoryBytes, v.DiskBytes = catalog.HostInt64(host["cpu"]), catalog.HostInt64(host["memory_size"]), catalog.HostInt64(host["disk_size"])
+	v.FieldSources = catalog.HostFieldSources(host)
 	if zone := f.master[masterdata.Zone][v.SecurityZoneID]; zone != nil {
 		v.SecurityZoneName = zone.Name
 	}
@@ -178,7 +182,7 @@ func (f facts) view(host catalog.Doc) HostAssetView {
 	if node, ok := f.topology[host.Str("topology_node")]; ok {
 		v.TopologyNodeID, v.TopologyNodeName = node.ID, node.Name
 	}
-	v.ActiveUsage = f.usage[id]
+	v.ActiveUsage = f.usage[v.ID]
 	return v
 }
 
@@ -216,9 +220,27 @@ func readList[T any](stored any, out *[]T) {
 	}
 }
 
-// ForDefinitions 给进程和动态分组共用。分组还要用同一份拓扑核对条件，二者都不查使用登记。
-func ForDefinitions(ctx context.Context, q catalog.Reader, scope envapi.Scope, ids ...string) ([]HostAssetView, topology.Directory, error) {
-	views, at, err := loadViews(ctx, q, scope, ids, false)
+// ProcessHosts 不读拓扑、区域规则和使用登记，只匹配主机及其采集节点。
+func ProcessHosts(ctx context.Context, q catalog.Reader, scope envapi.Scope, ids []string) (map[string]HostAssetView, error) {
+	rows, err := catalog.HostRows(ctx, q, scope.App, ids, "id")
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	nodes, err := loadNodes(ctx, q, scope.Env)
+	if err != nil {
+		return nil, err
+	}
+	book := make(map[string]HostAssetView, len(rows))
+	for _, doc := range rows {
+		v := nodes.target(doc)
+		book[v.ID] = v
+	}
+	return book, nil
+}
+
+// ForGroups 用同一份拓扑展示分组成员和校验分组条件。
+func ForGroups(ctx context.Context, q catalog.Reader, scope envapi.Scope) ([]HostAssetView, topology.Directory, error) {
+	views, at, err := loadViews(ctx, q, scope, nil, false)
 	return views, at.topology, err
 }
 

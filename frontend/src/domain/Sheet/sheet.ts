@@ -3,7 +3,7 @@ import { msg } from '@/i18n'
 import type { SheetImportLine as ImportLine, SheetImportResult as ImportResult } from '@/api/schema'
 import { envApi } from '@/lib/env'
 import { saveFile } from '@/lib/download'
-import { api } from '@/lib/request/client'
+import { api, type Query } from '@/lib/request/client'
 
 export type { ImportLine, ImportResult }
 
@@ -12,11 +12,14 @@ export interface SheetSource {
   path: string
   /** 导出和模板的文件名、对话框标题里的名称，如“主机资产” */
   label: string
+  /** 服务端筛选条件，不带页码和每页条数。 */
+  filter?: Query
 }
 
-/** 导出：给了 ids 只导这些（当前筛选或勾选的），不给就是全部。 */
+/** 指定编号时按选择导出，否则导出满足筛选条件的所有页。 */
 export async function exportSheet(env: string, source: SheetSource, ids?: string[]) {
   const book = await api.post<Blob>(envApi(env, `${source.path}/export`), ids ? { ids } : {}, {
+    query: ids ? undefined : source.filter,
     responseType: 'blob',
   })
   saveFile(book, `${source.label}.xlsx`)

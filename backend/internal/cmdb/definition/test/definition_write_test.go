@@ -15,9 +15,9 @@ import (
 
 	"github.com/lib/pq"
 
-	"hiops/internal/testkit/assettest"
-
+	"hiops/internal/cmdb/definition"
 	"hiops/internal/httpx"
+	"hiops/internal/testkit/assettest"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -254,6 +254,17 @@ func TestCMDBProcessObservedStatePostgres(t *testing.T) {
 		if got := state(name); got != want {
 			t.Fatalf("%q is %v, want %s", name, got, want)
 		}
+	}
+	for state, want := range map[string]int{"running": 3, "missing": 1, "unknown": 1} {
+		var list definition.CMDBProcessList
+		h.API("GET", procs+"?filter[state]="+state+"&pageSize=1", nil, 200, &list)
+		if list.Total != want || len(list.Items) != 1 || list.Items[0].Hosts[0].State != state {
+			t.Fatalf("state %s got %+v", state, list)
+		}
+	}
+	report(time.Now().Add(time.Hour), "nginx")
+	if got := state("nginx"); got != "unknown" {
+		t.Fatalf("future report says %v", got)
 	}
 	report(time.Now().Add(-time.Hour), "nginx")
 	if got := state("nginx"); got != "unknown" {

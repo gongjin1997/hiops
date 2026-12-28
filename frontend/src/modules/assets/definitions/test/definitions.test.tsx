@@ -143,7 +143,11 @@ describe('进程管理', () => {
     mount(`processes${query}`, perms, { '/cmdb/processes': list(processes), ...routes })
 
   it('写明几台在运行、几台没找到；按运行情况筛选', async () => {
-    const { go } = at(READ)
+    const path = '/cmdb/processes'
+    const { go, lastQuery } = at(READ, {
+      [path]: ({ query }: Call) =>
+        list(query.get('filter[state]') === 'missing' ? processes.slice(0, 1) : processes),
+    })
     const r = await row('网关')
     for (const state of ['running', 'missing', 'unknown'] as const)
       expect(r.getByText(new RegExp(msg.status.process[state])).textContent).toContain('1')
@@ -151,9 +155,38 @@ describe('进程管理', () => {
     await go('assets/processes?state=missing')
     await waitFor(() => expect(screen.queryByText('调度')).toBeNull())
     fireEvent.click((await row('网关')).getByRole('button', { name: '网关' }))
+    expect(lastQuery(path)['filter[state]']).toBe('missing')
     const drawer = await dialog(P.hostsTitle('网关'))
     expect(drawer.getByRole('link', { name: 'host-two' }).getAttribute('href')).toBe(
       '/console/env/lab/assets/hosts/two/processes',
+    )
+  })
+
+  it('翻到第 22 页后按全部匹配项导出，抽屉复用当前页', async () => {
+    const path = '/cmdb/processes'
+    const { calls, reads, lastQuery, writes } = at(
+      READ,
+      {
+        [path]: { items: [processes[0]], total: 211 },
+        ['POST ' + path + '/export']: () => refuse(422, '导出服务不可用'),
+      },
+      '?q=nginx&state=running&page=22&pageSize=10',
+    )
+    const gateway = await row('网关')
+    const filter = { q: 'nginx', 'filter[state]': 'running' }
+    expect(lastQuery(path)).toEqual({ ...filter, page: '22', pageSize: '10' })
+    fireEvent.click(gateway.getByRole('button', { name: '网关' }))
+    const drawer = await dialog(P.hostsTitle('网关'))
+    expect(drawer.getByText('host-two')).toBeTruthy()
+    expect(reads(path)).toBe(1)
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await closed()
+    fireEvent.click(screen.getByRole('button', { name: msg.common.more }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: msg.sheet.exportAll }))
+    await waitFor(() => expect(writes()).toHaveLength(1))
+    expect(writes()[0]).toEqual({ method: 'POST', path: path + '/export', body: {} })
+    expect(Object.fromEntries(calls.find((c) => c.path === path + '/export')!.query)).toEqual(
+      filter,
     )
   })
 

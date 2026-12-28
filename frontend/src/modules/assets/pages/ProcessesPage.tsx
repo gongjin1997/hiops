@@ -1,5 +1,5 @@
 // 进程管理（页面设计「进程管理」，列表模式）：登记进程，看它在每台主机上有没有运行。
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Plus } from 'lucide-react'
 import { useSheet } from '@/domain/Sheet/useSheet'
@@ -24,7 +24,7 @@ import {
 } from '@/kit'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { useLastPage, useListState } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { statusOf, statusOptions } from '@/lib/status'
@@ -53,7 +53,10 @@ function Processes({ env, canWrite }: { env: string; canWrite: boolean }) {
   const list = useListState({ filterKeys: ['state'] })
   const [editing, setEditing] = useState<ProcessDef | 'new'>()
   const [viewing, setViewing] = useState<string>()
-  const query = useProcesses(env)
+  const { state } = list.filters
+  const filter = { q: list.q, 'filter[state]': state }
+  const query = useProcesses(env, { ...filter, page: list.page, pageSize: list.pageSize })
+  useLastPage(list, query.data?.total)
   const remove = useAction((id: string) => deleteProcess(env, id), {
     invalidate: [assetKeys.processes(env)],
     success: P.removed,
@@ -61,24 +64,11 @@ function Processes({ env, canWrite }: { env: string; canWrite: boolean }) {
   })
   const sheet = useSheet({
     env,
-    source: SHEET,
+    source: { ...SHEET, filter },
     unit: P.unit,
     canImport: canWrite,
     onDone: () => void client.invalidateQueries({ queryKey: assetKeys.processes(env) }),
   })
-
-  const { state } = list.filters
-  const rows = useMemo(() => {
-    const k = list.q.trim().toLowerCase()
-    return (query.data ?? []).filter(
-      (r) =>
-        (!state || r.hosts.some((h) => h.state === state)) &&
-        (!k ||
-          [r.name, r.processName, ...r.hosts.map((h) => h.hostName)].some((v) =>
-            v.toLowerCase().includes(k),
-          )),
-    )
-  }, [query.data, list.q, state])
 
   const columns: Column<ProcessDef>[] = [
     {
@@ -175,8 +165,8 @@ function Processes({ env, canWrite }: { env: string; canWrite: boolean }) {
       <DataTable<ProcessDef>
         id="assets.processes"
         columns={columns}
-        data={rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize)}
-        total={rows.length}
+        data={query.data?.items}
+        total={query.data?.total}
         page={list.page}
         pageSize={list.pageSize}
         onPageChange={list.setPage}
@@ -202,7 +192,7 @@ function Processes({ env, canWrite }: { env: string; canWrite: boolean }) {
           refreshing: query.isFetching,
           actions: (
             <>
-              <ActionMenu items={sheet.menu(list.filtered ? rows.map((r) => r.id) : undefined)}>
+              <ActionMenu items={sheet.menu(list.filtered && !query.data?.total ? [] : undefined)}>
                 <Button variant="outline">
                   {msg.common.more}
                   <ChevronDown aria-hidden />
@@ -225,16 +215,26 @@ function Processes({ env, canWrite }: { env: string; canWrite: boolean }) {
           onClose={() => setEditing(undefined)}
         />
       )}
-      {viewing && <ProcessHosts env={env} id={viewing} onClose={() => setViewing(undefined)} />}
+      {viewing && (
+        <ProcessHosts env={env} query={query} id={viewing} onClose={() => setViewing(undefined)} />
+      )}
       {sheet.dialog}
     </>
   )
 }
 
-function ProcessHosts({ env, id, onClose }: { env: string; id: string; onClose: () => void }) {
-  // 从列表的查询里取：列表刷新后，打开着的抽屉也是新的
-  const query = useProcesses(env)
-  const process = query.data?.find((p) => p.id === id)
+function ProcessHosts({
+  env,
+  query,
+  id,
+  onClose,
+}: {
+  env: string
+  query: ReturnType<typeof useProcesses>
+  id: string
+  onClose: () => void
+}) {
+  const process = query.data?.items?.find((p) => p.id === id)
   const C = P.hostCols
   return (
     <Drawer open size={720} title={P.hostsTitle(process?.name ?? '')} onClose={onClose}>

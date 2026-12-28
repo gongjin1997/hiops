@@ -10,6 +10,7 @@ import type {
   CMDBModelList,
   CMDBModelResult,
   CMDBProcessHost,
+  CMDBProcessList,
   CMDBProcessRequest,
   CMDBProcessResult,
 } from '@/api/schema'
@@ -22,11 +23,11 @@ export type ProcessDef = CMDBProcessResult
 export type ProcessHost = CMDBProcessHost
 export type ProcessInput = Required<CMDBProcessRequest>
 
-export const useProcesses = (env: string) =>
+export const useProcesses = (env: string, query: Query) =>
   useQuery({
-    queryKey: assetKeys.processes(env),
-    queryFn: () => api.get<{ items: ProcessDef[] }>(envApi(env, '/cmdb/processes')),
-    select: (d) => itemsOf(d),
+    queryKey: [...assetKeys.processes(env), query],
+    queryFn: ({ signal }) =>
+      api.get<CMDBProcessList>(envApi(env, '/cmdb/processes'), { query, signal }),
   })
 
 export const saveProcess = (env: string, id: string | undefined, body: ProcessInput) =>

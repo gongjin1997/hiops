@@ -63,17 +63,6 @@ type storedProcess struct {
 	catalog.Meta
 }
 
-type hostBook map[string]host.HostAssetView
-
-func loadHosts(ctx context.Context, q catalog.Reader, scope envapi.Scope, ids ...string) (hostBook, error) {
-	all, _, err := host.ForDefinitions(ctx, q, scope, ids...)
-	book := make(hostBook, len(all))
-	for _, h := range all {
-		book[h.ID] = h
-	}
-	return book, err
-}
-
 // readHostIDs keeps the order of the first occurrence.
 func readHostIDs(body *httpx.JSONObject) []string {
 	const field = "hostIds"
@@ -134,20 +123,50 @@ func (p storedProcess) save(ctx context.Context, tx *sql.Tx, scope envapi.Scope,
 	return scope.Audit(ctx, tx, processes.action+".save", p.ID, map[string]any{"name": p.Name})
 }
 
-func readProcesses(ctx context.Context, q catalog.Reader, app string, size, offset int, ids []string) ([]storedProcess, int, error) {
-	from := " FROM cmdb_processes WHERE " + localDefinition + " AND ($2::text[] IS NULL OR id=ANY($2))"
+type processQuery struct {
+	text, host, state string
+	ids               []string
+	size, offset      int
+}
+
+func processFilters(w http.ResponseWriter, r *http.Request) (processQuery, bool) {
+	page, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
+	if !ok {
+		return processQuery{}, false
+	}
+	f := processQuery{text: page.Query, host: page.Filters["hostId"], state: page.Filters["state"], size: page.PageSize, offset: page.Offset()}
+	if strings.ContainsRune(f.text+f.host, 0) || !slices.Contains([]string{"", "running", "missing", "unknown"}, f.state) {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "进程筛选条件无效", nil)
+		return processQuery{}, false
+	}
+	return f, true
+}
+
+func (f processQuery) read(ctx context.Context, q catalog.Reader, app string) ([]storedProcess, int, error) {
+	const from = " FROM cmdb_processes WHERE " + localDefinition + `
+ AND ($2::text[] IS NULL OR id=ANY($2))
+ AND ($3='' OR (host_ids @> ARRAY[$3::text] AND EXISTS(
+ SELECT 1 FROM cmdb_instances WHERE kind='` + catalog.HostKind + `' AND payload->>'appid'=$1 AND id=$3)))
+ AND ($4='' OR strpos(lower(name),lower($4))>0 OR strpos(lower(process_name),lower($4))>0
+ OR host_ids && ARRAY(SELECT id FROM cmdb_instances WHERE kind='` + catalog.HostKind + `'
+ AND payload->>'appid'=$1 AND strpos(lower(payload->>'host_name'),lower($4))>0))`
+	args := []any{app, pq.Array(f.ids), f.host, f.text}
 	var total int
-	if size > 0 {
-		if err := q.QueryRowContext(ctx, "SELECT count(*)"+from, app, pq.Array(ids)).Scan(&total); err != nil {
+	// 运行情况需要用同一份采集结果核对，再按命中的进程分页。
+	if f.state != "" {
+		f.size, f.offset = 0, 0
+	}
+	if f.size > 0 {
+		if err := q.QueryRowContext(ctx, "SELECT count(*)"+from, args...).Scan(&total); err != nil {
 			return nil, 0, err
+		}
+		if f.offset >= total {
+			return nil, total, nil
 		}
 	}
 	docs, err := store.Rows(ctx, q, func(row *sql.Rows, p *storedProcess) error {
 		return scanDefinition(row, &p.Meta, &p.Name, &p.ProcessName, &p.Port, &p.WorkDir, pq.Array(&p.HostIDs))
-	}, "SELECT "+metaColumns+"name,process_name,port,work_dir,host_ids"+from+" ORDER BY seq DESC LIMIT NULLIF($3,0) OFFSET $4", app, pq.Array(ids), size, offset)
-	if size == 0 {
-		total = len(docs)
-	}
+	}, "SELECT "+metaColumns+"name,process_name,port,work_dir,host_ids"+from+" ORDER BY seq DESC LIMIT NULLIF($5,0) OFFSET $6", append(args, f.size, f.offset)...)
 	return docs, total, err
 }
 
@@ -166,13 +185,13 @@ func (a API) saveProcess(w http.ResponseWriter, r *http.Request) {
 	if !body.OK(w) {
 		return
 	}
-	var result []CMDBProcessResult
+	var result CMDBProcessList
 	if scope.Write(w, r, processes.missing(), func(tx *sql.Tx) error {
 		ctx := r.Context()
 		if err := catalog.LockCatalog(scope, r, tx, perm.PermCMDBAssetWrite); err != nil {
 			return err
 		}
-		book, err := loadHosts(ctx, tx, scope, in.HostIDs...)
+		book, err := host.ProcessHosts(ctx, tx, scope, in.HostIDs)
 		if err != nil {
 			return err
 		}
@@ -187,10 +206,10 @@ func (a API) saveProcess(w http.ResponseWriter, r *http.Request) {
 		if err = in.save(ctx, tx, scope, status == http.StatusCreated); err != nil {
 			return err
 		}
-		result, err = describe(ctx, tx, book, []storedProcess{in})
+		result, err = processQuery{}.describe(ctx, tx, book, []storedProcess{in})
 		return err
 	}) {
-		httpx.WriteJSON(w, status, result[0])
+		httpx.WriteJSON(w, status, result.Items[0])
 	}
 }
 
@@ -201,11 +220,11 @@ func (a API) listProcesses(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, ok := httpx.ReadPageParams(w, r, httpx.MaxPageSize, httpx.MaxPageSize)
+	filter, ok := processFilters(w, r)
 	if !ok {
 		return
 	}
-	out, err := processPage(r.Context(), scope, page.PageSize, page.Offset())
+	out, err := filter.page(r.Context(), scope)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -213,26 +232,37 @@ func (a API) listProcesses(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func processPage(ctx context.Context, scope envapi.Scope, size, offset int, selection ...string) (out CMDBProcessList, err error) {
-	stored, total, err := readProcesses(ctx, scope.DB, scope.App, size, offset, selection)
-	if err != nil {
-		return out, err
-	}
-	ids := []string{}
-	for _, p := range stored {
-		ids = append(ids, p.HostIDs...)
-	}
-	book, err := loadHosts(ctx, scope.DB, scope, ids...)
-	if err != nil {
-		return out, err
-	}
-	out.Total = total
-	out.Items, err = describe(ctx, scope.DB, book, stored)
+func (f processQuery) page(ctx context.Context, scope envapi.Scope) (out CMDBProcessList, err error) {
+	err = store.ReadSnapshot(ctx, scope.DB, func(tx *sql.Tx) error {
+		stored, total, err := f.read(ctx, tx, scope.App)
+		if err != nil {
+			return err
+		}
+		unique := map[string]bool{}
+		ids := []string{}
+		for _, p := range stored {
+			for _, id := range p.HostIDs {
+				if !unique[id] {
+					unique[id] = true
+					ids = append(ids, id)
+				}
+			}
+		}
+		book, err := host.ProcessHosts(ctx, tx, scope, ids)
+		if err != nil {
+			return err
+		}
+		out, err = f.describe(ctx, tx, book, stored)
+		if f.state == "" && f.size > 0 {
+			out.Total = total
+		}
+		return err
+	})
 	return out, err
 }
 
 // describe 把登记对到现在的主机上，并核对主机上有没有这个进程在跑。
-func describe(ctx context.Context, q catalog.Reader, book hostBook, stored []storedProcess) ([]CMDBProcessResult, error) {
+func (f processQuery) describe(ctx context.Context, q catalog.Reader, book map[string]host.HostAssetView, stored []storedProcess) (CMDBProcessList, error) {
 	nodes := make([]string, 0, len(book))
 	for _, h := range book {
 		if h.GoNodeID != "" {
@@ -241,28 +271,40 @@ func describe(ctx context.Context, q catalog.Reader, book hostBook, stored []sto
 	}
 	seen, err := observe(ctx, q, nodes)
 	if err != nil {
-		return nil, err
+		return CMDBProcessList{}, err
 	}
-	now := time.Now()
-	items := make([]CMDBProcessResult, len(stored))
-	for i, in := range stored {
+	out := CMDBProcessList{Items: []CMDBProcessResult{}}
+	for _, in := range stored {
+		name := commandName(in.ProcessName)
+		// 只为命中当前页的进程展开主机明细。按状态统计时，任一主机命中只计一次。
+		if f.state != "" && !slices.ContainsFunc(in.HostIDs, func(id string) bool {
+			h, ok := book[id]
+			return ok && (f.host == "" || f.host == id) && seen[h.GoNodeID].state(name) == f.state
+		}) {
+			continue
+		}
+		out.Total++
+		if f.state != "" && f.size > 0 && (out.Total <= f.offset || len(out.Items) >= f.size) {
+			continue
+		}
 		item := CMDBProcessResult{Name: in.Name, ProcessName: in.ProcessName, Port: in.Port, WorkDir: in.WorkDir, Meta: in.Meta,
 			Hosts: make([]CMDBProcessHost, 0, len(in.HostIDs))}
 		for _, id := range in.HostIDs {
 			if h, ok := book[id]; ok {
-				state, at := seen[h.GoNodeID].state(in.ProcessName, now)
-				item.Hosts = append(item.Hosts, CMDBProcessHost{ID: id, HostName: h.HostName, Address: h.Address, LifecycleStatus: h.LifecycleStatus, State: state, ObservedAt: at})
+				o := seen[h.GoNodeID]
+				item.Hosts = append(item.Hosts, CMDBProcessHost{ID: id, HostName: h.HostName, Address: h.Address, LifecycleStatus: h.LifecycleStatus, State: o.state(name), ObservedAt: o.at})
 			}
 		}
-		items[i] = item
+		out.Items = append(out.Items, item)
 	}
-	return items, nil
+	return out, nil
 }
 
 // observation 是一个节点最近一次采集到的进程名。
 type observation struct {
-	at    string
-	names []string
+	at       string
+	names    map[string]bool
+	complete bool
 }
 
 func observe(ctx context.Context, q catalog.Reader, nodes []string) (map[string]observation, error) {
@@ -276,6 +318,7 @@ func observe(ctx context.Context, q catalog.Reader, nodes []string) (map[string]
 		return nil, err
 	}
 	defer rows.Close()
+	now := time.Now()
 	for rows.Next() {
 		var node string
 		var raw []byte
@@ -283,8 +326,17 @@ func observe(ctx context.Context, q catalog.Reader, nodes []string) (map[string]
 		if err = rows.Scan(&node, &seen.at, &raw); err != nil {
 			return nil, err
 		}
-		if err = json.Unmarshal(raw, &seen.names); err != nil {
-			return nil, err
+		observed, err := time.Parse(time.RFC3339Nano, seen.at)
+		if err == nil && now.Sub(observed).Abs() <= staleReport {
+			var names []string
+			if err = json.Unmarshal(raw, &names); err != nil {
+				return nil, err
+			}
+			seen.names = make(map[string]bool, len(names))
+			for _, name := range names {
+				seen.names[name] = true
+			}
+			seen.complete = len(names) > 0 && len(names) < agentproto.MaxInventoryEntries
 		}
 		out[node] = seen
 	}
@@ -296,21 +348,27 @@ const (
 	staleReport = 10 * time.Minute // 比这更早的采集说明不了现在
 )
 
-func (o observation) state(process string, now time.Time) (state, at string) {
+func commandName(process string) string {
 	fields := strings.Fields(process)
-	observed, err := time.Parse(time.RFC3339Nano, o.at)
-	if err != nil || len(fields) == 0 || now.Sub(observed) > staleReport {
-		return "unknown", o.at
+	if len(fields) == 0 {
+		return ""
 	}
 	name := path.Base(fields[0])
 	if len(name) > commLength {
 		name = name[:commLength]
 	}
-	switch {
-	case slices.Contains(o.names, name):
-		return "running", o.at
-	case len(o.names) == 0 || len(o.names) >= agentproto.MaxInventoryEntries: // 没采到，或者太多没报全
-		return "unknown", o.at
+	return name
+}
+
+func (o observation) state(name string) string {
+	if name == "" {
+		return "unknown"
 	}
-	return "missing", o.at
+	if o.names[name] {
+		return "running"
+	}
+	if !o.complete {
+		return "unknown"
+	}
+	return "missing"
 }

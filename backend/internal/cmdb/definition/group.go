@@ -126,7 +126,7 @@ type members struct {
 }
 
 func loadMembers(ctx context.Context, q catalog.Reader, scope envapi.Scope) (m members, err error) {
-	m.hosts, m.nodes, err = host.ForDefinitions(ctx, q, scope)
+	m.hosts, m.nodes, err = host.ForGroups(ctx, q, scope)
 	m.hosts = slices.DeleteFunc(m.hosts, func(h host.HostAssetView) bool {
 		return h.HostName == "" || h.LifecycleStatus == catalog.HostLifecycleRetired
 	})

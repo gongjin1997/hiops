@@ -90,6 +90,20 @@ func init() {
 		},
 	}
 	c.Sheets("/cmdb/processes", "进程")
+	const base = "/environments/{environment}/cmdb/processes"
+	filters := []map[string]any{
+		openapi.StringParameter("query", "q", "进程名称、进程名或当前主机名包含的文字", false),
+		openapi.StringParameter("query", "filter[hostId]", "只看绑定到这台主机的进程", false),
+		openapi.StringParameter("query", "filter[state]", "运行情况，running、missing 或 unknown", false),
+	}
+	c.Ops["GET "+base] = openapi.OperationOverride{Description: "按绑定主机和运行情况筛选，再按登记顺序倒排分页。", QueryParameters: append(filters,
+		openapi.StringParameter("query", "page", "页码，从 1 开始", false),
+		openapi.StringParameter("query", "pageSize", "每页条数，最多 200 条", false),
+	)}
+	export := c.Ops["POST "+base+"/export"]
+	export.QueryParameters = filters
+	export.Description = "导出所有符合条件的进程。传 ids 时只按给定编号及顺序导出。"
+	c.Ops["POST "+base+"/export"] = export
 	c.Register()
 }
 
