@@ -77,10 +77,11 @@ func TestTemplateListUsageBoundedPostgres(t *testing.T) {
 	fixture(t, db, `WITH t AS (INSERT INTO deploy_templates(id,app_id) SELECT 't'||n,$1 FROM generate_series(1,207)n ORDER BY n RETURNING id)
  INSERT INTO deploy_template_versions(template_id,version,is_current,name,steps,created_by,updated_by)
  SELECT id,v,v='live',id,'[]','u','u' FROM t CROSS JOIN (VALUES ('old'),('live')) AS versions(v)`, h.EnvServer().LegacyAppID())
-	fixture(t, db, `INSERT INTO deploy_stacks(family,id,payload)
- SELECT 'dp_stack_v1',n||'-'||m,b||jsonb_build_object('members',jsonb_build_array(b,b),'parameters','private-marker')
- FROM (SELECT n,jsonb_build_object('templateId','t'||n,'templateVersion','live') b FROM generate_series(1,207)n) x
- CROSS JOIN generate_series(1,3)m`)
+	fixture(t, db, `INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by,parameters)
+ SELECT n||'-'||m,$1,n||'-'||m,'demo',jsonb_build_object('runGroupId','g','runGroupVersion','v1',
+ 'members',jsonb_build_array(b||'{"key":"m1"}',b||'{"key":"m2"}')),'fixture','{"private":"private-marker"}'
+ FROM (SELECT n,jsonb_build_object('templateId','t'||n,'templateVersion','live','templateRevision','r') b FROM generate_series(1,207)n) x
+ CROSS JOIN generate_series(1,3)m`, h.EnvServer().LegacyAppID())
 	rows := list(t, h, path(h)+"?limit=200")
 	if len(rows) != 200 {
 		t.Fatal("page length", len(rows))
@@ -91,7 +92,7 @@ func TestTemplateListUsageBoundedPostgres(t *testing.T) {
 			t.Fatalf("page mismatch at %d", i)
 		}
 	}
-	t.Log("evidence one HTTP GET limit=200, 207 templates, 621 synthetic stacks, 200 exact ordered counts including duplicate roots and members")
+	t.Log("207 个模板、621 个合成堆栈，200 个当前版本按堆栈去重")
 }
 
 func TestTemplateListUsageVersionsPostgres(t *testing.T) {
@@ -112,15 +113,11 @@ func TestTemplateListUsageVersionsPostgres(t *testing.T) {
 	if err := testkit.SeedTemplate(t.Context(), db, "foreign", "wrong", []byte(`{"name":"private-marker","version":"live","steps":[]}`)); err != nil {
 		t.Fatal(err)
 	}
-	fixture(t, db, `
- INSERT INTO deploy_stacks(family,id,payload) VALUES
- ('dp_stack_v1','root','{"templateId":"alpha","templateVersion":"live","members":[{"templateId":"alpha","templateVersion":"live"},{"templateId":"alpha","templateVersion":"old"},{"templateId":"beta","templateVersion":"live"}]}'),
- ('dp_stack_v1','group','{"members":[{"templateId":"alpha","templateVersion":"live"},{"templateId":"alpha","templateVersion":"live"}],"run":"private-marker"}'),
- ('dp_stack_v1','history','{"templateId":"alpha","templateVersion":"old"}'),
- ('dp_stack_v1','not-versioned','{"templateId":"alpha"}'),
- ('dp_stack_v1','legacy','{"templateId":"other","templateVersion":"v1"}'),
- ('dp_stack_v1','malformed','{"templateId":"alpha","members":{}}'),
- ('unrelated','other','{"templateId":"alpha","templateVersion":"live"}')`)
+	fixture(t, db, `INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by) VALUES
+ ('root',$1,'root','demo','{"runGroupId":"g","runGroupVersion":"v1","members":[{"key":"m1","templateId":"alpha","templateVersion":"live","templateRevision":"r"},{"key":"m2","templateId":"alpha","templateVersion":"old","templateRevision":"r"},{"key":"m3","templateId":"beta","templateVersion":"live","templateRevision":"r"}]}','fixture'),
+ ('group',$1,'group','demo','{"runGroupId":"g","runGroupVersion":"v1","members":[{"key":"m1","templateId":"alpha","templateVersion":"live","templateRevision":"r"},{"key":"m2","templateId":"alpha","templateVersion":"live","templateRevision":"r"}]}','fixture'),
+ ('history',$1,'history','demo','{"templateId":"alpha","templateVersion":"old","templateRevision":"r"}','fixture'),
+ ('other',$1,'other','demo','{"templateId":"other","templateVersion":"v1","templateRevision":"r"}','fixture')`, h.EnvServer().LegacyAppID())
 	fixture(t, db, `WITH g AS (INSERT INTO deploy_run_groups(id,app_id,name) VALUES ('group-only',$1,'group') RETURNING id)
  INSERT INTO deploy_run_group_versions(group_id,version,members,updated_by)
  SELECT id,'v1','[{"templateId":"alpha","templateVersion":"live"}]','u' FROM g`, h.EnvServer().LegacyAppID())
@@ -195,7 +192,8 @@ func TestTemplateListUsageSnapshotPostgres(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if _, err = tx.ExecContext(t.Context(), `UPDATE deploy_template_versions SET description='after',revision=DEFAULT WHERE template_id='queued';
- INSERT INTO deploy_stacks(family,id,payload) VALUES ('dp_stack_v1','later','{"templateId":"queued","templateVersion":"live"}')`); err != nil {
+ INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by)
+ SELECT 'later',app_id,'later','demo','{"templateId":"queued","templateVersion":"live","templateRevision":"r"}','fixture' FROM deploy_templates WHERE id='queued'`); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {
@@ -277,21 +275,25 @@ func TestTemplateListUsageScopePostgres(t *testing.T) {
 	for _, target := range []*sampleproduct.ClusterHarness{h, &other} {
 		seedUsage(t, target, "10", "1")
 	}
-	fixture(t, other.EnvDB(), `INSERT INTO deploy_stacks(family,id,payload) VALUES
- ('dp_stack_v1','same','{"templateId":"10","templateVersion":"1"}')`)
 	db := h.EnvDB()
-	fixture(t, db, `INSERT INTO deploy_stacks(family,id,payload) VALUES
- ('dp_stack_v1','same',jsonb_build_object('id','same','templateId','10','templateVersion','1','appId',$1::text,'appid',$1::text,'projectId',$2::text)),
- ('dp_stack_v1','member',jsonb_build_object('environmentId',$2::text,'members',jsonb_build_array(jsonb_build_object('templateId','10','templateVersion','1','appid',$1::text,'envId',$2::text)))),
- ('dp_stack_v1','wrong-id','{"id":"another","templateId":"10","templateVersion":"1"}'),
- ('dp_stack_v1','foreign-root','{"appid":"other","members":[{"templateId":"10","templateVersion":"1"}]}'),
- ('dp_stack_v1','foreign-child','{"members":[{"appId":"other","templateId":"10","templateVersion":"1"}]}'),
- ('dp_stack_v1','bad-app',jsonb_build_object('appId',$1::text,'appid','wrong','templateId','10','templateVersion','1')),
- ('dp_stack_v1','wrong-project','{"templateId":"10","templateVersion":"1","projectId":"foreign"}'),
- ('dp_stack_v1','wrong-env','{"environmentId":"wrong","members":[{"templateId":"10","templateVersion":"1"}]}'),
- ('dp_stack_v1','wrong-member','{"members":[{"templateId":"10","templateVersion":"1","envId":"other"}]}'),
- ('dp_stack_v1','shape','{"templateId":10,"templateVersion":"1","members":[{"templateId":"10","templateVersion":1},{"templateId":"10","templateVersion":"1","appid":false}]}'),
- ('dp_stack_v1','case','{"templateId":"10","templateVersion":"01"}')`, h.EnvServer().LegacyAppID(), h.EnvID)
+	fixture(t, other.EnvDB(), `INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by) VALUES('same',$1,'same','demo','{"templateId":"10","templateVersion":"1","templateRevision":"r"}','fixture')`, other.EnvServer().LegacyAppID())
+	fixture(t, db, `INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by) VALUES
+ ('same',$1,'same','demo','{"templateId":"10","templateVersion":"1","templateRevision":"r"}','fixture'),
+ ('member',$1,'member','demo','{"runGroupId":"g","runGroupVersion":"v1","members":[{"key":"m1","templateId":"10","templateVersion":"1","templateRevision":"r"}]}','fixture'),
+ ('outside','wrong','outside','demo','{"templateId":"10","templateVersion":"1","templateRevision":"r"}','fixture'),
+ ('case',$1,'case','demo','{"templateId":"10","templateVersion":"01","templateRevision":"r"}','fixture')`, h.EnvServer().LegacyAppID())
+	for _, bad := range []string{
+		`{"templateId":"10"}`,
+		`{"templateId":"10","templateVersion":"1","templateRevision":"r","appId":"other"}`,
+		`{"templateId":10,"templateVersion":"1","templateRevision":"r"}`,
+		`{"runGroupId":"g","runGroupVersion":"v1","members":[{"key":"m1","templateId":"10","templateVersion":"1","templateRevision":"r","envId":"other"}]}`,
+		`{"runGroupId":"g","runGroupVersion":"v1","members":[{"key":"m1","templateId":"10","templateVersion":"1"}]}`,
+		`{"templateId":"10","templateVersion":"live","templateRevision":"r","runGroupId":"g","runGroupVersion":"v1","members":[{"key":"m1","templateId":"10","templateVersion":"live","templateRevision":"r"}]}`,
+	} {
+		if _, err := db.Exec(`INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by) VALUES('invalid',$1,'bad','demo',$2,'u')`, h.EnvServer().LegacyAppID(), bad); err == nil {
+			t.Fatal("accepted invalid stack binding", bad)
+		}
+	}
 	for _, tc := range []struct {
 		h *sampleproduct.ClusterHarness
 		n int64
@@ -306,7 +308,7 @@ func TestTemplateListUsageScopePostgres(t *testing.T) {
 			t.Fatal("version comparison")
 		}
 	}
-	t.Log("evidence same ID across two environments 2 and 1, scope aliases, conflicting and malformed owners rejected, exact string bindings match version view")
+	t.Log("两个环境使用相同编号后分别统计 2 个与 1 个堆栈。拒绝残缺、越界及类型错误的绑定。")
 }
 
 func TestTemplateListUsageLimitsPostgres(t *testing.T) {

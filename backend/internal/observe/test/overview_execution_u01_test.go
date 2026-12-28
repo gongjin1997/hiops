@@ -409,7 +409,7 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 		dayKey := ts.Format("2006-01-02")
 
 		// Execution #1: v1 deploy stack (succeeded) with 2 steps, 3 targets, 2 attempts (attempt 1 failed then retried to succeeded),
-		// companion dp_stack_v1 row (as written by handleCreateStack), and execution-kernel ops_jobs sub-job.
+		// companion deploy_stacks row (as written by handleCreateStack), and execution-kernel ops_jobs sub-job.
 		const stackRunID = "u01-dedup-stack-run"
 		u01SeedExecRun(t, h.DB, envID, stackRunID, execution.KindTemplate, "tpl-dedup", execution.StatusSucceeded, ts)
 		if _, err := h.DB.Exec(`INSERT INTO exec_steps(id,run_id,step_key,name,executor_type,position,status,started_at,finished_at,updated_at)
@@ -428,16 +428,9 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
        ('u01-at-2',$1,'u01-st-1','u01-tg-1',2,'succeeded',$2,$2)`, stackRunID, ts); err != nil {
 			t.Fatalf("seed exec_attempts: %v", err)
 		}
-		stackPayload, _ := json.Marshal(map[string]any{
-			"id":             "u01-dedup-stack-rec",
-			"name":           "去重验证堆栈",
-			"templateId":     "tpl-dedup",
-			"executionRunId": stackRunID,
-			"status":         execution.StatusSucceeded,
-			"createdAt":      ts.Format(time.RFC3339),
-		})
-		if _, err := envDB.Exec(`INSERT INTO deploy_stacks(family,id,payload) VALUES('dp_stack_v1','u01-dedup-stack-rec',$1)`, stackPayload); err != nil {
-			t.Fatalf("seed dp_stack_v1 mirror: %v", err)
+		if _, err := envDB.Exec(`INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by,created_at,initial_status)
+ VALUES ('u01-dedup-stack-rec',$1,$2,'去重验证堆栈','{"templateId":"tpl-dedup","templateVersion":"one","templateRevision":"r"}','fixture',$3,'succeeded')`, envID, stackRunID, ts); err != nil {
+			t.Fatalf("seed deployment stack: %v", err)
 		}
 		u01SeedKernelOpsSubJob(t, envDB, envID, "u01-kjob-stack", stackRunID, "success", ts)
 
@@ -472,7 +465,7 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 		}
 	})
 
-	// 5. Real /api/v1 stack + ops job creation path (writes exec_runs + dp_stack_v1 via live HTTP handlers).
+	// 5. Real /api/v1 stack + ops job creation path (writes exec_runs + deploy_stacks via live HTTP handlers).
 	t.Run("RealAPIStackAndOpsJobCountedOnce", func(t *testing.T) {
 		envID, envDB := u01CreateEnv(t, h, "u01-live-api")
 
@@ -511,7 +504,7 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 			t.Logf("%s persisted run and step succeeded with completion timestamps", kind)
 		}
 		var mirroredID string
-		if err := envDB.QueryRow(`SELECT payload->>'executionRunId' FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`, stack.ID).Scan(&mirroredID); err != nil || mirroredID != stack.ExecutionRunID {
+		if err := envDB.QueryRow(`SELECT execution_run_id FROM deploy_stacks WHERE id=$1`, stack.ID).Scan(&mirroredID); err != nil || mirroredID != stack.ExecutionRunID {
 			t.Fatalf("expected the stack mirror to reference its execution, err=%v", err)
 		}
 

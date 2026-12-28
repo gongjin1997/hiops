@@ -49,7 +49,7 @@ const (
 
 type OpsBinding struct {
 	CheckScope
-	Doc                      contract.Document
+	RunID, TemplateRevision  string
 	Config                   contract.StackOpsConfig
 	Members                  []CheckMember
 	Binding                  string
@@ -59,20 +59,9 @@ type OpsBinding struct {
 	State                    CheckState
 }
 
-func sameScope(doc contract.Document, env, app string) bool {
-	if alias, ok := doc["appid"]; ok && alias != app {
-		return false
-	}
-	if doc["appId"] != app || app == "" || env == "" {
-		return false
-	}
-	for _, key := range []string{"envId", "environmentId", "projectId"} {
-		if v, ok := doc[key]; ok && v != "" && v != env {
-			return false
-		}
-	}
-	return true
-}
+// RunJoin 将环境堆栈 d 和执行记录 r 按执行人、来源和完整受理输入配对。调用方限定环境与应用。
+const RunJoin = `r.id=d.execution_run_id AND r.kind='template' AND r.actor=d.created_by
+ AND r.source_ref=coalesce(d.binding->>'templateId',d.binding->>'runGroupId') AND r.inputs_json=d.binding`
 
 func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBinding, error) {
 	if s.ID == "" || s.Env == "" || s.App == "" {
@@ -90,32 +79,28 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 		if err := contract.LockModelWrites(ctx, tx); err != nil {
 			return nil, err
 		}
-		suffix = " FOR UPDATE"
-	}
-	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT payload-'parameters'-'run' FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`+suffix, s.ID).Scan(&raw)
-	if err != nil {
-		return nil, err
+		suffix = " FOR UPDATE OF d"
 	}
 	b := &OpsBinding{CheckScope: s, Members: []CheckMember{}}
-	b.Doc, err = contract.DecodeDocument(raw)
-	if err != nil || !sameScope(b.Doc, s.Env, s.App) {
-		return nil, sql.ErrNoRows
-	}
-	if b.Doc["id"] != s.ID || b.Doc.String("runGroupId") != "" || b.Doc["members"] != nil {
-		return nil, sql.ErrNoRows
-	}
-	template, _ := b.Doc["templateId"].(string)
-	version, _ := b.Doc["templateVersion"].(string)
-	if template == "" || version == "" {
-		return nil, sql.ErrNoRows
-	}
-	b.Members, err = b.runMembers(ctx, tx, template, version)
+	var raw []byte
+	var template, version string
+	var ready bool
+	err := tx.QueryRowContext(ctx, `SELECT d.execution_run_id,d.binding->>'templateId',d.binding->>'templateVersion',
+ d.binding->>'templateRevision',d.ops_check,r.status IN ('succeeded','succeeded_with_warnings')
+ FROM deploy_stacks d JOIN exec_runs r ON `+RunJoin+`
+ WHERE d.id=$1 AND d.app_id=$2 AND d.binding ? 'templateId' AND r.environment_id=$3`+suffix, s.ID, s.App, s.Env).
+		Scan(&b.RunID, &template, &version, &b.TemplateRevision, &raw, &ready)
 	if err != nil {
 		return nil, err
 	}
-	if b.Members == nil {
-		b.Members = []CheckMember{}
+	if ready && b.Select != nil {
+		members, err := b.runMembers(ctx, tx, template, version)
+		if err != nil {
+			return nil, err
+		}
+		if len(members) > 0 {
+			b.Members = members
+		}
 	}
 	b.Config = contract.StackOpsConfig{TemplateID: template, TemplateVersion: version, Commands: []contract.StackOpsCommand{}, StatusChecks: []contract.StackOpsCheck{}}
 	if lock {
@@ -141,16 +126,14 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 		return nil, err
 	}
 	if len(b.Members) > 0 {
-		ids := []string{s.Env, s.App, s.ID, template, version, b.Doc.String("executionRunId"), b.Doc.String("templateRevision"), b.Doc.String("groupId")}
+		ids := []string{s.Env, s.App, s.ID, template, version, b.RunID, b.TemplateRevision}
 		for _, m := range b.Members {
 			ids = append(ids, m.MemberID, m.NodeID, m.HostName, m.Address)
 		}
 		data, _ := json.Marshal([]any{ids, b.Config.StatusChecks})
 		b.Binding = store.TokenDigest(string(data))
-	}
-	if len(b.Members) > 0 {
 		b.CommandTargets = make([]CommandTarget, len(b.Members))
-		cmdIDs := []string{"stack-cmd-binding-v2", s.Env, s.App, s.ID, template, version, b.Doc.String("executionRunId"), b.Doc.String("templateRevision")}
+		cmdIDs := []string{"stack-cmd-binding-v2", s.Env, s.App, s.ID, template, version, b.RunID, b.TemplateRevision}
 		for i, m := range b.Members {
 			b.CommandTargets[i] = CommandTarget{
 				MemberID: m.MemberID,
@@ -176,9 +159,8 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 			b.CommandUnavailableReason = commandUnavailableReason
 		}
 	}
-	if b.Doc["opsCheck"] != nil {
-		data, _ := json.Marshal(b.Doc["opsCheck"])
-		if json.Unmarshal(data, &b.State) != nil || b.State.Sequence < 0 {
+	if len(raw) > 0 {
+		if json.Unmarshal(raw, &b.State) != nil || b.State.Sequence < 0 {
 			return nil, ErrCheckChanged
 		}
 	}
@@ -203,23 +185,7 @@ const opsMembersSQL = `SELECT t.id,t.target_key,n.id,coalesce(n.address,'')
  ORDER BY t.target_key COLLATE "C",t.id`
 
 func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v string) ([]CheckMember, error) {
-	doc := b.Doc
-	run, revision := doc.String("executionRunId"), doc.String("templateRevision")
-	if run == "" || revision == "" || b.Select == nil {
-		return nil, nil
-	}
-	var ready bool
-	err := tx.QueryRowContext(ctx, `SELECT r.status IN ('succeeded','succeeded_with_warnings') FROM exec_runs r
-       WHERE r.id=$1 AND r.environment_id=$2 AND r.kind='template' AND r.source_ref=$3 AND r.actor=$6
-       AND r.inputs_json=jsonb_build_object('templateId',$3::text,'templateVersion',$4::text,'templateRevision',$5::text)
-       AND NOT EXISTS(SELECT FROM deploy_stacks WHERE family='dp_stack_v1' AND id<>$7 AND payload->>'executionRunId'=$1)`,
-		run, b.Env, tpl, v, revision, doc.String("createdBy"), b.ID).Scan(&ready)
-	if err != nil {
-		return nil, err
-	}
-	if !ready {
-		return nil, nil
-	}
+	run, revision := b.RunID, b.TemplateRevision
 	hostKey, steps, err := b.Select(ctx, tx, b.Env, b.App, tpl, v, revision)
 	if err != nil {
 		return nil, err
@@ -238,9 +204,9 @@ func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v string) 
 		err = tx.QueryRowContext(ctx, `SELECT s.id,s.input_json->>'scriptDigest',s.input_json->'hosts',
            (SELECT count(*) FROM exec_targets t WHERE t.step_id=s.id)
            FROM exec_steps s WHERE s.run_id=$1 AND s.step_key=$2 AND s.executor_type='script' AND s.status='succeeded'
-           AND EXISTS(SELECT FROM deploy_stacks d WHERE d.family='dp_stack_v1' AND d.id=$6
-             AND (NOT (d.payload->'parameters' ? $7) OR NOT (d.payload ? 'parameters')
-               OR d.payload->'parameters'->>$7=array_to_string(ARRAY(SELECT jsonb_array_elements_text(s.input_json->'hosts')),',')))
+           AND EXISTS(SELECT FROM deploy_stacks d WHERE d.id=$6 AND d.app_id=$4
+             AND (NOT (d.parameters ? $7)
+               OR d.parameters->>$7=array_to_string(ARRAY(SELECT jsonb_array_elements_text(s.input_json->'hosts')),',')))
            AND jsonb_typeof(s.input_json->'hosts')='array' AND s.input_json->>'scriptDigest' ~ '^[0-9a-f]{64}$'
            AND (s.input_json->>'scriptDigest'=$3 OR ($3='' AND EXISTS(
              SELECT FROM ops_scripts x WHERE x.appid=$4 AND x.id=$5 AND lower(x.sha256)=s.input_json->>'scriptDigest'

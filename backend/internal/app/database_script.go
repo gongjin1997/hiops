@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/stack"
 	"hiops/internal/deploy/step"
 	"hiops/internal/environment"
 	"hiops/internal/environment/dbconn"
@@ -54,93 +55,47 @@ func (s *Server) resolveDatabaseScriptSource(ctx context.Context, envDB *sql.DB,
 	if envDB == nil || runID == "" || stepKey == "" {
 		return databaseScriptSource{}, errors.New("无法确认数据库脚本的执行来源记录，拒绝执行")
 	}
-	root := s.platformServer()
-	var runKind, sourceRef string
-	if err := root.DB.QueryRowContext(ctx, `SELECT kind, source_ref FROM exec_runs WHERE id=$1 AND environment_id=$2`, runID, envID).Scan(&runKind, &sourceRef); err != nil {
-		return databaseScriptSource{}, errors.New("无法读取数据库脚本的执行记录，拒绝执行")
-	}
-	if runKind != execution.KindTemplate {
-		return databaseScriptSource{}, errors.New("数据库脚本文件仅允许通过已受理的部署模板堆栈执行")
-	}
-
-	rows, err := envDB.QueryContext(ctx, `SELECT id, payload FROM deploy_stacks WHERE family='dp_stack_v1' AND payload->>'executionRunId'=$1 LIMIT 2`, runID)
+	var sourceVersionID string
+	var members, raw []byte
+	err := envDB.QueryRowContext(ctx, `SELECT d.source_version_id,d.binding->'members',d.version_sql_bindings->$4::text
+ FROM deploy_stacks d JOIN exec_runs r ON `+stack.RunJoin+`
+ WHERE d.execution_run_id=$1 AND d.app_id=$2 AND r.environment_id=$3`, runID, appID, envID, stepKey).Scan(&sourceVersionID, &members, &raw)
 	if err != nil {
-		return databaseScriptSource{}, errors.New("无法读取数据库脚本所属堆栈来源记录，拒绝执行")
+		return databaseScriptSource{}, errors.New("无法确认数据库脚本的堆栈和执行来源，拒绝执行")
 	}
-	defer rows.Close()
-	var rowID string
-	var raw []byte
-	count := 0
-	for rows.Next() {
-		count++
-		if count > 1 {
-			return databaseScriptSource{}, errors.New("数据库脚本所属堆栈来源记录不唯一，拒绝执行")
-		}
-		if err := rows.Scan(&rowID, &raw); err != nil {
-			return databaseScriptSource{}, errors.New("无法读取数据库脚本所属堆栈来源记录，拒绝执行")
-		}
-	}
-	if err := rows.Err(); err != nil || count != 1 {
-		return databaseScriptSource{}, errors.New("无法确认数据库脚本所属堆栈来源记录，拒绝执行")
-	}
-
-	var st struct {
-		ID              string `json:"id"`
-		AppID           string `json:"appId"`
-		ExecutionRunID  string `json:"executionRunId"`
-		TemplateID      string `json:"templateId"`
-		SourceVersionID string `json:"sourceVersionId"`
-		RunGroupID      string `json:"runGroupId"`
-		Members         []struct {
+	if len(members) > 0 {
+		var items []struct {
 			Key             string `json:"key"`
 			TemplateID      string `json:"templateId"`
 			SourceVersionID string `json:"sourceVersionId"`
-		} `json:"members"`
-		VersionSQL map[string]struct {
-			VersionID string `json:"versionId"`
-			SQLFile   string `json:"sqlFile"`
-			SHA256    string `json:"sha256"`
-		} `json:"versionSqlBindings"`
-	}
-	if err := json.Unmarshal(raw, &st); err != nil {
-		return databaseScriptSource{}, errors.New("堆栈来源记录损坏，无法确认数据库脚本来源")
-	}
-	if strings.TrimSpace(st.ExecutionRunID) != runID ||
-		(strings.TrimSpace(st.ID) != "" && strings.TrimSpace(st.ID) != rowID) ||
-		(strings.TrimSpace(st.AppID) != "" && strings.TrimSpace(st.AppID) != appID) {
-		return databaseScriptSource{}, errors.New("堆栈来源记录与当前执行不匹配，拒绝执行")
-	}
-
-	var sourceVersionID string
-	isRunGroup := strings.TrimSpace(st.RunGroupID) != "" || len(st.Members) > 0 || strings.HasPrefix(strings.TrimSpace(sourceRef), "run-group:")
-	if isRunGroup {
-		matchedCount := 0
-		var matchedTplID, matchedVerID string
-		for _, m := range st.Members {
-			if m.Key != "" && strings.HasPrefix(stepKey, m.Key+":") {
-				matchedCount++
-				matchedTplID = strings.TrimSpace(m.TemplateID)
-				matchedVerID = strings.TrimSpace(m.SourceVersionID)
+		}
+		key, _, ok := strings.Cut(stepKey, ":")
+		if !ok || key == "" || json.Unmarshal(members, &items) != nil {
+			return databaseScriptSource{}, errors.New("无法读取运行组成员来源，拒绝执行数据库脚本")
+		}
+		matches := 0
+		for _, m := range items {
+			if m.Key == key {
+				if m.TemplateID == "" {
+					return databaseScriptSource{}, errors.New("运行组成员缺少模板来源记录，拒绝执行数据库脚本")
+				}
+				sourceVersionID = m.SourceVersionID
+				matches++
 			}
 		}
-		if matchedCount != 1 {
+		if matches != 1 {
 			return databaseScriptSource{}, errors.New("无法唯一匹配运行组成员来源，拒绝执行数据库脚本")
 		}
-		if matchedTplID == "" {
-			return databaseScriptSource{}, errors.New("运行组成员缺少模板来源记录，拒绝执行数据库脚本")
-		}
-		if rootVer := strings.TrimSpace(st.SourceVersionID); rootVer != "" && rootVer != matchedVerID {
-			return databaseScriptSource{}, errors.New("堆栈与运行组成员的产品版本来源不一致，拒绝执行数据库脚本")
-		}
-		sourceVersionID = matchedVerID
-	} else {
-		if strings.TrimSpace(st.TemplateID) == "" {
-			return databaseScriptSource{}, errors.New("堆栈缺少模板来源记录，拒绝执行数据库脚本")
-		}
-		sourceVersionID = strings.TrimSpace(st.SourceVersionID)
 	}
-
-	bound, hasBound := st.VersionSQL[stepKey]
+	hasBound := len(raw) > 0
+	var bound struct {
+		VersionID string `json:"versionId"`
+		SQLFile   string `json:"sqlFile"`
+		SHA256    string `json:"sha256"`
+	}
+	if hasBound && json.Unmarshal(raw, &bound) != nil {
+		return databaseScriptSource{}, errors.New("数据库脚本文件绑定无效，拒绝执行")
+	}
 	if sourceVersionID == "" {
 		if hasBound {
 			return databaseScriptSource{}, errors.New("普通堆栈存在冲突的产品版本 SQL 绑定，拒绝执行")

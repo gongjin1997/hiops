@@ -4,10 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
-	"strings"
 	"time"
 
-	"hiops/internal/execution"
+	"hiops/internal/deploy/stack"
 	"hiops/internal/httpx"
 )
 
@@ -43,98 +42,31 @@ func (s *Service) handleRecentDeployments(w http.ResponseWriter, r *http.Request
 
 func (s *Service) recentDeployments(ctx context.Context, tx *sql.Tx, scope templateScope) (RecentDeployments, error) {
 	page := RecentDeployments{EnvID: scope.env, Items: make([]RecentDeployment, 0, recentDeploymentLimit)}
-	if s.ExecutionService != nil {
-		var cursor recentCursor
-		for len(page.Items) < recentDeploymentLimit {
-			more, err := page.appendBatch(ctx, tx, scope, &cursor)
-			if err != nil {
-				return RecentDeployments{}, err
-			}
-			if !more {
-				break
-			}
-		}
-	}
-	if len(page.Items) > 0 {
-		page.HasStacks = true
-		return page, nil
-	}
-	// 只有空结果才检查可见堆栈，不能通过其他应用的文档改变空状态。
-	var f stackFilter
-	for {
-		batch, next, more, err := stackCandidates(ctx, tx, scope, f, 1)
-		if err != nil {
-			return RecentDeployments{}, err
-		}
-		if len(batch) > 0 || !more {
-			page.HasStacks = len(batch) > 0
-			return page, nil
-		}
-		f.before = next
-	}
-}
-
-type recentCursor struct {
-	at  *time.Time
-	seq int64
-	id  string
-}
-
-// 先按实际开始时间取候选。只读核对绑定所需的执行列，避免展开步骤、目标和重试历史。
-// 已拒绝的候选也推进游标，相同微秒内按堆栈序号和编号倒序读取。
-func (page *RecentDeployments) appendBatch(ctx context.Context, tx *sql.Tx, scope templateScope, cursor *recentCursor) (bool, error) {
-	// 跨应用核对执行与堆栈的绑定。查到第二个就能判定绑定不唯一，
-	// 提前按应用过滤会掩盖冲突。按执行逐条查可沿开始时间索引提前停止。
-	const batchSize = recentDeploymentLimit * 2
-	rows, err := tx.QueryContext(ctx, `SELECT d.id,d.seq,d.payload,r.id,r.environment_id,r.kind,r.actor,r.source_ref,r.inputs_json,r.status,r.started_at
- FROM exec_runs r
- CROSS JOIN LATERAL (
-   SELECT candidate.*,count(*) OVER () AS bindings FROM (
-     SELECT s.id,s.seq,s.payload FROM deploy_stacks s
-     WHERE s.family='dp_stack_v1' AND s.payload->>'executionRunId'=r.id
-     LIMIT 2
-   ) candidate
- ) d
- WHERE d.bindings=1 AND r.environment_id=$1 AND r.kind='template'
+	// 只读首页所需的列，不展开任务步骤、参数和尝试记录。
+	rows, err := tx.QueryContext(ctx, `SELECT d.id,d.name,d.service_name,
+ CASE WHEN d.binding ? 'runGroupId' THEN 'run-group' ELSE 'template' END,r.status,r.started_at
+ FROM exec_runs r JOIN deploy_stacks d ON `+stack.RunJoin+`
+ WHERE r.environment_id=$1 AND d.app_id=$2
  AND r.started_at >= '1971-01-01 00:00:00+00' AND r.started_at < '10000-01-01 00:00:00+00'
- AND ($2::timestamptz IS NULL OR (r.started_at,d.seq,d.id)<($2::timestamptz,$3::bigint,$4::text))
- ORDER BY r.started_at DESC,d.seq DESC,d.id DESC LIMIT $5`, scope.env, cursor.at, cursor.seq, cursor.id, batchSize)
+ AND lower(d.id) NOT IN ('.','..','new','app','run-groups') AND d.id=btrim(d.id) AND d.id !~ '[/\\]'
+ ORDER BY r.started_at DESC,d.seq DESC LIMIT $3`, scope.env, scope.app, recentDeploymentLimit)
 	if err != nil {
-		return false, err
+		return RecentDeployments{}, err
 	}
 	defer rows.Close()
-	n := 0
 	for rows.Next() {
 		var item RecentDeployment
-		var raw, inputs []byte
-		var run execution.Run
-		if err := rows.Scan(&item.ID, &cursor.seq, &raw, &run.ID, &run.EnvID, &run.Kind, &run.Actor, &run.SourceRef, &inputs, &item.Status, &item.StartedAt); err != nil {
-			return false, err
-		}
-		n++
-		cursor.at, cursor.id = &item.StartedAt, item.ID
-		var st StackRecord
-		run.Inputs = inputs
-		if !canLinkStack(item.ID) || !scope.boundRecord(item.ID, raw, &st) || !stackRunMatches(scope.env, st, &run) {
-			continue
-		}
-		item.Name, item.ServiceName = st.Name, st.ServiceName
-		item.Kind = "template"
-		if st.RunGroupID != "" {
-			item.Kind = "run-group"
+		if err := rows.Scan(&item.ID, &item.Name, &item.ServiceName, &item.Kind, &item.Status, &item.StartedAt); err != nil {
+			return RecentDeployments{}, err
 		}
 		page.Items = append(page.Items, item)
-		if len(page.Items) == recentDeploymentLimit {
-			break
-		}
 	}
-	return n == batchSize, rows.Err()
-}
-
-func canLinkStack(id string) bool {
-	switch strings.ToLower(id) {
-	case "", ".", "..", "new", "app", "run-groups":
-		return false
+	if err := rows.Err(); err != nil {
+		return RecentDeployments{}, err
 	}
-	return strings.TrimSpace(id) == id && !strings.ContainsAny(id, "/\\")
+	page.HasStacks = len(page.Items) > 0
+	if !page.HasStacks {
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM deploy_stacks WHERE app_id=$1)`, scope.app).Scan(&page.HasStacks)
+	}
+	return page, err
 }

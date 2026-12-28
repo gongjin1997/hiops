@@ -285,8 +285,8 @@ func (s *Service) handleRunGroupVersions(w http.ResponseWriter, r *http.Request)
  jsonb_array_length(v.members),v.updated_at,v.updated_by,coalesce(usage.n,0)
  FROM deploy_run_groups t JOIN deploy_run_group_versions v ON v.group_id=t.id
  LEFT JOIN (
-   SELECT payload->>'runGroupVersion' AS version,count(*) AS n FROM deploy_stacks
-   WHERE family='dp_stack_v1' AND payload->>'runGroupId'=$1 AND payload->>'appId'=$2 GROUP BY 1
+   SELECT binding->>'runGroupVersion' AS version,count(*) AS n FROM deploy_stacks
+   WHERE app_id=$2 AND binding ? 'runGroupId' AND binding->>'runGroupId'=$1 GROUP BY 1
  ) usage ON usage.version=v.version
  WHERE t.id=$1 AND t.app_id=$2 AND t.deleted_at IS NULL ORDER BY v.seq DESC`, id, app)
 	if err != nil {

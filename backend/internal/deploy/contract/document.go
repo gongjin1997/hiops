@@ -82,12 +82,6 @@ func UUID() string {
 	return hex.EncodeToString(b[:])
 }
 
-func DecodeDocument(raw []byte) (Document, error) {
-	var d Document
-	err := json.Unmarshal(raw, &d)
-	return d, err
-}
-
 func LockModelWrites(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':hiops-appmodel',0))`)
 	return err

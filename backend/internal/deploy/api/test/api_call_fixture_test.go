@@ -50,7 +50,7 @@ type apiFixture struct {
 	failCompletedRead                                                               bool
 	reserveCount, authReads, detailReads                                            int
 	sends                                                                           atomic.Int32
-	docs                                                                            map[string][]byte
+	stacks                                                                          map[string]apiStackRow
 	templates                                                                       map[string][]apiTemplateRow
 	groups                                                                          map[string]*apiGroupRow
 	run                                                                             execution.Run
@@ -122,22 +122,17 @@ func (c *apiConn) insertColumns(args []driver.NamedValue, batch bool) (string, s
 	return args[0].Value.(string), args[1].Value.(string), columns
 }
 
-type apiStackRef struct {
-	ExecutionRunID string `json:"executionRunId"`
+type apiStackRow struct {
+	app, run, actor, status string
+	binding, parameters     []byte
 }
 
-func (c *apiConn) sharedRun(selfID, wantRun string) bool {
-	if wantRun == "" {
-		return false
-	}
-	for id, raw := range c.docs {
-		var doc apiStackRef
-		if id != selfID && json.Unmarshal(raw, &doc) == nil && doc.ExecutionRunID == wantRun {
-			return true
-		}
-	}
-	return false
+func (f *apiFixture) seedStack(id, run, template string) json.RawMessage {
+	raw, _ := json.Marshal(apiMap{"templateId": template, "templateVersion": "v1", "templateRevision": "rev-1"})
+	f.stacks[id] = apiStackRow{app: apiApp, run: run, actor: apiActor, status: "running", binding: raw, parameters: []byte("{}")}
+	return raw
 }
+
 func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
 	arg := func(i int) any { return args[i-1].Value }
 	has := func(s string) bool { return strings.Contains(q, s) }
@@ -234,6 +229,12 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		versions := c.templates[id]
 		for i := len(versions) - 1; i >= 0; i-- {
 			v := versions[i]
+			if has("SELECT v.parameters FROM deploy_templates") {
+				if v.app == str(1) && v.version == str(3) && v.revision == str(4) {
+					return singleAPI(v.params)
+				}
+				continue
+			}
 			if v.app != str(1) || has("v.version=$3") && v.version != str(3) || has("v.revision=$3") && v.revision != str(3) || has("v.version=$4") && v.version != str(4) {
 				continue
 			}
@@ -254,24 +255,21 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 			return none, nil
 		}
 		return singleAPI(g.name, g.version, store.TokenDigest(id))
-	case has("SELECT EXISTS(SELECT 1 FROM deploy_stacks WHERE family='dp_stack_v1' AND id<>$1 AND payload->>'executionRunId'=$2)"):
-		return singleAPI(c.sharedRun(str(1), str(2)))
-	case has("SELECT d.id,d.seq,d.payload,"):
-		if arg(1).(int64) > 0 {
+	case has("FROM deploy_stacks d WHERE d.app_id=$1"):
+		id := "stack"
+		if has("AND d.id=$2") {
+			id = str(2)
+		} else if arg(2).(int64) > 0 {
 			return none, nil
 		}
-		var doc apiStackRef
-		_ = json.Unmarshal(c.docs["stack"], &doc)
-		return singleAPI("stack", int64(1), c.docs["stack"], c.sharedRun("stack", doc.ExecutionRunID))
-	case has("SELECT payload FROM deploy_stacks"):
-		if arg(1) == "stack-read-error" {
+		if id == "stack-read-error" {
 			return nil, errors.New(testMarker)
 		}
-		b, ok := c.docs[arg(1).(string)]
-		if !ok {
+		b, ok := c.stacks[id]
+		if !ok || b.app != str(1) {
 			return none, nil
 		}
-		return singleAPI(b)
+		return singleAPI(int64(1), id, b.run, "fixture", "", b.status, b.binding, "", "", b.parameters, b.actor, now)
 	case has("FROM exec_events WHERE run_id="):
 		if arg(1) == "events-read-error" {
 			return nil, errors.New(testMarker)
@@ -436,8 +434,8 @@ func (c *apiConn) ExecContext(_ context.Context, q string, args []driver.NamedVa
 	case has("INSERT INTO deploy_run_group_versions("):
 		g := c.groups[str(1)]
 		g.description, g.members, g.updatedBy = str(3), arg(4).([]byte), str(5)
-	case has("INSERT INTO deploy_stacks("):
-		c.docs[str(1)] = arg(2).([]byte)
+	case has("INSERT INTO deploy_stacks"):
+		c.stacks[str(1)] = apiStackRow{app: str(2), run: str(3), status: str(6), actor: str(12), binding: arg(7).([]byte), parameters: arg(10).([]byte)}
 	case has("UPDATE exec_runs SET error_count=0"):
 		// P-09: a clean pass resets the consecutive internal-error count; the
 		// synthetic run never records errors, so there is nothing to reset.
@@ -509,7 +507,7 @@ func (c *apiConn) ExecContext(_ context.Context, q string, args []driver.NamedVa
 
 func newAPIFixture(t *testing.T) *apiFixture {
 	t.Helper()
-	f := &apiFixture{t: t, envName: "lab-name", envClass: "staging", ns: store.EnvSchemaPrefix + store.TokenDigest("control\x00" + apiEnv)[:32], level: "operate", prefix: apiBase, ruleApp: apiApp, ruleID: "rule-id", auth: apicall.AuthTypeNone, version: "first", docs: map[string][]byte{}}
+	f := &apiFixture{t: t, envName: "lab-name", envClass: "staging", ns: store.EnvSchemaPrefix + store.TokenDigest("control\x00" + apiEnv)[:32], level: "operate", prefix: apiBase, ruleApp: apiApp, ruleID: "rule-id", auth: apicall.AuthTypeNone, version: "first", stacks: map[string]apiStackRow{}}
 	f.templates = map[string][]apiTemplateRow{}
 	f.groups = map[string]*apiGroupRow{}
 	f.db = sql.OpenDB(f)

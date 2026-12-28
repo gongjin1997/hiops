@@ -256,14 +256,14 @@ func TestRunGroupVersionSensitiveParameterPostgres(t *testing.T) {
 	var st deployapi.StackRecord
 	h.API("POST", base+"/run-groups/"+group.ID+"/execute", stepMap{"parameters": stepMap{"sharedInput": "isolated-marker", "ordinary": "visible"}}, 202, &st)
 	var saved bool
-	if err := db.QueryRow(`SELECT (payload->'parameters') ? 'sharedInput' FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`, st.ID).Scan(&saved); err != nil {
+	if err := db.QueryRow(`SELECT parameters ? 'sharedInput' FROM deploy_stacks WHERE id=$1`, st.ID).Scan(&saved); err != nil {
 		t.Fatal(err)
 	}
 	if saved {
 		t.Fatal("protected member value persisted in stack parameters")
 	}
 	// 读取时也按冻结版本的敏感标记过滤。
-	writeFixture(t, db, `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{parameters,sharedInput}','"old-marker"') WHERE id=$1`, st.ID)
+	writeFixture(t, db, `UPDATE deploy_stacks SET parameters=jsonb_set(parameters,'{sharedInput}','"old-marker"') WHERE id=$1`, st.ID)
 	var detail deployapi.StackRecord
 	h.API("GET", base+"/stacks/"+st.ID, nil, 200, &detail)
 	for _, record := range []deployapi.StackRecord{st, detail} {
@@ -287,7 +287,7 @@ func TestStackHistoryProtectsParametersPostgres(t *testing.T) {
 	}
 	// Recreate an old payload with an already persisted private value in a disposable database.
 	db := h.EnvDB()
-	writeFixture(t, db, `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{parameters,privateChoice}','"p608-history-only"') WHERE id=$1`, stack.ID)
+	writeFixture(t, db, `UPDATE deploy_stacks SET parameters=jsonb_set(parameters,'{privateChoice}','"p608-history-only"') WHERE id=$1`, stack.ID)
 	for _, path := range []string{"/stacks", "/stacks/" + stack.ID} {
 		body := configHTTP(t, h, "GET", base+path, nil, 200, nil, nil)
 		if bytes.Contains(body, []byte("p608-history-only")) {
@@ -298,14 +298,14 @@ func TestStackHistoryProtectsParametersPostgres(t *testing.T) {
 		}
 	}
 	// A missing revision must not fall back to today's declarations.
-	writeFixture(t, db, `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{templateRevision}','"missing"') WHERE id=$1`, stack.ID)
+	writeFixture(t, db, `UPDATE deploy_stacks SET binding=jsonb_set(binding,'{templateRevision}','"missing"') WHERE id=$1`, stack.ID)
 	var unavailable deployapi.StackRecord
 	h.API("GET", base+"/stacks/"+stack.ID, nil, 200, &unavailable)
 	if len(unavailable.Parameters) != 0 {
 		t.Fatal("unverified parameter values projected")
 	}
 	var kept bool
-	if err := db.QueryRow(`SELECT payload#>>'{parameters,privateChoice}'='p608-history-only' FROM deploy_stacks WHERE id=$1`, stack.ID).Scan(&kept); err != nil || !kept {
+	if err := db.QueryRow(`SELECT parameters->>'privateChoice'='p608-history-only' FROM deploy_stacks WHERE id=$1`, stack.ID).Scan(&kept); err != nil || !kept {
 		t.Fatal("historical storage changed")
 	}
 }

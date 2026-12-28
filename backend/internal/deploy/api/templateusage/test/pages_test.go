@@ -61,11 +61,11 @@ func seedPage(t *testing.T, h *sampleproduct.ClusterHarness) {
  SELECT id,CASE id WHEN 't-1' THEN 'End %_Note' ELSE 'Template '||substr(id,3) END,
  CASE id WHEN 't-1' THEN 'Build.Tail' ELSE 'v2' END,'[{"name":"start","type":"startStep"}]','u','page-editor' FROM t`, app)
 	fixture(t, db, `INSERT INTO deploy_template_versions(template_id,name,version,is_current,steps,created_by,updated_by)
- VALUES('t-1','HistoryOnly','old',false,'[]','u','u');
- INSERT INTO deploy_stacks(family,id,payload) VALUES
- ('dp_stack_v1','root','{"templateId":"t-1","templateVersion":"Build.Tail","members":[{"templateId":"t-1","templateVersion":"Build.Tail"}]}'),
- ('dp_stack_v1','member','{"members":[{"templateId":"t-1","templateVersion":"Build.Tail"},{"templateId":"t-1","templateVersion":"Build.Tail"}]}'),
- ('dp_stack_v1','other','{"templateId":"t-1","templateVersion":"old"}')`)
+ VALUES('t-1','HistoryOnly','old',false,'[]','u','u')`)
+	fixture(t, db, `INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by) VALUES
+ ('root',$1,'root','demo','{"templateId":"t-1","templateVersion":"Build.Tail","templateRevision":"r"}','fixture'),
+ ('member',$1,'member','demo','{"runGroupId":"g","runGroupVersion":"v1","members":[{"key":"m1","templateId":"t-1","templateVersion":"Build.Tail","templateRevision":"r"},{"key":"m2","templateId":"t-1","templateVersion":"Build.Tail","templateRevision":"r"}]}','fixture'),
+ ('other',$1,'other','demo','{"templateId":"t-1","templateVersion":"old","templateRevision":"r"}','fixture')`, h.EnvServer().LegacyAppID())
 	fixture(t, db, `WITH g AS (INSERT INTO deploy_run_groups(id,app_id,name)
  SELECT 'g-'||n,$1,CASE WHEN n=1 THEN 'End %_Group' ELSE 'Group '||n END FROM generate_series(1,113)n ORDER BY n RETURNING id)
  INSERT INTO deploy_run_group_versions(group_id,version,members,updated_by)
@@ -267,7 +267,8 @@ func TestDeployPagingSnapshotPostgres(t *testing.T) {
 	if _, err = tx.ExecContext(t.Context(), `INSERT INTO deploy_templates(id,app_id) SELECT k,app_id FROM deploy_templates CROSS JOIN unnest(ARRAY['second','third']) k WHERE id='first';
 INSERT INTO deploy_template_versions(template_id,name,version,steps,created_by,updated_by)
  VALUES ('second','needle-2','two','[]','u','u'),('third','other','three','[]','u','u');
- INSERT INTO deploy_stacks(family,id,payload) VALUES('dp_stack_v1','new-binding','{"templateId":"first","templateVersion":"one"}')`); err != nil {
+ INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by)
+ SELECT 'new-binding',app_id,'run','demo','{"templateId":"first","templateVersion":"one","templateRevision":"r"}','fixture' FROM deploy_templates WHERE id='first'`); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {

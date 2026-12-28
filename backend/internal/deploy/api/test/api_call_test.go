@@ -406,7 +406,7 @@ func TestPlatformAPICanonicalRoutesRejectUnsafeInput(t *testing.T) {
 		tpl["steps"].([]any)[0].(apiMap)["policy"] = policy
 		invokeAPI(t, mux, "POST", "deploy/templates", tpl, 422)
 	}
-	if len(f.templates) != 0 || len(f.docs) != 0 || f.run.ID != "" || f.sends.Load() != 0 {
+	if len(f.templates) != 0 || len(f.stacks) != 0 || f.run.ID != "" || f.sends.Load() != 0 {
 		t.Fatal("rejection persisted")
 	}
 	var direct execution.CreateRunRequest
@@ -633,7 +633,7 @@ func TestPlatformAPIUnconfirmedCancellation(t *testing.T) {
 	}
 }
 
-func TestStackListRefreshesEmbeddedRun(t *testing.T) {
+func TestStackListUsesLiveRun(t *testing.T) {
 	f := newAPIFixture(t)
 	// A page and its execution details must share one read transaction.
 	f.db.SetMaxOpenConns(1)
@@ -649,42 +649,32 @@ func TestStackListRefreshesEmbeddedRun(t *testing.T) {
 		}
 		return page.Items
 	}
-	for _, embedded := range []bool{true, false} {
-		st := api.StackRecord{ID: "stack", ExecutionRunID: "run", Status: "running"}
-		if embedded {
-			st.Run = &execution.Run{ID: "run", EnvID: apiEnv, Status: "running", Steps: []execution.Step{{ID: "old", Status: "pending"}}}
+	binding := f.seedStack("stack", "run", "tpl")
+	for _, state := range []string{"succeeded", "failed"} {
+		f.run = execution.Run{ID: "run", SourceRef: "tpl", Inputs: binding, Actor: apiActor, EnvID: apiEnv, Status: state, Kind: execution.KindTemplate, Steps: []execution.Step{{ID: "step", ExecutorType: "script", Status: state, Input: json.RawMessage("{}"), Targets: []execution.Target{{ID: "target", TargetKey: "host", TargetKind: "host", Status: state, Receipt: json.RawMessage("{}"), Output: json.RawMessage("{}")}}}}}
+		got := list()
+		if len(got) != 1 || got[0].Status != state || got[0].Run == nil || got[0].Run.ID != "run" || got[0].Run.Status != state {
+			t.Fatal("stale run", state)
 		}
-		f.docs["stack"], _ = json.Marshal(st)
-		for _, state := range []string{"succeeded", "failed"} {
-			f.run = execution.Run{ID: "run", EnvID: apiEnv, Status: state, Kind: execution.KindTemplate, Steps: []execution.Step{{ID: "step", ExecutorType: "script", Status: state, Input: json.RawMessage("{}"), Targets: []execution.Target{{ID: "target", TargetKey: "host", TargetKind: "host", Status: state, Receipt: json.RawMessage("{}"), Output: json.RawMessage("{}")}}}}}
-			got := list()
-			if len(got) != 1 || got[0].Status != state || got[0].Run == nil || got[0].Run.ID != st.ExecutionRunID || got[0].Run.Status != state {
-				t.Fatal("stale run", embedded, state)
-			}
-			steps := got[0].Run.Steps
-			if len(steps) != 1 || steps[0].ID != "step" || steps[0].Status != state || len(steps[0].Targets) != 1 || steps[0].Targets[0].ID != "target" || steps[0].Targets[0].Status != state {
-				t.Fatal("stale nested state")
-			}
-		}
-		for _, missing := range []execution.Run{{ID: "run", EnvID: "other", Status: "succeeded"}, {ID: "different", EnvID: apiEnv, Status: "failed"}} {
-			f.run = missing
-			got := list()
-			if len(got) != 1 || got[0].Status != "running" || got[0].Run != nil {
-				t.Fatal("a missing execution must not expose an embedded run")
-			}
+		steps := got[0].Run.Steps
+		if len(steps) != 1 || steps[0].ID != "step" || steps[0].Status != state || len(steps[0].Targets) != 1 || steps[0].Targets[0].ID != "target" || steps[0].Targets[0].Status != state {
+			t.Fatal("stale nested state")
 		}
 	}
-	for _, raw := range []string{`{"id":"stack","appId":"other"}`, `{"id":"stack","envId":"other"}`, `{"id":"different"}`} {
-		f.docs["stack"] = []byte(raw)
-		if len(list()) != 0 {
-			t.Fatal("foreign row")
+	for _, missing := range []execution.Run{{ID: "run", EnvID: "other", Status: "succeeded"}, {ID: "different", EnvID: apiEnv, Status: "failed"}} {
+		f.run = missing
+		got := list()
+		if len(got) != 1 || got[0].Status != "running" || got[0].Run != nil {
+			t.Fatal("a missing execution must not expose run details")
 		}
 	}
-	f.docs["stack"] = []byte(`{"id":"stack","status":"pending"}`)
-	if got := list(); len(got) != 1 || got[0].Run != nil || got[0].Status != "pending" {
-		t.Fatal("invented run")
+	other := f.stacks["stack"]
+	other.app = "other"
+	f.stacks["stack"] = other
+	if len(list()) != 0 {
+		t.Fatal("foreign row")
 	}
-	f.docs["stack"] = []byte(`{"id":"stack","executionRunId":"read-error","status":"pending","run":{"id":"read-error","status":"pending"}}`)
+	f.seedStack("stack", "read-error", "tpl")
 	for _, path := range []string{"deploy/stacks", "deploy/stacks/stack"} {
 		if raw := invokeAPI(t, mux, "GET", path, nil, 500); bytes.Contains(raw, []byte("read-error")) {
 			t.Fatal("read error returned stored snapshot")
@@ -712,24 +702,17 @@ func TestStackLogsHandlesReadFailureAndEmptyEvents(t *testing.T) {
 
 	// 2. Missing stack returns 404; foreign app/env row returns 404.
 	invokeAPI(t, mux, "GET", "deploy/stacks/absent/logs", nil, 404)
-	for _, raw := range []string{
-		`{"id":"foreign","appId":"other","executionRunId":"run"}`,
-		`{"id":"foreign","appId":"` + apiApp + `","envId":"other","executionRunId":"run"}`,
-	} {
-		f.docs["foreign"] = []byte(raw)
-		invokeAPI(t, mux, "GET", "deploy/stacks/foreign/logs", nil, 404)
-	}
-	delete(f.docs, "foreign")
-
-	// 3. Stack without executionRunId returns 200 with JSON array [] (never null).
-	f.docs["empty-run"] = []byte(`{"id":"empty-run","appId":"` + apiApp + `","status":"pending"}`)
+	f.stacks["foreign"] = apiStackRow{app: "other"}
+	invokeAPI(t, mux, "GET", "deploy/stacks/foreign/logs", nil, 404)
+	// 执行已清理，仍能打开堆栈和空事件列表。
+	f.seedStack("empty-run", "archived", "tpl")
 	emptyRaw := invokeAPI(t, mux, "GET", "deploy/stacks/empty-run/logs", nil, 200)
 	if !bytes.Contains(emptyRaw, []byte(`"events":[]`)) {
 		t.Fatalf("expected non-null empty events array, got %s", string(emptyRaw))
 	}
 
 	// 4. Stack with executionRunId whose run has 0 events (or belongs to another env) returns [] (never null or foreign events).
-	f.docs["stack"] = []byte(`{"id":"stack","appId":"` + apiApp + `","executionRunId":"run","status":"running"}`)
+	binding := f.seedStack("stack", "run", "tpl")
 	f.run = execution.Run{ID: "run", EnvID: "other", Status: "succeeded"}
 	f.events = []string{"run.succeeded"}
 	foreignEvRaw := invokeAPI(t, mux, "GET", "deploy/stacks/stack/logs", nil, 200)
@@ -738,7 +721,7 @@ func TestStackLogsHandlesReadFailureAndEmptyEvents(t *testing.T) {
 	}
 
 	// 5. Same-env events return cleanly in order.
-	f.run = execution.Run{ID: "run", EnvID: apiEnv, Kind: execution.KindTemplate, Status: "succeeded"}
+	f.run = execution.Run{ID: "run", SourceRef: "tpl", Inputs: binding, Actor: apiActor, EnvID: apiEnv, Kind: execution.KindTemplate, Status: "succeeded"}
 	sameEnvRaw := invokeAPI(t, mux, "GET", "deploy/stacks/stack/logs", nil, 200)
 	if !bytes.Contains(sameEnvRaw, []byte(`"run.succeeded"`)) {
 		t.Fatalf("expected same-env events in stack logs, got %s", string(sameEnvRaw))
@@ -751,8 +734,8 @@ func TestStackLogsHandlesReadFailureAndEmptyEvents(t *testing.T) {
 	}
 
 	// 6. Event query failure returns 500 without leaking raw error text.
-	f.docs["ev-err"] = []byte(`{"id":"ev-err","appId":"` + apiApp + `","executionRunId":"events-read-error","status":"running"}`)
-	f.run = execution.Run{ID: "events-read-error", EnvID: apiEnv, Kind: execution.KindTemplate, Status: "running"}
+	f.seedStack("ev-err", "events-read-error", "tpl")
+	f.run = execution.Run{ID: "events-read-error", EnvID: apiEnv, Kind: execution.KindTemplate, Status: "running", SourceRef: "tpl", Inputs: binding, Actor: apiActor}
 	evErrRaw := invokeAPI(t, mux, "GET", "deploy/stacks/ev-err/logs", nil, 500)
 	if bytes.Contains(evErrRaw, []byte(testMarker)) {
 		t.Fatal("events query failure leaked internal detail")
@@ -770,7 +753,6 @@ func TestStackLogsHandlesReadFailureAndEmptyEvents(t *testing.T) {
 	noExecMux := http.NewServeMux()
 	noExecSvc.RegisterRoutes(noExecMux)
 	invokeAPI(t, noExecMux, "GET", "deploy/stacks/stack/logs", nil, 500)
-	invokeAPI(t, noExecMux, "GET", "deploy/stacks/empty-run/logs", nil, 200)
 }
 
 func TestStackAndRunGroupNeverPersistSensitiveParameters(t *testing.T) {
@@ -798,8 +780,8 @@ func TestStackAndRunGroupNeverPersistSensitiveParameters(t *testing.T) {
 	if bytes.Contains(rawCreate, []byte(secretVal)) || st.Parameters["deploySecret"] != "" || st.Parameters["envTag"] != "staging-x" {
 		t.Fatal("single stack creation leaked sensitive parameter or lost shared parameter")
 	}
-	if bytes.Contains(f.docs[st.ID], []byte(secretVal)) {
-		t.Fatal("sensitive parameter persisted to deploy_stacks payload")
+	if bytes.Contains(f.stacks[st.ID].parameters, []byte(secretVal)) {
+		t.Fatal("sensitive parameter persisted to stack parameters")
 	}
 	rawGet := invokeAPI(t, mux, "GET", "deploy/stacks/"+st.ID, nil, 200)
 	if bytes.Contains(rawGet, []byte(secretVal)) {
@@ -833,7 +815,7 @@ func TestStackAndRunGroupNeverPersistSensitiveParameters(t *testing.T) {
 	if json.Unmarshal(rawExec, &rgStack) != nil || rgStack.ID == "" {
 		t.Fatal("decode run group stack failed")
 	}
-	if bytes.Contains(rawExec, []byte(secretVal)) || bytes.Contains(f.docs[rgStack.ID], []byte(secretVal)) || rgStack.Parameters["envTag"] != "staging-x" {
+	if bytes.Contains(rawExec, []byte(secretVal)) || bytes.Contains(f.stacks[rgStack.ID].parameters, []byte(secretVal)) || rgStack.Parameters["envTag"] != "staging-x" {
 		t.Fatal("run group stack leaked sensitive parameter or lost shared parameter")
 	}
 }
@@ -844,93 +826,32 @@ func TestStackRunOwnershipAndCrossReferenceBinding(t *testing.T) {
 	mux, _ := f.routes()
 	f.events = []string{"run.succeeded"}
 
-	cases := []struct {
-		name      string
-		st        api.StackRecord
-		otherDoc  []byte
-		run       execution.Run
-		wantMatch bool
-		logsCode  int
+	accepted := f.seedStack("stack", "r1", "tpl-A")
+	for _, tc := range []struct {
+		name, source, kind, actor string
+		inputs                    json.RawMessage
+		wantMatch                 bool
 	}{
-		{
-			name:      "valid-template-binding",
-			st:        api.StackRecord{ID: "stack", TemplateID: "tpl-A", TemplateVersion: "v1", TemplateRevision: "rev-1", ExecutionRunID: "r1", Status: "pending"},
-			run:       execution.Run{ID: "r1", EnvID: apiEnv, Kind: execution.KindTemplate, SourceRef: "tpl-A", Status: "succeeded", Inputs: json.RawMessage(`{"templateId":"tpl-A","templateVersion":"v1","templateRevision":"rev-1"}`)},
-			wantMatch: true,
-			logsCode:  200,
-		},
-		{
-			name:      "different-template-source",
-			st:        api.StackRecord{ID: "stack", TemplateID: "tpl-A", TemplateVersion: "v1", ExecutionRunID: "r1", Status: "pending"},
-			run:       execution.Run{ID: "r1", EnvID: apiEnv, Kind: execution.KindTemplate, SourceRef: "tpl-B", Status: "succeeded"},
-			wantMatch: false,
-			logsCode:  409,
-		},
-		{
-			name:      "different-kind",
-			st:        api.StackRecord{ID: "stack", TemplateID: "tpl-A", TemplateVersion: "v1", ExecutionRunID: "r1", Status: "pending"},
-			run:       execution.Run{ID: "r1", EnvID: apiEnv, Kind: execution.KindOpsJob, SourceRef: "tpl-A", Status: "succeeded"},
-			wantMatch: false,
-			logsCode:  409,
-		},
-		{
-			name:      "different-fixed-version-and-revision",
-			st:        api.StackRecord{ID: "stack", TemplateID: "tpl-A", TemplateVersion: "v1", TemplateRevision: "rev-1", ExecutionRunID: "r1", Status: "pending"},
-			run:       execution.Run{ID: "r1", EnvID: apiEnv, Kind: execution.KindTemplate, SourceRef: "tpl-A", Status: "succeeded", Inputs: json.RawMessage(`{"templateId":"tpl-A","templateVersion":"v2","templateRevision":"rev-2"}`)},
-			wantMatch: false,
-			logsCode:  409,
-		},
-		{
-			name:      "shared-run-owned-by-another-stack",
-			st:        api.StackRecord{ID: "stack", TemplateID: "tpl-A", TemplateVersion: "v1", TemplateRevision: "rev-1", ExecutionRunID: "r1", Status: "pending"},
-			otherDoc:  []byte(`{"id":"stack-2","appId":"` + apiApp + `","templateId":"tpl-A","templateVersion":"v1","templateRevision":"rev-1","executionRunId":"r1"}`),
-			run:       execution.Run{ID: "r1", EnvID: apiEnv, Kind: execution.KindTemplate, SourceRef: "tpl-A", Status: "succeeded", Inputs: json.RawMessage(`{"templateId":"tpl-A","templateVersion":"v1","templateRevision":"rev-1"}`)},
-			wantMatch: false,
-			logsCode:  409,
-		},
-		{
-			name: "mismatched-embedded-snapshot-on-read-error",
-			st: api.StackRecord{
-				ID: "stack", TemplateID: "tpl-A", TemplateVersion: "v1", ExecutionRunID: "read-error", Status: "pending",
-				Run: &execution.Run{ID: "other-run", EnvID: apiEnv, Kind: execution.KindTemplate, SourceRef: "tpl-B", Status: "succeeded"},
-			},
-			run:       execution.Run{ID: "r1", EnvID: apiEnv, Kind: execution.KindTemplate, SourceRef: "tpl-A", Status: "succeeded"},
-			wantMatch: false,
-			logsCode:  500,
-		},
-		{
-			name: "missing-ref-strips-foreign-embedded-snapshot",
-			st: api.StackRecord{
-				ID: "stack", TemplateID: "tpl-A", TemplateVersion: "v1", ExecutionRunID: "", Status: "pending",
-				Run: &execution.Run{ID: "other-run", EnvID: apiEnv, Kind: execution.KindTemplate, SourceRef: "tpl-B", Status: "succeeded"},
-			},
-			run:       execution.Run{ID: "r1", EnvID: apiEnv, Kind: execution.KindTemplate, SourceRef: "tpl-A", Status: "succeeded"},
-			wantMatch: false,
-			logsCode:  200,
-		},
-	}
-
-	for _, tc := range cases {
+		{"same", "tpl-A", execution.KindTemplate, apiActor, accepted, true},
+		{"wrong source", "tpl-B", execution.KindTemplate, apiActor, accepted, false},
+		{"wrong kind", "tpl-A", execution.KindOpsJob, apiActor, accepted, false},
+		{"wrong actor", "tpl-A", execution.KindTemplate, "another", accepted, false},
+		{"empty actor", "tpl-A", execution.KindTemplate, "", accepted, false},
+		{"mixed bindings", "tpl-A", execution.KindTemplate, apiActor, json.RawMessage(`{"templateId":"tpl-A","templateVersion":"v1","templateRevision":"rev-1","runGroupId":null}`), false},
+		{"wrong key", "tpl-A", execution.KindTemplate, apiActor, json.RawMessage(`{"TemplateID":"tpl-A","templateVersion":"v1","templateRevision":"rev-1"}`), false},
+		{"missing revision", "tpl-A", execution.KindTemplate, apiActor, json.RawMessage(`{"templateId":"tpl-A","templateVersion":"v1"}`), false},
+		{"other revision", "tpl-A", execution.KindTemplate, apiActor, json.RawMessage(`{"templateId":"tpl-A","templateVersion":"v1","templateRevision":"other"}`), false},
+		{"other version", "tpl-A", execution.KindTemplate, apiActor, json.RawMessage(`{"templateId":"tpl-A","templateVersion":"v2","templateRevision":"rev-1"}`), false},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f.docs = map[string][]byte{}
-			f.docs["stack"], _ = json.Marshal(struct {
-				api.StackRecord
-				App string `json:"appId"`
-			}{tc.st, apiApp})
-			if len(tc.otherDoc) > 0 {
-				f.docs["stack-2"] = tc.otherDoc
+			f.run = execution.Run{ID: "r1", EnvID: apiEnv, Kind: tc.kind, SourceRef: tc.source, Actor: tc.actor, Status: "succeeded", Inputs: tc.inputs}
+			logsCode := 409
+			if tc.wantMatch {
+				logsCode = 200
 			}
-			f.run = tc.run
 
 			// List & detail projection checks.
 			for _, path := range []string{"deploy/stacks", "deploy/stacks/stack"} {
-				if tc.st.ExecutionRunID == "read-error" {
-					raw := invokeAPI(t, mux, "GET", path, nil, 500)
-					if bytes.Contains(raw, []byte("other-run")) {
-						t.Fatal("read error returned unrelated steps")
-					}
-					continue
-				}
 				raw := invokeAPI(t, mux, "GET", path, nil, 200)
 				var got api.StackRecord
 				if path == "deploy/stacks" {
@@ -945,7 +866,7 @@ func TestStackRunOwnershipAndCrossReferenceBinding(t *testing.T) {
 					t.Fatalf("unexpected detail response for %s", tc.name)
 				}
 				if tc.wantMatch {
-					if got.Run == nil || got.Run.ID != tc.run.ID || got.Status != "succeeded" {
+					if got.Run == nil || got.Run.ID != f.run.ID || got.Status != "succeeded" {
 						t.Fatalf("%s (%s): valid run not projected", tc.name, path)
 					}
 				} else if got.Run != nil || got.Status == "succeeded" {
@@ -954,7 +875,7 @@ func TestStackRunOwnershipAndCrossReferenceBinding(t *testing.T) {
 			}
 
 			// Logs endpoint must reject or return empty events, never foreign events.
-			logsRaw := invokeAPI(t, mux, "GET", "deploy/stacks/stack/logs", nil, tc.logsCode)
+			logsRaw := invokeAPI(t, mux, "GET", "deploy/stacks/stack/logs", nil, logsCode)
 			if tc.wantMatch {
 				if !bytes.Contains(logsRaw, []byte(`"run.succeeded"`)) {
 					t.Fatalf("%s: expected own events in logs", tc.name)

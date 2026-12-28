@@ -44,7 +44,7 @@ func commandFixture(t *testing.T, timeout int) *fixture {
 	tpl := f.read(t, stackBase+"templates/tpl-demo/versions/v1")
 	rev := tpl["revision"].(string)
 	seed(t, f.db, `UPDATE exec_runs SET inputs_json=jsonb_set(inputs_json,'{templateRevision}',to_jsonb($1::text)) WHERE id='run'`, rev)
-	seed(t, f.db, `UPDATE deploy_stacks SET payload=jsonb_set(jsonb_set(payload,'{templateRevision}',to_jsonb($1::text)),'{parameters}','{"nodes":"host-1,host-2","envTag":"staging-1","secretKey":"PRIVATE_MARK"}'::jsonb) WHERE id='stack-new'`, rev)
+	seed(t, f.db, `UPDATE deploy_stacks SET binding=jsonb_set(binding,'{templateRevision}',to_jsonb($1::text)),parameters='{"nodes":"host-1,host-2","envTag":"staging-1","secretKey":"PRIVATE_MARK"}' WHERE id='stack-new'`, rev)
 
 	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, actor, job, kind string, in ops.BasicJobInput, work agentproto.OperationWork) ([]exec.Receipt, error) {
 		if env != "main" || app != "app-demo" || kind != "runscript" {
@@ -413,7 +413,7 @@ func TestStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 		{"script-revoked", `UPDATE ops_scripts SET script_status='revoked' WHERE id='script-demo'`},
 		{"node-disabled", `UPDATE node_agents SET disabled_at=now() WHERE id='node-2'`},
 		{"asset-retired", `UPDATE node_agents SET retired_at=now() WHERE id='node-1'`},
-		{"shared-param-changed", `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{parameters,envTag}','"other-env"'::jsonb) WHERE id='stack-new'`},
+		{"shared-param-changed", `UPDATE deploy_stacks SET parameters=jsonb_set(parameters,'{envTag}','"other-env"'::jsonb) WHERE id='stack-new'`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := commandFixture(t, 60)

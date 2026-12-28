@@ -422,12 +422,9 @@ func (c *stackActionFaultConn) ExecContext(context.Context, string, []driver.Nam
 
 func (c *stackActionFaultConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
 	now := time.Unix(1, 0)
-	if strings.Contains(q, "SELECT EXISTS") && strings.Contains(q, "FROM deploy_stacks") {
-		return &stackActionRows{cols: []string{"exists"}, values: [][]driver.Value{{false}}}, nil
-	}
+	binding := []byte(`{"templateId":"tpl-1","templateVersion":"one","templateRevision":"r"}`)
 	if strings.Contains(q, "FROM deploy_stacks") {
-		raw := []byte(`{"id":"stk-1","appId":"app-main","name":"stack-demo","executionRunId":"run-1","status":"failed"}`)
-		return &stackActionRows{cols: []string{"payload"}, values: [][]driver.Value{{raw}}}, nil
+		return &stackActionRows{cols: make([]string, 12), values: [][]driver.Value{{int64(1), "stk-1", "run-1", "stack-demo", "order-svc", "failed", binding, "", "", []byte("{}"), "op", now}}}, nil
 	}
 	if strings.Contains(q, "FROM node_agents") && strings.Contains(q, "env_integrations") {
 		return &stackActionRows{cols: []string{"agent", "config"}, values: [][]driver.Value{{false, nil}}}, nil
@@ -454,7 +451,7 @@ func (c *stackActionFaultConn) QueryContext(_ context.Context, q string, _ []dri
 			cols: make([]string, 22),
 			values: [][]driver.Value{{
 				"run-1", "main", "template", "stack-demo", "order-svc", "tpl-1", "", "op", "user", status,
-				b, b, b, "", int64(0), "", "", nil, now, nil, nil, now,
+				b, binding, b, "", int64(0), "", "", nil, now, nil, nil, now,
 			}},
 		}, nil
 	}

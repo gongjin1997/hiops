@@ -20,8 +20,7 @@ type MemberResult struct {
 	CheckedAt  string `json:"checkedAt,omitempty"`
 }
 
-// Internal state is merged into the original document while its row is
-// locked.
+// CheckState 与受理时的绑定分开存放，锁定堆栈后按令牌更新。
 type CheckState struct {
 	Sequence int64          `json:"sequence"`
 	Token    string         `json:"token"`
@@ -41,12 +40,12 @@ func (b *OpsBinding) current(cur *OpsBinding) bool {
 }
 
 func (b *OpsBinding) save(ctx context.Context, tx *sql.Tx, prior string) error {
-	raw, err := json.Marshal(map[string]any{"opsCheck": b.State})
+	raw, err := json.Marshal(b.State)
 	if err != nil {
 		return err
 	}
-	r, err := tx.ExecContext(ctx, `UPDATE deploy_stacks SET payload=payload||$3::jsonb WHERE family='dp_stack_v1' AND id=$1 AND payload->>'appId'=$2
- AND coalesce(payload#>>'{opsCheck,token}','')=$4`, b.ID, b.App, string(raw), prior)
+	r, err := tx.ExecContext(ctx, `UPDATE deploy_stacks SET ops_check=$3 WHERE id=$1 AND app_id=$2
+ AND coalesce(ops_check->>'token','')=$4`, b.ID, b.App, raw, prior)
 	if err != nil {
 		return err
 	}

@@ -30,7 +30,7 @@ func TestStackCommittedResponse(t *testing.T) {
 						ID: d.TargetID, TargetKind: "external", TargetKey: "platform", Status: execution.StatusFailed, AttemptCount: 1, Receipt: json.RawMessage(`{"state":"not_sent"}`),
 					}},
 				}}}
-				f.docs["stack"], _ = json.Marshal(apiMap{"id": "stack", "appId": apiApp, "templateId": id, "executionRunId": d.RunID})
+				f.run.Inputs = f.seedStack("stack", d.RunID, id)
 				path += "/stack/actions/" + action
 				body = apiMap{"stepId": d.StepKey}
 				code = 200

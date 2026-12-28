@@ -11,7 +11,7 @@ import (
 func TestStackActionInputScope(t *testing.T) {
 	f := newAPIFixture(t)
 	mux, _ := f.routes()
-	f.docs["stack"] = []byte(`{"id":"stack","appId":"` + apiApp + `","templateId":"tpl","executionRunId":"missing"}`)
+	f.seedStack("stack", "missing", "tpl")
 	for _, path := range []string{"deploy/stacks/stack/actions/", "executions/missing/actions/"} {
 		for _, tc := range []struct{ action, raw, field string }{
 			{"retry", `{"stepId":null}`, "stepId"},

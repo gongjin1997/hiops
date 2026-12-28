@@ -118,9 +118,6 @@ func stackCommand(b *stack.OpsBinding, name string) *contract.StackOpsCommand {
 	if b.Config.TemplateVersion == "" || b.Config.TemplateID == "" {
 		return nil
 	}
-	if b.Doc.String("id") != b.ID || b.Doc.String("templateId") != b.Config.TemplateID || b.Doc.String("templateVersion") != b.Config.TemplateVersion {
-		return nil
-	}
 	for i := range b.Config.Commands {
 		c := &b.Config.Commands[i]
 		if c.CommandName == name && c.ID != "" {

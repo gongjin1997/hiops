@@ -84,7 +84,7 @@ func p608PFDeploymentState(t *testing.T, db *sql.DB) string {
 	t.Helper()
 	var state string
 	err := db.QueryRow(`SELECT jsonb_build_array(
-		(SELECT count(*) FROM deploy_stacks WHERE family='dp_stack_v1'),
+		(SELECT count(*) FROM deploy_stacks),
 		(SELECT count(*) FROM exec_runs),
 		(SELECT count(*) FROM exec_steps),
 		(SELECT count(*) FROM exec_targets),

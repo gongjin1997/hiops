@@ -86,7 +86,7 @@ run AS (
 )
 SELECT 'ops_job',job_oid FROM job WHERE created_by IS DISTINCT FROM 'execution-kernel'
 UNION ALL SELECT 'kernel',id FROM run
-UNION ALL SELECT 'deploy_stack',id FROM deploy_stacks WHERE payload->>'executionRunId' IN (SELECT id FROM run)
+UNION ALL SELECT 'deploy_stack',id FROM deploy_stacks WHERE execution_run_id IN (SELECT id FROM run)
 UNION ALL SELECT 'release',r.id FROM release_records r WHERE r.environment_id=$1 AND (
  EXISTS (SELECT 1 FROM release_tasks t WHERE t.release_id=r.id AND t.node_id IN (SELECT id FROM node))
  OR (r.execution_run_id IN (SELECT id FROM run) AND NOT EXISTS (SELECT 1 FROM release_tasks t WHERE t.release_id=r.id))

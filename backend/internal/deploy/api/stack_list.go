@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/stack"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 )
@@ -100,105 +102,50 @@ func readStackSnapshot[T any](s *Service, w http.ResponseWriter, r *http.Request
 	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
-// Filter by the live execution before paging. Documents and run bindings
-// still have to pass the same ownership checks as the detail view.
+// 列表和首页用同一执行绑定。按状态查询时先核对执行，再取一页。
 func (s *Service) stackPage(ctx context.Context, tx *sql.Tx, scope templateScope, f stackFilter) (StackPage, error) {
-	page := StackPage{Items: make([]StackRecord, 0)}
-	histories := make(map[templateKey]TemplateRecord)
-	var last int64
-	for {
-		take := f.limit + 1 - len(page.Items)
-		batch, next, more, err := stackCandidates(ctx, tx, scope, f, take)
+	rows, err := tx.QueryContext(ctx, stackSelect+`
+ AND ($2::bigint<=0 OR d.seq<$2)
+ AND ($3='' OR strpos(lower(d.name),$3)>0 OR strpos(lower(d.service_name),$3)>0)
+ AND ($4='' OR ($4='run-group')=(d.binding ? 'runGroupId'))
+ AND ($5='' OR EXISTS(SELECT FROM exec_runs r WHERE `+stack.RunJoin+` AND r.environment_id=$6 AND r.status=$5))
+ ORDER BY d.seq DESC LIMIT $7`, scope.app, f.before, f.needle, f.kind, f.status, scope.env, f.limit+1)
+	if err != nil {
+		return StackPage{}, err
+	}
+	defer rows.Close()
+	page := StackPage{Items: make([]StackRecord, 0, f.limit)}
+	ids := make([]string, 0, f.limit)
+	for rows.Next() {
+		if len(page.Items) == f.limit {
+			page.NextCursor = strconv.FormatInt(page.Items[f.limit-1].seq, 10)
+			break
+		}
+		st, err := scanStack(rows)
 		if err != nil {
 			return StackPage{}, err
 		}
-		ids := make([]string, 0, len(batch))
-		for i := range batch {
-			if !batch[i].shared && batch[i].ExecutionRunID != "" {
-				ids = append(ids, batch[i].ExecutionRunID)
-			}
-		}
-		var runs map[string]*execution.Run
-		if s.ExecutionService != nil && len(ids) > 0 {
-			runs, err = s.ExecutionService.GetRunsTx(ctx, tx, scope.env, ids)
-			if err != nil {
-				return StackPage{}, err
-			}
-		}
-		for i := range batch {
-			c := &batch[i]
-			st := &c.StackRecord
-			if !c.shared {
-				st.attachRun(scope.env, runs[st.ExecutionRunID])
-			}
-			if f.status != "" && (st.Status != f.status || st.ExecutionRunID != "" && st.Run == nil) {
-				continue
-			}
-			if len(page.Items) == f.limit {
-				page.NextCursor = strconv.FormatInt(last, 10)
-				return page, nil
-			}
-			scope.filterStackParameters(ctx, tx, st, histories)
-			page.Items = append(page.Items, *st)
-			last = c.seq
-		}
-		if !more {
-			return page, nil
-		}
-		// Advance past rejected documents, but publish only the last returned
-		// sequence so the first valid record of the next page stays reachable.
-		f.before = next
+		ids = append(ids, st.ExecutionRunID)
+		page.Items = append(page.Items, st)
 	}
-}
-
-type stackCandidate struct {
-	StackRecord
-	seq    int64
-	shared bool
-}
-
-func stackCandidates(ctx context.Context, tx *sql.Tx, scope templateScope, f stackFilter, take int) ([]stackCandidate, int64, bool, error) {
-	// Scan past runs of invalid documents even for a one-row page. Read
-	// execution details only for the candidates that might fill the page.
-	window := max(32, take)
-	rows, err := tx.QueryContext(ctx, `SELECT d.id,d.seq,d.payload,
- EXISTS (SELECT 1 FROM deploy_stacks other WHERE other.family=d.family AND other.id<>d.id
-  AND other.payload->>'executionRunId'=d.payload->>'executionRunId')
-FROM deploy_stacks d
-WHERE d.family='dp_stack_v1'
- AND ($1::bigint<=0 OR d.seq<$1)
- AND ($2='' OR strpos(lower(coalesce(d.payload->>'name','')),$2)>0 OR strpos(lower(coalesce(d.payload->>'serviceName','')),$2)>0)
- AND ($3='' OR ($3='run-group')=(coalesce(d.payload->>'runGroupId','')<>''))
- AND ($5='' OR CASE WHEN coalesce(d.payload->>'executionRunId','')=''
-   THEN d.payload->>'status'=$5
-   ELSE EXISTS (SELECT 1 FROM exec_runs r WHERE r.environment_id=$6
-     AND r.id=d.payload->>'executionRunId' AND r.status=$5) END)
- ORDER BY d.seq DESC LIMIT $4`, f.before, f.needle, f.kind, window, f.status, scope.env)
-	if err != nil {
-		return nil, 0, false, err
+	if err := rows.Close(); err != nil {
+		return StackPage{}, err
 	}
-	defer rows.Close()
-	var batch []stackCandidate
-	var last int64
-	n := 0
-	for rows.Next() {
-		var id string
-		var raw []byte
-		var c stackCandidate
-		if err := rows.Scan(&id, &c.seq, &raw, &c.shared); err != nil {
-			return nil, 0, false, err
-		}
-		n++
-		last = c.seq
-		if !scope.boundRecord(id, raw, &c.StackRecord) {
-			continue
-		}
-		c.ID = id
-		c.Run = nil
-		batch = append(batch, c)
-		if len(batch) == take {
-			break
+	if err := rows.Err(); err != nil {
+		return StackPage{}, err
+	}
+	var runs map[string]*execution.Run
+	if s.ExecutionService != nil && len(ids) > 0 {
+		runs, err = s.ExecutionService.GetRunsTx(ctx, tx, scope.env, ids)
+		if err != nil {
+			return StackPage{}, err
 		}
 	}
-	return batch, last, len(batch) == take || n == window, rows.Err()
+	cache := make(map[templateKey][]contract.TemplateParam)
+	for i := range page.Items {
+		st := &page.Items[i]
+		st.attachRun(scope.env, runs[st.ExecutionRunID])
+		scope.filterStackParameters(ctx, tx, st, cache)
+	}
+	return page, nil
 }

@@ -145,9 +145,6 @@ func (b *OpsBinding) prepare(ctx context.Context, tx *sql.Tx) (string, error) {
 	if len(b.Members) == 0 || b.Binding == "" {
 		return "", ErrCheckUnbound
 	}
-	if b.Doc.String("stackStatusPendingId") != "" {
-		return "", ErrCheckChanged
-	}
 	ids := make([]string, 0, len(b.Members))
 	names := make([]string, 0, len(b.Members))
 	for _, m := range b.Members {

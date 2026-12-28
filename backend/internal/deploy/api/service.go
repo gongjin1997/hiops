@@ -12,7 +12,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -246,25 +245,32 @@ type RunGroupRecord struct {
 	Revision    string           `json:"revision,omitempty" label:"修订" desc:"修改、另存新版本和删除时回传，用于并发编辑校验"`
 }
 
+// StackBinding 是受理时固定的执行输入，模板和运行组只选一种。
+type StackBinding struct {
+	TemplateID       string        `json:"templateId,omitempty"`
+	TemplateVersion  string        `json:"templateVersion,omitempty"`
+	TemplateRevision string        `json:"templateRevision,omitempty"`
+	Members          []StackMember `json:"members,omitempty"`
+	RunGroupID       string        `json:"runGroupId,omitempty"`
+	RunGroupVersion  string        `json:"runGroupVersion,omitempty"`
+}
+
 // StackRecord represents a deployment stack executed on the P5-15 Execution Kernel.
 type StackRecord struct {
-	ID               string            `json:"id"`
-	Name             string            `json:"name"`
-	TemplateID       string            `json:"templateId,omitempty"`
-	TemplateVersion  string            `json:"templateVersion,omitempty"`
-	TemplateRevision string            `json:"templateRevision,omitempty"`
-	TemplateName     string            `json:"templateName,omitempty"`
-	SourceVersionID  string            `json:"sourceVersionId,omitempty"`
-	Members          []StackMember     `json:"members,omitempty"`
-	RunGroupID       string            `json:"runGroupId,omitempty"`
-	RunGroupVersion  string            `json:"runGroupVersion,omitempty"`
-	ServiceName      string            `json:"serviceName,omitempty"`
-	ExecutionRunID   string            `json:"executionRunId"`
-	Status           string            `json:"status"`
-	Parameters       map[string]string `json:"parameters,omitempty"`
-	CreatedBy        string            `json:"createdBy,omitempty"`
-	CreatedAt        string            `json:"createdAt,omitempty"`
-	Run              *execution.Run    `json:"run,omitempty"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	StackBinding
+	TemplateName    string            `json:"templateName,omitempty"`
+	SourceVersionID string            `json:"sourceVersionId,omitempty"`
+	ServiceName     string            `json:"serviceName,omitempty"`
+	ExecutionRunID  string            `json:"executionRunId"`
+	Status          string            `json:"status"`
+	Parameters      map[string]string `json:"parameters,omitempty"`
+	CreatedBy       string            `json:"createdBy,omitempty"`
+	CreatedAt       string            `json:"createdAt,omitempty"`
+	Run             *execution.Run    `json:"run,omitempty"`
+	seq             int64
+	binding         []byte
 }
 
 // RegisterRoutes mounts all canonical P5-04 /api/v1 application deployment routes.
@@ -449,7 +455,7 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		versionFailure(w, errHistory)
 		return
 	}
-	counts, err := templateusage.StackCounts(ctx, tx, env, app, current)
+	counts, err := templateusage.StackCounts(ctx, tx, app, current)
 	if err != nil {
 		versionFailure(w, err)
 		return
@@ -749,7 +755,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		stackName = rg.Name + "-" + time.Now().UTC().Format("20060102150405")
 	}
 	plan := stackPlan{
-		stack:     StackRecord{Name: stackName, RunGroupID: rgID, RunGroupVersion: rg.Version, ServiceName: strings.TrimSpace(in.ServiceName), Parameters: builder.stackParameters()},
+		stack:     StackRecord{Name: stackName, StackBinding: StackBinding{RunGroupID: rgID, RunGroupVersion: rg.Version}, ServiceName: strings.TrimSpace(in.ServiceName), Parameters: builder.stackParameters()},
 		templates: memberTemplates, groupRevision: rg.Revision, members: rg.Members, steps: steps,
 	}
 	if requiresConfirm {
@@ -913,9 +919,9 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	s.admitStack(w, r, envDB, scope, actor, stackPlan{
 		selection: selection,
 		stack: StackRecord{
-			Name: stackName, TemplateID: tpl.ID, TemplateName: tpl.Name,
-			TemplateVersion: tpl.Version, TemplateRevision: tpl.Revision, SourceVersionID: tpl.SourceVersionID,
-			ServiceName: strings.TrimSpace(in.ServiceName), Parameters: public,
+			Name: stackName, TemplateName: tpl.Name, SourceVersionID: tpl.SourceVersionID,
+			StackBinding: StackBinding{TemplateID: tpl.ID, TemplateVersion: tpl.Version, TemplateRevision: tpl.Revision},
+			ServiceName:  strings.TrimSpace(in.ServiceName), Parameters: public,
 		},
 		templates: []TemplateRecord{tpl},
 		members:   []RunGroupMember{{TemplateID: tpl.ID, TemplateVersion: in.TemplateVersion}},
@@ -923,32 +929,48 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+const stackSelect = `SELECT d.seq,d.id,d.execution_run_id,d.name,d.service_name,d.initial_status,d.binding,
+ d.template_name,d.source_version_id,d.parameters,d.created_by,d.created_at FROM deploy_stacks d WHERE d.app_id=$1`
+
+func scanStack(row interface{ Scan(...any) error }) (StackRecord, error) {
+	var st StackRecord
+	var params []byte
+	var created time.Time
+	if err := row.Scan(&st.seq, &st.ID, &st.ExecutionRunID, &st.Name, &st.ServiceName, &st.Status, &st.binding, &st.TemplateName, &st.SourceVersionID, &params, &st.CreatedBy, &created); err != nil {
+		return StackRecord{}, err
+	}
+	if httpx.StrictJSON(bytes.NewReader(st.binding), &st.StackBinding) != nil || json.Unmarshal(params, &st.Parameters) != nil {
+		return StackRecord{}, errHistory
+	}
+	st.CreatedAt = created.UTC().Format(time.RFC3339Nano)
+	return st, nil
+}
+
+func readStack(w http.ResponseWriter, r *http.Request, db *sql.DB, app string) (StackRecord, bool) {
+	st, err := scanStack(db.QueryRowContext(r.Context(), stackSelect+" AND d.id=$2", app, r.PathValue("id")))
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, 404, "部署堆栈不存在")
+	} else if err != nil {
+		httpx.ReadError(w, r, err)
+	}
+	return st, err == nil
+}
+
 func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	envID, id := r.PathValue("environment"), r.PathValue("id")
+	envID := r.PathValue("environment")
 	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	var raw []byte
-	if err := envDB.QueryRowContext(r.Context(), `SELECT payload FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`, id).Scan(&raw); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			httpx.Fail(w, http.StatusNotFound, "部署堆栈不存在")
-		} else {
-			httpx.ReadError(w, r, err)
-		}
+	st, ok := readStack(w, r, envDB, appID)
+	if !ok {
 		return
 	}
-	var st StackRecord
-	if !(templateScope{envID, appID}).boundRecord(id, raw, &st) {
-		httpx.Fail(w, 404, "部署堆栈不存在")
-		return
-	}
-	st.ID = id
-	if err := s.resolveStackRun(r.Context(), envDB, envID, &st); err != nil {
+	if err := s.resolveStackRun(r.Context(), envID, &st); err != nil {
 		httpx.ReadError(w, r, err)
 		return
 	}
@@ -957,7 +979,7 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 }
 
 // 只展示每个成员当时的修订均允许公开的参数。
-func (s templateScope) filterStackParameters(ctx context.Context, q templateReader, st *StackRecord, cache map[templateKey]TemplateRecord) {
+func (s templateScope) filterStackParameters(ctx context.Context, q templateReader, st *StackRecord, cache map[templateKey][]contract.TemplateParam) {
 	if len(st.Parameters) == 0 {
 		return
 	}
@@ -978,16 +1000,17 @@ func (s templateScope) filterStackParameters(ctx context.Context, q templateRead
 		k := templateKey{m.TemplateID, m.TemplateVersion, m.TemplateRevision}
 		x, cached := cache[k]
 		if !cached {
-			var err error
-			x, err = s.load(ctx, q, k, false)
-			if err != nil {
+			var raw []byte
+			err := q.QueryRowContext(ctx, `SELECT v.parameters FROM deploy_templates t JOIN deploy_template_versions v ON v.template_id=t.id
+ WHERE t.app_id=$1 AND t.id=$2 AND v.version=$3 AND v.revision=$4`, s.app, k.id, k.version, k.revision).Scan(&raw)
+			if err != nil || json.Unmarshal(raw, &x) != nil {
 				return
 			}
 			if cache != nil {
 				cache[k] = x
 			}
 		}
-		for _, param := range x.Parameters {
+		for _, param := range x {
 			key := strings.TrimSpace(param.Key)
 			if allowed, seen := public[key]; !seen || allowed {
 				public[key] = !param.Sensitive
@@ -1002,117 +1025,19 @@ func (s templateScope) filterStackParameters(ctx context.Context, q templateRead
 	st.Parameters = values
 }
 
-func stackRunSharedWithOther(ctx context.Context, envDB *sql.DB, stackID, runID string) (bool, error) {
-	if envDB == nil || stackID == "" || runID == "" {
-		return false, nil
-	}
-	var shared bool
-	err := envDB.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM deploy_stacks WHERE family='dp_stack_v1' AND id<>$1 AND payload->>'executionRunId'=$2)`,
-		stackID, runID,
-	).Scan(&shared)
-	return shared, err
-}
-
-// Validate ownership, template version and run group members against the execution.
+// 操作、日志和详情共用受理时的执行归属。缺失版本、修订或成员都不能匹配。
 func stackRunMatches(envID string, st StackRecord, run *execution.Run) bool {
-	if st.ExecutionRunID == "" || run == nil || run.ID == "" || run.ID != st.ExecutionRunID {
+	if run == nil || run.ID == "" || run.ID != st.ExecutionRunID || run.EnvID != envID || run.Kind != execution.KindTemplate || run.Actor != st.CreatedBy {
 		return false
 	}
-	if run.EnvID != envID || run.Kind != execution.KindTemplate {
-		return false
+	ref := st.TemplateID
+	if st.RunGroupID != "" {
+		ref = st.RunGroupID
 	}
-	if st.CreatedBy != "" && run.Actor != "" && run.Actor != st.CreatedBy {
-		return false
-	}
-	isRunGroup := st.RunGroupID != ""
-	if isRunGroup && st.TemplateID != "" {
-		return false
-	}
-	expectedRef := st.TemplateID
-	if isRunGroup {
-		expectedRef = st.RunGroupID
-	}
-	if expectedRef != "" && run.SourceRef != expectedRef {
-		return false
-	}
-	rawInputs := bytes.TrimSpace(run.Inputs)
-	var inputs map[string]any
-	if len(rawInputs) > 0 && !bytes.Equal(rawInputs, []byte("null")) {
-		if err := json.Unmarshal(rawInputs, &inputs); err != nil || inputs == nil {
-			return false
-		}
-	}
-	if len(inputs) == 0 {
-		return st.TemplateRevision == "" && st.RunGroupVersion == "" && len(st.Members) == 0
-	}
-	strField := func(k string) (string, bool) {
-		v, ok := inputs[k]
-		if !ok || v == nil {
-			return "", false
-		}
-		s, ok := v.(string)
-		return s, ok
-	}
-	if isRunGroup {
-		if tid, ok := strField("templateId"); ok && tid != "" {
-			return false
-		}
-		if rgID, ok := strField("runGroupId"); !ok || rgID != st.RunGroupID {
-			return false
-		}
-		if st.RunGroupVersion != "" {
-			rgVer, ok := strField("runGroupVersion")
-			if !ok || rgVer != st.RunGroupVersion {
-				return false
-			}
-		}
-		if len(st.Members) > 0 {
-			rawMem, exists := inputs["members"]
-			if !exists {
-				return false
-			}
-			enc, err := json.Marshal(rawMem)
-			if err != nil {
-				return false
-			}
-			var gotMembers []StackMember
-			if json.Unmarshal(enc, &gotMembers) != nil || !slices.Equal(gotMembers, st.Members) {
-				return false
-			}
-		}
-		return true
-	}
-	if rgID, ok := strField("runGroupId"); ok && rgID != "" {
-		return false
-	}
-	if _, hasMembers := inputs["members"]; hasMembers {
-		return false
-	}
-	tplID, hasTplID := strField("templateId")
-	if hasTplID && tplID != "" && st.TemplateID != "" && tplID != st.TemplateID {
-		return false
-	}
-	if st.TemplateRevision != "" && (!hasTplID || tplID != st.TemplateID) {
-		return false
-	}
-	if st.TemplateVersion != "" {
-		tplVer, hasTplVer := strField("templateVersion")
-		if (hasTplVer || hasTplID) && tplVer != st.TemplateVersion {
-			return false
-		}
-	}
-	if st.TemplateRevision != "" {
-		tplRev, hasTplRev := strField("templateRevision")
-		if !hasTplRev || tplRev != st.TemplateRevision {
-			return false
-		}
-	}
-	return true
+	// 两列都是同一数据库中未经重编码的 jsonb。比较完整内容，与 stack.RunJoin 一致。
+	return ref != "" && ref == run.SourceRef && len(st.binding) > 0 && bytes.Equal(st.binding, run.Inputs)
 }
 
-// Stack documents record admission, while steps and attempts belong to the
-// live execution. Never return an embedded copy when a run cannot be verified.
 func (st *StackRecord) attachRun(envID string, run *execution.Run) {
 	if stackRunMatches(envID, *st, run) {
 		st.Status = run.Status
@@ -1120,14 +1045,10 @@ func (st *StackRecord) attachRun(envID string, run *execution.Run) {
 	}
 }
 
-func (s *Service) resolveStackRun(ctx context.Context, envDB *sql.DB, envID string, st *StackRecord) error {
+func (s *Service) resolveStackRun(ctx context.Context, envID string, st *StackRecord) error {
 	st.Run = nil
-	if st.ExecutionRunID == "" || s.ExecutionService == nil {
+	if s.ExecutionService == nil {
 		return nil
-	}
-	shared, err := stackRunSharedWithOther(ctx, envDB, st.ID, st.ExecutionRunID)
-	if err != nil || shared {
-		return err
 	}
 	run, err := s.ExecutionService.GetRun(ctx, envID, st.ExecutionRunID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1150,58 +1071,36 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	var raw []byte
-	if err := envDB.QueryRowContext(r.Context(), `SELECT payload FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`, id).Scan(&raw); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			httpx.Fail(w, http.StatusNotFound, "部署堆栈不存在")
-		} else {
-			httpx.ReadError(w, r, err)
-		}
+	st, ok := readStack(w, r, envDB, appID)
+	if !ok {
 		return
 	}
-	var st StackRecord
-	if !(templateScope{envID, appID}).boundRecord(id, raw, &st) {
-		httpx.Fail(w, 404, "部署堆栈不存在")
-		return
-	}
-	st.ID = id
 	events := make([]execution.Event, 0)
-	if st.ExecutionRunID != "" {
-		if s.ExecutionService == nil {
-			httpx.InternalError(w, errors.New("执行记录读取服务不可用"))
+	if s.ExecutionService == nil {
+		httpx.InternalError(w, errors.New("执行记录读取服务不可用"))
+		return
+	}
+	run, rerr := s.ExecutionService.GetRunHeader(r.Context(), envID, st.ExecutionRunID)
+	if rerr != nil {
+		if errors.Is(rerr, sql.ErrNoRows) {
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{"stackId": id, "executionRunId": st.ExecutionRunID, "events": events})
 			return
 		}
-		shared, serr := stackRunSharedWithOther(r.Context(), envDB, st.ID, st.ExecutionRunID)
-		if serr != nil {
-			httpx.ReadError(w, r, serr)
-			return
-		}
-		if shared {
-			httpx.Fail(w, http.StatusConflict, "堆栈关联的执行记录归属不一致，请核对执行记录")
-			return
-		}
-		run, rerr := s.ExecutionService.GetRunHeader(r.Context(), envID, st.ExecutionRunID)
-		if rerr != nil {
-			if errors.Is(rerr, sql.ErrNoRows) {
-				httpx.WriteJSON(w, http.StatusOK, map[string]any{"stackId": id, "executionRunId": st.ExecutionRunID, "events": events})
-				return
-			}
-			httpx.ReadError(w, r, rerr)
-			return
-		}
-		if !stackRunMatches(envID, st, &run) {
-			httpx.Fail(w, http.StatusConflict, "堆栈关联的执行记录归属不一致，请核对执行记录")
-			return
-		}
-		var lerr error
-		events, lerr = s.ExecutionService.ListRecentEvents(r.Context(), envID, st.ExecutionRunID, 200)
-		if lerr != nil {
-			httpx.ReadError(w, r, lerr)
-			return
-		}
-		if events == nil {
-			events = make([]execution.Event, 0)
-		}
+		httpx.ReadError(w, r, rerr)
+		return
+	}
+	if !stackRunMatches(envID, st, &run) {
+		httpx.Fail(w, http.StatusConflict, "堆栈关联的执行记录归属不一致，请核对执行记录")
+		return
+	}
+	var lerr error
+	events, lerr = s.ExecutionService.ListRecentEvents(r.Context(), envID, st.ExecutionRunID, 200)
+	if lerr != nil {
+		httpx.ReadError(w, r, lerr)
+		return
+	}
+	if events == nil {
+		events = make([]execution.Event, 0)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"stackId": id, "executionRunId": st.ExecutionRunID, "events": events})
 }
@@ -1299,21 +1198,10 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	var raw []byte
-	if err := envDB.QueryRowContext(r.Context(), `SELECT payload FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`, id).Scan(&raw); err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
-			reqID := deployAPIRequestID(w, r)
-			log.Printf("request failed id=%s: deploy stack lookup (type=%T)", reqID, err)
-		}
-		httpx.Fail(w, http.StatusNotFound, "部署堆栈不存在")
+	st, ok := readStack(w, r, envDB, appID)
+	if !ok {
 		return
 	}
-	var st StackRecord
-	if !(templateScope{envID, appID}).boundRecord(id, raw, &st) {
-		httpx.Fail(w, 404, "部署堆栈不存在")
-		return
-	}
-	st.ID = id
 	switch action {
 	case "cancel", "retry", "resume", "reconcile", "confirm-succeeded", "abandon":
 	default:
@@ -1330,19 +1218,8 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if st.ExecutionRunID == "" || s.ExecutionService == nil {
+	if s.ExecutionService == nil {
 		httpx.Fail(w, http.StatusConflict, "无法读取当前环境的堆栈执行记录")
-		return
-	}
-	shared, serr := stackRunSharedWithOther(r.Context(), envDB, st.ID, st.ExecutionRunID)
-	if serr != nil {
-		reqID := deployAPIRequestID(w, r)
-		log.Printf("request failed id=%s: deploy stack action=%s ownership check (type=%T)", reqID, action, serr)
-		httpx.Fail(w, http.StatusConflict, "无法读取当前环境的堆栈执行记录")
-		return
-	}
-	if shared {
-		httpx.Fail(w, http.StatusConflict, "堆栈关联的执行记录归属不一致，拒绝执行控制操作")
 		return
 	}
 	current, readErr := s.ExecutionService.GetRunProgress(r.Context(), envID, st.ExecutionRunID)
@@ -1493,19 +1370,6 @@ func invalidSelector(raw []byte, path string, edit bool) string {
 		}
 	}
 	return ""
-}
-
-func (s templateScope) boundRecord(id string, raw []byte, dst *StackRecord) bool {
-	d, err := parseDoc(raw)
-	if err != nil || !s.owns(d) || !d.matches(id, "id") {
-		return false
-	}
-	for _, m := range d.children("members") {
-		if !s.owns(m) {
-			return false
-		}
-	}
-	return json.Unmarshal(raw, dst) == nil
 }
 
 func (s templateScope) members(w http.ResponseWriter, r *http.Request, q templateReader, members []RunGroupMember, lock bool) ([]TemplateRecord, bool) {
@@ -1703,14 +1567,21 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 		return
 	}
 	st.ID, st.ExecutionRunID, st.Status, st.CreatedBy, st.CreatedAt = store.UID(), run.ID, run.Status, actor.ID, time.Now().UTC().Format(time.RFC3339)
-	raw, err := json.Marshal(struct {
-		StackRecord
-		App        string                     `json:"appId"`
-		VersionSQL map[string]boundVersionSQL `json:"versionSqlBindings,omitempty"`
-	}{st, scope.app, versionSQL})
-	if err == nil {
-		_, err = (versionWriter{tx}).ExecContext(ctx, `INSERT INTO deploy_stacks(family,id,payload) VALUES('dp_stack_v1',$1,$2)`, st.ID, raw)
+	params, err := json.Marshal(st.Parameters)
+	if err != nil {
+		versionFailure(w, err)
+		return
 	}
+	sqlBindings, err := json.Marshal(versionSQL)
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
+	_, err = (versionWriter{tx}).ExecContext(ctx, `INSERT INTO deploy_stacks
+ (id,app_id,execution_run_id,name,service_name,initial_status,binding,template_name,source_version_id,
+ parameters,version_sql_bindings,created_by,created_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,coalesce(nullif($10::jsonb,'null'::jsonb),'{}'),$11,$12,$13)`,
+		st.ID, scope.app, run.ID, st.Name, st.ServiceName, st.Status, binding, st.TemplateName, st.SourceVersionID, params, sqlBindings, actor.ID, st.CreatedAt)
 	if err != nil {
 		versionFailure(w, err)
 		return

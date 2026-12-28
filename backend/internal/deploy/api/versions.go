@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -23,36 +22,10 @@ import (
 	"hiops/internal/store"
 )
 
-// 堆栈快照按环境及应用核对。
-type templateDoc map[string]any
-
-func parseDoc(raw []byte) (templateDoc, error) {
-	var doc templateDoc
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := dec.Decode(&doc); err != nil || doc == nil {
-		return nil, errHistory
-	}
-	return doc, nil
-}
-
-func (d templateDoc) matches(want string, keys ...string) bool {
-	for _, k := range keys {
-		if v, ok := d[k]; ok && v != nil && v != "" && v != want {
-			return false
-		}
-	}
-	return true
-}
-
 type templateScope struct{ env, app string }
 
 type templateReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
-func (s templateScope) owns(d templateDoc) bool {
-	return d.matches(s.app, "appId", "appid") && d.matches(s.env, "envId", "environmentId", "projectId")
 }
 
 var (
@@ -205,16 +178,6 @@ func (s templateScope) groupReferences(ctx context.Context, tx *sql.Tx, id, vers
 	return groups, rows.Err()
 }
 
-func (d templateDoc) children(key string) []templateDoc {
-	arr, _ := d[key].([]any)
-	out := make([]templateDoc, 0, len(arr))
-	for _, v := range arr {
-		if child, ok := v.(map[string]any); ok {
-			out = append(out, child)
-		}
-	}
-	return out
-}
 func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
@@ -265,7 +228,7 @@ func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request)
 		versionFailure(w, sql.ErrNoRows)
 		return
 	}
-	counts, err := templateusage.VersionCounts(r.Context(), tx, env, app, id)
+	counts, err := templateusage.VersionCounts(r.Context(), tx, app, id)
 	if err != nil {
 		versionFailure(w, err)
 		return
@@ -727,7 +690,7 @@ func StackOpsMemberSteps(ctx context.Context, tx *sql.Tx, env, app, id, version,
 
 // StackOpsSharedParams returns the stack's verified, non-sensitive, non-host
 // shared parameter values declared in the pinned creation template revision and
-// recorded in deploy_stacks.payload->'parameters'.
+// recorded in deploy_stacks.parameters.
 func StackOpsSharedParams(ctx context.Context, tx *sql.Tx, env, app, stackID, id, version, revision string) (map[string]string, error) {
 	scope := templateScope{env, app}
 	if revision == "" || version == "" {
@@ -755,7 +718,7 @@ func StackOpsSharedParams(ctx context.Context, tx *sql.Tx, env, app, stackID, id
 		return out, nil
 	}
 	var raw []byte
-	err = tx.QueryRowContext(ctx, `SELECT payload->'parameters' FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1 AND payload->>'appId'=$2`, stackID, app).Scan(&raw)
+	err = tx.QueryRowContext(ctx, `SELECT parameters FROM deploy_stacks WHERE id=$1 AND app_id=$2`, stackID, app).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) || len(raw) == 0 || string(raw) == "null" {
 		return out, nil
 	}

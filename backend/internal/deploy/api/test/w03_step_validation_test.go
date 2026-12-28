@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lib/pq"
 
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/execution"
@@ -450,7 +453,7 @@ func TestW03StepTypesAndSampleProductPostgres(t *testing.T) {
 		}
 	}
 	var execCount int
-	if err := db.QueryRow(`SELECT (SELECT count(*) FROM deploy_stacks WHERE family='dp_stack_v1') + (SELECT count(*) FROM exec_runs) + (SELECT count(*) FROM ops_jobs)`).Scan(&execCount); err != nil || execCount != 0 {
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM deploy_stacks) + (SELECT count(*) FROM exec_runs) + (SELECT count(*) FROM ops_jobs)`).Scan(&execCount); err != nil || execCount != 0 {
 		t.Fatalf("unadapted sample product templates created unexpected execution rows: count=%d err=%v", execCount, err)
 	}
 
@@ -607,7 +610,7 @@ func TestW03SampleProductFormalImportAndDirectDeployPostgres(t *testing.T) {
 			"parameters": stepMap{"DB_CONNECTION_REF": "unregistered-db"},
 		}, "steps[0].config.connectionRef")
 		var execCount int
-		if err := h.EnvDB().QueryRowContext(ctx, `SELECT (SELECT count(*) FROM deploy_stacks WHERE family='dp_stack_v1') + (SELECT count(*) FROM exec_runs) + (SELECT count(*) FROM ops_jobs)`).Scan(&execCount); err != nil || execCount != 0 {
+		if err := h.EnvDB().QueryRowContext(ctx, `SELECT (SELECT count(*) FROM deploy_stacks) + (SELECT count(*) FROM exec_runs) + (SELECT count(*) FROM ops_jobs)`).Scan(&execCount); err != nil || execCount != 0 {
 			t.Fatalf("rejected stacks created unexpected rows: count=%d err=%v", execCount, err)
 		}
 	})
@@ -849,13 +852,8 @@ WHERE environment_id=$1 AND synced_digests @> jsonb_build_array($2::text, $3::te
 		pv100.ID, pv110.ID, dbFin1.ExecutionRunID, cfgFin.ExecutionRunID, orderFin.ExecutionRunID)
 }
 
-// TestW03VersionSQLSourceFailClosedAndOrdinaryCompatPostgres verifies e4504 Finding 1:
-//   - Execution explicitly distinguishes confirmed ordinary non-versioned stacks from lookup/decode/match failures.
-//   - Missing/corrupted/duplicate deploy_stacks, unmatched run-group members, direct non-template runs,
-//     client-supplied version fields, non-ready versions, and post-admission replaced SQL files ALL fail closed
-//     with ZERO writes to the target database and NEVER fall back to a same-named ordinary SQL file.
-//   - Ordinary non-versioned stacks & run-groups using ordinary SQL files remain fully compatible.
-func TestW03VersionSQLSourceFailClosedAndOrdinaryCompatPostgres(t *testing.T) {
+// 数据库脚本只使用受理时核对过的文件，产品版本文件出错时绝不改用同名普通文件。
+func TestW03VersionSQLSourcePostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
@@ -948,6 +946,27 @@ func TestW03VersionSQLSourceFailClosedAndOrdinaryCompatPostgres(t *testing.T) {
 	}
 
 	const sampleSQLPath = "/db-init/1.0.0/001_init.sql"
+	// 合成受理快照与执行输入保持一致，确保以下用例确实走到成员与文件校验。
+	seedStack := func(runID, member, digest string) {
+		t.Helper()
+		source, product := "tpl-db", pv100.ID
+		binding := stepMap{"templateId": source, "templateVersion": "one", "templateRevision": "r"}
+		if member != "" {
+			binding["key"], binding["sourceVersionId"] = member, product
+			source, product = "rg-1", ""
+			binding = stepMap{"runGroupId": source, "runGroupVersion": "v1", "members": []stepMap{binding}}
+		}
+		files := stepMap{}
+		if digest != "" {
+			files["step-1"] = stepMap{"versionId": pv100.ID, "sqlFile": sampleSQLPath, "sha256": digest}
+		}
+		refs, _ := json.Marshal(binding)
+		frozen, _ := json.Marshal(files)
+		writeFixture(t, db, `WITH r AS (
+ UPDATE exec_runs SET inputs_json=$2,source_ref=$3 WHERE id=$1 RETURNING id,actor,inputs_json)
+ INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by,source_version_id,version_sql_bindings)
+ SELECT 'stack-'||id,$4,id,'demo',inputs_json,actor,$5,$6 FROM r`, runID, refs, source, appID, product, frozen)
+	}
 
 	// Negative 1: Direct KindTemplate run with NO deploy_stacks row -> fails closed, zero fallback.
 	if r := runDirectSQL("neg-missing-stack", execution.KindTemplate, "step-1", stepMap{
@@ -974,28 +993,31 @@ func TestW03VersionSQLSourceFailClosedAndOrdinaryCompatPostgres(t *testing.T) {
 	}
 	assertZeroSentinelAndOrders("neg-client-version-spoof")
 
-	// Negative 4: Corrupted/undecodable deploy_stacks payload (members is non-array string) -> fails closed, zero fallback!
+	// 不完整的成员数组不能入库。
 	if r := runDirectSQL("neg-corrupt-stack-json", execution.KindTemplate, "step-1", stepMap{
 		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-4",
 	}, func(runID string) {
-		bad, _ := json.Marshal(stepMap{"id": "stk-corrupt", "appId": appID, "executionRunId": runID, "members": "corrupted"})
-		if _, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', 'stk-corrupt', $1::jsonb)`, string(bad)); err != nil {
-			t.Fatal(err)
+		_, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by)
+ VALUES('invalid',$1,$2,'invalid','{"runGroupId":"g","runGroupVersion":"v1","members":"corrupted"}','fixture')`, appID, runID)
+		var pg *pq.Error
+		if !errors.As(err, &pg) || pg.Code != "23514" {
+			t.Fatalf("invalid stack binding: %v", err)
 		}
 	}); r.Status != execution.StatusFailed {
 		t.Fatalf("corrupted deploy_stacks JSON must fail closed, got %s", r.Status)
 	}
 	assertZeroSentinelAndOrders("neg-corrupt-stack-json")
 
-	// Negative 5: Duplicate deploy_stacks rows sharing executionRunId -> fails closed, zero fallback!
+	// 另一个堆栈不能复用已登记执行，原受理缺少文件记录时也不能执行。
 	if r := runDirectSQL("neg-dup-stack", execution.KindTemplate, "step-1", stepMap{
 		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-5",
 	}, func(runID string) {
-		for _, id := range []string{"stk-dup-a", "stk-dup-b"} {
-			raw, _ := json.Marshal(stepMap{"id": id, "appId": appID, "executionRunId": runID, "templateId": "tpl-x"})
-			if _, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', $1, $2::jsonb)`, id, string(raw)); err != nil {
-				t.Fatal(err)
-			}
+		seedStack(runID, "", "")
+		_, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by)
+ SELECT 'duplicate',app_id,execution_run_id,name,binding,created_by FROM deploy_stacks WHERE execution_run_id=$1`, runID)
+		var pg *pq.Error
+		if !errors.As(err, &pg) || pg.Code != "23505" {
+			t.Fatalf("duplicate run accepted: %v", err)
 		}
 	}); r.Status != execution.StatusFailed {
 		t.Fatalf("duplicate deploy_stacks rows must fail closed, got %s", r.Status)
@@ -1003,16 +1025,10 @@ func TestW03VersionSQLSourceFailClosedAndOrdinaryCompatPostgres(t *testing.T) {
 	assertZeroSentinelAndOrders("neg-dup-stack")
 
 	// Negative 6: Run-group stack whose members do NOT match stepKey -> fails closed, zero fallback!
-	if r := runDirectSQL("neg-unmatched-member", execution.KindTemplate, "step-1", stepMap{
+	if r := runDirectSQL("neg-unmatched-member", execution.KindTemplate, "m1:step-1", stepMap{
 		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-6",
 	}, func(runID string) {
-		raw, _ := json.Marshal(stepMap{
-			"id": "stk-unmatched", "appId": appID, "executionRunId": runID, "runGroupId": "rg-1",
-			"members": []stepMap{{"key": "other", "templateId": "tpl-v", "sourceVersionId": pv100.ID}},
-		})
-		if _, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', 'stk-unmatched', $1::jsonb)`, string(raw)); err != nil {
-			t.Fatal(err)
-		}
+		seedStack(runID, "other", "")
 	}); r.Status != execution.StatusFailed {
 		t.Fatalf("unmatched run-group member must fail closed, got %s", r.Status)
 	}
@@ -1033,13 +1049,7 @@ func TestW03VersionSQLSourceFailClosedAndOrdinaryCompatPostgres(t *testing.T) {
 	if r := runDirectSQL("neg-replaced-sql", execution.KindTemplate, "step-1", stepMap{
 		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-7",
 	}, func(runID string) {
-		raw, _ := json.Marshal(stepMap{
-			"id": "stk-replaced", "appId": appID, "executionRunId": runID, "templateId": "tpl-db", "sourceVersionId": pv100.ID,
-			"versionSqlBindings": stepMap{"step-1": stepMap{"versionId": pv100.ID, "sqlFile": sampleSQLPath, "sha256": origSHA}},
-		})
-		if _, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', 'stk-replaced', $1::jsonb)`, string(raw)); err != nil {
-			t.Fatal(err)
-		}
+		seedStack(runID, "", origSHA)
 	}); r.Status != execution.StatusFailed {
 		t.Fatalf("post-admission replaced SQL file must fail closed, got %s", r.Status)
 	}
@@ -1055,13 +1065,7 @@ func TestW03VersionSQLSourceFailClosedAndOrdinaryCompatPostgres(t *testing.T) {
 	if r := runDirectSQL("neg-not-ready", execution.KindTemplate, "step-1", stepMap{
 		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-8",
 	}, func(runID string) {
-		raw, _ := json.Marshal(stepMap{
-			"id": "stk-not-ready", "appId": appID, "executionRunId": runID, "templateId": "tpl-db", "sourceVersionId": pv100.ID,
-			"versionSqlBindings": stepMap{"step-1": stepMap{"versionId": pv100.ID, "sqlFile": sampleSQLPath, "sha256": origSHA}},
-		})
-		if _, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', 'stk-not-ready', $1::jsonb)`, string(raw)); err != nil {
-			t.Fatal(err)
-		}
+		seedStack(runID, "", origSHA)
 	}); r.Status != execution.StatusFailed {
 		t.Fatalf("non-ready product version must fail closed, got %s", r.Status)
 	}
@@ -1070,51 +1074,21 @@ func TestW03VersionSQLSourceFailClosedAndOrdinaryCompatPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Negative 9 (e4514): Product version SQL stack where the ENTIRE versionSqlBindings object is MISSING ->
-	// MUST reject even when delivery_product_versions is ready & delivery_version_files is intact, zero writes!
+	// 产品版本就绪且文件完好，受理时缺少使其可用的绑定仍须拒绝。
 	if r := runDirectSQL("neg-missing-version-bindings", execution.KindTemplate, "step-1", stepMap{
 		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-9",
 	}, func(runID string) {
-		raw, _ := json.Marshal(stepMap{
-			"id": "stk-missing-bindings", "appId": appID, "executionRunId": runID, "templateId": "tpl-db", "sourceVersionId": pv100.ID,
-		})
-		if _, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', 'stk-missing-bindings', $1::jsonb)`, string(raw)); err != nil {
-			t.Fatal(err)
-		}
+		seedStack(runID, "", "")
 	}); r.Status != execution.StatusFailed {
 		t.Fatalf("missing versionSqlBindings must fail closed, got %s", r.Status)
 	}
 	assertZeroSentinelAndOrders("neg-missing-version-bindings")
 
-	// Negative 10 (e4514): Product version SQL stack where versionSqlBindings is an EMPTY object {} ->
-	// MUST reject even when delivery_product_versions is ready & delivery_version_files is intact, zero writes!
-	if r := runDirectSQL("neg-empty-version-bindings", execution.KindTemplate, "step-1", stepMap{
-		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-10",
-	}, func(runID string) {
-		raw, _ := json.Marshal(stepMap{
-			"id": "stk-empty-bindings", "appId": appID, "executionRunId": runID, "templateId": "tpl-db", "sourceVersionId": pv100.ID,
-			"versionSqlBindings": stepMap{},
-		})
-		if _, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', 'stk-empty-bindings', $1::jsonb)`, string(raw)); err != nil {
-			t.Fatal(err)
-		}
-	}); r.Status != execution.StatusFailed {
-		t.Fatalf("empty versionSqlBindings must fail closed, got %s", r.Status)
-	}
-	assertZeroSentinelAndOrders("neg-empty-version-bindings")
-
-	// Negative 11 (e4514): Run-group member with product version sourceVersionId but missing versionSqlBindings ->
-	// MUST reject with zero writes and no fallback to ordinary file!
+	// 运行组的产品版本来源也必须有文件绑定。
 	if r := runDirectSQL("neg-rungroup-missing-version-bindings", execution.KindTemplate, "m1:step-1", stepMap{
 		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-11",
 	}, func(runID string) {
-		raw, _ := json.Marshal(stepMap{
-			"id": "stk-rg-missing-bindings", "appId": appID, "executionRunId": runID, "runGroupId": "rg-1",
-			"members": []stepMap{{"key": "m1", "templateId": "tpl-db", "sourceVersionId": pv100.ID}},
-		})
-		if _, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', 'stk-rg-missing-bindings', $1::jsonb)`, string(raw)); err != nil {
-			t.Fatal(err)
-		}
+		seedStack(runID, "m1", "")
 	}); r.Status != execution.StatusFailed {
 		t.Fatalf("run-group member missing versionSqlBindings must fail closed, got %s", r.Status)
 	}
@@ -1174,7 +1148,7 @@ func TestW03VersionSQLSourceFailClosedAndOrdinaryCompatPostgres(t *testing.T) {
 	}
 	// Verify server-frozen versionSqlBindings persisted in deploy_stacks (not exposed in public stack JSON).
 	var boundSHA string
-	if err := db.QueryRowContext(ctx, `SELECT payload->'versionSqlBindings'->'step-1'->>'sha256' FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`, verStack.ID).Scan(&boundSHA); err != nil || boundSHA != origSHA {
+	if err := db.QueryRowContext(ctx, `SELECT version_sql_bindings->'step-1'->>'sha256' FROM deploy_stacks WHERE id=$1`, verStack.ID).Scan(&boundSHA); err != nil || boundSHA != origSHA {
 		t.Fatalf("expected server-frozen versionSqlBindings sha256=%s, got %q err=%v", origSHA, boundSHA, err)
 	}
 	var sentinelCount, orderCount int

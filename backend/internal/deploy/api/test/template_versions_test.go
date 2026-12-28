@@ -49,7 +49,7 @@ func versionState(t *testing.T, h *sampleproduct.ClusterHarness) string {
  (SELECT jsonb_agg(to_jsonb(d) ORDER BY template_id,revision) FROM deploy_template_versions d),
  (SELECT jsonb_agg(to_jsonb(d) ORDER BY id) FROM deploy_run_groups d),
  (SELECT jsonb_agg(to_jsonb(d) ORDER BY group_id,version) FROM deploy_run_group_versions d),
- (SELECT jsonb_agg(to_jsonb(d) ORDER BY family,id) FROM deploy_stacks d),
+ (SELECT jsonb_agg(to_jsonb(d) ORDER BY id) FROM deploy_stacks d),
  (SELECT jsonb_agg(to_jsonb(d) ORDER BY id) FROM exec_runs d),
  (SELECT jsonb_agg(to_jsonb(d) ORDER BY id) FROM audit_env_events d WHERE action LIKE 'deploy.%' AND outcome='success')
  )::text)`).Scan(&digest)
@@ -206,7 +206,8 @@ func TestTemplateVersionsIsolationPostgres(t *testing.T) {
 	writeFixture(t, db, `INSERT INTO deploy_templates(id,app_id) VALUES ('foreign','different');
  INSERT INTO deploy_template_versions(template_id,version,name,created_by,updated_by,steps)
  VALUES ('foreign','one','hidden','other','other','[{"type":"startStep"}]')`)
-	writeFixture(t, db, `INSERT INTO deploy_stacks(family,id,payload) VALUES ('dp_stack_v1','foreign-stack','{"appId":"different","name":"hidden"}')`)
+	writeFixture(t, db, `INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by) VALUES
+ ('foreign-stack','different','other','hidden','{"templateId":"foreign","templateVersion":"one","templateRevision":"r"}','fixture')`)
 	writeFixture(t, db, `WITH g AS (INSERT INTO deploy_run_groups(id,app_id,name) VALUES('foreign-group','different','hidden') RETURNING id)
  INSERT INTO deploy_run_group_versions(group_id,version,members,updated_by)
  SELECT id,'v1','[{"templateId":"foreign","templateVersion":"one"}]','other' FROM g`)
@@ -448,11 +449,12 @@ func TestTemplateVersionsMixedGroupPostgres(t *testing.T) {
 		t.Fatal("mixed version group resolved the wrong steps")
 	}
 	var same bool
-	err := db.QueryRow(`SELECT r.inputs_json->'members'=s.payload->'members' AND r.source_ref=s.payload->>'runGroupId' AND r.environment_id=$2 FROM deploy_stacks s JOIN exec_runs r ON r.id=s.payload->>'executionRunId' WHERE s.id=$1`, st.ID, h.EnvID).Scan(&same)
+	err := db.QueryRow(`SELECT r.inputs_json=s.binding AND r.source_ref=s.binding->>'runGroupId' AND r.environment_id=$2 FROM deploy_stacks s JOIN exec_runs r ON r.id=s.execution_run_id WHERE s.id=$1`, st.ID, h.EnvID).Scan(&same)
 	if err != nil || !same {
 		t.Fatal("kernel and stack disagree")
 	}
-	writeFixture(t, db, `INSERT INTO deploy_stacks(family,id,payload) VALUES ('dp_stack_v1','unknown',jsonb_build_object('templateId',$1::text)),('dp_stack_v1','other',jsonb_build_object('templateId',$1::text,'appId','foreign','templateVersion','one'))`, id)
+	writeFixture(t, db, `INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by)
+ SELECT 'other','foreign','other','elsewhere',jsonb_build_object('templateId',$1::text,'templateVersion','one','templateRevision','r'),'fixture'`, id)
 	for _, v := range versionsOf(t, h, path, "two") {
 		if len(v.RunGroups) != 1 || v.RunGroups[0].ID != g.ID || v.DeployCount != 1 {
 			t.Fatal("mixed references or unknown stack counted")

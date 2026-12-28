@@ -24,15 +24,15 @@ func TestBoundStackScopePostgres(t *testing.T) {
 		name, change string
 		want         int
 	}{
-		{"wrong-app", `UPDATE deploy_stacks SET payload=payload||'{"appId":"outside"}'`, 404},
-		{"app-alias", `UPDATE deploy_stacks SET payload=payload||'{"appid":"other"}'`, 404},
-		{"hosts-drift", `UPDATE deploy_stacks SET payload=payload||'{"parameters":{"nodes":"host-1"}}'`, 409},
+		{"wrong-app", `UPDATE deploy_stacks SET app_id='outside'`, 404},
+		{"wrong-owner", `UPDATE deploy_stacks SET created_by='other'`, 404},
+		{"hosts-drift", `UPDATE deploy_stacks SET parameters='{"nodes":"host-1"}'`, 409},
 		{"receipt-failed", `UPDATE ops_basic_targets SET receipt='{"success":false}' WHERE id='t-2'`, 409},
 		{"receipt-other-step", `UPDATE ops_basic_jobs SET fingerprint='other' WHERE job='job-2'`, 409},
 		{"wrong-env", "UPDATE exec_runs SET environment_id='outside'", 404},
 		{"revision", "UPDATE exec_runs SET inputs_json=inputs_json-'templateRevision'", 404},
 		{"other-kind", "UPDATE exec_runs SET kind='ops_job'", 404},
-		{"group", `UPDATE deploy_stacks SET payload=payload||'{"runGroupId":"bad"}'`, 404},
+		{"group", `UPDATE deploy_stacks SET binding='{"runGroupId":"bad","runGroupVersion":"v1","members":[{"key":"m1","templateId":"tpl-demo","templateVersion":"v1","templateRevision":"r"}]}'`, 404},
 		{"partial", `DELETE FROM exec_targets WHERE id='target-2'`, 409},
 		{"attempt", `UPDATE exec_attempts SET status='failed' WHERE target_id='target-2'`, 409},
 		{"foreign-receipt", `UPDATE ops_jobs SET four_name='another' WHERE job_oid='job-1'`, 409},
@@ -94,7 +94,7 @@ func TestBoundStackSelectorsPostgres(t *testing.T) {
 		f.save(t)
 		seed(t, f.db, "UPDATE deploy_template_versions SET revision=DEFAULT,"+change)
 		rev := f.read(t, stackBase+"templates/tpl-demo")["revision"]
-		seed(t, f.db, `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{templateRevision}',to_jsonb($1::text))`, rev)
+		seed(t, f.db, `UPDATE deploy_stacks SET binding=jsonb_set(binding,'{templateRevision}',to_jsonb($1::text))`, rev)
 		seed(t, f.db, `UPDATE exec_runs SET inputs_json=jsonb_set(inputs_json,'{templateRevision}',to_jsonb($1::text))`, rev)
 		f.expect(t, "POST", newURL+checkSuffix, "{}", 409)
 		if f.calls.Load() != 0 {
@@ -235,7 +235,7 @@ func TestBoundStackResultPostgres(t *testing.T) {
 	f.result = nil
 	f.expect(t, "POST", newURL+checkSuffix, "{}", 200)
 	var record string
-	if err := f.db.QueryRow("SELECT payload->>'opsCheck' FROM deploy_stacks WHERE id='stack-new'").Scan(&record); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := f.db.QueryRow("SELECT ops_check FROM deploy_stacks WHERE id='stack-new'").Scan(&record); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal(err)
 	}
 	if strings.Contains(record, "PRIVATE_MARK") || f.read(t, newURL)["checkSequence"] != float64(3) {

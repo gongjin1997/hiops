@@ -47,23 +47,24 @@ func listStackPage(t *testing.T, handler http.Handler, query string, want ...str
 	return page
 }
 
+const (
+	stackInput = `'{"templateId":"tpl","templateVersion":"one","templateRevision":"revision"}'`
+	groupInput = `'{"runGroupId":"group","runGroupVersion":"v1","members":[{"key":"m1","templateId":"tpl","templateVersion":"one","templateRevision":"revision","templateName":"demo"}]}'`
+)
+
 func TestStackStatusBeforePaginationPostgres(t *testing.T) {
 	db := testkit.Platform(t)
 	env := testkit.AddEnvironment(t, db, apiEnv)
 	env.SetMaxOpenConns(1)
 	mux := stackListHandler(db, env)
 	// The newest 120 stored snapshots are all pending, even after execution has finished.
-	writeFixture(t, env, `INSERT INTO exec_runs(id,environment_id,kind,status,source_ref,inputs_json)
+	writeFixture(t, env, `INSERT INTO exec_runs(id,environment_id,kind,status,source_ref,actor,inputs_json)
  SELECT 'r'||n,'lab','template',CASE WHEN n<=5 THEN 'failed' ELSE 'succeeded' END,
- CASE WHEN n=4 THEN 'group' ELSE 'tpl' END,
- CASE WHEN n=4 THEN '{"runGroupId":"group"}'::jsonb ELSE '{"templateId":"tpl"}'::jsonb END
- FROM generate_series(1,125) n;
- INSERT INTO deploy_stacks(family,id,payload)
- SELECT 'dp_stack_v1','s'||n,jsonb_build_object(
- 'name','staging-'||n,'serviceName',CASE WHEN n=3 THEN 'jobs' ELSE 'ORDERS' END,
- 'executionRunId','r'||n,'status','pending','appId','test-app',
- CASE WHEN n=4 THEN 'runGroupId' ELSE 'templateId' END, CASE WHEN n=4 THEN 'group' ELSE 'tpl' END)
- FROM generate_series(1,125) n ORDER BY n;
+ CASE WHEN n=4 THEN 'group' ELSE 'tpl' END,'op',CASE WHEN n=4 THEN `+groupInput+`::jsonb ELSE `+stackInput+`::jsonb END
+ FROM generate_series(1,125)n;
+ INSERT INTO deploy_stacks(id,app_id,name,service_name,execution_run_id,binding,created_by)
+ SELECT 's'||n,'test-app','staging-'||n,CASE WHEN n=3 THEN 'jobs' ELSE 'ORDERS' END,r.id,r.inputs_json,r.actor
+ FROM generate_series(1,125)n JOIN exec_runs r ON r.id='r'||n ORDER BY n;
  INSERT INTO exec_steps(id,run_id,step_key,executor_type,status)
  SELECT 'st'||n,'r'||n,'step','script','failed' FROM generate_series(1,5) n;
  INSERT INTO exec_targets(id,run_id,step_id,target_key,status,attempt_count)
@@ -117,23 +118,30 @@ func TestStackPageRefillsAfterRejectedRowsPostgres(t *testing.T) {
 	db := testkit.Platform(t)
 	env := testkit.AddEnvironment(t, db, apiEnv)
 	mux := stackListHandler(db, env)
-	writeFixture(t, env, `INSERT INTO exec_runs(id,environment_id,kind,status,source_ref)
- VALUES ('good','lab','template','failed','tpl'),('bad','lab','template','failed','other'),
- ('foreign','other','template','failed','tpl'),('shared','lab','template','failed','tpl');
- INSERT INTO deploy_stacks(family,id,payload) VALUES
- ('dp_stack_v1','valid','{"templateId":"tpl","name":"selected","executionRunId":"good","status":"pending"}'),
- ('dp_stack_v1','foreign','{"templateId":"tpl","name":"selected","executionRunId":"foreign","status":"pending"}'),
- ('dp_stack_v1','bad','{"templateId":"tpl","name":"selected","executionRunId":"bad","status":"pending"}'),
- ('dp_stack_v1','duplicate','{"templateId":"tpl","name":"selected","executionRunId":"shared","status":"pending"}'),
- ('dp_stack_v1','outside-filter','{"templateId":"tpl","name":"outside","executionRunId":"shared","status":"pending"}');
- INSERT INTO deploy_stacks(family,id,payload)
- SELECT 'dp_stack_v1','rejected'||i,'{"appId":"outside","name":"selected","status":"failed"}'
- FROM generate_series(1,205)i`)
+	writeFixture(t, env, `INSERT INTO exec_runs(id,environment_id,kind,status,source_ref,actor,inputs_json)
+ SELECT id,env,'template','failed',source,actor,`+stackInput+` FROM (VALUES
+ ('good','lab','tpl','op'),('bad','lab','other','op'),('foreign','other','tpl','op'),('wrong-actor','lab','tpl','other')
+ ) x(id,env,source,actor);
+ INSERT INTO deploy_stacks(id,app_id,name,execution_run_id,binding,created_by)
+ SELECT CASE id WHEN 'good' THEN 'valid' ELSE id END,'test-app','selected',id,inputs_json,'op' FROM exec_runs ORDER BY exec_runs.id;
+ INSERT INTO deploy_stacks(id,app_id,name,execution_run_id,binding,created_by)
+ SELECT 'rejected'||i,'outside','selected','other-'||i,`+stackInput+`,'op' FROM generate_series(1,205)i`)
+	if _, err := env.Exec(`INSERT INTO deploy_stacks(id,app_id,name,execution_run_id,binding,created_by)
+ VALUES ('duplicate','another','outside','good',` + stackInput + `,'op')`); err == nil {
+		t.Fatal("accepted duplicate execution in another app")
+	}
 	page := listStackPage(t, mux, "status=failed&q=selected&limit=1", "valid")
 	if page.NextCursor != "" || page.Items[0].Run == nil || page.Items[0].Run.ID != "good" {
 		t.Fatal("unexpected cursor or incomplete live binding")
 	}
-	if got := listStackPage(t, mux, "q=selected&limit=1", "duplicate"); got.NextCursor == "" || got.Items[0].Run != nil {
-		t.Fatal("shared run not screened across search scopes")
+	if got := listStackPage(t, mux, "q=selected&limit=1", "wrong-actor"); got.NextCursor == "" || got.Items[0].Run != nil {
+		t.Fatal("mismatched owner must not expose a run")
+	}
+	writeFixture(t, env, `UPDATE exec_runs SET inputs_json=inputs_json||'{"runGroupId":null}' WHERE id='good'`)
+	listStackPage(t, mux, "status=failed&q=selected&limit=1")
+	var st api.StackRecord
+	raw := invokeAPI(t, mux, "GET", "deploy/stacks/valid", nil, 200)
+	if json.Unmarshal(raw, &st) != nil || st.Run != nil || st.Status == "failed" {
+		t.Fatal("detail must use the same complete binding as the list filter")
 	}
 }

@@ -106,7 +106,8 @@ func setup(t *testing.T) *fixture {
 	tpl := f.read(t, stackBase+"templates/tpl-demo/versions/v1")
 	rev := tpl["revision"].(string)
 	seed(t, f.db, `UPDATE exec_runs SET inputs_json=jsonb_build_object('templateId','tpl-demo','templateVersion','v1','templateRevision',$1::text)`, rev)
-	seed(t, f.db, `INSERT INTO deploy_stacks(id,family,payload) SELECT 'stack-new','dp_stack_v1',inputs_json||'{"id":"stack-new","name":"Synthetic","status":"succeeded","parameters":{"nodes":"host-1,host-2"},"appId":"app-demo","executionRunId":"run","createdBy":"operator"}' FROM exec_runs`)
+	seed(t, f.db, `INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,initial_status,binding,parameters,created_by)
+ SELECT 'stack-new','app-demo',id,'Synthetic','succeeded',inputs_json,'{"nodes":"host-1,host-2"}',actor FROM exec_runs`)
 	return f
 }
 

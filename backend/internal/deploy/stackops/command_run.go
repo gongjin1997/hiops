@@ -218,7 +218,7 @@ func (s *Service) readSharedParams(ctx context.Context, tx *sql.Tx, bound *stack
 	}
 	params, err := s.ReadStackSharedParams(
 		ctx, tx, bound.Env, bound.App, bound.ID,
-		bound.Config.TemplateID, bound.Config.TemplateVersion, bound.Doc.String("templateRevision"),
+		bound.Config.TemplateID, bound.Config.TemplateVersion, bound.TemplateRevision,
 	)
 	if err != nil {
 		return nil, err
@@ -523,7 +523,7 @@ func readResolvedCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding
 	}
 
 	stamp, err := json.Marshal([]any{
-		b.Env, b.App, b.ID, b.Doc.String("executionRunId"), b.Doc.String("templateRevision"), b.CommandBinding,
+		b.Env, b.App, b.ID, b.RunID, b.TemplateRevision, b.CommandBinding,
 		cmd.ID, cmd.CommandName, cmd.TemplateID, cmd.TemplateVersion, cmd.ScriptID, cmd.TimeoutSeconds, cmd.ExecUser,
 		cmd.ParamMappings, resolvedParams, job, targetProofs,
 	})
