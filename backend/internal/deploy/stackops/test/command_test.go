@@ -468,7 +468,7 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 			SHA256 string `json:"sha256"`
 		}
 		h.API(http.MethodPost, base+"/ops/scripts", map[string]any{
-			"name": name, "scriptName": name, "type": "shell",
+			"scriptName": name, "type": "shell",
 			"executeUser": execUser, "content": content, "paramRules": paramRules,
 		}, http.StatusCreated, &reg)
 		deadline := time.Now().Add(15 * time.Second)
