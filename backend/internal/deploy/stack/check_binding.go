@@ -25,9 +25,9 @@ var (
 )
 
 type CheckScope struct {
-	Request                      *http.Request
-	Env, App, ID, Actor, Confirm string
-	Select                       func(ctx context.Context, tx *sql.Tx, template, version, revision string) (string, map[string]string, error)
+	Request                 *http.Request
+	Env, ID, Actor, Confirm string
+	Select                  func(ctx context.Context, tx *sql.Tx, template, version, revision string) (string, map[string]string, error)
 }
 
 type CheckMember struct {
@@ -58,7 +58,7 @@ const RunJoin = `r.id=d.execution_run_id AND r.kind='template' AND r.actor=d.cre
    ELSE jsonb_build_object('runGroupId',d.run_group_id,'runGroupVersion',d.run_group_version,'members',d.members) END`
 
 func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBinding, error) {
-	if s.ID == "" || s.Env == "" || s.App == "" {
+	if s.ID == "" || s.Env == "" {
 		return nil, sql.ErrNoRows
 	}
 	var local bool
@@ -98,35 +98,35 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 	}
 	b.Config = contract.StackOpsConfig{TemplateID: template, TemplateVersion: version, Commands: []contract.StackOpsCommand{}, StatusChecks: []contract.StackOpsCheck{}}
 	if lock {
-		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+s.App); err != nil {
+		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+s.Env); err != nil {
 			return nil, err
 		}
 		if _, err = tx.ExecContext(ctx, `SELECT id FROM deploy_template_stack_checks
-               WHERE app_id=$1 AND template_id=$2 AND template_version=$3 ORDER BY id FOR SHARE`, s.App, template, version); err != nil {
+               WHERE environment_id=$1 AND template_id=$2 AND template_version=$3 ORDER BY id FOR SHARE`, s.Env, template, version); err != nil {
 			return nil, err
 		}
 		if _, err = tx.ExecContext(ctx, `SELECT id FROM deploy_template_stack_commands
-               WHERE app_id=$1 AND template_id=$2 AND template_version=$3 ORDER BY id FOR SHARE`, s.App, template, version); err != nil {
+               WHERE environment_id=$1 AND template_id=$2 AND template_version=$3 ORDER BY id FOR SHARE`, s.Env, template, version); err != nil {
 			return nil, err
 		}
 	}
-	b.Config, err = GetTemplateStackOpsTx(ctx, tx, s.App, template, version)
+	b.Config, err = GetTemplateStackOpsTx(ctx, tx, s.Env, template, version)
 	if err != nil {
 		return nil, err
 	}
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(
-         SELECT FROM deploy_template_stack_commands WHERE app_id=$1 AND template_id=$2 AND template_version NOT IN ('',$3)
-         UNION ALL SELECT FROM deploy_template_stack_checks WHERE app_id=$1 AND template_id=$2 AND template_version NOT IN ('',$3))`, s.App, template, version).Scan(&b.Config.HasNewerOpsConfig); err != nil {
+         SELECT FROM deploy_template_stack_commands WHERE environment_id=$1 AND template_id=$2 AND template_version <>$3
+         UNION ALL SELECT FROM deploy_template_stack_checks WHERE environment_id=$1 AND template_id=$2 AND template_version <>$3)`, s.Env, template, version).Scan(&b.Config.HasNewerOpsConfig); err != nil {
 		return nil, err
 	}
 	if len(b.Members) > 0 {
-		ids := []string{s.Env, s.App, s.ID, template, version, b.Run, b.Revision}
+		ids := []string{s.Env, s.ID, template, version, b.Run, b.Revision}
 		for _, m := range b.Members {
 			ids = append(ids, m.MemberID, m.NodeID, m.HostName, m.Address)
 		}
 		data, _ := json.Marshal([]any{ids, b.Config.StatusChecks})
 		b.Binding = store.TokenDigest(string(data))
-		cmdSpecs, err := buildCommandBindingSnapshotTx(ctx, tx, s.App, b.Config.Commands, lock)
+		cmdSpecs, err := buildCommandBindingSnapshotTx(ctx, tx, s.Env, b.Config.Commands, lock)
 		if err != nil {
 			return nil, err
 		}
@@ -150,12 +150,12 @@ const opsMembersSQL = `SELECT t.id,t.target_key,n.id,coalesce(n.address,'')
  JOIN ops_job_targets b ON t.external_ref='basic:'||$1||':'||b.id
   AND b.status='success' AND b.receipt->'success'='true'::jsonb AND b.node_name=t.target_key
  JOIN ops_jobs j ON j.id=b.job AND j.kind='runscript' AND j.requester='execution-kernel'
-  AND j.parameters->>'scriptDigest'=$5 AND a.idempotency_key<>''
+  AND j.parameters->>'scriptDigest'=$4 AND a.idempotency_key<>''
   AND j.fingerprint=encode(sha256(convert_to('kernel:'||t.run_id||':'||t.step_id||':'||t.target_key||':'||a.idempotency_key,'UTF8')),'hex')
- AND j.app_id=$2 AND j.run_id=$3
+ AND j.app_id=$1 AND j.run_id=$2
  JOIN node_agents n ON n.id=b.node_id AND n.environment_id=$1 AND n.name=b.node_name
   AND coalesce(n.address,'')=b.address AND n.token_hash=b.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL
- WHERE t.run_id=$3 AND t.step_id=$4 AND t.target_kind='host' AND t.status='succeeded'
+ WHERE t.run_id=$2 AND t.step_id=$3 AND t.target_kind='host' AND t.status='succeeded'
  ORDER BY t.target_key COLLATE "C",t.id`
 
 func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v, creator string) ([]CheckMember, error) {
@@ -206,7 +206,7 @@ func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v, creator
 			return nil, nil
 		}
 		slices.Sort(names)
-		rows, err := tx.QueryContext(ctx, opsMembersSQL, b.Env, b.App, b.Run, step, digest)
+		rows, err := tx.QueryContext(ctx, opsMembersSQL, b.Env, b.Run, step, digest)
 		if err != nil {
 			return nil, err
 		}
@@ -285,7 +285,7 @@ func canonicalParamRules(raw []byte) string {
 	return trimmed
 }
 
-func buildCommandBindingSnapshotTx(ctx context.Context, tx *sql.Tx, app string, commands []contract.StackOpsCommand, lock bool) ([]commandBindingEntry, error) {
+func buildCommandBindingSnapshotTx(ctx context.Context, tx *sql.Tx, env string, commands []contract.StackOpsCommand, lock bool) ([]commandBindingEntry, error) {
 	if len(commands) == 0 {
 		return []commandBindingEntry{}, nil
 	}
@@ -315,7 +315,7 @@ func buildCommandBindingSnapshotTx(ctx context.Context, tx *sql.Tx, app string, 
 			rev                                                    int64
 			paramRulesRaw                                          []byte
 		)
-		err := tx.QueryRowContext(ctx, q, app, sid).Scan(
+		err := tx.QueryRowContext(ctx, q, env, sid).Scan(
 			&rawStatus, &rev, &scriptType, &storedDigest, &content, &execUser, &paramRulesRaw,
 		)
 		if errors.Is(err, sql.ErrNoRows) {

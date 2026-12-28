@@ -110,8 +110,8 @@ func TestStackOpsG01DecodeSemanticsOffline(t *testing.T) {
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-op", Username: "op"}, true
 		},
-		OpenEnvScope: func(ctx context.Context, project string) (stackops.EnvScope, error) {
-			return stackops.EnvScope{}, sentinel
+		OpenEnvironment: func(ctx context.Context, project string) (*stackops.Service, error) {
+			return nil, sentinel
 		},
 	}
 	svc.RegisterRoutes(mux)

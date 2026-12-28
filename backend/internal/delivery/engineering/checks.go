@@ -362,7 +362,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 		return observe.CheckRun{}, &observe.CheckValidationError{Message: err.Error()}
 	}
 	if bound != nil {
-		if err = bound.PrepareDispatch(ctx, tx, project, project, actor, triggerRef, def, targets); err != nil {
+		if err = bound.PrepareDispatch(ctx, tx, project, actor, triggerRef, def, targets); err != nil {
 			return observe.CheckRun{}, err
 		}
 	}

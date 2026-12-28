@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 
-	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
@@ -32,8 +31,8 @@ func statusError(w http.ResponseWriter, err error) {
 	}
 }
 
-func (s *Service) scope(r *http.Request, app, actor, confirm string) stack.CheckScope {
-	return stack.CheckScope{Env: r.PathValue("environment"), App: app, ID: r.PathValue("stackId"), Actor: actor,
+func (s *Service) scope(r *http.Request, actor, confirm string) stack.CheckScope {
+	return stack.CheckScope{Env: r.PathValue("environment"), ID: r.PathValue("stackId"), Actor: actor,
 		Confirm: confirm, Request: r, Select: s.SelectMemberSteps}
 }
 
@@ -44,7 +43,7 @@ func (s *Service) getStackOpsView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	env, err := s.OpenEnvScope(ctx, r.PathValue("environment"))
+	env, err := s.open(ctx, r.PathValue("environment"))
 	if err != nil {
 		statusError(w, err)
 		return
@@ -55,7 +54,7 @@ func (s *Service) getStackOpsView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	scope := s.scope(r, env.AppID, actor.ID, "")
+	scope := s.scope(r, actor.ID, "")
 	if err = scope.Authorize(ctx, tx, false); err != nil {
 		statusError(w, err)
 		return
@@ -149,18 +148,18 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	ctx := r.Context()
-	env, err := s.OpenEnvScope(ctx, r.PathValue("environment"))
+	env, err := s.open(ctx, r.PathValue("environment"))
 	if err != nil {
 		statusError(w, err)
 		return
 	}
-	scope := s.scope(r, env.AppID, actor.ID, req.Confirm)
+	scope := s.scope(r, actor.ID, req.Confirm)
 	b, err := scope.Start(ctx, env.DB, req.Expected, req.Sequence)
 	if err != nil {
 		statusError(w, err)
 		return
 	}
-	results, runErr := env.Service.runChecks(b.Context(ctx), b.App, b.Actor, b.ID, b.Config.StatusChecks)
+	results, runErr := env.runChecks(b.Context(ctx))
 	if err = b.Finish(ctx, env.DB, results, runErr); err != nil {
 		statusError(w, err)
 		return
@@ -172,19 +171,19 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 		Verdict: b.State.Verdict, Results: b.State.Results})
 }
 
-func (s *Service) runChecks(ctx context.Context, app, actor, stackID string, checks []contract.StackOpsCheck) ([]observe.CheckResult, error) {
+func (s *Service) runChecks(ctx context.Context) ([]observe.CheckResult, error) {
 	b := stack.ActiveCheck(ctx)
-	if b == nil || b.ID != stackID || b.Actor != actor || b.Env != s.EnvironmentID || b.App != app || s.RunNodeServiceCheck == nil {
+	if b == nil || b.Env != s.EnvironmentID || s.RunNodeServiceCheck == nil {
 		return nil, stack.ErrCheckUnbound
 	}
 	results := []observe.CheckResult{}
-	for _, c := range checks {
+	for _, c := range b.Config.StatusChecks {
 		def := b.Definition(c)
-		run, err := s.RunNodeServiceCheck(ctx, b.Env, actor, def, def.Config.TargetHosts, observe.TriggerStack, stackID)
+		run, err := s.RunNodeServiceCheck(ctx, b.Env, b.Actor, def, def.Config.TargetHosts, observe.TriggerStack, b.ID)
 		if err != nil {
 			return nil, err
 		}
-		if run.CheckID != def.ID || run.EnvID != b.Env || run.TriggerRef != stackID || run.TriggerType != observe.TriggerStack || run.ID == "" {
+		if run.CheckID != def.ID || run.EnvID != b.Env || run.TriggerRef != b.ID || run.TriggerType != observe.TriggerStack || run.ID == "" {
 			return nil, stack.ErrCheckChanged
 		}
 		for _, r := range run.Results {

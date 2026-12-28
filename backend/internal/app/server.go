@@ -355,16 +355,12 @@ func (s *Server) StackOpsService() *stackops.Service {
 		Routes:        s.routes,
 		EnvironmentID: s.EnvironmentID(),
 		ProjectAuth:   s.IAMService().Project,
-		OpenEnvScope: func(ctx context.Context, project string) (stackops.EnvScope, error) {
+		OpenEnvironment: func(ctx context.Context, project string) (*stackops.Service, error) {
 			scoped, err := s.OpenEnvironment(ctx, project)
 			if err != nil {
-				return stackops.EnvScope{}, err
+				return nil, err
 			}
-			return stackops.EnvScope{
-				DB:      scoped.DB,
-				AppID:   scoped.EnvironmentID(),
-				Service: scoped.StackOpsService(),
-			}, nil
+			return scoped.StackOpsService(), nil
 		},
 		RunNodeServiceCheck:    s.runNodeServiceCheck,
 		AuditPlatformEvent:     s.auditPlatformEvent,

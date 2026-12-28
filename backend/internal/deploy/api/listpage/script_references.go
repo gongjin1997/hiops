@@ -219,8 +219,8 @@ func RegisterReferences(reg func(httpx.RouteSpec, http.HandlerFunc),
 const referenceRows = `SELECT * FROM (
  SELECT v.template_id,v.name,v.version,array_remove(ARRAY[
   CASE WHEN v.steps @> jsonb_build_array(jsonb_build_object('type','script','config',jsonb_build_object('scriptId',$2::text))) THEN 'step' END,
-  CASE WHEN EXISTS(SELECT 1 FROM deploy_template_stack_commands c WHERE c.app_id=$1 AND c.template_id=v.template_id AND c.template_version=v.version AND c.script_id=$2) THEN 'command' END,
-  CASE WHEN EXISTS(SELECT 1 FROM deploy_template_stack_checks k WHERE k.app_id=$1 AND k.template_id=v.template_id AND k.template_version=v.version
+  CASE WHEN EXISTS(SELECT 1 FROM deploy_template_stack_commands c WHERE c.environment_id=$1 AND c.template_id=v.template_id AND c.template_version=v.version AND c.script_id=$2) THEN 'command' END,
+  CASE WHEN EXISTS(SELECT 1 FROM deploy_template_stack_checks k WHERE k.environment_id=$1 AND k.template_id=v.template_id AND k.template_version=v.version
    AND k.check_type='script' AND k.config->>'scriptId'=$2) THEN 'check' END],NULL) AS kinds
  FROM deploy_template_versions v
  WHERE v.live AND ($3='' OR strpos(lower(v.template_id),$3)>0 OR strpos(lower(v.name),$3)>0)

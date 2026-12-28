@@ -33,9 +33,9 @@ const (
 	jobsURL = cmdURL + "/jobs/"
 )
 
-func queueCommandFixture(ctx context.Context, tx *sql.Tx, env, app, job string, servers []exec.Target) ([]exec.Receipt, error) {
-	if env != "main" || app != "app-demo" || len(servers) != 2 || servers[0].HostName != "host-1" || servers[1].HostName != "host-2" {
-		return nil, fmt.Errorf("unexpected dispatch: %s %s %+v", env, app, servers)
+func queueCommandFixture(ctx context.Context, tx *sql.Tx, env, job string, servers []exec.Target) ([]exec.Receipt, error) {
+	if env != "main" || len(servers) != 2 || servers[0].HostName != "host-1" || servers[1].HostName != "host-2" {
+		return nil, fmt.Errorf("unexpected dispatch: %s %+v", env, servers)
 	}
 	receipts := make([]exec.Receipt, len(servers))
 	for i, srv := range servers {
@@ -59,12 +59,12 @@ func commandFixture(t *testing.T, timeout int) *fixture {
     UPDATE deploy_stacks SET parameters='{"nodes":"host-1,host-2","envTag":"staging-1","secretKey":"PRIVATE_MARK"}';
     UPDATE ops_scripts SET param_rules='{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb WHERE id='script-demo';`)
 
-	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, job, scriptID string, servers []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
+	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, job, scriptID string, servers []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
 		if work.User != "runner" || work.Timeout != timeout || work.Parameters["zone"] != "staging-1" || work.Parameters["fixed"] != "steady" || work.Parameters["sid"] != "stack-new" {
 			return nil, fmt.Errorf("unexpected work: %+v", work)
 		}
 		f.calls.Add(1)
-		return queueCommandFixture(ctx, tx, env, app, job, servers)
+		return queueCommandFixture(ctx, tx, env, job, servers)
 	}
 
 	const tplCmd = `{"commands":[{"id":"cmd-1","commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}]}`
@@ -380,7 +380,7 @@ func TestStackCommandInputValidationAndAuthPostgres(t *testing.T) {
 func TestStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 	for _, tc := range []struct{ name, change string }{
 		{"prior-fingerprint", `UPDATE ops_jobs SET fingerprint='stack-cmd/stack-new/'||id WHERE requester='operator'`},
-		{"wrong-app", `UPDATE ops_jobs SET app_id='other' WHERE requester='operator'`},
+		{"wrong-environment", `UPDATE ops_jobs SET app_id='other' WHERE requester='operator'`},
 		{"wrong-host", `UPDATE ops_job_targets SET node_name='host-3' WHERE id LIKE 'mtgt-%-2'`},
 		{"other-node", `UPDATE ops_job_targets SET node_id='node-3' WHERE id LIKE 'mtgt-%-2'`},
 		{"missing-target", `DELETE FROM ops_job_targets WHERE id LIKE 'mtgt-%-2'`},
@@ -420,8 +420,8 @@ func TestStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 	rb := commandFixture(t, 60)
 	rbBind := rb.read(t, newURL)["commandBinding"].(string)
 	prior := rb.svc.DispatchStackTargets
-	rb.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, job, scriptID string, servers []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
-		rows, err := prior(ctx, tx, env, app, job, scriptID, servers, work)
+	rb.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, job, scriptID string, servers []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
+		rows, err := prior(ctx, tx, env, job, scriptID, servers, work)
 		if err == nil && len(rows) == 2 {
 			rows[1].TargetID = "mismatched-target"
 		}
@@ -719,14 +719,14 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 		user, zone, digest, scriptType string
 		timeout                        int
 	}
-	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, job, scriptID string, servers []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
+	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, job, scriptID string, servers []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
 		if work.User != expWork.user || work.Timeout != expWork.timeout || work.ScriptDigest != expWork.digest ||
 			work.ScriptType != expWork.scriptType || work.Parameters["zone"] != expWork.zone ||
 			work.Parameters["fixed"] != "steady" || work.Parameters["sid"] != "stack-new" {
 			return nil, fmt.Errorf("dispatched work mismatch: got=%+v want=%+v", work, expWork)
 		}
 		f.calls.Add(1)
-		return queueCommandFixture(ctx, tx, env, app, job, servers)
+		return queueCommandFixture(ctx, tx, env, job, servers)
 	}
 
 	altContent := "#!/bin/sh\necho alt-script-v1\n"
@@ -739,8 +739,8 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 
 	seed(t, f.db, `INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
 		VALUES
-		('script-alt','app-demo','alt','shell',$1,$2,'approved','runner','{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb,8),
-		('script-runner2','app-demo','runner2','shell',$3,$4,'approved','runner2','{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb,9)`,
+		('script-alt','main','alt','shell',$1,$2,'approved','runner','{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb,8),
+		('script-runner2','main','runner2','shell',$3,$4,'approved','runner2','{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb,9)`,
 		altContent, altDigest, user2Content, user2Digest)
 
 	queuedCount := func() int {
@@ -958,7 +958,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := stack.SaveTemplateStackOpsTx(t.Context(), tx1, "app-demo", "admin", contract.StackOpsConfig{TemplateID: "tpl-demo", TemplateVersion: "v1", Commands: []contract.StackOpsCommand{{
+	if _, err := stack.SaveTemplateStackOpsTx(t.Context(), tx1, "main", "admin", contract.StackOpsConfig{TemplateID: "tpl-demo", TemplateVersion: "v1", Commands: []contract.StackOpsCommand{{
 		CommandName:    "restart",
 		ScriptID:       "script-alt",
 		ParamMappings:  map[string]string{"zone": "${envTag}", "fixed": "steady", "sid": "${stackId}"},
@@ -994,11 +994,11 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx2.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "basic-script:app-demo"); err != nil {
+	if _, err := tx2.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "basic-script:main"); err != nil {
 		_ = tx2.Rollback()
 		t.Fatal(err)
 	}
-	if _, err := tx2.ExecContext(t.Context(), `UPDATE ops_scripts SET content=$1, sha256=$2, registry_revision=16 WHERE appid='app-demo' AND id='script-alt'`, altV2Content, altV2Digest); err != nil {
+	if _, err := tx2.ExecContext(t.Context(), `UPDATE ops_scripts SET content=$1, sha256=$2, registry_revision=16 WHERE appid='main' AND id='script-alt'`, altV2Content, altV2Digest); err != nil {
 		_ = tx2.Rollback()
 		t.Fatal(err)
 	}

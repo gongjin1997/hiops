@@ -21,7 +21,7 @@ import (
 )
 
 func (s CheckScope) Authorize(ctx context.Context, tx *sql.Tx, write bool) error {
-	if s.Actor == "" || s.Env == "" || s.App == "" {
+	if s.Actor == "" || s.Env == "" {
 		return ErrCheckDenied
 	}
 	grants := []string{perm.PermDeployStackRead}
@@ -91,7 +91,7 @@ func (b *OpsBinding) script(ctx context.Context, tx *sql.Tx, c *observe.CheckCon
 	var intact bool
 	err = tx.QueryRowContext(ctx, `SELECT script_name,type,coalesce(execute_user,''),lower(sha256),registry_revision,param_rules,
         script_status='approved' AND content ~ '[^[:space:]]' AND lower(sha256)=encode(sha256(convert_to(content,'UTF8')),'hex')
-        FROM ops_scripts WHERE appid=$1 AND id=$2 FOR SHARE`, b.App, c.ScriptID).Scan(&name, &kind, &user, &digest, &rev, &raw, &intact)
+        FROM ops_scripts WHERE appid=$1 AND id=$2 FOR SHARE`, b.Env, c.ScriptID).Scan(&name, &kind, &user, &digest, &rev, &raw, &intact)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrCheckConfig
 	}
@@ -173,8 +173,8 @@ func ActiveCheck(ctx context.Context) *OpsBinding {
 
 // ValidateDispatch runs under the dispatch transaction's project lock,
 // before any node work. Verify resolved identities, never just host labels.
-func (b *OpsBinding) ValidateDispatch(ctx context.Context, tx *sql.Tx, project, app, actor, stackID string, targets []exec.Target) error {
-	if b.Env != project || b.App != app || b.Actor != actor || b.ID != stackID || len(targets) != len(b.Members) {
+func (b *OpsBinding) ValidateDispatch(ctx context.Context, tx *sql.Tx, project, actor, stackID string, targets []exec.Target) error {
+	if b.Env != project || b.Actor != actor || b.ID != stackID || len(targets) != len(b.Members) {
 		return ErrCheckUnbound
 	}
 	cur, err := b.CheckScope.Read(ctx, tx, true)
@@ -210,11 +210,11 @@ func (b *OpsBinding) ValidateDispatch(ctx context.Context, tx *sql.Tx, project, 
 
 // PrepareDispatch is only used for stack check definitions. Put the
 // observation definition and first run in the same transaction as handoff.
-func (b *OpsBinding) PrepareDispatch(ctx context.Context, tx *sql.Tx, project, app, actor, stackID string, def observe.CheckDefinition, targets []exec.Target) error {
+func (b *OpsBinding) PrepareDispatch(ctx context.Context, tx *sql.Tx, project, actor, stackID string, def observe.CheckDefinition, targets []exec.Target) error {
 	if def.ScopeType != observe.ScopeStack || def.EnvID != project || def.ScopeID != stackID || def.Attempts != 1 {
 		return ErrCheckChanged
 	}
-	if err := b.ValidateDispatch(ctx, tx, project, app, actor, stackID, targets); err != nil {
+	if err := b.ValidateDispatch(ctx, tx, project, actor, stackID, targets); err != nil {
 		return err
 	}
 	matched := false
@@ -260,7 +260,7 @@ func (b *OpsBinding) PrepareDispatch(ctx context.Context, tx *sql.Tx, project, a
 }
 
 func (b *OpsBinding) RuntimeID(checkID string) string {
-	return "stack-" + store.TokenDigest(strings.Join([]string{b.Env, b.App, b.ID, b.Config.TemplateID, b.Config.TemplateVersion, checkID}, "\x00"))[:32]
+	return "stack-" + store.TokenDigest(strings.Join([]string{b.Env, b.ID, b.Config.TemplateID, b.Config.TemplateVersion, checkID}, "\x00"))[:32]
 }
 
 func (b *OpsBinding) Definition(c contract.StackOpsCheck) observe.CheckDefinition {

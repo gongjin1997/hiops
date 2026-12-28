@@ -45,9 +45,9 @@ func refSeed(t *testing.T, db *sql.DB) {
       SELECT 'tpl-'||lpad(i::text,3,'0'),'r','v2',true,CASE WHEN i=221 THEN 'End %_Template' ELSE 'Template '||i::text END,'[{"key":"PRIVATE_MARK"}]',
        '[{"type":"script","config":{"scriptId":"script-demo","params":{"k":"PRIVATE_MARK"}}},{"type":"script","config":{"scriptId":"script-demo"}}]',now(),now()
       FROM generate_series(1,221)i;
-    INSERT INTO deploy_template_stack_commands(id,app_id,template_id,template_version,command_name,script_id)
+    INSERT INTO deploy_template_stack_commands(id,environment_id,template_id,template_version,command_name,script_id)
       VALUES ('a','main','tpl-221','v2','PRIVATE_MARK','script-demo'),('b','main','tpl-221','v2','duplicate','script-demo');
-    INSERT INTO deploy_template_stack_checks(id,app_id,template_id,template_version,name,check_type,config)
+    INSERT INTO deploy_template_stack_checks(id,environment_id,template_id,template_version,name,check_type,config)
       VALUES ('a','main','tpl-221','v2','PRIVATE_MARK','script','{"scriptId":"script-demo","scriptArgs":{"k":"PRIVATE_MARK"}}')`)
 }
 
@@ -159,10 +159,10 @@ func TestScriptReferencesVersionsPostgres(t *testing.T) {
 	}
 	sqlSeed(t, f.db, `INSERT INTO deploy_template_versions(template_id,revision,version,live,name,parameters,steps,created_at,updated_at)
  VALUES('model','replaced','v4',false,'Replaced','[]',$1,now(),now())`, step)
-	sqlSeed(t, f.db, `INSERT INTO deploy_template_stack_commands(id,app_id,template_id,template_version,command_name,script_id) VALUES
+	sqlSeed(t, f.db, `INSERT INTO deploy_template_stack_commands(id,environment_id,template_id,template_version,command_name,script_id) VALUES
         ('c1','main','model','v3','x','script-demo'),('c2','main','model','v5','x','script-demo'),
         ('c3','main','model','absent','x','script-demo'),('c4','other','model','v1','x','script-demo'),('c5','main','model','v6','x','script-demo-2');
-    INSERT INTO deploy_template_stack_checks(id,app_id,template_id,template_version,name,check_type,config) VALUES
+    INSERT INTO deploy_template_stack_checks(id,environment_id,template_id,template_version,name,check_type,config) VALUES
         ('k1','main','model','v4','x','script','{"scriptId":"script-demo"}'),
         ('k2','main','model','v5','x','script','{"scriptId":"script-demo"}'),
         ('k3','main','model','v1','x','http','{"scriptId":"script-demo"}'),

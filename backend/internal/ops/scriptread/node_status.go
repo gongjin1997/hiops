@@ -236,8 +236,8 @@ type TargetCheck struct {
 	Nodes                map[string]ScriptNodeConfirmation
 }
 
-func CheckTargets(ctx context.Context, tx *sql.Tx, env, app, id string, hosts []string, lock bool) (TargetCheck, error) {
-	reg, _, err := (nodeQuery{env: app, script: id}).registered(ctx, tx)
+func CheckTargets(ctx context.Context, tx *sql.Tx, env, id string, hosts []string, lock bool) (TargetCheck, error) {
+	reg, _, err := (nodeQuery{env: env, script: id}).registered(ctx, tx)
 	out := TargetCheck{Name: reg.name, Status: reg.status, Digest: reg.digest}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):

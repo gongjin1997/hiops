@@ -186,8 +186,8 @@ func TestStackOpsSafeErrorsOffline(t *testing.T) {
 				ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
 					return httpx.Actor{ID: "op-1", Role: "operator"}, true
 				},
-				OpenEnvScope: func(context.Context, string) (stackops.EnvScope, error) {
-					return stackops.EnvScope{DB: db, AppID: "app-demo"}, nil
+				OpenEnvironment: func(context.Context, string) (*stackops.Service, error) {
+					return &stackops.Service{DB: db, EnvironmentID: "main"}, nil
 				},
 				GetTemplateStackOpsTx: func(context.Context, *sql.Tx, string, string, string) (contract.StackOpsConfig, error) {
 					return contract.StackOpsConfig{}, tc.getErr

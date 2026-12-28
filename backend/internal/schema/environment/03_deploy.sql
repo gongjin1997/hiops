@@ -40,7 +40,7 @@ CREATE INDEX ON deploy_template_passwords (template_id);
 -- 模板给组件准备的常用命令。
 CREATE TABLE deploy_template_stack_commands (
  id text PRIMARY KEY,
- app_id text NOT NULL,
+ environment_id text NOT NULL CHECK (environment_id<>''),
  template_id text NOT NULL,
  template_version text NOT NULL CHECK (template_version <> ''),
  command_name text NOT NULL,
@@ -52,14 +52,13 @@ CREATE TABLE deploy_template_stack_commands (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  updated_by text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- UNIQUE (app_id, template_id, template_version, command_name)
+ UNIQUE (environment_id, template_id, template_version, command_name)
 );
-CREATE INDEX ON deploy_template_stack_commands (app_id, template_id, template_version);
 
 -- 模板给组件准备的检查。
 CREATE TABLE deploy_template_stack_checks (
  id text PRIMARY KEY,
- app_id text NOT NULL,
+ environment_id text NOT NULL CHECK (environment_id<>''),
  template_id text NOT NULL,
  template_version text NOT NULL CHECK (template_version <> ''),
  name text NOT NULL,
@@ -70,9 +69,8 @@ CREATE TABLE deploy_template_stack_checks (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  updated_by text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- UNIQUE (app_id, template_id, template_version, name)
+ UNIQUE (environment_id, template_id, template_version, name)
 );
-CREATE INDEX ON deploy_template_stack_checks (app_id, template_id, template_version);
 
 -- 步骤组件：能插进模板的一组步骤。
 CREATE TABLE deploy_components (

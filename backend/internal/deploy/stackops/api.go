@@ -135,7 +135,7 @@ func (s *Service) getTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "部署模板标识不能为空")
 		return
 	}
-	scoped, err := s.OpenEnvScope(r.Context(), project)
+	scoped, err := s.open(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -146,7 +146,7 @@ func (s *Service) getTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	cfg, err := s.GetTemplateStackOpsTx(r.Context(), tx, scoped.AppID, templateID, version)
+	cfg, err := s.GetTemplateStackOpsTx(r.Context(), tx, project, templateID, version)
 	if err != nil {
 		writeTemplateStackOpsError(w, r, "get template stack ops", "读取堆栈运维配置失败，请稍后重试或联系管理员", err)
 		return
@@ -170,7 +170,7 @@ func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeLimit(w, r, &body, 2<<20) {
 		return
 	}
-	scoped, err := s.OpenEnvScope(r.Context(), project)
+	scoped, err := s.open(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -190,7 +190,7 @@ func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	saved, err := s.SaveTemplateStackOpsTx(r.Context(), tx, scoped.AppID, actor.ID,
+	saved, err := s.SaveTemplateStackOpsTx(r.Context(), tx, project, actor.ID,
 		deploy.StackOpsConfig{TemplateID: templateID, TemplateVersion: version, Commands: body.Commands, StatusChecks: body.StatusChecks}, params)
 	if err != nil {
 		writeTemplateStackOpsError(w, r, "save template stack ops", "保存堆栈运维配置失败，请稍后重试或联系管理员", err)
@@ -224,7 +224,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	scoped, err := s.OpenEnvScope(r.Context(), project)
+	scoped, err := s.open(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -235,8 +235,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	app := scoped.AppID
-	scope := s.scope(r, app, actor.ID, body.ConfirmEnvironment)
+	scope := s.scope(r, actor.ID, body.ConfirmEnvironment)
 	if err = scope.Authorize(r.Context(), tx, true); err != nil {
 		statusError(w, err)
 		return
@@ -246,5 +245,5 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		statusError(w, err)
 		return
 	}
-	s.runStackCommand(w, r, tx, scoped, actor, project, stackID, commandName, body, bound)
+	s.runStackCommand(w, r, tx, actor, commandName, body, bound)
 }

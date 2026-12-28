@@ -23,14 +23,14 @@ const maxOps = 64
 
 // SaveTemplateStackOpsTx checks and replaces the commands and status checks of
 // one template version. params are the template parameters a command may use.
-func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, actor string, cfg contract.StackOpsConfig, params []string) (contract.StackOpsConfig, error) {
+func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, env, actor string, cfg contract.StackOpsConfig, params []string) (contract.StackOpsConfig, error) {
 	if err := contract.LockModelWrites(ctx, tx); err != nil {
 		return cfg, err
 	}
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+app); err != nil {
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+env); err != nil {
 		return cfg, err
 	}
-	d := opsDraft{ctx: ctx, tx: tx, app: app, params: params}
+	d := opsDraft{ctx: ctx, tx: tx, env: env, params: params}
 	if err := d.commands(cfg.Commands); err != nil {
 		return cfg, err
 	}
@@ -41,29 +41,29 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, actor string, 
 		return cfg, err
 	}
 	for _, table := range []string{"deploy_template_stack_commands", "deploy_template_stack_checks"} {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE app_id=$1 AND template_id=$2 AND template_version=$3`, app, cfg.TemplateID, cfg.TemplateVersion); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE environment_id=$1 AND template_id=$2 AND template_version=$3`, env, cfg.TemplateID, cfg.TemplateVersion); err != nil {
 			return cfg, err
 		}
 	}
 	for _, cmd := range cfg.Commands {
 		mappings, _ := json.Marshal(cmd.ParamMappings)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO deploy_template_stack_commands
- (id,app_id,template_id,template_version,command_name,script_id,param_mappings,timeout_seconds,exec_user,created_by,updated_by)
+ (id,environment_id,template_id,template_version,command_name,script_id,param_mappings,timeout_seconds,exec_user,created_by,updated_by)
  VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$10)`,
-			cmd.ID, app, cfg.TemplateID, cfg.TemplateVersion, cmd.CommandName, cmd.ScriptID, string(mappings), cmd.TimeoutSeconds, cmd.ExecUser, actor); err != nil {
+			cmd.ID, env, cfg.TemplateID, cfg.TemplateVersion, cmd.CommandName, cmd.ScriptID, string(mappings), cmd.TimeoutSeconds, cmd.ExecUser, actor); err != nil {
 			return cfg, err
 		}
 	}
 	for _, chk := range cfg.StatusChecks {
 		config, _ := json.Marshal(chk.Config)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO deploy_template_stack_checks
- (id,app_id,template_id,template_version,name,check_type,config,timeout_seconds,created_by,updated_by)
+ (id,environment_id,template_id,template_version,name,check_type,config,timeout_seconds,created_by,updated_by)
  VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$9)`,
-			chk.ID, app, cfg.TemplateID, cfg.TemplateVersion, chk.Name, chk.CheckType, string(config), chk.TimeoutSeconds, actor); err != nil {
+			chk.ID, env, cfg.TemplateID, cfg.TemplateVersion, chk.Name, chk.CheckType, string(config), chk.TimeoutSeconds, actor); err != nil {
 			return cfg, err
 		}
 	}
-	return GetTemplateStackOpsTx(ctx, tx, app, cfg.TemplateID, cfg.TemplateVersion)
+	return GetTemplateStackOpsTx(ctx, tx, env, cfg.TemplateID, cfg.TemplateVersion)
 }
 
 // opsDraft fills in and checks the rows being saved. Every problem is reported
@@ -71,7 +71,7 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, actor string, 
 type opsDraft struct {
 	ctx    context.Context
 	tx     *sql.Tx
-	app    string
+	env    string
 	params []string
 	fe     httpx.FieldErrors
 }
@@ -209,7 +209,7 @@ func (d *opsDraft) script(field, id string) (*registeredScript, error) {
 		d.fe.Add(field, "请选择脚本仓库里的已登记脚本")
 		return nil, nil
 	}
-	s, err := readScript(d.ctx, d.tx, d.app, id)
+	s, err := readScript(d.ctx, d.tx, d.env, id)
 	if err != nil {
 		return nil, err
 	}
@@ -229,11 +229,11 @@ type registeredScript struct {
 	rules        map[string]string
 }
 
-func readScript(ctx context.Context, tx *sql.Tx, app, id string) (registeredScript, error) {
+func readScript(ctx context.Context, tx *sql.Tx, env, id string) (registeredScript, error) {
 	var s registeredScript
 	var rules []byte
 	err := tx.QueryRowContext(ctx, `SELECT coalesce(script_status,''), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
- FROM ops_scripts WHERE appid=$1 AND id=$2`, app, id).Scan(&s.status, &s.user, &rules)
+ FROM ops_scripts WHERE appid=$1 AND id=$2`, env, id).Scan(&s.status, &s.user, &rules)
 	if errors.Is(err, sql.ErrNoRows) {
 		return registeredScript{status: "missing"}, nil
 	}

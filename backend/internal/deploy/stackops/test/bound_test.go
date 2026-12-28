@@ -77,7 +77,7 @@ func setup(t *testing.T) *fixture {
     INSERT INTO node_agents(id,environment_id,name,address,token_hash)
         SELECT 'node-'||i,'main','host-'||i,'192.0.2.'||i,'fixture' FROM generate_series(1,3)i;
     INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
-        VALUES ('script-demo','app-demo','demo','shell','SYNTHETIC',encode(sha256('SYNTHETIC'::bytea),'hex'),'approved','runner','{"zone":".*"}',7);
+        VALUES ('script-demo','main','demo','shell','SYNTHETIC',encode(sha256('SYNTHETIC'::bytea),'hex'),'approved','runner','{"zone":".*"}',7);
     INSERT INTO exec_runs(id,environment_id,kind,source_ref,actor,status) VALUES ('run','main','template','tpl-demo','operator','succeeded');
     INSERT INTO exec_steps(id,run_id,step_key,executor_type,status,input_json)
         SELECT 'step','run','install','script','succeeded',jsonb_build_object('hosts',jsonb_build_array('host-1','host-2'),'scriptName','demo','scriptDigest',sha256) FROM ops_scripts;
@@ -88,7 +88,7 @@ func setup(t *testing.T) *fixture {
     INSERT INTO exec_attempts(id,target_id,step_id,run_id,attempt_no,external_ref,status,idempotency_key)
         SELECT 'attempt-'||id,id,step_id,run_id,1,external_ref,status,'attempt-'||id FROM exec_targets;
 INSERT INTO ops_jobs(id,name,app_id,run_id,status,kind,requester,deadline,parameters,fingerprint)
-SELECT 'job-'||substr(t.id,8),'bound','app-demo','run','success','runscript','execution-kernel',now(),jsonb_build_object('scriptDigest',sha256),
+SELECT 'job-'||substr(t.id,8),'bound','main','run','success','runscript','execution-kernel',now(),jsonb_build_object('scriptDigest',sha256),
         encode(sha256(convert_to('kernel:'||t.run_id||':'||t.step_id||':'||t.target_key||':attempt-'||t.id,'UTF8')),'hex') FROM exec_targets t CROSS JOIN ops_scripts;
 INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status,receipt)
  SELECT 't-'||i,'job-'||i,'node-'||i,'host-'||i,'192.0.2.'||i,'fixture','success','{"success":true}' FROM generate_series(1,3)i`)
@@ -105,8 +105,8 @@ INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,sta
 	f.svc = &stackops.Service{DB: f.db, Routes: routes, ProjectAuth: auth, EnvironmentID: "main",
 		SelectMemberSteps: api.StackOpsMemberSteps, ReadStackSharedParams: api.StackOpsSharedParams, SharedParamKeys: api.StackOpsParamKeys, GetTemplateStackOpsTx: stack.GetTemplateStackOpsTx, SaveTemplateStackOpsTx: stack.SaveTemplateStackOpsTx,
 		AuditPlatformEvent: func(context.Context, string, string, string, string) error { return nil },
-		OpenEnvScope: func(context.Context, string) (stackops.EnvScope, error) {
-			return stackops.EnvScope{DB: f.db, AppID: "app-demo", Service: f.svc}, nil
+		OpenEnvironment: func(context.Context, string) (*stackops.Service, error) {
+			return f.svc, nil
 		}, RunNodeServiceCheck: f.intercept}
 	f.svc.RegisterRoutes(f.mux)
 	rev := sampleproduct.SaveTemplate(t, f.db, demoTemplate("v1")).Revision
@@ -131,7 +131,7 @@ func (f *fixture) intercept(ctx context.Context, env, actor string, def observe.
 	for i, node := range hosts {
 		targets = append(targets, exec.Target{HostID: node, HostName: fmt.Sprintf("host-%d", i+1), Address: fmt.Sprintf("192.0.2.%d", i+1)})
 	}
-	if err = b.PrepareDispatch(ctx, tx, env, "app-demo", actor, id, def, targets); err != nil {
+	if err = b.PrepareDispatch(ctx, tx, env, actor, id, def, targets); err != nil {
 		return zero, err
 	}
 	if err = tx.Rollback(); err != nil {

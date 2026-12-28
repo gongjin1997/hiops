@@ -13,7 +13,7 @@ import (
 )
 
 // DispatchScriptTargets locks the exact nodes and checks the registered digest before queuing any work.
-func DispatchScriptTargets(ctx context.Context, tx *sql.Tx, env, app, job, scriptID string, hosts []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
+func DispatchScriptTargets(ctx context.Context, tx *sql.Tx, env, job, scriptID string, hosts []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
 	if len(hosts) == 0 {
 		return nil, BasicInvalid("请选择目标主机")
 	}
@@ -33,7 +33,7 @@ func DispatchScriptTargets(ctx context.Context, tx *sql.Tx, env, app, job, scrip
 	for i, t := range targets {
 		names[i] = t.HostName
 	}
-	check, err := checkScriptTargets(ctx, tx, env, app, scriptID, names, true)
+	check, err := checkScriptTargets(ctx, tx, env, scriptID, names, true)
 	if err != nil {
 		return nil, err
 	}

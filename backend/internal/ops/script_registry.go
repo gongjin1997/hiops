@@ -447,10 +447,10 @@ func RecordNodeScriptSyncTx(ctx context.Context, tx *sql.Tx, envID, nodeID, node
 
 // PrecheckScriptTargetsTx uses the registration selected by the operator.
 func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, env, scriptID string, hosts []string) (ScriptPrecheckResult, error) {
-	return checkScriptTargets(ctx, tx, env, env, scriptID, hosts, false)
+	return checkScriptTargets(ctx, tx, env, scriptID, hosts, false)
 }
 
-func checkScriptTargets(ctx context.Context, tx *sql.Tx, env, app, scriptID string, hosts []string, lock bool) (ScriptPrecheckResult, error) {
+func checkScriptTargets(ctx context.Context, tx *sql.Tx, env, scriptID string, hosts []string, lock bool) (ScriptPrecheckResult, error) {
 	res := ScriptPrecheckResult{Nodes: []ScriptNodeSyncStatus{}, MissingNodes: []string{}}
 	scriptID = strings.TrimSpace(scriptID)
 	if scriptID == "" {
@@ -466,7 +466,7 @@ func checkScriptTargets(ctx context.Context, tx *sql.Tx, env, app, scriptID stri
 			return res, BasicInvalid("目标主机名不能为空")
 		}
 	}
-	rec, err := scriptread.CheckTargets(ctx, tx, env, app, scriptID, names, lock)
+	rec, err := scriptread.CheckTargets(ctx, tx, env, scriptID, names, lock)
 	if err != nil {
 		return res, err
 	}

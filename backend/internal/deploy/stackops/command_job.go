@@ -56,7 +56,7 @@ func (s *Service) getStackCommandJob(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 400, "命令名称或作业编号无效")
 		return
 	}
-	env, err := s.OpenEnvScope(ctx, r.PathValue("environment"))
+	env, err := s.open(ctx, r.PathValue("environment"))
 	if err != nil {
 		statusError(w, err)
 		return
@@ -67,7 +67,7 @@ func (s *Service) getStackCommandJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	scope := s.scope(r, env.AppID, actor.ID, "")
+	scope := s.scope(r, actor.ID, "")
 	if err = scope.Authorize(ctx, tx, false); err != nil {
 		statusError(w, err)
 		return
