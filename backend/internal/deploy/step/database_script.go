@@ -2,6 +2,7 @@ package step
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -11,19 +12,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 )
-
-type Service struct {
-	contract.Service
-}
-
-func New(base contract.Service) Service {
-	return Service{Service: base}
-}
 
 // DatabaseScript is the public config of a name-based template step. Explicit
 // fields keep credentials, URI overrides and delivery-only data out of templates.
@@ -109,38 +101,13 @@ func (c DatabaseScript) CheckSource(add func(string, string)) {
 	}
 }
 
-// ExecuteDatabaseScript uses the SQL kit reader and the SQL
-// version transaction. The connection is resolved after admission, at dispatch.
-func (s Service) ExecuteDatabaseScript(ctx context.Context, db *sql.DB, c DatabaseScript) (message string, skipped bool, err error) {
-	file := c.SQLFile
-	if file == "" {
-		file = c.KittingFile
-	}
-	script := c.SQLContent
-	if file != "" {
-		data, err := s.loadSQLToolSource(ctx, file)
-		if err != nil {
-			return "", false, errors.New("无法读取本环境的 SQL 文件，请核对来源、文件和权限")
-		}
-		script = data
-	}
+// ExecuteDatabaseScript applies the same replacement and transaction rules
+// to inline text and to files already resolved by the dispatcher.
+func ExecuteDatabaseScript(ctx context.Context, db *sql.DB, c DatabaseScript, script string) (string, bool, error) {
+	file := cmp.Or(c.SQLFile, c.KittingFile)
 	for _, r := range c.Replace {
 		script = strings.ReplaceAll(script, r.Key, r.Value)
 	}
-	return applyDatabaseScript(ctx, db, file, script, c)
-}
-
-// ExecuteDatabaseScriptText executes pre-verified SQL content (such as an
-// immutable product-version SQL file) using the same replacement and versioned
-// transaction rules as ExecuteDatabaseScript.
-func (s Service) ExecuteDatabaseScriptText(ctx context.Context, db *sql.DB, file, script string, c DatabaseScript) (message string, skipped bool, err error) {
-	for _, r := range c.Replace {
-		script = strings.ReplaceAll(script, r.Key, r.Value)
-	}
-	return applyDatabaseScript(ctx, db, file, script, c)
-}
-
-func applyDatabaseScript(ctx context.Context, db *sql.DB, file, script string, c DatabaseScript) (string, bool, error) {
 	stmts := splitSQLStatements(script)
 	if len(stmts) == 0 {
 		return "", false, errors.New("SQL 脚本内容为空")

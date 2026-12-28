@@ -444,10 +444,6 @@ func (c stepContext) file(e stepErrors) (map[string]any, error) {
 		"user": in.User, "group": in.Group, "mode": in.Mode, "timeout": e.st.Policy.TimeoutSeconds}, nil
 }
 
-func validKitPath(p string) bool {
-	return strings.TrimSpace(p) == p && !strings.ContainsAny(p, "\\:\r\n\x00?#") && utf8.RuneCountInString(p) <= 512 && agentproto.ValidOperationPath("/"+p)
-}
-
 type repositoryCursor struct {
 	Scope string `json:"scope"`
 	After string `json:"after"`

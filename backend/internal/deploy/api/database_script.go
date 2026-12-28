@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"path"
-	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -62,9 +60,8 @@ func (s *Service) handleSQLFileCandidates(w http.ResponseWriter, r *http.Request
 	source.List(w, r)
 }
 
-// The baseline is the locked version, not a client declaration. Only an
-// unchanged reference on the same step of this exact version is grandfathered.
-// Copy, import and branch all introduce new references.
+// The locked version lets unchanged, valid references survive an unrelated
+// edit even if the selected file has been removed in the meantime.
 func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.Tx, scope envScope, base, req TemplateRecord) bool {
 	old := map[string]string{}
 	if base.ID == req.ID && base.Version == req.Version {
@@ -80,7 +77,7 @@ func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.
 			continue
 		}
 		ref, _ := st.Config["sqlFile"].(string)
-		if !sqlfiles.ObjectReference(ref) || ref == old[st.Key] {
+		if ref == "" {
 			continue
 		}
 		field := fmt.Sprintf("steps[%d].config.sqlFile", i)
@@ -88,6 +85,9 @@ func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.
 		if !ok {
 			httpx.FailField(w, field, "请选择本环境原生交付库中可用的 SQL 文件")
 			return false
+		}
+		if ref == old[st.Key] {
+			continue
 		}
 		keys = append(keys, key)
 		fields = append(fields, field)
@@ -100,23 +100,6 @@ func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.
 	if err != nil {
 		sqlfiles.Fail(w, err, fields[index])
 		return false
-	}
-	return true
-}
-
-// Match the encoded separators and traversal forms excluded by the
-// product-version picker without treating a literal percent as a wildcard.
-var ambiguousKitPath = regexp.MustCompile(`(?i)%(00|25|2e|2f|5c)`)
-
-func validKittingSQLPath(rel string) bool {
-	if !utf8.ValidString(rel) || !validKitPath(rel) || sqlfiles.ObjectReference(rel) || ambiguousKitPath.MatchString(rel) || strings.Contains(rel, "${") ||
-		len(path.Base(rel)) <= 4 || !strings.EqualFold(path.Ext(rel), ".sql") {
-		return false
-	}
-	for part := range strings.SplitSeq(rel, "/") {
-		if strings.TrimSpace(part) != part || strings.IndexFunc(part, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0 {
-			return false
-		}
 	}
 	return true
 }
@@ -140,7 +123,7 @@ func (s *Service) handleKittingSQL(w http.ResponseWriter, r *http.Request) {
 		invalid("versionId")
 		return
 	}
-	if len(v["relPath"]) != 1 || !validKittingSQLPath(item.RelPath) {
+	if len(v["relPath"]) != 1 || !sqlfiles.ValidKittingPath(item.RelPath) {
 		invalid("relPath")
 		return
 	}
@@ -164,12 +147,4 @@ func (s *Service) handleKittingSQL(w http.ResponseWriter, r *http.Request) {
 	default:
 		httpx.WriteJSON(w, http.StatusOK, item)
 	}
-}
-
-// ReadKittingSQL 读当前实例齐套目录里登记过的 SQL 文件。
-func ReadKittingSQL(root, rel string) (int64, string, error) {
-	if !validKittingSQLPath(rel) {
-		return 0, "", sqlfiles.ErrUnavailable
-	}
-	return sqlfiles.ReadKitting(root, rel)
 }

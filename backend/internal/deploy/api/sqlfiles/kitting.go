@@ -6,8 +6,13 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"path"
+	"regexp"
+	"strings"
+	"unicode"
 	"unicode/utf8"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/delivery/version"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/openapi"
@@ -76,11 +81,38 @@ func (s Source) VerifyKitting(ctx context.Context, item *KittingSQLFile, read Ki
 	return nil
 }
 
-// ReadKitting 返回数据库脚本步骤实际会读到的内容的大小和摘要。目录由平台配置决定，不从请求里取。
-func ReadKitting(root, rel string) (int64, string, error) {
+// Match the encoded separators and traversal forms excluded by the
+// product-version picker without treating a literal percent as a wildcard.
+var ambiguousKitPath = regexp.MustCompile(`(?i)%(00|25|2e|2f|5c)`)
+
+func ValidKittingPath(rel string) bool {
+	if !utf8.ValidString(rel) || utf8.RuneCountInString(rel) > 512 || !agentproto.ValidOperationPath("/"+rel) || strings.ContainsAny(rel, ":?#") || ambiguousKitPath.MatchString(rel) || strings.Contains(rel, "${") ||
+		len(path.Base(rel)) <= 4 || !strings.EqualFold(path.Ext(rel), ".sql") {
+		return false
+	}
+	for part := range strings.SplitSeq(rel, "/") {
+		if strings.TrimSpace(part) != part || strings.IndexFunc(part, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func LoadKitting(root, rel string) ([]byte, error) {
+	if !ValidKittingPath(rel) {
+		return nil, ErrUnavailable
+	}
 	data, err := sqlstep.ReadKitFile(root, rel, maxBytes)
-	if err != nil || len(data) == 0 || len(data) > maxBytes || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-		return 0, "", ErrUnavailable
+	if err != nil || len(data) == 0 || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		return nil, ErrUnavailable
+	}
+	return data, nil
+}
+
+func ReadKitting(root, rel string) (int64, string, error) {
+	data, err := LoadKitting(root, rel)
+	if err != nil {
+		return 0, "", err
 	}
 	sum := sha256.Sum256(data)
 	return int64(len(data)), hex.EncodeToString(sum[:]), nil

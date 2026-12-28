@@ -428,7 +428,7 @@ func TestW03VersionSQLSourcePostgres(t *testing.T) {
 	}
 
 	// Place a same-named ordinary SQL file at KitRoot/db-init/1.0.0/001_init.sql (and ordinary/ok.sql).
-	// If ANY fail-closed path ever fell back to ordinary loadSQLToolSource, leaked_rows would get a row!
+	// If ANY fail-closed path ever fell back to the ordinary kit reader, leaked_rows would get a row!
 	if err := os.MkdirAll(filepath.Join(h.KitRoot, "db-init", "1.0.0"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -559,7 +559,7 @@ func TestW03VersionSQLSourcePostgres(t *testing.T) {
 		}
 	}
 
-	// Positive 1: Ordinary non-versioned template (single stack AND run-group) using ordinary kittingFile/sqlFile succeeds!
+	// Positive 1: Ordinary non-versioned template (single stack AND run-group) using a kittingFile succeeds.
 	var ordTpl deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", stepMap{
 		"name": "ordinary-sql-tpl",

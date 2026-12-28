@@ -9,13 +9,13 @@ import (
 	"errors"
 	"strings"
 
-	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/deploy/step"
-	"hiops/internal/environment"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/objectstore"
 )
 
 // Database names are resolved from the trusted execution environment, never
@@ -156,6 +156,40 @@ LIMIT 2`, versionID, sqlFile)
 	return content, nil
 }
 
+func (s *Server) nativeSQLFiles(env string, db *sql.DB) bool {
+	target := s.activeEnvironment(env, db)
+	if target == nil {
+		return false
+	}
+	o := &target.options.Delivery
+	return target.autoBoundDelivery && o.Storage.IsNative() && o.Storage.Configured() &&
+		o.Storage.DefaultBucket == objectstore.NativeBucket && o.VersionSourceBucket == objectstore.NativeBucket &&
+		o.VersionSourceDir == ""
+}
+
+func (s *Server) databaseScriptText(ctx context.Context, req execution.DispatchRequest, cfg step.DatabaseScript) (string, error) {
+	if cfg.SQLFile == "" && cfg.KittingFile == "" {
+		return cfg.SQLContent, nil
+	}
+	env, err := s.OpenEnvironment(ctx, req.EnvID)
+	if err != nil {
+		return "", sqlfiles.ErrUnavailable
+	}
+	if cfg.KittingFile != "" {
+		data, err := sqlfiles.LoadKitting(env.options.Delivery.VersionSourceDir, cfg.KittingFile)
+		return string(data), err
+	}
+	source, err := s.resolveDatabaseScriptSource(ctx, env.DB, req.EnvID, req.RunID, req.StepKey, cfg.SQLFile)
+	if err != nil {
+		return "", err
+	}
+	if source.versionID != "" {
+		return s.loadVerifiedVersionSQL(ctx, source.versionID, cfg.SQLFile, source.expectedSHA256)
+	}
+	library := sqlfiles.Source{Env: req.EnvID, DB: env.DB, Native: s.nativeSQLFiles}
+	return library.LoadNative(ctx, cfg.SQLFile)
+}
+
 func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var f httpx.FieldErrors
 	cfg := step.ParseDatabaseScript(req.StepInput, "config", "数据库脚本", &f)
@@ -166,50 +200,16 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
-	var source contract.Service
-	var versionSQLContent string
-	var fromVersion bool
-	if cfg.SQLFile != "" || cfg.KittingFile != "" {
-		env, err := s.OpenEnvironment(ctx, req.EnvID)
-		if err != nil {
-			return execution.DispatchResult{}, errors.New("无法读取本环境的 SQL 文件来源")
-		}
-		source.DB = env.DB
-		source.KittingKitRoot = env.options.Delivery.VersionSourceDir
-		source.KittingBucket = env.options.Delivery.VersionSourceBucket
-		source.Store = env.options.Delivery.Storage
-		if objects, ok := environment.ResolveObjectStore(ctx, s.DB, s.options.Delivery.CredentialKey, req.EnvID); ok {
-			source.Store = objects
-		}
-		if cfg.SQLFile != "" {
-			resolved, rerr := s.resolveDatabaseScriptSource(ctx, env.DB, req.EnvID, req.RunID, req.StepKey, cfg.SQLFile)
-			if rerr != nil {
-				return execution.DispatchResult{}, rerr
-			}
-			if resolved.versionID != "" {
-				content, verr := s.loadVerifiedVersionSQL(ctx, resolved.versionID, cfg.SQLFile, resolved.expectedSHA256)
-				if verr != nil {
-					return execution.DispatchResult{}, verr
-				}
-				versionSQLContent = content
-				fromVersion = true
-			}
-		}
+	script, err := s.databaseScriptText(ctx, req, cfg)
+	if err != nil {
+		return execution.DispatchResult{}, err
 	}
 	db, err := c.Open(ctx)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
 	defer db.Close()
-	var (
-		result  string
-		skipped bool
-	)
-	if fromVersion {
-		result, skipped, err = step.New(source).ExecuteDatabaseScriptText(ctx, db, cfg.SQLFile, versionSQLContent, cfg)
-	} else {
-		result, skipped, err = step.New(source).ExecuteDatabaseScript(ctx, db, cfg)
-	}
+	result, skipped, err := step.ExecuteDatabaseScript(ctx, db, cfg, script)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}

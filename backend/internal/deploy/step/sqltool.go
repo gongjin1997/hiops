@@ -1,51 +1,6 @@
 package step
 
-import (
-	"context"
-	"errors"
-	"hiops/internal/deploy/sqlstep"
-	"hiops/internal/httpx"
-	"hiops/internal/recordformat"
-	"strings"
-)
-
-func (s Service) loadSQLToolSource(ctx context.Context, sqlFile string) (string, error) {
-	if sqlstep.HasParentPathSegment(sqlFile) {
-		return "", errors.New("sqlFile 路径包含非法目录跳转")
-	}
-	// 1. S3/object-store reference (s3://bucket/key, legacy scheme, or size:md5:S3File:key)
-	if strings.HasPrefix(sqlFile, "s3://") || (strings.HasPrefix(sqlFile, httpx.LegacyStoreScheme) || strings.HasPrefix(sqlFile, recordformat.V1().Reference.Object)) || strings.Contains(sqlFile, ":S3File:") {
-		if !s.Store.Configured() {
-			return "", errors.New("对象存储未配置")
-		}
-		bucket, key := s.KittingBucket, ""
-		if strings.Contains(sqlFile, ":S3File:") {
-			_, after, _ := strings.Cut(sqlFile, ":S3File:")
-			key = strings.TrimPrefix(after, "/")
-		} else {
-			trimmed := strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(sqlFile, "s3://"), httpx.LegacyStoreScheme), recordformat.V1().Reference.Object)
-			b, k, ok := strings.Cut(trimmed, "/")
-			if !ok || b == "" || k == "" {
-				return "", errors.New("对象存储 SQL 路径格式无效")
-			}
-			bucket, key = b, k
-		}
-		data, err := s.Store.GetLimited(ctx, bucket, key, 4<<20)
-		if err != nil {
-			return "", errors.New("从对象存储下载 SQL 文件失败")
-		}
-		return string(data), nil
-	}
-	// 2. Local kit mount file (strictly confined under s.kittingKitRoot via os.OpenRoot)
-	if s.KittingKitRoot != "" {
-		data, err := sqlstep.ReadKitFile(s.KittingKitRoot, sqlFile, 4<<20)
-		if err != nil {
-			return "", err
-		}
-		return string(data), nil
-	}
-	return "", errors.New("未找到可读的 SQL 文件来源")
-}
+import "strings"
 
 // splitSQLStatements splits a script on top-level semicolons. Strings, quoted
 // names, dollar-quoted blocks and comments may contain semicolons themselves.

@@ -884,7 +884,7 @@ func TestEnvironmentDeliveryFilesDoNotUseNativeForExternalStore(t *testing.T) {
 	target := testSystemEnvironments + "/main/delivery-files"
 	var view portalInput
 	identityRequest(t, router, "GET", target, nil, admin, 200, &view)
-	if view["mode"] != "external" || view["source"] != httpx.LegacyStoreTypeUpper || view["canWrite"] != false || view["entries"] != nil {
+	if view["mode"] != "external" || view["source"] != "OBJECT" || view["canWrite"] != false || view["entries"] != nil {
 		t.Fatal(view)
 	}
 	identityRequest(t, router, "GET", target+"/content?key=local.txt", nil, admin, 409, nil)

@@ -29,6 +29,7 @@ import (
 	"hiops/internal/delivery/wire"
 	"hiops/internal/delivery/workflow"
 	deployapi "hiops/internal/deploy/api"
+	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/apicall"
 	depstack "hiops/internal/deploy/stack"
 	"hiops/internal/deploy/stackops"
@@ -862,24 +863,13 @@ func (s *Server) buildHandler() http.Handler {
 		ExecutionService:    execSvc,
 		Routes:              s.routes,
 		ProjectAuth:         iamSvc.Project,
-		// Inspect only the instance already opened for this request. An
-		// explicitly injected store or mount cannot prove a native binding.
-		NativeSQLFiles: func(env string, db *sql.DB) bool {
-			target := s.activeEnvironment(env, db)
-			if target == nil {
-				return false
-			}
-			o := &target.options.Delivery
-			return target.autoBoundDelivery && o.Storage.IsNative() && o.Storage.Configured() &&
-				o.Storage.DefaultBucket == objectstore.NativeBucket && o.VersionSourceBucket == objectstore.NativeBucket &&
-				o.VersionSourceDir == ""
-		},
+		NativeSQLFiles:      s.nativeSQLFiles,
 		CheckKittingSQL: func(env string, db *sql.DB, rel string) (int64, string, error) {
 			scope := s.activeEnvironment(env, db)
 			if scope == nil {
 				return 0, "", nil
 			}
-			return deployapi.ReadKittingSQL(scope.options.Delivery.VersionSourceDir, rel)
+			return sqlfiles.ReadKitting(scope.options.Delivery.VersionSourceDir, rel)
 		},
 		OpenEnvDB: s.OpenEnvironmentDB,
 	}).RegisterRoutes(m)

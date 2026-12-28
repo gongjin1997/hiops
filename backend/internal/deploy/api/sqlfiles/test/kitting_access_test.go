@@ -73,7 +73,7 @@ func TestKittingSQLParametersPostgres(t *testing.T) {
 	for _, s := range []string{"", strings.Repeat("z", 64), "sha256:" + sha, strings.ToUpper(sha)} {
 		invalid(kitURL(h, kitID, kitPath, s), "sha256")
 	}
-	for _, rel := range []string{"", "/a.sql", "/tmp/secret-marker.sql", "db/../a.sql", "db\\a.sql", "./a.sql", "db//a.sql", "a.sql ", "db/ a.sql", "a\n.sql", "a\u202E.sql", "file.yaml", "a?.sql", "blob:S3File:x.sql", "s3://delivery/a.sql", httpx.LegacyStoreScheme + "delivery/a.sql", "%2e%2e/file.sql", "a%2Fb.sql", "a%255c.sql", strings.Repeat("x", 509) + ".sql"} {
+	for _, rel := range []string{"", "/a.sql", "/tmp/secret-marker.sql", "db/../a.sql", "db\\a.sql", "./a.sql", "db//a.sql", "a.sql ", "db/ a.sql", "a\n.sql", "a\u202E.sql", "file.yaml", "a?.sql", "blob:S3File:x.sql", "s3://delivery/a.sql", "object://delivery/a.sql", "%2e%2e/file.sql", "a%2Fb.sql", "a%255c.sql", strings.Repeat("x", 509) + ".sql"} {
 		invalid(kitURL(h, kitID, rel, sha), "relPath")
 	}
 	versionFile(t, h, kitID, kitPath, "sql", sampleBody)

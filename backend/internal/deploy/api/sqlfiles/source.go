@@ -1,12 +1,11 @@
-// Package sqlfiles exposes read-only metadata for the delivery and kit
-// SQL readers. A reference identifies a logical key, not frozen bytes.
+// Package sqlfiles checks the same SQL sources at selection and at dispatch.
+// An ordinary template refers to current bytes in its own environment.
 package sqlfiles
 
 import (
 	"context"
 	"database/sql"
 	"errors"
-	"hiops/internal/recordformat"
 	"path"
 	"strings"
 	"unicode"
@@ -16,7 +15,6 @@ import (
 
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment"
-	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/objectstore"
@@ -43,14 +41,6 @@ type Source struct {
 	Native     Native
 }
 
-// ObjectReference recognizes the dispatcher's object forms, including the
-// aliases which otherwise could reinterpret a user-provided string as a key.
-func ObjectReference(file string) bool {
-	return strings.HasPrefix(file, "s3://") || (strings.HasPrefix(file, httpx.LegacyStoreScheme) || strings.HasPrefix(file, recordformat.V1().Reference.Object)) || strings.Contains(file, ":S3File:")
-}
-
-// Relative keys must round-trip literally through loadSQLToolSource. In
-// particular its :S3File: branch takes precedence over the explicit bucket.
 func validKey(key string) bool {
 	if len(path.Base(key)) <= len(".sql") || !utf8.ValidString(key) || utf8.RuneCountInString(prefix+key) > 512 || !strings.HasSuffix(strings.ToLower(key), ".sql") ||
 		strings.ContainsAny(key, "\\:?#%@=") || strings.Contains(key, "${") || sqlstep.HasParentPathSegment(key) ||
@@ -111,18 +101,20 @@ func (s Source) checkMember(ctx context.Context, tx *sql.Tx, write bool) error {
 	return nil
 }
 
+// A native source must still be bound to this schema, without a platform or
+// environment override. Dispatch checks this in the statement reading the file.
+const nativeBinding = `EXISTS(
+ SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema()
+ ) AND NOT EXISTS (
+ SELECT FROM env_integrations WHERE scope IN ($1,'` + environment.IntegrationScopePlatform + `') AND kind='` + environment.IntegrationKindObjectStore + `' AND enabled
+ )`
+
 func (s Source) available(ctx context.Context, tx *sql.Tx) error {
 	if s.Native == nil || !s.Native(s.Env, s.DB) {
 		return ErrUnavailable
 	}
-	// Reject external overrides even if broken configuration would cause a
-	// resolver to fall back. Never read integration settings or secret data.
 	var available bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
-  SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema()
- ) AND NOT EXISTS (
-  SELECT FROM env_integrations WHERE scope IN ($1,$2) AND kind=$3 AND enabled
- )`, s.Env, environment.IntegrationScopePlatform, environment.IntegrationKindObjectStore).Scan(&available)
+	err := tx.QueryRowContext(ctx, "SELECT "+nativeBinding, s.Env).Scan(&available)
 	if err != nil {
 		return err
 	}
@@ -136,6 +128,22 @@ func (s Source) available(ctx context.Context, tx *sql.Tx) error {
 // nor saving sends the object body to the API process.
 const eligible = `CASE WHEN octet_length(contents) BETWEEN 1 AND $2
  THEN sha256=sha256(contents) AND position(decode('00','hex') in contents)=0 ELSE false END`
+
+// LoadNative reads only the environment's delivery library. An external
+// store configured after selection must never substitute a different script.
+func (s Source) LoadNative(ctx context.Context, ref string) (string, error) {
+	key, ok := Key(ref)
+	if !ok || s.DB == nil || s.Env == "" || s.Native == nil || !s.Native(s.Env, s.DB) {
+		return "", ErrUnavailable
+	}
+	var data []byte
+	err := s.DB.QueryRowContext(ctx, `SELECT contents FROM software_transfer_files
+ WHERE appid=$1 AND pathname=$3 AND `+nativeBinding+` AND `+eligible, s.Env, maxBytes, root+key).Scan(&data)
+	if err != nil || !utf8.Valid(data) {
+		return "", ErrUnavailable
+	}
+	return string(data), nil
+}
 
 // CheckWrites is called inside the existing template transaction, after the
 // model lock. A missing object, wrong environment and stale metadata are indistinguishable.

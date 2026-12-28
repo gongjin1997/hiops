@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/step"
@@ -157,8 +158,8 @@ func (st *TemplateStep) checkSQLShape(cfg map[string]any, e stepErrors) bool {
 			}
 		}
 	}
-	if path, _ := cfg["kittingFile"].(string); path != "" && !validKitPath(path) {
-		e.config("kittingFile", "齐套文件须为相对路径")
+	if path, _ := cfg["kittingFile"].(string); path != "" && !sqlfiles.ValidKittingPath(path) {
+		e.config("kittingFile", "请选择齐套目录中的相对 SQL 路径")
 		return false
 	}
 	return true

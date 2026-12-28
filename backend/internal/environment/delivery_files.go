@@ -178,10 +178,10 @@ func (s *Service) deliveryFileLocation(w http.ResponseWriter, r *http.Request, a
 	sources := []string{}
 	if scope.store.Endpoint != "" || scope.store.DefaultBucket != "" || scope.store.AccessKey != "" ||
 		scope.store.SecretKey != "" || options.VersionSourceBucket != "" {
-		sources = append(sources, httpx.LegacyStoreTypeUpper)
+		sources = append(sources, "OBJECT")
 	}
 	if options.VersionSourceDir != "" {
-		sources = append(sources, httpx.LegacyStorageTypeMountUpper)
+		sources = append(sources, "MOUNT")
 	}
 	if len(sources) != 0 {
 		scope.mode, scope.source = "external", strings.Join(sources, " / ")

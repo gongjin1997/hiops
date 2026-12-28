@@ -280,6 +280,40 @@ func TestSQLObjectMembershipWaitPostgres(t *testing.T) {
 	t.Log("evidence after model lock membership revocation 403, file removed or platform override 409, zero template or success audit changes")
 }
 
+func TestSQLDispatchSourcePostgres(t *testing.T) {
+	h := newFixture(t, "native").member
+	db := h.EnvDB()
+	s := sqlfiles.Source{DB: db, Env: h.EnvID}
+	ref := sourcePrefix + sampleKey
+	file(t, h, sampleKey, sampleBody)
+	expect := func(path, want string) {
+		t.Helper()
+		got, err := s.LoadNative(t.Context(), path)
+		if got != want || (want == "" && err != sqlfiles.ErrUnavailable) || (want != "" && err != nil) {
+			t.Fatalf("unexpected SQL read for %s, length=%d err=%v", path, len(got), err)
+		}
+	}
+	expect(ref, "")
+	s.Native = func(env string, active *sql.DB) bool { return env == h.EnvID && active == db }
+	expect(ref, sampleBody)
+	for _, path := range []string{sampleKey, "s3://else/" + sampleKey, "object://delivery/" + sampleKey,
+		"41:0:S3File:/" + sampleKey, sourcePrefix + "missing.sql", sourcePrefix + "../" + sampleKey} {
+		expect(path, "")
+	}
+	file(t, h, sampleKey, "-- changed")
+	expect(ref, "-- changed")
+	execFixture(t, db, `UPDATE software_transfer_files SET sha256=sha256('other'::bytea) WHERE appid=$1`, h.EnvID)
+	expect(ref, "")
+	for _, body := range []string{"", "select 1\x00", "\xff", strings.Repeat("x", (4<<20)+1)} {
+		file(t, h, sampleKey, body)
+		expect(ref, "")
+	}
+	file(t, h, sampleKey, sampleBody)
+	expect(ref, sampleBody)
+	execFixture(t, h.DB, `INSERT INTO env_integrations(scope,kind) VALUES('platform','object_store')`)
+	expect(ref, "")
+}
+
 func TestSQLObjectMissingBindingPostgres(t *testing.T) {
 	f := newFixture(t, "native")
 	h := f.member
@@ -311,7 +345,8 @@ func TestSQLObjectFieldsPostgres(t *testing.T) {
 		{"sqlVersion", "", "sqlVersion"}, {"sqlVersion", strings.Repeat("1", 65), "sqlVersion"},
 		{"sqlContent", "-- inline", "sqlContent"}, {"kittingFile", "other.sql", "sqlContent"},
 		{"secretExtra", "secret-marker", "connectionRef"}, {"SQLFILE", ref, "SQLFILE"},
-		{"sqlFile", httpx.LegacyStoreScheme + "delivery/" + sampleKey, "sqlFile"},
+		{"sqlFile", "object://delivery/" + sampleKey, "sqlFile"}, {"sqlFile", sampleKey, "sqlFile"},
+		{"sqlFile", "file://delivery/" + sampleKey, "sqlFile"},
 		{"sqlFile", "size:S3File:" + sampleKey, "sqlFile"}, {"sqlFile", "s3://other/" + sampleKey, "sqlFile"},
 		{"sqlFile", "s3://user:secret-marker@delivery/" + sampleKey, "sqlFile"},
 	} {
