@@ -246,30 +246,11 @@ func (m MasterData) ZoneFields(zone *MasterDataNode) map[string]any {
 	}
 }
 
+// SeedIdleMasterDataGroup runs once in the transaction that creates the environment.
 func SeedIdleMasterDataGroup(ctx context.Context, tx *sql.Tx) error {
-	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
-		SELECT 1 FROM config_master_data
-		WHERE payload->>'appId'=$1 AND payload->'sourceObj'->>'data'='free_group'
-	)`, SystemApp).Scan(&exists); err != nil || exists {
-		return err
-	}
-	group := Where(bizCatalog)
-	group.Match("appid", SystemApp)
-	group.Match("objId", "m_tenant")
-	group.Match("objName", "空闲分组")
-	existing, err := First(ctx, tx, group)
-	if err != nil {
-		return err
-	}
 	id := NewID(false)
-	if existing != nil && existing.Str("instId") != "" {
-		id = existing.Str("instId")
-	}
-	if existing == nil {
-		if err := Persist(ctx, tx, bizCatalog, Doc{"id": NewID(true), "instId": id, "objId": "m_tenant", "objName": "空闲分组", "appid": SystemApp, "type": 1, "groupType": 0}); err != nil {
-			return err
-		}
+	if err := Persist(ctx, tx, bizCatalog, Doc{"id": NewID(true), "instId": id, "objId": "m_tenant", "objName": "空闲分组", "appid": SystemApp, "type": 1, "groupType": 0}); err != nil {
+		return err
 	}
 	now := Stamp()
 	metaDoc := Doc{
@@ -294,7 +275,7 @@ func SeedIdleMasterDataGroup(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO config_master_data(id,payload) VALUES($1,$2::jsonb) ON CONFLICT (id) DO NOTHING`, id, string(raw))
+	_, err = tx.ExecContext(ctx, `INSERT INTO config_master_data(id,payload) VALUES($1,$2::jsonb)`, id, raw)
 	return err
 }
 

@@ -90,7 +90,6 @@ func BusinessErrorMessage(err error) (string, bool) {
 	}
 	return "", false
 }
-func Invalid(msg string) error { return rejected{-1, msg} }
 
 func HasText(value string) bool {
 	for _, char := range value {

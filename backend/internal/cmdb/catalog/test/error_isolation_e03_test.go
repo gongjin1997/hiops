@@ -21,7 +21,7 @@ import (
 const e03CatalogCanary = "SYNTHETIC_CATALOG_FAULT_E03"
 
 func TestBusinessErrorMessageStripsWrappedContext(t *testing.T) {
-	inner := catalog.Invalid("明确业务拒绝原因")
+	inner := catalog.NewRejected(http.StatusConflict, "明确业务拒绝原因")
 	wrapped := fmt.Errorf("pq: SELECT %s FROM /private/catalog.sql: %w", e03CatalogCanary, inner)
 	msg, ok := catalog.BusinessErrorMessage(wrapped)
 	if !ok {
