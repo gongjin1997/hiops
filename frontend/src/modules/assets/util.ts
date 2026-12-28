@@ -10,11 +10,6 @@ export function isValidIpAddress(raw: string): boolean {
   return /^[0-9a-fA-F:]+$/.test(s) && s.includes(':')
 }
 
-/** 校验 64 位小写或大写十六进制 SHA-256 摘要。 */
-export function isValidSha256(raw: string): boolean {
-  return /^[0-9a-fA-F]{64}$/.test(raw.trim())
-}
-
 /** 将字节数格式化为 GiB / MiB。 */
 export function formatMemoryBytes(bytes?: number): string {
   if (!bytes || bytes <= 0) return ''

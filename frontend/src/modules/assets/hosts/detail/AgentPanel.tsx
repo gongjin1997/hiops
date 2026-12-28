@@ -14,22 +14,21 @@ import {
   Time,
   useConfirm,
 } from '@/kit'
-import { useNavigation } from '@/lib/auth'
+import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { agentStatus, assetKeys, rotateNode, useAgentNodes, type Host } from '../../api'
 import { EnrollDrawer } from '../../sections/EnrollDrawer'
-import { hasNodeAccess } from '../../access'
 
 const P = msg.assets.hostDetail.agent
 const N = msg.assets.nodes.agents
 
 export function AgentPanel({ env, host }: { env: string; host: Host }) {
-  const nav = useNavigation(env)
+  const can = usePermissions(env)
   const confirm = useConfirm()
-  const canRead = !nav.error && hasNodeAccess(nav.data, env)
-  const canWrite = canRead && hasNodeAccess(nav.data, env, 'node.agent:write')
+  const canRead = can.has('node.agent:read')
+  const canWrite = can.has('node.agent:write')
   const nodes = useAgentNodes(env, canRead)
   const [enrolling, setEnrolling] = useState(false)
   const [rotated, setRotated] = useState<{ name: string; token: string }>()

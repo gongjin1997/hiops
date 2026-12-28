@@ -52,7 +52,7 @@ export function NameLink({
 }
 
 /** 一个行内操作；不可用时悬停说明原因。 */
-export function RowActionButton({ action: a }: { action: RowActionDef }) {
+function RowActionButton({ action: a }: { action: RowActionDef }) {
   const look = cn('px-1.5', a.danger && 'hover:bg-destructive-soft hover:text-destructive')
   if (a.to !== undefined && !a.disabled)
     return (

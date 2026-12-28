@@ -1,13 +1,7 @@
 // 资产管理纯辅助函数的单元测试。
 import { describe, expect, it } from 'vitest'
 import { statusOf } from '@/lib/status'
-import {
-  buildEnrollCommand,
-  buildEnrollTicket,
-  formatMemoryBytes,
-  isValidIpAddress,
-  isValidSha256,
-} from '../util'
+import { buildEnrollCommand, buildEnrollTicket, formatMemoryBytes, isValidIpAddress } from '../util'
 
 describe('assets/util', () => {
   it('validates IPv4 and IPv6 addresses', () => {
@@ -17,13 +11,6 @@ describe('assets/util', () => {
     expect(isValidIpAddress('256.0.0.1')).toBe(false)
     expect(isValidIpAddress('not-an-ip')).toBe(false)
     expect(isValidIpAddress('')).toBe(false)
-  })
-
-  it('validates SHA-256', () => {
-    expect(isValidSha256('a'.repeat(64))).toBe(true)
-    expect(isValidSha256('A1'.repeat(32))).toBe(true)
-    expect(isValidSha256('a'.repeat(63))).toBe(false)
-    expect(isValidSha256('z'.repeat(64))).toBe(false)
   })
 
   it('formats memory bytes and status tones', () => {

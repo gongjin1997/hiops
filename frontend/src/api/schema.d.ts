@@ -1482,11 +1482,6 @@ export interface FieldError {
   message: string;
 }
 
-export interface File {
-  path: string;
-  sha256: string;
-}
-
 export interface FileCollectRequest {
   confirmEnvironment?: string;
   directoryId?: string;
@@ -1706,6 +1701,13 @@ export interface HostDisk {
   totalBytes: number;
 }
 
+export interface HostFinding {
+  fileStatus?: "match" | "mismatch" | "missing" | "unchecked";
+  hostId: string;
+  reason?: string;
+  status: "online" | "offline" | "disabled" | "none" | "gone";
+}
+
 export interface HostInterface {
   addresses?: string[];
   name: string;
@@ -1874,6 +1876,21 @@ export interface Info {
   description?: string;
   title: string;
   version: string;
+}
+
+export interface InspectFile {
+  path: string;
+  sha256: string;
+}
+
+export interface InspectRequest {
+  file?: InspectFile;
+  hostIds: string[];
+}
+
+export interface Inspection {
+  inspectedAt: string;
+  items: HostFinding[];
 }
 
 export interface InstalledService {
@@ -2288,30 +2305,6 @@ export interface NodeEnrollmentRequest {
   name: string;
   nodeId?: string;
   replaceCredential?: boolean;
-}
-
-export interface NodeInspectionFinding {
-  assetId: string;
-  binding: string;
-  fileStatus?: "match" | "mismatch" | "missing" | "unchecked";
-  hostIp: string;
-  hostName: string;
-  nodeId?: string;
-  reason?: string;
-  status?: "ok" | "timeout" | "disabled" | "unregistered";
-}
-
-export interface NodeInspectionReport {
-  envId?: string;
-  inspectedAt?: string;
-  items?: Finding[];
-  nextCursor?: string;
-  nodeFindings?: Record<string, unknown>[];
-  nodeTotal?: number;
-  onlineNodes?: number;
-  onlineTotal?: number;
-  total?: number;
-  totalNodes?: number;
 }
 
 export interface NodeInstalledServiceOperationRequest {
@@ -3005,14 +2998,6 @@ export interface ReportArtifact {
   version: string;
 }
 
-export interface Request {
-  cursor?: string;
-  file?: File;
-  limit?: number;
-  mode?: "candidates" | "check";
-  targets?: Selection[];
-}
-
 export interface ResolutionInput {
   rationale?: string;
   stepId?: string;
@@ -3386,11 +3371,6 @@ export interface SecuritySettingsInput {
   outboundStrict?: boolean;
   sensitiveWords?: string[];
   sensitiveWordsText?: string;
-}
-
-export interface Selection {
-  assetId: string;
-  binding: string;
 }
 
 export interface Server {
@@ -4888,7 +4868,7 @@ export interface APIPaths {
     post: { operationId: "postEnvironmentsEnvironmentNodes"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/nodes/inspect": {
-    post: { operationId: "inspectNodes"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentNodesInspect"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/nodes/{node}/lifecycle": {
     get: { operationId: "getEnvironmentsEnvironmentNodesNodeLifecycle"; scope: "environment"; error: ErrorEnvelope };

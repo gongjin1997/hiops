@@ -914,13 +914,9 @@ func (s *Server) buildHandler() http.Handler {
 	configs := assets
 	configs.Tag = "config"
 	configcenter.API{API: configs, CredentialKey: s.options.Delivery.CredentialKey}.Register(m)
-	inspect.NewService(inspect.Options{
-		ControlDB:   s.DB,
-		Routes:      s.routes,
-		ProjectAuth: iamSvc.Project,
-		OpenEnvDB:   openEnvDB,
-		CheckFiles:  ops.CheckNodeFiles,
-	}).RegisterRoutes(m)
+	nodes := assets
+	nodes.Tag = "node"
+	inspect.API{API: nodes, CheckFiles: ops.CheckNodeFiles}.Register(m)
 	s.StackOpsService().RegisterRoutes(m)
 	execSvc := s.ExecutionService()
 	execSvc.RegisterRoutes(m)

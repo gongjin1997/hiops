@@ -1,68 +1,73 @@
-// 巡检（页面设计「执行节点」）：按主机巡检的结果，统计卡一行加结果卡片；登记概况在抽屉里（D54）。
+// 巡检（页面设计「巡检」）：选一批主机，看接入状态，还能核对文件。结果只在这个页面里，离开就没有了。
 import { useState } from 'react'
+import { Download, Play } from 'lucide-react'
 import { msg } from '@/i18n'
-import { Button, ForbiddenState, FormDrawer, PageLoading, Panel } from '@/kit'
-import { useMe, useNavigation } from '@/lib/auth'
+import { Button, EmptyState, Notice, Panel } from '@/kit'
 import { useRequiredEnvId } from '@/lib/env'
 import { usePageCrumbs } from '@/lib/page/meta'
-import { canInspect, canInspectHosts } from '../access'
-import { HostInspection } from '../inspection/HostInspection'
-import H from '../inspection/messages.json'
-import { Registry } from '../inspection/Registry'
-import R from '../inspection/registry.json'
-import { useRegistry } from '../inspection/useRegistry'
+import { InspectForm } from '../inspection/InspectForm'
+import { exportRun, Report } from '../inspection/Report'
+import { useInspection } from '../inspection/useInspection'
+
+const I = msg.assets.nodes.inspection
 
 export function InspectionPage() {
   const env = useRequiredEnvId()
-  usePageCrumbs([{ label: msg.assets.nodes.pages.inspection }])
-  const nav = useNavigation(env)
-  const me = useMe()
-  const user = me.data?.user
-  if (nav.isLoading || nav.isFetching || me.isLoading) return <PageLoading />
-  if (me.error || nav.error || !user?.id || !canInspect(nav.data, env))
-    return (
-      <Panel>
-        <ForbiddenState description={R.denied} />
-      </Panel>
-    )
-  // 换环境、换账号都从头开始，不把上一次的结果留在屏幕上
-  return (
-    <Inspection
-      key={JSON.stringify([env, user.id, user.subjectType])}
-      env={env}
-      actor={user.id}
-      subject={user.subjectType}
-    />
-  )
+  usePageCrumbs([{ label: I.title }])
+  return <Inspection key={env} env={env} />
 }
 
-function Inspection({ env, actor, subject }: { env: string; actor: string; subject?: string }) {
-  const nav = useNavigation(env)
-  const registry = useRegistry(env, actor, subject)
-  const [open, setOpen] = useState(false)
-  const close = () => setOpen(false)
+function Inspection({ env }: { env: string }) {
+  const [choosing, setChoosing] = useState(false)
+  const { run, start, recheck, stop } = useInspection(env)
+  const begin = (
+    <Button onClick={() => setChoosing(true)}>
+      <Play aria-hidden />
+      {run ? I.again : I.start}
+    </Button>
+  )
+  const done = run?.rows.filter((r) => r.at).length ?? 0
   return (
     <>
-      <HostInspection
-        env={env}
-        allowed={registry.hostAllowed}
-        canStart={canInspectHosts(nav.data, env)}
-        overview={
-          <Button variant="outline" onClick={() => setOpen(true)}>
-            {H.overview}
-          </Button>
-        }
-      />
-      <FormDrawer
-        open={open}
-        readOnly
-        size={720}
-        title={H.overview}
-        onClose={close}
-        onSubmit={close}
-      >
-        <Registry inspect={registry} />
-      </FormDrawer>
+      {run ? (
+        <Report
+          run={run}
+          recheck={recheck}
+          actions={
+            run.busy ? (
+              <Button variant="outline" onClick={stop}>
+                {I.stop}
+              </Button>
+            ) : (
+              <>
+                <Button variant="outline" onClick={() => exportRun(run)}>
+                  <Download aria-hidden />
+                  {msg.common.export}
+                </Button>
+                {begin}
+              </>
+            )
+          }
+          notice={
+            <div className="flex flex-col gap-2" role="status">
+              <span className="text-13 text-muted-foreground">
+                {I.progress(done, run.rows.length)}
+              </span>
+              {run.stopped && <Notice type="warning">{I.stopped}</Notice>}
+              {run.error && (
+                <Notice type="error" title={I.failed}>
+                  {run.error}
+                </Notice>
+              )}
+            </div>
+          }
+        />
+      ) : (
+        <Panel>
+          <EmptyState title={I.empty} description={I.intro} action={begin} />
+        </Panel>
+      )}
+      {choosing && <InspectForm env={env} onClose={() => setChoosing(false)} onStart={start} />}
     </>
   )
 }

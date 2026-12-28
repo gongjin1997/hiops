@@ -26,8 +26,8 @@ export interface FormEditorProps<V extends object, R> {
   initial: Partial<V>
   save: (values: V) => Promise<R>
   submitText?: React.ReactNode
-  /** 保存成功的提示 */
-  saved: string | ((result: R, values: V) => string)
+  /** 保存成功的提示；结果直接出现在页面上时不用写 */
+  saved?: string | ((result: R, values: V) => string)
   /** 保存成功、或者别人先改了时，要重新读的查询 */
   invalidate?: readonly QueryKey[]
   /** 服务端字段名和表单字段名不一样时的对照 */

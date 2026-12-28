@@ -163,17 +163,17 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
   process: { running: S, missing: E, unknown: N },
   importRow: { create: S, update: P, same: N, error: E },
   hostLifecycle: { planned: P, active: S, maintenance: W, retired: N },
-  inspectionOutcome: {
-    ok: S,
-    timeout: E,
-    unregistered: W,
+  inspection: {
+    online: S,
+    offline: E,
+    none: W,
     disabled: N,
+    gone: N,
     pending: N,
     working: P,
     failed: E,
-    missing: N,
-    unchecked: N,
   },
+  inspectionFile: { match: S, mismatch: E, missing: E, unchecked: N },
   upgrade: {
     pending: W,
     waiting: W,

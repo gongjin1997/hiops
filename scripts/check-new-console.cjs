@@ -515,45 +515,31 @@ async function checkTopology(page, topology, env) {
 }
 
 async function checkInspection(page, nodes, env) {
-  // D54：巡检（nodes/inspection）由执行节点页的工具栏进入。
+  // 巡检（nodes/inspection）由执行节点页的工具栏进入，结果只在页面里。
   await page.goto(base + nodes.href);
   await assertPage(page, nodes, env);
   const main = page.getByRole("main");
   await named(main, "button", "巡检").click();
   const href = `${nodes.href}/inspection`;
-  await assertPage(page, { ...nodes, href, menuHref: nodes.href, section: "巡检", role: "button", marker: "登记概况" }, env);
+  await assertPage(page, { ...nodes, href, menuHref: nodes.href, section: "巡检", role: "button", marker: "开始巡检" }, env);
   await main.getByText("还没有巡检结果", { exact: true }).waitFor();
-  await named(main, "button", "按主机巡检").waitFor();
-
-  // 登记概况在只读抽屉内，抽屉内读取节点心跳并核对总数和明细表。
-  await named(main, "button", "登记概况").click();
-  const drawer = named(page, "dialog", "登记概况");
-  await drawer.waitFor();
-  await drawer.getByText("还没有登记概况", { exact: true }).waitFor();
-  const res = await submit(page, named(drawer, "button", "开始巡检"), `/environments/${encodeURIComponent(env.id)}/nodes/inspect`, 200);
-  const report = await res.json();
-  assert.equal(report.envId, env.id);
-  assert.ok(Number.isFinite(Date.parse(report.inspectedAt)));
-  await drawer.getByText(/^巡检于 \d{4}-\d{2}-\d{2} /).waitFor();
-  assert.ok(Number.isInteger(report.nodeTotal) && Number.isInteger(report.onlineTotal));
-  assert.ok(report.onlineTotal >= 0 && report.nodeTotal >= report.onlineTotal);
-  await drawer.getByText(new RegExp(` ${report.nodeTotal} · .+ ${report.onlineTotal}$`)).waitFor();
-  const agents = await assertVisibleSectionTitle(drawer, "节点心跳");
-  await assertVisibleTableBody(agents, named(agents, "columnheader", "名称"), "节点心跳 列头 名称");
-  await assertVisibleTableBody(
-    agents,
-    report.nodeFindings.length
-      ? agents.locator("tbody tr").first()
-      : agents.getByText("本环境还没有登记节点。", { exact: true }),
-    "节点心跳 明细",
-  );
-  const closeBtn = named(drawer, "button", "关闭");
-  if (await closeBtn.isVisible().catch(() => false)) {
-    await closeBtn.click();
-  } else {
-    await page.keyboard.press("Escape");
+  await named(main, "button", "开始巡检").click();
+  const form = named(page, "dialog", "开始巡检");
+  await form.getByText(/^共 \d+ 台，不含已退役的$/).waitFor();
+  const count = Number((await form.getByText(/^共 \d+ 台/).innerText()).match(/\d+/)[0]);
+  if (!count) {
+    // 没有主机时说明原因，不发请求
+    await named(form, "button", "开始巡检").click();
+    await form.getByText("本环境没有可以巡检的主机", { exact: true }).waitFor();
+    await named(form, "button", "取消").click();
+    await form.waitFor({ state: "hidden" });
+    return;
   }
-  await drawer.waitFor({ state: "hidden" });
+  const res = await submit(page, named(form, "button", "开始巡检"), `/environments/${encodeURIComponent(env.id)}/nodes/inspect`, 200);
+  const report = await res.json();
+  assert.ok(Number.isFinite(Date.parse(report.inspectedAt)));
+  assert.equal(report.items.length, Math.min(count, 32));
+  await main.getByText(`已查完 ${count} / ${count} 台`, { exact: true }).waitFor();
 }
 
 // 凭据只在内存中使用。Playwright 定位失败时的调用记录可能包含 fill 值。

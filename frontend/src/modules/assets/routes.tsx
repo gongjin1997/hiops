@@ -26,7 +26,14 @@ export function Component() {
       <Route path="nodes" element={node(<NodesPage />)} />
       <Route path="nodes/agents/:id" element={node(<NodePage />)} />
       <Route path="nodes/agents/:id/:section" element={node(<NodePage />)} />
-      <Route path="nodes/inspection" element={node(<InspectionPage />)} />
+      <Route
+        path="nodes/inspection"
+        element={
+          <RequirePerm any={['node.inspect:execute']}>
+            <InspectionPage />
+          </RequirePerm>
+        }
+      />
       <Route path="topology" element={asset(<TopologyPage />)} />
       <Route path="topology/rules" element={asset(<RegionRulesPage />)} />
       <Route path="processes" element={asset(<ProcessesPage />)} />
