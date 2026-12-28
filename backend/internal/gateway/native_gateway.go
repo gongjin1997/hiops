@@ -741,17 +741,6 @@ func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, 
 		if desc == "" {
 			desc = in.Name
 		}
-		nowStr := time.Now().Format("2006-01-02 15:04:05")
-		limitMap := map[string]*int32{}
-		if in.PerMinute > 0 {
-			limitMap["MINUTES"] = new(int32(in.PerMinute))
-		}
-		if in.PerHour > 0 {
-			limitMap["HOURS"] = new(int32(in.PerHour))
-		}
-		if in.PerDay > 0 {
-			limitMap["DAYS"] = new(int32(in.PerDay))
-		}
 		if in.ID == "" {
 			if in.Revision != 0 {
 				conflictMessage = "新规则的修订须为零"
@@ -763,56 +752,26 @@ func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, 
 					return err
 				}
 			}
-			leg := LimitConfig{
-				ID: in.ID, AppID: &ruleAppID, URL: &in.Path, Method: &in.Method, Description: &desc,
-				IsLimit: &isLimit, NeedAuthorize: &in.NeedAuthorize, CreateDate: &nowStr, CreateBy: &a.ID,
-				LastUpdateBy: &a.ID, LastUpdateDate: &nowStr,
-			}
-			if strings.TrimSpace(in.AppKey) != "" {
-				leg.AppKey = &in.AppKey
-			}
-			if in.RouterID != "" {
-				leg.RouterID = &in.RouterID
-			}
-			if in.RouterURL != "" {
-				leg.RouterURL = &in.RouterURL
-			}
-			if len(limitMap) > 0 {
-				leg.Limit = &limitMap
-			}
-			if len(in.Parameters) > 0 {
-				leg.Parameters = &in.Parameters
-			}
-			if len(in.URIVariables) > 0 {
-				leg.URIVariables = &in.URIVariables
-			}
-			if len(in.AuthAppIDs) > 0 {
-				leg.AuthAppIDs = &in.AuthAppIDs
-			}
-			legRaw, _ := json.Marshal(leg)
 			_, err = tx.ExecContext(ctx, `
 INSERT INTO gateway_rules (
  id, environment_id, rule_kind, name, app_id, app_key, upstream_alias, router_id, router_url,
  method, target_url, fixed_path, query_keys, strict_query_keys, uri_variables, parameters,
  description, is_limit, per_minute, per_hour, per_day, need_authorize, auth_app_ids,
- enabled, is_default, revision, legacy_payload,
- created_by, updated_by, created_date_text, updated_date_text,tags
+ enabled, is_default, revision, created_by, updated_by, tags
 ) VALUES (
  $1,$2,'api',$3,$4,$5,$6,$7,$8,
  $9,$10,$11,$12::jsonb,$13,$14::jsonb,$15::jsonb,
  $16,$17,$18,$19,$20,$21,$22::jsonb,
- $23,$24,1,$25::jsonb,
- $26,$26,$27,$27,COALESCE($28::text[],'{}'::text[])
+ $23,$24,1,$25,$25,COALESCE($26::text[],'{}'::text[])
 )`,
 				in.ID, p, in.Name, ruleAppID, strings.TrimSpace(in.AppKey), in.Service, in.RouterID, in.RouterURL,
 				in.Method, targetURL, in.Path, string(keysJSON), strictQuery, string(uvJSON), string(paramsJSON),
 				desc, isLimit, in.PerMinute, in.PerHour, in.PerDay, in.NeedAuthorize, string(authAppsJSON),
-				in.Enabled, in.Default, legRaw, a.ID, nowStr, pq.Array(in.Tags))
+				in.Enabled, in.Default, a.ID, pq.Array(in.Tags))
 			return err
 		}
-		var priorPayload []byte
 		var curRev int
-		err = tx.QueryRowContext(ctx, `SELECT legacy_payload, revision FROM gateway_rules WHERE rule_kind='api' AND id=$1 FOR UPDATE`, in.ID).Scan(&priorPayload, &curRev)
+		err = tx.QueryRowContext(ctx, `SELECT revision FROM gateway_rules WHERE rule_kind='api' AND id=$1 FOR UPDATE`, in.ID).Scan(&curRev)
 		if errors.Is(err, sql.ErrNoRows) {
 			conflictMessage = "规则不存在或修订已变化"
 			return nil
@@ -829,33 +788,6 @@ INSERT INTO gateway_rules (
 				return err
 			}
 		}
-		var leg LimitConfig
-		_ = json.Unmarshal(priorPayload, &leg)
-		leg.ID = in.ID
-		leg.AppID = &ruleAppID
-		if strings.TrimSpace(in.AppKey) != "" {
-			leg.AppKey = &in.AppKey
-		}
-		leg.URL = &in.Path
-		leg.Method = &in.Method
-		leg.Description = &desc
-		leg.IsLimit = &isLimit
-		leg.NeedAuthorize = &in.NeedAuthorize
-		if len(limitMap) > 0 {
-			leg.Limit = &limitMap
-		}
-		if len(in.Parameters) > 0 {
-			leg.Parameters = &in.Parameters
-		}
-		if len(in.URIVariables) > 0 {
-			leg.URIVariables = &in.URIVariables
-		}
-		if len(in.AuthAppIDs) > 0 {
-			leg.AuthAppIDs = &in.AuthAppIDs
-		}
-		leg.LastUpdateBy = &a.ID
-		leg.LastUpdateDate = &nowStr
-		legRaw, _ := json.Marshal(leg)
 		return tx.QueryRowContext(ctx, `
 UPDATE gateway_rules SET
  name=$2, app_id=$3, app_key=COALESCE(NULLIF($4,''), app_key), upstream_alias=$5, router_id=$6, router_url=$7,
@@ -863,14 +795,14 @@ UPDATE gateway_rules SET
  uri_variables=$13::jsonb, parameters=$14::jsonb, description=$15, is_limit=$16,
  per_minute=$17, per_hour=$18, per_day=$19, need_authorize=$20, auth_app_ids=$21::jsonb,
  enabled=$22, is_default=$23, revision=revision+1,
- legacy_payload=$24::jsonb, updated_by=$25, updated_date_text=$26, updated_at=now(), tags=COALESCE($27::text[],tags)
+updated_by=$24, updated_at=clock_timestamp(), tags=COALESCE($25::text[],tags)
 WHERE rule_kind='api' AND id=$1
 RETURNING revision`,
 			in.ID, in.Name, ruleAppID, strings.TrimSpace(in.AppKey), in.Service, in.RouterID, in.RouterURL,
 			in.Method, targetURL, in.Path, string(keysJSON), strictQuery,
 			string(uvJSON), string(paramsJSON), desc, isLimit,
 			in.PerMinute, in.PerHour, in.PerDay, in.NeedAuthorize, string(authAppsJSON),
-			in.Enabled, in.Default, legRaw, a.ID, nowStr, pq.Array(in.Tags)).Scan(&rev)
+			in.Enabled, in.Default, a.ID, pq.Array(in.Tags)).Scan(&rev)
 	})
 	if refFields.Any() {
 		httpx.FailFields(w, refFields.List())
@@ -978,36 +910,13 @@ func (s *NativeService) updateRuleAuthAPI(w http.ResponseWriter, r *http.Request
 		httpx.ChangeHTTP(w, e)
 		return
 	}
-	var notFound bool
 	e = s.runEnvTx(ctx, tx, p, true, func(_ string) error {
-		var priorPayload []byte
-		err := tx.QueryRowContext(ctx, `SELECT legacy_payload FROM gateway_rules WHERE rule_kind='api' AND id=$1 FOR UPDATE`, id).Scan(&priorPayload)
-		if errors.Is(err, sql.ErrNoRows) {
-			notFound = true
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		var doc map[string]any
-		_ = json.Unmarshal(priorPayload, &doc)
-		if doc == nil {
-			doc = map[string]any{"id": id}
-		}
-		doc["needAuthorize"] = in.NeedAuthorize
-		doc["authAppids"] = authApps
-		doc["lastUpdateBy"] = a.ID
-		doc["lastUpdateDate"] = nowStr
-		encoded, _ := json.Marshal(doc)
-		_, err = tx.ExecContext(ctx, `
-UPDATE gateway_rules
-SET need_authorize=$2, auth_app_ids=$3::jsonb,
-    legacy_payload=$4::jsonb, updated_by=$5, updated_date_text=$6, revision=revision+1, updated_at=now()
-WHERE rule_kind='api' AND id=$1`,
-			id, in.NeedAuthorize, authAppsJSON, encoded, a.ID, nowStr)
-		return err
+		return tx.QueryRowContext(ctx, `
+ UPDATE gateway_rules
+ SET need_authorize=$2,auth_app_ids=$3::jsonb,updated_by=$4,revision=revision+1,updated_at=clock_timestamp()
+ WHERE rule_kind='api' AND id=$1 RETURNING id`, id, in.NeedAuthorize, authAppsJSON, a.ID).Scan(&id)
 	})
-	if notFound {
+	if errors.Is(e, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "接口规则不存在")
 		return
 	}

@@ -48,21 +48,16 @@ CREATE TABLE gateway_rules (
  enabled boolean NOT NULL DEFAULT true,
  is_default boolean NOT NULL DEFAULT false,
  revision integer NOT NULL DEFAULT 1,
- legacy_payload jsonb NOT NULL DEFAULT '{}',
  created_by text NOT NULL DEFAULT '',
  updated_by text NOT NULL DEFAULT '',
- created_date_text text,
- updated_date_text text,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
  tags text[] NOT NULL DEFAULT '{}'
 );
-CREATE UNIQUE INDEX ON gateway_rules (name) WHERE rule_kind = 'api' AND name <> '';
+CREATE UNIQUE INDEX ON gateway_rules (rule_kind, name) WHERE name <> '';
 CREATE INDEX ON gateway_rules (app_key) WHERE app_key <> '';
 CREATE UNIQUE INDEX ON gateway_rules (rule_kind) WHERE is_default = true;
-CREATE INDEX ON gateway_rules (rule_kind, updated_date_text DESC NULLS LAST, id);
 CREATE INDEX ON gateway_rules (router_id) WHERE router_id <> '';
-CREATE UNIQUE INDEX ON gateway_rules (name) WHERE rule_kind = 'router' AND name <> '';
 
 -- 限流计数。
 CREATE TABLE gateway_rate_counters (

@@ -265,8 +265,7 @@ func applySelectedRule(r *http.Request, tx *sql.Tx, in RuleBatchInput, sel RuleS
 	}
 	err = tx.QueryRowContext(ctx, `UPDATE gateway_rules SET need_authorize=true,
  auth_app_ids=auth_app_ids || $2::jsonb,
- legacy_payload=legacy_payload || jsonb_build_object('authAppids',auth_app_ids || $2::jsonb,'needAuthorize',true,'lastUpdateBy',$3::text,'lastUpdateDate',$4::text),
- updated_by=$3,updated_date_text=$4,revision=revision+1,updated_at=now()
- WHERE id=$1 AND rule_kind='api' AND revision=$5 RETURNING revision`, sel.ID, extra, user, now, sel.Revision).Scan(&result.Revision)
+updated_by=$3, revision=revision+1, updated_at=clock_timestamp()
+WHERE id=$1 AND rule_kind='api' AND revision=$4 RETURNING revision`, sel.ID, extra, user, sel.Revision).Scan(&result.Revision)
 	return result, err
 }

@@ -108,4 +108,12 @@ func TestNativeRuleTagsPostgres(t *testing.T) {
 		t.Fatal("unrelated state")
 	}
 
+	call("PUT", uri+"/auth", obj{"needAuthorize": true, "authAppIds": []string{"test-app", "second"}}, 200)
+	read(5, []any{})
+	var metadata bool
+	if err = env.QueryRow("SELECT created_at<=updated_at AND created_by<>'' AND updated_by<>'' AND revision=5 AND need_authorize FROM gateway_rules WHERE id=$1", id).Scan(&metadata); err != nil || !metadata {
+		t.Fatalf("rule update metadata: %t %v", metadata, err)
+	}
+	call("PUT", rules+"/missing/auth", obj{"needAuthorize": true, "authAppIds": []string{"test-app"}}, 404)
+
 }

@@ -10,27 +10,6 @@ import (
 	"unicode"
 )
 
-type LimitConfig struct {
-	ID             string                `json:"id"`
-	AppKey         *string               `json:"appKey,omitempty"`
-	AppID          *string               `json:"appid,omitempty"`
-	AuthAppIDs     *[]map[string]*string `json:"authAppids,omitempty"`
-	URL            *string               `json:"url,omitempty"`
-	Method         *string               `json:"method,omitempty"`
-	URIVariables   *map[string]any       `json:"uriVariables,omitempty"`
-	Description    *string               `json:"desc,omitempty"`
-	IsLimit        *bool                 `json:"isLimit,omitempty"`
-	Limit          *map[string]*int32    `json:"limit,omitempty"`
-	Parameters     *[]Parameter          `json:"parameters,omitempty"`
-	RouterID       *string               `json:"routerId,omitempty"`
-	RouterURL      *string               `json:"routerUrl,omitempty"`
-	CreateDate     *string               `json:"createDate,omitempty"`
-	CreateBy       *string               `json:"createBy,omitempty"`
-	LastUpdateBy   *string               `json:"lastUpdateBy,omitempty"`
-	LastUpdateDate *string               `json:"lastUpdateDate,omitempty"`
-	NeedAuthorize  *bool                 `json:"needAuthorize,omitempty"`
-}
-
 type Parameter struct {
 	Type        *string `json:"type,omitempty" label:"映射类型" desc:"参数映射类型，支持 query、header、static、mapping、config（省略时按旧版静态配置处理）" enum:"query,header,static,mapping,config"`
 	Name        *string `json:"name,omitempty" label:"参数名" desc:"旧版 mapping 的源键名，或 static/config 静态参数的目标名称"`
