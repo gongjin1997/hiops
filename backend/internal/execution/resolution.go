@@ -75,6 +75,89 @@ func (t *Target) canResolve(isolated, confirm bool) bool {
 	return !confirm && (t.Status == StatusPending || t.Status == StatusFailed && t.hasAttemptsLeft())
 }
 
+type manualPlan struct {
+	stepID              string
+	isolated            bool
+	ids                 []string
+	attempts, openSteps int
+}
+
+// planResolution 是一次人工处理能覆盖的全部目标。详情和写入使用同一套判断，提交前在锁内重算。
+func (run Run) planResolution(in ResolutionInput, confirm bool) (manualPlan, error) {
+	var p manualPlan
+	if confirm && run.Kind == KindOpsJob && isFileCollection(run) {
+		return p, httpx.Rejection("文件收集必须取得已核实的文件，不能人工确认成功")
+	}
+	if IsTerminalStatus(run.Status) || run.Status == StatusPending {
+		if confirm {
+			return p, httpx.Rejection("仅待核对或需人工处理的执行允许确认成功")
+		}
+		return p, httpx.Rejection("仅待核对或需人工处理的执行允许放弃")
+	}
+	stepID, err := in.selectedStep(run)
+	if err != nil {
+		return p, err
+	}
+	p.stepID = stepID
+	// A run isolated for internal errors can have only running targets, or
+	// no dispatched work. Never turn an unsent target into a success.
+	p.isolated = run.Status == StatusManualIntervention && stepID == "" && !run.hasUnresolvedTargets()
+	for _, st := range run.Steps {
+		if IsTerminalStatus(st.Status) || stepID != "" && stepID != st.ID {
+			continue
+		}
+		p.openSteps++
+		for _, tgt := range st.Targets {
+			if in.TargetID != "" && in.TargetID != tgt.ID {
+				continue
+			}
+			if !tgt.canResolve(p.isolated, confirm) {
+				continue
+			}
+			if confirm && hoststep.Fields(st.ExecutorType) != nil {
+				return p, httpx.Rejection("主机操作须取得对应节点回执，不能人工确认成功")
+			}
+			p.ids = append(p.ids, tgt.ID)
+			if tgt.AttemptCount > 0 && (tgt.needsResolution() || tgt.Status == StatusRunning) {
+				p.attempts++
+			}
+		}
+	}
+	if len(p.ids) == 0 {
+		return p, httpx.Rejection("未找到待核对或需人工处理的目标")
+	}
+	return p, nil
+}
+
+// ResolutionOptions 只描述整次执行当前允许的操作，权限由调用方另行检查。
+type ResolutionOptions struct {
+	CanReconcile bool `json:"canReconcile" label:"可核对回执" required:"true"`
+	CanConfirm   bool `json:"canConfirm" label:"可人工确认成功" required:"true"`
+	CanAbandon   bool `json:"canAbandon" label:"可人工确认失败" required:"true"`
+}
+
+// AvailableResolutions 不向节点发起查询，也不修改执行记录。
+func (s *Service) AvailableResolutions(run Run) ResolutionOptions {
+	if run.Status != StatusManualIntervention && run.Status != StatusUnconfirmed && !run.hasUnresolvedTargets() {
+		return ResolutionOptions{}
+	}
+	_, success := run.planResolution(ResolutionInput{}, true)
+	_, failure := run.planResolution(ResolutionInput{}, false)
+	out := ResolutionOptions{CanConfirm: success == nil, CanAbandon: failure == nil}
+	for _, st := range run.Steps {
+		for _, t := range st.Targets {
+			if t.canReconcile() {
+				if _, ok := s.Registry.Get(st.ExecutorType); ok {
+					out.CanReconcile = true
+					return out
+				}
+				break
+			}
+		}
+	}
+	return out
+}
+
 // ConfirmSucceeded records the operator's decision for the selected targets.
 func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in ResolutionInput) (Run, error) {
 	return s.resolveManually(ctx, envID, runID, in, StatusSucceeded)
@@ -102,16 +185,7 @@ func (s *Service) resolveManually(ctx context.Context, envID, runID string, in R
 		return Run{}, sql.ErrNoRows
 	}
 	confirm := status == StatusSucceeded
-	if confirm && run.Kind == KindOpsJob && isFileCollection(run) {
-		return Run{}, httpx.Rejection("文件收集必须取得已核实的文件，不能人工确认成功")
-	}
-	if IsTerminalStatus(run.Status) || run.Status == StatusPending {
-		if confirm {
-			return Run{}, httpx.Rejection("仅待核对或需人工处理的执行允许确认成功")
-		}
-		return Run{}, httpx.Rejection("仅待核对或需人工处理的执行允许放弃")
-	}
-	stepID, err := in.selectedStep(run)
+	plan, err := run.planResolution(in, confirm)
 	if err != nil {
 		return Run{}, err
 	}
@@ -128,55 +202,26 @@ func (s *Service) resolveManually(ctx context.Context, envID, runID string, in R
 	}
 	message := prefix + reason
 	now := time.Now().UTC()
-	var ids []string
-	attempts, openSteps := 0, 0
-	// A run isolated for internal errors can have only running targets, or
-	// no dispatched work. Never turn an unsent target into a success.
-	isolated := run.Status == StatusManualIntervention && stepID == "" && !run.hasUnresolvedTargets()
-	for _, st := range run.Steps {
-		if IsTerminalStatus(st.Status) || stepID != "" && stepID != st.ID {
-			continue
-		}
-		openSteps++
-		for _, tgt := range st.Targets {
-			if in.TargetID != "" && in.TargetID != tgt.ID {
-				continue
-			}
-			if !tgt.canResolve(isolated, confirm) {
-				continue
-			}
-			if confirm && hoststep.Fields(st.ExecutorType) != nil {
-				return Run{}, httpx.Rejection("主机操作须取得对应节点回执，不能人工确认成功")
-			}
-			ids = append(ids, tgt.ID)
-			if tgt.AttemptCount > 0 && (tgt.needsResolution() || tgt.Status == StatusRunning) {
-				attempts++
-			}
-		}
-	}
-	if len(ids) == 0 {
-		return Run{}, httpx.Rejection("未找到待核对或需人工处理的目标")
-	}
-	if err := writeResolutionsTx(ctx, tx, run, ids, attempts, now, status, event, message, reason, in.ActorID); err != nil {
+	if err := writeResolutionsTx(ctx, tx, run, plan.ids, plan.attempts, now, status, event, message, reason, in.ActorID); err != nil {
 		return Run{}, err
 	}
-	if isolated && !confirm {
+	if plan.isolated && !confirm {
 		// A run-level failure may have prevented even starting the first step.
 		result, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status='failed',error_message=$2,finished_at=$3,updated_at=$3
    WHERE run_id=$1 AND status IN ('pending','running','unconfirmed','manual_intervention')`, runID, message, now)
 		if err != nil {
 			return Run{}, err
 		}
-		if n, err := result.RowsAffected(); err != nil || n != int64(openSteps) {
+		if n, err := result.RowsAffected(); err != nil || n != int64(plan.openSteps) {
 			return Run{}, errors.New("未能结束全部人工处理步骤")
 		}
 	}
-	if run.Status == StatusManualIntervention && stepID == "" {
+	if run.Status == StatusManualIntervention && plan.stepID == "" {
 		if err := appendEventTx(ctx, tx, runID, envID, "", "", "run."+event, status, message, map[string]any{"actor": in.ActorID, "rationale": reason}); err != nil {
 			return Run{}, err
 		}
 	}
-	if err := s.resumeResolvedTx(ctx, tx, runID, now, ids, message); err != nil {
+	if err := s.resumeResolvedTx(ctx, tx, runID, now, plan.ids, message); err != nil {
 		return Run{}, err
 	}
 	updated, err := s.loadRunTx(ctx, tx, runID, runWithHistory)
@@ -184,7 +229,7 @@ func (s *Service) resolveManually(ctx context.Context, envID, runID string, in R
 		return Run{}, err
 	}
 	detail := map[string]any{
-		"stepId": in.StepID, "targetId": in.TargetID, "rationale": reason, countKey: len(ids),
+		"stepId": in.StepID, "targetId": in.TargetID, "rationale": reason, countKey: len(plan.ids),
 	}
 	if err := in.commitAction(ctx, tx, updated, action, detail); err != nil {
 		return Run{}, err

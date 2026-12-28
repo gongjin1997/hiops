@@ -200,7 +200,8 @@ func (s *Service) stack(w http.ResponseWriter, r *http.Request, level string) (e
 	return scope, st, true
 }
 
-func (st *StackRecord) setRun(run execution.Run) {
+func (s *Service) attachRun(st *StackRecord, run execution.Run) {
+	st.ResolutionOptions = s.ExecutionService.AvailableResolutions(run)
 	st.Run, st.Status, st.CanRetry = &run, run.Status, run.CanRetry()
 }
 
@@ -214,7 +215,7 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	st.setRun(run)
+	s.attachRun(&st, run)
 	httpx.WriteJSON(w, http.StatusOK, st)
 }
 

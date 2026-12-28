@@ -9,6 +9,7 @@ import { LogViewer } from '@/domain/Log/LogViewer'
 import { usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
 import { formatActorName, middleEllipsis } from '@/lib/format'
+import { isRunning } from '@/lib/executions/state'
 import { retryLabel, useStackActions } from './useStackActions'
 import { labelOf } from '@/lib/status'
 import G from '../groupText.json'
@@ -62,8 +63,8 @@ export function StackDetailPage() {
   const stackQuery = useStack(env, id)
   const stack = stackQuery.data
   usePageCrumbs([stack && { label: stack.name }])
-  const running = stack?.status === 'running' || stack?.status === 'pending'
-  const logsQuery = useStackLogs(env, stack?.id, running)
+  const running = isRunning(stack?.status)
+  const logsQuery = useStackLogs(env, !stackQuery.error && tab === 'execution' ? stack : undefined)
 
   const act = useStackActions(env, canExec && !stackQuery.error && stack ? [stack] : undefined)
   const [request, setRequest] = useState<{
@@ -78,19 +79,7 @@ export function StackDetailPage() {
   )
   const activeStep = steps.find((st) => st.id === selectedStepId) ?? steps[0]
   const logLines = useMemo(() => eventsToLogLines(logsQuery.data?.events ?? []), [logsQuery.data])
-  // 有待核对或需人工处理的目标时，在堆栈页直接给出核对、确认成功、确认失败（P-08）。
-  const pending =
-    steps.some(
-      (st) =>
-        st.status === 'unconfirmed' ||
-        st.status === 'manual_intervention' ||
-        (st.targets ?? []).some(
-          (t) => t.status === 'unconfirmed' || t.status === 'manual_intervention',
-        ),
-    ) ||
-    stack?.status === 'unconfirmed' ||
-    stack?.status === 'manual_intervention'
-  const settle = canExec && pending && request?.stack === stack ? request?.action : undefined
+  const settle = canExec && request?.stack === stack ? request?.action : undefined
   const paramEntries = useMemo(
     () =>
       Object.entries(stack?.parameters ?? {}).map(([key, value]) => ({
@@ -273,30 +262,32 @@ export function StackDetailPage() {
         }
         extra={
           <div className="flex flex-wrap items-center gap-2">
-            {canExec && pending && (
-              <>
-                <Button
-                  variant="outline"
-                  loading={act.isPending}
-                  onClick={() => act.mutate({ id: stack.id, action: 'reconcile' })}
-                >
-                  {S.reconcile}
-                </Button>
-                <Button
-                  variant="outline"
-                  loading={act.isPending}
-                  onClick={() => setRequest({ stack, action: 'confirm-succeeded' })}
-                >
-                  {S.confirmSucceeded}
-                </Button>
-                <Button
-                  variant="destructive-outline"
-                  loading={act.isPending}
-                  onClick={() => setRequest({ stack, action: 'abandon' })}
-                >
-                  {S.confirmFailed}
-                </Button>
-              </>
+            {canExec && stack.canReconcile && (
+              <Button
+                variant="outline"
+                loading={act.isPending}
+                onClick={() => act.mutate({ id: stack.id, action: 'reconcile' })}
+              >
+                {S.reconcile}
+              </Button>
+            )}
+            {canExec && stack.canConfirm && (
+              <Button
+                variant="outline"
+                loading={act.isPending}
+                onClick={() => setRequest({ stack, action: 'confirm-succeeded' })}
+              >
+                {S.confirmSucceeded}
+              </Button>
+            )}
+            {canExec && stack.canAbandon && (
+              <Button
+                variant="destructive-outline"
+                loading={act.isPending}
+                onClick={() => setRequest({ stack, action: 'abandon' })}
+              >
+                {S.confirmFailed}
+              </Button>
             )}
             {canExec && stack.canRetry && (
               <Button loading={act.isPending} onClick={() => act.retry(stack)}>
@@ -356,7 +347,11 @@ export function StackDetailPage() {
               </>
             )}
             <SectionTitle>{D.logsTitle}</SectionTitle>
-            {logLines.length === 0 ? (
+            {logsQuery.error ? (
+              <ErrorState error={logsQuery.error} onRetry={() => void logsQuery.refetch()} />
+            ) : logsQuery.isLoading ? (
+              <Loading />
+            ) : logLines.length === 0 ? (
               <EmptyState title={D.noLogs} />
             ) : (
               <LogViewer

@@ -158,6 +158,41 @@ func TestResolutionAtomicPostgres(t *testing.T) {
 	}
 }
 
+func TestAvailableResolutions(t *testing.T) {
+	s := execution.NewService(execution.Options{})
+	s.Registry.MustRegister(&customProbeExecutor{typ: "admissionProbe"})
+	const review = execution.StatusUnconfirmed
+	const isolated = execution.StatusManualIntervention
+	const failed = execution.StatusFailed
+	const running = execution.StatusRunning
+	const pending = execution.StatusPending
+	step := func(kind, status, ref string) execution.Step {
+		return execution.Step{ExecutorType: kind, Status: status, Targets: []execution.Target{{ID: "one", Status: status, ExternalRef: ref, AttemptCount: 1, MaxAttempts: 1}}}
+	}
+	probe := step("admissionProbe", review, "receipt")
+	manual := execution.ResolutionOptions{CanConfirm: true, CanAbandon: true}
+	all := execution.ResolutionOptions{CanReconcile: true, CanConfirm: true, CanAbandon: true}
+	for _, tc := range []struct {
+		name, status string
+		steps        []execution.Step
+		want         execution.ResolutionOptions
+	}{
+		{"queryable", review, []execution.Step{probe}, all},
+		{"no reference", review, []execution.Step{step("admissionProbe", review, "")}, manual},
+		{"unregistered", review, []execution.Step{step("unknown", review, "ref")}, manual},
+		{"mixed receipt requirements", review, []execution.Step{probe, step("copyFile", review, "")}, execution.ResolutionOptions{CanReconcile: true, CanAbandon: true}},
+		{"isolated unsent", isolated, []execution.Step{step("admissionProbe", pending, "")}, execution.ResolutionOptions{CanAbandon: true}},
+		{"exhausted", isolated, []execution.Step{step("admissionProbe", failed, "")}, execution.ResolutionOptions{}},
+		{"ordinary execution", running, []execution.Step{step("admissionProbe", running, "ref")}, execution.ResolutionOptions{}},
+		{"terminal with unresolved receipt", failed, []execution.Step{probe}, execution.ResolutionOptions{CanReconcile: true}},
+	} {
+		run := execution.Run{Status: tc.status, Kind: execution.KindTemplate, Steps: tc.steps}
+		if got := s.AvailableResolutions(run); got != tc.want {
+			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestResolutionIsolatedRunPostgres(t *testing.T) {
 	for _, action := range []string{"abandon", "confirm", "not dispatched"} {
 		t.Run(action, func(t *testing.T) {
@@ -179,6 +214,14 @@ func TestResolutionIsolatedRunPostgres(t *testing.T) {
 				run = advanceProbe(t, s, run)
 			}
 			retrySQL(t, s, "UPDATE exec_runs SET status='manual_intervention',error_count=5,manual_reason='internal failure' WHERE id=$1", run.ID)
+			current, err := s.GetRun(ctx, run.EnvID, run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dispatched := action != "not dispatched"
+			if options := s.AvailableResolutions(current); !options.CanAbandon || options.CanConfirm != dispatched || options.CanReconcile != dispatched {
+				t.Fatalf("isolated run: %+v", options)
+			}
 			if _, err := s.ConfirmSucceeded(ctx, run.EnvID, run.ID, execution.ResolutionInput{StepID: run.Steps[1].ID}); err == nil {
 				t.Fatal("accepted a decision for an unsent target")
 			}

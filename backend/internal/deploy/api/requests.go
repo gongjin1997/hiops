@@ -134,6 +134,7 @@ type StackListItem struct {
 // StackRecord 是建栈、操作和详情使用的完整堆栈。
 type StackRecord struct {
 	StackInfo
+	execution.ResolutionOptions
 	SourceVersionID string            `json:"sourceVersionId,omitempty"`
 	Members         []StackMember     `json:"members,omitempty"`
 	Parameters      map[string]string `json:"parameters,omitempty"`

@@ -140,6 +140,6 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 			run = fresh
 		}
 	}
-	st.setRun(run)
+	s.attachRun(&st, run)
 	httpx.WriteJSON(w, http.StatusOK, st)
 }

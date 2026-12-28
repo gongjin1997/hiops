@@ -156,9 +156,10 @@ func TestStackListActionSummaryPostgres(t *testing.T) {
 	t.Logf("8 stacks, 7 execution histories: %d bytes", len(raw))
 	var page struct {
 		Items []struct {
-			ID, Status               string
-			CanRetry                 *bool
-			Run, Parameters, Members json.RawMessage
+			ID, Status                           string
+			CanRetry                             *bool
+			CanReconcile, CanAbandon, CanConfirm *bool
+			Run, Parameters, Members             json.RawMessage
 		}
 	}
 	if err := json.Unmarshal(raw, &page); err != nil || len(page.Items) != 8 {
@@ -166,7 +167,7 @@ func TestStackListActionSummaryPostgres(t *testing.T) {
 	}
 	for _, row := range page.Items {
 		want := row.ID == "failed" || row.ID == "cancelled" || row.ID == "warning" || row.ID == "manual"
-		if row.Run != nil || row.Parameters != nil || row.Members != nil {
+		if row.Run != nil || row.Parameters != nil || row.Members != nil || row.CanReconcile != nil || row.CanAbandon != nil || row.CanConfirm != nil {
 			t.Errorf("%s: list projected execution detail or parameters", row.ID)
 		}
 		var detail struct{ CanRetry *bool }
@@ -178,10 +179,26 @@ func TestStackListActionSummaryPostgres(t *testing.T) {
 			t.Errorf("%s retry eligibility, want %t", row.ID, want)
 		}
 	}
+	writeFixture(t, env, `UPDATE exec_targets SET status='pending',attempt_count=0 WHERE run_id='manual'`)
+	var unsent api.StackRecord
+	dataPending := invokeAPI(t, mux, "GET", "deploy/stacks/manual", nil, 200)
+	if err := json.Unmarshal(dataPending, &unsent); err != nil || !unsent.CanRetry || unsent.CanReconcile || unsent.CanConfirm || !unsent.CanAbandon {
+		t.Fatalf("unsent target: retry=%v, actions=%+v, err=%v", unsent.CanRetry, unsent.ResolutionOptions, err)
+	}
 	writeFixture(t, env, `UPDATE exec_targets SET status='manual_intervention' WHERE run_id='manual'`)
 	var one struct{ Items []struct{ CanRetry bool } }
 	data := invokeAPI(t, mux, "GET", "deploy/stacks?status=manual_intervention", nil, 200)
 	if json.Unmarshal(data, &one) != nil || len(one.Items) != 1 || one.Items[0].CanRetry {
 		t.Fatal("unresolved manual target must prevent retry")
+	}
+	for _, executor := range []string{"script", "copyFile"} {
+		if executor == "copyFile" {
+			writeFixture(t, env, `UPDATE exec_steps SET executor_type='copyFile' WHERE run_id='manual'`)
+		}
+		var manual api.StackRecord
+		raw := invokeAPI(t, mux, "GET", "deploy/stacks/manual", nil, 200)
+		if err := json.Unmarshal(raw, &manual); err != nil || manual.CanRetry || manual.CanReconcile || !manual.CanAbandon || manual.CanConfirm != (executor == "script") {
+			t.Fatalf("%s: invalid manual actions %+v, error %v", executor, manual.ResolutionOptions, err)
+		}
 	}
 }

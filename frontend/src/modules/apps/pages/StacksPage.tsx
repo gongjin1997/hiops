@@ -10,6 +10,7 @@ import { formatActorName } from '@/lib/format'
 import { useCursorPager, useListState } from '@/lib/list'
 import { retryLabel, useStackActions } from './useStackActions'
 import { enc } from '@/lib/request/client'
+import { isRunning } from '@/lib/executions/state'
 import { useStacks } from '../api'
 import { BindingSummary } from '../versions/Bindings'
 import { deployHref } from '../versions/requests'
@@ -71,7 +72,7 @@ export function StacksPage() {
                   onClick: () => act.retry(r),
                 }
               : false,
-            canExec && (r.status === 'running' || r.status === 'pending')
+            canExec && isRunning(r.status)
               ? {
                   key: 'cancel',
                   disabled: act.isPending || stacks.isError,

@@ -104,6 +104,10 @@ func (in ResolutionInput) lockResolutionTx(ctx context.Context, tx *sql.Tx, envI
 	return nil
 }
 
+func (t *Target) canReconcile() bool {
+	return t.ExternalRef != "" && (t.needsResolution() || t.Status == StatusRunning)
+}
+
 // ReconcileTarget queries the live external state for unconfirmed/manual_intervention targets
 // and writes back any terminal state found (action 1 of 3 audited manual actions).
 func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in ResolutionInput) (Run, error) {
@@ -134,10 +138,7 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 			if in.TargetID != "" && tgt.ID != in.TargetID {
 				continue
 			}
-			if tgt.Status != StatusUnconfirmed && tgt.Status != StatusManualIntervention && tgt.Status != StatusRunning {
-				continue
-			}
-			if tgt.ExternalRef == "" {
+			if !tgt.canReconcile() {
 				continue
 			}
 			qRes, qErr := exec.Query(ctx, QueryRequest{

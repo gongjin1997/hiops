@@ -3977,6 +3977,9 @@ export interface StackParameterPreviewRequest {
 }
 
 export interface StackRecord {
+  canAbandon: boolean;
+  canConfirm: boolean;
+  canReconcile: boolean;
   canRetry: boolean;
   createdAt: string;
   createdBy?: string;

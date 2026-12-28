@@ -286,7 +286,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 	if fresh, err := s.ExecutionService.GetRun(ctx, scope.env, run.ID); err == nil {
 		run = fresh
 	}
-	st.setRun(run)
+	s.attachRun(&st, run)
 	httpx.WriteJSON(w, 202, st)
 }
 

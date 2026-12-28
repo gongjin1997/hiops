@@ -10,6 +10,7 @@ import { msg } from '@/i18n'
 import { ConfirmProvider } from '@/kit'
 import { GroupDiagram } from '../../sections/GroupDiagram'
 import { StackDetailPage } from '../StackDetailPage'
+import { appsKeys } from '../../api'
 
 const S = msg.apps.stacks
 
@@ -19,7 +20,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mount(status: string, targetStatus: string, canRetry = false) {
+function mount(
+  status: string,
+  targetStatus: string,
+  options: {
+    canRetry?: boolean
+    canReconcile?: boolean
+    canConfirm?: boolean
+    canAbandon?: boolean
+  } = {},
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
@@ -39,7 +49,11 @@ function mount(status: string, targetStatus: string, canRetry = false) {
     templateVersion: '1.0.0',
     serviceName: 'redis',
     status,
-    canRetry,
+    canRetry: false,
+    canReconcile: false,
+    canConfirm: false,
+    canAbandon: false,
+    ...options,
     executionRunId: 'run-1',
     createdBy: 'u1',
     createdAt: '2026-12-20T08:00:00Z',
@@ -68,6 +82,20 @@ function mount(status: string, targetStatus: string, canRetry = false) {
       ],
     },
   }
+  const logs = vi.fn(() =>
+    Response.json({
+      stackId: stack.id,
+      executionRunId: stack.executionRunId,
+      events: [
+        {
+          seq: 1,
+          eventType: 'run.status',
+          status: stack.status,
+          message: '最新状态 ' + stack.status,
+        },
+      ],
+    }),
+  )
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const path = new URL(url, 'http://local').pathname
     if (init?.method === 'POST') {
@@ -75,7 +103,7 @@ function mount(status: string, targetStatus: string, canRetry = false) {
       return Response.json(stack)
     }
     if (path.endsWith('/deploy/stacks/stk-1')) return Response.json(stack)
-    return Response.json({ stackId: 'stk-1', executionRunId: 'run-1', events: [] })
+    return logs()
   })
   const router = createMemoryRouter(
     [{ path: '/console/env/:env/apps/stacks/:id', element: <StackDetailPage /> }],
@@ -92,11 +120,16 @@ function mount(status: string, targetStatus: string, canRetry = false) {
       </QueryClientProvider>
     </TestShell>,
   )
-  return posts
+  return { posts, client, stack, logs }
 }
 
 it('待核对的堆栈直接给出核对、确认成功、确认失败，确认理由选填（P-08）', async () => {
-  const posts = mount('unconfirmed', 'unconfirmed')
+  const { posts } = mount('unconfirmed', 'unconfirmed', {
+    canConfirm: true,
+    canAbandon: true,
+    canReconcile: true,
+  })
+  await screen.findByRole('button', { name: S.confirmSucceeded })
   fireEvent.click(await screen.findByRole('button', { name: S.reconcile }))
   await waitFor(() =>
     expect(posts.map((p) => p.path)).toEqual([
@@ -113,13 +146,41 @@ it('待核对的堆栈直接给出核对、确认成功、确认失败，确认�
 })
 
 it('失败堆栈还有待核对目标时不提供整栈重试', async () => {
-  mount('failed', 'unconfirmed')
+  mount('failed', 'unconfirmed', { canReconcile: true })
   await screen.findByRole('button', { name: S.reconcile })
   expect(screen.queryByRole('button', { name: S.retry })).toBeNull()
+  expect(screen.queryByRole('button', { name: S.confirmSucceeded })).toBeNull()
+  expect(screen.queryByRole('button', { name: S.confirmFailed })).toBeNull()
+})
+
+it('未下发的任务可以放弃，不允许假设成功或核对不存在的回执', async () => {
+  mount('manual_intervention', 'pending', { canAbandon: true })
+  await screen.findByRole('button', { name: S.confirmFailed })
+  expect(screen.queryByRole('button', { name: S.confirmSucceeded })).toBeNull()
+  expect(screen.queryByRole('button', { name: S.reconcile })).toBeNull()
+})
+
+it('待核对任务结束会关闭旧确认并取回最后的执行日志', async () => {
+  const { client, stack, logs, posts } = mount('unconfirmed', 'unconfirmed', { canConfirm: true })
+  await screen.findByText(/最新状态 unconfirmed/)
+  fireEvent.click(screen.getByRole('button', { name: S.confirmSucceeded }))
+  await screen.findByRole('dialog')
+  stack.status =
+    stack.run.status =
+    stack.run.steps[0].status =
+    stack.run.steps[0].targets[0].status =
+      'succeeded'
+  stack.canConfirm = false
+  await client.invalidateQueries({ queryKey: appsKeys.stack('lab', stack.id) })
+  await screen.findByText(/最新状态 succeeded/)
+  expect(screen.queryByText(/最新状态 unconfirmed/)).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(logs).toHaveBeenCalledTimes(2)
+  expect(posts).toEqual([])
 })
 
 it('需要人工处理的堆栈按服务端判断开放重试', async () => {
-  const posts = mount('manual_intervention', 'failed', true)
+  const { posts } = mount('manual_intervention', 'failed', { canRetry: true })
   fireEvent.click(await screen.findByRole('button', { name: S.retry }))
   await waitFor(() =>
     expect(posts).toEqual([
@@ -129,7 +190,7 @@ it('需要人工处理的堆栈按服务端判断开放重试', async () => {
 })
 
 it('带警告完成的堆栈可以重新执行带警告的步骤（P-07）', async () => {
-  mount('succeeded_with_warnings', 'succeeded_with_warnings', true)
+  mount('succeeded_with_warnings', 'succeeded_with_warnings', { canRetry: true })
   expect(await screen.findByRole('button', { name: S.retryWarned })).toBeTruthy()
   expect(screen.queryByRole('button', { name: S.confirmSucceeded })).toBeNull()
 })

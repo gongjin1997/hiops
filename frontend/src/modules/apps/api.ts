@@ -26,6 +26,7 @@ import type {
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
+import { detailInterval, listInterval } from '@/lib/executions/state'
 import type { Draft } from './versions/requests'
 import type { RawRunEvent } from './util'
 
@@ -205,26 +206,32 @@ export const useStacks = (
   useQuery({
     queryKey: [...appsKeys.stacks(env), query],
     queryFn: ({ signal }) => api.get<StackPage>(envApi(env, '/deploy/stacks'), { query, signal }),
+    staleTime: 0,
+    refetchInterval: (q) => !q.state.error && listInterval(q.state.data?.items),
   })
 
 export const useStack = (env: string, id: string | undefined) =>
   useQuery({
     queryKey: appsKeys.stack(env, id ?? ''),
-    queryFn: () => api.get<StackRecord>(envApi(env, `/deploy/stacks/${enc(id ?? '')}`)),
+    queryFn: ({ signal }) =>
+      api.get<StackRecord>(envApi(env, `/deploy/stacks/${enc(id ?? '')}`), { signal }),
     enabled: !!id,
-    refetchInterval: (q) =>
-      q.state.data?.status === 'running' || q.state.data?.status === 'pending' ? 3_000 : false,
+    staleTime: 0,
+    refetchInterval: (q) => !q.state.error && detailInterval(q.state.data?.status),
   })
 
-export const useStackLogs = (env: string, id: string | undefined, running: boolean) =>
+export const useStackLogs = (env: string, stack?: StackRecord) =>
   useQuery({
-    queryKey: appsKeys.stackLogs(env, id ?? ''),
-    queryFn: () =>
+    // 状态和执行标识变化时重新取日志，避免最后一条回执落在轮询停止之后。
+    queryKey: [...appsKeys.stackLogs(env, stack?.id ?? ''), stack?.executionRunId, stack?.status],
+    queryFn: ({ signal }) =>
       api.get<{ stackId: string; executionRunId: string; events: RawRunEvent[] }>(
-        envApi(env, `/deploy/stacks/${enc(id ?? '')}/logs`),
+        envApi(env, `/deploy/stacks/${enc(stack?.id ?? '')}/logs`),
+        { signal },
       ),
-    enabled: !!id,
-    refetchInterval: running ? 3_000 : false,
+    enabled: !!stack,
+    staleTime: 0,
+    refetchInterval: (q) => !q.state.error && detailInterval(stack?.status),
   })
 
 export const createStack = (env: string, body: DeployStackCreateRequest, idempotencyKey: string) =>
