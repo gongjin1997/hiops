@@ -90,15 +90,10 @@ export function Overview({
                 kind={nodeKind}
                 to={envHref(env, `assets/topology?node=${encodeURIComponent(host.topologyNodeId)}`)}
               >
-                {host.topologyNodeName || host.businessGroup}
+                {host.topologyNodeName}
               </KindName>
-            ) : (
-              host.businessGroup
-            ),
-            hint:
-              !host.topologyNodeId && host.businessGroup
-                ? msg.assets.hosts.looseNode
-                : sourceOf(host, 'topology_node'),
+            ) : undefined,
+            hint: sourceOf(host, 'topology_node'),
           },
           {
             label: O.region,

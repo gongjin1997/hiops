@@ -44,14 +44,6 @@ const masterKinds: Record<MasterLevel, Kind> = {
 }
 export const masterKind = (type: string | undefined): Kind => masterKinds[masterLevel(type)]
 
-/** 早先有的地方存的是节点名称：没有重名时换成编号，对不上的原样返回。 */
-export function topologyValue(rows: TopologyNode[] | undefined, ref: string | undefined) {
-  if (!ref) return undefined
-  if (rows?.some((n) => n.id === ref)) return ref
-  const named = (rows ?? []).filter((n) => n.name === ref)
-  return named.length === 1 ? named[0].id : ref
-}
-
 /** 每个业务节点从最上层写起的路径。上级缺失或成环时到断开的地方为止。 */
 export function topologyPlaces(rows: TopologyNode[] | undefined): Place[] {
   const byId = new Map((rows ?? []).map((n) => [n.id, n]))

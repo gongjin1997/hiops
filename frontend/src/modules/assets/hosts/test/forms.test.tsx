@@ -87,10 +87,13 @@ it('添加主机：名称和地址先在页面上核对，服务端的报错对�
   expect(document.body.innerHTML).not.toContain(secret)
   answer('POST /hosts', host)
   type('hostName', 'test_02')
+  fireEvent.mouseDown(dialog().getByRole('combobox', { name: H.form.business }))
+  fireEvent.click(await screen.findByRole('option', { name: 'Beta业务' }))
   submit(H.add)
   await closed()
   expect(writes().at(-1)!.body).toEqual({
     hostName: 'test_02',
+    topologyNodeId: 'b',
     address: '192.0.2.25',
     lifecycleStatus: 'active',
     labels: { env: 'prod', role: 'web' },

@@ -35,8 +35,6 @@ type HostAssetView struct {
 	SecurityZoneName string            `json:"securityZoneName,omitempty" label:"安全域名称" desc:"所属安全域展示名称"`
 	TopologyNodeID   string            `json:"topologyNodeId,omitempty" label:"业务节点编号" desc:"主机挂在业务拓扑的哪个节点上，对应不到节点时为空"`
 	TopologyNodeName string            `json:"topologyNodeName,omitempty" label:"业务节点名称" desc:"业务拓扑节点的当前名称"`
-	BusinessGroup    string            `json:"businessGroup,omitempty" label:"业务节点" desc:"业务节点名称；对应不到节点时是登记时写的文字"`
-	TopologyNode     string            `json:"topologyNode,omitempty" label:"拓扑节点" desc:"兼容字段，主机上存的业务节点标识原文"`
 	Description      string            `json:"description,omitempty" label:"说明" desc:"主机用途或备注"`
 	Labels           map[string]string `json:"labels,omitempty" label:"标签" desc:"自定义键值标签"`
 	OSInfo           string            `json:"osInfo,omitempty" label:"系统版本" desc:"采集到的操作系统版本信息"`
@@ -160,8 +158,7 @@ func (f facts) view(host catalog.Doc) HostAssetView {
 		RegionID:     host.Str("region_id"), RegionCode: host.Str("region_code"), RegionName: host.Str("region_name"),
 		SecurityZoneID:   cmp.Or(host.Str("security_area_id"), host.Str("group_id"), host.Str("security_area")),
 		SecurityZoneName: host.Str("group_name"),
-		BusinessGroup:    host.Str("business_group"), TopologyNode: host.Str("topology_node"),
-		Description: host.Str("description"), Labels: hostLabels(host),
+		Description:      host.Str("description"), Labels: hostLabels(host),
 		OSInfo: host.Str("os_info"), Arch: host.Str("uname"),
 		CPU: catalog.HostInt64(host["cpu"]), MemoryBytes: catalog.HostInt64(host["memory_size"]), DiskBytes: catalog.HostInt64(host["disk_size"]),
 		NativeAssetID: host.Str("native_asset_id"),
@@ -192,7 +189,6 @@ func (f facts) view(host catalog.Doc) HostAssetView {
 	}
 	if node, ok := f.topology.Of(host); ok {
 		v.TopologyNodeID, v.TopologyNodeName = node.ID, node.Name
-		v.BusinessGroup = cmp.Or(v.BusinessGroup, node.Name)
 	}
 	v.ActiveRequest = f.usage[id]
 	if v.ActiveRequest == nil && v.NativeAssetID != "" {

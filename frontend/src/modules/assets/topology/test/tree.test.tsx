@@ -116,15 +116,18 @@ it('读不到时可以重试；选中的节点不存在时说明，不悄悄换�
   expect(await screen.findByText('host-one')).toBeTruthy()
 })
 
-it('有主机写的节点对不上时提示，并算进“未归入”', async () => {
+it('拓扑分页没读到主机归属时，不把它误算成未归入', async () => {
   mountTree('hosts', READ, {
     '/hosts': list([
       ...hosts,
-      { ...hosts[2], id: 'odd', hostName: 'host-odd', businessGroup: 'X' },
+      { ...hosts[2], id: 'odd', hostName: 'host-odd', topologyNodeId: 'missing' },
     ]),
   })
-  expect(await screen.findByText(M.ambiguous)).toBeTruthy()
-  expect(item(H.unassigned).textContent).toContain('2')
+  await seen('模块')
+  expect(item(H.unassigned).textContent).toContain('1')
+  fireEvent.click(item(H.unassigned))
+  await screen.findByText('host-free')
+  expect(screen.queryByText('host-odd')).toBeNull()
 })
 
 it('没有基础数据的查看权限时说明原因，也不去请求', async () => {

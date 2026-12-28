@@ -35,7 +35,6 @@ const hostFields = {
   lifecycleStatus: M.lifecycle,
   regionId: M.region,
   securityZoneId: M.zone,
-  businessGroup: M.group,
   topologyNodeId: M.group,
   labels: M.labels,
   description: M.description,

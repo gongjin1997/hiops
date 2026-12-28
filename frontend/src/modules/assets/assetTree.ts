@@ -177,9 +177,7 @@ export function assetTree(
       if (item === null) conflict = true
     }
     if (kind === 'business') {
-      // 归在哪个节点由服务端定；只写了名称又对不上的，算未归入并提示
       if (host.topologyNodeId) attach(ids.get(host.topologyNodeId))
-      else if (host.businessGroup) conflict = true
     } else {
       if (host.enterpriseId) attach(ids.get(host.enterpriseId))
       attach(host.regionId ? ids.get(host.regionId) : regions.get(host.regionName))
@@ -188,7 +186,7 @@ export function assetTree(
     // 缺少可见节点并不表示主机未归入任何分组。
     const hasReference =
       kind === 'business'
-        ? host.topologyNodeId || host.businessGroup
+        ? host.topologyNodeId
         : host.enterpriseId ||
           host.regionId ||
           host.regionName ||

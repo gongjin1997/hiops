@@ -88,10 +88,10 @@ it('新建：空行原样提交，服务端报的“第几项”就是输入框�
   })
 })
 
-it('编辑旧规则时，存的是名称的归类目标换成编号', async () => {
+it('编辑规则时保留目标业务节点编号', async () => {
   const { writes } = mount(WRITE, {
     '/region-rules': list([
-      { ...rule, targetRegion: undefined, targetSecurityZone: 'z', targetTopologyNode: '模块' },
+      { ...rule, targetRegion: undefined, targetSecurityZone: 'z', targetTopologyNode: 'l' },
     ]),
     'PUT /region-rules/r1': rule,
   })

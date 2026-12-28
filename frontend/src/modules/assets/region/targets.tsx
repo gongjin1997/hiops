@@ -2,14 +2,13 @@
 import { KindName } from '@/kit'
 import type { Kind } from '@/lib/kind'
 import type { MasterDataItem, RegionRule, TopologyNode } from '../api'
-import { masterPlaces, masterValue, type Place, topologyPlaces, topologyValue } from '../places'
+import { masterPlaces, masterValue, type Place, topologyPlaces } from '../places'
 
 export interface Targets {
   regions: Place[]
   zones: Place[]
   nodes: Place[]
   master?: MasterDataItem[]
-  topology?: TopologyNode[]
 }
 
 export const ruleTargets = (master?: MasterDataItem[], topology?: TopologyNode[]): Targets => ({
@@ -17,14 +16,12 @@ export const ruleTargets = (master?: MasterDataItem[], topology?: TopologyNode[]
   zones: masterPlaces(master, 'zone'),
   nodes: topologyPlaces(topology),
   master,
-  topology,
 })
 
-/** 早先的规则存的是名称；能对上的换成编号，对不上的原样留着。 */
 export const targetValues = (rule: RegionRule | undefined, at: Targets) => ({
   targetRegion: masterValue(at.master, rule?.targetRegion),
   targetSecurityZone: masterValue(at.master, rule?.targetSecurityZone),
-  targetTopologyNode: topologyValue(at.topology, rule?.targetTopologyNode),
+  targetTopologyNode: rule?.targetTopologyNode || undefined,
 })
 
 export function TargetNames({ rule, at }: { rule: RegionRule; at: Targets }) {

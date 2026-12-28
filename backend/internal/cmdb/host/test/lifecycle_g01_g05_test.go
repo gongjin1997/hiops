@@ -396,30 +396,37 @@ func TestHostManageOpenAPIRuntimeContractsPG16(t *testing.T) {
 	assertHostOpenAPIContracts(t, "runtime", runtimeDoc)
 }
 
-// TestHostCreateAndLifecycleG05AndCompatPG16 verifies POST /hosts and PUT /hosts/{hostId}/lifecycle:
+// TestHostCreateAndLifecycleG05PG16 verifies POST /hosts and PUT /hosts/{hostId}/lifecycle:
 // valid create/transitions/readback/audit, master-data resolution and missing-ref G05 errors,
 // duplicate hostName/address 409 conflict, multi-field G05 validation, no-secret-echo,
 // zero DB writes on rejection, and retirement/un-retire conflict guards.
-func TestHostCreateAndLifecycleG05AndCompatPG16(t *testing.T) {
+func TestHostCreateAndLifecycleG05PG16(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	envID := h.EnvID
 	envDB := h.EnvDB()
 	hostsURL := fmt.Sprintf("/api/v1/environments/%s/hosts", envID)
 
+	var node struct{ ID string }
+	h.API("POST", "/api/v1/environments/"+envID+"/cmdb/topology", map[string]string{"name": "支付核心"}, 201, &node)
+	for _, ref := range []map[string]any{{"topologyNodeId": "支付核心"}, {"businessGroup": "支付核心"}} {
+		ref["hostName"], ref["address"] = "no-fallback", "192.0.2.140"
+		doHostJSON(t, h, "POST", hostsURL, ref, 422, nil)
+	}
+
 	// 1. Valid create omitting lifecycleStatus & region/zone: default lifecycleStatus="active", IPv6 & labels.
 	var hDefault host.HostAssetView
 	doHostJSON(t, h, http.MethodPost, hostsURL, map[string]any{
-		"hostName":      "host-default-01.prod",
-		"address":       "2001:db8::10",
-		"businessGroup": "支付核心",
-		"description":   "省略生命周期与区域时的兼容登记",
+		"hostName":       "host-default-01.prod",
+		"address":        "2001:db8::10",
+		"topologyNodeId": node.ID,
+		"description":    "省略生命周期与区域",
 		"labels": map[string]string{
 			"tier": "core",
 			"role": "api",
 		},
 	}, http.StatusCreated, &hDefault)
 	if hDefault.ID == "" || hDefault.HostName != "host-default-01.prod" || hDefault.Address != "2001:db8::10" ||
-		hDefault.LifecycleStatus != catalog.HostLifecycleActive || hDefault.BusinessGroup != "支付核心" || hDefault.Revision != 1 {
+		hDefault.LifecycleStatus != catalog.HostLifecycleActive || hDefault.TopologyNodeID != node.ID || hDefault.TopologyNodeName != "支付核心" || hDefault.Revision != 1 {
 		t.Fatalf("unexpected default host created: %+v", hDefault)
 	}
 	if countEnvAudits(t, h.DB, envID, "cmdb.host.create") != 1 {
@@ -456,7 +463,6 @@ func TestHostCreateAndLifecycleG05AndCompatPG16(t *testing.T) {
 		"lifecycleStatus": "planned",
 		"regionId":        reg.ID,
 		"securityZoneId":  zone.ID,
-		"businessGroup":   "订单结算",
 		"description":     "标准主机登记测试",
 	}, http.StatusCreated, &hPlanned)
 	if hPlanned.ID == "" || hPlanned.LifecycleStatus != catalog.HostLifecyclePlanned ||
@@ -510,12 +516,12 @@ func TestHostCreateAndLifecycleG05AndCompatPG16(t *testing.T) {
 	st, raw := doHostRawText(t, h, http.MethodPost, hostsURL, &emptyObj, true)
 	assertHostValidationFields(t, "create-empty", st, raw, []string{"hostName", "address"})
 
-	// 5b. Multi-field invalid in one pass (overlong hostName, invalid IP, retired lifecycle, control char businessGroup, overlong desc, bad labels).
+	// 5b. Multi-field invalid in one pass (overlong hostName, invalid IP, retired lifecycle, control char topologyNodeId, overlong desc, bad labels).
 	multiBad := map[string]any{
 		"hostName":        strings.Repeat("a", 33),
 		"address":         "not-an-ip",
 		"lifecycleStatus": "retired",
-		"businessGroup":   "group\nbad",
+		"topologyNodeId":  "group\nbad",
 		"description":     strings.Repeat("说", 501),
 		"labels": map[string]any{
 			"":     "empty-key",
@@ -527,23 +533,23 @@ func TestHostCreateAndLifecycleG05AndCompatPG16(t *testing.T) {
 	sMulti := string(rawMulti)
 	st, raw = doHostRawText(t, h, http.MethodPost, hostsURL, &sMulti, true)
 	assertHostValidationFields(t, "create-multi-invalid", st, raw,
-		[]string{"hostName", "address", "lifecycleStatus", "businessGroup", "description", "labels", "labels.tier", "labels.ok"},
+		[]string{"hostName", "address", "lifecycleStatus", "topologyNodeId", "description", "labels", "labels.tier", "labels.ok"},
 		secretVal,
 	)
 
-	// 5c. Missing BOTH master-data refs in one pass -> 422 with regionId & securityZoneId.
-	missingRefBody := `{"hostName":"ref-check-01","address":"10.66.2.10","regionId":"no-such-region","securityZoneId":"no-such-zone"}`
+	// 缺失的区域、安全域和业务节点一次报全。
+	missingRefBody := `{"hostName":"ref-check-01","address":"10.66.2.10","regionId":"no-such-region","securityZoneId":"no-such-zone","topologyNodeId":"missing"}`
 	st, raw = doHostRawText(t, h, http.MethodPost, hostsURL, &missingRefBody, true)
-	assertHostValidationFields(t, "create-missing-master-refs", st, raw, []string{"regionId", "securityZoneId"})
+	assertHostValidationFields(t, "create-missing-master-refs", st, raw, []string{"regionId", "securityZoneId", "topologyNodeId"})
 
 	// 5d. Nested/wrong types, duplicate keys, unknown safe & unsafe keys -> no secret or unsafe key echo.
 	badTypes := fmt.Sprintf(
-		`{"hostName":{"nested":%q},"hostName":"dup","address":12345,"lifecycleStatus":["active"],"regionId":true,"securityZoneId":false,"businessGroup":{"a":1},"description":999,"labels":["not-obj"],"extraSafe":%q,%q:%q}`,
+		`{"hostName":{"nested":%q},"hostName":"dup","address":12345,"lifecycleStatus":["active"],"regionId":true,"securityZoneId":false,"topologyNodeId":{"a":1},"description":999,"labels":["not-obj"],"extraSafe":%q,%q:%q}`,
 		secretVal, secretVal, unsafeKey, secretVal,
 	)
 	st, raw = doHostRawText(t, h, http.MethodPost, hostsURL, &badTypes, true)
 	assertHostValidationFields(t, "create-bad-types-dups-unknown", st, raw,
-		[]string{"hostName", "address", "lifecycleStatus", "regionId", "securityZoneId", "businessGroup", "description", "labels", "extraSafe", "body"},
+		[]string{"hostName", "address", "lifecycleStatus", "regionId", "securityZoneId", "topologyNodeId", "description", "labels", "extraSafe", "body"},
 		secretVal, unsafeKey,
 	)
 

@@ -13,6 +13,14 @@ import (
 	"hiops/internal/cmdb/catalog"
 )
 
+// Exists 判断编号是否属于当前应用。调用方写入引用时持有目录锁。
+func Exists(ctx context.Context, q catalog.Reader, app, id string) (bool, error) {
+	var found bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM cmdb_topology_nodes
+ WHERE id=$1 AND payload->>'appid'=$2)`, id, app).Scan(&found)
+	return found, err
+}
+
 // Node 是主机能挂上去的一个业务节点。
 type Node struct{ ID, Name, Level string }
 

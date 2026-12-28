@@ -213,7 +213,11 @@ func TestHostSheetPreviewIdentityPostgres(t *testing.T) {
 	body := map[string]string{"hostName": "web-01", "address": "192.0.2.17"}
 	var hostView host.HostAssetView
 	h.API("POST", path, body, 201, &hostView)
-	const file = "主机名,IP 地址,说明\nweb-02,192.0.2.18,批量新增\nweb-01,192.0.2.17,仅修改说明\n"
+	nodes := "/api/v1/environments/" + h.EnvID + "/cmdb/topology"
+	var target struct{ ID string }
+	node := map[string]string{"name": "交易"}
+	h.API("POST", nodes, node, 201, &target)
+	const file = "主机名,IP 地址,说明,业务节点\nweb-02,192.0.2.18,批量新增,交易\nweb-01,192.0.2.17,仅修改说明,\n"
 	send := func(preview string, status int) string {
 		t.Helper()
 		return assettest.Import(t, h, path+"/import", file, preview, status).PreviewID
@@ -221,6 +225,10 @@ func TestHostSheetPreviewIdentityPostgres(t *testing.T) {
 	preview := send("", 200)
 	h.API("PUT", path+"/"+hostView.ID+"/lifecycle", map[string]string{"status": "retired"}, 200, nil)
 	h.API("POST", path, body, 201, &hostView)
+	send(preview, 409)
+	preview = send("", 200)
+	h.API("DELETE", nodes+"/"+target.ID, nil, 200, nil)
+	h.API("POST", nodes, node, 201, &target)
 	send(preview, 409)
 	if countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.create") != 2 || countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.import") != 0 {
 		t.Fatal("过期预览写入了部分数据")

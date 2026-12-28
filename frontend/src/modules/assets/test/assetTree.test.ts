@@ -23,7 +23,7 @@ const ledger = [
   host('retired', { topologyNodeId: 'm', lifecycleStatus: 'retired' }),
   host('two', { topologyNodeId: 'm' }),
   host('free'),
-  host('one', { topologyNodeId: 'm', businessGroup: '记账' }),
+  host('one', { topologyNodeId: 'm', topologyNodeName: '记账' }),
 ]
 const resource: MasterDataItem[] = [
   {
@@ -114,7 +114,7 @@ describe('assetTree', () => {
     expect(t.nodes[0].children[0].key).toBe('biz:c')
   })
 
-  it('主机归在哪个节点只认编号；只有名称的算未归入，并提示有对不上的', () => {
+  it('两个节点同名时按编号归入，不影响未分组主机', () => {
     const t = assetTree(
       'business',
       [
@@ -122,9 +122,9 @@ describe('assetTree', () => {
         { id: 'b', name: 'A' },
       ],
       [],
-      [host('x', { topologyNodeId: 'b' }), host('y', { businessGroup: 'A' })],
+      [host('x', { topologyNodeId: 'b' }), host('y', {})],
     )
-    expect(t.ambiguous).toBe(true)
+    expect(t.ambiguous).toBe(false)
     expect(t.nodes.map((n) => n.count)).toEqual([0, 1])
     expect([...t.byKey.get(UNASSIGNED)!.hostIds]).toEqual(['y'])
   })

@@ -85,7 +85,6 @@ var fields = map[string]field{
 		return []string{h.SecurityZoneName}, []string{h.SecurityZoneID}
 	},
 	"topologyNode": func(h host.HostAssetView, nodes topology.Directory, _ string) (texts, refs []string) {
-		texts = []string{h.BusinessGroup}
 		for _, node := range nodes.Path(h.TopologyNodeID) {
 			texts, refs = append(texts, node.Name), append(refs, node.ID)
 		}

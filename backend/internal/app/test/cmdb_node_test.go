@@ -356,6 +356,12 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	admin := loginProjectionUser(t, h, "admin")
 
 	// 1. Create ordered region rules in main environment.
+	node := func(name string) string {
+		var created struct{ ID string }
+		identityRequest(t, h, "POST", "/api/v1/environments/main/cmdb/topology", map[string]string{"name": name}, admin, 201, &created)
+		return created.ID
+	}
+	web, edge := node("Web"), node("边缘 Web")
 	var rule1 map[string]any
 	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules", map[string]any{
 		"name":               "华东Web接入区",
@@ -364,7 +370,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 		"hostnamePatterns":   []string{"web-*"},
 		"targetRegion":       "cn-east-1",
 		"targetSecurityZone": "dmz",
-		"targetTopologyNode": "topo-web",
+		"targetTopologyNode": web,
 	}, admin, 201, &rule1)
 	rule1ID, _ := rule1["id"].(string)
 	if rule1ID == "" {
@@ -378,7 +384,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 		"cidrs":              []string{"10.20.0.0/16"},
 		"targetRegion":       "cn-east-1",
 		"targetSecurityZone": "app",
-		"targetTopologyNode": "topo-app",
+		"targetTopologyNode": node("应用"),
 	}, admin, 201, &rule2)
 
 	// 2. Create two hosts in CMDB without region fields -> rule matching auto-classifies on creation.
@@ -387,7 +393,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 		"hostName": "web-01", "address": "10.20.1.15",
 	}, admin, 201, &created)
 	host1ID := created.ID
-	if created.RegionCode != "cn-east-1" || created.TopologyNode != "topo-web" {
+	if created.RegionCode != "cn-east-1" || created.TopologyNodeID != web || created.TopologyNodeName != "Web" {
 		t.Fatalf("expected automatic region classification on create, got %+v", created)
 	}
 
@@ -481,7 +487,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 		"hostnamePatterns":   []string{"web-*"},
 		"targetRegion":       "cn-south-1",
 		"targetSecurityZone": "edge-dmz",
-		"targetTopologyNode": "topo-edge-web",
+		"targetTopologyNode": edge,
 	}, admin, 200, &updatedRule)
 
 	var preview region.ReclassifyReport
@@ -489,7 +495,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	if !preview.Preview || preview.MatchedHosts != 1 || preview.UpdatedHosts != 1 || len(preview.Items) != 1 {
 		t.Fatalf("unexpected reclassify preview: %+v", preview)
 	}
-	if preview.Items[0].After["region_code"] != "cn-manual-zone" || preview.Items[0].After["security_area"] != "edge-dmz" || preview.Items[0].After["topology_node"] != "topo-edge-web" {
+	if preview.Items[0].After["region_code"] != "cn-manual-zone" || preview.Items[0].After["security_area"] != "edge-dmz" || preview.Items[0].After["topology_node"] != edge {
 		t.Fatalf("unexpected preview diff: %+v", preview.Items[0])
 	}
 	// Preview must NOT write DB
@@ -505,7 +511,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 		t.Fatalf("unexpected reclassify apply result: %+v", applied)
 	}
 	afterApply := loadHost(host1ID)
-	if afterApply["region_code"] != "cn-manual-zone" || afterApply["security_area"] != "edge-dmz" || afterApply["topology_node"] != "topo-edge-web" {
+	if afterApply["region_code"] != "cn-manual-zone" || afterApply["security_area"] != "edge-dmz" || afterApply["topology_node"] != edge {
 		t.Fatalf("reclassify apply did not match expectations: %+v", afterApply)
 	}
 }

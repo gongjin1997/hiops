@@ -91,7 +91,7 @@ func (b belonging) resolve(in places) (placement, error) {
 		}
 	}
 	if b.node != nil && *b.node != "" {
-		if node, ok := p.topology.Find(*b.node); ok {
+		if node, ok := p.topology.Find(*b.node); ok && node.ID == *b.node {
 			p.nodeID = node.ID
 		} else {
 			fields.Add("topologyNodeId", "业务节点不存在")
@@ -131,7 +131,7 @@ func (p placement) put(host catalog.Doc, now time.Time) {
 	}
 	if p.node != nil {
 		topology.Put(host, p.nodeID)
-		catalog.ForgetHostFieldSources(host, []string{"topology_node", "business_group"})
+		catalog.ForgetHostFieldSources(host, []string{"topology_node"})
 		catalog.RecordHostFieldSources(host, []string{"topology_node"}, catalog.FieldSourceManual, now)
 	}
 }
@@ -158,8 +158,7 @@ func (a API) create(w http.ResponseWriter, r *http.Request) {
 	if !body.Bad("lifecycleStatus") && (lifecycle == "" || lifecycle == catalog.HostLifecycleRetired) {
 		body.Reject("lifecycleStatus", "新建主机的生命周期状态只能为 planned、active 或 maintenance")
 	}
-	group := readReference(body, "businessGroup", "业务节点名称")
-	body.Only("hostName", "address", "lifecycleStatus", "regionId", "securityZoneId", "businessGroup", "description", "labels")
+	body.Only("hostName", "address", "lifecycleStatus", "regionId", "securityZoneId", "topologyNodeId", "description", "labels")
 	if !body.OK(w) {
 		return
 	}
@@ -169,19 +168,10 @@ func (a API) create(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		text := ""
-		if group != nil {
-			// 旧调用传的是节点名称。对得上唯一节点就挂上去，对不上按文字留着。
-			if node, ok := at.topology.Find(*group); ok {
-				in.to.node = &node.ID
-			} else {
-				text = *group
-			}
-		}
 		if at.rules, err = region.Rules(r.Context(), tx, scope.Env, true); err != nil {
 			return err
 		}
-		if host, err = in.newHost(scope, at, lifecycle, text); err != nil {
+		if host, err = in.newHost(scope, at, lifecycle); err != nil {
 			return err
 		}
 		taken, err := hostTakenByOther(r.Context(), tx, scope.App, *in.name, *in.address, "")
@@ -212,8 +202,8 @@ func readEdit(body *httpx.JSONObject, create bool) edit {
 	}
 }
 
-// newHost 组装一台新主机。group 是对应不到节点的业务分组文字，没有时为空。
-func (e edit) newHost(scope catalog.Scope, at places, lifecycle, group string) (catalog.Doc, error) {
+// newHost 组装一台新主机。
+func (e edit) newHost(scope catalog.Scope, at places, lifecycle string) (catalog.Doc, error) {
 	place, err := e.to.resolve(at)
 	if err != nil {
 		return nil, err
@@ -221,9 +211,6 @@ func (e edit) newHost(scope catalog.Scope, at places, lifecycle, group string) (
 	host := catalog.Doc{"host_name": *e.name, "host_innerip": *e.address, "lifecycle_status": lifecycle}
 	setText(host, "description", e.description)
 	setLabels(host, e.labels)
-	if group != "" {
-		setText(host, "business_group", &group)
-	}
 	now := time.Now().UTC()
 	place.put(host, now)
 	finishHost(scope, at, host, now)

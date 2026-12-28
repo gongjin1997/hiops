@@ -13,7 +13,7 @@ type CreateHostRequest struct {
 	LifecycleStatus string            `json:"lifecycleStatus,omitempty" label:"生命周期" desc:"初始生命周期状态，省略时默认 active；新建主机仅支持 planned、active、maintenance" enum:"planned,active,maintenance"`
 	RegionID        string            `json:"regionId,omitempty" label:"区域" desc:"基础数据中的区域标识或编码；省略时按区域规则自动归类" maxLength:"128"`
 	SecurityZoneID  string            `json:"securityZoneId,omitempty" label:"安全域" desc:"基础数据中的安全域标识或编码" maxLength:"128"`
-	BusinessGroup   string            `json:"businessGroup,omitempty" label:"业务节点" desc:"所属业务节点的编号；兼容节点名称，名称对应不到唯一节点时按文字保存" maxLength:"128"`
+	TopologyNodeID  string            `json:"topologyNodeId,omitempty" label:"业务节点" desc:"当前环境的业务拓扑节点编号" maxLength:"128"`
 	Description     string            `json:"description,omitempty" label:"说明" desc:"主机用途或备注说明，长度不超过 500 个字符" maxLength:"500"`
 	Labels          map[string]string `json:"labels,omitempty" label:"标签" desc:"可选自定义键值标签（键值均为字符串，最多 64 项）"`
 }

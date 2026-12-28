@@ -499,7 +499,6 @@ it('首页最近工程按更新时间排首位、展示真实阶段进度，主�
   const hosts = Array.from({ length: 1002 }, (_, i) => ({
     ...host(`h-${i}`, true),
     ...(i === 1001 && { lifecycleStatus: 'retired' }),
-    businessGroup: '核心业务',
     topologyNodeName: i < 600 ? '交易模块' : '账务模块',
   }))
   vi.stubGlobal(

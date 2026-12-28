@@ -497,6 +497,23 @@ func TestRegionRulesCreateUpdateG05CompatAndMasterDataPG16(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	basePath := "/api/v1/environments/" + h.EnvID + "/region-rules"
 
+	node := func(name string) string {
+		var created struct{ ID string }
+		h.API("POST", "/api/v1/environments/"+h.EnvID+"/cmdb/topology", map[string]string{"name": name}, 201, &created)
+		return created.ID
+	}
+	dbNode, qaNode := node("数据库"), node("测试")
+	before := regionRulesDBState(t, h, h.EnvID)
+	for _, target := range []string{"数据库", "不存在的编号"} {
+		status, result := doRegionRuleJSON(t, h, "POST", basePath, map[string]any{
+			"name": "错误引用", "hostnamePatterns": []string{"qa-*"}, "targetTopologyNode": target,
+		})
+		assertRegionRuleG05Fields(t, status, result, nil, "targetTopologyNode")
+	}
+	if regionRulesDBState(t, h, h.EnvID) != before {
+		t.Fatal("错误的业务节点产生了写入")
+	}
+
 	// 1. Minimal compatible POST (omitted priority/enabled -> defaults 100 / true; unmasked CIDR masked; blank skipped).
 	var created1 region.RegionRule
 	h.API(http.MethodPost, basePath, map[string]any{
@@ -522,14 +539,14 @@ func TestRegionRulesCreateUpdateG05CompatAndMasterDataPG16(t *testing.T) {
 		"hostnamePatterns":   []string{" db-*.prod ", "  "},
 		"labels":             map[string]string{" env ": " prod ", "tier": "data"},
 		"targetSecurityZone": "data-zone",
-		"targetTopologyNode": "topo-db",
+		"targetTopologyNode": dbNode,
 		"description":        "第一行说明\n第二行说明",
 	}, http.StatusCreated, &created2)
 	if created2.ID != "rr_custom_compat_01" || created2.Priority != 100 || created2.Enabled == nil || *created2.Enabled ||
 		!slices.Equal(created2.CIDRs, []string{"fd00:10::/64"}) ||
 		!slices.Equal(created2.HostnamePatterns, []string{"db-*.prod"}) ||
 		created2.Labels["env"] != "prod" || created2.Labels["tier"] != "data" ||
-		created2.Description != "第一行说明\n第二行说明" {
+		created2.TargetTopologyNode != dbNode || created2.Description != "第一行说明\n第二行说明" {
 		t.Fatalf("unexpected full compat POST result: %+v", created2)
 	}
 
@@ -597,7 +614,7 @@ func TestRegionRulesCreateUpdateG05CompatAndMasterDataPG16(t *testing.T) {
 		"labels":             map[string]string{"env": "prod", "role": "primary"},
 		"targetRegion":       "cn-north-1",
 		"targetSecurityZone": "core-db",
-		"targetTopologyNode": "topo-db-v2",
+		"targetTopologyNode": node("数据库二组"),
 		"description":        "更新后的说明",
 	}, http.StatusOK, &updated)
 	if updated.ID != created2.ID || updated.Name != "核心数据库归类-已更新" || updated.Priority != 15 ||
@@ -676,7 +693,7 @@ func TestRegionRulesCreateUpdateG05CompatAndMasterDataPG16(t *testing.T) {
 				payload: map[string]any{
 					"name":               "默认值-省略",
 					"hostnamePatterns":   []string{"qa-*"},
-					"targetTopologyNode": "qa-node",
+					"targetTopologyNode": qaNode,
 				},
 			},
 			{
@@ -685,7 +702,7 @@ func TestRegionRulesCreateUpdateG05CompatAndMasterDataPG16(t *testing.T) {
 					"name":               "默认值-优先级零",
 					"priority":           0,
 					"hostnamePatterns":   []string{"qa-*"},
-					"targetTopologyNode": "qa-node",
+					"targetTopologyNode": qaNode,
 				},
 			},
 			{
@@ -694,7 +711,7 @@ func TestRegionRulesCreateUpdateG05CompatAndMasterDataPG16(t *testing.T) {
 					"id":                 nil,
 					"name":               "默认值-编号空值",
 					"hostnamePatterns":   []string{"qa-*"},
-					"targetTopologyNode": "qa-node",
+					"targetTopologyNode": qaNode,
 				},
 			},
 			{
@@ -703,7 +720,7 @@ func TestRegionRulesCreateUpdateG05CompatAndMasterDataPG16(t *testing.T) {
 					"name":               "默认值-优先级空值",
 					"priority":           nil,
 					"hostnamePatterns":   []string{"qa-*"},
-					"targetTopologyNode": "qa-node",
+					"targetTopologyNode": qaNode,
 				},
 			},
 			{
@@ -712,7 +729,7 @@ func TestRegionRulesCreateUpdateG05CompatAndMasterDataPG16(t *testing.T) {
 					"name":               "默认值-启用空值",
 					"enabled":            nil,
 					"hostnamePatterns":   []string{"qa-*"},
-					"targetTopologyNode": "qa-node",
+					"targetTopologyNode": qaNode,
 				},
 			},
 		}

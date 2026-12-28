@@ -78,9 +78,28 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": rules})
 }
 
-// checkTargets 环境启用了基础数据时，目标必须是其中的一个，并换成它的编号。
-func (r *RegionRule) checkTargets(master catalog.MasterData) error {
+// checkTargets 与拓扑变更共用目录锁，避免验证之后节点被删除。
+func (r *RegionRule) checkTargets(ctx context.Context, tx *sql.Tx, scope catalog.Scope) error {
 	var fields httpx.FieldErrors
+	if r.TargetTopologyNode != "" {
+		if err := catalog.CatalogLock(ctx, tx, scope.App); err != nil {
+			return err
+		}
+		found, err := topology.Exists(ctx, tx, scope.App, r.TargetTopologyNode)
+		if err != nil {
+			return err
+		}
+		if !found {
+			fields.Add("targetTopologyNode", "业务节点不存在")
+		}
+	}
+	if r.TargetRegion == "" && r.TargetSecurityZone == "" {
+		return fields.Err()
+	}
+	master, err := catalog.LoadMasterData(ctx, tx, scope.App)
+	if err != nil {
+		return err
+	}
 	for _, target := range []struct {
 		field, label, level string
 		value               *string
@@ -136,17 +155,13 @@ func (a API) save(w http.ResponseWriter, r *http.Request, statement, action stri
 	}
 	ctx := r.Context()
 	if scope.Write(w, r, missingRule, func(tx *sql.Tx) error {
-		master, err := catalog.LoadMasterData(ctx, tx, scope.App)
-		if err != nil {
-			return err
-		}
-		if err = rule.checkTargets(master); err != nil {
+		if err := rule.checkTargets(ctx, tx, scope); err != nil {
 			return err
 		}
 		cidrs, _ := json.Marshal(rule.CIDRs)
 		patterns, _ := json.Marshal(rule.HostnamePatterns)
 		labels, _ := json.Marshal(rule.Labels)
-		err = rule.scan(tx.QueryRowContext(ctx, statement, rule.ID, scope.Env, rule.Name, rule.Priority, *rule.Enabled,
+		err := rule.scan(tx.QueryRowContext(ctx, statement, rule.ID, scope.Env, rule.Name, rule.Priority, *rule.Enabled,
 			cidrs, patterns, labels, rule.TargetRegion, rule.TargetSecurityZone, rule.TargetTopologyNode, rule.Description, scope.Actor.ID))
 		var duplicate *pq.Error
 		if errors.As(err, &duplicate) && duplicate.Code == "23505" {

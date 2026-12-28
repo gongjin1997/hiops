@@ -269,7 +269,7 @@ func TestTopologyCreateQueuedPermissionAndAuditPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := topologyState(t, h)
-	queued := queuedTopologyRequest(t, ctx, member, id, true)
+	queued := queuedTopologyRequest(t, ctx, member, id, "create")
 	waitTopologyQueue(t, ctx, gate, queued, 1)
 	h.API("DELETE", path, nil, 200, nil)
 	if err := gate.Commit(); err != nil {

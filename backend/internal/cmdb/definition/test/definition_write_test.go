@@ -324,9 +324,9 @@ func TestCMDBDynamicGroupConditionsPostgres(t *testing.T) {
 	}
 	business := node("交易", "business", "")
 	module := node("支付", "module", node("主集群", "cluster", business))
-	web := addHost(t, h, "web-1", "192.0.2.21", definitionDoc{"businessGroup": "支付", "labels": definitionDoc{"env": "Prod", "空": ""}})
+	web := addHost(t, h, "web-1", "192.0.2.21", definitionDoc{"topologyNodeId": module, "labels": definitionDoc{"env": "Prod", "空": ""}})
 	job := addHost(t, h, "job-1", "192.0.2.22", definitionDoc{"lifecycleStatus": "maintenance", "labels": definitionDoc{"env": "test"}})
-	gone := addHost(t, h, "web-2", "192.0.2.23", definitionDoc{"businessGroup": "支付"})
+	gone := addHost(t, h, "web-2", "192.0.2.23", definitionDoc{"topologyNodeId": module})
 	definitionCall(t, h, "PUT", "/api/v1/environments/"+h.EnvID+"/hosts/"+gone+"/lifecycle", definitionDoc{"status": "retired"}, 200)
 
 	condition := func(field, op, value string) definitionDoc {

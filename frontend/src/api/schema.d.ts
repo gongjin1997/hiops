@@ -960,13 +960,13 @@ export interface CreateChannelRequest {
 
 export interface CreateHostRequest {
   address: string;
-  businessGroup?: string;
   description?: string;
   hostName: string;
   labels?: Record<string, string>;
   lifecycleStatus?: "planned" | "active" | "maintenance";
   regionId?: string;
   securityZoneId?: string;
+  topologyNodeId?: string;
 }
 
 export interface CreateHostUsageRequest {
@@ -1831,7 +1831,6 @@ export interface HostAssetView {
   activeRequest?: HostReqView;
   address: string;
   arch?: string;
-  businessGroup?: string;
   channelType: string;
   cpu?: number;
   description?: string;
@@ -1858,7 +1857,6 @@ export interface HostAssetView {
   revision: number;
   securityZoneId?: string;
   securityZoneName?: string;
-  topologyNode?: string;
   topologyNodeId?: string;
   topologyNodeName?: string;
 }

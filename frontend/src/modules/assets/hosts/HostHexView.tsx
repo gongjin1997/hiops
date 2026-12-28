@@ -12,7 +12,7 @@ const H = msg.assets.hosts
 type GroupBy = 'module' | 'region' | 'zone' | 'channel'
 
 const groupName: Record<GroupBy, (h: Host) => string> = {
-  module: (h) => h.topologyNodeName || h.businessGroup || H.noGroup,
+  module: (h) => h.topologyNodeName || H.noGroup,
   region: (h) => h.regionName || H.noGroup,
   zone: (h) => h.securityZoneName || H.noGroup,
   channel: (h) => labelOf(msg.assets.channel, h.channelType, 'assets.channel'),

@@ -94,7 +94,6 @@ export const assets = {
     },
     spec: (cpu: number, memory: string) =>
       [cpu ? `${cpu} 核` : '', memory].filter(Boolean).join(' · '),
-    looseNode: '业务拓扑里没有这个节点，只记录了名称',
     edit: '编辑',
     registerUse: '登记使用',
     setActive: '设为使用中',
@@ -197,7 +196,6 @@ export const assets = {
       none: '不指定',
       auto: '按区域规则自动归类',
       regionHelp: '手工选过的区域和安全域，重新归类时不会被规则覆盖',
-      legacyNode: (name: string) => `主机记录的业务节点“${name}”在业务拓扑里找不到，请重新选一个`,
     },
   },
 

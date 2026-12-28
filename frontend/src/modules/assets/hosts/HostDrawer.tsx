@@ -1,6 +1,6 @@
 // 添加、编辑主机。编辑只提交改过的字段；接入了 hiops-agent 或还在规划里的主机，名称和 IP 不能改。
 import { msg } from '@/i18n'
-import { Form, FormDrawer, FormSection, Input, Notice, Select, Textarea } from '@/kit'
+import { Form, FormDrawer, FormSection, Input, Select, Textarea } from '@/kit'
 import {
   createHost,
   updateHost,
@@ -101,7 +101,7 @@ export function HostDrawer({
         lifecycleStatus: v.lifecycleStatus,
         ...(v.regionId && { regionId: v.regionId }),
         ...(v.securityZoneId && { securityZoneId: v.securityZoneId }),
-        ...(v.topologyNodeId && { businessGroup: v.topologyNodeId }),
+        ...(v.topologyNodeId && { topologyNodeId: v.topologyNodeId }),
         ...(Object.keys(labels).length && { labels }),
         ...(v.description?.trim() && { description: v.description.trim() }),
       })
@@ -110,7 +110,6 @@ export function HostDrawer({
     onClose,
     stale,
   )
-  const legacy = host && !host.topologyNodeId && host.businessGroup
   return (
     <FormDrawer
       open
@@ -162,7 +161,6 @@ export function HostDrawer({
           </Form.Item>
         )}
         <FormSection>{F.belonging}</FormSection>
-        {legacy && <Notice type="warning">{F.legacyNode(legacy)}</Notice>}
         <Form.Item name="topologyNodeId" label={F.business}>
           <Select clearable searchable placeholder={F.none} options={topologyPlaces(topology)} />
         </Form.Item>

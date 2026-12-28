@@ -1,7 +1,7 @@
 // 主机列表的列。窄屏只留名称、IP、状态、通道和操作；宽屏自动多出业务节点、系统、配置和使用人。
 import { ChannelTags } from '@/domain/HostPicker/ChannelTags'
 import { msg } from '@/i18n'
-import { type Column, Hint, KindName, Mono, NameLink, RowActions, Status } from '@/kit'
+import { type Column, KindName, Mono, NameLink, RowActions, Status } from '@/kit'
 import { envHref } from '@/lib/env'
 import type { Kind } from '@/lib/kind'
 import { enc } from '@/lib/request/client'
@@ -43,13 +43,7 @@ export function hostColumns({
       showFrom: 860,
       render: (_, r) =>
         r.topologyNodeId ? (
-          <KindName kind={kindOfNode(r.topologyNodeId)}>
-            {r.topologyNodeName || r.businessGroup}
-          </KindName>
-        ) : r.businessGroup ? (
-          <Hint>
-            <span title={H.looseNode}>{r.businessGroup}</span>
-          </Hint>
+          <KindName kind={kindOfNode(r.topologyNodeId)}>{r.topologyNodeName}</KindName>
         ) : (
           msg.common.empty
         ),

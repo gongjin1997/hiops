@@ -350,7 +350,7 @@ func TestTopologyWritePermissionsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := topologyState(t, h)
-	queued := queuedTopologyRequest(t, ctx, &user, id, false)
+	queued := queuedTopologyRequest(t, ctx, &user, id, "delete")
 	waitTopologyQueue(t, ctx, gate, queued, 1)
 	h.API("DELETE", member, nil, 200, nil)
 	if err := gate.Commit(); err != nil {
@@ -363,11 +363,13 @@ func TestTopologyWritePermissionsPostgres(t *testing.T) {
 	t.Log("anonymous 401, viewer GET 200 and writes 403, operator 201/409/200, revoked in queue 403, revoked 404, unchanged on denial")
 }
 
-func queuedTopologyRequest(t *testing.T, ctx context.Context, h *sampleproduct.ClusterHarness, id string, create bool) <-chan int {
+func queuedTopologyRequest(t *testing.T, ctx context.Context, h *sampleproduct.ClusterHarness, id, action string) <-chan int {
 	t.Helper()
 	base := topoURL(h)
 	method, path, body := "DELETE", base+"/"+id, ""
-	if create {
+	if action == "rule" {
+		method, path, body = "POST", "/api/v1/environments/"+h.EnvID+"/region-rules", fmt.Sprintf(`{"name":"归类","hostnamePatterns":["web-*"],"targetTopologyNode":"%s"}`, id)
+	} else if action == "create" {
 		method, path, body = "POST", base, fmt.Sprintf(`{"name":"concurrent","parentId":"%s"}`, id)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, h.HTTP.URL+path, strings.NewReader(body))
@@ -418,9 +420,10 @@ func waitTopologyQueue(t *testing.T, ctx context.Context, gate *sql.Tx, ch <-cha
 func TestTopologyWriteConcurrencyPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
-	for _, first := range []string{"create", "delete"} {
-		t.Run(first+"-first", func(t *testing.T) {
-			id := addTopo(t, h, "parent-"+first, "")
+	for _, actions := range [][2]string{{"create", "delete"}, {"delete", "create"}, {"rule", "delete"}, {"delete", "rule"}} {
+		first, second := actions[0], actions[1]
+		t.Run(first+"-"+second, func(t *testing.T) {
+			id := addTopo(t, h, first+"-"+second, "")
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			gate, err := db.BeginTx(ctx, nil)
@@ -432,19 +435,21 @@ func TestTopologyWriteConcurrencyPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			one := queuedTopologyRequest(t, ctx, h, id, first == "create")
+			one := queuedTopologyRequest(t, ctx, h, id, first)
 			waitTopologyQueue(t, ctx, gate, one, 1)
-			two := queuedTopologyRequest(t, ctx, h, id, first != "create")
+			two := queuedTopologyRequest(t, ctx, h, id, second)
 			waitTopologyQueue(t, ctx, gate, two, 2)
 			if err := gate.Commit(); err != nil {
 				t.Fatal("cannot release gate")
 			}
 			a, b := <-one, <-two
 			var parents, children int
-			if err := db.QueryRow(`SELECT count(*) FILTER(WHERE id=$1),count(*) FILTER(WHERE payload->>'parentId'=$1) FROM cmdb_topology_nodes`, id).Scan(&parents, &children); err != nil {
+			if err := db.QueryRow(`SELECT count(*) FILTER(WHERE id=$1),count(*) FILTER(WHERE payload->>'parentId'=$1)
+ + (SELECT count(*) FROM cmdb_region_rules WHERE target_topology_node=$1 AND environment_id=$2)
+ FROM cmdb_topology_nodes`, id, h.EnvID).Scan(&parents, &children); err != nil {
 				t.Fatal(err)
 			}
-			if first == "create" && (a != 201 || b != 409 || parents != 1 || children != 1) || first == "delete" && (a != 200 || b != 422 || parents != 0 || children != 0) {
+			if first != "delete" && (a != 201 || b != 409 || parents != 1 || children != 1) || first == "delete" && (a != 200 || b != 422 || parents != 0 || children != 0) {
 				t.Fatalf("status %d/%d, parents=%d children=%d", a, b, parents, children)
 			}
 			t.Logf("HTTP %d/%d, parents=%d children=%d", a, b, parents, children)

@@ -54,14 +54,10 @@ func hostTable(at places) sheet.Table {
 
 // cells 是一台主机在表格里的样子。
 func cells(v HostAssetView, at places) sheet.Values {
-	node := v.BusinessGroup
-	if v.TopologyNodeID != "" {
-		node = at.topology.Label(v.TopologyNodeID)
-	}
 	out := sheet.Values{
 		"id": v.ID, "hostName": v.HostName, "address": v.Address, "lifecycleStatus": cmp.Or(lifecycleNames[v.LifecycleStatus], v.LifecycleStatus),
 		"regionId": cmp.Or(v.RegionName, v.RegionCode, v.RegionID), "securityZoneId": cmp.Or(v.SecurityZoneName, v.SecurityZoneID),
-		"topologyNodeId": node, "description": v.Description, "labels": labelText(v.Labels),
+		"topologyNodeId": at.topology.Label(v.TopologyNodeID), "description": v.Description, "labels": labelText(v.Labels),
 		"channel": cmp.Or(channelNames[v.ChannelType], v.ChannelType), "osInfo": v.OSInfo, "arch": v.Arch,
 		"cpu": count(v.CPU), "memory": gib(v.MemoryBytes), "disk": gib(v.DiskBytes),
 	}
@@ -304,7 +300,7 @@ func (in *importer) create(row sheet.Row) (catalog.Doc, error) {
 	if body.Errors.Any() {
 		return nil, &body.Errors
 	}
-	host, err := change.newHost(in.scope, in.at, lifecycle, "")
+	host, err := change.newHost(in.scope, in.at, lifecycle)
 	if err != nil {
 		return nil, err
 	}
