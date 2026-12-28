@@ -58,10 +58,6 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 	for i := range steps {
 		st := &steps[i]
 		e := atStep(&fields, st, 0, i)
-		if st.legacyCustom() {
-			e.add("type", legacyCustomReason)
-			continue
-		}
 		e.common()
 		if repositorySource(st.Config) {
 			if st.Type != "sendFile" || (st.flat && !st.fromStore) {
@@ -89,6 +85,10 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 			continue
 		}
 		if hoststep.Fields(st.Type) != nil {
+			if st.flat && !st.fromStore {
+				e.add("type", "主机操作请使用 type 和 config")
+				continue
+			}
 			c.actionInput(e, c.definitions)
 			if _, set := st.Config["password"]; set || st.passwordRef != "" {
 				switch {
@@ -393,10 +393,6 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 		e := atStep(fields, st, member, i)
 		// A disabled, supported draft can be skipped. A retired, unknown
 		// or unrepresentable step cannot silently disappear from a run.
-		if st.legacyCustom() {
-			e.add("type", legacyCustomReason)
-			continue
-		}
 		if !a.supported[st.Type] {
 			a.checkStep(fields, member, i, st.Type, nil)
 			continue

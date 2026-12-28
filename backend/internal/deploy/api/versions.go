@@ -732,85 +732,26 @@ func validVersion(v string) bool {
 
 // DeployTemplateUpdateRequest is the request payload for PUT /environments/{environment}/deploy/templates/{id} (G01).
 type DeployTemplateUpdateRequest struct {
-	Name                  string          `json:"name,omitempty" label:"模板名称"`
-	Version               string          `json:"version,omitempty" label:"模板版本号" maxLength:"64" desc:"省略时沿用当前版本"`
-	BaseVersion           string          `json:"baseVersion,omitempty" label:"基础版本号" maxLength:"64"`
-	ExpectedRevision      string          `json:"expectedRevision,omitempty" label:"期望当前修订" desc:"用于并发编辑乐观锁校验"`
-	BaseRevision          string          `json:"baseRevision,omitempty" label:"基础版本修订"`
-	RemovedLegacyStepKeys []string        `json:"removedLegacyStepKeys,omitempty" label:"确认移除的旧步骤标识列表"`
-	Description           *string         `json:"description,omitempty" label:"模板描述"`
-	Steps                 []TemplateStep  `json:"steps,omitempty" label:"部署步骤列表"`
-	Parameters            []TemplateParam `json:"parameters,omitempty" label:"模板参数列表"`
+	Name             string          `json:"name,omitempty" label:"模板名称"`
+	Version          string          `json:"version,omitempty" label:"模板版本号" maxLength:"64" desc:"省略时沿用当前版本"`
+	BaseVersion      string          `json:"baseVersion,omitempty" label:"基础版本号" maxLength:"64"`
+	ExpectedRevision string          `json:"expectedRevision,omitempty" label:"期望当前修订" desc:"用于并发编辑乐观锁校验"`
+	BaseRevision     string          `json:"baseRevision,omitempty" label:"基础版本修订"`
+	Description      *string         `json:"description,omitempty" label:"模板描述"`
+	Steps            []TemplateStep  `json:"steps,omitempty" label:"部署步骤列表"`
+	Parameters       []TemplateParam `json:"parameters,omitempty" label:"模板参数列表"`
 }
 
 // DeployTemplateVersionCreateRequest is the request payload for POST /environments/{environment}/deploy/templates/{id}/versions (G01).
 type DeployTemplateVersionCreateRequest struct {
-	Name                  string          `json:"name,omitempty" label:"模板名称"`
-	Version               string          `json:"version" label:"新模板版本号" required:"true" minLength:"1" maxLength:"64"`
-	BaseVersion           string          `json:"baseVersion,omitempty" label:"基础版本号" maxLength:"64"`
-	ExpectedRevision      string          `json:"expectedRevision,omitempty" label:"期望当前修订" desc:"用于并发编辑乐观锁校验"`
-	BaseRevision          string          `json:"baseRevision,omitempty" label:"基础版本修订"`
-	RemovedLegacyStepKeys []string        `json:"removedLegacyStepKeys,omitempty" label:"确认移除的旧步骤标识列表"`
-	Description           *string         `json:"description,omitempty" label:"模板描述"`
-	Steps                 []TemplateStep  `json:"steps,omitempty" label:"部署步骤列表"`
-	Parameters            []TemplateParam `json:"parameters,omitempty" label:"模板参数列表"`
-}
-
-// Run before stepWriteFields can synthesize missing step keys, then again
-// against the locked source. Only an explicit removal of every original key
-// may introduce a new step. Position, display name and disable are not proof.
-func (edit DeployTemplateUpdateRequest) checkLegacyRemoval(w http.ResponseWriter, source, current templateSnapshot) bool {
-	if edit.BaseRevision != "" && edit.BaseRevision != source.Revision {
-		versionFailure(w, errRevision)
-		return false
-	}
-	legacy := map[string]bool{}
-	counts := map[string]int{}
-	first := -1
-	for i, st := range source.Steps {
-		counts[stepKey(st, i)]++
-		if st.legacyCustom() {
-			if first < 0 {
-				first = i
-			}
-			legacy[st.Key] = true
-		}
-	}
-	if first < 0 {
-		if len(edit.RemovedLegacyStepKeys) > 0 {
-			httpx.FailField(w, "removedLegacyStepKeys", "原版本中没有这些旧自定义操作")
-			return false
-		}
-		return true
-	}
-	reject := func(i int) bool {
-		httpx.FailField(w, "steps["+strconv.Itoa(i)+"].type", legacyCustomReason)
-		return false
-	}
-	if source.ID == "" || source.ID != current.ID || edit.Steps == nil || edit.BaseVersion != source.Version || edit.BaseRevision != source.Revision || edit.ExpectedRevision != current.Revision {
-		return reject(first)
-	}
-	removed := map[string]bool{}
-	for _, key := range edit.RemovedLegacyStepKeys {
-		if key == "" || strings.TrimSpace(key) != key || counts[key] != 1 || !legacy[key] || removed[key] {
-			return reject(first)
-		}
-		removed[key] = true
-	}
-	for i, st := range source.Steps {
-		if st.legacyCustom() && !removed[st.Key] {
-			return reject(i)
-		}
-	}
-	for _, st := range edit.Steps {
-		suffix, prefix := strings.CutPrefix(st.Key, "step-")
-		index, err := strconv.Atoi(suffix)
-		synthesized := prefix && err == nil && index > 0 && counts[st.Key] == 0
-		if st.Key == "" || legacy[st.Key] || synthesized {
-			return reject(first)
-		}
-	}
-	return true
+	Name             string          `json:"name,omitempty" label:"模板名称"`
+	Version          string          `json:"version" label:"新模板版本号" required:"true" minLength:"1" maxLength:"64"`
+	BaseVersion      string          `json:"baseVersion,omitempty" label:"基础版本号" maxLength:"64"`
+	ExpectedRevision string          `json:"expectedRevision,omitempty" label:"期望当前修订" desc:"用于并发编辑乐观锁校验"`
+	BaseRevision     string          `json:"baseRevision,omitempty" label:"基础版本修订"`
+	Description      *string         `json:"description,omitempty" label:"模板描述"`
+	Steps            []TemplateStep  `json:"steps,omitempty" label:"部署步骤列表"`
+	Parameters       []TemplateParam `json:"parameters,omitempty" label:"模板参数列表"`
 }
 
 func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bool) {
@@ -873,7 +814,8 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 		versionFailure(w, errReadOnly)
 		return
 	}
-	if !edit.checkLegacyRemoval(w, base, current) {
+	if edit.BaseRevision != "" && edit.BaseRevision != base.Revision {
+		versionFailure(w, errRevision)
 		return
 	}
 	req := base.TemplateRecord
@@ -929,9 +871,6 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 	}
 	if _, used := h.versions[req.Version]; used && (branch || req.Version != h.current) {
 		versionFailure(w, errRevision)
-		return
-	}
-	if !edit.checkLegacyRemoval(w, source, locked) {
 		return
 	}
 	status, action := 200, "deploy.template.update"

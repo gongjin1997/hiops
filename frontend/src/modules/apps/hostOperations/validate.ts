@@ -37,7 +37,7 @@ export function hostIssues(
     const type = st.type
     const add = (key: string, message: string) =>
       errors.push({ field: 'steps[' + i + '].' + key, message })
-    if (st.legacyCustom || !editableType(type)) return add('type', M.retired)
+    if (!editableType(type)) return add('type', M.retired)
     if (!hostAction(type)) return
     const fields = unique(registry, type)?.inputFields
     if (!fields) return add('type', M.missing)
@@ -88,7 +88,7 @@ export function hostIssues(
 
 export function unavailable(steps: TemplateStep[], registry?: StepTypeDescriptor[]) {
   return steps.some((st) => {
-    if (st.legacyCustom || !editableType(st.type)) return true
+    if (!editableType(st.type)) return true
     if (st.disable || !hostAction(st.type)) return false
     const d = unique(registry, st.type)
     return (

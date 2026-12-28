@@ -98,7 +98,7 @@ function readTemplate(text: string) {
   if (!Array.isArray(parameters)) throw new Error(L.invalidParams)
   const steps = tpl.steps
   for (const step of steps) {
-    if (!object(step) || 'legacyCustom' in step) throw new Error(L.invalid)
+    if (!object(step)) throw new Error(L.invalid)
     const type = step.stepType ?? step.type
     if (
       typeof type !== 'string' ||
@@ -109,7 +109,8 @@ function readTemplate(text: string) {
       throw new Error(L.invalid)
     if (
       hostAction(type.trim()) &&
-      [step, step.config].some((v) => object(v) && ('password' in v || 'passwordSet' in v))
+      ('stepType' in step ||
+        [step, step.config].some((v) => object(v) && ('password' in v || 'passwordSet' in v)))
     )
       throw new Error(L.invalid)
     if (!editableType(type)) throw new Error(V.unsupported)

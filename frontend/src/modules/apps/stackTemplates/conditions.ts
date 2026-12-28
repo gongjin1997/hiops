@@ -18,7 +18,7 @@ export function stackScope(env: string, target?: Environment, user?: Me['user'],
   return JSON.stringify([env, target.appId, target.class, target.name, user.id, user.subjectType])
 }
 
-// 已停用、未知和旧自定义步骤即使标记禁用也不能绕过检查。有效的禁用步骤不要求就绪。
+// 未知或已停用的类型不能跳过检查。有效的禁用步骤不要求就绪。
 export function missingConditions(steps: TemplateStep[], items?: StepTypeDescriptor[]) {
   if (!items || unavailable(steps, items)) return true
   return steps.some((step) => {

@@ -1,4 +1,3 @@
-import { checkRemoval, containsCustom, removal } from '../legacySteps/model'
 import { hasUnsupportedType } from '../stepInputs'
 import { hostAction } from '../hostOperations/declarations'
 import { changes, forWrite, readHostSteps } from '../hostOperations/accounts'
@@ -98,17 +97,11 @@ export function useTemplate(env: string, id?: string) {
   const readOnly = !authorized || !snapshot?.current || snapshot.protectedSource || unsupported
   const data = source && { ...source, readOnly: !!readOnly }
 
-  async function saveTemplate(
-    environment: string,
-    target: string | undefined,
-    draft: Draft,
-    confirmed: string[] = [],
-  ) {
+  async function saveTemplate(environment: string, target: string | undefined, draft: Draft) {
     if (environment !== env || !authorized || hasUnsupportedType(draft.steps))
       throw new Error(L.unverified)
-    const disposition = removal(source, draft.steps, confirmed)
     if (!target) {
-      if (disposition || id) throw new Error(L.unverified)
+      if (id) throw new Error(L.unverified)
       if (!validVersion(draft.version)) throw new Error(L.invalid)
       const saved = await createTemplate(
         env,
@@ -127,10 +120,9 @@ export function useTemplate(env: string, id?: string) {
     const saved = await updateTemplate(env, id, {
       ...forWrite(draft),
       ...base,
-      ...disposition,
       expectedRevision,
     })
-    return checkRemoval(checkSaved(saved, target, draft.version), draft.steps, disposition)
+    return checkSaved(saved, target, draft.version)
   }
 
   async function saveAsTemplate(
@@ -144,7 +136,6 @@ export function useTemplate(env: string, id?: string) {
       target !== id ||
       unsupported ||
       !source ||
-      containsCustom(source.steps) ||
       !hasRevision(source.revision)
     )
       throw new Error(L.unverified)

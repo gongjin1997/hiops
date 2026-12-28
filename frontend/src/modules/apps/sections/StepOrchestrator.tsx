@@ -23,8 +23,6 @@ import { HostActionNotice } from '../hostOperations/RegistrationGuidance'
 import { group } from '../hostOperations/validate'
 import O from '../hostOperations/messages.json'
 import { StepLibrary } from './StepLibrary'
-import { custom, oldType } from '../legacySteps/model'
-import W from '../legacySteps/messages.json'
 import { StepFields } from './StepFields'
 import { declaredFields, editableType, fieldError, fieldPath } from '../stepInputs'
 import M from '../stepMessages.json'
@@ -65,7 +63,6 @@ export interface StepOrchestratorProps {
   readOnly?: boolean
   allowInsertComponent?: boolean
   errors?: FieldError[]
-  reserved?: string[]
 }
 
 export function StepOrchestrator({
@@ -79,7 +76,6 @@ export function StepOrchestrator({
   readOnly,
   allowInsertComponent = true,
   errors = [],
-  reserved = [],
 }: StepOrchestratorProps) {
   const [selectedIdx, setSelectedIdx] = useState<number>()
   const [compOpen, setCompOpen] = useState(false)
@@ -94,7 +90,7 @@ export function StepOrchestrator({
   const state = configState ?? fallback
   const apiReady = apiState && !apiState.problem
   const protectedStep = (st: TemplateStep) =>
-    oldType(st) ||
+    !editableType(st.type) ||
     state.protectedStep(st) ||
     (st.type === SEND && (!apiState || !!apiState.guard(st)))
   const editor = useRef<HTMLDivElement>(null)
@@ -135,7 +131,7 @@ export function StepOrchestrator({
     if (readOnly || !editableType(type) || (hostAction(type) && !unique(registry, type))) return
     let nextNum = steps.length + 1
     let key = `step-${nextNum}`
-    const used = new Set([...reserved, ...keyed.map((x) => x.key)])
+    const used = new Set(keyed.map((x) => x.key))
     while (used.has(key)) key = `step-${++nextNum}`
     const created: TemplateStep = {
       key,
@@ -153,7 +149,7 @@ export function StepOrchestrator({
   }
 
   const insertComponent = (comp: ComponentSummary, added: TemplateStep[]) => {
-    if (!canInsert || added.some((st) => oldType(st) || reserved.includes(st.key))) return
+    if (!canInsert || added.some((st) => !editableType(st.type))) return
     onChange([...keyed.slice(0, position), ...added, ...keyed.slice(position)])
     setSelectedIdx(position + added.length - 1)
     setCompOpen(false)
@@ -171,10 +167,10 @@ export function StepOrchestrator({
   const canSwap = (first: number) => {
     const a = keyed[first]
     const b = keyed[first + 1]
-    return a && b && !oldType(a) && !oldType(b) && !b.dependsOn?.includes(a.key)
+    return a && b && editableType(a.type) && editableType(b.type) && !b.dependsOn?.includes(a.key)
   }
   const updateActive = (patch: Partial<TemplateStep>) => {
-    if (activeIdx < 0 || readOnly || (activeStep && oldType(activeStep))) return
+    if (activeIdx < 0 || readOnly || (activeStep && !editableType(activeStep.type))) return
     const next = steps.map((st, i) => (i === activeIdx ? { ...st, ...patch } : st))
     onChange(next)
   }
@@ -304,7 +300,6 @@ export function StepOrchestrator({
     stepTypes.isLoading,
     stepTypes.isError,
     keyed,
-    reserved,
     state.enabled,
     apiReady,
     search,
@@ -495,11 +490,7 @@ export function StepOrchestrator({
                         {issues.find((issue) => issue.index === idx)?.message}
                       </span>
                     )}
-                    {custom(st) ? (
-                      <span className="text-13 text-destructive">
-                        {W.title} · {W.read}
-                      </span>
-                    ) : !editableType(st.type) ? (
+                    {!editableType(st.type) ? (
                       <span className="text-13 text-destructive">{M.unsupportedLabel}</span>
                     ) : (
                       <span className="text-13 text-muted-foreground">
@@ -509,7 +500,7 @@ export function StepOrchestrator({
                     {hostAction(st.type) && registry && !unique(registry, st.type) && (
                       <span className="text-13 text-destructive">{O.missing}</span>
                     )}
-                    {!custom(st) && unmet.has(st.type) && (
+                    {unmet.has(st.type) && (
                       <span className={s.stepWarn}>
                         <TriangleAlert size={12} aria-hidden />
                         <span>{unmet.get(st.type)?.reason}</span>
@@ -589,13 +580,6 @@ export function StepOrchestrator({
 
           {!activeStep ? (
             <EmptyState title={S.selectTip} />
-          ) : custom(activeStep) ? (
-            <div className={s.stepPanel}>
-              <SectionTitle>{activeStep.name}</SectionTitle>
-              <Notice type="warning" title={W.title}>
-                {W.warning}
-              </Notice>
-            </div>
           ) : (
             <div ref={panel} className={s.stepPanel}>
               <SectionTitle

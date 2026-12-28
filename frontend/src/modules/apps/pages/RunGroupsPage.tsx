@@ -27,7 +27,6 @@ import PM from '../parameterMessages.json'
 import { StackParameterRow, ValueHint } from '../sections/ParameterFields'
 import { nextMemberKey, removeMember, renameMember } from '../groupGraph'
 import { GroupDiagram } from '../sections/GroupDiagram'
-import W from '../legacySteps/messages.json'
 import { useGroupPreview } from '../versions/GroupVersions'
 import { MemberTemplate } from '../memberTemplates/MemberTemplate'
 import { memberPayload, useMemberPreview, type DraftMember } from '../memberTemplates/draft'
@@ -666,7 +665,7 @@ function EnvironmentRunGroups({ env }: { env: string }) {
                 <Notice>{V.loading}</Notice>
               ) : (
                 <>
-                  {groupLocked && <Notice type="warning">{W.group}</Notice>}
+                  {groupLocked && <Notice type="warning">{V.groupBlocked}</Notice>}
                   <GroupDiagram columns={stored.columns} />
                 </>
               )}

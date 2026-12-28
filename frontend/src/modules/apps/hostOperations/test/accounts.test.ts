@@ -91,14 +91,9 @@ it('新值仅在提交时解引用，不进入幂等比较或错误', () => {
   expect(JSON.stringify(safe).includes(v) || safe.message.includes(v)).toBe(false)
   expect(editPassword(config, '')).toEqual(step.config)
 })
-it('旧明文和掩码不回显，不随未编辑的步骤提交', () => {
-  const old = change({ password: raw() })
-  const result = readHostSteps({ steps: [old] }).steps[0]
-  expect(result.config?.password === undefined && result.config?.passwordSet === undefined).toBe(
-    true,
-  )
-  expect(issue(result)[0].field).toBe('steps[0].config.password')
-  expect(issue({ ...result, config: editPassword(result.config!, raw()) })).toEqual([])
+it('拒绝携带明文的主机步骤响应', () => {
+  expect(() => readHostSteps({ steps: [change({ password: raw() })] })).toThrow()
+  expect(readHostSteps({ steps: [step] }).steps[0]).toBe(step)
 })
 it('禁用写入口令时允许单独改组，组件无密码步骤', () => {
   const updated = { ...step, type: 'updateUser', config: { ...user, groupName: 'appops' } }
@@ -112,13 +107,13 @@ it('禁用写入口令时允许单独改组，组件无密码步骤', () => {
   expect(issue({ ...updated, config: user })).toHaveLength(1)
   expect(issue({ ...updated, config: editPassword(user, raw()) })).toEqual([])
 })
-it('旧格式和新格式导入均不能从文件继承标记或口令', () => {
+it('模板文件不能继承口令或保留标记', () => {
+  const open = (config: object) =>
+    parseTemplate(
+      JSON.stringify({ formatVersion: 2, template: { steps: [{ type: 'updateUser', config }] } }),
+    )
+  expect(open({ groupName: 'appops' }).steps).toHaveLength(1)
   for (const cfg of [{ password: raw() }, { passwordSet: true }]) {
-    for (const row of [
-      { stepType: 'addUser', ...cfg },
-      { type: 'updateUser', config: cfg },
-    ]) {
-      expect(() => parseTemplate(JSON.stringify({ steps: [row] }))).toThrow()
-    }
+    expect(() => open(cfg)).toThrow()
   }
 })

@@ -217,8 +217,6 @@ export const apps = {
         string: '文本',
         host: '主机',
         bool: '开关',
-        number: '数字',
-        secret: '密文',
       } as Record<string, string>,
       empty: '还没有声明模板参数',
       emptyDesc: '声明模板参数后，创建堆栈时会自动生成对应输入行。',

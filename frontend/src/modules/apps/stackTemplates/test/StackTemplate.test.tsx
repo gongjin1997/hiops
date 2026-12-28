@@ -426,28 +426,25 @@ it.each(['sendAPI', 'updateConfig'])(
   },
 )
 
-it.each(['type', 'key', 'disable', 'legacyCustom'])(
-  '版本号及修订相同但步骤 %s 漂移，拒绝提交',
-  async (field) => {
-    let changed = false
-    const item = row(1, 'v1')
-    mount(selected, (u) =>
-      changed && u.pathname === target + '/v1'
-        ? json({
-            ...item,
-            steps: [
-              {
-                ...item.steps[0],
-                [field]: field === 'type' ? 'script' : field === 'key' ? 'other' : true,
-              },
-            ],
-          })
-        : undefined,
-    )
-    await readyToStart()
-    changed = true
-    fireEvent.click(button('开始部署'))
-    await screen.findByText('该版本已更新，请刷新参数并核对后再部署。')
-    expect(writes).toEqual([])
-  },
-)
+it.each(['type', 'key', 'disable'])('版本号及修订相同但步骤 %s 漂移，拒绝提交', async (field) => {
+  let changed = false
+  const item = row(1, 'v1')
+  mount(selected, (u) =>
+    changed && u.pathname === target + '/v1'
+      ? json({
+          ...item,
+          steps: [
+            {
+              ...item.steps[0],
+              [field]: field === 'type' ? 'script' : field === 'key' ? 'other' : true,
+            },
+          ],
+        })
+      : undefined,
+  )
+  await readyToStart()
+  changed = true
+  fireEvent.click(button('开始部署'))
+  await screen.findByText('该版本已更新，请刷新参数并核对后再部署。')
+  expect(writes).toEqual([])
+})

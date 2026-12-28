@@ -1,7 +1,7 @@
 import { useQueries } from '@tanstack/react-query'
 
 import type { RunGroupMember } from '../api'
-import { blocked } from '../legacySteps/model'
+import { deploymentBlocked } from '../stepInputs'
 import { groupPreview } from '../groupGraph'
 import { GroupDiagram } from '../sections/GroupDiagram'
 import { hasRevision, templateOptions, useAppId } from './requests'
@@ -29,7 +29,7 @@ export function useGroupPreview(env: string, members: RunGroupMember[], stored =
     tpl && pairs[i].templateVersion !== undefined ? [tpl] : [],
   )
   const columns = groupPreview(members, pinned, stored, unpinned)
-  const invalid = records.some((t) => !hasRevision(t?.revision) || blocked(t?.steps ?? []))
+  const invalid = records.some((t) => !hasRevision(t?.revision) || deploymentBlocked(t?.steps))
   // 每个成员对应读到的模板（与编排图同一份），运行组启动时据此合并参数；成员标识缺省时与服务端一样用 mN。
   const byPair = new Map(
     pairs.map((m, i) => [JSON.stringify([m.templateId, m.templateVersion]), records[i]]),

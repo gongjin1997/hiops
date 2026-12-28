@@ -146,14 +146,14 @@ func TestW03RejectEmptyUnknownStepsAndLegacyFormatStackPostgres(t *testing.T) {
 	}
 }
 
-// TestW03AllLegacyTypesAmbiguousReadOnlyAndSampleProductPostgres verifies W03 end-to-end on PG16:
+// TestW03StepTypesAndSampleProductPostgres verifies W03 end-to-end on PG16:
 //   - Every legacy step type in model.StepRules plus retired/internal/aggregate/unknown/empty types
-//   - Ambiguous legacy host steps (duplicate aliases, mixed format, unmodeled attrs, non-string scalars)
+//   - Malformed host steps (duplicate aliases, mixed format, unmodeled attrs, non-string scalars)
 //     and malformed non-array steps stay read-only and cannot be silently overwritten on GET -> PUT
 //   - All 5 sampleproduct 1.0.0 and 1.1.0 templates read without becoming empty, never fake-succeed on
 //     unadapted stack creation (422), protect version-owned templates (409), and execute cleanly on PG16
 //     and two real hiops-agent subprocesses once adapted to D26/D27 bindings.
-func TestW03AllLegacyTypesAmbiguousReadOnlyAndSampleProductPostgres(t *testing.T) {
+func TestW03StepTypesAndSampleProductPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 2)
 	h.AllowLocalOutbound()
@@ -277,8 +277,7 @@ func TestW03AllLegacyTypesAmbiguousReadOnlyAndSampleProductPostgres(t *testing.T
 		badStep(t, h, http.MethodPost, base+"/stacks", stepMap{"templateId": id}, tc.wantField)
 	}
 
-	// 3. Ambiguous stored legacy templates MUST stay read-only (legacyCustom=true, config=nil)
-	//    and MUST NOT be silently stripped or overwritten via GET -> PUT.
+	// 3. Reject unrecognized host fields, including on stored or disabled steps.
 	ambiguousCases := []struct {
 		name    string
 		stepDoc stepMap
@@ -328,15 +327,14 @@ func TestW03AllLegacyTypesAmbiguousReadOnlyAndSampleProductPostgres(t *testing.T
 		h.API(http.MethodGet, base+"/templates/"+id, nil, http.StatusOK, &rawView)
 		stepsView := rawView["steps"].([]any)
 		st0 := stepsView[0].(map[string]any)
-		if st0["legacyCustom"] != true || st0["config"] != nil {
-			t.Fatalf("%s must project as read-only legacyCustom=true config=nil, got %+v", tc.name, st0)
+		if st0["config"] != nil {
+			t.Fatalf("%s exposed malformed configuration", tc.name)
 		}
 		origRev := rawView["revision"].(string)
 
-		// GET -> PUT without explicit removal MUST be rejected (422) and preserve exact original revision.
 		badStep(t, h, http.MethodPut, base+"/templates/"+id, stepMap{
 			"steps": stepsView, "expectedRevision": origRev, "baseVersion": "1.0", "baseRevision": origRev,
-		}, "steps[0].type")
+		}, "steps[0].config.execUser")
 		badStep(t, h, http.MethodPost, base+"/templates/"+id+"/save-as", stepMap{"name": "clone-" + tc.name}, "steps[0].type")
 		badStep(t, h, http.MethodPost, base+"/stacks", stepMap{"templateId": id}, "steps[0].type")
 
@@ -346,23 +344,21 @@ func TestW03AllLegacyTypesAmbiguousReadOnlyAndSampleProductPostgres(t *testing.T
 			t.Fatalf("%s rejected edits mutated stored revision", tc.name)
 		}
 
-		// Explicit branch removal via removedLegacyStepKeys succeeds as v2.0 while preserving v1.0 original.
 		var v2 map[string]any
 		h.API(http.MethodPost, base+"/templates/"+id+"/versions", stepMap{
-			"version":               "2.0",
-			"baseVersion":           "1.0",
-			"baseRevision":          origRev,
-			"expectedRevision":      origRev,
-			"removedLegacyStepKeys": []string{tc.stepDoc["key"].(string)},
-			"steps":                 []any{stepsView[1]},
+			"version":          "2.0",
+			"baseVersion":      "1.0",
+			"baseRevision":     origRev,
+			"expectedRevision": origRev,
+			"steps":            []any{stepsView[1]},
 		}, http.StatusCreated, &v2)
 		if v2["version"] != "2.0" || len(v2["steps"].([]any)) != 1 {
-			t.Fatalf("%s explicit branch removal unexpected result: %+v", tc.name, v2)
+			t.Fatalf("%s branch edit unexpected result: %+v", tc.name, v2)
 		}
 		var v1Check map[string]any
 		h.API(http.MethodGet, base+"/templates/"+id+"/versions/1.0", nil, http.StatusOK, &v1Check)
 		if v1Check["revision"] != origRev {
-			t.Fatalf("%s v1.0 original was not preserved after branch removal", tc.name)
+			t.Fatalf("%s v1.0 original was not preserved after branch edit", tc.name)
 		}
 	}
 
@@ -565,7 +561,7 @@ func TestW03AllLegacyTypesAmbiguousReadOnlyAndSampleProductPostgres(t *testing.T
 			t.Fatalf("real agent %s output=%q want %q", host, string(data), want)
 		}
 	}
-	t.Log("W03 evidence: all 11 unsupported/retired/disabled legacy types rejected (422), 4 legacy secret types masked & blocked, 8 ambiguous legacy host steps kept read-only (legacyCustom=true) with explicit branch removal, malformed non-array steps protected on metadata PUT, all 10 sampleproduct 1.0.0/1.1.0 templates read without empty fallback and adapted 1.1.0 executed on PG16 + 2 real hiops-agent subprocesses")
+	t.Log("Unsupported steps blocked, malformed attributes omitted, 10 product templates read, adapted release executed on PG16 and two local agents")
 }
 
 // TestW03SampleProductFormalImportAndDirectDeployPostgres verifies Audit D #5 + D26/D27:

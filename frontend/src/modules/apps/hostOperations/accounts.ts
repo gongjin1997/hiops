@@ -6,9 +6,8 @@ import M from './messages.json'
 
 // 草稿只带不透明引用。输入不进入序列化快照、幂等键比较或读取响应。
 const pending = Symbol()
-const reenter = Symbol()
 const values = new WeakMap<object, string>()
-type Local = Config & { [pending]?: { id: number }; [reenter]?: boolean }
+type Local = Config & { [pending]?: { id: number } }
 let sequence = 0
 export const writeId = (cfg?: Local) => cfg?.[pending]?.id
 export const changes = (steps: TemplateStep[]) => steps.map((st) => writeId(st.config))
@@ -23,69 +22,18 @@ export function editPassword(cfg: Local, value: string): Config {
   return next
 }
 
-// 两种旧格式只在读取边界解开。冲突格式不自动选择其中一份。
-function readStep(step: TemplateStep) {
-  if (step.legacyCustom) {
-    return {
-      key: step.key,
-      type: step.type,
-      name: step.name,
-      disable: step.disable,
-      legacyCustom: true,
-    }
-  }
-  const wire = step as TemplateStep & { stepType?: string; stepName?: string }
-  const type = wire.stepType ?? wire.type
-  if (!hostAction(type)) return step
-  let result = step
-  if (wire.stepType) {
-    if ('config' in step || 'type' in step || 'name' in step) throw new Error(M.shape)
-    const { stepType, stepName, key, policy, dependsOn, sourceComponent, disable, ...flat } = wire
-    const config: Config = { ...flat }
-    const extra: Config = {}
-    for (const k of [
-      'id',
-      'stepId',
-      'position',
-      'description',
-      'descInfo',
-      'stepDesc',
-      'isError',
-      'updatedAt',
-      'createdAt',
-      'timeOut',
-    ]) {
-      if (k in config) {
-        extra[k] = config[k]
-        delete config[k]
-      }
-    }
-    result = {
-      ...extra,
-      key,
-      policy,
-      dependsOn,
-      sourceComponent,
-      disable,
-      type: stepType,
-      name: stepName ?? '',
-      config,
-    }
-  }
-  if ('password' in result || 'passwordSet' in result) throw new Error(M.shape)
-  if (!object(result.config)) return result
-  if ('password' in result.config) {
-    const config: Local = { ...result.config, [reenter]: true }
-    delete config.password
-    delete config.passwordSet
-    return { ...result, config }
-  }
-  return result
-}
-
 export function readHostSteps<T extends { steps: TemplateStep[] }>(doc: T): T {
-  if (!doc?.steps?.length) return doc
-  return { ...doc, steps: doc.steps.map(readStep) }
+  for (const step of doc.steps ?? []) {
+    if (!object(step) || 'stepType' in step) throw new Error(M.shape)
+    if (
+      hostAction(step.type) &&
+      ('password' in step ||
+        'passwordSet' in step ||
+        (object(step.config) && 'password' in step.config))
+    )
+      throw new Error(M.shape)
+  }
+  return doc
 }
 
 export function passwordIssue(
@@ -95,14 +43,10 @@ export function passwordIssue(
   unavailable: boolean,
 ) {
   const cfg: Local = st.config ?? {}
-  if (
-    component &&
-    (st.type === 'addUser' || cfg.passwordSet != null || cfg[pending] || cfg[reenter])
-  )
+  if (component && (st.type === 'addUser' || cfg.passwordSet != null || cfg[pending]))
     return M.noSecret
   if (unavailable && (cfg[pending] || cfg.passwordSet)) return M.restricted
   if (cfg[pending]) return
-  if (cfg[reenter]) return M.newPassword
   if (cfg.passwordSet === true) {
     const source = old.filter((s) => s.key === st.key)
     const base = source[0]
@@ -143,7 +87,6 @@ export function forWrite<T extends { steps: TemplateStep[] }>(draft: T): T {
       const config: Local = { ...cfg, password }
       delete config.passwordSet
       delete config[pending]
-      delete config[reenter]
       return { ...step, config }
     }),
   }

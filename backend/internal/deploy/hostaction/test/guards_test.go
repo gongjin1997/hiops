@@ -126,38 +126,35 @@ func TestD27ValidationPostgres(t *testing.T) {
 	t.Log("evidence zero-step draft cannot execute, unsupported and injected attributes, credential marker changes, component, copy/import and stale save rejected")
 }
 
-func TestD27CompatibilityPostgres(t *testing.T) {
+func TestD27FileActionParametersPostgres(t *testing.T) {
 	f := setup(t, true)
 	f.register(actions()[:1])
-	old := doc{"stepType": "copyFile", "stepName": "legacy", "hostInfos": "${nodes}", "executeUser": "runner", "fileParams": []doc{{"sourcePath": "${dir}/a", "targetPath": "${dir}/b"}}}
+	cfg := doc{"hosts": "${nodes}", "execUser": "runner", "fileParams": []doc{{"srcPath": "${dir}/a", "destPath": "${dir}/b"}}}
+	copyStep := doc{"type": "copyFile", "name": "copy", "config": cfg}
 	defs := []doc{{"type": "host", "key": "nodes"}, {"type": "string", "key": "dir"}}
-	f.api("", "POST", "templates", doc{"name": "undeclared", "steps": []doc{old}}, 422)
-	item := f.api("", "POST", "templates/import", doc{"formatVersion": 2, "template": doc{"name": "example", "version": "1", "steps": []doc{old}, "parameters": defs}}, 201)
+	f.api("", "POST", "templates", doc{"name": "undeclared", "steps": []doc{copyStep}}, 422)
+	item := f.api("", "POST", "templates/import", doc{"formatVersion": 2, "template": doc{"name": "example", "version": "1", "steps": []doc{copyStep}, "parameters": defs}}, 201)
 	path := "templates/" + item["id"].(string)
 	read := f.api("", "GET", path, nil, 200)
 	st := read["steps"].([]any)[0].(map[string]any)
 	if st["type"] != "copyFile" || st["config"].(map[string]any)["execUser"] != "runner" {
-		t.Fatal("legacy read")
+		t.Fatal("missing copy action")
 	}
 	f.api("", "PUT", path, doc{"steps": read["steps"], "expectedRevision": read["revision"]}, 200)
 	for _, p := range []string{"/srv/../demo", "relative", "${dir}", "/bad\npath"} {
 		f.api("", "POST", "stacks", doc{"templateId": item["id"], "templateVersion": "1", "parameters": doc{"nodes": []string{"node-a", "node-b"}, "dir": p}}, 422)
 	}
-	old["fileParams"] = []doc{{"srcPath": "/srv/demo/a", "destPath": "/etc/."}}
-	res := f.api("", "POST", "templates/import", doc{"formatVersion": 2, "template": doc{"name": "flat", "steps": []doc{old}, "parameters": defs}}, 422)
-	raw, _ := json.Marshal(res)
-	if !strings.Contains(string(raw), "steps[0].fileParams[0].destPath") {
-		t.Fatal("wrong flat path")
-	}
+	cfg["fileParams"] = []doc{{"srcPath": "/srv/demo/a", "destPath": "/etc/."}}
+	res := f.api("", "POST", "templates/import", doc{"formatVersion": 2, "template": doc{"name": "bad-path", "steps": []doc{copyStep}, "parameters": defs}}, 422)
+	expectField(t, res, "steps[0].config.fileParams[0].destPath")
 	f.count("SELECT count(*) FROM exec_runs", 0)
 	f.api("", "POST", "stacks", doc{"templateId": item["id"], "templateVersion": "1", "parameters": doc{"nodes": []string{"node-a", "node-b"}, "dir": "/srv/demo"}}, 202)
 	f.count("SELECT count(*) FROM ops_basic_targets WHERE status='queued'", 2)
-	// A directly persisted legacy password has no server-bound sealed owner.
-	f.sql(`INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','legacy-user',jsonb_build_object('appId','main','amName','legacy-user','amVersion','1','steps',jsonb_build_array(jsonb_build_object('stepType','addUser','stepName','old','execUser','runner','hosts',jsonb_build_array('node-a'),'userName','app','password',$1::text))))`, secret)
-	f.api("", "GET", "templates/legacy-user", nil, 200)
-	f.api("", "GET", "templates/legacy-user/export", nil, 200)
-	f.api("", "POST", "stacks", doc{"templateId": "legacy-user"}, 422)
-	t.Log("evidence old flat aliases roundtrip, declared path and host references resolved before admission, old plaintext hidden and cannot run")
+	// Only an environment-bound password reference can be reused.
+	user := f.storedTemplate("bad-user", doc{"type": "addUser", "name": "bad", "config": doc{"execUser": "runner", "hosts": []string{"node-a"}, "userName": "app", "password": secret}})
+	f.api("", "GET", user, nil, 200)
+	f.api("", "GET", user+"/export", nil, 200)
+	f.api("", "POST", "stacks", doc{"templateId": "bad-user"}, 422)
 }
 
 func TestD27DriftPostgres(t *testing.T) {

@@ -204,11 +204,12 @@ describe('文件行', () => {
   })
 })
 
-describe('兼容旧版和定位', () => {
-  it('扁平记录归一且不混用两种结构', () => {
+describe('主机步骤格式与字段定位', () => {
+  it('只接收 type 和 config', () => {
     const raw = { stepType: step.type, stepName: step.name, key: 'one', ...step.config }
     const read = (x: unknown) => readHostSteps({ steps: [x as TemplateStep] }).steps[0]
-    expect(read(raw)).toEqual(step)
+    expect(read(step)).toBe(step)
+    expect(() => read(raw)).toThrow()
     expect(() => read({ ...raw, config: {} })).toThrow()
     expect(raw).not.toHaveProperty('config')
   })

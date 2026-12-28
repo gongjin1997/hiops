@@ -104,8 +104,7 @@ export async function checkCurrent(
         return (
           step.key !== original.key ||
           step.type !== original.type ||
-          !!step.disable !== !!original.disable ||
-          !!step.legacyCustom !== !!original.legacyCustom
+          !!step.disable !== !!original.disable
         )
       }))
   )

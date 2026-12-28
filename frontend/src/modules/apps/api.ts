@@ -62,7 +62,6 @@ export interface StepTypeDescriptor {
 
 // 读取和编排中的步骤均有名称、类型和键，来源快照与 config 分开保存。
 export interface TemplateStep extends WireStep {
-  legacyCustom?: boolean
   key: string
   name: string
   type: string

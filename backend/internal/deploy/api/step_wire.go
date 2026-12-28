@@ -139,13 +139,6 @@ func (st *TemplateStep) normalizeKeys() {
 		st.Config[key] = v
 		delete(st.Config, old)
 	}
-	if hoststep.Fields(st.Type) != nil {
-		alias("executeUser", "execUser")
-		alias("hostInfos", "hosts")
-		if st.flat {
-			hostaction.Normalize(st.Type, st.Config, func(k, msg string) { st.issue(st.property(k), msg) })
-		}
-	}
 	switch st.Type {
 	case "script":
 		alias("script", "scriptContent")
@@ -218,20 +211,13 @@ func (st TemplateStep) property(k string) string {
 	return "config." + k
 }
 
-const (
-	passwordRefField       = "passwordRef"
-	legacyPlainPasswordMsg = "旧口令需要重新设置"
-)
+const passwordRefField = "passwordRef"
 
 // Only the storage decoder can supply a password reference. A submitted
 // marker is resolved separately against the revision-checked source.
-func (st *TemplateStep) readHostCredential() {
+func (st *TemplateStep) readHostAction() {
 	if hoststep.Fields(st.Type) == nil {
 		return
-	}
-	if _, ok := st.Config["password"]; ok {
-		delete(st.Config, "password")
-		st.issue(st.property("password"), legacyPlainPasswordMsg)
 	}
 	if v, ok := st.Config[passwordRefField]; ok {
 		st.passwordRef, _ = v.(string)
@@ -240,132 +226,20 @@ func (st *TemplateStep) readHostCredential() {
 		}
 		delete(st.Config, passwordRefField)
 	}
-}
-
-const legacyCustomReason = "此旧主机操作包含自定义执行内容，请明确删除或重新创建替换步骤"
-
-func hasLegacyValue(v any) bool {
-	switch x := v.(type) {
-	case nil:
-		return false
-	case string:
-		return strings.TrimSpace(x) != ""
-	case []any:
-		return len(x) > 0
-	case map[string]any:
-		return len(x) > 0
-	default:
-		return true
+	invalid := len(st.inputErrors) > 0
+	if _, ok := st.Config["password"]; ok {
+		delete(st.Config, "password")
+		st.issue(st.property("password"), "口令记录无效，请重新填写")
 	}
-}
-
-// Inspect the original stored attributes, never a client-supplied marker.
-// A model command may replace the default built-in entirely, and ambiguous
-// aliases or unmodeled legacy attributes must stay read-only instead of being
-// silently dropped on GET -> PUT.
-func (st TemplateStep) legacyCustom() bool {
-	if !st.fromStore {
-		return false
+	if invalid || hostaction.Public(st.Type, st.Config, false) == nil {
+		st.issue("type", "主机操作的字段或格式无效，请重新配置")
+		st.Config, st.SourceComponent, st.passwordRef = nil, nil, ""
 	}
-	fields := hoststep.Fields(st.Type)
-	if fields == nil {
-		return false
-	}
-	for _, obj := range []map[string]any{st.Config, st.extra} {
-		for k, v := range obj {
-			switch strings.ToLower(k) {
-			case "script", "scriptcontent", "scriptid", "scriptdigest", "scriptparams", "params", "exportparams", "outparam", "outputs", "command", "homedir":
-				if hasLegacyValue(v) {
-					return true
-				}
-			}
-		}
-	}
-	for _, fe := range st.inputErrors {
-		if fe.Message != legacyPlainPasswordMsg {
-			return true
-		}
-	}
-	for k, v := range st.extra {
-		if !stepMetadata(k) && hasLegacyValue(v) {
-			return true
-		}
-	}
-	declared := make(map[string]hoststep.Field, len(fields))
-	for _, f := range fields {
-		declared[f.Key] = f
-	}
-	for k, v := range st.Config {
-		if k == passwordRefField {
-			continue
-		}
-		f, ok := declared[k]
-		if !ok {
-			if hasLegacyValue(v) {
-				return true
-			}
-			continue
-		}
-		switch f.Type {
-		case "hosts":
-			if v != nil {
-				if _, _, valid := contract.FormatHostParamValue(v); !valid {
-					return true
-				}
-			}
-		case "array":
-			if v == nil {
-				continue
-			}
-			rows, ok := v.([]any)
-			if !ok {
-				return true
-			}
-			rowDeclared := make(map[string]bool, len(f.Fields))
-			for _, rf := range f.Fields {
-				rowDeclared[rf.Key] = true
-			}
-			for _, item := range rows {
-				m, ok := item.(map[string]any)
-				if !ok || m == nil {
-					return true
-				}
-				for rk, rv := range m {
-					if !rowDeclared[rk] {
-						if hasLegacyValue(rv) {
-							return true
-						}
-						continue
-					}
-					if rv != nil {
-						if _, isStr := rv.(string); !isStr {
-							return true
-						}
-					}
-				}
-			}
-		case "string":
-			if v != nil {
-				if _, isStr := v.(string); !isStr {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 // The HTTP editor still uses type/config. Only the persistence boundary emits
 // stepType with direct attributes. Do not write a shadow copy of the config.
 func (st TemplateStep) MarshalJSON() ([]byte, error) {
-	if st.legacyCustom() {
-		type display TemplateStep
-		st.Config, st.extra, st.SourceComponent = nil, nil, nil
-		return json.Marshal(struct {
-			display
-			LegacyCustom bool `json:"legacyCustom"`
-		}{display(st), true})
-	}
 	if hoststep.Fields(st.Type) != nil || st.Type == "fileOps" || st.Type == "userOps" {
 		st.Config = hostaction.Public(st.Type, st.Config, st.passwordRef != "")
 		st.extra = nil

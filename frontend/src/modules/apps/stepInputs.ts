@@ -38,6 +38,8 @@ export const hasUnsupportedType = (steps?: (TemplateStep | { stepType: string })
       return 'type' in step || typeof step.stepType !== 'string' || !editableType(step.stepType)
     return !editableType(step.type)
   })
+export const deploymentBlocked = (steps?: TemplateStep[]) =>
+  !steps?.some((st) => !st.disable) || hasUnsupportedType(steps)
 export function declaredFields(d?: StepTypeDescriptor) {
   if (d && hostAction(d.type)) return supported(d) ? d.inputFields : undefined
   if (d?.type === SEND) return apiRegistered(d) ? d.inputFields : undefined

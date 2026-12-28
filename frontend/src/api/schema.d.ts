@@ -1264,7 +1264,6 @@ export interface DeployTemplateUpdateRequest {
   expectedRevision?: string;
   name?: string;
   parameters?: TemplateParam[];
-  removedLegacyStepKeys?: string[];
   steps?: TemplateStep[];
   version?: string;
 }
@@ -1276,7 +1275,6 @@ export interface DeployTemplateVersionCreateRequest {
   expectedRevision?: string;
   name?: string;
   parameters?: TemplateParam[];
-  removedLegacyStepKeys?: string[];
   steps?: TemplateStep[];
   version: string;
 }

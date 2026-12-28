@@ -12,16 +12,6 @@ import { errorText, useAction } from '@/lib/query/action'
 import { apiSaveError } from '../apiStep/input'
 import { useApiStep } from '../apiStep/useApiStep'
 import { useConfigUpdates } from '../configUpdates'
-import {
-  checkRemoval,
-  containsCustom,
-  custom,
-  legacyFailure,
-  removal,
-  removalIssues,
-} from '../legacySteps/model'
-import { LegacyNotice } from '../legacySteps/LegacyNotice'
-import W from '../legacySteps/messages.json'
 import { hostIssues } from '../hostOperations/validate'
 import { hostError } from '../hostOperations/errors'
 import { hostAction } from '../hostOperations/declarations'
@@ -147,7 +137,6 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   const [name, setName] = useState('')
   const [version, setVersion] = useState('1.0.0')
   const [description, setDescription] = useState('')
-  const [confirmed, setConfirmed] = useState<string[]>([])
   const [stepsDirty, setInserted] = useState(false)
   const [stepErrors, setStepErrors] = useState<FieldError[]>([])
   const [steps, setSteps] = useState<TemplateStep[]>([])
@@ -209,30 +198,19 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   }, [stackOpsQuery.data, verifiedOps, opsLoaded])
 
   const readOnly = !canWrite || !!query.data?.readOnly || !!query.data?.sourceVersionId
-  const legacy = containsCustom(query.data?.steps)
-  const mayRemove =
-    legacy &&
-    query.canBranch &&
-    !!id &&
-    query.data?.id === id &&
-    !query.stale &&
-    !query.list.error &&
-    nav.data?.environmentId === env &&
-    canWrite
-  const stepReadOnly = legacy ? !mayRemove || !confirmed.length : readOnly
   const configState = useConfigUpdates(
     env,
     steps,
     JSON.stringify(['template', id, version]),
     stepTypes.isError ? undefined : stepTypes.data,
-    stepReadOnly,
+    readOnly,
   )
   const apiState = useApiStep({
     env,
     steps,
     registry: stepTypes.isError ? undefined : stepTypes.data,
     scope: JSON.stringify(['template', id, version]),
-    readOnly: stepReadOnly,
+    readOnly,
     editing: tab === 'steps',
   })
   const unmet = useMemo(() => {
@@ -243,31 +221,21 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     return steps.filter((st) => missing.has(st.type))
   }, [stepTypes.data, stepTypes.isFetching, stepTypes.isError, steps])
 
-  const issues = () => [
-    ...removalIssues(query.data, steps, confirmed),
-    ...hostIssues(steps, params, stepTypes.isError ? undefined : stepTypes.data, query.data?.steps),
-  ]
-  const safeError = (err: unknown) => {
-    const safe = hostError(apiSaveError(err, steps), steps)
-    return legacy && query.data ? legacyFailure(safe, query.data.steps) : safe
-  }
+  const issues = () =>
+    hostIssues(steps, params, stepTypes.isError ? undefined : stepTypes.data, query.data?.steps)
+  const safeError = (err: unknown) => hostError(apiSaveError(err, steps), steps)
   const save = useAction(
     () => {
-      if (readOnly || stepReadOnly) throw new Error(L.unverified)
+      if (readOnly) throw new Error(L.unverified)
       const problem = issues()[0]
       if (problem) throw new Error(problem.message)
-      return saveTemplate(
-        env,
-        id,
-        {
-          name: name.trim(),
-          version: version.trim() || '1.0.0',
-          description: description.trim(),
-          steps,
-          parameters: params,
-        },
-        confirmed,
-      ).catch((err) => {
+      return saveTemplate(env, id, {
+        name: name.trim(),
+        version: version.trim() || '1.0.0',
+        description: description.trim(),
+        steps,
+        parameters: params,
+      }).catch((err) => {
         throw safeError(err)
       })
     },
@@ -277,7 +245,6 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
       errorToast: false,
       onSuccess: (saved) => {
         query.accept(saved)
-        setConfirmed([])
         setBasicDirty(false)
         setBasicError('')
         setName(saved.name)
@@ -295,8 +262,6 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     async (fields: VersionFields) => {
       if (!id || !query.data || !query.canBranch || !query.expectedRevision || opsDirty)
         throw new Error(L.unverified)
-      if (legacy && !mayRemove) throw new Error(W.conflict)
-      const disposition = removal(query.data, steps, confirmed)
       const edit = {
         ...fields,
         name: name.trim(),
@@ -304,11 +269,11 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
         parameters: params,
         baseVersion: query.data.version,
         expectedRevision: query.expectedRevision,
-        ...disposition,
+        baseRevision: query.data.revision,
       }
       const problem = issues()[0]
       if (problem) throw new Error(problem.message)
-      const result = await createVersion(
+      return createVersion(
         env,
         id,
         forWrite(edit),
@@ -316,7 +281,6 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
       ).catch((err) => {
         throw safeError(err)
       })
-      return checkRemoval(result, steps, disposition)
     },
     {
       invalidate: [appsKeys.templates(env), appsKeys.template(env, id ?? '')],
@@ -427,7 +391,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   }
 
   const handleSave = () => {
-    if (readOnly || stepReadOnly || busy) return
+    if (readOnly || busy) return
     setStepErrors([])
     if (!name.trim()) {
       setBasicError(E.required(E.name))
@@ -472,7 +436,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     else navigate(versionHref(env, id, value))
   }
   const openBranch = () => {
-    if (!query.canBranch || busy || (legacy && stepReadOnly)) return
+    if (!query.canBranch || busy) return
     if (opsDirty) {
       setTab('ops')
       void toast.error(L.opsDirty)
@@ -490,7 +454,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
       return
     }
     {
-      const errors = stepReadOnly
+      const errors = readOnly
         ? issues()
         : [...configState.validate(params, false), ...apiState.validate(params), ...issues()]
       if (errors.length) {
@@ -523,7 +487,6 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
       }))
     )
       return
-    setConfirmed([])
     setInitialized(false)
     setOpsLoaded(false)
     setInserted(false)
@@ -560,7 +523,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
         onChange: setTab,
         extra: id && (
           <>
-            {readOnly && canWrite && !query.unsupported && !legacy && (
+            {readOnly && canWrite && !query.unsupported && (
               <Button loading={saveAs.isPending} onClick={() => saveAs.mutate()}>
                 {T.saveAs}
               </Button>
@@ -578,9 +541,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
                 onClick={openBranch}
                 disabled={
                   busy ||
-                  (legacy && stepReadOnly) ||
-                  (!stepReadOnly &&
-                    (configState.unavailable || configState.busy || !!apiState.warning))
+                  (!readOnly && (configState.unavailable || configState.busy || !!apiState.warning))
                 }
               >
                 {L.branch}
@@ -647,7 +608,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
               <Button
                 aria-label={E.save}
                 disabled={
-                  stepReadOnly || configState.unavailable || configState.busy || !!apiState.warning
+                  readOnly || configState.unavailable || configState.busy || !!apiState.warning
                 }
                 loading={save.isPending}
                 onClick={() => void handleSave()}
@@ -660,25 +621,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
       }
     >
       <div className="flex flex-col gap-4">
-        {legacy && query.data && (
-          <LegacyNotice
-            original={query.data.steps}
-            confirmed={confirmed}
-            history={readOnly && mayRemove}
-            remove={
-              mayRemove && !busy
-                ? (keys) => {
-                    setConfirmed(keys)
-                    setSteps((current) => current.filter((st) => !custom(st)))
-                    setTab('steps')
-                    setStepErrors([])
-                    setInserted(true)
-                  }
-                : undefined
-            }
-          />
-        )}
-        {readOnly && query.data && !query.unsupported && !legacy && (
+        {readOnly && query.data && !query.unsupported && (
           <Notice type="info">{canWrite ? E.readonlyNotice : P.readonly}</Notice>
         )}
         {!readOnly && tab !== 'steps' && apiState.warning && (
@@ -720,7 +663,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
         {query.unsupported && <Notice type="warning">{L.unsupported}</Notice>}
         {!apiState.hasApi && !!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         {!!branchError && !branchOpen && <Notice type="error">{errorText(branchError)}</Notice>}
-        {id && tab === 'versions' && query.data && query.canBranch && !legacy && !readOnly && (
+        {id && tab === 'versions' && query.data && query.canBranch && !readOnly && (
           <ImportVersion
             env={env}
             record={query.data}
@@ -960,7 +903,6 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
         {tab === 'steps' && (
           <StepOrchestrator
             env={env}
-            reserved={confirmed}
             addHostParam={
               !readOnly && !busy && nav.data?.environmentId === env
                 ? (param) => changeParameters([...params, param])
@@ -970,7 +912,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
             params={params}
             configState={configState}
             apiState={apiState}
-            readOnly={stepReadOnly || busy}
+            readOnly={readOnly || busy}
             errors={isApiError(save.error) ? save.error.fieldErrors : stepErrors}
             onChange={(next) => {
               setInserted(true)

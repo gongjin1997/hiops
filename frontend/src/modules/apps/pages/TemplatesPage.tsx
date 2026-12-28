@@ -17,7 +17,7 @@ import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { appsKeys, importTemplate, saveAsTemplate, type DeployTemplate } from '../api'
 import { parameterError } from '../parameters'
-import { blocked, oldType } from '../legacySteps/model'
+import { hasUnsupportedType, deploymentBlocked } from '../stepInputs'
 import { importError, parseNewTemplate } from '../versions/importVersion/parse'
 import { TemplateBatchTable } from '../batchExport/BatchTemplateExport'
 import { TemplateExportDialog } from '../templateExport/TemplateExportDialog'
@@ -168,7 +168,7 @@ function EnvironmentTemplates({ env }: { env: string }) {
         !canWrite ||
         !saveAsTarget?.version ||
         !hasRevision(saveAsTarget.revision) ||
-        saveAsTarget.steps?.some(oldType)
+        hasUnsupportedType(saveAsTarget.steps)
       )
         throw new Error(V.unverified)
       const { id, version, revision } = saveAsTarget
@@ -305,14 +305,14 @@ function EnvironmentTemplates({ env }: { env: string }) {
       render: (_, r) => (
         <RowActions
           actions={[
-            canExec && r.version && !blocked(r.steps ?? [])
+            canExec && r.version && !deploymentBlocked(r.steps)
               ? {
                   key: 'dep',
                   label: T.deploy,
                   onClick: () => navigate(deployHref(env, r.id, r.version)),
                 }
               : false,
-            canWrite && !!r.version && hasRevision(r.revision) && !r.steps?.some(oldType)
+            canWrite && !!r.version && hasRevision(r.revision) && !hasUnsupportedType(r.steps)
               ? {
                   key: 'saveAs',
                   label: T.saveAs,

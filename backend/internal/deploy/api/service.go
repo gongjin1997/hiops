@@ -1677,7 +1677,7 @@ func decodeTemplatePayload(id string, raw []byte) TemplateRecord {
 	}
 	for i := range tpl.Steps {
 		tpl.Steps[i].fromStore = true
-		tpl.Steps[i].readHostCredential()
+		tpl.Steps[i].readHostAction()
 		protectLegacyConfig(&tpl.Steps[i])
 		protectLegacyAPI(&tpl.Steps[i])
 	}

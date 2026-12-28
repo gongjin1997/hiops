@@ -40,9 +40,7 @@ import {
   versionHref,
 } from '../versions/requests'
 import L from '../versions/messages.json'
-import W from '../legacySteps/messages.json'
 import { hasUnsupportedType } from '../stepInputs'
-import { containsCustom } from '../legacySteps/model'
 import { fixPath, hostAction } from '../hostOperations/declarations'
 import { missingConditions, stackScope, useStackConditions } from '../stackTemplates/conditions'
 import { hostError } from '../hostOperations/errors'
@@ -484,9 +482,7 @@ function StackForm({
               }
             >
               {empty && <Notice type="warning">{O.emptySteps}</Notice>}
-              {containsCustom(steps) && <Notice type="warning">{W.warning}</Notice>}
               {verified &&
-                !containsCustom(steps) &&
                 (stepTypes.isFetching ? (
                   <Notice>{M.loadingSteps}</Notice>
                 ) : unknown || unmetSteps.length > 0 ? (
@@ -532,7 +528,7 @@ function StackForm({
                       key: st.key,
                       title,
                       detail: typeLabel !== title ? typeLabel : undefined,
-                      extra: !st.disable && !st.legacyCustom && d?.available === false && (
+                      extra: !st.disable && d?.available === false && (
                         <span className={s.stepWarn}>
                           <TriangleAlert size={12} aria-hidden />
                           <span>{d.unavailableReason}</span>

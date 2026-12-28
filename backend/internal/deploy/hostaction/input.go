@@ -4,7 +4,6 @@
 package hostaction
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
 	"regexp"
@@ -76,56 +75,6 @@ func checkKeys(cfg map[string]any, fields []hoststep.Field, prefix string, issue
 		text, ok := v.(string)
 		if !ok || (strings.TrimSpace(text) == "" && f.Required && f.Key != "newStr") || strings.ContainsAny(text, "\r\n\x00") {
 			issue(prefix+f.Key, "须为有效的单行文本")
-		}
-	}
-}
-
-// Normalize only the old compiler's documented spellings. An alias collision
-// is an error even when two values happen to be equal.
-func Normalize(kind string, cfg map[string]any, issue Issue) {
-	if n, ok := cfg["gid"].(json.Number); ok {
-		cfg["gid"] = n.String()
-	}
-	rows, _ := cfg["fileParams"].([]any)
-	for i, v := range rows {
-		row, _ := v.(map[string]any)
-		alias := func(to string, keys ...string) {
-			for _, k := range keys {
-				val, ok := row[k]
-				if !ok {
-					continue
-				}
-				if _, dup := row[to]; dup {
-					issue(fmt.Sprintf("fileParams[%d].%s", i, k), "请勿重复指定同一属性")
-					continue
-				}
-				row[to] = val
-				delete(row, k)
-			}
-		}
-		switch kind {
-		case "copyFile":
-			alias("srcPath", "sourcePath", "filePath")
-			alias("destPath", "targetPath", "dstPath")
-		case "deleteFile":
-			alias("filePath", "targetPath", "destPath")
-		case "sedProfile":
-			alias("filePath", "targetPath", "profilePath")
-			alias("oldStr", "sourceContent", "key")
-			alias("newStr", "targetContent", "value")
-		case "uncompress":
-			alias("filePath", "srcPath", "sourcePath")
-			alias("destPath", "targetPath", "uncompressDir")
-		case "updatePermissions":
-			alias("filePath", "targetPath", "destPath")
-			alias("mode", "permissions", "authority")
-			alias("owner", "user")
-			if g, ok := row["group"].(string); ok {
-				if own, ok := row["owner"].(string); ok && own != "" && g != "" && !strings.Contains(own, ":") {
-					row["owner"] = own + ":" + g
-					delete(row, "group")
-				}
-			}
 		}
 	}
 }
@@ -234,8 +183,8 @@ func ValidPassword(s string) bool {
 	return len(s) <= 2048 && strings.TrimSpace(s) != "" && !strings.ContainsAny(s, ":\x00\r\n") && strings.Trim(s, "*•●") != "" && !strings.Contains(s, "${") && !runconfig.HasDeploymentFunction(s)
 }
 
-// Public filters old custom scripts, raw credentials and unsupported extensions
-// even for a disabled step. Never serialize a nested old host document.
+// Public returns only declared, serializable fields. A malformed record is
+// rejected in full so an edit cannot silently turn it into another operation.
 func Public(kind string, cfg map[string]any, sealed bool) map[string]any {
 	out := map[string]any{}
 	for _, f := range hoststep.Fields(kind) {
@@ -254,7 +203,10 @@ func Public(kind string, cfg map[string]any, sealed bool) map[string]any {
 				}
 			}
 		case "array":
-			rows, _ := v.([]any)
+			rows, ok := v.([]any)
+			if !ok {
+				return nil
+			}
 			list := make([]any, 0, len(rows))
 			for _, x := range rows {
 				src, _ := x.(map[string]any)
@@ -264,6 +216,9 @@ func Public(kind string, cfg map[string]any, sealed bool) map[string]any {
 						dst[col.Key] = s
 					}
 				}
+				if src == nil || len(src) != len(dst) {
+					return nil
+				}
 				list = append(list, dst)
 			}
 			out[f.Key] = list
@@ -272,6 +227,9 @@ func Public(kind string, cfg map[string]any, sealed bool) map[string]any {
 				out[f.Key] = s
 			}
 		}
+	}
+	if len(out) != len(cfg) {
+		return nil
 	}
 	if sealed {
 		out["passwordSet"] = true
