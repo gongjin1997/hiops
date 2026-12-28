@@ -578,8 +578,8 @@ func TestZ6ProductionConfirmAcrossAllExecutionEndpointsPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatalf("open env %s: %v", eid, err)
 		}
-		if _, err := envDB.Exec(`INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by)
- VALUES ('stk-z6',$1,'run-z6','stack','{"templateId":"tpl","templateVersion":"one","templateRevision":"r"}','fixture')`, eid); err != nil {
+		if _, err := envDB.Exec(`WITH run AS (INSERT INTO exec_runs(id,environment_id,kind,source_ref,actor,status) VALUES('run-'||$1::text,$1,'template','tpl-z6','admin','failed') RETURNING id)
+			INSERT INTO deploy_stacks(id,name,template_id,execution_run_id,created_at) SELECT 'stk-z6','stk-z6','tpl-z6',id,now() FROM run`, eid); err != nil {
 			t.Fatal(err)
 		}
 	}

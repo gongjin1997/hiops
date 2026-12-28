@@ -100,24 +100,22 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 		AllowTemplateURL: true,
 	}
 
-	// 2. Concrete GET + outParam + default 30s timeout + explicit ruleId & authType=none.
+	// 2. Concrete GET + default 30s timeout + explicit ruleId & authType=none.
 	rawGET := json.RawMessage(`{
-		"execMachine": "local",
 		"apiUrl": "https://api.example.invalid/v1/health?check=1",
 		"apiType": "get",
 		"ruleId": "rule-v1-root",
 		"authType": "none",
 		"header": [{"key": "Accept", "value": "application/json"}],
-		"successTexts": ["healthy"],
-		"outParam": "status::data.status, rawBody, quoted::data.'a.b'.0"
+		"successTexts": ["healthy"]
 	}`)
 	var fe httpx.FieldErrors
 	norm, ok := parseStep(rawGET, baseCtx, "steps[0].config", &fe)
 	if !ok || fe.Any() {
 		t.Fatalf("expected valid GET contract, got errors: %+v", fe.List())
 	}
-	if norm.ExecMachine != apicall.ExecMachineLocal || norm.Method != http.MethodGet {
-		t.Fatalf("unexpected method/side: %+v", norm)
+	if norm.Method != http.MethodGet {
+		t.Fatalf("unexpected method: %+v", norm)
 	}
 	if norm.Rule.ID != "rule-v1-root" || norm.Rule.PreMatch || norm.IsTemplateURL {
 		t.Fatalf("unexpected matched rule: %+v", norm.Rule)
@@ -127,12 +125,9 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 	}
 	// P-11: a slow endpoint can be given up to 300 seconds.
 	var slowFE httpx.FieldErrors
-	slow, ok := parseStep(json.RawMessage(`{"execMachine":"local","apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","ruleId":"rule-v1-root","authType":"none","timeoutSeconds":300}`), baseCtx, "steps[0].config", &slowFE)
+	slow, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","ruleId":"rule-v1-root","authType":"none","timeoutSeconds":300}`), baseCtx, "steps[0].config", &slowFE)
 	if !ok || slowFE.Any() || slow.TimeoutSeconds != 300 {
 		t.Fatalf("300 second request timeout: %+v %d", slowFE.List(), slow.TimeoutSeconds)
-	}
-	if len(norm.Outputs) != 3 || norm.Outputs[0].Key != "status" || !norm.Outputs[0].HasPath || norm.Outputs[1].Key != "rawBody" || norm.Outputs[1].HasPath {
-		t.Fatalf("unexpected outputs: %+v", norm.Outputs)
 	}
 
 	// 3. Templated POST + JSON bodyFields preserving "001", "", 0, false, and dynamic ${ref}.
@@ -213,13 +208,13 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 	}
 
 	// 6. Business codes are rejected: only HTTP status codes count.
-	rawLegacyCode := json.RawMessage(`{
+	rawBusinessCode := json.RawMessage(`{
 		"apiUrl": "https://api.example.invalid/v1/health",
 		"apiType": "GET",
 		"successCode": "0000"
 	}`)
 	var feStrictCode httpx.FieldErrors
-	if _, ok := parseStep(rawLegacyCode, baseCtx, "", &feStrictCode); ok || !hasFieldError(&feStrictCode, "successCode") {
+	if _, ok := parseStep(rawBusinessCode, baseCtx, "", &feStrictCode); ok || !hasFieldError(&feStrictCode, "successCode") {
 		t.Fatalf("expected non-HTTP business code rejected in strict mode, got %+v", feStrictCode.List())
 	}
 
@@ -268,23 +263,21 @@ func TestSendAPIStepContractCapabilitiesFailClosedAndUnsupportedModes(t *testing
 		RequireExecutionReady: true,
 	}
 	var feClosed httpx.FieldErrors
-	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET"}`), ctxClosed, "", &feClosed); ok || !hasFieldError(&feClosed, "execMachine") {
-		t.Fatalf("expected RequireExecutionReady to fail closed on execMachine, got %+v", feClosed.List())
+	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET"}`), ctxClosed, "", &feClosed); ok || !hasFieldError(&feClosed, "config") {
+		t.Fatalf("expected RequireExecutionReady to fail closed, got %+v", feClosed.List())
 	}
 
-	// 5. Remote execution side, unsupported HTTP methods, unsupported bodyFormat, and legacy authMigrationStatus are rejected.
+	// 5. Unsupported methods and body formats are rejected.
 	ctx := apicall.ValidationContext{EnvID: "main", AppID: "app-alpha", Rules: rules, AllowTemplateURL: true}
 	for _, tc := range []struct {
 		name      string
 		raw       string
 		wantField string
 	}{
-		{"remote-side", `{"execMachine":"remote","apiUrl":"https://api.example.invalid/v1/health","apiType":"GET"}`, "execMachine"},
 		{"method-patch", `{"apiUrl":"https://api.example.invalid/v1/health","apiType":"PATCH"}`, "apiType"},
 		{"method-head", `{"apiUrl":"https://api.example.invalid/v1/health","apiType":"HEAD"}`, "apiType"},
 		{"method-blank", `{"apiUrl":"https://api.example.invalid/v1/health","apiType":""}`, "apiType"},
 		{"bodyFormat-multipart", `{"apiUrl":"https://api.example.invalid/v1/deploy/x","apiType":"POST","bodyFormat":"multipart","body":"a"}`, "bodyFormat"},
-		{"auth-migration-required", `{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","authMigrationStatus":"需重新配置认证"}`, "authMigrationStatus"},
 	} {
 		var fe httpx.FieldErrors
 		if _, ok := parseStep(json.RawMessage(tc.raw), ctx, "", &fe); ok || !hasFieldError(&fe, tc.wantField) {
@@ -398,11 +391,11 @@ func TestSendAPIStepContractRuleOwnershipAndStaticOutboundPolicy(t *testing.T) {
 	}
 }
 
-func TestSendAPIStepContractHeadersBodyParamsOutputsAndZeroSecretEcho(t *testing.T) {
+func TestSendAPIStepContractHeadersBodyParamsAndZeroSecretEcho(t *testing.T) {
 	ctx := apicall.ValidationContext{EnvID: "main", AppID: "app-alpha", Rules: syntheticRules(), AllowTemplateURL: true}
 	const sentinel = "SECRET_SENTINEL_159_DO_NOT_ECHO"
 
-	// 1. Structural JSON errors: duplicate keys, trailing token, credential keys, host-only keys, outer keys.
+	// 1. Structural JSON errors: duplicate, credential and unknown keys.
 	for _, tc := range []struct {
 		name      string
 		raw       string
@@ -411,8 +404,6 @@ func TestSendAPIStepContractHeadersBodyParamsOutputsAndZeroSecretEcho(t *testing
 		{"dup-key", `{"apiUrl":"https://api.example.invalid/v1/a","apiUrl":"https://api.example.invalid/v1/b","apiType":"GET"}`, "apiUrl"},
 		{"cred-key", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","apiKey":"` + sentinel + `"}`, "config"},
 		{"credentials-key", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","credentials":{"token":"` + sentinel + `"}}`, "config"},
-		{"host-headerList", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","headerList":[]}`, "headerList"},
-		{"legacy-timeOut", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","timeOut":10}`, "timeOut"},
 		{"unknown-field", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","extraFlag":true}`, "config"},
 		{"nested-header-extra", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","header":[{"key":"X-A","value":"1","token":"` + sentinel + `"}]}`, "header[0]"},
 	} {
@@ -423,7 +414,7 @@ func TestSendAPIStepContractHeadersBodyParamsOutputsAndZeroSecretEcho(t *testing
 		assertNoSecretEcho(t, &fe, sentinel)
 	}
 
-	// 2. Semantic validation: headers, body, bodyFields, receiveParams, successTexts, outParam — ALL zero echo.
+	// 2. Semantic validation: headers, body, bodyFields, receiveParams, successTexts — ALL zero echo.
 	for _, tc := range []struct {
 		name      string
 		raw       string
@@ -451,9 +442,6 @@ func TestSendAPIStepContractHeadersBodyParamsOutputsAndZeroSecretEcho(t *testing
 		{"receiveParam-secret-val", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","receiveParams":[{"key":"note","value":"Bearer ` + sentinel + `"}]}`, "receiveParams[0].value"},
 		{"successTexts-blank", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","successTexts":["   "]}`, "successTexts[0]"},
 		{"successTexts-dup", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","successTexts":["ok","ok"]}`, "successTexts[1]"},
-		{"outParam-empty-path", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","outParam":"res::"}`, "outParam"},
-		{"outParam-dup-key", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","outParam":"res::data.a, res::data.b"}`, "outParam"},
-		{"outParam-unclosed-quote", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","outParam":"res::data.'` + sentinel + `"}`, "outParam"},
 		{"timeout-over-300", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","timeoutSeconds":301}`, "timeoutSeconds"},
 	} {
 		var fe httpx.FieldErrors

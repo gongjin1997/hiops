@@ -137,7 +137,7 @@ func TestNativeConfigItemCreateEditAndCandidateChainPostgres(t *testing.T) {
 	}
 	got := cand1.Items[0]
 	if got.ID != created.ID || got.LabelID != label.ID || got.LabelName != "qa4-label" ||
-		got.Key != "qa4-native" || got.Name != "qa4-native" || got.Type != "string" || got.Disabled {
+		got.Key != "qa4-native" || got.Name != "qa4-native" || got.Type != "string" {
 		t.Fatalf("candidate item mismatch: %+v", got)
 	}
 

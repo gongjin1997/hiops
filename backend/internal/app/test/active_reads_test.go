@@ -50,7 +50,10 @@ func TestCanceledActiveReadsPostgres(t *testing.T) {
 		env + "overview?days=14", env + "overview/attention", env + "incidents",
 		env + "metrics/business", "system/metrics/business",
 		env + "hosts", env + "hosts/h",
-		env + "executions", env + "executions/r", env + "deploy/stacks", env + "deploy/stacks/s", env + "deploy/stacks/s/logs",
+		env + "executions", env + "executions/r",
+		env + "deploy/stacks", env + "deploy/stacks/s", env + "deploy/stacks/s/logs",
+		env + "deploy/templates", env + "deploy/templates/t", env + "deploy/templates/t/versions",
+		env + "deploy/run-groups", env + "deploy/run-groups/g", env + "deploy/components",
 	} {
 		t.Run(path, func(t *testing.T) {
 			for _, ctx := range []context.Context{canceled, expired} {

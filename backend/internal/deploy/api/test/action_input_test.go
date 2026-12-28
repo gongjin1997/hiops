@@ -2,17 +2,17 @@ package api_test
 
 import (
 	"encoding/json"
+	"hiops/internal/execution"
 	"testing"
 )
 
-// Route both action endpoints through their real request decoders. The
-// execution ID deliberately does not exist. A scope error must be caught
-// before the request can fall through to a whole-run operation.
+// 无效的步骤或目标不能被当成针对整个执行的操作。
 func TestStackActionInputScope(t *testing.T) {
 	f := newAPIFixture(t)
 	mux, _ := f.routes()
-	f.seedStack("stack", "missing", "tpl")
-	for _, path := range []string{"deploy/stacks/stack/actions/", "executions/missing/actions/"} {
+	f.seedRun(execution.Run{ID: "run", Status: execution.StatusFailed})
+	f.seedStack("stack", "run")
+	for _, path := range []string{"deploy/stacks/stack/actions/", "executions/run/actions/"} {
 		for _, tc := range []struct{ action, raw, field string }{
 			{"retry", `{"stepId":null}`, "stepId"},
 			{"retry", `{"stepId":""}`, "stepId"},
@@ -42,14 +42,15 @@ func TestStackActionInputScope(t *testing.T) {
 			})
 		}
 	}
-	for _, tc := range []struct{ action, body string }{
-		{"resume", `{"targetId":"one"}`},
-		{"resume", `{"stepId":null}`},
-		{"retry", `{"confirmEnvironment":"a","confirmEnvironment":"b"}`},
-	} {
-		invokeAPI(t, mux, "POST", "deploy/stacks/stack/actions/"+tc.action, tc.body, 422)
-	}
-	if len(f.events) != 0 || f.sends.Load() != 0 || f.reserveCount != 0 {
+	invokeAPI(t, mux, "POST", "deploy/stacks/stack/actions/retry", `{"confirmEnvironment":"a","confirmEnvironment":"b"}`, 422)
+	invokeAPI(t, mux, "POST", "deploy/stacks/stack/actions/resume", `{}`, 400)
+	if f.count(`SELECT count(*) FROM exec_runs WHERE status='failed'`) != 1 || f.sends.Load() != 0 || f.reserved() != 0 {
 		t.Fatal("invalid scope had side effects")
 	}
+}
+
+func (f *apiFixture) seedStack(id, run string) {
+	f.t.Helper()
+	f.exec(`UPDATE exec_runs SET source_ref='tpl',inputs_json=`+stackInput+` WHERE id=$1`, run)
+	f.exec(`INSERT INTO deploy_stacks(id,name,template_id,template_version,template_revision,execution_run_id,created_by,created_at) VALUES($1,'stack','tpl','one','revision',$2,$3,now())`, id, run, apiActor)
 }

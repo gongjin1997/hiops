@@ -47,8 +47,8 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 			{"id": "a-sql", "type": "sql", "name": "init.sql", "service_name": "db-with-rb", "version": "1.0.0", "path": "/init.sql", "checksum_sha256": sha256Hex(sql100), "size": len(sql100)},
 		},
 		"services": []map[string]any{
-			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "sqlFile": "/init.sql", "sqlVersion": "no-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "sqlFile": "/init.sql", "sqlVersion": "with-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "/init.sql", "sqlVersion": "no-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "/init.sql", "sqlVersion": "with-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "svc-stay", "app": "b12-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "svc-upg", "app": "b12-prod", "tier": "M3", "deployMode": "release", "artifactRefs": []string{"a-upg"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
@@ -77,8 +77,8 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 			{"id": "a-sql-rb", "type": "sql", "name": "upg_rb.sql", "service_name": "db-with-rb", "version": "1.1.0", "path": "/upg_rb.sql", "checksum_sha256": sha256Hex(sql110WithRB), "size": len(sql110WithRB)},
 		},
 		"services": []map[string]any{
-			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql-norb"}, "sqlFile": "/upg_norb.sql", "sqlVersion": "no-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql-rb"}, "sqlFile": "/upg_rb.sql", "sqlRollbackFile": "/rollback_rb.sql", "sqlVersion": "with-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql-norb"}, "connection": "test", "sqlFile": "/upg_norb.sql", "sqlVersion": "no-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql-rb"}, "connection": "test", "sqlFile": "/upg_rb.sql", "sqlRollbackFile": "/rollback_rb.sql", "sqlVersion": "with-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "svc-stay", "app": "b12-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "svc-upg", "app": "b12-prod", "tier": "M3", "deployMode": "release", "artifactRefs": []string{"a-upg"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
@@ -525,7 +525,7 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 			}},
 			"services": []map[string]any{{
 				"name": svcName, "app": product, "tier": "M1", "deployMode": "template",
-				"artifactRefs": []string{"sql1"}, "sqlFile": "/mig.sql", "sqlVersion": sqlVer,
+				"artifactRefs": []string{"sql1"}, "connection": "test", "sqlFile": "/mig.sql", "sqlVersion": sqlVer,
 				"defaultReplicas": 1, "deployTimeoutSeconds": timeoutSec,
 			}},
 			"parameters": []map[string]any{
@@ -820,7 +820,7 @@ func setupRollbackChain(t *testing.T) (*sampleproduct.ClusterHarness, string, []
 			ref := "art-" + svc + "-" + v
 			files[up] = fmt.Sprintf("CREATE TABLE IF NOT EXISTS changes(svc text,v text); INSERT INTO changes VALUES ('%s','%s');", svc, v)
 			arts = append(arts, map[string]any{"id": ref, "type": "sql", "name": up[1:], "service_name": svc, "version": v, "path": up, "checksum_sha256": sha256Hex(files[up]), "size": len(files[up])})
-			spec := map[string]any{"name": svc, "app": "b12-chain", "tier": "M1", "deployMode": "template", "artifactRefs": []string{ref}, "sqlFile": up, "sqlVersion": svc + "-sql-" + v, "deployTimeoutSeconds": 1500 + idx}
+			spec := map[string]any{"name": svc, "app": "b12-chain", "tier": "M1", "deployMode": "template", "artifactRefs": []string{ref}, "connection": "test", "sqlFile": up, "sqlVersion": svc + "-sql-" + v, "deployTimeoutSeconds": 1500 + idx}
 			if idx == 0 && svc == "db-ok" {
 				spec["failurePolicy"] = map[string]any{"failureTolerancePercent": 25}
 			}

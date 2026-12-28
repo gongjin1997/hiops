@@ -146,10 +146,6 @@ func hasBundledTemplates(pv version.ProductVersion) bool {
 
 func (s *Server) syncVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, envID, actorID string, versions ...version.ProductVersion) error {
 	root := s.platformServer()
-	appID := envID
-	if envID == root.LegacyProject() {
-		appID = root.LegacyAppID()
-	}
 	if actorID = strings.TrimSpace(actorID); actorID == "" {
 		actorID = "system"
 	}
@@ -170,18 +166,19 @@ func (s *Server) syncVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, en
 	}
 	return root.withEnvTablesTx(ctx, tx, envID, true, func() error {
 		_, err := tx.ExecContext(ctx, `WITH incoming AS (
-    SELECT DISTINCT ON (id) id,doc,source,fallback,pos
+ SELECT DISTINCT ON (id) id,doc,source,coalesce(nullif(doc->>'version',''),fallback) AS ver,pos
       FROM unnest($1::text[],$2::jsonb[],$3::text[],$4::text[]) WITH ORDINALITY AS item(id,doc,source,fallback,pos)
      ORDER BY id,pos
 ), added AS (
-    INSERT INTO deploy_templates(id,app_id,source_version_id)
-    SELECT id,$5,source FROM incoming ORDER BY pos
+ INSERT INTO deploy_templates(id,current_version)
+ SELECT id,ver FROM incoming ORDER BY pos
     ON CONFLICT (id) DO NOTHING RETURNING id
 )
-INSERT INTO deploy_template_versions(template_id,version,name,description,parameters,steps,created_by,updated_by)
-SELECT id,coalesce(nullif(doc->>'version',''),fallback),doc->>'name',coalesce(doc->>'description',''),
-       coalesce(nullif(doc->'parameters','null'::jsonb),'[]'::jsonb),doc->'steps',$6,$6
-  FROM incoming JOIN added USING(id)`, pq.Array(ids), pq.Array(docs), pq.Array(sources), pq.Array(fallback), appID, actorID)
+INSERT INTO deploy_template_versions(template_id,revision,version,name,description,source_version_id,parameters,steps,created_by,updated_by,created_at,updated_at)
+ SELECT id,encode(sha256(convert_to(jsonb_build_array(id,ver,source,doc)::text,'UTF8')),'hex'),
+ ver,doc->>'name',coalesce(doc->>'description',''),source,
+ coalesce(nullif(doc->'parameters','null'::jsonb),'[]'::jsonb),doc->'steps',$5,$5,now(),now()
+ FROM incoming JOIN added USING(id)`, pq.Array(ids), pq.Array(docs), pq.Array(sources), pq.Array(fallback), actorID)
 		return err
 	})
 }

@@ -153,7 +153,7 @@ func state(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	var hash string
 	if err := h.EnvDB().QueryRow(`SELECT md5(jsonb_build_array(
  (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM deploy_templates t),
- (SELECT jsonb_agg(to_jsonb(t) ORDER BY template_id,revision) FROM deploy_template_versions t),
+ (SELECT jsonb_agg(to_jsonb(t) ORDER BY seq) FROM deploy_template_versions t),
  (SELECT count(*) FROM audit_env_events WHERE action LIKE 'deploy.%' AND outcome='success'),
  (SELECT count(*) FROM exec_runs),(SELECT count(*) FROM deploy_stacks))::text)`).Scan(&hash); err != nil {
 		t.Fatal(err)
@@ -190,14 +190,14 @@ func TestSQLObjectWritePostgres(t *testing.T) {
 	}
 	file(t, h, sampleKey, "-- replaced\n")
 	request(t, h, "POST", path+"/save-as", document{"name": "copy"}, 201, nil, nil)
-	request(t, h, "POST", url+"/import", document{"formatVersion": 2, "template": tpl}, 201, nil, nil)
+	request(t, h, "POST", url+"/import", document{"formatVersion": 1, "template": tpl}, 201, nil, nil)
 	execFixture(t, h.EnvDB(), `UPDATE software_transfer_files SET sha256=sha256('wrong'::bytea) WHERE pathname='/delivery/migrations/upgrade.sql'`)
 	before = state(t, h)
 	for _, test := range []struct {
 		path string
 		body any
 	}{
-		{url, tpl}, {url + "/import", document{"formatVersion": 2, "template": tpl}}, {path + "/save-as", document{"name": "no"}}, {path + "/versions", document{"version": "two"}},
+		{url, tpl}, {url + "/import", document{"formatVersion": 1, "template": tpl}}, {path + "/save-as", document{"name": "no"}}, {path + "/versions", document{"version": "two"}},
 	} {
 		raw := request(t, h, "POST", test.path, test.body, 409, nil, nil)
 		if !bytes.Contains(raw, []byte("steps[0].config.sqlFile")) {
@@ -310,7 +310,7 @@ func TestSQLObjectFieldsPostgres(t *testing.T) {
 	for _, tc := range []struct{ key, value, field string }{
 		{"sqlVersion", "", "sqlVersion"}, {"sqlVersion", strings.Repeat("1", 65), "sqlVersion"},
 		{"sqlContent", "-- inline", "sqlContent"}, {"kittingFile", "other.sql", "sqlContent"},
-		{"secretExtra", "secret-marker", "connectionRef"}, {"SQLFILE", ref, "connectionRef"},
+		{"secretExtra", "secret-marker", "connectionRef"}, {"SQLFILE", ref, "SQLFILE"},
 		{"sqlFile", httpx.LegacyStoreScheme + "delivery/" + sampleKey, "sqlFile"},
 		{"sqlFile", "size:S3File:" + sampleKey, "sqlFile"}, {"sqlFile", "s3://other/" + sampleKey, "sqlFile"},
 		{"sqlFile", "s3://user:secret-marker@delivery/" + sampleKey, "sqlFile"},
@@ -330,12 +330,11 @@ func TestSQLObjectFieldsPostgres(t *testing.T) {
 	if !bytes.Contains(request(t, h, "POST", path, pair, 409, nil, nil), []byte("steps[1].config.sqlFile")) {
 		t.Fatal("mixed batch source")
 	}
-	flat := document{"name": "legacy", "steps": []document{{"stepType": "sqlTool", "stepName": "sql", "sqlVersion": "1", "connectionRef": "demo-db", "sqlFile": sourcePrefix + "missing.sql"}}}
-	if !bytes.Contains(request(t, h, "POST", path+"/import", document{"formatVersion": 2, "template": flat}, 422, nil, nil), []byte("steps[0].stepType")) {
-		t.Fatal("应在解析步骤时拒绝平铺字段")
+	if !bytes.Contains(request(t, h, "POST", path+"/import", document{"formatVersion": 1, "template": template(sourcePrefix + "missing.sql")}, 409, nil, nil), []byte("steps[0].config.sqlFile")) {
+		t.Fatal("imported source")
 	}
 	if before != state(t, h) {
 		t.Fatal("field validation wrote data")
 	}
-	t.Log("evidence original version and source validation, credential and alias rejection, flat import and indexed disabled step rechecked")
+	t.Log("evidence original version and source validation, credential and alias rejection, import and disabled step rechecked")
 }

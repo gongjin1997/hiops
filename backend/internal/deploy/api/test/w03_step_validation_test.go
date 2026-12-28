@@ -1,12 +1,11 @@
 package api_test
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,8 +16,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/lib/pq"
 
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/execution"
@@ -46,12 +43,9 @@ func readErrMessage(t *testing.T, resp *http.Response) string {
 	return string(raw)
 }
 
-// TestW03RejectEmptyUnknownStepsAndLegacyFormatStackPostgres reproduces W03:
-//   - Saving/updating templates with empty or unknown step types must return 422 identifying the step.
-//   - Zero-step templates cannot create stacks (422).
-//   - Legacy-format templates (stepType instead of type) must return 422 on stack creation & run-group execution,
-//     never silently falling back to startStep and reporting success.
-func TestW03RejectEmptyUnknownStepsAndLegacyFormatStackPostgres(t *testing.T) {
+// A template cannot hold steps without a type or of an unknown type, and one
+// without steps cannot be deployed.
+func TestW03RejectEmptyUnknownStepsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 
@@ -107,441 +101,6 @@ func TestW03RejectEmptyUnknownStepsAndLegacyFormatStackPostgres(t *testing.T) {
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("create stack from zero-step template: status=%d msg=%q, want 422", resp.StatusCode, msg)
 	}
-
-	// 已保存的步骤也必须满足当前字段约定。
-	legacyID := store.UID()
-	legacyPayload := `{"name":"旧格式模板","version":"1.0.0","steps":[{"stepType":"script","stepName":"安装脚本"},{"stepType":"sendFile","stepName":"发文件"}]}`
-	seedTemplateDoc(t, h, legacyID, []byte(legacyPayload))
-
-	resp = h.DoRaw(http.MethodPost, base+"/stacks", map[string]any{
-		"name":       "旧格式模板建堆栈",
-		"templateId": legacyID,
-	}, nil)
-	msg = readErrMessage(t, resp)
-	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(msg, "第 1 步") {
-		t.Fatalf("create stack from legacy-format template: status=%d msg=%q, want 422 mentioning 第 1 步", resp.StatusCode, msg)
-	}
-
-	// 5. Run group referencing legacy-format template -> execute MUST return 422!
-	var rg deployapi.RunGroupRecord
-	h.API(http.MethodPost, base+"/run-groups", map[string]any{
-		"name": "含旧模板运行组",
-		"members": []map[string]any{
-			{"key": "m1", "templateId": legacyID, "name": "旧模板成员"},
-		},
-	}, http.StatusCreated, &rg)
-	resp = h.DoRaw(http.MethodPost, base+"/run-groups/"+rg.ID+"/execute", map[string]any{
-		"name": "旧模板运行组执行",
-	}, nil)
-	msg = readErrMessage(t, resp)
-	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(msg, "第 1 步") {
-		t.Fatalf("execute run-group with legacy-format template: status=%d msg=%q, want 422 mentioning 第 1 步", resp.StatusCode, msg)
-	}
-}
-
-// TestW03StepTypesAndSampleProductPostgres verifies W03 end-to-end on PG16:
-//   - Every legacy step type in model.StepRules plus retired/internal/aggregate/unknown/empty types
-//   - Malformed host steps (duplicate aliases, mixed format, unmodeled attrs, non-string scalars)
-//     and malformed non-array steps stay read-only and cannot be silently overwritten on GET -> PUT
-//   - All 5 sampleproduct 1.0.0 and 1.1.0 templates read without becoming empty, never fake-succeed on
-//     unadapted stack creation (422), protect version-owned templates (409), and execute cleanly on PG16
-//     and two real hiops-agent subprocesses once adapted to D26/D27 bindings.
-func TestW03StepTypesAndSampleProductPostgres(t *testing.T) {
-	ctx := context.Background()
-	h := sampleproduct.NewClusterHarness(t, 2)
-	h.AllowLocalOutbound()
-	db := h.EnvDB()
-	envBase := "/api/v1/environments/" + h.EnvID
-	base := envBase + "/deploy"
-	execUser := sampleproduct.CurrentOSUser(t)
-	node1, node2 := h.Agents[0].Name, h.Agents[1].Name
-
-	// Register a real PG16 database connection targeting a fresh isolated schema.
-	jdbcURL, dbUser, dbPass, targetSchema := h.PGTargetSchema()
-	parsedPG, err := url.Parse(h.DSN)
-	if err != nil {
-		t.Fatalf("parse DSN: %v", err)
-	}
-	pgPort, _ := strconv.Atoi(parsedPG.Port())
-	if pgPort == 0 {
-		pgPort = 5432
-	}
-	h.API(http.MethodPost, envBase+"/database-connections", stepMap{
-		"name": "w03-target-pg", "host": parsedPG.Hostname(), "port": pgPort,
-		"dbname": strings.TrimPrefix(parsedPG.Path, "/"), "username": dbUser, "password": dbPass,
-		"settings": []stepMap{{"key": "sslmode", "value": "disable"}},
-	}, http.StatusCreated, nil)
-	_ = jdbcURL
-
-	// 1. All unsupported / retired / internal / aggregate / unknown / empty legacy step types
-	//    must be readable on GET (never crash) and rejected with 422 on PUT / versions / save-as / stacks / run-group,
-	//    both enabled and disabled, with zero execution runs created.
-	beforeState := deploymentState(t, db)
-	unsupported := []struct {
-		name, typ string
-		extra     stepMap
-	}{
-		{"empty", "", nil},
-		{"common", "common", stepMap{"yamlString": "steps: []"}},
-		{"app", "app", stepMap{"amId": "nested-1", "amType": "1", "stepParams": []any{}}},
-		{"createStack", "createStack", stepMap{"groupId": "g1", "groupName": "web", "processRule": "nginx", "runUser": "runner", "port": "80", "command": "start"}},
-		{"installMinion", "installMinion", stepMap{"hosts": []string{node1}}},
-		{"fileOps", "fileOps", stepMap{"hosts": []string{node1}, "execUser": execUser}},
-		{"userOps", "userOps", stepMap{"hosts": []string{node1}, "execUser": execUser}},
-		{"releaseInstall", "releaseInstall", stepMap{"hosts": []string{node1}}},
-		{"sendArtifact", "sendArtifact", stepMap{"hosts": []string{node1}}},
-		{"serviceCheck", "serviceCheck", stepMap{"target": "http://127.0.0.1:8080"}},
-		{"retiredCloud", "awsEc2", stepMap{"region": "us-east-1"}},
-	}
-	for _, disable := range []bool{false, true} {
-		for _, tc := range unsupported {
-			id := store.UID()
-			stepDoc := stepMap{"type": tc.typ, "name": "类型-" + tc.name, "key": "k-" + tc.name, "disable": disable}
-			if tc.extra != nil {
-				stepDoc["config"] = tc.extra
-			}
-			raw, _ := json.Marshal(stepMap{
-				"name": "w03-unsup-" + tc.name, "version": "1.0",
-				"steps": []stepMap{{"type": "startStep", "name": "起点", "key": "start"}, stepDoc},
-			})
-			seedTemplateDoc(t, h, id, raw)
-
-			var got deployapi.TemplateRecord
-			h.API(http.MethodGet, base+"/templates/"+id, nil, http.StatusOK, &got)
-			if len(got.Steps) != 2 || got.Steps[1].Type != tc.typ {
-				t.Fatalf("invalid %s (disable=%v) GET projection mismatch: %+v", tc.name, disable, got.Steps)
-			}
-			badStep(t, h, http.MethodPut, base+"/templates/"+id, stepMap{"steps": got.Steps, "expectedRevision": got.Revision}, "steps[1].type")
-			badStep(t, h, http.MethodPost, base+"/templates/"+id+"/save-as", stepMap{"name": "copy-" + tc.name}, "steps[1].type")
-			badStep(t, h, http.MethodPost, base+"/stacks", stepMap{"templateId": id}, "steps[1].type")
-		}
-	}
-	if deploymentState(t, db) != beforeState {
-		t.Fatal("unsupported types mutated execution state")
-	}
-
-	// 2. Legacy secret-bearing unmigrated types (sqlTool legacy conn, sendAPI legacy top-level,
-	//    updateConfig legacy configs, addUser/updateUser plaintext password):
-	//    GET & export must NEVER leak secrets; PUT with GET payload and POST /stacks must return 422.
-	const secretCanary = "W03-Secret-Canary-9911"
-	secretCases := []struct {
-		name      string
-		stepDoc   stepMap
-		wantField string
-	}{
-		{
-			"legacy-sql-inline-cred",
-			stepMap{"type": "sqlTool", "name": "旧库脚本", "key": "s1", "config": stepMap{"connectionUrl": "jdbc:postgresql://127.0.0.1:5432/db", "username": "u1", "password": secretCanary, "sqlContent": "SELECT 1"}},
-			"steps[0].config.connectionRef",
-		},
-		{
-			"legacy-sendapi-raw",
-			stepMap{"type": "sendAPI", "name": "旧接口", "key": "s1", "config": stepMap{"execMachine": "local", "apiUrl": "https://legacy.example.invalid/hook", "apiType": "POST", "outParam": "res", "successCode": "200", "header": []stepMap{{"key": "Authorization", "value": "Bearer " + secretCanary}}}},
-			"steps[0].type",
-		},
-		{
-			"legacy-updateconfig-raw",
-			stepMap{"type": "updateConfig", "name": "旧配置", "key": "s1", "config": stepMap{"configs": []stepMap{{"confId": "c1", "paramName": "k", "paramValue": secretCanary}}}},
-			"steps[0].type",
-		},
-		{
-			"legacy-adduser-plaintext-pass",
-			stepMap{"type": "addUser", "name": "旧建用户", "key": "s1", "config": stepMap{"execUser": execUser, "hosts": []string{node1}, "userName": "appuser", "password": secretCanary}},
-			"steps[0].config.password",
-		},
-	}
-	for _, tc := range secretCases {
-		id := store.UID()
-		raw, _ := json.Marshal(stepMap{
-			"name": tc.name, "version": "1.0",
-			"steps": []stepMap{tc.stepDoc},
-		})
-		seedTemplateDoc(t, h, id, raw)
-		for _, suffix := range []string{"", "/export"} {
-			var body json.RawMessage
-			h.API(http.MethodGet, base+"/templates/"+id+suffix, nil, http.StatusOK, &body)
-			if bytes.Contains(body, []byte(secretCanary)) || bytes.Contains(body, []byte("legacy.example.invalid")) {
-				t.Fatalf("%s GET%s leaked secret/legacy URL: %s", tc.name, suffix, string(body))
-			}
-		}
-		var got deployapi.TemplateRecord
-		h.API(http.MethodGet, base+"/templates/"+id, nil, http.StatusOK, &got)
-		badStep(t, h, http.MethodPut, base+"/templates/"+id, stepMap{"steps": got.Steps, "expectedRevision": got.Revision}, tc.wantField)
-		badStep(t, h, http.MethodPost, base+"/stacks", stepMap{"templateId": id}, tc.wantField)
-	}
-
-	// 3. Reject unrecognized host fields, including on stored or disabled steps.
-	ambiguousCases := []struct {
-		name    string
-		stepDoc stepMap
-	}{
-		{
-			"dup-top-host-alias",
-			stepMap{"type": "copyFile", "name": "歧义主机", "key": "amb-1", "config": stepMap{"execUser": execUser, "hosts": []string{node1}, "hostInfos": node2, "fileParams": []stepMap{{"srcPath": "/srv/a", "destPath": "/srv/b"}}}},
-		},
-		{
-			"dup-top-user-alias",
-			stepMap{"type": "copyFile", "name": "歧义账号", "key": "amb-2", "config": stepMap{"execUser": execUser, "executeUser": "otheruser", "hosts": []string{node1}, "fileParams": []stepMap{{"srcPath": "/srv/a", "destPath": "/srv/b"}}}},
-		},
-		{
-			"dup-row-src-alias",
-			stepMap{"type": "copyFile", "name": "歧义路径", "key": "amb-3", "config": stepMap{"execUser": execUser, "hosts": []string{node1}, "fileParams": []stepMap{{"srcPath": "/srv/a", "sourcePath": "/srv/other", "destPath": "/srv/b"}}}},
-		},
-		{
-			"ambig-owner-and-group",
-			stepMap{"type": "updatePermissions", "name": "歧义属组", "key": "amb-4", "config": stepMap{"execUser": execUser, "hosts": []string{node1}, "fileParams": []stepMap{{"filePath": "/srv/a", "owner": "u1:g1", "group": "g2"}}}},
-		},
-		{
-			"unmodeled-row-attr",
-			stepMap{"type": "copyFile", "name": "未建模行属性", "key": "amb-5", "config": stepMap{"execUser": execUser, "hosts": []string{node1}, "fileParams": []stepMap{{"srcPath": "/srv/a", "destPath": "/srv/b", "recursive": true}}}},
-		},
-		{
-			"unmodeled-top-attr",
-			stepMap{"type": "delGroup", "name": "未建模顶层属性", "key": "amb-6", "config": stepMap{"execUser": execUser, "hosts": []string{node1}, "groupName": "appops", "sudo": true}},
-		},
-		{
-			"non-string-row-mode",
-			stepMap{"type": "updatePermissions", "name": "非文本权限", "key": "amb-7", "config": stepMap{"execUser": execUser, "hosts": []string{node1}, "fileParams": []stepMap{{"filePath": "/srv/a", "mode": 640}}}},
-		},
-		{
-			"mixed-step-format",
-			stepMap{"stepType": "copyFile", "type": "deleteFile", "name": "混用格式", "key": "amb-8", "config": stepMap{"execUser": execUser, "hosts": []string{node1}, "fileParams": []stepMap{{"srcPath": "/srv/a", "destPath": "/srv/b"}}}},
-		},
-	}
-	for _, tc := range ambiguousCases {
-		id := store.UID()
-		raw, _ := json.Marshal(stepMap{
-			"name": "w03-ambig-" + tc.name, "version": "1.0",
-			"steps": []stepMap{tc.stepDoc, {"type": "startStep", "name": "尾步", "key": "tail"}},
-		})
-		seedTemplateDoc(t, h, id, raw)
-
-		var rawView map[string]any
-		h.API(http.MethodGet, base+"/templates/"+id, nil, http.StatusOK, &rawView)
-		stepsView := rawView["steps"].([]any)
-		st0 := stepsView[0].(map[string]any)
-		if st0["config"] != nil {
-			t.Fatalf("%s exposed malformed configuration", tc.name)
-		}
-		origRev := rawView["revision"].(string)
-
-		badStep(t, h, http.MethodPut, base+"/templates/"+id, stepMap{
-			"steps": stepsView, "expectedRevision": origRev, "baseVersion": "1.0", "baseRevision": origRev,
-		}, "steps[0].config.execUser")
-		badStep(t, h, http.MethodPost, base+"/templates/"+id+"/save-as", stepMap{"name": "clone-" + tc.name}, "steps[0].type")
-		badStep(t, h, http.MethodPost, base+"/stacks", stepMap{"templateId": id}, "steps[0].type")
-
-		var afterCheck map[string]any
-		h.API(http.MethodGet, base+"/templates/"+id, nil, http.StatusOK, &afterCheck)
-		if afterCheck["revision"] != origRev {
-			t.Fatalf("%s rejected edits mutated stored revision", tc.name)
-		}
-
-		var v2 map[string]any
-		h.API(http.MethodPost, base+"/templates/"+id+"/versions", stepMap{
-			"version":          "2.0",
-			"baseVersion":      "1.0",
-			"baseRevision":     origRev,
-			"expectedRevision": origRev,
-			"steps":            []any{stepsView[1]},
-		}, http.StatusCreated, &v2)
-		if v2["version"] != "2.0" || len(v2["steps"].([]any)) != 1 {
-			t.Fatalf("%s branch edit unexpected result: %+v", tc.name, v2)
-		}
-		var v1Check map[string]any
-		h.API(http.MethodGet, base+"/templates/"+id+"/versions/1.0", nil, http.StatusOK, &v1Check)
-		if v1Check["revision"] != origRev {
-			t.Fatalf("%s v1.0 original was not preserved after branch edit", tc.name)
-		}
-	}
-
-	// 4. Sample product 1.0.0 and 1.1.0 templates (all 5 templates per version):
-	//    Seed native documents directly into deploy_templates, verify GET reads real typed steps,
-	//    unadapted stacks & run-groups return 422 (never fake-succeed), readOnly product templates return 409 on PUT,
-	//    and adapted templates execute end-to-end against PG16 + two real hiops-agent subprocesses.
-	//    Register the adapted script first so "script" is available in step-types and unadapted sample
-	//    script templates exercise field-level admission validation (steps[0].config.hosts & steps[0].config.execUser).
-	outDir := t.TempDir()
-	orderScript := fmt.Sprintf("#!/bin/sh\nset -eu\nprintf 'order-api-1.1.0 host=%%s limit=%%s\\n' \"$HIOPS_HOST\" \"$ORDER_RATE_LIMIT\" > %q/\"$HIOPS_HOST\".txt\n", outDir)
-	var regOrder struct {
-		ID     string `json:"id"`
-		SHA256 string `json:"sha256"`
-	}
-	h.API(http.MethodPost, envBase+"/ops/scripts", stepMap{
-		"scriptName": "sample-order-api-1.1.0", "type": "shell", "content": orderScript, "executeUser": execUser,
-		"paramRules": map[string]string{
-			"HIOPS_HOST":       "^[A-Za-z0-9._-]+$",
-			"ORDER_RATE_LIMIT": "^[0-9]{1,6}$",
-		},
-	}, http.StatusCreated, &regOrder)
-
-	syncDeadline := time.Now().Add(15 * time.Second)
-	for {
-		var synced int
-		if err := db.QueryRow(`SELECT count(*) FROM ops_node_script_sync WHERE environment_id=$1 AND node_name IN ($2,$3) AND synced_digests @> jsonb_build_array($4::text)`,
-			h.EnvID, node1, node2, regOrder.SHA256).Scan(&synced); err == nil && synced == 2 {
-			break
-		}
-		if time.Now().After(syncDeadline) {
-			t.Fatal("timed out waiting for dual hiops-agent script sync")
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
-
-	kitRoot := t.TempDir()
-	built100, err := sampleproduct.BuildVersion(kitRoot, "1.0.0", sampleproduct.BuildOptions{LargeArtifactBytes: 4096})
-	if err != nil {
-		t.Fatalf("BuildVersion 1.0.0: %v", err)
-	}
-	built110, err := sampleproduct.BuildVersion(kitRoot, "1.1.0", sampleproduct.BuildOptions{LargeArtifactBytes: 4096})
-	if err != nil {
-		t.Fatalf("BuildVersion 1.1.0: %v", err)
-	}
-
-	for _, built := range []*sampleproduct.BuiltVersion{built100, built110} {
-		for _, tplRef := range []string{"tpl-db-init", "tpl-cfg-core", "tpl-auth-svc", "tpl-order-api", "tpl-report-worker"} {
-			doc := built.Templates[tplRef]
-			if doc == nil {
-				t.Fatalf("missing sampleproduct template %s in %s", tplRef, built.Version)
-			}
-			seeded := map[string]any{}
-			for k, v := range doc {
-				seeded[k] = v
-			}
-			seeded["sourceVersionId"] = "sample-ver-" + built.Version
-			tplID := store.UID()
-			raw, _ := json.Marshal(seeded)
-			seedTemplateDoc(t, h, tplID, raw)
-
-			// GET must read real typed steps (never empty!) and strip DB credentials on tpl-db-init.
-			var got deployapi.TemplateRecord
-			h.API(http.MethodGet, base+"/templates/"+tplID, nil, http.StatusOK, &got)
-			if len(got.Steps) != 1 || !got.ReadOnly || got.SourceVersionID != "sample-ver-"+built.Version {
-				t.Fatalf("%s/%s unexpected GET projection: %+v", built.Version, tplRef, got)
-			}
-			wantType := "script"
-			wantFields := []string{"steps[0].config.hosts", "steps[0].config.execUser"}
-			if tplRef == "tpl-db-init" {
-				wantType = "sqlTool"
-				wantFields = []string{"steps[0].config.connectionRef"}
-				if got.Steps[0].Config["connectionUrl"] != nil || got.Steps[0].Config["password"] != nil {
-					t.Fatalf("%s/tpl-db-init leaked legacy DB connection fields on GET: %+v", built.Version, got.Steps[0].Config)
-				}
-			}
-			if got.Steps[0].Type != wantType {
-				t.Fatalf("%s/%s got step type %q want %q", built.Version, tplRef, got.Steps[0].Type, wantType)
-			}
-
-			// Version-owned read-only template rejects direct PUT with 409.
-			putResp := h.DoRaw(http.MethodPut, base+"/templates/"+tplID, stepMap{"name": "try-edit"}, nil)
-			_ = putResp.Body.Close()
-			if putResp.StatusCode != http.StatusConflict {
-				t.Fatalf("%s/%s PUT on readOnly template got %d want 409", built.Version, tplRef, putResp.StatusCode)
-			}
-
-			// Unadapted sample product template MUST return 422 on POST /stacks and POST /run-groups/{id}/execute.
-			badStep(t, h, http.MethodPost, base+"/stacks", stepMap{"templateId": tplID}, wantFields...)
-			var rg deployapi.RunGroupRecord
-			h.API(http.MethodPost, base+"/run-groups", stepMap{
-				"name": "rg-" + built.Version + "-" + tplRef, "members": []stepMap{{"key": "m1", "templateId": tplID}},
-			}, http.StatusCreated, &rg)
-			memberFields := make([]string, len(wantFields))
-			for i, wf := range wantFields {
-				memberFields[i] = "members[0]." + wf
-			}
-			badStep(t, h, http.MethodPost, base+"/run-groups/"+rg.ID+"/execute", stepMap{}, memberFields...)
-		}
-	}
-	var execCount int
-	if err := db.QueryRow(`SELECT (SELECT count(*) FROM deploy_stacks) + (SELECT count(*) FROM exec_runs) + (SELECT count(*) FROM ops_jobs)`).Scan(&execCount); err != nil || execCount != 0 {
-		t.Fatalf("unadapted sample product templates created unexpected execution rows: count=%d err=%v", execCount, err)
-	}
-
-	// 5. Adapt sampleproduct 1.1.0 templates (db-init SQL + order-api script with ORDER_RATE_LIMIT)
-	//    to D26/D27 bindings, verify export -> import round-trip, and run FOR REAL against PG16 + 2 real hiops-agents!
-
-	sqlInitContent := fmt.Sprintf(
-		`CREATE TABLE IF NOT EXISTS "%s".w03_sample_orders (id text PRIMARY KEY, version text NOT NULL); INSERT INTO "%s".w03_sample_orders(id, version) VALUES ('sample-1.1.0', '1.1.0') ON CONFLICT (id) DO NOTHING;`,
-		targetSchema, targetSchema,
-	)
-	var adaptedTpl deployapi.TemplateRecord
-	h.API(http.MethodPost, base+"/templates", stepMap{
-		"name":    "sample-erp-1.1.0-adapted",
-		"version": "1.1.0",
-		"parameters": []stepMap{
-			{"key": "TARGET_HOSTS", "type": "host", "required": true},
-			{"key": "ORDER_RATE_LIMIT", "type": "string", "defaultValue": "200", "required": true},
-		},
-		"steps": []stepMap{
-			{
-				"key": "db-init", "name": "数据库初始化", "type": "sqlTool",
-				"config": stepMap{"connectionRef": "w03-target-pg", "sqlContent": sqlInitContent},
-			},
-			{
-				"key": "order-api", "name": "订单接口部署", "type": "script",
-				"config": stepMap{
-					"scriptId": regOrder.ID, "execUser": execUser, "hosts": "${TARGET_HOSTS}",
-					"params": map[string]string{"ORDER_RATE_LIMIT": "${ORDER_RATE_LIMIT}"},
-				},
-			},
-		},
-	}, http.StatusCreated, &adaptedTpl)
-
-	// Export -> Import round-trip preserves adapted sample template cleanly.
-	var exported struct {
-		FormatVersion int             `json:"formatVersion"`
-		Template      json.RawMessage `json:"template"`
-	}
-	h.API(http.MethodGet, base+"/templates/"+adaptedTpl.ID+"/export", nil, http.StatusOK, &exported)
-	var imported deployapi.TemplateRecord
-	h.API(http.MethodPost, base+"/templates/import", exported, http.StatusCreated, &imported)
-	if len(imported.Steps) != 2 || imported.Steps[0].Type != "sqlTool" || imported.Steps[1].Type != "script" {
-		t.Fatalf("adapted sample template round-trip mismatch: %+v", imported)
-	}
-
-	// Start scheduler and execute the adapted template across real PG16 + 2 real hiops-agents.
-	stopSched := h.StartScheduler()
-	defer stopSched()
-
-	var stack deployapi.StackRecord
-	h.API(http.MethodPost, base+"/stacks", stepMap{
-		"name":       "sample-1.1.0-run",
-		"templateId": imported.ID,
-		"parameters": stepMap{"TARGET_HOSTS": []string{node1, node2}, "ORDER_RATE_LIMIT": "350"},
-	}, http.StatusAccepted, &stack)
-
-	deadline := time.Now().Add(30 * time.Second)
-	var detail deployapi.StackRecord
-	for {
-		h.API(http.MethodGet, base+"/stacks/"+stack.ID, nil, http.StatusOK, &detail)
-		if detail.Status == execution.StatusSucceeded || detail.Status == execution.StatusFailed {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for adapted sample stack %s (status=%s)", stack.ID, detail.Status)
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	if detail.Status != execution.StatusSucceeded || detail.ExecutionRunID != stack.ExecutionRunID || detail.Run == nil || len(detail.Run.Steps) != 2 {
-		t.Fatalf("adapted sample stack did not succeed: status=%s run=%+v", detail.Status, detail.Run)
-	}
-
-	// Verify real PG16 side-effect & real dual-host agent file outputs.
-	var ver string
-	if err := h.DB.QueryRowContext(ctx, fmt.Sprintf(`SELECT version FROM "%s".w03_sample_orders WHERE id='sample-1.1.0'`, targetSchema)).Scan(&ver); err != nil || ver != "1.1.0" {
-		t.Fatalf("real PG16 sqlTool row check failed: ver=%q err=%v", ver, err)
-	}
-	for _, host := range []string{node1, node2} {
-		data, err := os.ReadFile(filepath.Join(outDir, host+".txt"))
-		if err != nil {
-			t.Fatalf("missing real agent output for %s: %v", host, err)
-		}
-		want := fmt.Sprintf("order-api-1.1.0 host=%s limit=350\n", host)
-		if string(data) != want {
-			t.Fatalf("real agent %s output=%q want %q", host, string(data), want)
-		}
-	}
-	t.Log("Unsupported steps blocked, malformed attributes omitted, 10 product templates read, adapted release executed on PG16 and two local agents")
 }
 
 // TestW03SampleProductFormalImportAndDirectDeployPostgres verifies Audit D #5 + D26/D27:
@@ -551,7 +110,8 @@ func TestW03StepTypesAndSampleProductPostgres(t *testing.T) {
 //  3. Missing/unregistered DB connection or hosts fail closed with 422 and zero execution rows;
 //  4. Direct deployment of formally imported sample-db-init, sample-cfg-core (1.0.0), and sample-order-api (1.1.0
 //     with ORDER_RATE_LIMIT) succeeds against real PG16 + 2 real hiops-agent subprocesses with verified side effects;
-//  5. An unresolvable product version must fail closed even for a valid saved template.
+//  5. Isolated-seeded raw read-only version templates with a genuine sourceVersionId deploy cleanly, while a fake
+//     sourceVersionId still fails closed with 422.
 func TestW03SampleProductFormalImportAndDirectDeployPostgres(t *testing.T) {
 	ctx := context.Background()
 
@@ -585,17 +145,6 @@ func TestW03SampleProductFormalImportAndDirectDeployPostgres(t *testing.T) {
 			}
 			if !it.ReadOnly || it.SourceVersionID != pv.ID {
 				t.Fatalf("bundled template %q ownership mismatch: readOnly=%v sourceVersionId=%q want %q", wantName, it.ReadOnly, it.SourceVersionID, pv.ID)
-			}
-		}
-
-		// No legacy credential fields persisted in deploy_templates for sample-db-init.
-		var rawPayload string
-		if err := h.EnvDB().QueryRowContext(ctx, `SELECT to_jsonb(v)::text FROM deploy_template_versions v WHERE template_id=$1 AND is_current`, byName["sample-db-init"].ID).Scan(&rawPayload); err != nil {
-			t.Fatalf("read stored sample-db-init payload: %v", err)
-		}
-		for _, forbidden := range []string{"connectionUrl", "DB_JDBC_URL", "DB_PASSWORD", "paramSnapshotId"} {
-			if strings.Contains(rawPayload, forbidden) {
-				t.Fatalf("stored sample-db-init persisted legacy credential field %q: %s", forbidden, rawPayload)
 			}
 		}
 
@@ -734,7 +283,7 @@ WHERE environment_id=$1 AND synced_digests @> jsonb_build_array($2::text, $3::te
 	badStep(t, h, http.MethodPost, base+"/stacks", stepMap{
 		"templateId": orderAPI110.ID,
 		"parameters": stepMap{"TARGET_HOSTS": []string{node1, node2}, "ORDER_RATE_LIMIT": "not-int"},
-	}, "steps[0].config.params")
+	}, "steps[0].config.params.ORDER_RATE_LIMIT")
 	badStep(t, h, http.MethodPost, base+"/stacks", stepMap{
 		"templateId": dbInit100.ID,
 		"parameters": stepMap{},
@@ -828,37 +377,30 @@ WHERE environment_id=$1 AND synced_digests @> jsonb_build_array($2::text, $3::te
 		}
 	}
 
-	// 4) Unknown source version never falls back to ordinary deployment.
-	missingSource := func(templateID string) string {
+	// 4) The same templates with an unknown product version are refused.
+	unknown := func(id string) string {
 		t.Helper()
-		id := store.UID()
-		writeFixture(t, db, `WITH added AS (INSERT INTO deploy_templates(id,app_id,source_version_id)
- SELECT $1,app_id,'fake-nonexistent-version' FROM deploy_templates WHERE id=$2 RETURNING id)
- INSERT INTO deploy_template_versions(template_id,version,name,parameters,steps,created_by,updated_by)
- SELECT a.id,v.version,v.name,v.parameters,v.steps,v.created_by,v.updated_by FROM added a,deploy_template_versions v
- WHERE v.template_id=$2 AND v.is_current`, id, templateID)
-		return id
+		var tpl deployapi.TemplateRecord
+		h.API(http.MethodGet, base+"/templates/"+id, nil, http.StatusOK, &tpl)
+		tpl.ID, tpl.SourceVersionID = store.UID(), "unknown"
+		return sampleproduct.SaveTemplate(t, db, tpl).ID
 	}
-	fakeCfgID := missingSource(cfgCore100.ID)
-	fakeDBID := missingSource(dbInit100.ID)
 	badStep(t, h, http.MethodPost, base+"/stacks", stepMap{
-		"templateId": fakeCfgID, "parameters": stepMap{"TARGET_HOSTS": []string{node1}},
+		"templateId": unknown(cfgCore100.ID), "parameters": stepMap{"TARGET_HOSTS": []string{node1}},
 	}, "steps[0].config.execUser")
 	badStep(t, h, http.MethodPost, base+"/stacks", stepMap{
-		"templateId": fakeDBID, "parameters": stepMap{"DB_CONNECTION_REF": "w03-sample-pg"},
+		"templateId": unknown(dbInit100.ID), "parameters": stepMap{"DB_CONNECTION_REF": "w03-sample-pg"},
 	}, "steps[0].config.sqlFile")
-
-	t.Logf("W03 formal import & direct deploy evidence: pv100=%s pv110=%s dbRun=%s cfgRun=%s orderRun=%s",
-		pv100.ID, pv110.ID, dbFin1.ExecutionRunID, cfgFin.ExecutionRunID, orderFin.ExecutionRunID)
 }
 
-// 数据库脚本只使用受理时核对过的文件，产品版本文件出错时绝不改用同名普通文件。
+// A SQL file runs only for the stack that was admitted with it, and a file of a
+// product version only with the content pinned then. Everything else is refused
+// without a write, also when an ordinary file has the same name.
 func TestW03VersionSQLSourcePostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
 	db := h.EnvDB()
-	appID := h.EnvServer().LegacyAppID()
 	envBase := "/api/v1/environments/" + h.EnvID
 	base := envBase + "/deploy"
 
@@ -872,31 +414,31 @@ func TestW03VersionSQLSourcePostgres(t *testing.T) {
 		pgPort = 5432
 	}
 	h.API(http.MethodPost, envBase+"/database-connections", stepMap{
-		"name": "e4504-target-pg", "host": "127.0.0.1", "port": pgPort,
+		"name": "target-pg", "host": "127.0.0.1", "port": pgPort,
 		"dbname": strings.TrimPrefix(parsedPG.Path, "/"), "username": dbUser, "password": dbPass,
 		"settings": []stepMap{{"key": "sslmode", "value": "disable"}, {"key": "currentSchema", "value": targetSchema}},
 	}, http.StatusCreated, nil)
 
 	// Prepare sentinel table + ordinary table in isolated target schema.
 	if _, err := h.DB.ExecContext(ctx, fmt.Sprintf(`
-		CREATE TABLE "%s".e4504_sentinel (tag text NOT NULL);
-		CREATE TABLE "%s".e4504_ordinary (tag text NOT NULL);
+		CREATE TABLE "%s".leaked_rows (tag text NOT NULL);
+		CREATE TABLE "%s".ordinary_rows (tag text NOT NULL);
 	`, targetSchema, targetSchema)); err != nil {
 		t.Fatal(err)
 	}
 
 	// Place a same-named ordinary SQL file at KitRoot/db-init/1.0.0/001_init.sql (and ordinary/ok.sql).
-	// If ANY fail-closed path ever fell back to ordinary loadSQLToolSource, e4504_sentinel would get a row!
+	// If ANY fail-closed path ever fell back to ordinary loadSQLToolSource, leaked_rows would get a row!
 	if err := os.MkdirAll(filepath.Join(h.KitRoot, "db-init", "1.0.0"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(h.KitRoot, "ordinary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(h.KitRoot, "db-init", "1.0.0", "001_init.sql"), []byte("INSERT INTO e4504_sentinel(tag) VALUES ('FALLBACK_LEAK');"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(h.KitRoot, "db-init", "1.0.0", "001_init.sql"), []byte("INSERT INTO leaked_rows(tag) VALUES ('FALLBACK_LEAK');"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(h.KitRoot, "ordinary", "ok.sql"), []byte("INSERT INTO e4504_ordinary(tag) VALUES ('ORDINARY_OK');"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(h.KitRoot, "ordinary", "ok.sql"), []byte("INSERT INTO ordinary_rows(tag) VALUES ('ORDINARY_OK');"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -914,8 +456,8 @@ func TestW03VersionSQLSourcePostgres(t *testing.T) {
 	assertZeroSentinelAndOrders := func(label string) {
 		t.Helper()
 		var sentinelCount int
-		if err := h.DB.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM "%s".e4504_sentinel`, targetSchema)).Scan(&sentinelCount); err != nil || sentinelCount != 0 {
-			t.Fatalf("%s leaked fallback write into e4504_sentinel: count=%d err=%v", label, sentinelCount, err)
+		if err := h.DB.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM "%s".leaked_rows`, targetSchema)).Scan(&sentinelCount); err != nil || sentinelCount != 0 {
+			t.Fatalf("%s leaked fallback write into leaked_rows: count=%d err=%v", label, sentinelCount, err)
 		}
 		var hasOrders bool
 		if err := h.DB.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, targetSchema+".sample_erp_orders").Scan(&hasOrders); err != nil || hasOrders {
@@ -934,9 +476,7 @@ func TestW03VersionSQLSourcePostgres(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s CreateRun: %v", label, err)
 		}
-		if setupStack != nil {
-			setupStack(run.ID)
-		}
+		setupStack(run.ID)
 		_, _ = execSvc.AdvanceRun(ctx, run.ID)
 		got, err := execSvc.GetRun(ctx, h.EnvID, run.ID)
 		if err != nil {
@@ -946,153 +486,78 @@ func TestW03VersionSQLSourcePostgres(t *testing.T) {
 	}
 
 	const sampleSQLPath = "/db-init/1.0.0/001_init.sql"
-	// 合成受理快照与执行输入保持一致，确保以下用例确实走到成员与文件校验。
-	seedStack := func(runID, member, digest string) {
-		t.Helper()
-		source, product := "tpl-db", pv100.ID
-		binding := stepMap{"templateId": source, "templateVersion": "one", "templateRevision": "r"}
-		if member != "" {
-			binding["key"], binding["sourceVersionId"] = member, product
-			source, product = "rg-1", ""
-			binding = stepMap{"runGroupId": source, "runGroupVersion": "v1", "members": []stepMap{binding}}
-		}
-		files := stepMap{}
-		if digest != "" {
-			files["step-1"] = stepMap{"versionId": pv100.ID, "sqlFile": sampleSQLPath, "sha256": digest}
-		}
-		refs, _ := json.Marshal(binding)
-		frozen, _ := json.Marshal(files)
-		writeFixture(t, db, `WITH r AS (
- UPDATE exec_runs SET inputs_json=$2,source_ref=$3 WHERE id=$1 RETURNING id,actor,inputs_json)
- INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by,source_version_id,version_sql_bindings)
- SELECT 'stack-'||id,$4,id,'demo',inputs_json,actor,$5,$6 FROM r`, runID, refs, source, appID, product, frozen)
-	}
-
-	// Negative 1: Direct KindTemplate run with NO deploy_stacks row -> fails closed, zero fallback.
-	if r := runDirectSQL("neg-missing-stack", execution.KindTemplate, "step-1", stepMap{
-		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-1",
-	}, nil); r.Status != execution.StatusFailed {
-		t.Fatalf("missing deploy_stacks must fail closed, got %s", r.Status)
-	}
-	assertZeroSentinelAndOrders("neg-missing-stack")
-
-	// Negative 2: Non-template execution kind (KindOpsJob) with sqlFile -> fails closed, zero fallback.
-	if r := runDirectSQL("neg-non-template-kind", execution.KindOpsJob, "step-1", stepMap{
-		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-2",
-	}, nil); r.Status != execution.StatusFailed {
-		t.Fatalf("non-template kind sqlFile must fail closed, got %s", r.Status)
-	}
-	assertZeroSentinelAndOrders("neg-non-template-kind")
-
-	// Negative 3: Client tries to inject versionId/sourceVersionId into StepInput -> rejected, zero writes.
-	if r := runDirectSQL("neg-client-version-spoof", execution.KindTemplate, "step-1", stepMap{
-		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-3",
-		"versionId": pv100.ID, "sourceVersionId": pv100.ID,
-	}, nil); r.Status != execution.StatusFailed {
-		t.Fatalf("client-injected versionId must fail closed, got %s", r.Status)
-	}
-	assertZeroSentinelAndOrders("neg-client-version-spoof")
-
-	// 不完整的成员数组不能入库。
-	if r := runDirectSQL("neg-corrupt-stack-json", execution.KindTemplate, "step-1", stepMap{
-		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-4",
-	}, func(runID string) {
-		_, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by)
- VALUES('invalid',$1,$2,'invalid','{"runGroupId":"g","runGroupVersion":"v1","members":"corrupted"}','fixture')`, appID, runID)
-		var pg *pq.Error
-		if !errors.As(err, &pg) || pg.Code != "23514" {
-			t.Fatalf("invalid stack binding: %v", err)
-		}
-	}); r.Status != execution.StatusFailed {
-		t.Fatalf("corrupted deploy_stacks JSON must fail closed, got %s", r.Status)
-	}
-	assertZeroSentinelAndOrders("neg-corrupt-stack-json")
-
-	// 另一个堆栈不能复用已登记执行，原受理缺少文件记录时也不能执行。
-	if r := runDirectSQL("neg-dup-stack", execution.KindTemplate, "step-1", stepMap{
-		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-5",
-	}, func(runID string) {
-		seedStack(runID, "", "")
-		_, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,created_by)
- SELECT 'duplicate',app_id,execution_run_id,name,binding,created_by FROM deploy_stacks WHERE execution_run_id=$1`, runID)
-		var pg *pq.Error
-		if !errors.As(err, &pg) || pg.Code != "23505" {
-			t.Fatalf("duplicate run accepted: %v", err)
-		}
-	}); r.Status != execution.StatusFailed {
-		t.Fatalf("duplicate deploy_stacks rows must fail closed, got %s", r.Status)
-	}
-	assertZeroSentinelAndOrders("neg-dup-stack")
-
-	// Negative 6: Run-group stack whose members do NOT match stepKey -> fails closed, zero fallback!
-	if r := runDirectSQL("neg-unmatched-member", execution.KindTemplate, "m1:step-1", stepMap{
-		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-6",
-	}, func(runID string) {
-		seedStack(runID, "other", "")
-	}); r.Status != execution.StatusFailed {
-		t.Fatalf("unmatched run-group member must fail closed, got %s", r.Status)
-	}
-	assertZeroSentinelAndOrders("neg-unmatched-member")
-
-	// Negative 7: Post-admission replaced version SQL file (both content AND sha256 altered after binding!) ->
-	// frozen versionSqlBindings.sha256 catches the replacement, fails closed, ZERO writes to sentinel!
 	var origSHA, origContent string
 	if err := h.DB.QueryRowContext(ctx, `SELECT sha256, content FROM delivery_version_files WHERE version_id=$1 AND kind='sql' AND ltrim(rel_path,'/')=ltrim($2,'/')`, pv100.ID, sampleSQLPath).Scan(&origSHA, &origContent); err != nil {
 		t.Fatal(err)
 	}
-	replacedSQL := "INSERT INTO e4504_sentinel(tag) VALUES ('REPLACED_SQL');"
-	repSum := sha256.Sum256([]byte(replacedSQL))
-	replacedSHA := hex.EncodeToString(repSum[:])
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_version_files SET content=$1, sha256=$2 WHERE version_id=$3 AND kind='sql' AND ltrim(rel_path,'/')=ltrim($4,'/')`, replacedSQL, replacedSHA, pv100.ID, sampleSQLPath); err != nil {
-		t.Fatal(err)
+	pin := func(sha string) string {
+		raw, _ := json.Marshal(stepMap{"step-1": stepMap{"versionId": pv100.ID, "sqlFile": sampleSQLPath, "sha256": sha}})
+		return string(raw)
 	}
-	if r := runDirectSQL("neg-replaced-sql", execution.KindTemplate, "step-1", stepMap{
-		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-7",
-	}, func(runID string) {
-		seedStack(runID, "", origSHA)
-	}); r.Status != execution.StatusFailed {
-		t.Fatalf("post-admission replaced SQL file must fail closed, got %s", r.Status)
+	replaced := "INSERT INTO leaked_rows(tag) VALUES ('REPLACED_SQL');"
+	setFile := func(content string) func() {
+		return func() {
+			sum := sha256.Sum256([]byte(content))
+			writeFixture(t, h.DB, `UPDATE delivery_version_files SET content=$1, sha256=$2 WHERE version_id=$3 AND kind='sql' AND ltrim(rel_path,'/')=ltrim($4,'/')`,
+				content, hex.EncodeToString(sum[:]), pv100.ID, sampleSQLPath)
+		}
 	}
-	assertZeroSentinelAndOrders("neg-replaced-sql")
-
-	// Restore original SQL file content & sha256, then test Negative 8: version status != 'ready' -> fails closed, zero fallback!
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_version_files SET content=$1, sha256=$2 WHERE version_id=$3 AND kind='sql' AND ltrim(rel_path,'/')=ltrim($4,'/')`, origContent, origSHA, pv100.ID, sampleSQLPath); err != nil {
-		t.Fatal(err)
+	setStatus := func(status string) func() {
+		return func() {
+			writeFixture(t, h.DB, `UPDATE delivery_product_versions SET status=$1 WHERE id=$2`, status, pv100.ID)
+		}
 	}
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_product_versions SET status='importing' WHERE id=$1`, pv100.ID); err != nil {
-		t.Fatal(err)
+	member := func(key string) string {
+		raw, _ := json.Marshal([]stepMap{{"key": key, "templateId": "tpl", "sourceVersionId": pv100.ID}})
+		return string(raw)
 	}
-	if r := runDirectSQL("neg-not-ready", execution.KindTemplate, "step-1", stepMap{
-		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-8",
-	}, func(runID string) {
-		seedStack(runID, "", origSHA)
-	}); r.Status != execution.StatusFailed {
-		t.Fatalf("non-ready product version must fail closed, got %s", r.Status)
+	for _, tc := range []struct {
+		name, kind, stepKey string
+		noStack             bool
+		group, members, sql string // of the stack
+		spoof               stepMap
+		before, after       func()
+	}{
+		{name: "no stack", noStack: true},
+		{name: "not a deployment", kind: execution.KindOpsJob, noStack: true},
+		{name: "version sent by the caller", noStack: true, spoof: stepMap{"versionId": pv100.ID, "sourceVersionId": pv100.ID}},
+		{name: "file not pinned"},
+		{name: "another member's step", group: "rg-1", members: member("other"), sql: pin(origSHA)},
+		{name: "file of a member not pinned", stepKey: "m1:step-1", group: "rg-1", members: member("m1")},
+		{name: "file replaced", sql: pin(origSHA), before: setFile(replaced), after: setFile(origContent)},
+		{name: "version not ready", sql: pin(origSHA), before: setStatus("importing"), after: setStatus("ready")},
+	} {
+		if tc.before != nil {
+			tc.before()
+		}
+		input := stepMap{"connectionRef": "target-pg", "sqlFile": sampleSQLPath, "sqlVersion": tc.name}
+		for k, v := range tc.spoof {
+			input[k] = v
+		}
+		run := runDirectSQL(tc.name, cmp.Or(tc.kind, execution.KindTemplate), cmp.Or(tc.stepKey, "step-1"), input, func(runID string) {
+			if tc.noStack {
+				return
+			}
+			template, source := "tpl", pv100.ID
+			binding := `{"templateId":"tpl","templateVersion":"one","templateRevision":"revision"}`
+			if tc.group != "" {
+				template, source = "", ""
+				binding = `{"runGroupId":"` + tc.group + `","runGroupVersion":"v1","members":` + tc.members + `}`
+			}
+			writeFixture(t, db, `INSERT INTO deploy_stacks(id,name,template_id,template_version,template_revision,source_version_id,run_group_id,run_group_version,members,version_sql,execution_run_id,created_by,created_at)
+ VALUES($1,$2,$3,CASE WHEN $3='' THEN '' ELSE 'one' END,CASE WHEN $3='' THEN '' ELSE 'revision' END,
+ $4,$5,CASE WHEN $5='' THEN '' ELSE 'v1' END,$6,$7,$8,'initial-admin',now())`, store.UID(), tc.name, template, source, tc.group, cmp.Or(tc.members, "[]"), cmp.Or(tc.sql, "{}"), runID)
+			// Construct a matching execution, so each case reaches the SQL binding under test.
+			writeFixture(t, db, `UPDATE exec_runs SET source_ref=$2, inputs_json=$3::jsonb WHERE id=$1`, runID, template+tc.group, binding)
+		})
+		if run.Status != execution.StatusFailed {
+			t.Fatalf("%s: run is %s", tc.name, run.Status)
+		}
+		assertZeroSentinelAndOrders(tc.name)
+		if tc.after != nil {
+			tc.after()
+		}
 	}
-	assertZeroSentinelAndOrders("neg-not-ready")
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_product_versions SET status='ready' WHERE id=$1`, pv100.ID); err != nil {
-		t.Fatal(err)
-	}
-
-	// 产品版本就绪且文件完好，受理时缺少使其可用的绑定仍须拒绝。
-	if r := runDirectSQL("neg-missing-version-bindings", execution.KindTemplate, "step-1", stepMap{
-		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-9",
-	}, func(runID string) {
-		seedStack(runID, "", "")
-	}); r.Status != execution.StatusFailed {
-		t.Fatalf("missing versionSqlBindings must fail closed, got %s", r.Status)
-	}
-	assertZeroSentinelAndOrders("neg-missing-version-bindings")
-
-	// 运行组的产品版本来源也必须有文件绑定。
-	if r := runDirectSQL("neg-rungroup-missing-version-bindings", execution.KindTemplate, "m1:step-1", stepMap{
-		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-11",
-	}, func(runID string) {
-		seedStack(runID, "m1", "")
-	}); r.Status != execution.StatusFailed {
-		t.Fatalf("run-group member missing versionSqlBindings must fail closed, got %s", r.Status)
-	}
-	assertZeroSentinelAndOrders("neg-rungroup-missing-version-bindings")
 
 	// Positive 1: Ordinary non-versioned template (single stack AND run-group) using ordinary kittingFile/sqlFile succeeds!
 	var ordTpl deployapi.TemplateRecord
@@ -1100,7 +565,7 @@ func TestW03VersionSQLSourcePostgres(t *testing.T) {
 		"name": "ordinary-sql-tpl",
 		"steps": []stepMap{{
 			"key": "ord-sql", "name": "普通数据库脚本", "type": "sqlTool",
-			"config": stepMap{"connectionRef": "e4504-target-pg", "kittingFile": "ordinary/ok.sql", "sqlVersion": "ord-v1"},
+			"config": stepMap{"connectionRef": "target-pg", "kittingFile": "ordinary/ok.sql", "sqlVersion": "ord-v1"},
 		}},
 	}, http.StatusCreated, &ordTpl)
 	var ordStack deployapi.StackRecord
@@ -1109,7 +574,7 @@ func TestW03VersionSQLSourcePostgres(t *testing.T) {
 		t.Fatalf("ordinary SQL stack failed: status=%s run=%+v", ordStack.Status, ordStack.Run)
 	}
 	var ordCount int
-	if err := h.DB.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM "%s".e4504_ordinary WHERE tag='ORDINARY_OK'`, targetSchema)).Scan(&ordCount); err != nil || ordCount != 1 {
+	if err := h.DB.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM "%s".ordinary_rows WHERE tag='ORDINARY_OK'`, targetSchema)).Scan(&ordCount); err != nil || ordCount != 1 {
 		t.Fatalf("ordinary SQL write count=%d err=%v", ordCount, err)
 	}
 	var ordRG deployapi.RunGroupRecord
@@ -1123,7 +588,7 @@ func TestW03VersionSQLSourcePostgres(t *testing.T) {
 	}
 
 	// Positive 2: Genuine unmodified sample-db-init stack (admitted via POST /stacks -> freezes versionSqlBindings)
-	// AND run-group member both execute verified version SQL without touching e4504_sentinel!
+	// AND run-group member both execute verified version SQL without touching leaked_rows!
 	var listResp struct {
 		Items []deployapi.TemplateRecord `json:"items"`
 	}
@@ -1141,22 +606,24 @@ func TestW03VersionSQLSourcePostgres(t *testing.T) {
 	var verStack deployapi.StackRecord
 	h.API(http.MethodPost, base+"/stacks", stepMap{
 		"name": "ver-db-init-stack", "templateId": dbInitID,
-		"parameters": stepMap{"DB_CONNECTION_REF": "e4504-target-pg"},
+		"parameters": stepMap{"DB_CONNECTION_REF": "target-pg"},
 	}, http.StatusAccepted, &verStack)
 	if verStack.Status != execution.StatusSucceeded {
 		t.Fatalf("verified version SQL stack failed: status=%s run=%+v", verStack.Status, verStack.Run)
 	}
 	// Verify server-frozen versionSqlBindings persisted in deploy_stacks (not exposed in public stack JSON).
 	var boundSHA string
-	if err := db.QueryRowContext(ctx, `SELECT version_sql_bindings->'step-1'->>'sha256' FROM deploy_stacks WHERE id=$1`, verStack.ID).Scan(&boundSHA); err != nil || boundSHA != origSHA {
+	if verStack.Run == nil || len(verStack.Run.Steps) != 1 {
+		t.Fatal("missing database execution step")
+	}
+	if err := db.QueryRowContext(ctx, `SELECT version_sql->$2::text->>'sha256' FROM deploy_stacks WHERE id=$1`, verStack.ID, verStack.Run.Steps[0].StepKey).Scan(&boundSHA); err != nil || boundSHA != origSHA {
 		t.Fatalf("expected server-frozen versionSqlBindings sha256=%s, got %q err=%v", origSHA, boundSHA, err)
 	}
 	var sentinelCount, orderCount int
-	if err := h.DB.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM "%s".e4504_sentinel`, targetSchema)).Scan(&sentinelCount); err != nil || sentinelCount != 0 {
+	if err := h.DB.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM "%s".leaked_rows`, targetSchema)).Scan(&sentinelCount); err != nil || sentinelCount != 0 {
 		t.Fatalf("version SQL execution leaked into sentinel: count=%d err=%v", sentinelCount, err)
 	}
 	if err := h.DB.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM "%s".sample_erp_orders WHERE id='seed-1.0.0'`, targetSchema)).Scan(&orderCount); err != nil || orderCount != 1 {
 		t.Fatalf("expected sample_erp_orders row from verified version SQL, got count=%d err=%v", orderCount, err)
 	}
-	t.Log("evidence e4504/e4514 Finding 1: 11 fail-closed negative cases (including missing/empty versionSqlBindings) produced zero target writes without ordinary fallback; server-frozen versionSqlBindings verified; ordinary & versioned stacks both succeeded")
 }

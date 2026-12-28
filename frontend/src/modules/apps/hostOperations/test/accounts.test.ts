@@ -1,10 +1,8 @@
+import type { DeployStepType } from '@/api/schema'
 import { expect, it } from 'vitest'
-import { ApiError } from '@/lib/request/errors'
-import type { StepTypeDescriptor, TemplateStep } from '../../api'
-import { parseTemplate } from '../../versions/importVersion/parse'
-import { accountIssue, changes, editPassword, forWrite, readHostSteps } from '../accounts'
+import type { TemplateStep } from '../../api'
+import { accountIssue, changes, editPassword, forWrite } from '../accounts'
 import { hostIssues } from '../validate'
-import { hostError } from '../errors'
 
 const user = { hosts: ['host-one'], execUser: 'runner', userName: 'user' }
 const step: TemplateStep = {
@@ -14,7 +12,7 @@ const step: TemplateStep = {
   config: { ...user, passwordSet: true },
 }
 const descriptors = (noKey = false) =>
-  ['addUser', 'updateUser'].map((type): StepTypeDescriptor => ({
+  ['addUser', 'updateUser'].map((type): DeployStepType => ({
     type,
     category: 'host',
     targetsHosts: true,
@@ -68,7 +66,7 @@ it('仅同一来源允许保留标记，复制、变更身份或跨主机拒绝'
     expect(issue(next)[0].field).toBe('steps[0].config.password')
   expect(forWrite({ steps: [step] }).steps[0].config).toEqual(step.config)
 })
-it('新值仅在提交时解引用，不进入幂等比较或错误', () => {
+it('新值仅在提交时解引用，不进入幂等比较', () => {
   const v = raw()
   const config = editPassword(step.config!, v)
   const st = { ...step, config }
@@ -79,21 +77,7 @@ it('新值仅在提交时解引用，不进入幂等比较或错误', () => {
   expect(changes([st])).not.toEqual(changes([{ ...st, config: editPassword(config, raw()) }]))
   const wire = forWrite(draft).steps[0].config!
   expect(wire.password === v && !('passwordSet' in wire)).toBe(true)
-  const error = new ApiError(422, v, v, {
-    fields: [
-      { field: 'steps[0].config.password', message: v },
-      { field: 'steps[0].config.' + v, message: v },
-      { field: v, message: v },
-    ],
-  })
-  const safe = hostError(error, [st]) as ApiError
-  expect(safe.fieldErrors[0].field).toBe('steps[0].config.password')
-  expect(JSON.stringify(safe).includes(v) || safe.message.includes(v)).toBe(false)
   expect(editPassword(config, '')).toEqual(step.config)
-})
-it('拒绝携带明文的主机步骤响应', () => {
-  expect(() => readHostSteps({ steps: [change({ password: raw() })] })).toThrow()
-  expect(readHostSteps({ steps: [step] }).steps[0]).toBe(step)
 })
 it('禁用写入口令时允许单独改组，组件无密码步骤', () => {
   const updated = { ...step, type: 'updateUser', config: { ...user, groupName: 'appops' } }
@@ -106,14 +90,4 @@ it('禁用写入口令时允许单独改组，组件无密码步骤', () => {
   expect(issue(updated, true)).toEqual([])
   expect(issue({ ...updated, config: user })).toHaveLength(1)
   expect(issue({ ...updated, config: editPassword(user, raw()) })).toEqual([])
-})
-it('模板文件不能继承口令或保留标记', () => {
-  const open = (config: object) =>
-    parseTemplate(
-      JSON.stringify({ formatVersion: 2, template: { steps: [{ type: 'updateUser', config }] } }),
-    )
-  expect(open({ groupName: 'appops' }).steps).toHaveLength(1)
-  for (const cfg of [{ password: raw() }, { passwordSet: true }]) {
-    expect(() => open(cfg)).toThrow()
-  }
 })

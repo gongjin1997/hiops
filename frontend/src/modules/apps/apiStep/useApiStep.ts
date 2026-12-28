@@ -1,17 +1,19 @@
+import type { DeployStepType, TemplateParam } from '@/api/schema'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { authKeys, useNavigation, type Me } from '@/lib/auth'
-import { envApi, envKeys, type Environment } from '@/lib/env'
+import { envApi } from '@/lib/env'
 import { api, enc } from '@/lib/request/client'
 import { isApiError, type FieldError } from '@/lib/request/errors'
-import { appsKeys, type StepTypeDescriptor, type TemplateStep, type TemplateParam } from '../api'
-import { apiRegistered, scopedRules, SEND, type APICallRule } from './rules'
+import { appsKeys, type TemplateStep } from '../api'
+import { stepType } from '../hostOperations/declarations'
+import { scopedRules, SEND, type RuleRow } from './rules'
 import { protectedRequest, requestData, validateRequest } from './input'
 import L from './messages.json'
 
 interface Props {
   env: string
   steps: TemplateStep[]
-  registry?: StepTypeDescriptor[]
+  registry?: DeployStepType[]
   scope: string
   readOnly?: boolean
   component?: boolean
@@ -23,7 +25,7 @@ export function useApiStep({ env, steps, registry, scope, readOnly, component, e
   const actor = client.getQueryData<Me>(authKeys.me)?.user?.id
   const nav = useNavigation(env)
   const perms = new Set(!nav.error && nav.data?.environmentId === env ? nav.data.permissions : [])
-  const registered = apiRegistered(registry?.find((d) => d.type === SEND))
+  const registered = !!stepType(registry, SEND)?.available
   const canWrite =
     !readOnly &&
     perms.has('deploy.template:write') &&
@@ -35,35 +37,23 @@ export function useApiStep({ env, steps, registry, scope, readOnly, component, e
       : undefined
   const existing = steps.filter((step) => step.type === SEND)
   const enabled = registered && canRead && canWrite && (editing || !!existing.length)
-  const environments = useQuery({
-    queryKey: envKeys.list,
-    enabled,
-    staleTime: 60_000,
-    retry: false,
-    queryFn: ({ signal }) => api.get<Environment[]>('/environments', { signal }),
-  })
-  const app =
-    !environments.error && Array.isArray(environments.data)
-      ? environments.data.find((item) => item.id === env)?.appId
-      : undefined
-  const context = JSON.stringify([env, app, actor, scope, enabled])
+  const context = JSON.stringify([env, actor, scope, enabled])
   const candidates = useQuery({
     queryKey: [env, 'apps', 'sendAPI', context],
-    enabled: enabled && !!app,
+    enabled,
     retry: false,
     gcTime: 0,
     staleTime: 0,
     refetchOnWindowFocus: true,
     queryFn: async ({ signal }) => {
-      const data = await api.get<{ items: APICallRule[] }>(envApi(env, '/api-call-rules'), {
+      const data = await api.get<{ items: RuleRow[] }>(envApi(env, '/api-call-rules'), {
         signal,
       })
-      if (!Array.isArray(data.items) || !app) throw new Error(L.loadError)
-      return { rules: scopedRules(data.items, app), empty: !data.items.length }
+      return { rules: scopedRules(data.items), empty: !data.items.length }
     },
   })
-  const loading = enabled && (environments.isLoading || candidates.isFetching)
-  const failure = environments.error || candidates.error
+  const loading = enabled && candidates.isFetching
+  const failure = candidates.error
   const rules = enabled && !failure && !loading ? (candidates.data?.rules ?? []) : []
   const problem = readOnly
     ? L.readonly
@@ -81,13 +71,11 @@ export function useApiStep({ env, steps, registry, scope, readOnly, component, e
                 : isApiError(failure) && [401, 404].includes(failure.status)
                   ? L.offline
                   : L.loadError
-              : !app
-                ? L.app
-                : candidates.data?.empty
-                  ? L.missing
-                  : !rules.some((r) => r.usable)
-                    ? L.invalidRule
-                    : undefined
+              : candidates.data?.empty
+                ? L.missing
+                : !rules.some((r) => r.usable)
+                  ? L.invalidRule
+                  : undefined
   const guard = (step: TemplateStep) =>
     step.type === SEND ? protectedRequest(step, component) || problem : undefined
   const warning = existing.map(guard).find(Boolean)
@@ -97,13 +85,12 @@ export function useApiStep({ env, steps, registry, scope, readOnly, component, e
       const blocked = guard(step)
       const data = requestData(step, component)
       if (blocked || !data)
-        return [{ field: 'steps[' + i + '].type', message: blocked || L.legacy }]
+        return [{ field: 'steps[' + i + '].type', message: blocked || L.invalid }]
       return validateRequest(step, i, data, rules, params, !!component)
     })
   const retry = () => {
     if (!canWrite || !canRead || loading) return
     if (!registered) void client.invalidateQueries({ queryKey: appsKeys.stepTypes(env) })
-    else if (!app || environments.error) void environments.refetch()
     else void candidates.refetch()
   }
   const rejected = (error: unknown) => {

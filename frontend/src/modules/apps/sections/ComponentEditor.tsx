@@ -1,5 +1,4 @@
 import { hostIssues } from '../hostOperations/validate'
-import { hostError } from '../hostOperations/errors'
 import { useEffect, useRef, useState } from 'react'
 
 import { msg } from '@/i18n'
@@ -7,7 +6,6 @@ import { formatActorName } from '@/lib/format'
 import { errorText, useAction } from '@/lib/query/action'
 import { isApiError, type FieldError } from '@/lib/request/errors'
 import { remainingIssues } from '../stepInputs'
-import { apiSaveError } from '../apiStep/input'
 import { useApiStep } from '../apiStep/useApiStep'
 import { useConfigUpdates } from '../configUpdates'
 import {
@@ -19,6 +17,7 @@ import {
   type TemplateStep,
 } from '../api'
 import { StepOrchestrator } from './StepOrchestrator'
+import s from '../apps.module.css'
 import { usePageCrumbs } from '@/lib/page/meta'
 import {
   Button,
@@ -73,7 +72,7 @@ export function ComponentDetails({
           <DescriptionList
             columns={2}
             items={[
-              { label: C.code, value: <Mono>{item.code}</Mono> },
+              { label: C.code, value: <Mono>{item.code || T.empty}</Mono> },
               {
                 label: C.state,
                 value: [C.revision(item.revision), item.disabled ? T.disabled : T.enabled].join(
@@ -81,20 +80,22 @@ export function ComponentDetails({
                 ),
               },
               { label: C.category, value: item.category || T.empty },
-              { label: C.cols.steps, value: item.steps.length },
+              { label: C.cols.steps, value: item.stepCount },
               { label: C.updatedBy, value: <Person name={formatActorName(item.updatedBy)} /> },
               { label: C.cols.updatedAt, value: <Time value={item.updatedAt} /> },
               { label: C.description, value: item.description || T.empty, span: 'all' },
             ]}
           />
           {!!item.steps.length && (
-            <StepOrchestrator
-              env={env}
-              steps={item.steps}
-              onChange={() => undefined}
-              readOnly
-              allowInsertComponent={false}
-            />
+            <div className={s.preview}>
+              <StepOrchestrator
+                env={env}
+                steps={item.steps}
+                onChange={() => undefined}
+                readOnly
+                allowInsertComponent={false}
+              />
+            </div>
           )}
         </div>
       )}
@@ -187,9 +188,7 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
           steps,
         },
         original,
-      ).catch((err) => {
-        throw hostError(apiSaveError(err, steps), steps)
-      }),
+      ),
     {
       success: original ? C.saved : C.created,
       invalidate: [appsKeys.components(env)],

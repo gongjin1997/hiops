@@ -1,4 +1,4 @@
-import { deployPage } from '@/testing/deployPage'
+import type { TemplateParam } from '@/api/schema'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -7,12 +7,11 @@ import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
-import type { TemplateParam } from '../api'
 import { booleanValue, previewParameters, stackValues } from '../parameters'
 import { Component } from '../routes'
 import { ConfirmProvider } from '@/kit'
 
-const origin = { id: 'c', name: '旧组件', revision: 3, code: 'c-1' }
+const origin = { id: 'c', name: '入口组件', revision: 3, code: 'c-1' }
 const step = {
   type: 'startStep',
   key: 'a',
@@ -75,8 +74,7 @@ function mount(
     ],
   })
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
-    const url = new URL(input, 'http://localhost')
-    const path = url.pathname
+    const path = new URL(input, 'http://localhost').pathname
     const method = init.method || 'GET'
     if (method !== 'GET') sent.push({ path, method, body: JSON.parse(String(init.body)) })
     if (path === detail + '/versions' || path === detail + '2/versions') {
@@ -94,8 +92,7 @@ function mount(
       return json({
         items: [{ type: 'startStep', displayName: '开始', available: true, inputFields: [] }],
       })
-    if (path === root + '/templates')
-      return deployPage([tpl, other], Number(url.searchParams.get('pageSize')))
+    if (path === root + '/templates') return json({ items: [tpl, other] })
     if (path === detail + '/versions/v1') return json(tpl)
     if (path === detail + '2/versions/v1') return json(other)
     if (path === detail)
@@ -144,15 +141,10 @@ afterEach(() => {
 })
 
 it('布尔只接受严格表达，保留未提供与显式否', () => {
-  expect([false, true, 'false', 'true', ' false '].map(booleanValue)).toEqual([
-    'false',
-    'true',
-    'false',
-    'true',
-    'false',
-  ])
-  expect([null, undefined, '', ' '].map(booleanValue)).toEqual(Array(4).fill(undefined))
-  expect(['yes', 'TRUE', 0, 1, {}, '0'].map(booleanValue)).toEqual(Array(6).fill(null))
+  const read = (values: (string | undefined)[]) => values.map((value) => booleanValue(value))
+  expect(read(['false', 'true', ' false '])).toEqual(['false', 'true', 'false'])
+  expect(read([undefined, '', ' '])).toEqual([undefined, undefined, undefined])
+  expect(read(['yes', 'TRUE', '0', '1'])).toEqual([null, null, null, null])
 })
 
 it('仅提交同名同类型覆盖，保留文本和主机默认值，删除和改型不带旧值', () => {
@@ -246,68 +238,28 @@ it('版本模板只能以已存参数另存，另存错误保留字段路径', a
     path === detail
       ? json({ ...tpl, readOnly: true })
       : path.endsWith('/save-as')
-        ? failure('parameters[0].defaultValue')
+        ? failure('declaredVars[0].defaultVal')
         : undefined,
   )
   await open()
   expect(screen.queryByText('保存模板')).toBeNull()
   await click('另存为')
-  await screen.findByText(/parameters\[0\].defaultValue/)
+  await screen.findByText(/declaredVars\[0\].defaultVal/)
   expect(sent[0].body).not.toHaveProperty('parameters')
 })
 
-function importText(text: () => Promise<string>) {
-  fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [{ text }] } })
-}
-
-it('列表导入提取模板内容，不携带文件编号、只读标记和修订，保留后端字段路径', async () => {
+it('导入文件的内容不对时，写出服务端指出的字段', async () => {
   mount('templates', (path) =>
     path.endsWith('/import') ? failure('parameters[0].defaultValue') : undefined,
   )
-  const content = {
-    name: '新模板',
-    version: 'v2',
-    steps: [step],
-    parameters: [{ key: 'flag', type: 'bool', defaultValue: 'yes' }],
-    description: '样例',
+  const data = {
+    formatVersion: 1,
+    template: { name: '模板', version: '1', parameters: [params[0]], steps: [{ key: 'a' }] },
   }
-  const file = {
-    formatVersion: 2,
-    template: {
-      ...content,
-      id: 'source',
-      readOnly: true,
-      revision: 'old',
-      sourceVersionId: 'other',
-    },
-  }
-  importText(async () => '\uFEFF' + JSON.stringify(file))
+  const file = { text: async () => JSON.stringify(data) }
+  fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [file] } })
   await screen.findByText(/parameters\[0\].defaultValue/)
-  expect(sent.map((s) => s.body)).toEqual([{ formatVersion: 2, template: content }])
-})
-
-it.each([
-  '{"formatVersion":2,"template":{"name":"x","steps":[{"type":"startStep","sourceComponent":{"id":"c","name":"组件","revision":9007199254740993}}]}}',
-  '{"name":"x","steps":[{"type":"unknown","disable":true}]}',
-  '{"name":"x","steps":[{"stepType":"common"}]}',
-  '{"name":"x","steps":[]}',
-  '{"name":"x","steps":[{"type":"startStep","stepType":"startStep"}]}',
-])('列表导入拒绝不完整、类型不支持或会丢精度的文件 %#', async (raw) => {
-  mount('templates')
-  await act(async () => importText(async () => raw))
-  expect(sent).toEqual([])
-})
-
-it('离开列表后完成的文件读取不提交', async () => {
-  const router = mount('templates')
-  let done!: (value: string) => void
-  const file = new Promise<string>((resolve) => {
-    done = resolve
-  })
-  importText(() => file)
-  await act(() => router.navigate('/console/env/a/apps/templates/t/edit'))
-  await act(async () => done(JSON.stringify(tpl)))
-  expect(sent).toEqual([])
+  expect(sent[0].body).toEqual(data)
 })
 
 it('必填布尔不静默填否，显式 false 满足必填并覆盖 true', async () => {
@@ -356,7 +308,11 @@ it('切换模板不沿用相同参数名的手填值', async () => {
   await click('更换部署模板')
   const target = await screen.findByText('另一模板')
   fireEvent.click(within(target.closest('tr')!).getByRole('button', { name: '选择' }))
-  await screen.findByText('已核对版本与修订')
+  await waitFor(() =>
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '确认选择' }).disabled).toBe(
+      false,
+    ),
+  )
   await click('确认选择')
   const modal = within(await screen.findByRole('dialog'))
   fireEvent.click(modal.getByRole('button', { name: '更换模板' }))

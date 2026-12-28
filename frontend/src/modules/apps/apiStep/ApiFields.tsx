@@ -1,8 +1,9 @@
+import type { TemplateParam } from '@/api/schema'
 import { useLayoutEffect, useRef, useState } from 'react'
 
 import { Link } from '@/lib/router'
 import { msg } from '@/i18n'
-import type { TemplateParam, TemplateStep } from '../api'
+import type { TemplateStep } from '../api'
 import { fieldError, type Issue } from '../stepInputs'
 import { authLabels, matchRule, type Rule } from './rules'
 import {
@@ -75,7 +76,7 @@ export function ApiFields({ state, step, params, issues, update }: Props) {
   if (!data || guard)
     return (
       <Notice type="warning" action={<RuleActions state={state} />}>
-        {guard ?? L.legacy}
+        {guard ?? L.invalid}
       </Notice>
     )
 
@@ -157,14 +158,7 @@ export function ApiFields({ state, step, params, issues, update }: Props) {
       bodyFields: next === 'none' ? undefined : data.bodyFields,
     })
   }
-  const configError = fieldError(
-    issues,
-    'config',
-    'type',
-    'execMachine',
-    'outParam',
-    'authMigrationStatus',
-  )
+  const configError = fieldError(issues, 'config', 'type')
   const rows = { data, params, issues, patch }
   return (
     <div className="flex flex-col gap-4" data-api-request="" data-field="config">
@@ -173,18 +167,6 @@ export function ApiFields({ state, step, params, issues, update }: Props) {
       </Notice>
       {refused && <Notice type="error">{L.protected}</Notice>}
       {configError && <Notice type="error">{configError}</Notice>}
-      <div data-field="execMachine">
-        <Field label={L.side}>
-          <Segmented
-            aria-label={L.side}
-            value="local"
-            options={[
-              { label: L.local, value: 'local' },
-              { label: L.remote, value: 'remote', disabled: true },
-            ]}
-          />
-        </Field>
-      </div>
       <div data-field="ruleId">
         <Field label={L.rule} error={ruleIssue || (mismatch ? L.changed : undefined)}>
           <Select

@@ -1,4 +1,3 @@
-import { deployPage } from '@/testing/deployPage'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -17,7 +16,7 @@ const access = [
   'deploy.stack:read',
   'deploy.stack:execute',
 ]
-const step = (key: string, name: string) => ({ key, type: 'startStep', name, config: {} })
+const step = (key: string, name: string) => ({ key, type: 'startStep', name, config: { kept: 0 } })
 type Template = {
   id: string
   version: string
@@ -125,11 +124,10 @@ function mount(reply?: (r: Request) => Response | undefined, permissions = acces
     const handled = reply?.(request)
     if (handled) return handled
     if (request.method !== 'GET') return json({ error: { message: '未预期的写入' } }, 500)
-    if (path === '/run-groups') return deployPage([group])
+    if (path === '/run-groups') return json({ items: [group] })
     if (path === '/run-groups/g/versions') return json(history)
     if (path === '/run-groups/g' && url.searchParams.get('version') === 'v1') return json(older)
-    if (path === '/templates')
-      return deployPage([first, second], Number(url.searchParams.get('pageSize')))
+    if (path === '/templates') return json({ items: [first, second] })
     for (const t of [first, second]) {
       if (path === `/templates/${t.id}/versions`) return json(versionsOf(t))
       if (path === `/templates/${t.id}/versions/${t.version}`) return json(t)
@@ -167,10 +165,7 @@ const saved = (rest: Record<string, unknown>) => ({
   description: '两个成员',
   expectedRevision: 'r2',
   ...rest,
-  members: [
-    { key: 'one', templateId: 'a', templateVersion: 'v1', dependsOn: [] },
-    { key: 'two', templateId: 'b', templateVersion: 'v2', dependsOn: ['one'] },
-  ],
+  members,
 })
 
 beforeEach(() => {
@@ -323,18 +318,4 @@ it('只读权限隐藏空操作列；可写可执行时操作列留足宽度防�
   mount(undefined, ['deploy.template:read'])
   await groupRow()
   expect(screen.queryByRole('columnheader', { name: '操作' })).toBeNull()
-})
-
-it('模板名与修订回填不算修改，编辑运行组后退出先确认，继续编辑保留原输入', async () => {
-  mount()
-  const clean = await openEdit()
-  fireEvent.click(clean.getByRole('button', { name: '取消' }))
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  const d = await openEdit()
-  fireEvent.change(d.getByDisplayValue('组合发布'), { target: { value: '运行组草稿' } })
-  fireEvent.click(d.getByRole('button', { name: '取消' }))
-  fireEvent.click(await screen.findByRole('button', { name: '继续编辑' }))
-  await waitFor(() => expect(screen.queryByText('离开此页？')).toBeNull())
-  expect(d.getByDisplayValue('运行组草稿')).toBeTruthy()
-  expect(writes()).toHaveLength(0)
 })

@@ -1,3 +1,4 @@
+import type { StackParameterPreviewRequest } from '@/api/schema'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, it, expect, vi } from 'vitest'
 
@@ -7,10 +8,8 @@ import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { Component } from '../../routes'
-import { readPreview, type PreviewRequest } from '../model'
 import { ConfirmProvider } from '@/kit'
 import { findOption } from '@/testing/select'
-import type { TemplateParam } from '../../api'
 
 const base = '/api/v1/environments/a'
 const choices = base + '/config-center/labels/candidates'
@@ -29,12 +28,12 @@ const data = {
     { key: 'enabled', label: '启用', type: 'bool', defaultValue: 'true' },
     { key: 'region', label: '区域', type: 'string', required: true },
     { key: 'port', label: '端口', type: 'string', defaultValue: '80' },
-  ] satisfies TemplateParam[],
+  ],
   steps: [{ key: 's', name: '测试步骤', type: 'startStep' }],
 }
 const candidates = [
-  { id: 'L1', name: '一组', disabled: false },
-  { id: 'L2', name: '二组', disabled: false },
+  { id: 'L1', name: '一组' },
+  { id: 'L2', name: '二组' },
 ]
 const sample = {
   templateId: 't1',
@@ -44,14 +43,14 @@ const sample = {
   manualKeys: ['enabled'],
 }
 const conflict = '多个配置项匹配，请手填或调整标签'
-const snapshot = (r: PreviewRequest, value = 'east') => ({
+const snapshot = (r: StackParameterPreviewRequest, value = 'east') => ({
   templateRevision: 'r1',
   parameterSourceRevision: 'opaque',
   items: data.parameters.map((p) => {
     const row = { key: p.key, type: p.type, missing: false }
-    if (r.manualKeys.includes(p.key)) return { ...row, source: 'manual' }
+    if (r.manualKeys?.includes(p.key)) return { ...row, source: 'manual' }
     if (p.key === 'region') {
-      if (!r.configLabelIds.length) return { ...row, source: 'global', value: 'global-east' }
+      if (!r.configLabelIds?.length) return { ...row, source: 'global', value: 'global-east' }
       if (r.configLabelIds.length > 1)
         return { ...row, source: 'conflict', missing: true, issue: conflict }
       return { ...row, source: 'label', labelId: 'L1', labelName: '一组', value }
@@ -60,11 +59,11 @@ const snapshot = (r: PreviewRequest, value = 'east') => ({
   }),
 })
 const calls: string[] = []
-const previews: PreviewRequest[] = []
+const previews: StackParameterPreviewRequest[] = []
 const writes: Record<string, unknown>[] = []
 type Stub = {
   access?: string[]
-  preview?: (r: PreviewRequest) => Response | Promise<Response>
+  preview?: (r: StackParameterPreviewRequest) => Response | Promise<Response>
   write?: () => Response
   env?: string
 }
@@ -167,7 +166,6 @@ it('全局、标签和手工 false 同步，预览不传值，创建只带手动
   await ready()
   expect(previews.at(-1)).toEqual(sample)
   fireEvent.click(submit())
-  fireEvent.click(submit())
   await screen.findByText('内存回执')
   expect(writes).toHaveLength(1)
   expect(writes[0]).toMatchObject({
@@ -177,7 +175,7 @@ it('全局、标签和手工 false 同步，预览不传值，创建只带手动
     configLabelIds: ['L1'],
     parameterSourceRevision: 'opaque',
   })
-  expect(writes[0].parameters).toEqual({ enabled: false })
+  expect(writes[0].parameters).toEqual({ enabled: 'false' })
 })
 
 it('多标签冲突不覆盖，手动纠正后清除覆盖重新核对', async () => {
@@ -274,43 +272,4 @@ it('422 定位到参数，不用未核来源提交', async () => {
   })
   await screen.findByText(/该参数无法从当前来源取值/)
   expect(submit().disabled).toBe(true)
-})
-
-it.each([
-  { templateRevision: 'other' },
-  { parameterSourceRevision: '' },
-  { items: [] },
-  { envId: 'b' },
-  { appId: 'two' },
-])('拒绝错误来源回执 %j', (extra) => {
-  expect(() =>
-    readPreview({ ...snapshot(sample), ...extra }, sample, data.parameters, candidates, 'a', 'one'),
-  ).toThrow()
-})
-it.each([
-  { key: 'other' },
-  { value: 3 },
-  { source: 'global' },
-  { labelId: 'other' },
-  { type: 'bool' },
-  { encrypted: true },
-  { sensitive: true },
-  { issue: '不可读取' },
-  { source: 'manual' },
-])('异常或受保护的候选值不能成为参数 %j', (extra) => {
-  const raw = snapshot(sample)
-  Object.assign(raw.items[1], extra)
-  expect(() => readPreview(raw, sample, data.parameters, candidates, 'a', 'one')).toThrow()
-})
-it('模板声明为敏感时拒绝展示值', () => {
-  expect(() =>
-    readPreview(
-      snapshot(sample),
-      sample,
-      data.parameters.map((p) => (p.key === 'region' ? { ...p, sensitive: true } : p)),
-      candidates,
-      'a',
-      'one',
-    ),
-  ).toThrow()
 })

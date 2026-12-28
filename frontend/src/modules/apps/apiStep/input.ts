@@ -1,8 +1,8 @@
-import type { TemplateParam, TemplateStep } from '../api'
-import { ApiError, isApiError, type FieldError } from '@/lib/request/errors'
+import type { TemplateParam } from '@/api/schema'
+import type { TemplateStep } from '../api'
+import type { FieldError } from '@/lib/request/errors'
 import { invalidPolicy, scalarParams } from '../configUpdates'
 import {
-  SEND,
   bytes,
   control,
   managedHeader,
@@ -23,7 +23,6 @@ export type BodyRow = {
   value: string | number | boolean | null
 }
 export type RequestData = {
-  execMachine?: 'local'
   apiUrl: string
   apiType: string
   ruleId?: string
@@ -40,7 +39,6 @@ export type RequestData = {
 export const methods = ['GET', 'POST', 'PUT', 'DELETE']
 export const bodyTypes = { string: L.text, number: L.number, boolean: L.boolean, ref: L.ref }
 export const initialRequest = (): RequestData => ({
-  execMachine: 'local',
   apiType: 'GET',
   apiUrl: '',
   bodyFormat: 'none',
@@ -49,7 +47,6 @@ export const bodyFormat = (data: RequestData) =>
   data.bodyFormat || (data.bodyFields?.length ? 'json' : 'none')
 const text = (v: unknown) => typeof v === 'string'
 const known = [
-  'execMachine',
   'apiUrl',
   'apiType',
   'ruleId',
@@ -74,7 +71,7 @@ const pairs = (rows: unknown) =>
         Object.keys(r).every((k) => k === 'key' || k === 'value'),
     ))
 
-// 不把旧版隐藏、混合格式或迁移中的请求转换成新请求。原样保留步骤和来源。
+// 产品版本带来的模板没有逐项校验过。内容不合要求时不渲染编辑框，由调用方提示。
 export function requestData(step: TemplateStep, component = false): RequestData | undefined {
   const v = step.config
   if (
@@ -84,7 +81,6 @@ export function requestData(step: TemplateStep, component = false): RequestData 
     !text(v.apiUrl) ||
     !text(v.apiType) ||
     !methods.includes(v.apiType) ||
-    ![undefined, '', 'local'].includes(v.execMachine as string) ||
     ![undefined, '', 'json', 'form', 'none'].includes(v.bodyFormat as string) ||
     ['authType', 'ruleId', 'successCode'].some((k) => v[k] !== undefined && !text(v[k])) ||
     (v.timeoutSeconds !== undefined && !Number.isFinite(v.timeoutSeconds)) ||
@@ -146,8 +142,7 @@ export function usesSensitive(data: RequestData) {
 }
 export function protectedRequest(step: TemplateStep, component = false) {
   const data = requestData(step, component)
-  if (!data) return step.config?.authMigrationStatus ? L.migrate : L.legacy
-  return usesSensitive(data) ? L.legacy : undefined
+  return !data || usesSensitive(data) ? L.invalid : undefined
 }
 
 export function validateRequest(
@@ -171,9 +166,10 @@ export function validateRequest(
     )
     return !tail.includes('${')
   }
-  if (invalidPolicy(step)) add('execMachine', L.invalidPolicy)
+  if (invalidPolicy(step))
+    out.push({ field: 'steps[' + index + '].policy.retryCount', message: L.invalidPolicy })
   if (usesSensitive(data)) {
-    add('execMachine', L.protected)
+    out.push({ field: 'steps[' + index + '].config', message: L.protected })
     return out
   }
   const { rule, error } = matchRule(rules, data.apiUrl)
@@ -279,31 +275,4 @@ export function validateRequest(
       add('successTexts[' + i + ']', L.noText)
   })
   return out
-}
-
-// 错误只带协议允许的定位路径和本地提示，避免把原地址、请求数据或未知键放进消息和步骤卡。
-export function apiSaveError(err: unknown, steps: TemplateStep[]) {
-  if (!isApiError(err) || !steps.some((st) => st.type === SEND)) return err
-  const fields = err.fieldErrors.map((issue) => {
-    const part = /^steps\[(\d+)\](?:\.(.*))?$/.exec(issue.field)
-    if (!part || steps[Number(part[1])]?.type !== SEND) return issue
-    const root = 'steps[' + part[1] + ']'
-    const name = part[2] ?? ''
-    const key = name.replace(/^config\./, '')
-    const allowed =
-      /^(type|config|apiUrl|apiType|authType|ruleId|execMachine|authMigrationStatus|timeoutSeconds|successCode|outParam|bodyFormat|body|policy\.(?:timeoutSeconds|onFailure|retryCount|failureTolerancePercent)|successTexts(?:\[\d+\])?|(?:bodyFields|header|receiveParams)(?:\[\d+\](?:\.(?:key|value|type))?)?)$/.test(
-        key,
-      )
-    const message =
-      key === 'apiUrl'
-        ? L.serverUrl
-        : key === 'authType' || key === 'ruleId'
-          ? L.serverRule
-          : key === 'body'
-            ? L.badBody
-            : L.serverField
-    return { field: root + '.' + (allowed ? name : 'config'), message }
-  })
-  const message = err.status === 403 ? L.denied : err.status === 409 ? L.conflict : L.rejected
-  return new ApiError(err.status, message, err.code, { fields })
 }

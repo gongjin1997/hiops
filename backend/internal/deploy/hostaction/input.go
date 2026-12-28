@@ -12,7 +12,6 @@ import (
 	"unicode"
 
 	"hiops/internal/deploy/contract"
-	"hiops/internal/deploy/runconfig"
 	"hiops/internal/deploy/step"
 	"hiops/internal/execution/hoststep"
 )
@@ -29,10 +28,10 @@ var (
 
 func validName(s string) bool { return name.MatchString(s) && !strings.EqualFold(s, "root") }
 
-// A path is resolved once, before quoting. Reject nested/default/function
+// A path is resolved once, before quoting. Reject nested and default
 // expressions and apply the compiler's directory guard to the resolved path.
 func pathValue(s string, write bool, resolve Resolve) (string, bool) {
-	if len(s) > 512 || strings.Contains(s, "..") || strings.TrimSpace(s) != s || strings.IndexFunc(s, unicode.IsControl) >= 0 || runconfig.HasDeploymentFunction(s) {
+	if len(s) > 512 || strings.Contains(s, "..") || strings.TrimSpace(s) != s || strings.IndexFunc(s, unicode.IsControl) >= 0 {
 		return "", false
 	}
 	ok := true
@@ -43,7 +42,7 @@ func pathValue(s string, write bool, resolve Resolve) (string, bool) {
 		}
 		return v
 	})
-	if !ok || strings.ContainsAny(value, "$\\") || strings.TrimSpace(value) != value || strings.IndexFunc(value, unicode.IsControl) >= 0 || runconfig.HasDeploymentFunction(value) {
+	if !ok || strings.ContainsAny(value, "$\\") || strings.TrimSpace(value) != value || strings.IndexFunc(value, unicode.IsControl) >= 0 {
 		return "", false
 	}
 	clean, err := step.BuiltinPath(value, write)
@@ -159,7 +158,7 @@ func Input(kind string, cfg map[string]any, hasSecret bool, resolve Resolve, iss
 						}
 					}
 				case "oldStr", "newStr":
-					if len(s) > 64<<10 || strings.Contains(s, "${") || runconfig.HasDeploymentFunction(s) {
+					if len(s) > 64<<10 || strings.Contains(s, "${") {
 						issue(prefix+k, "替换内容须为有界单行原文，不能包含未解析变量")
 					}
 				}
@@ -175,64 +174,9 @@ func Input(kind string, cfg map[string]any, hasSecret bool, resolve Resolve, iss
 		}
 		data["fileParams"] = resolved
 	}
-	data["stepType"] = kind
 	return contract.Document(data)
 }
 
 func ValidPassword(s string) bool {
-	return len(s) <= 2048 && strings.TrimSpace(s) != "" && !strings.ContainsAny(s, ":\x00\r\n") && strings.Trim(s, "*•●") != "" && !strings.Contains(s, "${") && !runconfig.HasDeploymentFunction(s)
-}
-
-// Public returns only declared, serializable fields. A malformed record is
-// rejected in full so an edit cannot silently turn it into another operation.
-func Public(kind string, cfg map[string]any, sealed bool) map[string]any {
-	out := map[string]any{}
-	for _, f := range hoststep.Fields(kind) {
-		v, ok := cfg[f.Key]
-		if !ok {
-			continue
-		}
-		switch f.Type {
-		case "password":
-		case "hosts":
-			if names, present, ok := contract.FormatHostParamValue(v); ok && present {
-				if strings.Contains(names, "${") {
-					out[f.Key] = names
-				} else {
-					out[f.Key] = strings.Split(names, ",")
-				}
-			}
-		case "array":
-			rows, ok := v.([]any)
-			if !ok {
-				return nil
-			}
-			list := make([]any, 0, len(rows))
-			for _, x := range rows {
-				src, _ := x.(map[string]any)
-				dst := map[string]string{}
-				for _, col := range f.Fields {
-					if s, ok := src[col.Key].(string); ok {
-						dst[col.Key] = s
-					}
-				}
-				if src == nil || len(src) != len(dst) {
-					return nil
-				}
-				list = append(list, dst)
-			}
-			out[f.Key] = list
-		default:
-			if s, ok := v.(string); ok {
-				out[f.Key] = s
-			}
-		}
-	}
-	if len(out) != len(cfg) {
-		return nil
-	}
-	if sealed {
-		out["passwordSet"] = true
-	}
-	return out
+	return len(s) <= 2048 && strings.TrimSpace(s) != "" && !strings.ContainsAny(s, ":\x00\r\n") && strings.Trim(s, "*•●") != "" && !strings.Contains(s, "${")
 }

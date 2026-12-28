@@ -7,18 +7,16 @@ import { jsonProblem, limit } from '../check'
 import J from '../messages.json'
 
 const rule = {
-  appId: 'a',
   id: 'rule',
   name: 'Fixture',
-  authType: 'none',
+  authType: 'none' as const,
   hasCredentials: false,
   httpsPrefix: 'https://example.invalid/v1',
 }
-const rules = scopedRules([rule], rule.appId)
+const rules = scopedRules([rule])
 const data: RequestData = {
   apiUrl: rule.httpsPrefix,
   apiType: 'POST',
-  execMachine: 'local',
   ruleId: rule.id,
   authType: rule.authType,
   bodyFormat: 'json',
@@ -89,7 +87,7 @@ it.each([
 ])('递归检查解码后的受保护键 %#', (key) => {
   const body = '[{"list":[{"' + key + '":0}]}]'
   expect(jsonProblem(body)).toBe(L.protected)
-  expect(protectedRequest(step({ body }))).toBe(L.legacy)
+  expect(protectedRequest(step({ body }))).toBe(L.invalid)
 })
 
 it('阻止受保护值，错误不含输入', () => {
@@ -109,8 +107,6 @@ it.each([
   { bodyFormat: 'raw' },
   { bodyFormat: undefined },
   { apiType: 'GET' },
-  { execMachine: 'remote' },
-  { authMigrationStatus: 'pending' },
   { other: true },
   { body: { x: true } },
   { body: ['a'] },
@@ -120,7 +116,7 @@ it.each([
 
 it('普通模板和组件分别保护，执行规则及请求头继续核验', () => {
   const body = '[1]'
-  expect(protectedRequest(step({ body }), true)).toBe(L.legacy)
+  expect(protectedRequest(step({ body }), true)).toBe(L.invalid)
   expect(validate({ body }, true)).toContain('steps[0].config.body')
   expect(validate({ body, apiType: 'GET' })).toContain('steps[0].config.bodyFormat')
   expect(validate({ body, bodyFields: [] })).toContain('steps[0].config.body')

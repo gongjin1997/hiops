@@ -1,4 +1,4 @@
-import type { TemplateParam, StepInputField } from '../api'
+import type { StepInputField, TemplateParam } from '@/api/schema'
 import type { Issue } from '../stepInputs'
 import { object, rowField } from './declarations'
 import M from './messages.json'

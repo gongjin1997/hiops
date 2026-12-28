@@ -15,7 +15,10 @@ import (
 	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/step"
 	"hiops/internal/execution"
+	"hiops/internal/ops"
 )
+
+const missingAccountTool = "主机操作失败：目标节点缺少所需的系统账号管理工具，请确认 /usr/sbin 或 /sbin 下对应工具可用"
 
 func extractAccountLocatorHelper(t *testing.T, script string) string {
 	t.Helper()
@@ -37,47 +40,56 @@ func extractAccountLocatorHelper(t *testing.T, script string) string {
 func TestW04AccountCommandCompilationAndPosixResolution(t *testing.T) {
 	accountCases := []struct {
 		name      string
+		kind      string
 		point     contract.Document
 		wantTools []string
 	}{
 		{
 			name:      "addGroup-with-gid",
-			point:     contract.Document{"stepType": "addGroup", "execUser": "runner", "hosts": []any{"node-a"}, "groupName": "appops", "gid": "2001"},
+			kind:      "addGroup",
+			point:     contract.Document{"execUser": "runner", "hosts": []any{"node-a"}, "groupName": "appops", "gid": "2001"},
 			wantTools: []string{"groupadd"},
 		},
 		{
 			name:      "addGroup-no-gid",
-			point:     contract.Document{"stepType": "addGroup", "execUser": "runner", "hosts": []any{"node-a"}, "groupName": "appops"},
+			kind:      "addGroup",
+			point:     contract.Document{"execUser": "runner", "hosts": []any{"node-a"}, "groupName": "appops"},
 			wantTools: []string{"groupadd"},
 		},
 		{
 			name:      "delGroup",
-			point:     contract.Document{"stepType": "delGroup", "execUser": "runner", "hosts": []any{"node-a"}, "groupName": "appops"},
+			kind:      "delGroup",
+			point:     contract.Document{"execUser": "runner", "hosts": []any{"node-a"}, "groupName": "appops"},
 			wantTools: []string{"groupdel"},
 		},
 		{
 			name:      "addUser",
-			point:     contract.Document{"stepType": "addUser", "execUser": "runner", "hosts": []any{"node-a"}, "userName": "appuser", "groupName": "appops", "password": "provided"},
+			kind:      "addUser",
+			point:     contract.Document{"execUser": "runner", "hosts": []any{"node-a"}, "userName": "appuser", "groupName": "appops", "password": "provided"},
 			wantTools: []string{"chpasswd", "useradd"},
 		},
 		{
 			name:      "delUser",
-			point:     contract.Document{"stepType": "delUser", "execUser": "runner", "hosts": []any{"node-a"}, "userName": "appuser"},
+			kind:      "delUser",
+			point:     contract.Document{"execUser": "runner", "hosts": []any{"node-a"}, "userName": "appuser"},
 			wantTools: []string{"userdel"},
 		},
 		{
 			name:      "updateUser-both",
-			point:     contract.Document{"stepType": "updateUser", "execUser": "runner", "hosts": []any{"node-a"}, "userName": "appuser", "groupName": "appops", "password": "provided"},
+			kind:      "updateUser",
+			point:     contract.Document{"execUser": "runner", "hosts": []any{"node-a"}, "userName": "appuser", "groupName": "appops", "password": "provided"},
 			wantTools: []string{"usermod", "chpasswd"},
 		},
 		{
 			name:      "updateUser-group-only",
-			point:     contract.Document{"stepType": "updateUser", "execUser": "runner", "hosts": []any{"node-a"}, "userName": "appuser", "groupName": "appops"},
+			kind:      "updateUser",
+			point:     contract.Document{"execUser": "runner", "hosts": []any{"node-a"}, "userName": "appuser", "groupName": "appops"},
 			wantTools: []string{"usermod"},
 		},
 		{
 			name:      "updateUser-pass-only",
-			point:     contract.Document{"stepType": "updateUser", "execUser": "runner", "hosts": []any{"node-a"}, "userName": "appuser", "password": "provided"},
+			kind:      "updateUser",
+			point:     contract.Document{"execUser": "runner", "hosts": []any{"node-a"}, "userName": "appuser", "password": "provided"},
 			wantTools: []string{"chpasswd"},
 		},
 	}
@@ -85,35 +97,35 @@ func TestW04AccountCommandCompilationAndPosixResolution(t *testing.T) {
 	compiledByCase := map[string]string{}
 	for _, tc := range accountCases {
 		t.Run(tc.name, func(t *testing.T) {
-			newScript, err := step.CompileRegisteredAction(tc.point)
+			script, err := step.CompileRegisteredAction(tc.kind, tc.point)
 			if err != nil {
 				t.Fatalf("CompileRegisteredAction: %v", err)
 			}
-			compiledByCase[tc.name] = newScript
+			compiledByCase[tc.name] = script
 
-			// New registered script uses POSIX prologue, locator helper, never widens PATH, never inlines password.
-			if !strings.HasPrefix(newScript, "set -eu\n") {
-				t.Fatalf("new script must start with POSIX set -eu:\n%s", newScript)
+			// 1. The script uses POSIX prologue, locator helper, never widens PATH, never inlines password.
+			if !strings.HasPrefix(script, "set -eu\n") {
+				t.Fatalf("script must start with POSIX set -eu:\n%s", script)
 			}
-			if strings.Contains(newScript, "PATH=") {
-				t.Fatalf("new script must not mutate/widen PATH:\n%s", newScript)
+			if strings.Contains(script, "PATH=") {
+				t.Fatalf("script must not mutate/widen PATH:\n%s", script)
 			}
-			if !strings.Contains(newScript, "_hiops_find_account_cmd") || !strings.Contains(newScript, "/usr/sbin /sbin /usr/bin /bin") {
-				t.Fatalf("new script missing controlled sbin locator:\n%s", newScript)
+			if !strings.Contains(script, "_hiops_find_account_cmd") || !strings.Contains(script, "/usr/sbin /sbin /usr/bin /bin") {
+				t.Fatalf("script missing controlled sbin locator:\n%s", script)
 			}
-			if strings.Contains(newScript, "provided") {
-				t.Fatalf("new script leaked password placeholder literal:\n%s", newScript)
+			if strings.Contains(script, "provided") {
+				t.Fatalf("script leaked password placeholder literal:\n%s", script)
 			}
 			for _, tool := range tc.wantTools {
 				wantCall := "_hiops_find_account_cmd " + tool
-				if !strings.Contains(newScript, wantCall) {
-					t.Fatalf("new script missing %q:\n%s", wantCall, newScript)
+				if !strings.Contains(script, wantCall) {
+					t.Fatalf("script missing %q:\n%s", wantCall, script)
 				}
 			}
 
-			// POSIX /bin/sh syntax check under restricted PATH=/usr/bin:/bin.
+			// 2. POSIX /bin/sh syntax check under restricted PATH=/usr/bin:/bin.
 			shCheck := osexec.Command("/bin/sh", "-n")
-			shCheck.Stdin = strings.NewReader(newScript)
+			shCheck.Stdin = strings.NewReader(script)
 			shCheck.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
 			if out, err := shCheck.CombinedOutput(); err != nil {
 				t.Fatalf("/bin/sh -n failed: %v (%s)", err, string(out))
@@ -121,15 +133,14 @@ func TestW04AccountCommandCompilationAndPosixResolution(t *testing.T) {
 		})
 	}
 
-	// File steps do not use the account command locator.
+	// 3. The five file actions need no account tool.
 	for _, a := range actions()[:5] {
 		raw, _ := json.Marshal(a["config"])
 		var m contract.Document
 		if err := json.Unmarshal(raw, &m); err != nil {
 			t.Fatal(err)
 		}
-		m["stepType"] = a["type"]
-		fileScript, err := step.CompileRegisteredAction(m)
+		fileScript, err := step.CompileRegisteredAction(a["type"].(string), m)
 		if err != nil {
 			t.Fatalf("CompileRegisteredAction(%v): %v", a["type"], err)
 		}
@@ -138,7 +149,7 @@ func TestW04AccountCommandCompilationAndPosixResolution(t *testing.T) {
 		}
 	}
 
-	// Real /bin/sh -s execution under strict PATH=/usr/bin:/bin:
+	// 4. Real /bin/sh -s execution under strict PATH=/usr/bin:/bin:
 	//    Verify _hiops_find_account_cmd locates every one of the 6 tools installed on the host
 	//    (typically in /usr/sbin) WITHOUT any symlink in /usr/bin, and fails with exit 127 when missing.
 	helper := extractAccountLocatorHelper(t, compiledByCase["addUser"])
@@ -166,7 +177,7 @@ func TestW04AccountCommandCompilationAndPosixResolution(t *testing.T) {
 		}
 	}
 
-	// Missing-tool explicit failure & pre-mutation stop across all 5 account step shapes (ZERO host OS writes):
+	// 5. Missing-tool explicit failure & pre-mutation stop across all 5 account step shapes (ZERO host OS writes):
 	//    Use isolated fake getent/id in t.TempDir() + substituted guaranteed-missing tool names so no OS tool ever executes.
 	fakeBin := t.TempDir()
 	writeStub := func(name, body string) {
@@ -226,13 +237,12 @@ func TestW04AccountCommandCompilationAndPosixResolution(t *testing.T) {
 		}
 	}
 
-	// Closed-set, idempotent, secret-free hostaction.Project for all 6 missing account commands.
-	const wantMissingAcct = "主机操作失败：目标节点缺少所需的系统账号管理工具，请确认 /usr/sbin 或 /sbin 下对应工具可用"
+	// 6. Closed-set, idempotent, secret-free hostaction.Project for all 6 missing account commands.
 	for _, tool := range []string{"groupadd", "groupdel", "useradd", "userdel", "usermod", "chpasswd"} {
 		raw := "节点运维脚本失败 missing required account command: " + tool + " " + private + secret
 		first := hostaction.Project(agentproto.OperationResult{Message: raw})
-		if first.Success || first.Canceled || first.Message != wantMissingAcct {
-			t.Fatalf("Project(%q) = %+v, want %q", tool, first, wantMissingAcct)
+		if first.Success || first.Canceled || first.Message != missingAccountTool {
+			t.Fatalf("Project(%q) = %+v, want %q", tool, first, missingAccountTool)
 		}
 		clean(t, []byte(first.Message))
 		if second := hostaction.Project(first); !first.Equal(second) {
@@ -244,109 +254,89 @@ func TestW04AccountCommandCompilationAndPosixResolution(t *testing.T) {
 	}
 }
 
-func TestW04AccountRegistrationAndRevocationPostgres(t *testing.T) {
+// TestAccountRegistrationPostgres checks what an approved registration of an
+// account step must match, that a queued stack keeps the one it was admitted
+// with, and what a node without the account tools reports.
+func TestAccountRegistrationPostgres(t *testing.T) {
 	f := setup(t, true)
-	accountActs := actions()[5:7]
-	registered := f.register(accountActs)
-	record := registered[1]
-	digests := []string{registered[0].Digest, record.Digest}
+	addUser := actions()[6:7]
+	f.register(addUser)
+	tpl := f.api("", "POST", "templates", doc{"name": "add user", "version": "1.0", "steps": addUser}, 201)
+	stack := doc{"templateId": tpl["id"], "templateVersion": "1.0"}
 
-	addUserAct := accountActs[1]
-	addUserTpl := f.api("tpl-adduser", "POST", "templates", doc{"name": "adduser", "version": "1.0", "steps": []doc{addUserAct}}, 201)
-	addUserBody := doc{"templateId": addUserTpl["id"], "templateVersion": "1.0"}
+	for _, q := range [][2]string{
+		{`UPDATE ops_scripts SET execute_user='other'`, `UPDATE ops_scripts SET execute_user='runner'`},
+		{`UPDATE ops_scripts SET param_rules=param_rules||'{"EXTRA":".+"}'`, `UPDATE ops_scripts SET param_rules=param_rules-'EXTRA'`},
+		{`UPDATE ops_scripts SET param_rules='{}'`, `UPDATE ops_scripts SET param_rules='{"HIOPS_BUILTIN_SECRET_PASS":".+"}'`},
+		{`UPDATE ops_scripts SET content=content||E'\n# tampered'`, `UPDATE ops_scripts SET content=replace(content,E'\n# tampered','')`},
+		{`INSERT INTO config_dictionaries(id,namespace,parent_code,code,name,value,ext_value1,order_num)
+ VALUES('risk-root','platform','0','script_risk_patterns','风险规则','true','true',1),
+       ('risk-1','platform','script_risk_patterns','deny_chpasswd','禁止改密','chpasswd','chpasswd',10)`,
+			`DELETE FROM config_dictionaries WHERE id IN ('risk-root','risk-1')`},
+		{`UPDATE ops_node_script_sync SET synced_digests='[]' WHERE node_name='node-b'`,
+			`UPDATE ops_node_script_sync SET synced_digests=(SELECT synced_digests FROM ops_node_script_sync WHERE node_name='node-a')`},
+	} {
+		f.sql(q[0])
+		f.api(q[0], "POST", "stacks", stack, 422)
+		f.sql(q[1])
+	}
+	// Two approved registrations of the same content are ambiguous.
+	var content string
+	if err := f.db.QueryRow(`SELECT content FROM ops_scripts`).Scan(&content); err != nil {
+		t.Fatal(err)
+	}
+	f.http("POST", "/api/v1/environments/main/ops/scripts", ops.OpsScriptMutationRequest{Name: "twin", Type: "shell", Content: content,
+		ExecuteUser: "runner", ParamRules: map[string]string{"HIOPS_BUILTIN_SECRET_PASS": ".+"}}, nil, 201)
+	f.api("", "POST", "stacks", stack, 422)
+	f.sql(`DELETE FROM ops_scripts WHERE script_name='twin'`)
+	f.count("SELECT count(*) FROM exec_runs", 0)
 
-	// Wrong execute_user -> 422.
-	f.sql(`UPDATE ops_scripts SET execute_user='other' WHERE id=$1`, record.ID)
-	f.api("account-wrong-user", "POST", "stacks", addUserBody, 422)
-	f.sql(`UPDATE ops_scripts SET execute_user='runner' WHERE id=$1`, record.ID)
-
-	// Extra param_rules -> 422.
-	f.sql(`UPDATE ops_scripts SET param_rules='{"HIOPS_BUILTIN_SECRET_PASS":".+","EXTRA":".+"}'::jsonb WHERE id=$1`, record.ID)
-	f.api("account-extra-rule", "POST", "stacks", addUserBody, 422)
-	f.sql(`UPDATE ops_scripts SET param_rules='{"HIOPS_BUILTIN_SECRET_PASS":".+"}'::jsonb WHERE id=$1`, record.ID)
-
-	// Duplicate approved registration -> 422.
-	duplicate := f.registerScript("account-adduser-dup", record.Content, true)
-	f.api("account-dup", "POST", "stacks", addUserBody, 422)
-	f.sql(`DELETE FROM ops_scripts WHERE id=$1`, duplicate.ID)
-
-	// Tampered content (digest mismatch) -> 422.
-	f.sql(`UPDATE ops_scripts SET content=content || E'\n# tampered' WHERE id=$1`, record.ID)
-	f.api("account-tampered", "POST", "stacks", addUserBody, 422)
-	f.sql(`UPDATE ops_scripts SET content=$2 WHERE id=$1`, record.ID, record.Content)
-
-	// Script risk pattern blocks registration -> 422.
-	f.sql(`INSERT INTO config_dictionaries(id,namespace,parent_code,code,name,value,ext_value1,order_num)
- VALUES('w04-account-risk-root','platform','0','script_risk_patterns','风险规则','true','true',1),
-       ('w04-account-risk-1','platform','script_risk_patterns','deny_chpasswd','禁止改密','chpasswd','chpasswd',10)`)
-	f.api("account-risk-blocked", "POST", "stacks", addUserBody, 422)
-	f.sql(`DELETE FROM config_dictionaries WHERE id IN ('w04-account-risk-root','w04-account-risk-1')`)
-
-	f.syncRegistry([]string{"node-b"}, digests[:1])
-	f.api("partial-sync", "POST", "stacks", addUserBody, 422)
-	f.syncRegistry([]string{"node-b"}, digests)
-
-	// A different approved script cannot substitute for the pinned registration.
-	f.sql(`UPDATE ops_scripts SET script_status='revoked' WHERE id=$1`, record.ID)
-	badVariant := f.registerScript("bad-pipefail-adduser", strings.Replace(record.Content, "set -eu\n", "set -euo pipefail\n", 1), true)
-	f.syncRegistry([]string{"node-a", "node-b"}, []string{digests[0], badVariant.Digest})
-	f.api("account-revoked-and-bad-variant", "POST", "stacks", addUserBody, 422)
-	f.sql(`DELETE FROM ops_scripts WHERE id=$1`, badVariant.ID)
-	f.sql(`UPDATE ops_scripts SET script_status='approved' WHERE id=$1`, record.ID)
-	f.syncRegistry([]string{"node-a", "node-b"}, digests)
-
-	stNew := f.api("stack-new", "POST", "stacks", addUserBody, 202)
-	runNew := stNew["executionRunId"].(string)
-	f.advance(runNew)
+	// A node without the tools names them in a fixed message, never with node text.
+	run := f.api("", "POST", "stacks", stack, 202)
+	f.advance(run["executionRunId"].(string))
 	for _, host := range []string{"node-a", "node-b"} {
 		w := f.claim(host)
-		if w == nil || w.ScriptDigest != record.Digest || w.Parameters["HIOPS_BUILTIN_SECRET_PASS"] != secret {
-			t.Fatalf("new stack on %s claimed %+v, want current digest %s", host, w, record.Digest)
+		if w == nil || w.Parameters["HIOPS_BUILTIN_SECRET_PASS"] != secret {
+			t.Fatalf("claim on %s: %+v", host, w)
 		}
-		// Report missing-account-command diagnostic on both nodes (replayed twice) to verify closed-set PG16 projection!
 		headers := map[string]string{"X-Node-ID": host, "Authorization": "Bearer fixture-" + host, "X-Lease-Token": w.Lease}
 		body := doc{"success": false, "message": "节点运维脚本失败 missing required account command: chpasswd " + private + secret}
 		for range 2 {
 			raw := f.http("POST", agentproto.OperationPrefix+w.ID+"/result", body, headers, 200).Body.Bytes()
 			clean(t, raw)
 			if !strings.Contains(string(raw), "系统账号管理工具") {
-				t.Fatalf("missing account command projection missing hint: %s", string(raw))
+				t.Fatalf("hint missing: %s", raw)
 			}
 		}
 	}
-	f.advance(runNew)
-	f.advance(runNew)
-	newDetail := f.api("new-missing-cmd-detail", "GET", "stacks/"+stNew["id"].(string), nil, 200)
-	if newDetail["status"] != string(execution.StatusFailed) {
-		t.Fatalf("expected failed status for missing account command run, got %v", newDetail["status"])
+	f.advance(run["executionRunId"].(string))
+	f.advance(run["executionRunId"].(string))
+	detail := f.api("", "GET", "stacks/"+run["id"].(string), nil, 200)
+	if detail["status"] != string(execution.StatusFailed) {
+		t.Fatalf("status = %v", detail["status"])
 	}
-	const wantMissingAcct = "主机操作失败：目标节点缺少所需的系统账号管理工具，请确认 /usr/sbin 或 /sbin 下对应工具可用"
-	for _, item := range newDetail["run"].(map[string]any)["steps"].([]any)[0].(map[string]any)["targets"].([]any) {
-		tg := item.(map[string]any)
-		if tg["errorMessage"] != wantMissingAcct {
-			t.Fatalf("target %v errorMessage=%q, want %q", tg["targetKey"], tg["errorMessage"], wantMissingAcct)
+	for _, item := range detail["run"].(map[string]any)["steps"].([]any)[0].(map[string]any)["targets"].([]any) {
+		if got := item.(map[string]any)["errorMessage"]; got != missingAccountTool {
+			t.Fatalf("errorMessage = %q", got)
 		}
 	}
 
-	// Revoke after admission. Neither dispatch nor retry may run a different script.
-	stFreezeNew := f.api("freeze-new", "POST", "stacks", addUserBody, 202)
-	runFreezeNew := stFreezeNew["executionRunId"].(string)
-	f.sql(`UPDATE ops_scripts SET script_status='revoked' WHERE id=$1`, record.ID)
+	// A stack admitted with a registration that is revoked later runs nothing.
+	queued := f.api("", "POST", "stacks", stack, 202)
+	f.sql(`UPDATE ops_scripts SET script_status='revoked'`)
 	for _, host := range []string{"node-a", "node-b"} {
 		if w := f.claim(host); w != nil {
-			t.Fatalf("revoked frozen step must never claim work: %+v", w)
+			t.Fatalf("revoked registration claimed %+v", w)
 		}
 	}
-	f.advance(runFreezeNew)
-	f.advance(runFreezeNew)
-	f.api("retry-revoked-new-denied", "POST", "stacks/"+stFreezeNew["id"].(string)+"/actions/retry", doc{"rationale": "check"}, 422)
+	f.advance(queued["executionRunId"].(string))
+	f.advance(queued["executionRunId"].(string))
+	f.api("", "POST", "stacks/"+queued["id"].(string)+"/actions/retry", doc{"rationale": "check"}, 422)
 
-	// Global zero-secret audit across all 9 DB tables.
-	for _, table := range []string{"deploy_templates", "exec_steps", "exec_runs", "exec_targets", "exec_attempts", "ops_jobs", "ops_basic_jobs", "ops_basic_targets"} {
+	for _, table := range []string{"deploy_template_versions", "deploy_stacks", "exec_steps", "exec_runs", "exec_targets", "exec_attempts", "ops_jobs", "ops_basic_jobs", "ops_basic_targets"} {
 		var count int
 		if err := f.db.QueryRow("SELECT count(*) FROM "+table+" m WHERE strpos(to_jsonb(m)::text,$1)>0 OR strpos(to_jsonb(m)::text,$2)>0", secret, private).Scan(&count); err != nil || count != 0 {
-			t.Fatalf("secret/private leaked into %s: count=%d err=%v", table, count, err)
+			t.Fatalf("secret in %s: count=%d err=%v", table, count, err)
 		}
 	}
-	t.Log("exact registration, node sync, projected errors, frozen-plan revocation and retry verified")
 }

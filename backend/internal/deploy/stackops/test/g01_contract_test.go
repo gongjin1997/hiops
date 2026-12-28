@@ -51,8 +51,8 @@ func TestStackOpsG01OpenAPIContractsAndTitles(t *testing.T) {
 		required bool
 	}{
 		"PUT /environments/{environment}/deploy/templates/{templateId}/stack-ops":                 {schema: "DeployStackOpsSaveRequest", required: true},
-		"POST /environments/{environment}/deploy/stacks/{stackId}/ops/commands/{commandName}/run": {schema: "DeployStackOpsCommandRunRequest", required: false},
-		"POST /environments/{environment}/deploy/stacks/{stackId}/ops/status/check":               {schema: "DeployStackOpsStatusCheckRequest", required: false},
+		"POST /environments/{environment}/deploy/stacks/{stackId}/ops/commands/{commandName}/run": {schema: "DeployStackOpsCommandRunRequest", required: true},
+		"POST /environments/{environment}/deploy/stacks/{stackId}/ops/status/check":               {schema: "DeployStackOpsStatusCheckRequest", required: true},
 	}
 
 	for _, spec := range matched {
@@ -135,8 +135,8 @@ func TestStackOpsG01DecodeSemanticsOffline(t *testing.T) {
 		{
 			name:         "saveStackOpsValidJSONReachesScope",
 			method:       http.MethodPut,
-			path:         "/api/v1/environments/main/deploy/templates/tpl-1/stack-ops",
-			body:         `{"templateVersion":"v1","commands":[],"statusChecks":[]}`,
+			path:         "/api/v1/environments/main/deploy/templates/tpl-1/stack-ops?version=v1",
+			body:         `{"commands":[],"statusChecks":[]}`,
 			wantStatus:   http.StatusServiceUnavailable,
 			wantContains: sentinel.Message,
 		},
@@ -148,33 +148,10 @@ func TestStackOpsG01DecodeSemanticsOffline(t *testing.T) {
 			wantStatus: http.StatusBadRequest,
 		},
 		{
-			name:       "runCommandEmptyBodyAcceptedByDecoder",
-			method:     http.MethodPost,
-			path:       "/api/v1/environments/main/deploy/stacks/st-1/ops/commands/restart/run",
-			body:       "",
-			cancelCtx:  true,
-			wantStatus: http.StatusInternalServerError,
-		},
-		{
 			name:       "statusCheckMalformedJSON",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/deploy/stacks/st-1/ops/status/check",
 			body:       `{"hosts":[]}`,
-			wantStatus: http.StatusBadRequest,
-		},
-		{
-			name:       "statusCheckNullBodyAcceptedByDecoder",
-			method:     http.MethodPost,
-			path:       "/api/v1/environments/main/deploy/stacks/st-1/ops/status/check",
-			body:       "null",
-			cancelCtx:  true,
-			wantStatus: http.StatusInternalServerError,
-		},
-		{
-			name:       "statusCheckShortExpectedBindingRejected",
-			method:     http.MethodPost,
-			path:       "/api/v1/environments/main/deploy/stacks/st-1/ops/status/check",
-			body:       `{"expectedBinding":"abc"}`,
 			wantStatus: http.StatusBadRequest,
 		},
 		{

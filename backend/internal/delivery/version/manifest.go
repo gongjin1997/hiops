@@ -286,7 +286,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if s.Connection != "" && !connByName[s.Connection] {
 			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 引用了未在 connections 中声明的连接 %q", s.Name, s.Connection)
 		}
-		if strings.TrimSpace(s.SQLFile) != "" && s.Connection == "" && len(m.Connections) != 1 {
+		if strings.TrimSpace(s.SQLFile) != "" && s.Connection == "" {
 			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 需指定已声明的数据库连接名称", s.Name)
 		}
 		if s.Tier == "" {
@@ -487,13 +487,9 @@ func (c ConnectionSpec) RegisteredName() string {
 	return c.Name
 }
 
-// A single declared connection can be implicit. Never substitute another
-// target for an explicit name, even if the manifest has only one entry.
+// ResolveServiceConnection 只使用服务点名的连接。
 func ResolveServiceConnection(pv ProductVersion, svc ServiceSpec) (ConnectionSpec, bool) {
 	name := strings.TrimSpace(svc.Connection)
-	if name == "" && len(pv.Connections) == 1 {
-		return pv.Connections[0], true
-	}
 	for _, c := range pv.Connections {
 		if c.Name == name && name != "" {
 			return c, true

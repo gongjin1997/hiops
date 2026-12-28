@@ -610,13 +610,3 @@ it('D14 环境不符拒绝使用响应中的调用应用或旧规则', async () 
   expect(document.body.textContent).not.toContain('wrong-scope')
   expect(writes).toHaveLength(0)
 })
-
-it.each([
-  ['routes/routers', 'routes', '接口路由'],
-  ['routes/upstreams', 'upstreams', '上游服务'],
-])('原来的页签地址 %s 转到 %s，页面上不再有页签', async (from, to, label) => {
-  const { router } = mount(from, [])
-  await waitFor(() => expect(router.state.location.pathname).toBe(origin + to))
-  expect((await screen.findAllByRole('table', { name: label })).length).toBeGreaterThan(0)
-  expect(screen.queryByRole('tablist')).toBeNull()
-})

@@ -530,9 +530,7 @@ func TestOpsCollectNoBypassPostgres(t *testing.T) {
 	peer := newPeer(t, h, "cancel-test")
 	collectAccount(t, h, peer.username)
 	req := collectMap{"hosts": []string{peer.host}, "path": collectPath, "executeUser": peer.username}
-	for _, typ := range []string{"opsFileCollect", "startStep"} {
-		collectRequest(t, h, "POST", "/api/v1/environments/"+h.EnvID+"/executions", collectMap{"kind": execution.KindOpsJob, "steps": []collectMap{{"stepKey": "file-collect", "executorType": typ, "input": req}}}, nil, 422, nil)
-	}
+	collectRequest(t, h, "POST", "/api/v1/environments/"+h.EnvID+"/executions", collectMap{"kind": execution.KindOpsJob, "steps": []collectMap{{"stepKey": "file-collect", "executorType": "opsFileCollect", "input": req}}}, nil, 422, nil)
 	run := peerRun(t, h, peer.host)
 	s := h.Server.ExecutionService()
 	if _, err := s.CancelRun(t.Context(), h.EnvID, run.ID, execution.ResolutionInput{ActorID: run.Actor}); err != nil {

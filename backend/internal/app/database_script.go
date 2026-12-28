@@ -49,7 +49,7 @@ func validSHA256Hex(s string) bool {
 	return true
 }
 
-func (s *Server) resolveDatabaseScriptSource(ctx context.Context, envDB *sql.DB, envID, appID, runID, stepKey, sqlFile string) (databaseScriptSource, error) {
+func (s *Server) resolveDatabaseScriptSource(ctx context.Context, envDB *sql.DB, envID, runID, stepKey, sqlFile string) (databaseScriptSource, error) {
 	runID = strings.TrimSpace(runID)
 	stepKey = strings.TrimSpace(stepKey)
 	if envDB == nil || runID == "" || stepKey == "" {
@@ -57,9 +57,9 @@ func (s *Server) resolveDatabaseScriptSource(ctx context.Context, envDB *sql.DB,
 	}
 	var sourceVersionID string
 	var members, raw []byte
-	err := envDB.QueryRowContext(ctx, `SELECT d.source_version_id,d.binding->'members',d.version_sql_bindings->$4::text
+	err := envDB.QueryRowContext(ctx, `SELECT d.source_version_id,CASE WHEN d.run_group_id<>'' THEN d.members END,d.version_sql->$3::text
  FROM deploy_stacks d JOIN exec_runs r ON `+stack.RunJoin+`
- WHERE d.execution_run_id=$1 AND d.app_id=$2 AND r.environment_id=$3`, runID, appID, envID, stepKey).Scan(&sourceVersionID, &members, &raw)
+ WHERE d.execution_run_id=$1 AND r.environment_id=$2`, runID, envID, stepKey).Scan(&sourceVersionID, &members, &raw)
 	if err != nil {
 		return databaseScriptSource{}, errors.New("无法确认数据库脚本的堆栈和执行来源，拒绝执行")
 	}
@@ -167,7 +167,6 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 		return execution.DispatchResult{}, err
 	}
 	var source contract.Service
-	var appID string
 	var versionSQLContent string
 	var fromVersion bool
 	if cfg.SQLFile != "" || cfg.KittingFile != "" {
@@ -175,7 +174,6 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 		if err != nil {
 			return execution.DispatchResult{}, errors.New("无法读取本环境的 SQL 文件来源")
 		}
-		appID = env.LegacyAppID()
 		source.DB = env.DB
 		source.KittingKitRoot = env.options.Delivery.VersionSourceDir
 		source.KittingBucket = env.options.Delivery.VersionSourceBucket
@@ -184,7 +182,7 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 			source.Store = objects
 		}
 		if cfg.SQLFile != "" {
-			resolved, rerr := s.resolveDatabaseScriptSource(ctx, env.DB, req.EnvID, appID, req.RunID, req.StepKey, cfg.SQLFile)
+			resolved, rerr := s.resolveDatabaseScriptSource(ctx, env.DB, req.EnvID, req.RunID, req.StepKey, cfg.SQLFile)
 			if rerr != nil {
 				return execution.DispatchResult{}, rerr
 			}

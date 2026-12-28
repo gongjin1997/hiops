@@ -10,6 +10,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
@@ -23,7 +25,7 @@ type ScriptTemplateReference struct {
 	TemplateID      string   `json:"templateId" label:"模板编号" required:"true"`
 	TemplateName    string   `json:"templateName" label:"模板名称" required:"true"`
 	TemplateVersion string   `json:"templateVersion" label:"模板版本" required:"true"`
-	Kinds           []string `json:"kinds" label:"直接引用类型" required:"true" desc:"按 step、command、check 顺序列出脚本步骤、运维命令及脚本检查"`
+	Kinds           []string `json:"kinds" label:"直接引用类型" required:"true" desc:"step 脚本步骤、command 运维命令、check 脚本检查"`
 }
 
 type ScriptTemplateReferences struct {
@@ -34,7 +36,7 @@ type ScriptTemplateReferences struct {
 
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "script_template_references", Operations: map[string]openapi.OperationOverride{
-		"GET " + referencesPath: {Description: "逐页核验运维记录和部署模板读权。仅列显式编号直接引用，不推断同名、同摘要、间接引用或未识别的旧格式。",
+		"GET " + referencesPath: {Description: "逐页核验运维记录和部署模板读权。只列按脚本编号的直接引用。",
 			QueryParameters: []map[string]any{
 				{"name": "q", "in": "query", "description": "按模板编号或该版名称字面检索", "schema": map[string]any{"type": "string"}},
 				{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
@@ -154,7 +156,7 @@ func (q referenceQuery) read(w http.ResponseWriter, ctx context.Context, tx *sql
 		return
 	}
 	out := ScriptTemplateReferences{ScriptID: q.script, Items: []ScriptTemplateReference{}}
-	rows, err := tx.QueryContext(ctx, referenceRows, q.app, q.script, q.after.ID, q.after.Version)
+	rows, err := tx.QueryContext(ctx, referenceRows, q.app, q.script, q.search, q.after.ID, q.after.Version, q.limit+1)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -162,30 +164,8 @@ func (q referenceQuery) read(w http.ResponseWriter, ctx context.Context, tx *sql
 	defer rows.Close()
 	for rows.Next() {
 		var row ScriptTemplateReference
-		var step, command, check bool
-		if err = rows.Scan(&row.TemplateID, &row.TemplateName, &row.TemplateVersion, &step, &command, &check); err != nil {
+		if err := rows.Scan(&row.TemplateID, &row.TemplateName, &row.TemplateVersion, pq.Array(&row.Kinds)); err != nil {
 			httpx.InternalError(w, err)
-			return
-		}
-		if q.search != "" && !strings.Contains(strings.ToLower(row.TemplateID), q.search) && !strings.Contains(strings.ToLower(row.TemplateName), q.search) {
-			continue
-		}
-		if step {
-			row.Kinds = append(row.Kinds, "step")
-		}
-		if command {
-			row.Kinds = append(row.Kinds, "command")
-		}
-		if check {
-			row.Kinds = append(row.Kinds, "check")
-		}
-		if len(row.Kinds) == 0 {
-			continue
-		}
-		if len(out.Items) == q.limit {
-			last := out.Items[q.limit-1]
-			out.NextCursor = q.cursor(last.TemplateID, last.TemplateVersion, stamp)
-			httpx.WriteJSON(w, 200, out)
 			return
 		}
 		out.Items = append(out.Items, row)
@@ -193,6 +173,11 @@ func (q referenceQuery) read(w http.ResponseWriter, ctx context.Context, tx *sql
 	if err = rows.Err(); err != nil {
 		httpx.InternalError(w, err)
 		return
+	}
+	if len(out.Items) > q.limit {
+		out.Items = out.Items[:q.limit]
+		last := out.Items[q.limit-1]
+		out.NextCursor = q.cursor(last.TemplateID, last.TemplateVersion, stamp)
 	}
 	httpx.WriteJSON(w, 200, out)
 }
@@ -229,18 +214,15 @@ func RegisterReferences(reg func(httpx.RouteSpec, http.HandlerFunc),
 	})
 }
 
-// 只查可选修订。命令和状态检查按所属应用、模板及版本匹配。
-const referenceRows = `SELECT t.id,v.name,v.version,
- EXISTS (SELECT FROM jsonb_array_elements(v.steps) s(step)
-    WHERE step->>'type'='script' AND step#>'{config,scriptId}'=to_jsonb($2::text)
-      AND NOT (step->'config' ? 'script')
-      AND coalesce(step#>>'{config,scriptContent}','')=''),
- EXISTS (SELECT FROM deploy_template_stack_commands c
-    WHERE c.app_id=t.app_id AND c.template_id=t.id AND c.template_version=v.version AND c.script_id=$2),
- EXISTS (SELECT FROM deploy_template_stack_checks c
-    WHERE c.app_id=t.app_id AND c.template_id=t.id AND c.template_version=v.version
-      AND c.check_type='script' AND c.config->'scriptId'=to_jsonb($2::text))
- FROM deploy_templates t JOIN deploy_template_versions v ON v.template_id=t.id
- WHERE t.app_id=$1 AND v.archived_at IS NULL
-   AND (t.id COLLATE "C",v.version COLLATE "C")>($3,$4)
- ORDER BY t.id COLLATE "C",v.version COLLATE "C"`
+// referenceRows lists the saved template versions that name the script in a
+// step, a stack command or a stack check, ordered by template and version.
+const referenceRows = `SELECT * FROM (
+ SELECT v.template_id,v.name,v.version,array_remove(ARRAY[
+  CASE WHEN v.steps @> jsonb_build_array(jsonb_build_object('type','script','config',jsonb_build_object('scriptId',$2::text))) THEN 'step' END,
+  CASE WHEN EXISTS(SELECT 1 FROM deploy_template_stack_commands c WHERE c.app_id=$1 AND c.template_id=v.template_id AND c.template_version=v.version AND c.script_id=$2) THEN 'command' END,
+  CASE WHEN EXISTS(SELECT 1 FROM deploy_template_stack_checks k WHERE k.app_id=$1 AND k.template_id=v.template_id AND k.template_version=v.version
+   AND k.check_type='script' AND k.config->>'scriptId'=$2) THEN 'check' END],NULL) AS kinds
+ FROM deploy_template_versions v
+ WHERE v.live AND ($3='' OR strpos(lower(v.template_id),$3)>0 OR strpos(lower(v.name),$3)>0)
+  AND (v.template_id COLLATE "C",v.version COLLATE "C")>($4,$5)
+) refs WHERE kinds<>'{}' ORDER BY template_id COLLATE "C",version COLLATE "C" LIMIT $6`

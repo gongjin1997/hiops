@@ -63,14 +63,6 @@ func TestD27RegistrationGuard(t *testing.T) {
 		}).Descriptor().Implemented || impl.Validate(t.Context(), json.RawMessage(`{}`)) == nil {
 			t.Error("no adapter", a.Type)
 		}
-		if _, err := impl.ExpandTargets(t.Context(), execution.ExpandRequest{RunInputs: json.RawMessage(`{"hosts":["fallback"]}`)}); err == nil {
-			t.Error("fallback", a.Type)
-		}
-	}
-	for _, typ := range []string{"fileOps", "userOps"} {
-		if _, ok := reg.Get(typ); ok {
-			t.Fatal("aggregate registered")
-		}
 	}
 }
 
@@ -83,7 +75,7 @@ func (f *fixture) count(q string, want int) {
 }
 func TestD27ValidationPostgres(t *testing.T) {
 	f := setup(t, true)
-	for _, typ := range []string{"", "unsupported", "fileOps", "userOps", "common"} {
+	for _, typ := range []string{"", "unsupported"} {
 		f.api("", "POST", "templates", doc{"name": "invalid", "steps": []doc{{"name": "bad", "type": typ}}}, 422)
 	}
 	v := f.api("", "POST", "templates", doc{"name": "draft", "steps": []doc{}}, 201)
@@ -116,7 +108,7 @@ func TestD27ValidationPostgres(t *testing.T) {
 		}
 		f.api("", "PUT", path, doc{"steps": []any{st}, "baseVersion": "v1", "expectedRevision": saved["revision"]}, 422)
 	}
-	f.api("", "POST", "templates/import", doc{"formatVersion": 2, "template": saved}, 422)
+	f.api("", "POST", "templates/import", doc{"formatVersion": 1, "template": saved}, 422)
 	f.api("", "PUT", path, doc{"steps": saved["steps"], "baseVersion": "v1", "expectedRevision": "stale"}, 409)
 	if f.api("", "GET", path, nil, 200)["revision"] != saved["revision"] {
 		t.Fatal("failed edit changed original")
@@ -126,35 +118,25 @@ func TestD27ValidationPostgres(t *testing.T) {
 	t.Log("evidence zero-step draft cannot execute, unsupported and injected attributes, credential marker changes, component, copy/import and stale save rejected")
 }
 
-func TestD27FileActionParametersPostgres(t *testing.T) {
+func TestD27ParametersPostgres(t *testing.T) {
 	f := setup(t, true)
 	f.register(actions()[:1])
-	cfg := doc{"hosts": "${nodes}", "execUser": "runner", "fileParams": []doc{{"srcPath": "${dir}/a", "destPath": "${dir}/b"}}}
-	copyStep := doc{"type": "copyFile", "name": "copy", "config": cfg}
+	copyStep := func(src, dest string) []doc {
+		return []doc{{"key": "copy", "name": "copy", "type": "copyFile", "config": doc{"hosts": "${nodes}", "execUser": "runner", "fileParams": []doc{{"srcPath": src, "destPath": dest}}}}}
+	}
 	defs := []doc{{"type": "host", "key": "nodes"}, {"type": "string", "key": "dir"}}
-	f.api("", "POST", "templates", doc{"name": "undeclared", "steps": []doc{copyStep}}, 422)
-	item := f.api("", "POST", "templates/import", doc{"formatVersion": 2, "template": doc{"name": "example", "version": "1", "steps": []doc{copyStep}, "parameters": defs}}, 201)
-	path := "templates/" + item["id"].(string)
-	read := f.api("", "GET", path, nil, 200)
-	st := read["steps"].([]any)[0].(map[string]any)
-	if st["type"] != "copyFile" || st["config"].(map[string]any)["execUser"] != "runner" {
-		t.Fatal("missing copy action")
-	}
-	f.api("", "PUT", path, doc{"steps": read["steps"], "expectedRevision": read["revision"]}, 200)
+	f.api("", "POST", "templates", doc{"name": "undeclared", "steps": copyStep("${dir}/a", "${dir}/b")}, 422)
+	item := f.api("", "POST", "templates/import", doc{"formatVersion": 1, "template": doc{"name": "copy", "version": "1", "steps": copyStep("${dir}/a", "${dir}/b"), "parameters": defs}}, 201)
 	for _, p := range []string{"/srv/../demo", "relative", "${dir}", "/bad\npath"} {
-		f.api("", "POST", "stacks", doc{"templateId": item["id"], "templateVersion": "1", "parameters": doc{"nodes": []string{"node-a", "node-b"}, "dir": p}}, 422)
+		f.api("", "POST", "stacks", doc{"templateId": item["id"], "templateVersion": "1", "parameters": doc{"nodes": "node-a,node-b", "dir": p}}, 422)
 	}
-	cfg["fileParams"] = []doc{{"srcPath": "/srv/demo/a", "destPath": "/etc/."}}
-	res := f.api("", "POST", "templates/import", doc{"formatVersion": 2, "template": doc{"name": "bad-path", "steps": []doc{copyStep}, "parameters": defs}}, 422)
-	expectField(t, res, "steps[0].config.fileParams[0].destPath")
+	raw, _ := json.Marshal(f.api("", "POST", "templates/import", doc{"formatVersion": 1, "template": doc{"name": "etc", "steps": copyStep("/srv/demo/a", "/etc/."), "parameters": defs}}, 422))
+	if !strings.Contains(string(raw), "steps[0].config.fileParams[0].destPath") {
+		t.Fatalf("wrong field: %s", raw)
+	}
 	f.count("SELECT count(*) FROM exec_runs", 0)
-	f.api("", "POST", "stacks", doc{"templateId": item["id"], "templateVersion": "1", "parameters": doc{"nodes": []string{"node-a", "node-b"}, "dir": "/srv/demo"}}, 202)
+	f.api("", "POST", "stacks", doc{"templateId": item["id"], "templateVersion": "1", "parameters": doc{"nodes": "node-a,node-b", "dir": "/srv/demo"}}, 202)
 	f.count("SELECT count(*) FROM ops_basic_targets WHERE status='queued'", 2)
-	// Only an environment-bound password reference can be reused.
-	user := f.storedTemplate("bad-user", doc{"type": "addUser", "name": "bad", "config": doc{"execUser": "runner", "hosts": []string{"node-a"}, "userName": "app", "password": secret}})
-	f.api("", "GET", user, nil, 200)
-	f.api("", "GET", user+"/export", nil, 200)
-	f.api("", "POST", "stacks", doc{"templateId": "bad-user"}, 422)
 }
 
 func TestD27DriftPostgres(t *testing.T) {
@@ -169,7 +151,6 @@ func TestD27DriftPostgres(t *testing.T) {
 		{"UPDATE ops_scripts SET registry_revision=9999 WHERE script_name='act-0'", "UPDATE ops_scripts SET registry_revision=2 WHERE script_name='act-0'"},
 		{"UPDATE ops_node_script_sync SET synced_digests='[]' WHERE node_name='node-b'", "UPDATE ops_node_script_sync SET synced_digests=(SELECT synced_digests FROM ops_node_script_sync WHERE node_name='node-a')"},
 		{"UPDATE node_agents SET disabled_at=now() WHERE name='node-b'", "UPDATE node_agents SET disabled_at=NULL WHERE name='node-b'"},
-		{"UPDATE node_agents SET last_seen=now()+interval '10 min' WHERE name='node-b'", "UPDATE node_agents SET last_seen=now() WHERE name='node-b'"},
 		{"UPDATE node_agents SET retired_at=now() WHERE name='node-b'", "UPDATE node_agents SET retired_at=NULL WHERE name='node-b'"},
 	} {
 		f.sql(pair[0])

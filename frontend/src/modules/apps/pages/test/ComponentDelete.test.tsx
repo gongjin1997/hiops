@@ -1,5 +1,5 @@
 // 删除组件（页面设计「组件模板」，决策 D61）：删除收在“更多”里；确认框写明已插入模板不受影响、组件记录保留；
-// 请求带列表读到的修订，失败原因留在确认框里，成功后提示并离开列表；只读成员和只读组件没有删除。
+// 请求带列表读到的修订，失败原因留在确认框里，成功后提示并离开列表；只读成员没有删除。
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -18,9 +18,10 @@ const component = (id: string, name: string, code: string, revision: number) => 
   name,
   code,
   revision,
-  stepNames: ['启动', '完成'],
+  stepCount: 2,
   category: 'local',
   disabled: false,
+  steps: [],
   updatedBy: 'tester',
   updatedAt: '2026-12-01T00:00:00Z',
 })
@@ -103,10 +104,10 @@ it('删除收在更多里：确认框写明记录保留，带修订删除；失�
   expect(deletes).toEqual(['/components/c1?revision=3', '/components/c1?revision=3'])
 })
 
-it('只读成员可以导出，不能删除', async () => {
+it('只读成员能导出，没有编辑和删除', async () => {
   mount({ write: false })
   const row = await rowOf('停止服务')
   expect(row.getByRole('button', { name: msg.common.export })).toBeTruthy()
-  expect(row.queryByRole('button', { name: C.remove })).toBeNull()
+  expect(row.queryByRole('button', { name: msg.common.edit })).toBeNull()
   expect(row.queryByRole('button', { name: new RegExp(msg.common.more) })).toBeNull()
 })

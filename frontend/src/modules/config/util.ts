@@ -1,5 +1,6 @@
 // 配置管理分组内部的小工具：权限、删除确认的级别、代码语言。
 import { useCallback, type ReactNode } from 'react'
+import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { useConfirm } from '@/kit'
@@ -39,4 +40,10 @@ export function useDeleteConfirm() {
       }),
     [confirm, production],
   )
+}
+
+// Secret 由服务端投影为脱敏标记。前端阻止直接回写，完整 YAML 仍由保存接口校验。
+export function containsMask(content: string) {
+  const mask = msg.config.files.manifests.mask
+  return content.trim() === mask || (content.includes('Secret') && content.includes(mask))
 }

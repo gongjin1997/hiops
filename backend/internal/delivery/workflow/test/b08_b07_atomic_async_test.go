@@ -155,7 +155,7 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 		}},
 		"services": []map[string]any{{
 			"name": "db-sleep", "app": "b07-prod", "tier": "M1", "deployMode": "template",
-			"artifactRefs": []string{"sql1"}, "sqlFile": "/sleep.sql", "sqlVersion": "1.0.0",
+			"artifactRefs": []string{"sql1"}, "connection": "test", "sqlFile": "/sleep.sql", "sqlVersion": "1.0.0",
 			"defaultReplicas": 1, "deployTimeoutSeconds": 120,
 		}},
 	}, map[string]string{"/sleep.sql": sqlBody})

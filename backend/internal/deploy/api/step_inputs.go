@@ -11,18 +11,30 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/deploy/apicall"
-	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/configupdate"
 	"hiops/internal/deploy/step"
 	"hiops/internal/execution"
 	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
+	"hiops/internal/keyring"
 )
 
 // These types define the editor inputs. Registry metadata is reflected from
 // these exact declarations. SQL keeps the parser used by database dispatch.
+type scriptInput struct {
+	ID      string            `json:"scriptId" choice:"source"`
+	Content string            `json:"scriptContent" choice:"source"`
+	Type    string            `json:"scriptType"`
+	Digest  string            `json:"scriptDigest"`
+	Name    string            `json:"scriptName"`
+	User    string            `json:"execUser" required:"true"`
+	Hosts   any               `json:"hosts" required:"true" field:"hosts"`
+	Params  map[string]string `json:"params" field:"stringMap"`
+}
+
 type fileInput struct {
-	RepositoryFileID     string `json:"repositoryFileId" choice:"source" required:"true"`
-	RepositoryFileSHA256 string `json:"repositoryFileSha256" choice:"source" required:"true"`
+	RepositoryFileID     string `json:"repositoryFileId" choice:"source" requiredFor:"repositoryFileSha256"`
+	RepositoryFileSHA256 string `json:"repositoryFileSha256" choice:"source" requiredFor:"repositoryFileId"`
 	TargetPath           string `json:"targetPath" required:"true"`
 	ExecUser             string `json:"execUser" required:"true"`
 	Hosts                any    `json:"hosts" required:"true" field:"hosts"`
@@ -33,9 +45,14 @@ type fileInput struct {
 
 type startInput struct{}
 
+type sleepInput struct {
+	Seconds int `json:"seconds"`
+	Millis  int `json:"millis"`
+}
+
 // containerDeployInput defines the template-editable inputs read by
-// ContainerDeployExecutor. Delivery-workflow internal fields and disallowed
-// inline fields stay out of templates; envId remains accepted for admission.
+// ContainerDeployExecutor. Fields that only the delivery workflow fills stay
+// out of templates.
 type containerDeployInput struct {
 	ServiceName           string            `json:"serviceName" required:"true"`
 	ManifestRevisionID    string            `json:"manifestRevisionId" required:"true"`
@@ -46,7 +63,7 @@ type containerDeployInput struct {
 	RolloutTimeoutSeconds int               `json:"rolloutTimeoutSeconds"`
 }
 
-type inputField struct {
+type StepInputField struct {
 	Fields            []hoststep.Field `json:"fields,omitempty"`
 	Key               string           `json:"key"`
 	Type              string           `json:"type"`
@@ -56,16 +73,22 @@ type inputField struct {
 	UnavailableReason string           `json:"unavailableReason,omitempty"`
 }
 
-type stepTypeView struct {
+// DeployStepType is a kind of step that a template may use here.
+type DeployStepType struct {
 	execution.ExecutorDescriptor
-	InputFields *[]inputField `json:"inputFields,omitempty"`
+	InputFields *[]StepInputField `json:"inputFields,omitempty"`
 }
 
-func stepFields(typ string) []inputField {
+// DeployStepTypeList is the response of GET .../deploy/step-types.
+type DeployStepTypeList struct {
+	Items []DeployStepType `json:"items" required:"true"`
+}
+
+func stepFields(typ string) []StepInputField {
 	if fields := hoststep.Fields(typ); fields != nil {
-		out := make([]inputField, len(fields))
+		out := make([]StepInputField, len(fields))
 		for i, f := range fields {
-			out[i] = inputField{Key: f.Key, Type: f.Type, Required: f.Required, Fields: f.Fields}
+			out[i] = StepInputField{Key: f.Key, Type: f.Type, Required: f.Required, Fields: f.Fields}
 		}
 		return out
 	}
@@ -74,7 +97,7 @@ func stepFields(typ string) []inputField {
 	case execution.APICallType:
 		schema = reflect.TypeFor[apicall.StepInput]()
 	case "script":
-		schema = reflect.TypeFor[contract.ScriptInput]()
+		schema = reflect.TypeFor[scriptInput]()
 	case "sendFile":
 		schema = reflect.TypeFor[fileInput]()
 	case "sqlTool":
@@ -82,17 +105,17 @@ func stepFields(typ string) []inputField {
 	case "startStep":
 		schema = reflect.TypeFor[startInput]()
 	case "sleepStep":
-		schema = reflect.TypeFor[execution.Delay]()
+		schema = reflect.TypeFor[sleepInput]()
 	case "containerDeploy":
 		schema = reflect.TypeFor[containerDeployInput]()
 	default:
 		return nil
 	}
-	out := make([]inputField, 0, schema.NumField())
+	out := make([]StepInputField, 0, schema.NumField())
 	for i := 0; i < schema.NumField(); i++ {
 		f := schema.Field(i)
 		key, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if !f.IsExported() || key == "" || key == "authMigrationStatus" || key == "outParam" {
+		if !f.IsExported() || key == "" {
 			continue
 		}
 		kind := f.Tag.Get("field")
@@ -108,7 +131,7 @@ func stepFields(typ string) []inputField {
 				kind = "string"
 			}
 		}
-		item := inputField{Key: key, Type: kind, Required: f.Tag.Get("required") == "true", Choice: f.Tag.Get("choice")}
+		item := StepInputField{Key: key, Type: kind, Required: f.Tag.Get("required") == "true", Choice: f.Tag.Get("choice")}
 		if raw := f.Tag.Get("requiredFor"); raw != "" {
 			item.RequiredFor = strings.Split(raw, ",")
 		}
@@ -117,14 +140,26 @@ func stepFields(typ string) []inputField {
 	return out
 }
 
-func stepLibrary(items []execution.ExecutorDescriptor) []stepTypeView {
-	out := make([]stepTypeView, 0, len(items))
-	for _, d := range items {
-		v := stepTypeView{ExecutorDescriptor: d}
-		if fields := stepFields(d.Type); fields != nil {
-			v.InputFields = &fields
+// stepLibrary describes the inputs of each kind of step. The editor of
+// configuration items asks the candidate service for the fields of its rows.
+func (s *Service) stepLibrary(items []execution.ExecutorDescriptor) []DeployStepType {
+	noKey := keyring.ValidateRequiredCredentialKey(s.ConfigCredentialKey) != nil
+	out := make([]DeployStepType, len(items))
+	for i, d := range items {
+		out[i].ExecutorDescriptor = d
+		fields := stepFields(d.Type)
+		if d.Type == configupdate.Type {
+			fields = []StepInputField{{Key: "configs", Type: "configUpdates", Required: true}}
 		}
-		out = append(out, v)
+		if fields == nil {
+			continue
+		}
+		for j := range fields {
+			if noKey && fields[j].Type == "password" {
+				fields[j].UnavailableReason = hoststep.MissingKey
+			}
+		}
+		out[i].InputFields = &fields
 	}
 	return out
 }
@@ -154,14 +189,26 @@ func (e stepErrors) common() {
 	for _, f := range st.inputErrors {
 		e.add(f.Field, f.Message)
 	}
-	if st.Type == "sendFile" || st.Type == "script" {
-		e.checkHostFields()
-	} else if repositorySource(st.Config) {
-		e.config("repositoryFileId", "仓库文件只能用于文件分发步骤")
+	p := st.Policy
+	if p.TimeoutSeconds < 0 || p.TimeoutSeconds > 604800 {
+		e.add("policy.timeoutSeconds", "超时时间须为 1 至 604800 秒")
+	}
+	if p.OnFailure != "" && p.OnFailure != execution.OnFailureFail && p.OnFailure != execution.OnFailureContinue {
+		e.add("policy.onFailure", "失败策略须为 fail 或 continue")
 	}
 	if hoststep.Fields(st.Type) != nil || st.Type == "script" || st.Type == "sendFile" || st.Type == "sqlTool" {
 		if strings.TrimSpace(st.Name) == "" && strings.TrimSpace(st.Key) == "" {
 			e.add("name", "请填写步骤显示名")
+		}
+	}
+	// API calls and host operations check their own nested declarations.
+	fields := stepFields(st.Type)
+	if fields == nil || st.Type == execution.APICallType || hoststep.Fields(st.Type) != nil {
+		return
+	}
+	for _, k := range sortedConfigKeys(st.Config) {
+		if !slices.ContainsFunc(fields, func(f StepInputField) bool { return f.Key == k }) {
+			e.config(k, "这类步骤没有此配置项，请移除")
 		}
 	}
 }
@@ -191,31 +238,27 @@ var (
 	k8sQuantityRegex  = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?(?:[numkMGTPE]|Ki|Mi|Gi|Ti|Pi|Ei)?$`)
 )
 
-func sortedConfigKeys(cfg map[string]any) []string {
-	keys := make([]string, 0, len(cfg))
-	for k := range cfg {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
-}
-
-func controlStepInput(e stepErrors) json.RawMessage {
-	if e.st.Type == "startStep" {
-		for _, key := range sortedConfigKeys(e.st.Config) {
-			e.config(key, "流程起止控制不接受配置字段")
-		}
-		return json.RawMessage("{}")
-	}
-	var in execution.Delay
+func sleepStepInput(e stepErrors) json.RawMessage {
+	var in sleepInput
 	e.decode(&in)
-	for _, key := range sortedConfigKeys(e.st.Config) {
-		if key != "seconds" && key != "millis" {
-			e.config(key, "延时等待只接受秒数和毫秒数")
-		}
+	if in.Seconds < 0 || in.Seconds > 86400 {
+		e.config("seconds", "延时秒数须为 0 至 86400 的整数")
 	}
-	in.Check(e.config)
-	raw, _ := json.Marshal(in)
+	if in.Millis < 0 || in.Millis > 86400000 {
+		e.config("millis", "延时毫秒数须为 0 至 86400000 的整数")
+	}
+	if in.Seconds >= 0 && in.Seconds <= 86400 && in.Millis >= 0 && in.Millis <= 86400000 &&
+		int64(in.Seconds)*1000+int64(in.Millis) > 86400000 {
+		e.config("millis", "总延时不能超过 86400 秒")
+	}
+	out := map[string]any{}
+	if in.Seconds > 0 {
+		out["seconds"] = in.Seconds
+	}
+	if in.Millis > 0 {
+		out["millis"] = in.Millis
+	}
+	raw, _ := json.Marshal(out)
 	return raw
 }
 
@@ -249,42 +292,12 @@ func validRegistryHost(raw string) bool {
 	return true
 }
 
-func containerStepInput(e stepErrors, run bool) json.RawMessage {
-	for _, k := range []string{"manifestYaml", "containerManifest"} {
-		if _, exists := e.st.Config[k]; exists {
-			e.config(k, "容器部署不接受内联清单 YAML，请先保存容器清单修订并通过 manifestRevisionId 引用")
-		}
-	}
-	if _, exists := e.st.Config["params"]; exists {
-		e.config("params", "容器部署不允许在步骤中填写明文 params")
-	}
+func containerStepInput(e stepErrors) json.RawMessage {
 	if e.st.Disable {
 		return nil
 	}
 	var in containerDeployInput
 	e.decode(&in)
-	for _, k := range sortedConfigKeys(e.st.Config) {
-		switch k {
-		case "serviceName", "manifestRevisionId", "namespace", "replicas", "spec", "registryHost", "rolloutTimeoutSeconds",
-			"manifestYaml", "containerManifest", "params":
-			continue
-		case "envId":
-			v, ok := e.st.Config[k].(string)
-			if !ok {
-				if !run {
-					e.config("envId", "请检查字段类型，预期为 string")
-				}
-			} else if utf8.RuneCountInString(v) > 128 || strings.ContainsAny(v, "\r\n\x00") {
-				if !run {
-					e.config("envId", "容器部署环境标识无效")
-				}
-			}
-		case "paramSnapshotId", "managedByWorkflow", "expectedRenderDigest", "versionId", "version", "product":
-			e.config(k, "该字段仅由发布编排流程内部使用，模板步骤不能设置")
-		default:
-			e.config(k, "容器部署步骤不支持该配置字段")
-		}
-	}
 	if raw, exists := e.st.Config["serviceName"]; !exists {
 		e.config("serviceName", "请填写容器服务名称")
 	} else if s, ok := raw.(string); ok {
@@ -333,9 +346,6 @@ func containerStepInput(e stepErrors, run bool) json.RawMessage {
 	out := map[string]any{
 		"serviceName":        in.ServiceName,
 		"manifestRevisionId": in.ManifestRevisionID,
-	}
-	if envID, ok := e.st.Config["envId"].(string); ok && strings.TrimSpace(envID) != "" {
-		out["envId"] = strings.TrimSpace(envID)
 	}
 	if in.Namespace != "" {
 		out["namespace"] = in.Namespace

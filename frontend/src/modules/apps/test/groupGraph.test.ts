@@ -15,21 +15,23 @@ const step = (key: string, props: Partial<TemplateStep> = {}): TemplateStep => (
   key,
   ...props,
 })
-const template = (...steps: TemplateStep[]): DeployTemplate => ({
-  id: 'tpl',
-  name: 'Service',
-  version: '1.2',
-  parameters: [],
-  steps,
-  readOnly: false,
-})
+const template = (...steps: TemplateStep[]) =>
+  ({
+    id: 'tpl',
+    name: 'Service',
+    version: '1.2',
+    parameters: [],
+    steps,
+    readOnly: false,
+  }) as unknown as DeployTemplate
 const member = (key: string, ...dependsOn: string[]): RunGroupMember => ({
   key,
   templateId: 'tpl',
+  templateVersion: '1.2',
   dependsOn,
 })
 const chain = [member('a'), member('b', 'a')]
-const exec = (stepKey: string, position: number, status: string, dependsOn?: string[]) => ({
+const exec = (stepKey: string, position: number, status: string, dependsOn: string[] = []) => ({
   id: stepKey + '-id',
   stepKey,
   position,
@@ -40,11 +42,11 @@ const exec = (stepKey: string, position: number, status: string, dependsOn?: str
 })
 
 describe('run group diagram', () => {
-  it('binds members by stable template id and shows actual version, with explicit and implicit dependencies', () => {
-    const input = [template(step(''), step('s2'), step('s3', { dependsOn: ['step-1'] }))]
+  it('binds members by template id and version, with explicit and implicit dependencies', () => {
+    const input = [template(step('s1'), step('s2'), step('s3', { dependsOn: ['s1'] }))]
     const cols = groupPreview(chain, input)
     expect(cols[0].source).toBe('Service · 1.2')
-    expect(cols[1].steps.map((st) => st.deps)).toEqual([['a:s3'], ['b:step-1'], ['b:step-1']])
+    expect(cols[1].steps.map((st) => st.deps)).toEqual([['a:s3'], ['b:s1'], ['b:s1']])
     expect(cols.every((c) => !c.error)).toBe(true)
   })
   it('forwards disabled dependencies rather than displaying steps that will never run', () => {
@@ -58,15 +60,6 @@ describe('run group diagram', () => {
     expect(a.steps.map((st) => st.key)).toEqual(['a:one', 'a:next'])
     expect(a.steps[1].deps).toEqual(['a:one'])
     expect(b.steps[0].deps).toEqual(['a:next'])
-  })
-  it('uses the persisted empty key alias in read-only graphs without mutating the group', () => {
-    const refs = [member(''), member('two', 'm1')]
-    const saved = groupPreview(refs, [template(step('start'))], true)
-    expect(saved.map((c) => c.error)).toEqual([undefined, undefined])
-    expect(saved[1].steps[0].deps).toEqual(['m1:start'])
-    expect(refs[0].key).toBe('')
-    const editing = renameMember(renameMember(chain, 0, ''), 0, 'renamed')
-    expect(editing[1].dependsOn).toEqual(['renamed'])
   })
   it('rejects unresolved, duplicate, cyclic and out-of-order member keys', () => {
     const t = [template(step('one'))]
@@ -92,11 +85,9 @@ describe('run group diagram', () => {
       L.duplicateStart,
     )
   })
-  it('never exposes inputs, including in unsupported legacy steps', () => {
-    const t = template(step('a', { type: 'sleepStep', config: { startName: 'private-data' } }))
-    const g = groupPreview(chain, [t])
-    expect(g[0].error).toBe(L.unavailable)
-    expect(JSON.stringify(g)).not.toContain('private-data')
+  it('shows only names and types, never the inputs', () => {
+    const t = template(step('a', { type: 'sleepStep', config: { note: 'private-data' } }))
+    expect(JSON.stringify(groupPreview(chain, [t]))).not.toContain('private-data')
   })
   it('keeps dependencies consistent on rename, remove and add', () => {
     expect(renameMember(chain, 0, 'c')[1].dependsOn).toEqual(['c'])

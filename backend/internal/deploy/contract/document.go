@@ -16,7 +16,6 @@ var (
 	GroupKey = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
 	HostParameterRegex = regexp.MustCompile(`^(\$\{(\w+\.)?\w+(\[(\d,)*\d\])?\})+$`)
-	VariableRegex      = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
 	IACFileUserRegex   = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_.-]{0,31}|[0-9]{1,10})$`)
 )
 
@@ -61,19 +60,6 @@ type Service struct {
 	KittingBucket  string
 }
 
-func (s Service) LockWrites(ctx context.Context) (*sql.Tx, error) {
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	err = LockModelWrites(ctx, tx)
-	if err != nil {
-		tx.Rollback()
-		return nil, err
-	}
-	return tx, nil
-}
-
 func UUID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
@@ -82,6 +68,8 @@ func UUID() string {
 	return hex.EncodeToString(b[:])
 }
 
+// LockModelWrites makes changes of templates, run groups, components and
+// stacks in one environment wait for each other.
 func LockModelWrites(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':hiops-appmodel',0))`)
 	return err

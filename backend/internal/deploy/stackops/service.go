@@ -35,10 +35,11 @@ type Service struct {
 	RunNodeServiceCheck  func(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error)
 	AuditPlatformEvent   func(ctx context.Context, project, actor, action, target string) error
 
-	SelectMemberSteps      func(context.Context, *sql.Tx, string, string, string, string, string) (string, map[string][2]string, error)
-	ReadStackSharedParams  func(context.Context, *sql.Tx, string, string, string, string, string, string) (map[string]string, error)
+	SelectMemberSteps      func(ctx context.Context, tx *sql.Tx, template, version, revision string) (string, map[string]string, error)
+	ReadStackSharedParams  func(ctx context.Context, tx *sql.Tx, stack, template, version, revision string) (map[string]string, error)
+	SharedParamKeys        func(ctx context.Context, tx *sql.Tx, template, version string) ([]string, error)
 	GetTemplateStackOpsTx  func(ctx context.Context, tx *sql.Tx, app, templateID, version string) (deploy.StackOpsConfig, error)
-	SaveTemplateStackOpsTx func(ctx context.Context, tx *sql.Tx, app, templateID, version, actor string, commands []deploy.StackOpsCommand, checks []deploy.StackOpsCheck) (deploy.StackOpsConfig, error)
+	SaveTemplateStackOpsTx func(ctx context.Context, tx *sql.Tx, app, actor string, cfg deploy.StackOpsConfig, params []string) (deploy.StackOpsConfig, error)
 	RecordExternalChange   func(ctx context.Context, envID, targetKey, sourceKind, runID, summary, actor string) error
 }
 

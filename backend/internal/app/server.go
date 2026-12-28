@@ -415,6 +415,7 @@ func (s *Server) StackOpsService() *stackops.Service {
 		AuditPlatformEvent:     s.auditPlatformEvent,
 		SelectMemberSteps:      deployapi.StackOpsMemberSteps,
 		ReadStackSharedParams:  deployapi.StackOpsSharedParams,
+		SharedParamKeys:        deployapi.StackOpsParamKeys,
 		GetTemplateStackOpsTx:  depstack.GetTemplateStackOpsTx,
 		SaveTemplateStackOpsTx: depstack.SaveTemplateStackOpsTx,
 		RecordExternalChange:   root.SiteService().RecordExternalChangeIfTracked,

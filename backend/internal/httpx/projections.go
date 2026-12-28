@@ -10,6 +10,4 @@ const (
 	LegacyStoreScheme = "object://"
 
 	LegacyStorageTypeMountUpper = "MOUNT"
-
-	LegacyFnRandomDBPwd = "randomDatabasePwd"
 )

@@ -18,8 +18,6 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy/contract"
-	"hiops/internal/deploy/modelfile"
-	"hiops/internal/deploy/runconfig"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
@@ -109,11 +107,10 @@ func (c stepContext) hosts(e stepErrors, raw any) []string {
 	return hosts
 }
 
-func hostOptions(e stepErrors, account string) int {
+func execUser(e stepErrors, account string) {
 	if !contract.IACFileUserRegex.MatchString(account) {
 		e.config("execUser", "请选择有效的执行账号")
 	}
-	return e.st.Policy.TimeoutSeconds
 }
 
 func validDigest(s string) bool {
@@ -134,18 +131,16 @@ func isPlatformScriptEnvKey(key string) bool {
 	return false
 }
 
-// Expand declared, non-sensitive references once. Reject nested references.
+// Resolve declared, non-sensitive template references once. Plain literals stay
+// unchanged; sensitive or nested refs are rejected.
 func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) {
 	if !strings.Contains(raw, "${") {
-		if runconfig.HasDeploymentFunction(raw) {
-			return "", false, "脚本参数仅支持引用已声明的非敏感模板参数"
-		}
 		if len(raw) > 2048 || strings.ContainsAny(raw, "\r\n\x00") {
-			return "", true, "脚本参数名或值无效，请检查名称、换行和 2048 字节上限"
+			return "", true, "参数值不能换行，最多 2048 字节"
 		}
 		return raw, true, ""
 	}
-	if runconfig.HasDeploymentFunction(raw) || strings.ContainsAny(raw, "\r\n\x00") {
+	if strings.ContainsAny(raw, "\r\n\x00") {
 		return "", false, "脚本参数仅支持引用已声明的非敏感模板参数"
 	}
 	var badMsg string
@@ -190,12 +185,12 @@ func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) 
 			badMsg = "建栈时须为脚本引用的模板参数提供有效值"
 			return ""
 		}
-		if strings.Contains(val, "${") || runconfig.HasDeploymentFunction(val) {
+		if strings.Contains(val, "${") {
 			badMsg = "脚本参数值不能包含嵌套变量或表达式"
 			return ""
 		}
 		if strings.ContainsAny(val, "\r\n\x00") {
-			badMsg = "脚本参数名或值无效，请检查名称、换行和 2048 字节上限"
+			badMsg = "参数值不能换行，最多 2048 字节"
 			return ""
 		}
 		return val
@@ -210,7 +205,7 @@ func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) 
 		return raw, false, ""
 	}
 	if len(resolved) > 2048 || strings.ContainsAny(resolved, "\r\n\x00") {
-		return "", false, "脚本参数名或值无效，请检查名称、换行和 2048 字节上限"
+		return "", false, "参数值不能换行，最多 2048 字节"
 	}
 	return resolved, true, ""
 }
@@ -248,7 +243,7 @@ func (c stepContext) resolveVersionScriptExecUser(digest string) (string, error)
 }
 
 func (c stepContext) script(e stepErrors) (map[string]any, error) {
-	var in contract.ScriptInput
+	var in scriptInput
 	if !e.decode(&in) {
 		return nil, nil
 	}
@@ -268,7 +263,7 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 			}
 		}
 	}
-	timeout := hostOptions(e, in.User)
+	execUser(e, in.User)
 	if strings.TrimSpace(in.ID) == "" && strings.TrimSpace(in.Content) == "" && in.Digest == "" {
 		e.config("scriptId", "请选择已登记脚本或填写脚本内容")
 	}
@@ -280,16 +275,50 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		e.config("scriptDigest", "脚本摘要须为 SHA-256 十六进制值")
 		return nil, nil
 	}
-	typ, digest := in.Source(e.config)
-	keys := slices.Sorted(maps.Keys(in.Params))
-	concrete := make(map[string]bool, len(keys))
-	for _, key := range keys {
-		value, ready, msg := c.resolveScriptParamValue(in.Params[key])
-		if msg != "" {
-			e.config("params", msg)
+	digest := strings.ToLower(in.Digest)
+	typ := agentproto.CanonicalScriptType(in.Type)
+	if typ != "" && typ != "shell" && typ != "python" {
+		e.config("scriptType", "只支持 Shell 或 Python 脚本")
+	}
+	if in.Content != "" {
+		if strings.TrimSpace(in.Content) == "" || len(in.Content) > 64<<10 || strings.ContainsRune(in.Content, 0) {
+			e.config("scriptContent", "脚本内容不能为空或超过 64 KiB，且不能包含空字符")
+		}
+		sum := agentproto.ScriptContentDigest(in.Content)
+		if digest != "" && digest != sum {
+			e.config("scriptDigest", "脚本内容与摘要不一致")
+		}
+		digest = sum
+		if typ == "" {
+			typ = "shell"
+		}
+	}
+	raw := e.st.Config["params"]
+	params, _ := raw.(map[string]any)
+	if raw != nil && params == nil {
+		e.config("params", "脚本参数须为键值对象")
+	}
+	if len(params) > 64 {
+		e.config("params", "脚本参数不能超过 64 个")
+	}
+	in.Params = map[string]string{}
+	concrete := map[string]bool{}
+	for _, k := range sortedConfigKeys(params) {
+		text, isText := params[k].(string)
+		if !isText {
+			e.config("params."+k, "脚本参数值须为文本")
 			continue
 		}
-		in.Params[key], concrete[key] = value, ready
+		if !agentproto.ValidScriptParamName(k) {
+			e.config("params."+k, "参数名只能用字母、数字和下划线，不能以数字开头")
+			continue
+		}
+		val, known, msg := c.resolveScriptParamValue(text)
+		if msg != "" {
+			e.config("params."+k, msg)
+			continue
+		}
+		in.Params[k], concrete[k] = val, known
 	}
 	// A selector pins the registered digest. Re-read at admission, without
 	// exposing script source in a lookup response or trusting a client digest.
@@ -336,39 +365,29 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 			e.config("params", "登记的参数规则无效")
 			return nil, nil
 		}
-		for _, key := range keys {
-			expr, ok := allowed[key]
+		for _, k := range slices.Sorted(maps.Keys(in.Params)) {
+			expr, ok := allowed[k]
 			if !ok {
-				e.config("params", "参数未在脚本中登记，请核对参数名")
+				e.config("params."+k, "脚本没有登记这个参数，请移除")
 				continue
 			}
-			if len(expr) == 0 || len(expr) > 256 {
-				e.config("params", "登记的参数规则无效")
-				continue
-			}
-			re, rerr := regexp.Compile("^(?:" + expr + ")$")
-			if rerr != nil {
-				e.config("params", "登记的参数规则无效")
-				continue
-			}
-			if concrete[key] && !re.MatchString(in.Params[key]) {
-				e.config("params", "参数值不符合已登记格式")
+			re := paramRule(expr)
+			if re == nil {
+				e.config("params."+k, "登记的参数规则无效")
+			} else if concrete[k] && !re.MatchString(in.Params[k]) {
+				e.config("params."+k, "不符合登记的格式")
 			}
 		}
 		if c.run {
 			for _, k := range slices.Sorted(maps.Keys(allowed)) {
-				if _, present := in.Params[k]; present || isPlatformScriptEnvKey(k) {
+				if _, given := params[k]; given || isPlatformScriptEnvKey(k) {
 					continue
 				}
-				expr := allowed[k]
-				if len(expr) == 0 || len(expr) > 256 {
-					e.config("params", "登记的参数规则无效")
-					break
-				}
-				re, rerr := regexp.Compile("^(?:" + expr + ")$")
-				if rerr != nil || !re.MatchString("") {
-					e.config("params", "缺少脚本已登记的必填参数")
-					break
+				re := paramRule(allowed[k])
+				if re == nil {
+					e.config("params."+k, "登记的参数规则无效")
+				} else if !re.MatchString("") {
+					e.config("params."+k, "请填写这个参数")
 				}
 			}
 		}
@@ -377,7 +396,19 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 			e.st.Config["scriptDigest"] = registered
 		}
 	}
-	return map[string]any{"hosts": hosts, "scriptName": in.Name, "scriptType": typ, "scriptDigest": digest, "executeUser": in.User, "params": in.Params, "timeout": timeout}, nil
+	return map[string]any{"hosts": hosts, "scriptName": in.Name, "scriptType": typ, "scriptDigest": digest, "executeUser": in.User, "params": in.Params, "timeout": e.st.Policy.TimeoutSeconds}, nil
+}
+
+// paramRule compiles the registered pattern of one script parameter.
+func paramRule(expr string) *regexp.Regexp {
+	if expr == "" || len(expr) > 256 {
+		return nil
+	}
+	re, err := regexp.Compile("^(?:" + expr + ")$")
+	if err != nil {
+		return nil
+	}
+	return re
 }
 
 func (c stepContext) file(e stepErrors) (map[string]any, error) {
@@ -386,10 +417,7 @@ func (c stepContext) file(e stepErrors) (map[string]any, error) {
 		return nil, nil
 	}
 	hosts := c.hosts(e, in.Hosts)
-	timeout := hostOptions(e, in.ExecUser)
-	if c.run {
-		in.TargetPath = modelfile.ModelFileContextField(in.TargetPath, c.actor, c.app)
-	}
+	execUser(e, in.ExecUser)
 	if !agentproto.ValidOperationPath(in.TargetPath) || utf8.RuneCountInString(in.TargetPath) > 512 || strings.TrimSpace(in.TargetPath) != in.TargetPath {
 		e.config("targetPath", "请填写规范的绝对文件路径，不能包含上级目录或超过 512 字")
 	}
@@ -402,7 +430,7 @@ func (c stepContext) file(e stepErrors) (map[string]any, error) {
 	if in.Mode < 0 || in.Mode > 0777 {
 		e.config("mode", "文件权限须为 0 至 0777 范围内的整数")
 	}
-	if !c.run || e.fields.Any() {
+	if !validRepositoryPair(e) || !c.run {
 		return nil, nil
 	}
 	text, err := c.repositoryText(in)
@@ -413,7 +441,8 @@ func (c stepContext) file(e stepErrors) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"hosts": hosts, "path": in.TargetPath, "content": string(text), "execUser": in.ExecUser, "user": in.User, "group": in.Group, "mode": in.Mode, "timeout": timeout}, nil
+	return map[string]any{"hosts": hosts, "path": in.TargetPath, "content": string(text), "execUser": in.ExecUser,
+		"user": in.User, "group": in.Group, "mode": in.Mode, "timeout": e.st.Policy.TimeoutSeconds}, nil
 }
 
 func validKitPath(p string) bool {
@@ -426,12 +455,8 @@ type repositoryCursor struct {
 }
 
 func (s *Service) handleRepositoryCandidates(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.componentScope(w, r, "operator")
+	scope, ok := s.open(w, r, "operator")
 	if !ok {
-		return
-	}
-	if strings.TrimSpace(scope.app) == "" || strings.TrimSpace(scope.env) == "" || scope.actor.ID == "" {
-		httpx.Fail(w, 404, "环境不可用")
 		return
 	}
 	invalid := func(field string) {
@@ -487,7 +512,7 @@ func fileCandidateOperation(description string) openapi.OperationOverride {
 	return openapi.OperationOverride{
 		Description: description,
 		QueryParameters: []map[string]any{
-			{"name": "q", "in": "query", "description": "按文件名、软件名称、版本或编号搜索，按字面匹配", "schema": map[string]any{"type": "string"}},
+			{"name": "q", "in": "query", "description": "按文件名、软件名称或编号搜索，按字面匹配", "schema": map[string]any{"type": "string"}},
 			{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
 			{"name": "cursor", "in": "query", "description": "同一来源、用户、环境、应用和搜索条件的上一页游标", "schema": map[string]any{"type": "string"}},
 		},
@@ -506,12 +531,9 @@ func repositoryStepError(w http.ResponseWriter, err error) {
 
 // Check each permission separately. AnyOf would allow a reader to edit a
 // template. Admission already has its own execution gate and needs only read.
-func (s templateScope) repositoryAccess(ctx context.Context, tx *sql.Tx, actor string, maintain bool) error {
-	if strings.TrimSpace(s.env) == "" || strings.TrimSpace(s.app) == "" || actor == "" {
-		return errRepositoryAccess
-	}
+func repositoryAccess(ctx context.Context, tx *sql.Tx, env, actor string, maintain bool) error {
 	var bound bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, s.env).Scan(&bound); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, env).Scan(&bound); err != nil {
 		return err
 	}
 	if !bound {
@@ -522,7 +544,7 @@ func (s templateScope) repositoryAccess(ctx context.Context, tx *sql.Tx, actor s
 		grants = append(grants, perm.PermDeployTemplateWrite)
 	}
 	for _, grant := range grants {
-		d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: actor, EnvID: s.env, ScopeType: perm.ScopeEnvironment, Permission: grant})
+		d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: actor, EnvID: env, ScopeType: perm.ScopeEnvironment, Permission: grant})
 		if err != nil {
 			return err
 		}
@@ -533,77 +555,41 @@ func (s templateScope) repositoryAccess(ctx context.Context, tx *sql.Tx, actor s
 	return nil
 }
 
-func (s componentScope) repositoryPage(ctx context.Context, q, after string, limit int) (SoftwareFileCandidates, error) {
+func (s envScope) repositoryPage(ctx context.Context, q, after string, limit int) (SoftwareFileCandidates, error) {
 	var page SoftwareFileCandidates
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	tx, err := s.snapshot(ctx)
 	if err != nil {
 		return page, err
 	}
 	defer tx.Rollback()
-	scope := templateScope{s.env, s.app}
-	if err = scope.repositoryAccess(ctx, tx, s.actor.ID, true); err != nil {
+	if err = repositoryAccess(ctx, tx, s.env, s.actor.ID, true); err != nil {
 		return page, err
 	}
 	page.Items, err = software.ListDistributionFiles(ctx, tx, s.env, q, after, limit+1, contract.MaxArchive)
 	return page, err
 }
 
-func repositorySource(cfg map[string]any) bool {
-	_, id := cfg["repositoryFileId"]
-	_, sha := cfg["repositoryFileSha256"]
-	return id || sha
-}
-
-// Validate the stored source even for disabled steps that can be copied or re-enabled.
-func (e stepErrors) checkHostFields() {
-	fields := stepFields(e.st.Type)
-	for key := range e.st.Config {
-		if !slices.ContainsFunc(fields, func(f inputField) bool { return f.Key == key }) {
-			if e.st.Type == "sendFile" {
-				e.config("repositoryFileId", "仓库文件仅接受编号、摘要和标准分发选项")
-				break
-			}
-			e.config(key, "脚本步骤只接受步骤库声明的字段")
-		}
-	}
-	if e.st.Type == "script" {
-		contract.CheckScriptParams(e.st.Config, e.config)
-		return
-	}
+func validRepositoryPair(e stepErrors) bool {
 	cfg := e.st.Config
 	id, _ := cfg["repositoryFileId"].(string)
 	digest, _ := cfg["repositoryFileSha256"].(string)
+	valid := true
 	if !software.ValidDistributionID(id) {
 		e.config("repositoryFileId", "请选择本环境可分发的仓库文件")
+		valid = false
 	}
 	if !validDigest(digest) || strings.ToLower(digest) != digest {
 		e.config("repositoryFileSha256", "请使用所选仓库文件的小写 SHA-256 摘要")
+		valid = false
 	}
+	return valid
 }
 
 const invalidRepositoryFile = "仓库文件不可用或内容已变化，请重新选择"
 
-// All template write paths, including inherited and disabled steps, converge
-// here under the existing model lock.
-func (s templateScope) checkRepositoryWrites(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor, base TemplateRecord, req TemplateRecord) bool {
-	i := slices.IndexFunc(req.Steps, func(st TemplateStep) bool { return st.Type == "sendFile" })
-	if i < 0 {
-		return true
-	}
-	if req.ReadOnly || req.SourceVersionID != "" || base.ReadOnly {
-		httpx.FailField(w, fmt.Sprintf("steps[%d].config.repositoryFileId", i), "仅普通环境模板可以选择仓库文件")
-		return false
-	}
-	if base.ID != "" && base.storedApp != s.app {
-		versionFailure(w, errScope)
-		return false
-	}
-	return s.checkRepositoryFiles(w, r, tx, actor, req.Steps)
-}
-
 // checkRepositoryFiles reads every chosen file again before a template or a
 // component is saved. Only the identifier and the pinned digest are stored.
-func (s templateScope) checkRepositoryFiles(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor, steps []TemplateStep) bool {
+func (s envScope) checkRepositoryFiles(w http.ResponseWriter, r *http.Request, tx *sql.Tx, steps []TemplateStep) bool {
 	ctx := r.Context()
 	checked := false
 	for i, st := range steps {
@@ -611,7 +597,7 @@ func (s templateScope) checkRepositoryFiles(w http.ResponseWriter, r *http.Reque
 			continue
 		}
 		if !checked {
-			if err := s.repositoryAccess(ctx, tx, actor.ID, true); err != nil {
+			if err := repositoryAccess(ctx, tx, s.env, s.actor.ID, true); err != nil {
 				repositoryStepError(w, err)
 				return false
 			}
@@ -638,8 +624,7 @@ func (c stepContext) repositoryText(in fileInput) ([]byte, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	scope := templateScope{c.env, c.app}
-	if err = scope.repositoryAccess(c.ctx, tx, c.actor, false); err != nil {
+	if err = repositoryAccess(c.ctx, tx, c.env, c.actor, false); err != nil {
 		return nil, err
 	}
 	return software.ResolveDistributionText(c.ctx, tx, c.env, in.RepositoryFileID, in.RepositoryFileSHA256, contract.MaxArchive)

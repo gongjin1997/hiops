@@ -98,6 +98,13 @@ func RetryStepIDs(run Run, selector string) map[string]bool {
 	return selected
 }
 
+// CanRetry reports whether a whole-run retry has any candidates. Dispatch
+// still checks the selected steps and live conditions under the write lock.
+func (run *Run) CanRetry() bool {
+	return retryableState(run.Status, true) && !run.hasUnresolvedTargets() &&
+		slices.ContainsFunc(run.Steps, func(st Step) bool { return retryableState(st.Status, true) })
+}
+
 func retryableState(status string, warnings bool) bool {
 	return status == StatusFailed || status == StatusCancelled || status == StatusManualIntervention ||
 		warnings && status == StatusSucceededWithWarnings

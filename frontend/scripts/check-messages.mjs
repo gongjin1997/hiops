@@ -103,6 +103,13 @@ function literalOf(expression) {
 const memberOf = (access) =>
   literalOf(access.expression)?.properties.find((p) => p.name?.text === access.name.text)
 
+/** 方括号里能是哪几个键；类型只写到 string 时说不清，返回空，整个对象算用到 */
+function keysOf(access) {
+  const type = checker.getTypeAtLocation(access.argumentExpression)
+  const parts = type.isUnion() ? type.types : [type]
+  return parts.every((t) => t.isStringLiteral()) ? parts.map((t) => t.value) : null
+}
+
 const mark = (declaration, whole) => {
   read.add(declaration)
   const object = whole && objectOf(declaration)
@@ -128,9 +135,7 @@ function visitIdentifier(node) {
   // 这几种只是经过这个对象，不算把它整个用掉
   const passing =
     (ts.isPropertyAccessExpression(outer) && outer.expression === access) ||
-    (ts.isElementAccessExpression(outer) &&
-      outer.expression === access &&
-      ts.isStringLiteralLike(outer.argumentExpression)) ||
+    (ts.isElementAccessExpression(outer) && outer.expression === access && !!keysOf(outer)) ||
     (ts.isVariableDeclaration(outer) && outer.initializer === access) ||
     (ts.isAsExpression(outer) && ts.isVariableDeclaration(outer.parent)) ||
     (ts.isShorthandPropertyAssignment(parent) && parent.name === node && atModuleLevel(parent)) ||
@@ -147,11 +152,20 @@ function visitIdentifier(node) {
 
 function visit(node) {
   if (ts.isIdentifier(node)) visitIdentifier(node)
-  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+  if (ts.isElementAccessExpression(node)) {
     const type = checker.getTypeAtLocation(node.expression)
     const passing = ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node
-    for (const declaration of declarations(type.getProperty(node.argumentExpression.text)))
-      mark(declaration, !passing)
+    const literal = literalOf(node.expression)
+    for (const key of keysOf(node) ?? []) {
+      const own = literal?.properties.filter((p) => (p.name?.text ?? p.name?.getText()) === key)
+      for (const declaration of [...(own ?? []), ...declarations(type.getProperty(key))]) {
+        mark(declaration, !passing)
+        // a[k].b：每个可能的 a[k] 里的 b 都算用到
+        const inner = passing && objectOf(declaration)
+        const next = inner && inner.properties.find((p) => p.name?.text === node.parent.name.text)
+        if (next) mark(next, true)
+      }
+    }
   }
   ts.forEachChild(node, visit)
 }

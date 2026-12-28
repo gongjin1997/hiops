@@ -1,10 +1,10 @@
+import type { TemplateParam } from '@/api/schema'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { Plus, Trash2 } from 'lucide-react'
 import { HostPicker } from '@/domain/HostPicker/HostPicker'
 import { msg } from '@/i18n'
 import { isApiError } from '@/lib/request/errors'
-import type { TemplateParam } from '../api'
 import { booleanValue, previewParameters, withDefault } from '../parameters'
 import P from '../parameterMessages.json'
 import s from './parameters.module.css'
@@ -26,7 +26,7 @@ import {
 
 const E = msg.apps.editor.params
 const C = msg.common
-const kinds = ['string', 'host', 'bool'] as const
+const kinds = ['string', 'host', 'bool']
 
 type ValueProps = {
   env: string
@@ -381,7 +381,7 @@ export function ParameterFields({
                   value={kind}
                   aria-invalid={status('type') === 'error'}
                   options={kinds.map((value) => ({ value, label: E.types[value] }))}
-                  onChange={(v) => void changeType(p, i, v)}
+                  onChange={(v) => void changeType(p, i, v as TemplateParam['type'])}
                 />
                 <div className="flex flex-wrap items-center gap-2">
                   <ParameterValue

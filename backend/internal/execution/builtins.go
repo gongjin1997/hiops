@@ -337,9 +337,6 @@ func (e delegatedStepExecutor) ExpandTargets(_ context.Context, req ExpandReques
 		}
 	}
 	hosts := extractHostsFromInput(req.StepInput)
-	if len(hosts) == 0 {
-		hosts = extractHostsFromInput(req.RunInputs)
-	}
 	if e.desc.TargetsHosts && len(hosts) > 0 {
 		out := make([]TargetSpec, 0, len(hosts))
 		seen := make(map[string]struct{}, len(hosts))

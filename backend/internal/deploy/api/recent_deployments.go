@@ -30,26 +30,42 @@ type RecentDeployment struct {
 }
 
 func (s *Service) handleRecentDeployments(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	scope, ok := s.open(w, r, "viewer")
+	if !ok {
 		return
 	}
 	if r.URL.RawQuery != "" {
 		httpx.Fail(w, http.StatusBadRequest, "最近部署不接受查询参数")
 		return
 	}
-	readStackSnapshot(s, w, r, s.recentDeployments)
+	ctx := r.Context()
+	tx, err := scope.snapshot(ctx)
+	if err != nil {
+		httpx.ReadError(w, r, err)
+		return
+	}
+	defer tx.Rollback()
+	page, err := scope.recentDeployments(ctx, tx)
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		httpx.ReadError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
-func (s *Service) recentDeployments(ctx context.Context, tx *sql.Tx, scope templateScope) (RecentDeployments, error) {
+func (scope envScope) recentDeployments(ctx context.Context, tx *sql.Tx) (RecentDeployments, error) {
 	page := RecentDeployments{EnvID: scope.env, Items: make([]RecentDeployment, 0, recentDeploymentLimit)}
 	// 只读首页所需的列，不展开任务步骤、参数和尝试记录。
 	rows, err := tx.QueryContext(ctx, `SELECT d.id,d.name,d.service_name,
- CASE WHEN d.binding ? 'runGroupId' THEN 'run-group' ELSE 'template' END,r.status,r.started_at
+ CASE WHEN d.run_group_id<>'' THEN 'run-group' ELSE 'template' END,r.status,r.started_at
  FROM exec_runs r JOIN deploy_stacks d ON `+stack.RunJoin+`
- WHERE r.environment_id=$1 AND d.app_id=$2
+ WHERE r.environment_id=$1
  AND r.started_at >= '1971-01-01 00:00:00+00' AND r.started_at < '10000-01-01 00:00:00+00'
  AND lower(d.id) NOT IN ('.','..','new','app','run-groups') AND d.id=btrim(d.id) AND d.id !~ '[/\\]'
- ORDER BY r.started_at DESC,d.seq DESC LIMIT $3`, scope.env, scope.app, recentDeploymentLimit)
+ ORDER BY r.started_at DESC,d.seq DESC LIMIT $2`, scope.env, recentDeploymentLimit)
 	if err != nil {
 		return RecentDeployments{}, err
 	}
@@ -66,7 +82,7 @@ func (s *Service) recentDeployments(ctx context.Context, tx *sql.Tx, scope templ
 	}
 	page.HasStacks = len(page.Items) > 0
 	if !page.HasStacks {
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM deploy_stacks WHERE app_id=$1)`, scope.app).Scan(&page.HasStacks)
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM deploy_stacks)`).Scan(&page.HasStacks)
 	}
 	return page, err
 }

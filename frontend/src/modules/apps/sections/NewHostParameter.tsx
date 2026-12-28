@@ -1,7 +1,7 @@
+import type { TemplateParam } from '@/api/schema'
 import { useRef, useState } from 'react'
 
 import { msg } from '@/i18n'
-import type { TemplateParam } from '../api'
 import H from './hostParamMessages.json'
 import { Field, FormModal, Hint, Input } from '@/kit'
 

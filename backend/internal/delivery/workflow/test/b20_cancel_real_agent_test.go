@@ -1160,7 +1160,7 @@ func TestB20SyncSQLToolCommittedOnMidDispatchStopPostgres(t *testing.T) {
 			{"id": "a-sql", "type": "sql", "name": "init.sql", "service_name": "db-sync-svc", "version": "1.0.0", "path": "/init.sql", "checksum_sha256": sha256Hex(sqlScript), "size": len(sqlScript)},
 		},
 		"services": []map[string]any{
-			{"name": "db-sync-svc", "app": "b20-sql-sync", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "sqlFile": "/init.sql", "sqlVersion": "b20-sql-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-sync-svc", "app": "b20-sql-sync", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "connection": "test", "sqlFile": "/init.sql", "sqlVersion": "b20-sql-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{},
 	}, map[string]string{"/init.sql": sqlScript})

@@ -1,14 +1,12 @@
+import type { TemplateParam } from '@/api/schema'
 import { msg } from '@/i18n'
 import { isApiError } from '@/lib/request/errors'
 import { errorText } from '@/lib/query/action'
-import type { DeployTemplate, TemplateParam } from './api'
+import type { DeployTemplate } from './api'
 import P from './parameterMessages.json'
 
-export const booleanValue = (raw: unknown) => {
-  if (raw == null) return undefined
-  if (typeof raw === 'boolean') return String(raw)
-  if (typeof raw !== 'string') return null
-  const value = raw.trim()
+export const booleanValue = (raw?: string) => {
+  const value = raw?.trim()
   if (!value) return undefined
   return value === 'true' || value === 'false' ? value : null
 }

@@ -1,6 +1,6 @@
+import type { StepInputField } from '@/api/schema'
 import { useRef, useState } from 'react'
 
-import type { StepInputField } from '../api'
 import { changed, text, type Config } from '../stepInputs'
 import { accountIssue, editPassword, writeId } from './accounts'
 import M from './messages.json'

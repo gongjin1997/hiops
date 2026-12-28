@@ -13,7 +13,6 @@ import (
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
 	"hiops/internal/store"
-	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -106,7 +105,7 @@ func TestD26NamedScriptStackPostgres(t *testing.T) {
 	databaseRequest(t, h, "PUT", path+"/"+d.ID, in, 200, nil)
 	expectField("PUT", base+"/templates/"+saved.ID, tpl, ref)
 	expectField("POST", base+"/templates/"+saved.ID+"/save-as", map[string]any{}, ref)
-	expectField("POST", base+"/templates/import", map[string]any{"formatVersion": 2, "template": tpl}, ref)
+	expectField("POST", base+"/templates/import", map[string]any{"formatVersion": 1, "template": tpl}, ref)
 	expectField("POST", base+"/components", map[string]any{"name": tpl.Name, "code": "database", "steps": tpl.Steps}, ref)
 	expectField("POST", base+"/stacks", map[string]string{"templateId": saved.ID}, ref)
 	expectField("POST", base+"/run-groups/"+g.ID+"/execute", nil, "members[0]."+ref)
@@ -156,16 +155,10 @@ func TestD26RegisteredStepAndRetryPostgres(t *testing.T) {
 	databaseRequest(t, h, "POST", base+"/stacks/"+st.ID+"/actions/retry", map[string]any{}, 422, nil)
 	// Stored steps and newly submitted steps require the same registered name.
 	for _, field := range []string{"connectionUrl", "paramSnapshotId"} {
-		bad := deployapi.TemplateRecord{ID: store.UID(), Name: "未登记连接", Steps: []deployapi.TemplateStep{
+		bad := deployapi.TemplateRecord{ID: store.UID(), Version: "v1", Name: "未登记连接", Steps: []deployapi.TemplateStep{
 			{Key: "sql", Type: "sqlTool", Config: map[string]any{field: "invalid-target", "sqlContent": "SELECT 1"}},
 		}}
-		data, err := json.Marshal(bad)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := testkit.SeedTemplate(t.Context(), h.EnvDB(), h.EnvServer().LegacyAppID(), bad.ID, data); err != nil {
-			t.Fatal(err)
-		}
+		sampleproduct.SaveTemplate(t, h.EnvDB(), bad)
 		raw := databaseRequest(t, h, "POST", base+"/stacks", map[string]string{"templateId": bad.ID}, 422, nil)
 		if bytes.Contains(raw, []byte("invalid-target")) || !bytes.Contains(raw, []byte("steps[0]")) {
 			t.Errorf("invalid %s must be rejected at the template step", field)

@@ -49,7 +49,7 @@ func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(
 		t.Helper()
 		var value string
 		if err := db.QueryRowContext(ctx, `SELECT string_agg(t.id||':'||t.xmin::text||':'||v.xmin::text||':'||to_jsonb(v)::text,E'\n' ORDER BY t.id,v.revision)
- FROM deploy_templates t JOIN deploy_template_versions v ON v.template_id=t.id WHERE t.id=$1 OR t.source_version_id=$1`, id).Scan(&value); err != nil {
+ FROM deploy_templates t JOIN deploy_template_versions v ON v.template_id=t.id WHERE t.id=$1 OR v.source_version_id=$1`, id).Scan(&value); err != nil {
 			t.Fatal(err)
 		}
 		return value
@@ -88,7 +88,7 @@ func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(
 	checkCount := func(want int) {
 		t.Helper()
 		var n int
-		if err := env2DB.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates WHERE source_version_id=$1`, imported.ID).Scan(&n); err != nil || n != want {
+		if err := env2DB.QueryRowContext(ctx, `SELECT count(*) FROM deploy_template_versions WHERE source_version_id=$1`, imported.ID).Scan(&n); err != nil || n != want {
 			t.Fatalf("synchronized templates %d, want %d: %v", n, want, err)
 		}
 	}
@@ -104,9 +104,7 @@ func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(
 	}
 	occupied := map[string]string{}
 	for _, id := range []string{cfgBundledID, authBundledID} {
-		writeFixture(t, env2DB, `WITH added AS (INSERT INTO deploy_templates(id,app_id) VALUES($1,$2) RETURNING id)
-  INSERT INTO deploy_template_versions(template_id,version,name,description,steps,created_by,updated_by)
-  SELECT id,'9.9','本地占位模板','绝不可被同步覆盖','[{"type":"startStep","name":"保留原步骤","key":"k1"}]','u','u' FROM added`, id, env2Srv.LegacyAppID())
+		sampleproduct.SaveTemplate(t, env2DB, deployapi.TemplateRecord{ID: id, Version: "9.9", Name: "本地占位模板", Description: "绝不可被同步覆盖", Steps: []deployapi.TemplateStep{{Type: "startStep", Name: "保留原步骤", Key: "k1"}}})
 		occupied[id] = snapshot(env2DB, id)
 	}
 
@@ -208,7 +206,7 @@ func TestBundledTemplateConcurrentEnvironmentPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var n int
-	if err = dst.DB.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates WHERE source_version_id=$1`, pv.ID).Scan(&n); err != nil || n != 1 {
+	if err = dst.DB.QueryRowContext(ctx, `SELECT count(*) FROM deploy_template_versions WHERE source_version_id=$1`, pv.ID).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("new environment got %d templates, want one: %v", n, err)
 	}
 }
@@ -235,11 +233,11 @@ func TestReadyTemplatePagesPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var total, distinct, good int
-	if err = dst.DB.QueryRowContext(t.Context(), `SELECT count(*),count(DISTINCT t.source_version_id),
+	if err = dst.DB.QueryRowContext(t.Context(), `SELECT count(*),count(DISTINCT v.source_version_id),
  count(*) FILTER (WHERE v.parameters @> '[{"key":"ZONE","defaultValue":"service-region"}]'
- AND to_jsonb(v)::text NOT LIKE '%hidden-value%' AND t.source_version_id NOT IN ('batch-66','batch-67'))
+ AND to_jsonb(v)::text NOT LIKE '%hidden-value%' AND v.source_version_id NOT IN ('batch-66','batch-67'))
  FROM deploy_templates t JOIN deploy_template_versions v ON v.template_id=t.id
- WHERE v.is_current AND t.source_version_id LIKE 'batch-%'`).Scan(&total, &distinct, &good); err != nil {
+ WHERE v.live AND v.source_version_id LIKE 'batch-%'`).Scan(&total, &distinct, &good); err != nil {
 		t.Fatal(err)
 	}
 	if total != 65 || distinct != total || good != total {
@@ -274,15 +272,17 @@ func TestLocalTemplateOwnershipPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := configURL(h) + "/templates"
 	steps := []deployapi.TemplateStep{{Type: "startStep", Key: "a", Name: "准备"}}
+	local := configSave(t, h, stepMap{"name": "target", "steps": steps})
 	before := versionState(t, h)
 	for field, value := range (stepMap{"readOnly": true, "sourceVersionId": "product"}) {
 		body := stepMap{"name": "local", "steps": steps, field: value}
 		h.API(http.MethodPost, base, body, http.StatusBadRequest, nil)
+		h.API(http.MethodPut, base+"/"+local, body, http.StatusBadRequest, nil)
 	}
 	unchangedVersions(t, h, before)
 	origin := syncProductTemplate(t, h, "product", steps)
 	var copy deployapi.TemplateRecord
-	h.API(http.MethodPost, base+"/import", deployapi.DeployTemplateImportRequest{FormatVersion: 2, Template: origin}, 201, &copy)
+	h.API(http.MethodPost, base+"/import", stepMap{"formatVersion": 1, "template": origin}, 201, &copy)
 	if copy.ReadOnly || copy.SourceVersionID != "" || copy.ID == origin.ID || len(copy.Steps) != 1 {
 		t.Fatal("导入产品模板必须创建可编辑的本地副本")
 	}

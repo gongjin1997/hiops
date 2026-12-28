@@ -38,8 +38,6 @@ const (
 
 	HiopsSignatureHeader = httpx.HiopsSignatureHeader
 	HiopsDateHeader      = httpx.HiopsDateHeader
-
-	SendAPIAuthMigrationRequired = "需重新配置认证"
 )
 
 // APICallCredentials holds secret auth material for an API call rule.

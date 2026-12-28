@@ -15,7 +15,6 @@
   "missingStep": "模板的步骤标识或前置步骤有误，请先检查模板",
   "cyclic": "成员依赖形成了循环，请调整前置成员",
   "duplicateStart": "同一成员有重名的启动步骤，请先调整模板",
-  "unavailable": "此模板包含当前不支持的等待启动，请先核对模板",
   "key": "步骤标识",
   "switchList": "列表视图",
   "switchGraph": "编排图",
@@ -52,8 +51,9 @@
     "addUser": "创建用户",
     "delUser": "删除用户",
     "updateUser": "修改用户",
-    "releaseInstall": "软件包发布安装",
     "sendArtifact": "下发制品",
     "serviceCheck": "服务健康检查"
-  }
+  },
+  "locked": "有成员的模板读不到，或没有可执行的步骤，不能启动。请先在“编辑”里核对成员。",
+  "choose": "请选择成员模板"
 }

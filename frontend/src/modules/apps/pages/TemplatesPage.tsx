@@ -1,33 +1,27 @@
 // 部署模板（页面设计「部署模板」，列表模式）：模板导入导出、产品版本只读另存为、一键部署。运行组是“运行分组”菜单（D51）。
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate } from '@/lib/router'
 
 import { Plus, Upload } from 'lucide-react'
 import { msg } from '@/i18n'
 import { formatActorName, formatNumber } from '@/lib/format'
-import D from './deployCountMessages.json'
-import U from './templateUpdaterMessages.json'
-import S from './templateVisibilityMessages.json'
 import { usePermissions } from '@/lib/auth'
-import { envHref } from '@/lib/env'
-import { EnvironmentGate } from './EnvironmentGate'
-import { useTemplateList } from './templateLists'
+import { envHref, useRequiredEnvId } from '@/lib/env'
+import { useLastPage, useListState } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
-import { appsKeys, importTemplate, saveAsTemplate, type DeployTemplate } from '../api'
+import {
+  appsKeys,
+  importTemplate,
+  saveAsTemplate,
+  usePagedTemplates,
+  type TemplateListRow,
+} from '../api'
 import { parameterError } from '../parameters'
-import { hasUnsupportedType, deploymentBlocked } from '../stepInputs'
-import { importError, parseNewTemplate } from '../versions/importVersion/parse'
 import { TemplateBatchTable } from '../batchExport/BatchTemplateExport'
 import { TemplateExportDialog } from '../templateExport/TemplateExportDialog'
-import {
-  deployHref,
-  hasRevision,
-  product,
-  useIntent,
-  validVersion,
-  type Draft,
-} from '../versions/requests'
+import { parseTemplateFile } from '../exportFile'
+import { deployHref, product, runnable, useIntent, validVersion } from '../versions/requests'
 import V from '../versions/messages.json'
 import {
   Button,
@@ -45,127 +39,43 @@ import {
   Textarea,
   Time,
   TIME_WIDTH,
-  toast,
-  Tooltip,
 } from '@/kit'
 
 const T = msg.apps.templates
 
-// 列表已统一核对应用和环境，表格只使用当前版本的数据。
-type TemplateListRow = DeployTemplate & {
-  deployCount?: unknown
-  updatedByName?: unknown
-  visibilityScope?: unknown
-  currentVersion?: string
-  current?: boolean
-}
-
-function isCurrentVersion(row: TemplateListRow) {
-  return (
-    (row.current === undefined || row.current === true) &&
-    (row.currentVersion === undefined || row.currentVersion === row.version) &&
-    typeof row.version === 'string' &&
-    validVersion(row.version)
-  )
-}
-
-function visibility(row: TemplateListRow) {
-  if (row.visibilityScope !== 'environment' || !isCurrentVersion(row)) {
-    return <span className="text-muted-foreground">{S.unknown}</span>
-  }
-  return (
-    <span title={S.description}>
-      <Tag>{S.environment}</Tag>
-    </span>
-  )
-}
-
-// 只接收服务端的显示姓名。Person 在缺姓名时会显示登录名，这里不传账号或创建人。
-function currentUpdater(row: TemplateListRow) {
-  const name = typeof row.updatedByName === 'string' ? row.updatedByName.trim() : ''
-  const internalId = /[a-f\d]{32}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}|^\d+$/i
-  if (
-    !isCurrentVersion(row) ||
-    !/[^\p{White_Space}\p{Cf}]/u.test(name) ||
-    /[\p{Cc}\p{Bidi_Control}]/u.test(name) ||
-    internalId.test(name)
-  ) {
-    return <span className="text-muted-foreground">{U.unknown}</span>
-  }
-  const display = formatActorName(name)
-  return (
-    <span title={display}>
-      <Person name={display} />
-    </span>
-  )
-}
-
-function currentDeployCount(row: TemplateListRow) {
-  const { deployCount } = row
-  if (
-    !isCurrentVersion(row) ||
-    typeof deployCount !== 'number' ||
-    !Number.isSafeInteger(deployCount) ||
-    deployCount < 0
-  ) {
-    return <span className="text-muted-foreground">{D.unknown}</span>
-  }
-  const value = deployCount === 0 ? '0' : formatNumber(deployCount)
-  return (
-    <span title={value}>
-      <Mono>{value}</Mono>
-    </span>
-  )
-}
+type CopyFields = { name: string; version?: string; description?: string }
 
 export function TemplatesPage() {
-  return (
-    <EnvironmentGate>
-      {(env, app) => <EnvironmentTemplates key={JSON.stringify([env, app])} env={env} />}
-    </EnvironmentGate>
-  )
+  const env = useRequiredEnvId()
+  return <Templates key={env} env={env} />
 }
 
-function EnvironmentTemplates({ env }: { env: string }) {
+function Templates({ env }: { env: string }) {
   const navigate = useNavigate()
   const perms = usePermissions(env)
   const copyIntent = useIntent()
-  const canExport = !perms.error && perms.has('deploy.template:read')
-  const canWrite = !perms.error && perms.has('deploy.template:write')
-  const canExec = !perms.error && perms.has('deploy.stack:execute')
-  const { active: templates, list, search, pagination } = useTemplateList(env, 'templates')
-  // 读文件期间切换环境、撤销写权限或离开页面，丢弃这次导入
-  const importing = useRef(0)
-  useLayoutEffect(
-    () => () => {
-      importing.current++
-    },
-    [env, canWrite],
-  )
+  const canWrite = perms.has('deploy.template:write')
+  const canExec = perms.has('deploy.stack:execute')
+  const list = useListState()
+  const { q, page, pageSize } = list
+  const query = usePagedTemplates(env, { page, pageSize, q: q || undefined })
+  useLastPage(list, query.data?.total)
 
-  const [exportTarget, setExportTarget] = useState<DeployTemplate>()
-  const [saveAsTarget, setSaveAsTarget] = useState<DeployTemplate | null>(null)
-  const [saveAsForm] = Form.useForm<{ name: string; version?: string; description?: string }>()
+  const [exportTarget, setExportTarget] = useState<TemplateListRow>()
+  const [saveAsTarget, setSaveAsTarget] = useState<TemplateListRow>()
+  const [saveAsForm] = Form.useForm<CopyFields>()
+  const [saveAsDirty, setSaveAsDirty] = useState(false)
 
   const doSaveAs = useAction(
-    async (v: { name: string; version?: string; description?: string }) => {
-      if (
-        !canWrite ||
-        !saveAsTarget?.version ||
-        !hasRevision(saveAsTarget.revision) ||
-        hasUnsupportedType(saveAsTarget.steps)
-      )
-        throw new Error(V.unverified)
-      const { id, version, revision } = saveAsTarget
-      const saved = await saveAsTemplate(
+    async ({ source, fields }: { source: TemplateListRow; fields: CopyFields }) => {
+      const { id, version, revision } = source
+      return saveAsTemplate(
         env,
         id,
-        v,
+        fields,
         { version, revision },
-        copyIntent.key(env, id, version, revision, v),
+        copyIntent.key(env, id, version, revision, fields),
       )
-      if (!saved?.id || saved.id === id || product(saved)) throw new Error(V.invalidResponse)
-      return saved
     },
     {
       invalidate: [appsKeys.templates(env)],
@@ -173,32 +83,29 @@ function EnvironmentTemplates({ env }: { env: string }) {
       errorToast: false,
       onSuccess: (created) => {
         copyIntent.reset()
-        setSaveAsTarget(null)
+        setSaveAsTarget(undefined)
         navigate(envHref(env, `apps/templates/${enc(created.id)}/edit`))
       },
     },
   )
 
-  const doImport = useAction((tpl: Draft) => importTemplate(env, tpl), {
-    invalidate: [appsKeys.templates(env)],
-    success: T.imported,
-    errorToast: false,
-  })
+  const doImport = useAction(
+    async (file: File) => importTemplate(env, await parseTemplateFile(file)),
+    { invalidate: [appsKeys.templates(env)], success: T.imported, errorToast: false },
+  )
 
-  const handleImportFile = async (file: File | undefined) => {
-    if (!canWrite || !file || doImport.isPending) return
-    doImport.reset()
-    const seq = ++importing.current
-    try {
-      const text = await file.text()
-      if (seq !== importing.current) return
-      doImport.mutate(parseNewTemplate(text))
-    } catch (error) {
-      if (seq === importing.current) void toast.error(importError(error, T.importInvalid))
-    }
+  const openSaveAs = (row: TemplateListRow) => {
+    doSaveAs.reset()
+    saveAsForm.setFieldsValue({
+      name: `${row.name}-copy`,
+      version: row.version,
+      description: row.description ?? '',
+    })
+    setSaveAsDirty(false)
+    setSaveAsTarget(row)
   }
 
-  const tplCols: Column<DeployTemplate>[] = [
+  const columns: Column<TemplateListRow>[] = [
     {
       key: 'name',
       title: T.cols.name,
@@ -211,27 +118,13 @@ function EnvironmentTemplates({ env }: { env: string }) {
       key: 'ver',
       title: V.current + T.cols.version,
       width: 80,
-      render: (_, r) => <Mono>{r.version || msg.common.empty}</Mono>,
-    },
-    {
-      key: 'visibilityScope',
-      label: S.title,
-      title: (
-        <Tooltip content={S.environment + ' · ' + S.description}>
-          <span tabIndex={0}>{S.title}</span>
-        </Tooltip>
-      ),
-      width: 80,
-      defaultHidden: true,
-      render: (_, row) => visibility(row),
+      render: (_, r) => <Mono>{r.version}</Mono>,
     },
     {
       key: 'src',
       title: T.cols.source,
       width: 112,
-      render: (_, r) => (
-        <Tag>{r.readOnly || r.sourceVersionId ? T.sourceVersion : T.sourceLocal}</Tag>
-      ),
+      render: (_, r) => <Tag>{product(r) ? T.sourceVersion : T.sourceLocal}</Tag>,
     },
     {
       key: 'steps',
@@ -239,15 +132,15 @@ function EnvironmentTemplates({ env }: { env: string }) {
       width: 80,
       align: 'right',
       defaultHidden: true,
-      render: (_, r) => String(r.steps?.length ?? 0),
+      render: (_, r) => r.steps.length,
     },
     {
       key: 'deployCount',
       label: V.count,
-      title: <span title={D.scope}>{V.count}</span>,
+      title: <span title={V.countScope}>{V.count}</span>,
       align: 'right',
       width: 84,
-      render: (_, row) => currentDeployCount(row),
+      render: (_, r) => formatNumber(r.deployCount),
     },
     {
       key: 'params',
@@ -255,14 +148,15 @@ function EnvironmentTemplates({ env }: { env: string }) {
       width: 88,
       align: 'right',
       defaultHidden: true,
-      render: (_, r) => String(r.parameters?.length ?? 0),
+      render: (_, r) => r.parameters.length,
     },
     {
       key: 'updatedByName',
-      title: U.title,
+      title: V.by,
       width: 96,
+      ellipsis: true,
       defaultHidden: true,
-      render: (_, row) => currentUpdater(row),
+      render: (_, r) => <Person name={formatActorName(r.updatedByName)} />,
     },
     {
       key: 'upd',
@@ -277,29 +171,14 @@ function EnvironmentTemplates({ env }: { env: string }) {
       render: (_, r) => (
         <RowActions
           actions={[
-            canExec && r.version && !deploymentBlocked(r.steps)
-              ? {
-                  key: 'dep',
-                  label: T.deploy,
-                  onClick: () => navigate(deployHref(env, r.id, r.version)),
-                }
-              : false,
-            canWrite && !!r.version && hasRevision(r.revision) && !hasUnsupportedType(r.steps)
-              ? {
-                  key: 'saveAs',
-                  label: T.saveAs,
-                  onClick: () => {
-                    doSaveAs.reset()
-                    saveAsForm.setFieldsValue({
-                      name: `${r.name}-copy`,
-                      version: r.version,
-                      description: r.description ?? '',
-                    })
-                    setSaveAsTarget(r)
-                  },
-                }
-              : false,
-            canExport && { key: 'exp', label: T.export, onClick: () => setExportTarget(r) },
+            canExec &&
+              runnable(r.steps) && {
+                key: 'dep',
+                label: T.deploy,
+                onClick: () => navigate(deployHref(env, r.id, r.version)),
+              },
+            canWrite && { key: 'saveAs', label: T.saveAs, onClick: () => openSaveAs(r) },
+            { key: 'exp', label: T.export, onClick: () => setExportTarget(r) },
           ]}
         />
       ),
@@ -309,20 +188,24 @@ function EnvironmentTemplates({ env }: { env: string }) {
   return (
     <>
       <TemplateBatchTable
+        env={env}
+        id="apps.templates"
         toolbar={{
-          search: { ...search, placeholder: T.search },
+          search: { value: q, onChange: list.setQ, placeholder: T.search },
           filtered: list.filtered,
           onReset: list.reset,
-          updatedAt: templates.query.dataUpdatedAt,
-          onRefresh: () => void templates.query.refetch(),
-          refreshing: templates.query.isFetching,
-          actions: canWrite ? (
+          updatedAt: query.dataUpdatedAt,
+          onRefresh: () => void query.refetch(),
+          refreshing: query.isFetching,
+          actions: canWrite && (
             <div className="flex flex-wrap items-center gap-2">
               <FileButton
                 icon={<Upload />}
                 loading={doImport.isPending}
                 accept=".json,application/json"
-                onPick={(f) => void handleImportFile(f)}
+                onPick={(file) => {
+                  if (file && !doImport.isPending) doImport.mutate(file)
+                }}
               >
                 {T.import}
               </FileButton>
@@ -331,11 +214,10 @@ function EnvironmentTemplates({ env }: { env: string }) {
                 {T.add}
               </Button>
             </div>
-          ) : undefined,
+          ),
         }}
-        id="apps.templates"
         notice={
-          canWrite && doImport.error ? (
+          !!doImport.error && (
             <Notice
               type="error"
               action={
@@ -346,20 +228,20 @@ function EnvironmentTemplates({ env }: { env: string }) {
             >
               {parameterError(doImport.error)}
             </Notice>
-          ) : undefined
+          )
         }
-        selectionKey={JSON.stringify([list.q, list.page, list.pageSize, canExport])}
-        {...pagination}
-        env={env}
-        allowed={canExport}
-        columns={tplCols}
-        data={templates.data?.items}
+        columns={columns}
+        data={query.data?.items}
         rowKey={(r) => r.id}
-        query={templates.query}
+        query={query}
+        page={page}
+        pageSize={pageSize}
+        total={query.data?.total}
+        onPageChange={list.setPage}
         noMatch={list.filtered && { title: T.noMatch, onClear: list.reset }}
         empty={{ title: T.empty, description: T.emptyDesc }}
       />
-      {canExport && exportTarget && templates.data?.items.includes(exportTarget) && (
+      {exportTarget && (
         <TemplateExportDialog
           key={exportTarget.id}
           env={env}
@@ -368,21 +250,22 @@ function EnvironmentTemplates({ env }: { env: string }) {
         />
       )}
       <FormModal
-        open={canWrite && saveAsTarget !== null}
+        open={canWrite && !!saveAsTarget}
         title={saveAsTarget ? T.saveAsTitle(saveAsTarget.name) : ''}
         submitText={T.saveAs}
         submitting={doSaveAs.isPending}
+        dirty={saveAsDirty}
         error={parameterError(doSaveAs.error)}
-        onClose={() => setSaveAsTarget(null)}
-        onSubmit={() => {
-          if (canWrite && saveAsTarget) saveAsForm.submit()
-        }}
+        onClose={() => setSaveAsTarget(undefined)}
+        onSubmit={() => saveAsForm.submit()}
       >
         <Form
           form={saveAsForm}
           disabled={doSaveAs.isPending}
-          onFinish={(v) => {
-            if (!doSaveAs.isPending) doSaveAs.mutate(v)
+          onValuesChange={() => setSaveAsDirty(true)}
+          onFinish={(fields) => {
+            if (saveAsTarget && !doSaveAs.isPending)
+              doSaveAs.mutate({ source: saveAsTarget, fields })
           }}
         >
           <Form.Item
@@ -392,7 +275,7 @@ function EnvironmentTemplates({ env }: { env: string }) {
               { required: true, whitespace: true },
               {
                 validator: (_, v?: string) =>
-                  v?.trim() === saveAsTarget?.name.trim()
+                  v?.trim() === saveAsTarget?.name
                     ? Promise.reject(new Error(V.nameRequired))
                     : Promise.resolve(),
               },

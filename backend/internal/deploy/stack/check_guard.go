@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -77,8 +76,7 @@ func (s CheckScope) Authorize(ctx context.Context, tx *sql.Tx, write bool) error
 	return nil
 }
 
-// Reuse the server-selected ID for legacy name/digest selectors only if
-// unambiguous. The check runner gets no command-specific implicit variables.
+// script reads the registration a check runs and pins its type and digest.
 func (b *OpsBinding) script(ctx context.Context, tx *sql.Tx, c *observe.CheckConfig) (string, error) {
 	d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: b.Actor, EnvID: b.Env, Permission: perm.PermOpsRecordRead, ScopeType: perm.ScopeEnvironment})
 	if err != nil {
@@ -88,43 +86,29 @@ func (b *OpsBinding) script(ctx context.Context, tx *sql.Tx, c *observe.CheckCon
 		return "", ErrCheckDenied
 	}
 	var name, kind, user, digest string
-	var rules []byte
 	var rev int64
-	var ok bool
+	var raw []byte
+	var intact bool
 	err = tx.QueryRowContext(ctx, `SELECT script_name,type,coalesce(execute_user,''),lower(sha256),registry_revision,param_rules,
-	script_status='approved' AND content ~ '[^[:space:]]' AND lower(sha256)=encode(sha256(convert_to(content,'UTF8')),'hex')
-	FROM ops_scripts WHERE appid=$1 AND id=$2 FOR SHARE`, b.App, c.ScriptID).Scan(&name, &kind, &user, &digest, &rev, &rules, &ok)
+        script_status='approved' AND content ~ '[^[:space:]]' AND lower(sha256)=encode(sha256(convert_to(content,'UTF8')),'hex')
+        FROM ops_scripts WHERE appid=$1 AND id=$2 FOR SHARE`, b.App, c.ScriptID).Scan(&name, &kind, &user, &digest, &rev, &raw, &intact)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrCheckConfig
 	}
 	if err != nil {
 		return "", err
 	}
-	if !ok || rev < 1 || c.ScriptDigest != "" && !strings.EqualFold(c.ScriptDigest, digest) ||
-		user != "" && user != c.ExecuteUser ||
-		c.ScriptType != "" && agentproto.CanonicalScriptType(c.ScriptType) != agentproto.CanonicalScriptType(kind) {
+	var rules map[string]string
+	if !intact || rev < 1 || user != "" && user != c.ExecuteUser || json.Unmarshal(raw, &rules) != nil ||
+		len(ScriptParamProblems(rules, c.ScriptArgs, false)) > 0 {
 		return "", ErrCheckConfig
-	}
-	var params map[string]string
-	if json.Unmarshal(rules, &params) != nil || params == nil || len(params) > 64 || len(c.ScriptArgs) != len(params) {
-		return "", ErrCheckConfig
-	}
-	for key, expr := range params {
-		v, ok := c.ScriptArgs[key]
-		if !ok || !validCheckKey(key) || len(expr) == 0 || len(expr) > 256 || len(v) > 2048 || strings.ContainsRune(v, 0) {
-			return "", ErrCheckConfig
-		}
-		re, e := regexp.Compile("^(?:" + expr + ")$")
-		if e != nil || !re.MatchString(v) {
-			return "", ErrCheckConfig
-		}
 	}
 	c.ScriptType, c.ScriptDigest = kind, digest
 	if !(agentproto.ServiceCheckWork{CheckType: "script", ScriptType: kind, ScriptUser: c.ExecuteUser, ScriptDigest: digest, ScriptArgs: c.ScriptArgs, ExpectExitCode: c.ExpectExitCode}).Valid() {
 		return "", ErrCheckConfig
 	}
-	raw, _ := json.Marshal([]any{c.ScriptID, name, user, kind, digest, rev, params})
-	return store.TokenDigest(string(raw)), nil
+	stamp, _ := json.Marshal([]any{c.ScriptID, name, user, kind, digest, rev, rules})
+	return store.TokenDigest(string(stamp)), nil
 }
 
 func (b *OpsBinding) prepare(ctx context.Context, tx *sql.Tx) (string, error) {
@@ -159,7 +143,7 @@ func (b *OpsBinding) prepare(ctx context.Context, tx *sql.Tx) (string, error) {
 		}
 		cfg.TargetHosts = slices.Clone(ids)
 		def := checkDefinition(*chk)
-		if observe.NormalizeAndValidateCheck(&def, false) != nil || observe.IsPendingConfig(def) {
+		if observe.ValidateCheck(&def, false).Any() {
 			return "", ErrCheckConfig
 		}
 		if chk.CheckType == "script" {

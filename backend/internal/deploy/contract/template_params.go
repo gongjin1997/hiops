@@ -25,8 +25,7 @@ type TemplateParam struct {
 	Required     bool   `json:"required,omitempty" label:"是否必填"`
 	Sensitive    bool   `json:"sensitive,omitempty" label:"是否敏感"`
 
-	inputDefault any
-	invalid      []string
+	invalid []string
 }
 
 const (
@@ -34,16 +33,6 @@ const (
 	maxTemplateParamTextLen = 2000
 )
 
-// HasDefault reports whether this parameter declares an explicit default value.
-// For boolean parameters, explicit "false" returns true while omitted/empty returns false.
-func (p TemplateParam) HasDefault() bool {
-	if p.Type == ParamTypeBool {
-		return strings.TrimSpace(p.DefaultValue) != ""
-	}
-	return p.DefaultValue != ""
-}
-
-// 参数错误统一定位到 parameters[i].字段，保留显式 false 和未提供的区别。
 func (p *TemplateParam) UnmarshalJSON(data []byte) error {
 	var out TemplateParam
 	fields, dup, ok := httpx.JSONMembers(data)
@@ -66,9 +55,9 @@ func (p *TemplateParam) UnmarshalJSON(data []byte) error {
 		case "type":
 			dst = &out.Type
 		case "defaultValue":
-			dst = &out.inputDefault
+			dst = &out.DefaultValue
 		}
-		if dst == nil || dup[name] || (name != "defaultValue" && httpx.JSONNull(raw)) || json.Unmarshal(raw, dst) != nil {
+		if dst == nil || dup[name] || httpx.JSONNull(raw) || json.Unmarshal(raw, dst) != nil {
 			out.invalid = append(out.invalid, "."+name)
 		}
 	}
@@ -76,10 +65,7 @@ func (p *TemplateParam) UnmarshalJSON(data []byte) error {
 	if len(out.invalid) > 0 {
 		slices.Sort(out.invalid)
 		out.Sensitive = true
-		out.inputDefault = nil
-	} else if value, ok := out.inputDefault.(string); ok {
-		out.DefaultValue = value
-		out.inputDefault = nil
+		out.DefaultValue = ""
 	}
 	*p = out
 	return nil
@@ -88,9 +74,6 @@ func (p *TemplateParam) UnmarshalJSON(data []byte) error {
 // ValidateAndNormalizeTemplateParams validates and normalizes template parameters
 // for create/update/import endpoints, reporting field-located errors under parameters[i].*.
 func ValidateAndNormalizeTemplateParams(params []TemplateParam) ([]TemplateParam, []httpx.FieldError) {
-	if len(params) == 0 {
-		return []TemplateParam{}, nil
-	}
 	var fields httpx.FieldErrors
 	out := make([]TemplateParam, 0, len(params))
 	seen := make(map[string]bool, len(params))
@@ -124,11 +107,7 @@ func ValidateAndNormalizeTemplateParams(params []TemplateParam) ([]TemplateParam
 			fields.Add(prefix+".description", fmt.Sprintf("模板参数说明长度不能超过 %d 个字符", maxTemplateParamTextLen))
 		}
 		normParam := TemplateParam{Key: key, Label: label, Type: p.Type, Description: desc, Required: p.Required, Sensitive: p.Sensitive}
-		value := p.inputDefault
-		if value == nil {
-			value = p.DefaultValue
-		}
-		formatted, problem := parameterValue(p.Type, value)
+		formatted, problem := parameterValue(p.Type, p.DefaultValue)
 		switch p.Type {
 		case ParamTypeBool, ParamTypeString, ParamTypeHost:
 			if problem != "" {
@@ -181,12 +160,7 @@ func parameterValue(kind string, value any) (string, string) {
 }
 
 func hasInvalidParamKeyRune(s string) bool {
-	for _, r := range s {
-		if unicode.IsSpace(r) || unicode.IsControl(r) {
-			return true
-		}
-	}
-	return false
+	return strings.IndexFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0
 }
 
 // ResolveStackParameters resolves only the parameters declared by this template or group.
@@ -223,9 +197,6 @@ func ResolveStackParameters(fields *httpx.FieldErrors, defs []TemplateParam, raw
 		if !declared[key] {
 			fields.Add("parameters."+key, "未声明此参数，请核对名称或刷新模板版本")
 		}
-	}
-	if len(resolved) == 0 {
-		return nil
 	}
 	return resolved
 }

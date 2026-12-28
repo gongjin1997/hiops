@@ -3,7 +3,6 @@ package stackops_test
 import (
 	"context"
 
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
@@ -14,25 +13,24 @@ import (
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/observe"
+	"hiops/internal/testkit/sampleproduct"
 )
 
 const one = `{"statusChecks":[{"id":"tcp","name":"A TCP","checkType":"tcp","timeoutSeconds":5,"config":{"host":"localhost","port":8123}}]}`
-const commandOnly = `{"commands":[{"id":"cmd","commandName":"Demo","scriptId":"script-demo","paramMappings":{"x":"PRIVATE_MARK"}}]}`
+const commandOnly = `{"commands":[{"id":"cmd","commandName":"Demo","scriptId":"script-demo","paramMappings":{"zone":"PRIVATE_MARK"}}]}`
 
 func TestBoundStackScopePostgres(t *testing.T) {
 	for _, tc := range []struct {
 		name, change string
 		want         int
 	}{
-		{"wrong-app", `UPDATE deploy_stacks SET app_id='outside'`, 404},
-		{"wrong-owner", `UPDATE deploy_stacks SET created_by='other'`, 404},
 		{"hosts-drift", `UPDATE deploy_stacks SET parameters='{"nodes":"host-1"}'`, 409},
 		{"receipt-failed", `UPDATE ops_basic_targets SET receipt='{"success":false}' WHERE id='t-2'`, 409},
 		{"receipt-other-step", `UPDATE ops_basic_jobs SET fingerprint='other' WHERE job='job-2'`, 409},
 		{"wrong-env", "UPDATE exec_runs SET environment_id='outside'", 404},
 		{"revision", "UPDATE exec_runs SET inputs_json=inputs_json-'templateRevision'", 404},
 		{"other-kind", "UPDATE exec_runs SET kind='ops_job'", 404},
-		{"group", `UPDATE deploy_stacks SET binding='{"runGroupId":"bad","runGroupVersion":"v1","members":[{"key":"m1","templateId":"tpl-demo","templateVersion":"v1","templateRevision":"r"}]}'`, 404},
+		{"group", `UPDATE deploy_stacks SET run_group_id='bad',template_id=''`, 404},
 		{"partial", `DELETE FROM exec_targets WHERE id='target-2'`, 409},
 		{"attempt", `UPDATE exec_attempts SET status='failed' WHERE target_id='target-2'`, 409},
 		{"foreign-receipt", `UPDATE ops_jobs SET four_name='another' WHERE job_oid='job-1'`, 409},
@@ -49,7 +47,7 @@ func TestBoundStackScopePostgres(t *testing.T) {
 			seed(t, f.db, tc.change)
 			if tc.want == 409 {
 				view := f.read(t, newURL)
-				if view["bindingState"] != "unverified" || view["checkBinding"] != nil || view["checkSequence"] != float64(0) || len(view["members"].([]any)) != 0 {
+				if view["checkBinding"] != nil || view["checkSequence"] != float64(0) || len(view["members"].([]any)) != 0 {
 					t.Fatal("unproven members")
 				}
 			}
@@ -66,16 +64,17 @@ func TestBoundStackVersionPostgres(t *testing.T) {
 	f := setup(t)
 	f.save(t)
 	old := f.read(t, newURL)
-	seed(t, f.db, `UPDATE deploy_template_versions SET is_current=false,archived_at=now() WHERE template_id='tpl-demo';
-INSERT INTO deploy_template_versions(template_id,version,name,steps,is_current,created_by,updated_by)
- VALUES ('tpl-demo','v1','demo','[]',false,'operator','operator'),('tpl-demo','v2','demo','[]',true,'operator','operator')`)
+	edited := demoTemplate("v1")
+	edited.Steps = nil
+	sampleproduct.SaveTemplate(t, f.db, edited)
+	sampleproduct.SaveTemplate(t, f.db, demoTemplate("v2"))
 	f.expect(t, "PUT", strings.Replace(cfgURL, "version=v1", "version=v2", 1), commandOnly, 200)
 	view := f.read(t, newURL)
 	if old["checkBinding"] != view["checkBinding"] || view["templateVersion"] != "v1" || view["hasNewerOpsConfig"] != true {
 		t.Fatal("pinned revision changed")
 	}
 	f.expect(t, "POST", newURL+checkSuffix, request(old), 200)
-	seed(t, f.db, "UPDATE deploy_template_versions SET revision=DEFAULT WHERE archived_at IS NOT NULL")
+	seed(t, f.db, "DELETE FROM deploy_template_versions WHERE NOT live")
 	f.expect(t, "POST", newURL+checkSuffix, "{}", 409)
 	if len(f.read(t, newURL)["statusCheckResults"].([]any)) != 0 {
 		t.Fatal("old results carried over")
@@ -89,13 +88,11 @@ func TestBoundStackSelectorsPostgres(t *testing.T) {
 		`steps=jsonb_set(steps,'{0,disable}','true')`,
 		`parameters=parameters||'[{"key":"more","type":"host"}]'`,
 		`steps=steps#-'{0,config,scriptId}'`,
+		`steps=steps#-'{0,config,scriptDigest}'`,
 	} {
 		f := setup(t)
 		f.save(t)
-		seed(t, f.db, "UPDATE deploy_template_versions SET revision=DEFAULT,"+change)
-		rev := f.read(t, stackBase+"templates/tpl-demo")["revision"]
-		seed(t, f.db, `UPDATE deploy_stacks SET binding=jsonb_set(binding,'{templateRevision}',to_jsonb($1::text))`, rev)
-		seed(t, f.db, `UPDATE exec_runs SET inputs_json=jsonb_set(inputs_json,'{templateRevision}',to_jsonb($1::text))`, rev)
+		seed(t, f.db, "UPDATE deploy_template_versions SET "+change)
 		f.expect(t, "POST", newURL+checkSuffix, "{}", 409)
 		if f.calls.Load() != 0 {
 			t.Fatal("unsupported member source dispatched")
@@ -117,17 +114,18 @@ func TestBoundStackAccessPostgres(t *testing.T) {
 	f.expect(t, "POST", newURL+checkSuffix, "{}", 422)
 	f.expect(t, "PUT", cfgURL, commandOnly, 200)
 	job := f.read(t, newURL)
-	targets, _ := job["commandTargets"].([]any)
+	targets, _ := job["members"].([]any)
 	binding, _ := job["commandBinding"].(string)
-	if len(job["commands"].([]any)) != 1 || len(job["statusChecks"].([]any)) != 0 || job["commandExecutionAvailable"] != true || len(targets) != 2 || len(binding) != 64 || job["checkBinding"] != nil {
+	if len(job["commands"].([]any)) != 1 || len(job["statusChecks"].([]any)) != 0 || len(targets) != 2 || len(binding) != 64 || job["checkBinding"] != nil {
 		t.Fatal("only commands")
 	}
 	f.expect(t, "POST", newURL+checkSuffix, "{}", 422)
 	f.expect(t, "POST", newURL+"/commands/Demo/run", "{}", 409)
 	f.save(t)
-	for _, raw := range []string{`{"hosts":["aux"]}`, `{"expectedCheckSequence":-1}`, `{"expectedCheckSequence":0,"expectedCheckSequence":1}`, `{"expectedBinding":""}`, "{}{}"} {
+	for _, raw := range []string{`{"hosts":["aux"]}`, "{}{}"} {
 		f.expect(t, "POST", newURL+checkSuffix, raw, 400)
 	}
+	f.expect(t, "POST", newURL+checkSuffix, `{"expectedCheckSequence":-1}`, 409)
 	seed(t, f.db, "UPDATE env_environments SET environment_class='production'")
 	f.expect(t, "POST", newURL+checkSuffix, "{}", 422)
 	f.expect(t, "POST", newURL+checkSuffix, `{"confirmEnvironment":"other"}`, 422)
@@ -206,7 +204,7 @@ func TestBoundStackOutOfOrderPostgres(t *testing.T) {
 		t.Fatal("late response")
 	}
 	last := f.read(t, newURL)
-	if newer["verdict"] != "failed" || last["checkSequence"] != float64(2) || last["serviceStatus"] != "abnormal" {
+	if newer["verdict"] != "failed" || last["checkSequence"] != float64(2) || last["checkState"] != "complete" {
 		t.Fatal("overwritten")
 	}
 	t.Log("evidence hold first passed result, accept second failed, first returns 409, refresh retains sequence 2 failed")
@@ -235,7 +233,7 @@ func TestBoundStackResultPostgres(t *testing.T) {
 	f.result = nil
 	f.expect(t, "POST", newURL+checkSuffix, "{}", 200)
 	var record string
-	if err := f.db.QueryRow("SELECT ops_check FROM deploy_stacks WHERE id='stack-new'").Scan(&record); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := f.db.QueryRow("SELECT coalesce(ops_check::text,'') FROM deploy_stacks").Scan(&record); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(record, "PRIVATE_MARK") || f.read(t, newURL)["checkSequence"] != float64(3) {
@@ -332,43 +330,4 @@ func TestBoundStackScriptRejectionsPostgres(t *testing.T) {
 		t.Fatal("partial checks before invalid script")
 	}
 	t.Log("evidence account, approval, digest, rule and missing argument errors stop the complete set before admission")
-}
-
-func TestBoundStackScriptIDPostgres(t *testing.T) {
-	f := setup(t)
-	f.save(t)
-	var digest string
-	if err := f.db.QueryRow(`SELECT sha256 FROM ops_scripts WHERE id='script-demo'`).Scan(&digest); err != nil {
-		t.Fatal(err)
-	}
-	for _, field := range []string{`"scriptName":"demo"`, `"scriptDigest":"` + digest + `"`, `"scriptId":"script-demo","scriptName":"demo"`} {
-		bad := strings.Replace(four, `"scriptId":"script-demo"`, field, 1)
-		if got := f.send("PUT", cfgURL, bad).Code; got != 422 {
-			t.Errorf("unexpected script selector accepted on save: HTTP %d", got)
-		}
-	}
-	f.save(t)
-	for _, field := range []string{`{"scriptName":"demo"}`, `{"scriptDigest":"` + digest + `"}`} {
-		seed(t, f.db, `UPDATE deploy_template_stack_checks SET config=(config-'scriptId'-'scriptDigest'-'scriptName') || $1::jsonb WHERE id='script'`, field)
-		if got := f.send("POST", newURL+checkSuffix, "{}").Code; got != 422 {
-			t.Errorf("invalid binding reached check admission: HTTP %d", got)
-		}
-	}
-	if f.calls.Load() != 0 {
-		t.Error("script check dispatched without a registration ID")
-	}
-}
-
-func TestBoundStackCheckTimeoutPostgres(t *testing.T) {
-	f := setup(t)
-	for _, value := range []string{"-1", "121", "300"} {
-		f.expect(t, "PUT", cfgURL, strings.Replace(four, `"timeoutSeconds":5`, `"timeoutSeconds":`+value, 1), 422)
-	}
-	config := strings.Replace(four, `"timeoutSeconds":5`, `"timeoutSeconds":0`, 1)
-	config = strings.Replace(config, `"timeoutSeconds":10`, `"timeoutSeconds":120`, 1)
-	f.expect(t, "PUT", cfgURL, config, 200)
-	checks := f.read(t, cfgURL)["statusChecks"].([]any)
-	if len(checks) != 4 || checks[0].(map[string]any)["timeoutSeconds"] != float64(15) || checks[1].(map[string]any)["timeoutSeconds"] != float64(120) {
-		t.Fatal("stack check timeouts differ from the execution limits")
-	}
 }

@@ -121,11 +121,7 @@ func (s *Service) prepareAPISpecs(r *http.Request, builder stepContext, fields *
 			continue
 		}
 		e := atStep(fields, st, member, i)
-		if tpl.storedApp == "" || tpl.storedApp != builder.app {
-			e.add("type", "模板不属于当前应用")
-			continue
-		}
-		key := prefix + stepKey(*st, i)
+		key := prefix + st.Key
 		sealed, timeout := s.prepareAPI(r, e, builder, tpl.Parameters, key)
 		for j := range specs {
 			if specs[j].Key == key && specs[j].ExecutorType == execution.APICallType {
@@ -147,21 +143,6 @@ func includesAPI(templates []TemplateRecord) bool {
 		}
 	}
 	return false
-}
-
-func (st *TemplateStep) checkAPIWire(raw []byte) {
-	if st.Type != execution.APICallType {
-		return
-	}
-	if !apicall.UnambiguousJSON(raw) || len(st.inputErrors) > 0 {
-		st.inputErrors = []httpx.FieldError{{Field: "config", Message: "接口步骤存在重复、混合或不支持的属性"}}
-	}
-	for k := range st.Config {
-		if strings.TrimSpace(k) != k {
-			st.issue("config", "接口参数名无效")
-			break
-		}
-	}
 }
 
 // A cache miss may resolve the same POST to entirely different steps.
@@ -204,11 +185,6 @@ func (c stepContext) stackParameters() map[string]string {
 		mark(k)
 	}
 	for _, def := range c.definitions {
-		if def.Sensitive {
-			mark(def.Key)
-		}
-	}
-	for _, def := range c.groupDefs {
 		if def.Sensitive {
 			mark(def.Key)
 		}

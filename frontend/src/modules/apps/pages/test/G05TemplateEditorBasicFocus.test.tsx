@@ -7,7 +7,7 @@ import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { Component as AppsRoutes } from '../../routes'
-import { FormNavigation } from '@/kit'
+import { ConfirmProvider } from '@/kit'
 
 const PERMS = ['deploy.template:read', 'deploy.template:write']
 
@@ -70,6 +70,7 @@ describe('P5-24 G05 应用部署 TemplateEditorPage 基础字段 422 回跳聚�
                 label: '等待',
                 category: 'basic',
                 available: true,
+                deprecated: false,
                 requires: [],
               },
             ],
@@ -81,22 +82,15 @@ describe('P5-24 G05 应用部署 TemplateEditorPage 基础字段 422 回跳聚�
     )
 
     const router = createMemoryRouter(
-      [
-        {
-          path: '/console/env/:env/apps/*',
-          element: (
-            <FormNavigation>
-              <AppsRoutes />
-            </FormNavigation>
-          ),
-        },
-      ],
+      [{ path: '/console/env/:env/apps/*', element: <AppsRoutes /> }],
       { initialEntries: ['/console/env/lab/apps/templates/new'] },
     )
     render(
       <TestShell>
         <QueryClientProvider client={client}>
-          <RouterProvider router={router} />
+          <ConfirmProvider>
+            <RouterProvider router={router} />
+          </ConfirmProvider>
         </QueryClientProvider>
       </TestShell>,
     )
@@ -166,6 +160,7 @@ describe('P5-24 G05 应用部署 TemplateEditorPage 基础字段 422 回跳聚�
                 displayName: '延时等待',
                 category: 'control',
                 available: true,
+                deprecated: false,
                 requires: [],
                 inputFields: [{ key: 'seconds', type: 'integer', required: false }],
               },
@@ -177,6 +172,7 @@ describe('P5-24 G05 应用部署 TemplateEditorPage 基础字段 422 回跳聚�
                 available: false,
                 unavailableReason: '本环境还没有在线的 hiops-agent',
                 fixPath: '/console/env/lab/assets/nodes',
+                deprecated: false,
                 requires: ['host_channel', 'registered_script'],
                 inputFields: [
                   { key: 'scriptId', type: 'string', choice: 'source', required: false },
@@ -192,6 +188,7 @@ describe('P5-24 G05 应用部署 TemplateEditorPage 基础字段 422 回跳聚�
                 available: false,
                 unavailableReason: '本环境还没有在线的 hiops-agent',
                 fixPath: '/console/env/lab/assets/nodes',
+                deprecated: false,
                 requires: ['host_channel'],
                 inputFields: [
                   { key: 'repositoryFileId', type: 'string', choice: 'source', required: false },
@@ -210,14 +207,7 @@ describe('P5-24 G05 应用部署 TemplateEditorPage 基础字段 422 回跳聚�
 
     const router = createMemoryRouter(
       [
-        {
-          path: '/console/env/:env/apps/*',
-          element: (
-            <FormNavigation>
-              <AppsRoutes />
-            </FormNavigation>
-          ),
-        },
+        { path: '/console/env/:env/apps/*', element: <AppsRoutes /> },
         { path: '/console/env/:env/assets/nodes', element: <div>执行节点配置页</div> },
       ],
       { initialEntries: ['/console/env/lab/apps/templates/new'] },
@@ -225,7 +215,9 @@ describe('P5-24 G05 应用部署 TemplateEditorPage 基础字段 422 回跳聚�
     render(
       <TestShell>
         <QueryClientProvider client={client}>
-          <RouterProvider router={router} />
+          <ConfirmProvider>
+            <RouterProvider router={router} />
+          </ConfirmProvider>
         </QueryClientProvider>
       </TestShell>,
     )

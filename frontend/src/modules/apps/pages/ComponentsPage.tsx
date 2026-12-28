@@ -1,16 +1,17 @@
 // 组件模板（页面设计「组件模板」）。维护组件与将它展开到模板是两项独立权限。
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
 import { Plus } from 'lucide-react'
 import { saveFile } from '@/lib/download'
-import type { ComponentSummary } from '@/api/schema'
+import type { ComponentArchive, ComponentRecord } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
 import { formatActorName } from '@/lib/format'
-import { useListState } from '@/lib/list'
+import { useLastPage, useListState } from '@/lib/list'
 import { errorText, useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
+import { readArchive } from '../exportFile'
 import { appsKeys, deleteComponent, exportComponent, importComponent, useComponents } from '../api'
 import { ComponentDetails, ComponentEditor } from '../sections/ComponentEditor'
 import { ComponentPicker } from '../sections/ComponentPicker'
@@ -48,31 +49,26 @@ function Components({ env }: { env: string }) {
   const [importing, setImporting] = useState(false)
   const [exporting, setExporting] = useState(false)
   const query = useComponents(env, { q: list.q, page: list.page, pageSize: list.pageSize })
-  const del = useAction((row: ComponentSummary) => deleteComponent(env, row), {
+  useLastPage(list, query.data?.total)
+  const del = useAction((row: ComponentRecord) => deleteComponent(env, row), {
     invalidate: [appsKeys.components(env)],
     success: C.removed,
     errorToast: false,
   })
-  const download = useAction(async (row: ComponentSummary) => {
-    saveFile(await exportComponent(env, row), `${row.code}-v${row.revision}.json`)
+  const download = useAction(async (row: ComponentRecord) => {
+    saveFile(await exportComponent(env, row.id), `${row.code || row.name}-v${row.revision}.json`)
   })
-
-  useEffect(() => {
-    if (query.data && !query.isFetching && list.page > 1 && !query.data.items.length) {
-      list.setPage(Math.max(1, Math.ceil(query.data.total / list.pageSize)))
-    }
-  }, [list, query.data, query.isFetching])
 
   if (editor && canWrite)
     return <ComponentEditor env={env} {...editor} close={() => setEditor(undefined)} />
 
-  const cols: Column<ComponentSummary>[] = [
+  const cols: Column<ComponentRecord>[] = [
     {
       key: 'name',
       title: C.name,
       render: (_, r) => <NameLink onClick={() => setView(r.id)}>{r.name}</NameLink>,
     },
-    { key: 'code', title: C.code, width: 144, render: (_, r) => <Mono>{r.code}</Mono> },
+    { key: 'code', title: C.code, width: 144, render: (_, r) => <Mono>{r.code || T.empty}</Mono> },
     {
       key: 'revision',
       title: msg.apps.editor.version,
@@ -80,13 +76,7 @@ function Components({ env }: { env: string }) {
       defaultHidden: true,
       render: (_, r) => C.revision(r.revision),
     },
-    {
-      key: 'steps',
-      title: C.cols.steps,
-      width: 80,
-      align: 'right',
-      render: (_, r) => r.stepNames.length,
-    },
+    { key: 'steps', title: C.cols.steps, width: 80, align: 'right', render: (_, r) => r.stepCount },
     { key: 'category', title: C.category, width: 108, render: (_, r) => r.category || T.empty },
     {
       key: 'state',
@@ -142,7 +132,7 @@ function Components({ env }: { env: string }) {
 
   return (
     <>
-      <DataTable<ComponentSummary>
+      <DataTable<ComponentRecord>
         id="apps.components"
         columns={cols}
         data={query.error ? undefined : query.data?.items}
@@ -197,9 +187,10 @@ function Components({ env }: { env: string }) {
 function ImportDialog({ env, close }: { env: string; close: () => void }) {
   const [file, setFile] = useState<File>()
   const upload = useAction(
-    () => {
-      if (!file || !file.size || file.size > 8 << 20) throw new Error(C.invalidFile)
-      return importComponent(env, file)
+    async () => {
+      if (!file) throw new Error(C.invalidFile)
+      const { component } = await readArchive<ComponentArchive>(file, 'component', C.invalidFile)
+      return importComponent(env, { formatVersion: 1, component })
     },
     {
       errorToast: false,

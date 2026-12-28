@@ -592,6 +592,11 @@ export interface CheckDefinition {
   updatedBy?: string;
 }
 
+export interface CheckMember {
+  hostName: string;
+  memberId: string;
+}
+
 export interface CheckSpec {
   execution: string;
   expectedCode?: number;
@@ -656,11 +661,6 @@ export interface CommandResult {
   status: string;
 }
 
-export interface CommandTarget {
-  hostName: string;
-  memberId: string;
-}
-
 export interface ComponentArchive {
   component: ComponentInput;
   formatVersion: number;
@@ -680,7 +680,7 @@ export interface ComponentInput {
 }
 
 export interface ComponentList {
-  items: ComponentSummary[];
+  items: ComponentRecord[];
   page: number;
   pageSize: number;
   total: number;
@@ -701,20 +701,8 @@ export interface ComponentRecord {
   id: string;
   name: string;
   revision: number;
+  stepCount: number;
   steps: TemplateStep[];
-  updatedAt: string;
-  updatedBy: string;
-}
-
-export interface ComponentSummary {
-  category?: string;
-  code: string;
-  description?: string;
-  disabled: boolean;
-  id: string;
-  name: string;
-  revision: number;
-  stepNames: string[];
   updatedAt: string;
   updatedBy: string;
 }
@@ -792,8 +780,6 @@ export interface ConfigDictionaryUpdateRequest {
 
 export interface ConfigItemCandidateItem {
   description: string;
-  disabled: boolean;
-  disabledReason: string;
   id: string;
   key: string;
   labelId: string;
@@ -880,8 +866,6 @@ export interface ConfigItemWriteResponse {
 
 export interface ConfigLabelCandidateItem {
   description: string;
-  disabled: boolean;
-  disabledReason: string;
   id: string;
   name: string;
 }
@@ -1113,7 +1097,7 @@ export interface DeployRunGroupCreateRequest {
 export interface DeployRunGroupExecuteRequest {
   confirmEnvironment?: string;
   name?: string;
-  parameters?: Record<string, Record<string, unknown>>;
+  parameters?: Record<string, unknown>;
   serviceName?: string;
   version?: string;
 }
@@ -1141,20 +1125,6 @@ export interface DeployRunGroupVersionCreateRequest {
   version: string;
 }
 
-export interface DeployStack {
-  createdAt?: string;
-  executionRunId?: string;
-  id?: string;
-  members?: Record<string, unknown>[];
-  name?: string;
-  sourceVersionId?: string;
-  status?: string;
-  templateId?: string;
-  templateName?: string;
-  templateRevision?: string;
-  templateVersion?: string;
-}
-
 export interface DeployStackActionRequest {
   confirmEnvironment?: string;
   rationale?: string;
@@ -1176,21 +1146,20 @@ export interface DeployStackCreateRequest {
 
 export interface DeployStackOpsCommandRunRequest {
   confirmEnvironment?: string;
-  expectedBinding?: string;
+  expectedBinding: string;
 }
 
 export interface DeployStackOpsCommandRunResponse {
-  commandBinding?: string;
+  commandBinding: string;
   commandName: string;
   jobId: string;
-  receipts?: StackCommandReceipt[];
+  receipts: StackCommandReceipt[];
   stackId: string;
 }
 
 export interface DeployStackOpsSaveRequest {
-  commands?: StackOpsCommand[];
-  statusChecks?: StackOpsCheck[];
-  templateVersion?: string;
+  commands: StackOpsCommand[];
+  statusChecks: StackOpsCheck[];
 }
 
 export interface DeployStackOpsStatusCheckRequest {
@@ -1199,16 +1168,21 @@ export interface DeployStackOpsStatusCheckRequest {
   expectedCheckSequence?: number;
 }
 
-export interface DeployTemplate {
+export interface DeployStepType {
+  available: boolean;
+  category: string;
   description?: string;
-  id?: string;
-  name?: string;
-  parameters?: TemplateParam[];
-  readOnly?: boolean;
-  revision?: string;
-  sourceVersionId?: string;
-  updatedAt?: string;
-  version?: string;
+  displayName: string;
+  fixPath?: string;
+  inputFields?: StepInputField[];
+  requires?: string[];
+  targetsHosts: boolean;
+  type: string;
+  unavailableReason?: string;
+}
+
+export interface DeployStepTypeList {
+  items: DeployStepType[];
 }
 
 export interface DeployTemplateCreateRequest {
@@ -1221,7 +1195,7 @@ export interface DeployTemplateCreateRequest {
 
 export interface DeployTemplateImportRequest {
   formatVersion: number;
-  template: TemplateRecord;
+  template: DeployTemplateCreateRequest;
 }
 
 export interface DeployTemplateList {
@@ -1238,15 +1212,14 @@ export interface DeployTemplateListItem {
   description?: string;
   id: string;
   name: string;
-  parameters?: TemplateParam[];
+  parameters: TemplateParam[];
   readOnly: boolean;
-  revision?: string;
+  revision: string;
   sourceVersionId?: string;
   steps: TemplateStep[];
-  updatedAt?: string;
+  updatedAt: string;
   updatedByName?: string;
   version: string;
-  visibilityScope?: "environment";
 }
 
 export interface DeployTemplateSaveAsRequest {
@@ -1369,6 +1342,15 @@ export interface EnvRetentionSettingsInput {
   executionLogDays?: number;
   gatewayCallDays?: number;
   webhookDeliveryDays?: number;
+}
+
+export interface EnvServiceManifestSummary {
+  activeRevision?: ManifestRevision;
+  lastRenderDigest?: string;
+  latestPending?: ManifestRevision;
+  pendingCount: number;
+  serviceName: string;
+  totalRevisions: number;
 }
 
 export interface EnvSessionSelectRequest {
@@ -1584,6 +1566,14 @@ export interface FailureSummary {
   state: string;
   taskId: number;
   updatedAt: string;
+}
+
+export interface Field {
+  fields?: Field[];
+  key: string;
+  required: boolean;
+  type: string;
+  unavailableReason?: string;
 }
 
 export interface FieldError {
@@ -2257,8 +2247,16 @@ export interface ManifestRevision {
   sourceKind: string;
   sourceVersion?: string;
   sourceVersionId?: string;
-  status: string;
+  status: "active" | "pending" | "superseded" | "ignored";
   summary?: string;
+}
+
+export interface ManifestRevisionList {
+  items: ManifestRevision[];
+}
+
+export interface ManifestServiceList {
+  items: EnvServiceManifestSummary[];
 }
 
 export interface MasterDataItem {
@@ -2332,6 +2330,16 @@ export interface MeResponse {
   platformPermissions?: string[];
   security: PasswordStatus;
   user: HttpxActor;
+}
+
+export interface MemberResult {
+  checkId: string;
+  checkName: string;
+  checkType: string;
+  checkedAt?: string;
+  memberId: string;
+  targetHost: string;
+  verdict: "passed" | "failed" | "timeout" | "unknown";
 }
 
 export interface NamedDiffItem {
@@ -3387,7 +3395,6 @@ export interface Run {
 export interface RunGroupMember {
   dependsOn?: string[];
   key?: string;
-  name?: string;
   templateId: string;
   templateVersion?: string;
 }
@@ -3397,15 +3404,21 @@ export interface RunGroupRecord {
   id: string;
   members: RunGroupMember[];
   name: string;
-  revision?: string;
-  updatedAt?: string;
+  revision: string;
+  updatedAt: string;
   updatedBy?: string;
+  version: string;
+}
+
+export interface RunGroupReference {
+  id: string;
+  name: string;
   version?: string;
 }
 
 export interface RunGroupVersionList {
   currentVersion: string;
-  items?: RunGroupVersionRow[];
+  items: RunGroupVersionRow[];
   revision: string;
   runGroupId: string;
 }
@@ -3587,6 +3600,10 @@ export interface ScriptEntry {
   service: string;
   sha256: string;
   type: string;
+}
+
+export interface ScriptList {
+  items: ScriptRecord[];
 }
 
 export interface ScriptNodeConfirmation {
@@ -3883,14 +3900,22 @@ export interface SoftwareFileCandidates {
   nextCursor?: string;
 }
 
+export interface StackCheckRun {
+  checkSequence: number;
+  checkState: "complete" | "unknown";
+  results: MemberResult[];
+  stackId: string;
+  verdict: string;
+}
+
 export interface StackCommandJob {
   commandId: string;
   commandName: string;
   finishedAt?: string;
   jobId: string;
   stackId: string;
-  status: string;
-  targets?: StackCommandJobTarget[];
+  status: "queued" | "running" | "success" | "fail" | "canceled" | "timeout" | "unknown";
+  targets: StackCommandJobTarget[];
   templateId: string;
   templateVersion: string;
 }
@@ -3908,23 +3933,24 @@ export interface StackCommandJobTarget {
 export interface StackCommandReceipt {
   hostName: string;
   jobId: string;
-  memberId?: string;
+  memberId: string;
   status: string;
   targetId: string;
 }
 
 export interface StackListItem {
   canRetry: boolean;
-  createdAt?: string;
+  createdAt: string;
   createdBy?: string;
   executionRunId: string;
   id: string;
-  members?: StackMember[];
+  memberCount: number;
   name: string;
   runGroupId?: string;
+  runGroupName?: string;
   runGroupVersion?: string;
   serviceName?: string;
-  sourceVersionId?: string;
+  startedAt?: string;
   status: string;
   templateId?: string;
   templateName?: string;
@@ -3946,8 +3972,6 @@ export interface StackOpsCheck {
   config?: CheckConfig;
   id?: string;
   name: string;
-  templateId?: string;
-  templateVersion?: string;
   timeoutSeconds?: number;
   updatedAt?: string;
 }
@@ -3960,10 +3984,46 @@ export interface StackOpsCommand {
   scriptId: string;
   scriptName?: string;
   scriptStatus?: string;
-  templateId?: string;
-  templateVersion?: string;
   timeoutSeconds?: number;
   updatedAt?: string;
+}
+
+export interface StackOpsConfig {
+  commands: StackOpsCommand[];
+  hasNewerOpsConfig?: boolean;
+  statusChecks: StackOpsCheck[];
+  templateId: string;
+  templateVersion: string;
+}
+
+export interface StackOpsView {
+  checkBinding?: string;
+  checkSequence: number;
+  checkState: "none" | "running" | "complete" | "unknown";
+  commandBinding?: string;
+  commands: StackOpsViewCommand[];
+  hasNewerOpsConfig: boolean;
+  lastStatusCheckAt?: string;
+  members: CheckMember[];
+  stackId: string;
+  statusCheckResults: MemberResult[];
+  statusChecks: StackOpsViewCheck[];
+  templateId: string;
+  templateVersion: string;
+  unavailableReason?: string;
+}
+
+export interface StackOpsViewCheck {
+  checkType: "http" | "tcp" | "process" | "script";
+  id: string;
+  name: string;
+  timeoutSeconds: number;
+}
+
+export interface StackOpsViewCommand {
+  commandName: string;
+  id: string;
+  scriptStatus: string;
 }
 
 export interface StackPage {
@@ -3997,7 +4057,8 @@ export interface StackParameterPreviewRequest {
 }
 
 export interface StackRecord {
-  createdAt?: string;
+  canRetry: boolean;
+  createdAt: string;
   createdBy?: string;
   executionRunId: string;
   id: string;
@@ -4006,9 +4067,11 @@ export interface StackRecord {
   parameters?: Record<string, string>;
   run?: Run;
   runGroupId?: string;
+  runGroupName?: string;
   runGroupVersion?: string;
   serviceName?: string;
   sourceVersionId?: string;
+  startedAt?: string;
   status: string;
   templateId?: string;
   templateName?: string;
@@ -4038,6 +4101,16 @@ export interface Step {
   summary?: Record<string, unknown>;
   targets?: Target[];
   updatedAt: string;
+}
+
+export interface StepInputField {
+  choice?: string;
+  fields?: Field[];
+  key: string;
+  required: boolean;
+  requiredFor?: string[];
+  type: string;
+  unavailableReason?: string;
 }
 
 export interface StepNode {
@@ -4155,15 +4228,15 @@ export interface TemplateParam {
 export interface TemplateRecord {
   createdBy?: string;
   description?: string;
-  id?: string;
+  id: string;
   name: string;
-  parameters?: TemplateParam[];
-  readOnly?: boolean;
-  revision?: string;
+  parameters: TemplateParam[];
+  readOnly: boolean;
+  revision: string;
   sourceVersionId?: string;
   steps: TemplateStep[];
-  updatedAt?: string;
-  version?: string;
+  updatedAt: string;
+  version: string;
 }
 
 export interface TemplateStep {
@@ -4175,6 +4248,27 @@ export interface TemplateStep {
   policy?: StepPolicy;
   sourceComponent?: ComponentOrigin;
   type: string;
+}
+
+export interface TemplateVersionList {
+  currentVersion: string;
+  items: TemplateVersionRow[];
+  revision: string;
+  templateId: string;
+}
+
+export interface TemplateVersionRow {
+  current: boolean;
+  deployCount: number;
+  description: string;
+  readOnly: boolean;
+  revision: string;
+  runGroups: RunGroupReference[];
+  sourceVersionId?: string;
+  stepCount: number;
+  updatedAt: string;
+  updatedBy: string;
+  version: string;
 }
 
 export interface TestAccepted {
@@ -4527,12 +4621,6 @@ export interface fetchedFile {
   version: number;
 }
 
-export interface groupReference {
-  id: string;
-  name: string;
-  version?: string;
-}
-
 export interface nodeInstallation {
   application: string;
   artifactId?: string;
@@ -4549,20 +4637,6 @@ export interface nodeInstallation {
 export interface releasePage {
   items?: ReleaseRecord[];
   next: string;
-}
-
-export interface templateVersionRow {
-  current: boolean;
-  deployCount: number;
-  description: string;
-  readOnly: boolean;
-  revision: string;
-  runGroups?: groupReference[];
-  sourceVersionId?: string;
-  stepCount: number;
-  updatedAt: string;
-  updatedBy: string;
-  version: string;
 }
 
 export interface APIPaths {
@@ -4835,9 +4909,6 @@ export interface APIPaths {
   "/environments/{environment}/deploy/run-groups/{id}/execute": {
     post: { operationId: "executeDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/deploy/run-groups/{id}/graph": {
-    get: { operationId: "getDeployRunGroupGraph"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/environments/{environment}/deploy/run-groups/{id}/versions": {
     get: { operationId: "listDeployRunGroupVersions"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployRunGroupVersion"; scope: "environment"; error: ErrorEnvelope };
@@ -4895,9 +4966,6 @@ export interface APIPaths {
   };
   "/environments/{environment}/deploy/templates/{id}/export": {
     get: { operationId: "exportDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/deploy/templates/{id}/graph": {
-    get: { operationId: "getDeployTemplateGraph"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/deploy/templates/{id}/save-as": {
     post: { operationId: "saveAsDeployTemplate"; scope: "environment"; error: ErrorEnvelope };

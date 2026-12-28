@@ -98,7 +98,6 @@ export function Component() {
           </RequirePerm>
         }
       />
-      <Route path="artifact-rules" element={<Navigate to="../versions" replace />} />
       <Route
         path="service-catalog"
         element={

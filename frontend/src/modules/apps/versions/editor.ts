@@ -1,20 +1,10 @@
-import { hasUnsupportedType } from '../stepInputs'
-import { hostAction } from '../hostOperations/declarations'
-import { changes, forWrite, readHostSteps } from '../hostOperations/accounts'
 import { useEffect, useState } from 'react'
+import { hostAction } from '../hostOperations/declarations'
+import { changes, forWrite } from '../hostOperations/accounts'
 import { useParams, useSearchParams } from '@/lib/router'
-import { useNavigation } from '@/lib/auth'
+import { usePermissions } from '@/lib/auth'
 import { saveAsTemplate as copy, createTemplate, updateTemplate, type DeployTemplate } from '../api'
-import {
-  checkSaved,
-  hasRevision,
-  product,
-  useDetail,
-  useIntent,
-  useVersions,
-  validVersion,
-  type Draft,
-} from './requests'
+import { product, useDetail, useIntent, useVersions, validVersion, type Draft } from './requests'
 import L from './messages.json'
 
 type Snapshot = {
@@ -36,41 +26,28 @@ export function useSelection() {
   return { version: value('version'), revision: value('revision') }
 }
 
-// 编辑器按环境、应用、模板、版本和修订重新挂载。只在初次读取或自身写入成功后接纳并发凭据。
+// 编辑器按环境、模板、版本和修订重新挂载。只在初次读取或自身写入成功后接纳并发凭据。
 export function useTemplate(env: string, id?: string) {
   const { version, revision } = useSelection()
-  const nav = useNavigation(env)
   const list = useVersions(env, id)
   const detail = useDetail(env, id, { version, revision })
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const intent = useIntent()
   const source = snapshot?.source
-  const unsupported = hasUnsupportedType(source?.steps)
   const head = list.data?.items.find((item) => item.current)
   const record = detail.data
   const selected = list.data?.items.find((item) => item.version === record?.version)
-  const authorized =
-    !nav.error &&
-    (!nav.data?.environmentId || nav.data.environmentId === env) &&
-    !!nav.data?.permissions?.includes('deploy.template:write')
+  const authorized = usePermissions(env).has('deploy.template:write')
 
   useEffect(() => {
     if (snapshot || !record || detail.error || detail.isFetching || list.isFetching) return
+    // 看的是固定修订，或版本表与内容读到的是同一份，才能据此保存。
     const verified =
-      !list.error &&
-      list.data &&
-      list.data.templateId === id &&
-      head &&
-      head.version === list.data.currentVersion &&
-      hasRevision(head.revision) &&
-      head.revision === list.data.revision &&
-      hasRevision(record.revision) &&
-      !!selected &&
-      (!!revision || selected.revision === record.revision)
+      !list.error && !!head && !!selected && (!!revision || selected.revision === record.revision)
     setSnapshot({
       source: record,
       expectedRevision: verified ? head.revision : undefined,
-      current: !!verified && selected === head && !revision,
+      current: verified && selected === head && !revision,
       protectedSource: product(record) || product(selected) || product(head),
     })
   }, [
@@ -80,74 +57,41 @@ export function useTemplate(env: string, id?: string) {
     detail.isFetching,
     list.isFetching,
     list.error,
-    list.data,
-    id,
     head,
     selected,
     revision,
   ])
 
   const expectedRevision = snapshot?.expectedRevision
-  const stale =
-    !!expectedRevision &&
-    hasRevision(list.data?.revision) &&
-    expectedRevision !== list.data.revision
-  const canBranch =
-    authorized && !!expectedRevision && !snapshot?.protectedSource && !unsupported && !revision
-  const readOnly = !authorized || !snapshot?.current || snapshot.protectedSource || unsupported
-  const data = source && { ...source, readOnly: !!readOnly }
+  const stale = !!expectedRevision && !!list.data && expectedRevision !== list.data.revision
+  const canBranch = authorized && !!expectedRevision && !snapshot?.protectedSource && !revision
+  const readOnly = !authorized || !snapshot?.current || snapshot.protectedSource
+  const data = source && { ...source, readOnly }
 
-  async function saveTemplate(environment: string, target: string | undefined, draft: Draft) {
-    if (environment !== env || !authorized || hasUnsupportedType(draft.steps))
-      throw new Error(L.unverified)
-    if (!target) {
-      if (id) throw new Error(L.unverified)
+  async function saveTemplate(draft: Draft) {
+    if (!authorized) throw new Error(L.unverified)
+    if (!id) {
       if (!validVersion(draft.version)) throw new Error(L.invalid)
       const saved = await createTemplate(
         env,
         forWrite(draft),
-        intent.key(env, id, draft, changes(draft.steps)),
+        intent.key(env, draft, changes(draft.steps)),
       )
-      if (!saved?.id || saved.id === id) throw new Error(L.invalidResponse)
       intent.reset()
-      return readHostSteps(saved)
+      return saved
     }
-    if (target !== id || readOnly || !expectedRevision || source?.version !== draft.version)
+    if (readOnly || !expectedRevision || source?.version !== draft.version)
       throw new Error(L.unverified)
     const base = draft.steps.some((st) => hostAction(st.type))
       ? { baseVersion: source.version }
       : {}
-    const saved = await updateTemplate(env, id, {
-      ...forWrite(draft),
-      ...base,
-      expectedRevision,
-    })
-    return checkSaved(saved, target, draft.version)
+    return updateTemplate(env, id, { ...forWrite(draft), ...base, expectedRevision })
   }
 
-  async function saveAsTemplate(
-    environment: string,
-    target: string,
-    draft: { name: string; version: string },
-  ) {
-    if (
-      !authorized ||
-      env !== environment ||
-      target !== id ||
-      unsupported ||
-      !source ||
-      !hasRevision(source.revision)
-    )
-      throw new Error(L.unverified)
+  async function saveAsTemplate(draft: { name: string; version: string }) {
+    if (!authorized || !id || !source) throw new Error(L.unverified)
     const selection = { version: source.version, revision: source.revision }
-    const saved = await copy(
-      env,
-      target,
-      draft,
-      selection,
-      intent.key(env, target, draft, selection),
-    )
-    if (!saved?.id || saved.id === id || product(saved)) throw new Error(L.invalidResponse)
+    const saved = await copy(env, id, draft, selection, intent.key(env, id, draft, selection))
     intent.reset()
     return saved
   }
@@ -155,7 +99,6 @@ export function useTemplate(env: string, id?: string) {
   return {
     data,
     list,
-    unsupported,
     canBranch,
     expectedRevision,
     stale,

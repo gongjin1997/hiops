@@ -1,6 +1,6 @@
 import type { TemplateStep } from '../api'
 import type { Config } from '../stepInputs'
-import { hostAction, object, secretAction } from './declarations'
+import { secretAction } from './declarations'
 import { validName } from './files'
 import M from './messages.json'
 
@@ -22,20 +22,6 @@ export function editPassword(cfg: Local, value: string): Config {
   return next
 }
 
-export function readHostSteps<T extends { steps: TemplateStep[] }>(doc: T): T {
-  for (const step of doc.steps ?? []) {
-    if (!object(step) || 'stepType' in step) throw new Error(M.shape)
-    if (
-      hostAction(step.type) &&
-      ('password' in step ||
-        'passwordSet' in step ||
-        (object(step.config) && 'password' in step.config))
-    )
-      throw new Error(M.shape)
-  }
-  return doc
-}
-
 export function passwordIssue(
   st: TemplateStep,
   old: TemplateStep[],
@@ -43,18 +29,14 @@ export function passwordIssue(
   unavailable: boolean,
 ) {
   const cfg: Local = st.config ?? {}
-  if (component && (st.type === 'addUser' || cfg.passwordSet != null || cfg[pending]))
-    return M.noSecret
+  if (component && (st.type === 'addUser' || cfg.passwordSet || cfg[pending])) return M.noSecret
   if (unavailable && (cfg[pending] || cfg.passwordSet)) return M.restricted
   if (cfg[pending]) return
-  if (cfg.passwordSet === true) {
-    const source = old.filter((s) => s.key === st.key)
-    const base = source[0]
+  if (cfg.passwordSet) {
+    const base = old.find((s) => s.key === st.key)
     if (
-      st.key &&
-      source.length === 1 &&
-      base.type === st.type &&
-      base.config?.passwordSet === true &&
+      base?.type === st.type &&
+      base.config?.passwordSet &&
       base.config.userName === cfg.userName &&
       base.config.execUser === cfg.execUser &&
       JSON.stringify(base.config.hosts) === JSON.stringify(cfg.hosts)
@@ -74,7 +56,7 @@ export function accountIssue(key: string, value: unknown, required: boolean) {
   if (!validName(value)) return M.badName
 }
 
-// 仅普通模板的最终写请求解引用。变更口令与沿用标记互斥。
+// 最终写请求才解引用。新口令与沿用标记互斥。
 export function forWrite<T extends { steps: TemplateStep[] }>(draft: T): T {
   return {
     ...draft,

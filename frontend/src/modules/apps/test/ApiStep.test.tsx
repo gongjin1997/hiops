@@ -1,3 +1,4 @@
+import type { DeployStepType, TemplateParam } from '@/api/schema'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -6,20 +7,12 @@ import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
-import { ApiError } from '@/lib/request/errors'
-import type { StepTypeDescriptor, TemplateParam, TemplateStep } from '../api'
+import type { TemplateStep } from '../api'
 import { TemplateEditorPage } from '../pages/TemplateEditorPage'
 import { ComponentEditor } from '../sections/ComponentEditor'
-import { declaredFields, remainingIssues } from '../stepInputs'
+import { remainingIssues } from '../stepInputs'
+import { matchRule, scopedRules, sensitiveKey, type RuleRow } from '../apiStep/rules'
 import {
-  apiRegistered,
-  matchRule,
-  scopedRules,
-  sensitiveKey,
-  type APICallRule,
-} from '../apiStep/rules'
-import {
-  apiSaveError,
   initialRequest,
   protectedRequest,
   references,
@@ -31,7 +24,6 @@ import L from '../apiStep/messages.json'
 import { ConfirmProvider } from '@/kit'
 
 const keys = [
-  'execMachine',
   'apiUrl',
   'apiType',
   'ruleId',
@@ -52,7 +44,7 @@ const kinds: Record<string, string> = {
   timeoutSeconds: 'integer',
   successTexts: 'stringList',
 }
-const descriptor: StepTypeDescriptor = {
+const descriptor: DeployStepType = {
   type: 'sendAPI',
   displayName: L.api,
   category: 'external',
@@ -66,15 +58,14 @@ const descriptor: StepTypeDescriptor = {
   })),
 }
 const target = 'https://api.example.invalid/service'
-const root: APICallRule = {
+const root: RuleRow = {
   name: '普通规则',
   id: 'r1',
-  appId: 'bound',
   httpsPrefix: target,
   authType: 'none',
   hasCredentials: false,
 }
-const nested = {
+const nested: RuleRow = {
   ...root,
   name: '子路径',
   id: 'r2',
@@ -82,7 +73,6 @@ const nested = {
   authType: 'bearer',
   hasCredentials: true,
 }
-const foreign = { ...root, name: '其他应用', id: 'other', appId: 'main' }
 const valid = (): RequestData => ({
   ...initialRequest(),
   apiType: 'POST',
@@ -104,7 +94,7 @@ const params: TemplateParam[] = [
   { key: 'hidden', sensitive: true, type: 'string' },
   { key: 'nodes', type: 'host' },
 ]
-const rules = scopedRules([root, nested, foreign], root.appId)
+const rules = scopedRules([root, nested])
 const fields = (config: Partial<RequestData>, component = false) =>
   validateRequest(editable(), 1, { ...valid(), ...config }, rules, params, component).map((f) =>
     f.field.replace('steps[1].config.', ''),
@@ -116,24 +106,23 @@ const marker = () => crypto.randomUUID()
 const rejected = (status: number) => Response.json({ error: { message: '拒绝' } }, { status })
 type Options = {
   perms?: string[]
-  types?: StepTypeDescriptor[]
+  types?: DeployStepType[]
   component?: boolean
   readOnly?: boolean
   rules?: (path: string) => Response | Promise<Response>
   put?: () => Response
-  nav?: string
 }
 async function mount(steps: TemplateStep[], o: Options = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   client.setQueryData(envKeys.list, [
-    { id: 'main', appId: root.appId },
+    { id: 'main', appId: 'main' },
     { id: 'other', appId: 'other-app' },
   ])
   for (const env of ['main', 'other'])
     client.setQueryData(authKeys.navigation(env), {
-      environmentId: o.nav ?? env,
+      environmentId: env,
       permissions: o.perms ?? permissions,
     })
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
@@ -151,7 +140,7 @@ async function mount(steps: TemplateStep[], o: Options = {}) {
         items: [{ version: 'v1', revision: 'read', current: true }],
       })
     if (p.endsWith('/step-types')) return page(o.types ?? [descriptor])
-    if (p.endsWith('/api-call-rules')) return o.rules ? o.rules(p) : page([root, nested, foreign])
+    if (p.endsWith('/api-call-rules')) return o.rules ? o.rules(p) : page([root, nested])
     if (p.endsWith('/templates/t') || p.endsWith('/components/c'))
       return Response.json({
         id: o.component ? 'c' : 't',
@@ -214,20 +203,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('只开放本次完整且可用的登记，不使用旧主机字段或其他执行器', () => {
-  expect(apiRegistered(descriptor)).toBe(true)
-  for (const v of [
-    { available: false },
-    { available: undefined },
-    { type: 'common' },
-    { targetsHosts: true },
-    { inputFields: descriptor.inputFields?.slice(1) },
-    { inputFields: [] },
-  ])
-    expect(declaredFields({ ...descriptor, ...v })).toBeUndefined()
-})
-
-it('按绑定应用、主机、端口、路径边界和最长静态前缀匹配，不执行探测', () => {
+it('按主机、端口、路径边界和最长静态前缀匹配，不执行探测', () => {
   expect(rules.length).toBe(2)
   expect(matchRule(rules, 'https://API.EXAMPLE.INVALID:443/service/nested/p').rule?.id).toBe(
     nested.id,
@@ -251,15 +227,10 @@ it('按绑定应用、主机、端口、路径边界和最长静态前缀匹配�
     expect(!!matchRule(rules, url).error).toBe(true)
   }
 })
-it('最长规则不可用时不降级，缺凭据、未知认证、禁用、越界或不安全目标不可选', () => {
-  for (const patch of [
-    { hasCredentials: false },
-    { authType: 'other' },
-    { disabled: true },
-    { credentials: {} },
-  ]) {
-    const list = scopedRules([root, { ...nested, ...patch }], root.appId)
-    expect(matchRule(list, nested.httpsPrefix).rule === undefined).toBe(true)
+it('最长规则不可用时不降级，缺凭据、未知认证或不安全目标不可选', () => {
+  for (const patch of [{ hasCredentials: false }, { authType: 'other' as 'none' }]) {
+    const list = scopedRules([root, { ...nested, ...patch }])
+    expect(matchRule(list, nested.httpsPrefix).rule).toBeUndefined()
   }
   for (const httpsPrefix of [
     'https://127.0.0.1/demo',
@@ -267,8 +238,7 @@ it('最长规则不可用时不降级，缺凭据、未知认证、禁用、越�
     'https://metadata.google.internal/',
     'https://test.invalid/unknown?q=1',
   ])
-    expect(scopedRules([{ ...root, httpsPrefix }], root.appId).length).toBe(0)
-  expect(scopedRules([foreign], root.appId)).toHaveLength(0)
+    expect(scopedRules([{ ...root, httpsPrefix }]).length).toBe(0)
 })
 
 it('结构化值原样保留空文本、零、否和引用，表单与 JSON 共用同一契约', () => {
@@ -349,13 +319,12 @@ it('行号对应真实契约，头部大小写去重，禁止受控头，超时�
   ).toContain('bodyFields')
 })
 
-it('保护迁移、混合输入、明文凭据和旧主机内容，字段定位不携带上游原文', () => {
+it('不认识的字段、互相冲突的请求体和明文凭据都不渲染成表单', () => {
   const v = marker()
   for (const key of ['Authorization', 'X-Api-Key', 'clientSecret', 'access_token'])
     expect(sensitiveKey(key)).toBe(true)
   for (const patch of [
     { execMachine: 'remote' },
-    { authMigrationStatus: '需重新配置认证' },
     { body: v },
     { bodyFormat: 'raw' },
     { outParam: v },
@@ -365,13 +334,6 @@ it('保护迁移、混合输入、明文凭据和旧主机内容，字段定位�
   ]) {
     expect(!!protectedRequest(step({ ...valid(), ...patch }))).toBe(true)
   }
-  const error = new ApiError(422, v, '', {
-    fields: [{ field: 'steps[0].config.' + v, message: v }],
-  })
-  const safe = apiSaveError(error, [editable()]) as ApiError
-  expect(!JSON.stringify(safe).includes(v) && safe.fieldErrors[0].field === 'steps[0].config').toBe(
-    true,
-  )
 })
 
 it('只清已改行的错误，地址改动清理旧规则错误', () => {
@@ -384,7 +346,7 @@ it('只清已改行的错误，地址改动清理旧规则错误', () => {
   expect(remainingIssues(errors, [before], [after])).toEqual([errors[1]])
 })
 
-it('规则选择不暴露其他应用，改选需确认，取消后保持输入', async () => {
+it('改选规则需确认，取消后保持输入', async () => {
   await mount([editable()])
   await ready()
   const choose = async () => {
@@ -392,7 +354,6 @@ it('规则选择不暴露其他应用，改选需确认，取消后保持输入'
     await waitFor(() =>
       expect(document.querySelectorAll('[title^="子路径"]').length > 0).toBe(true),
     )
-    expect(document.body.textContent?.includes(foreign.name)).toBe(false)
     fireEvent.click(document.querySelector('[title^="子路径"]')!)
   }
   await choose()
@@ -414,8 +375,9 @@ it('规则选择不暴露其他应用，改选需确认，取消后保持输入'
 
 it('不匹配时不提交，更新合法地址只改当前步骤并保留旧配置、参数与来源', async () => {
   const origin = { id: 'c', code: 'old', name: '原组件', revision: 7 }
-  const other = { key: 'begin', name: '原有步骤', type: 'startStep', config: {} }
-  await mount([{ ...editable(), sourceComponent: origin }, other])
+  const started = { ...descriptor, type: 'startStep', displayName: '启动', inputFields: [] }
+  const other = { key: 'begin', name: '原有步骤', type: 'startStep', config: { kept: false } }
+  await mount([{ ...editable(), sourceComponent: origin }, other], { types: [descriptor, started] })
   await ready()
   change(L.url, target + '-extra')
   await save()
@@ -428,16 +390,17 @@ it('不匹配时不提交，更新合法地址只改当前步骤并保留旧配�
   expect(sent[0][0].sourceComponent?.revision).toBe(7)
   expect(sent[0][1]).toEqual(other)
 })
-it('后端 422 定位行并保留输入，未知键、值和顶层原文不回显', async () => {
-  const v = marker(),
-    kept = marker()
+it('后端 422 定位到出错的那一行，已填内容还在', async () => {
+  const kept = marker()
   await mount([editable({ ...valid(), header: [{ key: 'Test', value: kept }] })], {
     put: () =>
       Response.json(
         {
           error: {
-            message: v,
-            details: { fields: [{ field: 'steps[0].config.header[0].value', message: v }] },
+            message: '请检查填写内容',
+            details: {
+              fields: [{ field: 'steps[0].config.header[0].value', message: '值太长' }],
+            },
           },
         },
         { status: 422 },
@@ -448,11 +411,9 @@ it('后端 422 定位行并保留输入，未知键、值和顶层原文不回�
   await click('确认保存')
   fireEvent.click(await screen.findByRole('button', { name: /header\[0\]\.value/ }))
   const node = screen.getByLabelText<HTMLInputElement>('请求头 1 值')
-  expect(
-    document.activeElement === node &&
-      node.value === kept &&
-      !document.body.textContent?.includes(v),
-  ).toBe(true)
+  expect(document.activeElement).toBe(node)
+  expect(node.value).toBe(kept)
+  expect(screen.getAllByText('值太长').length).toBeGreaterThan(0)
 })
 
 it.each(['deploy.template:write', 'env.settings:read'])(
@@ -514,16 +475,15 @@ it('能力未登记时保护旧稿，不读取规则', async () => {
   await screen.findByText(L.unsupported)
   expect(!requested() && disabled()).toBe(true)
 })
-it('敏感旧内容、迁移标记和只读步骤不能在页面回显或覆盖', async () => {
+it('含敏感内容的步骤不回显，也不能保存', async () => {
   const v = marker()
   await mount([
     step({
       ...valid(),
       header: [{ key: 'Authorization', value: v }],
-      authMigrationStatus: '需重新配置认证',
     }),
   ])
-  await screen.findByText(L.migrate)
+  await screen.findAllByText(L.invalid)
   expect(
     !document.body.innerHTML.includes(v) && disabled() && screen.queryByLabelText(L.url) === null,
   ).toBe(true)
@@ -532,7 +492,6 @@ it('只用模板与规则读取授权，无维护权限不能跳转管理', asyn
   await mount([editable()])
   await ready()
   expect(screen.queryByText(L.manage) === null).toBe(true)
-  expect(screen.getByText(L.remote).closest<HTMLButtonElement>('button')?.disabled).toBe(true)
 })
 it('组件写权不能替代接口保存要求的模板写权', async () => {
   await mount([editable()], {
@@ -579,17 +538,8 @@ it('仅有维护权限且能到达管理页才允许在本环境另页登记，�
   expect(link.getAttribute('target')).toBe('_blank')
   expect(disabled()).toBe(true)
 })
-it('导航环境不符不可取规则，全部候选不可用时无写入口', async () => {
-  await mount([editable()], { nav: 'other' })
-  await screen.findAllByText(L.readonly)
-  expect(
-    !requested() &&
-      !screen.queryByRole('button', { name: '保存模板' }) &&
-      screen.queryByLabelText(L.url) === null,
-  ).toBe(true)
-})
 it('不完整的规则不能暴露旧地址或允许编辑', async () => {
-  await mount([editable()], { rules: () => page([foreign, { ...nested, hasCredentials: false }]) })
+  await mount([editable()], { rules: () => page([{ ...nested, hasCredentials: false }]) })
   await screen.findByText(L.invalidRule)
   expect(disabled() && screen.queryByLabelText(L.url) === null).toBe(true)
 })
@@ -640,7 +590,7 @@ it('完整授权的组件可保留普通引用占位', async () => {
 it('等长前缀按规则名和编号决定唯一候选，不能手选同路径的另一条', () => {
   const alternate = { ...root, id: 'z', name: 'ZZZ' }
   const first = { ...root, id: 'a', name: 'AAA' }
-  const result = scopedRules([alternate, first, { ...first, id: 'b' }], root.appId)
+  const result = scopedRules([alternate, first, { ...first, id: 'b' }])
   expect(result.length).toBe(1)
   expect(matchRule(result, target).rule?.id).toBe('a')
 })

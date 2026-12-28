@@ -1,16 +1,22 @@
+import type { StackParameterPreview, StackParameterPreviewRequest } from '@/api/schema'
 import { useEffect, useMemo, useState } from 'react'
 import { envApi } from '@/lib/env'
 import { api } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import type { DeployTemplate } from '../api'
-import { readPreview, type Label, type Mode, type Preview, type PreviewRequest } from './model'
+import { readPreview, type Label, type Mode, type Preview } from './model'
 import M from './messages.json'
 
 type Failure = { message: string; fields: string[] }
-type Reply = { attempt: number; request: PreviewRequest; preview?: Preview; failure?: Failure }
+type Reply = {
+  attempt: number
+  request: StackParameterPreviewRequest
+  preview?: Preview
+  failure?: Failure
+}
 
 function failure(err: unknown): Failure {
-  if (!isApiError(err)) return { message: M.invalid, fields: [] }
+  if (!isApiError(err)) return { message: M.failed, fields: [] }
   if (err.status === 409) return { message: M.changed, fields: [] }
   if ([401, 403, 404].includes(err.status)) return { message: M.denied, fields: [] }
   if (err.status === 422) return { message: M.blocked, fields: err.fieldErrors.map((f) => f.field) }
@@ -19,7 +25,6 @@ function failure(err: unknown): Failure {
 
 export function useStackSources(
   env: string,
-  app: string | undefined,
   template: DeployTemplate | undefined,
   permissions: string[],
   inputs: Record<string, string>,
@@ -28,7 +33,6 @@ export function useStackSources(
   const global = permissions.includes('delivery.param:read')
   const [mode, setMode] = useState<Mode>(global ? 'global' : 'template')
   const [labels, setLabels] = useState<Label[]>([])
-  const [accepted, setAccepted] = useState(false)
   const [attempt, refresh] = useState(0)
   const [locked, setLocked] = useState<string>()
   const [reply, setReply] = useState<Reply>()
@@ -37,9 +41,8 @@ export function useStackSources(
   const empty = mode === 'labels' && !labels.length
   // 键集不变时不因每个输入字符重新预览，手填值只留在表单中。
   const keys = JSON.stringify(Object.keys(inputs).sort())
-  const request = useMemo<PreviewRequest | undefined>(() => {
-    if (accepted || !template?.revision || !enabled || !permitted || empty || locked)
-      return undefined
+  const request = useMemo<StackParameterPreviewRequest | undefined>(() => {
+    if (!template || !enabled || !permitted || empty || locked) return undefined
     return {
       templateId: template.id,
       templateVersion: template.version,
@@ -47,30 +50,26 @@ export function useStackSources(
       configLabelIds: mode === 'global' ? [] : labels.map((l) => l.id),
       manualKeys: JSON.parse(keys),
     }
-  }, [accepted, template, enabled, permitted, empty, locked, mode, labels, keys])
+  }, [template, enabled, permitted, empty, locked, mode, labels, keys])
 
   // 不让预览进入查询缓存。身份、权限、模板、来源或键集变化后旧响应不可见。
   useEffect(() => {
     setReply(undefined)
-    if (!request || !template) return
+    if (!request) return
     const controller = new AbortController()
     const { signal } = controller
     api
-      .post<unknown>(envApi(env, '/deploy/stacks/parameter-preview'), request, {
-        headers: { 'Cache-Control': 'no-store' },
+      .post<StackParameterPreview>(envApi(env, '/deploy/stacks/parameter-preview'), request, {
         signal,
-        expectedStatus: 200,
       })
       .then((raw) => {
-        if (signal.aborted) return
-        const preview = readPreview(raw, request, template.parameters, labels, env, app)
-        setReply({ attempt, request, preview })
+        if (!signal.aborted) setReply({ attempt, request, preview: readPreview(raw) })
       })
       .catch((err) => {
         if (!signal.aborted) setReply({ attempt, request, failure: failure(err) })
       })
     return () => controller.abort()
-  }, [env, app, request, template, labels, attempt])
+  }, [env, request, attempt])
 
   const latest =
     request && reply?.request === request && reply.attempt === attempt ? reply : undefined
@@ -83,7 +82,6 @@ export function useStackSources(
   const submission =
     request && preview && !blocked
       ? {
-          templateRevision: request.templateRevision,
           configLabelIds: request.configLabelIds,
           parameterSourceRevision: preview.revision,
         }
@@ -101,10 +99,8 @@ export function useStackSources(
     blocked,
     preview,
     submission,
-    request,
     error: locked === M.changed ? locked : enabled ? problem : undefined,
     fields: latest?.failure?.fields ?? [],
-    complete: () => setAccepted(true),
     changeMode: (next: Mode) => {
       setMode(next)
       setLabels([])

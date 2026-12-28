@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
@@ -26,7 +26,7 @@ type commandRequest struct {
 	Actor       string
 	StackID     string
 	CommandName string
-	Targets     []stack.CommandTarget
+	Targets     []stack.CheckMember
 	ExecUser    string
 	ScriptType  string
 	Script      string
@@ -47,15 +47,15 @@ func (s *Service) runStackCommand(
 ) {
 	ctx := r.Context()
 	app := scoped.AppID
-	if bound.Config.TemplateID == "" || bound.Config.TemplateVersion == "" || len(bound.CommandTargets) == 0 || bound.CommandBinding == "" {
-		msg := bound.CommandUnavailableReason
+	if bound.Config.TemplateID == "" || bound.Config.TemplateVersion == "" || len(bound.Members) == 0 || bound.CommandBinding == "" {
+		msg := bound.UnavailableReason
 		if msg == "" {
 			msg = "堆栈命令目标未绑定或已变更，请刷新后重试"
 		}
 		httpx.Fail(w, 409, msg)
 		return
 	}
-	if body.ExpectedBinding == "" || body.ExpectedBinding != bound.CommandBinding {
+	if bound.CommandBinding == "" || body.ExpectedBinding != bound.CommandBinding {
 		httpx.Fail(w, 409, "堆栈成员或命令绑定已变更，请刷新后重试")
 		return
 	}
@@ -112,13 +112,8 @@ func (s *Service) runStackCommand(
 		return
 	}
 	user := strings.TrimSpace(chosen.ExecUser)
-	scriptUser := strings.TrimSpace(scriptExecUser)
-	if user == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "堆栈运维命令必须明确配置执行账号")
-		return
-	}
-	if scriptUser == "" || user != scriptUser {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "命令执行账号与已登记脚本执行账号不一致")
+	if user == "" || user != strings.TrimSpace(scriptExecUser) {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "脚本登记的执行账号已变化，请在模板里重新保存运维配置")
 		return
 	}
 	sharedParams, err := s.readSharedParams(ctx, tx, bound)
@@ -147,7 +142,7 @@ func (s *Service) runStackCommand(
 		Actor:       actor.ID,
 		StackID:     stackID,
 		CommandName: commandName,
-		Targets:     bound.CommandTargets,
+		Targets:     bound.Members,
 		ExecUser:    user,
 		ScriptType:  scriptType,
 		Script:      scriptContent,
@@ -179,7 +174,7 @@ func (s *Service) runStackCommand(
 		if actorLabel == "" {
 			actorLabel = actor.ID
 		}
-		for _, m := range bound.CommandTargets {
+		for _, m := range bound.Members {
 			if strings.TrimSpace(m.HostName) != "" {
 				_ = s.RecordExternalChange(ctx, project, m.HostName, "stack_ops", jobID, "堆栈命令 "+commandName, actorLabel)
 			}
@@ -202,8 +197,7 @@ func (s *Service) readSharedParams(ctx context.Context, tx *sql.Tx, bound *stack
 		return map[string]string{}, nil
 	}
 	params, err := s.ReadStackSharedParams(
-		ctx, tx, bound.Env, bound.App, bound.ID,
-		bound.Config.TemplateID, bound.Config.TemplateVersion, bound.TemplateRevision,
+		ctx, tx, bound.ID, bound.Config.TemplateID, bound.Config.TemplateVersion, bound.Revision,
 	)
 	if err != nil {
 		return nil, err
@@ -214,54 +208,32 @@ func (s *Service) readSharedParams(ctx context.Context, tx *sql.Tx, bound *stack
 	return params, nil
 }
 
+// resolveCommandParams replaces the references of a command's parameters and
+// compares the result with what the registered script declares.
 func resolveCommandParams(stackID string, mappings, shared map[string]string, rulesRaw []byte) (map[string]string, string) {
 	var rules map[string]string
-	if len(rulesRaw) == 0 {
-		rules = map[string]string{}
-	} else if json.Unmarshal(rulesRaw, &rules) != nil || rules == nil || len(rules) > 64 {
+	if json.Unmarshal(rulesRaw, &rules) != nil {
 		return nil, "已登记脚本的参数规则无效，无法执行"
 	}
+	values := map[string]string{}
+	maps.Copy(values, shared)
+	values["stackId"] = stackID
 	resolved := make(map[string]string, len(mappings))
 	for key, expr := range mappings {
-		if !stack.ValidCommandKey(key) {
-			return nil, "命令参数键名不合法或使用了受保护环境变量"
+		value, problem := stack.ExpandCommandParam(expr, values)
+		if problem != "" {
+			return nil, "命令参数 " + key + " 无法展开：" + problem
 		}
-		field, valid := stack.CommandField(expr)
-		if !valid {
-			return nil, "命令参数须为固定值、堆栈编号或单个共享模板参数"
-		}
-		val := expr
-		if field == "stackId" {
-			val = stackID
-		} else if field != "" {
-			var ok bool
-			if val, ok = shared[field]; !ok {
-				return nil, "命令参数引用的共享模板参数不可用"
-			}
-		}
-		if len(val) > 2048 || strings.ContainsRune(val, 0) {
-			return nil, "命令参数值超出长度限制或包含非法字符"
-		}
-		resolved[key] = val
+		resolved[key] = value
 	}
-	if len(resolved) != len(rules) {
-		return nil, "命令参数映射与已登记脚本声明的参数集合不一致"
-	}
-	for key, pattern := range rules {
-		val, ok := resolved[key]
-		if !ok || !stack.ValidCommandKey(key) || len(pattern) == 0 || len(pattern) > 256 {
-			return nil, "命令参数映射与已登记脚本声明的参数规则不符"
-		}
-		re, err := regexp.Compile("^(?:" + pattern + ")$")
-		if err != nil || !re.MatchString(val) {
-			return nil, "命令参数值不符合已登记脚本的参数规则"
-		}
+	if problems := stack.ScriptParamProblems(rules, resolved, false); len(problems) > 0 {
+		return nil, "命令参数与脚本登记不符：" + problems[0].Message
 	}
 	return resolved, ""
 }
 
 func lockCommandNodesTx(ctx context.Context, tx *sql.Tx, bound *stack.OpsBinding) error {
-	for _, m := range bound.CommandTargets {
+	for _, m := range bound.Members {
 		if m.MemberID == "" || m.NodeID == "" || m.HostName == "" || m.Address == "" {
 			return stack.ErrCheckChanged
 		}
@@ -394,7 +366,7 @@ const commandJobSQL = `SELECT j.fingerprint, t.id, t.node_id, t.node_name, t.add
  ORDER BY t.node_name COLLATE "C", t.id`
 
 func (s *Service) readCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, cmd deploy.StackOpsCommand, job string) (StackCommandJob, string, string, error) {
-	if b.CommandBinding == "" || len(b.CommandTargets) == 0 || cmd.ScriptStatus != "approved" || strings.TrimSpace(cmd.ExecUser) == "" {
+	if b.CommandBinding == "" || len(b.Members) == 0 || cmd.ScriptStatus != "approved" || strings.TrimSpace(cmd.ExecUser) == "" {
 		return StackCommandJob{}, "", "", sql.ErrNoRows
 	}
 	var paramRulesRaw []byte
@@ -422,10 +394,10 @@ func readResolvedCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding
 		CommandID:       cmd.ID,
 		CommandName:     cmd.CommandName,
 	}
-	if b.CommandBinding == "" || len(b.CommandTargets) == 0 || cmd.ScriptStatus != "approved" || strings.TrimSpace(cmd.ExecUser) == "" {
+	if b.CommandBinding == "" || len(b.Members) == 0 || cmd.ScriptStatus != "approved" || strings.TrimSpace(cmd.ExecUser) == "" {
 		return view, "", "", sql.ErrNoRows
 	}
-	rows, err := tx.QueryContext(ctx, commandJobSQL, job, b.App, "堆栈运维:"+cmd.CommandName, cmd.ScriptID, strings.TrimSpace(cmd.ExecUser), b.Env, len(b.CommandTargets))
+	rows, err := tx.QueryContext(ctx, commandJobSQL, job, b.App, "堆栈运维:"+cmd.CommandName, cmd.ScriptID, strings.TrimSpace(cmd.ExecUser), b.Env, len(b.Members))
 	if err != nil {
 		return view, "", "", err
 	}
@@ -437,7 +409,7 @@ func readResolvedCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding
 		receipt                                                []byte
 		expired                                                bool
 	}
-	found := make([]rowData, 0, len(b.CommandTargets))
+	found := make([]rowData, 0, len(b.Members))
 	for rows.Next() {
 		var r rowData
 		if err := rows.Scan(&r.fp, &r.targetID, &r.nodeID, &r.nodeName, &r.address, &r.status, &r.finished, &r.receipt, &r.expired, &r.proof); err != nil {
@@ -448,7 +420,7 @@ func readResolvedCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding
 	if err := rows.Err(); err != nil {
 		return view, "", "", err
 	}
-	if len(found) != len(b.CommandTargets) {
+	if len(found) != len(b.Members) {
 		return view, "", "", sql.ErrNoRows
 	}
 
@@ -457,7 +429,7 @@ func readResolvedCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding
 	targets := make([]StackCommandJobTarget, len(found))
 	var latestFinish time.Time
 	allHaveFinish := true
-	for i, m := range b.CommandTargets {
+	for i, m := range b.Members {
 		r := found[i]
 		if r.fp != fp || r.targetID == "" || r.nodeID != m.NodeID || r.nodeName != m.HostName || r.address != m.Address {
 			return view, "", "", sql.ErrNoRows
@@ -481,7 +453,7 @@ func readResolvedCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding
 	}
 
 	stamp, err := json.Marshal([]any{
-		b.Env, b.App, b.ID, b.RunID, b.TemplateRevision, b.CommandBinding,
+		b.Env, b.App, b.ID, b.Run, b.Revision, b.CommandBinding,
 		cmd.ID, cmd.CommandName, cmd.TemplateID, cmd.TemplateVersion, cmd.ScriptID, cmd.TimeoutSeconds, cmd.ExecUser,
 		cmd.ParamMappings, resolvedParams, job, targetProofs,
 	})
@@ -553,7 +525,7 @@ func bindCommandJob(
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	if err != nil || fp != stackCommandFingerprintPrefix+b.ID+"/"+job || v.Status != "queued" || len(v.Targets) != len(b.CommandTargets) || len(acks) != len(b.CommandTargets) {
+	if err != nil || fp != stackCommandFingerprintPrefix+b.ID+"/"+job || v.Status != "queued" || len(v.Targets) != len(b.Members) || len(acks) != len(b.Members) {
 		return nil, stack.ErrCheckChanged
 	}
 	ackByHost := make(map[string]exec.Receipt, len(acks))
@@ -566,8 +538,8 @@ func bindCommandJob(
 		}
 		ackByHost[ack.HostName] = ack
 	}
-	out := make([]StackCommandReceipt, len(b.CommandTargets))
-	for i, m := range b.CommandTargets {
+	out := make([]StackCommandReceipt, len(b.Members))
+	for i, m := range b.Members {
 		t := v.Targets[i]
 		ack, ok := ackByHost[m.HostName]
 		if !ok || ack.HostID != m.NodeID || ack.Status != "queued" || ack.JobID != job || ack.TargetID != t.TargetID ||

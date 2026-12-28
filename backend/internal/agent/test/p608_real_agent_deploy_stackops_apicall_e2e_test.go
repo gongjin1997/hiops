@@ -587,8 +587,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	}
 
 	// Configure StackOps for template version 1.0.0 (2 commands + 3 real hiops-agent checks: tcp, http, script).
-	opsSaveV1Resp, _ := doJSON(adminClient, http.MethodPut, "/api/v1/environments/main/deploy/templates/"+tplV1.ID+"/stack-ops", map[string]any{
-		"templateVersion": "1.0.0",
+	opsSaveV1Resp, _ := doJSON(adminClient, http.MethodPut, "/api/v1/environments/main/deploy/templates/"+tplV1.ID+"/stack-ops?version=1.0.0", map[string]any{
 		"commands": []map[string]any{
 			{
 				"commandName":    "reload",
@@ -731,8 +730,9 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		t.Fatal("primary stack absent from GET /deploy/stacks")
 	}
 	if stackDetail.Status != execution.StatusSucceeded || matchedListItem.Status != execution.StatusSucceeded ||
-		stackDetail.Run == nil || stackDetail.Run.ID != primaryStack.ExecutionRunID || matchedListItem.ExecutionRunID != primaryStack.ExecutionRunID ||
-		stackDetail.Run.Status != execution.StatusSucceeded || len(stackDetail.Run.Steps) != 3 || matchedListItem.CanRetry {
+		stackDetail.Run == nil || matchedListItem.StartedAt == "" || matchedListItem.CanRetry ||
+		stackDetail.Run.ID != primaryStack.ExecutionRunID || matchedListItem.ExecutionRunID != primaryStack.ExecutionRunID ||
+		stackDetail.Run.Status != execution.StatusSucceeded || len(stackDetail.Run.Steps) != 3 {
 		t.Fatalf("same-run state mismatch across detail/list/exec")
 	}
 	// Verify sendFile SHA-256, script dual-node output & exitCode=0, and sendAPI safe receipt on stack detail!
@@ -833,8 +833,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	if versionsResp.StatusCode != http.StatusOK || !bytes.Contains(versionsRaw, []byte(`"1.0.0"`)) || !bytes.Contains(versionsRaw, []byte(`"2.0.0"`)) {
 		t.Fatalf("GET /deploy/templates/%s/versions failed: status=%d", tplV1.ID, versionsResp.StatusCode)
 	}
-	if r, _ := doJSON(adminClient, http.MethodPut, "/api/v1/environments/main/deploy/templates/"+tplV1.ID+"/stack-ops", map[string]any{
-		"templateVersion": "2.0.0",
+	if r, _ := doJSON(adminClient, http.MethodPut, "/api/v1/environments/main/deploy/templates/"+tplV1.ID+"/stack-ops?version=2.0.0", map[string]any{
 		"commands": []map[string]any{{
 			"commandName": "v2-only-cmd", "scriptId": reloadScript.ID, "execUser": currentUser.Username,
 			"paramMappings": map[string]string{"ZONE": "${envTag}", "STACK_ID": "${stackId}"}, "timeoutSeconds": 60,
@@ -855,14 +854,13 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	cmdBinding, _ := opsView1["commandBinding"].(string)
 	chkBinding, _ := opsView1["checkBinding"].(string)
 	if opsView1["templateVersion"] != "1.0.0" || opsView1["hasNewerOpsConfig"] != true ||
-		opsView1["bindingState"] != "verified" || opsView1["commandExecutionAvailable"] != true ||
 		len(cmdBinding) != 64 || len(chkBinding) != 64 || cmdBinding == chkBinding ||
 		bytes.Contains(opsViewRaw1, []byte("v2-only-cmd")) {
 		t.Fatalf("stack /ops version pinning or binding check failed")
 	}
-	cmdTargets, _ := opsView1["commandTargets"].([]any)
+	cmdTargets, _ := opsView1["members"].([]any)
 	if len(cmdTargets) != 2 {
-		t.Fatalf("expected 2 proven hiops-agent commandTargets, got %d", len(cmdTargets))
+		t.Fatalf("expected 2 proven hiops-agent members, got %d", len(cmdTargets))
 	}
 
 	// Execute real dual-agent fixed-version status checks (tcp + http + registered script).
@@ -897,9 +895,8 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	}
 	opsViewResp2, opsViewRaw2 := doJSON(adminClient, http.MethodGet, "/api/v1/environments/main/deploy/stacks/"+primaryStack.ID+"/ops", nil, nil)
 	if opsViewResp2.StatusCode != http.StatusOK ||
-		!bytes.Contains(opsViewRaw2, []byte(`"serviceStatus":"normal"`)) ||
-		!bytes.Contains(opsViewRaw2, []byte(`"runningStatus":"running"`)) {
-		t.Fatalf("GET /ops after check did not reflect normal/running status: status=%d", opsViewResp2.StatusCode)
+		!bytes.Contains(opsViewRaw2, []byte(`"checkState":"complete"`)) {
+		t.Fatalf("GET /ops after check did not show the finished check: status=%d", opsViewResp2.StatusCode)
 	}
 
 	// Execute modern whole-stack command "reload" (exit 0 on BOTH real hiops-agent nodes).

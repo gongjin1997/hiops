@@ -127,7 +127,6 @@ export const admin = {
       apps: '应用',
       registry: '镜像仓库',
       storage: '对象存储',
-      database: '数据库连接',
       apicall: '接口调用',
       k8s: '容器集群',
       files: '交付文件',

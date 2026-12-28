@@ -61,10 +61,7 @@ const accountCommandLocator = `_hiops_find_account_cmd() {
 // the node runs with /bin/sh. Account steps locate their tools under
 // /usr/sbin:/sbin:/usr/bin:/bin without widening the node's PATH. The bytes are
 // what an administrator approved: changing them invalidates every registration.
-func CompileRegisteredAction(point contract.Document) (string, error) {
-	if point["script"] != nil || point["scriptParams"] != nil {
-		return "", contract.ModelError("主机操作不能包含自定义脚本或参数")
-	}
+func CompileRegisteredAction(kind string, point contract.Document) (string, error) {
 	if !contract.IACFileUserRegex.MatchString(point.String("execUser")) {
 		return "", contract.ModelError("主机操作的执行账号无效")
 	}
@@ -72,7 +69,6 @@ func CompileRegisteredAction(point contract.Document) (string, error) {
 		return "", err
 	}
 	lines := []string{"set -eu"}
-	kind := point.String("stepType")
 	switch kind {
 	case "addGroup":
 		groupName := strings.TrimSpace(point.String("groupName"))

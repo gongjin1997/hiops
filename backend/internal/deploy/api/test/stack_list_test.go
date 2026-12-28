@@ -1,8 +1,6 @@
 package api_test
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -10,25 +8,7 @@ import (
 	"testing"
 
 	api "hiops/internal/deploy/api"
-	"hiops/internal/execution"
-	"hiops/internal/httpx"
-	"hiops/internal/testkit"
 )
-
-func stackListHandler(platform, env *sql.DB) http.Handler {
-	routes := httpx.NewRouteRegistry(nil)
-	srv := api.NewService(api.Options{
-		ControlDB: platform, Routes: routes,
-		ExecutionService: execution.NewService(execution.Options{DB: platform}),
-		ProjectAuth: func(_ http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {
-			return httpx.Actor{ID: apiActor}, r.PathValue("environment") == apiEnv
-		},
-		OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) { return env, apiApp, nil },
-	})
-	mux := http.NewServeMux()
-	srv.RegisterRoutes(mux)
-	return mux
-}
 
 func listStackPage(t *testing.T, handler http.Handler, query string, want ...string) api.StackPage {
 	t.Helper()
@@ -47,23 +27,20 @@ func listStackPage(t *testing.T, handler http.Handler, query string, want ...str
 	return page
 }
 
-const (
-	stackInput = `'{"templateId":"tpl","templateVersion":"one","templateRevision":"revision"}'`
-	groupInput = `'{"runGroupId":"group","runGroupVersion":"v1","members":[{"key":"m1","templateId":"tpl","templateVersion":"one","templateRevision":"revision","templateName":"demo"}]}'`
-)
-
 func TestStackStatusBeforePaginationPostgres(t *testing.T) {
-	db := testkit.Platform(t)
-	env := testkit.AddEnvironment(t, db, apiEnv)
+	f := newAPIFixture(t)
+	env := f.db
 	env.SetMaxOpenConns(1)
-	mux := stackListHandler(db, env)
+	mux, _ := f.routes()
 	// 最新 120 次部署均成功，失败列表必须从第 121 行起填满一页。
 	writeFixture(t, env, `INSERT INTO exec_runs(id,environment_id,kind,status,source_ref,actor,inputs_json)
  SELECT 'r'||n,'lab','template',CASE WHEN n<=5 THEN 'failed' ELSE 'succeeded' END,
  CASE WHEN n=4 THEN 'group' ELSE 'tpl' END,'op',CASE WHEN n=4 THEN `+groupInput+`::jsonb ELSE `+stackInput+`::jsonb END
  FROM generate_series(1,125)n;
- INSERT INTO deploy_stacks(id,app_id,name,service_name,execution_run_id,binding,created_by)
- SELECT 's'||n,'test-app','staging-'||n,CASE WHEN n=3 THEN 'jobs' ELSE 'ORDERS' END,r.id,r.inputs_json,r.actor
+ INSERT INTO deploy_stacks(id,name,service_name,execution_run_id,template_id,template_version,template_revision,run_group_id,run_group_version,members,created_by,created_at)
+ SELECT 's'||n,'staging-'||n,CASE WHEN n=3 THEN 'jobs' ELSE 'ORDERS' END,r.id,
+ coalesce(r.inputs_json->>'templateId',''),coalesce(r.inputs_json->>'templateVersion',''),coalesce(r.inputs_json->>'templateRevision',''),
+ coalesce(r.inputs_json->>'runGroupId',''),coalesce(r.inputs_json->>'runGroupVersion',''),coalesce(r.inputs_json->'members','[]'),r.actor,now()
  FROM generate_series(1,125)n JOIN exec_runs r ON r.id='r'||n ORDER BY n;
  INSERT INTO exec_steps(id,run_id,step_key,executor_type,status)
  SELECT 'st'||n,'r'||n,'step','script','failed' FROM generate_series(1,5) n;
@@ -83,6 +60,9 @@ func TestStackStatusBeforePaginationPostgres(t *testing.T) {
 			n := st.ID[1:]
 			if st.Status != "failed" || st.ExecutionRunID != "r"+n || !st.CanRetry {
 				t.Fatalf("stack %s lost its status or retry state", st.ID)
+			}
+			if (st.MemberCount == 1) != (n == "4") {
+				t.Fatalf("unexpected member count %d for %s", st.MemberCount, st.ID)
 			}
 			var detail api.StackRecord
 			raw := invokeAPI(t, mux, "GET", "deploy/stacks/"+st.ID, nil, 200)
@@ -107,7 +87,7 @@ func TestStackStatusBeforePaginationPostgres(t *testing.T) {
 	listStackPage(t, mux, "status=pending&limit=2")
 	listStackPage(t, mux, "limit=2&status=succeeded", "s125", "s124")
 	listStackPage(t, mux, "limit=2", "s125", "s124")
-	writeFixture(t, db, `UPDATE exec_runs SET status='failed' WHERE id='r124'`)
+	writeFixture(t, env, `UPDATE exec_runs SET status='failed' WHERE id='r124'`)
 	listStackPage(t, mux, "limit=2&status=failed", "s124", "s5")
 	for _, bad := range []string{"status=bogus", "kind=invalid", "limit=0", "limit=bad", "limit=201", "before=-4", "before=bad", "status=failed&status=succeeded", "q=%00", "q=%FF"} {
 		invokeAPI(t, mux, http.MethodGet, "deploy/stacks?"+bad, nil, 400)
@@ -120,48 +100,49 @@ func TestStackStatusBeforePaginationPostgres(t *testing.T) {
 }
 
 func TestStackPageRefillsAfterRejectedRowsPostgres(t *testing.T) {
-	db := testkit.Platform(t)
-	env := testkit.AddEnvironment(t, db, apiEnv)
-	mux := stackListHandler(db, env)
+	f := newAPIFixture(t)
+	env := f.db
+	env.SetMaxOpenConns(1)
+	mux, _ := f.routes()
 	writeFixture(t, env, `INSERT INTO exec_runs(id,environment_id,kind,status,source_ref,actor,inputs_json)
  SELECT id,env,'template','failed',source,actor,`+stackInput+` FROM (VALUES
  ('good','lab','tpl','op'),('bad','lab','other','op'),('foreign','other','tpl','op'),('wrong-actor','lab','tpl','other')
  ) x(id,env,source,actor);
- INSERT INTO deploy_stacks(id,app_id,name,execution_run_id,binding,created_by)
- SELECT CASE id WHEN 'good' THEN 'valid' ELSE id END,'test-app','selected',id,inputs_json,'op' FROM exec_runs ORDER BY exec_runs.id;
- INSERT INTO deploy_stacks(id,app_id,name,execution_run_id,binding,created_by)
- SELECT 'rejected'||i,'outside','selected','other-'||i,`+stackInput+`,'op' FROM generate_series(1,205)i`)
-	if _, err := env.Exec(`INSERT INTO deploy_stacks(id,app_id,name,execution_run_id,binding,created_by)
- VALUES ('duplicate','another','outside','good',` + stackInput + `,'op')`); err == nil {
-		t.Fatal("accepted duplicate execution in another app")
+ INSERT INTO deploy_stacks(id,name,execution_run_id,template_id,template_version,template_revision,created_by,created_at)
+ SELECT 'missing'||i,'selected','absent-'||i,'tpl','one','revision','op',now() FROM generate_series(1,205)i;
+ INSERT INTO deploy_stacks(id,name,execution_run_id,template_id,template_version,template_revision,created_by,created_at)
+ SELECT CASE id WHEN 'good' THEN 'valid' ELSE id END,'selected',id,'tpl','one','revision','op',now() FROM exec_runs ORDER BY exec_runs.id`)
+	if _, err := env.Exec(`INSERT INTO deploy_stacks(id,name,execution_run_id,template_id,created_at) VALUES('duplicate','outside','good','tpl',now())`); err == nil {
+		t.Fatal("accepted duplicate execution")
 	}
 	page := listStackPage(t, mux, "status=failed&q=selected&limit=1", "valid")
 	if page.NextCursor != "" || page.Items[0].ExecutionRunID != "good" || page.Items[0].Status != "failed" {
 		t.Fatal("unexpected cursor or incomplete live binding")
 	}
-	if got := listStackPage(t, mux, "q=selected&limit=1", "wrong-actor"); got.NextCursor == "" || got.Items[0].Status != "unavailable" || got.Items[0].CanRetry {
+	if got := listStackPage(t, mux, "q=selected&limit=1", "wrong-actor"); got.NextCursor == "" || got.Items[0].Status != "unavailable" || got.Items[0].CanRetry || got.Items[0].ExecutionRunID != "" {
 		t.Fatal("mismatched owner must not expose a run")
 	}
 	writeFixture(t, env, `UPDATE exec_runs SET inputs_json=inputs_json||'{"runGroupId":null}' WHERE id='good'`)
 	listStackPage(t, mux, "status=failed&q=selected&limit=1")
-	var st api.StackRecord
-	raw := invokeAPI(t, mux, "GET", "deploy/stacks/valid", nil, 200)
-	if json.Unmarshal(raw, &st) != nil || st.Run != nil || st.Status != "unavailable" {
-		t.Fatal("detail must use the same complete binding as the list filter")
+	invokeAPI(t, mux, "GET", "deploy/stacks/valid", nil, 409)
+	invokeAPI(t, mux, "GET", "deploy/stacks/valid/logs", nil, 409)
+	invokeAPI(t, mux, "POST", "deploy/stacks/valid/actions/retry", "{}", 409)
+	if f.count("SELECT count(*) FROM exec_runs WHERE status<>'failed'") != 0 {
+		t.Fatal("unexpected transition")
 	}
 }
 
 func TestStackListActionSummaryPostgres(t *testing.T) {
-	db := testkit.Platform(t)
-	env := testkit.AddEnvironment(t, db, apiEnv)
+	f := newAPIFixture(t)
+	env := f.db
 	env.SetMaxOpenConns(1)
-	mux := stackListHandler(db, env)
+	mux, _ := f.routes()
 	writeFixture(t, env, `INSERT INTO exec_runs(id,environment_id,kind,status,source_ref,actor,inputs_json)
  SELECT id,'lab','template',st,'tpl','op',`+stackInput+` FROM (VALUES
  ('failed','failed'),('cancelled','cancelled'),('warning','succeeded_with_warnings'),('manual','manual_intervention'),
  ('unresolved','failed'),('active','running'),('empty','failed'),('done','succeeded')) e(id,st);
- INSERT INTO deploy_stacks(id,app_id,name,execution_run_id,binding,created_by,parameters)
- SELECT id,'test-app','stack-'||id,id,inputs_json,'op','{"test":"private-parameter"}' FROM exec_runs;
+ INSERT INTO deploy_stacks(id,name,execution_run_id,template_id,template_version,template_revision,created_by,parameters,created_at)
+ SELECT id,'stack-'||id,id,'tpl','one','revision','op','{"test":"private-parameter"}',now() FROM exec_runs;
  INSERT INTO exec_steps(id,run_id,step_key,executor_type,status,input_json)
  SELECT id,id,'step','script',CASE WHEN id IN ('active','unresolved') THEN 'failed' ELSE status END,
  jsonb_build_object('script',repeat('unused-input',4000)) FROM exec_runs WHERE id<>'empty';
@@ -175,9 +156,9 @@ func TestStackListActionSummaryPostgres(t *testing.T) {
 	t.Logf("8 stacks, 7 execution histories: %d bytes", len(raw))
 	var page struct {
 		Items []struct {
-			ID, Status      string
-			CanRetry        *bool
-			Run, Parameters json.RawMessage
+			ID, Status               string
+			CanRetry                 *bool
+			Run, Parameters, Members json.RawMessage
 		}
 	}
 	if err := json.Unmarshal(raw, &page); err != nil || len(page.Items) != 8 {
@@ -185,14 +166,19 @@ func TestStackListActionSummaryPostgres(t *testing.T) {
 	}
 	for _, row := range page.Items {
 		want := row.ID == "failed" || row.ID == "cancelled" || row.ID == "warning" || row.ID == "manual"
-		if row.Run != nil || row.Parameters != nil {
+		if row.Run != nil || row.Parameters != nil || row.Members != nil {
 			t.Errorf("%s: list projected execution detail or parameters", row.ID)
+		}
+		var detail struct{ CanRetry *bool }
+		rawDetail := invokeAPI(t, mux, "GET", "deploy/stacks/"+row.ID, nil, 200)
+		if json.Unmarshal(rawDetail, &detail) != nil || detail.CanRetry == nil || *detail.CanRetry != want {
+			t.Errorf("%s: detail retry eligibility, want %t", row.ID, want)
 		}
 		if row.CanRetry == nil || *row.CanRetry != want {
 			t.Errorf("%s retry eligibility, want %t", row.ID, want)
 		}
 	}
-	writeFixture(t, db, `UPDATE exec_targets SET status='manual_intervention' WHERE run_id='manual'`)
+	writeFixture(t, env, `UPDATE exec_targets SET status='manual_intervention' WHERE run_id='manual'`)
 	var one struct{ Items []struct{ CanRetry bool } }
 	data := invokeAPI(t, mux, "GET", "deploy/stacks?status=manual_intervention", nil, 200)
 	if json.Unmarshal(data, &one) != nil || len(one.Items) != 1 || one.Items[0].CanRetry {

@@ -1,24 +1,21 @@
 // 部署堆栈详情（页面设计「部署堆栈」，执行详情模式）：左栏对象面板与步骤列表，右栏执行目标与日志、堆栈运维（状态检查与运维命令）、执行参数。
-import { useEffect, useMemo, useState } from 'react'
+import type { Target } from '@/api/schema'
+import { useMemo, useState } from 'react'
 import { useParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { LogViewer } from '@/domain/Log/LogViewer'
 import { usePermissions } from '@/lib/auth'
-import { productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
+import { useRequiredEnvId } from '@/lib/env'
 import { formatActorName, middleEllipsis } from '@/lib/format'
-import { canRetryRun, isRunning } from '@/lib/executions/state'
-import { stackResolution } from '../stackResolution'
-import { useAction } from '@/lib/query/action'
+import { retryLabel, useStackActions } from './useStackActions'
 import { labelOf } from '@/lib/status'
 import G from '../groupText.json'
-import Ops from '../stackStatus/messages.json'
-import { StackOperations } from '../stackStatus/StackOperations'
+import { StackOperations } from '../stackOps/StackOperations'
 import { Bindings } from '../versions/Bindings'
 import L from '../versions/messages.json'
-import type { Target } from '@/api/schema'
-import { appsKeys, executeStackAction, type StackAction, useStack, useStackLogs } from '../api'
+import { useStack, useStackLogs } from '../api'
 import { eventsToLogLines, hasTargetReadback, readTargetReadback } from '../util'
 import { GroupDiagram } from '../sections/GroupDiagram'
 import { executionGraph } from '../groupGraph'
@@ -45,11 +42,8 @@ import {
   SideList,
   SplitPanel,
   Status,
-  StatusBadge,
-  StatusTag,
   Tag,
   Time,
-  useConfirm,
 } from '@/kit'
 
 const S = msg.apps.stacks
@@ -57,78 +51,24 @@ const D = S.detailPage
 
 export function StackDetailPage() {
   const env = useRequiredEnvId()
-  const { env: envObj } = useCurrentEnvironment()
   const { id } = useParams<{ id: string }>()
-  // 在同一应用中切换时只保留页签。每个堆栈单独持有步骤选择、确认框和进行中的操作。
-  const app = envObj?.appId
-  const [tab, setTab] = useState({ env, app, key: 'execution' })
-  return (
-    <StackDetail
-      key={JSON.stringify([env, app, id])}
-      env={env}
-      id={id}
-      selectedTab={tab.env === env && tab.app === app ? tab.key : 'execution'}
-      setTab={(key) => setTab({ env, app, key })}
-    />
-  )
-}
-
-function StackDetail({
-  env,
-  id,
-  selectedTab,
-  setTab,
-}: {
-  env: string
-  id?: string
-  selectedTab: string
-  setTab: (key: string) => void
-}) {
-  const { env: envObj } = useCurrentEnvironment()
-  const prod = productionConfirmMeta(envObj, env)
   const perms = usePermissions(env)
-  const confirm = useConfirm()
 
   const canExec = perms.has('deploy.stack:execute')
 
+  const [tab, setTab] = useState('execution')
   const [selectedStepId, setSelectedStepId] = useState('')
 
   const stackQuery = useStack(env, id)
   const stack = stackQuery.data
   usePageCrumbs([stack && { label: stack.name }])
-  const running = isRunning(stack?.status)
-  const logId =
-    !stackQuery.error &&
-    stack?.id === id &&
-    (stack?.executionRunId || stack?.run || stack?.runGroupId)
-      ? id
-      : undefined
-  const logsQuery = useStackLogs(env, logId, stack?.executionRunId, stack?.status)
+  const running = stack?.status === 'running' || stack?.status === 'pending'
+  const logsQuery = useStackLogs(env, stack?.id, running)
 
-  const act = useAction(
-    (
-      payload:
-        StackAction | { action: StackAction; confirmEnvironment?: string; rationale?: string },
-    ) =>
-      typeof payload === 'string'
-        ? executeStackAction(env, id ?? '', payload)
-        : executeStackAction(env, id ?? '', payload.action, {
-            ...(payload.confirmEnvironment
-              ? { confirmEnvironment: payload.confirmEnvironment }
-              : {}),
-            ...(payload.rationale ? { rationale: payload.rationale } : {}),
-          }),
-    {
-      invalidate: [
-        appsKeys.stack(env, id ?? ''),
-        appsKeys.stackLogs(env, id ?? ''),
-        appsKeys.stacks(env),
-      ],
-    },
-  )
-  const [decision, setDecision] = useState<{
+  const act = useStackActions(env, canExec && !stackQuery.error && stack ? [stack] : undefined)
+  const [request, setRequest] = useState<{
     action: 'confirm-succeeded' | 'abandon'
-    scope: string
+    stack: typeof stack
   } | null>(null)
 
   const steps = useMemo(() => stack?.run?.steps ?? [], [stack?.run?.steps])
@@ -139,20 +79,24 @@ function StackDetail({
   const activeStep = steps.find((st) => st.id === selectedStepId) ?? steps[0]
   const logLines = useMemo(() => eventsToLogLines(logsQuery.data?.events ?? []), [logsQuery.data])
   // 有待核对或需人工处理的目标时，在堆栈页直接给出核对、确认成功、确认失败（P-08）。
-  const resolution = useMemo(() => stackResolution(stack), [stack])
-  const settle =
-    decision &&
-    !stackQuery.error &&
-    canExec &&
-    decision.scope === resolution.scope &&
-    (decision.action === 'abandon' ? resolution.abandon : resolution.confirm)
-      ? decision.action
-      : null
-  useEffect(() => {
-    if (decision && !settle) setDecision(null)
-  }, [decision, settle])
+  const pending =
+    steps.some(
+      (st) =>
+        st.status === 'unconfirmed' ||
+        st.status === 'manual_intervention' ||
+        (st.targets ?? []).some(
+          (t) => t.status === 'unconfirmed' || t.status === 'manual_intervention',
+        ),
+    ) ||
+    stack?.status === 'unconfirmed' ||
+    stack?.status === 'manual_intervention'
+  const settle = canExec && pending && request?.stack === stack ? request?.action : undefined
   const paramEntries = useMemo(
-    () => Object.entries(stack?.parameters ?? {}).map(([key, value]) => ({ key, value })),
+    () =>
+      Object.entries(stack?.parameters ?? {}).map(([key, value]) => ({
+        key,
+        value: String(value),
+      })),
     [stack?.parameters],
   )
 
@@ -175,20 +119,6 @@ function StackDetail({
     return <ErrorState error={stackQuery.error} onRetry={() => void stackQuery.refetch()} />
   }
 
-  // 只接受普通详情已返回的原版记录。无执行记录时不读取日志，也不展示部署操作。
-  const opsOnly =
-    stack.id === id &&
-    !stack.runGroupId &&
-    stack.executionRunId === '' &&
-    !stack.run &&
-    stack.status === 'unknown' &&
-    !!stack.templateId &&
-    !!stack.templateVersion
-  const tab = opsOnly
-    ? 'ops'
-    : stack.runGroupId && selectedTab === 'ops'
-      ? 'execution'
-      : selectedTab
   const formatTargetSummary = (target: Target): string => {
     const rb = readTargetReadback(target, activeStep?.executorType)
     if (target.errorMessage) {
@@ -301,61 +231,35 @@ function StackDetail({
         <>
           <ObjectSummary
             name={stack.name}
-            meta={
-              opsOnly ? (
-                <StatusTag tone="neutral">{Ops.unknown}</StatusTag>
-              ) : (
-                <StatusBadge domain="execution" value={stack.status} />
-              )
-            }
-            facts={
-              opsOnly
-                ? [
-                    {
-                      label: L.version,
-                      value: (
-                        <Mono>
-                          {stack.templateName || middleEllipsis(stack.templateId ?? '', 8, 4)} ·{' '}
-                          {stack.templateVersion}
-                        </Mono>
-                      ),
-                    },
-                  ]
-                : [
-                    ...(!stack.runGroupId
-                      ? [{ label: L.version, value: <Bindings env={env} stack={stack} /> }]
-                      : []),
-                    { label: D.facts.service, value: stack.serviceName || msg.common.empty },
-                    {
-                      label: D.facts.creator,
-                      value: <Person name={formatActorName(stack.createdBy)} />,
-                    },
-                    { label: D.facts.createdAt, value: <Time value={stack.createdAt} /> },
-                    { label: D.facts.runId, value: <CopyText value={stack.executionRunId} /> },
-                  ]
-            }
+            meta={<Status domain="execution" value={stack.status} />}
+            facts={[
+              ...(!stack.runGroupId
+                ? [{ label: L.version, value: <Bindings env={env} stack={stack} /> }]
+                : []),
+              { label: D.facts.service, value: stack.serviceName || msg.common.empty },
+              {
+                label: D.facts.creator,
+                value: <Person name={formatActorName(stack.createdBy)} />,
+              },
+              { label: D.facts.createdAt, value: <Time value={stack.createdAt} /> },
+              { label: D.facts.runId, value: <CopyText value={stack.executionRunId} /> },
+            ]}
           />
-          {opsOnly ? (
-            <div className="flex h-full min-h-0 flex-col gap-3 p-4">
-              <Notice>{Ops.noRun}</Notice>
-            </div>
-          ) : (
-            <SideList
-              label={D.stepsTitle}
-              selected={activeStep?.id}
-              onSelect={setSelectedStepId}
-              groups={[
-                {
-                  label: D.stepsTitle,
-                  items: steps.map((st) => ({
-                    key: st.id,
-                    label: st.name,
-                    hint: <Status domain="execution" value={st.status} />,
-                  })),
-                },
-              ]}
-            />
-          )}
+          <SideList
+            label={D.stepsTitle}
+            selected={activeStep?.id}
+            onSelect={setSelectedStepId}
+            groups={[
+              {
+                label: D.stepsTitle,
+                items: steps.map((st) => ({
+                  key: st.id,
+                  label: st.name,
+                  hint: <Status domain="execution" value={st.status} />,
+                })),
+              },
+            ]}
+          />
         </>
       }
     >
@@ -369,74 +273,41 @@ function StackDetail({
         }
         extra={
           <div className="flex flex-wrap items-center gap-2">
-            {canExec && resolution.reconcile && (
+            {canExec && pending && (
               <>
                 <Button
                   variant="outline"
                   loading={act.isPending}
-                  onClick={() => act.mutate('reconcile')}
+                  onClick={() => act.mutate({ id: stack.id, action: 'reconcile' })}
                 >
                   {S.reconcile}
                 </Button>
-                {resolution.confirm && (
-                  <Button
-                    variant="outline"
-                    loading={act.isPending}
-                    onClick={() =>
-                      setDecision({ action: 'confirm-succeeded', scope: resolution.scope })
-                    }
-                  >
-                    {S.confirmSucceeded}
-                  </Button>
-                )}
-                {resolution.abandon && (
-                  <Button
-                    variant="destructive-outline"
-                    loading={act.isPending}
-                    onClick={() => setDecision({ action: 'abandon', scope: resolution.scope })}
-                  >
-                    {S.confirmFailed}
-                  </Button>
-                )}
+                <Button
+                  variant="outline"
+                  loading={act.isPending}
+                  onClick={() => setRequest({ stack, action: 'confirm-succeeded' })}
+                >
+                  {S.confirmSucceeded}
+                </Button>
+                <Button
+                  variant="destructive-outline"
+                  loading={act.isPending}
+                  onClick={() => setRequest({ stack, action: 'abandon' })}
+                >
+                  {S.confirmFailed}
+                </Button>
               </>
             )}
-            {canExec && canRetryRun(stack.status, steps) && (
-              <Button
-                loading={act.isPending}
-                onClick={() => {
-                  if (prod.isProd) {
-                    void confirm({
-                      title: S.prodRetryTitle(stack.name),
-                      content: S.prodRetryBody,
-                      okText: S.retry,
-                      ...prod.confirmProps,
-                      onOk: () =>
-                        act.mutateAsync({
-                          action: 'retry',
-                          confirmEnvironment: prod.confirmEnvironment,
-                        }),
-                    })
-                    return
-                  }
-                  act.mutate('retry')
-                }}
-              >
-                {stack.status === 'succeeded_with_warnings' ? S.retryWarned : S.retry}
+            {canExec && stack.canRetry && (
+              <Button loading={act.isPending} onClick={() => act.retry(stack)}>
+                {retryLabel(stack)}
               </Button>
             )}
             {canExec && running && (
               <Button
                 variant="destructive-outline"
                 loading={act.isPending}
-                onClick={() =>
-                  void confirm({
-                    title: S.cancelTitle(stack.name),
-                    content: S.cancelBody,
-                    okText: S.cancel,
-                    danger: true,
-                    onOk: () => act.mutateAsync('cancel'),
-                  })
-                }
+                onClick={() => act.cancel(stack)}
               >
                 {S.cancel}
               </Button>
@@ -446,13 +317,11 @@ function StackDetail({
         tabs={{
           active: tab,
           onChange: setTab,
-          items: opsOnly
-            ? [{ key: 'ops', label: D.tabs.ops }]
-            : [
-                { key: 'execution', label: D.tabs.execution },
-                ...(!stack.runGroupId ? [{ key: 'ops', label: D.tabs.ops }] : []),
-                { key: 'params', label: D.tabs.params, count: paramEntries.length },
-              ],
+          items: [
+            { key: 'execution', label: D.tabs.execution },
+            ...(!stack.runGroupId ? [{ key: 'ops', label: D.tabs.ops }] : []),
+            { key: 'params', label: D.tabs.params, count: paramEntries.length },
+          ],
         }}
       >
         {tab === 'execution' && (
@@ -500,9 +369,7 @@ function StackDetail({
             )}
           </div>
         )}
-        {tab === 'ops' && !stack.runGroupId && id && (
-          <StackOperations env={env} id={id} stack={stack} />
-        )}
+        {tab === 'ops' && !stack.runGroupId && <StackOperations env={env} stack={stack} />}
         {tab === 'params' && (
           <DataTable
             variant="inset"
@@ -518,7 +385,7 @@ function StackDetail({
         )}
       </Panel>
       <ReasonModal
-        open={settle !== null}
+        open={!!settle}
         optional
         danger={settle === 'abandon'}
         title={
@@ -528,9 +395,12 @@ function StackDetail({
         }
         submitText={settle === 'abandon' ? S.confirmFailed : S.confirmSucceeded}
         submitting={act.isPending}
-        onClose={() => setDecision(null)}
+        onClose={() => setRequest(null)}
         onSubmit={(rationale) =>
-          settle && act.mutateAsync({ action: settle, rationale }).then(() => setDecision(null))
+          settle &&
+          act
+            .mutateAsync({ id: stack.id, action: settle, body: rationale ? { rationale } : {} })
+            .then(() => setRequest(null))
         }
       >
         <p>{settle === 'abandon' ? S.confirmFailedBody : S.confirmSucceededBody}</p>

@@ -6,9 +6,11 @@ import { msg } from '@/i18n'
 import { useElementWidth } from '@/lib/compat/useElementWidth'
 import { usePhone } from '@/lib/compat/useMedia'
 import { formatNumber } from '@/lib/format'
+import { errorText } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
 import { cn } from '@/lib/utils'
 import { Checkbox } from '../controls/toggles'
+import { Notice } from '../feedback/notice'
 import { EmptyState, ErrorState, ForbiddenState, NoMatchState } from '../feedback/states'
 import { Panel, usePanelHeight, type PanelProps } from '../layout/panel'
 import { Toolbar, type BatchAction, type ToolbarBatch, type ToolbarProps } from '../toolbar/toolbar'
@@ -198,7 +200,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     (!inDrawer && (variant === 'panel' ? panel?.height === 'auto' : parentHeight === 'auto'))
   const firstLoad = query.isLoading && !data
   const showSkeleton = useDelayed(firstLoad)
-  const rows = data ?? []
+  // 刷新失败：没有权限了就不再显示旧数据，其他原因留着旧数据并写明
+  const denied = isApiError(query.error) && query.error.status === 403
+  const failed = !!query.error && (!data || denied)
+  const rows = failed ? [] : (data ?? [])
   const { flat, open, toggle } = useExpansion(rows, rowKey, expansion)
   const selectable = !!selection && !firstLoad
   const detail = !!expansion?.render
@@ -207,13 +212,12 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
 
   // 空、没搜到、出错、没权限：表头照常显示，状态在下面居中
   let state: React.ReactNode = null
-  if (query.error && !data) {
-    state =
-      isApiError(query.error) && query.error.status === 403 ? (
-        <ForbiddenState description={query.error.message} />
-      ) : (
-        <ErrorState error={query.error} onRetry={() => void query.refetch()} />
-      )
+  if (failed) {
+    state = denied ? (
+      <ForbiddenState description={errorText(query.error)} />
+    ) : (
+      <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+    )
   } else if (!firstLoad && rows.length === 0) {
     state = noMatch ? (
       <NoMatchState title={noMatch.title} onClear={noMatch.onClear} />
@@ -496,7 +500,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
 
   // 勾选了行时，工具栏左边换成批量操作，这一行高度不变，表格不跳
   const batch: ToolbarBatch | undefined =
-    selection && selected.length > 0
+    selection && selected.length > 0 && !failed
       ? {
           count: selected.length,
           unit: selection.unit,
@@ -537,56 +541,57 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     if (phone && !inDrawer) body?.scrollIntoView?.({ block: 'start', inline: 'nearest' })
   }
 
-  const foot = noFoot ? null : (
-    <div
-      data-table-foot=""
-      className={cn(
-        'flex min-h-12 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-t py-2 text-13 text-muted-foreground',
-        inset ? 'px-3' : 'px-5 max-md:px-4',
-      )}
-    >
-      <span className="tabular-nums">
-        {cursor
-          ? msg.common.pageRows(formatNumber(rows.length))
-          : msg.common.total(formatNumber(total ?? rows.length))}
-      </span>
-      {footExtra}
-      {cursor ? (
-        (cursor.hasPrev || cursor.hasNext) && (
-          <span className="ml-auto flex gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!cursor.hasPrev}
-              onClick={() => changePage(cursor.onPrev)}
-            >
-              <ChevronLeft aria-hidden />
-              {msg.common.prevPage}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!cursor.hasNext}
-              onClick={() => changePage(cursor.onNext)}
-            >
-              {msg.common.nextPage}
-              <ChevronRight aria-hidden />
-            </Button>
-          </span>
-        )
-      ) : onPageChange ? (
-        <Pagination
-          className="ml-auto"
-          page={page}
-          pageSize={pageSize}
-          total={total ?? rows.length}
-          sizes={phone ? null : undefined}
-          simple={phone}
-          onChange={(p, size) => changePage(() => onPageChange(p, size))}
-        />
-      ) : null}
-    </div>
-  )
+  const foot =
+    noFoot || failed ? null : (
+      <div
+        data-table-foot=""
+        className={cn(
+          'flex min-h-12 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-t py-2 text-13 text-muted-foreground',
+          inset ? 'px-3' : 'px-5 max-md:px-4',
+        )}
+      >
+        <span className="tabular-nums">
+          {cursor
+            ? msg.common.pageRows(formatNumber(rows.length))
+            : msg.common.total(formatNumber(total ?? rows.length))}
+        </span>
+        {footExtra}
+        {cursor ? (
+          (cursor.hasPrev || cursor.hasNext) && (
+            <span className="ml-auto flex gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!cursor.hasPrev}
+                onClick={() => changePage(cursor.onPrev)}
+              >
+                <ChevronLeft aria-hidden />
+                {msg.common.prevPage}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!cursor.hasNext}
+                onClick={() => changePage(cursor.onNext)}
+              >
+                {msg.common.nextPage}
+                <ChevronRight aria-hidden />
+              </Button>
+            </span>
+          )
+        ) : onPageChange ? (
+          <Pagination
+            className="ml-auto"
+            page={page}
+            pageSize={pageSize}
+            total={total ?? rows.length}
+            sizes={phone ? null : undefined}
+            simple={phone}
+            onChange={(p, size) => changePage(() => onPageChange(p, size))}
+          />
+        ) : null}
+      </div>
+    )
 
   const frame = (
     <div
@@ -599,6 +604,26 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       )}
     >
       {head}
+      {!!query.error && !failed && (
+        <div className="px-5 pb-3 max-md:px-4">
+          <Notice
+            type="warning"
+            title={msg.common.staleRows}
+            action={
+              <Button
+                variant="outline"
+                size="sm"
+                loading={query.isFetching}
+                onClick={() => void query.refetch()}
+              >
+                {msg.common.retry}
+              </Button>
+            }
+          >
+            {errorText(query.error)}
+          </Notice>
+        </div>
+      )}
       {notice && <div className="space-y-2 px-5 pb-3 empty:hidden max-md:px-4">{notice}</div>}
       {query.isFetching && !firstLoad && (
         <div

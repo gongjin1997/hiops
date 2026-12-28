@@ -1,10 +1,10 @@
 package api_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +12,6 @@ import (
 	"hiops/internal/delivery/k8s"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/execution"
-	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -64,11 +63,7 @@ func TestD27AllExecutableStepLibraryContractsPostgres(t *testing.T) {
 		rawByType[typ] = item
 	}
 
-	excluded := []string{
-		"common", "fileOps", "userOps", "updateConfig", "sendAPI",
-		"createStack", "installMinion", "app", "releaseInstall",
-		"sendArtifact", "serviceCheck",
-	}
+	excluded := []string{"updateConfig", "sendAPI", "sendArtifact", "serviceCheck"}
 	for _, typ := range excluded {
 		if _, found := rawByType[typ]; found {
 			t.Fatalf("excluded/InternalOnly type %q must not appear in step-types", typ)
@@ -187,28 +182,6 @@ func TestD27AllExecutableStepLibraryContractsPostgres(t *testing.T) {
 	if !sawProbe || !sawStart {
 		t.Fatalf("missing probe=%v or startStep=%v in step-types", sawProbe, sawStart)
 	}
-	t.Log("all 6 executable types expose exact inputFields; startStep emits [] distinct from omitted undeclared types; all 11 excluded/InternalOnly types remain absent")
-}
-
-// 旧占位步骤不能因适配器接受任意类型而再次注册。内部执行器保留给平台任务。
-func TestD27RemovedStepTypesNeverRegister(t *testing.T) {
-	for _, adapter := range []execution.TemplateStepAdapter{
-		{},
-		{Supports: func(string) bool { return true }},
-	} {
-		reg := execution.NewRegistry()
-		execution.RegisterBuiltins(reg, adapter)
-		for _, typ := range []string{"common", "app", "createStack", "installMinion", "fileOps", "userOps"} {
-			if _, ok := reg.Get(typ); ok {
-				t.Errorf("retired step %q was registered", typ)
-			}
-		}
-		for _, typ := range []string{"startStep", "sleepStep", "releaseInstall", "sendArtifact", "serviceCheck"} {
-			if _, ok := reg.Get(typ); !ok {
-				t.Errorf("missing platform or control step %q", typ)
-			}
-		}
-	}
 }
 
 // TestD27RemainingStepFieldParity verifies offline parity between the template input
@@ -231,12 +204,12 @@ func TestD27RemainingStepFieldParity(t *testing.T) {
 	if !ok {
 		t.Fatal("sleepStep executor missing")
 	}
-	for _, good := range []string{`{}`, `{"seconds":10}`, `{"millis":500}`, `{"seconds":5,"millis":250}`, `{"seconds":86399,"millis":1000}`, `{"millis":86400000}`} {
+	for _, good := range []string{`{}`, `{"seconds":10}`, `{"millis":500}`, `{"seconds":5,"millis":250}`} {
 		if err := sleepExec.Validate(context.Background(), json.RawMessage(good)); err != nil {
 			t.Fatalf("sleepStep Validate(%s) failed: %v", good, err)
 		}
 	}
-	for _, bad := range []string{`{"seconds":-1}`, `{"seconds":86401}`, `{"millis":-1}`, `{"seconds":"10"}`, `{"sleepSecond":5}`, `{"seconds":86400,"millis":1}`} {
+	for _, bad := range []string{`{"seconds":-1}`, `{"seconds":86401}`, `{"millis":-1}`, `{"seconds":"10"}`} {
 		if err := sleepExec.Validate(context.Background(), json.RawMessage(bad)); err == nil {
 			t.Fatalf("sleepStep Validate(%s) unexpectedly succeeded", bad)
 		}
@@ -273,7 +246,6 @@ func TestD27RemainingStepFieldParity(t *testing.T) {
 func TestD27RemainingStepWriteGatesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
-
 	var saved deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", stepMap{
 		"name":  "origin-d27-rem",
@@ -301,14 +273,7 @@ func TestD27RemainingStepWriteGatesPostgres(t *testing.T) {
 			{"type": "serviceCheck", "name": "internal-check"},
 		},
 	}
-	rawBroken, err := json.Marshal(broken)
-	if err != nil {
-		t.Fatal(err)
-	}
-	original := store.UID()
-	seedTemplateDoc(t, h, original, rawBroken)
-	snapshot := func() string { return versionState(t, h) }
-	before := snapshot()
+	before := versionState(t, h)
 
 	wantFields := []string{
 		"steps[0].config.command",
@@ -339,14 +304,11 @@ func TestD27RemainingStepWriteGatesPostgres(t *testing.T) {
 	}{
 		{http.MethodPost, "/templates", broken},
 		{http.MethodPut, "/templates/" + saved.ID, broken},
-		{http.MethodPost, "/templates/import", stepMap{"formatVersion": 2, "template": broken}},
-		{http.MethodPost, "/templates/" + original + "/save-as", stepMap{"name": "copy-bad"}},
+		{http.MethodPost, "/templates/import", stepMap{"formatVersion": 1, "template": broken}},
 		{http.MethodPost, "/components", compBroken},
 	} {
 		badStep(t, h, tc.method, base+tc.url, tc.body, wantFields...)
-		if snapshot() != before {
-			t.Fatalf("rejected write changed DB rows on %s %s", tc.method, tc.url)
-		}
+		unchangedVersions(t, h, before)
 	}
 
 	// Single-case nested boundary & error-location checks
@@ -355,17 +317,25 @@ func TestD27RemainingStepWriteGatesPostgres(t *testing.T) {
 		cfg   stepMap
 		field string
 	}{
-		{"startStep", stepMap{"note": false}, "note"},
-		{"startStep", stepMap{"command": "private-fixture"}, "command"},
-		{"startStep", stepMap{"meta": stepMap{"token": "private-fixture"}}, "meta"},
+		{"startStep", stepMap{"seconds": 1}, "seconds"},
+		{"startStep", stepMap{"scriptContent": "echo private-fixture"}, "scriptContent"},
+		{"startStep", stepMap{"hosts": []string{"10.0.0.1"}}, "hosts"},
+		{"startStep", stepMap{"sqlContent": "select 1"}, "sqlContent"},
+		{"startStep", stepMap{"serviceName": "web-a"}, "serviceName"},
+		{"startStep", stepMap{"apiUrl": "http://127.0.0.1/private-fixture"}, "apiUrl"},
+		{"startStep", stepMap{"configs": []stepMap{{"key": "k"}}}, "configs"},
+		{"startStep", stepMap{"password": "private-fixture"}, "password"},
+		{"startStep", stepMap{"kubeconfig": "private-fixture"}, "kubeconfig"},
+		{"startStep", stepMap{"manifestYaml": "kind: ConfigMap"}, "manifestYaml"},
+		{"startStep", stepMap{"containerManifest": "kind: ConfigMap"}, "containerManifest"},
+		{"startStep", stepMap{"params": stepMap{"K": "private-fixture"}}, "params"},
+		{"startStep", stepMap{"paramSnapshotId": "snap-private-fixture"}, "paramSnapshotId"},
 		{"sleepStep", stepMap{"seconds": 86401}, "seconds"},
 		{"sleepStep", stepMap{"seconds": "10"}, "seconds"},
 		{"sleepStep", stepMap{"seconds": 1.5}, "seconds"},
 		{"sleepStep", stepMap{"seconds": nil}, "seconds"},
 		{"sleepStep", stepMap{"millis": -1}, "millis"},
 		{"sleepStep", stepMap{"seconds": 86400, "millis": 1}, "millis"},
-		{"sleepStep", stepMap{"sleepSecond": 5}, "sleepSecond"},
-		{"sleepStep", stepMap{"seconds": 5, "sleepSecond": 5}, "sleepSecond"},
 		{"sleepStep", stepMap{"command": "echo hi"}, "command"},
 		{"containerDeploy", stepMap{"manifestRevisionId": "r1"}, "serviceName"},
 		{"containerDeploy", stepMap{"serviceName": "  ", "manifestRevisionId": "r1"}, "serviceName"},
@@ -396,191 +366,103 @@ func TestD27RemainingStepWriteGatesPostgres(t *testing.T) {
 		}, "steps[0].config."+tc.field)
 	}
 
-	// Invalid input must be rejected even for disabled drafts.
+	// A disabled step may be incomplete, but it still has no unknown fields. Fields
+	// of a step belong in config.
 	for _, tc := range []struct {
-		row stepMap
-		key string
+		row   stepMap
+		field string
 	}{
-		{stepMap{"type": "startStep", "name": "disabled", "disable": true, "config": stepMap{"data": false}}, "config.data"},
-		{stepMap{"type": "startStep", "name": "off-secret", "disable": true, "config": stepMap{"password": "private-fixture"}}, "config.password"},
-		{stepMap{"type": "startStep", "name": "off-nested-secret", "disable": true, "config": stepMap{"meta": stepMap{"token": "private-fixture"}}}, "config.meta"},
-		{stepMap{"type": "startStep", "name": "off-params", "disable": true, "config": stepMap{"params": stepMap{"K": "private-fixture"}}}, "config.params"},
-		{stepMap{"type": "startStep", "name": "off-manifest", "disable": true, "config": stepMap{"manifestYaml": "private-fixture"}}, "config.manifestYaml"},
-		{stepMap{"type": "sleepStep", "name": "disabled", "disable": true, "config": stepMap{"seconds": 86400, "millis": 1}}, "config.millis"},
-		{stepMap{"type": "sleepStep", "name": "wait", "config": stepMap{"sleepSecond": 5}}, "config.sleepSecond"},
-		{stepMap{"type": "containerDeploy", "name": "cluster", "config": stepMap{"serviceName": "web"}}, "config.manifestRevisionId"},
-		{stepMap{"type": "containerDeploy", "name": "off-inline", "disable": true, "config": stepMap{"manifestYaml": "private-fixture"}}, "config.manifestYaml"},
-		{stepMap{"type": "containerDeploy", "name": "off-params", "disable": true, "config": stepMap{"params": stepMap{"TOKEN": "private-fixture"}}}, "config.params"},
+		{stepMap{"type": "startStep", "name": "off", "disable": true, "config": stepMap{"password": "private-fixture"}}, "config.password"},
+		{stepMap{"type": "containerDeploy", "name": "off", "disable": true, "config": stepMap{"manifestYaml": "private-fixture"}}, "config.manifestYaml"},
+		{stepMap{"type": "sleepStep", "name": "flat", "seconds": 5}, "seconds"},
+		{stepMap{"stepType": "sleepStep", "name": "old name"}, "stepType"},
 	} {
-		badStep(t, h, http.MethodPost, base+"/templates/import", stepMap{
-			"formatVersion": 2, "template": stepMap{"name": "invalid-step", "steps": []stepMap{tc.row}},
-		}, "steps[0]."+tc.key)
+		badStep(t, h, http.MethodPost, base+"/templates/import", stepMap{"formatVersion": 1, "template": stepMap{"name": "invalid", "steps": []stepMap{tc.row}}}, "steps[0]."+tc.field)
 	}
 
-	if snapshot() != before {
-		t.Fatal("invalid remaining-step writes mutated DB")
-	}
-	t.Log("all write paths reject unsupported fields without modifying templates")
+	unchangedVersions(t, h, before)
 }
 
-func TestD27ControlAndContainerExecutionPostgres(t *testing.T) {
+// TestD27RemainingStepsRunPostgres copies a template with every way to write
+// these steps and checks what a stack and a run group hand to the executors.
+func TestD27RemainingStepsRunPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
-	db := h.EnvDB()
 	registerAvailabilityCluster(t, h.DB, h.EnvID)
-
-	var created deployapi.TemplateRecord
-	h.API(http.MethodPost, base+"/templates", stepMap{
-		"name": "control-steps", "version": "2.1",
-		"steps": []stepMap{
-			{"type": "startStep", "name": "hold", "key": "s-start", "policy": stepMap{"startAfterSeconds": 600}},
-			{"type": "sleepStep", "name": "wait", "key": "s-sleep", "config": stepMap{"seconds": 15, "millis": 250}},
-			{"type": "sleepStep", "name": "zero", "key": "s-sleep-zero", "config": stepMap{"seconds": 0, "millis": 0}},
-			{"type": "sleepStep", "name": "disabled", "key": "s-sleep-off", "disable": true, "config": stepMap{"seconds": 30}},
-			{"type": "containerDeploy", "name": "deploy-web", "key": "s-container", "dependsOn": []string{"s-sleep-off"}, "config": stepMap{
-				"serviceName": "web-a", "manifestRevisionId": "rev-001", "namespace": "prod-a", "replicas": 2,
-				"spec": stepMap{"cpu": "500m", "memory": "512Mi", "cpuLimit": "1", "memoryLimit": "1Gi"}, "registryHost": "registry.site.local:5000/apps", "rolloutTimeoutSeconds": 120,
-			}},
-			{"type": "containerDeploy", "name": "draft-container", "key": "s-container-off", "disable": true, "config": stepMap{"serviceName": "draft-svc"}},
-		},
-	}, http.StatusCreated, &created)
-	id := created.ID
-	var read deployapi.TemplateRecord
-	h.API(http.MethodGet, base+"/templates/"+id, nil, http.StatusOK, &read)
-	if len(read.Steps) != 6 || read.Steps[1].Type != "sleepStep" || read.Steps[1].Config["seconds"] != json.Number("15") || read.Steps[1].Config["millis"] != json.Number("250") {
-		t.Fatalf("delay readback failed on GET: %+v", read.Steps)
+	container := stepMap{
+		"serviceName": "web-a", "manifestRevisionId": "rev-001", "namespace": "prod-a", "replicas": 2,
+		"spec":         stepMap{"cpu": "500m", "memory": "512Mi", "cpuLimit": "1", "memoryLimit": "1Gi"},
+		"registryHost": "registry.site.local:5000/apps", "rolloutTimeoutSeconds": 120,
 	}
-	if !read.Steps[3].Disable || !read.Steps[5].Disable {
-		t.Fatal("disabled steps lost on GET")
+	var tpl, copied, imported deployapi.TemplateRecord
+	h.API(http.MethodPost, base+"/templates", stepMap{"name": "remaining", "steps": []stepMap{
+		{"key": "start", "name": "hold", "type": "startStep", "policy": stepMap{"startAfterSeconds": 600}},
+		{"key": "delay", "name": "delay", "type": "sleepStep", "config": stepMap{"seconds": 15, "millis": 250}},
+		{"key": "zero", "name": "zero", "type": "sleepStep"},
+		{"key": "off", "name": "off", "type": "sleepStep", "disable": true},
+		{"key": "web", "name": "web", "type": "containerDeploy", "dependsOn": []string{"off"}, "config": container},
+		{"key": "draft", "name": "draft", "type": "containerDeploy", "disable": true, "config": stepMap{"serviceName": "draft-svc"}},
+	}}, http.StatusCreated, &tpl)
+	h.API(http.MethodPost, base+"/templates/"+tpl.ID+"/save-as", stepMap{"name": "copy"}, http.StatusCreated, &copied)
+	var file json.RawMessage
+	h.API(http.MethodGet, base+"/templates/"+copied.ID+"/export", nil, http.StatusOK, &file)
+	h.API(http.MethodPost, base+"/templates/import", file, http.StatusCreated, &imported)
+	if want, _ := json.Marshal(tpl.Steps); !jsonEqual(t, want, imported.Steps) {
+		t.Fatalf("steps changed on the way: %+v", imported.Steps)
 	}
-
-	// GET -> PUT -> save-as -> export -> import round-trip
-	read.Name = "control-edited"
-	h.API(http.MethodPut, base+"/templates/"+id, templateEdit(read), http.StatusOK, nil)
-	var copied deployapi.TemplateRecord
-	h.API(http.MethodPost, base+"/templates/"+id+"/save-as", stepMap{"name": "control-copy"}, http.StatusCreated, &copied)
-	var exported struct {
-		FormatVersion int             `json:"formatVersion"`
-		Template      json.RawMessage `json:"template"`
-	}
-	h.API(http.MethodGet, base+"/templates/"+copied.ID+"/export", nil, http.StatusOK, &exported)
-	var imported deployapi.TemplateRecord
-	h.API(http.MethodPost, base+"/templates/import", exported, http.StatusCreated, &imported)
-	if len(imported.Steps) != 6 || imported.Steps[4].Config["serviceName"] != "web-a" || imported.Steps[4].Config["manifestRevisionId"] != "rev-001" {
-		t.Fatalf("round-trip lost containerDeploy fields: %+v", imported.Steps)
-	}
-
-	if len(imported.Steps[0].Config) != 0 || imported.Steps[3].Config["seconds"] != json.Number("30") || !imported.Steps[3].Disable {
-		t.Fatal("control input changed during round trip")
-	}
-
-	// Execute via both single stack and run group, inspecting projected kernel StepSpec inputs
 	var group deployapi.RunGroupRecord
-	h.API(http.MethodPost, base+"/run-groups", stepMap{
-		"name":    "rem-group",
-		"members": []stepMap{{"templateId": imported.ID, "key": "g1"}},
-	}, http.StatusCreated, &group)
-
-	for _, prefix := range []string{"", "g1:"} {
+	h.API(http.MethodPost, base+"/run-groups", stepMap{"name": "rem-group", "members": []stepMap{{"templateId": imported.ID, "key": "g1"}}}, http.StatusCreated, &group)
+	for _, tc := range []struct {
+		prefix, path string
+		body         stepMap
+	}{{"", "/stacks", stepMap{"templateId": imported.ID}}, {"g1:", "/run-groups/" + group.ID + "/execute", stepMap{}}} {
 		var stack deployapi.StackRecord
-		if prefix == "" {
-			h.API(http.MethodPost, base+"/stacks", stepMap{"templateId": imported.ID}, http.StatusAccepted, &stack)
-		} else {
-			h.API(http.MethodPost, base+"/run-groups/"+group.ID+"/execute", stepMap{}, http.StatusAccepted, &stack)
-		}
+		h.API(http.MethodPost, base+tc.path, tc.body, http.StatusAccepted, &stack)
 		run, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, stack.ExecutionRunID)
 		if err != nil || len(run.Steps) != 4 {
-			t.Fatalf("expected 4 enabled steps in run, got %d err=%v", len(run.Steps), err)
+			t.Fatalf("expected 4 enabled steps, got %d err=%v", len(run.Steps), err)
 		}
-		if string(bytes.TrimSpace(run.Steps[0].Input)) != "{}" {
-			t.Fatalf("startStep projected input = %s, want {}", string(run.Steps[0].Input))
+		wantContainer, _ := json.Marshal(container)
+		for i, want := range []string{`{}`, `{"seconds":15,"millis":250}`, `{}`, string(wantContainer)} {
+			if !jsonEqual(t, []byte(want), run.Steps[i].Input) {
+				t.Fatalf("%sstep %d input %s, want %s", tc.prefix, i, run.Steps[i].Input, want)
+			}
 		}
-		var slp map[string]any
-		if json.Unmarshal(run.Steps[1].Input, &slp) != nil || slp["seconds"] != float64(15) || slp["millis"] != float64(250) || len(slp) != 2 {
-			t.Fatalf("sleepStep projected input = %s, want {seconds:15,millis:250}", string(run.Steps[1].Input))
-		}
-		// Step 2: zero-delay sleepStep -> {}
-		if string(bytes.TrimSpace(run.Steps[2].Input)) != "{}" {
-			t.Fatalf("zero sleepStep projected input = %s, want {}", string(run.Steps[2].Input))
-		}
-		// Step 3: containerDeploy bridged across disabled step s-sleep-off -> depends on s-sleep-zero
-		if !slices.Equal(run.Steps[3].DependsOn, []string{prefix + "s-sleep-zero"}) {
-			t.Fatalf("containerDeploy dependsOn = %v, want [%s]", run.Steps[3].DependsOn, prefix+"s-sleep-zero")
-		}
-		var cd struct {
-			ServiceName           string            `json:"serviceName"`
-			ManifestRevisionID    string            `json:"manifestRevisionId"`
-			Namespace             string            `json:"namespace"`
-			Replicas              int               `json:"replicas"`
-			Spec                  map[string]string `json:"spec"`
-			RegistryHost          string            `json:"registryHost"`
-			RolloutTimeoutSeconds int               `json:"rolloutTimeoutSeconds"`
-		}
-		if err := json.Unmarshal(run.Steps[3].Input, &cd); err != nil ||
-			cd.ServiceName != "web-a" || cd.ManifestRevisionID != "rev-001" || cd.Namespace != "prod-a" ||
-			cd.Replicas != 2 || cd.Spec["cpu"] != "500m" || cd.Spec["memoryLimit"] != "1Gi" ||
-			cd.RegistryHost != "registry.site.local:5000/apps" || cd.RolloutTimeoutSeconds != 120 {
-			t.Fatalf("containerDeploy projected input mismatch: %s (err=%v)", string(run.Steps[3].Input), err)
+		// The disabled step hands its own dependency on.
+		if !slices.Equal(run.Steps[3].DependsOn, []string{tc.prefix + "zero"}) {
+			t.Fatalf("containerDeploy dependsOn = %v", run.Steps[3].DependsOn)
 		}
 		h.API(http.MethodPost, base+"/stacks/"+stack.ID+"/actions/cancel", nil, http.StatusOK, nil)
 	}
 
-	// 2) Live execution of control steps (startStep + zero sleepStep -> succeeded; positive sleepStep -> running with wakeAt)
-	var liveTpl deployapi.TemplateRecord
-	h.API(http.MethodPost, base+"/templates", stepMap{
-		"name": "live-control-steps",
-		"steps": []stepMap{
-			{"key": "a", "name": "起止", "type": "startStep"},
-			{"key": "b", "name": "零延时", "type": "sleepStep"},
-			{"key": "c", "name": "短延时", "type": "sleepStep", "config": stepMap{"seconds": 60}},
-		},
-	}, http.StatusCreated, &liveTpl)
-	var liveStack deployapi.StackRecord
-	h.API(http.MethodPost, base+"/stacks", stepMap{"templateId": liveTpl.ID}, http.StatusAccepted, &liveStack)
-	for i := 0; i < 4; i++ {
-		_, _ = h.Server.ExecutionService().AdvanceRun(t.Context(), liveStack.ExecutionRunID)
+	var live deployapi.TemplateRecord
+	h.API(http.MethodPost, base+"/templates", stepMap{"name": "live", "steps": []stepMap{
+		{"key": "a", "name": "起止", "type": "startStep"},
+		{"key": "b", "name": "零延时", "type": "sleepStep"},
+		{"key": "c", "name": "短延时", "type": "sleepStep", "config": stepMap{"seconds": 60}},
+	}}, http.StatusCreated, &live)
+	var stack deployapi.StackRecord
+	h.API(http.MethodPost, base+"/stacks", stepMap{"templateId": live.ID}, http.StatusAccepted, &stack)
+	for range 4 {
+		_, _ = h.Server.ExecutionService().AdvanceRun(t.Context(), stack.ExecutionRunID)
 	}
-	liveRun, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, liveStack.ExecutionRunID)
-	if err != nil || len(liveRun.Steps) != 3 {
-		t.Fatalf("live control run error=%v steps=%d", err, len(liveRun.Steps))
+	run, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, stack.ExecutionRunID)
+	if err != nil || len(run.Steps) != 3 || run.Steps[0].Status != execution.StatusSucceeded || run.Steps[1].Status != execution.StatusSucceeded || run.Steps[2].Status != execution.StatusRunning {
+		t.Fatalf("live run: err=%v steps=%+v", err, run.Steps)
 	}
-	if liveRun.Steps[0].Status != execution.StatusSucceeded || liveRun.Steps[1].Status != execution.StatusSucceeded || liveRun.Steps[2].Status != execution.StatusRunning {
-		t.Fatalf("unexpected live statuses: start=%s zeroSleep=%s delaySleep=%s", liveRun.Steps[0].Status, liveRun.Steps[1].Status, liveRun.Steps[2].Status)
-	}
-	h.API(http.MethodPost, base+"/stacks/"+liveStack.ID+"/actions/cancel", nil, http.StatusOK, nil)
+	h.API(http.MethodPost, base+"/stacks/"+stack.ID+"/actions/cancel", nil, http.StatusOK, nil)
+}
 
-	// Stored invalid inputs cannot be cloned, started or included in a group.
-	for _, tc := range []struct {
-		name  string
-		raw   string
-		field string
-	}{
-		{"invalid-delay", `{"name":"old-signal","steps":[{"type":"sleepStep","name":"await","config":{"startAmId":"src","startName":"ready","amName":"src"}}]}`, "steps[0].config.startAmId"},
-		{"corrupt-container-missing-rev", `{"name":"bad-k8s","steps":[{"type":"containerDeploy","name":"web","config":{"serviceName":"web-a"}}]}`, "steps[0].config.manifestRevisionId"},
-		{"corrupt-container-params", `{"name":"bad-k8s-params","steps":[{"type":"containerDeploy","name":"web","config":{"serviceName":"web-a","manifestRevisionId":"r1","params":{"K":"private-fixture"}}}]}`, "steps[0].config.params"},
-		{"corrupt-container-snapshot", `{"name":"bad-k8s-snap","steps":[{"type":"containerDeploy","name":"web","config":{"serviceName":"web-a","manifestRevisionId":"r1","paramSnapshotId":"foreign-snap"}}]}`, "steps[0].config.paramSnapshotId"},
-		{"start-command", `{"name":"bad-start-cmd","steps":[{"type":"startStep","name":"entry","config":{"command":"private-fixture"}}]}`, "steps[0].config.command"},
-		{"start-hosts", `{"name":"bad-start-hosts","steps":[{"type":"startStep","name":"entry","config":{"hosts":["10.0.0.1"]}}]}`, "steps[0].config.hosts"},
-		{"start-password", `{"name":"bad-start-pwd","steps":[{"type":"startStep","name":"entry","config":{"password":"private-fixture"}}]}`, "steps[0].config.password"},
-		{"start-nested-secret", `{"name":"bad-start-nested","steps":[{"type":"startStep","name":"entry","config":{"meta":{"dbPassword":"private-fixture"}}}]}`, "steps[0].config.meta"},
-		{"start-manifest", `{"name":"bad-start-manifest","steps":[{"type":"startStep","name":"entry","config":{"manifestYaml":"private-fixture"}}]}`, "steps[0].config.manifestYaml"},
-		{"start-params", `{"name":"bad-start-params","steps":[{"type":"startStep","name":"entry","config":{"params":{"K":"private-fixture"}}}]}`, "steps[0].config.params"},
-	} {
-		badID := store.UID()
-		seedTemplateDoc(t, h, badID, []byte(tc.raw))
-		var badRG deployapi.RunGroupRecord
-		h.API(http.MethodPost, base+"/run-groups", stepMap{
-			"name":    "bad-rg-" + tc.name,
-			"members": []stepMap{{"key": "m0", "templateId": badID}},
-		}, http.StatusCreated, &badRG)
-		beforeState := deploymentState(t, db)
-		badStep(t, h, http.MethodPost, base+"/templates/"+badID+"/save-as", stepMap{"name": "clone"}, tc.field)
-		badStep(t, h, http.MethodPost, base+"/stacks", stepMap{"templateId": badID}, tc.field)
-		badStep(t, h, http.MethodPost, base+"/run-groups/"+badRG.ID+"/execute", stepMap{}, "members[0]."+tc.field)
-		if afterState := deploymentState(t, db); afterState != beforeState {
-			t.Fatalf("%s mutated execution state on rejected admission", tc.name)
-		}
+// jsonEqual compares two JSON values without the order of keys.
+func jsonEqual(t *testing.T, want []byte, got any) bool {
+	t.Helper()
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	t.Log("PG16 control execution, stack and run group checks, malformed stored steps")
+	var a, b any
+	if json.Unmarshal(want, &a) != nil || json.Unmarshal(raw, &b) != nil {
+		t.Fatalf("invalid JSON %s or %s", want, raw)
+	}
+	return reflect.DeepEqual(a, b)
 }

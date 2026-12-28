@@ -49,7 +49,7 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 			{"id": "a-app", "type": "package", "name": "app.conf", "service_name": "app-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art100), "size": len(art100)},
 		},
 		"services": []map[string]any{
-			{"name": "db-svc", "app": "b16-kitfree", "tier": "M1", "deployMode": "template", "sqlFile": "/init.sql", "sqlVersion": "kf-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-svc", "app": "b16-kitfree", "tier": "M1", "deployMode": "template", "connection": "test", "sqlFile": "/init.sql", "sqlVersion": "kf-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "app-svc", "app": "b16-kitfree", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a-app"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
@@ -67,7 +67,7 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 			{"id": "a-app", "type": "package", "name": "app.conf", "service_name": "app-svc", "version": "1.1.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art110), "size": len(art110)},
 		},
 		"services": []map[string]any{
-			{"name": "db-svc", "app": "b16-kitfree", "tier": "M1", "deployMode": "template", "sqlFile": "/upg.sql", "sqlRollbackFile": "/rb.sql", "sqlVersion": "kf-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-svc", "app": "b16-kitfree", "tier": "M1", "deployMode": "template", "connection": "test", "sqlFile": "/upg.sql", "sqlRollbackFile": "/rb.sql", "sqlVersion": "kf-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "app-svc", "app": "b16-kitfree", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a-app"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
@@ -202,7 +202,7 @@ spec:
 				{"id": "a-stay", "type": "package", "name": "stay.conf", "service_name": "svc-stay", "version": "1.0.0", "path": "/stay.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
 			},
 			"services": []map[string]any{
-				{"name": "db-svc", "app": "b14-prod", "tier": "M1", "deployMode": "template", "sqlFile": "/db/init.sql", "sqlVersion": "same-v1", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+				{"name": "db-svc", "app": "b14-prod", "tier": "M1", "deployMode": "template", "connection": "test", "sqlFile": "/db/init.sql", "sqlVersion": "same-v1", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 				{"name": "svc-stay", "app": "b14-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 				{"name": "web-k8s", "app": "b14-prod", "tier": "M3", "deployMode": "container", "containerManifest": "/k8s/web.yaml", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			},

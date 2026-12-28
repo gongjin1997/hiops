@@ -27,9 +27,6 @@ export function Component() {
             </RequirePerm>
           }
         />
-        {/* 旧地址：配置中心不分页签，标签在左栏 */}
-        <Route path="items/items" element={<Navigate to=".." relative="path" replace />} />
-        <Route path="items/groups" element={<Navigate to=".." relative="path" replace />} />
         {/* 配置项只有 5 个字段，表单是对话框（DESIGN.md「弹出层」）；直接打开地址时，新建下面是列表，编辑下面是详情 */}
         <Route
           path="items/new"

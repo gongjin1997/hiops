@@ -1,3 +1,4 @@
+import type { TemplateParam } from '@/api/schema'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -8,7 +9,6 @@ import { envKeys } from '@/lib/env'
 import { StepFields } from '../sections/StepFields'
 import { NewHostParameter } from '../sections/NewHostParameter'
 import { stackValues } from '../parameters'
-import type { TemplateParam } from '../api'
 import { ConfirmProvider } from '@/kit'
 
 beforeEach(() => {
@@ -98,10 +98,8 @@ describe('步骤内主机参数', () => {
       'web.nodes': 'lab1,lab2',
     })
   })
-  it('取消时保留带下标的引用，确认后只更新主机字段', async () => {
-    const { add, update } = field({ hosts: '${old[1,0]}', extra: false }, [
-      { key: 'old', type: 'host' },
-    ])
+  it('换掉已选的主机参数：取消后不变，确认只改这一项', async () => {
+    const { add, update } = field({ hosts: '${old}', extra: false }, [{ key: 'old', type: 'host' }])
     await chooseNew()
     change('参数名', 'later')
     click('取消')

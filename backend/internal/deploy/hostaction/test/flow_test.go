@@ -146,52 +146,33 @@ func actions() []doc {
 
 // Register via the platform route, sign and verify in memory, acknowledge
 // via the node route. No listener, agent process or command execution.
-func (f *fixture) registerScript(name, script string, password bool) ops.ScriptRecord {
-	f.t.Helper()
-	rules := map[string]string{}
-	if password {
-		rules["HIOPS_BUILTIN_SECRET_PASS"] = ".+"
-	}
-	w := f.http("POST", "/api/v1/environments/main/ops/scripts", ops.OpsScriptMutationRequest{
-		Name: name, Type: "shell", Content: script, ExecuteUser: "runner", ParamRules: rules,
-	}, nil, 201)
-	var rec ops.ScriptRecord
-	if json.Unmarshal(w.Body.Bytes(), &rec) != nil || rec.ID == "" || rec.Status != "approved" ||
-		rec.Digest != agentproto.ScriptContentDigest(script) || strings.Contains(rec.Content, secret) {
-		f.t.Fatalf("registration mismatch for %s", name)
-	}
-	return rec
-}
-
-func (f *fixture) register(list []doc) []ops.ScriptRecord {
+func (f *fixture) register(list []doc) {
 	f.t.Helper()
 	var digests []string
-	var records []ops.ScriptRecord
 	for i, st := range list {
 		raw, _ := json.Marshal(st["config"])
 		var m contract.Document
 		if json.Unmarshal(raw, &m) != nil {
 			f.t.Fatal("fixture format")
 		}
-		m["stepType"] = st["type"]
-		script, err := step.CompileRegisteredAction(m)
+		script, err := step.CompileRegisteredAction(st["type"].(string), m)
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		created := f.registerScript(fmt.Sprintf("act-%d", i), script, m["password"] != nil)
-		digests = append(digests, created.Digest)
-		records = append(records, created)
+		digest := agentproto.ScriptContentDigest(script)
+		digests = append(digests, digest)
+		rules := map[string]string{}
+		if m["password"] != nil {
+			rules["HIOPS_BUILTIN_SECRET_PASS"] = ".+"
+		}
+		w := f.http("POST", "/api/v1/environments/main/ops/scripts", ops.OpsScriptMutationRequest{Name: fmt.Sprintf("act-%d", i), Type: "shell", Content: script, ExecuteUser: "runner", ParamRules: rules}, nil, 201)
+		var created ops.ScriptRecord
+		if json.Unmarshal(w.Body.Bytes(), &created) != nil || created.Status != "approved" || created.Digest != digest || strings.Contains(created.Content, secret) {
+			f.t.Fatal("registration mismatch")
+		}
 	}
 	for i, h := range []string{"node-a", "node-b"} {
 		f.sql(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES($1,'main',$1,$2,$3,now())`, h, fmt.Sprintf("192.0.2.%d", i+1), store.TokenDigest("fixture-"+h))
-	}
-	f.syncRegistry([]string{"node-a", "node-b"}, digests)
-	return records
-}
-
-func (f *fixture) syncRegistry(hosts, digests []string) {
-	f.t.Helper()
-	for i, h := range hosts {
 		key := bytes.Repeat([]byte{byte(i + 1)}, agentproto.ScriptSigningKeyBytes)
 		tx, err := f.db.BeginTx(f.t.Context(), nil)
 		if err != nil {
@@ -250,9 +231,6 @@ func (f *fixture) checkCatalog(label string, ready bool) map[string]map[string]a
 	for _, item := range data["items"].([]any) {
 		m := item.(map[string]any)
 		seen[m["type"].(string)] = m
-	}
-	if seen["fileOps"] != nil || seen["userOps"] != nil {
-		f.t.Fatal("aggregate")
 	}
 	for _, d := range hoststep.Definitions() {
 		m := seen[d.Type]
@@ -356,7 +334,7 @@ func TestD27FlowPostgres(t *testing.T) {
 	if err := f.db.QueryRow(`SELECT count(*) FROM ops_jobs o JOIN ops_basic_jobs j ON j.job=o.job_oid WHERE o.content='{}' AND o.four_name=$1`, run).Scan(&count); err != nil || count != 20 {
 		t.Fatal("private jobs", count, err)
 	}
-	for _, table := range []string{"deploy_templates", "exec_steps", "exec_runs", "exec_targets", "exec_attempts", "ops_jobs", "ops_basic_jobs", "ops_basic_targets"} {
+	for _, table := range []string{"deploy_template_versions", "deploy_stacks", "exec_steps", "exec_runs", "exec_targets", "exec_attempts", "ops_jobs", "ops_basic_jobs", "ops_basic_targets"} {
 		if err := f.db.QueryRow("SELECT count(*) FROM "+table+" m WHERE strpos(to_jsonb(m)::text,$1)>0 OR strpos(to_jsonb(m)::text,$2)>0", secret, private).Scan(&count); err != nil || count != 0 {
 			t.Fatal("private text in", table, err)
 		}

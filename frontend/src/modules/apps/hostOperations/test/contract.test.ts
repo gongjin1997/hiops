@@ -1,12 +1,10 @@
+import type { TemplateParam } from '@/api/schema'
 import { describe, expect, it } from 'vitest'
-import { ApiError } from '@/lib/request/errors'
-import type { StepTypeDescriptor, TemplateParam, TemplateStep } from '../../api'
-import { declaredFields, remainingIssues } from '../../stepInputs'
-import { fixPath, initialConfig, unique } from '../declarations'
+import type { TemplateStep } from '../../api'
+import { remainingIssues } from '../../stepInputs'
+import { fixPath, initialConfig } from '../declarations'
 import { cellIssue, fileIssues, pathIssue } from '../files'
-import { hostIssues, unavailable } from '../validate'
-import { hostError } from '../errors'
-import { readHostSteps } from '../accounts'
+import { hostIssues, stepBlocked } from '../validate'
 
 const fields = (keys: string) =>
   keys.split(' ').map((key) => ({
@@ -40,7 +38,6 @@ const registry = options.map(([type, spec], i) => ({
       : fields(spec)),
   ],
 }))
-const copy: StepTypeDescriptor = registry[0]
 const row = { srcPath: '/srv/in', destPath: '/srv/out' }
 const step: TemplateStep = {
   type: 'copyFile',
@@ -54,45 +51,25 @@ const params: TemplateParam[] = [
   { key: 'node', type: 'host' },
 ]
 
-describe('按明确的登记和字段声明开放属性', () => {
-  it.each(registry)('$type 可编排，缺通道仍可保存，不能发起', (d) => {
-    expect(declaredFields(d)).toEqual(d.inputFields)
+describe('步骤能不能用只看服务端的步骤库', () => {
+  it.each(registry)('$type 缺执行条件时仍可编排保存，提示原因和去处', (d) => {
     const waiting = {
       ...d,
       available: false,
       unavailableReason: '缺少登记',
       fixPath: '/console/env/main/ops/scripts',
     }
-    expect(declaredFields(waiting)).toEqual(d.inputFields)
-    expect(fixPath('main', waiting)).toBe(waiting.fixPath)
-    expect(fixPath('lab', waiting)).toBeUndefined()
-    expect(unavailable([{ ...step, type: d.type }], [waiting])).toBe(true)
-    expect(declaredFields({ ...d, inputFields: d.inputFields.slice(0, -1) })).toBeUndefined()
-    expect(unique([d, d], d.type)).toBeUndefined()
+    const own = { ...step, type: d.type }
+    expect(fixPath(waiting)).toBe(waiting.fixPath)
+    expect(fixPath(d)).toBeUndefined()
+    expect(stepBlocked(own, [waiting])).toBe('缺少登记')
+    expect(stepBlocked(own, [d])).toBeUndefined()
+    expect(stepBlocked({ ...own, disable: true }, [waiting])).toBeUndefined()
   })
-  it.each(['common', 'fileOps', 'userOps', 'copyFiles', 'xcopyFile'])(
-    '%s 不按名称猜测类型',
-    (type) => {
-      expect(declaredFields({ ...copy, type })).toBeUndefined()
-    },
-  )
-  it.each([
-    { category: 'other' },
-    { targetsHosts: false },
-    { available: undefined },
-    { requires: ['host_channel'] },
-    { inputFields: fields('hosts execUser fileParams') },
-    {
-      inputFields: [
-        ...fields('hosts execUser'),
-        { key: 'fileParams', type: 'array', required: true, fields: fields('srcPath srcPath') },
-      ],
-    },
-  ])('契约漂移 %#', (patch) => {
-    const broken = { ...copy, ...patch }
-    expect(declaredFields(broken)).toBeUndefined()
-    expect(hostIssues([step], [], [broken])[0].field).toBe('steps[0].type')
-    expect(unavailable([step], [broken])).toBe(true)
+  it.each(['fileOps', '', 'unknownStep'])('步骤库里没有的类型不能保存 %#', (type) => {
+    const own = { ...step, type }
+    expect(hostIssues([own], [], registry)[0].field).toBe('steps[0].type')
+    expect(stepBlocked(own, registry)).toBeTruthy()
   })
   it('按原模板参数或明确的主机数组提交', () => {
     expect(hostIssues([step], [], registry)).toEqual([])
@@ -204,36 +181,17 @@ describe('文件行', () => {
   })
 })
 
-describe('主机步骤格式与字段定位', () => {
-  it('只接收 type 和 config', () => {
-    const raw = { stepType: step.type, stepName: step.name, key: 'one', ...step.config }
-    const read = (x: unknown) => readHostSteps({ steps: [x as TemplateStep] }).steps[0]
-    expect(read(step)).toBe(step)
-    expect(() => read(raw)).toThrow()
-    expect(() => read({ ...raw, config: {} })).toThrow()
-    expect(raw).not.toHaveProperty('config')
-  })
-  it('422 位置随步骤及文件移动，同一行只清除已改字段', () => {
-    const field = 'steps[0].fileParams[1].destPath'
-    const other = { ...row }
-    const pair = (fileParams: unknown[]) => ({ ...step, config: { ...step.config, fileParams } })
-    const old = pair([row, other])
-    const err = hostError(
-      new ApiError(422, 'hidden', '', { fields: [{ field, message: 'hidden' }] }),
-      [old],
-    ) as ApiError
-    expect(JSON.stringify(err)).not.toContain('hidden')
-    const left = (next: TemplateStep[]) => remainingIssues(err.fieldErrors, [old], next)
-    expect(left([step, old])[0].field).toBe('steps[1].config.fileParams[1].destPath')
-    expect(left([pair([other])])[0].field).toBe('steps[0].config.fileParams[0].destPath')
-    expect(left([pair([row, { ...other, srcPath: '/srv/new' }])])).toHaveLength(1)
-    expect(left([pair([row, { ...other, destPath: '/srv/new' }])])).toEqual([])
-    expect(left([pair([row])])).toEqual([])
-  })
-  it.each(['fileOps', 'userOps', '', 'unknownStep'])('停用或未接入的入口保留原数据 %#', (type) => {
-    const source = { ...step, type }
-    expect(hostIssues([source], [], registry)[0].field).toBe('steps[0].type')
-    expect(unavailable([source], registry)).toBe(true)
-    expect(source.config).toEqual(step.config)
-  })
+it('报错跟着步骤走，改了哪项只去掉哪项的', () => {
+  const pair = (fileParams: unknown[]) => ({ ...step, config: { ...step.config, fileParams } })
+  const other = { ...row }
+  const old = pair([row, other])
+  const errors = [{ field: 'steps[0].config.fileParams[1].destPath', message: '不能写到这里' }]
+  const left = (next: TemplateStep[]) => remainingIssues(errors, [old], next)
+  expect(left([step, old])[0].field).toBe('steps[1].config.fileParams[1].destPath')
+  expect(left([pair([row, { ...other, srcPath: '/srv/new' }])])).toEqual(errors)
+  expect(left([pair([row, { ...other, destPath: '/srv/new' }])])).toEqual([])
+  // 行数变了，行号对不上，整张表的错误都去掉
+  expect(left([pair([other])])).toEqual([])
+  expect(left([{ ...old, type: 'uncompress' }])).toEqual([])
+  expect(left([])).toEqual([])
 })

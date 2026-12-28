@@ -24,7 +24,6 @@ type ExpandRequest struct {
 	EnvID       string
 	StepKey     string
 	ServiceName string
-	RunInputs   json.RawMessage
 	StepInput   json.RawMessage
 }
 

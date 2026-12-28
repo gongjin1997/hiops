@@ -1,12 +1,9 @@
 package stackops
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 
 	"hiops/internal/deploy/contract"
@@ -72,106 +69,74 @@ func (s *Service) getStackOpsView(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, statusView(b))
 }
 
-func statusView(b *stack.OpsBinding) map[string]any {
-	c := b.Config
-	checks, commands := []map[string]any{}, []map[string]any{}
+// StackOpsView is what the operations tab of one stack shows: its commands, its
+// checks and the last check run. Without members neither can be run, for the
+// reason given.
+type StackOpsView struct {
+	StackID            string                `json:"stackId" label:"堆栈编号"`
+	TemplateID         string                `json:"templateId" label:"模板编号"`
+	TemplateVersion    string                `json:"templateVersion" label:"模板版本"`
+	HasNewerOpsConfig  bool                  `json:"hasNewerOpsConfig" label:"模板其他版本有运维配置"`
+	Commands           []StackOpsViewCommand `json:"commands" label:"运维命令" required:"true"`
+	CommandBinding     string                `json:"commandBinding,omitempty" label:"命令绑定摘要"`
+	StatusChecks       []StackOpsViewCheck   `json:"statusChecks" label:"状态检查" required:"true"`
+	Members            []stack.CheckMember   `json:"members" label:"检查和命令的目标主机" required:"true"`
+	UnavailableReason  string                `json:"unavailableReason,omitempty" label:"没有目标主机的原因"`
+	CheckBinding       string                `json:"checkBinding,omitempty" label:"检查绑定摘要"`
+	CheckSequence      int64                 `json:"checkSequence" label:"检查序号"`
+	CheckState         string                `json:"checkState" label:"最近一次检查的状态" enum:"none,running,complete,unknown"`
+	StatusCheckResults []stack.MemberResult  `json:"statusCheckResults" label:"最近一次检查的结果" required:"true"`
+	LastStatusCheckAt  string                `json:"lastStatusCheckAt,omitempty" label:"最近一次检查的结束时间"`
+}
+
+type StackOpsViewCommand struct {
+	ID           string `json:"id" label:"命令编号"`
+	CommandName  string `json:"commandName" label:"运维命令名称"`
+	ScriptStatus string `json:"scriptStatus" label:"脚本登记状态"`
+}
+
+type StackOpsViewCheck struct {
+	ID             string `json:"id" label:"检查编号"`
+	Name           string `json:"name" label:"状态检查名称"`
+	CheckType      string `json:"checkType" label:"检查类型" enum:"http,tcp,process,script"`
+	TimeoutSeconds int    `json:"timeoutSeconds" label:"超时时间（秒）"`
+}
+
+func statusView(b *stack.OpsBinding) StackOpsView {
+	c, state := b.Config, b.VisibleState()
+	out := StackOpsView{
+		StackID: b.ID, TemplateID: c.TemplateID, TemplateVersion: c.TemplateVersion, HasNewerOpsConfig: c.HasNewerOpsConfig,
+		Commands: []StackOpsViewCommand{}, CommandBinding: b.CommandBinding,
+		UnavailableReason: b.UnavailableReason,
+		StatusChecks:      []StackOpsViewCheck{}, Members: b.Members,
+		CheckSequence: state.Sequence, CheckState: state.Status, StatusCheckResults: state.Results, LastStatusCheckAt: state.Finished,
+	}
 	for _, chk := range c.StatusChecks {
-		checks = append(checks, map[string]any{"id": chk.ID, "name": chk.Name, "checkType": chk.CheckType, "timeoutSeconds": chk.TimeoutSeconds})
+		out.StatusChecks = append(out.StatusChecks, StackOpsViewCheck{ID: chk.ID, Name: chk.Name, CheckType: chk.CheckType, TimeoutSeconds: chk.TimeoutSeconds})
 	}
 	for _, cmd := range c.Commands {
-		commands = append(commands, map[string]any{"id": cmd.ID, "commandName": cmd.CommandName, "scriptStatus": cmd.ScriptStatus})
+		out.Commands = append(out.Commands, StackOpsViewCommand{ID: cmd.ID, CommandName: cmd.CommandName, ScriptStatus: cmd.ScriptStatus})
 	}
-	state := b.VisibleState()
-	out := map[string]any{
-		"stackId": b.ID, "templateId": c.TemplateID, "templateVersion": c.TemplateVersion, "hasNewerOpsConfig": c.HasNewerOpsConfig,
-		"members": b.Members, "commands": commands, "statusChecks": checks, "statusCheckResults": state.Results,
-		"checkSequence": state.Sequence, "checkState": state.Status, "bindingState": "unverified",
-		"commandExecutionAvailable": false,
-	}
-	targets := b.CommandTargets
-	if targets == nil {
-		targets = []stack.CommandTarget{}
-	}
-	out["commandTargets"] = targets
-	if b.CommandBinding != "" && len(targets) > 0 {
-		out["commandExecutionAvailable"] = true
-		out["commandBinding"] = b.CommandBinding
-	} else if b.CommandUnavailableReason != "" {
-		out["commandUnavailableReason"] = b.CommandUnavailableReason
-	}
-	if b.Binding != "" {
-		out["bindingState"] = "verified"
-		if len(checks) > 0 {
-			out["checkBinding"] = b.Binding
-		}
-	}
-	if state.Finished != "" {
-		out["lastStatusCheckAt"] = state.Finished
-		out["serviceStatus"], out["runningStatus"] = "unknown", "unknown"
-		switch state.Verdict {
-		case "passed":
-			out["serviceStatus"], out["runningStatus"] = "normal", "running"
-		case "failed", "timeout":
-			out["serviceStatus"], out["runningStatus"] = "abnormal", "abnormal"
-		}
+	if len(c.StatusChecks) > 0 {
+		out.CheckBinding = b.Binding
 	}
 	return out
 }
 
-// DeployStackOpsStatusCheckRequest is the optional request payload for POST /environments/{environment}/deploy/stacks/{stackId}/ops/status/check (G01).
+// DeployStackOpsStatusCheckRequest is the request payload for POST /environments/{environment}/deploy/stacks/{stackId}/ops/status/check (G01).
 type DeployStackOpsStatusCheckRequest struct {
 	Confirm  string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境触发状态检查时须填写当前环境名称"`
-	Expected string `json:"expectedBinding,omitempty" label:"期望检查绑定摘要" minLength:"64" maxLength:"64" desc:"64 位检查绑定指纹，用于校验堆栈绑定未变更"`
-	Sequence *int64 `json:"expectedCheckSequence,omitempty" label:"期望检查序号" minimum:"0" desc:"用于并发控制的状态检查序号"`
+	Expected string `json:"expectedBinding,omitempty" label:"期望检查绑定摘要" desc:"运维视图返回的 checkBinding，已变化时返回 409"`
+	Sequence *int64 `json:"expectedCheckSequence,omitempty" label:"期望检查序号" desc:"运维视图返回的 checkSequence，期间有人检查过时返回 409"`
 }
 
-func decodeCheck(w http.ResponseWriter, r *http.Request, in *DeployStackOpsStatusCheckRequest) bool {
-	if r.Body == nil || r.Body == http.NoBody {
-		return true
-	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
-	if err != nil {
-		return false
-	}
-	// An absent body and the old client's JSON-encoded nil both mean
-	// no optional expectations. Never accept another value after null.
-	if len(raw) == 0 || bytes.Equal(bytes.Trim(raw, " \t\r\n"), []byte("null")) {
-		return true
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	start, err := d.Token()
-	if err != nil || start != json.Delim('{') {
-		return false
-	}
-	seen := map[string]bool{}
-	for d.More() {
-		t, err := d.Token()
-		k, ok := t.(string)
-		if err != nil || !ok || seen[k] {
-			return false
-		}
-		seen[k] = true
-		switch k {
-		case "expectedBinding":
-			if d.Decode(&in.Expected) != nil || len(in.Expected) != 64 {
-				return false
-			}
-		case "expectedCheckSequence":
-			if d.Decode(&in.Sequence) != nil || in.Sequence == nil || *in.Sequence < 0 {
-				return false
-			}
-		case "confirmEnvironment":
-			var confirm *string
-			if d.Decode(&confirm) != nil || confirm == nil {
-				return false
-			}
-			in.Confirm = *confirm
-		default:
-			return false
-		}
-	}
-	end, err := d.Token()
-	return err == nil && end == json.Delim('}') && d.Decode(new(any)) == io.EOF
+// StackCheckRun is the result of one check run over the whole stack.
+type StackCheckRun struct {
+	StackID       string               `json:"stackId" label:"堆栈编号"`
+	CheckSequence int64                `json:"checkSequence" label:"检查序号"`
+	CheckState    string               `json:"checkState" label:"检查状态" enum:"complete,unknown"`
+	Verdict       string               `json:"verdict" label:"整体结论"`
+	Results       []stack.MemberResult `json:"results" label:"逐项结果" required:"true"`
 }
 
 func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Request) {
@@ -181,8 +146,7 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var req DeployStackOpsStatusCheckRequest
-	if !decodeCheck(w, r, &req) {
-		httpx.Fail(w, 400, "堆栈检查请求格式无效")
+	if !httpx.Decode(w, r, &req) {
 		return
 	}
 	ctx := r.Context()
@@ -206,8 +170,8 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 	if s.AuditPlatformEvent != nil {
 		_ = s.AuditPlatformEvent(ctx, b.Env, b.Actor, "deploy.stack.status.check", b.ID)
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"stackId": b.ID, "checkSequence": b.State.Sequence, "checkState": b.State.Status,
-		"verdict": b.State.Verdict, "results": b.State.Results})
+	httpx.WriteJSON(w, 200, StackCheckRun{StackID: b.ID, CheckSequence: b.State.Sequence, CheckState: b.State.Status,
+		Verdict: b.State.Verdict, Results: b.State.Results})
 }
 
 func (s *Service) runChecks(ctx context.Context, app, actor, stackID string, checks []contract.StackOpsCheck) ([]observe.CheckResult, error) {

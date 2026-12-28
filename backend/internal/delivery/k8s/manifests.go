@@ -395,7 +395,7 @@ type ManifestRevision struct {
 	EnvID           string     `json:"envId" label:"环境编号"`
 	ServiceName     string     `json:"serviceName" label:"服务名称"`
 	Revision        int        `json:"revision" label:"修订序号"`
-	Status          string     `json:"status" label:"状态"`
+	Status          string     `json:"status" label:"状态" enum:"active,pending,superseded,ignored"`
 	Content         string     `json:"content" label:"容器清单内容"`
 	ContentSHA256   string     `json:"contentSha256" label:"内容摘要"`
 	SourceKind      string     `json:"sourceKind" label:"来源类型"`
@@ -416,6 +416,14 @@ type EnvServiceManifestSummary struct {
 	LatestPending    *ManifestRevision `json:"latestPending,omitempty" label:"最新待确认提议"`
 	TotalRevisions   int               `json:"totalRevisions" label:"历史修订总数"`
 	LastRenderDigest string            `json:"lastRenderDigest,omitempty" label:"最近应用渲染摘要"`
+}
+
+type ManifestServiceList struct {
+	Items []EnvServiceManifestSummary `json:"items" label:"容器服务清单" required:"true"`
+}
+
+type ManifestRevisionList struct {
+	Items []ManifestRevision `json:"items" label:"清单修订" required:"true"`
 }
 
 // AppliedSnapshot stores the last successfully applied rendered objects for (env, service).

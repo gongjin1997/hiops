@@ -55,7 +55,7 @@
 <text class="s" x="690" y="135.5">主机、自定义模型、拓扑、分组</text>
 <rect class="box" x="674" y="168.5" width="218" height="72" rx="10"/>
 <text class="t" x="690" y="200.0">部署</text>
-<text class="s" x="690" y="220.0">模板、组件、堆栈、运行组</text>
+<text class="s" x="690" y="220.0">模板修订、组件、堆栈、运行组</text>
 <rect class="box" x="674" y="253.0" width="218" height="72" rx="10"/>
 <text class="t" x="690" y="284.5">配置</text>
 <text class="s" x="690" y="304.5">基础数据、配置项、参数、字典</text>
@@ -70,7 +70,7 @@
 <text class="s" x="950" y="135.5">主机、自定义模型、拓扑、分组</text>
 <rect class="box" x="934" y="168.5" width="218" height="72" rx="10"/>
 <text class="t" x="950" y="200.0">部署</text>
-<text class="s" x="950" y="220.0">模板、组件、堆栈、运行组</text>
+<text class="s" x="950" y="220.0">模板修订、组件、堆栈、运行组</text>
 <rect class="box" x="934" y="253.0" width="218" height="72" rx="10"/>
 <text class="t" x="950" y="284.5">配置</text>
 <text class="s" x="950" y="304.5">基础数据、配置项、参数、字典</text>

@@ -15,12 +15,6 @@ import (
 )
 
 const (
-	// Execution side values for sendAPI steps. Only platform-side controlled
-	// execution ("local") is accepted by the unified contract; host-side
-	// ("remote") remains disabled until safe rule-auth/output execution exists.
-	ExecMachineLocal  = "local"
-	ExecMachineRemote = "remote"
-
 	// Body format values for unified sendAPI step inputs.
 	BodyFormatNone = "none"
 	BodyFormatJSON = "json"
@@ -52,9 +46,6 @@ const (
 	MaxStepSuccessCodeBytes      = 64
 	MaxStepSuccessTexts          = 16
 	MaxStepSuccessTextBytes      = 256
-	MaxStepOutParamBytes         = 4096
-	MaxStepOutputMappings        = 32
-	MaxStepOutputPathDepth       = 16
 	DefaultRequestTimeoutSeconds = 30
 )
 
@@ -83,32 +74,22 @@ type StepBodyField struct {
 // reflection metadata conventions of internal/deploy/api/step_inputs.go so Home
 // can register the contract directly when execution capability is enabled.
 type StepInput struct {
-	ExecMachine         string          `json:"execMachine,omitempty"`
-	APIURL              string          `json:"apiUrl" required:"true"`
-	Method              string          `json:"apiType" required:"true"`
-	RuleID              string          `json:"ruleId,omitempty"`
-	AuthType            string          `json:"authType,omitempty"`
-	Headers             []StepHeader    `json:"header,omitempty" field:"headers"`
-	ReceiveParams       []StepParam     `json:"receiveParams,omitempty" field:"params"`
-	BodyFormat          string          `json:"bodyFormat,omitempty"`
-	BodyFields          []StepBodyField `json:"bodyFields,omitempty" field:"bodyFields"`
-	Body                string          `json:"body,omitempty"`
-	TimeoutSeconds      int             `json:"timeoutSeconds,omitempty"`
-	SuccessCode         string          `json:"successCode,omitempty"`
-	SuccessTexts        []string        `json:"successTexts,omitempty" field:"stringList"`
-	OutParam            string          `json:"outParam,omitempty"`
-	AuthMigrationStatus string          `json:"authMigrationStatus,omitempty"`
+	APIURL         string          `json:"apiUrl" required:"true"`
+	Method         string          `json:"apiType" required:"true"`
+	RuleID         string          `json:"ruleId,omitempty"`
+	AuthType       string          `json:"authType,omitempty"`
+	Headers        []StepHeader    `json:"header,omitempty" field:"headers"`
+	ReceiveParams  []StepParam     `json:"receiveParams,omitempty" field:"params"`
+	BodyFormat     string          `json:"bodyFormat,omitempty"`
+	BodyFields     []StepBodyField `json:"bodyFields,omitempty" field:"bodyFields"`
+	Body           string          `json:"body,omitempty"`
+	TimeoutSeconds int             `json:"timeoutSeconds,omitempty"`
+	SuccessCode    string          `json:"successCode,omitempty"`
+	SuccessTexts   []string        `json:"successTexts,omitempty" field:"stringList"`
 
 	// explicitTimeout records whether timeoutSeconds was explicitly supplied in
 	// raw JSON so an explicit 0 is rejected instead of silently defaulted.
 	explicitTimeout bool
-}
-
-// OutputMapping describes one validated outParam extraction rule.
-type OutputMapping struct {
-	Key     string `json:"key"`
-	Path    string `json:"path,omitempty"`
-	HasPath bool   `json:"hasPath"`
 }
 
 // MatchedRuleInfo carries the sanitized rule match metadata without secrets.
@@ -125,7 +106,6 @@ type MatchedRuleInfo struct {
 // NormalizedStepInput is the validated, normalized, credential-free output
 // produced by ValidateStepInput / ParseAndValidateStepInput.
 type NormalizedStepInput struct {
-	ExecMachine        string          `json:"execMachine"`
 	APIURL             string          `json:"apiUrl"`
 	IsTemplateURL      bool            `json:"isTemplateUrl"`
 	Method             string          `json:"apiType"`
@@ -143,8 +123,6 @@ type NormalizedStepInput struct {
 	SuccessCodeMode    string          `json:"successCodeMode"`
 	ExpectedHTTPStatus int             `json:"expectedHttpStatus,omitempty"`
 	SuccessTexts       []string        `json:"successTexts,omitempty"`
-	OutParam           string          `json:"outParam,omitempty"`
-	Outputs            []OutputMapping `json:"outputs,omitempty"`
 }
 
 func joinFieldPath(prefix, field string) string {
@@ -231,28 +209,11 @@ func isCredentialFieldName(k string) bool {
 	return false
 }
 
-func isHostOnlyFieldName(k string) bool {
-	switch k {
-	case "headerList", "hosts", "hostInfos", "execUser", "executeUser":
-		return true
-	}
-	return false
-}
-
-func isReservedOuterStepKey(k string) bool {
-	switch k {
-	case "timeOut", "type", "stepType", "name", "stepName", "key", "disable", "disabled", "policy", "dependsOn", "config", "sourceComponent":
-		return true
-	}
-	return false
-}
-
 func isKnownStepInputKey(k string) bool {
 	switch k {
-	case "execMachine", "apiUrl", "apiType", "ruleId", "authType",
+	case "apiUrl", "apiType", "ruleId", "authType",
 		"header", "receiveParams", "bodyFormat", "bodyFields", "body",
-		"timeoutSeconds", "successCode", "successTexts", "outParam",
-		"authMigrationStatus":
+		"timeoutSeconds", "successCode", "successTexts":
 		return true
 	}
 	return false
@@ -407,8 +368,7 @@ func decodeStrictNumberOrPrimitive(raw json.RawMessage) (any, bool) {
 
 // ParseStepInput strictly decodes raw JSON into a StepInput, recording G05
 // field-level errors into fields without echoing any sensitive user values.
-// Unknown fields, duplicate JSON keys, credential/secret keys, host-side legacy
-// fields, and type mismatches are all rejected with exact field paths.
+// Unknown fields, duplicate JSON keys, credential/secret keys and type mismatches are all rejected with exact field paths.
 func ParseStepInput(raw json.RawMessage, path string, fields *httpx.FieldErrors) (StepInput, bool) {
 	var fe httpx.FieldErrors
 	target := fields
@@ -446,13 +406,6 @@ func ParseStepInput(raw json.RawMessage, path string, fields *httpx.FieldErrors)
 	for _, k := range sortedKeys {
 		rawVal := obj.vals[k]
 		switch k {
-		case "execMachine":
-			s, ok := decodeStrictString(rawVal)
-			if !ok {
-				add("execMachine", "请检查字段类型，预期为 string")
-				continue
-			}
-			out.ExecMachine = s
 		case "apiUrl":
 			s, ok := decodeStrictString(rawVal)
 			if !ok {
@@ -510,20 +463,6 @@ func ParseStepInput(raw json.RawMessage, path string, fields *httpx.FieldErrors)
 				continue
 			}
 			out.SuccessCode = s
-		case "outParam":
-			s, ok := decodeStrictString(rawVal)
-			if !ok {
-				add("outParam", "请检查字段类型，预期为 string")
-				continue
-			}
-			out.OutParam = s
-		case "authMigrationStatus":
-			s, ok := decodeStrictString(rawVal)
-			if !ok {
-				add("authMigrationStatus", "请检查字段类型，预期为 string")
-				continue
-			}
-			out.AuthMigrationStatus = s
 		case "header":
 			out.Headers = parseStepHeaderArray(rawVal, "header", add)
 		case "receiveParams":
@@ -534,12 +473,6 @@ func ParseStepInput(raw json.RawMessage, path string, fields *httpx.FieldErrors)
 			out.SuccessTexts = parseStepStringArray(rawVal, "successTexts", add)
 		default:
 			switch {
-			case k == "timeOut":
-				add("timeOut", "请使用 timeoutSeconds 配置请求超时，步骤策略超时请在 policy.timeoutSeconds 中配置")
-			case isHostOnlyFieldName(k):
-				add(k, "平台侧 API 调用不支持主机侧字段")
-			case isReservedOuterStepKey(k):
-				add(k, "公共步骤字段不能写在 API 调用步骤属性中")
 			case isCredentialFieldName(k):
 				add("", "步骤输入不允许包含认证凭据或敏感密钥，请在「环境管理 › 接口调用」规则中配置")
 			default:

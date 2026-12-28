@@ -1,67 +1,40 @@
-// Package templateusage projects stack bindings for the current template page.
+// Package templateusage answers who uses and who edited a deployment template.
 package templateusage
 
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"errors"
+
+	"github.com/lib/pq"
 )
 
-// 堆栈按应用隔离。单模板和运行组成员统一展开，同一堆栈在同一版本下只计一次。
-const stackBindings = `WITH bindings AS (
- SELECT s.id AS stack_id,m->'templateId' AS template_id,m->'templateVersion' AS version
- FROM deploy_stacks s CROSS JOIN LATERAL
- jsonb_array_elements(coalesce(s.binding->'members',jsonb_build_array(s.binding))) m
- WHERE s.app_id=$2
-)`
-const stackCounts = stackBindings + `
-SELECT p.key,count(DISTINCT b.stack_id)
-FROM jsonb_each_text($1::jsonb) p LEFT JOIN bindings b
- ON b.template_id=to_jsonb(p.key) AND b.version=to_jsonb(p.value)
-GROUP BY p.key`
+// Version names one version of one template.
+type Version struct{ TemplateID, Version string }
 
-// StackCounts returns one count per template ID at its requested version.
-func StackCounts(ctx context.Context, tx *sql.Tx, app string, current map[string]string) (map[string]int64, error) {
-	if len(current) == 0 {
-		return map[string]int64{}, nil
+// StackCounts counts the stacks started from each version of the templates,
+// directly or as a member of a run group. A stack counts once per version.
+func StackCounts(ctx context.Context, tx *sql.Tx, ids []string) (map[Version]int64, error) {
+	counts := map[Version]int64{}
+	if len(ids) == 0 {
+		return counts, nil
 	}
-	pairs, err := json.Marshal(current)
-	if err != nil {
-		return nil, err
-	}
-	counts, err := readCounts(ctx, tx, app, stackCounts, string(pairs))
-	if err != nil {
-		return nil, err
-	}
-	if len(counts) != len(current) {
-		return nil, errors.New("模板引用信息不完整")
-	}
-	return counts, nil
-}
-
-// VersionCounts 汇总单个模板各版本的使用次数。没有对应部署时调用方取零值。
-func VersionCounts(ctx context.Context, tx *sql.Tx, app, id string) (map[string]int64, error) {
-	const query = stackBindings + `
- SELECT version#>>'{}',count(DISTINCT stack_id) FROM bindings
- WHERE template_id=to_jsonb($1::text) AND jsonb_typeof(version)='string' GROUP BY 1`
-	return readCounts(ctx, tx, app, query, id)
-}
-
-func readCounts(ctx context.Context, tx *sql.Tx, app, query, selection string) (map[string]int64, error) {
-	counts := map[string]int64{}
-	rows, err := tx.QueryContext(ctx, query, selection, app)
+	rows, err := tx.QueryContext(ctx, `SELECT template_id,version,count(*) FROM (
+  SELECT id,template_id,template_version AS version FROM deploy_stacks WHERE template_id=ANY($1::text[])
+  UNION
+  SELECT s.id,m->>'templateId',m->>'templateVersion' FROM deploy_stacks s CROSS JOIN LATERAL jsonb_array_elements(s.members) m
+   WHERE m->>'templateId'=ANY($1::text[])
+ ) used GROUP BY template_id,version`, pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id string
-		var count int64
-		if err := rows.Scan(&id, &count); err != nil {
+		var v Version
+		var n int64
+		if err := rows.Scan(&v.TemplateID, &v.Version, &n); err != nil {
 			return nil, err
 		}
-		counts[id] = count
+		counts[v] = n
 	}
 	return counts, rows.Err()
 }

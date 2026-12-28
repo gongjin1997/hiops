@@ -1,3 +1,4 @@
+import type { DeployStepType, TemplateParam } from '@/api/schema'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -6,13 +7,10 @@ import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
-import type { StepTypeDescriptor, TemplateParam, TemplateStep } from '../api'
+import type { TemplateStep } from '../api'
 import {
   chooseTarget,
-  eligible,
   invalidPolicy,
-  registered,
-  safeOption,
   scalarParams,
   updateRows,
   valueError,
@@ -25,7 +23,7 @@ import { TemplateEditorPage } from '../pages/TemplateEditorPage'
 import { remainingIssues } from '../stepInputs'
 import { ConfirmProvider } from '@/kit'
 
-const schema: StepTypeDescriptor = {
+const schema: DeployStepType = {
   type: 'updateConfig',
   displayName: '更新配置',
   category: 'config',
@@ -37,8 +35,6 @@ const label = {
   id: 'label',
   name: '当前标签',
   description: '',
-  disabled: false,
-  disabledReason: '',
 }
 const a: Item = {
   id: 'a',
@@ -48,13 +44,10 @@ const a: Item = {
   type: 'string',
   key: 'first',
   description: '',
-  disabled: false,
-  disabledReason: '',
 }
 const b = { ...a, id: 'b', name: '参数乙', key: 'second' }
-const unknown = { ...a, id: 'x', name: '未识别', type: 'unknown' }
-const ordinary = { key: 'flag', label: '已声明', type: 'bool' } satisfies TemplateParam
-const secret = { ...ordinary, key: 'private', label: '受保护', sensitive: true }
+const ordinary: TemplateParam = { key: 'flag', label: '已声明', type: 'bool' }
+const secret: TemplateParam = { ...ordinary, key: 'private', label: '受保护', sensitive: true }
 const params: TemplateParam[] = [ordinary, secret, { key: 'nodes', type: 'host' }]
 const draft = (): ConfigRow => ({ ...chooseTarget(a), value: crypto.randomUUID(), revision: 0 })
 const sourceComponent = { id: 'c', revision: 3, name: '来源', code: 'origin' }
@@ -89,7 +82,7 @@ const error = (status: number) =>
 type Options = {
   component?: boolean
   permissions?: string[]
-  types?: StepTypeDescriptor[]
+  types?: DeployStepType[]
   readOnly?: boolean
   reply?: (url: URL, method: string) => Response | Promise<Response> | undefined
 }
@@ -132,7 +125,7 @@ async function open(initial: TemplateStep, opts: Options = {}) {
         readOnly: opts.readOnly,
       })
     if (path.endsWith('/labels/candidates')) return page([label])
-    if (path.endsWith('/items/candidates')) return page([a, b, unknown])
+    if (path.endsWith('/items/candidates')) return page([a, b])
     return page([])
   })
   const router = createMemoryRouter(
@@ -190,36 +183,6 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('只接受精确可用的单字段声明及完整普通元数据', () => {
-  expect(registered(schema)).toBe(true)
-  for (const patch of [
-    { type: 'common' },
-    { targetsHosts: true },
-    { available: false },
-    { inputFields: [] },
-    { inputFields: [{ key: 'configs', required: false, type: 'configUpdates' }] },
-  ])
-    expect(registered({ ...schema, ...patch })).toBe(false)
-  for (const patch of [
-    { type: 'pwd' },
-    { type: '' },
-    { type: 'future' },
-    { sensitive: true },
-    { disabled: true },
-    { disabledReason: '暂停' },
-    { key: '' },
-    { labelName: '' },
-    { labelId: 'other' },
-    { name: ' ' },
-    { secretValue: null },
-    { value: null },
-  ]) {
-    expect(eligible({ ...a, ...patch }, label.id)).toBe(false)
-  }
-  expect(safeOption({ ...label, disabled: true })).toBe(false)
-  for (const type of ['json', 'hosts', 'string']) expect(eligible({ ...a, type })).toBe(true)
-})
-
 it('同目标保留新值与零修订，改选不带出旧内容和服务端额外列', () => {
   const old = draft()
   expect(chooseTarget(a, old) === old).toBe(true)
@@ -269,11 +232,11 @@ it('行字段错误按步骤与目标保留，改选或移除清理原定位', (
   expect(remainingIssues([issue], [step(v)], [step({ ...v, pid: b.id })])).toHaveLength(0)
 })
 
-it('先选标签再按标签检索参数，游标翻页去重，未知项禁用，仅用候选', async () => {
+it('先选标签再按标签检索参数，游标翻页去重', async () => {
   await open(step(), {
     reply: (url) => {
       if (url.searchParams.get('labelId') !== label.id) return
-      return url.searchParams.has('cursor') ? page([a, b]) : page([a, unknown], 'next')
+      return url.searchParams.has('cursor') ? page([a, b]) : page([a], 'next')
     },
   })
   await click(M.add)
@@ -281,9 +244,6 @@ it('先选标签再按标签检索参数，游标翻页去重，未知项禁用�
   change(screen.getByLabelText(M.queryLabel), label.name)
   await option(label.name)
   change(await screen.findByLabelText(M.queryItem), '参数')
-  expect(
-    (await screen.findByText(unknown.name)).closest<HTMLButtonElement>('button')?.disabled,
-  ).toBe(true)
   await click(M.more)
   fireEvent.click(await screen.findByText(b.name))
   expect(screen.getAllByRole('radio', { name: /参数甲/ }).length).toBe(1)
@@ -384,9 +344,9 @@ it.each(['config.item:write', 'config.item:read', 'deploy.template:write'])(
   },
 )
 
-it('旧步骤缺失内容不可改、删或覆盖', async () => {
+it('步骤内容残缺时不能改也不能保存', async () => {
   await open({ ...step(), config: undefined })
-  await screen.findAllByText(M.legacy)
+  await screen.findAllByText(M.malformed)
   expect(disabled('保存模板')).toBe(true)
   expect(screen.queryByText(M.add) === null && screen.queryByLabelText(field) === null).toBe(true)
   expect(sent.length).toBe(0)
@@ -442,8 +402,8 @@ it('切环境后忽略原环境候选迟到结果', async () => {
   ).toBe(true)
 })
 
-it('未注册不可覆盖，旧内容不发候选校验请求', async () => {
-  await open(step(draft()), { types: [] })
+it('本环境还不能执行这类步骤时内容只读，不去核对配置项', async () => {
+  await open(step(draft()), { types: [{ ...schema, available: false }] })
   await screen.findAllByText(M.unavailable)
   expect(disabled('保存模板')).toBe(true)
   expect(!seen.some((u) => u.pathname.includes('/config-center/'))).toBe(true)
@@ -520,8 +480,8 @@ it('变量只列非敏感标量，取消替换保留原稿', async () => {
   await input()
   const choose = async () => {
     fireEvent.mouseDown(screen.getByLabelText(M.variable + ' · ' + field))
-    expect(screen.queryByTitle(secret.label) === null).toBe(true)
-    fireEvent.click(await screen.findByTitle(ordinary.label))
+    expect(screen.queryByTitle(secret.label!) === null).toBe(true)
+    fireEvent.click(await screen.findByTitle(ordinary.label!))
   }
   await choose()
   await click('取消')

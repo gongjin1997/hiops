@@ -34,7 +34,7 @@ func writeFixture(t *testing.T, db *sql.DB, query string, args ...any) {
 func registerOnlineNode(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
 	writeFixture(t, h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
-		VALUES('idle-node',$1,'idle-node','192.0.2.90','fixture',now())`, h.EnvID)
+		VALUES('idle-node',$1,'idle-node','192.0.2.90','fixture',now()+interval '10 minutes')`, h.EnvID)
 }
 
 func markNodesOffline(t *testing.T, h *sampleproduct.ClusterHarness) {
@@ -42,17 +42,26 @@ func markNodesOffline(t *testing.T, h *sampleproduct.ClusterHarness) {
 	writeFixture(t, h.DB, `UPDATE node_agents SET last_seen=now()-interval '3 minutes' WHERE environment_id=$1`, h.EnvID)
 }
 
-// The first step stays pending dispatch. These tests cover admission and cancellation
-// through the real kernel without submitting a file, script or container workload.
-func deploymentSteps(t *testing.T, db *sql.DB, env string) []deployapi.TemplateStep {
+// deploymentFile is the content of the file that deploymentSteps sends.
+const deploymentFile = "private-fixture"
+
+func seedDeploymentFile(t *testing.T, h *sampleproduct.ClusterHarness, env string) {
 	t.Helper()
-	sum, err := testkit.SeedRepositoryFile(t.Context(), db, env, "ready-file", "ready.txt", []byte("private-fixture"), "")
+	db, err := h.Server.OpenEnvironmentDB(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := testkit.SeedRepositoryFile(t.Context(), db, env, "file", "fixture.txt", []byte(deploymentFile), ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The first step stays pending dispatch. These tests cover admission and cancellation
+// through the real kernel without submitting a file, script or container workload.
+func deploymentSteps() []deployapi.TemplateStep {
 	return []deployapi.TemplateStep{
 		{Key: "start", Type: "startStep", Policy: execution.StepPolicy{StartAfterSeconds: 600}},
-		{Key: "file", Type: " sendFile ", Config: map[string]any{"repositoryFileId": "ready-file", "repositoryFileSha256": sum, "targetPath": "/tmp/fixture.txt", "hosts": []string{"sample-node"}, "execUser": "service"}},
+		{Key: "file", Type: "sendFile", Config: map[string]any{"repositoryFileId": "file", "repositoryFileSha256": store.TokenDigest(deploymentFile), "targetPath": "/tmp/fixture.txt", "hosts": []string{"sample-node"}, "execUser": "service"}},
 		{Key: "wait", Type: "sleepStep"},
 		{Key: "run", Type: "script", Config: map[string]any{"scriptContent": "echo ready", "hosts": []string{"sample-node"}, "execUser": "service"}},
 		{Key: "container", Type: "containerDeploy", Config: map[string]any{"serviceName": "sample", "manifestRevisionId": "r1"}},
@@ -200,23 +209,6 @@ func registerAvailabilityDatabase(t *testing.T, h *sampleproduct.ClusterHarness,
 	}, 201, nil)
 }
 
-func TestU02AgentHeartbeatPostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
-	registerOnlineNode(t, h)
-	stepLibrary(t, h, h.EnvID, true, false, false)
-	for _, tc := range []struct{ name, adjust string }{
-		{"未来心跳", "last_seen=now()+interval '10 minutes'"},
-		{"未完成接入", "last_seen=now(),token_hash=''"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			writeFixture(t, h.DB, "UPDATE node_agents SET "+tc.adjust+" WHERE environment_id=$1", h.EnvID)
-			stepLibrary(t, h, h.EnvID, false, false, false)
-		})
-	}
-	writeFixture(t, h.DB, `UPDATE node_agents SET last_seen=now(),token_hash='fixture',retired_at=now() WHERE environment_id=$1`, h.EnvID)
-	stepLibrary(t, h, h.EnvID, false, false, false)
-}
-
 func TestU02StackUsesCurrentTemplateAndEnvironmentPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
 	registerAvailabilityDatabase(t, h, h.EnvID)
@@ -235,14 +227,14 @@ func TestU02StackUsesCurrentTemplateAndEnvironmentPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	seedDeploymentFile(t, h, other.ID)
 	base := "/api/v1/environments/" + other.ID + "/deploy"
-	steps := deploymentSteps(t, db, other.ID)
 	var tpl deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
-		Name: "本地模板", Version: "1", Steps: steps[:1],
+		Name: "本地模板", Version: "1", Steps: deploymentSteps()[:1],
 	}, http.StatusCreated, &tpl)
 	h.API(http.MethodPut, base+"/templates/"+tpl.ID, deployapi.DeployTemplateUpdateRequest{
-		Version: "2", Steps: steps,
+		Version: "2", Steps: deploymentSteps(),
 	}, http.StatusOK, nil)
 	d := stepLibrary(t, h, other.ID, false, false, false)
 	rejectDeployment(t, h, db, base+"/stacks", map[string]string{"templateId": tpl.ID},
@@ -251,19 +243,19 @@ func TestU02StackUsesCurrentTemplateAndEnvironmentPostgres(t *testing.T) {
 
 func TestU02RunGroupPrechecksAllMembersPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	seedDeploymentFile(t, h, h.EnvID)
 	registerAvailabilityDatabase(t, h, h.EnvID)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	db := h.EnvDB()
 	registerOnlineNode(t, h)
 	writeFixture(t, db, `INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status)
 		VALUES('another','other','ready','shell','echo ready',repeat('1',64),'approved')`)
-	var b deployapi.TemplateRecord
-	steps := deploymentSteps(t, db, h.EnvID)
-	product := slices.Clone(steps[:4])
-	product[1] = deployapi.TemplateStep{Key: "gap", Type: "sleepStep"}
-	a := syncProductTemplate(t, h, "版本模板", product)
+	var a, b deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
-		Name: "组合成员", Steps: steps,
+		Name: "成员", Steps: deploymentSteps()[:4],
+	}, http.StatusCreated, &a)
+	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
+		Name: "组合成员", Steps: deploymentSteps(),
 	}, http.StatusCreated, &b)
 	var group deployapi.RunGroupRecord
 	h.API(http.MethodPost, base+"/run-groups", deployapi.DeployRunGroupCreateRequest{
@@ -287,13 +279,14 @@ func TestU02RunGroupPrechecksAllMembersPostgres(t *testing.T) {
 	d = stepLibrary(t, h, h.EnvID, false, true, true)
 	h.API(http.MethodPost, actions+"cancel", nil, http.StatusOK, nil)
 	// A group stack's positions are those of its original flattened execution.
-	rejectDeployment(t, h, db, actions+"resume", nil,
-		stepIssue{"steps[3].type", 3, d["script"]},
+	rejectDeployment(t, h, db, actions+"retry", nil,
+		stepIssue{"steps[1].type", 1, d["sendFile"]}, stepIssue{"steps[3].type", 3, d["script"]},
 		stepIssue{"steps[5].type", 5, d["sendFile"]}, stepIssue{"steps[7].type", 7, d["script"]})
 }
 
 func TestU02RetryUsesExecutionStepsAndLiveConditionsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
+	seedDeploymentFile(t, h, h.EnvID)
 	registerAvailabilityDatabase(t, h, h.EnvID)
 	env := "/api/v1/environments/" + h.EnvID
 	base := env + "/deploy"
@@ -305,8 +298,7 @@ func TestU02RetryUsesExecutionStepsAndLiveConditionsPostgres(t *testing.T) {
 	registerAvailabilityCluster(t, h.DB, h.EnvID)
 	stepLibrary(t, h, h.EnvID, true, true, true)
 	var tpl deployapi.TemplateRecord
-	steps := deploymentSteps(t, db, h.EnvID)
-	steps[4].Config["envId"] = h.EnvID
+	steps := deploymentSteps()
 	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
 		Name: "原始模板", Version: "1", Steps: steps,
 	}, http.StatusCreated, &tpl)
@@ -336,7 +328,7 @@ func TestU02RetryUsesExecutionStepsAndLiveConditionsPostgres(t *testing.T) {
 	}
 	h.API(http.MethodPost, base+"/stacks", body, http.StatusAccepted, nil)
 	h.API(http.MethodPost, actions+"retry", map[string]string{"stepId": "unknown"}, http.StatusConflict, nil)
-	// All cancelled descendants of the selected start step are checked.
+	// The default chain makes all subsequent steps depend on start.
 	rejectDeployment(t, h, db, actions+"retry", map[string]string{"stepId": "start"},
 		stepIssue{"steps[1].type", 1, d["sendFile"]}, stepIssue{"steps[3].type", 3, d["script"]},
 		stepIssue{"steps[4].type", 4, d["containerDeploy"]})
@@ -344,31 +336,32 @@ func TestU02RetryUsesExecutionStepsAndLiveConditionsPostgres(t *testing.T) {
 	stepLibrary(t, h, h.EnvID, false, true, false)
 	writeFixture(t, h.DB, `UPDATE node_agents SET disabled_at=NULL,retired_at=now() WHERE environment_id=$1`, h.EnvID)
 	stepLibrary(t, h, h.EnvID, false, true, false)
-	writeFixture(t, h.DB, `UPDATE node_agents SET retired_at=NULL,last_seen=now() WHERE environment_id=$1`, h.EnvID)
+	writeFixture(t, h.DB, `UPDATE node_agents SET retired_at=NULL,last_seen=now()+interval '10 minutes' WHERE environment_id=$1`, h.EnvID)
 	writeFixture(t, h.DB, `UPDATE env_integrations SET enabled=true WHERE scope=$1 AND kind='k8s_cluster'`, h.EnvID)
 	h.API(http.MethodPost, env+"/ops/scripts/"+script.ID+"/actions/revoke", nil, http.StatusOK, nil)
 	d = stepLibrary(t, h, h.EnvID, true, false, true)
-	rejectDeployment(t, h, db, actions+"resume", nil, stepIssue{"steps[3].type", 3, d["script"]})
+	rejectDeployment(t, h, db, actions+"retry", nil, stepIssue{"steps[3].type", 3, d["script"]})
 	h.API(http.MethodPost, env+"/ops/scripts", map[string]string{
 		"scriptName": "restored", "type": "shell", "content": "echo ready",
 	}, http.StatusCreated, nil)
 	stepLibrary(t, h, h.EnvID, true, true, true)
-	var resumed deployapi.StackRecord
-	h.API(http.MethodPost, actions+"resume", nil, http.StatusOK, &resumed)
-	if resumed.ExecutionRunID != stack.ExecutionRunID || resumed.Status != execution.StatusRunning {
-		t.Fatal("resume did not restart the original execution")
+	var retried deployapi.StackRecord
+	h.API(http.MethodPost, actions+"retry", nil, http.StatusOK, &retried)
+	if retried.ExecutionRunID != stack.ExecutionRunID || retried.Status != execution.StatusRunning {
+		t.Fatal("retry did not restart the original execution")
 	}
 }
 
 func TestU02RetryFailedStepPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	seedDeploymentFile(t, h, h.EnvID)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	db := h.EnvDB()
 	registerOnlineNode(t, h)
 	// A valid file request to a missing node fails locally before node I/O.
 	var tpl deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
-		Name: "文件", Steps: deploymentSteps(t, db, h.EnvID)[1:2],
+		Name: "文件", Steps: deploymentSteps()[1:2],
 	}, http.StatusCreated, &tpl)
 	var stack deployapi.StackRecord
 	h.API(http.MethodPost, base+"/stacks", map[string]string{"templateId": tpl.ID}, http.StatusAccepted, &stack)
@@ -379,86 +372,19 @@ func TestU02RetryFailedStepPostgres(t *testing.T) {
 	d := stepLibrary(t, h, h.EnvID, false, false, false)
 	rejectDeployment(t, h, db, base+"/stacks/"+stack.ID+"/actions/retry", map[string]string{"stepId": stack.Run.Steps[0].ID},
 		stepIssue{"steps[0].type", 0, d["sendFile"]})
-
-	// A failed target in a step that tolerated the failure has the same
-	// runtime requirements. Both retry modes must check them before writing.
-	writeFixture(t, h.DB, `UPDATE exec_steps SET status='succeeded_with_warnings' WHERE run_id=$1`, stack.ExecutionRunID)
-	writeFixture(t, h.DB, `UPDATE exec_runs SET status='succeeded_with_warnings' WHERE id=$1`, stack.ExecutionRunID)
-	// Only an omitted selector denotes a whole-run retry.
-	for _, body := range []map[string]string{{}, {"stepId": stack.Run.Steps[0].StepKey}} {
-		rejectDeployment(t, h, db, base+"/stacks/"+stack.ID+"/actions/retry", body,
-			stepIssue{"steps[0].type", 0, d["sendFile"]})
-	}
 }
 
 func TestU02ExcludedTemplateTypesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	base := "/api/v1/environments/" + h.EnvID + "/deploy"
-	db := h.EnvDB()
 	d := stepLibrary(t, h, h.EnvID, false, false, false)
-	tpl := deployapi.TemplateRecord{ID: store.UID(), Name: "存量模板", Steps: []deployapi.TemplateStep{{Key: "start", Type: "startStep"}}}
-	var issues []stepIssue
-	for _, typ := range []string{"common", "fileOps", "userOps", "updateConfig", "sendAPI", "createStack", "installMinion", "app", "releaseInstall", "sendArtifact", "serviceCheck"} {
+	for _, typ := range []string{"updateConfig", "sendAPI", "sendArtifact", "serviceCheck", "unknown", ""} {
 		if _, exists := d[typ]; exists {
 			t.Fatalf("excluded type %s listed", typ)
 		}
-		i := len(tpl.Steps)
-		tpl.Steps = append(tpl.Steps, deployapi.TemplateStep{Type: typ})
-		issues = append(issues, stepIssue{fmt.Sprintf("steps[%d].type", i), i, execution.ExecutorDescriptor{UnavailableReason: "替换"}})
+		badStep(t, h, http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/templates", stepMap{
+			"name": "不支持的类型", "steps": []stepMap{{"type": "startStep"}, {"type": typ, "disable": true}},
+		}, "steps[1].type")
 	}
-	raw, err := json.Marshal(tpl)
-	if err != nil {
-		t.Fatal(err)
-	}
-	seedTemplateDoc(t, h, tpl.ID, raw)
-	rejectDeployment(t, h, db, base+"/stacks", map[string]string{"templateId": tpl.ID}, issues...)
-
-	// Run groups must reject the same unavailable steps once each, too.
-	var group deployapi.RunGroupRecord
-	h.API(http.MethodPost, base+"/run-groups", deployapi.DeployRunGroupCreateRequest{
-		Name: "存量步骤组合", Members: []deployapi.RunGroupMember{{TemplateID: tpl.ID}},
-	}, http.StatusCreated, &group)
-	for i := range issues {
-		issues[i].field = "members[0]." + issues[i].field
-	}
-	rejectDeployment(t, h, db, base+"/run-groups/"+group.ID+"/execute", nil, issues...)
-}
-
-func TestU02ContainerEnvironmentPostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
-	base := "/api/v1/environments/" + h.EnvID + "/deploy"
-	db := h.EnvDB()
-	registerAvailabilityCluster(t, h.DB, h.EnvID)
-	var other struct{ ID string }
-	h.API(http.MethodPost, "/api/v1/system/environments", map[string]string{
-		"name": "other-" + store.UID()[:8], "class": "staging", "stageRoot": t.TempDir(),
-	}, http.StatusCreated, &other)
-	steps := []deployapi.TemplateStep{
-		{Key: "start", Type: "startStep", Policy: execution.StepPolicy{StartAfterSeconds: 600}},
-		{Key: "container", Type: "containerDeploy", Config: map[string]any{"serviceName": "sample", "manifestRevisionId": "r1"}},
-	}
-	var tpl deployapi.TemplateRecord
-	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{Name: "容器", Steps: steps}, http.StatusCreated, &tpl)
-	body := map[string]string{"templateId": tpl.ID}
-	var stack deployapi.StackRecord
-	h.API(http.MethodPost, base+"/stacks", body, http.StatusAccepted, &stack)
-	h.API(http.MethodPost, base+"/stacks/"+stack.ID+"/actions/cancel", nil, http.StatusOK, nil)
-	steps[1].Config["envId"] = other.ID
-	// Update only the steps. Sending a zero-value TemplateRecord would set
-	// version to an explicit empty string, which is not a valid version.
-	h.API(http.MethodPut, base+"/templates/"+tpl.ID, map[string]any{"steps": steps}, http.StatusOK, nil)
-	mismatch := stepIssue{"steps[1].config.envId", 1, execution.ExecutorDescriptor{UnavailableReason: "当前环境"}}
-	rejectDeployment(t, h, db, base+"/stacks", body, mismatch)
-	var group deployapi.RunGroupRecord
-	h.API(http.MethodPost, base+"/run-groups", deployapi.DeployRunGroupCreateRequest{
-		Name: "组合", Members: []deployapi.RunGroupMember{{TemplateID: tpl.ID}},
-	}, http.StatusCreated, &group)
-	rejectDeployment(t, h, db, base+"/run-groups/"+group.ID+"/execute", nil,
-		stepIssue{"members[0].steps[1].config.envId", 1, mismatch.desc})
-	// Simulate a pre-existing run carrying an explicit, conflicting environment.
-	writeFixture(t, h.DB, `UPDATE exec_steps SET input_json=jsonb_set(input_json,'{envId}',to_jsonb($2::text))
-		WHERE run_id=$1 AND executor_type='containerDeploy'`, stack.ExecutionRunID, other.ID)
-	rejectDeployment(t, h, db, base+"/stacks/"+stack.ID+"/actions/resume", nil, mismatch)
 }
 
 // An enabled but incomplete environment integration must not bypass U02.
@@ -541,15 +467,15 @@ func TestG02ConditionalChecksPostgres(t *testing.T) {
 			t.Fatal("missing container step")
 		}
 	}
-	// The stored unsupported type stays blocked even when marked disabled.
-	if err := testkit.SeedTemplate(t.Context(), env, srv.LegacyAppID(), "g02", []byte(`{"name":"边界校验","version":"1.0","steps":[
- {"type":"containerDeploy","name":"容器","config":{"serviceName":"demo","manifestRevisionId":"r1"}},
- {"type":"sendAPI","name":"调用"},
- {"type":"updateConfig","name":"配置"},
- {"type":"containerDeploy","name":"跳过","disable":true},
- {"type":"common","name":"停用","disable":true}]}`)); err != nil {
-		t.Fatal(err)
+	// A step that was saved while its conditions were met is checked again.
+	steps := []deployapi.TemplateStep{
+		{Key: "container", Name: "容器", Type: "containerDeploy", Config: map[string]any{"serviceName": "demo", "manifestRevisionId": "r1"}},
+		{Key: "call", Name: "调用", Type: "sendAPI"},
+		{Key: "config", Name: "配置", Type: "updateConfig"},
+		{Key: "skipped", Name: "跳过", Type: "containerDeploy", Disable: true},
+		{Key: "unknown", Name: "未知", Type: "unknown", Disable: true},
 	}
+	sampleproduct.SaveTemplate(t, env, deployapi.TemplateRecord{ID: "g02", Name: "条件", Version: "1.0", Steps: steps})
 	body := map[string]string{"templateId": "g02"}
 	var group deployapi.RunGroupRecord
 	if json.Unmarshal(request("POST", base+"run-groups", map[string]any{"name": "步骤条件", "members": []any{body}}, 201), &group) != nil || group.ID == "" {

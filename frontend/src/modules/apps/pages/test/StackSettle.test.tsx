@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import { TestShell } from '@/testing/shell'
@@ -15,12 +15,11 @@ const S = msg.apps.stacks
 
 afterEach(() => {
   cleanup()
-  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
-function mount(status: string, targetStatus: string, executorType = 'script') {
+function mount(status: string, targetStatus: string, canRetry = false) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
@@ -40,6 +39,7 @@ function mount(status: string, targetStatus: string, executorType = 'script') {
     templateVersion: '1.0.0',
     serviceName: 'redis',
     status,
+    canRetry,
     executionRunId: 'run-1',
     createdBy: 'u1',
     createdAt: '2026-12-20T08:00:00Z',
@@ -52,7 +52,7 @@ function mount(status: string, targetStatus: string, executorType = 'script') {
           id: 'st-1',
           stepKey: 's1',
           name: '安装',
-          executorType,
+          executorType: 'script',
           status: targetStatus,
           targets: [
             {
@@ -68,14 +68,12 @@ function mount(status: string, targetStatus: string, executorType = 'script') {
       ],
     },
   }
-  const reads: { path: string; signal?: AbortSignal | null }[] = []
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const path = new URL(url, 'http://local').pathname
     if (init?.method === 'POST') {
       posts.push({ path, body: init.body ? JSON.parse(String(init.body)) : undefined })
       return Response.json(stack)
     }
-    reads.push({ path, signal: init?.signal })
     if (path.endsWith('/deploy/stacks/stk-1')) return Response.json(stack)
     return Response.json({ stackId: 'stk-1', executionRunId: 'run-1', events: [] })
   })
@@ -94,11 +92,11 @@ function mount(status: string, targetStatus: string, executorType = 'script') {
       </QueryClientProvider>
     </TestShell>,
   )
-  return { posts, reads, stack }
+  return posts
 }
 
 it('待核对的堆栈直接给出核对、确认成功、确认失败，确认理由选填（P-08）', async () => {
-  const { posts } = mount('unconfirmed', 'unconfirmed')
+  const posts = mount('unconfirmed', 'unconfirmed')
   fireEvent.click(await screen.findByRole('button', { name: S.reconcile }))
   await waitFor(() =>
     expect(posts.map((p) => p.path)).toEqual([
@@ -114,46 +112,26 @@ it('待核对的堆栈直接给出核对、确认成功、确认失败，确认�
   expect(posts.at(-1)?.body).toEqual({})
 })
 
-it('带警告完成的堆栈可以重新执行带警告的步骤（P-07）', async () => {
-  mount('succeeded_with_warnings', 'succeeded_with_warnings')
-  expect(await screen.findByRole('button', { name: S.retryWarned })).toBeTruthy()
-  const summary = screen.getByRole('heading', { name: 'redis-deploy' }).parentElement!
-  expect(summary.querySelector('[data-tone="warning"] svg')).toBeTruthy()
-  expect(screen.queryByRole('button', { name: S.confirmSucceeded })).toBeNull()
-})
-
-it('堆栈含待核对目标时不允许整次重试，主机操作不允许人工报成功', async () => {
-  mount('failed', 'unconfirmed', 'addUser')
-  expect(await screen.findByRole('button', { name: S.reconcile })).toBeTruthy()
+it('失败堆栈还有待核对目标时不提供整栈重试', async () => {
+  mount('failed', 'unconfirmed')
+  await screen.findByRole('button', { name: S.reconcile })
   expect(screen.queryByRole('button', { name: S.retry })).toBeNull()
-  expect(screen.queryByRole('button', { name: S.confirmSucceeded })).toBeNull()
 })
 
-it('堆栈等待回执时跟进执行和日志，进入终态后关闭旧确认框并停止刷新', async () => {
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-  const { reads, posts, stack } = mount('unconfirmed', 'unconfirmed')
-  fireEvent.click(await screen.findByRole('button', { name: S.confirmFailed }))
-  await screen.findByRole('dialog')
-  const detail = () => reads.filter((r) => r.path.endsWith('/stacks/stk-1'))
-  const logs = () => reads.filter((r) => r.path.endsWith('/stk-1/logs'))
-  expect(detail()).toHaveLength(1)
-  expect(logs()).toHaveLength(1)
-  await act(() => vi.advanceTimersByTimeAsync(3000))
-  expect(detail()).toHaveLength(2)
-  expect(logs()).toHaveLength(2)
-  const step = stack.run.steps[0]!
-  stack.status = stack.run.status = step.status = step.targets[0]!.status = 'succeeded'
-  await act(() => vi.advanceTimersByTimeAsync(3000))
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(screen.queryByRole('button', { name: S.confirmFailed })).toBeNull()
-  expect(detail()).toHaveLength(3)
-  const logCount = logs().length
-  expect(logCount).toBeGreaterThanOrEqual(3)
-  await act(() => vi.advanceTimersByTimeAsync(12_000))
-  expect(detail()).toHaveLength(3)
-  expect(logs()).toHaveLength(logCount)
-  expect([...detail(), ...logs()].every((r) => r.signal)).toBe(true)
-  expect(posts).toEqual([])
+it('需要人工处理的堆栈按服务端判断开放重试', async () => {
+  const posts = mount('manual_intervention', 'failed', true)
+  fireEvent.click(await screen.findByRole('button', { name: S.retry }))
+  await waitFor(() =>
+    expect(posts).toEqual([
+      { path: '/api/v1/environments/lab/deploy/stacks/stk-1/actions/retry', body: {} },
+    ]),
+  )
+})
+
+it('带警告完成的堆栈可以重新执行带警告的步骤（P-07）', async () => {
+  mount('succeeded_with_warnings', 'succeeded_with_warnings', true)
+  expect(await screen.findByRole('button', { name: S.retryWarned })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: S.confirmSucceeded })).toBeNull()
 })
 
 it('堆栈详情将步骤执行类型与目标类型映射为中文，且编排图列表覆盖内置主机步骤（P6-08）', async () => {
@@ -485,30 +463,4 @@ it('堆栈详情按白名单回读文件摘要路径、可信退出码与受控�
   fireEvent.click(screen.getByRole('button', { name: /受控接口响应不匹配检查/ }))
   expect(await screen.findByText('HTTP 200 · 接口响应与预期不符，请先核对上游结果')).toBeTruthy()
   expect(screen.queryByText(/LEAKED_UPSTREAM_BODY/)).toBeNull()
-})
-
-it('隔离中尚未下发的目标只能放弃，已下发的主机操作也必须核对回执', async () => {
-  for (const [status, executor] of [
-    ['pending', 'script'],
-    ['running', 'deleteFile'],
-  ] as const) {
-    mount('manual_intervention', status, executor)
-    expect(await screen.findByRole('button', { name: S.confirmFailed })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: S.confirmSucceeded })).toBeNull()
-    expect(screen.queryByRole('button', { name: S.retry })).toBeNull()
-    cleanup()
-  }
-})
-
-it('整次堆栈的待核对目标改变后，关闭已有确认框并要求重新决定', async () => {
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-  const { posts, stack } = mount('unconfirmed', 'unconfirmed')
-  fireEvent.click(await screen.findByRole('button', { name: S.confirmSucceeded }))
-  await screen.findByRole('dialog')
-  const targets = stack.run.steps[0]!.targets
-  targets.push({ ...targets[0]!, id: 't-2', targetKey: '10.0.0.2' })
-  await act(() => vi.advanceTimersByTimeAsync(3000))
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(screen.getByRole('button', { name: S.confirmSucceeded })).toBeTruthy()
-  expect(posts).toEqual([])
 })

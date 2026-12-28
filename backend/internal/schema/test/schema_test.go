@@ -65,10 +65,12 @@ func TestCreateRefusesForeignDatabasePostgres(t *testing.T) {
 func TestEnvironmentsAreSeparatePostgres(t *testing.T) {
 	platform := testkit.Platform(t)
 	east, west := testkit.AddEnvironment(t, platform, "east"), testkit.AddEnvironment(t, platform, "west")
-	if _, err := east.Exec(`WITH g AS (INSERT INTO deploy_run_groups(id,app_id,name) VALUES('one','east','group') RETURNING id)
- INSERT INTO deploy_run_group_versions(group_id,version,members,updated_by)
- SELECT id,'v1','[{"templateId":"tpl","templateVersion":"one"}]','fixture' FROM g`); err != nil {
+	if _, err := east.Exec(`INSERT INTO deploy_run_groups(id,name,current_version,revision) VALUES('one','one','1','r1');
+ INSERT INTO deploy_run_group_versions(group_id,version,members,updated_at) VALUES('one','1','[]',now())`); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := east.Exec("UPDATE deploy_run_groups SET current_version='absent' WHERE id='one'"); err == nil {
+		t.Fatal("current version must exist")
 	}
 	for db, want := range map[*sql.DB]int{east: 1, west: 0} {
 		var groups, environments int

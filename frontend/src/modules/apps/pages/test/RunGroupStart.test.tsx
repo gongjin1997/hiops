@@ -1,4 +1,3 @@
-import { deployPage } from '@/testing/deployPage'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -13,7 +12,7 @@ import { ConfirmProvider } from '@/kit'
 
 // 运行组启动填参数（页面设计「运行分组」“一键部署”）：合并成员模板版本声明的参数，同名只填一次，注明来自哪些成员。
 const access = ['deploy.template:read', 'deploy.stack:read', 'deploy.stack:execute']
-const step = (key: string, name: string) => ({ key, type: 'startStep', name, config: {} })
+const step = (key: string, name: string) => ({ key, type: 'startStep', name, config: { kept: 0 } })
 type Param = {
   key: string
   label?: string
@@ -89,8 +88,8 @@ function mount(
     const handled = reply?.(request)
     if (handled) return handled
     if (request.method !== 'GET') return json({ error: { message: '未预期的写入' } }, 500)
-    if (path === '/run-groups') return deployPage([group])
-    if (path === '/templates') return deployPage(templates, 1)
+    if (path === '/run-groups') return json({ items: [group] })
+    if (path === '/templates') return json({ items: templates })
     const hit = templates.find((t) => path === `/templates/${t.id}/versions/${t.version}`)
     if (hit) return json(hit)
     return json({ items: [] })

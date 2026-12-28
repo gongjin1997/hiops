@@ -61,11 +61,8 @@ func writeCheckDefinitionErr(w http.ResponseWriter, err error) {
 // Check only the two management writes for unstoreable PostgreSQL text.
 // Never include a header name, argument key or submitted value in errors.
 func normalizeCheckWrite(def *CheckDefinition, allowPending bool) error {
-	fields := normalizeCheckFields(def, allowPending)
+	fields := ValidateCheck(def, allowPending)
 	cfg := def.Config
-	if def.CheckType == CheckTypeTCP && cfg.Host == "" && (cfg.Port < 0 || cfg.Port > 65535) {
-		fields.Add("config.port", "TCP 端口须在 1 至 65535 之间")
-	}
 	text := func(path, value string) {
 		if !strings.ContainsRune(value, 0) {
 			return
@@ -97,16 +94,12 @@ func normalizeCheckWrite(def *CheckDefinition, allowPending bool) error {
 			fields.Add(fmt.Sprintf("config.targetHosts[%d]", i), "主机名不能包含空字符")
 		}
 	}
-	checkMap := func(path string, values map[string]string) {
-		for k, v := range values {
-			if strings.ContainsRune(k, 0) || strings.ContainsRune(v, 0) {
-				fields.Add(path, "名称或值不能包含空字符")
-				return
-			}
+	for k, v := range cfg.ScriptArgs {
+		if strings.ContainsRune(k, 0) || strings.ContainsRune(v, 0) {
+			fields.Add("config.scriptArgs", "名称或值不能包含空字符")
+			break
 		}
 	}
-	checkMap("config.headers", cfg.Headers)
-	checkMap("config.scriptArgs", cfg.ScriptArgs)
 	if !fields.Any() {
 		return nil
 	}

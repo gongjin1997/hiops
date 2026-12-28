@@ -139,7 +139,7 @@ func TestStackSourcesPrecedencePostgres(t *testing.T) {
 	label(t, h, "L2", "二组")
 	item(t, h, "r1", "L1", "region", "string", "east")
 	item(t, h, "r2", "L2", "region", "string", "west")
-	item(t, h, "node", "L1", "nodes", "hosts", `["node1","node2"]`)
+	item(t, h, "node", "L1", "nodes", "hosts", `[{"hostName":"node1"},{"hostName":"node2"}]`)
 	item(t, h, "skip", "L1", "unrelated", "string", "private-marker")
 	global(t, h, "region", "global", "0")
 	global(t, h, "enabled", "false", "0")

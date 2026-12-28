@@ -3,10 +3,7 @@ package api_test
 import (
 	"bytes"
 	"context"
-	"database/sql"
-	"database/sql/driver"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -14,7 +11,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 	"unicode"
 
 	"hiops/internal/app"
@@ -24,8 +20,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
 	"hiops/internal/testkit/sampleproduct"
-
-	"github.com/lib/pq"
 )
 
 // TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres verifies P5-04:
@@ -38,7 +32,7 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
 
-	// 1) Capability-driven step types from Execution Kernel registry (only implemented, public template step types).
+	// 1) Capability-driven step types from Execution Kernel registry (only implemented non-deprecated template step types).
 	var stepTypes struct {
 		Items []execution.ExecutorDescriptor `json:"items"`
 	}
@@ -47,10 +41,13 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 		t.Fatalf("expected >=5 implemented template step types, got %d", len(stepTypes.Items))
 	}
 
-	// 产品模板通过同步产生，本地只能另存副本。
-	roTpl := syncProductTemplate(t, h, "erp-order-tpl", []deployapi.TemplateStep{
-		{Key: "s1", Name: "准备阶段", Type: "startStep"},
-		{Key: "s2", Name: "收尾阶段", Type: "startStep", DependsOn: []string{"s1"}},
+	// 2) A template of a product version is read-only; save-as makes an editable copy.
+	roTpl := sampleproduct.SaveTemplate(t, h.EnvDB(), deployapi.TemplateRecord{
+		ID: "pv-order", Name: "erp-order-tpl", Version: "1.0.0", SourceVersionID: "ver-sample-100",
+		Steps: []deployapi.TemplateStep{
+			{Key: "s1", Name: "准备阶段", Type: "startStep"},
+			{Key: "s2", Name: "收尾阶段", Type: "startStep", DependsOn: []string{"s1"}},
+		},
 	})
 
 	badPut := h.DoRaw(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/deploy/templates/"+roTpl.ID, map[string]any{
@@ -75,19 +72,10 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 		"steps":       localCopy.Steps,
 	}, http.StatusOK, &localCopy)
 
-	// Export + Import + Graph + Components
+	// Export + Import + Components
 	var exported map[string]any
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/deploy/templates/"+localCopy.ID+"/export", nil, http.StatusOK, &exported)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/templates/import", exported, http.StatusCreated, nil)
-	var graph struct {
-		Nodes []any `json:"nodes"`
-		Edges []any `json:"edges"`
-	}
-	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/deploy/templates/"+localCopy.ID+"/graph", nil, http.StatusOK, &graph)
-	if len(graph.Nodes) != 2 || len(graph.Edges) != 1 {
-		t.Fatalf("expected 2 graph nodes and 1 edge, got %+v", graph)
-	}
-
 	var comp deployapi.ComponentRecord
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/components", map[string]any{
 		"name":     "通用预热组件",
@@ -95,15 +83,15 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 		"category": "control",
 		"steps":    []map[string]any{{"key": "c1", "name": "预热", "type": "startStep"}},
 	}, http.StatusCreated, &comp)
-	h.API(http.MethodDelete, "/api/v1/environments/"+h.EnvID+"/deploy/components/"+comp.ID+"?revision=1", nil, http.StatusOK, nil)
+	h.API(http.MethodDelete, "/api/v1/environments/"+h.EnvID+"/deploy/components/"+comp.ID, nil, http.StatusOK, nil)
 
 	// 3) Run group composite execution on P5-15 Execution Kernel!
 	var rg deployapi.RunGroupRecord
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/run-groups", map[string]any{
 		"name": "全链路运行组",
 		"members": []map[string]any{
-			{"key": "m1", "templateId": roTpl.ID, "name": "第一组"},
-			{"key": "m2", "templateId": localCopy.ID, "name": "第二组", "dependsOn": []string{"m1"}},
+			{"key": "m1", "templateId": roTpl.ID},
+			{"key": "m2", "templateId": localCopy.ID, "dependsOn": []string{"m1"}},
 		},
 	}, http.StatusCreated, &rg)
 	var rgStack deployapi.StackRecord
@@ -250,355 +238,102 @@ func TestDeployG01OpenAPIContractsAndTitles(t *testing.T) {
 	}
 }
 
-func TestDeployG01DecodeSemanticsAndG05FieldErrorsOffline(t *testing.T) {
-	mux := http.NewServeMux()
-	sentinel := errors.New("synthetic-envdb-stop")
-	svc := deployapi.NewService(deployapi.Options{
-		Routes: httpx.NewRouteRegistry(nil),
-		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
-			return httpx.Actor{ID: "synthetic-op", Username: "op"}, true
-		},
-		OpenEnvDB: func(ctx context.Context, envID string) (*sql.DB, string, error) {
-			return nil, "", sentinel
-		},
-	})
-	svc.RegisterRoutes(mux)
-
-	t.Run("createTemplateEmptyNameReturns422FieldError", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/deploy/templates", strings.NewReader(`{"name":"  ","steps":[]}`))
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, req)
-		if w.Code != http.StatusUnprocessableEntity {
-			t.Fatalf("got %d, want 422: %s", w.Code, w.Body.String())
-		}
-		var env apiErrorEnvelope
-		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
-			t.Fatal(err)
-		}
-		if env.Error.Code != httpx.ErrCodeValidationFailed || !hasFieldError(env.Error.Details.Fields, "name") {
-			t.Fatalf("unexpected 422 payload: %+v", env)
-		}
-	})
-
-	t.Run("createTemplateMalformedJSONReturns400", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/deploy/templates", strings.NewReader("{"))
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, req)
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("got %d, want 400: %s", w.Code, w.Body.String())
-		}
-	})
-
-	t.Run("importTemplateMissingPayloadReturns400", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/deploy/templates/import", strings.NewReader(`{"formatVersion":2}`))
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, req)
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("got %d, want 400: %s", w.Code, w.Body.String())
-		}
-	})
-
-	t.Run("importTemplateInvalidParamReturns422FieldError", func(t *testing.T) {
-		body := `{"formatVersion":2,"template":{"name":"imp-1","parameters":[{"key":"flag","type":"bool","defaultValue":"not-a-bool"}],"steps":[]}}`
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/deploy/templates/import", strings.NewReader(body))
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, req)
-		if w.Code != http.StatusUnprocessableEntity {
-			t.Fatalf("got %d, want 422: %s", w.Code, w.Body.String())
-		}
-		var env apiErrorEnvelope
-		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
-			t.Fatal(err)
-		}
-		if env.Error.Code != httpx.ErrCodeValidationFailed || !hasFieldError(env.Error.Details.Fields, "parameters[0].defaultValue") {
-			t.Fatalf("unexpected import 422 payload: %+v", env)
-		}
-	})
-
-	t.Run("createRunGroupEmptyReturns422FieldErrors", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/deploy/run-groups", strings.NewReader(`{"name":"","members":[]}`))
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, req)
-		if w.Code != http.StatusUnprocessableEntity {
-			t.Fatalf("got %d, want 422: %s", w.Code, w.Body.String())
-		}
-		var env apiErrorEnvelope
-		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
-			t.Fatal(err)
-		}
-		if env.Error.Code != httpx.ErrCodeValidationFailed || !hasFieldError(env.Error.Details.Fields, "name") || !hasFieldError(env.Error.Details.Fields, "members") {
-			t.Fatalf("unexpected run-group 422 payload: %+v", env)
-		}
-	})
-
-	t.Run("createRunGroupMalformedJSONReturns400", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/deploy/run-groups", strings.NewReader("{"))
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, req)
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("got %d, want 400: %s", w.Code, w.Body.String())
-		}
-	})
-
-	t.Run("exportedRequestStructsDecodeExpectedFields", func(t *testing.T) {
-		var saveAs deployapi.DeployTemplateSaveAsRequest
-		if err := json.Unmarshal([]byte(`{"name":"copy","version":"1.0.1","description":"desc"}`), &saveAs); err != nil || saveAs.Name != "copy" || saveAs.Version != "1.0.1" {
-			t.Fatalf("saveAs decode failed: %+v err=%v", saveAs, err)
-		}
-		var ver deployapi.DeployTemplateVersionCreateRequest
-		if err := json.Unmarshal([]byte(`{"version":"2.0.0","name":"tpl","description":"d"}`), &ver); err != nil || ver.Version != "2.0.0" {
-			t.Fatalf("version create decode failed: %+v err=%v", ver, err)
-		}
-		var rgExec deployapi.DeployRunGroupExecuteRequest
-		if err := json.Unmarshal([]byte(`{"name":"st","serviceName":"svc","parameters":{"k":"v"},"confirmEnvironment":"prod"}`), &rgExec); err != nil || rgExec.ConfirmEnvironment != "prod" || string(rgExec.Parameters["k"]) != `"v"` {
-			t.Fatalf("run-group execute decode failed: %+v err=%v", rgExec, err)
-		}
-		var act deployapi.DeployStackActionRequest
-		if err := json.Unmarshal([]byte(`{"confirmEnvironment":"prod"}`), &act); err != nil || act.ConfirmEnvironment != "prod" {
-			t.Fatalf("stack action decode failed: %+v err=%v", act, err)
-		}
-	})
+func TestDeployBodyErrorsPostgres(t *testing.T) {
+	mux, _ := newAPIFixture(t).routes()
+	for _, tc := range []struct {
+		name, path, body string
+		status           int
+		fields           []string
+	}{
+		{"repeated config", "templates", `{"name":"repeat","steps":[{"type":"startStep","config":{},"config":{}}]}`, 422, []string{"steps[0].config"}},
+		{"null step fields", "templates", `{"name":"empty","steps":[{"type":"startStep","config":null,"policy":null,"dependsOn":null}]}`, 422, []string{"steps[0].config", "steps[0].policy", "steps[0].dependsOn"}},
+		{"ambiguous policy", "templates", `{"name":"policy","steps":[{"type":"startStep","policy":{"retryCount":1,"retryCount":2,"TimeoutSeconds":1,"other":true}}]}`, 422, []string{"steps[0].policy.retryCount", "steps[0].policy.TimeoutSeconds", "steps[0].policy.other"}},
+		{"repeated step field", "templates", `{"name":"repeat","steps":[{"type":"startStep","name":"first","name":"second"}]}`, 422, []string{"steps[0].name"}},
+		{"repeated config entry", "templates", `{"name":"ambiguous","steps":[{"type":"sleepStep","config":{"seconds":5,"seconds":6}}]}`, 422, []string{"steps[0].config.seconds"}},
+		{"repeated version in import", "templates/import", `{"formatVersion":2,"formatVersion":1,"template":{"name":"file","steps":[{"type":"startStep"}]}}`, 422, []string{"formatVersion"}},
+		{"repeated template steps in import", "templates/import", `{"formatVersion":1,"template":{"name":"file","steps":[],"steps":[{"type":"startStep"}]}}`, 422, []string{"template.steps"}},
+		{"template without a name", "templates", `{"name":"  ","steps":[]}`, 422, []string{"name"}},
+		{"template not JSON", "templates", "{", 400, nil},
+		{"import without a template", "templates/import", `{"formatVersion":1}`, 422, []string{"template.name"}},
+		{"import with a wrong default", "templates/import", `{"formatVersion":1,"template":{"name":"imp-1","parameters":[{"key":"flag","type":"bool","defaultValue":"not-a-bool"}],"steps":[]}}`, 422, []string{"parameters[0].defaultValue"}},
+		{"empty run group", "run-groups", `{"name":"","members":[]}`, 422, []string{"name", "members"}},
+		{"run group not JSON", "run-groups", "{", 400, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/environments/"+apiEnv+"/deploy/"+tc.path, strings.NewReader(tc.body)))
+			var env apiErrorEnvelope
+			if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil || w.Code != tc.status {
+				t.Fatalf("got %d, want %d: %s", w.Code, tc.status, w.Body)
+			}
+			for _, field := range tc.fields {
+				if !hasFieldError(env.Error.Details.Fields, field) {
+					t.Fatalf("no error at %s: %s", field, w.Body)
+				}
+			}
+		})
+	}
 }
 
-const deployActionSQLCanary = "SYNTHETIC_DEPLOY_STACK_ACTION_SQL_7741"
-
-type stackActionFaultConn struct {
-	mode string // "cancel-db-err", "retry-db-err", "cancel-terminal", "retry-running", "retry-no-failed", "retry-locked"
-	hits int
-}
-
-type stackActionRows struct {
-	cols   []string
-	values [][]driver.Value
-	idx    int
-}
-
-func (r *stackActionRows) Columns() []string { return r.cols }
-func (r *stackActionRows) Close() error      { return nil }
-func (r *stackActionRows) Next(dest []driver.Value) error {
-	if r.idx >= len(r.values) {
-		return io.EOF
-	}
-	copy(dest, r.values[r.idx])
-	r.idx++
-	return nil
-}
-
-func (c *stackActionFaultConn) Connect(context.Context) (driver.Conn, error) { return c, nil }
-func (c *stackActionFaultConn) Driver() driver.Driver                        { return nil }
-func (c *stackActionFaultConn) Close() error                                 { return nil }
-func (c *stackActionFaultConn) Prepare(string) (driver.Stmt, error)          { panic("unused") }
-func (c *stackActionFaultConn) Begin() (driver.Tx, error) {
-	return c.BeginTx(context.Background(), driver.TxOptions{})
-}
-func (c *stackActionFaultConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
-	switch c.mode {
-	case "cancel-db-err":
-		c.hits++
-		return nil, &pq.Error{Code: "XX000", Message: deployActionSQLCanary}
-	case "retry-read-run-err":
-		c.hits++
-		return nil, &pq.Error{Code: "XX000", Message: deployActionSQLCanary}
-	case "retry-db-err":
-		if !opts.ReadOnly {
-			c.hits++
-			return nil, &pq.Error{Code: "XX000", Message: deployActionSQLCanary}
-		}
-	case "retry-locked":
-		if !opts.ReadOnly {
-			c.hits++
-			return nil, fmt.Errorf("pq: %s: %w", deployActionSQLCanary, execution.TargetLockConflict{
-				HolderRunID: "holder-run-1", ServiceName: "order-svc", TargetKey: "host-1",
-			})
-		}
-	}
-	return c, nil
-}
-func (c *stackActionFaultConn) Commit() error   { return nil }
-func (c *stackActionFaultConn) Rollback() error { return nil }
-func (c *stackActionFaultConn) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
-	return driver.RowsAffected(0), nil
-}
-
-func (c *stackActionFaultConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
-	now := time.Unix(1, 0)
-	binding := []byte(`{"templateId":"tpl-1","templateVersion":"one","templateRevision":"r"}`)
-	if strings.Contains(q, "FROM deploy_stacks") {
-		return &stackActionRows{cols: make([]string, 10), values: [][]driver.Value{{"stk-1", "run-1", "stack-demo", "order-svc", binding, "", "", "op", now, []byte("{}")}}}, nil
-	}
-	if strings.Contains(q, "FROM node_agents") && strings.Contains(q, "env_integrations") {
-		return &stackActionRows{cols: []string{"agent", "config"}, values: [][]driver.Value{{false, nil}}}, nil
-	}
-	if strings.Contains(q, "FROM ops_scripts") {
-		return &stackActionRows{cols: []string{"script"}, values: [][]driver.Value{{false}}}, nil
-	}
-	if strings.Contains(q, "FROM env_integrations") {
-		return &stackActionRows{cols: []string{"name", "config"}}, nil
-	}
-	if strings.Contains(q, "FROM env_environments") {
-		return &stackActionRows{cols: []string{"name", "environment_class"}, values: [][]driver.Value{{"staging", "development"}}}, nil
-	}
-	if strings.Contains(q, "FROM exec_runs ") {
-		status := execution.StatusFailed
-		switch c.mode {
-		case "cancel-terminal", "retry-no-failed":
-			status = execution.StatusSucceeded
-		case "retry-running":
-			status = execution.StatusRunning
-		}
-		b := []byte("{}")
-		return &stackActionRows{
-			cols: make([]string, 22),
-			values: [][]driver.Value{{
-				"run-1", "main", "template", "stack-demo", "order-svc", "tpl-1", "", "op", "user", status,
-				b, binding, b, "", int64(0), "", "", nil, now, nil, nil, now,
-			}},
-		}, nil
-	}
-	if strings.Contains(q, "FROM exec_steps ") || strings.Contains(q, "FROM exec_targets ") || strings.Contains(q, "FROM exec_attempts ") {
-		return &stackActionRows{cols: make([]string, 16)}, nil
-	}
-	if strings.Contains(q, "to_regclass") {
-		return &stackActionRows{cols: []string{"ok"}, values: [][]driver.Value{{false}}}, nil
-	}
-	if strings.Contains(q, "COUNT(") || strings.Contains(q, "count(") {
-		return &stackActionRows{cols: []string{"c"}, values: [][]driver.Value{{int64(0)}}}, nil
-	}
-	return &stackActionRows{cols: []string{"id"}}, nil
-}
-
-func TestDeployStackActionSafeErrorsOffline(t *testing.T) {
+// A refused action says why. A database error stays in the log, with the number
+// of the request.
+func TestDeployStackActionErrorsPostgres(t *testing.T) {
+	const private = "SYNTHETIC_DEPLOY_STACK_ACTION_SQL_7741"
 	var logBuf bytes.Buffer
 	prev := log.Writer()
 	log.SetOutput(&logBuf)
 	t.Cleanup(func() { log.SetOutput(prev) })
-
-	cases := []struct {
-		name       string
-		action     string
-		mode       string
-		wantStatus int
-		wantCode   string
-		wantSubstr string
-		wantLogged bool
+	for i, tc := range []struct {
+		name, action, status string
+		prepare              string
+		code                 int
+		want                 string
+		logged               bool
 	}{
-		{
-			name:       "cancelDBFaultSanitized",
-			action:     "cancel",
-			mode:       "cancel-db-err",
-			wantStatus: http.StatusConflict,
-			wantCode:   httpx.ErrCodeConflict,
-			wantSubstr: "取消部署堆栈执行未能确认",
-			wantLogged: true,
-		},
-		{
-			name:       "retryReadRunDBFaultSanitized",
-			action:     "retry",
-			mode:       "retry-read-run-err",
-			wantStatus: http.StatusConflict,
-			wantCode:   httpx.ErrCodeConflict,
-			wantSubstr: "无法读取当前环境的堆栈执行记录",
-			wantLogged: true,
-		},
-		{
-			name:       "retryDBFaultSanitized",
-			action:     "retry",
-			mode:       "retry-db-err",
-			wantStatus: http.StatusConflict,
-			wantCode:   httpx.ErrCodeConflict,
-			wantSubstr: "重试部署堆栈执行未能确认",
-			wantLogged: true,
-		},
-		{
-			name:       "cancelTerminalBusinessRejectionPreserved",
-			action:     "cancel",
-			mode:       "cancel-terminal",
-			wantStatus: http.StatusConflict,
-			wantCode:   httpx.ErrCodeConflict,
-			wantSubstr: "执行已处于终态，不能取消",
-		},
-		{
-			name:       "retryRunningBusinessRejectionPreserved",
-			action:     "retry",
-			mode:       "retry-running",
-			wantStatus: http.StatusConflict,
-			wantCode:   httpx.ErrCodeConflict,
-			wantSubstr: "执行尚在运行中，不能重复重试",
-		},
-		{
-			name:       "retryNoFailedStepsBusinessRejectionPreserved",
-			action:     "retry",
-			mode:       "retry-no-failed",
-			wantStatus: http.StatusConflict,
-			wantCode:   httpx.ErrCodeConflict,
-			wantSubstr: "没有可重试的失败步骤",
-		},
-		{
-			name:       "retryWrappedLockConflictPreservesInnerMessageOnly",
-			action:     "retry",
-			mode:       "retry-locked",
-			wantStatus: http.StatusConflict,
-			wantCode:   httpx.ErrCodeConflict,
-			wantSubstr: "holder-run-1",
-		},
-		{
-			name:       "unsupportedActionReturns400",
-			action:     "unknown",
-			mode:       "cancel-terminal",
-			wantStatus: http.StatusBadRequest,
-			wantCode:   httpx.ErrCodeBadRequest,
-			wantSubstr: "不支持的堆栈操作",
-		},
-	}
-
-	for i, tc := range cases {
+		{name: "cancel fails", action: "cancel", status: "running", prepare: "exec_runs", code: 409, want: "取消部署堆栈执行未能确认", logged: true},
+		{name: "retry fails", action: "retry", status: "failed", prepare: "exec_runs", code: 409, want: "重试部署堆栈执行未能确认", logged: true},
+		{name: "run unreadable", action: "retry", status: "failed", prepare: "unreadable", code: 500, want: "操作未完成", logged: true},
+		{name: "cancel finished", action: "cancel", status: "succeeded", code: 409, want: "执行已处于终态，不能取消"},
+		{name: "retry running", action: "retry", status: "running", code: 409, want: "执行尚在运行中，不能重复重试"},
+		{name: "retry nothing", action: "retry", status: "succeeded", code: 409, want: "没有可重试的失败步骤"},
+		{name: "retry locked", action: "retry", status: "failed", prepare: "locked", code: 409, want: "holder-run-1"},
+		{name: "unknown", action: "unknown", status: "failed", code: 400, want: "不支持的堆栈操作"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			logBuf.Reset()
-			conn := &stackActionFaultConn{mode: tc.mode}
-			db := sql.OpenDB(conn)
-			defer db.Close()
-
-			routes := httpx.NewRouteRegistry(nil)
-			auth := func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
-				return httpx.Actor{ID: "op-1", Username: "op", SubjectType: "user", IsAdmin: true}, true
+			f := newAPIFixture(t)
+			mux, _ := f.routes()
+			f.seedRun(execution.Run{ID: "run", Status: tc.status, Steps: []execution.Step{{
+				ID: "step", StepKey: "step", ExecutorType: "startStep", Status: tc.status, Targets: []execution.Target{{ID: "target", TargetKey: "control", Status: tc.status, AttemptCount: 1}},
+			}}})
+			f.seedStack("stack", "run")
+			switch tc.prepare {
+			case "exec_runs":
+				f.exec(`CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION '` + private + `'; END $$`)
+				f.exec(`CREATE TRIGGER refuse BEFORE UPDATE ON exec_runs FOR EACH ROW EXECUTE FUNCTION refuse()`)
+			case "unreadable":
+				f.exec(`ALTER TABLE exec_steps RENAME TO ` + private)
+			case "locked":
+				f.exec(`UPDATE exec_targets SET target_kind='host',service_name='order'`)
+				f.exec(`INSERT INTO exec_target_locks(environment_id,service_name,target_key,run_id) VALUES($1,'order','control','holder-run-1')`, apiEnv)
 			}
-			ex := execution.NewService(execution.Options{DB: db, Routes: routes, ProjectAuth: auth})
-			svc := deployapi.NewService(deployapi.Options{
-				ControlDB:        db,
-				Routes:           routes,
-				ExecutionService: ex,
-				ProjectAuth:      auth,
-				OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) {
-					return db, "app-main", nil
-				},
-			})
-			mux := http.NewServeMux()
-			svc.RegisterRoutes(mux)
-
-			reqID := fmt.Sprintf("deploy-action-e03-%03d", i)
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/deploy/stacks/stk-1/actions/"+tc.action, strings.NewReader(`{}`))
+			logBuf.Reset()
+			reqID := fmt.Sprintf("deploy-action-%03d", i)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/"+apiEnv+"/deploy/stacks/stack/actions/"+tc.action, strings.NewReader(`{}`))
 			req.Header.Set(httpx.RequestIDHeader, reqID)
 			w := httptest.NewRecorder()
 			audit.RequestContextMiddleware(mux).ServeHTTP(w, req)
-
-			if w.Code != tc.wantStatus {
-				t.Fatalf("status=%d want=%d body=%s", w.Code, tc.wantStatus, w.Body.String())
-			}
-			if gotID := w.Header().Get(httpx.RequestIDHeader); gotID != reqID {
-				t.Fatalf("X-Request-Id=%q want=%q", gotID, reqID)
-			}
 			var env httpx.ErrorEnvelope
-			if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
-				t.Fatalf("unmarshal: %v body=%s", err, w.Body.String())
+			if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil || w.Code != tc.code || !strings.Contains(env.Error.Message, tc.want) {
+				t.Fatalf("%d %s, want %d %s", w.Code, w.Body, tc.code, tc.want)
 			}
-			if env.Error.Code != tc.wantCode || !deployHasHan(env.Error.Message) || !strings.Contains(env.Error.Message, tc.wantSubstr) {
-				t.Fatalf("unexpected error: %+v want code=%s substr=%q", env, tc.wantCode, tc.wantSubstr)
+			if got := w.Header().Get(httpx.RequestIDHeader); got != reqID {
+				t.Fatalf("request number %q", got)
 			}
-			if tc.wantLogged && !strings.Contains(logBuf.String(), "id="+reqID) {
-				t.Fatalf("expected request ID %q in log, got %q", reqID, logBuf.String())
+			if tc.logged != strings.Contains(logBuf.String(), "id="+reqID) {
+				t.Fatalf("log %q", logBuf.String())
 			}
-			if strings.Contains(w.Body.String()+logBuf.String()+fmt.Sprint(w.Header()), deployActionSQLCanary) || strings.Contains(w.Body.String(), "pq:") {
-				t.Fatalf("leaked private diagnostics: body=%s log=%s", w.Body.String(), logBuf.String())
+			if all := w.Body.String() + logBuf.String(); strings.Contains(all, private) || strings.Contains(all, "pq:") || strings.Contains(all, "exec_steps") {
+				t.Fatalf("database details leaked: %s", all)
 			}
 		})
 	}

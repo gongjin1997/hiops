@@ -1,17 +1,15 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type Key } from 'react'
 
 import { msg } from '@/i18n'
-import { useNavigation } from '@/lib/auth'
-import type { DeployTemplate } from '../api'
+import type { TemplateListRow } from '../api'
+import type { TemplateFileSource } from '../exportFile'
 import V from '../versions/messages.json'
 import M from './batchExportMessages.json'
 import {
   entryName,
-  exportable,
   prepareArchive,
   readExport,
   requestDownload,
-  type ExportChoice,
   type ExportState,
 } from './templateArchive'
 import {
@@ -26,64 +24,39 @@ import {
   StatusDot,
 } from '@/kit'
 
-type TableProps = DataTableProps<DeployTemplate> & {
-  env: string
-  allowed: boolean
-  selectionKey: string
-}
+type TableProps = DataTableProps<TemplateListRow> & { env: string }
 
-export function TemplateBatchTable({ env, allowed, selectionKey, ...props }: TableProps) {
-  const nav = useNavigation(env)
-  const [selected, setSelected] = useState<ExportChoice[]>([])
+export function TemplateBatchTable({ env, ...props }: TableProps) {
+  const [ids, setIds] = useState<Key[]>([])
   const [open, setOpen] = useState(false)
-  const [scope, setScope] = useState(selectionKey)
-  const enabled = allowed && !props.query.error && nav.data?.environmentId === env
-  const choices = enabled ? (props.data ?? []).filter(exportable) : []
-  const revisions = new Map(choices.map((row) => [row.id, row.revision]))
-  // 同一页刷新保留勾选，已选修订变化或不再可见时作废整批，不能悄悄换成最新版。
-  if (scope !== selectionKey || selected.some((row) => revisions.get(row.id) !== row.revision)) {
-    setScope(selectionKey)
-    setSelected([])
-    setOpen(false)
-  }
-  const enough = selected.length >= 2
+  const selected = (props.data ?? [])
+    .filter((row) => ids.includes(row.id))
+    .map(({ id, name, version, revision }) => ({ id, name, version, revision }))
   return (
     <>
       <DataTable
         {...props}
-        selection={
-          enabled
-            ? {
-                selected: selected.map((r) => r.id),
-                onChange: (ids) => {
-                  const picked = new Set(ids)
-                  setSelected(
-                    choices
-                      .filter((row) => picked.has(row.id))
-                      .map(({ id, name, version, revision }) => ({ id, name, version, revision })),
-                  )
-                },
-                disabled: (row) => !exportable(row),
-                actions: [
-                  {
-                    key: 'batchExport',
-                    label: M.batch,
-                    disabled: !enough || props.query.isFetching,
-                    onClick: () => setOpen(true),
-                  },
-                ],
-              }
-            : undefined
-        }
+        selection={{
+          selected: selected.map((r) => r.id),
+          onChange: setIds,
+          actions: [
+            {
+              key: 'batchExport',
+              label: M.batch,
+              disabled: selected.length < 2 || props.query.isFetching,
+              onClick: () => setOpen(true),
+            },
+          ],
+        }}
       />
-      {enabled && open && enough && (
+      {open && selected.length > 1 && (
         <BatchDialog
           key={JSON.stringify(selected)}
           env={env}
           rows={selected}
           close={(clear) => {
             setOpen(false)
-            if (clear) setSelected([])
+            if (clear) setIds([])
           }}
         />
       )}
@@ -99,14 +72,14 @@ function BatchDialog({
   close,
 }: {
   env: string
-  rows: ExportChoice[]
+  rows: TemplateFileSource[]
   close: (clear: boolean) => void
 }) {
   const active = useRef(false)
   const [states, setStates] = useState<ExportState[]>([])
   const [result, setResult] = useState<Result>()
   const count = states.filter((v) => v === 'verified').length
-  // 关闭、切环境、撤权或列表修订变化后，不让在途响应继续请求或下载。
+  // 关闭后，在途的响应不再继续读取或下载。
   useLayoutEffect(
     () => () => {
       active.current = false
@@ -187,7 +160,7 @@ function BatchDialog({
           <Notice type="error">{M[result]}</Notice>
         )}
         <div className="max-h-[18rem] overflow-auto [overflow-wrap:anywhere]">
-          <DataTable<ExportChoice>
+          <DataTable<TemplateFileSource>
             variant="inset"
             noFoot
             ariaLabel={M.title}

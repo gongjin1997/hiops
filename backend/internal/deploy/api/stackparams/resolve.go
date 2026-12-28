@@ -129,7 +129,7 @@ func protected(v string) bool {
 	return strings.HasPrefix(v, keyring.AESValuePrefix) || strings.HasPrefix(v, keyring.SM4ValuePrefix) || recordformat.Protected(v)
 }
 
-func normalize(kind, value string, global bool) (string, bool) {
+func normalize(kind, value string) (string, bool) {
 	if value == "" || protected(value) {
 		return "", false
 	}
@@ -140,13 +140,27 @@ func normalize(kind, value string, global bool) (string, bool) {
 		v, provided, ok := contract.ParseStrictBoolValue(value)
 		return strconv.FormatBool(v), provided && ok
 	case contract.ParamTypeHost:
-		if global && !strings.HasPrefix(strings.TrimSpace(value), "[") {
-			value = strings.TrimRight(strings.NewReplacer(";", ",", " ", ",").Replace(value), ",")
-		}
-		val, provided, ok := contract.FormatHostParamValue(value)
-		return val, provided && ok
+		names, provided, ok := contract.FormatHostParamValue(hostNames(value))
+		return names, provided && ok
 	}
 	return "", false
+}
+
+// hostNames reads a stored host list: the rows of a configuration item, or
+// names separated by commas, semicolons or spaces.
+func hostNames(value string) any {
+	if !strings.HasPrefix(strings.TrimSpace(value), "[") {
+		return strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ';' || r == ' ' })
+	}
+	var rows []struct{ HostName string }
+	if json.Unmarshal([]byte(value), &rows) != nil {
+		return nil
+	}
+	names := make([]string, len(rows))
+	for i, row := range rows {
+		names[i] = row.HostName
+	}
+	return names
 }
 
 const (
@@ -163,7 +177,7 @@ func (item *StackParameterItem) block(issue string) {
 }
 
 func (item *StackParameterItem) set(source, value string) {
-	text, ok := normalize(item.Type, value, source == "global")
+	text, ok := normalize(item.Type, value)
 	if !ok {
 		item.block(invalidSource)
 		return

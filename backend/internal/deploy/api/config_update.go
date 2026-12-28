@@ -19,46 +19,22 @@ import (
 	"hiops/internal/store"
 )
 
-// Keep the normal field registry for the other step types. The row editor
-// obtains identity columns from the current environment's candidate service.
-func (s *Service) deploymentLibrary(items []execution.ExecutorDescriptor) []any {
-	views := stepLibrary(items)
-	out := make([]any, len(views))
-	for i, v := range views {
-		if v.InputFields != nil && hoststep.Fields(v.Type) != nil && keyring.ValidateRequiredCredentialKey(s.ConfigCredentialKey) != nil {
-			for j, f := range *v.InputFields {
-				if f.Type == "password" {
-					(*v.InputFields)[j].UnavailableReason = hoststep.MissingKey
-				}
-			}
-		}
-		out[i] = v
-		if v.Type == configupdate.Type {
-			out[i] = struct {
-				execution.ExecutorDescriptor
-				InputFields []inputField `json:"inputFields"`
-			}{v.ExecutorDescriptor, []inputField{{Key: "configs", Type: "configUpdates", Required: true}}}
-		}
-	}
-	return out
-}
-
 func (s *Service) validateDeployment(w http.ResponseWriter, r *http.Request, actor string, steps []TemplateStep, defs []contract.TemplateParam, component bool) bool {
+	issues, err := s.stepWriteFields(r, steps, stepContext{component: component, definitions: defs, actor: actor})
+	if err != nil {
+		httpx.InternalError(w, err)
+		return false
+	}
 	extra, err := s.configWriteFields(r, actor, steps, defs, component)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return false
 	}
-	if len(extra) == 0 {
-		return s.checkStepWrites(w, r, actor, steps, defs, component)
-	}
-	other, err := s.stepWriteFields(r, steps, stepContext{component: component, definitions: defs, actor: actor})
-	if err != nil {
-		httpx.InternalError(w, err)
+	if issues = append(issues, extra...); len(issues) > 0 {
+		httpx.FailFields(w, issues)
 		return false
 	}
-	httpx.FailFields(w, append(other, extra...))
-	return false
+	return true
 }
 
 func configResolver(defs []contract.TemplateParam, component bool, run *stepContext) configupdate.Resolve {
@@ -182,8 +158,7 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 	if err != nil {
 		return nil, err
 	}
-	// specs already rejected each unavailable API step. Preparing it again
-	// would add an unrelated ownership error for a template without application scope.
+	// specs already rejected each API step when the type is unavailable.
 	if a.byType[execution.APICallType].Available {
 		s.prepareAPISpecs(r, builder, fields, tpl, member, prefix, specs)
 	}
@@ -221,7 +196,7 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 			allowed = true
 		}
 		path := e.path + ".config.configs"
-		binding := configupdate.Binding{Env: a.envID, App: builder.app, Actor: builder.actor, Step: prefix + stepKey(*st, i)}
+		binding := configupdate.Binding{Env: a.envID, App: builder.app, Actor: builder.actor, Step: prefix + st.Key}
 		var issues httpx.FieldErrors
 		rows := configupdate.Parse(st.Config, path, &issues, configResolver(tpl.Parameters, false, &builder))
 		if err := configupdate.Check(builder.ctx, builder.db, binding, rows, path, &issues); err != nil {
@@ -251,7 +226,7 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 func (s *Service) validateConfigRetry(r *http.Request, db *sql.DB, app string, run execution.Run, selected map[string]bool) []httpx.FieldError {
 	var fields httpx.FieldErrors
 	for _, st := range run.Steps {
-		if !selected[st.ID] || (st.ExecutorType != configupdate.Type && hoststep.Fields(st.ExecutorType) == nil) {
+		if !selected[st.ID] || st.ExecutorType != configupdate.Type && hoststep.Fields(st.ExecutorType) == nil {
 			continue
 		}
 		if hoststep.Fields(st.ExecutorType) != nil {

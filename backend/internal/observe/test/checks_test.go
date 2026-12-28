@@ -86,16 +86,16 @@ func TestEvaluateRunAllFourVerdicts(t *testing.T) {
 	}
 }
 
-func TestNormalizeAndValidateCheck(t *testing.T) {
+func TestValidateCheck(t *testing.T) {
 	// Process check cannot run on platform executor.
 	procBad := observe.CheckDefinition{Name: "nginx 进程", CheckType: observe.CheckTypeProcess, Executor: observe.ExecutorPlatform, Config: observe.CheckConfig{ProcessName: "nginx"}}
-	if err := observe.NormalizeAndValidateCheck(&procBad, false); err == nil {
+	if err := observe.ValidateCheck(&procBad, false).Err(); err == nil {
 		t.Fatal("expected platform process check to fail validation")
 	}
 
 	// Script check defaults to node executor.
 	scriptOK := observe.CheckDefinition{Name: "健康脚本", CheckType: observe.CheckTypeScript, Config: observe.CheckConfig{ScriptID: "scr-1"}}
-	if err := observe.NormalizeAndValidateCheck(&scriptOK, false); err != nil {
+	if err := observe.ValidateCheck(&scriptOK, false).Err(); err != nil {
 		t.Fatalf("expected valid script check, got %v", err)
 	}
 	if scriptOK.Executor != observe.ExecutorNode || scriptOK.Config.ExpectExitCode == nil || *scriptOK.Config.ExpectExitCode != 0 {
@@ -104,7 +104,7 @@ func TestNormalizeAndValidateCheck(t *testing.T) {
 
 	// Empty URL allowed when allowPending=true -> marked pending_config.
 	pendingHTTP := observe.CheckDefinition{Name: "迁移待配置", CheckType: observe.CheckTypeHTTP}
-	if err := observe.NormalizeAndValidateCheck(&pendingHTTP, true); err != nil {
+	if err := observe.ValidateCheck(&pendingHTTP, true).Err(); err != nil {
 		t.Fatalf("expected pending HTTP check allowed, got %v", err)
 	}
 	if pendingHTTP.Status != observe.CheckStatusPendingConfig || !observe.IsPendingConfig(pendingHTTP) {
@@ -113,13 +113,13 @@ func TestNormalizeAndValidateCheck(t *testing.T) {
 
 	// Empty URL rejected when allowPending=false.
 	strictHTTP := observe.CheckDefinition{Name: "严格检查", CheckType: observe.CheckTypeHTTP}
-	if err := observe.NormalizeAndValidateCheck(&strictHTTP, false); err == nil {
+	if err := observe.ValidateCheck(&strictHTTP, false).Err(); err == nil {
 		t.Fatal("expected empty URL HTTP check to fail when allowPending=false")
 	}
 
 	// Invalid TCP port rejected.
 	badTCP := observe.CheckDefinition{Name: "坏端口", CheckType: observe.CheckTypeTCP, Config: observe.CheckConfig{Host: "127.0.0.1", Port: 70000}}
-	if err := observe.NormalizeAndValidateCheck(&badTCP, false); err == nil {
+	if err := observe.ValidateCheck(&badTCP, false).Err(); err == nil {
 		t.Fatal("expected out-of-range TCP port to fail validation")
 	}
 }

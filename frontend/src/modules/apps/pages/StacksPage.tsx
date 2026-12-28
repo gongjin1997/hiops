@@ -1,19 +1,16 @@
 // 部署堆栈列表（页面设计「部署堆栈」，列表模式）：应用堆栈与运行组堆栈在一张表里，按“类型”筛选（D51）；支持终止、重试失败步骤与再次部署。
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import type { StackListItem } from '@/api/schema'
 import { useNavigate } from '@/lib/router'
 
 import { Plus } from 'lucide-react'
-import type { StackListItem } from '@/api/schema'
 import { msg } from '@/i18n'
-import { statusOptions } from '@/lib/status'
 import { usePermissions } from '@/lib/auth'
-import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
+import { envHref, useRequiredEnvId } from '@/lib/env'
 import { formatActorName } from '@/lib/format'
-import { useCursorPager, useDisplayedPage, useListState } from '@/lib/list'
-import { isRunning } from '@/lib/executions/state'
-import { useAction } from '@/lib/query/action'
+import { useCursorPager, useListState } from '@/lib/list'
+import { retryLabel, useStackActions } from './useStackActions'
 import { enc } from '@/lib/request/client'
-import { appsKeys, executeStackAction, useRunGroups, useStacks } from '../api'
+import { useStacks } from '../api'
 import { BindingSummary } from '../versions/Bindings'
 import { deployHref } from '../versions/requests'
 import {
@@ -26,206 +23,84 @@ import {
   Status,
   Time,
   TIME_WIDTH,
-  useConfirm,
 } from '@/kit'
 
 const S = msg.apps.stacks
-const stackStatuses = statusOptions('execution', [
-  'pending',
-  'running',
-  'succeeded',
-  'succeeded_with_warnings',
-  'failed',
-  'unconfirmed',
-  'manual_intervention',
-  'unavailable',
-  'skipped',
-  'cancelled',
-])
+const ST = { ...msg.apps.status, unavailable: msg.status.execution.unavailable }
 
 export function StacksPage() {
   const env = useRequiredEnvId()
-  const { env: envObj } = useCurrentEnvironment()
-  const prod = productionConfirmMeta(envObj, env)
   const navigate = useNavigate()
   const perms = usePermissions(env)
-  const confirm = useConfirm()
-  const canExec = !perms.error && perms.has('deploy.stack:execute')
+  const canExec = perms.has('deploy.stack:execute')
   const list = useListState({ filterKeys: ['kind', 'status'] })
 
-  const search = list.q.trim()
-  const { kind, status } = list.filters
   const stacks = useStacks(env, {
-    q: search,
-    kind,
-    status,
-    before: list.before,
-    pageSize: list.pageSize,
+    q: list.q || undefined,
+    ...list.filters,
+    before: list.before || undefined,
   })
-  const canRead = !perms.error && perms.has('deploy.template:read')
-  const scope = JSON.stringify([
-    env,
-    envObj?.appId,
-    canExec,
-    canRead,
-    kind,
-    status,
-    search,
-    list.pageSize,
-  ])
-  const current = stacks.isFetching || stacks.error ? undefined : stacks.data
-  const page = useDisplayedPage(scope, current, stacks.isFetching && !stacks.error)
-  const rows = page?.items ?? []
-  const nextCursor = current?.nextCursor
-  const pager = useCursorPager(list, nextCursor)
-  const stale = !current
-  const runGroups = useRunGroups(env, canRead && rows.some((x) => !!x.runGroupId))
-  const rgNameMap = useMemo(
-    () => new Map((runGroups.data ?? []).map((g) => [g.id, g.name])),
-    [runGroups.data],
-  )
+  const pager = useCursorPager(list, stacks.data?.nextCursor)
+  const canRead = perms.has('deploy.template:read')
 
-  const pending = useRef<{ row: StackListItem; controller: AbortController } | null>(null)
-  // 翻页、撤权或执行记录变化时，不允许旧对话框继续提交。
-  useLayoutEffect(
-    () => () => {
-      pending.current?.controller.abort()
-      pending.current = null
-    },
-    [scope, list.before, prod.confirmEnvironment, prod.isProd],
-  )
-  useLayoutEffect(() => {
-    const active = pending.current
-    if (!active) return
-    const fresh = stacks.data?.items.find((row) => row.id === active.row.id)
-    if (
-      stacks.error ||
-      !fresh ||
-      fresh.executionRunId !== active.row.executionRunId ||
-      fresh.name !== active.row.name ||
-      fresh.status !== active.row.status ||
-      fresh.canRetry !== active.row.canRetry
-    ) {
-      active.controller.abort()
-      pending.current = null
-    }
-  }, [stacks.data, stacks.error])
-  async function confirmAction(row: StackListItem, options: Parameters<typeof confirm>[0]) {
-    pending.current?.controller.abort()
-    const controller = new AbortController()
-    pending.current = { row, controller }
-    try {
-      await confirm({ ...options, signal: controller.signal })
-    } finally {
-      if (pending.current?.controller === controller) pending.current = null
-    }
-  }
-
-  const act = useAction(
-    ({
-      id,
-      action,
-      confirmEnvironment,
-    }: {
-      id: string
-      action: 'cancel' | 'retry' | 'resume'
-      confirmEnvironment?: string
-    }) => executeStackAction(env, id, action, { confirmEnvironment }),
-    {
-      invalidate: (_, { id }) => [
-        appsKeys.stacks(env),
-        appsKeys.stack(env, id),
-        appsKeys.stackLogs(env, id),
-      ],
-    },
-  )
+  const act = useStackActions(env, canExec && !stacks.error ? stacks.data?.items : undefined)
 
   const opsColumn: Column<StackListItem> = {
     key: 'ops',
     title: S.cols.actions,
     width: canRead ? 244 : 132,
-    render: (_, r) => (
-      <RowActions
-        max={2}
-        actions={[
-          canExec && canRead && r.templateId && r.templateVersion
-            ? {
-                key: 'again',
-                disabled: stale,
-                disabledReason: msg.common.loading,
-                label: S.deployAgain,
-                onClick: () =>
-                  navigate(deployHref(env, r.templateId ?? '', r.templateVersion ?? '')),
-              }
-            : false,
-          canExec && r.canRetry
-            ? {
-                key: 'retry',
-                disabled: stale || act.isPending,
-                disabledReason: act.isPending ? S.submitting : msg.common.loading,
-                label: r.status === 'succeeded_with_warnings' ? S.retryWarned : S.retry,
-                onClick: () => {
-                  if (prod.isProd) {
-                    void confirmAction(r, {
-                      title: S.prodRetryTitle(r.name),
-                      content: S.prodRetryBody,
-                      okText: r.status === 'succeeded_with_warnings' ? S.retryWarned : S.retry,
-                      ...prod.confirmProps,
-                      onOk: () =>
-                        act.mutateAsync({
-                          id: r.id,
-                          action: 'retry',
-                          confirmEnvironment: prod.confirmEnvironment,
-                        }),
-                    })
-                    return
-                  }
-                  act.mutate({ id: r.id, action: 'retry' })
-                },
-              }
-            : false,
-          canExec && isRunning(r.status)
-            ? {
-                key: 'cancel',
-                disabled: stale || act.isPending,
-                disabledReason: act.isPending ? S.submitting : msg.common.loading,
-                label: S.cancel,
-                danger: true,
-                onClick: () =>
-                  void confirmAction(r, {
-                    title: S.cancelTitle(r.name),
-                    content: S.cancelBody,
-                    okText: S.cancel,
-                    danger: true,
-                    onOk: () => act.mutateAsync({ id: r.id, action: 'cancel' }),
-                  }),
-              }
-            : false,
-        ]}
-      />
-    ),
+    render: (_, r) =>
+      r.status === 'unavailable' ? null : (
+        <RowActions
+          max={2}
+          actions={[
+            canExec && canRead && r.templateId && r.templateVersion
+              ? {
+                  key: 'again',
+                  label: S.deployAgain,
+                  onClick: () =>
+                    navigate(deployHref(env, r.templateId ?? '', r.templateVersion ?? '')),
+                }
+              : false,
+            canExec && r.canRetry
+              ? {
+                  key: 'retry',
+                  disabled: act.isPending || stacks.isError,
+                  disabledReason: stacks.isError ? S.refreshToAct : S.waiting,
+                  label: retryLabel(r),
+                  onClick: () => act.retry(r),
+                }
+              : false,
+            canExec && (r.status === 'running' || r.status === 'pending')
+              ? {
+                  key: 'cancel',
+                  disabled: act.isPending || stacks.isError,
+                  disabledReason: stacks.isError ? S.refreshToAct : S.waiting,
+                  label: S.cancel,
+                  danger: true,
+                  onClick: () => act.cancel(r),
+                }
+              : false,
+          ]}
+        />
+      ),
   }
 
   const cols: Column<StackListItem>[] = [
     {
       key: 'name',
       title: S.cols.name,
-      render: (_, r) => (
-        <NameLink disabled={stale} to={envHref(env, `apps/stacks/${enc(r.id)}`)}>
-          {r.name}
-        </NameLink>
-      ),
+      render: (_, r) =>
+        r.status === 'unavailable' ? (
+          r.name
+        ) : (
+          <NameLink to={envHref(env, `apps/stacks/${enc(r.id)}`)}>{r.name}</NameLink>
+        ),
     },
     {
       key: 'tpl',
       title: S.cols.template,
-      render: (_, r) => (
-        <BindingSummary
-          env={env}
-          stack={r}
-          groupName={r.runGroupId ? rgNameMap.get(r.runGroupId) : undefined}
-        />
-      ),
+      render: (_, r) => <BindingSummary env={env} stack={r} />,
     },
     {
       key: 'svc',
@@ -260,19 +135,12 @@ export function StacksPage() {
     <DataTable<StackListItem>
       id="apps.stacks"
       columns={cols}
-      data={rows}
+      data={stacks.data?.items}
       rowKey={(r) => r.id}
       query={stacks}
-      cursor={
-        list.before || page?.nextCursor
-          ? {
-              ...pager,
-              hasPrev: !stale && pager.hasPrev,
-              hasNext: !stale && pager.hasNext,
-            }
-          : undefined
-      }
-      empty={list.filtered ? { title: S.noMatch } : { title: S.empty, description: S.emptyDesc }}
+      cursor={pager}
+      noMatch={list.filtered && { title: S.noMatch, onClear: list.reset }}
+      empty={{ title: S.empty, description: S.emptyDesc }}
       toolbar={{
         // 类型代替原来的两个页签，要常驻工具栏：搜索框收窄到 220，1280 宽下两个筛选都不进“更多筛选”
         search: { value: list.q, onChange: list.setQ, placeholder: S.search, width: 220 },
@@ -289,7 +157,7 @@ export function StacksPage() {
             label: S.cols.status,
             value: list.filters.status,
             onChange: (v) => list.setFilter('status', v),
-            options: stackStatuses,
+            options: Object.entries(ST).map(([value, label]) => ({ value, label })),
           },
         ],
         filtered: list.filtered,

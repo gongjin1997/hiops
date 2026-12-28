@@ -317,7 +317,6 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 			EnvID:       req.EnvID,
 			StepKey:     st.Key,
 			ServiceName: req.ServiceName,
-			RunInputs:   req.Inputs,
 			StepInput:   st.Input,
 		})
 		if err != nil {

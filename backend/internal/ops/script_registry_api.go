@@ -54,13 +54,15 @@ type ScriptRegistryAPI struct {
 	OpenEnvScope func(ctx context.Context, project string) (*sql.DB, string, func(), error)
 }
 
+type ScriptList struct {
+	Items []ScriptRecord `json:"items" label:"脚本" required:"true"`
+}
+
 func (a ScriptRegistryAPI) RegisterRoutes(m *http.ServeMux) {
 	reg := func(spec httpx.RouteSpec, h http.HandlerFunc) {
 		httpx.RegisterAPI(m, a.Routes, spec, h)
 	}
-	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/ops/scripts", Response: struct {
-		Items []ScriptRecord `json:"items"`
-	}{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "查询脚本仓库列表"}, a.listOpsScripts)
+	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/ops/scripts", Response: ScriptList{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "查询脚本仓库列表"}, a.listOpsScripts)
 	scriptread.RegisterCandidates(reg, a.ProjectAuth, a.OpenEnvScope)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "新建并登记脚本", Request: OpsScriptMutationRequest{}}, a.createOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/ops/scripts/{scriptId}", Response: ScriptRecord{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "查询脚本详情"}, a.getOpsScript)
@@ -93,7 +95,7 @@ func (a ScriptRegistryAPI) listOpsScripts(w http.ResponseWriter, r *http.Request
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	httpx.WriteJSON(w, http.StatusOK, ScriptList{Items: items})
 }
 
 func (a ScriptRegistryAPI) getOpsScript(w http.ResponseWriter, r *http.Request) {

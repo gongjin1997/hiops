@@ -37,9 +37,6 @@ export function Component() {
           </RequirePerm>
         }
       />
-      {/* 运行记录和模板合成一张表后，旧的两个页签地址回到编排流程。 */}
-      <Route path="workflows/runs" element={<Navigate replace to=".." relative="path" />} />
-      <Route path="workflows/templates" element={<Navigate replace to=".." relative="path" />} />
       <Route
         path="workflows/runs/:id"
         element={

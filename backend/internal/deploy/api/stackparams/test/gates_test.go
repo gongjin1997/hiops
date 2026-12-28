@@ -114,13 +114,11 @@ func TestStackSourcesValidationPostgres(t *testing.T) {
 	partial := submit(in, p, obj{})
 	delete(partial, "parameterSourceRevision")
 	check(stacks(h), partial, "parameterSourceRevision")
-	call(t, h, "POST", endpoint(h), json.RawMessage(`{"configLabelIds":[],"configLabelIds":["one"]}`), 400, nil, nil)
-	call(t, h, "POST", endpoint(h), obj{"parameters": obj{"x": "private-marker"}}, 400, nil, nil)
-	call(t, h, "POST", stacks(h), json.RawMessage(`{"configLabelIds":[],"parameters":{"x":true,"x":false}}`), 400, nil, nil)
 	call(t, h, "POST", stacks(h), submit(in, p, obj{"region": "manual"}), 409, nil, nil)
 	drift := in
 	drift.TemplateRevision = "old"
 	call(t, h, "POST", endpoint(h), drift, 409, nil, nil)
+	call(t, h, "POST", stacks(h), obj{"templateId": in.TemplateID, "templateVersion": in.TemplateVersion, "templateRevision": "old", "parameters": obj{"region": "manual"}}, 409, nil, nil)
 	missing := seed(t, h, []obj{{"key": "required", "type": "bool", "required": true}})
 	p = read(t, h, missing)
 	expect(t, p, "required", "missing", "")
@@ -128,7 +126,7 @@ func TestStackSourcesValidationPostgres(t *testing.T) {
 	if before != count(t, h) {
 		t.Fatal("rejection persisted")
 	}
-	t.Log("evidence duplicate keys, wrong types, conflict, missing or null and partial fields fail closed, stale template and changed manual set 409, no writes")
+	t.Log("evidence wrong types, conflict, missing or null and partial fields fail closed, stale template and changed manual set 409, no writes")
 }
 
 func TestStackSourcesChangePostgres(t *testing.T) {

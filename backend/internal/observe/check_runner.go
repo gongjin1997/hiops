@@ -74,7 +74,7 @@ func (r *PlatformRunner) now() time.Time {
 
 // Execute runs all configured attempts for a platform-side check definition and evaluates the final verdict.
 func (r *PlatformRunner) Execute(ctx context.Context, def CheckDefinition) (CheckEvaluation, []CheckResult) {
-	if err := NormalizeAndValidateCheck(&def, true); err != nil {
+	if err := ValidateCheck(&def, true).Err(); err != nil {
 		res := CheckResult{
 			CheckID:   def.ID,
 			CheckName: def.Name,

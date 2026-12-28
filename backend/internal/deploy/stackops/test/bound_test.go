@@ -14,13 +14,16 @@ import (
 	"time"
 
 	"hiops/internal/deploy/api"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/deploy/stackops"
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/observe"
+	"hiops/internal/store"
 	"hiops/internal/testkit"
+	"hiops/internal/testkit/sampleproduct"
 )
 
 const (
@@ -28,7 +31,7 @@ const (
 	newURL      = stackBase + "stacks/stack-new/ops"
 	cfgURL      = stackBase + "templates/tpl-demo/stack-ops?version=v1"
 	checkSuffix = "/status/check"
-	four        = `{"templateVersion":"v1","commands":[],"statusChecks":[
+	four        = `{"commands":[],"statusChecks":[
       {"id":"tcp","name":"A TCP","checkType":"tcp","timeoutSeconds":5,"config":{"host":"localhost","port":8123}},
       {"id":"process","name":"B Process","checkType":"process","timeoutSeconds":10,"config":{"processName":"PRIVATE_MARK","minInstances":1}},
       {"id":"http","name":"C HTTP","checkType":"http","timeoutSeconds":8,"config":{"method":"HEAD","url":"https://PRIVATE_MARK.invalid/demo","expectStatusMin":200,"expectStatusMax":399}},
@@ -53,6 +56,15 @@ func seed(t *testing.T, db *sql.DB, q string, args ...any) {
 	}
 }
 
+func demoTemplate(version string) api.TemplateRecord {
+	return api.TemplateRecord{ID: "tpl-demo", Name: "demo", Version: version,
+		Parameters: []contract.TemplateParam{{Key: "nodes", Type: "host", Label: "nodes"}},
+		Steps: []api.TemplateStep{
+			{Key: "install", Type: "script", Config: map[string]any{"hosts": "${nodes}", "scriptId": "script-demo", "scriptDigest": store.TokenDigest("SYNTHETIC")}},
+			{Key: "side", Type: "script", Config: map[string]any{"hosts": []string{"aux"}, "scriptId": "script-demo", "scriptDigest": store.TokenDigest("SYNTHETIC")}},
+		}}
+}
+
 // Only inert receipt tables. There are no agents, job queues, network
 // listeners or background workers. The injected callback stops at validation.
 func setup(t *testing.T) *fixture {
@@ -60,9 +72,6 @@ func setup(t *testing.T) *fixture {
 	f := &fixture{db: testkit.Environment(t), mux: http.NewServeMux(), actor: "operator"}
 	testkit.AddUser(t, f.db, "operator", "main", perm.LevelOperate)
 	testkit.AddUser(t, f.db, "reader", "main", perm.LevelRead)
-	if err := testkit.SeedTemplate(t.Context(), f.db, "app-demo", "tpl-demo", []byte(`{"appId":"app-demo","version":"v1","name":"demo","parameters":[{"key":"nodes","type":"host","label":"nodes"}],"steps":[{"key":"install","type":"script","config":{"hosts":"${nodes}","scriptId":"script-demo"}},{"key":"side","type":"script","config":{"hosts":["aux"],"scriptId":"script-demo"}}]}`)); err != nil {
-		t.Fatal(err)
-	}
 	seed(t, f.db, `
     UPDATE env_environments SET name='Main',environment_class='development';
     INSERT INTO node_agents(id,environment_id,name,address,token_hash)
@@ -97,17 +106,16 @@ func setup(t *testing.T) *fixture {
 	open := func(context.Context, string) (*sql.DB, string, error) { return f.db, "app-demo", nil }
 	api.NewService(api.Options{Routes: routes, ControlDB: f.db, ProjectAuth: auth, OpenEnvDB: open}).RegisterRoutes(f.mux)
 	f.svc = &stackops.Service{DB: f.db, Routes: routes, ProjectAuth: auth, LegacyProject: func() string { return "main" },
-		SelectMemberSteps: api.StackOpsMemberSteps, ReadStackSharedParams: api.StackOpsSharedParams, GetTemplateStackOpsTx: stack.GetTemplateStackOpsTx, SaveTemplateStackOpsTx: stack.SaveTemplateStackOpsTx,
+		SelectMemberSteps: api.StackOpsMemberSteps, ReadStackSharedParams: api.StackOpsSharedParams, SharedParamKeys: api.StackOpsParamKeys, GetTemplateStackOpsTx: stack.GetTemplateStackOpsTx, SaveTemplateStackOpsTx: stack.SaveTemplateStackOpsTx,
 		AuditPlatformEvent: func(context.Context, string, string, string, string) error { return nil },
 		OpenEnvScope: func(context.Context, string) (stackops.EnvScope, func(), error) {
 			return stackops.EnvScope{DB: f.db, AppID: "app-demo", Service: f.svc}, func() {}, nil
 		}, RunNodeServiceCheck: f.intercept}
 	f.svc.RegisterRoutes(f.mux)
-	tpl := f.read(t, stackBase+"templates/tpl-demo/versions/v1")
-	rev := tpl["revision"].(string)
+	rev := sampleproduct.SaveTemplate(t, f.db, demoTemplate("v1")).Revision
 	seed(t, f.db, `UPDATE exec_runs SET inputs_json=jsonb_build_object('templateId','tpl-demo','templateVersion','v1','templateRevision',$1::text)`, rev)
-	seed(t, f.db, `INSERT INTO deploy_stacks(id,app_id,execution_run_id,name,binding,parameters,created_by)
- SELECT 'stack-new','app-demo',id,'Synthetic',inputs_json,'{"nodes":"host-1,host-2"}',actor FROM exec_runs`)
+	seed(t, f.db, `INSERT INTO deploy_stacks(id,name,template_id,template_version,template_revision,parameters,execution_run_id,created_by,created_at)
+		VALUES('stack-new','Synthetic','tpl-demo','v1',$1,'{"nodes":"host-1,host-2"}','run','operator',now())`, rev)
 	return f
 }
 
@@ -190,14 +198,14 @@ func TestBoundStackFourKindsPostgres(t *testing.T) {
 	f := setup(t)
 	f.save(t)
 	before := f.read(t, newURL)
-	if before["bindingState"] != "verified" || len(before["members"].([]any)) != 2 || before["checkState"] != "none" {
-		t.Fatal("members", before["bindingState"])
+	if len(before["members"].([]any)) != 2 || before["checkState"] != "none" {
+		t.Fatal("members", before["members"])
 	}
 	ack := f.expect(t, "POST", newURL+checkSuffix, request(before), 200)
 	after := f.read(t, newURL)
 	a, _ := json.Marshal(ack["results"])
 	got, _ := json.Marshal(after["statusCheckResults"])
-	if len(ack["results"].([]any)) != 8 || string(a) != string(got) || ack["verdict"] != "passed" || after["checkSequence"] != float64(1) || after["serviceStatus"] != "normal" {
+	if len(ack["results"].([]any)) != 8 || string(a) != string(got) || ack["verdict"] != "passed" || after["checkSequence"] != float64(1) || after["checkState"] != "complete" {
 		t.Fatal("readback")
 	}
 	f.expect(t, "POST", newURL+checkSuffix, request(before), 409)

@@ -6,9 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
-	"hiops/internal/cmdb/hostref"
+	"hiops/internal/agentproto"
 	"hiops/internal/deploy/configupdate"
 	"hiops/internal/environment"
 	"hiops/internal/execution"
@@ -40,7 +39,7 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 	var agent, script, synced bool
 	var clusterConfig []byte
 	err := s.ControlDB.QueryRowContext(ctx, `SELECT
-		EXISTS(SELECT 1 FROM node_agents n WHERE n.environment_id=$1 AND `+hostref.NodeOnline("n")+`),
+		EXISTS(SELECT 1 FROM node_agents WHERE environment_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen >= now() - `+agentproto.OnlineWindowSQL+`),
 		(SELECT config FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled)`, envID).Scan(&agent, &clusterConfig)
 	if err != nil {
 		return nil, err
@@ -55,7 +54,7 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
  JOIN ops_node_script_sync a ON a.environment_id=$1 AND a.synced_revision>=s.registry_revision AND a.synced_digests @> jsonb_build_array(lower(s.sha256))
  JOIN node_agents n ON n.id=a.node_id AND n.name=a.node_name AND n.environment_id=a.environment_id
  WHERE s.appid=$2 AND s.script_status='approved' AND s.execute_user<>'' AND lower(s.type) IN ('shell','sh')
- AND `+hostref.NodeOnline("n")+`)`, envID, appID).Scan(&synced)
+ AND n.disabled_at IS NULL AND n.retired_at IS NULL AND n.last_seen>=now()-`+agentproto.OnlineWindowSQL+`)`, envID, appID).Scan(&synced)
 		if err != nil {
 			return nil, err
 		}
@@ -173,7 +172,7 @@ func (a *stepAvailability) checkStep(fields *httpx.FieldErrors, member, index in
 	d, listed := a.byType[typ]
 	switch {
 	case typ == "":
-		fields.Add(path+".type", label+" 缺少步骤类型，请先按统一步骤格式适配旧模板")
+		fields.Add(path+".type", label+" 缺少步骤类型，请从步骤库选择")
 	case !listed:
 		if reason := conditionalStepReason(typ, a.supported[typ]); reason != "" {
 			fields.Add(path+".type", label+" "+reason)
@@ -184,17 +183,6 @@ func (a *stepAvailability) checkStep(fields *httpx.FieldErrors, member, index in
 		checkDatabaseStep(fields, path+".config", label, input, a.databases)
 	case !d.Available:
 		fields.Add(path+".type", fmt.Sprintf("%s（%s）%s，请前往 %s 配置", label, d.DisplayName, d.UnavailableReason, d.FixPath))
-	}
-	if typ == "containerDeploy" {
-		// The container executor accepts an explicit environment override.
-		var config struct {
-			EnvID string `json:"envId"`
-		}
-		err := json.Unmarshal(input, &config)
-		target := strings.TrimSpace(config.EnvID)
-		if err != nil || (target != "" && target != a.envID) {
-			fields.Add(path+".config.envId", label+" 的容器部署环境必须与当前环境一致，请清空此字段或选择当前环境")
-		}
 	}
 }
 

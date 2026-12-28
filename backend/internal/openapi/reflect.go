@@ -107,7 +107,7 @@ func reflectType(t reflect.Type, schemas map[string]any, seen map[reflect.Type]s
 		}
 	case reflect.Map:
 		if t.Key().Kind() == reflect.String {
-			if t.Elem().Kind() == reflect.Interface {
+			if t.Elem().Kind() == reflect.Interface || t.Elem() == rawMessageType {
 				return map[string]any{"type": "object", "additionalProperties": true}
 			}
 			valSchema := reflectType(t.Elem(), schemas, seen)

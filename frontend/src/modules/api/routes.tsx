@@ -53,12 +53,6 @@ export function Component() {
           </RequirePerm>
         }
       />
-      {/* 原来的页签地址（D71）：路由回到接口路由，上游服务去自己的菜单 */}
-      <Route path="routes/routers" element={<Navigate replace to=".." relative="path" />} />
-      <Route
-        path="routes/upstreams"
-        element={<Navigate replace to="../../upstreams" relative="path" />}
-      />
       {/* 列表和详情是同一个路由：打开、关闭详情不重建列表，翻页记下的游标还在 */}
       <Route
         path="calls/:id?"

@@ -58,7 +58,6 @@ export const assets = {
     planned: '规划中',
     active: '使用中',
     maintenance: '维护中',
-    retired: '已退役',
   } as Record<string, string>,
   channel: { agent: '已接入', none: '未接入' } as Record<string, string>,
 

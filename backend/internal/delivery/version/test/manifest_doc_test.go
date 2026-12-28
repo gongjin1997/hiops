@@ -95,7 +95,7 @@ func TestDeclaredServiceConnections(t *testing.T) {
 		name, from, to string
 		ok             bool
 	}{
-		{"single", "", "", true},
+		{"single without connection", "", "", false},
 		{"specified", `"name":"db"`, `"name":"db","connection":"orders"`, true},
 		{"unknown", `"name":"db"`, `"name":"db","connection":"other"`, false},
 		{"ambiguous", `"connections":[`, `"connections":[{"name":"second","urlParam":"SECOND"},`, false},
@@ -110,7 +110,9 @@ func TestDeclaredServiceConnections(t *testing.T) {
 		}
 	}
 	pv := version.ProductVersion{Connections: []version.ConnectionSpec{{Name: "orders", URLParam: "DSN"}}}
-	if c, ok := version.ResolveServiceConnection(pv, version.ServiceSpec{Connection: "other"}); ok || c != (version.ConnectionSpec{}) {
-		t.Fatal("an unknown connection must not be replaced by the only available target")
+	for _, name := range []string{"", "other"} {
+		if c, ok := version.ResolveServiceConnection(pv, version.ServiceSpec{Connection: name}); ok || c != (version.ConnectionSpec{}) {
+			t.Fatalf("unexpected substitution for %q", name)
+		}
 	}
 }

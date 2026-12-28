@@ -247,14 +247,14 @@ func verifySameRunReadback(t *testing.T, h *sampleproduct.ClusterHarness, envBas
 	}
 
 	var listResp struct {
-		Items []deployapi.StackListItem `json:"items"`
+		Items []deployapi.StackRecord `json:"items"`
 	}
 	h.API(http.MethodGet, envBase+"/deploy/stacks", nil, http.StatusOK, &listResp)
 	foundList := false
 	for _, it := range listResp.Items {
 		if it.ID == stackID {
 			foundList = true
-			if it.ExecutionRunID != runID || it.Status != wantStatus {
+			if it.ExecutionRunID != runID || it.Status != wantStatus || it.StartedAt == "" {
 				t.Fatalf("GET /stacks list mismatch for %s: runId=%s status=%s", stackID, it.ExecutionRunID, it.Status)
 			}
 			break
@@ -462,7 +462,7 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 		"parameters": []doc{
 			{"key": "TARGET_HOSTS", "type": "host", "required": true},
 			{"key": "RELEASE_VER", "type": "string", "defaultValue": "2.4.0", "required": true},
-			{"key": "FEATURE_ON", "type": "bool", "defaultValue": "true"},
+			{"key": "FEATURE_ON", "type": "bool", "defaultBool": true},
 		},
 		"steps": []doc{
 			{"key": "k-start", "name": "流程起点", "type": "startStep"},
@@ -650,8 +650,7 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 		rawCfg, _ := json.Marshal(st["config"])
 		var m contract.Document
 		_ = json.Unmarshal(rawCfg, &m)
-		m["stepType"] = st["type"]
-		compiled, err := step.CompileRegisteredAction(m)
+		compiled, err := step.CompileRegisteredAction(st["type"].(string), m)
 		if err != nil {
 			t.Fatalf("compile %v: %v", st["type"], err)
 		}
@@ -746,8 +745,7 @@ WHERE o.four_name=$1 AND o.content='{}' AND t.status='success' AND coalesce(t.le
 		rawCfg, _ := json.Marshal(st["config"])
 		var m contract.Document
 		_ = json.Unmarshal(rawCfg, &m)
-		m["stepType"] = st["type"]
-		compiled, err := step.CompileRegisteredAction(m)
+		compiled, err := step.CompileRegisteredAction(st["type"].(string), m)
 		if err != nil {
 			t.Fatalf("compile %v: %v", st["type"], err)
 		}

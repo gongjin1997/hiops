@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -22,23 +23,8 @@ import (
 	"hiops/internal/keyring"
 )
 
-// checkStepWrites is shared by create, update, import, save-as and component
-// creation. Availability (e.g. live hosts) is still evaluated at deployment.
-func (s *Service) checkStepWrites(w http.ResponseWriter, r *http.Request, actor string, steps []TemplateStep, defs []contract.TemplateParam, component bool) bool {
-	fields, err := s.stepWriteFields(r, steps, stepContext{component: component, definitions: defs, actor: actor})
-	if err != nil {
-		httpx.InternalError(w, err)
-		return false
-	}
-	if len(fields) != 0 {
-		httpx.FailFields(w, fields)
-		return false
-	}
-	return true
-}
-
-// Inspection validates stored components without I/O against live script or
-// connection registries. Expanding or saving them revalidates those bindings.
+// stepWriteFields checks steps that are saved or copied into a template.
+// Availability (e.g. live hosts) is still evaluated at deployment.
 func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepContext) ([]httpx.FieldError, error) {
 	if len(steps) == 0 {
 		return nil, nil
@@ -46,6 +32,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 	if s.ExecutionService == nil || s.ExecutionService.Registry == nil {
 		return []httpx.FieldError{{Field: "steps", Message: "执行内核未初始化"}}, nil
 	}
+	fillStepKeys(steps)
 	c.ctx = r.Context()
 	known := map[string]bool{}
 	for _, d := range s.ExecutionService.Registry.List() {
@@ -61,7 +48,6 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 		if c.component && st.SourceComponent != nil {
 			e.add("sourceComponent", "组件不能嵌套其他组件，请先移除来源引用")
 		}
-		st.Key = stepKey(*st, i)
 		if !known[st.Type] {
 			if reason := conditionalStepReason(st.Type, false); reason != "" {
 				e.add("type", reason)
@@ -95,7 +81,8 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 			}
 			if st.checkSQLShape(st.Config, e) {
 				raw, _ := json.Marshal(st.Config)
-				checkDatabaseStep(&fields, e.path+".config", e.label, raw, databases)
+				prefix := e.path + ".config"
+				checkDatabaseStep(&fields, prefix, e.label, raw, databases)
 			}
 		case "script", "sendFile":
 			if st.Disable {
@@ -111,10 +98,12 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 			if err != nil {
 				return nil, err
 			}
-		case "startStep", "sleepStep":
-			controlStepInput(e)
+		case "sleepStep":
+			if !st.Disable {
+				sleepStepInput(e)
+			}
 		case "containerDeploy":
-			containerStepInput(e, false)
+			containerStepInput(e)
 		}
 	}
 	checkStepKeys(&fields, steps, 0)
@@ -122,11 +111,8 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 }
 
 func (st *TemplateStep) checkSQLShape(cfg map[string]any, e stepErrors) bool {
-	// Additional connection fields are rejected by the D26 parser even in
-	// disabled steps. Validate scalar types here for precise field locations.
-	allowed := map[string]bool{}
+	// Validate scalar types here for precise field locations.
 	for _, f := range stepFields(st.Type) {
-		allowed[f.Key] = true
 		v, ok := cfg[f.Key]
 		if !ok {
 			continue
@@ -170,12 +156,6 @@ func (st *TemplateStep) checkSQLShape(cfg map[string]any, e stepErrors) bool {
 			}
 		}
 	}
-	for key := range cfg {
-		if !allowed[key] {
-			e.config("connectionRef", "仅允许登记连接名称和数据库脚本字段")
-			return false
-		}
-	}
 	if path, _ := cfg["kittingFile"].(string); path != "" && !validKitPath(path) {
 		e.config("kittingFile", "齐套文件须为相对路径")
 		return false
@@ -183,13 +163,15 @@ func (st *TemplateStep) checkSQLShape(cfg map[string]any, e stepErrors) bool {
 	return true
 }
 
+var versionParamRefRegex = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_.-]{0,127})\}$`)
+
 func (c stepContext) resolveVersionSQLConfig(e stepErrors, src map[string]any) (map[string]any, bool) {
 	cfg := maps.Clone(src)
 	if cfg == nil {
 		cfg = map[string]any{}
 	}
 	if rawRef, ok := cfg["connectionRef"].(string); ok {
-		if m := contract.ParamReference.FindStringSubmatch(strings.TrimSpace(rawRef)); m != nil {
+		if m := versionParamRefRegex.FindStringSubmatch(strings.TrimSpace(rawRef)); m != nil {
 			key := m[1]
 			for _, p := range c.groupDefs {
 				if p.Key == key && p.Sensitive {
@@ -288,13 +270,13 @@ func (c stepContext) hostInput(e stepErrors) (json.RawMessage, error) {
 	return json.Marshal(out)
 }
 
-// Missing keys use the original template position, including disabled steps.
-// Only the execution graph adds the member prefix, after resolving local keys.
-func stepKey(st TemplateStep, index int) string {
-	if st.Key != "" {
-		return st.Key
+// fillStepKeys gives every step without a key one from its position.
+func fillStepKeys(steps []TemplateStep) {
+	for i := range steps {
+		if steps[i].Key == "" {
+			steps[i].Key = fmt.Sprintf("step-%d", i+1)
+		}
 	}
-	return fmt.Sprintf("step-%d", index+1)
 }
 
 // OpenEnds lists the steps no other step in specs depends on, in order: what a
@@ -320,7 +302,17 @@ func checkStepKeys(fields *httpx.FieldErrors, steps []TemplateStep, member int) 
 	for i := range steps {
 		st := &steps[i]
 		e := atStep(fields, st, member, i)
-		contract.CheckStep(seen, stepKey(*st, i), st.DependsOn, st.Policy, e.add)
+		if st.Key != strings.TrimSpace(st.Key) || seen[st.Key] {
+			e.add("key", "步骤标识不能重复或含首尾空格")
+		}
+		deps := map[string]bool{}
+		for j, dep := range st.DependsOn {
+			if !seen[dep] || deps[dep] {
+				e.add(fmt.Sprintf("dependsOn[%d]", j), "请引用不重复的前序步骤")
+			}
+			deps[dep] = true
+		}
+		seen[st.Key] = true
 	}
 }
 
@@ -330,17 +322,14 @@ func checkStepKeys(fields *httpx.FieldErrors, steps []TemplateStep, member int) 
 // so far, so after parallel branches it waits for all of them (P-05), and in a
 // plain chain that is simply the previous enabled step.
 func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, base []string) ([]execution.StepSpec, error) {
+	// Templates that came with a product version are not checked when they are saved.
 	checkStepKeys(fields, tpl.Steps, member)
 	group := c.definitions
 	c.groupDefs = group
 	c.definitions = tpl.Parameters
 	c.run = true
 	c.env = a.envID
-	if tpl.ReadOnly && tpl.SourceVersionID != "" {
-		c.sourceVersionID = tpl.SourceVersionID
-	} else {
-		c.sourceVersionID = ""
-	}
+	c.sourceVersionID = tpl.SourceVersionID
 	var out []execution.StepSpec
 	depsByKey := map[string][]string{}
 	// tails holds the steps no later step depends on yet, in template order.
@@ -355,7 +344,6 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 			continue
 		}
 		e.common()
-		local := stepKey(*st, i)
 		deps := append([]string(nil), tails...)
 		if len(st.DependsOn) > 0 {
 			deps = nil
@@ -370,11 +358,11 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 			}
 		}
 		if st.Disable {
-			depsByKey[local] = deps
+			depsByKey[st.Key] = deps
 			continue
 		}
-		if st.Type == "sendFile" && (tpl.storedApp == "" || tpl.storedApp != c.app || tpl.ReadOnly || tpl.SourceVersionID != "") {
-			e.config("repositoryFileId", "仓库文件仅适用于本应用的普通模板文件分发步骤")
+		if st.Type == "sendFile" && c.sourceVersionID != "" {
+			e.config("repositoryFileId", "仓库文件仅适用于本环境的普通模板")
 			continue
 		}
 		var raw json.RawMessage
@@ -389,12 +377,12 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 				}
 				cfg = resolved
 			}
-			if !st.checkSQLShape(cfg, e) {
-				continue
-			}
 			raw, err = json.Marshal(cfg)
 			if err != nil {
 				return nil, err
+			}
+			if !st.checkSQLShape(cfg, e) {
+				continue
 			}
 			a.checkStep(fields, member, i, typ, raw)
 			if c.sourceVersionID != "" {
@@ -417,17 +405,19 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 					return nil, err
 				}
 			}
-		case "startStep", "sleepStep":
-			raw = controlStepInput(e)
+		case "startStep":
+			raw = json.RawMessage("{}")
+		case "sleepStep":
+			raw = sleepStepInput(e)
 		case "containerDeploy":
 			if a.byType[typ].Available {
-				raw = containerStepInput(e, true)
+				raw = containerStepInput(e)
 			}
 		}
 		if hoststep.Fields(typ) != nil {
 			raw = nil
 			if a.byType[typ].Available {
-				raw, err = c.prepareHost(e, group, tpl, prefix, local)
+				raw, err = c.prepareHost(e, group, tpl, prefix)
 				if err != nil {
 					return nil, err
 				}
@@ -437,11 +427,11 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 		if member > 0 {
 			name = tpl.Name + "/" + name
 		}
-		sk := prefix + local
+		sk := prefix + st.Key
 		out = append(out, execution.StepSpec{Key: sk, Name: name, ExecutorType: typ, PreparedHostAction: hoststep.Fields(typ) != nil && raw != nil, DependsOn: deps, Input: raw, Policy: st.Policy})
 		tails = slices.DeleteFunc(tails, func(k string) bool { return slices.Contains(deps, k) })
 		tails = append(tails, sk)
-		depsByKey[local] = []string{sk}
+		depsByKey[st.Key] = []string{sk}
 	}
 	if len(out) == 0 && !fields.Any() {
 		key := "steps"
@@ -511,7 +501,7 @@ func (c stepContext) actionInput(e stepErrors, group []contract.TemplateParam) (
 			}
 			point["hosts"] = list
 			if !c.run {
-				if _, err := step.CompileRegisteredAction(point); err != nil {
+				if _, err := step.CompileRegisteredAction(st.Type, point); err != nil {
 					e.add("type", "该主机操作无法编译，请检查字段和总长度")
 				}
 			}
@@ -520,9 +510,9 @@ func (c stepContext) actionInput(e stepErrors, group []contract.TemplateParam) (
 	return point, hosts
 }
 
-func (c stepContext) prepareHost(e stepErrors, group []contract.TemplateParam, tpl TemplateRecord, prefix, local string) (json.RawMessage, error) {
+func (c stepContext) prepareHost(e stepErrors, group []contract.TemplateParam, tpl TemplateRecord, prefix string) (json.RawMessage, error) {
 	st := e.st
-	if tpl.storedApp != c.app || tpl.ID == "" || tpl.Version == "" || tpl.Revision == "" {
+	if tpl.ID == "" || tpl.Version == "" || tpl.Revision == "" {
 		e.add("type", "无法确认当前环境模板的固定版本")
 		return nil, nil
 	}
@@ -530,12 +520,12 @@ func (c stepContext) prepareHost(e stepErrors, group []contract.TemplateParam, t
 	if e.fields.Any() || len(hosts) == 0 {
 		return nil, nil
 	}
-	script, err := step.CompileRegisteredAction(point)
+	script, err := step.CompileRegisteredAction(st.Type, point)
 	if err != nil {
 		e.add("type", "主机操作编译失败，请检查行数和总长度")
 		return nil, nil
 	}
-	p := hoststep.Plan{Env: c.env, App: c.app, Actor: c.actor, TokenID: c.tokenID, Confirm: c.confirm, Step: prefix + local, Kind: st.Type,
+	p := hoststep.Plan{Env: c.env, App: c.app, Actor: c.actor, TokenID: c.tokenID, Confirm: c.confirm, Step: prefix + st.Key, Kind: st.Type,
 		Template: tpl.ID, Version: tpl.Version, TemplateRevision: tpl.Revision, Member: strings.TrimSuffix(prefix, ":"),
 		User: point.String("execUser"), Timeout: st.Policy.TimeoutSeconds, Hosts: hosts}
 	if p.Timeout == 0 {

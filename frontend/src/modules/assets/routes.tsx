@@ -8,9 +8,9 @@ import { HostsPage } from './pages/HostsPage'
 import { InspectionPage } from './pages/InspectionPage'
 import { ModelsPage } from './pages/ModelsPage'
 import { NodePage } from './pages/NodePage'
-import { RegionRulesPage } from './pages/RegionRulesPage'
 import { NodesPage } from './pages/NodesPage'
 import { ProcessesPage } from './pages/ProcessesPage'
+import { RegionRulesPage } from './pages/RegionRulesPage'
 import { TopologyPage } from './pages/TopologyPage'
 
 const asset = (page: ReactElement) => <RequirePerm any={['cmdb.asset:read']}>{page}</RequirePerm>

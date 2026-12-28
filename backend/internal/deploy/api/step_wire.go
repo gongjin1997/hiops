@@ -4,14 +4,15 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"hiops/internal/deploy/apicall"
-	"hiops/internal/deploy/configupdate"
 	"hiops/internal/deploy/contract"
-	"hiops/internal/deploy/hostaction"
 	"hiops/internal/execution"
 	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
@@ -19,16 +20,18 @@ import (
 	"hiops/internal/store"
 )
 
-// 模板、组件和产品包共用 type/config。错误留在步骤上，由调用方补全下标。
+// 步骤和策略只接受一种写法。保留字段原文，避免数字精度丢失或重名键互相覆盖。
+// 错误先记在步骤上，由调用方补全模板或组件里的下标。
 func (st *TemplateStep) UnmarshalJSON(raw []byte) error {
 	*st = TemplateStep{}
-	obj, dup, ok := httpx.JSONMembers(raw)
+	obj, repeated, ok := httpx.JSONMembers(raw)
 	if !ok {
 		st.issue("type", "步骤须为对象")
 		return nil
 	}
-	for key, value := range obj {
-		if dup[key] || httpx.JSONNull(value) {
+	for _, key := range sortedConfigKeys(obj) {
+		v := obj[key]
+		if repeated[key] || httpx.JSONNull(v) {
 			st.issue(key, "字段重复或为空")
 			continue
 		}
@@ -40,32 +43,30 @@ func (st *TemplateStep) UnmarshalJSON(raw []byte) error {
 			dst = &st.Name
 		case "key":
 			dst = &st.Key
-		case "dependsOn":
-			dst = &st.DependsOn
 		case "disable":
 			dst = &st.Disable
+		case "dependsOn":
+			dst = &st.DependsOn
 		case "sourceComponent":
 			dst = &st.SourceComponent
-		case "config":
-			dst = &st.Config
 		case "policy":
-			fields, repeated, ok := httpx.JSONMembers(value)
-			if !ok {
-				st.issue(key, "执行策略须为对象")
+			st.readPolicy(v)
+			continue
+		case "config":
+			_, dup, valid := httpx.JSONMembers(v)
+			if !valid {
+				st.issue(key, "步骤属性须为对象")
 				continue
 			}
-			for k, v := range fields {
-				one, _ := json.Marshal(map[string]json.RawMessage{k: v})
-				if repeated[k] || httpx.JSONNull(v) || httpx.StrictJSON(bytes.NewReader(one), &st.Policy) != nil || k == "timeoutSeconds" && st.Policy.TimeoutSeconds <= 0 {
-					st.issue("policy."+k, "策略字段类型无效")
-				}
+			for _, k := range sortedConfigKeys(dup) {
+				st.issue("config."+k, "属性重复")
 			}
-			continue
+			dst = &st.Config
 		default:
-			st.issue(key, "步骤不支持此字段，类型专用字段请放入 config")
+			st.issue(key, "请将类型专用字段放入 config")
 			continue
 		}
-		dec := json.NewDecoder(bytes.NewReader(value))
+		dec := json.NewDecoder(bytes.NewReader(v))
 		dec.UseNumber()
 		dec.DisallowUnknownFields()
 		if dec.Decode(dst) != nil {
@@ -73,99 +74,84 @@ func (st *TemplateStep) UnmarshalJSON(raw []byte) error {
 		}
 	}
 	st.Type = strings.TrimSpace(st.Type)
-	st.checkAPIWire(raw)
+	if st.Type == execution.APICallType && !apicall.UnambiguousJSON(raw) {
+		st.inputErrors = []httpx.FieldError{{Field: "config", Message: "接口步骤存在重复或混合的属性"}}
+	}
 	return nil
+}
+
+func (st *TemplateStep) readPolicy(raw json.RawMessage) {
+	fields, dup, ok := httpx.JSONMembers(raw)
+	if !ok {
+		st.issue("policy", "执行策略须为对象")
+		return
+	}
+	p := &st.Policy
+	dst := map[string]any{
+		"retryCount": &p.RetryCount, "retryIntervalSeconds": &p.RetryIntervalSeconds,
+		"startAfterSeconds": &p.StartAfterSeconds, "onFailure": &p.OnFailure,
+		"timeoutSeconds": &p.TimeoutSeconds, "batchSize": &p.BatchSize,
+		"maxConcurrency": &p.MaxConcurrency, "failureTolerancePercent": &p.FailureTolerancePercent,
+		"cancelOthersOnFailure": &p.CancelOthersOnFailure,
+	}
+	for _, k := range sortedConfigKeys(fields) {
+		v := fields[k]
+		if dup[k] || dst[k] == nil || httpx.JSONNull(v) || json.Unmarshal(v, dst[k]) != nil || k == "timeoutSeconds" && p.TimeoutSeconds <= 0 {
+			st.issue("policy."+k, "策略字段类型无效")
+		}
+	}
 }
 
 func (st *TemplateStep) issue(k, msg string) {
 	st.inputErrors = append(st.inputErrors, httpx.FieldError{Field: k, Message: msg})
 }
 
-// 库内的接口和配置步骤必须先校验，再提供给编辑、导出或执行。
-func readStoredSteps(steps []TemplateStep) {
-	for i := range steps {
-		st := &steps[i]
-		st.fromStore = true
-		switch st.Type {
-		case execution.APICallType:
-			raw, err := json.Marshal(st.Config)
-			if err != nil || len(st.inputErrors) != 0 || !apicall.SafeStoredInput(raw) {
-				st.Config = nil
-			}
-		case configupdate.Type:
-			var fs httpx.FieldErrors
-			configupdate.Parse(st.Config, "configs", &fs, configResolver(nil, true, nil))
-			if fs.Any() || len(st.inputErrors) != 0 {
-				st.Config = nil
-			}
-		default:
-			st.readHostAction()
-		}
-	}
-}
-
-const passwordRefField = "passwordRef"
-
-// Only the storage decoder can supply a password reference. A submitted
-// marker is resolved separately against the revision-checked source.
-func (st *TemplateStep) readHostAction() {
-	if hoststep.Fields(st.Type) == nil {
-		return
-	}
-	if v, ok := st.Config[passwordRefField]; ok {
-		st.passwordRef, _ = v.(string)
-		if st.passwordRef == "" || (st.Type != "addUser" && st.Type != "updateUser") {
-			st.issue("config.password", "口令记录无效")
-		}
-		delete(st.Config, passwordRefField)
-	}
-	invalid := len(st.inputErrors) > 0
-	if _, ok := st.Config["password"]; ok {
-		delete(st.Config, "password")
-		st.issue("config.password", "口令记录无效，请重新填写")
-	}
-	if invalid || hostaction.Public(st.Type, st.Config, false) == nil {
-		st.issue("type", "主机操作的字段或格式无效，请重新配置")
-		st.Config, st.SourceComponent, st.passwordRef = nil, nil, ""
-	}
-}
-
-// 输出只返回声明过的配置。主机口令和库内引用都不在公开结构中。
+// MarshalJSON writes a step for readers. A saved password is only a marker.
 func (st TemplateStep) MarshalJSON() ([]byte, error) {
 	if hoststep.Fields(st.Type) != nil {
-		st.Config = hostaction.Public(st.Type, st.Config, st.passwordRef != "")
-	} else if st.fromStore {
-		switch st.Type {
-		case execution.APICallType, configupdate.Type:
-			// 读取时已经用对应的解析器检查。
-		default:
-			cfg := map[string]any{}
-			for _, f := range stepFields(st.Type) {
-				if v, ok := st.Config[f.Key]; ok {
-					cfg[f.Key] = v
-				}
-			}
-			st.Config = cfg
+		st.Config = maps.Clone(st.Config)
+		delete(st.Config, "password")
+		if st.passwordRef != "" {
+			st.Config["passwordSet"] = true
 		}
 	}
-	return json.Marshal(storedStep(st))
+	type wire TemplateStep
+	return json.Marshal(wire(st))
 }
 
-type storedStep TemplateStep
+// savedStep is the same step as it is written to the database, with the number
+// of its sealed password.
+type savedStep struct {
+	plainStep
+	PasswordRef string `json:"passwordRef,omitempty"`
+}
 
-func storedSteps(steps []TemplateStep) []storedStep {
-	out := make([]storedStep, len(steps))
+type plainStep TemplateStep
+
+func encodeSteps(steps []TemplateStep) ([]byte, error) {
+	out := make([]savedStep, len(steps))
 	for i, st := range steps {
-		out[i] = storedStep(st)
-		if hoststep.Fields(st.Type) != nil {
-			cfg := hostaction.Public(st.Type, st.Config, false)
-			if st.passwordRef != "" && cfg != nil {
-				cfg[passwordRefField] = st.passwordRef
-			}
-			out[i].Config = cfg
+		if hoststep.Fields(st.Type) != nil && (st.Config["password"] != nil || st.Config["passwordSet"] != nil) {
+			return nil, errors.New("步骤口令没有单独加密保存")
 		}
+		out[i] = savedStep{plainStep(st), st.passwordRef}
 	}
-	return out
+	return json.Marshal(out)
+}
+
+func decodeSteps(raw []byte) ([]TemplateStep, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var saved []savedStep
+	if err := dec.Decode(&saved); err != nil {
+		return nil, err
+	}
+	out := make([]TemplateStep, len(saved))
+	for i, st := range saved {
+		out[i] = TemplateStep(st.plainStep)
+		out[i].passwordRef = st.PasswordRef
+	}
+	return out, nil
 }
 
 // stepDigest binds a stored password to one step, account and host selection.
@@ -182,10 +168,12 @@ func PasswordOwner(env, templateID, stepDigest string) string {
 	return "deploy-host-password/" + env + "/" + templateID + "/" + stepDigest
 }
 
+// preserveHostCredentials resolves the submitted "password is set" markers
+// against the version being edited. A marker without a match stays and is refused.
 func preserveHostCredentials(steps, source []TemplateStep) {
 	byBinding := map[string]string{}
 	for _, st := range source {
-		if st.passwordRef != "" && len(st.inputErrors) == 0 {
+		if st.passwordRef != "" {
 			byBinding[stepDigest(st)] = st.passwordRef
 		}
 	}
@@ -204,19 +192,19 @@ func preserveHostCredentials(steps, source []TemplateStep) {
 	}
 }
 
-func (s templateWriter) storeHostPasswords(w http.ResponseWriter, r *http.Request, tx *sql.Tx, base TemplateRecord, req TemplateRecord) bool {
+func (s *Service) storeHostPasswords(w http.ResponseWriter, r *http.Request, tx *sql.Tx, scope envScope, base, req TemplateRecord) bool {
 	for i := range req.Steps {
 		st := &req.Steps[i]
 		if hoststep.Fields(st.Type) == nil {
 			continue
 		}
-		if st.passwordRef != "" && (base.ID != req.ID || base.storedApp != s.app) {
+		if st.passwordRef != "" && base.ID != req.ID {
 			httpx.FailField(w, fmt.Sprintf("steps[%d].config.password", i), "复制模板时请重新设置口令")
 			return false
 		}
 		if pass, ok := st.Config["password"].(string); ok {
 			digest := stepDigest(*st)
-			sealed, err := keyring.SealCredential(s.key, PasswordOwner(s.env, req.ID, digest), pass)
+			sealed, err := keyring.SealCredential(s.ConfigCredentialKey, PasswordOwner(scope.env, req.ID, digest), pass)
 			if err != nil {
 				httpx.FailField(w, fmt.Sprintf("steps[%d].config.password", i), hoststep.MissingKey)
 				return false
@@ -224,11 +212,15 @@ func (s templateWriter) storeHostPasswords(w http.ResponseWriter, r *http.Reques
 			st.passwordRef = store.UID()
 			if _, err := tx.ExecContext(r.Context(), `INSERT INTO deploy_template_passwords(id,template_id,step_digest,sealed) VALUES($1,$2,$3,$4)`,
 				st.passwordRef, req.ID, digest, sealed); err != nil {
-				versionFailure(w, err)
+				writeFailure(w, r, err)
 				return false
 			}
 			delete(st.Config, "password")
 		}
 	}
 	return true
+}
+
+func sortedConfigKeys[V any](cfg map[string]V) []string {
+	return slices.Sorted(maps.Keys(cfg))
 }

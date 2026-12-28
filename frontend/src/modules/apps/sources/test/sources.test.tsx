@@ -1,0 +1,427 @@
+// 步骤来源：脚本、SQL、仓库文件、容器清单、数据库连接。都从步骤表单进来，和模板、组件编辑器走同一条路。
+import { useState, type ComponentProps } from 'react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+
+import type { CodeEditor } from '@/domain/Code/Code'
+import { msg } from '@/i18n'
+import type { StepInputField } from '@/api/schema'
+import { mountEnv, refuse } from '@/testing/env'
+import { findOption, queryOption } from '@/testing/select'
+import { StepFields } from '../../sections/StepFields'
+import { replaceSql, type Config, type Issue } from '../../stepInputs'
+import M from '../../stepMessages.json'
+import B from '../../scripts/messages.json'
+import V from '@/domain/VersionChoice/messages.json'
+import L from '../messages.json'
+
+vi.mock('@/domain/Code/Code', () => ({
+  CodeEditor: ({
+    value,
+    language,
+    onChange,
+    readOnly,
+    ariaLabel,
+  }: ComponentProps<typeof CodeEditor>) => (
+    <textarea
+      data-language={language}
+      aria-label={ariaLabel}
+      value={value}
+      readOnly={readOnly}
+      onChange={(e) => onChange?.(e.target.value)}
+    />
+  ),
+  CodeViewer: ({ value }: { value: string }) => <pre>{value}</pre>,
+}))
+
+const field = (key: string, type = 'string', more: Partial<StepInputField> = {}) => ({
+  key,
+  type,
+  required: false,
+  ...more,
+})
+const script = {
+  id: 's1',
+  scriptName: '清理日志',
+  type: 'shell',
+  status: 'approved',
+  sha256: 'a'.repeat(64),
+  content: 'rm -f "$1"',
+  paramRules: { DAYS: '^\\d+$', DIR: '.*' },
+}
+const bound = { ...script, id: 's2', scriptName: '重启', executeUser: 'svc', paramRules: {} }
+const account = msg.apps.editor.steps.fields.execUser
+const readAll = [
+  'ops.record:read',
+  'env.settings:read',
+  'env.settings:write',
+  'delivery.project:read',
+  'delivery.param:read',
+  'config.file:read',
+]
+
+function mount(
+  type: string,
+  fields: StepInputField[],
+  initial: Config,
+  o: {
+    routes?: Record<string, unknown>
+    issues?: Issue[]
+    readOnly?: boolean
+    perms?: string[]
+  } = {},
+) {
+  let current = initial
+  function Editor() {
+    const [config, setConfig] = useState(initial)
+    return (
+      <StepFields
+        env="lab"
+        step={{ key: 'a', name: '一', type, config }}
+        params={[]}
+        fields={fields}
+        config={config}
+        issues={o.issues ?? []}
+        readOnly={o.readOnly}
+        update={(next) => {
+          current = next
+          setConfig(next)
+        }}
+      />
+    )
+  }
+  const page = mountEnv({
+    page: Editor,
+    at: 'apps/x',
+    perms: o.perms ?? readAll,
+    routes: { '/ops/scripts': { items: [script, bound] }, ...o.routes },
+  })
+  return { ...page, config: () => current }
+}
+const combo = (name: string) => screen.getByRole<HTMLInputElement>('combobox', { name })
+const open = async (name: string) =>
+  fireEvent.mouseDown(await screen.findByRole('combobox', { name }))
+const choose = async (label: string, option: string) => {
+  await open(label)
+  fireEvent.click(await findOption(option))
+}
+const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
+const radio = (name: string) => fireEvent.click(screen.getByRole('radio', { name }))
+const type = (label: string, value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } })
+
+const scriptFields = [
+  field('hosts', 'hosts', { required: true }),
+  ...['scriptId', 'scriptContent', 'scriptType', 'execUser'].map((key) => field(key)),
+  field('params', 'stringMap'),
+]
+
+it('选已登记脚本：带出登记的参数输入框和执行账号，换脚本时登记里没有的参数去掉', async () => {
+  const { config, calls } = mount('script', scriptFields, { hosts: ['web-01'], execUser: 'ops' })
+  await choose(L.registered, '清理日志 (shell)')
+  expect(config()).toEqual({ hosts: ['web-01'], execUser: 'ops', scriptId: 's1', params: {} })
+  type('DAYS', '7')
+  expect(config().params).toEqual({ DAYS: '7' })
+  expect(screen.getByText(B.format.replace('{rule}', '^\\d+$'))).toBeTruthy()
+  // 清空就是不填，不把空文本写进步骤
+  type('DIR', '/tmp')
+  type('DIR', '')
+  expect(config().params).toEqual({ DAYS: '7' })
+
+  await choose(L.registered, '重启 (shell)')
+  expect(config()).toEqual({ hosts: ['web-01'], execUser: 'svc', scriptId: 's2', params: {} })
+  expect(screen.getByText(B.none)).toBeTruthy()
+  expect(screen.getByText(B.user.replace('{user}', 'svc'))).toBeTruthy()
+  expect(combo(account).disabled).toBe(true)
+  expect(calls.every((c) => c.method === 'GET')).toBe(true)
+})
+
+it('脚本登记的账号和步骤里的不一样时，只能改成登记的那个', async () => {
+  const { config } = mount(
+    'script',
+    scriptFields,
+    { scriptId: 's2', execUser: 'root' },
+    {
+      routes: {
+        '/ops/accounts/candidates': {
+          items: [
+            { id: 'ops', name: 'ops' },
+            { id: 'svc', name: 'svc' },
+          ],
+        },
+      },
+    },
+  )
+  await screen.findByText(B.user.replace('{user}', 'svc'))
+  await open(account)
+  const other = await findOption('ops')
+  expect(within(other).getByText(B.boundOnly.replace('{user}', 'svc'))).toBeTruthy()
+  fireEvent.click(await findOption('svc'))
+  expect(config().execUser).toBe('svc')
+})
+
+it('脚本改过登记：提示旧摘要，按当前登记更新时去掉没有登记的参数', async () => {
+  const { config } = mount('script', scriptFields, {
+    scriptId: 's1',
+    scriptDigest: 'b'.repeat(64),
+    params: { DAYS: '7', OLD: 'x' },
+  })
+  await screen.findByText(L.digestChanged)
+  expect(screen.getByText(B.undeclared)).toBeTruthy()
+  await click(L.update)
+  expect(config()).toEqual({ scriptId: 's1', params: { DAYS: '7' } })
+  expect(screen.queryByText(B.undeclared)).toBeNull()
+})
+
+it('没有登记的参数可以单独移除；服务端的报错写在那个参数旁边', async () => {
+  const { config } = mount(
+    'script',
+    scriptFields,
+    { scriptId: 's1', params: { DAYS: 'x', OLD: 'x' } },
+    { issues: [{ path: 'config.params.DAYS', message: '不符合登记的格式' }] },
+  )
+  const row = (await screen.findByLabelText('DAYS')).closest('[data-field]')!
+  expect(row.textContent).toContain('不符合登记的格式')
+  await click(B.remove.replace('{name}', 'OLD'))
+  expect(config().params).toEqual({ DAYS: 'x' })
+})
+
+it('直接编写：先确认才清掉正文，切语言不动正文', async () => {
+  const text = '# 甲\n    # 乙  \n'
+  const { config } = mount('script', scriptFields, { scriptId: 's1', hosts: ['web-01'] })
+  radio(L.inline)
+  await waitFor(() =>
+    expect(config()).toEqual({ hosts: ['web-01'], scriptType: 'shell', scriptContent: '' }),
+  )
+  type(M.scriptContent, text)
+  await choose(M.scriptType, 'python')
+  expect(screen.getByLabelText(M.scriptContent).dataset.language).toBe('python')
+  expect(config().scriptContent).toBe(text)
+
+  radio(L.registered)
+  await click(msg.common.cancel)
+  expect(config().scriptContent).toBe(text)
+  radio(L.registered)
+  await click(msg.apps.components.replace)
+  await waitFor(() => expect(config()).toEqual({ hosts: ['web-01'] }))
+})
+
+it('可以查看已选脚本的正文', async () => {
+  mount('script', scriptFields, { scriptId: 's1' })
+  await click(msg.common.view)
+  expect((await screen.findByText(script.content)).tagName).toBe('PRE')
+})
+it('脚本读取失败时说明原因，可以重试', async () => {
+  const { answer } = mount(
+    'script',
+    scriptFields,
+    { scriptId: 's1' },
+    { routes: { '/ops/scripts': refuse(403, '没有脚本读取权限') } },
+  )
+  await screen.findByText(/没有脚本读取权限/)
+  answer('/ops/scripts', { items: [script] })
+  await click(msg.common.retry)
+  await screen.findByRole('button', { name: msg.common.view })
+})
+
+const sqlFields = [
+  field('connectionRef', 'string', { required: true }),
+  field('sqlContent'),
+  field('sqlFile'),
+  field('kittingFile'),
+  field('sqlVersion', 'string', { requiredFor: ['sqlFile', 'kittingFile'] }),
+  field('forceExecute', 'boolean'),
+]
+const sql = { connectionRef: 'main', sqlFile: 'a.sql', sqlVersion: 'v3', forceExecute: true }
+
+it('换环境 SQL 文件时重填版本号，强制执行恢复关闭', async () => {
+  const { config } = mount('sqlTool', sqlFields, sql, {
+    routes: {
+      '/deploy/sql-files/candidates': {
+        items: [{ sqlFile: 'b.sql', path: 'init/b.sql', sizeBytes: 0, sha256: 'c'.repeat(64) }],
+      },
+    },
+  })
+  await choose(L.sqlFile, 'init/b.sql')
+  expect(config()).toEqual({ connectionRef: 'main', sqlFile: 'b.sql', forceExecute: false })
+})
+
+it('SQL 换成直接编写：确认后只留连接和正文，不再要版本号和强制执行', async () => {
+  const { config } = mount('sqlTool', sqlFields, sql)
+  radio(L.sqlContent)
+  await click(msg.common.cancel)
+  expect(config()).toEqual(sql)
+  radio(L.sqlContent)
+  await click(msg.apps.components.replace)
+  await waitFor(() => expect(config()).toEqual({ connectionRef: 'main', sqlContent: '' }))
+  fireEvent.change(document.querySelector('textarea')!, { target: { value: 'SELECT 1' } })
+  expect(config()).toEqual(replaceSql(sql, 'sqlContent', 'SELECT 1'))
+  expect(screen.getByText('8 / 2000 字')).toBeTruthy()
+  expect(screen.queryByText(msg.apps.editor.steps.fields.sqlVersion)).toBeNull()
+  expect(screen.queryByText(M.forceExecute)).toBeNull()
+})
+
+const kit = {
+  '/product-versions/candidates': {
+    items: [{ id: 'p', product: '门户', version: 'v1', name: '' }],
+  },
+  '/product-versions/p/files': {
+    items: [
+      { id: 'n', relPath: 'readme.md', sha256: 'd'.repeat(64), sizeBytes: 1 },
+      { id: 'q', relPath: 'sql/ok.sql', sha256: 'e'.repeat(64), sizeBytes: 1 },
+    ],
+  },
+}
+it('齐套文件：先选产品版本，只能选 SQL 文件，核对过本环境能读到才写进步骤', async () => {
+  const { config, calls, answer } = mount(
+    'sqlTool',
+    sqlFields,
+    { connectionRef: 'main' },
+    {
+      routes: { ...kit, '/deploy/sql-files/kitting-check': refuse(404, '本环境读不到这个文件') },
+    },
+  )
+  radio(L.kittingFile)
+  await waitFor(() => expect(combo(L.kittingFile).disabled).toBe(true))
+  await choose(V.label, '门户 · v1')
+  await open(L.kittingFile)
+  expect(within(await findOption('readme.md')).getByText(L.kitOnlySql)).toBeTruthy()
+  fireEvent.click(await findOption('sql/ok.sql'))
+  await screen.findByText(/本环境读不到这个文件/)
+  expect(config().kittingFile).toBe('')
+  answer('/deploy/sql-files/kitting-check', { relPath: 'sql/ok.sql' })
+  await choose(L.kittingFile, 'sql/ok.sql')
+  await waitFor(() => expect(config().kittingFile).toBe('sql/ok.sql'))
+  const check = calls.filter((c) => c.path.endsWith('/kitting-check')).at(-1)
+  expect(Object.fromEntries(check!.query)).toEqual({
+    versionId: 'p',
+    relPath: 'sql/ok.sql',
+    sha256: 'e'.repeat(64),
+  })
+})
+
+it('服务端说明某种 SQL 来源用不了时照原话显示', async () => {
+  mount(
+    'sqlTool',
+    sqlFields.map((f) => (f.key === 'sqlFile' ? { ...f, unavailableReason: '没有交付存储' } : f)),
+    {},
+  )
+  expect(await screen.findByText('没有交付存储')).toBeTruthy()
+  expect(screen.queryByRole('combobox', { name: L.sqlFile })).toBeNull()
+})
+
+const connection = [field('connectionRef', 'string', { required: true })]
+it('数据库连接存名称；一个都没登记时给有权限的人登记入口', async () => {
+  const { config, answer } = mount(
+    'sqlTool',
+    connection,
+    {},
+    {
+      routes: { '/database-connections/candidates': { items: [{ id: 'c1', name: 'order-db' }] } },
+    },
+  )
+  await choose(msg.apps.components.connection, 'order-db')
+  expect(config()).toEqual({ connectionRef: 'order-db' })
+  answer('/database-connections/candidates', { items: [] })
+  await open(msg.apps.components.connection)
+  const link = await screen.findByRole('link', { name: L.register })
+  expect(link.getAttribute('href')).toBe('/console/admin/environments/lab/database-connections')
+})
+it('没有设置权限的人看不到登记入口', async () => {
+  mount('sqlTool', connection, {}, { perms: ['deploy.template:read'] })
+  await open(msg.apps.components.connection)
+  await screen.findByText(new RegExp(L.noConnection))
+  expect(screen.queryByRole('link')).toBeNull()
+})
+
+it('仓库文件：步骤里只存编号和摘要，分发目标等字段不动', async () => {
+  const fields = [field('repositoryFileId'), field('repositoryFileSha256'), field('targetPath')]
+  const { config } = mount(
+    'sendFile',
+    fields,
+    { targetPath: '/srv/a' },
+    {
+      routes: {
+        '/deploy/software-files/candidates': {
+          items: [
+            {
+              id: 'f1',
+              name: 'app.conf',
+              software: '门户',
+              version: '1',
+              sizeBytes: 9,
+              sha256: 'f'.repeat(64),
+            },
+            {
+              id: 'f2',
+              name: 'big.bin',
+              sizeBytes: 9,
+              sha256: '',
+              disabled: true,
+              disabledReason: '不是文本文件',
+            },
+          ],
+        },
+      },
+    },
+  )
+  // 两个字段共用一个选择框
+  expect(screen.getAllByLabelText(L.file)).toHaveLength(1)
+  await open(L.file)
+  expect(within(await findOption('big.bin')).getByText('不是文本文件')).toBeTruthy()
+  fireEvent.click(await findOption('app.conf'))
+  expect(config()).toEqual({
+    targetPath: '/srv/a',
+    repositoryFileId: 'f1',
+    repositoryFileSha256: 'f'.repeat(64),
+  })
+  expect(screen.getByText(L.sha + ' ' + 'f'.repeat(64))).toBeTruthy()
+})
+
+const manifestFields = ['serviceName', 'manifestRevisionId', 'namespace'].map((key) => field(key))
+const revision = (n: number, status: string) => ({
+  id: 'r' + n,
+  revision: n,
+  status,
+  serviceName: 'web',
+  sourceVersion: n === 2 ? 'v1.2' : '',
+})
+it('容器清单：换服务时用它当前生效的修订，待确认和忽略的修订选不到', async () => {
+  const { config } = mount(
+    'containerDeploy',
+    manifestFields,
+    { replicas: 0 },
+    {
+      routes: {
+        '/k8s/manifests': {
+          items: [
+            { serviceName: 'web', activeRevision: revision(2, 'active') },
+            { serviceName: 'job' },
+          ],
+        },
+        '/k8s/manifests/web/revisions': {
+          items: [revision(3, 'pending'), revision(2, 'active'), revision(1, 'superseded')],
+        },
+      },
+    },
+  )
+  await choose(L.service, 'web')
+  expect(config()).toEqual({ replicas: 0, serviceName: 'web', manifestRevisionId: 'r2' })
+  await waitFor(() => expect(combo(L.revision).disabled).toBe(false))
+  await open(L.revision)
+  await waitFor(() => expect(document.querySelectorAll("[role='option']")).toHaveLength(2))
+  const old = Array.from(document.querySelectorAll("[role='option']"))[1]
+  fireEvent.click(old)
+  expect(config().manifestRevisionId).toBe('r1')
+  // 没有生效修订的服务，修订留空等人选
+  await choose(L.service, 'job')
+  expect(config()).toEqual({ replicas: 0, serviceName: 'job' })
+  expect(queryOption('web')).toBeNull()
+})
+
+it('只读时来源都不能改', async () => {
+  mount('script', scriptFields, { scriptContent: 'echo 1' }, { readOnly: true })
+  expect((await screen.findByLabelText<HTMLTextAreaElement>(M.scriptContent)).readOnly).toBe(true)
+  for (const item of screen.getAllByRole<HTMLButtonElement>('radio'))
+    expect(item.disabled).toBe(true)
+})
