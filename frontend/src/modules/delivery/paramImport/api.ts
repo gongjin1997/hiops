@@ -1,5 +1,5 @@
 import type { GlobalParamImportRequest, ServiceParamImportRequest } from '@/api/schema'
-import { envApi } from '@/lib/env'
+import { parameterPath } from '../api'
 import { api } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import type { Batch, ParamKind } from './validate'
@@ -14,12 +14,14 @@ export async function importParameters(
   signal: AbortSignal,
 ) {
   const body: GlobalParamImportRequest | ServiceParamImportRequest = { items: batch.items }
-  const path =
-    kind === 'global' ? '/delivery/params/global/import' : '/delivery/params/services/import'
-  const result = await api.post<{ imported?: unknown }>(envApi(env, path), body, {
-    idempotencyKey,
-    signal,
-  })
+  const result = await api.post<{ imported?: unknown }>(
+    `${parameterPath(env, kind)}/import`,
+    body,
+    {
+      idempotencyKey,
+      signal,
+    },
+  )
   const n = result?.imported
   return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : undefined
 }

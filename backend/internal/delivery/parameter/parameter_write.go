@@ -197,14 +197,9 @@ func (a API) parameterWrite(kind string, batch bool) http.HandlerFunc {
 			detail["id"] = row.ID
 		}
 		a.recordEvent(r.Context(), project, actor, "delivery.param."+kind+"."+row.action, edits[0].owner(), detail, history...)
-		value := row.Value
-		if row.Sensitive {
-			value = ""
-		}
-		if kind == scopeGlobal {
-			httpx.WriteJSON(w, status, GlobalParamView{ID: row.ID, AppID: row.AppID, Key: row.Key, Value: value, Sensitive: row.Sensitive, HasValue: row.Value != "", Description: row.Description, UpdatedBy: actor.ID, UpdatedAt: row.updatedAt})
-		} else {
-			httpx.WriteJSON(w, status, ServiceParamView{ID: row.ID, AppID: row.AppID, Mapping: row.Mapping, Key: row.Key, Value: value, Sensitive: row.Sensitive, HasValue: row.Value != "", Description: row.Description, UpdatedBy: actor.ID, UpdatedAt: row.updatedAt})
-		}
+		httpx.WriteJSON(w, status, DeliveryParamView{
+			ID: row.ID, AppID: row.AppID, Mapping: row.Mapping, Key: row.Key, Value: row.Value,
+			Sensitive: row.Sensitive, Description: row.Description, UpdatedBy: actor.ID, UpdatedAt: row.updatedAt,
+		}.redacted())
 	}
 }

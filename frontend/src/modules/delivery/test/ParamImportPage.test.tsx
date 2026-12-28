@@ -65,8 +65,10 @@ function mount({
     client.setQueryData(groupListKey(env), { items: [] })
     client.setQueryData(deliveryKeys.globalParams(env), { items: [] })
     client.setQueryData(deliveryKeys.serviceParams(env), { items: [] })
-    client.setQueryData(deliveryKeys.paramHistory(env, '', ''), { items: [] })
-    client.setQueryData(deliveryKeys.paramHistory(env, 'global', 'filtered'), { items: [] })
+    client.setQueryData(deliveryKeys.paramHistory(env, {}), { items: [] })
+    client.setQueryData(deliveryKeys.paramHistory(env, { category: 'global', q: 'filtered' }), {
+      items: [],
+    })
   }
 
   const writes: {
@@ -201,9 +203,10 @@ it('无产品版本时按当前环境导入环境配置，预览不显示值与�
   expect(reads).toEqual([base + 'global'])
   expect(screen.getByText('list-loaded')).toBeTruthy()
   expect(
-    client.getQueryState(deliveryKeys.paramHistory('lab', 'global', 'filtered'))?.isInvalidated,
+    client.getQueryState(deliveryKeys.paramHistory('lab', { category: 'global', q: 'filtered' }))
+      ?.isInvalidated,
   ).toBe(true)
-  expect(client.getQueryState(deliveryKeys.paramHistory('next', '', ''))?.isInvalidated).toBe(false)
+  expect(client.getQueryState(deliveryKeys.paramHistory('next', {}))?.isInvalidated).toBe(false)
   expect(client.getQueryState(deliveryKeys.sitePlan('lab', 'test', 'v'))?.isInvalidated).toBe(true)
   expect(client.getQueryState(deliveryKeys.sitePlan('next', 'test', 'v'))?.isInvalidated).toBe(
     false,
@@ -387,9 +390,7 @@ it.each(['environment', 'service'])(
       marker,
     ])
     expect(reads).toEqual([])
-    expect(client.getQueryState(deliveryKeys.paramHistory('lab', '', ''))?.isInvalidated).toBe(
-      false,
-    )
+    expect(client.getQueryState(deliveryKeys.paramHistory('lab', {}))?.isInvalidated).toBe(false)
     expect(client.getMutationCache().getAll()).toHaveLength(0)
     for (const hidden of [marker, ordinary, secret, 'private-note'])
       expect(document.body.innerHTML).not.toContain(hidden)
@@ -415,7 +416,7 @@ it.each(['environment', 'service'])(
       'corrected',
     ])
     expect(reads).toEqual([base + kind])
-    expect(client.getQueryState(deliveryKeys.paramHistory('lab', '', ''))?.isInvalidated).toBe(true)
+    expect(client.getQueryState(deliveryKeys.paramHistory('lab', {}))?.isInvalidated).toBe(true)
     clean()
   },
 )

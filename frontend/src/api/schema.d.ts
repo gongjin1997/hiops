@@ -1080,6 +1080,25 @@ export interface DeliveryLedgerPage {
   nextCursor?: string;
 }
 
+export interface DeliveryParamPage {
+  items: DeliveryParamView[];
+  total: number;
+  truncated: boolean;
+}
+
+export interface DeliveryParamView {
+  appid: string;
+  description?: string;
+  hasValue: boolean;
+  id: string;
+  key: string;
+  mapping?: string;
+  sensitive: boolean;
+  updatedAt: string;
+  updatedBy?: string;
+  value?: string;
+}
+
 export interface DeliveryPlan {
   envId: string;
   executableCount: number;
@@ -1788,18 +1807,6 @@ export interface GlobalParamInput {
   description?: string;
   key: string;
   sensitive?: boolean;
-  value?: string;
-}
-
-export interface GlobalParamView {
-  appid: string;
-  description?: string;
-  hasValue: boolean;
-  id: string;
-  key: string;
-  sensitive: boolean;
-  updatedAt: string;
-  updatedBy?: string;
   value?: string;
 }
 
@@ -2682,6 +2689,11 @@ export interface ParamHistoryItem {
   scope: string;
   sensitive: boolean;
   serviceName?: string;
+}
+
+export interface ParamHistoryPage {
+  items: ParamHistoryItem[];
+  nextCursor?: string;
 }
 
 export interface ParamSuggestion {
@@ -3742,19 +3754,6 @@ export interface ServiceParamInput {
   key: string;
   mapping: string;
   sensitive?: boolean;
-  value?: string;
-}
-
-export interface ServiceParamView {
-  appid: string;
-  description?: string;
-  hasValue: boolean;
-  id: string;
-  key: string;
-  mapping: string;
-  sensitive: boolean;
-  updatedAt: string;
-  updatedBy?: string;
   value?: string;
 }
 

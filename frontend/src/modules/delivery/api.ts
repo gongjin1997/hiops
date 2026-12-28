@@ -11,7 +11,8 @@ import type {
   ArtifactEntry,
   CheckSpec,
   DeliveryPlan,
-  GlobalParamView as GlobalParamItem,
+  DeliveryParamView,
+  DeliveryParamPage,
   ImportRequest,
   InventoryExternalEvent,
   K8sDriftReport,
@@ -21,6 +22,7 @@ import type {
   OverviewAttention,
   ParamDefinition,
   ParamHistoryItem as ParamHistoryEntry,
+  ParamHistoryPage,
   ParamValueView,
   PlanItem,
   PlanItemAttempt,
@@ -37,7 +39,6 @@ import type {
   ScenarioDefinition as ScenarioDef,
   ScriptEntry,
   ServiceBinding,
-  ServiceParamView as ServiceParamItem,
   ServiceSpec,
   SignoffRequest,
   SiteCertificate,
@@ -67,6 +68,7 @@ import { isApiError } from '@/lib/request/errors'
 import { envApi } from '@/lib/env'
 import { groupListQuery } from '@/lib/query/hosts'
 import R from './registrationMessages.json'
+import type { ParamKind } from './paramImport/validate'
 
 export type {
   AcceptanceReport,
@@ -74,7 +76,7 @@ export type {
   CheckSpec,
   DeliveryPlan,
   DeliveryProject,
-  GlobalParamItem,
+  DeliveryParamView,
   InventoryExternalEvent,
   K8sDriftReport,
   LedgerEntry,
@@ -94,13 +96,20 @@ export type {
   ScenarioDef,
   ScriptEntry,
   ServiceBinding,
-  ServiceParamItem,
   ServiceSpec,
   SiteCertificate,
   SitePlanView,
   StepWaiver,
   VersionDiff,
   VersionFile,
+}
+
+type HistoryFilters = {
+  category?: string
+  key?: string
+  serviceName?: string
+  q?: string
+  before?: string
 }
 
 export const deliveryKeys = {
@@ -121,8 +130,8 @@ export const deliveryKeys = {
   certs: (env: string) => [env, 'delivery', 'certs'] as const,
   globalParams: (env: string) => [env, 'delivery', 'global-params'] as const,
   serviceParams: (env: string) => [env, 'delivery', 'service-params'] as const,
-  paramHistory: (env: string, category: string, q: string) =>
-    [env, 'delivery', 'param-history', category, q] as const,
+  paramHistory: (env: string, filters: HistoryFilters) =>
+    [env, 'delivery', 'param-history', filters] as const,
   prechecks: (env: string, projectId: string) => [env, 'delivery', 'precheck', projectId] as const,
   precheck: (env: string, projectId: string, versionId: string) =>
     [...deliveryKeys.prechecks(env, projectId), versionId] as const,
@@ -467,103 +476,53 @@ export const upsertSiteCert = (env: string, body: UpsertCertificateRequest) =>
 
 // ───────────── 工程参数新接口与参数历史（G04 / K02） ─────────────
 
+const parameterKey = (env: string, kind: ParamKind) =>
+  kind === 'global' ? deliveryKeys.globalParams(env) : deliveryKeys.serviceParams(env)
+
+export function parameterPath(env: string, kind: ParamKind) {
+  return envApi(env, kind === 'global' ? '/delivery/params/global' : '/delivery/params/services')
+}
+
 // D-02 的未保存预填来自自定义参数，任一版本的现场规划都可能引用同名项。
-export const parameterChangeKeys = (env: string, kind: 'global' | 'service') =>
+export const parameterChangeKeys = (env: string, kind: ParamKind) =>
   [
-    kind === 'global' ? deliveryKeys.globalParams(env) : deliveryKeys.serviceParams(env),
+    parameterKey(env, kind),
     [env, 'delivery', 'param-history'],
     [env, 'delivery', 'site-plan'],
   ] as const
 
-interface ParameterPage<T> {
-  items: T[]
-  truncated?: boolean
-}
-
-function parameterPage<T>(data: ParameterPage<T>) {
-  return { items: itemsOf(data), truncated: data?.truncated === true }
-}
-
-export const useDeliveryGlobalParams = (env: string, enabled = true) =>
+export const useDeliveryParams = (env: string, kind: ParamKind, enabled: boolean) =>
   useQuery({
-    queryKey: deliveryKeys.globalParams(env),
-    queryFn: () => api.get<ParameterPage<GlobalParamItem>>(envApi(env, '/delivery/params/global')),
-    select: parameterPage<GlobalParamItem>,
+    queryKey: parameterKey(env, kind),
+    queryFn: () => api.get<DeliveryParamPage>(parameterPath(env, kind)),
     enabled: enabled && !!env,
   })
 
-export const saveDeliveryGlobalParam = (
-  env: string,
-  id: string | undefined,
-  body: GlobalParamInput,
-) =>
-  id
-    ? api.put<GlobalParamItem>(envApi(env, `/delivery/params/global/${enc(id)}`), body)
-    : api.post<GlobalParamItem>(envApi(env, '/delivery/params/global'), body, { idempotent: true })
+type ParamWrite = { id?: string } & (
+  { kind: 'global'; body: GlobalParamInput } | { kind: 'service'; body: ServiceParamInput }
+)
 
-export const deleteDeliveryGlobalParam = (env: string, id: string) =>
-  api.delete<unknown>(envApi(env, `/delivery/params/global/${enc(id)}`))
+export function saveDeliveryParam(env: string, { kind, id, body }: ParamWrite) {
+  const path = parameterPath(env, kind)
+  return id
+    ? api.put<DeliveryParamView>(`${path}/${enc(id)}`, body)
+    : api.post<DeliveryParamView>(path, body, { idempotent: true })
+}
 
-export const revealDeliveryGlobalParam = (env: string, id: string, reason = '') =>
-  api.post<RevealParamResponse>(envApi(env, `/delivery/params/global/${enc(id)}/reveal`), {
-    reason,
-  })
+export const deleteDeliveryParam = (env: string, kind: ParamKind, id: string) =>
+  api.delete<unknown>(`${parameterPath(env, kind)}/${enc(id)}`)
 
-export const useDeliveryServiceParams = (env: string, enabled = true) =>
+export const revealDeliveryParam = (env: string, kind: ParamKind, id: string) =>
+  api.post<RevealParamResponse>(`${parameterPath(env, kind)}/${enc(id)}/reveal`, { reason: '' })
+
+export const useDeliveryParamHistory = (env: string, filters: HistoryFilters, enabled = true) =>
   useQuery({
-    queryKey: deliveryKeys.serviceParams(env),
-    queryFn: () =>
-      api.get<ParameterPage<ServiceParamItem>>(envApi(env, '/delivery/params/services')),
-    select: parameterPage<ServiceParamItem>,
-    enabled: enabled && !!env,
-  })
-
-export const saveDeliveryServiceParam = (
-  env: string,
-  id: string | undefined,
-  body: ServiceParamInput,
-) =>
-  id
-    ? api.put<ServiceParamItem>(envApi(env, `/delivery/params/services/${enc(id)}`), body)
-    : api.post<ServiceParamItem>(envApi(env, '/delivery/params/services'), body, {
-        idempotent: true,
-      })
-
-export const deleteDeliveryServiceParam = (env: string, id: string) =>
-  api.delete<unknown>(envApi(env, `/delivery/params/services/${enc(id)}`))
-
-export const revealDeliveryServiceParam = (env: string, id: string, reason = '') =>
-  api.post<RevealParamResponse>(envApi(env, `/delivery/params/services/${enc(id)}/reveal`), {
-    reason,
-  })
-
-export const useResourceHistory = (
-  env: string,
-  serviceName: string,
-  key: string,
-  enabled: boolean,
-) =>
-  useQuery({
-    queryKey: [env, 'delivery', 'param-history', 'service-spec', serviceName, key],
+    queryKey: deliveryKeys.paramHistory(env, filters),
     queryFn: ({ signal }) =>
-      api.get<{ items: ParamHistoryEntry[]; nextCursor?: string }>(
-        envApi(env, '/delivery/params/history'),
-        {
-          query: { category: 'spec', key, serviceName, limit: 100 },
-          signal,
-        },
-      ),
-    enabled,
-  })
-
-export const useDeliveryParamHistory = (env: string, category: string, q: string, enabled = true) =>
-  useQuery({
-    queryKey: deliveryKeys.paramHistory(env, category, q),
-    queryFn: () =>
-      api.get<{ items: ParamHistoryEntry[] }>(envApi(env, '/delivery/params/history'), {
-        query: { category: category || undefined, q: q || undefined, limit: 100 },
+      api.get<ParamHistoryPage>(envApi(env, '/delivery/params/history'), {
+        query: { ...filters, limit: filters.serviceName ? 100 : 20 },
+        signal,
       }),
-    select: (d) => itemsOf(d),
     enabled: enabled && !!env,
   })
 

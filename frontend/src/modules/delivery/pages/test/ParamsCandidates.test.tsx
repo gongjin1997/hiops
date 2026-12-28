@@ -21,7 +21,7 @@ type WriteReq = { method: string; path: string; body: Record<string, unknown> }
 
 function mount(
   options: {
-    tab?: 'plan' | 'environment' | 'service' | 'spec' | 'certs'
+    tab?: 'plan' | 'environment' | 'service' | 'spec' | 'certs' | 'history'
     grants?: string[]
     validationErrors?: string[]
     withVersion?: boolean
@@ -60,9 +60,8 @@ function mount(
       certificates: [],
     })
     qc.setQueryData(groupListKey(e), [])
-    qc.setQueryData(
-      deliveryKeys.globalParams(e),
-      hasCustom
+    qc.setQueryData(deliveryKeys.globalParams(e), {
+      items: hasCustom
         ? [
             {
               id: 'gp-1',
@@ -75,10 +74,10 @@ function mount(
             },
           ]
         : [],
-    )
-    qc.setQueryData(
-      deliveryKeys.serviceParams(e),
-      hasCustom
+      truncated: false,
+    })
+    qc.setQueryData(deliveryKeys.serviceParams(e), {
+      items: hasCustom
         ? [
             {
               id: 'sp-1',
@@ -102,7 +101,8 @@ function mount(
             },
           ]
         : [],
-    )
+      truncated: false,
+    })
     qc.setQueryData(deliveryKeys.certs(e), [])
   }
   qc.setQueryData(authKeys.me, { user: { id: 'u1', isAdmin: true } })
@@ -132,6 +132,25 @@ function mount(
       const path = url.pathname + url.search
       if (method === 'GET') {
         reads.push(path)
+        if (url.pathname.endsWith('/params/history')) {
+          const older = url.searchParams.has('before')
+          const paramKey = older ? 'OLDER_KEY' : 'LATEST_KEY'
+          return Response.json({
+            items: [
+              {
+                id: paramKey,
+                envId: env,
+                scope: env,
+                category: 'global',
+                paramKey,
+                sensitive: false,
+                action: 'create',
+                createdAt: '2026-01-01T00:00:00Z',
+              },
+            ],
+            nextCursor: older || url.searchParams.has('q') ? undefined : 'older',
+          })
+        }
         return Response.json({ items: [] })
       }
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
@@ -185,6 +204,23 @@ afterEach(() => {
 })
 
 describe('工程参数的部署规划与服务候选', () => {
+  it('参数历史按时间翻页，切换筛选时重置游标', async () => {
+    const { router, reads } = mount({ tab: 'history' })
+    fireEvent.click(await screen.findByRole('button', { name: msg.common.nextPage }))
+    expect(await screen.findByText('OLDER_KEY')).toBeTruthy()
+    expect(router.state.location.search).toContain('before=older')
+    fireEvent.click(screen.getByRole('button', { name: msg.common.prevPage }))
+    expect(await screen.findByText('LATEST_KEY')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: msg.common.nextPage }))
+    expect(await screen.findByText('OLDER_KEY')).toBeTruthy()
+    fireEvent.change(screen.getByPlaceholderText(P.search), { target: { value: 'LATEST' } })
+    await waitFor(() => expect(router.state.location.search).toBe('?q=LATEST'))
+    expect(await screen.findByText('LATEST_KEY')).toBeTruthy()
+    expect(
+      reads.some((path) => path.includes('/params/history?') && path.includes('before=older')),
+    ).toBe(true)
+  })
+
   it('现网使用与规划相同的字段名称，多实例规格不一致时不展示单例值', async () => {
     const { qc } = mount({ tab: 'spec' })
     await screen.findByText('order-api')

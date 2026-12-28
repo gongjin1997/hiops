@@ -42,6 +42,18 @@ func writeHistory(ctx context.Context, db *sql.DB, items []ParamHistoryItem) err
 	return tx.Commit()
 }
 
+func (item *ParamHistoryItem) redact() {
+	if !item.Sensitive {
+		return
+	}
+	if item.OldValue != "" {
+		item.OldValue = redactedSecretLabel
+	}
+	if item.NewValue != "" {
+		item.NewValue = redactedSecretLabel
+	}
+}
+
 // InsertHistoryTx stores one batch in the caller's transaction. It assigns
 // IDs and replaces sensitive fields in place before encoding any values.
 func InsertHistoryTx(ctx context.Context, tx *sql.Tx, items []ParamHistoryItem) error {
@@ -53,15 +65,7 @@ func InsertHistoryTx(ctx context.Context, tx *sql.Tx, items []ParamHistoryItem) 
 		if item.ID == "" {
 			item.ID = hiopsstore.UID()
 		}
-		if !item.Sensitive {
-			continue
-		}
-		if item.OldValue != "" {
-			item.OldValue = redactedSecretLabel
-		}
-		if item.NewValue != "" {
-			item.NewValue = redactedSecretLabel
-		}
+		item.redact()
 	}
 	data, err := json.Marshal(items)
 	if err != nil {
@@ -104,12 +108,8 @@ func (a API) recordEvent(ctx context.Context, project string, actor httpx.Actor,
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
-	actorName := strings.TrimSpace(actor.Name)
-	if actorName == "" {
-		actorName = actor.Username
-	}
 	if err := audit.RecordEnv(ctx, a.ControlDB, audit.Event{
-		ProjectID: project, ActorType: actor.SubjectType, ActorID: actor.ID, ActorName: actorName, Action: action,
+		ProjectID: project, ActorType: actor.SubjectType, ActorID: actor.ID, ActorName: actorDisplayName(actor), Action: action,
 		ResourceType: "delivery.param", ResourceID: resourceID, Outcome: "success", Detail: detail,
 	}); err != nil {
 		log.Printf("delivery param audit not recorded: env=%s action=%s (type=%T)", project, action, err)

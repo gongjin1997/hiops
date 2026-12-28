@@ -1,5 +1,7 @@
 // 工程参数（页面设计「工程参数」，列表模式）：部署规划（使用共享 HostPicker）、环境参数、服务参数、结构化规格参数（D26）、证书到期、参数历史。
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import type { ParamKind } from '../paramImport/validate'
+import { useCursorPager, useListState } from '@/lib/list'
 import { useNavigate, useParams } from '@/lib/router'
 import { siteBoundary, wallTime } from '@/lib/format/calendar'
 import { resourceSummary, revisionLabel } from '../specFields'
@@ -11,30 +13,25 @@ import { usePermissions, useSiteTimezone } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { useAction } from '@/lib/query/action'
 import {
-  deleteDeliveryGlobalParam,
-  deleteDeliveryServiceParam,
+  deleteDeliveryParam,
   deliveryKeys,
   parameterChangeKeys,
-  revealDeliveryGlobalParam,
-  revealDeliveryServiceParam,
-  saveDeliveryGlobalParam,
-  saveDeliveryServiceParam,
+  revealDeliveryParam,
+  saveDeliveryParam,
   saveSitePlan,
   upsertSiteCert,
-  useDeliveryGlobalParams,
+  useDeliveryParams,
   useDeliveryParamHistory,
-  useDeliveryServiceParams,
   useDynamicGroupOptions,
   useEnvVersions,
   useProductVersion,
   useRunningSpecs,
   useSiteCerts,
   useSitePlan,
-  type GlobalParamItem,
+  type DeliveryParamView,
   type ParamHistoryEntry,
   type ParamValueView,
   type ServiceBinding,
-  type ServiceParamItem,
   type SiteCertificate,
 } from '../api'
 import { parameterDisplay } from '../parameterDisplay'
@@ -103,6 +100,108 @@ interface BindingFields {
   workPath?: string
 }
 
+function ParamHistory({ env }: { env: string }) {
+  const list = useListState({ filterKeys: ['category'] })
+  const category = list.filters.category
+  const history = useDeliveryParamHistory(env, {
+    category,
+    q: list.q || undefined,
+    before: list.before || undefined,
+  })
+  const pager = useCursorPager(list, history.data?.nextCursor)
+  // 默认列在 1280 宽下放得下（DESIGN.md「表格」）：参数名占剩余宽度，变更前后的值定宽省略，悬停看全文
+  const historyCols: Column<ParamHistoryEntry>[] = [
+    {
+      key: 'at',
+      title: P.historyCols.at,
+      width: TIME_WIDTH,
+      render: (_, r) => <Time value={r.createdAt} />,
+    },
+    {
+      key: 'cat',
+      title: P.historyCols.category,
+      width: 88,
+      render: (_, r) => (
+        <Tag>{labelOf(P.historyCategory, r.category, 'delivery.paramCategory')}</Tag>
+      ),
+    },
+    {
+      key: 'sc',
+      title: P.historyCols.scope,
+      width: 120,
+      render: (_, r) =>
+        r.serviceName ||
+        (r.scope === 'ALL'
+          ? P.scopeAllEnvs
+          : r.scope === env
+            ? P.scopeCurrentEnv
+            : r.scope || msg.common.empty),
+    },
+    { key: 'k', title: P.historyCols.key, render: (_, r) => <Mono>{r.paramKey}</Mono> },
+    {
+      key: 'act',
+      title: P.historyCols.action,
+      width: 72,
+      render: (_, r) => <Tag>{labelOf(P.historyAction, r.action, 'delivery.paramAction')}</Tag>,
+    },
+    {
+      key: 'old',
+      title: P.historyCols.oldValue,
+      width: 128,
+      ellipsis: true,
+      render: (_, r) => historyValue(r, r.oldValue),
+    },
+    {
+      key: 'new',
+      title: P.historyCols.newValue,
+      width: 128,
+      ellipsis: true,
+      render: (_, r) => historyValue(r, r.newValue),
+    },
+    {
+      key: 'actor',
+      title: P.historyCols.actor,
+      width: 104,
+      render: (_, r) => r.actorName || r.actorId || msg.common.empty,
+    },
+  ]
+
+  return (
+    <DataTable<ParamHistoryEntry>
+      id="delivery.paramHistory"
+      toolbar={{
+        search: { value: list.q, onChange: list.setQ, placeholder: P.search },
+        filters: [
+          {
+            key: 'cat',
+            label: P.historyCols.category,
+            value: category,
+            onChange: (v) => list.setFilter('category', v),
+            options: [
+              { value: 'site_plan', label: P.historyCategory.site_plan },
+              { value: 'global', label: P.historyCategory.global },
+              { value: 'service', label: P.historyCategory.service },
+              { value: 'spec', label: P.historyCategory.spec },
+            ],
+          },
+        ],
+        filtered: list.filtered,
+        onReset: list.reset,
+        updatedAt: history.dataUpdatedAt,
+        onRefresh: () => void history.refetch(),
+        refreshing: history.isFetching,
+      }}
+      variant="bare"
+      columns={historyCols}
+      data={history.data?.items}
+      rowKey={(r) => r.id}
+      query={history}
+      cursor={pager}
+      empty={{ title: P.historyEmpty, description: P.historyEmptyDesc }}
+    />
+  )
+}
+
 export function ParamsPage() {
   const env = useRequiredEnvId()
   return <ParamsWorkspace key={env} env={env} />
@@ -115,7 +214,6 @@ function ParamsWorkspace({ env }: { env: string }) {
   const canWrite = !perms.error && perms.has('delivery.param:write')
   const canReveal = !perms.error && perms.has('delivery.param:reveal')
   const confirm = useConfirm()
-  const [revealed, setRevealed] = useState<{ key: string; value: string }>()
 
   const versions = useEnvVersions(env)
   const [selectedVersionId, setSelectedVersionId] = useState<string>('')
@@ -130,20 +228,17 @@ function ParamsWorkspace({ env }: { env: string }) {
   const certs = useSiteCerts(env, tab === 'certs')
   const runningSpecs = useRunningSpecs(env, product, tab === 'spec' && !!product)
   const dynamicGroups = useDynamicGroupOptions(env)
-  const globalParams = useDeliveryGlobalParams(env, tab === 'environment')
-  const serviceParams = useDeliveryServiceParams(env, tab === 'service')
-
+  const kind = tab === 'service' ? 'service' : 'global'
+  const globalParams = useDeliveryParams(env, 'global', tab === 'environment')
+  const serviceParams = useDeliveryParams(env, 'service', tab === 'service')
   const customParams =
     tab === 'environment' ? globalParams : tab === 'service' ? serviceParams : undefined
 
   const [search, setSearch] = useState('')
   const [svcFilter, setSvcFilter] = useState<string | undefined>(undefined)
-  const [histCat, setHistCat] = useState<string>('')
-  const [histQ, setHistQ] = useState('')
-  const paramHistory = useDeliveryParamHistory(env, histCat, histQ, tab === 'history')
 
   const [editCustom, setEditCustom] = useState<{
-    kind: 'global' | 'service'
+    kind: ParamKind
     id?: string
     key?: string
     saved?: { appid: string; mapping?: string; hasValue: boolean }
@@ -238,24 +333,10 @@ function ParamsWorkspace({ env }: { env: string }) {
     },
   })
 
-  const saveCustomGlobal = useAction(
-    (v: {
-      id?: string
-      appid: string
-      key: string
-      value: string
-      description?: string
-      sensitive?: boolean
-    }) =>
-      saveDeliveryGlobalParam(env, v.id, {
-        appid: v.appid,
-        key: v.key,
-        value: v.value,
-        description: v.description,
-        sensitive: v.sensitive,
-      }),
+  const saveCustom = useAction(
+    (request: Parameters<typeof saveDeliveryParam>[1]) => saveDeliveryParam(env, request),
     {
-      invalidate: parameterChangeKeys(env, 'global'),
+      invalidate: (_, request) => parameterChangeKeys(env, request.kind),
       success: P.saved,
       form: customForm,
       onSuccess: () => {
@@ -264,57 +345,23 @@ function ParamsWorkspace({ env }: { env: string }) {
       },
     },
   )
-
-  const saveCustomService = useAction(
-    (v: {
-      id?: string
-      appid: string
-      mapping: string
-      key: string
-      value: string
-      description?: string
-      sensitive?: boolean
-    }) =>
-      saveDeliveryServiceParam(env, v.id, {
-        appid: v.appid,
-        mapping: v.mapping,
-        key: v.key,
-        value: v.value,
-        description: v.description,
-        sensitive: v.sensitive,
-      }),
+  type ParamTarget = { kind: ParamKind; id: string }
+  const deleteCustom = useAction(
+    (target: ParamTarget) => deleteDeliveryParam(env, target.kind, target.id),
     {
-      invalidate: parameterChangeKeys(env, 'service'),
-      success: P.saved,
-      form: customForm,
-      onSuccess: () => {
-        setEditCustom(null)
-        customForm.resetFields()
-      },
+      invalidate: (_, target) => parameterChangeKeys(env, target.kind),
+      success: P.deleted,
     },
   )
-
-  const delGlobal = useAction((id: string) => deleteDeliveryGlobalParam(env, id), {
-    invalidate: parameterChangeKeys(env, 'global'),
-    success: P.deleted,
-  })
-
-  const delService = useAction((id: string) => deleteDeliveryServiceParam(env, id), {
-    invalidate: parameterChangeKeys(env, 'service'),
-    success: P.deleted,
-  })
-
-  const revealGlobal = useAction((id: string) => revealDeliveryGlobalParam(env, id), {
-    onSuccess: (res) => {
-      setRevealed(res)
-    },
-  })
-
-  const revealService = useAction((id: string) => revealDeliveryServiceParam(env, id), {
-    onSuccess: (res) => {
-      setRevealed(res)
-    },
-  })
+  const reveal = useAction((target: ParamTarget) =>
+    revealDeliveryParam(env, target.kind, target.id),
+  )
+  const resetReveal = reveal.reset
+  useEffect(() => {
+    resetReveal()
+  }, [tab, canReveal, resetReveal])
+  const revealed =
+    canReveal && customParams && reveal.variables?.kind === kind ? reveal.data : undefined
 
   const bindingBySvc = useMemo(
     () => new Map((plan.data?.bindings ?? []).map((b) => [b.serviceName, b])),
@@ -498,142 +545,35 @@ function ParamsWorkspace({ env }: { env: string }) {
     },
   ]
 
-  const openNewCustomParam = (kind: 'global' | 'service') => {
+  const openCustomParam = (item?: DeliveryParamView) => {
     customForm.resetFields()
     customForm.setFieldsValue({
-      appid: env,
-      mapping: svcFilter || services[0]?.name || '',
-      sensitive: false,
+      appid: item?.appid === 'ALL' ? 'ALL' : env,
+      mapping: item?.mapping ?? svcFilter ?? services[0]?.name ?? '',
+      key: item?.key,
+      value: item?.sensitive ? '' : (item?.value ?? ''),
+      description: item?.description ?? '',
+      sensitive: item?.sensitive ?? false,
     })
-    setEditCustom({ kind })
+    setEditCustom({ kind, id: item?.id, key: item?.key, saved: item?.sensitive ? item : undefined })
   }
 
-  const openEditGlobalParam = (item: GlobalParamItem) => {
-    customForm.setFieldsValue({
-      appid: item.appid === 'ALL' ? 'ALL' : env,
-      key: item.key,
-      value: item.sensitive ? '' : (item.value ?? ''),
-      description: item.description ?? '',
-      sensitive: item.sensitive,
-    })
-    setEditCustom({
-      kind: 'global',
-      id: item.id,
-      key: item.key,
-      saved: item.sensitive ? { appid: item.appid, hasValue: item.hasValue } : undefined,
-    })
-  }
-
-  const openEditServiceParam = (item: ServiceParamItem) => {
-    customForm.setFieldsValue({
-      appid: item.appid === 'ALL' ? 'ALL' : env,
-      mapping: item.mapping,
-      key: item.key,
-      value: item.sensitive ? '' : (item.value ?? ''),
-      description: item.description ?? '',
-      sensitive: item.sensitive,
-    })
-    setEditCustom({
-      kind: 'service',
-      id: item.id,
-      key: item.key,
-      saved: item.sensitive
-        ? { appid: item.appid, mapping: item.mapping, hasValue: item.hasValue }
-        : undefined,
-    })
-  }
-
-  const filteredGlobalParams = useMemo(() => {
+  const filteredParams = useMemo(() => {
     const kw = search.trim().toLowerCase()
-    return (globalParams.data?.items ?? []).filter(
-      (r) =>
-        !kw || r.key.toLowerCase().includes(kw) || (r.description ?? '').toLowerCase().includes(kw),
-    )
-  }, [globalParams.data, search])
-
-  const filteredServiceParams = useMemo(() => {
-    const kw = search.trim().toLowerCase()
-    return (serviceParams.data?.items ?? []).filter((r) => {
-      if (svcFilter && r.mapping !== svcFilter) return false
-      if (!kw) return true
-      return r.key.toLowerCase().includes(kw) || r.mapping.toLowerCase().includes(kw)
+    return (customParams?.data?.items ?? []).filter((row) => {
+      if (kind === 'service' && svcFilter && row.mapping !== svcFilter) return false
+      return (
+        !kw ||
+        [row.key, row.mapping, row.description].some((value) => value?.toLowerCase().includes(kw))
+      )
     })
-  }, [serviceParams.data, search, svcFilter])
+  }, [customParams?.data, kind, search, svcFilter])
 
-  const globalCols: Column<GlobalParamItem>[] = [
+  const customCols: Column<DeliveryParamView>[] = [
     { key: 'k', title: P.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
-    {
-      key: 'app',
-      title: P.paramScopeApp,
-      width: 112,
-      render: (_, r) => <Tag>{r.appid === 'ALL' ? P.scopeAllEnvs : P.scopeCurrentEnv}</Tag>,
-    },
-    {
-      key: 'val',
-      title: P.paramCols.value,
-      render: (_, r) =>
-        r.sensitive ? (
-          r.hasValue ? (
-            encryptedValue
-          ) : (
-            <StatusDot tone="neutral">{P.notSet}</StatusDot>
-          )
-        ) : r.value ? (
-          <Mono>{r.value}</Mono>
-        ) : (
-          <span className="text-muted-foreground">{P.notSet}</span>
-        ),
-    },
-    {
-      key: 'desc',
-      title: P.paramDesc,
-      ellipsis: true,
-      render: (_, r) => r.description || msg.common.empty,
-    },
-    {
-      key: 'upd',
-      title: P.paramCols.updatedAt,
-      width: TIME_WIDTH,
-      render: (_, r) => <Time value={r.updatedAt} />,
-    },
-    {
-      key: 'ops',
-      title: P.paramCols.actions,
-      width: 196,
-      render: (_, r) => (
-        <RowActions
-          actions={[
-            canReveal && r.sensitive && r.hasValue
-              ? { key: 'rev', label: P.reveal, onClick: () => revealGlobal.mutate(r.id) }
-              : false,
-            canWrite ? { key: 'ed', label: P.edit, onClick: () => openEditGlobalParam(r) } : false,
-            canWrite
-              ? {
-                  key: 'del',
-                  label: msg.common.delete,
-                  danger: true,
-                  onClick: () =>
-                    void confirm({
-                      title: P.deleteParamTitle(r.key),
-                      content: P.deleteParamBody,
-                      danger: true,
-                      okText: msg.common.delete,
-                      onOk: async () => {
-                        await delGlobal.mutateAsync(r.id)
-                      },
-                    }),
-                }
-              : false,
-          ]}
-        />
-      ),
-    },
-  ]
-
-  // 默认列在 1280 宽下放得下（DESIGN.md「表格」）：操作列按 max={2} 收进“更多”，避免自定义服务参数表横向溢出裁切时间列
-  const serviceParamCols: Column<ServiceParamItem>[] = [
-    { key: 'k', title: P.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
-    { key: 'map', title: P.paramMapping, width: 140, dataIndex: 'mapping' },
+    ...(kind === 'service'
+      ? [{ key: 'map', title: P.paramMapping, width: 140, dataIndex: 'mapping' } as const]
+      : []),
     {
       key: 'app',
       title: P.paramScopeApp,
@@ -680,12 +620,12 @@ function ParamsWorkspace({ env }: { env: string }) {
       width: 148,
       render: (_, r) => (
         <RowActions
-          max={2}
+          max={kind === 'service' ? 2 : 3}
           actions={[
             canReveal && r.sensitive && r.hasValue
-              ? { key: 'rev', label: P.reveal, onClick: () => revealService.mutate(r.id) }
+              ? { key: 'rev', label: P.reveal, onClick: () => reveal.mutate({ kind, id: r.id }) }
               : false,
-            canWrite ? { key: 'ed', label: P.edit, onClick: () => openEditServiceParam(r) } : false,
+            canWrite ? { key: 'ed', label: P.edit, onClick: () => openCustomParam(r) } : false,
             canWrite
               ? {
                   key: 'del',
@@ -698,7 +638,7 @@ function ParamsWorkspace({ env }: { env: string }) {
                       danger: true,
                       okText: msg.common.delete,
                       onOk: async () => {
-                        await delService.mutateAsync(r.id)
+                        await deleteCustom.mutateAsync({ kind, id: r.id })
                       },
                     }),
                 }
@@ -706,63 +646,6 @@ function ParamsWorkspace({ env }: { env: string }) {
           ]}
         />
       ),
-    },
-  ]
-
-  // 默认列在 1280 宽下放得下（DESIGN.md「表格」）：参数名占剩余宽度，变更前后的值定宽省略，悬停看全文
-  const historyCols: Column<ParamHistoryEntry>[] = [
-    {
-      key: 'at',
-      title: P.historyCols.at,
-      width: TIME_WIDTH,
-      render: (_, r) => <Time value={r.createdAt} />,
-    },
-    {
-      key: 'cat',
-      title: P.historyCols.category,
-      width: 88,
-      render: (_, r) => (
-        <Tag>{labelOf(P.historyCategory, r.category, 'delivery.paramCategory')}</Tag>
-      ),
-    },
-    {
-      key: 'sc',
-      title: P.historyCols.scope,
-      width: 120,
-      render: (_, r) =>
-        r.serviceName ||
-        (r.scope === 'ALL'
-          ? P.scopeAllEnvs
-          : r.scope === env
-            ? P.scopeCurrentEnv
-            : r.scope || msg.common.empty),
-    },
-    { key: 'k', title: P.historyCols.key, render: (_, r) => <Mono>{r.paramKey}</Mono> },
-    {
-      key: 'act',
-      title: P.historyCols.action,
-      width: 72,
-      render: (_, r) => <Tag>{labelOf(P.historyAction, r.action, 'delivery.paramAction')}</Tag>,
-    },
-    {
-      key: 'old',
-      title: P.historyCols.oldValue,
-      width: 128,
-      ellipsis: true,
-      render: (_, r) => historyValue(r, r.oldValue),
-    },
-    {
-      key: 'new',
-      title: P.historyCols.newValue,
-      width: 128,
-      ellipsis: true,
-      render: (_, r) => historyValue(r, r.newValue),
-    },
-    {
-      key: 'actor',
-      title: P.historyCols.actor,
-      width: 104,
-      render: (_, r) => r.actorName || r.actorId || msg.common.empty,
     },
   ]
 
@@ -852,17 +735,16 @@ function ParamsWorkspace({ env }: { env: string }) {
     updatedAt: Math.max(plan.dataUpdatedAt, customParams?.dataUpdatedAt ?? 0),
     onRefresh: () => {
       if (activeVersionId) void plan.refetch()
-      if (tab === 'environment') void globalParams.refetch()
-      if (tab === 'service') void serviceParams.refetch()
+      void customParams?.refetch()
     },
-    refreshing: plan.isFetching || globalParams.isFetching || serviceParams.isFetching,
+    refreshing: plan.isFetching || !!customParams?.isFetching,
     actions:
       canWrite && customParams ? (
         <>
           <ParamImport
             key={tab}
             env={env}
-            kind={tab === 'environment' ? 'global' : 'service'}
+            kind={kind}
             existing={customParams.data?.items}
             truncated={customParams.data?.truncated}
             unavailable={!!customParams.error}
@@ -871,7 +753,7 @@ function ParamsWorkspace({ env }: { env: string }) {
               setSvcFilter(undefined)
             }}
           />
-          <Button onClick={() => openNewCustomParam(tab === 'environment' ? 'global' : 'service')}>
+          <Button onClick={() => openCustomParam()}>
             <Plus />
             {P.addParam}
           </Button>
@@ -880,10 +762,19 @@ function ParamsWorkspace({ env }: { env: string }) {
   }
 
   const showDualTables =
-    !!activeVersionId &&
-    ((tab === 'environment' &&
-      ((globalParams.data?.items.length ?? 0) > 0 || !!globalParams.error)) ||
-      (tab === 'service' && ((serviceParams.data?.items.length ?? 0) > 0 || !!serviceParams.error)))
+    !!activeVersionId && ((customParams?.data?.items.length ?? 0) > 0 || !!customParams?.error)
+  const customTable = customParams && (
+    <DataTable<DeliveryParamView>
+      variant="bare"
+      toolbar={showDualTables ? undefined : sharedToolbar}
+      notice={showDualTables ? undefined : validationNotice}
+      columns={customCols}
+      data={customParams.data && filteredParams}
+      rowKey={(row) => row.id}
+      query={customParams}
+      empty={{ title: L.emptyList }}
+    />
+  )
 
   return (
     <Panel
@@ -901,37 +792,7 @@ function ParamsWorkspace({ env }: { env: string }) {
       }}
     >
       {tab === 'history' ? (
-        <>
-          <DataTable<ParamHistoryEntry>
-            id="delivery.paramHistory"
-            toolbar={{
-              search: { value: histQ, onChange: setHistQ, placeholder: P.search },
-              filters: [
-                {
-                  key: 'cat',
-                  label: P.historyCols.category,
-                  value: histCat || undefined,
-                  onChange: (v) => setHistCat(v ?? ''),
-                  options: [
-                    { value: 'site_plan', label: P.historyCategory.site_plan },
-                    { value: 'global', label: P.historyCategory.global },
-                    { value: 'service', label: P.historyCategory.service },
-                    { value: 'spec', label: P.historyCategory.spec },
-                  ],
-                },
-              ],
-              updatedAt: paramHistory.dataUpdatedAt,
-              onRefresh: () => void paramHistory.refetch(),
-              refreshing: paramHistory.isFetching,
-            }}
-            variant="bare"
-            columns={historyCols}
-            data={paramHistory.data ?? []}
-            rowKey={(r) => r.id}
-            query={paramHistory}
-            empty={{ title: P.historyEmpty, description: P.historyEmptyDesc }}
-          />
-        </>
+        <ParamHistory env={env} />
       ) : tab === 'certs' ? (
         <>
           <DataTable<SiteCertificate>
@@ -1140,26 +1001,7 @@ function ParamsWorkspace({ env }: { env: string }) {
               query={plan}
               empty={{ title: P.empty }}
             />
-            {tab === 'environment' && (filteredGlobalParams.length > 0 || !!globalParams.error) && (
-              <DataTable<GlobalParamItem>
-                variant="bare"
-                columns={globalCols}
-                data={globalParams.data && filteredGlobalParams}
-                rowKey={(r) => r.id}
-                query={globalParams}
-                empty={{ title: L.emptyList }}
-              />
-            )}
-            {tab === 'service' && (filteredServiceParams.length > 0 || !!serviceParams.error) && (
-              <DataTable<ServiceParamItem>
-                variant="bare"
-                columns={serviceParamCols}
-                data={serviceParams.data && filteredServiceParams}
-                rowKey={(r) => r.id}
-                query={serviceParams}
-                empty={{ title: L.emptyList }}
-              />
-            )}
+            {(filteredParams.length > 0 || !!customParams?.error) && customTable}
           </Panel>
         </>
       ) : activeVersionId ? (
@@ -1173,28 +1015,8 @@ function ParamsWorkspace({ env }: { env: string }) {
           query={plan}
           empty={{ title: P.empty }}
         />
-      ) : tab === 'environment' ? (
-        <DataTable<GlobalParamItem>
-          variant="bare"
-          toolbar={sharedToolbar}
-          notice={validationNotice}
-          columns={globalCols}
-          data={globalParams.data && filteredGlobalParams}
-          rowKey={(r) => r.id}
-          query={globalParams}
-          empty={{ title: L.emptyList }}
-        />
       ) : (
-        <DataTable<ServiceParamItem>
-          variant="bare"
-          toolbar={sharedToolbar}
-          notice={validationNotice}
-          columns={serviceParamCols}
-          data={serviceParams.data && filteredServiceParams}
-          rowKey={(r) => r.id}
-          query={serviceParams}
-          empty={{ title: L.emptyList }}
-        />
+        customTable
       )}
       <FormDrawer
         open={editBinding !== null && canWrite && tab === 'plan'}
@@ -1300,11 +1122,7 @@ function ParamsWorkspace({ env }: { env: string }) {
           />
         )}
       <FormDrawer
-        open={
-          !!editCustom &&
-          canWrite &&
-          tab === (editCustom.kind === 'global' ? 'environment' : 'service')
-        }
+        open={!!editCustom && canWrite && !!customParams && editCustom.kind === kind}
         dirty={customDraft.dirty}
         title={
           editCustom
@@ -1318,7 +1136,7 @@ function ParamsWorkspace({ env }: { env: string }) {
             : ''
         }
         size={480}
-        submitting={saveCustomGlobal.isPending || saveCustomService.isPending}
+        submitting={saveCustom.isPending}
         onClose={() => setEditCustom(null)}
         onSubmit={() => customForm.submit()}
       >
@@ -1328,32 +1146,25 @@ function ParamsWorkspace({ env }: { env: string }) {
           onFinish={(v) => {
             if (
               !editCustom ||
+              editCustom.kind !== kind ||
               !canWrite ||
               !customParams ||
-              saveCustomGlobal.isPending ||
-              saveCustomService.isPending
+              saveCustom.isPending
             )
               return
-            if (editCustom.kind === 'global') {
-              saveCustomGlobal.mutate({
-                id: editCustom.id,
-                appid: v.appid || env,
-                key: v.key.trim(),
-                value: v.value ?? '',
-                description: (v.description ?? '').trim(),
-                sensitive: !!v.sensitive,
-              })
-            } else {
-              saveCustomService.mutate({
-                id: editCustom.id,
-                appid: v.appid || env,
-                mapping: (v.mapping ?? '').trim(),
-                key: v.key.trim(),
-                value: v.value ?? '',
-                description: (v.description ?? '').trim(),
-                sensitive: !!v.sensitive,
-              })
+            const { id } = editCustom
+            const body = {
+              appid: v.appid || env,
+              key: v.key.trim(),
+              value: v.value ?? '',
+              description: (v.description ?? '').trim(),
+              sensitive: !!v.sensitive,
             }
+            saveCustom.mutate(
+              kind === 'global'
+                ? { kind, id, body }
+                : { kind, id, body: { ...body, mapping: (v.mapping ?? '').trim() } },
+            )
           }}
           onValuesChange={(delta) => {
             customDraft.markDirty()
@@ -1477,12 +1288,12 @@ function ParamsWorkspace({ env }: { env: string }) {
         </Form>
       </FormDrawer>
       <Modal
-        open={!!revealed && canReveal && !!customParams}
+        open={!!revealed}
         title={revealed && P.revealTitle(revealed.key)}
         width={440}
-        onClose={() => setRevealed(undefined)}
+        onClose={resetReveal}
       >
-        {revealed && canReveal && <CopyText value={revealed.value} />}
+        {revealed && <CopyText value={revealed.value} />}
       </Modal>
     </Panel>
   )

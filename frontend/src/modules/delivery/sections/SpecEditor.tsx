@@ -4,7 +4,7 @@ import { msg } from '@/i18n'
 import { errorText, useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
 import { formatTime } from '@/lib/format'
-import { saveSitePlan, useResourceHistory, type ServiceBinding } from '../api'
+import { saveSitePlan, useDeliveryParamHistory, type ServiceBinding } from '../api'
 import {
   quantities,
   readSpec,
@@ -56,7 +56,11 @@ export function SpecEditor({
   const [form] = Form.useForm<SpecValues & { replicas: number }>()
   const [revision, setRevision] = useState('')
   const [loadHistory, setLoadHistory] = useState(false)
-  const history = useResourceHistory(env, serviceName, L.resourceKey, loadHistory)
+  const history = useDeliveryParamHistory(
+    env,
+    { category: 'spec', key: L.resourceKey, serviceName },
+    loadHistory,
+  )
   const options = specRevisions(history.data?.items ?? [], env, product, serviceName)
   const fields = Form.useWatch([], form)
   const preview = fields ? writeSpec(original, fields) : undefined

@@ -49,27 +49,10 @@ type GlobalParamImportRequest struct {
 	Items []GlobalParamInput `json:"items" label:"环境参数列表" required:"true"`
 }
 
-// GlobalParamView is one environment parameter returned by /delivery/params/global.
-type GlobalParamView struct {
-	ID          string    `json:"id" label:"参数编号"`
-	AppID       string    `json:"appid" label:"适用范围"`
-	Key         string    `json:"key" label:"参数名"`
-	Value       string    `json:"value,omitempty" label:"参数值"`
-	Sensitive   bool      `json:"sensitive" label:"是否敏感"`
-	HasValue    bool      `json:"hasValue" label:"是否已设置"`
-	Description string    `json:"description,omitempty" label:"说明"`
-	UpdatedBy   string    `json:"updatedBy,omitempty" label:"更新人"`
-	UpdatedAt   time.Time `json:"updatedAt" label:"更新时间"`
-}
-
 // ServiceParamInput creates or updates a service-scoped parameter (G04/K02).
 type ServiceParamInput struct {
-	AppID       string `json:"appid,omitempty" label:"适用范围" maxLength:"64"`
-	Mapping     string `json:"mapping" label:"所属服务或资源栈" required:"true" minLength:"1" maxLength:"64"`
-	Key         string `json:"key" label:"参数名" required:"true" minLength:"1" maxLength:"64"`
-	Value       string `json:"value" label:"参数值" maxLength:"8192"`
-	Description string `json:"description,omitempty" label:"说明" maxLength:"255"`
-	Sensitive   *bool  `json:"sensitive,omitempty" label:"是否敏感"`
+	GlobalParamInput
+	Mapping string `json:"mapping" label:"所属服务或资源栈" required:"true" minLength:"1" maxLength:"64"`
 }
 
 // ServiceParamImportRequest batch-imports service parameters (G04).
@@ -77,11 +60,11 @@ type ServiceParamImportRequest struct {
 	Items []ServiceParamInput `json:"items" label:"服务参数列表" required:"true"`
 }
 
-// ServiceParamView is one service parameter returned by /delivery/params/services.
-type ServiceParamView struct {
+// DeliveryParamView omits mapping for environment parameters.
+type DeliveryParamView struct {
 	ID          string    `json:"id" label:"参数编号"`
 	AppID       string    `json:"appid" label:"适用范围"`
-	Mapping     string    `json:"mapping" label:"所属服务或资源栈"`
+	Mapping     string    `json:"mapping,omitempty" label:"所属服务或资源栈"`
 	Key         string    `json:"key" label:"参数名"`
 	Value       string    `json:"value,omitempty" label:"参数值"`
 	Sensitive   bool      `json:"sensitive" label:"是否敏感"`
@@ -89,6 +72,20 @@ type ServiceParamView struct {
 	Description string    `json:"description,omitempty" label:"说明"`
 	UpdatedBy   string    `json:"updatedBy,omitempty" label:"更新人"`
 	UpdatedAt   time.Time `json:"updatedAt" label:"更新时间"`
+}
+
+type DeliveryParamPage struct {
+	Items     []DeliveryParamView `json:"items" required:"true"`
+	Total     int                 `json:"total"`
+	Truncated bool                `json:"truncated"`
+}
+
+func (it DeliveryParamView) redacted() DeliveryParamView {
+	it.HasValue = it.Value != ""
+	if it.Sensitive {
+		it.Value = ""
+	}
+	return it
 }
 
 // RevealParamRequest requests audited plaintext reveal of a sensitive parameter (G04).
@@ -121,6 +118,11 @@ type ParamHistoryItem struct {
 	CreatedAt   time.Time `json:"createdAt" label:"变更时间"`
 }
 
+type ParamHistoryPage struct {
+	Items      []ParamHistoryItem `json:"items" required:"true"`
+	NextCursor string             `json:"nextCursor,omitempty" label:"下一页游标"`
+}
+
 // API serves canonical /api/v1/environments/{environment}/delivery/params/* routes (P5-24 G04 & K02).
 type API struct {
 	ControlDB     *sql.DB
@@ -137,102 +139,56 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		return
 	}
 	reg := func(spec httpx.RouteSpec, h http.HandlerFunc) {
+		spec.Scope, spec.Tag = httpx.ScopeEnvironment, "delivery"
 		httpx.RegisterAPI(m, a.Routes, spec, h)
 	}
 
-	// Environment (global) parameters
-	reg(httpx.RouteSpec{
-		Method: http.MethodGet, Pattern: "/environments/{environment}/delivery/params/global", Response: struct {
-			Items     []GlobalParamView `json:"items"`
-			Total     int               `json:"total"`
-			Truncated bool              `json:"truncated"`
-		}{},
-		Permission: perm.PermDeliveryParamRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "listDeliveryGlobalParams", Summary: "查询工程环境参数列表",
-	}, a.handleListGlobal)
-	reg(httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/environments/{environment}/delivery/params/global",
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "createDeliveryGlobalParam", Summary: "新增或更新工程环境参数",
-		Request: GlobalParamInput{}, Response: GlobalParamView{},
-	}, a.parameterWrite("global", false))
-	reg(httpx.RouteSpec{
-		Method: http.MethodPut, Pattern: "/environments/{environment}/delivery/params/global/{id}",
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "updateDeliveryGlobalParam", Summary: "修改工程环境参数",
-		Request: GlobalParamInput{}, Response: GlobalParamView{},
-	}, a.parameterWrite("global", false))
-	reg(httpx.RouteSpec{
-		Method: http.MethodDelete, Pattern: "/environments/{environment}/delivery/params/global/{id}", Response: struct {
-			Deleted bool   `json:"deleted"`
-			Id      string `json:"id"`
-		}{},
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "deleteDeliveryGlobalParam", Summary: "删除工程环境参数",
-	}, a.handleDeleteGlobal)
-	reg(httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/environments/{environment}/delivery/params/global/import", Response: struct {
-			Imported int `json:"imported"`
-		}{},
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "importDeliveryGlobalParams", Summary: "批量导入工程环境参数",
-		Request: GlobalParamImportRequest{},
-	}, a.parameterWrite("global", true))
-	reg(httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/environments/{environment}/delivery/params/global/{id}/reveal",
-		Permission: perm.PermDeliveryParamReveal, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "revealDeliveryGlobalParam", Summary: "查看加密环境参数明文并记录审计",
-		Request: RevealParamRequest{}, Response: RevealParamResponse{},
-	}, a.handleRevealGlobal)
-
-	// Service parameters
-	reg(httpx.RouteSpec{
-		Method: http.MethodGet, Pattern: "/environments/{environment}/delivery/params/services", Response: struct {
-			Items     []ServiceParamView `json:"items"`
-			Total     int                `json:"total"`
-			Truncated bool               `json:"truncated"`
-		}{},
-		Permission: perm.PermDeliveryParamRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "listDeliveryServiceParams", Summary: "查询工程服务参数列表",
-	}, a.handleListService)
-	reg(httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/environments/{environment}/delivery/params/services",
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "createDeliveryServiceParam", Summary: "新增工程服务参数",
-		Request: ServiceParamInput{}, Response: ServiceParamView{},
-	}, a.parameterWrite("service", false))
-	reg(httpx.RouteSpec{
-		Method: http.MethodPut, Pattern: "/environments/{environment}/delivery/params/services/{id}",
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "updateDeliveryServiceParam", Summary: "修改工程服务参数",
-		Request: ServiceParamInput{}, Response: ServiceParamView{},
-	}, a.parameterWrite("service", false))
-	reg(httpx.RouteSpec{
-		Method: http.MethodDelete, Pattern: "/environments/{environment}/delivery/params/services/{id}", Response: struct {
-			Deleted bool   `json:"deleted"`
-			Id      string `json:"id"`
-		}{},
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "deleteDeliveryServiceParam", Summary: "删除工程服务参数",
-	}, a.handleDeleteService)
-	reg(httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/environments/{environment}/delivery/params/services/import", Response: struct {
-			Imported int `json:"imported"`
-		}{},
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "importDeliveryServiceParams", Summary: "批量导入工程服务参数",
-		Request: ServiceParamImportRequest{},
-	}, a.parameterWrite("service", true))
-	reg(httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/environments/{environment}/delivery/params/services/{id}/reveal",
-		Permission: perm.PermDeliveryParamReveal, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "revealDeliveryServiceParam", Summary: "查看加密服务参数明文并记录审计",
-		Request: RevealParamRequest{}, Response: RevealParamResponse{},
-	}, a.handleRevealService)
+	register := func(kind, path, name, label string, input, batch any) {
+		base := "/environments/{environment}/delivery/params/" + path
+		resource := "Delivery" + name + "Param"
+		write := a.parameterWrite(kind, false)
+		item := a.parameterByID(kind, label)
+		reg(httpx.RouteSpec{
+			Method: http.MethodGet, Pattern: base, Response: DeliveryParamPage{},
+			Permission: perm.PermDeliveryParamRead, OperationID: "list" + resource + "s", Summary: "查询工程" + label + "列表",
+		}, a.parameterList(kind))
+		reg(httpx.RouteSpec{
+			Method: http.MethodPost, Pattern: base, Request: input, Response: DeliveryParamView{}, Idempotent: true,
+			Permission: perm.PermDeliveryParamWrite, OperationID: "create" + resource, Summary: "新增工程" + label,
+		}, write)
+		reg(httpx.RouteSpec{
+			Method: http.MethodPut, Pattern: base + "/{id}", Request: input, Response: DeliveryParamView{},
+			Permission: perm.PermDeliveryParamWrite, OperationID: "update" + resource, Summary: "修改工程" + label,
+		}, write)
+		reg(httpx.RouteSpec{
+			Method: http.MethodDelete, Pattern: base + "/{id}", Response: struct {
+				Deleted bool   `json:"deleted"`
+				ID      string `json:"id"`
+			}{},
+			Permission: perm.PermDeliveryParamWrite, OperationID: "delete" + resource, Summary: "删除工程" + label,
+		}, item)
+		reg(httpx.RouteSpec{
+			Method: http.MethodPost, Pattern: base + "/import", Request: batch, Response: struct {
+				Imported int `json:"imported"`
+			}{}, Idempotent: true,
+			Permission: perm.PermDeliveryParamWrite, OperationID: "import" + resource + "s", Summary: "批量导入工程" + label,
+		}, a.parameterWrite(kind, true))
+		reg(httpx.RouteSpec{
+			Method: http.MethodPost, Pattern: base + "/{id}/reveal", Request: RevealParamRequest{}, RequestOptional: true, Response: RevealParamResponse{},
+			Permission: perm.PermDeliveryParamReveal, OperationID: "reveal" + resource, Summary: "查看加密" + label + "明文并记录审计",
+		}, item)
+	}
+	register(scopeGlobal, "global", "Global", "环境参数", GlobalParamInput{}, GlobalParamImportRequest{})
+	register(scopeService, "services", "Service", "服务参数", ServiceParamInput{}, ServiceParamImportRequest{})
 
 	// Unified parameter history
 	reg(httpx.RouteSpec{
-		Method: http.MethodGet, Pattern: "/environments/{environment}/delivery/params/history", Response: struct {
-			Items []ParamHistoryItem `json:"items"`
-			Next  string             `json:"next"`
-			Total int                `json:"total"`
-		}{},
-		Permission: perm.PermDeliveryParamRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "listDeliveryParamHistory", Summary: "查询工程参数变更历史",
+		Method: http.MethodGet, Pattern: "/environments/{environment}/delivery/params/history", Response: ParamHistoryPage{},
+		Permission: perm.PermDeliveryParamRead, OperationID: "listDeliveryParamHistory", Summary: "查询工程参数变更历史",
 	}, a.handleListHistory)
 }
 
 func (a API) openEnv(w http.ResponseWriter, r *http.Request, project string) (*sql.DB, func(), bool) {
-	if a.EnvDB == nil {
-		return a.ControlDB, func() {}, true
-	}
 	db, cleanup, err := a.EnvDB(r.Context(), project)
 	if err != nil {
 		httpx.Fail(w, http.StatusNotFound, "环境不存在或不可访问")
@@ -241,19 +197,10 @@ func (a API) openEnv(w http.ResponseWriter, r *http.Request, project string) (*s
 	return db, cleanup, true
 }
 
-// D-02: the parameter pages read the whole list and page it in the browser,
-// so the old 500-row cap silently hid rows. The cap is now well above any real
-// environment, and a list that still hits it says so.
+// Fetch one extra row so the UI can report a truncated list.
 const paramListMax = 5000
 
 var paramListFetch = strconv.Itoa(paramListMax + 1)
-
-func capParamList[T any](items []T) ([]T, bool) {
-	if len(items) > paramListMax {
-		return items[:paramListMax], true
-	}
-	return items, false
-}
 
 func (a API) sealValue(owner, plain string) (string, error) {
 	if strings.TrimSpace(a.CredentialKey) == "" {
@@ -274,251 +221,129 @@ func (a API) openValue(owner, stored, encryptTag string) (string, error) {
 	return clear, nil
 }
 
-func (a API) handleListGlobal(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	project := r.PathValue("environment")
-	db, cleanup, ok := a.openEnv(w, r, project)
-	if !ok {
-		return
-	}
-	defer cleanup()
-
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	appidFilter := strings.TrimSpace(r.URL.Query().Get("appid"))
-	where := "WHERE parameter_type='global' AND version_tag='last' AND appid IN ($1, 'ALL')"
-	args := []any{project}
-	if appidFilter != "" {
-		if strings.EqualFold(appidFilter, "ALL") {
-			appidFilter = "ALL"
+func (a API) parameterList(kind string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
+			return
 		}
-		args = append(args, appidFilter)
-		where += fmt.Sprintf(" AND appid=$%d", len(args))
-	}
-	if q != "" {
-		args = append(args, "%"+q+"%")
-		where += fmt.Sprintf(" AND (key_name ILIKE $%d OR description ILIKE $%d)", len(args), len(args))
-	}
-	rows, err := db.QueryContext(r.Context(), `SELECT id, coalesce(appid,''), key_name, coalesce(key_value,''), coalesce(encrypt_tag,''),
- coalesce(description,''), coalesce(last_updated_by,''), coalesce(last_updated_time, created_time, now())
- FROM delivery_parameter_versions `+where+` ORDER BY appid, key_name, id LIMIT `+paramListFetch, args...)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	items := make([]GlobalParamView, 0)
-	for rows.Next() {
-		var it GlobalParamView
-		var rawVal, encTag string
-		if err := rows.Scan(&it.ID, &it.AppID, &it.Key, &rawVal, &encTag, &it.Description, &it.UpdatedBy, &it.UpdatedAt); err != nil {
+		project := r.PathValue("environment")
+		db, cleanup, ok := a.openEnv(w, r, project)
+		if !ok {
+			return
+		}
+		defer cleanup()
+
+		query := r.URL.Query()
+		owner := "appid"
+		if kind == scopeService {
+			owner = "mapping"
+		}
+		args := []any{project, kind}
+		where := " WHERE appid IN ($1,'ALL') AND parameter_type=$2 AND version_tag='last'"
+		if filter := strings.TrimSpace(query.Get(owner)); filter != "" {
+			if kind == scopeGlobal && strings.EqualFold(filter, "ALL") {
+				filter = "ALL"
+			}
+			where += " AND " + owner + "=$3"
+			args = append(args, filter)
+		}
+		if q := strings.TrimSpace(query.Get("q")); q != "" {
+			args = append(args, "%"+q+"%")
+			match := fmt.Sprintf(" ILIKE $%d", len(args))
+			where += " AND (key_name" + match + " OR description" + match
+			if kind == scopeService {
+				where += " OR mapping" + match
+			}
+			where += ")"
+		}
+		rows, err := db.QueryContext(r.Context(), `SELECT id,appid,coalesce(mapping,''),key_name,
+ coalesce(key_value,''),coalesce(encrypt_tag,''),coalesce(description,''),coalesce(last_updated_by,''),coalesce(last_updated_time,created_time,now())
+ FROM delivery_parameter_versions`+where+" ORDER BY "+owner+", key_name, id LIMIT "+paramListFetch, args...)
+		if err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
-		it.Sensitive = wire.ParameterValueSensitive(rawVal, encTag)
-		it.HasValue = rawVal != ""
-		if !it.Sensitive {
-			it.Value = rawVal
+		defer rows.Close()
+		items := make([]DeliveryParamView, 0)
+		for rows.Next() {
+			var it DeliveryParamView
+			var tag string
+			if err := rows.Scan(&it.ID, &it.AppID, &it.Mapping, &it.Key, &it.Value, &tag, &it.Description, &it.UpdatedBy, &it.UpdatedAt); err != nil {
+				httpx.InternalError(w, err)
+				return
+			}
+			it.Sensitive = wire.ParameterValueSensitive(it.Value, tag)
+			items = append(items, it.redacted())
 		}
-		items = append(items, it)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	items, truncated := capParamList(items)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "truncated": truncated})
-}
-
-func (a API) handleDeleteGlobal(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	project := r.PathValue("environment")
-	id := strings.TrimSpace(r.PathValue("id"))
-	db, cleanup, ok := a.openEnv(w, r, project)
-	if !ok {
-		return
-	}
-	defer cleanup()
-	var appID, key, rawVal, encTag string
-	err := db.QueryRowContext(r.Context(), `DELETE FROM delivery_parameter_versions
- WHERE id=$1 AND parameter_type='global' AND version_tag='last'
- RETURNING coalesce(appid,''), key_name, coalesce(key_value,''), coalesce(encrypt_tag,'')`, id).Scan(&appID, &key, &rawVal, &encTag)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "环境参数不存在")
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	sens := wire.ParameterValueSensitive(rawVal, encTag)
-	a.recordEvent(r.Context(), project, actor, "delivery.param.global.delete", appID+"/"+key, map[string]any{"id": id}, ParamHistoryItem{
-		Category: "global", Scope: appID, ParamKey: key,
-		Action: "delete", OldValue: rawVal, Sensitive: sens,
-	})
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
-}
-
-func (a API) handleRevealGlobal(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "admin")
-	if !ok {
-		return
-	}
-	project := r.PathValue("environment")
-	id := strings.TrimSpace(r.PathValue("id"))
-	var req RevealParamRequest
-	if r.Body != nil && r.ContentLength != 0 {
-		_ = httpx.DecodeLimit(w, r, &req, 64<<10)
-	}
-	db, cleanup, ok := a.openEnv(w, r, project)
-	if !ok {
-		return
-	}
-	defer cleanup()
-	var appID, key, rawVal, encTag string
-	err := db.QueryRowContext(r.Context(), `SELECT coalesce(appid,''), key_name, coalesce(key_value,''), coalesce(encrypt_tag,'')
- FROM delivery_parameter_versions WHERE id=$1 AND parameter_type='global' AND version_tag='last'`, id).Scan(&appID, &key, &rawVal, &encTag)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "环境参数不存在")
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	plain, err := a.openValue(SecretOwner(scopeGlobal, appID, "", key), rawVal, encTag)
-	if err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "无法读取环境参数明文"))
-		return
-	}
-	a.recordEvent(r.Context(), project, actor, "delivery.param.reveal", appID+"/"+key, map[string]any{"category": "global", "id": id, "reason": strings.TrimSpace(req.Reason)})
-	httpx.WriteJSON(w, http.StatusOK, RevealParamResponse{ID: id, Key: key, Value: plain})
-}
-
-func (a API) handleListService(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	project := r.PathValue("environment")
-	db, cleanup, ok := a.openEnv(w, r, project)
-	if !ok {
-		return
-	}
-	defer cleanup()
-
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	mapping := strings.TrimSpace(r.URL.Query().Get("mapping"))
-	where := "WHERE parameter_type='service' AND version_tag='last'"
-	var args []any
-	if mapping != "" {
-		args = append(args, mapping)
-		where += fmt.Sprintf(" AND mapping=$%d", len(args))
-	}
-	if q != "" {
-		args = append(args, "%"+q+"%")
-		where += fmt.Sprintf(" AND (key_name ILIKE $%d OR mapping ILIKE $%d OR description ILIKE $%d)", len(args), len(args), len(args))
-	}
-	rows, err := db.QueryContext(r.Context(), `SELECT id, coalesce(appid,''), coalesce(mapping,''), key_name, coalesce(key_value,''), coalesce(encrypt_tag,''),
- coalesce(description,''), coalesce(last_updated_by,''), coalesce(last_updated_time, created_time, now())
- FROM delivery_parameter_versions `+where+` ORDER BY mapping, key_name, id LIMIT `+paramListFetch, args...)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	items := make([]ServiceParamView, 0)
-	for rows.Next() {
-		var it ServiceParamView
-		var rawVal, encTag string
-		if err := rows.Scan(&it.ID, &it.AppID, &it.Mapping, &it.Key, &rawVal, &encTag, &it.Description, &it.UpdatedBy, &it.UpdatedAt); err != nil {
+		if err := rows.Err(); err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
-		it.Sensitive = wire.ParameterValueSensitive(rawVal, encTag)
-		it.HasValue = rawVal != ""
-		if !it.Sensitive {
-			it.Value = rawVal
+		truncated := len(items) > paramListMax
+		if truncated {
+			items = items[:paramListMax]
 		}
-		items = append(items, it)
+		httpx.WriteJSON(w, http.StatusOK, DeliveryParamPage{Items: items, Total: len(items), Truncated: truncated})
 	}
-	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	items, truncated := capParamList(items)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "truncated": truncated})
 }
 
-func (a API) handleDeleteService(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	project := r.PathValue("environment")
-	id := strings.TrimSpace(r.PathValue("id"))
-	db, cleanup, ok := a.openEnv(w, r, project)
-	if !ok {
-		return
-	}
-	defer cleanup()
-	var appID, mapping, key, rawVal, encTag string
-	err := db.QueryRowContext(r.Context(), `DELETE FROM delivery_parameter_versions
- WHERE id=$1 AND parameter_type='service' AND version_tag='last'
- RETURNING coalesce(appid,''), coalesce(mapping,''), key_name, coalesce(key_value,''), coalesce(encrypt_tag,'')`, id).Scan(&appID, &mapping, &key, &rawVal, &encTag)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "服务参数不存在")
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	sens := wire.ParameterValueSensitive(rawVal, encTag)
-	a.recordEvent(r.Context(), project, actor, "delivery.param.service.delete", mapping+"/"+key, map[string]any{"id": id}, ParamHistoryItem{
-		Category: "service", Scope: appID, ServiceName: mapping, ParamKey: key,
-		Action: "delete", OldValue: rawVal, Sensitive: sens,
-	})
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
-}
+// parameterByID handles only the registered delete and reveal endpoints.
+func (a API) parameterByID(kind, label string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		reveal := r.Method != http.MethodDelete
+		role := "operator"
+		if reveal {
+			role = "admin"
+		}
+		actor, ok := a.ProjectAuth(w, r, role)
+		if !ok {
+			return
+		}
+		var req RevealParamRequest
+		if reveal && r.Body != nil && r.ContentLength != 0 && !httpx.DecodeLimit(w, r, &req, 64<<10) {
+			return
+		}
+		project := r.PathValue("environment")
+		id := strings.TrimSpace(r.PathValue("id"))
+		db, cleanup, ok := a.openEnv(w, r, project)
+		if !ok {
+			return
+		}
+		defer cleanup()
 
-func (a API) handleRevealService(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "admin")
-	if !ok {
-		return
+		const columns = `appid,coalesce(mapping,''),key_name,coalesce(key_value,''),coalesce(encrypt_tag,'')`
+		const from = ` FROM delivery_parameter_versions WHERE id=$1 AND parameter_type=$2 AND version_tag='last' AND appid IN ($3,'ALL')`
+		stmt := "DELETE" + from + " RETURNING " + columns
+		if reveal {
+			stmt = "SELECT " + columns + from
+		}
+		var p parameterEdit
+		var tag string
+		err := db.QueryRowContext(r.Context(), stmt, id, kind, project).Scan(&p.appID, &p.mapping, &p.key, &p.value, &tag)
+		if errors.Is(err, sql.ErrNoRows) {
+			httpx.Fail(w, http.StatusNotFound, label+"不存在")
+			return
+		}
+		if err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		if reveal {
+			plain, err := a.openValue(SecretOwner(kind, p.appID, p.mapping, p.key), p.value, tag)
+			if err != nil {
+				httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "无法读取"+label+"明文"))
+				return
+			}
+			a.recordEvent(r.Context(), project, actor, "delivery.param.reveal", p.owner(), map[string]any{"category": kind, "id": id, "reason": strings.TrimSpace(req.Reason)})
+			httpx.WriteJSON(w, http.StatusOK, RevealParamResponse{ID: id, Key: p.key, Value: plain})
+			return
+		}
+		a.recordEvent(r.Context(), project, actor, "delivery.param."+kind+".delete", p.owner(), map[string]any{"id": id}, ParamHistoryItem{
+			Category: kind, Scope: p.appID, ServiceName: p.mapping, ParamKey: p.key,
+			Action: "delete", OldValue: p.value, Sensitive: wire.ParameterValueSensitive(p.value, tag),
+		})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 	}
-	project := r.PathValue("environment")
-	id := strings.TrimSpace(r.PathValue("id"))
-	var req RevealParamRequest
-	if r.Body != nil && r.ContentLength != 0 {
-		_ = httpx.DecodeLimit(w, r, &req, 64<<10)
-	}
-	db, cleanup, ok := a.openEnv(w, r, project)
-	if !ok {
-		return
-	}
-	defer cleanup()
-	var mapping, key, rawVal, encTag string
-	err := db.QueryRowContext(r.Context(), `SELECT coalesce(mapping,''), key_name, coalesce(key_value,''), coalesce(encrypt_tag,'')
- FROM delivery_parameter_versions WHERE id=$1 AND parameter_type='service' AND version_tag='last'`, id).Scan(&mapping, &key, &rawVal, &encTag)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "服务参数不存在")
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	plain, err := a.openValue(SecretOwner(scopeService, "", mapping, key), rawVal, encTag)
-	if err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "无法读取服务参数明文"))
-		return
-	}
-	a.recordEvent(r.Context(), project, actor, "delivery.param.reveal", mapping+"/"+key, map[string]any{"category": "service", "id": id, "reason": strings.TrimSpace(req.Reason)})
-	httpx.WriteJSON(w, http.StatusOK, RevealParamResponse{ID: id, Key: key, Value: plain})
 }
 
 func (a API) handleListHistory(w http.ResponseWriter, r *http.Request) {
@@ -526,23 +351,18 @@ func (a API) handleListHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	project := r.PathValue("environment")
-	category := strings.TrimSpace(r.URL.Query().Get("category"))
-	key := strings.TrimSpace(r.URL.Query().Get("key"))
-	svc := strings.TrimSpace(r.URL.Query().Get("serviceName"))
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	pg, ok := httpx.ReadCursorParams(w, r, 50, 200)
 	if !ok {
 		return
 	}
-	cursorToken := pg.Before
-	if cursorToken == "" {
-		cursorToken = strings.TrimSpace(r.URL.Query().Get("cursor"))
-	}
-
+	filters := r.URL.Query()
+	category, key, svc := strings.TrimSpace(filters.Get("category")), strings.TrimSpace(filters.Get("key")), strings.TrimSpace(filters.Get("serviceName"))
 	type histCursor struct {
-		At time.Time `json:"at"`
-		ID string    `json:"id"`
+		At    time.Time `json:"at"`
+		ID    string    `json:"id"`
+		Scope [5]string `json:"scope"`
 	}
+	scope := [5]string{project, category, key, svc, pg.Query}
 	where := "WHERE environment_id=$1"
 	args := []any{project}
 	if category != "" {
@@ -557,16 +377,18 @@ func (a API) handleListHistory(w http.ResponseWriter, r *http.Request) {
 		args = append(args, svc)
 		where += fmt.Sprintf(" AND service_name=$%d", len(args))
 	}
-	if q != "" {
-		args = append(args, "%"+q+"%")
-		where += fmt.Sprintf(" AND (param_key ILIKE $%d OR service_name ILIKE $%d OR actor_name ILIKE $%d)", len(args), len(args), len(args))
+	if pg.Query != "" {
+		args = append(args, "%"+pg.Query+"%")
+		where += fmt.Sprintf(" AND (param_key ILIKE $%[1]d OR service_name ILIKE $%[1]d OR actor_name ILIKE $%[1]d)", len(args))
 	}
-	if cursorToken != "" {
+	if pg.Before != "" {
 		var cur histCursor
-		if err := httpx.DecodeCursor(cursorToken, &cur); err == nil && !cur.At.IsZero() && cur.ID != "" {
-			args = append(args, cur.At, cur.ID)
-			where += fmt.Sprintf(" AND (created_at, id) < ($%d, $%d)", len(args)-1, len(args))
+		if len(pg.Before) > 32768 || httpx.DecodeCursor(pg.Before, &cur) != nil || cur.At.IsZero() || cur.ID == "" || strings.ContainsRune(cur.ID, 0) || cur.Scope != scope || httpx.EncodeCursor(cur) != pg.Before {
+			httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "参数历史翻页游标无效，请重新查询", map[string]any{"field": "before"})
+			return
 		}
+		args = append(args, cur.At, cur.ID)
+		where += fmt.Sprintf(" AND (created_at, id) < ($%d, $%d)", len(args)-1, len(args))
 	}
 	args = append(args, pg.Limit+1)
 	rows, err := a.ControlDB.QueryContext(r.Context(), `SELECT id, environment_id, category, scope, service_name, param_key, action,
@@ -585,14 +407,7 @@ func (a API) handleListHistory(w http.ResponseWriter, r *http.Request) {
 			httpx.InternalError(w, err)
 			return
 		}
-		if it.Sensitive {
-			if it.OldValue != "" {
-				it.OldValue = redactedSecretLabel
-			}
-			if it.NewValue != "" {
-				it.NewValue = redactedSecretLabel
-			}
-		}
+		it.redact()
 		items = append(items, it)
 	}
 	if err := rows.Err(); err != nil {
@@ -603,9 +418,9 @@ func (a API) handleListHistory(w http.ResponseWriter, r *http.Request) {
 	if len(items) > pg.Limit {
 		items = items[:pg.Limit]
 		last := items[len(items)-1]
-		next = httpx.EncodeCursor(histCursor{At: last.CreatedAt, ID: last.ID})
+		next = httpx.EncodeCursor(histCursor{At: last.CreatedAt, ID: last.ID, Scope: scope})
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next": next, "total": len(items)})
+	httpx.WriteJSON(w, http.StatusOK, ParamHistoryPage{Items: items, NextCursor: next})
 }
 
 func init() {

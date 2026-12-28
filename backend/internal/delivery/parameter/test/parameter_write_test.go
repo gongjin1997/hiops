@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/testkit/sampleproduct"
@@ -212,6 +213,57 @@ func TestParameterWriteWaitPostgres(t *testing.T) {
  WHERE parameter_type=$1 AND (key_name='NEW' OR (key_name='CHANGED' AND (encrypt_tag<>'1' OR key_value<>'opaque')))`, category).Scan(&n); err != nil || n != 0 {
 				t.Fatalf("stale preview changed rows=%d err=%v", n, err)
 			}
+		})
+	}
+}
+
+func TestParameterScopeEndpointsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	for _, kind := range []string{"global", "services"} {
+		t.Run(kind, func(t *testing.T) {
+			base := strings.TrimSuffix(importPath(h.EnvID, kind), "/import")
+			filter, service, category := "appid=all", "", "global"
+			row := paramRow(kind, "SCOPE_CHECK", "private-marker", true)
+			row["appid"] = "ALL"
+			if kind == "services" {
+				filter, service, category = "mapping=sample-api", "sample-api", "service"
+			}
+			var saved parameter.DeliveryParamView
+			h.API("POST", base, row, 201, &saved)
+			var page parameter.DeliveryParamPage
+			h.API("GET", base+"?q=SCOPE_CHECK&"+filter, nil, 200, &page)
+			if page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != saved.ID || page.Items[0].Mapping != service || !page.Items[0].Sensitive || !page.Items[0].HasValue || page.Items[0].Value != "" {
+				t.Fatal("list should return the redacted item in its own scope")
+			}
+			path := base + "/" + saved.ID
+			resp := h.DoRaw("POST", path+"/reveal", map[string]int{"reason": 1}, nil)
+			raw, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil || resp.StatusCode != 400 || !json.Valid(raw) || bytes.Contains(raw, []byte("private-marker")) {
+				t.Fatal("invalid input must produce a single error response")
+			}
+			var events int
+			if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='delivery.param.reveal' AND outcome='success'`, h.EnvID).Scan(&events); err != nil || events != 0 {
+				t.Fatalf("invalid reveal recorded as successful: %d %v", events, err)
+			}
+			h.API("DELETE", path, nil, 200, nil)
+			h.API("DELETE", path, nil, 404, nil)
+			history := strings.TrimSuffix(base, kind) + "history?key=SCOPE_CHECK&category=" + category + "&limit=1"
+			var first, second parameter.ParamHistoryPage
+			h.API("GET", history, nil, 200, &first)
+			if len(first.Items) != 1 || first.NextCursor == "" {
+				t.Fatal("missing deletion page or cursor")
+			}
+			item := first.Items[0]
+			if item.Scope != "ALL" || item.ServiceName != service || item.Action != "delete" || !item.Sensitive || item.OldValue == "" || strings.Contains(item.OldValue, "private-marker") {
+				t.Fatal("wrong scope or unredacted deletion history")
+			}
+			h.API("GET", history+"&before="+first.NextCursor, nil, 200, &second)
+			if len(second.Items) != 1 || second.Items[0].ID == item.ID || second.Items[0].Action == "delete" || second.NextCursor != "" {
+				t.Fatal("second page must contain the original write exactly once")
+			}
+			h.API("GET", history+"&q=changed&before="+first.NextCursor, nil, 400, nil)
+			h.API("GET", history+"&before=bad", nil, 400, nil)
 		})
 	}
 }
