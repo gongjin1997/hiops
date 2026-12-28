@@ -53,11 +53,11 @@ func TestCallHistoryPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const fixture = `INSERT INTO gateway_calls(id,rule_id,method,request_path,status,outcome,response_info,created_at,elapsed_ms)
- SELECT 'id-'||i,'orders','GET','/orders/'||i,200,'success','HTTP 200','2026-12-01T10:00:00.000001Z',0
+	const fixture = `INSERT INTO gateway_calls(id,rule_id,method,request_path,status,outcome,response_info,ended_at,created_at,elapsed_ms)
+ SELECT 'id-'||i,'orders','GET','/orders/'||i,200,'success','HTTP 200','2026-12-01T10:00:00.000001Z','2026-12-01T10:00:00.000001Z',0
  FROM generate_series(1,4) i;
- INSERT INTO gateway_calls(id,rule_id,caller_id,request_path,status,outcome,response_info,created_at)
- VALUES ('z','orders','older','https://example.invalid/orders/5?token=private#note',429,'fail','{"password":"private"}','2026-12-01T10:00:00Z')`
+ INSERT INTO gateway_calls(id,rule_id,caller_id,request_path,status,outcome,response_info,ended_at,created_at)
+ VALUES ('z','orders','older','https://example.invalid/orders/5?token=private#note',429,'fail','{"password":"private"}','2026-12-01T10:00:00Z','2026-12-01T10:00:00Z')`
 	if _, err = env.Exec(fixture); err != nil {
 		t.Fatal(err)
 	}
@@ -355,12 +355,12 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
 		t.Fatal(err)
 	}
 	// Seed calls inside 2025-02-01 +08:00 (2025-01-31T16:00:00Z .. 2025-02-01T15:59:59Z) plus one before the window and sensitive migrated rows.
-	if _, err := mainDB.Exec(`INSERT INTO gateway_calls(id,rule_id,caller_id,method,request_path,status,outcome,response_info,created_at,elapsed_ms) VALUES
- ('c-out','orders','u1','GET','/v1/old',200,'success','HTTP 200','2025-01-31T15:59:59Z',5),
- ('c-1','orders','u1','GET','https://user:secret@example.invalid/v1/orders/1?token=qsec#frag',200,'success','HTTP 200','2025-01-31T16:00:00Z',10),
- ('c-2','orders','u1','GET','/v1/tokens/hiops_pat_leak123',500,'fail','{"token":"resp-secret"}','2025-01-31T16:00:01Z',20),
- ('c-3','orders','u1','GET','/v1/tokens/hiops_pat_leak456',403,'denied','raw stack password=resp-pw','2025-01-31T16:00:01Z',30),
- ('c-4','orders','u1','GET','/v1/auth/password=path-secret',200,'success','HTTP 200','2025-01-31T16:00:02Z',0)`); err != nil {
+	if _, err := mainDB.Exec(`INSERT INTO gateway_calls(id,rule_id,caller_id,method,request_path,status,outcome,response_info,ended_at,created_at,elapsed_ms) VALUES
+ ('c-out','orders','u1','GET','/v1/old',200,'success','HTTP 200','2025-01-31T15:59:59Z','2025-01-31T15:59:59Z',5),
+ ('c-1','orders','u1','GET','https://user:secret@example.invalid/v1/orders/1?token=qsec#frag',200,'success','HTTP 200','2025-01-31T16:00:00Z','2025-01-31T16:00:00Z',10),
+ ('c-2','orders','u1','GET','/v1/tokens/hiops_pat_leak123',500,'fail','{"token":"resp-secret"}','2025-01-31T16:00:01Z','2025-01-31T16:00:01Z',20),
+ ('c-3','orders','u1','GET','/v1/tokens/hiops_pat_leak456',403,'denied','raw stack password=resp-pw','2025-01-31T16:00:01Z','2025-01-31T16:00:01Z',30),
+ ('c-4','orders','u1','GET','/v1/auth/password=path-secret',200,'success','HTTP 200','2025-01-31T16:00:02Z','2025-01-31T16:00:02Z',0)`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -410,8 +410,8 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
 		t.Fatalf("unexpected page 1: %+v err=%v", p1, err)
 	}
 	// Insert newer head inside the same window between page 1 and page 2.
-	if _, err := mainDB.Exec(`INSERT INTO gateway_calls(id,rule_id,caller_id,method,request_path,status,outcome,response_info,created_at)
- VALUES ('c-head','orders','u1','GET','/v1/new',200,'success','HTTP 200','2025-01-31T16:00:05Z')`); err != nil {
+	if _, err := mainDB.Exec(`INSERT INTO gateway_calls(id,rule_id,caller_id,method,request_path,status,outcome,response_info,ended_at,created_at)
+ VALUES ('c-head','orders','u1','GET','/v1/new',200,'success','HTTP 200','2025-01-31T16:00:05Z','2025-01-31T16:00:05Z')`); err != nil {
 		t.Fatal(err)
 	}
 	// Resume with equivalent UTC timestamps and next cursor.

@@ -4,10 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/json"
 	"fmt"
-	"strings"
-	"unicode"
 )
 
 type Parameter struct {
@@ -16,30 +13,6 @@ type Parameter struct {
 	Value    string `json:"value,omitempty" label:"静态取值" desc:"只用于静态附加，保留空串和空白"`
 	TargetIn string `json:"targetIn" label:"目标位置" desc:"写入上游请求的位置" required:"true" enum:"query,header,body"`
 	Target   string `json:"target" label:"目标参数名" desc:"写入上游请求的键名" required:"true"`
-}
-
-func val(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
-}
-
-type RequestData struct {
-	DataID       string              `json:"dataId"`
-	Status       *string             `json:"status,omitempty"`
-	APIID        *string             `json:"apiId,omitempty"`
-	Headers      *map[string]*string `json:"headers,omitempty"`
-	NewHeaders   *[]any              `json:"newHeaders,omitempty"`
-	NewParas     *[]any              `json:"newParas,omitempty"`
-	BodyContent  *string             `json:"bodyContent,omitempty"`
-	IsRouter     *bool               `json:"isRouter,omitempty"`
-	Info         *string             `json:"info,omitempty"`
-	CreateDate   *string             `json:"createDate,omitempty"`
-	Method       *string             `json:"method,omitempty"`
-	ResponseTime *int64              `json:"responseTime,omitempty"`
-	URL          *string             `json:"url,omitempty"`
-	BodyType     *string             `json:"bodyType,omitempty"`
 }
 
 type database interface {
@@ -51,37 +24,6 @@ type Store struct{ db database }
 
 // WithTx lets callers commit unified gateway mutations inside an existing transaction.
 func WithTx(tx *sql.Tx) *Store { return &Store{db: tx} }
-
-// SaveRequestData persists a request preview record into the unified gateway_calls table.
-func (s *Store) SaveRequestData(ctx context.Context, row RequestData) (string, error) {
-	if !hasText(row.DataID) {
-		row.DataID = uuid()
-	}
-	payload, err := json.Marshal(row)
-	if err != nil {
-		return "", err
-	}
-	isRouter := row.IsRouter != nil && *row.IsRouter
-	_, err = s.db.ExecContext(ctx, `
-INSERT INTO gateway_calls (
- id, rule_id, method, request_path, elapsed_ms, outcome, response_info,
- is_router, has_preview, preview_date, preview_payload
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, $9, $10::jsonb)
-ON CONFLICT (id) DO UPDATE SET
- rule_id = CASE WHEN EXCLUDED.rule_id <> '' THEN EXCLUDED.rule_id ELSE gateway_calls.rule_id END,
- method = CASE WHEN EXCLUDED.method <> '' THEN EXCLUDED.method ELSE gateway_calls.method END,
- request_path = CASE WHEN EXCLUDED.request_path <> '' THEN EXCLUDED.request_path ELSE gateway_calls.request_path END,
- elapsed_ms = COALESCE(EXCLUDED.elapsed_ms, gateway_calls.elapsed_ms),
- outcome = CASE WHEN EXCLUDED.outcome <> '' THEN EXCLUDED.outcome ELSE gateway_calls.outcome END,
- response_info = COALESCE(EXCLUDED.response_info, gateway_calls.response_info),
- is_router = gateway_calls.is_router OR EXCLUDED.is_router,
- has_preview = true,
- preview_date = EXCLUDED.preview_date,
- preview_payload = EXCLUDED.preview_payload`,
-		row.DataID, val(row.APIID), val(row.Method), val(row.URL), row.ResponseTime, val(row.Status), row.Info,
-		isRouter, row.CreateDate, payload)
-	return row.DataID, err
-}
 
 // ReserveRateLimitTx enforces per-minute, per-hour, and per-day quotas in the unified
 // gateway_rate_counters table. It reports whether a quota is exceeded.
@@ -118,12 +60,6 @@ RETURNING hits`, ruleID, callerKey, period.unit, period.seconds).Scan(&count)
 		}
 	}
 	return false, nil
-}
-
-func hasText(s string) bool {
-	return strings.ContainsFunc(s, func(c rune) bool {
-		return c == '\u00a0' || c == '\u2007' || c == '\u202f' || !(unicode.Is(unicode.Z, c) || c >= '\t' && c <= '\r' || c >= 0x1c && c <= 0x1f)
-	})
 }
 
 func uuid() string {

@@ -70,18 +70,18 @@ func TestGatewayRuleMonitorPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Intentionally inconsistent monitor_day, a month boundary in Shanghai,
+	// Exercise a month boundary in Shanghai
 	// and a response delivered by the proxy whose HTTP status is still an error.
-	if _, err = main.Exec(`INSERT INTO gateway_calls(id,rule_id,created_at,has_monitor,monitor_day,status,outcome,elapsed_ms)
- SELECT 'old-'||i,'orders','2024-12-01 00:00Z',true,'20990101',200,'success',50 FROM generate_series(1,10001)i;
- INSERT INTO gateway_calls(id,rule_id,created_at,has_monitor,monitor_day,status,outcome,elapsed_ms) VALUES
- ('a','orders','2025-01-31 15:59:59.999999Z',true,'20010101',200,'success',0),
- ('b','orders','2025-01-31 16:00:00Z',true,'20010101',503,'success',20),
- ('c','orders','2025-01-31 16:00:01Z',true,'20010101',429,'fail',NULL),
- ('d','orders','2025-01-31 16:00:02Z',false,NULL,NULL,'',NULL),
- ('e','orders','2025-01-31 16:00:03Z',true,'20010101',NULL,'denied',10),
- ('f','orders','2025-01-31 16:00:03.000001Z',true,'20010101',302,'success',200),
- ('other-rule','router','2025-01-31 16:00:02Z',true,'20010101',200,'success',1000)`); err != nil {
+	if _, err = main.Exec(`INSERT INTO gateway_calls(id,rule_id,created_at,ended_at,status,outcome,elapsed_ms)
+ SELECT 'old-'||i,'orders','2024-12-01 00:00Z','2024-12-01 00:00Z',200,'success',50 FROM generate_series(1,10001)i;
+ INSERT INTO gateway_calls(id,rule_id,created_at,ended_at,status,outcome,elapsed_ms) VALUES
+ ('a','orders','2025-01-31 15:59:59.999999Z','2025-01-31 15:59:59.999999Z',200,'success',0),
+ ('b','orders','2025-01-31 16:00:00Z','2025-01-31 16:00:00Z',503,'success',20),
+ ('c','orders','2025-01-31 16:00:01Z','2025-01-31 16:00:01Z',429,'fail',NULL),
+ ('d','orders','2025-01-31 16:00:02Z',NULL,NULL,'',NULL),
+ ('e','orders','2025-01-31 16:00:03Z',NULL,NULL,'denied',10),
+ ('f','orders','2025-01-31 16:00:03.000001Z','2025-01-31 16:00:03.000001Z',302,'success',200),
+ ('other-rule','router','2025-01-31 16:00:02Z','2025-01-31 16:00:02Z',200,'success',1000)`); err != nil {
 		t.Fatal(err)
 	}
 	zone := func(z string) {
@@ -187,8 +187,8 @@ func TestGatewayRuleMonitorPostgres(t *testing.T) {
 	if len(first.Items) != 500 || first.Next == "" || first.Total != all.CallCount {
 		t.Fatal("first page differs from statistics")
 	}
-	if _, err = main.Exec(`INSERT INTO gateway_calls(id,rule_id,created_at,has_monitor,monitor_day,status,outcome)
- VALUES ('today','orders',now(),true,'20000101',200,'success')`); err != nil {
+	if _, err = main.Exec(`INSERT INTO gateway_calls(id,rule_id,created_at,ended_at,status,outcome)
+ VALUES ('today','orders',now(),now(),200,'success')`); err != nil {
 		t.Fatal(err)
 	}
 	var seen []string

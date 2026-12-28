@@ -88,20 +88,11 @@ CREATE TABLE gateway_calls (
  limit_unit text,
  configured_limit bigint,
  observed_limit bigint,
- is_router boolean NOT NULL DEFAULT false,
- has_receipt boolean NOT NULL DEFAULT false,
- has_monitor boolean NOT NULL DEFAULT false,
- has_preview boolean NOT NULL DEFAULT false,
- monitor_day text,
- preview_date text,
- preview_payload jsonb,
- created_at timestamptz NOT NULL DEFAULT now(),
+ created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
  ended_at timestamptz,
- CHECK (NOT has_receipt OR (ended_at IS NULL) = (status IS NULL)),
+ CHECK ((ended_at IS NULL) = (status IS NULL)),
  CHECK ((limit_unit IS NULL AND configured_limit IS NULL AND observed_limit IS NULL) OR (limit_unit IN ('MINUTES','HOURS','DAYS') AND configured_limit IS NOT NULL AND observed_limit IS NOT NULL))
 );
 CREATE INDEX ON gateway_calls (caller_id, created_at DESC);
-CREATE INDEX ON gateway_calls (rule_id, monitor_day DESC NULLS LAST, id) WHERE has_monitor;
-CREATE INDEX ON gateway_calls (rule_id, preview_date DESC NULLS LAST, id) WHERE has_preview;
 CREATE INDEX ON gateway_calls (created_at DESC, id DESC);
 CREATE INDEX ON gateway_calls (rule_id, created_at DESC, id DESC);

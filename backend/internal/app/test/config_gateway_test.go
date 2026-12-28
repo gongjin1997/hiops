@@ -787,20 +787,16 @@ func TestGatewayRulesAndQuota(t *testing.T) {
 	if hits.Load() != 2 {
 		t.Fatal("redirect was followed")
 	}
-	var count int
-	e = envDB.QueryRow("SELECT count(*) FROM gateway_calls WHERE ended_at IS NOT NULL AND caller_id='initial-admin'").Scan(&count)
-	if e != nil || count != 2 {
-		t.Fatalf("calls=%d %v", count, e)
-	}
-	var details, samples, rules int
-	e = envDB.QueryRow("SELECT (SELECT count(*) FROM gateway_calls WHERE has_preview),(SELECT count(*) FROM gateway_calls WHERE has_monitor),(SELECT count(*) FROM gateway_rules WHERE rule_kind='api')").Scan(&details, &samples, &rules)
-	if e != nil || details != 2 || samples != 2 || rules != 2 {
-		t.Fatalf("unified gateway records details=%d samples=%d rules=%d err=%v", details, samples, rules, e)
-	}
-	var successDay string
-	e = envDB.QueryRow("SELECT monitor_day FROM gateway_calls WHERE has_monitor AND rule_id=$1 AND outcome='success'", id).Scan(&successDay)
-	if e != nil || len(successDay) != 8 {
-		t.Fatalf("missing day for real upstream dispatch: %q %v", successDay, e)
+	var count, completed, ok, failed, rules int
+	e = envDB.QueryRow(`SELECT count(*),
+ count(*) FILTER (WHERE caller_id='initial-admin' AND ended_at>=created_at
+  AND elapsed_ms=(extract(epoch FROM ended_at-created_at)*1000)::bigint),
+ count(*) FILTER (WHERE rule_id=$1 AND request_path='/health' AND status=200 AND upstream_status=200 AND outcome='success' AND response_info='HTTP 200'),
+ count(*) FILTER (WHERE request_path='/redirect' AND status=502 AND upstream_status=302 AND outcome='fail' AND response_info='HTTP 502'),
+ (SELECT count(*) FROM gateway_rules WHERE rule_kind='api')
+FROM gateway_calls`, id).Scan(&count, &completed, &ok, &failed, &rules)
+	if e != nil || count != 2 || completed != 2 || ok != 1 || failed != 1 || rules != 2 {
+		t.Fatalf("calls=%d completed=%d successful=%d failed=%d rules=%d err=%v", count, completed, ok, failed, rules, e)
 	}
 }
 
@@ -857,23 +853,23 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 
 	call := identityRequest(t, h, "GET", gatewayPath(blue)+"/invoke/"+blueRule.ID, nil, admin, 200, nil).Header().Get("X-Relay-Call")
 	var isolated bool
-	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.gateway_calls WHERE id=$1 AND environment_id=$2 AND rule_id=$3 AND status=200 AND ended_at IS NOT NULL AND has_preview AND has_monitor AND outcome='success')
+	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.gateway_calls WHERE id=$1 AND environment_id=$2 AND rule_id=$3 AND status=200 AND ended_at IS NOT NULL AND upstream_status=200 AND elapsed_ms>=0 AND outcome='success')
  AND NOT EXISTS(SELECT 1 FROM `+mainSchema+`.gateway_calls WHERE id=$1)
  AND NOT EXISTS(SELECT 1 FROM `+greenSchema+`.gateway_calls WHERE id=$1)
  AND EXISTS(SELECT 1 FROM audit_env_events WHERE environment_id=$2 AND action='gateway.rule' AND resource_id=$3)`,
 		call, blue, blueRule.ID).Scan(&isolated)
 	if err != nil || !isolated {
-		t.Fatalf("gateway call, preview, monitoring or central audit escaped its scope: %v", err)
+		t.Fatalf("gateway call or central audit escaped its scope: %v", err)
 	}
 
-	// A failed monitor write also rolls back the preview and the completion of the native call.
-	if _, err = db.Exec("ALTER TABLE " + blueSchema + ".gateway_calls ADD CONSTRAINT refuse_projection CHECK (NOT has_monitor) NOT VALID"); err != nil {
+	// If completion fails, the original in-flight record must stay intact.
+	if _, err = db.Exec("ALTER TABLE " + blueSchema + ".gateway_calls ADD CONSTRAINT refuse_completion CHECK (ended_at IS NULL) NOT VALID"); err != nil {
 		t.Fatal(err)
 	}
 	failed := identityRequest(t, h, "GET", gatewayPath(blue)+"/invoke/"+blueRule.ID, nil, admin, 500, nil).Header().Get("X-Relay-Call")
-	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.gateway_calls WHERE id=$1 AND environment_id=$2 AND ended_at IS NULL AND NOT has_preview AND NOT has_monitor)`, failed, blue).Scan(&isolated)
+	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.gateway_calls WHERE id=$1 AND environment_id=$2 AND ended_at IS NULL AND status IS NULL AND upstream_status IS NULL AND elapsed_ms IS NULL AND response_info IS NULL AND outcome='')`, failed, blue).Scan(&isolated)
 	if err != nil || !isolated {
-		t.Fatalf("gateway completion or preview was partly committed: %v", err)
+		t.Fatalf("gateway completion was partly committed: %v", err)
 	}
 	// An absent scoped table cannot leak the write to the installation namespace.
 	if _, err = db.Exec("ALTER TABLE " + blueSchema + ".gateway_rules RENAME TO missing_projection_fixture"); err != nil {

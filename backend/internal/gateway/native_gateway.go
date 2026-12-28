@@ -1418,7 +1418,11 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		callID = store.UID()
-		return WithTx(tx).beginRequestInfo(ctx, callID, p, envAppID, callerType, a.ID, rule.ID, rule.Name, r.Method, dest.EscapedPath(), time.Now())
+		_, err = tx.ExecContext(ctx, `
+INSERT INTO gateway_calls (id, environment_id, rule_id, rule_name, caller_type, caller_id, app_id, method, request_path)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+			callID, p, rule.ID, rule.Name, callerType, a.ID, envAppID, r.Method, dest.EscapedPath())
+		return err
 	})
 	if e != nil {
 		httpx.InternalError(w, e)
@@ -1448,7 +1452,7 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 	code, up, kind, result := s.callGateway(ctx, r.Method, dest.String(), callID, timeout, callHeaders, body)
 	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	e = s.finishGatewayCall(logCtx, p, rule.ID, callID, r.Method, dest.EscapedPath(), code, up, result != nil)
+	e = s.finishGatewayCall(logCtx, p, callID, code, up, result != nil)
 	w.Header().Set("X-Relay-Call", callID)
 	w.Header().Set(httpx.CanonicalCallIDHeader, callID)
 	if e != nil {
@@ -1466,7 +1470,7 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *NativeService) finishGatewayCall(ctx context.Context, environment, ruleID, callID, method, reqPath string, code, up int, delivered bool) error {
+func (s *NativeService) finishGatewayCall(ctx context.Context, environment, callID string, code, up int, delivered bool) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -1477,33 +1481,22 @@ func (s *NativeService) finishGatewayCall(ctx context.Context, environment, rule
 		if delivered && code >= 200 && code < 400 {
 			statusText = "success"
 		}
-		summary := "HTTP " + strconv.Itoa(code)
-		var ms int64
-		var at time.Time
-		if err := tx.QueryRowContext(ctx, `
+		res, err := tx.ExecContext(ctx, `
 UPDATE gateway_calls
-SET ended_at = now(),
+SET ended_at = statement_timestamp(),
     status = $2,
     upstream_status = NULLIF($3, 0),
-    elapsed_ms = greatest(0, extract(epoch from clock_timestamp() - created_at) * 1000)::bigint,
+    elapsed_ms = greatest(0, extract(epoch from statement_timestamp() - created_at) * 1000)::bigint,
     outcome = $4,
-    response_info = $5,
-    has_monitor = true,
-    monitor_day = to_char(now() AT TIME ZONE current_setting('TIMEZONE'), 'YYYYMMDD')
-WHERE id = $1
-RETURNING elapsed_ms, ended_at`, callID, code, up, statusText, summary).Scan(&ms, &at); err != nil {
+    response_info = $5
+WHERE id = $1 AND ended_at IS NULL`, callID, code, up, statusText, "HTTP "+strconv.Itoa(code))
+		if err != nil {
 			return err
 		}
-		at = at.Local()
-		created := at.Format("2006-01-02 15:04:05")
-		day := at.Format("20060102")
-		if _, err := tx.ExecContext(ctx, `UPDATE gateway_calls SET monitor_day=$2 WHERE id=$1`, callID, day); err != nil {
-			return err
+		n, err := res.RowsAffected()
+		if err == nil && n != 1 {
+			return sql.ErrNoRows
 		}
-		_, err := WithTx(tx).SaveRequestData(ctx, RequestData{
-			DataID: callID, APIID: &ruleID, Status: &statusText, CreateDate: &created,
-			Method: &method, URL: &reqPath, ResponseTime: &ms, Info: &summary,
-		})
 		return err
 	})
 	if err != nil {
