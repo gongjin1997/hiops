@@ -247,7 +247,7 @@ func verifySameRunReadback(t *testing.T, h *sampleproduct.ClusterHarness, envBas
 	}
 
 	var listResp struct {
-		Items []deployapi.StackRecord `json:"items"`
+		Items []deployapi.StackListItem `json:"items"`
 	}
 	h.API(http.MethodGet, envBase+"/deploy/stacks", nil, http.StatusOK, &listResp)
 	foundList := false
@@ -462,7 +462,7 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 		"parameters": []doc{
 			{"key": "TARGET_HOSTS", "type": "host", "required": true},
 			{"key": "RELEASE_VER", "type": "string", "defaultValue": "2.4.0", "required": true},
-			{"key": "FEATURE_ON", "type": "bool", "defaultBool": true},
+			{"key": "FEATURE_ON", "type": "bool", "defaultValue": "true"},
 		},
 		"steps": []doc{
 			{"key": "k-start", "name": "流程起点", "type": "startStep"},
