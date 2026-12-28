@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"hiops/internal/execution"
 	"hiops/internal/httpx"
 )
 
@@ -139,22 +140,13 @@ func decodeSourceJob(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return false
 }
 
-func checkJobFields(fe *httpx.FieldErrors, name string, hosts []string, user string, p OpsStepPolicy) {
+func checkJobFields(fe *httpx.FieldErrors, name string, hosts []string, user string, p execution.StepPolicy) {
 	validateOpsHosts(fe, hosts)
-	for _, h := range hosts {
-		if strings.ContainsAny(h, "\x00\r\n") {
-			fe.Add("hosts", "目标主机无效")
-			break
-		}
-	}
 	if strings.ContainsRune(name, 0) {
 		fe.Add("name", "作业名称无效")
 	}
 	if strings.ContainsRune(user, 0) {
 		fe.Add("executeUser", "执行账号无效")
 	}
-	if p.FailureTolerancePercent < 0 || p.FailureTolerancePercent > 100 || p.RetryCount < 0 || p.RetryIntervalSeconds < 0 || p.StartAfterSeconds < 0 ||
-		p.TimeoutSeconds < 0 || p.BatchSize < 0 || p.MaxConcurrency < 0 || p.OnFailure != "" && p.OnFailure != "fail" && p.OnFailure != "continue" {
-		fe.Add("policy", "请核对执行策略")
-	}
+	p.CheckFields(fe.Add)
 }

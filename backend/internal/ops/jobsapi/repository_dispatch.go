@@ -33,21 +33,21 @@ type OpsRepositoryFilePage struct {
 }
 
 type OpsRepositoryDispatchRequest struct {
-	Name                 string        `json:"name,omitempty" label:"作业名称"`
-	Hosts                []string      `json:"hosts" label:"目标主机" required:"true"`
-	Path                 string        `json:"path" label:"目标绝对路径" required:"true" writeOnly:"true"`
-	RepositoryFileID     string        `json:"repositoryFileId" label:"仓库文件编号" required:"true"`
-	RepositoryFileSHA256 string        `json:"repositoryFileSha256" label:"选取时的实际摘要" required:"true" pattern:"^[0-9a-f]{64}$"`
-	ExecuteUser          string        `json:"executeUser,omitempty" label:"目标文件属主"`
-	Group                string        `json:"group,omitempty" label:"目标属组"`
-	Mode                 int           `json:"mode,omitempty" label:"文件权限模式" minimum:"0" maximum:"511"`
-	Backup               bool          `json:"backup,omitempty" label:"覆盖前备份原文件" desc:"备份和目标文件在同一目录，文件名加 .backup- 和作业目标编号"`
-	Policy               OpsStepPolicy `json:"policy,omitempty" label:"执行策略"`
-	ConfirmEnvironment   string        `json:"confirmEnvironment,omitempty" label:"生产环境确认名称"`
+	Name                 string               `json:"name,omitempty" label:"作业名称"`
+	Hosts                []string             `json:"hosts" label:"目标主机" required:"true"`
+	Path                 string               `json:"path" label:"目标绝对路径" required:"true" writeOnly:"true"`
+	RepositoryFileID     string               `json:"repositoryFileId" label:"仓库文件编号" required:"true"`
+	RepositoryFileSHA256 string               `json:"repositoryFileSha256" label:"选取时的实际摘要" required:"true" pattern:"^[0-9a-f]{64}$"`
+	ExecuteUser          string               `json:"executeUser,omitempty" label:"目标文件属主"`
+	Group                string               `json:"group,omitempty" label:"目标属组"`
+	Mode                 int                  `json:"mode,omitempty" label:"文件权限模式" minimum:"0" maximum:"511"`
+	Backup               bool                 `json:"backup,omitempty" label:"覆盖前备份原文件" desc:"备份和目标文件在同一目录，文件名加 .backup- 和作业目标编号"`
+	Policy               execution.StepPolicy `json:"policy,omitempty" label:"执行策略"`
+	ConfirmEnvironment   string               `json:"confirmEnvironment,omitempty" label:"生产环境确认名称"`
 }
 
 func init() {
-	schemas := jobSchemas(OpsRepositoryDispatchRequest{})
+	schemas := map[string]any{}
 	openapi.ReflectSchema(OpsRepositoryFilePage{}, schemas)
 	// The template picker already publishes this same software projection.
 	delete(schemas, "DistributionFile")
@@ -58,7 +58,7 @@ func init() {
 				{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "default": httpx.DefaultPageSize, "minimum": 1, "maximum": httpx.MaxPageSize}},
 				{"name": "cursor", "in": "query", "description": "同主体、环境、应用和查询的上一页游标", "schema": map[string]any{"type": "string"}},
 			}},
-		"POST " + repositoryDispatchPath: {RequestSchema: "OpsRepositoryDispatchRequest", SuccessStatus: "202", ResponseSchema: "ExecutionRun",
+		"POST " + repositoryDispatchPath: {SuccessStatus: "202", ResponseSchema: "ExecutionRun",
 			QueryParameters: jobKeyHeader(), Description: "按仓库文件编号和 SHA-256 复核文本后受理，不接收内联内容。"},
 	}})
 }
@@ -209,5 +209,5 @@ func (s *Service) admitRepositoryFile(w http.ResponseWriter, r *http.Request, tx
 		name = "仓库文件分发"
 	}
 	s.acceptJob(w, ctx, tx, src, execution.StepSpec{Key: execution.StepRepositoryFile, Name: name, ExecutorType: "sendFile",
-		Input: input, Policy: req.Policy.toExecutionPolicy()}, "ops.file_dispatch.create", len(req.Hosts))
+		Input: input, Policy: req.Policy}, "ops.file_dispatch.create", len(req.Hosts))
 }

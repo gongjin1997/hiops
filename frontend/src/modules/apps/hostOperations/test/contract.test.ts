@@ -1,4 +1,4 @@
-import type { TemplateParam } from '@/api/schema'
+import type { StepPolicy, TemplateParam } from '@/api/schema'
 import { describe, expect, it } from 'vitest'
 import type { TemplateStep } from '../../api'
 import { remainingIssues } from '../../stepInputs'
@@ -90,14 +90,15 @@ describe('单次执行策略', () => {
       'steps[0].policy.timeoutSeconds',
     )
   })
-  it.each([{ retryCount: 1 }, { onFailure: 'continue' }, { failureTolerancePercent: 5 }])(
-    '拒绝自动重试和部分成功 %#',
-    (policy) => {
-      expect(hostIssues([{ ...step, policy }], [], registry)[0].field).toBe(
-        'steps[0].policy.retryCount',
-      )
-    },
-  )
+  it.each<StepPolicy>([
+    { retryCount: 1 },
+    { onFailure: 'continue' },
+    { failureTolerancePercent: 5 },
+  ])('拒绝自动重试和部分成功 %#', (policy) => {
+    expect(hostIssues([{ ...step, policy }], [], registry)[0].field).toBe(
+      'steps[0].policy.retryCount',
+    )
+  })
 })
 
 describe('文件行', () => {

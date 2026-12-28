@@ -28,27 +28,16 @@ type ExecutionCreateRequest struct {
 }
 
 type ExecutionCreateStep struct {
-	Key          string                    `json:"stepKey" label:"步骤键" required:"true" minLength:"1" desc:"同一运行内唯一"`
-	Name         string                    `json:"name,omitempty" label:"步骤名称"`
-	ExecutorType string                    `json:"executorType" label:"步骤执行器类型" required:"true" minLength:"1" desc:"须为已登记且允许直接提交的执行器"`
-	DependsOn    []string                  `json:"dependsOn,omitempty" label:"依赖步骤键"`
-	Input        json.RawMessage           `json:"input,omitempty" label:"步骤输入"`
-	Policy       ExecutionCreateStepPolicy `json:"policy,omitempty" label:"步骤策略"`
+	Key          string          `json:"stepKey" label:"步骤键" required:"true" minLength:"1" desc:"同一运行内唯一"`
+	Name         string          `json:"name,omitempty" label:"步骤名称"`
+	ExecutorType string          `json:"executorType" label:"步骤执行器类型" required:"true" minLength:"1" desc:"须为已登记且允许直接提交的执行器"`
+	DependsOn    []string        `json:"dependsOn,omitempty" label:"依赖步骤键"`
+	Input        json.RawMessage `json:"input,omitempty" label:"步骤输入"`
+	Policy       StepPolicy      `json:"policy,omitempty" label:"步骤策略"`
 }
 
-// Give the public creation schema a stable name independently of other
-// routes that reflect the kernel's StepPolicy.
-type ExecutionCreateStepPolicy StepPolicy
-
 func decodeExecution(w http.ResponseWriter, r *http.Request) (CreateRunRequest, string, bool) {
-	// Older clients send these three strings. Continue accepting and ignoring
-	// them, while rejecting unknown fields including all preparation flags.
-	var body struct {
-		ExecutionCreateRequest
-		EnvID     string `json:"envId"`
-		Actor     string `json:"actor"`
-		ActorType string `json:"actorType"`
-	}
+	var body ExecutionCreateRequest
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
 	if err != nil {
 		httpx.Fail(w, 400, "请求内容无效")
@@ -71,7 +60,7 @@ func decodeExecution(w http.ResponseWriter, r *http.Request) (CreateRunRequest, 
 	req := CreateRunRequest{Kind: body.Kind, Name: body.Name, ServiceName: body.ServiceName, SourceRef: body.SourceRef, ParentRunID: body.ParentRunID,
 		IdempotencyKey: body.IdempotencyKey, Policy: body.Policy, Inputs: body.Inputs, Steps: make([]StepSpec, len(body.Steps))}
 	for j, s := range body.Steps {
-		req.Steps[j] = StepSpec{Key: s.Key, Name: s.Name, ExecutorType: s.ExecutorType, DependsOn: s.DependsOn, Input: s.Input, Policy: StepPolicy(s.Policy)}
+		req.Steps[j] = StepSpec{Key: s.Key, Name: s.Name, ExecutorType: s.ExecutorType, DependsOn: s.DependsOn, Input: s.Input, Policy: s.Policy}
 	}
 	return req, body.ConfirmEnvironment, true
 }

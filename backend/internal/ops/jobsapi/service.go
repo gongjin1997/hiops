@@ -121,24 +121,21 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 }
 
 func validateOpsHosts(fe *httpx.FieldErrors, hosts []string) {
-	if len(hosts) == 0 {
-		fe.Add("hosts", "请至少选择一台目标主机")
-		return
-	}
 	valid := 0
-	hasBlank := false
-	for _, h := range hosts {
-		if strings.TrimSpace(h) == "" {
-			hasBlank = true
-		} else {
-			valid++
+	for _, host := range hosts {
+		if strings.TrimSpace(host) == "" {
+			continue
 		}
+		if strings.ContainsAny(host, "\x00\r\n") {
+			fe.Add("hosts", "目标主机无效")
+			return
+		}
+		valid++
 	}
-	if valid == 0 {
+	switch {
+	case valid == 0:
 		fe.Add("hosts", "请至少选择一台目标主机")
-		return
-	}
-	if hasBlank {
+	case valid != len(hosts):
 		fe.Add("hosts", "目标主机列表不能包含空白主机名")
 	}
 }
@@ -221,7 +218,7 @@ func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var fe httpx.FieldErrors
-	validateOpsHosts(&fe, req.Hosts)
+	checkJobFields(&fe, req.Name, req.Hosts, req.ExecuteUser, req.Policy)
 	if strings.TrimSpace(req.Path) == "" {
 		fe.Add("path", "请填写目标文件路径")
 	}
@@ -248,7 +245,7 @@ func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
 			Name:         name,
 			ExecutorType: "sendFile",
 			Input:        inp,
-			Policy:       req.Policy.toExecutionPolicy(),
+			Policy:       req.Policy,
 		},
 		executeUser: req.ExecuteUser, confirmEnvironment: req.ConfirmEnvironment,
 		action: "ops.file_dispatch.create",
@@ -277,8 +274,6 @@ func (s *Service) handleFileCollect(w http.ResponseWriter, r *http.Request) {
 	s.startCollection(w, r, actor, req)
 }
 
-// ExecutionAccountPage retains the unpaged items-only envelope. A pointer
-// distinguishes a real zero after filtering from an absent legacy total.
 type ExecutionAccountPage struct {
 	Items    []ExecutionAccountView `json:"items" required:"true" label:"执行账号记录"`
 	Total    int64                  `json:"total" required:"true" label:"筛选后的记录总数"`

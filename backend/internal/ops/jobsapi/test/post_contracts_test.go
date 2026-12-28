@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -131,7 +130,7 @@ func assertOpsPostDocContracts(t *testing.T, doc openapi.Document) {
 		t.Fatalf("CreateOpsAccountRequest required = %v, want [name username]", req)
 	}
 
-	// 2. FileDispatchRequest + OpsStepPolicy
+	// 2. FileDispatchRequest + StepPolicy
 	dispatchSchema, _ := doc.Components.Schemas["FileDispatchRequest"].(map[string]any)
 	dispatchProps, _ := dispatchSchema["properties"].(map[string]any)
 	if len(dispatchProps) != 10 {
@@ -175,17 +174,17 @@ func assertOpsPostDocContracts(t *testing.T, doc openapi.Document) {
 		t.Fatalf("FileDispatchRequest.backup = %#v, want boolean", backup)
 	}
 	policyProp, _ := dispatchProps["policy"].(map[string]any)
-	if ref, _ := policyProp["$ref"].(string); ref != "#/components/schemas/OpsStepPolicy" {
-		t.Fatalf("FileDispatchRequest.policy $ref = %q, want #/components/schemas/OpsStepPolicy", ref)
+	if ref, _ := policyProp["$ref"].(string); ref != "#/components/schemas/StepPolicy" {
+		t.Fatalf("FileDispatchRequest.policy $ref = %q, want #/components/schemas/StepPolicy", ref)
 	}
-	policySchema, _ := doc.Components.Schemas["OpsStepPolicy"].(map[string]any)
+	policySchema, _ := doc.Components.Schemas["StepPolicy"].(map[string]any)
 	policyProps, _ := policySchema["properties"].(map[string]any)
 	if len(policyProps) != 9 {
-		t.Fatalf("OpsStepPolicy expected 9 properties, got %d: %#v", len(policyProps), policyProps)
+		t.Fatalf("StepPolicy expected 9 properties, got %d: %#v", len(policyProps), policyProps)
 	}
 	onFailureProp, _ := policyProps["onFailure"].(map[string]any)
 	if enumVals := asStrings(onFailureProp["enum"]); !slices.Equal(enumVals, []string{"fail", "continue"}) {
-		t.Fatalf("OpsStepPolicy.onFailure enum = %v, want [fail continue]", enumVals)
+		t.Fatalf("StepPolicy.onFailure enum = %v, want [fail continue]", enumVals)
 	}
 
 	// 3. FileCollectRequest
@@ -230,23 +229,6 @@ func TestOpsPostRequestContractsOfflineOpenAPI(t *testing.T) {
 
 	assertOpsPostDocContracts(t, doc)
 
-	// Verify OpsStepPolicy stays 1:1 with execution.StepPolicy JSON tags and Go field types.
-	opsPolicyType := reflect.TypeOf(jobsapi.OpsStepPolicy{})
-	execPolicyType := reflect.TypeOf(execution.StepPolicy{})
-	if opsPolicyType.NumField() != execPolicyType.NumField() {
-		t.Fatalf("OpsStepPolicy field count %d != execution.StepPolicy %d", opsPolicyType.NumField(), execPolicyType.NumField())
-	}
-	for i := 0; i < execPolicyType.NumField(); i++ {
-		ef := execPolicyType.Field(i)
-		of, ok := opsPolicyType.FieldByName(ef.Name)
-		if !ok {
-			t.Fatalf("OpsStepPolicy missing field %s from execution.StepPolicy", ef.Name)
-		}
-		if of.Type != ef.Type || of.Tag.Get("json") != ef.Tag.Get("json") {
-			t.Fatalf("OpsStepPolicy.%s mismatch: got (%v, json=%q), want (%v, json=%q)", ef.Name, of.Type, of.Tag.Get("json"), ef.Type, ef.Tag.Get("json"))
-		}
-	}
-
 	if typos := openapi.CheckISS24Typos(doc); len(typos) > 0 {
 		t.Fatalf("ISS-24 typos found: %v", typos)
 	}
@@ -254,11 +236,11 @@ func TestOpsPostRequestContractsOfflineOpenAPI(t *testing.T) {
 	ts := openapi.GenerateTypeScript(doc)
 	for _, want := range []string{
 		"export interface CreateOpsAccountRequest {",
-		"export interface OpsStepPolicy {",
+		"export interface StepPolicy {",
 		"export interface FileDispatchRequest {",
 		"export interface FileCollectRequest {",
 		"/** @writeOnly */\n  secret?: string;",
-		"policy?: OpsStepPolicy;",
+		"policy?: StepPolicy;",
 	} {
 		if !strings.Contains(ts, want) {
 			t.Fatalf("generated TypeScript missing %q", want)

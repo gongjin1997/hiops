@@ -220,6 +220,7 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndReplayPostgres(t *testing.T) {
 		{"collect-null-hosts", collectURL, `{"hosts":null,"path":"/var/log/sample.log"}`, []string{"hosts"}},
 		{"collect-all-blank-hosts", collectURL, `{"hosts":["   "],"path":"/var/log/sample.log"}`, []string{"hosts"}},
 		{"collect-mixed-blank-hosts", collectURL, `{"hosts":["sample-host-1"," "],"path":"/var/log/sample.log"}`, []string{"hosts"}},
+		{"collect-malformed-host", collectURL, `{"hosts":["sample-host-1\n","  "],"path":"/var/log/sample.log"}`, []string{"hosts"}},
 		{"collect-missing-path", collectURL, `{"hosts":["sample-host-1"],"name":"` + secretName + `"}`, []string{"path"}},
 		{"collect-blank-path", collectURL, `{"hosts":["sample-host-1"],"path":"   \t ","name":"` + secretName + `"}`, []string{"path"}},
 		{"collect-mixed-blank-both", collectURL, `{"hosts":["sample-host-1",""],"path":"   ","name":"` + secretName + `"}`, []string{"hosts", "path"}},
@@ -438,8 +439,8 @@ func TestSubmissionContracts(t *testing.T) {
 		t.Error("ActionRequest.forceReinstallServices must contain service names")
 	}
 	if len(props("ExecutionCreateStep")) != 6 ||
-		len(props("ExecutionCreateStepPolicy")) != 9 || len(props("OpsCommandRequest")) != 11 ||
-		props("OpsCommandRequest")["policy"].(map[string]any)["$ref"] != "#/components/schemas/OpsStepPolicy" {
+		len(props("StepPolicy")) != 9 || len(props("OpsCommandRequest")) != 11 ||
+		props("OpsCommandRequest")["policy"].(map[string]any)["$ref"] != "#/components/schemas/StepPolicy" {
 		t.Fatal("request contract")
 	}
 }
@@ -515,6 +516,12 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 	call("username", account, `{"name":"lab"}`, "", admin, 422, "username")
 	call("unknown", account, `{"name":"lab","username":"runner","secret":"PRIVATE_FORM_SENTINEL"}`, "", admin, 422, "body")
 	call("wrongType", account, `{"name":123,"username":"runner"}`, "", admin, 422, "name")
+	for _, name := range []string{"actor", "envId", "actorType"} {
+		call("server-"+name, run, `{"`+name+`":"PRIVATE_FORM_SENTINEL","kind":"template","steps":[{"stepKey":"x","executorType":"startStep"}]}`, "", admin, 400)
+	}
+	call("stepPolicy", run, `{"kind":"template","steps":[{"stepKey":"x","executorType":"startStep","policy":{"retryCount":-1,"timeoutSeconds":-2,"onFailure":"skip"}}]}`, "", admin, 422, "steps[0].policy.retryCount", "steps[0].policy.timeoutSeconds", "steps[0].policy.onFailure")
+	call("jobPolicy", command, `{"scriptId":"script","scriptName":"fixture","scriptType":"shell","scriptDigest":"digest","hosts":["node"],"policy":{"batchSize":-1,"failureTolerancePercent":101}}`, "invalid-job", admin, 422, "policy.batchSize", "policy.failureTolerancePercent")
+	call("dispatchPolicy", "ops/file-dispatch", `{"path":"/tmp/demo","hosts":["node"],"policy":{"maxConcurrency":-1,"retryIntervalSeconds":-1,"startAfterSeconds":-1}}`, "", admin, 422, "policy.retryIntervalSeconds", "policy.startAfterSeconds", "policy.maxConcurrency")
 	call("command", command, "{}", "empty-command", admin, 422, "hosts", "scriptId", "scriptDigest", "scriptName", "scriptType")
 	call("dispatch", "ops/file-dispatch", "{}", "", admin, 422, "hosts", "path")
 	call("project", "delivery/projects", "{}", "", admin, 422, "name", "scenario")
@@ -546,7 +553,7 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 		want              int
 	}{
 		{"accountOK", account, `{"name":"lab","username":"runner"}`, 201},
-		{"executionOK", run, `{"envId":"other","actor":"spoof","actorType":"spoof","kind":"template","steps":[{"stepKey":"x","executorType":"startStep"}]}`, 202},
+		{"executionOK", run, `{"kind":"template","steps":[{"stepKey":"x","executorType":"startStep"}]}`, 202},
 		{"commandOK", command, string(body), 202},
 	} {
 		first := call(tc.label, tc.path, tc.body, "idem-"+tc.label, admin, tc.want)

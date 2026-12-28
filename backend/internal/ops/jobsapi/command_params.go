@@ -22,25 +22,24 @@ import (
 const commandPath = "/environments/{environment}/ops/commands"
 
 func init() {
-	schemas := jobSchemas(OpsCommandRequest{})
-	openapi.RegisterFragment(openapi.Fragment{Name: "ops_command", Schemas: schemas, Operations: map[string]openapi.OperationOverride{
-		"POST " + commandPath: {RequestSchema: "OpsCommandRequest", SuccessStatus: "202", ResponseSchema: "ExecutionRun", QueryParameters: jobKeyHeader(),
+	openapi.RegisterFragment(openapi.Fragment{Name: "ops_command", Operations: map[string]openapi.OperationOverride{
+		"POST " + commandPath: {SuccessStatus: "202", ResponseSchema: "ExecutionRun", QueryParameters: jobKeyHeader(),
 			Description: "按当前登记执行脚本，未声明用户参数时可以省略 params。参数须为普通非敏感文本，不得提交凭据或覆盖平台变量。单值最多 2048 字节。"},
 	}})
 }
 
 type OpsCommandRequest struct {
-	Name               string            `json:"name,omitempty" label:"作业名称"`
-	Hosts              []string          `json:"hosts" label:"目标主机" required:"true"`
-	ScriptID           string            `json:"scriptId" label:"脚本登记编号" required:"true"`
-	ScriptName         string            `json:"scriptName" label:"脚本名称" required:"true"`
-	ScriptDigest       string            `json:"scriptDigest" label:"登记摘要" required:"true"`
-	ScriptType         string            `json:"scriptType" label:"脚本语言" required:"true"`
-	ExecuteUser        string            `json:"executeUser,omitempty" label:"执行账号"`
-	Timeout            int               `json:"timeout,omitempty" label:"超时秒数" minimum:"0"`
-	Params             map[string]string `json:"params,omitempty" label:"声明的普通文本参数" writeOnly:"true"`
-	Policy             OpsStepPolicy     `json:"policy,omitempty" label:"执行策略"`
-	ConfirmEnvironment string            `json:"confirmEnvironment,omitempty" label:"生产环境确认名称"`
+	Name               string               `json:"name,omitempty" label:"作业名称"`
+	Hosts              []string             `json:"hosts" label:"目标主机" required:"true"`
+	ScriptID           string               `json:"scriptId" label:"脚本登记编号" required:"true"`
+	ScriptName         string               `json:"scriptName" label:"脚本名称" required:"true"`
+	ScriptDigest       string               `json:"scriptDigest" label:"登记摘要" required:"true"`
+	ScriptType         string               `json:"scriptType" label:"脚本语言" required:"true"`
+	ExecuteUser        string               `json:"executeUser,omitempty" label:"执行账号"`
+	Timeout            int                  `json:"timeout,omitempty" label:"超时秒数" minimum:"0"`
+	Params             map[string]string    `json:"params,omitempty" label:"声明的普通文本参数" writeOnly:"true"`
+	Policy             execution.StepPolicy `json:"policy,omitempty" label:"执行策略"`
+	ConfirmEnvironment string               `json:"confirmEnvironment,omitempty" label:"生产环境确认名称"`
 }
 
 func (s *Service) commandRoute(reg func(httpx.RouteSpec, http.HandlerFunc)) {
@@ -174,5 +173,5 @@ func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.T
 		return
 	}
 	s.acceptJob(w, ctx, tx, src, execution.StepSpec{Key: execution.StepOpsCommand, Name: title, ExecutorType: "script",
-		Input: input, Policy: req.Policy.toExecutionPolicy()}, "ops.command.execute", len(req.Hosts))
+		Input: input, Policy: req.Policy}, "ops.command.execute", len(req.Hosts))
 }

@@ -1385,20 +1385,8 @@ export interface ExecutionCreateStep {
   executorType: string;
   input?: Record<string, unknown>;
   name?: string;
-  policy?: ExecutionCreateStepPolicy;
+  policy?: StepPolicy;
   stepKey: string;
-}
-
-export interface ExecutionCreateStepPolicy {
-  batchSize?: number;
-  cancelOthersOnFailure?: boolean;
-  failureTolerancePercent?: number;
-  maxConcurrency?: number;
-  onFailure?: string;
-  retryCount?: number;
-  retryIntervalSeconds?: number;
-  startAfterSeconds?: number;
-  timeoutSeconds?: number;
 }
 
 export interface ExecutionRecordView {
@@ -1510,7 +1498,7 @@ export interface FileDispatchRequest {
   mode?: number;
   name?: string;
   path: string;
-  policy?: OpsStepPolicy;
+  policy?: StepPolicy;
 }
 
 export interface FileStoreConfig {
@@ -2421,7 +2409,7 @@ export interface OpsCommandRequest {
   name?: string;
   /** @writeOnly */
   params?: Record<string, string>;
-  policy?: OpsStepPolicy;
+  policy?: StepPolicy;
   scriptDigest: string;
   scriptId: string;
   scriptName: string;
@@ -2446,7 +2434,7 @@ export interface OpsRepositoryDispatchRequest {
   name?: string;
   /** @writeOnly */
   path: string;
-  policy?: OpsStepPolicy;
+  policy?: StepPolicy;
   repositoryFileId: string;
   repositoryFileSha256: string;
 }
@@ -2475,18 +2463,6 @@ export interface OpsScriptPrecheckRequest {
 
 export interface OpsScriptRevokeRequest {
   comment?: string;
-}
-
-export interface OpsStepPolicy {
-  batchSize?: number;
-  cancelOthersOnFailure?: boolean;
-  failureTolerancePercent?: number;
-  maxConcurrency?: number;
-  onFailure?: "fail" | "continue";
-  retryCount?: number;
-  retryIntervalSeconds?: number;
-  startAfterSeconds?: number;
-  timeoutSeconds?: number;
 }
 
 export interface OverviewAttention {
@@ -3980,7 +3956,7 @@ export interface StepPolicy {
   cancelOthersOnFailure?: boolean;
   failureTolerancePercent?: number;
   maxConcurrency?: number;
-  onFailure?: string;
+  onFailure?: "fail" | "continue";
   retryCount?: number;
   retryIntervalSeconds?: number;
   startAfterSeconds?: number;

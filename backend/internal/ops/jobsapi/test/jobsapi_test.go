@@ -63,7 +63,7 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 
 	ack := h.SubmitCommand("p509-echo", jobsapi.OpsCommandRequest{
 		Name: "内核命令执行验证", Hosts: []string{h.Agents[0].Name}, ScriptID: ids["p509-echo"], ScriptName: "p509-echo", ScriptDigest: digest,
-		ScriptType: "shell", ExecuteUser: execUser, Policy: jobsapi.OpsStepPolicy{RetryCount: 1, RetryIntervalSeconds: 1},
+		ScriptType: "shell", ExecuteUser: execUser, Policy: execution.StepPolicy{RetryCount: 1, RetryIntervalSeconds: 1},
 	})
 	cmdRun := h.WaitJob(ack.ID)
 	if cmdRun.Status != execution.StatusSucceeded {

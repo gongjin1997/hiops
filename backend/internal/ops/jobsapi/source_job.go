@@ -13,7 +13,6 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/iam/token"
-	"hiops/internal/openapi"
 	"hiops/internal/store"
 )
 
@@ -187,13 +186,4 @@ func (s *Service) acceptJob(w http.ResponseWriter, ctx context.Context, tx *sql.
 		return
 	}
 	httpx.WriteJSON(w, http.StatusAccepted, run)
-}
-
-// The original file-dispatch contract already emits OpsStepPolicy. Reflect
-// this request separately so adding a route cannot rename the old schema.
-func jobSchemas(request any) map[string]any {
-	schemas := map[string]any{}
-	openapi.ReflectSchema(request, schemas)
-	delete(schemas, "OpsStepPolicy")
-	return schemas
 }

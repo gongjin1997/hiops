@@ -307,9 +307,7 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 			}
 			field("input", message)
 		}
-		if st.Policy.FailureTolerancePercent < 0 || st.Policy.FailureTolerancePercent > 100 {
-			field("policy.failureTolerancePercent", "步骤的容错比例须在 0..100 之间")
-		}
+		st.Policy.CheckFields(field)
 		if fields.Any() {
 			continue
 		}
