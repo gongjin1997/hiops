@@ -644,7 +644,7 @@ export const delivery = {
     workPath: '工作目录',
     spec: '规格',
     saved: '已保存',
-    validation: '可分次保存，请在部署前补齐或修正参数',
+    validation: (problems: string) => `可分次保存，请在部署前补齐或修正参数（${problems}）`,
     paramCols: {
       key: '参数',
       service: '服务',

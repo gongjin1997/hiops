@@ -832,8 +832,7 @@ function ParamsWorkspace({ env }: { env: string }) {
 
   const validationErrors = plan.data?.validationErrors ?? []
   const warnings = [
-    validationErrors.length > 0 &&
-      `${P.validation}（${validationErrors.join(msg.common.listSep)}）`,
+    validationErrors.length > 0 && P.validation(validationErrors.join(msg.common.listSep)),
     customParams?.data?.truncated && P.partial,
   ].filter(Boolean)
   const validationNotice = warnings.length ? (
