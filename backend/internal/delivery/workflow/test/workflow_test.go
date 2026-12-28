@@ -102,7 +102,7 @@ func TestD29ProjectOpenAPI(t *testing.T) {
 	}
 }
 
-func TestD29ProjectIgnoresPauseAfterServicesPostgres(t *testing.T) {
+func TestD29ProjectRejectsUnknownFieldsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
 	type response struct {
@@ -124,13 +124,11 @@ func TestD29ProjectIgnoresPauseAfterServicesPostgres(t *testing.T) {
 	h.API(http.MethodPost, base, map[string]any{
 		"name": "D29", "product": "sample-erp", "scenario": workflow.ScenarioDialingTest,
 		"description": "svc-a", "selectedServices": []string{"svc-a"}, "forceReinstallServices": []string{"svc-a"},
-		"pauseAfterServices": []string{"svc-a"}, "unknownField": true,
 	}, http.StatusCreated, &created)
 	check("POST", created, "svc-a")
 	path := base + "/" + created.ID
 	h.API(http.MethodPatch, path, map[string]any{
 		"description": "svc-b", "selectedServices": []string{"svc-b"}, "forceReinstallServices": []string{"svc-b"},
-		"pauseAfterServices": []string{"svc-b"}, "unknownField": true,
 	}, http.StatusOK, &updated)
 	check("PATCH", updated, "svc-b")
 	h.API(http.MethodGet, path, nil, http.StatusOK, &detail)
@@ -143,14 +141,17 @@ func TestD29ProjectIgnoresPauseAfterServicesPostgres(t *testing.T) {
 	check("list", list.Items[0], "svc-b")
 	for method, endpoint := range map[string]string{http.MethodPost: base, http.MethodPatch: path} {
 		var bad httpx.ErrorEnvelope
-		h.API(method, endpoint, []string{"invalid body"}, http.StatusBadRequest, &bad)
-		if bad.Error.Code != httpx.ErrCodeBadRequest || bad.Error.Message != "请求体 JSON 格式无效" {
+		h.API(method, endpoint, []string{"invalid body"}, http.StatusUnprocessableEntity, &bad)
+		if bad.Error.Code != httpx.ErrCodeValidationFailed {
 			t.Fatalf("%s unexpected decode error: %+v", method, bad.Error)
 		}
+		input := map[string]any{"pauseAfterServices": []string{"svc-a"}, "unknownField": true}
+		raw := doWFRequest(t, h, method, endpoint, input, http.StatusUnprocessableEntity)
+		assertWFFieldErrors(t, raw, "", "pauseAfterServices", "unknownField")
 	}
 	var denied httpx.ErrorEnvelope
 	h.API(http.MethodPatch, path, map[string]any{
-		"pauseAfterServices": []string{"svc-a"}, "status": "running",
+		"status": "running",
 	}, http.StatusUnprocessableEntity, &denied)
 	if denied.Error.Code != httpx.ErrCodeGateUnsatisfied {
 		t.Fatalf("writing status returned %q, want gate rejection", denied.Error.Code)

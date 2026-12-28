@@ -502,13 +502,12 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 		}, http.StatusUnprocessableEntity)
 		assertWFFieldErrors(t, raw, tc.noEcho, "selectedServices")
 	}
-	// Go also matches JSON keys case-insensitively. Explicit null must never
-	// become an omitted selection, even with older clients' field casing.
+	// Reject the submitted key before decoding into a Go struct can fold its case.
 	createAlias := map[string]any{
 		"name": "reject-aliased-null", "product": sampleproduct.ProductCode,
 		"scenario": workflow.ScenarioDeploy, "targetVersionId": pv.ID, "SelectedServices": nil,
 	}
-	assertWFFieldErrors(t, doWFRequest(t, op, http.MethodPost, base, createAlias, http.StatusUnprocessableEntity), "", "selectedServices")
+	assertWFFieldErrors(t, doWFRequest(t, op, http.MethodPost, base, createAlias, http.StatusUnprocessableEntity), "", "SelectedServices")
 
 	// Direct public Go API CreateProject with non-nil empty []string{} -> FieldErrors, ZERO DB write!
 	if _, err := h.Server.WorkflowService().CreateProject(ctx, h.EnvID, workflow.CreateProjectRequest{
@@ -554,13 +553,13 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 		raw := doWFRequest(t, op, http.MethodPatch, base+"/"+omittedProj.ID, tc.body, http.StatusUnprocessableEntity)
 		assertWFFieldErrors(t, raw, "", "selectedServices")
 	}
-	for _, body := range []string{
-		`{"SELECTEDSERVICES":null,"description":"must-not-write"}`,
-		`{"selectedServices":[],"SelectedServices":["do-not-echo"]}`,
-		`{"selectedServices":null,"selectedServices":["do-not-echo"]}`,
+	for _, tc := range []struct{ body, key string }{
+		{`{"SELECTEDSERVICES":null,"description":"must-not-write"}`, "SELECTEDSERVICES"},
+		{`{"selectedServices":[],"SelectedServices":["do-not-echo"]}`, "SelectedServices"},
+		{`{"selectedServices":null,"selectedServices":["do-not-echo"]}`, "selectedServices"},
 	} {
-		raw := doWFRequest(t, op, http.MethodPatch, base+"/"+omittedProj.ID, json.RawMessage(body), http.StatusUnprocessableEntity)
-		assertWFFieldErrors(t, raw, "do-not-echo", "selectedServices")
+		raw := doWFRequest(t, op, http.MethodPatch, base+"/"+omittedProj.ID, json.RawMessage(tc.body), http.StatusUnprocessableEntity)
+		assertWFFieldErrors(t, raw, "do-not-echo", tc.key)
 	}
 	// Direct public Go API UpdateProjectConfig with []string{} -> FieldErrors, ZERO DB write!
 	badDesc := "go-must-not-write"

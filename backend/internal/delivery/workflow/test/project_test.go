@@ -571,13 +571,14 @@ func seedAdvance(t *testing.T, h *sampleproduct.ClusterHarness, id, scenario, st
 	t.Helper()
 	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,plan_digest)
  VALUES ($1,$2,$1,'sample',$3,'planned',$4,'plan')`, id, h.EnvID, scenario, step)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_status,check_status)
- VALUES ($1,$1,$2,'svc','host:'||$1,'check','skipped','passed')`, id, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_status,check_status,to_version_id,to_version)
+ VALUES ($1,$1,$2,'web','host:'||$1,'check','skipped','passed','no-checks','1.1')`, id, h.EnvID)
 	return "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id + "/actions/next"
 }
 
 func TestDeliveryAdvancePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	seedCheckVersion(t, h)
 	for _, table := range []string{"delivery_v2_projects", "delivery_v2_events", "audit_env_events"} {
 		t.Run(table, func(t *testing.T) {
 			path := seedAdvance(t, h, table, workflow.ScenarioDeploy, "scene_confirm")
@@ -678,6 +679,7 @@ func TestDeliveryAdvancePostgres(t *testing.T) {
 // evidence that allowed a transition. Freeze the writer at the row lock.
 func TestDeliveryAdvanceConcurrentPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	seedCheckVersion(t, h)
 	for _, tc := range []struct{ id, query string }{
 		{"status", "UPDATE delivery_v2_projects SET status='verifying' WHERE id=$1"},
 		{"review", "UPDATE delivery_v2_plan_items SET check_status='failed' WHERE id=$1"},
