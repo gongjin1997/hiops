@@ -141,7 +141,10 @@ FROM node_agents n WHERE n.id=$1 AND n.disabled_at IS NULL`, id).Scan(&expected,
 func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if idle, err := s.idleReleasePoll(ctx, r); err != nil {
-		httpx.RespondReleaseError(w, err)
+		// 节点退出时会中止空闲轮询。此处还没有领取任务。
+		if !httpx.QueryCanceled(r, err) {
+			httpx.RespondReleaseError(w, err)
+		}
 		return
 	} else if idle {
 		w.Header().Set("Cache-Control", "no-store")

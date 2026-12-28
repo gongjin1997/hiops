@@ -325,19 +325,20 @@ func InternalError(w http.ResponseWriter, err error) {
 	writeInternalError(w, ErrCodeInternal, err)
 }
 
-// ReadError handles failed reads for an HTTP request. Leaving a page can
-// cancel the query (57014), roll back the transaction (database/sql) or
-// invalidate the connection (lib/pq watchCancel). Only accept these signals
-// after the client has canceled its GET. Keep live failures and deadlines.
-func ReadError(w http.ResponseWriter, r *http.Request, err error) {
-	if r.Method == http.MethodGet && r.Context().Err() == context.Canceled {
-		var pg *pq.Error
-		if errors.Is(err, context.Canceled) || errors.Is(err, sql.ErrTxDone) ||
-			errors.Is(err, driver.ErrBadConn) || errors.As(err, &pg) && pg.Code == "57014" {
-			return
-		}
+// QueryCanceled 只识别断开请求引起的查询中止。仍在等待、超时或其他数据库故障都要报错。
+func QueryCanceled(r *http.Request, err error) bool {
+	if r.Context().Err() != context.Canceled {
+		return false
 	}
-	InternalError(w, err)
+	var pg *pq.Error
+	return errors.Is(err, context.Canceled) || errors.Is(err, sql.ErrTxDone) ||
+		errors.Is(err, driver.ErrBadConn) || errors.As(err, &pg) && pg.Code == "57014"
+}
+
+func ReadError(w http.ResponseWriter, r *http.Request, err error) {
+	if r.Method != http.MethodGet || !QueryCanceled(r, err) {
+		InternalError(w, err)
+	}
 }
 
 func writeInternalError(w http.ResponseWriter, code string, err error) {

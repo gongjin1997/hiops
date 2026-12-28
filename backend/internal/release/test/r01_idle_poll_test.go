@@ -45,6 +45,18 @@ func TestIdleReleasePollSkipsEnvironmentLockPostgres(t *testing.T) {
 	}
 	ts := httptest.NewServer(srv.Handler(nil))
 	defer ts.Close()
+	t.Run("nodeStopsPolling", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/agent/v1/claim", nil)
+		req.Header.Set("Authorization", "Bearer "+idleToken)
+		req.Header.Set("X-Node-ID", "idle")
+		cancel()
+		rec := httptest.NewRecorder()
+		ts.Config.Handler.ServeHTTP(rec, req)
+		if rec.Body.Len() != 0 || rec.Code >= 400 {
+			t.Fatalf("canceled poll wrote HTTP %d: %s", rec.Code, rec.Body)
+		}
+	})
 	claim := func(ctx context.Context, node, tok string) (int, json.RawMessage, error) {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+"/agent/v1/claim", nil)
 		req.Header.Set("Authorization", "Bearer "+tok)
