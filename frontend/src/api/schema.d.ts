@@ -416,11 +416,6 @@ export interface CMDBProcessResult {
   workDir: string;
 }
 
-export interface CMDBRegionReclassifyRequest {
-  hostIds?: string[];
-  includeManual?: boolean;
-}
-
 export interface CMDBTopologyNodeRequest {
   description?: string | null;
   level?: string | null;
@@ -3131,22 +3126,27 @@ export interface ReclassifyHostDiff {
   address: string;
   after?: Record<string, string>;
   before?: Record<string, string>;
-  changedFields?: string[];
   hostId: string;
   hostName: string;
   matchedRuleId?: string;
   matchedRuleName?: string;
+  revision: number;
   skippedManualFields?: string[];
-  willChange: boolean;
 }
 
 export interface ReclassifyReport {
-  items?: ReclassifyHostDiff[];
+  items: ReclassifyHostDiff[];
   matchedHosts: number;
   names?: Record<string, string>;
-  preview: boolean;
+  previewId?: string;
   totalHosts: number;
   updatedHosts: number;
+}
+
+export interface ReclassifyRequest {
+  hostIds?: string[];
+  includeManual?: boolean;
+  previewId?: string;
 }
 
 export interface RedactedParamEntry {
@@ -5284,11 +5284,8 @@ export interface APIPaths {
     get: { operationId: "getEnvironmentsEnvironmentRegionRules"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsEnvironmentRegionRules"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/region-rules/reclassify/apply": {
-    post: { operationId: "postEnvironmentsEnvironmentRegionRulesReclassifyApply"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/region-rules/reclassify/preview": {
-    post: { operationId: "postEnvironmentsEnvironmentRegionRulesReclassifyPreview"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/region-rules/reclassify": {
+    post: { operationId: "postEnvironmentsEnvironmentRegionRulesReclassify"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/region-rules/{ruleId}": {
     delete: { operationId: "deleteEnvironmentsEnvironmentRegionRulesRuleId"; scope: "environment"; error: ErrorEnvelope };

@@ -205,7 +205,7 @@ func (e edit) apply(ctx context.Context, tx *sql.Tx, scope catalog.Scope, at pla
 		}
 		at.classify(host, time.Now().UTC())
 	}
-	if err = saveHost(ctx, tx, scope.Actor.ID, host); err != nil {
+	if err = catalog.SaveHost(ctx, tx, scope.Actor.ID, host); err != nil {
 		return err
 	}
 	return scope.Audit(ctx, tx, "cmdb.host.update", host.Str("id"), map[string]any{"name": host.Str("host_name"), "changes": at.differences(before, host)})
@@ -392,7 +392,7 @@ func (a API) batchAssign(w http.ResponseWriter, r *http.Request) {
 				return nil
 			}
 			result.Changed++
-			if err := saveHost(ctx, tx, scope.Actor.ID, host); err != nil {
+			if err := catalog.SaveHost(ctx, tx, scope.Actor.ID, host); err != nil {
 				return err
 			}
 			return scope.Audit(ctx, tx, "cmdb.host.assign", host.Str("id"), map[string]any{"name": host.Str("host_name"), "changes": changes})

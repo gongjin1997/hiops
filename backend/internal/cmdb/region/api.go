@@ -2,7 +2,9 @@ package region
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -24,15 +26,15 @@ type API struct{ catalog.API }
 
 const missingRule = "区域规则不存在"
 
-// CMDBRegionReclassifyRequest is the optional request payload for POST
-// /environments/{environment}/region-rules/reclassify/{preview,apply} (P5-24 G01).
-type CMDBRegionReclassifyRequest struct {
-	HostIDs       []string `json:"hostIds,omitempty" label:"指定主机编号列表" desc:"可选的待重分类主机资产编号列表，留空时覆盖当前环境全部主机"`
+// ReclassifyRequest 省略预览编号时只预览，确认时传回原来的范围和预览编号。
+type ReclassifyRequest struct {
+	PreviewID     string   `json:"previewId,omitempty" label:"预览编号" desc:"确认时带回，归属或主机修订号有变化时整批不写" maxLength:"64"`
+	HostIDs       []string `json:"hostIds,omitempty" label:"主机编号" desc:"省略时检查当前环境所有未退役主机，空数组表示没有选中主机"`
 	IncludeManual bool     `json:"includeManual,omitempty" label:"覆盖人工维护字段" desc:"是否覆盖已有人工维护标记的区域、安全域和业务拓扑字段"`
 }
 
 func init() {
-	c := catalog.NewContract("cmdb_region_rules_v1", RegionRuleInput{}, RegionRule{}, CMDBRegionReclassifyRequest{}, ReclassifyReport{})
+	c := catalog.NewContract("cmdb_region_rules_v1", RegionRuleInput{}, RegionRule{}, ReclassifyRequest{}, ReclassifyReport{})
 	_, props := c.Schema("RegionRuleInput")
 	for field, kind := range map[string]string{"id": "string", "priority": "integer", "enabled": "boolean"} {
 		props[field].(map[string]any)["type"] = []string{kind, "null"}
@@ -46,10 +48,9 @@ func init() {
 		SuccessStatus: "200", RequestSchema: "RegionRuleInput", ResponseSchema: "RegionRule",
 		Description: "按路径参数 {ruleId} 更新当前环境已有区域自动归类规则，保留原创建人与创建时间；至少需配置一项匹配条件与一项归类目标。优先级省略、为 null 或为 0 时默认 100，启用状态省略或为 null 时默认 true。",
 	}
-	for _, verb := range []string{"preview", "apply"} {
-		c.Ops["POST "+base+"/reclassify/"+verb] = openapi.OperationOverride{
-			RequestSchema: "CMDBRegionReclassifyRequest", RequestBodyOptional: true, ResponseSchema: "ReclassifyReport",
-		}
+	c.Ops["POST "+base+"/reclassify"] = openapi.OperationOverride{
+		RequestSchema: "ReclassifyRequest", RequestBodyOptional: true, ResponseSchema: "ReclassifyReport",
+		Description: "不带 previewId 时仅预览。确认时带回编号，结果已变则返回 409 并整批取消。",
 	}
 	c.Register()
 }
@@ -61,8 +62,7 @@ func (a API) Register(m *http.ServeMux) {
 	a.Handle(m, http.MethodPost, base, perm.PermCMDBRegionWrite, "新建区域自动归类规则", a.create, RegionRuleInput{}, RegionRule{})
 	a.Handle(m, http.MethodPut, base+"/{ruleId}", perm.PermCMDBRegionWrite, "更新区域自动归类规则", a.update, RegionRuleInput{}, RegionRule{})
 	a.Handle(m, http.MethodDelete, base+"/{ruleId}", perm.PermCMDBRegionWrite, "删除区域自动归类规则", a.remove, nil, nil)
-	a.Handle(m, http.MethodPost, base+"/reclassify/preview", perm.PermCMDBRegionWrite, "预览区域规则批量重分类", a.preview, CMDBRegionReclassifyRequest{}, ReclassifyReport{})
-	a.Handle(m, http.MethodPost, base+"/reclassify/apply", perm.PermCMDBRegionWrite, "应用区域规则批量重分类", a.apply, CMDBRegionReclassifyRequest{}, ReclassifyReport{})
+	a.Handle(m, http.MethodPost, base+"/reclassify", perm.PermCMDBRegionWrite, "预览或确认主机重新归类", a.reclassify, ReclassifyRequest{}, ReclassifyReport{})
 }
 
 func (a API) list(w http.ResponseWriter, r *http.Request) {
@@ -199,28 +199,28 @@ func (a API) remove(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a API) preview(w http.ResponseWriter, r *http.Request) { a.reclassify(w, r, true) }
-
-func (a API) apply(w http.ResponseWriter, r *http.Request) { a.reclassify(w, r, false) }
-
 // readScope 读重新归类的范围。请求写错时拒绝，不能当成“全部主机”。
-func readScope(w http.ResponseWriter, r *http.Request) (CMDBRegionReclassifyRequest, bool) {
-	var in CMDBRegionReclassifyRequest
+func readScope(w http.ResponseWriter, r *http.Request) (ReclassifyRequest, bool) {
+	var in ReclassifyRequest
 	body, ok := httpx.ReadJSONObject(w, r, 256<<10, true)
 	if !ok {
 		return in, false
 	}
-	if raw, ok := body.Value("hostIds"); ok && json.Unmarshal(raw, &in.HostIDs) != nil {
+	if raw, ok := body.Value("hostIds"); body.Has("hostIds") && (!ok || json.Unmarshal(raw, &in.HostIDs) != nil) {
 		body.Reject("hostIds", "主机编号列表须为字符串数组")
 	}
-	if raw, ok := body.Value("includeManual"); ok && json.Unmarshal(raw, &in.IncludeManual) != nil {
+	if raw, ok := body.Value("includeManual"); body.Has("includeManual") && (!ok || json.Unmarshal(raw, &in.IncludeManual) != nil) {
 		body.Reject("includeManual", "是否覆盖须为布尔值")
 	}
-	body.Only("hostIds", "includeManual")
+	in.PreviewID, _ = body.Text("previewId", "预览编号须为字符串")
+	if body.Has("previewId") && len(in.PreviewID) != sha256.Size*2 && !body.Bad("previewId") {
+		body.Reject("previewId", "预览编号无效，请重新预览")
+	}
+	body.Only("hostIds", "includeManual", "previewId")
 	return in, body.OK(w)
 }
 
-func (a API) reclassify(w http.ResponseWriter, r *http.Request, preview bool) {
+func (a API) reclassify(w http.ResponseWriter, r *http.Request) {
 	scope, ok := a.Edit(w, r)
 	if !ok {
 		return
@@ -229,6 +229,7 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request, preview bool) {
 	if !ok {
 		return
 	}
+	preview := in.PreviewID == ""
 	ctx := r.Context()
 	var report ReclassifyReport
 	if !scope.Write(w, r, "环境不可用", func(tx *sql.Tx) error {
@@ -245,27 +246,36 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request, preview bool) {
 		if err != nil {
 			return err
 		}
-		order := "seq"
+		order := "id"
 		if !preview {
 			order += " FOR UPDATE"
 		}
-		ids := in.HostIDs
-		if len(ids) == 0 {
-			ids = nil
-		}
-		hosts, err := catalog.HostRows(ctx, tx, scope.App, ids, order)
+		hosts, err := catalog.HostRows(ctx, tx, scope.App, in.HostIDs, order)
 		if err != nil {
 			return err
 		}
 		var moved []catalog.Doc
 		report, moved = Reclassify(hosts, rules, master, in.IncludeManual, time.Now().UTC())
-		if report.Names, err = names(ctx, tx, scope, report, master); err != nil || preview {
-			return err
+		if len(moved) > 0 {
+			if report.Names, err = names(ctx, tx, scope, report, master); err != nil {
+				return err
+			}
+			// 只核对会修改的主机。未命中的主机变化不影响确认。
+			hash := sha256.New()
+			if err = json.NewEncoder(hash).Encode([]any{scope.Env, scope.App, scope.Actor.ID, in.HostIDs, in.IncludeManual, report.Items, report.Names}); err != nil {
+				return err
+			}
+			report.PreviewID = hex.EncodeToString(hash.Sum(nil))
 		}
-		report.Preview = false
+		if preview {
+			return nil
+		}
+		if report.PreviewID != in.PreviewID {
+			return httpx.ReleaseConflict("预览后归类结果已变化，本次没有修改主机。请重新预览")
+		}
+		report.PreviewID = ""
 		for _, host := range moved {
-			catalog.AssetChanges(host, scope.Actor.ID, false)
-			if err = catalog.Persist(ctx, tx, catalog.HostKind, host); err != nil {
+			if err = catalog.SaveHost(ctx, tx, scope.Actor.ID, host); err != nil {
 				return err
 			}
 		}

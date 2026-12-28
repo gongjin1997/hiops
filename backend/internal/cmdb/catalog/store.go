@@ -65,6 +65,15 @@ func ScanDocument(row interface{ Scan(...any) error }) (Doc, error) {
 	return d, err
 }
 
+func HostRevision(host Doc) int { return max(1, int(HostInt64(host["revision"]))) }
+
+// SaveHost 与主机编辑、批量归类共用同一个修订号。
+func SaveHost(ctx context.Context, tx *sql.Tx, actor string, host Doc) error {
+	host["revision"] = HostRevision(host) + 1
+	AssetChanges(host, actor, false)
+	return Persist(ctx, tx, HostKind, host)
+}
+
 func Persist(ctx context.Context, tx *sql.Tx, kind string, d Doc) error {
 	fields := make(Doc, len(d))
 	for k, v := range d {

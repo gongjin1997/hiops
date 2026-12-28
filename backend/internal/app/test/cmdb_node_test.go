@@ -498,8 +498,8 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	}, admin, 200, &updatedRule)
 
 	var preview region.ReclassifyReport
-	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules/reclassify/preview", map[string]any{}, admin, 200, &preview)
-	if !preview.Preview || preview.MatchedHosts != 1 || preview.UpdatedHosts != 1 || len(preview.Items) != 1 {
+	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules/reclassify", map[string]any{}, admin, 200, &preview)
+	if preview.PreviewID == "" || preview.MatchedHosts != 1 || preview.UpdatedHosts != 1 || len(preview.Items) != 1 {
 		t.Fatalf("unexpected reclassify preview: %+v", preview)
 	}
 	if preview.Items[0].After["region_id"] != east || preview.Items[0].After["security_zone_id"] != dmz || preview.Items[0].After["topology_node"] != edge ||
@@ -514,8 +514,8 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 
 	// 华南安全域不能放到人工选定的华东区域，业务节点可以独立调整。
 	var applied region.ReclassifyReport
-	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules/reclassify/apply", map[string]any{}, admin, 200, &applied)
-	if applied.Preview || applied.UpdatedHosts != 1 {
+	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules/reclassify", map[string]any{"previewId": preview.PreviewID}, admin, 200, &applied)
+	if applied.PreviewID != "" || applied.UpdatedHosts != 1 {
 		t.Fatalf("unexpected reclassify apply result: %+v", applied)
 	}
 	afterApply := loadHost(host1ID)
@@ -525,11 +525,12 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 
 	include := map[string]any{"includeManual": true}
 	var forced region.ReclassifyReport
-	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules/reclassify/preview", include, admin, 200, &forced)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules/reclassify", include, admin, 200, &forced)
 	if forced.UpdatedHosts != 1 || forced.Items[0].After["region_id"] != south || forced.Items[0].After["security_zone_id"] != edgeZone || forced.Names[south] != "cn-south-1" || forced.Names[edgeZone] != "edge-dmz" || loadHost(host1ID)["region_id"] != east {
 		t.Fatalf("unexpected overwrite preview: %+v", forced)
 	}
-	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules/reclassify/apply", include, admin, 200, nil)
+	include["previewId"] = forced.PreviewID
+	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules/reclassify", include, admin, 200, nil)
 	moved := loadHost(host1ID)
 	if moved["region_id"] != south || moved["security_zone_id"] != edgeZone || moved["os_info"] != "Manual-OS-Enterprise" || catalog.IsManualHostField(moved, "region_id") {
 		t.Fatalf("overwrite must only change targeted placement: %+v", moved)

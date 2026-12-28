@@ -16,8 +16,6 @@ import (
 
 const hostTaken = "主机名或 IP 地址在当前环境已存在"
 
-func hostRevision(host catalog.Doc) int { return max(1, int(catalog.HostInt64(host["revision"]))) }
-
 // HostRecord 按编号读一台主机，没有时返回 nil。
 func HostRecord(ctx context.Context, q catalog.Reader, app, id string) (catalog.Doc, error) {
 	d, err := catalog.ScanDocument(q.QueryRowContext(ctx, `SELECT payload FROM cmdb_instances

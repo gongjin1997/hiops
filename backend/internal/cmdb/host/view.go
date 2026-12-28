@@ -146,7 +146,7 @@ func (f facts) view(host catalog.Doc) HostAssetView {
 		ID: id, HostName: host.Str("host_name"), Address: host.Str("host_innerip"),
 		LifecycleStatus: catalog.NormalizeHostLifecycle(host.Str("lifecycle_status")),
 		RetiredAt:       host.Str("retired_at"), RetireReason: host.Str("retire_reason"),
-		Revision: hostRevision(host), ChannelType: catalog.HostChannelNone,
+		Revision: catalog.HostRevision(host), ChannelType: catalog.HostChannelNone,
 		GoNodeID: host.Str("go_node_id"),
 		RegionID: host.Str("region_id"), SecurityZoneID: host.Str("security_zone_id"),
 		Description: host.Str("description"), Labels: hostLabels(host),

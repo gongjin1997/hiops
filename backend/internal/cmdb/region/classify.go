@@ -10,7 +10,7 @@ import (
 )
 
 // place 先确定相容的区域、安全域，再写入编号。预览、手工归类、自动采集共用。
-func (r *RegionRule) place(host catalog.Doc, master catalog.MasterData, overwrite bool, now time.Time) (changed, skipped []string) {
+func (r *RegionRule) place(host catalog.Doc, master catalog.MasterData, overwrite bool, now time.Time) (changed bool, skipped []string) {
 	regionID, zoneID := host.Str("region_id"), host.Str("security_zone_id")
 	oldZone := master[catalog.LevelZone][zoneID]
 	zone := master[catalog.LevelZone][r.TargetSecurityZone]
@@ -49,7 +49,7 @@ func (r *RegionRule) place(host catalog.Doc, master catalog.MasterData, overwrit
 			host[field] = value
 		}
 		catalog.RecordHostFieldSources(host, []string{field}, catalog.FieldSourceCollected, now)
-		changed = append(changed, field)
+		changed = true
 	}
 	set("region_id", regionID)
 	set("security_zone_id", zoneID)
@@ -83,7 +83,7 @@ func ApplyTo(ctx context.Context, tx *sql.Tx, env string, host catalog.Doc, now 
 // Apply 根据已匹配的规则补全归属，保留人工填写的字段。表格导入时共用一份基础数据。
 func (r *RegionRule) Apply(host catalog.Doc, master catalog.MasterData, now time.Time) bool {
 	changed, _ := r.place(host, master, false, now)
-	return len(changed) > 0
+	return changed
 }
 
 // ReclassifyHostDiff describes the dry-run or applied change for one host during reclassification.
@@ -95,18 +95,17 @@ type ReclassifyHostDiff struct {
 	MatchedRuleName     string            `json:"matchedRuleName,omitempty" label:"命中规则"`
 	Before              map[string]string `json:"before" label:"原来的归属"`
 	After               map[string]string `json:"after" label:"归类后的归属"`
-	ChangedFields       []string          `json:"changedFields,omitempty" label:"会变的归属"`
+	Revision            int               `json:"revision" label:"主机修订号"`
 	SkippedManualFields []string          `json:"skippedManualFields,omitempty" label:"人工填过、保持不变的归属"`
-	WillChange          bool              `json:"willChange" label:"是否会变"`
 }
 
 // ReclassifyReport summarizes a region-rule reclassification preview or apply run.
 type ReclassifyReport struct {
-	Preview      bool                 `json:"preview" label:"是否预览"`
+	PreviewID    string               `json:"previewId,omitempty" label:"预览编号" desc:"有变化时返回。确认时原样提交，结果有变化则重新预览"`
 	TotalHosts   int                  `json:"totalHosts" label:"检查的主机数"`
 	MatchedHosts int                  `json:"matchedHosts" label:"命中规则的主机数"`
 	UpdatedHosts int                  `json:"updatedHosts" label:"归属会变的主机数"`
-	Items        []ReclassifyHostDiff `json:"items" label:"逐台结果"`
+	Items        []ReclassifyHostDiff `json:"items" required:"true" label:"归属变化的主机"`
 	Names        map[string]string    `json:"names" label:"名称对照" desc:"before 和 after 里的区域、安全域、业务节点标识对应的名称"`
 }
 
@@ -119,25 +118,32 @@ func belongs(host catalog.Doc) map[string]string {
 // Reclassify 按规则重新归类一批主机。预览和应用走的是同一段计算，传进来的主机不会被改，
 // 归属变了的主机以新的副本返回。
 func Reclassify(hosts []catalog.Doc, rules []RegionRule, master catalog.MasterData, includeManual bool, now time.Time) (ReclassifyReport, []catalog.Doc) {
-	report := ReclassifyReport{Preview: true, TotalHosts: len(hosts), Items: make([]ReclassifyHostDiff, 0, len(hosts)), Names: map[string]string{}}
+	report := ReclassifyReport{Items: []ReclassifyHostDiff{}, Names: map[string]string{}}
 	var moved []catalog.Doc
 	for _, original := range hosts {
+		if catalog.IsHostDocRetired(original) {
+			continue
+		}
+		report.TotalHosts++
+		rule := Match(rules, ExtractHostMatchInput(original))
+		if rule == nil {
+			continue
+		}
+		report.MatchedHosts++
 		host := maps.Clone(original)
 		if sources, ok := host[catalog.FieldSourcesKey].(map[string]any); ok {
 			host[catalog.FieldSourcesKey] = maps.Clone(sources)
 		}
-		diff := ReclassifyHostDiff{HostID: host.Str("id"), HostName: host.Str("host_name"), Address: host.Str("host_innerip"), Before: belongs(host)}
-		if rule := Match(rules, ExtractHostMatchInput(host)); rule != nil {
-			report.MatchedHosts++
-			diff.MatchedRuleID, diff.MatchedRuleName = rule.ID, rule.Name
-			diff.ChangedFields, diff.SkippedManualFields = rule.place(host, master, includeManual, now)
+		changed, skipped := rule.place(host, master, includeManual, now)
+		if !changed {
+			continue
 		}
-		diff.After = belongs(host)
-		if diff.WillChange = len(diff.ChangedFields) > 0; diff.WillChange {
-			report.UpdatedHosts++
-			moved = append(moved, host)
-		}
-		report.Items = append(report.Items, diff)
+		report.Items = append(report.Items, ReclassifyHostDiff{
+			HostID: host.Str("id"), HostName: host.Str("host_name"), Address: host.Str("host_innerip"), Revision: catalog.HostRevision(original),
+			MatchedRuleID: rule.ID, MatchedRuleName: rule.Name, SkippedManualFields: skipped, Before: belongs(original), After: belongs(host),
+		})
+		moved = append(moved, host)
 	}
+	report.UpdatedHosts = len(moved)
 	return report, moved
 }

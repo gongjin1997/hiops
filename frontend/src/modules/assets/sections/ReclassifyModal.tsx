@@ -1,9 +1,9 @@
 // 区域规则重新归类预览与确认弹窗（页面设计「主机资产」业务拓扑 › 区域规则）。
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { msg } from '@/i18n'
 import { errorText, useAction } from '@/lib/query/action'
-import { assetKeys, reclassify, type ReclassifyItem, type ReclassifyReport } from '../api'
-import { type Column, DataTable, FormModal, Hint, KindName, Notice } from '@/kit'
+import { assetKeys, reclassify, type ReclassifyItem } from '../api'
+import { Button, type Column, DataTable, FormModal, Hint, KindName, Notice } from '@/kit'
 
 const R = msg.assets.topology.rules
 
@@ -16,28 +16,23 @@ export function ReclassifyModal({
   open: boolean
   onClose: () => void
 }) {
-  const [report, setReport] = useState<ReclassifyReport | null>(null)
+  if (!open) return null
+  return <Review key={env} env={env} onClose={onClose} />
+}
 
-  const preview = useAction(() => reclassify(env, false), {
-    errorToast: false,
-    onSuccess: (res) => setReport(res),
-  })
-
-  const apply = useAction(() => reclassify(env, true), {
+function Review({ env, onClose }: { env: string; onClose: () => void }) {
+  const preview = useAction(() => reclassify(env), { errorToast: false })
+  const report = preview.data
+  const apply = useAction((previewId: string) => reclassify(env, previewId), {
     invalidate: [assetKeys.all(env)],
     success: (res) => R.applied(res.updatedHosts),
     errorToast: false,
     onSuccess: onClose,
   })
 
-  useEffect(() => {
-    if (!open) return
-    setReport(null)
-    preview.mutate()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, env])
-
-  const changedItems = (report?.items ?? []).filter((it) => it.willChange)
+  const load = preview.mutate
+  useEffect(() => load(), [load])
+  const changedItems = report?.items ?? []
 
   // 只写会变的几项；服务端给的是编号，名称在 names 里
   const places = (row: ReclassifyItem, side: 'before' | 'after') => (
@@ -77,18 +72,34 @@ export function ReclassifyModal({
 
   return (
     <FormModal
-      open={open}
+      open
       width={800}
       title={R.previewTitle}
       submitText={R.apply}
-      readOnly={changedItems.length === 0}
+      readOnly={!report?.previewId || !changedItems.length || !!apply.error}
       submitting={apply.isPending}
       onClose={onClose}
-      onSubmit={() => apply.mutate()}
+      onSubmit={() => {
+        if (report?.previewId && !apply.error) apply.mutate(report.previewId)
+      }}
     >
       <div className="flex flex-col gap-4">
         {!!preview.error && <Notice type="error">{errorText(preview.error)}</Notice>}
-        {!!apply.error && <Notice type="error">{errorText(apply.error)}</Notice>}
+        {!!apply.error && (
+          <Notice type="error">
+            {errorText(apply.error)}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                apply.reset()
+                load()
+              }}
+            >
+              {R.previewAgain}
+            </Button>
+          </Notice>
+        )}
         {report && (
           <Notice type="info">
             {R.previewIntro(report.totalHosts, report.matchedHosts, changedItems.length)}
@@ -105,7 +116,7 @@ export function ReclassifyModal({
             isLoading: preview.isPending,
             isFetching: preview.isPending,
             error: preview.error,
-            refetch: () => preview.mutate(),
+            refetch: () => load(),
           }}
           empty={{ title: R.previewEmpty }}
         />

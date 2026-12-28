@@ -101,6 +101,10 @@ WHERE kind=$1 AND id=$2`, NodeInventoryKind, id, nowStr)
 // Collected fields are merged by provenance so manual edits are never overwritten,
 // and enabled region rules are applied automatically.
 func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, name, address string, snapshot agentproto.InventorySnapshot) error {
+	// 采集允许并行。先读锁目录再锁主机，避免写入已经删除的规则目标。
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock_shared(hashtext($1))", catalog.CatalogLockKey(scope)); err != nil {
+		return err
+	}
 	lockHosts := func(cond string, args ...any) ([]catalog.Doc, error) {
 		rows, err := tx.QueryContext(ctx, `SELECT payload FROM cmdb_instances
  WHERE kind=$1 AND payload->>'appid'=$2 AND `+cond+`
@@ -151,6 +155,9 @@ func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, n
 	collected := collectedHostFieldsFromSnapshot(snapshot)
 	now := time.Now().UTC()
 	for _, host := range hosts {
+		if catalog.IsHostDocRetired(host) {
+			continue
+		}
 		changed := false
 		if host["status"] != true || host["agent"] != true || host["agent_status"] != "true" {
 			host["status"], host["agent"], host["agent_status"] = true, true, "true"
@@ -171,10 +178,16 @@ func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, n
 		if catalog.MergeCollectedHostFields(host, collected, now) {
 			changed = true
 		}
-		if ruleChanged, err := region.ApplyTo(ctx, tx, project, host, now); err != nil {
+		// 只有归属变化才使打开的编辑表单过期。普通的采集上报不改修订号。
+		ruleChanged, err := region.ApplyTo(ctx, tx, project, host, now)
+		if err != nil {
 			return err
-		} else if ruleChanged {
-			changed = true
+		}
+		if ruleChanged {
+			if err := catalog.SaveHost(ctx, tx, id, host); err != nil {
+				return err
+			}
+			continue
 		}
 		if changed {
 			if err := catalog.Persist(ctx, tx, catalog.HostKind, host); err != nil {

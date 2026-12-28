@@ -265,7 +265,7 @@ func (in *importer) save(row sheet.Row) (out sheet.Outcome, err error) {
 		return out, err
 	}
 	host := hosts[0]
-	out.References = append(out.References, id, strconv.Itoa(hostRevision(host)))
+	out.References = append(out.References, id, strconv.Itoa(catalog.HostRevision(host)))
 	out.Before = in.cells(host, &out)
 	if err = in.update(row, host, out.Before); err != nil {
 		return out, err

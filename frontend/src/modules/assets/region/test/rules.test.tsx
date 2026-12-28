@@ -128,28 +128,24 @@ it('启停直接生效，其他内容不变；删除先确认', async () => {
 })
 
 it('重新归类先看清楚改哪几台、从哪到哪，应用时才写', async () => {
-  const report = (apply: boolean) => ({
-    applied: apply,
+  const path = 'POST /region-rules/reclassify'
+  const report = (previewId?: string) => ({
+    previewId,
     totalHosts: 3,
     matchedHosts: 2,
-    updatedHosts: apply ? 1 : 0,
+    updatedHosts: 1,
     names: { r: '区域甲', l: 'Alpha业务 / 集群 / 模块' },
     items: [
       {
         hostId: 'free',
         hostName: 'host-free',
         matchedRuleName: rule.name,
-        willChange: true,
         before: { region_id: '', topology_node: 'l' },
         after: { region_id: 'r', topology_node: 'l' },
       },
-      { hostId: 'one', hostName: 'host-one', willChange: false, before: {}, after: {} },
     ],
   })
-  const { writes } = mount(WRITE, {
-    'POST /region-rules/reclassify/preview': report(false),
-    'POST /region-rules/reclassify/apply': report(true),
-  })
+  const { writes, answer } = mount(WRITE, { [path]: report('first') })
   await row()
   fireEvent.click(screen.getByRole('button', { name: R.reclassify }))
   const modal = await open(R.previewTitle)
@@ -160,7 +156,21 @@ it('重新归类先看清楚改哪几台、从哪到哪，应用时才写', asyn
   // 没变的字段和没变的主机不列
   expect(changed.queryByText(/模块/)).toBeNull()
   expect(modal.queryByText('host-one')).toBeNull()
+  answer(path, () => refuse(409, '目标已改变'))
   fireEvent.click(modal.getByRole('button', { name: R.apply }))
+  expect(await modal.findByText('目标已改变')).toBeTruthy()
+  expect(writes().map((w) => w.body)).toEqual([{}, { previewId: 'first' }])
+  expect(modal.queryByRole('button', { name: R.apply })).toBeNull()
+  answer(path, report('new'))
+  fireEvent.click(modal.getByRole('button', { name: R.previewAgain }))
+  const submit = await modal.findByRole('button', { name: R.apply })
+  answer(path, report())
+  fireEvent.click(submit)
   expect(await screen.findByText(R.applied(1))).toBeTruthy()
-  expect(writes()).toHaveLength(2)
+  expect(writes().map((w) => w.body)).toEqual([
+    {},
+    { previewId: 'first' },
+    {},
+    { previewId: 'new' },
+  ])
 })

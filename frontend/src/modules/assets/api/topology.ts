@@ -6,6 +6,7 @@ import type {
   CMDBTopologyPage,
   ReclassifyHostDiff,
   ReclassifyReport,
+  RegionRule,
   RegionRuleInput,
 } from '@/api/schema'
 import { envApi } from '@/lib/env'
@@ -54,24 +55,7 @@ export const deleteTopologyNode = (env: string, id: string) =>
 export type { MasterDataItem } from '@/api/schema'
 export { useMasterData } from '@/lib/query/tree'
 
-export interface RegionRule {
-  id: string
-  name: string
-  priority: number
-  enabled?: boolean
-  cidrs?: string[]
-  hostnamePatterns?: string[]
-  labels?: Record<string, string>
-  targetRegion?: string
-  targetSecurityZone?: string
-  targetTopologyNode?: string
-  description?: string
-  updatedBy?: string
-  updatedAt?: string
-}
-
-export type ReclassifyItem = ReclassifyHostDiff
-export type { ReclassifyReport }
+export type { RegionRule, ReclassifyHostDiff as ReclassifyItem }
 
 export const useRegionRules = (env: string) =>
   useQuery({
@@ -88,8 +72,6 @@ export const saveRegionRule = (env: string, id: string | undefined, body: Region
 export const deleteRegionRule = (env: string, id: string) =>
   api.delete<unknown>(envApi(env, `/region-rules/${enc(id)}`))
 
-export const reclassify = (env: string, apply: boolean, hostIds: string[] = []) =>
-  api.post<ReclassifyReport>(
-    envApi(env, `/region-rules/reclassify/${apply ? 'apply' : 'preview'}`),
-    { hostIds, includeManual: false },
-  )
+// 不带编号时只能预览，确认时交回展示过的编号。
+export const reclassify = (env: string, previewId?: string) =>
+  api.post<ReclassifyReport>(envApi(env, '/region-rules/reclassify'), { previewId })

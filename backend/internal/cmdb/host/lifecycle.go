@@ -89,20 +89,13 @@ func changeOne(w http.ResponseWriter, r *http.Request, scope catalog.Scope, body
 			return err
 		}
 		host = hosts[0]
-		if hostRevision(host) != revision {
+		if catalog.HostRevision(host) != revision {
 			return httpx.ReleaseConflict("主机修订已变化，请刷新后重试")
 		}
 		return apply(tx, host)
 	}) {
 		respond(w, r, scope, http.StatusOK, host)
 	}
-}
-
-// saveHost 保存改过的主机，修订号加一。
-func saveHost(ctx context.Context, tx *sql.Tx, actor string, host catalog.Doc) error {
-	host["revision"] = hostRevision(host) + 1
-	catalog.AssetChanges(host, actor, false)
-	return catalog.Persist(ctx, tx, catalog.HostKind, host)
 }
 
 // eachHost 对一批主机做同一件事。有主机现在不能做时收齐原因一起报，整批都不改；
@@ -172,10 +165,10 @@ func move(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.Doc
 		action, from = "cmdb.host.unretire", catalog.HostLifecycleRetired
 	}
 	host["lifecycle_status"] = status
-	if err = saveHost(ctx, tx, scope.Actor.ID, host); err != nil {
+	if err = catalog.SaveHost(ctx, tx, scope.Actor.ID, host); err != nil {
 		return false, err
 	}
-	return true, scope.Audit(ctx, tx, action, host.Str("id"), map[string]any{"reason": reason, "revision": hostRevision(host), "from": from, "to": status})
+	return true, scope.Audit(ctx, tx, action, host.Str("id"), map[string]any{"reason": reason, "revision": catalog.HostRevision(host), "from": from, "to": status})
 }
 
 func (a API) lifecycle(w http.ResponseWriter, r *http.Request) {
@@ -269,7 +262,7 @@ func remove(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.D
 	}
 	id := host.Str("id")
 	host["deleted_at"], host["deleted_by"] = time.Now().UTC().Format(time.RFC3339), scope.Actor.ID
-	if err = saveHost(ctx, tx, scope.Actor.ID, host); err != nil {
+	if err = catalog.SaveHost(ctx, tx, scope.Actor.ID, host); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE cmdb_instances SET kind=$1 WHERE kind=$2 AND id=$3`, catalog.DeletedHostKind, catalog.HostKind, id); err != nil {

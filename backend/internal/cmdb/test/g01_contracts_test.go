@@ -48,12 +48,8 @@ func TestCMDBDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		required []string
 		optional bool
 	}{
-		"POST /environments/{environment}/region-rules/reclassify/preview": {
-			schema:   "CMDBRegionReclassifyRequest",
-			optional: true,
-		},
-		"POST /environments/{environment}/region-rules/reclassify/apply": {
-			schema:   "CMDBRegionReclassifyRequest",
+		"POST /environments/{environment}/region-rules/reclassify": {
+			schema:   "ReclassifyRequest",
 			optional: true,
 		},
 	}
@@ -67,7 +63,7 @@ func TestCMDBDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	}
 
 	// Ensure no duplicate package-prefixed schemas were emitted for shared POST/PUT structs.
-	for _, dupName := range []string{"CatalogCMDBRegionReclassifyRequest"} {
+	for _, dupName := range []string{"CatalogReclassifyRequest"} {
 		if _, dup := doc.Components.Schemas[dupName]; dup {
 			t.Fatalf("unexpected duplicate schema %s", dupName)
 		}
@@ -80,8 +76,7 @@ func TestCMDBDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		{"POST", "/environments/{environment}/region-rules"},
 		{"PUT", "/environments/{environment}/region-rules/{ruleId}"},
 		{"DELETE", "/environments/{environment}/region-rules/{ruleId}"},
-		{"POST", "/environments/{environment}/region-rules/reclassify/preview"},
-		{"POST", "/environments/{environment}/region-rules/reclassify/apply"},
+		{"POST", "/environments/{environment}/region-rules/reclassify"},
 		{"GET", "/environments/{environment}/hosts"},
 		{"POST", "/environments/{environment}/hosts"},
 		{"GET", "/environments/{environment}/hosts/{hostId}"},
