@@ -132,7 +132,7 @@ assert.equal((await reader(releases)).length, 2);
 console.log("PASS releases: read-only 403, production name missing/wrong 422, empty nodes 422, duplicate nodes deduped, replay 200, changed intent 409, two synthetic HTTP receipts, other environment 404");
 
 // 主机台账：两人同时登记只有一个成功，在用的不能退役，退役的不能再发布。
-const found = await manager(p + "/hosts", "POST", { hostName: "node-a", address: "192.0.2.11" }, null, 201);
+const found = await manager(p + "/hosts", "POST", { hostName: "node-a", address: "192.0.2.11", lifecycleStatus: "active" }, null, 201);
 const host = p + "/hosts/" + found.id;
 await manager(host.replace(p, other), "GET", undefined, null, 404);
 const use = { purpose: "核对登记与隔离约束" };
