@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
 	"hiops/internal/agentproto"
 	"hiops/internal/delivery/version"
 	"hiops/internal/store"
@@ -25,6 +26,9 @@ func (s *Server) syncVersionTemplatesOnImport(ctx context.Context, pv version.Pr
 	root := s.platformServer()
 	if !hasBundledTemplates(pv) {
 		return nil
+	}
+	if _, err := root.DB.ExecContext(ctx, `SELECT pg_advisory_xact_lock`+templateSyncBarrier); err != nil {
+		return err
 	}
 	rows, err := root.DB.QueryContext(ctx, `SELECT id FROM env_environments WHERE deleted_at IS NULL ORDER BY id`)
 	if err != nil {
@@ -68,7 +72,7 @@ func (s *Server) SyncVersionTemplatesForEnv(ctx context.Context, envID string, p
 		slog.Warn("同步产品版本自带模板开启事务失败", "envId", envID, "versionId", pv.ID, "error", err)
 		return err
 	}
-	if err := root.syncVersionTemplatesToEnvTx(ctx, tx, envID, pv, actorID); err != nil {
+	if err := root.syncVersionTemplatesToEnvTx(ctx, tx, envID, actorID, pv); err != nil {
 		_ = tx.Rollback()
 		slog.Warn("同步产品版本自带模板写入环境失败", "envId", envID, "versionId", pv.ID, "error", err)
 		return err
@@ -80,123 +84,66 @@ func (s *Server) SyncVersionTemplatesForEnv(ctx context.Context, envID string, p
 	return nil
 }
 
-func (s *Server) backfillBundledVersionTemplatesTx(ctx context.Context, tx *sql.Tx) error {
-	root := s.platformServer()
-	var hasReady bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_product_versions WHERE status='ready')`).Scan(&hasReady); err != nil {
-		return err
-	}
-	if !hasReady {
-		return nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM env_environments WHERE deleted_at IS NULL ORDER BY id`)
-	if err != nil {
-		return err
-	}
-	var envIDs []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		envIDs = append(envIDs, id)
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, envID := range envIDs {
-		if err := root.syncReadyVersionTemplatesToEnvTx(ctx, tx, envID, "system"); err != nil {
-			return err
-		}
-	}
-	return nil
-}
+// Environment creators share this lock from initial read to commit. The ready
+// version has already committed when its import hook passes the same lock.
+// A separate statement then sees even an environment created concurrently.
+const templateSyncBarrier = `(hashtextextended('hiops/bundled-templates',0))`
 
-func (s *Server) syncReadyVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, envID, actorID string) error {
-	root := s.platformServer()
-	rows, err := tx.QueryContext(ctx, `SELECT id, product, version FROM delivery_product_versions
- WHERE status='ready' ORDER BY created_at, id`)
-	if err != nil {
+func (s *Server) syncReadyVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, envID string) error {
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared`+templateSyncBarrier); err != nil {
 		return err
 	}
-	type verHeader struct{ id, product, ver string }
-	var headers []verHeader
-	for rows.Next() {
-		var h verHeader
-		if err := rows.Scan(&h.id, &h.product, &h.ver); err != nil {
-			rows.Close()
-			return err
-		}
-		headers = append(headers, h)
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, h := range headers {
-		pv, err := loadBundledVersionSnapshotTx(ctx, tx, h.id, h.product, h.ver)
+	// Load only versions with templates. Bound each read and write to a page
+	// instead of buffering every product or issuing two queries per version.
+	const limit = 32
+	var after time.Time
+	var id string
+	for {
+		rows, err := tx.QueryContext(ctx, `SELECT v.id,v.product,v.version,v.created_at,
+   (SELECT jsonb_agg(jsonb_build_object('name',s.service_name,'deployMode',s.deploy_mode,
+    'templateRef',s.template_ref,'templateDoc',s.template_doc) ORDER BY s.position,s.service_name) FROM delivery_version_services s
+     WHERE s.version_id=v.id AND s.deploy_mode='template' AND s.template_ref<>''),
+   coalesce((SELECT jsonb_agg(jsonb_build_object('key',p.param_key,'scope',p.scope,'service',p.service_name,
+    'type',p.param_type,'required',p.required,'defaultValue',p.default_value,'sensitive',p.sensitive,
+    'description',p.description) ORDER BY p.scope,p.service_name,p.param_key)
+    FROM delivery_version_params p WHERE p.version_id=v.id),'[]'::jsonb)
+   FROM delivery_product_versions v
+   WHERE v.status='ready' AND (v.created_at,v.id)>($1,$2)
+    AND EXISTS(SELECT FROM delivery_version_services s WHERE s.version_id=v.id AND s.deploy_mode='template' AND s.template_ref<>'')
+   ORDER BY v.created_at,v.id LIMIT $3`, after, id, limit)
 		if err != nil {
 			return err
 		}
-		if !hasBundledTemplates(pv) {
-			continue
+		var page []version.ProductVersion
+		for rows.Next() {
+			var pv version.ProductVersion
+			var services, params []byte
+			err = rows.Scan(&pv.ID, &pv.Product, &pv.Version, &pv.CreatedAt, &services, &params)
+			if err == nil {
+				err = json.Unmarshal(services, &pv.Services)
+			}
+			if err == nil {
+				err = json.Unmarshal(params, &pv.Parameters)
+			}
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			page = append(page, pv)
+			after, id = pv.CreatedAt, pv.ID
 		}
-		if err := root.syncVersionTemplatesToEnvTx(ctx, tx, envID, pv, actorID); err != nil {
+		if err := rows.Err(); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-func loadBundledVersionSnapshotTx(ctx context.Context, tx *sql.Tx, versionID, product, ver string) (version.ProductVersion, error) {
-	pv := version.ProductVersion{ID: versionID, Product: product, Version: ver}
-	srows, err := tx.QueryContext(ctx, `SELECT service_name, deploy_mode, template_ref, template_doc
-FROM delivery_version_services WHERE version_id=$1 AND deploy_mode='template' AND template_ref<>'' ORDER BY position, service_name`, versionID)
-	if err != nil {
-		return pv, err
-	}
-	for srows.Next() {
-		var svc version.ServiceSpec
-		var raw []byte
-		if err := srows.Scan(&svc.Name, &svc.DeployMode, &svc.TemplateRef, &raw); err != nil {
-			srows.Close()
-			return pv, err
+		if len(page) > 0 {
+			if err := s.syncVersionTemplatesToEnvTx(ctx, tx, envID, "system", page...); err != nil {
+				return err
+			}
 		}
-		svc.TemplateDoc = raw
-		pv.Services = append(pv.Services, svc)
-	}
-	if err := srows.Close(); err != nil {
-		return pv, err
-	}
-	if err := srows.Err(); err != nil {
-		return pv, err
-	}
-	if len(pv.Services) == 0 {
-		return pv, nil
-	}
-	prows, err := tx.QueryContext(ctx, `SELECT param_key, scope, service_name, param_type, required, default_value, sensitive, description
-FROM delivery_version_params WHERE version_id=$1 ORDER BY scope, service_name, param_key`, versionID)
-	if err != nil {
-		return pv, err
-	}
-	for prows.Next() {
-		var p version.ParamDefinition
-		if err := prows.Scan(&p.Key, &p.Scope, &p.Service, &p.Type, &p.Required, &p.DefaultValue, &p.Sensitive, &p.Description); err != nil {
-			prows.Close()
-			return pv, err
+		if len(page) < limit {
+			return nil
 		}
-		pv.Parameters = append(pv.Parameters, p)
 	}
-	if err := prows.Close(); err != nil {
-		return pv, err
-	}
-	return pv, prows.Err()
 }
 
 func hasBundledTemplates(pv version.ProductVersion) bool {
@@ -208,32 +155,35 @@ func hasBundledTemplates(pv version.ProductVersion) bool {
 	return false
 }
 
-func (s *Server) syncVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, envID string, pv version.ProductVersion, actorID string) error {
+func (s *Server) syncVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, envID, actorID string, versions ...version.ProductVersion) error {
 	root := s.platformServer()
 	appID := envID
 	if envID == root.LegacyProject() {
 		appID = root.LegacyAppID()
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	return root.withEnvTablesTx(ctx, tx, envID, true, func() error {
+	var ids, docs []string
+	for _, pv := range versions {
 		for _, svc := range pv.Services {
 			if svc.DeployMode != "template" || strings.TrimSpace(svc.TemplateRef) == "" {
 				continue
 			}
-			tplID, payload, ok := buildBundledTemplatePayload(pv, svc, appID, actorID, now)
-			if !ok {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO deploy_templates(family, id, payload)
-SELECT 'dp_appmodel_t', $1, $2::jsonb
-WHERE NOT EXISTS (
-  SELECT 1 FROM deploy_template_versions WHERE id=$1
-)
-ON CONFLICT (family, id) DO NOTHING`, tplID, string(payload)); err != nil {
-				return err
+			if key, payload, ok := buildBundledTemplatePayload(pv, svc, appID, actorID, now); ok {
+				ids = append(ids, key)
+				docs = append(docs, string(payload))
 			}
 		}
+	}
+	if len(ids) == 0 {
 		return nil
+	}
+	return root.withEnvTablesTx(ctx, tx, envID, true, func() error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO deploy_templates(family,id,payload)
+   SELECT 'dp_appmodel_t',item.id,item.doc::jsonb
+   FROM unnest($1::text[],$2::text[]) WITH ORDINALITY AS item(id,doc,pos)
+   WHERE NOT EXISTS (SELECT FROM deploy_template_versions v WHERE v.id=item.id)
+   ORDER BY item.pos ON CONFLICT (family,id) DO NOTHING`, pq.Array(ids), pq.Array(docs))
+		return err
 	})
 }
 

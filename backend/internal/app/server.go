@@ -211,9 +211,6 @@ func (s *Server) seed(ctx context.Context, tx *sql.Tx) error {
 			return fmt.Errorf("初始化默认环境失败：%w", err)
 		}
 	}
-	if err := s.backfillBundledVersionTemplatesTx(ctx, tx); err != nil {
-		return fmt.Errorf("同步产品版本自带模板失败：%w", err)
-	}
 	return nil
 }
 
@@ -345,7 +342,7 @@ func (s *Server) EnvironmentService() *environment.Service {
 				if _, _, err := prepareEnvironmentStorage(ctx, tx, envID); err != nil {
 					return err
 				}
-				return root.syncReadyVersionTemplatesToEnvTx(ctx, tx, envID, "system")
+				return root.syncReadyVersionTemplatesToEnvTx(ctx, tx, envID)
 			},
 		},
 	}

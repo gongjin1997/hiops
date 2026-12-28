@@ -23,6 +23,7 @@ CREATE TABLE delivery_product_versions (
  UNIQUE (product, version)
 );
 CREATE INDEX ON delivery_product_versions (product, created_at DESC, id DESC);
+CREATE INDEX ON delivery_product_versions (created_at, id) WHERE status='ready';
 
 -- 版本里的服务。
 CREATE TABLE delivery_version_services (
