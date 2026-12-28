@@ -556,6 +556,7 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 	for _, tc := range []struct{ body, key string }{
 		{`{"SELECTEDSERVICES":null,"description":"must-not-write"}`, "SELECTEDSERVICES"},
 		{`{"selectedServices":[],"SelectedServices":["do-not-echo"]}`, "SelectedServices"},
+		{`{"forceReinstallServices":[],"ForceReinstallServices":["do-not-echo"]}`, "ForceReinstallServices"},
 		{`{"selectedServices":null,"selectedServices":["do-not-echo"]}`, "selectedServices"},
 	} {
 		raw := doWFRequest(t, op, http.MethodPatch, base+"/"+omittedProj.ID, json.RawMessage(tc.body), http.StatusUnprocessableEntity)

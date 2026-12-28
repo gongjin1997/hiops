@@ -1123,7 +1123,6 @@ func TestDeliveryReinstallValidationPostgres(t *testing.T) {
 		{"PATCH", path, `{"forceReinstallServices":null}`},
 		{"PATCH", path, `{"forceReinstallServices":["lab",null]}`},
 		{"PATCH", path, `{"forceReinstallServices":"lab"}`},
-		{"PATCH", path, `{"forceReinstallServices":[],"ForceReinstallServices":["lab"]}`},
 		{"PATCH", path, `{"forceReinstallServices":["outside"]}`},
 		{"POST", path + "/plan", `{"forceReinstallServices":["outside"]}`},
 		{"POST", path + "/actions/replan", `{"forceReinstallServices":["outside"]}`},
