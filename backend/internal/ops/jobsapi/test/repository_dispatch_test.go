@@ -25,7 +25,6 @@ import (
 )
 
 const repoFiles = jobBase + "/ops/file-dispatch/repository-files"
-const repoPost = jobBase + "/ops/file-dispatch/from-repository"
 const repoSearch = repoFiles + "?q=End%20%25_demo&limit=20"
 const repoRequest = `{"hosts":["node-demo"],"path":"/opt/hiops/files/demo.conf","executeUser":"runner","group":"ops","mode":420,"repositoryFileId":"repo-221","repositoryFileSha256":"3debe225f3a056bc7c87533886dae7e954b290235801ee292bbfca842673b957"}`
 const sampleSHA = "3debe225f3a056bc7c87533886dae7e954b290235801ee292bbfca842673b957"
@@ -123,10 +122,10 @@ func TestOpsRepositoryCursorPostgres(t *testing.T) {
 	f.expect(t, strings.Replace(repoFiles, "main", "other", 1), "", "", 404, "")
 	jobSQL(t, f.db, `UPDATE iam_memberships SET level='read'`)
 	f.expect(t, next, "", "", 403, "")
-	f.expect(t, repoPost, "key", repoRequest, 403, "")
+	f.expect(t, filePost, "key", repoRequest, 403, "")
 	f.actor = "admin"
 	f.expect(t, repoFiles, "", "", 404, "")
-	f.expect(t, repoPost, "key", repoRequest, 404, "")
+	f.expect(t, filePost, "key", repoRequest, 404, "")
 	f.actor = ""
 	f.expect(t, repoFiles, "", "", 401, "")
 	f.counts(t, 0)
@@ -141,49 +140,50 @@ func TestOpsRepositoryAdmissionPostgres(t *testing.T) {
 	req = strings.Replace(req, sampleSHA, p.Items[0].SHA256, 1)
 	req = `{"policy":{"retryCount":2},` + req[1:]
 	jobSQL(t, f.db, `UPDATE env_environments SET environment_class='production'`)
-	f.expect(t, repoPost, "key", req, 422, "")
+	f.expect(t, filePost, "key", req, 422, "")
 	f.counts(t, 0)
 	req = `{"confirmEnvironment":"main",` + req[1:]
-	w := f.expect(t, repoPost, "key", req, 202, "")
+	w := f.expect(t, filePost, "key", req, 202, "")
 	step := f.inspect(t, w)
 	var in struct {
 		Content, Path, User, Group string
 		Hosts                      []string
 		Mode                       int
 	}
-	if json.Unmarshal(step.Input, &in) != nil || step.StepKey != execution.StepRepositoryFile || step.ExecutorType != "sendFile" ||
+	if json.Unmarshal(step.Input, &in) != nil || step.StepKey != execution.StepOpsFile || step.ExecutorType != "sendFile" ||
 		step.Policy.RetryCount != 2 || in.Content != "PRIVATE_MARK" || in.Path != "/opt/hiops/files/PRIVATE_MARK.conf" ||
 		in.User != "runner" || in.Group != "ops" || in.Mode != 420 || len(in.Hosts) != 1 || in.Hosts[0] != "node-demo" {
 		t.Fatal("private input mismatch")
 	}
 	jobSQL(t, f.env, "DELETE FROM software_artifacts")
-	again := f.expect(t, repoPost, "key", req, 202, "")
+	again := f.expect(t, filePost, "key", req, 202, "")
 	if w.Body.String() != again.Body.String() || again.Header().Get("Idempotency-Replayed") != "true" {
 		t.Fatal("idempotency")
 	}
-	f.expect(t, repoPost, "key", repoRequest, 409, "")
-	f.expect(t, repoPost, "new", req, 409, "")
+	f.expect(t, filePost, "key", repoRequest, 409, "")
+	f.expect(t, filePost, "new", req, 409, "")
 	jobSQL(t, f.db, "DELETE FROM iam_memberships")
-	f.expect(t, repoPost, "key", req, 404, "")
+	f.expect(t, filePost, "key", req, 404, "")
 	f.counts(t, 1)
 	t.Log("evidence production confirmation, original bytes owner group mode and retry policy private, 202 detail list events audit cache clean, after deletion only prior replay, revocation denies replay")
 }
 
 func TestOpsRepositoryInvalidationPostgres(t *testing.T) {
 	f := repoFixture(t)
-	for _, prefix := range []string{`"content":"PRIVATE_MARK"`, `"content":null`, `"Content":""`, `"filePath":"/PRIVATE_MARK"`, `"repositoryFileId":"x"`, `"appId":"foreign"`} {
-		f.expect(t, repoPost, "bad", "{"+prefix+","+repoRequest[1:], 400, "")
+	for _, tc := range []struct{ prefix, field string }{
+		{`"content":"PRIVATE_MARK"`, "content"}, {`"content":null`, "content"}, {`"Content":""`, "body"}, {`"filePath":"/PRIVATE_MARK"`, "body"}, {`"repositoryFileId":"x"`, "repositoryFileId"}, {`"appId":"foreign"`, "body"}} {
+		f.expect(t, filePost, "bad", "{"+tc.prefix+","+repoRequest[1:], 422, tc.field)
 	}
 	for old, bad := range map[string][2]string{"node-demo": {"", "hosts"}, "repo-221": {"../x", "repositoryFileId"}, sampleSHA: {strings.ToUpper(sampleSHA), "repositoryFileSha256"},
 		"/opt/hiops/files/demo.conf": {"/tmp/../PRIVATE_MARK", "path"}, "runner": {"away", "executeUser"}, `"group":"ops"`: {`"group":"a/b"`, "group"}, "420": {"512", "mode"}} {
-		f.expect(t, repoPost, "bad", strings.Replace(repoRequest, old, bad[0], 1), 422, bad[1])
+		f.expect(t, filePost, "bad", strings.Replace(repoRequest, old, bad[0], 1), 422, bad[1])
 	}
 	const restore = `UPDATE software_artifacts SET environment_id='main',artifact_type='release',storage_kind='inline',filename='End %_demo.conf',
         body=x,size_bytes=octet_length(x),digest=encode(sha256(x),'hex') FROM (SELECT convert_to(E'demo=ready\n','UTF8') x) d WHERE id='repo-221'`
 	for _, change := range []string{"environment_id='other'", "artifact_type='kitting'", "storage_kind='object_store'", "storage_kind='local'",
 		"body=NULL", "body=''", "size_bytes=91", "filename='../bad'"} {
 		jobSQL(t, f.env, "UPDATE software_artifacts SET "+change+" WHERE id='repo-221'")
-		f.expect(t, repoPost, "bad", repoRequest, 409, "")
+		f.expect(t, filePost, "bad", repoRequest, 409, "")
 		if len(repoPage(t, f, repoSearch).Items) != 0 {
 			t.Fatal(change)
 		}
@@ -191,25 +191,25 @@ func TestOpsRepositoryInvalidationPostgres(t *testing.T) {
 	}
 	// 登记的摘要和内容不匹配时拒绝分发。
 	jobSQL(t, f.env, "UPDATE software_artifacts SET digest='"+strings.Repeat("a", 64)+"' WHERE id='repo-221'")
-	f.expect(t, repoPost, "bad", repoRequest, 409, "")
-	f.expect(t, repoPost, "bad", strings.Replace(repoRequest, sampleSHA, strings.Repeat("a", 64), 1), 409, "")
+	f.expect(t, filePost, "bad", repoRequest, 409, "")
+	f.expect(t, filePost, "bad", strings.Replace(repoRequest, sampleSHA, strings.Repeat("a", 64), 1), 409, "")
 	for _, body := range [][]byte{{0}, {0xff}, []byte("changed")} {
 		sum := sha256.Sum256(body)
 		digest := hex.EncodeToString(sum[:])
 		jobSQL(t, f.env, `UPDATE software_artifacts SET body=$1,size_bytes=$2,digest=$3 WHERE id='repo-221'`, body, len(body), digest)
-		f.expect(t, repoPost, "bad", repoRequest, 409, "")
+		f.expect(t, filePost, "bad", repoRequest, 409, "")
 		p := repoPage(t, f, repoSearch)
 		if len(body) == 1 {
 			if len(p.Items) != 0 {
 				t.Fatal("binary file offered")
 			}
-			f.expect(t, repoPost, "bad", strings.Replace(repoRequest, sampleSHA, digest, 1), 409, "")
+			f.expect(t, filePost, "bad", strings.Replace(repoRequest, sampleSHA, digest, 1), 409, "")
 		} else if len(p.Items) != 1 || p.Items[0].SHA256 != digest {
 			t.Fatal("replacement")
 		}
 	}
 	jobSQL(t, f.env, `DELETE FROM software_artifacts WHERE id='repo-221'`)
-	f.expect(t, repoPost, "bad", repoRequest, 409, "")
+	f.expect(t, filePost, "bad", repoRequest, 409, "")
 	f.counts(t, 0)
 	t.Log("evidence mixed source and bad fields refused, changed digest, foreign environment, binary, NUL and deleted files unavailable without admission")
 }
@@ -231,7 +231,7 @@ func TestOpsRepositoryWhileWaitingPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		ch := make(chan int, 1)
-		go func() { ch <- f.do(repoPost, "wait", repoRequest).Code }()
+		go func() { ch <- f.do(filePost, "wait", repoRequest).Code }()
 		until := time.Now().Add(5 * time.Second)
 		for {
 			var waiting bool
@@ -285,19 +285,19 @@ func TestOpsRepositorySizePostgres(t *testing.T) {
 	if len(repoPage(t, f, repoSearch).Items) != 0 {
 		t.Fatal("oversize")
 	}
-	f.expect(t, repoPost, "key", strings.Replace(repoRequest, sampleSHA, over, 1), 409, "")
+	f.expect(t, filePost, "key", strings.Replace(repoRequest, sampleSHA, over, 1), 409, "")
 	digest := setSize(contract.MaxArchive)
 	p := repoPage(t, f, repoSearch)
 	if len(p.Items) != 1 || p.Items[0].SizeBytes != contract.MaxArchive || p.Items[0].SHA256 != digest {
 		t.Fatal("exact size")
 	}
-	f.expect(t, repoPost, "key", strings.Replace(repoRequest, sampleSHA, digest, 1), 202, "")
+	f.expect(t, filePost, "key", strings.Replace(repoRequest, sampleSHA, digest, 1), 202, "")
 	f.counts(t, 1)
 	t.Log("evidence 32 MiB file on disk listed and admitted, one excess byte excluded and rejected")
 }
 
 func TestOpsRepositoryPublicReceipt(t *testing.T) {
-	fp := ops.RepositoryFileFingerprint + strings.Repeat("a", 64)
+	fp := ops.FileDispatchFingerprint + strings.Repeat("a", 64)
 	project := func(r agentproto.OperationResult) agentproto.OperationResult {
 		return ops.PublicStackConfigResult(fp, r)
 	}
@@ -336,37 +336,39 @@ func TestOpsRepositoryPublicReceipt(t *testing.T) {
 	for _, existed := range []bool{true, false} {
 		note := agentproto.BackupNote("0123abcd", existed)
 		noted.Message = "/PRIVATE_MARK；" + note
-		if got := project(noted).Message; got != "仓库文件已分发；"+note {
+		if got := project(noted).Message; got != "文件已分发；"+note {
 			t.Fatalf("backup note: %q", got)
 		}
 	}
 	noted.Message = "/PRIVATE_MARK；原文件已在同目录备份，文件名后缀为 .backup-../PRIVATE_MARK"
-	if got := project(noted).Message; got != "仓库文件已分发" {
+	if got := project(noted).Message; got != "文件已分发" {
 		t.Fatalf("backup note leaked: %q", got)
 	}
 	t.Log("evidence same-result projection matches, state and successful digest conflict, failure cancellation omit sha and untrusted fields")
 }
 
 func TestOpsRepositoryContract(t *testing.T) {
-	const base = "/environments/{environment}/ops/file-dispatch/"
+	const base = "/environments/{environment}/ops/file-dispatch"
 	doc, specs := app.CollectOpenAPIWithSpecs()
-	if p := openapi.ValidateDomainWriteContracts(specs, doc, func(s httpx.RouteSpec) bool { return s.Pattern == base+"from-repository" }); len(p) != 0 {
+	if p := openapi.ValidateDomainWriteContracts(specs, doc, func(s httpx.RouteSpec) bool { return s.Pattern == base }); len(p) != 0 {
 		t.Fatal(p)
 	}
-	for path, method := range map[string]string{"repository-files": "get", "from-repository": "post"} {
+	for path, method := range map[string]string{"/repository-files": "get", "": "post"} {
 		op := doc.Paths[base+path][method].(map[string]any)
 		if op["x-hiops-permissions"].([]string)[0] != perm.PermOpsDispatchExecute {
 			t.Fatal("permission")
 		}
 	}
-	props := doc.Components.Schemas["OpsRepositoryDispatchRequest"].(map[string]any)["properties"].(map[string]any)
-	if props["content"] != nil || props["path"].(map[string]any)["writeOnly"] != true {
-		t.Fatal("public fields")
+	props := doc.Components.Schemas["FileDispatchRequest"].(map[string]any)["properties"].(map[string]any)
+	for _, k := range []string{"content", "path"} {
+		if props[k].(map[string]any)["writeOnly"] != true {
+			t.Fatal("public field", k)
+		}
 	}
 	for _, v := range []struct {
 		key, typ string
 		hide     bool
-	}{{"file-dispatch", "sendFile", false}, {"file-from-repository", "sendFile", true}, {"file-from-repository", "script", false}} {
+	}{{"file-dispatch", "sendFile", true}, {"file-dispatch", "script", false}, {"other", "sendFile", false}} {
 		step := execution.Step{StepKey: v.key, ExecutorType: v.typ, Input: json.RawMessage(`{"path":"/PRIVATE_MARK"}`)}
 		data, err := json.Marshal(step)
 		if err != nil || strings.Contains(string(data), "PRIVATE_MARK") == v.hide || len(step.Input) == 0 {

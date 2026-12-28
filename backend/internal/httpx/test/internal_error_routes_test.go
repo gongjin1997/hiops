@@ -130,8 +130,7 @@ func TestE03BusinessResponses(t *testing.T) {
 		code, contains, field           string
 	}{
 		{"account-conflict", "POST", "ops/accounts", `{"name":"test","username":"runner"}`, "unique", 409, "CONFLICT", "", ""},
-		{"dispatch-begin", "POST", "ops/file-dispatch", `{"hosts":["host"],"path":"/srv/example"}`, "plain", 500, httpx.ErrCodeInternal, "", ""},
-		{"dispatch-admission", "POST", "ops/file-dispatch", `{"hosts":["host"],"path":"/srv/example"}`, "admit", 409, "CONFLICT", "", ""},
+		{"dispatch-authorization", "POST", "ops/file-dispatch", `{"hosts":["host"],"path":"/srv/example","content":""}`, "query", 500, httpx.ErrCodeInternal, "", ""},
 		{"command-authorization", "POST", "ops/commands", `{}`, "query", 500, httpx.ErrCodeInternal, "", ""},
 		{"create-unique", "POST", "delivery/projects", create, "unique", 409, "CONFLICT", "", ""},
 		{"create-error", "POST", "delivery/projects", create, "query", 500, httpx.ErrCodeInternal, "", ""},

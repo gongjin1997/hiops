@@ -22,28 +22,13 @@ import (
 )
 
 const (
-	dispatchBase           = "/environments/{environment}/ops/file-dispatch"
-	repositoryFilesPath    = dispatchBase + "/repository-files"
-	repositoryDispatchPath = dispatchBase + "/from-repository"
+	dispatchBase        = "/environments/{environment}/ops/file-dispatch"
+	repositoryFilesPath = dispatchBase + "/repository-files"
 )
 
 type OpsRepositoryFilePage struct {
 	Items      []software.DistributionFile `json:"items" label:"可分发文本文件" required:"true"`
 	NextCursor string                      `json:"nextCursor,omitempty" label:"下一页游标"`
-}
-
-type OpsRepositoryDispatchRequest struct {
-	Name                 string               `json:"name,omitempty" label:"作业名称"`
-	Hosts                []string             `json:"hosts" label:"目标主机" required:"true"`
-	Path                 string               `json:"path" label:"目标绝对路径" required:"true" writeOnly:"true"`
-	RepositoryFileID     string               `json:"repositoryFileId" label:"仓库文件编号" required:"true"`
-	RepositoryFileSHA256 string               `json:"repositoryFileSha256" label:"选取时的实际摘要" required:"true" pattern:"^[0-9a-f]{64}$"`
-	ExecuteUser          string               `json:"executeUser,omitempty" label:"目标文件属主"`
-	Group                string               `json:"group,omitempty" label:"目标属组"`
-	Mode                 int                  `json:"mode,omitempty" label:"文件权限模式" minimum:"0" maximum:"511"`
-	Backup               bool                 `json:"backup,omitempty" label:"覆盖前备份原文件" desc:"备份和目标文件在同一目录，文件名加 .backup- 和作业目标编号"`
-	Policy               execution.StepPolicy `json:"policy,omitempty" label:"执行策略"`
-	ConfirmEnvironment   string               `json:"confirmEnvironment,omitempty" label:"生产环境确认名称"`
 }
 
 func init() {
@@ -58,17 +43,15 @@ func init() {
 				{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "default": httpx.DefaultPageSize, "minimum": 1, "maximum": httpx.MaxPageSize}},
 				{"name": "cursor", "in": "query", "description": "同主体、环境、应用和查询的上一页游标", "schema": map[string]any{"type": "string"}},
 			}},
-		"POST " + repositoryDispatchPath: {SuccessStatus: "202", ResponseSchema: "ExecutionRun",
-			QueryParameters: jobKeyHeader(), Description: "按仓库文件编号和 SHA-256 复核文本后受理，不接收内联内容。"},
+		"POST " + dispatchBase: {SuccessStatus: "202", ResponseSchema: "ExecutionRun", QueryParameters: jobKeyHeader(), Description: "提交文本 content，或同时提交仓库文件编号和 SHA-256 摘要。两种来源只能选择一种。"},
 	}})
 }
 
 func (s *Service) repositoryRoutes(reg func(httpx.RouteSpec, http.HandlerFunc)) {
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: repositoryFilesPath, Scope: httpx.ScopeEnvironment, Permission: perm.PermOpsDispatchExecute, Tag: "ops", OperationID: "listOpsRepositoryFiles", Summary: "检索可分发的仓库文本文件",
 		Response: OpsRepositoryFilePage{}}, s.listRepositoryFiles)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: repositoryDispatchPath, Scope: httpx.ScopeEnvironment, Permission: perm.PermOpsDispatchExecute, Tag: "ops", AsyncAccepted: true, OperationID: "dispatchOpsRepositoryFile",
-		Summary: "核对仓库文本文件并受理分发", Request: OpsRepositoryDispatchRequest{}},
-		s.sourceJob(perm.PermOpsDispatchExecute, s.admitRepositoryFile))
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: dispatchBase, Scope: httpx.ScopeEnvironment, Permission: perm.PermOpsDispatchExecute, Tag: "ops", AsyncAccepted: true, OperationID: "dispatchOpsFile",
+		Summary: "核对文本或仓库文件并受理分发", Request: FileDispatchRequest{}}, s.sourceJob(perm.PermOpsDispatchExecute, s.admitFile))
 }
 
 type repositoryCursor struct {
@@ -142,16 +125,9 @@ func (s *Service) listRepositoryFiles(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, page)
 }
 
-func (req OpsRepositoryDispatchRequest) valid(w http.ResponseWriter) bool {
+func (req FileDispatchRequest) valid(w http.ResponseWriter) bool {
 	var fe httpx.FieldErrors
 	checkJobFields(&fe, req.Name, req.Hosts, req.ExecuteUser, req.Policy)
-	if !software.ValidDistributionID(req.RepositoryFileID) {
-		fe.Add("repositoryFileId", "请选择本环境可分发的仓库文件")
-	}
-	sha := req.RepositoryFileSHA256
-	if _, err := hex.DecodeString(sha); len(sha) != 64 || err != nil || strings.ToLower(sha) != sha {
-		fe.Add("repositoryFileSha256", "请使用所选文件的小写 SHA-256 摘要")
-	}
 	if !agentproto.ValidOperationPath(req.Path) || strings.IndexFunc(req.Path, unicode.IsControl) >= 0 {
 		fe.Add("path", "请选择有效的目标绝对路径")
 	}
@@ -161,11 +137,36 @@ func (req OpsRepositoryDispatchRequest) valid(w http.ResponseWriter) bool {
 	if req.Mode < 0 || req.Mode > 0777 {
 		fe.Add("mode", "文件权限模式须在 0 至 511 之间")
 	}
+	switch {
+	case req.Content != nil:
+		if req.RepositoryFileID != nil || req.RepositoryFileSHA256 != nil {
+			fe.Add("content", "只能选择文本或仓库文件中的一种")
+		} else if len(*req.Content) > 1<<20 || strings.ContainsRune(*req.Content, 0) {
+			fe.Add("content", "请提供不含空字符、大小不超过 1 MiB 的文本")
+		}
+	case req.RepositoryFileID == nil && req.RepositoryFileSHA256 == nil:
+		fe.Add("content", "请提供文件内容或选择仓库文件")
+	default:
+		if req.RepositoryFileID == nil || !software.ValidDistributionID(*req.RepositoryFileID) {
+			fe.Add("repositoryFileId", "请选择本环境可分发的仓库文件")
+		}
+		if req.RepositoryFileSHA256 == nil || !validFileDigest(*req.RepositoryFileSHA256) {
+			fe.Add("repositoryFileSha256", "请使用所选文件的小写 SHA-256 摘要")
+		}
+	}
 	if fe.Any() {
 		httpx.FailFields(w, fe.List())
 		return false
 	}
 	return true
+}
+
+func validFileDigest(s string) bool {
+	if len(s) != 64 || s != strings.ToLower(s) {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
 }
 
 func fileAvailable(w http.ResponseWriter, err error) bool {
@@ -180,34 +181,44 @@ func fileAvailable(w http.ResponseWriter, err error) bool {
 	return true
 }
 
-func (s *Service) admitRepositoryFile(w http.ResponseWriter, r *http.Request, tx *sql.Tx, src jobSource) {
-	var req OpsRepositoryDispatchRequest
-	if !decodeSourceJob(w, r, &req) || !req.valid(w) {
+func (s *Service) admitFile(w http.ResponseWriter, r *http.Request, tx *sql.Tx, src jobSource) {
+	var req FileDispatchRequest
+	if !decodeOpsJobRequest(w, r, &req) || !req.valid(w) {
 		return
 	}
 	ctx := r.Context()
 	if !src.allowed(w, r, tx) || !src.bound(w, ctx, tx) {
 		return
 	}
-	// 锁住这一行直到作业受理。是不是文本、摘要对不对，由 ResolveDistributionText 核对。
-	var present int
-	err := tx.QueryRowContext(ctx, `SELECT 1 FROM software_artifacts WHERE environment_id=$1 AND id=$2 FOR SHARE`, src.env, req.RepositoryFileID).Scan(&present)
-	if !fileAvailable(w, err) || !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) || !src.checkAccount(w, ctx, tx, req.ExecuteUser) {
+	if req.RepositoryFileID != nil {
+		// Hold the selected revision through admission, then recheck its actual bytes.
+		var present int
+		if !fileAvailable(w, tx.QueryRowContext(ctx, `SELECT 1 FROM software_artifacts WHERE environment_id=$1 AND id=$2 FOR SHARE`, src.env, *req.RepositoryFileID).Scan(&present)) {
+			return
+		}
+	}
+	if !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) || !src.checkAccount(w, ctx, tx, req.ExecuteUser) {
 		return
 	}
-	body, err := software.ResolveDistributionText(ctx, tx, src.env, req.RepositoryFileID, req.RepositoryFileSHA256, contract.MaxArchive)
-	if !fileAvailable(w, err) {
-		return
+	var content string
+	if req.Content != nil {
+		content = *req.Content
+	} else {
+		body, err := software.ResolveDistributionText(ctx, tx, src.env, *req.RepositoryFileID, *req.RepositoryFileSHA256, contract.MaxArchive)
+		if !fileAvailable(w, err) {
+			return
+		}
+		content = string(body)
 	}
-	input, err := json.Marshal(map[string]any{"hosts": req.Hosts, "path": req.Path, "content": string(body), "user": req.ExecuteUser, "group": req.Group, "mode": req.Mode, "backup": req.Backup})
+	input, err := json.Marshal(map[string]any{"hosts": req.Hosts, "path": req.Path, "content": content, "user": req.ExecuteUser, "group": req.Group, "mode": req.Mode, "backup": req.Backup})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" || strings.Contains(name, req.Path) {
-		name = "仓库文件分发"
+		name = "文件分发"
 	}
-	s.acceptJob(w, ctx, tx, src, execution.StepSpec{Key: execution.StepRepositoryFile, Name: name, ExecutorType: "sendFile",
+	s.acceptJob(w, ctx, tx, src, execution.StepSpec{Key: execution.StepOpsFile, Name: name, ExecutorType: "sendFile",
 		Input: input, Policy: req.Policy}, "ops.file_dispatch.create", len(req.Hosts))
 }

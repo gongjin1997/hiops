@@ -7,9 +7,9 @@ import { envHref, productionConfirmMeta, useCurrentEnvironment } from '@/lib/env
 import { enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { AccountSelect, verifyAccount, type Choice } from '../JobAccount'
-import type { OpsScript } from '../api'
+import { submitJob, type JobIntent, type OpsScript } from '../api'
 import { parameters, type Declaration, type Problem } from './model'
-import { authorized, failure, submit, type Intent } from './request'
+import { authorized, failure } from './request'
 import type { ScriptScope } from '../scriptParams/registry'
 import { Hint, Input, toast, useConfirm, useUnsavedGuard } from '@/kit'
 
@@ -37,7 +37,7 @@ export function useCommand(
   const [busy, setBusy] = useState(false)
   const [accepted, setAccepted] = useState('')
   const active = useRef<AbortController | null>(null)
-  const intent = useRef<Intent | null>(null)
+  const intent = useRef<JobIntent | null>(null)
   const bound = script?.executeUser?.trim()
   const username = bound || choice?.id
   useEffect(() => {
@@ -89,8 +89,9 @@ export function useCommand(
       if (!current()) return
       sent = true
       setProblem({})
-      const id = await submit(
+      const id = await submitJob(
         env,
+        'commands',
         {
           name: name.trim() || undefined,
           hosts,
@@ -105,6 +106,7 @@ export function useCommand(
         },
         intent,
         signal,
+        current,
       )
       if (!current()) return
       setAccepted(id)

@@ -608,11 +608,10 @@ func publicScriptContent(step string, work []byte) string {
 	return string(work)
 }
 
-// The operation work and payload stay private. Legacy job content and the
-// initial execution event must not disclose the repository target.
+// Keep the file and destination private in the operations log and execution events.
 func fileDispatchProjection(step, hash, host, path string, params []byte) (fingerprint, content, message string) {
-	if step == execution.StepRepositoryFile {
-		return ops.RepositoryFileFingerprint + hash, "{}", "已提交仓库文件分发"
+	if step == execution.StepOpsFile {
+		return ops.FileDispatchFingerprint + hash, "{}", "已提交文件分发"
 	}
 	return hash, string(params), fmt.Sprintf("已下发文件到 %s:%s", host, path)
 }

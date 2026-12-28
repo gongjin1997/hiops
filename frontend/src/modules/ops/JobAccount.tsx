@@ -8,15 +8,8 @@ import { envHref } from '@/lib/env'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { ApiError, isApiError } from '@/lib/request/errors'
-import { readAccountCandidates, type KernelRun } from './api'
-import {
-  Button,
-  type ConfirmOptions,
-  Input,
-  RemoteSelect,
-  useConfirm,
-  useUnsavedGuard,
-} from '@/kit'
+import { readAccountCandidates } from './api'
+import { Button, type ConfirmOptions, RemoteSelect, useConfirm, useUnsavedGuard } from '@/kit'
 
 const T = msg.ops.accountChoice
 export type Choice = Pick<AccountCandidateItem, 'id' | 'name'>
@@ -125,18 +118,16 @@ export function AccountSelect({
 export function useAccountJob(
   env: string,
   options: {
-    bound?: string
     dirty: boolean
     success: string
-    send: (username?: string, confirmEnvironment?: string) => Promise<KernelRun>
+    send: (signal: AbortSignal, username?: string, confirmEnvironment?: string) => Promise<string>
   },
 ) {
   const navigate = useNavigate()
   const confirm = useConfirm()
   const [choice, setChoice] = useState<Choice>()
   const [invalid, setInvalid] = useState<string>()
-  const bound = options.bound?.trim()
-  const username = bound || choice?.id
+  const username = choice?.id
   const active = useRef<AbortController | null>(null)
   const lock = useRef(false)
   const choose = (item?: Choice) => {
@@ -147,16 +138,12 @@ export function useAccountJob(
     const current = new AbortController()
     active.current = current
     return () => current.abort()
-  }, [env, bound, choice])
-  useEffect(() => {
-    if (bound) choose()
-  }, [bound])
-
+  }, [env, choice])
   const submit = useAction(
     async (confirmEnvironment?: string) => {
       const signal = active.current?.signal
       if (!signal || signal.aborted) throw new Error(T.changed)
-      if (!bound && choice) {
+      if (choice) {
         try {
           await verifyAccount(env, choice.id, signal)
         } catch (err) {
@@ -168,17 +155,17 @@ export function useAccountJob(
         }
       }
       if (signal.aborted) throw new Error(T.changed)
-      return options.send(username, confirmEnvironment)
+      return options.send(signal, username, confirmEnvironment)
     },
     { success: options.success },
   )
 
   useUnsavedGuard((options.dirty || !!choice) && !submit.isSuccess, () => active.current?.abort())
   useEffect(() => {
-    if (submit.data) navigate(envHref(env, `ops/runs/${enc(submit.data.id)}`))
+    if (submit.data) navigate(envHref(env, `ops/runs/${enc(submit.data)}`))
   }, [env, navigate, submit.data])
   const start = async (confirmation?: ConfirmOptions, environment?: string) => {
-    if (lock.current || (!bound && invalid)) return
+    if (lock.current || invalid) return
     const signal = active.current?.signal
     lock.current = true
     try {
@@ -187,18 +174,13 @@ export function useAccountJob(
       await submit.mutateAsync(environment).catch((err) => {
         if (signal.aborted || !isApiError(err)) return
         const field = err.fieldErrors.find((f) => f.field === 'executeUser')
-        if (field && choice && !bound) setInvalid(field.message || T.invalid)
+        if (field && choice) setInvalid(field.message || T.invalid)
       })
     } finally {
       lock.current = false
     }
   }
-  const field = bound ? (
-    <div className="flex flex-col gap-1">
-      <Input aria-label={msg.ops.commands.account} value={bound} readOnly />
-      <span className="text-13 text-muted-foreground">{T.bound}</span>
-    </div>
-  ) : (
+  const field = (
     <AccountSelect
       env={env}
       value={choice}
@@ -208,5 +190,5 @@ export function useAccountJob(
       busy={submit.isPending}
     />
   )
-  return { field, username, start, busy: submit.isPending, blocked: !bound && !!invalid }
+  return { field, username, start, busy: submit.isPending, blocked: !!invalid }
 }

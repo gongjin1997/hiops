@@ -1491,14 +1491,18 @@ export interface FileCollectRequest {
 export interface FileDispatchRequest {
   backup?: boolean;
   confirmEnvironment?: string;
+  /** @writeOnly */
   content?: string;
   executeUser?: string;
   group?: string;
   hosts: string[];
   mode?: number;
   name?: string;
+  /** @writeOnly */
   path: string;
   policy?: StepPolicy;
+  repositoryFileId?: string;
+  repositoryFileSha256?: string;
 }
 
 export interface FileStoreConfig {
@@ -2422,21 +2426,6 @@ export interface OpsExecutionAccount {
   id?: string;
   name?: string;
   username?: string;
-}
-
-export interface OpsRepositoryDispatchRequest {
-  backup?: boolean;
-  confirmEnvironment?: string;
-  executeUser?: string;
-  group?: string;
-  hosts: string[];
-  mode?: number;
-  name?: string;
-  /** @writeOnly */
-  path: string;
-  policy?: StepPolicy;
-  repositoryFileId: string;
-  repositoryFileSha256: string;
 }
 
 export interface OpsRepositoryFilePage {
@@ -5071,9 +5060,6 @@ export interface APIPaths {
   };
   "/environments/{environment}/ops/file-dispatch": {
     post: { operationId: "dispatchOpsFile"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/ops/file-dispatch/from-repository": {
-    post: { operationId: "dispatchOpsRepositoryFile"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/ops/file-dispatch/repository-files": {
     get: { operationId: "listOpsRepositoryFiles"; scope: "environment"; error: ErrorEnvelope };

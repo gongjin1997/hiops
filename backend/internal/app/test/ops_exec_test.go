@@ -814,7 +814,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		path  string
 		input map[string]any
 	}{
-		{"file-dispatch", map[string]any{"name": "p409-send", "path": "/opt/hiops/files/demo.cfg", "content": "cfg=1", "mode": 0644, "executeUser": "root"}},
+		{"file-dispatch", map[string]any{"name": "p409-send", "path": "/opt/hiops/files/demo.cfg", "content": "cfg=1", "mode": 0644}},
 		{"file-collect", map[string]any{"name": "p409-collect", "path": "/opt/hiops/files/demo.log"}},
 		{"commands", map[string]any{"name": "p409-cmd", "scriptId": "p409-script-1", "scriptName": "p409-ok", "scriptDigest": approvedDigest, "scriptType": "shell", "timeout": 300, "executeUser": "root"}},
 	} {

@@ -25,29 +25,11 @@ func TestOverviewAgentDispatchU01Postgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
 	const content = "U01 real dispatch\n"
 	const name = "u01-dispatched.txt"
-	var run execution.Run
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/file-dispatch", map[string]any{
+	ack := h.SubmitFile("u01-text", map[string]any{
 		"name": "U01 文件分发", "hosts": []string{h.Agents[0].Name}, "path": "/opt/hiops/files/" + name,
-		"content": content, "executeUser": sampleproduct.CurrentOSUser(t), "mode": 0o600,
-	}, http.StatusAccepted, &run)
-	if run.ID == "" || run.Kind != execution.KindOpsJob {
-		t.Fatal("missing accepted job")
-	}
-	engine := h.Server.ExecutionService()
-	deadline := time.Now().Add(30 * time.Second)
-	for !execution.IsTerminalStatus(run.Status) && time.Now().Before(deadline) {
-		if _, err := engine.AdvanceRun(t.Context(), run.ID); err != nil {
-			t.Fatal(err)
-		}
-		next, err := engine.GetRun(t.Context(), h.EnvID, run.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		run = next
-		if !execution.IsTerminalStatus(run.Status) {
-			time.Sleep(150 * time.Millisecond)
-		}
-	}
+		"content": content, "mode": 0o600,
+	})
+	run := h.WaitJob(ack.ID)
 	if run.Status != execution.StatusSucceeded || run.FinishedAt == nil {
 		t.Fatalf("dispatch status=%s finished=%t", run.Status, run.FinishedAt != nil)
 	}

@@ -133,8 +133,8 @@ func assertOpsPostDocContracts(t *testing.T, doc openapi.Document) {
 	// 2. FileDispatchRequest + StepPolicy
 	dispatchSchema, _ := doc.Components.Schemas["FileDispatchRequest"].(map[string]any)
 	dispatchProps, _ := dispatchSchema["properties"].(map[string]any)
-	if len(dispatchProps) != 10 {
-		t.Fatalf("FileDispatchRequest expected 10 properties, got %d: %#v", len(dispatchProps), dispatchProps)
+	if len(dispatchProps) != 12 {
+		t.Fatalf("FileDispatchRequest expected 12 properties, got %d: %#v", len(dispatchProps), dispatchProps)
 	}
 	if req := asStrings(dispatchSchema["required"]); !slices.Equal(req, []string{"hosts", "path"}) {
 		t.Fatalf("FileDispatchRequest required = %v, want [hosts path]", req)
@@ -248,7 +248,7 @@ func TestOpsPostRequestContractsOfflineOpenAPI(t *testing.T) {
 	}
 }
 
-func TestOpsPostContractsRuntimeAndWriteCompatPostgres(t *testing.T) {
+func TestOpsPostContractsAndAdmissionPostgres(t *testing.T) {
 	ctx := context.Background()
 	dsn := testkit.PostgresDSN(t)
 	db, err := sql.Open("postgres", dsn)
@@ -332,13 +332,13 @@ func TestOpsPostContractsRuntimeAndWriteCompatPostgres(t *testing.T) {
 		"username": "anon",
 	}, nil, nil, http.StatusUnauthorized, nil)
 
-	// 3. POST /ops/file-dispatch existing write compatibility (synthetic local host names only; no external host calls).
+	// An empty file must be selected explicitly.
 	var minDispatch execution.Run
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-dispatch", map[string]any{
 		"hosts": []string{"sample-local-host-1"},
-		"path":  "/opt/sample/min.conf",
-	}, admin, nil, http.StatusAccepted, &minDispatch)
-	if minDispatch.Kind != execution.KindOpsJob || minDispatch.Name != "文件分发:/opt/sample/min.conf" {
+		"path":  "/opt/sample/min.conf", "content": "",
+	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "empty-file"}, http.StatusAccepted, &minDispatch)
+	if minDispatch.Kind != execution.KindOpsJob || minDispatch.Name != "文件分发" {
 		t.Fatalf("unexpected minimal file-dispatch run: %+v", minDispatch)
 	}
 
@@ -362,7 +362,7 @@ func TestOpsPostContractsRuntimeAndWriteCompatPostgres(t *testing.T) {
 			"failureTolerancePercent": 25,
 			"cancelOthersOnFailure":   false,
 		},
-	}, admin, nil, http.StatusAccepted, &fullDispatch)
+	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "full"}, http.StatusAccepted, &fullDispatch)
 
 	var stepInputRaw, stepPolicyRaw []byte
 	if err := db.QueryRowContext(ctx, `SELECT input_json, policy_json FROM exec_steps WHERE run_id=$1 AND step_key='file-dispatch'`, fullDispatch.ID).Scan(&stepInputRaw, &stepPolicyRaw); err != nil {
@@ -405,19 +405,21 @@ func TestOpsPostContractsRuntimeAndWriteCompatPostgres(t *testing.T) {
 
 	// Validation & permission checks on file-dispatch.
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-dispatch", map[string]any{
-		"hosts": []string{},
-		"path":  "/etc/sample/app.ini",
-	}, admin, nil, http.StatusUnprocessableEntity, nil)
+		"hosts":   []string{},
+		"path":    "/etc/sample/app.ini",
+		"content": "ok",
+	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "invalid-hosts"}, http.StatusUnprocessableEntity, nil)
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-dispatch", map[string]any{
-		"hosts": []string{"sample-local-host-1"},
-		"path":  "   ",
-	}, admin, nil, http.StatusUnprocessableEntity, nil)
+		"hosts":   []string{"sample-local-host-1"},
+		"path":    "   ",
+		"content": "ok",
+	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "invalid-path"}, http.StatusUnprocessableEntity, nil)
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-dispatch", map[string]any{
 		"hosts": []string{"sample-local-host-1"},
 		"path":  "/etc/sample/app.ini",
 	}, viewer, nil, http.StatusForbidden, nil)
 
-	// Production environment confirmEnvironment compatibility on file-dispatch.
+	// Production confirmation is checked before either source is dispatched.
 	var prodEnv struct {
 		ID string `json:"id"`
 	}
@@ -426,26 +428,25 @@ func TestOpsPostContractsRuntimeAndWriteCompatPostgres(t *testing.T) {
 		"class": "production",
 	}, admin, nil, http.StatusCreated, &prodEnv)
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/"+prodEnv.ID+"/ops/file-dispatch", map[string]any{
-		"hosts": []string{"sample-prod-host"},
-		"path":  "/opt/sample/prod.conf",
-	}, admin, nil, http.StatusUnprocessableEntity, nil)
+		"hosts":   []string{"sample-prod-host"},
+		"path":    "/opt/sample/prod.conf",
+		"content": "ok",
+	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "prod"}, http.StatusUnprocessableEntity, nil)
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/"+prodEnv.ID+"/ops/file-dispatch", map[string]any{
 		"hosts":              []string{"sample-prod-host"},
 		"path":               "/opt/sample/prod.conf",
 		"confirmEnvironment": "契约生产环境",
-	}, admin, nil, http.StatusAccepted, nil)
+		"content":            "ok",
+	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "prod"}, http.StatusAccepted, nil)
 
-	// The former collection control step returned immediate success even
-	// without a managed host. Keep both legacy inputs as regression cases and
-	// verify that neither starts an execution. No account is required since
-	// 2026-12-15; the path outside the exchange area is what is refused.
+	// Collection without a registered directory is limited to the exchange area.
 	beforeCollect := snapshotOpsDB(t, ctx, db)
 	for _, body := range []map[string]any{
 		{"hosts": []string{"sample-local-host-1"}, "path": "/var/log/sample/app.log"},
 		{"name": "日志收集验证", "hosts": []string{"sample-local-host-1", "sample-local-host-2"}, "path": "/var/log/sample/error.log"},
 	} {
 		data := doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-collect", body, admin, nil, 422, nil)
-		assertG05Validation(t, "old-collect", 422, data, []string{"path"})
+		assertG05Validation(t, "collection-path", 422, data, []string{"path"})
 	}
 	if snapshotOpsDB(t, ctx, db) != beforeCollect {
 		t.Fatal("unsafe collection admitted")

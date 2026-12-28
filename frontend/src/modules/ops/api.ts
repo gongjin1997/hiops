@@ -3,14 +3,16 @@ import { useQuery } from '@tanstack/react-query'
 import type {
   AccountCandidateListResponse,
   ExecutionAccountView,
+  FileDispatchRequest,
+  OpsCommandRequest,
   ScriptRecord as OpsScript,
   ScriptPrecheckResult,
 } from '@/api/schema'
-import { api, apiUrl, enc, itemsOf } from '@/lib/request/client'
+import { api, apiUrl, enc, itemsOf, newIdempotencyKey } from '@/lib/request/client'
 import { msg } from '@/i18n'
 import { ApiError, isApiError } from '@/lib/request/errors'
 import { envApi } from '@/lib/env'
-import type { RecordType } from '@/lib/executions/links'
+import { validRunId, type RecordType } from '@/lib/executions/links'
 import { detailInterval, listInterval } from '@/lib/executions/state'
 
 export const opsKeys = {
@@ -65,20 +67,40 @@ export interface KernelRun {
   steps?: KernelRunStep[]
 }
 
-export const dispatchOpsFile = (
+export type JobIntent = { input: string; key: string }
+
+type JobRequest = { commands: OpsCommandRequest; 'file-dispatch': FileDispatchRequest }
+
+// Keep one key for an unchanged submission until its admission is known.
+export async function submitJob<K extends keyof JobRequest>(
   env: string,
-  body: {
-    name?: string
-    hosts: string[]
-    path: string
-    content: string
-    executeUser?: string
-    group?: string
-    mode?: number
-    backup?: boolean
-    confirmEnvironment?: string
-  },
-) => api.post<KernelRun>(envApi(env, '/ops/file-dispatch'), body, { idempotent: true })
+  action: K,
+  body: JobRequest[K],
+  intent: { current: JobIntent | null },
+  signal: AbortSignal,
+  current: () => boolean,
+) {
+  const input = JSON.stringify([env, action, body])
+  if (intent.current?.input !== input) intent.current = { input, key: newIdempotencyKey() }
+  const run = await api.post<KernelRun>(envApi(env, '/ops/' + action), body, {
+    expectedStatus: 202,
+    signal,
+    idempotencyKey: intent.current.key,
+    get skipAuthRedirect() {
+      return !current()
+    },
+  })
+  if (
+    !current() ||
+    typeof run?.id !== 'string' ||
+    !validRunId(run.id) ||
+    run.envId !== env ||
+    run.kind !== 'ops_job' ||
+    run.status !== 'pending'
+  )
+    throw new Error()
+  return run.id
+}
 
 export const collectOpsFile = (
   env: string,

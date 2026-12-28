@@ -6,7 +6,6 @@ package jobsapi
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -43,7 +42,6 @@ func init() {
 			"POST /environments/{environment}/ops/file-collect/directories":                    {SuccessStatus: "201"},
 			"POST /environments/{environment}/ops/file-collect":                                {SuccessStatus: "202", ResponseSchema: "ExecutionRun", Description: "按主机受理收集。选目录需同时传 directoryId 与 directoryRevision，path 使用单文件相对路径。tailBytes 省略取整份，指定时按源文件末尾截取。目标的 range 给出 mode、sourceSize、offset、length 和可选 tailBytes，摘要和下载按实际返回字节计算。"},
 			"GET /environments/{environment}/ops/file-collect/{run}/targets/{target}/download": {SuccessMediaTypes: []string{"application/octet-stream"}, ErrorStatuses: map[string]string{"410": "文件已过期"}, Description: "限本环境原发起人在回执确认后 24 小时内下载。成功返回 application/octet-stream，目标不可用时返回 404，过期返回 410。"},
-			"POST /environments/{environment}/ops/file-dispatch":                               {SuccessStatus: "202", ResponseSchema: "ExecutionRun"},
 			"POST /environments/{environment}/ops/accounts":                                    {SuccessStatus: "201"},
 			"GET /environments/{environment}/ops/accounts": {
 				Description: "分页列出执行账号和总数，同用户名按各自编号列出。",
@@ -109,7 +107,6 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/file-collect/{run}/targets/{target}/download", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "downloadOpsCollectedFile", Summary: "下载本人在当前环境收集且仍有效的目标文件"}, s.downloadCollection)
 
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-dispatch", Permission: perm.PermOpsDispatchExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "ops", OperationID: "dispatchOpsFile", Summary: "经统一执行内核向目标主机分发文件", Request: FileDispatchRequest{}}, s.handleFileDispatch)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-collect", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "ops", OperationID: "collectOpsFile", Summary: "发起目标主机文件反向收集作业", Request: FileCollectRequest{}}, s.handleFileCollect)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/accounts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "listOpsAccounts", Response: ExecutionAccountPage{}, Summary: "查询执行账号列表（凭据脱敏）"}, s.handleListAccounts)
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: base + "/accounts/candidates", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "listOpsAccountCandidates", Summary: "查询本环境执行账号候选列表", Response: AccountCandidateListResponse{}}, s.handleListAccountCandidates)
@@ -138,119 +135,6 @@ func validateOpsHosts(fe *httpx.FieldErrors, hosts []string) {
 	case valid != len(hosts):
 		fe.Add("hosts", "目标主机列表不能包含空白主机名")
 	}
-}
-
-// Inline file requests can name a local OS identity
-// without an account record. Once managed here, a deleted username cannot
-// be used again unless another live record still authorizes that username.
-func checkLegacyAccount(w http.ResponseWriter, r *http.Request, tx *sql.Tx, username string) bool {
-	if username == "" {
-		return true
-	}
-	if username != strings.TrimSpace(username) || strings.ContainsAny(username, "\r\n\x00") {
-		httpx.FailField(w, "executeUser", "请重新选择本环境的执行账号")
-		return false
-	}
-	var deleted bool
-	// Hold matching accounts through admission, including a concurrent
-	// soft deletion. An unmanaged OS identity remains a valid legacy input.
-	err := tx.QueryRowContext(r.Context(), `SELECT coalesce(bool_and(deleted),false) FROM (
- SELECT deleted_at IS NOT NULL AS deleted FROM ops_execution_accounts
- WHERE environment_id=$1 AND username=$2 ORDER BY id FOR SHARE
- ) AS accounts`, r.PathValue("environment"), username).Scan(&deleted)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return false
-	}
-	if deleted {
-		httpx.FailField(w, "executeUser", "执行账号已删除，请重新选择")
-		return false
-	}
-	return true
-}
-
-// Inline file dispatch starts only after durable admission and audit.
-type inlineJob struct {
-	step               execution.StepSpec
-	executeUser        string
-	confirmEnvironment string
-	action             string
-	detail             map[string]any
-}
-
-func (s *Service) admitInlineJob(w http.ResponseWriter, r *http.Request, actor httpx.Actor, job inlineJob) {
-	ctx, envID := r.Context(), r.PathValue("environment")
-	tx, err := s.ControlDB.BeginTx(ctx, nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	if err := httpx.RequireProductionConfirm(ctx, tx, envID, job.confirmEnvironment); err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	if !checkLegacyAccount(w, r, tx, job.executeUser) {
-		return
-	}
-	run, err := s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
-		EnvID: envID, Kind: execution.KindOpsJob, Name: job.step.Name,
-		Actor: actor.ID, ActorType: actor.SubjectType, Steps: []execution.StepSpec{job.step},
-	})
-	if err != nil {
-		httpx.Fail(w, http.StatusConflict, execution.AdmissionMessage(err))
-		return
-	}
-	if !commitOpsChange(w, ctx, tx, opsAuditEvent(envID, actor, job.action, run.ID, job.detail)) {
-		return
-	}
-	run = s.ExecutionService.AdvanceCommitted(ctx, run)
-	httpx.WriteJSON(w, http.StatusAccepted, run)
-}
-
-func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	var req FileDispatchRequest
-	if !decodeOpsJobRequest(w, r, &req) {
-		return
-	}
-	var fe httpx.FieldErrors
-	checkJobFields(&fe, req.Name, req.Hosts, req.ExecuteUser, req.Policy)
-	if strings.TrimSpace(req.Path) == "" {
-		fe.Add("path", "请填写目标文件路径")
-	}
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		name = "文件分发:" + req.Path
-	}
-	inp, _ := json.Marshal(map[string]any{
-		"hosts":   req.Hosts,
-		"path":    req.Path,
-		"content": req.Content,
-		"user":    req.ExecuteUser,
-		"group":   req.Group,
-		"mode":    req.Mode,
-		"backup":  req.Backup,
-	})
-	s.admitInlineJob(w, r, actor, inlineJob{
-		step: execution.StepSpec{
-			Key:          "file-dispatch",
-			Name:         name,
-			ExecutorType: "sendFile",
-			Input:        inp,
-			Policy:       req.Policy,
-		},
-		executeUser: req.ExecuteUser, confirmEnvironment: req.ConfirmEnvironment,
-		action: "ops.file_dispatch.create",
-		detail: map[string]any{"path": req.Path, "hosts": req.Hosts, "backup": req.Backup},
-	})
 }
 
 func (s *Service) handleFileCollect(w http.ResponseWriter, r *http.Request) {

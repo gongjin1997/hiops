@@ -71,15 +71,13 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 	}
 
 	// 2) Dispatch a file via POST /ops/file-dispatch on Execution Kernel -> verify file lands on agent!
-	var fileRun execution.Run
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/file-dispatch", map[string]any{
-		"name":        "内核文件分发验证",
-		"hosts":       []string{h.Agents[0].Name},
-		"path":        "/opt/hiops/files/p509-dispatched.txt",
-		"content":     "hello-from-p509-kernel\n",
-		"executeUser": execUser,
-		"mode":        0o600,
-	}, http.StatusAccepted, &fileRun)
+	fileRun := h.SubmitFile("kernel-test", map[string]any{
+		"name":    "内核文件分发验证",
+		"hosts":   []string{h.Agents[0].Name},
+		"path":    "/opt/hiops/files/p509-dispatched.txt",
+		"content": "hello-from-p509-kernel\n",
+		"mode":    0o600,
+	})
 	fileRun = h.WaitJob(fileRun.ID)
 	if fileRun.Status != execution.StatusSucceeded {
 		t.Fatalf("expected real hiops-agent file dispatch via kernel to succeed, got %+v", fileRun)
@@ -147,10 +145,9 @@ func TestOpsFileDispatchBackupWithRealAgentPostgres(t *testing.T) {
 	}
 	send := func(content string, backup bool) string {
 		t.Helper()
-		var run execution.Run
-		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/file-dispatch", map[string]any{
+		run := h.SubmitFile("backup-"+strings.TrimSpace(content), map[string]any{
 			"hosts": []string{h.Agents[0].Name}, "path": "/opt/hiops/files/backup.conf", "content": content, "mode": 0o600, "backup": backup,
-		}, http.StatusAccepted, &run)
+		})
 		run = h.WaitJob(run.ID)
 		if run.Status != execution.StatusSucceeded || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 {
 			t.Fatalf("分发没有成功：%+v", run)

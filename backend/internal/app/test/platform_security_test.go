@@ -645,32 +645,18 @@ func TestSystemDeliveryImportAndDispatchPostgres(t *testing.T) {
 	// Send the verified download through the existing text dispatch API. No SQL
 	// runs, and the real test agent maps its exchange prefix into t.TempDir().
 	h.StartRealAgents(1)
-	var run execution.Run
-	h.API("POST", business+"/ops/file-dispatch", map[string]any{
+	run := h.SubmitFile("import-review", map[string]any{
 		"hosts": h.AgentNames(), "path": "/opt/hiops/files/review.sql", "content": string(data), "mode": 0600,
-	}, 202, &run)
-	service := s.ExecutionService()
-	deadline := time.Now().Add(25 * time.Second)
-	for time.Now().Before(deadline) {
-		_, _ = service.AdvanceRun(t.Context(), run.ID)
-		result, err := service.GetRun(t.Context(), env, run.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if execution.IsTerminalStatus(result.Status) {
-			if result.Status != execution.StatusSucceeded {
-				t.Fatalf("file dispatch status %s", result.Status)
-			}
-			agent := h.Agents[0]
-			got, err := os.ReadFile(filepath.Join(agent.ExchangeDir, appID, "review.sql"))
-			if err != nil || !bytes.Equal(got, data) {
-				t.Fatal("agent did not receive the selected bytes")
-			}
-			return
-		}
-		time.Sleep(150 * time.Millisecond)
+	})
+	result := h.WaitJob(run.ID)
+	if result.Status != execution.StatusSucceeded {
+		t.Fatalf("file dispatch status %s", result.Status)
 	}
-	t.Fatal("file dispatch did not finish")
+	agent := h.Agents[0]
+	got, err := os.ReadFile(filepath.Join(agent.ExchangeDir, appID, "review.sql"))
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatal("agent did not receive the selected bytes")
+	}
 }
 
 func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {

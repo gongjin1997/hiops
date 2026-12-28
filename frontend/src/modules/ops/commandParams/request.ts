@@ -1,45 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query'
-import type { OpsCommandRequest } from '@/api/schema'
-import { envApi } from '@/lib/env'
 import { currentScript, type ScriptScope } from '../scriptParams/registry'
-import { validRunId } from '@/lib/executions/links'
-import { api, newIdempotencyKey } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import type { KernelRun, OpsScript } from '../api'
+import type { OpsScript } from '../api'
 import { identity, type Problem } from './model'
 import L from './messages.json'
 
 export function authorized(client: QueryClient, scope: ScriptScope, script: OpsScript) {
   const current = currentScript(client, scope, script.id, 'ops.command:execute')
   return !!current && identity(current) === identity(script)
-}
-
-export type Intent = { input: string; key: string }
-
-export async function submit(
-  env: string,
-  request: OpsCommandRequest,
-  intent: { current?: Intent | null },
-  signal: AbortSignal,
-) {
-  const input = JSON.stringify(request)
-  if (intent.current?.input !== input) intent.current = { input, key: newIdempotencyKey() }
-  const result = await api.post<KernelRun>(envApi(env, '/ops/commands'), request, {
-    expectedStatus: 202,
-    signal,
-    idempotencyKey: intent.current.key,
-    get skipAuthRedirect() {
-      return signal.aborted
-    },
-  })
-  if (
-    typeof result?.id !== 'string' ||
-    !validRunId(result.id) ||
-    result.envId !== env ||
-    result.kind !== 'ops_job'
-  )
-    throw new Error(L.unknown)
-  return result.id
 }
 
 // 只采用本地文案和本次声明中的键，不将错误正文或请求参数交给消息、回执和缓存。

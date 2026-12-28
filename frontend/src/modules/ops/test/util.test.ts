@@ -10,6 +10,9 @@ describe('ops/util', () => {
     expect(isValidAbsolutePath('relative/path')).toBe(false)
     expect(isValidAbsolutePath('/etc/../passwd')).toBe(false)
     expect(isValidAbsolutePath('/')).toBe(false)
+    for (const path of ['/a/.', '/a//b', '/a/', '/a\\b', '/a\nb', '/a\tb', '/' + '界'.repeat(342)])
+      expect(isValidAbsolutePath(path)).toBe(false)
+    expect(isValidAbsolutePath('/' + '界'.repeat(341))).toBe(true)
   })
 
   it('parses octal file modes safely', () => {

@@ -15,9 +15,8 @@ import { rejection } from '../useRepository'
 import L from '../messages.json'
 
 const rights = ['ops.record:read', 'ops.dispatch:execute']
-const prefix = '/api/v1/environments/main/ops/file-dispatch'
-const endpoint = prefix + '/from-repository'
-const catalog = prefix + '/repository-files'
+const endpoint = '/api/v1/environments/main/ops/file-dispatch'
+const catalog = endpoint + '/repository-files'
 const file = {
   id: 'repo-221',
   name: 'End %_demo.conf',
@@ -92,7 +91,7 @@ function mount(
   return client
 }
 
-async function ready() {
+async function ready(repository = true) {
   await click('选择主机')
   fireEvent.click(await screen.findByRole('checkbox', { name: '选择 node-demo' }))
   await click('确定')
@@ -100,11 +99,27 @@ async function ready() {
   set(D.path, '/opt/hiops/files/demo.conf')
   set(D.group, 'ops')
   set(D.content, 'draft-marker')
+  if (!repository) return
   await click(L.open)
   fireEvent.click(await screen.findByText(file.name))
   await click(L.apply)
   await screen.findByText(L.replace)
 }
+it('读本地文件失败后不能误发上次的草稿，手工修改可恢复', async () => {
+  mount()
+  await ready(false)
+  const input = document.querySelector('input[type=file]')!
+  fireEvent.change(input, { target: { files: [new File([new Uint8Array([0, 4])], 'broken.txt')] } })
+  await screen.findByText(D.localNotText)
+  expect(screen.getByDisplayValue('draft-marker')).toBeTruthy()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: D.submit }).disabled).toBe(true)
+  expect(writes()).toHaveLength(0)
+  set(D.content, 'updated')
+  await submit()
+  await screen.findByText('内存回执')
+  expect(JSON.parse(String(writes()[0].init.body)).content).toBe('updated')
+})
+
 beforeEach(() => {
   calls.length = 0
   const style = window.getComputedStyle.bind(window)
@@ -130,6 +145,59 @@ afterEach(() => {
       (c) => c.url.pathname === endpoint && !!new Headers(c.init.headers).get('Idempotency-Key'),
     ),
   ).toBe(true)
+})
+
+it('文本回执丢失后重试复用原键，换文本后重新提交', async () => {
+  mount(undefined, () => (writes().length <= 2 ? fail(503) : ok()))
+  await ready(false)
+  await submit()
+  await screen.findAllByText(L.unknown)
+  await submit()
+  await waitFor(() => expect(writes()).toHaveLength(2))
+  await screen.findAllByText(L.unknown)
+  set(D.content, 'second text')
+  await submit()
+  await screen.findByText('内存回执')
+  const keys = writes().map((c) => new Headers(c.init.headers).get('Idempotency-Key'))
+  expect(keys).toHaveLength(3)
+  expect(keys[0]).toBe(keys[1])
+  expect(keys[2]).not.toBe(keys[1])
+  const payloads = writes().map((c) => JSON.parse(String(c.init.body)))
+  expect(payloads[1]).toEqual(payloads[0])
+  expect(payloads[2]).toEqual({
+    hosts: ['node-demo'],
+    path: '/opt/hiops/files/demo.conf',
+    mode: 420,
+    group: 'ops',
+    content: 'second text',
+  })
+})
+
+it('手工输入超出 1 MiB 时留在表单，修正后能提交', async () => {
+  mount()
+  await ready(false)
+  set(D.content, '界'.repeat(350000))
+  await click(D.submit)
+  await screen.findByText(D.localTooLarge)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(writes()).toHaveLength(0)
+  set(D.content, 'ok')
+  await submit()
+  await screen.findByText('内存回执')
+  expect(writes()).toHaveLength(1)
+})
+
+it('文本不接受其他环境的受理回执', async () => {
+  mount(undefined, () =>
+    Response.json(
+      { id: 'run-demo', envId: 'elsewhere', kind: 'ops_job', status: 'pending' },
+      { status: 202 },
+    ),
+  )
+  await ready(false)
+  await submit()
+  await screen.findAllByText(L.unknown)
+  expect(screen.queryByText('内存回执')).toBeNull()
 })
 
 it('手动选取、换页清选、按名称搜索和取消保稿，仅传原游标和查询', async () => {

@@ -108,8 +108,8 @@ func (e configUpdateExecutor) apply(ctx context.Context, tx *sql.Tx, run Run, st
 // StepOpsCommand is set by the registered-command endpoint only.
 const StepOpsCommand = "command-exec"
 
-// StepRepositoryFile identifies a verified repository transfer.
-const StepRepositoryFile = "file-from-repository"
+// StepOpsFile identifies text and repository files admitted by operations.
+const StepOpsFile = "file-dispatch"
 
 // Do not expose the sealed admission envelope through stack detail, live run
 // queries or event snapshots. It is meaningful only inside the worker.
@@ -117,7 +117,7 @@ func (s Step) MarshalJSON() ([]byte, error) {
 	type wire Step
 	if hoststep.Fields(s.ExecutorType) != nil || s.ExecutorType == "updateConfig" || s.ExecutorType == APICallType ||
 		(s.ExecutorType == "script" && s.StepKey == StepOpsCommand) ||
-		(s.ExecutorType == "sendFile" && s.StepKey == StepRepositoryFile) {
+		(s.ExecutorType == "sendFile" && s.StepKey == StepOpsFile) {
 		s.Input = nil
 	}
 	return json.Marshal(wire(s))

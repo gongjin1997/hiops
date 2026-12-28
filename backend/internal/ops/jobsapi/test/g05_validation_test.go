@@ -181,7 +181,7 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndReplayPostgres(t *testing.T) {
 		{"dispatch-null-hosts", dispatchURL, `{"hosts":null,"path":"/opt/sample/a.conf"}`, []string{"hosts"}},
 		{"dispatch-all-blank-hosts", dispatchURL, `{"hosts":["   ","\t\n"],"path":"/opt/sample/a.conf","content":"` + secretContent + `"}`, []string{"hosts"}},
 		{"dispatch-mixed-blank-hosts", dispatchURL, `{"hosts":["sample-host-1","   "],"path":"/opt/sample/a.conf","content":"` + secretContent + `"}`, []string{"hosts"}},
-		{"dispatch-null-element-hosts", dispatchURL, `{"hosts":["sample-host-1",null],"path":"/opt/sample/a.conf"}`, []string{"hosts"}},
+		{"dispatch-null-element-hosts", dispatchURL, `{"hosts":["sample-host-1",null],"content":"x","path":"/opt/sample/a.conf"}`, []string{"hosts"}},
 		{"dispatch-missing-path", dispatchURL, `{"hosts":["sample-host-1"],"content":"` + secretContent + `"}`, []string{"path"}},
 		{"dispatch-blank-path", dispatchURL, `{"hosts":["sample-host-1"],"path":"  \t\n ","content":"` + secretContent + `"}`, []string{"path"}},
 		{"dispatch-mixed-blank-hosts-and-path", dispatchURL, `{"hosts":["sample-host-1",""],"path":"   ","content":"` + secretContent + `","executeUser":"` + secretUser + `"}`, []string{"hosts", "path"}},
@@ -264,8 +264,8 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndReplayPostgres(t *testing.T) {
 	}, admin, nil, http.StatusCreated, &prodEnv)
 
 	prodBefore := snapshotOpsDB(t, ctx, db)
-	code, body := doRawOpsPost(t, h, "/api/v1/environments/"+prodEnv.ID+"/ops/file-dispatch", `{"hosts":[],"path":""}`, admin, nil)
-	assertG05Validation(t, "prod-dispatch-missing-fields", code, body, []string{"hosts", "path"})
+	code, body := doRawOpsPost(t, h, "/api/v1/environments/"+prodEnv.ID+"/ops/file-dispatch", `{"hosts":[],"path":""}`, admin, map[string]string{httpx.IdempotencyKeyHeader: "check-invalid"})
+	assertG05Validation(t, "prod-dispatch-missing-fields", code, body, []string{"hosts", "path", "content"})
 
 	code, body = doRawOpsPost(t, h, "/api/v1/environments/"+prodEnv.ID+"/ops/commands", `{"hosts":[],"scriptDigest":""}`, admin, map[string]string{httpx.IdempotencyKeyHeader: "prod-invalid"})
 	assertG05Validation(t, "prod-commands-missing-fields", code, body, []string{"hosts", "scriptId", "scriptDigest", "scriptName", "scriptType"})
@@ -278,7 +278,7 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndReplayPostgres(t *testing.T) {
 		body  any
 	}{
 		{"prod-dispatch-need-confirm", "/api/v1/environments/" + prodEnv.ID + "/ops/file-dispatch", map[string]any{
-			"hosts": []string{"sample-prod-host"}, "path": "/opt/sample/prod.conf",
+			"hosts": []string{"sample-prod-host"}, "path": "/opt/sample/prod.conf", "content": "ok",
 		}},
 		{"prod-commands-need-confirm", "/api/v1/environments/" + prodEnv.ID + "/ops/commands", prod},
 	} {
@@ -309,13 +309,12 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndReplayPostgres(t *testing.T) {
 			url:     dispatchURL,
 			idemKey: "g05-dispatch-idem-1",
 			body: map[string]any{
-				"name":        "G05文件分发",
-				"hosts":       []string{"sample-local-host-1"},
-				"path":        "/opt/sample/g05.conf",
-				"content":     "ok=1\n",
-				"executeUser": "ops-default",
-				"group":       "opsgrp",
-				"mode":        0o644,
+				"name":    "G05文件分发",
+				"hosts":   []string{"sample-local-host-1"},
+				"path":    "/opt/sample/g05.conf",
+				"content": "ok=1\n",
+				"group":   "opsgrp",
+				"mode":    0o644,
 			},
 		},
 		{
@@ -366,8 +365,9 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndReplayPostgres(t *testing.T) {
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/"+prodEnv.ID+"/ops/file-dispatch", map[string]any{
 		"hosts":              []string{"sample-prod-host"},
 		"path":               "/opt/sample/prod.conf",
+		"content":            "ok",
 		"confirmEnvironment": "G05验证生产环境",
-	}, admin, nil, http.StatusAccepted, nil)
+	}, admin, map[string]string{httpx.IdempotencyKeyHeader: "prod-submit"}, http.StatusAccepted, nil)
 	prod.ConfirmEnvironment = "G05验证生产环境"
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/"+prodEnv.ID+"/ops/commands", prod, admin, map[string]string{httpx.IdempotencyKeyHeader: "prod-confirmed"}, http.StatusAccepted, nil)
 
@@ -521,9 +521,9 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 	}
 	call("stepPolicy", run, `{"kind":"template","steps":[{"stepKey":"x","executorType":"startStep","policy":{"retryCount":-1,"timeoutSeconds":-2,"onFailure":"skip"}}]}`, "", admin, 422, "steps[0].policy.retryCount", "steps[0].policy.timeoutSeconds", "steps[0].policy.onFailure")
 	call("jobPolicy", command, `{"scriptId":"script","scriptName":"fixture","scriptType":"shell","scriptDigest":"digest","hosts":["node"],"policy":{"batchSize":-1,"failureTolerancePercent":101}}`, "invalid-job", admin, 422, "policy.batchSize", "policy.failureTolerancePercent")
-	call("dispatchPolicy", "ops/file-dispatch", `{"path":"/tmp/demo","hosts":["node"],"policy":{"maxConcurrency":-1,"retryIntervalSeconds":-1,"startAfterSeconds":-1}}`, "", admin, 422, "policy.retryIntervalSeconds", "policy.startAfterSeconds", "policy.maxConcurrency")
+	call("dispatchPolicy", "ops/file-dispatch", `{"content":"ok","path":"/tmp/demo","hosts":["node"],"policy":{"maxConcurrency":-1,"retryIntervalSeconds":-1,"startAfterSeconds":-1}}`, "dispatch-policy", admin, 422, "policy.retryIntervalSeconds", "policy.startAfterSeconds", "policy.maxConcurrency")
 	call("command", command, "{}", "empty-command", admin, 422, "hosts", "scriptId", "scriptDigest", "scriptName", "scriptType")
-	call("dispatch", "ops/file-dispatch", "{}", "", admin, 422, "hosts", "path")
+	call("dispatch", "ops/file-dispatch", "{}", "empty-dispatch", admin, 422, "hosts", "path", "content")
 	call("project", "delivery/projects", "{}", "", admin, 422, "name", "scenario")
 	call("signoff", "delivery/projects/p/acceptance-report/signoff", "{}", "", admin, 422, "signedBy")
 	call("execution", run, "{}", "", admin, 422, "kind", "steps")

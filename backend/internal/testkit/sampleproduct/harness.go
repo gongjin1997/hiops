@@ -308,11 +308,21 @@ func (h *ClusterHarness) DoRaw(method, path string, body any, extraHeaders map[s
 // SubmitCommand posts the registered script selected by the test and returns its pending receipt.
 func (h *ClusterHarness) SubmitCommand(key string, req jobsapi.OpsCommandRequest) execution.Run {
 	h.T.Helper()
-	resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/commands", req, map[string]string{httpx.IdempotencyKeyHeader: key})
+	return h.submitJob("commands", key, req)
+}
+
+func (h *ClusterHarness) SubmitFile(key string, req map[string]any) execution.Run {
+	h.T.Helper()
+	return h.submitJob("file-dispatch", key, req)
+}
+
+func (h *ClusterHarness) submitJob(action, key string, req any) execution.Run {
+	h.T.Helper()
+	resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/"+action, req, map[string]string{httpx.IdempotencyKeyHeader: key})
 	defer resp.Body.Close()
 	var run execution.Run
 	if resp.StatusCode != http.StatusAccepted || json.NewDecoder(resp.Body).Decode(&run) != nil || run.ID == "" || run.EnvID != h.EnvID || run.Kind != execution.KindOpsJob || run.Status != execution.StatusPending {
-		h.T.Fatalf("unexpected command receipt: HTTP %d, id=%q status=%q", resp.StatusCode, run.ID, run.Status)
+		h.T.Fatalf("unexpected operations receipt: HTTP %d, id=%q status=%q", resp.StatusCode, run.ID, run.Status)
 	}
 	return run
 }

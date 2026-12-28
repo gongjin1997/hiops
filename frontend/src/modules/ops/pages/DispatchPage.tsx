@@ -1,6 +1,6 @@
 // 文件分发（页面设计「文件分发」，整页表单模式）：向在线主机下发文本或配置文件，经统一执行内核推进并跳至执行详情。
 // 两栏（D25）：左边填写，右边摘要栏写将要写到哪里、权限和属主、内容大小、目标主机在线情况。
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useNavigate } from '@/lib/router'
 
 import { FolderOpen, Upload } from 'lucide-react'
@@ -14,8 +14,7 @@ import L from '../repositoryDispatch/messages.json'
 import { formatNumber } from '@/lib/format'
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { useAccountJob } from '../JobAccount'
-import { dispatchOpsFile } from '../api'
-import { readLocalText } from '../localText'
+import { localTextLimit, readLocalText } from '../localText'
 import { isValidAbsolutePath, parseOctalMode } from '../util'
 import {
   AsideSection,
@@ -69,6 +68,17 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
   const [tried, setTried] = useState(false)
   const fields = useRef<HTMLDivElement>(null)
   const showErrors = useErrorFocus(fields)
+  const { contentSize, lineCount } = useMemo(() => {
+    let lines = content ? 1 : 0
+    for (let i = 0; i < content.length; i++) if (content[i] === '\n') lines++
+    return { contentSize: new Blob([content]).size, lineCount: lines }
+  }, [content])
+  const contentError =
+    contentSize > localTextLimit
+      ? D.localTooLarge
+      : content.includes('\0')
+        ? L.content
+        : issues.content
   const hostError = tried && !hosts.length ? D.needHosts : issues.hosts
   const pathError = tried && !isValidAbsolutePath(path) ? D.needPath : issues.path
   const job = useAccountJob(env, {
@@ -82,7 +92,7 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
       !!content ||
       !!file,
     success: D.submitted,
-    send: (executeUser, confirmEnvironment) => {
+    send: (signal, executeUser, confirmEnvironment) => {
       const target = {
         name: name.trim() || undefined,
         hosts,
@@ -93,7 +103,7 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
         backup: backup || undefined,
         confirmEnvironment,
       }
-      return file ? repo.send(target) : dispatchOpsFile(env, { ...target, content })
+      return repo.send(signal, target, content)
     },
   })
 
@@ -101,6 +111,7 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
     if (!file || reading || job.busy || repo.open) return
     setReading(true)
     setLocalError('')
+    clear('content')
     try {
       setContent(await readLocalText(file))
     } catch (error) {
@@ -111,9 +122,9 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
   }
 
   const handleSubmit = async () => {
-    if (reading || repo.open || issues.source || (file && !scope)) return
-    if (!hosts.length || !isValidAbsolutePath(path)) {
-      setTried(true)
+    if (reading || repo.open || issues.source || !scope) return
+    setTried(true)
+    if (!hosts.length || !isValidAbsolutePath(path) || (!file && (contentError || localError))) {
       showErrors()
       return
     }
@@ -152,7 +163,14 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
           <Button
             aria-label={D.submit}
             loading={job.busy}
-            disabled={job.blocked || !!issues.source || reading || repo.open}
+            disabled={
+              job.blocked ||
+              (!file && !!localError) ||
+              !scope ||
+              !!issues.source ||
+              reading ||
+              repo.open
+            }
             onClick={() => void handleSubmit()}
           >
             {D.submit}
@@ -183,7 +201,7 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
                         value: file
                           ? formatNumber(file.sizeBytes) + ' ' + L.bytes
                           : content
-                            ? D.sizeValue(content.split('\n').length, new Blob([content]).size)
+                            ? D.sizeValue(lineCount, contentSize)
                             : D.emptyContent,
                       },
                     ]
@@ -325,17 +343,21 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
         ) : (
           <Textarea
             aria-label={D.content}
+            aria-invalid={(tried && !!contentError) || undefined}
             disabled={job.busy || reading}
             rows={14}
             value={content}
             onChange={(e) => {
               setContent(e.target.value)
               setLocalError('')
+              clear('content')
             }}
             className="font-mono text-13"
           />
         )}
-        {!file && localError && <Notice type="error">{localError}</Notice>}
+        {!file && (localError || (tried && contentError)) && (
+          <Notice type="error">{localError || contentError}</Notice>
+        )}
         {(issues.source || issues.form) && (
           <Notice type="error">{issues.source || issues.form}</Notice>
         )}

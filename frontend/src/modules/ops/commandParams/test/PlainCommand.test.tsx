@@ -34,7 +34,8 @@ const record = {
   name: '同号结果',
   steps: [],
 }
-const accepted = () => Response.json(record, { status: 202 })
+const receipt = { ...record, status: 'pending' }
+const accepted = () => Response.json(receipt, { status: 202 })
 const invalid = (...fields: string[]) =>
   Response.json(
     {
@@ -183,11 +184,11 @@ it.each([false, true])(
   },
 )
 
-it.each([{ envId: 'other' }, { kind: 'template' }, { id: '' }])(
+it.each([{ envId: 'other' }, { kind: 'template' }, { id: '' }, { status: 'succeeded' }])(
   '普通命令拒绝不匹配的回执 %j，同一请求重试不重复建单',
   async (patch) => {
     mount(() =>
-      posts.length === 1 ? Response.json({ ...record, ...patch }, { status: 202 }) : accepted(),
+      posts.length === 1 ? Response.json({ ...receipt, ...patch }, { status: 202 }) : accepted(),
     )
     await ready()
     await screen.findByText(L.unknown)

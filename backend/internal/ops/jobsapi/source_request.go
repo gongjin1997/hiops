@@ -128,18 +128,6 @@ func decodeOpsJobRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
-func decodeSourceJob(w http.ResponseWriter, r *http.Request, dst any) bool {
-	switch readJobRequest(r, dst) {
-	case "":
-		return true
-	case "params":
-		httpx.FailField(w, "params", "请以不重复的键提交最多 64 个文本参数")
-	default:
-		httpx.Fail(w, 400, "请求格式无效，请核对字段和类型")
-	}
-	return false
-}
-
 func checkJobFields(fe *httpx.FieldErrors, name string, hosts []string, user string, p execution.StepPolicy) {
 	validateOpsHosts(fe, hosts)
 	if strings.ContainsRune(name, 0) {

@@ -76,7 +76,12 @@ function mount(
     if (init.method === 'POST') {
       writes.push({ path: u.pathname, body: JSON.parse(String(init.body)) })
       return Response.json(
-        { id: 'job-1', kind: 'ops_job', envId: u.pathname.includes('/a/') ? 'a' : 'b' },
+        {
+          id: 'job-1',
+          kind: 'ops_job',
+          status: 'pending',
+          envId: u.pathname.includes('/a/') ? 'a' : 'b',
+        },
         { status: 202 },
       )
     }

@@ -630,6 +630,7 @@ func TestZ6ProductionConfirmAcrossAllExecutionEndpointsPostgres(t *testing.T) {
 			baseBody: map[string]any{
 				"name": "z6-file", "hosts": []string{"h1"}, "path": "/tmp/z6.txt", "content": "ok",
 			},
+			headersFn: func() map[string]string { return map[string]string{"Idempotency-Key": "z6-file"} },
 		},
 		{
 			name:     "deploy.stacks.create",
