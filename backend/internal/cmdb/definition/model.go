@@ -3,25 +3,29 @@ package definition
 import (
 	"context"
 	"database/sql"
-	"hiops/internal/cmdb/masterdata"
-	"hiops/internal/envapi"
+	"errors"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
 
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/host"
+	"hiops/internal/cmdb/masterdata"
 	"hiops/internal/cmdb/topology"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
+	"hiops/internal/store"
 )
 
 // CMDBModelRequest 描述一个自定义资产模型。
 type CMDBModelRequest struct {
-	Code        string `json:"code" label:"模型编码" desc:"环境内唯一，不能和内置模型相同，不含空字符" required:"true" minLength:"1" pattern:"\\S"`
+	Code        string `json:"code" label:"模型编码" desc:"环境内唯一，保存后不可更改。以英文字母开头，只允许英文字母、数字和下划线。" required:"true" minLength:"1" pattern:"^[A-Za-z][A-Za-z0-9_]*$"`
 	Name        string `json:"name" label:"模型名称" desc:"显示名称，去首尾空白后不能为空，不含空字符" required:"true" minLength:"1" pattern:"\\S"`
 	GroupName   string `json:"groupName" label:"模型分组" desc:"模型分组名称，没有时为空字符串"`
 	Description string `json:"description" label:"模型说明" desc:"模型说明，没有时为空字符串"`
@@ -57,8 +61,9 @@ type CMDBModelRelation struct {
 
 // CMDBModelList 是一页资产模型。
 type CMDBModelList struct {
-	Items []CMDBModelItem `json:"items" label:"资产模型"`
-	Total int             `json:"total" label:"总数"`
+	Items  []CMDBModelItem `json:"items" label:"资产模型"`
+	Total  int             `json:"total" label:"总数"`
+	Groups []string        `json:"groups" label:"可选分组" desc:"包含其他页的模型分组，按名称排序"`
 }
 
 // builtin 是系统自己维护的一类资产。
@@ -128,8 +133,10 @@ func fieldsOf(model any, keys ...string) []CMDBModelField {
 }
 
 var (
-	builtinCodes  = slices.Sorted(maps.Keys(builtins))
-	editableModel = `payload->>'code' NOT IN ('` + strings.Join(builtinCodes, `','`) + `')`
+	modelCode      = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
+	builtinCodes   = slices.Sorted(maps.Keys(builtins))
+	reservedModels = "('" + strings.Join(builtinCodes, "','") + "')"
+	editableModel  = "app_id=$1 AND id NOT IN " + reservedModels + " AND code NOT IN " + reservedModels
 )
 
 func (a API) saveModel(w http.ResponseWriter, r *http.Request) {
@@ -146,7 +153,9 @@ func (a API) saveModel(w http.ResponseWriter, r *http.Request) {
 		Code: body.Label("code", "模型编码", true), Name: body.Label("name", "模型名称", true),
 		GroupName: body.Label("groupName", "模型分组", false), Description: body.Label("description", "模型说明", false),
 	}
-	if _, taken := builtins[in.Code]; taken {
+	if in.Code != "" && !modelCode.MatchString(in.Code) {
+		body.Reject("code", "模型编码须以英文字母开头，只允许英文字母、数字和下划线")
+	} else if _, taken := builtins[in.Code]; taken {
 		body.Reject("code", "模型编码和内置模型重复")
 	}
 	body.Only("code", "name", "groupName", "description")
@@ -156,19 +165,30 @@ func (a API) saveModel(w http.ResponseWriter, r *http.Request) {
 	result := CMDBModelResult{CMDBModelRequest: in, Meta: catalog.NewMeta(scope, id)}
 	if scope.Write(w, r, modelKind.missing(), func(tx *sql.Tx) error {
 		ctx := r.Context()
-		if err := catalog.CatalogLock(ctx, tx, scope.App); err != nil {
+		// 由同一条唯一约束裁决并发保存，无需锁住主机和业务拓扑。
+		args := []any{scope.App, id, in.Name, in.GroupName, in.Description, result.UpdatedBy, result.UpdatedAt}
+		var err error
+		var fields httpx.FieldErrors
+		if status == http.StatusCreated {
+			err = tx.QueryRowContext(ctx, `INSERT INTO cmdb_models(app_id,id,name,group_name,description,updated_by,updated_at,code)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (app_id,code) DO NOTHING RETURNING code`, append(args, in.Code)...).Scan(&result.Code)
+			if errors.Is(err, sql.ErrNoRows) {
+				fields.Add("code", "模型编码已存在")
+				return &fields
+			}
+		} else {
+			// 编码不参与更新。若请求与锁定的记录不符，整个事务回滚。
+			err = tx.QueryRowContext(ctx, `UPDATE cmdb_models SET name=$3,group_name=$4,description=$5,updated_by=$6,updated_at=$7
+ WHERE id=$2 AND `+modelKind.editable()+" RETURNING code", args...).Scan(&result.Code)
+			if err == nil && result.Code != in.Code {
+				fields.Add("code", "保存后不能修改模型编码")
+				return &fields
+			}
+		}
+		if err != nil {
 			return err
 		}
-		var taken bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM cmdb_models WHERE payload->>'appid'=$1 AND id<>$2 AND payload->>'code'=$3)`, scope.App, id, in.Code).Scan(&taken); err != nil {
-			return err
-		}
-		if taken {
-			var fields httpx.FieldErrors
-			fields.Add("code", "模型编码已存在")
-			return &fields
-		}
-		return modelKind.save(ctx, tx, scope, id, status == http.StatusCreated, result, map[string]any{"code": in.Code, "name": in.Name})
+		return scope.Audit(ctx, tx, modelKind.action+".save", id, map[string]any{"code": in.Code, "name": in.Name})
 	}) {
 		httpx.WriteJSON(w, status, result)
 	}
@@ -181,11 +201,19 @@ func (a API) listModels(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, ok := httpx.ReadPageParams(w, r, httpx.MaxPageSize, httpx.MaxPageSize)
+	page, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
 	if !ok {
 		return
 	}
-	out, err := modelPage(r.Context(), scope, page.PageSize, page.Offset())
+	if v := page.Filters["builtin"]; v != "" && v != "true" && v != "false" || strings.ContainsRune(page.Query+page.Filters["group"], 0) {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "资产模型筛选条件无效", nil)
+		return
+	}
+	out := CMDBModelList{Items: []CMDBModelItem{}}
+	ctx := r.Context()
+	err := store.ReadSnapshot(ctx, scope.DB, func(tx *sql.Tx) error {
+		return out.fill(ctx, tx, scope.App, page)
+	})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -193,24 +221,37 @@ func (a API) listModels(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func modelPage(ctx context.Context, scope envapi.Scope, size, offset int) (out CMDBModelList, err error) {
-	docs, total, err := readDefinitions[CMDBModelResult](ctx, scope.DB, scope, modelKind, size, offset)
+// 模型分组不随当前页或搜索词收窄。总数、当前页和实例数共用一次快照。
+func (out *CMDBModelList) fill(ctx context.Context, tx *sql.Tx, app string, page httpx.PageParams) error {
+	size, offset := page.PageSize, page.Offset()
+	group, origin := page.Filters["group"], page.Filters["builtin"]
+	if origin != "true" {
+		if err := out.custom(ctx, tx, app, page); err != nil {
+			return err
+		}
+	}
+	var codes []string
+	if origin != "false" {
+		q := strings.ToLower(page.Query)
+		for _, code := range builtinCodes {
+			m := builtins[code]
+			out.Groups = append(out.Groups, m.group)
+			if (group == "" || group == m.group) && (strings.Contains(strings.ToLower(m.name), q) || strings.Contains(strings.ToLower(code), q)) {
+				codes = append(codes, code)
+			}
+		}
+	}
+	slices.Sort(out.Groups)
+	out.Groups = slices.Compact(out.Groups)
+	first := max(0, offset-out.Total)
+	out.Total += len(codes)
+	if len(out.Items) == size || first >= len(codes) {
+		return nil
+	}
+	codes = codes[first:min(len(codes), first+size-len(out.Items))]
+	counted, err := modelCounts(ctx, tx, app, codes)
 	if err != nil {
-		return out, err
-	}
-	out = CMDBModelList{Items: make([]CMDBModelItem, 0, size), Total: total + len(builtinCodes)}
-	for _, doc := range docs {
-		out.Items = append(out.Items, CMDBModelItem{CMDBModelResult: doc, Fields: []CMDBModelField{}, Relations: []CMDBModelRelation{}})
-	}
-	// 自定义记录按新增顺序倒排在前。只在当前页包含内置模型时统计实例。
-	if len(out.Items) == size || offset >= out.Total {
-		return out, nil
-	}
-	codes := builtinCodes[max(0, offset-total):]
-	codes = codes[:min(len(codes), size-len(out.Items))]
-	counted, err := modelCounts(ctx, scope, codes)
-	if err != nil {
-		return CMDBModelList{}, err
+		return err
 	}
 	for _, code := range codes {
 		m := builtins[code]
@@ -223,22 +264,53 @@ func modelPage(ctx context.Context, scope envapi.Scope, size, offset int) (out C
 			Builtin: true, Fields: m.fields, Relations: m.relations, Instances: &n,
 		})
 	}
-	return out, nil
+	return nil
+}
+
+func (out *CMDBModelList) custom(ctx context.Context, tx *sql.Tx, app string, page httpx.PageParams) error {
+	const match = `($2='' OR strpos(lower(name),lower($2))>0 OR strpos(lower(code),lower($2))>0)
+ AND ($3='' OR group_name=$3)`
+	from := " FROM cmdb_models WHERE " + modelKind.editable()
+	group := page.Filters["group"]
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE `+match+`),
+ coalesce(array_agg(DISTINCT group_name) FILTER (WHERE group_name<>''),'{}')`+from, app, page.Query, group).Scan(&out.Total, pq.Array(&out.Groups)); err != nil {
+		return err
+	}
+	if page.Offset() >= out.Total {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,code,name,group_name,description,updated_by,updated_at`+from+" AND "+match+
+		" ORDER BY seq DESC LIMIT $4 OFFSET $5", app, page.Query, group, page.PageSize, page.Offset())
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		item := CMDBModelItem{Fields: []CMDBModelField{}, Relations: []CMDBModelRelation{}}
+		var updated time.Time
+		if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.GroupName, &item.Description, &item.UpdatedBy, &updated); err != nil {
+			return err
+		}
+		item.AppID = app
+		item.UpdatedAt = updated.UTC().Format(time.RFC3339)
+		out.Items = append(out.Items, item)
+	}
+	return rows.Err()
 }
 
 // 一次聚合当前页的实例数，不把全部业务拓扑和区域节点加载到内存。
-func modelCounts(ctx context.Context, scope envapi.Scope, codes []string) (map[string]int, error) {
+func modelCounts(ctx context.Context, tx *sql.Tx, app string, codes []string) (map[string]int, error) {
 	sources := make([]string, len(codes))
 	for i, code := range codes {
 		sources[i] = builtins[code].countSource
 	}
-	rows, err := scope.DB.QueryContext(ctx, `SELECT 'host',count(*) FROM cmdb_instances
+	rows, err := tx.QueryContext(ctx, `SELECT 'host',count(*) FROM cmdb_instances
  WHERE kind=$2 AND payload->>'appid'=$1 AND 'host'=ANY($3::text[])
  UNION ALL SELECT 'process',count(*) FROM cmdb_processes WHERE `+localDefinition+` AND 'process'=ANY($3)
  UNION ALL SELECT level,count(*) FROM cmdb_topology_nodes
  WHERE app_id=$1 AND level IN ('business','cluster','module') AND level=ANY($3) GROUP BY level
  UNION ALL SELECT level,count(*) FROM config_master_data
- WHERE level=ANY($3) GROUP BY level`, scope.App, catalog.HostKind, pq.Array(sources))
+ WHERE level=ANY($3) GROUP BY level`, app, catalog.HostKind, pq.Array(sources))
 	if err != nil {
 		return nil, err
 	}

@@ -1,5 +1,5 @@
 // 资产模型（页面设计「资产模型」，列表模式）：平台记录哪几类资产、每类有哪些字段、互相怎么连。
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import {
@@ -9,6 +9,9 @@ import {
   DataTable,
   DescriptionList,
   Drawer,
+  ErrorState,
+  Loading,
+  LOADED,
   Hint,
   KindIcon,
   Mono,
@@ -22,7 +25,7 @@ import {
 } from '@/kit'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { useListState, useLastPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { assetKeys, type AssetModel, deleteModel, useModels } from '../api'
 import { ModelEditor } from '../definitions/ModelEditor'
@@ -46,26 +49,22 @@ function Models({ env, canWrite }: { env: string; canWrite: boolean }) {
   const confirm = useConfirm()
   const list = useListState({ filterKeys: ['group'] })
   const [editing, setEditing] = useState<AssetModel | 'new'>()
-  const [viewing, setViewing] = useState<string>()
-  const query = useModels(env)
+  const [viewing, setViewing] = useState<AssetModel>()
+  const { group } = list.filters
+  const query = useModels(env, {
+    page: list.page,
+    pageSize: list.pageSize,
+    q: list.q,
+    'filter[group]': group,
+  })
+  useLastPage(list, query.data?.total)
   const remove = useAction((id: string) => deleteModel(env, id), {
     invalidate: [assetKeys.models(env)],
     success: M.removed,
     errorToast: false,
   })
-  const groups = useMemo(
-    () => [...new Set((query.data ?? []).map((r) => r.groupName).filter(Boolean))],
-    [query.data],
-  )
-  const { group } = list.filters
-  const rows = useMemo(() => {
-    const k = list.q.trim().toLowerCase()
-    return (query.data ?? []).filter(
-      (r) =>
-        (!group || r.groupName === group) &&
-        (!k || r.name.toLowerCase().includes(k) || r.code.toLowerCase().includes(k)),
-    )
-  }, [query.data, list.q, group])
+  const groups = query.data?.groups ?? []
+  const rows = query.data?.items ?? []
 
   const columns: Column<AssetModel>[] = [
     {
@@ -74,7 +73,7 @@ function Models({ env, canWrite }: { env: string; canWrite: boolean }) {
       width: 220,
       render: (_, r) => (
         <span className="flex min-w-0 items-center gap-2">
-          <NameLink icon={<KindIcon kind={modelKind(r.code)} />} onClick={() => setViewing(r.id)}>
+          <NameLink icon={<KindIcon kind={modelKind(r.code)} />} onClick={() => setViewing(r)}>
             {r.name}
           </NameLink>
           {r.builtin && <Tag>{M.builtin}</Tag>}
@@ -139,14 +138,13 @@ function Models({ env, canWrite }: { env: string; canWrite: boolean }) {
         ),
     })
 
-  const shown = query.data?.find((r) => r.id === viewing)
   return (
     <>
       <DataTable<AssetModel>
         id="assets.models"
         columns={columns}
-        data={rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize)}
-        total={rows.length}
+        data={rows}
+        total={query.data?.total ?? 0}
         page={list.page}
         pageSize={list.pageSize}
         onPageChange={list.setPage}
@@ -186,11 +184,11 @@ function Models({ env, canWrite }: { env: string; canWrite: boolean }) {
           onClose={() => setEditing(undefined)}
         />
       )}
-      {shown && (
+      {viewing && (
         <ModelDrawer
           env={env}
-          model={shown}
-          all={query.data ?? []}
+          model={viewing}
+          all={rows}
           onOpen={setViewing}
           onClose={() => setViewing(undefined)}
         />
@@ -209,12 +207,13 @@ function ModelDrawer({
   env: string
   model: AssetModel
   all: AssetModel[]
-  onOpen: (id: string) => void
+  onOpen: (model: AssetModel) => void
   onClose: () => void
 }) {
-  const query = useModels(env)
   const page = modelPage(model.code)
   const relations = model.relations ?? []
+  const missing = relations.some((r) => !all.some((m) => m.code === r.model))
+  const related = useModels(env, { 'filter[builtin]': 'true' }, missing)
   return (
     <Drawer open size={720} title={model.name} onClose={onClose}>
       <div className="flex flex-col gap-6">
@@ -241,24 +240,38 @@ function ModelDrawer({
           <section className="flex flex-col gap-2">
             <SectionTitle>{M.relations}</SectionTitle>
             <ul className="flex flex-col gap-2">
-              {relations.map((r) => {
-                const other = all.find((m) => m.code === r.model)
-                return (
-                  <li key={r.model + r.name} className="flex min-w-0 items-center gap-2 text-sm">
-                    <span className="text-muted-foreground">{r.name}</span>
-                    {other ? (
-                      <NameLink
-                        icon={<KindIcon kind={modelKind(other.code)} />}
-                        onClick={() => onOpen(other.id)}
-                      >
-                        {other.name}
-                      </NameLink>
-                    ) : (
-                      <Mono>{r.model}</Mono>
-                    )}
-                  </li>
-                )
-              })}
+              {missing && related.error ? (
+                <li>
+                  <ErrorState
+                    compact
+                    error={related.error}
+                    onRetry={() => void related.refetch()}
+                  />
+                </li>
+              ) : missing && related.isLoading ? (
+                <li>
+                  <Loading />
+                </li>
+              ) : (
+                relations.map((r) => {
+                  const other = (related.data?.items ?? all).find((m) => m.code === r.model)
+                  return (
+                    <li key={r.model + r.name} className="flex min-w-0 items-center gap-2 text-sm">
+                      <span className="text-muted-foreground">{r.name}</span>
+                      {other ? (
+                        <NameLink
+                          icon={<KindIcon kind={modelKind(other.code)} />}
+                          onClick={() => onOpen(other)}
+                        >
+                          {other.name}
+                        </NameLink>
+                      ) : (
+                        <Mono>{r.model}</Mono>
+                      )}
+                    </li>
+                  )
+                })
+              )}
             </ul>
           </section>
         )}
@@ -285,7 +298,7 @@ function ModelDrawer({
               },
             ]}
             data={model.fields ?? []}
-            query={query}
+            query={LOADED}
             empty={{ title: M.noFields }}
           />
         </section>

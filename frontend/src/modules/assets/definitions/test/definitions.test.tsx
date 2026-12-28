@@ -2,7 +2,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { msg } from '@/i18n'
-import { list, mountEnv, refuse } from '@/testing/env'
+import { type Call, list, mountEnv, refuse } from '@/testing/env'
 import { expectFieldFocus, fieldEl } from '@/testing/field'
 import { hosts, master, nodes } from '../../testing/tree'
 import { Component } from '../../routes'
@@ -223,6 +223,44 @@ describe('资产模型', () => {
     expect(await dialog('模块')).toBeTruthy()
   })
 
+  it('只请求匹配的一页，展开跨页关系时只补内置模型', async () => {
+    const path = '/cmdb/models'
+    const { reads, lastQuery } = mount('models?q=主机&group=资源&page=2&pageSize=10', READ, {
+      [path]: ({ query }: Call) =>
+        query.get('filter[builtin]') === 'true'
+          ? list(models.slice(0, 2))
+          : { items: [models[0]], total: 212, groups: ['资源', '业务'] },
+    })
+    const host = await row('主机')
+    expect(reads(path)).toBe(1)
+    expect(lastQuery(path)).toEqual({
+      q: '主机',
+      'filter[group]': '资源',
+      page: '2',
+      pageSize: '10',
+    })
+    fireEvent.click(host.getByRole('button', { name: '主机' }))
+    const drawer = await dialog('主机')
+    fireEvent.click(await drawer.findByRole('button', { name: '模块' }))
+    expect(await dialog('模块')).toBeTruthy()
+    expect(reads(path)).toBe(2)
+    expect(lastQuery(path)).toEqual({ 'filter[builtin]': 'true' })
+  })
+
+  it('分享的页码超出结果范围时回到最后一页', async () => {
+    const path = '/cmdb/models'
+    const { reads, lastQuery } = mount('models?page=4&pageSize=10', READ, {
+      [path]: ({ query }: Call) => ({
+        total: 13,
+        items: query.get('page') === '2' ? [models[2]] : [],
+        groups: ['资源'],
+      }),
+    })
+    await row('交换机')
+    expect(reads(path)).toBe(2)
+    expect(lastQuery(path).page).toBe('2')
+  })
+
   it('新建：编码写法在页面上先核对，服务端说编码重复时对到字段', async () => {
     const why = '编码已经被别的模型用了'
     const { writes } = at(WRITE, {
@@ -246,6 +284,18 @@ describe('资产模型', () => {
       groupName: '',
       description: '',
     })
+  })
+
+  it('修改名称时只读原有模型编码', async () => {
+    const { writes } = at(WRITE)
+    const item = await row('交换机')
+    fireEvent.click(item.getByRole('button', { name: M.edit }))
+    const form = await dialog(M.editTitle)
+    expect(fieldEl('code')?.hasAttribute('readonly')).toBe(true)
+    type('name', '边缘交换机')
+    fireEvent.click(form.getByRole('button', { name: msg.common.save }))
+    await closed()
+    expect(writes()[0]?.body).toMatchObject({ name: '边缘交换机', code: 'switch' })
   })
 
   it('只读成员没有新建和操作列', async () => {

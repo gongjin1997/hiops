@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/cmdb/definition"
 	"hiops/internal/testkit/assettest"
 
 	"hiops/internal/testkit/sampleproduct"
@@ -81,10 +82,7 @@ func TestCMDBListModelsPostgres(t *testing.T) {
 	}, http.StatusCreated, nil)
 
 	envDB := h.EnvDB()
-	if _, err := envDB.Exec(`INSERT INTO cmdb_models(id, payload) VALUES
-		('foreign-model-82', '{"id":"foreign-model-82","code":"m_foreign","name":"外部模型","appid":"other-env-appid"}'::jsonb)`); err != nil {
-		t.Fatal(err)
-	}
+	seedModel(t, envDB, "foreign-model-82", "other-env-appid", "m_foreign")
 
 	list.Items = nil
 	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/cmdb/models?pageSize=200", envID), nil, http.StatusOK, &list)
@@ -133,6 +131,77 @@ func TestCMDBListModelsPostgres(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestModelSearchAndOwnershipPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	db := h.EnvDB()
+	db.SetMaxOpenConns(1)
+	app := h.EnvServer().LegacyAppID()
+	if _, err := db.Exec(`INSERT INTO cmdb_models(id,app_id,code,name,group_name,updated_by)
+ SELECT 'm-'||n,$1,'node_'||n,'设备'||n,'设备','op' FROM generate_series(1,213)n;
+ `, app); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", "  "} {
+		if _, err := db.Exec(`INSERT INTO cmdb_models(id,app_id,code,name,updated_by) VALUES('bad',$1,'invalid','越界','op')`, bad); err == nil {
+			t.Fatal("accepted empty owner")
+		}
+	}
+	seedModel(t, db, "m_host", app, "alias")
+	if _, err := db.Exec(`INSERT INTO cmdb_models(id,app_id,code,name,group_name,updated_by) VALUES
+ ('literal',$1,'Box_1','交换机Box_%','网络','op'),('other','other','Box_1','主机','别的环境','op')`, app); err != nil {
+		t.Fatal(err)
+	}
+	base := "/api/v1/environments/" + h.EnvID + "/cmdb/models?"
+	for _, tc := range []struct {
+		query string
+		count int
+		first string
+	}{
+		{"q=NODE_&page=22&pageSize=10", 213, "node_3"},
+		{"q=设备&filter[group]=设备&page=3&pageSize=100", 213, "node_13"},
+		{"q=bOx_%25", 1, "Box_1"},
+		{"q=设备&filter[group]=网络", 0, ""},
+		{"filter[builtin]=true&q=M_HOST", 1, "m_host"},
+		{"filter[builtin]=false", 214, "Box_1"},
+		{"filter[builtin]=false&page=12", 214, ""},
+		{"filter[group]=主机管理", 1, "m_host"},
+		{"page=22&pageSize=10", 222, "node_4"},
+	} {
+		var page definition.CMDBModelList
+		h.API("GET", base+tc.query, nil, 200, &page)
+		if page.Total != tc.count || page.Items == nil || (tc.first == "") != (len(page.Items) == 0) || tc.first != "" && page.Items[0].Code != tc.first ||
+			!slices.IsSorted(page.Groups) || slices.Contains(page.Groups, "别的环境") || tc.count == 213 && !slices.Contains(page.Groups, "网络") {
+			t.Errorf("%s: total=%d items=%d groups=%v", tc.query, page.Total, len(page.Items), page.Groups)
+		}
+	}
+	for _, query := range []string{"filter[builtin]=1", "q=%00", "filter[group]=%00"} {
+		h.API("GET", base+query, nil, 400, nil)
+	}
+}
+
+func TestConcurrentModelCodePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	path := "/api/v1/environments/" + h.EnvID + "/cmdb/models"
+	input := map[string]any{"name": "边缘主机", "code": "edge"}
+	results := make(chan int, 2)
+	for range 2 {
+		go func() {
+			status, _ := assettest.JSON(t, h, "POST", path, input)
+			results <- status
+		}()
+	}
+	got := []int{<-results, <-results}
+	slices.Sort(got)
+	if !slices.Equal(got, []int{201, 422}) {
+		t.Fatalf("concurrent save: %v", got)
+	}
+	var existing definition.CMDBModelResult
+	h.API("POST", path, map[string]any{"code": "cache", "name": "缓存"}, 201, &existing)
+	h.API("PUT", path+"/"+existing.ID, input, 422, nil)
+	h.API("PUT", path+"/"+existing.ID, map[string]any{"code": "cache2", "name": "变更缓存"}, 422, nil)
+	assertModelPersistedAndAudited(t, h, existing, 1)
 }
 
 func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {

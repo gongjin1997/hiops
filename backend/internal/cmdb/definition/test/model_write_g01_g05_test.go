@@ -183,13 +183,13 @@ func assertCMDBModelDocContracts(t *testing.T, label string, specs []httpx.Route
 			t.Fatalf("%s: CMDBModelRequest.%s invalid title/description: %+v", label, field, pm)
 		}
 	}
-	for _, reqField := range []string{"code", "name"} {
+	for reqField, pattern := range map[string]string{"name": `\S`, "code": `^[A-Za-z][A-Za-z0-9_]*$`} {
 		pm := reqProps[reqField].(map[string]any)
 		if got := assettest.SchemaTypes(pm["type"]); !slices.Equal(got, []string{"string"}) {
 			t.Fatalf("%s: CMDBModelRequest.%s type = %v, want [string]", label, reqField, got)
 		}
-		if v, ok := modelSchemaNum(pm["minLength"]); !ok || v != 1 || pm["pattern"] != `\S` {
-			t.Fatalf("%s: CMDBModelRequest.%s constraints = %+v, want minLength=1 pattern=\\S", label, reqField, pm)
+		if v, ok := modelSchemaNum(pm["minLength"]); !ok || v != 1 || pm["pattern"] != pattern {
+			t.Fatalf("%s: CMDBModelRequest.%s constraints = %+v, want minLength=1 pattern=%s", label, reqField, pm, pattern)
 		}
 	}
 	for _, optField := range []string{"groupName", "description"} {
@@ -305,12 +305,12 @@ func assertModelPersistedAndAudited(t *testing.T, h *sampleproduct.ClusterHarnes
 	if _, err := time.Parse(time.RFC3339, res.UpdatedAt); err != nil {
 		t.Fatalf("invalid updatedAt %q: %v", res.UpdatedAt, err)
 	}
-	var raw []byte
-	if err := h.EnvDB().QueryRowContext(t.Context(), `SELECT payload FROM cmdb_models WHERE id=$1`, res.ID).Scan(&raw); err != nil {
-		t.Fatalf("select cmdb_models %s: %v", res.ID, err)
-	}
 	var stored definition.CMDBModelResult
-	if err := json.Unmarshal(raw, &stored); err != nil || stored != res {
+	var updated time.Time
+	err := h.EnvDB().QueryRowContext(t.Context(), `SELECT id,app_id,code,name,group_name,description,updated_by,updated_at FROM cmdb_models WHERE id=$1`, res.ID).Scan(
+		&stored.ID, &stored.AppID, &stored.Code, &stored.Name, &stored.GroupName, &stored.Description, &stored.UpdatedBy, &updated)
+	stored.UpdatedAt = updated.UTC().Format(time.RFC3339)
+	if err != nil || stored != res {
 		t.Fatalf("stored model mismatch: stored=%+v want=%+v err=%v", stored, res, err)
 	}
 	var auditCount int
@@ -357,9 +357,9 @@ func TestCMDBModelsCreateUpdateDefaultsNullAndG05PG16(t *testing.T) {
 			},
 			{
 				name:      "description_null",
-				payload:   map[string]any{"code": "m-v137", "name": "兼容连字符模型", "groupName": " 业务分组 ", "description": nil},
-				wantCode:  "m-v137",
-				wantName:  "兼容连字符模型",
+				payload:   map[string]any{"code": "m_v137", "name": "带版本的模型", "groupName": " 业务分组 ", "description": nil},
+				wantCode:  "m_v137",
+				wantName:  "带版本的模型",
 				wantGroup: "业务分组",
 				wantDesc:  "",
 			},
@@ -409,7 +409,7 @@ func TestCMDBModelsCreateUpdateDefaultsNullAndG05PG16(t *testing.T) {
 		h.API(http.MethodPut, base+"/custom-model-upsert-01", upsert, http.StatusNotFound, nil)
 		var taken definition.CMDBModelResult
 		h.API(http.MethodPost, base, upsert, http.StatusCreated, &taken)
-		for _, code := range []string{"m_host", "custom_upsert"} {
+		for _, code := range []string{"m_host", "custom_upsert", "m-v137", "0bad", "未编码", "x.y", "a b"} {
 			st, raw := assettest.JSON(t, h, http.MethodPost, base, map[string]any{"code": code, "name": "重复"})
 			assettest.RequireFields(t, st, raw, nil, "code")
 		}
@@ -625,9 +625,9 @@ func TestCMDBModelsPermissionsIsolationOwnershipAndConcurrencyPG16(t *testing.T)
 
 	// Same ID in envB is isolated from envA.
 	beforeA := cmdbModelsDBState(t, h, envA)
-	copyDefinition(t, h.EnvDB(), otherH.EnvDB(), "models", seeded.ID, otherH.EnvServer().LegacyAppID())
+	seedModel(t, otherH.EnvDB(), seeded.ID, otherH.EnvServer().LegacyAppID(), seeded.Code)
 	var envBRes definition.CMDBModelResult
-	h.API(http.MethodPut, pathB+"/"+seeded.ID, map[string]any{"code": "env_b_model", "name": "环境B同ID模型"}, http.StatusOK, &envBRes)
+	h.API(http.MethodPut, pathB+"/"+seeded.ID, map[string]any{"code": seeded.Code, "name": "环境B同ID模型"}, http.StatusOK, &envBRes)
 	assertModelPersistedAndAudited(t, &otherH, envBRes, 1)
 	if afterA := cmdbModelsDBState(t, h, envA); afterA != beforeA {
 		t.Fatal("writing same model ID in envB mutated envA")
@@ -637,28 +637,20 @@ func TestCMDBModelsPermissionsIsolationOwnershipAndConcurrencyPG16(t *testing.T)
 	envDB := h.EnvDB()
 	appID := h.EnvServer().LegacyAppID()
 	seedRows := []struct {
-		id       string
-		doc      map[string]any
+		id, app  string
 		editable bool
 	}{
-		{"local", map[string]any{"appid": appID}, true},
-		{"foreign", map[string]any{"appid": "other-app"}, false},
-		{"system", map[string]any{"appid": "cmdb_system"}, false},
+		{"local", appID, true},
+		{"foreign", "other-app", false},
+		{"system", "cmdb_system", false},
 	}
 	for _, sr := range seedRows {
-		sr.doc["id"], sr.doc["code"], sr.doc["name"] = sr.id, sr.id, sr.id
-		b, err := json.Marshal(sr.doc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := envDB.ExecContext(t.Context(), `INSERT INTO cmdb_models(id, payload) VALUES($1, $2::jsonb)`, sr.id, string(b)); err != nil {
-			t.Fatalf("seed %s: %v", sr.id, err)
-		}
+		seedModel(t, envDB, sr.id, sr.app, sr.id)
 		snap := cmdbModelsDBState(t, h, envA)
-		st, raw := assettest.JSON(t, h, http.MethodPut, pathA+"/"+sr.id, map[string]any{"code": "updated_" + sr.id, "name": "尝试更新"})
+		st, raw := assettest.JSON(t, h, http.MethodPut, pathA+"/"+sr.id, map[string]any{"code": sr.id, "name": "尝试更新"})
 		if sr.editable {
 			var res definition.CMDBModelResult
-			if st != http.StatusOK || json.Unmarshal(raw, &res) != nil || res.ID != sr.id || res.Code != "updated_"+sr.id {
+			if st != http.StatusOK || json.Unmarshal(raw, &res) != nil || res.ID != sr.id || res.Code != sr.id {
 				t.Fatalf("editable row %s PUT failed: HTTP %d body=%s", sr.id, st, string(raw))
 			}
 			assertModelPersistedAndAudited(t, h, res, 1)

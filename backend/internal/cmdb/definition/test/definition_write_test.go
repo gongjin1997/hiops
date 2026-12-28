@@ -475,7 +475,7 @@ func TestCMDBDefinitionAuthorityAndScopePostgres(t *testing.T) {
 // copyDefinition 复制到新环境，保留编号，改用目标应用。
 func copyDefinition(t *testing.T, from, to *sql.DB, resource, id, app string) {
 	t.Helper()
-	table := map[string]string{"processes": "cmdb_processes", "models": "cmdb_models", "dynamic-groups": "cmdb_dynamic_groups"}[resource]
+	table := map[string]string{"processes": "cmdb_processes", "dynamic-groups": "cmdb_dynamic_groups"}[resource]
 	var row []byte
 	if err := from.QueryRowContext(t.Context(), `SELECT payload FROM `+table+` WHERE id=$1`, id).Scan(&row); err != nil {
 		t.Fatal(err)
@@ -489,7 +489,7 @@ func TestCMDBDefinitionOwnershipPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
 	app := h.EnvServer().LegacyAppID()
-	for resource, table := range map[string]string{"models": "cmdb_models", "processes": "cmdb_processes", "dynamic-groups": "cmdb_dynamic_groups"} {
+	for resource, table := range map[string]string{"processes": "cmdb_processes", "dynamic-groups": "cmdb_dynamic_groups"} {
 		insert := `INSERT INTO ` + table + `(id,payload) VALUES($1,$2::jsonb)`
 		for name, fields := range map[string]definitionDoc{
 			"missing": {}, "blank": {"appid": " "}, "null": {"appid": nil}, "number": {"appid": 1},
@@ -506,9 +506,6 @@ func TestCMDBDefinitionOwnershipPostgres(t *testing.T) {
 				t.Fatalf("%s %s must fail the ownership constraint: %v", resource, name, err)
 			}
 		}
-		if resource == "models" {
-			continue
-		} // 模型另测内置编码、系统归属和并发转移。
 		for _, owner := range []string{app, "foreign"} {
 			doc := definitionInput(resource, "归属核对")
 			doc["id"], doc["appid"] = owner, owner

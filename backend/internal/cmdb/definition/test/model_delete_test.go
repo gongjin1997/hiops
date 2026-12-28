@@ -31,14 +31,10 @@ func modelDeletePath(env, id string) string {
 	return "/api/v1/environments/" + url.PathEscape(env) + "/cmdb/models/" + url.PathEscape(id)
 }
 
-func seedDeleteModel(t *testing.T, db *sql.DB, id string, fields map[string]any) {
+func seedModel(t *testing.T, db *sql.DB, id, app, code string) {
 	t.Helper()
-	raw, err := json.Marshal(fields)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.ExecContext(t.Context(), `INSERT INTO cmdb_models(id,payload)
- VALUES($1,jsonb_build_object('id',$1::text,'code',$1::text,'name','private-marker') || $2::jsonb)`, id, string(raw))
+	_, err := db.ExecContext(t.Context(), `INSERT INTO cmdb_models(id,app_id,code,name,updated_by)
+ VALUES($1,$2,$3,'private-marker','tester')`, id, app, code)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,18 +77,17 @@ func TestModelDeleteOwnershipPG16(t *testing.T) {
 		t.Fatal("expected generic missing model")
 	}
 	cases := []struct {
-		name  string
-		doc   map[string]any
-		allow bool
+		name, owner, code string
+		allow             bool
 	}{
-		{"local", map[string]any{"appid": app}, true},
-		{"system", map[string]any{"appid": "cmdb_system"}, false},
-		{"builtin-code", map[string]any{"appid": app, "code": "m_host"}, false},
-		{"foreign", map[string]any{"appid": "elsewhere"}, false},
+		{"local", app, "local", true},
+		{"system", "cmdb_system", "system", false},
+		{"builtin-code", app, "m_host", false},
+		{"foreign", "elsewhere", "foreign", false},
 	}
-	check := func(t *testing.T, id string, doc map[string]any, allow bool) {
+	check := func(t *testing.T, id, owner, code string, allow bool) {
 		t.Helper()
-		seedDeleteModel(t, db, id, doc)
+		seedModel(t, db, id, owner, code)
 		before, n, _ := modelDeleteState(t, h, id)
 		if before == "" || n != 0 {
 			t.Fatal("invalid fixture")
@@ -109,7 +104,7 @@ func TestModelDeleteOwnershipPG16(t *testing.T) {
 		}
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) { check(t, tc.name, tc.doc, tc.allow) })
+		t.Run(tc.name, func(t *testing.T) { check(t, tc.name, tc.owner, tc.code, tc.allow) })
 	}
 	status, body := assettest.JSON(t, h, "DELETE", modelDeletePath(env, "m_host"), nil)
 	if status != 404 || !bytes.Equal(body, missing) {
@@ -126,8 +121,8 @@ func TestModelDeletePermissionsAndRetryPG16(t *testing.T) {
 	other.EnvID = assettest.Environment(t, h, "delete-other")
 	const id = "same-id"
 	for _, env := range []*sampleproduct.ClusterHarness{h, &other} {
-		seedDeleteModel(t, env.EnvDB(), id, map[string]any{"appid": env.EnvServer().LegacyAppID()})
-		env.API("PUT", modelDeletePath(env.EnvID, id), map[string]string{"code": "local-model", "name": "同编号模型"}, 200, nil)
+		seedModel(t, env.EnvDB(), id, env.EnvServer().LegacyAppID(), "local_model")
+		env.API("PUT", modelDeletePath(env.EnvID, id), map[string]string{"code": "local_model", "name": "同编号模型"}, 200, nil)
 	}
 	first, _, _ := modelDeleteState(t, h, id)
 	second, _, _ := modelDeleteState(t, &other, id)
@@ -182,8 +177,8 @@ func TestModelDeleteContentionPG16(t *testing.T) {
 	}
 	for _, changeOwner := range []bool{true, false} {
 		t.Run(fmt.Sprintf("transfer=%t", changeOwner), func(t *testing.T) {
-			id := "contended-" + fmt.Sprint(changeOwner)
-			seedDeleteModel(t, db, id, map[string]any{"appid": h.EnvServer().LegacyAppID()})
+			id := "contended_" + fmt.Sprint(changeOwner)
+			seedModel(t, db, id, h.EnvServer().LegacyAppID(), id)
 			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 			defer cancel()
 			tx, err := db.BeginTx(ctx, nil)
@@ -195,7 +190,7 @@ func TestModelDeleteContentionPG16(t *testing.T) {
 			workers := 2
 			if changeOwner {
 				workers = 1
-				_, err = tx.ExecContext(ctx, `UPDATE cmdb_models SET payload=payload||'{"appid":"foreign"}'::jsonb WHERE id=$1`, id)
+				_, err = tx.ExecContext(ctx, `UPDATE cmdb_models SET app_id='foreign' WHERE id=$1`, id)
 			} else {
 				_, err = tx.ExecContext(ctx, `SELECT id FROM cmdb_models WHERE id=$1 FOR UPDATE`, id)
 			}
@@ -303,12 +298,12 @@ func TestModelDeleteReadFailuresPG16(t *testing.T) {
 	}
 	defer db.Close()
 	// 审计和改动写在同一个事务里，所以这个库也要有审计表。
-	if _, err = db.Exec(`CREATE TABLE cmdb_models(id text PRIMARY KEY,payload jsonb NOT NULL);
+	if _, err = db.Exec(`CREATE TABLE cmdb_models(id text PRIMARY KEY,app_id text NOT NULL,code text NOT NULL,name text NOT NULL,updated_by text NOT NULL);
  CREATE TABLE audit_env_events(id bigserial,environment_id text,occurred_at timestamptz,actor_type text,actor_id text,actor_name text,action text,resource_type text,
  resource_id text,outcome text,source_ip text,request_id text,detail jsonb,signature text,sign_algorithm text,sign_key_id text,legacy_ref text)`); err != nil {
 		t.Fatal(err)
 	}
-	seedDeleteModel(t, db, "target", map[string]any{"appid": "123"})
+	seedModel(t, db, "target", "123", "target")
 	connector, err := pq.NewConnector(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -360,10 +355,10 @@ func TestModelDeleteReadFailuresPG16(t *testing.T) {
 	}
 	run(db, "", nil, "target", 404)
 	run(db, "cmdb_system", nil, "target", 404)
-	seedDeleteModel(t, db, "number", map[string]any{"appid": 123})
-	run(db, "123", nil, "number", 404)
+	seedModel(t, db, "other", "0123", "other")
+	run(db, "123", nil, "other", 404)
 	// A deferred trigger makes the DELETE affect a row but rejects its commit.
-	seedDeleteModel(t, db, "deferred", map[string]any{"appid": "123"})
+	seedModel(t, db, "deferred", "123", "deferred")
 	if _, err = db.Exec(`CREATE FUNCTION reject_model_delete() RETURNS trigger LANGUAGE plpgsql AS $delete_probe$
  BEGIN RAISE EXCEPTION 'private-marker'; END; $delete_probe$;
  CREATE CONSTRAINT TRIGGER reject_model_delete AFTER DELETE ON cmdb_models
@@ -378,7 +373,7 @@ func TestModelDeleteReadFailuresPG16(t *testing.T) {
 	if _, err = db.Exec("ALTER TABLE cmdb_models RENAME TO hidden_models"); err != nil {
 		t.Fatal(err)
 	}
-	run(db, "123", nil, "number", 500)
+	run(db, "123", nil, "other", 500)
 	var total, actual int
 	if err = db.QueryRowContext(t.Context(), `SELECT count(*),count(*) FILTER (WHERE resource_id='target' AND actor_id='actor')
  FROM audit_env_events WHERE environment_id=$1 AND action='cmdb.model.delete' AND outcome='success'`, h.EnvID).Scan(&total, &actual); err != nil || total != 1 || actual != 1 {

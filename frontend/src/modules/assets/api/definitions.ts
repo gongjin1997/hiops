@@ -15,7 +15,7 @@ import type {
 } from '@/api/schema'
 import { envApi } from '@/lib/env'
 import { groupListQuery } from '@/lib/query/hosts'
-import { api, enc, itemsOf } from '@/lib/request/client'
+import { api, enc, itemsOf, type Query } from '@/lib/request/client'
 import { assetKeys } from './keys'
 
 export type ProcessDef = CMDBProcessResult
@@ -70,24 +70,12 @@ export const useGroupPreview = (env: string, conditions: GroupCondition[] | null
 export type AssetModel = CMDBModelItem
 export type AssetModelInput = { code: string; name: string; groupName: string; description: string }
 
-/** 模型一页最多 200 个，全部读完再给页面。 */
-async function allModels(env: string, signal: AbortSignal) {
-  const items: AssetModel[] = []
-  for (let page = 1; ; page++) {
-    const d = await api.get<CMDBModelList>(envApi(env, '/cmdb/models'), {
-      signal,
-      query: { page, pageSize: 200 },
-    })
-    const rows = itemsOf(d as { items: AssetModel[] })
-    items.push(...rows)
-    if (!rows.length || items.length >= d.total) return items
-  }
-}
-
-export const useModels = (env: string) =>
+/** 列表只读取当前页。展开跨页关系时只按需加载内置模型。 */
+export const useModels = (env: string, query: Query, enabled = true) =>
   useQuery({
-    queryKey: assetKeys.models(env),
-    queryFn: ({ signal }) => allModels(env, signal),
+    queryKey: [...assetKeys.models(env), query],
+    queryFn: ({ signal }) => api.get<CMDBModelList>(envApi(env, '/cmdb/models'), { query, signal }),
+    enabled,
   })
 
 export const saveModel = (env: string, id: string | undefined, body: AssetModelInput) =>

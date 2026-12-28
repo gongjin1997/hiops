@@ -355,6 +355,7 @@ export interface CMDBModelItem {
 }
 
 export interface CMDBModelList {
+  groups?: string[];
   items?: CMDBModelItem[];
   total: number;
 }

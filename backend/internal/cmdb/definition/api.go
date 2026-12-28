@@ -67,8 +67,8 @@ func init() {
 
 	for path, text := range map[string][3]string{
 		"models": {"CMDBModel",
-			"在当前环境新建资产模型；code 与 name 去首尾空白后必填，groupName 与 description 省略或为 null 时默认为空字符串。",
-			"按路径参数 {id} 更新当前环境资产模型（禁止覆盖系统内置或其他环境记录）；code 与 name 去首尾空白后必填。"},
+			"在当前环境新建资产模型。编码以英文字母开头，只允许英文字母、数字和下划线。groupName 与 description 留空时默认为空字符串。",
+			"按路径参数 {id} 更新当前环境资产模型。code 需与原编码相同，内置模型只读。"},
 		"processes": {"CMDBProcess",
 			"登记进程，使用资产台账的 hostIds 指定主机。",
 			"按路径参数 {id} 更新进程，整条替换。记录不存在时返回 404，不会新建。"},
@@ -82,6 +82,16 @@ func init() {
 		op.SuccessStatus, op.Description = "201", text[1]
 		c.Ops["POST "+base] = op
 	}
+	c.Ops["GET /environments/{environment}/cmdb/models"] = openapi.OperationOverride{
+		Description: "按名称或编码搜索，按分组和来源筛选后分页。自定义模型按新增顺序倒排，内置模型按编码排列。",
+		QueryParameters: []map[string]any{
+			openapi.StringParameter("query", "q", "名称或编码包含的文字", false),
+			openapi.StringParameter("query", "filter[group]", "分组全名", false),
+			openapi.StringParameter("query", "filter[builtin]", "只看内置模型传 true，只看自定义模型传 false", false),
+			openapi.StringParameter("query", "page", "页码，从 1 开始", false),
+			openapi.StringParameter("query", "pageSize", "每页条数，最多 200 条", false),
+		},
+	}
 	c.Sheets("/cmdb/processes", "进程")
 	c.Register()
 }
@@ -91,14 +101,14 @@ const localDefinition = `payload->'appid'=to_jsonb($1::text)`
 type kind struct {
 	table         string
 	label, action string
-	guard         string // 额外的“允许改”条件
+	guard         string // 归属条件，$1 为应用编号
 	usedBy        string // 查出谁在用它的语句，$1 环境，$2 编号；有人在用就不能删
 }
 
 var (
 	modelKind = kind{table: "cmdb_models", label: "资产模型", action: "cmdb.model", guard: editableModel}
-	processes = kind{table: "cmdb_processes", label: "进程记录", action: "cmdb.process"}
-	groups    = kind{table: "cmdb_dynamic_groups", label: "动态分组", action: "cmdb.dynamic_group",
+	processes = kind{table: "cmdb_processes", label: "进程记录", action: "cmdb.process", guard: localDefinition}
+	groups    = kind{table: "cmdb_dynamic_groups", label: "动态分组", action: "cmdb.dynamic_group", guard: localDefinition,
 		usedBy: `SELECT service_name FROM delivery_site_service_bindings WHERE environment_id=$1 AND dynamic_group_id=$2 ORDER BY service_name LIMIT 1`}
 )
 
@@ -106,12 +116,7 @@ func (k kind) missing() string { return k.label + "不存在" }
 
 // editable 是“这条记录归当前环境改”的条件，$1 为应用编号。
 func (k kind) editable() string {
-	// 应用编号为空或者是系统应用时，谁的记录都分不清，一条也不给改。
-	where := localDefinition + " AND $1 NOT IN ('','" + catalog.SystemApp + "')"
-	if k.guard != "" {
-		where += " AND " + k.guard
-	}
-	return where
+	return k.guard + " AND $1 NOT IN ('','" + catalog.SystemApp + "')"
 }
 
 // target 取出要写的记录编号：新建时发一个新的，更新时用路径上的。

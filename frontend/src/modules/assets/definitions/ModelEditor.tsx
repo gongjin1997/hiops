@@ -54,18 +54,10 @@ export function ModelEditor({
         extra={M.codeHelp}
         rules={[
           { required: true, whitespace: true, message: M.required(M.code) },
-          // 早先保存的编码可能不合这条规则，不改就不拦
-          {
-            validator: (_, value: string) =>
-              !value?.trim() ||
-              value === record?.code ||
-              /^[A-Za-z][A-Za-z0-9_]*$/.test(value.trim())
-                ? Promise.resolve()
-                : Promise.reject(new Error(M.invalidCode)),
-          },
+          { pattern: /^\s*[A-Za-z][A-Za-z0-9_]*\s*$/, message: M.invalidCode },
         ]}
       >
-        <Input spellCheck={false} />
+        <Input spellCheck={false} readOnly={!!record} />
       </Form.Item>
       <Form.Item name="groupName" label={M.group}>
         <ComboInput options={groups.map((g) => ({ value: g, label: g }))} />
