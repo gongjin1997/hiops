@@ -1152,6 +1152,7 @@ func TestB20SyncSQLToolCommittedOnMidDispatchStopPostgres(t *testing.T) {
 	sqlScript := "CREATE TABLE IF NOT EXISTS b20_mid_sql_ok (id int PRIMARY KEY, note text NOT NULL);\nINSERT INTO b20_mid_sql_ok(id, note) VALUES (42, 'committed-before-stop') ON CONFLICT DO NOTHING;\n"
 	rel := writeManifestFixture(t, h.KitRoot, "b20-sql/1.0.0", map[string]any{
 		"formatVersion": 2,
+		"connections":   sqlFixtureConnections(),
 		"product":       "b20-sql-sync",
 		"name":          "B20 同步 SQL 提交竞态测试",
 		"version":       "1.0.0",

@@ -47,26 +47,6 @@ func checkDatabaseStep(fields *httpx.FieldErrors, path, label string, raw json.R
 	}
 }
 
-// Already stored, pre-D26 configurations retain their existing execution
-// path. A key explicitly supplied as connectionRef never falls back to it.
-func legacyDatabaseStep(raw json.RawMessage) bool {
-	var keys map[string]any
-	if json.Unmarshal(raw, &keys) != nil {
-		return false
-	}
-	for k := range keys {
-		if strings.EqualFold(k, "connectionRef") {
-			return false
-		}
-	}
-	for _, key := range []string{"connectionUrl", "paramSnapshotId"} {
-		if x, ok := keys[key].(string); ok && strings.TrimSpace(x) != "" {
-			return true
-		}
-	}
-	return false
-}
-
 func sqlFileOperation() openapi.OperationOverride {
 	op := fileCandidateOperation("需要本环境实际成员身份、deploy.template:write 与 delivery.project:read。只列原生交付库的 SQL 文件。原样保存 sqlFile 和用户填写的 sqlVersion，摘要只表示选择时的内容。")
 	op.QueryParameters[0]["description"] = "按相对路径搜索，字面匹配"

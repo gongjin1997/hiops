@@ -64,7 +64,7 @@ type ScriptEntry struct {
 	Params  []string `json:"params,omitempty"`
 }
 
-// ArtifactEntry describes one artifact in Manifest v1 or v2.
+// ArtifactEntry describes one artifact in the product manifest.
 type ArtifactEntry struct {
 	ID              string `json:"id"`
 	Type            string `json:"type"`

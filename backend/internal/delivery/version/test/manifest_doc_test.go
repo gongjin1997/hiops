@@ -88,3 +88,29 @@ func TestResourceSpecMatchesQuantities(t *testing.T) {
 		}
 	}
 }
+
+func TestDeclaredServiceConnections(t *testing.T) {
+	const sql = `{"formatVersion":2,"product":"erp","version":"1.0.0","artifactory":[{"id":"db","path":"db/init.sql","checksum_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"services":[{"name":"db","deployMode":"template","sqlFile":"/init.sql","sqlVersion":"1","artifactRefs":["db"]}],"connections":[{"name":"orders","urlParam":"DSN"}]}`
+	for _, tc := range []struct {
+		name, from, to string
+		ok             bool
+	}{
+		{"single", "", "", true},
+		{"specified", `"name":"db"`, `"name":"db","connection":"orders"`, true},
+		{"unknown", `"name":"db"`, `"name":"db","connection":"other"`, false},
+		{"ambiguous", `"connections":[`, `"connections":[{"name":"second","urlParam":"SECOND"},`, false},
+		{"not declared", `{"name":"orders","urlParam":"DSN"}`, ``, false},
+		{"typo", `"name":"db"`, `"name":"db","connction":"orders"`, false},
+		{"not a single document", `"DSN"}]}`, `"DSN"}]} {}`, false},
+	} {
+		raw := strings.Replace(sql, tc.from, tc.to, 1)
+		_, _, _, err := version.ParseAndValidateManifestV2([]byte(raw), nil, false)
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+	pv := version.ProductVersion{Connections: []version.ConnectionSpec{{Name: "orders", URLParam: "DSN"}}}
+	if c, ok := version.ResolveServiceConnection(pv, version.ServiceSpec{Connection: "other"}); ok || c != (version.ConnectionSpec{}) {
+		t.Fatal("an unknown connection must not be replaced by the only available target")
+	}
+}

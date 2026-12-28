@@ -37,6 +37,7 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	sql100 := "CREATE TABLE IF NOT EXISTS b12_items (id int PRIMARY KEY, tag text NOT NULL);\nINSERT INTO b12_items(id, tag) VALUES(1, 'v100') ON CONFLICT DO NOTHING;\n"
 	rel100 := writeManifestFixture(t, h.KitRoot, "b12/1.0.0", map[string]any{
 		"formatVersion": 2,
+		"connections":   sqlFixtureConnections(),
 		"product":       "b12-prod",
 		"name":          "回滚专项测试产品",
 		"version":       "1.0.0",
@@ -65,6 +66,7 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	sql110Rollback := "DELETE FROM b12_items WHERE id = 3;\n"
 	rel110 := writeManifestFixture(t, h.KitRoot, "b12/1.1.0", map[string]any{
 		"formatVersion": 2,
+		"connections":   sqlFixtureConnections(),
 		"product":       "b12-prod",
 		"name":          "回滚专项测试产品",
 		"version":       "1.1.0",
@@ -513,6 +515,7 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 		t.Helper()
 		rel := writeManifestFixture(t, h.KitRoot, product+"/"+verStr, map[string]any{
 			"formatVersion": 2,
+			"connections":   sqlFixtureConnections(),
 			"product":       product,
 			"name":          "B23 SQL 专项测试 " + product,
 			"version":       verStr,
@@ -828,7 +831,8 @@ func setupRollbackChain(t *testing.T) (*sampleproduct.ClusterHarness, string, []
 		}
 		rel := writeManifestFixture(t, h.KitRoot, "b12-chain/"+v, map[string]any{
 			"formatVersion": 2, "product": "b12-chain", "version": v, "name": "跨版本回退",
-			"services": specs, "artifactory": arts,
+			"connections": sqlFixtureConnections(),
+			"services":    specs, "artifactory": arts,
 		}, files)
 		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv[idx])
 	}
@@ -1807,7 +1811,7 @@ func TestDeliveryRetryDispatchInputsPostgres(t *testing.T) {
 				h = env
 				plan := makeRegressionPlan(t, h, pv[0], "retry-binding", workflow.ScenarioRollback, "db-ok")
 				projectID = plan.ProjectID
-				changes = []string{"versionId", "sqlFile", "rollbackChain", "connectionRef", "paramSnapshotId"}
+				changes = []string{"versionId", "sqlFile", "rollbackChain", "connection", "paramSnapshotId"}
 			}
 			first := runRegressionAction(t, h, projectID, "start", map[string]any{})
 			if len(first.PlanItems) != 1 || first.PlanItems[0].TargetKind != kind {
@@ -1846,4 +1850,8 @@ func TestDeliveryRetryDispatchInputsPostgres(t *testing.T) {
 			}
 		})
 	}
+}
+
+func sqlFixtureConnections() []version.ConnectionSpec {
+	return []version.ConnectionSpec{{Name: "test", URLParam: "DB_JDBC_URL", UserParam: "DB_USERNAME", PasswordParam: "DB_PASSWORD"}}
 }

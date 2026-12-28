@@ -108,26 +108,27 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 
 func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.DispatchRequest) (result execution.DispatchResult, dispatchErr error) {
 	var in struct {
-		VersionID               string                     `json:"versionId"`
-		ServiceName             string                     `json:"serviceName"`
-		ParamSnapshotID         string                     `json:"paramSnapshotId"`
-		ConnectionURL           string                     `json:"connectionUrl"`
-		Username                string                     `json:"username"`
-		Password                string                     `json:"password"`
-		ConnectionRef           string                     `json:"connectionRef"`
-		ConnectionURLParam      string                     `json:"connectionUrlParam"`
-		ConnectionUserParam     string                     `json:"connectionUserParam"`
-		ConnectionPasswordParam string                     `json:"connectionPasswordParam"`
-		SQLFile                 string                     `json:"sqlFile"`
-		SQLContent              string                     `json:"sqlContent"`
-		SQLVersion              string                     `json:"sqlVersion"`
-		IsRollback              bool                       `json:"isRollback"`
-		RollbackChain           []workflow.SQLRollbackStep `json:"rollbackChain"`
-		RollbackFromVersion     string                     `json:"rollbackFromSqlVersion"`
-		TimeoutSeconds          int                        `json:"timeoutSeconds"`
+		VersionID           string                     `json:"versionId"`
+		ServiceName         string                     `json:"serviceName"`
+		ParamSnapshotID     string                     `json:"paramSnapshotId"`
+		Connection          version.ConnectionSpec     `json:"connection"`
+		SQLFile             string                     `json:"sqlFile"`
+		SQLContent          string                     `json:"sqlContent"`
+		SQLVersion          string                     `json:"sqlVersion"`
+		IsRollback          bool                       `json:"isRollback"`
+		RollbackChain       []workflow.SQLRollbackStep `json:"rollbackChain"`
+		RollbackFromVersion string                     `json:"rollbackFromSqlVersion"`
+		TimeoutSeconds      int                        `json:"timeoutSeconds"`
 	}
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("sqlTool 输入解析失败: %w", err)
+	}
+	// Template and operations scripts have their own strict input schema.
+	if in.ParamSnapshotID == "" {
+		return s.dispatchDatabaseScript(ctx, req)
+	}
+	if in.Connection.Name == "" || in.SQLContent != "" {
+		return execution.DispatchResult{}, errors.New("交付 SQL 需要版本脚本和清单中声明的数据库连接")
 	}
 	if in.IsRollback {
 		chain, err := s.WorkflowService().LoadRollbackDispatch(ctx, req, in.ServiceName, in.ParamSnapshotID, in.RollbackChain)
@@ -136,27 +137,14 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 		}
 		first := chain[0]
 		if first.VersionID != in.VersionID || first.SQLFile != in.SQLFile || first.RollbackFromSQLVersion != in.RollbackFromVersion ||
-			chain[len(chain)-1].SQLVersion != in.SQLVersion || in.SQLContent != "" || in.ParamSnapshotID == "" ||
-			in.ConnectionURL != "" || in.Username != "" || in.Password != "" ||
-			first.Connection.RegisteredName() != in.ConnectionRef || first.Connection.URLParam != in.ConnectionURLParam || first.Connection.UserParam != in.ConnectionUserParam || first.Connection.PasswordParam != in.ConnectionPasswordParam {
+			chain[len(chain)-1].SQLVersion != in.SQLVersion || first.Connection != in.Connection {
 			return execution.DispatchResult{}, errors.New("回退脚本、SQL 版本或数据库连接与计划不符")
 		}
 		in.RollbackChain = chain
 	}
-	if in.ConnectionRef != "" {
-		if in.ConnectionURL != "" || in.Username != "" || in.Password != "" || in.ConnectionURLParam != "" || in.ConnectionUserParam != "" || in.ConnectionPasswordParam != "" {
-			return execution.DispatchResult{}, errors.New("登记连接不能同时指定其他数据库连接信息")
-		}
-		if in.ParamSnapshotID == "" {
-			return s.dispatchDatabaseScript(ctx, req)
-		}
-	}
-	if in.ConnectionRef == "" && strings.TrimSpace(in.ParamSnapshotID) != "" {
-		credKey := s.options.Delivery.CredentialKey
-		if credKey == "" && s.siteSvc != nil {
-			credKey = s.siteSvc.CredentialKey
-		}
-		snap, err := workflow.LoadParamSnapshotByID(ctx, s.DB, credKey, in.ParamSnapshotID)
+	var databaseURL, username, password string
+	if in.Connection.URLParam != "" {
+		snap, err := workflow.LoadParamSnapshotByID(ctx, s.DB, s.options.Delivery.CredentialKey, in.ParamSnapshotID)
 		if err != nil {
 			return execution.DispatchResult{}, fmt.Errorf("加载 sqlTool 参数快照失败: %w", err)
 		}
@@ -166,39 +154,14 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 		if in.IsRollback {
 			versionID = in.RollbackChain[len(in.RollbackChain)-1].ToVersionID
 		}
-		flat := site.ParamsForService(snap.Plain, versionID, in.ServiceName)
-		urlKey := strings.TrimSpace(in.ConnectionURLParam)
-		if urlKey == "" {
-			urlKey = "DB_JDBC_URL"
-		}
-		userKey := strings.TrimSpace(in.ConnectionUserParam)
-		if userKey == "" && strings.TrimSpace(in.ConnectionURLParam) == "" {
-			userKey = "DB_USERNAME"
-		}
-		passKey := strings.TrimSpace(in.ConnectionPasswordParam)
-		if passKey == "" && strings.TrimSpace(in.ConnectionURLParam) == "" {
-			passKey = "DB_PASSWORD"
-		}
-		if strings.TrimSpace(in.ConnectionURL) == "" {
-			in.ConnectionURL = strings.TrimSpace(flat[urlKey])
-		}
-		if strings.TrimSpace(in.Username) == "" && userKey != "" {
-			in.Username = strings.TrimSpace(flat[userKey])
-		}
-		if in.Password == "" && passKey != "" {
-			in.Password = flat[passKey]
+		databaseURL, username, password = site.DatabaseParams(snap.Plain, versionID, in.ServiceName, in.Connection)
+		if databaseURL == "" {
+			return execution.DispatchResult{}, errors.New("未填写目标数据库连接串")
 		}
 	}
-	if in.ConnectionRef == "" && strings.TrimSpace(in.ConnectionURL) == "" {
-		return execution.DispatchResult{}, errors.New("sqlTool 缺少目标数据库连接串（connectionUrl）")
-	}
-	sqlText := strings.TrimSpace(in.SQLContent)
-	if sqlText == "" && !in.IsRollback {
-		// B16 #5: Load forward SQL from the immutable, SHA-256 verified version store.
-		if strings.TrimSpace(in.VersionID) == "" || strings.TrimSpace(in.ServiceName) == "" {
-			return execution.DispatchResult{}, errors.New("sqlTool 缺少 sqlContent 或版本库引用（versionId / serviceName）")
-		}
-		kind := "sql"
+	var sqlText string
+	if !in.IsRollback {
+		const kind = "sql"
 		_, content, _, ferr := version.LoadVersionFileContent(ctx, s.DB, in.VersionID, in.ServiceName, kind)
 		if ferr != nil {
 			return execution.DispatchResult{}, ferr
@@ -210,8 +173,8 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 	}
 
 	var db *sql.DB
-	if in.ConnectionRef != "" {
-		c, err := s.registeredDatabase(ctx, req.EnvID, in.ConnectionRef)
+	if name := in.Connection.RegisteredName(); name != "" {
+		c, err := s.registeredDatabase(ctx, req.EnvID, name)
 		if err != nil {
 			return execution.DispatchResult{}, err
 		}
@@ -226,7 +189,7 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 			}
 		}()
 	} else {
-		dsn, err := sqlstep.TargetDSN(in.ConnectionURL, in.Username, in.Password)
+		dsn, err := sqlstep.TargetDSN(databaseURL, username, password)
 		if err != nil {
 			return execution.DispatchResult{}, err
 		}
@@ -482,11 +445,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 
 	flatParams := map[string]string{}
 	if strings.TrimSpace(in.ParamSnapshotID) != "" {
-		credKey := s.options.Delivery.CredentialKey
-		if credKey == "" && s.siteSvc != nil {
-			credKey = s.siteSvc.CredentialKey
-		}
-		snap, serr := workflow.LoadParamSnapshotByID(ctx, s.DB, credKey, in.ParamSnapshotID)
+		snap, serr := workflow.LoadParamSnapshotByID(ctx, s.DB, s.options.Delivery.CredentialKey, in.ParamSnapshotID)
 		if serr != nil {
 			return execution.DispatchResult{}, fmt.Errorf("加载脚本参数快照失败: %w", serr)
 		}
@@ -982,20 +941,15 @@ func (s *Server) cancelKernelBasicTarget(ctx context.Context, extRef string) err
 
 func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
-		EnvID                   string            `json:"envId"`
-		ProjectID               string            `json:"projectId"`
-		ServiceName             string            `json:"serviceName"`
-		VersionID               string            `json:"versionId"`
-		Version                 string            `json:"version"`
-		ParamSnapshotID         string            `json:"paramSnapshotId"`
-		ExpectedReplicas        int               `json:"expectedReplicas"`
-		Namespace               string            `json:"namespace"`
-		ConnectionRef           string            `json:"connectionRef"`
-		ConnectionURLParam      string            `json:"connectionUrlParam"`
-		ConnectionUserParam     string            `json:"connectionUserParam"`
-		ConnectionPasswordParam string            `json:"connectionPasswordParam"`
-		Check                   version.CheckSpec `json:"check"`
-		Params                  map[string]string `json:"params"`
+		EnvID            string                 `json:"envId"`
+		ServiceName      string                 `json:"serviceName"`
+		VersionID        string                 `json:"versionId"`
+		Version          string                 `json:"version"`
+		ParamSnapshotID  string                 `json:"paramSnapshotId"`
+		ExpectedReplicas int                    `json:"expectedReplicas"`
+		Namespace        string                 `json:"namespace"`
+		Connection       version.ConnectionSpec `json:"connection"`
+		Check            version.CheckSpec      `json:"check"`
 	}
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("serviceCheck 输入解析失败: %w", err)
@@ -1005,34 +959,11 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 		envID = req.EnvID
 	}
 
-	// B17 #8: Load frozen B05 parameter snapshot and merge environment -> service scope (service overrides env!).
-	params := map[string]string{}
-	if strings.TrimSpace(in.ParamSnapshotID) != "" {
-		credKey := s.options.Delivery.CredentialKey
-		if credKey == "" && s.siteSvc != nil {
-			credKey = s.siteSvc.CredentialKey
-		}
-		snap, err := workflow.LoadParamSnapshotByID(ctx, s.DB, credKey, in.ParamSnapshotID)
-		if err != nil {
-			return execution.DispatchResult{}, fmt.Errorf("加载服务检查参数快照失败: %w", err)
-		}
-		for k, v := range site.ParamsForService(snap.Plain, in.VersionID, in.ServiceName) {
-			params[k] = v
-		}
+	snap, err := workflow.LoadParamSnapshotByID(ctx, s.DB, s.options.Delivery.CredentialKey, in.ParamSnapshotID)
+	if err != nil {
+		return execution.DispatchResult{}, fmt.Errorf("加载服务检查参数快照失败: %w", err)
 	}
-	for k, v := range in.Params {
-		params[k] = v
-	}
-	if strings.TrimSpace(in.ConnectionURLParam) != "" {
-		params["__HIOPS_CONN_URL_PARAM"] = strings.TrimSpace(in.ConnectionURLParam)
-	}
-	if strings.TrimSpace(in.ConnectionUserParam) != "" {
-		params["__HIOPS_CONN_USER_PARAM"] = strings.TrimSpace(in.ConnectionUserParam)
-	}
-	if strings.TrimSpace(in.ConnectionPasswordParam) != "" {
-		params["__HIOPS_CONN_PASS_PARAM"] = strings.TrimSpace(in.ConnectionPasswordParam)
-	}
-
+	params := site.ParamsForService(snap.Plain, in.VersionID, in.ServiceName)
 	target := in.Check.Target
 	for k, v := range params {
 		if strings.HasPrefix(k, "__HIOPS_") {
@@ -1046,6 +977,17 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 	isContainer := strings.HasPrefix(req.TargetKey, "container:") || req.TargetKind == execution.TargetContainer
 	isDatabase := strings.HasPrefix(req.TargetKey, "database:")
 
+	complete := func(out workflow.CheckOutcome) (execution.DispatchResult, error) {
+		raw, _ := json.Marshal(out)
+		status := execution.StatusFailed
+		if out.Passed {
+			status = execution.StatusSucceeded
+		}
+		return execution.DispatchResult{Done: true, Status: status, Output: raw, Message: out.Message}, nil
+	}
+	platform := func(spec version.CheckSpec) (execution.DispatchResult, error) {
+		return complete(s.executePlatformHTTPOrTCPCheck(ctx, spec, target, params[in.Connection.UserParam], params[in.Connection.PasswordParam]))
+	}
 	failOutcome := func(msg string) (execution.DispatchResult, error) {
 		out := workflow.CheckOutcome{
 			Name:      in.Check.Name,
@@ -1055,29 +997,16 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 			Passed:    false,
 			Message:   msg,
 		}
-		raw, _ := json.Marshal(out)
-		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Output: raw, Message: msg}, nil
+		return complete(out)
 	}
 
 	// B17 #4: Container targets support ONLY workload, http, tcp; reject all others!
 	if isContainer {
 		switch kind {
 		case "workload":
-			out := s.executeContainerWorkloadCheck(ctx, envID, in.ServiceName, in.Namespace, target, in.ExpectedReplicas, in.Check)
-			raw, _ := json.Marshal(out)
-			st := execution.StatusFailed
-			if out.Passed {
-				st = execution.StatusSucceeded
-			}
-			return execution.DispatchResult{Done: true, Status: st, Output: raw, Message: out.Message}, nil
+			return complete(s.executeContainerWorkloadCheck(ctx, envID, in.ServiceName, in.Namespace, target, in.ExpectedReplicas, in.Check))
 		case "http", "tcp":
-			out := s.executePlatformHTTPOrTCPCheck(ctx, in.Check, target, params)
-			raw, _ := json.Marshal(out)
-			st := execution.StatusFailed
-			if out.Passed {
-				st = execution.StatusSucceeded
-			}
-			return execution.DispatchResult{Done: true, Status: st, Output: raw, Message: out.Message}, nil
+			return platform(in.Check)
 		default:
 			return failOutcome(fmt.Sprintf("容器服务不支持该检查种类：%s", in.Check.Kind))
 		}
@@ -1087,35 +1016,27 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 	if isDatabase {
 		switch kind {
 		case "tcp", "connection":
-			if in.ConnectionRef != "" && (kind == "connection" || strings.TrimSpace(target) == "") {
-				target = in.ConnectionRef
+			if name := in.Connection.RegisteredName(); name != "" && (kind == "connection" || strings.TrimSpace(target) == "") {
+				target = name
 				if envID != req.EnvID {
 					return failOutcome("数据库连接环境不匹配")
 				}
-				c, err := s.registeredDatabase(ctx, req.EnvID, in.ConnectionRef)
+				c, err := s.registeredDatabase(ctx, req.EnvID, name)
 				if err != nil || c.Ping(ctx) != nil {
 					return failOutcome("本环境登记的数据库连接检查失败")
 				}
 				out := workflow.CheckOutcome{Name: in.Check.Name, Kind: kind, Execution: "platform", Target: target, Passed: true, Message: "已登记的数据库连接检查通过"}
-				raw, _ := json.Marshal(out)
-				return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: raw, Message: out.Message}, nil
+				return complete(out)
 			}
 			if strings.TrimSpace(target) == "" || kind == "connection" {
-				urlKey := strings.TrimSpace(params["__HIOPS_CONN_URL_PARAM"])
-				if urlKey == "" {
-					urlKey = "DB_JDBC_URL"
+				target = strings.TrimSpace(params[in.Connection.URLParam])
+				if in.Connection.URLParam == "" || target == "" {
+					return failOutcome("缺少清单中声明的数据库连接或地址参数")
 				}
-				target = strings.TrimSpace(params[urlKey])
 			}
 			specCopy := in.Check
 			specCopy.Kind = "tcp"
-			out := s.executePlatformHTTPOrTCPCheck(ctx, specCopy, target, params)
-			raw, _ := json.Marshal(out)
-			st := execution.StatusFailed
-			if out.Passed {
-				st = execution.StatusSucceeded
-			}
-			return execution.DispatchResult{Done: true, Status: st, Output: raw, Message: out.Message}, nil
+			return platform(specCopy)
 		default:
 			return failOutcome(fmt.Sprintf("数据库服务不支持该检查种类：%s", in.Check.Kind))
 		}
@@ -1131,13 +1052,7 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 
 	// Platform-side http / tcp checks.
 	if kind == "http" || kind == "tcp" {
-		out := s.executePlatformHTTPOrTCPCheck(ctx, in.Check, target, params)
-		raw, _ := json.Marshal(out)
-		st := execution.StatusFailed
-		if out.Passed {
-			st = execution.StatusSucceeded
-		}
-		return execution.DispatchResult{Done: true, Status: st, Output: raw, Message: out.Message}, nil
+		return platform(in.Check)
 	}
 
 	// B17 #6: Any unrecognized check kind fails closed (never defaults to pass!).
@@ -1152,11 +1067,7 @@ func (s *Server) executeContainerWorkloadCheck(ctx context.Context, envID, servi
 		Execution: "platform",
 		Target:    target,
 	}
-	credKey := s.options.Delivery.CredentialKey
-	if credKey == "" && s.siteSvc != nil {
-		credKey = s.siteSvc.CredentialKey
-	}
-	cluster, ok, err := environment.ResolveK8sCluster(ctx, s.DB, credKey, envID)
+	cluster, ok, err := environment.ResolveK8sCluster(ctx, s.DB, s.options.Delivery.CredentialKey, envID)
 	if err != nil {
 		out.Message = "读取 Kubernetes 集群配置失败: " + err.Error()
 		out.LatencyMS = time.Since(start).Milliseconds()
@@ -1365,7 +1276,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.
 }
 
 // executePlatformHTTPOrTCPCheck runs one platform-side HTTP or TCP/DB service check.
-func (s *Server) executePlatformHTTPOrTCPCheck(ctx context.Context, spec version.CheckSpec, target string, params map[string]string) workflow.CheckOutcome {
+func (s *Server) executePlatformHTTPOrTCPCheck(ctx context.Context, spec version.CheckSpec, target, username, password string) workflow.CheckOutcome {
 	start := time.Now()
 	out := workflow.CheckOutcome{
 		Name:      spec.Name,
@@ -1380,16 +1291,11 @@ func (s *Server) executePlatformHTTPOrTCPCheck(ctx context.Context, spec version
 
 	switch strings.ToLower(strings.TrimSpace(spec.Kind)) {
 	case "tcp":
-		if strings.HasPrefix(target, "jdbc:") || strings.HasPrefix(target, "postgres://") {
-			userKey := strings.TrimSpace(params["__HIOPS_CONN_USER_PARAM"])
-			if userKey == "" {
-				userKey = "DB_USERNAME"
-			}
-			passKey := strings.TrimSpace(params["__HIOPS_CONN_PASS_PARAM"])
-			if passKey == "" {
-				passKey = "DB_PASSWORD"
-			}
-			dsn, err := sqlstep.TargetDSN(target, params[userKey], params[passKey])
+		scheme, _, _ := strings.Cut(target, ":")
+		switch strings.ToLower(scheme) {
+		case "jdbc", "postgres", "postgresql":
+			out.Target = "PostgreSQL"
+			dsn, err := sqlstep.TargetDSN(target, strings.TrimSpace(username), password)
 			if err != nil {
 				out.Message = err.Error()
 				out.LatencyMS = time.Since(start).Milliseconds()
@@ -1397,7 +1303,7 @@ func (s *Server) executePlatformHTTPOrTCPCheck(ctx context.Context, spec version
 			}
 			connector, err := pq.NewConnector(dsn)
 			if err != nil {
-				out.Message = err.Error()
+				out.Message = "数据库连接串无效"
 				out.LatencyMS = time.Since(start).Milliseconds()
 				return out
 			}
@@ -1407,7 +1313,7 @@ func (s *Server) executePlatformHTTPOrTCPCheck(ctx context.Context, spec version
 			pCtx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			if err := db.PingContext(pCtx); err != nil {
-				out.Message = "数据库 TCP/Ping 检查失败: " + err.Error()
+				out.Message = "数据库连接检查失败，请核对连接参数和网络"
 			} else {
 				out.Passed = true
 				out.Message = "目标 PostgreSQL 连通性检查通过"

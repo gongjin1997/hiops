@@ -40,6 +40,7 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 
 	rel100 := writeManifestFixture(t, h.KitRoot, "b16kf/1.0.0", map[string]any{
 		"formatVersion": 2,
+		"connections":   sqlFixtureConnections(),
 		"product":       "b16-kitfree",
 		"name":          "删除齐套目录测试",
 		"version":       "1.0.0",
@@ -57,6 +58,7 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 
 	rel110 := writeManifestFixture(t, h.KitRoot, "b16kf/1.1.0", map[string]any{
 		"formatVersion": 2,
+		"connections":   sqlFixtureConnections(),
 		"product":       "b16-kitfree",
 		"name":          "删除齐套目录测试",
 		"version":       "1.1.0",
@@ -191,6 +193,7 @@ spec:
 	mkVer := func(ver, sqlBody, k8sBody string) string {
 		return writeManifestFixture(t, h.KitRoot, "b14/"+ver, map[string]any{
 			"formatVersion": 2,
+			"connections":   sqlFixtureConnections(),
 			"product":       "b14-prod",
 			"name":          "内容摘要差异测试",
 			"version":       ver,

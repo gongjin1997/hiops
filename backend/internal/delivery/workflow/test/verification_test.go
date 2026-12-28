@@ -316,9 +316,9 @@ func TestDeliveryVerifyGroupsPostgres(t *testing.T) {
 	var steps, total, first, second, container, idle int
 	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(DISTINCT s.id),count(*),
  count(*) FILTER (WHERE t.target_key='host:first' AND input_json->>'versionId'='checks' AND input_json->>'expectedReplicas'='1'
- AND input_json->'check'->>'name'='存活' AND NOT input_json?'connectionUrlParam'),
+ AND input_json->'check'->>'name'='存活' AND NOT input_json?'connection'),
  count(*) FILTER (WHERE t.target_key IN ('host:two','host:three') AND input_json->>'versionId'='second' AND input_json->>'version'='2.0'
- AND input_json->>'totalChecks'='2' AND input_json->>'connectionUrlParam'='LOCATION'
+ AND input_json->>'totalChecks'='2' AND input_json->'connection'->>'urlParam'='LOCATION'
  AND input_json->'check'->>'name'=CASE WHEN input_json->>'checkIndex'='0' THEN '新版存活' ELSE '新版备用' END),
  count(*) FILTER (WHERE t.target_key='container:group' AND input_json->>'versionId'='checks' AND input_json->>'expectedReplicas'='4'),
  (SELECT count(*) FROM delivery_v2_plan_items WHERE project_id=$2 AND service_name='worker' AND check_status='unconfigured')

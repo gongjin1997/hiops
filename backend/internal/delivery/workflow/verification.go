@@ -261,7 +261,6 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 			writes.expected = append(writes.expected, int64(len(def.Checks)))
 		}
 
-		conn, declaredConn := def.Connection, def.Declared
 		for ckIdx, ck := range def.Checks {
 			stepKey := "verify:" + g.ServiceName
 			if groupCount[g.ServiceName] > 1 {
@@ -282,11 +281,8 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 				"totalChecks":      len(def.Checks),
 				"expectedReplicas": g.replicas,
 			}
-			if declaredConn {
-				inputObj["connectionRef"] = conn.RegisteredName()
-				inputObj["connectionUrlParam"] = conn.URLParam
-				inputObj["connectionUserParam"] = conn.UserParam
-				inputObj["connectionPasswordParam"] = conn.PasswordParam
+			if def.Connection.Name != "" {
+				inputObj["connection"] = def.Connection
 			}
 			rawIn, _ := json.Marshal(inputObj)
 			stepTimeout := ck.TimeoutSeconds + 30

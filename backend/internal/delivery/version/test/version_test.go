@@ -259,7 +259,7 @@ func TestD4ManifestRejectsLaterTierDependencyAndCycle(t *testing.T) {
 			"formatVersion": 2,
 			"product": "d4-erp",
 			"version": "1.0.0",
-			"artifactory": [{"id":"a1","type":"file","name":"pkg.tgz","service":"s1","version":"1.0.0","path":"/pkg.tgz","checksum_sha256":"` + sha + `"}],
+			"artifactory": [{"id":"a1","type":"file","name":"pkg.tgz","service_name":"s1","version":"1.0.0","path":"/pkg.tgz","checksum_sha256":"` + sha + `"}],
 			"services": ` + servicesJSON + `
 		}`)
 	}
@@ -310,7 +310,7 @@ func TestB03ScriptActionValidationAndSelection(t *testing.T) {
 		"formatVersion": 2,
 		"product": "b03-dup",
 		"version": "1.0.0",
-		"artifactory": [{"id":"a1","type":"file","name":"pkg.tgz","service":"auth-svc","version":"1.0.0","path":"/pkg.tgz","checksum_sha256":"` + sha + `"}],
+		"artifactory": [{"id":"a1","type":"file","name":"pkg.tgz","service_name":"auth-svc","version":"1.0.0","path":"/pkg.tgz","checksum_sha256":"` + sha + `"}],
 		"services": [{"name":"auth-svc","tier":"M2","deployMode":"release","artifactRefs":["a1"]}],
 		"scripts": [
 			{"name":"auth-install-1","service":"auth-svc","action":"install","type":"shell","path":"/s1.sh","sha256":"` + sha + `"},

@@ -440,12 +440,12 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 				}
 				cfg = resolved
 			}
+			if !st.checkSQLShape(cfg, e) {
+				continue
+			}
 			raw, err = json.Marshal(cfg)
 			if err != nil {
 				return nil, err
-			}
-			if (st.flat || !legacyDatabaseStep(raw)) && !st.checkSQLShape(cfg, e) {
-				continue
 			}
 			a.checkStep(fields, member, i, typ, raw)
 			if c.sourceVersionID != "" {

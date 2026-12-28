@@ -216,7 +216,7 @@ func (s *Service) rollbackChain(ctx context.Context, live site.LiveInventoryEntr
 			return nil, errors.New("回退历史循环或 SQL 版本重复")
 		}
 		conn, ok := version.ResolveServiceConnection(cur.pv, cur.svc)
-		if cur.svc.Connection != "" && (!ok || conn.Name != cur.svc.Connection) {
+		if !ok {
 			return nil, fmt.Errorf("版本 %s 缺少数据库连接声明", cur.pv.Version)
 		}
 		if len(chain) > 0 && chain[0].Connection != conn {
@@ -276,8 +276,7 @@ func rollbackStepInput(proj Project, it PlanItem, chain []SQLRollbackStep, snaps
 		"envId": proj.EnvID, "serviceName": it.ServiceName, "versionId": first.VersionID, "sqlFile": first.SQLFile,
 		"sqlVersion": last.SQLVersion, "isRollback": true, "rollbackFromSqlVersion": first.RollbackFromSQLVersion,
 		"timeoutSeconds": rollbackTimeout(chain), "paramSnapshotId": snapshotID, "rollbackChain": chain,
-		"connectionRef":      first.Connection.RegisteredName(),
-		"connectionUrlParam": first.Connection.URLParam, "connectionUserParam": first.Connection.UserParam, "connectionPasswordParam": first.Connection.PasswordParam,
+		"connection": first.Connection,
 	}
 }
 

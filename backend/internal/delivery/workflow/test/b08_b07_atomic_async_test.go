@@ -145,6 +145,7 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 	sqlBody := "SELECT pg_sleep(30);\n"
 	rel := writeManifestFixture(t, h.KitRoot, "b07/1.0.0", map[string]any{
 		"formatVersion": 2,
+		"connections":   sqlFixtureConnections(),
 		"product":       "b07-prod",
 		"name":          "异步执行测试产品",
 		"version":       "1.0.0",

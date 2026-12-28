@@ -181,9 +181,7 @@ func (a *stepAvailability) checkStep(fields *httpx.FieldErrors, member, index in
 			fields.Add(path+".type", label+" 的步骤类型已停用或不支持部署，请替换为步骤库中的可用类型")
 		}
 	case typ == "sqlTool":
-		if !legacyDatabaseStep(input) {
-			checkDatabaseStep(fields, path+".config", label, input, a.databases)
-		}
+		checkDatabaseStep(fields, path+".config", label, input, a.databases)
 	case !d.Available:
 		fields.Add(path+".type", fmt.Sprintf("%s（%s）%s，请前往 %s 配置", label, d.DisplayName, d.UnavailableReason, d.FixPath))
 	}

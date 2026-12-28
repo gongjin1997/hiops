@@ -19,7 +19,6 @@ type CheckDefinition struct {
 	VersionID, Version string
 	Checks             []CheckSpec
 	Connection         ConnectionSpec
-	Declared           bool
 }
 
 var ErrCheckSource = errors.New("无法确认调测所需的版本或服务检查配置")
@@ -51,7 +50,8 @@ func LockVerificationChecks(ctx context.Context, tx *sql.Tx, product string, ref
  AND (id=ANY($2::text[]) OR version=ANY($5::text[])) ORDER BY id FOR SHARE
 
 )
-SELECT q.ord,v.id,v.version,v.connections,s.checks,coalesce(s.connection_name,'')
+SELECT q.ord,v.id,v.version,CASE WHEN coalesce(s.connection_name,'')<>'' OR coalesce(s.sql_file,'')<>'' THEN v.connections END,
+ s.checks,coalesce(s.connection_name,'')
  FROM unnest($2::text[],$3::text[],$4::text[]) WITH ORDINALITY AS q(id,label,svc,ord)
  JOIN available v ON ((q.id<>'' AND v.id=q.id AND (q.label='' OR v.version=q.label))
                        OR (q.id='' AND v.version=q.label))
@@ -70,11 +70,20 @@ SELECT q.ord,v.id,v.version,v.connections,s.checks,coalesce(s.connection_name,''
 		if err := rows.Scan(&pos, &def.VersionID, &def.Version, &connections, &checks, &svc.Connection); err != nil {
 			return nil, err
 		}
-		var pv ProductVersion
-		if json.Unmarshal(checks, &def.Checks) != nil || def.Checks == nil || json.Unmarshal(connections, &pv.Connections) != nil {
+		if json.Unmarshal(checks, &def.Checks) != nil || def.Checks == nil {
 			return nil, ErrCheckSource
 		}
-		def.Connection, def.Declared = ResolveServiceConnection(pv, svc)
+		if len(connections) > 0 {
+			var pv ProductVersion
+			if json.Unmarshal(connections, &pv.Connections) != nil {
+				return nil, ErrCheckSource
+			}
+			conn, ok := ResolveServiceConnection(pv, svc)
+			if !ok {
+				return nil, ErrCheckSource
+			}
+			def.Connection = conn
+		}
 		defs[refs[pos-1]] = def
 	}
 	if err := rows.Err(); err != nil {

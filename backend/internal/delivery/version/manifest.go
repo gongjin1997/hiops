@@ -1,6 +1,7 @@
 package version
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -184,32 +185,23 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	if len(raw) == 0 || len(raw) > 8<<20 {
 		return ManifestV2{}, "", false, httpx.Rejection("清单文件为空或超出 8 MiB 上限")
 	}
-	// Reject legacy original vendor 3-level manifest keys immediately (方案 5.8).
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &top); err != nil {
-		return ManifestV2{}, "", false, fmt.Errorf("不支持的清单格式: %w", err)
-	}
-	for _, forbidden := range []string{"KittingID", "Product", "Artifacts"} {
-		if _, exists := top[forbidden]; exists {
-			return ManifestV2{}, "", false, httpx.Rejection("不支持的清单格式")
-		}
-	}
-	if rawType, ok := top["Type"]; ok {
-		var t string
-		if json.Unmarshal(rawType, &t) == nil {
-			switch strings.TrimSpace(t) {
-			case "Solution", "Product", "Service-Product":
-				return ManifestV2{}, "", false, httpx.Rejection("不支持的清单格式")
-			}
-		}
-	}
-
 	var m ManifestV2
-	if err := json.Unmarshal(raw, &m); err != nil {
+	if err := httpx.StrictJSON(bytes.NewReader(raw), &m); err != nil {
 		return ManifestV2{}, "", false, fmt.Errorf("解析清单第 2 版失败: %w", err)
 	}
 	if m.FormatVersion != 2 {
 		return ManifestV2{}, "", false, httpx.Rejection("清单 formatVersion 必须为 2")
+	}
+	// Check the original values before applying defaults or normalizing fields.
+	if requireSig && m.Signature == "" {
+		return ManifestV2{}, "", false, httpx.Rejection("当前策略要求产品版本清单必须带有效签名")
+	}
+	if requireSig && len(pubKey) != ed25519.PublicKeySize {
+		return ManifestV2{}, "", false, httpx.Rejection("未配置用于验签的 Ed25519 公钥")
+	}
+	signedVerified := m.Signature != "" && len(pubKey) == ed25519.PublicKeySize
+	if signedVerified && !VerifyManifestSignature(m, pubKey) {
+		return ManifestV2{}, "", false, httpx.Rejection("产品版本清单签名校验失败（清单可能已被篡改）")
 	}
 	m.Product = strings.TrimSpace(m.Product)
 	m.Version = strings.TrimSpace(m.Version)
@@ -253,7 +245,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	}
 
 	// B15: Validate manifest-declared connections (unique names, valid type & urlParam).
-	connByName := make(map[string]ConnectionSpec, len(m.Connections))
+	connByName := make(map[string]bool, len(m.Connections))
 	for i := range m.Connections {
 		c := &m.Connections[i]
 		c.Name = strings.TrimSpace(c.Name)
@@ -267,7 +259,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if c.Name == "" {
 			return ManifestV2{}, "", false, fmt.Errorf("connections[%d] 缺少连接名称 name", i)
 		}
-		if _, dup := connByName[c.Name]; dup {
+		if connByName[c.Name] {
 			return ManifestV2{}, "", false, fmt.Errorf("connections 存在重复连接名称: %s", c.Name)
 		}
 		if c.Type != "postgres" {
@@ -276,7 +268,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if c.URLParam == "" && (!dbconn.ValidName(c.Name) || c.UserParam != "" || c.PasswordParam != "") {
 			return ManifestV2{}, "", false, fmt.Errorf("连接 %s 请使用有效登记名称，或同时声明 urlParam 参数名", c.Name)
 		}
-		connByName[c.Name] = *c
+		connByName[c.Name] = true
 	}
 
 	// Validate services and DAG dependencies (Decision D4).
@@ -297,17 +289,11 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 			return ManifestV2{}, "", false, fmt.Errorf("服务名重复: %s", s.Name)
 		}
 		svcNames[s.Name] = true
-		if s.SQLFile != "" && s.Connection == "" && len(m.Connections) > 1 {
-			for _, conn := range m.Connections {
-				if conn.RegisteredName() != "" {
-					return ManifestV2{}, "", false, fmt.Errorf("服务 %s 需指定已声明的数据库连接名称", s.Name)
-				}
-			}
+		if s.Connection != "" && !connByName[s.Connection] {
+			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 引用了未在 connections 中声明的连接 %q", s.Name, s.Connection)
 		}
-		if s.Connection != "" {
-			if _, ok := connByName[s.Connection]; !ok {
-				return ManifestV2{}, "", false, fmt.Errorf("服务 %s 引用了未在 connections 中声明的连接 %q", s.Name, s.Connection)
-			}
+		if strings.TrimSpace(s.SQLFile) != "" && s.Connection == "" && len(m.Connections) != 1 {
+			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 需指定已声明的数据库连接名称", s.Name)
 		}
 		if s.Tier == "" {
 			s.Tier = "M3"
@@ -415,27 +401,6 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		return ManifestV2{}, "", false, errors.New(strings.Join(undeployable, "；"))
 	}
 
-	// Optional Ed25519 signature check (Decision D3: not mandatory by default).
-	// Unmarshal a clean copy from raw so field normalization (e.g. default script action/tier)
-	// never alters the signed canonical manifest bytes.
-	signedVerified := false
-	if m.Signature != "" || requireSig {
-		if m.Signature == "" {
-			return ManifestV2{}, "", false, httpx.Rejection("当前策略要求产品版本清单必须带有效签名")
-		}
-		if len(pubKey) != ed25519.PublicKeySize {
-			if requireSig {
-				return ManifestV2{}, "", false, httpx.Rejection("未配置用于验签的 Ed25519 公钥")
-			}
-		} else {
-			var rawM ManifestV2
-			if err := json.Unmarshal(raw, &rawM); err != nil || !VerifyManifestSignature(rawM, pubKey) {
-				return ManifestV2{}, "", false, httpx.Rejection("产品版本清单签名校验失败（清单可能已被篡改）")
-			}
-			signedVerified = true
-		}
-	}
-
 	sum := sha256.Sum256(raw)
 	return m, hex.EncodeToString(sum[:]), signedVerified, nil
 }
@@ -522,28 +487,19 @@ func (c ConnectionSpec) RegisteredName() string {
 	return c.Name
 }
 
-// ResolveServiceConnection returns the manifest-declared ConnectionSpec for svc.
-// When the manifest declares connections and svc names one (or there is a single postgres connection),
-// declared is true. Otherwise it returns the legacy DB_JDBC_URL / DB_USERNAME / DB_PASSWORD fallback with declared=false (B15).
+// A single declared connection can be implicit. Never substitute another
+// target for an explicit name, even if the manifest has only one entry.
 func ResolveServiceConnection(pv ProductVersion, svc ServiceSpec) (ConnectionSpec, bool) {
-	connName := strings.TrimSpace(svc.Connection)
-	if connName != "" {
-		for _, c := range pv.Connections {
-			if strings.TrimSpace(c.Name) == connName {
-				return c, true
-			}
-		}
-	}
-	if len(pv.Connections) == 1 {
+	name := strings.TrimSpace(svc.Connection)
+	if name == "" && len(pv.Connections) == 1 {
 		return pv.Connections[0], true
 	}
-	return ConnectionSpec{
-		Name:          "default",
-		Type:          "postgres",
-		URLParam:      "DB_JDBC_URL",
-		UserParam:     "DB_USERNAME",
-		PasswordParam: "DB_PASSWORD",
-	}, false
+	for _, c := range pv.Connections {
+		if c.Name == name && name != "" {
+			return c, true
+		}
+	}
+	return ConnectionSpec{}, false
 }
 
 // VerifyManifestSignature verifies the Ed25519 signature over canonical ManifestV2 JSON.

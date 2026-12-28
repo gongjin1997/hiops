@@ -72,7 +72,6 @@ func TestPrecheckDatabaseDefaultsPostgres(t *testing.T) {
 	if _, err := h.Server.SiteService().SaveSitePlan(ctx, h.EnvID, site.SavePlanRequest{
 		Product: "checkout", VersionID: "defaults", Parameters: []site.ParamValueInput{
 			{Scope: "environment", Key: "PASS", Value: password, Sensitive: true},
-			{Scope: "environment", Key: "DB_PASSWORD", Value: password, Sensitive: true},
 		},
 	}, "operator", "operator", "user"); err != nil {
 		t.Fatal(err)
@@ -91,14 +90,21 @@ func TestPrecheckDatabaseDefaultsPostgres(t *testing.T) {
 	run("")
 	exec(`UPDATE delivery_site_param_values SET service_name='writer',value_text='invalid-location' WHERE id='override'`)
 	run("writer")
-	// Old manifests use DB_* keys. An absent service override can inherit
-	// the environment, while an explicit invalid override must still fail.
+	// An incomplete stored declaration never falls back to similarly named parameters.
 	exec(`UPDATE delivery_product_versions SET connections='[]' WHERE id='defaults';
  UPDATE delivery_version_services SET connection_name='' WHERE version_id='defaults';
- UPDATE delivery_site_param_values SET param_key=CASE param_key
- WHEN 'LOCATION' THEN 'DB_JDBC_URL' WHEN 'LOGIN' THEN 'DB_USERNAME' END
- WHERE product='checkout' AND param_key IN ('LOCATION','LOGIN')`)
-	run("writer")
-	exec(`DELETE FROM delivery_site_param_values WHERE id='override'`)
-	run("")
+ UPDATE delivery_site_param_values SET param_key='DB_JDBC_URL' WHERE product='checkout' AND param_key='LOCATION'`)
+	r, err := h.Server.SiteService().RunProjectPrecheck(ctx, h.EnvID, "defaults", "", "operator", "operator", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked := 0
+	for _, item := range r.Items {
+		if item.Category == "connectivity_db" && item.Status == site.PrecheckFailed && strings.Contains(item.Message, "交付清单") {
+			blocked++
+		}
+	}
+	if r.GateSatisfied || blocked != 2 {
+		t.Fatal("undeclared databases must block both services")
+	}
 }

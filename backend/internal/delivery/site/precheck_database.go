@@ -19,25 +19,30 @@ type databaseTarget struct {
 	url, user, password string
 }
 
-// Use the same precedence as sqlTool. An explicit service key, even a
-// blank one, shadows the environment after applying defaults in each scope.
-func connectionTarget(params map[string]string, service string, conn version.ConnectionSpec) databaseTarget {
+// DatabaseParams resolves the three declared keys directly, with the same
+// service and version precedence as ParamsForService, including blank values.
+func DatabaseParams(params map[string]string, versionID, service string, conn version.ConnectionSpec) (url, user, password string) {
+	prefix := versionPrefix(versionID)
 	get := func(key string) string {
 		if key == "" {
 			return ""
 		}
 		if service != "" {
-			if v, ok := params[paramLookupKey("service", service, key)]; ok {
+			local := paramLookupKey("service", service, key)
+			if v, ok := params[prefix+local]; ok {
+				return v
+			}
+			if v, ok := params[local]; ok {
 				return v
 			}
 		}
-		return params[paramLookupKey("environment", "", key)]
+		env := paramLookupKey("environment", "", key)
+		if v, ok := params[prefix+env]; ok {
+			return v
+		}
+		return params[env]
 	}
-	return databaseTarget{
-		url:      strings.TrimSpace(get(conn.URLParam)),
-		user:     strings.TrimSpace(get(conn.UserParam)),
-		password: get(conn.PasswordParam),
-	}
+	return strings.TrimSpace(get(conn.URLParam)), strings.TrimSpace(get(conn.UserParam)), get(conn.PasswordParam)
 }
 
 // Resolve each service as a unit. One connection name can describe several
@@ -46,8 +51,6 @@ func connectionTarget(params map[string]string, service string, conn version.Con
 func (in *precheckInputs) checkDatabases(ctx context.Context, pv version.ProductVersion, addItem func(category, host, svc, name, status, message string, details any)) {
 	params := in.plan.params
 	services := make(map[string][]string)
-	var fallback version.ConnectionSpec
-	var legacy []string
 	for _, svc := range in.services {
 		if svc.Connection == "" && strings.TrimSpace(svc.SQLFile) == "" {
 			continue
@@ -55,13 +58,13 @@ func (in *precheckInputs) checkDatabases(ctx context.Context, pv version.Product
 		if conn, declared := version.ResolveServiceConnection(pv, svc); declared {
 			services[conn.Name] = append(services[conn.Name], svc.Name)
 		} else {
-			fallback = conn
-			legacy = append(legacy, svc.Name)
+			addItem("connectivity_db", "", svc.Name, "数据库连接声明检查", PrecheckFailed, "请在交付清单中指定服务使用的数据库连接", nil)
 		}
 	}
 	probed := make(map[databaseTarget]bool)
 	check := func(conn version.ConnectionSpec, service string) {
-		target := connectionTarget(params, service, conn)
+		var target databaseTarget
+		target.url, target.user, target.password = DatabaseParams(params, "", service, conn)
 		label := fmt.Sprintf("数据库连接检查（%s）", conn.Name)
 		details := map[string]any{"connection": conn.Name}
 		if target.url == "" {
@@ -103,17 +106,7 @@ func (in *precheckInputs) checkDatabases(ctx context.Context, pv version.Product
 			check(conn, service)
 		}
 	}
-	if len(legacy) > 0 {
-		addItem("connectivity_db", "", "", "数据库连接声明检查", PrecheckWarning, "服务未指定数据库连接，使用兼容参数", nil)
-	} else if len(pv.Connections) == 0 {
-		fallback, _ = version.ResolveServiceConnection(pv, version.ServiceSpec{})
-		if connectionTarget(params, "", fallback).url != "" {
-			legacy = []string{""}
-		}
-	}
-	for _, service := range legacy {
-		check(fallback, service)
-	}
+
 }
 
 type precheckDialer struct{ ctx context.Context }

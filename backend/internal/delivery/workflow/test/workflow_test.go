@@ -1330,7 +1330,7 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 			t.Fatal(err)
 		}
 		sha := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-		raw := fmt.Sprintf(`{"formatVersion":2,"product":"d4-http","version":"1.0.0","artifactory":[{"id":"a1","type":"file","name":"pkg.tgz","service":"s1","version":"1.0.0","path":"/pkg.tgz","checksum_sha256":%q}],"services":%s}`, sha, servicesJSON)
+		raw := fmt.Sprintf(`{"formatVersion":2,"product":"d4-http","version":"1.0.0","artifactory":[{"id":"a1","type":"file","name":"pkg.tgz","service_name":"s1","version":"1.0.0","path":"/pkg.tgz","checksum_sha256":%q}],"services":%s}`, sha, servicesJSON)
 		if err := os.WriteFile(filepath.Join(dir, "manifest-v2.json"), []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}

@@ -625,10 +625,14 @@ func TestVersionRegistrationManifestPostgres(t *testing.T) {
 	for _, sc := range manifest["scripts"].([]any) {
 		sc.(map[string]any)["executeUser"] = "private-marker"
 	}
-	b, err = json.Marshal(manifest)
+	invalid, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(file, invalid, 0600); err != nil {
+		t.Fatal(err)
+	}
+	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "", ""), 422, nil)
 	if err := os.WriteFile(file, b, 0600); err != nil {
 		t.Fatal(err)
 	}

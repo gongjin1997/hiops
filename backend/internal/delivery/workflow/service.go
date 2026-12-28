@@ -941,7 +941,6 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 		}, nil
 	}
 	if it.TargetKind == "database" || svcSpec.SQLFile != "" {
-		conn, _ := version.ResolveServiceConnection(pv, svcSpec)
 		timeoutSec := svcSpec.DeployTimeoutSeconds
 		if timeoutSec <= 0 {
 			timeoutSec = 300
@@ -952,22 +951,23 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			}
 			return "sqlTool", rollbackStepInput(proj, it, chain, paramSnapshotID), nil
 		}
+		conn, ok := version.ResolveServiceConnection(pv, svcSpec)
+		if !ok {
+			return "", nil, fmt.Errorf("服务 %s 缺少数据库连接声明", it.ServiceName)
+		}
 		sqlVer := svcSpec.SQLVersion
 		if sqlVer == "" {
 			sqlVer = it.ToVersion
 		}
 		return "sqlTool", map[string]any{
-			"envId":                   proj.EnvID,
-			"serviceName":             it.ServiceName,
-			"versionId":               pv.ID,
-			"sqlFile":                 svcSpec.SQLFile,
-			"sqlVersion":              sqlVer,
-			"timeoutSeconds":          timeoutSec,
-			"paramSnapshotId":         paramSnapshotID,
-			"connectionRef":           conn.RegisteredName(),
-			"connectionUrlParam":      conn.URLParam,
-			"connectionUserParam":     conn.UserParam,
-			"connectionPasswordParam": conn.PasswordParam,
+			"envId":           proj.EnvID,
+			"serviceName":     it.ServiceName,
+			"versionId":       pv.ID,
+			"sqlFile":         svcSpec.SQLFile,
+			"sqlVersion":      sqlVer,
+			"timeoutSeconds":  timeoutSec,
+			"paramSnapshotId": paramSnapshotID,
+			"connection":      conn,
 		}, nil
 	}
 	// B03: Select action-specific script from product version (install/upgrade/rollback/uninstall with fallback).

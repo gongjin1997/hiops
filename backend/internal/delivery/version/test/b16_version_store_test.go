@@ -82,6 +82,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 
 	relV1 := writeB16Fixture(t, h.KitRoot, "b16/1.0.0", map[string]any{
 		"formatVersion": 2,
+		"connections":   []version.ConnectionSpec{{Name: "store"}},
 		"product":       "b16-prod",
 		"name":          "原子引入测试产品",
 		"version":       "1.0.0",
@@ -246,6 +247,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 	// 4. Missing SQL file path fails import!
 	relBadSQL := writeB16Fixture(t, h.KitRoot, "b16/bad-sql", map[string]any{
 		"formatVersion": 2,
+		"connections":   []version.ConnectionSpec{{Name: "store"}},
 		"product":       "b16-badsql",
 		"name":          "缺失SQL测试",
 		"version":       "1.0.0",
