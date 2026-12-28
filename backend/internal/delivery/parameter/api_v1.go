@@ -324,9 +324,9 @@ func (a API) parameterByID(kind, label string) http.HandlerFunc {
 		if reveal {
 			stmt = "SELECT " + columns + from
 		}
-		var p parameterEdit
+		var p ServiceParamInput
 		var sensitive bool
-		err := db.QueryRowContext(r.Context(), stmt, id, kind, project).Scan(&p.appID, &p.mapping, &p.key, &p.value, &sensitive)
+		err := db.QueryRowContext(r.Context(), stmt, id, kind, project).Scan(&p.AppID, &p.Mapping, &p.Key, &p.Value, &sensitive)
 		if errors.Is(err, sql.ErrNoRows) {
 			httpx.Fail(w, http.StatusNotFound, label+"不存在")
 			return
@@ -335,20 +335,20 @@ func (a API) parameterByID(kind, label string) http.HandlerFunc {
 			httpx.InternalError(w, err)
 			return
 		}
-		sensitive = sensitive || recordformat.Protected(p.value)
+		sensitive = sensitive || recordformat.Protected(p.Value)
 		if reveal {
-			plain, err := a.openValue(SecretOwner(kind, p.appID, p.mapping, p.key), p.value, sensitive)
+			plain, err := a.openValue(SecretOwner(kind, p.AppID, p.Mapping, p.Key), p.Value, sensitive)
 			if err != nil {
 				httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "无法读取"+label+"明文"))
 				return
 			}
-			a.recordEvent(r.Context(), project, actor, "delivery.param.reveal", p.owner(), map[string]any{"category": kind, "id": id, "reason": strings.TrimSpace(req.Reason)})
-			httpx.WriteJSON(w, http.StatusOK, RevealParamResponse{ID: id, Key: p.key, Value: plain})
+			a.recordEvent(r.Context(), project, actor, "delivery.param.reveal", parameterOwner(p.AppID, p.Mapping, p.Key), map[string]any{"category": kind, "id": id, "reason": strings.TrimSpace(req.Reason)})
+			httpx.WriteJSON(w, http.StatusOK, RevealParamResponse{ID: id, Key: p.Key, Value: plain})
 			return
 		}
-		a.recordEvent(r.Context(), project, actor, "delivery.param."+kind+".delete", p.owner(), map[string]any{"id": id}, ParamHistoryItem{
-			Category: kind, Scope: p.appID, ServiceName: p.mapping, ParamKey: p.key,
-			Action: "delete", OldValue: p.value, Sensitive: sensitive,
+		a.recordEvent(r.Context(), project, actor, "delivery.param."+kind+".delete", parameterOwner(p.AppID, p.Mapping, p.Key), map[string]any{"id": id}, ParamHistoryItem{
+			Category: kind, Scope: p.AppID, ServiceName: p.Mapping, ParamKey: p.Key,
+			Action: "delete", OldValue: p.Value, Sensitive: sensitive,
 		})
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 	}

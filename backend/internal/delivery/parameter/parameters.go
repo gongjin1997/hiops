@@ -1,6 +1,7 @@
 package parameter
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -27,12 +28,9 @@ func SecretOwner(scope, appID, service, key string) string {
 	return "delivery-parameter/" + scope + "/" + service + "/" + key
 }
 
-// owner identifies one parameter within a batch and in its audit log.
-func (p parameterEdit) owner() string {
-	if p.mapping != "" {
-		return p.mapping + "/" + p.key
-	}
-	return p.appID + "/" + p.key
+// parameterOwner identifies a parameter in a batch and in its audit log.
+func parameterOwner(appID, service, key string) string {
+	return cmp.Or(service, appID) + "/" + key
 }
 
 type parameterRow struct {
@@ -44,7 +42,7 @@ type parameterRow struct {
 	Sensitive   bool   `json:"sensitive"`
 	Description string `json:"description"`
 	oldDisplay  string
-	action      string
+	Action      string `json:"action"`
 	updatedAt   time.Time
 }
 
@@ -57,7 +55,7 @@ func (p parameterRow) display() string {
 
 // Read the exact import identities and (for an edit by ID) its former row.
 // Serialize edits within this environment, including inserts that have no row to lock.
-func existingParameters(ctx context.Context, tx *sql.Tx, kind, target string, edits []parameterEdit) ([]parameterRow, error) {
+func existingParameters(ctx context.Context, tx *sql.Tx, kind, target string, edits []ServiceParamInput) ([]parameterRow, error) {
 	if _, err := tx.ExecContext(ctx, `LOCK TABLE delivery_parameters IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 		return nil, err
 	}
@@ -67,10 +65,7 @@ func existingParameters(ctx context.Context, tx *sql.Tx, kind, target string, ed
 		column = "mapping"
 	}
 	for i, p := range edits {
-		owners[i], keys[i] = p.appID, p.key
-		if kind == scopeService {
-			owners[i] = p.mapping
-		}
+		owners[i], keys[i] = cmp.Or(p.Mapping, p.AppID), p.Key
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id,appid,mapping,key_name,key_value,sensitive
 FROM delivery_parameters WHERE parameter_type=$1
@@ -91,7 +86,7 @@ FROM delivery_parameters WHERE parameter_type=$1
 	return found, rows.Err()
 }
 
-func (a API) writeParametersTx(ctx context.Context, tx *sql.Tx, kind, target string, edits []parameterEdit, batch bool, actor string) ([]parameterRow, error) {
+func (a API) writeParametersTx(ctx context.Context, tx *sql.Tx, kind, target string, edits []ServiceParamInput, batch bool, actor string) ([]parameterRow, error) {
 	found, err := existingParameters(ctx, tx, kind, target, edits)
 	if err != nil {
 		return nil, err
@@ -103,8 +98,7 @@ func (a API) writeParametersTx(ctx context.Context, tx *sql.Tx, kind, target str
 			current = row
 			continue
 		}
-		binding := parameterEdit{appID: row.AppID, mapping: row.Mapping, key: row.Key}
-		byOwner[binding.owner()] = row
+		byOwner[parameterOwner(row.AppID, row.Mapping, row.Key)] = row
 	}
 	if target != "" && current.ID == "" {
 		return nil, sql.ErrNoRows
@@ -114,8 +108,7 @@ func (a API) writeParametersTx(ctx context.Context, tx *sql.Tx, kind, target str
 	changes := make([]parameterRow, 0, len(edits))
 	var fe httpx.FieldErrors
 	for i, p := range edits {
-		owner := p.owner()
-		prior := byOwner[owner]
+		prior := byOwner[parameterOwner(p.AppID, p.Mapping, p.Key)]
 		add := func(field, message string) { fe.Add(editField(batch, i, field), message) }
 		if target != "" && prior.ID != "" {
 			add("key", "同一范围内已有同名参数，请核对后再保存")
@@ -124,38 +117,38 @@ func (a API) writeParametersTx(ctx context.Context, tx *sql.Tx, kind, target str
 		if target != "" {
 			prior = current
 		}
-		sensitive := p.sensitive != nil && *p.sensitive
-		if target == "" && prior.ID != "" && prior.AppID != p.appID {
+		sensitive := p.Sensitive != nil && *p.Sensitive
+		if target == "" && prior.ID != "" && prior.AppID != p.AppID {
 			add("appid", "已有参数的适用范围不同，请在原参数上修改")
 			continue
 		}
 		if prior.Sensitive && !sensitive {
-			if target == "" || p.sensitive == nil {
+			if target == "" || p.Sensitive == nil {
 				add("sensitive", "已有参数已加密，请启用加密保存")
 				continue
 			}
-			if p.value == "" {
+			if p.Value == "" {
 				add("value", "取消加密保存时，请重新填写参数值")
 				continue
 			}
 		}
-		moved := prior.AppID != p.appID || prior.Mapping != p.mapping || prior.Key != p.key
-		if prior.Sensitive && prior.Value != "" && moved && p.value == "" {
+		moved := prior.AppID != p.AppID || prior.Mapping != p.Mapping || prior.Key != p.Key
+		if prior.Sensitive && prior.Value != "" && moved && p.Value == "" {
 			add("value", "更改加密参数的范围、所属服务或参数名时，请重新填写参数值")
 			continue
 		}
-		row := parameterRow{ID: prior.ID, AppID: p.appID, Mapping: p.mapping, Key: p.key, Value: p.value, Sensitive: sensitive, Description: p.description, oldDisplay: prior.display(), action: "update", updatedAt: now}
+		row := parameterRow{ID: prior.ID, AppID: p.AppID, Mapping: p.Mapping, Key: p.Key, Value: p.Value, Sensitive: sensitive, Description: p.Description, oldDisplay: prior.display(), Action: "update", updatedAt: now}
 		if row.ID == "" {
-			row.action = "create"
+			row.Action = "create"
 			row.ID = store.UID()
 		}
 		if sensitive {
 			// Preserve a blank edit, sealing an existing ordinary value on promotion.
-			if p.value == "" {
+			if p.Value == "" {
 				row.Value = prior.Value
 			}
-			if row.Value != "" && !(p.value == "" && prior.Sensitive) {
-				row.Value, err = a.sealValue(SecretOwner(kind, p.appID, p.mapping, p.key), row.Value)
+			if row.Value != "" && !(p.Value == "" && prior.Sensitive) {
+				row.Value, err = a.sealValue(SecretOwner(kind, p.AppID, p.Mapping, p.Key), row.Value)
 				if err != nil {
 					add("value", "无法加密参数，请检查凭据密钥")
 					continue
@@ -173,49 +166,31 @@ func (a API) writeParametersTx(ctx context.Context, tx *sql.Tx, kind, target str
 	return changes, nil
 }
 
-const parameterSource = `jsonb_to_recordset($1::jsonb) AS p(
- id text,appid text,mapping text,key_name text,key_value text,sensitive boolean,description text)`
-
-// Insert and update separately. A suppressed write or missing target rolls
-// back the batch instead of reporting rows that the database did not accept.
+// Match the operation decided under the lock. A missing update target or
+// a skipped write must roll back the entire batch.
 func storeParameters(ctx context.Context, tx *sql.Tx, kind, actor string, now time.Time, changes []parameterRow) error {
-	var updates, creates []parameterRow
-	for _, p := range changes {
-		if p.action == "create" {
-			creates = append(creates, p)
-		} else {
-			updates = append(updates, p)
-		}
-	}
-	write := func(query string, rows []parameterRow) error {
-		if len(rows) == 0 {
-			return nil
-		}
-		data, err := json.Marshal(rows)
-		if err != nil {
-			return err
-		}
-		result, err := tx.ExecContext(ctx, query, string(data), kind, actor, now)
-		if err != nil {
-			return err
-		}
-		n, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n != int64(len(rows)) {
-			return errors.New("参数写入条数与请求不符")
-		}
-		return nil
-	}
-	if err := write(`UPDATE delivery_parameters AS t SET
- key_name=p.key_name,key_value=p.key_value,appid=p.appid,mapping=p.mapping,sensitive=p.sensitive,
- updated_by=$3,updated_at=$4,description=p.description
- FROM `+parameterSource+`
- WHERE t.id=p.id AND t.parameter_type=$2`, updates); err != nil {
+	data, err := json.Marshal(changes)
+	if err != nil {
 		return err
 	}
-	return write(`INSERT INTO delivery_parameters(
- id,key_name,key_value,parameter_type,appid,mapping,sensitive,updated_by,updated_at,description)
- SELECT p.id,p.key_name,p.key_value,$2,p.appid,p.mapping,p.sensitive,$3,$4,p.description FROM `+parameterSource, creates)
+	var n int
+	err = tx.QueryRowContext(ctx, `WITH input AS (
+ SELECT * FROM jsonb_to_recordset($1::jsonb) AS src(
+   id text,appid text,mapping text,key_name text,key_value text,sensitive boolean,description text,action text)
+), updated AS (
+ UPDATE delivery_parameters t SET key_name=p.key_name,key_value=p.key_value,appid=p.appid,
+   mapping=p.mapping,sensitive=p.sensitive,updated_by=$3,updated_at=$4,description=p.description
+ FROM input p WHERE t.id=p.id AND t.parameter_type=$2 AND p.action='update' RETURNING 1
+), created AS (
+ INSERT INTO delivery_parameters(id,key_name,key_value,parameter_type,appid,mapping,sensitive,updated_by,updated_at,description)
+ SELECT id,key_name,key_value,$2,appid,mapping,sensitive,$3,$4,description FROM input WHERE action='create' RETURNING 1
+)
+SELECT (SELECT count(*) FROM updated) + (SELECT count(*) FROM created)`, string(data), kind, actor, now).Scan(&n)
+	if err != nil {
+		return err
+	}
+	if n != len(changes) {
+		return errors.New("参数写入条数与请求不符")
+	}
+	return nil
 }
