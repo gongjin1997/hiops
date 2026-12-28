@@ -48,19 +48,19 @@ func (s *Service) claimSignedScriptRegistryKey(w http.ResponseWriter, r *http.Re
 func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Request) {
 	tx, a, e := s.BasicAgentTx(r)
 	if e != nil {
-		httpx.RespondReleaseError(w, e)
+		httpx.AgentPollError(w, r, e)
 		return
 	}
 	// Release FOR SHARE on nodes before EnsureNodeScriptSigningKey may acquire FOR UPDATE on nodes.
 	tx.Rollback()
 	keyState, err := EnsureNodeScriptSigningKey(r.Context(), s.controlDB(), s.CredentialKey, a.project, a.id)
 	if err != nil {
-		httpx.RespondReleaseError(w, err)
+		httpx.AgentPollError(w, r, err)
 		return
 	}
 	tx, a, e = s.BasicAgentTx(r)
 	if e != nil {
-		httpx.RespondReleaseError(w, e)
+		httpx.AgentPollError(w, r, e)
 		return
 	}
 	defer tx.Rollback()
@@ -70,7 +70,7 @@ func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Reque
 	}
 	bundle, err := BuildSignedScriptRegistryTx(r.Context(), tx, a.project, a.id, keyState.Key, keyState.KeyVersion)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	writeScriptRegistry(w, r, &bundle, keyState.PendingDelivery)
@@ -156,7 +156,7 @@ func (s *Service) BasicAgentTx(r *http.Request) (*sql.Tx, BasicNodeIdentity, err
 func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	tx, a, e := s.BasicAgentTx(r)
 	if e != nil {
-		httpx.RespondReleaseError(w, e)
+		httpx.AgentPollError(w, r, e)
 		return
 	}
 	defer tx.Rollback()
@@ -181,7 +181,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e != nil {
-		httpx.RespondReleaseError(w, e)
+		httpx.AgentPollError(w, r, e)
 		return
 	}
 	var work agentproto.OperationWork

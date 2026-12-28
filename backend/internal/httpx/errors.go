@@ -325,8 +325,8 @@ func InternalError(w http.ResponseWriter, err error) {
 	writeInternalError(w, ErrCodeInternal, err)
 }
 
-// QueryCanceled 只识别断开请求引起的查询中止。仍在等待、超时或其他数据库故障都要报错。
-func QueryCanceled(r *http.Request, err error) bool {
+// queryCanceled 只识别断开请求引起的查询中止。仍在等待、超时或其他数据库故障都要报错。
+func queryCanceled(r *http.Request, err error) bool {
 	if r.Context().Err() != context.Canceled {
 		return false
 	}
@@ -335,8 +335,15 @@ func QueryCanceled(r *http.Request, err error) bool {
 		errors.Is(err, driver.ErrBadConn) || errors.As(err, &pg) && pg.Code == "57014"
 }
 
+// AgentPollError 只用于节点轮询。已断开的节点不会再读取结果，真实故障和业务拒绝仍按原规则返回。
+func AgentPollError(w http.ResponseWriter, r *http.Request, err error) {
+	if !queryCanceled(r, err) {
+		RespondReleaseError(w, err)
+	}
+}
+
 func ReadError(w http.ResponseWriter, r *http.Request, err error) {
-	if r.Method != http.MethodGet || !QueryCanceled(r, err) {
+	if r.Method != http.MethodGet || !queryCanceled(r, err) {
 		InternalError(w, err)
 	}
 }

@@ -153,6 +153,45 @@ func TestReadErrorCanceledRequest(t *testing.T) {
 	}
 }
 
+func TestAgentPollError(t *testing.T) {
+	left, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, done := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer done()
+	for _, tc := range []struct {
+		name   string
+		ctx    context.Context
+		err    error
+		status int
+	}{
+		{"stopped", left, context.Canceled, 0},
+		{"query stopped", left, &pq.Error{Code: "57014"}, 0},
+		{"still polling", t.Context(), context.Canceled, 500},
+		{"expired", expired, &pq.Error{Code: "57014"}, 500},
+		{"storage", left, &pq.Error{Code: "58030"}, 500},
+		{"denied", left, &httpx.ReleaseError{Status: 401, Message: "节点身份无效"}, 401},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureFailures(t)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(tc.ctx, http.MethodPost, "/agent/v1/claim", nil)
+			httpx.AgentPollError(rec, req, tc.err)
+			switch tc.status {
+			case 0:
+				if logs.Len() != 0 || rec.Body.Len() != 0 || rec.Code >= 400 {
+					t.Fatal("canceled poll reported failure")
+				}
+			case 500:
+				checkFailure(t, rec, logs, "", httpx.ErrCodeInternal)
+			default:
+				if rec.Code != tc.status {
+					t.Fatalf("HTTP %d, want %d", rec.Code, tc.status)
+				}
+			}
+		})
+	}
+}
+
 func TestE02EnvelopeCompatibility(t *testing.T) {
 	records := captureFailures(t)
 	for _, tc := range []struct {

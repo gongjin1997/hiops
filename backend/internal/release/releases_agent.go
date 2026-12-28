@@ -143,10 +143,7 @@ FROM node_agents n WHERE n.id=$1 AND n.disabled_at IS NULL`, id).Scan(&project, 
 func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if project, err := s.idleReleasePoll(ctx, r); err != nil {
-		// 节点退出时会中止空闲轮询。此处还没有领取任务。
-		if !httpx.QueryCanceled(r, err) {
-			httpx.RespondReleaseError(w, err)
-		}
+		httpx.AgentPollError(w, r, err)
 		return
 	} else if project != "" {
 		s.writeClaim(w, r, project, nil)
@@ -154,12 +151,12 @@ func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 	}
 	tx, agent, err := s.ReleaseAgentTransaction(ctx, r)
 	if err != nil {
-		httpx.RespondReleaseError(w, err)
+		httpx.AgentPollError(w, r, err)
 		return
 	}
 	defer tx.Rollback()
 	if _, err := recordPoll(ctx, tx, r); err != nil {
-		httpx.RespondReleaseError(w, err)
+		httpx.AgentPollError(w, r, err)
 		return
 	}
 	work, err := s.takeReleaseTask(ctx, tx, agent, r.Header.Get(httpx.CanonicalSoftwareInstallHeader) == "1")
@@ -181,9 +178,7 @@ func (s *Service) writeClaim(w http.ResponseWriter, r *http.Request, project str
 		var err error
 		answer.Pending, err = s.pendingAgentWork(r.Context(), project, id)
 		if err != nil {
-			if !httpx.QueryCanceled(r, err) {
-				httpx.RespondReleaseError(w, err)
-			}
+			httpx.AgentPollError(w, r, err)
 			return
 		}
 	}
@@ -218,21 +213,21 @@ func (s *Service) heartbeatReleaseAgent(w http.ResponseWriter, r *http.Request) 
 	ctx := r.Context()
 	tx, agent, err := s.ReleaseAgentTransaction(ctx, r)
 	if err != nil {
-		httpx.RespondReleaseError(w, err)
+		httpx.AgentPollError(w, r, err)
 		return
 	}
 	defer tx.Rollback()
 	if _, err := recordPoll(ctx, tx, r); err != nil {
-		httpx.RespondReleaseError(w, err)
+		httpx.AgentPollError(w, r, err)
 		return
 	}
 	softwareInstall := r.Header.Get(httpx.CanonicalSoftwareInstallHeader) == "1"
 	if err := keepPollingNodeTasksQueued(ctx, tx, agent, softwareInstall); err != nil {
-		httpx.RespondReleaseError(w, err)
+		httpx.AgentPollError(w, r, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		httpx.RespondReleaseError(w, err)
+		httpx.AgentPollError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
