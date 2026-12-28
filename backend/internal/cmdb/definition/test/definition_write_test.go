@@ -142,18 +142,20 @@ func assertDefinitionSaved(t *testing.T, h *sampleproduct.ClusterHarness, resour
 	if _, err := time.Parse(time.RFC3339, doc["updatedAt"].(string)); err != nil {
 		t.Fatal("update time")
 	}
-	stmt, action := `SELECT payload FROM cmdb_processes WHERE id=$1`, "cmdb.process.save"
+	from, action, details := "cmdb_processes", "cmdb.process.save", `jsonb_build_object('processName',process_name,'port',port,'workDir',work_dir)`
 	if resource == "dynamic-groups" {
-		stmt, action = `SELECT payload FROM cmdb_dynamic_groups WHERE id=$1`, "cmdb.dynamic_group.save"
+		from, action, details = "cmdb_dynamic_groups", "cmdb.dynamic_group.save", `jsonb_build_object('conditions',conditions,'description',description)`
 	}
+	var app, actor, name string
+	var at time.Time
 	var raw []byte
 	var stored definitionDoc
-	if err := h.EnvDB().QueryRowContext(t.Context(), stmt, id).Scan(&raw); err != nil || json.Unmarshal(raw, &stored) != nil {
-		t.Fatal("stored document is unreadable", err)
+	err := h.EnvDB().QueryRowContext(t.Context(), "SELECT app_id,updated_by,updated_at,name,"+details+" FROM "+from+" WHERE id=$1", id).Scan(&app, &actor, &at, &name, &raw)
+	if err != nil || json.Unmarshal(raw, &stored) != nil || app != doc["appid"] || name != doc["name"] || actor != doc["updatedBy"] || at.UTC().Format(time.RFC3339) != doc["updatedAt"] {
+		t.Fatal("stored definition and response disagree", err)
 	}
-	// 响应里的主机和匹配结果是读的时候现算的，不存。
 	for key, value := range stored {
-		if key != "hostIds" && !reflect.DeepEqual(value, doc[key]) {
+		if !reflect.DeepEqual(value, doc[key]) {
 			t.Fatalf("stored %s=%v, response %v", key, value, doc[key])
 		}
 	}
@@ -189,27 +191,15 @@ func TestCMDBProcessWritesPostgres(t *testing.T) {
 	}
 	assertDefinitionSaved(t, h, "processes", p, 1)
 	path := procs + "/" + p["id"].(string)
-	stored := func() []any {
-		t.Helper()
-		var raw []byte
-		var doc definitionDoc
-		if err := h.EnvDB().QueryRowContext(t.Context(), `SELECT payload FROM cmdb_processes WHERE id=$1`, p["id"]).Scan(&raw); err != nil || json.Unmarshal(raw, &doc) != nil {
-			t.Fatal("read stored process", err)
-		}
-		if _, ok := doc["hostNames"]; ok {
-			t.Fatal("stored duplicate host names")
-		}
-		return doc["hostIds"].([]any)
-	}
-
 	// 只存主机编号，去重保序。
 	p = definitionCall(t, h, "PUT", path, definitionDoc{"name": "订单接口", "port": 65535, "workDir": " /demo/work ", "processName": " sample worker ",
 		"hostIds": texts(two, one, two)}, 200)
 	if p["port"] != float64(65535) || p["workDir"] != "/demo/work" || p["processName"] != "sample worker" || len(p["hosts"].([]any)) != 2 {
 		t.Fatalf("process input changed: %v", p)
 	}
-	if ids := stored(); !reflect.DeepEqual(ids, texts(two, one)) {
-		t.Fatalf("stored hosts %v", ids)
+	var ids []string
+	if err := h.EnvDB().QueryRowContext(t.Context(), `SELECT host_ids FROM cmdb_processes WHERE id=$1`, p["id"]).Scan(pq.Array(&ids)); err != nil || !reflect.DeepEqual(ids, []string{two, one}) {
+		t.Fatalf("stored hosts %v, err=%v", ids, err)
 	}
 	assertDefinitionSaved(t, h, "processes", p, 2)
 
@@ -449,7 +439,9 @@ func TestCMDBDefinitionAuthorityAndScopePostgres(t *testing.T) {
 		doc := definitionCall(t, &user, "POST", url, definitionInput(resource, "本人登记"), 201)
 		id := doc["id"].(string)
 		// The same record key in a different authorized schema is independent.
-		copyDefinition(t, a, b, resource, id, other.EnvServer().LegacyAppID())
+		if _, err := b.ExecContext(t.Context(), seedDefinition[resource], id, other.EnvServer().LegacyAppID()); err != nil {
+			t.Fatal(err)
+		}
 		remote := definitionCall(t, &other, "PUT", definitionURL(other.EnvID, resource)+"/"+id, definitionInput(resource, "另一环境"), 200)
 		assertDefinitionSaved(t, &other, resource, remote, 1)
 		beforeB := definitionState(t, b, other.EnvID)
@@ -472,48 +464,25 @@ func TestCMDBDefinitionAuthorityAndScopePostgres(t *testing.T) {
 	t.Log("anonymous 401, read 403, operate process only, manage both, foreign and revoked 404, same keys isolated and actor-bound audits")
 }
 
-// copyDefinition 复制到新环境，保留编号，改用目标应用。
-func copyDefinition(t *testing.T, from, to *sql.DB, resource, id, app string) {
-	t.Helper()
-	table := map[string]string{"processes": "cmdb_processes", "dynamic-groups": "cmdb_dynamic_groups"}[resource]
-	var row []byte
-	if err := from.QueryRowContext(t.Context(), `SELECT payload FROM `+table+` WHERE id=$1`, id).Scan(&row); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := to.ExecContext(t.Context(), `INSERT INTO `+table+`(id,payload) VALUES($1,jsonb_set($2::jsonb,'{appid}',to_jsonb($3::text)))`, id, row, app); err != nil {
-		t.Fatal(err)
-	}
+var seedDefinition = map[string]string{
+	"processes":      `INSERT INTO cmdb_processes(id,app_id,name,updated_by) VALUES($1,$2,'归属核对','op')`,
+	"dynamic-groups": `INSERT INTO cmdb_dynamic_groups(id,app_id,name,conditions,updated_by) VALUES($1,$2,'归属核对','[]','op')`,
 }
 
 func TestCMDBDefinitionOwnershipPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
 	app := h.EnvServer().LegacyAppID()
-	for resource, table := range map[string]string{"processes": "cmdb_processes", "dynamic-groups": "cmdb_dynamic_groups"} {
-		insert := `INSERT INTO ` + table + `(id,payload) VALUES($1,$2::jsonb)`
-		for name, fields := range map[string]definitionDoc{
-			"missing": {}, "blank": {"appid": " "}, "null": {"appid": nil}, "number": {"appid": 1},
-			"alias": {"appId": app}, "conflict": {"appid": app, "envId": "elsewhere"},
-		} {
-			fields["id"] = name
-			raw, err := json.Marshal(fields)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, err = db.ExecContext(t.Context(), insert, name, raw)
+	for resource, insert := range seedDefinition {
+		for _, bad := range []any{nil, "", "  "} {
+			_, err := db.ExecContext(t.Context(), insert, "invalid", bad)
 			var pg *pq.Error
-			if !errors.As(err, &pg) || pg.Code != "23514" {
-				t.Fatalf("%s %s must fail the ownership constraint: %v", resource, name, err)
+			if !errors.As(err, &pg) || pg.Code != "23514" && pg.Code != "23502" {
+				t.Fatalf("%s must reject missing or blank owner: %v", resource, err)
 			}
 		}
 		for _, owner := range []string{app, "foreign"} {
-			doc := definitionInput(resource, "归属核对")
-			doc["id"], doc["appid"] = owner, owner
-			raw, err := json.Marshal(doc)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err = db.ExecContext(t.Context(), insert, owner, raw); err != nil {
+			if _, err := db.ExecContext(t.Context(), insert, owner, owner); err != nil {
 				t.Fatal(err)
 			}
 			before := definitionState(t, db, h.EnvID)

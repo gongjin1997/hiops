@@ -9,9 +9,12 @@ import (
 	"hiops/internal/httpx"
 )
 
+// submittedPlan 对照本次请求的下标。只拒绝本次提交的无效引用，允许修正其他字段。
+type submittedPlan struct{ bindings, parameters map[string]int }
+
 // Read, write and post-commit callbacks must all use the same identity.
 // Normalize copies so callers can reuse their drafts, including after errors.
-func normalizePlanInputs(envID string, req *SavePlanRequest, fe *httpx.FieldErrors) map[string]int {
+func normalizePlanInputs(envID string, req *SavePlanRequest, fe *httpx.FieldErrors) submittedPlan {
 	req.Bindings = slices.Clone(req.Bindings)
 	bindings := make(map[string]int, len(req.Bindings))
 	for i := range req.Bindings {
@@ -38,6 +41,9 @@ func normalizePlanInputs(envID string, req *SavePlanRequest, fe *httpx.FieldErro
 			b.Replicas = max(1, len(b.Hosts))
 		}
 		b.DynamicGroupID = strings.TrimSpace(b.DynamicGroupID)
+		if strings.ContainsRune(b.DynamicGroupID, 0) {
+			fe.Add(prefix+"dynamicGroupId", "分组编号不能包含空字符")
+		}
 		b.WorkPath = strings.TrimSpace(b.WorkPath)
 	}
 
@@ -84,5 +90,5 @@ func normalizePlanInputs(envID string, req *SavePlanRequest, fe *httpx.FieldErro
 		}
 		submitted[id] = i
 	}
-	return submitted
+	return submittedPlan{bindings: bindings, parameters: submitted}
 }

@@ -26,6 +26,8 @@ import (
 	"hiops/internal/store"
 )
 
+type groupResolver func(ctx context.Context, tx *sql.Tx, envID string, ids []string, protect bool) (map[string][]string, error)
+
 // Options configures the Site Planning, Precheck, and Live Inventory service (P5-17).
 type Options struct {
 	DB             *sql.DB
@@ -37,7 +39,7 @@ type Options struct {
 	ProjectAuth func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, string, error)
 	// GroupHosts 只展开当前部署规划用到的动态分组。
-	GroupHosts func(ctx context.Context, tx *sql.Tx, envID string, ids []string) (map[string][]string, error)
+	GroupHosts groupResolver
 }
 
 // Service owns environment deployment planning, prechecks, certificates, and live inventory ledger.
@@ -50,7 +52,7 @@ type Service struct {
 
 	ProjectAuth               func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvDB                 func(ctx context.Context, envID string) (*sql.DB, string, error)
-	GroupHosts                func(ctx context.Context, tx *sql.Tx, envID string, ids []string) (map[string][]string, error)
+	GroupHosts                groupResolver
 	OnBeforeRecordInventoryTx func(ctx context.Context, tx *sql.Tx, entry LiveInventoryEntry) error
 	OnSitePlanSaved           func(ctx context.Context, envID, product, versionID string, bindings []ServiceBinding, actorID string)
 }
@@ -223,7 +225,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	if req.Product == "" && !fe.Any() {
 		fe.Add("product", "请填写产品标识或选择目标产品版本")
 	}
-	submittedParamIdx := normalizePlanInputs(envID, &req, &fe)
+	submitted := normalizePlanInputs(envID, &req, &fe)
 	if fe.Any() {
 		return SitePlanView{}, fe.Err()
 	}
@@ -231,7 +233,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	if err := s.writePlanInputsTx(ctx, tx, envID, req, pv, actorID, actorName); err != nil {
 		return SitePlanView{}, err
 	}
-	view, err := s.readSitePlanTx(ctx, tx, envID, req.Product, req.VersionID, pv, submittedParamIdx)
+	view, err := s.readSitePlanTx(ctx, tx, envID, req.Product, req.VersionID, pv, submitted)
 	if err != nil {
 		return SitePlanView{}, err
 	}
@@ -343,7 +345,7 @@ func (s *Service) LoadParamSnapshotDataTx(ctx context.Context, tx *sql.Tx, envID
 }
 
 // expandGroups 给选了动态分组的绑定填上分组现在匹配到的主机。
-func (s *Service) expandGroups(ctx context.Context, tx *sql.Tx, envID string, bindings []ServiceBinding) error {
+func (s *Service) expandGroups(ctx context.Context, tx *sql.Tx, envID string, bindings []ServiceBinding, submitted map[string]int) error {
 	var ids []string
 	for _, b := range bindings {
 		if b.DynamicGroupID != "" {
@@ -356,17 +358,21 @@ func (s *Service) expandGroups(ctx context.Context, tx *sql.Tx, envID string, bi
 	if s.GroupHosts == nil {
 		return errors.New("无法读取动态分组")
 	}
-	groups, err := s.GroupHosts(ctx, tx, envID, ids)
+	groups, err := s.GroupHosts(ctx, tx, envID, ids, len(submitted) > 0)
 	if err != nil {
 		return err
 	}
+	var invalid httpx.FieldErrors
 	for i := range bindings {
 		if b := &bindings[i]; b.DynamicGroupID != "" {
 			hosts, found := groups[b.DynamicGroupID]
 			b.GroupHosts, b.GroupMissing = hosts, !found
+			if at, changed := submitted[b.ServiceName]; changed && !found {
+				invalid.Add(fmt.Sprintf("bindings[%d].dynamicGroupId", at), "动态分组不存在，请重新选择")
+			}
 		}
 	}
-	return nil
+	return invalid.Err()
 }
 
 type siteQueryer interface {
@@ -387,14 +393,14 @@ func (s *Service) LoadPlanningTargets(ctx context.Context, envID, product string
 	if err != nil {
 		return nil, nil, err
 	}
-	bindings, err := s.loadSiteBindingsTx(ctx, tx, envID, product)
+	bindings, err := s.loadSiteBindingsTx(ctx, tx, envID, product, nil)
 	if err != nil {
 		return nil, nil, err
 	}
 	return live, bindings, tx.Commit()
 }
 
-func (s *Service) loadSiteBindingsTx(ctx context.Context, tx *sql.Tx, envID, product string) ([]ServiceBinding, error) {
+func (s *Service) loadSiteBindingsTx(ctx context.Context, tx *sql.Tx, envID, product string, submitted map[string]int) ([]ServiceBinding, error) {
 	bRows, err := tx.QueryContext(ctx, `SELECT id, environment_id, product, service_name, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
 FROM delivery_site_service_bindings WHERE environment_id=$1 AND ($2='' OR product=$2) ORDER BY service_name`, envID, product)
 	if err != nil {
@@ -415,7 +421,7 @@ FROM delivery_site_service_bindings WHERE environment_id=$1 AND ($2='' OR produc
 	if err := bRows.Err(); err != nil {
 		return nil, err
 	}
-	if err := s.expandGroups(ctx, tx, envID, bindings); err != nil {
+	if err := s.expandGroups(ctx, tx, envID, bindings, submitted); err != nil {
 		return nil, err
 	}
 	return bindings, nil
@@ -444,7 +450,7 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 		}
 		pv, product = &selected, selected.Product
 	}
-	view, err := s.readSitePlanTx(ctx, tx, envID, product, versionID, pv, nil)
+	view, err := s.readSitePlanTx(ctx, tx, envID, product, versionID, pv, submittedPlan{})
 	if err != nil {
 		return SitePlanView{}, err
 	}
@@ -459,7 +465,7 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 	return view, nil
 }
 
-func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product, versionID string, pv *version.SitePlanVersion, submitted map[string]int) (SitePlanView, error) {
+func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product, versionID string, pv *version.SitePlanVersion, submitted submittedPlan) (SitePlanView, error) {
 	view := SitePlanView{
 		EnvID:              envID,
 		Product:            product,
@@ -469,7 +475,7 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product
 		Certificates:       []SiteCertificate{},
 	}
 
-	bindings, err := s.loadSiteBindingsTx(ctx, tx, envID, product)
+	bindings, err := s.loadSiteBindingsTx(ctx, tx, envID, product, submitted.bindings)
 	if err != nil {
 		return SitePlanView{}, err
 	}
@@ -513,7 +519,7 @@ FROM delivery_site_param_values WHERE environment_id=$1 AND ($2='' OR product=$2
 		} else if val != "" {
 			if dec, derr := s.decryptSecret(ParamSecretOwner(envID, owner, key), val); derr == nil {
 				plainForVal[lookup] = dec
-			} else if submitted != nil && pv != nil {
+			} else if submitted.parameters != nil && pv != nil {
 				pRows.Close()
 				return SitePlanView{}, &paramReadError{derr}
 			} else {
@@ -530,7 +536,7 @@ FROM delivery_site_param_values WHERE environment_id=$1 AND ($2='' OR product=$2
 	}
 
 	if pv != nil {
-		view.ValidationErrors, err = validateParamValues(pv.Parameters, plainForVal, submitted)
+		view.ValidationErrors, err = validateParamValues(pv.Parameters, plainForVal, submitted.parameters)
 		if err != nil {
 			return SitePlanView{}, err
 		}

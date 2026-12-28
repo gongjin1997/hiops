@@ -308,7 +308,7 @@ func TestTopologyWriteConcurrencyPostgres(t *testing.T) {
 			var parents, children int
 			if err := db.QueryRow(`SELECT count(*) FILTER(WHERE id=$1),count(*) FILTER(WHERE parent_id=$1)
  + (SELECT count(*) FROM cmdb_region_rules WHERE target_topology_node=$1 AND environment_id=$2)
- + (SELECT count(*) FROM cmdb_dynamic_groups WHERE payload#>>'{conditions,0,value}'=$1)
+ + (SELECT count(*) FROM cmdb_dynamic_groups WHERE conditions#>>'{0,value}'=$1)
  FROM cmdb_topology_nodes`, id, h.EnvID).Scan(&parents, &children); err != nil {
 				t.Fatal(err)
 			}

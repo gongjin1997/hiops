@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+
 	"strings"
-	"time"
 
 	"github.com/lib/pq"
 
@@ -136,7 +136,7 @@ var (
 	modelCode      = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 	builtinCodes   = slices.Sorted(maps.Keys(builtins))
 	reservedModels = "('" + strings.Join(builtinCodes, "','") + "')"
-	editableModel  = "app_id=$1 AND id NOT IN " + reservedModels + " AND code NOT IN " + reservedModels
+	editableModel  = " AND id NOT IN " + reservedModels + " AND code NOT IN " + reservedModels
 )
 
 func (a API) saveModel(w http.ResponseWriter, r *http.Request) {
@@ -279,23 +279,13 @@ func (out *CMDBModelList) custom(ctx context.Context, tx *sql.Tx, app string, pa
 	if page.Offset() >= out.Total {
 		return nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,code,name,group_name,description,updated_by,updated_at`+from+" AND "+match+
+	var err error
+	out.Items, err = store.Rows(ctx, tx, func(row *sql.Rows, m *CMDBModelItem) error {
+		m.Fields, m.Relations = []CMDBModelField{}, []CMDBModelRelation{}
+		return scanDefinition(row, &m.Meta, &m.Code, &m.Name, &m.GroupName, &m.Description)
+	}, "SELECT "+metaColumns+"code,name,group_name,description"+from+" AND "+match+
 		" ORDER BY seq DESC LIMIT $4 OFFSET $5", app, page.Query, group, page.PageSize, page.Offset())
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		item := CMDBModelItem{Fields: []CMDBModelField{}, Relations: []CMDBModelRelation{}}
-		var updated time.Time
-		if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.GroupName, &item.Description, &item.UpdatedBy, &updated); err != nil {
-			return err
-		}
-		item.AppID = app
-		item.UpdatedAt = updated.UTC().Format(time.RFC3339)
-		out.Items = append(out.Items, item)
-	}
-	return rows.Err()
+	return err
 }
 
 // 一次聚合当前页的实例数，不把全部业务拓扑和区域节点加载到内存。

@@ -2,20 +2,17 @@
 package definition
 
 import (
-	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"hiops/internal/envapi"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
-
-	"github.com/lib/pq"
+	"time"
 
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
@@ -96,27 +93,38 @@ func init() {
 	c.Register()
 }
 
-const localDefinition = `payload->'appid'=to_jsonb($1::text)`
+const (
+	localDefinition = `app_id=$1 AND $1 NOT IN ('','` + catalog.SystemApp + `')`
+	metaColumns     = "id,app_id,updated_by,updated_at,"
+)
+
+// 三类定义都使用相同的归属和时间格式。
+func scanDefinition(row *sql.Rows, m *catalog.Meta, fields ...any) error {
+	var updated time.Time
+	if err := row.Scan(append([]any{&m.ID, &m.AppID, &m.UpdatedBy, &updated}, fields...)...); err != nil {
+		return err
+	}
+	m.UpdatedAt = updated.UTC().Format(time.RFC3339)
+	return nil
+}
 
 type kind struct {
 	table         string
 	label, action string
-	guard         string // 归属条件，$1 为应用编号
-	usedBy        string // 查出谁在用它的语句，$1 环境，$2 编号；有人在用就不能删
+	guard         string // 额外的保护条件
 }
 
 var (
 	modelKind = kind{table: "cmdb_models", label: "资产模型", action: "cmdb.model", guard: editableModel}
-	processes = kind{table: "cmdb_processes", label: "进程记录", action: "cmdb.process", guard: localDefinition}
-	groups    = kind{table: "cmdb_dynamic_groups", label: "动态分组", action: "cmdb.dynamic_group", guard: localDefinition,
-		usedBy: `SELECT service_name FROM delivery_site_service_bindings WHERE environment_id=$1 AND dynamic_group_id=$2 ORDER BY service_name LIMIT 1`}
+	processes = kind{table: "cmdb_processes", label: "进程记录", action: "cmdb.process"}
+	groups    = kind{table: "cmdb_dynamic_groups", label: "动态分组", action: "cmdb.dynamic_group"}
 )
 
 func (k kind) missing() string { return k.label + "不存在" }
 
 // editable 是“这条记录归当前环境改”的条件，$1 为应用编号。
 func (k kind) editable() string {
-	return k.guard + " AND $1 NOT IN ('','" + catalog.SystemApp + "')"
+	return localDefinition + k.guard
 }
 
 // target 取出要写的记录编号：新建时发一个新的，更新时用路径上的。
@@ -131,23 +139,6 @@ func target(r *http.Request, body *httpx.JSONObject) (id string, status int) {
 		body.Reject("id", "记录编号不能包含空字符")
 	}
 	return id, http.StatusOK
-}
-
-// save 写入一条定义和它的审计。更新时整条替换，记录不在或者不归当前环境管时返回 sql.ErrNoRows。
-func (k kind) save(ctx context.Context, tx *sql.Tx, scope envapi.Scope, id string, create bool, payload any, detail map[string]any) error {
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	if create {
-		_, err = tx.ExecContext(ctx, `INSERT INTO `+k.table+`(id,payload) VALUES($1,$2::jsonb)`, id, raw)
-	} else {
-		err = one(tx.ExecContext(ctx, `UPDATE `+k.table+` SET payload=$3::jsonb WHERE id=$2 AND `+k.editable(), scope.App, id, raw))
-	}
-	if err != nil {
-		return err
-	}
-	return scope.Audit(ctx, tx, k.action+".save", id, detail)
 }
 
 func one(result sql.Result, err error) error {
@@ -172,9 +163,23 @@ func (a API) remove(w http.ResponseWriter, r *http.Request, k kind) {
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	if scope.Write(w, r, k.missing(), func(tx *sql.Tx) error {
-		if k.usedBy != "" {
+		if k != modelKind {
+			permission := perm.PermCMDBAssetWrite
+			if k == groups {
+				permission = perm.PermCMDBModelWrite
+			}
+			if err := catalog.LockCatalog(scope, r, tx, permission); err != nil {
+				return err
+			}
+		}
+		// 删除先取得行锁。若正在保存引用，等它提交后再查；已被使用则回滚整个事务。
+		if err := one(tx.ExecContext(r.Context(), `DELETE FROM `+k.table+` WHERE id=$2 AND `+k.editable(), scope.App, id)); err != nil {
+			return err
+		}
+		if k == groups {
 			var user string
-			err := tx.QueryRowContext(r.Context(), k.usedBy, scope.Env, id).Scan(&user)
+			err := tx.QueryRowContext(r.Context(), `SELECT service_name FROM delivery_site_service_bindings
+ WHERE environment_id=$1 AND dynamic_group_id=$2 ORDER BY service_name LIMIT 1`, scope.Env, id).Scan(&user)
 			if err == nil {
 				return httpx.Reject(http.StatusConflict, "部署规划里的服务“"+user+"”正在用这个"+k.label+"，请先在部署参数里换掉再删除")
 			}
@@ -182,41 +187,8 @@ func (a API) remove(w http.ResponseWriter, r *http.Request, k kind) {
 				return err
 			}
 		}
-		if err := one(tx.ExecContext(r.Context(), `DELETE FROM `+k.table+` WHERE id=$2 AND `+k.editable(), scope.App, id)); err != nil {
-			return err
-		}
 		return scope.Audit(r.Context(), tx, k.action+".delete", id, nil)
 	}) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 	}
-}
-
-// readDefinitions 只读取当前应用的定义。整批读取时直接用行数，无需另外查询总数。
-func readDefinitions[T any](ctx context.Context, q catalog.Reader, scope envapi.Scope, k kind, size, offset int, ids ...string) (docs []T, total int, err error) {
-	from := ` FROM ` + k.table + ` WHERE ` + k.editable() + ` AND ($2::text[] IS NULL OR id=ANY($2))`
-	if size > 0 {
-		if err = q.QueryRowContext(ctx, `SELECT count(*)`+from, scope.App, pq.Array(ids)).Scan(&total); err != nil {
-			return nil, 0, err
-		}
-	}
-	rows, err := q.QueryContext(ctx, `SELECT payload`+from+` ORDER BY seq DESC LIMIT NULLIF($3,0) OFFSET $4`, scope.App, pq.Array(ids), size, offset)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var doc T
-		var raw []byte
-		if err = rows.Scan(&raw); err != nil {
-			return nil, 0, err
-		}
-		if err = json.Unmarshal(raw, &doc); err != nil {
-			return nil, 0, err
-		}
-		docs = append(docs, doc)
-	}
-	if size == 0 {
-		total = len(docs)
-	}
-	return docs, total, rows.Err()
 }

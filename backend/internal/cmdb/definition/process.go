@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"hiops/internal/envapi"
 	"net/http"
 	"path"
 	"slices"
@@ -18,7 +17,10 @@ import (
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/collect"
 	"hiops/internal/cmdb/host"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
+	"hiops/internal/store"
 )
 
 // CMDBProcessRequest 登记一个进程和它应该跑在哪些主机上。
@@ -118,6 +120,37 @@ func readProcess(body *httpx.JSONObject, meta catalog.Meta) storedProcess {
 	}, Meta: meta}
 }
 
+func (p storedProcess) save(ctx context.Context, tx *sql.Tx, scope envapi.Scope, create bool) error {
+	args := []any{scope.App, p.ID, p.Name, p.ProcessName, p.Port, p.WorkDir, pq.Array(p.HostIDs), p.UpdatedBy, p.UpdatedAt}
+	stmt := `INSERT INTO cmdb_processes(app_id,id,name,process_name,port,work_dir,host_ids,updated_by,updated_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`
+	if !create {
+		stmt = `UPDATE cmdb_processes SET name=$3,process_name=$4,port=$5,work_dir=$6,host_ids=$7,updated_by=$8,updated_at=$9
+ WHERE id=$2 AND ` + localDefinition
+	}
+	if err := one(tx.ExecContext(ctx, stmt, args...)); err != nil {
+		return err
+	}
+	return scope.Audit(ctx, tx, processes.action+".save", p.ID, map[string]any{"name": p.Name})
+}
+
+func readProcesses(ctx context.Context, q catalog.Reader, app string, size, offset int, ids []string) ([]storedProcess, int, error) {
+	from := " FROM cmdb_processes WHERE " + localDefinition + " AND ($2::text[] IS NULL OR id=ANY($2))"
+	var total int
+	if size > 0 {
+		if err := q.QueryRowContext(ctx, "SELECT count(*)"+from, app, pq.Array(ids)).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+	}
+	docs, err := store.Rows(ctx, q, func(row *sql.Rows, p *storedProcess) error {
+		return scanDefinition(row, &p.Meta, &p.Name, &p.ProcessName, &p.Port, &p.WorkDir, pq.Array(&p.HostIDs))
+	}, "SELECT "+metaColumns+"name,process_name,port,work_dir,host_ids"+from+" ORDER BY seq DESC LIMIT NULLIF($3,0) OFFSET $4", app, pq.Array(ids), size, offset)
+	if size == 0 {
+		total = len(docs)
+	}
+	return docs, total, err
+}
+
 func (a API) saveProcess(w http.ResponseWriter, r *http.Request) {
 	scope, ok := a.Edit(w, r)
 	if !ok {
@@ -136,6 +169,9 @@ func (a API) saveProcess(w http.ResponseWriter, r *http.Request) {
 	var result []CMDBProcessResult
 	if scope.Write(w, r, processes.missing(), func(tx *sql.Tx) error {
 		ctx := r.Context()
+		if err := catalog.LockCatalog(scope, r, tx, perm.PermCMDBAssetWrite); err != nil {
+			return err
+		}
 		book, err := loadHosts(ctx, tx, scope, in.HostIDs...)
 		if err != nil {
 			return err
@@ -148,7 +184,7 @@ func (a API) saveProcess(w http.ResponseWriter, r *http.Request) {
 		if body.Errors.Any() {
 			return &body.Errors
 		}
-		if err = processes.save(ctx, tx, scope, id, status == http.StatusCreated, in, map[string]any{"name": in.Name}); err != nil {
+		if err = in.save(ctx, tx, scope, status == http.StatusCreated); err != nil {
 			return err
 		}
 		result, err = describe(ctx, tx, book, []storedProcess{in})
@@ -178,7 +214,7 @@ func (a API) listProcesses(w http.ResponseWriter, r *http.Request) {
 }
 
 func processPage(ctx context.Context, scope envapi.Scope, size, offset int, selection ...string) (out CMDBProcessList, err error) {
-	stored, total, err := readDefinitions[storedProcess](ctx, scope.DB, scope, processes, size, offset, selection...)
+	stored, total, err := readProcesses(ctx, scope.DB, scope.App, size, offset, selection)
 	if err != nil {
 		return out, err
 	}

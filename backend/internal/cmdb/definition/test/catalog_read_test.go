@@ -584,7 +584,7 @@ func TestCMDBModelInstanceCountsPostgres(t *testing.T) {
  INSERT INTO cmdb_instances(kind,id,payload) SELECT 'cmdb_host_t',$1||n,jsonb_build_object('id',$1||n,'appid',$1::text)
  FROM generate_series(1,2) n
  ), processes AS (
- INSERT INTO cmdb_processes(id,payload) VALUES($1,jsonb_build_object('id',$1::text,'appid',$1::text,'name','worker','hostIds','[]'::jsonb))
+ INSERT INTO cmdb_processes(id,app_id,name,updated_by) VALUES($1,$1,'worker','test')
 ) INSERT INTO cmdb_topology_nodes(app_id,id,name,level,updated_by)
  SELECT $1,level,level,level,'test' FROM unnest('{business,cluster,module}'::text[]) level`, app)
 		if err != nil {

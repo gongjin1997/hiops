@@ -50,7 +50,7 @@ func TestSitePlanWriteAtomicPostgres(t *testing.T) {
 				suppressSiteWrite(t, h.DB, "INSERT", part.table, part.condition)
 			} else {
 				req.Bindings[0].DynamicGroupID = "group"
-				svc.GroupHosts = func(context.Context, *sql.Tx, string, []string) (map[string][]string, error) {
+				svc.GroupHosts = func(context.Context, *sql.Tx, string, []string, bool) (map[string][]string, error) {
 					return nil, errors.New("group lookup failed")
 				}
 			}
@@ -76,18 +76,22 @@ func TestSitePlanCommandSnapshotPostgres(t *testing.T) {
 	ctx, svc := t.Context(), *h.Server.SiteService()
 	req := sitePlanInput("app")
 	req.Bindings[0].DynamicGroupID = "servers"
-	var reading bool
+	saving, injectUpdate := true, true
 	write := func(q string) {
 		t.Helper()
 		if _, err := h.DB.ExecContext(ctx, q, h.EnvID, req.Product); err != nil {
 			t.Fatal(err)
 		}
 	}
-	svc.GroupHosts = func(_ context.Context, _ *sql.Tx, env string, ids []string) (map[string][]string, error) {
+	svc.GroupHosts = func(_ context.Context, _ *sql.Tx, env string, ids []string, protect bool) (map[string][]string, error) {
+		if protect != saving {
+			t.Fatalf("protect=%v saving=%v", protect, saving)
+		}
 		if env != h.EnvID || len(ids) != 1 || ids[0] != "servers" {
 			t.Fatalf("unexpected group scope env=%q ids=%v", env, ids)
 		}
-		if reading {
+		if !saving && injectUpdate {
+			injectUpdate = false
 			write("UPDATE delivery_site_param_values SET value_text='9090' WHERE environment_id=$1 AND product=$2")
 		}
 		return map[string][]string{"servers": {"db-2"}}, nil
@@ -101,12 +105,11 @@ func TestSitePlanCommandSnapshotPostgres(t *testing.T) {
 	if err != nil || len(saved.Bindings) != 1 || saved.Bindings[0].Replicas != 2 || len(saved.Bindings[0].TargetHosts()) != 2 {
 		t.Errorf("save returned another writer's binding: err=%v bindings=%v", err, saved.Bindings)
 	}
-	reading = true
+	saving = false
 	view, err := svc.GetSitePlan(ctx, h.EnvID, req.Product, "")
 	if err != nil || len(view.Bindings) != 1 || view.Bindings[0].Replicas != 9 || len(view.Parameters) != 1 || view.Parameters[0].Value != "8080" {
 		t.Errorf("mixed read: err=%v bindings=%v params=%v", err, view.Bindings, view.Parameters)
 	}
-	reading = false
 	latest, err := svc.GetSitePlan(ctx, h.EnvID, req.Product, "")
 	if err != nil || len(latest.Parameters) != 1 || latest.Parameters[0].Value != "9090" {
 		t.Fatalf("latest committed update missing: %v", err)

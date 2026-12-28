@@ -120,8 +120,8 @@ func (t tree) remove(ctx context.Context, tx *sql.Tx, id string) error {
 	err := tx.QueryRowContext(ctx, `SELECT CASE
  WHEN EXISTS (SELECT FROM cmdb_topology_nodes WHERE app_id=$1 AND parent_id=$2) THEN '子节点'
  WHEN EXISTS (SELECT FROM cmdb_instances WHERE kind='cmdb_host_t' AND payload->>'appid'=$1 AND payload->>'topology_node'=$2) THEN '主机'
- WHEN EXISTS (SELECT FROM cmdb_dynamic_groups WHERE payload->>'appid'=$1
-  AND payload->'conditions' @> jsonb_build_array(jsonb_build_object('field','topologyNode','value',$2::text))) THEN '动态分组'
+ WHEN EXISTS (SELECT FROM cmdb_dynamic_groups WHERE app_id=$1
+  AND conditions @> jsonb_build_array(jsonb_build_object('field','topologyNode','value',$2::text))) THEN '动态分组'
  WHEN EXISTS (SELECT FROM cmdb_region_rules WHERE environment_id=$3 AND target_topology_node=$2) THEN '区域规则'
  ELSE '' END FROM cmdb_topology_nodes WHERE app_id=$1 AND id=$2 FOR UPDATE`, t.App, id, t.Env).Scan(&source)
 	if err != nil {

@@ -126,7 +126,7 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 // A project review already read these values on the same snapshot. A
 // standalone check reads them here, after selecting its version.
 func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, product string, params map[string]string) (precheckPlan, error) {
-	bindings, err := s.loadSiteBindingsTx(ctx, tx, envID, product)
+	bindings, err := s.loadSiteBindingsTx(ctx, tx, envID, product, nil)
 	if err != nil {
 		return precheckPlan{}, err
 	}

@@ -614,11 +614,11 @@ func (s *Server) SiteService() *site.Service {
 				}
 				return target.DB, target.LegacyAppID(), nil
 			},
-			GroupHosts: func(ctx context.Context, tx *sql.Tx, envID string, ids []string) (map[string][]string, error) {
+			GroupHosts: func(ctx context.Context, tx *sql.Tx, envID string, ids []string, protect bool) (map[string][]string, error) {
 				var hosts map[string][]string
 				err := root.withEnvTablesTx(ctx, tx, envID, false, func() error {
 					var err error
-					hosts, err = definition.GroupHosts(ctx, tx, envapi.Scope{Env: envID, App: root.environmentAppID(envID)}, ids)
+					hosts, err = definition.GroupHosts(ctx, tx, envapi.Scope{Env: envID, App: root.environmentAppID(envID)}, ids, protect)
 					return err
 				})
 				if err == nil && hosts == nil {

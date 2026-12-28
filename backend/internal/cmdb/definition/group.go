@@ -6,15 +6,19 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"hiops/internal/envapi"
 	"net/http"
 	"slices"
 	"strings"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/host"
 	"hiops/internal/cmdb/topology"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
+	"hiops/internal/store"
 )
 
 const maxConditions = 10
@@ -62,9 +66,7 @@ type CMDBDynamicGroupPreview struct {
 }
 
 type storedGroup struct {
-	Name        string               `json:"name"`
-	Conditions  []CMDBGroupCondition `json:"conditions"`
-	Description string               `json:"description"`
+	CMDBDynamicGroupRequest
 	catalog.Meta
 }
 
@@ -235,15 +237,14 @@ func (a API) saveGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, status := target(r, body)
-	in := storedGroup{Name: body.Label("name", "动态分组名称", true), Conditions: readConditions(body), Meta: catalog.NewMeta(scope, id)}
-	in.Description = body.Label("description", "说明", false)
+	in := storedGroup{CMDBDynamicGroupRequest: CMDBDynamicGroupRequest{Name: body.Label("name", "动态分组名称", true), Description: body.Label("description", "说明", false), Conditions: readConditions(body)}, Meta: catalog.NewMeta(scope, id)}
 	body.Only("name", "conditions", "description")
 	if !body.OK(w) {
 		return
 	}
 	var result CMDBDynamicGroupResult
 	if scope.Write(w, r, groups.missing(), func(tx *sql.Tx) error {
-		if err := catalog.CatalogLock(r.Context(), tx, scope.App); err != nil {
+		if err := catalog.LockCatalog(scope, r, tx, perm.PermCMDBModelWrite); err != nil {
 			return err
 		}
 		m, err := loadMembers(r.Context(), tx, scope)
@@ -253,7 +254,20 @@ func (a API) saveGroup(w http.ResponseWriter, r *http.Request) {
 		if fields := m.checkNodes(in.Conditions); fields.Any() {
 			return &fields
 		}
-		if err := groups.save(r.Context(), tx, scope, id, status == http.StatusCreated, in, map[string]any{"name": in.Name}); err != nil {
+		raw, err := json.Marshal(in.Conditions)
+		if err != nil {
+			return err
+		}
+		stmt := `INSERT INTO cmdb_dynamic_groups(app_id,id,name,description,conditions,updated_by,updated_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7)`
+		if status == http.StatusOK {
+			stmt = `UPDATE cmdb_dynamic_groups SET name=$3,description=$4,conditions=$5,updated_by=$6,updated_at=$7
+ WHERE id=$2 AND ` + localDefinition
+		}
+		if err = one(tx.ExecContext(r.Context(), stmt, scope.App, id, in.Name, in.Description, raw, in.UpdatedBy, in.UpdatedAt)); err != nil {
+			return err
+		}
+		if err = scope.Audit(r.Context(), tx, groups.action+".save", id, map[string]any{"name": in.Name}); err != nil {
 			return err
 		}
 		result = in.describe(m)
@@ -279,7 +293,12 @@ func (a API) previewGroup(w http.ResponseWriter, r *http.Request) {
 	if !body.OK(w) {
 		return
 	}
-	m, err := loadMembers(r.Context(), scope.DB, scope)
+	var m members
+	err := store.ReadSnapshot(r.Context(), scope.DB, func(tx *sql.Tx) error {
+		var err error
+		m, err = loadMembers(r.Context(), tx, scope)
+		return err
+	})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -293,11 +312,11 @@ func (a API) previewGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 // GroupHosts 只计算规划引用的分组。多处引用同一分组时也只读一行。
-func GroupHosts(ctx context.Context, tx *sql.Tx, scope envapi.Scope, ids []string) (map[string][]string, error) {
+func GroupHosts(ctx context.Context, tx *sql.Tx, scope envapi.Scope, ids []string, protect bool) (map[string][]string, error) {
 	if len(ids) == 0 {
 		return map[string][]string{}, nil
 	}
-	docs, m, err := groupMembers(ctx, tx, scope, ids)
+	docs, m, err := groupMembers(ctx, tx, scope, ids, protect)
 	if err != nil {
 		return nil, err
 	}
@@ -308,8 +327,20 @@ func GroupHosts(ctx context.Context, tx *sql.Tx, scope envapi.Scope, ids []strin
 	return hosts, nil
 }
 
-func groupMembers(ctx context.Context, q catalog.Reader, scope envapi.Scope, ids []string) ([]storedGroup, members, error) {
-	docs, _, err := readDefinitions[storedGroup](ctx, q, scope, groups, 0, 0, ids...)
+func groupMembers(ctx context.Context, q catalog.Reader, scope envapi.Scope, ids []string, protect bool) ([]storedGroup, members, error) {
+	query := "SELECT " + metaColumns + "name,description,conditions FROM cmdb_dynamic_groups WHERE " + localDefinition +
+		" AND ($2::text[] IS NULL OR id=ANY($2)) ORDER BY seq DESC"
+	// 保存部署规划时，引用和分组必须同时存在到提交为止。只读规划不加锁。
+	if protect {
+		query += " FOR KEY SHARE"
+	}
+	docs, err := store.Rows(ctx, q, func(row *sql.Rows, g *storedGroup) error {
+		var raw []byte
+		if err := scanDefinition(row, &g.Meta, &g.Name, &g.Description, &raw); err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, &g.Conditions)
+	}, query, scope.App, pq.Array(ids))
 	if err != nil || len(docs) == 0 {
 		return nil, members{}, err
 	}
@@ -331,14 +362,21 @@ func (a API) listGroups(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	docs, m, err := groupMembers(r.Context(), scope.DB, scope, nil)
+	var out CMDBDynamicGroupList
+	err := store.ReadSnapshot(r.Context(), scope.DB, func(tx *sql.Tx) error {
+		docs, m, err := groupMembers(r.Context(), tx, scope, nil, false)
+		if err != nil {
+			return err
+		}
+		out = CMDBDynamicGroupList{Items: make([]CMDBDynamicGroupResult, len(docs)), Total: len(docs)}
+		for i, doc := range docs {
+			out.Items[i] = doc.describe(m)
+		}
+		return nil
+	})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
-	}
-	out := CMDBDynamicGroupList{Items: make([]CMDBDynamicGroupResult, len(docs)), Total: len(docs)}
-	for i, doc := range docs {
-		out.Items[i] = doc.describe(m)
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }

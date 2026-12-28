@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"hiops/internal/envapi"
 	"maps"
 	"net/http"
 	"slices"
@@ -13,7 +12,9 @@ import (
 	"strings"
 
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 	"hiops/internal/sheet"
 	"hiops/internal/store"
 )
@@ -94,11 +95,11 @@ func (a API) importProcesses(w http.ResponseWriter, r *http.Request) {
 	}
 	scope.Import(w, r, processTable, "cmdb.process.import", func(tx *sql.Tx, _ []sheet.Row) (sheet.Writer, error) {
 		// 没有编号时按名称认，两个人同时导入同一份表格会各建一条，所以排队。
-		if err := catalog.CatalogLock(r.Context(), tx, scope.App); err != nil {
+		if err := catalog.LockCatalog(scope, r, tx, perm.PermCMDBAssetWrite); err != nil {
 			return sheet.Writer{}, err
 		}
 		in := &processImporter{ctx: r.Context(), tx: tx, scope: scope, byID: map[string]storedProcess{}, byName: map[string][]string{}, rows: map[string]int{}}
-		stored, _, err := readDefinitions[storedProcess](in.ctx, tx, scope, processes, 0, 0)
+		stored, _, err := readProcesses(in.ctx, tx, scope.App, 0, 0, nil)
 		if err != nil {
 			return sheet.Writer{}, err
 		}
@@ -187,7 +188,7 @@ func (in *processImporter) save(row sheet.Row) (out sheet.Outcome, err error) {
 		out.After["id"] = "" // 编号是写入时发的，预览里没有意义
 	}
 	if !maps.Equal(out.Before, out.After) || !slices.Equal(old.HostIDs, next.HostIDs) {
-		if err = processes.save(in.ctx, in.tx, in.scope, id, !exists, next, map[string]any{"name": next.Name}); err != nil {
+		if err = next.save(in.ctx, in.tx, in.scope, !exists); err != nil {
 			return out, err
 		}
 	}

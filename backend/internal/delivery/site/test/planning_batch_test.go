@@ -2,6 +2,7 @@ package site_test
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"testing"
 	"time"
@@ -203,6 +204,24 @@ func TestSitePlanBatchShortPostgres(t *testing.T) {
 	}
 }
 
+func waitForPlanWriter(t *testing.T, tx *sql.Tx) {
+	t.Helper()
+	until := time.Now().Add(10 * time.Second)
+	for {
+		var waiting bool
+		if err := tx.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("concurrent writer did not wait for the current transaction")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestSitePlanWaitRevisionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx, svc := t.Context(), *h.Server.SiteService()
@@ -230,20 +249,7 @@ func TestSitePlanWaitRevisionPostgres(t *testing.T) {
 		got, err := svc.SaveSitePlan(ctx, h.EnvID, req, "op", "operator", "user")
 		done <- response{got, err}
 	}()
-	until := time.Now().Add(10 * time.Second)
-	for {
-		var waiting bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting {
-			break
-		}
-		if time.Now().After(until) {
-			t.Fatal("save did not wait for prior writer")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForPlanWriter(t, tx)
 	var prior time.Time
 	if err := tx.QueryRowContext(ctx, `UPDATE delivery_site_service_bindings SET replicas=4,updated_at=clock_timestamp() WHERE environment_id=$1 AND product=$2 RETURNING updated_at`, h.EnvID, req.Product).Scan(&prior); err != nil {
 		t.Fatal(err)

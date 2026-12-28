@@ -1,6 +1,8 @@
 package site_test
 
 import (
+	"context"
+	"database/sql"
 	"net/http"
 	"slices"
 	"testing"
@@ -37,7 +39,8 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 		"name": "认证主机", "conditions": []map[string]any{{"field": "hostName", "op": "contains", "value": "auth-"}},
 	}, http.StatusCreated, &group)
 	// Malformed, unrelated definitions must neither block this plan nor select every host.
-	if _, err := h.EnvDB().Exec(`INSERT INTO cmdb_dynamic_groups(id,payload) VALUES('unused',jsonb_build_object('id','unused','appid',$1::text,'conditions',null))`, h.EnvServer().LegacyAppID()); err != nil {
+	if _, err := h.EnvDB().Exec(`INSERT INTO cmdb_dynamic_groups(id,app_id,name,conditions,updated_by)
+ VALUES('unused',$1,'未使用的分组','[{"field":"topologyNode","op":"equals","value":"missing"}]','op')`, h.EnvServer().LegacyAppID()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -82,10 +85,60 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 		t.Fatalf("missing group not reported: %+v", binding)
 	}
 	var run site.PrecheckRun
+	// 已丢失的分组可读，但不能重新绑定。其他有效字段也不能写入一半。
+	req := sitePlanInput(sampleproduct.ProductCode)
+	req.Bindings[0].DynamicGroupID = group.ID
+	fields := decodeG05Fields(t, h.DoRaw(http.MethodPut, env+"/site/plan", req, nil), http.StatusUnprocessableEntity)
+	if fields["bindings[0].dynamicGroupId"] == "" {
+		t.Fatalf("missing group error: %v", fields)
+	}
+	if binding, _ = plan(); binding.ServiceName != "auth-svc" {
+		t.Fatalf("invalid save changed bindings: %v", binding)
+	}
+	if saved, err := readSavedValues(t, h, req.Product); err != nil || saved["PORT"] != "" {
+		t.Fatalf("failed binding wrote parameter: %v", err)
+	}
+
 	h.API(http.MethodPost, env+"/site/prechecks", map[string]any{"versionId": pv.ID}, http.StatusCreated, &run)
 	if !slices.ContainsFunc(run.Items, func(it site.PrecheckItem) bool {
 		return it.Category == "planning_hosts" && it.Status == site.PrecheckFailed && it.ServiceName == "auth-svc"
 	}) {
 		t.Fatalf("precheck passed a deleted group: %+v", run.Items)
 	}
+}
+
+func TestSitePlanConcurrentGroupDeletePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	svc := *h.Server.SiteService()
+	path := "/api/v1/environments/" + h.EnvID + "/cmdb/dynamic-groups"
+	var group definition.CMDBDynamicGroupResult
+	h.API(http.MethodPost, path, map[string]any{"name": "暂无匹配", "conditions": []any{}}, http.StatusCreated, &group)
+	req := sitePlanInput("race")
+	req.Bindings[0].DynamicGroupID = group.ID
+	resolve := svc.GroupHosts
+	deleted := make(chan int, 1)
+	svc.GroupHosts = func(ctx context.Context, tx *sql.Tx, env string, ids []string, protect bool) (map[string][]string, error) {
+		hosts, err := resolve(ctx, tx, env, ids, protect)
+		if err != nil {
+			return nil, err
+		}
+		// 分组已读出，规划尚未提交。删除必须等规划提交，再查一次引用。
+		go func() {
+			resp := h.DoRaw(http.MethodDelete, path+"/"+group.ID, nil, nil)
+			resp.Body.Close()
+			deleted <- resp.StatusCode
+		}()
+		waitForPlanWriter(t, tx)
+		return hosts, nil
+	}
+	view, err := svc.SaveSitePlan(t.Context(), h.EnvID, req, "operator", "operator", "user")
+	if err != nil || len(view.Bindings) != 1 || view.Bindings[0].GroupMissing {
+		t.Fatalf("save group without matches: %v %v", view.Bindings, err)
+	}
+	if got := <-deleted; got != http.StatusConflict {
+		t.Fatalf("deleted in-use group: %d", got)
+	}
+	req.Bindings[0].DynamicGroupID = ""
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", req, http.StatusOK, nil)
+	h.API(http.MethodDelete, path+"/"+group.ID, nil, http.StatusOK, nil)
 }
