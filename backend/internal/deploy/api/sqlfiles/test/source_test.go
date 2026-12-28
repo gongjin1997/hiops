@@ -331,8 +331,8 @@ func TestSQLObjectFieldsPostgres(t *testing.T) {
 		t.Fatal("mixed batch source")
 	}
 	flat := document{"name": "legacy", "steps": []document{{"stepType": "sqlTool", "stepName": "sql", "sqlVersion": "1", "connectionRef": "demo-db", "sqlFile": sourcePrefix + "missing.sql"}}}
-	if !bytes.Contains(request(t, h, "POST", path+"/import", document{"formatVersion": 2, "template": flat}, 409, nil, nil), []byte("steps[0].sqlFile")) {
-		t.Fatal("flat field")
+	if !bytes.Contains(request(t, h, "POST", path+"/import", document{"formatVersion": 2, "template": flat}, 422, nil, nil), []byte("steps[0].stepType")) {
+		t.Fatal("应在解析步骤时拒绝平铺字段")
 	}
 	if before != state(t, h) {
 		t.Fatal("field validation wrote data")
