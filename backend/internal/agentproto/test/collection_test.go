@@ -34,7 +34,9 @@ func TestCollectionScopeAndWire(t *testing.T) {
 		}
 	}
 	fields := [4]string{"target", "main", "user", root + "/collect/report.txt"}
-	bind := func(s [4]string) string { return agentproto.CollectionBinding(s[0], s[1], s[2], s[3]) }
+	bind := func(s [4]string) string {
+		return agentproto.CollectionReadBinding(s[0], s[1], s[2], s[3], &agentproto.CollectionOptions{})
+	}
 	base := bind(fields)
 	for i := range fields {
 		other := fields

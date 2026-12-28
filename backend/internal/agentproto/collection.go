@@ -1,9 +1,6 @@
 package agentproto
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"regexp"
 	"strings"
 	"unicode"
@@ -14,16 +11,14 @@ import (
 const (
 	CollectionKind           = "collectFile"
 	CollectionHeader         = "X-HiOPS-Collection"
-	CollectionVersion        = "exchange-user-v1"
+	CollectionVersion        = "frames-v1"
 	CollectionUserHeader     = "X-HiOPS-Collection-User"
 	CollectionRoot           = "/opt/hiops/files"
-	CollectionStreamHeader   = "X-HiOPS-Collection-Stream"
-	CollectionStreamVersion  = "frames-v1"
 	CollectionStreamMaxBytes = 1 << 30
 )
 
-func SupportsCollectionStream(versions []string) bool {
-	return len(versions) == 1 && versions[0] == CollectionStreamVersion
+func SupportsCollection(versions []string) bool {
+	return len(versions) == 1 && versions[0] == CollectionVersion
 }
 
 // ValidCollectionUser checks the account name a node program reports. Every
@@ -80,12 +75,4 @@ func ValidCollectionPath(file string) bool {
 		}
 	}
 	return true
-}
-
-// CollectionBinding compares the exact work returned by the authenticated
-// claim with the server's current scope. It grants no permissions on its own.
-func CollectionBinding(target, environment, user, path string) string {
-	raw, _ := json.Marshal([]string{CollectionVersion, target, environment, user, path})
-	h := sha256.Sum256(raw)
-	return hex.EncodeToString(h[:])
 }

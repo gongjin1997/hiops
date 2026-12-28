@@ -69,7 +69,6 @@ export function collectErrors(err: ApiError, directory: boolean, tail: boolean):
   if (err.status === 403) return { form: T.forbidden }
   if (err.status === 409 && Array.isArray(err.details.violations)) {
     const codes = err.details.violations.map((v) => v?.code)
-    if (codes.includes('collection_options_unavailable')) return { form: T.optionsUnavailable }
     if (codes.includes('storage_unavailable')) return { form: T.storageUnavailable }
     if (codes.includes('collection_unavailable')) return { form: T.unavailable }
   }

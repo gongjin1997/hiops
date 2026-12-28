@@ -161,7 +161,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	ctx := r.Context()
-	collectUser := collect.Observe(a.project, a.project, a.id, a.hash, r)
+	collectUser := collect.Observe(a.project, a.id, a.hash, r)
 	var id, kind, job, task, digest string
 	var size int64
 	var encoded []byte
@@ -172,11 +172,10 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
  WHERE t.node_id=$1 AND t.node_name=$2 AND t.address=$3 AND t.credential_hash=$4 AND t.status='queued' AND j.deadline>clock_timestamp()
  AND (NOT starts_with(j.fingerprint,$5) OR $6)
  AND (NOT starts_with(j.fingerprint,$7) OR ($8::text<>'' AND j.parameters->>'user'=$8
- AND (NOT jsonb_exists(j.parameters,'collection') OR $9)
  AND EXISTS(SELECT 1 FROM exec_targets k WHERE k.id=t.id AND k.status='running' AND k.external_ref=j.fingerprint)))
  AND NOT EXISTS(SELECT 1 FROM ops_basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
  ORDER BY j.deadline,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.name, a.address, a.hash,
-		ServiceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion, collect.Prefix, collectUser, collect.SupportsOptions(r)).
+		ServiceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion, collect.Prefix, collectUser).
 		Scan(&id, &kind, &job, &task, &encoded, &digest, &size, &fingerprint, &deadline)
 	if errors.Is(e, sql.ErrNoRows) {
 		httpx.WriteJSON(w, 200, map[string]any{"work": nil})
@@ -205,7 +204,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if strings.HasPrefix(fingerprint, collect.Prefix) {
-		options, err := collect.ClaimOptions(r, tx, a.project, a.project, id)
+		options, err := collect.ClaimOptions(r, tx, a.project, id)
 		if err != nil {
 			err = completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, task: task, kind: kind}, agentproto.OperationResult{Message: "文件收集授权已失效"})
 			if err == nil {
@@ -247,9 +246,6 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	work.ID, work.Kind, work.Environment, work.SHA256, work.Size = id, kind, a.project, digest, size
 	if strings.HasPrefix(fingerprint, collect.Prefix) {
 		work.Kind = agentproto.CollectionKind
-		if work.Collection != nil {
-			work.Kind = agentproto.ScopedCollectionKind
-		}
 	} else if serviceCheck {
 		work.Kind = "check"
 	}
@@ -362,7 +358,7 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.status != "running" {
-		if !collect.AllowReplay(r, tx, s.CredentialKey, a.project, a.project, c.id, digest) {
+		if !collect.AllowReplay(r, tx, s.CredentialKey, a.project, c.id, digest) {
 			httpx.Fail(w, 409, "文件收集回执不可用")
 			return
 		}
@@ -417,12 +413,12 @@ func (s *Service) heartbeatBasicOperation(w http.ResponseWriter, r *http.Request
 	}
 	reply := agentproto.OperationHeartbeatResponse{Status: effStatus}
 	if r.Header.Get(agentproto.CollectionHeader) != "" {
-		binding, err := collect.VerifyRead(r, tx, a.project, a.project, targetID)
+		binding, err := collect.VerifyRead(r, tx, a.project, targetID)
 		if err != nil || effStatus != "running" {
 			httpx.Fail(w, http.StatusForbidden, "文件收集授权或节点绑定已失效")
 			return
 		}
-		w.Header().Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
+		w.Header().Set(agentproto.CollectionHeader, agentproto.CollectionVersion)
 		reply.CollectionBinding = binding
 	}
 	httpx.WriteJSON(w, http.StatusOK, reply)
@@ -591,7 +587,7 @@ func (s *Service) ExpireBasicJob(ctx context.Context) (bool, error) {
 // receiveStream releases the claim transaction before reading the body.
 // The frozen locator remains durable even if the final receipt rolls back.
 func (s *Service) receiveStream(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a BasicNodeIdentity, c BasicClaim, digest string) {
-	transfer, err := collect.PrepareStream(r, tx, s.CredentialKey, a.project, a.project, c.id, digest)
+	transfer, err := collect.PrepareStream(r, tx, s.CredentialKey, a.project, c.id, digest)
 	if err != nil {
 		httpx.Fail(w, 422, "收集流未协商或文件大小不受支持")
 		return

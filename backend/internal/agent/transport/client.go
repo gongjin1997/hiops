@@ -138,7 +138,7 @@ func (c *Client) RequestHeaders(ctx context.Context, method, path, lease string,
 	}
 	// net/http does not infer a length for SectionReader. Only the
 	// negotiated collection PUT uses this exact, rewindable range.
-	if method == "PUT" && r.Header.Get(agentproto.CollectionStreamHeader) == agentproto.CollectionStreamVersion {
+	if method == "PUT" && agentproto.SupportsCollection(r.Header.Values(agentproto.CollectionHeader)) {
 		if part, ok := body.(*io.SectionReader); ok {
 			r.ContentLength = part.Size()
 		}

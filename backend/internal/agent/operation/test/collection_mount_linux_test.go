@@ -50,13 +50,13 @@ func TestCollectionRegisteredRoot(t *testing.T) {
 
 	check := func(name, dir, path, private, want string, tail int64) {
 		t.Run(name, func(t *testing.T) {
-			w := agentproto.OperationWork{Kind: agentproto.ScopedCollectionKind, ID: "target", Lease: strings.Repeat("a", 64), Environment: "zone", User: u.Username, Timeout: 120, Path: path,
+			w := agentproto.OperationWork{Kind: agentproto.CollectionKind, ID: "target", Lease: strings.Repeat("a", 64), Environment: "zone", User: u.Username, Timeout: 120, Path: path,
 				Collection: &agentproto.CollectionOptions{DirectoryID: strings.Repeat("b", 32), Revision: 1, Root: dir, TailBytes: tail}}
 			var checks, uploads atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
 				if r.Method == "POST" && r.URL.Path == agentproto.OperationPrefix+w.ID+"/heartbeat" {
 					checks.Add(1)
-					out.Header().Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
+					out.Header().Set(agentproto.CollectionHeader, agentproto.CollectionVersion)
 					_ = json.NewEncoder(out).Encode(agentproto.OperationHeartbeatResponse{Status: "running", CollectionBinding: agentproto.CollectionReadBinding(w.ID, w.Environment, w.User, w.Path, w.Collection)})
 					return
 				}

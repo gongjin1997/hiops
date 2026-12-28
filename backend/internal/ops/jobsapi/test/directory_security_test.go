@@ -10,8 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,26 +23,6 @@ import (
 	"hiops/internal/ops/collect"
 	"hiops/internal/testkit/sampleproduct"
 )
-
-func scopeHeaders(p *collectionPeer) http.Header {
-	hdr := p.headers()
-	hdr.Set(agentproto.CollectionScopeHeader, agentproto.CollectionScopeVersion)
-	return hdr
-}
-
-func scopedClaim(t *testing.T, p *collectionPeer) *agentproto.OperationWork {
-	t.Helper()
-	res, err := p.client.RequestHeaders(t.Context(), "POST", agentproto.OperationPrefix+"claim", "", nil, scopeHeaders(p))
-	if err != nil {
-		t.Fatal("claim failed")
-	}
-	defer res.Body.Close()
-	w, err := operation.DecodeBasicOperationClaim(io.LimitReader(res.Body, 32<<10))
-	if err != nil {
-		t.Fatal("claim decode")
-	}
-	return w
-}
 
 func TestCollectionDirectoryRevocationPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -60,7 +38,7 @@ func TestCollectionDirectoryRevocationPostgres(t *testing.T) {
 	g := grant(t, h, root, "granted")
 	run := admitScoped(t, h, requestFile(p, g, "a.log", 4))
 	revoke(t, h, g)
-	if w := scopedClaim(t, p); w != nil {
+	if w := p.claimAs(t, p.headers()); w != nil {
 		t.Fatal("revoked before claim")
 	}
 	if got := refreshCollection(t, h, run.ID); got.Status == execution.StatusSucceeded {
@@ -69,11 +47,13 @@ func TestCollectionDirectoryRevocationPostgres(t *testing.T) {
 	g = grant(t, h, root, "granted")
 	req := requestFile(q, g, "a.log", 4)
 	run = admitScoped(t, h, req)
-	if q.claim(t) != nil {
-		t.Fatal("old poll received a scoped operation")
+	unknown := q.headers()
+	unknown.Set(agentproto.CollectionHeader, "unknown")
+	if q.claimAs(t, unknown) != nil {
+		t.Fatal("unsupported client received work")
 	}
-	w := scopedClaim(t, q)
-	if w == nil || w.Collection == nil || w.Kind != agentproto.ScopedCollectionKind || w.Collection.Root != root || w.Collection.DirectoryID != g.ID || w.Collection.TailBytes != 4 {
+	w := q.claimAs(t, q.headers())
+	if w == nil || w.Collection == nil || w.Kind != agentproto.CollectionKind || w.Collection.Root != root || w.Collection.DirectoryID != g.ID || w.Collection.TailBytes != 4 {
 		t.Fatal("missing grant")
 	}
 	bad := *w
@@ -94,7 +74,7 @@ func TestCollectionDirectoryRevocationPostgres(t *testing.T) {
 	if err := h.EnvDB().QueryRow(`SELECT bool_and(payload IS NULL AND digest IS NULL) FROM ops_basic_jobs`).Scan(&safe); err != nil || !safe {
 		t.Fatal("published data after revocation")
 	}
-	t.Log("revoked before claim or before read and changed handoff rejected; old poll after admission received no work")
+	t.Log("revoked before claim or before read and changed handoff rejected; unsupported claim after admission received no work")
 }
 
 func TestCollectionDirectoryRevocationDuringTransferPostgres(t *testing.T) {
@@ -144,12 +124,12 @@ func TestCollectionDirectoryRangeForgeryPostgres(t *testing.T) {
 	p, _ := streamNode(t, h, "range-check", 1<<20)
 	servePeer(t, p)
 	run := admitScoped(t, h, requestFile(p, savedGrant{}, collectPath, 4))
-	w := scopedClaim(t, p)
+	w := p.claimAs(t, p.headers())
 	if w == nil {
 		t.Fatal("missing task")
 	}
 	upload := func(src string, b []byte) int {
-		hdr := scopeHeaders(p)
+		hdr := p.headers()
 		sum := sha256.Sum256(b)
 		hdr.Set("X-Content-Sha256", hex.EncodeToString(sum[:]))
 		if src != "" {

@@ -42,8 +42,7 @@ func TestCollectionCapabilityAnnouncesAccount(t *testing.T) {
 			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
-				if r.Header.Get(agentproto.CollectionHeader) != agentproto.CollectionVersion || r.Header.Get(agentproto.CollectionUserHeader) != a.Username ||
-					r.Header.Get(agentproto.CollectionStreamHeader) != agentproto.CollectionStreamVersion || r.Header.Get(agentproto.CollectionScopeHeader) != agentproto.CollectionScopeVersion {
+				if !agentproto.SupportsCollection(r.Header.Values(agentproto.CollectionHeader)) || r.Header.Get(agentproto.CollectionUserHeader) != a.Username {
 					t.Error("account declaration missing")
 				}
 				w.Write([]byte(`{"work":null}`))
@@ -70,32 +69,32 @@ func collectionServer(t *testing.T, work *agentproto.OperationWork, deny string,
 				return
 			}
 			*uploaded, _ = io.ReadAll(r.Body)
-			if !agentproto.SupportsCollectionStream(r.Header.Values(agentproto.CollectionStreamHeader)) {
+			if !agentproto.SupportsCollection(r.Header.Values(agentproto.CollectionHeader)) || r.Header.Get(agentproto.CollectionSourceHeader) == "" {
 				t.Error("missing transfer version")
 			}
 			_ = json.NewEncoder(w).Encode(agentproto.OperationResult{Success: true, FileUser: work.User, SHA256: r.Header.Get("X-Content-Sha256")})
 			return
 		}
 		checks.Add(1)
-		if r.Header.Get("X-Lease-Token") != work.Lease || r.Header.Get(agentproto.CollectionHeader) != agentproto.CollectionVersion || r.Header.Get(agentproto.CollectionUserHeader) != work.User || !agentproto.SupportsCollectionStream(r.Header.Values(agentproto.CollectionStreamHeader)) {
+		if r.Header.Get("X-Lease-Token") != work.Lease || r.Header.Get(agentproto.CollectionUserHeader) != work.User || !agentproto.SupportsCollection(r.Header.Values(agentproto.CollectionHeader)) {
 			t.Error("authorization missing on read check")
 			w.WriteHeader(403)
 			return
 		}
-		w.Header().Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
-		reply := agentproto.OperationHeartbeatResponse{Status: "running", CollectionBinding: agentproto.CollectionBinding(work.ID, work.Environment, work.User, work.Path)}
+		w.Header().Set(agentproto.CollectionHeader, agentproto.CollectionVersion)
+		reply := agentproto.OperationHeartbeatResponse{Status: "running", CollectionBinding: agentproto.CollectionReadBinding(work.ID, work.Environment, work.User, work.Path, work.Collection)}
 		switch deny {
 		case "revoked":
 			w.WriteHeader(403)
 			return
 		case "no-stream":
-			w.Header().Del(agentproto.CollectionStreamHeader)
+			w.Header().Del(agentproto.CollectionHeader)
 		case "conflicting-stream":
-			w.Header().Add(agentproto.CollectionStreamHeader, "other")
+			w.Header().Add(agentproto.CollectionHeader, "other")
 		case "missing-binding":
 			reply.CollectionBinding = ""
 		case "wrong-path":
-			reply.CollectionBinding = agentproto.CollectionBinding(work.ID, work.Environment, work.User, work.Path+"-changed")
+			reply.CollectionBinding = agentproto.CollectionReadBinding(work.ID, work.Environment, work.User, work.Path+"-changed", work.Collection)
 		case "canceled":
 			reply.Status = "canceled"
 		}
@@ -144,7 +143,7 @@ func TestCollectionRejectsInvalidScopeBeforeUpload(t *testing.T) {
 			if tc.name == "no-permission" && os.Geteuid() == 0 {
 				t.Skip("root reads files without read permission bits")
 			}
-			work := agentproto.OperationWork{Kind: agentproto.CollectionKind, ID: "target", Lease: strings.Repeat("a", 64), Environment: "staging", Path: agentproto.CollectionRoot + "/" + tc.file, User: u.Username, Timeout: 120}
+			work := agentproto.OperationWork{Kind: agentproto.CollectionKind, Collection: &agentproto.CollectionOptions{}, ID: "target", Lease: strings.Repeat("a", 64), Environment: "staging", Path: agentproto.CollectionRoot + "/" + tc.file, User: u.Username, Timeout: 120}
 			switch tc.name {
 			case "other-identity":
 				work.User = "different-test-account"
@@ -206,7 +205,7 @@ func TestCollectionReadsAnyReadableFile(t *testing.T) {
 		{"colon", "gc-10:00.log", "colon"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			work := agentproto.OperationWork{Kind: agentproto.CollectionKind, ID: "target", Lease: strings.Repeat("d", 64), Environment: "staging", Path: agentproto.CollectionRoot + "/" + tc.file, User: u.Username, Timeout: 120}
+			work := agentproto.OperationWork{Kind: agentproto.CollectionKind, Collection: &agentproto.CollectionOptions{}, ID: "target", Lease: strings.Repeat("d", 64), Environment: "staging", Path: agentproto.CollectionRoot + "/" + tc.file, User: u.Username, Timeout: 120}
 			var body []byte
 			server, checks, uploads := collectionServer(t, &work, "", &body)
 			defer server.Close()
@@ -220,7 +219,7 @@ func TestCollectionReadsAnyReadableFile(t *testing.T) {
 }
 
 func TestCollectionWireRejectsAmbiguousFields(t *testing.T) {
-	var w = agentproto.OperationWork{Kind: agentproto.CollectionKind, ID: "target", Lease: strings.Repeat("b", 64), Environment: "staging", Path: agentproto.CollectionRoot + "/collect/report.txt", User: "sample", Timeout: 120}
+	var w = agentproto.OperationWork{Kind: agentproto.CollectionKind, Collection: &agentproto.CollectionOptions{}, ID: "target", Lease: strings.Repeat("b", 64), Environment: "staging", Path: agentproto.CollectionRoot + "/collect/report.txt", User: "sample", Timeout: 120}
 	raw, _ := json.Marshal(w)
 	for _, extra := range []string{`,"modelFile":null`, `,"group":""`, `,"credential":"test"`, `,"extra":true`} {
 		body := `{"work":` + strings.TrimSuffix(string(raw), "}") + extra + "}}"

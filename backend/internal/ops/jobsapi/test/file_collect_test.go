@@ -11,10 +11,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"hiops/internal/agent/operation"
 	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 	"hiops/internal/execution"
@@ -23,22 +25,22 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-// Keep these wire assertions independent of the implementation so the
 // same tests can reproduce the old empty-success behavior on the base.
 const (
 	collectPath          = "/opt/hiops/files/collect/report.txt"
 	collectionCapability = "X-HiOPS-Collection"
-	collectionVersion    = "exchange-user-v1"
+	collectionVersion    = "frames-v1"
 	collectionUser       = "X-HiOPS-Collection-User"
 	collectionPrefix     = "ops-collect-v1/"
 )
 
 type collectionReceipt struct {
-	Size      int64     `json:"size"`
-	SHA256    string    `json:"sha256"`
-	NodeUser  string    `json:"nodeUser"`
-	Download  string    `json:"download"`
-	ExpiresAt time.Time `json:"expiresAt"`
+	Size      int64                      `json:"size"`
+	SHA256    string                     `json:"sha256"`
+	NodeUser  string                     `json:"nodeUser"`
+	Range     agentproto.CollectionRange `json:"range"`
+	Download  string                     `json:"download"`
+	ExpiresAt time.Time                  `json:"expiresAt"`
 }
 
 type collectMap map[string]any
@@ -158,7 +160,7 @@ func TestOpsCollectRequiresStreamPostgres(t *testing.T) {
 	node := registerPeer(t, h, "missing-stream")
 	user := node.username
 	headers := node.headers()
-	headers.Del(agentproto.CollectionStreamHeader)
+	headers.Del(agentproto.CollectionHeader)
 	res, err := node.client.RequestHeaders(t.Context(), "POST", agentproto.OperationPrefix+"claim", "", nil, headers)
 	if err != nil {
 		t.Fatal("claim without stream failed")
@@ -168,7 +170,7 @@ func TestOpsCollectRequiresStreamPostgres(t *testing.T) {
 	req := collectMap{"hosts": []string{node.host}, "path": collectPath}
 	// A caller cannot supply the capability through the ops request.
 	var rejection httpx.ErrorEnvelope
-	collectRequest(t, h, "POST", collectURL(h), req, map[string]string{collectionCapability: collectionVersion, collectionUser: user, agentproto.CollectionStreamHeader: agentproto.CollectionStreamVersion}, 409, &rejection)
+	collectRequest(t, h, "POST", collectURL(h), req, map[string]string{collectionCapability: collectionVersion, collectionUser: user}, 409, &rejection)
 	if rejection.Error.Code != httpx.ErrCodeGateUnsatisfied {
 		t.Fatal("missing capability gate")
 	}
@@ -249,21 +251,24 @@ func (p *collectionPeer) headers() http.Header {
 	hdr := http.Header{}
 	hdr.Set(collectionCapability, collectionVersion)
 	hdr.Set(collectionUser, p.username)
-	hdr.Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
 	return hdr
 }
-func (p *collectionPeer) claim(t *testing.T) *agentproto.OperationWork {
+func (p *collectionPeer) claimAs(t *testing.T, headers http.Header) *agentproto.OperationWork {
 	t.Helper()
-	res, err := p.client.RequestHeaders(t.Context(), "POST", agentproto.OperationPrefix+"claim", "", nil, p.headers())
+	res, err := p.client.RequestHeaders(t.Context(), "POST", agentproto.OperationPrefix+"claim", "", nil, headers)
 	if err != nil {
 		t.Fatal("test peer claim failed")
 	}
 	defer res.Body.Close()
-	var wire struct{ Work *agentproto.OperationWork }
-	if json.NewDecoder(res.Body).Decode(&wire) != nil {
-		t.Fatal("claim body invalid")
+	w, err := operation.DecodeBasicOperationClaim(io.LimitReader(res.Body, 32<<10))
+	if err != nil {
+		t.Fatal(err)
 	}
-	w := wire.Work
+	return w
+}
+func (p *collectionPeer) claim(t *testing.T) *agentproto.OperationWork {
+	t.Helper()
+	w := p.claimAs(t, p.headers())
 	if w != nil && (w.Path != collectPath || w.User != p.username || w.Kind != "collectFile" || w.Environment != p.app || w.ID == "") {
 		t.Fatal("unbound work")
 	}
@@ -284,6 +289,7 @@ func putStream(ctx context.Context, p *collectionPeer, w *agentproto.OperationWo
 		digest[0] ^= 1
 	}
 	headers.Set("X-Content-Sha256", hex.EncodeToString(digest[:]))
+	headers.Set(agentproto.CollectionSourceHeader, strconv.Itoa(len(data)))
 	headers.Set("Content-Type", "application/octet-stream")
 	res, err := p.client.RequestHeaders(ctx, "PUT", agentproto.OperationPrefix+w.ID+"/file", w.Lease, bytes.NewReader(data), headers)
 	if err != nil {
@@ -383,6 +389,9 @@ func TestOpsCollectPeerFilesPostgres(t *testing.T) {
 		digest := sha256.Sum256(expected)
 		if result.SHA256 != hex.EncodeToString(digest[:]) || result.Size != int64(len(expected)) || !result.ExpiresAt.After(time.Now()) || result.Download != collectURL(h)+"/"+run.ID+"/targets/"+target.ID+"/download" {
 			t.Fatal("digest or ownership mismatch")
+		}
+		if result.Range != (agentproto.CollectionRange{Mode: "full", SourceSize: result.Size, Length: result.Size}) {
+			t.Fatal("missing or inconsistent full-file range")
 		}
 		if result.NodeUser != a.username {
 			t.Fatalf("node account %q not reported", result.NodeUser)

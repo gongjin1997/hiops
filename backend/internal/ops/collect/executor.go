@@ -61,7 +61,7 @@ func (p Plan) Create(ctx context.Context, tx *sql.Tx, svc *execution.Service, en
 
 func (Executor) Validate(ctx context.Context, input json.RawMessage) error {
 	var p Plan
-	if ctx.Value(admissionKey{}) != true || json.Unmarshal(input, &p) != nil || len(p.Hosts) == 0 || !agentproto.ValidCollectionSelection(p.Path, p.Collection, false) || p.App == "" {
+	if ctx.Value(admissionKey{}) != true || json.Unmarshal(input, &p) != nil || len(p.Hosts) == 0 || !agentproto.ValidCollectionSelection(p.Path, p.Collection, false) {
 		return ErrDenied
 	}
 	for _, host := range p.Hosts {
@@ -103,7 +103,7 @@ func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t exec
 	// The overview counts the parent execution once. The transport actor
 	// identifies the kernel, while ops_basic_jobs.requester keeps the user.
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,'kernel:collect',$2,'pushfile','running','{}',120,1,$3,'execution-kernel','execution-kernel',now(),now(),now())`, job, p.App, run.ID); err != nil {
+ VALUES($1,'kernel:collect',$2,'pushfile','running','{}',120,1,$3,'execution-kernel','execution-kernel',now(),now(),now())`, job, run.EnvID, run.ID); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
@@ -135,12 +135,12 @@ func (e Executor) Dispatch(_ context.Context, r execution.DispatchRequest) (exec
 }
 
 type Result struct {
-	Range     *agentproto.CollectionRange `json:"range,omitempty"`
-	Size      int64                       `json:"size"`
-	SHA256    string                      `json:"sha256"`
-	NodeUser  string                      `json:"nodeUser,omitempty"`
-	Download  string                      `json:"download"`
-	ExpiresAt time.Time                   `json:"expiresAt"`
+	Range     agentproto.CollectionRange `json:"range"`
+	Size      int64                      `json:"size"`
+	SHA256    string                     `json:"sha256"`
+	NodeUser  string                     `json:"nodeUser"`
+	Download  string                     `json:"download"`
+	ExpiresAt time.Time                  `json:"expiresAt"`
 }
 
 func (e Executor) Query(ctx context.Context, r execution.QueryRequest) (execution.QueryResult, error) {
@@ -165,7 +165,7 @@ func (e Executor) Query(ctx context.Context, r execution.QueryRequest) (executio
 				return stop(ctx, tx, b.Job)
 			}
 			if b.Status == "queued" {
-				if app, user := available(r.EnvID, b.Node, b.Credential, b.Plan.Collection != nil); app != b.Plan.App || user != b.User {
+				if available(r.EnvID, b.Node, b.Credential) != b.User {
 					return stop(ctx, tx, b.Job)
 				}
 			}

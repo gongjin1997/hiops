@@ -217,7 +217,7 @@ func TestCollectionDirectoryRolesPostgres(t *testing.T) {
 	collectRequest(t, admin, "DELETE", url+"/"+g.ID, collectMap{"revision": 2}, nil, 409, nil)
 	collectRequest(t, admin, "POST", url, collectMap{"name": "other", "path": dir}, nil, 409, nil)
 	collectRequest(t, admin, "POST", url, collectMap{"name": "LOGS", "path": t.TempDir()}, nil, 409, nil)
-	p := newPeer(t, h, "foreign-test")
+	p := registerPeer(t, h, "foreign-test")
 	before := snapshotOpsDB(t, t.Context(), h.DB)
 	collectRequest(t, h, "POST", collectURL(h), requestFile(p, foreign, "a.log", 0), nil, 404, nil)
 	want := requestFile(p, g, "a.log", 1)
@@ -226,7 +226,7 @@ func TestCollectionDirectoryRolesPostgres(t *testing.T) {
 	var e httpx.ErrorEnvelope
 	collectRequest(t, h, "POST", collectURL(h), requestFile(p, g, "a.log", 1), nil, 409, &e)
 	if e.Error.Code != httpx.ErrCodeGateUnsatisfied || before != snapshotOpsDB(t, t.Context(), h.DB) || p.claim(t) != nil {
-		t.Fatal("legacy node received enhanced work")
+		t.Fatal("node without a collection registration received work")
 	}
 	start := make(chan struct{})
 	results := make(chan int, 2)

@@ -133,25 +133,19 @@ func DecodeBasicOperationClaim(reader io.Reader) (*agentproto.OperationWork, err
 	if err := json.Unmarshal(envelope.Work, &fields); err != nil {
 		return nil, err
 	}
-	if w.Kind == agentproto.CollectionKind || w.Kind == agentproto.ScopedCollectionKind {
-		if w.Kind == agentproto.ScopedCollectionKind {
-			d := json.NewDecoder(bytes.NewReader(fields["collection"]))
-			d.DisallowUnknownFields()
-			var opt agentproto.CollectionOptions
-			if d.Decode(&opt) != nil || w.Collection == nil || opt != *w.Collection {
-				return nil, errCollectionScope
-			}
+	if w.Kind == agentproto.CollectionKind {
+		d := json.NewDecoder(bytes.NewReader(fields["collection"]))
+		d.DisallowUnknownFields()
+		var opt agentproto.CollectionOptions
+		if d.Decode(&opt) != nil || w.Collection == nil || opt != *w.Collection {
+			return nil, errCollectionScope
 		}
 		if !validCollectionWork(w) {
 			return nil, errCollectionScope
 		}
 		for field := range fields {
 			switch field {
-			case "collection":
-				if w.Kind != agentproto.ScopedCollectionKind {
-					return nil, errCollectionScope
-				}
-			case "id", "lease", "kind", "environment", "user", "path", "timeout":
+			case "collection", "id", "lease", "kind", "environment", "user", "path", "timeout":
 			default:
 				return nil, errCollectionScope
 			}
@@ -167,7 +161,7 @@ func DecodeBasicOperationClaim(reader io.Reader) (*agentproto.OperationWork, err
 }
 
 func (a *Runner) ApplyBasicOperation(ctx context.Context, w *agentproto.OperationWork) (agentproto.OperationResult, bool) {
-	if w.Kind == agentproto.CollectionKind || w.Kind == agentproto.ScopedCollectionKind {
+	if w.Kind == agentproto.CollectionKind {
 		err := a.collectScopedFile(ctx, w)
 		if err == nil || errors.Is(err, errBasicReceiptUnknown) {
 			return agentproto.OperationResult{}, true

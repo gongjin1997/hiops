@@ -5,12 +5,16 @@ import { msg } from '@/i18n'
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from '@/lib/auth'
 import { isApiError } from '@/lib/request/errors'
 import { opsKeys, type KernelRun, type KernelRunTarget } from './api'
-import { legacyCollectionLimit, collectionRows, type FileReceipt } from './collection'
-import { capability, VerificationError, verifyCollection } from './collectionDownload'
+import { collectionRows, type FileReceipt } from './collection'
+import {
+  capability,
+  inlineDigestLimit,
+  VerificationError,
+  verifyCollection,
+} from './collectionDownload'
 import T from './i18n/zh-CN/collect.json'
 import {
   Button,
-  Bytes,
   type Column,
   CopyText,
   DataTable,
@@ -54,40 +58,28 @@ function ReceiptInfo({ target, file }: Row) {
   const range = file.range
   return (
     <div className="flex flex-col gap-0.5">
-      {range && (
-        <>
-          <span className="font-semibold">
-            {range.mode === 'tail'
-              ? T.tailSummary.replace('{size}', `${range.tailBytes} ${T.tailUnitBytes}`)
-              : T.full}
-          </span>
-          <div className="flex flex-wrap items-center gap-1 text-13 text-muted-foreground">
-            <span>{T.source.replace('{source}', String(range.sourceSize))}</span>
-            <span>{T.offset.replace('{offset}', String(range.offset))}</span>
-          </div>
-          {range.mode === 'tail' && range.sourceSize < range.tailBytes && (
-            <span className="text-13 text-muted-foreground">{T.short}</span>
-          )}
-        </>
+      <span className="font-semibold">
+        {range.mode === 'tail'
+          ? T.tailSummary.replace('{size}', `${range.tailBytes} ${T.tailUnitBytes}`)
+          : T.full}
+      </span>
+      <div className="flex flex-wrap items-center gap-1 text-13 text-muted-foreground">
+        <span>{T.source.replace('{source}', String(range.sourceSize))}</span>
+        <span>{T.offset.replace('{offset}', String(range.offset))}</span>
+      </div>
+      {range.mode === 'tail' && range.sourceSize < range.tailBytes && (
+        <span className="text-13 text-muted-foreground">{T.short}</span>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        {range ? (
-          <span>{T.actual.replace('{bytes}', String(file.size))}</span>
-        ) : (
-          <span title={file.size + ' B'}>
-            <Bytes value={file.size} />
-          </span>
-        )}
+        <span>{T.actual.replace('{bytes}', String(file.size))}</span>
         <CopyText value={file.sha256} head={7} />
       </div>
       <span className="text-13 text-muted-foreground">
         <Time value={file.expiresAt} />
       </span>
-      {file.nodeUser && (
-        <span className="text-13 text-muted-foreground">
-          {T.nodeUser.replace('{user}', file.nodeUser)}
-        </span>
-      )}
+      <span className="text-13 text-muted-foreground">
+        {T.nodeUser.replace('{user}', file.nodeUser)}
+      </span>
     </div>
   )
 }
@@ -163,9 +155,7 @@ export function CollectionResults({
             file={file}
             onDenied={() => setDenied(true)}
             onLarge={setLargeTarget}
-            blocked={
-              !!largeTarget && largeTarget !== target.id && file.size > legacyCollectionLimit
-            }
+            blocked={!!largeTarget && largeTarget !== target.id && file.size > inlineDigestLimit}
           />
         )
       },
@@ -177,7 +167,7 @@ export function CollectionResults({
       {waiting && <Notice>{T.waiting}</Notice>}
       {authorized &&
         user.id === run.actor &&
-        rows.some((row) => row.file && row.file.size > legacyCollectionLimit) && (
+        rows.some((row) => row.file && row.file.size > inlineDigestLimit) && (
           <Notice>{T.large}</Notice>
         )}
       <SectionTitle
@@ -223,7 +213,7 @@ function Download({
   const [percent, setPercent] = useState<number>()
   const [notice, setNotice] = useState('')
   const active = useRef<AbortController | null>(null)
-  const large = file.size > legacyCollectionLimit
+  const large = file.size > inlineDigestLimit
   useLayoutEffect(
     () => () => {
       if (active.current) {
@@ -277,6 +267,7 @@ function Download({
       row.file?.size === file.size &&
       row.file.sha256 === file.sha256 &&
       row.file.expiresAt === file.expiresAt &&
+      row.file.nodeUser === file.nodeUser &&
       JSON.stringify(row.file.range) === JSON.stringify(file.range)
     )
   }

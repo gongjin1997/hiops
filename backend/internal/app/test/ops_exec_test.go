@@ -793,7 +793,6 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	headers := http.Header{}
 	headers.Set(agentproto.CollectionHeader, agentproto.CollectionVersion)
 	headers.Set(agentproto.CollectionUserHeader, sampleproduct.CurrentOSUser(t))
-	headers.Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
 	resp, err := peer.RequestHeaders(t.Context(), "POST", agentproto.OperationPrefix+"claim", "", nil, headers)
 	if err != nil {
 		t.Fatal("capability claim failed")

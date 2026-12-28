@@ -12,18 +12,12 @@ import (
 
 var ErrDirectory = errors.New("本环境没有该目录授权")
 var ErrDirectoryRevision = errors.New("目录授权已变化，请刷新后重新选择")
-var ErrOptions = errors.New("节点不支持授权目录或末尾片段，请先升级节点")
-
-func SupportsOptions(r *http.Request) bool {
-	v := r.Header.Values(agentproto.CollectionScopeHeader)
-	return len(v) == 1 && v[0] == agentproto.CollectionScopeVersion
-}
 
 func (p Plan) directory(ctx context.Context, tx *sql.Tx, env string, lock bool) (string, error) {
 	if !agentproto.ValidCollectionSelection(p.Path, p.Collection, false) {
 		return "", ErrDenied
 	}
-	if p.Collection == nil || p.Collection.DirectoryID == "" {
+	if p.Collection.DirectoryID == "" {
 		return "", nil
 	}
 	query := `SELECT root_path,revision FROM ops_collection_directories WHERE environment_id=$1 AND id=$2 AND revoked_at IS NULL`
@@ -56,9 +50,6 @@ func (p Plan) resolved(ctx context.Context, tx *sql.Tx, env string, lock bool) (
 	if root != "" && store.TokenDigest(root) != p.DirectoryHash {
 		return nil, ErrDenied
 	}
-	if p.Collection == nil {
-		return nil, nil
-	}
 	opts := *p.Collection
 	opts.Root = root
 	return &opts, nil
@@ -66,12 +57,12 @@ func (p Plan) resolved(ctx context.Context, tx *sql.Tx, env string, lock bool) (
 
 // ClaimOptions returns the physical root only to the authenticated node and
 // only after checking the request as it exists at the moment of dispatch.
-func ClaimOptions(r *http.Request, tx *sql.Tx, env, app, target string) (*agentproto.CollectionOptions, error) {
+func ClaimOptions(r *http.Request, tx *sql.Tx, env, target string) (*agentproto.CollectionOptions, error) {
 	b, err := lookup(r.Context(), tx, env, target)
 	if err != nil {
 		return nil, err
 	}
-	if err = b.checkAgent(r, tx, app, "queued"); err != nil {
+	if err = b.checkAgent(r, tx, "queued"); err != nil {
 		return nil, err
 	}
 	return b.Plan.resolved(r.Context(), tx, env, true)

@@ -43,7 +43,7 @@ export interface KernelRunTarget {
 export interface KernelRunStep {
   id: string
   runId?: string
-  input?: { hosts?: unknown }
+  input?: { hosts?: unknown; collection?: unknown }
   stepKey: string
   name: string
   executorType: string

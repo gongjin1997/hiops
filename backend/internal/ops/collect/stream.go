@@ -16,26 +16,17 @@ import (
 
 var ErrStreamStore = errors.New("收集对象存储暂时不可用")
 
-func (b binding) selectedRange(r *http.Request) (*agentproto.CollectionRange, error) {
+func (b binding) selectedRange(r *http.Request) (agentproto.CollectionRange, error) {
 	v := r.Header.Values(agentproto.CollectionSourceHeader)
-	if b.Plan.Collection == nil {
-		if len(v) != 0 {
-			return nil, ErrDenied
-		}
-		return nil, nil
-	}
-	if !SupportsOptions(r) || len(v) != 1 {
-		return nil, ErrDenied
+	if len(v) != 1 {
+		return agentproto.CollectionRange{}, ErrDenied
 	}
 	source, err := strconv.ParseInt(v[0], 10, 64)
-	if err != nil || strconv.FormatInt(source, 10) != v[0] {
-		return nil, ErrDenied
-	}
 	out, ok := agentproto.CollectionWindow(source, b.Plan.Collection.TailBytes)
-	if !ok || out.Length != r.ContentLength {
-		return nil, ErrDenied
+	if err != nil || strconv.FormatInt(source, 10) != v[0] || !ok || out.Length != r.ContentLength {
+		return agentproto.CollectionRange{}, ErrDenied
 	}
-	return &out, nil
+	return out, nil
 }
 
 type Transfer struct {
@@ -49,12 +40,12 @@ func (b binding) identity() frames.Identity {
 	return frames.Identity{Owner: b.owner(), Length: b.Size, Digest: b.Digest}
 }
 
-func PrepareStream(r *http.Request, tx *sql.Tx, key, env, app, id, digest string) (*Transfer, error) {
+func PrepareStream(r *http.Request, tx *sql.Tx, key, env, id, digest string) (*Transfer, error) {
 	if r.ContentLength < 1 || r.ContentLength > agentproto.CollectionStreamMaxBytes || len(r.Header.Values("X-Content-Sha256")) != 1 {
 		return nil, ErrDenied
 	}
 	b, err := lookup(r.Context(), tx, env, id)
-	if err != nil || b.checkAgent(r, tx, app, "running") != nil {
+	if err != nil || b.checkAgent(r, tx, "running") != nil {
 		return nil, ErrDenied
 	}
 	loc, err := b.location(r.Context(), tx, key)
@@ -116,7 +107,7 @@ func (t *Transfer) Finalize(r *http.Request, tx *sql.Tx, complete func(agentprot
 	ctx := r.Context()
 	b, err := lookup(ctx, tx, t.b.Env, t.b.Target)
 	b.Range = t.b.Range
-	if err != nil || b.owner() != t.file.Owner || b.Credential != t.b.Credential || b.checkAgent(r, tx, t.b.App, "running") != nil {
+	if err != nil || b.owner() != t.file.Owner || b.Credential != t.b.Credential || b.checkAgent(r, tx, "running") != nil {
 		return ErrDenied
 	}
 	var id string

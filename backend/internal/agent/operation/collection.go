@@ -38,16 +38,10 @@ func advertiseCollection(headers http.Header, account string) {
 	}
 	headers.Set(agentproto.CollectionHeader, agentproto.CollectionVersion)
 	headers.Set(agentproto.CollectionUserHeader, account)
-	headers.Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
-	headers.Set(agentproto.CollectionScopeHeader, agentproto.CollectionScopeVersion)
 }
 
 func validCollectionWork(w *agentproto.OperationWork) bool {
-	expected := agentproto.CollectionKind
-	if w.Collection != nil {
-		expected = agentproto.ScopedCollectionKind
-	}
-	if w.Kind != expected {
+	if w.Kind != agentproto.CollectionKind {
 		return false
 	}
 	return transport.SafeComponent(w.ID, 128) && transport.LowercaseDigest(w.Lease) &&
@@ -82,7 +76,7 @@ func (a *Runner) collectScopedFile(ctx context.Context, w *agentproto.OperationW
 	if err != nil || ack.Status != "running" || ack.CollectionBinding != agentproto.CollectionReadBinding(w.ID, w.Environment, account, w.Path, w.Collection) || ctx.Err() != nil {
 		return errCollectionScope
 	}
-	if !agentproto.SupportsCollectionStream(res.Header.Values(agentproto.CollectionStreamHeader)) {
+	if !agentproto.SupportsCollection(res.Header.Values(agentproto.CollectionHeader)) {
 		return errCollectionScope
 	}
 	path, err := a.collectionFile(w)
@@ -101,7 +95,7 @@ func (a *Runner) collectScopedFile(ctx context.Context, w *agentproto.OperationW
 // used as given, anywhere on the host. A workspace path maps below the
 // exchange area as <exchange>/<environment>/<file>.
 func (a *Runner) collectionFile(w *agentproto.OperationWork) (string, error) {
-	if w.Collection != nil && w.Collection.DirectoryID != "" {
+	if w.Collection.DirectoryID != "" {
 		if !agentproto.ValidCollectionDirectory(w.Collection.Root) || !agentproto.ValidCollectionRelative(w.Path) {
 			return "", errCollectionScope
 		}
@@ -127,18 +121,12 @@ func (a *Runner) uploadCollection(ctx context.Context, file *os.File, w *agentpr
 	if e != nil || !info.Mode().IsRegular() {
 		return basicFileError("源文件类型或大小不支持")
 	}
-	offset, length := int64(0), info.Size()
-	if w.Collection != nil {
-		selected, ok := agentproto.CollectionWindow(length, w.Collection.TailBytes)
-		if !ok {
-			return errCollectionTooLarge
-		}
-		headers.Set(agentproto.CollectionSourceHeader, strconv.FormatInt(length, 10))
-		offset, length = selected.Offset, selected.Length
+	selected, ok := agentproto.CollectionWindow(info.Size(), w.Collection.TailBytes)
+	if !ok {
+		return errCollectionTooLarge
 	}
-	if length > agentproto.CollectionStreamMaxBytes || w.Collection == nil && length == 0 {
-		return basicFileError("源文件类型或大小不支持")
-	}
+	headers.Set(agentproto.CollectionSourceHeader, strconv.FormatInt(selected.SourceSize, 10))
+	offset, length := selected.Offset, selected.Length
 	hash := sha256.New()
 	n, e := io.Copy(hash, collectionSource{ctx, io.NewSectionReader(file, offset, length)})
 	if e != nil || n != length {

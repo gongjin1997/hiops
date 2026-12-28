@@ -7,12 +7,7 @@ import (
 	"strings"
 )
 
-const (
-	CollectionScopeHeader  = "X-HiOPS-Collection-Scope"
-	CollectionScopeVersion = "directory-tail-v1"
-	CollectionSourceHeader = "X-HiOPS-Collection-Source-Size"
-	ScopedCollectionKind   = "collectFileRange"
-)
+const CollectionSourceHeader = "X-HiOPS-Collection-Source-Size"
 
 // Root is filled only in an authenticated handoff. It is never taken from
 // an operator's request or stored in a public execution definition.
@@ -57,14 +52,11 @@ func ValidCollectionRelative(file string) bool {
 
 // wire distinguishes a resolved node claim from the opaque saved options.
 func ValidCollectionSelection(file string, opt *CollectionOptions, wire bool) bool {
-	if opt == nil {
-		return ValidCollectionPath(file)
-	}
-	if opt.TailBytes < 0 || opt.TailBytes > CollectionStreamMaxBytes {
+	if opt == nil || opt.TailBytes < 0 || opt.TailBytes > CollectionStreamMaxBytes {
 		return false
 	}
 	if opt.DirectoryID == "" {
-		return opt.Revision == 0 && opt.Root == "" && opt.TailBytes > 0 && ValidCollectionPath(file)
+		return opt.Revision == 0 && opt.Root == "" && ValidCollectionPath(file)
 	}
 	if len(opt.DirectoryID) != 32 || opt.Revision < 1 || !ValidCollectionRelative(file) {
 		return false
@@ -78,12 +70,9 @@ func ValidCollectionSelection(file string, opt *CollectionOptions, wire bool) bo
 	return opt.Root == ""
 }
 
+// Bind the pre-read heartbeat to the complete claim, including any directory and range.
 func CollectionReadBinding(target, env, user, path string, opt *CollectionOptions) string {
-	base := CollectionBinding(target, env, user, path)
-	if opt == nil {
-		return base
-	}
-	raw, _ := json.Marshal([]any{CollectionScopeVersion, base, opt})
+	raw, _ := json.Marshal([]any{CollectionVersion, target, env, user, path, opt})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }

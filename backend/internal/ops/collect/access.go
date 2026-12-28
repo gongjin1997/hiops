@@ -34,17 +34,13 @@ var ErrStorage = errors.New("请在集成配置中为本环境的文件收集选
 var ErrExpired = errors.New("文件收集下载已失效")
 
 func declares(r *http.Request, username string) bool {
-	if !agentproto.SupportsCollectionStream(r.Header.Values(agentproto.CollectionStreamHeader)) {
-		return false
-	}
-	return len(r.Header.Values(agentproto.CollectionHeader)) == 1 && len(r.Header.Values(agentproto.CollectionUserHeader)) == 1 &&
-		r.Header.Get(agentproto.CollectionHeader) == agentproto.CollectionVersion && r.Header.Get(agentproto.CollectionUserHeader) == username
+	return agentproto.SupportsCollection(r.Header.Values(agentproto.CollectionHeader)) &&
+		len(r.Header.Values(agentproto.CollectionUserHeader)) == 1 && r.Header.Get(agentproto.CollectionUserHeader) == username
 }
 
 type capability struct {
-	options            bool
-	app, user, binding string
-	expires            time.Time
+	user, binding string
+	expires       time.Time
 }
 type registration struct{ env, node string }
 
@@ -57,12 +53,12 @@ var capabilities = struct {
 // Only the authenticated node claim endpoint may announce support. Never
 // infer a username from a browser header or treat a heartbeat as capability.
 // The process-local hint expires on restart and is rechecked at every handoff.
-func Observe(env, app, node, credential string, r *http.Request) string {
+func Observe(env, node, credential string, r *http.Request) string {
 	key := registration{env, node}
 	user := r.Header.Get(agentproto.CollectionUserHeader)
 	capabilities.Lock()
 	defer capabilities.Unlock()
-	if !declares(r, user) || !agentproto.ValidCollectionUser(user) || app == "" || node == "" || credential == "" {
+	if !declares(r, user) || !agentproto.ValidCollectionUser(user) || env == "" || node == "" || credential == "" {
 		delete(capabilities.nodes, key)
 		return ""
 	}
@@ -75,20 +71,19 @@ func Observe(env, app, node, credential string, r *http.Request) string {
 		}
 		capabilities.sweep = now.Add(time.Minute)
 	}
-	capabilities.nodes[key] = capability{SupportsOptions(r), app, user, store.TokenDigest(credential), now.Add(90 * time.Second)}
+	capabilities.nodes[key] = capability{user, store.TokenDigest(credential), now.Add(90 * time.Second)}
 	return user
 }
 
-// available returns the node's application and the account its node
-// program announced. The node reads files with that account, root included.
-func available(env, node, credential string, options bool) (app, user string) {
+// The account must still belong to the same authenticated node in this environment.
+func available(env, node, credential string) string {
 	capabilities.Lock()
 	defer capabilities.Unlock()
 	c := capabilities.nodes[registration{env, node}]
-	if options && !c.options || c.binding != store.TokenDigest(credential) || !time.Now().Before(c.expires) {
-		return "", ""
+	if c.binding != store.TokenDigest(credential) || !time.Now().Before(c.expires) {
+		return ""
 	}
-	return c.app, c.user
+	return c.user
 }
 
 // The scoped transaction sees environment data first and control tables
@@ -105,14 +100,13 @@ func Scoped(ctx context.Context, tx *sql.Tx, env string, fn func() error) error 
 }
 
 type Plan struct {
-	Collection    *agentproto.CollectionOptions `json:"collection,omitempty"`
+	Collection    *agentproto.CollectionOptions `json:"collection"`
 	DirectoryHash string                        `json:"directoryHash,omitempty"`
 	nodes         map[string]string             // node IDs pinned by Check, never supplied in JSON
 	storage       filestore.Ref                 // resolved inside the admission transaction, never from JSON
 	Hosts         []string                      `json:"hosts"`
 	Path          string                        `json:"path"`
 	Users         map[string]string             `json:"nodeUsers"`
-	App           string                        `json:"appId"`
 	Confirm       string                        `json:"confirmEnvironment,omitempty"`
 }
 
@@ -122,9 +116,6 @@ type Plan struct {
 func authorized(ctx context.Context, tx *sql.Tx, env, actor string, p Plan) error {
 	if _, err := p.resolved(ctx, tx, env, false); err != nil {
 		return err
-	}
-	if p.App == "" {
-		return ErrDenied
 	}
 	dec, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: actor, EnvID: env, ScopeType: perm.ScopeEnvironment, Permission: perm.PermOpsCollectExecute})
 	if err != nil {
@@ -178,14 +169,10 @@ func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, key string, fields *h
 	p.nodes = make(map[string]string, len(targets))
 	p.Users = make(map[string]string, len(targets))
 	for _, node := range targets {
-		app, user := available(env, node.NodeID, node.CredentialHash, p.Collection != nil)
-		if app == "" && p.Collection != nil {
-			return ErrOptions
-		}
-		if app == "" || p.App != "" && p.App != app {
+		user := available(env, node.NodeID, node.CredentialHash)
+		if user == "" {
 			return ErrDenied
 		}
-		p.App = app
 		p.nodes[node.HostName] = node.NodeID
 		p.Users[node.HostName] = user
 	}

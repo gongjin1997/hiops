@@ -33,7 +33,7 @@ func claimStream(t *testing.T, p *collectionPeer) *agentproto.OperationWork {
 	}
 	defer res.Body.Close()
 	var ack agentproto.OperationHeartbeatResponse
-	if err = json.NewDecoder(res.Body).Decode(&ack); err != nil || ack.CollectionBinding != agentproto.CollectionBinding(w.ID, w.Environment, w.User, w.Path) || res.Header.Get(agentproto.CollectionStreamHeader) != agentproto.CollectionStreamVersion {
+	if err = json.NewDecoder(res.Body).Decode(&ack); err != nil || ack.CollectionBinding != agentproto.CollectionReadBinding(w.ID, w.Environment, w.User, w.Path, w.Collection) || res.Header.Get(agentproto.CollectionHeader) != agentproto.CollectionVersion {
 		t.Fatal("unconfirmed stream")
 	}
 	return w
@@ -195,7 +195,7 @@ func TestFileStreamVersionAndLimitPostgres(t *testing.T) {
 	peerRun(t, h, b.host)
 	w := claimStream(t, b)
 	// Exercise the router directly so the client cannot normalize the length.
-	version := agentproto.CollectionStreamVersion
+	version := agentproto.CollectionVersion
 	for _, tc := range []struct {
 		version string
 		size    int64
@@ -203,10 +203,11 @@ func TestFileStreamVersionAndLimitPostgres(t *testing.T) {
 		req := httptest.NewRequest("PUT", agentproto.OperationPrefix+w.ID+"/file", bytes.NewReader([]byte("sample")))
 		req.Header = b.headers()
 		req.ContentLength = tc.size
+		req.Header.Set(agentproto.CollectionSourceHeader, "6")
 		if tc.version == "" {
-			req.Header.Del(agentproto.CollectionStreamHeader)
+			req.Header.Del(agentproto.CollectionHeader)
 		} else {
-			req.Header.Set(agentproto.CollectionStreamHeader, tc.version)
+			req.Header.Set(agentproto.CollectionHeader, tc.version)
 		}
 		req.Header.Set("X-Content-Sha256", strings.Repeat("a", 64))
 		req.Header.Set("Authorization", "Bearer "+b.client.Opts.Token)

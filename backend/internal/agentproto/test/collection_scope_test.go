@@ -48,8 +48,9 @@ func TestCollectionSelectionContract(t *testing.T) {
 			t.Fatal("authorization not bound to all fields")
 		}
 	}
-	if agentproto.CollectionReadBinding("a", "b", "c", "d", nil) != agentproto.CollectionBinding("a", "b", "c", "d") {
-		t.Fatal("legacy binding changed")
+	path := agentproto.CollectionRoot + "/a.log"
+	if agentproto.ValidCollectionSelection(path, nil, true) || !agentproto.ValidCollectionSelection(path, &agentproto.CollectionOptions{}, true) {
+		t.Fatal("work requires explicit options even for complete workspace files")
 	}
 }
 

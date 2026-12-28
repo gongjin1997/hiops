@@ -1,10 +1,13 @@
 import { collectedFileResponse } from '@/lib/request/collectedFile'
 import { collectionPath } from './api'
-import { collectionLimit, legacyCollectionLimit, type FileReceipt } from './collection'
+import { collectionLimit, type FileReceipt } from './collection'
 import T from './i18n/zh-CN/collect.json'
 
 export class VerificationError extends Error {}
 const mime = 'application/octet-stream'
+
+// Bound the contiguous buffer used by WebCrypto. Larger files are hashed in a worker.
+export const inlineDigestLimit = 8 * 1024 * 1024
 
 export function capability(size: number) {
   if (!globalThis.crypto?.subtle || globalThis.isSecureContext === false) return T.insecure
@@ -20,7 +23,7 @@ export function capability(size: number) {
     typeof Blob.prototype.arrayBuffer !== 'function'
   )
     return T.unsupportedSave
-  if (size > legacyCollectionLimit) {
+  if (size > inlineDigestLimit) {
     if (typeof Worker !== 'function' || typeof Blob.prototype.stream !== 'function')
       return T.unsupported
     try {
@@ -90,7 +93,7 @@ export async function verifyCollection(
   env: string,
   run: string,
   target: string,
-  receipt: FileReceipt,
+  receipt: Pick<FileReceipt, 'size' | 'sha256' | 'expiresAt'>,
   signal: AbortSignal,
   progress: (value: number) => void,
 ): Promise<Blob> {
@@ -111,7 +114,7 @@ export async function verifyCollection(
   }
   const unsupported = capability(size)
   if (unsupported) throw new VerificationError(unsupported)
-  const large = size > legacyCollectionLimit
+  const large = size > inlineDigestLimit
   const response = await collectedFileResponse(collectionPath(env, run, target), signal)
   const length = response.headers.get('Content-Length')
   const etag = response.headers.get('ETag')
@@ -121,15 +124,13 @@ export async function verifyCollection(
     (response.headers.get('Content-Encoding') ?? 'identity') !== 'identity' ||
     response.headers.get('Content-Type') !== mime ||
     response.headers.has('Content-Range') ||
-    (length !== null && length !== String(size)) ||
-    (etag !== null && etag !== '"' + sha256 + '"') ||
-    (large && (!length || !etag))
+    length !== String(size) ||
+    etag !== '"' + sha256 + '"'
   ) {
     await response.body?.cancel().catch(() => {})
     throw new VerificationError(T.badFile)
   }
   check()
-  // Retain the browser's immutable native Blob. Only the bounded legacy branch may use WebCrypto on the whole file.
   const blob = await response.blob()
   check()
   if (blob.type !== mime || blob.size !== size) throw new VerificationError(T.badFile)

@@ -2,8 +2,13 @@ import { createHash, webcrypto } from 'node:crypto'
 import { Blob as NodeBlob } from 'node:buffer'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { collectedFileResponse } from '@/lib/request/collectedFile'
-import { collectionLimit, legacyCollectionLimit } from '../collection'
-import { capability, VerificationError, verifyCollection } from '../collectionDownload'
+import { collectionLimit } from '../collection'
+import {
+  capability,
+  inlineDigestLimit,
+  VerificationError,
+  verifyCollection,
+} from '../collectionDownload'
 import { digestCollection, sliceSize } from '../collectionDigest'
 import T from '../i18n/zh-CN/collect.json'
 
@@ -68,7 +73,7 @@ it.each([
   sliceSize - 1,
   sliceSize,
   sliceSize + 1,
-  legacyCollectionLimit + 57,
+  inlineDigestLimit + 57,
 ])('SHA-256 与 Node 独立实现一致，覆盖填充和分片边界 %i 字节', async (size) => {
   const contents = Buffer.alloc(size, 'a')
   const value = await digestCollection(new NodeBlob([contents]) as Blob, () => {})
@@ -122,10 +127,8 @@ it('短读提前结束不发布摘要', async () => {
   await expect(digestCollection(broken as unknown as Blob, vi.fn())).rejects.toThrow()
 })
 
-it('旧小文件走同一受控 GET 与 WebCrypto，保留无附加头的兼容返回', async () => {
-  const get = vi.fn(
-    async () => new Response('abc', { headers: { 'Content-Type': 'application/octet-stream' } }),
-  )
+it('小文件按回执核对长度、ETag 和摘要再保存', async () => {
+  const get = vi.fn(async () => response(3))
   vi.stubGlobal('fetch', get)
   const result = await verify(3)
   expect(result.size).toBe(3)
@@ -141,6 +144,13 @@ it('旧小文件走同一受控 GET 与 WebCrypto，保留无附加头的兼容�
     }),
   )
   expect(MockWorker.current).toBeUndefined()
+})
+
+it.each(['Content-Length', 'ETag'])('小文件缺少 %s 也拒绝保存', async (key) => {
+  const res = response(3)
+  res.headers.delete(key)
+  vi.stubGlobal('fetch', async () => res)
+  await expect(verify(3)).rejects.toThrow(T.badFile)
 })
 
 it.each([0, -1, NaN, 0.5, collectionLimit + 1])('非法或超限大小 %s 不触发请求', async (n) => {
@@ -251,8 +261,8 @@ it('无 Worker 时保留小文件，不取大文件，拒绝降级为整份数�
   vi.stubGlobal('Worker', undefined)
   const get = vi.fn()
   vi.stubGlobal('fetch', get)
-  expect(capability(legacyCollectionLimit)).toBe('')
-  await expect(verify(legacyCollectionLimit + 1)).rejects.toThrow(T.unsupported)
+  expect(capability(inlineDigestLimit)).toBe('')
+  await expect(verify(inlineDigestLimit + 1)).rejects.toThrow(T.unsupported)
   expect(get).not.toHaveBeenCalled()
 })
 

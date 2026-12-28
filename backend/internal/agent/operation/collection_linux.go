@@ -41,7 +41,7 @@ func openCollectionFile(path, account string, w *agentproto.OperationWork) (*os.
 		err = errCollectionNotFile
 	case info.Size < 1:
 		err = errCollectionEmpty
-	case info.Size > agentproto.CollectionStreamMaxBytes && (w.Collection == nil || w.Collection.TailBytes <= 0):
+	case info.Size > agentproto.CollectionStreamMaxBytes && w.Collection.TailBytes <= 0:
 		err = errCollectionTooLarge
 	}
 	if err != nil {

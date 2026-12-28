@@ -28,13 +28,22 @@ const dir = { id: 'a1'.repeat(16), name: '运行日志', revision: 3 }
 const selected = { directoryId: dir.id, directoryRevision: dir.revision }
 const relative = 'app/error.log'
 const candidates = base + '/ops/file-collect/directories/candidates'
+const full = { mode: 'full', offset: 0, length: 3, sourceSize: 3 }
 const file = {
+  range: full,
+  nodeUser: 'sample',
   size: 3,
   sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
   download: base + '/ops/file-collect/r/targets/t/download',
   // 有效回执不随整组用例的运行耗时过期。过期和下载途中到期的用例单独指定时间。
   expiresAt: '2099-01-01T00:00:00Z',
 }
+const responseHeaders = {
+  'Content-Type': 'application/octet-stream',
+  'Content-Length': '3',
+  ETag: '"' + file.sha256 + '"',
+}
+
 function run(status = 'succeeded', output: unknown = file): KernelRun {
   return {
     id: 'r',
@@ -53,7 +62,7 @@ function run(status = 'succeeded', output: unknown = file): KernelRun {
         runId: 'r',
         status,
         name: '收集',
-        input: { hosts: ['demo'] },
+        input: { hosts: ['demo'], collection: {} },
         targets: [
           {
             id: 't',
@@ -121,13 +130,12 @@ it('回执到期日按原始日期核对闰日、跨时区和非法日期', () =
   }
 })
 
-it('回执带节点程序账号时保留，root 也可以，格式不对只丢这一项', () => {
+it('回执必须带有效的节点程序账号，root 也可以', () => {
   const receipt = (nodeUser: unknown) =>
     collectionRows('lab', 'r', run('succeeded', { ...file, nodeUser }))[0].file
   for (const user of ['root', '_svc-1.a']) expect(receipt(user)?.nodeUser).toBe(user)
   for (const bad of ['', 'a b', 'a/b', '2x', 'a'.repeat(65), 3, null]) {
-    expect(receipt(bad)?.sha256, String(bad)).toBe(file.sha256)
-    expect(receipt(bad)?.nodeUser, String(bad)).toBeUndefined()
+    expect(receipt(bad), String(bad)).toBeUndefined()
   }
 })
 
@@ -140,6 +148,8 @@ it('只认目标 output 与当前环境、执行和逐机绑定，不信任其�
   const results = (x: KernelRun) => collectionRows('lab', 'r', x)
   expect(results(run())[0].file?.sha256).toBe(file.sha256)
   for (const changes of [
+    { nodeUser: undefined },
+    { range: undefined },
     { size: 0 },
     { size: 1024 ** 3 + 1 },
     { size: 0.3 },
@@ -181,7 +191,7 @@ it('只认目标 output 与当前环境、执行和逐机绑定，不信任其�
   }
   const duplicated = run()
   const step = duplicated.steps![0]
-  step.input = { hosts: ['demo', 'b'] }
+  step.input = { ...step.input, hosts: ['demo', 'b'] }
   step.targets!.push({ ...step.targets![0], targetKey: 'b' })
   expect(results(duplicated)).toEqual([])
   step.targets![1].id = 't2'
@@ -470,8 +480,7 @@ it('相同大小错误摘要的内容不触发保存', async () => {
   const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   mount({
     detail: run(),
-    download: () =>
-      new Response('xyz', { headers: { 'Content-Type': 'application/octet-stream' } }),
+    download: () => new Response('xyz', { headers: responseHeaders }),
   })
   fireEvent.click(await screen.findByRole('button', { name: '下载 demo' }))
   await screen.findByText(T.badFile)
@@ -496,9 +505,7 @@ it('在途下载撤权后取消请求且迟回不保存', async () => {
   })
   await screen.findByText(T.denied)
   expect(active.aborted).toBe(true)
-  await act(async () =>
-    finish(new Response('abc', { headers: { 'Content-Type': 'application/octet-stream' } })),
-  )
+  await act(async () => finish(new Response('abc', { headers: responseHeaders })))
   expect(clicked).not.toHaveBeenCalled()
 })
 
@@ -544,7 +551,7 @@ it.each([
   const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   mount({
     detail: run(),
-    download: () => new Response(body, { headers: { 'Content-Type': mime } }),
+    download: () => new Response(body, { headers: { ...responseHeaders, 'Content-Type': mime } }),
   })
   fireEvent.click(await screen.findByRole('button', { name: '下载 demo' }))
   await screen.findByText(T.badFile)
@@ -562,9 +569,17 @@ it('普通作业仍走原有详情', async () => {
 it.each([8 * 1024 ** 2 - 1, 8 * 1024 ** 2, 8 * 1024 ** 2 + 1, 1024 ** 3])(
   '合法回执大小 %i 字节按原目标读取，不带出对象地址或其他字段',
   (size) => {
-    const data = run('succeeded', { ...file, size, objectUrl: 'https://bucket.invalid/forbidden' })
+    const range = { ...full, length: size, sourceSize: size }
+    const data = run('succeeded', {
+      ...file,
+      size,
+      range,
+      objectUrl: 'https://bucket.invalid/forbidden',
+    })
     expect(collectionRows('lab', 'r', data)[0].file).toEqual({
       size,
+      nodeUser: file.nodeUser,
+      range,
       expiresAt: file.expiresAt,
       sha256: file.sha256,
     })
@@ -573,7 +588,13 @@ it.each([8 * 1024 ** 2 - 1, 8 * 1024 ** 2, 8 * 1024 ** 2 + 1, 1024 ** 3])(
 
 it('无大文件 Worker 时保留合法回执并明确提示，不能发下载请求', async () => {
   vi.stubGlobal('Worker', undefined)
-  const { downloads } = mount({ detail: run('succeeded', { ...file, size: 1024 ** 3 }) })
+  const { downloads } = mount({
+    detail: run('succeeded', {
+      ...file,
+      size: 1024 ** 3,
+      range: { ...full, sourceSize: 1024 ** 3, length: 1024 ** 3 },
+    }),
+  })
   await screen.findByText(T.unsupported)
   expect(screen.getByText(T.verified)).toBeTruthy()
   expect(download()).toBeNull()
@@ -607,9 +628,7 @@ it('下载过程中取消，响应迟到也不会交付，允许主动重试', a
   fireEvent.click(button)
   fireEvent.click(await screen.findByRole('button', { name: '取消下载 demo' }))
   expect(active.aborted).toBe(true)
-  await act(async () =>
-    finish(new Response('abc', { headers: { 'Content-Type': 'application/octet-stream' } })),
-  )
+  await act(async () => finish(new Response('abc', { headers: responseHeaders })))
   await screen.findByText(T.cancelled)
   expect(downloads).toHaveLength(1)
   expect(clicked).not.toHaveBeenCalled()
@@ -633,9 +652,7 @@ it('页面切环境取消原下载，旧字节不进入新环境', async () => {
     await router.navigate('/console/env/other/ops/runs/r')
   })
   expect(active.aborted).toBe(true)
-  await act(async () =>
-    finish(new Response('abc', { headers: { 'Content-Type': 'application/octet-stream' } })),
-  )
+  await act(async () => finish(new Response('abc', { headers: responseHeaders })))
   expect(downloads).toEqual([file.download])
   expect(download()).toBeNull()
   expect(clicked).not.toHaveBeenCalled()
@@ -654,9 +671,7 @@ it('下载过程中超过截止时间，正确内容也不会触发保存', asyn
   })
   fireEvent.click(await screen.findByRole('button', { name: '下载 demo' }))
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse(expiresAt))
-  await act(async () =>
-    finish(new Response('abc', { headers: { 'Content-Type': 'application/octet-stream' } })),
-  )
+  await act(async () => finish(new Response('abc', { headers: responseHeaders })))
   await screen.findByText(T.expired)
   expect(clicked).not.toHaveBeenCalled()
 })
@@ -707,8 +722,7 @@ it('摘要核对返回前缓存换成新回执时，旧内容不能交付', asyn
   const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   const { client } = mount({
     detail: run(),
-    download: () =>
-      new Response('abc', { headers: { 'Content-Type': 'application/octet-stream' } }),
+    download: () => new Response('abc', { headers: responseHeaders }),
   })
   let done!: (digest: ArrayBuffer) => void
   const pending = new Promise<ArrayBuffer>((resolve) => {
@@ -734,8 +748,7 @@ it('完整小文件可核验交付，使用本地 Blob，随后回收地址', as
   const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
   mount({
     detail: run(),
-    download: () =>
-      new Response('abc', { headers: { 'Content-Type': 'application/octet-stream' } }),
+    download: () => new Response('abc', { headers: responseHeaders }),
   })
   fireEvent.click(await screen.findByRole('button', { name: '下载 demo' }))
   await screen.findByText(T.ready)
@@ -932,7 +945,6 @@ it('提交时授权目录失效，保留末尾长度且不改成工作区收集'
 })
 
 it.each([
-  [409, 'collection_options_unavailable', T.optionsUnavailable],
   [409, 'storage_unavailable', T.storageUnavailable],
   [409, 'collection_unavailable', T.unavailable],
   [403, '', T.forbidden],
@@ -1070,7 +1082,6 @@ it('复核时读取权限被撤销，候选迟到也不能提交', async () => {
   expect(posts).toEqual([])
 })
 
-const full = { mode: 'full', offset: 0, length: 3, sourceSize: 3 }
 const short = { ...full, mode: 'tail', tailBytes: 13 }
 const large = { ...short, sourceSize: 1024 ** 3 + 113, offset: 1024 ** 3 + 100, length: 13 }
 function planned(output: unknown, collection: unknown = { ...selected, tailBytes: 13 }) {
@@ -1079,23 +1090,24 @@ function planned(output: unknown, collection: unknown = { ...selected, tailBytes
   return data
 }
 
-it('大源小片按实际字节与摘要收件，短文件仍保留请求长度，整份授权和历史可区分', () => {
+it('大源小片按实际字节收件，短文件保留请求长度，整份收集也核对范围', () => {
   const receipt = (detail: KernelRun) => collectionRows('lab', 'r', detail)[0].file
   expect(receipt(planned({ ...file, size: 13, range: large }))).toEqual({
     size: 13,
     sha256: file.sha256,
     expiresAt: file.expiresAt,
     range: large,
+    nodeUser: file.nodeUser,
   })
   expect(receipt(planned({ ...file, range: short }, { tailBytes: 13 }))?.range).toEqual(short)
   expect(receipt(planned({ ...file, range: full }, selected))?.range).toEqual(full)
-  expect(receipt(run())?.range).toBeUndefined()
-  expect(
-    receipt(run('succeeded', { ...file, range: { ...short, root: '/physical' } }))?.range,
-  ).toEqual(short)
+  expect(receipt(run())?.range).toEqual(full)
+  expect(receipt(planned({ ...file, range: { ...short, root: '/physical' } }))?.range).toEqual(
+    short,
+  )
 })
 
-it('错模式、偏移、长度、源大小、请求上限或计划均不可降为旧回执', () => {
+it('模式、偏移、长度、源大小、请求上限或计划不符都不能下载', () => {
   for (const range of [
     null,
     false,
@@ -1121,11 +1133,12 @@ it('错模式、偏移、长度、源大小、请求上限或计划均不可降�
     { ...full, tailBytes: 0 },
     { ...full, tailBytes: null },
   ]) {
-    const result = run('succeeded', { ...file, range })
+    const result = planned({ ...file, range })
     expect(collectionRows('lab', 'r', result)[0].file, JSON.stringify(range)).toBeUndefined()
   }
   for (const detail of [
-    planned(file),
+    planned({ ...file, range: undefined }),
+    planned(file, null),
     planned({ ...file, range: full }),
     planned({ ...file, range: short }, selected),
     planned({ ...file, range: short }, { tailBytes: 14 }),
@@ -1185,7 +1198,7 @@ it('摘要、到期和大小相同但缓存范围改变时，在途下载不保�
       opsKeys.execution('lab', 'r'),
       planned({ ...file, range: { ...short, tailBytes: 14 } }, { tailBytes: 14 }),
     )
-    done(new Response('abc', { headers: { 'Content-Type': 'application/octet-stream' } }))
+    done(new Response('abc', { headers: responseHeaders }))
   })
   await screen.findByText('末尾 14 字节')
   expect(clicked).not.toHaveBeenCalled()

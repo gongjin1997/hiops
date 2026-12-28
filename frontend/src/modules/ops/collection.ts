@@ -2,7 +2,6 @@ import { validRunId } from '@/lib/executions/links'
 import { apiUrl } from '@/lib/request/client'
 import { collectionPath, type KernelRun, type KernelRunTarget } from './api'
 
-export const legacyCollectionLimit = 8 * 1024 * 1024
 export const collectionLimit = 1024 * 1024 * 1024
 const root = '/opt/hiops/files/'
 const bytes = new TextEncoder()
@@ -73,9 +72,8 @@ export interface FileReceipt {
   size: number
   sha256: string
   expiresAt: string
-  range?: FileRange
-  // 节点程序读文件用的账号，root 也可以。旧回执没有这一项。
-  nodeUser?: string
+  range: FileRange
+  nodeUser: string
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -94,12 +92,12 @@ function verifiedRange(value: unknown, size: number, plan: unknown): FileRange |
     offset !== sourceSize - size
   )
     return
-  if (plan !== undefined) {
-    if (!record(plan) || plan.tailBytes !== tailBytes) return
-    if ('directoryId' in plan || 'directoryRevision' in plan || mode === 'full') {
-      if (!validDirectory(plan.directoryId, plan.directoryRevision)) return
-    }
-  }
+  if (!record(plan) || plan.tailBytes !== tailBytes) return
+  if (
+    ('directoryId' in plan || 'directoryRevision' in plan) &&
+    !validDirectory(plan.directoryId, plan.directoryRevision)
+  )
+    return
   if (mode === 'full' && !('tailBytes' in value) && offset === 0)
     return { mode, sourceSize, offset, length }
   if (mode === 'tail' && validTail(tailBytes) && length === Math.min(sourceSize, tailBytes)) {
@@ -129,27 +127,24 @@ function receipt(
   plan: unknown,
 ): FileReceipt | undefined {
   const file = target.output
-  if (target.status !== 'succeeded' || !file || typeof file !== 'object') return
+  if (target.status !== 'succeeded' || !record(file)) return
+  const { size, sha256, expiresAt, download, nodeUser } = file
   if (
-    !('size' in file) ||
-    typeof file.size !== 'number' ||
-    !Number.isSafeInteger(file.size) ||
-    file.size <= 0 ||
-    file.size > collectionLimit
+    typeof size !== 'number' ||
+    !Number.isSafeInteger(size) ||
+    size <= 0 ||
+    size > collectionLimit ||
+    typeof sha256 !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(sha256) ||
+    typeof expiresAt !== 'string' ||
+    !validExpiry(expiresAt) ||
+    typeof nodeUser !== 'string' ||
+    !accountName.test(nodeUser) ||
+    download !== apiUrl(collectionPath(env, run, target.id))
   )
     return
-  if (!('sha256' in file) || typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256))
-    return
-  if (!('expiresAt' in file) || typeof file.expiresAt !== 'string' || !validExpiry(file.expiresAt))
-    return
-  if (!('download' in file) || file.download !== apiUrl(collectionPath(env, run, target.id))) return
-  const result: FileReceipt = { size: file.size, sha256: file.sha256, expiresAt: file.expiresAt }
-  if ('nodeUser' in file && typeof file.nodeUser === 'string' && accountName.test(file.nodeUser))
-    result.nodeUser = file.nodeUser
-  // 只有旧工作区整份收集可以没有 range，不能把无效范围当作旧回执。
-  if (!('range' in file) && plan === undefined) return result
-  const range = verifiedRange('range' in file ? file.range : undefined, file.size, plan)
-  if (range) return { ...result, range }
+  const range = verifiedRange(file.range, size, plan)
+  if (range) return { size, sha256, expiresAt, nodeUser, range }
 }
 
 export function isCollection(run: KernelRun) {
@@ -201,6 +196,6 @@ export function collectionRows(env: string, id: string, run: KernelRun) {
       return []
     ids.add(t.id)
   }
-  const plan = step.input && 'collection' in step.input ? step.input.collection : undefined
+  const plan = step.input?.collection
   return targets.map((target) => ({ target, file: receipt(env, id, target, plan) }))
 }
