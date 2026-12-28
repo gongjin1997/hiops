@@ -32,11 +32,17 @@ func processAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
-	err := syscall.Kill(pid, 0)
-	if err == nil {
-		return true
+	// kill(pid, 0) still succeeds for a terminated child until PID 1
+	// reaps it. The name in parentheses can include spaces and ')'.
+	if raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
+		line := string(raw)
+		if end := strings.LastIndexByte(line, ')'); end >= 0 {
+			if state := strings.Fields(line[end+1:]); len(state) > 0 {
+				return state[0] != "Z" && state[0] != "X"
+			}
+		}
 	}
-	return !errors.Is(err, syscall.ESRCH)
+	return !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 }
 
 func waitFileInt(t *testing.T, path string, timeout time.Duration) int {
