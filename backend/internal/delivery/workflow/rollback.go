@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -46,24 +45,6 @@ func rollbackDigest(chain []SQLRollbackStep) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// Resolve one ready product version. A stale ID must not fall back to a matching label.
-func instanceVersionID(ctx context.Context, q queryRunner, product, id, name string) (string, error) {
-	if id == "" && name == "" {
-		return "", errors.New("缺少上一版本信息")
-	}
-	var matched string
-	err := q.QueryRowContext(ctx, `SELECT id FROM delivery_product_versions
- WHERE product=$1 AND status='ready'
- AND ($2='' OR id=$2) AND ($3='' OR version=$3)`, product, id, name).Scan(&matched)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("版本 %s 不存在或与台账不符", name)
-	}
-	if err != nil {
-		return "", err
-	}
-	return matched, nil
-}
-
 func serviceSpec(pv version.ProductVersion, name string) (version.ServiceSpec, bool) {
 	for _, sv := range pv.Services {
 		if sv.Name == name {
@@ -83,9 +64,10 @@ func firstArtifact(sv version.ServiceSpec) string {
 // Only successful forward transitions of this exact instance are evidence.
 // Import order, version strings and upgradeFrom (allowed paths) cannot prove
 // which versions ran. A rollback itself is not a new forward migration.
-func (s *Service) rollbackHistory(ctx context.Context, live site.LiveInventoryEntry) (map[string]map[string]bool, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT i.to_version_id,i.from_version,i.action
+func (s *Service) rollbackHistory(ctx context.Context, live site.LiveInventoryEntry) (map[string]map[planVersionRef]bool, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT i.to_version_id,coalesce(src.id,''),i.from_version,i.action
  FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
+ LEFT JOIN delivery_product_versions src ON src.product=p.product AND src.version=i.from_version AND src.status='ready'
  JOIN delivery_product_versions v ON v.id=i.to_version_id AND v.product=p.product AND v.version=i.to_version
  WHERE i.environment_id=$1 AND p.product=$2 AND i.service_name=$3 AND i.target_key=$4 AND i.target_kind='database'
  AND i.execution_status IN ('succeeded','succeeded_with_warnings')
@@ -97,22 +79,23 @@ func (s *Service) rollbackHistory(ctx context.Context, live site.LiveInventoryEn
 		return nil, err
 	}
 	defer rows.Close()
-	prev := map[string]map[string]bool{}
+	prev := map[string]map[planVersionRef]bool{}
 	for rows.Next() {
-		var id, from, action string
-		if err := rows.Scan(&id, &from, &action); err != nil {
+		var id, action string
+		var from planVersionRef
+		if err := rows.Scan(&id, &from.id, &from.label, &action); err != nil {
 			return nil, err
 		}
 		if action == ActionRollback {
 			// The ledger copies the old current version on any change, including
 			// a rollback. That version has just been undone, not installed.
-			if live.PreviousVersion == from {
+			if live.PreviousVersion == from.label {
 				return nil, errors.New("台账中的上一版本已被回退，不能作为回退目标")
 			}
 			continue
 		}
 		if prev[id] == nil {
-			prev[id] = map[string]bool{}
+			prev[id] = map[planVersionRef]bool{}
 		}
 		prev[id][from] = true
 	}
@@ -125,16 +108,19 @@ type databaseVersion struct {
 	sqlVersion, forwardDigest, digest string
 }
 
-func (s *Service) databaseVersion(ctx context.Context, id, service string) (databaseVersion, error) {
-	pv, err := s.VersionService.GetVersion(ctx, id)
-	if err != nil {
-		return databaseVersion{}, err
+func (s *Service) databaseVersion(ctx context.Context, product, service string, ref planVersionRef) (databaseVersion, error) {
+	if ref.id == "" || ref.label == "" {
+		return databaseVersion{}, errors.New("现网台账缺少完整的版本记录")
+	}
+	pv, err := s.VersionService.GetReadyVersion(ctx, ref.id)
+	if err != nil || pv.Product != product || pv.Version != ref.label {
+		return databaseVersion{}, fmt.Errorf("版本 %s 不存在或与台账不符", ref.label)
 	}
 	sv, ok := serviceSpec(pv, service)
 	if !ok || strings.TrimSpace(sv.SQLFile) == "" {
 		return databaseVersion{}, fmt.Errorf("版本 %s 缺少数据库服务 %s", pv.Version, service)
 	}
-	file, content, _, err := version.LoadVersionFileContent(ctx, s.DB, id, service, "sql")
+	file, content, _, err := version.LoadVersionFileContent(ctx, s.DB, ref.id, service, "sql")
 	if err != nil || file != sv.SQLFile || strings.TrimSpace(content) == "" {
 		return databaseVersion{}, fmt.Errorf("版本 %s 的 SQL 文件缺失或校验失败", pv.Version)
 	}
@@ -148,14 +134,7 @@ func (s *Service) databaseVersion(ctx context.Context, id, service string) (data
 }
 
 func (s *Service) rollbackChain(ctx context.Context, live site.LiveInventoryEntry, targetID string) ([]SQLRollbackStep, error) {
-	if live.VersionID == "" || live.Version == "" {
-		return nil, errors.New("现网版本未经核实")
-	}
-	id, err := instanceVersionID(ctx, s.DB, live.Product, live.VersionID, live.Version)
-	if err != nil {
-		return nil, err
-	}
-	cur, err := s.databaseVersion(ctx, id, live.ServiceName)
+	cur, err := s.databaseVersion(ctx, live.Product, live.ServiceName, planVersionRef{live.VersionID, live.Version})
 	if err != nil {
 		return nil, err
 	}
@@ -187,30 +166,20 @@ func (s *Service) rollbackChain(ctx context.Context, live site.LiveInventoryEntr
 		if len(prevs) > 1 {
 			return nil, fmt.Errorf("版本 %s 存在多个上一版本", cur.pv.Version)
 		}
-		var prevID, prevName string
-		if len(chain) == 0 {
-			prevID, prevName = live.PreviousVersionID, live.PreviousVersion
-			if prevID == "" && prevName == "" {
-				return nil, errors.New("现网台账缺少上一版本")
-			}
-		} else {
-			for v := range prevs {
-				prevName = v
-			}
-			if prevName == "" {
+		ref := planVersionRef{live.PreviousVersionID, live.PreviousVersion}
+		if len(chain) > 0 {
+			if len(prevs) == 0 {
 				return nil, fmt.Errorf("缺少版本 %s 的成功变更历史", cur.pv.Version)
 			}
-		}
-		prevID, err = instanceVersionID(ctx, s.DB, live.Product, prevID, prevName)
-		if err != nil {
-			return nil, err
-		}
-		prev, err := s.databaseVersion(ctx, prevID, live.ServiceName)
-		if err != nil {
-			return nil, err
-		}
-		if len(prevs) > 0 && !prevs[prev.pv.Version] {
+			for ref = range prevs {
+				break
+			}
+		} else if len(prevs) > 0 && !prevs[ref] {
 			return nil, fmt.Errorf("版本 %s 的变更历史与台账冲突", cur.pv.Version)
+		}
+		prev, err := s.databaseVersion(ctx, live.Product, live.ServiceName, ref)
+		if err != nil {
+			return nil, err
 		}
 		if seen[prev.sqlVersion] {
 			return nil, errors.New("回退历史循环或 SQL 版本重复")
@@ -227,7 +196,7 @@ func (s *Service) rollbackChain(ctx context.Context, live site.LiveInventoryEntr
 			timeout = 300
 		}
 		chain = append(chain, SQLRollbackStep{
-			VersionID: cur.pv.ID, Version: cur.pv.Version, ToVersionID: prevID, SQLFile: path,
+			VersionID: cur.pv.ID, Version: cur.pv.Version, ToVersionID: prev.pv.ID, SQLFile: path,
 			RollbackFromSQLVersion: cur.sqlVersion, SQLVersion: prev.sqlVersion,
 			RollbackDigest: digest, ForwardDigest: cur.forwardDigest, TargetSQLDigest: prev.forwardDigest,
 			ArtifactRef: firstArtifact(cur.svc), ArtifactDigest: cur.digest, TargetArtifactDigest: prev.digest,

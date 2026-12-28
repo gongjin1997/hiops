@@ -106,8 +106,8 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 	switch {
 	case !valid:
 		fe.Add("scenario", "请选择有效的交付场景")
-	case req.Scenario == ScenarioScaleOut && targetVerID != "":
-		fe.Add("targetVersionId", "扩容使用现网版本，不可指定目标版本")
+	case (req.Scenario == ScenarioScaleOut || req.Scenario == ScenarioDialingTest) && targetVerID != "":
+		fe.Add("targetVersionId", "扩容和服务调测使用现网版本，不可指定目标版本")
 	case scenario.RequiresVersion && targetVerID == "":
 		fe.Add("targetVersionId", "该交付场景必须指定目标产品版本")
 	case product == "" && targetVerID == "":

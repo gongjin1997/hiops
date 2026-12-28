@@ -595,10 +595,9 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 	// ==================== DIALING TEST & MANDATORY WAIVER RATIONALE ====================
 	var projDT workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
-		"name":            "场景调测-快速检查",
-		"product":         sampleproduct.ProductCode,
-		"scenario":        workflow.ScenarioDialingTest,
-		"targetVersionId": v100.ID,
+		"name":     "场景调测-快速检查",
+		"product":  sampleproduct.ProductCode,
+		"scenario": workflow.ScenarioDialingTest,
 	}, http.StatusCreated, &projDT)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projDT.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projDT.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &projDT)

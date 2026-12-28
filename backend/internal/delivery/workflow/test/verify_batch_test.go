@@ -103,7 +103,9 @@ func TestDeliveryVerifyReceiptBatchPostgres(t *testing.T) {
  UPDATE delivery_live_inventory SET version_id='new' WHERE target_key='checks-90-2';
  UPDATE delivery_live_inventory SET product='other' WHERE target_key='checks-90-3';
  UPDATE delivery_live_inventory SET version_id='',version='v2' WHERE target_key='checks-90-4';
- UPDATE delivery_live_inventory SET version_id='' WHERE target_key='checks-90-5'`)
+ UPDATE delivery_live_inventory SET version_id='' WHERE target_key='checks-90-5';
+ UPDATE delivery_live_inventory SET version='v2' WHERE target_key='checks-90-6';
+ UPDATE delivery_live_inventory SET product='' WHERE target_key='checks-90-7'`)
 	trackReceiptWrites(t, h.DB)
 	slices.Reverse(items)
 	items[0].Target.Status, items[0].Target.ErrorMessage = execution.StatusFailed, "端口异常，\"重试\""
@@ -139,7 +141,7 @@ func TestDeliveryVerifyReceiptBatchPostgres(t *testing.T) {
   AND payload->>'serviceName'='svc' AND payload->>'checkName'='存活')`, run.ID).Scan(&statements, &writes, &plans, &inventory, &failures, &events); err != nil {
 		t.Fatal(err)
 	}
-	if statements != 3 || writes != 4*n-4 || plans != n || inventory != n-4 || failures != 1 || !slices.Equal(events, order) {
+	if statements != 3 || writes != 4*n-7 || plans != n || inventory != n-7 || failures != 1 || !slices.Equal(events, order) {
 		t.Fatalf("statements=%d writes=%d plans=%d inventory=%d failures=%d events=%d ordered=%v", statements, writes, plans, inventory, failures, len(events), slices.Equal(events, order))
 	}
 }
@@ -346,7 +348,7 @@ func TestDeliveryVerifyReceiptReinstallPostgres(t *testing.T) {
  (SELECT count(*) FROM delivery_v2_plan_items WHERE check_status='passed'),
  (SELECT count(*) FROM delivery_v2_events WHERE event_type='item.updated'),
  (SELECT count(*) FROM delivery_live_inventory WHERE
- CASE WHEN target_key='checks-4-2' THEN last_check_status='' AND last_check_at IS NULL
+ CASE WHEN target_key IN ('checks-4-2','checks-4-3') THEN last_check_status='' AND last_check_at IS NULL
  ELSE last_check_status='passed' AND last_check_at IS NOT NULL END)`).Scan(&plans, &events, &matching); err != nil {
 		t.Fatal(err)
 	}

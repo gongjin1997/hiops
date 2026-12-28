@@ -111,26 +111,14 @@ func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []st
 }
 
 // CheckSource locks a visible source without registering scripts for it.
-// A legacy name alone is usable only when it identifies exactly one version.
 func (p *PlanRegistration) CheckSource(ctx context.Context, product, id, label string) error {
-	if p.tx == nil || label == "" {
+	if p.tx == nil || id == "" || label == "" {
 		return planRegistryError(errRegistrationConflict)
 	}
-	rows, err := p.tx.QueryContext(ctx, `SELECT id FROM delivery_product_versions WHERE `+readyVersion+`
- AND product=$1 AND version=$2 AND ($3='' OR id=$3) LIMIT 2 FOR SHARE`, product, label, id)
-	if err != nil {
+	var exists int
+	if err := p.tx.QueryRowContext(ctx, `SELECT 1 FROM delivery_product_versions WHERE `+readyVersion+`
+ AND product=$1 AND version=$2 AND id=$3 FOR SHARE`, product, label, id).Scan(&exists); err != nil {
 		return planRegistryError(err)
-	}
-	defer rows.Close()
-	count := 0
-	for rows.Next() {
-		count++
-	}
-	if err := rows.Err(); err != nil {
-		return planRegistryError(err)
-	}
-	if count != 1 {
-		return planRegistryError(sql.ErrNoRows)
 	}
 	return nil
 }

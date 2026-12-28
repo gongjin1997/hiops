@@ -214,15 +214,6 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 			continue
 		}
 		ref := version.CheckRef{VersionID: it.ToVersionID, Version: it.ToVersion, ServiceName: it.ServiceName}
-		if ref.VersionID == "" && ref.Version == "" {
-			ref.VersionID, ref.Version = proj.TargetVersionID, proj.TargetVersion
-		}
-		// A historical versionless check can still be marked unconfigured.
-		// If a version is referenced, losing it cannot waive the check.
-		if ref.VersionID == "" && ref.Version == "" {
-			writes.unconfigured = append(writes.unconfigured, it.ID)
-			continue
-		}
 		key := groupKey{ref, it.Replicas}
 		g := groupIdx[key]
 		if g == nil {
@@ -272,8 +263,8 @@ func (s *Service) verifyProjectTx(ctx context.Context, tx *sql.Tx, proj Project,
 				"envId":            envID,
 				"projectId":        projectID,
 				"serviceName":      g.ServiceName,
-				"versionId":        def.VersionID,
-				"version":          def.Version,
+				"versionId":        g.VersionID,
+				"version":          g.Version,
 				"paramSnapshotId":  snapshotID,
 				"targets":          g.targets,
 				"check":            ck,

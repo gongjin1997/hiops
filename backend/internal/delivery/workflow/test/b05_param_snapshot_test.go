@@ -315,7 +315,7 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		var dial workflow.Project
 		h.API(http.MethodPost, base, map[string]any{
 			"name": "b05-dial", "product": sampleproduct.ProductCode,
-			"scenario": workflow.ScenarioDialingTest, "targetVersionId": v100.ID,
+			"scenario": workflow.ScenarioDialingTest,
 		}, http.StatusCreated, &dial)
 		h.API(http.MethodPost, base+"/"+dial.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 		badKey(t, &h.Server.SiteService().CredentialKey)
@@ -538,6 +538,7 @@ func TestSnapshotMultiVersionDefaultsPostgres(t *testing.T) {
 func TestDeliveryFrozenValuesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	svc := h.Server.WorkflowService()
+	seedCheckVersion(t, h)
 	id, path := prepareVerification(t, h, "空参数调测", false)
 	var p workflow.Project
 	h.API("POST", path, map[string]any{}, 200, &p)

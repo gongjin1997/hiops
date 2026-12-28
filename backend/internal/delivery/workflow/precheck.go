@@ -148,7 +148,8 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 		}
 		seen[id] = true
 		prior := len(result.issues)
-		if _, err := instanceVersionID(ctx, tx, p.Product, id, ""); err != nil {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM delivery_product_versions WHERE product=$1 AND id=$2 AND version=$3 AND status='ready')`, p.Product, id, it.ToVersion).Scan(&exists); err != nil || !exists {
 			result.issues = append(result.issues, httpx.GateViolation{Gate: "precheck", Code: "PRECHECK_DIGEST_ERROR",
 				Target: id, Message: fmt.Sprintf("无法核实当前环境的回滚版本 %s（%s），请重新规划", it.ToVersion, id)})
 		} else {

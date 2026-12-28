@@ -146,7 +146,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		return nil, version.ProductVersion{}, errors.New("未挂载产品版本或现场服务")
 	}
 
-	// Load target version when specified (optional for rollback/dialingTest).
+	// Rollback can use an explicit version or each instance’s previous version.
 	explicitTarget := strings.TrimSpace(proj.TargetVersionID) != ""
 	var targetPV version.ProductVersion
 	var err error
@@ -197,10 +197,6 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		}
 		verCache[verID] = pv
 		return pv, true
-	}
-	for _, e := range liveEntries {
-		_, _ = loadVersionCached(e.VersionID)
-		_, _ = loadVersionCached(e.PreviousVersionID)
 	}
 
 	bindingBySvc := make(map[string]site.ServiceBinding, len(bindings))
@@ -277,29 +273,6 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	// Index artifacts & scripts of target version by service for digest calculation.
 	serviceArtifactDigest := computeVersionServiceDigests(targetPV)
 	digests := map[string]map[string]string{targetPV.ID: serviceArtifactDigest}
-	// Look up a label once when there is no ID. An explicit
-	// ID always wins and must agree with any supplied label.
-	previousByLabel := map[string]string{}
-	previousVersion := func(live site.LiveInventoryEntry) (version.ProductVersion, bool) {
-		id := live.PreviousVersionID
-		if id == "" {
-			var ok bool
-			id, ok = previousByLabel[live.PreviousVersion]
-			if !ok {
-				var err error
-				id, err = instanceVersionID(ctx, s.DB, proj.Product, "", live.PreviousVersion)
-				if err != nil {
-					return version.ProductVersion{}, false
-				}
-				previousByLabel[live.PreviousVersion] = id
-			}
-		}
-		pv, ok := loadVersionCached(id)
-		if !ok || pv.Product != proj.Product || live.PreviousVersion != "" && live.PreviousVersion != pv.Version {
-			return version.ProductVersion{}, false
-		}
-		return pv, true
-	}
 	orderedServices := OrderServicesByTierAndDAG(candidateServices, proj.Scenario == ScenarioRollback)
 
 	// Precompute version diff sets & diff categories for upgrade scenario (from liveVersionID -> changed services, B14).
@@ -313,7 +286,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			}
 		}
 		for srcID := range sourceIDs {
-			if source, ok := verCache[srcID]; ok && source.Product == proj.Product {
+			if source, ok := loadVersionCached(srcID); ok && source.Product == proj.Product {
 				diff := version.CompareVersions(source, targetPV)
 				ch := map[string]bool{}
 				cats := map[string][]string{}
@@ -360,10 +333,6 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		binding := bindingBySvc[svc.Name]
 		targets := resolvePlannedTargets(svc, binding, liveBySvc[svc.Name], proj.Scenario)
 		svcDigest := serviceArtifactDigest[svc.Name]
-		firstArt := ""
-		if len(svc.ArtifactRefs) > 0 {
-			firstArt = svc.ArtifactRefs[0]
-		}
 		replicas := binding.Replicas
 		if replicas <= 0 {
 			replicas = svc.DefaultReplicas
@@ -391,7 +360,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				DependsOn:       append([]string(nil), svc.DependsOn...),
 				DeployMode:      svc.DeployMode,
 				TemplateRef:     svc.TemplateRef,
-				ArtifactRef:     firstArt,
+				ArtifactRef:     firstArtifact(svc),
 				ArtifactDigest:  svcDigest,
 				Replicas:        replicas,
 				Spec:            spec,
@@ -448,14 +417,12 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					item.Reason = "已勾选强制重装"
 				case live.VersionID == targetPV.ID && live.ArtifactDigest == svcDigest:
 					changed = false
-				case live.VersionID != "":
-					if chMap, ok := changedBySourceVer[live.VersionID]; ok {
-						changed = chMap[svc.Name]
-					} else {
-						changed = live.Version != targetPV.Version || live.ArtifactDigest != svcDigest
-					}
 				default:
-					changed = live.Version != targetPV.Version || live.ArtifactDigest != svcDigest
+					if changes, known := changedBySourceVer[live.VersionID]; known {
+						changed = changes[svc.Name]
+					} else {
+						changed = live.VersionID != targetPV.ID || live.Version != targetPV.Version || live.ArtifactDigest != svcDigest
+					}
 				}
 				if item.Action == "" {
 					if changed {
@@ -497,16 +464,12 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					item.ToVersion, item.ToVersionID = targetPV.Version, targetPV.ID
 				}
 			case ScenarioDialingTest:
-				item.Action = ActionCheck
-				item.ExecutionStatus = "skipped"
-				item.CheckStatus = "pending"
-				if hasLive {
-					item.ToVersion = live.Version
-					item.ToVersionID = live.VersionID
-				} else {
-					item.ToVersion = targetPV.Version
-					item.ToVersionID = targetPV.ID
+				pv, ok := loadVersionCached(live.VersionID)
+				if !hasLive || !ok || pv.Product != proj.Product || pv.Version != live.Version {
+					return nil, targetPV, &GateError{Status: http.StatusUnprocessableEntity, Message: "服务调测需要有效的现网版本，请核对实例台账"}
 				}
+				item.Action, item.ExecutionStatus = ActionCheck, "skipped"
+				item.ToVersion, item.ToVersionID = live.Version, live.VersionID
 				item.Reason = "服务调测（仅执行健康检查）"
 			case ScenarioRollback:
 				var rbTargetPV version.ProductVersion
@@ -544,8 +507,8 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 						item.Reason = "无可回滚的版本"
 						break
 					}
-					prevPV, ok := previousVersion(live)
-					if !ok {
+					prevPV, ok := loadVersionCached(live.PreviousVersionID)
+					if !ok || prevPV.Product != proj.Product || prevPV.Version != live.PreviousVersion {
 						if isDatabaseSvc(svc, tgt.kind, live.VersionID, prevPV.ID) {
 							item.TargetKind = "database"
 							item.Action, item.ExecutionStatus, item.CheckStatus = ActionSkip, "skipped", "skipped"
@@ -957,13 +920,8 @@ func toStringSet(in []string) map[string]bool {
 	return out
 }
 
-// Product and version are unique. Trust a label alone only in the absence
-// of an explicit ID. The target has already been checked against both.
 func (p Project) matchesTargetVersion(id, label string) bool {
-	if id != "" {
-		return id == p.TargetVersionID && (label == "" || label == p.TargetVersion)
-	}
-	return label != "" && label == p.TargetVersion
+	return id != "" && id == p.TargetVersionID && label == p.TargetVersion
 }
 
 // Collect prior deployments for all selected instances in one read.
@@ -992,7 +950,7 @@ func (s *Service) deployedRollbackTargets(ctx context.Context, p Project, live [
    AND i.action IN ('install','upgrade','rollback','scale_out')
    AND (NOT i.waived OR i.check_status='waived')
    AND i.execution_status IN ('succeeded','succeeded_with_warnings')
-   AND ((i.to_version_id=$5 AND i.to_version IN ('',$6)) OR (i.to_version_id='' AND i.to_version=$6))`,
+   AND i.to_version_id=$5 AND i.to_version=$6`,
 		p.EnvID, p.Product, services, targets, p.TargetVersionID, p.TargetVersion)
 	if err != nil {
 		return nil, err

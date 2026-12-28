@@ -313,10 +313,9 @@ func writeVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, items []*
  ), tracked AS MATERIALIZED (
  SELECT l.environment_id,l.service_name,l.target_key,c.check_status FROM changed c
  JOIN delivery_live_inventory l USING (environment_id,service_name,target_key,target_kind)
- WHERE c.check_status IN ('passed','failed') AND (l.product='' OR $3='' OR l.product=$3)
- AND (c.execution_id='' OR l.last_execution_id='' OR c.execution_id=l.last_execution_id)
- AND CASE WHEN l.version_id<>'' AND c.version_id<>'' THEN l.version_id=c.version_id
- ELSE l.version='' OR c.version='' OR l.version=c.version END
+ WHERE c.check_status IN ('passed','failed') AND l.product=$3
+ AND (c.execution_id='' OR c.execution_id=l.last_execution_id)
+ AND l.version_id=c.version_id AND l.version=c.version
  ORDER BY l.service_name,l.target_key FOR UPDATE OF l
  ), stamped AS (
  UPDATE delivery_live_inventory l SET last_check_status=t.check_status,last_check_at=now(),updated_at=now()

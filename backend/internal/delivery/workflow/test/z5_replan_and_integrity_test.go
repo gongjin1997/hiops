@@ -815,7 +815,7 @@ type planRegistryFixture struct {
 	path     string
 }
 
-func planExec(t *testing.T, db *sql.DB, query string, args ...any) {
+func planExec(t testing.TB, db *sql.DB, query string, args ...any) {
 	t.Helper()
 	if _, err := db.ExecContext(t.Context(), query, args...); err != nil {
 		t.Fatal(err)
@@ -1523,7 +1523,12 @@ func TestPlanRegistrationEmptyScopePostgres(t *testing.T) {
 			h := f.h
 			var p workflow.Project
 			base := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
-			h.API("POST", base, map[string]any{"scenario": scene, "name": scene + "-empty", "targetVersionId": f.versions[2].ID}, 201, &p)
+			in := map[string]any{"scenario": scene, "name": scene + "-empty", "product": f.versions[2].Product, "targetVersionId": f.versions[2].ID}
+			if scene == workflow.ScenarioDialingTest {
+				h.API("POST", base, in, 422, nil)
+				delete(in, "targetVersionId")
+			}
+			h.API("POST", base, in, 201, &p)
 			var plan workflow.DeliveryPlan
 			h.API("POST", base+"/"+p.ID+"/plan", map[string]any{}, 200, &plan)
 			want := workflow.ActionSkip
@@ -1815,11 +1820,17 @@ func TestDeliveryRollbackSourcesPostgres(t *testing.T) {
 	h := f.h
 	planExec(t, h.DB, `INSERT INTO delivery_live_inventory
  (environment_id,product,service_name,target_key,target_kind,version,version_id,previous_version,previous_version_id)
- SELECT environment_id,product,service_name,'cluster,'||n,target_kind,version,
- CASE WHEN n=2 THEN '' ELSE version_id END,
- CASE WHEN n=3 THEN '' ELSE previous_version END,
- CASE WHEN n=4 THEN '' ELSE previous_version_id END
+ SELECT environment_id,product,service_name,'cluster,'||n,target_kind,version,version_id,previous_version,previous_version_id
  FROM delivery_live_inventory CROSS JOIN generate_series(1,64) n WHERE environment_id=$1 AND target_key='lab-a'`, h.EnvID)
+	for _, missing := range []string{"previous_version", "previous_version_id"} {
+		planExec(t, h.DB, "UPDATE delivery_live_inventory SET "+missing+"='' WHERE target_key='cluster,2'")
+		before := planState(t, h)
+		h.API("POST", f.path+"/plan", map[string]any{}, 422, nil)
+		if planState(t, h) != before {
+			t.Fatalf("missing %s changed plan", missing)
+		}
+		planExec(t, h.DB, "UPDATE delivery_live_inventory SET previous_version=$1,previous_version_id=$2 WHERE target_key='cluster,2'", f.versions[0].Version, f.versions[0].ID)
+	}
 	var p workflow.DeliveryPlan
 	h.API("POST", f.path+"/plan", map[string]any{}, 200, &p)
 	if len(p.Items) != 66 || p.ExecutableCount != 66 {
@@ -1839,10 +1850,11 @@ func TestDeliveryRollbackSourcesPostgres(t *testing.T) {
 		{"label", "previous_version='not-the-previous'"},
 		{"priorID", "previous_version_id='wrong-id'"},
 		{"current", "version='changed'"},
+		{"current-id", "version_id=''"}, {"prior-empty", "previous_version_id=''"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			defer planExec(t, h.DB, `UPDATE delivery_live_inventory SET target_kind='host',version=$1,previous_version=$2,previous_version_id=$3
- WHERE target_key='cluster,64'`, f.versions[2].Version, f.versions[0].Version, f.versions[0].ID)
+			defer planExec(t, h.DB, `UPDATE delivery_live_inventory SET target_kind='host',version=$1,previous_version=$2,previous_version_id=$3,version_id=$4
+ WHERE target_key='cluster,64'`, f.versions[2].Version, f.versions[0].Version, f.versions[0].ID, f.versions[2].ID)
 			var before string
 			codes := f.behindWriter(t, h, "/actions/replan", 1, func() {
 				planExec(t, h.DB, "UPDATE delivery_live_inventory SET "+tc.change+" WHERE target_key='cluster,64'")
@@ -1865,8 +1877,7 @@ func TestDeliveryRollbackSourcesPostgres(t *testing.T) {
 	})
 }
 
-// A previous version or receipt with conflicting ID and label must not
-// silence a warning. A label alone can identify a version of this product.
+// Only a previous version or successful receipt with both matching ID and label proves deployment.
 func TestDeliveryRollbackVersionIdentityPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	h := f.h
@@ -1888,7 +1899,7 @@ func TestDeliveryRollbackVersionIdentityPostgres(t *testing.T) {
  FROM unnest(ARRAY['history','bad-history','label','waived','other']) WITH ORDINALITY v(n,k)`, h.EnvID, target.Version, different.ID, target.ID, different.Version)
 
 	p := makeRegressionPlan(t, h, target, "version-identity", workflow.ScenarioRollback, "lab")
-	const warnings = 6
+	const warnings = 8
 	if len(p.Warnings) != warnings {
 		t.Errorf("warnings=%d want=%d", len(p.Warnings), warnings)
 	}
@@ -1900,7 +1911,7 @@ func TestDeliveryRollbackVersionIdentityPostgres(t *testing.T) {
 			}
 			continue
 		}
-		known := key == "prior" || key == "history" || key == "label" || key == "label-prior"
+		known := key == "prior" || key == "history"
 		warned := strings.HasPrefix(it.Reason, "警告：")
 		if it.Action != workflow.ActionRollback || it.ToVersionID != target.ID || warned == known {
 			t.Errorf("%s action=%s warned=%t, want rollback warned=%t", key, it.Action, warned, !known)

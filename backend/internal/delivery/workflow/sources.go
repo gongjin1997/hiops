@@ -337,14 +337,8 @@ func checkRollbackSources(ctx context.Context, tx *sql.Tx, batch *version.PlanRe
 			}
 			continue
 		}
-		prev := v.previous
-		if prev == (planVersionRef{}) || prev.id != "" && prev.id != it.ToVersionID || prev.label != "" && prev.label != it.ToVersion {
+		if v.previous != (planVersionRef{it.ToVersionID, it.ToVersion}) {
 			return staleSource(*it, "上一版本已改变")
-		}
-		if prev.id == "" {
-			if err := check(prev); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

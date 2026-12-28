@@ -14,13 +14,13 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-func seedCheckVersion(t *testing.T, h *sampleproduct.ClusterHarness) {
+func seedCheckVersion(t testing.TB, h *sampleproduct.ClusterHarness) {
 	t.Helper()
 	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status)
- VALUES ('checks','sample','1.0',repeat('1',64),'ready');
+ VALUES ('checks','sample','1.0',repeat('1',64),'ready'), ('no-checks','sample','1.1',repeat('2',64),'ready');
  INSERT INTO delivery_version_services(id,version_id,service_name,checks)
  VALUES ('web','checks','web','[{"name":"存活","kind":"process","execution":"node","target":"web","timeoutSeconds":10}]'),
- ('worker','checks','worker','[]')`)
+ ('worker','checks','worker','[]'), ('unchecked','no-checks','web','[]')`)
 }
 
 func prepareVerification(t *testing.T, h *sampleproduct.ClusterHarness, name string, configured bool) (string, string) {
@@ -28,12 +28,13 @@ func prepareVerification(t *testing.T, h *sampleproduct.ClusterHarness, name str
 	id, path := readyAcceptance(t, h, name)
 	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='planned',current_step='execute' WHERE id=$1`, id)
 	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET check_status='pending',target_key='host:'||id,
- to_version_id=CASE WHEN $2 THEN 'checks' ELSE '' END,to_version=CASE WHEN $2 THEN '1.0' ELSE '' END WHERE project_id=$1`, id, configured)
+ to_version_id=CASE WHEN $2 THEN 'checks' ELSE 'no-checks' END,to_version=CASE WHEN $2 THEN '1.0' ELSE '1.1' END WHERE project_id=$1`, id, configured)
 	return id, path + "/actions/verify"
 }
 
 func TestDeliveryVerifyEligibilityPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	seedCheckVersion(t, h)
 	for _, tc := range []struct {
 		name string
 		want bool
@@ -112,6 +113,7 @@ func TestDeliveryVerifyAtomicPostgres(t *testing.T) {
 
 func TestDeliveryVerifySnapshotBindingPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	seedCheckVersion(t, h)
 	for _, binding := range []string{"frozen", "verify", "step"} {
 		t.Run(binding, func(t *testing.T) {
 			id, path := prepareVerification(t, h, binding, false)
@@ -205,6 +207,7 @@ func TestDeliveryVerifyBatchPostgres(t *testing.T) {
 
 func BenchmarkDeliveryVerifyPostgres(b *testing.B) {
 	h := sampleproduct.NewClusterHarness(b, 0)
+	seedCheckVersion(b, h)
 	ctx := b.Context()
 	svc := h.Server.WorkflowService()
 	for _, n := range []int{1, 100, 1000} {
@@ -213,8 +216,8 @@ func BenchmarkDeliveryVerifyPostgres(b *testing.B) {
  VALUES($1,$2,$1,'sample',$3,'planned','execute','plan')`, name, h.EnvID, workflow.ScenarioDialingTest); err != nil {
 			b.Fatal(err)
 		}
-		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,seq,action)
- SELECT $1||'-'||n::text,$1,$2,'worker','host:'||n::text,n,'check'
+		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,seq,action,to_version_id,to_version)
+ SELECT $1||'-'||n::text,$1,$2,'worker','host:'||n::text,n,'check','checks','1.0'
  FROM generate_series(1,$3::int) n`, name, h.EnvID, n); err != nil {
 			b.Fatal(err)
 		}
@@ -245,12 +248,13 @@ func TestDeliveryVerifySourcesPostgres(t *testing.T) {
  INSERT INTO delivery_version_services(id,version_id,service_name,checks)
  SELECT id,id,'web',CASE id WHEN 'broken' THEN '{}'::jsonb WHEN 'malformed' THEN 'null'::jsonb ELSE '[]'::jsonb END
  FROM delivery_product_versions WHERE id IN ('another','pending','other','broken','malformed')`)
-	for _, tc := range []struct{ id, version string }{
-		{"missing", "1.0"}, {"another", "1.0"}, {"pending", "2.0"}, {"other", "3.0"},
+	for i, tc := range []struct{ id, version string }{
+		{"", "1.0"}, {"checks", ""}, {"", ""}, {"missing", "1.0"}, {"another", "1.0"}, {"pending", "2.0"}, {"other", "3.0"},
 		{"broken", "4.0"}, {"absent", "5.0"}, {"malformed", "6.0"}, {"checks", "wrong"},
 	} {
-		t.Run(tc.id, func(t *testing.T) {
-			id, path := prepareVerification(t, h, tc.id, false)
+		t.Run(fmt.Sprintf("source-%d", i), func(t *testing.T) {
+			id, path := prepareVerification(t, h, t.Name(), false)
+			planExec(t, h.DB, `UPDATE delivery_v2_projects SET target_version_id='checks' WHERE id=$1`, id)
 			planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET to_version_id=$2,to_version=$3 WHERE project_id=$1`, id, tc.id, tc.version)
 			before := planState(t, h)
 			resp := h.DoRaw(http.MethodPost, path, map[string]any{}, nil)
@@ -262,18 +266,17 @@ func TestDeliveryVerifySourcesPostgres(t *testing.T) {
 	}
 }
 
-func TestDeliveryVerifyVersionLabelPostgres(t *testing.T) {
+func TestDeliveryVerifyVersionBindingPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedCheckVersion(t, h)
 	// Do not borrow another connection while holding the project lock.
 	h.DB.SetMaxOpenConns(1)
-	id, _ := prepareVerification(t, h, "按产品版本名调测", false)
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET to_version='1.0' WHERE project_id=$1`, id)
+	id, _ := prepareVerification(t, h, "按计划指定版本调测", true)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	p, err := h.Server.WorkflowService().VerifyProject(ctx, h.EnvID, id, "operator", "操作员", "user")
 	if err != nil || p.Status != workflow.StatusVerifying {
-		t.Fatalf("unique label status=%s err=%v", p.Status, err)
+		t.Fatalf("version binding status=%s err=%v", p.Status, err)
 	}
 	var versionID string
 	if err := h.DB.QueryRowContext(ctx, `SELECT input_json->>'versionId' FROM exec_steps WHERE run_id=$1`, p.VerifyRunID).Scan(&versionID); err != nil || versionID != "checks" {
@@ -284,11 +287,6 @@ func TestDeliveryVerifyVersionLabelPostgres(t *testing.T) {
  VALUES('duplicate','sample','1.0',repeat('7',64),'ready')`); err == nil {
 		t.Fatal("duplicate version within product")
 	}
-	id, path := prepareVerification(t, h, "错误的版本编号不能回退到同名版本", false)
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET to_version='1.0',to_version_id='missing' WHERE project_id=$1`, id)
-	h.API(http.MethodPost, path, map[string]any{}, 422, nil)
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET to_version_id='checks' WHERE project_id=$1`, id)
-	h.API(http.MethodPost, path, map[string]any{}, 202, nil)
 }
 
 // A rolling upgrade or a rollback can leave several versions of one

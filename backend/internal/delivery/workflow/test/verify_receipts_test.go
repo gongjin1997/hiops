@@ -15,8 +15,8 @@ func checkFixture(t *testing.T) (*sampleproduct.ClusterHarness, execution.Run) {
 	h, run, _ := callbackFixture(t)
 	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='verifying',current_step='verify' WHERE id='p';
  UPDATE delivery_v2_plan_items SET check_status='running',check_details='{"totalChecks":1,"checks":[]}',to_version='v1',to_version_id='one' WHERE id='i';
- INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,version,version_id)
- SELECT environment_id,service_name,target_key,to_version,to_version_id FROM delivery_v2_plan_items WHERE id='i'`)
+ INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,version,version_id,product,last_execution_id)
+ SELECT environment_id,service_name,target_key,to_version,to_version_id,'sample',execution_id FROM delivery_v2_plan_items WHERE id='i'`)
 	run.ID, run.Kind = "v", execution.KindDeliveryVerify
 	return h, run
 }

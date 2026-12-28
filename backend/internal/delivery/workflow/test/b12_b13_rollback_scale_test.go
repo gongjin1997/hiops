@@ -719,8 +719,12 @@ func checkStoredNotices(t *testing.T, h *sampleproduct.ClusterHarness, p workflo
 func makeRegressionPlan(t *testing.T, h *sampleproduct.ClusterHarness, pv version.ProductVersion, name, scenario string, selected ...string) workflow.DeliveryPlan {
 	t.Helper()
 	s := h.Server.WorkflowService()
+	target := pv.ID
+	if scenario == workflow.ScenarioDialingTest {
+		target = ""
+	}
 	p, err := s.CreateProject(t.Context(), h.EnvID, workflow.CreateProjectRequest{
-		Name: name, Product: pv.Product, Scenario: scenario, TargetVersionID: pv.ID, SelectedServices: selected,
+		Name: name, Product: pv.Product, Scenario: scenario, TargetVersionID: target, SelectedServices: selected,
 	}, "test", "test", "user")
 	if err != nil {
 		t.Fatal(err)

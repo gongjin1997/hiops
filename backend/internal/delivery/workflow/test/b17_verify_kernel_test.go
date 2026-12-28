@@ -173,9 +173,11 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	}, map[string]string{"/dummy.conf": art, "/web.yaml": k8sYAML})
 	var vK8s version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relK8s}, http.StatusCreated, &vK8s)
+	planExec(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_kind,target_key,version_id,version)
+ VALUES ($1,'b17-k8s','web-k8s','container','container:web-k8s',$2,$3)`, h.EnvID, vK8s.ID, vK8s.Version)
 	var pK8s workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
-		"name": "b17-k8s-dial", "product": "b17-k8s", "scenario": workflow.ScenarioDialingTest, "targetVersionId": vK8s.ID,
+		"name": "b17-k8s-dial", "product": "b17-k8s", "scenario": workflow.ScenarioDialingTest,
 	}, http.StatusCreated, &pK8s)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pK8s.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
 	vK8sRes := verifyAndWaitSettled(t, h, pK8s.ID, 20*time.Second)
