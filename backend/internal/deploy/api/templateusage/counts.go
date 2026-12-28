@@ -9,12 +9,8 @@ import (
 	"strings"
 )
 
-// Match the version page's templateScope.owns and templateDoc.matches at
-// both levels. Old documents may omit scope fields. Every supplied alias
-// must agree, including when a member itself has no scope fields.
-// JSONB comparisons distinguish a string ID/version from a JSON number.
-// The left join emits an explicit zero only for a known page entry.
-const stackCounts = `WITH bindings AS (
+// 模板列表和版本页共用堆栈绑定。直接部署和组成员同时命中时按堆栈去重。
+const stackBindings = `WITH bindings AS (
  SELECT s.id AS stack_id, b.doc->'templateId' AS template_id, b.doc->'templateVersion' AS version
  FROM deploy_stacks s
  CROSS JOIN LATERAL (
@@ -31,7 +27,9 @@ const stackCounts = `WITH bindings AS (
    WHERE coalesce(s.payload->k,'null'::jsonb) NOT IN ('null','""',to_jsonb(expected))
       OR coalesce(b.doc->k,'null'::jsonb) NOT IN ('null','""',to_jsonb(expected))
  )
-)
+)`
+
+const stackCounts = stackBindings + `
 SELECT p.key,count(DISTINCT b.stack_id)
 FROM jsonb_each_text($1::jsonb) p LEFT JOIN bindings b
  ON b.template_id=to_jsonb(p.key) AND b.version=to_jsonb(p.value)
@@ -40,18 +38,37 @@ GROUP BY p.key`
 // StackCounts returns one count per template ID at its requested version.
 // Repeated member and root references to the same stack count only once.
 func StackCounts(ctx context.Context, tx *sql.Tx, env, app string, current map[string]string) (map[string]int64, error) {
-	counts := make(map[string]int64, len(current))
 	if len(current) == 0 {
-		return counts, nil
-	}
-	if strings.TrimSpace(env) == "" || strings.TrimSpace(app) == "" {
-		return nil, errors.New("缺少模板范围")
+		return map[string]int64{}, nil
 	}
 	pairs, err := json.Marshal(current)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, stackCounts, string(pairs), app, env)
+	counts, err := readCounts(ctx, tx, env, app, stackCounts, string(pairs))
+	if err != nil {
+		return nil, err
+	}
+	if len(counts) != len(current) {
+		return nil, errors.New("模板引用信息不完整")
+	}
+	return counts, nil
+}
+
+// VersionCounts 汇总单个模板各版本的使用次数。没有对应部署时调用方取零值。
+func VersionCounts(ctx context.Context, tx *sql.Tx, env, app, id string) (map[string]int64, error) {
+	const query = stackBindings + `
+ SELECT version#>>'{}',count(DISTINCT stack_id) FROM bindings
+ WHERE template_id=to_jsonb($1::text) AND jsonb_typeof(version)='string' GROUP BY 1`
+	return readCounts(ctx, tx, env, app, query, id)
+}
+
+func readCounts(ctx context.Context, tx *sql.Tx, env, app, query, selection string) (map[string]int64, error) {
+	if strings.TrimSpace(env) == "" || strings.TrimSpace(app) == "" {
+		return nil, errors.New("缺少模板范围")
+	}
+	counts := map[string]int64{}
+	rows, err := tx.QueryContext(ctx, query, selection, app, env)
 	if err != nil {
 		return nil, err
 	}
@@ -62,16 +79,7 @@ func StackCounts(ctx context.Context, tx *sql.Tx, env, app string, current map[s
 		if err := rows.Scan(&id, &count); err != nil {
 			return nil, err
 		}
-		if _, ok := current[id]; !ok || count < 0 {
-			return nil, errors.New("模板引用无效")
-		}
 		counts[id] = count
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(counts) != len(current) {
-		return nil, errors.New("模板引用信息不完整")
-	}
-	return counts, nil
+	return counts, rows.Err()
 }

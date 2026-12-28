@@ -8,19 +8,9 @@ import (
 	"encoding/json"
 	"regexp"
 	"strconv"
-	"time"
 
 	"hiops/internal/objectstore"
 )
-
-// DeletedRunGroupFamily 保留已删除运行组及其删除记录。
-const DeletedRunGroupFamily = "dp_appgroup_deleted"
-
-// DeletedMark is merged into a soft-deleted document's payload: who removed it
-// and when (D61).
-func DeletedMark(actor string, at time.Time) ([]byte, error) {
-	return json.Marshal(map[string]string{"deletedAt": at.UTC().Format(time.RFC3339Nano), "deletedBy": actor})
-}
 
 var (
 	GroupKey = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)

@@ -15,7 +15,6 @@ import (
 	"hiops/internal/deploy/contract"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -76,7 +75,7 @@ func fieldMessageByPath(items []httpx.FieldError, path string) string {
 
 // Optional inputs may still be mandatory output keys. In particular,
 // PostgreSQL distinguishes a stored empty run-group key from a missing key.
-func TestDeploymentZeroValueJSONCompatibility(t *testing.T) {
+func TestDeploymentRequiredJSONFields(t *testing.T) {
 	for _, tc := range []struct {
 		value    any
 		original map[string]string
@@ -368,13 +367,13 @@ func TestRunGroupValidationUnit(t *testing.T) {
 	})
 }
 
-// TestRunGroupValidationRealPostgresCompatAndDefectGuard runs against isolated
+// TestRunGroupDependenciesPostgres runs against isolated
 // PG16 without attaching any hosts:
 //   - Valid empty-key alias (m1) and diamond run groups pass validation AND execute
 //     to completion on the real kernel without rewriting stored empty keys.
 //   - Stored broken run groups (post-order, missing ref, cycle, colon conflict)
 //     loaded verbatim from PG16 are caught with exact G05 fields without mutating DB.
-func TestRunGroupValidationRealPostgresCompatAndDefectGuard(t *testing.T) {
+func TestRunGroupDependenciesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	db := h.EnvDB()
@@ -426,7 +425,7 @@ func TestRunGroupValidationRealPostgresCompatAndDefectGuard(t *testing.T) {
 	h.API(http.MethodPost, base+"/run-groups", aliasGroupReq, http.StatusCreated, &createdAlias)
 
 	var storedKey string
-	if err := db.QueryRow(`SELECT payload->'members'->0->>'key' FROM deploy_run_groups WHERE family='dp_appgroup_t' AND id=$1`, createdAlias.ID).Scan(&storedKey); err != nil {
+	if err := db.QueryRow(`SELECT members->0->>'key' FROM deploy_run_group_versions WHERE group_id=$1 AND version='v1'`, createdAlias.ID).Scan(&storedKey); err != nil {
 		t.Fatalf("read stored member[0].key: %v", err)
 	}
 	if storedKey != "" {
@@ -520,15 +519,9 @@ func TestRunGroupValidationRealPostgresCompatAndDefectGuard(t *testing.T) {
 	//    validator blocks silent-drop defects without modifying stored rows.
 	seedBrokenGroup := func(rec deployapi.RunGroupRecord) (string, string) {
 		t.Helper()
-		id := store.UID()
-		rec.ID = id
-		raw, err := json.Marshal(rec)
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeFixture(t, db, `INSERT INTO deploy_run_groups(family,id,payload) VALUES('dp_appgroup_t',$1,$2::jsonb)`, id, raw)
+		id := seedGroup(t, h, rec.Name, rec.Members)
 		var digest string
-		if err := db.QueryRow(`SELECT md5(payload::text) FROM deploy_run_groups WHERE family='dp_appgroup_t' AND id=$1`, id).Scan(&digest); err != nil {
+		if err := db.QueryRow(`SELECT md5(members::text) FROM deploy_run_group_versions WHERE group_id=$1 AND version='v1'`, id).Scan(&digest); err != nil {
 			t.Fatal(err)
 		}
 		return id, digest
@@ -537,11 +530,11 @@ func TestRunGroupValidationRealPostgresCompatAndDefectGuard(t *testing.T) {
 		t.Helper()
 		var raw []byte
 		var digest string
-		if err := db.QueryRow(`SELECT payload, md5(payload::text) FROM deploy_run_groups WHERE family='dp_appgroup_t' AND id=$1`, id).Scan(&raw, &digest); err != nil {
+		if err := db.QueryRow(`SELECT members,md5(members::text) FROM deploy_run_group_versions WHERE group_id=$1 AND version='v1'`, id).Scan(&raw, &digest); err != nil {
 			t.Fatal(err)
 		}
 		var rg deployapi.RunGroupRecord
-		if err := json.Unmarshal(raw, &rg); err != nil {
+		if err := json.Unmarshal(raw, &rg.Members); err != nil {
 			t.Fatal(err)
 		}
 		return rg, digest

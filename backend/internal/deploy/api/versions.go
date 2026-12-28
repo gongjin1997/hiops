@@ -14,6 +14,7 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/deploy/api/listpage"
+	"hiops/internal/deploy/api/templateusage"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -22,7 +23,7 @@ import (
 	"hiops/internal/store"
 )
 
-// 运行组与堆栈的成员引用按环境及应用核对。
+// 堆栈快照按环境及应用核对。
 type templateDoc map[string]any
 
 func parseDoc(raw []byte) (templateDoc, error) {
@@ -33,15 +34,6 @@ func parseDoc(raw []byte) (templateDoc, error) {
 		return nil, errHistory
 	}
 	return doc, nil
-}
-
-func (d templateDoc) text(keys ...string) string {
-	for _, k := range keys {
-		if v, ok := d[k].(string); ok && v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 func (d templateDoc) matches(want string, keys ...string) bool {
@@ -73,11 +65,11 @@ var (
 func versionFailure(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, sql.ErrNoRows), errors.Is(err, errScope):
-		httpx.Fail(w, 404, "当前环境中找不到指定的部署模板或版本")
+		httpx.Fail(w, 404, "当前环境中找不到指定的部署模板、运行组或版本")
 	case errors.Is(err, errRevision):
 		httpx.Fail(w, 409, "模板或运行组已更改，请刷新后重试")
 	case errors.Is(err, errHistory):
-		httpx.Fail(w, 409, "模板历史记录不一致，请核对版本和归属")
+		httpx.Fail(w, 409, "部署记录不一致，请核对版本和归属")
 	case errors.Is(err, errReadOnly):
 		httpx.FailGate(w, 409, "来自产品版本的模板只读，请另存为独立环境模板", []httpx.GateViolation{{Code: "version_template_readonly", Message: "不能修改产品来源模板"}})
 	default:
@@ -187,74 +179,30 @@ type templateVersionRow struct {
 	SourceVersionID string           `json:"sourceVersionId,omitempty"`
 }
 
-// 同一堆栈中的重复成员在每个版本下只计一次。
-func (s templateScope) versionUsage(ctx context.Context, tx *sql.Tx, id, current string) (map[string]int64, map[string][]groupReference, error) {
-	counts := map[string]int64{}
-	groups := map[string][]groupReference{}
-	rows, err := tx.QueryContext(ctx, `SELECT family,id,payload FROM deploy_run_groups WHERE family='dp_appgroup_t'
- AND (payload->'members' @> jsonb_build_array(jsonb_build_object('templateId',$1::text))
- OR payload->'versions' @> jsonb_build_array(jsonb_build_object('members',jsonb_build_array(jsonb_build_object('templateId',$1::text)))))
- UNION ALL SELECT family,id,payload - 'run' - 'parameters' FROM deploy_stacks WHERE family='dp_stack_v1'
- AND (payload->>'templateId'=$1 OR payload->'members' @> jsonb_build_array(jsonb_build_object('templateId',$1::text)))
- ORDER BY 1,2`, id)
+// 每个运行组版本只引用同一模板版本一次。删除前仅查询目标版本，不读取已执行的堆栈。
+func (s templateScope) groupReferences(ctx context.Context, tx *sql.Tx, id, version string) (map[string][]groupReference, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT m->>'templateVersion',g.id,g.name,v.version
+ FROM deploy_run_group_versions v JOIN deploy_run_groups g ON g.id=v.group_id
+ CROSS JOIN LATERAL jsonb_array_elements(v.members) m
+ WHERE g.app_id=$1 AND g.deleted_at IS NULL
+ AND v.members @> jsonb_build_array(jsonb_build_object('templateId',$2::text))
+ AND m->'templateId'=to_jsonb($2::text)
+ AND ($3='' OR m->>'templateVersion'=$3)
+ ORDER BY 1,2,4`, s.app, id, version)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer rows.Close()
-	seen := map[struct{ id, groupVersion, version string }]bool{}
+	groups := map[string][]groupReference{}
 	for rows.Next() {
-		var family, groupID string
-		var raw []byte
-		if err := rows.Scan(&family, &groupID, &raw); err != nil {
-			return nil, nil, err
+		var v string
+		var ref groupReference
+		if err := rows.Scan(&v, &ref.ID, &ref.Name, &ref.Version); err != nil {
+			return nil, err
 		}
-		d, err := parseDoc(raw)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !s.owns(d) || !d.matches(groupID, "id") {
-			continue
-		}
-		if family == "dp_stack_v1" {
-			used := map[string]bool{}
-			for _, binding := range append(d.children("members"), d) {
-				if v := binding.text("templateVersion"); v != "" && binding.text("templateId") == id && s.owns(binding) && !used[v] {
-					counts[v]++
-					used[v] = true
-				}
-			}
-			continue
-		}
-		versions := []templateDoc{d}
-		if len(d.children("versions")) > 0 {
-			// Every saved run group version can still be started.
-			versions = d.children("versions")
-		}
-		for _, g := range versions {
-			if !s.owns(g) || !g.matches(groupID, "groupId", "id") {
-				continue
-			}
-			ref := groupReference{ID: groupID, Name: g.text("name"), Version: g.text("version")}
-			if ref.Name == "" {
-				ref.Name = d.text("name")
-			}
-			for _, m := range g.children("members") {
-				if m.text("templateId") != id || !s.owns(m) {
-					continue
-				}
-				v := m.text("templateVersion")
-				if v == "" {
-					v = current
-				}
-				key := struct{ id, groupVersion, version string }{groupID, ref.Version, v}
-				if !seen[key] {
-					groups[v] = append(groups[v], ref)
-					seen[key] = true
-				}
-			}
-		}
+		groups[v] = append(groups[v], ref)
 	}
-	return counts, groups, rows.Err()
+	return groups, rows.Err()
 }
 
 func (d templateDoc) children(key string) []templateDoc {
@@ -317,7 +265,12 @@ func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request)
 		versionFailure(w, sql.ErrNoRows)
 		return
 	}
-	counts, groups, err := scope.versionUsage(r.Context(), tx, id, current)
+	counts, err := templateusage.VersionCounts(r.Context(), tx, env, app, id)
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
+	groups, err := scope.groupReferences(r.Context(), tx, id, "")
 	if err != nil {
 		versionFailure(w, err)
 		return
@@ -370,7 +323,7 @@ func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Req
 		httpx.Fail(w, 409, "当前版本不能删除。请先以其他版本为基础另存为新版本")
 		return
 	}
-	_, groups, err := scope.versionUsage(r.Context(), tx, id, current.Version)
+	groups, err := scope.groupReferences(r.Context(), tx, id, version)
 	if err != nil {
 		versionFailure(w, err)
 		return

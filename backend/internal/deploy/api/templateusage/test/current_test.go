@@ -120,9 +120,10 @@ func TestTemplateListUsageVersionsPostgres(t *testing.T) {
  ('dp_stack_v1','not-versioned','{"templateId":"alpha"}'),
  ('dp_stack_v1','legacy','{"templateId":"other","templateVersion":"v1"}'),
  ('dp_stack_v1','malformed','{"templateId":"alpha","members":{}}'),
- ('unrelated','other','{"templateId":"alpha","templateVersion":"live"}');
- INSERT INTO deploy_run_groups(family,id,payload) VALUES
- ('dp_appgroup_t','group-only','{"members":[{"templateId":"alpha","templateVersion":"live"}]}')`)
+ ('unrelated','other','{"templateId":"alpha","templateVersion":"live"}')`)
+	fixture(t, db, `WITH g AS (INSERT INTO deploy_run_groups(id,app_id,name) VALUES ('group-only',$1,'group') RETURNING id)
+ INSERT INTO deploy_run_group_versions(group_id,version,members,updated_by)
+ SELECT id,'v1','[{"templateId":"alpha","templateVersion":"live"}]','u' FROM g`, h.EnvServer().LegacyAppID())
 	want := map[string]int64{"alpha": 2, "beta": 1, "other": 1, "product": 0, "unused": 0}
 	rows := list(t, h, path(h))
 	if len(rows) != len(want) {

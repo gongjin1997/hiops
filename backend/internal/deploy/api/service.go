@@ -241,11 +241,9 @@ type RunGroupRecord struct {
 	Description string           `json:"description,omitempty" label:"运行组描述"`
 	Members     []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
 	UpdatedAt   string           `json:"updatedAt,omitempty" label:"更新时间"`
-	// Version is the current version; records saved before run groups had
-	// versions read as v1 (see runGroupDoc.history).
-	Version   string `json:"version,omitempty" label:"运行组版本"`
-	UpdatedBy string `json:"updatedBy,omitempty" label:"更新人"`
-	Revision  string `json:"revision,omitempty" label:"修订" desc:"修改、另存新版本和删除时回传，用于并发编辑校验；不保存"`
+	Version     string           `json:"version,omitempty" label:"运行组版本"`
+	UpdatedBy   string           `json:"updatedBy,omitempty" label:"更新人"`
+	Revision    string           `json:"revision,omitempty" label:"修订" desc:"修改、另存新版本和删除时回传，用于并发编辑校验"`
 }
 
 // StackRecord represents a deployment stack executed on the P5-15 Execution Kernel.
@@ -330,14 +328,14 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	// Run groups (composite kernel execution)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "listDeployRunGroups", Summary: "查询运行组列表", Response: DeployRunGroupList{}}, s.handleListRunGroups)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups", Response: RunGroupRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroup", Summary: "新建运行组", Request: DeployRunGroupCreateRequest{}}, s.handleCreateRunGroup)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups", Response: RunGroupRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroup", Summary: "新建运行组", Request: DeployRunGroupCreateRequest{}}, s.writeRunGroup)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}", Response: RunGroupRecord{}, Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getDeployRunGroup", Summary: "读取运行组（version 指定版本，省略时为当前版本）"}, s.handleGetRunGroup)
-	reg(httpx.RouteSpec{Method: "PUT", Pattern: base + "/run-groups/{id}", Response: RunGroupRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "updateDeployRunGroup", Summary: "修改运行组（覆盖当前版本）", Request: DeployRunGroupUpdateRequest{}}, s.handleUpdateRunGroup)
+	reg(httpx.RouteSpec{Method: "PUT", Pattern: base + "/run-groups/{id}", Response: RunGroupRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "updateDeployRunGroup", Summary: "修改运行组（覆盖当前版本）", Request: DeployRunGroupUpdateRequest{}}, s.writeRunGroup)
 	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/run-groups/{id}", Response: struct {
 		Deleted bool `json:"deleted"`
 	}{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "deleteDeployRunGroup", Summary: "删除运行组及其全部版本（已创建的堆栈不受影响）"}, s.handleDeleteRunGroup)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}/versions", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "listDeployRunGroupVersions", Summary: "查询运行组版本及部署次数", Response: RunGroupVersionList{}}, s.handleRunGroupVersions)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/{id}/versions", Response: RunGroupRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroupVersion", Summary: "运行组另存新版本并切换当前版本", Request: DeployRunGroupVersionCreateRequest{}}, s.handleCreateRunGroupVersion)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/{id}/versions", Response: RunGroupRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroupVersion", Summary: "运行组另存新版本并切换当前版本", Request: DeployRunGroupVersionCreateRequest{}}, s.writeRunGroup)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}/graph", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getDeployRunGroupGraph", Summary: "获取运行组编排图数据"}, s.handleRunGroupGraph)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/{id}/execute", Response: StackRecord{}, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "executeDeployRunGroup", Summary: "在统一执行内核上作为组合执行启动运行组", Request: DeployRunGroupExecuteRequest{}}, s.handleExecuteRunGroup)
 
@@ -620,123 +618,6 @@ func (s *Service) handleTemplateGraph(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"templateId": tpl.ID, "templateVersion": tpl.Version, "templateRevision": tpl.Revision, "nodes": nodes, "edges": edges})
 }
 
-func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	envID := r.PathValue("environment")
-	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	page, ok := listpage.Read(w, r)
-	if !ok {
-		return
-	}
-	// One statement snapshot. A group must pass the original member and
-	// record checks before contributing to either count.
-	const groups = `SELECT id, payload FROM deploy_run_groups WHERE family='dp_appgroup_t' ORDER BY seq DESC`
-	query := groups + " LIMIT 100"
-	if page != nil {
-		query = groups + `,id COLLATE "C"`
-	}
-	rows, err := envDB.QueryContext(r.Context(), query)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	items := make([]RunGroupRecord, 0)
-	for rows.Next() {
-		var id string
-		var raw []byte
-		if err := rows.Scan(&id, &raw); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		var rec RunGroupRecord
-		if !(templateScope{envID, appID}).boundRecord(id, raw, &rec) {
-			continue
-		}
-		if !page.Include(rec.Name) {
-			continue
-		}
-		rec.ID, rec.Revision = id, store.TokenDigest(string(raw))
-		if rec.Version == "" {
-			rec.Version = "v1"
-		}
-		items = append(items, rec)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, DeployRunGroupList{Items: items, Metadata: page.Metadata()})
-}
-
-func (s *Service) handleCreateRunGroup(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	var in DeployRunGroupCreateRequest
-	if !deploymentBody(w, r, &in, false) {
-		return
-	}
-	req := RunGroupRecord{
-		Name:        in.Name,
-		Description: in.Description,
-		Members:     in.Members,
-	}
-	var fields httpx.FieldErrors
-	ValidateRunGroupCreate(&fields, in)
-	if fields.Any() {
-		httpx.FailFields(w, fields.List())
-		return
-	}
-	envID := r.PathValue("environment")
-	envDB, app, err := s.OpenEnvDB(r.Context(), envID)
-	if err != nil {
-		versionFailure(w, err)
-		return
-	}
-	scope := templateScope{envID, app}
-	tx := scope.begin(w, r, envDB, actor, perm.PermDeployTemplateWrite, nil)
-	if tx == nil {
-		return
-	}
-	defer tx.Rollback()
-	selected, ok := scope.members(w, r, tx, req.Members, true)
-	if !ok {
-		return
-	}
-	for i, tpl := range selected {
-		req.Members[i].TemplateVersion = tpl.Version
-	}
-	req.ID = store.UID()
-	req.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	req.Version, req.UpdatedBy = "v1", actor.ID
-	raw, err := json.Marshal(struct {
-		RunGroupRecord
-		App      string            `json:"appId"`
-		Versions []runGroupVersion `json:"versions"`
-	}{req, app, []runGroupVersion{{Version: req.Version, Description: req.Description, Members: req.Members, UpdatedAt: req.UpdatedAt, UpdatedBy: actor.ID}}})
-	if err == nil {
-		_, err = (versionWriter{tx}).ExecContext(r.Context(), `INSERT INTO deploy_run_groups(family,id,payload) VALUES('dp_appgroup_t',$1,$2)`, req.ID, raw)
-	}
-	if err == nil {
-		req.Revision, err = storedRevision(r.Context(), tx, req.ID)
-	}
-	if err != nil {
-		versionFailure(w, err)
-		return
-	}
-	if scope.commit(w, r, tx, actor, "deploy.rungroup.create", req.ID, map[string]any{"name": req.Name, "members": len(req.Members)}) {
-		httpx.WriteJSON(w, 201, req)
-	}
-}
-
 func (s *Service) handleRunGroupGraph(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
@@ -747,7 +628,7 @@ func (s *Service) handleRunGroupGraph(w http.ResponseWriter, r *http.Request) {
 		versionFailure(w, err)
 		return
 	}
-	rg, _, err := (templateScope{env, app}).group(r.Context(), db, r.PathValue("id"), false)
+	rg, err := (templateScope{env, app}).group(r.Context(), db, r.PathValue("id"), "")
 	if err != nil {
 		versionFailure(w, err)
 		return
@@ -780,14 +661,15 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 	if !deploymentBody(w, r, &in, true) {
 		return
 	}
-	doc, groupRaw, err := scope.groupDoc(r.Context(), envDB, rgID, false)
+	rg, err := scope.group(r.Context(), envDB, rgID, in.Version)
+	if errors.Is(err, sql.ErrNoRows) && in.Version != "" {
+		if _, err = scope.group(r.Context(), envDB, rgID, ""); err == nil {
+			httpx.FailField(w, "version", "运行组版本不存在，请重新选择")
+			return
+		}
+	}
 	if err != nil {
 		versionFailure(w, err)
-		return
-	}
-	rg, found := doc.at(in.Version)
-	if !found {
-		httpx.FailField(w, "version", "运行组版本不存在，请重新选择")
 		return
 	}
 	var fields httpx.FieldErrors
@@ -868,7 +750,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 	}
 	plan := stackPlan{
 		stack:     StackRecord{Name: stackName, RunGroupID: rgID, RunGroupVersion: rg.Version, ServiceName: strings.TrimSpace(in.ServiceName), Parameters: builder.stackParameters()},
-		templates: memberTemplates, groupRaw: groupRaw, members: rg.Members, steps: steps,
+		templates: memberTemplates, groupRevision: rg.Revision, members: rg.Members, steps: steps,
 	}
 	if requiresConfirm {
 		plan.confirm = &in.ConfirmEnvironment
@@ -1613,12 +1495,9 @@ func invalidSelector(raw []byte, path string, edit bool) string {
 	return ""
 }
 
-func (s templateScope) boundRecord(id string, raw []byte, dst any) bool {
+func (s templateScope) boundRecord(id string, raw []byte, dst *StackRecord) bool {
 	d, err := parseDoc(raw)
 	if err != nil || !s.owns(d) || !d.matches(id, "id") {
-		return false
-	}
-	if _, group := dst.(*RunGroupRecord); group && !d.matches(id, "groupId") {
 		return false
 	}
 	for _, m := range d.children("members") {
@@ -1627,22 +1506,6 @@ func (s templateScope) boundRecord(id string, raw []byte, dst any) bool {
 		}
 	}
 	return json.Unmarshal(raw, dst) == nil
-}
-
-func (s templateScope) group(ctx context.Context, q templateReader, id string, lock bool) (RunGroupRecord, []byte, error) {
-	query := `SELECT payload FROM deploy_run_groups WHERE family='dp_appgroup_t' AND id=$1`
-	if lock {
-		query += " FOR UPDATE"
-	}
-	var raw []byte
-	var g RunGroupRecord
-	if err := q.QueryRowContext(ctx, query, id).Scan(&raw); err != nil {
-		return g, nil, err
-	}
-	if !s.boundRecord(id, raw, &g) {
-		return g, nil, errScope
-	}
-	return g, raw, nil
 }
 
 func (s templateScope) members(w http.ResponseWriter, r *http.Request, q templateReader, members []RunGroupMember, lock bool) ([]TemplateRecord, bool) {
@@ -1679,13 +1542,13 @@ func (s templateScope) members(w http.ResponseWriter, r *http.Request, q templat
 }
 
 type stackPlan struct {
-	selection *stackSelection
-	stack     StackRecord
-	groupRaw  []byte
-	templates []TemplateRecord
-	members   []RunGroupMember
-	steps     []execution.StepSpec
-	confirm   *string
+	selection     *stackSelection
+	stack         StackRecord
+	groupRevision string
+	templates     []TemplateRecord
+	members       []RunGroupMember
+	steps         []execution.StepSpec
+	confirm       *string
 }
 
 // Keep preflight outside the transaction (it may query other services).
@@ -1701,12 +1564,12 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 	ref, action := st.TemplateID, "deploy.stack.create"
 	if st.RunGroupID != "" {
 		ref, action = st.RunGroupID, "deploy.rungroup.execute"
-		_, raw, err := scope.group(ctx, tx, ref, true)
+		group, err := scope.lockGroup(ctx, tx, ref)
 		if err != nil {
 			versionFailure(w, err)
 			return
 		}
-		if !bytes.Equal(raw, plan.groupRaw) {
+		if group.Revision != plan.groupRevision {
 			versionFailure(w, errRevision)
 			return
 		}

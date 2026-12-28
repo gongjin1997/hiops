@@ -47,7 +47,8 @@ func versionState(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	err := h.EnvDB().QueryRow(`SELECT md5(jsonb_build_array(
  (SELECT jsonb_agg(to_jsonb(d) ORDER BY id) FROM deploy_templates d),
  (SELECT jsonb_agg(to_jsonb(d) ORDER BY template_id,revision) FROM deploy_template_versions d),
- (SELECT jsonb_agg(to_jsonb(d) ORDER BY family,id) FROM deploy_run_groups d),
+ (SELECT jsonb_agg(to_jsonb(d) ORDER BY id) FROM deploy_run_groups d),
+ (SELECT jsonb_agg(to_jsonb(d) ORDER BY group_id,version) FROM deploy_run_group_versions d),
  (SELECT jsonb_agg(to_jsonb(d) ORDER BY family,id) FROM deploy_stacks d),
  (SELECT jsonb_agg(to_jsonb(d) ORDER BY id) FROM exec_runs d),
  (SELECT jsonb_agg(to_jsonb(d) ORDER BY id) FROM audit_env_events d WHERE action LIKE 'deploy.%' AND outcome='success')
@@ -206,7 +207,9 @@ func TestTemplateVersionsIsolationPostgres(t *testing.T) {
  INSERT INTO deploy_template_versions(template_id,version,name,created_by,updated_by,steps)
  VALUES ('foreign','one','hidden','other','other','[{"type":"startStep"}]')`)
 	writeFixture(t, db, `INSERT INTO deploy_stacks(family,id,payload) VALUES ('dp_stack_v1','foreign-stack','{"appId":"different","name":"hidden"}')`)
-	writeFixture(t, db, `INSERT INTO deploy_run_groups(family,id,payload) VALUES ('dp_appgroup_t','foreign-group','{"environmentId":"different","name":"hidden"}')`)
+	writeFixture(t, db, `WITH g AS (INSERT INTO deploy_run_groups(id,app_id,name) VALUES('foreign-group','different','hidden') RETURNING id)
+ INSERT INTO deploy_run_group_versions(group_id,version,members,updated_by)
+ SELECT id,'v1','[{"templateId":"foreign","templateVersion":"one"}]','other' FROM g`)
 	before := versionState(t, h)
 	for _, url := range []string{"/stacks/foreign-stack", "/stacks/foreign-stack/logs", "/run-groups/foreign-group/graph"} {
 		configHTTP(t, h, "GET", base+url, nil, 404, nil, nil)
@@ -380,7 +383,7 @@ func TestTemplateVersionsConcurrentPostgres(t *testing.T) {
 				}
 			}
 			if scenario == "group" {
-				if _, err := tx.Exec(`UPDATE deploy_run_groups SET payload=payload||'{"name":"changed"}' WHERE id=$1`, g.ID); err != nil {
+				if _, err := tx.Exec(`UPDATE deploy_run_groups SET name='changed',revision=DEFAULT WHERE id=$1`, g.ID); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -463,7 +466,7 @@ func TestTemplateVersionsSkippedWritesPostgres(t *testing.T) {
 	base := configURL(h)
 	id := configSave(t, h, versionInput("a"))
 	writeFixture(t, db, `CREATE FUNCTION skip_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$`)
-	for _, table := range []string{"deploy_template_versions", "deploy_templates", "audit_env_events", "deploy_stacks", "deploy_run_groups"} {
+	for _, table := range []string{"deploy_template_versions", "deploy_templates", "audit_env_events", "deploy_stacks", "deploy_run_groups", "deploy_run_group_versions"} {
 		t.Run(table, func(t *testing.T) {
 			before := versionState(t, h)
 			writeFixture(t, db, "CREATE TRIGGER skip_write BEFORE INSERT OR UPDATE ON "+table+" FOR EACH ROW EXECUTE FUNCTION skip_write()")
@@ -474,7 +477,7 @@ func TestTemplateVersionsSkippedWritesPostgres(t *testing.T) {
 				path, body = "/templates", versionInput("skip")
 			case "deploy_stacks", "audit_env_events":
 				path, body = "/stacks", stepMap{"templateId": id}
-			case "deploy_run_groups":
+			case "deploy_run_groups", "deploy_run_group_versions":
 				path, body = "/run-groups", stepMap{"name": "g", "members": []stepMap{{"templateId": id}}}
 			}
 			configHTTP(t, h, "POST", base+path, body, 500, nil, nil)

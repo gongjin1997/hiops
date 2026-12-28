@@ -96,15 +96,29 @@ const TemplateSelect = `SELECT t.id,t.app_id,coalesce(t.source_version_id,''),v.
  FROM deploy_templates t JOIN deploy_template_versions v ON v.template_id=t.id
  WHERE t.app_id=$1`
 
-const currentOrder = ` ORDER BY t.seq DESC,t.id COLLATE "C"`
+// 运行组分页和详情按同一范围取版本，不加载历史成员。
+const GroupSelect = `SELECT t.id,t.name,t.revision,v.version,v.description,v.members,v.updated_by,v.updated_at
+ FROM deploy_run_groups t JOIN deploy_run_group_versions v ON v.group_id=t.id
+ WHERE t.app_id=$1 AND t.deleted_at IS NULL`
 
 func (p *Window) TemplateRows(ctx context.Context, tx *sql.Tx, app string, limit int) (*sql.Rows, error) {
-	const current = TemplateSelect + ` AND v.is_current`
+	return p.rows(ctx, tx, app, limit, TemplateSelect+" AND v.is_current",
+		`SELECT t.id,v.name,v.version FROM deploy_templates t
+		JOIN deploy_template_versions v ON v.template_id=t.id AND v.is_current WHERE t.app_id=$1`)
+}
+
+func (p *Window) GroupRows(ctx context.Context, tx *sql.Tx, app string) (*sql.Rows, error) {
+	return p.rows(ctx, tx, app, 100, GroupSelect+" AND v.version=t.current_version",
+		`SELECT t.id,t.name,'' FROM deploy_run_groups t WHERE t.app_id=$1 AND t.deleted_at IS NULL`)
+}
+
+// 名称搜索保持与页面一致的大小写和字面量语义，只解码当前页的内容。
+func (p *Window) rows(ctx context.Context, tx *sql.Tx, app string, limit int, current, fields string) (*sql.Rows, error) {
+	const currentOrder = ` ORDER BY t.seq DESC,t.id COLLATE "C"`
 	if p == nil {
 		return tx.QueryContext(ctx, current+currentOrder+" LIMIT $2", app, limit)
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT t.id,v.name,v.version FROM deploy_templates t
- JOIN deploy_template_versions v ON v.template_id=t.id AND v.is_current WHERE t.app_id=$1`+currentOrder, app)
+	rows, err := tx.QueryContext(ctx, fields+currentOrder, app)
 	if err != nil {
 		return nil, err
 	}

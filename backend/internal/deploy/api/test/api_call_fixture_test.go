@@ -36,6 +36,11 @@ type apiTemplateRow struct {
 	params, steps                                              []byte
 }
 
+type apiGroupRow struct {
+	app, name, version, description, updatedBy string
+	members                                    []byte
+}
+
 type apiFixture struct {
 	t                                                                               *testing.T
 	db                                                                              *sql.DB
@@ -47,6 +52,7 @@ type apiFixture struct {
 	sends                                                                           atomic.Int32
 	docs                                                                            map[string][]byte
 	templates                                                                       map[string][]apiTemplateRow
+	groups                                                                          map[string]*apiGroupRow
 	run                                                                             execution.Run
 	events                                                                          []string
 }
@@ -234,6 +240,20 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 			return singleAPI(id, v.app, "", v.version, v.revision, v.name, v.description, v.params, v.steps, v.creator, v.editor, now)
 		}
 		return none, nil
+	case has("FROM deploy_run_groups t JOIN deploy_run_group_versions"):
+		id := str(2)
+		g := c.groups[id]
+		if g == nil || g.app != str(1) || str(3) != "" && str(3) != g.version {
+			return none, nil
+		}
+		return singleAPI(id, g.name, store.TokenDigest(id), g.version, g.description, g.members, g.updatedBy, now)
+	case has("SELECT name,current_version,revision FROM deploy_run_groups"):
+		id := str(1)
+		g := c.groups[id]
+		if g == nil || g.app != str(2) {
+			return none, nil
+		}
+		return singleAPI(g.name, g.version, store.TokenDigest(id))
 	case has("SELECT EXISTS(SELECT 1 FROM deploy_stacks WHERE family='dp_stack_v1' AND id<>$1 AND payload->>'executionRunId'=$2)"):
 		return singleAPI(c.sharedRun(str(1), str(2)))
 	case has("SELECT d.id,d.seq,d.payload,"):
@@ -243,7 +263,7 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		var doc apiStackRef
 		_ = json.Unmarshal(c.docs["stack"], &doc)
 		return singleAPI("stack", int64(1), c.docs["stack"], c.sharedRun("stack", doc.ExecutionRunID))
-	case has("SELECT payload FROM deploy_"):
+	case has("SELECT payload FROM deploy_stacks"):
 		if arg(1) == "stack-read-error" {
 			return nil, errors.New(testMarker)
 		}
@@ -411,7 +431,12 @@ func (c *apiConn) ExecContext(_ context.Context, q string, args []driver.NamedVa
 	case has("INSERT INTO deploy_template_versions"):
 		id := str(1)
 		c.templates[id] = append(c.templates[id], apiTemplateRow{app: apiApp, version: str(2), revision: store.TokenDigest(store.UID()), name: str(3), description: str(4), params: arg(5).([]byte), steps: arg(6).([]byte), creator: str(7), editor: str(8)})
-	case has("INSERT INTO deploy_"):
+	case has("INSERT INTO deploy_run_groups("):
+		c.groups[str(1)] = &apiGroupRow{app: str(2), name: str(3), version: str(4)}
+	case has("INSERT INTO deploy_run_group_versions("):
+		g := c.groups[str(1)]
+		g.description, g.members, g.updatedBy = str(3), arg(4).([]byte), str(5)
+	case has("INSERT INTO deploy_stacks("):
 		c.docs[str(1)] = arg(2).([]byte)
 	case has("UPDATE exec_runs SET error_count=0"):
 		// P-09: a clean pass resets the consecutive internal-error count; the
@@ -486,6 +511,7 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	t.Helper()
 	f := &apiFixture{t: t, envName: "lab-name", envClass: "staging", ns: store.EnvSchemaPrefix + store.TokenDigest("control\x00" + apiEnv)[:32], level: "operate", prefix: apiBase, ruleApp: apiApp, ruleID: "rule-id", auth: apicall.AuthTypeNone, version: "first", docs: map[string][]byte{}}
 	f.templates = map[string][]apiTemplateRow{}
+	f.groups = map[string]*apiGroupRow{}
 	f.db = sql.OpenDB(f)
 	f.db.SetMaxOpenConns(1)
 	t.Cleanup(func() { f.db.Close() })

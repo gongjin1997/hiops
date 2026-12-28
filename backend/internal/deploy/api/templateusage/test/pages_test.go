@@ -66,10 +66,10 @@ func seedPage(t *testing.T, h *sampleproduct.ClusterHarness) {
  ('dp_stack_v1','root','{"templateId":"t-1","templateVersion":"Build.Tail","members":[{"templateId":"t-1","templateVersion":"Build.Tail"}]}'),
  ('dp_stack_v1','member','{"members":[{"templateId":"t-1","templateVersion":"Build.Tail"},{"templateId":"t-1","templateVersion":"Build.Tail"}]}'),
  ('dp_stack_v1','other','{"templateId":"t-1","templateVersion":"old"}')`)
-	fixture(t, db, `INSERT INTO deploy_run_groups(family,id,payload)
- SELECT 'dp_appgroup_t','g-'||n,jsonb_build_object('appId',$1::text,'name',CASE WHEN n=1 THEN 'End %_Group' ELSE 'Group '||n END,
- 'members','[{"templateId":"t-1","templateVersion":"Build.Tail","name":"MemberOnly"}]'::jsonb)
- FROM generate_series(1,113)n ORDER BY n`, app)
+	fixture(t, db, `WITH g AS (INSERT INTO deploy_run_groups(id,app_id,name)
+ SELECT 'g-'||n,$1,CASE WHEN n=1 THEN 'End %_Group' ELSE 'Group '||n END FROM generate_series(1,113)n ORDER BY n RETURNING id)
+ INSERT INTO deploy_run_group_versions(group_id,version,members,updated_by)
+ SELECT id,'v1','[{"templateId":"t-1","templateVersion":"Build.Tail","name":"MemberOnly"}]','u' FROM g`, app)
 }
 
 func hideFirstPage(t *testing.T, h *sampleproduct.ClusterHarness) {
@@ -79,9 +79,10 @@ func hideFirstPage(t *testing.T, h *sampleproduct.ClusterHarness) {
  INSERT INTO deploy_templates(id,app_id) SELECT 'bad-t-'||n,'wrong' FROM generate_series(1,221)n RETURNING id)
  INSERT INTO deploy_template_versions(template_id,name,version,steps,created_by,updated_by)
  SELECT id,'private-marker','hidden','[]','u','u' FROM t`)
-	fixture(t, db, `INSERT INTO deploy_run_groups(family,id,payload)
- SELECT 'dp_appgroup_t','bad-g-'||n,jsonb_build_object('appId',$1::text,'name','private-marker',
- 'members','[{"envId":"wrong","templateId":"t-1"}]'::jsonb) FROM generate_series(1,113)n`, h.EnvServer().LegacyAppID())
+	fixture(t, db, `WITH g AS (INSERT INTO deploy_run_groups(id,app_id,name)
+ SELECT 'bad-g-'||n,'wrong','private-marker' FROM generate_series(1,113)n RETURNING id)
+ INSERT INTO deploy_run_group_versions(group_id,version,members,updated_by)
+ SELECT id,'v1','[{"templateId":"t-1","templateVersion":"Build.Tail"}]','u' FROM g`)
 }
 
 func TestDeployPagingBoundedPostgres(t *testing.T) {
@@ -105,7 +106,7 @@ func TestDeployPagingBoundedPostgres(t *testing.T) {
 	if last.DeployCount == nil || *last.DeployCount != 2 || last.Version != "Build.Tail" {
 		t.Fatal("changed deployment count or current version")
 	}
-	t.Log("evidence 221 templates and 113 groups after 221 hidden aliases and 113 wrong members, last pages 21/13, current counter 3+2=5, name and scope retained")
+	t.Log("按应用过滤 221 个模板和 113 个运行组后，末页各有 21 个模板和 13 个运行组")
 }
 
 func TestDeployUnpagedLimitsPostgres(t *testing.T) {
@@ -120,8 +121,8 @@ func TestDeployUnpagedLimitsPostgres(t *testing.T) {
 	unpagedRows(t, h, runGroupPath(h)+"?limit=1", 100)
 	hideFirstPage(t, h)
 	unpagedRows(t, h, path(h)+"?limit=200", 200)
-	unpagedRows(t, h, runGroupPath(h), 0)
-	t.Log("按应用过滤后再限制模板行数")
+	unpagedRows(t, h, runGroupPath(h), 100)
+	t.Log("按应用过滤后再限制模板和运行组行数")
 }
 
 func TestDeployPagingSearchPostgres(t *testing.T) {
@@ -205,11 +206,11 @@ func TestDeployPagingTiesAndHistoryPostgres(t *testing.T) {
  INSERT INTO deploy_template_versions(template_id,name,version,steps,created_by,updated_by)
  SELECT id,'Present '||id,'present','[]','u','u' FROM t`, h.EnvServer().LegacyAppID())
 	fixture(t, db, `INSERT INTO deploy_template_versions(template_id,name,version,is_current,steps,created_by,updated_by)
- VALUES ('only','Past','Past',false,'[]','u','u');
- INSERT INTO deploy_run_groups(family,id,payload,seq) SELECT 'dp_appgroup_t',key,jsonb_build_object('name','Group '||key),20 FROM unnest(array['c','b','a']) AS key;
- INSERT INTO deploy_run_groups(family,id,payload) VALUES
- ('dp_appgroup_t','wrong','{"groupId":"other","name":"private-marker"}'),
- ('dp_appgroup_t','outside','{"projectId":"other","name":"private-marker"}')`)
+ VALUES ('only','Past','Past',false,'[]','u','u')`)
+	fixture(t, db, `WITH g AS (INSERT INTO deploy_run_groups(id,app_id,name,seq) OVERRIDING SYSTEM VALUE
+ SELECT key,$1,'Group '||key,20 FROM unnest(array['c','b','a']) AS key RETURNING id)
+ INSERT INTO deploy_run_group_versions(group_id,version,members,updated_by)
+ SELECT id,'v1','[{"templateId":"only","templateVersion":"chosen"}]','u' FROM g`, h.EnvServer().LegacyAppID())
 	for _, tc := range []struct {
 		base string
 		n    int
