@@ -105,8 +105,8 @@ type NativeRuleInput struct {
 	Description     string      `json:"description" label:"说明" desc:"接口规则说明，留空时默认使用接口名称，长度不超过 512 字符" maxLength:"512"`
 	IsLimit         *bool       `json:"isLimit" label:"启用流控" desc:"是否开启频次限流，省略时默认开启"`
 	PerMinute       int         `json:"perMinute" label:"每分钟限额" desc:"启用流控时每分钟允许调用次数，范围 1 至 6000" minimum:"0" maximum:"6000"`
-	PerHour         int         `json:"perHour" label:"每小时限额" desc:"每小时允许调用次数上限，0 表示不单独限制" minimum:"0"`
-	PerDay          int         `json:"perDay" label:"每天限额" desc:"每天允许调用次数上限，0 表示不单独限制" minimum:"0"`
+	PerHour         int         `json:"perHour" label:"每小时限额" desc:"现场每小时允许调用次数上限，0 表示不单独限制" minimum:"0" maximum:"360000"`
+	PerDay          int         `json:"perDay" label:"每天限额" desc:"现场每天允许调用次数上限，0 表示不单独限制" minimum:"0" maximum:"8640000"`
 	NeedAuthorize   bool        `json:"needAuthorize" label:"需要授权" desc:"开启后仅已授权应用或服务账号可调用该接口"`
 	Enabled         bool        `json:"enabled" label:"启用接口" desc:"当前接口规则是否启用；设为默认规则时必须处于启用状态"`
 	Default         bool        `json:"default" label:"默认规则" desc:"是否设为当前环境默认接口规则，仅启用状态可设为默认"`
@@ -630,10 +630,7 @@ func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, "新规则的修订须为零")
 		return
 	}
-	isLimit := true
-	if in.IsLimit != nil {
-		isLimit = *in.IsLimit
-	}
+	isLimit := in.IsLimit == nil || *in.IsLimit
 	if in.QueryKeys == nil {
 		in.QueryKeys = []string{}
 	}
@@ -1318,7 +1315,7 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 	var callHeaders http.Header
 	var httpErr error
 	var validation httpx.FieldErrors
-	var rateLimited bool
+	var retryAfter int
 	var allowHeader string
 
 	e = s.runEnvTx(ctx, tx, p, true, func(envAppID string) error {
@@ -1401,13 +1398,9 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 		dest.RawPath = ""
 
 		if rule.IsLimit {
-			rejected, err := WithTx(tx).ReserveRateLimitTx(ctx, rule.ID, a.ID, rule.PerMinute, rule.PerHour, rule.PerDay)
-			if err != nil {
+			retryAfter, err = reserveGatewayQuota(ctx, tx, rule, a.ID)
+			if err != nil || retryAfter > 0 {
 				return err
-			}
-			if rejected {
-				rateLimited = true
-				return nil
 			}
 		}
 		callID = store.UID()
@@ -1425,8 +1418,8 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 		httpx.FailFields(w, validation.List())
 		return
 	}
-	if rateLimited {
-		w.Header().Set("Retry-After", "60")
+	if retryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 		httpx.Fail(w, 429, "该账号的调用限额已用完")
 		return
 	}

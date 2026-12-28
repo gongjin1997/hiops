@@ -37,9 +37,10 @@ CREATE TABLE gateway_rules (
  parameters jsonb NOT NULL DEFAULT '[]' CHECK(jsonb_typeof(parameters)='array' AND jsonb_array_length(parameters)<=128),
  description text NOT NULL DEFAULT '',
  is_limit boolean NOT NULL DEFAULT false,
- per_minute integer NOT NULL DEFAULT 0,
- per_hour integer NOT NULL DEFAULT 0,
- per_day integer NOT NULL DEFAULT 0,
+ per_minute integer NOT NULL DEFAULT 0 CHECK (per_minute BETWEEN 0 AND 6000),
+ per_hour integer NOT NULL DEFAULT 0 CHECK (per_hour BETWEEN 0 AND 360000),
+ per_day integer NOT NULL DEFAULT 0 CHECK (per_day BETWEEN 0 AND 8640000),
+ CHECK (NOT is_limit OR per_minute > 0),
  need_authorize boolean NOT NULL DEFAULT false,
  auth_app_ids text[] NOT NULL DEFAULT '{}' CHECK (cardinality(auth_app_ids) <= 200),
  enabled boolean NOT NULL DEFAULT true,
@@ -61,11 +62,11 @@ CREATE INDEX ON gateway_rules (router_id) WHERE router_id <> '';
 CREATE TABLE gateway_rate_counters (
  rule_id text,
  caller_key text,
- unit text CHECK (unit IN ('MINUTES','HOURS','DAYS')),
- period bigint NOT NULL,
- hits integer NOT NULL,
- updated_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY (rule_id, caller_key, unit)
+ minute_hits integer NOT NULL CHECK (minute_hits > 0),
+ hour_hits integer NOT NULL CHECK (hour_hits >= 0),
+ day_hits integer NOT NULL CHECK (day_hits >= 0),
+ updated_at timestamptz NOT NULL,
+ PRIMARY KEY (rule_id, caller_key)
 );
 CREATE INDEX ON gateway_rate_counters (updated_at);
 

@@ -254,6 +254,12 @@ func TestGatewayRulesManagementPG16(t *testing.T) {
 		"parameters[2].targetIn", "parameters[2].target",
 	)
 
+	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
+		"name": "限额边界", "service": "orders-api", "method": "GET", "path": "/orders", "isLimit": false,
+		"perMinute": 6001, "perHour": 360001, "perDay": 8640001,
+	})
+	assertG05Fields(t, status, raw, nil, "perMinute", "perHour", "perDay")
+
 	// Nested wrong types, unknown nested & top-level fields, duplicate keys, secret non-echo.
 	nestedSecrets := []string{"NestedRuleSec1", "NestedRuleSec2", "NestedRuleSec3", "NestedRuleSec4"}
 	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, `{

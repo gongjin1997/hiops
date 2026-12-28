@@ -364,22 +364,19 @@ func validateNativeRuleFields(fe *httpx.FieldErrors, in *NativeRuleInput, pathID
 		}
 	}
 
-	isLimit := true
-	if in.IsLimit != nil {
-		isLimit = *in.IsLimit
-	}
+	isLimit := in.IsLimit == nil || *in.IsLimit
 	if !meta.skip["perMinute"] {
 		if isLimit && (in.PerMinute < 1 || in.PerMinute > maxRulePerMinuteLimit) {
 			fe.Add("perMinute", "启用流控时每分钟限额需在 1 至 6000 之间")
-		} else if !isLimit && in.PerMinute < 0 {
-			fe.Add("perMinute", "每分钟限额不能为负数")
+		} else if !isLimit && (in.PerMinute < 0 || in.PerMinute > maxRulePerMinuteLimit) {
+			fe.Add("perMinute", "每分钟限额需在 0 至 6000 之间")
 		}
 	}
-	if !meta.skip["perHour"] && in.PerHour < 0 {
-		fe.Add("perHour", "每小时限额不能为负数")
+	if !meta.skip["perHour"] && (in.PerHour < 0 || in.PerHour > 60*maxRulePerMinuteLimit) {
+		fe.Add("perHour", "每小时限额需在 0 至 360000 之间")
 	}
-	if !meta.skip["perDay"] && in.PerDay < 0 {
-		fe.Add("perDay", "每天限额不能为负数")
+	if !meta.skip["perDay"] && (in.PerDay < 0 || in.PerDay > 24*60*maxRulePerMinuteLimit) {
+		fe.Add("perDay", "每天限额需在 0 至 8640000 之间")
 	}
 	if !meta.skip["default"] && !meta.skip["enabled"] && in.Default && !in.Enabled {
 		fe.Add("default", "停用状态的接口规则不能设为默认规则")

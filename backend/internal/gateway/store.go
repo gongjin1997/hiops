@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"fmt"
+
+	"hiops/internal/environment"
 )
 
 type Parameter struct {
@@ -25,41 +27,35 @@ type Store struct{ db database }
 // WithTx lets callers commit unified gateway mutations inside an existing transaction.
 func WithTx(tx *sql.Tx) *Store { return &Store{db: tx} }
 
-// ReserveRateLimitTx enforces per-minute, per-hour, and per-day quotas in the unified
-// gateway_rate_counters table. It reports whether a quota is exceeded.
-func (s *Store) ReserveRateLimitTx(ctx context.Context, ruleID, callerKey string, perMinute, perHour, perDay int) (rejected bool, err error) {
-	if perMinute <= 0 && perHour <= 0 && perDay <= 0 {
-		perMinute, perHour, perDay = 1000, 6000, 10000
-	}
-	for _, period := range []struct {
-		unit    string
-		seconds int64
-		max     int64
-	}{
-		{"MINUTES", 60, int64(perMinute)},
-		{"HOURS", 3600, int64(perHour)},
-		{"DAYS", 86400, int64(perDay)},
-	} {
-		if period.max <= 0 {
-			continue
-		}
-		var count int64
-		err := s.db.QueryRowContext(ctx, `
-INSERT INTO gateway_rate_counters (rule_id, caller_key, unit, period, hits, updated_at)
-VALUES ($1, $2, $3, floor(extract(epoch from clock_timestamp()) / $4)::bigint, 1, now())
-ON CONFLICT (rule_id, caller_key, unit) DO UPDATE SET
- hits = CASE WHEN gateway_rate_counters.period = excluded.period THEN gateway_rate_counters.hits + 1 ELSE 1 END,
- period = excluded.period,
- updated_at = now()
-RETURNING hits`, ruleID, callerKey, period.unit, period.seconds).Scan(&count)
-		if err != nil {
-			return false, err
-		}
-		if count > period.max {
-			return true, nil
-		}
-	}
-	return false, nil
+// Admission and the call record share the transaction. A rejection rolls back
+// every counter. Report the last reset when more than one window is exhausted.
+func reserveGatewayQuota(ctx context.Context, tx *sql.Tx, r UnifiedRuleView, caller string) (int, error) {
+	var retry int
+	err := tx.QueryRowContext(ctx, `
+WITH site AS (
+ SELECT COALESCE((SELECT NULLIF(value #>> '{}','') FROM system_settings WHERE key=$6), $7) AS zone
+), periods AS (
+ SELECT date_trunc('minute',statement_timestamp()) AS minute,
+        date_trunc('hour',statement_timestamp(),zone) AS hour,
+        date_trunc('day',statement_timestamp(),zone) AS day, zone
+ FROM site
+), used AS (
+ INSERT INTO gateway_rate_counters AS c(rule_id,caller_key,minute_hits,hour_hits,day_hits,updated_at)
+ VALUES ($1,$2,1,($4::integer>0)::int,($5::integer>0)::int,statement_timestamp())
+ ON CONFLICT (rule_id,caller_key) DO UPDATE SET
+  minute_hits = CASE WHEN c.updated_at >= (SELECT minute FROM periods) THEN c.minute_hits+1 ELSE 1 END,
+  hour_hits = CASE WHEN $4>0 AND c.updated_at >= (SELECT hour FROM periods) THEN c.hour_hits+1 ELSE excluded.hour_hits END,
+  day_hits = CASE WHEN $5>0 AND c.updated_at >= (SELECT day FROM periods) THEN c.day_hits+1 ELSE excluded.day_hits END,
+  updated_at = greatest(c.updated_at,excluded.updated_at)
+ RETURNING minute_hits,hour_hits,day_hits
+)
+SELECT coalesce(ceil(extract(epoch FROM (CASE
+ WHEN day_hits>$5 THEN (day AT TIME ZONE zone + interval '1 day') AT TIME ZONE zone
+ WHEN hour_hits>$4 THEN hour + interval '1 hour'
+ WHEN minute_hits>$3 THEN minute + interval '1 minute'
+END - statement_timestamp()))),0)::integer FROM used CROSS JOIN periods`,
+		r.ID, caller, r.PerMinute, r.PerHour, r.PerDay, environment.SettingSiteTimezone, environment.DefaultSiteTimezone).Scan(&retry)
+	return retry, err
 }
 
 func uuid() string {

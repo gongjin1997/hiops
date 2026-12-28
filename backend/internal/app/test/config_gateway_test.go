@@ -21,9 +21,11 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lib/pq"
 	"hiops/internal/exec"
@@ -797,6 +799,94 @@ func TestGatewayRulesAndQuota(t *testing.T) {
 FROM gateway_calls`, id).Scan(&count, &completed, &ok, &failed, &rules)
 	if e != nil || count != 2 || completed != 2 || ok != 1 || failed != 1 || rules != 2 {
 		t.Fatalf("calls=%d completed=%d successful=%d failed=%d rules=%d err=%v", count, completed, ok, failed, rules, e)
+	}
+}
+
+func TestGatewayQuotaWindowsPostgres(t *testing.T) {
+	var hits atomic.Int64
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer up.Close()
+	s, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+	db := mainEnvDB(t, s)
+
+	// Choose a non-UTC site with time left in both windows, even near midnight.
+	var now time.Time
+	for _, zone := range []string{"Asia/Kolkata", "Australia/Darwin", "Asia/Shanghai", "Pacific/Honolulu"} {
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now = time.Now().In(loc)
+		if now.Hour() < 21 && now.Minute() < 50 {
+			break
+		}
+	}
+	exec := func(db *sql.DB, q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(s.DB, `INSERT INTO system_settings(key,category,value,updated_by,updated_at)
+ VALUES('site.timezone','site',to_jsonb($1::text),'initial-admin',now()) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, now.Location().String())
+	const base = testNativeAPI + "/environments/main/gateway"
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/upstream_defaults", json.RawMessage(platformUpstream(t, "status", up.URL)), admin, 200, nil)
+	var rule gateway.RuleSaveResult
+	identityRequest(t, h, "POST", base+"/rules", map[string]any{
+		"name": "现场额度", "service": "status", "method": "GET", "path": "/status", "enabled": true,
+		"perMinute": 20, "perHour": 2, "perDay": 2,
+	}, admin, 200, &rule)
+	path := base + "/invoke/" + rule.ID
+	checkRetry := func(w *httptest.ResponseRecorder, end time.Time) {
+		t.Helper()
+		wait, err := strconv.Atoi(w.Header().Get("Retry-After"))
+		if err != nil || wait < 1 || int64(wait) < end.Unix()-time.Now().Unix()-1 || int64(wait) > end.Unix()-now.Unix()+1 || w.Header().Get(httpx.CanonicalCallIDHeader) != "" {
+			t.Fatalf("invalid Retry-After %d for %v: %v", wait, end, err)
+		}
+	}
+	endDay := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
+	results := make(chan *httptest.ResponseRecorder, 10)
+	for range cap(results) {
+		go func() {
+			r := httptest.NewRequest("GET", "https://hiops.invalid"+path, nil)
+			r.AddCookie(admin)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			results <- w
+		}()
+	}
+	accepted := 0
+	for range cap(results) {
+		w := <-results
+		switch w.Code {
+		case 204:
+			accepted++
+		case 429:
+			checkRetry(w, endDay)
+		default:
+			t.Errorf("unexpected gateway status %d", w.Code)
+		}
+	}
+	if accepted != 2 || hits.Load() != 2 {
+		t.Fatalf("accepted=%d upstream=%d", accepted, hits.Load())
+	}
+	var rows, used, calls int
+	if err := db.QueryRow(`SELECT count(*),max(day_hits),(SELECT count(*) FROM gateway_calls WHERE rule_id=$1)
+ FROM gateway_rate_counters WHERE rule_id=$1 AND hour_hits=day_hits`, rule.ID).Scan(&rows, &used, &calls); err != nil || rows != 1 || used != 2 || calls != 2 {
+		t.Fatalf("quota rows=%d used=%d calls=%d err=%v", rows, used, calls, err)
+	}
+
+	exec(db, "UPDATE gateway_rules SET per_day=10 WHERE id=$1", rule.ID)
+	endHour := time.Date(now.Year(), now.Month(), now.Day(), now.Hour()+1, 0, 0, 0, now.Location())
+	checkRetry(identityRequest(t, h, "GET", path, nil, admin, 429, nil), endHour)
+	exec(db, "UPDATE gateway_rate_counters SET updated_at=date_trunc('day',now(),$2)-interval '1 second' WHERE rule_id=$1", rule.ID, now.Location().String())
+	identityRequest(t, h, "GET", path, nil, admin, 204, nil)
+	if err := db.QueryRow("SELECT count(*) FROM gateway_rate_counters WHERE rule_id=$1 AND minute_hits=1 AND hour_hits=1 AND day_hits=1", rule.ID).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("site-day reset rows=%d err=%v", rows, err)
 	}
 }
 
