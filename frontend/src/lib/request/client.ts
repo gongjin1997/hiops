@@ -86,22 +86,16 @@ export function isEnvScopedApiPath(path: string): boolean {
   return /^\/(?:environments|projects|system\/environments)\/[^/]+(?:\/|$)/.test(path)
 }
 
-function observePermVersion(res: Response): string | null {
+function observePermVersion(res: Response) {
   const version = res.headers.get(PERM_VERSION_HEADER)
   if (version) {
     lastPermVersion = version
     if (onAuthzSignal) onAuthzSignal({ kind: 'version', version })
   }
-  return version
-}
-
-export interface AuthzProbeResult {
-  status: number
-  version: string | null
 }
 
 /** 静默探针：只读取服务端权限版本头，版本未变时不触碰页面缓存，避免合法页面失焦或丢输入。 */
-export async function probeAuthzVersion(signal?: AbortSignal): Promise<AuthzProbeResult | null> {
+export async function probeAuthzVersion(signal: AbortSignal): Promise<void> {
   try {
     const res = await fetch(apiUrl('/me'), {
       method: 'GET',
@@ -109,15 +103,14 @@ export async function probeAuthzVersion(signal?: AbortSignal): Promise<AuthzProb
       headers: { Accept: 'application/json', 'Cache-Control': 'no-store' },
       signal,
     })
-    const version = res.headers.get(PERM_VERSION_HEADER)
-    if (version) lastPermVersion = version
+    void res.body?.cancel().catch(() => undefined)
+    if (signal.aborted) return
+    observePermVersion(res)
     if (res.status === 401 && onUnauthenticated) {
       onUnauthenticated(new ApiError(401, msg.common.errors.sessionEnded))
     }
-    void res.body?.cancel().catch(() => undefined)
-    return { status: res.status, version }
   } catch {
-    return null
+    // 网络中断或探针取消时，保留当前页面，下次再核对。
   }
 }
 
