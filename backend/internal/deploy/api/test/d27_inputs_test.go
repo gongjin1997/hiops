@@ -465,7 +465,7 @@ func candidatePage(t *testing.T, h *sampleproduct.ClusterHarness, path string) d
 	if r.StatusCode != 200 || err != nil || r.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("list status %d", r.StatusCode)
 	}
-	for _, marker := range []string{"private-marker", "storageLocation", "inline://", "metadata", "createdBy", "body", "projectId", "appId"} {
+	for _, marker := range []string{"private-marker", "storageLocation", "metadata", "createdBy", "body", "projectId", "appId"} {
 		if bytes.Contains(raw, []byte(marker)) {
 			t.Fatal("unexpected file data", marker)
 		}
@@ -509,9 +509,9 @@ func TestRepositoryCandidatesPostgres(t *testing.T) {
 	seedRepositoryFile(t, h, "empty", nil, dir)
 	writeFixture(t, db, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body)
  SELECT x.id,coalesce(x.env,a.environment_id),coalesce(x.type,'release'),x.id,'1.0',coalesce(x.file,a.filename),a.digest,a.size_bytes+x.more,x.kind,x.location,CASE WHEN x.kind='inline' THEN a.body END
- FROM software_artifacts a, (VALUES ('other-env','other',null,null,0,'inline','inline://x'),
-  ('kitting',null,'kitting',null,0,'inline','inline://x'),
-  ('bad-name',null,null,'/private-marker/hidden',0,'inline','inline://x'),
+ FROM software_artifacts a, (VALUES ('other-env','other',null,null,0,'inline',''),
+  ('kitting',null,'kitting',null,0,'inline',''),
+  ('bad-name',null,null,'/private-marker/hidden',0,'inline',''),
   ('remote',null,null,null,0,'object_store','private-marker/x'),
   ('gone',null,null,null,0,'local',$1||'/gone'),
   ('cut-short',null,null,null,1,'local',$1||'/'||$2)) x(id,env,type,file,more,kind,location) WHERE a.id='repo-1'`, dir, sum)

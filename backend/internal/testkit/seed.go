@@ -19,7 +19,7 @@ import (
 func SeedRepositoryFile(ctx context.Context, db *sql.DB, env, id, filename string, content []byte, dir string) (string, error) {
 	sum := sha256.Sum256(content)
 	digest := hex.EncodeToString(sum[:])
-	kind, location := "inline", "inline://"+id
+	kind, location := "inline", ""
 	var body any = content
 	if dir != "" {
 		kind, location, body = "local", filepath.Join(dir, digest), nil

@@ -120,10 +120,14 @@ CREATE TABLE software_artifacts (
  version text NOT NULL DEFAULT '',
  filename text NOT NULL DEFAULT '',
  digest text NOT NULL DEFAULT '',
- size_bytes bigint NOT NULL DEFAULT 0,
- storage_kind text NOT NULL DEFAULT 'object_store' CHECK (storage_kind IN ('object_store','local','inline')),
+ size_bytes bigint NOT NULL CHECK (size_bytes >= 0),
+ storage_kind text NOT NULL,
  storage_location text NOT NULL DEFAULT '',
  body bytea,
+ CONSTRAINT artifact_source CHECK (
+    (storage_kind='inline' AND storage_location='' AND body IS NOT NULL AND octet_length(body)=size_bytes)
+    OR (storage_kind IN ('local','object_store') AND btrim(storage_location)<>'' AND body IS NULL)
+ ),
  metadata jsonb NOT NULL DEFAULT '{}',
  created_by text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now()

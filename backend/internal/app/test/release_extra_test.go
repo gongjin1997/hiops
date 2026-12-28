@@ -82,7 +82,7 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	envExec("INSERT INTO config_files(id,environment_id,file_name,current_version) VALUES ('sw-config','main','config',1)")
 	envExec("INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('sw-config',1,'sw-conf-v1',convert_to('node.name: host','UTF8'),'utf8')")
 	body, _ := json.Marshal(map[string]string{"kind": "elasticsearch", "version": "8.19.25", "sha512": digest})
-	envExec("INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body) VALUES ('sw-manifest','main','release','search','1','package.json',$1,octet_length($2::bytea),'inline','inline://sw-manifest',$2::bytea)", releaseHash(body), body)
+	envExec("INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ('sw-manifest','main','release','search','1','package.json',$1,octet_length($2::bytea),'inline',$2::bytea)", releaseHash(body), body)
 	input := releaseInput{Name: "host installation", Application: "search", ArtifactID: "sw-manifest", ConfigVersionID: "sw-conf-v1", NodeIDs: []string{"sw-node"}, PackageFormat: "elasticsearch-tar"}
 	job, fresh, err := s.ReleaseService().CreateReleaseTransaction(t.Context(), "main", "initial-admin", "software-fixture", "software", input)
 	if err != nil || !fresh {
@@ -176,7 +176,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 	envExec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES ('r-cfg',1,'r-config',convert_to('x=1','UTF8'),'utf8')`)
 	for _, version := range []string{"one", "two"} {
 		body := []byte("test payload " + version)
-		envExec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body) VALUES ($1,'main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline','inline://'||$1,$4::bytea)`, "r-"+version, version, releaseHash(body), body)
+		envExec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ($1,'main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline',$4::bytea)`, "r-"+version, version, releaseHash(body), body)
 	}
 	agent := releaseAgentIdentity{ID: "r-n1", Project: "main"}
 	create := func(version, key string) (string, bool) {
@@ -351,7 +351,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 	envRun(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES ('d-cfg',1,'d-config',convert_to('x=1','UTF8'),'utf8')`)
 	for _, version := range []string{"one", "two"} {
 		body := []byte("derive payload " + version)
-		envRun(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body) VALUES ($1,'main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline','inline://'||$1,$4::bytea)`, "d-"+version, version, releaseHash(body), body)
+		envRun(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ($1,'main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline',$4::bytea)`, "d-"+version, version, releaseHash(body), body)
 	}
 	n1 := releaseAgentIdentity{ID: "d-n1", Project: "main"}
 	n2 := releaseAgentIdentity{ID: "d-n2", Project: "main"}
@@ -569,7 +569,8 @@ func TestReleaseArtifactsStoredAsFilesPostgres(t *testing.T) {
 	if len(files) != 1 || len(hidden) != 0 {
 		t.Fatalf("release artifact directory holds %v and temporary files %v", files, hidden)
 	}
-	if err := envDB.QueryRow(`SELECT storage_kind,body IS NOT NULL FROM software_artifacts WHERE id=$1`, little["id"]).Scan(&kind, &hasBody); err != nil || kind != "inline" || !hasBody {
+	var inlineLocation string
+	if err := envDB.QueryRow(`SELECT storage_kind,storage_location,body IS NOT NULL FROM software_artifacts WHERE id=$1`, little["id"]).Scan(&kind, &inlineLocation, &hasBody); err != nil || kind != "inline" || inlineLocation != "" || !hasBody {
 		t.Fatalf("small artifact should stay inline: kind=%s body=%v err=%v", kind, hasBody, err)
 	}
 
@@ -647,7 +648,7 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 	run(envDB, `INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES ('o-cfg',1,'o-config',convert_to('x=1','UTF8'),'utf8')`)
 	for _, version := range []string{"one", "two"} {
 		body := []byte("optional payload " + version)
-		run(envDB, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body) VALUES ($1,'main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline','inline://'||$1,$4::bytea)`, "o-"+version, version, releaseHash(body), body)
+		run(envDB, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ($1,'main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline',$4::bytea)`, "o-"+version, version, releaseHash(body), body)
 	}
 	n1 := releaseAgentIdentity{ID: "o-n1", Project: "main"}
 	n2 := releaseAgentIdentity{ID: "o-n2", Project: "main"}

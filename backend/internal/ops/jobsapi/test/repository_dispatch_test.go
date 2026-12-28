@@ -6,12 +6,15 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lib/pq"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/app"
@@ -178,10 +181,19 @@ func TestOpsRepositoryInvalidationPostgres(t *testing.T) {
 		"/opt/hiops/files/demo.conf": {"/tmp/../PRIVATE_MARK", "path"}, "runner": {"away", "executeUser"}, `"group":"ops"`: {`"group":"a/b"`, "group"}, "420": {"512", "mode"}} {
 		f.expect(t, filePost, "bad", strings.Replace(repoRequest, old, bad[0], 1), 422, bad[1])
 	}
-	const restore = `UPDATE software_artifacts SET environment_id='main',artifact_type='release',storage_kind='inline',filename='End %_demo.conf',
+	for _, change := range []string{"storage_kind='object_store'", "storage_kind='local'", "storage_kind='other'",
+		"storage_location='conflict'", "body=NULL", "body=''", "size_bytes=91"} {
+		_, err := f.env.Exec("UPDATE software_artifacts SET " + change + " WHERE id='repo-221'")
+		var pg *pq.Error
+		if !errors.As(err, &pg) || pg.Constraint != "artifact_source" {
+			t.Fatalf("inconsistent source %s: %v", change, err)
+		}
+	}
+	const restore = `UPDATE software_artifacts SET environment_id='main',artifact_type='release',storage_kind='inline',storage_location='',filename='End %_demo.conf',
         body=x,size_bytes=octet_length(x),digest=encode(sha256(x),'hex') FROM (SELECT convert_to(E'demo=ready\n','UTF8') x) d WHERE id='repo-221'`
-	for _, change := range []string{"environment_id='other'", "artifact_type='kitting'", "storage_kind='object_store'", "storage_kind='local'",
-		"body=NULL", "body=''", "size_bytes=91", "filename='../bad'"} {
+	for _, change := range []string{"environment_id='other'", "artifact_type='kitting'", "filename='../bad'",
+		"storage_kind='object_store',storage_location='bucket/demo.conf',body=NULL",
+		"storage_kind='local',storage_location='missing-file',body=NULL"} {
 		jobSQL(t, f.env, "UPDATE software_artifacts SET "+change+" WHERE id='repo-221'")
 		f.expect(t, filePost, "bad", repoRequest, 409, "")
 		if len(repoPage(t, f, repoSearch).Items) != 0 {

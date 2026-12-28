@@ -162,7 +162,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('p407-node','main','converge-node','10.47.0.10',$1)`, releaseHash([]byte(nodeTok))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body) VALUES('p407-art','main','release','pay-app','1.0.0','pay.sh',$1,octet_length($2::bytea),'inline','inline://p407-art',$2::bytea)`, releaseHash(body), body); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES('p407-art','main','release','pay-app','1.0.0','pay.sh',$1,octet_length($2::bytea),'inline',$2::bytea)`, releaseHash(body), body); err != nil {
 		t.Fatal(err)
 	}
 

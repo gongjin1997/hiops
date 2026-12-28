@@ -668,8 +668,7 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 	items := make([]CatalogArtifact, 0)
 	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
 		rows, err := tx.QueryContext(ctx, `SELECT id,name,version,filename,digest,size_bytes,
- created_by,created_at,artifact_type='kitting',storage_kind,storage_location,
- CASE WHEN storage_kind='inline' THEN substring(body from 1 for $2) END
+ created_by,created_at,artifact_type='kitting',storage_kind,storage_location,substring(body from 1 for $2)
 		FROM software_artifacts WHERE environment_id=$1 ORDER BY name,version,id`, project, artifactHeaderBytes)
 		if err != nil {
 			return err
@@ -758,7 +757,7 @@ func (s *Service) catalogStoreArtifact(w http.ResponseWriter, r *http.Request, a
 	}
 	item := CatalogArtifact{ID: store.UID(), Name: name, Version: version, Filename: filename,
 		SHA256: u.sha256, Size: u.size}
-	kind, location := "inline", "inline://"+item.ID
+	kind, location := "inline", ""
 	var body any
 	saved := false
 	if dir != "" && u.size > inlineArtifactLimit {
@@ -838,8 +837,7 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 	var size int64
 	var body []byte
 	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
-		return tx.QueryRowContext(ctx, `SELECT filename,lower(digest),storage_kind,storage_location,
- size_bytes,CASE WHEN storage_kind='inline' THEN body END
+		return tx.QueryRowContext(ctx, `SELECT filename,lower(digest),storage_kind,storage_location,size_bytes,body
  FROM software_artifacts WHERE environment_id=$1 AND id=$2`, project, artifactID).
 			Scan(&filename, &hash, &kind, &location, &size, &body)
 	})

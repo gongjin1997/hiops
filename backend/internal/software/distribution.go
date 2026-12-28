@@ -83,8 +83,7 @@ const distributionRows = ` FROM software_artifacts
  WHERE environment_id=$1 AND artifact_type='release' AND size_bytes BETWEEN 1 AND $2
  AND digest ~ '^[0-9a-fA-F]{64}$'
  AND metadata->'distributionText' IS DISTINCT FROM 'false'::jsonb
- AND ((storage_kind='inline' AND octet_length(body)=size_bytes)
-   OR (storage_kind='local' AND body IS NULL))`
+ AND storage_kind IN ('inline','local')`
 
 type distributionRow struct {
 	DistributionFile
@@ -151,7 +150,7 @@ func ListDistributionFiles(ctx context.Context, tx *sql.Tx, env, q, after string
 	limit := count
 	for len(out) < count {
 		rows, err := tx.QueryContext(ctx, distributionColumns+`
- CASE WHEN storage_kind='inline' AND (metadata->'distributionText') IS DISTINCT FROM 'true'::jsonb THEN body END`+distributionRows+`
+ CASE WHEN (metadata->'distributionText') IS DISTINCT FROM 'true'::jsonb THEN body END`+distributionRows+`
  AND id COLLATE "C">$3
  AND ($4='' OR strpos(lower(filename),lower($4))>0 OR strpos(lower(name),lower($4))>0 OR strpos(lower(version),lower($4))>0 OR strpos(lower(id),lower($4))>0)
  ORDER BY id COLLATE "C" LIMIT $5`, env, maxBytes, after, q, limit)

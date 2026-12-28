@@ -92,7 +92,7 @@ func TestSchedulePostgres(t *testing.T) {
 	for i := 1; i <= 2; i++ {
 		suffix := fmt.Sprint(i)
 		body := []byte("fixture payload " + suffix)
-		envExec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body) VALUES($1,'main','release','package',$2,'fixture',$3,octet_length($4::bytea),'inline','inline://'||$1,$4::bytea)`, "artifact-"+suffix, suffix, releaseHash(body), body)
+		envExec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES($1,'main','release','package',$2,'fixture',$3,octet_length($4::bytea),'inline',$4::bytea)`, "artifact-"+suffix, suffix, releaseHash(body), body)
 		exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES($1,'main',$1,'fixture',$2)`, "node-"+suffix, tokenDigest(suffix))
 	}
 	envExec(`INSERT INTO config_files(id,environment_id,file_name,current_version) VALUES('settings','main','options',2)`)
@@ -453,7 +453,7 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = envDB.Exec("INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body) VALUES('art','main','release','software','1','file',$1,octet_length($2::bytea),'inline','inline://art',$2::bytea)", tokenDigest("bytes"), []byte("bytes"))
+	_, e = envDB.Exec("INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES('art','main','release','software','1','file',$1,octet_length($2::bytea),'inline',$2::bytea)", tokenDigest("bytes"), []byte("bytes"))
 	if e != nil {
 		t.Fatal(e)
 	}
