@@ -4461,6 +4461,21 @@ export interface WorkflowRunID {
   id: string;
 }
 
+export interface WorkflowRunItem {
+  createdAt: string;
+  endedAt?: string;
+  id: string;
+  owner: string;
+  revision: number;
+  state: string;
+  template: string;
+}
+
+export interface WorkflowRunPage {
+  items?: WorkflowRunItem[];
+  nextCursor?: string;
+}
+
 export interface accountListView {
   createdAt?: string;
   credentialType: string;
@@ -5342,6 +5357,9 @@ export interface APIPaths {
   };
   "/environments/{environment}/workflows/templates": {
     post: { operationId: "postEnvironmentsEnvironmentWorkflowsTemplates"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/workflows/templates/{template}/runs": {
+    get: { operationId: "getEnvironmentsEnvironmentWorkflowsTemplatesTemplateRuns"; scope: "environment"; error: ErrorEnvelope };
   };
   "/login": {
     post: { operationId: "postLogin"; scope: "public"; error: ErrorEnvelope };

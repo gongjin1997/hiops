@@ -16,6 +16,7 @@ import {
   DataTable,
   DateTimePicker,
   DescriptionList,
+  Drawer,
   FormDrawer,
   Duration,
   EmptyState,
@@ -118,7 +119,8 @@ function Overlays() {
   const confirm = useConfirm()
   const choice = useRef<AbortController | null>(null)
   useEffect(() => () => choice.current?.abort(), [])
-  const [open, setOpen] = useState<'modal' | 'drawer'>()
+  const [open, setOpen] = useState<'modal' | 'drawer' | 'table'>()
+  const [older, setOlder] = useState(false)
   const O = T.overlay
   const draft = useDraftChanges(open === 'drawer')
   return (
@@ -145,6 +147,40 @@ function Overlays() {
       >
         {O.confirm}
       </Button>
+      <Button
+        variant="outline"
+        onClick={() => {
+          setOlder(false)
+          setOpen('table')
+        }}
+      >
+        {O.tableDrawer}
+      </Button>
+      <Drawer
+        open={open === 'table'}
+        title={O.tableDrawer}
+        size={960}
+        bodyClassName="flex flex-col overflow-hidden p-0"
+        onClose={() => setOpen(undefined)}
+      >
+        <DataTable<Row>
+          variant="drawer"
+          columns={[
+            { key: 'host', title: T.table.host, dataIndex: 'id' },
+            { key: 'owner', title: T.table.owner, dataIndex: 'owner' },
+          ]}
+          cursor={{
+            hasPrev: older,
+            hasNext: !older,
+            onPrev: () => setOlder(false),
+            onNext: () => setOlder(true),
+          }}
+          data={older ? OLDER_ROWS : ROWS}
+          rowKey={(r) => r.id}
+          query={LOADED}
+          empty={{ title: T.table.empty }}
+        />
+      </Drawer>
       <EditorSample />
       <Button variant="outline" onClick={() => void toast.success(O.saved)}>
         {O.toast}

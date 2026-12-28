@@ -112,7 +112,10 @@ export function useListState(
  * 游标翻页（DESIGN.md「分页」）：按时间持续增长的数据用“上一页、下一页”，不显示总页数。
  * 当前游标在地址里（?before=），走过的游标记在内存里，用来回到上一页；从分享的链接打开时“上一页”回到第一页。
  */
-export function useCursorPager(list: ListStateApi, next: string | undefined) {
+export function useCursorPager(
+  list: Pick<ListStateApi, 'before' | 'setBefore'>,
+  next: string | undefined,
+) {
   const [stack, setStack] = useState<string[]>([])
   return {
     hasPrev: !!list.before,

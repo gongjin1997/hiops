@@ -99,7 +99,20 @@ const TPL_V1 = {
   },
 }
 
-function mountWorkflows(onStart: (body: unknown) => void) {
+const previousRun = {
+  id: 'latest',
+  template: TPL_V2.id,
+  revision: 1,
+  state: 'failed',
+  owner: '发起人',
+  createdAt: '2026-05-04T04:00:00Z',
+  endedAt: '2026-05-04T04:00:01Z',
+}
+
+function mountWorkflows(
+  onStart: (body: unknown) => void,
+  history?: (url: URL) => Response | Promise<Response>,
+) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string | URL, init?: RequestInit) => {
@@ -111,7 +124,11 @@ function mountWorkflows(onStart: (body: unknown) => void) {
         return Response.json({ id: 'run-started-1' }, { status: 201 })
       }
       if (url.pathname.endsWith('/workflows'))
-        return Response.json({ templates: [TPL_V2, TPL_V1], runs: [] })
+        return Response.json({
+          templates: [TPL_V2, TPL_V1],
+          latestRuns: history ? [previousRun] : [],
+        })
+      if (history && url.pathname.endsWith('/runs')) return history(url)
       if (url.pathname.endsWith('/artifacts')) return Response.json({ items: [ART] })
       if (url.pathname.endsWith('/configs')) return Response.json({ items: [CFG] })
       if (url.pathname.endsWith(`/configs/${CFG.id}/versions`))
@@ -164,6 +181,95 @@ afterEach(() => {
 })
 
 describe('P7-01 第 3 条：编排选版启动与审计动作语义', () => {
+  it('低频模板按旧修订实际结果显示，运行抽屉按模板独立翻页，重新打开从头读取', async () => {
+    const pages: string[] = []
+    mountWorkflows(
+      () => {
+        throw Error('查看历史不应发起运行')
+      },
+      (url) => {
+        expect(url.pathname).toBe('/api/v1/environments/lab/workflows/templates/tpl-multi/runs')
+        expect(url.searchParams.get('limit')).toBe('20')
+        const cursor = url.searchParams.get('before') ?? ''
+        pages.push(cursor)
+        const row = {
+          ...previousRun,
+          id: cursor ? 'prior' : 'latest',
+          owner: cursor ? '二页发起人' : '首页发起人',
+        }
+        return Response.json({ items: [row], nextCursor: cursor ? '' : 'opaque-1' })
+      },
+    )
+    expect(await screen.findByText('多修订演练编排')).toBeTruthy()
+    const row = screen.getByText('多修订演练编排').closest('tr')!
+    expect(within(row).getByText('失败')).toBeTruthy()
+    expect(screen.queryByText('未运行')).toBeNull()
+    expect(pages).toEqual([])
+    async function open() {
+      const direct = screen.queryByRole('button', { name: '运行记录' })
+      if (direct) fireEvent.click(direct)
+      else {
+        fireEvent.click(screen.getByRole('button', { name: '更多' }))
+        fireEvent.click(await screen.findByRole('menuitem', { name: '运行记录' }))
+      }
+      const dialog = within(await screen.findByRole('dialog'))
+      await dialog.findByText('首页发起人')
+      return dialog
+    }
+    const history = await open()
+    fireEvent.click(history.getByRole('button', { name: '下一页' }))
+    await history.findByText('二页发起人')
+    expect(history.queryByText('首页发起人')).toBeNull()
+    expect(history.getByRole('button', { name: '上一页' })).toBeTruthy()
+    expect(history.getByRole('table').closest('[data-table-frame="drawer"]')).toBeTruthy()
+    fireEvent.click(history.getByRole('button', { name: '关闭窗口' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await open()
+    expect(pages).toEqual(['', 'opaque-1', ''])
+  })
+
+  it('翻到下一页时保持旧行且锁定链接，出错后清空旧页，在同一游标重试', async () => {
+    let respond!: (response: Response) => void
+    const deferred = new Promise<Response>((resolve) => {
+      respond = resolve
+    })
+    const pages: string[] = []
+    mountWorkflows(
+      () => {
+        throw Error('历史只读')
+      },
+      (url) => {
+        const cursor = url.searchParams.get('before') ?? ''
+        pages.push(cursor)
+        if (!cursor)
+          return Response.json({
+            items: [{ ...previousRun, owner: '已读记录' }],
+            nextCursor: 'history-page-2',
+          })
+        if (pages.length === 2) return deferred
+        return Response.json({ items: [{ ...previousRun, id: 'older', owner: '再次查询' }] })
+      },
+    )
+    fireEvent.click(await screen.findByRole('button', { name: '运行记录' }))
+    const drawer = within(await screen.findByRole('dialog'))
+    await drawer.findByText('已读记录')
+    expect(drawer.getByRole('link').getAttribute('href')).toContain('/runs/latest')
+    fireEvent.click(drawer.getByRole('button', { name: '下一页' }))
+    await waitFor(() => expect(pages).toHaveLength(2))
+    expect(drawer.getByText('已读记录')).toBeTruthy()
+    expect(drawer.queryByRole('link')).toBeNull()
+    respond(
+      Response.json({ error: { code: 'INTERNAL', message: '读取历史暂时失败' } }, { status: 503 }),
+    )
+    await drawer.findByText('读取失败')
+    expect(drawer.queryByText('这个模板还没有运行过')).toBeNull()
+    expect(drawer.queryByText('已读记录')).toBeNull()
+    fireEvent.click(drawer.getByRole('button', { name: '重试' }))
+    await drawer.findByText('再次查询')
+    expect(pages).toEqual(['', 'history-page-2', 'history-page-2'])
+    expect(drawer.getByRole('link').getAttribute('href')).toContain('/runs/older')
+  })
+
   it('DEF-P703-02：启动运行时可选历史修订 v1 并按选定修订提交运行', async () => {
     const submitted: unknown[] = []
     mountWorkflows((b) => submitted.push(b))

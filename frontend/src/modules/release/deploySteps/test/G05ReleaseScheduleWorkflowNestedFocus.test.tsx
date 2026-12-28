@@ -113,7 +113,7 @@ function mountRoutes(initialPath: string, onPost: (pathname: string, body: unkno
       if (url.pathname === '/api/v1/bootstrap')
         return Response.json({ site: { timezone: 'Asia/Shanghai' } })
       if (url.pathname.endsWith('/workflows'))
-        return Response.json({ templates: [DEPLOY_TPL], runs: [] })
+        return Response.json({ templates: [DEPLOY_TPL], latestRuns: [] })
       if (url.pathname.endsWith('/schedules')) return Response.json([])
       if (url.pathname.endsWith('/releases')) return Response.json({ items: [], hasMore: false })
       if (url.pathname.endsWith('/applications'))

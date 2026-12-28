@@ -279,7 +279,7 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
       <WorkflowsPage />,
       (url) => {
         if (url.pathname.endsWith('/workflows')) {
-          return Response.json({ runs: [], templates: [] })
+          return Response.json({ latestRuns: [], templates: [] })
         }
         return Response.json({ items: [] })
       },

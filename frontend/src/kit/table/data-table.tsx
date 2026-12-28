@@ -58,8 +58,9 @@ export interface DataTableProps<T> {
    * panel：独占一张卡片（列表页，默认）；
    * bare：没有外框，填满所在的卡片或分栏；
    * inset：嵌在表单、抽屉、详情分节里的小表格，有外框，按内容高度
+   * drawer：独占抽屉，手机上也只滚动表体
    */
-  variant?: 'panel' | 'bare' | 'inset'
+  variant?: 'panel' | 'bare' | 'inset' | 'drawer'
   panel?: Pick<
     PanelProps,
     'title' | 'subtitle' | 'extra' | 'tabs' | 'height' | 'aria-label' | 'ref' | 'tabIndex'
@@ -191,8 +192,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const phone = usePhone()
   const parentHeight = usePanelHeight()
   const inset = variant === 'inset'
+  const inDrawer = variant === 'drawer'
   const byContent =
-    inset || (variant === 'panel' ? panel?.height === 'auto' : parentHeight === 'auto')
+    inset ||
+    (!inDrawer && (variant === 'panel' ? panel?.height === 'auto' : parentHeight === 'auto'))
   const firstLoad = query.isLoading && !data
   const showSkeleton = useDelayed(firstLoad)
   const rows = data ?? []
@@ -531,7 +534,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     change()
     const body = wrap.current
     body?.scrollTo?.({ top: 0 })
-    if (phone) body?.scrollIntoView?.({ block: 'start', inline: 'nearest' })
+    if (phone && !inDrawer) body?.scrollIntoView?.({ block: 'start', inline: 'nearest' })
   }
 
   const foot = noFoot ? null : (
@@ -591,7 +594,8 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       className={cn(
         'flex min-w-0 flex-col',
         inset && 'overflow-hidden rounded-lg border bg-card',
-        !byContent && 'min-h-0 flex-1 flow:min-h-fit',
+        !byContent && 'min-h-0 flex-1',
+        !inDrawer && !byContent && 'flow:min-h-fit',
       )}
     >
       {head}
@@ -613,7 +617,8 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         data-edge-right={edges.right ? '' : undefined}
         className={cn(
           'relative flex min-w-0 flex-col overflow-auto',
-          !byContent && 'min-h-0 flex-1 flow:min-h-fit flow:flex-none',
+          !byContent && 'min-h-0 flex-1',
+          !inDrawer && !byContent && 'flow:min-h-fit flow:flex-none',
         )}
       >
         {table}

@@ -31,7 +31,7 @@ import {
 } from '../deploySteps/model'
 import { ScheduleBindings } from '../deploySteps/ScheduleBindings'
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { useCursorPager, useDisplayedPage, useListState } from '@/lib/list'
 import { errorText, useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import {
@@ -39,6 +39,7 @@ import {
   saveWorkflowTemplate,
   startWorkflowRun,
   useWorkflows,
+  useWorkflowRunPage,
   type FlowNode,
   type FlowRunRow,
   type FlowTemplateRow,
@@ -50,6 +51,7 @@ import {
   DataTable,
   Duration,
   Field,
+  Drawer,
   FormDrawer,
   FormGroup,
   Hint,
@@ -119,6 +121,76 @@ export function WorkflowsPage() {
       </Notice>
     )
   return <Workspace key={session.key} session={session} />
+}
+
+function WorkflowHistory({ session, template }: { session: Session; template: string }) {
+  const { env } = session
+  const [before, setBefore] = useState<string>()
+  const query = useWorkflowRunPage(env, session.key, template, before)
+  const current = query.error ? undefined : query.data
+  const scope = JSON.stringify([session.key, template])
+  const page = useDisplayedPage(scope, current, query.isFetching && !query.error)
+  const pager = useCursorPager({ before: before ?? '', setBefore }, current?.nextCursor)
+  const stale = !current
+  const runHref = (id: string) => envHref(env, `release/workflows/runs/${enc(id)}`)
+  const runCols: Column<FlowRunRow>[] = [
+    {
+      key: 'at',
+      title: W.runCols.createdAt,
+      width: TIME_WIDTH,
+      render: (_, r) => (
+        <NameLink disabled={stale} to={runHref(r.id)}>
+          <Time value={r.createdAt} />
+        </NameLink>
+      ),
+    },
+    {
+      key: 'rev',
+      title: W.runCols.revision,
+      width: 64,
+      render: (_, r) => <Mono>v{r.revision}</Mono>,
+    },
+    {
+      key: 'st',
+      title: W.runCols.state,
+      width: 112,
+      render: (_, r) => <Status domain="workflowRun" value={r.state} />,
+    },
+    {
+      key: 'own',
+      title: W.runCols.owner,
+      render: (_, r) => <Person name={formatActorName(r.owner)} />,
+    },
+    {
+      key: 'dur',
+      title: W.runCols.duration,
+      width: 120,
+      render: (_, r) =>
+        r.endedAt ? (
+          <Duration seconds={(Date.parse(r.endedAt) - Date.parse(r.createdAt)) / 1000} />
+        ) : r.state === 'running' || r.state === 'cancelling' ? (
+          <Duration since={r.createdAt} />
+        ) : (
+          msg.common.empty
+        ),
+    },
+  ]
+
+  return (
+    <DataTable<FlowRunRow>
+      variant="drawer"
+      columns={runCols}
+      data={page?.items}
+      rowKey={(r) => r.id}
+      query={query}
+      cursor={
+        before || page?.nextCursor
+          ? { ...pager, hasPrev: !stale && pager.hasPrev, hasNext: !stale && pager.hasNext }
+          : undefined
+      }
+      empty={{ title: W.emptyRuns, description: W.emptyRunsDesc }}
+    />
+  )
 }
 
 function Workspace({ session }: { session: Session }) {
@@ -277,15 +349,10 @@ function Workspace({ session }: { session: Session }) {
     return latestTemplates.filter((t) => !kw || t.name.toLowerCase().includes(kw))
   }, [latestTemplates, list.q])
 
-  // 每个模板最近一次运行；运行记录抽屉按模板列出全部运行，新的在前。
-  const lastRuns = useMemo(() => {
-    const map = new Map<string, FlowRunRow>()
-    for (const run of query.data?.runs ?? []) {
-      const cur = map.get(run.template)
-      if (!cur || run.createdAt > cur.createdAt) map.set(run.template, run)
-    }
-    return map
-  }, [query.data])
+  const lastRuns = useMemo(
+    () => new Map(query.data?.latestRuns.map((run) => [run.template, run] as const)),
+    [query.data],
+  )
   const [runsOf, setRunsOf] = useState<FlowTemplateRow | null>(null)
   // R-08：带参数启动，覆盖部署步骤的制品、配置版本或节点，只对这一次运行生效。
   const [boundOf, setBoundOf] = useState<FlowTemplateRow | null>(null)
@@ -330,17 +397,6 @@ function Workspace({ session }: { session: Session }) {
     }
     void startRun.mutateAsync(run).catch(() => undefined)
   }
-  const templateRuns = useMemo(
-    () =>
-      runsOf
-        ? (query.data?.runs ?? [])
-            .filter((r) => r.template === runsOf.id)
-            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        : [],
-    [query.data, runsOf],
-  )
-  const runHref = (id: string) => envHref(env, `release/workflows/runs/${enc(id)}`)
-
   const hasCycle = useMemo(() => hasWorkflowCycle(steps), [steps])
 
   const clearValidation = () => {
@@ -530,47 +586,6 @@ function Workspace({ session }: { session: Session }) {
       if (valid()) setBusy(false)
     }
   }
-
-  const runCols: Column<FlowRunRow>[] = [
-    {
-      key: 'at',
-      title: W.runCols.createdAt,
-      width: TIME_WIDTH,
-      render: (_, r) => (
-        <NameLink to={runHref(r.id)}>
-          <Time value={r.createdAt} />
-        </NameLink>
-      ),
-    },
-    {
-      key: 'rev',
-      title: W.runCols.revision,
-      width: 64,
-      render: (_, r) => <Mono>v{r.revision}</Mono>,
-    },
-    {
-      key: 'st',
-      title: W.runCols.state,
-      width: 112,
-      render: (_, r) => <Status domain="workflowRun" value={r.state} />,
-    },
-    {
-      key: 'own',
-      title: W.runCols.owner,
-      render: (_, r) => <Person name={formatActorName(r.owner)} />,
-    },
-    {
-      key: 'dur',
-      title: W.runCols.duration,
-      width: 120,
-      render: (_, r) =>
-        r.endedAt ? (
-          <Duration seconds={(Date.parse(r.endedAt) - Date.parse(r.createdAt)) / 1000} />
-        ) : (
-          msg.common.empty
-        ),
-    },
-  ]
 
   const tplCols: Column<FlowTemplateRow>[] = [
     { key: 'name', title: W.tplCols.name, dataIndex: 'name' },
@@ -798,7 +813,7 @@ function Workspace({ session }: { session: Session }) {
           ) : undefined,
         }}
         columns={tplCols}
-        data={filteredTemplates}
+        data={query.data && !query.error ? filteredTemplates : undefined}
         rowKey={(r) => `${r.id}:${r.revision}`}
         query={query}
         empty={
@@ -807,24 +822,15 @@ function Workspace({ session }: { session: Session }) {
             : { title: W.emptyTemplates, description: W.emptyTemplatesDesc }
         }
       />
-      <FormDrawer
+      <Drawer
         open={runsOf !== null}
+        size={960}
+        bodyClassName="flex flex-col overflow-hidden p-0"
         title={runsOf ? W.runsTitle(runsOf.name) : ''}
-        readOnly
         onClose={() => setRunsOf(null)}
-        onSubmit={() => setRunsOf(null)}
       >
-        {runsOf && (
-          <DataTable<FlowRunRow>
-            variant="bare"
-            columns={runCols}
-            data={templateRuns}
-            rowKey={(r) => r.id}
-            query={query}
-            empty={{ title: W.emptyRuns, description: W.emptyRunsDesc }}
-          />
-        )}
-      </FormDrawer>
+        {runsOf && <WorkflowHistory key={runsOf.id} session={session} template={runsOf.id} />}
+      </Drawer>
       <FormDrawer
         open={drawer !== null}
         dirty={!!drawer && ((!drawer.id && !!tplName) || steps !== drawer.initialSteps)}

@@ -1,5 +1,11 @@
 // 发布与编排分组 API 与 React Query 封装（直连后端 /api/v1/environments/{env}/{releases,workflows,schedules}）。
-import type { ReleaseEvent, ReleaseNode, ReleaseRecord } from '@/api/schema'
+import type {
+  ReleaseEvent,
+  ReleaseNode,
+  ReleaseRecord,
+  WorkflowRunItem,
+  WorkflowRunPage,
+} from '@/api/schema'
 import { useQuery } from '@tanstack/react-query'
 import { api, enc, itemsOf, newIdempotencyKey } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
@@ -114,16 +120,7 @@ export interface FlowTemplateRow {
   createdAt: string
 }
 
-export interface FlowRunRow {
-  id: string
-  name: string
-  template: string
-  revision: number
-  state: string
-  owner: string
-  createdAt: string
-  endedAt?: string | null
-}
+export type FlowRunRow = WorkflowRunItem
 
 export interface FlowStepRow {
   key: string
@@ -160,9 +157,40 @@ export const useWorkflows = (env: string, session?: string) =>
     queryKey: session ? [...releaseKeys.workflows(env), session] : releaseKeys.workflows(env),
     ...(session && { gcTime: 0, staleTime: 0, refetchOnMount: 'always' as const }),
     queryFn: ({ signal }) =>
-      api.get<{ templates: FlowTemplateRow[]; runs: FlowRunRow[] }>(envApi(env, '/workflows'), {
+      api.get<{ templates: FlowTemplateRow[]; latestRuns: FlowRunRow[] }>(
+        envApi(env, '/workflows'),
+        {
+          signal,
+        },
+      ),
+  })
+
+function runActive(state: string) {
+  return state === 'running' || state === 'cancelling'
+}
+
+export const useWorkflowRunPage = (
+  env: string,
+  session: string,
+  template: string,
+  before?: string,
+) =>
+  useQuery({
+    queryKey: [...releaseKeys.workflows(env), session, 'history', template, before ?? ''],
+    queryFn: ({ signal }) =>
+      api.get<WorkflowRunPage>(envApi(env, `/workflows/templates/${enc(template)}/runs`), {
+        query: { limit: 20, before },
         signal,
+        expectedStatus: 200,
+        get skipAuthRedirect() {
+          return signal.aborted
+        },
       }),
+    retry: false,
+    gcTime: 0,
+    staleTime: 0,
+    refetchInterval: (q) =>
+      !q.state.error && q.state.data?.items?.some((row) => runActive(row.state)) ? 3_000 : false,
   })
 
 export const useWorkflowRun = (env: string, id: string, session: string, paused: boolean) =>
@@ -183,10 +211,7 @@ export const useWorkflowRun = (env: string, id: string, session: string, paused:
     staleTime: 0,
     refetchOnMount: 'always',
     refetchInterval: (q) =>
-      !paused &&
-      !q.state.error &&
-      q.state.data?.run?.id === id &&
-      (q.state.data.run.state === 'running' || q.state.data.run.state === 'cancelling')
+      !paused && !q.state.error && q.state.data?.run?.id === id && runActive(q.state.data.run.state)
         ? 3_000
         : false,
   })

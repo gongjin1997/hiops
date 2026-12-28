@@ -27,6 +27,7 @@ func isFlowRoute(spec httpx.RouteSpec) bool {
 	switch spec.Pattern {
 	case "/environments/{environment}/workflows",
 		"/environments/{environment}/workflows/templates",
+		"/environments/{environment}/workflows/templates/{template}/runs",
 		"/environments/{environment}/workflows/runs",
 		"/environments/{environment}/workflows/runs/{run}",
 		"/environments/{environment}/workflows/runs/{run}/actions/{action}",
@@ -50,8 +51,8 @@ func TestFlowG01OpenAPIContractsAndTitles(t *testing.T) {
 			matched = append(matched, spec)
 		}
 	}
-	if len(matched) != 13 {
-		t.Fatalf("expected 13 flow/schedule routes, got %d", len(matched))
+	if len(matched) != 14 {
+		t.Fatalf("expected 14 flow/schedule routes, got %d", len(matched))
 	}
 
 	wantJSONWrite := map[string]string{

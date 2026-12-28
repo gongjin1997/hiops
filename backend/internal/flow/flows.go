@@ -37,7 +37,8 @@ func init() {
 		Name: "flow_api_v1", Reflected: reflected,
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
-			"POST /environments/{environment}/schedules/{schedule}/runs": {SuccessStatus: "201", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(true)}},
+			"GET /environments/{environment}/workflows/templates/{template}/runs": {QueryParameters: historyParams()},
+			"POST /environments/{environment}/schedules/{schedule}/runs":          {SuccessStatus: "201", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(true)}},
 			"POST /environments/{environment}/workflows/templates": {
 				RequestSchema: "FlowTemplateSaveRequest",
 				SuccessStatus: "201",
@@ -251,14 +252,15 @@ func (f *FlowTemplateSpec) normalize() error {
 func (s *Service) RegisterFlows(m *http.ServeMux) {
 	p := "/environments/{environment}/workflows"
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p, Response: struct {
-		Templates []map[string]any `json:"templates"`
-		Runs      []map[string]any `json:"runs"`
-	}{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, Summary: "查询编排模板与运行列表"}, s.listFlows)
+		Templates  []map[string]any  `json:"templates"`
+		LatestRuns []WorkflowRunItem `json:"latestRuns"`
+	}{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, Summary: "查询编排模板与各模板最近一次运行"}, s.listFlows)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/templates", Response: struct {
 		Id       string `json:"id"`
 		Revision int    `json:"revision"`
 	}{}, Permission: perm.PermFlowWorkflowWrite, Scope: httpx.ScopeEnvironment, Summary: "保存编排模板及新修订", Request: FlowTemplateSaveRequest{}}, s.saveFlow)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs", Response: WorkflowRunID{}, Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, Summary: "启动编排运行", Request: FlowRunStartRequest{}}, s.startFlow)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/templates/{template}/runs", Response: WorkflowRunPage{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, Summary: "按模板分页查询历史运行"}, s.listWorkflowRuns)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/runs/{run}", Response: WorkflowRunDetail{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, Summary: "获取编排运行详情"}, s.readFlow)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method: "POST", Pattern: p + "/runs/{run}/actions/{action}", Response: WorkflowRunID{},
@@ -284,7 +286,7 @@ func (s *Service) listFlows(w http.ResponseWriter, r *http.Request) {
 		httpx.StoreError(w, e)
 		return
 	}
-	runs, e := store.ProjectRows(ctx, tx, `SELECT r.id,t.name,r.template,r.revision,r.state,COALESCE(NULLIF(u.name,''),NULLIF(u.username,''),r.owner_id) AS owner,r.created_at AS "createdAt",r.ended_at AS "endedAt" FROM flow_runs r JOIN flow_templates t ON(t.environment_id,t.id)=(r.environment_id,r.template) LEFT JOIN iam_users u ON u.id=r.owner_id WHERE r.environment_id=$1 ORDER BY r.created_at DESC,r.id LIMIT 300`, id)
+	runs, e := latestWorkflowRuns(ctx, tx, id)
 	if e != nil {
 		httpx.StoreError(w, e)
 		return
@@ -293,7 +295,7 @@ func (s *Service) listFlows(w http.ResponseWriter, r *http.Request) {
 		httpx.StoreError(w, e)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"templates": templates, "runs": runs})
+	httpx.WriteJSON(w, 200, map[string]any{"templates": templates, "latestRuns": runs})
 }
 func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 	a, ok := s.ProjectAuth(w, r, "operator")

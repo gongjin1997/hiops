@@ -42,7 +42,7 @@ function mount(
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     const url = new URL(path, 'http://localhost')
     if (url.pathname.endsWith('/workflows'))
-      return Response.json({ templates: [template], runs: [] })
+      return Response.json({ templates: [template], latestRuns: [] })
     if (url.pathname.endsWith('/workflows/templates')) {
       writes.push(JSON.parse(String(init.body)))
       return Response.json({ error: { message: 'stale' } }, { status: 409 })

@@ -208,3 +208,23 @@ it('抽屉记录用户输入，继续编辑保留草稿，确认放弃后重新�
   fireEvent.click(fresh.getByRole('button', { name: msg.common.cancel }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
+
+it('抽屉里的列表从首页打开，翻页只更新表体，关闭后重开回到首页', async () => {
+  mount()
+  const open = screen.getByRole('button', { name: T.overlay.tableDrawer })
+  fireEvent.click(open)
+  const dialog = await screen.findByRole('dialog', { name: T.overlay.tableDrawer })
+  const controls = within(dialog)
+  const frame = dialog.querySelector('[data-table-frame="drawer"]')!
+  const scroll = frame.querySelector('[data-table-scroll]')!
+  const footer = frame.querySelector('[data-table-foot]')!
+  expect(scroll.contains(footer)).toBe(false)
+  const first = scroll.querySelector('tr[data-row-key]')!.getAttribute('data-row-key')
+  fireEvent.click(controls.getByRole('button', { name: msg.common.nextPage }))
+  expect(scroll.querySelector('tr[data-row-key]')!.getAttribute('data-row-key')).not.toBe(first)
+  fireEvent.click(controls.getByRole('button', { name: msg.common.closeWindow }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  fireEvent.click(open)
+  const again = await screen.findByRole('dialog', { name: T.overlay.tableDrawer })
+  expect(again.querySelector('tr[data-row-key]')!.getAttribute('data-row-key')).toBe(first)
+})

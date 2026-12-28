@@ -149,21 +149,31 @@ func TestFlowP703OwnerDisplayNameAndAuditDetailsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Verify DEF-P703-01: listFlows and readFlow return human display name, NOT raw opID.
-	var list struct {
-		Runs []struct {
-			ID       string `json:"id"`
-			Owner    string `json:"owner"`
-			Revision int    `json:"revision"`
-		} `json:"runs"`
-	}
+	// Both the overview and the full history return the actor's display name.
+	type item struct{ ID, Template, Owner string }
+	var list struct{ LatestRuns []item }
 	doAs(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/workflows", nil, nil, http.StatusOK, &list)
-	if len(list.Runs) < 2 {
-		t.Fatalf("expected >=2 runs, got %d", len(list.Runs))
-	}
-	for _, r := range list.Runs {
+	var found int
+	for _, r := range list.LatestRuns {
+		if r.Template != v1.ID {
+			continue
+		}
+		found++
 		if r.Owner != opDisplayName {
-			t.Fatalf("listFlows run %s owner=%q want %q (raw opID=%q)", r.ID, r.Owner, opDisplayName, opID)
+			t.Fatalf("latest run %s owner=%q want %q", r.ID, r.Owner, opDisplayName)
+		}
+	}
+	if found != 1 {
+		t.Fatalf("expected one latest run per template, got %d", found)
+	}
+	var page struct{ Items []item }
+	doAs(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/workflows/templates/"+v1.ID+"/runs", nil, nil, http.StatusOK, &page)
+	if len(page.Items) != 2 {
+		t.Fatalf("expected two runs, got %d", len(page.Items))
+	}
+	for _, r := range page.Items {
+		if r.Owner != opDisplayName || r.Template != v1.ID {
+			t.Fatalf("history run %+v", r)
 		}
 	}
 	var det struct {

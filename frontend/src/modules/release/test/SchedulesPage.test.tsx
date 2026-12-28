@@ -107,7 +107,7 @@ function mount({
       if (url === '/api/v1/bootstrap')
         return typeof site === 'string' ? Response.json({ site: { timezone: site } }) : site
       if (url === '/api/v1/environments/lab/workflows')
-        return Response.json({ templates, runs: [] })
+        return Response.json({ templates, latestRuns: [] })
       const cancelled =
         init.method === 'POST' &&
         url.match(/^\/api\/v1\/environments\/lab\/schedules\/([^/]+)\/cancel$/)
