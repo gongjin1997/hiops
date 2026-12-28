@@ -780,9 +780,9 @@ it('概览不重复左栏写过的内容；静态附加写清放在哪、叫什�
     appId: 'shop',
     tags: ['对外'],
     parameters: [
-      { type: 'static', target: 'header', name: 'X-Channel', value: 'ops' },
-      { type: 'query', source: 'status', target: 'orderStatus' },
-      { type: 'mapping', source: 'body', name: 'no', target: 'parameter', value: 'orderNo' },
+      { type: 'static', targetIn: 'header', target: 'X-Channel', value: 'ops' },
+      { type: 'query', source: 'status', targetIn: 'query', target: 'orderStatus' },
+      { type: 'body', source: 'no', targetIn: 'query', target: 'orderNo' },
     ],
   }
   mount(
@@ -803,8 +803,8 @@ it('概览不重复左栏写过的内容；静态附加写清放在哪、叫什�
     .filter((r) => r.length)
   expect(cells).toEqual([
     ['静态附加', '—', '请求头 / X-Channel', 'ops'],
-    ['查询参数', 'status', 'orderStatus', '—'],
-    ['位置映射', '请求体 / no', '查询参数 / orderNo', '—'],
+    ['查询参数', 'status', '查询参数 / orderStatus', '—'],
+    ['请求体', 'no', '查询参数 / orderNo', '—'],
   ])
   // 上游服务写名称，不写别名；路径、上游只在左栏出现一次
   expect(await screen.findByText('订单中心')).toBeTruthy()

@@ -2546,11 +2546,10 @@ export interface ParamValueView {
 }
 
 export interface Parameter {
-  desc?: string;
-  name?: string;
   source?: string;
-  target?: string;
-  type?: "query" | "header" | "static" | "mapping" | "config";
+  target: string;
+  targetIn: "query" | "header" | "body";
+  type: "query" | "header" | "body" | "static";
   value?: string;
 }
 

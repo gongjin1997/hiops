@@ -42,8 +42,8 @@ const rule = {
   queryKeys: ['code', 'sort'],
   authAppIds: ['app1', 'app2'],
   parameters: [
-    { type: 'query', source: '', target: '' },
-    { type: 'query', source: 'id', target: 'key' },
+    { type: 'query', targetIn: 'query', source: '', target: '' },
+    { type: 'query', targetIn: 'query', source: 'id', target: 'key' },
   ],
 }
 const origin = '/console/env/a/api/'
@@ -228,10 +228,10 @@ it('上游编辑必经确认，取消不写，确认后跳过锁定别名并聚�
 it('规则编辑按实际提交行映射错误，删行后不串位，不改变请求体和修订', async () => {
   mount('apis', [
     invalid(
-      ['parameters[0].target', '请填写查询映射的目标参数名'],
-      ['parameters[0].source', '请填写查询映射的源参数名'],
+      ['parameters[0].target', '请填写目标参数名'],
+      ['parameters[0].source', '请填写来源参数名'],
     ),
-    invalid(['parameters[0].target', '请填写查询映射的目标参数名']),
+    invalid(['parameters[0].target', '请填写目标参数名']),
   ])
   await open()
   click('保存')
@@ -241,7 +241,10 @@ it('规则编辑按实际提交行映射错误，删行后不串位，不改变�
   expect(writes[0]).toMatchObject({
     method: 'PUT',
     path: '/api/v1/environments/a/gateway/rules/a1',
-    body: { revision: 3, parameters: [{ type: 'query', source: 'id', target: 'key' }] },
+    body: {
+      revision: 3,
+      parameters: [{ type: 'query', targetIn: 'query', source: 'id', target: 'key' }],
+    },
   })
   expect(writes[0].body).not.toHaveProperty('authAppIds')
   fireEvent.click(screen.getByRole('button', { name: '删除第 1 行' }))
@@ -250,7 +253,9 @@ it('规则编辑按实际提交行映射错误，删行后不串位，不改变�
   fill('parameters_0_target', 'next')
   click('保存')
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(writes[2].body.parameters).toEqual([{ type: 'query', source: 'id', target: 'next' }])
+  expect(writes[2].body.parameters).toEqual([
+    { type: 'query', targetIn: 'query', source: 'id', target: 'next' },
+  ])
 }, 12000)
 
 it('新建规则的上游与路由联动，别名回到上游选择器，受保护请求头保留拒绝原因', async () => {
@@ -444,7 +449,7 @@ it('整组映射错误定位到添加按钮，可在新增行上修正，再次�
   mount('apis', [
     invalid(['parameters', '参数映射条目不能超过 128 个']),
     invalid(
-      ['parameters[1].source', '请填写查询映射的源参数名'],
+      ['parameters[1].source', '请填写来源参数名'],
       ['parameters[1].extraNested', 'private-value'],
     ),
   ])
@@ -498,14 +503,16 @@ it('传输时过滤空白项，显示序号仍取草稿顺序', () => {
     { key: 'key', index: 1 },
     { key: 'type', index: 3 },
   ])
-  const param = { type: 'query', target: 'result' }
-  expect(ruleRows([{ source: '  ' }, param])).toEqual([{ index: 1, row: param }])
+  const param = { type: 'query', targetIn: 'query', target: 'result' } as const
+  expect(ruleRows([{ ...param, source: '  ', target: '' }, param])).toEqual([
+    { index: 1, row: param },
+  ])
 })
 
 it('无独立控件的静态值错误随本行提示，未识别子字段与对象值不可写入控件', async () => {
   mount('apis', [
     invalid(
-      ['parameters[0].value', '查询参数映射不支持同时填写静态值'],
+      ['parameters[0].value', '只有静态附加可以填写静态取值'],
       ['parameters[0].other', 'private-value'],
       ['parameters[0].type[0]', 'private-value'],
     ),
@@ -513,55 +520,60 @@ it('无独立控件的静态值错误随本行提示，未识别子字段与对�
   await open()
   click('保存')
   await focused('parameters_1_type')
-  expect(screen.getByText('查询参数映射不支持同时填写静态值')).toBeTruthy()
+  expect(screen.getByText('只有静态附加可以填写静态取值')).toBeTruthy()
   expect(screen.getByText(M.unknown)).toBeTruthy()
   expect(document.body.textContent).not.toContain('private-value')
   expect(field('parameters_1_source').value).toBe('id')
 })
 
 it('静态附加按目标位置、参数名称及原值提交，拒绝定位参数名称', async () => {
-  mount('apis', [invalid(['parameters[0].name', '请填写静态参数名称'])])
+  mount('apis', [invalid(['parameters[0].target', '请填写目标参数名'])])
   await open()
   fireEvent.mouseDown(field('parameters_0_type'))
   click('静态附加')
   expect(field('parameters_0_source')).toBeNull()
-  expect(field('parameters_0_name')).toBeTruthy()
-  fill('parameters_0_name', 'fixed')
+  expect(field('parameters_0_target')).toBeTruthy()
+  fill('parameters_0_target', 'fixed')
   fill('parameters_0_value', ' text ')
   click('保存')
   await waitFor(() => expect(writes).toHaveLength(1))
-  await focused('parameters_0_name')
+  await focused('parameters_0_target')
   expect(writes[0].body.parameters).toEqual([
-    { type: 'static', name: 'fixed', target: 'parameter', value: ' text ' },
-    { type: 'query', source: 'id', target: 'key' },
+    { type: 'static', targetIn: 'query', target: 'fixed', value: ' text ' },
+    { type: 'query', targetIn: 'query', source: 'id', target: 'key' },
   ])
 })
 
-it('旧位置映射与静态附加分开回写，换类型后不夹带隐藏字段', () => {
+it('请求体中的订单号映射到上游查询参数，目标位置报错时保留草稿', async () => {
+  mount('apis', [invalid(['parameters[0].targetIn', '请选择查询参数、请求头或请求体作为目标位置'])])
+  await open()
+  fireEvent.mouseDown(field('parameters_0_type'))
+  click('请求体')
+  fill('parameters_0_source', 'orderNo')
+  fireEvent.mouseDown(field('parameters_0_targetIn'))
+  const choice = await screen.findByRole('option', { name: '查询参数' })
+  fireEvent.click(choice)
+  fill('parameters_0_target', 'order')
+  click('保存')
+  await focused('parameters_0_targetIn')
+  expect(writes[0].body.parameters).toEqual([
+    { type: 'body', source: 'orderNo', targetIn: 'query', target: 'order' },
+    { type: 'query', source: 'id', targetIn: 'query', target: 'key' },
+  ])
+  expect(field('parameters_0_source').value).toBe('orderNo')
+})
+
+it('请求体支持跨位置映射，切换来源时清掉不适用的值', () => {
   expect(
     ruleParameters([
-      {
-        type: 'mapping',
-        source: 'body',
-        target: 'parameter',
-        name: 'order',
-        value: 'id',
-        desc: '原映射',
-      },
-      { name: 'fixed', target: 'header', value: 'x' },
-      { type: 'query', source: 'city', target: 'region', name: 'fixed', value: 'stale' },
+      { type: 'body', source: ' order ', targetIn: 'query', target: ' id ' },
+      { type: 'static', source: 'stale', targetIn: 'header', target: 'fixed', value: ' x ' },
+      { type: 'query', source: 'city', targetIn: 'query', target: 'region', value: 'stale' },
     ]),
   ).toEqual([
-    {
-      type: 'mapping',
-      source: 'body',
-      target: 'parameter',
-      name: 'order',
-      value: 'id',
-      desc: '原映射',
-    },
-    { type: 'config', name: 'fixed', target: 'header', value: 'x' },
-    { type: 'query', source: 'city', target: 'region' },
+    { type: 'body', source: 'order', targetIn: 'query', target: 'id' },
+    { type: 'static', targetIn: 'header', target: 'fixed', value: ' x ' },
+    { type: 'query', source: 'city', targetIn: 'query', target: 'region' },
   ])
 })
 

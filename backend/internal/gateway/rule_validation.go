@@ -3,7 +3,6 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -70,12 +69,11 @@ var allowedRuleFields = map[string]bool{
 }
 
 var allowedParameterFields = map[string]bool{
-	"type":   true,
-	"name":   true,
-	"value":  true,
-	"source": true,
-	"target": true,
-	"desc":   true,
+	"type":     true,
+	"targetIn": true,
+	"value":    true,
+	"source":   true,
+	"target":   true,
 }
 
 var allowedRuleAuthFields = map[string]bool{
@@ -226,31 +224,28 @@ func decodeRuleParametersField(raw map[string]json.RawMessage, dups map[string]b
 		}
 		pSkip := make(map[string]bool)
 		meta.paramSkip[i] = pSkip
-		decodeOptStrPtr := func(field, label string, target **string) {
+		decodeString := func(field, label string, target *string) {
 			if objDups[field] {
 				fe.Add(prefix+"."+field, "请求包含重复字段")
 				pSkip[field] = true
 				return
 			}
 			v, exists := objFields[field]
-			if !exists || isJSONNull(v) {
+			if !exists {
 				return
 			}
-			var s string
-			if err := json.Unmarshal(v, &s); err != nil {
+			if isJSONNull(v) || json.Unmarshal(v, target) != nil {
 				fe.Add(prefix+"."+field, label+"必须为字符串")
 				pSkip[field] = true
 				return
 			}
-			*target = &s
 		}
 		var p Parameter
-		decodeOptStrPtr("type", "映射类型", &p.Type)
-		decodeOptStrPtr("name", "参数名", &p.Name)
-		decodeOptStrPtr("value", "参数取值", &p.Value)
-		decodeOptStrPtr("source", "来源参数", &p.Source)
-		decodeOptStrPtr("target", "目标参数", &p.Target)
-		decodeOptStrPtr("desc", "参数说明", &p.Description)
+		decodeString("type", "来源", &p.Type)
+		decodeString("source", "来源参数名", &p.Source)
+		decodeString("value", "静态取值", &p.Value)
+		decodeString("targetIn", "目标位置", &p.TargetIn)
+		decodeString("target", "目标参数名", &p.Target)
 		rejectUnknownNestedFields(prefix, objFields, allowedParameterFields, fe)
 		out[i] = p
 	}
@@ -510,11 +505,11 @@ func validateNativeRuleFields(fe *httpx.FieldErrors, in *NativeRuleInput, pathID
 
 	var forbiddenErr *dispatchError
 	if !meta.skip["parameters"] {
-		for i, p := range in.Parameters {
+		for i := range in.Parameters {
 			if meta.paramBadElem[i] {
 				continue
 			}
-			if dErr := validateRuleParameterElement(fe, i, p, meta.paramSkip[i]); dErr != nil && forbiddenErr == nil {
+			if dErr := validateRuleParameterElement(fe, i, &in.Parameters[i], meta.paramSkip[i]); dErr != nil && forbiddenErr == nil {
 				forbiddenErr = dErr
 			}
 		}
@@ -522,104 +517,48 @@ func validateNativeRuleFields(fe *httpx.FieldErrors, in *NativeRuleInput, pathID
 	return forbiddenErr
 }
 
-func validateRuleParameterElement(fe *httpx.FieldErrors, idx int, p Parameter, pSkip map[string]bool) *dispatchError {
-	prefix := fmt.Sprintf("parameters[%d]", idx)
-	if pSkip["type"] {
-		return nil
+// type 表示取值来源，targetIn 表示写入位置。保存和执行使用同一套字段规则。
+func validateRuleParameterElement(fe *httpx.FieldErrors, idx int, p *Parameter, skip map[string]bool) *dispatchError {
+	add := func(field, message string) {
+		if !skip[field] {
+			fe.Add(fmt.Sprintf("parameters[%d].%s", idx, field), message)
+		}
 	}
-	typ := strings.ToLower(strings.TrimSpace(val(p.Type)))
-	src := strings.TrimSpace(val(p.Source))
-	dst := strings.TrimSpace(val(p.Target))
-	rawName := val(p.Name)
-	name := strings.TrimSpace(rawName)
-	rawVal := val(p.Value)
-
-	added := false
-	addField := func(sub, msg string) {
-		fe.Add(prefix+"."+sub, msg)
-		added = true
+	if strings.IndexFunc(p.Source, unicode.IsControl) >= 0 {
+		add("source", "来源参数名不能包含控制字符")
 	}
-
-	switch typ {
-	case "query":
-		if !pSkip["source"] {
-			if src == "" {
-				addField("source", "请填写查询映射的源参数名")
-			} else if strings.ContainsAny(src, "\r\n\x00") {
-				addField("source", "查询参数名称包含无效控制字符")
-			}
+	if strings.IndexFunc(p.Target, unicode.IsControl) >= 0 {
+		add("target", "目标参数名不能包含控制字符")
+	}
+	p.Source, p.Target = strings.TrimSpace(p.Source), strings.TrimSpace(p.Target)
+	switch p.Type {
+	case "query", "header", "body":
+		if p.Source == "" {
+			add("source", "请填写来源参数名")
 		}
-		if !pSkip["target"] {
-			if dst == "" {
-				addField("target", "请填写查询映射的目标参数名")
-			} else if strings.ContainsAny(dst, "\r\n\x00") {
-				addField("target", "目标参数名称包含无效控制字符")
-			}
+		if p.Value != "" {
+			add("value", "只有静态附加可以填写静态取值")
 		}
-		if !pSkip["value"] && strings.TrimSpace(rawVal) != "" {
-			addField("value", "查询参数映射不支持同时填写静态值")
-		}
-	case "header":
-		if !pSkip["source"] && src == "" {
-			addField("source", "请填写源请求头名称")
-		}
-		if !pSkip["target"] && dst == "" {
-			addField("target", "请填写目标请求头名称")
-		}
-		if !pSkip["value"] && strings.TrimSpace(rawVal) != "" {
-			addField("value", "请求头映射不支持同时填写静态值")
-		}
-	case "mapping":
-		if !pSkip["source"] && !isParamLocation(src) {
-			addField("source", "mapping 参数映射的来源位置仅支持 header、parameter、body")
-		}
-		if !pSkip["target"] && !isParamLocation(dst) {
-			addField("target", "mapping 参数映射的目标位置仅支持 header、parameter、body")
-		}
-		targetKey := strings.TrimSpace(rawVal)
-		if !pSkip["name"] {
-			if name == "" {
-				addField("name", "请填写 mapping 参数映射的源键名")
-			} else if strings.ContainsAny(rawName, "\r\n\x00") {
-				addField("name", "参数映射源键名包含无效控制字符")
-			}
-		}
-		if !pSkip["value"] {
-			if targetKey == "" {
-				addField("value", "请填写 mapping 参数映射的目标键名")
-			} else if strings.ContainsAny(targetKey, "\r\n\x00") {
-				addField("value", "参数映射目标键名包含无效控制字符")
-			}
-		}
-	case "config", "", "static":
-		if !pSkip["target"] && !isParamLocation(dst) {
-			addField("target", "静态参数的目标位置仅支持 header、parameter、body")
-		}
-		if !pSkip["name"] {
-			if name == "" {
-				addField("name", "请填写静态参数名称")
-			} else if strings.ContainsAny(rawName, "\r\n\x00") {
-				addField("name", "静态参数名称包含无效控制字符")
-			}
+	case "static":
+		if p.Source != "" {
+			add("source", "静态附加不填写来源参数名")
 		}
 	default:
-		addField("type", "不支持的参数映射类型，仅支持 query、header、mapping、config、static")
-		return nil
+		add("type", "来源仅支持查询参数、请求头、请求体和静态附加")
 	}
-
-	if added || len(pSkip) > 0 {
-		return nil
+	switch p.TargetIn {
+	case "query", "header", "body":
+	default:
+		add("targetIn", "请选择查询参数、请求头或请求体作为目标位置")
 	}
-	if _, err := resolveParameter(p); err != nil {
-		var de dispatchError
-		if errors.As(err, &de) {
-			if de.status == http.StatusForbidden {
-				return &de
-			}
-			fe.Add(prefix, de.message)
-			return nil
-		}
-		fe.Add(prefix, "参数映射配置无效")
+	if p.Type == "header" && forbiddenOutbound(p.Source) {
+		return &dispatchError{http.StatusForbidden, "受保护请求头不能参与转发"}
+	}
+	if p.TargetIn == "header" && (forbiddenOutbound(p.Target) || strings.ContainsAny(p.Value, "\r\n\x00")) {
+		return &dispatchError{http.StatusForbidden, "请求头不能参与转发"}
+	}
+	if p.Target == "" {
+		add("target", "请填写目标参数名")
 	}
 	return nil
 }

@@ -117,8 +117,8 @@ func assertGatewayRulesDocContracts(t *testing.T, label string, doc openapi.Docu
 	if fmt.Sprint(ruleProps["method"].(map[string]any)["enum"]) != "[GET POST PUT DELETE PATCH HEAD]" {
 		t.Fatalf("%s: NativeRuleInput.method enum = %v", label, ruleProps["method"].(map[string]any)["enum"])
 	}
-	paramProps := checkSchema("Parameter", []string{"type", "name", "value", "source", "target", "desc"}, nil)
-	if fmt.Sprint(paramProps["type"].(map[string]any)["enum"]) != "[query header static mapping config]" {
+	paramProps := checkSchema("Parameter", []string{"type", "source", "value", "targetIn", "target"}, []string{"type", "targetIn", "target"})
+	if fmt.Sprint(paramProps["type"].(map[string]any)["enum"]) != "[query header body static]" {
 		t.Fatalf("%s: Parameter.type enum = %v", label, paramProps["type"].(map[string]any)["enum"])
 	}
 	checkSchema("RuleSaveResult", []string{"id", "revision"}, nil)
@@ -241,9 +241,9 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 		"revision":    -1,
 		"queryKeys":   []string{"okKey", "bad key RuleSecretQK77!", "okKey"},
 		"parameters": []map[string]any{
-			{"type": "query", "source": "", "target": "", "value": "RuleSecretParam66"},
-			{"type": "magic", "source": "a", "target": "b"},
-			{"type": "static", "target": "invalidLoc", "name": ""},
+			{"type": "query", "targetIn": "query", "source": "", "target": "", "value": "RuleSecretParam66"},
+			{"type": "magic", "targetIn": "query", "source": "a", "target": "b"},
+			{"type": "static", "targetIn": "invalidLoc", "target": ""},
 		},
 	})
 	assertG05Fields(t, status, raw, ruleSecrets,
@@ -251,7 +251,7 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 		"queryKeys[1]", "queryKeys[2]",
 		"parameters[0].source", "parameters[0].target", "parameters[0].value",
 		"parameters[1].type",
-		"parameters[2].target", "parameters[2].name",
+		"parameters[2].targetIn", "parameters[2].target",
 	)
 
 	// Nested wrong types, unknown nested & top-level fields, duplicate keys, secret non-echo.
@@ -264,7 +264,7 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 		"uriVariables": ["not-an-object"],
 		"parameters": [
 			"not-an-object",
-			{"type": "query", "source": {"s": "NestedRuleSec3"}, "target": "region", "extraNested": "NestedRuleSec4"}
+			{"type": "query", "targetIn": "query", "source": {"s": "NestedRuleSec3"}, "target": "region", "extraNested": "NestedRuleSec4"}
 		],
 		"perMinute": "100",
 		"enabled": "true",
@@ -280,7 +280,7 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 	)
 
 	// Duplicate top-level key and duplicate nested parameter key.
-	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, `{"name":"dup1","name":"dup2","service":"orders-api","method":"GET","path":"/v1/ok","perMinute":10,"enabled":true,"parameters":[{"type":"query","type":"header","source":"a","target":"b"}]}`)
+	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, `{"name":"dup1","name":"dup2","service":"orders-api","method":"GET","path":"/v1/ok","perMinute":10,"enabled":true,"parameters":[{"type":"query","type":"header","targetIn": "query", "targetIn":"header","source":"a","target":"b"}]}`)
 	assertG05Fields(t, status, raw, nil, "name", "parameters[0].type")
 
 	// DB reference checks: disabled upstream (via upstreamAlias) AND nonexistent routerId returned together in 422!
@@ -303,7 +303,7 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 		"path":       "/v1/hdr-guard",
 		"perMinute":  100,
 		"enabled":    true,
-		"parameters": []map[string]any{{"type": "header", "source": "Authorization", "target": "X-Leak"}},
+		"parameters": []map[string]any{{"type": "header", "targetIn": "query", "source": "Authorization", "target": "X-Leak"}},
 	})
 	if status != http.StatusForbidden {
 		t.Fatalf("protected header rule HTTP %d, want 403", status)
@@ -331,7 +331,7 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 		"queryKeys":       []string{"city", "status"},
 		"strictQueryKeys": true,
 		"parameters": []map[string]any{
-			{"type": "query", "source": "city", "target": "region"},
+			{"type": "query", "targetIn": "query", "source": "city", "target": "region"},
 		},
 		"description": "查询订单列表",
 		"isLimit":     true,

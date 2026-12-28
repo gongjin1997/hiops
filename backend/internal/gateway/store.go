@@ -11,12 +11,18 @@ import (
 )
 
 type Parameter struct {
-	Type        *string `json:"type,omitempty" label:"映射类型" desc:"参数映射类型，支持 query、header、static、mapping、config（省略时按旧版静态配置处理）" enum:"query,header,static,mapping,config"`
-	Name        *string `json:"name,omitempty" label:"参数名" desc:"旧版 mapping 的源键名，或 static/config 静态参数的目标名称"`
-	Value       *string `json:"value,omitempty" label:"参数取值" desc:"旧版 mapping 的目标键名，或 static/config 的静态取值"`
-	Source      *string `json:"source,omitempty" label:"来源参数" desc:"控制台 query/header 映射的请求参数或请求头名；旧版 mapping 的来源位置（header、parameter、body）"`
-	Target      *string `json:"target,omitempty" label:"目标参数" desc:"控制台 query/header 映射的后端参数或请求头名；旧版 mapping/static/config 的目标位置（header、parameter、body）"`
-	Description *string `json:"desc,omitempty" label:"参数说明" desc:"参数映射用途说明"`
+	Type     string `json:"type" label:"来源" desc:"从查询参数、请求头、请求体取值，或附加静态值" required:"true" enum:"query,header,body,static"`
+	Source   string `json:"source,omitempty" label:"来源参数名" desc:"从请求中读取的键名，静态附加时不填"`
+	Value    string `json:"value,omitempty" label:"静态取值" desc:"只用于静态附加，保留空串和空白"`
+	TargetIn string `json:"targetIn" label:"目标位置" desc:"写入上游请求的位置" required:"true" enum:"query,header,body"`
+	Target   string `json:"target" label:"目标参数名" desc:"写入上游请求的键名" required:"true"`
+}
+
+func val(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 type RequestData struct {

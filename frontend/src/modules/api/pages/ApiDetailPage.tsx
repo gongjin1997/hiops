@@ -12,7 +12,6 @@ import { CodeViewer } from '@/domain/Code/Code'
 import { useMe, useNavigation, usePermissions, useSiteTimezone } from '@/lib/auth'
 import { session } from '../batch/session'
 import { validTag } from '../tags/value'
-import { parameterTypes } from '../parameterTypes'
 import { boundCaller, callerAccess, callerOptions } from '../caller'
 import M from '../gatewayMessages.json'
 import T from '../tags/messages.json'
@@ -208,22 +207,6 @@ function RuleDetail({
   )
 }
 
-const place = (location?: string) =>
-  labelOf(M.locations as Record<string, string>, location || 'parameter', 'api.paramLocation')
-const isStatic = (p: GatewayParameter) => !p.type || p.type === 'config' || p.type === 'static'
-
-/** 静态附加没有来源参数；位置映射写“位置 / 名称”。 */
-function paramSource(p: GatewayParameter) {
-  if (isStatic(p)) return ''
-  return p.type === 'mapping' ? `${place(p.source)} / ${p.name ?? ''}` : p.source
-}
-
-/** 静态附加、位置映射的目标是“放在哪 / 叫什么”；查询参数、请求头映射的位置由类型说明，只写名称。 */
-function paramTarget(p: GatewayParameter) {
-  if (isStatic(p)) return `${place(p.target)} / ${p.name ?? ''}`
-  return p.type === 'mapping' ? `${place(p.target)} / ${p.value ?? ''}` : p.target
-}
-
 function OverviewTab({
   rule,
   query,
@@ -236,23 +219,27 @@ function OverviewTab({
       key: 'type',
       title: A.rules.form.paramType,
       width: 120,
-      render: (_, r) => labelOf(parameterTypes, r.type || 'config', 'api.paramType'),
+      render: (_, r) => labelOf(A.rules.form.paramTypes, r.type, 'api.paramType'),
     },
     {
       key: 'source',
       title: A.rules.form.paramSource,
-      render: (_, r) => <Mono>{paramSource(r) || msg.common.empty}</Mono>,
+      render: (_, r) => <Mono>{r.source || msg.common.empty}</Mono>,
     },
     {
       key: 'target',
       title: A.rules.form.paramTarget,
-      render: (_, r) => <Mono>{paramTarget(r) || msg.common.empty}</Mono>,
+      render: (_, r) => (
+        <Mono>
+          {labelOf(M.locations, r.targetIn, 'api.paramLocation')} / {r.target}
+        </Mono>
+      ),
     },
     {
       key: 'value',
       title: A.rules.form.paramValue,
       render: (_, r) =>
-        r.type !== 'mapping' && r.value ? <Mono>{r.value}</Mono> : msg.common.empty,
+        r.type === 'static' && r.value ? <Mono>{r.value}</Mono> : msg.common.empty,
     },
   ]
 
@@ -329,9 +316,7 @@ function OverviewTab({
           variant="inset"
           noFoot
           columns={paramCols}
-          rowKey={(r) =>
-            `${r.type ?? ''}:${r.source ?? r.name ?? ''}:${r.target ?? ''}:${r.value ?? ''}`
-          }
+          rowKey={(r) => JSON.stringify([r.type, r.source, r.targetIn, r.target, r.value])}
           data={rule.parameters ?? []}
           query={query}
           empty={{ title: D.overview.noParams }}

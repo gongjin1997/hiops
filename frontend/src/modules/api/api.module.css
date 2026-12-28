@@ -9,14 +9,14 @@
 
 .paramRow {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
   gap: 0.5rem;
   align-items: start;
   padding-top: 0.75rem;
   border-top: 1px solid hsl(var(--border));
 }
 .paramRow > button {
-  grid-column: 4;
+  grid-column: 5;
   grid-row: 1;
   margin-top: 2rem;
 }

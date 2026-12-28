@@ -68,13 +68,15 @@ export const apiMsg = {
       queryKeysPlaceholder: '输入键名后回车添加，最多 32 个',
       strictQuery: '严格校验查询键（拒绝未声明的查询参数）',
       addParam: '添加参数映射',
-      paramSource: '请求参数名',
-      paramTarget: '后端参数名',
-      paramType: '类型',
-      paramTypes: { query: '查询参数', header: '请求头', static: '静态附加' } as Record<
-        string,
-        string
-      >,
+      paramSource: '来源参数名',
+      paramTarget: '目标参数名',
+      paramType: '来源',
+      paramTypes: {
+        query: '查询参数',
+        header: '请求头',
+        body: '请求体',
+        static: '静态附加',
+      } as Record<string, string>,
       paramValue: '静态取值',
       isLimit: '启用流控',
       perMinute: '每分钟限额',

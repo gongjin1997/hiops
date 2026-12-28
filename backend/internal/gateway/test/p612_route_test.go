@@ -23,7 +23,7 @@ func TestP612SelectedRouterAndDefaultPG16(t *testing.T) {
 		t.Helper()
 		code, raw := h.doJSON("POST", root+"rules", map[string]any{
 			"name": name, "routerId": router, "service": alias, "method": "GET", "path": "/v1/report", "enabled": true, "isLimit": false, "strictQueryKeys": false,
-			"parameters": []map[string]string{{"type": "query", "source": "city", "target": "region"}, {"type": "static", "target": "parameter", "name": "fixed", "value": "constant"}},
+			"parameters": []map[string]string{{"type": "query", "source": "city", "targetIn": "query", "target": "region"}, {"type": "static", "targetIn": "query", "target": "fixed", "value": "constant"}},
 		}, nil)
 		if code != want {
 			t.Fatalf("rule %s: HTTP %d want %d", name, code, want)

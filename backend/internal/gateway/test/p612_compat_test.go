@@ -374,11 +374,11 @@ VALUES ($1, 'main', 'router', '预存无冒号路由', 'https', $2, false, true)
 	}
 }
 
-func TestP612ParameterMappingCompatPG16(t *testing.T) {
+func TestP612ParameterMappingPG16(t *testing.T) {
 	h := newP612Harness(t)
 	hostPort := h.upstreamHostPort()
 
-	// 1. Current UI query mapping: {type:"query", source:"city", target:"region"} on GET rule.
+	// Read, edit and invoke use the same keys.
 	status, raw := h.doJSON("POST", "/api/v1/environments/main/gateway/rules", map[string]any{
 		"name":            "地区样例",
 		"service":         "demo68",
@@ -387,7 +387,7 @@ func TestP612ParameterMappingCompatPG16(t *testing.T) {
 		"queryKeys":       []string{"city"},
 		"strictQueryKeys": false,
 		"parameters": []map[string]any{
-			{"type": "query", "source": "city", "target": "region"},
+			{"type": "query", "targetIn": "query", "source": "city", "target": "region"},
 		},
 		"enabled":   true,
 		"isLimit":   true,
@@ -411,9 +411,7 @@ func TestP612ParameterMappingCompatPG16(t *testing.T) {
 	}
 	_ = json.Unmarshal(raw, &ruleDetail)
 	if len(ruleDetail.Rule.Parameters) != 1 ||
-		ruleDetail.Rule.Parameters[0].Type == nil || *ruleDetail.Rule.Parameters[0].Type != "query" ||
-		ruleDetail.Rule.Parameters[0].Source == nil || *ruleDetail.Rule.Parameters[0].Source != "city" ||
-		ruleDetail.Rule.Parameters[0].Target == nil || *ruleDetail.Rule.Parameters[0].Target != "region" {
+		ruleDetail.Rule.Parameters[0] != (gateway.Parameter{Type: "query", Source: "city", TargetIn: "query", Target: "region"}) {
 		t.Fatalf("stored parameters altered unexpectedly: %+v", ruleDetail.Rule.Parameters)
 	}
 
@@ -459,7 +457,7 @@ func TestP612ParameterMappingCompatPG16(t *testing.T) {
 		"queryKeys":       []string{"city"},
 		"strictQueryKeys": true,
 		"parameters": []map[string]any{
-			{"type": "query", "source": "city", "target": "region"},
+			{"type": "query", "targetIn": "query", "source": "city", "target": "region"},
 		},
 		"enabled":   true,
 		"isLimit":   true,
@@ -495,7 +493,7 @@ func TestP612ParameterMappingCompatPG16(t *testing.T) {
 		"path":            "/v1/header-map",
 		"strictQueryKeys": false,
 		"parameters": []map[string]any{
-			{"type": "header", "source": "X-Client-City", "target": "X-Upstream-Region"},
+			{"type": "header", "targetIn": "header", "source": "X-Client-City", "target": "X-Upstream-Region"},
 		},
 		"enabled":   true,
 		"isLimit":   true,
@@ -521,12 +519,12 @@ func TestP612ParameterMappingCompatPG16(t *testing.T) {
 
 	// Protected headers MUST be rejected on save (403) AND if pre-stored directly in DB at dispatch (403).
 	for _, badParam := range []map[string]any{
-		{"type": "header", "source": "Authorization", "target": "X-Leak"},
-		{"type": "header", "source": "Cookie", "target": "X-Leak"},
-		{"type": "header", "source": "X-Client", "target": "Authorization"},
-		{"type": "header", "source": "X-Client", "target": "X-HiOPS-Role"},
-		{"type": "mapping", "source": "header", "target": "header", "name": "Authorization", "value": "X-Leak"},
-		{"type": "config", "target": "header", "name": "Authorization", "value": "Bearer fake"},
+		{"type": "header", "targetIn": "header", "source": "Authorization", "target": "X-Leak"},
+		{"type": "header", "targetIn": "header", "source": "Cookie", "target": "X-Leak"},
+		{"type": "header", "targetIn": "header", "source": "X-Client", "target": "Authorization"},
+		{"type": "header", "targetIn": "header", "source": "X-Client", "target": "X-HiOPS-Role"},
+		{"type": "header", "source": "Authorization", "targetIn": "body", "target": "x"},
+		{"type": "static", "targetIn": "header", "target": "Authorization", "value": "Bearer fake"},
 	} {
 		status, raw = h.doJSON("POST", "/api/v1/environments/main/gateway/rules", map[string]any{
 			"name":      "禁止请求头-" + store.UID(),
@@ -550,7 +548,7 @@ func TestP612ParameterMappingCompatPG16(t *testing.T) {
 	if _, err := h.db.Exec(`
 INSERT INTO gateway_rules (id, environment_id, rule_kind, name, app_id, upstream_alias, method, target_url, fixed_path, parameters, enabled, is_limit, per_minute)
 VALUES ($1, 'main', 'api', '预存受保护头规则', 'main', 'demo68', 'GET', 'svc://demo68/v1/forbidden', '/v1/forbidden',
-        '[{"type":"header","source":"Authorization","target":"X-Leak"}]'::jsonb, true, false, 100)`, forbiddenStoredID); err != nil {
+        '[{"type":"header","targetIn":"query","source":"Authorization","target":"X-Leak"}]'::jsonb, true, false, 100)`, forbiddenStoredID); err != nil {
 		t.Fatalf("insert stored forbidden header rule: %v", err)
 	}
 	h.resetHits()
@@ -561,49 +559,49 @@ VALUES ($1, 'main', 'api', '预存受保护头规则', 'main', 'demo68', 'GET', 
 		t.Fatalf("expected 403 and 0 hits for pre-stored forbidden header rule, got HTTP %d hits=%d", status, h.hitCount())
 	}
 
-	// 4. Existing legacy formats (type="mapping", type="config", explicit type="static") all work deterministically.
+	// Static and cross-location copies.
 	status, raw = h.doJSON("POST", "/api/v1/environments/main/gateway/rules", map[string]any{
-		"name":            "旧格式与静态综合样例",
+		"name":            "跨位置映射和静态附加",
 		"service":         "demo68",
 		"method":          "POST",
-		"path":            "/v1/legacy-combo",
+		"path":            "/v1/combo",
 		"strictQueryKeys": false,
 		"parameters": []map[string]any{
-			{"type": "mapping", "source": "parameter", "target": "parameter", "name": "old_city", "value": "new_region"},
-			{"type": "mapping", "source": "body", "target": "parameter", "name": "body_code", "value": "code"},
-			{"type": "mapping", "source": "parameter", "target": "body", "name": "old_city", "value": "mappedCity"},
-			{"type": "config", "target": "header", "name": "X-Legacy-Static", "value": "from-legacy"},
-			{"type": "static", "target": "parameter", "name": "tenant", "value": "demo"},
-			{"type": "static", "target": "body", "name": "tag", "value": "gw"},
+			{"type": "query", "source": "city", "targetIn": "query", "target": "region"},
+			{"type": "body", "source": "body_code", "targetIn": "query", "target": "code"},
+			{"type": "query", "source": "city", "targetIn": "body", "target": "mappedCity"},
+			{"type": "static", "targetIn": "header", "target": "X-Channel", "value": "review"},
+			{"type": "static", "targetIn": "query", "target": "tenant", "value": "demo"},
+			{"type": "static", "targetIn": "body", "target": "tag", "value": "gw"},
 		},
 		"enabled":   true,
 		"isLimit":   true,
 		"perMinute": 100,
 	}, nil)
 	if status != http.StatusOK {
-		t.Fatalf("create legacy+static combo rule failed: HTTP %d: %s", status, string(raw))
+		t.Fatalf("create copy+static combo rule failed: HTTP %d: %s", status, string(raw))
 	}
 	var comboRule struct {
 		ID string `json:"id"`
 	}
 	_ = json.Unmarshal(raw, &comboRule)
 	h.resetHits()
-	status, raw = h.doJSON("POST", "/api/v1/environments/main/gateway/invoke/"+comboRule.ID+"?old_city=nagoya", map[string]any{
+	status, raw = h.doJSON("POST", "/api/v1/environments/main/gateway/invoke/"+comboRule.ID+"?city=nagoya", map[string]any{
 		"body_code": "A100",
 	}, nil)
 	if status != http.StatusOK {
-		t.Fatalf("invoke legacy+static combo rule failed: HTTP %d: %s", status, string(raw))
+		t.Fatalf("invoke copy+static combo rule failed: HTTP %d: %s", status, string(raw))
 	}
 	hit = h.lastHit()
-	if hit.Query.Get("new_region") != "nagoya" || hit.Query.Get("code") != "A100" || hit.Query.Get("tenant") != "demo" {
-		t.Fatalf("legacy+static query mismatch: rawQuery=%q", hit.RawQuery)
+	if hit.Query.Get("region") != "nagoya" || hit.Query.Get("code") != "A100" || hit.Query.Get("tenant") != "demo" {
+		t.Fatalf("copy+static query mismatch: rawQuery=%q", hit.RawQuery)
 	}
-	if hit.Headers.Get("X-Legacy-Static") != "from-legacy" {
-		t.Fatalf("expected X-Legacy-Static=from-legacy, got %q", hit.Headers.Get("X-Legacy-Static"))
+	if hit.Headers.Get("X-Channel") != "review" {
+		t.Fatalf("expected X-Channel=review, got %q", hit.Headers.Get("X-Channel"))
 	}
 	var sentBody map[string]any
 	if err := json.Unmarshal([]byte(hit.Body), &sentBody); err != nil || sentBody["mappedCity"] != "nagoya" || sentBody["tag"] != "gw" {
-		t.Fatalf("legacy+static body mismatch: body=%q err=%v", hit.Body, err)
+		t.Fatalf("copy+static body mismatch: body=%q err=%v", hit.Body, err)
 	}
 
 	// 5. Unknown or ambiguous parameter definitions MUST be rejected (422) without guessing.
@@ -611,13 +609,15 @@ VALUES ($1, 'main', 'api', '预存受保护头规则', 'main', 'demo68', 'GET', 
 		{"type": "magic", "source": "city", "target": "region"},
 		{"type": "path", "source": "id", "target": "itemId"},
 		{"type": "cookie", "source": "sid", "target": "session"},
-		{"type": "static", "source": "env", "target": "prod"}, // ambiguous UI static without location/name
-		{"type": "query", "source": "", "target": "region"},
-		{"type": "query", "source": "city", "target": ""},
-		{"type": "header", "source": "X-A", "target": ""},
-		{"type": "mapping", "source": "query", "target": "parameter", "name": "a", "value": "b"},
-		{"type": "mapping", "source": "parameter", "target": "parameter", "name": "a", "value": ""},
-		{"type": "config", "target": "unknown", "name": "k", "value": "v"},
+		{"type": "static", "source": "env", "targetIn": "query", "target": "prod"},
+		{"type": "query", "source": "", "targetIn": "query", "target": "region"},
+		{"type": "query", "source": "city", "targetIn": "query", "target": ""},
+		{"type": "header", "source": "X-A", "targetIn": "header", "target": ""},
+		{"type": "body", "source": "city", "target": "region"},
+		{"type": "config", "targetIn": "query", "target": "city", "value": "tokyo"},
+		{"type": "mapping", "source": "city", "targetIn": "query", "target": "region"},
+		{"type": "static", "targetIn": "body", "target": "tag", "name": "removed"},
+		{"targetIn": "query", "target": "region", "value": "tokyo"},
 	} {
 		status, raw = h.doJSON("POST", "/api/v1/environments/main/gateway/rules", map[string]any{
 			"name":      "非法参数-" + store.UID(),
@@ -651,79 +651,51 @@ VALUES ($1, 'main', 'api', '预存未知类型规则', 'main', 'demo68', 'GET', 
 	}
 }
 
-func TestP612StoredMappingAndQueryMultiEmptyParityPG16(t *testing.T) {
+func TestP612QueryMultiEmptyAndBodyPG16(t *testing.T) {
 	h := newP612Harness(t)
-	seedRules := []struct {
-		id, method, paramsJSON string
-	}{
-		{"stored-legacy-map", "GET", `[{"type":"mapping","source":"parameter","target":"parameter","name":"city","value":"region"}]`},
-		{"stored-current-query", "GET", `[{"type":"query","source":"city","target":"region"}]`},
-		{"stored-legacy-fixed", "GET", `[{"target":"parameter","name":"region","value":"west"}]`},
-		{"stored-legacy-body", "POST", `[{"type":"mapping","source":"body","target":"parameter","name":"city","value":"region"}]`},
-	}
-	for _, r := range seedRules {
+	for _, tc := range []struct{ method, params string }{
+		{"GET", `[{"type":"query","source":"city","targetIn":"query","target":"region"}]`},
+		{"POST", `[{"type":"body","source":"city","targetIn":"query","target":"region"},{"type":"static","targetIn":"body","target":"tag","value":"  east "},{"type":"body","source":"seq","targetIn":"body","target":"copy"}]`},
+	} {
 		if _, err := h.db.Exec(`
-INSERT INTO gateway_rules (id, environment_id, rule_kind, name, app_id, upstream_alias, method, target_url, fixed_path, parameters, enabled, is_limit, per_minute, strict_query_keys)
-VALUES ($1, 'main', 'api', $1, 'main', 'demo68', $2, 'svc://demo68/v1/regions', '/v1/regions', $3::jsonb, true, false, 100, false)`,
-			r.id, r.method, r.paramsJSON); err != nil {
-			t.Fatalf("seed %s: %v", r.id, err)
+ INSERT INTO gateway_rules (id,environment_id,rule_kind,name,app_id,upstream_alias,method,target_url,fixed_path,parameters,enabled,is_limit,per_minute,strict_query_keys)
+ VALUES ($1,'main','api',$1,'main','demo68',$1,'svc://demo68/v1/regions','/v1/regions',$2::jsonb,true,false,100,false)`, tc.method, tc.params); err != nil {
+			t.Fatal(err)
 		}
 	}
-
-	// Same input set across legacy type=mapping (first-value + missing sets "")
-	// and current type=query (deterministic multi-value + missing skipped + explicit empty preserved).
-	cases := []struct {
-		name        string
-		ruleID      string
-		query       string
-		wantPresent bool
-		wantRegion  []string
+	const path = "/api/v1/environments/main/gateway/invoke/"
+	for _, tc := range []struct {
+		query  string
+		values []string
 	}{
-		{"legacy-single", "stored-legacy-map", "?city=tokyo", true, []string{"tokyo"}},
-		{"legacy-repeated-first-only", "stored-legacy-map", "?city=tokyo&city=kobe", true, []string{"tokyo"}},
-		{"legacy-missing-sets-empty", "stored-legacy-map", "", true, []string{""}},
-		{"legacy-explicit-empty", "stored-legacy-map", "?city=", true, []string{""}},
-		{"legacy-missing-overwrites-existing-target", "stored-legacy-map", "?region=default", true, []string{""}},
-		{"query-single", "stored-current-query", "?city=tokyo", true, []string{"tokyo"}},
-		{"query-repeated-preserves-all", "stored-current-query", "?city=tokyo&city=kobe", true, []string{"tokyo", "kobe"}},
-		{"query-missing-skips", "stored-current-query", "", false, nil},
-		{"query-explicit-empty-forwards", "stored-current-query", "?city=", true, []string{""}},
-		{"query-missing-keeps-existing-target", "stored-current-query", "?region=default", true, []string{"default"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			h.resetHits()
-			status, raw := h.doJSON("GET", "/api/v1/environments/main/gateway/invoke/"+tc.ruleID+tc.query, nil, nil)
-			if status != http.StatusOK || h.hitCount() != 1 {
-				t.Fatalf("invoke %s%s failed: status=%d hits=%d body=%s", tc.ruleID, tc.query, status, h.hitCount(), string(raw))
-			}
-			gotQ := h.lastHit().Query
-			if gotQ.Has("region") != tc.wantPresent || !reflect.DeepEqual(gotQ["region"], tc.wantRegion) {
-				t.Fatalf("%s%s upstream region=(present=%t, vals=%q), want (present=%t, vals=%q)",
-					tc.ruleID, tc.query, gotQ.Has("region"), gotQ["region"], tc.wantPresent, tc.wantRegion)
-			}
-		})
-	}
-
-	// Verify legacy fixed (empty type) and legacy body mapping parity.
-	h.resetHits()
-	status, _ := h.doJSON("GET", "/api/v1/environments/main/gateway/invoke/stored-legacy-fixed", nil, nil)
-	if status != http.StatusOK || !reflect.DeepEqual(h.lastHit().Query["region"], []string{"west"}) {
-		t.Fatalf("legacy fixed parity failed: status=%d region=%q", status, h.lastHit().Query["region"])
+		{"?city=tokyo", []string{"tokyo"}},
+		{"?city=tokyo&city=kobe", []string{"tokyo", "kobe"}},
+		{"", nil},
+		{"?city=", []string{""}},
+		{"?region=default", []string{"default"}},
+	} {
+		h.resetHits()
+		status, raw := h.doJSON("GET", path+"GET"+tc.query, nil, nil)
+		if status != http.StatusOK || h.hitCount() != 1 {
+			t.Fatalf("%s -> HTTP %d: %s", tc.query, status, raw)
+		}
+		if got := h.lastHit().Query["region"]; !reflect.DeepEqual(got, tc.values) {
+			t.Fatalf("%s -> %q, want %q", tc.query, got, tc.values)
+		}
 	}
 	h.resetHits()
-	status, _ = h.doJSON("POST", "/api/v1/environments/main/gateway/invoke/stored-legacy-body", map[string]string{"city": "osaka"}, nil)
-	if status != http.StatusOK || !reflect.DeepEqual(h.lastHit().Query["region"], []string{"osaka"}) {
-		t.Fatalf("legacy body present parity failed: status=%d region=%q", status, h.lastHit().Query["region"])
+	status, _ := h.doJSON("POST", path+"POST?region=fallback", map[string]any{"seq": int64(9007199254740993)}, nil)
+	if status != http.StatusOK || h.hitCount() != 1 {
+		t.Fatalf("body dispatch HTTP %d", status)
+	}
+	hit := h.lastHit()
+	var fields map[string]json.RawMessage
+	if hit.Query.Get("region") != "fallback" || json.Unmarshal([]byte(hit.Body), &fields) != nil || string(fields["seq"]) != "9007199254740993" || string(fields["copy"]) != "9007199254740993" || string(fields["tag"]) != `"  east "` {
+		t.Fatalf("body mapping altered fallback, integer or whitespace: query=%v body=%s", hit.Query, hit.Body)
 	}
 	h.resetHits()
-	status, _ = h.doJSON("POST", "/api/v1/environments/main/gateway/invoke/stored-legacy-body", map[string]string{}, nil)
-	if status != http.StatusOK || !reflect.DeepEqual(h.lastHit().Query["region"], []string{""}) {
-		t.Fatalf("legacy body missing parity failed: status=%d region=%q", status, h.lastHit().Query["region"])
-	}
-	h.resetHits()
-	status, _ = h.doJSON("POST", "/api/v1/environments/main/gateway/invoke/stored-legacy-body", nil, nil)
+	status, _ = h.doJSON("POST", path+"POST", nil, nil)
 	if status != http.StatusUnprocessableEntity || h.hitCount() != 0 {
-		t.Fatalf("expected 422 and 0 hits for POST without JSON content type, got status=%d hits=%d", status, h.hitCount())
+		t.Fatalf("POST without JSON content type: %d, %d hits", status, h.hitCount())
 	}
 }

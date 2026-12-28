@@ -507,7 +507,7 @@ function RuleDrawer({
           tags: labels(rule?.tags),
           queryKeys: rule?.queryKeys ?? [],
           strictQueryKeys: rule?.strictQueryKeys ?? false,
-          parameters: (rule?.parameters ?? []).map((p) => ({ ...p, type: p?.type || 'config' })),
+          parameters: rule?.parameters ?? [],
           isLimit: rule?.isLimit ?? true,
           perMinute: rule?.perMinute ?? 1000,
           perHour: rule?.perHour ?? 6000,
@@ -653,7 +653,7 @@ function RuleDrawer({
                   size="sm"
                   aria-invalid={!!errors.length}
                   aria-describedby={errors.length ? 'mapping-errors' : undefined}
-                  onClick={() => add({ type: 'query', source: '', target: '' })}
+                  onClick={() => add({ type: 'query', targetIn: 'query', source: '', target: '' })}
                 >
                   <Plus aria-hidden />
                   {R.form.addParam}

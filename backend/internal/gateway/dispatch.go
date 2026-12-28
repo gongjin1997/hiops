@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/httpx"
 	"hiops/internal/recordformat"
 	"net/http"
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -19,208 +21,76 @@ type dispatchError struct {
 }
 
 func (e dispatchError) Error() string { return e.message }
-func val(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
-}
-
-type parameterAction int
-
-const (
-	paramActionMapping parameterAction = iota + 1
-	paramActionStatic
-)
-
-type resolvedParameter struct {
-	action          parameterAction
-	sourceLocation  string
-	sourceKey       string
-	targetLocation  string
-	targetKey       string
-	staticValue     string
-	skipWhenMissing bool
-	preserveMulti   bool
-}
-
-func isParamLocation(v string) bool {
-	return v == "header" || v == "parameter" || v == "body"
-}
-
-// resolveParameter converts both console parameter mappings (type="query" / "header" /
-// explicit "static") and legacy stored gateway parameter rules (type="mapping" / "config" / "")
-// into one deterministic execution specification without guessing unknown or ambiguous forms.
-func resolveParameter(p Parameter) (resolvedParameter, error) {
-	typ := strings.ToLower(strings.TrimSpace(val(p.Type)))
-	src := strings.TrimSpace(val(p.Source))
-	dst := strings.TrimSpace(val(p.Target))
-	rawName := val(p.Name)
-	name := strings.TrimSpace(rawName)
-	rawVal := val(p.Value)
-
-	switch typ {
-	case "query":
-		if src == "" || dst == "" {
-			return resolvedParameter{}, dispatchError{422, "查询参数映射需要同时填写源参数名和目标参数名"}
-		}
-		if strings.TrimSpace(rawVal) != "" {
-			return resolvedParameter{}, dispatchError{422, "查询参数映射不支持同时填写静态值"}
-		}
-		if strings.ContainsAny(src+dst, "\r\n\x00") {
-			return resolvedParameter{}, dispatchError{422, "查询参数映射包含无效控制字符"}
-		}
-		return resolvedParameter{
-			action:          paramActionMapping,
-			sourceLocation:  "parameter",
-			sourceKey:       src,
-			targetLocation:  "parameter",
-			targetKey:       dst,
-			skipWhenMissing: true,
-			preserveMulti:   true,
-		}, nil
-
-	case "header":
-		if src == "" || dst == "" {
-			return resolvedParameter{}, dispatchError{422, "请求头映射需要同时填写源请求头和目标请求头"}
-		}
-		if strings.TrimSpace(rawVal) != "" {
-			return resolvedParameter{}, dispatchError{422, "请求头映射不支持同时填写静态值"}
-		}
-		if forbiddenOutbound(src) {
-			return resolvedParameter{}, dispatchError{403, "受保护请求头不能参与转发"}
-		}
-		if forbiddenOutbound(dst) || strings.ContainsAny(src+dst, "\r\n\x00") {
-			return resolvedParameter{}, dispatchError{403, "请求头不能参与转发"}
-		}
-		return resolvedParameter{
-			action:          paramActionMapping,
-			sourceLocation:  "header",
-			sourceKey:       src,
-			targetLocation:  "header",
-			targetKey:       dst,
-			skipWhenMissing: true,
-		}, nil
-
-	case "mapping":
-		if !isParamLocation(src) || !isParamLocation(dst) {
-			return resolvedParameter{}, dispatchError{422, "mapping 参数映射的 source 与 target 仅支持 header、parameter、body"}
-		}
-		targetKey := strings.TrimSpace(rawVal)
-		if name == "" || targetKey == "" {
-			return resolvedParameter{}, dispatchError{422, "mapping 参数映射需要同时填写源键 name 和目标键 value"}
-		}
-		if src == "header" && forbiddenOutbound(rawName) {
-			return resolvedParameter{}, dispatchError{403, "受保护请求头不能参与转发"}
-		}
-		if dst == "header" && (forbiddenOutbound(targetKey) || strings.ContainsAny(targetKey, "\r\n\x00")) {
-			return resolvedParameter{}, dispatchError{403, "请求头不能参与转发"}
-		}
-		if strings.ContainsAny(rawName+targetKey, "\r\n\x00") {
-			return resolvedParameter{}, dispatchError{422, "参数映射键名包含无效控制字符"}
-		}
-		return resolvedParameter{
-			action:          paramActionMapping,
-			sourceLocation:  src,
-			sourceKey:       rawName,
-			targetLocation:  dst,
-			targetKey:       targetKey,
-			skipWhenMissing: false,
-		}, nil
-
-	case "config", "", "static":
-		if !isParamLocation(dst) || name == "" {
-			if typ == "static" {
-				return resolvedParameter{}, dispatchError{422, "静态参数需明确目标位置（header、parameter、body）及参数名 name"}
-			}
-			return resolvedParameter{}, dispatchError{422, "静态参数配置需指定有效目标位置（header、parameter、body）及参数名 name"}
-		}
-		if dst == "header" && (forbiddenOutbound(rawName) || strings.ContainsAny(rawName+rawVal, "\r\n\x00")) {
-			return resolvedParameter{}, dispatchError{403, "请求头不能参与转发"}
-		}
-		if strings.ContainsAny(rawName, "\r\n\x00") {
-			return resolvedParameter{}, dispatchError{422, "静态参数名称包含无效控制字符"}
-		}
-		return resolvedParameter{
-			action:         paramActionStatic,
-			targetLocation: dst,
-			targetKey:      rawName,
-			staticValue:    rawVal,
-		}, nil
-
-	default:
-		return resolvedParameter{}, dispatchError{422, "不支持的参数映射类型，仅支持 query、header、mapping、config、static"}
-	}
-}
 
 func applyParameters(r *http.Request, headers http.Header, params url.Values, body []byte, rules []Parameter) ([]byte, error) {
-	for _, p := range rules {
-		spec, err := resolveParameter(p)
-		if err != nil {
-			return body, err
+	// 请求体只读写一次。用 RawMessage 保留未改字段的数字精度和 JSON 类型。
+	var doc map[string]json.RawMessage
+	changed := false
+	for i, p := range rules {
+		var fields httpx.FieldErrors
+		if err := validateRuleParameterElement(&fields, i, &p, nil); err != nil {
+			return body, *err
 		}
-		value := spec.staticValue
-		var multiVals []string
-		if spec.action == paramActionMapping {
-			value = ""
-			switch spec.sourceLocation {
-			case "header":
-				if forbiddenOutbound(spec.sourceKey) {
-					return body, dispatchError{403, "受保护请求头不能参与转发"}
-				}
-				if spec.skipWhenMissing && len(r.Header.Values(spec.sourceKey)) == 0 {
-					continue
-				}
-				value = r.Header.Get(spec.sourceKey)
-			case "parameter":
-				vals, present := params[spec.sourceKey]
-				if spec.skipWhenMissing && !present {
-					continue
-				}
-				if len(vals) > 0 {
-					value = vals[0]
-					if spec.preserveMulti {
-						multiVals = append([]string(nil), vals...)
-					}
-				}
-			case "body":
-				var doc map[string]any
-				found := false
-				if json.Unmarshal(body, &doc) == nil {
-					if v, ok := doc[spec.sourceKey]; ok {
-						value = fmt.Sprint(v)
-						found = true
-					}
-				}
-				if spec.skipWhenMissing && !found {
-					continue
-				}
-			}
+		if fields.Any() {
+			return body, dispatchError{422, "参数映射配置无效"}
 		}
-		switch spec.targetLocation {
-		case "header":
-			if err := dispatchHeader(headers, spec.targetKey, value); err != nil {
-				return body, err
-			}
-		case "parameter":
-			if spec.targetKey != "" {
-				if len(multiVals) > 0 {
-					params[spec.targetKey] = multiVals
-				} else {
-					params.Set(spec.targetKey, value)
-				}
-			}
-		case "body":
-			var doc map[string]any
-			if len(body) > 0 && json.Unmarshal(body, &doc) != nil {
+		if (p.Type == "body" || p.TargetIn == "body") && doc == nil {
+			doc = map[string]json.RawMessage{}
+			if len(body) > 0 && (json.Unmarshal(body, &doc) != nil || doc == nil) {
 				return body, dispatchError{400, "映射请求体需要JSON对象"}
 			}
-			if doc == nil {
-				doc = map[string]any{}
-			}
-			doc[spec.targetKey] = value
-			body, _ = json.Marshal(doc)
 		}
+		var raw json.RawMessage
+		value := p.Value
+		switch p.Type {
+		case "query":
+			values := params[p.Source]
+			if len(values) == 0 {
+				continue
+			}
+			if p.TargetIn == "query" {
+				params[p.Target] = slices.Clone(values)
+				continue
+			}
+			value = values[0]
+		case "header":
+			values := r.Header.Values(p.Source)
+			if len(values) == 0 {
+				continue
+			}
+			value = values[0]
+		case "body":
+			raw = doc[p.Source]
+			if len(raw) == 0 {
+				continue
+			}
+			if p.TargetIn != "body" {
+				if raw[0] == '"' {
+					if err := json.Unmarshal(raw, &value); err != nil {
+						return body, err
+					}
+				} else {
+					value = string(raw)
+				}
+			}
+		}
+		switch p.TargetIn {
+		case "query":
+			params.Set(p.Target, value)
+		case "header":
+			if err := dispatchHeader(headers, p.Target, value); err != nil {
+				return body, err
+			}
+		case "body":
+			if raw == nil {
+				raw, _ = json.Marshal(value)
+			}
+			doc[p.Target] = raw
+			changed = true
+		}
+	}
+	if changed {
+		return json.Marshal(doc)
 	}
 	return body, nil
 }

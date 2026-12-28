@@ -9,23 +9,16 @@ import { type FormInstance, internalError } from '@/kit'
 // 提交和错误定位共用过滤条件。保留草稿中的空行，响应下标只计算真正发出的行。
 export function ruleRows(parameters: GatewayParameter[] = []) {
   return parameters.flatMap((row, index) =>
-    row?.source?.trim() || row?.target?.trim() || row?.name?.trim() || row?.value?.trim()
-      ? [{ row, index }]
-      : [],
+    row?.source?.trim() || row?.target?.trim() || row?.value?.trim() ? [{ row, index }] : [],
   )
 }
 
-export function ruleParameters(parameters?: GatewayParameter[]) {
+export function ruleParameters(parameters?: GatewayParameter[]): GatewayParameter[] {
   return ruleRows(parameters).map(({ row }) => {
-    const type = row.type || 'config'
-    const target = row.target?.trim()
-    const desc = row.desc
-    if (type === 'static' || type === 'config') {
-      return { type, name: row.name?.trim(), target, value: row.value ?? '', desc }
-    }
-    const source = row.source?.trim()
-    if (type === 'mapping') return { type, source, target, name: row.name, value: row.value, desc }
-    return { type, source, target, desc }
+    const common = { type: row.type, targetIn: row.targetIn, target: row.target.trim() }
+    return row.type === 'static'
+      ? { ...common, value: row.value ?? '' }
+      : { ...common, source: row.source?.trim() }
   })
 }
 
@@ -100,7 +93,7 @@ export function gatewayErrors(
     let target: Path | undefined
     if (field === 'tags' || /^tags\[\d+\]$/.test(field))
       text = issue?.message === T.wrong ? T.wrong : T.invalid
-    const param = /^parameters\[(0|[1-9]\d*)\](?:\.(type|source|target|name|value|desc))?$/.exec(
+    const param = /^parameters\[(0|[1-9]\d*)\](?:\.(type|source|targetIn|target|value))?$/.exec(
       field,
     )
     const tag = /^(queryKeys|authAppIds|tags)\[(0|[1-9]\d*)\]$/.exec(field)
@@ -108,8 +101,7 @@ export function gatewayErrors(
       const index = rows[Number(param[1])]?.index
       if (index !== undefined) {
         const cell = param[2]
-        const mounted =
-          cell && cell !== 'desc' && controls.get(['parameters', index, cell].join('.'))
+        const mounted = cell && controls.get(['parameters', index, cell].join('.'))
         target = mounted || controls.get(['parameters', index, 'type'].join('.'))
         if (!mounted && text === M.invalid) text = M.mapping
       }

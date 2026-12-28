@@ -1,6 +1,6 @@
 // 接口管理分组的接口封装（只调用 /api/v1；类型严格对照 backend/internal/gateway/{native_gateway,upstreams,monitor,store}.go）。
 import { useQuery } from '@tanstack/react-query'
-import type { RuleAuthInput, RuleAuthResult } from '@/api/schema'
+import type { Parameter, RuleAuthInput, RuleAuthResult } from '@/api/schema'
 import { api, enc, requestRaw, type Query } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
 import { currentSiteTimezone } from '@/lib/format/site'
@@ -11,14 +11,7 @@ import M from './gatewayMessages.json'
 /** 转发到上游的调用在响应头里带调用记录编号（backend/internal/httpx 的 CanonicalCallIDHeader）；平台直接拒绝的请求没有。 */
 export const CALL_ID_HEADER = 'X-HiOPS-Call-ID'
 
-export interface GatewayParameter {
-  type?: string
-  name?: string
-  value?: string
-  source?: string
-  target?: string
-  desc?: string
-}
+export type GatewayParameter = Parameter
 
 export interface GatewayRule {
   id: string
