@@ -148,22 +148,34 @@ function TreeView({ env }: { env: string }) {
   )
 }
 
+const L = msg.config.masterData.levels
+const businessLevels = [
+  ['business', B.levels.business],
+  ['set', B.levels.cluster],
+  ['module', B.levels.module],
+] as const
+const resourceLevels = [
+  ['enterprise', L.enterprise],
+  ['region', L.region],
+  ['zone', L.security_domain],
+] as const
+
 /** 没选节点时：每一层有多少个，还有多少台主机没归进来。 */
 function Totals({ state }: { state: TreeState }) {
   const { kind, tree, hosts, select, denied, query } = state
   if (denied || query.isError || !hosts.isSuccess || !query.isSuccess) return null
-  const counts = new Map<string, { node: AssetNode; count: number }>()
-  for (const node of tree.nodes) {
-    const name = levelName(node) ?? ''
-    const entry = counts.get(name) ?? { node, count: 0 }
-    entry.count++
-    counts.set(name, entry)
-  }
+  const levels = kind === 'business' ? businessLevels : resourceLevels
   const loose = tree.byKey.get(UNASSIGNED)?.count ?? 0
   return (
     <StatRow>
-      {[...counts].slice(0, 3).map(([name, { node, count }]) => (
-        <StatTile key={name} kind={node.kind} label={name} value={count} unit={B.unit} />
+      {levels.map(([kind, label]) => (
+        <StatTile
+          key={kind}
+          kind={kind}
+          label={label}
+          value={tree.nodes.filter((n) => n.kind === kind).length}
+          unit={B.unit}
+        />
       ))}
       <StatTile kind="host" label={B.facts.host} value={tree.root.count ?? 0} unit={B.hostUnit} />
       <StatTile

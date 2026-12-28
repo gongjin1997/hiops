@@ -88,7 +88,7 @@ const selectHosts = `SELECT h.id,h.name,h.address,h.lifecycle,h.retired_at,h.ret
  LEFT JOIN config_master_data r ON r.id=h.region_id LEFT JOIN config_master_data z ON z.id=h.zone_id
  LEFT JOIN cmdb_topology_nodes t ON t.id=h.topology_node_id LEFT JOIN cmdb_region_rules l ON l.id=h.rule_id
  LEFT JOIN cmdb_host_uses u ON u.host_id=h.id AND u.returned_at IS NULL LEFT JOIN iam_users iu ON iu.id=u.user_id
- WHERE h.deleted_at IS NULL AND ($2::text[] IS NULL OR h.id=ANY($2)) ORDER BY h.updated_at DESC,h.id`
+ WHERE h.deleted_at IS NULL AND ($2::text[] IS NULL OR h.id=ANY($2)) ORDER BY h.name,h.updated_at DESC,h.id`
 
 func scanHost(row *sql.Rows, v *HostAssetView) error {
 	var labels, disks, interfaces []byte

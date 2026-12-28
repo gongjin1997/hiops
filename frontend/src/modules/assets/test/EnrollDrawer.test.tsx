@@ -19,7 +19,8 @@ import { assetKeys } from '../api'
 import { EnrollDrawer } from '../sections/EnrollDrawer'
 import { buildEnrollCommand } from '../util'
 
-const host = { name: 'sample-a', address: '192.0.2.10', nodeId: 'demo-node' }
+const host = { name: 'sample-a', address: '192.0.2.10' }
+const nodeId = 'demo-node'
 const originalError = getConfig().getElementError
 const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
 
@@ -38,16 +39,12 @@ afterEach(() => {
   else Reflect.deleteProperty(navigator, 'clipboard')
 })
 
-type Props = {
-  env: string
-  open: boolean
-  prefill: { name: string; address: string; nodeId?: string }
-}
+type Props = { env: string; open: boolean; prefill: typeof host }
 type Options = {
   ttl?: number
   denyCopy?: boolean
   delay?: Promise<void>
-  wrongNode?: boolean
+  noToken?: boolean
   failRevoke?: boolean
   arches?: string[]
 }
@@ -93,7 +90,7 @@ function mount(options: Options = {}) {
     },
   })
 
-  const row = { ...host, id: 'record', expiresAt: '', status: 'issued' }
+  const row = { ...host, nodeId, id: 'record', expiresAt: '', status: 'issued' }
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     result.leaked ||= includes([url, init.body])
     const path = new URL(url, 'http://localhost').pathname
@@ -114,10 +111,7 @@ function mount(options: Options = {}) {
       result.arch = body.arch
       await options.delay
       row.expiresAt = new Date(Date.now() + (options.ttl ?? 900_000)).toISOString()
-      return Response.json(
-        { ...row, nodeId: options.wrongNode ? 'other' : row.nodeId, token: marker },
-        { status: 201 },
-      )
+      return Response.json({ ...row, token: options.noToken ? undefined : marker }, { status: 201 })
     }
     if (
       init.method === 'POST' &&
@@ -199,7 +193,7 @@ it('命令按钮可键盘复制，剪贴板只有展示的固定文件路径命�
   const command = document.querySelector('pre')?.textContent
   expect(command === buildEnrollCommand(window.location.origin)).toBe(true)
   expect(command?.includes('--ticket-file ./enroll-ticket.json')).toBe(true)
-  expect([host.address, host.nodeId, host.name].some((s) => command?.includes(s))).toBe(false)
+  expect([host.address, nodeId, host.name].some((s) => command?.includes(s))).toBe(false)
   copyButton().focus()
   await userEvent.keyboard('{Enter}')
   await screen.findByText('已复制')
@@ -235,28 +229,19 @@ it.each(['完成', '取消'])('从%s关闭，取消确认保留，确认后父�
   f.clean()
 })
 
-it.each(['环境', '节点', '无编号主机', '外层关闭'])(
-  '切换%s立即销毁上一步及旧确认，返回不恢复',
-  async (kind) => {
-    const f = await displayed()
-    if (kind === '无编号主机') {
-      f.change({ prefill: { ...host, nodeId: undefined } })
-      await issue()
-      await waitFor(() => expect(f.shown()).toBe(true))
-    }
-    fireEvent.click(screen.getByRole('button', { name: '完成' }))
-    await screen.findByText('确认已保存凭证？')
-    if (kind === '环境') f.change({ env: 'second' })
-    if (kind === '节点') f.change({ prefill: { ...host, nodeId: 'other-node' } })
-    if (kind === '无编号主机') f.change({ prefill: { name: 'sample-b', address: '192.0.2.11' } })
-    if (kind === '外层关闭') f.change({ open: false })
-    expect(screen.queryByText('确认已保存凭证？') === null).toBe(true)
-    f.clean()
-    f.change({ env: 'lab', open: true, prefill: host })
-    await screen.findByText('生成接入凭证')
-    f.clean()
-  },
-)
+it.each(['环境', '主机', '外层关闭'])('切换%s立即销毁上一步及旧确认，返回不恢复', async (kind) => {
+  const f = await displayed()
+  fireEvent.click(screen.getByRole('button', { name: '完成' }))
+  await screen.findByText('确认已保存凭证？')
+  if (kind === '环境') f.change({ env: 'second' })
+  if (kind === '主机') f.change({ prefill: { name: 'sample-b', address: '192.0.2.11' } })
+  if (kind === '外层关闭') f.change({ open: false })
+  expect(screen.queryByText('确认已保存凭证？') === null).toBe(true)
+  f.clean()
+  f.change({ env: 'lab', open: true, prefill: host })
+  await screen.findByText('生成接入凭证')
+  f.clean()
+})
 
 it('签发迟回不能进入切换后的环境', async () => {
   let resolve!: () => void
@@ -274,8 +259,8 @@ it('签发迟回不能进入切换后的环境', async () => {
   f.clean()
 })
 
-it('响应的节点与提交的节点不符时不显示一次性值或命令', async () => {
-  const f = mount({ wrongNode: true })
+it('签发结果里没有凭证时说明，不给命令', async () => {
+  const f = mount({ noToken: true })
   await issue()
   await screen.findByText('接入凭证不完整，请撤销该记录后重新生成。')
   f.clean()

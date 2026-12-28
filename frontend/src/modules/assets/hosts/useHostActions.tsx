@@ -3,14 +3,7 @@
 import { type ReactNode, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { msg } from '@/i18n'
-import {
-  type BatchAction,
-  Field,
-  type RowActionDef,
-  Textarea,
-  toast,
-  useConfirm,
-} from '@/kit'
+import { type BatchAction, Field, type RowActionDef, Textarea, toast, useConfirm } from '@/kit'
 import { usePermissions } from '@/lib/auth'
 import { productionConfirmMeta, useCurrentEnvironment } from '@/lib/env'
 import {
@@ -31,9 +24,7 @@ const U = msg.assets.hostDetail.usage
 const names = (hosts: Host[]) => H.names(hosts.map((h) => h.hostName))
 
 type Open =
-  | { type: 'add' }
-  | { type: 'edit' | 'use'; host: Host }
-  | { type: 'assign'; hosts: Host[] }
+  { type: 'add' } | { type: 'edit' | 'use'; host: Host } | { type: 'assign'; hosts: Host[] }
 
 /** 每种改动能用在哪些主机上，确认框怎么写。 */
 const moves = {
@@ -180,12 +171,14 @@ export function useHostActions(env: string, onDone?: (ids: string[]) => void) {
         onClick: () => move([host], to),
       }
     const list: (RowActionDef | false)[] = [
-      canWrite && !retired && {
-        key: 'edit',
-        label: msg.common.edit,
-        onClick: () => setOpen({ type: 'edit', host }),
-      },
-      canUse && !retired &&
+      canWrite &&
+        !retired && {
+          key: 'edit',
+          label: msg.common.edit,
+          onClick: () => setOpen({ type: 'edit', host }),
+        },
+      canUse &&
+        !retired &&
         (use
           ? { key: 'return', label: U.giveBack, onClick: () => giveBack(host, use) }
           : { key: 'use', label: U.register, onClick: () => setOpen({ type: 'use', host }) }),
@@ -226,21 +219,24 @@ export function useHostActions(env: string, onDone?: (ids: string[]) => void) {
   }
 
   let dialog: ReactNode = null
-  // 权限被收回时，开着的表单一起撤掉
-  if (open?.type === 'use') {
-    if (canUse) dialog = <UseModal env={env} host={open.host} onClose={close} />
-  } else if (open && canWrite) {
-    dialog =
-      open.type === 'assign' ? (
-        <AssignModal
-          env={env}
-          hosts={open.hosts}
-          onClose={close}
-          onDone={() => onDone?.(open.hosts.map((h) => h.id))}
-        />
-      ) : (
-        <HostDrawer env={env} host={open.type === 'edit' ? open.host : undefined} onClose={close} />
-      )
+  if (open && !(open.type === 'use' ? canUse : canWrite)) {
+    // 权限被收回时，开着的表单一起撤掉
+    setOpen(undefined)
+  } else if (open?.type === 'use') {
+    dialog = <UseModal env={env} host={open.host} onClose={close} />
+  } else if (open?.type === 'assign') {
+    dialog = (
+      <AssignModal
+        env={env}
+        hosts={open.hosts}
+        onClose={close}
+        onDone={() => onDone?.(open.hosts.map((h) => h.id))}
+      />
+    )
+  } else if (open) {
+    dialog = (
+      <HostDrawer env={env} host={open.type === 'edit' ? open.host : undefined} onClose={close} />
+    )
   }
   return { canWrite, canUse, add: () => setOpen({ type: 'add' }), of, batch, dialog }
 }

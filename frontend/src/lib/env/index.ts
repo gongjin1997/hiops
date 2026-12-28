@@ -129,15 +129,10 @@ export function switchEnvPath(
     const isObject = first === 'new' || /\d/.test(first) || first.length > 24
     if (isObject) return `/console/env/${enc}/${listPath}`
   }
-  if (rest === 'ops/runs' && pathname !== `/console/env/${enc}/ops/runs`) {
-    // 总览带入的日期只属于原环境，切换时同时清掉该批次的分页位置。
-    const query = new URLSearchParams(search)
-    if (query.has('range') || query.has('from') || query.has('to')) {
-      for (const key of ['range', 'from', 'to', 'page', 'before']) query.delete(key)
-      // URLSearchParams.size 要 Chrome 113，基线是 92。
-      const qs = query.toString()
-      search = qs ? '?' + qs : ''
-    }
-  }
-  return `/console/env/${enc}/${rest}${search}`
+  // 业务节点、区域和页码只在原来的环境里有意义；总览带进执行记录的日期也一样
+  const query = new URLSearchParams(search)
+  for (const key of ['node', 'region', 'page', 'before']) query.delete(key)
+  if (rest === 'ops/runs') for (const key of ['range', 'from', 'to']) query.delete(key)
+  const kept = query.toString()
+  return `/console/env/${enc}/${rest}${kept && `?${kept}`}`
 }

@@ -286,34 +286,22 @@ it('同一页面现场时区变化后按新日界重查，旧结果不再显示'
   expect(keys.map((x) => x.queryKey.at(-1))).toEqual(['Asia/Shanghai', 'America/New_York'])
 })
 
-it('切换环境只清除执行列表的日期与分页，保留类型、状态和其他页面查询', () => {
-  const search =
-    '?range=today&from=2024-03-10&to=2024-03-11&status=failed&type=ops_job&page=3&before=x&pageSize=10'
+it('切换环境时清掉只属于原环境的业务节点、区域、日期和页码，其他条件保留', () => {
+  const search = '?range=today&from=2024-03-10&status=failed&page=3&before=x&pageSize=10'
   expect(switchEnvPath(page, search, 'next', 'ops/runs')).toBe(
-    '/console/env/next/ops/runs?status=failed&type=ops_job&pageSize=10',
+    '/console/env/next/ops/runs?status=failed&pageSize=10',
   )
-  expect(switchEnvPath(page, search, 'lab', 'ops/runs')).toBe(page + search)
-  expect(switchEnvPath('/console/env/lab/home', search, 'next', 'home')).toBe(
-    '/console/env/next/home' + search,
+  expect(switchEnvPath(page, '?range=today&page=2', 'next', 'ops/runs')).toBe(
+    '/console/env/next/ops/runs',
   )
-})
-
-it('Chrome 92 没有 URLSearchParams.size 时清空日期不留下多余的问号', () => {
-  const desc = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, 'size')
-  Object.defineProperty(URLSearchParams.prototype, 'size', {
-    configurable: true,
-    get: () => undefined,
-  })
-  try {
-    expect(switchEnvPath(page, '?range=today&page=2', 'next', 'ops/runs')).toBe(
-      '/console/env/next/ops/runs',
-    )
-    expect(switchEnvPath(page, '?range=today&status=failed', 'next', 'ops/runs')).toBe(
-      '/console/env/next/ops/runs?status=failed',
-    )
-  } finally {
-    if (desc) Object.defineProperty(URLSearchParams.prototype, 'size', desc)
-  }
+  expect(
+    switchEnvPath(
+      '/console/env/lab/assets/hosts',
+      '?tree=resource&node=r&region=r&access=none',
+      'next',
+      'assets/hosts',
+    ),
+  ).toBe('/console/env/next/assets/hosts?tree=resource&access=none')
 })
 
 it('仅指定结束日时不填开始日，带偏移的旧链接保持瞬时精度', async () => {

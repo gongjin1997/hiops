@@ -12,6 +12,7 @@ import { opsKeys, type OpsScript } from '../../api'
 import { declaration, parameters, textIssue } from '../model'
 import L from '../messages.json'
 import { ConfirmProvider } from '@/kit'
+import { online } from '@/testing/hosts'
 
 vi.mock('@/domain/Code/Code', () => ({ CodeViewer: () => null }))
 const grants = ['ops.command:execute', 'ops.record:read']
@@ -79,7 +80,7 @@ function mount(
     if (url.pathname.endsWith('/ops/scripts')) return Response.json({ items: scripts })
     if (url.pathname.endsWith('/hosts'))
       return Response.json({
-        items: [{ id: 'h', hostName: 'node-demo', channelType: 'agent', goNodeOnline: true }],
+        items: [online('h', { hostName: 'node-demo' })],
       })
     if (init.method !== 'POST') return fail(404)
     requests.push({

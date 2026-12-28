@@ -8,6 +8,7 @@ import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { Component } from '../routes'
 import { ConfirmProvider } from '@/kit'
+import { online } from '@/testing/hosts'
 
 const endpoint = '/ops/accounts/candidates'
 const original = { id: 'appsvc', name: '应用维护', description: '值班', disabled: false }
@@ -44,8 +45,7 @@ function mount(
       calls.push(u)
       return read(u, init.signal!)
     }
-    if (u.pathname.endsWith('/hosts'))
-      return list([{ id: 'h', hostName: 'local', channelType: 'agent', goNodeOnline: true }])
+    if (u.pathname.endsWith('/hosts')) return list([online('h', { hostName: 'local' })])
     if (u.pathname.endsWith('/ops/scripts'))
       return list(
         [

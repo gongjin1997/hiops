@@ -64,7 +64,11 @@ export function PlaceFields({
           // 换了区域，原来的安全域就不在里面了
           onChange={(next) => {
             const zone = form.getFieldValue('securityZoneId')
-            if (next && zone && !zonePlaces(master.data, String(next)).some((z) => z.value === zone))
+            if (
+              next &&
+              zone &&
+              !zonePlaces(master.data, String(next)).some((z) => z.value === zone)
+            )
               form.setFieldValue('securityZoneId', undefined)
           }}
         />

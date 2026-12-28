@@ -50,7 +50,7 @@ const E = msg.assets.enroll
 interface EnrollProps {
   env: string
   open: boolean
-  prefill?: { name?: string; address?: string; nodeId?: string }
+  prefill?: { name: string; address: string }
   onClose: () => void
 }
 
@@ -64,7 +64,7 @@ const ARCHES = ['amd64', 'arm64'] as const
 
 export function EnrollDrawer(props: EnrollProps) {
   const { env, prefill, open } = props
-  const scope = JSON.stringify([env, prefill?.nodeId, prefill?.name, prefill?.address, open])
+  const scope = JSON.stringify([env, prefill?.name, prefill?.address, open])
   return (
     <ConfirmProvider key={scope}>
       <EnvironmentEnrollment {...props} />
@@ -164,16 +164,14 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
         name: vals.name.trim(),
         address: vals.address.trim(),
         arch: vals.arch,
-        nodeId: prefill?.nodeId,
       })
       // 票据仅留在当前抽屉，不把签发响应存入共享的 mutation 缓存。
-      const bound = !prefill?.nodeId || record.nodeId === prefill.nodeId
       setExpired(false)
       setIssued({
         id: record.id,
         expiresAt: record.expiresAt,
         arch: vals.arch,
-        ticket: bound ? buildEnrollTicket(origin, record) : null,
+        ticket: buildEnrollTicket(origin, record),
       })
     },
     {

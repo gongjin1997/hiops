@@ -9,6 +9,7 @@ import { envKeys } from '@/lib/env'
 import { msg } from '@/i18n'
 import { Component } from '../../routes'
 import L from '../messages.json'
+import { online } from '@/testing/hosts'
 
 vi.mock('@/domain/Code/Code', () => ({ CodeViewer: () => null }))
 const grants = ['ops.record:read', 'ops.command:execute']
@@ -69,12 +70,7 @@ function mount(reply: () => Response | Promise<Response>) {
     if (url.pathname === root + '/ops/scripts') return Response.json({ items: scripts })
     if (url.pathname === root + '/hosts')
       return Response.json({
-        items: ['one', 'two'].map((id) => ({
-          id,
-          hostName: id,
-          channelType: 'agent',
-          goNodeOnline: true,
-        })),
+        items: ['one', 'two'].map((id) => online(id, { hostName: id })),
       })
     if (url.pathname === root + '/cmdb/dynamic-groups') return Response.json({ items: [] })
     if (url.pathname === root + '/executions/' + record.id) return Response.json(record)

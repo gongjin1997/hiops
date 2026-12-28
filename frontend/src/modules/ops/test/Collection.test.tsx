@@ -18,6 +18,7 @@ import {
 import { Component } from '../routes'
 import T from '../i18n/zh-CN/collect.json'
 import { ConfirmProvider } from '@/kit'
+import { online } from '@/testing/hosts'
 
 const base = '/api/v1/environments/lab'
 const page = '/console/env/lab/ops/'
@@ -228,8 +229,8 @@ function mount(opts: Options = {}) {
     if (url.pathname.endsWith('/hosts'))
       return Response.json({
         items: [
-          { id: 'id', hostName: 'demo', channelType: 'agent', goNodeOnline: true },
-          { id: 'down', hostName: 'down', channelType: 'agent', goNodeOnline: false },
+          online('id', { hostName: 'demo' }),
+          online('down', { hostName: 'down', nodeOnline: false }),
         ],
       })
     if (input.includes('/directories')) {

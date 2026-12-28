@@ -5,6 +5,7 @@ import { msg } from '@/i18n'
 import { accepted, list, mountEnv, refuse } from '@/testing/env'
 import { fieldEl } from '@/testing/field'
 import { Component } from '../../routes'
+import { hostOf } from '@/testing/hosts'
 
 const N = msg.assets.nodes
 const READ = ['node.agent:read']
@@ -45,7 +46,7 @@ describe('概览', () => {
   const D = N.detail
   it('写明对应的主机、版本和平台装的应用', async () => {
     await mount('src', [...READ, 'cmdb.asset:read'], {
-      '/hosts': list([{ id: 'h1', hostName: 'web-01', address: '10.0.0.1', goNodeId: 'src' }]),
+      '/hosts': list([hostOf('h1', { hostName: 'web-01', nodeId: 'src' })]),
       '/nodes/src/runtime': { version: '1.0.1', revision: 'abc1234' },
       '/nodes/src/managed-files': {
         nodeId: 'src',

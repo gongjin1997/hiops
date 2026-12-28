@@ -3,30 +3,23 @@ import { useState } from 'react'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
+import type { Host } from '@/lib/query/hosts'
 import { list, mountEnv, refuse } from '@/testing/env'
+import { online } from '@/testing/hosts'
 import { HostPicker } from '../HostPicker'
 import type { ValueKey } from '../hosts'
 
 const T = msg.assets.hostPicker
-const host = (id: string, extra: object = {}) => ({
-  id,
-  hostName: `host-${id}`,
-  address: `10.0.0.${id}`,
-  channelType: 'agent',
-  goNodeId: `n${id}`,
-  goNodeOnline: true,
-  lifecycleStatus: 'active',
-  topologyNodeName: '应用',
-  ...extra,
-})
+const host = (id: string, extra: Partial<Host> = {}) =>
+  online(id, { address: `10.0.0.${id}`, topologyNodeName: '应用', ...extra })
 const hosts = [
   host('1'),
   host('2', { topologyNodeName: '数据库' }),
-  host('3', { topologyNodeName: '数据库', lifecycleStatus: 'maintenance' }),
+  host('3', { topologyNodeName: '数据库', lifecycleStatus: 'maintenance', nodeOnline: false }),
   host('4', { topologyNodeName: '数据库', lifecycleStatus: 'retired' }),
-  host('5', { channelType: 'none', goNodeId: undefined, goNodeOnline: false }),
+  host('5', { nodeId: undefined, nodeOnline: false }),
 ]
-const groups = [{ id: 'g', name: '核心库', conditions: [], matchedHostIds: ['2', '3', '4'] }]
+const groups = [{ id: 'g', name: '核心库', conditions: [], hostIds: ['2', '3', '4'] }]
 
 async function mount(props: { valueKey?: ValueKey; requireAgent?: boolean } = {}, routes = {}) {
   let value: string[] = []
@@ -86,7 +79,17 @@ it('按业务节点筛选，换筛选后之前选的还在', async () => {
   await waitFor(() => expect(value()).toEqual(['1', '2']))
 })
 
-it('只能选有 hiops-agent 的；粘贴的列表里没找到或不能选的逐个列出', async () => {
+it('在线、离线、没接入各写各的；按接入状态筛选', async () => {
+  await mount()
+  const drawer = await open()
+  expect(drawer.getAllByText(msg.status.agent.online)).toHaveLength(3)
+  expect(drawer.getByText(msg.status.agent.offline)).toBeTruthy()
+  await filter(T.access, msg.assets.access.none)
+  await waitFor(() => expect(drawer.queryByText('host-1')).toBeNull())
+  expect(drawer.getByText('host-5')).toBeTruthy()
+})
+
+it('只能选接入了 hiops-agent 的；粘贴的列表里没找到或不能选的逐个列出', async () => {
   const value = await mount({ requireAgent: true, valueKey: 'hostName' })
   const drawer = await open()
   expect(box(drawer, '5').disabled).toBe(true)

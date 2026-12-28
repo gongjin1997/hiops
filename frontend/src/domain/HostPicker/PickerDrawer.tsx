@@ -156,7 +156,7 @@ export function PickerDrawer({
     {
       key: 'access',
       title: T.access,
-      width: 148,
+      width: 104,
       render: (_, h) => <AgentState host={h} />,
     },
     { key: 'note', title: T.cols.note, width: 96, render: (_, h) => note(h) },

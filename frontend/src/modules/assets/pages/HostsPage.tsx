@@ -284,6 +284,7 @@ function EnvironmentHosts({ env }: { env: string }) {
             ) : (
               <HostHexView
                 hosts={rows}
+                topology={topology.data}
                 classify={classify}
                 onOpen={(id) => navigate(envHref(env, `assets/hosts/${enc(id)}`))}
               />

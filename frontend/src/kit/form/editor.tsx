@@ -28,7 +28,7 @@ export interface FormEditorProps<V extends object, R> {
   submitText?: React.ReactNode
   /** 保存成功的提示 */
   saved: string | ((result: R, values: V) => string)
-  /** 保存成功后要重新读的查询 */
+  /** 保存成功、或者别人先改了时，要重新读的查询 */
   invalidate?: readonly QueryKey[]
   /** 服务端字段名和表单字段名不一样时的对照 */
   fieldMap?: FieldNameMapper
@@ -58,13 +58,25 @@ export function FormEditor<V extends object, R = unknown>({
 }: FormEditorProps<V, R>) {
   const client = useQueryClient()
   const [dirty, setDirty] = React.useState(false)
-  const action = useAction<V, R, V>(save, {
+  const reread = () => {
+    for (const queryKey of invalidate ?? []) void client.invalidateQueries({ queryKey })
+  }
+  const write = async (values: V) => {
+    try {
+      return await save(values)
+    } catch (error) {
+      // 别人先改了：表单里的内容留着，背后的页面换成最新的
+      if (isApiError(error) && error.status === 409) reread()
+      throw error
+    }
+  }
+  const action = useAction<V, R, V>(write, {
     form,
     fieldMap,
     success: saved,
     errorToast: false,
     onSuccess: (result, values) => {
-      for (const queryKey of invalidate ?? []) void client.invalidateQueries({ queryKey })
+      reread()
       onSaved?.(result, values)
       onClose()
     },

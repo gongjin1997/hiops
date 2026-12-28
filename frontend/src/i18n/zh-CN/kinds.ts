@@ -11,7 +11,6 @@ export const kinds = {
   zone: '安全域',
   process: '进程',
   group: '动态分组',
-  model: '资产模型',
   service: '服务',
   link: '关联',
   other: '其他',

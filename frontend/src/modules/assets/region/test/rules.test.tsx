@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
 import { list, refuse } from '@/testing/env'
 import { expectFieldFocus, fieldEl } from '@/testing/field'
-import { mountTree, READ } from '../../testing/tree'
+import { mountAssets, READ } from '../../testing/tree'
 
 const R = msg.assets.topology.rules
 const WRITE = [...READ, 'cmdb.region:write']
@@ -16,11 +16,15 @@ const rule = {
   cidrs: ['10.18.0.0/16', '10.19.0.0/16'],
   hostnamePatterns: ['hd-*'],
   labels: { env: 'prod' },
-  targetRegion: 'r',
-  targetTopologyNode: 'l',
+  regionId: 'r',
+  securityZoneId: '',
+  topologyNodeId: 'l',
+  description: '',
+  updatedAt: '2026-10-01T08:00:00Z',
+  updatedBy: 'u1',
 }
 const mount = (perms = WRITE, routes = {}) =>
-  mountTree('topology/rules', perms, { '/region-rules': list([rule]), ...routes })
+  mountAssets('topology/rules', perms, { '/region-rules': list([rule]), ...routes })
 const type = (name: string, value: string) =>
   fireEvent.change(fieldEl(name)!, { target: { value } })
 const row = async () => within((await screen.findByText(rule.name)).closest('tr')!)
@@ -43,7 +47,7 @@ it('没写条件、没选归类到哪时不提交；标签写错指出是第几�
   const { writes } = mount()
   await row()
   fireEvent.click(screen.getByRole('button', { name: R.add }))
-  const form = await open(R.addTitle)
+  const form = await open(R.add)
   save(form)
   expect(await form.findByText(R.required)).toBeTruthy()
   expect(form.getByText(R.needCondition)).toBeTruthy()
@@ -55,16 +59,16 @@ it('没写条件、没选归类到哪时不提交；标签写错指出是第几�
 })
 
 it('新建：空行原样提交，服务端报的“第几项”就是输入框里的行', async () => {
-  const why = '第 3 行不是合法的网段'
+  const why = '第 3 行不是网段'
   const { writes, answer } = mount(WRITE, {
     'POST /region-rules': () => refuse(422, '规则不合法', { 'cidrs[2]': why }),
   })
   await row()
   fireEvent.click(screen.getByRole('button', { name: R.add }))
-  const form = await open(R.addTitle)
+  const form = await open(R.add)
   type('name', '新规则')
   type('cidrs', '10.1.0.0/16\n\n10.2')
-  fireEvent.mouseDown(form.getByRole('combobox', { name: R.region }))
+  fireEvent.mouseDown(form.getByRole('combobox', { name: msg.assets.places.region }))
   fireEvent.click(await screen.findByRole('option', { name: '区域甲' }))
   save(form)
   expect(await form.findByText(why)).toBeTruthy()
@@ -81,27 +85,25 @@ it('新建：空行原样提交，服务端报的“第几项”就是输入框�
     cidrs: ['10.1.0.0/16', '', '10.2.0.0/16'],
     hostnamePatterns: [''],
     labels: {},
-    targetRegion: 'r',
-    targetSecurityZone: '',
-    targetTopologyNode: '',
+    regionId: 'r',
     description: '',
   })
 })
 
-it('编辑规则时，存的是业务节点名称的换成编号', async () => {
+it('编辑时换成安全域，区域跟着它走；列表里只写安全域，名称里带着区域', async () => {
+  const zoned = { ...rule, regionId: '', securityZoneId: 'z' }
   const { writes } = mount(WRITE, {
-    '/region-rules': list([
-      { ...rule, targetRegion: undefined, targetSecurityZone: 'z', targetTopologyNode: '模块' },
-    ]),
-    'PUT /region-rules/r1': rule,
+    '/region-rules': list([zoned]),
+    'PUT /region-rules/r1': zoned,
   })
-  fireEvent.click((await row()).getByRole('button', { name: R.edit }))
-  const form = await open(R.editTitle)
-  save(form)
+  const r = await row()
+  expect(r.getByText('区域甲 / 内网')).toBeTruthy()
+  fireEvent.click(r.getByRole('button', { name: msg.common.edit }))
+  save(await open(R.editTitle))
   await waitFor(() => expect(writes()).toHaveLength(1))
   expect(writes()[0]!.body).toMatchObject({
-    targetSecurityZone: 'z',
-    targetTopologyNode: 'l',
+    securityZoneId: 'z',
+    topologyNodeId: 'l',
     labels: { env: 'prod' },
   })
 })
@@ -109,7 +111,7 @@ it('编辑规则时，存的是业务节点名称的换成编号', async () => {
 it('启停直接生效，其他内容不变；删除先确认', async () => {
   const { writes } = mount(WRITE, {
     'PUT /region-rules/r1': { ...rule, enabled: false },
-    'DELETE /region-rules/r1': { deleted: true },
+    'DELETE /region-rules/r1': { deleted: 'r1' },
   })
   const more = async (label: string) => {
     fireEvent.click((await row()).getByRole('button', { name: /更多/ }))
@@ -119,48 +121,55 @@ it('启停直接生效，其他内容不变；删除先确认', async () => {
   fireEvent.click((await row()).getByRole('button', { name: R.disable }))
   expect(await screen.findByText(R.disabledDone)).toBeTruthy()
   expect(writes()[0]!.body).toMatchObject({ name: rule.name, enabled: false, cidrs: rule.cidrs })
-  await more(R.remove)
+  await more(msg.common.delete)
   const ask = await open(R.removeTitle(rule.name))
   expect(writes()).toHaveLength(1)
-  fireEvent.click(ask.getByRole('button', { name: R.remove }))
+  fireEvent.click(ask.getByRole('button', { name: msg.common.delete }))
   await waitFor(() => expect(writes()).toHaveLength(2))
   expect(writes()[1]).toMatchObject({ method: 'DELETE', path: '/region-rules/r1' })
 })
 
 it('重新归类先看清楚改哪几台、从哪到哪，应用时才写', async () => {
-  const report = (apply: boolean) => ({
-    applied: apply,
+  const place = { region: '', securityZone: '', topologyNode: '模块' }
+  const report = {
     totalHosts: 3,
     matchedHosts: 2,
-    updatedHosts: apply ? 1 : 0,
-    names: { r: '区域甲', l: 'Alpha业务 / 集群 / 模块' },
     items: [
       {
         hostId: 'free',
         hostName: 'host-free',
-        matchedRuleName: rule.name,
-        willChange: true,
-        before: { region_code: '', topology_node: 'l' },
-        after: { region_code: 'r', topology_node: 'l' },
+        address: '192.0.2.1',
+        ruleName: rule.name,
+        before: place,
+        after: { ...place, region: '区域甲' },
       },
-      { hostId: 'one', hostName: 'host-one', willChange: false, before: {}, after: {} },
     ],
-  })
+  }
   const { writes } = mount(WRITE, {
-    'POST /region-rules/reclassify/preview': report(false),
-    'POST /region-rules/reclassify/apply': report(true),
+    'POST /region-rules/reclassify/preview': report,
+    'POST /region-rules/reclassify/apply': report,
   })
   await row()
   fireEvent.click(screen.getByRole('button', { name: R.reclassify }))
-  const modal = await open(R.previewTitle)
+  const modal = await open(R.reclassify)
   expect(await modal.findByText(R.previewIntro(3, 2, 1))).toBeTruthy()
   const changed = within(modal.getByText('host-free').closest('tr')!)
   expect(changed.getByText(R.blank)).toBeTruthy()
   expect(changed.getByText('区域甲')).toBeTruthy()
-  // 没变的字段和没变的主机不列
+  // 没变的归属不列
   expect(changed.queryByText(/模块/)).toBeNull()
-  expect(modal.queryByText('host-one')).toBeNull()
   fireEvent.click(modal.getByRole('button', { name: R.apply }))
   expect(await screen.findByText(R.applied(1))).toBeTruthy()
   expect(writes()).toHaveLength(2)
+})
+
+it('没有主机要改时说明，只能关掉', async () => {
+  mount(WRITE, {
+    'POST /region-rules/reclassify/preview': { totalHosts: 3, matchedHosts: 0, items: [] },
+  })
+  await row()
+  fireEvent.click(screen.getByRole('button', { name: R.reclassify }))
+  const modal = await open(R.reclassify)
+  expect(await modal.findByText(R.previewEmpty)).toBeTruthy()
+  expect(modal.queryByRole('button', { name: R.apply })).toBeNull()
 })

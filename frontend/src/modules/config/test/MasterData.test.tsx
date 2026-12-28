@@ -22,6 +22,7 @@ const node = (
   code: '',
   description: '',
   hostCount: 0,
+  groupCount: 0,
   ruleCount: 0,
   updatedAt: '2026-09-01T00:00:00Z',
   updatedBy: 'user:ops',

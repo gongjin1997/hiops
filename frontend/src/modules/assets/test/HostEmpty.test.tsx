@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { TestShell } from '@/testing/shell'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { hostOf, nodeOf } from '@/testing/hosts'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { Component } from '../routes'
@@ -11,7 +12,7 @@ import { ConfirmProvider } from '@/kit'
 
 const main = { id: 'a', name: '甲环境', class: 'production', role: 'viewer' }
 const other = { id: 'b', name: '乙环境', class: 'development', role: 'viewer' }
-const empty = () => Response.json({ items: [], total: 0 })
+const empty = () => Response.json({ items: [] })
 const action = () => screen.queryByRole('button', { name: '切换环境' })
 
 function mount({
@@ -37,7 +38,7 @@ function mount({
     requests.push([init.method, path, init.body].filter(Boolean).join(' '))
     if (path === '/api/v1/environments') return Response.json(environments)
     if (path.endsWith('/cmdb/topology'))
-      return Response.json({ items: [{ id: 'p', name: '测试业务', level: 'business' }], total: 1 })
+      return Response.json({ items: [nodeOf('p', 'business', '测试业务')] })
     if (path.endsWith('/hosts')) return hosts()
     if (path.endsWith('/incidents')) return Response.json([])
     return Response.json({})
@@ -108,8 +109,8 @@ it('只剩当前环境时撤掉入口，授权范围缺少当前环境也不列�
 
 it.each([
   ['?q=no', '未找到匹配的主机'],
-  ['?node=biz%3Ap&treeEnv=a', '这个节点下还没有主机'],
-  ['?tree=resource&treeEnv=a', '没有权限查看'],
+  ['?node=p', '这个节点下还没有主机'],
+  ['?tree=resource', '没有权限查看'],
 ])('局部结果 %s 不展示全环境空态', async (query, title) => {
   mount({ query })
   await screen.findByText(title)
@@ -134,12 +135,12 @@ it('主机请求被拒绝时显示权限提示', async () => {
   expect(screen.queryByText('还没有主机')).toBeNull()
 })
 
-it.each([
-  () => Response.json({ error: { code: 'ERROR', message: '暂不可用' } }, { status: 400 }),
-  () => Response.json({ items: [], total: 3 }),
-  () => Response.json({ total: 0 }),
-])('读取失败或响应不完整时可重试，成功后才显示空态', async (failure) => {
-  const hosts = vi.fn(empty).mockImplementationOnce(failure)
+it('读取失败时可以重试，成功后才显示空态', async () => {
+  const hosts = vi
+    .fn(empty)
+    .mockImplementationOnce(() =>
+      Response.json({ error: { code: 'ERROR', message: '暂不可用' } }, { status: 400 }),
+    )
   mount({ hosts })
   await screen.findByText('读取失败')
   expect(action()).toBeNull()
@@ -161,7 +162,7 @@ it('读取中不提前展示空态，跨环境迟回不替换当前环境', asyn
   await act(() => router.navigate('/console/env/b/assets/hosts'))
   await screen.findByText(/当前环境为「乙环境」/)
   await act(async () => {
-    release(Response.json({ items: [{ id: 'old', hostName: '旧主机' }] }))
+    release(Response.json({ items: [hostOf('old', { hostName: '旧主机' })] }))
   })
   expect(screen.getByText(/当前环境为「乙环境」/)).toBeTruthy()
   expect(screen.queryByText('旧主机')).toBeNull()

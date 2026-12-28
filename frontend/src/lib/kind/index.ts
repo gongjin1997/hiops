@@ -13,14 +13,13 @@ import {
   Network,
   Package,
   Server,
-  Shapes,
   Shield,
   Unplug,
 } from 'lucide-react'
 import { msg } from '@/i18n'
 
 /** 分类色。红、黄、绿、主色留给状态和主操作，这里没有。 */
-export type Hue = 'blue' | 'ochre' | 'plum' | 'teal' | 'violet' | 'olive' | 'indigo' | 'rose'
+export type Hue = 'blue' | 'ochre' | 'plum' | 'teal' | 'olive' | 'indigo' | 'rose'
 
 /** hue 不写就是中性灰 */
 interface KindInfo {
@@ -44,7 +43,6 @@ const kinds = {
   // 定义
   process: { icon: Activity, hue: 'olive' },
   group: { icon: Filter, hue: 'plum' },
-  model: { icon: Shapes, hue: 'violet' },
   service: { icon: Package, hue: 'ochre' },
   link: { icon: Network, hue: 'indigo' },
   other: { icon: CircleDashed },
@@ -56,5 +54,3 @@ export const kindOf = (kind: Kind): KindInfo & { label: string } => ({
   ...kinds[kind],
   label: msg.kinds[kind],
 })
-
-export const isKind = (v: string | undefined): v is Kind => !!v && Object.hasOwn(kinds, v)

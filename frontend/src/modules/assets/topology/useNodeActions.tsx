@@ -1,7 +1,7 @@
 // 业务节点的操作：左栏的菜单、右栏的标题和下级表用同一份。
 import { type ReactNode, useState } from 'react'
 import { msg } from '@/i18n'
-import { type ActionDef, ConfirmProvider, useConfirm } from '@/kit'
+import { type ActionDef, useConfirm } from '@/kit'
 import { usePermissions } from '@/lib/auth'
 import { useAction } from '@/lib/query/action'
 import { assetKeys, deleteTopologyNode, type TopologyNode } from '../api'
@@ -42,6 +42,8 @@ export function useNodeActions(state: TreeState): NodeActions {
     },
   })
   const close = () => setTask(undefined)
+  // 权限被收回时，开着的表单一起撤掉
+  if (task && !canWrite) close()
 
   return {
     canWrite,
@@ -76,22 +78,19 @@ export function useNodeActions(state: TreeState): NodeActions {
             },
           ]
         : [],
-    // 权限被收回时，开着的表单一起撤掉
-    dialog: canWrite && task && (
-      <ConfirmProvider>
-        {task.type === 'hosts' ? (
-          <AddHosts env={env} node={task.node} onClose={close} />
-        ) : (
-          <NodeEditor
-            env={env}
-            rows={topology.data ?? []}
-            record={task.type === 'edit' ? task.node : undefined}
-            parent={task.type === 'add' ? task.parent : undefined}
-            onSaved={task.type === 'add' ? select : undefined}
-            onClose={close}
-          />
-        )}
-      </ConfirmProvider>
-    ),
+    dialog:
+      task &&
+      (task.type === 'hosts' ? (
+        <AddHosts env={env} node={task.node} onClose={close} />
+      ) : (
+        <NodeEditor
+          env={env}
+          rows={topology.data ?? []}
+          record={task.type === 'edit' ? task.node : undefined}
+          parent={task.type === 'add' ? task.parent : undefined}
+          onSaved={task.type === 'add' ? select : undefined}
+          onClose={close}
+        />
+      )),
   }
 }

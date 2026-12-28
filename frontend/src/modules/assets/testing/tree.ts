@@ -1,6 +1,6 @@
-// 业务拓扑测试共用的一小棵树、基础数据和主机
+// 资产页面测试共用的一小棵树、基础数据和主机
 import { list, mountEnv } from '@/testing/env'
-import type { MasterDataItem } from '@/api/schema'
+import { hostOf, nodeOf, placeOf } from '@/testing/hosts'
 import { screen } from '@testing-library/react'
 import { Component } from '../routes'
 
@@ -8,37 +8,36 @@ export const READ = ['cmdb.asset:read', 'config.item:read']
 export const WRITE = [...READ, 'cmdb.asset:write']
 
 export const nodes = [
-  { id: 'p', name: 'Alpha业务', level: 'business', description: '核心', editable: true },
-  { id: 'c', name: '集群', parentId: 'p', level: 'cluster', editable: true },
-  { id: 'l', name: '模块', parentId: 'c', level: 'module', editable: true },
-  { id: 'b', name: 'Beta业务', level: 'business', editable: true },
+  { ...nodeOf('p', 'business', 'Alpha业务'), description: '核心' },
+  nodeOf('c', 'cluster', '集群', 'p'),
+  nodeOf('l', 'module', '模块', 'c'),
+  nodeOf('b', 'business', 'Beta业务'),
 ]
-const count = { description: '', hostCount: 0, ruleCount: 0, updatedAt: '', updatedBy: '' }
-export const master: MasterDataItem[] = [
-  { id: 't', name: '企业甲', level: 'enterprise', parentId: '', code: '', ...count },
-  { id: 'r', name: '区域甲', level: 'region', parentId: 't', code: 'NORTH', ...count },
-  { id: 'z', name: '内网', level: 'security_domain', parentId: 'r', code: '', ...count },
+export const master = [
+  placeOf('t', 'enterprise', '企业甲'),
+  placeOf('r', 'region', '区域甲', 't', { code: 'NORTH' }),
+  placeOf('z', 'security_domain', '内网', 'r'),
+  placeOf('r2', 'region', '区域乙', 't'),
+  placeOf('z2', 'security_domain', '外网', 'r2'),
 ]
-const host = (id: string, extra: object = {}) => ({
-  id,
-  hostName: `host-${id}`,
-  address: '192.0.2.1',
-  lifecycleStatus: 'active',
-  channelType: 'none',
-  revision: 1,
-  ...extra,
-})
 export const hosts = [
-  host('one', { topologyNodeId: 'l', topologyNodeName: '模块', regionId: 'r' }),
-  host('two', { topologyNodeId: 'l', topologyNodeName: '模块' }),
-  host('free'),
+  hostOf('one', { topologyNodeId: 'l', topologyNodeName: '模块', regionId: 'r' }),
+  hostOf('two', { topologyNodeId: 'l', topologyNodeName: '模块' }),
+  hostOf('free'),
 ]
 
-export const mountTree = (at: string, perms = READ, routes = {}) =>
+/** 打开资产管理的一个页面；at 是 assets/ 后面的地址。 */
+export const mountAssets = (
+  at: string,
+  perms = READ,
+  routes: object = {},
+  env: { class?: string; name?: string } = {},
+) =>
   mountEnv({
     page: Component,
     at: `assets/${at}`,
     perms,
+    env,
     routes: {
       '/cmdb/topology': list(nodes),
       '/master-data': list(master),

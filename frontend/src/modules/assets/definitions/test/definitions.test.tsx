@@ -2,28 +2,14 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { msg } from '@/i18n'
-import { list, mountEnv, refuse } from '@/testing/env'
-import { expectFieldFocus, fieldEl } from '@/testing/field'
-import { hosts, master, nodes } from '../../testing/tree'
-import { Component } from '../../routes'
+import { list, refuse } from '@/testing/env'
+import { fieldEl } from '@/testing/field'
+import { mountAssets, READ } from '../../testing/tree'
 
 const G = msg.assets.groups
 const P = msg.assets.processes
 const M = msg.assets.models
-const READ = ['cmdb.asset:read', 'config.item:read']
 
-const mount = (at: string, perms: string[], routes = {}) =>
-  mountEnv({
-    page: Component,
-    at: `assets/${at}`,
-    perms,
-    routes: {
-      '/hosts': list(hosts),
-      '/cmdb/topology': list(nodes),
-      '/master-data': list(master),
-      ...routes,
-    },
-  })
 const type = (name: string, value: string) =>
   fireEvent.change(fieldEl(name)!, { target: { value } })
 const dialog = async (name: string) => within(await screen.findByRole('dialog', { name }))
@@ -35,7 +21,8 @@ const choose = async (box: HTMLElement, option: string) => {
 }
 
 describe('动态分组', () => {
-  const WRITE = [...READ, 'cmdb.model:write']
+  const WRITE = [...READ, 'cmdb.group:write']
+  const saved = { updatedAt: '2026-10-01T08:00:00Z', updatedBy: 'u1' }
   const group = {
     id: 'g1',
     name: '核心库',
@@ -44,10 +31,11 @@ describe('动态分组', () => {
       { field: 'topologyNode', op: 'equals', value: 'l' },
       { field: 'label', op: 'notEquals', key: 'env', value: 'dev' },
     ],
-    matchedHostIds: ['one', 'two'],
+    hostIds: ['one', 'two'],
+    ...saved,
   }
   const at = (perms: string[], routes = {}) =>
-    mount('groups', perms, { '/cmdb/dynamic-groups': list([group]), ...routes })
+    mountAssets('groups', perms, { '/cmdb/dynamic-groups': list([group]), ...routes })
 
   it('条件写成一句话，节点写名称不写编号；点名称看命中的主机', async () => {
     at(READ)
@@ -66,12 +54,12 @@ describe('动态分组', () => {
 
   it('填条件时随时看到会圈定哪些主机；条件没填完不查也不能保存', async () => {
     const { writes } = at(WRITE, {
-      'POST /cmdb/dynamic-groups/preview': { hostIds: ['free'], total: 1 },
+      'POST /cmdb/dynamic-groups/preview': { hostIds: ['free'] },
       'POST /cmdb/dynamic-groups': group,
     })
     await row('核心库')
     fireEvent.click(screen.getByRole('button', { name: G.add }))
-    const form = await dialog(G.addTitle)
+    const form = await dialog(G.add)
     expect(form.getByText(G.previewWait)).toBeTruthy()
     fireEvent.click(form.getByRole('button', { name: msg.common.save }))
     expect(await form.findByText(G.required)).toBeTruthy()
@@ -80,7 +68,7 @@ describe('动态分组', () => {
     type('name', ' 新分组 ')
     fireEvent.change(form.getByRole('textbox', { name: G.pattern }), { target: { value: 'free' } })
     expect(await form.findByText('host-free')).toBeTruthy()
-    expect(form.getByText(G.previewCount(1))).toBeTruthy()
+    expect(form.getByText(G.matched(1))).toBeTruthy()
     fireEvent.click(form.getByRole('button', { name: msg.common.save }))
     await closed()
     const conditions = [{ field: 'hostName', op: 'contains', value: 'free' }]
@@ -95,8 +83,8 @@ describe('动态分组', () => {
   })
 
   it('换字段以后原来的值清掉，有固定取值的从列表里选', async () => {
-    at(WRITE, { 'POST /cmdb/dynamic-groups/preview': { hostIds: [], total: 0 } })
-    fireEvent.click((await row('核心库')).getByRole('button', { name: G.edit }))
+    at(WRITE, { 'POST /cmdb/dynamic-groups/preview': { hostIds: [] } })
+    fireEvent.click((await row('核心库')).getByRole('button', { name: msg.common.edit }))
     const form = await dialog(G.editTitle)
     const first = within(
       form.getByText(G.rowTitle(1)).closest('section,div[data-group],div')!
@@ -113,9 +101,9 @@ describe('动态分组', () => {
     const why = '部署规划“联调”还在用这个分组'
     at(WRITE, { 'DELETE /cmdb/dynamic-groups/g1': () => refuse(409, why) })
     fireEvent.click((await row('核心库')).getByRole('button', { name: /更多/ }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: G.remove }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: msg.common.delete }))
     const ask = await dialog(G.removeTitle('核心库'))
-    fireEvent.click(ask.getByRole('button', { name: G.remove }))
+    fireEvent.click(ask.getByRole('button', { name: msg.common.delete }))
     expect(await ask.findByText(why)).toBeTruthy()
   })
 })
@@ -140,7 +128,7 @@ describe('进程管理', () => {
     { id: 'p2', name: '调度', processName: 'java', port: 0, workDir: '', hosts: [] },
   ]
   const at = (perms: string[], routes = {}, query = '') =>
-    mount(`processes${query}`, perms, { '/cmdb/processes': list(processes), ...routes })
+    mountAssets(`processes${query}`, perms, { '/cmdb/processes': list(processes), ...routes })
 
   it('写明几台在运行、几台没找到；按运行情况筛选', async () => {
     const { go } = at(READ)
@@ -159,7 +147,7 @@ describe('进程管理', () => {
 
   it('编辑时按主机编号提交；端口超范围不提交，填的内容不改', async () => {
     const { writes } = at(WRITE, { 'PUT /cmdb/processes/p1': processes[0] })
-    fireEvent.click((await row('网关')).getByRole('button', { name: P.edit }))
+    fireEvent.click((await row('网关')).getByRole('button', { name: msg.common.edit }))
     const form = await dialog(P.editTitle)
     expect(await form.findByText('host-one')).toBeTruthy()
     type('port', '70000')
@@ -181,7 +169,7 @@ describe('进程管理', () => {
 
   it('收回权限时开着的表单一起撤掉', async () => {
     const { grant } = at(WRITE)
-    fireEvent.click((await row('网关')).getByRole('button', { name: P.edit }))
+    fireEvent.click((await row('网关')).getByRole('button', { name: msg.common.edit }))
     await dialog(P.editTitle)
     grant(READ)
     await closed()
@@ -190,29 +178,28 @@ describe('进程管理', () => {
 })
 
 describe('资产模型', () => {
-  const WRITE = [...READ, 'cmdb.model:write']
+  const model = (code: string, name: string, extra = {}) => ({
+    code,
+    name,
+    description: `${name}的说明`,
+    fields: [{ key: 'name', name: '名称', description: '' }],
+    relations: [],
+    count: 1,
+    ...extra,
+  })
   const models = [
-    {
-      id: 'm_host',
-      code: 'm_host',
-      name: '主机',
-      groupName: '资源',
-      builtin: true,
-      instances: 3,
+    model('host', '主机', {
+      count: 3,
       fields: [{ key: 'hostName', name: '主机名', description: '执行时按它寻址' }],
-      relations: [{ model: 'm_module', name: '归属于' }],
-    },
-    { id: 'm_module', code: 'm_module', name: '模块', groupName: '业务', builtin: true },
-    { id: 'x1', code: 'switch', name: '交换机', groupName: '资源', builtin: false },
+      relations: [{ model: 'module', name: '归属于' }],
+    }),
+    model('module', '模块'),
   ]
-  const at = (perms: string[], routes = {}) =>
-    mount('models', perms, { '/cmdb/models': list(models), ...routes })
 
-  it('内置模型看得到字段、关系和实例在哪，没有编辑', async () => {
-    at(WRITE)
+  it('看得到字段、关系和数量，点数量去对应的页面；没有新建和编辑', async () => {
+    mountAssets('models', [...READ, 'cmdb.asset:write'], { '/cmdb/models': list(models) })
     const r = await row('主机')
-    expect(r.getByText(M.builtin)).toBeTruthy()
-    expect(r.queryByRole('button', { name: M.edit })).toBeNull()
+    expect(screen.queryByRole('columnheader', { name: G.cols.actions })).toBeNull()
     fireEvent.click(r.getByRole('button', { name: '主机' }))
     const drawer = await dialog('主机')
     expect(drawer.getByText('执行时按它寻址')).toBeTruthy()
@@ -221,37 +208,5 @@ describe('资产模型', () => {
     )
     fireEvent.click(drawer.getByRole('button', { name: '模块' }))
     expect(await dialog('模块')).toBeTruthy()
-  })
-
-  it('新建：编码写法在页面上先核对，服务端说编码重复时对到字段', async () => {
-    const why = '编码已经被别的模型用了'
-    const { writes } = at(WRITE, {
-      'POST /cmdb/models': () => refuse(422, '不能保存', { code: why }),
-    })
-    await row('交换机')
-    fireEvent.click(screen.getByRole('button', { name: M.add }))
-    const form = await dialog(M.addTitle)
-    type('name', '路由器')
-    type('code', '1-router')
-    fireEvent.click(form.getByRole('button', { name: msg.common.save }))
-    expect(await form.findByText(M.invalidCode)).toBeTruthy()
-    expect(writes()).toEqual([])
-    type('code', 'switch')
-    fireEvent.click(form.getByRole('button', { name: msg.common.save }))
-    expect(await form.findByText(why)).toBeTruthy()
-    await expectFieldFocus('code')
-    expect(writes()[0]!.body).toEqual({
-      name: '路由器',
-      code: 'switch',
-      groupName: '',
-      description: '',
-    })
-  })
-
-  it('只读成员没有新建和操作列', async () => {
-    at(READ)
-    await row('交换机')
-    expect(screen.queryByRole('button', { name: M.add })).toBeNull()
-    expect(screen.queryByRole('columnheader', { name: M.cols.actions })).toBeNull()
   })
 })

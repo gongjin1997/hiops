@@ -15,8 +15,6 @@ export const assets = {
     targetSummary: (n: number, online: number) =>
       online === n ? `共 ${n} 台，hiops-agent 都在线` : `共 ${n} 台，${online} 台 hiops-agent 在线`,
     moreHosts: (n: number) => `还有 ${n} 台`,
-    agentOnline: 'hiops-agent 在线（2 分钟内有心跳）',
-    agentOffline: 'hiops-agent 离线',
     paste: '粘贴 IP 列表',
     pastePlaceholder: '每行一个 IP 或主机名，也可以用逗号、空格分隔',
     pasteApply: '按列表选中',
@@ -79,13 +77,12 @@ export const assets = {
     noMatch: '未找到匹配的主机',
     unit: '台',
     group: '分组',
-    groupBy: { module: '按模块', region: '按区域', zone: '按安全域', access: '按接入状态' },
+    groupBy: { node: '按业务节点', region: '按区域', zone: '按安全域', access: '按接入状态' },
     badFirst: '异常优先',
     onlyBad: '只看异常',
     hexBad: '失联',
     hexWarn: '告警',
     hexAria: '主机节点状态蜂窝图',
-    noGroup: '未分组',
     sheet: '主机资产',
 
     // 一台写主机名，多台写台数

@@ -13,6 +13,7 @@ import { Component } from '../../routes'
 import { validFile } from '../repository'
 import { rejection } from '../useRepository'
 import L from '../messages.json'
+import { online } from '@/testing/hosts'
 
 const rights = ['ops.record:read', 'ops.dispatch:execute']
 const prefix = '/api/v1/environments/main/ops/file-dispatch'
@@ -71,7 +72,7 @@ function mount(
     calls.push({ url, init })
     if (url.pathname.endsWith('/hosts'))
       return Response.json({
-        items: [{ id: 'h', hostName: 'node-demo', channelType: 'agent', goNodeOnline: true }],
+        items: [online('h', { hostName: 'node-demo' })],
       })
     if (url.pathname === catalog) return get(url.searchParams)
     if (url.pathname === endpoint) return send()

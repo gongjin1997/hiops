@@ -2,9 +2,12 @@ import { render, screen } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
 import type { ServiceBinding } from '../api'
-import { BindingHosts, groupHint } from '../sections/BindingHosts'
+import { BindingHosts, GroupHint } from '../sections/BindingHosts'
+import { list, mountEnv } from '@/testing/env'
+import { hostOf } from '@/testing/hosts'
 
 const H = msg.delivery.sitePlan.bindingHosts
+const hosts = ['a', 'b', 'c'].map((id) => hostOf(id))
 const show = (binding?: Partial<ServiceBinding>) =>
   render(
     <BindingHosts
@@ -32,8 +35,31 @@ it('主机和分组一起列；分组被删掉时标成错误', () => {
   expect(screen.getByText(H.missing)).toBeTruthy()
 })
 
-it('选分组时说明现在命中哪几台', () => {
-  expect(groupHint(undefined)).toBe(H.help)
-  expect(groupHint([])).toBe(H.none)
-  expect(groupHint(['a', 'b'])).toBe(H.now(2, 'a、b'))
+it('选分组时说明现在命中哪几台', async () => {
+  const group = (...hostIds: string[]) => ({
+    id: 'g',
+    name: '核心库',
+    description: '',
+    conditions: [],
+    hostIds,
+    updatedAt: '',
+    updatedBy: '',
+  })
+  const Page = () => (
+    <>
+      <p>
+        <GroupHint env="lab" group={undefined} />
+      </p>
+      <p>
+        <GroupHint env="lab" group={group()} />
+      </p>
+      <p>
+        <GroupHint env="lab" group={group('a', 'b')} />
+      </p>
+    </>
+  )
+  mountEnv({ page: Page, at: 'delivery', perms: [], routes: { '/hosts': list(hosts) } })
+  expect(await screen.findByText(H.now(2, 'host-a、host-b'))).toBeTruthy()
+  expect(screen.getByText(H.none)).toBeTruthy()
+  expect(screen.getByText(H.help)).toBeTruthy()
 })
