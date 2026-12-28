@@ -197,14 +197,14 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndReplayPostgres(t *testing.T) {
 		{"dispatch-wrong-type-policy", dispatchURL, `{"hosts":["h1"],"path":"/tmp/a","policy":{"retryCount":"` + secretRaw + `"}}`, []string{"policy.retryCount"}},
 
 		// --- commands ---
-		{"commands-missing-both", commandsURL, `{"name":"` + secretName + `","scriptName":"` + secretScript + `","executeUser":"` + secretUser + `"}`, []string{"hosts", "scriptDigest"}},
-		{"commands-empty-hosts", commandsURL, `{"hosts":[],"scriptDigest":"` + secretDigest + `","scriptName":"` + secretScript + `"}`, []string{"hosts"}},
+		{"commands-missing-both", commandsURL, `{"name":"` + secretName + `","scriptName":"` + secretScript + `","executeUser":"` + secretUser + `"}`, []string{"hosts", "scriptId", "scriptDigest", "scriptType"}},
+		{"commands-empty-hosts", commandsURL, `{"hosts":[],"scriptDigest":"` + secretDigest + `","scriptName":"` + secretScript + `"}`, []string{"hosts", "scriptId", "scriptType"}},
 		{"commands-null-hosts", commandsURL, `{"hosts":null,"scriptDigest":"` + secretDigest + `"}`, []string{"hosts"}},
-		{"commands-all-blank-hosts", commandsURL, `{"hosts":["   ","\t"],"scriptDigest":"` + secretDigest + `"}`, []string{"hosts"}},
-		{"commands-mixed-blank-hosts", commandsURL, `{"hosts":["sample-host-1","  "],"scriptDigest":"` + secretDigest + `"}`, []string{"hosts"}},
-		{"commands-missing-digest", commandsURL, `{"hosts":["sample-host-1"],"scriptName":"` + secretScript + `","executeUser":"` + secretUser + `"}`, []string{"scriptDigest"}},
-		{"commands-blank-digest", commandsURL, `{"hosts":["sample-host-1"],"scriptDigest":"  \t\n ","scriptName":"` + secretScript + `"}`, []string{"scriptDigest"}},
-		{"commands-blank-both", commandsURL, `{"hosts":["   "],"scriptDigest":"   ","name":"` + secretName + `","scriptName":"` + secretScript + `","executeUser":"` + secretUser + `"}`, []string{"hosts", "scriptDigest"}},
+		{"commands-all-blank-hosts", commandsURL, `{"hosts":["   ","\t"],"scriptDigest":"` + secretDigest + `"}`, []string{"hosts", "scriptId", "scriptName", "scriptType"}},
+		{"commands-mixed-blank-hosts", commandsURL, `{"hosts":["sample-host-1","  "],"scriptDigest":"` + secretDigest + `"}`, []string{"hosts", "scriptId", "scriptName", "scriptType"}},
+		{"commands-missing-digest", commandsURL, `{"hosts":["sample-host-1"],"scriptName":"` + secretScript + `","executeUser":"` + secretUser + `"}`, []string{"scriptId", "scriptDigest", "scriptType"}},
+		{"commands-blank-digest", commandsURL, `{"hosts":["sample-host-1"],"scriptDigest":"  \t\n ","scriptName":"` + secretScript + `"}`, []string{"scriptId", "scriptDigest", "scriptType"}},
+		{"commands-blank-both", commandsURL, `{"hosts":["   "],"scriptDigest":"   ","name":"` + secretName + `","scriptName":"` + secretScript + `","executeUser":"` + secretUser + `"}`, []string{"hosts", "scriptId", "scriptDigest", "scriptType"}},
 		{"commands-malformed-json", commandsURL, `{bad-json-` + secretRaw, []string{"body"}},
 		{"commands-empty-body", commandsURL, ``, []string{"body"}},
 		{"commands-null-body", commandsURL, `null`, []string{"body"}},
@@ -241,7 +241,7 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndReplayPostgres(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		code, body := doRawOpsPost(t, h, tc.url, tc.rawBody, admin, nil)
+		code, body := doRawOpsPost(t, h, tc.url, tc.rawBody, admin, map[string]string{httpx.IdempotencyKeyHeader: tc.name})
 		assertG05Validation(t, tc.name, code, body, tc.wantFields,
 			secretContent, secretUser, secretGroup, secretName, secretDigest, secretScript, secretRaw,
 		)
@@ -266,22 +266,22 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndReplayPostgres(t *testing.T) {
 	code, body := doRawOpsPost(t, h, "/api/v1/environments/"+prodEnv.ID+"/ops/file-dispatch", `{"hosts":[],"path":""}`, admin, nil)
 	assertG05Validation(t, "prod-dispatch-missing-fields", code, body, []string{"hosts", "path"})
 
-	code, body = doRawOpsPost(t, h, "/api/v1/environments/"+prodEnv.ID+"/ops/commands", `{"hosts":[],"scriptDigest":""}`, admin, nil)
-	assertG05Validation(t, "prod-commands-missing-fields", code, body, []string{"hosts", "scriptDigest"})
+	code, body = doRawOpsPost(t, h, "/api/v1/environments/"+prodEnv.ID+"/ops/commands", `{"hosts":[],"scriptDigest":""}`, admin, map[string]string{httpx.IdempotencyKeyHeader: "prod-invalid"})
+	assertG05Validation(t, "prod-commands-missing-fields", code, body, []string{"hosts", "scriptId", "scriptDigest", "scriptName", "scriptType"})
+	prod := plainCommand(t, srv, prodEnv.ID)
+	prod.Hosts = []string{"sample-prod-host"}
 
 	for _, ep := range []struct {
 		label string
 		url   string
-		body  map[string]any
+		body  any
 	}{
 		{"prod-dispatch-need-confirm", "/api/v1/environments/" + prodEnv.ID + "/ops/file-dispatch", map[string]any{
 			"hosts": []string{"sample-prod-host"}, "path": "/opt/sample/prod.conf",
 		}},
-		{"prod-commands-need-confirm", "/api/v1/environments/" + prodEnv.ID + "/ops/commands", map[string]any{
-			"hosts": []string{"sample-prod-host"}, "scriptDigest": strings.Repeat("a", 64), "scriptName": "prod-check",
-		}},
+		{"prod-commands-need-confirm", "/api/v1/environments/" + prodEnv.ID + "/ops/commands", prod},
 	} {
-		raw := doOpsJSON(t, h, http.MethodPost, ep.url, ep.body, admin, nil, http.StatusUnprocessableEntity, nil)
+		raw := doOpsJSON(t, h, http.MethodPost, ep.url, ep.body, admin, map[string]string{httpx.IdempotencyKeyHeader: ep.label}, http.StatusUnprocessableEntity, nil)
 		var env g05ErrorEnvelope
 		if err := json.Unmarshal(raw, &env); err != nil {
 			t.Fatalf("%s decode: %v", ep.label, err)
@@ -295,18 +295,18 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndReplayPostgres(t *testing.T) {
 	}
 
 	// 4. Valid submissions and Idempotency-Key replay across all 3 endpoints.
+	command := plainCommand(t, srv, "main")
+	command.Hosts = []string{"sample-local-host-1"}
 	for _, tc := range []struct {
 		label   string
 		url     string
 		idemKey string
-		body    map[string]any
-		stepKey string
+		body    any
 	}{
 		{
 			label:   "dispatch-valid-idem",
 			url:     dispatchURL,
 			idemKey: "g05-dispatch-idem-1",
-			stepKey: "file-dispatch",
 			body: map[string]any{
 				"name":        "G05文件分发",
 				"hosts":       []string{"sample-local-host-1"},
@@ -321,22 +321,12 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndReplayPostgres(t *testing.T) {
 			label:   "commands-valid-idem",
 			url:     commandsURL,
 			idemKey: "g05-commands-idem-1",
-			stepKey: "command-exec",
-			body: map[string]any{
-				"name":         "G05命令执行",
-				"hosts":        []string{"sample-local-host-1"},
-				"scriptName":   "g05-echo",
-				"scriptDigest": strings.Repeat("b", 64),
-				"scriptType":   "shell",
-				"executeUser":  "ops-default",
-				"timeout":      60,
-			},
+			body:    command,
 		},
 		{
 			label:   "collect-idem",
 			url:     collectURL,
 			idemKey: "g05-collect-idem-1",
-			stepKey: "file-collect",
 			body: map[string]any{
 				"name":  "G05文件收集",
 				"hosts": []string{"sample-local-host-1"},
@@ -377,12 +367,8 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndReplayPostgres(t *testing.T) {
 		"path":               "/opt/sample/prod.conf",
 		"confirmEnvironment": "G05验证生产环境",
 	}, admin, nil, http.StatusAccepted, nil)
-	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/"+prodEnv.ID+"/ops/commands", map[string]any{
-		"hosts":              []string{"sample-prod-host"},
-		"scriptDigest":       strings.Repeat("c", 64),
-		"scriptName":         "prod-check",
-		"confirmEnvironment": "G05验证生产环境",
-	}, admin, nil, http.StatusAccepted, nil)
+	prod.ConfirmEnvironment = "G05验证生产环境"
+	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/"+prodEnv.ID+"/ops/commands", prod, admin, map[string]string{httpx.IdempotencyKeyHeader: "prod-confirmed"}, http.StatusAccepted, nil)
 
 	t.Logf("%d invalid job submissions identified the field without recording an execution or reflecting private input. Production confirmation and replay verified.", len(cases))
 }
@@ -452,7 +438,7 @@ func TestSubmissionContracts(t *testing.T) {
 		t.Error("ActionRequest.forceReinstallServices must contain service names")
 	}
 	if len(props("ExecutionCreateStep")) != 6 ||
-		len(props("ExecutionCreateStepPolicy")) != 9 || len(props("OpsCommandRequest")) != 9 ||
+		len(props("ExecutionCreateStepPolicy")) != 9 || len(props("OpsCommandRequest")) != 11 ||
 		props("OpsCommandRequest")["policy"].(map[string]any)["$ref"] != "#/components/schemas/OpsStepPolicy" {
 		t.Fatal("request contract")
 	}
@@ -489,7 +475,7 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 	}})
 	ex := execution.NewService(execution.Options{DB: db, Registry: registry, Routes: routes, ProjectAuth: iam.Project})
 	ex.RegisterRoutes(mux)
-	jobsapi.NewService(jobsapi.Options{ControlDB: db, Routes: routes, ExecutionService: ex, ProjectAuth: iam.Project, CredentialKey: key}).RegisterRoutes(mux)
+	jobsapi.NewService(jobsapi.Options{ControlDB: db, OpenEnvDB: srv.OpenEnvironmentDB, Routes: routes, ExecutionService: ex, ProjectAuth: iam.Project, CredentialKey: key}).RegisterRoutes(mux)
 	workflow.NewService(workflow.Options{DB: db, Routes: routes, ProjectAuth: iam.Project}).RegisterRoutes(mux)
 	h := audit.RequestContextMiddleware(mux)
 	const base = "/api/v1/environments/main/"
@@ -529,7 +515,7 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 	call("username", account, `{"name":"lab"}`, "", admin, 422, "username")
 	call("unknown", account, `{"name":"lab","username":"runner","secret":"PRIVATE_FORM_SENTINEL"}`, "", admin, 422, "body")
 	call("wrongType", account, `{"name":123,"username":"runner"}`, "", admin, 422, "name")
-	call("command", command, "{}", "", admin, 422, "hosts", "scriptDigest")
+	call("command", command, "{}", "empty-command", admin, 422, "hosts", "scriptId", "scriptDigest", "scriptName", "scriptType")
 	call("dispatch", "ops/file-dispatch", "{}", "", admin, 422, "hosts", "path")
 	call("project", "delivery/projects", "{}", "", admin, 422, "name", "scenario")
 	call("signoff", "delivery/projects/p/acceptance-report/signoff", "{}", "", admin, 422, "signedBy")
@@ -548,13 +534,20 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 	if err = db.QueryRow("SELECT count(*) FROM ops_execution_accounts").Scan(&count); err != nil || count != 0 || before != snapshotOpsDB(t, ctx, db) || dispatch.Load() != 0 {
 		t.Fatal("rejection wrote data")
 	}
+	req := plainCommand(t, srv, "main")
+	req.Hosts = []string{"lab-host"}
+	req.Policy.RetryCount = 1
+	body, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		label, path, body string
 		want              int
 	}{
 		{"accountOK", account, `{"name":"lab","username":"runner"}`, 201},
 		{"executionOK", run, `{"envId":"other","actor":"spoof","actorType":"spoof","kind":"template","steps":[{"stepKey":"x","executorType":"startStep"}]}`, 202},
-		{"commandOK", command, `{"hosts":["lab-host"],"scriptDigest":"fixture","policy":{"retryCount":1}}`, 202},
+		{"commandOK", command, string(body), 202},
 	} {
 		first := call(tc.label, tc.path, tc.body, "idem-"+tc.label, admin, tc.want)
 		again := call(tc.label+"Again", tc.path, tc.body, "idem-"+tc.label, admin, tc.want)
@@ -565,6 +558,14 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 			var v execution.Run
 			if json.Unmarshal(first, &v) != nil || v.ID == "" || v.EnvID != "main" || v.Actor != "initial-admin" || v.ActorType != "user" {
 				t.Fatal("actor")
+			}
+			if tc.path == command {
+				if dispatch.Load() != 0 || v.Status != execution.StatusPending {
+					t.Fatal("command dispatched before worker advance")
+				}
+				if _, err := ex.AdvanceRun(t.Context(), v.ID); err != nil {
+					t.Fatal(err)
+				}
 			}
 		} else {
 			var a jobsapi.ExecutionAccountView

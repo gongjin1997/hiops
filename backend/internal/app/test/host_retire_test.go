@@ -7,6 +7,7 @@ import (
 
 	"hiops/internal/cmdb/host"
 	"hiops/internal/exec"
+	"hiops/internal/ops"
 )
 
 // 主机上还有没跑完的发布、节点操作或作业时不能退役；退役以后发布、命令、执行都不再接受它。
@@ -54,15 +55,11 @@ func TestRetiredHostTakesNoWorkPostgres(t *testing.T) {
 	if !strings.Contains(refused, "node-1（已退服）") {
 		t.Fatalf("发布没有说明主机已退役：%s", refused)
 	}
-	var run struct {
-		Status string
-		Steps  []struct {
-			Targets []struct{ TargetKey, ErrorMessage string }
-		}
-	}
-	identityRequest(t, h, "POST", env+"/ops/commands", map[string]any{"name": "c", "hosts": []string{"app-01"}, "scriptName": "hostname", "scriptDigest": releaseHash([]byte("hostname")), "scriptType": "shell", "timeout": 300}, admin, 202, &run)
-	if run.Status != "failed" || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 || !strings.Contains(run.Steps[0].Targets[0].ErrorMessage, "退役") {
-		t.Fatalf("命令没有拒绝已退役主机：%+v", run)
+	script := ops.ScriptRecord{ID: "registered", Name: "hostname", Type: "shell", Digest: releaseHash([]byte("hostname"))}
+	exec1(`INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,created_by,created_date) VALUES ($1,'main',$2,'shell','hostname',$3,'approved','initial-admin',now())`, script.ID, script.Name, script.Digest)
+	run, why := runRegisteredScript(t, s, h, admin, script, "app-01", nil)
+	if run.Status != "failed" || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 || !strings.Contains(why, "退役") {
+		t.Fatalf("命令没有拒绝已退役主机：%s, %+v", why, run)
 	}
 	for name, address := range map[string]string{"app-01": "10.88.1.10", "old-01": "10.88.3.30"} {
 		tx, err := envDB.BeginTx(t.Context(), nil)

@@ -16,11 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/ops/jobsapi"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -32,8 +34,7 @@ import (
 //  3. ReplanProject (POST .../actions/replan) after partial success + failure preserves succeeded items as
 //     history, discards failed/pending items, regenerates remaining items from live site plan, unfreezes
 //     the plan back to "planned", and records audit delivery.plan.replan.
-//  4. Tampering with the Agent's local signed script registry digest causes the real hiops-agent to REJECT
-//     execution (Agent-side signature/digest integrity check remains intact).
+//  4. A registration changed after admission cannot be dispatched.
 func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 2)
@@ -214,18 +215,15 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 		t.Fatalf("Z5: expected 1.1.0 upgrade with changed script digest to succeed, got %s summary=%+v", settledUpg.Status, settledUpg.Summary)
 	}
 
-	// 4. Tamper with Agent local signed script cache (script-registry.signed.json) AND ops_scripts content
-	// without updating sha256 -> verify real Agent refuses execution on digest/signature tamper!
-	var cfgDigest string
-	for _, sc := range v110.Scripts {
-		if sc.Service == "cfg-core" {
-			cfgDigest = strings.ToLower(sc.SHA256)
-			break
-		}
-	}
-	if cfgDigest == "" {
-		t.Fatal("missing cfg-core script digest in v110")
-	}
+	// 4. The selected registration is verified at admission and again on dispatch.
+	// Product deployments can declare connection credentials. Use an ordinary
+	// registered operation for the text-only command contract.
+	sc := version.ScriptEntry{Name: "z5-standalone", Type: "shell", Content: "#!/bin/sh\necho z5-standalone\n"}
+	cfgDigest := agentproto.ScriptContentDigest(sc.Content)
+	user := sampleproduct.CurrentOSUser(t)
+	ids := h.RegisterApproveAndSyncScripts([]version.ScriptEntry{sc}, user)
+	req := jobsapi.OpsCommandRequest{Name: "z5-registration-change", Hosts: []string{h.Agents[0].Name}, ScriptID: ids[sc.Name], ScriptName: sc.Name, ScriptType: sc.Type, ExecuteUser: user, ScriptDigest: cfgDigest}
+	ack := h.SubmitCommand("z5-check", req)
 	cachePath := filepath.Join(h.Agents[0].RootDir, "script-registry.signed.json")
 	rawCache, rerr := os.ReadFile(cachePath)
 	if rerr != nil || !strings.Contains(string(rawCache), cfgDigest) {
@@ -245,37 +243,13 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 	}
 	time.Sleep(300 * time.Millisecond)
 
-	var cmdOut map[string]any
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/commands", map[string]any{
-		"name":         "z5-tampered-script-check",
-		"hosts":        []string{h.Agents[0].Name},
-		"scriptDigest": cfgDigest,
-		"scriptType":   "shell",
-	}, http.StatusAccepted, &cmdOut)
-	runID, _ := cmdOut["runId"].(string)
-	if runID == "" {
-		runID, _ = cmdOut["id"].(string)
+	if done := h.WaitJob(ack.ID); done.Status != execution.StatusFailed {
+		t.Fatalf("stale registration dispatched: status=%s", done.Status)
 	}
-	if runID == "" {
-		t.Fatalf("expected runId from ops/commands, got %+v", cmdOut)
-	}
-	deadline := time.Now().Add(15 * time.Second)
-	var finalStatus, lastErr string
-	for time.Now().Before(deadline) {
-		_, _ = h.Server.ExecutionService().AdvanceRun(ctx, runID)
-		var runView struct {
-			Status string `json:"status"`
-			Error  string `json:"errorMessage"`
-		}
-		h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/executions/"+runID, nil, http.StatusOK, &runView)
-		finalStatus, lastErr = runView.Status, runView.Error
-		if finalStatus == "failed" || finalStatus == "succeeded" || finalStatus == "succeeded_with_warnings" {
-			break
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
-	if finalStatus != "failed" {
-		t.Fatalf("Z5: expected real Agent to REJECT tampered script digest, got status=%s err=%q", finalStatus, lastErr)
+	resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/commands", req, map[string]string{httpx.IdempotencyKeyHeader: "z5-after-change"})
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("stale registration accepted: HTTP %d", resp.StatusCode)
 	}
 }
 

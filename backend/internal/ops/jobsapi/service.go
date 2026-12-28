@@ -26,9 +26,6 @@ import (
 )
 
 func init() {
-	openapi.RegisterFragment(openapi.Fragment{Name: "ops_command", Schemas: jobSchemas(OpsCommandRequest{}), Operations: map[string]openapi.OperationOverride{
-		"POST /environments/{environment}/ops/commands": {RequestSchema: "OpsCommandRequest", SuccessStatus: "202", ResponseSchema: "ExecutionRun"},
-	}})
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "ops_jobs_v1",
 		Schemas: map[string]any{
@@ -104,7 +101,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		httpx.RegisterAPI(m, s.Routes, spec, h)
 	}
 	s.directoryRoutes(reg)
-	s.commandParamsRoute(reg)
+	s.commandRoute(reg)
 	s.repositoryRoutes(reg)
 	base := "/environments/{environment}/ops"
 	if s.ExecutionService != nil && s.ExecutionService.Registry != nil {
@@ -113,7 +110,6 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/file-collect/{run}/targets/{target}/download", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "downloadOpsCollectedFile", Summary: "下载本人在当前环境收集且仍有效的目标文件"}, s.downloadCollection)
 
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-dispatch", Permission: perm.PermOpsDispatchExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "ops", OperationID: "dispatchOpsFile", Summary: "经统一执行内核向目标主机分发文件", Request: FileDispatchRequest{}}, s.handleFileDispatch)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/commands", Permission: perm.PermOpsCommandExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "ops", OperationID: "executeOpsCommand", Request: OpsCommandRequest{}, Summary: "经统一执行内核在目标主机执行已登记脚本命令"}, s.handleExecuteCommand)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-collect", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "ops", OperationID: "collectOpsFile", Summary: "发起目标主机文件反向收集作业", Request: FileCollectRequest{}}, s.handleFileCollect)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/accounts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "listOpsAccounts", Response: ExecutionAccountPage{}, Summary: "查询执行账号列表（凭据脱敏）"}, s.handleListAccounts)
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: base + "/accounts/candidates", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "listOpsAccountCandidates", Summary: "查询本环境执行账号候选列表", Response: AccountCandidateListResponse{}}, s.handleListAccountCandidates)
@@ -147,7 +143,7 @@ func validateOpsHosts(fe *httpx.FieldErrors, hosts []string) {
 	}
 }
 
-// Legacy command and inline file requests can name a local OS identity
+// Inline file requests can name a local OS identity
 // without an account record. Once managed here, a deleted username cannot
 // be used again unless another live record still authorizes that username.
 func checkLegacyAccount(w http.ResponseWriter, r *http.Request, tx *sql.Tx, username string) bool {
@@ -176,8 +172,7 @@ func checkLegacyAccount(w http.ResponseWriter, r *http.Request, tx *sql.Tx, user
 	return true
 }
 
-// Inline commands and file dispatch share admission, but unlike a source
-// job they can start synchronously once both the run and audit are durable.
+// Inline file dispatch starts only after durable admission and audit.
 type inlineJob struct {
 	step               execution.StepSpec
 	executeUser        string
@@ -258,50 +253,6 @@ func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
 		executeUser: req.ExecuteUser, confirmEnvironment: req.ConfirmEnvironment,
 		action: "ops.file_dispatch.create",
 		detail: map[string]any{"path": req.Path, "hosts": req.Hosts, "backup": req.Backup},
-	})
-}
-
-func (s *Service) handleExecuteCommand(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	var req OpsCommandRequest
-	if !decodeOpsJobRequest(w, r, &req) {
-		return
-	}
-	var fe httpx.FieldErrors
-	validateOpsHosts(&fe, req.Hosts)
-	if strings.TrimSpace(req.ScriptDigest) == "" {
-		fe.Add("scriptDigest", "请填写已登记脚本摘要")
-	}
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		name = "命令执行:" + req.ScriptName
-	}
-	inp, _ := json.Marshal(map[string]any{
-		"hosts":        req.Hosts,
-		"scriptName":   req.ScriptName,
-		"scriptDigest": req.ScriptDigest,
-		"scriptType":   req.ScriptType,
-		"executeUser":  req.ExecuteUser,
-		"timeout":      req.Timeout,
-	})
-	s.admitInlineJob(w, r, actor, inlineJob{
-		step: execution.StepSpec{
-			Key:          "command-exec",
-			Name:         name,
-			ExecutorType: "script",
-			Input:        inp,
-			Policy:       req.Policy.toExecutionPolicy(),
-		},
-		executeUser: req.ExecuteUser, confirmEnvironment: req.ConfirmEnvironment,
-		action: "ops.command.execute",
-		detail: map[string]any{"scriptName": req.ScriptName, "hosts": req.Hosts},
 	})
 }
 

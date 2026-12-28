@@ -87,6 +87,7 @@ export interface HostPickerProps {
   status?: 'error'
   /** 直接放进 Form.Item 时由它传入 */
   'aria-invalid'?: boolean
+  'aria-describedby'?: string
 }
 
 const VISIBLE_TAGS = 8
@@ -101,6 +102,7 @@ export function HostPicker({
   disabled,
   status,
   'aria-invalid': invalid,
+  'aria-describedby': describedBy,
 }: HostPickerProps) {
   const [open, setOpen] = useState(false)
   const { hosts, byKey } = useEnvHosts(env, true, valueKey)
@@ -126,6 +128,8 @@ export function HostPicker({
       {rest > 0 && <span className="text-muted-foreground">{T.moreCount(rest)}</span>}
       <Button
         variant={status === 'error' || invalid ? 'destructive-outline' : 'outline'}
+        aria-invalid={status === 'error' || invalid || undefined}
+        aria-describedby={describedBy}
         onClick={() => setOpen(true)}
         disabled={disabled}
       >

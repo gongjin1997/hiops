@@ -105,8 +105,8 @@ func (e configUpdateExecutor) apply(ctx context.Context, tx *sql.Tx, run Run, st
 	return appendEventTx(ctx, tx, run.ID, run.EnvID, step.ID, target.ID, "target."+state, state, msg, nil)
 }
 
-// StepCommandWithParams is set by the registered-command endpoint only.
-const StepCommandWithParams = "command-with-params"
+// StepOpsCommand is set by the registered-command endpoint only.
+const StepOpsCommand = "command-exec"
 
 // StepRepositoryFile identifies a verified repository transfer.
 const StepRepositoryFile = "file-from-repository"
@@ -116,7 +116,7 @@ const StepRepositoryFile = "file-from-repository"
 func (s Step) MarshalJSON() ([]byte, error) {
 	type wire Step
 	if hoststep.Fields(s.ExecutorType) != nil || s.ExecutorType == "updateConfig" || s.ExecutorType == APICallType ||
-		(s.ExecutorType == "script" && s.StepKey == StepCommandWithParams) ||
+		(s.ExecutorType == "script" && s.StepKey == StepOpsCommand) ||
 		(s.ExecutorType == "sendFile" && s.StepKey == StepRepositoryFile) {
 		s.Input = nil
 	}

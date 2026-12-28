@@ -553,8 +553,8 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 
 	// Seed an approved script with its current digest.
 	scriptDigest := releaseHash([]byte(scriptBody))
-	execSQL(`INSERT INTO ops_scripts(id,appid,script_name,script_desc,type,content,sha256,grade,script_status,created_by,created_date,approved_by,approved_at)
- VALUES($1,'main','统一重启脚本','测试','shell',$2,$3,'ordinary','approved','initial-admin',now(),'initial-admin',now())`, scriptID, scriptBody, scriptDigest)
+	execSQL(`INSERT INTO ops_scripts(id,appid,script_name,script_desc,type,execute_user,content,sha256,grade,script_status,created_by,created_date,approved_by,approved_at)
+ VALUES($1,'main','统一重启脚本','测试','shell','root',$2,$3,'ordinary','approved','initial-admin',now(),'initial-admin',now())`, scriptID, scriptBody, scriptDigest)
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests)
  VALUES($1,'main',$2,1,jsonb_build_array($3::text))`, agentNodeID, agentHost, scriptDigest)
 
@@ -776,8 +776,8 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	execSQL(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
  VALUES('p409-file','main','main','release','demo-config','1','demo.cfg',$1,5,'inline','inline://p409-file','Release','cfg=1')`, releaseHash([]byte("cfg=1")))
 	approvedDigest := releaseHash([]byte(approvedScript))
-	execSQL(`INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,created_by,created_date,approved_by,approved_at)
- VALUES('p409-script-1','main','p409-ok','shell',$1,$2,'approved','initial-admin',now(),'initial-admin',now())`, approvedScript, approvedDigest)
+	execSQL(`INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,script_status,created_by,created_date,approved_by,approved_at)
+ VALUES('p409-script-1','main','p409-ok','shell','root',$1,$2,'approved','initial-admin',now(),'initial-admin',now())`, approvedScript, approvedDigest)
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests)
  SELECT id, environment_id, name, 1, jsonb_build_array($1::text) FROM node_agents WHERE environment_id='main'`, approvedDigest)
 
@@ -815,13 +815,16 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}{
 		{"file-dispatch", map[string]any{"name": "p409-send", "path": "/opt/hiops/files/demo.cfg", "content": "cfg=1", "mode": 0644, "executeUser": "root"}},
 		{"file-collect", map[string]any{"name": "p409-collect", "path": "/opt/hiops/files/demo.log"}},
-		{"commands", map[string]any{"name": "p409-cmd", "scriptName": "p409-ok", "scriptDigest": approvedDigest, "scriptType": "shell", "timeout": 300, "executeUser": "root"}},
+		{"commands", map[string]any{"name": "p409-cmd", "scriptId": "p409-script-1", "scriptName": "p409-ok", "scriptDigest": approvedDigest, "scriptType": "shell", "timeout": 300, "executeUser": "root"}},
 	} {
 		entry.input["hosts"] = []string{"stg-host-01"}
 		path := env + "/ops/" + entry.path
 		identityRequest(t, current, "POST", path, entry.input, viewerCookie, 403, nil)
 		var run, persisted execution.Run
-		identityRequest(t, current, "POST", path, entry.input, opCookie, http.StatusAccepted, &run)
+		reply := doJSON("POST", path, entry.input, opCookie, map[string]string{"Idempotency-Key": "p409-" + entry.path})
+		if reply.Code != http.StatusAccepted || json.Unmarshal(reply.Body.Bytes(), &run) != nil {
+			t.Fatalf("%s HTTP %d: %s", entry.path, reply.Code, reply.Body.String())
+		}
 		if run.ID == "" || run.Status == execution.StatusFailed || run.EnvID != "main" || run.Actor != opUser.ID || run.Kind != execution.KindOpsJob {
 			t.Fatalf("%s invalid accepted execution: %s %s %s", entry.path, run.ID, run.Status, run.ErrorMessage)
 		}
@@ -1017,12 +1020,11 @@ func runRegisteredScript(t *testing.T, s *Server, h http.Handler, cookie *http.C
 	t.Helper()
 	path := "/api/v1/environments/main/ops/commands"
 	body := map[string]any{
-		"name": script.Name, "hosts": []string{host}, "scriptName": script.Name, "scriptDigest": script.Digest,
-		"scriptType": "shell", "executeUser": script.ExecuteUser, "timeout": 120,
+		"name": script.Name, "hosts": []string{host}, "scriptId": script.ID, "scriptName": script.Name, "scriptDigest": script.Digest,
+		"scriptType": script.Type, "executeUser": script.ExecuteUser, "timeout": 120,
 	}
 	if params != nil {
-		path += "/with-params"
-		body["scriptId"], body["params"] = script.ID, params
+		body["params"] = params
 	}
 	raw, _ := json.Marshal(body)
 	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))

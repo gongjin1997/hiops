@@ -53,14 +53,14 @@ function mount(
             id: 'free',
             scriptName: '自由选择',
             type: 'shell',
-            sha256: 'digest',
+            sha256: 'a'.repeat(64),
             status: 'approved',
           },
           {
             id: 'fixed',
             scriptName: '指定账号',
             type: 'shell',
-            sha256: 'fixed',
+            sha256: 'b'.repeat(64),
             status: 'approved',
             executeUser: 'bound',
           },
@@ -75,7 +75,10 @@ function mount(
       )
     if (init.method === 'POST') {
       writes.push({ path: u.pathname, body: JSON.parse(String(init.body)) })
-      return Response.json({ id: 'job-1' }, { status: 202 })
+      return Response.json(
+        { id: 'job-1', kind: 'ops_job', envId: u.pathname.includes('/a/') ? 'a' : 'b' },
+        { status: 202 },
+      )
     }
     throw new Error(u.pathname)
   })
@@ -174,7 +177,8 @@ it('命令复核遍历模糊匹配项，别名变化后提交用户名，受理�
       body: {
         hosts: ['local'],
         scriptName: '自由选择',
-        scriptDigest: 'digest',
+        scriptId: 'free',
+        scriptDigest: 'a'.repeat(64),
         scriptType: 'shell',
         executeUser: 'appsvc',
         timeout: 300,

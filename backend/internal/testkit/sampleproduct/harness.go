@@ -28,8 +28,10 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
+	"hiops/internal/ops/jobsapi"
 	"hiops/internal/outbound"
 	"hiops/internal/software"
 	"hiops/internal/testkit"
@@ -301,6 +303,38 @@ func (h *ClusterHarness) DoRaw(method, path string, body any, extraHeaders map[s
 		h.T.Fatalf("HTTP %s %s: %v", method, path, err)
 	}
 	return resp
+}
+
+// SubmitCommand posts the registered script selected by the test and returns its pending receipt.
+func (h *ClusterHarness) SubmitCommand(key string, req jobsapi.OpsCommandRequest) execution.Run {
+	h.T.Helper()
+	resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/commands", req, map[string]string{httpx.IdempotencyKeyHeader: key})
+	defer resp.Body.Close()
+	var run execution.Run
+	if resp.StatusCode != http.StatusAccepted || json.NewDecoder(resp.Body).Decode(&run) != nil || run.ID == "" || run.EnvID != h.EnvID || run.Kind != execution.KindOpsJob || run.Status != execution.StatusPending {
+		h.T.Fatalf("unexpected command receipt: HTTP %d, id=%q status=%q", resp.StatusCode, run.ID, run.Status)
+	}
+	return run
+}
+
+// WaitJob advances work as the background worker does and reads the durable result.
+func (h *ClusterHarness) WaitJob(id string) execution.Run {
+	h.T.Helper()
+	ctx, svc := h.T.Context(), h.Server.ExecutionService()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if _, err := svc.AdvanceRun(ctx, id); err != nil {
+			h.T.Fatal(err)
+		}
+		run, err := svc.GetRun(ctx, h.EnvID, id)
+		if err != nil {
+			h.T.Fatal(err)
+		}
+		if execution.IsTerminalStatus(run.Status) {
+			return run
+		}
+	}
+	h.T.Fatalf("job %s did not finish", id)
+	return execution.Run{}
 }
 
 // API sends an authenticated JSON request, asserts wantStatus, and decodes into out if non-nil.

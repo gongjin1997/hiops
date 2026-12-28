@@ -22,7 +22,7 @@ import (
 )
 
 const jobBase = "/api/v1/environments/main"
-const withParams = jobBase + "/ops/commands/with-params"
+const commandURL = jobBase + "/ops/commands"
 const sampleCommand = `{"name":"参数核对","hosts":["node-demo"],"scriptId":"script-300","scriptName":"demo-300","scriptDigest":"03d711dc10d15aa8ff5f5de1c47ec2e69a73a518b816df6258b6ac9779cea09d","scriptType":"shell","executeUser":"runner","timeout":300,"params":{"zone":"east","enabled":"false"}}`
 const sampleRules = `{"zone":"east|west","enabled":"true|false","HIOPS_HOST":".+"}`
 
@@ -84,12 +84,54 @@ func commandFixture(t *testing.T) *jobFixture {
 	return f
 }
 
-func commandRequest() jobsapi.OpsCommandParamsRequest {
-	var req jobsapi.OpsCommandParamsRequest
+func commandRequest() jobsapi.OpsCommandRequest {
+	var req jobsapi.OpsCommandRequest
 	if json.Unmarshal([]byte(sampleCommand), &req) != nil {
 		panic("bad sample")
 	}
 	return req
+}
+
+func plainCommand(t *testing.T, srv *app.Server, env string) jobsapi.OpsCommandRequest {
+	t.Helper()
+	db, err := srv.OpenEnvironmentDB(t.Context(), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := commandRequest()
+	req.Name, req.ExecuteUser, req.Params = "测试命令", "", nil
+	jobSQL(t, db, `INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date)
+ VALUES ($1,$2,$3,$4,'','synthetic-script-300',$5,'{}','approved',1,now())`, req.ScriptID, env, req.ScriptName, req.ScriptType, req.ScriptDigest)
+	return req
+}
+
+func TestCommandNoParamsPostgres(t *testing.T) {
+	f := commandFixture(t)
+	req := commandRequest()
+	req.Params = nil
+	raw, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Omitting params must not bypass the rules of a parameterized script.
+	f.expect(t, commandURL, "plain", string(raw), 422, "params.zone")
+	jobSQL(t, f.env, `UPDATE ops_scripts SET param_rules='{}' WHERE id='script-300'`)
+	f.expect(t, commandURL, "plain", sampleCommand, 422, "params")
+	stale := strings.Replace(string(raw), req.ScriptID, "old-registration", 1)
+	f.expect(t, commandURL, "plain", stale, 409, "")
+	f.counts(t, 0)
+	w := f.expect(t, commandURL, "plain", string(raw), 202, "")
+	step := f.inspect(t, w)
+	var in jobsapi.OpsCommandRequest
+	if step.StepKey != execution.StepOpsCommand || json.Unmarshal(step.Input, &in) != nil || in.ScriptID != req.ScriptID || in.ExecuteUser != req.ExecuteUser || len(in.Params) != 0 {
+		t.Fatal("selected script was not preserved")
+	}
+	replay := f.expect(t, commandURL, "plain", string(raw), 202, "")
+	if replay.Header().Get("Idempotency-Replayed") != "true" || replay.Body.String() != w.Body.String() {
+		t.Fatal("plain command replay")
+	}
+	f.expect(t, commandURL, "plain", stale, 409, "")
+	f.counts(t, 1)
 }
 
 func (f *jobFixture) do(url, key, body string) *httptest.ResponseRecorder {
@@ -171,21 +213,21 @@ func TestCommandParamsAdmissionPostgres(t *testing.T) {
 	req.Params = map[string]string{"zone": " PRIVATE_MARK  ", "enabled": "false", "empty": "", "count": "0"}
 	jobSQL(t, f.env, `UPDATE ops_scripts SET param_rules='{"zone":".+","enabled":"true|false","count":"0","empty":".*","HIOPS_HOST":".+"}'`)
 	raw, _ := json.Marshal(req)
-	w := f.expect(t, withParams, "key", string(raw), 202, "")
+	w := f.expect(t, commandURL, "key", string(raw), 202, "")
 	st := f.inspect(t, w)
-	var in jobsapi.OpsCommandParamsRequest
-	if st.StepKey != execution.StepCommandWithParams || st.ExecutorType != "script" || json.Unmarshal(st.Input, &in) != nil ||
+	var in jobsapi.OpsCommandRequest
+	if st.StepKey != execution.StepOpsCommand || st.ExecutorType != "script" || json.Unmarshal(st.Input, &in) != nil ||
 		!maps.Equal(in.Params, req.Params) || in.ExecuteUser != "runner" || in.ScriptID != req.ScriptID || in.ScriptDigest != req.ScriptDigest {
 		t.Fatal("internal params")
 	}
-	again := f.expect(t, withParams, "key", string(raw), 202, "")
+	again := f.expect(t, commandURL, "key", string(raw), 202, "")
 	if w.Body.String() != again.Body.String() || again.Header().Get("Idempotency-Replayed") != "true" {
 		t.Fatal("replay")
 	}
-	f.expect(t, withParams, "key", sampleCommand, 409, "")
+	f.expect(t, commandURL, "key", sampleCommand, 409, "")
 	f.counts(t, 1)
 	f.actor = "bob"
-	f.expect(t, withParams, "key", string(raw), 202, "")
+	f.expect(t, commandURL, "key", string(raw), 202, "")
 	f.counts(t, 2)
 	t.Log("evidence text spaces, empty, false and 0 preserved, fixed variables excluded, 202 detail list SSE audit replay clean, actor isolation, no attempts")
 
@@ -195,57 +237,57 @@ func TestCommandParamsAdmissionPostgres(t *testing.T) {
 	optional := commandRequest()
 	optional.Params = map[string]string{"zone": "east"}
 	raw, _ = json.Marshal(optional)
-	w = f.expect(t, withParams, "optional", string(raw), 202, "")
+	w = f.expect(t, commandURL, "optional", string(raw), 202, "")
 	st = f.inspect(t, w)
-	in = jobsapi.OpsCommandParamsRequest{}
+	in = jobsapi.OpsCommandRequest{}
 	if json.Unmarshal(st.Input, &in) != nil || !maps.Equal(in.Params, map[string]string{"zone": "east", "note": ""}) {
 		t.Fatalf("optional parameter not sent empty: %v", in.Params)
 	}
 	optional.Params = map[string]string{"note": "x"}
 	raw, _ = json.Marshal(optional)
-	f.expect(t, withParams, "required", string(raw), 422, "params.zone")
+	f.expect(t, commandURL, "required", string(raw), 422, "params.zone")
 }
 
 func TestCommandParamsValidationPostgres(t *testing.T) {
 	f := commandFixture(t)
 	// A-11: with no parameters at all, the required one is named.
 	for _, none := range []string{"{}"} {
-		f.expect(t, withParams, "key", strings.Replace(sampleCommand, `{"zone":"east","enabled":"false"}`, none, 1), 422, "params.zone")
+		f.expect(t, commandURL, "key", strings.Replace(sampleCommand, `{"zone":"east","enabled":"false"}`, none, 1), 422, "params.zone")
 	}
 	for _, bad := range []string{
 		"null", "[]", `{"enabled":null,"zone":"east"}`, `{"enabled":false,"zone":"east"}`,
 		`{"enabled":"false","zone":0}`, `{"zone":"east","\u007aone":"west","enabled":"true"}`,
 		`{"zone":"east","enabled":"true","PRIVATE_MARK":"unknown"}`,
 	} {
-		f.expect(t, withParams, "key", strings.Replace(sampleCommand, `{"zone":"east","enabled":"false"}`, bad, 1), 422, "params")
+		f.expect(t, commandURL, "key", strings.Replace(sampleCommand, `{"zone":"east","enabled":"false"}`, bad, 1), 422, "params")
 	}
 	for _, bad := range []string{"[]", sampleCommand + "{}", strings.Replace(sampleCommand, "east", "\\ud800", 1),
 		strings.Replace(sampleCommand, "east", "\xff", 1), strings.Replace(sampleCommand, "params", "Params", 1),
 		`{"params":{},` + sampleCommand[1:], `{"scriptId":null,` + sampleCommand[1:], `{"paramRules":{},` + sampleCommand[1:]} {
-		f.expect(t, withParams, "key", bad, 400, "")
+		f.expect(t, commandURL, "key", bad, 422, "")
 	}
 	for _, value := range []string{"", "PRIVATE_MARKeast", "eastx", `east\u0000`} {
-		f.expect(t, withParams, "key", strings.Replace(sampleCommand, "east", value, 1), 422, "params.zone")
+		f.expect(t, commandURL, "key", strings.Replace(sampleCommand, "east", value, 1), 422, "params.zone")
 	}
-	f.expect(t, withParams, "key", strings.Replace(sampleCommand, `"zone":"east",`, "", 1), 422, "params.zone")
-	f.expect(t, withParams, "", sampleCommand, 400, "")
+	f.expect(t, commandURL, "key", strings.Replace(sampleCommand, `"zone":"east",`, "", 1), 422, "params.zone")
+	f.expect(t, commandURL, "", sampleCommand, 400, "")
 	for _, key := range []string{"HIOPS_ACTION", "HIOPS_SERVICE", "HIOPS_VERSION", "HIOPS_FROM_VERSION", "HIOPS_HOST", "HIOPS_ARTIFACT_DIR"} {
-		f.expect(t, withParams, "key", strings.Replace(sampleCommand, `"zone":`, `"`+key+`":"PRIVATE_MARK","zone":`, 1), 422, "params")
+		f.expect(t, commandURL, "key", strings.Replace(sampleCommand, `"zone":`, `"`+key+`":"PRIVATE_MARK","zone":`, 1), 422, "params")
 	}
 	for _, expr := range []string{`{}`, `{"HIOPS_HOST":".*"}`, `{"zone":"("}`, `{"zone":null}`, `{"zone":34}`, `{"zone":"[a-z]+","enabled":"true|false","PATH":".*"}`} {
 		jobSQL(t, f.env, "UPDATE ops_scripts SET param_rules=$1", expr)
-		f.expect(t, withParams, "key", sampleCommand, 422, "params")
+		f.expect(t, commandURL, "key", sampleCommand, 422, "params")
 	}
 	for _, k := range []string{"PATH", "LD_DEBUG", "PYTHONPATH", "BASH_ENV", "TMPDIR", "access_token", "Password"} {
 		jobSQL(t, f.env, "UPDATE ops_scripts SET param_rules=$1", `{"`+k+`":".*","enabled":".*"}`)
-		f.expect(t, withParams, "key", strings.Replace(sampleCommand, "zone", k, 1), 422, "")
+		f.expect(t, commandURL, "key", strings.Replace(sampleCommand, "zone", k, 1), 422, "")
 	}
 	jobSQL(t, f.env, `UPDATE ops_scripts SET param_rules='{"zone":".+","enabled":".*"}'`)
-	f.expect(t, withParams, "key", strings.Replace(sampleCommand, "east", "Bearer PRIVATE_MARK", 1), 422, "params.zone")
-	f.expect(t, withParams, "key", strings.Replace(sampleCommand, "east", `a\u0000b`, 1), 422, "params.zone")
+	f.expect(t, commandURL, "key", strings.Replace(sampleCommand, "east", "Bearer PRIVATE_MARK", 1), 422, "params.zone")
+	f.expect(t, commandURL, "key", strings.Replace(sampleCommand, "east", `a\u0000b`, 1), 422, "params.zone")
 	f.counts(t, 0)
 	jobSQL(t, f.env, "UPDATE ops_scripts SET param_rules=$1", sampleRules)
-	f.expect(t, withParams, "key", sampleCommand, 202, "")
+	f.expect(t, commandURL, "key", sampleCommand, 202, "")
 	f.counts(t, 1)
 	t.Log("evidence malformed and duplicate fields, hidden input, non-string, undeclared, reserved and all six fixed key overrides rejected, zero admission until corrected")
 }
@@ -265,7 +307,7 @@ func TestCommandParamsLimitsPostgres(t *testing.T) {
 		raw, _ := json.Marshal(rules)
 		jobSQL(t, f.env, "UPDATE ops_scripts SET param_rules=$1", raw)
 		body, _ := json.Marshal(req)
-		f.expect(t, withParams, "limit", string(body), status, field)
+		f.expect(t, commandURL, "limit", string(body), status, field)
 	}
 	try(422, "params")
 	delete(req.Params, "p64")
@@ -284,18 +326,18 @@ func TestCommandRegistrationByAccountPostgres(t *testing.T) {
 	f := commandFixture(t)
 	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'second',appid,'demo-second',type,'other',content,sha256,param_rules,script_status,4,now()
  FROM ops_scripts WHERE id='script-300'`)
-	f.expect(t, withParams, "mismatch", strings.Replace(sampleCommand, "runner", "other", 1), 409, "")
-	f.expect(t, withParams, "first", sampleCommand, 202, "")
+	f.expect(t, commandURL, "mismatch", strings.Replace(sampleCommand, "runner", "other", 1), 409, "")
+	f.expect(t, commandURL, "first", sampleCommand, 202, "")
 	second := strings.NewReplacer("script-300", "second", "demo-300", "demo-second", "runner", "other").Replace(sampleCommand)
-	f.expect(t, withParams, "second", second, 202, "")
+	f.expect(t, commandURL, "second", second, 202, "")
 	f.counts(t, 2)
 	tx, err := f.env.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	for _, tc := range []struct{ user, name string }{{"runner", "demo-300"}, {"other", "demo-second"}} {
-		r, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, "main", commandRequest().ScriptDigest, "", tc.name, "shell", tc.user)
+	for _, tc := range []struct{ id, user, name string }{{"script-300", "runner", "demo-300"}, {"second", "other", "demo-second"}} {
+		r, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, "main", commandRequest().ScriptDigest, tc.id, tc.name, "shell", tc.user)
 		if err != nil || r.User != tc.user {
 			t.Fatal("plain command resolved the wrong account", err)
 		}
@@ -308,26 +350,26 @@ func TestCommandRegistrationByAccountPostgres(t *testing.T) {
 func TestCommandParamsRegistrationPostgres(t *testing.T) {
 	f := commandFixture(t)
 	for _, s := range []string{"script-300", "demo-300", "shell", commandRequest().ScriptDigest, "runner"} {
-		f.expect(t, withParams, "key", strings.Replace(sampleCommand, s, "other", 1), 409, "")
+		f.expect(t, commandURL, "key", strings.Replace(sampleCommand, s, "other", 1), 409, "")
 	}
 	jobSQL(t, f.env, `UPDATE ops_scripts SET appid='other' WHERE id='script-300'`)
-	f.expect(t, withParams, "key", sampleCommand, 409, "")
+	f.expect(t, commandURL, "key", sampleCommand, 409, "")
 	jobSQL(t, f.env, `UPDATE ops_scripts SET appid='main' WHERE id='script-300'`)
-	f.expect(t, strings.Replace(withParams, "main", "other", 1), "key", sampleCommand, 403, "")
+	f.expect(t, strings.Replace(commandURL, "main", "other", 1), "key", sampleCommand, 403, "")
 	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'newer',appid,'second',type,'runner',content,sha256,param_rules,script_status,4,created_date-interval '2 days'
  FROM ops_scripts WHERE id='script-300'`)
-	f.expect(t, withParams, "key", sampleCommand, 409, "")
+	f.expect(t, commandURL, "key", sampleCommand, 409, "")
 	jobSQL(t, f.env, `UPDATE ops_scripts SET registry_revision=3,created_date=now()+interval '1 hour' WHERE id='newer'`)
-	f.expect(t, withParams, "key", sampleCommand, 409, "")
+	f.expect(t, commandURL, "key", sampleCommand, 409, "")
 	jobSQL(t, f.env, `UPDATE ops_scripts SET script_status='revoked'`)
-	f.expect(t, withParams, "key", sampleCommand, 409, "")
+	f.expect(t, commandURL, "key", sampleCommand, 409, "")
 	jobSQL(t, f.env, `UPDATE ops_scripts SET script_status='approved',content='changed' WHERE id='script-300'`)
-	f.expect(t, withParams, "key", sampleCommand, 409, "")
+	f.expect(t, commandURL, "key", sampleCommand, 409, "")
 	jobSQL(t, f.env, `UPDATE ops_scripts SET content='synthetic-script-300',execute_user='' WHERE id='script-300'`)
-	f.expect(t, withParams, "key", strings.Replace(sampleCommand, "runner", "away", 1), 422, "executeUser")
+	f.expect(t, commandURL, "key", strings.Replace(sampleCommand, "runner", "away", 1), 422, "executeUser")
 	f.counts(t, 0)
-	f.expect(t, withParams, "key", strings.Replace(sampleCommand, "runner", "local", 1), 202, "")
-	f.expect(t, withParams, "second", strings.Replace(sampleCommand, `"executeUser":"runner",`, "", 1), 202, "")
+	f.expect(t, commandURL, "key", strings.Replace(sampleCommand, "runner", "local", 1), 202, "")
+	f.expect(t, commandURL, "second", strings.Replace(sampleCommand, `"executeUser":"runner",`, "", 1), 202, "")
 	f.counts(t, 2)
 	t.Log("evidence same digest ordered by revision then creation, stale registration, foreign registration and environment, actual content drift, bound and unbound accounts")
 }
@@ -338,30 +380,30 @@ func TestCommandDeletedAccountPostgres(t *testing.T) {
 	f := commandFixture(t)
 	jobSQL(t, f.env, `UPDATE ops_scripts SET execute_user='' WHERE id='script-300'`)
 	local := strings.Replace(sampleCommand, "runner", "local", 1)
-	f.expect(t, withParams, "live", local, 202, "")
+	f.expect(t, commandURL, "live", local, 202, "")
 	jobSQL(t, f.db, `UPDATE ops_execution_accounts SET deleted_at=now(), deleted_by='admin' WHERE id='a'`)
-	f.expect(t, withParams, "deleted", local, 422, "executeUser")
+	f.expect(t, commandURL, "deleted", local, 422, "executeUser")
 	f.counts(t, 1)
 }
 
 func TestCommandParamsAccessPostgres(t *testing.T) {
 	f := commandFixture(t)
 	f.actor = ""
-	f.expect(t, withParams, "key", sampleCommand, 401, "")
+	f.expect(t, commandURL, "key", sampleCommand, 401, "")
 	f.actor = "admin"
-	f.expect(t, withParams, "key", sampleCommand, 404, "")
+	f.expect(t, commandURL, "key", sampleCommand, 404, "")
 	f.actor = "alice"
 	jobSQL(t, f.db, `UPDATE iam_users SET account_status='disabled' WHERE id='alice'`)
-	f.expect(t, withParams, "key", sampleCommand, 403, "")
+	f.expect(t, commandURL, "key", sampleCommand, 403, "")
 	jobSQL(t, f.db, `UPDATE iam_users SET account_status='active';UPDATE env_environments SET environment_class='production'`)
-	f.expect(t, withParams, "key", sampleCommand, 422, "")
+	f.expect(t, commandURL, "key", sampleCommand, 422, "")
 	f.counts(t, 0)
 	confirmed := `{"confirmEnvironment":"main",` + sampleCommand[1:]
-	f.expect(t, withParams, "key", confirmed, 202, "")
+	f.expect(t, commandURL, "key", confirmed, 202, "")
 	jobSQL(t, f.db, `UPDATE iam_memberships SET level='read'`)
-	f.expect(t, withParams, "key", confirmed, 403, "")
+	f.expect(t, commandURL, "key", confirmed, 403, "")
 	jobSQL(t, f.db, `DELETE FROM iam_memberships`)
-	f.expect(t, withParams, "key", confirmed, 404, "")
+	f.expect(t, commandURL, "key", confirmed, 404, "")
 	f.counts(t, 1)
 	t.Log("evidence active member and both grants before replay, maintenance, production confirmation, downgrade and removal")
 }
@@ -377,7 +419,7 @@ func TestCommandParamsRevokeWhileWaitingPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	ch := make(chan int, 1)
-	go func() { ch <- f.do(withParams, "wait", sampleCommand).Code }()
+	go func() { ch <- f.do(commandURL, "wait", sampleCommand).Code }()
 	until := time.Now().Add(5 * time.Second)
 	for {
 		var waiting bool
@@ -408,9 +450,9 @@ func TestCommandParamsRevokeWhileWaitingPostgres(t *testing.T) {
 func TestCommandParamsWrongConnectionPostgres(t *testing.T) {
 	f := commandFixture(t)
 	f.env = testkit.AddEnvironment(t, f.db, "third")
-	f.expect(t, withParams, "key", sampleCommand, 403, "")
+	f.expect(t, commandURL, "key", sampleCommand, 403, "")
 	f.env = f.db
-	f.expect(t, withParams, "key", sampleCommand, 500, "")
+	f.expect(t, commandURL, "key", sampleCommand, 500, "")
 	f.counts(t, 0)
 	t.Log("evidence connection to another environment and to the platform tables rejected")
 }
@@ -418,16 +460,36 @@ func TestCommandParamsWrongConnectionPostgres(t *testing.T) {
 func TestCommandParamsRollbackPostgres(t *testing.T) {
 	f := commandFixture(t)
 	jobSQL(t, f.db, `ALTER TABLE audit_env_events ADD CONSTRAINT no_audit CHECK (false)`)
-	f.expect(t, withParams, "key", sampleCommand, 500, "")
+	f.expect(t, commandURL, "key", sampleCommand, 500, "")
 	f.counts(t, 0)
 	jobSQL(t, f.db, `ALTER TABLE audit_env_events DROP CONSTRAINT no_audit; ALTER TABLE api_idempotency_keys ADD CONSTRAINT no_cache CHECK (false)`)
-	f.expect(t, withParams, "key", sampleCommand, 500, "")
+	f.expect(t, commandURL, "key", sampleCommand, 500, "")
 	f.counts(t, 0)
 	t.Log("evidence audit and cache insert failures roll back run step target event and audit")
 }
 
+func TestOpsCommandCommitFailurePostgres(t *testing.T) {
+	for _, mode := range []string{"commit", "omitted row"} {
+		t.Run(mode, func(t *testing.T) {
+			f := commandFixture(t)
+			ddl := `CREATE FUNCTION refuse_admission() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+    CREATE TRIGGER failed_audit BEFORE INSERT ON audit_env_events FOR EACH ROW EXECUTE FUNCTION refuse_admission()`
+			if mode == "commit" {
+				ddl = `CREATE FUNCTION refuse_admission() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic audit fault'; END $$;
+    CREATE CONSTRAINT TRIGGER failed_audit AFTER INSERT ON audit_env_events DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_admission()`
+			}
+			jobSQL(t, f.db, ddl)
+			w := f.expect(t, commandURL, "atomic", sampleCommand, 500, "")
+			if strings.Contains(w.Body.String(), "synthetic audit fault") {
+				t.Fatal("internal error exposed")
+			}
+			f.counts(t, 0)
+		})
+	}
+}
+
 func TestCommandParamsContract(t *testing.T) {
-	const path = "/environments/{environment}/ops/commands/with-params"
+	const path = "/environments/{environment}/ops/commands"
 	doc, specs := app.CollectOpenAPIWithSpecs()
 	if p := openapi.ValidateDomainWriteContracts(specs, doc, func(s httpx.RouteSpec) bool { return s.Pattern == path }); len(p) != 0 {
 		t.Fatal(p)
@@ -436,7 +498,7 @@ func TestCommandParamsContract(t *testing.T) {
 	if op["responses"].(map[string]any)["202"] == nil || op["x-hiops-permissions"].([]string)[0] != perm.PermOpsCommandExecute {
 		t.Fatal("operation")
 	}
-	props := doc.Components.Schemas["OpsCommandParamsRequest"].(map[string]any)["properties"].(map[string]any)
+	props := doc.Components.Schemas["OpsCommandRequest"].(map[string]any)["properties"].(map[string]any)
 	params := props["params"].(map[string]any)
 	if params["writeOnly"] != true || params["additionalProperties"].(map[string]any)["type"] != "string" {
 		t.Fatal("write-only text")
@@ -444,7 +506,7 @@ func TestCommandParamsContract(t *testing.T) {
 	for _, v := range []struct {
 		key, typ string
 		hide     bool
-	}{{"command-exec", "script", false}, {"command-with-params", "script", true}, {"command-with-params", "sendFile", false}} {
+	}{{execution.StepOpsCommand, "script", true}, {"other", "script", false}, {execution.StepOpsCommand, "sendFile", false}} {
 		step := execution.Step{StepKey: v.key, ExecutorType: v.typ, Input: json.RawMessage(`{"a":"value"}`)}
 		data, err := json.Marshal(step)
 		if err != nil || strings.Contains(string(data), "value") == v.hide || len(step.Input) == 0 {

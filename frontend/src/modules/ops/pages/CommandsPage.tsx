@@ -1,6 +1,6 @@
 // 命令执行（页面设计「命令执行」，整页表单模式）：仅允许选用脚本仓库中已登记脚本，支持执行前预检与生产环境二次确认。
 // 两栏（D25）：左边选什么脚本、在哪些主机上跑；右边摘要栏写将要执行什么、脚本内容、目标主机在线情况和预检结果。
-import { type ComponentRef, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
@@ -173,17 +173,10 @@ function CommandsForm({
     } else void job.start()
   }
 
-  const scriptSelect = useRef<ComponentRef<typeof Select>>(null)
-  const hostPicker = useRef<HTMLDivElement>(null)
-  const plain = !rules.fields.length
-  const issues = plain ? job.problem.fields : undefined
-  const scriptIssue = issues?.includes('scriptDigest')
+  const issues = job.problem.fields
+  const scriptIssue = issues?.some((field) => field.startsWith('script'))
   // 换脚本会重建表单。主机选择仍保留，对应的错误也要等用户改了主机再清掉。
   useLayoutEffect(() => {
-    if (!plain) {
-      setHostIssue(false)
-      return
-    }
     if (!issues || job.busy) return
     const invalidHosts = issues.includes('hosts')
     setHostIssue(invalidHosts)
@@ -198,17 +191,11 @@ function CommandsForm({
         frame = requestAnimationFrame(focusIssue)
         return
       }
-      if (scriptIssue) scriptSelect.current?.focus()
-      else {
-        const buttons = hostPicker.current?.querySelectorAll('button') ?? []
-        Array.from(buttons)
-          .find((b) => b.textContent === msg.assets.hostPicker.change)
-          ?.focus()
-      }
+      showErrors()
     }
     focusIssue()
     return () => cancelAnimationFrame(frame)
-  }, [plain, issues, job.busy, scriptIssue, setHostIssue])
+  }, [issues, job.busy, scriptIssue, setHostIssue, showErrors])
 
   // 预检结果写在摘要栏里；脚本或主机一变，旧结果作废
   const [checked, setChecked] = useState<ScriptPrecheckResult | null>(null)
@@ -338,9 +325,7 @@ function CommandsForm({
         }
       >
         <Select
-          ref={scriptSelect}
           aria-label={M.script}
-          disabled={plain && job.busy}
           searchable
           placeholder={M.scriptPlaceholder}
           emptyText={M.noScripts}
@@ -384,17 +369,12 @@ function CommandsForm({
         required
         error={hostError && <span id="command-hosts-error">{hostError}</span>}
       >
-        <div
-          ref={hostPicker}
-          role="group"
-          aria-label={M.hosts}
-          aria-invalid={hostError ? true : undefined}
-          aria-describedby={hostError ? 'command-hosts-error' : undefined}
-        >
+        <div role="group" aria-label={M.hosts}>
           <HostPicker
             env={env}
             value={hosts}
             disabled={job.busy}
+            aria-describedby={hostError ? 'command-hosts-error' : undefined}
             status={hostError ? 'error' : undefined}
             onChange={(next) => {
               setHostIssue(false)

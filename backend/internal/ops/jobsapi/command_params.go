@@ -19,17 +19,17 @@ import (
 	"hiops/internal/openapi"
 )
 
-const commandParamsPath = "/environments/{environment}/ops/commands/with-params"
+const commandPath = "/environments/{environment}/ops/commands"
 
 func init() {
-	schemas := jobSchemas(OpsCommandParamsRequest{})
-	openapi.RegisterFragment(openapi.Fragment{Name: "ops_command_params", Schemas: schemas, Operations: map[string]openapi.OperationOverride{
-		"POST " + commandParamsPath: {RequestSchema: "OpsCommandParamsRequest", SuccessStatus: "202", ResponseSchema: "ExecutionRun", QueryParameters: jobKeyHeader(),
-			Description: "只接受当前已登记脚本的全部用户声明。参数须为普通非敏感文本，不得提交凭据或覆盖平台变量。单值最多 2048 字节。"},
+	schemas := jobSchemas(OpsCommandRequest{})
+	openapi.RegisterFragment(openapi.Fragment{Name: "ops_command", Schemas: schemas, Operations: map[string]openapi.OperationOverride{
+		"POST " + commandPath: {RequestSchema: "OpsCommandRequest", SuccessStatus: "202", ResponseSchema: "ExecutionRun", QueryParameters: jobKeyHeader(),
+			Description: "按当前登记执行脚本，未声明用户参数时可以省略 params。参数须为普通非敏感文本，不得提交凭据或覆盖平台变量。单值最多 2048 字节。"},
 	}})
 }
 
-type OpsCommandParamsRequest struct {
+type OpsCommandRequest struct {
 	Name               string            `json:"name,omitempty" label:"作业名称"`
 	Hosts              []string          `json:"hosts" label:"目标主机" required:"true"`
 	ScriptID           string            `json:"scriptId" label:"脚本登记编号" required:"true"`
@@ -38,15 +38,15 @@ type OpsCommandParamsRequest struct {
 	ScriptType         string            `json:"scriptType" label:"脚本语言" required:"true"`
 	ExecuteUser        string            `json:"executeUser,omitempty" label:"执行账号"`
 	Timeout            int               `json:"timeout,omitempty" label:"超时秒数" minimum:"0"`
-	Params             map[string]string `json:"params" label:"声明的普通文本参数" required:"true" writeOnly:"true"`
+	Params             map[string]string `json:"params,omitempty" label:"声明的普通文本参数" writeOnly:"true"`
 	Policy             OpsStepPolicy     `json:"policy,omitempty" label:"执行策略"`
 	ConfirmEnvironment string            `json:"confirmEnvironment,omitempty" label:"生产环境确认名称"`
 }
 
-func (s *Service) commandParamsRoute(reg func(httpx.RouteSpec, http.HandlerFunc)) {
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: commandParamsPath, Permission: perm.PermOpsCommandExecute,
-		Scope: httpx.ScopeEnvironment, Tag: "ops", AsyncAccepted: true, OperationID: "executeOpsCommandWithParams",
-		Summary: "按已登记脚本声明提交带参命令", Request: OpsCommandParamsRequest{}},
+func (s *Service) commandRoute(reg func(httpx.RouteSpec, http.HandlerFunc)) {
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: commandPath, Permission: perm.PermOpsCommandExecute,
+		Scope: httpx.ScopeEnvironment, Tag: "ops", AsyncAccepted: true, OperationID: "executeOpsCommand",
+		Summary: "按已登记脚本和参数声明执行命令", Request: OpsCommandRequest{}},
 		s.sourceJob(perm.PermOpsCommandExecute, s.admitCommand))
 }
 
@@ -59,11 +59,9 @@ var credentialText = regexp.MustCompile(`(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----|
 func checkScriptParams(w http.ResponseWriter, raw []byte, given map[string]string) (map[string]string, bool) {
 	var rules map[string]string
 	params := make(map[string]string, len(given))
-	for k, v := range given {
-		params[k] = v
-	}
-	if json.Unmarshal(raw, &rules) != nil || len(rules) == 0 || len(rules) > 64 || len(params) > 64 {
-		httpx.FailField(w, "params", "请选择含有效用户参数声明的脚本并提供全部参数")
+	maps.Copy(params, given)
+	if json.Unmarshal(raw, &rules) != nil || rules == nil || len(rules) > 64 || len(params) > 64 {
+		httpx.FailField(w, "params", "请核对脚本声明和参数数量")
 		return nil, false
 	}
 	// Never reflect an undeclared, client-controlled name in an error.
@@ -113,8 +111,8 @@ func checkScriptParams(w http.ResponseWriter, raw []byte, given map[string]strin
 }
 
 func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.Tx, src jobSource) {
-	var req OpsCommandParamsRequest
-	if !decodeSourceJob(w, r, &req) {
+	var req OpsCommandRequest
+	if !decodeOpsJobRequest(w, r, &req) {
 		return
 	}
 	var fe httpx.FieldErrors
@@ -147,36 +145,34 @@ func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.T
 		httpx.InternalError(w, err)
 		return
 	}
-	id, name, kind, user, content, rules := script.ID, script.Name, script.Kind, script.User, script.Content, script.Rules
-	if err != nil || req.ScriptID != id || req.ScriptName != name || kind != agentproto.CanonicalScriptType(req.ScriptType) ||
-		(kind != "shell" && kind != "python") || strings.TrimSpace(content) == "" || agentproto.ScriptContentDigest(content) != digest ||
-		(user != "" && user != req.ExecuteUser) {
+	if err != nil || (script.Kind != "shell" && script.Kind != "python") ||
+		strings.TrimSpace(script.Content) == "" || agentproto.ScriptContentDigest(script.Content) != digest {
 		httpx.Fail(w, 409, "脚本登记或摘要已变化，请重新选择")
 		return
 	}
-	if user != "" && strings.TrimSpace(user) != user {
+	if strings.TrimSpace(script.User) != script.User {
 		httpx.Fail(w, 409, "脚本绑定账号不可用，请重新选择")
 		return
 	}
-	if user == "" && !src.checkAccount(w, ctx, tx, req.ExecuteUser) {
+	if script.User == "" && !src.checkAccount(w, ctx, tx, req.ExecuteUser) {
 		return
 	}
-	params, ok := checkScriptParams(w, rules, req.Params)
+	params, ok := checkScriptParams(w, script.Rules, req.Params)
 	if !ok {
 		return
 	}
 	title := strings.TrimSpace(req.Name)
 	if title == "" {
-		title = "命令执行:" + name
+		title = "命令执行:" + script.Name
 	}
 	input, err := json.Marshal(map[string]any{
-		"hosts": req.Hosts, "scriptId": id, "scriptName": name, "scriptDigest": digest, "scriptType": kind,
+		"hosts": req.Hosts, "scriptId": script.ID, "scriptName": script.Name, "scriptDigest": digest, "scriptType": script.Kind,
 		"executeUser": req.ExecuteUser, "timeout": req.Timeout, "params": params,
 	})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	s.acceptJob(w, ctx, tx, src, execution.StepSpec{Key: execution.StepCommandWithParams, Name: title, ExecutorType: "script",
+	s.acceptJob(w, ctx, tx, src, execution.StepSpec{Key: execution.StepOpsCommand, Name: title, ExecutorType: "script",
 		Input: input, Policy: req.Policy.toExecutionPolicy()}, "ops.command.execute", len(req.Hosts))
 }

@@ -89,20 +89,6 @@ export const collectOpsFile = (
 export const collectionPath = (env: string, run: string, target: string) =>
   envApi(env, `/ops/file-collect/${enc(run)}/targets/${enc(target)}/download`)
 
-export const executeOpsCommand = (
-  env: string,
-  body: {
-    name?: string
-    hosts: string[]
-    scriptName: string
-    scriptDigest: string
-    scriptType: string
-    executeUser?: string
-    timeout?: number
-    confirmEnvironment?: string
-  },
-) => api.post<KernelRun>(envApi(env, '/ops/commands'), body, { idempotent: true })
-
 // ───────────── 统一执行记录与内核控制 ─────────────
 
 export interface UnifiedExecutionRecord {

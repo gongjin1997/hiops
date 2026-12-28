@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
@@ -58,34 +57,15 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 	scriptBody := "#!/bin/sh\nset -eu\necho \"p509-kernel-cmd-ok\"\n"
 	sum := sha256.Sum256([]byte(scriptBody))
 	digest := hex.EncodeToString(sum[:])
-	h.RegisterApproveAndSyncScripts([]version.ScriptEntry{
+	ids := h.RegisterApproveAndSyncScripts([]version.ScriptEntry{
 		{Name: "p509-echo", Service: "ops", Type: "shell", Content: scriptBody, SHA256: digest},
 	}, execUser)
 
-	var cmdRun execution.Run
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/commands", map[string]any{
-		"name":         "内核命令执行验证",
-		"hosts":        []string{h.Agents[0].Name},
-		"scriptName":   "p509-echo",
-		"scriptDigest": digest,
-		"scriptType":   "shell",
-		"executeUser":  execUser,
-		"policy":       map[string]any{"retryCount": 1, "retryIntervalSeconds": 1},
-	}, http.StatusAccepted, &cmdRun)
-	if cmdRun.Kind != execution.KindOpsJob {
-		t.Fatalf("expected kind=ops_job on Execution Kernel, got %+v", cmdRun)
-	}
-
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		_, _ = h.Server.ExecutionService().AdvanceRun(ctx, cmdRun.ID)
-		r, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, cmdRun.ID)
-		if err == nil && execution.IsTerminalStatus(r.Status) {
-			cmdRun = r
-			break
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
+	ack := h.SubmitCommand("p509-echo", jobsapi.OpsCommandRequest{
+		Name: "内核命令执行验证", Hosts: []string{h.Agents[0].Name}, ScriptID: ids["p509-echo"], ScriptName: "p509-echo", ScriptDigest: digest,
+		ScriptType: "shell", ExecuteUser: execUser, Policy: jobsapi.OpsStepPolicy{RetryCount: 1, RetryIntervalSeconds: 1},
+	})
+	cmdRun := h.WaitJob(ack.ID)
 	if cmdRun.Status != execution.StatusSucceeded {
 		t.Fatalf("expected real hiops-agent command execution via kernel to succeed, got %+v", cmdRun)
 	}
@@ -100,16 +80,7 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 		"executeUser": execUser,
 		"mode":        0o600,
 	}, http.StatusAccepted, &fileRun)
-	deadline = time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		_, _ = h.Server.ExecutionService().AdvanceRun(ctx, fileRun.ID)
-		r, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, fileRun.ID)
-		if err == nil && execution.IsTerminalStatus(r.Status) {
-			fileRun = r
-			break
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
+	fileRun = h.WaitJob(fileRun.ID)
 	if fileRun.Status != execution.StatusSucceeded {
 		t.Fatalf("expected real hiops-agent file dispatch via kernel to succeed, got %+v", fileRun)
 	}
@@ -180,13 +151,7 @@ func TestOpsFileDispatchBackupWithRealAgentPostgres(t *testing.T) {
 		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/file-dispatch", map[string]any{
 			"hosts": []string{h.Agents[0].Name}, "path": "/opt/hiops/files/backup.conf", "content": content, "mode": 0o600, "backup": backup,
 		}, http.StatusAccepted, &run)
-		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-			_, _ = h.Server.ExecutionService().AdvanceRun(t.Context(), run.ID)
-			if r, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, run.ID); err == nil && execution.IsTerminalStatus(r.Status) {
-				run = r
-				break
-			}
-		}
+		run = h.WaitJob(run.ID)
 		if run.Status != execution.StatusSucceeded || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 {
 			t.Fatalf("分发没有成功：%+v", run)
 		}

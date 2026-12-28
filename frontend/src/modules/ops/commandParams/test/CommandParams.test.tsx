@@ -37,7 +37,7 @@ const alternate = {
   executeUser: '',
   paramRules: { zone: '(?i)west' },
 }
-const preview = '/api/v1/environments/main/ops/commands/with-params'
+const commandURL = '/api/v1/environments/main/ops/commands'
 const calls: string[] = []
 const requests: { url: string; body: Record<string, unknown>; key: string; signal: AbortSignal }[] =
   []
@@ -129,7 +129,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   expect(calls.some((path) => path.endsWith('/precheck'))).toBe(false)
-  expect(requests.every((item) => item.url === preview && !!item.key)).toBe(true)
+  expect(requests.every((item) => item.url === commandURL && !!item.key)).toBe(true)
 })
 
 it('逐项提交登记文本和绑定用户，双击只受理一次，参数不进入查询和回执缓存', async () => {
@@ -191,6 +191,20 @@ it('整组及字段 422 定位不丢稿，同文重试复用键，修正后换�
   expect(requests[2].key).not.toBe(requests[0].key)
 })
 
+it.each(['scriptId', 'hosts'])('有参数时也能定位 %s 字段，保留本次输入', async (field) => {
+  mount(() => fail(422, field))
+  await ready()
+  run()
+  await screen.findByText(field === 'hosts' ? L.hostsIssue : L.scriptIssue)
+  const control =
+    field === 'hosts'
+      ? screen.getByRole('button', { name: '更改' })
+      : screen.getByRole('combobox', { name: msg.ops.commands.script })
+  await waitFor(() => expect(document.activeElement).toBe(control))
+  expect(input('zone').value).toBe('east')
+  expect(screen.queryByText(L.group)).toBeNull()
+})
+
 it.each([400, 401, 403, 404, 405, 409, 500, 200])(
   '拒绝或错误状态 %i 不重发或跳转，不暴露服务端错误',
   async (status) => {
@@ -203,7 +217,7 @@ it.each([400, 401, 403, 404, 405, 409, 500, 200])(
         : status === 401 || status === 403
           ? L.denied
           : status === 404 || status === 405
-            ? L.unsupported
+            ? L.rejected
             : status === 409
               ? L.stale
               : L.unknown

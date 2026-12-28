@@ -1,10 +1,11 @@
 import type { QueryClient } from '@tanstack/react-query'
+import type { OpsCommandRequest } from '@/api/schema'
 import { envApi } from '@/lib/env'
 import { currentScript, type ScriptScope } from '../scriptParams/registry'
 import { validRunId } from '@/lib/executions/links'
 import { api, newIdempotencyKey } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import { executeOpsCommand, type KernelRun, type OpsScript } from '../api'
+import type { KernelRun, OpsScript } from '../api'
 import { identity, type Problem } from './model'
 import L from './messages.json'
 
@@ -13,37 +14,29 @@ export function authorized(client: QueryClient, scope: ScriptScope, script: OpsS
   return !!current && identity(current) === identity(script)
 }
 
-type Body = Parameters<typeof executeOpsCommand>[1]
 export type Intent = { input: string; key: string }
 
 export async function submit(
   env: string,
-  body: Body,
-  scriptId: string,
-  params: Record<string, string>,
+  request: OpsCommandRequest,
   intent: { current?: Intent | null },
   signal: AbortSignal,
 ) {
-  const withParams = Object.keys(params).length > 0
-  const send = () => {
-    if (!withParams) return executeOpsCommand(env, body)
-    const request = { ...body, scriptId, params }
-    const input = JSON.stringify(request)
-    if (intent.current?.input !== input) intent.current = { input, key: newIdempotencyKey() }
-    return api.post<KernelRun>(envApi(env, '/ops/commands/with-params'), request, {
-      expectedStatus: 202,
-      signal,
-      idempotencyKey: intent.current.key,
-      get skipAuthRedirect() {
-        return signal.aborted
-      },
-    })
-  }
-  const result = await send()
+  const input = JSON.stringify(request)
+  if (intent.current?.input !== input) intent.current = { input, key: newIdempotencyKey() }
+  const result = await api.post<KernelRun>(envApi(env, '/ops/commands'), request, {
+    expectedStatus: 202,
+    signal,
+    idempotencyKey: intent.current.key,
+    get skipAuthRedirect() {
+      return signal.aborted
+    },
+  })
   if (
     typeof result?.id !== 'string' ||
     !validRunId(result.id) ||
-    (withParams && (result.envId !== env || result.kind !== 'ops_job'))
+    result.envId !== env ||
+    result.kind !== 'ops_job'
   )
     throw new Error(L.unknown)
   return result.id
@@ -57,27 +50,26 @@ export function failure(error: unknown, names: string[]): Problem {
     error.status >= 500 ||
     error.code === 'UNEXPECTED_SUCCESS_STATUS'
   )
-    return { message: names.length ? L.unknown : L.plainUnknown }
+    return { message: L.unknown }
   if (error.status === 401 || error.status === 403)
-    return names.length
-      ? { message: L.denied, reload: true }
-      : { message: L.denied, denied: true, reload: true }
-  if (error.status === 404 || error.status === 405)
-    return { message: names.length ? L.unsupported : L.rejected }
+    return { message: L.denied, denied: true, reload: true }
+  if (error.status === 404 || error.status === 405) return { message: L.rejected }
   if (error.status === 409)
     return error.code === 'IDEMPOTENCY_CONFLICT'
       ? { message: L.conflict }
       : { message: L.stale, reload: true }
   if (error.code === 'production_confirm_required') return { message: L.confirm }
   const keys = new Set(error.fieldErrors.map((f) => f.field))
-  if (!names.length && error.status === 422) {
-    const fields = ['scriptDigest', 'hosts'].filter((key) => keys.has(key))
-    return {
-      fields,
-      message: fields.length && keys.size === fields.length ? undefined : L.rejected,
-    }
-  }
-  const fields = names.filter((name) => keys.has('params.' + name))
-  if (keys.has('params') || fields.length) return { message: L.group, fields }
-  return { message: L.rejected }
+  const allowed = [
+    'scriptId',
+    'scriptDigest',
+    'scriptType',
+    'scriptName',
+    'hosts',
+    ...names.map((n) => 'params.' + n),
+  ]
+  const fields = allowed.filter((field) => keys.has(field))
+  if (keys.has('params') || fields.some((field) => field.startsWith('params.')))
+    return { message: L.group, fields }
+  return { fields, message: fields.length && keys.size === fields.length ? undefined : L.rejected }
 }

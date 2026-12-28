@@ -13,6 +13,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
+	"hiops/internal/ops/jobsapi"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -277,30 +278,15 @@ func TestB09ExternalOpsJobMarksLiveInventoryAndAcknowledgePostgres(t *testing.T)
 	scriptBody := "#!/bin/sh\nset -eu\necho b09-ops-change\n"
 	sum := sha256.Sum256([]byte(scriptBody))
 	digest := hex.EncodeToString(sum[:])
-	h.RegisterApproveAndSyncScripts([]version.ScriptEntry{
+	ids := h.RegisterApproveAndSyncScripts([]version.ScriptEntry{
 		{Name: "b09-hotfix-cmd", Service: "ops", Type: "shell", Content: scriptBody, SHA256: digest},
 	}, execUser)
 
-	var cmdRun execution.Run
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/commands", map[string]any{
-		"name":         "B09 应急命令作业",
-		"hosts":        []string{nodeName},
-		"scriptName":   "b09-hotfix-cmd",
-		"scriptDigest": digest,
-		"scriptType":   "shell",
-		"executeUser":  execUser,
-	}, http.StatusAccepted, &cmdRun)
-
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		_, _ = h.Server.ExecutionService().AdvanceRun(ctx, cmdRun.ID)
-		r, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, cmdRun.ID)
-		if err == nil && execution.IsTerminalStatus(r.Status) {
-			cmdRun = r
-			break
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
+	ack := h.SubmitCommand("b09", jobsapi.OpsCommandRequest{
+		Name: "B09 应急命令作业", Hosts: []string{nodeName}, ScriptID: ids["b09-hotfix-cmd"], ScriptName: "b09-hotfix-cmd", ScriptDigest: digest,
+		ScriptType: "shell", ExecuteUser: execUser,
+	})
+	cmdRun := h.WaitJob(ack.ID)
 	if cmdRun.Status != execution.StatusSucceeded {
 		t.Fatalf("expected ops command job to succeed, got %+v", cmdRun)
 	}

@@ -40,17 +40,12 @@ export function declaration(script: OpsScript, env: string): Declaration {
     script.status !== 'approved' ||
     script.digestMismatch ||
     typeof script.sha256 !== 'string' ||
-    !script.sha256.trim() ||
+    !/^[a-f0-9]{64}$/i.test(script.sha256) ||
+    (script.executeUser && script.executeUser.trim() !== script.executeUser) ||
     (script.approvedSha256 !== undefined && script.approvedSha256 !== script.sha256)
   )
     return invalid
   const fields = rows.filter((r) => !builtins.has(r.name))
-  if (
-    fields.length &&
-    (!/^[a-f0-9]{64}$/i.test(script.sha256) ||
-      (script.executeUser && script.executeUser.trim() !== script.executeUser))
-  )
-    return invalid
   if (fields.some(({ name }) => reserved.has(name) || /^(?:LD_|PYTHON)/.test(name)))
     return { fields: [], error: L.reserved }
   if (fields.some(({ name }) => sensitive.test(name.replaceAll('_', ''))))

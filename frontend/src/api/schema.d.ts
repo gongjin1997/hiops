@@ -2414,30 +2414,18 @@ export interface ObserveCheckRunRequest {
   targetHosts?: string[];
 }
 
-export interface OpsCommandParamsRequest {
-  confirmEnvironment?: string;
-  executeUser?: string;
-  hosts: string[];
-  name?: string;
-  /** @writeOnly */
-  params: Record<string, string>;
-  policy?: OpsStepPolicy;
-  scriptDigest: string;
-  scriptId: string;
-  scriptName: string;
-  scriptType: string;
-  timeout?: number;
-}
-
 export interface OpsCommandRequest {
   confirmEnvironment?: string;
   executeUser?: string;
   hosts: string[];
   name?: string;
+  /** @writeOnly */
+  params?: Record<string, string>;
   policy?: OpsStepPolicy;
   scriptDigest: string;
-  scriptName?: string;
-  scriptType?: string;
+  scriptId: string;
+  scriptName: string;
+  scriptType: string;
   timeout?: number;
 }
 
@@ -5088,9 +5076,6 @@ export interface APIPaths {
   };
   "/environments/{environment}/ops/commands": {
     post: { operationId: "executeOpsCommand"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/ops/commands/with-params": {
-    post: { operationId: "executeOpsCommandWithParams"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/ops/file-collect": {
     post: { operationId: "collectOpsFile"; scope: "environment"; error: ErrorEnvelope };

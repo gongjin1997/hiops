@@ -620,8 +620,9 @@ func TestZ6ProductionConfirmAcrossAllExecutionEndpointsPostgres(t *testing.T) {
 			name:   "ops.commands",
 			pathFn: func(e string) string { return "/api/v1/environments/" + e + "/ops/commands" },
 			baseBody: map[string]any{
-				"name": "z6-cmd", "hosts": []string{"h1"}, "scriptDigest": strings.Repeat("a", 64), "scriptType": "shell",
+				"name": "z6-cmd", "hosts": []string{"h1"}, "scriptId": "z6", "scriptName": "z6", "scriptDigest": strings.Repeat("a", 64), "scriptType": "shell",
 			},
+			headersFn: func() map[string]string { return map[string]string{"Idempotency-Key": "z6-command"} },
 		},
 		{
 			name:   "ops.file-dispatch",

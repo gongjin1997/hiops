@@ -94,6 +94,8 @@ export function useCommand(
         {
           name: name.trim() || undefined,
           hosts,
+          scriptId: script.id,
+          params: Object.keys(params).length ? params : undefined,
           scriptName: script.scriptName,
           scriptDigest: script.sha256,
           scriptType: script.type || 'shell',
@@ -101,8 +103,6 @@ export function useCommand(
           timeout,
           confirmEnvironment: prod.confirmEnvironment,
         },
-        script.id,
-        params,
         intent,
         signal,
       )

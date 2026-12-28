@@ -24,7 +24,8 @@ export function ParameterFields({
       {problem.message && <Notice type="error">{problem.message}</Notice>}
       {fields.map(({ name, expression }) => {
         const value = values.get(name) ?? ''
-        const error = textIssue(value) ?? (problem.fields?.includes(name) ? L.field : undefined)
+        const error =
+          textIssue(value) ?? (problem.fields?.includes('params.' + name) ? L.field : undefined)
         return (
           <Field key={name} label={name} error={error}>
             <Textarea

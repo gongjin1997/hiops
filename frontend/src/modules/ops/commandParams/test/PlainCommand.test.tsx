@@ -47,6 +47,7 @@ const invalid = (...fields: string[]) =>
     { status: 422 },
   )
 const posts: Record<string, unknown>[] = []
+const keys: string[] = []
 const reads: string[] = []
 const click = (name: string) => fireEvent.click(screen.getByText(name))
 const run = () => click(msg.ops.commands.submit)
@@ -62,6 +63,7 @@ function mount(reply: () => Response | Promise<Response>) {
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     const url = new URL(path, 'http://local')
     if (init.method === 'POST' && url.pathname === root + '/ops/commands') {
+      keys.push(new Headers(init.headers).get('Idempotency-Key') ?? '')
       posts.push(JSON.parse(String(init.body)))
       return reply()
     }
@@ -103,11 +105,12 @@ async function ready() {
 }
 
 beforeEach(() => {
-  posts.length = reads.length = 0
+  posts.length = reads.length = keys.length = 0
   const style = window.getComputedStyle.bind(window)
   vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => style(el))
 })
 afterEach(() => {
+  expect(keys.every(Boolean)).toBe(true)
   expect(document.body.textContent).not.toContain('unsafe-marker')
   expect(
     reads.every((path) =>
@@ -121,13 +124,13 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it.each([['hosts'], ['scriptDigest'], ['unknown']])(
+it.each([['hosts'], ['scriptId'], ['scriptDigest'], ['unknown']])(
   '仅收到 %s 时只提示对应项，安全处理未映射字段',
   async (key) => {
     mount(() => invalid(key))
     await ready()
     await screen.findByText(
-      key === 'hosts' ? L.hostsIssue : key === 'scriptDigest' ? L.scriptIssue : L.rejected,
+      key === 'hosts' ? L.hostsIssue : key.startsWith('script') ? L.scriptIssue : L.rejected,
     )
     expect(screen.getAllByRole('alert')).toHaveLength(1)
     if (key !== 'unknown')
@@ -168,13 +171,31 @@ it.each([false, true])(
     expect(posts[1]).toEqual({
       name: '草稿',
       hosts: ['two'],
+      scriptId: 'b',
       scriptName: 'demo-b',
       scriptType: 'shell',
       scriptDigest: scripts[1].sha256,
       timeout: 300,
       executeUser: 'runner',
     })
+    expect(keys[1]).not.toBe(keys[0])
     expect(reads.filter((path) => path.endsWith(record.id))).toHaveLength(1)
+  },
+)
+
+it.each([{ envId: 'other' }, { kind: 'template' }, { id: '' }])(
+  '普通命令拒绝不匹配的回执 %j，同一请求重试不重复建单',
+  async (patch) => {
+    mount(() =>
+      posts.length === 1 ? Response.json({ ...record, ...patch }, { status: 202 }) : accepted(),
+    )
+    await ready()
+    await screen.findByText(L.unknown)
+    expect(reads.some((path) => path.endsWith(record.id))).toBe(false)
+    run()
+    await screen.findAllByText(record.name)
+    expect(posts).toHaveLength(2)
+    expect(keys[1]).toBe(keys[0])
   },
 )
 

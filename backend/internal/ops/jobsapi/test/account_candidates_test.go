@@ -866,14 +866,19 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	if len(candAfterBoth.Items) != 0 {
 		t.Fatalf("candidate should vanish once all shared records are deleted: %+v", candAfterBoth)
 	}
-	// A stale form cannot submit an inline job after the last local
-	// registration disappears. A live namesake in another environment is irrelevant.
+	// Deleted account must fail for registered scripts and file dispatch alike.
+	req := plainCommand(t, srv, "main")
+	req.ExecuteUser = "shared-runner"
+	command, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
 	before := snapshotOpsDB(t, ctx, db)
 	for _, tc := range []struct{ end, body string }{
-		{"commands", `{"executeUser":"shared-runner","hosts":["fixture"],"scriptDigest":"test"}`},
+		{"commands", string(command)},
 		{"file-dispatch", `{"executeUser":"shared-runner","hosts":["fixture"],"path":"/tmp/test"}`},
 	} {
-		rec, raw := callRaw("removed-"+tc.end, http.MethodPost, jobBase+"/ops/"+tc.end, tc.body, operateMain, nil, 422)
+		rec, raw := callRaw("removed-"+tc.end, http.MethodPost, jobBase+"/ops/"+tc.end, tc.body, operateMain, map[string]string{"Idempotency-Key": "removed-" + tc.end}, 422)
 		assertG05Validation(t, tc.end, rec.Code, raw, []string{"executeUser"})
 	}
 	if before != snapshotOpsDB(t, ctx, db) {

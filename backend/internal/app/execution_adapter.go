@@ -479,7 +479,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	// satisfies environment script risk rules, and read its registered param_rules (B01/Z5/W05).
 	var execUser, scriptType, scriptContent string
 	var rawParamRules []byte
-	if req.StepKey == "command-exec" || req.StepKey == execution.StepCommandWithParams {
+	if req.StepKey == execution.StepOpsCommand {
 		script, lookupErr := jobsapi.ResolveCommandRegistration(ctx, tx, envID, digest, in.ScriptID, in.ScriptName, in.ScriptType, in.ExecuteUser)
 		if lookupErr != nil {
 			return execution.DispatchResult{}, errors.New("脚本登记、执行账号或摘要已变化，请重新选择")
@@ -602,7 +602,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 // Legacy job lists and details return ops_jobs.content. The agent still
 // receives the unmodified work via ops_basic_jobs.parameters.
 func publicScriptContent(step string, work []byte) string {
-	if step == execution.StepCommandWithParams {
+	if step == execution.StepOpsCommand {
 		return "{}"
 	}
 	return string(work)
