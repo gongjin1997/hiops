@@ -8,7 +8,6 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/cmdb/catalog"
-	"hiops/internal/cmdb/definition"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/objectstore"
@@ -213,10 +212,7 @@ func ensureEnvironmentStorageTx(ctx context.Context, tx *sql.Tx, id, namespace s
 		return err
 	}
 	return store.WithEnvironmentScope(ctx, tx, namespace, func() error {
-		if err := catalog.SeedIdleMasterDataGroup(ctx, tx); err != nil {
-			return err
-		}
-		return definition.SeedModels(ctx, tx)
+		return catalog.SeedIdleMasterDataGroup(ctx, tx)
 	})
 }
 

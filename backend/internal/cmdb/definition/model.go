@@ -3,18 +3,18 @@ package definition
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/lib/pq"
 
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/host"
 	"hiops/internal/cmdb/topology"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
-	"hiops/internal/store"
 )
 
 // CMDBModelRequest 描述一个自定义资产模型。
@@ -64,14 +64,7 @@ type builtin struct {
 	name, group, description string
 	fields                   []CMDBModelField
 	relations                []CMDBModelRelation
-	count                    func(tally) int
-}
-
-// tally 是数内置模型有多少实例要用的东西。
-type tally struct {
-	hosts, processes int
-	nodes            topology.Directory
-	master           catalog.MasterData
+	countSource              string
 }
 
 // 名称、分组、字段和关系由同一份内置定义维护。
@@ -81,15 +74,15 @@ var builtins = map[string]builtin{
 		description: "登记在主机台账里的服务器。",
 		fields: fieldsOf(host.HostAssetView{}, "hostName", "address", "lifecycleStatus", "channelType", "regionName", "securityZoneName",
 			"topologyNodeName", "description", "labels", "osInfo", "arch", "cpu", "memoryBytes", "diskBytes"),
-		relations: []CMDBModelRelation{{"m_region", "所在区域"}, {"m_security_area", "所在安全域"}, {"m_module", "挂在业务拓扑上，业务、集群和模块都可以"}, {"m_process", "运行进程"}},
-		count:     func(t tally) int { return t.hosts },
+		relations:   []CMDBModelRelation{{"m_region", "所在区域"}, {"m_security_area", "所在安全域"}, {"m_module", "挂在业务拓扑上，业务、集群和模块都可以"}, {"m_process", "运行进程"}},
+		countSource: "host",
 	},
 	"m_process": {
 		name: "进程", group: "业务拓扑",
 		description: "登记的进程，写明应该跑在哪些主机上。",
 		fields:      fieldsOf(CMDBProcessResult{}, "name", "processName", "port", "workDir", "hosts"),
 		relations:   []CMDBModelRelation{{"m_host", "运行在主机上"}},
-		count:       func(t tally) int { return t.processes },
+		countSource: "process",
 	},
 	"m_biz":    layer("业务", "组织架构", "business", "业务拓扑的最上层。", CMDBModelRelation{"m_set", "包含集群"}),
 	"m_set":    layer("集群", "业务拓扑", "cluster", "业务下面的一组模块。", CMDBModelRelation{"m_biz", "属于业务"}, CMDBModelRelation{"m_module", "包含模块"}),
@@ -100,32 +93,12 @@ var builtins = map[string]builtin{
 		CMDBModelRelation{"m_host", "包含主机"}),
 }
 
-// SeedModels runs once, in the transaction that creates this environment's tables.
-func SeedModels(ctx context.Context, tx *sql.Tx) error {
-	scope := catalog.Scope{App: catalog.SystemApp, Actor: httpx.Actor{ID: "system"}}
-	models := make([]CMDBModelResult, 0, len(builtins))
-	for _, code := range builtinCodes {
-		model := builtins[code]
-		models = append(models, CMDBModelResult{
-			CMDBModelRequest: CMDBModelRequest{Code: code, Name: model.name, GroupName: model.group, Description: model.description},
-			Meta:             scope.Stamp(store.UID()),
-		})
-	}
-	raw, err := json.Marshal(models)
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO cmdb_models(id,payload)
- SELECT m->>'id',m FROM jsonb_array_elements($1::jsonb) m`, raw)
-	return err
-}
-
 func layer(name, group, level, description string, relations ...CMDBModelRelation) builtin {
 	return builtin{
 		name: name, group: group,
 		description: description, relations: append(relations, CMDBModelRelation{"m_host", "挂着主机"}),
-		fields: fieldsOf(topology.CMDBTopologyNodeRequest{}, "name", "parentId", "level", "description"),
-		count:  func(t tally) int { return t.nodes.Count(level) },
+		fields:      fieldsOf(topology.CMDBTopologyNodeRequest{}, "name", "parentId", "level", "description"),
+		countSource: level,
 	}
 }
 
@@ -133,8 +106,8 @@ func place(name, level, description string, relations ...CMDBModelRelation) buil
 	return builtin{
 		name: name, group: "组织架构",
 		description: description, relations: relations,
-		fields: []CMDBModelField{{"sourceName", "名称", "显示名称"}, {"code", "编码", "对接外部系统用的编码"}, {"parentId", "上级", "上一级的编号"}},
-		count:  func(t tally) int { return len(t.master[level]) },
+		fields:      []CMDBModelField{{"sourceName", "名称", "显示名称"}, {"code", "编码", "对接外部系统用的编码"}, {"parentId", "上级", "上一级的编号"}},
+		countSource: level,
 	}
 }
 
@@ -223,35 +196,59 @@ func modelPage(ctx context.Context, scope catalog.Scope, size, offset int) (out 
 	if err != nil {
 		return out, err
 	}
-	var counted tally
-	if slices.ContainsFunc(docs, func(m CMDBModelResult) bool { return m.AppID == catalog.SystemApp }) {
-		if counted, err = count(ctx, scope); err != nil {
-			return out, err
-		}
+	out = CMDBModelList{Items: make([]CMDBModelItem, 0, size), Total: total + len(builtinCodes)}
+	for _, doc := range docs {
+		out.Items = append(out.Items, CMDBModelItem{CMDBModelResult: doc, Fields: []CMDBModelField{}, Relations: []CMDBModelRelation{}})
 	}
-	out = CMDBModelList{Items: make([]CMDBModelItem, len(docs)), Total: total}
-	for i, doc := range docs {
-		item := CMDBModelItem{
-			CMDBModelResult: doc,
-			Fields:          []CMDBModelField{}, Relations: []CMDBModelRelation{},
-		}
-		if known, ok := builtins[item.Code]; ok && item.AppID == catalog.SystemApp {
-			instances := known.count(counted)
-			item.Builtin, item.Fields, item.Relations, item.Instances = true, known.fields, known.relations, &instances
-		}
-		out.Items[i] = item
+	// 自定义记录按新增顺序倒排在前。只在当前页包含内置模型时统计实例。
+	if len(out.Items) == size || offset >= out.Total {
+		return out, nil
+	}
+	codes := builtinCodes[max(0, offset-total):]
+	codes = codes[:min(len(codes), size-len(out.Items))]
+	counted, err := modelCounts(ctx, scope, codes)
+	if err != nil {
+		return CMDBModelList{}, err
+	}
+	for _, code := range codes {
+		m := builtins[code]
+		n := counted[m.countSource]
+		out.Items = append(out.Items, CMDBModelItem{
+			CMDBModelResult: CMDBModelResult{
+				CMDBModelRequest: CMDBModelRequest{Code: code, Name: m.name, GroupName: m.group, Description: m.description},
+				Meta:             catalog.Meta{ID: code, AppID: catalog.SystemApp, UpdatedBy: "system"},
+			},
+			Builtin: true, Fields: m.fields, Relations: m.relations, Instances: &n,
+		})
 	}
 	return out, nil
 }
 
-func count(ctx context.Context, scope catalog.Scope) (t tally, err error) {
-	if err = scope.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM cmdb_instances WHERE kind=$2 AND payload->>'appid'=$1),
- (SELECT count(*) FROM `+processes.table+` WHERE `+localDefinition+`)`, scope.App, catalog.HostKind).Scan(&t.hosts, &t.processes); err != nil {
-		return t, err
+// 一次聚合当前页的实例数，不把全部业务拓扑和区域节点加载到内存。
+func modelCounts(ctx context.Context, scope catalog.Scope, codes []string) (map[string]int, error) {
+	sources := make([]string, len(codes))
+	for i, code := range codes {
+		sources[i] = builtins[code].countSource
 	}
-	if t.nodes, err = topology.Load(ctx, scope.DB, scope.App); err != nil {
-		return t, err
+	rows, err := scope.DB.QueryContext(ctx, `SELECT 'host',count(*) FROM cmdb_instances
+ WHERE kind=$2 AND payload->>'appid'=$1 AND 'host'=ANY($4::text[])
+ UNION ALL SELECT 'process',count(*) FROM cmdb_processes WHERE `+localDefinition+` AND 'process'=ANY($4)
+ UNION ALL SELECT level,count(*) FROM cmdb_topology_nodes
+ WHERE app_id=$1 AND level IN ('business','cluster','module') AND level=ANY($4) GROUP BY level
+ UNION ALL SELECT source_type,count(*) FROM config_master_data
+ WHERE app_id IN ($1,$3) AND source_type=ANY($4) GROUP BY source_type`, scope.App, catalog.HostKind, catalog.SystemApp, pq.Array(sources))
+	if err != nil {
+		return nil, err
 	}
-	t.master, err = catalog.LoadMasterData(ctx, scope.DB, scope.App)
-	return t, err
+	defer rows.Close()
+	counts := make(map[string]int, len(codes))
+	for rows.Next() {
+		var key string
+		var n int
+		if err := rows.Scan(&key, &n); err != nil {
+			return nil, err
+		}
+		counts[key] = n
+	}
+	return counts, rows.Err()
 }

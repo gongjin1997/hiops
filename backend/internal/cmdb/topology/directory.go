@@ -38,16 +38,6 @@ func Load(ctx context.Context, q catalog.Reader, app string) (Directory, error) 
 	return d, rows.Err()
 }
 
-func (d Directory) Count(level string) int {
-	count := 0
-	for _, node := range d {
-		if node.Level == level {
-			count++
-		}
-	}
-	return count
-}
-
 // InBranch 检查自身和全部上级。最多访问目录里的节点数，避免错误数据成环。
 func (d Directory) InBranch(id, ancestor string) bool {
 	for steps := 0; id != "" && steps < len(d); steps++ {

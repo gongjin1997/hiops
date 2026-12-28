@@ -92,9 +92,7 @@ func TestModelDeleteOwnershipPG16(t *testing.T) {
 	}
 	check := func(t *testing.T, id string, doc map[string]any, allow bool) {
 		t.Helper()
-		if doc != nil {
-			seedDeleteModel(t, db, id, doc)
-		}
+		seedDeleteModel(t, db, id, doc)
 		before, n, _ := modelDeleteState(t, h, id)
 		if before == "" || n != 0 {
 			t.Fatal("invalid fixture")
@@ -113,12 +111,13 @@ func TestModelDeleteOwnershipPG16(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) { check(t, tc.name, tc.doc, tc.allow) })
 	}
-	var builtIn string
-	if err := db.QueryRowContext(t.Context(), `SELECT id FROM cmdb_models WHERE payload->>'appid'='cmdb_system' AND payload->>'code'='m_host'`).Scan(&builtIn); err != nil {
-		t.Fatal(err)
+	status, body := assettest.JSON(t, h, "DELETE", modelDeletePath(env, "m_host"), nil)
+	if status != 404 || !bytes.Equal(body, missing) {
+		t.Fatal("builtin can be deleted")
 	}
-	t.Run("seeded-system", func(t *testing.T) { check(t, builtIn, nil, false) })
-
+	if row, n, _ := modelDeleteState(t, h, "m_host"); row != "" || n != 0 {
+		t.Fatal("synthetic model persisted or deleted")
+	}
 }
 
 func TestModelDeletePermissionsAndRetryPG16(t *testing.T) {

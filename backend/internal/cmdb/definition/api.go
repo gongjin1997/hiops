@@ -187,11 +187,7 @@ func (a API) remove(w http.ResponseWriter, r *http.Request, k kind) {
 
 // readDefinitions 只读取当前应用的定义。整批读取时直接用行数，无需另外查询总数。
 func readDefinitions[T any](ctx context.Context, q catalog.Reader, scope catalog.Scope, k kind, size, offset int, ids ...string) (docs []T, total int, err error) {
-	visible := localDefinition
-	if k.table == modelKind.table {
-		visible = "(" + localDefinition + " OR payload->>'appid'='" + catalog.SystemApp + "')"
-	}
-	from := ` FROM ` + k.table + ` WHERE ` + visible + ` AND ($2::text[] IS NULL OR id=ANY($2))`
+	from := ` FROM ` + k.table + ` WHERE ` + k.editable() + ` AND ($2::text[] IS NULL OR id=ANY($2))`
 	if size > 0 {
 		if err = q.QueryRowContext(ctx, `SELECT count(*)`+from, scope.App, pq.Array(ids)).Scan(&total); err != nil {
 			return nil, 0, err

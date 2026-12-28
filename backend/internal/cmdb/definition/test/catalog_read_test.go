@@ -17,6 +17,10 @@ func TestCMDBListModelsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	envID := h.EnvID
 
+	var stored int
+	if err := h.EnvDB().QueryRow("SELECT count(*) FROM cmdb_models").Scan(&stored); err != nil || stored != 0 {
+		t.Errorf("built-in models must not be copied into the environment: rows=%d err=%v", stored, err)
+	}
 	// Each fresh environment exposes the same built-in definitions.
 	var list struct {
 		Items []map[string]any `json:"items"`
@@ -63,8 +67,8 @@ func TestCMDBListModelsPostgres(t *testing.T) {
 		if _, duplicate := got["uniqueId"]; duplicate || got["builtin"] != true || got["instances"] == nil || len(got["fields"].([]any)) == 0 {
 			t.Fatalf("model %s: unexpected fields: %#v", code, got)
 		}
-		if got["appid"] != "cmdb_system" {
-			t.Fatalf("model %s: appid=%v, want cmdb_system", code, got["appid"])
+		if got["id"] != code || got["appid"] != "cmdb_system" || got["updatedAt"] != "" {
+			t.Fatalf("unstable builtin: %s id=%v app=%v updated=%v", code, got["id"], got["appid"], got["updatedAt"])
 		}
 	}
 
@@ -108,7 +112,27 @@ func TestCMDBListModelsPostgres(t *testing.T) {
 	if _, leaked := byID["foreign-model-82"]; leaked {
 		t.Fatal("foreign appid model leaked into current environment models list")
 	}
-
+	if list.Total != len(wantBuiltins)+1 || len(list.Items) != list.Total || list.Items[0]["code"] != "Ledger_82" {
+		t.Fatalf("custom and builtin count %d, total %d", len(list.Items), list.Total)
+	}
+	// Cross the custom/builtin boundary, include a short last page and request an empty page.
+	for page := 1; page <= 4; page++ {
+		var part struct {
+			Items []map[string]any
+			Total int
+		}
+		h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/cmdb/models?pageSize=4&page=%d", envID, page), nil, 200, &part)
+		start := min(len(list.Items), (page-1)*4)
+		end := min(len(list.Items), page*4)
+		if part.Total != list.Total || part.Items == nil || len(part.Items) != end-start {
+			t.Fatalf("page %d: items=%d total=%d", page, len(part.Items), part.Total)
+		}
+		for i, item := range part.Items {
+			if item["id"] != list.Items[start+i]["id"] {
+				t.Fatalf("page %d row %d changed", page, i)
+			}
+		}
+	}
 }
 
 func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
@@ -464,4 +488,52 @@ FROM generate_series(1, 10000) i ORDER BY i`, envID); err != nil {
 	}
 
 	assertWindowParity("all hosts listed", 1, 1)
+}
+
+func TestCMDBModelInstanceCountsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	read := func() map[string]int {
+		var page struct {
+			Items []struct {
+				Code      string
+				Instances int
+			}
+		}
+		h.API("GET", "/api/v1/environments/"+h.EnvID+"/cmdb/models", nil, 200, &page)
+		counts := map[string]int{}
+		for _, item := range page.Items {
+			counts[item.Code] = item.Instances
+		}
+		return counts
+	}
+	before := read()
+	if before["m_tenant"] != 1 {
+		t.Fatal("idle group missing")
+	}
+	for _, app := range []string{h.EnvServer().LegacyAppID(), "outside"} {
+		_, err := h.EnvDB().Exec(`WITH hosts AS (
+ INSERT INTO cmdb_instances(kind,id,payload) SELECT 'cmdb_host_t',$1||n,jsonb_build_object('id',$1||n,'appid',$1::text)
+ FROM generate_series(1,2) n
+ ), processes AS (
+ INSERT INTO cmdb_processes(id,payload) VALUES($1,jsonb_build_object('id',$1::text,'appid',$1::text,'name','worker','hostIds','[]'::jsonb))
+ ), topology AS (
+ INSERT INTO cmdb_topology_nodes(app_id,id,name,level,updated_by)
+ SELECT $1,level,level,level,'test' FROM unnest('{business,cluster,module}'::text[]) level
+ )
+ INSERT INTO config_master_data(id,app_id,source_name,source_type,updated_by)
+ SELECT $1||level,$1,level,level,'test' FROM unnest('{enterprise,region,security_domain}'::text[]) level`, app)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := read()
+	for code, n := range before {
+		want := 1
+		if code == "m_host" {
+			want = 2
+		}
+		if after[code]-n != want {
+			t.Errorf("%s: before=%d after=%d", code, n, after[code])
+		}
+	}
 }
