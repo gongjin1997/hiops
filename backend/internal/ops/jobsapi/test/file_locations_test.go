@@ -2,6 +2,7 @@ package jobsapi_test
 
 import (
 	"bytes"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -155,8 +156,8 @@ func TestFileStorePutAndReceiptRollbackPostgres(t *testing.T) {
 	key := objectKey(t, h, work.ID, s.ID)
 	data := []byte("private-marker-rollback")
 	s.Fail("PUT")
-	if code := p.file(t, work, data, false); code != 422 || s.Read(key) != nil {
-		t.Fatal("PUT failed but file accepted")
+	if code := p.file(t, work, data, false); code != http.StatusServiceUnavailable || s.Read(key) != nil {
+		t.Fatalf("failed PUT returned HTTP %d or left an object", code)
 	}
 	s.Fail("")
 	// Fail after the PUT and receipt callback, before metadata publication.
@@ -167,7 +168,7 @@ func TestFileStorePutAndReceiptRollbackPostgres(t *testing.T) {
  FOR EACH ROW WHEN (NEW.digest IS NOT NULL) EXECUTE FUNCTION fail_file_receipt()`); err != nil {
 		t.Fatal(err)
 	}
-	if code := p.file(t, work, data, false); code != 422 {
+	if code := p.file(t, work, data, false); code != http.StatusInternalServerError {
 		t.Fatalf("unexpected rollback status %d", code)
 	}
 	prior := s.Read(key)
@@ -203,14 +204,18 @@ func TestFileStorePendingCleanupPostgres(t *testing.T) {
 	}
 	k := objectKey(t, h, w.ID, s.ID)
 	s.Fail("GET")
-	if a.file(t, w, []byte("private-marker-pending"), false) != 422 || s.Read(k) == nil {
-		t.Fatal("invalid upload verification fixture")
+	if code := a.file(t, w, []byte("private-marker-pending"), false); code != http.StatusServiceUnavailable || s.Read(k) == nil {
+		t.Fatalf("failed readback returned HTTP %d or lost the uploaded object", code)
 	}
 	s.Fail("")
-	if _, err := h.DB.Exec("UPDATE ops_collection_objects SET expires_at=now()-interval '1 hour'"); err != nil {
-		t.Fatal(err)
+	// Both the queued and the partially uploaded reservation expire three minutes
+	// after the job deadline. Exercise the actual schedule without changing the rows.
+	var correct bool
+	if err := h.EnvDB().QueryRow(`SELECT count(*)=2 AND bool_and(o.expires_at=j.deadline+interval '3 minutes')
+FROM ops_collection_objects o JOIN ops_basic_jobs j USING(job) WHERE o.environment_id=$1`, h.EnvID).Scan(&correct); err != nil || !correct {
+		t.Fatal("pending expiry mismatch", err)
 	}
-	if err := collect.PurgeExpired(t.Context(), h.DB, h.Server.OpsService().CredentialKey, time.Now(), 10); err != nil {
+	if err := collect.PurgeExpired(t.Context(), h.DB, h.Server.OpsService().CredentialKey, time.Now().Add(10*time.Minute), 10); err != nil {
 		t.Fatal(err)
 	}
 	for _, target := range run.Steps[0].Targets {
