@@ -15,6 +15,7 @@ import {
   Field,
   FormModal,
   Hint,
+  IconButton,
   Input,
   Notice,
   PasswordInput,
@@ -430,15 +431,12 @@ export function ParameterFields({
                   onChange={(next) => update({ sensitive: next })}
                 />
                 {!readOnly && (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="text-destructive hover:text-destructive"
-                    aria-label={C.remove + tag}
+                  <IconButton
+                    danger
+                    icon={<Trash2 />}
+                    label={C.remove + tag}
                     onClick={() => onChange(params.filter((_, idx) => i !== idx))}
-                  >
-                    <Trash2 />
-                  </Button>
+                  />
                 )}
                 {fields.length > 0 && (
                   <div className="col-span-full">

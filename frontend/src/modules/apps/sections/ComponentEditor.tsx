@@ -37,7 +37,6 @@ import {
   Switch,
   Textarea,
   Time,
-  useCloseGuard,
   useUnsavedGuard,
 } from '@/kit'
 
@@ -106,7 +105,6 @@ type EditorProps = { env: string; id?: string; copy?: boolean; close: () => void
 
 export function ComponentEditor(props: EditorProps) {
   const query = useComponent(props.env, props.id ?? '')
-  // 编辑器占满整页而地址不变：面包屑补上“组件 / 编辑”，页面不另放标题
   usePageCrumbs(
     props.id
       ? [
@@ -172,8 +170,6 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
     description !== (initial?.description ?? '') ||
     disabled !== !!initial?.disabled ||
     (initial ? steps !== initial.steps : steps.length > 0)
-  useUnsavedGuard(dirty)
-  const cancel = useCloseGuard(dirty, close)
   const save = useAction(
     () =>
       saveComponent(
@@ -194,9 +190,17 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
       success: original ? C.saved : C.created,
       invalidate: [appsKeys.components(env)],
       errorToast: false,
-      onSuccess: close,
     },
   )
+  useUnsavedGuard(dirty && !save.isSuccess)
+  // 等保存成功解除草稿保护后再离开
+  const leave = useRef(close)
+  useEffect(() => {
+    leave.current = close
+  })
+  useEffect(() => {
+    if (save.isSuccess) leave.current()
+  }, [save.isSuccess])
   const errors = isApiError(save.error) ? save.error.fieldErrors : localErrors
   const field = (key: string) => errors.find((e) => e.field === key)?.message
   const conflict = !!field('revision')
@@ -245,7 +249,7 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
       }
       footer={
         <>
-          <Button variant="outline" disabled={save.isPending} onClick={() => void cancel()}>
+          <Button variant="outline" disabled={save.isPending} onClick={close}>
             {T.cancel}
           </Button>
           <Button

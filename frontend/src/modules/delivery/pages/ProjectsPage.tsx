@@ -1,13 +1,14 @@
 // 交付工程（页面设计「交付工程」，列表模式）：一张填满的列表卡片。已验收的交付在“交付台账”菜单里。
 import { useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { hueOf } from '@/lib/kind'
 import { useNavigate } from '@/lib/router'
 
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { useListState, localPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
 import { enc } from '@/lib/request/client'
@@ -16,13 +17,12 @@ import {
   deliveryKeys,
   executeProjectAction,
   useProjects,
-  useScenarios,
   type DeliveryProject,
 } from '../api'
-import { inProgress } from '@/lib/overview/projects'
+import { inProgress, projectStageLabel, useScenarios } from '@/lib/overview/projects'
 import summary from '@/lib/overview/summary.json'
 import { labelOf, statusOptions } from '@/lib/status'
-import { projectAllows, projectStageLabel, projectStageProgress } from '../util'
+import { projectAllows, projectStageProgress } from '../util'
 import {
   Button,
   type Column,
@@ -130,7 +130,7 @@ export function ProjectsPage() {
       key: 'product',
       title: L.cols.product,
       width: 120,
-      defaultHidden: true,
+      showFrom: 1280,
       dataIndex: 'product',
     },
     {
@@ -138,7 +138,7 @@ export function ProjectsPage() {
       title: L.cols.scenario,
       width: 96,
       render: (_, r) => (
-        <Tag>
+        <Tag hue={hueOf('action', r.scenario)}>
           {D.scenario[r.scenario] ??
             r.scenarioLabel ??
             labelOf(D.scenario, r.scenario, 'delivery.scenario')}
@@ -179,7 +179,7 @@ export function ProjectsPage() {
       key: 'creator',
       title: L.cols.creator,
       width: 120,
-      defaultHidden: true,
+      showFrom: 1160,
       render: (_, r) => <Person name={r.createdBy} />,
     },
     {
@@ -257,7 +257,7 @@ export function ProjectsPage() {
         }}
         variant="bare"
         columns={projectCols}
-        data={projects.error || !projects.data ? undefined : filteredProjects}
+        {...localPage(list, projects.error || !projects.data ? undefined : filteredProjects)}
         rowKey={(r) => r.id}
         query={projects}
         empty={list.filtered ? { title: L.noMatch } : { title: L.empty, description: L.emptyDesc }}

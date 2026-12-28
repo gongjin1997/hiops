@@ -1,9 +1,10 @@
-// 同一日期的总数、成功和失败柱均进入当日全部执行。图例仍可切换序列。
+// 每天一根柱：失败、成功、其余叠在一起，柱高就是当天总次数；整列点进当日全部执行。
 import { useEffect, useRef } from 'react'
 import * as echarts from 'echarts/core'
 import { BarChart } from 'echarts/charts'
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
 import { SVGRenderer } from 'echarts/renderers'
+import { formatNumber } from '@/lib/format'
 import { FONT, useColors } from '@/lib/palette'
 import { Link } from '@/lib/router'
 import { dayLink, type OverviewDay } from '@/lib/executions/overview'
@@ -15,6 +16,21 @@ import s from '../monitor.module.css'
 echarts.use([BarChart, GridComponent, LegendComponent, TooltipComponent, SVGRenderer])
 const grid = { top: 28, left: 48, right: 12, bottom: 24 }
 const K = msg.monitor.metrics
+
+/** 当天既没成功也没失败的：还在执行、已取消，或旧数据没有分开记 */
+const others = (d: OverviewDay) => Math.max(0, d.total - (d.done ?? 0) - (d.failed ?? 0))
+
+const tip = (d: OverviewDay, rates: boolean) =>
+  [
+    d.day,
+    rates && `${T.jobsPercent} ${jobRates([d])[0] ?? msg.common.empty}`,
+    `${K.chartTotal} ${formatNumber(d.total)}`,
+    `${K.chartFailed} ${formatNumber(d.failed)}`,
+    `${K.chartDone} ${formatNumber(d.done)}`,
+    !!others(d) && `${K.chartOthers} ${formatNumber(others(d))}`,
+  ]
+    .filter(Boolean)
+    .join('\n')
 
 export default function ExecutionBars({
   env,
@@ -37,7 +53,6 @@ export default function ExecutionBars({
     chart.setOption({
       animation: false,
       grid,
-      color: [color('chart-1'), color('success-dot'), color('destructive')],
       legend: {
         top: 0,
         left: 0,
@@ -49,8 +64,13 @@ export default function ExecutionBars({
       },
       tooltip: {
         trigger: 'axis',
+        axisPointer: { type: 'shadow', shadowStyle: { color: color('fill', 0.6) } },
         confine: true,
         renderMode: 'richText',
+        formatter: (items: { dataIndex: number }[]) => {
+          const day = days[items[0]?.dataIndex ?? -1]
+          return day ? tip(day, rates) : ''
+        },
         backgroundColor: color('popover'),
         borderColor: color('border'),
         textStyle: { color: color('foreground'), fontSize: 12 },
@@ -71,13 +91,19 @@ export default function ExecutionBars({
         splitLine: { lineStyle: { color: color('border') } },
       },
       series: (rates
-        ? [{ name: T.jobsPercent, data: jobRates(days) }]
+        ? [{ name: T.jobsPercent, hue: 'chart-1', data: jobRates(days) }]
         : [
-            { name: K.chartTotal, data: days.map((d) => d.total) },
-            { name: K.chartDone, data: days.map((d) => d.done ?? null) },
-            { name: K.chartFailed, data: days.map((d) => d.failed ?? null) },
+            { name: K.chartFailed, hue: 'destructive', data: days.map((d) => d.failed ?? null) },
+            { name: K.chartDone, hue: 'success-dot', data: days.map((d) => d.done ?? null) },
+            { name: K.chartOthers, hue: 'chart-muted', data: days.map(others) },
           ]
-      ).map((series) => ({ ...series, type: 'bar', barMaxWidth: 16 })),
+      ).map(({ hue, ...series }) => ({
+        ...series,
+        type: 'bar',
+        stack: 'day',
+        barMaxWidth: 24,
+        itemStyle: { color: color(hue) },
+      })),
     })
     const observer = new ResizeObserver(() => chart.resize())
     observer.observe(node.current!)

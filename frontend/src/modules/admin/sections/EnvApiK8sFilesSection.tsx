@@ -93,7 +93,7 @@ export function EnvApiCallSection({ envId }: { envId: string }) {
     {
       key: 'name',
       title: A.cols.name,
-      render: (_, r) => <span className="font-semibold">{r.name}</span>,
+      render: (_, r) => <span className="font-medium">{r.name}</span>,
     },
     { key: 'prefix', title: A.cols.prefix, render: (_, r) => <Mono>{r.httpsPrefix}</Mono> },
     {
@@ -394,7 +394,7 @@ export function EnvK8sSection({
 
   return (
     <div className={s.section}>
-      <SectionTitle extra={<StatusDot tone={status.tone}>{status.label}</StatusDot>}>
+      <SectionTitle topic="target" extra={<StatusDot tone={status.tone}>{status.label}</StatusDot>}>
         {K.title}
       </SectionTitle>
       <Hint>{K.desc}</Hint>

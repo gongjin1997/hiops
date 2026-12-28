@@ -98,6 +98,8 @@ export const status = {
     cancelled: '已取消',
   },
   /** 定时编排与单次触发记录 */
+  /** 登记项的开关：服务检查、接口、接口路由、上游服务、组件模板 */
+  switch: { active: '已启用', disabled: '已停用', pending_config: '待配置' },
   schedule: { active: '启用中', paused: '已暂停', completed: '已完成', cancelled: '已取消' },
   scheduleOccurrence: {
     started: '已启动',

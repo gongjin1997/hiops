@@ -232,7 +232,7 @@ export function SideTree({
                 }}
                 title={node.title ?? node.label}
                 className={cn(
-                  'group/item min-h-9 cursor-pointer pr-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50',
+                  'group/item min-h-9 cursor-pointer pr-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
                   sideRow,
                   'gap-1',
                   current && sideRowOn,

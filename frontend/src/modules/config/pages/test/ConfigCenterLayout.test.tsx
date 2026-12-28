@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import { TestShell } from '@/testing/shell'
+import { NARROW_PANE, stubTableWidth } from '@/testing/table'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
@@ -10,6 +11,7 @@ import { msg } from '@/i18n'
 import { ConfirmProvider } from '@/kit'
 import { ConfigCenterPage } from '../ConfigCenterPage'
 
+beforeEach(() => stubTableWidth(NARROW_PANE))
 afterEach(() => {
   cleanup()
   window.localStorage.clear()
@@ -147,6 +149,7 @@ it('分享地址从服务端加载第 21 页，分组计数不随当前页变化
   const input = screen.getByPlaceholderText(msg.config.items.search)
   input.focus()
   fireEvent.change(input, { target: { value: '新_%' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
   await waitFor(() => expect(queries.at(-1)?.get('q')).toBe('新_%'))
   await screen.findByRole('link', { name: '新_%.default.1' })
   expect(document.activeElement).toBe(input)

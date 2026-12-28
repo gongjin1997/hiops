@@ -1,13 +1,14 @@
 // 环境管理列表（页面设计「环境管理」，列表模式）：环境名称、类型、我的角色、参数来源、运行情况（P6-15）、说明、操作（编辑、成员、详情，更多：设为默认环境、删除）。
 // 删除（P6-15）要输入环境名称确认；后端只标记删除，安装时创建的环境不能删，还有执行没结束时返回 409，错误留在确认框里。
 import { useEffect, useMemo, useState } from 'react'
+import { hueOf } from '@/lib/kind'
 import { useNavigate, useSearchParams } from '@/lib/router'
 
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { ENV_CLASS_TONE, envKeys, normalizeEnvClass, selectSessionEnvironment } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { useListState, localPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { formatDuration } from '@/lib/format'
@@ -167,7 +168,9 @@ export function EnvironmentsPage() {
       width: 108,
       render: (_, r) =>
         r.role ? (
-          <Tag>{labelOf(C.levels, normalizeEnvRole(r.role), 'admin.envLevel')}</Tag>
+          <Tag hue={hueOf('level', normalizeEnvRole(r.role))}>
+            {labelOf(C.levels, normalizeEnvRole(r.role), 'admin.envLevel')}
+          </Tag>
         ) : (
           msg.common.empty
         ),
@@ -177,7 +180,7 @@ export function EnvironmentsPage() {
       title: E.cols.paramMode,
       width: 148,
       // 加了“运行情况”后 1280 宽放不下（按列宽合计 1152 > 1028），参数来源在详情的基本信息里也有，默认隐藏、列设置里可打开
-      defaultHidden: true,
+      showFrom: 1240,
       render: (_, r) => (r.localDeploymentParameters ? E.paramLocal : E.paramTemplate),
     },
     ...(canReadLoad
@@ -236,7 +239,7 @@ export function EnvironmentsPage() {
         id="admin.environments"
         rowKey={(r) => r.id}
         columns={columns}
-        data={rows}
+        {...localPage(list, rows)}
         query={envs}
         empty={
           list.filtered

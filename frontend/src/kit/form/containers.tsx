@@ -4,12 +4,15 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { msg } from '@/i18n'
 import { useElementWidth } from '@/lib/compat/useElementWidth'
+import type { Topic } from '@/lib/kind'
 import { cn } from '@/lib/utils'
 import { DateTimePicker } from '../controls/date-time'
 import { DisabledContext, useDisabled } from '../controls/disabled'
 import { NumberInput } from '../controls/number-input'
 import { PasswordInput } from '../controls/password-input'
 import { GROUP_CONTROL, Switch } from '../controls/toggles'
+import { SectionHeading } from '../display/heading'
+import { TopicIcon } from '../display/kind'
 import { Notice } from '../feedback/notice'
 import { Panel, type PanelProps } from '../layout/panel'
 import { Drawer, Modal } from '../overlay/modal'
@@ -26,10 +29,10 @@ export function FormLock({ locked, children }: { locked: boolean; children: Reac
   return <DisabledContext.Provider value={!!outer || locked}>{children}</DisabledContext.Provider>
 }
 
-/** 卡片里内联表单的操作行：靠右，主操作在最右。 */
+/** 卡片里内联表单的操作行：靠右，主操作在最右。表单比一屏长时停在底边，“保存”一直看得到。 */
 export function FormActions({ children }: { children: React.ReactNode }) {
   return (
-    <div className="col-span-full mt-6 flex flex-wrap items-center justify-end gap-2">
+    <div className="sticky bottom-0 z-[1] col-span-full mt-6 flex flex-wrap items-center justify-end gap-2 border-t bg-card py-3">
       {children}
     </div>
   )
@@ -43,10 +46,13 @@ export function FormColumns({
   children,
   aside,
   fill,
+  fieldsRef,
 }: {
   children: React.ReactNode
   aside: React.ReactNode
   fill?: boolean
+  /** 填写的那一栏，交给 useErrorFocus 找出错的字段 */
+  fieldsRef?: React.Ref<HTMLDivElement>
 }) {
   const host = React.useRef<HTMLDivElement>(null)
   const width = useElementWidth(host)
@@ -57,7 +63,10 @@ export function FormColumns({
       data-form-columns={stacked ? 'stacked' : 'side'}
       className={cn('flex min-w-0', stacked && 'flex-col', fill && 'min-h-full')}
     >
-      <div className={cn('flex min-w-0 flex-[2_1_0%] flex-col gap-5', stacked ? 'pb-6' : 'pr-8')}>
+      <div
+        ref={fieldsRef}
+        className={cn('flex min-w-0 flex-[2_1_0%] flex-col gap-5', stacked ? 'pb-6' : 'pr-8')}
+      >
         {children}
       </div>
       <aside
@@ -81,6 +90,8 @@ export interface FormPageProps extends Pick<
   /** 服务端返回的、不属于某个字段的错误 */
   error?: React.ReactNode
   errorAction?: React.ReactNode
+  /** 填写的那一栏，交给 useErrorFocus 找出错的字段 */
+  fieldsRef?: React.Ref<HTMLDivElement>
 }
 
 /** 整页表单：一张填满的卡片，操作贴着底边，内容在卡片里滚动。 */
@@ -90,6 +101,7 @@ export function FormPage({
   actions,
   error,
   errorAction,
+  fieldsRef,
   status,
   ...panel
 }: FormPageProps) {
@@ -110,7 +122,7 @@ export function FormPage({
         </>
       }
     >
-      <FormColumns aside={aside} fill>
+      <FormColumns aside={aside} fill fieldsRef={fieldsRef}>
         {children}
       </FormColumns>
     </Panel>
@@ -130,7 +142,7 @@ export function AsideSection({
   return (
     <section className="flex min-w-0 flex-col gap-3 text-sm">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-15 font-semibold">{title}</h3>
+        <SectionHeading className="text-15 font-semibold">{title}</SectionHeading>
         {extra}
       </div>
       {children}
@@ -158,7 +170,7 @@ export function NumberedSteps({
           )}
           <span
             aria-hidden
-            className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-2xs font-medium tabular-nums text-muted-foreground"
+            className="flex size-6 shrink-0 items-center justify-center rounded-full bg-fill text-2xs font-medium tabular-nums text-muted-foreground"
           >
             {i + 1}
           </span>
@@ -267,9 +279,14 @@ export function SettingsForm<V = unknown>({
   )
 }
 
-/** 表单里的分组标题。 */
-export function FormSection({ children }: { children: React.ReactNode }) {
-  return <h3 className="col-span-full mb-4 mt-8 text-15 font-semibold first:mt-0">{children}</h3>
+/** 表单里的分组标题。topic 是这一节在说什么，标题左边放它的图标色块；一张表单里的几节要写都写。 */
+export function FormSection({ topic, children }: { topic?: Topic; children: React.ReactNode }) {
+  return (
+    <SectionHeading className="col-span-full mb-4 mt-8 flex items-center gap-2.5 text-15 font-semibold first:mt-0">
+      {topic && <TopicIcon topic={topic} />}
+      {children}
+    </SectionHeading>
+  )
 }
 
 /** 可以增删的一组字段：标题在左，这一组自己的操作（删除、上移、下移）在右。 */

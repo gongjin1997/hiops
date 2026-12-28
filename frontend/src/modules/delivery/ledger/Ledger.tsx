@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { hueOf } from '@/lib/kind'
 import { Link } from '@/lib/router'
 
 import { msg } from '@/i18n'
@@ -172,7 +173,11 @@ function LedgerTable({ session }: { session: Access }) {
       key: 'sc',
       title: G.cols.scenario,
       width: 92,
-      render: (_, r) => <Tag>{labelOf(D.scenario, r.scenario, 'delivery.scenario')}</Tag>,
+      render: (_, r) => (
+        <Tag hue={hueOf('action', r.scenario)}>
+          {labelOf(D.scenario, r.scenario, 'delivery.scenario')}
+        </Tag>
+      ),
     },
     ...(all
       ? [
@@ -202,7 +207,7 @@ function LedgerTable({ session }: { session: Access }) {
       key: 'dig',
       title: G.cols.report,
       width: 164,
-      defaultHidden: true,
+      showFrom: 1360,
       render: (_, r) => <CopyText value={r.reportDigest} />,
     },
     {

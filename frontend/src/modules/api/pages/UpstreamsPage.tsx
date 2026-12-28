@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { normalizeEnvClass, useCurrentEnvironment } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { useListState, localPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { GatewayScope } from '../GatewayScope'
 import { useGatewaySave } from '../useGatewaySave'
@@ -25,7 +25,7 @@ import {
   Mono,
   NumberInput,
   RowActions,
-  StatusDot,
+  Status,
   Switch,
   Textarea,
   useConfirm,
@@ -72,7 +72,7 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
       key: 'name',
       title: RT.upstreams.cols.name,
       width: 168,
-      render: (_, r) => <span className="font-semibold">{r.name}</span>,
+      render: (_, r) => <span className="font-medium">{r.name}</span>,
     },
     {
       key: 'alias',
@@ -102,11 +102,7 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
       key: 'status',
       title: RT.upstreams.cols.status,
       width: 96,
-      render: (_, r) => (
-        <StatusDot tone={r.enabled ? 'success' : 'neutral'}>
-          {r.enabled ? A.common.enabled : A.common.disabled}
-        </StatusDot>
-      ),
+      render: (_, r) => <Status domain="switch" value={r.enabled ? 'active' : 'disabled'} />,
     },
     ...(canWrite
       ? [
@@ -160,16 +156,8 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
         }}
         columns={columns}
         rowKey={(r) => r.id}
-        data={
-          upstreams.data
-            ? rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize)
-            : undefined
-        }
+        {...localPage(list, upstreams.data ? rows : undefined)}
         query={upstreams}
-        total={rows.length}
-        page={list.page}
-        pageSize={list.pageSize}
-        onPageChange={(p, ps) => list.setPage(p, ps)}
         empty={{
           title: RT.upstreams.emptyTitle,
           description: RT.upstreams.emptyDesc,

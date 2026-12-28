@@ -337,8 +337,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     })
 
     await screen.findByText('发布编排模板')
-    fireEvent.click(screen.getByRole('button', { name: /更多/ }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: '带参数启动' }))
+    fireEvent.click(screen.getByRole('button', { name: '带参数启动' }))
     const dialog = within(await screen.findByRole('dialog'))
     const deployBox = await dialog.findByRole('group', { name: 'deploy' })
     await waitFor(() =>

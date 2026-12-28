@@ -1,6 +1,7 @@
 // 调用记录（页面设计「调用记录」，列表模式）：按时间倒序列出对外接口与试调请求，游标翻页（DESIGN.md「分页」）；敏感字段已脱敏。
 // 详情按地址里的编号读取（api/calls/{id}）：刷新、分享、从试调结果点过来都能打开同一条，只读抽屉查看响应摘要。
 import { useId, useMemo } from 'react'
+import { hueOf } from '@/lib/kind'
 import { useLocation, useParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
@@ -31,7 +32,6 @@ import {
   Tag,
   Time,
   TIME_WIDTH,
-  TimeRangeFilter,
   useCloseOverlay,
   useOpenOverlay,
 } from '@/kit'
@@ -39,10 +39,12 @@ import {
 const A = msg.api
 const C = A.calls
 const PAGE_SIZE = 50
-const statuses = Array.from({ length: 500 }, (_, i) => ({
-  value: String(i + 100),
-  label: String(i + 100),
-}))
+/** 接口只能按准确的状态码筛，这里列常见的；从链接带进来的别的码也留着，不然看不出按什么筛了 */
+const statusOptions = (picked?: string) =>
+  [
+    ...(picked && !Object.hasOwn(M.httpStatus, picked) ? [[picked, ''] as const] : []),
+    ...Object.entries(M.httpStatus),
+  ].map(([value, label]) => ({ value, label: `${value} ${label}`.trim() }))
 
 export function CallsPage() {
   const env = useRequiredEnvId()
@@ -160,7 +162,7 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
       title: C.cols.method,
       width: 88,
       render: (_, r) => (
-        <Tag>
+        <Tag hue={hueOf('method', r.method)}>
           <Mono>{r.method}</Mono>
         </Tag>
       ),
@@ -175,6 +177,7 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
       key: 'elapsed',
       title: C.cols.elapsed,
       width: 100,
+      align: 'right',
       render: (_, r) => (r.elapsedMs !== undefined ? C.ms(r.elapsedMs) : msg.common.empty),
     },
     {
@@ -245,7 +248,7 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
               label: M.statusHint,
               value: status,
               onChange: (v) => change({ status: v }),
-              options: statuses,
+              options: statusOptions(status),
               searchable: true,
             },
           ],
@@ -254,16 +257,15 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
           updatedAt: calls.dataUpdatedAt,
           onRefresh: () => void calls.refetch(),
           refreshing: calls.isFetching,
-          children: (
-            <TimeRangeFilter
-              allowAll
-              timezone={zone}
-              range={range}
-              from={from}
-              to={to}
-              onChange={(v) => change({ range: v.range, from: v.from, to: v.to })}
-            />
-          ),
+          range: {
+            allowAll: true,
+            timezone: zone,
+            range,
+            // 相对时段翻页时冻结在地址里的起止不算用户选的
+            from: relative ? undefined : from,
+            to: relative ? undefined : to,
+            onChange: (v) => change({ range: v.range, from: v.from, to: v.to }),
+          },
         }}
       />
       <FormDrawer open={!!id} title={C.drawerTitle} onClose={close} onSubmit={close} readOnly>

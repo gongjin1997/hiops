@@ -229,6 +229,19 @@ it('编辑仅改名，保留原步骤和修订。冲突后保留草稿且不覆�
   expect(writes()).toHaveLength(1)
 })
 
+it('编辑和复制各有地址，保存或取消后回到原来的条件', async () => {
+  const router = mount([maintain], undefined, 'components?q=pair')
+  await click('编辑')
+  await screen.findByDisplayValue('pair')
+  expect(router.state.location.pathname).toBe('/console/env/a/apps/components/component-pair/edit')
+  await click('取消')
+  await screen.findByText('新建组件')
+  expect(router.state.location.search).toBe('?q=pair')
+  await act(() => router.navigate('/console/env/a/apps/components/new?from=component-pair'))
+  await screen.findByDisplayValue('准备')
+  expect(screen.getByLabelText<HTMLInputElement>('组件编码').value).toBe('')
+})
+
 it('组件维护权限不授权模板插入', async () => {
   mount([maintain], undefined, 'templates/t/edit')
   await steps()

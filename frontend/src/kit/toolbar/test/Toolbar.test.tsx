@@ -1,3 +1,4 @@
+import * as React from 'react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { msg } from '@/i18n'
@@ -76,7 +77,7 @@ it('一个都放不下时全部收进“批量操作”', async () => {
   expect(run).toHaveBeenCalledTimes(1)
 })
 
-it('不是下拉的少用条件写成 moreFields：在“更多筛选”里带标签竖排，生效的条件计入按钮上的数字', async () => {
+it('文字条件写成 moreFields：在“更多筛选”里带标签竖排，生效的条件计入按钮上的数字', async () => {
   size.bar = 1200
   size.right = 120
   size.calls = 0
@@ -85,18 +86,8 @@ it('不是下拉的少用条件写成 moreFields：在“更多筛选”里带�
       <Toolbar
         onRefresh={() => undefined}
         moreFields={[
-          {
-            key: 'app',
-            label: '按应用',
-            active: true,
-            node: <input aria-label="按应用" defaultValue="orders" />,
-          },
-          {
-            key: 'target',
-            label: '按状态',
-            active: false,
-            node: <input aria-label="按状态" />,
-          },
+          { key: 'app', label: '按应用', value: 'orders', onChange: vi.fn() },
+          { key: 'target', label: '按状态', value: '', onChange: vi.fn() },
         ]}
       />
     </>,
@@ -106,4 +97,61 @@ it('不是下拉的少用条件写成 moreFields：在“更多筛选”里带�
   fireEvent.click(more)
   expect(await screen.findByText('按状态')).toBeTruthy()
   expect((screen.getByLabelText('按应用') as HTMLInputElement).value).toBe('orders')
+})
+
+function conditions(over: Partial<React.ComponentProps<typeof Toolbar>> = {}) {
+  size.bar = 1200
+  size.right = 120
+  size.calls = 0
+  const calls = { q: vi.fn(), status: vi.fn(), version: vi.fn(), refresh: vi.fn() }
+  render(
+    <Toolbar
+      search={{ value: '', onChange: calls.q, placeholder: '搜索主机' }}
+      filters={[
+        {
+          key: 'version',
+          label: '版本',
+          required: true,
+          value: 'v1',
+          onChange: calls.version,
+          options: [
+            { value: 'v1', label: '一版' },
+            { value: 'v2', label: '二版' },
+          ],
+        },
+      ]}
+      moreFields={[{ key: 'app', label: '应用', value: '', onChange: calls.status }]}
+      onRefresh={calls.refresh}
+      {...over}
+    />,
+  )
+  return calls
+}
+const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
+
+it('改条件不会马上查，点“查询”一起生效；没改时点“查询”就是刷新', () => {
+  const calls = conditions()
+  expect(button(msg.common.reset).disabled).toBe(true)
+  fireEvent.click(button(msg.common.query))
+  expect(calls.refresh).toHaveBeenCalledTimes(1)
+  fireEvent.change(screen.getByPlaceholderText('搜索主机'), { target: { value: 'web' } })
+  expect(calls.q).not.toHaveBeenCalled()
+  expect(button(msg.common.query).getAttribute('aria-describedby')).toBeTruthy()
+  fireEvent.click(button(msg.common.query))
+  expect(calls.q).toHaveBeenCalledWith('web')
+  expect(calls.status).not.toHaveBeenCalled()
+  expect(calls.refresh).toHaveBeenCalledTimes(1)
+})
+
+it('在搜索框里回车等于点“查询”，“重置”清空已生效的条件', () => {
+  const calls = conditions({
+    search: { value: 'old', onChange: (v) => calls.q(v), placeholder: '搜索主机' },
+  })
+  const input = screen.getByPlaceholderText('搜索主机')
+  fireEvent.change(input, { target: { value: 'web' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(calls.q).toHaveBeenLastCalledWith('web')
+  fireEvent.click(button(msg.common.reset))
+  expect(calls.q).toHaveBeenLastCalledWith('')
+  expect(calls.version).not.toHaveBeenCalled()
 })

@@ -11,16 +11,7 @@ import { useRequiredEnvId } from '@/lib/env'
 import { useCursorPager, useDisplayedPage, useListState, useWindowQuery } from '@/lib/list'
 import { type AuditEntry, auditColumns, AuditDrawer } from '@/domain/Audit/Audit'
 import { identity, useEnvAuditLogs, type Scope } from '../api'
-import {
-  Button,
-  DataTable,
-  ForbiddenState,
-  Notice,
-  PageLoading,
-  rangeToQuery,
-  TimeRangeFilter,
-  toast,
-} from '@/kit'
+import { Button, DataTable, ForbiddenState, Notice, PageLoading, rangeToQuery, toast } from '@/kit'
 
 const T = msg.audit
 
@@ -157,21 +148,21 @@ function Results({ scope, revoke }: { scope: Scope; revoke: () => void }) {
               disabled={!data?.items.length || !!incomplete}
             />
           ),
-          filtered: list.filtered,
+          // 翻页时写进地址的“近 7 天”是默认范围，不算筛选
+          filtered: !!(list.q || Object.values(fields).some(Boolean) || (range ?? '7d') !== '7d'),
           onReset: list.reset,
           updatedAt: logs.dataUpdatedAt,
           onRefresh: refresh,
           refreshing: logs.isFetching,
-          children: (
-            <TimeRangeFilter
-              allowAll
-              timezone={zone}
-              range={relative ? range : 'custom'}
-              from={list.filters.from}
-              to={list.filters.to}
-              onChange={(v) => change({ range: v.range, from: v.from, to: v.to })}
-            />
-          ),
+          range: {
+            allowAll: true,
+            timezone: zone,
+            range: relative ? range : 'custom',
+            // 相对时段翻页时冻结在地址里的起止不算用户选的
+            from: relative ? undefined : from,
+            to: relative ? undefined : to,
+            onChange: (v) => change({ range: v.range, from: v.from, to: v.to }),
+          },
         }}
         notice={
           <>

@@ -1,5 +1,6 @@
 // 交付工程步骤工作台（页面设计「工程详情」，分阶段流程模式）：左栏对象面板 + 后端驱动步骤树；右栏当前步骤操作与上一步/下一步导航。
 import { useEffect, useMemo, useState } from 'react'
+import { hueOf } from '@/lib/kind'
 import { useNavigate, useParams, useSearchParams } from '@/lib/router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
@@ -335,7 +336,9 @@ function ProjectWorkspace({
               name={project.name}
               meta={
                 <div className="flex flex-wrap items-center gap-2">
-                  <Tag>{D.scenario[project.scenario] ?? project.scenarioLabel}</Tag>
+                  <Tag hue={hueOf('action', project.scenario)}>
+                    {D.scenario[project.scenario] ?? project.scenarioLabel}
+                  </Tag>
                   <StatusBadge domain="project" value={project.status} />
                 </div>
               }

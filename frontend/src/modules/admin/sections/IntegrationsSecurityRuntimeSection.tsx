@@ -102,7 +102,7 @@ export function IntegrationsSecuritySection() {
     <div className={s.section}>
       {keyMissing && <Notice type="warning">{I.security.keyMissing}</Notice>}
       <div className="flex flex-col gap-4">
-        <SectionTitle>{I.security.outboundTitle}</SectionTitle>
+        <SectionTitle topic="outbound">{I.security.outboundTitle}</SectionTitle>
         <SettingsForm form={secForm} disabled={!canWriteSec} onFinish={(v) => saveSec.mutate(v)}>
           {!!saveSec.error && <Notice type="error">{errorText(saveSec.error)}</Notice>}
           <Form.Item
@@ -136,7 +136,7 @@ export function IntegrationsSecuritySection() {
         <>
           <div className="mx-0 my-2 h-px bg-border" />
           <div className="flex flex-col gap-4">
-            <SectionTitle>{I.security.authTitle}</SectionTitle>
+            <SectionTitle topic="auth">{I.security.authTitle}</SectionTitle>
             <SettingsForm
               form={authForm}
               disabled={!canWriteAuth}
@@ -237,7 +237,7 @@ export function IntegrationsRuntimeSection() {
   return (
     <div className={s.section}>
       <div className="flex flex-col gap-4">
-        <SectionTitle>{I.runtime.siteTitle}</SectionTitle>
+        <SectionTitle topic="site">{I.runtime.siteTitle}</SectionTitle>
         <SettingsForm form={siteForm} disabled={!canWrite} onFinish={(v) => saveSite.mutate(v)}>
           {!!saveSite.error && <Notice type="error">{errorText(saveSite.error)}</Notice>}
           <Form.Item name="name" label={I.runtime.siteName} rules={[{ required: true }]}>
@@ -267,7 +267,7 @@ export function IntegrationsRuntimeSection() {
       <div className="mx-0 my-2 h-px bg-border" />
 
       <div className="flex flex-col gap-4">
-        <SectionTitle>{I.runtime.runtimeTitle}</SectionTitle>
+        <SectionTitle topic="more">{I.runtime.runtimeTitle}</SectionTitle>
         <SettingsForm form={rtForm} disabled={!canWrite} onFinish={(v) => saveRt.mutate(v)}>
           {!!saveRt.error && <Notice type="error">{errorText(saveRt.error)}</Notice>}
           <Form.Item name="externalUrl" label={I.runtime.externalUrl}>
@@ -286,7 +286,7 @@ export function IntegrationsRuntimeSection() {
       <div className="mx-0 my-2 h-px bg-border" />
 
       <div className="flex flex-col gap-4">
-        <SectionTitle>{I.runtime.retentionTitle}</SectionTitle>
+        <SectionTitle topic="retention">{I.runtime.retentionTitle}</SectionTitle>
         <SettingsForm form={retForm} disabled={!canWrite} onFinish={(v) => saveRet.mutate(v)}>
           {!!saveRet.error && <Notice type="error">{errorText(saveRet.error)}</Notice>}
           <Form.Item name="auditRetentionDays" label={I.runtime.auditDays}>

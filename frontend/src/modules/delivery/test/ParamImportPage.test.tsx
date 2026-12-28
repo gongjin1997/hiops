@@ -266,6 +266,7 @@ it.each(['environment', 'service'])(
       hasValue: false,
     }
     fireEvent.change(screen.getByPlaceholderText(P.search), { target: { value: 'not-listed' } })
+    click(msg.common.query)
     await act(async () => {
       client.setQueryData(key, {
         items: Array.from({ length: 500 }, (_, i) => ({ ...row, key: 'other' + i, id: String(i) })),

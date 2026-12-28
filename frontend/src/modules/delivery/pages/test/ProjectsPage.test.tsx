@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { TestShell } from '@/testing/shell'
+import { scenarioKey } from '@/lib/overview/projects'
 import { deliveryKeys, type DeliveryProject } from '../../api'
 import { ProjectsPage } from '../ProjectsPage'
 
@@ -41,7 +42,7 @@ function mount(initial: DeliveryProject[], execute = true, conflict = false) {
     permissions: ['delivery.project:read', ...(execute ? ['delivery.project:execute'] : [])],
   })
   client.setQueryData(envKeys.list, [])
-  client.setQueryData(deliveryKeys.scenarios('lab'), { items: [] })
+  client.setQueryData(scenarioKey('lab'), { items: [] })
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     if (path.includes('/delivery/projects?')) return Response.json({ items })
     if (init.method === 'POST') {

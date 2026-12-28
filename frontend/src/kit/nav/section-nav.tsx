@@ -84,7 +84,7 @@ export function SectionNav({
                 aria-current={it.key === active ? 'page' : undefined}
                 className={cn(
                   'flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-13 text-muted-foreground',
-                  it.key === active && 'bg-accent font-medium text-foreground',
+                  it.key === active && 'bg-selected font-medium text-foreground',
                 )}
               >
                 {it.label}
@@ -112,7 +112,7 @@ export function SectionNav({
                 aria-current={it.key === active ? 'page' : undefined}
                 className={cn(
                   sideRow,
-                  'h-9 px-2.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50',
+                  'h-9 px-2.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
                   it.key === active && sideRowOn,
                 )}
               >

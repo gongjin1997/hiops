@@ -131,7 +131,7 @@ export function CopyButton({ value, className }: { value: string; className?: st
         aria-label={msg.common.copy}
         data-copy-state={state}
         className={cn(
-          'inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-3.5',
+          'inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-fill hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5',
           className,
         )}
         onClick={(e) => {

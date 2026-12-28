@@ -113,7 +113,7 @@ function Rules({ env, canWrite }: { env: string; canWrite: boolean }) {
       width: 180,
       ellipsis: true,
       render: (_, r) => (
-        <span className="font-semibold" title={r.description || r.name}>
+        <span className="font-medium" title={r.description || r.name}>
           {r.name}
         </span>
       ),

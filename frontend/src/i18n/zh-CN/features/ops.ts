@@ -36,6 +36,8 @@ export const ops = {
     mode: '文件权限模式',
     content: '文件内容',
     loadFile: '从本地文件读入文本',
+    localTooLarge: '文件超过 1 MiB，不能放进输入框。请先上传到软件仓库，再从软件仓库选择。',
+    localNotText: '这不是 UTF-8 文本文件，读进来会变成乱码。二进制文件请走软件仓库和应用发布。',
     asideRun: '将要分发',
     asideNoPath: '还没有填写目标路径',
     defaultAccount: '未指定属主',

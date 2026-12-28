@@ -359,7 +359,7 @@ it('运行记录读取失败不暴露服务端原文，重试后空态仍保留�
 it.each([
   ['passed', 'periodic', '通过', C.triggers.periodic],
   ['timeout', 'stack', '超时', C.triggers.stack],
-  ['pending_config', 'manual', C.statuses.pending_config, C.triggers.manual],
+  ['pending_config', 'manual', msg.status.switch.pending_config, C.triggers.manual],
 ])(
   '按检查返回值 %s 与触发来源 %s 显示详情及运行记录',
   async (status, triggerType, result, trigger) => {

@@ -36,7 +36,7 @@
 .track > span {
   display: block;
   height: 100%;
-  background: hsl(var(--primary));
+  background: hsl(var(--check));
   transform-origin: left;
   transform: scaleX(0);
 }

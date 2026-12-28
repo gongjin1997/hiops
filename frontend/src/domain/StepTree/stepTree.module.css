@@ -67,7 +67,7 @@
   box-shadow: 0 0 0 3px hsl(var(--card));
 }
 .row:hover {
-  background: hsl(var(--accent));
+  background: hsl(var(--fill));
 }
 /* 完成：一级节点是绿底白勾，二三级是绿点 */
 .done .node {
@@ -85,17 +85,17 @@
 }
 /* 当前位置：中性选中底 + 600；节点是墨点 */
 .on {
-  background: hsl(var(--accent));
+  background: hsl(var(--selected));
   font-weight: 600;
   color: hsl(var(--foreground));
 }
 .on:hover {
-  background: hsl(var(--accent));
+  background: hsl(var(--selected));
 }
 .on .node {
-  border-color: hsl(var(--primary));
-  background: hsl(var(--primary));
-  box-shadow: 0 0 0 3px hsl(var(--accent));
+  border-color: hsl(var(--check));
+  background: hsl(var(--check));
+  box-shadow: 0 0 0 3px hsl(var(--selected));
 }
 .run .node {
   border: 2px solid hsl(var(--info));

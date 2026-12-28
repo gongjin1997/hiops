@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest'
 import type { CheckDefinition, Incident, TelemetryReport } from '../api'
 import { checkRequest, initialCheck } from '../checks/definition'
-import { episodeDuration, incidentHref, incidentName } from '../incidentSource'
+import { episodeDuration, incidentHref } from '../incidentSource'
+import { incidentName } from '@/lib/overview/incidentName'
 import { hourly, jobRates, jobTrend } from '../series'
 
 const event: Incident = {
@@ -28,7 +29,7 @@ it('处置时长截至故障实际恢复，检查名称和编号分别编码', (
   )
   expect(incidentName({ ...event, kind: 'api', sourceId: route })).toBe('查询 · 服务检查')
   expect(incidentName({ ...event, kind: 'api', sourceId: 'POST /api/v1/hidden/unknown' })).toBe(
-    '提交 · 平台接口',
+    '提交 · 平台接口 · hidden/unknown',
   )
 })
 
@@ -115,6 +116,8 @@ it('小时按现场时区，区分两类错误和耗时，零在线不同于无�
   const traffic = hourly(report, 'traffic', 'Asia/Shanghai')
   expect(traffic.x).toEqual(['2026-12-21 00:00:00'])
   expect(traffic.series.map((s) => s.data)).toEqual([[11], [2], [3]])
+  // 错误比调用少几个量级，画在下面单独的刻度里
+  expect(traffic.series.map((s) => 'lower' in s && !!s.lower)).toEqual([false, true, true])
   expect(hourly(report, 'latency', 'UTC').series.map((s) => s.data)).toEqual([[4], [50]])
   expect(hourly(report, 'online', 'UTC').series.map((s) => s.data)).toEqual([[0], [100]])
   expect(hourly(undefined, 'online', 'UTC').x).toEqual([])

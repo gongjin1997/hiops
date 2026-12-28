@@ -5,7 +5,7 @@ import { Link, useLocation } from '@/lib/router'
 
 const T = msg.shell.header.tabs
 const tab =
-  'flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-2xs text-shell-muted transition-colors hover:text-shell-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 aria-[current=page]:font-medium aria-[current=page]:text-shell-primary data-[active]:font-medium data-[active]:text-shell-primary [&_svg]:size-5'
+  'flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-2xs text-shell-muted transition-colors hover:text-shell-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:font-medium aria-[current=page]:text-shell-foreground data-[active]:font-medium data-[active]:text-shell-foreground [&_svg]:h-7 [&_svg]:w-12 [&_svg]:rounded-full [&_svg]:p-1 [&_svg]:transition-colors aria-[current=page]:[&_svg]:bg-shell-selected data-[active]:[&_svg]:bg-shell-selected'
 
 export function TabBar({
   homeHref,

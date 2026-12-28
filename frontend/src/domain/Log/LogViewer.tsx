@@ -4,6 +4,7 @@ import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'r
 
 import { Copy, Download, Maximize, Minimize, Search } from 'lucide-react'
 import { saveFile } from '@/lib/download'
+import { formatTime } from '@/lib/format'
 import { msg } from '@/i18n'
 import { createAnsiParser, type AnsiLine, type AnsiStyle } from './ansi'
 import { useLogWindow } from './useLogWindow'
@@ -16,6 +17,8 @@ export type LogLevel = 'error' | 'warn' | 'system' | 'info'
 export interface LogLine {
   text: string
   level?: LogLevel
+  /** 事件发生的时间：单独一列，复制和下载时写在行首 */
+  at?: string
 }
 
 const ERR = /\b(error|fatal|failed|failure|exception|panic)\b|错误|失败|异常/i
@@ -152,7 +155,10 @@ export function LogViewer({
     hits,
   )
   const current = hits[view.cursor]
-  const all = () => shown.map((line) => line.text).join('\n')
+  const all = () =>
+    shown
+      .map((line, i) => (lines[i].at ? `${formatTime(lines[i].at)}  ${line.text}` : line.text))
+      .join('\n')
   const copy = async () => {
     if (await copyText(all())) void toast.success(msg.common.copied)
     else void toast.error(msg.common.errors.operationFailed(0))
@@ -287,6 +293,7 @@ export function LogViewer({
                 <span className="min-w-[52px] flex-none select-none pl-1 pr-3 text-right text-muted-foreground">
                   {i + 1}
                 </span>
+                {line.at && <span className={s.at}>{formatTime(line.at)}</span>}
                 <span className={s.c}>{renderLine(shown[i], hit ? pattern : null)}</span>
               </div>
             )

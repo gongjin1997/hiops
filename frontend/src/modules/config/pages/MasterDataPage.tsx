@@ -9,11 +9,12 @@ import { msg } from '@/i18n'
 import { useListState } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
+import { compact } from '@/lib/utils'
 import { assetKey, masterLevels as LEVELS, useMasterData } from '@/lib/query/tree'
 import { masterDataApi } from '../api'
 import { masterBody, useCatalogEditor, useCatalogSave } from '../catalogForms'
 import F from '../catalogMessages.json'
-import { compact, useDeleteConfirm, useEnvAccess } from '../util'
+import { useDeleteConfirm, useEnvAccess } from '../util'
 import s from '../config.module.css'
 import {
   Button,
@@ -24,6 +25,7 @@ import {
   Form,
   FormModal,
   Input,
+  KindTag,
   Mono,
   PageLoading,
   RowActions,
@@ -34,6 +36,7 @@ import {
 
 const M = msg.config.masterData
 const EMPTY: MasterDataItem[] = []
+const KINDS = { enterprise: 'enterprise', region: 'region', security_domain: 'zone' } as const
 const childLevel = (t: MasterDataItem['sourceType']) => LEVELS[LEVELS.indexOf(t) + 1]
 const types = LEVELS.map((value) => ({ value, label: M.types[value] }))
 
@@ -131,10 +134,10 @@ function MasterDataContent({ env }: { env: string }) {
       ellipsis: true,
       render: (_, r) => {
         const refs = r.referenceCount
-        if (!refs) return <span className="font-semibold">{r.sourceName}</span>
+        if (!refs) return <span className="font-medium">{r.sourceName}</span>
         return (
           <span className={s.nodeName}>
-            <span className="truncate font-semibold" title={r.sourceName}>
+            <span className="truncate font-medium" title={r.sourceName}>
               {r.sourceName}
             </span>
             <Tag>{M.refBadge(refs)}</Tag>
@@ -146,7 +149,7 @@ function MasterDataContent({ env }: { env: string }) {
       key: 'type',
       title: M.cols.type,
       width: 120,
-      render: (_, r) => <Tag>{M.types[r.sourceType]}</Tag>,
+      render: (_, r) => <KindTag kind={KINDS[r.sourceType]}>{M.types[r.sourceType]}</KindTag>,
     },
     {
       key: 'code',

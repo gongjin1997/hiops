@@ -22,6 +22,7 @@ import { ProjectSelect } from '../flowProjects/ProjectSelect'
 import M from '../flowProjects/messages.json'
 import D from '../deploySteps/messages.json'
 import { DeployFields } from '../deploySteps/Fields'
+import { WorkflowSteps } from '../WorkflowSteps'
 import {
   blank,
   graphOK,
@@ -32,9 +33,10 @@ import {
 } from '../deploySteps/model'
 import { ScheduleBindings } from '../deploySteps/ScheduleBindings'
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
-import { useCursorPager, useDisplayedPage, useListState } from '@/lib/list'
+import { useCursorPager, useDisplayedPage, useListState, localPage } from '@/lib/list'
 import { errorText, useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
+import { compact } from '@/lib/utils'
 import {
   releaseKeys,
   saveWorkflowTemplate,
@@ -586,8 +588,12 @@ function Workspace({ session }: { session: Session }) {
     }
   }
 
-  const tplCols: Column<FlowTemplateRow>[] = [
-    { key: 'name', title: W.tplCols.name, dataIndex: 'name' },
+  const tplCols = compact<Column<FlowTemplateRow>>([
+    {
+      key: 'name',
+      title: W.tplCols.name,
+      render: (_, r) => <NameLink onClick={() => setRunsOf(r)}>{r.name}</NameLink>,
+    },
     {
       key: 'rev',
       title: W.tplCols.revision,
@@ -608,11 +614,11 @@ function Workspace({ session }: { session: Session }) {
       render: (_, r) => {
         const run = lastRuns.get(r.id)
         return run ? (
-          <span>
-            <Status domain="workflowRun" value={run.state} />{' '}
-            <Hint>
+          <span className="inline-flex items-center gap-2">
+            <Status domain="workflowRun" value={run.state} />
+            <NameLink to={envHref(env, `release/workflows/runs/${enc(run.id)}`)}>
               <Time value={run.createdAt} />
-            </Hint>
+            </NameLink>
           </span>
         ) : (
           <span className="text-muted-foreground">{W.neverRun}</span>
@@ -625,7 +631,7 @@ function Workspace({ session }: { session: Session }) {
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.createdAt} />,
     },
-    {
+    (canWrite || canExec) && {
       key: 'ops',
       title: W.tplCols.actions,
       width: 224,
@@ -637,7 +643,6 @@ function Workspace({ session }: { session: Session }) {
         return (
           <RowActions
             actions={[
-              { key: 'runs', label: W.runs, onClick: () => setRunsOf(r) },
               canExec
                 ? {
                     key: 'run',
@@ -696,7 +701,7 @@ function Workspace({ session }: { session: Session }) {
         )
       },
     },
-  ]
+  ])
 
   const nameError =
     tried && !tplName.trim()
@@ -812,7 +817,7 @@ function Workspace({ session }: { session: Session }) {
           ) : undefined,
         }}
         columns={tplCols}
-        data={query.data && !query.error ? filteredTemplates : undefined}
+        {...localPage(list, query.data && !query.error ? filteredTemplates : undefined)}
         rowKey={(r) => `${r.id}:${r.revision}`}
         query={query}
         empty={
@@ -825,10 +830,15 @@ function Workspace({ session }: { session: Session }) {
         open={runsOf !== null}
         size={960}
         bodyClassName="flex flex-col overflow-hidden p-0"
-        title={runsOf ? W.runsTitle(runsOf.name) : ''}
+        title={runsOf ? W.detailTitle(runsOf.name, runsOf.revision) : ''}
         onClose={() => setRunsOf(null)}
       >
-        {runsOf && <WorkflowHistory key={runsOf.id} session={session} template={runsOf.id} />}
+        {runsOf && (
+          <>
+            <WorkflowSteps steps={runsOf.spec.steps} />
+            <WorkflowHistory key={runsOf.id} session={session} template={runsOf.id} />
+          </>
+        )}
       </Drawer>
       <FormDrawer
         open={drawer !== null}

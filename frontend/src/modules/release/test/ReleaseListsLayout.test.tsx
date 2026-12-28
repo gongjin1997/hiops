@@ -1,5 +1,6 @@
 // DEF-FE-02 回归测试：核对发布、变更、编排列表的默认列、更多筛选和单层卡片（制品与配置页签已去掉，D49）。
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { NARROW_TABLE, stubTableWidth } from '@/testing/table'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
@@ -82,6 +83,7 @@ function mountRoute(
   )
 }
 
+beforeEach(() => stubTableWidth(NARROW_TABLE))
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()

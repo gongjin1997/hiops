@@ -128,12 +128,16 @@ export function SearchPalette({
   const sections = useMemo(() => {
     const kw = q.trim()
     const out: { title: string; rows: Row[] }[] = []
-    const pageRow = (p: SearchablePage, alias?: string): Row => ({
-      key: `page:${p.item?.key ?? p.group.key}`,
-      to: navHref(p.group, p.item, env),
-      label: highlight(p.item ? p.label : p.group.label, kw),
-      sub: alias ? T.oldName(alias) : p.item ? p.group.label : undefined,
-    })
+    const pageRow = (p: SearchablePage): Row => {
+      const Icon = p.group.icon
+      return {
+        key: `page:${p.item?.key ?? p.group.key}`,
+        to: navHref(p.group, p.item, env),
+        label: highlight(p.item ? p.label : p.group.label, kw),
+        sub: p.item ? p.group.label : undefined,
+        icon: <Icon aria-hidden />,
+      }
+    }
     if (!kw) {
       const recent = recentPages(owner, env, pages)
       if (recent.length) {
@@ -144,33 +148,36 @@ export function SearchPalette({
             to: r.path,
             label: r.label,
             trail: <Time value={r.at} relative />,
-            icon: <History size={16} aria-hidden />,
+            icon: <History aria-hidden />,
           })),
         })
       }
       out.push({ title: T.common, rows: pages.slice(0, 6).map((p) => pageRow(p)) })
       return out
     }
+    // 名称越像越靠前：名称全同、开头相同、含有；再是整组的页面；旧名字匹配的在最后
     const lower = kw.toLowerCase()
-    const rows: Row[] = []
+    const hits: { rank: number; row: Row }[] = []
     for (const p of pages) {
-      const name = p.item ? p.label : p.group.label
-      if (name.toLowerCase().includes(lower) || p.group.label.toLowerCase().includes(lower)) {
-        rows.push(pageRow(p))
-        continue
-      }
-      const alias = p.aliases.find((a) => a.toLowerCase().includes(lower))
-      if (alias)
-        rows.push({
-          ...pageRow(p, `${p.group.label} › ${alias}`),
-          sub: (
+      const name = (p.item ? p.label : p.group.label).toLowerCase()
+      if (name.includes(lower))
+        hits.push({ rank: name === lower ? 0 : name.startsWith(lower) ? 1 : 2, row: pageRow(p) })
+      else if (p.group.label.toLowerCase().includes(lower)) hits.push({ rank: 3, row: pageRow(p) })
+      else {
+        const alias = p.aliases.find((a) => a.toLowerCase().includes(lower))
+        if (alias) {
+          const old = `${p.group.label} › ${alias}`
+          const sub = (
             <>
               {T.oldName('')}
-              {highlight(`${p.group.label} › ${alias}`, kw)}
+              {highlight(old, kw)}
             </>
-          ),
-        })
+          )
+          hits.push({ rank: 4, row: { ...pageRow(p), sub } })
+        }
+      }
     }
+    const rows = hits.sort((a, b) => a.rank - b.rank).map((h) => h.row)
     if (rows.length) out.push({ title: T.pages, rows })
     return out
   }, [q, pages, env, owner])
@@ -264,7 +271,7 @@ export function SearchPalette({
                   aria-selected={i === active}
                   className={cn(
                     'flex min-h-10 cursor-pointer items-center gap-3 rounded-md px-3 py-1.5 text-sm',
-                    i === active && 'bg-accent',
+                    i === active && 'bg-fill',
                   )}
                   onMouseEnter={() => setActive(i)}
                   onClick={() => go(r)}
@@ -292,7 +299,7 @@ export function SearchPalette({
           </Fragment>
         ))}
       </div>
-      <div className="flex h-10 shrink-0 items-center gap-4 border-t bg-muted px-4 text-xs text-muted-foreground max-sm:hidden">
+      <div className="flex h-10 shrink-0 items-center gap-4 border-t bg-well px-4 text-xs text-muted-foreground max-sm:hidden">
         <span>{T.hintSelect}</span>
         <span>{T.hintOpen}</span>
         <span>{T.hintClose}</span>

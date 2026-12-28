@@ -64,7 +64,7 @@
   white-space: nowrap;
 }
 .li:hover {
-  background: hsl(var(--accent));
+  background: hsl(var(--fill));
 }
 .li b {
   font-weight: 600;

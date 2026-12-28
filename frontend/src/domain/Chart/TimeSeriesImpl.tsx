@@ -4,6 +4,7 @@ import * as echarts from 'echarts/core'
 import { BarChart, LineChart } from 'echarts/charts'
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
 import { SVGRenderer } from 'echarts/renderers'
+import { EMPTY, formatNumber } from '@/lib/format'
 import { FONT, useColors } from '@/lib/palette'
 
 echarts.use([LineChart, BarChart, GridComponent, LegendComponent, TooltipComponent, SVGRenderer])
@@ -16,6 +17,8 @@ export interface Series {
   data: (number | null)[]
   /** 表示成功、失败、进行中的序列用状态色，写变量名：success、destructive、warning */
   color?: string
+  /** 量级差很多的序列（调用和错误）画在下半张，有自己的刻度，和上半张共用横轴 */
+  lower?: boolean
 }
 
 /** 前后都没有值的点连不成线，只画线就看不见：标出这些点的位置，给它们单独画圆点。 */
@@ -52,13 +55,36 @@ export default function TimeSeriesImpl({
     if (!ref.current) return
     const chart = echarts.init(ref.current, undefined, { renderer: 'svg' })
     const axisText = { color: color('muted-foreground'), fontSize: 12, fontFamily: FONT }
+    const shown = series.slice(0, 8)
+    const split = shown.some((sr) => sr.lower)
+    const top = shown.length > 1 ? 36 : 16
+    const side = { left: 8, right: 16, containLabel: true }
+    const xAxis = {
+      type: 'category' as const,
+      data: x,
+      axisLine: { lineStyle: { color: color('border-strong') } },
+      axisTick: { show: false },
+      axisLabel: { ...axisText, formatter: axisTime },
+    }
+    const yAxis = {
+      type: 'value' as const,
+      splitNumber: split ? 2 : 3,
+      splitLine: { lineStyle: { color: color('border') } },
+      axisLabel: { ...axisText, formatter: unit ? `{value} ${unit}` : '{value}' },
+    }
     chart.setOption({
       animation: false,
       aria: { enabled: true, label: { description: ariaLabel } },
       color: PALETTE.map((name) => color(name)),
-      grid: { left: 8, right: 16, top: series.length > 1 ? 36 : 16, bottom: 8, containLabel: true },
+      grid: split
+        ? [
+            { ...side, top, bottom: '46%' },
+            { ...side, top: '62%', bottom: 8 },
+          ]
+        : { ...side, top, bottom: 8 },
+      axisPointer: { link: [{ xAxisIndex: 'all' }] },
       legend:
-        series.length > 1
+        shown.length > 1
           ? {
               top: 0,
               left: 0,
@@ -74,21 +100,18 @@ export default function TimeSeriesImpl({
         backgroundColor: color('popover'),
         borderColor: color('border'),
         textStyle: { ...axisText, color: color('foreground') },
+        valueFormatter: (v: unknown) =>
+          typeof v === 'number' ? [formatNumber(v), unit].filter(Boolean).join(' ') : EMPTY,
       },
-      xAxis: {
-        type: 'category',
-        data: x,
-        axisLine: { lineStyle: { color: color('border-strong') } },
-        axisTick: { show: false },
-        axisLabel: { ...axisText, formatter: axisTime },
-      },
-      yAxis: {
-        type: 'value',
-        splitNumber: 3,
-        splitLine: { lineStyle: { color: color('border') } },
-        axisLabel: { ...axisText, formatter: unit ? `{value} ${unit}` : '{value}' },
-      },
-      series: series.slice(0, 8).map((sr) => {
+      xAxis: split
+        ? [
+            { ...xAxis, axisLabel: { show: false } },
+            { ...xAxis, gridIndex: 1 },
+          ]
+        : xAxis,
+      yAxis: split ? [yAxis, { ...yAxis, gridIndex: 1, minInterval: 1 }] : yAxis,
+      series: shown.map((sr) => {
+        const alone = shown.filter((other) => !!other.lower === !!sr.lower).length === 1
         const lone = kind === 'line' ? lonePoints(sr.data) : []
         const dots = lone.includes(true)
         return {
@@ -99,7 +122,10 @@ export default function TimeSeriesImpl({
             : sr.data,
           showSymbol: dots,
           symbol: dots ? 'circle' : undefined,
-          lineStyle: { width: 1.5 },
+          lineStyle: { width: 2 },
+          // 一根线独占一张图时垫一层浅底，量的起落更好认
+          areaStyle: kind === 'line' && alone ? { opacity: 0.1 } : undefined,
+          ...(sr.lower ? { xAxisIndex: 1, yAxisIndex: 1 } : {}),
           barMaxWidth: 16,
           itemStyle: sr.color ? { color: color(sr.color) } : undefined,
         }

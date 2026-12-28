@@ -1,6 +1,7 @@
 // 工程参数（页面设计「工程参数」，列表模式）：部署规划（使用共享 HostPicker）、环境参数、服务参数、结构化规格参数（D26）、证书到期、参数历史。
 import { useEffect, useMemo, useState } from 'react'
 import type { ParamKind } from '../paramImport/validate'
+import { hueOf } from '@/lib/kind'
 import { useCursorPager, useListState } from '@/lib/list'
 import { useNavigate, useParams } from '@/lib/router'
 import { siteBoundary, wallTime } from '@/lib/format/calendar'
@@ -122,7 +123,9 @@ function ParamHistory({ env }: { env: string }) {
       title: P.historyCols.category,
       width: 88,
       render: (_, r) => (
-        <Tag>{labelOf(P.historyCategory, r.category, 'delivery.paramCategory')}</Tag>
+        <Tag hue={hueOf('param', r.category)}>
+          {labelOf(P.historyCategory, r.category, 'delivery.paramCategory')}
+        </Tag>
       ),
     },
     {
@@ -142,7 +145,11 @@ function ParamHistory({ env }: { env: string }) {
       key: 'act',
       title: P.historyCols.action,
       width: 72,
-      render: (_, r) => <Tag>{labelOf(P.historyAction, r.action, 'delivery.paramAction')}</Tag>,
+      render: (_, r) => (
+        <Tag hue={hueOf('change', r.action)}>
+          {labelOf(P.historyAction, r.action, 'delivery.paramAction')}
+        </Tag>
+      ),
     },
     {
       key: 'old',
@@ -843,7 +850,7 @@ function ParamsWorkspace({ env }: { env: string }) {
               key: 'tier',
               title: P.planCols.tier,
               width: 76,
-              render: (_, r) => <Tag>{r.tier}</Tag>,
+              render: (_, r) => <Tag hue={hueOf('tier', r.tier)}>{r.tier}</Tag>,
             },
             {
               key: 'mode',

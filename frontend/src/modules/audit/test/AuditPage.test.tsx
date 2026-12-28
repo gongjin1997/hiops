@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 
@@ -94,19 +94,20 @@ it('服务端缺少首屏范围时可以看详情，不能从新范围导出', a
   expect(screen.getByRole('button', { name: '导出全部' })).toHaveProperty('disabled', true)
 })
 
-it('“更多筛选”里的文字条件逐个生效，气泡不关，条件都带上', async () => {
+it('“更多筛选”里的文字条件先填好，点“查询”一次都带上', async () => {
   const calls = mount()
   await screen.findByText('验收管理')
   fireEvent.click(screen.getByRole('button', { name: /更多筛选/ }))
   const filters = { actor: '验收管理', object: 'audit-host', action: 'cmdb.host.create' }
   const labels = { actor: '主体名称或编号', object: '对象名称或编号', action: '动作' }
   for (const [key, value] of Object.entries(filters)) {
-    const box = await screen.findByRole('searchbox', { name: labels[key as keyof typeof labels] })
+    const box = await screen.findByRole('textbox', { name: labels[key as keyof typeof labels] })
     fireEvent.change(box, { target: { value } })
-    fireEvent.keyDown(box, { key: 'Enter', code: 'Enter', keyCode: 13 })
-    await waitFor(() => expect(calls.at(-1)?.get(key)).toBe(value))
     expect(box.isConnected).toBe(true)
   }
+  expect(calls).toHaveLength(1)
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '查询' }))
+  await waitFor(() => expect(calls).toHaveLength(2))
   expect(Object.fromEntries(calls.at(-1)!)).toMatchObject({ ...filters, resourceType: 'cmdb' })
 })
 
@@ -116,6 +117,7 @@ it('搜索生效后输入框还是原来那个，能接着打字', async () => {
   const box = screen.getByPlaceholderText('搜索操作人、动作或对象')
   box.focus()
   fireEvent.change(box, { target: { value: 'cmdb' } })
+  fireEvent.keyDown(box, { key: 'Enter' })
   await waitFor(() => expect(calls.at(-1)?.get('q')).toBe('cmdb'))
   await screen.findByText('验收管理')
   expect(document.activeElement).toBe(box)

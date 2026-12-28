@@ -574,7 +574,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
       key: 'finished',
       title: UP.cols.finishedAt,
       width: TIME_WIDTH,
-      defaultHidden: true,
+      showFrom: 1360,
       render: (_, row) => <Time value={row.finishedAt} />,
     },
     {

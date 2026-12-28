@@ -4,7 +4,7 @@ import { usePermissions } from '@/lib/auth'
 import { normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { useConfirm } from '@/kit'
 
-export { compact, languageOf, parseKeyValueLines, type ParsedKV } from './kv'
+export { languageOf, parseKeyValueLines, type ParsedKV } from './kv'
 
 /** 当前环境与本人在其中的权限项。 */
 export function useEnvAccess() {

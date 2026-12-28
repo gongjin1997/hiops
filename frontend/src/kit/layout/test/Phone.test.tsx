@@ -129,7 +129,10 @@ it('工具栏在手机上：一行搜索框和“筛选”，筛选条件都在�
   const sheet = await screen.findByRole('dialog')
   expect(within(sheet).getByRole('combobox', { name: '状态' })).toBeTruthy()
   expect(within(sheet).getByRole('combobox', { name: '类型' })).toBeTruthy()
-  expect(within(sheet).getByRole('button', { name: msg.common.filterDone })).toBeTruthy()
+  // 面板里先选好，点“查询”才生效并收起
+  expect(within(sheet).getByRole('button', { name: msg.common.query })).toBeTruthy()
+  expect(within(sheet).getByRole('button', { name: msg.common.reset })).toBeTruthy()
+  expect(kind).not.toHaveBeenCalled()
   cleanup()
   expect(document.documentElement.hasAttribute('data-actionbar')).toBe(false)
 })

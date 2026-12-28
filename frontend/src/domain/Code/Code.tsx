@@ -70,7 +70,7 @@ function Frame({ children, readOnly, fill, language, text, ariaLabel, minHeight 
     <div
       className={[
         'relative flex min-h-0 flex-col overflow-hidden rounded-md border border-border-strong bg-card',
-        readOnly ? 'border-border bg-muted' : '',
+        readOnly ? 'border-border bg-well' : '',
         fill ? s.fill : '',
         full ? s.full : '',
         adjustable ? s.adjustable : '',
@@ -176,9 +176,7 @@ export function CodeEditor({
       minHeight={minHeight}
     >
       <Suspense
-        fallback={
-          <div className="min-h-[120px] rounded-md border bg-muted" style={{ minHeight }} />
-        }
+        fallback={<div className="min-h-[120px] rounded-md border bg-well" style={{ minHeight }} />}
       >
         <EditorImpl
           value={value}
@@ -242,11 +240,11 @@ export function DiffViewer({
     <div
       className={[
         'relative flex min-h-0 flex-col overflow-hidden rounded-md border border-border-strong bg-card',
-        'border-border bg-muted',
+        'border-border bg-well',
       ].join(' ')}
       style={{ minHeight: 240 }}
     >
-      <Suspense fallback={<div className="min-h-[120px] rounded-md border bg-muted" />}>
+      <Suspense fallback={<div className="min-h-[120px] rounded-md border bg-well" />}>
         <DiffImpl before={before} after={after} language={language} sideBySide={wide} />
       </Suspense>
     </div>

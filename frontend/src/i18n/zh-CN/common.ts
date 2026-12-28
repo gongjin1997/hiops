@@ -20,6 +20,9 @@ export const common = {
   batchActions: '批量操作',
   refresh: '刷新',
   retry: '重试',
+  query: '查询',
+  /** 读屏：条件改了还没点“查询” */
+  queryDirty: '条件已修改，点“查询”生效',
   reset: '重置',
   copy: '复制',
   copied: '已复制',
@@ -37,6 +40,7 @@ export const common = {
   detail: '详情',
   back: '返回',
   disable: '停用',
+  basicInfo: '基本信息',
   enabled: '已启用',
   disabled: '已停用',
   fullscreen: '全屏',
@@ -47,7 +51,6 @@ export const common = {
   moreFilters: '更多筛选',
   // 手机上的列表（DESIGN.md「表格」「工具栏与筛选」）
   filter: '筛选',
-  filterDone: '查看结果',
   pageActions: '页面操作',
   selectRow: '选择这一行',
   selectPage: '全选本页',
@@ -104,6 +107,9 @@ export const common = {
   reasonOptionalPlaceholder: '可以不填；填了会记进审计日志',
   fieldRequired: (field: string) => `请填写${field}`,
   total: (n: string) => `共 ${n} 条`,
+  /** 排在“共 N 条”前面 */
+  rowsShown: (from: string, to: string) => `第 ${from}–${to} 条，`,
+  rowsBelow: (n: string) => `下面还有 ${n} 条`,
   pageRows: (n: string) => `本页 ${n} 条`,
   totalOf: (n: string, unit: string) => `共 ${n} ${unit}`,
   selected: (n: string, unit = '条') => `已选 ${n} ${unit}`,
@@ -193,6 +199,7 @@ export const common = {
   pageSizeLabel: '每页条数',
   pageSize: (n: number) => `${n} 条/页`,
   jumpTo: '跳至',
+  jumpUnit: '页',
   pageOf: (page: number) => `第 ${page} 页`,
   prevPage: '上一页',
   nextPage: '下一页',

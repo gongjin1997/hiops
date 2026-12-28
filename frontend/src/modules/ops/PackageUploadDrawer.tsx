@@ -244,7 +244,7 @@ export function PackageUploadDrawer({ env, read, onClose, onSaved }: Props) {
             />
           </div>
           {ready && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted p-3 [overflow-wrap:anywhere]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-well p-3 [overflow-wrap:anywhere]">
               <div className="flex flex-col gap-1">
                 <bdi>{ready.file.name}</bdi>
                 <div className="flex flex-wrap items-center gap-2">

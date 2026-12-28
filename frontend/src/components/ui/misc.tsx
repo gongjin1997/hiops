@@ -6,7 +6,7 @@ import { cn, initials } from '@/lib/utils'
 
 /* ---------- Skeleton 骨架屏 ---------- */
 export function Skeleton({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('animate-pulse rounded-md bg-muted', className)} {...props} />
+  return <div className={cn('animate-pulse rounded-md bg-fill', className)} {...props} />
 }
 
 /* ---------- Separator 分隔线 ---------- */
@@ -43,7 +43,7 @@ const avatarColors = [
   'bg-hue-teal-soft text-hue-teal',
   'bg-hue-violet-soft text-hue-violet',
   'bg-hue-olive-soft text-hue-olive',
-  'bg-hue-rose-soft text-hue-rose',
+  'bg-hue-moss-soft text-hue-moss',
 ]
 
 export function Avatar({

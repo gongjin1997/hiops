@@ -29,6 +29,7 @@ import {
   Notice,
   NumberInput,
   Select,
+  useErrorFocus,
 } from '@/kit'
 
 const M = msg.ops.commands
@@ -163,6 +164,18 @@ function CommandsForm({
     timeout,
   )
 
+  /** 点过一次执行以后，没选的脚本和主机才标红 */
+  const [tried, setTried] = useState(false)
+  const fields = useRef<HTMLDivElement>(null)
+  const showErrors = useErrorFocus(fields)
+  const hostError = tried && !hosts.length ? M.needHosts : hostIssue ? L.hostsIssue : undefined
+  const start = () => {
+    if (!selectedScript || !hosts.length) {
+      setTried(true)
+      showErrors()
+    } else void job.start()
+  }
+
   const scriptSelect = useRef<ComponentRef<typeof Select>>(null)
   const hostPicker = useRef<HTMLDivElement>(null)
   const plain = !rules.fields.length
@@ -219,6 +232,7 @@ function CommandsForm({
 
   return (
     <FormPage
+      fieldsRef={fields}
       actions={
         <>
           <Button variant="outline" onClick={() => navigate(envHref(env, 'ops/runs'))}>
@@ -228,7 +242,7 @@ function CommandsForm({
             aria-label={M.submit}
             loading={job.busy}
             disabled={job.blocked || failed || loading}
-            onClick={() => void job.start()}
+            onClick={start}
           >
             {M.submit}
           </Button>
@@ -313,7 +327,7 @@ function CommandsForm({
       <Field
         label={M.script}
         required
-        error={scriptIssue && L.scriptIssue}
+        error={tried && !selectedScript ? M.needScript : scriptIssue ? L.scriptIssue : undefined}
         help={
           <>
             {M.intro}{' '}
@@ -371,20 +385,20 @@ function CommandsForm({
       <Field
         label={M.hosts}
         required
-        error={hostIssue ? <span id="command-hosts-error">{L.hostsIssue}</span> : undefined}
+        error={hostError && <span id="command-hosts-error">{hostError}</span>}
       >
         <div
           ref={hostPicker}
           role="group"
           aria-label={M.hosts}
-          aria-invalid={hostIssue || undefined}
-          aria-describedby={hostIssue ? 'command-hosts-error' : undefined}
+          aria-invalid={hostError ? true : undefined}
+          aria-describedby={hostError ? 'command-hosts-error' : undefined}
         >
           <HostPicker
             env={env}
             value={hosts}
             disabled={job.busy}
-            status={hostIssue ? 'error' : undefined}
+            status={hostError ? 'error' : undefined}
             onChange={(next) => {
               setHostIssue(false)
               setHosts(next)

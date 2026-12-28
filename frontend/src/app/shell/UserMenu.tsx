@@ -65,7 +65,7 @@ export function UserMenu({
       <DropdownMenuTrigger
         aria-label={H.account}
         className={cn(
-          'flex min-w-0 flex-1 items-center gap-2.5 rounded-md p-1.5 text-left transition-colors hover:bg-shell-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-shell-accent',
+          'flex min-w-0 flex-1 items-center gap-2.5 rounded-md p-1.5 text-left transition-colors hover:bg-shell-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-shell-accent',
           collapsed && 'justify-center',
         )}
       >

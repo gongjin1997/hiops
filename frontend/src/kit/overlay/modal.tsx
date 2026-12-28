@@ -4,6 +4,7 @@ import * as React from 'react'
 import { Button, ButtonSizeContext } from '@/components/ui/button'
 import { msg } from '@/i18n'
 import { cn } from '@/lib/utils'
+import { UnderHeading } from '../display/heading'
 
 /*
  * 对话框和抽屉。两者都是同一套规则：标题在上，内容自己滚动，操作在底边、主操作在最右；
@@ -13,7 +14,7 @@ import { cn } from '@/lib/utils'
 const overlayClass =
   'fixed inset-0 z-50 bg-overlay data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0'
 const closeClass =
-  'absolute right-3 top-3 z-10 flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40'
+  'absolute right-3 top-3 z-10 flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-fill hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 /** 能填的字段：输入框、多行文本、下拉、编辑器、已选中的单选项；按钮和开关不算，禁用和只读的跳过。 */
 const FIELD =
@@ -195,7 +196,7 @@ export function Modal(props: ModalProps) {
                 bodyClassName,
               )}
             >
-              {children}
+              <UnderHeading>{children}</UnderHeading>
             </div>
             {foot && (
               <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-6 pb-5 pt-4">
@@ -281,7 +282,7 @@ export function Drawer(props: DrawerProps) {
               ref={body}
               className={cn('min-h-0 flex-1 overflow-y-auto px-6 py-5', bodyClassName)}
             >
-              {children}
+              <UnderHeading>{children}</UnderHeading>
             </div>
             {footer && (
               <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-6 py-3">

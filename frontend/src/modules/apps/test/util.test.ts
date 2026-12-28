@@ -1,5 +1,6 @@
 // 应用部署纯辅助函数单元测试。
 import { describe, expect, it } from 'vitest'
+import { msg } from '@/i18n'
 import { statusOf } from '@/lib/status'
 import {
   eventsToLogLines,
@@ -56,11 +57,16 @@ describe('apps/util', () => {
   })
 
   it('maps run events to log lines', () => {
+    const at = '2026-12-28T02:00:00Z'
     const lines = eventsToLogLines([
-      { seq: 1, eventType: 'run.started', status: 'running', message: 'started' },
+      { seq: 1, eventType: 'run.started', status: 'running', message: 'started', createdAt: at },
       { seq: 2, eventType: 'step.failed', status: 'failed', message: 'boom' },
     ])
-    expect(lines[0]?.level).toBe('system')
+    expect(lines[0]).toEqual({
+      at,
+      level: 'system',
+      text: `[${msg.apps.stacks.eventTypes['run.started']} · ${statusOf('execution', 'running').label}] started`,
+    })
     expect(lines[1]?.level).toBe('error')
     expect(statusOf('execution', 'succeeded').tone).toBe('success')
     expect(statusOf('execution', 'manual_intervention').tone).toBe('warning')

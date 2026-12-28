@@ -215,8 +215,18 @@ function ShellInner({
     return {
       groupLabel: vg?.label ?? current.group.label,
       itemLabel: current.item ? (vi?.label ?? current.item.label) : undefined,
+      siblings: vg?.children ?? [],
     }
   }, [current, visible])
+  // 从详情点回列表时带上列表原来的筛选和页码
+  const [listSearch, setListSearch] = useState<Record<string, string>>({})
+  const listPath = current?.item ? navHref(current.group, current.item, env) : undefined
+  useEffect(() => {
+    if (listPath && location.pathname === listPath)
+      setListSearch((prev) =>
+        prev[listPath] === location.search ? prev : { ...prev, [listPath]: location.search },
+      )
+  }, [listPath, location.pathname, location.search])
   const crumbs: Crumb[] = useMemo(() => {
     const out: Crumb[] = []
     if (location.pathname.startsWith('/account')) {
@@ -231,18 +241,33 @@ function ShellInner({
       (!memberEnv || permissions.has('system.environment:read'))
     ) {
       if (current.item && resolvedCurrent.itemLabel) {
-        out.push({ label: resolvedCurrent.groupLabel })
+        const to = navHref(current.group, current.item, env)
         out.push({
-          label: resolvedCurrent.itemLabel,
-          to: navHref(current.group, current.item, env),
+          label: resolvedCurrent.groupLabel,
+          menu: resolvedCurrent.siblings.map((c) => ({
+            label: c.label,
+            to: navHref(current.group, c.item, env),
+            current: c.item.key === current.item?.key,
+          })),
         })
+        out.push({ label: resolvedCurrent.itemLabel, to: to + (listSearch[to] ?? '') })
       } else {
         out.push({ label: resolvedCurrent.groupLabel, to: navHref(current.group, null, env) })
       }
     }
     if (granted) for (const c of extra) out.push(c)
     return out
-  }, [location.pathname, current, resolvedCurrent, extra, env, granted, memberEnv, permissions])
+  }, [
+    location.pathname,
+    current,
+    resolvedCurrent,
+    extra,
+    env,
+    granted,
+    memberEnv,
+    permissions,
+    listSearch,
+  ])
   const stayWhere = resolvedCurrent
     ? resolvedCurrent.itemLabel
       ? `${resolvedCurrent.groupLabel} › ${resolvedCurrent.itemLabel}`
@@ -462,7 +487,7 @@ function Brand({ to, collapsed }: { to: string; collapsed: boolean }) {
       <Link
         to={to}
         aria-label={msg.shell.header.home}
-        className="flex min-w-0 items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+        className="flex min-w-0 items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <Logo size={24} />
         {!collapsed && <span className="truncate text-15 font-semibold">{msg.common.product}</span>}

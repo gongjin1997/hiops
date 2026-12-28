@@ -166,7 +166,7 @@ export function StatTile({
   const bare = value === msg.common.empty
   const content = (
     <>
-      <span className="flex items-center gap-1 text-13 text-muted-foreground">
+      <span className="flex items-center gap-1 text-13 text-muted-foreground [[data-area]_&]:text-foreground/75">
         {tone && <ToneDot tone={tone} className="mr-1" />}
         <span className="min-w-0 truncate">{label}</span>
         {to && (
@@ -177,7 +177,7 @@ export function StatTile({
         )}
       </span>
       <span className="mt-1 flex items-baseline gap-1">
-        <span className="text-num-sm font-semibold tabular-nums">
+        <span className="num-display text-num-sm [[data-area]_&]:text-num-lg">
           {typeof value === 'number' ? formatNumber(value) : value}
         </span>
         {unit && !bare && <span className="text-13 text-muted-foreground">{unit}</span>}
@@ -202,7 +202,7 @@ export function StatTile({
   )
   const cell = 'group/stat block min-w-0 px-5 py-4 text-left max-md:px-4'
   const live =
-    'outline-none transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50'
+    'outline-none transition-colors hover:bg-table-hover active:bg-fill focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring'
   if (to)
     return (
       <Link to={to} className={cn(cell, live)} data-stat="" onKeyDown={spaceOpens}>
@@ -215,7 +215,7 @@ export function StatTile({
         type="button"
         data-stat=""
         aria-pressed={!!pressed}
-        className={cn(cell, live, pressed && 'bg-accent')}
+        className={cn(cell, live, pressed && 'bg-selected hover:bg-selected')}
         onClick={onClick}
       >
         {framed}
@@ -230,16 +230,27 @@ export function StatTile({
 
 /**
  * 一行统计：几项排在同一个框里，中间用竖线分开，不做成一排独立的卡片。
- * bare：已经在卡片里时用，不再画外框。
+ * bare：已经在卡片里时用，不再画外框。area：总览用，铺燕麦色、数字大一号，一页最多一行。
  */
-export function StatRow({ bare = false, children }: { bare?: boolean; children: React.ReactNode }) {
+export function StatRow({
+  bare = false,
+  area = false,
+  children,
+}: {
+  bare?: boolean
+  area?: boolean
+  children: React.ReactNode
+}) {
   const n = React.Children.toArray(children).filter(Boolean).length
   return (
     <div
+      data-area={area ? '' : undefined}
       className={cn(
         // 用 1px 的间隙露出底色当分隔线：换行以后横线竖线都还在
-        'grid shrink-0 gap-px overflow-hidden bg-border [&>*]:bg-card',
-        bare ? 'rounded-lg' : 'rounded-xl border shadow-card',
+        'grid shrink-0 gap-px overflow-hidden',
+        area
+          ? 'rounded-xl bg-selected-border [&>*]:bg-area [&>a:active]:bg-fill-active [&>a:hover]:bg-selected [&>button:hover]:bg-selected'
+          : cn('bg-border [&>*]:bg-card', bare ? 'rounded-lg' : 'rounded-xl border'),
         // 空出来的格子会露出分隔线的底色，所以列数要除得尽；五项排两列时最后一项占一整行
         n <= 3
           ? ['', '', 'sm:grid-cols-2', 'sm:grid-cols-3'][n]
@@ -256,7 +267,7 @@ export function StatRow({ bare = false, children }: { bare?: boolean; children: 
 }
 
 /**
- * 阶段条：段数等于阶段数。做完的是主色，停在哪段失败就是红色，全部成功时是绿色。
+ * 阶段条：段数等于阶段数。做完的是墨色，停在哪段失败就是红色，全部成功时是绿色。
  * 条后面写当前阶段的名称，没有名称时写“2/4”。总宽固定，同一列各行的文字从同一处开始。
  */
 export function StageBar({
@@ -280,14 +291,14 @@ export function StageBar({
       role="img"
       aria-label={msg.common.stageOf(current, total, stage)}
     >
-      <span className="flex w-16 shrink-0 gap-0.5" aria-hidden>
+      <span className="flex w-10 shrink-0 gap-0.5" aria-hidden>
         {Array.from({ length: steps }, (_, i) => (
           <span
             key={i}
             className={cn(
               'h-1 flex-1 rounded-full',
               allOk
-                ? 'bg-[hsl(var(--success-dot))]'
+                ? 'bg-success-dot'
                 : i < done
                   ? 'bg-foreground/70'
                   : i === done && failed
@@ -311,9 +322,9 @@ export interface SegmentPart {
 }
 
 const seg: Record<Tone, string> = {
-  success: 'bg-[hsl(var(--success-dot))]',
-  processing: 'bg-[hsl(var(--info-dot))]',
-  warning: 'bg-[hsl(var(--warning-dot))]',
+  success: 'bg-success-dot',
+  processing: 'bg-info-dot',
+  warning: 'bg-warning-dot',
   error: 'bg-destructive',
   neutral: '',
 }

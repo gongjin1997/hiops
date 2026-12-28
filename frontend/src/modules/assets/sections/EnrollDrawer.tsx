@@ -109,7 +109,7 @@ function TargetCommand() {
         </p>
       </div>
       <pre
-        className="whitespace-pre-wrap break-all rounded-md border bg-muted px-4 py-3 font-mono text-13"
+        className="whitespace-pre-wrap break-all rounded-md border bg-well px-4 py-3 font-mono text-13"
         tabIndex={0}
         aria-label={E.steps}
       >
@@ -217,7 +217,7 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
     {
       key: 'name',
       title: E.cols.host,
-      render: (_, r) => <span className="font-semibold">{r.name}</span>,
+      render: (_, r) => <span className="font-medium">{r.name}</span>,
     },
     { key: 'addr', title: E.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
     {

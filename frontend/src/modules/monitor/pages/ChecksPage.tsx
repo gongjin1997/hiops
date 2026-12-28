@@ -1,6 +1,7 @@
 // 服务检查（页面设计「服务检查」，列表模式）：周期性 HTTP/TCP/进程/脚本检查列表、720 抽屉结构化表单（R1 无 JSON）、试运行与运行记录。
 import { useMemo, useState } from 'react'
 import T from '../incidentMessages.json'
+import { hueOf } from '@/lib/kind'
 import { useLocation } from '@/lib/router'
 
 import { Plus } from 'lucide-react'
@@ -8,9 +9,9 @@ import type { CheckConfig as WireConfig } from '@/api/schema'
 import { msg } from '@/i18n'
 import { useNavigation } from '@/lib/auth'
 import { normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { useListState, localPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
-import { labelOf } from '@/lib/status'
+import { labelOf, statusOptions } from '@/lib/status'
 import { monitorApi, monitorKeys, useChecks, type CheckDefinition } from '../api'
 import { CatalogChecks } from '../checks/CatalogChecks'
 import { CheckDetail } from '../checks/CheckDetail'
@@ -44,6 +45,7 @@ import {
 
 const M = msg.monitor
 const C = M.checks
+const CHECK_SWITCH_OPTIONS = statusOptions('switch')
 
 function targetSummary(d: CheckDefinition): string {
   const c = d.config ?? {}
@@ -96,7 +98,7 @@ function EnvironmentChecks({
   const { env: envObj } = useCurrentEnvironment()
   const isProd = normalizeEnvClass(envObj?.class) === 'production'
   const confirm = useConfirm()
-  const list = useListState({ filterKeys: ['checkType', 'executor'] })
+  const list = useListState({ filterKeys: ['checkType', 'executor', 'status'] })
   const checks = useChecks(env)
   const [drawer, setDrawer] = useState<{ item?: CheckDefinition } | null>(null)
   const link = useCheckLink()
@@ -120,13 +122,15 @@ function EnvironmentChecks({
     const q = list.q.toLowerCase()
     const ct = list.filters.checkType
     const ex = list.filters.executor
+    const st = list.filters.status
     return definitions.filter((d) => {
       if (ct && d.checkType !== ct) return false
       if (ex && d.executor !== ex) return false
+      if (st && d.status !== st) return false
       if (!q) return true
       return d.name.toLowerCase().includes(q) || targetSummary(d).toLowerCase().includes(q)
     })
-  }, [definitions, list.q, list.filters.checkType, list.filters.executor])
+  }, [definitions, list.q, list.filters.checkType, list.filters.executor, list.filters.status])
 
   const remove = useAction((id: string) => monitorApi.deleteCheck(env, id), {
     success: C.deleted,
@@ -150,20 +154,24 @@ function EnvironmentChecks({
         canRead ? (
           <NameLink to={link.href(r.id)}>{r.name}</NameLink>
         ) : (
-          <span className="font-semibold">{r.name}</span>
+          <span className="font-medium">{r.name}</span>
         ),
     },
     {
       key: 'type',
       title: C.cols.type,
       width: 88,
-      render: (_, r) => <Tag>{labelOf(C.types, r.checkType, 'monitor.checkType')}</Tag>,
+      render: (_, r) => (
+        <Tag hue={hueOf('probe', r.checkType)}>
+          {labelOf(C.types, r.checkType, 'monitor.checkType')}
+        </Tag>
+      ),
     },
     {
       key: 'executor',
       title: C.cols.executor,
       width: 92,
-      defaultHidden: true,
+      showFrom: 1320,
       render: (_, r) => labelOf(C.executors, r.executor, 'monitor.executor'),
     },
     {
@@ -175,8 +183,14 @@ function EnvironmentChecks({
       key: 'period',
       title: C.cols.period,
       width: 96,
-      defaultHidden: true,
+      showFrom: 1240,
       render: (_, r) => C.periodSec(r.periodSeconds),
+    },
+    {
+      key: 'status',
+      title: C.form.status,
+      width: 96,
+      render: (_, r) => <Status domain="switch" value={r.status} />,
     },
     {
       key: 'verdict',
@@ -188,7 +202,7 @@ function EnvironmentChecks({
       key: 'failures',
       title: C.cols.failures,
       width: 112,
-      defaultHidden: true,
+      showFrom: 1120,
       render: (_, r) => <Mono>{C.failurePair(r.consecutiveFailures, r.alertAfterFailures)}</Mono>,
     },
     {
@@ -263,6 +277,13 @@ function EnvironmentChecks({
               onChange: (v) => list.setFilter('executor', v),
               options: Object.entries(C.executors).map(([value, label]) => ({ value, label })),
             },
+            {
+              key: 'status',
+              label: C.form.status,
+              value: list.filters.status,
+              onChange: (v) => list.setFilter('status', v),
+              options: CHECK_SWITCH_OPTIONS,
+            },
           ],
           filtered: list.filtered,
           onReset: list.reset,
@@ -287,14 +308,8 @@ function EnvironmentChecks({
         notice={notifications.feedback}
         columns={columns}
         rowKey={(r) => r.id}
-        data={
-          items ? rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize) : undefined
-        }
+        {...localPage(list, items ? rows : undefined)}
         query={link.open && checks.error ? { ...checks, error: null } : checks}
-        total={rows.length}
-        page={list.page}
-        pageSize={list.pageSize}
-        onPageChange={(p, ps) => list.setPage(p, ps)}
         empty={{
           title: C.emptyTitle,
           description: C.emptyDesc,
@@ -357,7 +372,7 @@ function CheckDrawer({
   return (
     <CheckEditorPanel {...panel}>
       <Form {...formProps} initialValues={initial}>
-        <FormSection>{C.form.secBasic}</FormSection>
+        <FormSection topic="basic">{C.form.secBasic}</FormSection>
         <div className="grid grid-cols-12 gap-x-6">
           <div className="col-span-12 min-w-0 lg:col-span-6">
             <Form.Item
@@ -370,12 +385,7 @@ function CheckDrawer({
           </div>
           <div className="col-span-12 min-w-0 lg:col-span-6">
             <Form.Item name="status" label={C.form.status}>
-              <Select
-                options={['active', 'disabled', 'pending_config'].map((k) => ({
-                  value: k,
-                  label: C.statuses[k],
-                }))}
-              />
+              <Select options={CHECK_SWITCH_OPTIONS} />
             </Form.Item>
           </div>
           <div className="col-span-12 min-w-0 lg:col-span-6">
@@ -395,7 +405,7 @@ function CheckDrawer({
           </div>
         </div>
 
-        <FormSection>{C.form.secTarget}</FormSection>
+        <FormSection topic="target">{C.form.secTarget}</FormSection>
         {(executor === 'node' || checkType === 'process' || checkType === 'script') && (
           <Form.Item name="targetHosts" label={T.targetHosts} extra={T.targetHint}>
             <Select multiple creatable popup={false} separators={[',', T.inputSeparator]} />
@@ -546,7 +556,7 @@ function CheckDrawer({
           </div>
         )}
 
-        <FormSection>{C.form.secRun}</FormSection>
+        <FormSection topic="schedule">{C.form.secRun}</FormSection>
         <div className="grid grid-cols-12 gap-x-6">
           <div className="col-span-12 min-w-0 lg:col-span-4">
             <Form.Item

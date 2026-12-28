@@ -252,7 +252,7 @@ export function Segmented<V extends string | number = string>({
         if (hit) onChange?.(hit.value)
       }}
       className={cn(
-        'max-w-full items-center gap-0.5 rounded-lg bg-muted p-0.5 dark:bg-background',
+        'max-w-full items-center gap-0.5 rounded-lg bg-fill p-0.5 dark:bg-background',
         block ? 'flex' : 'inline-flex',
         className,
       )}
@@ -263,7 +263,7 @@ export function Segmented<V extends string | number = string>({
           value={String(o.value)}
           disabled={o.disabled}
           className={cn(
-            'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-card data-[state=checked]:text-foreground data-[state=checked]:shadow-xs dark:data-[state=checked]:bg-accent [&_svg]:size-4',
+            'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:text-disabled-foreground data-[state=checked]:bg-card data-[state=checked]:text-foreground data-[state=checked]:shadow-xs dark:data-[state=checked]:bg-fill-hover [&_svg]:size-4',
             size === 'sm' ? 'h-7 px-2.5 text-13' : 'h-8 px-3 text-sm',
             block && 'flex-1',
           )}

@@ -64,9 +64,7 @@ export function useCommand(
   }, [env, accepted, navigate])
 
   async function start() {
-    if (active.current || blocked || !params) return
-    if (!script) return void toast.error(M.needScript)
-    if (!hosts.length) return void toast.error(M.needHosts)
+    if (active.current || blocked || !params || !script || !hosts.length) return
     const controller = new AbortController()
     active.current = controller
     const { signal } = controller

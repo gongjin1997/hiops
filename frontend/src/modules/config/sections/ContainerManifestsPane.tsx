@@ -313,7 +313,7 @@ function ManifestServiceDetail({
       key: 'rev',
       title: F.revisions,
       width: 72,
-      render: (_, r) => <span className="font-mono font-semibold">{M.revLabel(r.revision)}</span>,
+      render: (_, r) => <span className="font-mono font-medium">{M.revLabel(r.revision)}</span>,
     },
     {
       key: 'status',

@@ -3,7 +3,7 @@
  * 设计规则检查：把容易回潮的几条写成脚本，npm run lint 时一起跑。
  *   1. 不写零散字号：text-[13px] 这类一律用 tailwind.config.ts 里的字号阶梯
  *   2. 不写死颜色：#rrggbb、rgb()、hsl(数字) 只允许出现在白名单文件里（终端配色、取色器、颜色工具）
- *   3. 橙色（primary）只给主按钮、勾选控件和焦点：业务页面里不用 tone="primary" 的标签、状态点、进度条
+ *   3. 橙色（primary）只给主按钮、标志和加载进度：业务页面里不用 tone="primary" 的标签、状态点、进度条
  *   4. 分类色（--hue-*）只由 KindIcon、KindName、KindTag 用：业务页面里不出现，免得同一类对象在两页颜色不一样
  * 有意例外时在那一行末尾写 // design-ok: 原因
  */
@@ -54,9 +54,14 @@ for (const file of files) {
         .match(/#[0-9a-fA-F]{3,8}\b(?![\w-])|rgba?\(\s*\d|(?<![\w-])hsl\(\s*\d/)
       if (m) problems.push(`${at}  写死的颜色 ${m[0]}，请用 CSS 变量（hsl(var(--xxx))）`)
     }
-    if (!/^src\/(kit\/display\/kind\.tsx|components\/ui\/misc\.tsx|styles\/|lib\/)/.test(rel)) {
+    if (
+      !/^src\/(kit\/display\/(kind|hue)\.tsx?|components\/ui\/misc\.tsx|styles\/|lib\/)/.test(rel)
+    ) {
       const m = line.match(/(?<![\w-])(?:--|(?:text|bg|border|fill|stroke|ring)-)hue-[\w-]+/)
-      if (m) problems.push(`${at}  分类色 ${m[0]} 不直接用，对象名称和标签用 KindName、KindTag`)
+      if (m)
+        problems.push(
+          `${at}  分类色 ${m[0]} 不直接用，对象名称和标签用 KindName、KindTag，分类值用 Tag 的 hue={hueOf(…)}`,
+        )
     }
     if (rel.startsWith('src/modules/') && !rel.startsWith('src/modules/components-demo/')) {
       if (
@@ -64,7 +69,7 @@ for (const file of files) {
         /tone:\s*'primary'/.test(line)
       )
         problems.push(
-          `${at}  标签、状态点、进度条不用橙色（primary），橙色只给主按钮、勾选控件和焦点`,
+          `${at}  标签、状态点、进度条不用橙色（primary），橙色只给主按钮、标志和加载进度`,
         )
     }
   })

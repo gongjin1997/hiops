@@ -136,8 +136,8 @@ export function FileDrop({
     <div
       data-file-drop=""
       className={cn(
-        'relative rounded-xl border border-dashed border-border-strong bg-muted/50 px-6 py-8 transition-colors',
-        over && 'border-ring bg-primary-soft',
+        'relative rounded-xl border border-dashed border-control bg-well px-6 py-8 transition-colors',
+        over && 'border-ring bg-selected',
       )}
       onDragOver={(e) => {
         if (busy || !hasFile(e)) return

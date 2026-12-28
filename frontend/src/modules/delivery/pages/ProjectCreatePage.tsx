@@ -9,6 +9,7 @@ import { envHref, useRequiredEnvId } from '@/lib/env'
 import { formatTime } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
+import { useScenarios } from '@/lib/overview/projects'
 import { usePageCrumbs } from '@/lib/page/meta'
 import {
   createProject,
@@ -17,7 +18,6 @@ import {
   useEnvVersions,
   useLiveInventory,
   useProductVersion,
-  useScenarios,
 } from '../api'
 import { tierOrder } from '../util'
 import {
@@ -220,6 +220,7 @@ function CreateForm({ env, scenarios }: { env: string; scenarios: ScenarioDef[] 
               value: item.code,
               title: item.label,
               description: item.description,
+              topic: item.code,
             }))}
             value={code}
             onChange={(next) => {

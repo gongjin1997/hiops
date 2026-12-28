@@ -1,6 +1,6 @@
 /* 登录与首次改密（页面设计「登录」，登录模式）：没有外壳。
    宽度 ≥ 1024：左侧动画（D31，stage/），右侧白色表单栏，标志和表单左对齐、垂直居中，表单不再套卡片边框；
-   更窄：画布上居中一列，宽 400；不到 480 宽时卡片去掉边框和阴影。页面自己滚动（body 不滚动）。 */
+   更窄：画布上居中一列，宽 400；不到 480 宽时卡片去掉边框。页面自己滚动（body 不滚动）。 */
 .canvas {
   height: 100%;
   overflow: auto;
@@ -33,7 +33,6 @@
   background: hsl(var(--card));
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius);
-  box-shadow: theme(boxShadow.card);
 }
 .cardDesc {
   margin: 0.25rem 0 1.5rem;
@@ -92,7 +91,6 @@
     padding: 0;
     border: 0;
     border-radius: 0;
-    box-shadow: none;
     background: transparent;
   }
   .help {
@@ -102,7 +100,6 @@
 @media (max-width: 29.99em) {
   .card {
     border: 0;
-    box-shadow: none;
     background: transparent;
     padding: 1rem 0;
   }

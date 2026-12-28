@@ -60,7 +60,8 @@ export function previousStart(prev: LogLine[], next: LogLine[]): number | undefi
   const growth = next.length - prev.length
   if (!prev.length || growth < 0) return
   const same = (line: LogLine, other: LogLine) =>
-    line === other || (line.text === other.text && line.level === other.level)
+    line === other ||
+    (line.text === other.text && line.level === other.level && line.at === other.at)
   const matches = (start: number) => prev.every((line, i) => same(line, next[start + i]))
   if (!growth) return matches(0) ? 0 : undefined
   const preferEarlier = prev[0] !== next[0] && prev[0] === next[growth]

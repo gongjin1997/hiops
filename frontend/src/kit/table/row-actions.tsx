@@ -11,7 +11,7 @@ import { ActionMenu, type ActionDef } from '../overlay/menu'
 export type RowActionDef = ActionDef
 
 const nameClass =
-  'inline-flex min-w-0 max-w-full items-center gap-2 rounded-sm text-left align-middle font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg:not([data-kind])]:text-muted-foreground'
+  'inline-flex min-w-0 max-w-full items-center gap-2 rounded-sm text-left align-middle font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4 [&_svg]:shrink-0 [&_svg:not([data-kind])]:text-muted-foreground'
 
 /** 名称列：进详情的链接。只在本页打开详情时传 onClick，pressed 表示当前打开的是这一行。 */
 export function NameLink({
@@ -59,7 +59,7 @@ export function RowActionButton({ action: a }: { action: RowActionDef }) {
   const look = cn(
     'px-1.5',
     a.danger
-      ? 'text-destructive hover:bg-destructive-soft hover:text-destructive'
+      ? 'text-destructive hover:bg-destructive-soft hover:text-destructive active:bg-destructive/20 active:text-destructive'
       : 'text-foreground/80',
   )
   if (a.to !== undefined && !a.disabled)

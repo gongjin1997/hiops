@@ -56,8 +56,12 @@ function validTail(n: unknown): n is number {
   return typeof n === 'number' && Number.isSafeInteger(n) && n >= 1 && n <= collectionLimit
 }
 
-export function parseTail(value: string) {
-  const n = Number(value)
+/** 末尾片段的单位；接口只认字节，提交前换算 */
+export const tailUnits = { MiB: 1024 ** 2, KiB: 1024, B: 1 }
+export type TailUnit = keyof typeof tailUnits
+
+export function parseTail(value: string, unit: TailUnit) {
+  const n = Number(value) * tailUnits[unit]
   return /^[0-9]+$/.test(value) && validTail(n) ? n : undefined
 }
 

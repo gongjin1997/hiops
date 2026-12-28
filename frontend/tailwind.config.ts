@@ -28,11 +28,6 @@ export default {
   darkMode: 'class',
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
-    container: {
-      center: true,
-      padding: { DEFAULT: '1rem', md: '1.5rem' },
-      screens: { '2xl': '1440px' },
-    },
     extend: {
       colors: {
         border: { DEFAULT: color('border'), strong: color('border-strong') },
@@ -41,59 +36,71 @@ export default {
           foreground: color('shell-foreground'),
           muted: color('shell-muted'),
           accent: color('shell-accent'),
+          selected: color('shell-selected'),
           border: color('shell-border'),
-          primary: color('shell-primary'),
         },
-        input: color('input'),
+        input: { DEFAULT: color('input'), hover: color('input-hover') },
+        /** 勾选框、单选、关着的开关的边框：小图形，对卡片 3:1 */
+        control: color('control'),
         /** 弹窗、抽屉后面的遮罩，浅色和深色各一套透明度 */
         overlay: 'hsl(var(--overlay))',
         ring: color('ring'),
         background: color('background'),
         foreground: color('foreground'),
+        card: color('card'),
+        popover: color('popover'),
         primary: {
           DEFAULT: color('primary'),
           foreground: color('primary-foreground'),
-          soft: color('primary-soft'),
           hover: color('primary-hover'),
+          active: color('primary-active'),
         },
-        secondary: { DEFAULT: color('secondary'), foreground: color('secondary-foreground') },
+        /** 打开的控件：勾选、单选、开关、页签下划线，墨色 */
+        check: { DEFAULT: color('check'), foreground: color('check-foreground') },
+        /** 中性填充三级：悬停、按下、浅底按钮 */
+        fill: { DEFAULT: color('fill'), hover: color('fill-hover'), active: color('fill-active') },
         muted: { DEFAULT: color('muted'), foreground: color('muted-foreground') },
-        accent: { DEFAULT: color('accent'), foreground: color('accent-foreground') },
-        'surface-hover': color('surface-hover'),
-        'table-head': color('table-head'),
+        well: color('well'),
+        area: color('area'),
+        'disabled-foreground': color('disabled-foreground'),
         'table-hover': color('table-hover'),
-        card: { DEFAULT: color('card'), foreground: color('card-foreground') },
-        popover: { DEFAULT: color('popover'), foreground: color('popover-foreground') },
+        'table-border': color('table-border'),
+        selected: { DEFAULT: color('selected'), border: color('selected-border') },
+        tag: color('tag'),
         destructive: {
           DEFAULT: color('destructive'),
-          foreground: color('destructive-foreground'),
           soft: color('destructive-soft'),
-          hover: color('destructive-hover'),
+          // 实心的危险按钮：深色下是沉一些的红配浅字，不用文字那种亮粉
+          strong: color('destructive-strong'),
+          'strong-foreground': color('destructive-strong-foreground'),
+          'strong-hover': color('destructive-strong-hover'),
+          'strong-active': color('destructive-strong-active'),
         },
+        /** 状态色两档：不带后缀的给文字，-dot 给圆点和色条 */
         success: {
           DEFAULT: color('success'),
-          foreground: color('success-foreground'),
           soft: color('success-soft'),
+          dot: color('success-dot'),
         },
         warning: {
           DEFAULT: color('warning'),
-          foreground: color('warning-foreground'),
           soft: color('warning-soft'),
+          dot: color('warning-dot'),
         },
-        info: {
-          DEFAULT: color('info'),
-          foreground: color('info-foreground'),
-          soft: color('info-soft'),
-        },
-        chart: Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map((n) => [n, color(`chart-${n}`)])),
-        /** 分类色：标签和对象图标用，页面不直接写，经 Tag 的 hue 和对象种类字典（lib/kind） */
+        info: { DEFAULT: color('info'), soft: color('info-soft'), dot: color('info-dot') },
+        chart: Object.fromEntries(
+          [1, 2, 3, 4, 5, 6, 7, 8, 'muted'].map((n) => [n, color(`chart-${n}`)]),
+        ),
+        /** 分类色：标签和对象图标用，页面不直接写，经对象种类字典（lib/kind）和 Tag 的 hue */
         hue: Object.fromEntries(
-          ['blue', 'ochre', 'plum', 'teal', 'violet', 'olive', 'indigo', 'rose'].map((h) => [
+          ['blue', 'ochre', 'plum', 'teal', 'violet', 'olive', 'slate', 'moss'].map((h) => [
             h,
             { DEFAULT: color(`hue-${h}`), soft: color(`hue-${h}-soft`) },
           ]),
         ),
       },
+      // 字重降一档：标题靠字号和留白，不靠粗体
+      fontWeight: { medium: '490', semibold: '560' },
       borderRadius: {
         lg: 'var(--radius)',
         md: 'calc(var(--radius) - 2px)',
@@ -140,9 +147,6 @@ export default {
         xl: ['1.375rem', { lineHeight: '1.875rem' }],
         '2xl': ['1.75rem', { lineHeight: '2.25rem' }],
       },
-      maxWidth: {
-        content: 'var(--content-max)',
-      },
       spacing: {
         sidebar: 'var(--sidebar-width)',
         'sidebar-collapsed': 'var(--sidebar-collapsed)',
@@ -156,27 +160,10 @@ export default {
       },
       boxShadow: {
         xs: '0 1px 2px 0 rgb(60 50 40 / 0.05)',
-        card: '0 1px 2px 0 rgb(60 50 40 / 0.04), 0 1px 6px -2px rgb(60 50 40 / 0.04)',
         pop: '0 10px 30px -8px rgb(60 50 40 / 0.16), 0 2px 8px -2px rgb(60 50 40 / 0.06)',
         sheet: '0 16px 48px -12px rgb(60 50 40 / 0.22)',
       },
       keyframes: {
-        'accordion-down': {
-          from: { height: '0' },
-          to: { height: 'var(--radix-collapsible-content-height)' },
-        },
-        'accordion-up': {
-          from: { height: 'var(--radix-collapsible-content-height)' },
-          to: { height: '0' },
-        },
-        'acc-down': {
-          from: { height: '0' },
-          to: { height: 'var(--radix-accordion-content-height)' },
-        },
-        'acc-up': {
-          from: { height: 'var(--radix-accordion-content-height)' },
-          to: { height: '0' },
-        },
         'route-progress': {
           '0%': { transform: 'translateX(-100%)' },
           '100%': { transform: 'translateX(250%)' },
@@ -192,10 +179,6 @@ export default {
         'pixel-blink': { '0%': { opacity: '1' }, '50%': { opacity: '0' } },
       },
       animation: {
-        'accordion-down': 'accordion-down 0.2s ease-out',
-        'accordion-up': 'accordion-up 0.2s ease-out',
-        'acc-down': 'acc-down 0.2s cubic-bezier(0.22, 1, 0.36, 1)',
-        'acc-up': 'acc-up 0.16s ease-out',
         'route-progress': 'route-progress 1.1s cubic-bezier(0.65, 0, 0.35, 1) infinite',
         'pixel-type': 'pixel-type 2.4s steps(1, end) infinite both',
         'pixel-blink': 'pixel-blink 0.8s steps(1, end) infinite',
