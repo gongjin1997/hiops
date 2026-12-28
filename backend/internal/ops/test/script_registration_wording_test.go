@@ -48,7 +48,7 @@ func TestScriptRegistrationWordingOffline(t *testing.T) {
 		t.Fatalf("observe script check error unexpected: %v", err)
 	}
 
-	// 4. Ops jobsapi OpenAPI route summary uses "已登记脚本命令".
+	// Both plain and parameterized commands require a registered script.
 	routes := httpx.NewRouteRegistry(nil)
 	svc := jobsapi.NewService(jobsapi.Options{Routes: routes})
 	svc.RegisterRoutes(http.NewServeMux())
@@ -56,7 +56,7 @@ func TestScriptRegistrationWordingOffline(t *testing.T) {
 	for _, rt := range routes.Specs() {
 		if rt.OperationID == "executeOpsCommand" {
 			foundCmdRoute = true
-			if !strings.Contains(rt.Summary, "已登记脚本命令") || strings.Contains(rt.Summary, "批准") {
+			if !strings.Contains(rt.Summary, "已登记脚本") || !strings.Contains(rt.Summary, "参数声明") || strings.Contains(rt.Summary, "批准") {
 				t.Fatalf("executeOpsCommand summary unexpected: %q", rt.Summary)
 			}
 		}
