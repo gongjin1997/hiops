@@ -89,7 +89,7 @@ type nodeIndex struct {
 	byNameIP      map[[2]string]liveNode
 }
 
-func loadFacts(ctx context.Context, q catalog.Reader, env, app string) (f facts, err error) {
+func loadFacts(ctx context.Context, q catalog.Reader, env, app string, withUsage bool) (f facts, err error) {
 	if f.nodes, err = loadNodes(ctx, q, env); err != nil {
 		return f, err
 	}
@@ -99,7 +99,9 @@ func loadFacts(ctx context.Context, q catalog.Reader, env, app string) (f facts,
 	if f.topology, err = topology.Load(ctx, q, env, app); err != nil {
 		return f, err
 	}
-	f.usage, err = loadOpenUsage(ctx, q, env)
+	if withUsage {
+		f.usage, err = loadOpenUsage(ctx, q, env)
+	}
 	return f, err
 }
 
@@ -234,23 +236,23 @@ func readList[T any](stored any, out *[]T) {
 }
 
 // All 返回一个环境的全部主机，含已退役的，最近改过的在前。别的业务要看主机也用它，
-// 不自己读一遍再判断在线、退役和归属。
-func All(ctx context.Context, q catalog.Reader, env, app string) ([]HostAssetView, error) {
+// 分组复用同一份拓扑。进程和分组不展示使用登记，可跳过该查询。
+func All(ctx context.Context, q catalog.Reader, env, app string, withUsage bool) ([]HostAssetView, topology.Directory, error) {
 	p := catalog.Where(catalog.HostKind)
 	p.Match("appid", app)
 	hosts, err := catalog.All(ctx, q, p, "(payload->>'last_updated_date') DESC NULLS LAST, seq")
 	if err != nil || len(hosts) == 0 {
-		return []HostAssetView{}, err
+		return []HostAssetView{}, topology.Directory{}, err
 	}
-	f, err := loadFacts(ctx, q, env, app)
+	f, err := loadFacts(ctx, q, env, app, withUsage)
 	if err != nil {
-		return nil, err
+		return nil, topology.Directory{}, err
 	}
 	views := make([]HostAssetView, len(hosts))
 	for i, host := range hosts {
 		views[i] = f.view(host)
 	}
-	return views, nil
+	return views, f.topology, nil
 }
 
 type listFilter struct{ lifecycle, channel, region, zone, text string }
@@ -268,7 +270,7 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	views, err := All(r.Context(), scope.DB, scope.Env, scope.App)
+	views, _, err := All(r.Context(), scope.DB, scope.Env, scope.App, true)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
@@ -306,7 +308,7 @@ func (a API) get(w http.ResponseWriter, r *http.Request) {
 
 // respond 用一台主机的最新样子做响应。
 func respond(w http.ResponseWriter, r *http.Request, scope catalog.Scope, status int, host catalog.Doc) {
-	f, err := loadFacts(r.Context(), scope.DB, scope.Env, scope.App)
+	f, err := loadFacts(r.Context(), scope.DB, scope.Env, scope.App, true)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return

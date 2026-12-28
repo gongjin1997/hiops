@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,8 +36,8 @@ type Options struct {
 
 	ProjectAuth func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, string, error)
-	// GroupHosts 查出环境里每个动态分组现在匹配到的主机名。
-	GroupHosts func(ctx context.Context, tx *sql.Tx, envID string) (map[string][]string, error)
+	// GroupHosts 只展开当前部署规划用到的动态分组。
+	GroupHosts func(ctx context.Context, tx *sql.Tx, envID string, ids []string) (map[string][]string, error)
 }
 
 // Service owns environment deployment planning, prechecks, certificates, and live inventory ledger.
@@ -51,7 +50,7 @@ type Service struct {
 
 	ProjectAuth               func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvDB                 func(ctx context.Context, envID string) (*sql.DB, string, error)
-	GroupHosts                func(ctx context.Context, tx *sql.Tx, envID string) (map[string][]string, error)
+	GroupHosts                func(ctx context.Context, tx *sql.Tx, envID string, ids []string) (map[string][]string, error)
 	OnBeforeRecordInventoryTx func(ctx context.Context, tx *sql.Tx, entry LiveInventoryEntry) error
 	OnSitePlanSaved           func(ctx context.Context, envID, product, versionID string, bindings []ServiceBinding, actorID string)
 }
@@ -345,10 +344,19 @@ func (s *Service) LoadParamSnapshotDataTx(ctx context.Context, tx *sql.Tx, envID
 
 // expandGroups 给选了动态分组的绑定填上分组现在匹配到的主机。
 func (s *Service) expandGroups(ctx context.Context, tx *sql.Tx, envID string, bindings []ServiceBinding) error {
-	if s.GroupHosts == nil || !slices.ContainsFunc(bindings, func(b ServiceBinding) bool { return b.DynamicGroupID != "" }) {
+	var ids []string
+	for _, b := range bindings {
+		if b.DynamicGroupID != "" {
+			ids = append(ids, b.DynamicGroupID)
+		}
+	}
+	if len(ids) == 0 {
 		return nil
 	}
-	groups, err := s.GroupHosts(ctx, tx, envID)
+	if s.GroupHosts == nil {
+		return errors.New("无法读取动态分组")
+	}
+	groups, err := s.GroupHosts(ctx, tx, envID, ids)
 	if err != nil {
 		return err
 	}

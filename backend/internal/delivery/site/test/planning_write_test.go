@@ -50,7 +50,7 @@ func TestSitePlanWriteAtomicPostgres(t *testing.T) {
 				suppressSiteWrite(t, h.DB, "INSERT", part.table, part.condition)
 			} else {
 				req.Bindings[0].DynamicGroupID = "group"
-				svc.GroupHosts = func(context.Context, *sql.Tx, string) (map[string][]string, error) {
+				svc.GroupHosts = func(context.Context, *sql.Tx, string, []string) (map[string][]string, error) {
 					return nil, errors.New("group lookup failed")
 				}
 			}
@@ -83,7 +83,10 @@ func TestSitePlanCommandSnapshotPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	svc.GroupHosts = func(context.Context, *sql.Tx, string) (map[string][]string, error) {
+	svc.GroupHosts = func(_ context.Context, _ *sql.Tx, env string, ids []string) (map[string][]string, error) {
+		if env != h.EnvID || len(ids) != 1 || ids[0] != "servers" {
+			t.Fatalf("unexpected group scope env=%q ids=%v", env, ids)
+		}
 		if reading {
 			write("UPDATE delivery_site_param_values SET value_text='9090' WHERE environment_id=$1 AND product=$2")
 		}

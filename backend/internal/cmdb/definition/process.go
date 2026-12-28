@@ -76,7 +76,7 @@ type hostBook struct {
 
 func loadHosts(ctx context.Context, q catalog.Reader, scope catalog.Scope) (hostBook, error) {
 	book := hostBook{byID: map[string]host.HostAssetView{}, byName: map[string]host.HostAssetView{}}
-	all, err := host.All(ctx, q, scope.Env, scope.App)
+	all, _, err := host.All(ctx, q, scope.Env, scope.App, false)
 	for _, h := range all {
 		book.byID[h.ID] = h
 		if held, taken := book.byName[h.HostName]; !taken || held.LifecycleStatus == catalog.HostLifecycleRetired {

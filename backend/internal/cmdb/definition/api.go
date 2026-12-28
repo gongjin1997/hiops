@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -196,18 +198,18 @@ func (a API) remove(w http.ResponseWriter, r *http.Request, k kind) {
 }
 
 // readDefinitions 只读取当前应用的定义。整批读取时直接用行数，无需另外查询总数。
-func readDefinitions[T any](ctx context.Context, q catalog.Reader, scope catalog.Scope, k kind, size, offset int) (docs []T, total int, err error) {
+func readDefinitions[T any](ctx context.Context, q catalog.Reader, scope catalog.Scope, k kind, size, offset int, ids ...string) (docs []T, total int, err error) {
 	visible := localDefinition
 	if k.table == modelKind.table {
 		visible = "(" + localDefinition + " OR payload->>'appid'='" + catalog.SystemApp + "')"
 	}
-	from := ` FROM ` + k.table + ` WHERE ` + k.where() + ` AND ` + visible
+	from := ` FROM ` + k.table + ` WHERE ` + k.where() + ` AND ` + visible + ` AND ($2::text[] IS NULL OR id=ANY($2))`
 	if size > 0 {
-		if err = q.QueryRowContext(ctx, `SELECT count(*)`+from, scope.App).Scan(&total); err != nil {
+		if err = q.QueryRowContext(ctx, `SELECT count(*)`+from, scope.App, pq.Array(ids)).Scan(&total); err != nil {
 			return nil, 0, err
 		}
 	}
-	rows, err := q.QueryContext(ctx, `SELECT payload`+from+` ORDER BY seq DESC LIMIT NULLIF($2,0) OFFSET $3`, scope.App, size, offset)
+	rows, err := q.QueryContext(ctx, `SELECT payload`+from+` ORDER BY seq DESC LIMIT NULLIF($3,0) OFFSET $4`, scope.App, pq.Array(ids), size, offset)
 	if err != nil {
 		return nil, 0, err
 	}

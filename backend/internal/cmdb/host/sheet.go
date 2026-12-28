@@ -122,7 +122,7 @@ func (a API) export(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	views, err := All(r.Context(), scope.DB, scope.Env, scope.App)
+	views, _, err := All(r.Context(), scope.DB, scope.Env, scope.App, true)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -213,7 +213,7 @@ func newImporter(ctx context.Context, tx *sql.Tx, scope catalog.Scope) (*importe
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
-	if in.facts, err = loadFacts(ctx, tx, scope.Env, scope.App); err != nil {
+	if in.facts, err = loadFacts(ctx, tx, scope.Env, scope.App, true); err != nil {
 		return nil, err
 	}
 	in.at = places{master: in.facts.master, topology: in.facts.topology}

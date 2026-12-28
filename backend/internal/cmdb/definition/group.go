@@ -126,15 +126,10 @@ type members struct {
 }
 
 func loadMembers(ctx context.Context, q catalog.Reader, scope catalog.Scope) (m members, err error) {
-	if m.nodes, err = topology.Load(ctx, q, scope.Env, scope.App); err != nil {
-		return m, err
-	}
-	all, err := host.All(ctx, q, scope.Env, scope.App)
-	for _, h := range all {
-		if h.HostName != "" && h.LifecycleStatus != catalog.HostLifecycleRetired {
-			m.hosts = append(m.hosts, h)
-		}
-	}
+	m.hosts, m.nodes, err = host.All(ctx, q, scope.Env, scope.App, false)
+	m.hosts = slices.DeleteFunc(m.hosts, func(h host.HostAssetView) bool {
+		return h.HostName == "" || h.LifecycleStatus == catalog.HostLifecycleRetired
+	})
 	slices.SortFunc(m.hosts, func(a, b host.HostAssetView) int {
 		return cmp.Or(strings.Compare(strings.ToLower(a.HostName), strings.ToLower(b.HostName)), strings.Compare(a.ID, b.ID))
 	})
@@ -270,9 +265,12 @@ func (a API) previewGroup(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, CMDBDynamicGroupPreview{Total: len(ids), HostIDs: ids})
 }
 
-// GroupHosts 查出环境里每个动态分组现在匹配到的主机名，键是分组编号。部署规划按它决定装到哪些主机。
-func GroupHosts(ctx context.Context, tx *sql.Tx, scope catalog.Scope) (map[string][]string, error) {
-	docs, m, err := groupMembers(ctx, tx, scope)
+// GroupHosts 只计算规划引用的分组。多处引用同一分组时也只读一行。
+func GroupHosts(ctx context.Context, tx *sql.Tx, scope catalog.Scope, ids []string) (map[string][]string, error) {
+	if len(ids) == 0 {
+		return map[string][]string{}, nil
+	}
+	docs, m, err := groupMembers(ctx, tx, scope, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -283,8 +281,8 @@ func GroupHosts(ctx context.Context, tx *sql.Tx, scope catalog.Scope) (map[strin
 	return hosts, nil
 }
 
-func groupMembers(ctx context.Context, q catalog.Reader, scope catalog.Scope) ([]storedGroup, members, error) {
-	docs, _, err := readDefinitions[storedGroup](ctx, q, scope, groups, 0, 0)
+func groupMembers(ctx context.Context, q catalog.Reader, scope catalog.Scope, ids []string) ([]storedGroup, members, error) {
+	docs, _, err := readDefinitions[storedGroup](ctx, q, scope, groups, 0, 0, ids...)
 	if err != nil || len(docs) == 0 {
 		return nil, members{}, err
 	}
@@ -303,7 +301,7 @@ func (a API) listGroups(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	docs, m, err := groupMembers(r.Context(), scope.DB, scope)
+	docs, m, err := groupMembers(r.Context(), scope.DB, scope, nil)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

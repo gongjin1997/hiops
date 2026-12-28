@@ -615,11 +615,11 @@ func (s *Server) SiteService() *site.Service {
 				}
 				return target.DB, target.LegacyAppID(), nil
 			},
-			GroupHosts: func(ctx context.Context, tx *sql.Tx, envID string) (map[string][]string, error) {
+			GroupHosts: func(ctx context.Context, tx *sql.Tx, envID string, ids []string) (map[string][]string, error) {
 				var hosts map[string][]string
 				err := root.withEnvTablesTx(ctx, tx, envID, false, func() error {
 					var err error
-					hosts, err = definition.GroupHosts(ctx, tx, catalog.Scope{Env: envID, App: root.environmentAppID(envID)})
+					hosts, err = definition.GroupHosts(ctx, tx, catalog.Scope{Env: envID, App: root.environmentAppID(envID)}, ids)
 					return err
 				})
 				if err == nil && hosts == nil {

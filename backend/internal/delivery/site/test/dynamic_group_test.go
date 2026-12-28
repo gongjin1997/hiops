@@ -36,6 +36,10 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 	h.API(http.MethodPost, env+"/cmdb/dynamic-groups", map[string]any{
 		"name": "认证主机", "conditions": []map[string]any{{"field": "hostName", "op": "contains", "value": "auth-"}},
 	}, http.StatusCreated, &group)
+	// Malformed, unrelated definitions must neither block this plan nor select every host.
+	if _, err := h.EnvDB().Exec(`INSERT INTO cmdb_dynamic_groups(id,payload) VALUES('unused',jsonb_build_object('id','unused','appid',$1::text,'conditions',null))`, h.EnvServer().LegacyAppID()); err != nil {
+		t.Fatal(err)
+	}
 
 	h.API(http.MethodPut, env+"/site/plan", map[string]any{
 		"product": sampleproduct.ProductCode, "versionId": pv.ID,
@@ -70,7 +74,7 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("deleting a group in use returned %d", resp.StatusCode)
 	}
-	// 升级前删掉的分组：规划还能读，检查里说明原因。
+	// 若引用的分组消失，规划仍可读，预检必须拦住。
 	if _, err := h.EnvDB().Exec(`DELETE FROM cmdb_dynamic_groups WHERE id=$1`, group.ID); err != nil {
 		t.Fatal(err)
 	}
