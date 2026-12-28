@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
 	"hiops/internal/testkit/sampleproduct"
@@ -46,6 +47,15 @@ func TestSampleProductFixtureAndManifestIntegrity(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("BuildVersion 1.1.0: %v", err)
+	}
+
+	for _, built := range []*sampleproduct.BuiltVersion{v100, v110} {
+		if _, err := os.Stat(filepath.Join(built.ProductDir, "package.json")); !os.IsNotExist(err) {
+			t.Fatalf("unexpected secondary manifest: %v", err)
+		}
+		if conn, ok := version.ResolveServiceConnection(version.ProductVersion{Connections: built.ManifestV2.Connections}, built.ManifestV2.Services[0]); !ok || conn.URLParam != "DB_JDBC_URL" {
+			t.Fatal("missing sample database connection")
+		}
 	}
 
 	// Verify 5 base services + 1 optional container service across M1/M2/M3.
@@ -103,12 +113,12 @@ func TestSampleProductFixtureAndManifestIntegrity(t *testing.T) {
 	}
 
 	// Verify Ed25519 signature and 1-byte tamper rejection.
-	if !sampleproduct.VerifyManifestV2Signature(v100.ManifestV2, pub) {
+	if !version.VerifyManifestSignature(v100.ManifestV2, pub) {
 		t.Fatal("expected valid Ed25519 signature on 1.0.0 manifest")
 	}
 	tampered := v100.ManifestV2
 	tampered.Description += "!"
-	if sampleproduct.VerifyManifestV2Signature(tampered, pub) {
+	if version.VerifyManifestSignature(tampered, pub) {
 		t.Fatal("expected tampered manifest signature verification to fail")
 	}
 }
@@ -303,7 +313,7 @@ func TestScenario6LargeArtifactStreamingMemoryPostgres(t *testing.T) {
 	}
 
 	// Stream-verify SHA-256 of the large binary from disk with a fixed 256 KiB buffer.
-	var largeArt sampleproduct.ArtifactEntry
+	var largeArt version.ArtifactEntry
 	for _, a := range built.ManifestV2.Artifactory {
 		if a.ID == "art-report-worker" {
 			largeArt = a

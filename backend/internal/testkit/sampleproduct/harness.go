@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"hiops/internal/app"
+	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
@@ -550,7 +551,7 @@ func (h *ClusterHarness) PGTargetSchema() (jdbcURL, username, password, schema s
 
 // RegisterApproveAndSyncScripts registers scripts into the environment script library,
 // approves them, and blocks until every running real hiops-agent has synced them.
-func (h *ClusterHarness) RegisterApproveAndSyncScripts(scripts []ScriptEntry, execUser string) map[string]string {
+func (h *ClusterHarness) RegisterApproveAndSyncScripts(scripts []version.ScriptEntry, execUser string) map[string]string {
 	h.T.Helper()
 	ids := make(map[string]string, len(scripts))
 	hosts := h.AgentNames()

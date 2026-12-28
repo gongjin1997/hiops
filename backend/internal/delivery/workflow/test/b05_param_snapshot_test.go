@@ -103,11 +103,11 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kit.ManifestV2.Parameters = append(kit.ManifestV2.Parameters, sampleproduct.ParamDefinition{
+	kit.ManifestV2.Parameters = append(kit.ManifestV2.Parameters, version.ParamDefinition{
 		Key: "LEGACY_LABEL", Scope: "service", Service: "auth-svc", Type: "secret",
-	}, sampleproduct.ParamDefinition{
+	}, version.ParamDefinition{
 		Key: "SITE_TITLE", Scope: "environment", Type: "string", DefaultValue: "frozen-site-title",
-	}, sampleproduct.ParamDefinition{
+	}, version.ParamDefinition{
 		Key: "PROTECTED_LABEL", Scope: "service", Service: "auth-svc", Type: "secret", DefaultValue: "frozen-hidden-label",
 	})
 	raw, err := json.Marshal(kit.ManifestV2)

@@ -17,8 +17,8 @@ func TestVersionParameterDefaultsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	v.ManifestV2.Parameters = append(v.ManifestV2.Parameters,
-		sampleproduct.ParamDefinition{Key: "BY_TYPE", Type: "secret", Scope: "environment", DefaultValue: "type-example"},
-		sampleproduct.ParamDefinition{Key: "BY_FLAG", Type: "string", Scope: "service", Service: "order-api", Sensitive: true, DefaultValue: "flag-example"},
+		version.ParamDefinition{Key: "BY_TYPE", Type: "secret", Scope: "environment", DefaultValue: "type-example"},
+		version.ParamDefinition{Key: "BY_FLAG", Type: "string", Scope: "service", Service: "order-api", Sensitive: true, DefaultValue: "flag-example"},
 	)
 	raw, err := json.Marshal(v.ManifestV2)
 	if err != nil {
