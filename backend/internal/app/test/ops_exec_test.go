@@ -650,22 +650,23 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
  VALUES('exec-cfg-1',1,'exec-cfgv-1',convert_to('PORT=8080','UTF8'),'utf8'),
        ('exec-cfg-prod',1,'exec-cfgv-prod',convert_to('PORT=8443','UTF8'),'utf8')`)
 	execSQL(`INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,requested_by,request_hash,created_at)
- VALUES('exec-rel-1','main','账单灰度发布','billing-svc','exec-art-1','billing-svc','1.2.3','billing.bin',$1,octet_length($2::bytea),'exec-cfgv-1','PORT=8080',$1,'running','deploy','initial-admin','exec-rel-hash',$3)`, releaseHash(bodyBytes), bodyBytes, tNew)
+ VALUES('exec-rel-1','main','账单灰度发布','billing-svc','exec-art-1','billing-svc','1.2.3','billing.bin',$1,octet_length($2::bytea),'exec-cfgv-1','PORT=8080',$1,'queued','deploy','initial-admin','exec-rel-hash',$3)`, releaseHash(bodyBytes), bodyBytes, tNew)
 	execSQL(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status,actor,started_at,finished_at) VALUES('exec-eng-1','main','delivery_plan','核心交付工程','failed','initial-admin',$1,$1)`, tNew)
 	execSQL(`INSERT INTO flow_templates(environment_id,id,name,revision) VALUES('main','exec-flow-tpl','夜间编排',1)`)
 	execSQL(`INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES('main','exec-flow-tpl',1,'{"name":"夜间编排","steps":[]}'::jsonb)`)
 	execSQL(`INSERT INTO flow_runs(environment_id,id,template,revision,owner_id,state,intent_key,fingerprint,created_at)
  VALUES('main','exec-flow-1','exec-flow-tpl',1,'initial-admin','succeeded','ik-exec-1','fp-exec-1',$1)`, tNew)
 
-	var allExec struct {
-		Items            []executions.ExecutionRecordView  `json:"items"`
-		Total            int                               `json:"total"`
-		CountsByType     map[string]int                    `json:"countsByType"`
-		StatusDictionary []executions.ExecutionStatusEntry `json:"statusDictionary"`
+	executionsPath := "/api/v1/environments/main/executions"
+	readRecords := func(query string) executions.ExecutionRecordPage {
+		t.Helper()
+		var page executions.ExecutionRecordPage
+		identityRequest(t, h, "GET", executionsPath+query, nil, viewerCookie, 200, &page)
+		return page
 	}
-	identityRequest(t, h, "GET", "/api/v1/environments/main/executions", nil, viewerCookie, 200, &allExec)
-	if allExec.Total != 5 || len(allExec.StatusDictionary) != 11 {
-		t.Fatalf("expected 5 unified execution records across 5 types and 11 statuses, got total=%d statuses=%d counts=%+v", allExec.Total, len(allExec.StatusDictionary), allExec.CountsByType)
+	allExec := readRecords("")
+	if allExec.Total != 5 || len(allExec.Items) != 5 {
+		t.Fatalf("expected 5 independent execution records, got %+v", allExec)
 	}
 	for _, typ := range []string{executions.ExecTypeOpsJob, executions.ExecTypeDeployStack, executions.ExecTypeRelease, executions.ExecTypeDeliveryPlan, executions.ExecTypeWorkflowRun} {
 		if allExec.CountsByType[typ] != 1 {
@@ -674,40 +675,25 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}
 
 	// Filter by type.
-	var byType struct {
-		Items []executions.ExecutionRecordView `json:"items"`
-		Total int                              `json:"total"`
-	}
-	identityRequest(t, h, "GET", "/api/v1/environments/main/executions?type=ops_job,release", nil, viewerCookie, 200, &byType)
+	byType := readRecords("?type=ops_job,release")
 	if byType.Total != 2 {
 		t.Fatalf("expected 2 records for ops_job,release, got %+v", byType)
 	}
 
 	// Filter by normalized status=failed (deployment and delivery runs).
-	var byStatus struct {
-		Items []executions.ExecutionRecordView `json:"items"`
-		Total int                              `json:"total"`
-	}
-	identityRequest(t, h, "GET", "/api/v1/environments/main/executions?status=failed", nil, viewerCookie, 200, &byStatus)
+	byStatus := readRecords("?status=failed")
 	if byStatus.Total != 2 {
 		t.Fatalf("expected 2 failed records across engines, got %+v", byStatus)
 	}
 
 	// Filter by time window (excludes 48h-old ops_job).
-	var byTime struct {
-		Total int `json:"total"`
-	}
-	identityRequest(t, h, "GET", "/api/v1/environments/main/executions?from="+tMid.Add(-time.Minute).Format(time.RFC3339), nil, viewerCookie, 200, &byTime)
+	byTime := readRecords("?from=" + tMid.Add(-time.Minute).Format(time.RFC3339))
 	if byTime.Total != 4 {
 		t.Fatalf("expected 4 recent records since tMid, got %d", byTime.Total)
 	}
 
 	// Filter by object.
-	var byObj struct {
-		Items []executions.ExecutionRecordView `json:"items"`
-		Total int                              `json:"total"`
-	}
-	identityRequest(t, h, "GET", "/api/v1/environments/main/executions?object=billing-svc", nil, viewerCookie, 200, &byObj)
+	byObj := readRecords("?object=billing-svc")
 	if byObj.Total != 1 || byObj.Items[0].ID != "exec-rel-1" {
 		t.Fatalf("expected billing-svc release match, got %+v", byObj)
 	}
@@ -719,11 +705,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id) VALUES('exec-node-1','main','web-1','10.9.0.1','',$1)`, host1)
 	execSQL(`INSERT INTO release_tasks(id,release_id,node_id,node_name) VALUES('exec-rel-1-t','exec-rel-1','exec-node-1','web-1')`)
 	for host, want := range map[string]string{host1: "exec-rel-1", host10: "exec-ops-1"} {
-		var onHost struct {
-			Items []executions.ExecutionRecordView `json:"items"`
-			Total int                              `json:"total"`
-		}
-		identityRequest(t, h, "GET", "/api/v1/environments/main/executions?host="+host, nil, viewerCookie, 200, &onHost)
+		onHost := readRecords("?host=" + host)
 		if onHost.Total != 1 || onHost.Items[0].ID != want {
 			t.Fatalf("host=%s want only %s, got %+v", host, want, onHost)
 		}
@@ -753,6 +735,39 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		if run.ID != id || run.Status != "failed" {
 			t.Fatalf("unexpected run %s: %+v", id, run)
 		}
+	}
+
+	// 排队中的发布、待执行的内核运行和待配置的检查不能互相命中。
+	execSQL(`INSERT INTO exec_runs(id,environment_id,kind,status) VALUES
+		('exec-pending','main','template','pending'),('exec-skipped','main','delivery_plan','skipped')`)
+	execSQL(`INSERT INTO observe_check_runs(id,environment_id,trigger_type,status) VALUES
+		('exec-config','main','manual','pending_config'),('exec-timeout','main','manual','timeout')`)
+	execSQL(`INSERT INTO flow_runs(environment_id,id,template,revision,owner_id,state,intent_key,fingerprint) VALUES
+		('main','exec-cancelling','exec-flow-tpl',1,'initial-admin','cancelling','ik-exec-2','fp-exec-2'),
+		('main','exec-waiting','exec-flow-tpl',1,'initial-admin','running','ik-exec-3','fp-exec-3')`)
+	execSQL(`INSERT INTO flow_steps(environment_id,run_id,key,kind,state) VALUES
+		('main','exec-waiting','approve','checkpoint','waiting')`)
+	var workflow struct {
+		Detail struct{ Steps []struct{ Status string } }
+	}
+	identityRequest(t, h, "GET", executionsPath+"/workflow_run/exec-waiting", nil, viewerCookie, 200, &workflow)
+	if steps := workflow.Detail.Steps; len(steps) != 1 || steps[0].Status != "waiting" {
+		t.Errorf("waiting checkpoint lost its status: %+v", steps)
+	}
+	for status, want := range map[string]string{
+		"queued": "exec-rel-1", "pending": "exec-pending", "pending_config": "exec-config",
+		"skipped": "exec-skipped", "cancelling": "exec-cancelling", "running": "exec-waiting",
+	} {
+		rows := readRecords("?status=" + status)
+		if rows.Total != 1 || len(rows.Items) != 1 || rows.Items[0].ID != want || rows.Items[0].Status != status {
+			t.Errorf("status=%s want only %s, got %+v", status, want, rows)
+		}
+	}
+	if rows := readRecords("?type=ops_job&status=failed"); rows.Total != 1 || len(rows.Items) != 1 || rows.Items[0].ID != "exec-timeout" {
+		t.Errorf("timeout check not included in failed results: %+v", rows)
+	}
+	if rows := readRecords("?status=succeeded"); rows.Total != 2 {
+		t.Errorf("successful jobs and workflows must be classified together: %+v", rows)
 	}
 
 	// =========================================================================

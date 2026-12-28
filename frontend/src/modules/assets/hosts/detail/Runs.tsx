@@ -1,4 +1,5 @@
 // 执行记录：真正在这台主机上执行过的作业、部署和发布。服务端按执行目标反查，不按名称猜。
+import type { ExecutionRecordView } from '@/api/schema'
 import { msg } from '@/i18n'
 import {
   type Column,
@@ -16,7 +17,7 @@ import { executionHref } from '@/lib/executions/links'
 import { formatActorName } from '@/lib/format'
 import { hueOf } from '@/lib/kind'
 import { labelOf } from '@/lib/status'
-import { type ExecutionRecord, type Host, useHostRuns } from '../../api'
+import { type Host, useHostRuns } from '../../api'
 
 const R = msg.assets.hostDetail.runs
 
@@ -25,7 +26,7 @@ export function Runs({ env, host }: { env: string; host: Host }) {
   const canRead = perms.has('ops.record:read')
   const runs = useHostRuns(env, host.id, canRead)
   if (!canRead) return <ForbiddenState />
-  const columns: Column<ExecutionRecord>[] = [
+  const columns: Column<ExecutionRecordView>[] = [
     {
       key: 'name',
       title: R.cols.name,
@@ -70,7 +71,7 @@ export function Runs({ env, host }: { env: string; host: Host }) {
     },
   ]
   return (
-    <DataTable<ExecutionRecord>
+    <DataTable<ExecutionRecordView>
       variant="bare"
       rowKey={(r) => r.detailPath || r.id}
       columns={columns}

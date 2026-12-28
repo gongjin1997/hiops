@@ -52,7 +52,7 @@ func VisitRunsTx(ctx context.Context, tx *sql.Tx, w execution.TrendWindow, visit
 }
 
 // ReadExecutionDetailTx loads the workflow and its steps in one snapshot.
-func ReadExecutionDetailTx(ctx context.Context, tx *sql.Tx, env, id string, normalize func(string) string) (execution.RecordDetail, error) {
+func ReadExecutionDetailTx(ctx context.Context, tx *sql.Tx, env, id string) (execution.RecordDetail, error) {
 	var result execution.RecordDetail
 	var tpl, owner string
 	var revision int
@@ -74,7 +74,7 @@ func ReadExecutionDetailTx(ctx context.Context, tx *sql.Tx, env, id string, norm
 		if err := rows.Scan(&key, &kind, &status, &rel, &reason); err != nil {
 			return result, err
 		}
-		steps = append(steps, map[string]any{"key": key, "kind": kind, "status": normalize(status), "rawStatus": status, "releaseId": rel, "reason": reason})
+		steps = append(steps, map[string]any{"key": key, "kind": kind, "status": status, "releaseId": rel, "reason": reason})
 	}
 	result.Fields = map[string]any{"template": tpl, "revision": revision, "owner": owner, "startedAt": start, "endedAt": end.Time, "steps": steps}
 	return result, rows.Err()

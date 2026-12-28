@@ -112,7 +112,7 @@ func (s TrendService) visitIndependent(ctx context.Context, tx *sql.Tx, w execut
 				return
 			}
 		}
-		row := ExecutionRecordView{ID: r.ID, Type: typ, Status: NormalizeExecutionStatus(r.Status), RawStatus: r.Status, StartedAt: r.StartedAt.UTC()}
+		row := ExecutionRecordView{ID: r.ID, Type: typ, Status: NormalizeExecutionStatus(r.Status), StartedAt: r.StartedAt.UTC()}
 		if w.WithDetails {
 			row.Name, row.Object, row.Actor, row.Summary = r.Name, r.Object, r.Actor, r.Summary
 			row.TypeLabel = validExecutionTypes[typ]

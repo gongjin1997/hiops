@@ -1401,6 +1401,14 @@ export interface ExecutionCreateStep {
   stepKey: string;
 }
 
+export interface ExecutionRecordPage {
+  countsByType?: Record<string, number>;
+  items?: ExecutionRecordView[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
 export interface ExecutionRecordView {
   actor: string;
   detailPath: string;
@@ -1408,7 +1416,6 @@ export interface ExecutionRecordView {
   id: string;
   name: string;
   object: string;
-  rawStatus: string;
   startedAt: string;
   status: string;
   summary?: string;
@@ -1431,12 +1438,6 @@ export interface ExecutionRun {
   sourceRef?: string;
   startedAt?: string;
   status: "pending" | "running" | "succeeded" | "succeeded_with_warnings" | "failed" | "unconfirmed" | "manual_intervention" | "skipped" | "cancelled";
-}
-
-export interface ExecutionStatusEntry {
-  code: string;
-  label: string;
-  tone: string;
 }
 
 export interface ExecutorDescriptor {

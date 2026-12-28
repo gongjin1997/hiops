@@ -1,5 +1,6 @@
 // 主机上装的服务（backend/internal/node/installed_services.go）和涉及这台主机的执行记录。
 import { useQuery } from '@tanstack/react-query'
+import type { ExecutionRecordPage } from '@/api/schema'
 import { envApi } from '@/lib/env'
 import { api, enc, itemsOf } from '@/lib/request/client'
 import { assetKeys } from './keys'
@@ -57,27 +58,12 @@ export const submitServiceOperation = (env: string, s: InstalledService, action:
 
 // ───────────── 执行记录（主机详情的“执行记录”页签） ─────────────
 
-export interface ExecutionRecord {
-  id: string
-  type: string
-  typeLabel: string
-  name: string
-  object: string
-  status: string
-  rawStatus: string
-  actor: string
-  summary?: string
-  detailPath: string
-  startedAt: string
-  finishedAt?: string | null
-}
-
 /** 在这台主机上执行过的记录，host 是主机编号。 */
 export const useHostRuns = (env: string, host: string, enabled: boolean) =>
   useQuery({
     queryKey: assetKeys.hostRuns(env, host),
     queryFn: () =>
-      api.get<{ items: ExecutionRecord[]; total: number }>(envApi(env, '/executions'), {
+      api.get<ExecutionRecordPage>(envApi(env, '/executions'), {
         query: { host, limit: 20 },
       }),
     select: (d) => itemsOf(d),

@@ -1,6 +1,7 @@
 // 执行记录（页面设计「执行记录」，列表模式）：统一汇聚运维作业、应用堆栈、发布、交付与编排的跨引擎执行记录。
 import { useMemo } from 'react'
 
+import type { ExecutionRecordView } from '@/api/schema'
 import { msg } from '@/i18n'
 import { useBootstrapInfo, usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
@@ -10,7 +11,7 @@ import { hueOf } from '@/lib/kind'
 import { useListState, useWindowQuery } from '@/lib/list'
 import { executionHref } from '@/lib/executions/links'
 import { labelOf, statusOptions } from '@/lib/status'
-import { useUnifiedExecutions, type UnifiedExecutionRecord } from '../api'
+import { useUnifiedExecutions } from '../api'
 import {
   type Column,
   DataTable,
@@ -32,12 +33,14 @@ const RUN_STATUS_OPTIONS = statusOptions('execution', [
   'queued',
   'pending',
   'running',
-  'paused',
+  'pending_config',
+  'cancelling',
   'unconfirmed',
   'manual_intervention',
   'succeeded',
   'succeeded_with_warnings',
   'failed',
+  'skipped',
   'cancelled',
 ])
 
@@ -83,9 +86,9 @@ function RunList({ env, zone }: { env: string; zone: string }) {
   )
   // 起止时间成对更新，避免产生只有一个日期或沿用原页码的中间请求
   const change = useWindowQuery(false)
-  const targetHref = (record: UnifiedExecutionRecord) => executionHref(env, record, has)
+  const targetHref = (record: ExecutionRecordView) => executionHref(env, record, has)
 
-  const cols: Column<UnifiedExecutionRecord>[] = [
+  const cols: Column<ExecutionRecordView>[] = [
     {
       key: 'name',
       title: R.cols.name,
@@ -139,7 +142,7 @@ function RunList({ env, zone }: { env: string; zone: string }) {
   ]
 
   return (
-    <DataTable<UnifiedExecutionRecord>
+    <DataTable<ExecutionRecordView>
       id="ops.runs"
       columns={cols}
       data={query.data?.items}

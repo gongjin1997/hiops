@@ -117,7 +117,7 @@ export function RecordDetail({ env, type, id }: Props & { type: RecordType }) {
             key={step.key}
             items={[
               { label: W.detailPage.stepCols.key, value: step.key },
-              { label: R.cols.status, value: <Status domain="execution" value={step.status} /> },
+              { label: R.cols.status, value: <Status domain="workflowStep" value={step.status} /> },
               { label: W.detailPage.stepCols.reason, value: step.reason, span: 2 },
             ]}
           />

@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"hiops/internal/openapi"
 	"net/http"
 	"sort"
 	"strconv"
@@ -16,8 +15,8 @@ import (
 	"hiops/internal/execution"
 	"hiops/internal/flow"
 	"hiops/internal/httpx"
-
 	"hiops/internal/iam/perm"
+	"hiops/internal/openapi"
 )
 
 // Service provides unified execution record listing and detail views across every execution engine (方案 6.7).
@@ -47,32 +46,12 @@ var validExecutionTypes = map[string]string{
 	ExecTypeWorkflowRun:  "编排运行",
 }
 
-// ExecutionStatusEntry defines one canonical status in the platform-wide status dictionary (方案 6.7).
-type ExecutionStatusEntry struct {
-	Code  string `json:"code"`
-	Label string `json:"label"`
-	Tone  string `json:"tone"` // info, warning, success, danger, neutral
-}
-
-var executionStatusDictionary = []ExecutionStatusEntry{
-	{Code: "queued", Label: "待执行", Tone: "neutral"},
-	{Code: "pending", Label: "待执行", Tone: "neutral"},
-	{Code: "running", Label: "执行中", Tone: "info"},
-	{Code: "paused", Label: "已暂停", Tone: "warning"},
-	{Code: "unconfirmed", Label: "待核对", Tone: "warning"},
-	{Code: "manual_intervention", Label: "需人工处理", Tone: "danger"},
-	{Code: "succeeded", Label: "已成功", Tone: "success"},
-	{Code: "succeeded_with_warnings", Label: "有告警的成功", Tone: "warning"},
-	{Code: "failed", Label: "已失败", Tone: "danger"},
-	{Code: "skipped", Label: "已跳过", Tone: "neutral"},
-	{Code: "cancelled", Label: "已取消", Tone: "neutral"},
-}
-
 var validExecutionStatuses = map[string]bool{
 	"queued":                  true,
 	"pending":                 true,
 	"running":                 true,
-	"paused":                  true,
+	"pending_config":          true,
+	"cancelling":              true,
 	"unconfirmed":             true,
 	"manual_intervention":     true,
 	"succeeded":               true,
@@ -82,35 +61,25 @@ var validExecutionStatuses = map[string]bool{
 	"cancelled":               true,
 }
 
-// NormalizeExecutionStatus maps legacy/domain-specific execution states onto the single platform status dictionary.
+// 运维作业和检查各有自己的结果值。排队、待执行、待配置、终止中保留各自的含义。
 func NormalizeExecutionStatus(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "queued", "create", "created", "pending", "waiting", "inplan", "init":
-		return "queued"
-	case "running", "run", "dispatch", "watch", "executing", "cancelling", "in_progress":
-		return "running"
-	case "paused", "held", "suspend", "suspended", "wait":
-		return "paused"
-	case "unconfirmed", "reconcile", "uncertain", "result_uncertain", "awaiting_reconcile":
-		return "unconfirmed"
-	case "manual_intervention", "manual":
-		return "manual_intervention"
-	case "succeeded_with_warnings":
-		return "succeeded_with_warnings"
-	case "succeeded", "success", "done", "completed", "finished", "pass", "passed":
-		return "succeeded"
-	case "skipped", "skip":
-		return "skipped"
-	case "failed", "fail", "error", "timeout", "timed_out":
-		return "failed"
-	case "cancelled", "canceled", "cancel", "stopped", "aborted":
-		return "cancelled"
-	default:
-		return "queued"
+	switch raw {
+	case "success", "passed":
+		return execution.StatusSucceeded
+	case "fail", "timeout":
+		return execution.StatusFailed
 	}
+	return raw
 }
 
-// ExecutionRecordView represents one unified execution record across all 5 platform execution engines (方案 6.7).
+type ExecutionRecordPage struct {
+	Items        []ExecutionRecordView `json:"items"`
+	Total        int                   `json:"total"`
+	Limit        int                   `json:"limit"`
+	Offset       int                   `json:"offset"`
+	CountsByType map[string]int        `json:"countsByType"`
+}
+
 type ExecutionRecordView struct {
 	ID         string     `json:"id"`
 	Type       string     `json:"type"`
@@ -118,7 +87,6 @@ type ExecutionRecordView struct {
 	Name       string     `json:"name"`
 	Object     string     `json:"object"`
 	Status     string     `json:"status"`
-	RawStatus  string     `json:"rawStatus"`
 	Actor      string     `json:"actor"`
 	Summary    string     `json:"summary,omitempty"`
 	DetailPath string     `json:"detailPath"`
@@ -207,14 +175,7 @@ func parseExecutionTime(raw string) (time.Time, bool) {
 func (s Service) RegisterRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodGet,
-		Pattern: "/environments/{environment}/executions", Response: struct {
-			Items            []ExecutionRecordView  `json:"items"`
-			Total            int                    `json:"total"`
-			Limit            int                    `json:"limit"`
-			Offset           int                    `json:"offset"`
-			CountsByType     map[string]int         `json:"countsByType"`
-			StatusDictionary []ExecutionStatusEntry `json:"statusDictionary"`
-		}{},
+		Pattern: "/environments/{environment}/executions", Response: ExecutionRecordPage{},
 		Permission: perm.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
 		Tag:        "ops",
@@ -223,12 +184,11 @@ func (s Service) RegisterRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodGet,
 		Pattern: "/environments/{environment}/executions/{type}/{id}", Response: struct {
-			Type      string         `json:"type"`
-			Id        string         `json:"id"`
-			Status    string         `json:"status"`
-			RawStatus string         `json:"rawStatus,omitempty"`
-			Family    string         `json:"family,omitempty"`
-			Detail    map[string]any `json:"detail"`
+			Type   string         `json:"type"`
+			Id     string         `json:"id"`
+			Status string         `json:"status"`
+			Family string         `json:"family,omitempty"`
+			Detail map[string]any `json:"detail"`
 		}{},
 		Permission: perm.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
@@ -452,13 +412,8 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	sort.Sort(sort.Reverse(filtered))
 	page := filtered[min(offset, len(filtered)):]
 
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"items":            page,
-		"total":            total,
-		"limit":            limit,
-		"offset":           offset,
-		"countsByType":     countsByType,
-		"statusDictionary": executionStatusDictionary,
+	httpx.WriteJSON(w, http.StatusOK, ExecutionRecordPage{
+		Items: page, Total: total, Limit: limit, Offset: offset, CountsByType: countsByType,
 	})
 }
 
@@ -507,7 +462,7 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 	defer tx.Rollback()
 	var detail execution.RecordDetail
 	if execType == ExecTypeWorkflowRun {
-		detail, err = flow.ReadExecutionDetailTx(ctx, tx, project, id, NormalizeExecutionStatus)
+		detail, err = flow.ReadExecutionDetailTx(ctx, tx, project, id)
 	} else {
 		err = s.Trends.InEnvironment(ctx, tx, project, func() error {
 			var readErr error
@@ -528,7 +483,7 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		httpx.ReadError(w, r, err)
 		return
 	}
-	out := map[string]any{"type": execType, "id": id, "status": NormalizeExecutionStatus(detail.Status), "rawStatus": detail.Status, "detail": detail.Fields}
+	out := map[string]any{"type": execType, "id": id, "status": NormalizeExecutionStatus(detail.Status), "detail": detail.Fields}
 	if detail.Family != "" {
 		out["family"] = detail.Family
 	}

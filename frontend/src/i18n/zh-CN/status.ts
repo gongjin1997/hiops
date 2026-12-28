@@ -17,6 +17,7 @@ export const status = {
   execution: {
     pending: '待执行',
     queued: '排队中',
+    pending_config: '待配置',
     running: '执行中',
     paused: '已暂停',
     succeeded: '成功',

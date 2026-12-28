@@ -35,6 +35,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
   execution: {
     pending: N,
     queued: P,
+    pending_config: W,
     running: P,
     paused: W,
     succeeded: S,

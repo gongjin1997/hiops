@@ -5,6 +5,7 @@ import type {
   CatalogArtifact as SoftwareArtifact,
   CatalogArtifactList,
   ExecutionAccountView,
+  ExecutionRecordPage,
   FileCollectRequest,
   FileDispatchRequest,
   OpsCommandRequest,
@@ -115,22 +116,6 @@ export const collectionPath = (env: string, run: string, target: string) =>
 
 // ───────────── 统一执行记录与内核控制 ─────────────
 
-export interface UnifiedExecutionRecord {
-  id: string
-  type: string
-  typeLabel: string
-  name: string
-  object: string
-  environment?: string
-  status: string
-  rawStatus: string
-  actor: string
-  summary?: string
-  detailPath: string
-  startedAt: string
-  finishedAt?: string | null
-}
-
 type ExecutionQuery = {
   from?: string
   to?: string
@@ -146,7 +131,7 @@ export const useUnifiedExecutions = (env: string, query: ExecutionQuery, zone: s
     queryKey: [...opsKeys.executions(env), query, zone],
     staleTime: 0,
     queryFn: ({ signal }) =>
-      api.get<{ items: UnifiedExecutionRecord[]; total: number }>(envApi(env, '/executions'), {
+      api.get<ExecutionRecordPage>(envApi(env, '/executions'), {
         query,
         signal,
       }),
