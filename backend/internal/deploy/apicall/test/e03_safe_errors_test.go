@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"hiops/internal/audit"
 	"hiops/internal/deploy/apicall"
@@ -79,10 +80,11 @@ func (c *apiCallFaultConn) Commit() error {
 func (c *apiCallFaultConn) Rollback() error { return nil }
 
 func (c *apiCallFaultConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
-	if strings.Contains(q, "SELECT EXISTS(") {
-		return &apiCallStubRows{cols: []string{"exists"}, values: [][]driver.Value{{false}}}, nil
+	if strings.Contains(q, "RETURNING") && c.execErr != nil {
+		c.hits++
+		return nil, c.execErr
 	}
-	if strings.Contains(q, "SELECT auth_type, credentials_encrypted FROM env_api_call_rules") {
+	if strings.Contains(q, "SELECT auth_type, credentials_encrypted<>'' FROM env_api_call_rules") {
 		if c.missing {
 			return &apiCallStubRows{cols: []string{"auth_type", "credentials_encrypted"}}, nil
 		}
@@ -90,7 +92,7 @@ func (c *apiCallFaultConn) QueryContext(_ context.Context, q string, _ []driver.
 			c.hits++
 			return nil, c.queryErr
 		}
-		return &apiCallStubRows{cols: []string{"auth_type", "credentials_encrypted"}, values: [][]driver.Value{{"none", ""}}}, nil
+		return &apiCallStubRows{cols: []string{"auth_type", "credentials_encrypted"}, values: [][]driver.Value{{"none", false}}}, nil
 	}
 	if c.queryErr != nil {
 		c.hits++
@@ -474,6 +476,52 @@ func TestAPICallCRUDAndErrorsPostgres(t *testing.T) {
 		`{"name":"pg-rule-updated","httpsPrefix":"https://api.example.invalid/v2","authType":"bearer"}`, "pg-apicall-upd")
 	if updResp.Code != http.StatusOK || !strings.Contains(updResp.Body.String(), "pg-rule-updated") {
 		t.Fatalf("update failed: %d %s", updResp.Code, updResp.Body.String())
+	}
+
+	t.Run("concurrentEdit", func(t *testing.T) {
+		// A waiting editor must revalidate the newer committed mode. It cannot
+		// restore a value omitted by the editor after another writer removed it.
+		tx, err := db.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`UPDATE env_api_call_rules SET auth_type='none', credentials_encrypted='' WHERE id=$1`, created.ID); err != nil {
+			t.Fatal(err)
+		}
+		waiting := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			waiting <- do(http.MethodPut, "/api/v1/environments/main/api-call-rules/"+created.ID,
+				`{"name":"pending-edit","httpsPrefix":"https://api.example.invalid/v3","authType":"bearer"}`, "pg-apicall-wait")
+		}()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			var blocked bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&blocked); err != nil {
+				t.Fatal(err)
+			}
+			if blocked {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("edit never reached the locked rule")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		res := <-waiting
+		if res.Code != http.StatusUnprocessableEntity || !strings.Contains(res.Body.String(), "credentials.token") {
+			t.Fatalf("pending edit must recheck the committed mode, got %d", res.Code)
+		}
+	})
+
+	// Give the original rule a value to clear when deleted.
+	replaced := do(http.MethodPut, "/api/v1/environments/main/api-call-rules/"+created.ID,
+		fmt.Sprintf(`{"name":"pg-rule-updated","httpsPrefix":"https://api.example.invalid/v2","authType":"bearer","credentials":{"token":"%s"}}`, apiCallSecretCanary), "pg-apicall-replace")
+	if replaced.Code != http.StatusOK || !strings.Contains(replaced.Body.String(), `"hasCredentials":true`) {
+		t.Fatalf("replace: %d", replaced.Code)
 	}
 
 	// Normal delete, then delete again -> business rejection "接口调用规则不存在".
