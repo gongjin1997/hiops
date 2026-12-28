@@ -66,10 +66,9 @@ CREATE TABLE deploy_template_stack_commands (
  id text PRIMARY KEY,
  app_id text NOT NULL,
  template_id text NOT NULL,
- template_version text NOT NULL DEFAULT '',
+ template_version text NOT NULL CHECK (btrim(template_version)<>''),
  command_name text NOT NULL,
  script_id text NOT NULL,
- script_name text NOT NULL DEFAULT '',
  param_mappings jsonb NOT NULL DEFAULT '{}',
  timeout_seconds integer NOT NULL DEFAULT 300 CHECK (timeout_seconds > 0 AND timeout_seconds <= 86400),
  exec_user text NOT NULL DEFAULT '',
@@ -79,14 +78,13 @@ CREATE TABLE deploy_template_stack_commands (
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  UNIQUE (app_id, template_id, template_version, command_name)
 );
-CREATE INDEX ON deploy_template_stack_commands (app_id, template_id, template_version);
 
 -- 模板给组件准备的检查。
 CREATE TABLE deploy_template_stack_checks (
  id text PRIMARY KEY,
  app_id text NOT NULL,
  template_id text NOT NULL,
- template_version text NOT NULL DEFAULT '',
+ template_version text NOT NULL CHECK (btrim(template_version)<>''),
  name text NOT NULL,
  check_type text NOT NULL CHECK (check_type IN ('http','tcp','process','script')),
  config jsonb NOT NULL DEFAULT '{}',
@@ -97,7 +95,6 @@ CREATE TABLE deploy_template_stack_checks (
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  UNIQUE (app_id, template_id, template_version, name)
 );
-CREATE INDEX ON deploy_template_stack_checks (app_id, template_id, template_version);
 
 -- 运行组共用名称和修订。每个可启动版本独立保存对应的成员关系。
 CREATE TABLE deploy_run_groups (

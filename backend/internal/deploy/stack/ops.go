@@ -10,6 +10,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/lib/pq"
+
+	"hiops/internal/agentproto"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
@@ -24,10 +27,11 @@ func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, tem
 		Commands:        []contract.StackOpsCommand{},
 		StatusChecks:    []contract.StackOpsCheck{},
 	}
-	cmdRows, err := tx.QueryContext(ctx, `SELECT id, command_name, script_id, script_name, param_mappings, timeout_seconds, exec_user, updated_at
- FROM deploy_template_stack_commands
- WHERE app_id=$1 AND template_id=$2 AND template_version=$3
- ORDER BY command_name, id`, app, templateID, templateVersion)
+	cmdRows, err := tx.QueryContext(ctx, `SELECT c.id,c.command_name,c.script_id,coalesce(s.script_name,''),s.script_status,s.id IS NOT NULL,
+ c.param_mappings,c.timeout_seconds,c.exec_user,c.updated_at
+ FROM deploy_template_stack_commands c LEFT JOIN ops_scripts s ON s.appid=c.app_id AND s.id=c.script_id
+ WHERE c.app_id=$1 AND c.template_id=$2 AND c.template_version=$3
+ ORDER BY c.command_name,c.id`, app, templateID, templateVersion)
 	if err != nil {
 		return cfg, err
 	}
@@ -35,15 +39,21 @@ func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, tem
 		var item contract.StackOpsCommand
 		var mappingsRaw []byte
 		var updatedAt time.Time
+		var status sql.NullString
+		var registered bool
 		item.TemplateID = templateID
 		item.TemplateVersion = templateVersion
-		if err := cmdRows.Scan(&item.ID, &item.CommandName, &item.ScriptID, &item.ScriptName, &mappingsRaw, &item.TimeoutSeconds, &item.ExecUser, &updatedAt); err != nil {
+		if err := cmdRows.Scan(&item.ID, &item.CommandName, &item.ScriptID, &item.ScriptName, &status, &registered, &mappingsRaw, &item.TimeoutSeconds, &item.ExecUser, &updatedAt); err != nil {
 			cmdRows.Close()
 			return cfg, err
 		}
-		item.ParamMappings = map[string]string{}
-		if len(mappingsRaw) > 0 {
-			_ = json.Unmarshal(mappingsRaw, &item.ParamMappings)
+		item.ScriptStatus = "missing"
+		if registered {
+			item.ScriptStatus = normalizeStackScriptStatus(status.String)
+		}
+		if json.Unmarshal(mappingsRaw, &item.ParamMappings) != nil || item.ParamMappings == nil {
+			cmdRows.Close()
+			return cfg, ErrCheckConfig
 		}
 		item.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
 		cfg.Commands = append(cfg.Commands, item)
@@ -53,17 +63,6 @@ func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, tem
 		return cfg, err
 	}
 	cmdRows.Close()
-
-	for i := range cfg.Commands {
-		status, name, err := lookupStackScriptStatusTx(ctx, tx, app, cfg.Commands[i].ScriptID)
-		if err != nil {
-			return cfg, err
-		}
-		cfg.Commands[i].ScriptStatus = status
-		if name != "" {
-			cfg.Commands[i].ScriptName = name
-		}
-	}
 
 	chkRows, err := tx.QueryContext(ctx, `SELECT id, name, check_type, config, timeout_seconds, updated_at
  FROM deploy_template_stack_checks
@@ -104,19 +103,30 @@ func normalizeStackScriptStatus(raw string) string {
 	}
 }
 
-func lookupStackScriptStatusTx(ctx context.Context, tx *sql.Tx, app, scriptID string) (status string, name string, err error) {
-	var rawStatus sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT coalesce(script_name,''), script_status FROM ops_scripts WHERE appid=$1 AND id=$2`, app, scriptID).Scan(&name, &rawStatus)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "missing", "", nil
-	}
-	if err != nil {
-		return "", "", err
-	}
-	return normalizeStackScriptStatus(rawStatus.String), name, nil
+var reservedEnvKeys = map[string]bool{
+	"PATH": true, "LD_PRELOAD": true, "LD_LIBRARY_PATH": true, "IFS": true,
+	"ENV": true, "BASH_ENV": true, "SHELL": true, "HOME": true,
+	"USER": true, "LOGNAME": true, "TMPDIR": true, "LC_ALL": true,
+	"LANG": true, "PYTHONPATH": true, "PYTHONHOME": true, "PYTHONSTARTUP": true,
+	"PERL5OPT": true, "RUBYOPT": true, "NODE_OPTIONS": true, "GCONV_PATH": true,
+	"HOSTALIASES": true, "LOCALDOMAIN": true, "RES_OPTIONS": true, "TZ": true,
 }
 
-var ErrInvalidTemplateID = contract.ModelError("部署模板标识无效")
+func ValidCommandKey(key string) bool {
+	return agentproto.ValidScriptParamName(key) && !reservedEnvKeys[key]
+}
+
+// 固定值不插值。引用只接受单个完整的字段。
+func CommandField(value string) (string, bool) {
+	if !strings.Contains(value, "${") {
+		return "", true
+	}
+	key, prefix := strings.CutPrefix(value, "${")
+	key, suffix := strings.CutSuffix(key, "}")
+	return key, prefix && suffix && key != "" && !strings.ContainsAny(key, "{}") && key != "hostName" && key != "hostIp"
+}
+
+var ErrInvalidTemplateID = contract.ModelError("部署模板版本不存在或为只读")
 
 // SaveTemplateStackOpsTx validates and atomically replaces the "堆栈运维"
 // commands and status checks for a deployment template version.
@@ -140,6 +150,36 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+app); err != nil {
 		return contract.StackOpsConfig{}, err
 	}
+	ids := make([]string, len(commands))
+	for i, c := range commands {
+		ids[i] = strings.TrimSpace(c.ScriptID)
+	}
+	var params, registrations []byte
+	err := tx.QueryRowContext(ctx, `SELECT v.parameters, coalesce((
+ SELECT jsonb_object_agg(s.id,coalesce(s.script_status,'')) FROM ops_scripts s
+ WHERE s.appid=t.app_id AND s.id=ANY($4)
+ ),'{}')
+ FROM deploy_templates t JOIN deploy_template_versions v ON v.template_id=t.id
+ WHERE t.app_id=$1 AND t.id=$2 AND v.version=$3 AND t.source_version_id IS NULL
+ AND v.archived_at IS NULL FOR SHARE OF t,v`, app, templateID, templateVersion, pq.Array(ids)).Scan(&params, &registrations)
+	if errors.Is(err, sql.ErrNoRows) {
+		return contract.StackOpsConfig{}, ErrInvalidTemplateID
+	}
+	if err != nil {
+		return contract.StackOpsConfig{}, err
+	}
+	var declared []contract.TemplateParam
+	var scripts map[string]string
+	if json.Unmarshal(params, &declared) != nil || json.Unmarshal(registrations, &scripts) != nil {
+		return contract.StackOpsConfig{}, ErrCheckConfig
+	}
+	fields := map[string]bool{"stackId": true}
+	for _, p := range declared {
+		if p.StackShared() {
+			fields[p.Key] = true
+		}
+	}
+
 	seenCmd := map[string]bool{}
 	cleanCmds := make([]contract.StackOpsCommand, 0, len(commands))
 	for i, cmd := range commands {
@@ -156,35 +196,28 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 			return contract.StackOpsConfig{}, fe.Err()
 		}
 		seenCmd[name] = true
-		scriptID := strings.TrimSpace(cmd.ScriptID)
+		scriptID := ids[i]
 		if scriptID == "" || len(scriptID) > 128 {
 			var fe httpx.FieldErrors
 			fe.Add(prefix+".scriptId", "命令["+name+"]必须绑定脚本仓库中的已登记脚本")
 			return contract.StackOpsConfig{}, fe.Err()
 		}
-		scriptName := strings.TrimSpace(cmd.ScriptName)
-		status, foundName, err := lookupStackScriptStatusTx(ctx, tx, app, scriptID)
-		if err != nil {
-			return contract.StackOpsConfig{}, err
-		}
-		if status == "missing" {
+		status, found := scripts[scriptID]
+		if !found {
 			var fe httpx.FieldErrors
 			fe.Add(prefix+".scriptId", "命令["+name+"]绑定的脚本不存在，请前往「运维作业 › 脚本仓库」新建并保存登记")
 			return contract.StackOpsConfig{}, fe.Err()
 		}
-		if status != "approved" {
+		if status = normalizeStackScriptStatus(status); status != "approved" {
 			var fe httpx.FieldErrors
 			fe.Add(prefix+".scriptId", "命令["+name+"]绑定的脚本未处于已登记状态("+status+")，请前往「运维作业 › 脚本仓库」保存登记")
 			return contract.StackOpsConfig{}, fe.Err()
 		}
-		if foundName != "" {
-			scriptName = foundName
-		}
 		timeout := cmd.TimeoutSeconds
-		if timeout <= 0 {
+		if timeout == 0 {
 			timeout = 300
 		}
-		if timeout > 86400 {
+		if timeout < 1 || timeout > 86400 {
 			var fe httpx.FieldErrors
 			fe.Add(prefix+".timeoutSeconds", "命令["+name+"]超时时间须在 1 至 86400 秒之间")
 			return contract.StackOpsConfig{}, fe.Err()
@@ -197,8 +230,8 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 		}
 		mappings := map[string]string{}
 		for k, v := range cmd.ParamMappings {
-			k = strings.TrimSpace(k)
-			if k == "" || len(k) > 64 || strings.ContainsRune(v, '\x00') || len(v) > 2048 {
+			field, valid := CommandField(v)
+			if !ValidCommandKey(k) || !valid || field != "" && !fields[field] || strings.ContainsRune(v, '\x00') || len(v) > 2048 {
 				var fe httpx.FieldErrors
 				fe.Add(prefix+".paramMappings", "命令["+name+"]参数映射无效")
 				return contract.StackOpsConfig{}, fe.Err()
@@ -215,7 +248,6 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 			TemplateVersion: templateVersion,
 			CommandName:     name,
 			ScriptID:        scriptID,
-			ScriptName:      scriptName,
 			ParamMappings:   mappings,
 			TimeoutSeconds:  timeout,
 			ExecUser:        execUser,
@@ -277,9 +309,9 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 	for _, cmd := range cleanCmds {
 		rawMap, _ := json.Marshal(cmd.ParamMappings)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO deploy_template_stack_commands
- (id,app_id,template_id,template_version,command_name,script_id,script_name,param_mappings,timeout_seconds,exec_user,created_by,updated_by)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$11)`,
-			cmd.ID, app, templateID, templateVersion, cmd.CommandName, cmd.ScriptID, cmd.ScriptName, string(rawMap), cmd.TimeoutSeconds, cmd.ExecUser, actor); err != nil {
+ (id,app_id,template_id,template_version,command_name,script_id,param_mappings,timeout_seconds,exec_user,created_by,updated_by)
+ VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$10)`,
+			cmd.ID, app, templateID, templateVersion, cmd.CommandName, cmd.ScriptID, string(rawMap), cmd.TimeoutSeconds, cmd.ExecUser, actor); err != nil {
 			return contract.StackOpsConfig{}, err
 		}
 	}

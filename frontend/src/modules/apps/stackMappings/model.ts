@@ -1,4 +1,4 @@
-import type { RegisteredScriptOption, StackOpsCommand, StackOpsConfig } from '../api'
+import type { RegisteredScriptOption, StackOpsCommand, StackOpsConfig, TemplateParam } from '../api'
 import { isApproved } from '../stepInputs'
 import L from './messages.json'
 
@@ -9,7 +9,7 @@ export type Script = {
   keys: string[]
   executeUser?: string
 }
-export type Mapping = { key: string; source: 'fixed' | 'field' | 'legacy'; value: string }
+export type Mapping = { key: string; source: 'fixed' | 'field'; value: string }
 type Registration = RegisteredScriptOption & {
   appId?: string
   envId?: string
@@ -20,7 +20,21 @@ const object = (v: unknown): v is Record<string, unknown> =>
   !!v && !Array.isArray(v) && typeof v === 'object'
 const bytes = (v: string) => new TextEncoder().encode(v).length
 const name = /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/
-export const stackFields = Object.keys(L.fields)
+export function stackFields(parameters: TemplateParam[]) {
+  return [
+    'stackId',
+    ...parameters
+      .filter(
+        (p) =>
+          (p.type === 'string' || p.type === 'bool') &&
+          !p.sensitive &&
+          !!p.key &&
+          !['hostName', 'hostIp', 'stackId'].includes(p.key) &&
+          !/[{}]/.test(p.key),
+      )
+      .map((p) => p.key),
+  ]
+}
 const reference = (key: string) => '${' + key + '}'
 
 export function catalog(items: Registration[], env: string, app: string) {
@@ -78,12 +92,8 @@ export function read(command: StackOpsCommand): Mapping[] | undefined {
   const rows: Mapping[] = []
   for (const [key, value] of Object.entries(command.paramMappings)) {
     if (typeof value !== 'string') return
-    const field = stackFields.find((k) => reference(k) === value)
-    rows.push({
-      key,
-      value: field ?? value,
-      source: field ? 'field' : value.includes('${') ? 'legacy' : 'fixed',
-    })
+    const field = /^\$\{([^{}]+)\}$/u.exec(value)?.[1]
+    rows.push({ key, value: field ?? value, source: field ? 'field' : 'fixed' })
   }
   return rows
 }
@@ -93,37 +103,32 @@ export function issue(
   index: number,
   list: Mapping[],
   script: Script,
-  command: StackOpsCommand,
+  fields: string[],
 ) {
   if (!row.key || !script.keys.includes(row.key)) return L.missing
   if (list.findIndex((v) => v.key === row.key) !== index) return L.duplicate
-  if (row.source === 'field') return stackFields.includes(row.value) ? undefined : L.chooseField
+  if (row.source === 'field') return fields.includes(row.value) ? undefined : L.chooseField
   if (typeof row.value !== 'string' || /\0|\p{Cs}/u.test(row.value) || bytes(row.value) > 2048)
     return L.bytes
   if (row.source === 'fixed') return row.value.includes('${') ? L.expression : undefined
-  if (
-    row.source !== 'legacy' ||
-    !Object.hasOwn(command.paramMappings ?? {}, row.key) ||
-    command.paramMappings?.[row.key] !== row.value
-  )
-    return L.invalid
+  return L.invalid
 }
 
-export function encode(list: Mapping[], script: Script, command: StackOpsCommand) {
-  if (list.length > 64 || list.some((row, i) => issue(row, i, list, script, command))) return
+export function encode(list: Mapping[], script: Script, fields: string[]) {
+  if (list.length > 64 || list.some((row, i) => issue(row, i, list, script, fields))) return
   return Object.fromEntries(
     list.map((r) => [r.key, r.source === 'field' ? reference(r.value) : r.value]),
   )
 }
 
-export function problem(cmd: StackOpsCommand, scripts: Script[]) {
+export function problem(cmd: StackOpsCommand, scripts: Script[], fields: string[]) {
   const script = scripts.find((s) => s.id === cmd.scriptId)
   if (!script) return L.unavailable
   const rows = read(cmd)
   if (!rows) return L.unknown
   if (rows.length > 64) return L.limit
   for (const [i, row] of rows.entries()) {
-    const error = issue(row, i, rows, script, cmd)
+    const error = issue(row, i, rows, script, fields)
     if (error) return error
   }
 }

@@ -26,7 +26,7 @@ it('从未用声明选择固定文本和字段，只有整组保存时写一次�
   const { writes, calls } = await mount()
   await open()
   await choose(L.source + ' 1', L.field)
-  await choose(L.field + ' 1', L.fields.hostIp + ' · hostIp')
+  await choose(L.field + ' 1', L.parameter + ' · envTag')
   await click(L.add)
   await choose(L.key + ' 2', 'extra')
   change(L.value + ' 2', ' text ')
@@ -38,7 +38,7 @@ it('从未用声明选择固定文本和字段，只有整组保存时写一次�
       {
         templateVersion: 'v2',
         statusChecks: ops.statusChecks,
-        commands: [{ ...command, paramMappings: { region: '$' + '{hostIp}', extra: ' text ' } }],
+        commands: [{ ...command, paramMappings: { region: '$' + '{envTag}', extra: ' text ' } }],
       },
     ]),
   )

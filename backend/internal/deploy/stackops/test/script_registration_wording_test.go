@@ -16,11 +16,9 @@ func TestStackAndStackOpsScriptRegistrationWordingPostgres(t *testing.T) {
 
 	// 1. stack.SaveTemplateStackOpsTx: missing scriptId / non-existent script / non-approved script
 	//    all return registration wording ("已登记"/"保存登记") without legacy "批准".
-	seed(t, f.db, `ALTER TABLE ops_scripts ADD COLUMN IF NOT EXISTS created_date timestamptz DEFAULT now();
- INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
+	seed(t, f.db, `INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
  VALUES
-   ('script-revoked','app-demo','revoked-demo','shell','echo revoked',encode(sha256('echo revoked'::bytea),'hex'),'revoked','runner','{}'::jsonb,3),
-   ('script-tampered','app-demo','tampered-demo','shell','echo modified',encode(sha256('echo original'::bytea),'hex'),'approved','runner','{}'::jsonb,4)`)
+   ('script-revoked','app-demo','revoked-demo','shell','echo revoked',encode(sha256('echo revoked'::bytea),'hex'),'revoked','runner','{}'::jsonb,3)`)
 
 	saveCases := []struct {
 		name     string
@@ -52,11 +50,6 @@ func TestStackAndStackOpsScriptRegistrationWordingPostgres(t *testing.T) {
 			}
 		})
 	}
-
-	// 2. Save a valid command binding on script-demo, tamper ops_scripts.content in the database and
-	//    verify the run returns HTTP 422 "命令绑定的脚本内容与登记时不一致，无法执行" (no "批准").
-	cmdPayload := `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-demo","execUser":"runner","timeoutSeconds":60,"paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stack.id}"}}],"statusChecks":[]}`
-	f.expect(t, "PUT", cfgURL, cmdPayload, 200)
 
 	// Tamper script-demo content without updating sha256.
 	seed(t, f.db, `UPDATE ops_scripts SET content='TAMPERED_BODY' WHERE id='script-demo'`)

@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Trash2 } from 'lucide-react'
 import { msg } from '@/i18n'
 import type { StackOpsCommand } from '../api'
-import { encode, issue, problem, read, stackFields, type Mapping, type Script } from './model'
+import { encode, issue, problem, read, type Mapping, type Script } from './model'
 import L from './messages.json'
 import s from './mapping.module.css'
 import {
@@ -21,10 +21,6 @@ import {
 } from '@/kit'
 
 const E = msg.apps.editor.ops
-const fields = stackFields.map((value) => ({
-  value,
-  label: L.fields[value as keyof typeof L.fields] + ' · ' + value,
-}))
 const sources = [
   { value: 'fixed', label: L.fixed },
   { value: 'field', label: L.field },
@@ -34,6 +30,7 @@ type Props = {
   index: number
   command: StackOpsCommand
   scripts: Script[]
+  fields: string[]
   locked: boolean
   unavailable?: string
   /** 刚添加、还没改过的命令：先不显示校验提示（没输入前不报错） */
@@ -48,6 +45,7 @@ export function CommandRow({
   index,
   command,
   scripts,
+  fields,
   locked,
   unavailable,
   fresh,
@@ -65,7 +63,7 @@ export function CommandRow({
   }>()
   const rows = read(command)
   const selected = scripts.find((item) => item.id === command.scriptId)
-  const error = locked || unavailable || fresh ? undefined : problem(command, scripts)
+  const error = locked || unavailable || fresh ? undefined : problem(command, scripts, fields)
   const active =
     !locked &&
     !unavailable &&
@@ -87,7 +85,7 @@ export function CommandRow({
   function confirm() {
     if (!active || !current()) return
     const { script, rows } = active
-    const paramMappings = encode(rows, script, command)
+    const paramMappings = encode(rows, script, fields)
     if (!paramMappings) {
       setEdit({ ...active, tried: true })
       return
@@ -196,12 +194,11 @@ export function CommandRow({
           <div className="flex flex-col gap-3">
             <strong>{active.script.name}</strong>
             {active.script.id !== command.scriptId && <Notice>{L.changed}</Notice>}
-            {active.rows.some((r) => r.source === 'legacy') && <Notice>{L.keep}</Notice>}
             {!active.script.keys.length && <Hint>{L.empty}</Hint>}
             <MappingRows
               script={active.script}
               rows={active.rows}
-              command={command}
+              fields={fields}
               quiet={(row) => !active.tried && active.added.includes(row)}
               change={(next, added) =>
                 setEdit({
@@ -222,13 +219,13 @@ export function CommandRow({
 function MappingRows({
   script,
   rows,
-  command,
+  fields,
   quiet,
   change,
 }: {
   script: Script
   rows: Mapping[]
-  command: StackOpsCommand
+  fields: string[]
   /** 刚添加、还没改过的映射行先不报错，点“确认映射”后再显示 */
   quiet: (row: Mapping) => boolean
   change: (next: Mapping[], added?: Mapping) => void
@@ -240,8 +237,7 @@ function MappingRows({
       {rows.map((r, i) => {
         const patch = (value: Partial<Mapping>) =>
           change(rows.map((v, j) => (i === j ? { ...v, ...value } : v)))
-        const problem = quiet(r) ? undefined : issue(r, i, rows, script, command)
-        const legacy = r.source === 'legacy'
+        const problem = quiet(r) ? undefined : issue(r, i, rows, script, fields)
         return (
           <div className="flex flex-col gap-1" key={i}>
             <div className={s.line}>
@@ -249,7 +245,6 @@ function MappingRows({
                 <Select
                   aria-label={L.key + ' ' + (i + 1)}
                   searchable
-                  disabled={legacy}
                   value={r.key || undefined}
                   placeholder={L.pick}
                   onChange={(key) => patch({ key })}
@@ -260,8 +255,7 @@ function MappingRows({
                 <Select
                   aria-label={L.source + ' ' + (i + 1)}
                   value={r.source}
-                  disabled={legacy}
-                  options={legacy ? [{ value: 'legacy', label: L.legacy }] : sources}
+                  options={sources}
                   onChange={(source) => patch({ source: source as Mapping['source'], value: '' })}
                 />
               </Field>
@@ -269,7 +263,10 @@ function MappingRows({
                 {r.source === 'field' ? (
                   <Select
                     aria-label={L.field + ' ' + (i + 1)}
-                    options={fields}
+                    options={fields.map((value) => ({
+                      value,
+                      label: (value === 'stackId' ? L.stackId : L.parameter) + ' · ' + value,
+                    }))}
                     value={r.value || undefined}
                     onChange={(value) => patch({ value })}
                   />
@@ -277,7 +274,6 @@ function MappingRows({
                   <Textarea
                     aria-label={L.value + ' ' + (i + 1)}
                     autoResize={{ minRows: 1, maxRows: 5 }}
-                    readOnly={legacy}
                     value={r.value}
                     onChange={(e) => patch({ value: e.target.value })}
                   />

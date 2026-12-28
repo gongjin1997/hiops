@@ -31,44 +31,45 @@ const cmd = {
 }
 const fixed: Mapping = { key: 'region', source: 'fixed', value: ' demo ' }
 const ref = (k: string) => '$' + '{' + k + '}'
-it('字段仅限本版解析器支持的八项，大小写敏感', () => {
-  expect(stackFields).toEqual([
-    'stackId',
-    'hostName',
-    'hostIp',
-    'port',
-    'workPath',
-    'logPath',
-    'runUser',
-    'processRule',
-  ])
+const fields = stackFields([
+  { key: 'envTag', type: 'string' },
+  { key: '启用', type: 'bool' },
+  { key: 'secret', type: 'string', sensitive: true },
+  { key: 'nodes', type: 'host' },
+  ...['hostName', 'hostIp', 'stackId', '{other}'].map((key) => ({ key, type: 'string' as const })),
+])
+it('只提供堆栈编号和已保存版本可共享的参数', () => {
+  expect(fields).toEqual(['stackId', 'envTag', '启用'])
 })
-it.each(stackFields)('堆栈字段 %s 同形往返', (key) => {
+it.each(fields)('堆栈字段 %s 同形往返', (key) => {
   const input = { ...cmd, paramMappings: { region: ref(key) } }
   const rows = read(input)!
   expect(rows).toEqual([{ key: 'region', source: 'field', value: key }])
-  expect(encode(rows, script, input)).toEqual(input.paramMappings)
-  expect(encode([{ ...fixed, value: ref(key) }], script, cmd)).toBeUndefined()
+  expect(encode(rows, script, fields)).toEqual(input.paramMappings)
+  expect(encode([{ ...fixed, value: ref(key) }], script, fields)).toBeUndefined()
 })
 it.each(['', '	 false ', '字'.repeat(682) + '12', 'a\r\nb', '9007199254740993'])(
   '固定文本原文保留 %#',
   (value) => {
-    expect(encode([{ ...fixed, value }], script, cmd)).toEqual({ region: value })
+    expect(encode([{ ...fixed, value }], script, fields)).toEqual({ region: value })
   },
 )
-it.each(['a' + ref('hostName'), ref('unknown'), ref('stackId') + ref('port')])(
-  '历史复合值仅原样保留 %#',
-  (value) => {
-    const original = { ...cmd, paramMappings: { region: value } }
-    const rows = read(original)!
-    expect(rows[0].source).toBe('legacy')
-    expect(encode(rows, script, original)).toEqual(original.paramMappings)
-    expect(encode(rows, script, cmd)).toBeUndefined()
-    expect(encode([{ ...fixed, value }], script, cmd)).toBeUndefined()
-  },
-)
+it.each([
+  'a' + ref('envTag'),
+  ref('unknown'),
+  ref('hostName'),
+  ref('nodes'),
+  ref('secret'),
+  ref('stackId') + ref('envTag'),
+])('拒绝拼接、主机字段和未声明的共享参数 %#', (value) => {
+  const original = { ...cmd, paramMappings: { region: value } }
+  const rows = read(original)!
+  expect(encode(rows, script, fields)).toBeUndefined()
+  expect(problem(original, list, fields)).toBeTruthy()
+  expect(encode([{ ...fixed, value }], script, fields)).toBeUndefined()
+})
 it('特殊参数名作为自有属性传递', () => {
-  expect(JSON.stringify(encode([{ ...fixed, key: '__proto__' }], script, cmd))).toBe(
+  expect(JSON.stringify(encode([{ ...fixed, key: '__proto__' }], script, fields))).toBe(
     '{"__proto__":" demo "}',
   )
 })
@@ -81,12 +82,12 @@ it.each([
   { source: 'field', value: '' },
   { source: 'invalid' },
 ])('拦截无效来源、键和超长值 %#', (patch) => {
-  expect(encode([{ ...fixed, ...patch } as Mapping], script, cmd)).toBeUndefined()
+  expect(encode([{ ...fixed, ...patch } as Mapping], script, fields)).toBeUndefined()
 })
 it('不允许重复键、失效脚本、混合类型或未知结构', () => {
-  expect(issue(fixed, 1, [fixed, fixed], script, cmd)).toBe(L.duplicate)
-  expect(encode([fixed, fixed], script, cmd)).toBeUndefined()
-  expect(problem(cmd, [])).toBe(L.unavailable)
+  expect(issue(fixed, 1, [fixed, fixed], script, fields)).toBe(L.duplicate)
+  expect(encode([fixed, fixed], script, fields)).toBeUndefined()
+  expect(problem(cmd, [], fields)).toBe(L.unavailable)
   for (const paramMappings of [null, [fixed], { region: 23 }])
     expect(read({ ...cmd, paramMappings } as unknown as typeof cmd)).toBeUndefined()
 })

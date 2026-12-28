@@ -339,6 +339,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     app: opsCommands.length ? app : undefined,
     id,
     version: opsVersion,
+    parameters: query.data?.parameters ?? [],
     nav: nav.data,
     enabled: !opsLocked && opsLoaded && !stale,
     active: tab === 'ops',
@@ -986,6 +987,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
                         index={idx}
                         command={cmd}
                         scripts={commands.scripts}
+                        fields={commands.fields}
                         locked={opsLocked}
                         unavailable={commands.denied}
                         current={commands.valid}

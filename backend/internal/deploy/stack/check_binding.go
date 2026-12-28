@@ -121,8 +121,8 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 		return nil, err
 	}
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(
-         SELECT FROM deploy_template_stack_commands WHERE app_id=$1 AND template_id=$2 AND template_version NOT IN ('',$3)
-         UNION ALL SELECT FROM deploy_template_stack_checks WHERE app_id=$1 AND template_id=$2 AND template_version NOT IN ('',$3))`, s.App, template, version).Scan(&b.Config.HasNewerOpsConfig); err != nil {
+         SELECT FROM deploy_template_stack_commands WHERE app_id=$1 AND template_id=$2 AND template_version<>$3
+         UNION ALL SELECT FROM deploy_template_stack_checks WHERE app_id=$1 AND template_id=$2 AND template_version<>$3)`, s.App, template, version).Scan(&b.Config.HasNewerOpsConfig); err != nil {
 		return nil, err
 	}
 	if len(b.Members) > 0 {

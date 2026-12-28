@@ -20,21 +20,6 @@ import (
 	"hiops/internal/store"
 )
 
-var (
-	paramKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
-	reservedEnvKeys = map[string]bool{
-		"PATH": true, "LD_PRELOAD": true, "LD_LIBRARY_PATH": true, "IFS": true,
-		"ENV": true, "BASH_ENV": true, "SHELL": true, "HOME": true,
-		"USER": true, "LOGNAME": true, "TMPDIR": true, "LC_ALL": true,
-		"LANG": true, "PYTHONPATH": true, "PYTHONHOME": true, "PYTHONSTARTUP": true,
-		"PERL5OPT": true, "RUBYOPT": true, "NODE_OPTIONS": true, "GCONV_PATH": true,
-		"HOSTALIASES": true, "LOCALDOMAIN": true, "RES_OPTIONS": true, "TZ": true,
-	}
-	perHostPlaceholders = map[string]bool{
-		"hostName": true, "hostIp": true,
-	}
-)
-
 type commandRequest struct {
 	JobID       string
 	App         string
@@ -238,12 +223,21 @@ func resolveCommandParams(stackID string, mappings, shared map[string]string, ru
 	}
 	resolved := make(map[string]string, len(mappings))
 	for key, expr := range mappings {
-		if !paramKeyPattern.MatchString(key) || reservedEnvKeys[key] {
+		if !stack.ValidCommandKey(key) {
 			return nil, "命令参数键名不合法或使用了受保护环境变量"
 		}
-		val, errMsg := expandCommandExpr(stackID, expr, shared)
-		if errMsg != "" {
-			return nil, errMsg
+		field, valid := stack.CommandField(expr)
+		if !valid {
+			return nil, "命令参数须为固定值、堆栈编号或单个共享模板参数"
+		}
+		val := expr
+		if field == "stackId" {
+			val = stackID
+		} else if field != "" {
+			var ok bool
+			if val, ok = shared[field]; !ok {
+				return nil, "命令参数引用的共享模板参数不可用"
+			}
 		}
 		if len(val) > 2048 || strings.ContainsRune(val, 0) {
 			return nil, "命令参数值超出长度限制或包含非法字符"
@@ -255,7 +249,7 @@ func resolveCommandParams(stackID string, mappings, shared map[string]string, ru
 	}
 	for key, pattern := range rules {
 		val, ok := resolved[key]
-		if !ok || !paramKeyPattern.MatchString(key) || reservedEnvKeys[key] || len(pattern) == 0 || len(pattern) > 256 {
+		if !ok || !stack.ValidCommandKey(key) || len(pattern) == 0 || len(pattern) > 256 {
 			return nil, "命令参数映射与已登记脚本声明的参数规则不符"
 		}
 		re, err := regexp.Compile("^(?:" + pattern + ")$")
@@ -264,42 +258,6 @@ func resolveCommandParams(stackID string, mappings, shared map[string]string, ru
 		}
 	}
 	return resolved, ""
-}
-
-func expandCommandExpr(stackID, expr string, shared map[string]string) (string, string) {
-	if !strings.Contains(expr, "${") {
-		return expr, ""
-	}
-	var out strings.Builder
-	rest := expr
-	for {
-		start := strings.Index(rest, "${")
-		if start < 0 {
-			out.WriteString(rest)
-			return out.String(), ""
-		}
-		out.WriteString(rest[:start])
-		after := rest[start+2:]
-		end := strings.IndexByte(after, '}')
-		if end <= 0 {
-			return "", "命令参数映射包含未闭合或空的占位符"
-		}
-		token := after[:end]
-		if strings.Contains(token, "${") || strings.ContainsAny(token, " \t\r\n") || !paramKeyPattern.MatchString(token) {
-			return "", "命令参数映射包含不支持的占位符格式"
-		}
-		if perHostPlaceholders[token] {
-			return "", "整栈运维命令不支持按主机区分的占位符，请改用固定值或经验证的共享堆栈参数"
-		}
-		if token == "stackId" {
-			out.WriteString(stackID)
-		} else if val, ok := shared[token]; ok {
-			out.WriteString(val)
-		} else {
-			return "", "命令参数引用的堆栈参数不存在、属于敏感/主机参数或无法按主机安全展开"
-		}
-		rest = after[end+1:]
-	}
 }
 
 func lockCommandNodesTx(ctx context.Context, tx *sql.Tx, bound *stack.OpsBinding) error {

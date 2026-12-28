@@ -1102,3 +1102,31 @@ func (b *bytesBuf) ReadFrom(r interface{ Read([]byte) (int, error) }) (int64, er
 }
 func (b *bytesBuf) Bytes() []byte  { return b.data }
 func (b *bytesBuf) String() string { return string(b.data) }
+
+func TestStackCommandMappingContractPostgres(t *testing.T) {
+	f := commandFixture(t, 60)
+	const good = `{"commands":[{"commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"}}]}`
+	f.expect(t, "PUT", cfgURL, good, 200)
+	seed(t, f.db, `UPDATE ops_scripts SET script_name='renamed' WHERE id='script-demo'`)
+	for _, invalid := range []string{`${hostName}`, `${hostIp}`, `${nodes}`, `${secretKey}`, `${unknown}`, `prefix-${envTag}`, `${envTag}${stackId}`, `${}`, `${envTag`} {
+		bad := strings.Replace(good, `${envTag}`, invalid, 1)
+		if code := f.send("PUT", cfgURL, bad).Code; code != 422 {
+			t.Errorf("unsupported parameter source accepted: %s (%d)", invalid, code)
+		}
+	}
+	for _, wrong := range []string{"missing", ""} {
+		path := strings.Replace(cfgURL, "version=v1", "version="+wrong, 1)
+		if code := f.send("PUT", path, good).Code; code < 400 || code >= 500 {
+			t.Errorf("saved command without an active version: %q (%d)", wrong, code)
+		}
+	}
+	commands := f.read(t, cfgURL)["commands"].([]any)
+	item := commands[0].(map[string]any)
+	if item["scriptName"] != "renamed" || item["paramMappings"].(map[string]any)["zone"] != `${envTag}` {
+		t.Fatal("rejected write changed configuration or read stale registration name")
+	}
+	var staleColumn bool
+	if err := f.db.QueryRow(`SELECT EXISTS(SELECT FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='deploy_template_stack_commands' AND column_name='script_name')`).Scan(&staleColumn); err != nil || staleColumn {
+		t.Error("command duplicates the script registration name", err)
+	}
+}

@@ -11,8 +11,9 @@ import {
   saveTemplateStackOps,
   type RegisteredScriptOption,
   type StackOpsConfig,
+  type TemplateParam,
 } from '../api'
-import { catalog, problem, sameVersion } from './model'
+import { catalog, problem, sameVersion, stackFields } from './model'
 import L from './messages.json'
 
 type Props = {
@@ -20,6 +21,7 @@ type Props = {
   app?: string
   id?: string
   version: string
+  parameters: TemplateParam[]
   enabled: boolean
   active: boolean
   nav?: Navigation
@@ -32,6 +34,7 @@ export function useCommands({
   app,
   id,
   version,
+  parameters,
   enabled,
   active,
   nav,
@@ -43,11 +46,13 @@ export function useCommands({
   const me = useQuery<Me>({ queryKey: authKeys.me, queryFn: skipToken })
   const readable =
     !!app && !me.error && nav?.environmentId === env && nav.permissions.includes('ops.record:read')
+  const fields = stackFields(parameters)
   const scope = JSON.stringify([
     env,
     app,
     id,
     version,
+    fields,
     me.data?.user?.id,
     me.data?.user?.subjectType,
     enabled,
@@ -82,7 +87,8 @@ export function useCommands({
       : list.isPending || list.isFetching
         ? msg.common.loading
         : undefined
-  const blocked = !!commands.length && (!!denied || commands.some((cmd) => !!problem(cmd, scripts)))
+  const blocked =
+    !!commands.length && (!!denied || commands.some((cmd) => !!problem(cmd, scripts, fields)))
   const epoch = useMemo(() => ({ scope }), [scope])
   const [saving, setSaving] = useState<object>()
   const [failure, setFailure] = useState<{ epoch: object; message: string }>()
@@ -146,6 +152,7 @@ export function useCommands({
   }
   return {
     scripts,
+    fields,
     blocked,
     denied,
     scope,

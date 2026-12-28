@@ -5,9 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"math"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -706,46 +704,22 @@ func StackOpsSharedParams(ctx context.Context, tx *sql.Tx, env, app, stackID, id
 	if x.ReadOnly {
 		return nil, nil
 	}
-	allowed := map[string]bool{}
-	for _, p := range x.Parameters {
-		if p.Key == "" || p.Sensitive || p.Type == contract.ParamTypeHost || p.Key == "hostName" || p.Key == "hostIp" || p.Key == "stackId" {
-			continue
-		}
-		allowed[p.Key] = true
-	}
 	out := map[string]string{}
-	if len(allowed) == 0 {
-		return out, nil
-	}
 	var raw []byte
 	err = tx.QueryRowContext(ctx, `SELECT parameters FROM deploy_stacks WHERE id=$1 AND app_id=$2`, stackID, app).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) || len(raw) == 0 || string(raw) == "null" {
+	if errors.Is(err, sql.ErrNoRows) {
 		return out, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	var stored map[string]any
-	if json.Unmarshal(raw, &stored) != nil || stored == nil {
-		return out, nil
+	var stored map[string]*string
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return nil, errHistory
 	}
-	for k := range allowed {
-		v, ok := stored[k]
-		if !ok || v == nil {
-			continue
-		}
-		switch val := v.(type) {
-		case string:
-			if strings.ContainsRune(val, 0) {
-				continue
-			}
-			out[k] = val
-		case bool:
-			out[k] = strconv.FormatBool(val)
-		case float64:
-			if !math.IsNaN(val) && !math.IsInf(val, 0) {
-				out[k] = strconv.FormatFloat(val, 'f', -1, 64)
-			}
+	for _, p := range x.Parameters {
+		if v := stored[p.Key]; p.StackShared() && v != nil {
+			out[p.Key] = *v
 		}
 	}
 	return out, nil

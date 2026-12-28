@@ -229,3 +229,8 @@ func ResolveStackParameters(fields *httpx.FieldErrors, defs []TemplateParam, raw
 	}
 	return resolved
 }
+
+func (p TemplateParam) StackShared() bool {
+	return p.Key != "" && p.Key != "hostName" && p.Key != "hostIp" && p.Key != "stackId" &&
+		!strings.ContainsAny(p.Key, "{}") && !p.Sensitive && (p.Type == ParamTypeString || p.Type == ParamTypeBool)
+}
