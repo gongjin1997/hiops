@@ -2,15 +2,14 @@ package stack
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
-	"strings"
+
+	"github.com/lib/pq"
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/store"
@@ -96,7 +95,6 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 	if b.Members == nil {
 		b.Members = []CheckMember{}
 	}
-	b.Config = contract.StackOpsConfig{TemplateID: template, TemplateVersion: version, Commands: []contract.StackOpsCommand{}, StatusChecks: []contract.StackOpsCheck{}}
 	if lock {
 		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+s.Env); err != nil {
 			return nil, err
@@ -126,15 +124,10 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 		}
 		data, _ := json.Marshal([]any{ids, b.Config.StatusChecks})
 		b.Binding = store.TokenDigest(string(data))
-		cmdSpecs, err := buildCommandBindingSnapshotTx(ctx, tx, s.Env, b.Config.Commands, lock)
+		b.CommandBinding, err = b.commandBinding(ctx, tx, ids, lock)
 		if err != nil {
 			return nil, err
 		}
-		data, err = json.Marshal([]any{append([]string{"command"}, ids...), cmdSpecs})
-		if err != nil {
-			return nil, err
-		}
-		b.CommandBinding = store.TokenDigest(string(data))
 	} else {
 		b.UnavailableReason = noMembers
 	}
@@ -239,141 +232,31 @@ func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v, creator
 	return members, nil
 }
 
-// commandBindingEntry captures only the execution-relevant semantic fields of a
-// template stack command and its referenced registered script. Ephemeral row IDs,
-// timestamps, and independent statusChecks are deliberately excluded so editing
-// statusChecks (which rewrites table rows on save) never invalidates commandBinding,
-// while any semantic command or script drift does.
-type commandBindingEntry struct {
-	CommandName     string            `json:"commandName"`
-	ScriptID        string            `json:"scriptId"`
-	ExecUser        string            `json:"execUser"`
-	TimeoutSeconds  int               `json:"timeoutSeconds"`
-	ParamMappings   map[string]string `json:"paramMappings"`
-	ScriptExists    bool              `json:"scriptExists"`
-	ScriptStatus    string            `json:"scriptStatus"`
-	ScriptRevision  int64             `json:"scriptRevision"`
-	ScriptType      string            `json:"scriptType"`
-	ScriptDigest    string            `json:"scriptDigest"`
-	ContentDigest   string            `json:"contentDigest"`
-	ScriptExecUser  string            `json:"scriptExecUser"`
-	ScriptParamRule string            `json:"scriptParamRule"`
-}
-
-type commandScriptSnapshot struct {
-	exists       bool
-	status       string
-	revision     int64
-	scriptType   string
-	storedDigest string
-	actualDigest string
-	execUser     string
-	paramRules   string
-}
-
-func canonicalParamRules(raw []byte) string {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" {
-		return "{}"
+// 命令按名称唯一且已排序。只绑定执行参数和引用的脚本，不绑定检查项、行号或保存时间。
+func (b *OpsBinding) commandBinding(ctx context.Context, tx *sql.Tx, members []string, lock bool) (string, error) {
+	commands := make([][]any, 0, len(b.Config.Commands))
+	scripts := make([]string, 0, len(b.Config.Commands))
+	for _, c := range b.Config.Commands {
+		commands = append(commands, []any{c.CommandName, c.ScriptID, c.ExecUser, c.TimeoutSeconds, c.ParamMappings})
+		scripts = append(scripts, c.ScriptID)
 	}
-	var parsed map[string]string
-	if json.Unmarshal(raw, &parsed) == nil && parsed != nil {
-		if norm, err := json.Marshal(parsed); err == nil {
-			return string(norm)
+	var registry json.RawMessage
+	if len(scripts) > 0 {
+		// 多条命令可以引用同一个脚本。按固定顺序锁定，每个脚本只核对一次正文，正文不出库。
+		query := `SELECT coalesce(jsonb_object_agg(id,registration),'{}') FROM (
+  SELECT id,jsonb_build_array(script_status,registry_revision,type,sha256,
+    encode(sha256(convert_to(content,'UTF8')),'hex'),execute_user,param_rules) AS registration
+  FROM ops_scripts WHERE appid=$1 AND id=ANY($2::text[]) ORDER BY id`
+		if lock {
+			query += " FOR SHARE"
+		}
+		if err := tx.QueryRowContext(ctx, query+") s", b.Env, pq.Array(scripts)).Scan(&registry); err != nil {
+			return "", err
 		}
 	}
-	return trimmed
-}
-
-func buildCommandBindingSnapshotTx(ctx context.Context, tx *sql.Tx, env string, commands []contract.StackOpsCommand, lock bool) ([]commandBindingEntry, error) {
-	if len(commands) == 0 {
-		return []commandBindingEntry{}, nil
+	data, err := json.Marshal([]any{"command", members, commands, registry})
+	if err != nil {
+		return "", err
 	}
-	uniqueScripts := make([]string, 0, len(commands))
-	seen := make(map[string]bool, len(commands))
-	for _, c := range commands {
-		sid := strings.TrimSpace(c.ScriptID)
-		if sid != "" && !seen[sid] {
-			seen[sid] = true
-			uniqueScripts = append(uniqueScripts, sid)
-		}
-	}
-	slices.Sort(uniqueScripts)
-
-	scripts := make(map[string]commandScriptSnapshot, len(uniqueScripts))
-	suffix := ""
-	if lock {
-		suffix = " FOR SHARE"
-	}
-	q := `SELECT coalesce(script_status,''), coalesce(registry_revision,0),
-			lower(trim(coalesce(type,'shell'))), lower(trim(coalesce(sha256,''))),
-			coalesce(content,''), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
-			FROM ops_scripts WHERE appid=$1 AND id=$2` + suffix
-	for _, sid := range uniqueScripts {
-		var (
-			rawStatus, scriptType, storedDigest, content, execUser string
-			rev                                                    int64
-			paramRulesRaw                                          []byte
-		)
-		err := tx.QueryRowContext(ctx, q, env, sid).Scan(
-			&rawStatus, &rev, &scriptType, &storedDigest, &content, &execUser, &paramRulesRaw,
-		)
-		if errors.Is(err, sql.ErrNoRows) {
-			scripts[sid] = commandScriptSnapshot{exists: false, status: "missing"}
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if scriptType == "" {
-			scriptType = "shell"
-		}
-		sum := sha256.Sum256([]byte(content))
-		scripts[sid] = commandScriptSnapshot{
-			exists:       true,
-			status:       normalizeStackScriptStatus(rawStatus),
-			revision:     rev,
-			scriptType:   scriptType,
-			storedDigest: storedDigest,
-			actualDigest: hex.EncodeToString(sum[:]),
-			execUser:     strings.TrimSpace(execUser),
-			paramRules:   canonicalParamRules(paramRulesRaw),
-		}
-	}
-
-	entries := make([]commandBindingEntry, 0, len(commands))
-	for _, c := range commands {
-		sid := strings.TrimSpace(c.ScriptID)
-		timeout := c.TimeoutSeconds
-		if timeout <= 0 {
-			timeout = 300
-		}
-		mappings := make(map[string]string, len(c.ParamMappings))
-		for k, v := range c.ParamMappings {
-			mappings[k] = v
-		}
-		snap := scripts[sid]
-		entries = append(entries, commandBindingEntry{
-			CommandName:     strings.TrimSpace(c.CommandName),
-			ScriptID:        sid,
-			ExecUser:        strings.TrimSpace(c.ExecUser),
-			TimeoutSeconds:  timeout,
-			ParamMappings:   mappings,
-			ScriptExists:    snap.exists,
-			ScriptStatus:    snap.status,
-			ScriptRevision:  snap.revision,
-			ScriptType:      snap.scriptType,
-			ScriptDigest:    snap.storedDigest,
-			ContentDigest:   snap.actualDigest,
-			ScriptExecUser:  snap.execUser,
-			ScriptParamRule: snap.paramRules,
-		})
-	}
-	slices.SortFunc(entries, func(a, b commandBindingEntry) int {
-		if a.CommandName != b.CommandName {
-			return strings.Compare(a.CommandName, b.CommandName)
-		}
-		return strings.Compare(a.ScriptID, b.ScriptID)
-	})
-	return entries, nil
+	return store.TokenDigest(string(data)), nil
 }

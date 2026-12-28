@@ -713,6 +713,37 @@ VALUES($1,'exitcode-validation',$2,'runscript','{}',convert_to('echo hi','UTF8')
 	}
 }
 
+func TestStackCommandBindingReferencedScriptsPostgres(t *testing.T) {
+	f := commandFixture(t, 60)
+	seed(t, f.db, `INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,execute_user,param_rules)
+ SELECT 'second',appid,'第二项',type,content,sha256,script_status,execute_user,param_rules FROM ops_scripts WHERE id='script-demo';
+ INSERT INTO deploy_template_stack_commands(id,environment_id,template_id,template_version,command_name,script_id,exec_user,param_mappings)
+ SELECT 'cmd-'||i,environment_id,template_id,template_version,'cmd-'||i,CASE WHEN i=2 THEN 'second' ELSE script_id END,exec_user,param_mappings
+ FROM deploy_template_stack_commands CROSS JOIN generate_series(2,64) i WHERE id='cmd-1'`)
+	binding := func() string { return f.read(t, newURL)["commandBinding"].(string) }
+	before := binding()
+	seed(t, f.db, `UPDATE deploy_template_stack_commands SET updated_at=clock_timestamp(),id='new-'||id;
+ UPDATE ops_scripts SET script_name='改名' WHERE id='second'`)
+	if binding() != before {
+		t.Fatal("display-only edits changed command binding")
+	}
+	seed(t, f.db, `UPDATE ops_scripts SET content=content||'变化' WHERE id='second'`)
+	changed := binding()
+	if changed == before {
+		t.Fatal("referenced script body change went unnoticed")
+	}
+	f.expect(t, "POST", runURL, fmt.Sprintf(`{"expectedBinding":%q}`, before), 409)
+	seed(t, f.db, `UPDATE ops_scripts SET appid='elsewhere' WHERE id='second'`)
+	missing := binding()
+	if missing == changed || missing == before {
+		t.Fatal("missing registration did not change binding")
+	}
+	seed(t, f.db, `UPDATE ops_scripts SET registry_revision=111 WHERE id='second'`)
+	if binding() != missing {
+		t.Fatal("another environment affected command binding")
+	}
+}
+
 func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) {
 	f := commandFixture(t, 60)
 	var expWork struct {
