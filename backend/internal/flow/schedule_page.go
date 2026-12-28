@@ -3,7 +3,6 @@ package flow
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -93,14 +92,9 @@ ORDER BY p.created_at DESC,p.id DESC`, env, p.Query, p.PageSize, p.Offset())
 	defer rows.Close()
 	for rows.Next() {
 		var row ScheduleListItem
-		var bindings []byte
 		var id, state, run, runState sql.NullString
 		var at sql.NullTime
-		dest := scheduleDest(&row.ScheduleRecord, &bindings)
-		if err := rows.Scan(append(dest, &id, &at, &state, &run, &runState)...); err != nil {
-			return page, err
-		}
-		if err := json.Unmarshal(bindings, &row.Bindings); err != nil {
+		if err := scanScheduleFields(rows, &row.ScheduleRecord, &id, &at, &state, &run, &runState); err != nil {
 			return page, err
 		}
 		if id.Valid {

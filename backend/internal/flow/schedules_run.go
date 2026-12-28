@@ -341,7 +341,7 @@ func (s *Service) saveScheduledSlot(ctx context.Context, tx *sql.Tx, schedule Sc
 	if x.State != "skipped" && x.Trigger == "scheduled" {
 		// R-09: while the run this plan started last time is still going, this slot
 		// is skipped instead of starting a second run on the same targets. Runs of
-		// the plans this one replaced by an edit count too (ScheduleLineageSchema).
+		// the plans this one replaced by an edit count too.
 		var busy bool
 		if err := tx.QueryRowContext(ctx, `WITH root AS (
  SELECT COALESCE((SELECT lineage_id FROM flow_schedule_lineage WHERE environment_id=$1 AND schedule_id=$2),$2) AS id)

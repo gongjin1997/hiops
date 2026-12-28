@@ -129,14 +129,19 @@ CREATE TABLE flow_schedule_occurrences (
 );
 CREATE INDEX ON flow_schedule_occurrences (environment_id, schedule_id, created_at DESC, id DESC);
 
--- 计划改动后，新旧计划之间的关系。
+-- 修改产生的新计划。previous_id 用于逐版回看，lineage_id 用于整条历史的重叠检查。
 CREATE TABLE flow_schedule_lineage (
  environment_id text,
  schedule_id text,
  lineage_id text NOT NULL,
+ previous_id text NOT NULL,
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY (environment_id, schedule_id),
- FOREIGN KEY (environment_id, schedule_id) REFERENCES flow_schedules
+ UNIQUE (environment_id, previous_id),
+ CHECK (schedule_id <> previous_id AND schedule_id <> lineage_id),
+ FOREIGN KEY (environment_id, schedule_id) REFERENCES flow_schedules,
+ FOREIGN KEY (environment_id, previous_id) REFERENCES flow_schedules,
+ FOREIGN KEY (environment_id, lineage_id) REFERENCES flow_schedules
 );
 CREATE INDEX ON flow_schedule_lineage (environment_id, lineage_id);
 CREATE TRIGGER workflow_versions_frozen BEFORE DELETE OR UPDATE ON flow_versions FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();

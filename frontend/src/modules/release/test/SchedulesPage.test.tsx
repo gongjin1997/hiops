@@ -958,3 +958,96 @@ it('触发记录翻页时不重放、不进旧运行，出错后只重试当前�
   expect(cursors).toEqual(['', 'older', 'older'])
   expect(runWrites).toHaveLength(0)
 })
+
+it('任务改版后可逐版查看原记录，旧计划不可重放，切换时从各自第一页开始', async () => {
+  const calls: string[] = []
+  mount({
+    detail: (schedule, params) => {
+      const id = schedule.id
+      const token = params.get('before') ?? ''
+      calls.push(id + ':' + token)
+      const old = id !== weekly.id
+      return Response.json({
+        schedule: old ? { ...schedule, state: 'cancelled', nextRunAt: null } : schedule,
+        previousScheduleId: id === weekly.id ? daily.id : id === daily.id ? once.id : undefined,
+        occurrences: [
+          {
+            id: 'hold-' + id,
+            scheduleId: id,
+            trigger: 'manual',
+            requestedBy: 'operator',
+            state: 'blocked',
+            reason: token ? '第二页记录' : schedule.name + '的记录',
+            createdAt: schedule.createdAt,
+            updatedAt: schedule.updatedAt,
+          },
+        ],
+        nextCursor: old || token ? undefined : 'cursor-current',
+      })
+    },
+  })
+  const row = within((await screen.findByText(weekly.name)).closest('tr')!)
+  fireEvent.click(row.getByRole('button', { name: '触发记录' }))
+  const history = within(await screen.findByRole('dialog'))
+  const go = async (name: string) => fireEvent.click(await history.findByRole('button', { name }))
+  await go('下一页')
+  await history.findByText('第二页记录')
+  await go('上一版计划')
+  await history.findByText(daily.name + '的记录')
+  expect(history.queryByText('第二页记录')).toBeNull()
+  expect(history.queryByRole('columnheader', { name: /计划时间/ })).toBeNull()
+  expect(history.queryByRole('columnheader', { name: '编排运行' })).toBeNull()
+  expect(history.queryByRole('button', { name: '重放' })).toBeNull()
+  fireEvent.click(history.getByRole('tab', { name: '任务配置' }))
+  expect(history.getByText('已取消')).toBeTruthy()
+  expect(history.getByText('每日 06:49')).toBeTruthy()
+  fireEvent.click(history.getByRole('tab', { name: '触发记录' }))
+  await go('上一版计划')
+  await history.findByText(once.name + '的记录')
+  expect(history.queryByRole('button', { name: '上一版计划' })).toBeNull()
+  expect(history.queryByRole('button', { name: '重放' })).toBeNull()
+  await go('下一版计划')
+  await history.findByText(daily.name + '的记录')
+  await go('返回当前计划')
+  await history.findByText(weekly.name + '的记录')
+  expect((history.getByRole('button', { name: '重放' }) as HTMLButtonElement).disabled).toBe(false)
+  expect(calls).toEqual([
+    'weekly:',
+    'weekly:cursor-current',
+    'daily:',
+    'once:',
+    'daily:',
+    'weekly:',
+  ])
+  expect(runWrites).toHaveLength(0)
+})
+
+it('历史计划读取失败或延迟返回也能回到当前计划，只读用户看不到重放', async () => {
+  const late = pendingResponse()
+  let attempts = 0
+  mount({
+    permissions: ['flow.workflow:read'],
+    detail: (schedule) => {
+      if (schedule.id === daily.id) {
+        attempts++
+        return attempts === 1
+          ? Response.json({ error: { message: '读取失败' } }, { status: 503 })
+          : late.promise
+      }
+      return Response.json({ schedule, occurrences: [], previousScheduleId: daily.id })
+    },
+  })
+  fireEvent.click(await screen.findByRole('button', { name: weekly.name }))
+  const panel = within(await screen.findByRole('dialog'))
+  fireEvent.click(await panel.findByRole('button', { name: '上一版计划' }))
+  fireEvent.click(await panel.findByRole('button', { name: '重试' }))
+  await waitFor(() => expect(attempts).toBe(2))
+  fireEvent.click(panel.getByRole('button', { name: '返回当前计划' }))
+  await panel.findByText('每周一 00:15')
+  await act(async () =>
+    late.resolve(Response.json({ schedule: { ...daily, state: 'cancelled' }, occurrences: [] })),
+  )
+  expect(panel.queryByText('每日 06:49')).toBeNull()
+  expect(panel.queryByText('历史计划')).toBeNull()
+  expect(panel.queryByRole('button', { name: '重放' })).toBeNull()
+})

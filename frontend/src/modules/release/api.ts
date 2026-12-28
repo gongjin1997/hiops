@@ -1,6 +1,7 @@
 // 发布与编排分组 API 与 React Query 封装（直连后端 /api/v1/environments/{env}/{releases,workflows,schedules}）。
 import type {
   FlowScheduleCreateRequest,
+  ScheduleDetailPage,
   ScheduleListItem,
   ScheduleOccurrence as ScheduleOccurrenceDto,
   ReleaseEvent,
@@ -309,28 +310,27 @@ export const useSchedules = (
     },
   })
 
-export const useScheduleDetail = (
-  env: string,
-  id: string | undefined,
-  scope?: string,
-  before?: string,
-) =>
+export const useScheduleDetail = (env: string, id: string, scope: string, before?: string) =>
   useQuery({
-    queryKey: [...releaseKeys.schedule(env, id ?? ''), scope, before ?? ''],
+    queryKey: [...releaseKeys.schedule(env, id), scope, before ?? ''],
     gcTime: 0,
     staleTime: 0,
     retry: false,
     queryFn: async ({ signal }) => {
-      const data = await api.get<{
-        schedule: ScheduleRecord
-        occurrences: ScheduleOccurrence[]
-        nextCursor?: string
-      }>(envApi(env, `/schedules/${enc(id ?? '')}`), {
+      const data = await api.get<
+        Pick<ScheduleDetailPage, 'previousScheduleId' | 'nextCursor'> & {
+          schedule: ScheduleRecord
+          occurrences: ScheduleOccurrence[]
+        }
+      >(envApi(env, `/schedules/${enc(id)}`), {
         signal,
         expectedStatus: 200,
         query: before ? { before } : undefined,
       })
+      const previous = data?.previousScheduleId
       if (
+        (previous !== undefined &&
+          (typeof previous !== 'string' || !previous.trim() || previous === id)) ||
         data?.schedule?.id !== id ||
         data.schedule.projectId !== env ||
         !Array.isArray(data.occurrences) ||
@@ -339,10 +339,9 @@ export const useScheduleDetail = (
         throw new Error()
       return data
     },
-    enabled: !!id,
   })
 
-/** 修改定时任务（R-08）：服务端取消原计划并按新定义建立同名计划，原触发记录保留。 */
+/** 修改定时任务（R-08）：服务端取消原计划并按新定义建立计划，原触发记录保留。 */
 export const updateSchedule = (
   env: string,
   id: string,

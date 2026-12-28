@@ -7,6 +7,9 @@ import { enc } from '@/lib/request/client'
 import { Link } from '@/lib/router'
 import { labelOf, statusOf } from '@/lib/status'
 import {
+  Button,
+  Hint,
+  Time,
   type Column,
   DataTable,
   DescriptionList,
@@ -79,16 +82,7 @@ export function ScheduleResult({
 
 export type ScheduleTarget = { row: ScheduleRecord; initial: 'definition' | 'history' }
 
-export function ScheduleDetails({
-  env,
-  scope,
-  session,
-  site,
-  target,
-  canReplay,
-  onReplay,
-  onClose,
-}: {
+type ScheduleDetailsProps = {
   env: string
   scope: string
   session?: Session
@@ -97,20 +91,74 @@ export function ScheduleDetails({
   canReplay: boolean
   onReplay: (schedule: ScheduleRecord, occId: string) => void
   onClose: () => void
-}) {
-  const { row, initial } = target
+}
+
+export function ScheduleDetails(props: ScheduleDetailsProps) {
+  const { row, initial } = props.target
   const [tab, setTab] = useState<string>(initial)
+  const [plans, setPlans] = useState([row.id])
+  const selected = plans[plans.length - 1]
+  return (
+    <Drawer
+      open
+      size={960}
+      title={row.name}
+      onClose={props.onClose}
+      bodyClassName="flex flex-col overflow-hidden p-0"
+    >
+      <SubTabs
+        aria-label={row.name}
+        items={[
+          { key: 'definition', label: S.definition },
+          { key: 'history', label: S.history },
+        ]}
+        active={tab}
+        onChange={setTab}
+      />
+
+      {/* 每个计划有自己的翻页记录，换计划时丢弃上一版的游标。 */}
+      <Plan key={selected} {...props} tab={tab} plans={plans} onPlans={setPlans} />
+    </Drawer>
+  )
+}
+
+function Plan({
+  env,
+  scope,
+  session,
+  site,
+  target,
+  canReplay,
+  onReplay,
+  tab,
+  plans,
+  onPlans,
+}: ScheduleDetailsProps & {
+  tab: string
+  plans: string[]
+  onPlans: (plans: string[]) => void
+}) {
+  const row = target.row
+  const selected = plans[plans.length - 1]
+  const historical = plans.length > 1
   const [before, setBefore] = useState<string>()
-  const query = useScheduleDetail(env, row.id, scope, before)
+  const query = useScheduleDetail(env, selected, scope, before)
   const current = query.error || query.isFetching ? undefined : query.data
   const page = useDisplayedPage(
-    JSON.stringify([scope, row.id]),
+    JSON.stringify([scope, selected]),
     current,
     query.isFetching && !query.error,
   )
   const pager = useCursorPager({ before: before ?? '', setBefore }, current?.nextCursor)
   const record = page?.schedule ?? row
-  const replayable = canReplay && record.state !== 'cancelled'
+  const occurrences = page?.occurrences
+  const replayable =
+    !historical &&
+    canReplay &&
+    record.state !== 'cancelled' &&
+    occurrences?.some((r) => r.state === 'blocked' || r.state === 'skipped')
+  const hasRuns = occurrences?.some((r) => !!r.workflowRunId)
+  const hasSchedule = occurrences?.some((r) => !!r.scheduledAt)
   const cols: Column<ScheduleOccurrence>[] = [
     {
       key: 'created',
@@ -194,29 +242,56 @@ export function ScheduleDetails({
       ),
     })
   }
+
+  const previous = page?.previousScheduleId
   return (
-    <Drawer
-      open
-      size={960}
-      title={record.name}
-      onClose={onClose}
-      bodyClassName="flex flex-col overflow-hidden p-0"
-    >
-      <SubTabs
-        aria-label={record.name}
-        items={[
-          { key: 'definition', label: S.definition },
-          { key: 'history', label: S.history },
-        ]}
-        active={tab}
-        onChange={setTab}
-      />
+    <>
+      {(historical || previous) && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-5 py-2 max-md:px-4">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            {historical ? <Tag>{S.previousPlan}</Tag> : <Tag>{S.currentPlan}</Tag>}
+            {page && (
+              <>
+                {historical && <span className="break-all">{record.name}</span>}
+                <Hint>
+                  <Time value={record.createdAt} />
+                </Hint>
+              </>
+            )}
+          </div>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {previous && !plans.includes(previous) && (
+              <Button
+                variant="outline"
+                disabled={!current}
+                onClick={() => onPlans([...plans, previous])}
+              >
+                {S.olderPlan}
+              </Button>
+            )}
+            {plans.length > 2 && (
+              <Button variant="outline" onClick={() => onPlans(plans.slice(0, -1))}>
+                {S.newerPlan}
+              </Button>
+            )}
+            {historical && (
+              <Button variant="outline" onClick={() => onPlans([row.id])}>
+                {S.backToCurrent}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       {tab === 'history' ? (
         <DataTable<ScheduleOccurrence>
           variant="drawer"
-          columns={cols}
+          columns={cols.filter((c) => {
+            if (c.key === 'run') return hasRuns
+            if (c.key === 'at') return hasSchedule
+            return true
+          })}
           flexMinWidth={112}
-          data={page?.occurrences}
+          data={occurrences}
           cursor={
             before || page?.nextCursor
               ? {
@@ -261,10 +336,14 @@ export function ScheduleDetails({
           />
 
           {session?.deploy && (
-            <SchedulePreview row={row} detail={page.schedule} session={session} />
+            <SchedulePreview
+              row={historical ? record : row}
+              detail={page.schedule}
+              session={session}
+            />
           )}
         </div>
       )}
-    </Drawer>
+    </>
   )
 }

@@ -197,7 +197,7 @@ export const release = {
     editTitle: (name: string) => `修改定时任务“${name}”`,
     edit: '修改',
     edited: '定时任务已修改',
-    editHint: '保存后会按新设置建立同名计划，原计划的触发记录仍可在历史里查看。',
+    editHint: '保存后会建立新计划。点任务名称或触发记录，再点“上一版计划”可查看原计划。',
     editPausedHint: '这个定时任务正在暂停，保存后仍保持暂停，需要时在列表里恢复。',
     cols: {
       name: '任务名称',
@@ -287,6 +287,11 @@ export const release = {
     replayed: '已重放此次触发',
     triggerReason: '触发说明',
     definition: '任务配置',
+    previousPlan: '历史计划',
+    currentPlan: '当前计划',
+    olderPlan: '上一版计划',
+    newerPlan: '下一版计划',
+    backToCurrent: '返回当前计划',
     occCols: {
       trigger: '触发方式',
       scheduledAt: '计划时间（现场时间）',

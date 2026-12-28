@@ -3477,6 +3477,7 @@ export interface ScenarioDefinition {
 export interface ScheduleDetailPage {
   nextCursor?: string;
   occurrences?: ScheduleOccurrence[];
+  previousScheduleId?: string;
   schedule: ScheduleRecord;
 }
 
