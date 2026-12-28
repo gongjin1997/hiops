@@ -603,7 +603,7 @@ func TestUpdateConfigStorageAndReferencesPostgres(t *testing.T) {
 	body = configTemplate(0, configRow("first", 0), configRow("second", "other"), configRow("first", false))
 	configHTTP(t, h, "PUT", base+"/templates/"+id, body, 200, nil, nil)
 	var count int
-	if db.QueryRow(`SELECT jsonb_array_length(payload#>'{steps,0,config,configs}') FROM deploy_templates WHERE id=$1`, id).Scan(&count) != nil || count != 3 {
+	if db.QueryRow(`SELECT jsonb_array_length(steps#>'{0,config,configs}') FROM deploy_template_versions WHERE template_id=$1 AND is_current`, id).Scan(&count) != nil || count != 3 {
 		t.Fatal("ordered rows not persisted")
 	}
 	var export struct{ Template api.TemplateRecord }
@@ -636,7 +636,7 @@ func TestUpdateConfigInvalidStoredAndCancelPostgres(t *testing.T) {
 	db, base := h.EnvDB(), configURL(h)
 	old := stepMap{"type": "updateConfig", "name": "invalid", "config": stepMap{"configUpdateRows": []stepMap{configRow("first", "private-fixture")}}}
 	legacy, _ := json.Marshal(stepMap{"steps": []stepMap{old}, "name": "legacy"})
-	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','old',$1)`, legacy)
+	seedTemplateDoc(t, h, "old", legacy)
 	for _, path := range []string{"/templates", "/templates/old", "/templates/old/export"} {
 		if raw := configHTTP(t, h, "GET", base+path, nil, 200, nil, nil); bytes.Contains(raw, []byte("private-fixture")) {
 			t.Fatal("unexpected value exposed")
@@ -644,7 +644,7 @@ func TestUpdateConfigInvalidStoredAndCancelPostgres(t *testing.T) {
 	}
 	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": "old"}, "steps[0].config.configs")
 	var unchanged bool
-	if db.QueryRow(`SELECT count(*)=1 AND bool_and(payload=$1::jsonb) FROM deploy_templates WHERE id='old'`, legacy).Scan(&unchanged) != nil || !unchanged {
+	if db.QueryRow(`SELECT count(*)=1 AND bool_and(steps=($1::jsonb->'steps')) FROM deploy_template_versions WHERE template_id='old'`, legacy).Scan(&unchanged) != nil || !unchanged {
 		t.Fatal("invalid input was rewritten")
 	}
 	id := configSave(t, h, configTemplate(600, configRow("first", "new")))

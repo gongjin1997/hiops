@@ -31,6 +31,11 @@ const apiActor = "sample-operator"
 const apiBase = "https://192.0.2.19/allowed"
 const testMarker = "PRIVATE_TEST_MARKER"
 
+type apiTemplateRow struct {
+	app, version, revision, name, description, creator, editor string
+	params, steps                                              []byte
+}
+
 type apiFixture struct {
 	t                                                                               *testing.T
 	db                                                                              *sql.DB
@@ -41,6 +46,7 @@ type apiFixture struct {
 	reserveCount, authReads, detailReads                                            int
 	sends                                                                           atomic.Int32
 	docs                                                                            map[string][]byte
+	templates                                                                       map[string][]apiTemplateRow
 	run                                                                             execution.Run
 	events                                                                          []string
 }
@@ -210,9 +216,24 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		return none, nil
 	case has("FROM config_items"):
 		return singleAPI(true)
-	case has("SELECT (SELECT payload FROM deploy_template_versions WHERE id=$1") && has("SELECT payload FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1"):
-		id := arg(1).(string)
-		return singleAPI(c.docs["versions/"+id], c.docs[id])
+	case has("SELECT EXISTS(SELECT FROM deploy_template_versions"):
+		for _, v := range c.templates[str(1)] {
+			if v.version == str(2) {
+				return singleAPI(true)
+			}
+		}
+		return singleAPI(false)
+	case has("FROM deploy_templates t JOIN deploy_template_versions"):
+		id := str(2)
+		versions := c.templates[id]
+		for i := len(versions) - 1; i >= 0; i-- {
+			v := versions[i]
+			if v.app != str(1) || has("v.version=$3") && v.version != str(3) || has("v.revision=$3") && v.revision != str(3) || has("v.version=$4") && v.version != str(4) {
+				continue
+			}
+			return singleAPI(id, v.app, "", v.version, v.revision, v.name, v.description, v.params, v.steps, v.creator, v.editor, now)
+		}
+		return none, nil
 	case has("SELECT EXISTS(SELECT 1 FROM deploy_stacks WHERE family='dp_stack_v1' AND id<>$1 AND payload->>'executionRunId'=$2)"):
 		return singleAPI(c.sharedRun(str(1), str(2)))
 	case has("SELECT d.id,d.seq,d.payload,"):
@@ -386,9 +407,11 @@ func (c *apiConn) ExecContext(_ context.Context, q string, args []driver.NamedVa
 	has := func(s string) bool { return strings.Contains(q, s) }
 	r := &c.run
 	switch {
-	case has("INSERT INTO deploy_template_versions("), has("UPDATE deploy_template_versions SET payload=$2 WHERE id=$1"):
-		c.docs["versions/"+str(1)] = arg(2).([]byte)
-	case has("INSERT INTO deploy_"), has("UPDATE deploy_templates SET payload=$2 WHERE family='dp_appmodel_t' AND id=$1"):
+	case has("INSERT INTO deploy_templates("), has("UPDATE deploy_template_versions SET is_current"):
+	case has("INSERT INTO deploy_template_versions"):
+		id := str(1)
+		c.templates[id] = append(c.templates[id], apiTemplateRow{app: apiApp, version: str(2), revision: store.TokenDigest(store.UID()), name: str(3), description: str(4), params: arg(5).([]byte), steps: arg(6).([]byte), creator: str(7), editor: str(8)})
+	case has("INSERT INTO deploy_"):
 		c.docs[str(1)] = arg(2).([]byte)
 	case has("UPDATE exec_runs SET error_count=0"):
 		// P-09: a clean pass resets the consecutive internal-error count; the
@@ -462,6 +485,7 @@ func (c *apiConn) ExecContext(_ context.Context, q string, args []driver.NamedVa
 func newAPIFixture(t *testing.T) *apiFixture {
 	t.Helper()
 	f := &apiFixture{t: t, envName: "lab-name", envClass: "staging", ns: store.EnvSchemaPrefix + store.TokenDigest("control\x00" + apiEnv)[:32], level: "operate", prefix: apiBase, ruleApp: apiApp, ruleID: "rule-id", auth: apicall.AuthTypeNone, version: "first", docs: map[string][]byte{}}
+	f.templates = map[string][]apiTemplateRow{}
 	f.db = sql.OpenDB(f)
 	f.db.SetMaxOpenConns(1)
 	t.Cleanup(func() { f.db.Close() })

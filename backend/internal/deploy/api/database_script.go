@@ -76,7 +76,7 @@ func (s *Service) writer(scope templateScope, db *sql.DB) templateWriter {
 // The baseline is the locked version, not a client declaration. Only an
 // unchanged reference on the same step of this exact version is grandfathered.
 // Copy, import and branch all introduce new references.
-func (s templateWriter) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor, base templateSnapshot, req TemplateRecord) bool {
+func (s templateWriter) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor, base TemplateRecord, req TemplateRecord) bool {
 	old := map[string]string{}
 	if base.ID == req.ID && base.Version == req.Version {
 		for i, st := range base.Steps {

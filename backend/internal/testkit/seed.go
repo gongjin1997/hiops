@@ -44,3 +44,15 @@ func SignedByHiops(r *http.Request, body []byte, secret string) bool {
 	_, _ = mac.Write([]byte(httpx.CanonicalHiopsHMACString(r.Method, r.URL, body, date)))
 	return hmac.Equal(got, mac.Sum(nil))
 }
+
+// SeedTemplate 给需要直接构造异常输入或跨应用数据的测试写一份修订。
+func SeedTemplate(ctx context.Context, db *sql.DB, app, id string, doc []byte) error {
+	_, err := db.ExecContext(ctx, `WITH inserted AS (
+ INSERT INTO deploy_templates(id,app_id,source_version_id) VALUES ($1,$2,nullif($3::jsonb->>'sourceVersionId','')) RETURNING id
+)
+INSERT INTO deploy_template_versions(template_id,version,name,description,parameters,steps,created_by,updated_by)
+ SELECT id,coalesce(nullif($3::jsonb->>'version',''),'one'),coalesce(nullif($3::jsonb->>'name',''),id),
+ coalesce($3::jsonb->>'description',''),coalesce(nullif($3::jsonb->'parameters','null'::jsonb),'[]'::jsonb),
+ $3::jsonb->'steps','fixture','fixture' FROM inserted`, id, app, doc)
+	return err
+}

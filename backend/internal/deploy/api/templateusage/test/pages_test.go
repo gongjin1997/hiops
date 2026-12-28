@@ -42,7 +42,7 @@ func pageRows(t *testing.T, h *sampleproduct.ClusterHarness, endpoint string, pa
 	return result.Items
 }
 
-func legacyRows(t *testing.T, h *sampleproduct.ClusterHarness, endpoint string, want int) {
+func unpagedRows(t *testing.T, h *sampleproduct.ClusterHarness, endpoint string, want int) {
 	t.Helper()
 	raw := read(t, h, endpoint, 200)
 	var result map[string][]pageItem
@@ -55,13 +55,13 @@ func seedPage(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
 	db := h.EnvDB()
 	app := h.EnvServer().LegacyAppID()
-	fixture(t, db, `INSERT INTO deploy_templates(family,id,payload)
- SELECT 'dp_appmodel_t','t-'||n,jsonb_build_object('appId',$1::text,'name',CASE WHEN n=1 THEN 'End %_Note' ELSE 'Template '||n END,
- 'version',CASE WHEN n=1 THEN 'Build.Tail' ELSE 'v2' END,'deployNum',19,'updatedBy','page-editor',
- 'steps','[{"name":"start","type":"startStep"}]'::jsonb)
- FROM generate_series(1,221)n ORDER BY n`, app)
-	fixture(t, db, `INSERT INTO deploy_template_versions(id,payload) VALUES
- ('t-1','{"latestVersion":"old","versions":[{"version":"old","name":"HistoryOnly","deployNum":7},{"amVersion":"Build.Tail","deployNum":"3"}]}');
+	fixture(t, db, `WITH t AS (
+ INSERT INTO deploy_templates(id,app_id) SELECT 't-'||n,$1 FROM generate_series(1,221)n ORDER BY n RETURNING id)
+ INSERT INTO deploy_template_versions(template_id,name,version,steps,created_by,updated_by)
+ SELECT id,CASE id WHEN 't-1' THEN 'End %_Note' ELSE 'Template '||substr(id,3) END,
+ CASE id WHEN 't-1' THEN 'Build.Tail' ELSE 'v2' END,'[{"name":"start","type":"startStep"}]','u','page-editor' FROM t`, app)
+	fixture(t, db, `INSERT INTO deploy_template_versions(template_id,name,version,is_current,steps,created_by,updated_by)
+ VALUES('t-1','HistoryOnly','old',false,'[]','u','u');
  INSERT INTO deploy_stacks(family,id,payload) VALUES
  ('dp_stack_v1','root','{"templateId":"t-1","templateVersion":"Build.Tail","members":[{"templateId":"t-1","templateVersion":"Build.Tail"}]}'),
  ('dp_stack_v1','member','{"members":[{"templateId":"t-1","templateVersion":"Build.Tail"},{"templateId":"t-1","templateVersion":"Build.Tail"}]}'),
@@ -72,14 +72,13 @@ func seedPage(t *testing.T, h *sampleproduct.ClusterHarness) {
  FROM generate_series(1,113)n ORDER BY n`, app)
 }
 
-// These rows pass a top-level appId SQL predicate. Only readHistory and
-// boundRecord can exclude them without changing the existing policy.
 func hideFirstPage(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
 	db := h.EnvDB()
-	fixture(t, db, `INSERT INTO deploy_templates(family,id,payload)
- SELECT 'dp_appmodel_t','bad-t-'||n,jsonb_build_object('appId',$1::text,'appid','wrong','name','private-marker','version','v1')
- FROM generate_series(1,221)n`, h.EnvServer().LegacyAppID())
+	fixture(t, db, `WITH t AS (
+ INSERT INTO deploy_templates(id,app_id) SELECT 'bad-t-'||n,'wrong' FROM generate_series(1,221)n RETURNING id)
+ INSERT INTO deploy_template_versions(template_id,name,version,steps,created_by,updated_by)
+ SELECT id,'private-marker','hidden','[]','u','u' FROM t`)
 	fixture(t, db, `INSERT INTO deploy_run_groups(family,id,payload)
  SELECT 'dp_appgroup_t','bad-g-'||n,jsonb_build_object('appId',$1::text,'name','private-marker',
  'members','[{"envId":"wrong","templateId":"t-1"}]'::jsonb) FROM generate_series(1,113)n`, h.EnvServer().LegacyAppID())
@@ -103,26 +102,26 @@ func TestDeployPagingBoundedPostgres(t *testing.T) {
 		}
 	}
 	last := rows[20]
-	if last.DeployCount == nil || *last.DeployCount != 5 || last.Version != "Build.Tail" {
+	if last.DeployCount == nil || *last.DeployCount != 2 || last.Version != "Build.Tail" {
 		t.Fatal("changed deployment count or current version")
 	}
 	t.Log("evidence 221 templates and 113 groups after 221 hidden aliases and 113 wrong members, last pages 21/13, current counter 3+2=5, name and scope retained")
 }
 
-func TestDeployPagingLegacyPostgres(t *testing.T) {
+func TestDeployUnpagedLimitsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedPage(t, h)
 	for _, q := range []string{"", "?q=missing", "?limit=bad", "?limit=201", "?limit=0"} {
-		legacyRows(t, h, path(h)+q, 50)
-		legacyRows(t, h, runGroupPath(h)+q, 100)
+		unpagedRows(t, h, path(h)+q, 50)
+		unpagedRows(t, h, runGroupPath(h)+q, 100)
 	}
-	legacyRows(t, h, path(h)+"?limit=200", 200)
-	legacyRows(t, h, path(h)+"?q=missing&limit=1", 1)
-	legacyRows(t, h, runGroupPath(h)+"?limit=1", 100)
+	unpagedRows(t, h, path(h)+"?limit=200", 200)
+	unpagedRows(t, h, path(h)+"?q=missing&limit=1", 1)
+	unpagedRows(t, h, runGroupPath(h)+"?limit=1", 100)
 	hideFirstPage(t, h)
-	legacyRows(t, h, path(h)+"?limit=200", 0)
-	legacyRows(t, h, runGroupPath(h), 0)
-	t.Log("evidence legacy items-only, default 50 and 100, limit-only and q-only unchanged, original pre-filter limits retained")
+	unpagedRows(t, h, path(h)+"?limit=200", 200)
+	unpagedRows(t, h, runGroupPath(h), 0)
+	t.Log("按应用过滤后再限制模板行数")
 }
 
 func TestDeployPagingSearchPostgres(t *testing.T) {
@@ -200,11 +199,13 @@ func TestDeployPagingAccessPostgres(t *testing.T) {
 func TestDeployPagingTiesAndHistoryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
-	fixture(t, db, `INSERT INTO deploy_templates(family,id,payload,seq) SELECT 'dp_appmodel_t',key,
- jsonb_build_object('amName','Bridge '||key,'amVersion','present','appId',$1::text),20 FROM unnest(array['b','a','c']) AS key`, h.EnvServer().LegacyAppID())
-	fixture(t, db, `INSERT INTO deploy_template_versions(id,payload,seq) VALUES
- ('only','{"amName":"Parent 名称","latestVersion":"chosen","versions":[{"amVersion":"Past"},{"amVersion":"chosen","deployNum":8}]}',32),
- ('bad','{"versions":[{"amVersion":"one","appId":"wrong"}]}',34);
+	seedUsage(t, h, "only", "chosen")
+	fixture(t, db, `WITH t AS (
+ INSERT INTO deploy_templates(id,app_id,seq) OVERRIDING SYSTEM VALUE SELECT key,$1,20 FROM unnest(array['b','a','c']) AS key RETURNING id)
+ INSERT INTO deploy_template_versions(template_id,name,version,steps,created_by,updated_by)
+ SELECT id,'Present '||id,'present','[]','u','u' FROM t`, h.EnvServer().LegacyAppID())
+	fixture(t, db, `INSERT INTO deploy_template_versions(template_id,name,version,is_current,steps,created_by,updated_by)
+ VALUES ('only','Past','Past',false,'[]','u','u');
  INSERT INTO deploy_run_groups(family,id,payload,seq) SELECT 'dp_appgroup_t',key,jsonb_build_object('name','Group '||key),20 FROM unnest(array['c','b','a']) AS key;
  INSERT INTO deploy_run_groups(family,id,payload) VALUES
  ('dp_appgroup_t','wrong','{"groupId":"other","name":"private-marker"}'),
@@ -223,19 +224,20 @@ func TestDeployPagingTiesAndHistoryPostgres(t *testing.T) {
 			}
 		}
 	}
-	rows := pageRows(t, h, path(h)+"?q=parent&page=1", 1, 100, 1, 4, 1)
-	if rows[0].ID != "only" || rows[0].Version != "chosen" || rows[0].DeployCount == nil || *rows[0].DeployCount != 8 {
-		t.Fatal("wrong table-only projection")
+	rows := pageRows(t, h, path(h)+"?q=only&page=1", 1, 100, 1, 4, 1)
+	if rows[0].ID != "only" || rows[0].Version != "chosen" || rows[0].DeployCount == nil || *rows[0].DeployCount != 0 {
+		t.Fatal("wrong current version")
 	}
 	pageRows(t, h, path(h)+"?q=Past&page=1", 1, 100, 0, 4, 0)
-	pageRows(t, h, path(h)+"?q=bridge&page=1", 1, 100, 3, 4, 3)
-	t.Log("evidence tied sequence keys stable on independent reads, table-only parent name and latest version, hidden nested owner, mismatched group identity and unrelated family")
+	pageRows(t, h, path(h)+"?q=present&page=1", 1, 100, 3, 4, 3)
+	t.Log("序号相同时按编号稳定分页，历史名称不参与搜索")
 }
 
 func TestDeployPagingSnapshotPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
-	fixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','first','{"name":"needle","version":"one","deployNum":2}')`)
+	seedUsage(t, h, "first", "one")
+	fixture(t, db, `UPDATE deploy_template_versions SET name='needle' WHERE template_id='first'`)
 	tx, err := db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -261,8 +263,9 @@ func TestDeployPagingSnapshotPostgres(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if _, err = tx.ExecContext(t.Context(), `INSERT INTO deploy_templates(family,id,payload) VALUES
- ('dp_appmodel_t','second','{"name":"needle-2","version":"two"}'),('dp_appmodel_t','third','{"name":"other","version":"three"}');
+	if _, err = tx.ExecContext(t.Context(), `INSERT INTO deploy_templates(id,app_id) SELECT k,app_id FROM deploy_templates CROSS JOIN unnest(ARRAY['second','third']) k WHERE id='first';
+INSERT INTO deploy_template_versions(template_id,name,version,steps,created_by,updated_by)
+ VALUES ('second','needle-2','two','[]','u','u'),('third','other','three','[]','u','u');
  INSERT INTO deploy_stacks(family,id,payload) VALUES('dp_stack_v1','new-binding','{"templateId":"first","templateVersion":"one"}')`); err != nil {
 		t.Fatal(err)
 	}
@@ -275,21 +278,24 @@ func TestDeployPagingSnapshotPostgres(t *testing.T) {
 		Items           []pageItem
 		Total, TabTotal int
 	}
-	if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&got) != nil || got.TabTotal != 1 || got.Total != 1 || len(got.Items) != 1 || got.Items[0].DeployCount == nil || *got.Items[0].DeployCount != 2 {
+	if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&got) != nil || got.TabTotal != 1 || got.Total != 1 || len(got.Items) != 1 || got.Items[0].DeployCount == nil || *got.Items[0].DeployCount != 0 {
 		t.Fatal("inconsistent snapshot")
 	}
 	next := pageRows(t, h, endpoint, 1, 2, 2, 3, 2)
-	if next[1].ID != "first" || next[1].DeployCount == nil || *next[1].DeployCount != 3 {
+	if next[1].ID != "first" || next[1].DeployCount == nil || *next[1].DeployCount != 1 {
 		t.Fatal("subsequent snapshot")
 	}
-	t.Log("evidence blocked aggregate, concurrent commit, tab/matches/deployCount 1/1/2 then 3/2/3")
+	t.Log("并发写入后本次请求仍读同一快照，下次刷新才看到新计数")
 }
 
 func TestDeployPagingErrorsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
-	fixture(t, db, `INSERT INTO deploy_template_versions(id,payload) VALUES('broken','{"versions":"private-marker"}');
- INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','ok','{"version":"v1","name":"match"}')`)
+	seedUsage(t, h, "match", "v1")
+	if _, err := db.Exec(`INSERT INTO deploy_template_versions(template_id,name,version,steps,created_by,updated_by)
+ VALUES('match','duplicate','v2','[]','u','u')`); err == nil {
+		t.Fatal("一个模板出现两个当前版本")
+	}
 	check := func(url string, status int, code string) {
 		t.Helper()
 		var env httpx.ErrorEnvelope
@@ -298,13 +304,12 @@ func TestDeployPagingErrorsPostgres(t *testing.T) {
 			t.Fatal("partial results on failed page")
 		}
 	}
-	check(path(h), 409, httpx.ErrCodeConflict)
-	fixture(t, db, `UPDATE deploy_template_versions SET payload='{"versions":[{"version":"v1"}]}' WHERE id='broken';
+	fixture(t, db, `
  ALTER TABLE deploy_stacks RENAME TO unavailable_usage;
  ALTER TABLE deploy_run_groups RENAME TO unavailable_groups`)
 	check(path(h), 500, httpx.ErrCodeInternal)
 	check(runGroupPath(h), 500, httpx.ErrCodeInternal)
-	t.Log("evidence invalid off-page history 409, missing usage or groups 500, no partial totals or items")
+	t.Log("部署次数或运行组查询失败时不返回部分列表")
 }
 
 func TestDeployPagingContractPostgres(t *testing.T) {

@@ -66,19 +66,16 @@ func TestBoundStackVersionPostgres(t *testing.T) {
 	f := setup(t)
 	f.save(t)
 	old := f.read(t, newURL)
-	seed(t, f.db, `INSERT INTO deploy_template_versions(id,payload)
-     SELECT 'tpl-demo',jsonb_build_object('appId','app-demo','latestVersion','v2',
-       'versions',jsonb_build_array('{"version":"v1","steps":[]}'::jsonb,'{"version":"v2"}'::jsonb),
-       'v1Revisions',jsonb_build_object(s.payload->>'templateRevision',t.payload))
-       FROM deploy_templates t,deploy_stacks s;
-     UPDATE deploy_templates SET payload='{"appId":"app-demo","version":"v2","steps":[]}'`)
+	seed(t, f.db, `UPDATE deploy_template_versions SET is_current=false,archived_at=now() WHERE template_id='tpl-demo';
+INSERT INTO deploy_template_versions(template_id,version,name,steps,is_current,created_by,updated_by)
+ VALUES ('tpl-demo','v1','demo','[]',false,'operator','operator'),('tpl-demo','v2','demo','[]',true,'operator','operator')`)
 	f.expect(t, "PUT", strings.Replace(cfgURL, "version=v1", "version=v2", 1), commandOnly, 200)
 	view := f.read(t, newURL)
 	if old["checkBinding"] != view["checkBinding"] || view["templateVersion"] != "v1" || view["hasNewerOpsConfig"] != true {
 		t.Fatal("pinned revision changed")
 	}
 	f.expect(t, "POST", newURL+checkSuffix, request(old), 200)
-	seed(t, f.db, "UPDATE deploy_template_versions SET payload=payload-'v1Revisions'")
+	seed(t, f.db, "UPDATE deploy_template_versions SET revision=DEFAULT WHERE archived_at IS NOT NULL")
 	f.expect(t, "POST", newURL+checkSuffix, "{}", 409)
 	if len(f.read(t, newURL)["statusCheckResults"].([]any)) != 0 {
 		t.Fatal("old results carried over")
@@ -88,14 +85,14 @@ func TestBoundStackVersionPostgres(t *testing.T) {
 
 func TestBoundStackSelectorsPostgres(t *testing.T) {
 	for _, change := range []string{
-		`jsonb_set(payload,'{steps,0,config,hosts}','"${nodes[0]}"')`,
-		`jsonb_set(payload,'{steps,0,disable}','true')`,
-		`jsonb_set(payload,'{parameters}',(payload->'parameters')||'[{"key":"more","type":"host"}]')`,
-		`payload#-'{steps,0,config,scriptId}'`,
+		`steps=jsonb_set(steps,'{0,config,hosts}','"${nodes[0]}"')`,
+		`steps=jsonb_set(steps,'{0,disable}','true')`,
+		`parameters=parameters||'[{"key":"more","type":"host"}]'`,
+		`steps=steps#-'{0,config,scriptId}'`,
 	} {
 		f := setup(t)
 		f.save(t)
-		seed(t, f.db, "UPDATE deploy_templates SET payload="+change)
+		seed(t, f.db, "UPDATE deploy_template_versions SET revision=DEFAULT,"+change)
 		rev := f.read(t, stackBase+"templates/tpl-demo")["revision"]
 		seed(t, f.db, `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{templateRevision}',to_jsonb($1::text))`, rev)
 		seed(t, f.db, `UPDATE exec_runs SET inputs_json=jsonb_set(inputs_json,'{templateRevision}',to_jsonb($1::text))`, rev)

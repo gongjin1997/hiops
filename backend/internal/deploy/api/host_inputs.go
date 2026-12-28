@@ -585,7 +585,7 @@ const invalidRepositoryFile = "仓库文件不可用或内容已变化，请重�
 
 // All template write paths, including inherited and disabled steps, converge
 // here under the existing model lock.
-func (s templateScope) checkRepositoryWrites(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor, base templateSnapshot, req TemplateRecord) bool {
+func (s templateScope) checkRepositoryWrites(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor, base TemplateRecord, req TemplateRecord) bool {
 	i := slices.IndexFunc(req.Steps, func(st TemplateStep) bool { return st.Type == "sendFile" })
 	if i < 0 {
 		return true

@@ -445,7 +445,7 @@ func TestD26TemplateImportCurrentFormatPostgres(t *testing.T) {
 			}
 			resp := h.DoRaw(http.MethodPost, root+"/import", M{"formatVersion": 2, "template": tpl}, nil)
 			var written int
-			if qerr := db.QueryRowContext(ctx, "SELECT count(*) FROM deploy_templates WHERE family='dp_appmodel_t' AND payload::jsonb->>'name'=$1", name).Scan(&written); qerr != nil {
+			if qerr := db.QueryRowContext(ctx, "SELECT count(*) FROM deploy_template_versions WHERE name=$1", name).Scan(&written); qerr != nil {
 				t.Fatal(qerr)
 			}
 			if tc.status == http.StatusUnprocessableEntity {
@@ -505,7 +505,7 @@ func TestD26TemplateImportCurrentFormatPostgres(t *testing.T) {
 		h.API(http.MethodPost, root+"/import", M{"formatVersion": format, "template": tpl}, 400, nil)
 	}
 	var written int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates WHERE payload->>'name'='unknown-fields'`).Scan(&written); err != nil || written != 0 {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM deploy_template_versions WHERE name='unknown-fields'`).Scan(&written); err != nil || written != 0 {
 		t.Fatalf("invalid files inserted %d templates, err %v", written, err)
 	}
 }
@@ -629,15 +629,13 @@ func TestD26TemplateSaveAsStrictValidationPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.ExecContext(ctx, `INSERT INTO deploy_templates(family, id, payload) VALUES('dp_appmodel_t', $1, $2)`, srcID, rawDoc); err != nil {
-				t.Fatal(err)
-			}
+			seedTemplateDoc(t, h, srcID, rawDoc)
 			var beforeTotal int
-			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates WHERE family='dp_appmodel_t'`).Scan(&beforeTotal); err != nil {
+			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates`).Scan(&beforeTotal); err != nil {
 				t.Fatal(err)
 			}
 			var beforeSrc string
-			if err := db.QueryRowContext(ctx, `SELECT payload::text FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, srcID).Scan(&beforeSrc); err != nil {
+			if err := db.QueryRowContext(ctx, `SELECT to_jsonb(v)::text FROM deploy_template_versions v WHERE template_id=$1 AND is_current`, srcID).Scan(&beforeSrc); err != nil {
 				t.Fatal(err)
 			}
 
@@ -651,14 +649,14 @@ func TestD26TemplateSaveAsStrictValidationPostgres(t *testing.T) {
 				t.Fatalf("save-as invalid stored template: status=%d fields=%+v want field %q", status, errEnv.Error.Details.Fields, tc.wantField)
 			}
 			var afterTotal int
-			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates WHERE family='dp_appmodel_t'`).Scan(&afterTotal); err != nil {
+			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates`).Scan(&afterTotal); err != nil {
 				t.Fatal(err)
 			}
 			if afterTotal != beforeTotal {
 				t.Fatalf("save-as rejection must not insert a clone: before=%d after=%d", beforeTotal, afterTotal)
 			}
 			var afterSrc string
-			if err := db.QueryRowContext(ctx, `SELECT payload::text FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, srcID).Scan(&afterSrc); err != nil {
+			if err := db.QueryRowContext(ctx, `SELECT to_jsonb(v)::text FROM deploy_template_versions v WHERE template_id=$1 AND is_current`, srcID).Scan(&afterSrc); err != nil {
 				t.Fatal(err)
 			}
 			if afterSrc != beforeSrc {
@@ -679,9 +677,7 @@ func TestD26TemplateSaveAsStrictValidationPostgres(t *testing.T) {
 		},
 		"steps": []M{{"key": "s1", "name": "准备", "type": "startStep"}},
 	})
-	if _, err := db.ExecContext(ctx, `INSERT INTO deploy_templates(family, id, payload) VALUES('dp_appmodel_t', $1, $2)`, validSourceID, validSourceDoc); err != nil {
-		t.Fatal(err)
-	}
+	seedTemplateDoc(t, h, validSourceID, validSourceDoc)
 	var cloned struct {
 		ID         string `json:"id"`
 		Parameters []M    `json:"parameters"`

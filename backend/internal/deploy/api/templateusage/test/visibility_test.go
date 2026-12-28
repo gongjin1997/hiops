@@ -32,26 +32,15 @@ func visibilityViewer(t *testing.T, h *sampleproduct.ClusterHarness, id, env str
 func seedVisibility(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
 	db := h.EnvDB()
-	fixture(t, db, `INSERT INTO deploy_templates(family,id,payload)
- SELECT 'dp_appmodel_t',id,jsonb_build_object('appId',$1::text,'version','v2','createdBy','original-writer','deployNum',5)||extra
- FROM (VALUES
-  ('y','{"share":"Y"}'::jsonb),('n','{"share":"N"}'),('unset','{}'),
-  ('alias',jsonb_build_object('appId','','appid',$1::text)),
-  ('no-app','{"appId":"","share":"Y"}'),
-  ('product','{"readOnly":true,"sourceVersionId":"product-id"}'),
-  ('foreign','{"appId":"other","share":"Y","name":"private-marker"}'),
-  ('conflict','{"appid":"wrong","name":"private-marker"}'),
-  ('outside','{"environmentId":"other","name":"private-marker"}')
- ) seeds(id,extra)`, h.EnvServer().LegacyAppID())
-	fixture(t, db, `INSERT INTO deploy_template_versions(id,payload) VALUES
- ('table-only',jsonb_build_object('appId',$1::text,'share','N','latestVersion','v2','versions',
-  jsonb_build_array(jsonb_build_object('appId',$1::text,'amVersion','v2','createBy','original-writer')))),
- ('unbound',jsonb_build_object('appId',$1::text,'share','Y','versions','[{"amVersion":"v2"}]'::jsonb)),
- ('wrong-version',jsonb_build_object('appId',$1::text,'versions','[{"amVersion":"v2","appId":"other","name":"private-marker"}]'::jsonb))`, h.EnvServer().LegacyAppID())
+	fixture(t, db, `WITH t AS (INSERT INTO deploy_templates(id,app_id,source_version_id) VALUES
+('y',$1,NULL),('n',$1,NULL),('unset',$1,NULL),('product',$1,'product-id'),('foreign','other',NULL) RETURNING id)
+INSERT INTO deploy_template_versions(template_id,name,version,steps,created_by,updated_by)
+ SELECT id,id,'v2','[]','original-writer','original-writer' FROM t`, h.EnvServer().LegacyAppID())
+	if _, err := db.Exec(`INSERT INTO deploy_templates(id,app_id) VALUES('no-app','')`); err == nil {
+		t.Fatal("应用归属不能为空")
+	}
 }
 
-// Run unchanged against the predecessor and the new handler. Check the actual
-// list and detail policy independently of the new field.
 func TestTemplateVisibilityPolicyPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedVisibility(t, h)
@@ -61,9 +50,9 @@ func TestTemplateVisibilityPolicyPostgres(t *testing.T) {
 	url := path(h)
 	other := *h
 	other.EnvID = "main"
-	fixture(t, other.EnvDB(), `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','y',jsonb_build_object('appId',$1::text,'version','elsewhere','share','Y'))`, other.EnvServer().LegacyAppID())
+	seedUsage(t, &other, "y", "elsewhere")
 	for _, reader := range []*sampleproduct.ClusterHarness{a, b} {
-		want := map[string]bool{"y": true, "n": true, "unset": true, "alias": true, "no-app": true, "product": true, "table-only": true, "unbound": true}
+		want := map[string]bool{"y": true, "n": true, "unset": true, "product": true}
 		rows := list(t, reader, url)
 		if len(rows) != len(want) {
 			t.Fatal("visible template count", len(rows))
@@ -79,9 +68,7 @@ func TestTemplateVisibilityPolicyPostgres(t *testing.T) {
 				t.Fatal("detail divergence")
 			}
 		}
-		for _, id := range []string{"foreign", "conflict", "outside", "wrong-version"} {
-			read(t, reader, url+"/"+id, 404)
-		}
+		read(t, reader, url+"/foreign", 404)
 		read(t, reader, path(&other), 404)
 		read(t, reader, path(&other)+"/y", 404)
 	}
@@ -98,7 +85,7 @@ func TestTemplateVisibilityPolicyPostgres(t *testing.T) {
 	guest.AdminCookie, guest.CSRFCookie = nil, nil
 	read(t, &guest, url, 401)
 	read(t, &guest, url+"/unset", 401)
-	t.Log("evidence two non-creator viewers see identical eight rows and details, Y/N/absent all 200, four foreign or conflicting templates hidden, same ID different environment isolated, nonmember and revoked 404, anonymous 401")
+	t.Log("两位环境读者看到同一组模板，撤销授权或切换到未授权环境后不可读取")
 }
 
 func TestTemplateVisibilityProjectionPostgres(t *testing.T) {
@@ -107,7 +94,7 @@ func TestTemplateVisibilityProjectionPostgres(t *testing.T) {
 	viewer := visibilityViewer(t, h, "reader-scoped", h.EnvID)
 	var page struct{ Items []map[string]any }
 	raw := read(t, viewer, path(h), 200)
-	if json.Unmarshal(raw, &page) != nil || len(page.Items) != 8 {
+	if json.Unmarshal(raw, &page) != nil || len(page.Items) != 4 {
 		t.Fatal("list scope")
 	}
 	labels := map[string]any{}
@@ -117,11 +104,7 @@ func TestTemplateVisibilityProjectionPostgres(t *testing.T) {
 		if _, leaks := row["share"]; leaks {
 			t.Fatal("legacy flag on list")
 		}
-		if id == "no-app" || id == "unbound" {
-			if exists {
-				t.Fatal("unverified scope must be omitted", id)
-			}
-		} else if !exists || label != "environment" {
+		if !exists || label != "environment" {
 			t.Fatal("wrong visibility", id)
 		}
 		delete(row, "visibilityScope")
@@ -136,16 +119,8 @@ func TestTemplateVisibilityProjectionPostgres(t *testing.T) {
 		if row["revision"] != detail["revision"] || row["version"] != detail["version"] {
 			t.Fatal("changed version binding")
 		}
-		if id == "y" || id == "n" || id == "unset" || id == "no-app" {
-			item := map[string]any{"id": id, "version": row["version"], "deployCount": row["deployCount"]}
-			if exists {
-				item["visibilityScope"] = label
-			}
-			sample, _ := json.Marshal(item)
-			t.Log("evidence sample " + string(sample))
-		}
 	}
-	if len(labels) != 8 {
+	if len(labels) != 4 {
 		t.Fatal("duplicate rows")
 	}
 	for _, suffix := range []string{"/y/export", "/y/versions", "/y/versions/v2"} {
@@ -153,16 +128,16 @@ func TestTemplateVisibilityProjectionPostgres(t *testing.T) {
 			t.Fatal("scope leaked", suffix)
 		}
 	}
-	t.Log("evidence six explicitly bound rows environment, two missing application bindings omitted, no share or scope on other routes")
+	t.Log("模板列表标记可见范围，详情和导出不附加列表字段")
 }
 
 func TestTemplateVisibilityBoundedPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	viewer := visibilityViewer(t, h, "reader-page", h.EnvID)
-	fixture(t, h.EnvDB(), `INSERT INTO deploy_templates(family,id,payload)
- SELECT 'dp_appmodel_t','t'||n,jsonb_build_object('appId',$1::text,'version','v2','createdBy','writer','deployNum',n)
- || CASE n%3 WHEN 0 THEN '{}'::jsonb WHEN 1 THEN '{"share":"Y"}'::jsonb ELSE '{"share":"N"}'::jsonb END
- FROM generate_series(1,207)n ORDER BY n`, h.EnvServer().LegacyAppID())
+	fixture(t, h.EnvDB(), `WITH t AS (
+INSERT INTO deploy_templates(id,app_id) SELECT 't'||n,$1 FROM generate_series(1,207)n ORDER BY n RETURNING id)
+ INSERT INTO deploy_template_versions(template_id,name,version,steps,created_by,updated_by)
+ SELECT id,id,'v2','[]','writer','writer' FROM t`, h.EnvServer().LegacyAppID())
 	var result struct {
 		Items []struct {
 			ID, VisibilityScope string
@@ -173,11 +148,10 @@ func TestTemplateVisibilityBoundedPostgres(t *testing.T) {
 		t.Fatal("page")
 	}
 	for i, r := range result.Items {
-		if r.VisibilityScope != "environment" || r.ID != fmt.Sprintf("t%d", 207-i) || r.DeployCount != 207-i {
+		if r.VisibilityScope != "environment" || r.ID != fmt.Sprintf("t%d", 207-i) || r.DeployCount != 0 {
 			t.Fatal("wrong scope, ordering or usage", i)
 		}
 	}
-	t.Log("evidence 200 rows, mixed legacy flags, exact original order and deployment counts, no editor candidates")
 }
 
 func TestTemplateVisibilityContractPostgres(t *testing.T) {

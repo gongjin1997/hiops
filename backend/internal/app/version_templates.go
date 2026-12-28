@@ -169,13 +169,19 @@ func (s *Server) syncVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, en
 		return nil
 	}
 	return root.withEnvTablesTx(ctx, tx, envID, true, func() error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO deploy_templates(family,id,payload)
-   SELECT 'dp_appmodel_t',item.id,item.doc || jsonb_build_object(
-     'appId',$5::text,'version',coalesce(item.doc->>'version',item.fallback),
-     'readOnly',true,'sourceVersionId',item.source,'createdBy',$6::text,'updatedAt',now())
-   FROM unnest($1::text[],$2::jsonb[],$3::text[],$4::text[]) WITH ORDINALITY AS item(id,doc,source,fallback,pos)
-   WHERE NOT EXISTS (SELECT FROM deploy_template_versions v WHERE v.id=item.id)
-   ORDER BY item.pos ON CONFLICT (family,id) DO NOTHING`, pq.Array(ids), pq.Array(docs), pq.Array(sources), pq.Array(fallback), appID, actorID)
+		_, err := tx.ExecContext(ctx, `WITH incoming AS (
+    SELECT DISTINCT ON (id) id,doc,source,fallback,pos
+      FROM unnest($1::text[],$2::jsonb[],$3::text[],$4::text[]) WITH ORDINALITY AS item(id,doc,source,fallback,pos)
+     ORDER BY id,pos
+), added AS (
+    INSERT INTO deploy_templates(id,app_id,source_version_id)
+    SELECT id,$5,source FROM incoming ORDER BY pos
+    ON CONFLICT (id) DO NOTHING RETURNING id
+)
+INSERT INTO deploy_template_versions(template_id,version,name,description,parameters,steps,created_by,updated_by)
+SELECT id,coalesce(nullif(doc->>'version',''),fallback),doc->>'name',coalesce(doc->>'description',''),
+       coalesce(nullif(doc->'parameters','null'::jsonb),'[]'::jsonb),doc->'steps',$6,$6
+  FROM incoming JOIN added USING(id)`, pq.Array(ids), pq.Array(docs), pq.Array(sources), pq.Array(fallback), appID, actorID)
 		return err
 	})
 }

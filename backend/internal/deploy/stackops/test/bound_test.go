@@ -60,9 +60,11 @@ func setup(t *testing.T) *fixture {
 	f := &fixture{db: testkit.Environment(t), mux: http.NewServeMux(), actor: "operator"}
 	testkit.AddUser(t, f.db, "operator", "main", perm.LevelOperate)
 	testkit.AddUser(t, f.db, "reader", "main", perm.LevelRead)
+	if err := testkit.SeedTemplate(t.Context(), f.db, "app-demo", "tpl-demo", []byte(`{"appId":"app-demo","version":"v1","name":"demo","parameters":[{"key":"nodes","type":"host","label":"nodes"}],"steps":[{"key":"install","type":"script","config":{"hosts":"${nodes}","scriptId":"script-demo"}},{"key":"side","type":"script","config":{"hosts":["aux"],"scriptId":"script-demo"}}]}`)); err != nil {
+		t.Fatal(err)
+	}
 	seed(t, f.db, `
     UPDATE env_environments SET name='Main',environment_class='development';
-    INSERT INTO deploy_templates(id,family,payload) VALUES ('tpl-demo','dp_appmodel_t','{"appId":"app-demo","version":"v1","name":"demo","parameters":[{"key":"nodes","type":"host","label":"nodes"}],"steps":[{"key":"install","type":"script","config":{"hosts":"${nodes}","scriptId":"script-demo"}},{"key":"side","type":"script","config":{"hosts":["aux"],"scriptId":"script-demo"}}]}');
     INSERT INTO node_agents(id,environment_id,name,address,token_hash)
         SELECT 'node-'||i,'main','host-'||i,'192.0.2.'||i,'fixture' FROM generate_series(1,3)i;
     INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)

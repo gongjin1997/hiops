@@ -406,7 +406,7 @@ func TestPlatformAPICanonicalRoutesRejectUnsafeInput(t *testing.T) {
 		tpl["steps"].([]any)[0].(apiMap)["policy"] = policy
 		invokeAPI(t, mux, "POST", "deploy/templates", tpl, 422)
 	}
-	if len(f.docs) != 0 || f.run.ID != "" || f.sends.Load() != 0 {
+	if len(f.templates) != 0 || len(f.docs) != 0 || f.run.ID != "" || f.sends.Load() != 0 {
 		t.Fatal("rejection persisted")
 	}
 	var direct execution.CreateRunRequest
@@ -524,10 +524,8 @@ func TestPlatformAPIReferencesAndLegacySeparation(t *testing.T) {
 	tpl["parameters"] = params
 	id := saveAPI(t, mux, tpl)
 	// The call uses the same config path on disk and in the editor.
-	var stored struct {
-		Steps []apiMap `json:"steps"`
-	}
-	if json.Unmarshal(f.docs[id], &stored) != nil || len(stored.Steps) != 1 || stored.Steps[0]["apiUrl"] != nil || stored.Steps[0]["config"] == nil || stored.Steps[0]["platformCallV1"] != nil {
+	var stored []apiMap
+	if json.Unmarshal(f.templates[id][0].steps, &stored) != nil || len(stored) != 1 || stored[0]["apiUrl"] != nil || stored[0]["config"] == nil || stored[0]["platformCallV1"] != nil {
 		t.Fatal("unsafe storage projection")
 	}
 	for _, v := range []string{"", "../outside", "a/b", "a?other=1", "a\r\nb", "${nested}"} {
@@ -553,14 +551,18 @@ func TestPlatformAPIReferencesAndLegacySeparation(t *testing.T) {
 	}
 	params[0].(apiMap)["sensitive"] = true
 	invokeAPI(t, mux, "POST", "deploy/templates", tpl, 422)
-	f.docs["old"] = []byte(`{"name":"old","appId":"test-app","steps":[{"type":"sendAPI","name":"invalid","key":"invoke","config":{"platformCallV1":{"apiUrl":"` + apiBase + `","body":"` + testMarker + `"}}}]}`)
+	broken := f.templates[id][0]
+	broken.steps = []byte(`[{"type":"sendAPI","name":"invalid","key":"invoke","config":{"platformCallV1":{"apiUrl":"` + apiBase + `","body":"` + testMarker + `"}}}]`)
+	f.templates["old"] = []apiTemplateRow{broken}
 	raw := invokeAPI(t, mux, "GET", "deploy/templates/old", nil, 200)
 	if bytes.Contains(raw, []byte(testMarker)) || bytes.Contains(raw, []byte(apiBase)) {
 		t.Fatal("legacy values exposed")
 	}
 	invokeAPI(t, mux, "POST", "deploy/stacks", apiMap{"templateId": "old"}, 422)
-	f.docs["other"] = bytes.Replace(f.docs[id], []byte(`"appId":"test-app"`), []byte(`"appId":"foreign"`), 1)
-	invokeAPI(t, mux, "POST", "deploy/stacks", apiMap{"templateId": "other", "parameters": apiMap{"path": "ready", "flag": true}}, 422)
+	other := f.templates[id][0]
+	other.app = "foreign"
+	f.templates["other"] = []apiTemplateRow{other}
+	invokeAPI(t, mux, "POST", "deploy/stacks", apiMap{"templateId": "other", "parameters": apiMap{"path": "ready", "flag": true}}, 404)
 	if f.sends.Load() != 1 {
 		t.Fatal("legacy or foreign document invoked")
 	}

@@ -6,10 +6,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"maps"
 	"math"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,8 +24,7 @@ import (
 	"hiops/internal/store"
 )
 
-// Keep unknown legacy fields and exact JSON numbers when editing a sibling.
-// Only the normalized TemplateRecord is a public representation.
+// 运行组与堆栈的成员引用按环境及应用核对。
 type templateDoc map[string]any
 
 func parseDoc(raw []byte) (templateDoc, error) {
@@ -56,10 +53,6 @@ func (d templateDoc) matches(want string, keys ...string) bool {
 		}
 	}
 	return true
-}
-
-func (d templateDoc) product() bool {
-	return d["readOnly"] == true || d.text("sourceVersionId") != ""
 }
 
 type templateScope struct{ env, app string }
@@ -94,264 +87,68 @@ func versionFailure(w http.ResponseWriter, err error) {
 	}
 }
 
-type templateSnapshot struct {
-	TemplateRecord
-	doc templateDoc
-}
-type templateHistory struct {
-	parent    templateDoc
-	current   string
-	versions  map[string]templateSnapshot
-	order     []string
-	archived  map[string]any
-	original  map[string]templateDoc
-	hasBridge bool
+type templateKey struct{ id, version, revision string }
+
+// 只解码命中的修订。归属、只读状态和修订号均来自库内字段。
+func scanTemplate(row interface{ Scan(...any) error }) (TemplateRecord, error) {
+	var t TemplateRecord
+	var params, steps []byte
+	var updated time.Time
+	if err := row.Scan(&t.ID, &t.storedApp, &t.SourceVersionID, &t.Version, &t.Revision, &t.Name,
+		&t.Description, &params, &steps, &t.CreatedBy, &t.updatedBy, &updated); err != nil {
+		return TemplateRecord{}, err
+	}
+	if json.Unmarshal(params, &t.Parameters) != nil || json.Unmarshal(steps, &t.Steps) != nil {
+		return TemplateRecord{}, errHistory
+	}
+	t.UpdatedAt = updated.UTC().Format(time.RFC3339Nano)
+	t.ReadOnly = t.SourceVersionID != ""
+	readStoredSteps(t.Steps)
+	return t, nil
 }
 
-// Include version identity even when cloning identical contents. The legacy
-// bridge omits deployNum and sometimes adds share. Neither is editable content.
-func (s templateScope) snapshot(id string, d, parent templateDoc) (templateSnapshot, error) {
-	if d == nil || !s.owns(d) || !d.matches(id, "amId", "templateId", "id") {
-		return templateSnapshot{}, errScope
-	}
-	for _, doc := range []templateDoc{d, parent} {
-		if v, ok := doc["readOnly"]; ok && v != true && v != false {
-			return templateSnapshot{}, errHistory
-		}
-		if _, ok := doc["sourceVersionId"].(string); !ok && doc["sourceVersionId"] != nil {
-			return templateSnapshot{}, errHistory
-		}
-	}
-	raw, err := json.Marshal(d)
-	if err != nil {
-		return templateSnapshot{}, err
-	}
-	tpl := decodeTemplatePayload(id, raw)
-	if tpl.Name == "" {
-		tpl.Name = parent.text("amName", "name")
-	}
-	if tpl.Version == "" {
-		tpl.Version = "v1"
-	}
-	if !d.matches(tpl.Version, "version", "amVersion") {
-		return templateSnapshot{}, errHistory
-	}
-	if tpl.CreatedBy == "" {
-		tpl.CreatedBy = d.text("createBy")
-	}
-	if tpl.UpdatedAt == "" {
-		tpl.UpdatedAt = d.text("lasteUpadteDate", "lastUpdateDate", "createDate")
-	}
-	if tpl.SourceVersionID == "" {
-		tpl.SourceVersionID = parent.text("sourceVersionId")
-	}
-	tpl.ReadOnly = tpl.ReadOnly || tpl.SourceVersionID != "" || d.product() || parent.product()
-	identity, err := json.Marshal([]any{s.env, s.app, id, tpl.Version, tpl.Name, tpl.Description, tpl.ReadOnly, tpl.SourceVersionID,
-		d["appId"], d["amType"], d["steps"], d["parameters"]})
-	if err != nil {
-		return templateSnapshot{}, err
-	}
-	tpl.Revision = store.TokenDigest(string(identity))
-	return templateSnapshot{tpl, d}, nil
-}
-
-// The two reads share a PostgreSQL statement snapshot. The current bridge
-// wins for default reads, including pre-existing V1-only edits. A table-only
-// model must identify its latest version, never silently pick an arbitrary row.
-func (s templateScope) history(ctx context.Context, q templateReader, id string, lock bool) (*templateHistory, error) {
-	suffix := ""
-	if lock {
-		suffix = " FOR UPDATE"
-	}
-	var parent, bridge []byte
-	err := q.QueryRowContext(ctx, `SELECT (SELECT payload FROM deploy_template_versions WHERE id=$1`+suffix+`),
- (SELECT payload FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`+suffix+`)`, id).Scan(&parent, &bridge)
-	if err != nil {
-		return nil, err
-	}
-	return s.readHistory(id, parent, bridge)
-}
-
-func (s templateScope) readHistory(id string, parent, bridge []byte) (*templateHistory, error) {
-	h := &templateHistory{parent: templateDoc{}, versions: map[string]templateSnapshot{}, archived: map[string]any{}}
-	if len(parent) > 0 {
-		h.original = map[string]templateDoc{}
-		p, err := parseDoc(parent)
-		if err != nil {
-			return nil, err
-		}
-		if !s.owns(p) || !p.matches(id, "id", "templateId", "amId") {
-			return nil, errScope
-		}
-		h.parent = p
-		if saved, ok := p["v1Revisions"]; ok {
-			h.archived, ok = saved.(map[string]any)
-			if !ok {
-				return nil, errHistory
-			}
-		}
-		versions, ok := p["versions"].([]any)
-		if !ok {
-			return nil, errHistory
-		}
-		for _, v := range versions {
-			doc, ok := v.(map[string]any)
-			if !ok || templateDoc(doc).text("amVersion", "version") == "" {
-				return nil, errHistory
-			}
-			snap, err := s.snapshot(id, doc, p)
-			if err != nil {
-				return nil, err
-			}
-			if _, duplicate := h.versions[snap.Version]; duplicate {
-				return nil, errHistory
-			}
-			h.original[snap.Version] = doc
-			h.versions[snap.Version] = snap
-			h.order = append(h.order, snap.Version)
-		}
-		h.current = p.text("latestVersion")
-		if h.current == "" && len(h.order) == 1 {
-			h.current = h.order[0]
-		}
-	}
-	if len(bridge) > 0 {
-		h.hasBridge = true
-		d, err := parseDoc(bridge)
-		if err != nil {
-			return nil, err
-		}
-		version := d.text("version", "amVersion")
-		if version == "" {
-			version = "v1"
-		}
-		prev, found := h.versions[version]
-		if found {
-			// Keep the old counter on the history row even if its bridge has no counter.
-			if n, ok := prev.doc["deployNum"]; ok {
-				d["deployNum"] = n
-			}
-			if prev.ReadOnly {
-				d["readOnly"] = true
-				d["sourceVersionId"] = prev.SourceVersionID
-			}
+func (s templateScope) load(ctx context.Context, q templateReader, k templateKey, lock bool) (TemplateRecord, error) {
+	query := listpage.TemplateSelect + " AND t.id=$2"
+	args := []any{s.app, k.id}
+	switch {
+	case k.revision != "":
+		query += " AND v.revision=$3"
+		args = append(args, k.revision)
+		if k.version == "" {
+			query += " AND v.version=(SELECT version FROM deploy_template_versions WHERE template_id=t.id AND is_current)"
 		} else {
-			h.order = append(h.order, version)
+			query += " AND v.version=$4"
+			args = append(args, k.version)
 		}
-		snap, err := s.snapshot(id, d, h.parent)
-		if err != nil {
-			return nil, err
-		}
-		if found {
-			if snap.Revision != prev.Revision {
-				h.archived[prev.Revision] = prev.doc
-				delete(h.original, version)
-			} else {
-				// A legacy bridge may omit version-specific extension fields.
-				merged := maps.Clone(prev.doc)
-				maps.Copy(merged, d)
-				snap.doc = merged
-			}
-		}
-		h.versions[version] = snap
-		h.current = version
+	case k.version != "":
+		query += " AND v.version=$3 AND v.archived_at IS NULL"
+		args = append(args, k.version)
+	default:
+		query += " AND v.is_current"
 	}
-	if len(parent) == 0 && len(bridge) == 0 {
-		return nil, sql.ErrNoRows
+	if lock {
+		query += " FOR UPDATE OF v"
 	}
-	if _, ok := h.versions[h.current]; !ok {
-		return nil, errHistory
-	}
-	return h, nil
+	return scanTemplate(q.QueryRowContext(ctx, query, args...))
 }
 
-// Use the ordinary template reader for ownership, current-bridge precedence
-// and historical versions. Only the reduced headers from the reference query
-// carry this computed boolean. Archived revisions are not selectable versions.
-func visibleScriptVersions(env, app, id string, parent, bridge []byte) []listpage.ScriptTemplateReference {
-	if strings.TrimSpace(id) == "" {
-		return nil
-	}
-	h, err := (templateScope{env, app}).readHistory(id, parent, bridge)
-	if err != nil {
-		return nil
-	}
-	slices.Sort(h.order)
-	out := make([]listpage.ScriptTemplateReference, 0, len(h.order))
-	for _, v := range h.order {
-		snap := h.versions[v]
-		if !validVersion(v) {
-			continue
-		}
-		item := listpage.ScriptTemplateReference{TemplateID: id, TemplateName: snap.Name, TemplateVersion: v}
-		if snap.doc["directScriptStep"] == true {
-			item.Kinds = []string{"step"}
-		}
-		out = append(out, item)
-	}
-	return out
-}
-
-func (h *templateHistory) selectVersion(v string) (templateSnapshot, error) {
-	if v == "" {
-		v = h.current
-	}
-	if x, ok := h.versions[v]; ok {
-		return x, nil
-	}
-	return templateSnapshot{}, sql.ErrNoRows
-}
-
-func (s templateScope) requested(r *http.Request, h *templateHistory) (templateSnapshot, error) {
+func (s templateScope) requested(r *http.Request, q templateReader, lock bool) (TemplateRecord, error) {
 	query := r.URL.Query()
-	v := r.PathValue("version")
+	k := templateKey{id: r.PathValue("id"), version: r.PathValue("version")}
 	if query.Has("version") {
-		if len(query["version"]) != 1 || query.Get("version") == "" || v != "" && v != query.Get("version") {
-			return templateSnapshot{}, sql.ErrNoRows
+		v := query.Get("version")
+		if len(query["version"]) != 1 || v == "" || k.version != "" && k.version != v {
+			return TemplateRecord{}, sql.ErrNoRows
 		}
-		v = query.Get("version")
+		k.version = v
 	}
-	x, err := h.selectVersion(v)
-	if !query.Has("revision") || (err != nil && v == "") {
-		return x, err
+	if query.Has("revision") {
+		k.revision = query.Get("revision")
+		if len(query["revision"]) != 1 || k.revision == "" {
+			return TemplateRecord{}, sql.ErrNoRows
+		}
 	}
-	rev := query.Get("revision")
-	if len(query["revision"]) != 1 || rev == "" {
-		return templateSnapshot{}, sql.ErrNoRows
-	}
-	if err == nil && x.Revision == rev {
-		return x, nil
-	}
-	// A deleted version is archived, so stacks created from it still open.
-	if v == "" {
-		v = x.Version
-	}
-	doc, ok := h.archived[rev].(map[string]any)
-	if !ok {
-		return templateSnapshot{}, sql.ErrNoRows
-	}
-	old, err := s.snapshot(r.PathValue("id"), doc, h.parent)
-	if err != nil {
-		return templateSnapshot{}, err
-	}
-	if old.Version != v || old.Revision != rev {
-		return templateSnapshot{}, sql.ErrNoRows
-	}
-	return old, nil
-}
-
-// pinned finds the revision a stack was created from: the version as saved
-// now, or the copy archived when that version was overwritten or deleted.
-func (s templateScope) pinned(h *templateHistory, id, version, revision string) (templateSnapshot, bool) {
-	if x, err := h.selectVersion(version); err == nil && x.Revision == revision {
-		return x, true
-	}
-	doc, ok := h.archived[revision].(map[string]any)
-	if !ok {
-		return templateSnapshot{}, false
-	}
-	x, err := s.snapshot(id, doc, h.parent)
-	return x, err == nil && x.Version == version && x.Revision == revision
+	return s.load(r.Context(), q, k, lock)
 }
 
 func (s *Service) readTemplate(w http.ResponseWriter, r *http.Request) (TemplateRecord, bool) {
@@ -365,17 +162,12 @@ func (s *Service) readTemplate(w http.ResponseWriter, r *http.Request) (Template
 		return TemplateRecord{}, false
 	}
 	scope := templateScope{env, app}
-	h, err := scope.history(r.Context(), db, r.PathValue("id"), false)
+	snap, err := scope.requested(r, db, false)
 	if err != nil {
 		versionFailure(w, err)
 		return TemplateRecord{}, false
 	}
-	snap, err := scope.requested(r, h)
-	if err != nil {
-		versionFailure(w, err)
-		return TemplateRecord{}, false
-	}
-	return snap.TemplateRecord, true
+	return snap, true
 }
 
 type groupReference struct {
@@ -397,8 +189,7 @@ type templateVersionRow struct {
 	SourceVersionID string           `json:"sourceVersionId,omitempty"`
 }
 
-// Count an explicitly bound V1 stack once per version. Old deployment jobs
-// already contributed to deployNum. Unversioned old stacks are not evidence.
+// 同一堆栈中的重复成员在每个版本下只计一次。
 func (s templateScope) versionUsage(ctx context.Context, tx *sql.Tx, id, current string) (map[string]int64, map[string][]groupReference, error) {
 	counts := map[string]int64{}
 	groups := map[string][]groupReference{}
@@ -445,18 +236,15 @@ func (s templateScope) versionUsage(ctx context.Context, tx *sql.Tx, id, current
 			if !s.owns(g) || !g.matches(groupID, "groupId", "id") {
 				continue
 			}
-			ref := groupReference{ID: groupID, Name: g.text("name", "groupName"), Version: g.text("groupVersion", "version")}
+			ref := groupReference{ID: groupID, Name: g.text("name"), Version: g.text("version")}
 			if ref.Name == "" {
-				ref.Name = d.text("name", "groupName")
+				ref.Name = d.text("name")
 			}
 			for _, m := range g.children("members") {
-				if m.text("templateId", "amId") != id || !s.owns(m) || !m.matches(id, "amId", "templateId") {
+				if m.text("templateId") != id || !s.owns(m) {
 					continue
 				}
-				v := m.text("templateVersion", "amVersion")
-				if !m.matches(v, "templateVersion", "amVersion") {
-					continue
-				}
+				v := m.text("templateVersion")
 				if v == "" {
 					v = current
 				}
@@ -481,27 +269,6 @@ func (d templateDoc) children(key string) []templateDoc {
 	}
 	return out
 }
-
-// Use the selected version's counter, never the parent total. Legacy
-// writers have used both JSON numbers and decimal strings.
-func (d templateDoc) deployNumText() string {
-	if num, ok := d["deployNum"].(json.Number); ok {
-		return num.String()
-	}
-	return d.text("deployNum")
-}
-
-func deploymentCount(n string, stacks int64) (int64, error) {
-	if n == "" {
-		n = "0"
-	}
-	prior, err := strconv.ParseInt(n, 10, 64)
-	if err != nil || prior < 0 || stacks < 0 || prior > math.MaxInt64-stacks {
-		return 0, errHistory
-	}
-	return prior + stacks, nil
-}
-
 func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
@@ -519,38 +286,53 @@ func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request)
 	}
 	defer tx.Rollback()
 	scope := templateScope{env, app}
-	h, err := scope.history(r.Context(), tx, id, false)
+	rows, err := tx.QueryContext(r.Context(), `SELECT v.version,v.revision,v.description,jsonb_array_length(v.steps),
+ v.updated_by,v.updated_at,v.is_current,coalesce(t.source_version_id,'')
+ FROM deploy_templates t JOIN deploy_template_versions v ON v.template_id=t.id
+ WHERE t.app_id=$1 AND t.id=$2 AND v.archived_at IS NULL ORDER BY v.updated_at,v.revision`, app, id)
 	if err != nil {
 		versionFailure(w, err)
 		return
 	}
-	counts, groups, err := scope.versionUsage(r.Context(), tx, id, h.current)
-	if err != nil {
-		versionFailure(w, err)
-		return
-	}
-	items := make([]templateVersionRow, 0, len(h.order))
-	for _, v := range h.order {
-		x := h.versions[v]
-		total, err := deploymentCount(x.doc.deployNumText(), counts[v])
-		if err != nil {
+	defer rows.Close()
+	var current, revision string
+	var items []templateVersionRow
+	for rows.Next() {
+		var x templateVersionRow
+		var updated time.Time
+		if err := rows.Scan(&x.Version, &x.Revision, &x.Description, &x.StepCount, &x.UpdatedBy, &updated, &x.Current, &x.SourceVersionID); err != nil {
 			versionFailure(w, err)
 			return
 		}
-		items = append(items, templateVersionRow{
-			Version: v, Revision: x.Revision, Description: x.Description, StepCount: len(x.Steps), DeployCount: total,
-			RunGroups: append([]groupReference{}, groups[v]...), UpdatedBy: x.doc.text("updatedBy", "lastUpdateBy", "lasteUpdateBy", "createdBy", "createBy"),
-			UpdatedAt: x.UpdatedAt, Current: v == h.current, ReadOnly: x.ReadOnly, SourceVersionID: x.SourceVersionID,
-		})
+		x.UpdatedAt = updated.UTC().Format(time.RFC3339Nano)
+		x.ReadOnly = x.SourceVersionID != ""
+		if x.Current {
+			current, revision = x.Version, x.Revision
+		}
+		items = append(items, x)
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"templateId": id, "currentVersion": h.current, "revision": h.versions[h.current].Revision, "items": items})
+	if err := rows.Err(); err != nil {
+		versionFailure(w, err)
+		return
+	}
+	if current == "" {
+		versionFailure(w, sql.ErrNoRows)
+		return
+	}
+	counts, groups, err := scope.versionUsage(r.Context(), tx, id, current)
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
+	for i := range items {
+		x := &items[i]
+		x.DeployCount = counts[x.Version]
+		x.RunGroups = append([]groupReference{}, groups[x.Version]...)
+	}
+	httpx.WriteJSON(w, 200, map[string]any{"templateId": id, "currentVersion": current, "revision": revision, "items": items})
 }
 
-// handleDeleteTemplateVersion removes one saved version. The current version
-// and versions from a product version stay; so does a version that a run group
-// version or a composite template still pins. Stacks keep their runs, and the
-// version is archived under its revision so their stack ops and the creation
-// revision still read it; it can no longer be selected or deployed.
+// 归档后释放版本号，已建堆栈仍能按修订读取。
 func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
@@ -568,29 +350,29 @@ func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Req
 		return
 	}
 	defer tx.Rollback()
-	h, err := scope.history(r.Context(), tx, id, true)
+	current, err := scope.load(r.Context(), tx, templateKey{id: id}, true)
 	if err != nil {
 		versionFailure(w, err)
 		return
 	}
-	x, found := h.versions[version]
-	if !found {
-		httpx.Fail(w, 404, "模板没有这个版本")
+	x, err := scope.load(r.Context(), tx, templateKey{id: id, version: version}, true)
+	if err != nil {
+		versionFailure(w, err)
 		return
 	}
 	if revision := strings.TrimSpace(r.URL.Query().Get("revision")); revision != "" && revision != x.Revision {
 		versionFailure(w, errRevision)
 		return
 	}
-	if x.ReadOnly || x.SourceVersionID != "" {
+	if x.ReadOnly {
 		versionFailure(w, errReadOnly)
 		return
 	}
-	if version == h.current {
+	if version == current.Version {
 		httpx.Fail(w, 409, "当前版本不能删除。请先以其他版本为基础另存为新版本")
 		return
 	}
-	_, groups, err := scope.versionUsage(r.Context(), tx, id, h.current)
+	_, groups, err := scope.versionUsage(r.Context(), tx, id, current.Version)
 	if err != nil {
 		versionFailure(w, err)
 		return
@@ -603,32 +385,8 @@ func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Req
 		httpx.Fail(w, 409, "该版本被运行组引用，不能删除："+strings.Join(names, "、"))
 		return
 	}
-	saved, ok := h.original[version]
-	list, isList := h.parent["versions"].([]any)
-	if !ok || !isList {
-		versionFailure(w, errHistory)
-		return
-	}
-	kept := make([]any, 0, len(list))
-	for _, v := range list {
-		if doc, isDoc := v.(map[string]any); !isDoc || templateDoc(doc).text("amVersion", "version") != version {
-			kept = append(kept, v)
-		}
-	}
-	archived := maps.Clone(saved)
-	if templateDoc(archived).text("amName", "name") == "" {
-		archived["amName"] = x.Name
-	}
-	h.archived[x.Revision] = archived
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	p := h.parent
-	p["versions"], p["v1Revisions"], p["lastUpdateBy"], p["lasteUpadteDate"] = kept, h.archived, actor.ID, now
-	raw, err := json.Marshal(p)
-	if err != nil {
-		versionFailure(w, err)
-		return
-	}
-	if _, err := (versionWriter{tx}).ExecContext(r.Context(), `UPDATE deploy_template_versions SET payload=$2 WHERE id=$1`, id, raw); err != nil {
+	if _, err := (versionWriter{tx}).ExecContext(r.Context(), `UPDATE deploy_template_versions SET archived_at=clock_timestamp()
+ WHERE template_id=$1 AND revision=$2 AND archived_at IS NULL AND NOT is_current`, id, x.Revision); err != nil {
 		versionFailure(w, err)
 		return
 	}
@@ -637,8 +395,7 @@ func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Req
 	}
 }
 
-// Authorization is re-evaluated after acquiring the same lock as the legacy
-// model service. Hold the actor, membership, environment and token until commit.
+// 取得部署写锁后重新确认操作者和环境权限。
 func (s templateScope) begin(w http.ResponseWriter, r *http.Request, db *sql.DB, actor httpx.Actor, permission string, confirm *string) *sql.Tx {
 	ctx := r.Context()
 	tx, err := (contract.Service{DB: db}).LockWrites(ctx)
@@ -763,12 +520,11 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 		return
 	}
 	scope := templateScope{env, app}
-	initial, err := scope.history(r.Context(), db, id, false)
+	current, err := scope.load(r.Context(), db, templateKey{id: id}, false)
 	if err != nil {
 		versionFailure(w, err)
 		return
 	}
-	current := initial.versions[initial.current]
 	if current.ReadOnly {
 		versionFailure(w, errReadOnly)
 		return
@@ -794,17 +550,16 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 		versionFailure(w, errRevision)
 		return
 	}
-	if _, used := initial.versions[edit.Version]; used && (branch || edit.Version != current.Version) {
+	if branch && edit.Version == current.Version {
 		httpx.Fail(w, 409, "该模板版本号已存在，请使用新版本号")
 		return
 	}
-	base, err := initial.selectVersion(edit.BaseVersion)
+	base := current
+	if edit.BaseVersion != "" && edit.BaseVersion != current.Version {
+		base, err = scope.load(r.Context(), db, templateKey{id: id, version: edit.BaseVersion}, false)
+	}
 	if err != nil {
 		versionFailure(w, err)
-		return
-	}
-	if base.storedApp != app && includesAPI([]TemplateRecord{base.TemplateRecord}) {
-		versionFailure(w, errScope)
 		return
 	}
 	if base.ReadOnly {
@@ -815,7 +570,7 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 		versionFailure(w, errRevision)
 		return
 	}
-	req := base.TemplateRecord
+	req := base
 	req.Version = edit.Version
 	if strings.TrimSpace(edit.Name) != "" {
 		req.Name = edit.Name
@@ -828,18 +583,12 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 		if edit.BaseVersion == base.Version && edit.ExpectedRevision == current.Revision && base.storedApp == app {
 			preserveHostCredentials(req.Steps, base.Steps)
 		}
-	} else if rawSteps, exists := base.doc["steps"]; exists && rawSteps != nil {
-		if _, ok := rawSteps.([]any); !ok {
-			httpx.FailField(w, "steps", "原模板的步骤必须为列表")
-			return
-		}
+	}
+	if edit.Parameters != nil {
+		req.Parameters = edit.Parameters
 	}
 	var fields []httpx.FieldError
-	if edit.Parameters != nil {
-		req.Parameters, fields = contract.ValidateAndNormalizeTemplateParams(edit.Parameters)
-	} else {
-		req.Parameters, fields = storedParams(base.doc)
-	}
+	req.Parameters, fields = contract.ValidateAndNormalizeTemplateParams(req.Parameters)
 	if len(fields) > 0 {
 		httpx.FailFields(w, fields)
 		return
@@ -852,34 +601,47 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 		return
 	}
 	defer tx.Rollback()
-	h, err := scope.history(r.Context(), tx, id, true)
+	locked, err := scope.load(r.Context(), tx, templateKey{id: id}, true)
 	if err != nil {
 		versionFailure(w, err)
 		return
 	}
-	locked, source := h.versions[h.current], h.versions[base.Version]
-	if locked.ReadOnly || source.ReadOnly {
-		versionFailure(w, errReadOnly)
-		return
-	}
-	if locked.Revision != current.Revision || source.Revision != base.Revision {
+	if locked.Revision != current.Revision || locked.ReadOnly {
 		versionFailure(w, errRevision)
 		return
 	}
-	if _, used := h.versions[req.Version]; used && (branch || req.Version != h.current) {
-		versionFailure(w, errRevision)
-		return
+	source := locked
+	if base.Version != current.Version {
+		source, err = scope.load(r.Context(), tx, templateKey{id: id, version: base.Version}, true)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			versionFailure(w, err)
+			return
+		}
+		if source.Revision != base.Revision {
+			versionFailure(w, errRevision)
+			return
+		}
+	}
+	if req.Version != current.Version {
+		var used bool
+		if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT FROM deploy_template_versions WHERE template_id=$1 AND version=$2 AND archived_at IS NULL)`, id, req.Version).Scan(&used); err != nil {
+			versionFailure(w, err)
+			return
+		}
+		if used {
+			httpx.Fail(w, 409, "该模板版本号已存在，请使用新版本号")
+			return
+		}
 	}
 	status, action := 200, "deploy.template.update"
 	if branch {
 		status, action = 201, "deploy.template.version.create"
 	}
-	s.writer(scope, db).persist(w, r, tx, actor, h, source, req, action, status)
+	s.writer(scope, db).persist(w, r, tx, actor, source, req, action, status)
 }
 
-// Create, import and independent save-as seed the same pair of documents.
-// For a copy, check the selected source again inside the model lock.
-func (s templateWriter) create(w http.ResponseWriter, r *http.Request, actor httpx.Actor, req TemplateRecord, action string, source *templateSnapshot) {
+// 新建、导入和另存均创建本地模板，另存时在锁内重查原修订。
+func (s templateWriter) create(w http.ResponseWriter, r *http.Request, actor httpx.Actor, req TemplateRecord, action string, source *TemplateRecord) {
 	if !validVersion(req.Version) {
 		httpx.FailField(w, "version", "版本号须为 1 至 64 个有效字符")
 		return
@@ -889,162 +651,76 @@ func (s templateWriter) create(w http.ResponseWriter, r *http.Request, actor htt
 		return
 	}
 	defer tx.Rollback()
-	var base templateSnapshot
+	var base TemplateRecord
 	if source != nil {
-		if source.storedApp != s.app && includesAPI([]TemplateRecord{source.TemplateRecord}) {
-			versionFailure(w, errScope)
-			return
-		}
-		h, err := s.history(r.Context(), tx, source.ID, true)
-		if err != nil {
-			versionFailure(w, err)
-			return
-		}
-		selected, err := s.requested(r, h)
+		selected, err := s.requested(r, tx, true)
 		if err != nil || selected.Revision != source.Revision {
 			versionFailure(w, errRevision)
 			return
 		}
 		base = selected
 	}
-	h := &templateHistory{parent: templateDoc{}, versions: map[string]templateSnapshot{}, archived: map[string]any{}}
-	s.persist(w, r, tx, actor, h, base, req, action, 201)
+	s.persist(w, r, tx, actor, base, req, action, 201)
 }
 
-func (s templateWriter) persist(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor, h *templateHistory, base templateSnapshot, req TemplateRecord, action string, status int) {
+func (s templateWriter) persist(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor, base, req TemplateRecord, action string, status int) {
 	if !s.checkSQLFiles(w, r, tx, actor, base, req) || !s.checkRepositoryWrites(w, r, tx, actor, base, req) {
 		return
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	req.UpdatedAt = now
 	if !s.storeHostPasswords(w, r, tx, base, req) {
 		return
 	}
-	doc, err := parseDoc(encodeTemplatePayload(s.app, req))
+	params, err := json.Marshal(req.Parameters)
 	if err != nil {
 		versionFailure(w, err)
 		return
 	}
-	doc["amId"], doc["updatedBy"], doc["lastUpdateBy"], doc["lasteUpadteDate"] = req.ID, actor.ID, actor.ID, now
-	doc["createBy"], doc["createDate"], doc["deployNum"] = actor.ID, now, 0
-	if base.ID == req.ID {
-		// Preserve metadata the V1 editor doesn't own. Never copy another
-		// version's count or a stale alias over a newly encoded field.
-		inherited := maps.Clone(base.doc)
-		if req.Version == base.Version {
-			if n, ok := inherited["deployNum"]; ok {
-				doc["deployNum"] = n
-			}
-			for _, key := range []string{"createBy", "createDate"} {
-				if v, ok := inherited[key]; ok {
-					doc[key] = v
-				}
-			}
-		}
-		maps.Copy(inherited, doc)
-		doc = inherited
-	}
-	p := h.parent
-	if len(p) == 0 {
-		p["appId"], p["amId"], p["createBy"], p["createDate"], p["deployNum"] = s.app, req.ID, actor.ID, now, 0
-		for _, key := range []string{"share", "amType", "appName"} {
-			if v, ok := doc[key]; ok {
-				p[key] = v
-			}
-		}
-	}
-	// Pin a name inherited from an old parent before renaming that parent.
-	if p.text("amName", "name") != req.Name {
-		for v, item := range h.versions {
-			if item.doc.text("amName", "name") == "" {
-				item.doc = maps.Clone(item.doc)
-				item.doc["amName"] = item.Name
-				h.versions[v] = item
-				delete(h.original, v)
-			}
-		}
-		for _, val := range h.archived {
-			if item, ok := val.(map[string]any); ok && templateDoc(item).text("amName", "name") == "" {
-				item["amName"] = p.text("amName", "name")
-			}
-		}
-	}
-	p["amName"], p["latestVersion"], p["lastUpdateBy"], p["lasteUpadteDate"] = req.Name, req.Version, actor.ID, now
-	p["v1Managed"] = true
-	snap, err := s.snapshot(req.ID, doc, p)
+	steps, err := json.Marshal(storedSteps(req.Steps))
 	if err != nil {
 		versionFailure(w, err)
 		return
-	}
-	if old, ok := h.versions[req.Version]; ok {
-		if old.Revision != snap.Revision {
-			h.archived[old.Revision] = old.doc
-		}
-	} else {
-		h.order = append(h.order, req.Version)
-	}
-	h.versions[req.Version] = snap
-	versions := make([]templateDoc, 0, len(h.order))
-	for _, v := range h.order {
-		if existing, ok := h.original[v]; ok && v != req.Version {
-			versions = append(versions, existing)
-			continue
-		}
-		entry := h.versions[v].doc
-		if entry.text("amVersion") == "" {
-			entry = maps.Clone(entry)
-			entry["amVersion"] = v
-		}
-		versions = append(versions, entry)
-	}
-	p["versions"] = versions
-	if len(h.archived) > 0 {
-		p["v1Revisions"] = h.archived
-	}
-	rawParent, err := json.Marshal(p)
-	if err != nil {
-		versionFailure(w, err)
-		return
-	}
-	rawDoc, err := json.Marshal(doc)
-	if err != nil {
-		versionFailure(w, err)
-		return
-	}
-	parentSQL := `INSERT INTO deploy_template_versions(id,payload) VALUES($1,$2)`
-	bridgeSQL := `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2)`
-	if h.original != nil {
-		parentSQL = `UPDATE deploy_template_versions SET payload=$2 WHERE id=$1`
-	}
-	if h.hasBridge {
-		bridgeSQL = `UPDATE deploy_templates SET payload=$2 WHERE family='dp_appmodel_t' AND id=$1`
 	}
 	writer := versionWriter{tx}
-	if _, err = writer.ExecContext(r.Context(), parentSQL, req.ID, rawParent); err == nil {
-		_, err = writer.ExecContext(r.Context(), bridgeSQL, req.ID, rawDoc)
+	ctx := r.Context()
+	creator := actor.ID
+	if base.ID == req.ID {
+		// 同版本保存只归档上一修订。另存新版本时原版本仍可用。
+		if base.Version == req.Version {
+			creator = base.CreatedBy
+		}
+		_, err = writer.ExecContext(ctx, `UPDATE deploy_template_versions SET is_current=false,
+ archived_at=CASE WHEN version=$2 THEN clock_timestamp() END
+ WHERE template_id=$1 AND is_current`, req.ID, req.Version)
+	} else {
+		_, err = writer.ExecContext(ctx, `INSERT INTO deploy_templates(id,app_id) VALUES($1,$2)`, req.ID, s.app)
 	}
 	if err != nil {
 		versionFailure(w, err)
 		return
 	}
-	// JSONB normalizes numeric spellings. Return the digest of what a
-	// subsequent read actually sees, never a pre-normalization draft.
-	saved, err := s.history(r.Context(), tx, req.ID, false)
+	_, err = writer.ExecContext(ctx, `INSERT INTO deploy_template_versions
+ (template_id,version,name,description,parameters,steps,created_by,updated_by)
+ VALUES ($1,$2,$3,$4,coalesce(nullif($5::jsonb,'null'::jsonb),'[]'::jsonb),$6,$7,$8)`,
+		req.ID, req.Version, req.Name, req.Description, params, steps, creator, actor.ID)
 	if err != nil {
 		versionFailure(w, err)
 		return
 	}
-	if saved.current != req.Version || saved.original[req.Version] == nil || saved.parent.text("latestVersion") != req.Version {
+	snap, err := s.load(ctx, tx, templateKey{id: req.ID}, false)
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
+	if snap.Version != req.Version {
 		versionFailure(w, errRevision)
 		return
 	}
-	snap = saved.versions[req.Version]
 	detail := map[string]any{"name": req.Name, "version": req.Version, "revision": snap.Revision}
 	if base.ID != "" {
 		detail["sourceId"], detail["baseVersion"] = base.ID, base.Version
 	}
 	if s.commit(w, r, tx, actor, action, req.ID, detail) {
-		httpx.WriteJSON(w, status, snap.TemplateRecord)
+		httpx.WriteJSON(w, status, snap)
 	}
 }
 
@@ -1053,21 +729,17 @@ func (s templateWriter) persist(w http.ResponseWriter, r *http.Request, tx *sql.
 // host parameter used by a registered script identifies a member group.
 func StackOpsMemberSteps(ctx context.Context, tx *sql.Tx, env, app, id, version, revision string) (string, map[string][2]string, error) {
 	scope := templateScope{env, app}
-	h, err := scope.history(ctx, tx, id, false)
+	if revision == "" || version == "" {
+		return "", nil, nil
+	}
+	x, err := scope.load(ctx, tx, templateKey{id, version, revision}, false)
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, errScope) || errors.Is(err, errHistory) {
 		return "", nil, nil
 	}
 	if err != nil {
 		return "", nil, err
 	}
-	if revision == "" || version == "" {
-		return "", nil, nil
-	}
-	x, ok := scope.pinned(h, id, version, revision)
-	if !ok {
-		return "", nil, nil
-	}
-	if x.storedApp != app || x.ReadOnly || x.SourceVersionID != "" {
+	if x.ReadOnly {
 		return "", nil, nil
 	}
 	host := ""
@@ -1111,21 +783,17 @@ func StackOpsMemberSteps(ctx context.Context, tx *sql.Tx, env, app, id, version,
 // recorded in deploy_stacks.payload->'parameters'.
 func StackOpsSharedParams(ctx context.Context, tx *sql.Tx, env, app, stackID, id, version, revision string) (map[string]string, error) {
 	scope := templateScope{env, app}
-	h, err := scope.history(ctx, tx, id, false)
+	if revision == "" || version == "" {
+		return nil, nil
+	}
+	x, err := scope.load(ctx, tx, templateKey{id, version, revision}, false)
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, errScope) || errors.Is(err, errHistory) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if revision == "" || version == "" {
-		return nil, nil
-	}
-	x, ok := scope.pinned(h, id, version, revision)
-	if !ok {
-		return nil, nil
-	}
-	if x.storedApp != app || x.ReadOnly || x.SourceVersionID != "" {
+	if x.ReadOnly {
 		return nil, nil
 	}
 	allowed := map[string]bool{}

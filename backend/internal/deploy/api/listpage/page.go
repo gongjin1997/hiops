@@ -90,56 +90,37 @@ func (p *Window) Complete(n int) bool {
 	return p == nil || int64(n) == min(int64(p.meta.PageSize), max(0, p.meta.Total-p.offset))
 }
 
-const templatesFrom = `
- FROM (SELECT id,payload,seq FROM deploy_templates WHERE family='dp_appmodel_t') t
- FULL JOIN deploy_template_versions v USING(id)
- WHERE coalesce(t.payload->>'appId','') IN ('',$1) AND coalesce(v.payload->>'appId','') IN ('',$1)`
-const templateBodies = `SELECT coalesce(t.id,v.id),v.payload-'v1Revisions',t.payload` + templatesFrom
-const templateOrder = ` ORDER BY t.seq DESC NULLS LAST,v.seq DESC`
-const stableOrder = templateOrder + `,coalesce(t.id,v.id) COLLATE "C"`
+// 列表和详情读取同一份修订，筛选页码时只读名称和版本号。
+const TemplateSelect = `SELECT t.id,t.app_id,coalesce(t.source_version_id,''),v.version,v.revision,
+ v.name,v.description,v.parameters,v.steps,v.created_by,v.updated_by,v.updated_at
+ FROM deploy_templates t JOIN deploy_template_versions v ON v.template_id=t.id
+ WHERE t.app_id=$1`
 
-// Keep scope aliases, identity, current-version selection and searchable
-// fields. Leave step definitions and parameter bodies in PostgreSQL until
-// after the page is selected. Invalid history stays invalid for readHistory.
-const omitted = `ARRAY['steps','parameters','description','descInfo','v1Revisions']`
-const headers = `SELECT coalesce(t.id,v.id),
- CASE WHEN jsonb_typeof(v.payload->'versions')='array' THEN
-  jsonb_set(v.payload-` + omitted + `,'{versions}',coalesce((
-   SELECT jsonb_agg(CASE WHEN jsonb_typeof(x.doc)='object' THEN x.doc-` + omitted + ` ELSE x.doc END ORDER BY x.n)
-   FROM jsonb_array_elements(v.payload->'versions') WITH ORDINALITY AS x(doc,n)
-  ),'[]'::jsonb))
- ELSE v.payload-` + omitted + ` END,
- t.payload-` + omitted + templatesFrom + stableOrder
+const currentOrder = ` ORDER BY t.seq DESC,t.id COLLATE "C"`
 
-// TemplateRows preserves the legacy pre-filter LIMIT. With explicit paging
-// it retains only page IDs and fetches their full records in the same snapshot.
-func (p *Window) TemplateRows(ctx context.Context, tx *sql.Tx, app string, limit int,
-	selectRow func(id string, parent, bridge []byte) (bool, error)) (*sql.Rows, error) {
+func (p *Window) TemplateRows(ctx context.Context, tx *sql.Tx, app string, limit int) (*sql.Rows, error) {
+	const current = TemplateSelect + ` AND v.is_current`
 	if p == nil {
-		return tx.QueryContext(ctx, templateBodies+templateOrder+" LIMIT $2", app, limit)
+		return tx.QueryContext(ctx, current+currentOrder+" LIMIT $2", app, limit)
 	}
-	rows, err := tx.QueryContext(ctx, headers, app)
+	rows, err := tx.QueryContext(ctx, `SELECT t.id,v.name,v.version FROM deploy_templates t
+ JOIN deploy_template_versions v ON v.template_id=t.id AND v.is_current WHERE t.app_id=$1`+currentOrder, app)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	ids := make([]string, 0, p.meta.PageSize)
 	for rows.Next() {
-		var id string
-		var parent, bridge []byte
-		if err := rows.Scan(&id, &parent, &bridge); err != nil {
+		var id, name, version string
+		if err := rows.Scan(&id, &name, &version); err != nil {
 			return nil, err
 		}
-		take, err := selectRow(id, parent, bridge)
-		if err != nil {
-			return nil, err
-		}
-		if take {
+		if p.Include(name, version) {
 			ids = append(ids, id)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return tx.QueryContext(ctx, templateBodies+` AND coalesce(t.id,v.id)=ANY($2::text[])`+stableOrder, app, pq.Array(ids))
+	return tx.QueryContext(ctx, current+` AND t.id=ANY($2::text[])`+currentOrder, app, pq.Array(ids))
 }

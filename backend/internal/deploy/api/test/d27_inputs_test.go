@@ -144,7 +144,6 @@ func TestD27StepLibraryPostgres(t *testing.T) {
 func TestD27StepWriteGatesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
-	db := h.EnvDB()
 	var saved deployapi.TemplateRecord
 	h.API("POST", base+"/templates", stepMap{"name": "origin", "steps": []stepMap{{"type": "startStep", "name": "start"}}}, 201, &saved)
 	broken := stepMap{"name": "bad", "steps": []stepMap{
@@ -155,14 +154,8 @@ func TestD27StepWriteGatesPostgres(t *testing.T) {
 	}}
 	b, _ := json.Marshal(broken)
 	original := store.UID()
-	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, original, b)
-	snapshot := func() string {
-		var digest string
-		if err := db.QueryRow(`SELECT md5(string_agg(id || payload::text,',' ORDER BY id)) FROM deploy_templates`).Scan(&digest); err != nil {
-			t.Fatal(err)
-		}
-		return digest
-	}
+	seedTemplateDoc(t, h, original, b)
+	snapshot := func() string { return versionState(t, h) }
 	before := snapshot()
 	for _, tc := range []struct {
 		method, url string
@@ -272,12 +265,12 @@ func TestD27TemplateAndExecutionInputsPostgres(t *testing.T) {
 	}
 	var ok bool
 	err := db.QueryRow(`SELECT
- payload#>>'{steps,2,type}'='sendFile' AND NOT (payload->'steps'->2 ?| ARRAY['stepType','timeOut'])
- AND payload#>>'{steps,2,config,repositoryFileSha256}'=$3 AND NOT (payload#>'{steps,2,config}' ? 'content')
- AND payload#>>'{steps,2,config,hosts}'='${nodes[1,0]}' AND payload#>'{steps,2,policy,timeoutSeconds}'='120'::jsonb
- AND payload#>>'{steps,3,config,params,FLAVOR}'='blue' AND payload#>>'{steps,3,config,scriptContent}'=$2
- AND payload#>'{steps,1,disable}'='true'::jsonb AND payload#>'{steps,4,config,forceExecute}'='false'::jsonb
- FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, imported.ID, source, sum).Scan(&ok)
+ steps#>>'{2,type}'='sendFile' AND NOT (steps->2 ?| ARRAY['stepType','timeOut'])
+ AND steps#>>'{2,config,repositoryFileSha256}'=$3 AND NOT (steps#>'{2,config}' ? 'content')
+ AND steps#>>'{2,config,hosts}'='${nodes[1,0]}' AND steps#>'{2,policy,timeoutSeconds}'='120'::jsonb
+ AND steps#>>'{3,config,params,FLAVOR}'='blue' AND steps#>>'{3,config,scriptContent}'=$2
+ AND steps#>'{1,disable}'='true'::jsonb AND steps#>'{4,config,forceExecute}'='false'::jsonb
+ FROM deploy_template_versions WHERE is_current AND template_id=$1`, imported.ID, source, sum).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("stored step fields changed: %v", err)
 	}
@@ -455,21 +448,23 @@ func TestD27MalformedStoredInputsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy/templates"
 	db := h.EnvDB()
+	if err := testkit.SeedTemplate(t.Context(), db, h.EnvServer().LegacyAppID(), store.UID(), []byte(`{"name":"broken","steps":"bad"}`)); err == nil {
+		t.Fatal("数据库接受了非列表的步骤")
+	}
 	for i, tc := range []struct {
 		raw   string
 		field string
 	}{
-		{`{"name":"broken","steps":"bad"}`, "steps"},
 		{`{"name":"broken","steps":[{"type":"script","name":"x","config":"lost"}]}`, "steps[0].config"},
 		{`{"name":"broken","steps":[{"type":"sendFile","name":"x","disable":"false"}]}`, "steps[0].disable"},
 		{`{"name":"broken","steps":[{"type":"sqlTool","name":"x","config":{"sqlContent":"SELECT 1","password":"private-fixture"}}]}`, "steps[0].config.connectionRef"},
 		{`{"name":"broken","steps":[{"name":"x","type":"sendFile","disable":true,"config":{"content":"private-fixture","path":"/tmp/x","storageLocation":"private-fixture"}}]}`, "steps[0].config.repositoryFileId"},
 	} {
 		id := store.UID()
-		writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, id, tc.raw)
+		seedTemplateDoc(t, h, id, []byte(tc.raw))
 		badStep(t, h, "POST", base+"/"+id+"/save-as", stepMap{}, tc.field)
 		var count int
-		if err := db.QueryRow(`SELECT count(*) FROM deploy_templates WHERE family='dp_appmodel_t' AND payload->>'name' LIKE 'broken%'`).Scan(&count); err != nil || count != i+1 {
+		if err := db.QueryRow(`SELECT count(*) FROM deploy_template_versions WHERE is_current AND name LIKE 'broken%'`).Scan(&count); err != nil || count != i+1 {
 			t.Fatal("unexpected duplicate")
 		}
 		if strings.Contains(tc.raw, "private-fixture") {
@@ -514,7 +509,7 @@ func TestD27DefaultStepKeysPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, historical, raw)
+	seedTemplateDoc(t, h, historical, raw)
 	for _, id := range []string{saved.ID, historical} {
 		var graph struct {
 			Nodes []struct{ ID string }
@@ -566,7 +561,7 @@ func TestD27DefaultStepKeysPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFixture(t, db, `UPDATE deploy_templates SET payload=$1::jsonb WHERE family='dp_appmodel_t' AND id=$2`, raw, historical)
+	writeFixture(t, db, `UPDATE deploy_template_versions SET steps=$1::jsonb->'steps',revision=DEFAULT WHERE is_current AND template_id=$2`, raw, historical)
 	before := deploymentState(t, db)
 	badStep(t, h, "POST", runGroup, stepMap{}, "members[1].steps[2].key", "members[1].steps[2].dependsOn[0]")
 	if deploymentState(t, db) != before {
@@ -867,7 +862,7 @@ func TestRepositorySaveReopenPostgres(t *testing.T) {
 		unchangedVersions(t, h, before)
 	}
 	var stored bool
-	if err := h.EnvDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM deploy_templates WHERE payload::text LIKE '%private-marker%' UNION ALL SELECT 1 FROM deploy_template_versions WHERE payload::text LIKE '%private-marker%')`).Scan(&stored); err != nil || stored {
+	if err := h.EnvDB().QueryRow(`SELECT EXISTS(SELECT FROM deploy_template_versions v WHERE to_jsonb(v)::text LIKE '%private-marker%')`).Scan(&stored); err != nil || stored {
 		t.Fatal("unexpected storage data in template", err)
 	}
 	t.Log("evidence create, replay, edit, new version, reopen both, save-as and import, conflicts 409, replaced file rejected on five write paths without writes or success audit")

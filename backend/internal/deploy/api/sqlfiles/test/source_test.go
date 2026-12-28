@@ -153,7 +153,7 @@ func state(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	var hash string
 	if err := h.EnvDB().QueryRow(`SELECT md5(jsonb_build_array(
  (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM deploy_templates t),
- (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM deploy_template_versions t),
+ (SELECT jsonb_agg(to_jsonb(t) ORDER BY template_id,revision) FROM deploy_template_versions t),
  (SELECT count(*) FROM audit_env_events WHERE action LIKE 'deploy.%' AND outcome='success'),
  (SELECT count(*) FROM exec_runs),(SELECT count(*) FROM deploy_stacks))::text)`).Scan(&hash); err != nil {
 		t.Fatal(err)

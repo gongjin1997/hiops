@@ -9,13 +9,16 @@ import (
 	"time"
 
 	"hiops/internal/deploy/contract"
+	"hiops/internal/testkit"
 )
 
 func (f *fixture) storedTemplate(id string, steps ...doc) string {
 	f.t.Helper()
-	v := doc{"appId": "main", "name": id, "version": "1.0", "steps": steps}
+	v := doc{"name": id, "version": "1.0", "steps": steps}
 	raw, _ := json.Marshal(v)
-	f.sql("INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2)", id, string(raw))
+	if err := testkit.SeedTemplate(f.t.Context(), f.db, f.server.LegacyAppID(), id, raw); err != nil {
+		f.t.Fatal(err)
+	}
 	return "templates/" + id
 }
 
@@ -101,7 +104,7 @@ func TestW03LockPostgres(t *testing.T) {
 		}
 	}
 	if waiting {
-		if _, err := tx.Exec(`UPDATE deploy_templates SET payload=jsonb_set(payload,'{steps,0,key}','"changed"') WHERE id='race' AND family='dp_appmodel_t'`); err != nil {
+		if _, err := tx.Exec(`UPDATE deploy_template_versions SET steps=jsonb_set(steps,'{0,key}','"changed"'),revision=DEFAULT WHERE template_id='race' AND is_current`); err != nil {
 			t.Fatal(err)
 		}
 	}

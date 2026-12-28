@@ -273,7 +273,6 @@ func TestD27RemainingStepFieldParity(t *testing.T) {
 func TestD27RemainingStepWriteGatesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
-	db := h.EnvDB()
 
 	var saved deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", stepMap{
@@ -307,15 +306,8 @@ func TestD27RemainingStepWriteGatesPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := store.UID()
-	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, original, rawBroken)
-
-	snapshot := func() string {
-		var digest string
-		if err := db.QueryRow(`SELECT md5(string_agg(family || id || payload::text,',' ORDER BY family,id)) FROM deploy_templates`).Scan(&digest); err != nil {
-			t.Fatal(err)
-		}
-		return digest
-	}
+	seedTemplateDoc(t, h, original, rawBroken)
+	snapshot := func() string { return versionState(t, h) }
 	before := snapshot()
 
 	wantFields := []string{
@@ -575,7 +567,7 @@ func TestD27ControlAndContainerExecutionPostgres(t *testing.T) {
 		{"start-params", `{"name":"bad-start-params","steps":[{"type":"startStep","name":"entry","config":{"params":{"K":"private-fixture"}}}]}`, "steps[0].config.params"},
 	} {
 		badID := store.UID()
-		writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, badID, tc.raw)
+		seedTemplateDoc(t, h, badID, []byte(tc.raw))
 		var badRG deployapi.RunGroupRecord
 		h.API(http.MethodPost, base+"/run-groups", stepMap{
 			"name":    "bad-rg-" + tc.name,

@@ -204,7 +204,7 @@ func preserveHostCredentials(steps, source []TemplateStep) {
 	}
 }
 
-func (s templateWriter) storeHostPasswords(w http.ResponseWriter, r *http.Request, tx *sql.Tx, base templateSnapshot, req TemplateRecord) bool {
+func (s templateWriter) storeHostPasswords(w http.ResponseWriter, r *http.Request, tx *sql.Tx, base TemplateRecord, req TemplateRecord) bool {
 	for i := range req.Steps {
 		st := &req.Steps[i]
 		if hoststep.Fields(st.Type) == nil {

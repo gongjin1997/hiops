@@ -48,8 +48,8 @@ func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(
 	snapshot := func(db *sql.DB, id string) string {
 		t.Helper()
 		var value string
-		if err := db.QueryRowContext(ctx, `SELECT string_agg(id||':'||xmin::text||':'||payload::text,E'\n' ORDER BY id)
- FROM deploy_templates WHERE id=$1 OR payload->>'sourceVersionId'=$1`, id).Scan(&value); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT string_agg(t.id||':'||t.xmin::text||':'||v.xmin::text||':'||to_jsonb(v)::text,E'\n' ORDER BY t.id,v.revision)
+ FROM deploy_templates t JOIN deploy_template_versions v ON v.template_id=t.id WHERE t.id=$1 OR t.source_version_id=$1`, id).Scan(&value); err != nil {
 			t.Fatal(err)
 		}
 		return value
@@ -88,7 +88,7 @@ func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(
 	checkCount := func(want int) {
 		t.Helper()
 		var n int
-		if err := env2DB.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates WHERE payload->>'sourceVersionId'=$1`, imported.ID).Scan(&n); err != nil || n != want {
+		if err := env2DB.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates WHERE source_version_id=$1`, imported.ID).Scan(&n); err != nil || n != want {
 			t.Fatalf("synchronized templates %d, want %d: %v", n, want, err)
 		}
 	}
@@ -102,20 +102,12 @@ func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(
 	if cfgBundledID == "" || authBundledID == "" {
 		t.Fatal("missing sample service")
 	}
-	userOccupiedRaw, _ := json.Marshal(stepMap{
-		"amId": cfgBundledID, "appId": env2Srv.LegacyAppID(), "amName": "用户占位模板", "amVersion": "9.9",
-		"description": "绝不可被同步覆盖", "customUserKeep": "keep-value",
-		"steps": []stepMap{{"type": "startStep", "name": "保留原步骤", "key": "k1"}},
-	})
-	verOccupiedRaw, _ := json.Marshal(stepMap{
-		"id": authBundledID, "appId": env2Srv.LegacyAppID(), "latestVersion": "1.0",
-		"versions": []stepMap{{"amId": authBundledID, "appId": env2Srv.LegacyAppID(), "amName": "版本表占位模板", "amVersion": "1.0", "steps": []stepMap{{"type": "startStep", "key": "k2"}}}},
-	})
-	if _, err := env2DB.ExecContext(ctx, `INSERT INTO deploy_templates(family, id, payload) VALUES('dp_appmodel_t', $1, $2::jsonb)`, cfgBundledID, string(userOccupiedRaw)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := env2DB.ExecContext(ctx, `INSERT INTO deploy_template_versions(id, payload) VALUES($1, $2::jsonb)`, authBundledID, string(verOccupiedRaw)); err != nil {
-		t.Fatal(err)
+	occupied := map[string]string{}
+	for _, id := range []string{cfgBundledID, authBundledID} {
+		writeFixture(t, env2DB, `WITH added AS (INSERT INTO deploy_templates(id,app_id) VALUES($1,$2) RETURNING id)
+  INSERT INTO deploy_template_versions(template_id,version,name,description,steps,created_by,updated_by)
+  SELECT id,'9.9','本地占位模板','绝不可被同步覆盖','[{"type":"startStep","name":"保留原步骤","key":"k1"}]','u','u' FROM added`, id, env2Srv.LegacyAppID())
+		occupied[id] = snapshot(env2DB, id)
 	}
 
 	// Startup must leave the failed sync untouched.
@@ -135,13 +127,10 @@ func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(
 		checkCount(2)
 	}
 	retry()
-	var occupiedKeep string
-	if err := env2DB.QueryRowContext(ctx, `SELECT payload->>'customUserKeep' FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, cfgBundledID).Scan(&occupiedKeep); err != nil || occupiedKeep != "keep-value" {
-		t.Fatalf("existing user template at %s was overwritten: keep=%q err=%v", cfgBundledID, occupiedKeep, err)
-	}
-	var shadowed int
-	if err := env2DB.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, authBundledID).Scan(&shadowed); err != nil || shadowed != 0 {
-		t.Fatalf("deploy_template_versions entry %s was shadowed by sync: count=%d err=%v", authBundledID, shadowed, err)
+	for id, before := range occupied {
+		if snapshot(env2DB, id) != before {
+			t.Fatalf("本地模板 %s 在同步时被改写", id)
+		}
 	}
 
 	bundledBefore := snapshot(env2DB, imported.ID)
@@ -219,7 +208,7 @@ func TestBundledTemplateConcurrentEnvironmentPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var n int
-	if err = dst.DB.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates WHERE payload->>'sourceVersionId'=$1`, pv.ID).Scan(&n); err != nil || n != 1 {
+	if err = dst.DB.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates WHERE source_version_id=$1`, pv.ID).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("new environment got %d templates, want one: %v", n, err)
 	}
 }
@@ -246,10 +235,11 @@ func TestReadyTemplatePagesPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var total, distinct, good int
-	if err = dst.DB.QueryRowContext(t.Context(), `SELECT count(*),count(DISTINCT payload->>'sourceVersionId'),
- count(*) FILTER(WHERE payload->'parameters' @> '[{"key":"ZONE","defaultValue":"service-region"}]'
- AND payload::text NOT LIKE '%hidden-value%' AND payload->>'sourceVersionId' NOT IN ('batch-66','batch-67'))
- FROM deploy_templates WHERE payload->>'sourceVersionId' LIKE 'batch-%'`).Scan(&total, &distinct, &good); err != nil {
+	if err = dst.DB.QueryRowContext(t.Context(), `SELECT count(*),count(DISTINCT t.source_version_id),
+ count(*) FILTER (WHERE v.parameters @> '[{"key":"ZONE","defaultValue":"service-region"}]'
+ AND to_jsonb(v)::text NOT LIKE '%hidden-value%' AND t.source_version_id NOT IN ('batch-66','batch-67'))
+ FROM deploy_templates t JOIN deploy_template_versions v ON v.template_id=t.id
+ WHERE v.is_current AND t.source_version_id LIKE 'batch-%'`).Scan(&total, &distinct, &good); err != nil {
 		t.Fatal(err)
 	}
 	if total != 65 || distinct != total || good != total {

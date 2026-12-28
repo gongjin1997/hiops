@@ -104,7 +104,7 @@ func readStackSnapshot[T any](s *Service, w http.ResponseWriter, r *http.Request
 // still have to pass the same ownership checks as the detail view.
 func (s *Service) stackPage(ctx context.Context, tx *sql.Tx, scope templateScope, f stackFilter) (StackPage, error) {
 	page := StackPage{Items: make([]StackRecord, 0)}
-	histories := make(map[string]*templateHistory)
+	histories := make(map[templateKey]TemplateRecord)
 	var last int64
 	for {
 		take := f.limit + 1 - len(page.Items)

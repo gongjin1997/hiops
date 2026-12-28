@@ -410,7 +410,7 @@ func TestU02ExcludedTemplateTypesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2)`, tpl.ID, raw)
+	seedTemplateDoc(t, h, tpl.ID, raw)
 	rejectDeployment(t, h, db, base+"/stacks", map[string]string{"templateId": tpl.ID}, issues...)
 
 	// Run groups must reject the same unavailable steps once each, too.
@@ -542,13 +542,14 @@ func TestG02ConditionalChecksPostgres(t *testing.T) {
 		}
 	}
 	// The stored unsupported type stays blocked even when marked disabled.
-	writeFixture(t, env, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','g02',
- '{"name":"边界校验","version":"1.0","steps":[
+	if err := testkit.SeedTemplate(t.Context(), env, srv.LegacyAppID(), "g02", []byte(`{"name":"边界校验","version":"1.0","steps":[
  {"type":"containerDeploy","name":"容器","config":{"serviceName":"demo","manifestRevisionId":"r1"}},
  {"type":"sendAPI","name":"调用"},
  {"type":"updateConfig","name":"配置"},
  {"type":"containerDeploy","name":"跳过","disable":true},
- {"type":"common","name":"停用","disable":true}]}')`)
+ {"type":"common","name":"停用","disable":true}]}`)); err != nil {
+		t.Fatal(err)
+	}
 	body := map[string]string{"templateId": "g02"}
 	var group deployapi.RunGroupRecord
 	if json.Unmarshal(request("POST", base+"run-groups", map[string]any{"name": "步骤条件", "members": []any{body}}, 201), &group) != nil || group.ID == "" {

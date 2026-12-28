@@ -13,6 +13,7 @@ import (
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -162,7 +163,7 @@ func TestD26RegisteredStepAndRetryPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := h.EnvDB().Exec(`INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2)`, bad.ID, data); err != nil {
+		if err := testkit.SeedTemplate(t.Context(), h.EnvDB(), h.EnvServer().LegacyAppID(), bad.ID, data); err != nil {
 			t.Fatal(err)
 		}
 		raw := databaseRequest(t, h, "POST", base+"/stacks", map[string]string{"templateId": bad.ID}, 422, nil)

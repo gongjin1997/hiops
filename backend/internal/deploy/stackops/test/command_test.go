@@ -38,7 +38,7 @@ func commandFixture(t *testing.T, timeout int) *fixture {
 	t.Helper()
 	f := setup(t)
 	seed(t, f.db, `
-    UPDATE deploy_templates SET payload=jsonb_set(payload,'{parameters}','[{"key":"nodes","type":"host","label":"nodes"},{"key":"envTag","type":"string","label":"envTag"},{"key":"secretKey","type":"string","sensitive":true,"label":"secret"}]'::jsonb) WHERE id='tpl-demo';
+ UPDATE deploy_template_versions SET parameters='[{"key":"nodes","type":"host","label":"nodes"},{"key":"envTag","type":"string","label":"envTag"},{"key":"secretKey","type":"string","sensitive":true,"label":"secret"}]',revision=DEFAULT WHERE template_id='tpl-demo' AND is_current;
     UPDATE ops_scripts SET param_rules='{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb WHERE id='script-demo';`)
 
 	tpl := f.read(t, stackBase+"templates/tpl-demo/versions/v1")

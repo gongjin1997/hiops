@@ -3,7 +3,6 @@ package listpage
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -136,11 +135,7 @@ func (q referenceQuery) authorized(w http.ResponseWriter, ctx context.Context, t
 	return true
 }
 
-// History returns only the version headers selected by the existing detail
-// reader, in version order. A later bridge can replace an earlier binding.
-type History func(env, app, id string, parent, bridge []byte) []ScriptTemplateReference
-
-func (q referenceQuery) read(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, history History) {
+func (q referenceQuery) read(w http.ResponseWriter, ctx context.Context, tx *sql.Tx) {
 	// References remain relevant for a disabled script. Its revision and
 	// status bind continuations without treating a digest as a reference.
 	var stamp string
@@ -159,53 +154,41 @@ func (q referenceQuery) read(w http.ResponseWriter, ctx context.Context, tx *sql
 		return
 	}
 	out := ScriptTemplateReferences{ScriptID: q.script, Items: []ScriptTemplateReference{}}
-	rows, err := tx.QueryContext(ctx, referenceRows, q.app, q.script, q.after.ID)
+	rows, err := tx.QueryContext(ctx, referenceRows, q.app, q.script, q.after.ID, q.after.Version)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id string
-		var parent, bridge, ops []byte
-		if err = rows.Scan(&id, &parent, &bridge, &ops); err != nil {
+		var row ScriptTemplateReference
+		var step, command, check bool
+		if err = rows.Scan(&row.TemplateID, &row.TemplateName, &row.TemplateVersion, &step, &command, &check); err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
-		versions := history(q.env, q.app, id, parent, bridge)
-		if len(versions) == 0 {
+		if q.search != "" && !strings.Contains(strings.ToLower(row.TemplateID), q.search) && !strings.Contains(strings.ToLower(row.TemplateName), q.search) {
 			continue
 		}
-		var matches map[string]struct{ Command, Check bool }
-		if err = json.Unmarshal(ops, &matches); err != nil {
-			httpx.InternalError(w, err)
+		if step {
+			row.Kinds = append(row.Kinds, "step")
+		}
+		if command {
+			row.Kinds = append(row.Kinds, "command")
+		}
+		if check {
+			row.Kinds = append(row.Kinds, "check")
+		}
+		if len(row.Kinds) == 0 {
+			continue
+		}
+		if len(out.Items) == q.limit {
+			last := out.Items[q.limit-1]
+			out.NextCursor = q.cursor(last.TemplateID, last.TemplateVersion, stamp)
+			httpx.WriteJSON(w, 200, out)
 			return
 		}
-		for _, row := range versions {
-			if id == q.after.ID && row.TemplateVersion <= q.after.Version {
-				continue
-			}
-			if q.search != "" && !strings.Contains(strings.ToLower(id), q.search) && !strings.Contains(strings.ToLower(row.TemplateName), q.search) {
-				continue
-			}
-			m := matches[row.TemplateVersion]
-			if m.Command {
-				row.Kinds = append(row.Kinds, "command")
-			}
-			if m.Check {
-				row.Kinds = append(row.Kinds, "check")
-			}
-			if len(row.Kinds) == 0 {
-				continue
-			}
-			if len(out.Items) == q.limit {
-				last := out.Items[q.limit-1]
-				out.NextCursor = q.cursor(last.TemplateID, last.TemplateVersion, stamp)
-				httpx.WriteJSON(w, 200, out)
-				return
-			}
-			out.Items = append(out.Items, row)
-		}
+		out.Items = append(out.Items, row)
 	}
 	if err = rows.Err(); err != nil {
 		httpx.InternalError(w, err)
@@ -216,7 +199,7 @@ func (q referenceQuery) read(w http.ResponseWriter, ctx context.Context, tx *sql
 
 func RegisterReferences(reg func(httpx.RouteSpec, http.HandlerFunc),
 	auth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool),
-	open func(context.Context, string) (*sql.DB, string, error), history History) {
+	open func(context.Context, string) (*sql.DB, string, error)) {
 	spec := httpx.RouteSpec{Method: "GET", Pattern: referencesPath, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "listOpsScriptTemplateReferences", Summary: "查询直接引用脚本的普通模板版本", Response: ScriptTemplateReferences{}}
 	reg(spec, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -241,65 +224,23 @@ func RegisterReferences(reg func(httpx.RouteSpec, http.HandlerFunc),
 		}
 		defer tx.Rollback()
 		if q.authorized(w, ctx, tx, a) {
-			q.read(w, ctx, tx, history)
+			q.read(w, ctx, tx)
 		}
 	})
 }
 
-// One stream ordered by template ID. Keep only fields used to establish
-// identity, ownership, precedence and the name of each version. Compute
-// the step match in PostgreSQL, never accept a stored match flag. Both
-// flat legacy steps and canonical config objects must bind a string ID.
-const referenceRows = `WITH script_ops AS (
- SELECT template_id, jsonb_object_agg(template_version,jsonb_build_object('command',command,'check',has_check)) AS links
- FROM (
-   SELECT template_id,template_version,bool_or(cmd) AS command,bool_or(NOT cmd) AS has_check
-   FROM (
-     SELECT template_id,template_version,true AS cmd FROM deploy_template_stack_commands
-      WHERE app_id=$1 AND script_id=$2 AND template_id COLLATE "C">=$3
-     UNION ALL
-     SELECT template_id,template_version,false FROM deploy_template_stack_checks
-      WHERE app_id=$1 AND check_type='script' AND config->'scriptId'=to_jsonb($2::text) AND template_id COLLATE "C">=$3
-   ) AS bindings GROUP BY template_id,template_version
- ) AS kinds GROUP BY template_id
-), pairs AS (
- SELECT coalesce(t.id,v.id) AS id,v.payload AS parent,t.payload AS bridge` + templatesFrom + `
- AND coalesce(t.id,v.id) COLLATE "C">=$3
-)
-SELECT p.id,
- CASE WHEN p.parent IS NOT NULL THEN
-   CASE WHEN jsonb_typeof(p.parent->'versions')='array'
-          AND (NOT p.parent ? 'v1Revisions' OR jsonb_typeof(p.parent->'v1Revisions')='object')
-     THEN h.parent || jsonb_build_object('versions',coalesce(h.versions,'[]'::jsonb))
-     ELSE '{}'::jsonb END
- END, h.bridge,coalesce(o.links,'{}'::jsonb)
-FROM pairs p LEFT JOIN script_ops o ON o.template_id=p.id
-CROSS JOIN LATERAL (
- SELECT (jsonb_agg(header) FILTER (WHERE i=-1))->0 AS parent,
-        (jsonb_agg(header) FILTER (WHERE i=0))->0 AS bridge,
-        jsonb_agg(header ORDER BY i) FILTER (WHERE i>0) AS versions,
-        bool_or(header->'directScriptStep'='true'::jsonb) AS matched
- FROM (
-   SELECT i,CASE WHEN jsonb_typeof(doc)='object' THEN
-     coalesce((SELECT jsonb_object_agg(k,v) FROM jsonb_each(doc) f(k,v)
-       WHERE k IN ('id','amId','templateId','appId','appid','envId','projectId','environmentId','name','amName',
-                   'version','amVersion','latestVersion','readOnly','sourceVersionId')), '{}'::jsonb)
-     || jsonb_build_object('directScriptStep', i>=0 AND EXISTS (
-       SELECT FROM jsonb_array_elements(CASE WHEN jsonb_typeof(doc->'steps')='array' THEN doc->'steps' ELSE '[]'::jsonb END) s(step)
-       WHERE step->>'type'='script'
-         AND step#>'{config,scriptId}'=to_jsonb($2::text)
-         AND NOT step ?| ARRAY['stepType','scriptId','scriptContent','script']
-         AND NOT (step->'config' ? 'script')
-         AND (NOT step->'config' ? 'scriptContent' OR step#>'{config,scriptContent}'='""'::jsonb)
-     )) ELSE 'null'::jsonb END AS header
-   FROM (
-     SELECT -1 AS i,p.parent AS doc WHERE p.parent IS NOT NULL
-     UNION ALL SELECT 0,p.bridge WHERE p.bridge IS NOT NULL
-     UNION ALL SELECT ord,v FROM jsonb_array_elements(
-       CASE WHEN jsonb_typeof(p.parent->'versions')='array' THEN p.parent->'versions' ELSE '[]'::jsonb END
-     ) WITH ORDINALITY AS a(v,ord)
-   ) docs
- ) projected
-) h
-WHERE o.links IS NOT NULL OR h.matched
-ORDER BY p.id COLLATE "C"`
+// 只查可选修订。命令和状态检查按所属应用、模板及版本匹配。
+const referenceRows = `SELECT t.id,v.name,v.version,
+ EXISTS (SELECT FROM jsonb_array_elements(v.steps) s(step)
+    WHERE step->>'type'='script' AND step#>'{config,scriptId}'=to_jsonb($2::text)
+      AND NOT (step->'config' ? 'script')
+      AND coalesce(step#>>'{config,scriptContent}','')=''),
+ EXISTS (SELECT FROM deploy_template_stack_commands c
+    WHERE c.app_id=t.app_id AND c.template_id=t.id AND c.template_version=v.version AND c.script_id=$2),
+ EXISTS (SELECT FROM deploy_template_stack_checks c
+    WHERE c.app_id=t.app_id AND c.template_id=t.id AND c.template_version=v.version
+      AND c.check_type='script' AND c.config->'scriptId'=to_jsonb($2::text))
+ FROM deploy_templates t JOIN deploy_template_versions v ON v.template_id=t.id
+ WHERE t.app_id=$1 AND v.archived_at IS NULL
+   AND (t.id COLLATE "C",v.version COLLATE "C")>($3,$4)
+ ORDER BY t.id COLLATE "C",v.version COLLATE "C"`

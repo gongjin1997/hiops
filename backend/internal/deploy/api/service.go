@@ -211,18 +211,18 @@ type DeployStackActionRequest struct {
 
 // TemplateRecord is the clean ISS-24-compliant /api/v1 deployment template object.
 type TemplateRecord struct {
-	storedApp       string
-	ID              string                   `json:"id" label:"原模板编号"`
-	Revision        string                   `json:"revision,omitempty" label:"原模板修订"`
-	Name            string                   `json:"name" label:"模板名称" required:"true" minLength:"1"`
-	Version         string                   `json:"version" label:"模板版本号" maxLength:"64"`
-	Description     string                   `json:"description,omitempty" label:"模板描述"`
-	ReadOnly        bool                     `json:"readOnly" label:"原只读标记"`
-	SourceVersionID string                   `json:"sourceVersionId,omitempty" label:"原产品版本编号"`
-	Parameters      []contract.TemplateParam `json:"parameters" label:"模板参数列表"`
-	Steps           []TemplateStep           `json:"steps" label:"部署步骤列表" required:"true"`
-	CreatedBy       string                   `json:"createdBy,omitempty" label:"原创建人"`
-	UpdatedAt       string                   `json:"updatedAt,omitempty" label:"原更新时间"`
+	storedApp, updatedBy string
+	ID                   string                   `json:"id" label:"原模板编号"`
+	Revision             string                   `json:"revision,omitempty" label:"原模板修订"`
+	Name                 string                   `json:"name" label:"模板名称" required:"true" minLength:"1"`
+	Version              string                   `json:"version" label:"模板版本号" maxLength:"64"`
+	Description          string                   `json:"description,omitempty" label:"模板描述"`
+	ReadOnly             bool                     `json:"readOnly" label:"原只读标记"`
+	SourceVersionID      string                   `json:"sourceVersionId,omitempty" label:"原产品版本编号"`
+	Parameters           []contract.TemplateParam `json:"parameters" label:"模板参数列表"`
+	Steps                []TemplateStep           `json:"steps" label:"部署步骤列表" required:"true"`
+	CreatedBy            string                   `json:"createdBy,omitempty" label:"原创建人"`
+	UpdatedAt            string                   `json:"updatedAt,omitempty" label:"原更新时间"`
 }
 
 // RunGroupMember references one template inside a composite run group.
@@ -278,7 +278,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		httpx.RegisterAPI(m, s.Routes, spec, h)
 	}
 	base := "/environments/{environment}/deploy"
-	listpage.RegisterReferences(reg, s.ProjectAuth, s.OpenEnvDB, visibleScriptVersions)
+	listpage.RegisterReferences(reg, s.ProjectAuth, s.OpenEnvDB)
 
 	// Capability-driven step library (returns registered execution.StepExecutor descriptors!)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/step-types", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "listDeployStepTypes", Summary: "按已注册执行器返回可用步骤类型"}, s.handleStepTypes)
@@ -383,7 +383,7 @@ type DeployTemplateListItem struct {
 	TemplateRecord
 	DeployCount     int64  `json:"deployCount" label:"当前版本部署次数" minimum:"0" required:"true"`
 	UpdatedByName   string `json:"updatedByName,omitempty" label:"当前版本最后更新人姓名"`
-	VisibilityScope string `json:"visibilityScope,omitempty" label:"实际可见范围" enum:"environment" desc:"本环境有模板读取权限的用户可见。归属证据不足时省略。"`
+	VisibilityScope string `json:"visibilityScope,omitempty" label:"实际可见范围" enum:"environment" desc:"本环境有模板读取权限的用户可见。"`
 }
 
 type DeployRunGroupList struct {
@@ -403,7 +403,6 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 	}
 	env := r.PathValue("environment")
 	envDB, app, err := s.OpenEnvDB(r.Context(), env)
-	scope := templateScope{env, app}
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -423,20 +422,7 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	rows, err := page.TemplateRows(ctx, tx, app, limit, func(id string, parent, bridge []byte) (bool, error) {
-		h, err := scope.readHistory(id, parent, bridge)
-		if errors.Is(err, errScope) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		if id == "" {
-			return false, errHistory
-		}
-		x := h.versions[h.current]
-		return page.Include(x.Name, x.Version), nil
-	})
+	rows, err := page.TemplateRows(ctx, tx, app, limit)
 	if err != nil {
 		versionFailure(w, err)
 		return
@@ -444,47 +430,18 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	items := make([]DeployTemplateListItem, 0, limit)
 	current := make(map[string]string, limit)
-	recorded := make(map[string]string, limit)
-	updaters := make([]string, 0, limit)
 	ids := make([]string, 0, limit)
 	for rows.Next() {
-		var id string
-		var parent, bridge []byte
-		if err := rows.Scan(&id, &parent, &bridge); err != nil {
-			versionFailure(w, err)
-			return
-		}
-		h, err := scope.readHistory(id, parent, bridge)
-		if errors.Is(err, errScope) {
-			continue
-		}
+		t, err := scanTemplate(rows)
 		if err != nil {
 			versionFailure(w, err)
 			return
 		}
-		x := h.versions[h.current]
-		// Old templates can omit the counter. An explicit but undecodable
-		// value must not appear as a verified zero on the list.
-		n := x.doc.deployNumText()
-		if _, present := x.doc["deployNum"]; id == "" || (present && n == "") {
-			versionFailure(w, errHistory)
-			return
+		current[t.ID] = t.Version
+		if t.updatedBy != "" {
+			ids = append(ids, t.updatedBy)
 		}
-		current[id] = h.current
-		recorded[id] = n
-		editor := templateusage.CurrentUpdater(app, x.doc, h.original[h.current])
-		updaters = append(updaters, editor)
-		if editor != "" {
-			ids = append(ids, editor)
-		}
-		item := DeployTemplateListItem{TemplateRecord: x.TemplateRecord}
-		// List and detail both require an environment viewer with template read
-		// permission. readHistory already checked all scope aliases. Legacy share
-		// is not part of that policy. Leave unbound old versions unlabelled.
-		if strings.TrimSpace(env) != "" && strings.TrimSpace(app) != "" && x.doc.text("appId", "appid") == app {
-			item.VisibilityScope = "environment"
-		}
-		items = append(items, item)
+		items = append(items, DeployTemplateListItem{TemplateRecord: t, VisibilityScope: "environment"})
 	}
 	if err := rows.Err(); err != nil {
 		httpx.InternalError(w, err)
@@ -506,12 +463,8 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range items {
 		it := &items[i]
-		it.UpdatedByName = names[updaters[i]]
-		it.DeployCount, err = deploymentCount(recorded[it.ID], counts[it.ID])
-		if err != nil {
-			versionFailure(w, err)
-			return
-		}
+		it.UpdatedByName = names[it.updatedBy]
+		it.DeployCount = counts[it.ID]
 	}
 	if err = tx.Commit(); err != nil {
 		versionFailure(w, err)
@@ -563,8 +516,6 @@ func (s *Service) createTemplate(w http.ResponseWriter, r *http.Request, actor h
 		return
 	}
 	req.ID = store.UID()
-	req.CreatedBy = actor.ID
-	req.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 
 	s.writer(templateScope{envID, appID}, envDB).create(w, r, actor, req, action, nil)
 }
@@ -584,33 +535,23 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	envID, tplID := r.PathValue("environment"), r.PathValue("id")
+	envID := r.PathValue("environment")
 	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	scope := templateScope{envID, appID}
-	h, err := scope.history(r.Context(), envDB, tplID, false)
+	src, err := scope.requested(r, envDB, false)
 	if err != nil {
 		versionFailure(w, err)
 		return
 	}
-	selected, err := scope.requested(r, h)
-	if err != nil {
-		versionFailure(w, err)
-		return
-	}
-	normParams, paramFields := storedParams(selected.doc)
+	normParams, paramFields := contract.ValidateAndNormalizeTemplateParams(src.Parameters)
 	if len(paramFields) > 0 {
 		httpx.FailFields(w, paramFields)
 		return
 	}
-	if _, ok := selected.doc["steps"].([]any); !ok {
-		httpx.FailField(w, "steps", "原模板的步骤必须为列表")
-		return
-	}
-	src := selected.TemplateRecord
 	src.Parameters = normParams
 	var in DeployTemplateSaveAsRequest
 	if !deploymentBody(w, r, &in, true) {
@@ -631,12 +572,10 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	clone.ReadOnly = false
 	clone.SourceVersionID = ""
-	clone.CreatedBy = actor.ID
-	clone.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	if !s.validateDeployment(w, r, actor.ID, clone.Steps, clone.Parameters, false) {
 		return
 	}
-	s.writer(scope, envDB).create(w, r, actor, clone, "deploy.template.save_as", &selected)
+	s.writer(scope, envDB).create(w, r, actor, clone, "deploy.template.save_as", &src)
 }
 
 func (s *Service) handleExportTemplate(w http.ResponseWriter, r *http.Request) {
@@ -977,17 +916,11 @@ func (s *Service) selectStackParameters(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	defer tx.Rollback()
-	h, err := (templateScope{scope.env, scope.app}).history(ctx, tx, req.TemplateID, false)
+	tpl, err = (templateScope{scope.env, scope.app}).load(ctx, tx, templateKey{id: req.TemplateID, version: req.TemplateVersion}, false)
 	if err != nil {
 		versionFailure(w, err)
 		return
 	}
-	snapshot, err := h.selectVersion(req.TemplateVersion)
-	if err != nil {
-		versionFailure(w, err)
-		return
-	}
-	tpl = snapshot.TemplateRecord
 	if tpl.storedApp != scope.app || tpl.ReadOnly || tpl.SourceVersionID != "" {
 		versionFailure(w, errScope)
 		return
@@ -996,7 +929,7 @@ func (s *Service) selectStackParameters(w http.ResponseWriter, r *http.Request, 
 		stackparams.Changed(w)
 		return
 	}
-	params, issues := storedParams(snapshot.doc)
+	params, issues := contract.ValidateAndNormalizeTemplateParams(tpl.Parameters)
 	if len(issues) > 0 {
 		httpx.FailField(w, "parameters", "模板参数声明无效，请核对模板版本")
 		return
@@ -1062,21 +995,11 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		h, err := scope.history(r.Context(), envDB, in.TemplateID, false)
-		if errors.Is(err, errScope) && in.TemplateVersion == "" {
-			httpx.FailField(w, "templateId", "请选择当前环境内的模板")
-			return
-		}
+		tpl, err = scope.load(r.Context(), envDB, templateKey{id: in.TemplateID, version: in.TemplateVersion}, false)
 		if err != nil {
 			versionFailure(w, err)
 			return
 		}
-		snapshot, err := h.selectVersion(in.TemplateVersion)
-		if err != nil {
-			versionFailure(w, err)
-			return
-		}
-		tpl = snapshot.TemplateRecord
 	}
 	if len(tpl.Steps) == 0 {
 		httpx.FailField(w, "steps", "模板未包含任何步骤，不能创建部署堆栈")
@@ -1154,10 +1077,8 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, st)
 }
 
-// Older stacks may still contain values that are no longer persisted on
-// admission. Only project keys verified against every pinned member. Never
-// substitute the template's current version for a missing historical revision.
-func (s templateScope) filterStackParameters(ctx context.Context, q templateReader, st *StackRecord, histories map[string]*templateHistory) {
+// 只展示每个成员当时的修订均允许公开的参数。
+func (s templateScope) filterStackParameters(ctx context.Context, q templateReader, st *StackRecord, cache map[templateKey]TemplateRecord) {
 	if len(st.Parameters) == 0 {
 		return
 	}
@@ -1175,20 +1096,17 @@ func (s templateScope) filterStackParameters(ctx context.Context, q templateRead
 		if m.TemplateID == "" || m.TemplateVersion == "" || m.TemplateRevision == "" {
 			return
 		}
-		h, cached := histories[m.TemplateID]
+		k := templateKey{m.TemplateID, m.TemplateVersion, m.TemplateRevision}
+		x, cached := cache[k]
 		if !cached {
 			var err error
-			h, err = s.history(ctx, q, m.TemplateID, false)
+			x, err = s.load(ctx, q, k, false)
 			if err != nil {
 				return
 			}
-			if histories != nil {
-				histories[m.TemplateID] = h
+			if cache != nil {
+				cache[k] = x
 			}
-		}
-		x, ok := s.pinned(h, m.TemplateID, m.TemplateVersion, m.TemplateRevision)
-		if !ok {
-			return
 		}
 		for _, param := range x.Parameters {
 			key := strings.TrimSpace(param.Key)
@@ -1610,52 +1528,6 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, st)
 }
 
-func encodeTemplatePayload(appID string, tpl TemplateRecord) []byte {
-	doc := map[string]any{
-		"appId":           appID,
-		"name":            tpl.Name,
-		"amName":          tpl.Name,
-		"version":         tpl.Version,
-		"amVersion":       tpl.Version,
-		"description":     tpl.Description,
-		"descInfo":        tpl.Description,
-		"readOnly":        tpl.ReadOnly,
-		"sourceVersionId": tpl.SourceVersionID,
-		"parameters":      tpl.Parameters,
-		"steps":           storedSteps(tpl.Steps),
-		"createdBy":       tpl.CreatedBy,
-		"updatedAt":       tpl.UpdatedAt,
-	}
-	raw, _ := json.Marshal(doc)
-	return raw
-}
-
-func decodeTemplatePayload(id string, raw []byte) TemplateRecord {
-	var m map[string]any
-	_ = json.Unmarshal(raw, &m)
-	var tpl TemplateRecord
-	_ = json.Unmarshal(raw, &tpl)
-	tpl.ID = id
-	tpl.storedApp, _ = m["appId"].(string)
-	if tpl.Name == "" {
-		tpl.Name, _ = m["amName"].(string)
-	}
-	if tpl.Version == "" {
-		tpl.Version, _ = m["amVersion"].(string)
-	}
-	if tpl.Description == "" {
-		tpl.Description, _ = m["descInfo"].(string)
-	}
-	if tpl.Parameters == nil {
-		tpl.Parameters = []contract.TemplateParam{}
-	}
-	if tpl.Steps == nil {
-		tpl.Steps = []TemplateStep{}
-	}
-	readStoredSteps(tpl.Steps)
-	return tpl
-}
-
 // StackMember identifies the exact content admitted for one group member.
 type StackMember struct {
 	Key              string `json:"key"`
@@ -1782,30 +1654,30 @@ func (s templateScope) group(ctx context.Context, q templateReader, id string, l
 }
 
 func (s templateScope) members(w http.ResponseWriter, r *http.Request, q templateReader, members []RunGroupMember, lock bool) ([]TemplateRecord, bool) {
-	cache := map[string]*templateHistory{}
+	cache := map[templateKey]TemplateRecord{}
 	var fields httpx.FieldErrors
 	templates := make([]TemplateRecord, len(members))
 	for i, m := range members {
-		h := cache[m.TemplateID]
-		if h == nil {
+		k := templateKey{id: m.TemplateID, version: m.TemplateVersion}
+		selected, cached := cache[k]
+		if !cached {
 			var err error
-			h, err = s.history(r.Context(), q, m.TemplateID, lock)
-			if errors.Is(err, sql.ErrNoRows) || errors.Is(err, errScope) {
-				fields.Add(fmt.Sprintf("members[%d].templateId", i), "找不到当前环境中的模板，请重新选择")
+			selected, err = s.load(r.Context(), q, k, lock)
+			if errors.Is(err, sql.ErrNoRows) {
+				if k.version == "" {
+					fields.Add(fmt.Sprintf("members[%d].templateId", i), "找不到当前环境中的模板，请重新选择")
+				} else {
+					fields.Add(fmt.Sprintf("members[%d].templateVersion", i), "模板版本不存在，请重新选择")
+				}
 				continue
 			}
 			if err != nil {
 				versionFailure(w, err)
 				return nil, false
 			}
-			cache[m.TemplateID] = h
+			cache[k] = selected
 		}
-		selected, err := h.selectVersion(m.TemplateVersion)
-		if err != nil {
-			fields.Add(fmt.Sprintf("members[%d].templateVersion", i), "模板版本不存在，请重新选择")
-			continue
-		}
-		templates[i] = selected.TemplateRecord
+		templates[i] = selected
 	}
 	if fields.Any() {
 		httpx.FailFields(w, fields.List())
@@ -1849,7 +1721,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 	}
 	var locked []TemplateRecord
 	if x := plan.selection; x != nil {
-		h, err := scope.history(ctx, tx, ref, true)
+		selected, err := scope.load(ctx, tx, templateKey{id: ref, version: x.binding.Request.TemplateVersion}, true)
 		if errors.Is(err, sql.ErrNoRows) {
 			stackparams.Changed(w)
 			return
@@ -1858,8 +1730,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 			versionFailure(w, err)
 			return
 		}
-		selected, err := h.selectVersion(x.binding.Request.TemplateVersion)
-		if err != nil || selected.Revision != x.binding.Request.TemplateRevision {
+		if selected.Revision != x.binding.Request.TemplateRevision {
 			stackparams.Changed(w)
 			return
 		}
@@ -1870,7 +1741,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 		if _, ok := x.binding.Resolve(w, ctx, tx, x.defs, s.ConfigCredentialKey, x.revision, true); !ok {
 			return
 		}
-		locked = []TemplateRecord{selected.TemplateRecord}
+		locked = []TemplateRecord{selected}
 	} else {
 		var ok bool
 		locked, ok = scope.members(w, r, tx, plan.members, true)

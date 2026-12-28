@@ -49,7 +49,6 @@ func readErrMessage(t *testing.T, resp *http.Response) string {
 //   - Legacy-format templates (stepType instead of type) must return 422 on stack creation & run-group execution,
 //     never silently falling back to startStep and reporting success.
 func TestW03RejectEmptyUnknownStepsAndLegacyFormatStackPostgres(t *testing.T) {
-	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 
@@ -106,16 +105,10 @@ func TestW03RejectEmptyUnknownStepsAndLegacyFormatStackPostgres(t *testing.T) {
 		t.Fatalf("create stack from zero-step template: status=%d msg=%q, want 422", resp.StatusCode, msg)
 	}
 
-	// 4. Legacy-format template stored directly in deploy_templates (stepType instead of type) -> stack creation MUST return 422!
+	// 已保存的步骤也必须满足当前字段约定。
 	legacyID := store.UID()
 	legacyPayload := `{"name":"旧格式模板","version":"1.0.0","steps":[{"stepType":"script","stepName":"安装脚本"},{"stepType":"sendFile","stepName":"发文件"}]}`
-	envDB, err := h.Server.OpenEnvironmentDB(ctx, h.EnvID)
-	if err != nil {
-		t.Fatalf("OpenEnvironmentDB: %v", err)
-	}
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO deploy_templates(family, id, payload) VALUES('dp_appmodel_t', $1, $2)`, legacyID, legacyPayload); err != nil {
-		t.Fatalf("seed legacy template: %v", err)
-	}
+	seedTemplateDoc(t, h, legacyID, []byte(legacyPayload))
 
 	resp = h.DoRaw(http.MethodPost, base+"/stacks", map[string]any{
 		"name":       "旧格式模板建堆栈",
@@ -205,10 +198,10 @@ func TestW03StepTypesAndSampleProductPostgres(t *testing.T) {
 				stepDoc["config"] = tc.extra
 			}
 			raw, _ := json.Marshal(stepMap{
-				"appId": h.EnvServer().LegacyAppID(), "name": "w03-unsup-" + tc.name, "version": "1.0",
+				"name": "w03-unsup-" + tc.name, "version": "1.0",
 				"steps": []stepMap{{"type": "startStep", "name": "起点", "key": "start"}, stepDoc},
 			})
-			writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, id, raw)
+			seedTemplateDoc(t, h, id, raw)
 
 			var got deployapi.TemplateRecord
 			h.API(http.MethodGet, base+"/templates/"+id, nil, http.StatusOK, &got)
@@ -257,10 +250,10 @@ func TestW03StepTypesAndSampleProductPostgres(t *testing.T) {
 	for _, tc := range secretCases {
 		id := store.UID()
 		raw, _ := json.Marshal(stepMap{
-			"appId": h.EnvServer().LegacyAppID(), "name": tc.name, "version": "1.0",
+			"name": tc.name, "version": "1.0",
 			"steps": []stepMap{tc.stepDoc},
 		})
-		writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, id, raw)
+		seedTemplateDoc(t, h, id, raw)
 		for _, suffix := range []string{"", "/export"} {
 			var body json.RawMessage
 			h.API(http.MethodGet, base+"/templates/"+id+suffix, nil, http.StatusOK, &body)
@@ -315,10 +308,10 @@ func TestW03StepTypesAndSampleProductPostgres(t *testing.T) {
 	for _, tc := range ambiguousCases {
 		id := store.UID()
 		raw, _ := json.Marshal(stepMap{
-			"appId": h.EnvServer().LegacyAppID(), "name": "w03-ambig-" + tc.name, "version": "1.0",
+			"name": "w03-ambig-" + tc.name, "version": "1.0",
 			"steps": []stepMap{tc.stepDoc, {"type": "startStep", "name": "尾步", "key": "tail"}},
 		})
-		writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, id, raw)
+		seedTemplateDoc(t, h, id, raw)
 
 		var rawView map[string]any
 		h.API(http.MethodGet, base+"/templates/"+id, nil, http.StatusOK, &rawView)
@@ -357,17 +350,6 @@ func TestW03StepTypesAndSampleProductPostgres(t *testing.T) {
 		if v1Check["revision"] != origRev {
 			t.Fatalf("%s v1.0 original was not preserved after branch edit", tc.name)
 		}
-	}
-
-	// Malformed non-array stored steps MUST NOT be silently wiped to [] by metadata-only PUT / versions.
-	malformedID := store.UID()
-	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`,
-		malformedID, `{"appId":"`+h.EnvServer().LegacyAppID()+`","name":"malformed-steps","version":"1.0","steps":"bad-non-array"}`)
-	badStep(t, h, http.MethodPut, base+"/templates/"+malformedID, stepMap{"name": "try-wipe"}, "steps")
-	badStep(t, h, http.MethodPost, base+"/templates/"+malformedID+"/versions", stepMap{"version": "2.0", "name": "try-wipe-v2"}, "steps")
-	var stillMalformed string
-	if err := db.QueryRow(`SELECT payload->>'steps' FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, malformedID).Scan(&stillMalformed); err != nil || stillMalformed != "bad-non-array" {
-		t.Fatalf("malformed steps was overwritten: got=%q err=%v", stillMalformed, err)
 	}
 
 	// 4. Sample product 1.0.0 and 1.1.0 templates (all 5 templates per version):
@@ -423,12 +405,10 @@ func TestW03StepTypesAndSampleProductPostgres(t *testing.T) {
 			for k, v := range doc {
 				seeded[k] = v
 			}
-			seeded["appId"] = h.EnvServer().LegacyAppID()
-			seeded["readOnly"] = true
 			seeded["sourceVersionId"] = "sample-ver-" + built.Version
 			tplID := store.UID()
 			raw, _ := json.Marshal(seeded)
-			writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, tplID, raw)
+			seedTemplateDoc(t, h, tplID, raw)
 
 			// GET must read real typed steps (never empty!) and strip DB credentials on tpl-db-init.
 			var got deployapi.TemplateRecord
@@ -607,7 +587,7 @@ func TestW03SampleProductFormalImportAndDirectDeployPostgres(t *testing.T) {
 
 		// No legacy credential fields persisted in deploy_templates for sample-db-init.
 		var rawPayload string
-		if err := h.EnvDB().QueryRowContext(ctx, `SELECT payload::text FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, byName["sample-db-init"].ID).Scan(&rawPayload); err != nil {
+		if err := h.EnvDB().QueryRowContext(ctx, `SELECT to_jsonb(v)::text FROM deploy_template_versions v WHERE template_id=$1 AND is_current`, byName["sample-db-init"].ID).Scan(&rawPayload); err != nil {
 			t.Fatalf("read stored sample-db-init payload: %v", err)
 		}
 		for _, forbidden := range []string{"connectionUrl", "DB_JDBC_URL", "DB_PASSWORD", "paramSnapshotId"} {
@@ -849,9 +829,11 @@ WHERE environment_id=$1 AND synced_digests @> jsonb_build_array($2::text, $3::te
 	missingSource := func(templateID string) string {
 		t.Helper()
 		id := store.UID()
-		writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload)
-		 SELECT family,$1,payload||'{"sourceVersionId":"fake-nonexistent-version"}'::jsonb
-		 FROM deploy_templates WHERE id=$2`, id, templateID)
+		writeFixture(t, db, `WITH added AS (INSERT INTO deploy_templates(id,app_id,source_version_id)
+ SELECT $1,app_id,'fake-nonexistent-version' FROM deploy_templates WHERE id=$2 RETURNING id)
+ INSERT INTO deploy_template_versions(template_id,version,name,parameters,steps,created_by,updated_by)
+ SELECT a.id,v.version,v.name,v.parameters,v.steps,v.created_by,v.updated_by FROM added a,deploy_template_versions v
+ WHERE v.template_id=$2 AND v.is_current`, id, templateID)
 		return id
 	}
 	fakeCfgID := missingSource(cfgCore100.ID)

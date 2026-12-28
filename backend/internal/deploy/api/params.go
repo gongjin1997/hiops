@@ -1,23 +1,12 @@
 package api
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 )
-
-// 只解析所选版本的参数，避免再次解码全部部署步骤。
-func storedParams(doc templateDoc) ([]contract.TemplateParam, []httpx.FieldError) {
-	raw, err := json.Marshal(doc["parameters"])
-	var params []contract.TemplateParam
-	if err != nil || json.Unmarshal(raw, &params) != nil {
-		return nil, []httpx.FieldError{{Field: "parameters", Message: "模板参数列表格式无效"}}
-	}
-	return contract.ValidateAndNormalizeTemplateParams(params)
-}
 
 // mergeRunGroupMemberParams merges parameter declarations across run-group member
 // templates by key, reporting an error if two members declare incompatible types
